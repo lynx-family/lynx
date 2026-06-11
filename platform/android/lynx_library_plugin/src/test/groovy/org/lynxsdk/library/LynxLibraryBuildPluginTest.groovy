@@ -58,6 +58,47 @@ class LynxLibraryBuildPluginTest {
             'com.example.renamed.LynxLibraryProviderImpl'))
     }
 
+    @Test
+    void passesLibraryPackageNameToKsp() {
+        File projectDir = temporaryFolder.newFolder('app')
+        writeFakeKspPlugin(projectDir)
+        new File(projectDir, 'settings.gradle').text = '''
+          rootProject.name = 'test-app'
+          include ':lynx_library_demo_library'
+          project(':lynx_library_demo_library').projectDir =
+              file('node_modules/demo-library/android')
+        '''.stripIndent()
+        new File(projectDir, 'build.gradle').text = '''
+          plugins {
+            id 'org.lynxsdk.lynx.library-build'
+          }
+        '''.stripIndent()
+
+        File packageDir = new File(projectDir, 'node_modules/demo-library')
+        new File(packageDir, 'android').mkdirs()
+        new File(packageDir, 'android/build.gradle').text = '''
+          plugins {
+            id 'com.google.devtools.ksp'
+          }
+
+          tasks.register('printKspArguments') {
+            doLast {
+              println "ksp arguments: ${ksp.arguments}"
+            }
+          }
+        '''.stripIndent()
+        new File(packageDir, 'lynx.lib.json').text = manifestFor('com.example.demo')
+
+        BuildResult result = GradleRunner.create()
+            .withProjectDir(projectDir)
+            .withPluginClasspath()
+            .withArguments(':lynx_library_demo_library:printKspArguments', '--stacktrace')
+            .build()
+
+        assertTrue(result.output.contains(
+            'ksp arguments: [lynx.library.packageName:com.example.demo]'))
+    }
+
     private static BuildResult runRegistryTask(File projectDir) {
         GradleRunner.create()
             .withProjectDir(projectDir)
@@ -132,6 +173,51 @@ class LynxLibraryBuildPluginTest {
             String name
 
             void registerJavaGeneratingTask(Task task, File generatedDir) {}
+          }
+        '''.stripIndent()
+    }
+
+    // Stands in for the KSP Gradle plugin, whose extension takes arguments through arg(String, String).
+    private static void writeFakeKspPlugin(File projectDir) {
+        File buildSrc = new File(projectDir, 'buildSrc')
+        new File(buildSrc, 'src/main/groovy').mkdirs()
+        new File(buildSrc, 'build.gradle').text = '''
+          plugins {
+            id 'groovy'
+            id 'java-gradle-plugin'
+          }
+
+          dependencies {
+            implementation gradleApi()
+            implementation localGroovy()
+          }
+
+          gradlePlugin {
+            plugins {
+              fakeKsp {
+                id = 'com.google.devtools.ksp'
+                implementationClass = 'FakeKspPlugin'
+              }
+            }
+          }
+        '''.stripIndent()
+        new File(buildSrc, 'src/main/groovy/FakeKspPlugin.groovy').text = '''
+          import org.gradle.api.Plugin
+          import org.gradle.api.Project
+
+          class FakeKspPlugin implements Plugin<Project> {
+            @Override
+            void apply(Project project) {
+              project.extensions.create('ksp', FakeKspExtension)
+            }
+          }
+
+          class FakeKspExtension {
+            final Map<String, String> arguments = [:]
+
+            void arg(String key, String value) {
+              arguments[key] = value
+            }
           }
         '''.stripIndent()
     }
