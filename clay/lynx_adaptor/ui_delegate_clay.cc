@@ -22,6 +22,7 @@
 #include "clay/ui/component/page_view.h"
 #include "clay/ui/component/view_context.h"
 #include "clay/ui/resource/font_collection.h"
+#include "core/base/trace/trace_event_def.h"
 #include "core/services/timing_handler/timing.h"
 #include "core/template_bundle/template_codec/binary_decoder/page_config.h"
 
