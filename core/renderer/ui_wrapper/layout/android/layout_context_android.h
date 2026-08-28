@@ -51,7 +51,7 @@ class LayoutContextAndroid : public LayoutCtxPlatformImpl {
  private:
   base::android::ScopedWeakGlobalJavaRef<jobject> impl_;
   base::android::ScopedGlobalJavaRef<jobject> destroy_impl_;
-  std::unique_ptr<PlatformBundleHolderAndroid> bundle_holder_;
+  std::shared_ptr<PlatformBundleHolderAndroid> bundle_holder_;
   base::MoveOnlyClosure<void> trigger_layout_;
 
   LayoutContextAndroid(const LayoutContextAndroid&) = delete;

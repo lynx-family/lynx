@@ -259,16 +259,18 @@ LayoutContextAndroid::GetPlatformExtraBundle(int32_t id) {
   }
 
   if (!bundle_holder_) {
-    bundle_holder_ = std::make_unique<PlatformBundleHolderAndroid>(env);
+    bundle_holder_ = std::make_shared<PlatformBundleHolderAndroid>(env);
   }
 
-  return std::make_unique<PlatformExtraBundleAndroid>(id, bundle_holder_.get(),
+  return std::make_unique<PlatformExtraBundleAndroid>(id, bundle_holder_,
                                                       java_bundle);
 }
 
 std::unique_ptr<PlatformExtraBundleHolder>
 LayoutContextAndroid::ReleasePlatformBundleHolder() {
-  return std::move(bundle_holder_);
+  // Pending bundles retain the holder until their TASM operations finish.
+  bundle_holder_.reset();
+  return nullptr;
 }
 
 void LayoutContextAndroid::TriggerLayout() {

@@ -5,6 +5,8 @@
 #ifndef CORE_RENDERER_UI_WRAPPER_COMMON_ANDROID_PLATFORM_EXTRA_BUNDLE_ANDROID_H_
 #define CORE_RENDERER_UI_WRAPPER_COMMON_ANDROID_PLATFORM_EXTRA_BUNDLE_ANDROID_H_
 
+#include <memory>
+
 #include "core/base/android/jni_helper.h"
 #include "core/public/platform_extra_bundle.h"
 
@@ -30,11 +32,16 @@ class PlatformBundleHolderAndroid : public PlatformExtraBundleHolder {
 class PlatformExtraBundleAndroid : public PlatformExtraBundle {
  public:
   PlatformExtraBundleAndroid(
-      int32_t signature, PlatformBundleHolderAndroid *holder,
+      int32_t signature, std::shared_ptr<PlatformBundleHolderAndroid> holder,
       const base::android::ScopedLocalJavaRef<jobject> &bundle);
   ~PlatformExtraBundleAndroid() override = default;
 
   base::android::ScopedLocalJavaRef<jobject> GetPlatformBundle();
+
+ private:
+  // All bundles in one layout batch share a single JNI global holder. Keeping
+  // shared ownership here lets pending TASM operations outlive LayoutContext.
+  std::shared_ptr<PlatformBundleHolderAndroid> holder_;
 };
 
 }  // namespace tasm

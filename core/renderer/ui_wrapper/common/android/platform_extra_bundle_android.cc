@@ -4,6 +4,8 @@
 
 #include "core/renderer/ui_wrapper/common/android/platform_extra_bundle_android.h"
 
+#include <utility>
+
 #include "platform/android/lynx_android/src/main/jni/gen/PlatformExtraBundleHolder_jni.h"
 #include "platform/android/lynx_android/src/main/jni/gen/PlatformExtraBundleHolder_register_jni.h"
 
@@ -43,16 +45,15 @@ void PlatformBundleHolderAndroid::PutPlatformBundle(
 }
 
 PlatformExtraBundleAndroid::PlatformExtraBundleAndroid(
-    int32_t signature, PlatformBundleHolderAndroid *holder,
+    int32_t signature, std::shared_ptr<PlatformBundleHolderAndroid> holder,
     const base::android::ScopedLocalJavaRef<jobject> &bundle)
-    : PlatformExtraBundle(signature, holder) {
-  holder->PutPlatformBundle(Signature(), bundle);
+    : PlatformExtraBundle(signature, holder.get()), holder_(std::move(holder)) {
+  holder_->PutPlatformBundle(Signature(), bundle);
 }
 
 base::android::ScopedLocalJavaRef<jobject>
 PlatformExtraBundleAndroid::GetPlatformBundle() {
-  auto holder = static_cast<PlatformBundleHolderAndroid *>(Holder());
-  return holder->QueryPlatformBundle(Signature());
+  return holder_->QueryPlatformBundle(Signature());
 }
 
 }  // namespace tasm
