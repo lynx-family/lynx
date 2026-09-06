@@ -30,14 +30,18 @@ void CollectResponsiveFlags(const HitTestResult& targets, bool include_static,
     if (!target) {
       continue;
     }
-    result.scrollable_direction =
-        result.scrollable_direction | target->GetScrollableDirection();
+    result.scrollable_direction |=
+        static_cast<uint32_t>(target->GetScrollableDirection());
     if (include_static) {
       result.tappable |=
           target->HasTapGestureRecognizer() || target->HasTapEvent();
       result.should_block_native_event |=
           target->ShouldBlockNativeEvent() || target->ShouldInterceptGesture();
-      result.has_consume_slide_event |= target->HasConsumeSlideEventAngles();
+      const auto consume_slide_event_direction =
+          target->GetConsumeSlideEventDirection();
+      result.has_consume_slide_event |=
+          consume_slide_event_direction != SlideDirection::kNone;
+      result.AddConsumeSlideEventDirection(consume_slide_event_direction);
       // IsolatedGestureDetector registers long press as an event on the node.
       result.has_longpress_event |= target->HasLongPressEvent();
     }
@@ -230,7 +234,8 @@ bool GestureManager::ConsumeSlideEvent(const PointerEvent& event) {
     can_consume_slide_event_ = false;
     if (!hit_test_result.empty()) {
       for (const auto& target : hit_test_result) {
-        if (target && target->HasConsumeSlideEventAngles()) {
+        if (target &&
+            target->GetConsumeSlideEventDirection() != SlideDirection::kNone) {
           can_consume_slide_event_ = true;
           break;
         }
@@ -348,13 +353,15 @@ void GestureManager::UpdateHitTestTargetResponsive(int pointer_id,
   if (is_down) {
     hit_test_responsive_result_ = HitTestResponsiveResult();
   }
-  hit_test_responsive_result_.scrollable_direction = ScrollableDirection::kNone;
+  hit_test_responsive_result_.scrollable_direction =
+      static_cast<uint32_t>(ScrollableDirection::kNone);
   CollectResponsiveFlags(hit_tests_[pointer_id], is_down,
                          hit_test_responsive_result_);
 
   if (const auto& it = gesture_accepted_map_.find(pointer_id);
       it != gesture_accepted_map_.end()) {
-    hit_test_responsive_result_.recognized_gesture_type = it->second;
+    hit_test_responsive_result_.recognized_gesture_type =
+        static_cast<uint32_t>(it->second);
   }
   hit_test_responsive_result_.slide_event_consumed =
       consume_slide_event_status_ == ConsumeSlideEventStatus::kConsumed;
@@ -385,7 +392,8 @@ void GestureManager::RefreshHitTestTargetResponsive() {
     const auto it = gesture_accepted_map_.find(pointer_id);
     if (it != gesture_accepted_map_.end() &&
         it->second != GestureRecognizerType::kNone) {
-      hit_test_responsive_result_.recognized_gesture_type = it->second;
+      hit_test_responsive_result_.recognized_gesture_type =
+          static_cast<uint32_t>(it->second);
       break;
     }
   }
