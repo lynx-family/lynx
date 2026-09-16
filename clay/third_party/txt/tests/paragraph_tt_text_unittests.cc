@@ -959,6 +959,35 @@ TEST(ParagraphTTTextTest, NewlineDoesNotMoveLineStartHitToPreviousLine) {
 
 #endif
 
+TEST(ParagraphTTTextTest, MaxIntrinsicWidthIsIndependentOfLayoutWidth) {
+  auto paragraph_style = MakeTestParagraphStyle();
+  ASSERT_NE(paragraph_style, nullptr);
+#if defined(ENABLE_SKITY)
+  ParagraphTTText paragraph(nullptr, paragraph_style.get(), nullptr);
+#else
+  ParagraphTTText paragraph(nullptr, paragraph_style.get());
+#endif
+  std::unique_ptr<textra_style_t,
+                  std::integral_constant<decltype(&textra_style_destroy),
+                                         &textra_style_destroy>>
+      style;
+  textra_style_t* raw_style = nullptr;
+  ASSERT_EQ(textra_style_create(&raw_style), TEXTRA_STATUS_OK);
+  style.reset(raw_style);
+  PlaceholderRun placeholder(30.f, 10.f, PlaceholderAlignment::kBaseline,
+                             TextBaseline::kAlphabetic, 0.f);
+  for (int i = 0; i < 3; ++i) {
+    paragraph.AddPlaceholder(style.get(), placeholder, false);
+  }
+  paragraph.Layout(40);
+  const double narrow = paragraph.GetLongestLine();
+  const double intrinsic = paragraph.GetMaxIntrinsicWidth();
+  ASSERT_GT(intrinsic, narrow);
+  paragraph.Layout(1000);
+  EXPECT_GT(paragraph.GetLongestLine(), narrow);
+  EXPECT_DOUBLE_EQ(paragraph.GetMaxIntrinsicWidth(), intrinsic);
+}
+
 TEST(ParagraphTTTextTest, DefaultPlaceholderUsesAlphabeticBaseline) {
   auto paragraph_style = MakeTestParagraphStyle();
   ASSERT_NE(paragraph_style, nullptr);

@@ -218,6 +218,13 @@ double ParagraphTTText::GetMinIntrinsicWidth() {
   return GetMaxWidth();
 }
 double ParagraphTTText::GetMaxIntrinsicWidth() {
+  float minimum = 0;
+  float maximum = 0;
+  if (region_ &&
+      textra_paragraph_get_intrinsic_widths(paragraph_.get(), &minimum,
+                                            &maximum) == TEXTRA_STATUS_OK) {
+    return maximum;
+  }
   return GetMaxWidth();
 }
 double ParagraphTTText::GetAlphabeticBaseline() {
