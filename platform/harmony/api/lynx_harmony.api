@@ -1077,6 +1077,8 @@ export class UIGroup extends UIBase {
   layout(x: number, y: number, width: number, height: number, paddingLeft: number, paddingTop: number, paddingRight: number, paddingBottom: number, marginLeft: number, marginTop: number, marginRight: number, marginBottom: number, sticky: number[] | undefined): void;
   insertChild(nativeContent: lynx.NativeContent, index: number): void;
   removeChild(nativeContent: lynx.NativeContent): void;
+  insertChildUI(childUI: UIBase, index: number): void;
+  removeChildUI(childUI: UIBase): void;
   getContentSize(content: lynx.NativeContent): [number, number];
   children: lynx.NativeContent[]; = []
   hasCustomLayout: boolean; = true
@@ -1673,6 +1675,7 @@ export interface IContext {
   getGenericResourceFetcher(): LynxGenericResourceFetcher | undefined;
   getMediaResourceFetcher(): LynxMediaResourceFetcher | undefined;
   getDensity(): number;
+  requestRasterSnapshot(sign: number): Promise<image.PixelMap | undefined>;
   canConsumeTouchEvent(x: number, y: number): boolean;
   isRawInputEnabled(): boolean;
   canConsumeTouchEventAtRoot(x: number, y: number, content: NativeContent): boolean;

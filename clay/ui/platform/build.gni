@@ -25,7 +25,9 @@ if (is_android && !is_headless) {
 } else if (is_ios) {
   # Exactly one InternalPlatformViewTags() implementation should be linked.
   ui_platform_sources += [ "native_view_tags.cc" ]
-} else {
+} else if (!is_harmony || enable_clay_standalone || enable_unittests ||
+           is_headless) {
+  # Integrated Harmony builds provide their own platform tags.
   ui_platform_sources += [ "native_view_tags_empty.cc" ]
 }
 

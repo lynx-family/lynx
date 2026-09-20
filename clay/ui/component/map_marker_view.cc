@@ -12,20 +12,29 @@
 namespace clay {
 namespace {
 
-constexpr char kMapMarkerTag[] = "x-map-marker-ng";
+void ConfigureMarkerLayer(NativeView& marker) {
+  marker.SetRepaintBoundary(true);
+  marker.render_object()->SetShouldBuildIntoLayerTree(false);
+}
 
 }  // namespace
 
 MapMarkerView::MapMarkerView(int id, PageView* page_view)
-    : WithTypeInfo(id, kMapMarkerTag, page_view) {
-  SetRepaintBoundary(true);
-  render_object()->SetShouldBuildIntoLayerTree(false);
+    : WithTypeInfo(id, kTag, page_view) {
+  ConfigureMarkerLayer(*this);
 }
 
-FloatSize MapMarkerView::RasterSnapshotSize() {
-  FloatSize snapshot_size(Width(), Height());
-  BaseView* parent = Parent();
-  if (parent == nullptr || GetChildren().empty()) {
+BaseView* MapMarkerView::CreateSnapshotOnly(int id, PageView* page_view) {
+  auto* marker = new NativeView(id, kTag, page_view);
+  ConfigureMarkerLayer(*marker);
+  marker->ExcludeFromHitTesting();
+  return marker;
+}
+
+FloatSize MapMarkerView::RasterSnapshotSize(BaseView& marker) {
+  FloatSize snapshot_size(marker.Width(), marker.Height());
+  BaseView* parent = marker.Parent();
+  if (parent == nullptr || marker.GetChildren().empty()) {
     return snapshot_size;
   }
 
@@ -34,7 +43,7 @@ FloatSize MapMarkerView::RasterSnapshotSize() {
   bool has_valid_content = false;
   bool content_starts_inside_root_x = true;
   bool content_starts_inside_root_y = true;
-  for (BaseView* child : GetChildren()) {
+  for (BaseView* child : marker.GetChildren()) {
     if (child == nullptr || child->Width() <= 0.f || child->Height() <= 0.f) {
       continue;
     }
@@ -51,8 +60,8 @@ FloatSize MapMarkerView::RasterSnapshotSize() {
                                      std::max(0.f, child->MarginBottom()));
   }
   if (has_valid_content) {
-    content_width += PaddingRight() + BorderRight();
-    content_height += PaddingBottom() + BorderBottom();
+    content_width += marker.PaddingRight() + marker.BorderRight();
+    content_height += marker.PaddingBottom() + marker.BorderBottom();
   }
 
   // A marker root may fill one parent axis even though its child content is
