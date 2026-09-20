@@ -12,10 +12,14 @@ namespace clay {
 
 class MapMarkerView : public WithTypeInfo<MapMarkerView, NativeView> {
  public:
+  static constexpr char kTag[] = "x-map-marker-ng";
+  static BaseView* CreateSnapshotOnly(int id, PageView* page_view);
+  static FloatSize RasterSnapshotSize(BaseView& marker);
+
   MapMarkerView(int id, PageView* page_view);
   ~MapMarkerView() override = default;
 
-  FloatSize RasterSnapshotSize();
+  FloatSize RasterSnapshotSize() { return RasterSnapshotSize(*this); }
 };
 
 }  // namespace clay
