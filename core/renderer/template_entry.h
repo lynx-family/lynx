@@ -234,6 +234,10 @@ class TemplateEntry : public VmContextHolder, public CSSStyleSheetDelegate {
     enable_reuse_load_script_exports_ = enable;
   }
 
+  void SetEnableLynxGroupModuleSharing(bool enable) {
+    enable_lynx_group_module_sharing_ = enable;
+  }
+
   void SetEnableFetchApiStandard(bool enable) {
     enable_fetch_api_standard_ = enable;
   }
@@ -337,6 +341,7 @@ class TemplateEntry : public VmContextHolder, public CSSStyleSheetDelegate {
   bool enable_bind_icu_ = false;
   bool enable_microtask_promise_polyfill_{false};
   bool enable_reuse_load_script_exports_{false};
+  bool enable_lynx_group_module_sharing_{false};
   bool enable_fetch_api_standard_{false};
 
   // global maps usually used to create component or lazy bundle
