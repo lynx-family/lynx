@@ -22,14 +22,14 @@
 
 #include "base/include/fml/macros.h"
 #ifdef ENABLE_SKITY
-#include "font_collection_skity.h"
+#include "clay/third_party/txt/src/txt/font_collection_skity.h"
 #else
-#include "font_collection_skia.h"
+#include "clay/third_party/txt/src/txt/font_collection_skia.h"
 #endif
-#include "paragraph.h"
-#include "paragraph_style.h"
-#include "placeholder_run.h"
-#include "text_style.h"
+#include "clay/third_party/txt/src/txt/paragraph.h"
+#include "clay/third_party/txt/src/txt/paragraph_style.h"
+#include "clay/third_party/txt/src/txt/placeholder_run.h"
+#include "clay/third_party/txt/src/txt/text_style.h"
 
 namespace txt {
 
@@ -54,6 +54,8 @@ class ParagraphBuilder {
 #endif
 
   virtual ~ParagraphBuilder() = default;
+
+  virtual bool UsesTTText() const { return false; }
 
   // Push a style to the stack. The corresponding text added with AddText will
   // use the top-most style.
