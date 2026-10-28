@@ -716,60 +716,58 @@ void ElementHelper::SetJsonValueOfNode(Element* ptr, Json::Value& value) {
 }
 
 Json::Value ElementHelper::GetMatchedStylesForNode(Element* ptr) {
-  Json::Value content;
-  if (ptr != nullptr && ElementInspector::HasDataModel(ptr)) {
-    // When element is fiber element, the style_root_ maybe nullptr when
-    // execture GetMatchedStylesForNode(). To fix this issue, call
-    // InitStyleRootWithElement to init style_root_.
-    if (ptr->inspector_attribute() != nullptr &&
-        ptr->inspector_attribute()->style_root_ == nullptr) {
-      ElementInspector::InitStyleRootWithElement(ptr);
-    }
-    content["cssKeyframesRules"] = GetKeyframesRulesForNode(ptr);
-    content["pseudoElements"] = Json::Value(Json::ValueType::arrayValue);
-    content["inlineStyle"] = GetInlineStyleOfNode(ptr);
-    content["matchedCSSRules"] = GetMatchedCSSRulesOfNode(ptr);
-    if (ElementInspector::IsEnableCSSInheritance(ptr)) {
-      content["inherited"] = GetInheritedCSSRulesOfNode(ptr);
-    }
-
-  } else {
-    Json::Value error = Json::Value(Json::ValueType::objectValue);
-    error["code"] = Json::Value(-32000);
-    error["message"] = Json::Value("Node is not an Element");
-    content["error"] = error;
+  Json::Value result(Json::ValueType::objectValue);
+  if (!ptr || ptr->IsDetached() || !ElementInspector::HasDataModel(ptr)) {
+    result["error"] = "Node is not an Element";
+    return result;
   }
-  return content;
+
+  // Fiber elements may not have initialized their style root yet.
+  if (ptr->inspector_attribute() != nullptr &&
+      ptr->inspector_attribute()->style_root_ == nullptr) {
+    ElementInspector::InitStyleRootWithElement(ptr);
+  }
+  result["cssKeyframesRules"] = GetKeyframesRulesForNode(ptr);
+  result["pseudoElements"] = Json::Value(Json::ValueType::arrayValue);
+  result["inlineStyle"] = GetInlineStyleOfNode(ptr);
+  result["matchedCSSRules"] = GetMatchedCSSRulesOfNode(ptr);
+  if (ElementInspector::IsEnableCSSInheritance(ptr)) {
+    result["inherited"] = GetInheritedCSSRulesOfNode(ptr);
+  }
+  return result;
 }
 
 Json::Value ElementHelper::GetLayersForNode(Element* ptr) {
+  Json::Value result(Json::ValueType::objectValue);
+  if (!ptr || ptr->IsDetached()) {
+    result["error"] = "Node is not an Element";
+    return result;
+  }
+
   Json::Value root_layer(Json::ValueType::objectValue);
   root_layer["name"] = "implicit outer layer";
   root_layer["order"] = 0;
 
-  if (ptr != nullptr) {
-    auto* style_sheet = ptr->GetRelatedCSSFragment();
-    if (style_sheet != nullptr && style_sheet->HasCascadeLayers()) {
-      auto layer_map = style_sheet->GetCascadeLayerMap();
-      const css::CascadeLayer* root =
-          layer_map != nullptr ? layer_map->GetRootLayer() : nullptr;
-      if (root != nullptr) {
-        unsigned int layer_count = 0;
-        Json::Value sub_layers(Json::ValueType::arrayValue);
-        for (const auto& child : root->GetDirectSubLayers()) {
-          sub_layers.append(BuildLayerData(child.get(), layer_count));
-        }
-        root_layer["order"] = layer_count;
-        if (!sub_layers.empty()) {
-          root_layer["subLayers"] = std::move(sub_layers);
-        }
+  auto* style_sheet = ptr->GetRelatedCSSFragment();
+  if (style_sheet != nullptr && style_sheet->HasCascadeLayers()) {
+    auto layer_map = style_sheet->GetCascadeLayerMap();
+    const css::CascadeLayer* root =
+        layer_map != nullptr ? layer_map->GetRootLayer() : nullptr;
+    if (root != nullptr) {
+      unsigned int layer_count = 0;
+      Json::Value sub_layers(Json::ValueType::arrayValue);
+      for (const auto& child : root->GetDirectSubLayers()) {
+        sub_layers.append(BuildLayerData(child.get(), layer_count));
+      }
+      root_layer["order"] = layer_count;
+      if (!sub_layers.empty()) {
+        root_layer["subLayers"] = std::move(sub_layers);
       }
     }
   }
 
-  Json::Value content(Json::ValueType::objectValue);
-  content["rootLayer"] = std::move(root_layer);
-  return content;
+  result["rootLayer"] = std::move(root_layer);
+  return result;
 }
 
 void ElementHelper::FillKeyFramesRule(
@@ -951,50 +949,46 @@ Json::Value ElementHelper::GetInlineStyleOfNode(Element* ptr) {
 }
 
 Json::Value ElementHelper::GetBackGroundColorsOfNode(Element* ptr) {
-  Json::Value content = Json::Value(Json::ValueType::objectValue);
-  if (ptr != nullptr && ElementInspector::HasDataModel(ptr)) {
-    auto dict = ElementInspector::GetDefaultCss();
-    if (ElementInspector::IsEnableCSSSelector(ptr)) {
-      const std::vector<InspectorStyleSheet>& match_rules =
-          ElementInspector::GetMatchedStyleSheet(ptr);
-      for (const InspectorStyleSheet& match : match_rules) {
-        ReplaceDefaultComputedStyle(
-            dict,
-            ElementInspector::ResolveStyleSheetForComputedStyle(ptr, match)
-                .css_properties_);
-      }
-    } else {
-      auto replace_rule = [ptr, &dict](const InspectorStyleSheet& style_sheet) {
-        ReplaceDefaultComputedStyle(
-            dict, ElementInspector::ResolveStyleSheetForComputedStyle(
-                      ptr, style_sheet)
-                      .css_properties_);
-      };
-      replace_rule(ElementInspector::GetStyleSheetByName(ptr, "*"));
-      replace_rule(ElementInspector::GetStyleSheetByName(ptr, "body *"));
-      for (size_t i = 0; i < ElementInspector::ClassOrder(ptr).size(); ++i) {
-        replace_rule(ElementInspector::GetStyleSheetByName(
-            ptr, ElementInspector::ClassOrder(ptr)[i]));
-      }
-      replace_rule(ElementInspector::GetStyleSheetByName(
-          ptr, ElementInspector::SelectorTag(ptr)));
-      replace_rule(ElementInspector::GetStyleSheetByName(
-          ptr, ElementInspector::SelectorId(ptr)));
-    }
-    ReplaceDefaultComputedStyle(
-        dict, ElementInspector::GetInlineStyleSheet(ptr).css_properties_);
-    Json::Value background_colors(Json::ValueType::arrayValue);
-    background_colors.append(dict.at("background-color"));
-    content["backgroundColors"] = background_colors;
-    content["computedFontSize"] = dict.at("font-size");
-    content["computedFontWeight"] = dict.at("font-weight");
-  } else {
-    Json::Value error = Json::Value(Json::ValueType::objectValue);
-    error["code"] = Json::Value(-32000);
-    error["message"] = Json::Value("Node is not an Element");
-    content["error"] = error;
+  Json::Value result(Json::ValueType::objectValue);
+  if (!ptr || ptr->IsDetached() || !ElementInspector::HasDataModel(ptr)) {
+    result["error"] = "Node is not an Element";
+    return result;
   }
-  return content;
+
+  auto dict = ElementInspector::GetDefaultCss();
+  if (ElementInspector::IsEnableCSSSelector(ptr)) {
+    const std::vector<InspectorStyleSheet>& match_rules =
+        ElementInspector::GetMatchedStyleSheet(ptr);
+    for (const InspectorStyleSheet& match : match_rules) {
+      ReplaceDefaultComputedStyle(
+          dict, ElementInspector::ResolveStyleSheetForComputedStyle(ptr, match)
+                    .css_properties_);
+    }
+  } else {
+    auto replace_rule = [ptr, &dict](const InspectorStyleSheet& style_sheet) {
+      ReplaceDefaultComputedStyle(
+          dict,
+          ElementInspector::ResolveStyleSheetForComputedStyle(ptr, style_sheet)
+              .css_properties_);
+    };
+    replace_rule(ElementInspector::GetStyleSheetByName(ptr, "*"));
+    replace_rule(ElementInspector::GetStyleSheetByName(ptr, "body *"));
+    for (size_t i = 0; i < ElementInspector::ClassOrder(ptr).size(); ++i) {
+      replace_rule(ElementInspector::GetStyleSheetByName(
+          ptr, ElementInspector::ClassOrder(ptr)[i]));
+    }
+    replace_rule(ElementInspector::GetStyleSheetByName(
+        ptr, ElementInspector::SelectorTag(ptr)));
+    replace_rule(ElementInspector::GetStyleSheetByName(
+        ptr, ElementInspector::SelectorId(ptr)));
+  }
+  ReplaceDefaultComputedStyle(
+      dict, ElementInspector::GetInlineStyleSheet(ptr).css_properties_);
+  result["backgroundColors"] = Json::Value(Json::ValueType::arrayValue);
+  result["backgroundColors"].append(dict.at("background-color"));
+  result["computedFontSize"] = dict.at("font-size");
+  result["computedFontWeight"] = dict.at("font-weight");
+  return result;
 }
 
 Json::Value ElementHelper::GetMatchedCSSRulesOfNode(Element* ptr) {

@@ -31,8 +31,12 @@ class ElementHelper {
 
   static Json::Value GetDocumentBodyFromNode(Element* ptr, int depth = -1);
   static void SetJsonValueOfNode(Element* ptr, Json::Value& value);
+
+  // On failure, return an object with an "error" message string.
   static Json::Value GetMatchedStylesForNode(Element* ptr);
   static Json::Value GetLayersForNode(Element* ptr);
+  static Json::Value GetBackGroundColorsOfNode(Element* ptr);
+
   static Json::Value GetKeyframesRulesForNode(Element* ptr);
   static std::pair<bool, Json::Value> GetKeyframesRule(const std::string& name,
                                                        Element* ptr);
@@ -46,7 +50,6 @@ class ElementHelper {
       Element* ptr, const InspectorStyleSheet& style_sheet,
       Json::Value& content, std::set<std::string>& animation_name_set);
   static Json::Value GetInlineStyleOfNode(Element* ptr);
-  static Json::Value GetBackGroundColorsOfNode(Element* ptr);
   static Json::Value GetMatchedCSSRulesOfNode(Element* ptr);
   static void ApplyCascadeStyles(Element* ptr, Json::Value& result,
                                  const std::string& rule);

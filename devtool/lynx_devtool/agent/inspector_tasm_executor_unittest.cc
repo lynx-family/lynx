@@ -996,6 +996,47 @@ TEST_F(InspectorTasmExecutorTest, CSSRuleUsageStopReturnsTrackedRules) {
   EXPECT_TRUE(element_executor_->css_used_selector_.empty());
 }
 
+TEST_F(InspectorTasmExecutorTest, CSSNodeQueriesRejectInvalidAndMissingNodes) {
+  auto detached = CreateInlineStyleUpdateTarget();
+  detached->MarkDetached();
+  const int detached_id = devtool::ElementInspector::NodeId(detached.get());
+  ASSERT_EQ(element_executor_->GetElementById(detached_id), detached.get());
+
+  for (auto method : {&devtool::InspectorTasmExecutor::GetMatchedStylesForNode,
+                      &devtool::InspectorTasmExecutor::GetLayersForNode,
+                      &devtool::InspectorTasmExecutor::GetBackgroundColors}) {
+    auto check = [&](const Json::Value& params, int code) {
+      auto sender = std::make_shared<RecordingMessageSender>();
+      constexpr int64_t id = 1LL << 40;
+      (element_executor_.get()->*method)(
+          std::make_shared<devtool::CDPResponder>(sender, id), params);
+      ASSERT_EQ(sender->json_messages_.size(), 1U);
+      const auto& response = sender->json_messages_[0].second;
+      EXPECT_EQ(response["id"].asInt64(), id);
+      EXPECT_EQ(response["error"]["code"], code);
+      if (code == devtool::kServerError) {
+        EXPECT_EQ(response["error"]["message"], "Node is not an Element");
+      }
+      EXPECT_FALSE(response.isMember("result"));
+    };
+    for (auto params :
+         {Json::Value(), Json::Value(1), Json::Value(Json::arrayValue)}) {
+      check(params, -32602);
+    }
+    for (auto node : {Json::Value(), Json::Value("1"), Json::Value(-1),
+                      Json::Value(Json::UInt64(1) << 32)}) {
+      Json::Value params;
+      params["nodeId"] = node;
+      check(params, -32602);
+    }
+    for (int node_id : {999999, detached_id}) {
+      Json::Value params;
+      params["nodeId"] = node_id;
+      check(params, -32000);
+    }
+  }
+}
+
 TEST_F(InspectorTasmExecutorTest, GetLayersForNodeReturnsCanonicalLayerTree) {
   auto dom = BuildMediaQueryTestDom(manager_.get(),
                                     {{".layered",
@@ -1011,7 +1052,10 @@ TEST_F(InspectorTasmExecutorTest, GetLayersForNodeReturnsCanonicalLayerTree) {
   message["id"] = 100;
   message["params"]["nodeId"] =
       devtool::ElementInspector::NodeId(dom.element.get());
-  element_executor_->GetLayersForNode(response_sender, message);
+  element_executor_->GetLayersForNode(
+      std::make_shared<devtool::CDPResponder>(response_sender,
+                                              message["id"].asInt64()),
+      message["params"]);
 
   ASSERT_EQ(response_sender->json_messages_.size(), 1U);
   const Json::Value& response = response_sender->json_messages_[0].second;
@@ -1043,7 +1087,9 @@ TEST_F(InspectorTasmExecutorTest,
   node_without_layers["id"] = 101;
   node_without_layers["params"]["nodeId"] =
       devtool::ElementInspector::NodeId(dom.element.get());
-  element_executor_->GetLayersForNode(response_sender, node_without_layers);
+  element_executor_->GetLayersForNode(
+      std::make_shared<devtool::CDPResponder>(response_sender, 101),
+      node_without_layers["params"]);
   ASSERT_EQ(response_sender->json_messages_.size(), 1U);
   const Json::Value& root_layer =
       response_sender->json_messages_[0].second["result"]["rootLayer"];
@@ -1054,7 +1100,9 @@ TEST_F(InspectorTasmExecutorTest,
   response_sender->json_messages_.clear();
   Json::Value invalid_params(Json::ValueType::objectValue);
   invalid_params["id"] = 102;
-  element_executor_->GetLayersForNode(response_sender, invalid_params);
+  element_executor_->GetLayersForNode(
+      std::make_shared<devtool::CDPResponder>(response_sender, 102),
+      invalid_params["params"]);
   ASSERT_EQ(response_sender->json_messages_.size(), 1U);
   EXPECT_EQ(response_sender->json_messages_[0].second["error"]["code"].asInt(),
             devtool::kInvalidParams);
@@ -1063,7 +1111,9 @@ TEST_F(InspectorTasmExecutorTest,
   Json::Value missing_node(Json::ValueType::objectValue);
   missing_node["id"] = 103;
   missing_node["params"]["nodeId"] = 999999;
-  element_executor_->GetLayersForNode(response_sender, missing_node);
+  element_executor_->GetLayersForNode(
+      std::make_shared<devtool::CDPResponder>(response_sender, 103),
+      missing_node["params"]);
   ASSERT_EQ(response_sender->json_messages_.size(), 1U);
   EXPECT_EQ(response_sender->json_messages_[0].second["error"]["code"].asInt(),
             devtool::kServerError);
@@ -1280,8 +1330,19 @@ TEST_F(InspectorTasmExecutorTest,
   EXPECT_EQ(matched_styles[0].supports_text_, "(display: flex)");
   EXPECT_EQ(matched_styles[0].supports_range_.start_line_, 0);
 
-  Json::Value matched =
-      devtool::ElementHelper::GetMatchedStylesForNode(dom.element.get());
+  dom.element->MarkAttached();
+  auto matched_sender = std::make_shared<RecordingMessageSender>();
+  Json::Value matched_params;
+  matched_params["nodeId"] =
+      devtool::ElementInspector::NodeId(dom.element.get());
+  element_executor_->GetMatchedStylesForNode(
+      std::make_shared<devtool::CDPResponder>(matched_sender, 105),
+      matched_params);
+  ASSERT_EQ(matched_sender->json_messages_.size(), 1U);
+  const auto& matched_response = matched_sender->json_messages_[0].second;
+  EXPECT_EQ(matched_response["id"], 105);
+  EXPECT_FALSE(matched_response.isMember("error"));
+  const auto& matched = matched_response["result"];
   ASSERT_TRUE(matched["matchedCSSRules"].isArray());
   ASSERT_EQ(matched["matchedCSSRules"].size(), 1U);
   const Json::Value& supports =
