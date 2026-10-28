@@ -96,6 +96,9 @@ class RecordingMessageSender : public devtool::MessageSender {
  public:
   void SendMessage(const std::string& type, const Json::Value& msg) override {
     json_messages_.emplace_back(type, msg);
+    if (on_json_message_) {
+      on_json_message_(msg);
+    }
   }
 
   void SendMessage(const std::string& type, const std::string& msg) override {
@@ -104,6 +107,7 @@ class RecordingMessageSender : public devtool::MessageSender {
 
   std::vector<std::pair<std::string, Json::Value>> json_messages_;
   std::vector<std::pair<std::string, std::string>> string_messages_;
+  std::function<void(const Json::Value&)> on_json_message_;
 };
 
 std::unique_ptr<css::LynxCSSSelector[]> CreateSelectorArray(
@@ -1188,6 +1192,180 @@ TEST_F(InspectorTasmExecutorTest,
   EXPECT_EQ(
       response_sender->json_messages_[0].second["error"]["message"].asString(),
       "Node is not an Element");
+}
+
+TEST_F(InspectorTasmExecutorTest, CSSStyleEditsValidateBatchBeforeMutation) {
+  auto element = CreateInlineStyleUpdateTarget();
+  auto sender = std::make_shared<RecordingMessageSender>();
+  devtools_ng_->message_sender_ = sender;
+  Json::Value edit;
+  edit["styleSheetId"] =
+      std::to_string(devtool::ElementInspector::NodeId(element.get()));
+  edit["text"] = "color: red;";
+  for (auto key : {"startLine", "endLine", "startColumn", "endColumn"}) {
+    edit["range"][key] = 0;
+  }
+  Json::Value params;
+  params["edits"].append(edit);
+  params["edits"].append(edit);
+  params["edits"][1]["text"] = 42;
+  const auto before =
+      devtool::ElementHelper::GetInlineStyleTexts(element.get()).css_text_;
+  element_executor_->SetStyleTexts(
+      std::make_shared<devtool::CDPResponder>(sender, 27), params);
+  ASSERT_EQ(sender->json_messages_.size(), 1U);
+  EXPECT_EQ(sender->json_messages_[0].second["error"]["code"], -32602);
+  EXPECT_EQ(
+      devtool::ElementHelper::GetInlineStyleTexts(element.get()).css_text_,
+      before);
+
+  sender->json_messages_.clear();
+  params["edits"].resize(1);
+  constexpr int64_t id = 1LL << 40;
+  ui_thread_->GetTaskRunner()->PostSyncTask([&] {
+    element_executor_->SetStyleTexts(
+        std::make_shared<devtool::CDPResponder>(sender, id), params);
+  });
+  ASSERT_EQ(sender->json_messages_.size(), 3U);
+  EXPECT_EQ(sender->json_messages_[0].second["method"],
+            "DOM.attributeModified");
+  EXPECT_EQ(sender->json_messages_[1].second["method"],
+            "CSS.styleSheetChanged");
+  EXPECT_EQ(sender->json_messages_[2].second["id"].asInt64(), id);
+  EXPECT_EQ(
+      sender->json_messages_[2].second["result"],
+      devtool::ElementHelper::GetStyleSheetAsTextOfNode(
+          element.get(), edit["styleSheetId"].asString(), devtool::Range()));
+  EXPECT_NE(devtool::ElementHelper::GetInlineStyleTexts(element.get())
+                .css_text_.find("red"),
+            std::string::npos);
+}
+
+TEST_F(InspectorTasmExecutorTest, CSSStyleEditsStopWhenTargetDetaches) {
+  auto first = CreateInlineStyleUpdateTarget();
+  auto second = CreateInlineStyleUpdateTarget();
+  auto* page = element_executor_->GetElementRoot();
+  const int second_id = devtool::ElementInspector::NodeId(second.get());
+  const auto initial_style =
+      devtool::ElementHelper::GetInlineStyleTexts(second.get()).css_text_;
+  ASSERT_FALSE(second->IsDetached());
+
+  auto sender = std::make_shared<RecordingMessageSender>();
+  devtools_ng_->message_sender_ = sender;
+  const auto first_sheet_id =
+      std::to_string(devtool::ElementInspector::NodeId(first.get()));
+  sender->on_json_message_ = [&](const Json::Value& message) {
+    if (message["method"] == "CSS.styleSheetChanged" &&
+        message["params"]["styleSheetId"] == first_sheet_id) {
+      page->RemoveNode(second);
+    }
+  };
+  Json::Value edit;
+  edit["styleSheetId"] = first_sheet_id;
+  edit["text"] = "color: red;";
+  for (auto key : {"startLine", "endLine", "startColumn", "endColumn"}) {
+    edit["range"][key] = 0;
+  }
+  Json::Value params;
+  params["edits"].append(edit);
+  edit["styleSheetId"] = std::to_string(second_id);
+  params["edits"].append(edit);
+
+  ui_thread_->GetTaskRunner()->PostSyncTask([&] {
+    element_executor_->SetStyleTexts(
+        std::make_shared<devtool::CDPResponder>(sender, 27), params);
+  });
+  sender->on_json_message_ = nullptr;
+
+  ASSERT_TRUE(second->IsDetached());
+  EXPECT_EQ(element_executor_->GetElementById(second_id), second.get());
+  ASSERT_EQ(sender->json_messages_.size(), 3U);
+  EXPECT_EQ(sender->json_messages_[1].second["params"]["styleSheetId"],
+            first_sheet_id);
+  const auto& response = sender->json_messages_.back().second;
+  EXPECT_EQ(response["id"], 27);
+  EXPECT_EQ(response["error"]["code"], -32000);
+  EXPECT_FALSE(response.isMember("result"));
+  EXPECT_NE(devtool::ElementHelper::GetInlineStyleTexts(first.get())
+                .css_text_.find("red"),
+            std::string::npos);
+  EXPECT_EQ(devtool::ElementHelper::GetInlineStyleTexts(second.get()).css_text_,
+            initial_style);
+}
+
+TEST_F(InspectorTasmExecutorTest, CSSStyleEditsAcceptAttachedStylesheetOwner) {
+  MediaQueryTestDom dom;
+  dom.page = manager_->CreateFiberPage("page", 0);
+  devtool::ElementInspector::InitForInspector(std::make_tuple(dom.page.get()));
+  element_executor_->element_root_ = dom.page.get();
+  CreateStyleValueElement(manager_.get(), dom.page.get(), dom);
+  devtool::ElementInspector::SetStyleValueElement(
+      std::make_tuple(dom.page.get(), dom.style_value));
+  ASSERT_TRUE(dom.style_value->IsDetached());
+
+  auto sheet = devtool::ElementInspector::InitStyleSheet(
+      dom.style_value, 1, ".example", {{"width", "10px"}}, {}, 0);
+  auto& sheets = devtool::ElementInspector::GetStyleSheetMap(dom.style_value);
+  const int line = sheet.style_value_range_.start_line_;
+  sheets.emplace(".example", std::move(sheet));
+  Json::Value edit;
+  edit["styleSheetId"] =
+      std::to_string(devtool::ElementInspector::NodeId(dom.style_value));
+  edit["text"] = "width: 20px;";
+  edit["range"]["startLine"] = line;
+  edit["range"]["endLine"] = line;
+  edit["range"]["startColumn"] = 0;
+  edit["range"]["endColumn"] = 0;
+  Json::Value params;
+  params["edits"].append(edit);
+
+  auto sender = std::make_shared<RecordingMessageSender>();
+  ui_thread_->GetTaskRunner()->PostSyncTask([&] {
+    element_executor_->SetStyleTexts(
+        std::make_shared<devtool::CDPResponder>(sender, 27), params);
+  });
+  ASSERT_EQ(sender->json_messages_.size(), 1U);
+  EXPECT_FALSE(sender->json_messages_[0].second.isMember("error"));
+  EXPECT_NE(sheets.find(".example")->second.css_text_.find("20px"),
+            std::string::npos);
+}
+
+TEST_F(InspectorTasmExecutorTest, CSSAddRuleReturnsRuleOrTopLevelError) {
+  auto document = manager_->CreateFiberElement("doc");
+  devtool::ElementInspector::InitForInspector(std::make_tuple(document.get()));
+  element_executor_->element_root_ = document.get();
+  Json::Value params;
+  params["styleSheetId"] =
+      std::to_string(devtool::ElementInspector::NodeId(document.get()));
+  params["ruleText"] = ".example {}";
+  for (auto key : {"startLine", "endLine", "startColumn", "endColumn"}) {
+    params["location"][key] = 0;
+  }
+  auto sender = std::make_shared<RecordingMessageSender>();
+  element_executor_->AddRule(
+      std::make_shared<devtool::CDPResponder>(sender, 28), params);
+  ASSERT_EQ(sender->json_messages_.size(), 1U);
+  EXPECT_EQ(sender->json_messages_[0]
+                .second["result"]["rule"]["selectorList"]["text"],
+            ".example");
+  EXPECT_EQ(devtool::ElementInspector::GetCssRules(document.get()).size(), 1U);
+
+  sender->json_messages_.clear();
+  params["ruleText"] = "invalid";
+  element_executor_->AddRule(
+      std::make_shared<devtool::CDPResponder>(sender, 29), params);
+  ASSERT_EQ(sender->json_messages_.size(), 1U);
+  EXPECT_EQ(sender->json_messages_[0].second["error"]["code"], -32000);
+  EXPECT_EQ(sender->json_messages_[0].second["error"]["message"],
+            "Invalid CSS rule text");
+  EXPECT_FALSE(sender->json_messages_[0].second.isMember("result"));
+  EXPECT_EQ(devtool::ElementInspector::GetCssRules(document.get()).size(), 1U);
+  sender->json_messages_.clear();
+  params["location"]["startLine"] = "0";
+  element_executor_->AddRule(
+      std::make_shared<devtool::CDPResponder>(sender, 30), params);
+  ASSERT_EQ(sender->json_messages_.size(), 1U);
+  EXPECT_EQ(sender->json_messages_[0].second["error"]["code"], -32602);
 }
 
 TEST_F(InspectorTasmExecutorTest,
