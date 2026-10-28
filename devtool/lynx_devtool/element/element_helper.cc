@@ -1863,10 +1863,7 @@ Json::Value ElementHelper::AddRule(Element* ptr,
     // add style sheet to node
     css_rules.emplace_back(new_css_rule);
   } else {
-    Json::Value error = Json::Value(Json::ValueType::objectValue);
-    error["code"] = Json::Value(-32000);
-    error["message"] = Json::Value("SyntaxError Rule text is not valid.");
-    content["error"] = error;
+    content["error"] = "Invalid CSS rule text";
   }
   return content;
 }
