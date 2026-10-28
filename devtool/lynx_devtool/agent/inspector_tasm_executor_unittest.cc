@@ -45,6 +45,7 @@
 #include "devtool/base_devtool/native/public/devtool_status.h"
 #include "devtool/base_devtool/native/test/message_sender_mock.h"
 #include "devtool/base_devtool/native/test/mock_receiver.h"
+#include "devtool/lynx_devtool/agent/domain_agent/inspector_css_agent_ng.h"
 #include "devtool/lynx_devtool/agent/domain_agent/inspector_overlay_agent_ng.h"
 #include "devtool/lynx_devtool/agent/inspector_ui_executor.h"
 #include "devtool/lynx_devtool/agent/inspector_util.h"
@@ -392,6 +393,23 @@ class InspectorTasmExecutorTest : public ::testing::Test {
         devtool::MockReceiver::GetInstance().received_message_.second,
         message));
     return message;
+  }
+
+  void DispatchCSSCommand(const std::shared_ptr<devtool::MessageSender>& sender,
+                          int64_t id, const char* method,
+                          const Json::Value& params = Json::Value()) {
+    devtool_mediator_->element_executor_ = element_executor_;
+    devtool_mediator_->tasm_task_runner_ = ui_thread_->GetTaskRunner();
+    devtool::InspectorCSSAgentNG agent(devtool_mediator_);
+    Json::Value message(Json::objectValue);
+    message["id"] = static_cast<Json::Int64>(id);
+    message["method"] = method;
+    if (!params.isNull()) {
+      message["params"] = params;
+    }
+    static_cast<devtool::CDPDomainAgentBase&>(agent).CallMethod(
+        std::make_shared<devtool::CDPResponder>(sender, id), message);
+    FlushUITasks();
   }
 
   std::unique_ptr<lynx::tasm::TemplateAssembler> CreateTemplateAssembler() {
@@ -876,6 +894,106 @@ TEST_F(InspectorTasmExecutorTest, CompositingReasonsReturnsElementPayload) {
   EXPECT_EQ(response["result"], expected);
   EXPECT_TRUE(
       devtool::MockReceiver::GetInstance().received_message_.second.empty());
+}
+
+TEST_F(InspectorTasmExecutorTest, CSSRuleUsageAcknowledgesAndValidatesUpdates) {
+  auto sender = std::make_shared<RecordingMessageSender>();
+  constexpr int64_t id = 1LL << 40;
+  Json::Value params;
+  params["selector"].append(".unused");
+  DispatchCSSCommand(sender, id, "CSS.updateRuleUsageTracking", params);
+  EXPECT_TRUE(element_executor_->css_used_selector_.empty());
+  DispatchCSSCommand(sender, id + 1, "CSS.startRuleUsageTracking");
+  DispatchCSSCommand(sender, id + 2, "CSS.updateRuleUsageTracking", params);
+  EXPECT_EQ(element_executor_->css_used_selector_.count(".unused"), 1U);
+
+  Json::Value wrong_shape_params;
+  wrong_shape_params["selector"] = ".unused";
+  DispatchCSSCommand(sender, id + 3, "CSS.updateRuleUsageTracking",
+                     wrong_shape_params);
+  params["selector"].append(1);
+  params["selector"][0] = ".must-not-be-inserted";
+  DispatchCSSCommand(sender, id + 4, "CSS.updateRuleUsageTracking", params);
+  EXPECT_EQ(element_executor_->css_used_selector_.size(), 1U);
+
+  element_executor_->element_root_ = nullptr;
+  DispatchCSSCommand(sender, id + 5, "CSS.stopRuleUsageTracking");
+  EXPECT_FALSE(element_executor_->rule_usage_tracking_);
+  EXPECT_TRUE(element_executor_->css_used_selector_.empty());
+
+  ASSERT_EQ(sender->json_messages_.size(), 6U);
+  EXPECT_TRUE(sender->string_messages_.empty());
+  for (size_t index = 0; index < sender->json_messages_.size(); ++index) {
+    SCOPED_TRACE(index);
+    const auto& [channel, response] = sender->json_messages_[index];
+    EXPECT_EQ(channel, "CDP");
+    EXPECT_EQ(response["id"].asInt64(), id + static_cast<int64_t>(index));
+    EXPECT_EQ(response.size(), 2U);
+    if (index < 3) {
+      EXPECT_EQ(response["result"], Json::Value(Json::objectValue));
+    } else if (index < 5) {
+      EXPECT_EQ(response["error"]["code"],
+                static_cast<int>(devtool::CDPErrorCode::InvalidParams));
+      EXPECT_EQ(response["error"]["message"],
+                "selector must be an array of strings");
+    } else {
+      EXPECT_EQ(response["error"]["code"],
+                static_cast<int>(devtool::CDPErrorCode::ServerError));
+      EXPECT_EQ(response["error"]["message"], "CSS root is unavailable");
+    }
+  }
+}
+
+TEST_F(InspectorTasmExecutorTest, CSSEnableRepliesBeforeStyleSheetEvents) {
+  auto dom = BuildMediaQueryTestDom(
+      manager_.get(), {{".plain", tasm::CSSPropertyID::kPropertyIDWidth, "10px",
+                        "(min-width: 1000px)"}});
+  element_executor_->element_root_ = dom.style_value;
+  auto sender = std::make_shared<RecordingMessageSender>();
+  devtools_ng_->message_sender_ = sender;
+  constexpr int64_t id = 1LL << 40;
+  DispatchCSSCommand(sender, id, "CSS.enable");
+  DispatchCSSCommand(sender, id + 1, "CSS.disable");
+  ASSERT_EQ(sender->json_messages_.size(), 3U);
+  EXPECT_TRUE(sender->string_messages_.empty());
+  const auto& enable_response = sender->json_messages_[0].second;
+  EXPECT_EQ(enable_response["id"].asInt64(), id);
+  EXPECT_EQ(enable_response["result"], Json::Value(Json::objectValue));
+  EXPECT_FALSE(enable_response.isMember("error"));
+  const auto& event = sender->json_messages_[1].second;
+  EXPECT_EQ(event["method"], "CSS.styleSheetAdded");
+  EXPECT_FALSE(event.isMember("id"));
+  const auto& disable_response = sender->json_messages_[2].second;
+  EXPECT_EQ(disable_response["id"].asInt64(), id + 1);
+  EXPECT_EQ(disable_response["result"], Json::Value(Json::objectValue));
+  EXPECT_FALSE(disable_response.isMember("error"));
+}
+
+TEST_F(InspectorTasmExecutorTest, CSSRuleUsageStopReturnsTrackedRules) {
+  auto dom = BuildMediaQueryTestDom(
+      manager_.get(), {{".plain", tasm::CSSPropertyID::kPropertyIDWidth, "10px",
+                        "(min-width: 1000px)"}});
+  element_executor_->element_root_ = dom.style_value;
+  auto sender = std::make_shared<RecordingMessageSender>();
+  Json::Value params;
+  params["selector"].append(".plain");
+  params["selector"].append(".plain");
+  DispatchCSSCommand(sender, 1, "CSS.startRuleUsageTracking");
+  DispatchCSSCommand(sender, 2, "CSS.updateRuleUsageTracking", params);
+  DispatchCSSCommand(sender, 3, "CSS.stopRuleUsageTracking");
+
+  ASSERT_EQ(sender->json_messages_.size(), 3U);
+  const auto& response = sender->json_messages_.back().second;
+  EXPECT_EQ(response["id"], 3);
+  EXPECT_FALSE(response.isMember("error"));
+  const auto& rules = response["result"]["ruleUsage"];
+  ASSERT_TRUE(rules.isArray());
+  ASSERT_EQ(rules.size(), 1U);
+  EXPECT_EQ(rules[0]["styleSheetId"],
+            std::to_string(devtool::ElementInspector::NodeId(dom.style_value)));
+  EXPECT_EQ(rules[0]["used"], true);
+  EXPECT_FALSE(element_executor_->rule_usage_tracking_);
+  EXPECT_TRUE(element_executor_->css_used_selector_.empty());
 }
 
 TEST_F(InspectorTasmExecutorTest, GetLayersForNodeReturnsCanonicalLayerTree) {
