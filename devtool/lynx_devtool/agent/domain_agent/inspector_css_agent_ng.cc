@@ -81,12 +81,16 @@ void InspectorCSSAgentNG::Disable(const std::shared_ptr<MessageSender>& sender,
 
 void InspectorCSSAgentNG::GetMatchedStylesForNode(
     const std::shared_ptr<MessageSender>& sender, const Json::Value& message) {
-  devtool_mediator_->GetMatchedStylesForNode(sender, message);
+  devtool_mediator_->GetMatchedStylesForNode(
+      std::make_shared<CDPResponder>(sender, message["id"].asInt64()),
+      message["params"]);
 }
 
 void InspectorCSSAgentNG::GetLayersForNode(
     const std::shared_ptr<MessageSender>& sender, const Json::Value& message) {
-  devtool_mediator_->GetLayersForNode(sender, message);
+  devtool_mediator_->GetLayersForNode(
+      std::make_shared<CDPResponder>(sender, message["id"].asInt64()),
+      message["params"]);
 }
 
 void InspectorCSSAgentNG::GetComputedStyleForNode(
@@ -111,7 +115,9 @@ void InspectorCSSAgentNG::GetStyleSheetText(
 
 void InspectorCSSAgentNG::GetBackgroundColors(
     const std::shared_ptr<MessageSender>& sender, const Json::Value& message) {
-  devtool_mediator_->GetBackgroundColors(sender, message);
+  devtool_mediator_->GetBackgroundColors(
+      std::make_shared<CDPResponder>(sender, message["id"].asInt64()),
+      message["params"]);
 }
 
 void InspectorCSSAgentNG::CallMethod(

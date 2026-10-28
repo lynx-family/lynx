@@ -83,6 +83,15 @@ std::string TrimConditionText(const std::string& text) {
   return text.substr(start, end - start + 1);
 }
 
+void SendCSSNodeQueryResult(const std::shared_ptr<CDPResponder>& responder,
+                            Json::Value result) {
+  if (result.isMember("error")) {
+    responder->SendError(CDPErrorCode::ServerError, result["error"].asString());
+    return;
+  }
+  responder->SendSuccess(std::move(result));
+}
+
 bool ReadNodeIdParam(const Json::Value& params, int& node_id) {
   return ReadIntParam(params["nodeId"], node_id) && node_id >= 0;
 }
@@ -2232,52 +2241,27 @@ void InspectorTasmExecutor::CSS_Disable(
 }
 
 void InspectorTasmExecutor::GetMatchedStylesForNode(
-    const std::shared_ptr<lynx::devtool::MessageSender>& sender,
-    const Json::Value& message) {
-  Json::Value response(Json::ValueType::objectValue);
-  Json::Value content(Json::ValueType::objectValue);
-  Json::Value params = message["params"];
-  size_t index = static_cast<size_t>(params["nodeId"].asInt64());
-  Element* ptr = GetElementById(static_cast<int>(index));
-  if (ptr != nullptr && !ptr->IsDetached()) {
-    content = ElementHelper::GetMatchedStylesForNode(ptr);
-  } else {
-    Json::Value error = Json::Value(Json::ValueType::objectValue);
-    error["code"] = Json::Value(-32000);
-    error["message"] = Json::Value("Node is not an Element");
-    content["error"] = error;
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  int node_id = 0;
+  if (!params.isObject() || !ReadNodeIdParam(params, node_id)) {
+    responder->SendError(CDPErrorCode::InvalidParams,
+                         "nodeId must be a non-negative integer");
+    return;
   }
-  response["result"] = content;
-  response["id"] = message["id"].asInt64();
-  sender->SendMessage("CDP", response);
+  auto result = ElementHelper::GetMatchedStylesForNode(GetElementById(node_id));
+  SendCSSNodeQueryResult(responder, std::move(result));
 }
 
 void InspectorTasmExecutor::GetLayersForNode(
-    const std::shared_ptr<lynx::devtool::MessageSender>& sender,
-    const Json::Value& message) {
-  Json::Value response(Json::ValueType::objectValue);
-  response["id"] = message["id"].asInt64();
-
-  const Json::Value& params = message["params"];
-  if (!params.isObject() || !params.isMember("nodeId") ||
-      (!params["nodeId"].isInt() && !params["nodeId"].isUInt())) {
-    response["error"]["code"] = kInvalidParams;
-    response["error"]["message"] =
-        "CSS.getLayersForNode requires a numeric nodeId parameter.";
-    sender->SendMessage("CDP", response);
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  int node_id = 0;
+  if (!params.isObject() || !ReadNodeIdParam(params, node_id)) {
+    responder->SendError(CDPErrorCode::InvalidParams,
+                         "nodeId must be a non-negative integer");
     return;
   }
-
-  Element* ptr = GetElementById(params["nodeId"].asInt());
-  if (ptr == nullptr || ptr->IsDetached()) {
-    response["error"]["code"] = kServerError;
-    response["error"]["message"] = "Node is not an Element";
-    sender->SendMessage("CDP", response);
-    return;
-  }
-
-  response["result"] = ElementHelper::GetLayersForNode(ptr);
-  sender->SendMessage("CDP", response);
+  auto result = ElementHelper::GetLayersForNode(GetElementById(node_id));
+  SendCSSNodeQueryResult(responder, std::move(result));
 }
 
 void InspectorTasmExecutor::GetComputedStyleForNode(
@@ -2412,19 +2396,16 @@ void InspectorTasmExecutor::GetStyleSheetText(
 
 // Get info of the specified node, Unsure of usage scenario
 void InspectorTasmExecutor::GetBackgroundColors(
-    const std::shared_ptr<lynx::devtool::MessageSender>& sender,
-    const Json::Value& message) {
-  Json::Value response(Json::ValueType::objectValue);
-  Json::Value content(Json::ValueType::objectValue);
-  Json::Value params = message["params"];
-  size_t index = static_cast<size_t>(params["nodeId"].asInt64());
-  Element* ptr = GetElementById(static_cast<int>(index));
-  if (ptr != nullptr && !ptr->IsDetached()) {
-    content = ElementHelper::GetBackGroundColorsOfNode(ptr);
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  int node_id = 0;
+  if (!params.isObject() || !ReadNodeIdParam(params, node_id)) {
+    responder->SendError(CDPErrorCode::InvalidParams,
+                         "nodeId must be a non-negative integer");
+    return;
   }
-  response["result"] = content;
-  response["id"] = message["id"].asInt64();
-  sender->SendMessage("CDP", response);
+  auto result =
+      ElementHelper::GetBackGroundColorsOfNode(GetElementById(node_id));
+  SendCSSNodeQueryResult(responder, std::move(result));
 }
 
 void InspectorTasmExecutor::SetStyleSheetText(

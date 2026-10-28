@@ -619,15 +619,6 @@ TEST_F(ElementHelperTest, PerformSearchFromNodeTest) {
 }
 
 TEST_F(ElementHelperTest, GetStyleSheetAsTextOfNodeTest) {
-  Json::Value res =
-      lynx::devtool::ElementHelper::GetBackGroundColorsOfNode(nullptr);
-  Json::Value error = Json::Value(Json::ValueType::objectValue);
-  Json::Value content = Json::Value(Json::ValueType::objectValue);
-  error["code"] = Json::Value(-32000);
-  error["message"] = Json::Value("Node is not an Element");
-  content["error"] = error;
-  EXPECT_EQ(res, content);
-
   auto comp = std::shared_ptr<lynx::tasm::RadonComponent>(
       new lynx::tasm::RadonComponent(nullptr, 0, nullptr, nullptr, 0, 0, 0));
   auto element = manager->CreateFiberElement("view");
@@ -720,8 +711,8 @@ TEST_F(ElementHelperTest, GetMatchedStylesForNodeTest) {
       std::make_tuple(element.get()));
 
   lynx::devtool::ElementInspector::UpdateStyle(element.get(), "width", "10px");
-  Json::Value res =
-      lynx::devtool::ElementHelper::GetMatchedStylesForNode(element.get());
+  element->MarkAttached();
+  Json::Value res = ElementHelper::GetMatchedStylesForNode(element.get());
   std::string expectedStyles = R"(
   {
     "cssKeyframesRules" : [],
@@ -766,7 +757,7 @@ TEST_F(ElementHelperTest, GetMatchedStylesForNodeTest) {
 
   lynx::devtool::ElementInspector::UpdateStyle(element.get(), "background",
                                                "pink");
-  res = lynx::devtool::ElementHelper::GetMatchedStylesForNode(element.get());
+  res = ElementHelper::GetMatchedStylesForNode(element.get());
   expectedStyles = R"({
     "cssKeyframesRules" : [],
     "inlineStyle" : 
@@ -823,7 +814,7 @@ TEST_F(ElementHelperTest, GetMatchedStylesForNodeTest) {
   reader.parse(expectedStyles, json_value1);
   EXPECT_EQ(res, json_value1);
   lynx::devtool::ElementInspector::UpdateStyle(element.get(), "width", "15px");
-  res = lynx::devtool::ElementHelper::GetMatchedStylesForNode(element.get());
+  res = ElementHelper::GetMatchedStylesForNode(element.get());
   expectedStyles = R"({
     "cssKeyframesRules" : [],
     "inlineStyle" : 
@@ -926,8 +917,9 @@ TEST_F(ElementHelperTest, GetMatchedStylesForNodeReportsActiveMediaRules) {
   lynx::devtool::ElementInspector::SetStyleRoot(
       std::make_tuple(styled_element.get(), style_root.get()));
 
-  Json::Value matched = lynx::devtool::ElementHelper::GetMatchedStylesForNode(
-      styled_element.get());
+  styled_element->MarkAttached();
+  Json::Value matched =
+      ElementHelper::GetMatchedStylesForNode(styled_element.get());
 
   ASSERT_TRUE(matched["matchedCSSRules"].isArray());
   ASSERT_EQ(matched["matchedCSSRules"].size(), 1U);
@@ -991,8 +983,9 @@ TEST_F(ElementHelperTest, GetMatchedStylesForNodeReportsCascadeLayers) {
   lynx::devtool::ElementInspector::SetStyleRoot(
       std::make_tuple(styled_element.get(), style_root.get()));
 
-  Json::Value matched = lynx::devtool::ElementHelper::GetMatchedStylesForNode(
-      styled_element.get());
+  styled_element->MarkAttached();
+  Json::Value matched =
+      ElementHelper::GetMatchedStylesForNode(styled_element.get());
 
   ASSERT_TRUE(matched["matchedCSSRules"].isArray());
   ASSERT_EQ(matched["matchedCSSRules"].size(), 1U);
@@ -1010,7 +1003,7 @@ TEST_F(ElementHelperTest, GetMatchedStylesForNodeReportsCascadeLayers) {
   EXPECT_EQ(rule["layers"][1]["text"].asString(), "components");
 
   const Json::Value layer_tree =
-      lynx::devtool::ElementHelper::GetLayersForNode(styled_element.get());
+      ElementHelper::GetLayersForNode(styled_element.get());
   const Json::Value& root_layer = layer_tree["rootLayer"];
   EXPECT_EQ(root_layer["name"].asString(), "implicit outer layer");
   EXPECT_EQ(root_layer["order"].asUInt(), 3U);
@@ -1041,8 +1034,7 @@ TEST_F(ElementHelperTest, GetMatchedStylesForNodeReportsCascadeLayers) {
   EXPECT_EQ(edited_sheet.layers_, expected_layers);
 
   Json::Value matched_after_edit =
-      lynx::devtool::ElementHelper::GetMatchedStylesForNode(
-          styled_element.get());
+      ElementHelper::GetMatchedStylesForNode(styled_element.get());
   const Json::Value& layers_after_edit =
       matched_after_edit["matchedCSSRules"][0]["rule"]["layers"];
   ASSERT_EQ(layers_after_edit.size(), 2U);
@@ -1149,8 +1141,8 @@ TEST_F(ElementHelperTest, SetStyleTextsTest) {
   lynx::devtool::ElementHelper::SetStyleTexts(nullptr, element.get(),
                                               "width:10px", {0, 0, 0, 0});
 
-  Json::Value res =
-      lynx::devtool::ElementHelper::GetMatchedStylesForNode(element.get());
+  element->MarkAttached();
+  Json::Value res = ElementHelper::GetMatchedStylesForNode(element.get());
   std::string expectedStyles = R"({
     "cssKeyframesRules" : [],
     "inlineStyle" : 
@@ -2061,8 +2053,8 @@ TEST_F(ElementHelperTest,
   const std::vector<std::string> expected_layers{"runtime", "theme"};
   EXPECT_EQ(matched_styles[0].layers_, expected_layers);
 
-  Json::Value matched =
-      lynx::devtool::ElementHelper::GetMatchedStylesForNode(element.get());
+  element->MarkAttached();
+  Json::Value matched = ElementHelper::GetMatchedStylesForNode(element.get());
   const Json::Value& layers = matched["matchedCSSRules"][0]["rule"]["layers"];
   ASSERT_EQ(layers.size(), 2U);
   EXPECT_EQ(layers[0]["text"].asString(), "runtime");
@@ -2087,7 +2079,7 @@ TEST_F(ElementHelperTest,
             "20px");
 
   Json::Value matched_after_edit =
-      lynx::devtool::ElementHelper::GetMatchedStylesForNode(element.get());
+      ElementHelper::GetMatchedStylesForNode(element.get());
   const Json::Value& layers_after_edit =
       matched_after_edit["matchedCSSRules"][0]["rule"]["layers"];
   ASSERT_EQ(layers_after_edit.size(), 2U);
@@ -2207,6 +2199,10 @@ TEST_F(ElementHelperTest, InitInlineStyleSheetForInspectorPreservesImportant) {
 }
 
 TEST_F(ElementHelperTest, GetBackGroundColorsOfNodeTest) {
+  Json::Value expected_error(Json::objectValue);
+  expected_error["error"] = "Node is not an Element";
+  EXPECT_EQ(ElementHelper::GetBackGroundColorsOfNode(nullptr), expected_error);
+
   auto comp = std::shared_ptr<lynx::tasm::RadonComponent>(
       new lynx::tasm::RadonComponent(nullptr, 0, nullptr, nullptr, 0, 0, 0));
 
@@ -2214,24 +2210,15 @@ TEST_F(ElementHelperTest, GetBackGroundColorsOfNodeTest) {
   element->SetAttributeHolder(comp.get()->attribute_holder());
   lynx::devtool::ElementInspector::InitForInspector(std::make_tuple(element));
 
-  Json::Value res =
-      lynx::devtool::ElementHelper::GetBackGroundColorsOfNode(nullptr);
-  Json::Value error = Json::Value(Json::ValueType::objectValue);
-  Json::Value content = Json::Value(Json::ValueType::objectValue);
-  error["code"] = Json::Value(-32000);
-  error["message"] = Json::Value("Node is not an Element");
-  content["error"] = error;
-  EXPECT_EQ(res, content);
-
-  Json::Value res2 =
-      lynx::devtool::ElementHelper::GetBackGroundColorsOfNode(element.get());
-  Json::Value content2 = Json::Value(Json::ValueType::objectValue);
-  Json::Value backgroundColors = Json::Value(Json::ValueType::arrayValue);
-  backgroundColors.append("transparent");
-  content2["backgroundColors"] = backgroundColors;
-  content2["computedFontSize"] = "medium";
-  content2["computedFontWeight"] = "normal";
-  EXPECT_EQ(res2, content2);
+  element->MarkAttached();
+  const Json::Value result =
+      ElementHelper::GetBackGroundColorsOfNode(element.get());
+  Json::Value expected(Json::ValueType::objectValue);
+  expected["backgroundColors"] = Json::Value(Json::ValueType::arrayValue);
+  expected["backgroundColors"].append("transparent");
+  expected["computedFontSize"] = "medium";
+  expected["computedFontWeight"] = "normal";
+  EXPECT_EQ(result, expected);
 }
 
 TEST_F(ElementHelperTest, GetOrderedInspectorResetStyleNamesTest) {
