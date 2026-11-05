@@ -52,6 +52,7 @@ import com.lynx.tasm.behavior.ui.LynxBaseUI;
 import com.lynx.tasm.behavior.ui.LynxUI;
 import com.lynx.tasm.behavior.ui.UIBody.UIBodyView;
 import com.lynx.tasm.behavior.ui.UIGroup;
+import com.lynx.tasm.behavior.ui.accessibility.LynxAccessibilityWrapper;
 import com.lynx.tasm.behavior.ui.frame.LynxFrameView;
 import com.lynx.tasm.common.LepusBuffer;
 import com.lynx.tasm.component.DynamicComponentFetcher;
@@ -849,6 +850,12 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
     }
   }
 
+  private boolean isAccessibilityEnabled() {
+    return mLynxContext != null && mLynxContext.isFragmentLayerRenderOn()
+        && (mBodyView == null || !mBodyView.isAccessibilityDisabled())
+        && LynxAccessibilityWrapper.isSystemAccessibilityEnabled(mLynxContext);
+  }
+
   public void putExtraParamsForReportingEvents(final Map<String, Object> params) {
     String eventName = "LynxTemplateRender.putExtraParamsForReportEvents";
     onTraceEventBegin(eventName);
@@ -1086,7 +1093,8 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
         mLongTaskMonitorEnabled == LynxBooleanOption.FALSE, mForceLayoutOnBackgroundThread,
         mEnableUnifiedPipeline, mEmbeddedMode, mLogicExecutor != null, mDebuggable,
         mLynxEngineRef == null ? 0 : mLynxEngineRef.getNativePtr(),
-        mMainThreadModuleFactory != null ? mMainThreadModuleFactory : null);
+        mMainThreadModuleFactory != null ? mMainThreadModuleFactory : null,
+        isAccessibilityEnabled());
 
     lynxUIRenderer.attachNativeFacade(mNativeFacade);
     lynxUIRenderer.setLynxEngineForPlatformContextRef(mNativePtr);

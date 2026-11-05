@@ -28,7 +28,7 @@ final class LynxJNI {
       Object tasmPlatformInvoker, long whiteboard, long uiDelegate, boolean useInvokeUIMethod,
       boolean longTaskMonitorDisabled, boolean forceLayoutOnBackgroundThread,
       boolean enableUnifiedPipeline, int embeddedMode, boolean has_logic_executor,
-      boolean debuggable, long enginePtr, Object moduleFactory);
+      boolean debuggable, long enginePtr, Object moduleFactory, boolean accessibilityEnabled);
 
   static native void nativeRebuildLynxEngine(
       long ptr, long lifecycle, long uiDelegate, Object tasmPlatformInvoker, Object moduleFactory);

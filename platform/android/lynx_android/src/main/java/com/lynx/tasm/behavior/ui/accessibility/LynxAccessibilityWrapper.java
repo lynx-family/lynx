@@ -9,15 +9,15 @@ import static com.lynx.jsbridge.LynxAccessibilityModule.MSG_MUTATION_STYLES;
 import static com.lynx.tasm.behavior.ui.accessibility.LynxAccessibilityMutationHelper.MUTATION_ACTION_STYLE_UPDATE;
 
 import android.app.Service;
+import android.content.Context;
 import android.graphics.Rect;
 import android.os.Build;
-import android.text.Layout;
 import android.view.MotionEvent;
 import android.view.View;
-import android.view.ViewGroup;
 import android.view.accessibility.AccessibilityManager;
 import android.view.accessibility.AccessibilityNodeProvider;
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.core.view.ViewCompat;
 import com.lynx.react.bridge.Callback;
 import com.lynx.react.bridge.JavaOnlyArray;
@@ -35,7 +35,6 @@ import com.lynx.tasm.behavior.ui.LynxAccessibilityNodeProvider;
 import com.lynx.tasm.behavior.ui.LynxBaseUI;
 import com.lynx.tasm.behavior.ui.UIBody;
 import com.lynx.tasm.behavior.ui.text.FlattenUIText;
-import com.lynx.tasm.behavior.ui.text.IUIText;
 import com.lynx.tasm.behavior.ui.text.UIText;
 import java.lang.ref.WeakReference;
 
@@ -126,11 +125,12 @@ public class LynxAccessibilityWrapper implements LynxAccessibilityStateHelper.On
       mAccessibilityManager = (AccessibilityManager) uiBody.getLynxContext().getSystemService(
           Service.ACCESSIBILITY_SERVICE);
     }
-    if (mIsLazyInit) {
-      // Note: if embedded mode is on, we only construct a11y state helper to monitor system a11y
-      // state.
-      mStateHelper = new LynxAccessibilityStateHelper(mAccessibilityManager, this);
-    } else {
+    if (mIsLazyInit || (lynxContext != null && lynxContext.isFragmentLayerRenderOn())) {
+      // Note: if embedded mode is on or enable fragment layer render, we only construct a11y state
+      // helper to monitor system a11y state.
+      ensureAccessibilityStateListener();
+    }
+    if (!mIsLazyInit) {
       LLog.i(TAG, "Construct LynxAccessibilityNodeProvider and set default delegate.");
       createDefaultA11yDelegate(uiBody);
     }
@@ -166,9 +166,7 @@ public class LynxAccessibilityWrapper implements LynxAccessibilityStateHelper.On
         if (uiBody == null || uiBody.getBodyView() == null || mAccessibilityManager == null) {
           return;
         }
-        if (mStateHelper == null) {
-          mStateHelper = new LynxAccessibilityStateHelper(mAccessibilityManager, this);
-        }
+        ensureAccessibilityStateListener();
         if (mMutationHelper == null) {
           mMutationHelper = new LynxAccessibilityMutationHelper();
         }
@@ -305,6 +303,13 @@ public class LynxAccessibilityWrapper implements LynxAccessibilityStateHelper.On
   public void onDestroy() {
     if (mStateHelper != null) {
       mStateHelper.removeAllListeners();
+      mStateHelper = null;
+    }
+  }
+
+  public void ensureAccessibilityStateListener() {
+    if (mStateHelper == null) {
+      mStateHelper = new LynxAccessibilityStateHelper(mAccessibilityManager, this);
     }
   }
 
@@ -435,6 +440,15 @@ public class LynxAccessibilityWrapper implements LynxAccessibilityStateHelper.On
   public boolean shouldHandleA11yMutation() {
     return mConfigEnableA11yIDMutationObserver && isSystemAccessibilityEnable()
         && (enableDelegate() || enableHelper());
+  }
+
+  public static boolean isSystemAccessibilityEnabled(@Nullable Context context) {
+    if (context == null) {
+      return false;
+    }
+    AccessibilityManager manager =
+        (AccessibilityManager) context.getSystemService(Context.ACCESSIBILITY_SERVICE);
+    return manager != null && manager.isEnabled() && manager.isTouchExplorationEnabled();
   }
 
   /**

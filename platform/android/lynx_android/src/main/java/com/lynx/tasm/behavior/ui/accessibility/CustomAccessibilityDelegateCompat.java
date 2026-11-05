@@ -4,7 +4,6 @@
 
 package com.lynx.tasm.behavior.ui.accessibility;
 
-import static androidx.core.view.ViewCompat.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS;
 import static androidx.core.view.accessibility.AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_ACCESSIBILITY_FOCUS;
 import static androidx.core.view.accessibility.AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_CLICK;
 import static com.lynx.tasm.behavior.ui.accessibility.LynxAccessibilityWrapper.ACCESSIBILITY_ELEMENT_DEFAULT;
@@ -30,7 +29,6 @@ import com.lynx.tasm.behavior.ui.UIShadowProxy;
 import com.lynx.tasm.event.EventsListener;
 import com.lynx.tasm.event.LynxDetailEvent;
 import com.lynx.tasm.event.LynxTouchEvent;
-import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -50,8 +48,7 @@ public class CustomAccessibilityDelegateCompat extends AccessibilityDelegateComp
 
   private static List<Integer> idList;
 
-  /** Reference of host ui */
-  private WeakReference<LynxUI> mWeakUI;
+  private final ILynxAccessibilityNodeHost mNodeHost;
 
   /** The node bounds in screen coordinates. */
   private Rect mGlobalBoundRect = new Rect(INVALID_BOUNDS);
@@ -60,20 +57,20 @@ public class CustomAccessibilityDelegateCompat extends AccessibilityDelegateComp
   private Rect mParentBoundRect = new Rect(INVALID_BOUNDS);
 
   public CustomAccessibilityDelegateCompat(LynxUI ui) {
-    if (ui == null || ui.getView() == null) {
-      LLog.e(TAG, "Construct with null ui or view");
+    this(new LynxUIAccessibilityNodeHost(ui));
+  }
+
+  CustomAccessibilityDelegateCompat(ILynxAccessibilityNodeHost nodeHost) {
+    mNodeHost = nodeHost;
+    View view = nodeHost != null ? nodeHost.getView() : null;
+    if (view == null) {
+      LLog.e(TAG, "Construct with null accessibility node or view");
       return;
     }
-    mWeakUI = new WeakReference<>(ui);
-    boolean isImportantForAccessibility = false;
     LynxAccessibilityHelper helper = getLynxAccessibilityHelper();
-    if (helper != null) {
-      // When initialize delegate, we should use ACCESSIBILITY_ELEMENT_DEFAULT which can apply
-      // global config enableAccessibilityElement to the view.
-      isImportantForAccessibility =
-          helper.isImportantForAccessibility(ACCESSIBILITY_ELEMENT_DEFAULT);
-    }
-    ViewCompat.setImportantForAccessibility(ui.getView(),
+    boolean isImportantForAccessibility =
+        helper != null && helper.isImportantForAccessibility(ACCESSIBILITY_ELEMENT_DEFAULT);
+    ViewCompat.setImportantForAccessibility(view,
         isImportantForAccessibility ? ViewCompat.IMPORTANT_FOR_ACCESSIBILITY_YES
                                     : ViewCompat.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
   }
@@ -91,18 +88,17 @@ public class CustomAccessibilityDelegateCompat extends AccessibilityDelegateComp
     if (wrapper == null) {
       return;
     }
-    if (mWeakUI != null && mWeakUI.get() != null && wrapper.enableHelper()) {
-      LynxUI ui = mWeakUI.get();
-      LynxAccessibilityHelper helper = getLynxAccessibilityHelper();
-      final boolean isImportant = helper.isImportantForAccessibility(ui);
-      final CharSequence label = ui.getAccessibilityLabel();
-      final boolean isClickable = isClickableUI();
+    if (mNodeHost != null && mNodeHost.getView() != null && wrapper.enableHelper()) {
+      final boolean isImportant = mNodeHost.isImportantForAccessibility();
+      final CharSequence label = mNodeHost.getAccessibilityLabel();
+      final boolean isClickable = isClickableHost();
       info.setScreenReaderFocusable(isImportant);
-      info.setContentDescription(
-          isImportant ? (concatA11yStatusAndLabel(ui.getAccessibilityStatus(), label)) : null);
+      info.setContentDescription(isImportant
+              ? (concatA11yStatusAndLabel(mNodeHost.getAccessibilityStatus(), label))
+              : null);
       info.setText(isImportant ? label : null);
       info.setClickable(isClickable);
-      ArrayList<String> customActions = ui.getAccessibilityActions();
+      ArrayList<String> customActions = mNodeHost.getAccessibilityActions();
       if (customActions != null) {
         int index = 0;
         for (String name : customActions) {
@@ -123,12 +119,11 @@ public class CustomAccessibilityDelegateCompat extends AccessibilityDelegateComp
         info.removeAction(ACTION_ACCESSIBILITY_FOCUS);
         info.setVisibleToUser(false);
       }
-
       info.getBoundsInScreen(mGlobalBoundRect);
       info.getBoundsInParent(mParentBoundRect);
-      setTraversalOrder(ui, info);
-      setTraitsIfNeeded(ui, info);
-      setRoleDescriptionIfNeeded(ui, info);
+      setTraversalOrderIfNeeded(info);
+      setTraitsIfNeeded(info);
+      setRoleDescriptionIfNeeded(info);
     }
     if (DEBUG) {
       LLog.i(TAG,
@@ -163,22 +158,22 @@ public class CustomAccessibilityDelegateCompat extends AccessibilityDelegateComp
   @Override
   public boolean performAccessibilityAction(View host, int action, Bundle args) {
     boolean res = super.performAccessibilityAction(host, action, args);
+    if (mNodeHost == null || mNodeHost.getView() == null) {
+      return res;
+    }
     if (action == ACTION_CLICK.getId()) {
       res = fireActionClick();
-    } else if (action == ACTION_ACCESSIBILITY_FOCUS.getId()
-        && getLynxAccessibilityWrapper() != null) {
-      // Notify FE when an accessibility element focused.
-      getLynxAccessibilityWrapper().onAccessibilityFocused(-1, mWeakUI.get());
+    } else if (action == ACTION_ACCESSIBILITY_FOCUS.getId()) {
+      mNodeHost.onAccessibilityFocused();
     } else {
-      ArrayList<String> actions = mWeakUI.get().getAccessibilityActions();
+      ArrayList<String> actions = mNodeHost.getAccessibilityActions();
       if (actions != null) {
         int index = 0;
         for (String name : actions) {
           if (action == genA11yCustomActionID(index++)) {
-            LynxDetailEvent event =
-                new LynxDetailEvent(mWeakUI.get().getSign(), "accessibilityaction");
+            LynxDetailEvent event = new LynxDetailEvent(mNodeHost.getSign(), "accessibilityaction");
             event.addDetail("name", name);
-            mWeakUI.get().getLynxContext().getEventEmitter().sendCustomEvent(event);
+            mNodeHost.getLynxContext().getEventEmitter().sendCustomEvent(event);
             break;
           }
         }
@@ -215,9 +210,9 @@ public class CustomAccessibilityDelegateCompat extends AccessibilityDelegateComp
   /**
    * Set the accessibility-traits to the accessibility node info.
    */
-  private void setTraitsIfNeeded(LynxUI ui, AccessibilityNodeInfoCompat info) {
-    if (ui != null && info != null) {
-      LynxAccessibilityHelper.LynxAccessibilityTraits traits = ui.getAccessibilityTraits();
+  private void setTraitsIfNeeded(AccessibilityNodeInfoCompat info) {
+    if (mNodeHost != null && info != null) {
+      LynxAccessibilityHelper.LynxAccessibilityTraits traits = mNodeHost.getAccessibilityTraits();
       info.setClassName(LynxAccessibilityHelper.LynxAccessibilityTraits.getValue(traits));
       if (traits == LynxAccessibilityHelper.LynxAccessibilityTraits.NONE) {
         info.setRoleDescription("");
@@ -235,13 +230,22 @@ public class CustomAccessibilityDelegateCompat extends AccessibilityDelegateComp
     }
   };
 
-  private void setRoleDescriptionIfNeeded(LynxUI ui, AccessibilityNodeInfoCompat info) {
-    if (ui != null && info != null) {
-      String description = ui.getAccessibilityRoleDescription();
+  /**
+   * Apply the host's accessibility-role-description to the accessibility node info when provided.
+   * Map supported role names, such as "button" and "switch", to Android widget class names.
+   * Use other values as custom role descriptions.
+   *
+   * @param info node info of the current host
+   */
+  private void setRoleDescriptionIfNeeded(AccessibilityNodeInfoCompat info) {
+    if (mNodeHost != null && info != null) {
+      String description = mNodeHost.getAccessibilityRoleDescription();
       if (description != null) {
         if (mClassNameMap.containsKey(description)) {
+          // Map roles such as "button" and "switch" to Android widget class names.
           info.setClassName(mClassNameMap.get(description));
         } else {
+          // Set the custom role description.
           info.setRoleDescription(description);
         }
       }
@@ -251,13 +255,19 @@ public class CustomAccessibilityDelegateCompat extends AccessibilityDelegateComp
   /**
    * If ui has props about box-shadow, we will create UIShadowProxy whose ShadowView has the same
    * dimension with parent ui. As a result, the screen reader always accesses children of the ui
-   * with box-shadow first. Here we should invoke setTraversalOrder() with the accessibilityNodeInfo
-   * to make sure not preferentially visited.
+   * with box-shadow first. Here we should invoke setTraversalOrderIfNeeded() with the
+   * accessibilityNodeInfo to make sure not preferentially visited.
    *
-   * @param ui current ui
    * @param info node info of the current ui
    */
-  private void setTraversalOrder(@NonNull LynxUI ui, @NonNull AccessibilityNodeInfoCompat info) {
+  private void setTraversalOrderIfNeeded(@NonNull AccessibilityNodeInfoCompat info) {
+    if (!(mNodeHost instanceof LynxUIAccessibilityNodeHost)) {
+      return;
+    }
+    LynxUI ui = ((LynxUIAccessibilityNodeHost) mNodeHost).getLynxUI();
+    if (ui == null) {
+      return;
+    }
     LynxContext context = ui.getLynxContext();
     View host = ui.getView();
     if (context != null && host != null && context.getUIBody() != null) {
@@ -295,37 +305,34 @@ public class CustomAccessibilityDelegateCompat extends AccessibilityDelegateComp
    */
   private boolean fireActionClick() {
     LynxAccessibilityWrapper wrapper = getLynxAccessibilityWrapper();
-    if (mWeakUI != null && mWeakUI.get() != null && wrapper != null && wrapper.enableHelper()) {
-      LynxUI ui = mWeakUI.get();
-      if (!mGlobalBoundRect.equals(INVALID_BOUNDS) && !mParentBoundRect.equals(INVALID_BOUNDS)) {
-        LynxTouchEvent.Point globalPoint =
-            new LynxTouchEvent.Point(mGlobalBoundRect.centerX(), mGlobalBoundRect.centerY());
-        LynxTouchEvent.Point localPoint =
-            new LynxTouchEvent.Point(mParentBoundRect.centerX(), mParentBoundRect.centerY());
-        if (ui.getEvents() != null) {
-          final Map<String, EventsListener> events = ui.getEvents();
-          boolean consumeActionClick = false;
-          if (events.containsKey(EVENT_TAP)) {
-            ui.getLynxContext().getEventEmitter().sendTouchEvent(
-                new LynxTouchEvent(ui.getSign(), EVENT_TAP, localPoint, localPoint, globalPoint));
-            consumeActionClick = true;
-          }
-          if (events.containsKey(EVENT_CLICK)) {
-            ui.getLynxContext().getEventEmitter().sendTouchEvent(
-                new LynxTouchEvent(ui.getSign(), EVENT_CLICK, localPoint, localPoint, globalPoint));
-            consumeActionClick = true;
-          }
-          return consumeActionClick;
+    if (mNodeHost != null && wrapper != null && wrapper.enableHelper()
+        && !mGlobalBoundRect.equals(INVALID_BOUNDS) && !mParentBoundRect.equals(INVALID_BOUNDS)) {
+      LynxTouchEvent.Point globalPoint =
+          new LynxTouchEvent.Point(mGlobalBoundRect.centerX(), mGlobalBoundRect.centerY());
+      LynxTouchEvent.Point localPoint =
+          new LynxTouchEvent.Point(mParentBoundRect.centerX(), mParentBoundRect.centerY());
+      Map<String, EventsListener> events = mNodeHost.getEvents();
+      if (events != null) {
+        boolean consumeActionClick = false;
+        if (events.containsKey(EVENT_TAP)) {
+          mNodeHost.getLynxContext().getEventEmitter().sendTouchEvent(new LynxTouchEvent(
+              mNodeHost.getSign(), EVENT_TAP, localPoint, localPoint, globalPoint));
+          consumeActionClick = true;
         }
+        if (events.containsKey(EVENT_CLICK)) {
+          mNodeHost.getLynxContext().getEventEmitter().sendTouchEvent(new LynxTouchEvent(
+              mNodeHost.getSign(), EVENT_CLICK, localPoint, localPoint, globalPoint));
+          consumeActionClick = true;
+        }
+        return consumeActionClick;
       }
     }
     return false;
   }
 
-  private boolean isClickableUI() {
-    LynxUI ui = getLynxUI();
-    return ui != null && ui.getEvents() != null
-        && (ui.getEvents().containsKey(EVENT_CLICK) || ui.getEvents().containsKey(EVENT_TAP));
+  private boolean isClickableHost() {
+    Map<String, EventsListener> events = mNodeHost != null ? mNodeHost.getEvents() : null;
+    return events != null && (events.containsKey(EVENT_CLICK) || events.containsKey(EVENT_TAP));
   }
 
   private LynxAccessibilityHelper getLynxAccessibilityHelper() {
@@ -337,19 +344,7 @@ public class CustomAccessibilityDelegateCompat extends AccessibilityDelegateComp
   }
 
   private LynxAccessibilityWrapper getLynxAccessibilityWrapper() {
-    if (getLynxUI() != null) {
-      LynxContext context = getLynxUI().getLynxContext();
-      if (context != null) {
-        return context.getLynxAccessibilityWrapper();
-      }
-    }
-    return null;
-  }
-
-  private LynxUI getLynxUI() {
-    if (mWeakUI != null && mWeakUI.get() != null) {
-      return mWeakUI.get();
-    }
-    return null;
+    LynxContext context = mNodeHost != null ? mNodeHost.getLynxContext() : null;
+    return context != null ? context.getLynxAccessibilityWrapper() : null;
   }
 }
