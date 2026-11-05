@@ -137,9 +137,16 @@ struct PageOptions {
 
   double GetFirstTimeoutFactor() const { return first_timeout_factor_; }
 
+  void SetAccessibilityEnabled(bool enabled) {
+    accessibility_enabled_ = enabled;
+  }
+
+  bool IsAccessibilityEnabled() const { return accessibility_enabled_; }
+
  private:
   int32_t instance_id_{kUnknownInstanceID};
   bool debuggable_{false};
+  bool accessibility_enabled_{false};
   bool long_task_disabled_{false};
   EmbeddedMode embedded_mode_{UNSET};
   bool has_logic_executor_{false};
