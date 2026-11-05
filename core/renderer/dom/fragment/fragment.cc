@@ -78,7 +78,8 @@ bool Fragment::CreateLayerIfNeeded(const fml::RefPtr<PropBundle>& init_data) {
         element()->is_component())) &&
       element()->TendToFlatten() && !custom_draw_requires_layer &&
       !element()->computed_css_style()->GetClipPath();
-  if (can_flatten_without_platform_renderer) {
+  if (can_flatten_without_platform_renderer &&
+      !element_manager()->GetPageOptions().IsAccessibilityEnabled()) {
     // If the fragment is a view, text, image, or component, and it tends to
     // flatten, then it does not need to be layerized. The page must keep its
     // platform renderer because it is the root of the PlatformRenderer tree.

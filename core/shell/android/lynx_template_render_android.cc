@@ -296,7 +296,8 @@ jlong Create(JNIEnv* env, jclass jcaller, jlong view_id,
              jboolean force_layout_on_background_thread,
              jboolean enable_unified_pipeline, jint embedded_mode,
              jboolean has_logic_executor, jboolean debuggable,
-             jlong engine_wrapper_ptr, jobject module_factory) {
+             jlong engine_wrapper_ptr, jobject module_factory,
+             jboolean accessibility_enabled) {
   auto* ui_delegate =
       reinterpret_cast<lynx::tasm::UIDelegate*>(ui_delegate_ptr);
 
@@ -348,6 +349,7 @@ jlong Create(JNIEnv* env, jclass jcaller, jlong view_id,
       static_cast<lynx::tasm::EmbeddedMode>(embedded_mode));
   shell_option.page_options_.SetDebuggable(debuggable);
   shell_option.page_options_.SetHasLogicExecutor(has_logic_executor);
+  shell_option.page_options_.SetAccessibilityEnabled(accessibility_enabled);
 
   std::shared_ptr<lynx::tasm::WhiteBoard> white_board = nullptr;
   if (white_board_ptr != 0) {
