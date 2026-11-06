@@ -680,7 +680,11 @@ void ViewContext::SetAttribute(int id, const char* attr,
 void ViewContext::BeforeSetAttribute(int id,
                                      const clay::Value::Map& attributes) {
   FIND_VIEW_WITH_ID_OR_RET;
-  view->BeforeSetAttribute(attributes);
+  if (view->Is<ListContainerWrapper>()) {
+    static_cast<ListContainerWrapper*>(view)->BeforeSetAttribute(attributes);
+  } else {
+    view->BeforeSetAttribute(attributes);
+  }
 }
 
 const clay::ViewportMetrics& ViewContext::GetViewportMetrics() const {
@@ -792,7 +796,9 @@ void ViewContext::UpdateNodeReadyPatching(
   for (auto id : ready_ids) {
     auto view = FindViewByViewId(id);
     if (view) {
-      view->OnLayoutFinish();
+      if (view->Is<NativeView>()) {
+        static_cast<NativeView*>(view)->OnLayoutFinish();
+      }
       view->OnNodeReady();
       if (intersection_manager) {
         intersection_manager->ReconcileExposureForTarget(view);
@@ -1050,8 +1056,8 @@ void ViewContext::FinishLayoutOperation(int child_view_id, int parent_view_id) {
   auto parent = view_map_.find(parent_view_id);
   if (parent != view_map_.end() && parent->second->Is<ListContainerWrapper>()) {
     auto child = view_map_.find(child_view_id);
-    parent->second->OnLayoutFinish(child != view_map_.end() ? child->second
-                                                            : nullptr);
+    auto* list = static_cast<ListContainerWrapper*>(parent->second);
+    list->OnLayoutFinish(child != view_map_.end() ? child->second : nullptr);
   }
 }
 

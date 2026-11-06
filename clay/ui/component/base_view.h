@@ -140,7 +140,6 @@ class BaseView : public TypeIdentifiable<BaseView>,
     return GetScrollOffset();
   }
 
-  virtual void OnLayoutFinish() {}
   virtual void OnNodeReady();
 
   void UpdateInlineImageInfo();
@@ -190,8 +189,8 @@ class BaseView : public TypeIdentifiable<BaseView>,
 
   void SetRepaintBoundary(bool repaint_boundary);
   virtual void SetDirection(int type) {}
-  virtual void SetX(float x);
-  virtual void SetY(float y);
+  void SetX(float x);
+  void SetY(float y);
   virtual void SetWidth(float width);
   virtual void SetHeight(float height);
   virtual void SetBound(float left, float top, float width, float height);
@@ -204,21 +203,19 @@ class BaseView : public TypeIdentifiable<BaseView>,
   void SetOverflowWithMask(uint8_t mask, int overflow);
   virtual void SetOverflow(int overflow);
   int GetOverflow() { return overflow_; }
-  virtual void SetBorder(const BordersData& data);
+  void SetBorder(const BordersData& data);
   void OnBorderChanged(const BordersData& data);
 
   void AppendShadow(const Shadow& shadow);
   void SetShadows(std::vector<Shadow>&& shadows);
-  virtual void SetBorderStyle(std::vector<Side> sides,
-                              std::vector<BorderStyleType> styles);
+  void SetBorderStyle(std::vector<Side> sides,
+                      std::vector<BorderStyleType> styles);
   virtual void SetBorderWidth(std::vector<Side> sides,
                               std::vector<float> widths);
-  virtual void SetBorderColor(std::vector<Side> sides,
-                              std::vector<uint32_t> colors);
-  virtual void SetBorderRadius(const FloatSize& left_top,
-                               const FloatSize& right_top,
-                               const FloatSize& right_bottom,
-                               const FloatSize& left_bottom);
+  void SetBorderColor(std::vector<Side> sides, std::vector<uint32_t> colors);
+  void SetBorderRadius(const FloatSize& left_top, const FloatSize& right_top,
+                       const FloatSize& right_bottom,
+                       const FloatSize& left_bottom);
   void SetBorderRadius(size_t index, const std::vector<Length>& array);
   void SetCSSBorderRadius(size_t index, const clay::Value::Array& array);
   bool IsDelayDestroy() { return delay_destroy_; }
@@ -327,7 +324,7 @@ class BaseView : public TypeIdentifiable<BaseView>,
   virtual void NotifyLowMemory() {}
 
   virtual void SetAttribute(const char* attr, const clay::Value& value);
-  virtual void BeforeSetAttribute(const clay::Value::Map& attributes);
+  void BeforeSetAttribute(const clay::Value::Map& attributes);
   virtual void AddEventCallback(const char* event);
 
   // Gesture handler methods
@@ -623,9 +620,6 @@ class BaseView : public TypeIdentifiable<BaseView>,
 
   AnimationHandler* GetAnimationHandler();
 
-  // Non-pure default implementation is in base_view.cc.
-  virtual void OnLayoutFinish(BaseView* view);
-
   float FromLogical(float value) const;
   float ToLogical(float value) const;
 
@@ -671,14 +665,13 @@ class BaseView : public TypeIdentifiable<BaseView>,
   fml::RefPtr<SemanticsNode> GetSemantics() const { return semantics_; }
   Transform AccumulateTransformFromView(BaseView* view) const;
   // Prepre SemanticsNode for each BaseView.
-  virtual void PrepareSemantics(
-      fml::RefPtr<SemanticsNode> parent_node,
-      std::vector<fml::RefPtr<SemanticsNode>>& result,
-      const std::vector<std::string>& ancestor_a11y_elements);
+  void PrepareSemantics(fml::RefPtr<SemanticsNode> parent_node,
+                        std::vector<fml::RefPtr<SemanticsNode>>& result,
+                        const std::vector<std::string>& ancestor_a11y_elements);
   // Some views may need to dispatch tap/long_press action in clay.
-  virtual void OnA11yTap() {}
-  virtual void OnA11yLongPress() {}
-  virtual std::u16string GetAccessibilityLabel() const;
+  void OnA11yTap() {}
+  void OnA11yLongPress() {}
+  std::u16string GetAccessibilityLabel() const;
 #endif
 
  protected:
@@ -689,6 +682,8 @@ class BaseView : public TypeIdentifiable<BaseView>,
   friend class BackgroundEventView;
 
   BaseViewAnimationMutator* GetAnimationMutator();
+
+  virtual BaseView* GetBorderTarget() { return this; }
 
   void DestroyChildrenRecursively(BaseView* view);
   void ResetGestureHandlerState();
@@ -704,7 +699,6 @@ class BaseView : public TypeIdentifiable<BaseView>,
   void RunAfterBoundsTransitionEnd(std::function<void()> task);
 #endif
   void ScrollToFocus();
-  virtual void ScrollChildViewToVisible(const FloatRect& rect) {}
   int GetCurrentImageLoaderToken() const { return bg_image_loader_token_; }
   int GetCurrentMaskImageLoaderToken() const {
     return mask_image_loader_token_;

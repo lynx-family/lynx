@@ -551,10 +551,9 @@ class PageView : public BaseView,
   void CompositeFrame();
 #ifdef ENABLE_ACCESSIBILITY
   void FlushSemantics();
-  void PrepareSemantics(
-      fml::RefPtr<SemanticsNode> parent_node,
-      std::vector<fml::RefPtr<SemanticsNode>>& result,
-      const std::vector<std::string>& ancestor_a11y_elements) override;
+  void PrepareSemantics(fml::RefPtr<SemanticsNode> parent_node,
+                        std::vector<fml::RefPtr<SemanticsNode>>& result,
+                        const std::vector<std::string>& ancestor_a11y_elements);
   void SendUpdatedSemantics(const SemanticsUpdateNodes& update_nodes);
 #endif
   void RequestNewFrame() override;

@@ -111,7 +111,7 @@ class TextView : public WithTypeInfo<TextView, BaseTextView>,
   }
 
 #ifdef ENABLE_ACCESSIBILITY
-  std::u16string GetAccessibilityLabel() const override;
+  std::u16string GetAccessibilityLabel() const;
 #endif
 
   RenderText* GetRenderText();

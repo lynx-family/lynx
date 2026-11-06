@@ -77,10 +77,7 @@ class ListContainerView : public WithTypeInfo<ListContainerView, ScrollView>,
   void CalculateOverFlow() override;
   void OnOverscroll(FloatPoint prev_overscroll_offset) override;
 #ifdef ENABLE_ACCESSIBILITY
-  void PrepareSemantics(
-      fml::RefPtr<SemanticsNode> parent_node,
-      std::vector<fml::RefPtr<SemanticsNode>>& result,
-      const std::vector<std::string>& ancestor_a11y_elements) override;
+  std::vector<BaseView*> GetChildrenInSemanticsOrder() const;
 #endif
   bool OnScrollToMiddle(BaseView* target_view);
 
@@ -97,7 +94,7 @@ class ListContainerView : public WithTypeInfo<ListContainerView, ScrollView>,
   void DidScroll() override;
   void DidUpdateAttributes() override;
 
-  void OnLayoutFinish(BaseView* view) override;
+  void OnLayoutFinish(BaseView* view);
   void InsertListItemPaintingNodeInternal(BaseView* view);
 
   void OnScrollStatusChange(ScrollStatus old_status) override;

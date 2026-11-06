@@ -20,7 +20,7 @@ class ListContainerWrapper
   ListContainerWrapper(int32_t id, PageView* page_view);
 
   void SetAttribute(const char* attr_c, const clay::Value& value) override;
-  void BeforeSetAttribute(const clay::Value::Map& attributes) override;
+  void BeforeSetAttribute(const clay::Value::Map& attributes);
   void DidUpdateAttributes() override;
 
   void UpdateContentOffsetForListContainer(float content_size,
@@ -30,6 +30,7 @@ class ListContainerWrapper
   void RemoveListItemPaintingNode(BaseView* view);
 
   void UpdateScrollInfo(bool smooth, float estimated_offset, bool scrolling);
+  void OnLayoutFinish(BaseView* view);
 
 #define UI_METHOD_LIST_DECLARATION(V) \
   V(scrollToPosition)                 \
@@ -66,7 +67,6 @@ class ListContainerWrapper
   void OnScrollToPosition(int position, float offset, int align,
                           bool smooth) override;
   void OnScrollStopped() override;
-  void OnLayoutFinish(BaseView* view) override;
   void OnScrollByListContainer(float offset_x, float offset_y, float original_x,
                                float original_y) override;
 

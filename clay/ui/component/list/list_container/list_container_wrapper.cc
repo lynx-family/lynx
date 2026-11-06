@@ -325,8 +325,8 @@ void ListContainerWrapper::getVisibleCells(
 
 void ListContainerWrapper::WillUpdateScrollbar() {}
 
-void ListContainerWrapper::OnLayoutFinish(clay::BaseView* view) {
-  view_->OnLayoutFinish(view);
+void ListContainerWrapper::OnLayoutFinish(BaseView* view) {
+  GetListContainerView()->OnLayoutFinish(view);
 }
 
 void ListContainerWrapper::UpdateScrollInfo(bool smooth, float estimated_offset,
