@@ -42,16 +42,8 @@ class ScrollbarWrapper : public BaseView, public ScrollbarView::Delegate {
 
   void SetPaddings(float padding_left, float padding_top, float padding_right,
                    float padding_bottom) override;
-  void SetBorder(const BordersData& data) override;
-  void SetBorderStyle(std::vector<Side> sides,
-                      std::vector<BorderStyleType> styles) override;
   void SetBorderWidth(std::vector<Side> sides,
                       std::vector<float> widths) override;
-  void SetBorderColor(std::vector<Side> sides,
-                      std::vector<uint32_t> colors) override;
-  void SetBorderRadius(const FloatSize& left_top, const FloatSize& right_top,
-                       const FloatSize& right_bottom,
-                       const FloatSize& left_bottom) override;
 
   void SetBackground(const BackgroundData& background) override;
 
@@ -83,6 +75,7 @@ class ScrollbarWrapper : public BaseView, public ScrollbarView::Delegate {
  protected:
   void SetScrollbarAttribute(KeywordID kw, const char* attr_c,
                              const clay::Value& value);
+  BaseView* GetBorderTarget() override { return view_; }
   void OnDestroy() override;
   void GestureDetectorDidSet() override;
 

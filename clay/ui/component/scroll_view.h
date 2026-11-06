@@ -138,6 +138,7 @@ class ScrollView : public WithTypeInfo<ScrollView, NestedScrollable>,
 
  private:
   static constexpr float kDefaultThreshold = 0.f;
+  friend class BaseView;
   friend class ScrollWrapper;
   friend class ListContainerWrapper;
 
@@ -147,7 +148,7 @@ class ScrollView : public WithTypeInfo<ScrollView, NestedScrollable>,
   void NotifyContentSizeChanged(const FloatSize& new_size);
   void StartSmoothScroll();
 
-  void ScrollChildViewToVisible(const FloatRect&) override;
+  void ScrollChildViewToVisible(const FloatRect& rect);
   void ScrollChildViewToMiddle(const FloatRect& rect);
   void Invalidate() override;
 

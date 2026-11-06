@@ -348,14 +348,7 @@ void ListContainerView::UpdateScrollInfo(bool smooth, float estimated_offset,
 }
 
 #ifdef ENABLE_ACCESSIBILITY
-void ListContainerView::PrepareSemantics(
-    fml::RefPtr<SemanticsNode> parent_node,
-    std::vector<fml::RefPtr<SemanticsNode>>& result,
-    const std::vector<std::string>& ancestor_a11y_elements) {
-  FML_DCHECK(GetSemanticsOwner() &&
-             GetSemanticsOwner()->NeedRebuildSemanticsTree());
-  FML_DCHECK(Parent());
-
+std::vector<BaseView*> ListContainerView::GetChildrenInSemanticsOrder() const {
   struct Entry {
     unsigned index;
     size_t sibling;
@@ -393,8 +386,7 @@ void ListContainerView::PrepareSemantics(
     }
   }
 
-  PrepareSemanticsWithChildren(ordered_children, parent_node, result,
-                               ancestor_a11y_elements);
+  return ordered_children;
 }
 #endif
 
