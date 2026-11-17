@@ -20,8 +20,8 @@
 
 #include <vector>
 
-#include "line_metrics.h"
-#include "paragraph_style.h"
+#include "clay/third_party/txt/src/txt/line_metrics.h"
+#include "clay/third_party/txt/src/txt/paragraph_style.h"
 #include "skity/geometry/rect.hpp"
 
 class SkCanvas;
@@ -181,6 +181,13 @@ class Paragraph {
   virtual Range<size_t> GetWordBoundary(size_t offset) = 0;
 
   virtual std::vector<LineMetrics>& GetLineMetrics() = 0;
+
+  // Returns range boxes for layout and inline text decorations.
+  virtual std::vector<TextBox> GetRectsForLayoutRange(size_t start,
+                                                      size_t end) {
+    return GetRectsForRange(start, end, RectHeightStyle::kTight,
+                            RectWidthStyle::kTight);
+  }
 };
 
 }  // namespace txt

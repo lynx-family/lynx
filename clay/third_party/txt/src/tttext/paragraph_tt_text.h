@@ -91,6 +91,12 @@ class ParagraphTTText : public Paragraph {
       RectHeightStyle rect_height_style,
       RectWidthStyle rect_width_style) override;
 
+  std::vector<TextBox> GetRectsForLayoutRange(size_t start,
+                                              size_t end) override {
+    return GetRectsForRange(start, end, RectHeightStyle::kMax,
+                            RectWidthStyle::kMax);
+  }
+
   std::vector<TextBox> GetRectsForPlaceholders() override;
 
   PositionWithAffinity GetGlyphPositionAtCoordinate(double dx,
@@ -124,6 +130,8 @@ class ParagraphTTText : public Paragraph {
   friend class ParagraphTTTextTest_KeepsIndexesInSyncForEmbeddedNull_Test;
   friend class
       ParagraphTTTextTest_DefaultPlaceholderUsesAlphabeticBaseline_Test;
+  friend class
+      ParagraphTTTextTest_NormalAndTightRectsShareParagraphCoordinates_Test;
 
   std::shared_ptr<FontCollection> font_collection_;
 #ifdef ENABLE_SKITY

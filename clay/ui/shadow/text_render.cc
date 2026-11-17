@@ -117,16 +117,13 @@ static bool InlineTruncationTextBoxesFit(txt::Paragraph* paragraph,
     for (const auto& range : inline_text_node->range_in_paragraph_) {
       if (range.end() > range.start()) {
         auto last_boxes =
-            paragraph->GetRectsForRange(range.end() - 1, range.end(),
-                                        txt::Paragraph::RectHeightStyle::kTight,
-                                        txt::Paragraph::RectWidthStyle::kTight);
+            paragraph->GetRectsForLayoutRange(range.end() - 1, range.end());
         if (last_boxes.empty()) {
           return false;
         }
       }
-      auto boxes = paragraph->GetRectsForRange(
-          range.start(), range.end(), txt::Paragraph::RectHeightStyle::kTight,
-          txt::Paragraph::RectWidthStyle::kTight);
+      auto boxes =
+          paragraph->GetRectsForLayoutRange(range.start(), range.end());
       for (const auto& box : boxes) {
         if (!InlineTruncationTextBoxFits(box, layout_width, visible_bottom,
                                          target_line_top, target_line_bottom)) {
@@ -150,9 +147,7 @@ static bool InlineTruncationTextBoxesFit(txt::Paragraph* paragraph,
     if (end_glyph <= start_glyph) {
       return false;
     }
-    auto boxes = paragraph->GetRectsForRange(
-        start_glyph, end_glyph, txt::Paragraph::RectHeightStyle::kTight,
-        txt::Paragraph::RectWidthStyle::kTight);
+    auto boxes = paragraph->GetRectsForLayoutRange(start_glyph, end_glyph);
     if (boxes.empty()) {
       return false;
     }
@@ -942,10 +937,8 @@ void TextRender::HandleInlineTruncation(const MeasureConstraint& constraint,
             cache_paragraph_->GetGlyphPositionAtCoordinate(end_dx, end_dy);
         auto end_glyph_boxes =
             end_glyph_index.position > 0
-                ? cache_paragraph_->GetRectsForRange(
-                      end_glyph_index.position - 1, end_glyph_index.position,
-                      txt::Paragraph::RectHeightStyle::kTight,
-                      txt::Paragraph::RectWidthStyle::kTight)
+                ? cache_paragraph_->GetRectsForLayoutRange(
+                      end_glyph_index.position - 1, end_glyph_index.position)
                 : std::vector<txt::Paragraph::TextBox>{};
         size_t display_glyph_num = end_glyph_index.position;
         if (!end_glyph_boxes.empty()) {
