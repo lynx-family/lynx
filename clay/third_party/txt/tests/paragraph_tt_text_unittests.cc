@@ -7,6 +7,7 @@
 #include "clay/third_party/txt/src/tttext/tttext_index_mapper.h"
 
 #if defined(ENABLE_SKITY)
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <optional>
@@ -188,6 +189,155 @@ TEST(ParagraphTTTextTest, MiddleUsesResolvedFontMetrics) {
       (rect.Top() + rect.Bottom()) / 2.f - paragraph.GetAlphabeticBaseline();
   EXPECT_NEAR(actual_center_from_baseline, expected_center_from_baseline,
               0.01f);
+}
+
+TEST(ParagraphTTTextTest, MapsPlaceholderAlignmentsToExpectedMetrics) {
+  constexpr float kFontSize = 40.f;
+  constexpr float kPlaceholderHeight = 40.f;
+  auto font_collection = CreateFixtureFontCollection();
+  ASSERT_NE(font_collection, nullptr);
+
+  tttext::Style style;
+  tttext::FontDescriptor font_descriptor;
+  font_descriptor.font_family_list_ = {kFixtureFontFamily};
+  font_descriptor.font_style_ = tttext::FontStyle::Bold();
+  style.SetFontDescriptor(font_descriptor);
+  style.SetTextSize(kFontSize);
+
+  const auto font_info = GetFixtureFontInfo(font_collection, style);
+  ASSERT_TRUE(font_info.has_value());
+  const float font_ascent = font_info->GetAscent();
+  const float font_descent = font_info->GetDescent();
+
+  struct AlignmentExpectation {
+    PlaceholderAlignment alignment;
+    float top;
+    float bottom;
+  };
+  const AlignmentExpectation expectations[] = {
+      {PlaceholderAlignment::kAboveBaseline, -kPlaceholderHeight, 0.f},
+      {PlaceholderAlignment::kBelowBaseline, 0.f, kPlaceholderHeight},
+      {PlaceholderAlignment::kTop, font_ascent, font_ascent + kPlaceholderHeight},
+      {PlaceholderAlignment::kBottom, font_descent - kPlaceholderHeight,
+       font_descent},
+  };
+
+  for (const auto& expectation : expectations) {
+    SCOPED_TRACE(static_cast<int>(expectation.alignment));
+    tttext::ParagraphStyle paragraph_style;
+    ParagraphTTText paragraph(font_collection, paragraph_style, nullptr);
+    PlaceholderRun placeholder(20.f, kPlaceholderHeight, expectation.alignment,
+                               TextBaseline::kAlphabetic, 0.f);
+    paragraph.AddPlaceholder(style, placeholder, false);
+    paragraph.Layout(100.f);
+
+    const auto boxes = paragraph.GetRectsForPlaceholders();
+    ASSERT_EQ(boxes.size(), 1u);
+    const auto& rect = boxes.front().rect;
+    const float baseline = paragraph.GetAlphabeticBaseline();
+    EXPECT_NEAR(rect.Top() - baseline, expectation.top, 0.01f);
+    EXPECT_NEAR(rect.Bottom() - baseline, expectation.bottom, 0.01f);
+  }
+}
+
+TEST(ParagraphTTTextTest, SmallHeightTopBottomKeepSignedOffsetsWithoutClamp) {
+  constexpr float kFontSize = 40.f;
+  auto font_collection = CreateFixtureFontCollection();
+  ASSERT_NE(font_collection, nullptr);
+
+  tttext::Style style;
+  tttext::FontDescriptor font_descriptor;
+  font_descriptor.font_family_list_ = {kFixtureFontFamily};
+  font_descriptor.font_style_ = tttext::FontStyle::Bold();
+  style.SetFontDescriptor(font_descriptor);
+  style.SetTextSize(kFontSize);
+
+  const auto font_info = GetFixtureFontInfo(font_collection, style);
+  ASSERT_TRUE(font_info.has_value());
+  const float font_ascent = font_info->GetAscent();
+  const float font_descent = font_info->GetDescent();
+  // Shorter than both the font ascent magnitude and descent, so the Top
+  // descent stays negative and the Bottom ascent stays negative; the
+  // contract keeps signed ascent/descent offsets without clamping to zero.
+  const float kSmallHeight = std::min(-font_ascent, font_descent) * 0.25f;
+  ASSERT_GT(kSmallHeight, 0.f);
+
+  struct AlignmentExpectation {
+    PlaceholderAlignment alignment;
+    float top;
+    float bottom;
+  };
+  const AlignmentExpectation expectations[] = {
+      {PlaceholderAlignment::kTop, font_ascent, font_ascent + kSmallHeight},
+      {PlaceholderAlignment::kBottom, font_descent - kSmallHeight,
+       font_descent},
+  };
+
+  for (const auto& expectation : expectations) {
+    SCOPED_TRACE(static_cast<int>(expectation.alignment));
+    tttext::ParagraphStyle paragraph_style;
+    ParagraphTTText paragraph(font_collection, paragraph_style, nullptr);
+    PlaceholderRun placeholder(20.f, kSmallHeight, expectation.alignment,
+                               TextBaseline::kAlphabetic, 0.f);
+    paragraph.AddPlaceholder(style, placeholder, false);
+    paragraph.Layout(100.f);
+
+    const auto boxes = paragraph.GetRectsForPlaceholders();
+    ASSERT_EQ(boxes.size(), 1u);
+    const auto& rect = boxes.front().rect;
+    const float baseline = paragraph.GetAlphabeticBaseline();
+    EXPECT_NEAR(rect.Top() - baseline, expectation.top, 0.01f);
+    EXPECT_NEAR(rect.Bottom() - baseline, expectation.bottom, 0.01f);
+  }
+
+  // No clamp: a short Top placeholder still reports a negative descent.
+  EXPECT_LT(font_ascent + kSmallHeight, 0.f);
+}
+
+TEST(ParagraphTTTextTest, TopBottomFallBackToHeuristicMetricsWithoutFontInfo) {
+  constexpr float kPlaceholderHeight = 40.f;
+
+  // An unset (zero) text size makes ResolveFontInfo return nullopt while the
+  // paragraph keeps a usable collection; the mapping then falls back to the
+  // height-based heuristic ascent/descent instead of a resolved typeface.
+  auto font_collection = CreateFixtureFontCollection();
+  ASSERT_NE(font_collection, nullptr);
+
+  tttext::Style style;
+  // A zero text size short-circuits ResolveFontInfo to nullopt; the mapping
+  // then falls back to the height-based heuristic ascent/descent.
+  style.SetTextSize(0.f);
+  const float heuristic_ascent = -kPlaceholderHeight * 0.75f;
+  const float heuristic_descent = kPlaceholderHeight * 0.25f;
+
+  struct AlignmentExpectation {
+    PlaceholderAlignment alignment;
+    float top;
+    float bottom;
+  };
+  const AlignmentExpectation expectations[] = {
+      {PlaceholderAlignment::kTop, heuristic_ascent,
+       heuristic_ascent + kPlaceholderHeight},
+      {PlaceholderAlignment::kBottom, heuristic_descent - kPlaceholderHeight,
+       heuristic_descent},
+  };
+
+  for (const auto& expectation : expectations) {
+    SCOPED_TRACE(static_cast<int>(expectation.alignment));
+    tttext::ParagraphStyle paragraph_style;
+    ParagraphTTText paragraph(font_collection, paragraph_style, nullptr);
+    PlaceholderRun placeholder(20.f, kPlaceholderHeight, expectation.alignment,
+                               TextBaseline::kAlphabetic, 0.f);
+    paragraph.AddPlaceholder(style, placeholder, false);
+    paragraph.Layout(100.f);
+
+    const auto boxes = paragraph.GetRectsForPlaceholders();
+    ASSERT_EQ(boxes.size(), 1u);
+    const auto& rect = boxes.front().rect;
+    const float baseline = paragraph.GetAlphabeticBaseline();
+    EXPECT_NEAR(rect.Top() - baseline, expectation.top, 0.01f);
+    EXPECT_NEAR(rect.Bottom() - baseline, expectation.bottom, 0.01f);
+  }
 }
 #endif
 
