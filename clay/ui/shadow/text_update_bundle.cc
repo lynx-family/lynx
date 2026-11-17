@@ -48,10 +48,8 @@ void TextUpdateBundle::UpdateExtraData(BaseView* view) {
             auto render_object = info_view->render_object();
             static_cast<RenderInlineText*>(render_object)->ClearTextBox();
             for (auto range : info.range_.value()) {
-              auto boxes = paragraph_->GetRectsForRange(
-                  range.start(), range.end(),
-                  txt::Paragraph::RectHeightStyle::kTight,
-                  txt::Paragraph::RectWidthStyle::kTight);
+              auto boxes = paragraph_->GetRectsForLayoutRange(range.start(),
+                                                              range.end());
               for (auto& box : boxes) {
                 static_cast<RenderInlineText*>(render_object)
                     ->AddTextBox(box.rect);

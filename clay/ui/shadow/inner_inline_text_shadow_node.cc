@@ -22,10 +22,8 @@ void InnerInlineTextShadowNode::LayoutRange(txt::Paragraph* paragraph) {
         if (auto render_object = inline_text_view_->render_object()) {
           static_cast<RenderInlineText*>(render_object)->ClearTextBox();
           for (const auto& range : range_in_paragraph_) {
-            auto boxes = paragraph->GetRectsForRange(
-                range.start(), range.end(),
-                txt::Paragraph::RectHeightStyle::kTight,
-                txt::Paragraph::RectWidthStyle::kTight);
+            auto boxes =
+                paragraph->GetRectsForLayoutRange(range.start(), range.end());
             for (auto& box : boxes) {
               static_cast<RenderInlineText*>(render_object)
                   ->AddTextBox(box.rect);

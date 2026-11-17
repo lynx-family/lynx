@@ -17,6 +17,9 @@ import("../../testing/testing.gni")
 
 declare_args() {
   flutter_use_fontconfig = false
+
+  # Enable only when the linked TextLayout handles ranges without glyphs.
+  clay_tttext_enable_tight_range_bounds = false
 }
 
 if (flutter_use_fontconfig) {
@@ -45,6 +48,16 @@ config("define_skshaper") {
 config("define_minikin") {
   if (clay_enable_minikin) {
     defines = [ "CLAY_ENABLE_MINIKIN" ]
+  }
+}
+
+config("tttext_tight_range_bounds") {
+  # Use tight bounds only with the source build that handles runs without
+  # glyphs. Android Skity and iOS use a packaged library, and Harmony may link
+  # that library when Skity is disabled.
+  if (clay_tttext_enable_tight_range_bounds && !is_ios &&
+      !(is_android && enable_skity) && !(is_harmony && !enable_skity)) {
+    defines = [ "CLAY_TTTEXT_HAS_TIGHT_RANGE_BOUNDS" ]
   }
 }
 
@@ -258,14 +271,15 @@ source_set("txt") {
   }
 
   if (clay_enable_tttext) {
+    configs += [ ":tttext_tight_range_bounds" ]
     sources += [
       "src/tttext/paragraph_builder_tt_text.cc",
       "src/tttext/paragraph_builder_tt_text.h",
       "src/tttext/paragraph_tt_text.cc",
       "src/tttext/paragraph_tt_text.h",
+      "src/tttext/tttext_headers.h",
       "src/tttext/tttext_index_mapper.cc",
       "src/tttext/tttext_index_mapper.h",
-      "src/tttext/tttext_headers.h",
     ]
 
     include_dirs += [ "src/tttext/" ]
@@ -438,9 +452,8 @@ if (enable_unittests) {
     executable("paragraph_tt_text_unittests") {
       testonly = true
 
-      sources = [
-        "tests/paragraph_tt_text_unittests.cc",
-      ]
+      configs += [ ":tttext_tight_range_bounds" ]
+      sources = [ "tests/paragraph_tt_text_unittests.cc" ]
 
       deps = [
                ":txt",

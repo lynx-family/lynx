@@ -464,6 +464,19 @@ std::vector<Paragraph::TextBox> ParagraphTTText::GetRectsForRange(
   std::vector<TextBox> result;
   start = index_mapper_.ToTTTextPosition(start);
   end = index_mapper_.ToTTTextRangeEnd(end);
+  // TextLayout's tight bounds API applies to both axes. A request for
+  // tight bounds on only one axis uses the layout bounds.
+#ifdef CLAY_TTTEXT_HAS_TIGHT_RANGE_BOUNDS
+  constexpr bool has_tight_range_bounds = true;
+#else
+  constexpr bool has_tight_range_bounds = false;
+#endif
+  // Use logical bounds for RTL paragraphs until range boxes carry run
+  // direction. The ink bounds do not preserve the hit and truncation edges.
+  const bool tight =
+      has_tight_range_bounds && rect_height_style == RectHeightStyle::kTight &&
+      rect_width_style == RectWidthStyle::kTight &&
+      GetResolvedWriteDirection() == tttext::WriteDirection::kLTR;
   for (uint32_t k = 0; k < region_->GetLineCount(); k++) {
     auto* text_line = region_->GetLine(k);
     size_t start_index = text_line->GetStartCharPos();
@@ -476,12 +489,26 @@ std::vector<Paragraph::TextBox> ParagraphTTText::GetRectsForRange(
     if (end_index <= start)
       continue;
 
+    const size_t range_start = std::max(start, start_index);
+    const size_t range_end = std::min(end, end_index);
     float rect[4] = {0};
-    text_line->GetBoundingRectByCharRange(rect, std::max(start, start_index),
-                                          std::min(end, end_index));
-    result.push_back(
-        TextBox(skity::Rect::MakeXYWH(rect[0], rect[1], rect[2], rect[3]),
-                TextDirection::ltr));
+    if (tight) {
+      // Returns [left, ascent, right, descent], with ascent/descent relative
+      // to the line baseline. Convert to paragraph-absolute LTRB using the
+      // line baseline: top = baseline + ascent, bottom = baseline + descent.
+      text_line->GetTightBoundingRectByCharRange(rect, range_start, range_end);
+      const float baseline = text_line->GetLineBaseLine();
+      result.emplace_back(
+          TextBox(skity::Rect::MakeLTRB(rect[0], baseline + rect[1], rect[2],
+                                        baseline + rect[3]),
+                  TextDirection::ltr));
+    } else {
+      // Normal bounds are already returned as line-absolute LTWH.
+      text_line->GetBoundingRectByCharRange(rect, range_start, range_end);
+      result.emplace_back(
+          TextBox(skity::Rect::MakeXYWH(rect[0], rect[1], rect[2], rect[3]),
+                  TextDirection::ltr));
+    }
   }
   return result;
 }
