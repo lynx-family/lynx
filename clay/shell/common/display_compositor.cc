@@ -6,11 +6,15 @@
 
 #include <utility>
 
+#include "base/trace/native/trace_event.h"
+#include "clay/flow/compositor/display_scene.h"
 #include "clay/gfx/shared_image/shared_image_backing.h"
 #ifdef ENABLE_SKITY
 #include "clay/gfx/skity/skity_image.h"
 #endif
 #include "clay/gfx/style/color.h"
+#include "clay/shell/common/screenshot_utils.h"
+#include "clay/shell/common/shared_image_surface.h"
 
 namespace clay {
 
@@ -20,35 +24,129 @@ DisplayCompositor::DisplayCompositor(
     : surface_(std::move(surface)),
       compositor_service_(std::move(compositor_service)) {}
 
-DisplayCompositor::~DisplayCompositor() = default;
+DisplayCompositor::~DisplayCompositor() {
+  if (scene_) {
+    auto current = surface_->MakeRenderContextCurrent();
+    Clear();
+  }
+}
+
+void DisplayCompositor::Clear() { scene_.reset(); }
 
 bool DisplayCompositor::Present(
     const fml::RefPtr<SharedImageBacking>& backing,
     const SurfaceFrame::SubmitInfo& submit_info,
-    std::unique_ptr<CompositorState> compositor_state) {
-  if (!backing || !surface_ || !compositor_state) {
+    std::unique_ptr<CompositorState> compositor_state, GrImagePtr image) {
+  if (!surface_ || !compositor_state ||
+      (!compositor_state->GetDisplayScene() && !backing && !image)) {
     return false;
   }
   auto current = surface_->MakeRenderContextCurrent();
   if (!current || !current->GetResult()) {
     return false;
   }
-  auto frame = surface_->AcquireFrame(compositor_state->GetFrameSize());
+  scene_ = compositor_state->GetDisplayScene();
+  frame_size_ = compositor_state->GetFrameSize();
+  root_transform_ = surface_->GetRootTransformation();
+  return Submit(submit_info, std::move(compositor_state), backing,
+                std::move(image));
+}
+
+bool DisplayCompositor::CanPresentImage(int64_t image_id) const {
+  return scene_ && scene_->ContainsImage(image_id);
+}
+
+ScreenshotData DisplayCompositor::Screenshot(uint32_t background_color) {
+  if (!scene_ || root_transform_ != surface_->GetRootTransformation()) {
+    return {};
+  }
+  auto current = surface_->MakeRenderContextCurrent();
+  if (!current || !current->GetResult()) return {};
+
+  TRACE_EVENT("clay", "DisplayCompositor::Screenshot");
+  const auto& size = frame_size_;
+  SharedImageSurface snapshot(surface_.get(), 1, false,
+                              SharedImageSurface::Storage::kSnapshot);
+  auto frame = snapshot.AcquireFrame(size);
+  if (!frame || !frame->GetCanvas()) return {};
+  auto* canvas = frame->GetCanvas();
+  CANVAS_CLEAR(canvas, Color(background_color));
+  scene_->Paint(canvas, surface_->GetContext());
+  if (!frame->Submit()) return {};
+
+#ifndef ENABLE_SKITY
+  auto info = SkImageInfo::MakeN32Premul(size.x, size.y);
+  const auto row_bytes = info.minRowBytes();
+  auto data = SkData::MakeUninitialized(info.computeByteSize(row_bytes));
+  if (!data ||
+      !snapshot.image()->readPixels(surface_->GetContext(), info,
+                                    data->writable_data(), row_bytes, 0, 0)) {
+    return {};
+  }
+#else
+  auto pixmap = snapshot.image()->ReadPixels(surface_->GetContext());
+  if (!pixmap || pixmap->RowBytes() != pixmap->Width() * 4) return {};
+  auto data = skity::Data::MakeWithCopy(pixmap->Addr(),
+                                        pixmap->RowBytes() * pixmap->Height());
+#endif
+  return {std::move(data), size};
+}
+
+bool DisplayCompositor::Present(const SurfaceFrame::SubmitInfo& submit_info) {
+  if (!scene_ || root_transform_ != surface_->GetRootTransformation()) {
+    return false;
+  }
+  auto current = surface_->MakeRenderContextCurrent();
+  if (!current || !current->GetResult()) {
+    return false;
+  }
+  return Submit(submit_info, std::make_unique<CompositorState>(frame_size_));
+}
+
+bool DisplayCompositor::Submit(
+    const SurfaceFrame::SubmitInfo& submit_info,
+    std::unique_ptr<CompositorState> compositor_state,
+    const fml::RefPtr<SharedImageBacking>& backing, GrImagePtr image) {
+  if (scene_) {
+    SharedImageSurface raster(surface_.get(), 1, false,
+                              SharedImageSurface::Storage::kSnapshot);
+    bool prepared =
+        scene_->Prepare([&](EmbedderViewSlice& recording,
+                            const skity::Rect& bounds) -> GrImagePtr {
+          auto frame = raster.AcquireFrame({bounds.Width(), bounds.Height()});
+          if (!frame) return nullptr;
+          auto* canvas = frame->GetCanvas();
+          CANVAS_CLEAR(canvas, Color::kTransparent());
+          CANVAS_TRANSLATE(canvas, -bounds.Left(), -bounds.Top());
+          recording.render_into(canvas);
+          if (!frame->Submit()) return nullptr;
+          return raster.image();
+        });
+    if (!prepared) {
+      Clear();
+      return false;
+    }
+  }
+  auto frame = surface_->AcquireFrame(frame_size_);
   if (!frame || !frame->GetCanvas()) {
     return false;
   }
-  // The writer has flushed on this same context and raster task runner.
   auto* context = surface_->GetContext();
-  if (!context) return false;
+  fml::RefPtr<SharedImageRepresentation> reader;
+  if (!scene_ && backing) {
+    // The writer has flushed on this same context and raster task runner.
+    if (!context) return false;
 #ifndef ENABLE_SKITY
-  auto reader = backing->CreateSkiaRepresentation(context);
-  auto image = reader ? reader->GetSkImage() : nullptr;
+    auto representation = backing->CreateSkiaRepresentation(context);
+    image = representation ? representation->GetSkImage() : nullptr;
 #else
-  auto reader = backing->CreateSkityRepresentation(context);
-  auto texture = reader ? reader->GetSkityImage() : nullptr;
-  auto image = texture ? texture->gr_image() : nullptr;
+    auto representation = backing->CreateSkityRepresentation(context);
+    auto texture = representation ? representation->GetSkityImage() : nullptr;
+    image = texture ? texture->gr_image() : nullptr;
 #endif
-  if (!image) return false;
+    if (!image) return false;
+    reader = std::move(representation);
+  }
 
   // The raster image is a complete frame. Repaint the output in full even if
   // the window's buffer age permits partial repaint.
@@ -58,16 +156,21 @@ bool DisplayCompositor::Present(
   CANVAS_SAVE(canvas);
   // The raster image already includes the root transform. Preserve the output
   // canvas's original matrix for the existing platform-view composition path.
-  CANVAS_RESET_MATRIX(canvas);
+  if (scene_) {
+    scene_->Paint(canvas, context);
+  } else {
+    CANVAS_RESET_MATRIX(canvas);
 #ifndef ENABLE_SKITY
-  canvas->drawImage(image, 0, 0);
+    canvas->drawImage(image, 0, 0);
 #else
-  if (context->GetBackendType() == skity::GPUBackendType::kOpenGL) {
-    CANVAS_TRANSLATE(canvas, 0, backing->GetSize().y);
-    CANVAS_SCALE(canvas, 1, -1);
-  }
-  canvas->DrawImage(image, 0, 0);
+    if (backing &&
+        context->GetBackendType() == skity::GPUBackendType::kOpenGL) {
+      CANVAS_TRANSLATE(canvas, 0, backing->GetSize().y);
+      CANVAS_SCALE(canvas, 1, -1);
+    }
+    canvas->DrawImage(image, 0, 0);
 #endif
+  }
   CANVAS_RESTORE(canvas);
   auto display_submit_info = submit_info;
   display_submit_info.buffer_damage = std::nullopt;
@@ -75,7 +178,7 @@ bool DisplayCompositor::Present(
   frame->set_submit_info(display_submit_info);
   const bool submitted = compositor_service_->SubmitFrame(
       surface_->GetContextPtr(), std::move(frame), std::move(compositor_state));
-  return reader->EndRead() && submitted;
+  return (!reader || reader->EndRead()) && submitted;
 }
 
 }  // namespace clay
