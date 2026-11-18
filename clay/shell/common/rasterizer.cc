@@ -35,6 +35,19 @@
 
 namespace clay {
 
+namespace {
+template <typename Callback>
+void RunWithGpuAccess(const Surface& surface,
+                      const PlatformConstService& platform, Callback callback) {
+  if (surface.AllowsDrawingWhenGpuDisabled()) {
+    callback();
+  } else {
+    platform.GetIsGPUDisabledSyncSwitch()->Execute(
+        fml::SyncSwitch::Handlers().SetIfFalse(callback));
+  }
+}
+}  // namespace
+
 // The rasterizer will tell Skia to purge cached resources that have not been
 // used within this interval.
 #ifndef ENABLE_SKITY
@@ -350,18 +363,10 @@ RasterStatus Rasterizer::DrawToSurface(
         });
   }
 
-  RasterStatus raster_status;
-  if (surface_->AllowsDrawingWhenGpuDisabled()) {
+  RasterStatus raster_status = RasterStatus::kDiscarded;
+  RunWithGpuAccess(*surface_, *platform_const_service_, [&] {
     raster_status = DrawToSurfaceUnsafe(frame_timings_recorder, layer_tree);
-  } else {
-    platform_const_service_->GetIsGPUDisabledSyncSwitch()->Execute(
-        fml::SyncSwitch::Handlers()
-            .SetIfTrue([&] { raster_status = RasterStatus::kDiscarded; })
-            .SetIfFalse([&] {
-              raster_status =
-                  DrawToSurfaceUnsafe(frame_timings_recorder, layer_tree);
-            }));
-  }
+  });
 
   if (frame_timings_recorder) {
     layer_tree.AppendFrameTimings(frame_timings_recorder->TakeFrameTimings(),

@@ -121,6 +121,8 @@ class ClipShapeLayer : public CacheableContainerLayer {
     return clip_behavior_ == Clip::antiAliasWithSaveLayer;
   }
 
+  bool SupportsDisplayScene() const override { return !UsesSaveLayer(); }
+
  protected:
   virtual const skity::Rect& clip_shape_bounds() const = 0;
   virtual void ApplyClip(LayerStateStack::MutatorContext& mutator) const = 0;

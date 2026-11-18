@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <unordered_set>
@@ -116,6 +117,8 @@ struct PrerollContext {
   uint64_t retained_preroll_generation = 0;
 };
 
+class DisplayScene;
+
 struct PaintContext {
   // When splitting the scene into multiple canvases (e.g when embedding
   // a platform view on iOS) during the paint traversal we apply any state
@@ -145,6 +148,8 @@ struct PaintContext {
   std::shared_ptr<DrawableImageRegistry> drawable_image_registry;
   const RasterCache* raster_cache;
   const float frame_device_pixel_ratio = 1.0f;
+
+  DisplayScene* display_scene = nullptr;
 
   bool only_draw_punch_hole = false;
 
@@ -324,6 +329,9 @@ class Layer {
     return nullptr;
   }
   virtual const testing::MockLayer* as_mock_layer() const { return nullptr; }
+
+  // The scene recorder splits its canvas at each external image.
+  virtual bool SupportsDisplayScene() const { return false; }
 
   virtual bool IsContainer() const { return false; }
 #ifndef NDEBUG

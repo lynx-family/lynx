@@ -10,10 +10,93 @@
 #include "base/trace/native/trace_event.h"
 #ifndef ENABLE_SKITY
 #include "clay/gfx/skity_to_skia_utils.h"
+#include "third_party/skia/include/utils/SkNoDrawCanvas.h"
 #endif
 
 namespace clay {
 #ifndef ENABLE_SKITY
+namespace {
+// A flattened image is only equivalent to the recording if its paints do not
+// read or replace pixels in earlier scene entries. Retain those uncommon
+// operations for display playback instead of changing their blend semantics.
+class RasterCacheAnalyzer final : public SkNoDrawCanvas {
+ public:
+  using SkNoDrawCanvas::SkNoDrawCanvas;
+  bool safe = true;
+
+ protected:
+  void CheckPaint(const SkPaint& paint) {
+    if (paint.asBlendMode() != SkBlendMode::kSrcOver) safe = false;
+  }
+  void CheckPaint(const SkPaint* paint) {
+    if (paint) CheckPaint(*paint);
+  }
+
+  // Check each draw's paint without forwarding to a second canvas.
+#define CHECK_DRAW_PAINT(method, ...) \
+  void method(__VA_ARGS__) override { CheckPaint(paint); }
+  CHECK_DRAW_PAINT(onDrawPaint, const SkPaint& paint)
+  CHECK_DRAW_PAINT(onDrawBehind, const SkPaint& paint)
+  CHECK_DRAW_PAINT(onDrawPoints, PointMode, size_t, const SkPoint[],
+                   const SkPaint& paint)
+  CHECK_DRAW_PAINT(onDrawRect, const SkRect&, const SkPaint& paint)
+  CHECK_DRAW_PAINT(onDrawRRect, const SkRRect&, const SkPaint& paint)
+  CHECK_DRAW_PAINT(onDrawDRRect, const SkRRect&, const SkRRect&,
+                   const SkPaint& paint)
+  CHECK_DRAW_PAINT(onDrawRegion, const SkRegion&, const SkPaint& paint)
+  CHECK_DRAW_PAINT(onDrawOval, const SkRect&, const SkPaint& paint)
+  CHECK_DRAW_PAINT(onDrawArc, const SkRect&, SkScalar, SkScalar, bool,
+                   const SkPaint& paint)
+  CHECK_DRAW_PAINT(onDrawPath, const SkPath&, const SkPaint& paint)
+  CHECK_DRAW_PAINT(onDrawImage2, const SkImage*, SkScalar, SkScalar,
+                   const SkSamplingOptions&, const SkPaint* paint)
+  CHECK_DRAW_PAINT(onDrawImageRect2, const SkImage*, const SkRect&,
+                   const SkRect&, const SkSamplingOptions&,
+                   const SkPaint* paint, SrcRectConstraint)
+  CHECK_DRAW_PAINT(onDrawImageLattice2, const SkImage*, const Lattice&,
+                   const SkRect&, SkFilterMode, const SkPaint* paint)
+  CHECK_DRAW_PAINT(onDrawAtlas2, const SkImage*, const SkRSXform[],
+                   const SkRect[], const SkColor[], int, SkBlendMode,
+                   const SkSamplingOptions&, const SkRect*,
+                   const SkPaint* paint)
+  CHECK_DRAW_PAINT(onDrawVerticesObject, const SkVertices*, SkBlendMode,
+                   const SkPaint& paint)
+  CHECK_DRAW_PAINT(onDrawPatch, const SkPoint[12], const SkColor[4],
+                   const SkPoint[4], SkBlendMode, const SkPaint& paint)
+  // cspell:words sktext
+  CHECK_DRAW_PAINT(onDrawGlyphRunList, const sktext::GlyphRunList&,
+                   const SkPaint& paint)
+  CHECK_DRAW_PAINT(onDrawTextBlob, const SkTextBlob*, SkScalar, SkScalar,
+                   const SkPaint& paint)
+  CHECK_DRAW_PAINT(onDrawEdgeAAImageSet2, const ImageSetEntry[], int,
+                   const SkPoint[], const SkMatrix[], const SkSamplingOptions&,
+                   const SkPaint* paint, SrcRectConstraint)
+#undef CHECK_DRAW_PAINT
+
+  void onDrawPicture(const SkPicture* picture, const SkMatrix* matrix,
+                     const SkPaint* paint) override {
+    SkAutoCanvasRestore restore(this, true);
+    if (matrix) concat(*matrix);
+    CheckPaint(paint);
+    picture->playback(this);
+  }
+  SaveLayerStrategy getSaveLayerStrategy(const SaveLayerRec& rec) override {
+    if (rec.fBackdrop) safe = false;
+    CheckPaint(rec.fPaint);
+    return SkNoDrawCanvas::getSaveLayerStrategy(rec);
+  }
+  void onDrawDrawable(SkDrawable*, const SkMatrix*) override { safe = false; }
+  bool onDoSaveBehind(const SkRect*) override {
+    safe = false;
+    return false;
+  }
+  void onDrawEdgeAAQuad(const SkRect&, const SkPoint[4], QuadAAFlags,
+                        const SkColor4f&, SkBlendMode mode) override {
+    if (mode != SkBlendMode::kSrcOver) safe = false;
+  }
+};
+}  // namespace
+
 SkPictureEmbedderViewSlice::SkPictureEmbedderViewSlice(
     skity::Rect view_bounds) {
   auto rtree_factory = RTreeFactory();
@@ -28,6 +111,16 @@ SkCanvas* SkPictureEmbedderViewSlice::canvas() {
 
 void SkPictureEmbedderViewSlice::end_recording() {
   picture_ = recorder_->finishRecordingAsPicture();
+}
+
+bool SkPictureEmbedderViewSlice::can_rasterize() const {
+  if (!picture_) return false;
+  SkIRect bounds;
+  picture_->cullRect().roundOut(&bounds);
+  RasterCacheAnalyzer analyzer(bounds.width(), bounds.height());
+  analyzer.translate(-bounds.left(), -bounds.top());
+  picture_->playback(&analyzer);
+  return analyzer.safe;
 }
 
 std::list<skity::Rect>
@@ -47,6 +140,65 @@ void SkPictureEmbedderViewSlice::render_into(SkCanvas* canvas) {
   canvas->drawPicture(picture_);
 }
 #else
+namespace {
+// A balanced saveLayer isolates destination-dependent draws inside the
+// recording. Only operations that can affect the incoming destination prevent
+// rasterizing a static slice into a transferable image.
+class RasterCacheAnalyzer final : public skity::Canvas {
+ public:
+  explicit RasterCacheAnalyzer(const skity::Rect& bounds) : Canvas(bounds) {}
+  bool safe = true;
+
+ protected:
+  void Check(const skity::Paint& paint) {
+    if (!layers_ && paint.GetBlendMode() != skity::BlendMode::kSrcOver)
+      safe = false;
+  }
+  void OnClipPath(const skity::Path&, ClipOp) override {}
+  void OnDrawPath(const skity::Path&, const skity::Paint& paint) override {
+    Check(paint);
+  }
+  void OnDrawPaint(const skity::Paint& paint) override { Check(paint); }
+  void OnDrawBlob(const skity::TextBlob*, float, float,
+                  const skity::Paint& paint) override {
+    Check(paint);
+  }
+  void OnDrawGlyphs(uint32_t, const skity::GlyphID[], const float[],
+                    const float[], const skity::Font&,
+                    const skity::Paint& paint) override {
+    Check(paint);
+  }
+  void OnDrawImageRect(std::shared_ptr<skity::Image>, const skity::Rect&,
+                       const skity::Rect&, const skity::SamplingOptions&,
+                       const skity::Paint* paint) override {
+    if (paint) Check(*paint);
+  }
+  void OnSaveLayer(const skity::Rect&, const skity::Paint& paint) override {
+    Check(paint);
+    saves_.push_back(true);
+    ++layers_;
+  }
+  void OnSave() override { saves_.push_back(false); }
+  void OnRestore() override {
+    if (!saves_.empty()) {
+      layers_ -= saves_.back();
+      saves_.pop_back();
+    }
+  }
+  void OnRestoreToCount(int count) override {
+    while (!saves_.empty() && saves_.size() >= static_cast<size_t>(count))
+      OnRestore();
+  }
+  void OnFlush() override {}
+  uint32_t OnGetWidth() const override { return 0; }
+  uint32_t OnGetHeight() const override { return 0; }
+
+ private:
+  size_t layers_ = 0;
+  std::vector<bool> saves_;
+};
+}  // namespace
+
 SkityPictureEmbedderViewSlice::SkityPictureEmbedderViewSlice(
     skity::Rect view_bounds) {
   recorder_ = std::make_unique<skity::PictureRecorder>();
@@ -61,6 +213,13 @@ skity::Canvas* SkityPictureEmbedderViewSlice::canvas() {
 
 void SkityPictureEmbedderViewSlice::end_recording() {
   picture_ = recorder_->FinishRecording();
+}
+
+bool SkityPictureEmbedderViewSlice::can_rasterize() const {
+  if (!picture_) return false;
+  RasterCacheAnalyzer analyzer(picture_->GetBounds());
+  picture_->Draw(&analyzer);
+  return analyzer.safe;
 }
 
 std::list<skity::Rect>

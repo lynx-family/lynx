@@ -99,6 +99,7 @@ class CompositorContext {
     clay::GrCanvas* canvas() { return canvas_; }
     clay::GrContext* gr_context() const { return gr_context_; }
     CompositorState* compositor_state() const { return compositor_state_; }
+    bool ShouldRecordDisplayScene() const { return record_display_scene_; }
 
     CompositorContext& context() const { return context_; }
 
@@ -130,6 +131,7 @@ class CompositorContext {
     const skity::Matrix root_surface_transformation_;
     const bool instrumentation_enabled_;
     const bool surface_supports_readback_;
+    bool record_display_scene_ = false;
     const uint32_t sample_count_;
     ClayColorSpace output_color_space_ = kClayColorSpaceSRGB;
 

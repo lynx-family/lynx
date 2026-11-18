@@ -33,6 +33,10 @@ class AutoCache {
 
 class CacheableContainerLayer : public ContainerLayer {
  public:
+  // Effects can group several draws in one saveLayer. Individual derived
+  // layers may opt in when that grouping is unnecessary.
+  bool SupportsDisplayScene() const override { return false; }
+
   explicit CacheableContainerLayer(
       int layer_cached_threshold =
           RasterCacheUtil::kMinimumRendersBeforeCachingFilterLayer,

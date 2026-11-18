@@ -8,6 +8,7 @@
 #include "clay/flow/layers/layer_state_stack.h"
 
 #include <algorithm>
+#include <utility>
 
 #include "clay/flow/layers/layer.h"
 #include "clay/flow/matrix_clip_tracker.h"
@@ -431,6 +432,9 @@ class TranslateEntry : public LayerStateStack::StateEntry {
  public:
   TranslateEntry(float tx, float ty) : tx_(tx), ty_(ty) {}
 
+  std::shared_ptr<const StateEntry> CopyTransformAndClip() const override {
+    return std::make_shared<TranslateEntry>(tx_, ty_);
+  }
   void apply(LayerStateStack* stack) const override {
     stack->delegate_->translate(tx_, ty_);
   }
@@ -449,6 +453,9 @@ class TransformM44Entry : public LayerStateStack::StateEntry {
  public:
   explicit TransformM44Entry(const skity::Matrix& m44) : m44_(m44) {}
 
+  std::shared_ptr<const StateEntry> CopyTransformAndClip() const override {
+    return std::make_shared<TransformM44Entry>(m44_);
+  }
   void apply(LayerStateStack* stack) const override {
     stack->delegate_->transform(m44_);
   }
@@ -466,6 +473,9 @@ class IntegralTransformEntry : public LayerStateStack::StateEntry {
  public:
   IntegralTransformEntry() = default;
 
+  std::shared_ptr<const StateEntry> CopyTransformAndClip() const override {
+    return std::make_shared<IntegralTransformEntry>();
+  }
   void apply(LayerStateStack* stack) const override {
     stack->delegate_->integralTransform();
   }
@@ -479,6 +489,9 @@ class ClipRectEntry : public LayerStateStack::StateEntry {
   ClipRectEntry(const skity::Rect& clip_rect, bool is_aa)
       : clip_rect_(clip_rect), is_aa_(is_aa) {}
 
+  std::shared_ptr<const StateEntry> CopyTransformAndClip() const override {
+    return std::make_shared<ClipRectEntry>(clip_rect_, is_aa_);
+  }
   void apply(LayerStateStack* stack) const override {
     stack->delegate_->clipRect(clip_rect_, clay::GrClipOp::kIntersect, is_aa_);
   }
@@ -498,6 +511,9 @@ class ClipRRectEntry : public LayerStateStack::StateEntry {
   ClipRRectEntry(const skity::RRect& clip_rrect, bool is_aa)
       : clip_rrect_(clip_rrect), is_aa_(is_aa) {}
 
+  std::shared_ptr<const StateEntry> CopyTransformAndClip() const override {
+    return std::make_shared<ClipRRectEntry>(clip_rrect_, is_aa_);
+  }
   void apply(LayerStateStack* stack) const override {
     stack->delegate_->clipRRect(clip_rrect_, clay::GrClipOp::kIntersect,
                                 is_aa_);
@@ -520,6 +536,9 @@ class ClipPathEntry : public LayerStateStack::StateEntry {
 
   ~ClipPathEntry() override = default;
 
+  std::shared_ptr<const StateEntry> CopyTransformAndClip() const override {
+    return std::make_shared<ClipPathEntry>(clip_path_, is_aa_);
+  }
   void apply(LayerStateStack* stack) const override {
     stack->delegate_->clipPath(clip_path_, clay::GrClipOp::kIntersect, is_aa_);
   }
@@ -679,6 +698,22 @@ LayerStateStack::LayerStateStack() : delegate_(DummyDelegate::GetInstance()) {}
 void LayerStateStack::clear_delegate() {
   delegate_->decommission();
   delegate_ = DummyDelegate::GetInstance();
+}
+
+std::function<void(GrCanvas*)> LayerStateStack::CaptureTransformAndClip()
+    const {
+  std::vector<std::shared_ptr<const StateEntry>> entries;
+  entries.reserve(state_stack_.size());
+  for (const auto& entry : state_stack_) {
+    if (auto copy = entry->CopyTransformAndClip()) {
+      entries.push_back(std::move(copy));
+    }
+  }
+  return [entries = std::move(entries)](GrCanvas* canvas) {
+    LayerStateStack replay;
+    replay.set_delegate(canvas);
+    for (const auto& entry : entries) entry->apply(&replay);
+  };
 }
 
 void LayerStateStack::set_delegate(clay::GrCanvas* canvas) {
