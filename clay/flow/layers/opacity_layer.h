@@ -53,6 +53,7 @@ class OpacityLayer : public CacheableContainerLayer {
   }
 
   float opacity() const { return alpha() * 1.0 / 0xFF; }
+  bool SupportsDisplayScene() const override { return !HasAnimation(); }
 #ifndef NDEBUG
   std::string DebugName() const override { return "OpacityLayer"; }
 #endif
@@ -63,6 +64,7 @@ class OpacityLayer : public CacheableContainerLayer {
   uint8_t alpha_;
   skity::Vec2 offset_;
   bool children_can_accept_opacity_;
+  bool has_drawable_image_ = false;
 
   BASE_DISALLOW_COPY_AND_ASSIGN(OpacityLayer);
 };

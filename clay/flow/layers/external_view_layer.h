@@ -13,6 +13,8 @@
 namespace clay {
 class ExternalViewLayer : public ContainerLayer {
  public:
+  bool SupportsDisplayScene() const override { return false; }
+
   ExternalViewLayer(const clay::ElementId& element_id, const skity::Vec2& size);
 
   void Preroll(PrerollContext* context) override;

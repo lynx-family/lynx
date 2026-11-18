@@ -7,6 +7,7 @@
 
 #include <memory>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "clay/common/service/service_manager.h"
@@ -14,6 +15,8 @@
 #include "clay/gfx/rendering_backend.h"
 
 namespace clay {
+
+class DisplayScene;
 
 class CompositorState {
  public:
@@ -28,6 +31,13 @@ class CompositorState {
   void PushFilterToVisitedPlatformViews(
       const std::shared_ptr<const clay::ImageFilter>& filter,
       const skity::Rect& filter_rect);
+
+  void SetDisplayScene(std::shared_ptr<DisplayScene> scene) {
+    display_scene_ = std::move(scene);
+  }
+  const std::shared_ptr<DisplayScene>& GetDisplayScene() const {
+    return display_scene_;
+  }
 
   const skity::Vec2& GetFrameSize() const { return frame_size_; }
 
@@ -44,6 +54,7 @@ class CompositorState {
 
  private:
   skity::Vec2 frame_size_;
+  std::shared_ptr<DisplayScene> display_scene_;
 
   // The order of composition. Each entry contains a unique id for a composited
   // entry.

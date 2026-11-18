@@ -17,6 +17,8 @@ namespace clay {
 
 class BackdropFilterLayer : public ContainerLayer {
  public:
+  bool SupportsDisplayScene() const override { return false; }
+
   BackdropFilterLayer(std::shared_ptr<const clay::ImageFilter> filter,
                       clay::BlendMode blend_mode);
 

@@ -12,6 +12,7 @@
 
 #include "base/include/auto_reset.h"
 #include "clay/flow/animation/animation_mutator.h"
+#include "clay/flow/compositor/display_scene.h"
 #include "clay/flow/raster_cache_util.h"
 #include "clay/gfx/rendering_backend.h"
 
@@ -61,6 +62,7 @@ void OpacityLayer::Preroll(PrerollContext* context) {
       Layer::AutoPrerollSaveLayerState::Create(context);
 
   ContainerLayer::Preroll(context);
+  has_drawable_image_ = context->has_drawable_image_layer;
   // We store the inheritance ability of our children for |Paint|
   set_children_can_accept_opacity((context->renderable_state_flags &
                                    LayerStateStack::kCallerCanApplyOpacity) !=
@@ -105,8 +107,12 @@ void OpacityLayer::Paint(PaintContext& context) const {
 
   clay::GrPaint paint;
   if (!children_can_accept_opacity()) {
-    if (layer_raster_cache_item_->Draw(context,
-                                       context.state_stack.fill(paint))) {
+    auto* group_paint = context.state_stack.fill(paint);
+    if (context.display_scene && has_drawable_image_ && group_paint) {
+      context.display_scene->RecordOpacityGroup(*this, context, *group_paint);
+      return;
+    }
+    if (layer_raster_cache_item_->Draw(context, group_paint)) {
       return;
     }
   }

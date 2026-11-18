@@ -9,6 +9,7 @@
 #define CLAY_FLOW_LAYERS_LAYER_STATE_STACK_H_
 
 #include <algorithm>
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -143,6 +144,10 @@ class LayerStateStack {
   // Fills the supplied MatatorsStack object with the mutations recorded
   // by this LayerStateStack in the order encountered.
   void fill(MutatorsStack* mutators);
+
+  // Capture immutable transform/clip entries, including clip antialiasing and
+  // integral transforms.
+  std::function<void(GrCanvas*)> CaptureTransformAndClip() const;
 
   // Sets up a checkerboard function that will be used to checkerboard the
   // contents of any saveLayer executed by the state stack.
@@ -427,6 +432,9 @@ class LayerStateStack {
     virtual void reapply(LayerStateStack* stack) const { apply(stack); }
     virtual void restore(LayerStateStack* stack) const {}
     virtual void update_mutators(MutatorsStack* mutators_stack) const {}
+    virtual std::shared_ptr<const StateEntry> CopyTransformAndClip() const {
+      return nullptr;
+    }
 
    protected:
     StateEntry() = default;
