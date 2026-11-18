@@ -121,6 +121,7 @@ class CompositorContext {
         LayerTree& layer_tree, bool ignore_raster_cache,
         FrameDamage* frame_damage,
         uint32_t background_color = Color::kTransparent().Value(),
+        bool use_display_compositor = false,
         std::function<void()> before_draw_callback = nullptr);
 
    private:

@@ -10,6 +10,7 @@
 #include <optional>
 #include <utility>
 
+#include "clay/flow/compositor/display_scene.h"
 #include "clay/flow/layers/layer_tree.h"
 #include "clay/gfx/rendering_backend.h"
 
@@ -118,7 +119,7 @@ CompositorContext::ScopedFrame::~ScopedFrame() {
 RasterStatus CompositorContext::ScopedFrame::Raster(
     clay::LayerTree& layer_tree, bool ignore_raster_cache,
     FrameDamage* frame_damage, uint32_t background_color,
-    std::function<void()> before_draw_callback) {
+    bool use_display_compositor, std::function<void()> before_draw_callback) {
   TRACE_EVENT("clay", "CompositorContext::ScopedFrame::Raster");
 
   std::optional<skity::Rect> clip_rect =
@@ -131,6 +132,9 @@ RasterStatus CompositorContext::ScopedFrame::Raster(
   const skity::Rect preroll_cull_rect =
       clip_rect ? root_surface_transformation().MapRect(*clip_rect)
                 : skity::Rect::MakeSize(layer_tree.frame_size());
+  const auto* root = layer_tree.root_layer();
+  record_display_scene_ = use_display_compositor && compositor_state_ && root &&
+                          DisplayScene::CanRecord(*root);
   bool root_needs_readback =
       layer_tree.Preroll(*this, ignore_raster_cache, preroll_cull_rect);
   bool needs_save_layer = root_needs_readback && !surface_supports_readback();
