@@ -529,6 +529,7 @@ subspec_target("UnitTests") {
     "LynxTemplateRenderRuntimeUnitTest.mm",
     "LynxUnitTestUtils.h",
     "LynxUnitTestUtils.mm",
+    "LynxViewInsetsUnitTest.m",
     "LynxWasmFuncRegistryWasmContractUnitTest.mm",
     "base/LynxComponentStatisticUnitTest.m",
     "base/LynxFPSMonitorUnitTest.m",
