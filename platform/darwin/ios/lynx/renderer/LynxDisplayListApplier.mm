@@ -14,11 +14,13 @@
 #import <Lynx/LynxTextRenderManager.h>
 #import <Lynx/LynxUIContext.h>
 #import <Lynx/UIView+Lynx.h>
+#import "LynxClipMask.h"
 #import "LynxDisplayListApplier+Internal.h"
 #import "LynxTextraLayer.h"
 
-#include <stack>
+#include <cmath>
 #include "base/include/vector.h"
+#include "core/renderer/ui_wrapper/painting/ios/path_darwin.h"
 #include "gfx/public/display_list_reader.h"
 #include "gfx/public/rounded_rectangle.h"
 
@@ -38,6 +40,12 @@ using namespace lynx;
 using namespace lynx::tasm;
 
 namespace {
+
+struct DrawingScope {
+  int32_t sign;
+  float x;
+  float y;
+};
 
 bool BorderValuesAreApproximatelyEqual(CGFloat lhs, CGFloat rhs) {
   constexpr CGFloat kBorderThreshold = 0.001f;
@@ -88,6 +96,10 @@ bool UpdateLegacyViewLayoutOffsetIfNeeded(UIView *view, CGPoint offset) {
 
 @interface LynxDisplayListApplier ()
 
+- (CAShapeLayer *)clipShapeForPath:(const gfx::Path *)path
+                          fillRule:(gfx::PathFillRule)fillRule
+                                 x:(CGFloat)x
+                                 y:(CGFloat)y;
 - (void)insertHostDecorationLayer:(CALayer *)layer;
 - (void)positionImageLayer:(CALayer *)layer reused:(BOOL)reused;
 - (void)insertLayer:(CALayer *)layer forOp:(DisplayListOpType)op;
@@ -123,14 +135,13 @@ bool UpdateLegacyViewLayoutOffsetIfNeeded(UIView *view, CGPoint offset) {
   __weak UIView<LynxRendererHost> *_view;
   LynxRendererContext *_renderer_context;
   DisplayListReader reader_;
+  CAShapeLayer *_ownerClip;
+  LynxClipMaskTable *_clipMasks;
+  CALayer *_rootOverflowMask;
 
-  std::stack<float> x_stack_;
+  base::Vector<DrawingScope> scopes_;
   float left_offset_;
-
-  std::stack<float> y_stack_;
   float top_offset_;
-
-  std::stack<int32_t> sign_stack_;
   CGSize host_recording_size_;
 
   base::Vector<RoundedRectangle> box_array_;
@@ -171,6 +182,42 @@ bool UpdateLegacyViewLayoutOffsetIfNeeded(UIView *view, CGPoint offset) {
   return self;
 }
 
+- (CAShapeLayer *)clipShapeForPath:(const gfx::Path *)path
+                          fillRule:(gfx::PathFillRule)fillRule
+                                 x:(CGFloat)x
+                                 y:(CGFloat)y {
+  CAShapeLayer *shape = [CAShapeLayer layer];
+  shape.fillRule =
+      fillRule == gfx::PathFillRule::kEvenOdd ? kCAFillRuleEvenOdd : kCAFillRuleNonZero;
+  // The Darwin painting context supplies a fixed PathDarwin factory.
+  CGPathRef nativePath =
+      path ? static_cast<const PathDarwin &>(path->GetImpl()).GetCGPath() : nullptr;
+  if (nativePath && x == 0 && y == 0) {
+    shape.path = nativePath;
+    return shape;
+  }
+  CGAffineTransform translation = CGAffineTransformMakeTranslation(x, y);
+  CGPathRef placed = nativePath ? CGPathCreateCopyByTransformingPath(nativePath, &translation)
+                                : CGPathCreateMutable();
+  shape.path = placed;
+  CGPathRelease(placed);
+  return shape;
+}
+
+- (void)applyClipPathProperty:(const SubtreeProperty &)property fromList:(const DisplayList *)list {
+  const auto &clip = property.data.clip_path;
+  _ownerClip = clip.path_index == UINT32_MAX
+                   ? nil
+                   : [self clipShapeForPath:list ? list->GetPath(clip.path_index) : nullptr
+                                   fillRule:clip.fill_rule
+                                          x:clip.x
+                                          y:clip.y];
+}
+
+- (void)dealloc {
+  [self reset];
+}
+
 - (BOOL)isTextServiceModeOn {
   LynxContext *lynxContext = _renderer_context.uiContext.lynxContext;
   return lynxContext != nil && lynxContext.isTextServiceModeOn;
@@ -203,28 +250,22 @@ bool UpdateLegacyViewLayoutOffsetIfNeeded(UIView *view, CGPoint offset) {
         // already represented by the host UIView. Every nested Begin is in
         // the host's local coordinate space and must be applied, including a
         // text content Begin that intentionally reuses the host text sign.
-        bool record_offset = !sign_stack_.empty();
+        bool record_offset = !scopes_.empty();
         if (!record_offset) {
           host_recording_size_ = CGSizeMake(item.payload.begin.w, item.payload.begin.h);
         }
-        sign_stack_.emplace(item.payload.begin.id);
-
-        x_stack_.emplace(record_offset ? item.payload.begin.x : 0.f);
-        left_offset_ += x_stack_.top();
-
-        y_stack_.emplace(record_offset ? item.payload.begin.y : 0.f);
-        top_offset_ += y_stack_.top();
+        DrawingScope scope{item.payload.begin.id, record_offset ? item.payload.begin.x : 0.f,
+                           record_offset ? item.payload.begin.y : 0.f};
+        scopes_.push_back(scope);
+        left_offset_ += scope.x;
+        top_offset_ += scope.y;
         break;
       }
       case DisplayListOpType::kEnd: {
-        if (!sign_stack_.empty()) {
-          sign_stack_.pop();
-        }
-        left_offset_ -= x_stack_.top();
-        x_stack_.pop();
-
-        top_offset_ -= y_stack_.top();
-        y_stack_.pop();
+        if (scopes_.empty()) break;
+        left_offset_ -= scopes_.back().x;
+        top_offset_ -= scopes_.back().y;
+        scopes_.pop_back();
         break;
       }
       case DisplayListOpType::kFill: {
@@ -618,6 +659,7 @@ bool UpdateLegacyViewLayoutOffsetIfNeeded(UIView *view, CGPoint offset) {
         // Leave decorations emitted before this clip (such as outset shadows) outside it.
         _hasDrawnContent = YES;
         // Clear previous clip state to avoid state leakage when multiple kClipRect in same frame
+        _rootOverflowMask = nil;
         _view.layer.mask = nil;
         _view.layer.cornerRadius = 0;
         _view.layer.masksToBounds = NO;
@@ -664,6 +706,7 @@ bool UpdateLegacyViewLayoutOffsetIfNeeded(UIView *view, CGPoint offset) {
             _view.layer.mask = maskLayer;
           }
         }
+        _rootOverflowMask = _view.layer.mask;
         break;
       }
       case DisplayListOpType::kRecordBox: {
@@ -845,13 +888,14 @@ bool UpdateLegacyViewLayoutOffsetIfNeeded(UIView *view, CGPoint offset) {
     previousImages = [NSMutableSet setWithArray:_contentImageViews];
     [_contentImageViews removeAllObjects];
   }
-  [self reset];
+  [self resetContent];
   _previousContent = previousContent;
   _previousImageViews = previousImages;
 
   reader_ = DisplayListReader(*list);
 
   [self processContentOperations];
+  [self syncHostDecorationLayers];
   [_previousImageViews makeObjectsPerformSelector:@selector(removeFromSuperview)];
   _previousImageViews = nil;
   _previousContent = nil;
@@ -869,6 +913,12 @@ bool UpdateLegacyViewLayoutOffsetIfNeeded(UIView *view, CGPoint offset) {
 }
 
 - (void)reset {
+  [self resetContent];
+  _ownerClip = nil;
+}
+
+- (void)resetContent {
+  LynxClearClipMasks(&_clipMasks);
   _reusableContent = nil;
   _previousContent = nil;
   _previousImageViews = nil;
@@ -880,37 +930,28 @@ bool UpdateLegacyViewLayoutOffsetIfNeeded(UIView *view, CGPoint offset) {
   _hostDecorationRefLayer = nil;
   _hostBackgroundLayer = nil;
   _hasDrawnContent = NO;
-  sign_stack_ = std::stack<int32_t>();
-  x_stack_ = std::stack<float>();
-  y_stack_ = std::stack<float>();
+  scopes_.clear();
   // Clear previous clip state
   if (_view) {
-    _view.layer.mask = nil;
+    if (_rootOverflowMask != nil && _view.layer.mask == _rootOverflowMask) _view.layer.mask = nil;
+    _rootOverflowMask = nil;
     _view.layer.cornerRadius = 0;
     _view.layer.masksToBounds = NO;
   }
 
-  for (UIImageView *imageView in _contentImageViews) {
-    [imageView removeFromSuperview];
-  }
+  [_contentImageViews makeObjectsPerformSelector:@selector(removeFromSuperview)];
   [_contentImageViews removeAllObjects];
 
-  for (CALayer *layer in _contentLayers) {
-    [layer removeFromSuperlayer];
-  }
+  [_contentLayers makeObjectsPerformSelector:@selector(removeFromSuperlayer)];
   [_contentLayers removeAllObjects];
 
-  for (CALayer *layer in _hostDecorationLayers) {
-    [layer removeFromSuperlayer];
-  }
+  [_hostDecorationLayers makeObjectsPerformSelector:@selector(removeFromSuperlayer)];
   [_hostDecorationLayers removeAllObjects];
 }
 
 - (void)detachHostDecorationLayers {
   _hostDecorationRefLayer = nil;
-  for (CALayer *layer in _hostDecorationLayers) {
-    [layer removeFromSuperlayer];
-  }
+  [_hostDecorationLayers makeObjectsPerformSelector:@selector(removeFromSuperlayer)];
 }
 
 - (void)reattachHostDecorationLayers {
@@ -933,7 +974,7 @@ bool UpdateLegacyViewLayoutOffsetIfNeeded(UIView *view, CGPoint offset) {
 }
 
 - (void)syncHostDecorationLayers {
-  if (_view == nil || _hostDecorationLayers.count == 0) {
+  if (_view == nil) {
     return;
   }
 
@@ -943,6 +984,10 @@ bool UpdateLegacyViewLayoutOffsetIfNeeded(UIView *view, CGPoint offset) {
 
   [CATransaction begin];
   [CATransaction setDisableActions:YES];
+
+  if (_rootOverflowMask != nil && [_view isKindOfClass:[UIScrollView class]]) {
+    _rootOverflowMask.frame = hostLayer.bounds;
+  }
 
   for (CALayer *layer in _hostDecorationLayers) {
     layer.transform = CATransform3DIdentity;
@@ -959,13 +1004,16 @@ bool UpdateLegacyViewLayoutOffsetIfNeeded(UIView *view, CGPoint offset) {
     layer.filters = hostLayer.filters;
   }
 
+  if (_ownerClip) {
+    LynxSyncClipMasks(&_clipMasks, hostLayer, _hostDecorationLayers, _ownerClip);
+  } else if (_clipMasks) {
+    LynxClearClipMasks(&_clipMasks);
+  }
   [CATransaction commit];
 }
 
 - (void)onRebuildSubRenderers {
-  for (UIImageView *imageView in _contentImageViews) {
-    [imageView removeFromSuperview];
-  }
+  [_contentImageViews makeObjectsPerformSelector:@selector(removeFromSuperview)];
   [_contentImageViews removeAllObjects];
 }
 
@@ -1274,7 +1322,7 @@ bool UpdateLegacyViewLayoutOffsetIfNeeded(UIView *view, CGPoint offset) {
   // Decorations before a clip or content retain their below-host placement. Foreground
   // commands must instead follow the text/image/native child in display order.
   if (_hasDrawnContent) return NO;
-  if (sign_stack_.empty() || sign_stack_.top() != _view.renderer.sign) {
+  if (scopes_.empty() || scopes_.back().sign != _view.renderer.sign) {
     return NO;
   }
   return op == DisplayListOpType::kFill || op == DisplayListOpType::kBorder ||
