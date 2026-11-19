@@ -92,6 +92,7 @@ struct LynxEngineBuildOptions {
   std::shared_ptr<base::VSyncMonitorPlatformImpl> vsync_monitor_platform_impl_;
   bool enable_new_animator_{false};
   bool enable_native_list_{false};
+  bool uses_page_vsync_monitor_{false};
   bool enable_pre_update_data_{false};
   bool enable_unified_pipeline_{false};
   bool use_invoke_ui_method_func_{false};

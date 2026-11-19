@@ -47,6 +47,8 @@ const int32_t scheduler_adapter_generation_params[] = {
     3,  // MULTI_THREAD strategy
 };
 
+namespace {
+
 class TestVSyncMonitor : public base::VSyncMonitor {
  public:
   TestVSyncMonitor() = default;
@@ -62,6 +64,8 @@ class TestVSyncMonitor : public base::VSyncMonitor {
  private:
   int64_t current_ = kFrameDuration;
 };
+
+}  // namespace
 
 class ListItemSchedulerAdapterMockTasmDelegate : public test::MockTasmDelegate {
  public:
@@ -134,6 +138,16 @@ class ListItemSchedulerAdapterTest : public ::testing::TestWithParam<int32_t> {
     return list;
   }
 };
+
+TEST_P(ListItemSchedulerAdapterTest, ListAnimationReusesPageVSyncMonitor) {
+  auto list = CreateListElement();
+  auto& mediator = *list->list_mediator_;
+  EXPECT_EQ(mediator.GetCustomVSyncMonitor(), nullptr);
+
+  manager->SetUsesPageVSyncMonitor(true);
+  EXPECT_EQ(mediator.GetCustomVSyncMonitor(), vsync_monitor_);
+  EXPECT_FALSE(vsync_monitor_->UsesCustomVSync());
+}
 
 TEST_P(ListItemSchedulerAdapterTest, ListItemResolveSubtreePropertyTest) {
   // css related

@@ -930,6 +930,12 @@ class ElementManager : public LayoutScheduler::LayoutSchedulerImpl {
     return vsync_monitor_;
   }
 
+  // Records whether the monitor came from the platform's page VSync factory.
+  void SetUsesPageVSyncMonitor(bool uses_page_vsync_monitor) {
+    uses_page_vsync_monitor_ = uses_page_vsync_monitor;
+  }
+  bool UsesPageVSyncMonitor() const { return uses_page_vsync_monitor_; }
+
   bool Hydrate(AttributeHolder *node, Element *shadow_node);
 
   void SetGlobalBindElementId(const base::String &name,
@@ -1597,6 +1603,7 @@ class ElementManager : public LayoutScheduler::LayoutSchedulerImpl {
   Delegate *delegate_;
   ElementManagerDelegate *element_manager_delegate_{nullptr};
   std::shared_ptr<base::VSyncMonitor> vsync_monitor_{nullptr};
+  bool uses_page_vsync_monitor_{false};
   std::unique_ptr<LayoutCtxPlatformImpl> platform_layout_context_{nullptr};
   std::unique_ptr<ElementLayoutNodeManager> layout_node_manager_;
 
