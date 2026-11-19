@@ -11,6 +11,7 @@
 #include <unordered_map>
 #include <utility>
 
+#include "core/public/page_options.h"
 #include "platform/embedder/public/capi/lynx_env_capi.h"
 #include "platform/embedder/public/capi/lynx_generic_resource_fetcher_capi.h"
 #include "platform/embedder/public/capi/lynx_group_capi.h"
@@ -25,11 +26,15 @@
 
 namespace lynx {
 namespace embedder {
+class LynxUIRenderer;
 class LynxVSyncMonitor;
 }  // namespace embedder
 }  // namespace lynx
 
 struct lynx_view_builder_t {
+  std::unique_ptr<lynx::embedder::LynxUIRenderer> (*ui_renderer_creator)(
+      lynx_view_builder_t*) = nullptr;
+  void* ui_renderer_context = nullptr;
   struct screen_size {
     float width = 0;
     float height = 0;
@@ -41,11 +46,16 @@ struct lynx_view_builder_t {
     float width = 0;
     float height = 0;
   } frame;
+  bool has_initial_viewport = true;
   float font_scale = 1.0;
   std::optional<uint32_t> default_background_color;
   std::shared_ptr<lynx::embedder::LynxVSyncMonitor> custom_vsync_monitor;
 
   bool enable_js_runtime = true;
+  bool enable_bytecode = false;
+  std::string bytecode_source_url;
+  lynx::tasm::EmbeddedMode embedded_mode = lynx::tasm::EmbeddedMode::UNSET;
+  bool use_quickjs = false;
   bool enable_software_rendering = false;
   lynx_color_space_e color_space = kLynxColorSpaceSRGB;
   std::string icu_data_path;
