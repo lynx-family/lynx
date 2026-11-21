@@ -252,7 +252,8 @@ void LazyBundleLoader::FetchBundle(
     return;
   }
   auto request = pub::LynxResourceRequest{
-      bundle_request.url, pub::LynxResourceType::kLazyBundle, false};
+      bundle_request.url, pub::LynxResourceType::kLazyBundle,
+      bundle_request.request_in_current_thread};
   if (bundle_request.resource_type == pub::LynxResourceType::kFrame &&
       !LynxEnv::GetInstance().GetBoolEnv(
           LynxEnv::Key::FETCH_FRAME_AS_DYNAMIC_COMPONENT, true)) {
