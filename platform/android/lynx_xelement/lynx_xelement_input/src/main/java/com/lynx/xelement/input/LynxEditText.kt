@@ -32,6 +32,7 @@ open class LynxEditText: androidx.appcompat.widget.AppCompatEditText, IRendererH
     private var mRenderer: Renderer? = null
     var mHasDrawn = false
     var onAttachedToWindowListener: OnAttachedListener? = null
+    internal var onWindowFocusChangedListener: ((Boolean) -> Unit)? = null
 
     interface CopyListener {
         fun onCopy(): Boolean
@@ -147,6 +148,11 @@ open class LynxEditText: androidx.appcompat.widget.AppCompatEditText, IRendererH
 
     open fun updateInputMode(inputMode: Int) {
         mAdjustInputMode = inputMode
+    }
+
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        super.onWindowFocusChanged(hasWindowFocus)
+        onWindowFocusChangedListener?.invoke(hasWindowFocus)
     }
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
