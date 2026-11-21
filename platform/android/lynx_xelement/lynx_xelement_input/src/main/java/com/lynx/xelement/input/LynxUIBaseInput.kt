@@ -22,6 +22,7 @@ import android.text.style.AbsoluteSizeSpan
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
+import android.view.Window
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
@@ -84,6 +85,7 @@ open class LynxUIBaseInput(context: LynxContext, params: Any?) : LynxUI<LynxEdit
     private var mAvoidKeyboardInLynxView = false
     private var mAvoidKeyboardSpacingInLynxView:Float = 0.0f
     private var mKeyboardEventObserverAdded = false
+    private var mPendingFocus: FocusRequest? = null
     private var mShouldSuppressInputEvent = false
     private var mDefaultValueConsumed = false
     protected var mConfirmEnter: Boolean = false
@@ -169,15 +171,7 @@ open class LynxUIBaseInput(context: LynxContext, params: Any?) : LynxUI<LynxEdit
 
             onAttachedToWindowListener = object : LynxEditText.OnAttachedListener {
                 override fun onAttachedToWindow(inputMode: Int) {
-                    var parent: LynxBaseUI? = parentBaseUI
-                    while (parent != null) {
-                        if (parent.tagName == "x-overlay-ng" || parent.tagName == "overlay") {
-                            parent.window?.setSoftInputMode(inputMode)
-                            return
-                        }
-                        parent = parent.parentBaseUI
-                    }
-                    window?.setSoftInputMode(inputMode)
+                    inputWindow()?.setSoftInputMode(inputMode)
                 }
 
             }
@@ -251,6 +245,17 @@ open class LynxUIBaseInput(context: LynxContext, params: Any?) : LynxUI<LynxEdit
         }
         it.keyboardEvent.start()
       }
+    }
+
+    private fun inputWindow(): Window? {
+      var parent: LynxBaseUI? = parentBaseUI
+      while (parent != null) {
+        if (parent.tagName == "x-overlay-ng" || parent.tagName == "overlay") {
+          return parent.window
+        }
+        parent = parent.parentBaseUI
+      }
+      return window
     }
 
     private fun recordInputValue(value: String, selectionStart: Int, selectionEnd: Int) {
@@ -806,6 +811,7 @@ open class LynxUIBaseInput(context: LynxContext, params: Any?) : LynxUI<LynxEdit
                 }
             } else {
               if (!mHoldKeyboard) {
+                mPendingFocus?.cancel("Input lost focus")
                 mView.clearFocus()
                 hideSoftInput()
               }
@@ -914,17 +920,83 @@ open class LynxUIBaseInput(context: LynxContext, params: Any?) : LynxUI<LynxEdit
   
     @LynxUIMethod
     fun focus(params: ReadableMap?, callback: Callback?) {
-      if (view.mHasDrawn) {
-       doFocus(callback)
-      } else {
-        mView.post {
-          doFocus(callback)
+      mPendingFocus?.cancel("Focus request superseded")
+      if (isInputWindowNonFocusable()) {
+        callback?.invoke(LynxUIMethodConstants.UNKNOWN, "Input window cannot receive focus")
+        return
+      }
+      if (mView.windowToken != null && mView.hasWindowFocus()) {
+        doFocus(callback)
+        return
+      }
+      val request = FocusRequest(callback)
+      mPendingFocus = request
+      request.start()
+    }
+
+    private fun isInputWindowNonFocusable(): Boolean {
+      val flags = inputWindow()?.attributes?.flags ?: 0
+      return flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE != 0
+    }
+
+    private inner class FocusRequest(private val callback: Callback?) : Runnable,
+        View.OnAttachStateChangeListener {
+      fun start() {
+        mView.addOnAttachStateChangeListener(this)
+        mView.onWindowFocusChangedListener = { hasFocus ->
+          if (hasFocus) {
+            // Let Android register the newly focused window with the input method first.
+            mView.post(this)
+          }
         }
       }
+
+      override fun onViewAttachedToWindow(view: View) {
+        if (isInputWindowNonFocusable()) {
+          cancel("Input window cannot receive focus")
+        } else if (view.hasWindowFocus()) {
+          view.post(this)
+        }
+      }
+
+      override fun onViewDetachedFromWindow(view: View) {
+        cancel("Input detached before focus")
+      }
+
+      override fun run() {
+        if (mPendingFocus !== this || mView.windowToken == null || !mView.hasWindowFocus()) {
+          return
+        }
+        finish()
+        doFocus(callback)
+      }
+
+      private fun finish() {
+        mView.removeCallbacks(this)
+        mView.removeOnAttachStateChangeListener(this)
+        mView.onWindowFocusChangedListener = null
+        mPendingFocus = null
+      }
+
+      fun cancel(reason: String) {
+        finish()
+        callback?.invoke(LynxUIMethodConstants.UNKNOWN, reason)
+      }
+    }
+
+    override fun onDetach() {
+      mPendingFocus?.cancel("Input detached before focus")
+      super.onDetach()
+    }
+
+    override fun destroy() {
+      mPendingFocus?.cancel("Input destroyed before focus")
+      super.destroy()
     }
 
     @LynxUIMethod
     fun blur(params: ReadableMap?, callback: Callback?) {
+      mPendingFocus?.cancel("Input blurred before focus")
       if (view.mHasDrawn) {
         doBlur(callback)
       } else {
