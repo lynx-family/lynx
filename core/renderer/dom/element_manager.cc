@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "base/include/algorithm.h"
 #include "base/include/auto_reset.h"
 #include "base/include/debug/lynx_assert.h"
 #include "base/include/log/logging.h"
@@ -2143,14 +2144,45 @@ void ElementManager::Repaint() {
 }
 
 void ElementManager::UpdateDirtyStackingContexts() {
-  if (dirty_stacking_contexts_.empty()) {
+  if (dirty_restacking_fragments_.empty() && dirty_stacking_contexts_.empty()) {
     return;
   }
   TRACE_EVENT(LYNX_TRACE_CATEGORY, ELEMENT_MANAGER_UPDATE_Z_INDEX_LIST);
-  auto contexts = std::move(dirty_stacking_contexts_);
-  dirty_stacking_contexts_.clear();
-  for (const auto &context : contexts) {
-    context->UpdateZIndexList();
+  if (!dirty_restacking_fragments_.empty()) {
+    auto fragments = std::move(dirty_restacking_fragments_);
+    dirty_restacking_fragments_.clear();
+    if (fragments.size() > 1) {
+      base::InlineVector<BaseElementContainer *, 4> ordered_fragments;
+      ordered_fragments.reserve(fragments.size());
+      for (auto *container : fragments) {
+        ordered_fragments.push_back(container);
+      }
+      auto get_depth = [](const BaseElementContainer *container) {
+        size_t depth = 0;
+        for (Element *node = container->element(); node != nullptr;
+             node = node->parent()) {
+          ++depth;
+        }
+        return depth;
+      };
+      base::InsertionSort(ordered_fragments.data(), ordered_fragments.size(),
+                          [&](const BaseElementContainer *lhs,
+                              const BaseElementContainer *rhs) {
+                            return get_depth(lhs) > get_depth(rhs);
+                          });
+      for (auto *container : ordered_fragments) {
+        container->CastToFragment()->FlushPendingRestacking();
+      }
+    } else {
+      (*fragments.begin())->CastToFragment()->FlushPendingRestacking();
+    }
+  }
+  if (!dirty_stacking_contexts_.empty()) {
+    auto contexts = std::move(dirty_stacking_contexts_);
+    dirty_stacking_contexts_.clear();
+    for (const auto &context : contexts) {
+      context->UpdateZIndexList();
+    }
   }
 }
 
