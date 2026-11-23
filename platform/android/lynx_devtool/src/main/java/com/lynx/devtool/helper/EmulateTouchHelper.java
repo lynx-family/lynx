@@ -39,6 +39,14 @@ public class EmulateTouchHelper {
 
   public void emulateTouch(String type, int x, int y, float deltaX, float deltaY, String button,
       IDevToolDelegate devToolDelegate) {
+    if (devToolDelegate != null) {
+      emulateTouchInCaptureMode(
+          type, x, y, deltaX, deltaY, button, devToolDelegate.getActualScreenshotMode());
+    }
+  }
+
+  public void emulateTouchInCaptureMode(
+      String type, int x, int y, float deltaX, float deltaY, String button, String captureMode) {
     if (type == null) {
       LLog.e(TAG, "emulateTouch: type is null");
       return;
@@ -49,13 +57,7 @@ public class EmulateTouchHelper {
       return;
     }
 
-    if (devToolDelegate == null) {
-      LLog.e(TAG, "emulateTouch: devToolDelegate is null");
-      return;
-    }
-
-    if (devToolDelegate.getActualScreenshotMode().equals(
-            ScreenshotMode.SCREEN_SHOT_MODE_FULL_SCREEN)) {
+    if (ScreenshotMode.SCREEN_SHOT_MODE_FULL_SCREEN.equals(captureMode)) {
       int[] outLocation = new int[2];
       view.getLocationOnScreen(outLocation);
       x -= outLocation[0];
