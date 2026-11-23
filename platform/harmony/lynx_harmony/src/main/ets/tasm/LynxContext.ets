@@ -33,6 +33,7 @@ import { NativeContent } from '../Index';
 import { LynxImageConfig } from './image/LynxImageConfig';
 import { SessionStorageCallback } from './SessionStorage';
 import { LynxElement, LynxElementCallback } from './LynxElement';
+import { componentSnapshotProviders } from './ComponentSnapshotProvider';
 
 const TAG = 'LynxContext'
 const INVALID_SESSION_STORAGE_LISTENER_ID = -1;
@@ -456,6 +457,10 @@ export class LynxContext implements IContext {
 
   public getComponentSnapshot(id: string,
     options?: componentSnapshot.SnapshotOptions): Promise<image.PixelMap> {
+    const provider = componentSnapshotProviders.get(this);
+    if (provider) {
+      return provider.getComponentSnapshot(id, options);
+    }
     if (!this.uiOwner) {
       return Promise.reject(new Error('Lynx UIOwner not available'));
     }
@@ -539,6 +544,7 @@ export class LynxContext implements IContext {
   }
 
   aboutToDisappear() {
+    componentSnapshotProviders.delete(this);
     this.setLynxView(undefined);
     this.setRenderer(undefined);
     this.setUIOwner(undefined);
