@@ -29,3 +29,11 @@ subspec_target("lynx_animax") {
   public_header_files = animax_lynx_public_headers
   sources = animax_lynx_sources
 }
+
+subspec_target("lynx_animax_preload") {
+  # The header is private: other modules reach these classes by name.
+  sources = [
+    "preload/LynxAnimaXPreloadModule.h",
+    "preload/LynxAnimaXPreloadModule.mm",
+  ]
+}
