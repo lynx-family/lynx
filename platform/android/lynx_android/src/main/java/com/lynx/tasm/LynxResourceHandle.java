@@ -8,7 +8,12 @@ import android.content.Context;
 import android.content.res.AssetManager;
 import androidx.annotation.NonNull;
 import com.lynx.tasm.base.CalledByNative;
+import com.lynx.tasm.base.CalledByNativeUnchecked;
 import com.lynx.tasm.base.CleanupReference;
+import com.lynx.tasm.service.security.ILynxSecurityService;
+import com.lynx.tasm.service.security.ILynxSecurityTarget;
+import com.lynx.tasm.service.security.SecurityResult;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 
 /**
@@ -42,6 +47,12 @@ public final class LynxResourceHandle {
   // Independent ownership of exactly the same immutable snapshot, without a file reread.
   LynxResourceHandle retain() {
     return new LynxResourceHandle(sourcePath, nativeRetain());
+  }
+
+  // Debug-only byte export (e.g., DevTool page reload). Production paths consume the native
+  // snapshot directly without copying into the Java heap.
+  byte[] readAllBytes() {
+    return nativeReadAllBytes();
   }
 
   /**
@@ -141,11 +152,32 @@ public final class LynxResourceHandle {
     return nativePtr;
   }
 
+  @CalledByNativeUnchecked
+  private static byte[] verifyResourceHandle(
+      ILynxSecurityService service, ILynxSecurityTarget target, ByteBuffer buffer, String url) {
+    if (service == null) {
+      return null;
+    }
+    // A security delegate can retain the buffer (or a slice) in its verification
+    // result. Give Java ownership independent of the native snapshot's lifetime.
+    ByteBuffer ownedBuffer = ByteBuffer.allocateDirect(buffer.remaining());
+    ownedBuffer.put(buffer).flip();
+    SecurityResult result = service.verifyTASM(target, null, ownedBuffer.asReadOnlyBuffer(), url,
+        ILynxSecurityService.LynxTasmType.TYPE_TEMPLATE);
+    if (result != null && result.isVerified()) {
+      return null;
+    }
+    String message =
+        "template verify failed: " + (result == null ? "No policy result" : result.getErrorMsg());
+    return message.getBytes(StandardCharsets.UTF_8);
+  }
+
   private static native long nativeCreateFromFilePath(byte[] filePath);
   private static native long nativeCreateFromAssets(AssetManager assetManager, byte[] assetPath);
   private native long nativeGetSize();
   private native boolean nativeIsValid();
   private native void nativeInvalidate();
+  private native byte[] nativeReadAllBytes();
   private native long nativeRetain();
   private static native void nativeRelease(long nativePtr);
 }
