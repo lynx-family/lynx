@@ -345,6 +345,29 @@ void TestFromBinary() {
   std::cout << "  PASSED" << std::endl;
 }
 
+void TestFromBinarySharedSnapshot() {
+  std::cout << "TestFromBinarySharedSnapshot..." << std::endl;
+  lynx::tasm::LynxTemplateBundle null_bundle;
+  std::shared_ptr<const std::vector<uint8_t>> null_snapshot;
+  std::string null_error =
+      null_bundle.FromBinary(null_snapshot, true, "test://null");
+  assert(!null_error.empty());
+
+  std::string valid_json =
+      R"({"source":"<div>shared lazy reader test</div>","config":{}})";
+  auto encode_res = lynx::tasm::codec::Encode(valid_json);
+  assert(encode_res.status == 0);
+
+  auto snapshot = std::make_shared<const std::vector<uint8_t>>(
+      std::move(encode_res.buffer));
+  lynx::tasm::LynxTemplateBundle bundle;
+  std::string error = bundle.FromBinary(snapshot, true, "test://shared-bundle");
+  assert(error.empty());
+  assert(bundle.Size() > 0);
+  assert(snapshot.use_count() >= 2);
+  std::cout << "  PASSED" << std::endl;
+}
+
 }  // namespace
 
 int main() {
@@ -364,6 +387,7 @@ int main() {
   TestConvertSerializesConditionalRules();
   TestConvertSerializesNthSelector();
   TestFromBinary();
+  TestFromBinarySharedSnapshot();
 
   std::cout << "=== All tests passed ===" << std::endl;
   return 0;
