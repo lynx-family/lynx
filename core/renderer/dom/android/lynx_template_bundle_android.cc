@@ -15,6 +15,7 @@
 #include "core/base/android/java_only_map.h"
 #include "core/base/android/jni_helper.h"
 #include "core/renderer/dom/android/lepus_message_consumer.h"
+#include "core/resource/lynx_resource_handle_android.h"
 #include "core/runtime/js/bytecode/android/bytecode_callback.h"
 #include "core/runtime/js/bytecode/js_cache_manager_facade.h"
 #include "core/shell/android/platform_call_back_android.h"
@@ -51,7 +52,7 @@ std::optional<lynx::base::android::JavaOnlyMap> GetPageConfigMap(
 }  // namespace
 
 jlong ParseTemplateInternal(JNIEnv* env, jclass jcaller,
-                            std::vector<uint8_t>&& binary,
+                            std::shared_ptr<const std::vector<uint8_t>> binary,
                             const std::string& template_url,
                             jobjectArray options, jboolean skip_css,
                             jlong devToolPoolPtr) {
@@ -60,7 +61,8 @@ jlong ParseTemplateInternal(JNIEnv* env, jclass jcaller,
       bundle.FromBinaryGreedy(std::move(binary), template_url, skip_css);
   if (error.empty()) {
     // decode success.
-    auto* native_bundle = new lynx::tasm::LynxTemplateBundle(std::move(bundle));
+    auto native_bundle =
+        std::make_unique<lynx::tasm::LynxTemplateBundle>(std::move(bundle));
     auto* devtool_pool_ptr =
         reinterpret_cast<std::shared_ptr<lynx::devtool::DevToolPool>*>(
             devToolPoolPtr);
@@ -69,17 +71,19 @@ jlong ParseTemplateInternal(JNIEnv* env, jclass jcaller,
       native_bundle->SetDevToolPool(devtool_pool);
     }
     native_bundle->EnsureMTSRuntimePool();
-    auto page_config = GetPageConfigMap(env, native_bundle);
+    auto page_config = GetPageConfigMap(env, native_bundle.get());
+    if (env->ExceptionCheck()) return 0;
     env->SetObjectArrayElement(
         options, 1, page_config ? page_config->jni_object() : nullptr);
-    return reinterpret_cast<int64_t>(native_bundle);
+    if (env->ExceptionCheck()) return 0;
+    return reinterpret_cast<int64_t>(native_bundle.release());
   } else {
     // decode failed.
-    LOGE("ParseTemplate failed. error_msg is : " << error);
-    auto j_err_str =
-        lynx::base::android::JNIConvertHelper::ConvertToJNIStringUTF(env,
-                                                                     error);
-    env->SetObjectArrayElement(options, 0, j_err_str.Get());
+    auto bytes = lynx::base::android::JNIConvertHelper::ConvertToJNIByteArray(
+        env, error);
+    if (!env->ExceptionCheck()) {
+      Java_TemplateBundle_setParseError(env, options, bytes.Get());
+    }
     return 0;
   }
 }
@@ -92,8 +96,10 @@ jlong ParseTemplateFromByteArray(JNIEnv* env, jclass jcaller,
       lynx::base::android::JNIConvertHelper::ConvertJavaBinary(env, j_binary);
   auto template_url =
       lynx::base::android::JNIConvertHelper::ConvertToString(env, j_url);
-  return ParseTemplateInternal(env, jcaller, std::move(binary), template_url,
-                               options, skip_css, devToolPoolPtr);
+  return ParseTemplateInternal(
+      env, jcaller,
+      std::make_shared<const std::vector<uint8_t>>(std::move(binary)),
+      template_url, options, skip_css, devToolPoolPtr);
 }
 
 jlong ParseTemplateFromByteBuffer(JNIEnv* env, jclass jcaller,
@@ -116,8 +122,55 @@ jlong ParseTemplateFromByteBuffer(JNIEnv* env, jclass jcaller,
   std::vector<uint8_t> buffer(buffer_ptr, buffer_ptr + capacity);
   auto template_url =
       lynx::base::android::JNIConvertHelper::ConvertToString(env, j_url);
-  return ParseTemplateInternal(env, jcaller, std::move(buffer), template_url,
-                               options, skip_css, devToolPoolPtr);
+  return ParseTemplateInternal(
+      env, jcaller,
+      std::make_shared<const std::vector<uint8_t>>(std::move(buffer)),
+      template_url, options, skip_css, devToolPoolPtr);
+}
+
+jlong ParseTemplateFromResourceHandle(JNIEnv* env, jclass jcaller,
+                                      jobject java_handle, jstring j_url,
+                                      jobjectArray options, jboolean skip_css,
+                                      jlong dev_tool_pool_ptr, jobject target,
+                                      jobject service,
+                                      jboolean native_verification,
+                                      jbyteArray url_bytes) {
+  auto report_error = [&](const std::string& message) {
+    auto bytes = lynx::base::android::JNIConvertHelper::ConvertToJNIByteArray(
+        env, message);
+    if (!env->ExceptionCheck()) {
+      Java_TemplateBundle_setParseError(env, options, bytes.Get());
+    }
+  };
+  std::string error;
+  auto snapshot =
+      lynx::shell::ResolveResourceHandleSnapshot(env, java_handle, &error);
+  if (env->ExceptionCheck()) return 0;
+  if (snapshot == nullptr) {
+    report_error(error);
+    return 0;
+  }
+  lynx::base::android::ScopedLocalJavaRef<jintArray> size(
+      env, static_cast<jintArray>(env->GetObjectArrayElement(options, 2)));
+  if (env->ExceptionCheck() || size.Get() == nullptr) return 0;
+  jint length = static_cast<jint>(snapshot->size());
+  env->SetIntArrayRegion(size.Get(), 0, 1, &length);
+  if (env->ExceptionCheck()) return 0;
+
+  auto utf8_url_vec =
+      lynx::base::android::JNIConvertHelper::ConvertJavaBinary(env, url_bytes);
+  if (env->ExceptionCheck()) return 0;
+  std::string utf8_url(utf8_url_vec.begin(), utf8_url_vec.end());
+  if (!lynx::shell::VerifyResourceHandleTemplate(
+          env, snapshot, j_url, utf8_url, target, service, native_verification,
+          nullptr, nullptr, &error)) {
+    if (!env->ExceptionCheck()) {
+      report_error(error);
+    }
+    return 0;
+  }
+  return ParseTemplateInternal(env, jcaller, std::move(snapshot), utf8_url,
+                               options, skip_css, dev_tool_pool_ptr);
 }
 
 jobject GetExtraInfo(JNIEnv* env, jclass jcaller, jlong ptr) {
