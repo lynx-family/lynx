@@ -23,6 +23,7 @@ import com.lynx.tasm.LynxEngine;
 import com.lynx.tasm.LynxGroup;
 import com.lynx.tasm.LynxView;
 import com.lynx.tasm.TemplateBundle;
+import com.lynx.tasm.TemplateBundleOption;
 import com.lynx.tasm.TemplateData;
 import com.lynx.tasm.ThreadStrategyForRendering;
 import com.lynx.tasm.base.LLog;
@@ -583,6 +584,19 @@ class LynxViewGroup implements ILynxViewGroup, ILynxViewRuntimeCacheManager {
           if (result != null) {
             if (result.getTemplateBundle() != null) {
               bundle = result.getTemplateBundle();
+            } else if (result.getResourceHandle() != null) {
+              TemplateBundleOption option = new TemplateBundleOption.Builder().setUrl(url).build();
+              try {
+                bundle = TemplateBundle.fromResourceHandle(result.getResourceHandle(), option);
+              } catch (RuntimeException | LinkageError error) {
+                setFetchResult(LynxResourceResponse.onFailed(error));
+                return;
+              }
+              if (!bundle.isValid()) {
+                setFetchResult(
+                    LynxResourceResponse.onFailed(new RuntimeException(bundle.getErrorMessage())));
+                return;
+              }
             } else if (result.getTemplateBinary() != null) {
               bundle = TemplateBundle.fromTemplate(result.getTemplateBinary());
             }

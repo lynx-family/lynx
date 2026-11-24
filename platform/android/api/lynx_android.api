@@ -1161,6 +1161,7 @@ public class com::lynx::tasm::LynxLoadMeta::Builder :  {
   public void com.lynx.tasm.LynxLoadMeta.Builder.setUrl(String url);
   public void com.lynx.tasm.LynxLoadMeta.Builder.setBinaryData(byte[] binaryData);
   public void com.lynx.tasm.LynxLoadMeta.Builder.setTemplateBundle(TemplateBundle bundle);
+  public void com.lynx.tasm.LynxLoadMeta.Builder.setResourceHandle(LynxResourceHandle resourceHandle);
   public void com.lynx.tasm.LynxLoadMeta.Builder.setInitialData(TemplateData initialData);
   public void com.lynx.tasm.LynxLoadMeta.Builder.setGlobalProps(TemplateData globalProps);
   public void com.lynx.tasm.LynxLoadMeta.Builder.setLoadMode(LynxLoadMode loadMode);
@@ -6338,6 +6339,7 @@ public class com::lynx::tasm::LynxLoadMeta :  {
   public boolean com.lynx.tasm.LynxLoadMeta.isByteBufferValid();
   public byte[] com.lynx.tasm.LynxLoadMeta.getTemplateBinary();
   public TemplateBundle com.lynx.tasm.LynxLoadMeta.getTemplateBundle();
+  public LynxResourceHandle com.lynx.tasm.LynxLoadMeta.getResourceHandle();
   public TemplateData com.lynx.tasm.LynxLoadMeta.getInitialData();
   public TemplateData com.lynx.tasm.LynxLoadMeta.getGlobalProps();
   public boolean com.lynx.tasm.LynxLoadMeta.isGlobalPropsValid();
@@ -10589,9 +10591,11 @@ public class com::lynx::tasm::TemplateData :  {
 }
 
 public class com::lynx::tasm::resourceprovider::template::TemplateProviderResult :  {
+  public LynxResourceHandle com.lynx.tasm.resourceprovider.template.TemplateProviderResult.getResourceHandle();
   public byte[] com.lynx.tasm.resourceprovider.template.TemplateProviderResult.getTemplateBinary();
   public TemplateBundle com.lynx.tasm.resourceprovider.template.TemplateProviderResult.getTemplateBundle();
   public ByteBuffer com.lynx.tasm.resourceprovider.template.TemplateProviderResult.getTemplateBuffer();
+  public static TemplateProviderResult com.lynx.tasm.resourceprovider.template.TemplateProviderResult.fromResourceHandle(LynxResourceHandle handle);
   public static TemplateProviderResult com.lynx.tasm.resourceprovider.template.TemplateProviderResult.fromBinary(byte[] binary);
   public static TemplateProviderResult com.lynx.tasm.resourceprovider.template.TemplateProviderResult.fromTemplateBundle(TemplateBundle bundle);
   public static TemplateProviderResult com.lynx.tasm.resourceprovider.template.TemplateProviderResult.fromBuffer(ByteBuffer byteBuffer);
