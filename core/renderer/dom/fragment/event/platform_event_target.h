@@ -128,8 +128,12 @@ class PlatformEventTarget
   int32_t RendererHostSign() const { return renderer_host_sign_; }
   float Left() const { return PlatformPosition(0, left_); }
   float Top() const { return PlatformPosition(1, top_); }
-  float Width() const { return width_; }
-  float Height() const { return height_; }
+  // Use untransformed native host bounds when published, otherwise layout
+  // bounds.
+  // TODO: Align non-FLR geometry queries and percentage event regions with
+  // native view bounds when they differ from layout bounds.
+  float Width() const;
+  float Height() const;
   PlatformRendererType GetPlatformRendererType() const {
     return platform_renderer_type_;
   }
@@ -154,7 +158,7 @@ class PlatformEventTarget
   bool OverflowX() const { return overflow_x_; }
   bool OverflowY() const { return overflow_y_; }
   bool IsLayoutOnly() const { return is_layout_only_; }
-  const gfx::Matrix44* Transform() const { return transform_.get(); }
+  const gfx::Matrix44* Transform() const;
   bool IsRoot() const { return sign_ == root_id_; }
   bool IsPageRoot() const { return IsRoot() && root_id_ == kRootId; }
   const base::Vector<PlatformEventName>& EventSet() const {
@@ -223,7 +227,7 @@ class PlatformEventTarget
   bool GetPointInTarget(float target_point[2],
                         fml::RefPtr<PlatformEventTarget> parent_target,
                         float point[2]);
-  bool ContainsPoint(float point[2]);
+  bool ContainsPoint(float point[2], HitTestMode mode = HitTestMode::kDefault);
   bool IsVisibleForExposure(
       std::unordered_map<int32_t, CommonAncestorRect>& common_ancestor_rect_map,
       float root_view_origin_on_screen[2], const float window_rect[4]) const;
