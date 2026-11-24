@@ -69,6 +69,14 @@ void PlatformEventTarget::RefreshScrollOffset() {
   UpdateScrollOffsetIfNeeded();
 }
 
+const gfx::Matrix44* PlatformEventTarget::Transform() const {
+  if (const auto* state = PublishedPlatformState();
+      state && state->view_transform) {
+    return state->view_transform.get();
+  }
+  return transform_.get();
+}
+
 void PlatformEventTarget::SetTransform(const float transform[16]) {
   if (transform == nullptr) {
     transform_.reset();
@@ -93,6 +101,16 @@ void PlatformEventTarget::UpdateScrollOffsetIfNeeded() {
   scroll_offset_y_ = offset[1];
 }
 
+float PlatformEventTarget::Width() const {
+  const auto* state = PublishedPlatformState();
+  return state && state->view_size ? (*state->view_size)[0] : width_;
+}
+
+float PlatformEventTarget::Height() const {
+  const auto* state = PublishedPlatformState();
+  return state && state->view_size ? (*state->view_size)[1] : height_;
+}
+
 float PlatformEventTarget::DistanceToTouchTarget(const float point[2]) const {
   if (minimum_touch_target_px_ < 0.f || !ShouldHitTest() ||
       PointerEvents() == LynxPointerEventsValue::kNone) {
@@ -101,14 +119,16 @@ float PlatformEventTarget::DistanceToTouchTarget(const float point[2]) const {
   // Minimum target sizes are physical pixels; geometry uses platform units.
   const float minimum = minimum_touch_target_px_ /
                         target_helper_->GetPhysicalPixelsPerLayoutUnit();
-  const float padding_x = std::max(0.f, minimum - Width()) / 2;
-  const float padding_y = std::max(0.f, minimum - Height()) / 2;
-  if (point[0] < -padding_x || point[0] >= Width() + padding_x ||
-      point[1] < -padding_y || point[1] >= Height() + padding_y) {
+  const float width = Width();
+  const float height = Height();
+  const float padding_x = std::max(0.f, minimum - width) / 2;
+  const float padding_y = std::max(0.f, minimum - height) / 2;
+  if (point[0] < -padding_x || point[0] >= width + padding_x ||
+      point[1] < -padding_y || point[1] >= height + padding_y) {
     return std::numeric_limits<float>::infinity();
   }
-  const float dx = std::max({0.f, -point[0], point[0] - Width()});
-  const float dy = std::max({0.f, -point[1], point[1] - Height()});
+  const float dx = std::max({0.f, -point[0], point[0] - width});
+  const float dy = std::max({0.f, -point[1], point[1] - height});
   return dx * dx + dy * dy;
 }
 
@@ -147,7 +167,7 @@ PlatformEventTarget::HitTestResult PlatformEventTarget::HitTestInternal(
               local, fml::RefPtr<PlatformEventTarget>(this), point)) {
         continue;
       }
-      const bool inside = (*child)->ContainsPoint(local);
+      const bool inside = (*child)->ContainsPoint(local, mode);
       if (!inside && (!event_targets_only ||
                       !std::isfinite((*child)->DistanceToTouchTarget(local)))) {
         continue;
@@ -279,7 +299,7 @@ void PlatformEventTarget::NormalizeEventRegionUnits(EventRegion* regions,
   }
 }
 
-bool PlatformEventTarget::ContainsPoint(float point[2]) {
+bool PlatformEventTarget::ContainsPoint(float point[2], HitTestMode mode) {
   float x = point[0];
   float y = point[1];
   if (hit_test_regions_) {
@@ -298,8 +318,14 @@ bool PlatformEventTarget::ContainsPoint(float point[2]) {
   if (hit_slop_) {
     left = -ConvertEventRegionSizeValue((*hit_slop_)[0], true);
     top = -ConvertEventRegionSizeValue((*hit_slop_)[1], false);
-    right = Width() + ConvertEventRegionSizeValue((*hit_slop_)[2], true);
-    bottom = Height() + ConvertEventRegionSizeValue((*hit_slop_)[3], false);
+    right += ConvertEventRegionSizeValue((*hit_slop_)[2], true);
+    bottom += ConvertEventRegionSizeValue((*hit_slop_)[3], false);
+  }
+  // Native boxes stay half-open, including after hit-slop expansion. Explicit
+  // hit regions above keep their own boundaries. For ViewPager, the native box
+  // is the individual page view's bounds within the LynxView.
+  if (const auto* state = PublishedPlatformState(); state && state->view_size) {
+    return x >= left && x < right && y >= top && y < bottom;
   }
   if (x >= left && x <= right && y >= top && y <= bottom) {
     return true;
@@ -311,7 +337,7 @@ bool PlatformEventTarget::ContainsPoint(float point[2]) {
     return false;
   }
   if (overflow_x_ || overflow_y_) {
-    auto hit_target = HitTest(point);
+    auto hit_target = HitTest(point, mode);
     return hit_target != nullptr && hit_target.get() != this;
   }
   return false;
