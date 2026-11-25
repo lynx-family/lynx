@@ -9,8 +9,8 @@
 #import <OCMock/OCMock.h>
 #import <XCTest/XCTest.h>
 
+#import <Lynx/LynxUITransfer.h>
 #import "LynxTransferManager.h"
-#import "ui/transfer/LynxUITransfer.h"
 
 @interface LynxView (LynxTransferManagerUnitTest)
 
