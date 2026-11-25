@@ -23,6 +23,14 @@ final class ScreencastSession {
   private static final int LEGACY_INTERVAL_MS = 1000;
   private final boolean mOptimized;
   private final int mIntervalMs;
+  interface Host {
+    View getView();
+    long getRevision();
+    void sendFrame(String data, float width, float height, double timestamp, int[] frame);
+  }
+  private Host mHost;
+  private WeakReference<View> mLastHostView = new WeakReference<>(null);
+  private long mLastHostRevision = -1;
   private WeakReference<View> mView;
   private final WeakReference<DevToolPlatformAndroidDelegate> mDelegate;
   private final String mMode;
@@ -64,6 +72,11 @@ final class ScreencastSession {
     MAIN.post(mTick);
   }
 
+  ScreencastSession(Host host, int maxWidth, int maxHeight, int quality) {
+    this(null, null, "fullscreen", maxWidth, maxHeight, quality, true, false);
+    mHost = host;
+  }
+
   void attach(View view) {
     runOnMain(() -> {
       if (mStopped || mView.get() == view) {
@@ -99,8 +112,20 @@ final class ScreencastSession {
       }
       return;
     }
-    View view = mView.get();
-    if (mDelegate.get() == null) {
+    View view = mHost != null ? mHost.getView() : mView.get();
+    if (mHost != null) {
+      if (view == null) {
+        mLastCapture = SystemClock.uptimeMillis();
+        schedule();
+        return;
+      }
+      if (mLastHostView.get() != view || mLastHostRevision != mHost.getRevision()) {
+        mPrevious = null;
+        mLastHostView = new WeakReference<>(view);
+        mLastHostRevision = mHost.getRevision();
+      }
+    }
+    if (mHost == null && mDelegate.get() == null) {
       stop();
       return;
     }
@@ -114,8 +139,8 @@ final class ScreencastSession {
     float density = view.getResources().getDisplayMetrics().density;
     Bitmap reusable = mBitmap;
     mBitmap = null;
-    ScreencastSnapshot.capture(
-        view, mMode, mMaxWidth, mMaxHeight, reusable, (bitmap, sourceWidth, sourceHeight) -> {
+    ScreencastSnapshot.capture(view, mMode, mMaxWidth, mMaxHeight, reusable, mHost != null,
+        (bitmap, sourceWidth, sourceHeight) -> {
           if (bitmap == null || mStopped || mPaused || generation != mGeneration) {
             finishDiscarded(bitmap);
             return;
@@ -194,7 +219,7 @@ final class ScreencastSession {
       mBitmap = bitmap;
       if (frameData != null) {
         DevToolPlatformAndroidDelegate delegate = mDelegate.get();
-        if (delegate == null) {
+        if (delegate == null && mHost == null) {
           stop();
           return;
         }
@@ -206,7 +231,12 @@ final class ScreencastSession {
         } else {
           int[] frame = {id, isDelta ? baseId : 0, bitmap.getWidth(), bitmap.getHeight(),
               frameRegion.x, frameRegion.y, frameRegion.width, frameRegion.height};
-          delegate.sendOptimizedScreenCast(frameData, deviceWidth, deviceHeight, timestamp, frame);
+          if (mHost != null) {
+            mHost.sendFrame(frameData, deviceWidth, deviceHeight, timestamp, frame);
+          } else {
+            delegate.sendOptimizedScreenCast(
+                frameData, deviceWidth, deviceHeight, timestamp, frame);
+          }
         }
       }
       schedule();
@@ -288,6 +318,8 @@ final class ScreencastSession {
     mCurrent = null;
     mView.clear();
     mDelegate.clear();
+    mHost = null;
+    mLastHostView.clear();
   }
 
   private static void sendLegacyFrame(

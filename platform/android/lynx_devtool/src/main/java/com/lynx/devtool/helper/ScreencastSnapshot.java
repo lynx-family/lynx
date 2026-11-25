@@ -41,12 +41,14 @@ final class ScreencastSnapshot {
   private final int mSourceHeight;
   private final Bitmap mBitmap;
   private final Canvas mCanvas;
+  private final boolean mPreferWindowReadback;
 
-  static void capture(
-      View view, String mode, int maxWidth, int maxHeight, Bitmap reusable, Callback callback) {
+  static void capture(View view, String mode, int maxWidth, int maxHeight, Bitmap reusable,
+      boolean preferWindowReadback, Callback callback) {
     ScreencastSnapshot snapshot;
     try {
-      snapshot = new ScreencastSnapshot(view, mode, maxWidth, maxHeight, reusable, callback);
+      snapshot = new ScreencastSnapshot(
+          view, mode, maxWidth, maxHeight, reusable, preferWindowReadback, callback);
     } catch (RuntimeException error) {
       LLog.w("Screencast", "Cannot prepare snapshot: " + error);
       if (reusable != null) {
@@ -58,13 +60,14 @@ final class ScreencastSnapshot {
     snapshot.copyNext(0);
   }
 
-  private ScreencastSnapshot(
-      View view, String mode, int maxWidth, int maxHeight, Bitmap reusable, Callback callback) {
+  private ScreencastSnapshot(View view, String mode, int maxWidth, int maxHeight, Bitmap reusable,
+      boolean preferWindowReadback, Callback callback) {
     if (view == null || !view.isAttachedToWindow() || view.getWidth() <= 0
         || view.getHeight() <= 0) {
       throw new IllegalArgumentException("View is not ready");
     }
     mCallback = callback;
+    mPreferWindowReadback = preferWindowReadback;
     if (ScreenshotMode.SCREEN_SHOT_MODE_LYNX_VIEW.equals(mode)) {
       mSourceWidth = view.getWidth();
       mSourceHeight = view.getHeight();
@@ -104,7 +107,9 @@ final class ScreencastSnapshot {
       }
       mBitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
     }
-    mBitmap.eraseColor(backgroundColor(mViews.isEmpty() ? view : mViews.get(0)));
+    mBitmap.eraseColor(mPreferWindowReadback
+            ? Color.WHITE
+            : backgroundColor(mViews.isEmpty() ? view : mViews.get(0)));
     mCanvas = new Canvas(mBitmap);
   }
 
@@ -147,7 +152,8 @@ final class ScreencastSnapshot {
       }
       Bitmap layer = null;
       try {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && LynxEnv.inst().isPixelCopyEnabled()) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+            && (mPreferWindowReadback || LynxEnv.inst().isPixelCopyEnabled())) {
           View root = view.getRootView();
           Object viewRoot = root.getParent();
           Class<?> rootClass = viewRoot.getClass();
@@ -197,6 +203,13 @@ final class ScreencastSnapshot {
           PixelCopy.request(surface, source, target, result -> {
             if (finishCopy(result, target, clipped)) {
               copyNext(next);
+            } else if (mPreferWindowReadback) {
+              if (direct) {
+                mBitmap.eraseColor(Color.WHITE);
+              }
+              if (draw(view, destination, bounds)) {
+                copyNext(next);
+              }
             } else {
               fail();
             }
