@@ -36,24 +36,29 @@ public class ScreenCastHelper {
   }
 
   public void startCasting(int quality, int maxWidth, int maxHeight, String screenShotMode,
-      String format, IDevToolDelegate devToolDelegate) {
+      String format, IDevToolDelegate devToolDelegate, boolean enableBetterScreencast,
+      boolean enableJpegDelta) {
     stopCasting();
-    ScreenCastHelper previous = sLegacyOwner.get();
-    if (previous != null && previous != this) {
-      previous.stopCasting();
+    boolean nativeJpeg = !"png".equalsIgnoreCase(format) && devToolDelegate != null
+        && !devToolDelegate.isClayRenderer();
+    boolean optimized = nativeJpeg && enableBetterScreencast;
+    if (!optimized) {
+      ScreenCastHelper previous = sLegacyOwner.get();
+      if (previous != null && previous != this) {
+        previous.stopCasting();
+      }
+      sLegacyOwner = new WeakReference<>(this);
     }
-    sLegacyOwner = new WeakReference<>(this);
     mPaused = false;
     mScreencastEnabled = true;
     DevToolPlatformAndroidDelegate platformDelegate = mPlatformDelegate.get();
     if (platformDelegate != null) {
       platformDelegate.dispatchScreencastVisibilityChanged(true);
     }
-    if (!"png".equalsIgnoreCase(format) && devToolDelegate != null
-        && !devToolDelegate.isClayRenderer() && maxWidth > 0 && maxHeight > 0) {
+    if (nativeJpeg && (optimized || (maxWidth > 0 && maxHeight > 0))) {
       mCaptureMode = screenShotMode;
-      mSession = new ScreencastSession(
-          mLynxView.get(), platformDelegate, screenShotMode, maxWidth, maxHeight, quality);
+      mSession = new ScreencastSession(mLynxView.get(), platformDelegate, screenShotMode, maxWidth,
+          maxHeight, quality, optimized, enableJpegDelta);
       return;
     }
     ScreenCapturer.getInstance().attachView(mLynxView.get());
@@ -143,9 +148,17 @@ public class ScreenCastHelper {
 
   public void onAckReceived() {
     if (mSession != null) {
-      mSession.acknowledge();
+      mSession.acknowledge(0, true);
     } else if (mScreencastEnabled) {
       ScreenCapturer.getInstance().onAckReceived();
+    }
+  }
+
+  public void onScreencastFrameAck(int frameId, boolean frameApplied) {
+    if (mSession != null) {
+      mSession.acknowledge(frameId, frameApplied);
+    } else {
+      onAckReceived();
     }
   }
 
