@@ -37,8 +37,8 @@
 #import <Lynx/LynxWeakProxy.h>
 #import "LynxFeatureCounter.h"
 #import "LynxTraceEventDef.h"
-#import "LynxTransferManager.h"
 #import "LynxView+Protected.h"
+#import "transfer/LynxTransferManager.h"
 
 #include "base/include/lynx_actor.h"
 #include "base/trace/native/trace_event.h"
@@ -164,6 +164,28 @@
   // need set nil here, else call _templateRender after clearForDestroy
   // will cause crash in LynxShell
   _templateRender = nil;
+}
+
+- (LynxTransferredView*)loadTransfer:(NSString*)componentName
+                        initialProps:(NSDictionary*)initialProps {
+  return [self loadTransfer:componentName initialProps:initialProps client:nil];
+}
+
+- (LynxTransferredView*)loadTransfer:(NSString*)componentName
+                        initialProps:(NSDictionary*)initialProps
+                              client:(id<LynxTransferClient>)client {
+  NSAssert(NSThread.isMainThread, @"Transfer requires the main thread");
+  if (!self.transferManager || !_templateRender.templateLoaded) {
+    [NSException raise:NSInternalInconsistencyException
+                format:@"loadTransfer requires a loaded template"];
+  }
+  __weak LynxTemplateRender* render = _templateRender;
+  return [self.transferManager loadTransfer:componentName
+                               initialProps:initialProps
+                                     client:client
+                                   dispatch:^(NSString* type, NSDictionary* data) {
+                                     [render dispatchTransferEvent:type data:data];
+                                   }];
 }
 
 - (void)registerTransferListener:(nonnull id<LynxTransferListener>)listener {
@@ -1386,6 +1408,7 @@
 }
 
 - (void)templateRenderOnResetViewAndLayer:(LynxTemplateRender*)templateRender {
+  [self.transferManager clearTransferredViews];
   [[self subviews] makeObjectsPerformSelector:@selector(removeFromSuperview)];
   [[[self.layer sublayers] copy] makeObjectsPerformSelector:@selector(removeFromSuperlayer)];
 }
