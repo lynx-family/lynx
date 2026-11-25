@@ -4,10 +4,12 @@
 package com.lynx.devtool.helper;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.any;
+import static org.mockito.Mockito.anyDouble;
 import static org.mockito.Mockito.anyFloat;
 import static org.mockito.Mockito.anyString;
 import static org.mockito.Mockito.doAnswer;
@@ -22,6 +24,7 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
 import android.util.Base64;
+import android.view.View;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 import com.lynx.devtool.DevToolPlatformAndroidDelegate;
@@ -31,6 +34,8 @@ import com.lynx.tasm.LynxView;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -143,6 +148,45 @@ public class ScreencastSessionTest {
     });
     assertFrame(Color.RED);
     assertEquals(originalWidth * 2, mWidths.remove(), 0.01f);
+  }
+
+  @Test
+  public void hostSessionWaitsForAHostViewAndResendsAfterGeometryChanges()
+      throws InterruptedException {
+    AtomicReference<View> hostView = new AtomicReference<>();
+    AtomicLong revision = new AtomicLong();
+    BlockingQueue<int[]> hostFrames = new LinkedBlockingQueue<>();
+    ScreencastSession.Host host = mock(ScreencastSession.Host.class);
+    when(host.getView()).thenAnswer(invocation -> hostView.get());
+    when(host.getRevision()).thenAnswer(invocation -> revision.get());
+    doAnswer(invocation -> {
+      hostFrames.add((int[]) invocation.getArguments()[4]);
+      return null;
+    })
+        .when(host)
+        .sendFrame(anyString(), anyFloat(), anyFloat(), anyDouble(), any(int[].class));
+    AtomicReference<ScreencastSession> session = new AtomicReference<>();
+    mInstrumentation.runOnMainSync(() -> session.set(new ScreencastSession(host, 64, 32, 65)));
+    try {
+      // Without a host view the session keeps polling instead of capturing.
+      assertNull(hostFrames.poll(500, TimeUnit.MILLISECONDS));
+
+      hostView.set(mView);
+      int[] first = hostFrames.poll(10, TimeUnit.SECONDS);
+      assertNotNull(first);
+
+      // An acknowledged frame becomes the reference, so identical pixels are not resent.
+      session.get().acknowledge(first[0], true);
+      assertNull(hostFrames.poll(500, TimeUnit.MILLISECONDS));
+
+      // A new geometry revision drops the reference and forces a fresh frame.
+      revision.set(1);
+      int[] second = hostFrames.poll(10, TimeUnit.SECONDS);
+      assertNotNull(second);
+      assertNotEquals(first[0], second[0]);
+    } finally {
+      mInstrumentation.runOnMainSync(session.get()::stop);
+    }
   }
 
   private void assertFrame(int color) throws InterruptedException {
