@@ -261,6 +261,67 @@ TEST_F(InspectorUIExecutorTest, StartScreencastTest) {
       original_screen_shot_mode);
 }
 
+TEST_F(InspectorUIExecutorTest, ScreencastFrameEventPreservesLegacyMetadata) {
+  auto metadata = std::make_shared<devtool::ScreenMetadata>();
+  metadata->timestamp_ = 12.5f;
+  ui_executor_->SendPageScreencastFrameEvent("image", metadata);
+
+  Json::Value event;
+  ASSERT_TRUE(Json::Reader().parse(
+      devtool::MockReceiver::GetInstance().received_message_.second, event));
+  EXPECT_EQ(event["method"].asString(), "Page.screencastFrame");
+  const auto& params = event["params"];
+  EXPECT_EQ(params["data"].asString(), "image");
+  EXPECT_EQ(params["metadata"]["timestamp"].asDouble(), 12.5);
+  EXPECT_FALSE(params.isMember("frameId"));
+  EXPECT_FALSE(params["metadata"].isMember("screencastFrame"));
+}
+
+TEST_F(InspectorUIExecutorTest,
+       ScreencastFrameEventDescribesFullFrameAndPatch) {
+  auto metadata = std::make_shared<devtool::ScreenMetadata>();
+  metadata->frame_id_ = 10;
+  metadata->capture_timestamp_ = 1234567890.125;
+  metadata->full_width_ = metadata->frame_width_ = 640;
+  metadata->full_height_ = metadata->frame_height_ = 480;
+  ui_executor_->SendPageScreencastFrameEvent("full", metadata);
+  Json::Value event;
+  Json::Reader reader;
+  ASSERT_TRUE(reader.parse(
+      devtool::MockReceiver::GetInstance().received_message_.second, event));
+  const auto full = event["params"]["metadata"]["screencastFrame"];
+  EXPECT_EQ(event["params"]["frameId"].asInt(), 10);
+  EXPECT_EQ(full["baseFrameId"], Json::Value(0));
+  EXPECT_EQ(full["isDelta"], Json::Value(false));
+  EXPECT_EQ(full["width"].asInt(), 640);
+  EXPECT_EQ(full["height"].asInt(), 480);
+
+  metadata->base_frame_id_ = 10;
+  metadata->frame_id_ = 11;
+  metadata->frame_x_ = 17;
+  metadata->frame_y_ = 23;
+  metadata->frame_width_ = 64;
+  metadata->frame_height_ = 32;
+  ui_executor_->SendPageScreencastFrameEvent("patch", metadata);
+  ASSERT_TRUE(reader.parse(
+      devtool::MockReceiver::GetInstance().received_message_.second, event));
+  const auto& params = event["params"];
+  EXPECT_EQ(params["frameId"].asInt(), 11);
+  EXPECT_EQ(params["data"].asString(), "patch");
+  EXPECT_EQ(params["metadata"]["timestamp"].asDouble(), 1234567890.125);
+  const auto& patch = params["metadata"]["screencastFrame"];
+  EXPECT_EQ(patch["encoding"].asString(), "jpeg-delta-v1");
+  EXPECT_EQ(patch["frameId"].asInt(), 11);
+  EXPECT_EQ(patch["baseFrameId"].asInt(), 10);
+  EXPECT_TRUE(patch["isDelta"].asBool());
+  EXPECT_EQ(patch["fullWidth"].asInt(), 640);
+  EXPECT_EQ(patch["fullHeight"].asInt(), 480);
+  EXPECT_EQ(patch["x"].asInt(), 17);
+  EXPECT_EQ(patch["y"].asInt(), 23);
+  EXPECT_EQ(patch["width"].asInt(), 64);
+  EXPECT_EQ(patch["height"].asInt(), 32);
+}
+
 TEST_F(InspectorUIExecutorTest, InsertTextTest) {
   std::shared_ptr<testing::DevToolPlatformFacadeMock> facade =
       std::make_shared<testing::DevToolPlatformFacadeMock>();

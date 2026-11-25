@@ -90,7 +90,8 @@ public class ScreencastSessionTest {
   }
 
   private void startCasting() {
-    mHelper.startCasting(90, 32, 16, ScreenshotMode.SCREEN_SHOT_MODE_LYNX_VIEW, "jpeg", mDelegate);
+    mHelper.startCasting(
+        90, 32, 16, ScreenshotMode.SCREEN_SHOT_MODE_LYNX_VIEW, "jpeg", mDelegate, false, false);
   }
 
   @Test
