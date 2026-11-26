@@ -6,6 +6,7 @@
 #import <Lynx/LynxAnimationUtils.h>
 
 #import <Lynx/LynxEnv.h>
+#import <Lynx/LynxUIContext+Internal.h>
 #import <LynxEnv+Internal.h>
 #import "LynxAnimationUtils+Private.h"
 
@@ -23,6 +24,32 @@ void LynxApplyHighFrameRateHint(CAAnimation* animation, BOOL enabled) {
       }
     }
   }
+}
+
+BOOL LynxCanUseUIKitForHighFrameRateAnimation(LynxUI* ui) {
+  if (@available(iOS 15.4, tvOS 15.4, *)) {
+    UIView* view = ui.view;
+    if (!ui.context.prefersHighFrameRateForPlatformAnimations ||
+        view.window.screen.maximumFramesPerSecond <= 60 ||
+        [[NSBundle.mainBundle objectForInfoDictionaryKey:@"CADisableMinimumFrameDurationOnPhone"]
+            boolValue] ||
+        view.layer.mask) {
+      return NO;
+    }
+    LynxBackgroundManager* background = ui.backgroundManager;
+    return !background.opacityView && background.animationOptions == 0;
+  }
+  return NO;
+}
+
+UIViewPropertyAnimator* LynxCreateUIKitAnimator(NSTimeInterval duration, CGPoint first,
+                                                CGPoint second) {
+  UICubicTimingParameters* timing = [[UICubicTimingParameters alloc] initWithControlPoint1:first
+                                                                             controlPoint2:second];
+  UIViewPropertyAnimator* animator = [[UIViewPropertyAnimator alloc] initWithDuration:duration
+                                                                     timingParameters:timing];
+  animator.userInteractionEnabled = YES;
+  return animator;
 }
 
 @implementation LynxAnimationUtils
