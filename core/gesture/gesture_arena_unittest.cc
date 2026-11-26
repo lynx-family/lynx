@@ -659,9 +659,11 @@ TEST(GestureArenaTest,
                    GestureCallbackType::kUpdate, GestureCallbackType::kEnd})});
 
   arena.HandleInput(Event(InputType::kDown, 1), {1});
+  EXPECT_FALSE(arena.GetFlingMemberId());
   auto up = Event(InputType::kUp, 1);
   up.velocity = {20, 30};
   arena.HandleInput(up);
+  EXPECT_EQ(arena.GetFlingMemberId(), 1);
   EXPECT_EQ(CountEvents(delegate, 1, GestureCallbackType::kBegin), 1u);
   EXPECT_EQ(CountEvents(delegate, 1, GestureCallbackType::kStart), 0u);
   ASSERT_EQ(delegate.fling_velocities.size(), 1u);
@@ -675,6 +677,7 @@ TEST(GestureArenaTest,
   frame.fling_finished = true;
   frame.delta = {};
   arena.HandleInput(frame);
+  EXPECT_FALSE(arena.GetFlingMemberId());
   EXPECT_EQ(CountEvents(delegate, 1, GestureCallbackType::kEnd), 1u);
 
   delegate.start_fling = false;

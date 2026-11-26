@@ -220,6 +220,12 @@ void UnifiedGestureHandler::HandlePointerEvent(const PointerEvent &event,
         }
       }
     }
+    // The arena clears the previous fling winner when it handles this down.
+    const auto fling_member = arena_.GetFlingMemberId();
+    if (!fling_scroller_->IsIdle() && fling_member &&
+        std::find(chain.begin(), chain.end(), *fling_member) != chain.end()) {
+      page_view_->SuppressTapForFlingStop(event);
+    }
   }
   last_input_ = input;
   arena_.HandleInput(input, chain);

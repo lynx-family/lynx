@@ -104,6 +104,26 @@ TEST_F_UI(PaintingContextScrollTest, NativeHandlerAllowsWrappedTouchScroll) {
   EXPECT_GT(scroll_view_->GetScrollView()->GetScrollOffset().y(), 0);
 }
 
+TEST_F_UI(PaintingContextScrollTest, UnifiedFlingStopDoesNotTriggerTap) {
+  scroll_view_->SetGestureDetectorMap(
+      {{1, {1, lynx::tasm::GestureType::DEFAULT}}});
+  int tap_count = 0;
+  touch_event_callback_ = [&tap_count](const std::string& name, int) {
+    if (name == "tap") {
+      ++tap_count;
+    }
+  };
+
+  DispatchDragEvent({50, 80}, {50, 30}, true);
+  EXPECT_EQ(tap_count, 0);
+
+  DispatchTapEvent({50, 50});
+  EXPECT_EQ(tap_count, 0);
+
+  DispatchTapEvent({50, 50});
+  EXPECT_EQ(tap_count, 1);
+}
+
 TEST_F_UI(PaintingContextScrollTest, PanHandlerPreservesWheelScroll) {
   scroll_view_->SetGestureDetectorMap({{1, {1, lynx::tasm::GestureType::PAN}}});
 

@@ -1296,10 +1296,7 @@ void PageView::MarkTapSuppressedPointersForFlingStop(
     return;
   }
   for (const auto& event : events) {
-    if (event.type == PointerEvent::EventType::kDownEvent &&
-        IsTouchLikePointerDevice(event.device)) {
-      fling_stop_tap_suppressed_pointer_ids_.insert(event.pointer_id);
-    }
+    SuppressTapForFlingStop(event);
   }
 }
 
@@ -1362,6 +1359,13 @@ void PageView::OnFlingStart() { active_fling_count_++; }
 void PageView::OnFlingEnd() {
   if (active_fling_count_ > 0) {
     active_fling_count_--;
+  }
+}
+
+void PageView::SuppressTapForFlingStop(const PointerEvent& event) {
+  if (event.type == PointerEvent::EventType::kDownEvent &&
+      IsTouchLikePointerDevice(event.device)) {
+    fling_stop_tap_suppressed_pointer_ids_.insert(event.pointer_id);
   }
 }
 
