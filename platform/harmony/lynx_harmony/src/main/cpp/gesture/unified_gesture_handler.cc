@@ -186,6 +186,17 @@ void UnifiedGestureHandler::HandleInput(const ArkUI_UIInputEvent* event) {
     active_pointer_.reset();
     velocity_ = {};
   }
+
+  // Recognize a press that stops the active member's fling before the arena
+  // clears the previous winner.
+  if (down && !fling_scroller_->IsIdle()) {
+    const auto fling_member = arena_.GetFlingMemberId();
+    if (fling_member &&
+        std::find(response_chain_.begin(), response_chain_.end(),
+                  *fling_member) != response_chain_.end()) {
+      OnGestureRecognized(*fling_member);
+    }
+  }
   arena_.HandleInput(input,
                      down ? response_chain_ : std::vector<gesture::MemberId>{});
 }

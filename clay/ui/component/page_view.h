@@ -492,6 +492,7 @@ class PageView : public BaseView,
 
   virtual void OnFlingStart();
   virtual void OnFlingEnd();
+  void SuppressTapForFlingStop(const PointerEvent& event);
 
   void RegisterUploadTask(OneShotCallback<>&& task, int image_id) override;
 
