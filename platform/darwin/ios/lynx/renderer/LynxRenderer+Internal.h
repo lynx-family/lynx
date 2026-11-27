@@ -43,7 +43,10 @@
 // SubtreeProperties support
 #ifdef __cplusplus
 - (void)applySubtreeProperties:(const lynx::tasm::SubtreeProperty *)properties count:(size_t)count;
+- (void)applySubtreePropertiesFromList:(const lynx::tasm::DisplayList *)list;
 #endif
+- (void)applyParentClips:(NSArray<CAShapeLayer *> *)clips fromLayer:(CALayer *)sourceLayer;
+- (void)clearParentClipsFromLayer:(CALayer *)sourceLayer;
 - (void)applyTransform:(const float *)transform;
 - (void)applyOpacity:(float)opacity;
 - (void)applyFilter:(int32_t)type amount:(float)amount;
