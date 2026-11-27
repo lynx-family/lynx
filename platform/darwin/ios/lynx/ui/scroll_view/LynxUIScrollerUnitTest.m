@@ -3,16 +3,24 @@
 // LICENSE file in the root directory of this source tree.
 
 #import <Lynx/LynxBounceView.h>
+#import <Lynx/LynxGestureDetectorDarwin.h>
 #import <Lynx/LynxPropsProcessor.h>
+#import <Lynx/LynxScrollView.h>
 #import <Lynx/LynxUI+Internal.h>
+#import <Lynx/LynxUICollection.h>
 #import <Lynx/LynxUIContext.h>
+#import <Lynx/LynxUIListContainer.h>
 #import <Lynx/LynxUIOwner.h>
 #import <Lynx/LynxUIScroller.h>
 #import <Lynx/LynxUIView.h>
+#import <OCMock/OCMock.h>
 #import <XCTest/XCTest.h>
 #import <objc/runtime.h>
 #import "LynxUI+Gesture.h"
+#import "LynxUIContext+Internal.h"
+#import "LynxUIOwner+Private.h"
 #import "LynxUIScrollerUnitTestUtils.h"
+#import "LynxUnifiedGestureArena.h"
 
 @interface LynxUIContext (NewStickyScrollerUnitTest)
 - (void)setEnableNewSticky:(BOOL)enable;
@@ -26,6 +34,83 @@
 @end
 
 @implementation LynxUIScrollerUnitTest
+
+- (void)testUnifiedUnsupportedGestureReleasesNativeScrolling {
+  LynxUIScroller *scroller = [[LynxUIScroller alloc] init];
+  scroller.sign = 42;
+  LynxUIMockContext *mockContext = [LynxUIUnitTestUtils initUIMockContextWithUI:scroller];
+  [mockContext.mockUIContext setEnableNewGesture:YES];
+  [mockContext.mockUIContext setEnableUnifiedGestureHandler:YES];
+
+  LynxUIOwner *uiOwner = OCMClassMock(LynxUIOwner.class);
+  LynxUnifiedGestureArena *arena = [[LynxUnifiedGestureArena alloc] initWithUIOwner:uiOwner];
+  OCMStub([uiOwner unifiedGestureArena]).andReturn(arena);
+  mockContext.mockUIContext.uiOwner = uiOwner;
+
+  LynxGestureDetectorDarwin *nativeDetector =
+      [[LynxGestureDetectorDarwin alloc] initWithGestureID:1
+                                               gestureType:LynxGestureTypeNative
+                                      gestureCallbackNames:@[]
+                                               relationMap:@{}];
+  [scroller setGestureDetectors:[NSSet setWithObject:nativeDetector]];
+  XCTAssertTrue([arena containsGesture:1 memberId:scroller.sign]);
+  LynxScrollView *scrollView = scroller.view;
+  XCTAssertNotNil(scrollView.nativeGesturePanRecognizer);
+  XCTAssertNotNil(scrollView.gestureConsumer);
+
+  LynxGestureDetectorDarwin *rotationDetector =
+      [[LynxGestureDetectorDarwin alloc] initWithGestureID:2
+                                               gestureType:LynxGestureTypeRotation
+                                      gestureCallbackNames:@[]
+                                               relationMap:@{}];
+  [scroller setGestureDetectors:[NSSet setWithObject:rotationDetector]];
+  XCTAssertFalse([arena containsMember:scroller.sign]);
+  XCTAssertNil(scrollView.nativeGesturePanRecognizer);
+  XCTAssertNil(scrollView.gestureConsumer);
+  XCTAssertTrue(scrollView.scrollEnabled);
+
+  [scroller setGestureDetectors:[NSSet setWithObject:nativeDetector]];
+  [LynxPropsProcessor updateProp:@NO withKey:@"enable-scroll" forUI:scroller];
+  [scroller setGestureDetectors:[NSSet set]];
+  XCTAssertFalse(scrollView.scrollEnabled);
+  [arena invalidate];
+}
+
+- (void)assertUnifiedListStaysDisabled:(LynxUI<UIScrollView *> *)list {
+  LynxUIMockContext *mockContext = [LynxUIUnitTestUtils initUIMockContextWithUI:list];
+  list.sign = 42;
+  [mockContext.mockUIContext setEnableNewGesture:YES];
+  [mockContext.mockUIContext setEnableUnifiedGestureHandler:YES];
+
+  LynxUIOwner *uiOwner = OCMClassMock(LynxUIOwner.class);
+  LynxUnifiedGestureArena *arena = [[LynxUnifiedGestureArena alloc] initWithUIOwner:uiOwner];
+  OCMStub([uiOwner unifiedGestureArena]).andReturn(arena);
+  mockContext.mockUIContext.uiOwner = uiOwner;
+
+  LynxGestureDetectorDarwin *nativeDetector =
+      [[LynxGestureDetectorDarwin alloc] initWithGestureID:1
+                                               gestureType:LynxGestureTypeNative
+                                      gestureCallbackNames:@[]
+                                               relationMap:@{}];
+  [list setGestureDetectors:[NSSet setWithObject:nativeDetector]];
+  XCTAssertTrue([arena containsGesture:1 memberId:list.sign]);
+
+  [LynxPropsProcessor updateProp:@NO withKey:@"enable-scroll" forUI:list];
+  XCTAssertFalse(list.view.scrollEnabled);
+
+  [list setGestureDetectors:[NSSet set]];
+  XCTAssertFalse([arena containsMember:list.sign]);
+  XCTAssertFalse(list.view.scrollEnabled);
+  [arena invalidate];
+}
+
+- (void)testUnifiedListPreservesDisabledScrollingWhenDetectorsAreCleared {
+  [self assertUnifiedListStaysDisabled:[[LynxUIListContainer alloc] init]];
+}
+
+- (void)testUnifiedCollectionPreservesDisabledScrollingWhenDetectorsAreCleared {
+  [self assertUnifiedListStaysDisabled:[[LynxUICollection alloc] init]];
+}
 
 - (void)testScrollX {
   LynxUIMockContext *mockContext =
