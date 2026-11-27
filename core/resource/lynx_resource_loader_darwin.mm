@@ -48,15 +48,14 @@ NSURL* FindResourceBundle(NSString* name, NSBundle* framework_bundle) {
 }
 
 void VerifyLynxTemplateResource(const std::string& url, lynx::pub::LynxResourceResponse& response,
-                                lynx::pub::LynxResourceType resource_type) {
+                                bool is_frame) {
   // verify only when data valid;
   if (response.Success()) {
     if (response.bundle != nullptr) {
       return;
     }
     // Frame sources that are not binary are parsed as LynxML by the loader.
-    if (resource_type == lynx::pub::LynxResourceType::kFrame &&
-        !lynx::template_codec::IsValidBinary(response.data)) {
+    if (is_frame && !lynx::template_codec::IsValidBinary(response.data)) {
       return;
     }
     if (!response.data.empty()) {
@@ -65,15 +64,11 @@ void VerifyLynxTemplateResource(const std::string& url, lynx::pub::LynxResourceR
         NSData* nsData = [NSData dataWithBytesNoCopy:response.data.data()
                                               length:response.data.size()
                                         freeWhenDone:NO];
-        // TODO(zhoupeng.z): add a new LynxTASMType for frame
-        LynxTASMType tasmType = resource_type == lynx::pub::LynxResourceType::kFrame
-                                    ? LynxTASMTypeTemplate
-                                    : LynxTASMTypeDynamicComponent;
         LynxVerificationResult* result =
             [securityService verifyTASM:nsData
                                  target:nil
                                     url:[NSString stringWithUTF8String:url.c_str()]
-                                   type:tasmType];
+                                   type:LynxTASMTypeDynamicComponent];
         if (!result.verified) {
           response.err_code = -1;
           response.err_msg = "tasm verify failed, url: " + url;
@@ -316,44 +311,17 @@ void LynxResourceLoaderDarwin::LoadResourceInternalSync(const pub::LynxResourceR
   }
 
   if (request.type == pub::LynxResourceType::kLazyBundle) {
+    const bool is_frame = request.is_frame;
     std::string url_copy = request.url;
     base::MoveOnlyClosure<void, pub::LynxResourceResponse&> callback_wrapper =
         ^(pub::LynxResourceResponse& response) {
-          VerifyLynxTemplateResource(url_copy, response, pub::LynxResourceType::kLazyBundle);
+          VerifyLynxTemplateResource(url_copy, response, is_frame);
           callback(response);
         };
     auto copyable_wrapper_callback = fml::MakeCopyable(std::move(callback_wrapper));
+    // Both frame and lazy-bundle requests use the host's DynamicComponent route.
     // 1. try to use LynxTemplateResourceFetcher
     if (FetchTemplateByGenericFetcher(request.url, LynxResourceTypeDynamicComponent,
-                                      copyable_wrapper_callback)) {
-      return;
-    }
-
-    // 2. try to use LynxExternalResourceFetcherWrapper
-    if (FetchTemplateByFetcherWrapper(request.url, copyable_wrapper_callback)) {
-      return;
-    }
-    // 3. try to use LynxResourceProvider
-    if (FetchTemplateByProvider(request.url, copyable_wrapper_callback)) {
-      return;
-    }
-
-    // invoke callback directly if no provider or fetcher set;
-    pub::LynxResourceResponse resp{.err_code = -1, .err_msg = "No available provider or fetcher."};
-    copyable_wrapper_callback(resp);
-    return;
-  }
-
-  if (request.type == pub::LynxResourceType::kFrame) {
-    std::string url_copy = request.url;
-    base::MoveOnlyClosure<void, pub::LynxResourceResponse&> callback_wrapper =
-        ^(pub::LynxResourceResponse& response) {
-          VerifyLynxTemplateResource(url_copy, response, pub::LynxResourceType::kFrame);
-          callback(response);
-        };
-    auto copyable_wrapper_callback = fml::MakeCopyable(std::move(callback_wrapper));
-    // 1. try to use LynxTemplateResourceFetcher
-    if (FetchTemplateByGenericFetcher(request.url, LynxResourceTypeTemplate,
                                       copyable_wrapper_callback)) {
       return;
     }

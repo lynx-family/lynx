@@ -4,7 +4,6 @@
 
 package com.lynx.tasm.core.resource;
 
-import static com.lynx.tasm.resourceprovider.LynxResourceRequest.LynxResourceType.LynxResourceTypeTemplate;
 import static com.lynx.tasm.resourceprovider.LynxResourceResponse.ResponseState.SUCCESS;
 
 import com.lynx.tasm.TemplateBundle;

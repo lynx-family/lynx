@@ -22,13 +22,16 @@ class TemplateResourceCallback extends GuardedResourceCallback {
   private final long mResponseHandler;
   private final LynxInfoReportHelper mReportHelper;
   private final LynxResourceRequest.LynxResourceType mResourceType;
+  private final boolean mIsFrame;
 
   public TemplateResourceCallback(String url, long responseHandler,
-      LynxInfoReportHelper reportHelper, LynxResourceRequest.LynxResourceType resourceType) {
+      LynxInfoReportHelper reportHelper, LynxResourceRequest.LynxResourceType resourceType,
+      boolean isFrame) {
     super(url);
     mResponseHandler = responseHandler;
     mReportHelper = reportHelper;
     mResourceType = resourceType;
+    mIsFrame = isFrame;
   }
 
   public LynxResourceRequest.LynxResourceType getResourceType() {
@@ -51,12 +54,10 @@ class TemplateResourceCallback extends GuardedResourceCallback {
 
     // Non-binary frame sources are parsed as LynxML by the native loader.
     if (success && !bundleValid && dataValid
-        && (mResourceType != LynxResourceRequest.LynxResourceType.LynxResourceTypeTemplate
-            || LynxResourceLoader.nativeIsValidBinary(data, buffer))) {
+        && (!mIsFrame || LynxResourceLoader.nativeIsValidBinary(data, buffer))) {
       ILynxSecurityService securityService =
           LynxServiceCenter.inst().getService(ILynxSecurityService.class);
       if (securityService != null) {
-        // TODO(zhoupeng.z): add new TASM type for frame
         final ILynxSecurityService.LynxTasmType tasmType =
             mResourceType == LynxResourceRequest.LynxResourceType.LynxResourceTypeTemplate
             ? ILynxSecurityService.LynxTasmType.TYPE_TEMPLATE
