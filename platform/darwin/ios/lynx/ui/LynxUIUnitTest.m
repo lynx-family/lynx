@@ -151,6 +151,27 @@
   XCTAssertTrue([ui getGestureHandlers].count == 0);
 }
 
+- (void)testConsumeGestureUsesNativeInterceptionWithoutUnifiedArena {
+  LynxUIView *ui = [[LynxUIView alloc] initWithView:nil];
+  LynxUIContext *context =
+      [[LynxUIContext alloc] initWithScreenMetrics:[LynxScreenMetrics getDefaultLynxScreenMetrics]];
+  [context setEnableUnifiedGestureHandler:YES];
+  ui.context = context;
+  LynxGestureDetectorDarwin *detector =
+      [[LynxGestureDetectorDarwin alloc] initWithGestureID:1
+                                               gestureType:LynxGestureTypeNative
+                                      gestureCallbackNames:@[]
+                                               relationMap:@{}];
+  [ui setGestureDetectors:[NSSet setWithObject:detector]];
+  UIGestureRecognizer *recognizer = ui.view.gestureRecognizers.firstObject;
+  XCTAssertNotNil(recognizer);
+  XCTAssertFalse([recognizer.delegate gestureRecognizerShouldBegin:recognizer]);
+
+  [ui consumeGesture:1 params:@{@"inner" : @NO, @"consume" : @YES}];
+
+  XCTAssertTrue([recognizer.delegate gestureRecognizerShouldBegin:recognizer]);
+}
+
 - (void)testGestureDetectorsRefreshHandlersWithoutCancellingAndSupportClearing {
   LynxUIView *ui = [[LynxUIView alloc] initWithView:nil];
   LynxUIMockContext *mockContext = [LynxUIUnitTestUtils initUIMockContextWithUI:ui];
