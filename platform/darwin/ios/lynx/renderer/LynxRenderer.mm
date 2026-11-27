@@ -200,6 +200,15 @@ void UseTopLeftAnchorAtLayoutOrigin(UIView* view, CGPoint layout_origin) {
   [self syncHostDecorationLayers];
 }
 
++ (BOOL)updateClipGeometryForHostView:(UIView*)view {
+  LynxRenderer* renderer = ((UIView<LynxRendererHost>*)view).renderer;
+  if (renderer == nil) {
+    return NO;
+  }
+  [renderer syncHostDecorationLayers];
+  return YES;
+}
+
 - (void)syncHostDecorationLayers {
   if (_applier == nil) {
     return;

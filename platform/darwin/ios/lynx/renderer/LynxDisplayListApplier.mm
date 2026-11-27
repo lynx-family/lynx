@@ -28,6 +28,17 @@
 @interface LynxHostDrawingContainerLayer : CALayer
 @end
 
+// Display-list scopes share the host coordinate system and have no native hit target.
+@interface LynxDisplayListClipView : UIView
+@end
+
+@implementation LynxDisplayListClipView
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+  UIView *hit = [super hitTest:point withEvent:event];
+  return hit == self ? nil : hit;
+}
+@end
+
 @implementation LynxHostDrawingContainerLayer
 @end
 
@@ -45,6 +56,7 @@ struct DrawingScope {
   int32_t sign;
   float x;
   float y;
+  NSUInteger clip_count;
 };
 
 bool BorderValuesAreApproximatelyEqual(CGFloat lhs, CGFloat rhs) {
@@ -100,6 +112,7 @@ bool UpdateLegacyViewLayoutOffsetIfNeeded(UIView *view, CGPoint offset) {
                           fillRule:(gfx::PathFillRule)fillRule
                                  x:(CGFloat)x
                                  y:(CGFloat)y;
+- (void)pushClip:(CAShapeLayer *)clip;
 - (void)insertHostDecorationLayer:(CALayer *)layer;
 - (void)positionImageLayer:(CALayer *)layer reused:(BOOL)reused;
 - (void)insertLayer:(CALayer *)layer forOp:(DisplayListOpType)op;
@@ -135,8 +148,13 @@ bool UpdateLegacyViewLayoutOffsetIfNeeded(UIView *view, CGPoint offset) {
   __weak UIView<LynxRendererHost> *_view;
   LynxRendererContext *_renderer_context;
   DisplayListReader reader_;
+  const DisplayList *applying_list_;
   CAShapeLayer *_ownerClip;
   LynxClipMaskTable *_clipMasks;
+  NSMutableArray<CAShapeLayer *> *_scopeClips;
+  UIView *_drawingScope;
+  NSUInteger _drawingDepth;
+  NSMutableArray<LynxDisplayListClipView *> *_clipViews;
   CALayer *_rootOverflowMask;
 
   base::Vector<DrawingScope> scopes_;
@@ -214,6 +232,60 @@ bool UpdateLegacyViewLayoutOffsetIfNeeded(UIView *view, CGPoint offset) {
                                           y:clip.y];
 }
 
+- (void)pushClip:(CAShapeLayer *)clip {
+  if (!_scopeClips) _scopeClips = [NSMutableArray new];
+  [_scopeClips addObject:clip];
+}
+
+- (UIView *)drawingHost {
+  // Materialize only scopes with local draws. A native renderer interrupts the
+  // run; subsequent draws reopen these clips above that renderer in paint order.
+  while (_drawingDepth < _scopeClips.count) {
+    CAShapeLayer *clip = _scopeClips[_drawingDepth++];
+    CGRect bounds = CGPathGetPathBoundingBox(clip.path);
+    if (CGRectIsNull(bounds) || CGRectIsInfinite(bounds)) bounds = CGRectZero;
+    LynxDisplayListClipView *scope = [[LynxDisplayListClipView alloc] initWithFrame:bounds];
+    scope.bounds = bounds;
+    if (CGPathIsRect(clip.path, nullptr)) {
+      scope.clipsToBounds = YES;
+    } else {
+      CAShapeLayer *mask = [CAShapeLayer layer];
+      mask.path = clip.path;
+      mask.fillRule = clip.fillRule;
+      mask.bounds = bounds;
+      mask.anchorPoint = CGPointZero;
+      mask.position = bounds.origin;
+      scope.layer.mask = mask;
+    }
+    UIView *parent = _drawingScope ?: _view;
+    [parent addSubview:scope];
+    if (_refLayer) {
+      [parent.layer insertSublayer:scope.layer above:_refLayer];
+    } else {
+      [parent.layer insertSublayer:scope.layer atIndex:0];
+    }
+    if (!_clipViews) _clipViews = [NSMutableArray new];
+    [_clipViews addObject:scope];
+    _drawingScope = scope;
+    _refLayer = nil;
+  }
+  return _drawingScope ?: _view;
+}
+
+- (void)unwrapClipViews {
+  for (UIView *scope in _clipViews.reverseObjectEnumerator) {
+    UIView *parent = scope.superview;
+    for (UIView *child in [scope.subviews copy]) {
+      [parent insertSubview:child belowSubview:scope];
+    }
+    [scope removeFromSuperview];
+  }
+  [_clipViews removeAllObjects];
+  [_scopeClips removeAllObjects];
+  _drawingScope = nil;
+  _drawingDepth = 0;
+}
+
 - (void)dealloc {
   [self reset];
 }
@@ -255,7 +327,7 @@ bool UpdateLegacyViewLayoutOffsetIfNeeded(UIView *view, CGPoint offset) {
           host_recording_size_ = CGSizeMake(item.payload.begin.w, item.payload.begin.h);
         }
         DrawingScope scope{item.payload.begin.id, record_offset ? item.payload.begin.x : 0.f,
-                           record_offset ? item.payload.begin.y : 0.f};
+                           record_offset ? item.payload.begin.y : 0.f, _scopeClips.count};
         scopes_.push_back(scope);
         left_offset_ += scope.x;
         top_offset_ += scope.y;
@@ -263,9 +335,17 @@ bool UpdateLegacyViewLayoutOffsetIfNeeded(UIView *view, CGPoint offset) {
       }
       case DisplayListOpType::kEnd: {
         if (scopes_.empty()) break;
-        left_offset_ -= scopes_.back().x;
-        top_offset_ -= scopes_.back().y;
+        DrawingScope scope = scopes_.back();
         scopes_.pop_back();
+        while (_drawingDepth > scope.clip_count) {
+          _refLayer = _drawingScope.layer;
+          _drawingScope = _drawingScope.superview;
+          if (--_drawingDepth == 0) _drawingScope = nil;
+        }
+        [_scopeClips removeObjectsInRange:NSMakeRange(scope.clip_count,
+                                                      _scopeClips.count - scope.clip_count)];
+        left_offset_ -= scope.x;
+        top_offset_ -= scope.y;
         break;
       }
       case DisplayListOpType::kFill: {
@@ -292,14 +372,12 @@ bool UpdateLegacyViewLayoutOffsetIfNeeded(UIView *view, CGPoint offset) {
         auto offset_y = item.payload.draw_view.offset_y;
         if (static_cast<NSUInteger>(view_index) < hostSubviewsSnapshot.count) {
           refView = hostSubviewsSnapshot[view_index++];
-          _refLayer = refView.layer;
           _hasDrawnContent = YES;
         } else {
           refView = nil;
-          _refLayer = nil;
         }
         LynxRenderer *renderer = nil;
-        if ([refView conformsToProtocol:@protocol(LynxRendererHost)]) {
+        if ([refView respondsToSelector:@selector(renderer)]) {
           renderer = ((UIView<LynxRendererHost> *)refView).renderer;
         }
         NSNumber *refViewSign = refView.lynxSign;
@@ -310,6 +388,15 @@ bool UpdateLegacyViewLayoutOffsetIfNeeded(UIView *view, CGPoint offset) {
           [renderer updateLayoutOffsetIfNeeded:CGPointMake(offset_x, offset_y)];
         } else if (legacyViewSignMatches) {
           UpdateLegacyViewLayoutOffsetIfNeeded(refView, CGPointMake(offset_x, offset_y));
+        }
+        if (refView) {
+          if (renderer == nil && _scopeClips.count) {
+            [[self drawingHost] addSubview:refView];
+          } else {
+            _drawingScope = nil;
+            _drawingDepth = 0;
+          }
+          _refLayer = refView.layer;
         }
         break;
       }
@@ -395,18 +482,16 @@ bool UpdateLegacyViewLayoutOffsetIfNeeded(UIView *view, CGPoint offset) {
         }
         [imageManager setTarget:imageView];
 
-        BOOL needsInsertion = YES;
-        if (reused) {
-          NSArray<UIView *> *subviews = _view.subviews;
-          NSUInteger index = refView == nil ? 0 : [subviews indexOfObjectIdenticalTo:refView] + 1;
-          needsInsertion = imageView.superview != _view || index >= subviews.count ||
-                           subviews[index] != imageView;
-        }
-        if (needsInsertion) {
-          if (refView == nil) {
-            [_view insertSubview:imageView atIndex:0];
+        UIView *imageHost = [self drawingHost];
+        UIView *previousView = refView.superview == imageHost ? refView : nil;
+        NSArray<UIView *> *subviews = imageHost.subviews;
+        NSUInteger index = previousView ? [subviews indexOfObjectIdenticalTo:previousView] + 1 : 0;
+        if (imageView.superview != imageHost || index >= subviews.count ||
+            subviews[index] != imageView) {
+          if (previousView) {
+            [imageHost insertSubview:imageView aboveSubview:previousView];
           } else {
-            [_view insertSubview:imageView aboveSubview:refView];
+            [imageHost insertSubview:imageView atIndex:0];
           }
         }
 
@@ -654,10 +739,45 @@ bool UpdateLegacyViewLayoutOffsetIfNeeded(UIView *view, CGPoint offset) {
         }
         break;
       }
+      case DisplayListOpType::kClipPath: {
+        _hasDrawnContent = YES;
+        const auto &clip = item.payload.clip_path;
+        [self pushClip:[self clipShapeForPath:applying_list_->GetPath(clip.path_index)
+                                     fillRule:clip.fill_rule
+                                            x:clip.x + left_offset_
+                                            y:clip.y + top_offset_]];
+        break;
+      }
       case DisplayListOpType::kClipRect: {
         // Following decorations belong inside the clipped host, not in below-host siblings.
         // Leave decorations emitted before this clip (such as outset shadows) outside it.
         _hasDrawnContent = YES;
+        if (scopes_.size() > 1) {
+          RoundedRectangle box;
+          box.SetWidth(item.payload.clip_rect.w);
+          box.SetHeight(item.payload.clip_rect.h);
+          if (item.payload.clip_rect.has_radii) {
+            box.SetRadiusXTopLeft(item.payload.clip_rect.radii[0]);
+            box.SetRadiusYTopLeft(item.payload.clip_rect.radii[1]);
+            box.SetRadiusXTopRight(item.payload.clip_rect.radii[2]);
+            box.SetRadiusYTopRight(item.payload.clip_rect.radii[3]);
+            box.SetRadiusXBottomRight(item.payload.clip_rect.radii[4]);
+            box.SetRadiusYBottomRight(item.payload.clip_rect.radii[5]);
+            box.SetRadiusXBottomLeft(item.payload.clip_rect.radii[6]);
+            box.SetRadiusYBottomLeft(item.payload.clip_rect.radii[7]);
+          }
+          CGRect rect =
+              CGRectMake(item.payload.clip_rect.x + left_offset_,
+                         item.payload.clip_rect.y + top_offset_, box.GetWidth(), box.GetHeight());
+          CAShapeLayer *clip = [CAShapeLayer layer];
+          CGPathRef path = [LynxBackgroundUtils
+              createBezierPathWithRoundedRect:rect
+                                  borderRadii:[self borderRadiiWithRoundedRectangle:box]];
+          clip.path = path;
+          CGPathRelease(path);
+          [self pushClip:clip];
+          break;
+        }
         // Clear previous clip state to avoid state leakage when multiple kClipRect in same frame
         _rootOverflowMask = nil;
         _view.layer.mask = nil;
@@ -892,9 +1012,11 @@ bool UpdateLegacyViewLayoutOffsetIfNeeded(UIView *view, CGPoint offset) {
   _previousContent = previousContent;
   _previousImageViews = previousImages;
 
+  applying_list_ = list;
   reader_ = DisplayListReader(*list);
 
   [self processContentOperations];
+  applying_list_ = nullptr;
   [self syncHostDecorationLayers];
   [_previousImageViews makeObjectsPerformSelector:@selector(removeFromSuperview)];
   _previousImageViews = nil;
@@ -919,6 +1041,8 @@ bool UpdateLegacyViewLayoutOffsetIfNeeded(UIView *view, CGPoint offset) {
 
 - (void)resetContent {
   LynxClearClipMasks(&_clipMasks);
+  [self unwrapClipViews];
+  applying_list_ = nullptr;
   _reusableContent = nil;
   _previousContent = nil;
   _previousImageViews = nil;
@@ -1013,6 +1137,7 @@ bool UpdateLegacyViewLayoutOffsetIfNeeded(UIView *view, CGPoint offset) {
 }
 
 - (void)onRebuildSubRenderers {
+  [self unwrapClipViews];
   [_contentImageViews makeObjectsPerformSelector:@selector(removeFromSuperview)];
   [_contentImageViews removeAllObjects];
 }
@@ -1243,8 +1368,9 @@ bool UpdateLegacyViewLayoutOffsetIfNeeded(UIView *view, CGPoint offset) {
 }
 
 - (void)positionImageLayer:(CALayer *)layer reused:(BOOL)reused {
-  if (reused && layer.superlayer == _view.layer) {
-    NSArray<CALayer *> *layers = _view.layer.sublayers;
+  CALayer *parent = layer.superlayer;
+  if (reused) {
+    NSArray<CALayer *> *layers = parent.sublayers;
     NSUInteger index = _refLayer == nil ? 0 : [layers indexOfObjectIdenticalTo:_refLayer] + 1;
     if (index < layers.count && layers[index] == layer) {
       _refLayer = layer;
@@ -1252,19 +1378,20 @@ bool UpdateLegacyViewLayoutOffsetIfNeeded(UIView *view, CGPoint offset) {
     }
   }
   if (_refLayer == nil) {
-    [_view.layer insertSublayer:layer atIndex:0];
+    [parent insertSublayer:layer atIndex:0];
   } else {
-    [_view.layer insertSublayer:layer above:_refLayer];
+    [parent insertSublayer:layer above:_refLayer];
   }
   _refLayer = layer;
 }
 
 - (void)insertLayer:(CALayer *)layer {
+  UIView *host = [self drawingHost];
   _hasDrawnContent = YES;
   if (_refLayer == nil) {
-    [_view.layer insertSublayer:layer atIndex:0];
+    [host.layer insertSublayer:layer atIndex:0];
   } else {
-    [_view.layer insertSublayer:layer above:_refLayer];
+    [host.layer insertSublayer:layer above:_refLayer];
   }
   [_contentLayers addObject:layer];
   _refLayer = layer;

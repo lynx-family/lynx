@@ -28,6 +28,9 @@
 
 - (void)reattachHostDecorationLayers;
 
+// Returns YES when the view has a renderer that owns its clipping updates.
++ (BOOL)updateClipGeometryForHostView:(UIView *)view;
+
 - (void)syncHostDecorationLayers;
 
 - (CGPoint)rendererLayoutOrigin;
