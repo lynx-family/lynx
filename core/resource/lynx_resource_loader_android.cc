@@ -110,7 +110,7 @@ void LynxResourceLoaderAndroid::LoadResourceInternal(
   Java_LynxResourceLoader_loadResource(
       env, local_ref.Get(), reinterpret_cast<jlong>(response_handler),
       j_url.Get(), static_cast<int>(request.type),
-      request.request_in_current_thread);
+      request.request_in_current_thread, request.is_frame);
 }
 
 void LynxResourceLoaderAndroid::LoadBytecode(
