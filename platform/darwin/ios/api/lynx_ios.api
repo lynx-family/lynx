@@ -6529,7 +6529,6 @@ public enum LynxPanInterceptScope {
   public FOUNDATION_EXPORT NSString* const kPropURL kPropURL;
   public FOUNDATION_EXPORT NSString* const kPropRelativePath kPropRelativePath;
   public FOUNDATION_EXPORT NSString* const kPropThreadMode kPropThreadMode;
-  public FOUNDATION_EXPORT NSString* const kPropEnableSSR kPropEnableSSR;
 
   typedef BOOL(^ LynxBytecodeContinueBlock) (NSString *jsName, NSString *md5)
   public NS_ASSUME_NONNULL_BEGIN typedef void(^ LynxBytecodeResponseBlock) (NSString *_Nullable errorMsg, NSDictionary< NSString *, NSData * > *_Nullable buffers) LynxBytecodeResponseBlock;

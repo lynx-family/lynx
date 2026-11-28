@@ -20,8 +20,6 @@ FOUNDATION_EXPORT NSString *const kPropURL;
 FOUNDATION_EXPORT NSString *const kPropRelativePath;
 // The last thread strategy this lynxView is using, will be updated when the lynxView is init.
 FOUNDATION_EXPORT NSString *const kPropThreadMode;
-// Enable SSR.
-FOUNDATION_EXPORT NSString *const kPropEnableSSR;
 
 @protocol LynxEventReportObserverProtocol <NSObject>
 

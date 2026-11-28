@@ -1214,9 +1214,6 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
 
         std::string urlStr = lynx::base::SafeStringConvert([url UTF8String]);
         strongSelf->shell_->SetSSRTimingData(urlStr, tem.length);
-        [LynxEventReporter updateGenericInfo:@(YES)
-                                         key:kPropEnableSSR
-                                  instanceId:[self instanceId]];
         [strongSelf->_devTool attachDebugBridge:url];
         strongSelf->shell_->LoadSSRData(urlStr, std::move(data), ptr);
       }

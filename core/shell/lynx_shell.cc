@@ -1129,6 +1129,8 @@ void LynxShell::LoadSSRData(
     const std::string& url, std::vector<uint8_t> source,
     const std::shared_ptr<tasm::TemplateData>& template_data) {
   SetUrl(url);
+  tasm::report::EventTracker::UpdateGenericInfo(instance_id_, "enable_ssr",
+                                                int64_t{1});
   auto pipeline_options = std::make_shared<tasm::PipelineOptions>();
   pipeline_options->need_timestamps = true;
   // TODO(kechenglong): should find a better pipeline_origin name?

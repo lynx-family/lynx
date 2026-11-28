@@ -35,8 +35,6 @@ public class LynxEventReporter {
   // applicationFilesDir and LocalDir.
   // It can be more accurate to filter info by relative_path than by url on the tea platform.
   public final static String PROP_NAME_RELATIVE_PATH = "relative_path";
-  // Enable SSR.
-  public final static String PROP_NAME_ENABLE_SSR = "enable_ssr";
   private final static String UPDATE_GENERIC_INFO = "LynxEventReporter::updateGenericInfo";
   private final static String REMOVE_GENERIC_INFO = "LynxEventReporter::removeGenericInfo";
   /**
