@@ -204,7 +204,7 @@ eligible.
 | `mts_pool_heap_bytes_weighted` | double | Heap multiplied by P. |
 | `mts_pool_heap_selection_weight` | double | Heap denominator P, always emitted with heap fields. |
 
-## Page event: `lynxsdk_performance_entry_memory_v2` - 22 fixed properties plus UI categories
+## Page event: `lynxsdk_performance_entry_memory_v2` - 23 fixed properties plus UI categories
 
 Page events have two carriers: `scheduled` observations and an `early_summary`
 emitted at destruction if the summary is still pending. Scheduled delivery
@@ -219,6 +219,7 @@ standalone `early_summary`. Planned points and early statistics are unchanged.
 | `lynx_ui_memory_enabled` | int32 | Whether Lynx UI memory collection is enabled. |
 | `page_key` | string | Host page ID or URL fallback. |
 | `mts_context_type` | int32 | MTS runtime context. |
+| `bts_group_id` | string | Page's BTS business group from `InstanceState`, empty when unavailable. Saved early summaries retain the first-load value. |
 | `bts_runtime_type` | string | BTS engine type. |
 | `bts_shared` | int32 | Whether BTS is shared. |
 | `report_kind` | string | `scheduled` or `early_summary`. |

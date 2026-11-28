@@ -474,6 +474,7 @@ report::MoveOnlyEvent MemoryMonitor::BuildIdentityEvent(
   event.SetInstanceId(instance_id_);
   AddCommonProps(event);
   event.SetProps("page_key", state.page_key);
+  event.SetProps("bts_group_id", state.group_id);
   event.SetProps(
       "mts_context_type",
       state.mts_known ? static_cast<int32_t>(state.mts_context_type) : -1);
