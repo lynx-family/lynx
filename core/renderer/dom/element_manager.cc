@@ -59,7 +59,6 @@
 #include "core/shell/layout_mediator.h"
 #include "core/value_wrapper/value_impl_lepus.h"
 
-constexpr const static char *kEventDomSizeKey = "dom_size";
 namespace lynx {
 namespace tasm {
 namespace {
@@ -1918,11 +1917,6 @@ void ElementManager::OnPatchFinish(std::shared_ptr<PipelineOptions> &option,
       };
   // in fiber, do element style resolve and request layout;
   OnPatchFinishForFiber(option, std::move(patch_finish_callback), element);
-  if (option->need_timestamps && EnableEventReporter()) {
-    report::EventTracker::UpdateGenericInfo(
-        instance_id_, kEventDomSizeKey,
-        static_cast<int64_t>(element_count_.load()));
-  }
 
   // TODO(@limeng.amer): Move this to Pipeline Lifecycle Observer if provided;
   if (should_collect_memory) {
@@ -1965,18 +1959,16 @@ void ElementManager::ResolveStyle(std::shared_ptr<PipelineOptions> &option,
       };
   // in fiber, do element style resolve and request layout;
   OnPatchFinishForFiber(option, std::move(patch_finish_callback), element);
-  if (option->need_timestamps && EnableEventReporter()) {
-    report::EventTracker::UpdateGenericInfo(
-        instance_id_, kEventDomSizeKey,
-        static_cast<int64_t>(element_count_.load()));
-  }
 }
 
 void ElementManager::OnPatchFinishForFiber(
     std::shared_ptr<PipelineOptions> &options,
     base::MoveOnlyClosure<void, bool> patch_finish_callback, Element *element) {
   TRACE_EVENT(LYNX_TRACE_CATEGORY, ELEMENT_MANAGER_ON_PATCH_FINISH_FOR_FIBER);
-  if (options->need_timestamps && !page_options_.IsEmbeddedModeOn()) {
+  if (options->need_timestamps && EnableEventReporter()) {
+    report::EventTracker::UpdateGenericInfo(
+        instance_id_, "dom_size", static_cast<int64_t>(element_count_.load()));
+
     painting_context()->MarkUIOperationQueueFlushTiming(
         tasm::timing::kPaintingUiOperationExecuteStart, options->pipeline_id);
     // In RadonDiff-Fiber arch, we have marked resolve start at RadonPage

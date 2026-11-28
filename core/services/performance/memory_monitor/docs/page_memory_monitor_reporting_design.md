@@ -514,8 +514,8 @@ be added or forced into one score.
 
 ## 9. Flat event properties
 
-See the [page-property table](./memory_monitor_property_registration.md#page-event-lynxsdk_performance_entry_memory_v2--23-fixed-properties-plus-ui-categories)
-for the 23 fixed properties and dynamic UI category properties.
+See the [page-property table](./memory_monitor_property_registration.md#page-event-lynxsdk_performance_entry_memory_v2--24-fixed-properties-plus-ui-categories)
+for the 24 fixed properties and dynamic UI category properties.
 
 Common identity and carrier properties:
 
@@ -542,6 +542,7 @@ Scheduled observations:
 ```text
 scheduled_offset_ms
 current_page_memory_bytes
+current_element_count
 current_element_bytes
 current_mts_heap_bytes
 current_bts_attributed_bytes
@@ -549,9 +550,9 @@ current_platform_ui_bytes
 current_graphics_bytes
 ```
 
-Every scheduled row carries the total and four components. Missing records
-remain numeric zero; use UI/runtime dimensions to interpret them. Combining
-component percentiles cannot produce the percentile of their sum.
+Every scheduled row carries the element count, total and four memory components.
+Missing records remain numeric zero; use UI/runtime dimensions to interpret them.
+Combining component percentiles cannot produce the percentile of their sum.
 
 When UI collection is enabled, each UI category also contributes its cached
 byte size under a key formed by replacing `-` with `_` and appending `SizeBytes`

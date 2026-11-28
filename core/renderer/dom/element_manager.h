@@ -1399,8 +1399,8 @@ class ElementManager : public LayoutScheduler::LayoutSchedulerImpl {
   }
 
   inline bool ShouldCollectMemory() {
-    return (!is_memory_collecting_ &&
-            tasm::performance::MemoryMonitor::Enable());
+    return !is_memory_collecting_ && EnableEventReporter() &&
+           tasm::performance::MemoryMonitor::Enable();
   }
 
   bool IsEmbeddedModeOn() const { return page_options_.IsEmbeddedModeOn(); }

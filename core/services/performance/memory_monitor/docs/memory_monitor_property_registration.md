@@ -204,7 +204,7 @@ eligible.
 | `mts_pool_heap_bytes_weighted` | double | Heap multiplied by P. |
 | `mts_pool_heap_selection_weight` | double | Heap denominator P, always emitted with heap fields. |
 
-## Page event: `lynxsdk_performance_entry_memory_v2` - 23 fixed properties plus UI categories
+## Page event: `lynxsdk_performance_entry_memory_v2` - 24 fixed properties plus UI categories
 
 Page events have two carriers: `scheduled` observations and an `early_summary`
 emitted at destruction if the summary is still pending. Scheduled delivery
@@ -224,6 +224,7 @@ standalone `early_summary`. Planned points and early statistics are unchanged.
 | `bts_shared` | int32 | Whether BTS is shared. |
 | `report_kind` | string | `scheduled` or `early_summary`. |
 | `scheduled_offset_ms` | double | Planned observation offset; scheduled rows only. |
+| `current_element_count` | int32 | Current Element count from the same memory snapshot as `current_element_bytes`. Scheduled rows only. |
 | `current_element_bytes` | double | Current Element memory. |
 | `current_mts_heap_bytes` | double | Current measured MTS heap. |
 | `current_bts_attributed_bytes` | double | Current attributable BTS memory. |
