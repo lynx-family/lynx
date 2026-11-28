@@ -599,11 +599,6 @@ void LynxShell::InitRuntime(
                 ctx.event()->add_debug_annotations(kTaskName,
                                                    kJSTaskInitRuntime);
               });
-  if (!page_options_.IsEmbeddedModeOn()) {
-    tasm::report::EventTracker::UpdateGenericInfo(
-        instance_id_, tasm::report::kPropBTSGroupId, group_id);
-  }
-
   const int64_t record_id = reinterpret_cast<int64_t>(this);
   // TODO(songshourui.null): Use LogContext to avoid extra ActLite/Act calls
   // solely for propagating record IDs.

@@ -514,8 +514,8 @@ be added or forced into one score.
 
 ## 9. Flat event properties
 
-See the [page-property table](./memory_monitor_property_registration.md#page-event-lynxsdk_performance_entry_memory_v2--22-fixed-properties-plus-ui-categories)
-for the 22 fixed properties and dynamic UI category properties.
+See the [page-property table](./memory_monitor_property_registration.md#page-event-lynxsdk_performance_entry_memory_v2--23-fixed-properties-plus-ui-categories)
+for the 23 fixed properties and dynamic UI category properties.
 
 Common identity and carrier properties:
 
@@ -524,10 +524,15 @@ schema_version
 lynx_ui_memory_enabled
 page_key
 mts_context_type
+bts_group_id
 bts_runtime_type
 bts_shared
 report_kind
 ```
+
+`MemoryMonitor` reads `bts_group_id` directly from `InstanceState::group_id`;
+it is not a generic event parameter. Scheduled rows use the current value,
+while saved early summaries retain the first-load value through teardown.
 
 Use platform event metadata for calendar dates and deduplication, not a direct
 conversion from monotonic time.

@@ -562,40 +562,6 @@ TEST_F(LynxShellTest, EmbeddedTimingForwardsLoadBundleEndToPlatform) {
   EXPECT_EQ(std::any_cast<std::string>((*facade_)["pipeline_id"]), pipeline_id);
 }
 
-TEST_F(LynxShellTest, InitRuntimeUpdatesBTSGroupIdGenericInfo) {
-  constexpr const char* kGroupId = "test_group";
-
-  // Previous fixture destruction can enqueue element statistic events on the
-  // shared mock TASM runner. Drain the producer and report queues before
-  // resetting the shared event tracker state.
-  shell_->engine_actor_->GetRunner()->PostSyncTask([]() {});
-  tasm::report::EventTrackerPlatformImpl::GetReportTaskRunner()->PostSyncTask(
-      []() {});
-
-  auto event = tasm::report::EventTrackerWaitableEvent::Await();
-  event->Reset();
-  tasm::report::EventTrackerWaitableEvent::instance_id_ =
-      tasm::report::kUnknownInstanceId;
-  tasm::report::EventTrackerWaitableEvent::generic_info_by_instance_.erase(
-      shell_->GetInstanceId());
-
-  shell_->enable_runtime_ = false;
-  shell_->InitRuntime(
-      kGroupId, nullptr, nullptr,
-      [](const std::shared_ptr<LynxActor<BTSRuntime>>&) {},
-      std::vector<std::string>(), 0, "");
-  event->Wait();
-
-  EXPECT_EQ(tasm::report::EventTrackerWaitableEvent::instance_id_,
-            shell_->GetInstanceId());
-  const auto& generic_info =
-      tasm::report::EventTrackerWaitableEvent::generic_info_by_instance_.at(
-          shell_->GetInstanceId());
-  auto bts_group_id = generic_info.find(tasm::report::kPropBTSGroupId);
-  ASSERT_NE(bts_group_id, generic_info.end());
-  EXPECT_EQ(bts_group_id->second, kGroupId);
-}
-
 TEST_F(LynxShellTest, GetAllPerformanceEntries) {
   auto& env = lynx::tasm::LynxEnv::GetInstance();
   env.SetBoolLocalEnv(lynx::tasm::LynxEnv::kLynxDebugEnabled, true);
