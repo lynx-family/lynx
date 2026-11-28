@@ -372,9 +372,6 @@ NSMutableDictionary<NSString*, id>* GetSharedBuiltInModuleWrappers() {
       std::make_shared<lynx::shell::LynxLayoutProxyDarwin>(shell_->GetLayoutActor());
   [_context setLayoutProxy:layout_proxy];
   [LynxEventReporter moveExtraParams:lastInstanceId toInstanceId:_context.instanceId];
-  [LynxEventReporter updateGenericInfo:@(_threadStrategyForRendering)
-                                   key:kPropThreadMode
-                            instanceId:_context.instanceId];
   [self updateGenericInfoURL:_url];
   // TODO(chenyouhui): Move this function call to a more appropriate place.
   [LynxService(LynxServiceExtensionProtocol) onLynxViewSetup:_context

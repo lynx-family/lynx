@@ -1103,8 +1103,6 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
     }
 
     if (mLynxContext != null && mLynxContext.enableEventReporter()) {
-      LynxEventReporter.updateGenericInfo(LynxEventReporter.PROP_NAME_THREAD_MODE,
-          mThreadStrategyForRendering.id(), mLynxContext.getInstanceId());
       LynxEventReporter.moveExtraParams(lastInstanceId, mLynxContext.getInstanceId());
     }
 
@@ -1615,7 +1613,6 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
     }
     int instanceId = mLynxContext.getInstanceId();
     HashMap<String, Object> propMap = new HashMap<String, Object>();
-    propMap.put(LynxEventReporter.PROP_NAME_THREAD_MODE, mThreadStrategyForRendering.id());
     if (url != null) {
       propMap.put(LynxEventReporter.PROP_NAME_URL, url);
       // TODO(kechenglong): Remove relative_path.
@@ -3952,10 +3949,6 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
     mAsyncRender = (mThreadStrategyForRendering == ThreadStrategyForRendering.MULTI_THREADS
         || mThreadStrategyForRendering == ThreadStrategyForRendering.MOST_ON_TASM);
     if (mLynxContext != null) {
-      if (mLynxContext.enableEventReporter()) {
-        LynxEventReporter.updateGenericInfo(LynxEventReporter.PROP_NAME_THREAD_MODE,
-            mThreadStrategyForRendering.id(), mLynxContext.getInstanceId());
-      }
       if (mThreadStrategyForRendering == ThreadStrategyForRendering.MOST_ON_TASM
           || mThreadStrategyForRendering == ThreadStrategyForRendering.ALL_ON_UI) {
         mLynxContext.setLayoutThreadChanged(true);

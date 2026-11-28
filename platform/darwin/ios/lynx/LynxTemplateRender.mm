@@ -2142,7 +2142,6 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
       return;
   }
   shell_->AttachEngineToUIThread();
-  [self onThreadStrategyUpdated];
 }
 
 - (void)detachEngineFromUIThread {
@@ -2168,13 +2167,6 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
       return;
   }
   shell_->DetachEngineFromUIThread();
-  [self onThreadStrategyUpdated];
-}
-
-- (void)onThreadStrategyUpdated {
-  [LynxEventReporter updateGenericInfo:@(_threadStrategyForRendering)
-                                   key:kPropThreadMode
-                            instanceId:_context.instanceId];
 }
 
 #pragma mark - Internal Extension
