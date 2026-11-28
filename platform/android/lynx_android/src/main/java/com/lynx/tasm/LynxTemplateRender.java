@@ -1988,10 +1988,6 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
 
     mSSRHelper = new LynxSSRHelper();
     mSSRHelper.onLoadSSRDataStart();
-    if (mLynxContext != null && mLynxContext.enableEventReporter()) {
-      LynxEventReporter.updateGenericInfo(
-          LynxEventReporter.PROP_NAME_ENABLE_SSR, true, mLynxContext.getInstanceId());
-    }
     if (mNativePtr != 0) {
       nativeSetSSRTimingData(mNativePtr, mNativeLifecycle, url, ssr.length);
     }

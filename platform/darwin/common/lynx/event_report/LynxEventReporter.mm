@@ -26,8 +26,6 @@ NSString *const kPropURL = @"url";
 NSString *const kPropRelativePath = @"relative_path";
 // The last thread strategy this lynxView is using, will be updated when the lynxView is init.
 NSString *const kPropThreadMode = @"thread_mode";
-// Enable SSR.
-NSString *const kPropEnableSSR = @"enable_ssr";
 
 @interface LynxEventReporter ()
 
