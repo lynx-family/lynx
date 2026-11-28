@@ -939,12 +939,8 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
   if (![NSThread isMainThread]) {
     LOGE("LoadTemplate on other thread:" << [NSThread currentThread] << ", url:" << url);
   }
-  {
-    TRACE_EVENT(LYNX_TRACE_CATEGORY, SERVICE_REPORT_ERROR_GLOBAL_CONTEXT_TAG);
-    NSString* finalSchema = [self formatLynxSchema:url];
-    [LynxService(LynxServiceMonitorProtocol) reportErrorGlobalContextTag:LynxContextTagLastLynxURL
-                                                                    data:finalSchema];
-  }
+  [LynxService(LynxServiceMonitorProtocol) reportErrorGlobalContextTag:LynxContextTagLastLynxURL
+                                                                  data:url];
 
   if (_lynxSSRHelper) {
     [self onLoadTemplateFromSSRPage];
@@ -980,9 +976,7 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
   if (!url) {
     return;
   }
-  // Update template url to Generic Info.
   [LynxEventReporter updateGenericInfo:url key:kPropURL instanceId:_context.instanceId];
-  [LynxEventReporter updateGenericInfo:url key:kPropRelativePath instanceId:_context.instanceId];
 }
 
 - (void)notifyExtensionModulesTemplateLoad:(NSString*)url {
@@ -2286,38 +2280,6 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
     }
   }
   return res;
-}
-
-- (NSString*)formatLynxSchema:(NSString*)url {
-  if (!url) {
-    return url;
-  }
-
-  {
-    // handle abnormal url like @"this is a test url", return itself without processing
-    NSURL* uri = [NSURL URLWithString:url];
-    if (!uri) {
-      return url;
-    }
-  }
-
-  // Clear query parameters on target NSURLComponents
-  NSURLComponents* originalComponents = [[NSURLComponents alloc] initWithString:url];
-  NSURLComponents* targetComponents = [[NSURLComponents alloc] initWithString:url];
-  [targetComponents setQueryItems:nil];
-
-  // Append reserved queries to targetComponents
-  NSArray<NSURLQueryItem*>* queryItems = [originalComponents queryItems];
-  NSSet<NSString*>* reservedParamKeys =
-      [[NSSet alloc] initWithObjects:@"surl", @"url", @"channel", @"bundle", nil];
-  NSMutableArray<NSURLQueryItem*>* appendedParams = [[NSMutableArray alloc] init];
-  for (NSURLQueryItem* item in queryItems) {
-    if ([reservedParamKeys containsObject:[item name]] && [item value] && [item value].length > 0) {
-      [appendedParams addObject:item];
-    }
-  }
-  [targetComponents setQueryItems:appendedParams];
-  return [targetComponents string];
 }
 
 - (NSDictionary*)prepareEntryForInvokeUIMethodCallbackParam:(NSDictionary*)params {

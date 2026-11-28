@@ -125,7 +125,6 @@ static const char* const TEMPLATE_RENDER_LOAD_TEMPLATE_BUNDLE =
 static const char* const TEMPLATE_RENDER_INTERNAL_LOAD_TEMPLATE =
     "LynxTemplateRender::internalLoadTemplate";
 static const char* const TEMPLATE_RENDER_CREATE_TEMPLATE_DATA = "CreateTemplateData";
-static const char* const SERVICE_REPORT_ERROR_GLOBAL_CONTEXT_TAG = "reportErrorGlobalContextTag";
 static const char* const TEMPLATE_RENDER_START_LOAD = "StartLoad";
 static const char* const TEMPLATE_RENDER_PREPARE_SHELL = "LynxTemplateRender::prepareShell";
 static const char* const TEMPLATE_RENDER_DID_START_LOADING =
