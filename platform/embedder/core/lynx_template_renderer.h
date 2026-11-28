@@ -333,7 +333,7 @@ class LynxTemplateRenderer : public devtool::LynxDevToolProxy {
       shell::BTSRuntimeStandalone* background_runtime,
       std::shared_ptr<runtime::js::LynxModuleManager> background_modules);
   std::vector<uint8_t> LoadJSSource(const std::string& url);
-  void UpdateGenericInfoWithUrl(const std::string& url);
+  void UpdateGenericInfoURL(const std::string& url);
   void ClearGenericInfo(int32_t instance_id);
   void NotifyInspectorOwnerAttached();
 

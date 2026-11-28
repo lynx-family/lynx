@@ -329,7 +329,7 @@ void LynxTemplateRenderer::LoadTemplate(
     const std::shared_ptr<tasm::PipelineOptions>& pipeline_options,
     const std::shared_ptr<tasm::TemplateData>& init_data,
     bool enable_recycle_template_bundle) {
-  UpdateGenericInfoWithUrl(url);
+  UpdateGenericInfoURL(url);
 
   if (source.empty()) {
     OnErrorOccurred(1, -1,
@@ -386,7 +386,7 @@ void LynxTemplateRenderer::LoadLynxML(
     const std::string& url, std::string source,
     const std::shared_ptr<tasm::PipelineOptions>& pipeline_options,
     const std::shared_ptr<tasm::TemplateData>& init_data) {
-  UpdateGenericInfoWithUrl(url);
+  UpdateGenericInfoURL(url);
 
   if (inspector_owner_) {
     inspector_owner_->OnLoaded(url);
@@ -421,7 +421,7 @@ void LynxTemplateRenderer::LoadTemplateBundle(
     const std::shared_ptr<tasm::PipelineOptions>& pipeline_options,
     const std::shared_ptr<tasm::TemplateData>& init_data,
     bool enable_dump_element_tree) {
-  UpdateGenericInfoWithUrl(url);
+  UpdateGenericInfoURL(url);
 
   for (auto* client : clients_) {
     client->OnLoadTemplateBundle(url, template_bundle, init_data);
@@ -758,6 +758,8 @@ void LynxTemplateRenderer::ReloadTemplate(
 void LynxTemplateRenderer::LoadTemplateFromURL(
     const std::string& url,
     const std::shared_ptr<tasm::TemplateData> init_data) {
+  UpdateGenericInfoURL(url);
+
   static constexpr const char* kFileScheme = "file://";
   static constexpr const char* kAssetsScheme = "assets://";
   const bool is_local_scheme = base::BeginsWith(url, kFileScheme) ||
@@ -960,7 +962,7 @@ std::vector<uint8_t> LynxTemplateRenderer::LoadJSSource(
   return future.get();
 }
 
-void LynxTemplateRenderer::UpdateGenericInfoWithUrl(const std::string& url) {
+void LynxTemplateRenderer::UpdateGenericInfoURL(const std::string& url) {
   tasm::report::EventTracker::UpdateGenericInfo(GetInstanceId(),
                                                 tasm::report::kPropURL, url);
 }
