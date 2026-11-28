@@ -29,10 +29,6 @@ public class LynxEventReporter {
   // GeneralInfo props name:
   // The last loaded URL in this lynxView, will be updated when lynxView render new template.
   public final static String PROP_NAME_URL = "url";
-  // the relative_path would be equivalent to the url to remove applicationExternalCacheDir,
-  // applicationFilesDir and LocalDir.
-  // It can be more accurate to filter info by relative_path than by url on the tea platform.
-  public final static String PROP_NAME_RELATIVE_PATH = "relative_path";
   private final static String UPDATE_GENERIC_INFO = "LynxEventReporter::updateGenericInfo";
   private final static String REMOVE_GENERIC_INFO = "LynxEventReporter::removeGenericInfo";
   /**

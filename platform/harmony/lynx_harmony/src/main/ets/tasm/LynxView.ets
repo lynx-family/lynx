@@ -911,7 +911,6 @@ export struct LynxView {
     }
     const instanceId = this.templateRenderer.getInstanceId();
     LynxEventReporter.updateGenericInfo(LynxEventReporter.PROP_NAME_URL, this.url, instanceId);
-    LynxEventReporter.updateGenericInfo(LynxEventReporter.PROP_NAME_RELATIVE_PATH, this.url, instanceId);
     let pipelineInfo = new LynxPipelineInfo(this.url);
     pipelineInfo.addPipelineOrigin(pipelineOrigin);
     this.clients.forEach(client => client.onPageStarted(this.context, pipelineInfo));

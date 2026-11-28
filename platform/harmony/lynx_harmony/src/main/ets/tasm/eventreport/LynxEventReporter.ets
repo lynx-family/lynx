@@ -17,7 +17,6 @@ export class LynxEventReporter {
   private static readonly TAG: string = 'LynxEventReporter';
   public static readonly PROP_NAME_LYNX_SDK_VERSION: string = 'lynx_sdk_version';
   public static readonly PROP_NAME_URL: string = 'url';
-  public static readonly PROP_NAME_RELATIVE_PATH: string = 'relative_path';
   public static readonly LYNX_SDK_OPEN_PAGE_EVENT: string = 'lynxsdk_open_page';
   private mAllGenericInfos: Map<InstanceId, Map<string, LynxReportEventPropValue>> = new Map();
   private mAllExtraParams: Map<InstanceId, Map<string, LynxReportEventPropValue>> = new Map();

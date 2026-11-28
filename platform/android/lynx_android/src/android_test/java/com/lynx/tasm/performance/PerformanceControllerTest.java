@@ -147,7 +147,6 @@ public class PerformanceControllerTest {
       assertEquals("pipeline", props.get("entryType"));
       assertEquals("loadBundle", props.get("name"));
       assertEquals("embedded://page", props.get(LynxEventReporter.PROP_NAME_URL));
-      assertEquals("embedded://relative", props.get(LynxEventReporter.PROP_NAME_RELATIVE_PATH));
       assertEquals(40.123, ((Number) props.get("loadBundle")).doubleValue(), 0.0001);
       assertEquals(100.0, ((Number) props.get("lynxFcp")).doubleValue(), 0.0001);
       assertEquals(1, observerCount.get());
@@ -165,7 +164,6 @@ public class PerformanceControllerTest {
   private void updateEmbeddedGenericInfo(int instanceId) throws Exception {
     Map<String, Object> genericInfo = new HashMap<>();
     genericInfo.put(LynxEventReporter.PROP_NAME_URL, "embedded://page");
-    genericInfo.put(LynxEventReporter.PROP_NAME_RELATIVE_PATH, "embedded://relative");
     LynxEventReporter.updateGenericInfo(genericInfo, instanceId);
     CountDownLatch genericInfoLatch = new CountDownLatch(1);
     LynxEventReporter.runOnReportThread(genericInfoLatch::countDown);

@@ -1608,20 +1608,14 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
   }
 
   private void updateGenericInfoURL(String url) {
-    if (mLynxContext == null) {
+    if (mLynxContext == null || url == null) {
       return;
     }
     int instanceId = mLynxContext.getInstanceId();
-    HashMap<String, Object> propMap = new HashMap<String, Object>();
-    if (url != null) {
-      propMap.put(LynxEventReporter.PROP_NAME_URL, url);
-      // TODO(kechenglong): Remove relative_path.
-      propMap.put(LynxEventReporter.PROP_NAME_RELATIVE_PATH, url);
-      if (!mLynxContext.isEmbeddedModeOn() && mReportHelper != null) {
-        mReportHelper.reportLynxCrashContext(LynxInfoReportHelper.KEY_LAST_LYNX_URL, url);
-      }
+    if (!mLynxContext.isEmbeddedModeOn() && mReportHelper != null) {
+      mReportHelper.reportLynxCrashContext(LynxInfoReportHelper.KEY_LAST_LYNX_URL, url);
     }
-    LynxEventReporter.updateGenericInfo(propMap, instanceId);
+    LynxEventReporter.updateGenericInfo(LynxEventReporter.PROP_NAME_URL, url, instanceId);
   }
 
   public void renderTemplate(final byte[] template, final Map<String, Object> initData) {

@@ -1360,7 +1360,6 @@ export class LynxEventReporter {
   public static getGenericInfo(instanceId: InstanceId): Map<string, LynxReportEventPropValue>;
   public static readonly PROP_NAME_LYNX_SDK_VERSION: string; = 'lynx_sdk_version'
   public static readonly PROP_NAME_URL: string; = 'url'
-  public static readonly PROP_NAME_RELATIVE_PATH: string; = 'relative_path'
   public static readonly LYNX_SDK_OPEN_PAGE_EVENT: string; = 'lynxsdk_open_page'
   public static readonly INSTANCE_ID_UNKNOWN: InstanceId; = -1
 }
