@@ -127,6 +127,12 @@ void UpdateMemoryQueryActors(
       });
 }
 
+void UpdateGenericInfoOfThreadMode(int32_t instance_id,
+                                   base::ThreadStrategyForRendering strategy) {
+  tasm::report::EventTracker::UpdateGenericInfo(instance_id, "thread_mode",
+                                                static_cast<int64_t>(strategy));
+}
+
 }  // namespace
 
 int32_t LynxShell::NextInstanceId() {
@@ -183,6 +189,7 @@ LynxShell::LynxShell(base::ThreadStrategyForRendering strategy,
                               runners_.GetTASMTaskRunner().get());
     ui_operation_queue_->Transfer(current_strategy_);
   }
+  UpdateGenericInfoOfThreadMode(instance_id_, current_strategy_);
 }
 
 LynxShell::~LynxShell() {
@@ -1955,6 +1962,7 @@ void LynxShell::DetachEngineFromUIThread() {
 }
 
 void LynxShell::OnThreadStrategyUpdated() {
+  UpdateGenericInfoOfThreadMode(instance_id_, current_strategy_);
   runners_.OnThreadStrategyUpdated(current_strategy_);
   if (perf_controller_actor_) {
     perf_controller_actor_->ActAsync(

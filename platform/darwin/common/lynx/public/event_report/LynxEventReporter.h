@@ -18,8 +18,6 @@ FOUNDATION_EXPORT NSString *const kPropURL;
 // applicationFilesDir and LocalDir.
 // It can be more accurate to filter info by relative_path than by url on the tea platform.
 FOUNDATION_EXPORT NSString *const kPropRelativePath;
-// The last thread strategy this lynxView is using, will be updated when the lynxView is init.
-FOUNDATION_EXPORT NSString *const kPropThreadMode;
 
 @protocol LynxEventReportObserverProtocol <NSObject>
 

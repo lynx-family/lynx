@@ -34,7 +34,6 @@
 #include "core/renderer/utils/base/event_converter.h"
 #include "core/renderer/utils/lynx_env.h"
 #include "core/runtime/js/bytecode/harmony/js_cache_manager_harmony.h"
-#include "core/services/event_report/harmony/event_tracker_harmony.h"
 #include "core/services/performance/harmony/performance_controller_harmony.h"
 #include "core/services/performance/memory_monitor/global_memory_monitor.h"
 #include "core/services/performance/memory_monitor/memory_monitor.h"
@@ -408,10 +407,6 @@ void LynxTemplateRenderer::SetUpLynxShell(
       shell_->GetRunners()->GetUITaskRunner(),
       shell_->GetRunners()->GetLayoutTaskRunner(), shell_->GetInstanceId(),
       shell_->GetPageOptions().IsEmbeddedModeOn());
-  tasm::report::EventTracker::UpdateGenericInfo(
-      GetInstanceId(), tasm::report::harmony::kPropThreadMode,
-      static_cast<int64_t>(thread_mode));
-
   ui_delegate_->SetInstanceId(GetInstanceId());
 }
 

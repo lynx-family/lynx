@@ -26,8 +26,6 @@ public class LynxEventReporter {
   private static final String TAG = "LynxEventReporter";
   // Lynx SDK's Version, set by LynxEnv.
   public final static String PROP_NAME_LYNX_SDK_VERSION = "lynx_sdk_version";
-  // The last thread strategy this lynxView is using, will be updated when the lynxView is init.
-  public final static String PROP_NAME_THREAD_MODE = "thread_mode";
   // GeneralInfo props name:
   // The last loaded URL in this lynxView, will be updated when lynxView render new template.
   public final static String PROP_NAME_URL = "url";
