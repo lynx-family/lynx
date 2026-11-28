@@ -26,17 +26,9 @@ public class LynxEventReporter {
   private static final String TAG = "LynxEventReporter";
   // Lynx SDK's Version, set by LynxEnv.
   public final static String PROP_NAME_LYNX_SDK_VERSION = "lynx_sdk_version";
-  // The last thread strategy this lynxView is using, will be updated when the lynxView is init.
-  public final static String PROP_NAME_THREAD_MODE = "thread_mode";
   // GeneralInfo props name:
   // The last loaded URL in this lynxView, will be updated when lynxView render new template.
   public final static String PROP_NAME_URL = "url";
-  // the relative_path would be equivalent to the url to remove applicationExternalCacheDir,
-  // applicationFilesDir and LocalDir.
-  // It can be more accurate to filter info by relative_path than by url on the tea platform.
-  public final static String PROP_NAME_RELATIVE_PATH = "relative_path";
-  // Enable SSR.
-  public final static String PROP_NAME_ENABLE_SSR = "enable_ssr";
   private final static String UPDATE_GENERIC_INFO = "LynxEventReporter::updateGenericInfo";
   private final static String REMOVE_GENERIC_INFO = "LynxEventReporter::removeGenericInfo";
   /**

@@ -496,6 +496,7 @@ report::MoveOnlyEvent MemoryMonitor::BuildPageEvent(
   event.SetProps("scheduled_offset_ms", kPageMemoryOffsetsMs[index]);
   // BTS is either a private heap or this page's tracked slot in a shared
   // QuickJS VM, never a copy of the whole shared heap.
+  event.SetProps("current_element_count", usage.element_count);
   event.SetProps("current_element_bytes", usage.element_bytes);
   event.SetProps("current_mts_heap_bytes", usage.mts_bytes);
   event.SetProps("current_bts_attributed_bytes", usage.bts_bytes);

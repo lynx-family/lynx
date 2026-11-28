@@ -25,11 +25,6 @@ namespace tasm {
 namespace report {
 
 constexpr const static char* kPropURL = "url";
-// The last thread strategy this lynxView is using, will be updated when the
-// lynxView is init.
-constexpr const static char* kPropThreadMode = "thread_mode";
-// Enable SSR.
-constexpr const static char* kPropEnableSSR = "enable_ssr";
 // Instance ID is used to identify a LynxShell runtime environment. It can be
 // used in event reporting to associate events with common parameter
 // information. The ID is of type int32_t and is unique and incremented with

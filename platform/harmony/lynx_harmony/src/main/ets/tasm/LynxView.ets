@@ -343,12 +343,15 @@ export struct LynxView {
 
   private loadPreparedTemplate() {
     this.loadingID++;
+    this.updateUrl(this.url);
     this.beforeLoadTemplate(this.context);
     this.loadTemplate();
   }
 
   reInitTemplateRenderer(shouldLoadTemplate: boolean = true) {
-    LynxInfoReporterHelper.reportLynxTemplateEvent(LynxTemplateType.PAGE, this.url);
+    if (shouldLoadTemplate) {
+      this.updateUrl(this.url);
+    }
     if (this.perfController) {
       LLog.d(TAG, 'Destroy perfController before re-init template renderer');
       this.perfController.destroy()
@@ -488,6 +491,8 @@ export struct LynxView {
       return;
     }
     this.templateRenderer.reset(uiDelegate, this.perfController);
+    // reset creates the native shell and its instance ID.
+    this.updateGenericInfoURL(this.url);
 
     this.uiRenderer.updateRefreshRate(LynxEnv.getDisplayInfo().refreshRate);
     this.context.setRenderer(this.templateRenderer);
@@ -891,6 +896,7 @@ export struct LynxView {
       LLog.e(TAG, 'reload failed, templateRenderer does not exist.');
       return;
     }
+    this.updateUrl(this.url);
     TraceEvent.beginSection(TraceCategory.Lynx, TraceEventDef.LYNX_VIEW_RELOAD);
     let timingOption: TimingOption = new TimingOption(TimingConstants.RELOAD_BUNDLE_FROM_NATIVE);
     let nowStartTimestamp = Date.now();
@@ -905,13 +911,25 @@ export struct LynxView {
     TraceEvent.endSection(TraceCategory.Lynx, TraceEventDef.LYNX_VIEW_RELOAD);
   }
 
+  private updateUrl(url: string) {
+    this.url = url;
+    LynxInfoReporterHelper.reportLynxTemplateEvent(LynxTemplateType.PAGE, url);
+    this.updateGenericInfoURL(url);
+  }
+
+  private updateGenericInfoURL(url: string) {
+    if (!this.templateRenderer) {
+      return;
+    }
+    LynxEventReporter.updateGenericInfo(LynxEventReporter.PROP_NAME_URL, url,
+      this.templateRenderer.getInstanceId());
+  }
+
   private onPageStarted(pipelineOrigin: LynxPipelineOrigin) {
     if (!this.templateRenderer) {
       return;
     }
     const instanceId = this.templateRenderer.getInstanceId();
-    LynxEventReporter.updateGenericInfo(LynxEventReporter.PROP_NAME_URL, this.url, instanceId);
-    LynxEventReporter.updateGenericInfo(LynxEventReporter.PROP_NAME_RELATIVE_PATH, this.url, instanceId);
     let pipelineInfo = new LynxPipelineInfo(this.url);
     pipelineInfo.addPipelineOrigin(pipelineOrigin);
     this.clients.forEach(client => client.onPageStarted(this.context, pipelineInfo));

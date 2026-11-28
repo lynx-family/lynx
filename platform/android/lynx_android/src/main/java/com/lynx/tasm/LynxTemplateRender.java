@@ -1095,6 +1095,8 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
     if (instanceId >= 0) {
       mLynxContext.setInstanceId(instanceId);
       mPerformanceController.setInstanceId(instanceId);
+      // A rebuilt shell needs URL metadata even when the URL has not changed.
+      updateGenericInfoURL(mUrl);
     }
     if (mBodyView != null) {
       mBodyView.setInstanceId(mLynxContext.getInstanceId());
@@ -1103,8 +1105,6 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
     }
 
     if (mLynxContext != null && mLynxContext.enableEventReporter()) {
-      LynxEventReporter.updateGenericInfo(LynxEventReporter.PROP_NAME_THREAD_MODE,
-          mThreadStrategyForRendering.id(), mLynxContext.getInstanceId());
       LynxEventReporter.moveExtraParams(lastInstanceId, mLynxContext.getInstanceId());
     }
 
@@ -1386,7 +1386,6 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
     onTraceEventBegin("LynxTemplateRender.renderSSRUrlInternal");
     String[] urls = processUrl(templateUrl);
     setUrl(urls[0]);
-    updateGenericInfoURL(urls[0]);
     LLog.i(TAG, formatLynxMessage("renderTemplate"));
     LynxTemplateResourceFetcher templateFetcher = mLynxContext.getTemplateResourceFetcher();
     if (templateFetcher != null) {
@@ -1544,7 +1543,6 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
   public void renderTemplateWithBaseUrl(byte[] template, String stringData, String baseUrl) {
     TemplateData templateData = TemplateData.fromString(stringData);
     templateData.markReadOnly();
-    setUrl(baseUrl);
     renderTemplateWithBaseUrl(template, templateData, baseUrl);
     LLog.i(TAG, formatLynxMessage("renderTemplate"));
   }
@@ -1566,15 +1564,25 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
   }
 
   private void setUrl(String url) {
-    if (TextUtils.isEmpty(url)) {
+    boolean hasUrl = !TextUtils.isEmpty(url);
+    if (hasUrl) {
+      mUrl = url;
+      LynxEnv.inst().setLastUrl(mUrl);
+      if (mLynxContext != null) {
+        mLynxContext.setTemplateUrl(mUrl);
+      }
+    }
+    if (TextUtils.isEmpty(mUrl)) {
       return;
     }
-    mUrl = url;
-    LynxEnv.inst().setLastUrl(mUrl);
-    if (mLynxContext != null) {
-      mLynxContext.setTemplateUrl(mUrl);
+    if (mLynxContext != null && !mLynxContext.isEmbeddedModeOn() && mReportHelper != null) {
+      // Refresh the process-wide tag even when this load keeps the previous URL.
+      mReportHelper.reportLynxCrashContext(LynxInfoReportHelper.KEY_LAST_LYNX_URL, mUrl);
     }
-    notifyExtensionModulesTemplateLoad(url);
+    updateGenericInfoURL(mUrl);
+    if (hasUrl) {
+      notifyExtensionModulesTemplateLoad(url);
+    }
   }
 
   private void prepareLynxEngineIfNeeded() {
@@ -1595,10 +1603,6 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
     // client will return perf
     reloadAndInit();
 
-    // Update the url info to generic info after the shell is rebuilt, because the
-    // rebuilt shell
-    // generates a new instance ID.
-    updateGenericInfoURL(mUrl);
     if (mNativeFacade != null) {
       dispatchOnPageStart(mUrl);
       // TODO(zhoumingsong.smile) move attachToDebugBridge to dispatchOnPageStart
@@ -1610,21 +1614,11 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
   }
 
   private void updateGenericInfoURL(String url) {
-    if (mLynxContext == null) {
+    if (mLynxContext == null || url == null) {
       return;
     }
     int instanceId = mLynxContext.getInstanceId();
-    HashMap<String, Object> propMap = new HashMap<String, Object>();
-    propMap.put(LynxEventReporter.PROP_NAME_THREAD_MODE, mThreadStrategyForRendering.id());
-    if (url != null) {
-      propMap.put(LynxEventReporter.PROP_NAME_URL, url);
-      // TODO(kechenglong): Remove relative_path.
-      propMap.put(LynxEventReporter.PROP_NAME_RELATIVE_PATH, url);
-      if (!mLynxContext.isEmbeddedModeOn() && mReportHelper != null) {
-        mReportHelper.reportLynxCrashContext(LynxInfoReportHelper.KEY_LAST_LYNX_URL, url);
-      }
-    }
-    LynxEventReporter.updateGenericInfo(propMap, instanceId);
+    LynxEventReporter.updateGenericInfo(LynxEventReporter.PROP_NAME_URL, url, instanceId);
   }
 
   public void renderTemplate(final byte[] template, final Map<String, Object> initData) {
@@ -1793,7 +1787,6 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
         LLog.i(TAG, "call nativeReattachLynxEngineWrapper." + this);
         nativeReattachLynxEngineWrapper(mNativePtr, mNativeLifecycle, mLynxEngineRef.getNativePtr(),
             mEngineProxy != null ? mEngineProxy.getNativePtr() : 0);
-        updateGenericInfoURL(mUrl);
         if (mThreadStrategyForRendering == ThreadStrategyForRendering.ALL_ON_UI
             && mThreadStrategyForRendering != mLynxEngineRef.getThreadStrategy()) {
           attachEngineToUIThread();
@@ -1817,7 +1810,6 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
         updateViewport(getLynxView().getCurrentWidthMeasureSpec(),
             getLynxView().getCurrentHeightMeasureSpec(), false);
       }
-      updateGenericInfoURL(mUrl);
       dispatchOnPageStart(mUrl);
       updateData(data, true);
       onTraceEventEnd(eventName);
@@ -1970,7 +1962,6 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
 
   public void prepareForRenderSSR(final byte[] ssr, final String url) {
     setUrl(url);
-    updateGenericInfoURL(url);
     LLog.i(TAG, formatLynxMessage("renderTemplate"));
     if (!checkIfEnvPrepared()) {
       onErrorOccurred(
@@ -1988,10 +1979,6 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
 
     mSSRHelper = new LynxSSRHelper();
     mSSRHelper.onLoadSSRDataStart();
-    if (mLynxContext != null && mLynxContext.enableEventReporter()) {
-      LynxEventReporter.updateGenericInfo(
-          LynxEventReporter.PROP_NAME_ENABLE_SSR, true, mLynxContext.getInstanceId());
-    }
     if (mNativePtr != 0) {
       nativeSetSSRTimingData(mNativePtr, mNativeLifecycle, url, ssr.length);
     }
@@ -3956,10 +3943,6 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
     mAsyncRender = (mThreadStrategyForRendering == ThreadStrategyForRendering.MULTI_THREADS
         || mThreadStrategyForRendering == ThreadStrategyForRendering.MOST_ON_TASM);
     if (mLynxContext != null) {
-      if (mLynxContext.enableEventReporter()) {
-        LynxEventReporter.updateGenericInfo(LynxEventReporter.PROP_NAME_THREAD_MODE,
-            mThreadStrategyForRendering.id(), mLynxContext.getInstanceId());
-      }
       if (mThreadStrategyForRendering == ThreadStrategyForRendering.MOST_ON_TASM
           || mThreadStrategyForRendering == ThreadStrategyForRendering.ALL_ON_UI) {
         mLynxContext.setLayoutThreadChanged(true);

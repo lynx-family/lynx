@@ -623,9 +623,8 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
     return;
   }
 
-  [_devTool onLoadFromLocalFile:tem withURL:url initData:data];
-
   [self updateUrl:url];
+  [_devTool onLoadFromLocalFile:tem withURL:url initData:data];
   [self dispatchViewDidStartLoading];
   // TODO(zhoumingsong.smile) move attachToDebugBridge to dispatchViewDidStartLoading
   // Due to lynxDevTool UI session limitations, we cannot do this yet
@@ -750,7 +749,6 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
   if (_enableReuseEngine && [_lynxEngine hasLoaded] &&
       [_lynxEngine isRunOnCurrentTemplateRender:self]) {
     // TODO(renzhongyue): attachUIBodyView
-    [self updateGenericInfoURL:_url];
     [self updateDataWithTemplateData:data];
     [_lynxEngine registerToReuse];
     return;
@@ -939,13 +937,6 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
   if (![NSThread isMainThread]) {
     LOGE("LoadTemplate on other thread:" << [NSThread currentThread] << ", url:" << url);
   }
-  {
-    TRACE_EVENT(LYNX_TRACE_CATEGORY, SERVICE_REPORT_ERROR_GLOBAL_CONTEXT_TAG);
-    NSString* finalSchema = [self formatLynxSchema:url];
-    [LynxService(LynxServiceMonitorProtocol) reportErrorGlobalContextTag:LynxContextTagLastLynxURL
-                                                                    data:finalSchema];
-  }
-
   if (_lynxSSRHelper) {
     [self onLoadTemplateFromSSRPage];
   }
@@ -956,9 +947,6 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
     [self updateViewport];
   }
   [self resetLayoutStatus];
-  // Update the url info to generic info after the shell is rebuilt, because the rebuilt shell
-  // generates a new instance ID.
-  [self updateGenericInfoURL:url];
   TRACE_EVENT_INSTANT(LYNX_TRACE_CATEGORY_VITALS, TEMPLATE_RENDER_START_LOAD);
 }
 
@@ -966,23 +954,26 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
   NSDictionary* urls = [self processUrl:url];
   url = [urls objectForKey:@"compile_path"] ?: @"";
   NSString* postUrl = [urls objectForKey:@"post_url"] ?: @"";
-  [_devTool onLoadFromURL:url initData:data postURL:postUrl];
   [self updateUrl:url];
+  [_devTool onLoadFromURL:url initData:data postURL:postUrl];
 }
 
 - (void)updateUrl:(NSString*)url {
   _url = url;
+  // Refresh the process-wide tag before callbacks, even when this view's URL is unchanged.
+  if (url) {
+    [LynxService(LynxServiceMonitorProtocol) reportErrorGlobalContextTag:LynxContextTagLastLynxURL
+                                                                    data:url];
+  }
   [self updateGenericInfoURL:url];
   [self notifyExtensionModulesTemplateLoad:url];
 }
 
 - (void)updateGenericInfoURL:(NSString*)url {
-  if (!url) {
+  if (!url || !_context) {
     return;
   }
-  // Update template url to Generic Info.
   [LynxEventReporter updateGenericInfo:url key:kPropURL instanceId:_context.instanceId];
-  [LynxEventReporter updateGenericInfo:url key:kPropRelativePath instanceId:_context.instanceId];
 }
 
 - (void)notifyExtensionModulesTemplateLoad:(NSString*)url {
@@ -1175,9 +1166,14 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
 - (void)loadSSRData:(NSData*)tem
             withURL:(NSString*)url
            initData:(nullable LynxTemplateData*)initData {
-  [_devTool onLoadFromLocalFile:tem withURL:url initData:initData];
-
   [self updateUrl:url];
+  [self internalLoadSSRData:tem withURL:url initData:initData];
+}
+
+- (void)internalLoadSSRData:(NSData*)tem
+                    withURL:(NSString*)url
+                   initData:(nullable LynxTemplateData*)initData {
+  [_devTool onLoadFromLocalFile:tem withURL:url initData:initData];
   __weak LynxTemplateRender* weakSelf = self;
   [self
       executeNativeOpSafely:^() {
@@ -1214,9 +1210,6 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
 
         std::string urlStr = lynx::base::SafeStringConvert([url UTF8String]);
         strongSelf->shell_->SetSSRTimingData(urlStr, tem.length);
-        [LynxEventReporter updateGenericInfo:@(YES)
-                                         key:kPropEnableSSR
-                                  instanceId:[self instanceId]];
         [strongSelf->_devTool attachDebugBridge:url];
         strongSelf->shell_->LoadSSRData(urlStr, std::move(data), ptr);
       }
@@ -1232,6 +1225,7 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
     return;
   }
 
+  [self updateUrl:url];
   __weak LynxTemplateRender* weakSelf = self;
   _LogI(@"loadSSRDataFromURL load-ssr-data url after process is %@", url);
   if (_lynxUIRenderer.uiOwner.uiContext.templateResourceFetcher) {
@@ -1242,7 +1236,7 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
         fetchSSRData:request
           onComplete:^(NSData* _Nullable tem, NSError* _Nullable error) {
             if (!error) {
-              [weakSelf loadSSRData:tem withURL:url initData:data];
+              [weakSelf internalLoadSSRData:tem withURL:url initData:data];
             } else {
               [weakSelf onFetchTemplateError:error];
             }
@@ -1252,7 +1246,7 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
     LynxTemplateLoadBlock complete = ^(id tem, NSError* error) {
       if (!error) {
         if ([tem isKindOfClass:[NSData class]]) {
-          [weakSelf loadSSRData:tem withURL:url initData:data];
+          [weakSelf internalLoadSSRData:tem withURL:url initData:data];
         }
       } else {
         [weakSelf onFetchTemplateError:error];
@@ -2137,7 +2131,6 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
       return;
   }
   shell_->AttachEngineToUIThread();
-  [self onThreadStrategyUpdated];
 }
 
 - (void)detachEngineFromUIThread {
@@ -2163,13 +2156,6 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
       return;
   }
   shell_->DetachEngineFromUIThread();
-  [self onThreadStrategyUpdated];
-}
-
-- (void)onThreadStrategyUpdated {
-  [LynxEventReporter updateGenericInfo:@(_threadStrategyForRendering)
-                                   key:kPropThreadMode
-                            instanceId:_context.instanceId];
 }
 
 #pragma mark - Internal Extension
@@ -2285,38 +2271,6 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
     }
   }
   return res;
-}
-
-- (NSString*)formatLynxSchema:(NSString*)url {
-  if (!url) {
-    return url;
-  }
-
-  {
-    // handle abnormal url like @"this is a test url", return itself without processing
-    NSURL* uri = [NSURL URLWithString:url];
-    if (!uri) {
-      return url;
-    }
-  }
-
-  // Clear query parameters on target NSURLComponents
-  NSURLComponents* originalComponents = [[NSURLComponents alloc] initWithString:url];
-  NSURLComponents* targetComponents = [[NSURLComponents alloc] initWithString:url];
-  [targetComponents setQueryItems:nil];
-
-  // Append reserved queries to targetComponents
-  NSArray<NSURLQueryItem*>* queryItems = [originalComponents queryItems];
-  NSSet<NSString*>* reservedParamKeys =
-      [[NSSet alloc] initWithObjects:@"surl", @"url", @"channel", @"bundle", nil];
-  NSMutableArray<NSURLQueryItem*>* appendedParams = [[NSMutableArray alloc] init];
-  for (NSURLQueryItem* item in queryItems) {
-    if ([reservedParamKeys containsObject:[item name]] && [item value] && [item value].length > 0) {
-      [appendedParams addObject:item];
-    }
-  }
-  [targetComponents setQueryItems:appendedParams];
-  return [targetComponents string];
 }
 
 - (NSDictionary*)prepareEntryForInvokeUIMethodCallbackParam:(NSDictionary*)params {

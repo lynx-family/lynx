@@ -235,6 +235,9 @@ NSMutableDictionary<NSString*, id>* GetSharedBuiltInModuleWrappers() {
           .SetLynxEngineWrapper(_lynxEngine ? [_lynxEngine getEngineNative] : nullptr)
           .build());
 
+  _context.instanceId = shell_->GetInstanceId();
+  // Bind URL metadata for every shell, including views with a logic executor.
+  [self updateGenericInfoURL:_url];
   [_performanceController setInstanceId:shell_->GetInstanceId()];
 
   [_lynxEngineProxy setNativeEngineProxy:std::make_shared<lynx::shell::LynxEngineProxyDarwin>(
@@ -374,15 +377,10 @@ NSMutableDictionary<NSString*, id>* GetSharedBuiltInModuleWrappers() {
 }
 
 - (void)setUpLynxContextWithLastInstanceId:(int32_t)lastInstanceId {
-  _context.instanceId = shell_->GetInstanceId();
   auto layout_proxy =
       std::make_shared<lynx::shell::LynxLayoutProxyDarwin>(shell_->GetLayoutActor());
   [_context setLayoutProxy:layout_proxy];
   [LynxEventReporter moveExtraParams:lastInstanceId toInstanceId:_context.instanceId];
-  [LynxEventReporter updateGenericInfo:@(_threadStrategyForRendering)
-                                   key:kPropThreadMode
-                            instanceId:_context.instanceId];
-  [self updateGenericInfoURL:_url];
   // TODO(chenyouhui): Move this function call to a more appropriate place.
   [LynxService(LynxServiceExtensionProtocol) onLynxViewSetup:_context
                                                        group:_runtimeOptions.group

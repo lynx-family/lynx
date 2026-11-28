@@ -2,6 +2,8 @@
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
+#include <chrono>
+#include <future>
 #include <limits>
 #include <memory>
 #include <string>
@@ -12,6 +14,7 @@
 #include "core/base/threading/task_runner_manufactor.h"
 #include "core/renderer/events/closure_event_listener.h"
 #include "core/runtime/js/runtime_constant.h"
+#include "core/services/event_report/event_tracker_platform_impl.h"
 #include "core/services/performance/performance_controller.h"
 #include "core/template_bundle/template_codec/binary_encoder/encoder.h"
 #include "platform/embedder/lynx_view_priv.h"
@@ -66,6 +69,20 @@ class RecordingViewClient : public lynx::pub::LynxViewClient {
   std::string loaded_url;
   int first_screen_count = 0;
 };
+
+void ExpectReportedUrl(int32_t instance_id, const std::string& expected_url) {
+  auto result = std::make_shared<std::promise<std::string>>();
+  auto future = result->get_future();
+  lynx::tasm::report::EventTrackerPlatformImpl::GetReportTaskRunner()->PostTask(
+      [instance_id, result]() {
+        result->set_value(
+            lynx::tasm::report::EventTracker::GetGenericInfoOrExtraParam(
+                instance_id, "url"));
+      });
+  ASSERT_EQ(future.wait_for(std::chrono::seconds(5)),
+            std::future_status::ready);
+  EXPECT_EQ(future.get(), expected_url);
+}
 
 class LynxViewTest : public ::testing::Test {
  protected:
@@ -637,6 +654,8 @@ TEST_F(LynxViewTest, UrlFailureReportsOriginalErrorWithoutPageStart) {
       });
   lynx_view_add_client(view_->Impl(), structured_client);
   LoadUrl();
+  ExpectReportedUrl(view_->Impl()->lynx_template_renderer->GetInstanceId(),
+                    "test://template");
   EXPECT_TRUE(client->events.empty());
   ASSERT_NE(pending.response, nullptr);
   EXPECT_EQ(lynx_resource_request_get_type(pending.request),
@@ -682,6 +701,8 @@ TEST_F(LynxViewTest, UrlWithoutFetcherReportsErrorOnce) {
   EXPECT_EQ(client->events, (std::vector<std::string>{"error"}));
   ASSERT_EQ(client->errors.size(), 1u);
   EXPECT_NE(client->errors[0].find("unimplemented"), std::string::npos);
+  ExpectReportedUrl(view_->Impl()->lynx_template_renderer->GetInstanceId(),
+                    "test://template");
 }
 
 TEST_F(LynxViewTest, UrlSuccessStartsOnceForBinaryAndBundle) {

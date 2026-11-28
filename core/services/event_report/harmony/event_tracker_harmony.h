@@ -14,9 +14,6 @@ namespace lynx {
 namespace tasm {
 namespace report {
 namespace harmony {
-// The last thread strategy this lynxView is using, will be updated when the
-// lynxView is init.
-constexpr const static char* kPropThreadMode = "thread_mode";
 
 /**
  * @brief Initializes the EventReporter class and exports it to JavaScript.

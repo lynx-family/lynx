@@ -2142,8 +2142,6 @@ public class LynxView extends UIBodyView implements ILynxSecurityTarget {
     mHasReportedAccessFromNonUiThread = true;
     Map<String, Object> props = new HashMap<>();
     props.put(LynxEventReporter.PROP_NAME_URL, mUrl);
-    props.put(LynxEventReporter.PROP_NAME_THREAD_MODE,
-        getThreadStrategyForRendering() != null ? getThreadStrategyForRendering().id() : -1);
     props.put(LynxEventReporter.PROP_NAME_LYNX_SDK_VERSION, LynxEnv.inst().getLynxVersion());
     props.put("method", method);
     LynxEventReporter.onEvent(

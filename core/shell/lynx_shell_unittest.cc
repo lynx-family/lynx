@@ -172,6 +172,80 @@ class LynxShellTest : public ::testing::Test {
   std::shared_ptr<fml::AutoResetWaitableEvent> arwe_;
 };
 
+class LynxShellThreadModeTest
+    : public ::testing::TestWithParam<base::ThreadStrategyForRendering> {
+ protected:
+  void SetUp() override {
+    base::UIThread::Init();
+    ui_runner_ = MockRunnerManufactor::GetHookUITaskRunner();
+    ui_runner_->PostSyncTask([this] {
+      ShellOption option;
+      option.enable_js_ = false;
+      option.enable_multi_tasm_thread_ = false;
+      option.enable_multi_layout_thread_ = false;
+      shell_.reset(
+          LynxShellBuilder()
+              .SetNativeFacade(std::make_unique<MockNativeFacade>())
+              .SetLayoutContextPlatformImpl(nullptr)
+              .SetPaintingContextPlatformImpl(
+                  std::make_unique<tasm::PaintingContextPlatformImpl>())
+              .SetStrategy(GetParam())
+              .SetShellOption(option)
+              .SetPropBundleCreator(
+                  std::make_shared<tasm::PropBundleCreatorDefault>())
+              .build());
+    });
+    shell_->engine_actor_->ActSync([](auto&) {});
+  }
+
+  void TearDown() override {
+    ui_runner_->PostSyncTask([this] { shell_->Destroy(); });
+    shell_->engine_actor_->ActSync([](auto&) {});
+    shell_->layout_actor_->ActSync([](auto&) {});
+    ui_runner_->PostSyncTask([this] { shell_.reset(); });
+  }
+
+  std::string ReportedThreadMode() {
+    std::string value;
+    tasm::report::EventTrackerPlatformImpl::GetReportTaskRunner()->PostSyncTask(
+        [this, &value] {
+          value = tasm::report::EventTrackerPlatformImpl::
+              GetGenericInfoOrExtraParam(shell_->GetInstanceId(),
+                                         "thread_mode");
+        });
+    return value;
+  }
+
+  fml::RefPtr<fml::TaskRunner> ui_runner_;
+  std::unique_ptr<LynxShell> shell_;
+};
+
+TEST_P(LynxShellThreadModeTest, ReportsInitialThreadMode) {
+  EXPECT_EQ(ReportedThreadMode(), std::to_string(GetParam()));
+}
+
+TEST_P(LynxShellThreadModeTest, ReportsThreadModeAfterAttachAndDetach) {
+  const auto sync_strategy =
+      GetParam() == base::ThreadStrategyForRendering::ALL_ON_UI ||
+              GetParam() == base::ThreadStrategyForRendering::MOST_ON_TASM
+          ? base::ThreadStrategyForRendering::ALL_ON_UI
+          : base::ThreadStrategyForRendering::PART_ON_LAYOUT;
+  ui_runner_->PostSyncTask([this] { shell_->AttachEngineToUIThread(); });
+  EXPECT_EQ(ReportedThreadMode(), std::to_string(sync_strategy));
+
+  ui_runner_->PostSyncTask([this] { shell_->DetachEngineFromUIThread(); });
+  shell_->engine_actor_->ActSync([](auto&) {});
+  EXPECT_EQ(ReportedThreadMode(),
+            std::to_string(base::ToAsyncEngineStrategy(sync_strategy)));
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    AllStrategies, LynxShellThreadModeTest,
+    ::testing::Values(base::ThreadStrategyForRendering::ALL_ON_UI,
+                      base::ThreadStrategyForRendering::MOST_ON_TASM,
+                      base::ThreadStrategyForRendering::PART_ON_LAYOUT,
+                      base::ThreadStrategyForRendering::MULTI_THREADS));
+
 TEST_F(LynxShellTest, LifecycleControlsElementVsyncOnEngineThread) {
   auto is_paused = [this]() {
     return shell_->engine_actor_->ActSync([](auto& engine) {

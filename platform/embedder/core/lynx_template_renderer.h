@@ -319,7 +319,7 @@ class LynxTemplateRenderer : public devtool::LynxDevToolProxy {
 
  protected:
   std::vector<uint8_t> LoadJSSource(const std::string& url);
-  void UpdateGenericInfoWithUrl(const std::string& url);
+  void UpdateGenericInfoURL(const std::string& url);
   void ClearGenericInfo(int32_t instance_id);
   void NotifyInspectorOwnerAttached();
 
