@@ -634,6 +634,34 @@ void LynxTemplateRenderer::SetTiming(uint64_t us_timestamp,
                            std::move(pipeline_id));
 }
 
+void LynxTemplateRenderer::SetExtraTiming(lynx_extra_timing_key_t key,
+                                          int64_t timestamp_ms) const {
+  if (timestamp_ms <= 0 || shell_->GetPageOptions().IsEmbeddedModeOn()) {
+    return;
+  }
+  const char* name;
+  switch (key) {
+    case kLynxExtraTimingOpenTime:
+      name = tasm::timing::kOpenTime;
+      break;
+    case kLynxExtraTimingContainerInitStart:
+      name = tasm::timing::kContainerInitStart;
+      break;
+    case kLynxExtraTimingContainerInitEnd:
+      name = tasm::timing::kContainerInitEnd;
+      break;
+    case kLynxExtraTimingPrepareTemplateStart:
+      name = tasm::timing::kPrepareTemplateStart;
+      break;
+    case kLynxExtraTimingPrepareTemplateEnd:
+      name = tasm::timing::kPrepareTemplateEnd;
+      break;
+    default:
+      return;
+  }
+  SetTiming(static_cast<uint64_t>(timestamp_ms) * 1000, name, "");
+}
+
 const lepus::Value LynxTemplateRenderer::GetAllTimingInfo() const {
   return shell_->GetAllTimingInfo();
 }

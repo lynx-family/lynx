@@ -558,6 +558,12 @@ LYNX_EXTERN_C void lynx_view_set_font_scale_v2(lynx_view_t* view,
   lynx_view_set_font_scale(view, font_scale);
 }
 
+LYNX_EXTERN_C void lynx_view_set_extra_timing(lynx_view_t* view,
+                                              lynx_extra_timing_key_t key,
+                                              int64_t timestamp_ms) {
+  view->lynx_template_renderer->SetExtraTiming(key, timestamp_ms);
+}
+
 LYNX_EXTERN_C void lynx_view_set_parent(lynx_view_t* view,
                                         NativeWindow parent) {
   view->lynx_ui_renderer->SetParent(parent);

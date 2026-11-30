@@ -245,6 +245,7 @@ class LynxTemplateRenderer : public devtool::LynxDevToolProxy {
 
   void SetTiming(uint64_t us_timestamp, std::string timing_key,
                  std::string pipeline_id) const;
+  void SetExtraTiming(lynx_extra_timing_key_t key, int64_t timestamp_ms) const;
   const lepus::Value GetAllTimingInfo() const;
   std::unordered_map<std::string, std::string> GetAllJsSource() const;
 
