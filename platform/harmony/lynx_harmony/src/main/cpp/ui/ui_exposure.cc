@@ -191,25 +191,42 @@ void UIExposure::OnRootDetachedFromViewTree() {
   UnregisterExposureCheckCallBack();
 }
 
-void UIExposure::ExecExposureCheck() {
-  TRACE_EVENT(LYNX_TRACE_CATEGORY, UI_EXPOSURE_EXEC);
+void UIExposure::ExecExposureCheck(bool only_if_bounds_changed) {
   if (!CanRunExposureCheck()) {
     exposure_check_flag_ = false;
     return;
   }
 
-  // Lynx cards may be on the view tree but are in a hidden state.
-  if (NodeManager::Instance().GetAttribute<int>(ui_owner_->Root()->DrawNode(),
-                                                NODE_VISIBILITY, 0) !=
-      ARKUI_VISIBILITY_VISIBLE) {
+  auto* root = ui_owner_->Root();
+  float offset_screen[2] = {0};
+  root->GetOffsetToScreen(offset_screen);
+  const std::array<float, 4> root_rect = {offset_screen[0], offset_screen[1],
+                                          offset_screen[0] + root->width_,
+                                          offset_screen[1] + root->height_};
+  const auto window_rect = ui_owner_->GetExposureWindowRect(offset_screen);
+  if (only_if_bounds_changed &&
+      std::equal(root_rect.begin(), root_rect.end(), last_root_rect_.begin(),
+                 base::FloatsEqual) &&
+      std::equal(window_rect.begin(), window_rect.end(),
+                 last_window_rect_.begin(), base::FloatsEqual)) {
     return;
   }
+
+  TRACE_EVENT(LYNX_TRACE_CATEGORY, UI_EXPOSURE_EXEC);
+  // Lynx cards may be on the view tree but are in a hidden state.
+  if (NodeManager::Instance().GetAttribute<int>(
+          root->DrawNode(), NODE_VISIBILITY, 0) != ARKUI_VISIBILITY_VISIBLE) {
+    return;
+  }
+  last_root_rect_ = root_rect;
+  last_window_rect_ = window_rect;
+  auto& screen_rect = common_ancestor_ui_rect_map_[-10];
+  std::copy(window_rect.begin(), window_rect.end(), screen_rect.ui_rect);
+  screen_rect.ui_rect_updated = true;
 
   std::set<UIExposureDetail> ui_visible_now;
   std::set<UIExposureDetail> appear_ui_set;
   std::set<UIExposureDetail> disappear_ui_set;
-  float offset_screen[2] = {0};
-  ui_owner_->Root()->GetOffsetToScreen(offset_screen);
   for (auto& it : exposed_ui_map_) {
     auto ui = ui_owner_->FindUIBySign(it.second.ID());
     if (ui &&
@@ -333,10 +350,7 @@ void UIExposure::CheckOnUIThread() {
   }
   last_lynxview_check_time_ = time_stamp;
 
-  if ((time_interval_for_lynxview_check_ > 0 && IsLynxViewChanged()) ||
-      exposure_check_flag_) {
-    ExecExposureCheck();
-  }
+  ExecExposureCheck(!exposure_check_flag_);
   ScheduleUIExposureCheck();
 }
 
@@ -381,33 +395,6 @@ bool UIExposure::CanRunExposureCheck() const {
 
 bool UIExposure::NeedExposureVSync() const {
   return time_interval_for_lynxview_check_ > 0 || exposure_check_flag_;
-}
-
-bool UIExposure::IsLynxViewChanged() {
-  if (exposed_ui_map_.empty() || ui_owner_->Destroyed()) {
-    return false;
-  }
-  auto root = ui_owner_->Root();
-
-  ArkUI_IntOffset page_offset;
-  OH_ArkUI_NodeUtils_GetPositionWithTranslateInScreen(root->GetProxyNode(),
-                                                      &page_offset);
-  float scaled_density = root->GetContext()->ScaledDensity();
-  float left = page_offset.x / scaled_density;
-  float top = page_offset.y / scaled_density;
-  float right = left + root->width_;
-  float bottom = top + root->height_;
-
-  bool res = base::FloatsNotEqual(left, old_lynx_origin_rect_[0]) ||
-             base::FloatsNotEqual(right, old_lynx_origin_rect_[2]) ||
-             base::FloatsNotEqual(top, old_lynx_origin_rect_[1]) ||
-             base::FloatsNotEqual(bottom, old_lynx_origin_rect_[3]);
-  old_lynx_origin_rect_[0] = left;
-  old_lynx_origin_rect_[1] = top;
-  old_lynx_origin_rect_[2] = right;
-  old_lynx_origin_rect_[3] = bottom;
-
-  return res;
 }
 
 void UIExposure::SetObserverFrameRate(const lepus::Value& options) {

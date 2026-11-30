@@ -5,6 +5,7 @@
 #ifndef PLATFORM_HARMONY_LYNX_HARMONY_SRC_MAIN_CPP_UI_UI_EXPOSURE_H_
 #define PLATFORM_HARMONY_LYNX_HARMONY_SRC_MAIN_CPP_UI_UI_EXPOSURE_H_
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <set>
@@ -71,7 +72,7 @@ class UIExposure : public UIObserverCallback,
   void OnRootAttachedToViewTree();
   void OnRootDetachedFromViewTree();
   void SetObserverFrameRate(const lepus::Value& options);
-  void ExecExposureCheck();
+  void ExecExposureCheck(bool only_if_bounds_changed = false);
   void PostTask() override;
   void CheckOnUIThread();
 
@@ -88,7 +89,6 @@ class UIExposure : public UIObserverCallback,
   void SetExposurePaused(ExposurePauseReason reason, bool paused);
   bool CanRunExposureCheck() const;
   bool NeedExposureVSync() const;
-  bool IsLynxViewChanged();
   void AddCommonAncestorUI(UIBase* ui);
   void RemoveCommonAncestorUI(UIBase* ui);
   void ResetCommonAncestorUIRect();
@@ -102,7 +102,8 @@ class UIExposure : public UIObserverCallback,
   int time_interval_for_exposure_check_{50};
   long long last_lynxview_check_time_{0};
   int time_interval_for_lynxview_check_{50};
-  float old_lynx_origin_rect_[4] = {0};
+  std::array<float, 4> last_root_rect_{};
+  std::array<float, 4> last_window_rect_{};
   bool exposure_check_flag_{false};
   bool exposure_vsync_scheduled_{false};
   bool observer_registered_{false};

@@ -3,7 +3,7 @@
 // LICENSE file in the root directory of this source tree.
 
 import lynx, { NativeContent } from 'liblynx.so';
-import { UIContext } from '@kit.ArkUI';
+import { UIContext, window } from '@kit.ArkUI';
 import { ForegroundFilterHost } from './ForegroundFilterHost';
 import { BehaviorRegistryMap, createNativeContent, getBehaviorNodeType, NodeType, syncXElementRegistry } from './Behavior';
 import { TraceCategory, TraceEvent } from '../../base/TraceEvent';
@@ -90,6 +90,24 @@ export class UIOwner {
   setRawInputEnabledListener(listener?: (enabled: boolean) => void): void {
     this.rawInputEnabledListener = listener;
     listener?.(this.rawInputEnabled);
+  }
+
+  getExposureWindowGeometry(): number[] {
+    try {
+      const name = this.uiContext.getWindowName();
+      if (name !== undefined) {
+        const win = window.findWindow(name);
+        const layout = win.getWindowProperties().windowRect;
+        const global = win.getGlobalRect();
+        if (layout.width > 0 && layout.height > 0 && global.width > 0 && global.height > 0) {
+          return [global.left, global.top, global.width, global.height,
+            global.width / layout.width, global.height / layout.height];
+        }
+      }
+    } catch (_) {
+      // Native exposure falls back to the screen when window geometry is unavailable.
+    }
+    return [];
   }
 
   getNodeType(tag: string): NodeType {
