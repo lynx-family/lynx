@@ -6,7 +6,9 @@
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/ui_base.h"
 
 #include <arkui/native_node.h>
+#include <arkui/native_node_napi.h>
 #include <deviceinfo.h>
+#include <dlfcn.h>
 #include <native_drawing/drawing_canvas.h>
 
 #include <algorithm>
@@ -20,6 +22,7 @@
 #include "base/include/float_comparison.h"
 #include "base/include/fml/memory/ref_ptr.h"
 #include "base/include/log/logging.h"
+#include "base/include/platform/harmony/napi_util.h"
 #include "base/include/string/string_utils.h"
 #include "base/include/value/base_value.h"
 #include "base/trace/native/trace_event.h"
@@ -58,6 +61,201 @@
 namespace lynx {
 namespace tasm {
 namespace harmony {
+
+static bool SetCrossLanguageAttributeAccess(ArkUI_NodeHandle node,
+                                            bool enabled) {
+  auto* api = base::harmony::GetHarmonyCompatFunctionsHandler();
+  if (!api) return false;
+  auto* option = api->oh_create_cross_language_option_func();
+  if (!option) return false;
+  api->oh_set_cross_language_option_set_attribute_setting_status_func(option,
+                                                                      enabled);
+  const auto result =
+      api->oh_set_node_utils_set_cross_language_option_func(node, option);
+  api->oh_destroy_cross_language_option_func(option);
+  return result == 0;
+}
+
+struct UIBase::ForegroundFilter {
+  static std::unique_ptr<ForegroundFilter> Mount(UIBase& ui,
+                                                 ArkUI_NodeAttributeType type,
+                                                 float amount) {
+    const float radius_px = BlurRadius(type, amount);
+    auto filter = std::make_unique<ForegroundFilter>();
+    filter->env = ui.context_->GetNapiEnv();
+    auto* owner = ui.context_->GetUIOwner();
+    if (!filter->env || !owner) return nullptr;
+    base::NapiHandleScope scope(filter->env);
+    napi_value radius;
+    if (napi_create_double(filter->env, radius_px, &radius) != napi_ok ||
+        !filter->InitFrame(owner, radius))
+      return nullptr;
+    filter->radius_px = radius_px;
+    ui.InitDrawNode(DrawNodeReason::kForegroundFilter);
+    if (!ui.draw_node_ || !filter->CreatePaint(ui)) return nullptr;
+    auto& manager = NodeManager::Instance();
+    if (!manager.InsertNode(ui.draw_node_, filter->frame, 0)) return nullptr;
+    if (!MoveContent(ui.Node(), ui.draw_node_, filter->paint)) {
+      manager.RemoveNode(ui.draw_node_, filter->frame);
+      return nullptr;
+    }
+    return filter;
+  }
+
+  bool Apply(ArkUI_NodeAttributeType type, float amount) {
+    // On API 20/21, uiEffect.Filter supports blur but has no CSS color filters
+    // or color matrix. Apply color attributes to the paint node inside the
+    // offscreen Stack so transparent pixels preserve the backdrop.
+    if (!SetBlurRadius(BlurRadius(type, amount))) return false;
+    auto& manager = NodeManager::Instance();
+    if (color_filter && *color_filter != type) {
+      manager.ResetAttribute(paint, *color_filter);
+      color_filter.reset();
+    }
+    if (type != NODE_BLUR) {
+      manager.SetAttributeWithNumberValue(paint, type, amount);
+      color_filter = type;
+    }
+    return true;
+  }
+
+  bool Unmount(ArkUI_NodeHandle draw, ArkUI_NodeHandle node) {
+    if (!MoveContent(node, paint, draw)) return false;
+    if (!NodeManager::Instance().RemoveNode(draw, frame)) {
+      MoveContent(node, draw, paint);
+      return false;
+    }
+    return true;
+  }
+
+  ArkUI_NodeHandle Paint() const { return paint; }
+
+ private:
+  static float BlurRadius(ArkUI_NodeAttributeType type, float amount) {
+    return type == NODE_BLUR ? std::max(0.f, amount) : 0.f;
+  }
+
+  bool SetBlurRadius(float radius) {
+    if (radius_px == radius) return true;
+    base::NapiHandleScope scope(env);
+    napi_value value;
+    if (napi_create_double(env, radius, &value) != napi_ok ||
+        base::NapiUtil::InvokeJsMethod(env, host, "setBlurRadius", 1, &value) !=
+            napi_ok)
+      return false;
+    radius_px = radius;
+    return true;
+  }
+
+  static bool MoveContent(ArkUI_NodeHandle node, ArkUI_NodeHandle from,
+                          ArkUI_NodeHandle to) {
+    auto& manager = NodeManager::Instance();
+    const auto parent = manager.GetParent(node);
+    if (parent == to) return true;
+    if (parent && (parent != from || !manager.RemoveNode(from, node)))
+      return false;
+    if (manager.InsertNode(to, node, 0)) return true;
+    manager.InsertNode(from, node, 0);
+    return false;
+  }
+  napi_env env{nullptr};
+  napi_ref host{nullptr};
+  ArkUI_NodeHandle frame{nullptr};
+  ArkUI_NodeContentHandle content{nullptr};
+  float radius_px{0.f};
+  std::optional<ArkUI_NodeAttributeType> color_filter;
+  ArkUI_NodeHandle paint{nullptr};
+  bool owns_frame{false};
+  bool paint_attached{false};
+
+  bool TryNativeStack(UIOwner* owner, napi_value radius) {
+    using GetUniqueId = int32_t (*)(ArkUI_NodeHandle, int32_t*);
+    static const auto get_unique_id = reinterpret_cast<GetUniqueId>(dlsym(
+        base::harmony::GetSharedObjectHandler(base::harmony::kAceNdkSoName),
+        "OH_ArkUI_NodeUtils_GetNodeUniqueId"));
+    if (!get_unique_id) return false;
+    auto& manager = NodeManager::Instance();
+    auto stack = manager.CreateNode(ARKUI_NODE_STACK);
+    if (!stack) return false;
+    int32_t id = -1;
+    if (SetCrossLanguageAttributeAccess(stack, true) &&
+        get_unique_id(stack, &id) == 0 && id >= 0) {
+      auto binding = owner->CreateForegroundFilterHost(radius, id);
+      if (binding && napi_create_reference(env, binding, 1, &host) == napi_ok) {
+        frame = stack;
+        owns_frame = true;
+        manager.SetAttributeWithNumberValue(frame, NODE_WIDTH_PERCENT, 1.f);
+        manager.SetAttributeWithNumberValue(frame, NODE_HEIGHT_PERCENT, 1.f);
+        manager.SetAttributeWithNumberValue(
+            frame, NODE_STACK_ALIGN_CONTENT,
+            static_cast<int32_t>(ARKUI_ALIGNMENT_TOP_START));
+        return true;
+      }
+    }
+    manager.DisposeNode(stack);
+    return false;
+  }
+
+  bool InitFrame(UIOwner* owner, napi_value radius) {
+    static const bool supports_stack_attributes = OH_GetSdkApiVersion() >= 20;
+    if (supports_stack_attributes && TryNativeStack(owner, radius)) return true;
+    auto builder = owner->CreateForegroundFilterHost(radius);
+    napi_value js_frame, js_content;
+    return builder &&
+           napi_create_reference(env, builder, 1, &host) == napi_ok &&
+           base::NapiUtil::InvokeJsMethod(env, builder, "getFrameNode", 0,
+                                          nullptr, &js_frame) == napi_ok &&
+           OH_ArkUI_GetNodeHandleFromNapiValue(env, js_frame, &frame) == 0 &&
+           napi_get_named_property(env, builder, "content", &js_content) ==
+               napi_ok &&
+           OH_ArkUI_GetNodeContentFromNapiValue(env, js_content, &content) == 0;
+  }
+
+  bool CreatePaint(UIBase& ui) {
+    auto& manager = NodeManager::Instance();
+    paint = manager.CreateNode(ARKUI_NODE_CUSTOM);
+    if (!paint) return false;
+    manager.SetAttributeWithNumberValue(paint, NODE_WIDTH_PERCENT, 1.f);
+    manager.SetAttributeWithNumberValue(paint, NODE_HEIGHT_PERCENT, 1.f);
+    if (!manager.RegisterNodeCustomEvent(paint, ARKUI_NODE_CUSTOM_EVENT_ON_DRAW,
+                                         &ui) ||
+        !manager.RegisterNodeCustomEvent(
+            paint, ARKUI_NODE_CUSTOM_EVENT_ON_OVERLAY_DRAW, &ui))
+      return false;
+    manager.AddNodeCustomEventReceiver(paint, CustomEventReceiver);
+    paint_attached = owns_frame
+                         ? NodeManager::Instance().InsertNode(frame, paint, 0)
+                         : OH_ArkUI_NodeContent_AddNode(content, paint) == 0;
+    return paint_attached;
+  }
+
+ public:
+  ~ForegroundFilter() {
+    auto& manager = NodeManager::Instance();
+    if (paint_attached) {
+      if (owns_frame) {
+        manager.RemoveNode(frame, paint);
+      } else {
+        OH_ArkUI_NodeContent_RemoveNode(content, paint);
+      }
+    }
+    if (paint) {
+      manager.UnregisterNodeCustomEvent(paint, ARKUI_NODE_CUSTOM_EVENT_ON_DRAW);
+      manager.UnregisterNodeCustomEvent(
+          paint, ARKUI_NODE_CUSTOM_EVENT_ON_OVERLAY_DRAW);
+      manager.RemoveNodeCustomEventReceiver(paint, CustomEventReceiver);
+      manager.DisposeNode(paint);
+    }
+    if (host) {
+      base::NapiHandleScope scope(env);
+      if (!owns_frame) {
+        base::NapiUtil::InvokeJsMethod(env, host, "dispose", 0, nullptr);
+      }
+      napi_delete_reference(env, host);
+    }
+    if (owns_frame) manager.DisposeNode(frame);
+  }
+};
 
 constexpr uint32_t kFlagFrameChanged = 1;
 constexpr uint32_t kFlagFrameSizeChanged = 1 << 1;
@@ -348,13 +546,26 @@ void UIBase::CustomEventReceiver(ArkUI_NodeCustomEvent* event) {
     return;
   }
   ArkUI_NodeCustomEventType type = OH_ArkUI_NodeCustomEvent_GetEventType(event);
-  if (type == ARKUI_NODE_CUSTOM_EVENT_ON_DRAW) {
+  if (type == ARKUI_NODE_CUSTOM_EVENT_ON_DRAW ||
+      type == ARKUI_NODE_CUSTOM_EVENT_ON_OVERLAY_DRAW) {
     auto event_node = OH_ArkUI_NodeCustomEvent_GetNodeHandle(event);
+    if (ui->foreground_filter_) {
+      if (event_node == ui->draw_node_) {
+        return;
+      }
+      if (event_node == ui->foreground_filter_->Paint()) {
+        event_node = ui->draw_node_;
+      }
+    }
     ArkUI_DrawContext* context =
         OH_ArkUI_NodeCustomEvent_GetDrawContextInDraw(event);
-    ui->OnDraw(reinterpret_cast<OH_Drawing_Canvas*>(
-                   OH_ArkUI_DrawContext_GetCanvas(context)),
-               event_node);
+    auto* canvas = reinterpret_cast<OH_Drawing_Canvas*>(
+        OH_ArkUI_DrawContext_GetCanvas(context));
+    if (type == ARKUI_NODE_CUSTOM_EVENT_ON_DRAW) {
+      ui->OnDraw(canvas, event_node);
+    } else {
+      ui->OnOverlayDraw(canvas, event_node);
+    }
   } else if (type == ARKUI_NODE_CUSTOM_EVENT_ON_MEASURE) {
     auto layout_constraint =
         OH_ArkUI_NodeCustomEvent_GetLayoutConstraintInMeasure(event);
@@ -368,13 +579,6 @@ void UIBase::CustomEventReceiver(ArkUI_NodeCustomEvent* event) {
     ui->OnDrawBehind(reinterpret_cast<OH_Drawing_Canvas*>(
                          OH_ArkUI_DrawContext_GetCanvas(context)),
                      event_node);
-  } else if (type == ARKUI_NODE_CUSTOM_EVENT_ON_OVERLAY_DRAW) {
-    auto event_node = OH_ArkUI_NodeCustomEvent_GetNodeHandle(event);
-    ArkUI_DrawContext* context =
-        OH_ArkUI_NodeCustomEvent_GetDrawContextInDraw(event);
-    ui->OnOverlayDraw(reinterpret_cast<OH_Drawing_Canvas*>(
-                          OH_ArkUI_DrawContext_GetCanvas(context)),
-                      event_node);
   }
 }
 
@@ -532,6 +736,10 @@ void UIBase::FrameDidChanged() {
 }
 
 void UIBase::Destroy() {
+  if (foreground_filter_) {
+    foreground_filter_->Unmount(draw_node_, Node());
+    foreground_filter_.reset();
+  }
   DestroyDrawNode();
   if (CanDrawBehind()) {
     NodeManager::Instance().UnregisterNodeCustomEvent(
@@ -1167,6 +1375,13 @@ void UIBase::SetOverlap(const lepus::Value& value) {
   }
   overlap_ = v;
   dirty_flags_ |= kFlagRenderGroup;
+  const bool explicit_overlap =
+      value.IsBool() ? value.Bool()
+                     : value.IsString() && value.StdString() == "true";
+  if (explicit_overlap_ == explicit_overlap && !foreground_filter_) return;
+  explicit_overlap_ = explicit_overlap;
+  if (explicit_overlap_ || foreground_filter_ || requested_filter_)
+    ApplyFilter();
 }
 
 void UIBase::SetVisibility(const lepus::Value& value) {
@@ -1450,7 +1665,8 @@ void UIBase::Invalidate() {
     renderer_->InvalidateRenderNodes();
   }
   if (draw_node_) {
-    NodeManager::Instance().Invalidate(draw_node_);
+    NodeManager::Instance().Invalidate(
+        foreground_filter_ ? foreground_filter_->Paint() : draw_node_);
   }
   if (node_type_ == ARKUI_NODE_CUSTOM || (CanDrawBehind() && renderer_)) {
     NodeManager::Instance().Invalidate(node_);
@@ -1863,59 +2079,103 @@ void UIBase::SetBoxShadow(const lepus::Value& value) {
   background_drawable_->SetBoxShadow(value);
 }
 
-void UIBase::SetFilter(const lepus::Value& value) {
-  const auto filter_node = renderer_ ? DrawNode() : node_;
-  if (value.IsNil()) {
-    NodeManager::Instance().ResetAttribute(filter_node, NODE_GRAY_SCALE);
-    NodeManager::Instance().ResetAttribute(filter_node, NODE_BLUR);
-    NodeManager::Instance().ResetAttribute(filter_node, NODE_BRIGHTNESS);
-    NodeManager::Instance().ResetAttribute(filter_node, NODE_CONTRAST);
-    has_set_filter_ = false;
+static constexpr ArkUI_NodeAttributeType kNativeFilterTypes[] = {
+    NODE_GRAY_SCALE, NODE_BLUR, NODE_BRIGHTNESS, NODE_CONTRAST,
+    NODE_SATURATION};
+
+static void ClearNativeFilters(ArkUI_NodeHandle target) {
+  for (auto type : kNativeFilterTypes)
+    NodeManager::Instance().ResetAttribute(target, type);
+}
+
+void UIBase::ApplyFilter() {
+  auto& manager = NodeManager::Instance();
+  auto direct_target = [this] { return renderer_ ? DrawNode() : Node(); };
+  if (explicit_overlap_ && requested_filter_) {
+    if (!foreground_filter_) {
+      auto previous = direct_target();
+      foreground_filter_ = ForegroundFilter::Mount(*this, *requested_filter_,
+                                                   requested_filter_amount_);
+      if (foreground_filter_) {
+        ClearNativeFilters(previous);
+        if (previous != direct_target()) ClearNativeFilters(direct_target());
+        has_native_filter_ = false;
+        manager.Invalidate(draw_node_);
+        Invalidate();
+      }
+    }
+    if (foreground_filter_ &&
+        foreground_filter_->Apply(*requested_filter_, requested_filter_amount_))
+      return;
+  }
+  if (foreground_filter_) {
+    if (!foreground_filter_->Unmount(draw_node_, Node())) return;
+    foreground_filter_.reset();
+    manager.Invalidate(draw_node_);
+    Invalidate();
+  }
+  if (explicit_overlap_ && !requested_filter_) {
+    ClearNativeFilters(direct_target());
+    has_native_filter_ = false;
     return;
   }
-  has_set_filter_ = true;
-  const auto& val_array = value.Array();
-  const starlight::FilterType type =
-      static_cast<starlight::FilterType>(value.Array()->get(0).Number());
-  double amount = 0;
+  ApplyNativeFilter(direct_target());
+}
+
+void UIBase::ApplyNativeFilter(ArkUI_NodeHandle target) {
+  auto& manager = NodeManager::Instance();
+  has_native_filter_ = !filter_removed_;
+  if (!requested_filter_ || requested_filter_ == NODE_BLUR)
+    manager.ResetAttribute(target, NODE_GRAY_SCALE);
+  if (!requested_filter_ || requested_filter_ == NODE_GRAY_SCALE)
+    manager.ResetAttribute(target, NODE_BLUR);
+  if (filter_removed_) {
+    manager.ResetAttribute(target, NODE_BRIGHTNESS);
+    manager.ResetAttribute(target, NODE_CONTRAST);
+  }
+  if (requested_filter_)
+    manager.SetAttributeWithNumberValue(target, *requested_filter_,
+                                        requested_filter_amount_);
+}
+
+void UIBase::SetFilter(const lepus::Value& value) {
+  using starlight::FilterType;
+  const auto type =
+      value.IsNil() ? FilterType::kNone
+                    : static_cast<FilterType>(value.Array()->get(0).Number());
+  double amount =
+      type == FilterType::kNone ? 0.0 : value.Array()->get(1).Number();
+  std::optional<ArkUI_NodeAttributeType> attribute;
   switch (type) {
-    case starlight::FilterType::kNone:
-      NodeManager::Instance().ResetAttribute(filter_node, NODE_GRAY_SCALE);
-      NodeManager::Instance().ResetAttribute(filter_node, NODE_BLUR);
+    case FilterType::kNone:
       break;
-    case starlight::FilterType::kGrayscale:
-      amount = val_array->get(1).Number();
-      NodeManager::Instance().ResetAttribute(filter_node, NODE_BLUR);
-      NodeManager::Instance().SetAttributeWithNumberValue(
-          filter_node, NODE_GRAY_SCALE, amount);
+    case FilterType::kBlur:
+      amount *= context_->ScaledDensity();
+      attribute = NODE_BLUR;
       break;
-    case starlight::FilterType::kBlur:
-      amount = val_array->get(1).Number();
-      NodeManager::Instance().ResetAttribute(filter_node, NODE_GRAY_SCALE);
-      NodeManager::Instance().SetAttributeWithNumberValue(
-          filter_node, NODE_BLUR, amount * context_->ScaledDensity());
+    case FilterType::kGrayscale:
+      attribute = NODE_GRAY_SCALE;
       break;
-    case starlight::FilterType::kBrightness:
-      amount = val_array->get(1).Number();
+    case FilterType::kBrightness:
       amount = std::clamp(amount, 0.0, 3.0);
-      NodeManager::Instance().SetAttributeWithNumberValue(
-          filter_node, NODE_BRIGHTNESS, amount);
+      attribute = NODE_BRIGHTNESS;
       break;
-    case starlight::FilterType::kContrast:
-      amount = val_array->get(1).Number();
+    case FilterType::kContrast:
       amount = std::clamp(amount, 0.0, 3.0);
-      NodeManager::Instance().SetAttributeWithNumberValue(
-          filter_node, NODE_CONTRAST, amount);
+      attribute = NODE_CONTRAST;
       break;
-    case starlight::FilterType::kSaturate:
-      amount = val_array->get(1).Number();
-      amount = (amount < 0.0) ? 1.0 : ((amount > 3.0) ? 3.0 : amount);
-      NodeManager::Instance().SetAttributeWithNumberValue(
-          filter_node, NODE_SATURATION, amount);
+    case FilterType::kSaturate:
+      amount = amount < 0.0 ? 1.0 : std::min(amount, 3.0);
+      attribute = NODE_SATURATION;
       break;
     default:
-      break;
+      return;
   }
+
+  requested_filter_ = attribute;
+  requested_filter_amount_ = amount;
+  filter_removed_ = value.IsNil();
+  ApplyFilter();
 }
 
 void UIBase::SetPointerEvents(const lepus::Value& value) {
@@ -2554,14 +2814,15 @@ void UIBase::DetachFromNodeContent() {
   }
 }
 
-void UIBase::InitDrawNode() {
+void UIBase::InitDrawNode(DrawNodeReason reason) {
+  const bool for_filter = reason == DrawNodeReason::kForegroundFilter;
   TRACE_EVENT(LYNX_TRACE_CATEGORY, UIBASE_INIT_DRAW_NODE);
   if (draw_node_) {
     return;
   }
   auto parent = NodeManager::Instance().GetParent(Node());
   if (parent || (node_content_ && node_content_->UI() == this) ||
-      fragment_owner_path_) {
+      fragment_owner_path_ || for_filter) {
     draw_node_ = NodeManager::Instance().CreateNode(ARKUI_NODE_CUSTOM);
     if (!draw_node_) return;
     // register draw event
@@ -2582,7 +2843,7 @@ void UIBase::InitDrawNode() {
                                    draw_node_);
     }
     manager.InsertNode(draw_node_, Node(), 0);
-    if (renderer_) {
+    if (renderer_ || for_filter) {
       auto& manager = NodeManager::Instance();
       auto move_attribute = [&](ArkUI_NodeAttributeType type) {
         const auto* attribute = manager.GetAttribute(Node(), type);
@@ -2597,15 +2858,12 @@ void UIBase::InitDrawNode() {
         manager.SetAttribute(draw_node_, type, &item);
         manager.ResetAttribute(Node(), type);
       };
-      if (fragment_transform_) {
+      if (fragment_transform_ || (for_filter && has_transform_applied_)) {
         move_attribute(NODE_TRANSFORM_CENTER);
         move_attribute(NODE_TRANSFORM);
       }
-      if (has_set_filter_) {
-        for (auto type : {NODE_GRAY_SCALE, NODE_BLUR, NODE_BRIGHTNESS,
-                          NODE_CONTRAST, NODE_SATURATION}) {
-          move_attribute(type);
-        }
+      if (renderer_ && has_native_filter_) {
+        for (auto type : kNativeFilterTypes) move_attribute(type);
       }
     }
     // update opacity
@@ -3711,25 +3969,9 @@ void UIBase::SetAccessibilityId(const lepus::Value& value) {
 }
 
 void UIBase::SetCrossLanguageOption(const lepus::Value& value) {
-  if (value.IsBool()) {
-    base::harmony::HarmonyCompatFunctionsHandler* handle =
-        base::harmony::GetHarmonyCompatFunctionsHandler();
-    if (handle == nullptr) {
-      LOGE("GetHarmonyCompatFunctionsHandler failed");
-      return;
-    }
-
-    ArkUI_CrossLanguageOption* option =
-        handle->oh_create_cross_language_option_func();
-    if (option == nullptr) {
-      LOGE("oh_create_cross_language_option_func failed");
-      return;
-    }
-    handle->oh_set_cross_language_option_set_attribute_setting_status_func(
-        option, value.Bool());
-    handle->oh_set_node_utils_set_cross_language_option_func(DrawNode(),
-                                                             option);
-    handle->oh_destroy_cross_language_option_func(option);
+  if (value.IsBool() &&
+      !SetCrossLanguageAttributeAccess(DrawNode(), value.Bool())) {
+    LOGE("Failed to set cross-language attribute access");
   }
 }
 

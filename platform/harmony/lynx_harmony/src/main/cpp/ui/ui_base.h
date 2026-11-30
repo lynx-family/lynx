@@ -518,10 +518,13 @@ class LYNX_EXPORT UIBase : public std::enable_shared_from_this<UIBase>,
   void SetOverflowY(const lepus::Value& value);
   void SetBoxShadow(const lepus::Value& value);
   void SetFilter(const lepus::Value& value);
+  void ApplyFilter();
+  void ApplyNativeFilter(ArkUI_NodeHandle target);
   void UpdateFragmentLayerContentClip(const DisplayList& display_list);
   void ApplyFragmentLayerContentClip();
   void ApplyOverflowClip();
-  void InitDrawNode();
+  enum class DrawNodeReason { kDefault, kForegroundFilter };
+  void InitDrawNode(DrawNodeReason reason = DrawNodeReason::kDefault);
   bool ShouldDrawOverlayShadowWithDrawNode() const;
   std::array<float, 4> GetOverlayShadowOutset() const;
   void UpdateDrawNodeFrame();
@@ -605,7 +608,11 @@ class LYNX_EXPORT UIBase : public std::enable_shared_from_this<UIBase>,
   std::unique_ptr<BorderRadius> border_radius_;
   std::unique_ptr<Transform> transform_;
   std::unique_ptr<std::array<float, 16>> fragment_transform_;
-  bool has_set_filter_{false};
+  std::optional<ArkUI_NodeAttributeType> requested_filter_;
+  float requested_filter_amount_{0.f};
+  bool filter_removed_{true};
+  bool has_native_filter_{false};
+  bool explicit_overlap_{false};
 
   std::string tag_;
   uint32_t dirty_flags_{0};
@@ -613,6 +620,8 @@ class LYNX_EXPORT UIBase : public std::enable_shared_from_this<UIBase>,
   std::string react_ref_id_;
   bool is_component_{false};
   ArkUI_NodeHandle draw_node_{nullptr};
+  struct ForegroundFilter;
+  std::unique_ptr<ForegroundFilter> foreground_filter_;
   uint32_t background_color_{};
   bool has_background_color_{false};
 

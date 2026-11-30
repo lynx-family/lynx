@@ -553,6 +553,26 @@ void UIOwner::CreateNodeContent(UIBase* ui) const {
   ui->AttachToNodeContent(node);
 }
 
+napi_value UIOwner::CreateForegroundFilterHost(napi_value radius,
+                                               int32_t stack_id) const {
+  if (!env_ || !js_this_ || destroyed_) {
+    return nullptr;
+  }
+  napi_value host = nullptr;
+  napi_value args[] = {radius, nullptr};
+  if (stack_id >= 0 && napi_create_int32(env_, stack_id, &args[1]) != napi_ok) {
+    return nullptr;
+  }
+  napi_valuetype type;
+  if (base::NapiUtil::InvokeJsMethod(
+          env_, js_this_, "createForegroundFilterHost", stack_id >= 0 ? 2 : 1,
+          args, &host) != napi_ok ||
+      napi_typeof(env_, host, &type) != napi_ok || type != napi_object) {
+    return nullptr;
+  }
+  return host;
+}
+
 napi_value UIOwner::CreateFrameHost(napi_value native_frame, int sign) const {
   if (!env_ || !js_create_frame_host_ || destroyed_) {
     return nullptr;

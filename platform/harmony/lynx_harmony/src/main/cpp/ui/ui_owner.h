@@ -123,6 +123,8 @@ class UIOwner {
 
   void CreateNodeContent(UIBase* ui) const;
   napi_value CreateFrameHost(napi_value native_frame, int sign) const;
+  napi_value CreateForegroundFilterHost(napi_value radius,
+                                        int32_t stack_id = -1) const;
 
   void AddUIToExposedMap(UIBase* ui, std::string unique_id,
                          lepus::Value extra_data, bool is_custom_event);
