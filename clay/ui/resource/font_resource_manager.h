@@ -41,9 +41,13 @@ class FontResourceManager
                      std::vector<std::string> url_vec,
                      const FontCallback& callback);
 
-  // call TakeResource to get resource
-  void LoadFontSync(const std::string& font_family,
-                    std::vector<std::string>& url_vec);
+  // Loads and invokes the completion callback on the calling thread.
+  void LoadFontSync(fml::RefPtr<fml::TaskRunner> load_task_runner,
+                    std::shared_ptr<ResourceLoaderIntercept> intercept,
+                    std::shared_ptr<ServiceManager> service_manager,
+                    const std::string& font_family,
+                    std::vector<std::string> url_vec,
+                    const FontCallback& callback);
 
   bool HasFontResource(const std::string& font_family);
 
@@ -52,6 +56,8 @@ class FontResourceManager
   bool HasFontResourceLoading(const std::string& font_family);
 
  private:
+  void CompleteFontLoad(bool success, const std::string& font_family,
+                        std::string loaded_url, RawResource data);
   void OnDownloadEnd(
       bool success, const int url_index, const std::string& font_family,
       RawResource data, fml::RefPtr<fml::TaskRunner> load_task_runner,
@@ -62,7 +68,7 @@ class FontResourceManager
                     fml::RefPtr<fml::TaskRunner> io_task_runner,
                     std::shared_ptr<ResourceLoaderIntercept> intercept,
                     std::shared_ptr<ServiceManager> service_manager,
-                    const std::string& url, const int url_index,
+                    std::string url, const int url_index,
                     const std::string& font_family);
 
   RawResource DecodeBase64Str(const std::string& base64_str);

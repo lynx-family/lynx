@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstdio>
 #include <memory>
 #include <string>
 #include <tuple>
@@ -16,13 +17,25 @@
 #include "clay/fml/logging.h"
 #include "clay/fml/paths.h"
 #include "clay/net/loader/resource_loader_creator_service.h"
+#include "clay/net/loader/resource_loader_intercept.h"
 #include "clay/net/net_loader_manager.h"
 #include "clay/testing/thread_test.h"
 #include "clay/ui/resource/font_collection.h"
 #include "clay/ui/resource/font_resource_manager.h"
+#include "third_party/googletest/googlemock/include/gmock/gmock.h"
 
 namespace clay {
 namespace {
+
+class MockFontLoader : public ResourceLoader {
+ public:
+  using DataCallback = std::function<void(const uint8_t*, size_t)>;
+  MOCK_METHOD(void, Load,
+              (const std::string&, const DataCallback&, ResourceType, bool),
+              (override));
+  MOCK_METHOD(RawResource, LoadSync, (const std::string&, ResourceType, bool),
+              (override));
+};
 
 class EphemeralBufferResourceLoader final : public ResourceLoader {
  public:
@@ -106,8 +119,8 @@ std::vector<std::string> FontResourceManagerTest::GetNetFileURL() {
 TEST_F(FontResourceManagerTest, GetLocalResourceTest) {
   const std::string family_name = "local_font_file";
   auto local_files = GetLocalFilePath();
-  font_collection_->font_resource_manager_->LoadFontSync(family_name,
-                                                         local_files);
+  font_collection_->font_resource_manager_->LoadFontSync(
+      GetCurrentTaskRunner(), nullptr, nullptr, family_name, local_files, {});
   auto font_resource =
       font_collection_->font_resource_manager_->GetResource(family_name);
 
@@ -118,8 +131,8 @@ TEST_F(FontResourceManagerTest, GetLocalResourceTest) {
 TEST_F(FontResourceManagerTest, DISABLED_GetNetWorkResourceTest) {
   const std::string family_name = "net_font_file";
   auto net_files = GetNetFileURL();
-  font_collection_->font_resource_manager_->LoadFontSync(family_name,
-                                                         net_files);
+  font_collection_->font_resource_manager_->LoadFontSync(
+      GetCurrentTaskRunner(), nullptr, nullptr, family_name, net_files, {});
   auto font_resource =
       font_collection_->font_resource_manager_->GetResource(family_name);
 
@@ -130,8 +143,8 @@ TEST_F(FontResourceManagerTest, DISABLED_GetNetWorkResourceTest) {
 TEST_F(FontResourceManagerTest, FontCollectionTest) {
   const std::string family_name = "local_font_file";
   auto local_files = GetLocalFilePath();
-  font_collection_->font_resource_manager_->LoadFontSync(family_name,
-                                                         local_files);
+  font_collection_->font_resource_manager_->LoadFontSync(
+      GetCurrentTaskRunner(), nullptr, nullptr, family_name, local_files, {});
   auto font_resource =
       font_collection_->font_resource_manager_->GetResource(family_name);
 
@@ -304,6 +317,194 @@ TEST_F(FontResourceManagerTest,
   ASSERT_EQ(font_resource.length, expected_font_data.size());
   EXPECT_TRUE(std::equal(expected_font_data.begin(), expected_font_data.end(),
                          font_resource.data.get()));
+}
+
+TEST_F(FontResourceManagerTest, RegistersRedirectedLocalFontBeforeReturning) {
+  const std::string family = "synchronous_redirected_font";
+  const std::string source = "https://example.com/font.ttf";
+  const std::string local_url = GetLocalFilePath().front();
+  auto intercept = std::make_shared<ResourceLoaderIntercept>();
+  std::vector<std::string> intercepted;
+  intercept->BindShouldInterceptUrlCallback(
+      [&](const char* url, bool, char* out, int capacity) {
+        intercepted.emplace_back(url);
+        if (source == url) {
+          std::snprintf(out, capacity, "%s", local_url.c_str());
+        }
+      });
+  auto ui = GetCurrentTaskRunner();
+  auto io = CreateNewThread("font-io");
+  int registrations = 0;
+  font_collection_->RegisterCallback(family, [&] { ++registrations; });
+  const std::vector<std::string> sources = {local_url + ".missing", source};
+  font_collection_->PreLoadFontOnMem(ui, io, intercept, nullptr, family,
+                                     sources, true);
+  EXPECT_TRUE(font_collection_->HasFontResource(family));
+  EXPECT_FALSE(font_collection_->HasFontResourceLoading(family));
+  EXPECT_EQ(registrations, 1);
+  EXPECT_EQ(intercepted, sources);
+
+  font_collection_->PreLoadFontOnMem(ui, io, intercept, nullptr, family,
+                                     sources, true);
+  EXPECT_EQ(intercepted, sources);
+}
+
+TEST_F(FontResourceManagerTest, RedirectedRemoteFontLoadsSynchronously) {
+  auto ui = GetCurrentTaskRunner();
+  auto io = CreateNewThread("font-io");
+  auto services = ServiceManager::Create(std::make_tuple(ui, ui, io, io));
+  auto loader = std::make_shared<::testing::StrictMock<MockFontLoader>>();
+  services->RegisterService<ResourceLoaderCreatorService>(
+      std::make_shared<ResourceLoaderCreatorService>([&](auto runner, auto) {
+        EXPECT_EQ(runner.get(), ui.get());
+        return loader;
+      }));
+  const auto local = GetLocalFilePath().front();
+  const std::string remote = "https://example.com/remote.ttf";
+  auto intercept = std::make_shared<ResourceLoaderIntercept>();
+  int intercepts = 0;
+  intercept->BindShouldInterceptUrlCallback(
+      [&](const char* src, bool, char* out, int capacity) {
+        EXPECT_EQ(local, src);
+        ++intercepts;
+        std::snprintf(out, capacity, "%s", remote.c_str());
+      });
+  EXPECT_CALL(*loader, LoadSync(remote, ResourceType::kFont, false))
+      .WillOnce([](const auto&, auto, bool) {
+        const uint8_t byte = 1;
+        return RawResource::MakeWithCopy(&byte, 1);
+      });
+  auto manager = std::make_shared<FontResourceManager>();
+  bool completed = false;
+  manager->LoadFontSync(
+      ui, intercept, services, "remote_first", {local, local},
+      [&](bool ok, const auto&, const auto&) { completed = ok; });
+  EXPECT_EQ(intercepts, 1);
+  EXPECT_TRUE(completed);
+  EXPECT_TRUE(manager->HasFontResource("remote_first"));
+}
+
+TEST_F(FontResourceManagerTest, SynchronousLoadFallsBackAfterFailure) {
+  auto ui = GetCurrentTaskRunner();
+  auto services = ServiceManager::Create(std::make_tuple(ui, ui, ui, ui));
+  auto loader = std::make_shared<::testing::StrictMock<MockFontLoader>>();
+  services->RegisterService<ResourceLoaderCreatorService>(
+      std::make_shared<ResourceLoaderCreatorService>(
+          [&](auto, auto) { return loader; }));
+  EXPECT_CALL(*loader, LoadSync("https://example.com/missing.ttf",
+                                ResourceType::kFont, false))
+      .WillOnce(::testing::Return(RawResource{}));
+  auto manager = std::make_shared<FontResourceManager>();
+  bool completed = false;
+  manager->LoadFontSync(
+      ui, nullptr, services, "synchronous_fallback",
+      {"https://example.com/missing.ttf", "data:font/ttf;base64,AA=="},
+      [&](bool ok, const auto&, const auto& source) {
+        completed = ok;
+        EXPECT_EQ(source, "data:font/ttf;base64,AA==");
+      });
+  EXPECT_TRUE(completed);
+}
+
+TEST_F(FontResourceManagerTest, SynchronousInterceptCanReenterSameFamily) {
+  auto manager = std::make_shared<FontResourceManager>();
+  auto ui = GetCurrentTaskRunner();
+  auto intercept = std::make_shared<ResourceLoaderIntercept>();
+  const auto local = GetLocalFilePath().front();
+  int intercepts = 0;
+  int completions = 0;
+  intercept->BindShouldInterceptUrlCallback(
+      [&](const char*, bool, char* out, int capacity) {
+        ++intercepts;
+        if (intercepts == 1) {
+          manager->LoadFontSync(
+              ui, intercept, nullptr, "reentrant_intercept", {local},
+              [](bool, const auto&, const auto&) { ADD_FAILURE(); });
+          manager->LoadFontAsync(
+              ui, ui, nullptr, nullptr, "reentrant_intercept",
+              {"data:font/ttf;base64,AA=="},
+              [](bool, const auto&, const auto&) { ADD_FAILURE(); });
+        }
+        std::snprintf(out, capacity, "%s", local.c_str());
+      });
+  manager->LoadFontSync(ui, intercept, nullptr, "reentrant_intercept",
+                        {"https://example.com/font.ttf"},
+                        [&](bool ok, const auto&, const auto&) {
+                          EXPECT_TRUE(ok);
+                          ++completions;
+                        });
+  EXPECT_EQ(intercepts, 1);
+  EXPECT_EQ(completions, 1);
+  EXPECT_TRUE(manager->HasFontResource("reentrant_intercept"));
+}
+
+TEST_F(FontResourceManagerTest, FailedSynchronousLoadCanRetryInCallback) {
+  auto manager = std::make_shared<FontResourceManager>();
+  auto ui = GetCurrentTaskRunner();
+  int failures = 0;
+  int successes = 0;
+  manager->LoadFontSync(
+      ui, nullptr, nullptr, "sync_retry", {"data:font/ttf,invalid"},
+      [&](bool ok, const auto&, const auto&) {
+        EXPECT_FALSE(ok);
+        EXPECT_FALSE(manager->HasFontResourceLoading("sync_retry"));
+        ++failures;
+        manager->LoadFontSync(ui, nullptr, nullptr, "sync_retry",
+                              {"data:font/ttf;base64,AA=="},
+                              [&](bool retried, const auto&, const auto&) {
+                                EXPECT_TRUE(retried);
+                                ++successes;
+                              });
+      });
+  EXPECT_EQ(failures, 1);
+  EXPECT_EQ(successes, 1);
+  EXPECT_EQ(manager->GetResource("sync_retry").length, 1u);
+}
+
+TEST_F(FontResourceManagerTest, InlineAsyncFallbackRetainsCurrentLoader) {
+  auto manager = std::make_shared<FontResourceManager>();
+  auto ui = GetCurrentTaskRunner();
+  auto services = ServiceManager::Create(std::make_tuple(ui, ui, ui, ui));
+  std::weak_ptr<MockFontLoader> first;
+  std::weak_ptr<MockFontLoader> second;
+  int creations = 0;
+  services->RegisterService<ResourceLoaderCreatorService>(
+      std::make_shared<ResourceLoaderCreatorService>([&](auto, auto) {
+        auto loader = std::make_shared<::testing::StrictMock<MockFontLoader>>();
+        if (++creations == 1) {
+          first = loader;
+          EXPECT_CALL(*loader, Load("https://example.com/missing.ttf",
+                                    ::testing::_, ResourceType::kFont, true))
+              .WillOnce([&](const auto&, const auto& done, auto, bool) {
+                done(nullptr, 0);
+                EXPECT_FALSE(first.expired());
+              });
+        } else {
+          second = loader;
+          EXPECT_CALL(*loader, Load("https://example.com/font.ttf",
+                                    ::testing::_, ResourceType::kFont, true))
+              .WillOnce([&](const auto&, const auto& done, auto, bool) {
+                const uint8_t byte = 1;
+                done(&byte, 1);
+                EXPECT_FALSE(second.expired());
+              });
+        }
+        return loader;
+      }));
+  int completions = 0;
+  manager->LoadFontAsync(
+      ui, ui, nullptr, services, "inline_fallback",
+      {"https://example.com/missing.ttf", "https://example.com/font.ttf"},
+      [&](bool ok, const auto&, const auto& source) {
+        EXPECT_TRUE(ok);
+        EXPECT_EQ(source, "https://example.com/font.ttf");
+        ++completions;
+      });
+  EXPECT_EQ(creations, 2);
+  EXPECT_EQ(completions, 1);
+  EXPECT_TRUE(first.expired());
+  EXPECT_TRUE(second.expired());
+  EXPECT_FALSE(manager->HasFontResourceLoading("inline_fallback"));
 }
 
 TEST_F(FontResourceManagerTest, FontCallbackCanBeCancelled) {
