@@ -104,6 +104,8 @@ void CaptureJavaScriptStack(
       vm->CaptureJavaScriptStack([completion](std::string stack) mutable {
         (*completion)(JSStackCaptureResult::kSuccess, std::move(stack));
       });
+  fml::TaskRunner::RunNowOrPostTask(
+      js_runner, [vm = std::move(vm)]() mutable { vm.reset(); });
   if (!accepted) {
     // The VM is alive but declined to return a stack (e.g. not running JS).
     (*completion)(JSStackCaptureResult::kStackUnavailable, {});
@@ -115,7 +117,13 @@ bool TerminateJavaScriptExecution(const std::string& js_group_thread_name) {
       base::TaskRunnerManufactor::GetJSRunner(js_group_thread_name);
   auto vm =
       VMInstanceRegistry::GetInstance().Acquire(js_runner->GetLoop().get());
-  return vm && vm->TerminateJavaScriptExecution();
+  if (!vm) {
+    return false;
+  }
+  bool terminated = vm->TerminateJavaScriptExecution();
+  fml::TaskRunner::RunNowOrPostTask(
+      js_runner, [vm = std::move(vm)]() mutable { vm.reset(); });
+  return terminated;
 }
 
 }  // namespace js
