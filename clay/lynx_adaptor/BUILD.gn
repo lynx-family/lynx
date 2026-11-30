@@ -93,6 +93,11 @@ source_set("lynx_adaptor") {
   # lynx_websocket_module.cc requires boringssl
   include_dirs = [ "//third_party/boringssl/src/include" ]
 
+  deps = [
+    "../gfx/shared_image",
+    "../shell/common",
+  ]
+
   public_configs = [
     "../../clay:config",
     "../../core:lynx_public_config",

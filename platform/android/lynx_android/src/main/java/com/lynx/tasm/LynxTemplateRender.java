@@ -4373,6 +4373,15 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
     return "";
   }
 
+  long getLynxShellHandle(LynxView owner) {
+    if (!UIThreadUtils.isOnUiThread() || mBodyView != owner || mNativeLifecycle == 0
+        || mIsDestroyed.get() || mHasDestroy || mDestroying
+        || (mLynxEngineRef != null && !mLynxEngineRef.isCurrentTemplateRender(this))) {
+      return 0;
+    }
+    return mNativePtr;
+  }
+
   private void destroyLynxEngine() {
     synchronized (mNativeShellLifecycleLock) {
       if (!mIsDestroyed.compareAndSet(false, true)) {

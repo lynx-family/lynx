@@ -97,6 +97,9 @@ class UIDelegate {
   // Whether enable native list for the different renderer backend.
   virtual bool EnableNativeList() const { return false; }
 
+  // Accesses the renderer's attached SharedImage output on the UI thread.
+  virtual void* GetPlatformViewSharedImageSink() { return nullptr; }
+
   // Returns the source configured before this renderer creates its engine.
   // A null source uses the platform display clock.
   virtual std::shared_ptr<base::VSyncMonitorPlatformImpl>
