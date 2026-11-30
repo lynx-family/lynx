@@ -27,6 +27,7 @@
 #include "core/public/list_engine_proxy.h"
 #include "core/public/lynx_resource_loader.h"
 #include "core/public/page_options.h"
+#include "core/public/ui_delegate.h"
 #include "core/renderer/data/template_data.h"
 #include "core/renderer/lynx_env_config.h"
 #include "core/renderer/ui_wrapper/common/prop_bundle_creator_default.h"
@@ -363,6 +364,10 @@ class LynxShell {
     return engine_actor_;
   }
 
+  // The platform renderer owns the delegate. Resolve it on the UI thread.
+  void SetPlatformUIDelegate(tasm::UIDelegate& delegate);
+  void* GetPlatformViewSharedImageSink();
+
   std::shared_ptr<LynxActor<tasm::LayoutContext>> GetLayoutActor() {
     return layout_actor_;
   }
@@ -567,6 +572,7 @@ class LynxShell {
   void RegisterNotificationCallbacks();
 
   std::weak_ptr<runtime::js::JsBundleHolder> GetWeakJsBundleHolder();
+  std::weak_ptr<tasm::UIDelegate::WeakFlag> platform_ui_delegate_;
   LynxEngineBuildOptions engine_build_options_;
 };
 

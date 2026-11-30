@@ -11,10 +11,12 @@
 
 #include "build/build_config.h"
 #include "clay/fml/logging.h"
+#include "clay/gfx/shared_image/shared_image_sink.h"
 #include "clay/lynx_adaptor/layout_context_clay.h"
 #include "clay/lynx_adaptor/painting_context_clay.h"
 #include "clay/lynx_adaptor/perf_controller_clay.h"
 #include "clay/lynx_adaptor/prop_bundle_impl.h"
+#include "clay/shell/common/platform_view.h"
 #include "clay/ui/common/attribute_utils.h"
 #include "clay/ui/component/page_view.h"
 #include "clay/ui/component/view_context.h"
@@ -41,6 +43,11 @@ UIDelegateClay::~UIDelegateClay() {
           this->event_dispatcher_.get()) {
     view_context_->SetEventDelegate(nullptr);
   }
+}
+
+void* UIDelegateClay::GetPlatformViewSharedImageSink() {
+  auto* view = platform_view_.get();
+  return view ? view->GetAttachedSharedImageSink().get() : nullptr;
 }
 
 std::unique_ptr<PaintingCtxPlatformImpl>

@@ -325,6 +325,17 @@ public class LynxView extends UIBodyView implements ILynxSecurityTarget {
     }
   }
 
+  /**
+   * Borrows the current C++ LynxShell pointer for the platform-view C API. Use it
+   * synchronously from JNI on the UI thread while this view owns its renderer.
+   * Returns 0 if the handle is unavailable.
+   */
+  @UiThread
+  public long getLynxShellHandle() {
+    return mDestroyed || mLynxTemplateRender == null ? 0
+                                                     : mLynxTemplateRender.getLynxShellHandle(this);
+  }
+
   public void reloadAndInit() {
     clearTransferredViews();
     ILynxUIRenderer lynxUIRenderer = lynxUIRenderer();

@@ -4026,6 +4026,7 @@ public class LynxTemplateRender : NSObject, <LynxTemplateRenderProtocol>, <Templ
   public int32_t LynxTemplateRender()::instanceId();
   public LynxGestureArenaManager * LynxTemplateRender()::getGestureArenaManager();
   public LynxEngineProxy * LynxTemplateRender()::getEngineProxy();
+  public void *_Nullable LynxTemplateRender()::lynxShellHandle();
   public void LynxTemplateRender()::markDirty();
   public id< LynxUIRendererProtocol > LynxTemplateRender()::lynxUIRenderer();
   public LynxShadowNodeOwner * LynxTemplateRender()::shadowNodeOwner();
@@ -5666,6 +5667,7 @@ public class LynxView : UIView, <LUIBodyView>, <LynxSecurityTarget>, <LynxRender
   public NSDictionary *_Nullable LynxView::getPageDataByKey:(nonnull NSArray *keys);
   public nullable JSModule * LynxView::getJSModule:(nonnull NSString *name);
   public nonnull LynxContext * LynxView::getLynxContext();
+  public void *_Nullable LynxView::getLynxShellHandle();
   public LynxThreadStrategyForRender LynxView::getThreadStrategyForRender();
   public BOOL LynxView::isLayoutFinish();
   public NSDictionary *_Nullable LynxView::getCurrentData();

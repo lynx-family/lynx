@@ -143,6 +143,10 @@ public class LynxEngine {
     mLynxTemplateRender = new WeakReference<>(templateRender);
   }
 
+  boolean isCurrentTemplateRender(LynxTemplateRender templateRender) {
+    return mLynxTemplateRender != null && mLynxTemplateRender.get() == templateRender;
+  }
+
   public void registerLynxEngineReused() {
     updateLynxEngineState(LynxEngineState.READY_BE_REUSED);
     LynxEnginePool.getInstance().registerReuseEngineWrapper(this);

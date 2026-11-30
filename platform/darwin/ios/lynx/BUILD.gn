@@ -26,8 +26,16 @@ podspec_target("lynx_podspec") {
       git = "https://github.com/lynx-family/lynx.git"
     }
     requires_arc = true
+
+    # Keep the C API headers at their source paths in published Pods.
+    preserve_paths =
+        rebase_path([
+                      "../../../embedder/public/capi/lynx_export.h",
+                      "../../../embedder/public/capi/lynx_platform_view_capi.h",
+                    ],
+                    "//")
     if (use_flatten_deps) {
-      preserve_paths = [
+      preserve_paths += [
         "core/renderer/css/ng/parser/css_parser_token.h",
         "third_party/double-conversion/double-conversion/utils.h",
       ]
