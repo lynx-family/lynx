@@ -39,6 +39,46 @@
 @implementation LynxScopedRendererHost
 @end
 
+@interface LynxGeometryCountingRenderer : LynxRenderer
+@property(nonatomic, assign) NSInteger syncHostDecorationLayersCount;
+@end
+
+@implementation LynxGeometryCountingRenderer
+
+- (void)syncHostDecorationLayers {
+  self.syncHostDecorationLayersCount += 1;
+  [super syncHostDecorationLayers];
+}
+
+@end
+
+@interface LynxGeometryCountingHostView : LynxContainerView
+@property(nonatomic, assign) NSInteger setFrameCount;
+@property(nonatomic, assign) NSInteger setNeedsDisplayCount;
+@property(nonatomic, strong) LynxGeometryCountingRenderer* countingRenderer;
+@end
+
+@implementation LynxGeometryCountingHostView
+
+- (LynxRenderer*)createRendererWithSign:(int32_t)sign andContext:(LynxRendererContext*)context {
+  self.countingRenderer = [[LynxGeometryCountingRenderer alloc] initWithRenderHost:self
+                                                                           andSign:sign
+                                                                        andContext:context];
+  return self.countingRenderer;
+}
+
+- (void)setFrame:(CGRect)frame {
+  self.setFrameCount += 1;
+  [super setFrame:frame];
+}
+
+- (void)setNeedsDisplay {
+  self.setNeedsDisplayCount += 1;
+  [super setNeedsDisplay];
+}
+
+@end
+
 @implementation LynxRendererUnitTest
 
 - (void)setUp {
@@ -943,6 +983,105 @@
   XCTAssertEqualWithAccuracy(transform.m12, sin90, 0.001f);   // m12 = sin (from col 0 row 1)
   XCTAssertEqualWithAccuracy(transform.m21, -sin90, 0.001f);  // m21 = -sin (from col 1 row 0)
   XCTAssertEqualWithAccuracy(transform.m22, cos90, 0.001f);   // m22 = cos
+}
+
+- (void)testUntransformedChildDrawViewKeepsCenterAnchorAndSkipsRedundantWrites {
+  using namespace lynx::tasm;
+  NSString* tagName = @"geometry-counting-host-for-renderer-test";
+  LynxComponentScopeRegistry* registry = [LynxComponentScopeRegistry new];
+  [registry registerRendererHost:LynxGeometryCountingHostView.class withName:tagName];
+  PlatformRendererContextDarwin context(nil, nil, registry);
+
+  auto parent =
+      fml::MakeRefCounted<PlatformRendererDarwin>(&context, 1, PlatformRendererType::kView);
+  auto child = fml::MakeRefCounted<PlatformRendererDarwin>(&context, 2,
+                                                           lynx::base::String(tagName.UTF8String));
+  parent->AddChild(child);
+
+  LynxGeometryCountingHostView* childView = (LynxGeometryCountingHostView*)child->GetUIView();
+  XCTAssertTrue([childView isKindOfClass:LynxGeometryCountingHostView.class]);
+  childView.setFrameCount = 0;
+  childView.setNeedsDisplayCount = 0;
+  childView.countingRenderer.syncHostDecorationLayersCount = 0;
+
+  DisplayListBuilder childBuilder;
+  childBuilder.Begin(2, PlatformRendererType::kView, 15.0f, 26.0f, 40.0f, 30.0f);
+  childBuilder.End();
+  child->UpdateDisplayList(childBuilder.Build());
+
+  XCTAssertTrue(CGPointEqualToPoint(childView.layer.anchorPoint, CGPointMake(0.5f, 0.5f)));
+  XCTAssertTrue(CGRectEqualToRect(childView.frame, CGRectMake(15.0f, 26.0f, 40.0f, 30.0f)));
+  XCTAssertEqual(childView.setFrameCount, 1);
+  XCTAssertEqual(childView.setNeedsDisplayCount, 1);
+
+  DisplayListBuilder parentBuilder;
+  parentBuilder.Begin(1, PlatformRendererType::kView, 0.0f, 0.0f, 200.0f, 200.0f);
+  parentBuilder.DrawView(2, 15.0f, 26.0f);
+  parentBuilder.End();
+  parent->UpdateDisplayList(parentBuilder.Build());
+
+  XCTAssertTrue(CGPointEqualToPoint(childView.layer.anchorPoint, CGPointMake(0.5f, 0.5f)));
+  XCTAssertTrue(CGRectEqualToRect(childView.frame, CGRectMake(15.0f, 26.0f, 40.0f, 30.0f)));
+  XCTAssertEqual(childView.setFrameCount, 1);
+  XCTAssertEqual(childView.countingRenderer.syncHostDecorationLayersCount, 0);
+
+  // Re-applying the same display list must not call setFrame: again and must
+  // still call setNeedsDisplay only once.
+  DisplayListBuilder childRepeatBuilder;
+  childRepeatBuilder.Begin(2, PlatformRendererType::kView, 15.0f, 26.0f, 40.0f, 30.0f);
+  childRepeatBuilder.End();
+  child->UpdateDisplayList(childRepeatBuilder.Build());
+
+  XCTAssertEqual(childView.setFrameCount, 1);
+  XCTAssertEqual(childView.setNeedsDisplayCount, 2);
+
+  // When DrawView moves the child to a new offset, keep center anchor and update frame once.
+  DisplayListBuilder parentMoveBuilder;
+  parentMoveBuilder.Begin(1, PlatformRendererType::kView, 0.0f, 0.0f, 200.0f, 200.0f);
+  parentMoveBuilder.DrawView(2, 22.0f, 33.0f);
+  parentMoveBuilder.End();
+  parent->UpdateDisplayList(parentMoveBuilder.Build());
+
+  XCTAssertTrue(CGPointEqualToPoint(childView.layer.anchorPoint, CGPointMake(0.5f, 0.5f)));
+  XCTAssertTrue(CGRectEqualToRect(childView.frame, CGRectMake(22.0f, 33.0f, 40.0f, 30.0f)));
+  XCTAssertEqual(childView.setFrameCount, 2);
+  XCTAssertEqual(childView.countingRenderer.syncHostDecorationLayersCount, 1);
+}
+
+- (void)testFullDisplayListWithTransformAppliesFinalGeometryAndSyncsDecorationsOnce {
+  using namespace lynx::tasm;
+  NSString* tagName = @"geometry-counting-transform-host-test";
+  LynxComponentScopeRegistry* registry = [LynxComponentScopeRegistry new];
+  [registry registerRendererHost:LynxGeometryCountingHostView.class withName:tagName];
+  PlatformRendererContextDarwin context(nil, nil, registry);
+
+  PlatformRendererDarwin renderer(&context, 13, lynx::base::String(tagName.UTF8String));
+  LynxGeometryCountingHostView* hostView = (LynxGeometryCountingHostView*)renderer.GetUIView();
+  XCTAssertTrue([hostView isKindOfClass:LynxGeometryCountingHostView.class]);
+  hostView.setFrameCount = 0;
+  hostView.setNeedsDisplayCount = 0;
+  hostView.countingRenderer.syncHostDecorationLayersCount = 0;
+
+  DisplayListBuilder builder;
+  lynx::gfx::Matrix44 transform;
+  transform.preTranslate(20.0f, 30.0f, 0.0f);
+  builder.Transform(transform);
+  builder.Opacity(0.5f);
+  builder.Begin(13, PlatformRendererType::kView, 135.0f, 45.0f, 120.0f, 80.0f);
+  builder.End();
+  renderer.UpdateDisplayList(builder.Build());
+
+  XCTAssertTrue(CGPointEqualToPoint(hostView.layer.anchorPoint, CGPointZero));
+  XCTAssertTrue(CGPointEqualToPoint(hostView.layer.position, CGPointMake(135.0f, 45.0f)));
+  XCTAssertTrue(CGRectEqualToRect(hostView.bounds, CGRectMake(0.0f, 0.0f, 120.0f, 80.0f)));
+  XCTAssertEqualWithAccuracy(hostView.layer.transform.m41, 20.0f, 0.001f);
+  XCTAssertEqualWithAccuracy(hostView.layer.transform.m42, 30.0f, 0.001f);
+  XCTAssertEqualWithAccuracy(hostView.alpha, 0.5f, 0.001f);
+  XCTAssertEqual(hostView.setFrameCount, 0);
+  XCTAssertEqual(hostView.setNeedsDisplayCount, 1);
+  // Only the final updateDisplayList sync runs (via applier), not an extra early
+  // syncHostDecorationLayers from OnUpdateSubtreeProperties.
+  XCTAssertEqual(hostView.countingRenderer.syncHostDecorationLayersCount, 0);
 }
 
 @end

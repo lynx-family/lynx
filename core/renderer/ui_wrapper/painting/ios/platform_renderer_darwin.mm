@@ -44,22 +44,47 @@ UIEdgeInsets UIEdgeInsetsFromLayoutMetrics(const float* metrics) {
 }
 
 void LynxCUIApplyLayoutFrame(UIView* view, CGRect layout_frame) {
-  if (CATransform3DIsIdentity(view.layer.transform)) {
+  CALayer* layer = view.layer;
+  if (CATransform3DIsIdentity(layer.transform)) {
     // Keep ordinary UIView geometry for an untransformed renderer host. In
     // particular, the page host is the LynxView itself and its parent may
     // continue positioning it through center-based UIKit layout.
-    view.layer.anchorPoint = CGPointMake(0.5f, 0.5f);
-    [view setFrame:layout_frame];
+    const CGPoint center_anchor = CGPointMake(0.5f, 0.5f);
+    const BOOL anchor_changed = !CGPointEqualToPoint(layer.anchorPoint, center_anchor);
+    if (anchor_changed) {
+      layer.anchorPoint = center_anchor;
+    }
+    if (anchor_changed || !CGRectEqualToRect(view.frame, layout_frame)) {
+      [view setFrame:layout_frame];
+    }
     return;
   }
 
   // CUI subtree transform matrices already bake transform-origin. Consume them
   // with top-left anchor semantics so iOS does not apply an extra center pivot.
-  view.layer.anchorPoint = CGPointZero;
+  if (!CGPointEqualToPoint(layer.anchorPoint, CGPointZero)) {
+    layer.anchorPoint = CGPointZero;
+  }
   CGRect bounds = view.bounds;
-  bounds.size = layout_frame.size;
-  view.bounds = bounds;
-  view.layer.position = layout_frame.origin;
+  if (!CGSizeEqualToSize(bounds.size, layout_frame.size)) {
+    bounds.size = layout_frame.size;
+    view.bounds = bounds;
+  }
+  if (!CGPointEqualToPoint(layer.position, layout_frame.origin)) {
+    layer.position = layout_frame.origin;
+  }
+}
+
+bool HasSubtreeTransform(const SubtreeProperty* props, size_t count) {
+  if (props == nullptr) {
+    return false;
+  }
+  for (size_t i = 0; i < count; ++i) {
+    if (props[i].type == DisplayListSubtreePropertyOpType::kTransform) {
+      return true;
+    }
+  }
+  return false;
 }
 
 std::unique_ptr<PropBundleDarwin> CreateDarwinPropBundle(const fml::RefPtr<PropBundle>& bundle) {
@@ -130,6 +155,10 @@ void PlatformRendererDarwin::OnUpdateDisplayList(DisplayList display_list) {
     UIView<LynxRendererHost>* view = GetUIView();
     if (view != nil) {
       LynxRenderer* renderer = view.renderer;
+      const size_t subtree_prop_count = display_list_.GetSubtreePropertiesSize();
+      const SubtreeProperty* subtree_props =
+          subtree_prop_count > 0 ? display_list_.GetSubtreePropertiesData() : nullptr;
+
       DisplayListReader reader(display_list_);
       if (reader.HasNext()) {
         const auto& item = reader.Next();
@@ -148,8 +177,8 @@ void PlatformRendererDarwin::OnUpdateDisplayList(DisplayList display_list) {
             // Keep its logical origin independently from transformed UIView geometry.
             layout_frame.origin = [renderer rendererLayoutOrigin];
           }
-          UpdateUIOwnerLayout(CGRectMake(x, y, w, h));
-          LynxCUIApplyLayoutFrame(view, layout_frame);
+          const bool has_subtree_transform = HasSubtreeTransform(subtree_props, subtree_prop_count);
+          UpdateUIOwnerLayout(CGRectMake(x, y, w, h), !has_subtree_transform);
           if (is_page) {
             // Lynx owns only the Page size. The native parent remains the sole
             // authority for its position.
@@ -157,15 +186,28 @@ void PlatformRendererDarwin::OnUpdateDisplayList(DisplayList display_list) {
           } else {
             [renderer updateRendererLayoutFrame:layout_frame];
           }
+          if (subtree_props != nullptr) {
+            [renderer applySubtreeProperties:subtree_props
+                                       count:subtree_prop_count
+                         syncHostDecorations:NO];
+          }
+          LynxCUIApplyLayoutFrame(view, layout_frame);
 
           if ([view conformsToProtocol:@protocol(LUIBodyView)]) {
             ((UIView<LUIBodyView>*)view).intrinsicContentSize = CGSizeMake(w, h);
           }
+        } else if (subtree_props != nullptr) {
+          [renderer applySubtreeProperties:subtree_props
+                                     count:subtree_prop_count
+                       syncHostDecorations:NO];
         }
+      } else if (subtree_props != nullptr) {
+        [renderer applySubtreeProperties:subtree_props
+                                   count:subtree_prop_count
+                     syncHostDecorations:NO];
       }
 
       [renderer updateDisplayList:&display_list_];
-      [view setNeedsDisplay];
     }
   }
 }
@@ -310,6 +352,13 @@ void PlatformRendererDarwin::OnRemoveFromParent(bool should_update_ui_owner) {
 }
 
 void PlatformRendererDarwin::OnUpdateSubtreeProperties(const DisplayList& subtree_properties) {
+  // When content items are also present, OnUpdateDisplayList runs immediately
+  // next and applies subtree properties together with the resolved kBegin frame
+  // and a single decoration-layer synchronization.
+  if (subtree_properties.GetContentItemsSize() > 0) {
+    return;
+  }
+
   size_t count = subtree_properties.GetSubtreePropertiesSize();
   if (count == 0) {
     return;
@@ -508,7 +557,7 @@ CGRect PlatformRendererDarwin::ResolveLayoutFrame(CGRect frame) const {
   return frame;
 }
 
-void PlatformRendererDarwin::UpdateUIOwnerLayout(CGRect frame) {
+void PlatformRendererDarwin::UpdateUIOwnerLayout(CGRect frame, bool apply_retained_transform) {
   LynxUIOwner* owner = ui_owner_;
   if (owner == nil || !HasUIOwnerNode(GetId())) {
     return;
@@ -538,8 +587,10 @@ void PlatformRendererDarwin::UpdateUIOwnerLayout(CGRect frame) {
   // A compatible LynxUI can restore its CSS transform while updating layout.
   // The renderer owns any transform received through the display list, even
   // when this repaint has no new subtree properties.
-  if (const auto* transform = GetTransform()) {
-    [[GetUIView() renderer] applyTransform:transform->data.transform];
+  if (apply_retained_transform) {
+    if (const auto* transform = GetTransform()) {
+      [[GetUIView() renderer] applyTransform:transform->data.transform];
+    }
   }
 }
 

@@ -21,8 +21,12 @@ void UseTopLeftAnchorAtLayoutOrigin(UIView* view, CGPoint layout_origin) {
     return;
   }
 
-  layer.anchorPoint = CGPointZero;
-  layer.position = layout_origin;
+  if (!CGPointEqualToPoint(layer.anchorPoint, CGPointZero)) {
+    layer.anchorPoint = CGPointZero;
+  }
+  if (!CGPointEqualToPoint(layer.position, layout_origin)) {
+    layer.position = layout_origin;
+  }
 }
 
 }  // namespace
@@ -175,13 +179,16 @@ void UseTopLeftAnchorAtLayoutOrigin(UIView* view, CGPoint layout_origin) {
   CGRect layoutFrame;
   if (CATransform3DIsIdentity(layer.transform)) {
     layoutFrame = _host.frame;
-    BOOL anchorPointChanged = !CGPointEqualToPoint(layer.anchorPoint, CGPointZero);
+    const CGPoint centerAnchor = CGPointMake(0.5f, 0.5f);
+    BOOL anchorPointChanged = !CGPointEqualToPoint(layer.anchorPoint, centerAnchor);
     BOOL originChanged = !CGPointEqualToPoint(layoutFrame.origin, offset);
     if (!anchorPointChanged && !originChanged) {
       return;
     }
     layoutFrame.origin = offset;
-    layer.anchorPoint = CGPointZero;
+    if (anchorPointChanged) {
+      layer.anchorPoint = centerAnchor;
+    }
     [_host setFrame:layoutFrame];
   } else {
     BOOL anchorPointChanged = !CGPointEqualToPoint(layer.anchorPoint, CGPointZero);
@@ -190,7 +197,9 @@ void UseTopLeftAnchorAtLayoutOrigin(UIView* view, CGPoint layout_origin) {
       return;
     }
     layoutFrame = CGRectMake(offset.x, offset.y, layer.bounds.size.width, layer.bounds.size.height);
-    layer.anchorPoint = CGPointZero;
+    if (anchorPointChanged) {
+      layer.anchorPoint = CGPointZero;
+    }
     layer.position = offset;
   }
 
@@ -208,6 +217,12 @@ void UseTopLeftAnchorAtLayoutOrigin(UIView* view, CGPoint layout_origin) {
 #pragma mark - SubtreeProperties
 
 - (void)applySubtreeProperties:(const lynx::tasm::SubtreeProperty*)properties count:(size_t)count {
+  [self applySubtreeProperties:properties count:count syncHostDecorations:YES];
+}
+
+- (void)applySubtreeProperties:(const lynx::tasm::SubtreeProperty*)properties
+                         count:(size_t)count
+           syncHostDecorations:(BOOL)syncHostDecorations {
   if (!_host || count == 0 || properties == nullptr) {
     return;
   }
@@ -228,7 +243,7 @@ void UseTopLeftAnchorAtLayoutOrigin(UIView* view, CGPoint layout_origin) {
     }
   }
 
-  if (needs_sync) {
+  if (syncHostDecorations && needs_sync) {
     [self syncHostDecorationLayers];
   }
 }
@@ -287,16 +302,27 @@ void UseTopLeftAnchorAtLayoutOrigin(UIView* view, CGPoint layout_origin) {
     // Restore ordinary UIKit geometry when a transform is removed. Keeping
     // the top-left anchor would make a later parent-assigned center move the
     // page by half of its size.
-    layer.transform = transform;
-    layer.anchorPoint = CGPointMake(0.5f, 0.5f);
-    [_host setFrame:layout_frame_];
+    const CGPoint centerAnchor = CGPointMake(0.5f, 0.5f);
+    BOOL transformChanged = !CATransform3DEqualToTransform(layer.transform, transform);
+    BOOL anchorChanged = !CGPointEqualToPoint(layer.anchorPoint, centerAnchor);
+    if (transformChanged) {
+      layer.transform = transform;
+    }
+    if (anchorChanged) {
+      layer.anchorPoint = centerAnchor;
+    }
+    if (transformChanged || anchorChanged || !CGRectEqualToRect(_host.frame, layout_frame_)) {
+      [_host setFrame:layout_frame_];
+    }
     return;
   }
 
   // FLR matrices already contain transform-origin. Restore the last renderer
   // layout origin instead of deriving it from transformed UIView geometry.
   UseTopLeftAnchorAtLayoutOrigin(_host, layout_frame_.origin);
-  layer.transform = transform;
+  if (!CATransform3DEqualToTransform(layer.transform, transform)) {
+    layer.transform = transform;
+  }
 }
 
 - (void)applyOpacity:(float)opacity {
@@ -304,7 +330,10 @@ void UseTopLeftAnchorAtLayoutOrigin(UIView* view, CGPoint layout_origin) {
     return;
   }
 
-  _host.alpha = MAX(0.0f, MIN(1.0f, opacity));
+  CGFloat clamped = MAX(0.0f, MIN(1.0f, opacity));
+  if (_host.alpha != clamped) {
+    _host.alpha = clamped;
+  }
 }
 
 - (void)applyFilter:(int32_t)type amount:(float)amount {
