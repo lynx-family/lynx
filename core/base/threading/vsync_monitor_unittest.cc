@@ -8,6 +8,7 @@
 #include <thread>
 
 #include "base/include/fml/message_loop.h"
+#include "base/include/fml/synchronization/waitable_event.h"
 #include "base/include/fml/thread.h"
 #include "core/base/threading/task_runner_manufactor.h"
 #include "third_party/googletest/googletest/include/gtest/gtest.h"
@@ -153,6 +154,85 @@ TEST_F(VsyncMonitorTest, StopDiscardsAnAlreadyQueuedExternalSignal) {
   });
   thread.GetTaskRunner()->PostSyncTask([] {});
   EXPECT_EQ(callbacks, 0);
+}
+
+TEST_F(VsyncMonitorTest, StopReleasesCallbacksBeforeLastExternalReference) {
+  auto monitor = std::make_shared<TestVSyncMonitor>();
+  monitor->BindToCurrentThread();
+  const auto owner_thread = std::this_thread::get_id();
+  bool environment_alive = true;
+  int released = 0;
+  auto make_callback = [&] {
+    auto reference = std::shared_ptr<int>(new int(0), [&](int* value) {
+      EXPECT_EQ(std::this_thread::get_id(), owner_thread);
+      EXPECT_TRUE(environment_alive);
+      ++released;
+      delete value;
+    });
+    return [reference = std::move(reference)](int64_t, int64_t) {
+      ADD_FAILURE() << "A stopped callback must not run";
+    };
+  };
+  monitor->AsyncRequestVSync(make_callback());
+  monitor->ScheduleVSyncSecondaryCallback(1, make_callback());
+
+  fml::AutoResetWaitableEvent signal_queued;
+  fml::AutoResetWaitableEvent release_monitor;
+  std::thread source(
+      [external_monitor = monitor, &signal_queued, &release_monitor]() mutable {
+        external_monitor->OnVSync(100, 200);
+        signal_queued.Signal();
+        release_monitor.Wait();
+        external_monitor.reset();
+      });
+  signal_queued.Wait();
+  monitor->StopVSync();
+  EXPECT_EQ(released, 2);
+  monitor.reset();
+  environment_alive = false;
+  release_monitor.Signal();
+  source.join();
+  fml::MessageLoop::GetCurrent().RunExpiredTasksNow();
+  EXPECT_EQ(released, 2);
+}
+
+TEST_F(VsyncMonitorTest, StopRejectsNewRequests) {
+  auto source = std::make_shared<ExternalVSyncSource>();
+  auto monitor = std::make_shared<VSyncMonitor>(source);
+  monitor->BindToCurrentThread();
+  monitor->StopVSync();
+  auto reference = std::make_shared<int>(0);
+  monitor->AsyncRequestVSync([reference](int64_t, int64_t) { ADD_FAILURE(); });
+  monitor->ScheduleVSyncSecondaryCallback(
+      1, [reference](int64_t, int64_t) { ADD_FAILURE(); });
+  EXPECT_EQ(reference.use_count(), 1);
+  EXPECT_EQ(source->requests, 0);
+}
+
+TEST_F(VsyncMonitorTest, StopSupportsReentrantCallbackDestruction) {
+  auto source = std::make_shared<ExternalVSyncSource>();
+  auto monitor = std::make_shared<VSyncMonitor>(source);
+  monitor->BindToCurrentThread();
+  int released = 0;
+  auto make_callback = [&] {
+    auto reference = std::shared_ptr<int>(new int(0), [&](int* value) {
+      ++released;
+      monitor->StopVSync();
+      monitor->ScheduleVSyncSecondaryCallback(
+          2, [](int64_t, int64_t) { ADD_FAILURE(); });
+      delete value;
+    });
+    return [reference = std::move(reference)](int64_t, int64_t) {
+      ADD_FAILURE() << "A stopped callback must not run";
+    };
+  };
+  monitor->AsyncRequestVSync(make_callback());
+  monitor->ScheduleVSyncSecondaryCallback(1, make_callback());
+  monitor->StopVSync();
+  EXPECT_EQ(released, 2);
+  EXPECT_EQ(source->requests, 1);
+  source->Tick(100, 200);
+  fml::MessageLoop::GetCurrent().RunExpiredTasksNow();
 }
 
 TEST_F(VsyncMonitorTest, AsyncRequestVSync) {
