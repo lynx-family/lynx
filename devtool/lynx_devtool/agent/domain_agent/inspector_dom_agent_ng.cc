@@ -4,6 +4,9 @@
 
 #include "devtool/lynx_devtool/agent/domain_agent/inspector_dom_agent_ng.h"
 
+#include "devtool/base_devtool/native/public/cdp_responder.h"
+#include "devtool/lynx_devtool/agent/lynx_devtool_mediator.h"
+
 namespace lynx {
 namespace devtool {
 
@@ -58,223 +61,165 @@ InspectorDOMAgentNG::InspectorDOMAgentNG(
 InspectorDOMAgentNG::~InspectorDOMAgentNG() = default;
 
 void InspectorDOMAgentNG::QuerySelector(
-    const std::shared_ptr<MessageSender>& sender, const Json::Value& message) {
-  devtool_mediator_->QuerySelector(
-      std::make_shared<CDPResponder>(sender, message["id"].asInt64()),
-      message["params"]);
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  devtool_mediator_->QuerySelector(responder, params);
 }
 
 void InspectorDOMAgentNG::GetAttributes(
-    const std::shared_ptr<MessageSender>& sender, const Json::Value& message) {
-  devtool_mediator_->GetAttributes(
-      std::make_shared<CDPResponder>(sender, message["id"].asInt64()),
-      message["params"]);
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  devtool_mediator_->GetAttributes(responder, params);
 }
 
 void InspectorDOMAgentNG::InnerText(
-    const std::shared_ptr<MessageSender>& sender, const Json::Value& message) {
-  devtool_mediator_->InnerText(
-      std::make_shared<CDPResponder>(sender, message["id"].asInt64()),
-      message["params"]);
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  devtool_mediator_->InnerText(responder, params);
 }
 
 void InspectorDOMAgentNG::QuerySelectorAll(
-    const std::shared_ptr<MessageSender>& sender, const Json::Value& message) {
-  devtool_mediator_->QuerySelectorAll(
-      std::make_shared<CDPResponder>(sender, message["id"].asInt64()),
-      message["params"]);
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  devtool_mediator_->QuerySelectorAll(responder, params);
 }
 
-void InspectorDOMAgentNG::Enable(const std::shared_ptr<MessageSender>& sender,
-                                 const Json::Value& message) {
-  devtool_mediator_->DOM_Enable(
-      std::make_shared<CDPResponder>(sender, message["id"].asInt64()),
-      message["params"]);
+void InspectorDOMAgentNG::Enable(const std::shared_ptr<CDPResponder>& responder,
+                                 const Json::Value& params) {
+  devtool_mediator_->DOM_Enable(responder, params);
 }
 
-void InspectorDOMAgentNG::Disable(const std::shared_ptr<MessageSender>& sender,
-                                  const Json::Value& message) {
-  devtool_mediator_->DOM_Disable(
-      std::make_shared<CDPResponder>(sender, message["id"].asInt64()),
-      message["params"]);
+void InspectorDOMAgentNG::Disable(
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  devtool_mediator_->DOM_Disable(responder, params);
 }
 
 void InspectorDOMAgentNG::EnableDomTree(
-    const std::shared_ptr<MessageSender>& sender, const Json::Value& message) {
-  devtool_mediator_->DOMEnableDomTree(
-      std::make_shared<CDPResponder>(sender, message["id"].asInt64()),
-      message["params"]);
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  devtool_mediator_->DOMEnableDomTree(responder, params);
 }
 
 void InspectorDOMAgentNG::DisableDomTree(
-    const std::shared_ptr<MessageSender>& sender, const Json::Value& message) {
-  devtool_mediator_->DOMDisableDomTree(
-      std::make_shared<CDPResponder>(sender, message["id"].asInt64()),
-      message["params"]);
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  devtool_mediator_->DOMDisableDomTree(responder, params);
 }
 
 void InspectorDOMAgentNG::GetDocument(
-    const std::shared_ptr<MessageSender>& sender, const Json::Value& message) {
-  devtool_mediator_->GetDocument(
-      std::make_shared<CDPResponder>(sender, message["id"].asInt64()),
-      message["params"]);
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  devtool_mediator_->GetDocument(responder, params);
 }
 
 void InspectorDOMAgentNG::DescribeNode(
-    const std::shared_ptr<MessageSender>& sender, const Json::Value& message) {
-  devtool_mediator_->DescribeNode(
-      std::make_shared<CDPResponder>(sender, message["id"].asInt64()),
-      message["params"]);
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  devtool_mediator_->DescribeNode(responder, params);
 }
 
 void InspectorDOMAgentNG::GetDocumentWithBoxModel(
-    const std::shared_ptr<MessageSender>& sender, const Json::Value& message) {
-  devtool_mediator_->GetDocumentWithBoxModel(
-      std::make_shared<CDPResponder>(sender, message["id"].asInt64()),
-      message["params"]);
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  devtool_mediator_->GetDocumentWithBoxModel(responder, params);
 }
 
 void InspectorDOMAgentNG::RequestChildNodes(
-    const std::shared_ptr<MessageSender>& sender, const Json::Value& message) {
-  devtool_mediator_->RequestChildNodes(
-      std::make_shared<CDPResponder>(sender, message["id"].asInt64()),
-      message["params"]);
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  devtool_mediator_->RequestChildNodes(responder, params);
 }
 
 void InspectorDOMAgentNG::GetBoxModel(
-    const std::shared_ptr<MessageSender>& sender, const Json::Value& message) {
-  devtool_mediator_->DOM_GetBoxModel(
-      std::make_shared<CDPResponder>(sender, message["id"].asInt64()),
-      message["params"]);
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  devtool_mediator_->DOM_GetBoxModel(responder, params);
 }
 
 void InspectorDOMAgentNG::SetAttributesAsText(
-    const std::shared_ptr<MessageSender>& sender, const Json::Value& message) {
-  devtool_mediator_->SetAttributesAsText(
-      std::make_shared<CDPResponder>(sender, message["id"].asInt64()),
-      message["params"]);
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  devtool_mediator_->SetAttributesAsText(responder, params);
 }
 
 void InspectorDOMAgentNG::MarkUndoableState(
-    const std::shared_ptr<MessageSender>& sender, const Json::Value& message) {
-  devtool_mediator_->MarkUndoableState(
-      std::make_shared<CDPResponder>(sender, message["id"].asInt64()),
-      message["params"]);
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  devtool_mediator_->MarkUndoableState(responder, params);
 }
 
 void InspectorDOMAgentNG::GetNodeForLocation(
-    const std::shared_ptr<MessageSender>& sender, const Json::Value& message) {
-  devtool_mediator_->GetNodeForLocation(
-      std::make_shared<CDPResponder>(sender, message["id"].asInt64()),
-      message["params"]);
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  devtool_mediator_->GetNodeForLocation(responder, params);
 }
 
 void InspectorDOMAgentNG::PushNodesByBackendIdsToFrontend(
-    const std::shared_ptr<MessageSender>& sender, const Json::Value& message) {
-  devtool_mediator_->PushNodesByBackendIdsToFrontend(
-      std::make_shared<CDPResponder>(sender, message["id"].asInt64()),
-      message["params"]);
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  devtool_mediator_->PushNodesByBackendIdsToFrontend(responder, params);
 }
 
 void InspectorDOMAgentNG::RemoveNode(
-    const std::shared_ptr<MessageSender>& sender, const Json::Value& message) {
-  devtool_mediator_->RemoveNode(
-      std::make_shared<CDPResponder>(sender, message["id"].asInt64()),
-      message["params"]);
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  devtool_mediator_->RemoveNode(responder, params);
 }
 
-void InspectorDOMAgentNG::MoveTo(const std::shared_ptr<MessageSender>& sender,
-                                 const Json::Value& message) {
-  devtool_mediator_->MoveTo(
-      std::make_shared<CDPResponder>(sender, message["id"].asInt64()),
-      message["params"]);
+void InspectorDOMAgentNG::MoveTo(const std::shared_ptr<CDPResponder>& responder,
+                                 const Json::Value& params) {
+  devtool_mediator_->MoveTo(responder, params);
 }
 
-void InspectorDOMAgentNG::CopyTo(const std::shared_ptr<MessageSender>& sender,
-                                 const Json::Value& message) {
-  devtool_mediator_->CopyTo(
-      std::make_shared<CDPResponder>(sender, message["id"].asInt64()),
-      message["params"]);
+void InspectorDOMAgentNG::CopyTo(const std::shared_ptr<CDPResponder>& responder,
+                                 const Json::Value& params) {
+  devtool_mediator_->CopyTo(responder, params);
 }
 
 void InspectorDOMAgentNG::GetOuterHTML(
-    const std::shared_ptr<MessageSender>& sender, const Json::Value& message) {
-  devtool_mediator_->GetOuterHTML(
-      std::make_shared<CDPResponder>(sender, message["id"].asInt64()),
-      message["params"]);
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  devtool_mediator_->GetOuterHTML(responder, params);
 }
 
 void InspectorDOMAgentNG::SetOuterHTML(
-    const std::shared_ptr<MessageSender>& sender, const Json::Value& message) {
-  devtool_mediator_->SetOuterHTML(
-      std::make_shared<CDPResponder>(sender, message["id"].asInt64()),
-      message["params"]);
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  devtool_mediator_->SetOuterHTML(responder, params);
 }
 
 void InspectorDOMAgentNG::SetInspectedNode(
-    const std::shared_ptr<MessageSender>& sender, const Json::Value& message) {
-  devtool_mediator_->SetInspectedNode(
-      std::make_shared<CDPResponder>(sender, message["id"].asInt64()),
-      message["params"]);
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  devtool_mediator_->SetInspectedNode(responder, params);
 }
 
 void InspectorDOMAgentNG::PerformSearch(
-    const std::shared_ptr<MessageSender>& sender, const Json::Value& message) {
-  devtool_mediator_->PerformSearch(
-      std::make_shared<CDPResponder>(sender, message["id"].asInt64()),
-      message["params"]);
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  devtool_mediator_->PerformSearch(responder, params);
 }
 
 void InspectorDOMAgentNG::GetSearchResults(
-    const std::shared_ptr<MessageSender>& sender, const Json::Value& message) {
-  devtool_mediator_->GetSearchResults(
-      std::make_shared<CDPResponder>(sender, message["id"].asInt64()),
-      message["params"]);
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  devtool_mediator_->GetSearchResults(responder, params);
 }
 
 void InspectorDOMAgentNG::DiscardSearchResults(
-    const std::shared_ptr<MessageSender>& sender, const Json::Value& message) {
-  devtool_mediator_->DiscardSearchResults(
-      std::make_shared<CDPResponder>(sender, message["id"].asInt64()),
-      message["params"]);
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  devtool_mediator_->DiscardSearchResults(responder, params);
 }
 
 void InspectorDOMAgentNG::ScrollIntoViewIfNeeded(
-    const std::shared_ptr<MessageSender>& sender, const Json::Value& message) {
-  devtool_mediator_->ScrollIntoViewIfNeeded(
-      std::make_shared<CDPResponder>(sender, message["id"].asInt64()),
-      message["params"]);
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  devtool_mediator_->ScrollIntoViewIfNeeded(responder, params);
 }
 
-void InspectorDOMAgentNG::Focus(const std::shared_ptr<MessageSender>& sender,
-                                const Json::Value& message) {
-  devtool_mediator_->DOM_Focus(
-      std::make_shared<CDPResponder>(sender, message["id"].asInt64()),
-      message["params"]);
+void InspectorDOMAgentNG::Focus(const std::shared_ptr<CDPResponder>& responder,
+                                const Json::Value& params) {
+  devtool_mediator_->DOM_Focus(responder, params);
 }
 
 void InspectorDOMAgentNG::GetOriginalNodeIndex(
-    const std::shared_ptr<MessageSender>& sender, const Json::Value& message) {
-  devtool_mediator_->GetOriginalNodeIndex(
-      std::make_shared<CDPResponder>(sender, message["id"].asInt64()),
-      message["params"]);
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  devtool_mediator_->GetOriginalNodeIndex(responder, params);
 }
 
 void InspectorDOMAgentNG::GetOriginalNodeSourceInfo(
-    const std::shared_ptr<MessageSender>& sender, const Json::Value& message) {
-  devtool_mediator_->GetOriginalNodeSourceInfo(
-      std::make_shared<CDPResponder>(sender, message["id"].asInt64()),
-      message["params"]);
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  devtool_mediator_->GetOriginalNodeSourceInfo(responder, params);
 }
 
 void InspectorDOMAgentNG::CallMethod(
-    const std::shared_ptr<MessageSender>& sender, const Json::Value& message) {
+    const std::shared_ptr<CDPResponder>& responder,
+    const Json::Value& message) {
   std::string method = message["method"].asString();
   auto iter = functions_map_.find(method);
   if (iter == functions_map_.end()) {
-    SendNotImplementedResponse(sender, message["id"].asInt64(), method);
+    responder->SendError(CDPErrorCode::MethodNotFound,
+                         "'" + method + "' wasn't found");
   } else {
-    (this->*(iter->second))(sender, message);
+    (this->*(iter->second))(responder, message["params"]);
   }
 }
 }  // namespace devtool
