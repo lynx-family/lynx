@@ -3898,14 +3898,14 @@ RENDERER_FUNCTION_CC(FiberCreateElementTemplate) {
     RETURN_UNDEFINED();
   }
 
-  std::string entry_name = tasm::DEFAULT_ENTRY_NAME;
   lepus::Value attribute_slots;
   lepus::Value child_slots;
   lepus::Value options;
 
   CONVERT_ARG(arg1, 1);
+  bool has_custom_bundle_url = false;
   if (arg1->IsString()) {
-    entry_name = arg1->StdString();
+    has_custom_bundle_url = true;
   } else if (!arg1->IsNil() && !arg1->IsUndefined()) {
     ElementAPIError(
         "FiberCreateElementTemplate param 1 should be String or "
@@ -3954,7 +3954,9 @@ RENDERER_FUNCTION_CC(FiberCreateElementTemplate) {
       new ElementTemplateInstance(manager));
   instance->SetTASM(self);
   instance->SetTemplateKey(arg0->String());
-  instance->SetBundleUrl(base::String(entry_name));
+  if (has_custom_bundle_url) {
+    instance->SetBundleUrl(arg1->String());
+  }
   instance->SetAttributeSlots(attribute_slots);
   instance->SetOptions(options);
   instance->SetUid(*arg4);

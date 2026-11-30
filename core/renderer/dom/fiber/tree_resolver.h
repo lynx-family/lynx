@@ -101,8 +101,19 @@ class TreeResolver {
   // Construct the detached single-root tree used by the new Element Template
   // create path. Slot target tables are returned together with the root in one
   // aggregate result so async workers do not mutate the logical owner directly.
+  // When initial_attribute_slots is provided, non-event attribute slots are
+  // applied as part of preparation.
   static GeneratedElementsResult GenerateElementsFromTemplateInfo(
-      const ElementTemplateInfo& info);
+      const ElementTemplateInfo& info,
+      const lepus::Value* initial_attribute_slots = nullptr);
+
+  // Attach a detached compiled Element Template subtree to manager in a single
+  // traversal, propagating CSS scope, element manager bindings, JS event
+  // listeners, and parent component unique IDs together.
+  static void InitCompiledElementTree(
+      Element* element, int64_t pid, ElementManager* manager,
+      const std::shared_ptr<CSSStyleSheetManager>& style_manager,
+      int32_t inherited_css_id);
 
   static void InitElementTree(
       fml::RefPtr<Element>& elements, int64_t pid, ElementManager* manager,

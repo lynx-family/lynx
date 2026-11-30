@@ -97,19 +97,10 @@ void NotifyTemplateAttributesChangedForInspector(ElementManager* manager,
   });
 }
 
-void InitCompiledElementCSS(
-    Element* element,
-    const std::shared_ptr<CSSStyleSheetManager>& style_manager,
-    int32_t inherited_css_id) {
-  auto css_id = element->GetCSSID();
-  if (css_id == kInvalidCssId) {
-    css_id = inherited_css_id;
-  }
-  element->set_style_sheet_manager(style_manager);
-  element->SetCSSID(css_id);
-  for (const auto& child : element->children()) {
-    InitCompiledElementCSS(child.get(), style_manager, css_id);
-  }
+bool IsImmutableNativeTemplateScalar(const lepus::Value& value) {
+  return !value.IsJSValue() &&
+         (value.IsNil() || value.IsUndefined() || value.IsBool() ||
+          value.IsNumber() || value.IsString() || value.IsNaN());
 }
 
 bool IsLiveTemplateEventValue(const lepus::Value& value) {
@@ -142,36 +133,29 @@ bool IsLiveSpreadCallbackEntry(const base::String& key,
   return false;
 }
 
-bool HasLiveSpreadDescriptorEntry(const lepus::Value& value) {
-  if (!ElementTemplateInstance::IsTemplateMapValue(value)) {
-    return false;
-  }
-  bool found = false;
-  lepus::Value::ForEachLepusValue(
-      value, [&found](const lepus::Value& key, const lepus::Value& item) {
-        if (!found && key.IsString() && !item.IsCallable() &&
-            IsLiveSpreadCallbackEntry(key.String(), item)) {
-          found = true;
-        }
-      });
-  return found;
-}
-
 lepus::Value ConvertTemplateMapForStorageInternal(
     const lepus::Value& value, bool preserve_spread_callbacks) {
   auto object = lepus::Dictionary::Create();
-  lepus::Value::ForEachLepusValue(value, [&object, preserve_spread_callbacks](
-                                             const lepus::Value& key,
-                                             const lepus::Value& item) {
-    if (key.IsString()) {
-      const auto key_str = key.String();
-      object->SetValue(
-          key_str,
-          preserve_spread_callbacks && IsLiveSpreadCallbackEntry(key_str, item)
-              ? item
-              : ElementTemplateInstance::ConvertTemplateValueForStorage(item));
-    }
-  });
+  if (value.IsTable()) {
+    object->reserve(value.Table()->size());
+  }
+  lepus::Value::ForEachLepusValue(
+      value, [&object, preserve_spread_callbacks](const lepus::Value& key,
+                                                  const lepus::Value& item) {
+        if (key.IsString()) {
+          const auto key_str = key.String();
+          if (preserve_spread_callbacks &&
+              IsLiveSpreadCallbackEntry(key_str, item)) {
+            object->SetValue(key_str, item);
+          } else if (IsImmutableNativeTemplateScalar(item)) {
+            object->SetValue(key_str, item);
+          } else {
+            object->SetValue(
+                key_str,
+                ElementTemplateInstance::ConvertTemplateValueForStorage(item));
+          }
+        }
+      });
   return lepus::Value(std::move(object));
 }
 lepus::Value CopySlotForWorkerPreparation(const lepus::Value& slot,
@@ -248,16 +232,6 @@ void ApplyInitialAttributeSlots(
   }
 }
 
-void ApplyInitialNonEventAttributeSlots(
-    const base::Vector<fml::RefPtr<Element>>& targets,
-    const lepus::Value& attribute_slots) {
-  ApplyInitialAttributeSlots(
-      targets, attribute_slots,
-      [](Element* element, const lepus::Value& slots) {
-        TreeResolver::ApplyTemplateNonEventAttributesToElement(element, slots);
-      });
-}
-
 void ApplyInitialEventAttributeSlots(
     const base::Vector<fml::RefPtr<Element>>& targets,
     const lepus::Value& attribute_slots) {
@@ -281,10 +255,9 @@ GeneratedElementsResult GeneratePreparedElementsResult(
   GeneratedElementsResult generated;
   if (entry != nullptr) {
     auto& info = entry->GetElementTemplateInfo(template_key.str());
-    generated = TreeResolver::GenerateElementsFromTemplateInfo(info);
+    generated =
+        TreeResolver::GenerateElementsFromTemplateInfo(info, &attribute_slots);
   }
-  ApplyInitialNonEventAttributeSlots(generated.attribute_slot_targets_,
-                                     attribute_slots);
   generated.prepared_attribute_slots_ = attribute_slots;
   generated.attribute_slots_generation_ = attribute_slots_generation;
   return generated;
@@ -739,6 +712,19 @@ void ElementTemplateInstance::SetAttributes(const lepus::Value& attributes) {
   }
 }
 
+void ElementTemplateInstance::EnsureCallbackAttributeSlotsLoaded() {
+  if (callback_attribute_slots_.has_value() || IsTypedTemplate() ||
+      tasm_ == nullptr) {
+    return;
+  }
+  const auto entry = tasm_->FindTemplateEntry(bundle_url_.str());
+  if (entry != nullptr) {
+    callback_attribute_slots_.emplace();
+    const auto& info = entry->GetElementTemplateInfo(template_key_.str());
+    CollectCallbackAttributeSlots(info.elements_);
+  }
+}
+
 void ElementTemplateInstance::CollectCallbackAttributeSlots(
     const std::vector<ElementInfo>& elements) {
   for (const auto& element : elements) {
@@ -759,33 +745,76 @@ void ElementTemplateInstance::CollectCallbackAttributeSlots(
 
 lepus::Value ElementTemplateInstance::CopyAttributeSlotForStorage(
     uint32_t slot_index, const lepus::Value& value) {
-  if (!callback_attribute_slots_.has_value() && !IsTypedTemplate() &&
-      tasm_ != nullptr) {
-    // Only live callback candidates need metadata. Ordinary writes must not
-    // force cold template decoding.
-    if (IsLiveTemplateEventValue(value) || IsLiveTemplateGestureValue(value) ||
-        HasLiveSpreadDescriptorEntry(value)) {
-      const auto entry = tasm_->FindTemplateEntry(bundle_url_.str());
-      if (entry != nullptr) {
-        callback_attribute_slots_.emplace();
-        const auto& info = entry->GetElementTemplateInfo(template_key_.str());
-        CollectCallbackAttributeSlots(info.elements_);
-      }
+  if (value.IsCallable()) {
+    EnsureCallbackAttributeSlotsLoaded();
+    if (callback_attribute_slots_.has_value() &&
+        std::find(callback_attribute_slots_->begin(),
+                  callback_attribute_slots_->end(),
+                  slot_index) != callback_attribute_slots_->end()) {
+      return value;
+    }
+    return lepus::Value::Clone(value);
+  }
+  if (!IsTemplateMapValue(value)) {
+    if (IsImmutableNativeTemplateScalar(value)) {
+      return value;
+    }
+    return lepus::Value::Clone(value);
+  }
+
+  // Single "type" check for worklet/gesture descriptors instead of scanning the
+  // object multiple times.
+  const auto type = value.GetProperty(BASE_STATIC_STRING(kGestureType));
+  if (type.IsString() &&
+      (type.String().IsEqual("worklet") || type.String().IsEqual("gesture"))) {
+    EnsureCallbackAttributeSlotsLoaded();
+    if (callback_attribute_slots_.has_value() &&
+        std::find(callback_attribute_slots_->begin(),
+                  callback_attribute_slots_->end(),
+                  slot_index) != callback_attribute_slots_->end()) {
+      return value;
     }
   }
-  if (!value.IsEmpty() && callback_attribute_slots_.has_value() &&
-      std::find(callback_attribute_slots_->begin(),
-                callback_attribute_slots_->end(),
-                slot_index) != callback_attribute_slots_->end() &&
-      (value.IsCallable() || IsTemplateMapValue(value))) {
-    return value;
+
+  // Convert the map in a single pass, lazily loading spread metadata only if a
+  // live callback/descriptor entry is actually encountered.
+  auto object = lepus::Dictionary::Create();
+  if (value.IsTable()) {
+    object->reserve(value.Table()->size());
   }
-  const bool is_spread_slot =
+  bool checked_spread_slot = callback_attribute_slots_.has_value();
+  bool is_spread_slot =
+      checked_spread_slot &&
       std::find(spread_attribute_slots_.begin(), spread_attribute_slots_.end(),
                 slot_index) != spread_attribute_slots_.end();
-  return IsTemplateMapValue(value)
-             ? ConvertTemplateMapForStorageInternal(value, is_spread_slot)
-             : lepus::Value::Clone(value);
+  lepus::Value::ForEachLepusValue(
+      value, [this, slot_index, &object, &checked_spread_slot, &is_spread_slot](
+                 const lepus::Value& key, const lepus::Value& item) {
+        if (!key.IsString()) {
+          return;
+        }
+        const auto key_str = key.String();
+        if (IsLiveSpreadCallbackEntry(key_str, item)) {
+          if (!checked_spread_slot) {
+            EnsureCallbackAttributeSlotsLoaded();
+            checked_spread_slot = true;
+            is_spread_slot =
+                std::find(spread_attribute_slots_.begin(),
+                          spread_attribute_slots_.end(),
+                          slot_index) != spread_attribute_slots_.end();
+          }
+          if (is_spread_slot) {
+            object->SetValue(key_str, item);
+            return;
+          }
+        }
+        if (IsImmutableNativeTemplateScalar(item)) {
+          object->SetValue(key_str, item);
+        } else {
+          object->SetValue(key_str, ConvertTemplateValueForStorage(item));
+        }
+      });
+  return lepus::Value(std::move(object));
 }
 
 void ElementTemplateInstance::SetAttributeSlots(
@@ -818,6 +847,8 @@ void ElementTemplateInstance::InitializeChildSlots(
   auto stored_slots = lepus::CArray::Create();
   stored_slots->reserve(slot_count);
   child_slots_ = lepus::Value(stored_slots);
+  const bool use_direct_append =
+      ShouldMaterializeChildSlots() && !IsMaterialized();
   for (size_t slot_index = 0; slot_index < slot_count; ++slot_index) {
     auto slot_children =
         child_slots.GetProperty(static_cast<uint32_t>(slot_index));
@@ -838,12 +869,42 @@ void ElementTemplateInstance::InitializeChildSlots(
     auto stored_children = lepus::CArray::Create();
     stored_slots->emplace_back(stored_children);
     const size_t child_count = static_cast<size_t>(slot_children.GetLength());
+    stored_children->reserve(child_count);
     for (size_t child_index = 0; child_index < child_count; ++child_index) {
       auto child_value =
           slot_children.GetProperty(static_cast<uint32_t>(child_index));
       if (child_value.IsNil() || child_value.IsUndefined() ||
           child_value.IsEmpty()) {
         stored_children->emplace_back(std::move(child_value));
+        continue;
+      }
+      if (use_direct_append) {
+        if (IsTypedTemplate() &&
+            slot_index != kTypedTemplateRootChildSlotIndex) {
+          continue;
+        }
+        auto child_instance = ResolveElementTemplateInstanceValue(child_value);
+        if (child_instance == nullptr) {
+          continue;
+        }
+        auto* previous_parent = child_instance->logical_parent_;
+        const auto previous_slot_index =
+            child_instance->logical_parent_slot_index_;
+        if (previous_parent != nullptr) {
+          previous_parent->EraseChildFromSlotStorage(previous_slot_index,
+                                                     child_value);
+          if (previous_parent->IsMaterialized()) {
+            previous_parent->UnmountMaterializedChild(previous_slot_index,
+                                                      child_instance);
+          }
+        }
+        child_instance->logical_parent_ = this;
+        child_instance->logical_parent_slot_index_ =
+            static_cast<uint32_t>(slot_index);
+        stored_children->emplace_back(std::move(child_value));
+        if (materialization_requested_) {
+          child_instance->RequestMaterializationRecursively();
+        }
         continue;
       }
       InsertNodeIntoChildSlot(static_cast<uint32_t>(slot_index), child_value,
@@ -919,8 +980,10 @@ ElementTemplateInstance::CreateElementTreeTask(TemplateEntry* entry) {
   if (attribute_slots_.IsArray()) {
     // Detached preparation never consumes callbacks. Keep their live worklet
     // contexts and functions on MTS, including when a worker outlives this
-    // logical instance.
-    const auto length = static_cast<uint32_t>(attribute_slots_.GetLength());
+    // logical instance. Only allocate a filtered copy when a slot needs
+    // stripping.
+    const auto& slots = *attribute_slots_.Array();
+    const auto length = static_cast<uint32_t>(slots.size());
     auto is_callback_slot = [this](uint32_t index) {
       return callback_attribute_slots_.has_value() &&
              std::find(callback_attribute_slots_->begin(),
@@ -932,20 +995,40 @@ ElementTemplateInstance::CreateElementTreeTask(TemplateEntry* entry) {
                        spread_attribute_slots_.end(),
                        index) != spread_attribute_slots_.end();
     };
-    auto preparation_slots = lepus::CArray::Create();
-    preparation_slots->reserve(length);
-    bool modified = false;
+    fml::RefPtr<lepus::CArray> preparation_slots;
+    auto ensure_preparation_slots = [&preparation_slots, &slots,
+                                     length](uint32_t copy_until) {
+      if (preparation_slots != nullptr) {
+        return;
+      }
+      preparation_slots = lepus::CArray::Create();
+      preparation_slots->reserve(length);
+      for (uint32_t prev = 0; prev < copy_until; ++prev) {
+        preparation_slots->emplace_back(slots.get(prev));
+      }
+    };
     for (uint32_t index = 0; index < length; ++index) {
       if (is_callback_slot(index)) {
+        ensure_preparation_slots(index);
         preparation_slots->emplace_back();
-        modified = true;
         continue;
       }
-      preparation_slots->emplace_back(
-          CopySlotForWorkerPreparation(attribute_slots_.GetProperty(index),
-                                       is_spread_slot(index), &modified));
+      const auto& slot = slots.get(index);
+      bool slot_modified = false;
+      if (slot.IsTable()) {
+        auto prepared = CopySlotForWorkerPreparation(
+            slot, is_spread_slot(index), &slot_modified);
+        if (slot_modified) {
+          ensure_preparation_slots(index);
+        }
+        if (preparation_slots != nullptr) {
+          preparation_slots->emplace_back(std::move(prepared));
+        }
+      } else if (preparation_slots != nullptr) {
+        preparation_slots->emplace_back(slot);
+      }
     }
-    if (modified) {
+    if (preparation_slots != nullptr) {
       attribute_slots = lepus::Value(std::move(preparation_slots));
     }
   }
@@ -960,7 +1043,7 @@ ElementTemplateInstance::CreateElementTreeTask(TemplateEntry* entry) {
       std::move(future));
 }
 
-void ElementTemplateInstance::MaterializeRoot() {
+void ElementTemplateInstance::MaterializeRoot(bool mount_initial_children) {
   if (IsMaterialized()) {
     return;
   }
@@ -972,7 +1055,9 @@ void ElementTemplateInstance::MaterializeRoot() {
     }
     TreeResolver::ApplyTemplateAttributesToElement(result_.get(),
                                                    attribute_slots_);
-    MountInitialChildSlots();
+    if (mount_initial_children) {
+      MountInitialChildSlots();
+    }
     return;
   }
 
@@ -998,7 +1083,9 @@ void ElementTemplateInstance::MaterializeRoot() {
 
   InitGeneratedElementTree(generated.prepared_attribute_slots_,
                            generated.attribute_slots_generation_);
-  MountInitialChildSlots();
+  if (mount_initial_children) {
+    MountInitialChildSlots();
+  }
 }
 
 void ElementTemplateInstance::InitGeneratedElementTree(
@@ -1016,14 +1103,13 @@ void ElementTemplateInstance::InitGeneratedElementTree(
               element, prepared_attribute_slots, slots);
         });
   }
-  // Resolve root scope while detached, before page CSS can become the fallback.
-  // Child-slot instances are mounted later and retain their own entry/scope.
-  InitCompiledElementCSS(result_.get(), entry_->GetStyleSheetManager(),
-                         kDefaultPageCSSId);
+  // Resolve root CSS scope, element manager attachment, JS event sync, and
+  // parent component ID in a single traversal while detached, before page CSS
+  // can become the fallback.
   auto* root = element_manager_->root();
-  TreeResolver::InitElementTree(result_, root != nullptr ? root->impl_id() : -1,
-                                element_manager_,
-                                entry_->GetStyleSheetManager());
+  TreeResolver::InitCompiledElementTree(
+      result_.get(), root != nullptr ? root->impl_id() : -1, element_manager_,
+      entry_->GetStyleSheetManager(), kDefaultPageCSSId);
   ApplyStaticEventAttributes(static_event_targets_);
   ApplyInitialEventAttributeSlots(event_attribute_slot_targets_,
                                   attribute_slots_);
@@ -1050,12 +1136,17 @@ void ElementTemplateInstance::InitTypedRoot() {
 }
 
 fml::RefPtr<Element> ElementTemplateInstance::GetRoot() {
+  return GetRootForMount(/*mount_initial_children=*/true);
+}
+
+fml::RefPtr<Element> ElementTemplateInstance::GetRootForMount(
+    bool mount_initial_children) {
   TRACE_EVENT(LYNX_TRACE_CATEGORY, TEMPLATE_ELEMENT_GET_ROOT,
               [this](lynx::perfetto::EventContext ctx) {
                 UpdateTraceDebugInfo(ctx.event());
               });
   RequestMaterializationRecursively();
-  MaterializeRoot();
+  MaterializeRoot(mount_initial_children);
 
   EXEC_EXPR_FOR_INSPECTOR(auto* manager = element_manager_;
                           if (result_ != nullptr && manager->GetDevToolFlag() &&
@@ -1172,7 +1263,8 @@ ElementTemplateInstance::FlushPendingChildMounts(Element* flush_root) {
   auto pending_slots = std::move(pending_child_mount_slots_);
   pending_child_mount_slots_.clear();
   for (auto slot_index : pending_slots) {
-    if (!MountChildSlot(slot_index, true)) {
+    if (!MountChildSlot(slot_index, /*resolve_compiled_children=*/true,
+                        /*resolve_children_inline=*/true)) {
       AddPendingSlot(pending_child_mount_slots_, slot_index);
     }
   }
@@ -1199,7 +1291,8 @@ bool ElementTemplateInstance::IsMaterializedRootInFlushScope(
   return false;
 }
 
-void ElementTemplateInstance::MountInitialChildSlots() {
+void ElementTemplateInstance::MountInitialChildSlots(
+    bool resolve_compiled_children, bool resolve_children_inline) {
   // Child slots with deferred materialization skip regular mounting and do not
   // register pending mount tasks.
   if (!ShouldMaterializeChildSlots()) {
@@ -1212,16 +1305,20 @@ void ElementTemplateInstance::MountInitialChildSlots() {
       std::min(static_cast<size_t>(child_slots_.GetLength()),
                element_slot_targets_.size());
   for (size_t slot_index = 0; slot_index < slot_count; ++slot_index) {
-    if (!MountChildSlot(static_cast<uint32_t>(slot_index), false)) {
+    if (!MountChildSlot(static_cast<uint32_t>(slot_index),
+                        resolve_compiled_children, resolve_children_inline)) {
       AddPendingSlot(pending_child_mount_slots_,
                      static_cast<uint32_t>(slot_index));
     }
   }
-  SchedulePendingChildMounts();
+  if (HasPendingChildMounts()) {
+    SchedulePendingChildMounts();
+  }
 }
 
 bool ElementTemplateInstance::MountChildSlot(uint32_t slot_index,
-                                             bool resolve_compiled_children) {
+                                             bool resolve_compiled_children,
+                                             bool resolve_children_inline) {
   if (slot_index >= element_slot_targets_.size() ||
       !child_slots_.IsArrayOrJSArray() ||
       slot_index >= static_cast<uint32_t>(child_slots_.GetLength())) {
@@ -1232,6 +1329,10 @@ bool ElementTemplateInstance::MountChildSlot(uint32_t slot_index,
   if (mount_point.parent_ == nullptr || !slot_children.IsArrayOrJSArray()) {
     return true;
   }
+  const size_t child_count = static_cast<size_t>(slot_children.GetLength());
+  if (child_count == 0) {
+    return true;
+  }
 
   bool mounted_all = true;
   // Initial slots mount in producer order, so later slot children are not yet
@@ -1239,31 +1340,88 @@ bool ElementTemplateInstance::MountChildSlot(uint32_t slot_index,
   // current logical successor.
   auto insertion_reference =
       resolve_compiled_children
-          ? FindChildInsertionReference(
-                slot_index, static_cast<size_t>(slot_children.GetLength()))
+          ? FindChildInsertionReference(slot_index, child_count)
           : mount_point.ref_node_;
-  for (size_t index = static_cast<size_t>(slot_children.GetLength()); index > 0;
-       --index) {
-    auto child = ResolveElementTemplateInstanceValue(
-        slot_children.GetProperty(static_cast<uint32_t>(index - 1)));
-    if (child == nullptr) {
-      continue;
-    }
+
+  auto mount_one =
+      [&](const fml::RefPtr<ElementTemplateInstance>& child,
+          const fml::RefPtr<Element>& ref) -> fml::RefPtr<Element> {
     const bool is_typed_child = child->IsTypedTemplate();
     auto child_root = child->PeekMaterializedRoot();
-    if (child_root == nullptr &&
-        (is_typed_child || resolve_compiled_children)) {
-      child_root = child->GetRoot();
+    const bool newly_materialized = (child_root == nullptr);
+    if (newly_materialized && (is_typed_child || resolve_compiled_children)) {
+      child_root = child->GetRootForMount(
+          /*mount_initial_children=*/!resolve_children_inline);
     }
     if (child_root == nullptr) {
       if (!is_typed_child) {
         mounted_all = false;
       }
-      continue;
+      return nullptr;
     }
-    MountMaterializedChildBefore(mount_point, child, child_root,
-                                 insertion_reference);
-    insertion_reference = std::move(child_root);
+    MountMaterializedChildBefore(
+        mount_point, child, child_root, ref,
+        /*schedule_child_pending_mounts=*/!resolve_children_inline);
+    if (resolve_children_inline) {
+      if (newly_materialized) {
+        child->MountInitialChildSlots(/*resolve_compiled_children=*/true,
+                                      /*resolve_children_inline=*/true);
+      } else if (child->HasPendingChildMounts()) {
+        auto child_pending_slots = std::move(child->pending_child_mount_slots_);
+        child->pending_child_mount_slots_.clear();
+        for (auto child_slot : child_pending_slots) {
+          if (!child->MountChildSlot(child_slot, true, true)) {
+            AddPendingSlot(child->pending_child_mount_slots_, child_slot);
+          }
+        }
+        if (child->HasPendingChildMounts()) {
+          child->SchedulePendingChildMounts();
+        }
+      }
+    }
+    return child_root;
+  };
+
+  // Forward order keeps a constant insertion_reference (nullptr for the common
+  // end-append case, avoiding O(N^2) InsertNodeBefore shifts and adjacent
+  // sibling CSS lookups). It is safe whenever no child in this slot is already
+  // mounted under mount_point.parent_.
+  bool can_mount_forward = true;
+  if (child_count > 1 && !mount_point.parent_->children().empty()) {
+    for (size_t index = 0; index < child_count; ++index) {
+      auto child = ResolveElementTemplateInstanceValue(
+          slot_children.GetProperty(static_cast<uint32_t>(index)));
+      if (child != nullptr) {
+        auto root = child->PeekMaterializedRoot();
+        if (root != nullptr && root->parent() == mount_point.parent_.get()) {
+          can_mount_forward = false;
+          break;
+        }
+      }
+    }
+  }
+
+  if (can_mount_forward) {
+    for (size_t index = 0; index < child_count; ++index) {
+      auto child = ResolveElementTemplateInstanceValue(
+          slot_children.GetProperty(static_cast<uint32_t>(index)));
+      if (child == nullptr) {
+        continue;
+      }
+      mount_one(child, insertion_reference);
+    }
+  } else {
+    for (size_t index = child_count; index > 0; --index) {
+      auto child = ResolveElementTemplateInstanceValue(
+          slot_children.GetProperty(static_cast<uint32_t>(index - 1)));
+      if (child == nullptr) {
+        continue;
+      }
+      auto child_root = mount_one(child, insertion_reference);
+      if (child_root != nullptr) {
+        insertion_reference = std::move(child_root);
+      }
+    }
   }
   return mounted_all;
 }
@@ -1272,11 +1430,14 @@ void ElementTemplateInstance::MountMaterializedChildBefore(
     const ElementSlotMountPoint& mount_point,
     const fml::RefPtr<ElementTemplateInstance>& child,
     const fml::RefPtr<Element>& child_root,
-    const fml::RefPtr<Element>& insertion_reference) {
+    const fml::RefPtr<Element>& insertion_reference,
+    bool schedule_child_pending_mounts) {
   if (child_root.get() == insertion_reference.get()) {
     return;
   }
-  child->SchedulePendingChildMounts();
+  if (schedule_child_pending_mounts) {
+    child->SchedulePendingChildMounts();
+  }
   if (child_root->parent() == mount_point.parent_.get() &&
       child_root->next_sibling() == insertion_reference.get()) {
     return;

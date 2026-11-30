@@ -186,12 +186,14 @@ class ElementTemplateInstance
   void EnsureCreateElementTreeTaskScheduled();
   base::OnceTaskRefptr<GeneratedElementsResult> CreateElementTreeTask(
       TemplateEntry* entry);
-  void MaterializeRoot();
+  void MaterializeRoot(bool mount_initial_children = true);
+  fml::RefPtr<Element> GetRootForMount(bool mount_initial_children);
   void InitGeneratedElementTree(const lepus::Value& prepared_attribute_slots,
                                 uint32_t prepared_attribute_slots_generation);
   void InitTypedRoot();
   bool IsMaterialized() const { return result_ != nullptr; }
 
+  void EnsureCallbackAttributeSlotsLoaded();
   void CollectCallbackAttributeSlots(const std::vector<ElementInfo>& elements);
   lepus::Value CopyAttributeSlotForStorage(uint32_t slot_index,
                                            const lepus::Value& value);
@@ -199,13 +201,16 @@ class ElementTemplateInstance
                                   const lepus::Value& previous_attribute_slots);
 
   // Child materialization and physical placement.
-  void MountInitialChildSlots();
-  bool MountChildSlot(uint32_t slot_index, bool resolve_compiled_children);
+  void MountInitialChildSlots(bool resolve_compiled_children = false,
+                              bool resolve_children_inline = false);
+  bool MountChildSlot(uint32_t slot_index, bool resolve_compiled_children,
+                      bool resolve_children_inline = false);
   void MountMaterializedChildBefore(
       const ElementSlotMountPoint& mount_point,
       const fml::RefPtr<ElementTemplateInstance>& child,
       const fml::RefPtr<Element>& child_root,
-      const fml::RefPtr<Element>& insertion_reference);
+      const fml::RefPtr<Element>& insertion_reference,
+      bool schedule_child_pending_mounts = true);
   void UnmountMaterializedChild(
       uint32_t slot_index, const fml::RefPtr<ElementTemplateInstance>& child);
   fml::RefPtr<Element> FindChildInsertionReference(
