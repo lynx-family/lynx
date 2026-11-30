@@ -4,12 +4,15 @@
 
 #include "core/renderer/dom/fragment/event/platform_event_handler.h"
 
+#include <algorithm>
+#include <cmath>
 #include <utility>
 
 #include "base/include/float_comparison.h"
 #include "base/include/string/string_number_convert.h"
 #include "base/include/string/string_utils.h"
 #include "core/event/touch_event.h"
+#include "core/renderer/dom/fiber/platform_types.h"
 #include "core/renderer/dom/fragment/event/platform_event_target_helper.h"
 #include "core/renderer/dom/fragment/event/platform_input_event.h"
 #include "core/renderer/dom/fragment/event/platform_pointer_event.h"
@@ -153,10 +156,18 @@ uint32_t PlatformEventHandler::ResolveEventBehavior(
   return behavior;
 }
 
-void PlatformEventHandler::OnTap() {
+bool PlatformEventHandler::CanDispatchRecognizedGesture() {
+  if (GetOSType() == OSType::kIOS) {
+    // UIKit already applied its movement policy before recognizing the gesture.
+    return CanRespondTap(GetEventTarget(first_target_sign_));
+  }
+  return CanRespondFocus();
+}
+
+void PlatformEventHandler::OnTap(bool allow_tap) {
   float root_point[2] = {first_pointer_down_point_[0],
                          first_pointer_down_point_[1]};
-  if (CanRespondFocus()) {
+  if (allow_tap && CanDispatchRecognizedGesture()) {
     DispatchGestureEvent(EVENT_TAP, root_point);
   }
   auto click_target = click_target_chain_.empty()
@@ -168,7 +179,7 @@ void PlatformEventHandler::OnTap() {
 }
 
 void PlatformEventHandler::OnLongPress() {
-  if (!CanRespondFocus()) {
+  if (!CanDispatchRecognizedGesture()) {
     return;
   }
 
@@ -303,8 +314,15 @@ void PlatformEventHandler::SetHasPointerPseudo(bool has_pointer_pseudo) {
 
 void PlatformEventHandler::InitPointerEnv(PlatformPointerEvent& event) {
   // Pointer identifiers can be reused while another pointer remains active.
-  starts_pointer_sequence_ = target_pointer_map_.empty();
   int num = event.PointerCount();
+  starts_pointer_sequence_ = target_pointer_map_.empty() && num > 0;
+  if (starts_pointer_sequence_) {
+    // A split Android DOWN contains just one contact, whose ID can be nonzero.
+    // Batched platforms assign IDs starting with zero to simultaneous contacts.
+    const auto& ids = event.PointerID();
+    active_first_pointer_id_ =
+        num == 1 ? ids[0] : *std::min_element(ids.begin(), ids.end());
+  }
   for (int i = 0; i < num; ++i) {
     int pointer_id = event.PointerID()[i];
     float pointer_x = event.PointerX()[i];
@@ -320,7 +338,7 @@ void PlatformEventHandler::InitPointerEnv(PlatformPointerEvent& event) {
          " y:" + std::to_string(pointer_y) + " target:" +
          (hit_target ? std::to_string(hit_target->Sign()) : "null"))
     float down_point[2] = {pointer_x, pointer_y};
-    if (starts_pointer_sequence_ && pointer_id == 0) {
+    if (starts_pointer_sequence_ && pointer_id == active_first_pointer_id_) {
       // Resolve once for the sequence, before touchstart or :active can rebuild
       // the target tree. Additional pointers must not change native
       // arbitration.
@@ -344,13 +362,17 @@ void PlatformEventHandler::InitPointerEnv(PlatformPointerEvent& event) {
 void PlatformEventHandler::ResetPointerEnv(PlatformPointerEvent& event) {
   if (event.ActionType() == 3) {
     // CANCEL terminates the whole sequence, including packets without points.
-    target_pointer_map_.clear();
+    ClearActivePointers();
     has_pointer_moved_ = false;
     return;
   }
   int num = event.PointerCount();
   for (int i = 0; i < num; ++i) {
-    target_pointer_map_.erase(event.PointerID()[i]);
+    int pointer_id = event.PointerID()[i];
+    target_pointer_map_.erase(pointer_id);
+    if (pointer_id == active_first_pointer_id_) {
+      active_first_pointer_id_ = -1;
+    }
   }
   has_pointer_moved_ = false;
 }
@@ -445,18 +467,14 @@ bool PlatformEventHandler::HasScrollContainerScrolledForTap() {
   return false;
 }
 
-void PlatformEventHandler::OnPointerDown(PlatformPointerEvent& event) {
-  int num = event.PointerCount();
-  for (int i = 0; i < num; ++i) {
-    if (event.PointerID()[i] == 0) {
-      event_target_chain_.clear();
-      first_pointer_moved_ = false;
-      first_pointer_outside_ = false;
-      InitClickEnv();
-      RecordScrollOffsetsForTap();
-      ActivePseudoStatus();
-      break;
-    }
+void PlatformEventHandler::OnPointerDown() {
+  if (starts_pointer_sequence_) {
+    event_target_chain_.clear();
+    first_pointer_moved_ = false;
+    first_pointer_outside_ = false;
+    InitClickEnv();
+    RecordScrollOffsetsForTap();
+    ActivePseudoStatus();
   }
 }
 
@@ -475,16 +493,18 @@ void PlatformEventHandler::OnPointerMove(PlatformPointerEvent& event) {
           base::FloatsNotEqual(page_point[1], pre_page_point[1])) {
         has_pointer_moved_ = true;
         target->second.SetPrePoint(page_point);
-        if (pointer_id == 0 && !first_pointer_moved_) {
+        if (pointer_id == active_first_pointer_id_ && !first_pointer_moved_) {
           first_pointer_changed = true;
           float down_page_point[2] = {0.f};
           target->second.GetDownPoint(down_page_point);
-          // check if the first pointer movement exceeds the threshold.
-          if (base::FloatsLarger(
-                  pow(abs(page_point[0] - down_page_point[0]), 2) +
-                      pow(abs(page_point[1] - down_page_point[1]), 2),
-                  pow(tap_slop_, 2))) {
-            first_pointer_moved_ = true;
+          const float dx = page_point[0] - down_page_point[0];
+          const float dy = page_point[1] - down_page_point[1];
+          if (GetOSType() == OSType::kAndroid) {
+            first_pointer_moved_ =
+                std::abs(dx) > tap_slop_ || std::abs(dy) > tap_slop_;
+          } else {
+            first_pointer_moved_ =
+                base::FloatsLarger(dx * dx + dy * dy, tap_slop_ * tap_slop_);
           }
         }
       }
@@ -492,7 +512,8 @@ void PlatformEventHandler::OnPointerMove(PlatformPointerEvent& event) {
   }
 
   if (first_pointer_changed) {
-    if (auto first_pointer_target = target_pointer_map_.find(0);
+    if (auto first_pointer_target =
+            target_pointer_map_.find(active_first_pointer_id_);
         first_pointer_target != target_pointer_map_.end()) {
       first_pointer_target->second.GetPrePoint(pre_page_point);
       // check whether it exceeds the bounds of the node registered by the click
@@ -514,7 +535,7 @@ void PlatformEventHandler::OnPointerMove(PlatformPointerEvent& event) {
 void PlatformEventHandler::OnPointerUp(PlatformPointerEvent& event) {
   int num = event.PointerCount();
   for (int i = 0; i < num; ++i) {
-    if (event.PointerID()[i] == 0) {
+    if (event.PointerID()[i] == active_first_pointer_id_) {
       ResetClickEnv();
       DeactivatePseudoStatus(LynxPseudoStatus::kAll);
       break;
@@ -537,7 +558,7 @@ void PlatformEventHandler::HandlePointerDown(PlatformPointerEvent& event) {
   auto target_pointer_map = lepus::Value(lepus::Dictionary::Create());
   AddTargetPointerMap(target_pointer_map, event);
   DispatchPointerEvent("touchstart", target_pointer_map, event);
-  OnPointerDown(event);
+  OnPointerDown();
 }
 
 void PlatformEventHandler::HandlePointerMove(PlatformPointerEvent& event) {
