@@ -2,6 +2,8 @@
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
+#include "core/runtime/js/jsi/v8/v8_isolate_wrapper_impl.h"
+
 #include <chrono>
 #include <memory>
 #include <string>
@@ -16,6 +18,29 @@ namespace lynx {
 namespace runtime {
 namespace js {
 namespace test {
+
+TEST(V8IsolateWrapperImplTest, ExecutionControlRejectsUninitializedIsolate) {
+  V8IsolateInstanceImpl vm;
+  EXPECT_FALSE(vm.CaptureJavaScriptStack([](std::string) { FAIL(); }));
+  EXPECT_FALSE(vm.TerminateJavaScriptExecution());
+}
+
+TEST(V8IsolateWrapperImplTest, ExecutionControlRejectsDeadIsolate) {
+  fml::MessageLoop::EnsureInitializedForCurrentThread();
+  V8Runtime runtime;
+  auto vm =
+      std::static_pointer_cast<V8IsolateInstance>(runtime.createVM(nullptr));
+  auto* isolate = vm->Isolate();
+  isolate->SetFatalErrorHandler([](const char*, const char*) {});
+  {
+    v8::Isolate::Scope isolate_scope(isolate);
+    v8::MaybeLocal<v8::Object> empty;
+    empty.ToLocalChecked();
+  }
+  ASSERT_TRUE(isolate->IsDead());
+  EXPECT_FALSE(vm->CaptureJavaScriptStack([](std::string) { FAIL(); }));
+  EXPECT_FALSE(vm->TerminateJavaScriptExecution());
+}
 
 TEST(V8IsolateWrapperImplTest, AsyncWebAssemblyInstantiationCompletes) {
   using namespace std::chrono_literals;

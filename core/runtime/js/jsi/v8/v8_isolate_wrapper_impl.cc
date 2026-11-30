@@ -262,7 +262,7 @@ v8::Isolate* V8IsolateInstanceImpl::Isolate() const { return isolate_; }
 
 bool V8IsolateInstanceImpl::CaptureJavaScriptStack(
     base::MoveOnlyClosure<void, std::string> callback) {
-  if (isolate_ == nullptr) return false;
+  if (isolate_ == nullptr || isolate_->IsDead()) return false;
   isolate_->RequestInterrupt(
       CaptureStackInterrupt,
       new base::MoveOnlyClosure<void, std::string>(std::move(callback)));
@@ -270,7 +270,7 @@ bool V8IsolateInstanceImpl::CaptureJavaScriptStack(
 }
 
 bool V8IsolateInstanceImpl::TerminateJavaScriptExecution() {
-  if (isolate_ == nullptr) return false;
+  if (isolate_ == nullptr || isolate_->IsDead()) return false;
   isolate_->TerminateExecution();
   return true;
 }
