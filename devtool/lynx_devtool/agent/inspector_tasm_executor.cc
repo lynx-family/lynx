@@ -1677,27 +1677,29 @@ void InspectorTasmExecutor::SetAttributesAsText(
 
 // This protocol has not been implemented yet
 void InspectorTasmExecutor::MarkUndoableState(
-    const std::shared_ptr<lynx::devtool::MessageSender>& sender,
-    const Json::Value& message) {
-  Json::Value response(Json::ValueType::objectValue);
-  Json::Value content(Json::ValueType::objectValue);
-  response["result"] = content;
-  response["id"] = message["id"].asInt64();
-  sender->SendMessage("CDP", response);
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value&) {
+  responder->SendSuccess();
 }
 
 void InspectorTasmExecutor::PushNodesByBackendIdsToFrontend(
-    const std::shared_ptr<lynx::devtool::MessageSender>& sender,
-    const Json::Value& message) {
-  Json::Value response(Json::ValueType::objectValue);
-  Json::Value content(Json::ValueType::objectValue);
-  Json::Value nodeIds(Json::ValueType::arrayValue);
-  Json::Value params = message["params"];
-  nodeIds = params["backendNodeIds"];
-  content["nodeIds"] = nodeIds;
-  response["result"] = content;
-  response["id"] = message["id"].asInt64();
-  sender->SendMessage("CDP", response);
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  if (!params.isObject() || !params["backendNodeIds"].isArray()) {
+    responder->SendError(CDPErrorCode::InvalidParams,
+                         "backendNodeIds must be an array");
+    return;
+  }
+  const auto& backend_ids = params["backendNodeIds"];
+  for (const auto& backend_id : backend_ids) {
+    int id = 0;
+    if (!ReadIntParam(backend_id, id) || id < 0) {
+      responder->SendError(CDPErrorCode::InvalidParams,
+                           "backendNodeIds must contain non-negative integers");
+      return;
+    }
+  }
+  Json::Value result(Json::objectValue);
+  result["nodeIds"] = backend_ids;
+  responder->SendSuccess(std::move(result));
 }
 
 // This protocol has not been implemented yet
@@ -1744,82 +1746,71 @@ void InspectorTasmExecutor::SetOuterHTML(
 }
 
 void InspectorTasmExecutor::SetInspectedNode(
-    const std::shared_ptr<lynx::devtool::MessageSender>& sender,
-    const Json::Value& message) {
-  Json::Value response(Json::ValueType::objectValue);
-  Json::Value content(Json::ValueType::objectValue);
-  response["result"] = content;
-  response["id"] = message["id"].asInt64();
-  sender->SendMessage("CDP", response);
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value&) {
+  responder->SendSuccess();
 }
 
 void InspectorTasmExecutor::PerformSearch(
-    const std::shared_ptr<lynx::devtool::MessageSender>& sender,
-    const Json::Value& message) {
-  Json::Value response(Json::ValueType::objectValue);
-  Json::Value content(Json::ValueType::objectValue);
-  Json::Value params = message["params"];
-  std::string query = params["query"].asString();
-  std::string searchId = std::to_string(lynx::base::CurrentTimeMilliseconds());
-  std::vector<int> searchResults;
-  ElementHelper::PerformSearchFromNode(element_root_, query, searchResults);
-  search_results_[searchId] = searchResults;
-  content["searchId"] = searchId;
-  content["resultCount"] = static_cast<int>(searchResults.size());
-  response["result"] = content;
-  response["id"] = message["id"].asInt64();
-  sender->SendMessage("CDP", response);
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  std::string query;
+  if (!params.isObject() || !ReadStringParam(params["query"], query)) {
+    responder->SendError(CDPErrorCode::InvalidParams, "query must be a string");
+    return;
+  }
+  std::string search_id = std::to_string(lynx::base::CurrentTimeMilliseconds());
+  std::vector<int> search_results;
+  if (element_root_) {
+    ElementHelper::PerformSearchFromNode(element_root_, query, search_results);
+  }
+  Json::Value result(Json::objectValue);
+  result["searchId"] = search_id;
+  result["resultCount"] = static_cast<int>(search_results.size());
+  search_results_[search_id] = std::move(search_results);
+  responder->SendSuccess(std::move(result));
 }
 
 void InspectorTasmExecutor::GetSearchResults(
-    const std::shared_ptr<lynx::devtool::MessageSender>& sender,
-    const Json::Value& message) {
-  Json::Value response(Json::ValueType::objectValue);
-  Json::Value content(Json::ValueType::objectValue);
-  Json::Value params = message["params"];
-  std::string searchId = params["searchId"].asString();
-  int fromIndex = params["fromIndex"].asInt();
-  int toIndex = params["toIndex"].asInt();
-  Json::Value nodeIds(Json::ValueType::arrayValue);
-  auto iter = search_results_.find(searchId);
-  if (iter != search_results_.end()) {
-    std::vector<int> searchResults = iter->second;
-    for (int index = fromIndex; index < toIndex; ++index) {
-      if (index >= static_cast<int>(searchResults.size())) {
-        break;
-      }
-      nodeIds.append(Json::Value(searchResults[index]));
-    }
-    content["nodeIds"] = nodeIds;
-    response["result"] = content;
-  } else {
-    Json::Value error(Json::ValueType::objectValue);
-    error["code"] = 32000;
-    error["message"] = "SearchId not found.";
-    response["error"] = error;
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  std::string search_id;
+  int from_index = 0;
+  int to_index = 0;
+  if (!params.isObject() || !ReadStringParam(params["searchId"], search_id) ||
+      !ReadIntParam(params["fromIndex"], from_index) ||
+      !ReadIntParam(params["toIndex"], to_index) || from_index < 0 ||
+      to_index < from_index) {
+    responder->SendError(CDPErrorCode::InvalidParams,
+                         "Invalid DOM search range");
+    return;
   }
-  response["id"] = message["id"].asInt64();
-  sender->SendMessage("CDP", response);
+  auto iter = search_results_.find(search_id);
+  if (iter == search_results_.end()) {
+    responder->SendError(CDPErrorCode::ServerError, "SearchId not found.");
+    return;
+  }
+  const auto& search_results = iter->second;
+  Json::Value node_ids(Json::arrayValue);
+  for (size_t i = from_index;
+       i < static_cast<size_t>(to_index) && i < search_results.size(); ++i) {
+    node_ids.append(search_results[i]);
+  }
+  Json::Value result(Json::objectValue);
+  result["nodeIds"] = std::move(node_ids);
+  responder->SendSuccess(std::move(result));
 }
 
 void InspectorTasmExecutor::DiscardSearchResults(
-    const std::shared_ptr<lynx::devtool::MessageSender>& sender,
-    const Json::Value& message) {
-  Json::Value response(Json::ValueType::objectValue);
-  Json::Value content(Json::ValueType::objectValue);
-  Json::Value params = message["params"];
-  std::string searchId = params["searchId"].asString();
-  if (search_results_.find(searchId) != search_results_.end()) {
-    search_results_.erase(searchId);
-    response["result"] = content;
-  } else {
-    Json::Value error(Json::ValueType::objectValue);
-    error["code"] = 32000;
-    error["message"] = "SearchId not found.";
-    response["error"] = error;
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  std::string search_id;
+  if (!params.isObject() || !ReadStringParam(params["searchId"], search_id)) {
+    responder->SendError(CDPErrorCode::InvalidParams,
+                         "searchId must be a string");
+    return;
   }
-  response["id"] = message["id"].asInt64();
-  sender->SendMessage("CDP", response);
+  if (search_results_.erase(search_id) == 0) {
+    responder->SendError(CDPErrorCode::ServerError, "SearchId not found.");
+    return;
+  }
+  responder->SendSuccess();
 }
 
 void InspectorTasmExecutor::GetOriginalNodeIndex(

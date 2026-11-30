@@ -6,7 +6,6 @@
 #define DEVTOOL_LYNX_DEVTOOL_AGENT_DOMAIN_AGENT_INSPECTOR_DOM_AGENT_NG_H_
 
 #include <memory>
-#include <unordered_map>
 
 #include "devtool/base_devtool/native/public/cdp_domain_agent_base.h"
 #include "devtool/lynx_devtool/agent/lynx_devtool_mediator.h"
@@ -91,7 +90,6 @@ class InspectorDOMAgentNG : public CDPDomainAgentBase {
   void GetOriginalNodeSourceInfo(const std::shared_ptr<MessageSender>& sender,
                                  const Json::Value& message);
 
-  std::unordered_map<uint64_t, std::vector<int>> search_results_;
   std::map<std::string, DOMAgentMethod> functions_map_;
   std::shared_ptr<LynxDevToolMediator> devtool_mediator_;
 };

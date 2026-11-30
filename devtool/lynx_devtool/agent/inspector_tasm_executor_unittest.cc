@@ -2799,7 +2799,9 @@ TEST_F(InspectorTasmExecutorTest, SearchProtocolUsesStringSearchIdCase) {
   Json::Value perform_search_message(Json::ValueType::objectValue);
   perform_search_message["id"] = 1;
   perform_search_message["params"]["query"] = "view";
-  element_executor_->PerformSearch(message_sender_, perform_search_message);
+  element_executor_->PerformSearch(
+      std::make_shared<devtool::CDPResponder>(message_sender_, 1),
+      perform_search_message["params"]);
 
   Json::Reader reader;
   Json::Value perform_search_response;
@@ -2817,8 +2819,9 @@ TEST_F(InspectorTasmExecutorTest, SearchProtocolUsesStringSearchIdCase) {
   get_search_results_message["params"]["searchId"] = search_id;
   get_search_results_message["params"]["fromIndex"] = 0;
   get_search_results_message["params"]["toIndex"] = 1;
-  element_executor_->GetSearchResults(message_sender_,
-                                      get_search_results_message);
+  element_executor_->GetSearchResults(
+      std::make_shared<devtool::CDPResponder>(message_sender_, 2),
+      get_search_results_message["params"]);
 
   Json::Value get_search_results_response;
   is_valid = reader.parse(
@@ -2831,8 +2834,9 @@ TEST_F(InspectorTasmExecutorTest, SearchProtocolUsesStringSearchIdCase) {
   Json::Value discard_search_results_message(Json::ValueType::objectValue);
   discard_search_results_message["id"] = 3;
   discard_search_results_message["params"]["searchId"] = search_id;
-  element_executor_->DiscardSearchResults(message_sender_,
-                                          discard_search_results_message);
+  element_executor_->DiscardSearchResults(
+      std::make_shared<devtool::CDPResponder>(message_sender_, 3),
+      discard_search_results_message["params"]);
 
   Json::Value discard_search_results_response;
   is_valid = reader.parse(
@@ -2842,15 +2846,17 @@ TEST_F(InspectorTasmExecutorTest, SearchProtocolUsesStringSearchIdCase) {
   EXPECT_TRUE(discard_search_results_response.isMember("result"));
 
   get_search_results_message["id"] = 4;
-  element_executor_->GetSearchResults(message_sender_,
-                                      get_search_results_message);
+  element_executor_->GetSearchResults(
+      std::make_shared<devtool::CDPResponder>(message_sender_, 4),
+      get_search_results_message["params"]);
   Json::Value get_after_discard_response;
   is_valid = reader.parse(
       devtool::MockReceiver::GetInstance().received_message_.second,
       get_after_discard_response);
   EXPECT_TRUE(is_valid);
   EXPECT_TRUE(get_after_discard_response.isMember("error"));
-  EXPECT_EQ(get_after_discard_response["error"]["code"], 32000);
+  EXPECT_EQ(get_after_discard_response["error"]["code"],
+            static_cast<int>(devtool::CDPErrorCode::ServerError));
 }
 
 }  // namespace testing

@@ -109,6 +109,7 @@ class InspectorDOMAgentNGTest : public ::testing::Test {
 
   Json::Value DispatchOnTasm(const char* method, const Json::Value& params,
                              int64_t id = 1) {
+    MockReceiver::GetInstance().ResetAll();
     Json::Value message(Json::objectValue);
     message["id"] = Json::Int64(id);
     message["method"] = method;
@@ -269,6 +270,69 @@ TEST_F(InspectorDOMAgentNGTest, LookupsRejectInvalidParamsAndReportNoMatch) {
        {"DOM.getAttributes", "DOM.getOuterHTML", "DOM.getOriginalNodeIndex",
         "DOM.getOriginalNodeSourceInfo"}) {
     EXPECT_EQ(DispatchOnTasm(method, params)["result"],
+              Json::Value(Json::objectValue))
+        << method;
+  }
+}
+
+TEST_F(InspectorDOMAgentNGTest, SearchValidatesRangeAndDiscardsResults) {
+  auto root = manager_->CreateFiberElement("text");
+  ElementInspector::InitForInspector(std::make_tuple(root.get()));
+  element_executor_->element_root_ = root.get();
+
+  Json::Value params(Json::objectValue);
+  params["query"] = 123;
+  EXPECT_EQ(DispatchOnTasm("DOM.performSearch", params)["error"]["code"],
+            static_cast<int>(CDPErrorCode::InvalidParams));
+  params["query"] = "text";
+  auto search = DispatchOnTasm("DOM.performSearch", params)["result"];
+  ASSERT_TRUE(search["searchId"].isString());
+  ASSERT_EQ(search["resultCount"], 1);
+
+  params.clear();
+  params["searchId"] = search["searchId"];
+  params["fromIndex"] = -1;
+  params["toIndex"] = 1;
+  EXPECT_EQ(DispatchOnTasm("DOM.getSearchResults", params)["error"]["code"],
+            static_cast<int>(CDPErrorCode::InvalidParams));
+  params["fromIndex"] = 2;
+  EXPECT_EQ(DispatchOnTasm("DOM.getSearchResults", params)["error"]["code"],
+            static_cast<int>(CDPErrorCode::InvalidParams));
+  params["fromIndex"] = 0;
+  params["toIndex"] = 10;
+  auto node_ids =
+      DispatchOnTasm("DOM.getSearchResults", params)["result"]["nodeIds"];
+  ASSERT_EQ(node_ids.size(), 1u);
+  EXPECT_EQ(node_ids[0], ElementInspector::NodeId(root.get()));
+  EXPECT_TRUE(
+      DispatchOnTasm("DOM.discardSearchResults", params)["result"].isObject());
+  for (const auto* method :
+       {"DOM.getSearchResults", "DOM.discardSearchResults"}) {
+    EXPECT_EQ(DispatchOnTasm(method, params)["error"]["code"],
+              static_cast<int>(CDPErrorCode::ServerError))
+        << method;
+  }
+}
+
+TEST_F(InspectorDOMAgentNGTest, BackendNodeIdsKeepOrderAndRejectInvalidValues) {
+  constexpr auto method = "DOM.pushNodesByBackendIdsToFrontend";
+  Json::Value params(Json::objectValue);
+  EXPECT_EQ(DispatchOnTasm(method, params)["error"]["code"],
+            static_cast<int>(CDPErrorCode::InvalidParams));
+  Json::Value node_ids(Json::arrayValue);
+  node_ids.append(3);
+  node_ids.append(0);
+  node_ids.append(3);
+  params["backendNodeIds"] = node_ids;
+  EXPECT_EQ(DispatchOnTasm(method, params)["result"]["nodeIds"], node_ids);
+  params["backendNodeIds"].append("not an id");
+  EXPECT_EQ(DispatchOnTasm(method, params)["error"]["code"],
+            static_cast<int>(CDPErrorCode::InvalidParams));
+}
+
+TEST_F(InspectorDOMAgentNGTest, UndoAndInspectedNodeKeepEmptyAcknowledgments) {
+  for (const auto* method : {"DOM.markUndoableState", "DOM.setInspectedNode"}) {
+    EXPECT_EQ(DispatchOnTasm(method, {})["result"],
               Json::Value(Json::objectValue))
         << method;
   }
