@@ -7723,6 +7723,7 @@ public class com::lynx::tasm::LynxView : com.lynx.tasm.behavior.ui.UIBody.UIBody
   public boolean com.lynx.tasm.LynxView.dispatchTransferCreate( @NonNull String id, @NonNull UITransfer owner, @NonNull View view);
   public void com.lynx.tasm.LynxView.dispatchTransferDatasetUpdate(@NonNull View view, @Nullable ReadableMap dataset);
   public void com.lynx.tasm.LynxView.dispatchTransferRemove(@NonNull String id, @NonNull View view);
+  public long com.lynx.tasm.LynxView.getLynxShellHandle();
   public void com.lynx.tasm.LynxView.reloadAndInit();
   public Object com.lynx.tasm.LynxView.getTag();
   public boolean com.lynx.tasm.LynxView.isAccessibilityDisabled();

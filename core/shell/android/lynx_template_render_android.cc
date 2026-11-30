@@ -522,6 +522,7 @@ void OnLynxEngineCreated(JNIEnv* env, jclass jcaller, jlong ptr,
                          jlong uiDelegatePtr) {
   auto shell = reinterpret_cast<LynxShell*>(ptr);
   auto ui_delegate = reinterpret_cast<lynx::tasm::UIDelegate*>(uiDelegatePtr);
+  shell->SetPlatformUIDelegate(*ui_delegate);
   auto runtime_proxy = std::make_shared<lynx::shell::LynxBTSRuntimeProxyImpl>(
       shell->GetRuntimeActor());
   auto engine_proxy = std::make_shared<lynx::shell::LynxEngineProxyImpl>(

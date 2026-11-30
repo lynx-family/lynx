@@ -87,6 +87,10 @@ if (!enable_unittests) {
   ]
 }
 
+if (is_android || is_ios) {
+  shell_shared_sources += [ "lynx_platform_view_capi.cc" ]
+}
+
 if (is_android) {
   shell_shared_sources += [
     "android/javascript_execution_callback_android.cc",

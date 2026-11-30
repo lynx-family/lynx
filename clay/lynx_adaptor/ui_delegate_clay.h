@@ -11,13 +11,15 @@
 #include <utility>
 #include <vector>
 
+#include "base/include/fml/memory/weak_ptr.h"
 #include "clay/lynx_adaptor/lynx_event_dispatcher.h"
 #include "core/public/lynx_resource_loader.h"
 #include "core/public/ui_delegate.h"
 
 namespace clay {
+class PlatformView;
 class ViewContext;
-}
+}  // namespace clay
 
 namespace lynx {
 namespace tasm {
@@ -87,10 +89,16 @@ class UIDelegateClay : public UIDelegate {
 
   bool EnableNativeList() const override { return true; }
 
+  void SetPlatformView(fml::WeakPtr<clay::PlatformView> platform_view) {
+    platform_view_ = std::move(platform_view);
+  }
+  void* GetPlatformViewSharedImageSink() override;
+
   clay::ViewContext* GetViewContext() const { return view_context_; }
 
  private:
   clay::ViewContext* view_context_;
+  fml::WeakPtr<clay::PlatformView> platform_view_;
   std::unique_ptr<runtime::NativeModuleFactory> module_factory_;
   std::shared_ptr<base::VSyncMonitorPlatformImpl> vsync_monitor_platform_impl_;
   std::unique_ptr<clay::LynxEventDispatcher> event_dispatcher_;

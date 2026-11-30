@@ -1889,6 +1889,14 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
   return _lynxEngineProxy;
 }
 
+- (void*)lynxShellHandle {
+  if (_isDestroyed || !shell_ || shell_->IsDestroyed() ||
+      (_lynxEngine && ![_lynxEngine isRunOnCurrentTemplateRender:self])) {
+    return nullptr;
+  }
+  return shell_.get();
+}
+
 - (BOOL)enableLayoutOnly {
   return _enableLayoutOnly;
 }
