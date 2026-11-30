@@ -118,6 +118,22 @@ LYNX_CAPI_EXPORT void lynx_view_update_screen_metrics_v2(lynx_view_t* view,
 LYNX_CAPI_EXPORT void lynx_view_set_font_scale_v2(lynx_view_t* view,
                                                   float font_scale);
 
+typedef int32_t lynx_extra_timing_key_t;
+enum {
+  kLynxExtraTimingUnknown = -1,
+  kLynxExtraTimingOpenTime = 1,
+  kLynxExtraTimingContainerInitStart = 2,
+  kLynxExtraTimingContainerInitEnd = 3,
+  kLynxExtraTimingPrepareTemplateStart = 4,
+  kLynxExtraTimingPrepareTemplateEnd = 5,
+};
+
+// Records a positive Unix timestamp in milliseconds for a known key.
+// Has no effect in embedded mode.
+LYNX_CAPI_EXPORT void lynx_view_set_extra_timing(lynx_view_t* view,
+                                                 lynx_extra_timing_key_t key,
+                                                 int64_t timestamp_ms);
+
 // Set the parent window of the LynxView.
 LYNX_CAPI_EXPORT void lynx_view_set_parent(lynx_view_t*, NativeWindow parent);
 

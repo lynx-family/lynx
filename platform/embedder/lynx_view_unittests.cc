@@ -6,6 +6,7 @@
 #include <memory>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "base/include/fml/message_loop.h"
@@ -348,6 +349,33 @@ TEST_F(LynxViewTest, GlobalEventValueValidatesArgumentsAndAcceptsEmptyArray) {
   EXPECT_EQ(
       lynx_view_send_global_event_with_value(view_->Impl(), "event", invalid),
       0);
+}
+
+TEST_F(LynxViewTest, RecordsExtraTimingByKey) {
+  BuildView();
+  auto* view = view_->Impl();
+  auto extra = [&] {
+    return view->lynx_template_renderer->GetAllTimingInfo().GetProperty(
+        "extra_timing");
+  };
+  int64_t timestamp_ms = 1700000000000;
+  lynx_view_set_extra_timing(
+      view, std::numeric_limits<lynx_extra_timing_key_t>::max(), timestamp_ms);
+  lynx_view_set_extra_timing(view, kLynxExtraTimingOpenTime, 0);
+  lynx_view_set_extra_timing(view, kLynxExtraTimingPrepareTemplateEnd, -1);
+  EXPECT_EQ(extra().GetLength(), 0);
+
+  const std::pair<lynx_extra_timing_key_t, const char*> marks[] = {
+      {kLynxExtraTimingOpenTime, "open_time"},
+      {kLynxExtraTimingContainerInitStart, "container_init_start"},
+      {kLynxExtraTimingContainerInitEnd, "container_init_end"},
+      {kLynxExtraTimingPrepareTemplateStart, "prepare_template_start"},
+      {kLynxExtraTimingPrepareTemplateEnd, "prepare_template_end"},
+  };
+  for (const auto& [key, name] : marks) {
+    lynx_view_set_extra_timing(view, key, ++timestamp_ms);
+    EXPECT_EQ(extra().GetProperty(name).Number(), timestamp_ms) << name;
+  }
 }
 
 TEST_F(LynxViewTest, FontScaleV2UpdatesEngineAndPreservesLegacyBehavior) {
