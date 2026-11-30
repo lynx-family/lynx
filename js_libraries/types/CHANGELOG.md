@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Unreleased
+
+- Add the `harmony-use-foreground-filter` boolean attribute for isolating CSS filters from the backdrop on HarmonyOS API 21 and later.
+
 ## 4.6.2
 
 - Add map camera and custom map marker props and UI methods on iOS, Android, and Harmony.

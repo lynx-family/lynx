@@ -16,6 +16,7 @@ const std::set<std::string>& ComponentAttributes::GetAttrNames() {
       "clip-radius",
       "consume-slide-event",
       "overlap",
+      "harmony-use-foreground-filter",
       "user-interaction-enabled",
       "native-interaction-enabled",
       "block-native-event",

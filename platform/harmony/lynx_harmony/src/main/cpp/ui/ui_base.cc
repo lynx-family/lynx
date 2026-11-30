@@ -43,6 +43,7 @@
 #include "platform/harmony/lynx_harmony/src/main/cpp/gesture/handler/base_gesture_handler.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/lynx_context.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/renderer/lynx_renderer.h"
+#include "platform/harmony/lynx_harmony/src/main/cpp/ui/base/foreground_filter.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/base/node_manager.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/ui_frame.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/ui_list.h"
@@ -58,6 +59,24 @@
 namespace lynx {
 namespace tasm {
 namespace harmony {
+
+bool UIBase::SetCrossLanguageAttributeAccess(ArkUI_NodeHandle node,
+                                             bool enabled) {
+  auto* api = base::harmony::GetHarmonyCompatFunctionsHandler();
+  if (!api) {
+    return false;
+  }
+  auto* option = api->oh_create_cross_language_option_func();
+  if (!option) {
+    return false;
+  }
+  api->oh_set_cross_language_option_set_attribute_setting_status_func(option,
+                                                                      enabled);
+  const auto result =
+      api->oh_set_node_utils_set_cross_language_option_func(node, option);
+  api->oh_destroy_cross_language_option_func(option);
+  return result == 0;
+}
 
 constexpr uint32_t kFlagFrameChanged = 1;
 constexpr uint32_t kFlagFrameSizeChanged = 1 << 1;
@@ -121,6 +140,7 @@ std::unordered_map<std::string, UIBase::PropSetter> UIBase::prop_setters_ = {
     {"overflow", &UIBase::SetOverflow},
     {"opacity", &UIBase::SetOpacity},
     {"overlap", &UIBase::SetOverlap},
+    {"harmony-use-foreground-filter", &UIBase::SetUseForegroundFilter},
     {"visibility", &UIBase::SetVisibility},
     {"image-rendering", &UIBase::SetImageRendering},
     {"border-width", &UIBase::SetBorderWidth},
@@ -348,13 +368,27 @@ void UIBase::CustomEventReceiver(ArkUI_NodeCustomEvent* event) {
     return;
   }
   ArkUI_NodeCustomEventType type = OH_ArkUI_NodeCustomEvent_GetEventType(event);
-  if (type == ARKUI_NODE_CUSTOM_EVENT_ON_DRAW) {
-    auto event_node = OH_ArkUI_NodeCustomEvent_GetNodeHandle(event);
+  if (type == ARKUI_NODE_CUSTOM_EVENT_ON_DRAW ||
+      type == ARKUI_NODE_CUSTOM_EVENT_ON_OVERLAY_DRAW) {
+    const auto source_node = OH_ArkUI_NodeCustomEvent_GetNodeHandle(event);
+    const auto* filter = ui->foreground_filter_.get();
+    // The inner paint node takes over drawing so the filter covers the output.
+    if (filter && source_node == ui->draw_node_) {
+      return;
+    }
+    // Draw callbacks expect the outer draw node handle even on the paint
+    // canvas.
+    const auto callback_node =
+        filter && source_node == filter->Paint() ? ui->draw_node_ : source_node;
     ArkUI_DrawContext* context =
         OH_ArkUI_NodeCustomEvent_GetDrawContextInDraw(event);
-    ui->OnDraw(reinterpret_cast<OH_Drawing_Canvas*>(
-                   OH_ArkUI_DrawContext_GetCanvas(context)),
-               event_node);
+    auto* canvas = reinterpret_cast<OH_Drawing_Canvas*>(
+        OH_ArkUI_DrawContext_GetCanvas(context));
+    if (type == ARKUI_NODE_CUSTOM_EVENT_ON_DRAW) {
+      ui->OnDraw(canvas, callback_node);
+    } else {
+      ui->OnOverlayDraw(canvas, callback_node);
+    }
   } else if (type == ARKUI_NODE_CUSTOM_EVENT_ON_MEASURE) {
     auto layout_constraint =
         OH_ArkUI_NodeCustomEvent_GetLayoutConstraintInMeasure(event);
@@ -368,13 +402,6 @@ void UIBase::CustomEventReceiver(ArkUI_NodeCustomEvent* event) {
     ui->OnDrawBehind(reinterpret_cast<OH_Drawing_Canvas*>(
                          OH_ArkUI_DrawContext_GetCanvas(context)),
                      event_node);
-  } else if (type == ARKUI_NODE_CUSTOM_EVENT_ON_OVERLAY_DRAW) {
-    auto event_node = OH_ArkUI_NodeCustomEvent_GetNodeHandle(event);
-    ArkUI_DrawContext* context =
-        OH_ArkUI_NodeCustomEvent_GetDrawContextInDraw(event);
-    ui->OnOverlayDraw(reinterpret_cast<OH_Drawing_Canvas*>(
-                          OH_ArkUI_DrawContext_GetCanvas(context)),
-                      event_node);
   }
 }
 
@@ -531,7 +558,15 @@ void UIBase::FrameDidChanged() {
   if (renderer_) renderer_->UpdateRenderNodeOrder();
 }
 
+void UIBase::DestroyForegroundFilter() {
+  if (foreground_filter_) {
+    foreground_filter_->Detach(draw_node_, Node());
+    foreground_filter_.reset();
+  }
+}
+
 void UIBase::Destroy() {
+  DestroyForegroundFilter();
   DestroyDrawNode();
   if (CanDrawBehind()) {
     NodeManager::Instance().UnregisterNodeCustomEvent(
@@ -1450,7 +1485,8 @@ void UIBase::Invalidate() {
     renderer_->InvalidateRenderNodes();
   }
   if (draw_node_) {
-    NodeManager::Instance().Invalidate(draw_node_);
+    NodeManager::Instance().Invalidate(
+        foreground_filter_ ? foreground_filter_->Paint() : draw_node_);
   }
   if (node_type_ == ARKUI_NODE_CUSTOM || (CanDrawBehind() && renderer_)) {
     NodeManager::Instance().Invalidate(node_);
@@ -1487,7 +1523,8 @@ void UIBase::OnDrawBehind(OH_Drawing_Canvas* canvas, ArkUI_NodeHandle node) {
                      !fragment_content_clip_path_.empty())) {
     return;
   }
-  if (background_drawable_) {
+  if (background_drawable_ && !foreground_filter_ &&
+      !draw_node_created_for_filter_) {
     background_drawable_->Render(canvas);
   }
   if (renderer_) {
@@ -1863,59 +1900,147 @@ void UIBase::SetBoxShadow(const lepus::Value& value) {
   background_drawable_->SetBoxShadow(value);
 }
 
-void UIBase::SetFilter(const lepus::Value& value) {
-  const auto filter_node = renderer_ ? DrawNode() : node_;
-  if (value.IsNil()) {
-    NodeManager::Instance().ResetAttribute(filter_node, NODE_GRAY_SCALE);
-    NodeManager::Instance().ResetAttribute(filter_node, NODE_BLUR);
-    NodeManager::Instance().ResetAttribute(filter_node, NODE_BRIGHTNESS);
-    NodeManager::Instance().ResetAttribute(filter_node, NODE_CONTRAST);
-    has_set_filter_ = false;
+static constexpr ArkUI_NodeAttributeType kNativeFilterTypes[] = {
+    NODE_GRAY_SCALE, NODE_BLUR, NODE_BRIGHTNESS, NODE_CONTRAST,
+    NODE_SATURATION};
+
+static void ClearNativeFilters(ArkUI_NodeHandle target) {
+  for (auto type : kNativeFilterTypes) {
+    NodeManager::Instance().ResetAttribute(target, type);
+  }
+}
+
+ArkUI_NodeHandle UIBase::NativeFilterTarget() const {
+  return renderer_ ? DrawNode() : Node();
+}
+
+void UIBase::ClearNativeFiltersIfNeeded(ArkUI_NodeHandle previous_target) {
+  has_native_filter_ = false;
+  if (!needs_native_filter_clear_) {
     return;
   }
-  has_set_filter_ = true;
-  const auto& val_array = value.Array();
-  const starlight::FilterType type =
-      static_cast<starlight::FilterType>(value.Array()->get(0).Number());
-  double amount = 0;
+  const auto current_target = NativeFilterTarget();
+  if (previous_target && previous_target != current_target) {
+    ClearNativeFilters(previous_target);
+  }
+  ClearNativeFilters(current_target);
+  needs_native_filter_clear_ = false;
+}
+
+bool UIBase::TryApplyForegroundFilter() {
+  if (!foreground_filter_) {
+    const auto previous_target = NativeFilterTarget();
+    foreground_filter_ = ForegroundFilter::Mount(*this, requested_filter_type_,
+                                                 requested_filter_amount_);
+    if (!foreground_filter_) {
+      return false;
+    }
+    ClearNativeFiltersIfNeeded(previous_target);
+    NodeManager::Instance().Invalidate(draw_node_);
+    Invalidate();
+  }
+  return foreground_filter_->Apply(requested_filter_type_,
+                                   requested_filter_amount_);
+}
+
+void UIBase::SetUseForegroundFilter(const lepus::Value& value) {
+  if (use_foreground_filter_) {
+    return;
+  }
+  use_foreground_filter_ =
+      value.IsBool() ? value.Bool()
+                     : value.IsString() && value.String().IsEqual("true");
+  if (use_foreground_filter_) {
+    ApplyFilter();
+  }
+}
+
+void UIBase::ApplyFilter() {
+  if (!use_foreground_filter_) {
+    ApplyNativeFilter(NativeFilterTarget());
+    return;
+  }
+  const bool has_value = filter_presence_ == FilterPresence::kValue;
+  if (has_value && TryApplyForegroundFilter()) {
+    return;
+  }
+  if (foreground_filter_) {
+    DestroyForegroundFilter();
+    NodeManager::Instance().InsertNode(draw_node_, Node(), 0);
+    Invalidate();
+  }
+  if (!has_value) {
+    ClearNativeFiltersIfNeeded();
+    return;
+  }
+  ApplyNativeFilter(NativeFilterTarget());
+}
+
+void UIBase::ApplyNativeFilter(ArkUI_NodeHandle target) {
+  auto& manager = NodeManager::Instance();
+  has_native_filter_ = filter_presence_ != FilterPresence::kRemoved;
+  const bool active = filter_presence_ == FilterPresence::kValue;
+  if (!active || requested_filter_type_ == NODE_BLUR) {
+    manager.ResetAttribute(target, NODE_GRAY_SCALE);
+  }
+  if (!active || requested_filter_type_ == NODE_GRAY_SCALE) {
+    manager.ResetAttribute(target, NODE_BLUR);
+  }
+  if (filter_presence_ == FilterPresence::kRemoved) {
+    manager.ResetAttribute(target, NODE_BRIGHTNESS);
+    manager.ResetAttribute(target, NODE_CONTRAST);
+  }
+  if (active) {
+    needs_native_filter_clear_ = true;
+    manager.SetAttributeWithNumberValue(target, requested_filter_type_,
+                                        requested_filter_amount_);
+  }
+}
+
+void UIBase::SetFilter(const lepus::Value& value) {
+  using starlight::FilterType;
+  const auto type =
+      value.IsNil() ? FilterType::kNone
+                    : static_cast<FilterType>(value.Array()->get(0).Number());
+  double amount = 0.0;
+  std::optional<ArkUI_NodeAttributeType> attribute;
   switch (type) {
-    case starlight::FilterType::kNone:
-      NodeManager::Instance().ResetAttribute(filter_node, NODE_GRAY_SCALE);
-      NodeManager::Instance().ResetAttribute(filter_node, NODE_BLUR);
+    case FilterType::kNone:
       break;
-    case starlight::FilterType::kGrayscale:
-      amount = val_array->get(1).Number();
-      NodeManager::Instance().ResetAttribute(filter_node, NODE_BLUR);
-      NodeManager::Instance().SetAttributeWithNumberValue(
-          filter_node, NODE_GRAY_SCALE, amount);
+    case FilterType::kBlur:
+      amount = value.Array()->get(1).Number() * context_->ScaledDensity();
+      attribute = NODE_BLUR;
       break;
-    case starlight::FilterType::kBlur:
-      amount = val_array->get(1).Number();
-      NodeManager::Instance().ResetAttribute(filter_node, NODE_GRAY_SCALE);
-      NodeManager::Instance().SetAttributeWithNumberValue(
-          filter_node, NODE_BLUR, amount * context_->ScaledDensity());
+    case FilterType::kGrayscale:
+      amount = value.Array()->get(1).Number();
+      attribute = NODE_GRAY_SCALE;
       break;
-    case starlight::FilterType::kBrightness:
-      amount = val_array->get(1).Number();
-      amount = std::clamp(amount, 0.0, 3.0);
-      NodeManager::Instance().SetAttributeWithNumberValue(
-          filter_node, NODE_BRIGHTNESS, amount);
+    case FilterType::kBrightness:
+      amount = std::clamp(value.Array()->get(1).Number(), 0.0, 3.0);
+      attribute = NODE_BRIGHTNESS;
       break;
-    case starlight::FilterType::kContrast:
-      amount = val_array->get(1).Number();
-      amount = std::clamp(amount, 0.0, 3.0);
-      NodeManager::Instance().SetAttributeWithNumberValue(
-          filter_node, NODE_CONTRAST, amount);
+    case FilterType::kContrast:
+      amount = std::clamp(value.Array()->get(1).Number(), 0.0, 3.0);
+      attribute = NODE_CONTRAST;
       break;
-    case starlight::FilterType::kSaturate:
-      amount = val_array->get(1).Number();
-      amount = (amount < 0.0) ? 1.0 : ((amount > 3.0) ? 3.0 : amount);
-      NodeManager::Instance().SetAttributeWithNumberValue(
-          filter_node, NODE_SATURATION, amount);
+    case FilterType::kSaturate:
+      amount = value.Array()->get(1).Number();
+      amount = amount < 0.0 ? 1.0 : std::min(amount, 3.0);
+      attribute = NODE_SATURATION;
       break;
     default:
-      break;
+      return;
   }
+
+  if (attribute) {
+    filter_presence_ = FilterPresence::kValue;
+    requested_filter_type_ = *attribute;
+  } else {
+    filter_presence_ =
+        value.IsNil() ? FilterPresence::kRemoved : FilterPresence::kNone;
+  }
+  requested_filter_amount_ = amount;
+  ApplyFilter();
 }
 
 void UIBase::SetPointerEvents(const lepus::Value& value) {
@@ -2554,16 +2679,20 @@ void UIBase::DetachFromNodeContent() {
   }
 }
 
-void UIBase::InitDrawNode() {
+void UIBase::InitDrawNode(DrawNodeReason reason) {
+  const bool for_filter = reason == DrawNodeReason::kForegroundFilter;
   TRACE_EVENT(LYNX_TRACE_CATEGORY, UIBASE_INIT_DRAW_NODE);
   if (draw_node_) {
     return;
   }
   auto parent = NodeManager::Instance().GetParent(Node());
   if (parent || (node_content_ && node_content_->UI() == this) ||
-      fragment_owner_path_) {
+      fragment_owner_path_ || for_filter) {
     draw_node_ = NodeManager::Instance().CreateNode(ARKUI_NODE_CUSTOM);
-    if (!draw_node_) return;
+    if (!draw_node_) {
+      return;
+    }
+    draw_node_created_for_filter_ = for_filter;
     // register draw event
     NodeManager::Instance().AddNodeCustomEventReceiver(
         draw_node_, UIBase::CustomEventReceiver);
@@ -2582,7 +2711,7 @@ void UIBase::InitDrawNode() {
                                    draw_node_);
     }
     manager.InsertNode(draw_node_, Node(), 0);
-    if (renderer_) {
+    if (renderer_ || for_filter) {
       auto& manager = NodeManager::Instance();
       auto move_attribute = [&](ArkUI_NodeAttributeType type) {
         const auto* attribute = manager.GetAttribute(Node(), type);
@@ -2597,13 +2726,12 @@ void UIBase::InitDrawNode() {
         manager.SetAttribute(draw_node_, type, &item);
         manager.ResetAttribute(Node(), type);
       };
-      if (fragment_transform_) {
+      if (fragment_transform_ || (for_filter && has_transform_applied_)) {
         move_attribute(NODE_TRANSFORM_CENTER);
         move_attribute(NODE_TRANSFORM);
       }
-      if (has_set_filter_) {
-        for (auto type : {NODE_GRAY_SCALE, NODE_BLUR, NODE_BRIGHTNESS,
-                          NODE_CONTRAST, NODE_SATURATION}) {
+      if (renderer_ && has_native_filter_) {
+        for (auto type : kNativeFilterTypes) {
           move_attribute(type);
         }
       }
@@ -3711,25 +3839,9 @@ void UIBase::SetAccessibilityId(const lepus::Value& value) {
 }
 
 void UIBase::SetCrossLanguageOption(const lepus::Value& value) {
-  if (value.IsBool()) {
-    base::harmony::HarmonyCompatFunctionsHandler* handle =
-        base::harmony::GetHarmonyCompatFunctionsHandler();
-    if (handle == nullptr) {
-      LOGE("GetHarmonyCompatFunctionsHandler failed");
-      return;
-    }
-
-    ArkUI_CrossLanguageOption* option =
-        handle->oh_create_cross_language_option_func();
-    if (option == nullptr) {
-      LOGE("oh_create_cross_language_option_func failed");
-      return;
-    }
-    handle->oh_set_cross_language_option_set_attribute_setting_status_func(
-        option, value.Bool());
-    handle->oh_set_node_utils_set_cross_language_option_func(DrawNode(),
-                                                             option);
-    handle->oh_destroy_cross_language_option_func(option);
+  if (value.IsBool() &&
+      !SetCrossLanguageAttributeAccess(DrawNode(), value.Bool())) {
+    LOGE("Failed to set cross-language attribute access");
   }
 }
 
