@@ -1046,6 +1046,10 @@
   return [_templateRender getThreadStrategyForRender];
 }
 
+- (void*)getLynxShellHandle {
+  return NSThread.isMainThread ? [_templateRender lynxShellHandle] : nullptr;
+}
+
 - (LynxContext*)getLynxContext {
   return [_templateRender getLynxContext];
 }

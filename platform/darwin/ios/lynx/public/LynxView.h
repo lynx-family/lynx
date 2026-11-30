@@ -499,6 +499,12 @@
 
 - (nonnull LynxContext*)getLynxContext;
 
+/**
+ * Borrows the current C++ LynxShell pointer for the platform-view C API. Use it
+ * synchronously on the main thread while this view owns its renderer.
+ */
+- (void* _Nullable)getLynxShellHandle;
+
 - (LynxThreadStrategyForRender)getThreadStrategyForRender;
 
 - (BOOL)isLayoutFinish;

@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "clay/common/service/service_manager.h"
+#include "clay/gfx/shared_image/shared_image_sink.h"
 
 namespace clay {
 
@@ -62,6 +63,10 @@ void PlatformView::NotifySurfaceDestroyed() {
 }
 
 void PlatformView::ScheduleFrame() { delegate_.OnPlatformViewScheduleFrame(); }
+
+fml::RefPtr<SharedImageSink> PlatformView::GetAttachedSharedImageSink() {
+  return nullptr;
+}
 
 PointerDataDispatcherMaker PlatformView::GetDispatcherMaker() {
   return [](DefaultPointerDataDispatcher::Delegate& delegate) {
