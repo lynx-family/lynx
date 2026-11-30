@@ -811,7 +811,9 @@ LYNX_UI_METHOD(playSegment) {
 
 - (void)showLogBox:(NSDictionary *)params level:(NSString *)level {
   NSNumber *code = [params objectForKey:@(lynx::animax::EventKeys::kCode)];
-  NSString *message = [params objectForKey:@(lynx::animax::EventKeys::kMessage)];
+  // Composition-mode errors carry "message" instead of the legacy "msg".
+  NSString *message = [params objectForKey:@(lynx::animax::EventKeys::kMessage)]
+                          ?: [params objectForKey:@"message"];
   [self.context reportLynxError:[LynxError lynxErrorWithCode:code.intValue
                                                      message:message
                                                fixSuggestion:@""
