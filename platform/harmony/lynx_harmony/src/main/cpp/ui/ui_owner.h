@@ -123,6 +123,9 @@ class UIOwner {
 
   void CreateNodeContent(UIBase* ui) const;
   napi_value CreateFrameHost(napi_value native_frame, int sign) const;
+  // The returned handle is valid within the caller's active N-API handle scope.
+  napi_value CreateForegroundFilterHost(float radius_px,
+                                        int32_t stack_id) const;
 
   void AddUIToExposedMap(UIBase* ui, std::string unique_id,
                          lepus::Value extra_data, bool is_custom_event);

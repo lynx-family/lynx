@@ -504,6 +504,9 @@ void UIOwner::DestroyTarget(UIBase* target) {
   }
   target->OnDestroy();
   target->RemoveFromParent();
+  if (target != root_.get()) {
+    target->DestroyForegroundFilter();
+  }
   AddOrRemoveUIFromExclusiveSet(target->Sign(), false);
   ResetKeyboardAvoidingTargetIfNeeded(target->Sign());
   keyboard_event_observers_.erase(target->Sign());
@@ -551,6 +554,27 @@ void UIOwner::CreateNodeContent(UIBase* ui) const {
   NativeNodeContent* node;
   napi_unwrap(env_, node_content, reinterpret_cast<void**>(&node));
   ui->AttachToNodeContent(node);
+}
+
+napi_value UIOwner::CreateForegroundFilterHost(float radius_px,
+                                               int32_t stack_id) const {
+  if (destroyed_) {
+    return nullptr;
+  }
+  napi_value host = nullptr;
+  napi_value args[2];
+  if (napi_create_double(env_, radius_px, &args[0]) != napi_ok ||
+      napi_create_int32(env_, stack_id, &args[1]) != napi_ok) {
+    return nullptr;
+  }
+  napi_valuetype type;
+  if (base::NapiUtil::InvokeJsMethod(env_, js_this_,
+                                     "createForegroundFilterHost", 2, args,
+                                     &host) != napi_ok ||
+      napi_typeof(env_, host, &type) != napi_ok || type != napi_object) {
+    return nullptr;
+  }
+  return host;
 }
 
 napi_value UIOwner::CreateFrameHost(napi_value native_frame, int sign) const {
@@ -798,6 +822,12 @@ void UIOwner::PrepareForDestroy() {
     return;
   }
   accessibility_exclusive_.clear();
+  for (const auto& entry : ui_holder_) {
+    entry.second->DestroyForegroundFilter();
+  }
+  if (root_) {
+    root_->DestroyForegroundFilter();
+  }
   ui_holder_.clear();
   layout_changed_nodes_.clear();
   invalidation_observer_count_ = 0;

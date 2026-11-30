@@ -3,6 +3,7 @@
 // LICENSE file in the root directory of this source tree.
 
 import { CSSProperties } from '../csstype';
+import type { StandardProps } from '../props';
 
 /**
  * IntrinsicAttributes specifies extra properties used by the JSX framework
@@ -13,7 +14,7 @@ import { CSSProperties } from '../csstype';
  * just for Lynx components.
  * @see Lynx/tasm/component_attributes.cc
  */
-export interface IntrinsicAttributes {
+export interface IntrinsicAttributes extends Pick<StandardProps, 'harmony-use-foreground-filter'> {
   /**
    * A type helper for Lynx, DO NOT SET THIS.
    */
