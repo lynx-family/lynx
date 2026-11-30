@@ -29,7 +29,7 @@
   LynxViewInsets* cleared =
       [next lynx_mergingInsets:[[LynxViewInsets alloc]
                                    initWithCategories:@{LynxInsetNavigationBars : zero}]];
-  XCTAssertEqualObjects(cleared.categories[LynxInsetNavigationBars].visible, @NO);
+  XCTAssertEqualObjects(cleared.categories[LynxInsetNavigationBars].insetVisible, @NO);
   XCTAssertEqualObjects(cleared.categories[LynxInsetIme], ime);
   XCTAssertEqualObjects(
       [cleared lynx_dictionaryRepresentation],

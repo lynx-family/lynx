@@ -73,7 +73,7 @@ FOUNDATION_EXPORT LynxInsetType const LynxInsetTappableElement;
 
 @interface LynxInsetState : NSObject
 @property(nonatomic, readonly) LynxInsetGeometry* geometry;
-@property(nonatomic, readonly, nullable, copy) NSNumber* visible;
+@property(nonatomic, readonly, nullable, copy) NSNumber* insetVisible;
 - (instancetype)init NS_UNAVAILABLE;
 - (instancetype)initWithGeometry:(LynxInsetGeometry*)geometry visible:(nullable NSNumber*)visible;
 @end
