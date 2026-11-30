@@ -14,6 +14,10 @@
 #include "base/include/fml/time/time_delta.h"
 #include "base/include/string/string_number_convert.h"
 #include "base/trace/native/trace_event.h"
+#if defined(OS_LINUX)
+#include "clay/common/service/service_manager.h"
+#include "clay/shell/common/services/platform_const_service.h"
+#endif
 #include "clay/gfx/geometry/float_rect.h"
 #include "clay/gfx/geometry/sticky_info.h"
 #include "clay/ui/common/attribute_utils.h"
@@ -956,12 +960,22 @@ void ViewContext::SetFontFace(const char* font_family, const char* src[],
     src_vec.emplace_back(src[i]);
   }
 
+  const auto& service_manager = page_view_->GetServiceManager();
+  bool sync_font_loading = false;
+#if defined(OS_LINUX)
+  if (service_manager) {
+    auto platform =
+        service_manager->GetMultiThreadService<PlatformConstService>();
+    sync_font_loading =
+        platform && platform->GetSettings().enable_sync_compositor;
+  }
+#endif
   auto font_collection = Isolate::Instance().GetFontCollection();
   font_collection->PreLoadFontOnMem(
       page_view_->GetTaskRunner(),
       page_view_->GetTaskRunners().GetIOTaskRunner(),
-      page_view_->GetResourceLoaderIntercept(), page_view_->GetServiceManager(),
-      std::string(font_family), std::move(src_vec));
+      page_view_->GetResourceLoaderIntercept(), service_manager,
+      std::string(font_family), std::move(src_vec), sync_font_loading);
 }
 
 void ViewContext::GetAbsolutePosition(int id, float& top, float& left) {

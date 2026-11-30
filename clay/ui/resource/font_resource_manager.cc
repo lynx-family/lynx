@@ -10,6 +10,8 @@
 #include "base/include/string/string_utils.h"
 #include "clay/fml/base64.h"
 #include "clay/fml/logging.h"
+#include "clay/fml/mapping.h"
+#include "clay/fml/paths.h"
 #include "clay/net/loader/resource_loader_factory.h"
 #include "clay/net/loader/resource_loader_intercept.h"
 #include "clay/net/url/url_helper.h"
@@ -33,7 +35,7 @@ void FontResourceManager::DownloadFont(
     fml::RefPtr<fml::TaskRunner> load_task_runner,
     fml::RefPtr<fml::TaskRunner> io_task_runner,
     std::shared_ptr<ResourceLoaderIntercept> intercept,
-    std::shared_ptr<ServiceManager> service_manager, const std::string& url,
+    std::shared_ptr<ServiceManager> service_manager, std::string url,
     const int url_index, const std::string& font_family) {
   auto dispatch_result = [load_task_runner, io_task_runner, intercept,
                           service_manager, url_index, font_name = font_family,
@@ -76,6 +78,7 @@ void FontResourceManager::DownloadFont(
     dispatch_result(false, {0, nullptr});
     return;
   }
+  font_loader_map_.insert_or_assign(font_family, resource_loader);
   resource_loader->Load(
       url,
       [dispatch_result = std::move(dispatch_result)](const uint8_t* font_stream,
@@ -92,7 +95,6 @@ void FontResourceManager::DownloadFont(
         dispatch_result(success, std::move(data));
       },
       ResourceType::kFont, true);
-  font_loader_map_.emplace(font_family, std::move(resource_loader));
 }
 
 void FontResourceManager::OnDownloadEnd(
@@ -110,43 +112,41 @@ void FontResourceManager::OnDownloadEnd(
 
   std::vector<std::string>& url_vec = iter->second;
 
-  // fail
   if (!success) {
-    // download by next url
-    unsigned int index = url_index + 1;
-    if (index >= url_vec.size()) {
-      FML_DLOG(ERROR) << "Unable to get font for family: " << font_family;
-      FontCallback callback;
-      auto callback_iter = font_call_back_map_.find(font_family);
-      if (callback_iter != font_call_back_map_.end()) {
-        callback = std::move(callback_iter->second);
-      }
-      font_call_back_map_.erase(font_family);
-      font_loader_map_.erase(font_family);
-      loading_font_families_.erase(font_family);
-      font_url_map_.erase(font_family);
-      if (callback) {
-        callback(false, font_family, std::string());
-      }
-      return;
-    } else {
+    const size_t next_index = url_index + 1;
+    if (next_index < url_vec.size()) {
       DownloadFont(load_task_runner, io_task_runner, intercept, service_manager,
-                   url_vec[index], index, font_family);
+                   url_vec[next_index], next_index, font_family);
+      return;
     }
-    return;
   }
+  CompleteFontLoad(success, font_family,
+                   success ? url_vec[url_index] : std::string(),
+                   std::move(data));
+}
 
-  // success , first : create font and cache
-  font_resource_map_.emplace(font_family, std::move(data));
-
-  // second : callback
+void FontResourceManager::CompleteFontLoad(bool success,
+                                           const std::string& font_family,
+                                           std::string loaded_url,
+                                           RawResource data) {
+  if (success) {
+    font_resource_map_.emplace(font_family, std::move(data));
+  } else {
+    FML_DLOG(ERROR) << "Unable to get font for family: " << font_family;
+    font_url_map_.erase(font_family);
+  }
+  FontCallback callback;
   auto callback_iter = font_call_back_map_.find(font_family);
   if (callback_iter != font_call_back_map_.end()) {
-    callback_iter->second(true, font_family, url_vec[url_index]);
+    callback = std::move(callback_iter->second);
   }
   font_call_back_map_.erase(font_family);
   font_loader_map_.erase(font_family);
   loading_font_families_.erase(font_family);
+  // Clear request state before invoking a callback that may start a new load.
+  if (callback) {
+    callback(success, font_family, loaded_url);
+  }
 }
 
 bool FontResourceManager::HasFontResourceLoading(
@@ -162,30 +162,18 @@ void FontResourceManager::LoadFontAsync(
     std::shared_ptr<ServiceManager> service_manager,
     const std::string& font_family, std::vector<std::string> url_vec,
     const FontCallback& callback) {
+  if (url_vec.empty() ||
+      font_url_map_.find(font_family) != font_url_map_.end()) {
+    return;
+  }
   if (!io_task_runner) {
     io_task_runner = load_task_runner;
   }
-
-  // first : find cache , avoid reloading
-  if (font_url_map_.find(font_family) != font_url_map_.end()) {
-    return;
-  }
-
-  // second : cache src
-  if (url_vec.empty()) {
-    return;
-  }
-
-  font_url_map_.emplace(font_family, std::move(url_vec));
+  font_url_map_[font_family] = std::move(url_vec);
   font_call_back_map_.emplace(font_family, callback);
   loading_font_families_.emplace(font_family);
-
-  const int url_index = 0;
-  const std::string& first_url = font_url_map_[font_family][url_index];
-
-  // third : download by first url
   DownloadFont(load_task_runner, io_task_runner, intercept, service_manager,
-               first_url, url_index, font_family);
+               font_url_map_[font_family].front(), 0, font_family);
 }
 
 RawResource FontResourceManager::DecodeBase64Str(
@@ -222,47 +210,50 @@ RawResource FontResourceManager::DecodeBase64Str(
   return {encode_data_length, encode_data};
 }
 
-void FontResourceManager::LoadFontSync(const std::string& font_family,
-                                       std::vector<std::string>& url_vec) {
-  // first : find cache
-  if (font_url_map_.find(font_family) != font_url_map_.end()) {
-    return;
-  }
-
-  // second : cache src
-  if (url_vec.empty()) {
+void FontResourceManager::LoadFontSync(
+    fml::RefPtr<fml::TaskRunner> load_task_runner,
+    std::shared_ptr<ResourceLoaderIntercept> intercept,
+    std::shared_ptr<ServiceManager> service_manager,
+    const std::string& font_family, std::vector<std::string> url_vec,
+    const FontCallback& callback) {
+  if (url_vec.empty() ||
+      font_url_map_.find(font_family) != font_url_map_.end()) {
     return;
   }
   font_url_map_.emplace(font_family, std::move(url_vec));
-
-  int index = -1;
-  for (auto& one_url : font_url_map_[font_family]) {
-    ++index;
-    if (url::ParseUriScheme(one_url) == url::UriSchemeType::kData) {
-      auto data = DecodeBase64Str(one_url);
-      if (data.length > 0) {
-        OnDownloadEnd(true, index, font_family, std::move(data), nullptr,
-                      nullptr);
-        break;
-      }
-      continue;
+  font_call_back_map_.emplace(font_family, callback);
+  // Register the request before calling the host, which may reenter loading.
+  for (const auto& source : font_url_map_.at(font_family)) {
+    auto resolved = source;
+    auto scheme = url::ParseUriScheme(resolved);
+    if (scheme != url::UriSchemeType::kData && intercept) {
+      resolved = intercept->ShouldInterceptUrl(source, false);
+      scheme = url::ParseUriScheme(resolved);
     }
 
-    std::shared_ptr<ResourceLoader> loader =
-        ResourceLoaderFactory::Create(one_url, nullptr);
-    if (!loader) {
-      FML_LOG(ERROR) << "create ResourceLoader fail";
+    RawResource data;
+    if (scheme == url::UriSchemeType::kData) {
+      data = DecodeBase64Str(resolved);
+    } else if (scheme == url::UriSchemeType::kLocalFile) {
+      auto mapping = fml::FileMapping::CreateReadOnly(
+          fml::paths::AbsolutePath(fml::paths::FromURI(resolved)));
+      if (mapping && mapping->IsValid()) {
+        data = RawResource::MakeWithCopy(mapping->GetMapping(),
+                                         mapping->GetSize());
+      }
+    } else if (scheme == url::UriSchemeType::kNet) {
+      auto loader = ResourceLoaderFactory::Create(resolved, load_task_runner,
+                                                  intercept, service_manager);
+      if (loader) {
+        data = loader->LoadSync(resolved, ResourceType::kFont, false);
+      }
+    }
+    if (data.data && data.length > 0) {
+      CompleteFontLoad(true, font_family, source, std::move(data));
       return;
     }
-    auto data = loader->LoadSync(one_url, ResourceType::kFont);
-    if (data.length > 0) {
-      OnDownloadEnd(true, index, font_family, std::move(data), nullptr,
-                    nullptr);
-      break;
-    }
   }
-
-  return;
+  CompleteFontLoad(false, font_family, {}, {});
 }
 
 bool FontResourceManager::HasFontResource(const std::string& font_family) {

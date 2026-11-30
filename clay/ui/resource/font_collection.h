@@ -50,7 +50,8 @@ class FontCollection : public std::enable_shared_from_this<FontCollection> {
                         std::shared_ptr<ResourceLoaderIntercept> intercept,
                         std::shared_ptr<ServiceManager> service_manager,
                         const std::string& font_family,
-                        std::vector<std::string> urls);
+                        std::vector<std::string> urls,
+                        bool sync_font_loading = false);
 
   FontDownloadCallbackId RegisterCallback(const std::string& font_family,
                                           const FontDownloadCallback& callback);

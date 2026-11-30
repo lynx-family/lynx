@@ -68,7 +68,8 @@ void FontCollection::PreLoadFontOnMem(
     fml::RefPtr<fml::TaskRunner> io_task_runner,
     std::shared_ptr<ResourceLoaderIntercept> intercept,
     std::shared_ptr<ServiceManager> service_manager,
-    const std::string& font_family, std::vector<std::string> urls) {
+    const std::string& font_family, std::vector<std::string> urls,
+    bool sync_font_loading) {
   if (!font_resource_manager_) {
     FML_LOG(ERROR) << "font_resource_manager should not be null";
     FML_DCHECK(false);
@@ -94,9 +95,15 @@ void FontCollection::PreLoadFontOnMem(
 
     self->OnLoadFontEnd(font_family);
   };
-  font_resource_manager_->LoadFontAsync(load_task_runner, io_task_runner,
-                                        intercept, service_manager, font_family,
-                                        std::move(urls), callback);
+  if (sync_font_loading) {
+    font_resource_manager_->LoadFontSync(load_task_runner, intercept,
+                                         service_manager, font_family,
+                                         std::move(urls), callback);
+  } else {
+    font_resource_manager_->LoadFontAsync(
+        load_task_runner, io_task_runner, intercept, service_manager,
+        font_family, std::move(urls), callback);
+  }
 }
 
 FontDownloadCallbackId FontCollection::RegisterCallback(
