@@ -755,21 +755,6 @@ void SendStyleSheetChanged(InspectorTasmExecutor* executor,
 
 }  // namespace
 
-void InspectorTasmExecutor::SetDOMState(bool enable,
-                                        const Json::Value& message) {
-  dom_enabled_ = enable;
-  if (!enable) {
-    return;
-  }
-  const Json::Value& params = message["params"];
-  if (params.isMember("useCompression")) {
-    dom_use_compression_ = params["useCompression"].asBool();
-  }
-  if (params.isMember("compressionThreshold")) {
-    dom_compression_threshold_ = params["compressionThreshold"].asInt();
-  }
-}
-
 InspectorTasmExecutor::InspectorTasmExecutor(
     const std::shared_ptr<LynxDevToolMediator>& devtool_mediator, int view_id)
     : dom_use_compression_(false),
@@ -1328,27 +1313,30 @@ InspectorTasmExecutor::GetFunctionForElementMap() {
 }
 
 void InspectorTasmExecutor::DOM_Enable(
-    const std::shared_ptr<lynx::devtool::MessageSender>& sender,
-    const Json::Value& message) {
-  SetDOMState(true, message);
-
-  Json::Value response(Json::ValueType::objectValue);
-  Json::Value content(Json::ValueType::objectValue);
-  response["result"] = content;
-  response["id"] = message["id"].asInt64();
-  sender->SendMessage("CDP", response);
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  bool use_compression = dom_use_compression_;
+  int threshold = dom_compression_threshold_;
+  if ((!params.isNull() && !params.isObject()) ||
+      (params.isMember("useCompression") &&
+       !ReadBoolParam(params["useCompression"], use_compression)) ||
+      (params.isMember("compressionThreshold") &&
+       (!ReadIntParam(params["compressionThreshold"], threshold) ||
+        threshold < 0))) {
+    responder->SendError(CDPErrorCode::InvalidParams,
+                         "Invalid DOM compression parameters");
+    return;
+  }
+  dom_use_compression_ = use_compression;
+  dom_compression_threshold_ = threshold;
+  dom_enabled_ = true;
+  responder->SendSuccess();
 }
 
 void InspectorTasmExecutor::DOM_Disable(
-    const std::shared_ptr<lynx::devtool::MessageSender>& sender,
-    const Json::Value& message) {
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value&) {
   dom_enabled_ = false;
   pending_inline_style_updates_.clear();
-  Json::Value response(Json::ValueType::objectValue);
-  Json::Value content(Json::ValueType::objectValue);
-  response["result"] = content;
-  response["id"] = message["id"].asInt64();
-  sender->SendMessage("CDP", response);
+  responder->SendSuccess();
 }
 
 void InspectorTasmExecutor::GetDocument(
@@ -2076,43 +2064,36 @@ void InspectorTasmExecutor::WhiteBoardClear(
 #undef HANDLE_WHITE_BOARD_METHOD
 
 void InspectorTasmExecutor::DOMEnableDomTree(
-    const std::shared_ptr<lynx::devtool::MessageSender>& sender,
-    const Json::Value& message) {
-  lynx::tasm::LynxEnv::GetInstance().SetBoolLocalEnv(
-      lynx::tasm::LynxEnv::kLynxEnableDomTree, true);
-  Json::Value params = message["params"];
-  bool ignore_cache = false;
-  if (!params.empty()) {
-    ignore_cache = params["ignoreCache"].asBool();
-  }
-  auto devtool_mediator = devtool_mediator_wp_.lock();
-  CHECK_NULL_AND_LOG_RETURN(devtool_mediator, "devtool_mediator is null");
-  devtool_mediator->PageReload(ignore_cache);
-  Json::Value response(Json::ValueType::objectValue);
-  Json::Value content(Json::ValueType::objectValue);
-  response["result"] = content;
-  response["id"] = message["id"].asInt64();
-  sender->SendMessage("CDP", response);
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  SetDomTreeEnabled(responder, params, true);
 }
 
 void InspectorTasmExecutor::DOMDisableDomTree(
-    const std::shared_ptr<lynx::devtool::MessageSender>& sender,
-    const Json::Value& message) {
-  lynx::tasm::LynxEnv::GetInstance().SetBoolLocalEnv(
-      lynx::tasm::LynxEnv::kLynxEnableDomTree, false);
-  Json::Value params = message["params"];
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  SetDomTreeEnabled(responder, params, false);
+}
+
+void InspectorTasmExecutor::SetDomTreeEnabled(
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params,
+    bool enabled) {
   bool ignore_cache = false;
-  if (!params.empty()) {
-    ignore_cache = params["ignoreCache"].asBool();
+  if ((!params.isNull() && !params.isObject()) ||
+      (params.isMember("ignoreCache") &&
+       !ReadBoolParam(params["ignoreCache"], ignore_cache))) {
+    responder->SendError(CDPErrorCode::InvalidParams,
+                         "ignoreCache must be a boolean");
+    return;
   }
   auto devtool_mediator = devtool_mediator_wp_.lock();
-  CHECK_NULL_AND_LOG_RETURN(devtool_mediator, "devtool_mediator is null");
+  if (!devtool_mediator) {
+    responder->SendError(CDPErrorCode::ServerError,
+                         "DOM target is unavailable");
+    return;
+  }
+  lynx::tasm::LynxEnv::GetInstance().SetBoolLocalEnv(
+      lynx::tasm::LynxEnv::kLynxEnableDomTree, enabled);
   devtool_mediator->PageReload(ignore_cache);
-  Json::Value response(Json::ValueType::objectValue);
-  Json::Value content(Json::ValueType::objectValue);
-  response["result"] = content;
-  response["id"] = message["id"].asInt64();
-  sender->SendMessage("CDP", response);
+  responder->SendSuccess();
 }
 
 // CSS protocol

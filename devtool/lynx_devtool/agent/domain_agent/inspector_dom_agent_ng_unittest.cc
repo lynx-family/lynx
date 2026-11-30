@@ -15,6 +15,7 @@
 #include "core/renderer/dom/element_manager.h"
 #include "core/renderer/tasm/react/testing/mock_painting_context.h"
 #include "core/shell/testing/mock_tasm_delegate.h"
+#include "devtool/base_devtool/native/public/cdp_responder.h"
 #include "devtool/base_devtool/native/test/message_sender_mock.h"
 #include "devtool/base_devtool/native/test/mock_receiver.h"
 #include "devtool/lynx_devtool/agent/inspector_tasm_executor.h"
@@ -38,8 +39,15 @@ class FocusRecordingPlatformFacade
     : public lynx::testing::DevToolPlatformFacadeMock {
  public:
   void Focus(int node_id) override { focused_node_id_ = node_id; }
+  void PageReload(bool ignore_cache, const std::string&, const std::string&,
+                  bool, int32_t) override {
+    ++reload_count_;
+    ignore_cache_ = ignore_cache;
+  }
 
   int focused_node_id_ = -1;
+  int reload_count_ = 0;
+  bool ignore_cache_ = false;
 };
 
 class InspectorDOMAgentNGTest : public ::testing::Test {
@@ -98,6 +106,23 @@ class InspectorDOMAgentNGTest : public ::testing::Test {
     return response;
   }
 
+  Json::Value DispatchOnTasm(const char* method, const Json::Value& params,
+                             int64_t id = 1) {
+    Json::Value message(Json::objectValue);
+    message["id"] = Json::Int64(id);
+    message["method"] = method;
+    if (!params.isNull()) {
+      message["params"] = params;
+    }
+    agent_->CallMethod(message_sender_, message);
+    if (devtool_mediator_->tasm_task_runner_) {
+      FlushTasmTasks();
+    }
+    auto response = ParseLastResponse();
+    EXPECT_EQ(response["id"].asInt64(), id);
+    return response;
+  }
+
   std::shared_ptr<InspectorDOMAgentNG> agent_;
   std::shared_ptr<LynxDevToolMediator> devtool_mediator_;
   std::shared_ptr<InspectorTasmExecutor> element_executor_;
@@ -110,6 +135,65 @@ class InspectorDOMAgentNGTest : public ::testing::Test {
   std::shared_ptr<::testing::NiceMock<lynx::tasm::test::MockTasmDelegate>>
       tasm_mediator_;
 };
+
+TEST_F(InspectorDOMAgentNGTest, EnableValidatesCompressionBeforeChangingState) {
+  Json::Value params(Json::objectValue);
+  params["useCompression"] = "yes";
+  EXPECT_EQ(DispatchOnTasm("DOM.enable", params)["error"]["code"],
+            static_cast<int>(CDPErrorCode::InvalidParams));
+  params["useCompression"] = true;
+  params["compressionThreshold"] = -1;
+  EXPECT_EQ(DispatchOnTasm("DOM.enable", params)["error"]["code"],
+            static_cast<int>(CDPErrorCode::InvalidParams));
+  EXPECT_FALSE(element_executor_->dom_enabled_);
+  EXPECT_FALSE(element_executor_->dom_use_compression_);
+
+  params["compressionThreshold"] = 32;
+  auto response = DispatchOnTasm("DOM.enable", params, 1LL << 35);
+  EXPECT_EQ(response["result"], Json::Value(Json::objectValue));
+  EXPECT_TRUE(element_executor_->dom_enabled_);
+  EXPECT_TRUE(element_executor_->dom_use_compression_);
+  EXPECT_EQ(element_executor_->dom_compression_threshold_, 32);
+
+  EXPECT_EQ(DispatchOnTasm("DOM.disable", {})["result"],
+            Json::Value(Json::objectValue));
+  EXPECT_FALSE(element_executor_->dom_enabled_);
+}
+
+TEST_F(InspectorDOMAgentNGTest, TreeSwitchesScheduleReloadWithRequestedCache) {
+  auto& env = tasm::LynxEnv::GetInstance();
+  auto key = tasm::LynxEnv::Key::ENABLE_DOM_TREE;
+  auto local = tasm::LynxEnv::EnvType::LOCAL;
+  const auto original = env.GetStringEnv(key, local);
+  Json::Value params(Json::objectValue);
+  params["ignoreCache"] = 1;
+  EXPECT_EQ(DispatchOnTasm("DOM.enableDomTree", params)["error"]["code"],
+            static_cast<int>(CDPErrorCode::InvalidParams));
+  FlushUITasks();
+  EXPECT_EQ(facade_->reload_count_, 0);
+  params["ignoreCache"] = true;
+  EXPECT_TRUE(DispatchOnTasm("DOM.enableDomTree", params)["result"].isObject());
+  FlushUITasks();
+  EXPECT_TRUE(env.GetBoolEnv(key, false, local));
+  EXPECT_EQ(facade_->reload_count_, 1);
+  EXPECT_TRUE(facade_->ignore_cache_);
+  EXPECT_TRUE(DispatchOnTasm("DOM.disableDomTree", {})["result"].isObject());
+  FlushUITasks();
+  EXPECT_FALSE(env.GetBoolEnv(key, true, local));
+  EXPECT_EQ(facade_->reload_count_, 2);
+  EXPECT_FALSE(facade_->ignore_cache_);
+  env.SetLocalEnv(tasm::LynxEnv::kLynxEnableDomTree, original.value_or(""));
+}
+
+TEST_F(InspectorDOMAgentNGTest, StateCommandsReplyWhenTargetIsUnavailable) {
+  devtool_mediator_->tasm_task_runner_ = nullptr;
+  for (const auto* method : {"DOM.enable", "DOM.disable", "DOM.enableDomTree",
+                             "DOM.disableDomTree"}) {
+    EXPECT_EQ(DispatchOnTasm(method, {})["error"]["code"],
+              static_cast<int>(CDPErrorCode::ServerError))
+        << method;
+  }
+}
 
 TEST_F(InspectorDOMAgentNGTest, FocusReturnsSuccessAndFocusesNode) {
   auto input = manager_->CreateFiberElement("input");

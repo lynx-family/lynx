@@ -732,9 +732,8 @@ TEST_F(InspectorTasmExecutorTest,
   devtools_ng_->message_sender_ = event_sender;
   auto response_sender = std::make_shared<RecordingMessageSender>();
 
-  Json::Value command(Json::ValueType::objectValue);
-  command["id"] = 301;
-  element_executor_->DOM_Enable(response_sender, command);
+  element_executor_->DOM_Enable(
+      std::make_shared<devtool::CDPResponder>(response_sender, 301), {});
 
   element_executor_->OnAddInlineStyle(first_target->impl_id(),
                                       tasm::kPropertyIDTransform,
@@ -810,16 +809,15 @@ TEST_F(InspectorTasmExecutorTest,
   devtools_ng_->message_sender_ = event_sender;
   auto response_sender = std::make_shared<RecordingMessageSender>();
 
-  Json::Value command(Json::ValueType::objectValue);
-  command["id"] = 311;
-  element_executor->DOM_Enable(response_sender, command);
+  element_executor->DOM_Enable(
+      std::make_shared<devtool::CDPResponder>(response_sender, 311), {});
   element_executor->OnAddInlineStyle(target->impl_id(),
                                      tasm::kPropertyIDTransform,
                                      lepus::Value("translateX(4px)"));
-  command["id"] = 312;
-  element_executor->DOM_Disable(response_sender, command);
-  command["id"] = 313;
-  element_executor->DOM_Enable(response_sender, command);
+  element_executor->DOM_Disable(
+      std::make_shared<devtool::CDPResponder>(response_sender, 312), {});
+  element_executor->DOM_Enable(
+      std::make_shared<devtool::CDPResponder>(response_sender, 313), {});
   element_executor->OnFiberFlushElementTree();
 
   element_executor->OnAddInlineStyle(target->impl_id(),
