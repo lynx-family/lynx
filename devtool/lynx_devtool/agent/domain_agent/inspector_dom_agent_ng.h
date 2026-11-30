@@ -5,93 +5,64 @@
 #ifndef DEVTOOL_LYNX_DEVTOOL_AGENT_DOMAIN_AGENT_INSPECTOR_DOM_AGENT_NG_H_
 #define DEVTOOL_LYNX_DEVTOOL_AGENT_DOMAIN_AGENT_INSPECTOR_DOM_AGENT_NG_H_
 
+#include <map>
 #include <memory>
+#include <string>
 
 #include "devtool/base_devtool/native/public/cdp_domain_agent_base.h"
-#include "devtool/lynx_devtool/agent/lynx_devtool_mediator.h"
+#include "devtool/lynx_devtool/agent/agent_defines.h"
 
 namespace lynx {
 namespace devtool {
 
-class DevToolAgentNG;
+class LynxDevToolMediator;
 
 class InspectorDOMAgentNG : public CDPDomainAgentBase {
  public:
   explicit InspectorDOMAgentNG(
       const std::shared_ptr<LynxDevToolMediator>& devtool_mediator);
-  virtual ~InspectorDOMAgentNG();
-  virtual void CallMethod(const std::shared_ptr<MessageSender>& sender,
-                          const Json::Value& message) override;
+  ~InspectorDOMAgentNG() override;
+  void CallMethod(const std::shared_ptr<CDPResponder>& responder,
+                  const Json::Value& message) override;
 
  private:
-  typedef void (InspectorDOMAgentNG::*DOMAgentMethod)(
-      const std::shared_ptr<MessageSender>& sender, const Json::Value& params);
+  using DOMAgentMethod = void (InspectorDOMAgentNG::*)(
+      const std::shared_ptr<CDPResponder>& responder,
+      const Json::Value& params);
 
-  void Enable(const std::shared_ptr<MessageSender>& sender,
-              const Json::Value& message);
-  void Disable(const std::shared_ptr<MessageSender>& sender,
-               const Json::Value& message);
-  void EnableDomTree(const std::shared_ptr<MessageSender>& sender,
-                     const Json::Value& message);
-  void DisableDomTree(const std::shared_ptr<MessageSender>& sender,
-                      const Json::Value& message);
-  void GetDocument(const std::shared_ptr<MessageSender>& sender,
-                   const Json::Value& message);
-  void DescribeNode(const std::shared_ptr<MessageSender>& sender,
-                    const Json::Value& message);
-  void GetDocumentWithBoxModel(const std::shared_ptr<MessageSender>& sender,
-                               const Json::Value& message);
-  void RequestChildNodes(const std::shared_ptr<MessageSender>& sender,
-                         const Json::Value& message);
-  void GetBoxModel(const std::shared_ptr<MessageSender>& sender,
-                   const Json::Value& message);
-  void SetAttributesAsText(const std::shared_ptr<MessageSender>& sender,
-                           const Json::Value& message);
-  void MarkUndoableState(const std::shared_ptr<MessageSender>& sender,
-                         const Json::Value& message);
-  void GetNodeForLocation(const std::shared_ptr<MessageSender>& sender,
-                          const Json::Value& message);
-  void PushNodesByBackendIdsToFrontend(
-      const std::shared_ptr<MessageSender>& sender, const Json::Value& message);
-  void RemoveNode(const std::shared_ptr<MessageSender>& sender,
-                  const Json::Value& message);
-  void CopyTo(const std::shared_ptr<MessageSender>& sender,
-              const Json::Value& message);
-  void MoveTo(const std::shared_ptr<MessageSender>& sender,
-              const Json::Value& message);
-  void GetOuterHTML(const std::shared_ptr<MessageSender>& sender,
-                    const Json::Value& message);
-  void SetOuterHTML(const std::shared_ptr<MessageSender>& sender,
-                    const Json::Value& message);
-  void SetInspectedNode(const std::shared_ptr<MessageSender>& sender,
-                        const Json::Value& message);
-  void QuerySelector(const std::shared_ptr<MessageSender>& sender,
-                     const Json::Value& message);
-  void QuerySelectorAll(const std::shared_ptr<MessageSender>& sender,
-                        const Json::Value& message);
-  void InnerText(const std::shared_ptr<MessageSender>& sender,
-                 const Json::Value& message);
-  void GetAttributes(const std::shared_ptr<MessageSender>& sender,
-                     const Json::Value& message);
-  Json::Value GetAttributesImpl(const std::shared_ptr<MessageSender>& sender,
-                                size_t node_id);
-  void PerformSearch(const std::shared_ptr<MessageSender>& sender,
-                     const Json::Value& message);
-  void GetSearchResults(const std::shared_ptr<MessageSender>& sender,
-                        const Json::Value& message);
-  void DiscardSearchResults(const std::shared_ptr<MessageSender>& sender,
-                            const Json::Value& message);
-  void ScrollIntoViewIfNeeded(const std::shared_ptr<MessageSender>& sender,
-                              const Json::Value& message);
-  void Focus(const std::shared_ptr<MessageSender>& sender,
-             const Json::Value& message);
-  void GetOriginalNodeIndex(const std::shared_ptr<MessageSender>& sender,
-                            const Json::Value& message);
-  void GetOriginalNodeSourceInfo(const std::shared_ptr<MessageSender>& sender,
-                                 const Json::Value& message);
+  DECLARE_DEVTOOL_CDP_METHOD(Enable);
+  DECLARE_DEVTOOL_CDP_METHOD(Disable);
+  DECLARE_DEVTOOL_CDP_METHOD(EnableDomTree);
+  DECLARE_DEVTOOL_CDP_METHOD(DisableDomTree);
+  DECLARE_DEVTOOL_CDP_METHOD(GetDocument);
+  DECLARE_DEVTOOL_CDP_METHOD(DescribeNode);
+  DECLARE_DEVTOOL_CDP_METHOD(GetDocumentWithBoxModel);
+  DECLARE_DEVTOOL_CDP_METHOD(RequestChildNodes);
+  DECLARE_DEVTOOL_CDP_METHOD(GetBoxModel);
+  DECLARE_DEVTOOL_CDP_METHOD(SetAttributesAsText);
+  DECLARE_DEVTOOL_CDP_METHOD(MarkUndoableState);
+  DECLARE_DEVTOOL_CDP_METHOD(GetNodeForLocation);
+  DECLARE_DEVTOOL_CDP_METHOD(PushNodesByBackendIdsToFrontend);
+  DECLARE_DEVTOOL_CDP_METHOD(RemoveNode);
+  DECLARE_DEVTOOL_CDP_METHOD(CopyTo);
+  DECLARE_DEVTOOL_CDP_METHOD(MoveTo);
+  DECLARE_DEVTOOL_CDP_METHOD(GetOuterHTML);
+  DECLARE_DEVTOOL_CDP_METHOD(SetOuterHTML);
+  DECLARE_DEVTOOL_CDP_METHOD(SetInspectedNode);
+  DECLARE_DEVTOOL_CDP_METHOD(QuerySelector);
+  DECLARE_DEVTOOL_CDP_METHOD(QuerySelectorAll);
+  DECLARE_DEVTOOL_CDP_METHOD(InnerText);
+  DECLARE_DEVTOOL_CDP_METHOD(GetAttributes);
+  DECLARE_DEVTOOL_CDP_METHOD(PerformSearch);
+  DECLARE_DEVTOOL_CDP_METHOD(GetSearchResults);
+  DECLARE_DEVTOOL_CDP_METHOD(DiscardSearchResults);
+  DECLARE_DEVTOOL_CDP_METHOD(ScrollIntoViewIfNeeded);
+  DECLARE_DEVTOOL_CDP_METHOD(Focus);
+  DECLARE_DEVTOOL_CDP_METHOD(GetOriginalNodeIndex);
+  DECLARE_DEVTOOL_CDP_METHOD(GetOriginalNodeSourceInfo);
 
   std::map<std::string, DOMAgentMethod> functions_map_;
-  std::shared_ptr<LynxDevToolMediator> devtool_mediator_;
+  const std::shared_ptr<LynxDevToolMediator> devtool_mediator_;
 };
 }  // namespace devtool
 }  // namespace lynx

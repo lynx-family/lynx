@@ -46,6 +46,7 @@
 #include "devtool/base_devtool/native/test/message_sender_mock.h"
 #include "devtool/base_devtool/native/test/mock_receiver.h"
 #include "devtool/lynx_devtool/agent/domain_agent/inspector_css_agent_ng.h"
+#include "devtool/lynx_devtool/agent/domain_agent/inspector_dom_agent_ng.h"
 #include "devtool/lynx_devtool/agent/domain_agent/inspector_overlay_agent_ng.h"
 #include "devtool/lynx_devtool/agent/inspector_ui_executor.h"
 #include "devtool/lynx_devtool/agent/inspector_util.h"
@@ -955,6 +956,46 @@ TEST_F(InspectorTasmExecutorTest, AttributeEditSendsEventsBeforeResponse) {
       std::make_shared<devtool::CDPResponder>(sender, id + 1), params);
   ASSERT_EQ(sender->json_messages_.size(), 3U);
   EXPECT_EQ(sender->json_messages_.back().second["error"]["code"], -32602);
+}
+
+TEST_F(InspectorTasmExecutorTest,
+       DOMAgentKeepsCallerResponderAcrossQueuedEdit) {
+  auto node = CreateInlineStyleUpdateTarget();
+  devtool_mediator_->element_executor_ = element_executor_;
+  devtool_mediator_->tasm_task_runner_ = ui_thread_->GetTaskRunner();
+  auto sender = std::make_shared<RecordingMessageSender>();
+  auto events = std::make_shared<RecordingMessageSender>();
+  devtools_ng_->message_sender_ = events;
+
+  std::promise<void> release;
+  auto gate = release.get_future().share();
+  ui_thread_->GetTaskRunner()->PostTask([gate] { gate.wait(); });
+  constexpr int64_t id = 1LL << 40;
+  {
+    devtool::InspectorDOMAgentNG agent(devtool_mediator_);
+    devtool::CDPDomainAgentBase& base = agent;
+    Json::Value message;
+    message["id"] = 1;
+    message["method"] = "DOM.setAttributesAsText";
+    message["params"]["nodeId"] = devtool::ElementInspector::NodeId(node.get());
+    message["params"]["name"] = "id";
+    message["params"]["text"] = "id=queued";
+    base.CallMethod(std::make_shared<devtool::CDPResponder>(sender, id),
+                    message);
+  }
+  release.set_value();
+  FlushUITasks();
+
+  ASSERT_EQ(sender->json_messages_.size(), 1U);
+  const auto& response = sender->json_messages_[0].second;
+  EXPECT_EQ(response["id"].asInt64(), id);
+  EXPECT_EQ(response["result"], Json::Value(Json::objectValue));
+  EXPECT_FALSE(response.isMember("method"));
+  ASSERT_EQ(events->json_messages_.size(), 1U);
+  const auto& event = events->json_messages_[0].second;
+  EXPECT_EQ(event["method"], "DOM.attributeModified");
+  EXPECT_EQ(event["params"]["value"], "#queued");
+  EXPECT_FALSE(event.isMember("id"));
 }
 
 TEST_F(InspectorTasmExecutorTest, CSSAgentKeepsResponderAcrossQueuedDispatch) {

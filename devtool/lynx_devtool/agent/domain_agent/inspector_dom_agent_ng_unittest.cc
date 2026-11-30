@@ -25,6 +25,7 @@
 #include "devtool/base_devtool/native/test/mock_receiver.h"
 #include "devtool/lynx_devtool/agent/inspector_tasm_executor.h"
 #include "devtool/lynx_devtool/agent/inspector_ui_executor.h"
+#include "devtool/lynx_devtool/agent/lynx_devtool_mediator.h"
 #include "devtool/lynx_devtool/element/element_inspector.h"
 #include "devtool/testing/mock/devtool_platform_facade_mock.h"
 #include "third_party/googletest/googletest/include/gtest/gtest.h"
@@ -127,7 +128,8 @@ class InspectorDOMAgentNGTest : public ::testing::Test {
     if (!params.isNull()) {
       message["params"] = params;
     }
-    agent_->CallMethod(message_sender_, message);
+    agent_->CallMethod(std::make_shared<CDPResponder>(message_sender_, id),
+                       message);
     if (devtool_mediator_->tasm_task_runner_) {
       FlushTasmTasks();
     }
@@ -409,6 +411,8 @@ TEST_F(InspectorDOMAgentNGTest, TreeQueriesRejectInvalidParameters) {
 
 TEST_F(InspectorDOMAgentNGTest,
        BoxModelRejectsInvalidInputAndMissingReplyThread) {
+  EXPECT_EQ(DispatchOnTasm("DOM.getDocumentWithBoxModel", {})["error"]["code"],
+            static_cast<int>(CDPErrorCode::ServerError));
   Json::Value params;
   params["nodeId"] = "12";
   EXPECT_EQ(DispatchOnTasm("DOM.getBoxModel", params)["error"]["code"],
@@ -428,6 +432,13 @@ TEST_F(InspectorDOMAgentNGTest, UnsupportedEditsReplyWithMethodNotFound) {
         << method;
     EXPECT_FALSE(response.isMember("result")) << method;
   }
+}
+
+TEST_F(InspectorDOMAgentNGTest, UnknownMethodRepliesWithMethodNotFound) {
+  const auto response = DispatchOnTasm("DOM.unknownMethod", {}, 1LL << 40);
+  EXPECT_EQ(response["error"]["code"],
+            static_cast<int>(CDPErrorCode::MethodNotFound));
+  EXPECT_FALSE(response.isMember("result"));
 }
 
 TEST_F(InspectorDOMAgentNGTest, ScrollTargetsRenderedAncestor) {
@@ -522,7 +533,8 @@ TEST_F(InspectorDOMAgentNGTest, FocusReturnsSuccessAndFocusesNode) {
   message["method"] = "DOM.focus";
   message["params"]["nodeId"] = node_id;
 
-  agent_->CallMethod(message_sender_, message);
+  agent_->CallMethod(std::make_shared<CDPResponder>(message_sender_, 11),
+                     message);
   FlushTasmTasks();
   FlushUITasks();
 
@@ -539,7 +551,8 @@ TEST_F(InspectorDOMAgentNGTest, FocusMissingNodeReturnsError) {
   message["method"] = "DOM.focus";
   message["params"]["nodeId"] = 99999;
 
-  agent_->CallMethod(message_sender_, message);
+  agent_->CallMethod(std::make_shared<CDPResponder>(message_sender_, 12),
+                     message);
   FlushTasmTasks();
 
   Json::Value response = ParseLastResponse();
@@ -556,7 +569,8 @@ TEST_F(InspectorDOMAgentNGTest, FocusMissingNodeIdReturnsInvalidParams) {
   message["method"] = "DOM.focus";
   message["params"] = Json::Value(Json::ValueType::objectValue);
 
-  agent_->CallMethod(message_sender_, message);
+  agent_->CallMethod(std::make_shared<CDPResponder>(message_sender_, 13),
+                     message);
   FlushTasmTasks();
 
   Json::Value response = ParseLastResponse();
