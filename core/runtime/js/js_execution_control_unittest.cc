@@ -4,7 +4,9 @@
 
 #include "core/runtime/js/js_execution_control.h"
 
+#include <functional>
 #include <string>
+#include <tuple>
 #include <utility>
 
 #include "base/include/fml/synchronization/count_down_latch.h"
@@ -23,12 +25,21 @@ namespace {
 // standing up a real JS engine.
 class FakeVMInstance : public VMInstance {
  public:
+  ~FakeVMInstance() override {
+    if (on_destroy_) {
+      on_destroy_();
+    }
+  }
+
   JSRuntimeType GetRuntimeType() const override { return JSRuntimeType::v8; }
   std::string GetDebugDescription() const override { return "fake"; }
 
   bool CaptureJavaScriptStack(
       base::MoveOnlyClosure<void, std::string> callback) override {
     capture_called_ = true;
+    if (on_request_) {
+      on_request_();
+    }
     if (capture_accepts_) {
       callback(captured_stack_);
     }
@@ -37,6 +48,9 @@ class FakeVMInstance : public VMInstance {
 
   bool TerminateJavaScriptExecution() override {
     terminate_called_ = true;
+    if (on_request_) {
+      on_request_();
+    }
     return terminate_result_;
   }
 
@@ -46,6 +60,8 @@ class FakeVMInstance : public VMInstance {
 
   bool terminate_called_ = false;
   bool terminate_result_ = true;
+  std::function<void()> on_request_;
+  std::function<void()> on_destroy_;
 };
 
 void RegisterOnJSRunner(const std::string& group_name,
@@ -214,6 +230,53 @@ TEST(JSExecutionControlTest, ExpiredVMReportsDestroyed) {
   EXPECT_EQ(result, JSStackCaptureResult::kVMDestroyed);
   EXPECT_FALSE(TerminateJavaScriptExecution(group_name));
 }
+
+class JSExecutionControlLifetimeTest
+    : public ::testing::TestWithParam<std::tuple<bool, bool>> {};
+
+TEST_P(JSExecutionControlLifetimeTest, ReleasesLastReferenceOnJSThread) {
+  const bool capture = std::get<0>(GetParam());
+  const bool request_succeeds = std::get<1>(GetParam());
+  const std::string group_name = "execution-control-release-on-js";
+  auto js_runner = base::TaskRunnerManufactor::GetJSRunner(group_name);
+  auto vm = std::make_shared<FakeVMInstance>();
+  vm->capture_accepts_ = request_succeeds;
+  vm->terminate_result_ = request_succeeds;
+  fml::CountDownLatch destroyed(1);
+  bool destroyed_on_js_thread = false;
+  vm->on_destroy_ = [&]() {
+    destroyed_on_js_thread = js_runner->RunsTasksOnCurrentThread();
+    destroyed.CountDown();
+  };
+  vm->on_request_ = [&]() {
+    fml::CountDownLatch owner_released(1);
+    js_runner->PostTask([&]() {
+      UnregisterVMInstance(vm.get());
+      vm.reset();
+      owner_released.CountDown();
+    });
+    owner_released.Wait();
+  };
+  RegisterOnJSRunner(group_name, vm);
+
+  if (capture) {
+    JSStackCaptureResult result = JSStackCaptureResult::kVMDestroyed;
+    CaptureJavaScriptStack(group_name, [&](JSStackCaptureResult status,
+                                           std::string) { result = status; });
+    EXPECT_EQ(result, request_succeeds
+                          ? JSStackCaptureResult::kSuccess
+                          : JSStackCaptureResult::kStackUnavailable);
+  } else {
+    EXPECT_EQ(TerminateJavaScriptExecution(group_name), request_succeeds);
+  }
+
+  destroyed.Wait();
+  EXPECT_TRUE(destroyed_on_js_thread);
+}
+
+INSTANTIATE_TEST_SUITE_P(CaptureAndTerminate, JSExecutionControlLifetimeTest,
+                         ::testing::Combine(::testing::Bool(),
+                                            ::testing::Bool()));
 
 TEST(JSExecutionControlTest, StackCaptureResultValuesMatchPlatformContract) {
   // These values are forwarded directly as the Java callback status, so they
