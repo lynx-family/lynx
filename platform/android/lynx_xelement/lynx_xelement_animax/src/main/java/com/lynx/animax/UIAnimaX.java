@@ -41,6 +41,7 @@ import com.lynx.tasm.behavior.LynxPropsHolder;
 import com.lynx.tasm.behavior.LynxUIMethod;
 import com.lynx.tasm.behavior.LynxUIMethodConstants;
 import com.lynx.tasm.behavior.LynxUIMethodsHolder;
+import com.lynx.tasm.behavior.PatchFinishListener;
 import com.lynx.tasm.behavior.StylesDiffMap;
 import com.lynx.tasm.behavior.ui.LynxUI;
 import com.lynx.tasm.behavior.ui.utils.BackgroundDrawable;
@@ -61,7 +62,7 @@ import java.util.Map;
 @RestrictTo(RestrictTo.Scope.LIBRARY)
 @LynxUIMethodsHolder
 @LynxPropsHolder
-public class UIAnimaX extends LynxUI<View> implements ForegroundListener {
+public class UIAnimaX extends LynxUI<View> implements ForegroundListener, PatchFinishListener {
   private static final String TAG = "UIAnimaX";
 
   private static final UIAnimaXPropsPrioritySetter.ExecutionPriority RESOURCE_LOAD =
@@ -121,6 +122,9 @@ public class UIAnimaX extends LynxUI<View> implements ForegroundListener {
   private boolean mCompositionMode = false;
   private boolean mHasCompositionMode = false;
   private boolean mInitialPropsCommitted = false;
+  // Pre-painting drops custom events, so the composition player is attached
+  // and reported after the page leaves pre-painting.
+  private boolean mCompositionReportPending = false;
 
   public UIAnimaX(LynxContext context) {
     this(context, null);
@@ -199,12 +203,9 @@ public class UIAnimaX extends LynxUI<View> implements ForegroundListener {
     super.onNodeRemoved();
     // Removal can precede destruction, and the node may be inserted again. As
     // on iOS, cancel only an unfinished composition binding.
-    if (mCompositionMode && mAnimaXPlayer != null) {
-      com.lynx.jsbridge.LynxExtensionModule module =
-          mContext.getExtensionModuleByKey(CompositionHost.KEY);
-      if (module instanceof CompositionHost) {
-        ((CompositionHost) module).cancelPendingCompositionBinding(mAnimaXPlayer);
-      }
+    CompositionHost host = mCompositionMode && mAnimaXPlayer != null ? getCompositionHost() : null;
+    if (host != null) {
+      host.cancelPendingCompositionBinding(mAnimaXPlayer);
     }
   }
 
@@ -727,35 +728,56 @@ public class UIAnimaX extends LynxUI<View> implements ForegroundListener {
     }
     boolean initialCommit = !mInitialPropsCommitted && mAnimaXPlayer != null;
     boolean compositionCommit = initialCommit && mCompositionMode;
+    boolean deferReport = compositionCommit && mContext.isInPreLoad();
     boolean hostAttached = false;
     CompositionHost host = null;
     if (initialCommit) {
-      com.lynx.jsbridge.LynxExtensionModule module =
-          mContext.getExtensionModuleByKey(CompositionHost.KEY);
-      if (module instanceof CompositionHost) {
-        host = (CompositionHost) module;
+      host = getCompositionHost();
+      if (host != null) {
         host.setCompositionMode(mAnimaXPlayer, mCompositionMode);
-        hostAttached = compositionCommit && host.attachPlayer(mAnimaXPlayer);
+        hostAttached = compositionCommit && !deferReport && host.attachPlayer(mAnimaXPlayer);
       }
       mInitialPropsCommitted = true;
     }
     mPropsSetter.flush();
-    if (compositionCommit) {
-      if (!hostAttached) {
-        Map<String, Object> detail = new HashMap<>();
-        detail.put("code", -1);
-        detail.put("errorCode", "UnsupportedCapability");
-        detail.put("message", "AnimaX preload host is unavailable");
-        sendComponentEvent("error", detail);
-      }
-      // The checked receiver still requires the page's preload host; this event
-      // does not create one.
-      Map<String, Object> receiver =
-          host == null ? null : host.getCompositionReceiverInfo(mAnimaXPlayer);
-      if (receiver != null) {
-        // cspell:ignore playercreated
-        sendComponentEvent("playercreated", receiver);
-      }
+    if (deferReport) {
+      mCompositionReportPending = true;
+    } else if (compositionCommit) {
+      reportCompositionPlayer(host, hostAttached);
+    }
+  }
+
+  @Override
+  public void onPatchFinish() {
+    if (!mCompositionReportPending || mContext.isInPreLoad() || mAnimaXPlayer == null) {
+      return;
+    }
+    mCompositionReportPending = false;
+    CompositionHost host = getCompositionHost();
+    reportCompositionPlayer(host, host != null && host.attachPlayer(mAnimaXPlayer));
+  }
+
+  private CompositionHost getCompositionHost() {
+    com.lynx.jsbridge.LynxExtensionModule module =
+        mContext.getExtensionModuleByKey(CompositionHost.KEY);
+    return module instanceof CompositionHost ? (CompositionHost) module : null;
+  }
+
+  private void reportCompositionPlayer(CompositionHost host, boolean hostAttached) {
+    if (!hostAttached) {
+      Map<String, Object> detail = new HashMap<>();
+      detail.put("code", -1);
+      detail.put("errorCode", "UnsupportedCapability");
+      detail.put("message", "AnimaX preload host is unavailable");
+      sendComponentEvent("error", detail);
+    }
+    // The checked receiver still requires the page's preload host; this event
+    // does not create one.
+    Map<String, Object> receiver =
+        host == null ? null : host.getCompositionReceiverInfo(mAnimaXPlayer);
+    if (receiver != null) {
+      // cspell:ignore playercreated
+      sendComponentEvent("playercreated", receiver);
     }
   }
 

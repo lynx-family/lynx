@@ -87,6 +87,8 @@
   {{ convert_argument_enum(return_type, argument, 'info[' + argument.index|string + ']' ) }}
   {% elif argument.union_types %}
   {{ convert_argument_union(return_type, argument, 'info[' + argument.index|string + ']') }}
+  {% elif argument.idl_type == 'any' %}
+  auto arg{{argument.index}}_{{argument.name}} = info[{{argument.index}}];
   {% endif %}{# NG #}
 {% endmacro %}
 

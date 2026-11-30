@@ -41,6 +41,9 @@ public final class LynxAnimaXPreloadModule
   private AnimaXResourceLoaderHolder mResourceLoader;
   private volatile boolean mDestroyed;
 
+  // The host integration finds this constructor and registerNativeModule() by
+  // reflection, so both must survive minification.
+  @Keep
   public LynxAnimaXPreloadModule(LynxContext context, LynxGroup group, BehaviorRegistry registry) {
     super(context, group, registry);
     // The native delegate holds the factory, so the factory must not retain
@@ -144,6 +147,7 @@ public final class LynxAnimaXPreloadModule
   }
 
   // Registering the class is cheap; Lynx creates the module on its first call.
+  @Keep
   public static void registerNativeModule() {
     LynxEnv.inst().registerModule("AnimaXPreload", InitModule.class);
   }
