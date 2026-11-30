@@ -124,7 +124,8 @@ class BTSRuntimeStandalone {
       std::shared_ptr<tasm::LazyBundleLoader> lazy_bundle_loader,
       std::unique_ptr<StandaloneBundleProxy> js_bundle_proxy,
       std::shared_ptr<tasm::JsBundleHolderImpl> js_bundle_holder)
-      : runtime_id_(runtime_id),
+      : group_name_(std::move(group_name)),
+        runtime_id_(runtime_id),
         creation_context_(creation_context),
         runtime_actor_(runtime_actor),
         perf_controller_actor_(perf_controller_actor),

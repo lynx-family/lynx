@@ -130,8 +130,10 @@ BTSRuntimeStandalone::InitRuntimeStandalone(
        runtime_observer, global_props_value, vsync_monitor,
        weak_js_bundle_holder = std::weak_ptr<runtime::js::JsBundleHolder>(
            js_bundle_holder)](std::unique_ptr<BTSRuntime>& runtime) mutable {
-        vsync_monitor->BindToCurrentThread();
-        vsync_monitor->Init();
+        if (vsync_monitor) {
+          vsync_monitor->BindToCurrentThread();
+          vsync_monitor->Init();
+        }
         runtime->OnGlobalPropsUpdated(global_props_value);
         runtime->Init(native_module_manager, runtime_observer,
                       std::move(preload_js_paths));
