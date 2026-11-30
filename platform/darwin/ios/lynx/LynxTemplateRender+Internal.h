@@ -45,6 +45,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (LynxEngineProxy *)getEngineProxy;
 
+- (void *_Nullable)lynxShellHandle;
+
 - (void)markDirty;
 
 - (id<LynxUIRendererProtocol>)lynxUIRenderer;
