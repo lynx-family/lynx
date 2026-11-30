@@ -1407,33 +1407,24 @@ void InspectorTasmExecutor::DescribeNode(
 }
 
 void InspectorTasmExecutor::GetDocumentWithBoxModel(
-    const std::shared_ptr<lynx::devtool::MessageSender>& sender,
-    const Json::Value& message) {
-  Json::Value response(Json::ValueType::objectValue);
-  Json::Value content = Json::Value(Json::ValueType::objectValue);
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value&) {
   tasm::Element* root = GetElementRoot();
-  CHECK_NULL_AND_LOG_RETURN(root, "root is null");
-
+  if (!root) {
+    responder->SendError(CDPErrorCode::ServerError, "DOM root is unavailable");
+    return;
+  }
+  auto mediator = devtool_mediator_wp_.lock();
+  if (!mediator) {
+    responder->SendError(CDPErrorCode::ServerError,
+                         "DOM target is unavailable");
+    return;
+  }
+  Json::Value content(Json::objectValue);
   content["compress"] = false;
-  response["id"] = message["id"].asInt64();
-
-  auto send_response = [sender, response, self = shared_from_this()](
-                           Json::Value content) mutable {
-    auto devtool_mediator = self->devtool_mediator_wp_.lock();
-    CHECK_NULL_AND_LOG_RETURN(devtool_mediator, "devtool_mediator is null");
-    devtool_mediator->RunOnDevToolThread(
-        [sender, self, content = std::move(content), response]() mutable {
-          std::string root_str = content["root"].toStyledString();
-          if (self->dom_use_compression_ &&
-              root_str.size() >
-                  static_cast<size_t>(self->dom_compression_threshold_)) {
-            InspectorUtil::CompressData("getDocumentWithBoxModel", root_str,
-                                        content, "root");
-          }
-          response["result"] = content;
-          sender->SendMessage("CDP", response);
-        },
-        true);
+  auto send_response = [responder,
+                        self = shared_from_this()](Json::Value result) {
+    self->SendDOMTreeResult(responder, std::move(result),
+                            "getDocumentWithBoxModel", "root");
   };
 
   float layouts_unit_per_px = 1.0f;
@@ -1460,13 +1451,11 @@ void InspectorTasmExecutor::GetDocumentWithBoxModel(
     }
   }
 
-  auto devtool_mediator = devtool_mediator_wp_.lock();
-  CHECK_NULL_AND_LOG_RETURN(devtool_mediator, "devtool_mediator is null");
   if (queries.empty()) {
     send_response(std::move(content));
     return;
   }
-  devtool_mediator->GetBoxModels(
+  mediator->GetBoxModels(
       queries, [content = std::move(content), send_response,
                 box_model_paths = std::move(box_model_paths),
                 root_box_model_index, screen_scale_factor, layouts_unit_per_px](
@@ -1514,30 +1503,36 @@ void InspectorTasmExecutor::RequestChildNodes(
 }
 
 void InspectorTasmExecutor::DOM_GetBoxModel(
-    const std::shared_ptr<lynx::devtool::MessageSender>& sender,
-    const Json::Value& message) {
-  Json::Value response(Json::ValueType::objectValue);
-  Json::Value params = message["params"];
-  int index = params["nodeId"].asInt();
-  tasm::Element* ptr = GetElementById(index);
-  double screen_scale_factor = 1.0f;
-  response["id"] = message["id"].asInt64();
-
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  int node_id = 0;
+  if (!params.isObject() || !ReadNodeIdParam(params, node_id)) {
+    responder->SendError(CDPErrorCode::InvalidParams,
+                         "nodeId must be a non-negative integer");
+    return;
+  }
+  tasm::Element* ptr = GetElementById(node_id);
+  constexpr double screen_scale_factor = 1.0;
   auto devtool_mediator = devtool_mediator_wp_.lock();
-  CHECK_NULL_AND_LOG_RETURN(devtool_mediator, "devtool_mediator is null");
-
-  auto send_response = [sender, response, self = shared_from_this(),
-                        devtool_mediator](Json::Value content) mutable {
+  if (!devtool_mediator) {
+    responder->SendError(CDPErrorCode::ServerError,
+                         "DOM target is unavailable");
+    return;
+  }
+  auto send_response = [responder, weak_mediator = devtool_mediator_wp_](
+                           Json::Value content) {
+    // Existing clients read box computation failures from result.error.
     if (content.empty()) {
       content = BuildBoxModelError();
     }
-    devtool_mediator->RunOnDevToolThread(
-        [sender, self, content = std::move(content), response]() mutable {
-          Json::Value result_response = response;
-          result_response["result"] = content;
-          sender->SendMessage("CDP", result_response);
-        },
-        true);
+    auto mediator = weak_mediator.lock();
+    if (!mediator || !mediator->RunOnDevToolThread(
+                         [responder, content = std::move(content)]() mutable {
+                           responder->SendSuccess(std::move(content));
+                         },
+                         true)) {
+      responder->SendError(CDPErrorCode::ServerError,
+                           "DOM reply thread is unavailable");
+    }
   };
 
   if (ptr == nullptr) {
@@ -1580,8 +1575,7 @@ void InspectorTasmExecutor::DOM_GetBoxModel(
     queries.push_back(std::move(root_query));
   }
   devtool_mediator->GetBoxModels(
-      queries, [send_response, screen_scale_factor, layouts_unit_per_px,
-                root_box_model_index](
+      queries, [send_response, layouts_unit_per_px, root_box_model_index](
                    std::vector<std::vector<double>> box_models) mutable {
         std::vector<double> root_box_model;
         if (root_box_model_index < box_models.size()) {
@@ -1689,23 +1683,23 @@ void InspectorTasmExecutor::PushNodesByBackendIdsToFrontend(
 
 // This protocol has not been implemented yet
 void InspectorTasmExecutor::RemoveNode(
-    const std::shared_ptr<lynx::devtool::MessageSender>& sender,
-    const Json::Value& message) {
-  Json::Value content(Json::ValueType::objectValue);
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value&) {
+  responder->SendError(CDPErrorCode::MethodNotFound,
+                       "DOM.removeNode is not implemented");
 }
 
 // This protocol has not been implemented yet
 void InspectorTasmExecutor::MoveTo(
-    const std::shared_ptr<lynx::devtool::MessageSender>& sender,
-    const Json::Value& message) {
-  Json::Value content(Json::ValueType::objectValue);
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value&) {
+  responder->SendError(CDPErrorCode::MethodNotFound,
+                       "DOM.moveTo is not implemented");
 }
 
 // This protocol has not been implemented yet
 void InspectorTasmExecutor::CopyTo(
-    const std::shared_ptr<lynx::devtool::MessageSender>& sender,
-    const Json::Value& message) {
-  Json::Value content(Json::ValueType::objectValue);
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value&) {
+  responder->SendError(CDPErrorCode::MethodNotFound,
+                       "DOM.copyTo is not implemented");
 }
 
 void InspectorTasmExecutor::GetOuterHTML(
@@ -1725,9 +1719,9 @@ void InspectorTasmExecutor::GetOuterHTML(
 
 // This protocol has not been implemented yet
 void InspectorTasmExecutor::SetOuterHTML(
-    const std::shared_ptr<lynx::devtool::MessageSender>& sender,
-    const Json::Value& message) {
-  Json::Value content(Json::ValueType::objectValue);
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value&) {
+  responder->SendError(CDPErrorCode::MethodNotFound,
+                       "DOM.setOuterHTML is not implemented");
 }
 
 void InspectorTasmExecutor::SetInspectedNode(

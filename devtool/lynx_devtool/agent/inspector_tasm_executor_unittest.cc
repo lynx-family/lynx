@@ -2352,6 +2352,46 @@ TEST_F(InspectorTasmExecutorTest,
   EXPECT_FALSE(document["children"][0].isMember("box_model_index"));
 }
 
+TEST_F(InspectorTasmExecutorTest,
+       DocumentWithBoxModelIncludesPlatformGeometry) {
+  auto facade = std::make_shared<testing::DevToolPlatformFacadeMock>();
+  facade->box_model_response_ = BuildBoxModel(20);
+  devtool_mediator_->ui_executor_ =
+      std::make_shared<devtool::InspectorUIExecutor>(devtool_mediator_);
+  devtool_mediator_->ui_executor_->SetDevToolPlatformFacade(facade);
+
+  auto root = manager_->CreateFiberElement("view");
+  devtool::ElementInspector::InitForInspector(std::make_tuple(root.get()));
+  root->MarkCanBeLayoutOnly(false);
+  root->CreateElementContainer(false);
+  root->MarkAttached();
+  element_executor_->element_root_ = root.get();
+
+  auto& status = devtool::DevToolStatus::GetInstance();
+  const auto mode =
+      status.GetStatus(devtool::DevToolStatus::kDevToolStatusKeyScreenShotMode);
+  status.SetStatus(devtool::DevToolStatus::kDevToolStatusKeyScreenShotMode,
+                   devtool::DevToolStatus::SCREENSHOT_MODE_FULLSCREEN);
+  auto sender = std::make_shared<RecordingMessageSender>();
+  constexpr int64_t id = 1LL << 40;
+  element_executor_->GetDocumentWithBoxModel(
+      std::make_shared<devtool::CDPResponder>(sender, id), {});
+  FlushUITasks();
+  status.SetStatus(devtool::DevToolStatus::kDevToolStatusKeyScreenShotMode,
+                   mode);
+
+  ASSERT_EQ(sender->json_messages_.size(), 1U);
+  const auto& response = sender->json_messages_[0].second;
+  EXPECT_EQ(response["id"].asInt64(), id);
+  EXPECT_EQ(response["result"]["compress"], false);
+  const auto& root_result = response["result"]["root"];
+  EXPECT_EQ(root_result["nodeId"],
+            devtool::ElementInspector::NodeId(root.get()));
+  EXPECT_EQ(root_result["box_model"]["width"], 20);
+  ASSERT_EQ(facade->box_model_queries_.size(), 1U);
+  EXPECT_EQ(facade->box_model_queries_[0].layout_object.id, root->impl_id());
+}
+
 TEST_F(InspectorTasmExecutorTest, DOMGetBoxModelRequestsBoxModelOnUICase) {
   auto facade = std::make_shared<testing::DevToolPlatformFacadeMock>();
   facade->box_model_response_ = BuildBoxModel(20);
@@ -2377,7 +2417,10 @@ TEST_F(InspectorTasmExecutorTest, DOMGetBoxModelRequestsBoxModelOnUICase) {
   message["id"] = 9;
   message["params"]["nodeId"] =
       devtool::ElementInspector::NodeId(element.get());
-  element_executor_->DOM_GetBoxModel(message_sender_, message);
+  element_executor_->DOM_GetBoxModel(
+      std::make_shared<devtool::CDPResponder>(message_sender_,
+                                              message["id"].asInt64()),
+      message["params"]);
   FlushUITasks();
   devtool::DevToolStatus::GetInstance().SetStatus(
       devtool::DevToolStatus::kDevToolStatusKeyScreenShotMode,
@@ -2431,7 +2474,10 @@ TEST_F(InspectorTasmExecutorTest, DOMGetBoxModelAppliesRootOffsetCase) {
   Json::Value message(Json::ValueType::objectValue);
   message["id"] = 10;
   message["params"]["nodeId"] = devtool::ElementInspector::NodeId(child.get());
-  element_executor_->DOM_GetBoxModel(message_sender_, message);
+  element_executor_->DOM_GetBoxModel(
+      std::make_shared<devtool::CDPResponder>(message_sender_,
+                                              message["id"].asInt64()),
+      message["params"]);
   FlushUITasks();
   devtool::DevToolStatus::GetInstance().SetStatus(
       devtool::DevToolStatus::kDevToolStatusKeyScreenShotMode,
@@ -2458,7 +2504,10 @@ TEST_F(InspectorTasmExecutorTest,
   Json::Value message(Json::ValueType::objectValue);
   message["id"] = 11;
   message["params"]["nodeId"] = 99999;
-  element_executor_->DOM_GetBoxModel(message_sender_, message);
+  element_executor_->DOM_GetBoxModel(
+      std::make_shared<devtool::CDPResponder>(message_sender_,
+                                              message["id"].asInt64()),
+      message["params"]);
   FlushDevtoolTasks();
 
   Json::Value res;

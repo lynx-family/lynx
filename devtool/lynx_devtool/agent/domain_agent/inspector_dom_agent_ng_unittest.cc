@@ -407,6 +407,29 @@ TEST_F(InspectorDOMAgentNGTest, TreeQueriesRejectInvalidParameters) {
   }
 }
 
+TEST_F(InspectorDOMAgentNGTest,
+       BoxModelRejectsInvalidInputAndMissingReplyThread) {
+  Json::Value params;
+  params["nodeId"] = "12";
+  EXPECT_EQ(DispatchOnTasm("DOM.getBoxModel", params)["error"]["code"],
+            static_cast<int>(CDPErrorCode::InvalidParams));
+  devtool_mediator_->default_task_runner_ = nullptr;
+  params["nodeId"] = 12;
+  EXPECT_EQ(DispatchOnTasm("DOM.getBoxModel", params)["error"]["code"],
+            static_cast<int>(CDPErrorCode::ServerError));
+}
+
+TEST_F(InspectorDOMAgentNGTest, UnsupportedEditsReplyWithMethodNotFound) {
+  for (const auto* method :
+       {"DOM.removeNode", "DOM.moveTo", "DOM.copyTo", "DOM.setOuterHTML"}) {
+    const auto response = DispatchOnTasm(method, {});
+    EXPECT_EQ(response["error"]["code"],
+              static_cast<int>(CDPErrorCode::MethodNotFound))
+        << method;
+    EXPECT_FALSE(response.isMember("result")) << method;
+  }
+}
+
 TEST_F(InspectorDOMAgentNGTest, ScrollTargetsRenderedAncestor) {
   auto page = manager_->CreateFiberPage("page", 0);
   auto child = manager_->CreateFiberElement("view");

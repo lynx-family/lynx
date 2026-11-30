@@ -129,7 +129,9 @@ void InspectorDOMAgentNG::DescribeNode(
 
 void InspectorDOMAgentNG::GetDocumentWithBoxModel(
     const std::shared_ptr<MessageSender>& sender, const Json::Value& message) {
-  devtool_mediator_->GetDocumentWithBoxModel(sender, message);
+  devtool_mediator_->GetDocumentWithBoxModel(
+      std::make_shared<CDPResponder>(sender, message["id"].asInt64()),
+      message["params"]);
 }
 
 void InspectorDOMAgentNG::RequestChildNodes(
@@ -141,7 +143,9 @@ void InspectorDOMAgentNG::RequestChildNodes(
 
 void InspectorDOMAgentNG::GetBoxModel(
     const std::shared_ptr<MessageSender>& sender, const Json::Value& message) {
-  devtool_mediator_->DOM_GetBoxModel(sender, message);
+  devtool_mediator_->DOM_GetBoxModel(
+      std::make_shared<CDPResponder>(sender, message["id"].asInt64()),
+      message["params"]);
 }
 
 void InspectorDOMAgentNG::SetAttributesAsText(
@@ -174,17 +178,23 @@ void InspectorDOMAgentNG::PushNodesByBackendIdsToFrontend(
 
 void InspectorDOMAgentNG::RemoveNode(
     const std::shared_ptr<MessageSender>& sender, const Json::Value& message) {
-  devtool_mediator_->RemoveNode(sender, message);
+  devtool_mediator_->RemoveNode(
+      std::make_shared<CDPResponder>(sender, message["id"].asInt64()),
+      message["params"]);
 }
 
 void InspectorDOMAgentNG::MoveTo(const std::shared_ptr<MessageSender>& sender,
                                  const Json::Value& message) {
-  devtool_mediator_->MoveTo(sender, message);
+  devtool_mediator_->MoveTo(
+      std::make_shared<CDPResponder>(sender, message["id"].asInt64()),
+      message["params"]);
 }
 
 void InspectorDOMAgentNG::CopyTo(const std::shared_ptr<MessageSender>& sender,
                                  const Json::Value& message) {
-  devtool_mediator_->CopyTo(sender, message);
+  devtool_mediator_->CopyTo(
+      std::make_shared<CDPResponder>(sender, message["id"].asInt64()),
+      message["params"]);
 }
 
 void InspectorDOMAgentNG::GetOuterHTML(
@@ -196,7 +206,9 @@ void InspectorDOMAgentNG::GetOuterHTML(
 
 void InspectorDOMAgentNG::SetOuterHTML(
     const std::shared_ptr<MessageSender>& sender, const Json::Value& message) {
-  devtool_mediator_->SetOuterHTML(sender, message);
+  devtool_mediator_->SetOuterHTML(
+      std::make_shared<CDPResponder>(sender, message["id"].asInt64()),
+      message["params"]);
 }
 
 void InspectorDOMAgentNG::SetInspectedNode(

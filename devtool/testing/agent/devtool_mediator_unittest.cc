@@ -993,21 +993,26 @@ TEST_F(DevToolMediatorTest, GetLayoutTreeHandlesMissingUIStateCase) {
 }
 
 TEST_F(DevToolMediatorTest, BoxModelDomCommandsRunOnTASMThreadCase) {
-  Json::Value message(Json::ValueType::objectValue);
-  message["id"] = 51;
-  message["params"]["nodeId"] = 0;
-  devtool_mediator_->GetDocumentWithBoxModel(message_sender_, message);
-  devtool_mediator_->DOM_GetBoxModel(message_sender_, message);
-  devtool_mediator_->GetComputedStyleForNode(
-      std::make_shared<devtool::CDPResponder>(message_sender_, 51),
-      message["params"]);
-  tasm_thread_->Join();
-
   Json::Value res;
   Json::Reader reader;
+  devtool_mediator_->GetDocumentWithBoxModel(
+      std::make_shared<devtool::CDPResponder>(message_sender_, 50), {});
+  FlushTasmTasks();
+  ASSERT_TRUE(reader.parse(
+      devtool::MockReceiver::GetInstance().received_message_.second, res));
+  EXPECT_EQ(res["id"], 50);
+  EXPECT_EQ(res["error"]["code"], -32000);
+
+  Json::Value params;
+  params["nodeId"] = 0;
+  devtool_mediator_->DOM_GetBoxModel(
+      std::make_shared<devtool::CDPResponder>(message_sender_, 51), params);
+  FlushTasmTasks();
+  FlushDevToolTasks();
   ASSERT_TRUE(reader.parse(
       devtool::MockReceiver::GetInstance().received_message_.second, res));
   EXPECT_EQ(res["id"], 51);
+  EXPECT_EQ(res["result"]["error"]["code"], -32000);
 }
 
 TEST_F(DevToolMediatorTest, LayerTreeCommandsRunOnTASMThreadCase) {
