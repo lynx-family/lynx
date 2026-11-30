@@ -261,46 +261,46 @@ void LynxDevToolMediator::SetTag(const std::string& tag) {
 
 // DOM protocol
 void LynxDevToolMediator::QuerySelector(
-    const std::shared_ptr<lynx::devtool::MessageSender>& sender,
-    const Json::Value& message) {
-  if (tasm_task_runner_) {
-    RunOnTaskRunner(tasm_task_runner_,
-                    [element_executor = element_executor_, sender, message]() {
-                      element_executor->QuerySelector(sender, message);
-                    });
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  auto executor = element_executor_;
+  if (!executor || !RunOnTASMThread([executor, responder, params] {
+        executor->QuerySelector(responder, params);
+      })) {
+    responder->SendError(CDPErrorCode::ServerError,
+                         "DOM target is unavailable");
   }
 }
 
 void LynxDevToolMediator::GetAttributes(
-    const std::shared_ptr<lynx::devtool::MessageSender>& sender,
-    const Json::Value& message) {
-  if (tasm_task_runner_) {
-    RunOnTaskRunner(tasm_task_runner_,
-                    [element_executor = element_executor_, sender, message]() {
-                      element_executor->GetAttributes(sender, message);
-                    });
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  auto executor = element_executor_;
+  if (!executor || !RunOnTASMThread([executor, responder, params] {
+        executor->GetAttributes(responder, params);
+      })) {
+    responder->SendError(CDPErrorCode::ServerError,
+                         "DOM target is unavailable");
   }
 }
 
 void LynxDevToolMediator::InnerText(
-    const std::shared_ptr<lynx::devtool::MessageSender>& sender,
-    const Json::Value& message) {
-  if (tasm_task_runner_) {
-    RunOnTaskRunner(tasm_task_runner_,
-                    [element_executor = element_executor_, sender, message]() {
-                      element_executor->InnerText(sender, message);
-                    });
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  auto executor = element_executor_;
+  if (!executor || !RunOnTASMThread([executor, responder, params] {
+        executor->InnerText(responder, params);
+      })) {
+    responder->SendError(CDPErrorCode::ServerError,
+                         "DOM target is unavailable");
   }
 }
 
 void LynxDevToolMediator::QuerySelectorAll(
-    const std::shared_ptr<lynx::devtool::MessageSender>& sender,
-    const Json::Value& message) {
-  if (tasm_task_runner_) {
-    RunOnTaskRunner(tasm_task_runner_,
-                    [element_executor = element_executor_, sender, message]() {
-                      element_executor->QuerySelectorAll(sender, message);
-                    });
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  auto executor = element_executor_;
+  if (!executor || !RunOnTASMThread([executor, responder, params] {
+        executor->QuerySelectorAll(responder, params);
+      })) {
+    responder->SendError(CDPErrorCode::ServerError,
+                         "DOM target is unavailable");
   }
 }
 
@@ -448,13 +448,13 @@ void LynxDevToolMediator::CopyTo(
 }
 
 void LynxDevToolMediator::GetOuterHTML(
-    const std::shared_ptr<lynx::devtool::MessageSender>& sender,
-    const Json::Value& message) {
-  if (tasm_task_runner_) {
-    RunOnTaskRunner(tasm_task_runner_,
-                    [element_executor = element_executor_, sender, message]() {
-                      element_executor->GetOuterHTML(sender, message);
-                    });
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  auto executor = element_executor_;
+  if (!executor || !RunOnTASMThread([executor, responder, params] {
+        executor->GetOuterHTML(responder, params);
+      })) {
+    responder->SendError(CDPErrorCode::ServerError,
+                         "DOM target is unavailable");
   }
 }
 
@@ -514,24 +514,24 @@ void LynxDevToolMediator::DiscardSearchResults(
 }
 
 void LynxDevToolMediator::GetOriginalNodeIndex(
-    const std::shared_ptr<lynx::devtool::MessageSender>& sender,
-    const Json::Value& message) {
-  if (tasm_task_runner_) {
-    RunOnTaskRunner(tasm_task_runner_,
-                    [element_executor = element_executor_, sender, message]() {
-                      element_executor->GetOriginalNodeIndex(sender, message);
-                    });
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  auto executor = element_executor_;
+  if (!executor || !RunOnTASMThread([executor, responder, params] {
+        executor->GetOriginalNodeIndex(responder, params);
+      })) {
+    responder->SendError(CDPErrorCode::ServerError,
+                         "DOM target is unavailable");
   }
 }
 
 void LynxDevToolMediator::GetOriginalNodeSourceInfo(
-    const std::shared_ptr<lynx::devtool::MessageSender>& sender,
-    const Json::Value& message) {
-  if (tasm_task_runner_) {
-    RunOnTaskRunner(tasm_task_runner_, [element_executor = element_executor_,
-                                        sender, message]() {
-      element_executor->GetOriginalNodeSourceInfo(sender, message);
-    });
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  auto executor = element_executor_;
+  if (!executor || !RunOnTASMThread([executor, responder, params] {
+        executor->GetOriginalNodeSourceInfo(responder, params);
+      })) {
+    responder->SendError(CDPErrorCode::ServerError,
+                         "DOM target is unavailable");
   }
 }
 

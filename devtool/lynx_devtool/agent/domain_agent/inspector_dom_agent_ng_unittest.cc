@@ -13,6 +13,7 @@
 #include "base/include/fml/thread.h"
 #include "core/renderer/dom/element.h"
 #include "core/renderer/dom/element_manager.h"
+#include "core/renderer/dom/fiber/page_element.h"
 #include "core/renderer/tasm/react/testing/mock_painting_context.h"
 #include "core/shell/testing/mock_tasm_delegate.h"
 #include "devtool/base_devtool/native/public/cdp_responder.h"
@@ -191,6 +192,84 @@ TEST_F(InspectorDOMAgentNGTest, StateCommandsReplyWhenTargetIsUnavailable) {
                              "DOM.disableDomTree"}) {
     EXPECT_EQ(DispatchOnTasm(method, {})["error"]["code"],
               static_cast<int>(CDPErrorCode::ServerError))
+        << method;
+  }
+}
+
+TEST_F(InspectorDOMAgentNGTest, NodeLookupsPreserveResults) {
+  auto root = manager_->CreateFiberPage("page", 0);
+  auto text = manager_->CreateFiberElement("text");
+  auto raw_text = manager_->CreateFiberElement("raw-text");
+  auto empty_raw_text = manager_->CreateFiberElement("raw-text");
+  for (auto* node : {static_cast<tasm::Element*>(root.get()),
+                     static_cast<tasm::Element*>(text.get()),
+                     static_cast<tasm::Element*>(raw_text.get()),
+                     static_cast<tasm::Element*>(empty_raw_text.get())}) {
+    ElementInspector::InitForInspector(std::make_tuple(node));
+  }
+  text->InsertNode(raw_text);
+  text->InsertNode(empty_raw_text);
+  root->InsertNode(text);
+  root->FlushActionsAsRoot();
+  ElementInspector::AttrMap(raw_text.get())["text"] = "hello";
+  text->SetNodeIndex(9);
+  element_executor_->element_root_ = root.get();
+  const int text_id = ElementInspector::NodeId(text.get());
+
+  Json::Value params(Json::objectValue);
+  params["selector"] = "text";
+  EXPECT_EQ(DispatchOnTasm("DOM.querySelector", params)["result"]["nodeId"],
+            text_id);
+  params["nodeId"] = ElementInspector::NodeId(root.get());
+  auto result = DispatchOnTasm("DOM.querySelectorAll", params)["result"];
+  ASSERT_EQ(result["nodeIds"].size(), 1u);
+  EXPECT_EQ(result["nodeIds"][0], text_id);
+
+  params.removeMember("selector");
+  params["nodeId"] = text_id;
+  EXPECT_TRUE(
+      DispatchOnTasm("DOM.getAttributes", params)["result"]["attributes"]
+          .isArray());
+  result = DispatchOnTasm("DOM.innerText", params)["result"];
+  EXPECT_EQ(result["nodeId"], text_id);
+  ASSERT_EQ(result["rawTextValues"].size(), 1u);
+  EXPECT_EQ(result["rawTextValues"][0]["nodeId"],
+            ElementInspector::NodeId(raw_text.get()));
+  EXPECT_EQ(result["rawTextValues"][0]["text"], "hello");
+  EXPECT_TRUE(DispatchOnTasm("DOM.getOuterHTML", params)["result"]["outerHTML"]
+                  .isString());
+  EXPECT_EQ(
+      DispatchOnTasm("DOM.getOriginalNodeIndex", params)["result"]["nodeIndex"],
+      9);
+  EXPECT_EQ(
+      DispatchOnTasm("DOM.getOriginalNodeSourceInfo", params)["result"]["tag"],
+      "text");
+}
+
+TEST_F(InspectorDOMAgentNGTest, LookupsRejectInvalidParamsAndReportNoMatch) {
+  Json::Value params(Json::objectValue);
+  params["selector"] = "view";
+  params["nodeId"] = "wrong type";
+  for (const auto* method :
+       {"DOM.querySelector", "DOM.querySelectorAll", "DOM.getAttributes",
+        "DOM.innerText", "DOM.getOuterHTML", "DOM.getOriginalNodeIndex",
+        "DOM.getOriginalNodeSourceInfo"}) {
+    EXPECT_EQ(DispatchOnTasm(method, params)["error"]["code"],
+              static_cast<int>(CDPErrorCode::InvalidParams))
+        << method;
+  }
+  params["nodeId"] = 99999;
+  EXPECT_EQ(DispatchOnTasm("DOM.querySelector", params)["result"]["nodeId"],
+            -1);
+  auto node_ids =
+      DispatchOnTasm("DOM.querySelectorAll", params)["result"]["nodeIds"];
+  EXPECT_TRUE(node_ids.isArray());
+  EXPECT_TRUE(node_ids.empty());
+  for (const auto* method :
+       {"DOM.getAttributes", "DOM.getOuterHTML", "DOM.getOriginalNodeIndex",
+        "DOM.getOriginalNodeSourceInfo"}) {
+    EXPECT_EQ(DispatchOnTasm(method, params)["result"],
+              Json::Value(Json::objectValue))
         << method;
   }
 }
