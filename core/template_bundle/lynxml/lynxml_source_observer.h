@@ -5,6 +5,7 @@
 #ifndef CORE_TEMPLATE_BUNDLE_LYNXML_LYNXML_SOURCE_OBSERVER_H_
 #define CORE_TEMPLATE_BUNDLE_LYNXML_LYNXML_SOURCE_OBSERVER_H_
 
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -19,6 +20,7 @@ struct LynxMLSources {
   std::string main_thread_script;
   std::string background_thread_script;
   std::string style;
+  std::optional<std::string> page_config;
 };
 
 struct LynxMLSourceParseResult {
@@ -50,6 +52,8 @@ class LynxMLSourceObserver final : public LynxMLParser::Observer {
 
 // Parses a LynxML document and collects its supported top-level source blocks.
 // An error is returned if a supported source-block type occurs more than once.
+// The optional config root attribute carries a JSON object for the bundle
+// builder to decode. Unknown root attributes are ignored for compatibility.
 LynxMLSourceParseResult ParseLynxMLSources(std::string_view source);
 
 }  // namespace lynxml

@@ -35,7 +35,7 @@ bool LynxBinaryConfigDecoder::DecodePageConfig(
                 debug->set_legacy_json_value(config_str);
               });
   rapidjson::Document doc;
-  if (doc.Parse(config_str.c_str()).HasParseError()) {
+  if (doc.Parse(config_str.c_str()).HasParseError() || !doc.IsObject()) {
     LOGE("DecodePageConfig Error!");
     return false;
   }
