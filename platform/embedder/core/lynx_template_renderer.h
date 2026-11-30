@@ -86,6 +86,7 @@ class TemplateRendererClient {
                               const std::string& update_flag) {}
   virtual void OnPerformanceEvent(const lepus::Value& event_entry) {}
   virtual void OnTemplateBundleReady(const tasm::LynxTemplateBundle& bundle) {}
+  virtual void OnPerformanceEntry(const lepus::Value& entry) {}
 };
 
 using TemplateVerification =
@@ -236,7 +237,8 @@ class LynxTemplateRenderer : public devtool::LynxDevToolProxy {
                         const std::vector<uint8_t>& source,
                         const std::shared_ptr<tasm::TemplateData>& data);
   void OnTemplateBundleReady(const tasm::LynxTemplateBundle& bundle);
-  void OnPerformanceEvent(const lepus::Value& entry);
+  void OnPerformanceEvent(const lepus::Value& entry,
+                          const lepus::Value& fallback_report);
   void OnPageConfigDecoded(const std::shared_ptr<tasm::PageConfig>& config);
   void OnTimingSetup(const lepus::Value& timing_info);
   void OnTimingUpdate(const lepus::Value& timing_info,

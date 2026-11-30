@@ -268,7 +268,13 @@ void LynxViewClients::OnTimingUpdate(const lepus::Value& timing_info,
   }
 }
 
-void LynxViewClients::OnPerformanceEvent(const lepus::Value& event_entry) {}
+void LynxViewClients::OnPerformanceEntry(const lepus::Value& entry) {
+  for (auto* client : clients_) {
+    if (client->on_performance_event) {
+      client->on_performance_event(client, &entry.value());
+    }
+  }
+}
 
 void LynxViewClients::OnTemplateBundleReady(
     const tasm::LynxTemplateBundle& bundle) {}

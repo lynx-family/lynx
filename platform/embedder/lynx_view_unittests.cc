@@ -14,7 +14,11 @@
 #include "core/runtime/js/runtime_constant.h"
 #include "core/services/performance/performance_controller.h"
 #include "core/template_bundle/template_codec/binary_encoder/encoder.h"
+#include "platform/embedder/core/performance/generic_info_storage.h"
+#include "platform/embedder/core/performance/performance_controller_impl.h"
 #include "platform/embedder/lynx_view_priv.h"
+#include "platform/embedder/public/capi/lynx_event_reporter_service_capi.h"
+#include "platform/embedder/public/capi/lynx_service_center_capi.h"
 #include "platform/embedder/public/lynx_env.h"
 #include "platform/embedder/public/lynx_view.h"
 #include "platform/embedder/testing/lynx_ui_renderer_test.h"
@@ -291,6 +295,79 @@ TEST_F(LynxViewTest, DisabledJSInitializesMTSWithoutBTS) {
     EXPECT_EQ(renderer.GetModuleManager(), nullptr);
     EXPECT_EQ(renderer.GetRuntimeProxy(), nullptr);
   }
+}
+
+TEST_F(LynxViewTest, PerformanceEntryIsIndependentOfEventReporter) {
+  using lynx::lepus::Value;
+  class LegacyClient : public lynx::embedder::TemplateRendererClient {
+   public:
+    void OnPerformanceEvent(const Value& report) override {
+      reports.push_back(report);
+    }
+    std::vector<Value> reports;
+  } legacy;
+  BuildView();
+  auto* view = view_->Impl();
+  auto* renderer = view->lynx_template_renderer.get();
+  renderer->AddClient(&legacy);
+  std::vector<Value> entries;
+  auto* client = lynx_view_client_create(&entries);
+  lynx_view_add_client(view, client);
+  lynx_view_client_bind_on_performance_event(
+      client, [](lynx_view_client_t* client, const lynx_value* entry) {
+        EXPECT_TRUE(
+            lynx::base::UIThread::GetRunner()->RunsTasksOnCurrentThread());
+        static_cast<std::vector<Value>*>(lynx_view_client_get_user_data(client))
+            ->emplace_back(nullptr, *entry);
+      });
+  auto weak_flag =
+      std::make_shared<lynx::embedder::LynxTemplateRenderer::WeakFlag>(
+          renderer);
+  lynx::embedder::PerformanceControllerImpl controller(weak_flag);
+  auto report_runner =
+      lynx::tasm::performance::PerformanceController::GetTaskRunner();
+  Value service_report;
+  auto id = renderer->GetInstanceId();
+  report_runner->PostSyncTask([&] {
+    auto* center = lynx_service_get_center_instance();
+    ASSERT_EQ(lynx_service_get_service(center, kServiceTypeEventReporter),
+              nullptr);
+    auto& info = lynx::embedder::GenericInfoStorage::Instance();
+    info.UpdateGenericInfo("host", "test", id);
+    auto send = [&] {
+      std::unique_ptr<lynx::pub::Value> entry =
+          std::make_unique<lynx::pub::ValueImplLepus>(
+              lynx::lepus::Dictionary::Create());
+      entry->PushInt32ToMap("instanceId", id);
+      controller.OnPerformanceEvent(entry);
+      EXPECT_EQ(entry->GetValueForKey("host")->str(), "test");
+    };
+    send();
+
+    auto* service = lynx_event_reporter_service_create(&service_report);
+    lynx_event_reporter_service_bind_performance_report_func(
+        service, [](auto* service, const lynx_value& report) {
+          *static_cast<Value*>(lynx_event_reporter_service_get_user_data(
+              service)) = Value(nullptr, report);
+        });
+    lynx_service_register_service(center, kServiceTypeEventReporter, service);
+    send();
+    lynx_service_unregister_service(center, kServiceTypeEventReporter, service);
+    lynx_event_reporter_service_release(service);
+    info.RemoveGenericInfo("host", id);
+  });
+  lynx::fml::MessageLoop::GetCurrent().RunExpiredTasksNow();
+  lynx_view_remove_client(view, client);
+  lynx_view_client_release(client);
+  renderer->RemoveClient(&legacy);
+  ASSERT_EQ(entries.size(), 2U);
+  for (const auto& entry : entries) {
+    EXPECT_EQ(entry.GetProperty("instanceId"), Value(id));
+    EXPECT_FALSE(entry.Contains("host"));
+  }
+  ASSERT_EQ(legacy.reports.size(), 1U);
+  EXPECT_EQ(legacy.reports.front().GetProperty("host"), Value("test"));
+  EXPECT_EQ(service_report, legacy.reports.front());
 }
 
 TEST_F(LynxViewTest, GlobalEventValuePreservesCallerOwnership) {

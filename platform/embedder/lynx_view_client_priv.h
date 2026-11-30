@@ -19,6 +19,7 @@ struct lynx_view_client_t {
   on_module_method_invoked on_module_method_invoked = nullptr;
   on_timing_setup on_timing_setup = nullptr;
   on_timing_update on_timing_update = nullptr;
+  on_performance_event on_performance_event = nullptr;
   on_enter_foreground on_enter_foreground = nullptr;
   on_enter_background on_enter_background = nullptr;
   on_frame_timing on_frame_timing = nullptr;

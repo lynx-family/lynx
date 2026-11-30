@@ -598,9 +598,13 @@ void LynxTemplateRenderer::OnTemplateBundleReady(
   }
 }
 
-void LynxTemplateRenderer::OnPerformanceEvent(const lepus::Value& entry) {
+void LynxTemplateRenderer::OnPerformanceEvent(
+    const lepus::Value& entry, const lepus::Value& fallback_report) {
   for (auto* client : clients_) {
-    client->OnPerformanceEvent(entry);
+    client->OnPerformanceEntry(entry);
+    if (!fallback_report.IsNaN()) {
+      client->OnPerformanceEvent(fallback_report);
+    }
   }
 }
 
