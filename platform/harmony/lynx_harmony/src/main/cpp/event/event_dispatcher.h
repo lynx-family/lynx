@@ -80,6 +80,9 @@ class EventDispatcher {
 
   void OnGestureRecognizedWithSign(int sign);
 
+  bool HasMovedTouch();
+  void OnTouchTargetTranslated(const UIBase* ui);
+
   void SetFocusedTarget(const std::weak_ptr<EventTarget>& focused_target) {
     focused_target_ = focused_target;
   }
@@ -340,6 +343,7 @@ class EventDispatcher {
   std::shared_ptr<TouchEvent> last_touch_event_;
   bool has_touch_moved_{false};
   bool first_touch_moved_{false};
+  bool touch_target_translated_{false};
   bool first_touch_outside_{false};
   bool from_overlay_{false};
   long long time_stamp_{0};

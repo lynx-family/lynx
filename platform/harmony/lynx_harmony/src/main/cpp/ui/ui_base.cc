@@ -103,6 +103,21 @@ float DecodeAutoOffsetRotateAngle(float rotate) {
              ? kOffsetRotateAutoWithAngleBase - rotate
              : 0.f;
 }
+
+bool HasTranslationChanged(const Transform* previous, const Transform* next,
+                           float width, float height) {
+  const auto before =
+      previous ? previous->GetTransformMatrix(width, height) : gfx::Matrix44{};
+  const auto after =
+      next ? next->GetTransformMatrix(width, height) : gfx::Matrix44{};
+  // Keep tap eligibility for rotation and scale effects, including press
+  // feedback.
+  return !(before.getType() & ~gfx::Matrix44::kTranslate_Mask) &&
+         !(after.getType() & ~gfx::Matrix44::kTranslate_Mask) &&
+         before.Is2dTransform() && after.Is2dTransform() &&
+         (base::FloatsNotEqual(before.rc(0, 3), after.rc(0, 3)) ||
+          base::FloatsNotEqual(before.rc(1, 3), after.rc(1, 3)));
+}
 }  // namespace
 
 std::unordered_map<std::string, UIBase::PropSetter> UIBase::prop_setters_ = {
@@ -1185,11 +1200,16 @@ void UIBase::SetVisibility(const lepus::Value& value) {
 }
 
 void UIBase::SetTransform(const lepus::Value& value) {
-  if (value.IsNil()) {
-    transform_ = nullptr;
-  } else {
-    transform_ = std::make_unique<Transform>(value);
+  auto transform = value.IsNil() ? nullptr : std::make_unique<Transform>(value);
+  if (auto* owner = context_ ? context_->GetUIOwner() : nullptr) {
+    if (auto* dispatcher = owner->GetEventDispatcher();
+        dispatcher && dispatcher->HasMovedTouch() &&
+        HasTranslationChanged(transform_.get(), transform.get(), width_,
+                              height_)) {
+      dispatcher->OnTouchTargetTranslated(this);
+    }
   }
+  transform_ = std::move(transform);
   dirty_flags_ |= kFlagTransformChanged;
 }
 

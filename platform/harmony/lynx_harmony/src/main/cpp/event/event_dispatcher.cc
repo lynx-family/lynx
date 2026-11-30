@@ -751,6 +751,7 @@ void EventDispatcher::OnTouchDown(const ArkUI_UIInputEvent* event) {
   for (size_t i = 0; i < num; ++i) {
     if (IsPrimaryInput(event, OH_ArkUI_PointerEvent_GetPointerId(event, i))) {
       first_touch_moved_ = false;
+      touch_target_translated_ = false;
       first_touch_outside_ = false;
       gesture_recognized_target_set_.clear();
       event_target_chain_.clear();
@@ -847,6 +848,7 @@ void EventDispatcher::OnTouchCancel(const ArkUI_UIInputEvent* event) {
 
 void EventDispatcher::OnTouchDown(const EmulatedTouchPoint& point) {
   first_touch_moved_ = false;
+  touch_target_translated_ = false;
   first_touch_outside_ = false;
   gesture_recognized_target_set_.clear();
   event_target_chain_.clear();
@@ -916,10 +918,10 @@ void EventDispatcher::OnTapEvent(const EmulatedTouchPoint& point) {
   bool can_respond_tap = !first_active_target_.expired()
                              ? CanRespondTap(first_active_target_.lock().get())
                              : false;
-  if (first_active_target_.expired() || first_touch_moved_ ||
-      !can_respond_tap) {
+  const bool moved = first_touch_moved_ || touch_target_translated_;
+  if (first_active_target_.expired() || moved || !can_respond_tap) {
     LOGI("EventDispatcher OnTapEvent synthetic tap failed: "
-         << first_active_target_.expired() << ", " << first_touch_moved_ << ", "
+         << first_active_target_.expired() << ", " << moved << ", "
          << can_respond_tap)
     return;
   }
@@ -1223,6 +1225,42 @@ void EventDispatcher::OnGestureRecognized(UIBase* ui) {
 
 void EventDispatcher::OnGestureRecognizedWithSign(int sign) {
   gesture_recognized_target_set_.insert(sign);
+}
+
+bool EventDispatcher::HasMovedTouch() {
+  if (!has_touch_moved_ || active_target_finger_map_.size() != 1) {
+    return false;
+  }
+  auto touch = active_target_finger_map_.find(0);
+  if (touch == active_target_finger_map_.end()) {
+    return false;
+  }
+  float down[2];
+  float current[2];
+  touch->second.GetDownPoint(down);
+  touch->second.GetPrePoint(current);
+  return base::FloatsNotEqual(down[0], current[0]) ||
+         base::FloatsNotEqual(down[1], current[1]);
+}
+
+void EventDispatcher::OnTouchTargetTranslated(const UIBase* ui) {
+  if (touch_target_translated_ || !HasMovedTouch()) {
+    return;
+  }
+  auto active_target = first_active_target_.lock();
+  for (auto* target = active_target.get(); target != nullptr;) {
+    if (target == ui) {
+      // The ArkUI tap may be delivered after touch-up clears the active
+      // pointers.
+      touch_target_translated_ = true;
+      return;
+    }
+    auto* parent = target->ParentTarget();
+    if (parent == target) {
+      return;
+    }
+    target = parent;
+  }
 }
 
 void EventDispatcher::HandleTouchDown(const ArkUI_UIInputEvent* event) {
@@ -1955,15 +1993,15 @@ void EventDispatcher::OnTapEvent(const ArkUI_UIInputEvent* event) {
   bool can_respond_tap = !first_active_target_.expired()
                              ? CanRespondTap(first_active_target_.lock().get())
                              : false;
-  if (first_active_target_.expired() || first_touch_moved_ ||
-      !can_respond_tap) {
+  const bool moved = first_touch_moved_ || touch_target_translated_;
+  if (first_active_target_.expired() || moved || !can_respond_tap) {
     ShowMessageOnConsole("EventDispatcher: tap failed due to [target] " +
                              std::to_string(first_active_target_.expired()) +
-                             ", [move] " + std::to_string(first_touch_moved_) +
+                             ", [move] " + std::to_string(moved) +
                              ", [gesture] " + std::to_string(!can_respond_tap),
                          runtime::CONSOLE_LOG_WARNING);
     LOGI("EventDispatcher OnTapEvent tap failed: "
-         << first_active_target_.expired() << ", " << first_touch_moved_ << ", "
+         << first_active_target_.expired() << ", " << moved << ", "
          << can_respond_tap)
     return;
   }
