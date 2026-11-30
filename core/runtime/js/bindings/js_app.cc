@@ -3449,7 +3449,8 @@ void App::InvokeUIMethod(tasm::NodeSelectRoot root,
     } else {
       auto piper_value = std::make_unique<pub::ValueImplPiper>(*rt, *params);
       auto prop_bundle = delegate_->CreatePropBundle();
-      prop_bundle->SetProps(*piper_value);
+      // A standalone runtime has no UI backend; its delegate rejects the call.
+      if (prop_bundle) prop_bundle->SetProps(*piper_value);
       delegate_->InvokeUIMethod(std::move(root), std::move(options),
                                 std::move(method), std::move(prop_bundle),
                                 callback);

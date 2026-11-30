@@ -7,6 +7,7 @@
 #include "base/include/log/logging.h"
 #include "base/include/string/string_utils.h"
 #include "core/build/gen/lynx_sub_error_code.h"
+#include "core/public/jsb/extension_module_factory.h"
 #include "core/renderer/utils/base/event_converter.h"
 #include "core/renderer/utils/base/tasm_constants.h"
 #include "core/runtime/lepus/json_parser.h"
@@ -14,6 +15,7 @@
 #include "core/services/performance/performance_controller.h"
 #include "core/services/timing_handler/timing_constants.h"
 #include "core/shell/event_tracker_proxy_impl.h"
+#include "core/shell/runtime/bts/bts_runtime_standalone_helper.h"
 #include "core/shell/runtime/common/module_delegate_impl.h"
 #include "platform/embedder/core/native_facade_impl.h"
 #include "platform/embedder/core/performance/performance_controller_impl.h"
@@ -24,6 +26,32 @@ namespace lynx {
 namespace embedder {
 
 namespace {
+// Publish the completed page factories on the JS runner. Standalone startup
+// and preload scripts may still be using the original module manager.
+class PageModuleFactory : public runtime::NativeModuleFactory {
+ public:
+  explicit PageModuleFactory(
+      std::shared_ptr<runtime::js::LynxModuleManager> modules)
+      : modules_(std::move(modules)) {}
+
+  std::shared_ptr<runtime::LynxNativeModule> CreateModule(
+      const std::string& name) override {
+    auto module = modules_->LynxNativeModuleManager::GetModule(name);
+    const auto& extensions = modules_->GetExtensionModuleFactory();
+    return !module && extensions ? extensions->CreateModule(name) : module;
+  }
+
+  void AttachOpaqueContext(void* context) override {
+    modules_->AttachOpaqueContext(context);
+  }
+  void DetachOpaqueContext(void* context) override {
+    modules_->DetachOpaqueContext(context);
+  }
+
+ private:
+  std::shared_ptr<runtime::js::LynxModuleManager> modules_;
+};
+
 class CallbackEventSimulationProxy final
     : public pub::LynxEventSimulationProxy {
  public:
@@ -102,9 +130,11 @@ LynxTemplateRenderer::LynxTemplateRenderer(
       perf_controller_ptr_(std::move(perf_controller_ptr)),
       runtime_proxy_callback_(runtime_proxy_callback) {}
 
-void LynxTemplateRenderer::Initialize() {
+void LynxTemplateRenderer::Initialize(
+    shell::BTSRuntimeStandalone* background_runtime,
+    std::shared_ptr<runtime::js::LynxModuleManager> background_modules) {
   CHECK(!shell_);
-  Reset(false);
+  CreateShell(background_runtime, std::move(background_modules));
 }
 
 LynxTemplateRenderer::~LynxTemplateRenderer() {
@@ -137,6 +167,12 @@ void LynxTemplateRenderer::Reset(bool wait_for_runtime_detach) {
     shell_.reset();
     task_runner->PostSyncTask([]() {});
   }
+  CreateShell(nullptr, nullptr);
+}
+
+void LynxTemplateRenderer::CreateShell(
+    shell::BTSRuntimeStandalone* background_runtime,
+    std::shared_ptr<runtime::js::LynxModuleManager> background_modules) {
   // If the screen size is physical, density equals the device pixel ratio and
   // the ratio should be 1. If the screen size is a logical size, density equals
   // 1, the ratio should be device pixel ratio.
@@ -168,11 +204,22 @@ void LynxTemplateRenderer::Reset(bool wait_for_runtime_detach) {
   auto native_facade = std::make_unique<NativeFacadeImpl>(this);
   auto loader =
       std::make_shared<tasm::LazyBundleLoader>(settings_.resource_loader);
+  shell::LynxShellBuilder builder{};
   shell::ShellOption shell_option;
   shell_option.view_id_ = GetViewId();
-  shell_option.js_group_thread_name_ =
-      settings_.enable_js_group_thread ? settings_.group_id : "";
-  shell_option.enable_js_group_thread_ = settings_.enable_js_group_thread;
+  if (background_runtime) {
+    builder.SetRuntimeActor(background_runtime->GetRuntimeActor())
+        .SetRuntimeCreationContext(&background_runtime->GetCreationLogContext())
+        .SetPerfControllerActor(background_runtime->GetPerfControllerActor());
+    shell_option.instance_id_ = background_runtime->GetRuntimeId();
+    shell_option.js_group_thread_name_ = background_runtime->GroupName();
+    shell_option.enable_js_group_thread_ =
+        !shell_option.js_group_thread_name_.empty();
+  } else {
+    shell_option.js_group_thread_name_ =
+        settings_.enable_js_group_thread ? settings_.group_id : "";
+    shell_option.enable_js_group_thread_ = settings_.enable_js_group_thread;
+  }
   shell_option.enable_js_ = settings_.enable_js;
   shell_option.page_options_.SetEmbeddedMode(settings_.embedded_mode);
   // The manager belongs to this MTS shell and is recreated on every Reset().
@@ -180,8 +227,7 @@ void LynxTemplateRenderer::Reset(bool wait_for_runtime_detach) {
                                    ? settings_.native_module_manager_creator()
                                    : nullptr;
   shell_.reset(
-      shell::LynxShellBuilder()
-          .SetNativeFacade(std::move(native_facade))
+      builder.SetNativeFacade(std::move(native_facade))
           .SetUseInvokeUIMethodFunction(true)
           .SetPaintingContextPlatformImpl(ui_delegate_->CreatePaintingContext())
           .SetLynxEnvConfig(lynx_env_config)
@@ -230,10 +276,7 @@ void LynxTemplateRenderer::Reset(bool wait_for_runtime_detach) {
 #if ENABLE_INSPECTOR
     InitializeEmbedderDevToolModuleManager(module_manager_.get());
 #endif
-    auto on_runtime_actor_created = [this](auto& actor) {
-      auto module_delegate = std::make_shared<shell::ModuleDelegateImpl>(
-          shell_->GetRuntimeActor(), shell_->GetFacadeActor());
-      module_manager_->initBindingPtr(module_manager_, module_delegate);
+    auto configure_proxy = [this](const auto& actor) {
       runtime_proxy_ = std::make_shared<shell::LynxBTSRuntimeProxyImpl>(actor);
       module_manager_->runtime_proxy = runtime_proxy_;
       if (runtime_proxy_callback_) {
@@ -244,13 +287,31 @@ void LynxTemplateRenderer::Reset(bool wait_for_runtime_detach) {
                                 shell_->GetRunners()->GetJSTaskRunner());
       }
     };
-    auto runtime_flags = shell::CalcRuntimeFlags(
-        false, settings_.use_quickjs, false, settings_.enable_bytecode);
-    shell_->InitRuntime(settings_.group_id, settings_.resource_loader,
-                        module_manager_, std::move(on_runtime_actor_created),
-                        std::move(settings_.preload_js_paths), runtime_flags,
-                        settings_.bytecode_source_url,
-                        settings_.vsync_monitor_platform_impl);
+    if (background_runtime) {
+      const auto& actor = background_runtime->GetRuntimeActor();
+      configure_proxy(actor);
+      actor->ActAsync([modules = background_modules, page = module_manager_,
+                       proxy = runtime_proxy_](auto&) {
+        modules->SetModuleFactory(std::make_unique<PageModuleFactory>(page));
+        modules->runtime_proxy = proxy;
+      });
+      module_manager_ = std::move(background_modules);
+      shell_->AttachRuntime();
+    } else {
+      auto on_runtime_actor_created = [this, &configure_proxy](auto& actor) {
+        module_manager_->initBindingPtr(
+            module_manager_, std::make_shared<shell::ModuleDelegateImpl>(
+                                 actor, shell_->GetFacadeActor()));
+        configure_proxy(actor);
+      };
+      auto runtime_flags = shell::CalcRuntimeFlags(
+          false, settings_.use_quickjs, false, settings_.enable_bytecode);
+      shell_->InitRuntime(settings_.group_id, settings_.resource_loader,
+                          module_manager_, std::move(on_runtime_actor_created),
+                          std::move(settings_.preload_js_paths), runtime_flags,
+                          settings_.bytecode_source_url,
+                          settings_.vsync_monitor_platform_impl);
+    }
   }
 
   ui_delegate_->SetInstanceId(shell_->GetInstanceId());

@@ -234,7 +234,8 @@ class BTSRuntimeMediator : public runtime::TemplateDelegate {
   BTSRuntimeMediator& operator=(BTSRuntimeMediator&&) = delete;
 
   fml::RefPtr<tasm::PropBundle> CreatePropBundle() override {
-    return prop_bundle_creator_->CreatePropBundle();
+    return prop_bundle_creator_ ? prop_bundle_creator_->CreatePropBundle()
+                                : nullptr;
   }
 
   void SetPropBundleCreator(

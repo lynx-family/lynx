@@ -35,6 +35,9 @@
 #include "platform/embedder/public/lynx_event_simulation_proxy.h"
 
 namespace lynx {
+namespace shell {
+class BTSRuntimeStandalone;
+}
 namespace tasm {
 class WhiteBoard;
 }
@@ -150,7 +153,9 @@ class LynxTemplateRenderer : public devtool::LynxDevToolProxy {
   void OnLogContextUpdated(const base::LogContext& context);
 
   // Initialize after the adapter has installed its event proxies.
-  void Initialize();
+  void Initialize(shell::BTSRuntimeStandalone* background_runtime = nullptr,
+                  std::shared_ptr<runtime::js::LynxModuleManager>
+                      background_modules = nullptr);
   void Reset(bool wait_for_runtime_detach = true);
 
   void SetTemplateVerification(TemplateVerification verification) {
@@ -324,6 +329,9 @@ class LynxTemplateRenderer : public devtool::LynxDevToolProxy {
   std::string GetDevtoolTemplateUrl();
 
  protected:
+  void CreateShell(
+      shell::BTSRuntimeStandalone* background_runtime,
+      std::shared_ptr<runtime::js::LynxModuleManager> background_modules);
   std::vector<uint8_t> LoadJSSource(const std::string& url);
   void UpdateGenericInfoWithUrl(const std::string& url);
   void ClearGenericInfo(int32_t instance_id);

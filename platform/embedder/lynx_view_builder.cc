@@ -66,6 +66,12 @@ LYNX_EXTERN_C void lynx_view_builder_set_enable_js_runtime(
   builder->enable_js_runtime = enable;
 }
 
+LYNX_EXTERN_C void lynx_view_builder_set_background_runtime(
+    lynx_view_builder_t* builder, lynx_background_runtime_t* runtime) {
+  builder->background_runtime =
+      lynx::fml::RefPtr<lynx_background_runtime_t>(runtime);
+}
+
 LYNX_EXTERN_C void lynx_view_builder_set_user_bytecode(
     lynx_view_builder_t* builder, bool enable, const char* source_url) {
   builder->enable_bytecode = enable;

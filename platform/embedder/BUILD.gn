@@ -82,7 +82,8 @@ lynx_core_source_set("devtool_settings_embedder") {
 }
 
 lynx_core_source_set("embedder") {
-  defines = embedder_defines
+  use_quickjs = is_harmony && (enable_embedder_lite || is_headless)
+  defines = embedder_defines + [ "EMBEDDER_USE_QUICKJS=$use_quickjs" ]
   sources = [
     "frame_timing_listener_impl.cc",
     "frame_timing_listener_impl.h",
@@ -230,6 +231,7 @@ group("public_headers") {
 
 copy("lynx_embedder_capi") {
   sources = [
+    "./public/capi/lynx_background_runtime_capi.h",
     "./public/capi/lynx_env_capi.h",
     "./public/capi/lynx_event_reporter_service_capi.h",
     "./public/capi/lynx_export.h",

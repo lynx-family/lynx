@@ -6,6 +6,7 @@
 
 #include <stdint.h>
 
+#include "lynx_background_runtime_capi.h"
 #include "lynx_export.h"
 #include "lynx_extension_module_types_capi.h"
 #include "lynx_generic_resource_fetcher_capi.h"
@@ -49,6 +50,12 @@ LYNX_CAPI_EXPORT void lynx_view_builder_set_custom_vsync_monitor(
 // Controls whether the LynxView creates and runs a JavaScript runtime.
 LYNX_CAPI_EXPORT void lynx_view_builder_set_enable_js_runtime(
     lynx_view_builder_t*, bool enable);
+
+// Retains a prewarmed runtime for the next successful lynx_view_create.
+// The view must enable JS and use the same group. A runtime can be attached
+// only once. Pass NULL to clear the setting. Call on the UI thread.
+LYNX_CAPI_EXPORT void lynx_view_builder_set_background_runtime(
+    lynx_view_builder_t* builder, lynx_background_runtime_t* runtime);
 
 // Configures user JavaScript bytecode caching for new runtimes. The optional
 // source URL is copied and may be NULL.

@@ -10,7 +10,10 @@
 #include "base/include/no_destructor.h"
 #include "core/renderer/data/lynx_view_data_manager.h"
 #include "core/runtime/lepus/json_parser.h"
+#include "core/shell/native_facade_empty_implementation.h"
+#include "core/shell/runtime/bts/bts_runtime_standalone_helper.h"
 #include "core/shell/runtime/bts/lynx_bts_runtime_proxy_impl.h"
+#include "core/shell/runtime/common/module_delegate_impl.h"
 #include "platform/embedder/fetcher/lynx_generic_resource_fetcher_priv.h"
 #include "platform/embedder/fetcher/lynx_resource_fetcher_holder.h"
 #include "platform/embedder/lynx_group_priv.h"
@@ -143,7 +146,9 @@ std::shared_ptr<lynx::tasm::TemplateData> MergeGlobalProps(
 
 LYNX_EXTERN_C lynx_view_t* lynx_view_create(lynx_view_builder_t* builder,
                                             void* user_data) {
-  if (!builder) {
+  if (!builder || (builder->background_runtime &&
+                   (!builder->enable_js_runtime ||
+                    !builder->background_runtime->modules))) {
     return nullptr;
   }
 #if defined(OS_IOS) && defined(ENABLE_WINDOWLESS)
@@ -343,7 +348,12 @@ LYNX_EXTERN_C lynx_view_t* lynx_view_create(lynx_view_builder_t* builder,
       std::make_unique<lynx::embedder::LynxViewEventSimulationProxy>(
           std::make_unique<LynxViewEventSimulationTargetImpl>(view)));
 #endif
-  view->lynx_template_renderer->Initialize();
+  if (auto runtime = std::move(builder->background_runtime)) {
+    view->lynx_template_renderer->Initialize(runtime->standalone.get(),
+                                             std::move(runtime->modules));
+  } else {
+    view->lynx_template_renderer->Initialize();
+  }
   view->lynx_view_clients =
       std::make_unique<lynx::embedder::LynxViewClients>(view);
   view->lynx_ui_renderer->AddClient(view->lynx_view_clients.get());
@@ -377,6 +387,49 @@ LYNX_EXTERN_C lynx_view_t* lynx_view_create(lynx_view_builder_t* builder,
         builder->frame.width, 1, builder->frame.height, 1, true);
   }
   return view;
+}
+
+LYNX_EXTERN_C lynx_background_runtime_t* lynx_background_runtime_create(
+    lynx_group_t* group, lynx_generic_resource_fetcher_t* fetcher,
+    lynx_template_data_t* global_props, bool enable_bytecode,
+    const char* bytecode_source_url) {
+  auto loader = std::make_shared<lynx::embedder::LynxResourceLoaderEmbedder>();
+  if (fetcher) {
+    loader->SetResourceFetcherHolder(
+        std::make_shared<lynx::embedder::LynxResourceFetcherHolder>(fetcher));
+  }
+  auto modules = std::make_shared<lynx::runtime::js::LynxModuleManager>();
+  const lynx_group_t default_group{.id = LYNX_SINGLE_GROUP};
+  const auto& config = group ? *group : default_group;
+  auto standalone = lynx::shell::BTSRuntimeStandalone::InitRuntimeStandalone(
+      config.enable_js_group_thread ? config.id : "", config.id,
+      std::make_unique<lynx::shell::NativeFacadeEmptyImpl>(), nullptr, loader,
+      modules, nullptr, config.white_board,
+      [&modules](const auto& actor, const auto& facade) {
+        modules->initBindingPtr(
+            modules,
+            std::make_shared<lynx::shell::ModuleDelegateImpl>(actor, facade));
+      },
+      config.preload_js_paths, bytecode_source_url ? bytecode_source_url : "",
+      lynx::shell::CalcRuntimeFlags(false, EMBEDDER_USE_QUICKJS, false,
+                                    enable_bytecode),
+      global_props ? &global_props->template_data->GetValue() : nullptr);
+  auto runtime = lynx::fml::MakeRefCounted<lynx_background_runtime_t>();
+  runtime->standalone = std::move(standalone);
+  runtime->modules = std::move(modules);
+  return runtime.AbandonRef();
+}
+
+lynx_background_runtime_t::~lynx_background_runtime_t() {
+  if (modules) standalone->DestroyRuntime();
+  // Pending JS work still uses the standalone bundle holder.
+  auto runner = standalone->GetRuntimeActor()->GetRunner();
+  runner->PostTask([holder = std::move(standalone)] {});
+}
+
+LYNX_EXTERN_C void lynx_background_runtime_release(
+    lynx_background_runtime_t* runtime) {
+  if (runtime) runtime->Release();
 }
 
 LYNX_EXTERN_C void* lynx_view_get_user_data(lynx_view_t* view) {

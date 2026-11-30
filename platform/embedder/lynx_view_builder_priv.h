@@ -11,6 +11,8 @@
 #include <unordered_map>
 #include <utility>
 
+#include "base/include/fml/memory/ref_counted.h"
+#include "base/include/fml/memory/ref_ptr.h"
 #include "core/public/page_options.h"
 #include "platform/embedder/public/capi/lynx_env_capi.h"
 #include "platform/embedder/public/capi/lynx_generic_resource_fetcher_capi.h"
@@ -32,7 +34,21 @@ namespace embedder {
 class LynxUIRenderer;
 class LynxVSyncMonitor;
 }  // namespace embedder
+namespace runtime::js {
+class LynxModuleManager;
+}  // namespace runtime::js
+namespace shell {
+class BTSRuntimeStandalone;
+}  // namespace shell
 }  // namespace lynx
+
+struct lynx_background_runtime_t
+    : lynx::fml::RefCountedThreadSafe<lynx_background_runtime_t> {
+  // Builder-only targets release this handle without linking lynx_view.cc.
+  virtual ~lynx_background_runtime_t();
+  std::unique_ptr<lynx::shell::BTSRuntimeStandalone> standalone;
+  std::shared_ptr<lynx::runtime::js::LynxModuleManager> modules;
+};
 
 struct lynx_view_builder_t {
   std::unique_ptr<lynx::embedder::LynxUIRenderer> (*ui_renderer_creator)(
@@ -55,6 +71,7 @@ struct lynx_view_builder_t {
   std::shared_ptr<lynx::embedder::LynxVSyncMonitor> custom_vsync_monitor;
 
   bool enable_js_runtime = true;
+  lynx::fml::RefPtr<lynx_background_runtime_t> background_runtime;
   bool enable_bytecode = false;
   std::string bytecode_source_url;
   lynx::tasm::EmbeddedMode embedded_mode = lynx::tasm::EmbeddedMode::UNSET;

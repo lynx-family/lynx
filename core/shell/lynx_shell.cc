@@ -450,7 +450,8 @@ void LynxShell::OnLynxEngineBuilt(
     runtime_actor_->ActAsync(
         [facade_actor = facade_actor_, engine_actor = engine_actor_,
          card_cached_data_mgr = card_cached_data_mgr_,
-         page_options = page_options_](auto& runtime) mutable {
+         page_options = page_options_,
+         prop_bundle_creator = prop_bundle_creator_](auto& runtime) mutable {
           if (!runtime) {
             return;
           }
@@ -459,6 +460,7 @@ void LynxShell::OnLynxEngineBuilt(
           if (!delegate) {
             return;
           }
+          delegate->SetPropBundleCreator(prop_bundle_creator);
           static_cast<BTSRuntimeMediator*>(delegate)->AttachToLynxShell(
               facade_actor, engine_actor, card_cached_data_mgr);
         });

@@ -13,11 +13,15 @@
 #include "base/include/fml/message_loop.h"
 #include "core/base/threading/task_runner_manufactor.h"
 #include "core/renderer/events/closure_event_listener.h"
+#include "core/runtime/js/jsi/jsi.h"
 #include "core/runtime/js/runtime_constant.h"
 #include "core/services/performance/performance_controller.h"
+#include "core/shell/runtime/bts/bts_runtime.h"
+#include "core/shell/runtime/bts/bts_runtime_standalone_helper.h"
 #include "core/template_bundle/template_codec/binary_encoder/encoder.h"
 #include "platform/embedder/core/performance/generic_info_storage.h"
 #include "platform/embedder/core/performance/performance_controller_impl.h"
+#include "platform/embedder/lynx_view_builder_priv.h"
 #include "platform/embedder/lynx_view_priv.h"
 #include "platform/embedder/public/capi/lynx_event_reporter_service_capi.h"
 #include "platform/embedder/public/capi/lynx_service_center_capi.h"
@@ -379,6 +383,75 @@ TEST_F(LynxViewTest, SendGlobalEventReachesMTSWithAndWithoutRuntimeProxy) {
       EXPECT_EQ(runtime_proxy->arguments, received_args);
     }
   }
+}
+
+TEST_F(LynxViewTest, AttachesPrefetchedRuntimeOnlyToInitialShell) {
+  lynx::pub::LynxView::Builder builder;
+  auto group =
+      std::make_shared<lynx::pub::LynxGroup>("prewarm", LYNX_SINGLE_GROUP);
+  group->SetEnableJSGroupThread(true);
+  group->SetPreloadJSPaths({"test://preload.js"});
+  builder.SetLynxGroup(group)
+      .SetScreenSize(320, 480, 1)
+      .SetFrame(0, 0, 320, 480);
+  lynx_view_builder_set_custom_vsync_monitor(
+      builder.Impl(),
+      lynx_vsync_monitor_create_with_finalizer(nullptr, nullptr));
+  auto* fetcher = lynx_generic_resource_fetcher_create(nullptr);
+  lynx_generic_resource_fetcher_bind_fetch_resource(
+      fetcher, [](auto*, auto* request, auto* response) {
+        std::string source =
+            std::string(lynx_resource_request_get_url(request)) ==
+                    "test://preload.js"
+                ? "globalThis.__preload_reset_test = 42;"
+                : "void 0;";
+        lynx_resource_response_set_data(
+            response, reinterpret_cast<uint8_t*>(source.data()), source.size(),
+            nullptr, nullptr);
+        lynx_resource_response_callback(response);
+        lynx_resource_response_release(response);
+        lynx_resource_request_release(request);
+      });
+  using Runtime = std::unique_ptr<lynx_background_runtime_t,
+                                  decltype(&lynx_background_runtime_release)>;
+  Runtime runtime(lynx_background_runtime_create(group->Impl(), fetcher,
+                                                 nullptr, false, nullptr),
+                  lynx_background_runtime_release);
+  lynx_generic_resource_fetcher_release(fetcher);
+  ASSERT_NE(runtime, nullptr);
+  auto actor = runtime->standalone->GetRuntimeActor();
+  auto id = runtime->standalone->GetRuntimeId();
+  actor->ActSync([](auto& bts) {
+    EXPECT_EQ(bts->GetDelegate()->CreatePropBundle(), nullptr);
+    auto* rt = bts->GetJSRuntimeWeak().Lock();
+    ASSERT_NE(rt, nullptr);
+    lynx::runtime::js::Scope scope(*rt);
+    auto marker = rt->global().getProperty(*rt, "__preload_reset_test");
+    ASSERT_TRUE(marker && marker->isNumber());
+    EXPECT_EQ(marker->getNumber(), 42);
+  });
+  lynx::pub::LynxView::Builder other;
+  other.SetLynxGroup(group);
+  lynx_view_builder_set_background_runtime(other.Impl(), runtime.get());
+  lynx_view_builder_set_background_runtime(builder.Impl(), runtime.get());
+  runtime.reset();
+  builder.SetEnableJSRuntime(false);
+  EXPECT_EQ(lynx_view_create(builder.Impl(), nullptr), nullptr);
+  builder.SetEnableJSRuntime(true);
+  using View = std::unique_ptr<lynx_view_t, decltype(&lynx_view_release)>;
+  View view(lynx_view_create(builder.Impl(), nullptr), lynx_view_release);
+  ASSERT_NE(view, nullptr);
+  EXPECT_EQ(lynx_view_create(other.Impl(), nullptr), nullptr);
+  lynx_view_builder_set_background_runtime(other.Impl(), nullptr);
+  EXPECT_EQ(view->lynx_template_renderer->GetInstanceId(), id);
+  actor->ActSync([](auto& bts) {
+    EXPECT_NE(bts->GetDelegate()->CreatePropBundle(), nullptr);
+  });
+  view->lynx_template_renderer->Reset();
+  EXPECT_NE(view->lynx_template_renderer->GetInstanceId(), id);
+  View next(lynx_view_create(builder.Impl(), nullptr), lynx_view_release);
+  ASSERT_NE(next, nullptr);
+  EXPECT_NE(next->lynx_template_renderer->GetInstanceId(), id);
 }
 
 TEST_F(LynxViewTest, ResetRecreatesPlatformPerformanceController) {
