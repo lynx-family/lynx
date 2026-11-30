@@ -327,24 +327,24 @@ void LynxDevToolMediator::DOM_Disable(
 }
 
 void LynxDevToolMediator::GetDocument(
-    const std::shared_ptr<lynx::devtool::MessageSender>& sender,
-    const Json::Value& message) {
-  if (tasm_task_runner_) {
-    RunOnTaskRunner(tasm_task_runner_,
-                    [element_executor = element_executor_, sender, message]() {
-                      element_executor->GetDocument(sender, message);
-                    });
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  auto executor = element_executor_;
+  if (!executor || !RunOnTASMThread([executor, responder, params] {
+        executor->GetDocument(responder, params);
+      })) {
+    responder->SendError(CDPErrorCode::ServerError,
+                         "DOM target is unavailable");
   }
 }
 
 void LynxDevToolMediator::DescribeNode(
-    const std::shared_ptr<lynx::devtool::MessageSender>& sender,
-    const Json::Value& message) {
-  if (tasm_task_runner_) {
-    RunOnTaskRunner(tasm_task_runner_,
-                    [element_executor = element_executor_, sender, message]() {
-                      element_executor->DescribeNode(sender, message);
-                    });
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  auto executor = element_executor_;
+  if (!executor || !RunOnTASMThread([executor, responder, params] {
+        executor->DescribeNode(responder, params);
+      })) {
+    responder->SendError(CDPErrorCode::ServerError,
+                         "DOM target is unavailable");
   }
 }
 
@@ -360,13 +360,13 @@ void LynxDevToolMediator::GetDocumentWithBoxModel(
 }
 
 void LynxDevToolMediator::RequestChildNodes(
-    const std::shared_ptr<lynx::devtool::MessageSender>& sender,
-    const Json::Value& message) {
-  if (tasm_task_runner_) {
-    RunOnTaskRunner(tasm_task_runner_,
-                    [element_executor = element_executor_, sender, message]() {
-                      element_executor->RequestChildNodes(sender, message);
-                    });
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  auto executor = element_executor_;
+  if (!executor || !RunOnTASMThread([executor, responder, params] {
+        executor->RequestChildNodes(responder, params);
+      })) {
+    responder->SendError(CDPErrorCode::ServerError,
+                         "DOM target is unavailable");
   }
 }
 

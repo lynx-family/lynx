@@ -352,6 +352,61 @@ TEST_F(InspectorDOMAgentNGTest, UndoAndInspectedNodeKeepEmptyAcknowledgments) {
   }
 }
 
+TEST_F(InspectorDOMAgentNGTest, TreeQueriesKeepShapeAndCompression) {
+  EXPECT_TRUE(DispatchOnTasm("DOM.getDocument", {})["result"].empty());
+
+  auto root = manager_->CreateFiberElement("view");
+  auto child = manager_->CreateFiberElement("view");
+  ElementInspector::InitForInspector(std::make_tuple(root.get()));
+  ElementInspector::InitForInspector(std::make_tuple(child.get()));
+  root->AddChildAt(child, 0);
+  element_executor_->element_root_ = root.get();
+  const int root_id = ElementInspector::NodeId(root.get());
+  const int child_id = ElementInspector::NodeId(child.get());
+
+  Json::Value params;
+  params["nodeId"] = root_id;
+  const auto children =
+      DispatchOnTasm("DOM.requestChildNodes", params)["result"];
+  EXPECT_EQ(children["parentId"], root_id);
+  ASSERT_EQ(children["nodes"].size(), 1U);
+  EXPECT_EQ(children["nodes"][0]["nodeId"], child_id);
+
+  devtool_mediator_->default_task_runner_ = nullptr;
+  EXPECT_EQ(DispatchOnTasm("DOM.describeNode", params)["error"]["code"],
+            static_cast<int>(CDPErrorCode::ServerError));
+  devtool_mediator_->default_task_runner_ = ui_thread_->GetTaskRunner();
+  const auto document = DispatchOnTasm("DOM.getDocument", {})["result"];
+  EXPECT_EQ(document["compress"], false);
+  EXPECT_EQ(document["root"]["children"][0]["nodeId"], child_id);
+
+  Json::Value compression;
+  compression["useCompression"] = true;
+  compression["compressionThreshold"] = 0;
+  ASSERT_TRUE(DispatchOnTasm("DOM.enable", compression)["result"].isObject());
+  const auto compressed = DispatchOnTasm("DOM.getDocument", {})["result"];
+  EXPECT_EQ(compressed["compress"], true);
+  EXPECT_TRUE(compressed["root"].isString());
+  const auto described = DispatchOnTasm("DOM.describeNode", params)["result"];
+  EXPECT_EQ(described["compress"], true);
+  EXPECT_TRUE(described["node"].isString());
+}
+
+TEST_F(InspectorDOMAgentNGTest, TreeQueriesRejectInvalidParameters) {
+  Json::Value params;
+  params["depth"] = "1";
+  for (const auto* method : {"DOM.getDocument", "DOM.describeNode"}) {
+    EXPECT_EQ(DispatchOnTasm(method, params)["error"]["code"],
+              static_cast<int>(CDPErrorCode::InvalidParams));
+  }
+  params.removeMember("depth");
+  params["nodeId"] = -1;
+  for (const auto* method : {"DOM.describeNode", "DOM.requestChildNodes"}) {
+    EXPECT_EQ(DispatchOnTasm(method, params)["error"]["code"],
+              static_cast<int>(CDPErrorCode::InvalidParams));
+  }
+}
+
 TEST_F(InspectorDOMAgentNGTest, ScrollTargetsRenderedAncestor) {
   auto page = manager_->CreateFiberPage("page", 0);
   auto child = manager_->CreateFiberElement("view");

@@ -115,12 +115,16 @@ void InspectorDOMAgentNG::DisableDomTree(
 
 void InspectorDOMAgentNG::GetDocument(
     const std::shared_ptr<MessageSender>& sender, const Json::Value& message) {
-  devtool_mediator_->GetDocument(sender, message);
+  devtool_mediator_->GetDocument(
+      std::make_shared<CDPResponder>(sender, message["id"].asInt64()),
+      message["params"]);
 }
 
 void InspectorDOMAgentNG::DescribeNode(
     const std::shared_ptr<MessageSender>& sender, const Json::Value& message) {
-  devtool_mediator_->DescribeNode(sender, message);
+  devtool_mediator_->DescribeNode(
+      std::make_shared<CDPResponder>(sender, message["id"].asInt64()),
+      message["params"]);
 }
 
 void InspectorDOMAgentNG::GetDocumentWithBoxModel(
@@ -130,7 +134,9 @@ void InspectorDOMAgentNG::GetDocumentWithBoxModel(
 
 void InspectorDOMAgentNG::RequestChildNodes(
     const std::shared_ptr<MessageSender>& sender, const Json::Value& message) {
-  devtool_mediator_->RequestChildNodes(sender, message);
+  devtool_mediator_->RequestChildNodes(
+      std::make_shared<CDPResponder>(sender, message["id"].asInt64()),
+      message["params"]);
 }
 
 void InspectorDOMAgentNG::GetBoxModel(
