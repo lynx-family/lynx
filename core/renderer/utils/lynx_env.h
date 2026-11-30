@@ -160,7 +160,6 @@ class LYNX_EXPORT_FOR_DEVTOOL LynxEnv {
     FIX_RESET_NATIVE_UPDATE_DATA_ORDER_FOR_LOAD,
     MEMORY_MONITOR_CONFIG,
     ENABLE_UNIFY_FIXED_ORDER_FIX,
-    DISABLE_APP_SERVICE_FACTORY_CACHE,
     ENABLE_ANIMATION_ROUTING,
     ENABLE_PAUSE_ELEMENT_VSYNC_IN_BACKGROUND,
     ENABLE_UNIFIED_GESTURE_HANDLER,
@@ -354,8 +353,6 @@ class LYNX_EXPORT_FOR_DEVTOOL LynxEnv {
             {Key::ENABLE_PLATFORM_THREAD_SCHEDULING_POLICY,
              "enable_platform_thread_scheduling_policy"},
             {Key::MEMORY_MONITOR_CONFIG, "memory_monitor_config"},
-            {Key::DISABLE_APP_SERVICE_FACTORY_CACHE,
-             "disable_app_service_factory_cache"},
             {Key::ENABLE_ANIMATION_ROUTING, "enable_animation_routing"},
             {Key::ENABLE_PAUSE_ELEMENT_VSYNC_IN_BACKGROUND,
              "enable_pause_element_vsync_in_background"},
@@ -532,7 +529,7 @@ class LYNX_EXPORT_FOR_DEVTOOL LynxEnv {
   bool EnableElementInvokeUIMethodPendingTask();
   bool EnableAutoNonFlatten();
   bool EnableFiberUpdateMetaData();
-  bool DisableAppServiceFactoryCache();
+
   static constexpr uint32_t kJSCoverageSamplingBasisPointsMax = 10000;
   // Returns the JS coverage page sampling rate in basis points. 0 disables
   // coverage, 10000 samples every page, and N gives each page an N / 10000

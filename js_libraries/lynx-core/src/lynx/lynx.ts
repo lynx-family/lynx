@@ -32,7 +32,7 @@ import { createEventSource } from '../modules/fetch';
 import Performance from '../modules/performance';
 import SelectorQuery from '../modules/selectorQuery/SelectorQuery';
 import { AnimationV2 } from '../modules/animation/animationV2';
-import { DEFAULT_ENTRY } from '../common/constants';
+import { APP_SERVICE_NAME, DEFAULT_ENTRY } from '../common/constants';
 
 interface LynxModuleLoader {
   load(moduleName: string): any;
@@ -105,7 +105,9 @@ export class Lynx {
 
     // When error happens in loading or executing, a JS error will be thrown.
     // So when we are here, the module is loaded and executed successfully.
-    this.requireModule.cache[path] = exports;
+    if (path !== APP_SERVICE_NAME) {
+      this.requireModule.cache[path] = exports;
+    }
     return exports;
   });
 
@@ -128,7 +130,7 @@ export class Lynx {
     // TODO(wangqingyu): deal with cyclic requireModule
     const ownerApp = this.getApp();
     ownerApp.requireModuleAsync<T>(path, (error, exports) => {
-      if (!error && this.getApp() === ownerApp) {
+      if (!error && this.getApp() === ownerApp && path !== APP_SERVICE_NAME) {
         // Only cache the exports when no error happends.
         this.requireModuleAsync.cache[path] = exports;
       }
