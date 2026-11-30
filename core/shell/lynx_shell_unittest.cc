@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "base/include/debug/lynx_error.h"
+#include "base/include/fml/message_loop.h"
 #include "base/include/value/base_value.h"
 #include "core/base/threading/vsync_monitor.h"
 #include "core/inspector/observer/native_module_record_observer.h"
@@ -104,6 +105,24 @@ TEST(TasmMediatorTest, PreferredFpsHighKeepsMTSMonitorLazy) {
   mediator.OnPageConfigDecoded(config);
 
   EXPECT_EQ(mediator.vsync_monitor_, nullptr);
+}
+
+TEST(TasmMediatorTest, DestructionReleasesCallbacksWithRetainedMonitor) {
+  base::UIThread::Init();
+  auto monitor = std::make_shared<FrameRateTestVSyncMonitor>();
+  monitor->BindToCurrentThread();
+  auto reference = std::make_shared<int>(0);
+  {
+    TasmMediator mediator(nullptr, nullptr, nullptr,
+                          std::make_unique<FrameRateTestPlatformInvoker>(),
+                          nullptr);
+    mediator.vsync_monitor_ = monitor;
+    mediator.RequestVsync(1, [reference](int64_t, int64_t) { ADD_FAILURE(); });
+    EXPECT_EQ(reference.use_count(), 2);
+  }
+  EXPECT_EQ(reference.use_count(), 1);
+  monitor->OnVSync(100, 200);
+  fml::MessageLoop::GetCurrent().RunExpiredTasksNow();
 }
 
 class LynxShellTest : public ::testing::Test {

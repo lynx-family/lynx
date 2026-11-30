@@ -37,7 +37,7 @@ VSyncMonitor::VSyncMonitor(
 void VSyncMonitor::AsyncRequestVSync(Callback callback) {
   // take care: do not call AsyncRequestVSync in multiple threads, or add a
   // mutex to protect
-  if (!callback || callback_) {
+  if (!callback || callback_ || stop_vsync_) {
     // request during a frame interval, just return
     return;
   }
@@ -60,7 +60,7 @@ void VSyncMonitor::AsyncRequestVSync(Callback callback) {
 
 void VSyncMonitor::ScheduleVSyncSecondaryCallback(uintptr_t id,
                                                   Callback callback) {
-  if (!callback) {
+  if (!callback || stop_vsync_) {
     return;
   }
 
@@ -84,7 +84,15 @@ void VSyncMonitor::ScheduleVSyncSecondaryCallback(uintptr_t id,
   }
 }
 
-void VSyncMonitor::StopVSync() { stop_vsync_ = true; }
+void VSyncMonitor::StopVSync() {
+  DCHECK(!runner_ || runner_->RunsTasksOnCurrentThread());
+  if (stop_vsync_) {
+    return;
+  }
+  stop_vsync_ = true;
+  callback_ = nullptr;
+  secondary_callbacks_.clear();
+}
 
 void VSyncMonitor::OnVSync(int64_t frame_start_time,
                            int64_t frame_target_time) {
