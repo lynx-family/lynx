@@ -96,7 +96,7 @@ public class LynxAnimaX {
 
   private void createGlobalServices() {
     AnimaXServiceCenter.inst().registerService(
-        mScope, IAnimaXSettingService.class, new LynxAnimaXSettingService());
+        mScope, IAnimaXSettingService.class, LynxAnimaXSettingService.sharedInstance());
     AnimaXServiceCenter.inst().registerService(
         mScope, IAnimaXImageService.class, new LynxAnimaXImageService());
   }

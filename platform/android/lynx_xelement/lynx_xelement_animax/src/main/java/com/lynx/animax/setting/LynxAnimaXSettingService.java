@@ -4,6 +4,7 @@
 
 package com.lynx.animax.setting;
 
+import androidx.annotation.Keep;
 import com.lynx.animax.service.IAnimaXSettingService;
 import com.lynx.animax.util.AnimaXLog;
 import com.lynx.tasm.service.ILynxTrailService;
@@ -29,8 +30,14 @@ import java.util.concurrent.ConcurrentHashMap;
  * improve performance by avoiding repeated Trail service calls for the same keys.
  * The cache ensures fast retrieval speed for frequently accessed configuration values.
  */
+@Keep
 public class LynxAnimaXSettingService implements IAnimaXSettingService {
   private static final String TAG = "LynxAnimaXSettingService";
+  private static final LynxAnimaXSettingService INSTANCE = new LynxAnimaXSettingService();
+
+  public static LynxAnimaXSettingService sharedInstance() {
+    return INSTANCE;
+  }
 
   /**
    * Thread-safe instance-level cache to store retrieved setting values.
@@ -75,8 +82,12 @@ public class LynxAnimaXSettingService implements IAnimaXSettingService {
       return cachedValue;
     }
 
-    // If not in cache, compute and store atomically
+    // A Native player can read before Lynx settings are available. Retry missing values.
     AnimaXSettingValue newValue = retrieveValueFromService(key);
+    if ((newValue.isString() && newValue.getStringOrEmpty().isEmpty())
+        || (newValue.isCollection() && newValue.getCollectionOrEmpty().isEmpty())) {
+      return newValue;
+    }
     AnimaXSettingValue existingValue = mCache.putIfAbsent(key, newValue);
 
     return existingValue != null ? existingValue : newValue;

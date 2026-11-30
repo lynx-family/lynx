@@ -7,6 +7,7 @@
 #import <AnimaX/AnimaXAnimationListener.h>
 #import <AnimaX/AnimaXContext.h>
 #import <AnimaX/AnimaXImageView.h>
+#import <AnimaX/AnimaXSettingService.h>
 #import <AnimaX/AnimaXView.h>
 #import <Lynx/LynxComponentRegistry.h>
 #import <Lynx/LynxContext.h>
@@ -38,8 +39,15 @@ static NSString *const DisplayModeImage = @"image";
 static NSString *const DisplayModeSurface = @"surface";
 static NSString *const DisplayModeAuto = @"auto";
 
-@interface AnimaXContext (ResourceLoadReporting)
-- (void)setEnableResourceLoadReporting:(BOOL)enabled;
+@interface LynxAnimaXSettingService : NSObject <AnimaXSettingService>
+@end
+
+@implementation LynxAnimaXSettingService
+
+- (NSString *)settingValueForKey:(NSString *)key {
+  return [[LynxEnv sharedInstance] _stringFromExternalEnv:key];
+}
+
 @end
 
 // Resolve dynamically so builds without the preload module retain their
@@ -669,22 +677,7 @@ LYNX_UI_METHOD(playSegment) {
 - (LynxAnimaXContainerView *)createView {
   LynxAnimaXAbility *ability = [[LynxAnimaXAbility alloc] init];
   [ability addAnimationListener:self];
-  AnimaXContext *animaxContext = [[AnimaXContext alloc] initWithAbility:ability];
-  animaxContext.disablePlaybackOnAssetLoadFailure = [LynxEnv
-      stringValueToBool:[[LynxEnv sharedInstance]
-                            _stringFromExternalEnv:@"ANIMAX_DISABLE_PLAYBACK_ON_ASSET_LOAD_FAILURE"]
-           defaultValue:NO];
-  animaxContext.enableDownsampleVideo =
-      [LynxEnv stringValueToBool:[[LynxEnv sharedInstance]
-                                     _stringFromExternalEnv:@"ANIMAX_ENABLE_DOWNSAMPLE_VIDEO"]
-                    defaultValue:NO];
-  if ([animaxContext respondsToSelector:@selector(setEnableResourceLoadReporting:)]) {
-    animaxContext.enableResourceLoadReporting = [LynxEnv
-        stringValueToBool:[[LynxEnv sharedInstance]
-                              _stringFromExternalEnv:@"ANIMAX_ENABLE_RESOURCE_CACHE_REPORT"]
-             defaultValue:NO];
-  }
-  self.animaxContext = animaxContext;
+  self.animaxContext = [[AnimaXContext alloc] initWithAbility:ability];
   LynxAnimaXContainerView *container = [[LynxAnimaXContainerView alloc] init];
   return container;
 }
