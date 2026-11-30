@@ -4,8 +4,16 @@
 
 #import <QuartzCore/QuartzCore.h>
 
+@class LynxUI;
+@class UIViewPropertyAnimator;
+
 /** @cond */
 __attribute__((visibility("hidden"))) void LynxApplyHighFrameRateHint(
     CAAnimation* _Nullable animation, BOOL enabled);
+__attribute__((visibility("hidden"))) BOOL LynxCanUseUIKitForHighFrameRateAnimation(
+    LynxUI* _Nullable ui);
+__attribute__((visibility("hidden")))
+UIViewPropertyAnimator* _Nonnull LynxCreateUIKitAnimator(NSTimeInterval duration, CGPoint first,
+                                                         CGPoint second);
 // cspell:ignore endcond
 /** @endcond */
