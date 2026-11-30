@@ -594,12 +594,7 @@ export abstract class BaseApp<
 
       // Here means that no error occurred when executing.
       // Only then we cache the factory.
-      if (
-        shouldCacheFactory &&
-        (path !== APP_SERVICE_NAME ||
-          this.params?.pageConfigSubset?.disableAppServiceFactoryCache ===
-            false)
-      ) {
+      if (shouldCacheFactory && path !== APP_SERVICE_NAME) {
         // Binding a cached factory again does not create a new entry.
         if (!factoryCacheHit) {
           this.moduleCacheMonitor?.insert(0, path, this.nativeApp);
