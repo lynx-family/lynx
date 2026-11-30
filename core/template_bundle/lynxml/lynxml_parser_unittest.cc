@@ -149,7 +149,7 @@ TEST(LynxMLParserTest, PreservesSourceBlockAttributes) {
 
 TEST(LynxMLParserTest, PreservesAttributeValuesVerbatim) {
   auto result = ParseForTest(
-      "<!doctype lynx><lynx page-config='A&amp;B &#65;'>"
+      "<!doctype lynx><lynx config='A&amp;B &#65;'>"
       "<script thread=main>main</script>"
       "</lynx>");
 
@@ -238,13 +238,13 @@ TEST(LynxMLParserTest, TreatsDifferentlyCasedAttributesAsDistinct) {
 TEST(LynxMLParserTest, DoesNotEnforceAttributeNamingConvention) {
   auto result = ParseForTest(
       "<!doctype lynx><lynx camelCase=one page--config=two "
-      "page-config-=three></lynx>");
+      "config-=three></lynx>");
 
   ASSERT_TRUE(result.success()) << result.error.ToString();
   ASSERT_EQ(result.document.attributes.size(), 3u);
   EXPECT_EQ(result.document.attributes[0].name, "camelCase");
   EXPECT_EQ(result.document.attributes[1].name, "page--config");
-  EXPECT_EQ(result.document.attributes[2].name, "page-config-");
+  EXPECT_EQ(result.document.attributes[2].name, "config-");
 }
 
 TEST(LynxMLParserTest, RejectsUnsupportedTopLevelElements) {

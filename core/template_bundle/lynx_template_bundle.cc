@@ -15,6 +15,7 @@
 #include "core/template_bundle/lynxml/lynxml_source_observer.h"
 #include "core/template_bundle/lynxml/lynxml_style_parser.h"
 #include "core/template_bundle/template_codec/binary_decoder/element_binary_reader.h"
+#include "core/template_bundle/template_codec/binary_decoder/lynx_binary_config_decoder.h"
 #include "core/template_bundle/template_codec/binary_decoder/lynx_binary_lazy_reader_delegate.h"
 #include "core/template_bundle/template_codec/binary_decoder/lynx_binary_reader.h"
 #include "core/template_bundle/template_codec/binary_decoder/template_binary_reader.h"
@@ -71,18 +72,28 @@ std::string LynxTemplateBundle::FromBinaryGreedy(
   return "";
 }
 
+std::string LynxTemplateBundle::DecodeLynxMLPageConfig(
+    const std::optional<std::string> &config) {
+  page_configs_ = std::make_shared<PageConfig>();
+  LynxBinaryConfigDecoder decoder(compile_options_, target_sdk_version_,
+                                  is_lepusng_binary_, enable_css_parser_);
+  if (!decoder.DecodePageConfig(config.value_or("{}"), page_configs_)) {
+    return "invalid LynxML: 'config' must be a JSON object";
+  }
+  return "";
+}
+
 std::string LynxTemplateBundle::BuildFromLynxMLSources(
-    const std::string &main_thread_script,
-    const std::string &background_thread_script, const std::string &style,
-    const std::string &engine_version) {
-  if (main_thread_script.empty()) {
+    const lynxml::LynxMLSources &sources) {
+  if (sources.main_thread_script.empty()) {
     return "mainThreadScript must not be empty";
   }
 
   is_lepusng_binary_ = true;
   context_type_ = runtime::ContextType::LepusNGContextType;
-  target_sdk_version_ =
-      engine_version.empty() ? Config::GetCurrentLynxVersion() : engine_version;
+  target_sdk_version_ = sources.engine_version.empty()
+                            ? Config::GetCurrentLynxVersion()
+                            : sources.engine_version;
   app_type_ = APP_TYPE_CARD;
   enable_css_parser_ = false;
   enable_css_variable_ = true;
@@ -96,18 +107,13 @@ std::string LynxTemplateBundle::BuildFromLynxMLSources(
   compile_options_.enable_css_selector_ = true;
   compile_options_.enable_css_invalidation_ = true;
 
-  if (!style.empty()) {
-    auto style_result = ParseLynxMLStyle(style, compile_options_);
-    if (!style_result.success) {
-      return style_result.error;
-    }
-    if (style_result.fragment) {
-      css_style_manager_->AddSharedCSSFragment(
-          std::move(style_result.fragment));
-    }
+  auto config_error = DecodeLynxMLPageConfig(sources.page_config);
+  if (!config_error.empty()) {
+    return config_error;
   }
 
-  page_configs_ = std::make_shared<PageConfig>();
+  // Keep the source runtime's required settings consistent with
+  // compile_options_.
   page_configs_->SetTargetSDKVersion(target_sdk_version_);
   page_configs_->SetEnableStandardCSSSelector(
       compile_options_.enable_css_selector_);
@@ -119,11 +125,23 @@ std::string LynxTemplateBundle::BuildFromLynxMLSources(
   page_configs_->SetBundleModuleMode(
       PackageInstanceBundleModuleMode::RETURN_BY_FUNCTION_MODE);
 
+  if (!sources.style.empty()) {
+    auto style_result = ParseLynxMLStyle(sources.style, compile_options_);
+    if (!style_result.success) {
+      return style_result.error;
+    }
+    if (style_result.fragment) {
+      css_style_manager_->AddSharedCSSFragment(
+          std::move(style_result.fragment));
+    }
+  }
+
   auto context_bundle = std::make_shared<lepus::QuickContextBundle>();
-  context_bundle->SetSource(main_thread_script);
+  context_bundle->SetSource(sources.main_thread_script);
   context_bundle_ = std::move(context_bundle);
 
-  std::string wrapped_background_thread_script = background_thread_script;
+  std::string wrapped_background_thread_script =
+      sources.background_thread_script;
   runtime::js::AddAppServiceWrapForJsContent(wrapped_background_thread_script);
   js_bundle_.AddJsContent(
       runtime::kAppServiceJSName,
@@ -142,10 +160,7 @@ std::string LynxTemplateBundle::FromLynxML(const std::string &source) {
     return std::move(parse_result.error);
   }
 
-  const auto &sources = parse_result.sources;
-  std::string error = BuildFromLynxMLSources(
-      sources.main_thread_script, sources.background_thread_script,
-      sources.style, sources.engine_version);
+  std::string error = BuildFromLynxMLSources(parse_result.sources);
   if (!error.empty()) {
     return error;
   }

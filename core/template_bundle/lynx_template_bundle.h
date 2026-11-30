@@ -30,6 +30,10 @@
 
 namespace lynx {
 
+namespace lynxml {
+struct LynxMLSources;
+}
+
 namespace style {
 class StyleObject;
 }
@@ -234,10 +238,8 @@ class LynxTemplateBundle final {
  private:
   void EnsureParseTaskScheduler();
 
-  std::string BuildFromLynxMLSources(
-      const std::string& main_thread_script,
-      const std::string& background_thread_script, const std::string& style,
-      const std::string& engine_version);
+  std::string BuildFromLynxMLSources(const lynxml::LynxMLSources& sources);
+  std::string DecodeLynxMLPageConfig(const std::optional<std::string>& config);
 
   // header info.
   uint32_t total_size_{0};
