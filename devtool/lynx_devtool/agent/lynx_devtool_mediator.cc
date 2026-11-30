@@ -305,24 +305,24 @@ void LynxDevToolMediator::QuerySelectorAll(
 }
 
 void LynxDevToolMediator::DOM_Enable(
-    const std::shared_ptr<lynx::devtool::MessageSender>& sender,
-    const Json::Value& message) {
-  if (tasm_task_runner_) {
-    RunOnTaskRunner(tasm_task_runner_,
-                    [element_executor = element_executor_, sender, message]() {
-                      element_executor->DOM_Enable(sender, message);
-                    });
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  auto executor = element_executor_;
+  if (!executor || !RunOnTASMThread([executor, responder, params] {
+        executor->DOM_Enable(responder, params);
+      })) {
+    responder->SendError(CDPErrorCode::ServerError,
+                         "DOM target is unavailable");
   }
 }
 
 void LynxDevToolMediator::DOM_Disable(
-    const std::shared_ptr<lynx::devtool::MessageSender>& sender,
-    const Json::Value& message) {
-  if (tasm_task_runner_) {
-    RunOnTaskRunner(tasm_task_runner_,
-                    [element_executor = element_executor_, sender, message]() {
-                      element_executor->DOM_Disable(sender, message);
-                    });
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  auto executor = element_executor_;
+  if (!executor || !RunOnTASMThread([executor, responder, params] {
+        executor->DOM_Disable(responder, params);
+      })) {
+    responder->SendError(CDPErrorCode::ServerError,
+                         "DOM target is unavailable");
   }
 }
 
@@ -563,19 +563,25 @@ void LynxDevToolMediator::DOM_Focus(
 }
 
 void LynxDevToolMediator::DOMEnableDomTree(
-    const std::shared_ptr<lynx::devtool::MessageSender>& sender,
-    const Json::Value& message) {
-  RunOnTASMThread([sender, message, executor = element_executor_] {
-    executor->DOMEnableDomTree(sender, message);
-  });
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  auto executor = element_executor_;
+  if (!executor || !RunOnTASMThread([executor, responder, params] {
+        executor->DOMEnableDomTree(responder, params);
+      })) {
+    responder->SendError(CDPErrorCode::ServerError,
+                         "DOM target is unavailable");
+  }
 }
 
 void LynxDevToolMediator::DOMDisableDomTree(
-    const std::shared_ptr<lynx::devtool::MessageSender>& sender,
-    const Json::Value& message) {
-  RunOnTASMThread([sender, message, executor = element_executor_] {
-    executor->DOMDisableDomTree(sender, message);
-  });
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  auto executor = element_executor_;
+  if (!executor || !RunOnTASMThread([executor, responder, params] {
+        executor->DOMDisableDomTree(responder, params);
+      })) {
+    responder->SendError(CDPErrorCode::ServerError,
+                         "DOM target is unavailable");
+  }
 }
 
 void LynxDevToolMediator::ScrollIntoView(int node_id) {

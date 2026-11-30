@@ -124,7 +124,6 @@ class InspectorTasmExecutor
   void SetGlobalPropsEnabled(bool enable);
   uint64_t GetLastGlobalPropsTimestamp() const;
   void SetLastGlobalPropsTimestamp(uint64_t timestamp);
-  void SetDOMState(bool enable, const Json::Value& message);
   bool IsAnimationEnabled() const { return animation_controller_->enabled(); }
   void SetAnimationEnabled(bool enable) {
     animation_controller_->set_enabled(enable);
@@ -143,15 +142,15 @@ class InspectorTasmExecutor
   DECLARE_DEVTOOL_METHOD(GetAttributes)
   DECLARE_DEVTOOL_METHOD(InnerText)
   DECLARE_DEVTOOL_METHOD(QuerySelectorAll)
-  DECLARE_DEVTOOL_METHOD(DOM_Enable)
-  DECLARE_DEVTOOL_METHOD(DOM_Disable)
+  DECLARE_DEVTOOL_CDP_METHOD(DOM_Enable);
+  DECLARE_DEVTOOL_CDP_METHOD(DOM_Disable);
   DECLARE_DEVTOOL_METHOD(GetDocument)
   DECLARE_DEVTOOL_METHOD(DescribeNode)
   DECLARE_DEVTOOL_METHOD(GetDocumentWithBoxModel)
   DECLARE_DEVTOOL_METHOD(RequestChildNodes)
   DECLARE_DEVTOOL_METHOD(DOM_GetBoxModel)
-  DECLARE_DEVTOOL_METHOD(DOMEnableDomTree);
-  DECLARE_DEVTOOL_METHOD(DOMDisableDomTree);
+  DECLARE_DEVTOOL_CDP_METHOD(DOMEnableDomTree);
+  DECLARE_DEVTOOL_CDP_METHOD(DOMDisableDomTree);
   DECLARE_DEVTOOL_METHOD(SetAttributesAsText)
   DECLARE_DEVTOOL_METHOD(MarkUndoableState)
   DECLARE_DEVTOOL_METHOD(PushNodesByBackendIdsToFrontend)
@@ -257,6 +256,9 @@ class InspectorTasmExecutor
   GetFunctionForElementMap();
 
  private:
+  void SetDomTreeEnabled(const std::shared_ptr<CDPResponder>& responder,
+                         const Json::Value& params, bool enabled);
+
   void PostClearAnimations();
 
   void SendLayoutTreeWithCallback(std::function<void()> callback);

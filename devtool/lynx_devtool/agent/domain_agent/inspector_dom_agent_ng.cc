@@ -79,22 +79,30 @@ void InspectorDOMAgentNG::QuerySelectorAll(
 
 void InspectorDOMAgentNG::Enable(const std::shared_ptr<MessageSender>& sender,
                                  const Json::Value& message) {
-  devtool_mediator_->DOM_Enable(sender, message);
+  devtool_mediator_->DOM_Enable(
+      std::make_shared<CDPResponder>(sender, message["id"].asInt64()),
+      message["params"]);
 }
 
 void InspectorDOMAgentNG::Disable(const std::shared_ptr<MessageSender>& sender,
                                   const Json::Value& message) {
-  devtool_mediator_->DOM_Disable(sender, message);
+  devtool_mediator_->DOM_Disable(
+      std::make_shared<CDPResponder>(sender, message["id"].asInt64()),
+      message["params"]);
 }
 
 void InspectorDOMAgentNG::EnableDomTree(
     const std::shared_ptr<MessageSender>& sender, const Json::Value& message) {
-  devtool_mediator_->DOMEnableDomTree(sender, message);
+  devtool_mediator_->DOMEnableDomTree(
+      std::make_shared<CDPResponder>(sender, message["id"].asInt64()),
+      message["params"]);
 }
 
 void InspectorDOMAgentNG::DisableDomTree(
     const std::shared_ptr<MessageSender>& sender, const Json::Value& message) {
-  devtool_mediator_->DOMDisableDomTree(sender, message);
+  devtool_mediator_->DOMDisableDomTree(
+      std::make_shared<CDPResponder>(sender, message["id"].asInt64()),
+      message["params"]);
 }
 
 void InspectorDOMAgentNG::GetDocument(
