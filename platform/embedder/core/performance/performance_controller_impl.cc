@@ -17,7 +17,21 @@ namespace embedder {
 
 void PerformanceControllerImpl::OnPerformanceEvent(
     const std::unique_ptr<pub::Value>& entry_map) {
-  auto entry = PreparePerformanceData(entry_map);
+  auto entry = entry_map && entry_map->IsMap()
+                   ? pub::ValueUtils::ConvertValueToLepusValue(*entry_map)
+                   : lepus::Value(lepus::Value::kCreateAsNanTag);
+  lepus::Value report(lepus::Value::kCreateAsNanTag);
+  auto instance_id = entry.GetProperty("instanceId");
+  if (instance_id.IsInt32()) {
+    report = entry;
+    if (auto info = LynxEventReporter::GetAllGenericInfosInReportThread(
+            instance_id.Int32())) {
+      // Keep reporter metadata out of the view callback.
+      entry = lepus::Value::ShallowCopy(report);
+      lepus::Value::MergeValue(
+          report, pub::ValueUtils::ConvertValueToLepusValue(*info));
+    }
+  }
 #if ENABLE_EMBEDDER_SERVICE
   lynx_service_center_t* service_center = lynx_service_get_center_instance();
   if (service_center) {
@@ -27,54 +41,21 @@ void PerformanceControllerImpl::OnPerformanceEvent(
                                      kServiceTypeEventReporter));
     if (reporter_service) {
       lynx_event_reporter_service_on_performance_event(reporter_service,
-                                                       entry.value());
-      return;
+                                                       report.value());
+      report = lepus::Value(lepus::Value::kCreateAsNanTag);
     }
   }
 #endif
-  SendPerformanceData(std::move(entry));
-}
-
-lepus::Value PerformanceControllerImpl::PreparePerformanceData(
-    const std::unique_ptr<pub::Value>& entry_map) {
-  if (!entry_map || !entry_map->IsMap()) {
-    return lepus::Value(lepus::Value::kCreateAsNanTag);
+  if (entry.IsNaN()) {
+    return;
   }
 
-  // 1. parse instanceid
-  auto value = entry_map->GetValueForKey("instanceId");
-  if (value && value->IsInt32()) {
-    auto instance_id = value->Int32();
-    auto lepus_entry_map =
-        pub::ValueUtils::ConvertValueToLepusValue(*entry_map);
-
-    auto entry =
-        LynxEventReporter::GetAllGenericInfosInReportThread(instance_id);
-    if (entry) {
-      auto generic_infos_lepus_entry_map =
-          pub::ValueUtils::ConvertValueToLepusValue(*entry);
-
-      // 2. merge generic infos
-      lepus::Value::MergeValue(lepus_entry_map, generic_infos_lepus_entry_map);
-    }
-    return lepus_entry_map;
-  }
-  return lepus::Value(lepus::Value::kCreateAsNanTag);
-}
-
-void PerformanceControllerImpl::SendPerformanceData(
-    const lepus::Value& lepus_entry_map) {
-  if (lepus_entry_map.IsNaN()) {
-    return;  // not valid data
-  }
-
-  // post to ui thread and report
-  // NOTE: the lynx view can only be used in ui thread in pc for now
   fml::TaskRunner::RunNowOrPostTask(
       base::UIThread::GetRunner(),
-      [weak_renderer = weak_renderer_, lepus_entry_map]() mutable {
+      [weak_renderer = weak_renderer_, entry = std::move(entry),
+       report = std::move(report)] {
         if (auto renderer = weak_renderer.lock()) {
-          renderer->renderer->OnPerformanceEvent(lepus_entry_map);
+          renderer->renderer->OnPerformanceEvent(entry, report);
         }
       });
 }

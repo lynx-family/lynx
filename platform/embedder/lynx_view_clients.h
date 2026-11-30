@@ -65,7 +65,7 @@ class LynxViewClients : public TemplateRendererClient {
   void OnTimingUpdate(const lepus::Value& timing_info,
                       const lepus::Value& update_timing,
                       const std::string& update_flag) override;
-  void OnPerformanceEvent(const lepus::Value& event_entry) override;
+  void OnPerformanceEntry(const lepus::Value& entry) override;
   void OnTemplateBundleReady(const tasm::LynxTemplateBundle& bundle) override;
 
   void OnFrameTiming(int64_t frame_start_time_in_ns,

@@ -41,10 +41,6 @@ class PerformanceControllerImpl
   PerformanceControllerImpl(PerformanceControllerImpl&&) = delete;
   PerformanceControllerImpl& operator=(PerformanceControllerImpl&&) = delete;
 
-  lepus::Value PreparePerformanceData(
-      const std::unique_ptr<pub::Value>& entry_map);
-  void SendPerformanceData(const lepus::Value& lepus_entry_map);
-
  private:
   std::weak_ptr<LynxTemplateRenderer::WeakFlag> weak_renderer_;
   std::weak_ptr<shell::LynxActor<tasm::performance::PerformanceController>>

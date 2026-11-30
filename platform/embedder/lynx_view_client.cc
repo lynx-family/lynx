@@ -80,6 +80,11 @@ LYNX_EXTERN_C void lynx_view_client_bind_on_timing_update(
   client->on_timing_update = on_timing_update;
 }
 
+LYNX_EXTERN_C void lynx_view_client_bind_on_performance_event(
+    lynx_view_client_t* client, on_performance_event callback) {
+  client->on_performance_event = callback;
+}
+
 LYNX_EXTERN_C void lynx_view_client_bind_on_enter_foreground(
     lynx_view_client_t* client, on_enter_foreground on_enter_foreground) {
   client->on_enter_foreground = on_enter_foreground;

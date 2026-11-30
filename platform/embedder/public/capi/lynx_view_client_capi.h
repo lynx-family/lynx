@@ -88,6 +88,10 @@ typedef void (*on_timing_update)(lynx_view_client_t* client,
                                  const char* timing_info,
                                  const char* update_timing,
                                  const char* update_flag);
+// Called on the UI thread with a read-only entry borrowed until return.
+// To keep it, copy *entry and retain the copy with lynx_value_add_reference.
+typedef void (*on_performance_event)(lynx_view_client_t* client,
+                                     const struct lynx_value* entry);
 typedef void (*on_enter_foreground)(lynx_view_client_t* client);
 typedef void (*on_enter_background)(lynx_view_client_t* client);
 typedef void (*on_frame_timing)(lynx_view_client_t* client,
@@ -129,6 +133,8 @@ LYNX_CAPI_EXPORT void lynx_view_client_bind_on_timing_setup(lynx_view_client_t*,
                                                             on_timing_setup f);
 LYNX_CAPI_EXPORT void lynx_view_client_bind_on_timing_update(
     lynx_view_client_t*, on_timing_update f);
+LYNX_CAPI_EXPORT void lynx_view_client_bind_on_performance_event(
+    lynx_view_client_t*, on_performance_event f);
 LYNX_CAPI_EXPORT void lynx_view_client_bind_on_enter_foreground(
     lynx_view_client_t*, on_enter_foreground f);
 LYNX_CAPI_EXPORT void lynx_view_client_bind_on_enter_background(
