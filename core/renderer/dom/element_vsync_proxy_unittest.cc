@@ -36,6 +36,19 @@ namespace {
 
 constexpr int64_t kFrameDuration = 16000000;  // ns
 
+class AnimationCallbackDelegate : public test::MockTasmDelegate {
+ public:
+  void SendAnimationEvent(const std::string& type, int tag,
+                          const lepus::Value& dict) override {
+    MockTasmDelegate::SendAnimationEvent(type, tag, dict);
+    if (on_animation_event) {
+      on_animation_event(type, tag);
+    }
+  }
+
+  std::function<void(const std::string&, int)> on_animation_event;
+};
+
 class CountingAnimationManager : public animation::CSSKeyframeManager {
  public:
   CountingAnimationManager(Element* element,
@@ -73,6 +86,14 @@ class CountingTickElement : public ViewElement {
   void AddAnimation(const std::shared_ptr<animation::Animation>& animation) {
     static_cast<CountingAnimationManager*>(css_keyframe_manager_.get())
         ->AddAnimation(animation);
+  }
+
+  void TickAnimation(const std::shared_ptr<animation::Animation>& animation) {
+    css_keyframe_manager_ = std::make_unique<CountingAnimationManager>(
+        this, [this, animation](fml::TimePoint& time) {
+          ++tick_count;
+          animation->DoFrame(time);
+        });
   }
 
   int tick_count{0};
@@ -114,7 +135,7 @@ class ElementVsyncProxyTest : public ::testing::Test {
   ElementVsyncProxyTest() {}
   ~ElementVsyncProxyTest() override {}
   std::unique_ptr<lynx::tasm::ElementManager> manager;
-  std::shared_ptr<::testing::NiceMock<test::MockTasmDelegate>> tasm_mediator;
+  std::shared_ptr<::testing::NiceMock<AnimationCallbackDelegate>> tasm_mediator;
   std::shared_ptr<TestVSyncMonitor> vsync_monitor_;
 
   static void SetUpTestSuite() { base::UIThread::Init(); }
@@ -123,7 +144,7 @@ class ElementVsyncProxyTest : public ::testing::Test {
     LynxEnvConfig lynx_env_config(kWidth, kHeight, kDefaultLayoutsUnitPerPx,
                                   kDefaultPhysicalPixelsPerLayoutUnit);
     tasm_mediator =
-        std::make_shared<::testing::NiceMock<test::MockTasmDelegate>>();
+        std::make_shared<::testing::NiceMock<AnimationCallbackDelegate>>();
     manager = std::make_unique<lynx::tasm::ElementManager>(
         std::make_unique<MockPaintingContext>(), tasm_mediator.get(),
         lynx_env_config);
@@ -156,6 +177,32 @@ class ElementVsyncProxyTest : public ::testing::Test {
   void RunTimer(int milliseconds) {
     std::this_thread::sleep_for(std::chrono::milliseconds(milliseconds));
     fml::MessageLoop::GetCurrent().RunExpiredTasksNow();
+  }
+
+  void AddEndingAnimation(CountingTickElement* element, fml::TimePoint start) {
+    auto animation = std::make_shared<animation::Animation>("remove-node");
+    animation->BindElement(element);
+    auto effect = animation::KeyframeEffect::Create();
+    auto curve = animation::KeyframedOpacityAnimationCurve::Create();
+    curve->SetElement(element);
+    curve->type_ = animation::AnimationCurve::CurveType::OPACITY;
+    for (float value : {0.f, 1.f}) {
+      auto frame = gfx::FloatKeyframe::Create(
+          fml::TimeDelta::FromSecondsF(value), nullptr);
+      frame->SetValue(value);
+      curve->AddKeyframe(std::move(frame));
+    }
+    effect->AddKeyframeModel(
+        animation::KeyframeModel::Create(std::move(curve)));
+    animation->SetKeyframeEffect(std::move(effect));
+    starlight::AnimationData data;
+    data.duration = 100;
+    data.iteration_count = 1;
+    animation->UpdateAnimationData(data);
+    animation->Play(false);
+    element->data_model()->SetStaticEvent("bindEvent", "animationend", "end");
+    animation->DoFrame(start);
+    element->TickAnimation(animation);
   }
 
   std::shared_ptr<ElementVsyncProxy> InitTestVSyncProxy() {
@@ -224,6 +271,74 @@ TEST_F(ElementVsyncProxyTest, TickAllElement) {
   test_vsync_proxy->set_preferred_fps("auto");
   auto time2 = fml::TimePoint::Now();
   test_vsync_proxy->TickAllElement(time2);
+}
+
+TEST_F(ElementVsyncProxyTest, AnimationCallbackDeletesPendingElement) {
+  auto first = fml::AdoptRef(new CountingTickElement(manager.get()));
+  auto removed = fml::AdoptRef(new CountingTickElement(manager.get()));
+  // Frame requests are ordered by pointer, not by insertion order.
+  if (std::less<Element*>()(removed.get(), first.get())) {
+    std::swap(first, removed);
+  }
+  const auto removed_id = removed->impl_id();
+  auto removed_weak = removed->WeakFromThis();
+  auto detached = fml::AdoptRef(new CountingTickElement(manager.get()));
+  detached->MarkDetached();
+  fml::RefPtr<CountingTickElement> added;
+  auto time = fml::TimePoint::Now();
+  AddEndingAnimation(first.get(), time);
+  int callbacks = 0;
+  tasm_mediator->on_animation_event = [&](const std::string& type, int tag) {
+    ASSERT_EQ(type, "animationend");
+    ASSERT_EQ(tag, first->impl_id());
+    ++callbacks;
+    removed = nullptr;
+    EXPECT_FALSE(removed_weak);
+    EXPECT_EQ(manager->node_manager()->Get(removed_id), nullptr);
+    added = fml::AdoptRef(new CountingTickElement(manager.get()));
+    manager->RequestNextFrame(added.get());
+  };
+  manager->RequestNextFrame(first.get());
+  manager->RequestNextFrame(removed.get());
+  manager->RequestNextFrame(detached.get());
+  time = time + fml::TimeDelta::FromMilliseconds(100);
+  manager->TickAllElement(time);
+
+  ASSERT_EQ(callbacks, 1);
+  EXPECT_EQ(first->tick_count, 1);
+  EXPECT_EQ(detached->element_tick_count, 0);
+  ASSERT_TRUE(added);
+  EXPECT_EQ(added->element_tick_count, 0);
+  EXPECT_EQ(added->tick_count, 0);
+  time = time + fml::TimeDelta::FromMilliseconds(16);
+  manager->TickAllElement(time);
+  EXPECT_EQ(added->element_tick_count, 1);
+  EXPECT_EQ(added->tick_count, 1);
+}
+
+TEST_F(ElementVsyncProxyTest, AnimationCallbackReleasesCurrentElement) {
+  auto element = fml::AdoptRef(new CountingTickElement(manager.get()));
+  const auto id = element->impl_id();
+  auto weak = element->WeakFromThis();
+  auto time = fml::TimePoint::Now();
+  AddEndingAnimation(element.get(), time);
+  int callbacks = 0;
+  tasm_mediator->on_animation_event = [&](const std::string& type, int tag) {
+    ASSERT_EQ(type, "animationend");
+    ASSERT_EQ(tag, id);
+    ++callbacks;
+    element->MarkDetached();
+    element = nullptr;
+    // The in-flight tick owns the element until the callback unwinds.
+    EXPECT_TRUE(weak);
+  };
+  manager->RequestNextFrame(element.get());
+  time = time + fml::TimeDelta::FromMilliseconds(100);
+  manager->TickAllElement(time);
+
+  EXPECT_EQ(callbacks, 1);
+  EXPECT_FALSE(weak);
+  EXPECT_EQ(manager->node_manager()->Get(id), nullptr);
 }
 
 TEST_F(ElementVsyncProxyTest, StoppedPageIgnoresQueuedFrame) {
