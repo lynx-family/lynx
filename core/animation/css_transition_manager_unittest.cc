@@ -154,6 +154,17 @@ class CSSTransitionManagerTest : public ::testing::Test {
     transition_data.timing_funcs.emplace_back();
   }
 
+  starlight::ComputedCSSStyle MakeTransformTransitionStyle(
+      const char* transform) {
+    starlight::ComputedCSSStyle style{1.f, 1.f};
+    SetTransitionProperties(style,
+                            {starlight::AnimationPropertyType::kTransform});
+    auto parsed =
+        UnitHandler::Process(kPropertyIDTransform, lepus::Value(transform), {});
+    style.SetValue(kPropertyIDTransform, parsed.at(kPropertyIDTransform));
+    return style;
+  }
+
   const tasm::CSSValue* FindTransitionKeyframeValue(
       animation::MockCSSTransitionManager* manager,
       const base::String& transition_name, float offset,
@@ -958,8 +969,7 @@ TEST_F(CSSTransitionManagerTest,
     base_opacity.emplace(kPropertyIDOpacity,
                          tasm::CSSValue(0.5f, CSSValuePattern::NUMBER));
     keyframes.ClearAnimationEffects(removed, &base_opacity, nullptr);
-    ASSERT_TRUE(transition.HasPendingOpacitySnapshot());
-    keyframes.DropPendingOpacityRestore();
+    transition.DropPendingKeyframeRestores(keyframes);
     auto cleanup = keyframes.CollectAnimationUpdatesForNewPipeline(frame);
     EXPECT_FALSE(cleanup.property_overrides.contains(kPropertyIDOpacity));
     transition.UpdateTransitionsForNewPipeline(new_target, make_style(0.9f),
@@ -984,6 +994,99 @@ TEST_F(CSSTransitionManagerTest,
     EXPECT_NEAR(resumed.property_overrides.at(kPropertyIDOpacity).GetNumber(),
                 0.215, 0.001);
   }
+}
+
+TEST_F(CSSTransitionManagerTest,
+       TransformRetargetWithPerspectiveUsesPresentationRotation) {
+  using Command = gfx::PlatformAnimationCommandType;
+  manager->supports_platform_animation_routing_ = true;
+  manager->GetConfig()->SetEnableFiberArch(true);
+  auto element = InitElement();
+  element->has_painting_node_ = true;
+  animation::CSSTransitionManager transition(element.get());
+  const auto initial = MakeTransformTransitionStyle("rotate(0deg)");
+  const auto target = MakeTransformTransitionStyle("rotate(720deg)");
+  auto with_perspective = MakeTransformTransitionStyle("rotate(720deg)");
+  auto retarget = MakeTransformTransitionStyle("rotate(1080deg)");
+  const auto perspective =
+      UnitHandler::Process(kPropertyIDPerspective, lepus::Value("500px"), {})
+          .at(kPropertyIDPerspective);
+  with_perspective.SetValue(kPropertyIDPerspective, perspective);
+  retarget.SetValue(kPropertyIDPerspective, perspective);
+
+  transition.UpdateTransitionsForNewPipeline(initial, initial, target, {}, {});
+  ASSERT_TRUE(element->HasPendingPlatformAnimationCommands());
+  const auto& commands = *element->platform_animation_commands_;
+  ASSERT_EQ(commands.size(), 1u);
+  EXPECT_EQ(commands.front().type, Command::kHandoff);
+
+  transition.UpdateTransitionsForNewPipeline(target, target, with_perspective,
+                                             {}, {});
+  ASSERT_EQ(commands.size(), 2u);
+  ASSERT_TRUE(commands.back().transition_snapshot);
+  EXPECT_TRUE(commands.back().transition_snapshot->keep_platform_effect());
+  transition.UpdateTransitionsForNewPipeline(with_perspective, with_perspective,
+                                             retarget, {}, {});
+  ASSERT_EQ(commands.size(), 3u);
+  ASSERT_EQ(commands.back().type, Command::kDetach);
+  auto snapshot = commands.back().transition_snapshot;
+  ASSERT_TRUE(snapshot && !snapshot->capture_timeline());
+  auto frame = fml::TimePoint::FromTicks(1000000000);
+  EXPECT_FALSE(transition.CollectTransitionUpdatesForNewPipeline(frame)
+                   .property_overrides.contains(kPropertyIDTransform));
+  EXPECT_TRUE(transition.NeedsFutureTickForNewPipeline());
+
+  snapshot->PublishTransform({0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1},
+                             {{0, 0, 450}, 4}, {fml::TimePoint::Min(), false});
+  auto expect_rotation = [&](float expected) {
+    auto sample = transition.CollectTransitionUpdatesForNewPipeline(frame);
+    const auto it = sample.property_overrides.find(kPropertyIDTransform);
+    ASSERT_NE(it, sample.property_overrides.end());
+    ASSERT_TRUE(it->second.IsArray());
+    const auto rotation = it->second.GetArray()->get(0).Array();
+    ASSERT_NE(rotation, nullptr);
+    EXPECT_NEAR(rotation->get(1).Number(), expected, 1e-3);
+  };
+  expect_rotation(450.f);
+  EXPECT_EQ(commands.back().type, Command::kDetach);
+  EXPECT_EQ(commands.back().transition_snapshot, nullptr);
+  frame = frame + fml::TimeDelta::FromMilliseconds(500);
+  expect_rotation(607.5f);
+}
+
+TEST_F(CSSTransitionManagerTest, TransformRetargetToRepeatedAxisKeepsTurns) {
+  using Command = gfx::PlatformAnimationCommandType;
+  manager->supports_platform_animation_routing_ = true;
+  manager->GetConfig()->SetEnableFiberArch(true);
+  auto element = InitElement();
+  element->has_painting_node_ = true;
+  animation::CSSTransitionManager transition(element.get());
+  const auto initial = MakeTransformTransitionStyle("rotate(0deg)");
+  const auto target = MakeTransformTransitionStyle("rotate(900deg)");
+  const auto retarget =
+      MakeTransformTransitionStyle("rotate(450deg) rotateZ(270deg)");
+  transition.UpdateTransitionsForNewPipeline(initial, initial, target, {}, {});
+  ASSERT_TRUE(element->HasPendingPlatformAnimationCommands());
+  const auto& commands = *element->platform_animation_commands_;
+  ASSERT_EQ(commands.back().type, Command::kHandoff);
+  transition.UpdateTransitionsForNewPipeline(target, target, retarget, {}, {});
+  ASSERT_EQ(commands.back().type, Command::kDetach);
+  auto snapshot = commands.back().transition_snapshot;
+  ASSERT_TRUE(snapshot && !snapshot->capture_timeline());
+  snapshot->PublishTransform({1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1},
+                             {{0, 0, 360}, 4}, {fml::TimePoint::Min(), false});
+
+  auto frame = fml::TimePoint::FromTicks(1000000000);
+  transition.CollectTransitionUpdatesForNewPipeline(frame);
+  frame = frame + fml::TimeDelta::FromMilliseconds(500);
+  auto sample = transition.CollectTransitionUpdatesForNewPipeline(frame);
+  ASSERT_TRUE(sample.property_overrides.contains(kPropertyIDTransform));
+  const auto operations =
+      sample.property_overrides.at(kPropertyIDTransform).GetArray();
+  ASSERT_NE(operations, nullptr);
+  ASSERT_GE(operations->size(), 2u);
+  EXPECT_NEAR(operations->get(0).Array()->get(1).Number(), 382.5, 1e-3);
+  EXPECT_NEAR(operations->get(1).Array()->get(1).Number(), 67.5, 1e-3);
 }
 
 TEST_F(CSSTransitionManagerTest,

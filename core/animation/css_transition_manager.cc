@@ -4,15 +4,18 @@
 
 #include "core/animation/css_transition_manager.h"
 
+#include <array>
 #include <optional>
 #include <utility>
 
 #include "base/include/float_comparison.h"
 #include "base/include/value/table.h"
+#include "base/include/vector.h"
 #include "core/animation/animation_trace_event_def.h"
 #include "core/animation/keyframed_animation_curve.h"
 #include "core/renderer/css/css_style_utils.h"
 #include "core/renderer/css/layout_property.h"
+#include "core/renderer/css/transforms/transform_operations_helper.h"
 #include "core/renderer/dom/element.h"
 #include "core/renderer/dom/element_manager.h"
 
@@ -23,100 +26,80 @@ namespace {
 constexpr bool kHasPlatformAnimationBackend =
     LYNX_HAS_PLATFORM_ANIMATION_BACKEND;
 
-base::flex_optional<tasm::CSSValue> ConvertLengthToTransitionCSSValue(
-    const starlight::NLength& length) {
-  switch (length.GetType()) {
-    case starlight::NLengthType::kNLengthAuto:
-      return tasm::CSSValue(starlight::LengthValueType::kAuto);
-    case starlight::NLengthType::kNLengthUnit:
-      return tasm::CSSValue(length.GetRawValue(),
-                            tasm::CSSValuePattern::NUMBER);
-    case starlight::NLengthType::kNLengthPercentage:
-      return tasm::CSSValue(length.NumericLength().GetPercentagePart(),
-                            tasm::CSSValuePattern::PERCENT);
-    case starlight::NLengthType::kNLengthCalc:
-      // Temporary transition-only compromise: freeze pure fixed / percentage
-      // calc values and defer mixed calc fidelity to a follow-up.
-      if (!length.NumericLength().ContainsPercentage()) {
-        return tasm::CSSValue(length.NumericLength().GetFixedPart(),
-                              tasm::CSSValuePattern::NUMBER);
-      }
-      if (!length.NumericLength().ContainsFixedValue()) {
-        return tasm::CSSValue(length.NumericLength().GetPercentagePart(),
-                              tasm::CSSValuePattern::PERCENT);
-      }
-      return {};
-    case starlight::NLengthType::kNLengthMaxContent:
-    case starlight::NLengthType::kNLengthFitContent:
-    case starlight::NLengthType::kNLengthFr:
-      return {};
+template <typename T>
+void AppendNumber(lepus::CArray& array, T value) {
+  if (auto* slot = array.push_back_default()) {
+    slot->SetNumber(value);
   }
-  return {};
 }
 
 struct TransitionArrayLengthComponent {
-  lepus::Value value;
+  float value;
   tasm::CSSValuePattern pattern;
+
+  enum class Order { kValueFirst, kPatternFirst };
+
+  void AppendTo(lepus::CArray& array, Order order = Order::kValueFirst) const {
+    if (order == Order::kPatternFirst) {
+      AppendNumber(array, static_cast<int>(pattern));
+    }
+    AppendNumber(array, value);
+    if (order == Order::kValueFirst) {
+      AppendNumber(array, static_cast<int>(pattern));
+    }
+  }
 };
 
 base::flex_optional<TransitionArrayLengthComponent>
-ConvertLengthToTransitionArrayComponent(const starlight::NLength& length) {
-  auto css_value = ConvertLengthToTransitionCSSValue(length);
-  if (!css_value) {
-    return {};
-  }
-
-  switch (css_value->GetPattern()) {
-    case tasm::CSSValuePattern::NUMBER:
-    case tasm::CSSValuePattern::PERCENT:
-      return TransitionArrayLengthComponent{css_value->GetValue(),
-                                            css_value->GetPattern()};
+ConvertLengthToTransitionArrayComponent(const starlight::NLength& length,
+                                        bool require_calc_component = false) {
+  switch (length.GetType()) {
+    case starlight::NLengthType::kNLengthUnit:
+      return TransitionArrayLengthComponent{length.GetRawValue(),
+                                            tasm::CSSValuePattern::NUMBER};
+    case starlight::NLengthType::kNLengthPercentage:
+      return TransitionArrayLengthComponent{
+          length.NumericLength().GetPercentagePart(),
+          tasm::CSSValuePattern::PERCENT};
+    case starlight::NLengthType::kNLengthCalc: {
+      const auto& numeric = length.NumericLength();
+      const bool percent = numeric.ContainsPercentage();
+      const bool fixed = numeric.ContainsFixedValue();
+      // A raw transition array can encode one length unit at a time.
+      if (!percent && (fixed || !require_calc_component)) {
+        return TransitionArrayLengthComponent{numeric.GetFixedPart(),
+                                              tasm::CSSValuePattern::NUMBER};
+      }
+      if (percent && !fixed) {
+        return TransitionArrayLengthComponent{numeric.GetPercentagePart(),
+                                              tasm::CSSValuePattern::PERCENT};
+      }
+      return {};
+    }
     default:
       return {};
   }
 }
 
-base::flex_optional<TransitionArrayLengthComponent>
-ConvertComputedTransformLengthToRawComponent(const starlight::NLength& length) {
-  switch (length.GetType()) {
-    case starlight::NLengthType::kNLengthUnit:
-      return TransitionArrayLengthComponent{lepus::Value(length.GetRawValue()),
-                                            tasm::CSSValuePattern::NUMBER};
-    case starlight::NLengthType::kNLengthPercentage:
-      return TransitionArrayLengthComponent{
-          lepus::Value(length.NumericLength().GetPercentagePart()),
-          tasm::CSSValuePattern::PERCENT};
-    case starlight::NLengthType::kNLengthCalc:
-      if (length.NumericLength().ContainsFixedValue() &&
-          !length.NumericLength().ContainsPercentage()) {
-        return TransitionArrayLengthComponent{
-            lepus::Value(length.NumericLength().GetFixedPart()),
-            tasm::CSSValuePattern::NUMBER};
-      }
-      if (!length.NumericLength().ContainsFixedValue() &&
-          length.NumericLength().ContainsPercentage()) {
-        return TransitionArrayLengthComponent{
-            lepus::Value(length.NumericLength().GetPercentagePart()),
-            tasm::CSSValuePattern::PERCENT};
-      }
-      return {};
-    case starlight::NLengthType::kNLengthAuto:
-    case starlight::NLengthType::kNLengthMaxContent:
-    case starlight::NLengthType::kNLengthFitContent:
-    case starlight::NLengthType::kNLengthFr:
-      return {};
+base::flex_optional<tasm::CSSValue> ConvertLengthToTransitionCSSValue(
+    const starlight::NLength& length) {
+  if (length.GetType() == starlight::NLengthType::kNLengthAuto) {
+    return tasm::CSSValue(starlight::LengthValueType::kAuto);
+  }
+  if (auto value = ConvertLengthToTransitionArrayComponent(length)) {
+    return tasm::CSSValue(value->value, value->pattern);
   }
   return {};
 }
 
 bool AppendComputedTransformLength(const fml::RefPtr<lepus::CArray>& item,
                                    const starlight::NLength& length) {
-  auto component = ConvertComputedTransformLengthToRawComponent(length);
+  auto component = ConvertLengthToTransitionArrayComponent(
+      length, /*require_calc_component=*/true);
   if (!component) {
     return false;
   }
-  item->emplace_back(std::move(component->value));
-  item->emplace_back(static_cast<int>(component->pattern));
+  component->AppendTo(*item);
   return true;
 }
 
@@ -129,69 +112,62 @@ base::flex_optional<tasm::CSSValue> ConvertComputedTransformForTransition(
   const auto layouts_unit_per_px = context.layouts_unit_per_px_;
   for (const auto& transform : transform_value) {
     auto item = lepus::CArray::Create();
-    item->emplace_back(static_cast<int>(transform.type));
+    AppendNumber(*item, static_cast<int>(transform.type));
     switch (transform.type) {
       case starlight::TransformType::kTranslate:
-        if (!AppendComputedTransformLength(item, transform.p0) ||
-            !AppendComputedTransformLength(item, transform.p1)) {
-          return {};
-        }
-        break;
       case starlight::TransformType::kTranslateX:
       case starlight::TransformType::kTranslateY:
       case starlight::TransformType::kTranslateZ:
-        if (!AppendComputedTransformLength(item, transform.p0)) {
-          return {};
-        }
-        break;
-      case starlight::TransformType::kTranslate3d:
+      case starlight::TransformType::kTranslate3d: {
+        const bool has_third_component =
+            transform.type == starlight::TransformType::kTranslate3d;
+        const bool has_second_component =
+            has_third_component ||
+            transform.type == starlight::TransformType::kTranslate;
         if (!AppendComputedTransformLength(item, transform.p0) ||
-            !AppendComputedTransformLength(item, transform.p1) ||
-            !AppendComputedTransformLength(item, transform.p2)) {
+            (has_second_component &&
+             !AppendComputedTransformLength(item, transform.p1)) ||
+            (has_third_component &&
+             !AppendComputedTransformLength(item, transform.p2))) {
           return {};
         }
         break;
+      }
       case starlight::TransformType::kRotate:
       case starlight::TransformType::kRotateX:
       case starlight::TransformType::kRotateY:
       case starlight::TransformType::kRotateZ:
-        item->emplace_back(transform.p0.GetRawValue());
+        AppendNumber(*item, transform.p0.GetRawValue());
         break;
       case starlight::TransformType::kScale:
-        item->emplace_back(transform.p0.GetRawValue());
-        item->emplace_back(transform.p1.GetRawValue());
+      case starlight::TransformType::kSkew:
+        AppendNumber(*item, transform.p0.GetRawValue());
+        AppendNumber(*item, transform.p1.GetRawValue());
         break;
       case starlight::TransformType::kScaleX:
       case starlight::TransformType::kScaleY:
-        item->emplace_back(transform.p0.GetRawValue());
-        break;
-      case starlight::TransformType::kSkew:
-        item->emplace_back(transform.p0.GetRawValue());
-        item->emplace_back(transform.p1.GetRawValue());
-        break;
       case starlight::TransformType::kSkewX:
       case starlight::TransformType::kSkewY:
-        item->emplace_back(transform.p0.GetRawValue());
+        AppendNumber(*item, transform.p0.GetRawValue());
         break;
       case starlight::TransformType::kMatrix:
-        for (int i = 0; i < 6; ++i) {
-          const auto value =
-              transform.matrix
-                  [starlight::TransformRawData::INDEX_2D_TO_3D_MATRIX_ID[i]];
-          item->emplace_back((i >= 4 && layouts_unit_per_px > 0.0f)
-                                 ? value / layouts_unit_per_px
-                                 : value);
+      case starlight::TransformType::kMatrix3d: {
+        const bool matrix3d =
+            transform.type == starlight::TransformType::kMatrix3d;
+        const int count = matrix3d ? 16 : 6;
+        for (int i = 0; i < count; ++i) {
+          const auto index =
+              matrix3d
+                  ? i
+                  : starlight::TransformRawData::INDEX_2D_TO_3D_MATRIX_ID[i];
+          const auto value = transform.matrix[index];
+          const bool is_translation = index >= 12 && index <= 14;
+          AppendNumber(*item, is_translation && layouts_unit_per_px > 0.0f
+                                  ? value / layouts_unit_per_px
+                                  : value);
         }
         break;
-      case starlight::TransformType::kMatrix3d:
-        for (int i = 0; i < 16; ++i) {
-          const auto value = transform.matrix[i];
-          item->emplace_back(
-              ((i == 12 || i == 13 || i == 14) && layouts_unit_per_px > 0.0f)
-                  ? value / layouts_unit_per_px
-                  : value);
-        }
-        break;
+      }
       case starlight::TransformType::kNone:
         break;
     }
@@ -202,10 +178,10 @@ base::flex_optional<tasm::CSSValue> ConvertComputedTransformForTransition(
 
 tasm::CSSValue MakeTransitionBackgroundPositionDefaultValue() {
   auto inner_array = lepus::CArray::Create();
-  inner_array->emplace_back(static_cast<int>(tasm::CSSValuePattern::PERCENT));
-  inner_array->emplace_back(0.0);
-  inner_array->emplace_back(static_cast<int>(tasm::CSSValuePattern::PERCENT));
-  inner_array->emplace_back(0.0);
+  using Order = TransitionArrayLengthComponent::Order;
+  const TransitionArrayLengthComponent zero{0, tasm::CSSValuePattern::PERCENT};
+  zero.AppendTo(*inner_array, Order::kPatternFirst);
+  zero.AppendTo(*inner_array, Order::kPatternFirst);
 
   auto outer_array = lepus::CArray::Create();
   outer_array->emplace_back(std::move(inner_array));
@@ -233,10 +209,94 @@ base::flex_optional<tasm::CSSValue> ConvertComputedFilterForTransition(
   }
 
   auto array = lepus::CArray::Create();
-  array->emplace_back(static_cast<int>(filter.type));
-  array->emplace_back(std::move(amount->value));
-  array->emplace_back(static_cast<int>(amount->pattern));
+  AppendNumber(*array, static_cast<int>(filter.type));
+  amount->AppendTo(*array);
   return tasm::CSSValue(std::move(array));
+}
+
+bool HasPlatformTransformContext(const starlight::ComputedCSSStyle& style) {
+  const auto& values = style.GetResolvedValues();
+  return style.GetOffsetPath() ||
+         values.contains(tasm::kPropertyIDPerspective) ||
+         values.contains(tasm::kPropertyIDTransformOrigin);
+}
+
+struct RotationStep {
+  gfx::TransformOperation::Type type;
+  float from;
+  float to;
+};
+using RotationSteps = base::InlineVector<RotationStep, 3>;
+
+// Match the explicit rotation prefixes before decomposing the rest into a
+// matrix. The inverse prefix keeps each endpoint's full transform unchanged.
+tasm::CSSValue ConvertWithRotationPrefix(
+    const gfx::TransformOperations& operations, const RotationSteps& rotations,
+    bool target, float scale) {
+  gfx::TransformOperations result;
+  for (const auto& rotation : rotations) {
+    result.AppendRotate(rotation.type, target ? rotation.to : rotation.from);
+  }
+  constexpr std::array<float, 16> kIdentityMatrix = {
+      1, 0, 0, 0,  //
+      0, 1, 0, 0,  //
+      0, 0, 1, 0,  //
+      0, 0, 0, 1,
+  };
+  result.AppendMatrix(gfx::TransformOperation::kMatrix3d, kIdentityMatrix);
+  for (size_t i = rotations.size(); i-- > 0;) {
+    const auto& rotation = rotations[i];
+    result.AppendRotate(rotation.type, -(target ? rotation.to : rotation.from));
+  }
+  for (const auto& operation : operations.GetOperations()) {
+    result.Append(operation);
+  }
+  return transforms::ConvertToCSSValue(result, scale);
+}
+
+tasm::CSSValue RestoreTransformStart(
+    const gfx::TransformOperations& operations,
+    gfx::PlatformTransitionSnapshot::Rotation rotation, tasm::Element* element,
+    tasm::CSSValue& end) {
+  const auto& context = CSSKeyframeManager::GetLengthContext(element);
+  const float scale = context.layouts_unit_per_px_;
+  if (rotation.axes) {
+    const auto size = element->layout_result().size_;
+    auto target = transforms::ResolveTransformOperations(
+        end, context, element->element_manager()->GetCSSParserConfigs(),
+        size.width_, size.height_);
+    if (target) {
+      RotationSteps rotations;
+      for (const auto& operation : target->operations.GetOperations()) {
+        size_t axis;
+        switch (operation.type) {
+          case gfx::TransformOperation::kRotateX:
+            axis = 0;
+            break;
+          case gfx::TransformOperation::kRotateY:
+            axis = 1;
+            break;
+          case gfx::TransformOperation::kRotateZ:
+            axis = 2;
+            break;
+          default:
+            continue;
+        }
+        if (rotation.axes & (1u << axis)) {
+          // Carry the sampled angle on the first operation of this axis.
+          rotations.push_back(RotationStep{
+              operation.type, std::exchange(rotation.degrees[axis], 0.f),
+              operation.rotate.degree});
+        }
+      }
+      if (!rotations.empty()) {
+        end = ConvertWithRotationPrefix(target->operations, rotations, true,
+                                        scale);
+        return ConvertWithRotationPrefix(operations, rotations, false, scale);
+      }
+    }
+  }
+  return transforms::ConvertToCSSValue(operations, scale);
 }
 
 bool ShouldUseLayoutOnlyTransitionSource(tasm::Element* element,
@@ -518,10 +578,9 @@ base::flex_optional<tasm::CSSValue> ConvertCanonicalComputedValueForAnimation(
           return {};
         }
         auto inner_array = lepus::CArray::Create();
-        inner_array->emplace_back(static_cast<int>(x->pattern));
-        inner_array->emplace_back(x->value);
-        inner_array->emplace_back(static_cast<int>(y->pattern));
-        inner_array->emplace_back(y->value);
+        using Order = TransitionArrayLengthComponent::Order;
+        x->AppendTo(*inner_array, Order::kPatternFirst);
+        y->AppendTo(*inner_array, Order::kPatternFirst);
         outer_array->emplace_back(std::move(inner_array));
       }
       return tasm::CSSValue(std::move(outer_array));
@@ -542,10 +601,8 @@ base::flex_optional<tasm::CSSValue> ConvertCanonicalComputedValueForAnimation(
         return {};
       }
       auto array = lepus::CArray::Create();
-      array->emplace_back(x->value);
-      array->emplace_back(static_cast<int>(x->pattern));
-      array->emplace_back(y->value);
-      array->emplace_back(static_cast<int>(y->pattern));
+      x->AppendTo(*array);
+      y->AppendTo(*array);
       return tasm::CSSValue(std::move(array));
     }
     case tasm::kPropertyIDVisibility: {
@@ -751,6 +808,11 @@ void CSSTransitionManager::UpdateTransitionsForNewPipeline(
 
     auto* platform =
         kHasPlatformAnimationBackend ? FindPlatformTransition(css_id) : nullptr;
+    const bool has_transform_context =
+        platform && css_id == tasm::kPropertyIDTransform &&
+        element()->supports_platform_animation_routing() &&
+        (HasPlatformTransformContext(previous_final_style) ||
+         HasPlatformTransformContext(new_base_style));
 
     const auto previous_underlying =
         previous_base_style.ExtractCanonicalComputedValue(css_id);
@@ -758,12 +820,20 @@ void CSSTransitionManager::UpdateTransitionsForNewPipeline(
         previous_final_style.ExtractCanonicalComputedValue(css_id);
     const auto new_underlying =
         new_base_style.ExtractCanonicalComputedValue(css_id);
-    if (!previous_underlying || !displayed_start || !new_underlying ||
-        *previous_underlying == *new_underlying) {
+    if (!previous_underlying || !displayed_start || !new_underlying) {
+      continue;
+    }
+    if (*previous_underlying == *new_underlying) {
+      if (has_transform_context && platform->state &&
+          !platform->pending_snapshot) {
+        RequestPlatformFallback(*platform,
+                                Snapshot::Capture::kTimelineWithHold);
+      }
       continue;
     }
     if (platform && platform->pending_snapshot &&
-        platform->pending_snapshot->capture_timeline()) {
+        platform->pending_snapshot->capture_timeline() &&
+        !platform->pending_snapshot->keep_platform_effect()) {
       RemovePlatformTransition(*platform, true);
     }
     if ((!platform || !platform->state) &&
@@ -783,20 +853,22 @@ void CSSTransitionManager::UpdateTransitionsForNewPipeline(
 
     // Existing native keyframes may take effect after a delay.
     const bool allow_platform =
-        platform && !keyframe_overrides.contains(css_id) &&
+        platform && !has_transform_context &&
+        !keyframe_overrides.contains(css_id) &&
         (!keyframes || !keyframes->PlatformKeyframeCanAffectProperty(css_id));
     UpdateTransitionAnimator(css_id, property_type, std::move(*start_value),
                              std::move(*end_value), false, allow_platform);
   }
   if constexpr (kHasPlatformAnimationBackend) {
     // Retargeting requests the presentation value before releasing its hold.
-    auto& transition = platform_transitions_[0];
-    const auto keyframe = transition.state
-                              ? keyframe_overrides.find(transition.property)
-                              : keyframe_overrides.end();
-    if (keyframe != keyframe_overrides.end()) {
-      transition.last_keyframe_opacity = keyframe->second.GetNumber();
-      RequestPlatformFallback(transition, true);
+    for (auto& transition : platform_transitions_) {
+      if (transition.state) {
+        const auto keyframe = keyframe_overrides.find(transition.property);
+        if (keyframe != keyframe_overrides.end()) {
+          transition.last_keyframe_value = keyframe->second;
+          RequestPlatformFallback(transition, Snapshot::Capture::kTimeline);
+        }
+      }
     }
   }
 }
@@ -808,87 +880,123 @@ CSSTransitionManager::CollectTransitionUpdatesForNewPipeline(
               TRANSITION_MANAGER_COLLECT_TRANSITION_UPDATES_FOR_NEW_PIPELINE);
   if constexpr (kHasPlatformAnimationBackend) {
     if (frame_time != fml::TimePoint::Min()) {
-      ApplyReadyPlatformFallbacks();
+      auto& opacity = platform_transitions_[0];
+      auto& transform = platform_transitions_[1];
+      // Preserve start-event order if both handoffs complete in this frame.
+      const size_t first =
+          opacity.pending_snapshot && transform.pending_snapshot &&
+          transform.state->animation_id < opacity.state->animation_id;
+      ApplyReadyPlatformFallback(platform_transitions_[first], frame_time);
+      ApplyReadyPlatformFallback(platform_transitions_[1 - first], frame_time);
     }
-    const auto& transition = platform_transitions_[0];
-    if (transition.pending_snapshot &&
-        (transition.hold_release_queued ||
-         transition.pending_snapshot->capture_timeline())) {
-      // Keep the last keyframe opacity until Core can sample the transition.
-      CSSKeyframeManager::NotifyClientAnimated(
-          pending_property_overrides_,
-          tasm::CSSValue(transition.last_keyframe_opacity,
-                         tasm::CSSValuePattern::NUMBER),
-          transition.property);
+    for (const auto& transition : platform_transitions_) {
+      if (transition.pending_snapshot &&
+          !transition.last_keyframe_value.IsEmpty()) {
+        // Keep the last keyframe sample until Core can sample the transition.
+        CSSKeyframeManager::NotifyClientAnimated(pending_property_overrides_,
+                                                 transition.last_keyframe_value,
+                                                 transition.property);
+      }
     }
   }
   return CSSKeyframeManager::CollectAnimationUpdatesForNewPipeline(frame_time);
 }
 
-bool CSSTransitionManager::HasPendingOpacitySnapshot() const {
-  return kHasPlatformAnimationBackend &&
-         platform_transitions_[0].pending_snapshot;
+void CSSTransitionManager::DropPendingKeyframeRestores(
+    CSSKeyframeManager& keyframes) const {
+  if constexpr (kHasPlatformAnimationBackend) {
+    for (const auto& transition : platform_transitions_) {
+      if (transition.pending_snapshot) {
+        keyframes.DropPendingPropertyRestore(transition.property);
+      }
+    }
+  }
 }
 
 bool CSSTransitionManager::NeedsFutureTickForNewPipeline() const {
-  return HasPendingOpacitySnapshot() ||
+  return (kHasPlatformAnimationBackend &&
+          (platform_transitions_[0].pending_snapshot ||
+           platform_transitions_[1].pending_snapshot)) ||
          CSSKeyframeManager::NeedsFutureTickForNewPipeline();
 }
 
 void CSSTransitionManager::RequestPlatformFallback(
-    PlatformTransition& transition, bool keyframe_override) {
+    PlatformTransition& transition, Snapshot::Capture capture) {
+  const bool resume_timeline = capture != Snapshot::Capture::kPresentation;
   auto& snapshot = transition.pending_snapshot;
-  if (!snapshot) {
-    snapshot =
-        fml::MakeRefCounted<gfx::PlatformTransitionSnapshot>(keyframe_override);
+  if (!snapshot || (!resume_timeline && snapshot->keep_platform_effect() &&
+                    !transition.hold_release_queued)) {
+    transition.resume_timeline = resume_timeline;
+    snapshot = fml::MakeRefCounted<Snapshot>(capture);
     QueuePlatformAnimationCommands(*transition.state,
                                    gfx::PlatformAnimationCommandType::kDetach)
         .transition_snapshot = snapshot;
-  } else if (keyframe_override && !snapshot->capture_timeline() &&
-             !transition.hold_release_queued) {
-    // The keyframe already supplies opacity. Release the retarget hold in
-    // this commit and keep its pending snapshot for the Core transition.
+    return;
+  }
+  transition.resume_timeline &= resume_timeline;
+  if (capture == Snapshot::Capture::kTimeline &&
+      !transition.hold_release_queued &&
+      (!snapshot->capture_timeline() || snapshot->keep_platform_effect())) {
+    // The keyframe already supplies the value. Release the hold in this commit
+    // and keep the pending snapshot for the Core transition.
     QueuePlatformAnimationCommands(*transition.state,
                                    gfx::PlatformAnimationCommandType::kDetach);
     transition.hold_release_queued = true;
   }
 }
 
-void CSSTransitionManager::ApplyReadyPlatformFallbacks() {
-  auto& transition = platform_transitions_[0];
-  auto& state = transition.state;
-  auto& pending_snapshot = transition.pending_snapshot;
-  const gfx::PlatformTransitionSnapshot::Value* captured = nullptr;
-  if (!pending_snapshot || !pending_snapshot->Read(captured)) {
+void CSSTransitionManager::ApplyReadyPlatformFallback(
+    PlatformTransition& transition, fml::TimePoint frame_time) {
+  const auto& snapshot = transition.pending_snapshot;
+  const Snapshot::Value* captured = nullptr;
+  if (!snapshot || !snapshot->Read(captured)) {
     return;
   }
 
-  const bool resume_timeline = pending_snapshot->capture_timeline();
+  const bool resume_timeline = transition.resume_timeline;
   if (resume_timeline && !captured) {
     RemovePlatformTransition(transition, true);
     return;
   }
-
-  // Transition keyframe maps keep the two endpoints in offset order.
-  auto frames = keyframe_tokens_.find(state->animation->name())->second.begin();
-  auto& start = frames[0].second->begin()->second;
-  const auto& end = frames[1].second->begin()->second;
-  if (captured) {
-    start = tasm::CSSValue(*captured, tasm::CSSValuePattern::NUMBER);
+  const bool is_transform = transition.property == tasm::kPropertyIDTransform;
+  if (is_transform && resume_timeline &&
+      frame_time == Animation::GetAnimationDummyStartTime()) {
+    return;
   }
-  auto core = start == end
-                  ? nullptr
-                  : BuildTransitionAnimation(
-                        state->animation->get_animation_data(), false, false)
-                        .new_animator_animation;
+
+  auto& logical = transition.state->animation;
+  // Transition keyframe maps keep the two endpoints in offset order.
+  auto frames = keyframe_tokens_.find(logical->name())->second.begin();
+  auto& start = frames[0].second->begin()->second;
+  auto& end = frames[1].second->begin()->second;
+  if (captured) {
+    if (is_transform) {
+      gfx::TransformOperations presentation;
+      const bool use_start = resume_timeline && captured->has_start;
+      if (!use_start) {
+        presentation.AppendMatrix(gfx::TransformOperation::kMatrix3d,
+                                  captured->transform);
+      }
+      start = RestoreTransformStart(
+          use_start ? captured->start : presentation,
+          use_start ? captured->start_rotation : captured->rotation, element(),
+          end);
+    } else {
+      start = tasm::CSSValue(captured->opacity, tasm::CSSValuePattern::NUMBER);
+    }
+  }
+  auto core = start == end ? nullptr
+                           : BuildTransitionAnimation(
+                                 logical->get_animation_data(), false, false)
+                                 .new_animator_animation;
   if (core) {
     if (core->get_animation_data().delay > 0) {
-      core->keyframe_effect()->SetOpacityBeforeDelay(start.GetNumber());
+      core->keyframe_effect()->SetTransitionStartBeforeDelay(
+          transition.property, start);
     }
     if (resume_timeline) {
-      auto& logical = state->animation;
       logical->UpdatePlaybackState();
-      const auto& timeline = pending_snapshot->timeline();
+      const auto& timeline = snapshot->timeline();
       const auto now = fml::TimePoint::Now();
       logical->playback()->SetCurrentTime(now - timeline.start_time, now);
       if (timeline.started) {
@@ -947,8 +1055,12 @@ void CSSTransitionManager::StopTransitionAnimator(
 
 CSSTransitionManager::PlatformTransition*
 CSSTransitionManager::FindPlatformTransition(tasm::CSSPropertyID css_id) {
-  return css_id == tasm::kPropertyIDOpacity ? &platform_transitions_[0]
-                                            : nullptr;
+  for (auto& transition : platform_transitions_) {
+    if (transition.property == css_id) {
+      return &transition;
+    }
+  }
+  return nullptr;
 }
 
 void CSSTransitionManager::CancelPlatformTransition(
@@ -970,8 +1082,7 @@ void CSSTransitionManager::RemovePlatformTransition(
     ClearPreviousEndValue(transition.property);
   }
   transition.state.reset();
-  transition.pending_snapshot = nullptr;
-  transition.hold_release_queued = false;
+  transition.ClearFallback();
 }
 
 void CSSTransitionManager::PrepareTransitionRemovalCleanup(
@@ -1059,12 +1170,11 @@ bool CSSTransitionManager::UpdateTransitionAnimator(
       }
       QueuePlatformAnimationCommands(next, command_type);
       platform->state = std::move(build_result.platform_animation);
-      platform->pending_snapshot = nullptr;
-      platform->hold_release_queued = false;
+      platform->ClearFallback();
       return true;
     }
     if (has_platform) {
-      RequestPlatformFallback(*platform);
+      RequestPlatformFallback(*platform, Snapshot::Capture::kPresentation);
       // The pending snapshot captures the displayed value. The latest update
       // supplies the timing when Core replaces the platform transition.
       platform->state->animation->set_animation_data(data->second);

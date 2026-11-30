@@ -4,8 +4,6 @@
 
 #include "core/animation/animation_backend_evaluator.h"
 
-#include <algorithm>
-
 #include "gfx/animation/timing_function.h"
 
 namespace lynx {
@@ -187,20 +185,60 @@ bool IsTransformOperationSupported(
   }
 }
 
+using TransformOperation = gfx::TransformOperation;
+constexpr int kRotationAxes = TransformOperation::kRotateX |
+                              TransformOperation::kRotateY |
+                              TransformOperation::kRotateZ;
+
+struct TransitionRotationOrder {
+  int compatible_axes{kRotationAxes};
+  bool has_rotation{false};
+};
+
 bool IsTransformValueSupported(
     const gfx::Keyframe* keyframe,
-    const gfx::AnimationPropertyCapability& capability) {
+    const gfx::AnimationPropertyCapability& capability,
+    TransitionRotationOrder* order) {
   const auto* transform_keyframe =
       static_cast<const gfx::TransformKeyframe*>(keyframe);
   if (!transform_keyframe->HasResolvedValue()) {
     return false;
   }
-  const auto& operations = transform_keyframe->ResolvedValue();
-  return std::all_of(
-      operations.GetOperations().begin(), operations.GetOperations().end(),
-      [&capability](const gfx::TransformOperation& operation) {
-        return IsTransformOperationSupported(operation, capability);
-      });
+  bool endpoint_has_rotation = false;
+  for (const auto& operation :
+       transform_keyframe->ResolvedValue().GetOperations()) {
+    if (!IsTransformOperationSupported(operation, capability)) {
+      return false;
+    }
+    if (!order) {
+      continue;
+    }
+    const auto axis = operation.type & kRotationAxes;
+    if (axis) {
+      if (endpoint_has_rotation) {
+        return false;
+      }
+      endpoint_has_rotation = true;
+      order->has_rotation = true;
+      order->compatible_axes &= axis;
+    } else if (operation.type == TransformOperation::kTranslate) {
+      const auto& translate = operation.translate;
+      if (translate.x.value) {
+        order->compatible_axes &= TransformOperation::kRotateX;
+      }
+      if (translate.y.value) {
+        order->compatible_axes &= TransformOperation::kRotateY;
+      }
+      if (translate.z.value) {
+        order->compatible_axes &= TransformOperation::kRotateZ;
+      }
+    } else if (!operation.IsIdentity()) {
+      order->compatible_axes = 0;
+    }
+  }
+  // iOS can move a rotation out of its matrix, including on retarget.
+  // Only split a single axis that commutes with both endpoints' operations.
+  return !order || !order->has_rotation || order->compatible_axes != 0;
 }
 
 }  // namespace
@@ -232,10 +270,16 @@ AnimationBackendResult EvaluateAnimationBackend(
 
   AnimationBackendResult result{true, AnimationFallbackReason::kNone};
   const bool single_interval = request.keyframes.size() == 2;
+  TransitionRotationOrder rotation_order;
+  const bool check_rotation_order =
+      capabilities.backend == gfx::AnimationBackendType::kIOS &&
+      request.kind == gfx::AnimationKind::kTransition;
   for (size_t index = 0; index < request.keyframes.size(); ++index) {
     const auto* keyframe = request.keyframes[index];
     if (value_type == gfx::KeyframeValueType::kTransform &&
-        !IsTransformValueSupported(keyframe, *property_capability)) {
+        !IsTransformValueSupported(
+            keyframe, *property_capability,
+            check_rotation_order ? &rotation_order : nullptr)) {
       return Unsupported(AnimationFallbackReason::kUnsupportedValue);
     }
     // The builder resolves CSS timing for each outgoing interval. The last

@@ -9,16 +9,21 @@ NS_ASSUME_NONNULL_BEGIN
 /** @cond */
 typedef struct {
   NSTimeInterval currentTime;
+  float rotation[3];
+  float startRotation[3];
+  uint8_t rotationAxes;
   BOOL started;
   BOOL captureTimeline;
+  BOOL keepPlatformEffect;
 } LynxTransitionTimingSnapshot;
 
 @interface LynxTransitionAnimationManager ()
 - (void)removeLegacyTransformTransition;
-- (nullable NSNumber*)stopPlatformTransition:(uint64_t)animationID
-                                  generation:(uint32_t)generation
-                                      cancel:(BOOL)cancel
-                                    snapshot:(LynxTransitionTimingSnapshot* _Nullable)snapshot
+- (nullable NSValue*)stopPlatformTransition:(uint64_t)animationID
+                                 generation:(uint32_t)generation
+                                     cancel:(BOOL)cancel
+                                   snapshot:(LynxTransitionTimingSnapshot* _Nullable)snapshot
+                                 startValue:(id _Nullable __autoreleasing* _Nullable)startValue
     __attribute__((objc_direct));
 // Endpoints are numbers for opacity and arrays of LynxTransformRaw for transform.
 - (void)applyPlatformTransition:(LynxAnimationInfo*)info

@@ -55,7 +55,7 @@ class CSSTransitionManager : public CSSKeyframeManager {
       const CSSKeyframeManager* keyframes = nullptr);
   AnimationSampleForNewPipeline CollectTransitionUpdatesForNewPipeline(
       fml::TimePoint& time);
-  bool HasPendingOpacitySnapshot() const;
+  void DropPendingKeyframeRestores(CSSKeyframeManager& keyframes) const;
   bool NeedsFutureTickForNewPipeline() const;
 
   bool NeedsTransition(tasm::CSSPropertyID css_id);
@@ -68,19 +68,29 @@ class CSSTransitionManager : public CSSKeyframeManager {
   void ClearPreviousEndValue(tasm::CSSPropertyID css_id);
 
  private:
+  using Snapshot = gfx::PlatformTransitionSnapshot;
   struct PlatformTransition {
     tasm::CSSPropertyID property;
     PlatformAnimationPtr state{};
-    fml::RefPtr<gfx::PlatformTransitionSnapshot> pending_snapshot{};
+    fml::RefPtr<Snapshot> pending_snapshot{};
     bool hold_release_queued{false};
-    float last_keyframe_opacity{0.f};
+    bool resume_timeline{false};
+    tasm::CSSValue last_keyframe_value{};
+
+    void ClearFallback() {
+      pending_snapshot = nullptr;
+      hold_release_queued = false;
+      resume_timeline = false;
+      last_keyframe_value = {};
+    }
   };
 
   PlatformTransition* FindPlatformTransition(tasm::CSSPropertyID css_id);
   void RemovePlatformTransition(PlatformTransition& transition, bool cancel);
   void RequestPlatformFallback(PlatformTransition& transition,
-                               bool keyframe_override = false);
-  void ApplyReadyPlatformFallbacks();
+                               Snapshot::Capture capture);
+  void ApplyReadyPlatformFallback(PlatformTransition& transition,
+                                  fml::TimePoint frame_time);
   void StartCoreTransition(std::shared_ptr<Animation>&& animation,
                            bool play_handles_initial_frame);
   void StopTransitionAnimator(tasm::CSSPropertyID css_id,
@@ -111,7 +121,8 @@ class CSSTransitionManager : public CSSKeyframeManager {
 
   bool IsShouldTransitionType(starlight::AnimationPropertyType type);
 
-  PlatformTransition platform_transitions_[1]{{tasm::kPropertyIDOpacity}};
+  PlatformTransition platform_transitions_[2]{{tasm::kPropertyIDOpacity},
+                                              {tasm::kPropertyIDTransform}};
 
  protected:
   Animation::Origin ResolveAnimationOrigin(

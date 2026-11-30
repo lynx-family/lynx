@@ -1007,8 +1007,9 @@ CSSKeyframeManager::CollectAnimationUpdatesForNewPipeline(
                             : AnimationSampleForNewPipeline{};
 }
 
-void CSSKeyframeManager::DropPendingOpacityRestore() {
-  pending_property_overrides_.erase(tasm::kPropertyIDOpacity);
+void CSSKeyframeManager::DropPendingPropertyRestore(
+    tasm::CSSPropertyID property) {
+  pending_property_overrides_.erase(property);
 }
 
 AnimationEventRecordsForNewPipeline

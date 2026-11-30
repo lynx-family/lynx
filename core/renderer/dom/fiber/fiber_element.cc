@@ -507,9 +507,9 @@ Element::SampleAnimationOverridesForNewPipeline(
       has_keyframe_props_changed_ = false;
       needs_keyframe_effect_rebuild_ = false;
     }
-    if (css_transition_manager_ &&
-        css_transition_manager_->HasPendingOpacitySnapshot()) {
-      css_keyframe_manager_->DropPendingOpacityRestore();
+    if (css_transition_manager_) {
+      css_transition_manager_->DropPendingKeyframeRestores(
+          *css_keyframe_manager_);
     }
     auto keyframe_sample =
         css_keyframe_manager_->CollectAnimationUpdatesForNewPipeline(

@@ -63,9 +63,10 @@ void Apply(LynxUI* ui, gfx::PlatformAnimationCommand command) {
   tasm::ApplyPlatformAnimationCommands(ui, commands);
 }
 
-lynx::fml::RefPtr<gfx::PlatformTransitionSnapshot> DetachTransition(LynxUI* ui, uint32_t generation,
-                                                                    bool capture_timeline = false) {
-  auto snapshot = lynx::fml::MakeRefCounted<gfx::PlatformTransitionSnapshot>(capture_timeline);
+using Snapshot = gfx::PlatformTransitionSnapshot;
+lynx::fml::RefPtr<Snapshot> DetachTransition(
+    LynxUI* ui, uint32_t generation, Snapshot::Capture capture = Snapshot::Capture::kPresentation) {
+  auto snapshot = lynx::fml::MakeRefCounted<Snapshot>(capture);
   gfx::PlatformAnimationCommand command;
   command.kind = gfx::AnimationKind::kTransition;
   command.type = gfx::PlatformAnimationCommandType::kDetach;
@@ -393,6 +394,8 @@ id HasElapsedTime(NSTimeInterval elapsedTime) {
     gfx::TransformOperations start, end;
     start.AppendTranslate({from, gfx::LengthUnit::kNumber}, {}, {});
     end.AppendTranslate({to, gfx::LengthUnit::kNumber}, {}, {});
+    start.AppendRotate(gfx::TransformOperation::kRotateX, 45);
+    end.AppendRotate(gfx::TransformOperation::kRotateX, 45);
     auto command = TransformCommand(start, end);
     command.kind = gfx::AnimationKind::kTransition;
     command.type = generation == 1 ? gfx::PlatformAnimationCommandType::kHandoff
@@ -402,8 +405,11 @@ id HasElapsedTime(NSTimeInterval elapsedTime) {
   };
   auto* layer = (ManuallyDrivenAnimationLayer*)self.ui.view.layer;
   Apply(self.ui, commandForTarget(20, 100, 1));
-  CAAnimation* previous = [layer animationForKey:key];
-  XCTAssertNotNil(previous);
+  CAAnimationGroup* previous = (CAAnimationGroup*)[layer animationForKey:key];
+  CABasicAnimation* rotation = (CABasicAnimation*)previous.animations.lastObject;
+  XCTAssertEqualObjects(rotation.keyPath, @"transform.rotation.x");
+  XCTAssertEqualObjects(rotation.fromValue, @((float)M_PI_4));
+  XCTAssertEqualObjects(rotation.toValue, rotation.fromValue);
   id<CAAnimationDelegate> previousDelegate = previous.delegate;
 
   LynxTransformRaw* model = [LynxTransformRaw new];
@@ -420,7 +426,8 @@ id HasElapsedTime(NSTimeInterval elapsedTime) {
   XCTAssertEqualWithAccuracy([pendingTransform.fromValue CATransform3DValue].m41, 20, 1e-5);
 
   layer.displayedLayer = [ManuallyDrivenAnimationLayer layer];
-  layer.displayedLayer.transform = CATransform3DMakeTranslation(50, 0, 0);
+  layer.displayedLayer.transform =
+      CATransform3DRotate(CATransform3DMakeTranslation(50, 0, 0), M_PI_4, 1, 0, 0);
   Apply(self.ui, commandForTarget(150, 200, 3));
   CAAnimationGroup* current = (CAAnimationGroup*)[layer animationForKey:key];
   CABasicAnimation* transform = (CABasicAnimation*)current.animations.firstObject;
@@ -432,6 +439,53 @@ id HasElapsedTime(NSTimeInterval elapsedTime) {
 
   [current.delegate animationDidStop:current finished:YES];
   XCTAssertNil([layer animationForKey:key]);
+}
+
+- (void)testTransformTransitionPreservesTimingOnResizeAndTurnsOnRetarget {
+  auto apply = [&](const gfx::TransformOperations& from, const gfx::TransformOperations& to,
+                   uint32_t generation) {
+    auto command = TransformCommand(from, to);
+    command.kind = gfx::AnimationKind::kTransition;
+    command.type = generation == 1 ? gfx::PlatformAnimationCommandType::kHandoff
+                                   : gfx::PlatformAnimationCommandType::kUpdate;
+    command.generation = generation;
+    Apply(self.ui, std::move(command));
+  };
+  gfx::TransformOperations to, next;
+  to.AppendTranslate({100.f, gfx::LengthUnit::kPercent}, {}, {});
+  to.AppendRotate(gfx::TransformOperation::kRotateZ, 720);
+  next.AppendRotate(gfx::TransformOperation::kRotateZ, 540);
+  auto* layer = (ManuallyDrivenAnimationLayer*)self.ui.view.layer;
+  layer.speed = 0;
+  layer.timeOffset = 10;
+  apply({}, to, 1);
+
+  NSString* const key = @"transition-transform";
+  CAAnimation* old = [layer animationForKey:key];
+  layer.timeOffset = old.beginTime + old.duration / 4;
+  self.ui.updatedFrame = CGRectMake(0, 0, 200, 100);
+  [self.ui onNodeReadyForUIOwner];
+  CAAnimationGroup* resized = (CAAnimationGroup*)[layer animationForKey:key];
+  CABasicAnimation* transform = (CABasicAnimation*)resized.animations.firstObject;
+  XCTAssertEqualWithAccuracy([transform.toValue CATransform3DValue].m41, 200, 1e-5);
+  XCTAssertEqual(resized.beginTime, old.beginTime);
+  [old.delegate animationDidStop:old finished:NO];
+  XCTAssertNotNil([layer animationForKey:key]);
+
+  layer.timeOffset = resized.beginTime + resized.duration * (450.0 / 720.0);
+  layer.displayedLayer = [ManuallyDrivenAnimationLayer layer];
+  layer.displayedLayer.transform = CATransform3DMakeRotation(M_PI_2, 0, 0, 1);
+  apply(to, next, 2);
+  CAAnimationGroup* current = (CAAnimationGroup*)[layer animationForKey:key];
+  XCTAssertEqual(current.animations.count, 1u);
+  auto snapshot = DetachTransition(self.ui, 2, Snapshot::Capture::kTimelineWithHold);
+  const gfx::PlatformTransitionSnapshot::Value* captured = nullptr;
+  XCTAssertTrue(snapshot->Read(captured) && captured);
+  XCTAssertEqualWithAccuracy(
+      captured && captured->has_start ? captured->start_rotation.degrees[2] : 0, 450, 1e-3);
+  CAAnimation* hold = [layer animationForKey:key];
+  XCTAssertNotNil(hold);
+  XCTAssertEqual(hold.speed, 0);
 }
 
 - (void)testOpacityKeyframesKeepTransitionAndItsEvents {
@@ -567,7 +621,7 @@ id HasElapsedTime(NSTimeInterval elapsedTime) {
   [animation.delegate animationDidStop:animation finished:YES];
   const gfx::PlatformTransitionSnapshot::Value* captured = nullptr;
   XCTAssertTrue(snapshot->Read(captured));
-  XCTAssertEqualWithAccuracy(captured ? *captured : -1, 0.2, 1e-5);
+  XCTAssertEqualWithAccuracy(captured ? captured->opacity : -1, 0.2, 1e-5);
   CABasicAnimation* hold = (CABasicAnimation*)[layer animationForKey:key];
   XCTAssertEqualObjects(hold.keyPath, @"opacity");
   XCTAssertEqualWithAccuracy([hold.fromValue doubleValue], 0.2, 1e-5);
@@ -596,10 +650,10 @@ id HasElapsedTime(NSTimeInterval elapsedTime) {
   OCMReject([self.events sendAnimationEvent:self.ui
                                   eventName:@"transitioncancel"
                                 eventParams:[OCMArg any]]);
-  auto timeline = DetachTransition(self.ui, 3, true);
+  auto timeline = DetachTransition(self.ui, 3, Snapshot::Capture::kTimeline);
   const auto latest_start = lynx::fml::TimePoint::Now() - expected;
   XCTAssertTrue(timeline->Read(captured));
-  XCTAssertEqualWithAccuracy(captured ? *captured : -1, 0.4, 1e-5);
+  XCTAssertEqualWithAccuracy(captured ? captured->opacity : -1, 0.4, 1e-5);
   XCTAssertTrue(timeline->timeline().started);
   XCTAssertTrue(timeline->timeline().start_time >= earliest_start);
   XCTAssertTrue(timeline->timeline().start_time <= latest_start);

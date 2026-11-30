@@ -117,7 +117,7 @@ class CSSKeyframeManager : public AnimationDelegate {
   AnimationSampleForNewPipeline CollectAnimationUpdatesForNewPipeline(
       fml::TimePoint& time);
 
-  void DropPendingOpacityRestore();
+  void DropPendingPropertyRestore(tasm::CSSPropertyID property);
 
   AnimationEventRecordsForNewPipeline
   TakePendingAnimationEventsForNewPipeline();

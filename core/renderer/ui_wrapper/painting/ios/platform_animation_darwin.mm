@@ -11,6 +11,7 @@
 #import <Lynx/LynxTransitionAnimationManager+Private.h>
 #import <Lynx/LynxUI+Internal.h>
 #import <Lynx/LynxUI+Private.h>
+#import <objc/runtime.h>
 
 #include "gfx/animation/animation_timing.h"
 
@@ -237,25 +238,57 @@ LynxPlatformAnimationPlayback* MakePlatformPlayback(
   return platformPlayback;
 }
 
-void ApplyTransitionCommand(LynxUI* ui, const gfx::PlatformAnimationCommand& command) {
+gfx::PlatformTransitionSnapshot::TransformValue MatrixValues(const CATransform3D& t) {
+  return {static_cast<float>(t.m11), static_cast<float>(t.m12), static_cast<float>(t.m13),
+          static_cast<float>(t.m14), static_cast<float>(t.m21), static_cast<float>(t.m22),
+          static_cast<float>(t.m23), static_cast<float>(t.m24), static_cast<float>(t.m31),
+          static_cast<float>(t.m32), static_cast<float>(t.m33), static_cast<float>(t.m34),
+          static_cast<float>(t.m41), static_cast<float>(t.m42), static_cast<float>(t.m43),
+          static_cast<float>(t.m44)};
+}
+
+char kTypedTransitionStartKey;
+using TransitionStartCapture = void (^)(gfx::PlatformTransitionSnapshot&);
+
+gfx::PlatformTransitionSnapshot::Rotation CaptureRotation(const float (&angles)[3], uint8_t axes) {
+  return {{angles[0], angles[1], angles[2]}, axes};
+}
+
+void ApplyTransitionCommand(LynxUI* ui, const gfx::PlatformAnimationCommand& command,
+                            const fml::RefPtr<gfx::PlatformAnimationCommandBatch>& commands) {
   const bool cancel = command.type == gfx::PlatformAnimationCommandType::kCancel;
   if (cancel || command.type == gfx::PlatformAnimationCommandType::kDetach) {
     const auto& snapshot = command.transition_snapshot;
     LynxTransitionTimingSnapshot timing{};
     timing.captureTimeline = snapshot && snapshot->capture_timeline();
+    timing.keepPlatformEffect = snapshot && snapshot->keep_platform_effect();
     const auto sampled_at = timing.captureTimeline ? fml::TimePoint::Now() : fml::TimePoint::Min();
     auto* manager = [ui transitionManagerCreatingIfNeeded:NO];
-    NSNumber* value = [manager stopPlatformTransition:command.animation_id
-                                           generation:command.generation
-                                               cancel:cancel
-                                             snapshot:snapshot ? &timing : nullptr];
+    id __autoreleasing start = nil;
+    NSValue* value = [manager stopPlatformTransition:command.animation_id
+                                          generation:command.generation
+                                              cancel:cancel
+                                            snapshot:snapshot ? &timing : nullptr
+                                          startValue:timing.captureTimeline ? &start : nullptr];
     if (snapshot) {
-      if (value) {
-        snapshot->PublishOpacity(value.floatValue,
-                                 {sampled_at - fml::TimeDelta::FromSecondsF(timing.currentTime),
-                                  static_cast<bool>(timing.started)});
-      } else {
+      const gfx::PlatformTransitionSnapshot::Timeline timeline{
+          sampled_at - fml::TimeDelta::FromSecondsF(timing.currentTime),
+          static_cast<bool>(timing.started)};
+      if (!value) {
         snapshot->Publish();
+      } else if ([value isKindOfClass:[NSNumber class]]) {
+        snapshot->PublishOpacity([(NSNumber*)value floatValue], timeline);
+      } else {
+        if ([start isKindOfClass:[NSValue class]]) {
+          snapshot->CaptureStart(CaptureRotation(timing.startRotation, timing.rotationAxes))
+              .AppendMatrix(gfx::TransformOperation::kMatrix3d,
+                            MatrixValues([start CATransform3DValue]));
+        } else if (auto capture = (TransitionStartCapture)objc_getAssociatedObject(
+                       start, &kTypedTransitionStartKey)) {
+          capture(*snapshot);
+        }
+        snapshot->PublishTransform(MatrixValues(value.CATransform3DValue),
+                                   CaptureRotation(timing.rotation, timing.rotationAxes), timeline);
       }
     }
     return;
@@ -276,6 +309,18 @@ void ApplyTransitionCommand(LynxUI* ui, const gfx::PlatformAnimationCommand& com
   if (!from || !to || !info) {
     return;
   }
+  if (transform) {
+    // A retarget before the first presentation frame can reuse this array.
+    // Keep its immutable command alive so a later handoff can recover percentages.
+    const RetainedPlatformAnimationCommand retained{commands, &command};
+    TransitionStartCapture capture = ^(gfx::PlatformTransitionSnapshot& snapshot) {
+      const auto* frame = static_cast<const gfx::TransformKeyframe*>(
+          retained->properties.front().keyframes.front().get());
+      snapshot.CaptureStart({}) = frame->ResolvedValue();
+    };
+    objc_setAssociatedObject(from, &kTypedTransitionStartKey, capture,
+                             OBJC_ASSOCIATION_COPY_NONATOMIC);
+  }
   info.prop = transform ? TRANSITION_TRANSFORM : OPACITY;
   auto* manager = [ui transitionManagerCreatingIfNeeded:YES];
   [manager applyPlatformTransition:info
@@ -295,7 +340,7 @@ void ApplyPlatformAnimationCommands(
 
   for (const auto& command : *commands) {
     if (command.kind == gfx::AnimationKind::kTransition) {
-      ApplyTransitionCommand(ui, command);
+      ApplyTransitionCommand(ui, command, commands);
       continue;
     }
     if (!ui || command.kind != gfx::AnimationKind::kKeyframe) {
