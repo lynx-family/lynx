@@ -235,6 +235,8 @@ NSMutableDictionary<NSString*, id>* GetSharedBuiltInModuleWrappers() {
           .SetLynxEngineWrapper(_lynxEngine ? [_lynxEngine getEngineNative] : nullptr)
           .build());
 
+  shell_->SetPlatformUIDelegate(*ui_delegate);
+
   [_performanceController setInstanceId:shell_->GetInstanceId()];
 
   [_lynxEngineProxy setNativeEngineProxy:std::make_shared<lynx::shell::LynxEngineProxyDarwin>(

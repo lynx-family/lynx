@@ -43,6 +43,7 @@ class ResourceLoaderIntercept;
 namespace clay {
 
 class OutputSurface;
+class SharedImageSink;
 
 //------------------------------------------------------------------------------
 /// @brief      Platform views are created by the shell on the platform task
@@ -443,6 +444,9 @@ class PlatformView {
   // before destructing platform view.
   // The default implementation returns false.
   virtual bool IsOutputSurfaceThreadSafe() const { return false; }
+
+  // Access the root output from the platform thread.
+  virtual fml::RefPtr<SharedImageSink> GetAttachedSharedImageSink();
 
   virtual fml::RefPtr<OutputSurface> GetOutputSurface() const = 0;
 
