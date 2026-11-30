@@ -512,8 +512,12 @@ static id<LynxServiceTextProtocol> getTextService() {
 }
 
 - (void)DispatchPlatformTap {
+  [self DispatchPlatformTap:YES];
+}
+
+- (void)DispatchPlatformTap:(BOOL)allowTap {
   if (auto *platform_ref = CastToNativePaintingCtxPlatformRef(_paintingCtxPlatformRef)) {
-    platform_ref->DispatchPlatformTap();
+    platform_ref->DispatchPlatformTap(allowTap);
   }
 }
 

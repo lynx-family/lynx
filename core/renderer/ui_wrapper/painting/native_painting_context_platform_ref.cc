@@ -340,7 +340,11 @@ void NativePaintingCtxPlatformRef::DispatchPlatformLongPress() {
 }
 
 void NativePaintingCtxPlatformRef::DispatchPlatformTap() {
-  event_handler_->OnTap();
+  DispatchPlatformTap(true);
+}
+
+void NativePaintingCtxPlatformRef::DispatchPlatformTap(bool allow_tap) {
+  event_handler_->OnTap(allow_tap);
 }
 
 uint32_t NativePaintingCtxPlatformRef::HitTestAndCachePlatformEventBehavior(

@@ -3991,6 +3991,7 @@ public class LynxTemplateRender : NSObject, <LynxTemplateRenderProtocol>, <Templ
   public BOOL LynxTemplateRender()::DispatchPlatformInputEvent:withData:(NSArray *iEventData, [withData] NSArray *fEventData);
   public void LynxTemplateRender()::DispatchPlatformLongPress();
   public void LynxTemplateRender()::DispatchPlatformTap();
+  public void LynxTemplateRender()::DispatchPlatformTap:(BOOL allowTap);
   public void LynxTemplateRender()::SetPlatformEventRootActive:active:(NSInteger rootSign, [active] BOOL active);
   public void LynxTemplateRender()::SetPlatformEventRootOffset:offsetX:offsetY:(NSInteger rootSign, [offsetX] CGFloat offsetX, [offsetY] CGFloat offsetY);
   public LynxPlatformEventBehavior LynxTemplateRender()::HitTestAndCachePlatformEventBehavior:point:(NSInteger rootSign, [point] CGPoint point);
@@ -5309,6 +5310,7 @@ public class LynxUIRenderer : NSObject, <LynxUIRendererProtocol> {
   public void LynxUIRenderer::notifyInputRootStateChanged:attached:focused:(NSInteger rootSign,[attached] BOOL attached,[focused] BOOL focused);
   public void LynxUIRenderer::DispatchPlatformLongPress();
   public void LynxUIRenderer::DispatchPlatformTap();
+  public void LynxUIRenderer::DispatchPlatformTap:(BOOL allowTap);
   public void LynxUIRenderer::SetPlatformEventRootActive:active:(NSInteger rootSign,[active] BOOL active);
   public void LynxUIRenderer::SetPlatformEventRootOffset:offsetX:offsetY:(NSInteger rootSign,[offsetX] CGFloat offsetX,[offsetY] CGFloat offsetY);
   public LynxPlatformEventBehavior LynxUIRenderer::HitTestAndCachePlatformEventBehavior:point:(NSInteger rootSign,[point] CGPoint point);

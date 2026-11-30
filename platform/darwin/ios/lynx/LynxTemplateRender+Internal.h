@@ -74,6 +74,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)DispatchPlatformLongPress;
 
 - (void)DispatchPlatformTap;
+- (void)DispatchPlatformTap:(BOOL)allowTap;
 
 - (void)SetPlatformEventRootActive:(NSInteger)rootSign active:(BOOL)active;
 
