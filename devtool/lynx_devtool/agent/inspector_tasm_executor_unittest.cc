@@ -2058,7 +2058,10 @@ TEST_F(InspectorTasmExecutorTest, GetOriginalNodeSourceInfoCase) {
   message["params"]["nodeId"] =
       lynx::devtool::ElementInspector::NodeId(element.get());
 
-  element_executor_->GetOriginalNodeSourceInfo(message_sender_, message);
+  element_executor_->GetOriginalNodeSourceInfo(
+      std::make_shared<devtool::CDPResponder>(message_sender_,
+                                              message["id"].asInt64()),
+      message["params"]);
 
   Json::Value response = ReceivedMessage();
   EXPECT_EQ(response["id"].asInt(), 21);
@@ -2088,7 +2091,10 @@ TEST_F(InspectorTasmExecutorTest,
   message["params"]["nodeId"] =
       lynx::devtool::ElementInspector::NodeId(wrapper.get());
 
-  element_executor_->GetOriginalNodeSourceInfo(message_sender_, message);
+  element_executor_->GetOriginalNodeSourceInfo(
+      std::make_shared<devtool::CDPResponder>(message_sender_,
+                                              message["id"].asInt64()),
+      message["params"]);
 
   Json::Value response = ReceivedMessage();
   EXPECT_EQ(response["id"].asInt(), 22);
@@ -2128,7 +2134,10 @@ TEST_F(InspectorTasmExecutorTest,
   message["params"]["nodeId"] =
       lynx::devtool::ElementInspector::NodeId(child.get());
 
-  element_executor_->GetOriginalNodeSourceInfo(message_sender_, message);
+  element_executor_->GetOriginalNodeSourceInfo(
+      std::make_shared<devtool::CDPResponder>(message_sender_,
+                                              message["id"].asInt64()),
+      message["params"]);
 
   Json::Value response = ReceivedMessage();
   EXPECT_EQ(response["id"].asInt(), 23);
@@ -2150,7 +2159,10 @@ TEST_F(InspectorTasmExecutorTest,
   message["id"] = 24;
   message["params"]["nodeId"] = 99999;
 
-  element_executor_->GetOriginalNodeSourceInfo(message_sender_, message);
+  element_executor_->GetOriginalNodeSourceInfo(
+      std::make_shared<devtool::CDPResponder>(message_sender_,
+                                              message["id"].asInt64()),
+      message["params"]);
 
   Json::Value response = ReceivedMessage();
   EXPECT_EQ(response["id"].asInt(), 24);

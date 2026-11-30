@@ -1201,96 +1201,87 @@ lynx::tasm::Element* InspectorTasmExecutor::GetElementRoot() {
 }
 
 void InspectorTasmExecutor::QuerySelector(
-    const std::shared_ptr<lynx::devtool::MessageSender>& sender,
-    const Json::Value& message) {
-  Json::Value response(Json::ValueType::objectValue);
-  Json::Value content(Json::ValueType::objectValue);
-  Json::Value params = message["params"];
-  std::string selector = params["selector"].asString();
-  Element* start_node;
-  if (params.isMember("nodeId")) {
-    int node_id = params["nodeId"].asInt();
-    start_node = GetElementById(node_id);
-  } else {
-    start_node = element_root_;
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  std::string selector;
+  int node_id = 0;
+  if (!params.isObject() || !ReadStringParam(params["selector"], selector) ||
+      (params.isMember("nodeId") && !ReadNodeIdParam(params, node_id))) {
+    responder->SendError(CDPErrorCode::InvalidParams,
+                         "Expected a selector string and optional nodeId");
+    return;
   }
-  content["nodeId"] =
+  Element* start_node =
+      params.isMember("nodeId") ? GetElementById(node_id) : element_root_;
+  Json::Value result(Json::objectValue);
+  result["nodeId"] =
       start_node ? ElementHelper::QuerySelector(start_node, selector) : -1;
-
-  response["result"] = content;
-  response["id"] = message["id"].asInt64();
-  sender->SendMessage("CDP", response);
+  responder->SendSuccess(std::move(result));
 }
 
 void InspectorTasmExecutor::GetAttributes(
-    const std::shared_ptr<lynx::devtool::MessageSender>& sender,
-    const Json::Value& message) {
-  Json::Value response(Json::ValueType::objectValue);
-  Json::Value content(Json::ValueType::objectValue);
-  Json::Value params = message["params"];
-  int node_id = params["nodeId"].asInt();
-  Element* ptr = GetElementById(node_id);
-  if (ptr) {
-    content["attributes"] = ElementHelper::GetAttributesImpl(ptr);
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  int node_id = 0;
+  if (!params.isObject() || !ReadNodeIdParam(params, node_id)) {
+    responder->SendError(CDPErrorCode::InvalidParams,
+                         "nodeId must be a non-negative integer");
+    return;
   }
-  response["result"] = content;
-  response["id"] = message["id"].asInt64();
-  sender->SendMessage("CDP", response);
+  Json::Value result(Json::objectValue);
+  if (Element* element = GetElementById(node_id)) {
+    result["attributes"] = ElementHelper::GetAttributesImpl(element);
+  }
+  responder->SendSuccess(std::move(result));
 }
 
 void InspectorTasmExecutor::InnerText(
-    const std::shared_ptr<lynx::devtool::MessageSender>& sender,
-    const Json::Value& message) {
-  Json::Value response(Json::ValueType::objectValue);
-  Json::Value content(Json::ValueType::objectValue);
-  Json::Value params = message["params"];
-  int nodeId = params["nodeId"].asInt();
-  Element* element = GetElementById(nodeId);
-  Json::Value raw_text_value_array(Json::ValueType::arrayValue);
-  // find all raw-text on text element
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  int node_id = 0;
+  if (!params.isObject() || !ReadNodeIdParam(params, node_id)) {
+    responder->SendError(CDPErrorCode::InvalidParams,
+                         "nodeId must be a non-negative integer");
+    return;
+  }
+  Element* element = GetElementById(node_id);
+  Json::Value raw_text_values(Json::arrayValue);
   if (element && !element->IsDetached() &&
-      !ElementInspector::LocalName(element).compare("text")) {
-    for (Element* raw_text_child : element->GetChildren()) {
-      if (ElementInspector::LocalName(raw_text_child).compare("raw-text")) {
+      ElementInspector::LocalName(element) == "text") {
+    for (Element* child : element->GetChildren()) {
+      if (ElementInspector::LocalName(child) != "raw-text") {
         continue;
       }
-      auto itr = ElementInspector::AttrMap(raw_text_child).find("text");
-      if (itr != ElementInspector::AttrMap(element).end()) {
-        Json::Value attr_text_value(Json::ValueType::objectValue);
-        attr_text_value["nodeId"] = ElementInspector::NodeId(raw_text_child);
-        attr_text_value["text"] = itr->second;
-        raw_text_value_array.append(attr_text_value);
+      const auto& attrs = ElementInspector::AttrMap(child);
+      auto it = attrs.find("text");
+      if (it != attrs.end()) {
+        Json::Value raw_text(Json::objectValue);
+        raw_text["nodeId"] = ElementInspector::NodeId(child);
+        raw_text["text"] = it->second;
+        raw_text_values.append(std::move(raw_text));
       }
     }
   }
-  content["nodeId"] = static_cast<int>(nodeId);
-  content["rawTextValues"] = raw_text_value_array;
-  response["result"] = content;
-  response["id"] = message["id"].asInt64();
-  sender->SendMessage("CDP", response);
+  Json::Value result(Json::objectValue);
+  result["nodeId"] = node_id;
+  result["rawTextValues"] = std::move(raw_text_values);
+  responder->SendSuccess(std::move(result));
 }
 
 void InspectorTasmExecutor::QuerySelectorAll(
-    const std::shared_ptr<lynx::devtool::MessageSender>& sender,
-    const Json::Value& message) {
-  Json::Value response(Json::ValueType::objectValue);
-  Json::Value content(Json::ValueType::objectValue);
-  Json::Value params = message["params"];
-  std::string selector = params["selector"].asString();
-  Element* start_node;
-  if (params.isMember("nodeId")) {
-    int node_id = params["nodeId"].asInt();
-    start_node = GetElementById(node_id);
-  } else {
-    start_node = element_root_;
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  std::string selector;
+  int node_id = 0;
+  if (!params.isObject() || !ReadStringParam(params["selector"], selector) ||
+      (params.isMember("nodeId") && !ReadNodeIdParam(params, node_id))) {
+    responder->SendError(CDPErrorCode::InvalidParams,
+                         "Expected a selector string and optional nodeId");
+    return;
   }
-  content["nodeIds"] =
+  Element* start_node =
+      params.isMember("nodeId") ? GetElementById(node_id) : element_root_;
+  Json::Value result(Json::objectValue);
+  result["nodeIds"] =
       start_node ? ElementHelper::QuerySelectorAll(start_node, selector)
-                 : Json::Value(Json::ValueType::arrayValue);
-
-  response["result"] = content;
-  response["id"] = message["id"].asInt64();
-  sender->SendMessage("CDP", response);
+                 : Json::Value(Json::arrayValue);
+  responder->SendSuccess(std::move(result));
 }
 
 const std::map<DevToolFunction, std::function<void(const lynx::base::any&)>>&
@@ -1731,19 +1722,18 @@ void InspectorTasmExecutor::CopyTo(
 }
 
 void InspectorTasmExecutor::GetOuterHTML(
-    const std::shared_ptr<lynx::devtool::MessageSender>& sender,
-    const Json::Value& message) {
-  Json::Value response(Json::ValueType::objectValue);
-  Json::Value content(Json::ValueType::objectValue);
-  Json::Value params = message["params"];
-  size_t index = static_cast<size_t>(params["nodeId"].asInt64());
-  Element* ptr = GetElementById(static_cast<int>(index));
-  if (ptr != nullptr) {
-    content["outerHTML"] = ElementHelper::GetElementContent(ptr, 0);
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  int node_id = 0;
+  if (!params.isObject() || !ReadNodeIdParam(params, node_id)) {
+    responder->SendError(CDPErrorCode::InvalidParams,
+                         "nodeId must be a non-negative integer");
+    return;
   }
-  response["result"] = content;
-  response["id"] = message["id"].asInt64();
-  sender->SendMessage("CDP", response);
+  Json::Value result(Json::objectValue);
+  if (Element* element = GetElementById(node_id)) {
+    result["outerHTML"] = ElementHelper::GetElementContent(element, 0);
+  }
+  responder->SendSuccess(std::move(result));
 }
 
 // This protocol has not been implemented yet
@@ -1833,35 +1823,30 @@ void InspectorTasmExecutor::DiscardSearchResults(
 }
 
 void InspectorTasmExecutor::GetOriginalNodeIndex(
-    const std::shared_ptr<lynx::devtool::MessageSender>& sender,
-    const Json::Value& message) {
-  Json::Value response(Json::ValueType::objectValue);
-  Json::Value content(Json::ValueType::objectValue);
-
-  Json::Value params = message["params"];
-  size_t node_id = static_cast<size_t>(params["nodeId"].asInt64());
-
-  Element* element = GetElementById(static_cast<int>(node_id));
-  if (element != nullptr) {
-    uint32_t node_index = element->NodeIndex();
-    content["nodeIndex"] = node_index;
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  int node_id = 0;
+  if (!params.isObject() || !ReadNodeIdParam(params, node_id)) {
+    responder->SendError(CDPErrorCode::InvalidParams,
+                         "nodeId must be a non-negative integer");
+    return;
   }
-  response["id"] = message["id"].asInt64();
-  response["result"] = content;
-  sender->SendMessage("CDP", response);
+  Json::Value result(Json::objectValue);
+  if (Element* element = GetElementById(node_id)) {
+    result["nodeIndex"] = element->NodeIndex();
+  }
+  responder->SendSuccess(std::move(result));
 }
 
 void InspectorTasmExecutor::GetOriginalNodeSourceInfo(
-    const std::shared_ptr<lynx::devtool::MessageSender>& sender,
-    const Json::Value& message) {
-  Json::Value response(Json::ValueType::objectValue);
-  Json::Value content(Json::ValueType::objectValue);
-
-  Json::Value params = message["params"];
-  size_t node_id = static_cast<size_t>(params["nodeId"].asInt64());
-
-  Element* element = GetElementById(static_cast<int>(node_id));
-  if (element != nullptr) {
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  int node_id = 0;
+  if (!params.isObject() || !ReadNodeIdParam(params, node_id)) {
+    responder->SendError(CDPErrorCode::InvalidParams,
+                         "nodeId must be a non-negative integer");
+    return;
+  }
+  Json::Value result(Json::objectValue);
+  if (Element* element = GetElementById(node_id)) {
     std::string entry_name = element->ParentComponentEntryName();
     std::string debug_metadata_url;
     if (tasm_ != nullptr) {
@@ -1873,18 +1858,15 @@ void InspectorTasmExecutor::GetOriginalNodeSourceInfo(
         }
       }
     }
-
-    content["nodeId"] = ElementInspector::NodeId(element);
-    content["tag"] = ElementInspector::LocalName(element);
-    content["nodeIndex"] = element->NodeIndex();
-    content["debugMetadataUrl"] = debug_metadata_url;
-    content["lazyBundleUrl"] = entry_name == tasm::DEFAULT_ENTRY_NAME
-                                   ? Json::Value(Json::nullValue)
-                                   : Json::Value(entry_name);
+    result["nodeId"] = ElementInspector::NodeId(element);
+    result["tag"] = ElementInspector::LocalName(element);
+    result["nodeIndex"] = element->NodeIndex();
+    result["debugMetadataUrl"] = debug_metadata_url;
+    result["lazyBundleUrl"] = entry_name == tasm::DEFAULT_ENTRY_NAME
+                                  ? Json::Value(Json::nullValue)
+                                  : Json::Value(entry_name);
   }
-  response["id"] = message["id"].asInt64();
-  response["result"] = content;
-  sender->SendMessage("CDP", response);
+  responder->SendSuccess(std::move(result));
 }
 
 void InspectorTasmExecutor::ScrollIntoViewIfNeeded(
