@@ -7,7 +7,7 @@
 #import <Lynx/LynxCSSType.h>
 #import <Lynx/LynxGestureDetectorDarwin.h>
 #import <Lynx/LynxPropsProcessor.h>
-#import <Lynx/LynxTransitionAnimationManager.h>
+#import <Lynx/LynxTransitionAnimationManager+Private.h>
 #import <Lynx/LynxUI+Internal.h>
 #import <Lynx/LynxUI+Private.h>
 #import <Lynx/LynxUIContext.h>
@@ -30,6 +30,10 @@
 
 @interface LynxUIContext (NewStickyUnitTest)
 - (void)setEnableNewSticky:(BOOL)enable;
+@end
+
+@interface LynxTransitionAnimationManager (UIKitTransitionUnitTest)
+- (BOOL)canUseUIKitForTransition:(LynxAnimationInfo *)info;
 @end
 
 @interface LynxUIUnitTest : XCTestCase
@@ -95,6 +99,85 @@
         XCTAssertTrue(CAFrameRateRangeIsEqualToRange(child.preferredFrameRateRange, expected));
       }
     }
+  }
+}
+
+- (void)testUIKitTranslateAndOpacityCanStopIndependently {
+  if (@available(iOS 15.4, tvOS 15.4, *)) {
+    UIWindow *window = [[UIWindow alloc] initWithFrame:CGRectMake(0, 0, 300, 300)];
+    UIView *view = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 100, 100)];
+    [window addSubview:view];
+    window.hidden = NO;
+    LynxUI *ui = [[LynxUI alloc] initWithView:view];
+    [ui setTransition:@[
+      @[ @(TRANSITION_TRANSFORM), @10000, @(LynxTimingFunctionLinear), @0, @0, @0, @0, @0, @0 ],
+      @[ @(OPACITY), @10000, @(LynxTimingFunctionLinear), @0, @0, @0, @0, @0, @0 ]
+    ]];
+    LynxTransitionAnimationManager *manager = [ui valueForKey:@"transitionAnimationManager"];
+    id mock = OCMPartialMock(manager);
+    OCMStub([mock canUseUIKitForTransition:[OCMArg any]]).andReturn(YES);
+
+    __block NSUInteger transformStops = 0;
+    __block NSUInteger opacityStops = 0;
+    CATransform3D target = CATransform3DMakeTranslation(80, 0, 0);
+    [manager performTransitionAnimationsWithTransform:target
+                               transformWithoutRotate:target
+                             transformWithoutRotateXY:target
+                                             rotation:[LynxAnimationTransformRotation new]
+                                             callback:^(BOOL finished) {
+                                               XCTAssertFalse(finished);
+                                               ++transformStops;
+                                             }];
+    [manager performTransitionAnimationsWithOpacity:0.4
+                                           callback:^(BOOL finished) {
+                                             XCTAssertFalse(finished);
+                                             ++opacityStops;
+                                           }];
+    [manager applyTransitionAnimation];
+    XCTAssertEqualWithAccuracy(view.transform.tx, 80, 0.001);
+    XCTAssertEqualWithAccuracy(view.alpha, 0.4, 0.001);
+
+    [manager removeTransitionAnimation:TRANSITION_TRANSFORM];
+    XCTAssertEqual(transformStops, 1u);
+    XCTAssertEqual(opacityStops, 0u);
+    [ui detachView];
+    XCTAssertNil(ui.view);
+    XCTAssertEqual(transformStops, 1u);
+    XCTAssertEqual(opacityStops, 1u);
+    [mock stopMocking];
+    window.hidden = YES;
+  }
+}
+
+- (void)testRoutedOpacityReplacesUIKitTransition {
+  if (@available(iOS 15.4, tvOS 15.4, *)) {
+    UIWindow *window = [[UIWindow alloc] initWithFrame:CGRectMake(0, 0, 300, 300)];
+    UIView *view = [[UIView alloc] initWithFrame:window.bounds];
+    [window addSubview:view];
+    window.hidden = NO;
+    LynxUI *ui = [[LynxUI alloc] initWithView:view];
+    [ui setTransition:@[
+      @[ @(OPACITY), @10000, @(LynxTimingFunctionLinear), @0, @0, @0, @0, @0, @0 ]
+    ]];
+    LynxTransitionAnimationManager *manager = [ui transitionManagerCreatingIfNeeded:NO];
+    id mock = OCMPartialMock(manager);
+    OCMStub([mock canUseUIKitForTransition:[OCMArg any]]).andReturn(YES);
+    XCTAssertTrue([manager maybeUpdateOpacityWithTransitionAnimation:0.4]);
+    [manager applyTransitionAnimation];
+    XCTAssertNotNil([manager currentUIKitOpacity]);
+
+    LynxAnimationInfo *routed = [[LynxAnimationInfo alloc] initWithName:@"opacity"];
+    routed.prop = OPACITY;
+    routed.duration = 10;
+    view.layer.opacity = 0.7;
+    [manager applyPlatformTransition:routed from:@0.4 to:@0.7 animationID:1 generation:1];
+    XCTAssertNil([manager currentUIKitOpacity]);
+    XCTAssertNotNil([view.layer animationForKey:@"transition-opacity"]);
+    XCTAssertEqualWithAccuracy(view.layer.opacity, 0.7, 0.001);
+
+    [manager removeTransitionAnimation:OPACITY];
+    [mock stopMocking];
+    window.hidden = YES;
   }
 }
 

@@ -11,6 +11,7 @@
 #import <Lynx/LynxGlobalObserver.h>
 #import <Lynx/LynxTransitionAnimationManager+Private.h>
 #import <Lynx/LynxUI+Internal.h>
+#import <Lynx/LynxUI+Private.h>
 #import <Lynx/LynxUI.h>
 #import <Lynx/LynxUIContext+Internal.h>
 #import <Lynx/LynxUIUnitUtils.h>
@@ -19,13 +20,32 @@
 static const NSString* const kTransitionEventStart = @"transitionstart";
 static const NSString* const kTransitionEventEnd = @"transitionend";
 
+typedef struct {
+  UIViewPropertyAnimator* animator;
+  NSValue* startValue;
+} LynxUIKitTransition;
+
+static BOOL IsPlanarTranslation(CATransform3D transform) {
+  return CATransform3DEqualToTransform(
+      transform, CATransform3DMakeTranslation(transform.m41, transform.m42, 0));
+}
+
+static void ApplyUIKitTransitionValue(UIView* view, LynxAnimationProp property, NSValue* value) {
+  if (property == OPACITY) {
+    view.alpha = [(NSNumber*)value doubleValue];
+  } else {
+    CATransform3D transform = value.CATransform3DValue;
+    view.transform = CGAffineTransformMakeTranslation(transform.m41, transform.m42);
+  }
+}
+
 enum {
   kOpacityTransitionSlot,
   kTransformTransitionSlot,
-  kRoutedTransitionCount,
+  kTransitionSlotCount,
 };
 
-static NSUInteger RoutedTransitionSlot(LynxAnimationProp property) {
+static NSUInteger TransitionSlot(LynxAnimationProp property) {
   return property == TRANSITION_TRANSFORM ? kTransformTransitionSlot : kOpacityTransitionSlot;
 }
 
@@ -148,10 +168,11 @@ static CAAnimationGroup* CreateTransformTransition(const LynxTransitionTransform
 }
 
 @interface LynxTransitionAnimationManager () {
-  LynxRoutedTransition* _routedTransitions[kRoutedTransitionCount];
+  LynxRoutedTransition* _routedTransitions[kTransitionSlotCount];
   NSMutableDictionary<NSNumber*, CAAnimation*>* _transitionAnimations;
   NSMutableDictionary<NSNumber*, LynxAnimationInfo*>* _transitionInfos;
   NSMutableDictionary<NSNumber*, LynxAnimationDelegate*>* _transitionDelegates;
+  LynxUIKitTransition _uikitTransitions[kTransitionSlotCount];
 }
 @property(nonatomic, weak, readonly) LynxUI* ui;
 @property(nonatomic) CGRect latestFrame;
@@ -164,6 +185,9 @@ static CAAnimationGroup* CreateTransformTransition(const LynxTransitionTransform
 - (void)prepareTransitionAnimation:(CAAnimation*)animation
                         withConfig:(LynxAnimationInfo*)config
                           forLayer:(CALayer*)layer;
+- (BOOL)canUseUIKitForTransition:(LynxAnimationInfo*)info;
+- (nullable NSValue*)currentUIKitValueInSlot:(NSUInteger)slot __attribute__((objc_direct));
+- (void)removeLegacyTransitionAnimation:(LynxAnimationProp)property __attribute__((objc_direct));
 - (void)enqueueTransitionAnimation:(CAAnimation*)animation withConfig:(LynxAnimationInfo*)config;
 - (LynxAnimationDelegate*)createTransitionDelegate:(LynxAnimationInfo*)info
                                          animation:(CAAnimation*)transition;
@@ -363,7 +387,10 @@ static CAAnimationGroup* CreateTransformTransition(const LynxTransitionTransform
   [self performTransitionAnimationsWithOpacity:opacity
                                       callback:^(BOOL finished) {
                                         __strong LynxUI* strongUI = weakUI;
-                                        if (strongUI) {
+                                        LynxTransitionAnimationManager* manager =
+                                            [strongUI transitionManagerCreatingIfNeeded:NO];
+                                        if (strongUI &&
+                                            ![manager hasActiveRoutedTransition:OPACITY]) {
                                           [strongUI view].layer.opacity = opacity;
                                           strongUI.backgroundManager.opacity = opacity;
                                           [strongUI.view setNeedsDisplay];
@@ -379,14 +406,14 @@ static CAAnimationGroup* CreateTransformTransition(const LynxTransitionTransform
                     animationID:(uint64_t)animationID
                      generation:(uint32_t)generation {
   const LynxAnimationProp property = info.prop;
-  const NSUInteger slot = RoutedTransitionSlot(property);
+  const NSUInteger slot = TransitionSlot(property);
   LynxRoutedTransition* previous = _routedTransitions[slot];
   if (previous && (animationID < previous->_animationID || (animationID == previous->_animationID &&
                                                             generation <= previous->_generation))) {
     return;
   }
   LynxUI* ui = _ui;
-  from = RoutedStartValue(ui, previous) ?: from;
+  from = RoutedStartValue(ui, previous) ?: [self currentUIKitValueInSlot:slot] ?: from;
 
   LynxRoutedTransition* transition = [LynxRoutedTransition new];
   transition->_manager = self;
@@ -417,7 +444,11 @@ static CAAnimationGroup* CreateTransformTransition(const LynxTransitionTransform
     previous->_startValue = nil;
   }
   NSString* name = [LynxConverter toLynxPropName:property];
-  [LynxAnimationUtils removeAnimation:ui withName:name];
+  if (_uikitTransitions[slot].animator) {
+    [self removeLegacyTransitionAnimation:property];
+  } else {
+    [LynxAnimationUtils removeAnimation:ui withName:name];
+  }
   [previous endObservation];
   if (replacedRunning) {
     [previous sendCancelEvent];
@@ -436,7 +467,7 @@ static CAAnimationGroup* CreateTransformTransition(const LynxTransitionTransform
                              cancel:(BOOL)cancel
                            snapshot:(LynxTransitionTimingSnapshot*)snapshot {
   LynxRoutedTransition* transition = nil;
-  for (NSUInteger slot = 0; slot < kRoutedTransitionCount; ++slot) {
+  for (NSUInteger slot = 0; slot < kTransitionSlotCount; ++slot) {
     LynxRoutedTransition* candidate = _routedTransitions[slot];
     if (candidate && candidate->_animationID == animationID) {
       transition = candidate;
@@ -513,7 +544,7 @@ static CAAnimationGroup* CreateTransformTransition(const LynxTransitionTransform
 
 - (BOOL)removePlatformTransition:(LynxRoutedTransition*)transition {
   if (!transition || transition->_state == LynxRoutedTransitionStopped ||
-      _routedTransitions[RoutedTransitionSlot(transition->_property)] != transition) {
+      _routedTransitions[TransitionSlot(transition->_property)] != transition) {
     return NO;
   }
   transition->_state = LynxRoutedTransitionStopped;
@@ -524,11 +555,35 @@ static CAAnimationGroup* CreateTransformTransition(const LynxTransitionTransform
   return YES;
 }
 
-- (void)removeLegacyTransformTransition {
-  LynxRoutedTransition* transition = _routedTransitions[kTransformTransitionSlot];
-  if (!transition || transition->_state == LynxRoutedTransitionStopped) {
-    [self removeTransitionAnimation:TRANSITION_TRANSFORM];
+- (NSValue*)removeLegacyTransformTransition {
+  if ([self hasActiveRoutedTransition:TRANSITION_TRANSFORM]) {
+    return nil;
   }
+  NSValue* sample = [self currentUIKitValueInSlot:kTransformTransitionSlot];
+  [self removeLegacyTransitionAnimation:TRANSITION_TRANSFORM];
+  return sample;
+}
+
+- (BOOL)hasActiveRoutedTransition:(LynxAnimationProp)property {
+  LynxRoutedTransition* transition = _routedTransitions[TransitionSlot(property)];
+  return transition && transition->_state != LynxRoutedTransitionStopped;
+}
+
+- (NSNumber*)currentUIKitOpacity {
+  return (NSNumber*)[self currentUIKitValueInSlot:kOpacityTransitionSlot];
+}
+
+- (NSValue*)currentUIKitValueInSlot:(NSUInteger)slot {
+  LynxUIKitTransition* transition = &_uikitTransitions[slot];
+  if (!transition->animator) {
+    return nil;
+  }
+  CALayer* presentation = _ui.view.layer.presentationLayer;
+  if (!presentation) {
+    return transition->startValue;
+  }
+  return slot == kOpacityTransitionSlot ? @(presentation.opacity)
+                                        : [NSValue valueWithCATransform3D:presentation.transform];
 }
 
 - (BOOL)maybeUpdateFrameWithTransitionAnimation:(CGRect)newFrame
@@ -902,13 +957,19 @@ static CAAnimationGroup* CreateTransformTransition(const LynxTransitionTransform
   if (!config) {
     return;
   }
-  config.completeBlock = block;
-  CGFloat rawOpacity;
-  if (_ui.backgroundManager.opacityView) {
-    rawOpacity = _ui.backgroundManager.opacityView.layer.presentationLayer.opacity;
-  } else {
-    rawOpacity = _ui.view.layer.presentationLayer.opacity;
+  CALayer* layer = _ui.backgroundManager.opacityView.layer ?: _ui.view.layer;
+  CALayer* presentation = layer.presentationLayer;
+  CGFloat rawOpacity = presentation.opacity;
+  NSNumber* previousOpacity = [self currentUIKitOpacity];
+  if (previousOpacity || [self canUseUIKitForTransition:config]) {
+    rawOpacity =
+        previousOpacity ? previousOpacity.doubleValue : (presentation ? rawOpacity : layer.opacity);
+    [self removeTransitionAnimation:OPACITY];
+    if (_transitionInfos[@(OPACITY)] != config || _transitionDelegates[@(OPACITY)]) {
+      return;
+    }
   }
+  config.completeBlock = block;
   CABasicAnimation* animation =
       [LynxAnimationUtils createBasicAnimation:@"opacity"
                                           from:[NSNumber numberWithFloat:rawOpacity]
@@ -925,6 +986,20 @@ static CAAnimationGroup* CreateTransformTransition(const LynxTransitionTransform
                         transformWithoutRotateXY:(CATransform3D)newTransformWithoutRotateXY
                                         rotation:(LynxAnimationTransformRotation*)newRotation
                                         callback:(CompletionBlock)block {
+  [self performTransitionAnimationsWithTransform:newTransform
+                          transformWithoutRotate:newTransformWithoutRotate
+                        transformWithoutRotateXY:newTransformWithoutRotateXY
+                                        rotation:newRotation
+                             previousUIKitSample:nil
+                                        callback:block];
+}
+
+- (void)performTransitionAnimationsWithTransform:(CATransform3D)newTransform
+                          transformWithoutRotate:(CATransform3D)newTransformWithoutRotate
+                        transformWithoutRotateXY:(CATransform3D)newTransformWithoutRotateXY
+                                        rotation:(LynxAnimationTransformRotation*)newRotation
+                             previousUIKitSample:(NSValue*)previousUIKitSample
+                                        callback:(CompletionBlock)block {
   LynxAnimationInfo* config =
       [_transitionInfos objectForKey:[NSNumber numberWithUnsignedInteger:TRANSITION_TRANSFORM]];
   if (!config) {
@@ -937,6 +1012,9 @@ static CAAnimationGroup* CreateTransformTransition(const LynxTransitionTransform
       ui.lastTransformWithoutRotate,
       ui.lastTransformWithoutRotateXY,
       {oldRotation.rotationX, oldRotation.rotationY, oldRotation.rotationZ}};
+  if (previousUIKitSample) {
+    from.withoutRotate = from.withoutRotateXY = previousUIKitSample.CATransform3DValue;
+  }
   LynxTransitionTransform to = {
       newTransformWithoutRotate,
       newTransformWithoutRotateXY,
@@ -945,6 +1023,96 @@ static CAAnimationGroup* CreateTransformTransition(const LynxTransitionTransform
 }
 
 #pragma mark - prepare && start transition
+
+- (BOOL)canUseUIKitForTransition:(LynxAnimationInfo*)info {
+  if (@available(iOS 15.4, tvOS 15.4, *)) {
+    const LynxAnimationProp property = info.prop;
+    LynxUI* ui = _ui;
+    UIView* view = ui.view;
+    if ((property != OPACITY && property != TRANSITION_TRANSFORM) || !(info.duration > 0) ||
+        info.delay != 0 || !info.timingFunction ||
+        (property == OPACITY && [self hasTransition:TRANSITION_VISIBILITY]) ||
+        [self hasActiveRoutedTransition:property] || ui.animationManager ||
+        !ui.context.prefersHighFrameRateForPlatformAnimations ||
+        view.window.screen.maximumFramesPerSecond <= 60 ||
+        [[NSBundle.mainBundle objectForInfoDictionaryKey:@"CADisableMinimumFrameDurationOnPhone"]
+            boolValue] ||
+        view.layer.mask) {
+      return NO;
+    }
+    LynxBackgroundManager* background = ui.backgroundManager;
+    return !background.opacityView && background.animationOptions == 0;
+  }
+  return NO;
+}
+
+- (BOOL)startUIKitTransition:(CAAnimation*)animation config:(LynxAnimationInfo*)info {
+  if (![self canUseUIKitForTransition:info]) {
+    return NO;
+  }
+  LynxUI* ui = _ui;
+  UIView* view = ui.view;
+  const LynxAnimationProp property = info.prop;
+  CABasicAnimation* basic = (CABasicAnimation*)animation;
+  if (property == TRANSITION_TRANSFORM) {
+    CAAnimationGroup* group = (CAAnimationGroup*)animation;
+    if (group.animations.count != 1 || ui.offsetPath || ui.sticky.count ||
+        [LynxTransformRaw hasPercent:ui.transformRaw]) {
+      return NO;
+    }
+    basic = (CABasicAnimation*)group.animations.firstObject;
+    if (!IsPlanarTranslation(view.layer.transform) ||
+        !IsPlanarTranslation([basic.fromValue CATransform3DValue]) ||
+        !IsPlanarTranslation([basic.toValue CATransform3DValue])) {
+      return NO;
+    }
+  }
+
+  NSValue* startValue = basic.fromValue;
+  NSValue* targetValue = basic.toValue;
+  if ([startValue isEqual:targetValue]) {
+    return NO;
+  }
+  float first[2], second[2];
+  [info.timingFunction getControlPointAtIndex:1 values:first];
+  [info.timingFunction getControlPointAtIndex:2 values:second];
+  if (!(first[0] >= 0 && first[0] <= 1 && second[0] >= 0 && second[0] <= 1 && isfinite(first[1]) &&
+        isfinite(second[1]))) {
+    return NO;
+  }
+  [UIView performWithoutAnimation:^{
+    ApplyUIKitTransitionValue(view, property, startValue);
+  }];
+  UICubicTimingParameters* timing =
+      [[UICubicTimingParameters alloc] initWithControlPoint1:CGPointMake(first[0], first[1])
+                                               controlPoint2:CGPointMake(second[0], second[1])];
+  UIViewPropertyAnimator* animator = [[UIViewPropertyAnimator alloc] initWithDuration:info.duration
+                                                                     timingParameters:timing];
+  animator.userInteractionEnabled = YES;
+  [animator addAnimations:^{
+    ApplyUIKitTransitionValue(view, property, targetValue);
+  }];
+
+  const NSUInteger slot = TransitionSlot(property);
+  _uikitTransitions[slot] = (LynxUIKitTransition){animator, startValue};
+  __weak LynxTransitionAnimationManager* weakSelf = self;
+  __weak UIViewPropertyAnimator* weakAnimator = animator;
+  [animator addCompletion:^(UIViewAnimatingPosition position) {
+    LynxTransitionAnimationManager* strongSelf = weakSelf;
+    UIViewPropertyAnimator* finished = weakAnimator;
+    if (strongSelf && finished && strongSelf->_uikitTransitions[slot].animator == finished) {
+      strongSelf->_uikitTransitions[slot] = (LynxUIKitTransition){0};
+      [animation.delegate animationDidStop:animation
+                                  finished:position == UIViewAnimatingPositionEnd];
+    }
+  }];
+  // UIKit has no start delegate. This path only handles transitions without a delay.
+  [animation.delegate animationDidStart:animation];
+  if (_uikitTransitions[slot].animator == animator) {
+    [animator startAnimation];
+  }
+  return YES;
+}
 
 - (void)prepareTransitionAnimation:(CAAnimation*)animation
                         withConfig:(LynxAnimationInfo*)config
@@ -963,17 +1131,25 @@ static CAAnimationGroup* CreateTransformTransition(const LynxTransitionTransform
 }
 
 - (void)applyTransitionAnimation {
-  NSEnumerator* e = [_transitionAnimations keyEnumerator];
-  NSNumber* prop;
-  while ((prop = e.nextObject) != nil) {
-    // TODO: (liyanbo) refactor this.
+  NSDictionary<NSNumber*, CAAnimation*>* pending = [_transitionAnimations copy];
+  [_transitionAnimations removeAllObjects];
+  for (NSNumber* prop in pending) {
     LynxAnimationInfo* info = _transitionInfos[prop];
+    CAAnimation* animation = pending[prop];
+    if (!info || _transitionDelegates[prop] != animation.delegate) {
+      continue;
+    }
     // Remove old animations of info.prop on all layers firstly.
     [LynxAnimationUtils removeAnimation:_ui withName:[LynxConverter toLynxPropName:info.prop]];
+    if (_transitionDelegates[prop] != animation.delegate) {
+      continue;
+    }
+    if ([self startUIKitTransition:animation config:info]) {
+      continue;
+    }
     if (info.prop == TRANSITION_BACKGROUND_COLOR) {
       const BOOL isSimple =
           ((_ui.backgroundManager.animationOptions & LynxAnimOptHasBGComplex) == 0);
-      CAAnimation* animation = _transitionAnimations[prop];
       if (isSimple) {
         CALayer* targetLayer = _ui.backgroundManager.backgroundLayer;
         if (targetLayer) {
@@ -986,12 +1162,10 @@ static CAAnimationGroup* CreateTransformTransition(const LynxTransitionTransform
         [_ui.view.layer addAnimation:animation forKey:info.name];
       }
     } else if (info.prop == OPACITY && _ui.backgroundManager.overlapRendering) {
-      [LynxAnimationUtils attachOpacityTo:_ui
-                                animation:_transitionAnimations[prop]
-                                   forKey:info.name];
+      [LynxAnimationUtils attachOpacityTo:_ui animation:animation forKey:info.name];
 
     } else {
-      [LynxAnimationUtils attachTo:_ui animation:_transitionAnimations[prop] forKey:info.name];
+      [LynxAnimationUtils attachTo:_ui animation:animation forKey:info.name];
       if (info.prop == TRANSITION_TRANSFORM || (info.prop & TRANSITION_LAYOUT)) {
         [self autoAddAnimationForComplexBackgroundWithUI:_ui
                                                    frame:_latestFrame
@@ -1000,7 +1174,6 @@ static CAAnimationGroup* CreateTransformTransition(const LynxTransitionTransform
       }
     }
   }
-  [_transitionAnimations removeAllObjects];
 }
 #pragma mark - utils
 
@@ -1020,22 +1193,60 @@ static CAAnimationGroup* CreateTransformTransition(const LynxTransitionTransform
   _routedTransitions[kTransformTransitionSlot] = nil;
 }
 
+- (void)removeUIKitTransitions {
+  const BOOL removeOpacity = _uikitTransitions[kOpacityTransitionSlot].animator != nil;
+  const BOOL removeTransform = _uikitTransitions[kTransformTransitionSlot].animator != nil;
+  if (removeOpacity) {
+    [self removeLegacyTransitionAnimation:OPACITY];
+  }
+  if (removeTransform) {
+    [self removeLegacyTransitionAnimation:TRANSITION_TRANSFORM];
+  }
+}
+
 - (void)removeTransitionAnimation:(LynxAnimationProp)prop {
   if (prop == OPACITY || prop == TRANSITION_TRANSFORM) {
-    LynxRoutedTransition* transition = _routedTransitions[RoutedTransitionSlot(prop)];
+    LynxRoutedTransition* transition = _routedTransitions[TransitionSlot(prop)];
     if (transition && transition->_state != LynxRoutedTransitionStopped) {
       transition->_targetValue = nil;
       [self removePlatformTransition:transition];
       return;
     }
   }
+  [self removeLegacyTransitionAnimation:prop];
+}
+
+- (void)removeLegacyTransitionAnimation:(LynxAnimationProp)prop {
+  UIViewPropertyAnimator* uikitAnimator = nil;
+  if (prop == OPACITY || prop == TRANSITION_TRANSFORM) {
+    const NSUInteger slot = TransitionSlot(prop);
+    uikitAnimator = _uikitTransitions[slot].animator;
+    _uikitTransitions[slot] = (LynxUIKitTransition){0};
+  }
   NSNumber* key = [NSNumber numberWithUnsignedInteger:prop];
+  [_transitionAnimations removeObjectForKey:key];
   LynxAnimationDelegate* delegate = [_transitionDelegates objectForKey:key];
-  if (delegate) {
-    [delegate forceStop];
-    [_transitionDelegates removeObjectForKey:key];
+  [_transitionDelegates removeObjectForKey:key];
+  if (uikitAnimator && uikitAnimator.state == UIViewAnimatingStateActive) {
+    // Stopping UIKit can restore the start value. Keep the routed style's model value.
+    CALayer* layer = [self hasActiveRoutedTransition:prop] ? _ui.view.layer : nil;
+    const float opacity = layer && prop == OPACITY ? layer.opacity : 0;
+    const CATransform3D transform =
+        layer && prop == TRANSITION_TRANSFORM ? layer.transform : CATransform3DIdentity;
+    [uikitAnimator stopAnimation:YES];
+    if (layer) {
+      [CATransaction begin];
+      [CATransaction setDisableActions:YES];
+      if (prop == OPACITY) {
+        layer.opacity = opacity;
+      } else {
+        layer.transform = transform;
+      }
+      [CATransaction commit];
+    }
   }
   [LynxAnimationUtils removeAnimation:_ui withName:[LynxConverter toLynxPropName:prop]];
+  [delegate forceStop];
 }
 
 - (void)removeAllLayoutTransitionAnimation {
@@ -1053,24 +1264,32 @@ static CAAnimationGroup* CreateTransformTransition(const LynxTransitionTransform
   const NSTimeInterval startElapsedTime = MIN(MAX(-info.delay, 0), duration);
   // A forced stop has no CAAnimation argument, so retain its scheduled begin time.
   const CFTimeInterval beginTime = transition.beginTime;
+  const LynxAnimationProp property = info.prop;
+  CompletionBlock completion = info.completeBlock;
+  info.completeBlock = nil;
   __weak LynxTransitionAnimationManager* weakSelf = self;
-  return [LynxAnimationDelegate
+  __block struct {
+    __weak LynxAnimationDelegate* delegate;
+    BOOL didStart;
+  } callbackState = {nil, NO};
+  LynxAnimationDelegate* delegate = [LynxAnimationDelegate
       initWithDidStart:^(CAAnimation* animation) {
         __strong LynxTransitionAnimationManager* strongSelf = weakSelf;
-        if (!strongSelf) {
+        if (!strongSelf ||
+            strongSelf->_transitionDelegates[@(property)] != callbackState.delegate) {
           return;
         }
 
         // Notify animation did start.
+        callbackState.didStart = YES;
         [strongSelf.ui.context.observer notifyAnimationStart];
         // dispatch transition start event
-        [LynxAnimationDelegate
-            sendAnimationEvent:strongSelf.ui
-                     eventName:(NSString*)kTransitionEventStart
-                   eventParams:@{
-                     @"animation_type" : [LynxConverter toLynxPropName:info.prop],
-                     @"elapsedTime" : @(startElapsedTime)
-                   }];
+        [LynxAnimationDelegate sendAnimationEvent:strongSelf.ui
+                                        eventName:(NSString*)kTransitionEventStart
+                                      eventParams:@{
+                                        @"animation_type" : [LynxConverter toLynxPropName:property],
+                                        @"elapsedTime" : @(startElapsedTime)
+                                      }];
       }
       didStop:^(CAAnimation* animation, BOOL finished) {
         __strong LynxTransitionAnimationManager* strongSelf = weakSelf;
@@ -1083,27 +1302,28 @@ static CAAnimationGroup* CreateTransformTransition(const LynxTransitionTransform
                                                                  fromLayer:nil];
           elapsedTime = MIN(MAX(localTime - beginTime, 0), duration);
         }
-        if (info.completeBlock) {
-          info.completeBlock(finished);
-          info.completeBlock = nil;
+        NSNumber* key = @(property);
+        if (strongSelf->_transitionDelegates[key] == callbackState.delegate) {
+          [strongSelf->_transitionDelegates removeObjectForKey:key];
+        }
+        if (completion) {
+          completion(finished);
         }
 
-        // Notify animation did stop.
-        [strongSelf.ui.context.observer notifyAnimationEnd];
+        if (callbackState.didStart) {
+          [strongSelf.ui.context.observer notifyAnimationEnd];
+        }
         // dispatch transition end event
-        [LynxAnimationDelegate
-            sendAnimationEvent:strongSelf.ui
-                     eventName:(NSString*)kTransitionEventEnd
-                   eventParams:@{
-                     @"animation_type" : [LynxConverter toLynxPropName:info.prop],
-                     @"elapsedTime" : @(elapsedTime),
-                     @"finished" : [NSNumber numberWithBool:finished]
-                   }];
-
-        // keep callback just exec once.
-        [strongSelf->_transitionDelegates
-            removeObjectForKey:[NSNumber numberWithUnsignedInteger:info.prop]];
+        [LynxAnimationDelegate sendAnimationEvent:strongSelf.ui
+                                        eventName:(NSString*)kTransitionEventEnd
+                                      eventParams:@{
+                                        @"animation_type" : [LynxConverter toLynxPropName:property],
+                                        @"elapsedTime" : @(elapsedTime),
+                                        @"finished" : [NSNumber numberWithBool:finished]
+                                      }];
       }];
+  callbackState.delegate = delegate;
+  return delegate;
 }
 
 - (void)setupTransitionAnimationForContents:(CABasicAnimation*)content

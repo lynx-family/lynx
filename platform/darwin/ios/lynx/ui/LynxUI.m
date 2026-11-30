@@ -556,6 +556,7 @@ static int64_t LynxSaturatedAddMemoryUsageBytes(int64_t lhs, int64_t rhs) {
 
 - (void)onNodeRemoved {
   [super onNodeRemoved];
+  [_transitionAnimationManager removeUIKitTransitions];
   if (self.context.enableNewSticky) {
     [self removeSelfFromStickyScrollerIfNeeded];
     [self.backgroundManager setPostTranslate:CGPointZero];
@@ -1988,7 +1989,7 @@ LYNX_PROP_DEFINE("async-display", setAsyncDisplay, BOOL) {
 - (void)applyTransform {
   LYNX_ASSERT_ON_MAIN_THREAD;
   [self prepareLastInfo];
-  [_transitionAnimationManager removeLegacyTransformTransition];
+  NSValue* previousUIKitSample = [_transitionAnimationManager removeLegacyTransformTransition];
   if (_enableNewTransformOrigin) {
     [self applyTransformOrigin];
   }
@@ -2026,7 +2027,12 @@ LYNX_PROP_DEFINE("async-display", setAsyncDisplay, BOOL) {
                           transformWithoutRotate:transformWithoutRotate
                         transformWithoutRotateXY:transformWithoutRotateXY
                                         rotation:newTransformRotation
+                             previousUIKitSample:previousUIKitSample
                                         callback:^(BOOL finished) {
+                                          if ([weakSelf.transitionAnimationManager
+                                                  hasActiveRoutedTransition:TRANSITION_TRANSFORM]) {
+                                            return;
+                                          }
                                           weakSelf.view.layer.transform = transform3D;
                                           weakSelf.backgroundManager.transform = transform3D;
                                           weakSelf.lastInfo.lastTransformRotation =
@@ -4048,7 +4054,8 @@ LYNX_PROP_DEFINE("ios-background-shape-layer", setUseBackgroundShapeLayer, BOOL)
   }
 
   // if view's alpha < 0.01, return NO
-  if (view.alpha < 0.01) {
+  NSNumber* currentOpacity = [_transitionAnimationManager currentUIKitOpacity];
+  if ((currentOpacity ? currentOpacity.doubleValue : view.alpha) < 0.01) {
     return NO;
   }
 
@@ -4855,6 +4862,7 @@ LYNX_PROP_DEFINE("hit-slop", setHitSlop, NSObject*) {
 }
 
 - (void)detachView {
+  [_transitionAnimationManager removeUIKitTransitions];
   _view = nil;
 }
 
