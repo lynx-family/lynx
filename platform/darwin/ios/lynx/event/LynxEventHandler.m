@@ -769,15 +769,30 @@ static const NSInteger kLynxFragmentLayerDefaultRootSign = 10;
   }
 }
 
+- (void)updateLongPressPointForMove:(CGPoint)point {
+  if (_longPressPoint.x != -FLT_MAX &&
+      (fabs(point.x - _longPressPoint.x) > range_ || fabs(point.y - _longPressPoint.y) > range_)) {
+    _longPressPoint = CGPointMake(-FLT_MAX, -FLT_MAX);
+  }
+}
+
 - (void)dispatchLongPressEvent:(UILongPressGestureRecognizer*)sender {
   _LogI(@"Lynxview LynxEventHandler dispatchLongPressEvent %p: ", self.rootView);
 
   if (_isFragmentLayerRendererOn) {
     LynxTemplateRender* templateRender = ((LynxView*)_uiOwner.uiContext.rootView).templateRender;
     if (sender.state == UIGestureRecognizerStateBegan) {
+      _longPressPoint = [sender locationInView:_rootView];
       [templateRender DispatchPlatformLongPress];
+    } else if (sender.state == UIGestureRecognizerStateChanged) {
+      [self updateLongPressPointForMove:[sender locationInView:_rootView]];
     } else if (sender.state == UIGestureRecognizerStateEnded) {
-      [templateRender DispatchPlatformTap];
+      BOOL allowTap = _longPressPoint.x != -FLT_MAX;
+      _longPressPoint = CGPointMake(-FLT_MAX, -FLT_MAX);
+      [templateRender DispatchPlatformTap:allowTap];
+    } else if (sender.state == UIGestureRecognizerStateCancelled ||
+               sender.state == UIGestureRecognizerStateFailed) {
+      _longPressPoint = CGPointMake(-FLT_MAX, -FLT_MAX);
     }
     return;
   }
@@ -825,12 +840,7 @@ static const NSInteger kLynxFragmentLayerDefaultRootSign = 10;
     }
     _touchRecognizer.tapSlop = range_;
   } else if (sender.state == UIGestureRecognizerStateChanged) {
-    if (_longPressPoint.x != -FLT_MAX && _longPressPoint.y != -FLT_MAX) {
-      if (fabs(pagePoint.x - _longPressPoint.x) > range_ ||
-          fabs(pagePoint.y - _longPressPoint.y) > range_) {
-        _longPressPoint = CGPointMake(-FLT_MAX, -FLT_MAX);
-      }
-    }
+    [self updateLongPressPointForMove:pagePoint];
   } else if (sender.state == UIGestureRecognizerStateEnded) {
     NSInteger slideTargetSign = [self canRespondTapOrClickEvent:_touchTarget];
     NSInteger propsTargetSign = [self canRespondTapOrClickWhenUISlideByProps:_touchTarget];

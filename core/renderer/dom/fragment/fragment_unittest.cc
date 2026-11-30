@@ -3857,6 +3857,89 @@ TEST_F(FragmentTest,
   EXPECT_EQ(hit_target->Sign(), 3);
 }
 
+TEST_F(FragmentTest, SplitPointerSequenceKeepsItsFirstTargetUntilTap) {
+  TestNativePaintingCtxPlatformRef ref;
+  auto root = fml::MakeRefCounted<TestPlatformRenderer>(
+      kRootId, PlatformRendererType::kPage);
+  DisplayListBuilder builder;
+  builder.Begin(kRootId, PlatformRendererType::kPage, 0.f, 0.f, 200.f, 100.f)
+      .Begin(1, PlatformRendererType::kView, 0.f, 0.f, 100.f, 100.f)
+      .End()
+      .Begin(2, PlatformRendererType::kView, 100.f, 0.f, 100.f, 100.f)
+      .End()
+      .End();
+  root->UpdateDisplayList(builder.Build());
+  ref.renderers_.insert_or_assign(kRootId, root);
+  auto send = [&](int action, int id, float x) {
+    int data[] = {0, action, 0, 1};
+    float point[] = {static_cast<float>(id), x, 10.f};
+    EXPECT_TRUE(ref.DispatchPlatformInputEvent(data, point, kRootId));
+  };
+  auto& handler = *ref.event_handler_;
+  send(0, 0, 10.f);
+  send(1, 0, 10.f);
+  send(0, 1, 110.f);
+  EXPECT_EQ(handler.FirstTargetSign(), 2);
+  EXPECT_FLOAT_EQ(handler.first_pointer_down_point_[0], 110.f);
+  send(0, 0, 10.f);
+  send(2, 0, 80.f);
+  EXPECT_TRUE(handler.CanRespondFocus());
+  send(1, 1, 110.f);
+  send(0, 1, 10.f);
+  send(2, 1, 80.f);
+  send(1, 1, 80.f);
+  send(1, 0, 80.f);
+  EXPECT_EQ(handler.FirstTargetSign(), 2);
+  EXPECT_TRUE(handler.CanRespondFocus());
+  send(0, 3, 10.f);
+  send(2, 3, 80.f);
+  EXPECT_FALSE(handler.CanRespondFocus());
+  send(3, 3, 80.f);
+  send(0, 4, 110.f);
+  EXPECT_EQ(handler.FirstTargetSign(), 2);
+  EXPECT_TRUE(handler.CanRespondFocus());
+}
+
+TEST_F(FragmentTest, PlatformTapSlopMatchesThePlatformMovementBoundary) {
+  TestNativePaintingCtxPlatformRef ref;
+  auto root = fml::MakeRefCounted<TestPlatformRenderer>(
+      kRootId, PlatformRendererType::kPage);
+  DisplayListBuilder builder;
+  builder.Begin(kRootId, PlatformRendererType::kPage, 0.f, 0.f, 200.f, 200.f)
+      .Begin(1, PlatformRendererType::kView, 0.f, 0.f, 200.f, 200.f)
+      .End()
+      .End();
+  root->UpdateDisplayList(builder.Build());
+  ref.renderers_.insert_or_assign(kRootId, root);
+  ref.UpdatePlatformEventBundle(
+      1, PlatformEventBundle({{PlatformEventPropName::kMinimumTouchTargetSize,
+                               lepus::Value(0.f)}},
+                             {}));
+  auto accepts = [&](float dx, float dy) {
+    int data[] = {0, 0, 0, 1};
+    float point[] = {0.f, 80.f, 80.f};
+    ref.DispatchPlatformInputEvent(data, point, kRootId);
+    EXPECT_EQ(ref.event_handler_->FirstTargetSign(), 1);
+    data[1] = 2;
+    point[1] += dx;
+    point[2] += dy;
+    ref.DispatchPlatformInputEvent(data, point, kRootId);
+    data[1] = 1;
+    ref.DispatchPlatformInputEvent(data, point, kRootId);
+    const bool can_focus = ref.event_handler_->CanRespondFocus();
+    EXPECT_EQ(ref.event_handler_->CanDispatchRecognizedGesture(),
+              GetOSType() == OSType::kIOS || can_focus);
+    return can_focus;
+  };
+  for (bool raw_input : {false, true}) {
+    SCOPED_TRACE(::testing::Message() << "raw_input=" << raw_input);
+    ref.SetRawInputEnabled(raw_input);
+    EXPECT_TRUE(accepts(50.f, 0.f));
+    EXPECT_EQ(accepts(-40.f, 40.f), GetOSType() == OSType::kAndroid);
+    EXPECT_FALSE(accepts(0.f, -51.f));
+  }
+}
+
 TEST_F(FragmentTest, PlatformEventHandlerUsesRebuiltTargetsForPointerState) {
   auto root_renderer = fml::MakeRefCounted<TestPlatformRenderer>(
       kRootId, PlatformRendererType::kPage);

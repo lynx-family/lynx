@@ -27,6 +27,7 @@ NS_ASSUME_NONNULL_BEGIN
                             focused:(BOOL)focused;
 - (void)DispatchPlatformLongPress;
 - (void)DispatchPlatformTap;
+- (void)DispatchPlatformTap:(BOOL)allowTap;
 - (void)SetPlatformEventRootActive:(NSInteger)rootSign active:(BOOL)active;
 - (void)SetPlatformEventRootOffset:(NSInteger)rootSign
                            offsetX:(CGFloat)offsetX

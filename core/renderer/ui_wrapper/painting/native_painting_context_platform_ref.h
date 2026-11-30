@@ -114,6 +114,7 @@ class NativePaintingCtxPlatformRef
   // Dispatch a tap recognized by the platform layer. The event payload is
   // derived from the pending platform pointer state in PlatformEventHandler.
   void DispatchPlatformTap();
+  void DispatchPlatformTap(bool allow_tap);
   // Caches preflight behavior for the next pointer-down sequence on this root.
   uint32_t HitTestAndCachePlatformEventBehavior(int32_t event_target_root_id,
                                                 float point_x, float point_y);
