@@ -1512,11 +1512,15 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
 }
 
 - (void)DispatchPlatformTap {
+  [self DispatchPlatformTap:YES];
+}
+
+- (void)DispatchPlatformTap:(BOOL)allowTap {
   if (shell_->IsDestroyed()) {
     return;
   }
   if ([_lynxUIRenderer isKindOfClass:[LynxUIRenderer class]]) {
-    [(LynxUIRenderer*)_lynxUIRenderer DispatchPlatformTap];
+    [(LynxUIRenderer*)_lynxUIRenderer DispatchPlatformTap:allowTap];
   }
 }
 

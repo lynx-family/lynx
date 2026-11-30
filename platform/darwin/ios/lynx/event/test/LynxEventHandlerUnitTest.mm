@@ -4,17 +4,21 @@
 
 #import "LynxEventHandlerUnitTest.h"
 #import <Lynx/LynxCustomGestureRecognizer.h>
+#import <Lynx/LynxEventEmitter.h>
 #import <Lynx/LynxEventHandler+Internal.h>
 #import <Lynx/LynxPropsProcessor.h>
 #import <Lynx/LynxRootUI.h>
+#import <Lynx/LynxTemplateRender+Internal.h>
 #import <Lynx/LynxTouchEvent.h>
 #import <Lynx/LynxTouchHandler+Internal.h>
 #import <Lynx/LynxTouchHandler.h>
 #import <Lynx/LynxTransferWrapperView.h>
 #import <Lynx/LynxTransformRaw.h>
 #import <Lynx/LynxUIContext.h>
+#import <Lynx/LynxUIOwner.h>
 #import <Lynx/LynxUITransfer.h>
 #import <Lynx/LynxUIView.h>
+#import <Lynx/LynxView+Internal.h>
 #import <Lynx/LynxWeakProxy.h>
 
 @interface LynxUI ()
@@ -33,6 +37,10 @@
 @interface LynxEventHandler (ConsumeBoundaryTest)
 - (BOOL)hasConsumeSlideEvent;
 - (BOOL)consumeSlideEvents:(CGFloat)angle;
+@end
+
+@interface LynxEventHandler (LongPressTest)
+- (void)dispatchLongPressEvent:(UILongPressGestureRecognizer*)sender;
 @end
 
 @interface LynxUITransfer (EventRoutingTest)
@@ -156,6 +164,39 @@ static const NSInteger kLynxPanInterceptUnitTestViewTag = 1001;
   OCMVerify(
       [mockView2 addGestureRecognizer:[OCMArg isKindOfClass:[UILongPressGestureRecognizer class]]]);
   XCTAssertFalse([[handlerOff valueForKey:@"_isFragmentLayerRendererOn"] boolValue]);
+}
+
+- (void)testFragmentLongPressTapUsesPerAxisMovementSinceRecognition {
+  UIView* root = [UIView new];
+  LynxEventHandler* handler = [[LynxEventHandler alloc] initWithRootView:root andFlag:YES];
+  id render = OCMClassMock([LynxTemplateRender class]);
+  id view = OCMClassMock([LynxView class]);
+  id context = OCMClassMock([LynxUIContext class]);
+  id owner = OCMClassMock([LynxUIOwner class]);
+  OCMStub([view templateRender]).andReturn(render);
+  OCMStub([context rootView]).andReturn(view);
+  OCMStub([owner uiContext]).andReturn(context);
+  [handler updateUiOwner:owner eventEmitter:OCMClassMock([LynxEventEmitter class])];
+  [handler setTapSlop:@"4px"];
+
+  auto send = [&](UIGestureRecognizerState state, CGPoint point) {
+    id sender = OCMClassMock([UILongPressGestureRecognizer class]);
+    OCMStub([sender state]).andReturn(state);
+    OCMStub([sender locationInView:root]).andReturn(point);
+    [handler dispatchLongPressEvent:sender];
+  };
+  CGPoint start = CGPointMake(80, 90);
+  send(UIGestureRecognizerStateBegan, start);
+  send(UIGestureRecognizerStateChanged, CGPointMake(84, 86));
+  send(UIGestureRecognizerStateEnded, CGPointMake(84, 86));
+  OCMVerify(times(1), [render DispatchPlatformTap:YES]);
+
+  send(UIGestureRecognizerStateBegan, start);
+  send(UIGestureRecognizerStateChanged, CGPointMake(85, 90));
+  send(UIGestureRecognizerStateChanged, start);
+  send(UIGestureRecognizerStateEnded, start);
+  OCMVerify(times(1), [render DispatchPlatformTap:NO]);
+  OCMVerify(times(2), [render DispatchPlatformLongPress]);
 }
 
 - (void)testSetupPlatformGestureWithFragmentLayerRenderOn {

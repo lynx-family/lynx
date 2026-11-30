@@ -60,13 +60,16 @@ class PlatformEventHandler {
                     int int_event_data[], float float_event_data[],
                     int64_t time_stamp);
 
-  void ClearActivePointers() { target_pointer_map_.clear(); }
+  void ClearActivePointers() {
+    target_pointer_map_.clear();
+    active_first_pointer_id_ = -1;
+  }
   int32_t EventRootSign() const { return target_tree_sign_; }
   // Hit-tests and caches behavior for the next pointer-down sequence.
   uint32_t HitTestAndCacheEventBehavior(
       fml::RefPtr<PlatformEventTarget> target_tree, float root_point[2],
       const PlatformEventThroughConfig& config);
-  void OnTap();
+  void OnTap(bool allow_tap = true);
   void OnLongPress();
 
   bool EventThrough();
@@ -98,7 +101,7 @@ class PlatformEventHandler {
   void RecordScrollOffsetsForTap();
   bool HasScrollContainerScrolledForTap();
 
-  void OnPointerDown(PlatformPointerEvent& event);
+  void OnPointerDown();
   void OnPointerMove(PlatformPointerEvent& event);
   void OnPointerUp(PlatformPointerEvent& event);
   void OnPointerCancel(PlatformPointerEvent& event);
@@ -121,6 +124,7 @@ class PlatformEventHandler {
       float pointer_x, float pointer_y,
       PlatformEventTarget::HitTestTargets* hit_targets = nullptr);
   bool CanRespondTap(fml::RefPtr<PlatformEventTarget> target);
+  bool CanDispatchRecognizedGesture();
   void ActivePseudoStatus();
   void DeactivatePseudoStatus(LynxPseudoStatus status);
   bool IsPointerMoveOutside(fml::RefPtr<PlatformEventTarget> target);
@@ -143,6 +147,8 @@ class PlatformEventHandler {
   // Metadata belongs to the current event, not the retained pointer sequence.
   PointerHitTargets pointer_hit_targets_;
   bool starts_pointer_sequence_{false};
+  // Reusing a lifted contact's ID must not revive its gesture state.
+  int32_t active_first_pointer_id_{-1};
   std::unordered_map<int32_t, std::array<float, 2>> scroll_offset_for_tap_;
   int32_t first_renderer_host_sign_{-1};
   uint32_t event_behavior_{kEventBehaviorNone};
