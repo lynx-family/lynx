@@ -1525,18 +1525,29 @@ void ElementManager::TickAllElement(fml::TimePoint &frame_time) {
   TRACE_EVENT(LYNX_TRACE_CATEGORY, ELEMENT_MANAGER_TICK_ALL_ELEMENT);
   if (element_vsync_proxy_ && !animation_element_set_.empty()) {
     auto options = std::make_shared<PipelineOptions>();
-    auto temp_element_set = animation_element_set_;
+    // Animation callbacks can destroy other elements scheduled for this frame.
+    // Snapshot IDs so each element is resolved only when it is about to tick.
+    base::InlineVector<int32_t, 16> element_ids;
+    element_ids.reserve(animation_element_set_.size());
+    for (auto *element : animation_element_set_) {
+      element_ids.push_back(element->impl_id());
+    }
     animation_element_set_.clear_keep_buffer();
     bool has_layout_animated_style = false;
-    for (auto iter : temp_element_set) {
-      if (iter->IsDetached()) {
+    for (auto id : element_ids) {
+      // Keep the current element alive across callbacks that remove it.
+      fml::RefPtr<Element> element(node_manager_->Get(id));
+      if (!element || element->IsDetached()) {
         continue;
       }
       // tick element, for List.
-      iter->TickElement(frame_time);
+      element->TickElement(frame_time);
+      if (element->IsDetached()) {
+        continue;
+      }
 
       // tick element, for Animation.
-      if (iter->TickAllAnimation(frame_time, options)) {
+      if (element->TickAllAnimation(frame_time, options)) {
         has_layout_animated_style = true;
       }
     }
@@ -1546,8 +1557,10 @@ void ElementManager::TickAllElement(fml::TimePoint &frame_time) {
     } else {
       // Optimization: If there is only an element need to be ticked, take
       // it as root to flush action.
-      if (temp_element_set.size() == 1) {
-        OnPatchFinish(options, *temp_element_set.begin());
+      if (element_ids.size() == 1) {
+        auto *element = node_manager_->Get(element_ids.front());
+        OnPatchFinish(options,
+                      element && !element->IsDetached() ? element : nullptr);
       } else {
         OnPatchFinish(options);
       }
