@@ -382,13 +382,13 @@ void LynxDevToolMediator::DOM_GetBoxModel(
 }
 
 void LynxDevToolMediator::SetAttributesAsText(
-    const std::shared_ptr<lynx::devtool::MessageSender>& sender,
-    const Json::Value& message) {
-  if (tasm_task_runner_) {
-    RunOnTaskRunner(tasm_task_runner_,
-                    [element_executor = element_executor_, sender, message]() {
-                      element_executor->SetAttributesAsText(sender, message);
-                    });
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  auto executor = element_executor_;
+  if (!executor || !RunOnTASMThread([executor, responder, params] {
+        executor->SetAttributesAsText(responder, params);
+      })) {
+    responder->SendError(CDPErrorCode::ServerError,
+                         "DOM target is unavailable");
   }
 }
 
@@ -536,30 +536,36 @@ void LynxDevToolMediator::GetOriginalNodeSourceInfo(
 }
 
 void LynxDevToolMediator::GetNodeForLocation(
-    const std::shared_ptr<lynx::devtool::MessageSender>& sender,
-    const Json::Value& message) {
-  if (ui_task_runner_) {
-    RunOnTaskRunner(ui_task_runner_,
-                    [ui_executor = ui_executor_, sender, message]() {
-                      ui_executor->GetNodeForLocation(sender, message);
-                    });
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  auto executor = ui_executor_;
+  if (!executor || !RunOnUIThread([executor, responder, params] {
+        executor->GetNodeForLocation(responder, params);
+      })) {
+    responder->SendError(CDPErrorCode::ServerError,
+                         "DOM target is unavailable");
   }
 }
 
 void LynxDevToolMediator::ScrollIntoViewIfNeeded(
-    const std::shared_ptr<lynx::devtool::MessageSender>& sender,
-    const Json::Value& message) {
-  RunOnTASMThread([sender, message, executor = element_executor_] {
-    executor->ScrollIntoViewIfNeeded(sender, message);
-  });
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  auto executor = element_executor_;
+  if (!executor || !RunOnTASMThread([executor, responder, params] {
+        executor->ScrollIntoViewIfNeeded(responder, params);
+      })) {
+    responder->SendError(CDPErrorCode::ServerError,
+                         "DOM target is unavailable");
+  }
 }
 
 void LynxDevToolMediator::DOM_Focus(
-    const std::shared_ptr<lynx::devtool::MessageSender>& sender,
-    const Json::Value& message) {
-  RunOnTASMThread([sender, message, executor = element_executor_] {
-    executor->DOM_Focus(sender, message);
-  });
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  auto executor = element_executor_;
+  if (!executor || !RunOnTASMThread([executor, responder, params] {
+        executor->DOM_Focus(responder, params);
+      })) {
+    responder->SendError(CDPErrorCode::ServerError,
+                         "DOM target is unavailable");
+  }
 }
 
 void LynxDevToolMediator::DOMEnableDomTree(
@@ -584,15 +590,17 @@ void LynxDevToolMediator::DOMDisableDomTree(
   }
 }
 
-void LynxDevToolMediator::ScrollIntoView(int node_id) {
-  RunOnUIThread([executor = ui_executor_, node_id] {
-    executor->ScrollIntoView(node_id);
-  });
+bool LynxDevToolMediator::ScrollIntoView(int node_id) {
+  auto executor = ui_executor_;
+  return executor && RunOnUIThread([executor, node_id] {
+           executor->ScrollIntoView(node_id);
+         });
 }
 
-void LynxDevToolMediator::Focus(int node_id) {
-  RunOnUIThread(
-      [executor = ui_executor_, node_id] { executor->Focus(node_id); });
+bool LynxDevToolMediator::Focus(int node_id) {
+  auto executor = ui_executor_;
+  return executor &&
+         RunOnUIThread([executor, node_id] { executor->Focus(node_id); });
 }
 
 void LynxDevToolMediator::PageReload(bool ignore_cache) {

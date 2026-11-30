@@ -1651,28 +1651,31 @@ bool InspectorTasmExecutor::BuildBoxModelQuery(tasm::Element* element,
 }
 
 void InspectorTasmExecutor::SetAttributesAsText(
-    const std::shared_ptr<lynx::devtool::MessageSender>& sender,
-    const Json::Value& message) {
-  Json::Value response(Json::ValueType::objectValue);
-  Json::Value content(Json::ValueType::objectValue);
-  Json::Value params = message["params"];
-  std::vector<Json::Value> msg_v;
-  int index = params["nodeId"].asInt();
-  std::string name = params["name"].asString();
-  std::string text = params["text"].asString();
-  Element* ptr = GetElementById(index);
-  if (ptr != nullptr && !ptr->IsDetached()) {
-    msg_v = ElementHelper::SetAttributesAsText(ptr, name, text);
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  int node_id = 0;
+  std::string name;
+  std::string text;
+  if (!params.isObject() || !ReadNodeIdParam(params, node_id) ||
+      !ReadStringParam(params["text"], text) ||
+      (params.isMember("name") && !ReadStringParam(params["name"], name))) {
+    responder->SendError(CDPErrorCode::InvalidParams,
+                         "Expected nodeId, text and optional name");
+    return;
   }
-
-  auto devtool_mediator = devtool_mediator_wp_.lock();
-  CHECK_NULL_AND_LOG_RETURN(devtool_mediator, "devtool_mediator is null");
-  for (const Json::Value& msg : msg_v) {
-    devtool_mediator->SendCDPEvent(msg);
+  auto mediator = devtool_mediator_wp_.lock();
+  if (!mediator) {
+    responder->SendError(CDPErrorCode::ServerError,
+                         "DOM target is unavailable");
+    return;
   }
-  response["result"] = content;
-  response["id"] = message["id"].asInt64();
-  sender->SendMessage("CDP", response);
+  Element* element = GetElementById(node_id);
+  if (element && !element->IsDetached()) {
+    for (const auto& event :
+         ElementHelper::SetAttributesAsText(element, name, text)) {
+      mediator->SendCDPEvent(event);
+    }
+  }
+  responder->SendSuccess();
 }
 
 // This protocol has not been implemented yet
@@ -1861,78 +1864,54 @@ void InspectorTasmExecutor::GetOriginalNodeSourceInfo(
 }
 
 void InspectorTasmExecutor::ScrollIntoViewIfNeeded(
-    const std::shared_ptr<lynx::devtool::MessageSender>& sender,
-    const Json::Value& message) {
-  Json::Value response(Json::ValueType::objectValue);
-  Json::Value content(Json::ValueType::objectValue);
-
-  Json::Value params = message["params"];
-  size_t node_id = static_cast<size_t>(params["nodeId"].asInt64());
-  Element* current_element = GetElementById(static_cast<int>(node_id));
-  while (current_element != nullptr && (current_element->is_virtual() ||
-                                        current_element->CanBeLayoutOnly())) {
-    current_element = current_element->parent();
-  }
-  if (current_element == nullptr) {
-    Json::Value error(Json::ValueType::objectValue);
-    error["code"] = Json::Value(-32000);
-    ;
-    error["message"] = Json::Value("Element not found.");
-    response["error"] = error;
-    response["id"] = message["id"].asInt64();
-    sender->SendMessage("CDP", response);
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  int node_id = 0;
+  if (!params.isObject() || !ReadNodeIdParam(params, node_id)) {
+    responder->SendError(CDPErrorCode::InvalidParams,
+                         "nodeId must be a non-negative integer");
     return;
   }
-  auto devtool_mediator = devtool_mediator_wp_.lock();
-  CHECK_NULL_AND_LOG_RETURN(devtool_mediator, "devtool_mediator is null");
-
-  devtool_mediator->ScrollIntoView(ElementInspector::NodeId(current_element));
-
-  response["id"] = message["id"].asInt64();
-  response["result"] = content;
-  sender->SendMessage("CDP", response.toStyledString());
+  Element* element = GetElementById(node_id);
+  while (element && (element->is_virtual() || element->CanBeLayoutOnly())) {
+    element = element->parent();
+  }
+  if (!element) {
+    responder->SendError(CDPErrorCode::ServerError, "Element not found.");
+    return;
+  }
+  auto mediator = devtool_mediator_wp_.lock();
+  if (!mediator ||
+      !mediator->ScrollIntoView(ElementInspector::NodeId(element))) {
+    responder->SendError(CDPErrorCode::ServerError,
+                         "DOM UI target is unavailable");
+    return;
+  }
+  responder->SendSuccess();
 }
 
 void InspectorTasmExecutor::DOM_Focus(
-    const std::shared_ptr<lynx::devtool::MessageSender>& sender,
-    const Json::Value& message) {
-  Json::Value response(Json::ValueType::objectValue);
-  Json::Value content(Json::ValueType::objectValue);
-  response["id"] = message["id"].asInt64();
-
-  const Json::Value& params = message["params"];
-  if (!params.isObject() || !params.isMember("nodeId") ||
-      (!params["nodeId"].isInt() && !params["nodeId"].isUInt())) {
-    Json::Value error(Json::ValueType::objectValue);
-    error["code"] = kInvalidParams;
-    error["message"] = "DOM.focus requires a numeric nodeId parameter.";
-    response["error"] = error;
-    sender->SendMessage("CDP", response);
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  int node_id = 0;
+  if (!params.isObject() || !ReadNodeIdParam(params, node_id)) {
+    responder->SendError(CDPErrorCode::InvalidParams,
+                         "DOM.focus requires a numeric nodeId parameter.");
     return;
   }
-
-  const Json::Value& node_id_value = params["nodeId"];
-  Element* current_element = GetElementById(node_id_value.asInt());
-  while (current_element != nullptr && (current_element->is_virtual() ||
-                                        current_element->CanBeLayoutOnly())) {
-    current_element = current_element->parent();
+  Element* element = GetElementById(node_id);
+  while (element && (element->is_virtual() || element->CanBeLayoutOnly())) {
+    element = element->parent();
   }
-  if (current_element == nullptr) {
-    Json::Value error(Json::ValueType::objectValue);
-    error["code"] = kServerError;
-    error["message"] = "Element not found.";
-    response["error"] = error;
-    sender->SendMessage("CDP", response);
+  if (!element) {
+    responder->SendError(CDPErrorCode::ServerError, "Element not found.");
     return;
   }
-
-  auto devtool_mediator = devtool_mediator_wp_.lock();
-  CHECK_NULL_AND_LOG_RETURN(devtool_mediator, "devtool_mediator is null");
-
-  devtool_mediator->Focus(ElementInspector::NodeId(current_element));
-
-  response["result"] = content;
-  sender->SendMessage("CDP", response);
+  auto mediator = devtool_mediator_wp_.lock();
+  if (!mediator || !mediator->Focus(ElementInspector::NodeId(element))) {
+    responder->SendError(CDPErrorCode::ServerError,
+                         "DOM UI target is unavailable");
+    return;
+  }
+  responder->SendSuccess();
 }
 
 void InspectorTasmExecutor::GlobalPropsEnable(

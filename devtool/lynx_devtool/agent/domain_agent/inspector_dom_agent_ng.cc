@@ -140,7 +140,9 @@ void InspectorDOMAgentNG::GetBoxModel(
 
 void InspectorDOMAgentNG::SetAttributesAsText(
     const std::shared_ptr<MessageSender>& sender, const Json::Value& message) {
-  devtool_mediator_->SetAttributesAsText(sender, message);
+  devtool_mediator_->SetAttributesAsText(
+      std::make_shared<CDPResponder>(sender, message["id"].asInt64()),
+      message["params"]);
 }
 
 void InspectorDOMAgentNG::MarkUndoableState(
@@ -152,7 +154,9 @@ void InspectorDOMAgentNG::MarkUndoableState(
 
 void InspectorDOMAgentNG::GetNodeForLocation(
     const std::shared_ptr<MessageSender>& sender, const Json::Value& message) {
-  devtool_mediator_->GetNodeForLocation(sender, message);
+  devtool_mediator_->GetNodeForLocation(
+      std::make_shared<CDPResponder>(sender, message["id"].asInt64()),
+      message["params"]);
 }
 
 void InspectorDOMAgentNG::PushNodesByBackendIdsToFrontend(
@@ -219,12 +223,16 @@ void InspectorDOMAgentNG::DiscardSearchResults(
 
 void InspectorDOMAgentNG::ScrollIntoViewIfNeeded(
     const std::shared_ptr<MessageSender>& sender, const Json::Value& message) {
-  devtool_mediator_->ScrollIntoViewIfNeeded(sender, message);
+  devtool_mediator_->ScrollIntoViewIfNeeded(
+      std::make_shared<CDPResponder>(sender, message["id"].asInt64()),
+      message["params"]);
 }
 
 void InspectorDOMAgentNG::Focus(const std::shared_ptr<MessageSender>& sender,
                                 const Json::Value& message) {
-  devtool_mediator_->DOM_Focus(sender, message);
+  devtool_mediator_->DOM_Focus(
+      std::make_shared<CDPResponder>(sender, message["id"].asInt64()),
+      message["params"]);
 }
 
 void InspectorDOMAgentNG::GetOriginalNodeIndex(

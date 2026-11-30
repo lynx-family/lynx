@@ -151,7 +151,7 @@ class InspectorTasmExecutor
   DECLARE_DEVTOOL_METHOD(DOM_GetBoxModel)
   DECLARE_DEVTOOL_CDP_METHOD(DOMEnableDomTree);
   DECLARE_DEVTOOL_CDP_METHOD(DOMDisableDomTree);
-  DECLARE_DEVTOOL_METHOD(SetAttributesAsText)
+  DECLARE_DEVTOOL_CDP_METHOD(SetAttributesAsText);
   DECLARE_DEVTOOL_CDP_METHOD(MarkUndoableState);
   DECLARE_DEVTOOL_CDP_METHOD(PushNodesByBackendIdsToFrontend);
   DECLARE_DEVTOOL_METHOD(RemoveNode)
@@ -165,7 +165,7 @@ class InspectorTasmExecutor
   DECLARE_DEVTOOL_CDP_METHOD(DiscardSearchResults);
   DECLARE_DEVTOOL_CDP_METHOD(GetOriginalNodeIndex);
   DECLARE_DEVTOOL_CDP_METHOD(GetOriginalNodeSourceInfo);
-  DECLARE_DEVTOOL_METHOD(DOM_Focus)
+  DECLARE_DEVTOOL_CDP_METHOD(DOM_Focus);
 
   // css domain
   DECLARE_DEVTOOL_CDP_METHOD(CSS_Enable);
@@ -209,7 +209,7 @@ class InspectorTasmExecutor
   DECLARE_DEVTOOL_CDP_METHOD(TemplateGetTemplateApiInfo);
 
   // DOM ScrollIntoViewIfNeeded
-  DECLARE_DEVTOOL_METHOD(ScrollIntoViewIfNeeded)
+  DECLARE_DEVTOOL_CDP_METHOD(ScrollIntoViewIfNeeded);
 
   // GlobalProps domain
   DECLARE_DEVTOOL_CDP_METHOD(GlobalPropsEnable);
