@@ -1330,89 +1330,80 @@ void InspectorTasmExecutor::DOM_Disable(
   responder->SendSuccess();
 }
 
-void InspectorTasmExecutor::GetDocument(
-    const std::shared_ptr<lynx::devtool::MessageSender>& sender,
-    const Json::Value& message) {
-  Json::Value response(Json::ValueType::objectValue);
-  Json::Value content = Json::Value(Json::ValueType::objectValue);
-  Json::Value params = message["params"];
-  int depth = -1;
-  if (params.isMember("depth")) {
-    depth = params["depth"].asInt() < -1 ? -1 : params["depth"].asInt();
+void InspectorTasmExecutor::SendDOMTreeResult(
+    const std::shared_ptr<CDPResponder>& responder, Json::Value result,
+    const char* tag, const char* key) {
+  auto mediator = devtool_mediator_wp_.lock();
+  if (!mediator ||
+      !mediator->RunOnDevToolThread(
+          [responder, result = std::move(result), tag, key,
+           use_compression = dom_use_compression_,
+           threshold =
+               static_cast<size_t>(dom_compression_threshold_)]() mutable {
+            if (use_compression) {
+              const auto data = result[key].toStyledString();
+              if (data.size() > threshold) {
+                InspectorUtil::CompressData(tag, data, result, key);
+              }
+            }
+            responder->SendSuccess(std::move(result));
+          },
+          true)) {
+    responder->SendError(CDPErrorCode::ServerError,
+                         "DOM reply thread is unavailable");
   }
-  if (element_root_ == nullptr) {
-    response["result"] = content;
-    response["id"] = message["id"].asInt64();
-    sender->SendMessage("CDP", response);
+}
+
+void InspectorTasmExecutor::GetDocument(
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  int depth = -1;
+  if ((!params.isNull() && !params.isObject()) ||
+      (params.isMember("depth") && !ReadIntParam(params["depth"], depth))) {
+    responder->SendError(CDPErrorCode::InvalidParams,
+                         "depth must be an integer");
     return;
   }
-
-  content["root"] =
-      ElementHelper::GetDocumentBodyFromNode(element_root_, depth);
-  content["compress"] = false;
-
-  response["result"] = content;
-  response["id"] = message["id"].asInt64();
-
-  auto devtool_mediator = devtool_mediator_wp_.lock();
-  CHECK_NULL_AND_LOG_RETURN(devtool_mediator, "devtool_mediator is null");
-  devtool_mediator->RunOnDevToolThread(
-      [sender, self = shared_from_this(), content, response]() mutable {
-        std::string root_str = content["root"].toStyledString();
-        if (self->dom_use_compression_ &&
-            root_str.size() >
-                static_cast<size_t>(self->dom_compression_threshold_)) {
-          InspectorUtil::CompressData("getDocument", root_str, content, "root");
-        }
-        response["result"] = content;
-        sender->SendMessage("CDP", response);
-      },
-      true);
+  if (!element_root_) {
+    responder->SendSuccess();
+    return;
+  }
+  Json::Value result(Json::objectValue);
+  result["compress"] = false;
+  result["root"] = ElementHelper::GetDocumentBodyFromNode(element_root_,
+                                                          std::max(depth, -1));
+  SendDOMTreeResult(responder, std::move(result), "getDocument", "root");
 }
 
 void InspectorTasmExecutor::DescribeNode(
-    const std::shared_ptr<lynx::devtool::MessageSender>& sender,
-    const Json::Value& message) {
-  const Json::Value params = message["params"];
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
   int depth = 1;
-  if (params.isMember("depth")) {
-    depth = params["depth"].asInt() < -1 ? 1 : params["depth"].asInt();
-  }
-
-  Element* target = nullptr;
-  if (params.isMember("nodeId")) {
-    target = GetElementById(params["nodeId"].asInt());
-  } else if (params.isMember("backendNodeId")) {
-    target = GetElementById(params["backendNodeId"].asInt());
-  }
-
-  Json::Value response(Json::ValueType::objectValue);
-  Json::Value content(Json::ValueType::objectValue);
-  content["compress"] = false;
-  response["id"] = message["id"].asInt64();
-  if (target == nullptr) {
-    response["result"] = content;
-    sender->SendMessage("CDP", response);
+  if ((!params.isNull() && !params.isObject()) ||
+      (params.isMember("depth") && !ReadIntParam(params["depth"], depth))) {
+    responder->SendError(CDPErrorCode::InvalidParams,
+                         "depth must be an integer");
     return;
   }
 
-  content["node"] = ElementHelper::GetDocumentBodyFromNode(target, depth);
-
-  auto devtool_mediator = devtool_mediator_wp_.lock();
-  CHECK_NULL_AND_LOG_RETURN(devtool_mediator, "devtool_mediator is null");
-  devtool_mediator->RunOnDevToolThread(
-      [sender, self = shared_from_this(), content, response]() mutable {
-        std::string node_str = content["node"].toStyledString();
-        if (self->dom_use_compression_ &&
-            node_str.size() >
-                static_cast<size_t>(self->dom_compression_threshold_)) {
-          InspectorUtil::CompressData("describeNode", node_str, content,
-                                      "node");
-        }
-        response["result"] = content;
-        sender->SendMessage("CDP", response);
-      },
-      true);
+  Element* target = nullptr;
+  const char* id_key = params.isMember("nodeId") ? "nodeId" : "backendNodeId";
+  if (params.isMember(id_key)) {
+    int node_id = 0;
+    if (!ReadIntParam(params[id_key], node_id) || node_id < 0) {
+      responder->SendError(CDPErrorCode::InvalidParams,
+                           "Node ID must be a non-negative integer");
+      return;
+    }
+    target = GetElementById(node_id);
+  }
+  Json::Value result(Json::objectValue);
+  result["compress"] = false;
+  if (!target) {
+    responder->SendSuccess(std::move(result));
+    return;
+  }
+  result["node"] =
+      ElementHelper::GetDocumentBodyFromNode(target, depth < -1 ? 1 : depth);
+  SendDOMTreeResult(responder, std::move(result), "describeNode", "node");
 }
 
 void InspectorTasmExecutor::GetDocumentWithBoxModel(
@@ -1492,21 +1483,17 @@ void InspectorTasmExecutor::GetDocumentWithBoxModel(
 }
 
 void InspectorTasmExecutor::RequestChildNodes(
-    const std::shared_ptr<lynx::devtool::MessageSender>& sender,
-    const Json::Value& message) {
-  Json::Value response(Json::ValueType::objectValue);
-  Json::Value content = Json::Value(Json::ValueType::objectValue);
-  Json::Value params = message["params"];
-  int node_id = params["nodeId"].asInt();
-  [[maybe_unused]] int depth = 1;
-  if (params.isMember("depth")) {
-    depth = params["depth"].asInt();
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  int node_id = 0;
+  if (!params.isObject() || !ReadNodeIdParam(params, node_id)) {
+    responder->SendError(CDPErrorCode::InvalidParams,
+                         "nodeId must be a non-negative integer");
+    return;
   }
-  Json::Value nodes(Json::ValueType::arrayValue);
-  Element* cur_node = GetElementById(node_id);
-  if (cur_node != nullptr) {
-    for (Element* child : cur_node->GetChildren()) {
-      Json::Value node_info(Json::ValueType::objectValue);
+  Json::Value nodes(Json::arrayValue);
+  if (Element* node = GetElementById(node_id)) {
+    for (Element* child : node->GetChildren()) {
+      Json::Value node_info(Json::objectValue);
       node_info["parentId"] = ElementInspector::NodeId(child->parent());
       node_info["backendNodeId"] = 0;
       node_info["childNodeCount"] =
@@ -1517,18 +1504,13 @@ void InspectorTasmExecutor::RequestChildNodes(
       node_info["nodeType"] = ElementInspector::NodeType(child);
       node_info["nodeValue"] = ElementInspector::NodeValue(child);
       node_info["attributes"] = ElementHelper::GetAttributesImpl(child);
-      ;
-      nodes.append(node_info);
+      nodes.append(std::move(node_info));
     }
   }
-
-  content["parentId"] = node_id;
-  content["nodes"] = nodes;
-  response["result"] = content;
-  response["id"] = message["id"].asInt64();
-
-  // call method
-  sender->SendMessage("CDP", response);
+  Json::Value result(Json::objectValue);
+  result["parentId"] = node_id;
+  result["nodes"] = std::move(nodes);
+  responder->SendSuccess(std::move(result));
 }
 
 void InspectorTasmExecutor::DOM_GetBoxModel(

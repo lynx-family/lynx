@@ -144,10 +144,10 @@ class InspectorTasmExecutor
   DECLARE_DEVTOOL_CDP_METHOD(QuerySelectorAll);
   DECLARE_DEVTOOL_CDP_METHOD(DOM_Enable);
   DECLARE_DEVTOOL_CDP_METHOD(DOM_Disable);
-  DECLARE_DEVTOOL_METHOD(GetDocument)
-  DECLARE_DEVTOOL_METHOD(DescribeNode)
+  DECLARE_DEVTOOL_CDP_METHOD(GetDocument);
+  DECLARE_DEVTOOL_CDP_METHOD(DescribeNode);
   DECLARE_DEVTOOL_METHOD(GetDocumentWithBoxModel)
-  DECLARE_DEVTOOL_METHOD(RequestChildNodes)
+  DECLARE_DEVTOOL_CDP_METHOD(RequestChildNodes);
   DECLARE_DEVTOOL_METHOD(DOM_GetBoxModel)
   DECLARE_DEVTOOL_CDP_METHOD(DOMEnableDomTree);
   DECLARE_DEVTOOL_CDP_METHOD(DOMDisableDomTree);
@@ -258,6 +258,8 @@ class InspectorTasmExecutor
  private:
   void SetDomTreeEnabled(const std::shared_ptr<CDPResponder>& responder,
                          const Json::Value& params, bool enabled);
+  void SendDOMTreeResult(const std::shared_ptr<CDPResponder>& responder,
+                         Json::Value result, const char* tag, const char* key);
 
   void PostClearAnimations();
 

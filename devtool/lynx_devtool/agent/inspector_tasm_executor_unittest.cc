@@ -2584,7 +2584,9 @@ TEST_F(InspectorTasmExecutorTest, GetDocumentWithDepthCase) {
   Json::Value message(Json::ValueType::objectValue);
   message["id"] = 7;
   message["params"]["depth"] = 1;
-  element_executor_->GetDocument(message_sender_, message);
+  element_executor_->GetDocument(std::make_shared<devtool::CDPResponder>(
+                                     message_sender_, message["id"].asInt64()),
+                                 message["params"]);
   FlushDevtoolTasks();
 
   Json::Value res;
@@ -2620,7 +2622,9 @@ TEST_F(InspectorTasmExecutorTest, GetDocumentDefaultDepthReturnsFullTreeCase) {
 
   Json::Value message(Json::ValueType::objectValue);
   message["id"] = 8;
-  element_executor_->GetDocument(message_sender_, message);
+  element_executor_->GetDocument(std::make_shared<devtool::CDPResponder>(
+                                     message_sender_, message["id"].asInt64()),
+                                 message["params"]);
   FlushDevtoolTasks();
 
   Json::Value res;
@@ -2652,7 +2656,9 @@ TEST_F(InspectorTasmExecutorTest, DescribeNodeByNodeIdCase) {
   Json::Value message(Json::ValueType::objectValue);
   message["id"] = 1;
   message["params"]["nodeId"] = devtool::ElementInspector::NodeId(root.get());
-  element_executor_->DescribeNode(message_sender_, message);
+  element_executor_->DescribeNode(std::make_shared<devtool::CDPResponder>(
+                                      message_sender_, message["id"].asInt64()),
+                                  message["params"]);
   FlushDevtoolTasks();
 
   Json::Value res;
@@ -2687,7 +2693,9 @@ TEST_F(InspectorTasmExecutorTest, DescribeNodeDepthZeroCase) {
   message["id"] = 2;
   message["params"]["nodeId"] = devtool::ElementInspector::NodeId(root.get());
   message["params"]["depth"] = 0;
-  element_executor_->DescribeNode(message_sender_, message);
+  element_executor_->DescribeNode(std::make_shared<devtool::CDPResponder>(
+                                      message_sender_, message["id"].asInt64()),
+                                  message["params"]);
   FlushDevtoolTasks();
 
   Json::Value res;
@@ -2719,7 +2727,9 @@ TEST_F(InspectorTasmExecutorTest, DescribeNodeWithFullDepthCase) {
   message["params"]["backendNodeId"] =
       devtool::ElementInspector::NodeId(child.get());
   message["params"]["depth"] = -1;
-  element_executor_->DescribeNode(message_sender_, message);
+  element_executor_->DescribeNode(std::make_shared<devtool::CDPResponder>(
+                                      message_sender_, message["id"].asInt64()),
+                                  message["params"]);
   FlushDevtoolTasks();
 
   Json::Value res;
@@ -2738,7 +2748,9 @@ TEST_F(InspectorTasmExecutorTest, DescribeNodeMissingNodeCase) {
   Json::Value message(Json::ValueType::objectValue);
   message["id"] = 4;
   message["params"]["nodeId"] = 99999;
-  element_executor_->DescribeNode(message_sender_, message);
+  element_executor_->DescribeNode(std::make_shared<devtool::CDPResponder>(
+                                      message_sender_, message["id"].asInt64()),
+                                  message["params"]);
 
   Json::Value res;
   Json::Reader reader;
@@ -2753,7 +2765,9 @@ TEST_F(InspectorTasmExecutorTest, DescribeNodeUnsupportedObjectIdCase) {
   Json::Value message(Json::ValueType::objectValue);
   message["id"] = 5;
   message["params"]["objectId"] = "remote-object-id";
-  element_executor_->DescribeNode(message_sender_, message);
+  element_executor_->DescribeNode(std::make_shared<devtool::CDPResponder>(
+                                      message_sender_, message["id"].asInt64()),
+                                  message["params"]);
 
   Json::Value res;
   Json::Reader reader;
