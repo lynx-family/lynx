@@ -1937,6 +1937,51 @@ void UIOwner::SetEnableSyncXElementRegistry() {
                      &result);
 }
 
+std::array<float, 4> UIOwner::GetExposureWindowRect(
+    const float root_offset[2]) const {
+  std::array<float, 4> clip{};
+  context_->ScreenSize(clip.data() + 2);
+  const float density = context_->ScaledDensity();
+  if (!js_this_ || !(density > 0.f)) {
+    return clip;
+  }
+  base::NapiHandleScope scope(env_);
+  napi_value receiver = base::NapiUtil::GetReferenceNapiValue(env_, js_this_);
+  napi_value callback;
+  napi_valuetype type;
+  if (!receiver ||
+      napi_get_named_property(env_, receiver, "getExposureWindowGeometry",
+                              &callback) != napi_ok ||
+      napi_typeof(env_, callback, &type) != napi_ok || type != napi_function) {
+    return clip;
+  }
+  napi_value result;
+  if (napi_call_function(env_, receiver, callback, 0, nullptr, &result) !=
+      napi_ok) {
+    return clip;
+  }
+  // Global origin and size in pixels, followed by the scale on each axis.
+  double geometry[6];
+  for (uint32_t i = 0; i < 6; ++i) {
+    napi_value value;
+    if (napi_get_element(env_, result, i, &value) != napi_ok ||
+        napi_get_value_double(env_, value, &geometry[i]) != napi_ok ||
+        !std::isfinite(geometry[i]) || (i >= 2 && geometry[i] <= 0)) {
+      return clip;
+    }
+  }
+  // Intersect in screen coordinates before undoing scale about the Lynx root.
+  for (int i = 0; i < 2; ++i) {
+    const double start = std::max(0.0, geometry[i] / density);
+    const double end = std::min(static_cast<double>(clip[i + 2]),
+                                (geometry[i] + geometry[i + 2]) / density);
+    const double scale = geometry[i + 4];
+    clip[i] = root_offset[i] + (start - root_offset[i]) / scale;
+    clip[i + 2] = root_offset[i] + (end - root_offset[i]) / scale;
+  }
+  return clip;
+}
+
 void UIOwner::PostTaskOnUIThread(base::closure task) const {
   context_->PostTaskOnUIThread(std::move(task));
 }
