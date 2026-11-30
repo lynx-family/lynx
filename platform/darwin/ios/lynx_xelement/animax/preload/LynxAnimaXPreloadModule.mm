@@ -299,7 +299,7 @@ class PreloadRuntimeListener : public lynx::runtime::RuntimeLifecycleListenerDel
     [ability registerService:@protocol(AnimaXImageDecoderService)
                     withImpl:[LynxAnimaXImageDecoderServiceImpl new]];
   }
-  AnimaXContext *animaxContext = [[AnimaXContext alloc] initWithAbility:ability];
+  AnimaXContext *animaxContext = [AnimaXContext contextForResourceLoadingWithAbility:ability];
   // Keep the page's service instance in its own pipeline. The global native
   // factory cache is unsuitable for distinct pages with the same service scope.
   lynx::animax::Loader<lynx::animax::ResourceRequest, lynx::animax::ResourceResponse>::Ptr
