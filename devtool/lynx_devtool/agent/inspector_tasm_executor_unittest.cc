@@ -929,6 +929,34 @@ TEST_F(InspectorTasmExecutorTest, CSSAgentRejectsUnavailableTargets) {
   }
 }
 
+TEST_F(InspectorTasmExecutorTest, AttributeEditSendsEventsBeforeResponse) {
+  auto node = CreateInlineStyleUpdateTarget();
+  ASSERT_FALSE(node->IsDetached());
+  auto sender = std::make_shared<RecordingMessageSender>();
+  devtools_ng_->message_sender_ = sender;
+  constexpr int64_t id = 1LL << 40;
+  Json::Value params;
+  params["nodeId"] = devtool::ElementInspector::NodeId(node.get());
+  params["name"] = "id";
+  params["text"] = "id=edited";
+  element_executor_->SetAttributesAsText(
+      std::make_shared<devtool::CDPResponder>(sender, id), params);
+
+  ASSERT_EQ(sender->json_messages_.size(), 2U);
+  const auto& event = sender->json_messages_[0].second;
+  EXPECT_EQ(event["method"], "DOM.attributeModified");
+  EXPECT_EQ(event["params"]["value"], "#edited");
+  EXPECT_FALSE(event.isMember("id"));
+  EXPECT_EQ(sender->json_messages_[1].second["id"].asInt64(), id);
+  EXPECT_TRUE(sender->json_messages_[1].second["result"].isObject());
+
+  params["name"] = true;
+  element_executor_->SetAttributesAsText(
+      std::make_shared<devtool::CDPResponder>(sender, id + 1), params);
+  ASSERT_EQ(sender->json_messages_.size(), 3U);
+  EXPECT_EQ(sender->json_messages_.back().second["error"]["code"], -32602);
+}
+
 TEST_F(InspectorTasmExecutorTest, CSSAgentKeepsResponderAcrossQueuedDispatch) {
   auto dom = BuildMediaQueryTestDom(
       manager_.get(), {{".plain", tasm::CSSPropertyID::kPropertyIDWidth, "10px",

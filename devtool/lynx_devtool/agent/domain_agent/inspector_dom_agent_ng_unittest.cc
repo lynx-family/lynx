@@ -11,10 +11,14 @@
 #include <memory>
 
 #include "base/include/fml/thread.h"
+#include "core/base/threading/task_runner_manufactor.h"
 #include "core/renderer/dom/element.h"
 #include "core/renderer/dom/element_manager.h"
 #include "core/renderer/dom/fiber/page_element.h"
 #include "core/renderer/tasm/react/testing/mock_painting_context.h"
+#include "core/renderer/ui_wrapper/painting/empty/painting_context_implementation.h"
+#include "core/shell/lynx_shell_builder.h"
+#include "core/shell/native_facade_empty_implementation.h"
 #include "core/shell/testing/mock_tasm_delegate.h"
 #include "devtool/base_devtool/native/public/cdp_responder.h"
 #include "devtool/base_devtool/native/test/message_sender_mock.h"
@@ -40,6 +44,12 @@ class FocusRecordingPlatformFacade
     : public lynx::testing::DevToolPlatformFacadeMock {
  public:
   void Focus(int node_id) override { focused_node_id_ = node_id; }
+  void ScrollIntoView(int node_id) override { scrolled_node_id_ = node_id; }
+  int FindNodeIdForLocation(float x, float y, std::string) override {
+    EXPECT_FLOAT_EQ(x, 4.f);
+    EXPECT_FLOAT_EQ(y, -7.f);
+    return 41;
+  }
   void PageReload(bool ignore_cache, const std::string&, const std::string&,
                   bool, int32_t) override {
     ++reload_count_;
@@ -47,6 +57,7 @@ class FocusRecordingPlatformFacade
   }
 
   int focused_node_id_ = -1;
+  int scrolled_node_id_ = -1;
   int reload_count_ = 0;
   bool ignore_cache_ = false;
 };
@@ -119,6 +130,9 @@ class InspectorDOMAgentNGTest : public ::testing::Test {
     agent_->CallMethod(message_sender_, message);
     if (devtool_mediator_->tasm_task_runner_) {
       FlushTasmTasks();
+    }
+    if (devtool_mediator_->ui_task_runner_) {
+      FlushUITasks();
     }
     auto response = ParseLastResponse();
     EXPECT_EQ(response["id"].asInt64(), id);
@@ -336,6 +350,86 @@ TEST_F(InspectorDOMAgentNGTest, UndoAndInspectedNodeKeepEmptyAcknowledgments) {
               Json::Value(Json::objectValue))
         << method;
   }
+}
+
+TEST_F(InspectorDOMAgentNGTest, ScrollTargetsRenderedAncestor) {
+  auto page = manager_->CreateFiberPage("page", 0);
+  auto child = manager_->CreateFiberElement("view");
+  ElementInspector::InitForInspector(std::make_tuple(page.get()));
+  ElementInspector::InitForInspector(std::make_tuple(child.get()));
+  page->InsertNode(child);
+  page->MarkCanBeLayoutOnly(false);
+  child->is_virtual_ = true;
+  element_executor_->element_root_ = page.get();
+
+  Json::Value params;
+  params["nodeId"] = ElementInspector::NodeId(child.get());
+  EXPECT_TRUE(DispatchOnTasm("DOM.scrollIntoViewIfNeeded", params)["result"]
+                  .isObject());
+  EXPECT_EQ(facade_->scrolled_node_id_, ElementInspector::NodeId(page.get()));
+
+  devtool_mediator_->ui_task_runner_ = nullptr;
+  for (const auto* method : {"DOM.focus", "DOM.scrollIntoViewIfNeeded"}) {
+    EXPECT_EQ(DispatchOnTasm(method, params)["error"]["code"],
+              static_cast<int>(CDPErrorCode::ServerError));
+  }
+  params["nodeId"] = "invalid";
+  EXPECT_EQ(
+      DispatchOnTasm("DOM.scrollIntoViewIfNeeded", params)["error"]["code"],
+      static_cast<int>(CDPErrorCode::InvalidParams));
+  params["nodeId"] = 999999;
+  EXPECT_EQ(
+      DispatchOnTasm("DOM.scrollIntoViewIfNeeded", params)["error"]["code"],
+      static_cast<int>(CDPErrorCode::ServerError));
+}
+
+TEST_F(InspectorDOMAgentNGTest, HitTestRejectsInvalidInputAndUnavailableUI) {
+  const auto* method = "DOM.getNodeForLocation";
+  Json::Value params;
+  params["x"] = 12;
+  params["y"] = "13";
+  EXPECT_EQ(DispatchOnTasm(method, params)["error"]["code"],
+            static_cast<int>(CDPErrorCode::InvalidParams));
+  params["y"] = 13;
+  EXPECT_EQ(DispatchOnTasm(method, params)["error"]["code"],
+            static_cast<int>(CDPErrorCode::ServerError));
+  devtool_mediator_->ui_executor_.reset();
+  EXPECT_EQ(DispatchOnTasm(method, params)["error"]["code"],
+            static_cast<int>(CDPErrorCode::ServerError));
+}
+
+TEST_F(InspectorDOMAgentNGTest, HitTestReturnsBothIdsUsingLayoutCoordinates) {
+  base::UIThread::Init();
+  tasm::LynxEnvConfig config(kWidth, kHeight, 1.5f,
+                             kDefaultPhysicalPixelsPerLayoutUnit);
+  shell::ShellOption options;
+  options.enable_js_ = false;
+  std::unique_ptr<shell::LynxShell> shell(
+      shell::LynxShellBuilder()
+          .SetStrategy(base::ThreadStrategyForRendering::ALL_ON_UI)
+          .SetShellOption(options)
+          .SetLynxEnvConfig(config)
+          .SetNativeFacade(std::make_unique<shell::NativeFacadeEmptyImpl>())
+          .SetPaintingContextPlatformImpl(
+              std::make_unique<tasm::PaintingContextPlatformImpl>())
+          .build());
+  ui_executor_->SetShell(shell.get());
+
+  Json::Value params;
+  params["x"] = 3;
+  params["y"] = -5;
+  ui_executor_->GetNodeForLocation(
+      std::make_shared<CDPResponder>(message_sender_, 14), params);
+  auto result = ParseLastResponse()["result"];
+  EXPECT_EQ(result["nodeId"], 41);
+  EXPECT_EQ(result["backendNodeId"], 41);
+
+  params["x"] = 2000000000;
+  ui_executor_->GetNodeForLocation(
+      std::make_shared<CDPResponder>(message_sender_, 15), params);
+  EXPECT_EQ(ParseLastResponse()["error"]["code"],
+            static_cast<int>(CDPErrorCode::InvalidParams));
+  ui_executor_->SetShell(nullptr);
 }
 
 TEST_F(InspectorDOMAgentNGTest, FocusReturnsSuccessAndFocusesNode) {
