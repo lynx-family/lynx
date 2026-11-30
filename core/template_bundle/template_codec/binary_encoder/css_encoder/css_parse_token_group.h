@@ -90,7 +90,6 @@ class CSSParseTokenGroup {
     return failed_selector_text_;
   }
 
-  std::string selector_key_;
   encoder::LynxCSSSelectorTuple selector_tuple_;
 
   /**
@@ -131,7 +130,6 @@ class CSSParseTokenGroup {
             }
           } else {
             // the new css ng logic
-            selector_key_ = selector;
             css::CSSParserContext context;
             css::CSSTokenizer tokenizer(selector);
             const auto parser_tokens = tokenizer.TokenizeToEOF();
@@ -141,11 +139,10 @@ class CSSParseTokenGroup {
             size_t flattened_size =
                 css::CSSSelectorParser::FlattenedSize(selector_vector);
             if (selector_vector.empty() || flattened_size == 0) {
-              LOGE("CSS selector parse failed, ignore: " << selector_key_);
               ReportSelectorParseFailed(selector);
               return;
             }
-            selector_tuple_.selector_key = selector_key_;
+            selector_tuple_.selector_key = selector;
             selector_tuple_.flattened_size = flattened_size;
             selector_tuple_.selector_arr =
                 std::make_unique<css::LynxCSSSelector[]>(flattened_size);
