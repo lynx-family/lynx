@@ -2451,7 +2451,7 @@ public class LynxInsetRects : LynxInsetGeometry {
 
 public class LynxInsetState : NSObject {
   public LynxInsetGeometry* LynxInsetState::geometry geometry;
-  public NSNumber* LynxInsetState::visible visible;
+  public NSNumber* LynxInsetState::insetVisible insetVisible;
   public instancetype LynxInsetState::NS_UNAVAILABLE();
   public instancetype LynxInsetState::initWithGeometry:visible:(LynxInsetGeometry *geometry,[visible] nullable NSNumber *visible);
 }

@@ -153,13 +153,13 @@ static void RequireInset(BOOL condition) {
   RequireInset(!visible || CFGetTypeID((__bridge CFTypeRef)visible) == CFBooleanGetTypeID());
   if (self = [super init]) {
     _geometry = geometry;
-    _visible = [visible copy];
+    _insetVisible = [visible copy];
   }
   return self;
 }
 - (NSDictionary*)payload {
   NSMutableDictionary* value = [@{@"geometry" : [_geometry payload]} mutableCopy];
-  if (_visible) value[@"visible"] = _visible;
+  if (_insetVisible) value[@"visible"] = _insetVisible;
   return [value copy];
 }
 @end
