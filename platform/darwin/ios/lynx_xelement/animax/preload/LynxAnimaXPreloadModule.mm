@@ -6,6 +6,7 @@
 
 #import <AnimaX/AnimaXContext.h>
 #import <AnimaX/AnimaXPlayer.h>
+#import <Lynx/LynxConfig.h>
 #import <Lynx/LynxContext+Internal.h>
 #import <Lynx/LynxContextModule.h>
 #import <Lynx/LynxEnv+Internal.h>
@@ -118,6 +119,13 @@ class PreloadRuntimeListener : public lynx::runtime::RuntimeLifecycleListenerDel
 
 }  // namespace
 
+// The standard per-page NativeModule factory creates this entry lazily,
+// including pages sharing a JavaScript runtime through LynxGroup. A
+// LynxViewGroup factory with shared modules cannot create a LynxContextModule,
+// so those pages have no AnimaXPreload.
+@interface LynxAnimaXPreloadInitModule : NSObject <LynxContextModule>
+@end
+
 @interface LynxAnimaXPreloadModule () {
   __weak LynxContext *_lynxContext;
   BOOL _observingDestroyed;
@@ -131,6 +139,10 @@ class PreloadRuntimeListener : public lynx::runtime::RuntimeLifecycleListenerDel
 @end
 
 @implementation LynxAnimaXPreloadModule
+
++ (void)registerNativeModuleToConfig:(LynxConfig *)config {
+  [config registerModule:LynxAnimaXPreloadInitModule.class];
+}
 
 + (instancetype)moduleForContext:(LynxContext *)context {
   if (!context) return nil;
@@ -352,10 +364,6 @@ static void EnsurePageReady(LynxContext *context, LynxCallbackBlock callback) {
   }];
 }
 
-// The standard per-page NativeModule factory creates this entry lazily,
-// including pages sharing a JavaScript runtime through LynxGroup.
-@interface LynxAnimaXPreloadInitModule : NSObject <LynxContextModule>
-@end
 @implementation LynxAnimaXPreloadInitModule {
   __weak LynxContext *_context;
 }
@@ -371,21 +379,5 @@ static void EnsurePageReady(LynxContext *context, LynxCallbackBlock callback) {
 }
 - (void)ensureReady:(LynxCallbackBlock)callback {
   EnsurePageReady(_context, callback);
-}
-@end
-
-// Shared modules receive the calling page from the existing native bridge.
-// Never retain a default page here: each page still owns its own module and host.
-@interface LynxAnimaXSharedPreloadInitModule : NSObject <LynxModule>
-@end
-@implementation LynxAnimaXSharedPreloadInitModule
-+ (NSString *)name {
-  return @"AnimaXPreload";
-}
-+ (NSDictionary *)methodLookup {
-  return @{@"ensureReady" : NSStringFromSelector(@selector(ensureReady:callback:))};
-}
-- (void)ensureReady:(LynxContext *)context callback:(LynxCallbackBlock)callback {
-  EnsurePageReady(context, callback);
 }
 @end
