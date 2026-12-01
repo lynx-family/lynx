@@ -33,6 +33,8 @@ class BorderPainter {
   FloatRoundedRect GetBackgroundRoundedRect(const FloatRect& paint_rect) const;
 
  private:
+  struct BorderPath;
+
   bool IsBorderClip() const;
 
   static void SetupPaintDashPathEffect(Paint& paint, int length,
@@ -44,18 +46,15 @@ class BorderPainter {
   void PaintBorderSide(GraphicsCanvas* context, const FloatRect& border_rect,
                        const BordersData& borders_data,
                        bool is_outline = false) const;
-  void PaintSide(GraphicsCanvas* context, const FloatRect& border_rect,
-                 const BorderSide& side, const BordersData& borders_data,
-                 bool is_outline = false) const;
   void PaintOneBorderSide(GraphicsCanvas* context, const FloatRect& side_rect,
                           const BorderSide& side,
                           const BorderSide& relative_side1,
-                          const BorderSide& relative_side2, const GrPath& path,
+                          const BorderSide& relative_side2, BorderPath* path,
                           const BordersData& borders_data,
                           bool is_outline = false) const;
   void DrawBorderSideFromPath(GraphicsCanvas* context,
                               const FloatRect& border_rect,
-                              const GrPath& border_path, float thickness,
+                              BorderPath& border_path, float thickness,
                               const BorderSide& side, Color color,
                               BorderStyleType border_style,
                               bool is_outline = false) const;
@@ -75,20 +74,10 @@ class BorderPainter {
                                  Color, BorderStyleType, int adjacent_width1,
                                  int adjacent_width2, bool antialias = false);
 
-  static void DrawDashedOrDottedBoxSide(GraphicsCanvas* context, int x1, int y1,
-                                        int x2, int y2,
-                                        BorderSide::SideIndex side, Color,
-                                        int thickness, int length,
-                                        BorderStyleType, bool antialias);
   static void DrawDoubleBoxSide(GraphicsCanvas* context, int x1, int y1, int x2,
                                 int y2, int length, BorderSide::SideIndex side,
                                 Color, int thickness, int adjacent_width1,
                                 int adjacent_width2, bool antialias);
-  static void DrawRidgeOrGrooveBoxSide(GraphicsCanvas* context, int x1, int y1,
-                                       int x2, int y2,
-                                       BorderSide::SideIndex side, Color,
-                                       BorderStyleType, int adjacent_width1,
-                                       int adjacent_width2, bool antialias);
   static void DrawSolidBoxSide(GraphicsCanvas* context, int x1, int y1, int x2,
                                int y2, BorderSide::SideIndex side, Color,
                                int adjacent_width1, int adjacent_width2,
