@@ -10,6 +10,7 @@ import com.lynx.react.bridge.Callback
 import com.lynx.react.bridge.JavaOnlyMap
 import com.lynx.react.bridge.ReadableArray
 import com.lynx.react.bridge.ReadableMap
+import com.lynx.tasm.base.TraceEvent
 import com.lynx.tasm.behavior.LynxBehavior
 import com.lynx.tasm.behavior.LynxGeneratorName
 import com.lynx.tasm.behavior.LynxContext
@@ -58,17 +59,23 @@ open class LynxUIMap(context: LynxContext, params: Any?): UIGroup<LynxAbstractMa
     }
 
     override fun onAnimationNodeReady() {
+        TraceEvent.beginSection("LynxMap.onAnimationNodeReady")
         super.onAnimationNodeReady()
 
         if (mIsFirstAnimatedReady) {
+            TraceEvent.beginSection("LynxMap.initializeMapView")
             mView.initializeMapView(mLynxMapInitParams, this)
+            TraceEvent.endSection("LynxMap.initializeMapView")
         }
+        TraceEvent.beginSection("LynxMap.applyPendingProperties")
         mPriorityNodeReadyBlockArray.sortByDescending { it.mPriority }
 
         for (runnable in mPriorityNodeReadyBlockArray ) {
             runnable.mRunnable.run()
         }
         mPriorityNodeReadyBlockArray.clear()
+        TraceEvent.endSection("LynxMap.applyPendingProperties")
+        TraceEvent.endSection("LynxMap.onAnimationNodeReady")
     }
 
     override fun setNativeInteractionEnabled(enabled: Boolean) {
