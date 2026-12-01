@@ -123,12 +123,13 @@ bool SkPictureEmbedderViewSlice::can_rasterize() const {
   return analyzer.safe;
 }
 
-std::list<skity::Rect>
+std::vector<skity::Rect>
 SkPictureEmbedderViewSlice::searchNonOverlappingDrawnRects(
     const skity::Rect& query) const {
-  std::list<skity::Rect> result;
+  std::vector<skity::Rect> result;
   auto sk_result = rtree_->searchNonOverlappingDrawnRects(
       clay::ConvertSkityRectToSkRect(query));
+  result.reserve(sk_result.size());
   for (auto& rect : sk_result) {
     result.push_back(clay::ConvertSkRectToSkityRect(rect));
   }
@@ -222,13 +223,10 @@ bool SkityPictureEmbedderViewSlice::can_rasterize() const {
   return analyzer.safe;
 }
 
-std::list<skity::Rect>
+std::vector<skity::Rect>
 SkityPictureEmbedderViewSlice::searchNonOverlappingDrawnRects(
     const skity::Rect& query) const {
-  std::list<skity::Rect> result;
-  auto skity_result = picture_->SearchNonOverlappingDrawnRects(query);
-  result.insert(result.end(), skity_result.begin(), skity_result.end());
-  return result;
+  return picture_->SearchNonOverlappingDrawnRects(query);
 }
 
 void SkityPictureEmbedderViewSlice::render_into(skity::Canvas* canvas) {

@@ -102,7 +102,7 @@ void PictureLayer::Diff(DiffContext* context, const Layer* old_layer) {
   auto bounds = picture()->GetBounds();
 #endif  // ENABLE_SKITY
   context->AddLayerBounds(bounds);
-  context->SetLayerPaintRegion(this, context->CurrentSubtreeRegion());
+  context->SetCurrentLayerPaintRegion(this);
 }
 
 bool PictureLayer::Compare(DiffContext::Statistics& statistics,
@@ -132,22 +132,19 @@ bool PictureLayer::Compare(DiffContext::Statistics& statistics,
 void PictureLayer::Preroll(PrerollContext* context) {
   context->has_running_picture_animation = HasAnimationRunning();
 
-  std::function<void(bool)> decode_callback =
-      [self = weak_factory_.GetWeakPtr(),
-       request_new_frame = context->request_new_frame](bool success) {
-        if (self && !self->is_empty()) {
-          request_new_frame();
-        }
-      };
-
-#ifndef ENABLE_SKITY
-// TODO(feiyue.1998): Support lazy image logic in skia.
-#else
+#ifdef ENABLE_SKITY
   if (has_lazy_image_) {
-    has_lazy_image_ = clay::SkityLazyImageTraveller::Traversal(picture().get(),
-                                                               decode_callback);
+    std::function<void(bool)> decode_callback =
+        [self = weak_factory_.GetWeakPtr(),
+         request_new_frame = context->request_new_frame](bool success) {
+          if (self && !self->is_empty()) {
+            request_new_frame();
+          }
+        };
+    has_lazy_image_ =
+        SkityLazyImageTraveller::Traversal(picture().get(), decode_callback);
   }
-#endif  // ENABLE_SKITY
+#endif
 
   context->has_deferred_image = has_lazy_image_;
 

@@ -9,9 +9,9 @@
 #define CLAY_FLOW_DIFF_CONTEXT_H_
 
 #include <functional>
-#include <map>
 #include <memory>
 #include <optional>
+#include <unordered_map>
 #include <vector>
 
 #include "base/include/fml/macros.h"
@@ -40,8 +40,9 @@ struct Damage {
   skity::Rect buffer_damage;
 };
 
-// Layer Unique Id to PaintRegion
-using PaintRegionMap = std::map<uint64_t, PaintRegion>;
+// Paint order is stored in PaintRegion's rectangle list. The per-frame index
+// is only accessed by layer ID.
+using PaintRegionMap = std::unordered_map<uint64_t, PaintRegion>;
 
 // Tracks state during tree diffing process and computes resulting damage
 class DiffContext {
@@ -162,10 +163,15 @@ class DiffContext {
   // retained layer instance can possibly paint in different locations depending
   // on ancestor layers.
   void SetLayerPaintRegion(const Layer* layer, const PaintRegion& region);
+  void SetCurrentLayerPaintRegion(const Layer* layer);
 
   // Retrieves the paint region associated with specified layer and previous
   // frame layer tree.
   PaintRegion GetOldLayerPaintRegion(const Layer* layer) const;
+
+  // The previous frame's map outlives this diff. Borrow its region when the
+  // caller only needs to inspect or copy it into the current frame.
+  const PaintRegion& BorrowOldLayerPaintRegion(const Layer* layer) const;
 
   uint64_t retained_preroll_generation() const {
     return retained_preroll_generation_;

@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <utility>
 
 #include "base/include/closure.h"
@@ -438,9 +439,9 @@ RasterStatus Rasterizer::DrawToSurfaceUnsafe(
       frame_timings_recorder->RecordRasterStart(fml::TimePoint::Now());
     }
 
-    std::unique_ptr<FrameDamage> damage;
+    std::optional<FrameDamage> damage;
     if (frame->framebuffer_info().supports_partial_repaint) {
-      damage = std::make_unique<FrameDamage>();
+      damage.emplace();
       if (frame->framebuffer_info().existing_damage) {
         damage->SetPreviousLayerTree(last_layer_tree_.get());
         damage->AddAdditionalDamage(*frame->framebuffer_info().existing_damage);
@@ -480,7 +481,7 @@ RasterStatus Rasterizer::DrawToSurfaceUnsafe(
       frame_timings_recorder->RecordFrameTime(FrameTimingKey::kRasterStart);
     }
     RasterStatus raster_status = compositor_frame->Raster(
-        layer_tree, ignore_raster_cache, damage.get(),
+        layer_tree, ignore_raster_cache, damage ? &*damage : nullptr,
         Color::kTransparent().Value(), [&] {
           frame->Prepare(damage ? damage->GetBufferDamage() : std::nullopt);
         });

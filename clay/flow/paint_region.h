@@ -8,6 +8,7 @@
 #define CLAY_FLOW_PAINT_REGION_H_
 
 #include <memory>
+#include <utility>
 #include <vector>
 
 #include "clay/fml/logging.h"
@@ -32,7 +33,7 @@ class PaintRegion {
   PaintRegion(std::shared_ptr<std::vector<skity::Rect>> rects, size_t from,
               size_t to, bool has_readback, bool has_drawable_image,
               bool has_animation, bool has_deferred_image)
-      : rects_(rects),
+      : rects_(std::move(rects)),
         from_(from),
         to_(to),
         has_readback_(has_readback),

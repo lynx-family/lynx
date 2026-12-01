@@ -54,7 +54,7 @@ void ImageFilterLayer::Diff(DiffContext* context, const Layer* old_layer) {
     }
   }
   DiffChildren(context, prev);
-  context->SetLayerPaintRegion(this, context->CurrentSubtreeRegion());
+  context->SetCurrentLayerPaintRegion(this);
 }
 
 void ImageFilterLayer::Preroll(PrerollContext* context) {

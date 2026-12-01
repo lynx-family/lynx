@@ -45,7 +45,12 @@ class Data4x4 : public MatrixClipTracker::Data {
   bool mapRect(const skity::Rect& rect, skity::Rect* mapped) const override {
     return m44_.MapRect(mapped, rect);
   }
-  bool canBeInverted() const override { return m44_.Invert(nullptr); }
+  bool canBeInverted() const override {
+    // Translation cannot make a matrix singular. Most clipped siblings share
+    // this case; avoid constructing an inverse just to discard it.
+    return (m44_.GetScaleX() == 1.f && m44_.OnlyTranslate()) ||
+           m44_.Invert(nullptr);
+  }
 
  protected:
   bool has_perspective() const override;
