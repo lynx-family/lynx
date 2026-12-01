@@ -29,8 +29,6 @@ namespace {
 static constexpr uint32_t kTypedTemplateRootChildSlotIndex = 0;
 static constexpr const char kComponentAtIndexAttribute[] = "component-at-index";
 static constexpr const char kEnqueueComponentAttribute[] = "enqueue-component";
-static constexpr const char kComponentAtIndexesAttribute[] =
-    "component-at-indexes";
 static constexpr const char kListItemKey[] = "item-key";
 
 void SetListTemplateCallbackAttribute(lepus::Value* target,
@@ -47,8 +45,7 @@ void SetListTemplateCallbackAttribute(lepus::Value* target,
 
 bool IsListTemplateCallbackAttribute(const base::String& key) {
   return key.IsEqual(kComponentAtIndexAttribute) ||
-         key.IsEqual(kEnqueueComponentAttribute) ||
-         key.IsEqual(kComponentAtIndexesAttribute);
+         key.IsEqual(kEnqueueComponentAttribute);
 }
 
 // Enumerates native logical children without materializing their roots.
@@ -132,12 +129,11 @@ void ListElementTemplateInstance::visitor(void* rt, void* mark_func,
       mark(runtime, WRAP_AS_JS_VALUE(callback.value()), trace_tool);
     }
   };
-  // Mark the three JS functions referenced by this List ET. The GC does not
+  // Mark the JS callbacks referenced by this List ET. The GC does not
   // automatically scan C++ member fields, and CopyWeakValue() does not create
   // an independent strong reference to the callbacks.
   mark_callback(component_at_index_);
   mark_callback(enqueue_component_);
-  mark_callback(component_at_indexes_);
   VisitRetainedItems(reuse_pool_, *this, rt, mark_func, trace_tool);
   VisitLogicalChildren(*this, rt, mark_func, trace_tool);
 }
@@ -164,11 +160,6 @@ void ListElementTemplateInstance::SetAttributes(
     SetListTemplateCallbackAttribute(
         &enqueue_component_,
         attributes.GetProperty(BASE_STATIC_STRING(kEnqueueComponentAttribute)));
-  }
-  if (attributes.Contains(BASE_STATIC_STRING(kComponentAtIndexesAttribute))) {
-    SetListTemplateCallbackAttribute(&component_at_indexes_,
-                                     attributes.GetProperty(BASE_STATIC_STRING(
-                                         kComponentAtIndexesAttribute)));
   }
 
   // Exclude callbacks from ordinary attributes so the base class does not store

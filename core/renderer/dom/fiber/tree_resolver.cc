@@ -16,7 +16,6 @@
 #include "core/renderer/dom/element_manager.h"
 #include "core/renderer/dom/fiber/component_element.h"
 #include "core/renderer/dom/fiber/image_element.h"
-#include "core/renderer/dom/fiber/list_element.h"
 #include "core/renderer/dom/fiber/none_element.h"
 #include "core/renderer/dom/fiber/page_element.h"
 #include "core/renderer/dom/fiber/raw_text_element.h"
@@ -291,19 +290,6 @@ void SyncJSEventListenersAfterAttach(Element* element) {
   }
 }
 
-bool ApplyTemplateListCallbackAttribute(Element* element,
-                                        const base::String& key,
-                                        const lepus::Value& value) {
-  if (!ListElement::IsTemplateCallbackAttribute(key)) {
-    return false;
-  }
-  if (element != nullptr && element->is_list()) {
-    static_cast<ListElement*>(element)->ApplyTemplateCallbackAttribute(key,
-                                                                       value);
-  }
-  return true;
-}
-
 bool ApplyTemplateDataAttribute(Element* element, const base::String& key,
                                 const lepus::Value& value) {
   base::String data_name;
@@ -344,12 +330,6 @@ void ApplyTemplateAttributeValue(Element* element, const base::String& key,
     return;
   }
   if (ApplySpecialTemplateAttribute(element, key, value)) {
-    return;
-  }
-  // TODO: Remove this call once all list callbacks are managed directly by
-  // ListElementTemplateInstance and no longer need to be applied to
-  // ListElement.
-  if (ApplyTemplateListCallbackAttribute(element, key, value)) {
     return;
   }
   if (ApplyTemplateDataAttribute(element, key, value)) {
