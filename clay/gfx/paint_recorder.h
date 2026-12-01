@@ -19,7 +19,7 @@ class GraphicsCanvas;
 class PaintRecorder {
  public:
   explicit PaintRecorder(fml::RefPtr<GPUUnrefQueue> unref_queue)
-      : unref_queue_(unref_queue) {}
+      : unref_queue_(std::move(unref_queue)) {}
 
   PaintRecorder(const PaintRecorder&) = delete;
   ~PaintRecorder() = default;

@@ -123,6 +123,58 @@ TEST(GradientTest, CreateLinearGradientFromArray) {
   EXPECT_EQ(legacy_gradient->Direction(), LinearGradientDirection::kAngle);
 }
 
+TEST(GradientTest, ConicFlatAndAnglePairStops) {
+  constexpr uint32_t red = 0xffff0000u;
+  constexpr uint32_t blue = 0xff0000ffu;
+  auto numbers = [](std::initializer_list<float> values) {
+    Value::Array result;
+    for (float value : values) {
+      result.emplace_back(value);
+    }
+    return result;
+  };
+  auto expect_stop = [](const auto& stop, GradientPositionType type,
+                        float position, uint32_t color) {
+    EXPECT_EQ(stop.first.type, type);
+    EXPECT_FLOAT_EQ(stop.first.value, position);
+    EXPECT_EQ(stop.second.Value(), color);
+  };
+
+  Value::Array colors;
+  colors.emplace_back(red);
+  colors.emplace_back(blue);
+  Value::Array input;
+  input.emplace_back(0.f);
+  input.emplace_back(numbers({50, 1, 50, 1}));
+  input.emplace_back(std::move(colors));
+  input.emplace_back(numbers({25, 75}));
+
+  const auto flat = Gradient::CreateConic(input);
+  ASSERT_TRUE(flat.has_value());
+  const auto& flat_stops = flat->PositionColors();
+  ASSERT_EQ(flat_stops.size(), 4u);
+  const auto percent = GradientPositionType::kPercent;
+  expect_stop(flat_stops[0], percent, 0.25f, red);
+  expect_stop(flat_stops[1], percent, 0.75f, blue);
+  // Legacy flat input leaves the second half transparent at zero percent.
+  expect_stop(flat_stops[2], percent, 0.f, 0u);
+  expect_stop(flat_stops[3], percent, 0.f, 0u);
+
+  Value::Array pairs;
+  pairs.emplace_back(numbers({15, 90}));
+  pairs.emplace_back(numbers({180, 315}));
+  input.back() = Value(std::move(pairs));
+  const auto paired = Gradient::CreateConic(input);
+  ASSERT_TRUE(paired.has_value());
+  const auto& paired_stops = paired->PositionColors();
+  ASSERT_EQ(paired_stops.size(), 4u);
+  const auto angle = GradientPositionType::kNumber;
+  expect_stop(paired_stops[0], angle, 15.f, red);
+  expect_stop(paired_stops[1], angle, 90.f, red);
+  expect_stop(paired_stops[2], angle, 180.f, blue);
+  expect_stop(paired_stops[3], angle, 315.f, blue);
+}
+
 TEST(GradientTest, DirectionToPoints) {
   Gradient gradient;
   gradient.type_ = GradientType::kLinear;

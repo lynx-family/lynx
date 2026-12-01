@@ -29,6 +29,91 @@
 
 namespace clay {
 
+namespace {
+// Keep this painter copyable by value: a render object can wrap it in its
+// own painter. Each nested context receives just the remaining effects.
+struct CompositedPainter {
+  enum Effect {
+    kContainer = 1,
+    kOpacity = 2,
+    kColor = 4,
+    kBlur = 8,
+    kClip = 16
+  };
+  RenderObject* child;
+  unsigned effects = 0;
+
+  void operator()(PaintingContext& ctx, const FloatPoint& offset) const {
+    if (effects & kClip) {
+      const auto& clip = child->ClipPath();
+      if (auto rect = std::get_if<FloatRoundedRect>(&clip)) {
+        ctx.PushClipRRect(*rect, offset, Without(kClip));
+      } else if (auto path = std::get_if<GrPath>(&clip)) {
+        ctx.PushClipPath(*path, offset, Without(kClip));
+      }
+    } else if (effects & kBlur) {
+      float blur = GraphicsContext::ConvertRadiusToSigma(child->BlurRadius());
+      ctx.PushImageFilter(
+          std::make_shared<BlurImageFilter>(blur, blur, TileMode::kDecal),
+          offset, Without(kBlur));
+    } else if (effects & kColor) {
+      float matrix[20];
+      std::copy_n(child->ColorFilterMatrix().data(), 20, matrix);
+      ctx.PushColorFilter(ColorFilter::MakeMatrix(matrix), offset,
+                          Without(kColor));
+    } else if (effects & kOpacity) {
+      int alpha =
+          child->HasOpacity() ? static_cast<int>(child->Opacity() * 255) : 255;
+      ctx.PushOpacity(alpha, offset, Without(kOpacity));
+    } else if (effects & kContainer) {
+      if (child->IsExternalView()) {
+        auto* view = static_cast<RenderExternalView*>(child);
+        ctx.PushExternalContainer(view->element_id(), Without(kContainer),
+                                  view->GetSize());
+      } else {
+        ctx.PushContainer(offset, Without(kContainer));
+      }
+    } else {
+      child->PaintWithContext(ctx, offset);
+    }
+  }
+
+  CompositedPainter Without(Effect effect) const {
+    return {child, effects & ~effect};
+  }
+};
+
+PaintingContextCallback MakeCompositedPainter(RenderObject* child) {
+  auto paint_child = [child](PaintingContext& ctx, const FloatPoint& offset) {
+    child->PaintWithContext(ctx, offset);
+  };
+  if (!child->CanDisplay()) {
+    return paint_child;
+  }
+
+  unsigned effects = 0;
+  if (child->IsRepaintBoundary() && !child->GetContainerLayer()) {
+    effects |= CompositedPainter::kContainer;
+  }
+  if (child->HasOpacity() || child->HasOpacityRasterAnimation()) {
+    effects |= CompositedPainter::kOpacity;
+  }
+  if (child->HasColorFilter()) {
+    effects |= CompositedPainter::kColor;
+  }
+  if (child->HasBlur()) {
+    effects |= CompositedPainter::kBlur;
+  }
+  if (child->HasClipPath()) {
+    effects |= CompositedPainter::kClip;
+  }
+  if (!effects) {
+    return child->FixupPainterIfNeeded(paint_child);
+  }
+  return child->FixupPainterIfNeeded(CompositedPainter{child, effects});
+}
+}  // namespace
+
 // static
 void PaintingContext::RepaintCompositedChild(
     RenderObject* child, fml::RefPtr<GPUUnrefQueue> unref_queue,
@@ -42,76 +127,7 @@ void PaintingContext::RepaintCompositedChild(
     child->SetLayer(std::unique_ptr<PendingContainerLayer>(layer));
   }
 
-  // TODO(jinsong): Refactor PushXXX to make it easier to create
-  // PendingEffectLayer.
-  std::function<void(PaintingContext&, const FloatPoint&)> painter =
-      [child](PaintingContext& ctx, const FloatPoint& offset) {
-        child->PaintWithContext(ctx, offset);
-      };
-  if (child->CanDisplay()) {
-    // PendingContainerLayer is used to contain all content layers of this
-    // render object.
-    if (child->IsRepaintBoundary() && !child->GetContainerLayer()) {
-      painter = [old_painter = painter, child](PaintingContext& ctx,
-                                               const FloatPoint& offset) {
-        if (child->IsExternalView()) {
-          // The ExternalView has different render backing , so we need to
-          // create a new contianer layer to update it
-          auto renderer = static_cast<RenderExternalView*>(child);
-          skity::Vec2 size = renderer->GetSize();
-          ctx.PushExternalContainer(renderer->element_id(), old_painter, size);
-        } else {
-          ctx.PushContainer(offset, old_painter);
-        }
-      };
-    }
-
-    if (child->HasOpacity() || child->HasOpacityRasterAnimation()) {
-      painter = [child, old_painter = painter](PaintingContext& ctx,
-                                               const FloatPoint& offset) {
-        int alpha = 255;
-        if (child->HasOpacity()) {
-          // Convert opacity[0, 1.0] to alpha[0, 255].
-          alpha = static_cast<int>(child->Opacity() * 255);
-        }
-        ctx.PushOpacity(alpha, offset, old_painter);
-      };
-    }
-
-    if (child->HasColorFilter()) {
-      painter = [child, old_painter = painter](PaintingContext& ctx,
-                                               const FloatPoint& offset) {
-        float m[20];
-        // Get the matrix from SkColorMatrix.
-        std::copy_n(child->ColorFilterMatrix().data(), 20, m);
-
-        auto v = ColorFilter::MakeMatrix(m);
-        ctx.PushColorFilter(v, offset, old_painter);
-      };
-    }
-
-    if (child->HasBlur()) {
-      painter = [child, old_painter = painter](PaintingContext& ctx,
-                                               const FloatPoint& offset) {
-        float blur = GraphicsContext::ConvertRadiusToSigma(child->BlurRadius());
-        auto blur_filter =
-            std::make_shared<BlurImageFilter>(blur, blur, TileMode::kDecal);
-        ctx.PushImageFilter(blur_filter, offset, old_painter);
-      };
-    }
-    if (child->HasClipPath()) {
-      painter = [child, old_painter = painter](PaintingContext& ctx,
-                                               const FloatPoint& offset) {
-        auto& clip_path = child->ClipPath();
-        if (auto ptr = std::get_if<FloatRoundedRect>(&clip_path)) {
-          ctx.PushClipRRect(*ptr, offset, old_painter);
-        } else if (auto ptr = std::get_if<GrPath>(&clip_path)) {
-          ctx.PushClipPath(*ptr, offset, old_painter);
-        }
-      };
-    }
-    painter = child->FixupPainterIfNeeded(painter);
-  }
+  auto painter = MakeCompositedPainter(child);
 
   PaintingContext child_context(layer, child, unref_queue);
   // Inherit valid CacheStrategy from parent_context or from render object.
@@ -237,7 +253,7 @@ void PaintingContext::RepaintCompositedChild(
 PaintingContext::PaintingContext(PendingContainerLayer* layer,
                                  RenderObject* object,
                                  fml::RefPtr<GPUUnrefQueue> unref_queue)
-    : graphics_context_(unref_queue),
+    : graphics_context_(std::move(unref_queue)),
       render_object_(object),
       container_layer_(layer) {
   FML_DCHECK(render_object_);

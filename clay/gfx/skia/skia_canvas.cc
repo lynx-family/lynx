@@ -245,7 +245,7 @@ SkiaRecorderCanvas::SkiaRecorderCanvas(const skity::Rect& bounds,
                                        fml::RefPtr<GPUUnrefQueue> unref_queue)
     : picture_recorder_(std::make_unique<SkPictureRecorder>()),
       rtree_factory_(std::make_unique<SkRTreeFactory>()),
-      unref_queue_(unref_queue) {
+      unref_queue_(std::move(unref_queue)) {
   picture_recorder_->beginRecording(ConvertSkityRectToSkRect(bounds),
                                     rtree_factory_.get());
   canvas_ = picture_recorder_->getRecordingCanvas();
