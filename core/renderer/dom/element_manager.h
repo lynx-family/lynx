@@ -1619,7 +1619,7 @@ class ElementManager : public LayoutScheduler::LayoutSchedulerImpl {
   // Animation proxy class
   std::shared_ptr<ElementVsyncProxy> element_vsync_proxy_;
   // Capture once per page so experiment updates cannot interrupt resume.
-  bool enable_pause_element_vsync_in_background_{true};
+  bool enable_pause_element_vsync_in_background_{false};
   bool animation_vsync_stopped_{false};
   bool element_vsync_paused_{false};
 
