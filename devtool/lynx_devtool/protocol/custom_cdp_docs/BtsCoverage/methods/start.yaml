@@ -1,0 +1,38 @@
+summary: Starts an explicit local recording of QuickJS background JavaScript coverage.
+parameters: []
+returns:
+  - name: recordingId
+    type: string
+    description: Identity required to safely stop or recover this recording.
+  - name: started
+    type: boolean
+    description: True after QuickJS script evaluations can join this recording.
+  - name: thread
+    type: string
+    description: Always background.
+  - name: runtime
+    type: string
+    description: Always quickjs.
+events: []
+notes:
+  - Send to the global DevTool session with session ID -1 before creating the page.
+  - Only scripts evaluated after start are instrumented, including new evaluations on existing runtimes. Open or reload the target page after start to measure startup scripts.
+  - QuickJS background JavaScript includes page runtimes and shared background runtimes. Host Script, main-thread JavaScript, and other engines are excluded.
+  - Local recording does not modify online sampling or submit telemetry. Evaluation prefers retained source to cached bytecode and saves the exact evaluated UTF-8 source.
+  - Bytecode-only scripts run normally but are reported as unsupported with data loss because their source and instrumentation are unavailable.
+  - Requires an Inspector build with QuickJS. DevTool or debug mode must be enabled when the request arrives. Repeated start while recording or stopping returns a CDP error.
+  - The exported JSON, including source and coverage, is limited to 128 MiB. Each recording can include at most 256 runtimes and 4096 evaluations. Individual sources are limited to 8 MiB. Limits produce partial captures with dataLossOccurred.
+  - Instrumented functions retain their coverage overhead while alive. PrimJS coverage archives remain until the shared VM is destroyed; ending a recording releases the local controller buffers but does not clear VM archives. Subsequent evaluations use the normal cache path again.
+examples:
+  - title: Start before opening a page
+    request:
+      id: 1
+      method: BtsCoverage.start
+      params: {}
+    response:
+      id: 1
+      result:
+        recordingId: '1789036800000-1'
+        started: true
+        thread: background
+        runtime: quickjs
