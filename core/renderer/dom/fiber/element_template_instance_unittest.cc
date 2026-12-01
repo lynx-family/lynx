@@ -4418,7 +4418,6 @@ TEST_P(ElementTemplateInstanceTest,
           'data-label': label,
           'component-at-index': function() {},
           'enqueue-component': function() {},
-          'component-at-indexes': function() {},
           'main-thread:bindscroll': {type: 'worklet', value: globalThis.scrollCtx},
           'main-thread:gesture': {
             type: 'gesture',
@@ -4454,7 +4453,6 @@ TEST_P(ElementTemplateInstanceTest,
     ASSERT_TRUE(stored_attrs.IsTable());
     EXPECT_TRUE(stored_attrs.GetProperty("component-at-index").IsEmpty());
     EXPECT_TRUE(stored_attrs.GetProperty("enqueue-component").IsEmpty());
-    EXPECT_TRUE(stored_attrs.GetProperty("component-at-indexes").IsEmpty());
     EXPECT_TRUE(stored_attrs.GetProperty("main-thread:bindscroll")
                     .GetProperty("value")
                     .IsJSValue());

@@ -24,7 +24,7 @@ class ListElementTemplateInstance : public ElementTemplateInstance {
 
   ~ListElementTemplateInstance() override;
 
-  // Let the JS GC visit the three callbacks held by this List ET.
+  // Let the JS GC visit the callbacks held by this List ET.
   // These member references keep callbacks alive only while the GC can reach
   // this List ET from a live object.
   void visitor(void* rt, void* mark_func, uint64_t trace_tool) override;
@@ -89,7 +89,6 @@ class ListElementTemplateInstance : public ElementTemplateInstance {
   // through visitor().
   lepus::Value component_at_index_{};
   lepus::Value enqueue_component_{};
-  lepus::Value component_at_indexes_{};
   // Pool owned by this List, managing sign ownership and recycling eligibility
   // grouped by template type plus reuse-identifier.
   ListElementTemplateReusePool reuse_pool_;
