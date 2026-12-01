@@ -5,11 +5,17 @@
 #import <Foundation/Foundation.h>
 
 @class AnimaXPlayer;
+@class LynxConfig;
 @class LynxContext;
 
 // Page-owned initialization, allocated only by prepare or an AnimaX component.
 // Initialization never constructs resource services; loading requests do that.
 @interface LynxAnimaXPreloadModule : NSObject
+
+// Registers the AnimaXPreload native module in config. Intended to be called by
+// name from a LynxServiceExtensionProtocol implementation in onLynxViewSetup,
+// before the page sets up its module factory. Creates no module or host.
++ (void)registerNativeModuleToConfig:(LynxConfig *)config;
 
 + (instancetype)moduleForContext:(LynxContext *)context;
 // Main only. Composition player state for the AnimaX component, which reaches
