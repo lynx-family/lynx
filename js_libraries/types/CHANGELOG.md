@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## Unreleased
+
+- Add the `harmony-use-foreground-filter` boolean attribute for isolating CSS filters from the backdrop on HarmonyOS API 21 and later.
+
 ## 4.4.7
 
 - Add `text-spacing-trim` CSS typings.

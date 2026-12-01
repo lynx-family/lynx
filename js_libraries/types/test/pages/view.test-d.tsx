@@ -48,6 +48,9 @@ let a;
   <view flatten={false} />;
   assertType<boolean | undefined>(a as IntrinsicElements['view']['flatten']);
 
+  <view harmony-use-foreground-filter={true} />;
+  expectTypeOf<IntrinsicElements['view']['harmony-use-foreground-filter']>().toEqualTypeOf<boolean | undefined>();
+
   <view overlap={true} />;
   assertType<boolean | undefined>(a as IntrinsicElements['view']['overlap']);
 
