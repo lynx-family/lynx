@@ -18,7 +18,7 @@ namespace runtime {
 namespace js {
 class ModuleFactoryAndroid
     : public NativeModuleFactory,
-      std::enable_shared_from_this<ModuleFactoryAndroid> {
+      public std::enable_shared_from_this<ModuleFactoryAndroid> {
  public:
   static std::shared_ptr<ModuleFactoryAndroid> CreateOrReuse(
       JNIEnv* env, jobject moduleFactory);
