@@ -531,7 +531,7 @@ class Shell final : public PlatformView::Delegate,
       std::shared_ptr<clay::ServiceManager> service_manager,
       const std::shared_ptr<ResourceCacheLimitCalculator>&
           resource_cache_limit_calculator,
-      const TaskRunners& task_runners, Settings settings,
+      const TaskRunners& task_runners, Settings& settings,
       const Shell::CreateCallback<PlatformView>& on_create_platform_view,
       const Shell::CreateCallbackFnPtr<Rasterizer>& on_create_rasterizer,
       const EngineCreateCallback& on_create_engine, bool is_gpu_disabled);
@@ -541,7 +541,7 @@ class Shell final : public PlatformView::Delegate,
       const TaskRunners& task_runners,
       const std::shared_ptr<ResourceCacheLimitCalculator>&
           resource_cache_limit_calculator,
-      Settings settings,
+      Settings& settings,
       const CreateCallback<PlatformView>& on_create_platform_view,
       const CreateCallbackFnPtr<Rasterizer>& on_create_rasterizer,
       const EngineCreateCallback& on_create_engine, bool is_gpu_disabled);
