@@ -2,6 +2,18 @@
 
 This document provides instructions for building the Lynx Explorer Android app from source. If you just want to try out Lynx, you can download the pre-built APK from the releases page instead.
 
+## Transfer playground
+
+Append `transferPlayground=true` to the URL of a Lynx bundle that registers
+Transfer components. Enter a registered component name and optional **Initial props**
+(JSON object), then select **Create instance**. All instances share the loaded LynxView.
+Under **Instances**, choose an instance and edit **Selected instance props**, which
+starts with its last applied JSON. Both **Update props** and **Reload** replace the
+entire props object: **Update props** keeps component state, while **Reload** resets
+it. **Remove** releases the selected instance. The
+same playground works with the chat and first-frame examples in
+`lynx-stack/examples/react-transfer`.
+
 ## System Requirements
 
 - 100GB or more of disk space
