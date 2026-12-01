@@ -67,6 +67,9 @@ struct LynxResourceRequest {
   // TODO(nihao.royal): used by lazy bundle now, need to be removed in long
   // term.
   bool request_in_current_thread = true;
+
+  // Frame identity is independent of the resource type used to route requests.
+  bool is_frame = false;
 };
 
 struct LynxResourceResponse {

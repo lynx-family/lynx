@@ -37,6 +37,7 @@ TEST(LazyBundleLoaderTest, LoadFrameLynxML) {
         override {
       requested = true;
       EXPECT_EQ(request.type, pub::LynxResourceType::kLazyBundle);
+      EXPECT_TRUE(request.is_frame);
       EXPECT_FALSE(request.request_in_current_thread);
       pub::LynxResourceResponse response;
       response.data.assign(source_.begin(), source_.end());
@@ -57,6 +58,29 @@ TEST(LazyBundleLoaderTest, LoadFrameLynxML) {
   EXPECT_EQ(bundle->url_, url);
   EXPECT_TRUE(bundle->GetPageConfig()->GetEnableFiberArch());
   EXPECT_NE(bundle->GetContextBundle(), nullptr);
+}
+
+TEST(LazyBundleLoaderTest, LazyBundleRequestDoesNotAcquireFrameIdentity) {
+  class ResourceLoader : public pub::LynxResourceLoader {
+   public:
+    bool requested = false;
+
+   protected:
+    void LoadResourceInternal(
+        const pub::LynxResourceRequest& request,
+        base::MoveOnlyClosure<void, pub::LynxResourceResponse&> callback)
+        override {
+      requested = true;
+      EXPECT_EQ(request.type, pub::LynxResourceType::kLazyBundle);
+      EXPECT_FALSE(request.is_frame);
+      pub::LynxResourceResponse response{.err_code = -1};
+      callback(response);
+    }
+  };
+  auto resources = std::make_shared<ResourceLoader>();
+  auto loader = std::make_shared<LazyBundleLoader>(resources);
+  loader->FetchBundle({"https://example.com/component"});
+  EXPECT_TRUE(resources->requested);
 }
 
 // Test that pre-registered bundle can be retrieved via GetTemplateBundle

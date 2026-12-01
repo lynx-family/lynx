@@ -22,13 +22,16 @@ class TemplateResourceCallback extends GuardedResourceCallback {
   private final long mResponseHandler;
   private final LynxInfoReportHelper mReportHelper;
   private final LynxResourceRequest.LynxResourceType mResourceType;
+  private final boolean mIsFrame;
 
   public TemplateResourceCallback(String url, long responseHandler,
-      LynxInfoReportHelper reportHelper, LynxResourceRequest.LynxResourceType resourceType) {
+      LynxInfoReportHelper reportHelper, LynxResourceRequest.LynxResourceType resourceType,
+      boolean isFrame) {
     super(url);
     mResponseHandler = responseHandler;
     mReportHelper = reportHelper;
     mResourceType = resourceType;
+    mIsFrame = isFrame;
   }
 
   public LynxResourceRequest.LynxResourceType getResourceType() {
@@ -42,18 +45,19 @@ class TemplateResourceCallback extends GuardedResourceCallback {
     }
 
     // Report only when loading async component data success
-    final boolean dataValid = data != null && data.length > 0;
+    final boolean dataValid =
+        (data != null && data.length > 0) || (buffer != null && buffer.capacity() > 0);
     final boolean bundleValid = bundle != null && bundle.isValid();
     if (success && (dataValid || bundleValid) && mReportHelper != null) {
       mReportHelper.reportLynxCrashContext(LynxInfoReportHelper.KEY_ASYNC_COMPONENT_URL, mUrl);
     }
 
-    // verify only when data valid.
-    if (success && !bundleValid && dataValid) {
+    // Non-binary frame sources are parsed as LynxML by the native loader.
+    if (success && !bundleValid && dataValid
+        && (!mIsFrame || LynxResourceLoader.nativeIsValidBinary(data, buffer))) {
       ILynxSecurityService securityService =
           LynxServiceCenter.inst().getService(ILynxSecurityService.class);
       if (securityService != null) {
-        // TODO(zhoupeng.z): add new TASM type for frame
         final ILynxSecurityService.LynxTasmType tasmType =
             mResourceType == LynxResourceRequest.LynxResourceType.LynxResourceTypeTemplate
             ? ILynxSecurityService.LynxTasmType.TYPE_TEMPLATE
