@@ -3,6 +3,7 @@
 // LICENSE file in the root directory of this source tree.
 #include "clay/ui/resource/image_fetcher.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -121,13 +122,15 @@ uint64_t ImageFetcher::FetchImage(const std::string& original_url, bool is_svg,
   // checks whether a cached image can satisfy the requested size.
   std::string request_key = trimmed_url;
   if (decode_size && !decode_size->IsZero()) {
-    request_key += "\x1f" + std::to_string(decode_size->width()) + "x" +
-                   std::to_string(decode_size->height());
+    request_key.push_back('\x1f');
+    request_key += std::to_string(decode_size->width());
+    request_key.push_back('x');
+    request_key += std::to_string(decode_size->height());
   }
-  image_callback_map_.insert({request_key, {fetch_id, callback}});
-  fetch_request_map_.insert({fetch_id, request_key});
-  auto [it, inserted] = image_request_map_.try_emplace(
-      request_key, ImageRequest{base_identifier, decode_size, {}});
+  fetch_request_map_.emplace(fetch_id, request_key);
+  auto [it, inserted] =
+      image_request_map_.try_emplace(request_key, base_identifier, decode_size);
+  it->second.callbacks.emplace_back(fetch_id, callback);
   if (inserted) {
     std::weak_ptr<bool> lifetime = it->second.lifetime;
     if (is_svg) {
@@ -209,7 +212,6 @@ void ImageFetcher::ResumeDeferredDecode(uint64_t fetch_id, Size decode_size) {
   auto image = FindImageFromCache(std::hash<std::string>{}(base_identifier),
                                   base_identifier, decode_size);
   if (image) {
-    CancelRequestLoad(request_key);
     OnFetchFinish(request_key, image, true);
     return;
   }
@@ -230,7 +232,8 @@ void ImageFetcher::DecodeWhenReady(const std::string& request_key,
 
 void ImageFetcher::ImageRequest::ResolveDecodeSize(Size decode_size) {
   this->decode_size = decode_size;
-  if (auto pending = decode) {
+  // A synchronous completion can erase this request during the call.
+  if (auto pending = std::move(decode)) {
     pending(decode_size);
   }
 }
@@ -289,22 +292,27 @@ std::shared_ptr<skity::Image> ImageFetcher::LoadImage(const std::string& url) {
 void ImageFetcher::OnFetchFinish(const std::string& request_key,
                                  std::shared_ptr<BaseImage> image,
                                  bool hit_cache) {
-  url_loader_map_.erase(request_key);
-  image_request_map_.erase(request_key);
+  auto request = image_request_map_.find(request_key);
+  if (request == image_request_map_.end()) {
+    return;
+  }
+  auto callbacks = std::move(request->second.callbacks);
+  if (hit_cache) {
+    CancelRequestLoad(request_key);
+  } else {
+    url_loader_map_.erase(request_key);
+    image_request_map_.erase(request);
+  }
 
   if (image && !hit_cache) {
     image->SetUseSoftwareRendering(use_software_rendering_);
   }
 
-  std::vector<ImageCallback> callbacks;
-  auto range = image_callback_map_.equal_range(request_key);
-  for (auto it = range.first; it != range.second; ++it) {
-    fetch_request_map_.erase(it->second.first);
-    callbacks.emplace_back(std::move(it->second.second));
+  for (const auto& entry : callbacks) {
+    fetch_request_map_.erase(entry.first);
   }
-  image_callback_map_.erase(request_key);
-  for (const auto& callback : callbacks) {
-    callback(image ? image->NewInstance() : nullptr, hit_cache);
+  for (const auto& entry : callbacks) {
+    entry.second(image ? image->NewInstance() : nullptr, hit_cache);
   }
 }
 
@@ -318,20 +326,23 @@ void ImageFetcher::TryCancelAsyncFetch(const std::string& /*original_url*/,
   if (request_it == fetch_request_map_.end()) {
     return;
   }
-  const std::string request_key = request_it->second;
+  const std::string request_key = std::move(request_it->second);
   fetch_request_map_.erase(request_it);
-
-  auto range = image_callback_map_.equal_range(request_key);
-  for (auto it = range.first; it != range.second; ++it) {
-    if (it->second.first == fetch_id) {
-      image_callback_map_.erase(it);
-      break;
-    }
+  auto request = image_request_map_.find(request_key);
+  if (request == image_request_map_.end()) {
+    return;
+  }
+  auto& callbacks = request->second.callbacks;
+  auto it =
+      std::find_if(callbacks.begin(), callbacks.end(),
+                   [fetch_id](const auto& e) { return e.first == fetch_id; });
+  if (it != callbacks.end()) {
+    callbacks.erase(it);
   }
 
   // Cancel the loading only when the number of ImageCallbacks reaches
   // zero, because multiple ImageCallbacks may exist for the same request.
-  if (!image_callback_map_.count(request_key)) {
+  if (callbacks.empty()) {
     CancelRequestLoad(request_key);
   }
 }

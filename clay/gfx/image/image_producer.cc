@@ -7,6 +7,8 @@
 #include <algorithm>
 #include <future>
 #include <memory>
+#include <mutex>
+#include <optional>
 #include <utility>
 
 #include "base/include/closure.h"
@@ -301,33 +303,32 @@ void ImageProducer::FetchHardwareSVGImage() {
             svg_frame->SetGraphicsImage(
                 fml::MakeRefCounted<GpuGraphicsImageWrapper>(
                     std::move(gpu_object)));
-            fml::TaskRunner::RunNowOrPostTask(callback_runner, [weak, svg_frame,
-                                                                render_info] {
-              if (auto self = weak.lock()) {
-                // For deferred images, modifications to the frame can occur on
-                // either the UI thread or the raster thread, so locking is
-                // necessary to ensure safe access. For the ImageProducer, all
-                // public methods are accessed through the Image, and the Image
-                // already locks when accessing the ImageProducer. Therefore,
-                // most methods do not require additional locking. However, this
-                // piece of code is called by the ImageProducer's own member
-                // function via a post task, so it requires locking.
-                std::unique_ptr<std::lock_guard<std::recursive_mutex>> lock;
-                if (self->produce_context_.is_deferred) {
-                  lock =
-                      std::make_unique<std::lock_guard<std::recursive_mutex>>(
-                          *self->mutex_);
-                }
+            fml::TaskRunner::RunNowOrPostTask(
+                callback_runner, [weak, svg_frame, render_info] {
+                  if (auto self = weak.lock()) {
+                    // For deferred images, modifications to the frame can occur
+                    // on either the UI thread or the raster thread, so locking
+                    // is necessary to ensure safe access. For the
+                    // ImageProducer, all public methods are accessed through
+                    // the Image, and the Image already locks when accessing the
+                    // ImageProducer. Therefore, most methods do not require
+                    // additional locking. However, this piece of code is called
+                    // by the ImageProducer's own member function via a post
+                    // task, so it requires locking.
+                    std::optional<std::lock_guard<std::recursive_mutex>> lock;
+                    if (self->produce_context_.is_deferred) {
+                      lock.emplace(*self->mutex_);
+                    }
 
-                if (self->produce_context_.decode_callback) {
-                  self->produce_context_.decode_callback(true);
-                }
-                if (self->produce_context_.decode_with_priority &&
-                    self->produce_context_.upload_callback) {
-                  self->produce_context_.upload_callback(true);
-                }
-              }
-            });
+                    if (self->produce_context_.decode_callback) {
+                      self->produce_context_.decode_callback(true);
+                    }
+                    if (self->produce_context_.decode_with_priority &&
+                        self->produce_context_.upload_callback) {
+                      self->produce_context_.upload_callback(true);
+                    }
+                  }
+                });
           }
         });
   }
@@ -387,29 +388,28 @@ void ImageProducer::FetchSoftwareSVGImage() {
 #endif  // ENABLE_SKITY
             svg_frame->SetGraphicsImage(
                 fml::MakeRefCounted<CpuGraphicsImageWrapper>(image));
-            fml::TaskRunner::RunNowOrPostTask(callback_runner, [weak, svg_frame,
-                                                                render_info] {
-              if (auto self = weak.lock()) {
-                // For deferred images, modifications to the frame can occur on
-                // either the UI thread or the raster thread, so locking is
-                // necessary to ensure safe access. For the ImageProducer, all
-                // public methods are accessed through the Image, and the Image
-                // already locks when accessing the ImageProducer. Therefore,
-                // most methods do not require additional locking. However, this
-                // piece of code is called by the ImageProducer's own member
-                // function via a post task, so it requires locking.
-                std::unique_ptr<std::lock_guard<std::recursive_mutex>> lock;
-                if (self->produce_context_.is_deferred) {
-                  lock =
-                      std::make_unique<std::lock_guard<std::recursive_mutex>>(
-                          *self->mutex_);
-                }
+            fml::TaskRunner::RunNowOrPostTask(
+                callback_runner, [weak, svg_frame, render_info] {
+                  if (auto self = weak.lock()) {
+                    // For deferred images, modifications to the frame can occur
+                    // on either the UI thread or the raster thread, so locking
+                    // is necessary to ensure safe access. For the
+                    // ImageProducer, all public methods are accessed through
+                    // the Image, and the Image already locks when accessing the
+                    // ImageProducer. Therefore, most methods do not require
+                    // additional locking. However, this piece of code is called
+                    // by the ImageProducer's own member function via a post
+                    // task, so it requires locking.
+                    std::optional<std::lock_guard<std::recursive_mutex>> lock;
+                    if (self->produce_context_.is_deferred) {
+                      lock.emplace(*self->mutex_);
+                    }
 
-                if (self->produce_context_.decode_callback) {
-                  self->produce_context_.decode_callback(true);
-                }
-              }
-            });
+                    if (self->produce_context_.decode_callback) {
+                      self->produce_context_.decode_callback(true);
+                    }
+                  }
+                });
           }
         });
   }
@@ -828,9 +828,9 @@ void ImageProducer::OnFrameUploaded(const fml::RefPtr<SkImageHolder>& holder,
                                     bool result) {
   // holder can't be null
   FML_DCHECK(holder);
-  std::unique_ptr<std::lock_guard<std::recursive_mutex>> lock;
+  std::optional<std::lock_guard<std::recursive_mutex>> lock;
   if (produce_context_.is_deferred) {
-    lock = std::make_unique<std::lock_guard<std::recursive_mutex>>(*mutex_);
+    lock.emplace(*mutex_);
   }
 
   holder->MarkUploadResult(result);
@@ -856,9 +856,9 @@ void ImageProducer::OnFrameDecoded(const fml::RefPtr<SkImageHolder>& holder,
   // most methods do not require additional locking. However, the OnFrameDecoded
   // method is called by the ImageProducer's own member function via a post
   // task, so it requires locking.
-  std::unique_ptr<std::lock_guard<std::recursive_mutex>> lock;
+  std::optional<std::lock_guard<std::recursive_mutex>> lock;
   if (produce_context_.is_deferred && is_async) {
-    lock = std::make_unique<std::lock_guard<std::recursive_mutex>>(*mutex_);
+    lock.emplace(*mutex_);
   }
 
   if (use_texture_backend_) {

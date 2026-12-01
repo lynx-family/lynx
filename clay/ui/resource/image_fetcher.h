@@ -5,12 +5,12 @@
 #ifndef CLAY_UI_RESOURCE_IMAGE_FETCHER_H_
 #define CLAY_UI_RESOURCE_IMAGE_FETCHER_H_
 
-#include <map>
 #include <memory>
 #include <optional>
 #include <string>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 #include "clay/common/task_runners.h"
 #include "clay/gfx/geometry/size.h"
@@ -105,10 +105,10 @@ class ImageFetcher : public fml::RefCountedThreadSafe<ImageFetcher> {
   std::shared_ptr<ImageCache<BaseImage>> inactive_image_cache_;
   std::unordered_map<std::string, std::shared_ptr<ResourceLoader>>
       url_loader_map_;
-  std::multimap<std::string, std::pair<uint64_t, ImageCallback>>
-      image_callback_map_;
   std::unordered_map<uint64_t, std::string> fetch_request_map_;
   struct ImageRequest {
+    ImageRequest(const std::string& identifier, std::optional<Size> size)
+        : base_identifier(identifier), decode_size(size) {}
     void ResolveDecodeSize(Size decode_size);
     std::string base_identifier;
     std::optional<Size> decode_size;
@@ -116,6 +116,7 @@ class ImageFetcher : public fml::RefCountedThreadSafe<ImageFetcher> {
     // Expiring this token invalidates queued callbacks, including reused keys.
     std::shared_ptr<bool> lifetime = std::make_shared<bool>();
     std::function<void()> cancel = {};
+    std::vector<std::pair<uint64_t, ImageCallback>> callbacks;
   };
   std::unordered_map<std::string, ImageRequest> image_request_map_;
   bool use_software_rendering_ = false;

@@ -7,6 +7,8 @@
 #include <algorithm>
 #include <limits>
 #include <memory>
+#include <mutex>
+#include <optional>
 #include <utility>
 
 #include "base/include/closure.h"
@@ -153,9 +155,9 @@ Image::~Image() {
     ImageDataCache::GetInstance().ReleaseOrArchiveImageData(url_);
   }
 
-  std::unique_ptr<std::lock_guard<std::recursive_mutex>> lock;
+  std::optional<std::lock_guard<std::recursive_mutex>> lock;
   if (is_deferred_) {
-    lock = std::make_unique<std::lock_guard<std::recursive_mutex>>(*mutex_);
+    lock.emplace(*mutex_);
   }
 
   ResetAnimation();
@@ -187,9 +189,9 @@ void Image::SetRawData(GrDataPtr data) {
     ImageDataCache::GetInstance().CacheImageData(url_, data);
   }
 
-  std::unique_ptr<std::lock_guard<std::recursive_mutex>> lock;
+  std::optional<std::lock_guard<std::recursive_mutex>> lock;
   if (is_deferred_) {
-    lock = std::make_unique<std::lock_guard<std::recursive_mutex>>(*mutex_);
+    lock.emplace(*mutex_);
   }
 
   ResetAnimation();
@@ -209,9 +211,9 @@ std::unique_ptr<ImageResource> Image::GetAccessor(bool from_raster) {
 void Image::SetExpectSizeCalculator(
     std::function<skity::Vec2(skity::Vec2)> calculator,
     bool force_use_original_size) {
-  std::unique_ptr<std::lock_guard<std::recursive_mutex>> lock;
+  std::optional<std::lock_guard<std::recursive_mutex>> lock;
   if (is_deferred_) {
-    lock = std::make_unique<std::lock_guard<std::recursive_mutex>>(*mutex_);
+    lock.emplace(*mutex_);
   }
 
   image_producer_->SetExpectSizeCalculator(calculator, force_use_original_size);
@@ -246,10 +248,9 @@ void Image::AccessorDestroyed(ImageResource* accessor) {
       // for multi frame image, need to reset animation when all ui accessors
       // are destroyed, as we may cache the image.
       if (!IsSingleFrameImage()) {
-        std::unique_ptr<std::lock_guard<std::recursive_mutex>> lock;
+        std::optional<std::lock_guard<std::recursive_mutex>> lock;
         if (is_deferred_) {
-          lock =
-              std::make_unique<std::lock_guard<std::recursive_mutex>>(*mutex_);
+          lock.emplace(*mutex_);
         }
         ResetAnimation(true);
       }
@@ -276,9 +277,9 @@ void Image::AccessorDestroyed(ImageResource* accessor) {
 }
 
 fml::RefPtr<GraphicsImage> Image::GetGraphicsImage(DecodePriority priority) {
-  std::unique_ptr<std::lock_guard<std::recursive_mutex>> lock;
+  std::optional<std::lock_guard<std::recursive_mutex>> lock;
   if (is_deferred_) {
-    lock = std::make_unique<std::lock_guard<std::recursive_mutex>>(*mutex_);
+    lock.emplace(*mutex_);
   }
 
   if (decode_with_priority_) {
@@ -405,9 +406,9 @@ bool Image::NeedDecode() const {
 }
 
 fml::RefPtr<GraphicsImage> Image::TryGetGraphicsImage() const {
-  std::unique_ptr<std::lock_guard<std::recursive_mutex>> lock;
+  std::optional<std::lock_guard<std::recursive_mutex>> lock;
   if (is_deferred_) {
-    lock = std::make_unique<std::lock_guard<std::recursive_mutex>>(*mutex_);
+    lock.emplace(*mutex_);
   }
   // If there are pending operations, we may use new graphics image.
   if (!pending_operations_.empty()) {
@@ -430,9 +431,9 @@ fml::RefPtr<GraphicsImage> Image::TryGetGraphicsImage() const {
 }
 
 size_t Image::GetGraphicsImageAllocSize() const {
-  std::unique_ptr<std::lock_guard<std::recursive_mutex>> lock;
+  std::optional<std::lock_guard<std::recursive_mutex>> lock;
   if (is_deferred_) {
-    lock = std::make_unique<std::lock_guard<std::recursive_mutex>>(*mutex_);
+    lock.emplace(*mutex_);
   }
 #if defined(ENABLE_SVG)
   if (IsSVG()) {
@@ -447,18 +448,18 @@ size_t Image::GetGraphicsImageAllocSize() const {
 }
 
 int Image::GetWidth() {
-  std::unique_ptr<std::lock_guard<std::recursive_mutex>> lock;
+  std::optional<std::lock_guard<std::recursive_mutex>> lock;
   if (is_deferred_) {
-    lock = std::make_unique<std::lock_guard<std::recursive_mutex>>(*mutex_);
+    lock.emplace(*mutex_);
   }
 
   return image_producer_->GetInfo().width();
 }
 
 int Image::GetHeight() {
-  std::unique_ptr<std::lock_guard<std::recursive_mutex>> lock;
+  std::optional<std::lock_guard<std::recursive_mutex>> lock;
   if (is_deferred_) {
-    lock = std::make_unique<std::lock_guard<std::recursive_mutex>>(*mutex_);
+    lock.emplace(*mutex_);
   }
 
   return image_producer_->GetInfo().height();
@@ -467,18 +468,18 @@ int Image::GetHeight() {
 size_t Image::FrameCount() const { return image_producer_->FrameCount(); }
 
 void Image::SetLoopCount(int loop_count) {
-  std::unique_ptr<std::lock_guard<std::recursive_mutex>> lock;
+  std::optional<std::lock_guard<std::recursive_mutex>> lock;
   if (is_deferred_) {
-    lock = std::make_unique<std::lock_guard<std::recursive_mutex>>(*mutex_);
+    lock.emplace(*mutex_);
   }
 
   loop_count_ = loop_count;
 }
 
 void Image::SetAutoPlay(bool auto_play) {
-  std::unique_ptr<std::lock_guard<std::recursive_mutex>> lock;
+  std::optional<std::lock_guard<std::recursive_mutex>> lock;
   if (is_deferred_) {
-    lock = std::make_unique<std::lock_guard<std::recursive_mutex>>(*mutex_);
+    lock.emplace(*mutex_);
   }
 
   auto_play_ = auto_play;
@@ -510,9 +511,9 @@ bool Image::IsAnimationFinished() const {
 }
 
 bool Image::MaybeAnimated() const {
-  std::unique_ptr<std::lock_guard<std::recursive_mutex>> lock;
+  std::optional<std::lock_guard<std::recursive_mutex>> lock;
   if (is_deferred_) {
-    lock = std::make_unique<std::lock_guard<std::recursive_mutex>>(*mutex_);
+    lock.emplace(*mutex_);
   }
 
   return running_state_ == kRunning && !IsAnimationFinished();
@@ -524,9 +525,9 @@ bool Image::IsSingleFrameImage() const {
   if (!image_producer_ || is_svg_) {
     return true;
   }
-  std::unique_ptr<std::lock_guard<std::recursive_mutex>> lock;
+  std::optional<std::lock_guard<std::recursive_mutex>> lock;
   if (is_deferred_) {
-    lock = std::make_unique<std::lock_guard<std::recursive_mutex>>(*mutex_);
+    lock.emplace(*mutex_);
   }
 
   return image_producer_->IsSingleFrameImage();
@@ -540,9 +541,9 @@ bool Image::HasCurrentFrameDurationPassed(const int64_t timestamp) const {
 void Image::ScheduleNewFrame() { image_producer_->DecodeNextFrame(); }
 
 void Image::StartAnimation() {
-  std::unique_ptr<std::lock_guard<std::recursive_mutex>> lock;
+  std::optional<std::lock_guard<std::recursive_mutex>> lock;
   if (is_deferred_) {
-    lock = std::make_unique<std::lock_guard<std::recursive_mutex>>(*mutex_);
+    lock.emplace(*mutex_);
   }
 
   HandlePendingOperations();
@@ -739,9 +740,9 @@ void Image::PauseAnimation() { PushOperation(kPauseAnimation); }
 void Image::ResumeAnimation() { PushOperation(kResumeAnimation); }
 
 void Image::PushOperation(Operation operation) {
-  std::unique_ptr<std::lock_guard<std::recursive_mutex>> lock;
+  std::optional<std::lock_guard<std::recursive_mutex>> lock;
   if (is_deferred_) {
-    lock = std::make_unique<std::lock_guard<std::recursive_mutex>>(*mutex_);
+    lock.emplace(*mutex_);
   }
 
   if (!pending_operations_.empty() && pending_operations_.back() == operation) {
