@@ -433,151 +433,76 @@ void BorderPainter::PaintSameColorAndSolidBorder(
   context->DrawDRRect(outer_rounded_rect_, inner_rounded_rect_, paint);
 }
 
+struct BorderPainter::BorderPath {
+  GrPath path;
+  int length = -1;
+
+  int Length() {
+    if (length < 0) {
+      length = static_cast<int>(GraphicsContext::GetPathLength(path));
+    }
+    return length;
+  }
+};
+
 void BorderPainter::PaintBorderSide(GraphicsCanvas* context,
                                     const FloatRect& border_rect,
                                     const BordersData& borders_data,
                                     bool is_outline) const {
   const auto& sides = is_outline ? outline_box_sides_ : box_sides_;
+  const bool rounded = borders_data.HasBorderRadius();
+  const bool uniform_rect = !rounded && borders_data.HasSameWidth() &&
+                            borders_data.HasSameColor() &&
+                            borders_data.HasSameStyle();
+  BorderPath outer_path;
   for (const auto& side : sides) {
-    if (side.Visible()) {
-      PaintSide(context, border_rect, side, borders_data, is_outline);
+    if (!side.Visible() || side.width_ <= 0) {
+      continue;
     }
-  }
-}
-
-void BorderPainter::PaintSide(GraphicsCanvas* context,
-                              const FloatRect& border_rect,
-                              const BorderSide& side,
-                              const BordersData& borders_data,
-                              bool is_outline) const {
-  if (side.width_ <= 0) {
-    return;
-  }
-
-  GrPathBuilder path;
-  skity::RRect round_rect = outer_rounded_rect_;
-  if (is_outline) {
-    round_rect = outline_outer_rounded_rect_;
-  }
-  bool use_path =
-      !(borders_data.HasSameWidth() && borders_data.HasSameColor() &&
-        borders_data.HasSameStyle() && !borders_data.HasBorderRadius() &&
-        (side.style_ == BorderStyleType::kSolid ||
-         side.style_ == BorderStyleType::kDouble));
-
-  if ((side.style_ == BorderStyleType::kDashed ||
-       side.style_ == BorderStyleType::kDotted) &&
-      !borders_data.HasBorderRadius()) {
-    // non-RRect dashed/dotted shoule be painted by lines
-    use_path = false;
-  }
-  if (is_outline) {
-    if (side.style_ == BorderStyleType::kDashed ||
-        side.style_ == BorderStyleType::kDotted) {
-      use_path = false;
+    const bool dashed = side.style_ == BorderStyleType::kDashed ||
+                        side.style_ == BorderStyleType::kDotted;
+    const bool simple_side = side.style_ == BorderStyleType::kSolid ||
+                             side.style_ == BorderStyleType::kDouble;
+    const bool use_path =
+        is_outline ? !dashed
+                   : !(dashed && !rounded) && !(simple_side && uniform_rect);
+    FloatRect side_rect;
+    const bool horizontal = side.side_index_ == BorderSide::TOP ||
+                            side.side_index_ == BorderSide::BOTTOM;
+    if (use_path) {
+      if (PATH_IS_EMPTY(outer_path.path)) {
+        skity::RRect rect =
+            is_outline ? outline_outer_rounded_rect_ : outer_rounded_rect_;
+        GrPathBuilder builder;
+        PATH_ADD_RRECT(builder, rect);
+        DetachPathTo(builder, &outer_path.path);
+      }
     } else {
-      use_path = true;
+      side_rect = border_rect;
+      if (horizontal) {
+        if (side.side_index_ == BorderSide::BOTTOM) {
+          side_rect.SetY(border_rect.MaxY() - side.width_);
+        }
+        side_rect.SetHeight(side.width_);
+      } else {
+        if (side.side_index_ == BorderSide::RIGHT) {
+          side_rect.SetX(border_rect.MaxX() - side.width_);
+        }
+        side_rect.SetWidth(side.width_);
+      }
     }
-  }
-
-  switch (side.side_index_) {
-    case BorderSide::TOP: {
-      FloatRect side_rect;
-      if (use_path) {
-        PATH_ADD_RRECT(path, round_rect);
-      } else {
-        side_rect = FloatRect(border_rect.x(), border_rect.y(),
-                              border_rect.width(), side.width_);
-      }
-
-      if (is_outline) {
-        PaintOneBorderSide(context, side_rect, side,
-                           outline_box_sides_[BorderSide::LEFT],
-                           outline_box_sides_[BorderSide::RIGHT],
-                           DetachPath(path), borders_data, is_outline);
-      } else {
-        PaintOneBorderSide(context, side_rect, side,
-                           box_sides_[BorderSide::LEFT],
-                           box_sides_[BorderSide::RIGHT], DetachPath(path),
-                           borders_data, is_outline);
-      }
-      break;
-    }
-    case BorderSide::BOTTOM: {
-      FloatRect side_rect;
-      if (use_path) {
-        PATH_ADD_RRECT(path, round_rect);
-      } else {
-        side_rect = FloatRect(border_rect.x(), border_rect.MaxY() - side.width_,
-                              border_rect.width(), side.width_);
-      }
-
-      if (is_outline) {
-        PaintOneBorderSide(context, side_rect, side,
-                           outline_box_sides_[BorderSide::LEFT],
-                           outline_box_sides_[BorderSide::RIGHT],
-                           DetachPath(path), borders_data, is_outline);
-      } else {
-        PaintOneBorderSide(context, side_rect, side,
-                           box_sides_[BorderSide::LEFT],
-                           box_sides_[BorderSide::RIGHT], DetachPath(path),
-                           borders_data, is_outline);
-      }
-      break;
-    }
-    case BorderSide::RIGHT: {
-      FloatRect side_rect;
-      if (use_path) {
-        PATH_ADD_RRECT(path, round_rect);
-      } else {
-        side_rect = FloatRect(border_rect.MaxX() - side.width_, border_rect.y(),
-                              side.width_, border_rect.height());
-      }
-
-      if (is_outline) {
-        PaintOneBorderSide(context, side_rect, side,
-                           outline_box_sides_[BorderSide::TOP],
-                           outline_box_sides_[BorderSide::BOTTOM],
-                           DetachPath(path), borders_data, is_outline);
-      } else {
-        PaintOneBorderSide(context, side_rect, side,
-                           box_sides_[BorderSide::TOP],
-                           box_sides_[BorderSide::BOTTOM], DetachPath(path),
-                           borders_data, is_outline);
-      }
-      break;
-    }
-    case BorderSide::LEFT: {
-      FloatRect side_rect;
-      if (use_path) {
-        PATH_ADD_RRECT(path, round_rect);
-      } else {
-        side_rect = FloatRect(border_rect.x(), border_rect.y(), side.width_,
-                              border_rect.height());
-      }
-      if (is_outline) {
-        PaintOneBorderSide(context, side_rect, side,
-                           outline_box_sides_[BorderSide::TOP],
-                           outline_box_sides_[BorderSide::BOTTOM],
-                           DetachPath(path), borders_data, is_outline);
-      } else {
-        PaintOneBorderSide(context, side_rect, side,
-                           box_sides_[BorderSide::TOP],
-                           box_sides_[BorderSide::BOTTOM], DetachPath(path),
-                           borders_data, is_outline);
-      }
-      break;
-    }
-    default:
-      break;
+    PaintOneBorderSide(
+        context, side_rect, side,
+        sides[horizontal ? BorderSide::LEFT : BorderSide::TOP],
+        sides[horizontal ? BorderSide::RIGHT : BorderSide::BOTTOM],
+        use_path ? &outer_path : nullptr, borders_data, is_outline);
   }
 }
 
 void BorderPainter::PaintOneBorderSide(
     GraphicsCanvas* context, const FloatRect& side_rect, const BorderSide& side,
     const BorderSide& relative_side1, const BorderSide& relative_side2,
-    const GrPath& path, const BordersData& borders_data,
-    bool is_outline) const {
+    BorderPath* path, const BordersData& borders_data, bool is_outline) const {
   bool should_aa1 = relative_side1.style_ != BorderStyleType::kNone &&
                     relative_side1.style_ != BorderStyleType::kHide;
   bool should_aa2 = relative_side2.style_ != BorderStyleType::kNone &&
@@ -588,7 +513,7 @@ void BorderPainter::PaintOneBorderSide(
     should_aa1 = true;
     should_aa2 = true;
   }
-  if (!PATH_IS_EMPTY(path)) {
+  if (path && !PATH_IS_EMPTY(path->path)) {
     GraphicsContext::AutoRestore saver(context, true);
     const FloatPoint& offset = origin_;
     context->Translate(-offset.x(), -offset.y());
@@ -610,10 +535,10 @@ void BorderPainter::PaintOneBorderSide(
       }
     }
     if (is_outline) {
-      DrawBorderSideFromPath(context, outline_outer_rounded_rect_.rect(), path,
+      DrawBorderSideFromPath(context, outline_outer_rounded_rect_.rect(), *path,
                              side.width_, side, side.color_, side.style_, true);
     } else {
-      DrawBorderSideFromPath(context, outer_rounded_rect_.rect(), path,
+      DrawBorderSideFromPath(context, outer_rounded_rect_.rect(), *path,
                              side.width_, side, side.color_, side.style_);
     }
 
@@ -632,7 +557,7 @@ void BorderPainter::PaintOneBorderSide(
                         side.color_, side.style_);
     }
   } else {
-    // it seems that logic can not jump to this branch
+    // Only solid and double sides can have a nonempty straight-side rect.
     BorderPainter::DrawLineForBoxSide(
         context, side_rect.x(), side_rect.y(), side_rect.MaxX(),
         side_rect.MaxY(), side.side_index_, side.color_, side.style_,
@@ -771,7 +696,7 @@ void BorderPainter::SetupPaintDashPathEffect(
 
 void BorderPainter::DrawBorderSideFromPath(
     GraphicsCanvas* context, const FloatRect& border_rect,
-    const GrPath& border_path, float thickness, const BorderSide& side,
+    BorderPath& border_path, float thickness, const BorderSide& side,
     Color color, BorderStyleType border_style, bool is_outline) const {
   if (thickness <= 0) {
     return;
@@ -780,6 +705,23 @@ void BorderPainter::DrawBorderSideFromPath(
   if (border_style == BorderStyleType::kDouble && thickness < 3) {
     border_style = BorderStyleType::kSolid;
   }
+
+  auto paint_solid = [&](Color fill) {
+    class Paint paint;
+#if defined(ENABLE_ANTIALIAS)
+    paint.setAntiAlias(true);
+#endif
+    paint.setDrawStyle(DrawStyle::kFill);
+    paint.setColor(fill);
+    if (is_outline) {
+      context->DrawDRRect(outline_outer_rounded_rect_,
+                          outline_inner_rounded_rect_, paint);
+    } else {
+      context->DrawRRect(outer_rounded_rect_, paint);
+    }
+  };
+  const bool leading = side.side_index_ == BorderSide::TOP ||
+                       side.side_index_ == BorderSide::LEFT;
 
   switch (border_style) {
     case BorderStyleType::kNone:
@@ -800,182 +742,80 @@ void BorderPainter::DrawBorderSideFromPath(
       // The extra multiplier is so that the clipping mask can antialias
       // the edges to prevent jaggies.
       paint.setStrokeWidth(side.width_ * 2.0f);
-      int length =
-          static_cast<int>(GraphicsContext::GetPathLength(border_path));
-      SetupPaintDashPathEffect(paint, length, side.width_, border_style);
-      context->DrawPath(border_path, paint);
+      SetupPaintDashPathEffect(paint, border_path.Length(), side.width_,
+                               border_style);
+      context->DrawPath(border_path.path, paint);
       return;
     }
-    case BorderStyleType::kSolid: {
-      GraphicsContext::AutoRestore saver(context, true);
-      class Paint paint;
-#if defined(ENABLE_ANTIALIAS)
-      paint.setAntiAlias(true);
-#endif
-      paint.setDrawStyle(DrawStyle::kFill);
-      paint.setColor(color);
-      if (is_outline) {
-        context->DrawDRRect(outline_outer_rounded_rect_,
-                            outline_inner_rounded_rect_, paint);
-      } else {
-        context->DrawRRect(outer_rounded_rect_, paint);
-      }
-
+    case BorderStyleType::kSolid:
+      paint_solid(color);
       return;
-    }
     case BorderStyleType::kDouble: {
-      {
+      const auto& sides = is_outline ? outline_box_sides_ : box_sides_;
+      const auto& outer =
+          is_outline ? outline_outer_rounded_rect_ : outer_rounded_rect_;
+      for (bool inner_stripe : {true, false}) {
+        auto width = [inner_stripe](const BorderSide& edge) {
+          return inner_stripe ? edge.InnerWidth() : edge.OuterWidth();
+        };
+        const float top = width(sides[BorderSide::TOP]);
+        const float right = width(sides[BorderSide::RIGHT]);
+        const float bottom = width(sides[BorderSide::BOTTOM]);
+        const float left = width(sides[BorderSide::LEFT]);
+        FloatRect rect = outer.rect();
+        rect.Expand(-top, -right, -bottom, -left);
+        auto radii = outer.radii();
+        if (!is_outline && !radii.IsZero()) {
+          radii.Shrink(top, right, bottom, left);
+        }
+        FloatRoundedRect clip(rect, radii);
+        const auto op =
+            inner_stripe ? GrClipOp::kIntersect : GrClipOp::kDifference;
         GraphicsContext::AutoRestore saver(context, true);
-        FloatRect inner_rect = outer_rounded_rect_.rect();
-        inner_rect.Expand(
-            -box_sides_[0].InnerWidth(), -box_sides_[1].InnerWidth(),
-            -box_sides_[2].InnerWidth(), -box_sides_[3].InnerWidth());
-        FloatRoundedRect::Radii radii = outer_rounded_rect_.radii();
-        if (!radii.IsZero()) {
-          radii.Shrink(box_sides_[0].InnerWidth(), box_sides_[1].InnerWidth(),
-                       box_sides_[2].InnerWidth(), box_sides_[3].InnerWidth());
-        }
-
-        if (is_outline) {
-          inner_rect = outline_outer_rounded_rect_.rect();
-          inner_rect.Expand(-outline_box_sides_[0].InnerWidth(),
-                            -outline_box_sides_[1].InnerWidth(),
-                            -outline_box_sides_[2].InnerWidth(),
-                            -outline_box_sides_[3].InnerWidth());
-          radii = outline_outer_rounded_rect_.radii();
-        }
-
-        FloatRoundedRect inner_clip(inner_rect, radii);
-        if (inner_clip.IsRounded()) {
-          context->ClipRRect(inner_clip, GrClipOp::kIntersect, true);
+        if (clip.IsRounded()) {
+          context->ClipRRect(clip, op, true);
         } else {
-          context->ClipRect(inner_clip.rect(), GrClipOp::kIntersect, true);
+          context->ClipRect(clip.rect(), op, true);
         }
-        DrawBorderSideFromPath(context, border_rect, border_path, thickness,
-                               side, color, BorderStyleType::kSolid,
-                               is_outline);
-      }
-
-      {
-        GraphicsContext::AutoRestore saver(context, true);
-        FloatRect outer_rect = outer_rounded_rect_.rect();
-        outer_rect.Expand(
-            -box_sides_[0].OuterWidth(), -box_sides_[1].OuterWidth(),
-            -box_sides_[2].OuterWidth(), -box_sides_[3].OuterWidth());
-        FloatRoundedRect::Radii radii = outer_rounded_rect_.radii();
-        if (!radii.IsZero()) {
-          radii.Shrink(box_sides_[0].OuterWidth(), box_sides_[1].OuterWidth(),
-                       box_sides_[2].OuterWidth(), box_sides_[3].OuterWidth());
-        }
-
-        if (is_outline) {
-          outer_rect = outline_outer_rounded_rect_.rect();
-          outer_rect.Expand(-outline_box_sides_[0].OuterWidth(),
-                            -outline_box_sides_[1].OuterWidth(),
-                            -outline_box_sides_[2].OuterWidth(),
-                            -outline_box_sides_[3].OuterWidth());
-          radii = outline_outer_rounded_rect_.radii();
-        }
-
-        FloatRoundedRect outer_clip(outer_rect, radii);
-        if (outer_clip.IsRounded()) {
-          context->ClipRRect(outer_clip, GrClipOp::kDifference, true);
-        } else {
-          context->ClipRect(outer_clip.rect(), GrClipOp::kDifference, true);
-        }
-
-        DrawBorderSideFromPath(context, border_rect, border_path, thickness,
-                               side, color, BorderStyleType::kSolid,
-                               is_outline);
+        paint_solid(color);
       }
       return;
     }
     case BorderStyleType::kRidge:
     case BorderStyleType::kGroove: {
-      BorderStyleType s1;
-      BorderStyleType s2;
-      if (border_style == BorderStyleType::kGroove) {
-        s1 = BorderStyleType::kInset;
-        s2 = BorderStyleType::kOutset;
-      } else {
-        s1 = BorderStyleType::kOutset;
-        s2 = BorderStyleType::kInset;
+      const auto& sides = is_outline ? outline_box_sides_ : box_sides_;
+      const float top = sides[BorderSide::TOP].width_ / 2;
+      const float right = sides[BorderSide::RIGHT].width_ / 2;
+      const float bottom = sides[BorderSide::BOTTOM].width_ / 2;
+      const float left = sides[BorderSide::LEFT].width_ / 2;
+      FloatRect rect(border_rect);
+      rect.Expand(-top, -right, -bottom, -left);
+      auto radii =
+          (is_outline ? outline_outer_rounded_rect_ : outer_rounded_rect_)
+              .radii();
+      if (!radii.IsZero()) {
+        radii.Shrink(top, right, bottom, left);
       }
-
-      float top_width = (box_sides_[0].width_) / 2;
-      float right_width = (box_sides_[1].width_) / 2;
-      float bottom_width = (box_sides_[2].width_) / 2;
-      float left_width = (box_sides_[3].width_) / 2;
-
-      if (is_outline) {
-        top_width = (outline_box_sides_[0].width_) / 2;
-        right_width = (outline_box_sides_[1].width_) / 2;
-        bottom_width = (outline_box_sides_[2].width_) / 2;
-        left_width = (outline_box_sides_[3].width_) / 2;
-      }
-
-      // Paint outer only
-      {
+      const FloatRoundedRect clip(rect, radii);
+      const bool groove = border_style == BorderStyleType::kGroove;
+      for (bool outer : {true, false}) {
         GraphicsContext::AutoRestore saver(context, true);
-
-        FloatRect inner_rect(border_rect);
-        inner_rect.Expand(-top_width, -right_width, -bottom_width, -left_width);
-        FloatRoundedRect::Radii radii = outer_rounded_rect_.radii();
-        if (is_outline) {
-          radii = outline_outer_rounded_rect_.radii();
-        }
-        if (!radii.IsZero()) {
-          radii.Shrink(top_width, right_width, bottom_width, left_width);
-        }
-        FloatRoundedRect inner_clip(inner_rect, radii);
-        if (inner_clip.IsRounded()) {
-          context->ClipRRect(inner_clip, GrClipOp::kDifference, true);
+        const auto op = outer ? GrClipOp::kDifference : GrClipOp::kIntersect;
+        if (clip.IsRounded()) {
+          context->ClipRRect(clip, op, true);
         } else {
-          context->ClipRect(inner_clip.rect(), GrClipOp::kDifference, false);
+          context->ClipRect(clip.rect(), op, false);
         }
-        DrawBorderSideFromPath(context, border_rect, border_path, thickness,
-                               side, color, s1, is_outline);
-      }
-
-      // Paint inner only
-      {
-        GraphicsContext::AutoRestore saver(context, true);
-
-        FloatRect inner_rect(border_rect);
-        inner_rect.Expand(-top_width, -right_width, -bottom_width, -left_width);
-        FloatRoundedRect::Radii radii = outer_rounded_rect_.radii();
-        if (is_outline) {
-          radii = outline_outer_rounded_rect_.radii();
-        }
-        if (!radii.IsZero()) {
-          radii.Shrink(top_width, right_width, bottom_width, left_width);
-        }
-        FloatRoundedRect inner_clip(inner_rect, radii);
-        if (inner_clip.IsRounded()) {
-          context->ClipRRect(inner_clip, GrClipOp::kIntersect, true);
-        } else {
-          context->ClipRect(inner_clip.rect(), GrClipOp::kIntersect, false);
-        }
-        DrawBorderSideFromPath(context, border_rect, border_path, thickness,
-                               side, color, s2, is_outline);
+        const bool inset = groove == outer;
+        paint_solid(inset == leading ? color.Dark() : color);
       }
       break;
     }
     case BorderStyleType::kInset:
-      if (side.side_index_ == BorderSide::TOP ||
-          side.side_index_ == BorderSide::LEFT) {
-        color = color.Dark();
-      }
-      DrawBorderSideFromPath(context, border_rect, border_path, thickness, side,
-                             color, BorderStyleType::kSolid, is_outline);
-      break;
     case BorderStyleType::kOutset:
-      if (side.side_index_ == BorderSide::BOTTOM ||
-          side.side_index_ == BorderSide::RIGHT) {
-        color = color.Dark();
-      }
-      DrawBorderSideFromPath(context, border_rect, border_path, thickness, side,
-                             color, BorderStyleType::kSolid, is_outline);
+      paint_solid((border_style == BorderStyleType::kInset) == leading
+                      ? color.Dark()
+                      : color);
       break;
     default:
       break;
@@ -1297,9 +1137,6 @@ void BorderPainter::DrawLineForBoxSide(GraphicsCanvas* context, int x1, int y1,
     length = y2 - y1;
   }
 
-  // We would like this check to be an ASSERT as we don't want to draw empty
-  // borders. However nothing guarantees that the following recursive calls to
-  // DrawLineForBoxSide will have positive thickness and length.
   if (length <= 0 || thickness <= 0) {
     return;
   }
@@ -1308,76 +1145,12 @@ void BorderPainter::DrawLineForBoxSide(GraphicsCanvas* context, int x1, int y1,
     style = BorderStyleType::kSolid;
   }
 
-  switch (style) {
-    case BorderStyleType::kNone:
-    case BorderStyleType::kHide:
-      return;
-    case BorderStyleType::kDotted:
-    case BorderStyleType::kDashed:
-      DrawDashedOrDottedBoxSide(context, x1, y1, x2, y2, side, color, thickness,
-                                length, style, antialias);
-      break;
-    case BorderStyleType::kDouble:
-      DrawDoubleBoxSide(context, x1, y1, x2, y2, length, side, color, thickness,
-                        adjacent_width1, adjacent_width2, antialias);
-      break;
-    case BorderStyleType::kRidge:
-    case BorderStyleType::kGroove:
-      DrawRidgeOrGrooveBoxSide(context, x1, y1, x2, y2, side, color, style,
-                               adjacent_width1, adjacent_width2, antialias);
-      break;
-    case BorderStyleType::kInset:
-      if (side == BorderSide::TOP || side == BorderSide::LEFT) {
-        DrawSolidBoxSide(context, x1, y1, x2, y2, side, color, adjacent_width1,
-                         adjacent_width2, antialias);
-      }
-      break;
-    case BorderStyleType::kOutset:
-      if (side == BorderSide::BOTTOM || side == BorderSide::RIGHT) {
-        DrawSolidBoxSide(context, x1, y1, x2, y2, side, color, adjacent_width1,
-                         adjacent_width2, antialias);
-      }
-      break;
-    case BorderStyleType::kSolid:
-      DrawSolidBoxSide(context, x1, y1, x2, y2, side, color, adjacent_width1,
-                       adjacent_width2, antialias);
-      break;
-    case BorderStyleType::kUndefined:
-    default:
-      break;
-  }
-}
-
-void BorderPainter::DrawDashedOrDottedBoxSide(GraphicsCanvas* context, int x1,
-                                              int y1, int x2, int y2,
-                                              BorderSide::SideIndex side,
-                                              Color color, int thickness,
-                                              int length, BorderStyleType style,
-                                              bool antialias) {
-  Paint paint;
-  paint.setColor(color);
-  paint.setStrokeWidth(thickness);
-  BorderStyleType stroke_style =
-      (style == BorderStyleType::kDashed ? BorderStyleType::kDashed
-                                         : BorderStyleType::kDotted);
-
-  GraphicsContext::SetupPaintDashPathEffect(&paint, length, thickness,
-                                            stroke_style);
-  switch (side) {
-    case BorderSide::BOTTOM:
-    case BorderSide::TOP: {
-      int mid_y = y1 + thickness / 2;
-      GraphicsContext::DrawLine(context, paint, FloatPoint(x1, mid_y),
-                                FloatPoint(x2, mid_y), thickness, stroke_style);
-      break;
-    }
-    case BorderSide::RIGHT:
-    case BorderSide::LEFT: {
-      int mid_x = x1 + thickness / 2;
-      GraphicsContext::DrawLine(context, paint, FloatPoint(mid_x, y1),
-                                FloatPoint(mid_x, y2), thickness, stroke_style);
-      break;
-    }
+  if (style == BorderStyleType::kDouble) {
+    DrawDoubleBoxSide(context, x1, y1, x2, y2, length, side, color, thickness,
+                      adjacent_width1, adjacent_width2, antialias);
+  } else if (style == BorderStyleType::kSolid) {
+    DrawSolidBoxSide(context, x1, y1, x2, y2, side, color, adjacent_width1,
+                     adjacent_width2, antialias);
   }
 }
 
@@ -1386,161 +1159,50 @@ void BorderPainter::DrawDoubleBoxSide(GraphicsCanvas* context, int x1, int y1,
                                       BorderSide::SideIndex side, Color color,
                                       int thickness, int adjacent_width1,
                                       int adjacent_width2, bool antialias) {
-  int third_of_thickness = (thickness + 1) / 3;
-
-  if (adjacent_width1 != 0.0 && adjacent_width2 != 0.0) {
-    switch (side) {
-      case BorderSide::TOP:
-      case BorderSide::BOTTOM: {
-        Paint paint;
-        paint.setColor(color);
-        context->DrawRect(
-            skity::Rect::MakeXYWH(x1, y1, length, third_of_thickness), paint);
-        context->DrawRect(skity::Rect::MakeXYWH(x1, y2 - third_of_thickness,
-                                                length, third_of_thickness),
-                          paint);
-        break;
-      }
-      case BorderSide::LEFT:
-      case BorderSide::RIGHT: {
-        Paint paint;
-        paint.setColor(color);
-        context->DrawRect(
-            skity::Rect::MakeXYWH(x1, y1, third_of_thickness, length), paint);
-        context->DrawRect(skity::Rect::MakeXYWH(x2 - third_of_thickness, y1,
-                                                third_of_thickness, length),
-                          paint);
-        break;
-      }
-    }
-
+  const int stripe = (thickness + 1) / 3;
+  const bool horizontal = side == BorderSide::TOP || side == BorderSide::BOTTOM;
+  const bool leading = side == BorderSide::TOP || side == BorderSide::LEFT;
+  if (adjacent_width1 != 0 && adjacent_width2 != 0) {
+    Paint paint;
+    paint.setColor(color);
+    const int width = horizontal ? length : stripe;
+    const int height = horizontal ? stripe : length;
+    context->DrawRect(skity::Rect::MakeXYWH(x1, y1, width, height), paint);
+    context->DrawRect(
+        skity::Rect::MakeXYWH(horizontal ? x1 : x2 - stripe,
+                              horizontal ? y2 - stripe : y1, width, height),
+        paint);
     return;
   }
 
-  int adjacent1_big_third =
-      ((adjacent_width1 > 0) ? adjacent_width1 + 1 : adjacent_width1 - 1) / 3;
-  int adjacent2_big_third =
-      ((adjacent_width2 > 0) ? adjacent_width2 + 1 : adjacent_width2 - 1) / 3;
-
-  switch (side) {
-    case BorderSide::TOP:
-      DrawLineForBoxSide(
-          context, x1 + std::max((-adjacent_width1 * 2 + 1) / 3, 0), y1,
-          x2 - std::max((-adjacent_width2 * 2 + 1) / 3, 0),
-          y1 + third_of_thickness, side, color, BorderStyleType::kSolid,
-          adjacent1_big_third, adjacent2_big_third, antialias);
-      DrawLineForBoxSide(context,
-                         x1 + std::max((adjacent_width1 * 2 + 1) / 3, 0),
-                         y2 - third_of_thickness,
-                         x2 - std::max((adjacent_width2 * 2 + 1) / 3, 0), y2,
-                         side, color, BorderStyleType::kSolid,
-                         adjacent1_big_third, adjacent2_big_third, antialias);
-      break;
-    case BorderSide::LEFT:
-      DrawLineForBoxSide(context, x1,
-                         y1 + std::max((-adjacent_width1 * 2 + 1) / 3, 0),
-                         x1 + third_of_thickness,
-                         y2 - std::max((-adjacent_width2 * 2 + 1) / 3, 0), side,
-                         color, BorderStyleType::kSolid, adjacent1_big_third,
-                         adjacent2_big_third, antialias);
-      DrawLineForBoxSide(context, x2 - third_of_thickness,
-                         y1 + std::max((adjacent_width1 * 2 + 1) / 3, 0), x2,
-                         y2 - std::max((adjacent_width2 * 2 + 1) / 3, 0), side,
-                         color, BorderStyleType::kSolid, adjacent1_big_third,
-                         adjacent2_big_third, antialias);
-      break;
-    case BorderSide::BOTTOM:
-      DrawLineForBoxSide(
-          context, x1 + std::max((adjacent_width1 * 2 + 1) / 3, 0), y1,
-          x2 - std::max((adjacent_width2 * 2 + 1) / 3, 0),
-          y1 + third_of_thickness, side, color, BorderStyleType::kSolid,
-          adjacent1_big_third, adjacent2_big_third, antialias);
-      DrawLineForBoxSide(context,
-                         x1 + std::max((-adjacent_width1 * 2 + 1) / 3, 0),
-                         y2 - third_of_thickness,
-                         x2 - std::max((-adjacent_width2 * 2 + 1) / 3, 0), y2,
-                         side, color, BorderStyleType::kSolid,
-                         adjacent1_big_third, adjacent2_big_third, antialias);
-      break;
-    case BorderSide::RIGHT:
-      DrawLineForBoxSide(context, x1,
-                         y1 + std::max((adjacent_width1 * 2 + 1) / 3, 0),
-                         x1 + third_of_thickness,
-                         y2 - std::max((adjacent_width2 * 2 + 1) / 3, 0), side,
-                         color, BorderStyleType::kSolid, adjacent1_big_third,
-                         adjacent2_big_third, antialias);
-      DrawLineForBoxSide(context, x2 - third_of_thickness,
-                         y1 + std::max((-adjacent_width1 * 2 + 1) / 3, 0), x2,
-                         y2 - std::max((-adjacent_width2 * 2 + 1) / 3, 0), side,
-                         color, BorderStyleType::kSolid, adjacent1_big_third,
-                         adjacent2_big_third, antialias);
-      break;
-    default:
-      break;
-  }
-}
-
-void BorderPainter::DrawRidgeOrGrooveBoxSide(
-    GraphicsCanvas* context, int x1, int y1, int x2, int y2,
-    BorderSide::SideIndex side, Color color, BorderStyleType style,
-    int adjacent_width1, int adjacent_width2, bool antialias) {
-  BorderStyleType s1;
-  BorderStyleType s2;
-  if (style == BorderStyleType::kGroove) {
-    s1 = BorderStyleType::kInset;
-    s2 = BorderStyleType::kOutset;
-  } else {
-    s1 = BorderStyleType::kOutset;
-    s2 = BorderStyleType::kInset;
-  }
-
-  int adjacent1_big_half =
-      ((adjacent_width1 > 0) ? adjacent_width1 + 1 : adjacent_width1 - 1) / 2;
-  int adjacent2_big_half =
-      ((adjacent_width2 > 0) ? adjacent_width2 + 1 : adjacent_width2 - 1) / 2;
-
-  switch (side) {
-    case BorderSide::TOP:
-      DrawLineForBoxSide(context, x1 + std::max(-adjacent_width1, 0) / 2, y1,
-                         x2 - std::max(-adjacent_width2, 0) / 2,
-                         (y1 + y2 + 1) / 2, side, color, s1, adjacent1_big_half,
-                         adjacent2_big_half, antialias);
-      DrawLineForBoxSide(
-          context, x1 + std::max(adjacent_width1 + 1, 0) / 2, (y1 + y2 + 1) / 2,
-          x2 - std::max(adjacent_width2 + 1, 0) / 2, y2, side, color, s2,
-          adjacent_width1 / 2, adjacent_width2 / 2, antialias);
-      break;
-    case BorderSide::LEFT:
-      DrawLineForBoxSide(context, x1, y1 + std::max(-adjacent_width1, 0) / 2,
-                         (x1 + x2 + 1) / 2,
-                         y2 - std::max(-adjacent_width2, 0) / 2, side, color,
-                         s1, adjacent1_big_half, adjacent2_big_half, antialias);
-      DrawLineForBoxSide(
-          context, (x1 + x2 + 1) / 2, y1 + std::max(adjacent_width1 + 1, 0) / 2,
-          x2, y2 - std::max(adjacent_width2 + 1, 0) / 2, side, color, s2,
-          adjacent_width1 / 2, adjacent_width2 / 2, antialias);
-      break;
-    case BorderSide::BOTTOM:
-      DrawLineForBoxSide(context, x1 + std::max(adjacent_width1, 0) / 2, y1,
-                         x2 - std::max(adjacent_width2, 0) / 2,
-                         (y1 + y2 + 1) / 2, side, color, s2, adjacent1_big_half,
-                         adjacent2_big_half, antialias);
-      DrawLineForBoxSide(
-          context, x1 + std::max(-adjacent_width1 + 1, 0) / 2,
-          (y1 + y2 + 1) / 2, x2 - std::max(-adjacent_width2 + 1, 0) / 2, y2,
-          side, color, s1, adjacent_width1 / 2, adjacent_width2 / 2, antialias);
-      break;
-    case BorderSide::RIGHT:
-      DrawLineForBoxSide(context, x1, y1 + std::max(adjacent_width1, 0) / 2,
-                         (x1 + x2 + 1) / 2,
-                         y2 - std::max(adjacent_width2, 0) / 2, side, color, s2,
-                         adjacent1_big_half, adjacent2_big_half, antialias);
-      DrawLineForBoxSide(context, (x1 + x2 + 1) / 2,
-                         y1 + std::max(-adjacent_width1 + 1, 0) / 2, x2,
-                         y2 - std::max(-adjacent_width2 + 1, 0) / 2, side,
-                         color, s1, adjacent_width1 / 2, adjacent_width2 / 2,
-                         antialias);
-      break;
+  const int join1 = (adjacent_width1 + (adjacent_width1 > 0 ? 1 : -1)) / 3;
+  const int join2 = (adjacent_width2 + (adjacent_width2 > 0 ? 1 : -1)) / 3;
+  for (bool first : {true, false}) {
+    const int sign = first == leading ? -2 : 2;
+    const int inset1 = std::max((sign * adjacent_width1 + 1) / 3, 0);
+    const int inset2 = std::max((sign * adjacent_width2 + 1) / 3, 0);
+    int left = x1, top = y1, right = x2, bottom = y2;
+    if (horizontal) {
+      left += inset1;
+      right -= inset2;
+      if (first) {
+        bottom = y1 + stripe;
+      } else {
+        top = y2 - stripe;
+      }
+    } else {
+      top += inset1;
+      bottom -= inset2;
+      if (first) {
+        right = x1 + stripe;
+      } else {
+        left = x2 - stripe;
+      }
+    }
+    if (left < right && top < bottom) {
+      DrawSolidBoxSide(context, left, top, right, bottom, side, color, join1,
+                       join2, antialias);
+    }
   }
 }
 
