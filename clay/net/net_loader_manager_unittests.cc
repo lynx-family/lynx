@@ -234,4 +234,72 @@ TEST_F(NetLoaderManagerTest, TrimCacheWhileAccess) {
   NetLoaderManager::Instance().UnsetCache();
 }
 
+TEST_F(NetLoaderManagerTest, SyncHostRequestCanCompleteInline) {
+  NetLoaderManager manager;
+  size_t completed_seq = 0;
+  manager.SetHostNetLoader(
+      [&](const auto&, const auto&, const auto&, const auto&, size_t seq) {
+        completed_seq = seq;
+        const uint8_t bytes[] = {1, 2, 3};
+        manager.OnFinished(seq, true, bytes, sizeof(bytes));
+        // A duplicate completion must not overwrite the first result.
+        manager.OnFinished(seq, false, nullptr, 0);
+      });
+  auto resource = manager.RequestSync("https://example.com/font.ttf");
+  ASSERT_EQ(resource.length, 3u);
+  EXPECT_EQ(resource.data.get()[0], 1);
+  EXPECT_EQ(resource.data.get()[2], 3);
+  manager.OnFinished(completed_seq, false, nullptr, 0);
+}
+
+TEST_F(NetLoaderManagerTest, SyncHostRequestCanCompleteOnWorker) {
+  NetLoaderManager manager;
+  std::thread worker;
+  manager.SetHostNetLoader(
+      [&](const auto&, const auto&, const auto&, const auto&, size_t seq) {
+        worker = std::thread([&, seq]() {
+          const uint8_t bytes[] = {4, 5};
+          manager.OnFinished(seq, true, bytes, sizeof(bytes));
+        });
+      });
+  auto resource = manager.RequestSync("https://example.com/font.ttf");
+  worker.join();
+  ASSERT_EQ(resource.length, 2u);
+  EXPECT_EQ(resource.data.get()[0], 4);
+  EXPECT_EQ(resource.data.get()[1], 5);
+}
+
+TEST_F(NetLoaderManagerTest, SyncHostFailureReturnsEmptyResource) {
+  NetLoaderManager manager;
+  manager.SetHostNetLoader(
+      [&](const auto&, const auto&, const auto&, const auto&, size_t seq) {
+        const uint8_t error[] = {'e', 'r', 'r', 'o', 'r'};
+        manager.OnFinished(seq, false, error, sizeof(error));
+      });
+  auto resource = manager.RequestSync("https://example.com/missing.ttf");
+  EXPECT_EQ(resource.length, 0u);
+  EXPECT_EQ(resource.data, nullptr);
+}
+
+TEST_F(NetLoaderManagerTest, AsyncHostCompletionStillRoutesToCallback) {
+  auto& manager = NetLoaderManager::Instance();
+  size_t pending_seq = 0;
+  manager.SetHostNetLoader([&](const auto&, const auto&, const auto&,
+                               const auto&, size_t seq) { pending_seq = seq; });
+  NetLoaderCallback callback;
+  int completions = 0;
+  callback.set_succeeded_func([&](size_t, RawResource&& resource) {
+    EXPECT_EQ(resource.length, 1u);
+    ++completions;
+  });
+  callback.set_failed_func([](size_t, const auto&) { ADD_FAILURE(); });
+  auto seq =
+      manager.Request("https://example.com/font.ttf", std::move(callback));
+  EXPECT_EQ(seq, pending_seq);
+  const uint8_t byte = 1;
+  manager.OnFinished(seq, true, &byte, 1);
+  EXPECT_EQ(completions, 1);
+  manager.SetHostNetLoader(nullptr);
+}
+
 }  // namespace clay

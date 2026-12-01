@@ -114,6 +114,12 @@ class NetLoaderManager {
   std::unordered_map<size_t, std::unique_ptr<HttpResourceFetcher>>
       running_fetchers_;
 
+  // Synchronous host requests need completion routing, but do not participate
+  // in asynchronous request grouping. Hold a shared reference while completing
+  // a request because signaling may immediately release the waiting caller.
+  std::unordered_map<size_t, std::shared_ptr<HttpResourceFetcher>>
+      synchronous_fetchers_;
+
   HostNetLoader host_net_loader_ = nullptr;
 
   std::unordered_map<std::string, std::string> response_by_uri_;
