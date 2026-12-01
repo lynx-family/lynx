@@ -132,6 +132,16 @@ class ClayValue : public ClayValueWrapper {
  public:
   ClayValue(clay::Value&& value)
       : ClayValueWrapper(holder_), holder_(std::move(value)) {}
+  struct Lookup {
+    const clay::Value& source;
+  };
+  explicit ClayValue(Lookup lookup) : ClayValueWrapper(holder_) {
+    if (lookup.source.IsNone() || lookup.source.IsPointer()) {
+      holder_ = clay::Value::Null();
+    } else {
+      ValueConverter::InitShallowCopy(lookup.source, holder_);
+    }
+  }
   ~ClayValue() override {}
 
  private:

@@ -6,7 +6,9 @@
 #define CLAY_UI_COMMON_VALUE_UTILS_H_
 
 #include <algorithm>
+#include <initializer_list>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -28,17 +30,17 @@ clay::Value CloneClayMap(const clay::Value& map);
 clay::Value CloneClayArray(const clay::Value& array);
 
 // Usage:
-//  auto map = CreateClayMap({"arg1", "arg2", "arg3", val1, val2, val3});
-template <typename... ValueTypes>
-clay::Value::Map CreateClayMap(const std::vector<std::string>& arg_names,
-                               ValueTypes&&... values) {
+//  auto map = CreateClayMap({"arg1", "arg2", "arg3"}, val1, val2, val3);
+template <typename Keys = std::initializer_list<std::string_view>,
+          typename... ValueTypes>
+clay::Value::Map CreateClayMap(const Keys& arg_names, ValueTypes&&... values) {
   clay::Value::Map map;
   if (arg_names.size() != sizeof...(values)) {
     FML_DCHECK(false);
     FML_LOG(ERROR) << "Arg_names size must equal to values size!";
   } else {
-    std::size_t i{0};
-    ((map.emplace(arg_names[i++], std::move(values))), ...);
+    auto key = arg_names.begin();
+    ((map.emplace(*key++, std::move(values))), ...);
   }
   return map;
 }

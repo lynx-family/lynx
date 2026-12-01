@@ -1,7 +1,9 @@
 # Clay Keywords Code Generator
 
 This directory contains the Clay-owned tools that generate the keyword lookup
-API from `clay/ui/component/keywords.in`.
+API from `clay/ui/component/keywords.in` and the CSS name lookup from
+`tools/css_generator/property_index.json`. They use the same string pool but
+retain their respective ID orderings.
 
 The existing `tools/css_generator/generate_css_keywords.py` tool renders the
 generated header from `keywords.h.template`, constructs a Clay-specific gperf

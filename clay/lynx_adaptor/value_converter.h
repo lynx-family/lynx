@@ -17,6 +17,11 @@ namespace lynx {
 
 class ValueConverter {
  public:
+  // Initialize an empty destination with a shallow copy. Containers stay
+  // shared, strings are copied, and the source retains any external pointer
+  // deleter.
+  static void InitShallowCopy(const clay::Value& source, clay::Value& empty);
+
   static clay::Value CreateClayValue(
       const pub::Value& source,
       std::vector<std::unique_ptr<pub::Value>>* prev_value_vector = nullptr,

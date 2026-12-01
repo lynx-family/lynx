@@ -66,7 +66,8 @@ int64_t GetLong(const clay::Value& value, int64_t default_val = 0);
 // Lynx has no float value
 double GetDouble(const clay::Value& value, double default_val = 0);
 
-std::string GetCString(const clay::Value& value, std::string default_val = "");
+std::string GetCString(const clay::Value& value);
+std::string GetCString(const clay::Value& value, std::string default_val);
 
 const clay::Value::Array& GetArray(const clay::Value& value);
 const clay::Value::Map& GetMap(const clay::Value& value);

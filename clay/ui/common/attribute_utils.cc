@@ -8,6 +8,7 @@
 #include <cstring>
 #include <iomanip>
 #include <string>
+#include <string_view>
 
 #include "base/include/compiler_specific.h"
 #include "base/include/fml/macros.h"
@@ -28,30 +29,42 @@ namespace attribute_utils {
     }                                          \
   } while (false)
 
+// Keep parsing and error reporting out of the scalar conversion path.
 template <typename T>
-T GetNumber(const clay::Value& value, T default_val = 0) {
-  RETURN_DEFAULT_IF_NULL(value, default_val);
-  if (value.IsInt()) {
-    return value.GetInt();
-  } else if (value.IsUint()) {
-    return value.GetUint();
-  } else if (value.IsLong()) {
-    return value.GetLong();
-  } else if (value.IsDouble()) {
-    return value.GetDouble();
-  } else if (value.IsFloat()) {
-    return value.GetFloat();
-  } else if (value.IsString()) {
-    double v;
-    if (lynx::base::StringToDouble(value.GetString(), v)) {
-      return v;
-    } else {
-      FML_DLOG(ERROR) << "Failed convert " << value.GetString() << " to double";
+NO_INLINE T GetNonNumeric(const Value& value, T default_val) {
+  if (value.IsString()) {
+    double parsed;
+    if (lynx::base::StringToDouble(value.GetString(), parsed)) {
+      return static_cast<T>(parsed);
     }
+    FML_DLOG(ERROR) << "Failed convert " << value.GetString() << " to double";
   } else {
     FML_LOG(ERROR) << "Failed to convert value to number: " << value.type();
   }
   return default_val;
+}
+
+template <typename T>
+T GetNumber(const Value& value, T default_val = 0) {
+  switch (value.type()) {
+    case Value::kInt:
+      return value.GetInt();
+    case Value::kUInt:
+      return value.GetUint();
+    case Value::kLong:
+      return value.GetLong();
+    case Value::kDouble:
+      return value.GetDouble();
+    case Value::kFloat:
+      return value.GetFloat();
+    case Value::kNone:
+      return default_val;
+    case Value::kPointer:
+      if (!value.GetPointer()) return default_val;
+      [[fallthrough]];
+    default:
+      return GetNonNumeric(value, default_val);
+  }
 }
 
 double GetNum(const clay::Value& value, double default_val) {
@@ -77,11 +90,15 @@ double GetDouble(const clay::Value& value, double default_val) {
 
 std::string GetCString(const clay::Value& value, std::string default_val) {
   RETURN_DEFAULT_IF_NULL(value, default_val);
-  std::string str;
+  return GetCString(value);
+}
+
+std::string GetCString(const clay::Value& value) {
   switch (value.type()) {
+    case clay::Value::kNone:
+      return {};
     case clay::Value::kString: {
-      str = value.GetString();
-      break;
+      return value.GetString();
     }
     case clay::Value::kInt:
     case clay::Value::kUInt:
@@ -90,19 +107,20 @@ std::string GetCString(const clay::Value& value, std::string default_val) {
     case clay::Value::kDouble: {
       char tmp[128];
       js_dtoa(tmp, GetNumber<double>(value));
-      str = tmp;
-      break;
+      return tmp;
     }
     case clay::Value::kBool: {
-      str = value.GetBool() ? "true" : "false";
-      break;
+      return value.GetBool() ? "true" : "false";
     }
     case clay::Value::kPointer:
+      if (value.IsNull()) {
+        return {};
+      }
+      [[fallthrough]];
     default:
       FML_DLOG(ERROR) << "clay::Value to string not support type";
-      break;
+      return {};
   }
-  return str;
 }
 
 bool GetBool(const clay::Value& value, bool default_val) {
@@ -167,19 +185,13 @@ bool TryGetString(const clay::Value& value, std::string& result,
   return true;
 }
 
-static bool CheckLengthUnit(const std::string& input_copy, char* endptr,
-                            Unit& unit) {
-  if (input_copy.c_str() + input_copy.size() == endptr) {
-    unit = Unit::kNone;
-    return true;
-  }
+static std::string_view TrimLengthSpaces(std::string_view text) {
+  while (!text.empty() && text.front() == ' ') text.remove_prefix(1);
+  while (!text.empty() && text.back() == ' ') text.remove_suffix(1);
+  return text;
+}
 
-  if (!endptr) {
-    return false;
-  }
-
-  std::string str_endptr(endptr, endptr + strlen(endptr));
-  str_endptr = lynx::base::TrimString(str_endptr);
+static bool CheckLengthUnit(std::string_view str_endptr, Unit& unit) {
   if (str_endptr == "px") {
     unit = Unit::kPx;
     return true;
@@ -207,6 +219,25 @@ static bool CheckLengthUnit(const std::string& input_copy, char* endptr,
   return false;
 }
 
+static bool ParseLength(const std::string& input, Length& result) {
+  if (input.empty()) return false;
+  result.val = 0.0;
+  errno = 0;
+  const auto text = TrimLengthSpaces(input);
+  if (text.empty()) return false;
+
+  // The backing string is terminated; strtod stops before trailing spaces.
+  char* end;
+  const double number = strtod(text.data(), &end);
+  if (errno != 0) return false;
+  Unit unit = Unit::kNone;
+  if (end != text.data() + text.size()) {
+    if (!CheckLengthUnit(TrimLengthSpaces(end), unit)) return false;
+  }
+  result = {number, unit};
+  return true;
+}
+
 // Widgets like <x-input> may send string as value like " 50 px ",
 // so we should get the value with unit and transform the value
 // after use `ToPxWithDisplayMetrics`
@@ -218,23 +249,7 @@ bool TryGetLength(const clay::Value& value, Length& result,
   }
   // when lynx sends value like " 50px ", it is a string type
   if (value.IsString()) {
-    std::string input;
-    if (!TryGetString(value, input)) {
-      return false;
-    }
-    result.val = 0.0;
-    std::string input_copy = lynx::base::TrimString(input);
-    char* endptr = nullptr;
-    errno = 0;
-    double d = strtod(input_copy.c_str(), &endptr);
-    Unit unit = Unit::kOther;
-    bool valid = (errno == 0 && !input_copy.empty() &&
-                  CheckLengthUnit(input_copy, endptr, unit));
-    if (valid) {
-      result.val = d;
-      result.unit = unit;
-    }
-    return valid;
+    return ParseLength(value.GetString(), result);
   } else if (value.IsDouble() || value.IsInt() || value.IsUint() ||
              value.IsFloat() || value.IsLong()) {
     result.unit = Unit::kNone;
@@ -336,11 +351,8 @@ float ToPxWithDisplayMetrics(const Length& value_with_unit,
 // Get the resolved length value in clay pixels. Currently supports px, rpx, ppx
 float ToPxWithDisplayMetrics(const std::string& value_with_unit,
                              const PageView* page_view) {
-  auto value = clay::Value(value_with_unit);
   Length result;
-  // if TryGetLength return false, it will set result
-  // to a default value where result.val will be 0.0
-  TryGetLength(value, result);
+  ParseLength(value_with_unit, result);
   return ToPxWithDisplayMetrics(result, page_view);
 }
 

@@ -5,8 +5,10 @@
 This specification defines how Clay generates the keyword lookup API declared
 by `clay/ui/component/keywords.h`.
 
-The source of truth is `clay/ui/component/keywords.in`. Generated C++ files are
-build outputs and must not be checked into the source tree.
+The source of truth for keyword IDs is `clay/ui/component/keywords.in`.
+CSS property IDs and names come from `tools/css_generator/property_index.json`.
+These are independent ID spaces. Generated C++ files are build outputs and
+must not be checked into the source tree.
 
 ## Generated API
 
@@ -19,6 +21,11 @@ generator must:
 
 `GetKeywordID` must return `KeywordID::kInvalid` for empty strings, unknown
 strings, and strings that differ only by unsupported spelling or case changes.
+Both `std::string` and null-terminated attribute names use the same lookup
+table. Looking up a null pointer returns `kInvalid`.
+
+`GetCSSPropertyName` returns the CSS spelling for a valid property ID and an
+empty string otherwise. A CSS property need not be a Clay keyword.
 
 The enumerator spelling must remain compatible with the historical Python
 generator: each hyphen-separated word is capitalized and the remaining
@@ -41,7 +48,7 @@ do not leak across platform BUILD files.
 
 The GN configuration-stage generators must:
 
-- declare `keywords.in` as an input;
+- declare `keywords.in` and `property_index.json` as inputs;
 - declare both generated files as outputs;
 - rerun when the input or generator changes;
 - fail before compilation if the input is empty, contains duplicate keywords,
@@ -84,10 +91,12 @@ artifacts.
 
 ## Hash Table Contract
 
-The generated implementation uses gperf's readonly global lookup table and
-string pool. Every declared keyword must resolve without collisions. The
-generated lookup must compare the original string before returning a
-`KeywordID`, so unknown inputs that share a hash slot return `kInvalid`.
+The generated implementation uses gperf's readonly global lookup table.
+Both lookups store 16-bit offsets into the same immutable, NUL-terminated
+name pool. Equal names and suffixes may share storage. Keywords may share a
+hash bucket. The generated lookup must
+compare both the length and the contents of each candidate before returning
+a `KeywordID`, so unknown inputs that share a hash slot return `kInvalid`.
 
 Changes to the hash construction may change generated source layout and binary
 size, but must not change the generated API, enumerator values, or lookup

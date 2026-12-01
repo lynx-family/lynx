@@ -19,7 +19,8 @@
 
 namespace lynx {
 class ClayValueWrapper;
-}
+class ValueConverter;
+}  // namespace lynx
 
 namespace clay {
 class Value {
@@ -160,6 +161,7 @@ class Value {
 
  private:
   friend lynx::ClayValueWrapper;
+  friend lynx::ValueConverter;
 
   std::variant<std::monostate,                // kNone
                bool,                          // kBool
