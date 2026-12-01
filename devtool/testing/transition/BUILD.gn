@@ -7,6 +7,12 @@ import("../../../testing/test.gni")
 unittest_set("devtool_transition_testset") {
   testonly = true
   sources = [ "devtool_transition_unittest.cc" ]
+  if (enable_inspector) {
+    # The CI builder for the agent testset does not enable Inspector.
+    sources += [
+      "../../lynx_devtool/bts_coverage/bts_coverage_controller_unittest.cc",
+    ]
+  }
 
   deps = [
     "../../base_devtool/native:base_devtool",
