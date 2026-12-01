@@ -108,6 +108,7 @@ android {
 
     sourceSets {
         main {
+            java.srcDir rootProject.file('transfer-playground/src/main/java')
             jniLibs.srcDirs = ["src/main/jniLibs"]
         }
         asan {

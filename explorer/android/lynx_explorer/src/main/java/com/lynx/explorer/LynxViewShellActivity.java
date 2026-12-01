@@ -40,6 +40,7 @@ import com.lynx.explorer.routing.RouteResult;
 import com.lynx.explorer.routing.RouteSource;
 import com.lynx.explorer.sparkling.ExplorerAppearance;
 import com.lynx.explorer.sparkling.ExplorerRuntimePreferences;
+import com.lynx.explorer.transfer.TransferPlaygroundView;
 import com.lynx.explorer.utils.QueryMapUtils;
 import com.lynx.tasm.LynxBackgroundRuntime;
 import com.lynx.tasm.LynxBackgroundRuntimeOptions;
@@ -88,6 +89,7 @@ public class LynxViewShellActivity extends AppCompatActivity {
   private ViewGroup mLynxContainer;
   private LynxView mLynxView;
   private String mFrontendTheme;
+  private boolean mDarkPlayground;
   private boolean mIsHomepage;
   private String mGroupName;
   private ExplorerLoadingView mLoadingView;
@@ -257,6 +259,15 @@ public class LynxViewShellActivity extends AppCompatActivity {
     queryMap.parse(url);
     mGroupName = queryMap.getString("group");
     boolean isFullscreen = queryMap.getBoolean("fullscreen", false);
+    if (queryMap.getBoolean("transferPlayground", false)) {
+      String preference = getStorageItem("preferredTheme");
+      boolean systemDark =
+          (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+          == Configuration.UI_MODE_NIGHT_YES;
+      mDarkPlayground = "Dark".equals(preference)
+          || (!"Light".equals(preference)
+              && ("dark".equals(queryMap.getString("back_button_style")) || systemDark));
+    }
 
     if (!isFullscreen) {
       setContentView(R.layout.default_display);
@@ -277,20 +288,22 @@ public class LynxViewShellActivity extends AppCompatActivity {
   }
 
   private void setWindowColor(Toolbar toolbar, QueryMapUtils queryMap) {
-    String color = queryMap.contains("bar_color") ? "#" + queryMap.getString("bar_color")
-                                                  : DEFAULT_TOP_BAR_COLOR;
-
-    toolbar.setBackgroundColor(Color.parseColor(color));
-    getWindow().setStatusBarColor(Color.parseColor(color));
-
-    // set background color as the action bar color for better visual experience
-    getWindow().getDecorView().setBackgroundColor(Color.parseColor(color));
+    String defaultColor = mDarkPlayground ? "#181D25" : DEFAULT_TOP_BAR_COLOR;
+    int color = Color.parseColor(
+        queryMap.contains("bar_color") ? "#" + queryMap.getString("bar_color") : defaultColor);
+    toolbar.setBackgroundColor(color);
+    getWindow().setStatusBarColor(color);
+    getWindow().getDecorView().setBackgroundColor(color);
+    if (queryMap.getBoolean("transferPlayground", false)) {
+      WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView())
+          .setAppearanceLightStatusBars(Color.luminance(color) > 0.179);
+    }
   }
 
   private void setBackButtonStyle(Toolbar toolbar, QueryMapUtils queryMap) {
     String backButtonStyle = queryMap.contains("back_button_style")
         ? queryMap.getString("back_button_style")
-        : DEFAULT_TOP_BAR_BACK_BUTTON_STYLE;
+        : (mDarkPlayground ? "dark" : DEFAULT_TOP_BAR_BACK_BUTTON_STYLE);
     if (backButtonStyle.equals("dark")) {
       toolbar.setNavigationIcon(R.drawable.back_dark);
 
@@ -305,8 +318,9 @@ public class LynxViewShellActivity extends AppCompatActivity {
   private void setActionBarTitle(Toolbar toolbar, QueryMapUtils queryMap) {
     TextView tv = toolbar.findViewById(R.id.toolbar_title);
     String title = queryMap.contains("title") ? queryMap.getString("title") : null;
-    String titleColor = queryMap.contains("title_color") ? "#" + queryMap.getString("title_color")
-                                                         : DEFAULT_TOP_BAR_TITLE_COLOR;
+    String titleColor = queryMap.contains("title_color")
+        ? "#" + queryMap.getString("title_color")
+        : (mDarkPlayground ? "#FFFFFF" : DEFAULT_TOP_BAR_TITLE_COLOR);
 
     if (tv != null) {
       tv.setText(title);
@@ -437,10 +451,16 @@ public class LynxViewShellActivity extends AppCompatActivity {
         new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
     final String retryUrl = url;
+    boolean transferPlayground = queryMap.getBoolean("transferPlayground", false);
     lynxView.addLynxViewClient(new LynxViewClient() {
       @Override
       public void onLoadSuccess() {
-        mLoadingView.showRendering("Lynx");
+        if (transferPlayground) {
+          // A transfer-only bundle may not paint until the first instance is created.
+          mLoadingView.setVisibility(View.GONE);
+        } else {
+          mLoadingView.showRendering("Lynx");
+        }
       }
 
       @Override
@@ -478,10 +498,18 @@ public class LynxViewShellActivity extends AppCompatActivity {
     extraTimingInfo.mPrepareTemplateStart = System.currentTimeMillis();
 
     mLynxView = lynxView;
-    renderLynxViewWithUrl(lynxView, url);
-    mLynxContainer.addView(lynxView,
-        new FrameLayout.LayoutParams(queryMap.getInt("width", ViewGroup.LayoutParams.MATCH_PARENT),
-            queryMap.getInt("height", ViewGroup.LayoutParams.MATCH_PARENT)));
+    if (transferPlayground) {
+      mLynxContainer.addView(new TransferPlaygroundView(this, lynxView, mDarkPlayground),
+          new FrameLayout.LayoutParams(
+              ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+      renderLynxViewWithUrl(lynxView, url);
+    } else {
+      renderLynxViewWithUrl(lynxView, url);
+      mLynxContainer.addView(lynxView,
+          new FrameLayout.LayoutParams(
+              queryMap.getInt("width", ViewGroup.LayoutParams.MATCH_PARENT),
+              queryMap.getInt("height", ViewGroup.LayoutParams.MATCH_PARENT)));
+    }
     mLoadingView.bringToFront();
   }
 
