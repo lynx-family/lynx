@@ -5,6 +5,7 @@
 #ifndef GFX_ANIMATION_PLATFORM_ANIMATION_H_
 #define GFX_ANIMATION_PLATFORM_ANIMATION_H_
 
+#include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -285,22 +286,42 @@ struct PlatformAnimationProperty {
 class PlatformTransitionSnapshot final
     : public fml::RefCountedThreadSafe<PlatformTransitionSnapshot> {
  public:
-  using Value = float;
+  enum class Capture { kPresentation, kTimeline, kTimelineWithHold };
+  struct Rotation {
+    std::array<float, 3> degrees{};
+    uint8_t axes{0};
+  };
   struct Timeline {
     fml::TimePoint start_time;
     bool started;
   };
+  struct Value {
+    float opacity{0};
+    TransformOperations transform;
+    Rotation rotation;
+  };
 
-  explicit PlatformTransitionSnapshot(bool capture_timeline = false)
-      : capture_timeline_(capture_timeline) {}
-  bool capture_timeline() const { return capture_timeline_; }
+  explicit PlatformTransitionSnapshot(Capture capture = Capture::kPresentation)
+      : capture_(capture) {}
+  bool capture_timeline() const { return capture_ != Capture::kPresentation; }
+  bool keep_platform_effect() const {
+    return capture_ == Capture::kTimelineWithHold;
+  }
   const Timeline& timeline() const { return timeline_; }
 
   void Publish() { status_.store(State::kMissing, std::memory_order_release); }
 
   void PublishOpacity(float value,
                       Timeline timeline = {fml::TimePoint::Min(), false}) {
-    value_ = value;
+    value_.opacity = value;
+    timeline_ = timeline;
+    status_.store(State::kReady, std::memory_order_release);
+  }
+
+  void PublishTransform(const TransformOperations& transform, Rotation rotation,
+                        Timeline timeline) {
+    value_.transform = transform;
+    value_.rotation = rotation;
     timeline_ = timeline;
     status_.store(State::kReady, std::memory_order_release);
   }
@@ -315,7 +336,7 @@ class PlatformTransitionSnapshot final
   enum class State : uint8_t { kPending, kMissing, kReady };
   Value value_{};
   Timeline timeline_{};
-  const bool capture_timeline_;
+  const Capture capture_;
   std::atomic<State> status_{State::kPending};
 };
 

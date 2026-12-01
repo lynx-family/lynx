@@ -16,6 +16,8 @@
 #import <Lynx/LynxUIUnitUtils.h>
 #import "LynxAnimationUtils+Private.h"
 
+#include <math.h>
+
 static const NSString* const kTransitionEventStart = @"transitionstart";
 static const NSString* const kTransitionEventEnd = @"transitionend";
 
@@ -32,9 +34,21 @@ static NSUInteger RoutedTransitionSlot(LynxAnimationProp property) {
 typedef NS_ENUM(uint8_t, LynxRoutedTransitionState) {
   LynxRoutedTransitionRunning,
   LynxRoutedTransitionHolding,
+  LynxRoutedTransitionHoldingTimeline,
   LynxRoutedTransitionDetached,
   LynxRoutedTransitionStopped,
 };
+static NSString* const kTransitionInstallRevision = @"lynxTransitionInstallRevision";
+
+typedef struct {
+  CGFloat startRotation[3];
+  CGFloat targetRotation[3];
+  CGSize size;
+  uint32_t installRevision;
+  uint8_t rotationAxes;
+  BOOL sizeDependent;
+} LynxTransitionTransformState;
+
 @interface LynxRoutedTransition : NSObject <CAAnimationDelegate> {
  @public
   __weak LynxTransitionAnimationManager* _manager;
@@ -44,9 +58,11 @@ typedef NS_ENUM(uint8_t, LynxRoutedTransitionState) {
   LynxRoutedTransitionState _state;
   id _startValue;
   id _targetValue;
+  NSArray<LynxTransformRaw*>* _heldRawTransform;
   LynxAnimationInfo* _animationInfo;
   CFTimeInterval _beginTime;
   BOOL _didStart;
+  LynxTransitionTransformState _transform;
 
  @private
   LynxGlobalObserver* _observer;
@@ -58,7 +74,7 @@ typedef NS_ENUM(uint8_t, LynxRoutedTransitionState) {
 - (void)endObservation __attribute__((objc_direct));
 @end
 
-static id RoutedStartValue(LynxUI* ui, LynxRoutedTransition* transition) {
+static id RoutedStartValue(LynxUI* ui, LynxRoutedTransition* transition, BOOL* sampled) {
   if (!transition) {
     return nil;
   }
@@ -70,6 +86,7 @@ static id RoutedStartValue(LynxUI* ui, LynxRoutedTransition* transition) {
   if (!presentation) {
     return transition->_startValue;
   }
+  *sampled = YES;
   return transition->_property == OPACITY ? @(presentation.opacity)
                                           : [NSValue valueWithCATransform3D:presentation.transform];
 }
@@ -83,6 +100,32 @@ static void AttachPlatformTransition(LynxUI* ui, CAAnimation* animation, LynxAni
   }
 }
 
+static double CubicCoordinate(double t, double a, double b) {
+  const double s = 1 - t;
+  return t * (3 * s * (s * a + t * b) + t * t);
+}
+
+static double TransformProgress(LynxRoutedTransition* transition) {
+  const CFTimeInterval elapsed = [transition elapsedSinceBegin];
+  const CFTimeInterval duration = transition->_animationInfo.duration;
+  if (elapsed <= 0 || elapsed >= duration) {
+    return elapsed <= 0 ? 0 : 1;
+  }
+  const double progress = elapsed / duration;
+  CAMediaTimingFunction* timing = transition->_animationInfo.timingFunction;
+  if (!timing) {
+    return progress;
+  }
+  float a[2], b[2];
+  [timing getControlPointAtIndex:1 values:a];
+  [timing getControlPointAtIndex:2 values:b];
+  double t = 0.5, step = 0.25;
+  for (NSUInteger i = 0; i < 20; ++i, step *= 0.5) {
+    t += CubicCoordinate(t, a[0], b[0]) < progress ? step : -step;
+  }
+  return CubicCoordinate(t, a[1], b[1]);
+}
+
 typedef struct {
   CATransform3D withoutRotate;
   CATransform3D withoutRotateXY;
@@ -92,8 +135,8 @@ typedef struct {
 static NSString* const kRotationPaths[] = {@"transform.rotation.x", @"transform.rotation.y",
                                            @"transform.rotation.z"};
 
-static void ConvertPlatformTransformEndpoint(NSArray<LynxTransformRaw*>* raw, LynxUI* ui,
-                                             LynxTransitionTransform* endpoint) {
+static uint8_t ConvertPlatformTransformEndpoint(NSArray<LynxTransformRaw*>* raw, LynxUI* ui,
+                                                LynxTransitionTransform* endpoint) {
   char rotationType = LynxTransformRotationNone;
   [LynxConverter toCATransform3D:raw
                               ui:ui
@@ -104,25 +147,58 @@ static void ConvertPlatformTransformEndpoint(NSArray<LynxTransformRaw*>* raw, Ly
                        rotationX:&endpoint->rotation[0]
                        rotationY:&endpoint->rotation[1]
                        rotationZ:&endpoint->rotation[2]];
+  return rotationType;
 }
 
-static void DecomposePresentationTransform(CATransform3D transform,
-                                           LynxTransitionTransform* endpoint) {
-  CALayer* snapshot = [CALayer layer];
-  snapshot.transform = transform;
+static CALayer* ReadPresentationRotation(CATransform3D transform, LynxRoutedTransition* previous,
+                                         uint8_t axes, BOOL sampled, CGFloat rotation[3]) {
+  CALayer* layer = [CALayer layer];
+  layer.transform = transform;
+  const uint8_t trackedAxes = previous ? previous->_transform.rotationAxes : 0;
+  const double progress = sampled && trackedAxes ? TransformProgress(previous) : 0;
   for (NSUInteger axis = 0; axis < 3; ++axis) {
-    endpoint->rotation[axis] = [[snapshot valueForKeyPath:kRotationPaths[axis]] doubleValue];
+    const uint8_t bit = 1 << axis;
+    if (axes & bit) {
+      const CGFloat displayed = [[layer valueForKeyPath:kRotationPaths[axis]] doubleValue];
+      rotation[axis] = displayed;
+      if (trackedAxes & bit) {
+        // Use playback time only to recover complete turns from the displayed angle.
+        const CGFloat from = previous->_transform.startRotation[axis];
+        const CGFloat expected =
+            from + (previous->_transform.targetRotation[axis] - from) * progress;
+        rotation[axis] += 2 * M_PI * round((expected - displayed) / (2 * M_PI));
+      }
+    }
   }
-  [snapshot setValue:@0 forKeyPath:kRotationPaths[0]];
-  [snapshot setValue:@0 forKeyPath:kRotationPaths[1]];
-  endpoint->withoutRotateXY = snapshot.transform;
-  [snapshot setValue:@0 forKeyPath:kRotationPaths[2]];
-  endpoint->withoutRotate = snapshot.transform;
+  return layer;
+}
+
+static void DecomposePresentationTransform(CATransform3D transform, LynxRoutedTransition* previous,
+                                           uint8_t targetAxes, BOOL sampled,
+                                           LynxTransitionTransform* endpoint) {
+  const uint8_t axes = targetAxes | (previous ? previous->_transform.rotationAxes : 0);
+  if (!axes) {
+    endpoint->withoutRotate = endpoint->withoutRotateXY = transform;
+    return;
+  }
+  CALayer* layer = ReadPresentationRotation(transform, previous, axes, sampled, endpoint->rotation);
+  // Clear the same components that the animation writes, preserving the scale and skew.
+  for (NSUInteger axis = 0; axis < 2; ++axis) {
+    if (axes & (1 << axis)) {
+      [layer setValue:@0 forKeyPath:kRotationPaths[axis]];
+    }
+  }
+  endpoint->withoutRotateXY = layer.transform;
+  if (axes & LynxTransformRotationZ) {
+    [layer setValue:@0 forKeyPath:kRotationPaths[2]];
+  }
+  endpoint->withoutRotate = layer.transform;
 }
 
 static CAAnimationGroup* CreateTransformTransition(const LynxTransitionTransform* from,
                                                    const LynxTransitionTransform* to,
-                                                   LynxAnimationInfo* config) {
+                                                   LynxAnimationInfo* config,
+                                                   BOOL preserveFixedRotation) {
   const BOOL rotateZInMatrix = fabs(to->rotation[2] - from->rotation[2]) < M_PI;
   const CATransform3D* fromMatrix = rotateZInMatrix ? &from->withoutRotateXY : &from->withoutRotate;
   const CATransform3D* toMatrix = rotateZInMatrix ? &to->withoutRotateXY : &to->withoutRotate;
@@ -134,7 +210,8 @@ static CAAnimationGroup* CreateTransformTransition(const LynxTransitionTransform
                                             info:config]];
   const NSUInteger axes = rotateZInMatrix ? 2 : 3;
   for (NSUInteger axis = 0; axis < axes; ++axis) {
-    if (from->rotation[axis] != to->rotation[axis]) {
+    if (from->rotation[axis] != to->rotation[axis] ||
+        (preserveFixedRotation && from->rotation[axis] != 0)) {
       [animations addObject:[LynxAnimationUtils
                                 createBasicAnimation:kRotationPaths[axis]
                                                 from:[NSNumber numberWithFloat:from->rotation[axis]]
@@ -145,6 +222,29 @@ static CAAnimationGroup* CreateTransformTransition(const LynxTransitionTransform
   CAAnimationGroup* group = [CAAnimationGroup animation];
   group.animations = animations;
   return group;
+}
+
+static CAAnimationGroup* CreateRoutedTransformTransition(LynxUI* ui,
+                                                         LynxRoutedTransition* transition,
+                                                         LynxRoutedTransition* previous,
+                                                         BOOL sampled) {
+  LynxTransitionTransform start = {0}, end = {0};
+  const uint8_t targetAxes = ConvertPlatformTransformEndpoint(transition->_targetValue, ui, &end);
+  if ([transition->_startValue isKindOfClass:[NSValue class]]) {
+    DecomposePresentationTransform([transition->_startValue CATransform3DValue], previous,
+                                   targetAxes, sampled, &start);
+  } else {
+    ConvertPlatformTransformEndpoint(transition->_startValue, ui, &start);
+  }
+  memcpy(transition->_transform.startRotation, start.rotation, sizeof(start.rotation));
+  memcpy(transition->_transform.targetRotation, end.rotation, sizeof(end.rotation));
+  for (NSUInteger axis = 0; axis < 3; ++axis) {
+    if (start.rotation[axis] != 0 || end.rotation[axis] != 0) {
+      transition->_transform.rotationAxes |= 1 << axis;
+    }
+  }
+  transition->_transform.size = ui.updatedFrame.size;
+  return CreateTransformTransition(&start, &end, transition->_animationInfo, YES);
 }
 
 @interface LynxTransitionAnimationManager () {
@@ -177,10 +277,17 @@ static CAAnimationGroup* CreateTransformTransition(const LynxTransitionTransform
                                           withProp:(LynxAnimationProp)prop;
 @end
 
+static BOOL IsCurrentRoutedInstallation(LynxRoutedTransition* transition, CAAnimation* animation) {
+  const uint32_t revision = transition->_transform.installRevision;
+  return transition->_state == LynxRoutedTransitionRunning &&
+         (!revision ||
+          [[animation valueForKey:kTransitionInstallRevision] unsignedIntValue] == revision);
+}
+
 @implementation LynxRoutedTransition
 
 - (void)animationDidStart:(CAAnimation*)animation {
-  if (_state == LynxRoutedTransitionRunning && !_didStart) {
+  if (IsCurrentRoutedInstallation(self, animation) && !_didStart) {
     _didStart = YES;
     _observer = _manager.ui.context.observer;
     [_observer notifyAnimationStart];
@@ -192,7 +299,7 @@ static CAAnimationGroup* CreateTransformTransition(const LynxTransitionTransform
 }
 
 - (void)animationDidStop:(CAAnimation*)animation finished:(BOOL)finished {
-  if (_state == LynxRoutedTransitionRunning) {
+  if (IsCurrentRoutedInstallation(self, animation)) {
     if (!finished) {
       _targetValue = nil;
     }
@@ -386,7 +493,8 @@ static CAAnimationGroup* CreateTransformTransition(const LynxTransitionTransform
     return;
   }
   LynxUI* ui = _ui;
-  from = RoutedStartValue(ui, previous) ?: from;
+  BOOL sampled = NO;
+  from = RoutedStartValue(ui, previous, &sampled) ?: from;
 
   LynxRoutedTransition* transition = [LynxRoutedTransition new];
   transition->_manager = self;
@@ -401,25 +509,23 @@ static CAAnimationGroup* CreateTransformTransition(const LynxTransitionTransform
   if (property == OPACITY) {
     animation = [LynxAnimationUtils createBasicAnimation:@"opacity" from:from to:to info:info];
   } else {
-    LynxTransitionTransform start = {0}, end = {0};
-    if ([from isKindOfClass:[NSValue class]]) {
-      DecomposePresentationTransform([from CATransform3DValue], &start);
-    } else {
-      ConvertPlatformTransformEndpoint(from, ui, &start);
-    }
-    ConvertPlatformTransformEndpoint(to, ui, &end);
-    animation = CreateTransformTransition(&start, &end, info);
+    transition->_transform.sizeDependent =
+        [LynxTransformRaw hasPercent:to] ||
+        ([from isKindOfClass:[NSArray class]] && [LynxTransformRaw hasPercent:from]);
+    animation = CreateRoutedTransformTransition(ui, transition, previous, sampled);
   }
   _routedTransitions[slot] = transition;
-  const BOOL replacedRunning = previous && previous->_state == LynxRoutedTransitionRunning;
+  const BOOL replacedActive = previous && (previous->_state == LynxRoutedTransitionRunning ||
+                                           previous->_state == LynxRoutedTransitionHoldingTimeline);
   if (previous) {
     previous->_state = LynxRoutedTransitionStopped;
     previous->_startValue = nil;
+    previous->_heldRawTransform = nil;
   }
   NSString* name = [LynxConverter toLynxPropName:property];
   [LynxAnimationUtils removeAnimation:ui withName:name];
   [previous endObservation];
-  if (replacedRunning) {
+  if (replacedActive) {
     [previous sendCancelEvent];
   }
   if (_routedTransitions[slot] != transition || transition->_state != LynxRoutedTransitionRunning) {
@@ -431,10 +537,10 @@ static CAAnimationGroup* CreateTransformTransition(const LynxTransitionTransform
   AttachPlatformTransition(ui, animation, property, name);
 }
 
-- (NSNumber*)stopPlatformTransition:(uint64_t)animationID
-                         generation:(uint32_t)generation
-                             cancel:(BOOL)cancel
-                           snapshot:(LynxTransitionTimingSnapshot*)snapshot {
+- (id)stopPlatformTransition:(uint64_t)animationID
+                  generation:(uint32_t)generation
+                      cancel:(BOOL)cancel
+                    snapshot:(LynxTransitionTimingSnapshot*)snapshot {
   LynxRoutedTransition* transition = nil;
   for (NSUInteger slot = 0; slot < kRoutedTransitionCount; ++slot) {
     LynxRoutedTransition* candidate = _routedTransitions[slot];
@@ -449,6 +555,7 @@ static CAAnimationGroup* CreateTransformTransition(const LynxTransitionTransform
   }
   if (!snapshot) {
     const BOOL canceled = cancel && (transition->_state == LynxRoutedTransitionRunning ||
+                                     transition->_state == LynxRoutedTransitionHoldingTimeline ||
                                      transition->_state == LynxRoutedTransitionDetached);
     transition->_generation = generation;
     transition->_targetValue = nil;
@@ -457,58 +564,88 @@ static CAAnimationGroup* CreateTransformTransition(const LynxTransitionTransform
     }
     return nil;
   }
-  if (transition->_property != OPACITY) {
-    return nil;
-  }
+  const LynxAnimationProp property = transition->_property;
+  const BOOL transform = property == TRANSITION_TRANSFORM;
+  const BOOL running = transition->_state == LynxRoutedTransitionRunning;
   if (snapshot->captureTimeline) {
-    if (transition->_state != LynxRoutedTransitionRunning) {
+    if (!running) {
       return nil;
     }
     snapshot->currentTime =
         MAX([transition elapsedSinceBegin] + transition->_animationInfo.delay, 0);
     snapshot->started = transition->_didStart;
-    id start = transition->_startValue;
-    // The Core keyframe's opacity has already been committed for this update.
-    transition->_state = LynxRoutedTransitionDetached;
-    transition->_startValue = nil;
-    [LynxAnimationUtils removeAnimation:_ui withName:[LynxConverter toLynxPropName:OPACITY]];
-    [transition endObservation];
-    return start;
   }
-  if (transition->_state == LynxRoutedTransitionHolding) {
-    return transition->_startValue;
-  }
-
   LynxUI* ui = _ui;
-  const BOOL running = transition->_state == LynxRoutedTransitionRunning;
-  NSNumber* value = transition->_state == LynxRoutedTransitionStopped
-                        ? transition->_targetValue
-                        : RoutedStartValue(ui, transition);
+  const BOOL stopped = transition->_state == LynxRoutedTransitionStopped;
+  const BOOL releaseForKeyframe = snapshot->captureTimeline && !snapshot->keepPlatformEffect;
+  BOOL sampled = NO;
+  id value = stopped ? transition->_targetValue : transition->_startValue;
+  if (running && !releaseForKeyframe) {
+    value = RoutedStartValue(ui, transition, &sampled);
+  }
   if (!value) {
     return nil;
   }
-  // Keep the displayed value until Core commits its first sample.
-  NSString* name = [LynxConverter toLynxPropName:OPACITY];
-  CABasicAnimation* hold = [LynxAnimationUtils createBasicAnimation:@"opacity"
-                                                               from:value
-                                                                 to:value
-                                                               info:transition->_animationInfo];
-  hold.duration = 1;
-  hold.speed = 0;
-  hold.fillMode = kCAFillModeBoth;
-  hold.removedOnCompletion = NO;
-  transition->_state = LynxRoutedTransitionHolding;
-  transition->_startValue = value;
+  NSArray<LynxTransformRaw*>* raw =
+      transform && [value isKindOfClass:[NSArray class]] ? value : nil;
+  id captured = value;
+  if (transform) {
+    captured = snapshot->captureTimeline ? transition->_startValue
+                                         : (raw ?: transition->_heldRawTransform ?: value);
+    if (raw && !releaseForKeyframe) {
+      value = [NSValue valueWithCATransform3D:[LynxConverter toCATransform3D:raw ui:ui]];
+    }
+    const uint8_t axes = transition->_transform.rotationAxes;
+    CGFloat displayed[3] = {0};
+    if (sampled && axes) {
+      ReadPresentationRotation([value CATransform3DValue], transition, axes, YES, displayed);
+    }
+    snapshot->rotationAxes = axes;
+    for (NSUInteger axis = 0; axis < 3; ++axis) {
+      const CGFloat start = transition->_transform.startRotation[axis];
+      const CGFloat angle = sampled   ? displayed[axis]
+                            : stopped ? transition->_transform.targetRotation[axis]
+                                      : start;
+      snapshot->rotation[axis] = (snapshot->captureTimeline ? start : angle) * (180 / M_PI);
+      transition->_transform.startRotation[axis] = angle;
+    }
+  }
+  if (transition->_state == LynxRoutedTransitionHoldingTimeline) {
+    transition->_state = LynxRoutedTransitionHolding;
+    [transition sendCancelEvent];
+    return captured;
+  }
+  if (transition->_state == LynxRoutedTransitionHolding) {
+    return captured;
+  }
+
+  // The hold survives until Core commits a sample. A keyframe already owns
+  // the displayed value in this batch, so its handoff skips the hold.
+  const LynxRoutedTransitionState holdState =
+      snapshot->captureTimeline ? LynxRoutedTransitionHoldingTimeline : LynxRoutedTransitionHolding;
+  transition->_state = releaseForKeyframe ? LynxRoutedTransitionDetached : holdState;
+  transition->_startValue = releaseForKeyframe ? nil : value;
+  transition->_heldRawTransform = releaseForKeyframe ? nil : raw;
+  NSString* name = [LynxConverter toLynxPropName:property];
   [LynxAnimationUtils removeAnimation:ui withName:name];
-  if (_routedTransitions[kOpacityTransitionSlot] == transition &&
-      transition->_state == LynxRoutedTransitionHolding) {
-    AttachPlatformTransition(ui, hold, OPACITY, name);
+  if (!releaseForKeyframe && _routedTransitions[RoutedTransitionSlot(property)] == transition &&
+      transition->_state == holdState) {
+    CABasicAnimation* hold =
+        [LynxAnimationUtils createBasicAnimation:transform ? @"transform" : @"opacity"
+                                            from:value
+                                              to:value
+                                            info:transition->_animationInfo];
+    hold.duration = 1;
+    hold.speed = 0;
+    hold.fillMode = kCAFillModeBoth;
+    hold.removedOnCompletion = NO;
+    AttachPlatformTransition(ui, hold, property, name);
   }
   [transition endObservation];
-  if (running) {
+  if (running && !snapshot->captureTimeline) {
     [transition sendCancelEvent];
   }
-  return value;
+  return captured;
 }
 
 - (BOOL)removePlatformTransition:(LynxRoutedTransition*)transition {
@@ -518,6 +655,7 @@ static CAAnimationGroup* CreateTransformTransition(const LynxTransitionTransform
   }
   transition->_state = LynxRoutedTransitionStopped;
   transition->_startValue = nil;
+  transition->_heldRawTransform = nil;
   [LynxAnimationUtils removeAnimation:_ui
                              withName:[LynxConverter toLynxPropName:transition->_property]];
   [transition endObservation];
@@ -941,7 +1079,8 @@ static CAAnimationGroup* CreateTransformTransition(const LynxTransitionTransform
       newTransformWithoutRotate,
       newTransformWithoutRotateXY,
       {newRotation.rotationX, newRotation.rotationY, newRotation.rotationZ}};
-  [self enqueueTransitionAnimation:CreateTransformTransition(&from, &to, config) withConfig:config];
+  [self enqueueTransitionAnimation:CreateTransformTransition(&from, &to, config, NO)
+                        withConfig:config];
 }
 
 #pragma mark - prepare && start transition
@@ -962,7 +1101,49 @@ static CAAnimationGroup* CreateTransformTransition(const LynxTransitionTransform
   _transitionAnimations[prop] = animation;
 }
 
+static NSValue* ResolveResizedTransform(NSArray<LynxTransformRaw*>* value, LynxUI* ui,
+                                        BOOL hasZTrack) {
+  LynxTransitionTransform endpoint = {0};
+  ConvertPlatformTransformEndpoint(value, ui, &endpoint);
+  return [NSValue
+      valueWithCATransform3D:hasZTrack ? endpoint.withoutRotate : endpoint.withoutRotateXY];
+}
+
+static void RefreshPlatformTransform(LynxUI* ui, LynxRoutedTransition* transition) {
+  if (!transition || transition->_state != LynxRoutedTransitionRunning ||
+      !transition->_transform.sizeDependent || ui.perspective || ui.transformOriginRaw ||
+      CGSizeEqualToSize(transition->_transform.size, ui.updatedFrame.size)) {
+    return;
+  }
+  NSString* name = [LynxConverter toLynxPropName:TRANSITION_TRANSFORM];
+  CAAnimationGroup* animation = (CAAnimationGroup*)[ui.view.layer animationForKey:name];
+  if (animation.delegate != transition) {
+    return;
+  }
+  animation = [animation copy];
+  NSMutableArray<CAAnimation*>* tracks = [animation.animations mutableCopy];
+  CABasicAnimation* matrix = [tracks.firstObject copy];
+  CABasicAnimation* lastTrack = (CABasicAnimation*)tracks.lastObject;
+  const BOOL hasZTrack = [lastTrack.keyPath isEqualToString:kRotationPaths[2]];
+  // A retarget's sampled start is already in pixels. Keep it and the installed rotation tracks.
+  if ([transition->_startValue isKindOfClass:[NSArray class]] &&
+      [LynxTransformRaw hasPercent:transition->_startValue]) {
+    matrix.fromValue = ResolveResizedTransform(transition->_startValue, ui, hasZTrack);
+  }
+  if ([LynxTransformRaw hasPercent:transition->_targetValue]) {
+    matrix.toValue = ResolveResizedTransform(transition->_targetValue, ui, hasZTrack);
+  }
+  tracks[0] = matrix;
+  animation.animations = tracks;
+  transition->_transform.size = ui.updatedFrame.size;
+  [animation setValue:@(++transition->_transform.installRevision)
+               forKey:kTransitionInstallRevision];
+  LynxApplyHighFrameRateHint(animation, ui.context.prefersHighFrameRateForPlatformAnimations);
+  AttachPlatformTransition(ui, animation, TRANSITION_TRANSFORM, name);
+}
+
 - (void)applyTransitionAnimation {
+  RefreshPlatformTransform(_ui, _routedTransitions[kTransformTransitionSlot]);
   NSEnumerator* e = [_transitionAnimations keyEnumerator];
   NSNumber* prop;
   while ((prop = e.nextObject) != nil) {
