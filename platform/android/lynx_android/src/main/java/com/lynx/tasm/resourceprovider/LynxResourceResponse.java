@@ -3,14 +3,35 @@
 // LICENSE file in the root directory of this source tree.
 package com.lynx.tasm.resourceprovider;
 
+import androidx.annotation.Nullable;
+import java.util.Map;
+
 public final class LynxResourceResponse<T> {
   public enum ResponseState { FAILED, SUCCESS }
 
   private ResponseState state;
   private T data;
   private Throwable error;
+  private Map<String, Object> extra;
 
   private LynxResourceResponse() {}
+
+  /**
+   * Attaches additional information about this response, such as how the data was obtained. A
+   * fetcher sets it before invoking the callback. Lynx passes it to the requester without reading
+   * it; the keys and values are agreed between the fetcher and the requester.
+   */
+  public void setExtra(@Nullable Map<String, Object> extra) {
+    this.extra = extra;
+  }
+
+  /**
+   * @return the additional information set by the fetcher, or null if it set none.
+   */
+  @Nullable
+  public Map<String, Object> getExtra() {
+    return this.extra;
+  }
 
   public ResponseState getState() {
     return this.state;

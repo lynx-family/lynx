@@ -10,12 +10,42 @@
 #import <XElement/LynxAnimaXResourceFetcherLoader.h>
 #include "src/base/log/log.h"
 
-@interface AnimaXLoaderRequest (ResourceLoadReporting)
-- (NSMutableDictionary*)resourceLoadInfo;
+// Declared here because XElement may be built against an AnimaX SDK without these setters.
+@interface AnimaXLoaderResponse (ResourceLoadReporting)
+- (void)setCacheSource:(nullable NSString*)cacheSource;
+- (void)setFromMemory:(BOOL)fromMemory;
+- (void)setRequestReused:(BOOL)requestReused;
 @end
+
+namespace {
+
+// Keys of the response extra through which a host reports how it obtained the data.
+NSString* const kCacheSourceKey = @"cache_source";
+NSString* const kFromMemoryKey = @"from_memory";
+NSString* const kRequestReusedKey = @"request_reused";
+
+// Passes how the host obtained the data to the SDK together with the response. The SDK reports a
+// cache_source it does not recognize as unknown.
+void SetResponseExtra(AnimaXLoaderResponse* response, NSDictionary<NSString*, id>* extra) {
+  id source = extra[kCacheSourceKey];
+  id fromMemory = extra[kFromMemoryKey];
+  id reused = extra[kRequestReusedKey];
+  if ((source == nil && fromMemory == nil && reused == nil) ||
+      ![response respondsToSelector:@selector(setCacheSource:)]) {
+    return;
+  }
+  [response setCacheSource:[source isKindOfClass:NSString.class] ? source : @"unknown"];
+  [response setFromMemory:[fromMemory isKindOfClass:NSNumber.class] && [fromMemory boolValue]];
+  [response setRequestReused:[reused isKindOfClass:NSNumber.class] && [reused boolValue]];
+}
+
+}  // namespace
 
 @interface LynxAnimaXResourceFetcherLoader ()
 @property(nonatomic, assign) BOOL useLegacyFetcher;
+// The fetcher methods that also pass the response extra are only called while resource load
+// reporting is enabled. Otherwise the original methods are used.
+@property(nonatomic, assign) BOOL enableResourceLoadReporting;
 @property(nonatomic, weak, nullable) id<LynxGenericResourceFetcher> genericFetcher;
 @property(nonatomic, weak, nullable) id<LynxResourceFetcher> resourceFetcher;
 
@@ -48,6 +78,10 @@
     _genericFetcher = genericFetcher;
     _resourceFetcher = resourceFetcher;
     _useLegacyFetcher = [LynxAnimaXResourceFetcherLoader isLegacyFetcherEnabled];
+    _enableResourceLoadReporting = [LynxEnv
+        stringValueToBool:[[LynxEnv sharedInstance]
+                              _stringFromExternalEnv:@"ANIMAX_ENABLE_RESOURCE_CACHE_REPORT"]
+             defaultValue:NO];
   }
   if (!_genericFetcher) {
     ANIMAX_LOGI("Generic fetcher unavailable: fetcher is null");
@@ -88,27 +122,40 @@
 - (void)fetchURL:(NSURL*)request_url
      withFetcher:(id<LynxResourceFetcher>)fetcher
       completion:(AnimaXLoaderCompletionHandler)completion {
-  [fetcher
-      loadResourceWithURL:request_url
-                     type:LynxFetchResUnknown
-               completion:^(BOOL isSyncCallback, NSData* _Nullable data, NSError* _Nullable error,
-                            NSURL* _Nullable resURL) {
-                 AnimaXLoaderResponse* response = nil;
+  LynxResourceLoadExtraCompletionBlock onComplete =
+      ^(BOOL isSyncCallback, NSData* _Nullable data, NSError* _Nullable error,
+        NSURL* _Nullable resURL, NSDictionary<NSString*, id>* _Nullable extra) {
+        AnimaXLoaderResponse* response = nil;
 
-                 if (error) {
-                   response = [AnimaXLoaderResponse responseWithError:error];
+        if (error) {
+          response = [AnimaXLoaderResponse responseWithError:error];
 
-                 } else if (data && [data length] > 0) {
-                   response = [AnimaXLoaderResponse responseWithPayload:data];
-                 } else if (resURL) {
-                   response = [AnimaXLoaderResponse responseWithPayload:[resURL path]];
-                 } else {
-                   response = [AnimaXLoaderResponse
-                       responseWithErrorMessage:@"Response from LynxResourceFetcher is neither a "
-                                                @"valid NSData or a valid file path NSURL"];
-                 }
-                 completion(response);
-               }];
+        } else if (data && [data length] > 0) {
+          response = [AnimaXLoaderResponse responseWithPayload:data];
+          SetResponseExtra(response, extra);
+        } else if (resURL) {
+          response = [AnimaXLoaderResponse responseWithPayload:[resURL path]];
+          SetResponseExtra(response, extra);
+        } else {
+          response = [AnimaXLoaderResponse
+              responseWithErrorMessage:@"Response from LynxResourceFetcher is neither a "
+                                       @"valid NSData or a valid file path NSURL"];
+        }
+        completion(response);
+      };
+  if (self.enableResourceLoadReporting &&
+      [fetcher respondsToSelector:@selector(loadResourceWithURL:type:completionWithExtra:)]) {
+    [fetcher loadResourceWithURL:request_url
+                            type:LynxFetchResUnknown
+             completionWithExtra:onComplete];
+    return;
+  }
+  [fetcher loadResourceWithURL:request_url
+                          type:LynxFetchResUnknown
+                    completion:^(BOOL isSyncCallback, NSData* _Nullable data,
+                                 NSError* _Nullable error, NSURL* _Nullable resURL) {
+                      onComplete(isSyncCallback, data, error, resURL, nil);
+                    }];
 }
 
 - (void)handleRequest:(AnimaXLoaderRequest*)request
@@ -128,11 +175,7 @@
     }
 
     // Try generic fetcher first
-    if ([self tryGenericFetcher:request_url
-                       loadInfo:[request respondsToSelector:@selector(resourceLoadInfo)]
-                                    ? request.resourceLoadInfo
-                                    : nil
-                     completion:completion]) {
+    if ([self tryGenericFetcher:request_url completion:completion]) {
       return;
     }
 
@@ -146,35 +189,46 @@
   completion(response);
 }
 
-- (BOOL)tryGenericFetcher:(NSURL*)requestUrl
-                 loadInfo:(NSMutableDictionary*)loadInfo
-               completion:(AnimaXLoaderCompletionHandler)completion {
+- (BOOL)tryGenericFetcher:(NSURL*)requestUrl completion:(AnimaXLoaderCompletionHandler)completion {
   // Check if generic fetcher is enabled from environment
   if (self.useLegacyFetcher) {
     return NO;
   }
 
-  if (!self.genericFetcher) {
+  id<LynxGenericResourceFetcher> fetcher = self.genericFetcher;
+  if (!fetcher) {
     return NO;
   }
 
   LynxResourceRequest* request = [[LynxResourceRequest alloc] initWithUrl:requestUrl.absoluteString
                                                                      type:LynxResourceTypeLottie];
-  [self.genericFetcher
-      fetchResource:request
-         onComplete:^(NSData* _Nullable data, NSError* _Nullable error) {
-           if (error) {
-             completion([AnimaXLoaderResponse responseWithError:error]);
-           } else if (data) {
-             if (loadInfo && [request.requestParams isKindOfClass:NSDictionary.class]) {
-               id source = request.requestParams[@"animax_resource_load"];
-               if ([source isKindOfClass:NSString.class]) loadInfo[@"cache_source"] = source;
-             }
-             completion([AnimaXLoaderResponse responseWithPayload:data]);
-           } else {
-             completion([AnimaXLoaderResponse responseWithErrorMessage:@"No data received"]);
-           }
-         }];
+  void (^onComplete)(NSData* _Nullable, NSError* _Nullable,
+                     NSDictionary<NSString*, id>* _Nullable) =
+      ^(NSData* _Nullable data, NSError* _Nullable error,
+        NSDictionary<NSString*, id>* _Nullable extra) {
+        if (error) {
+          completion([AnimaXLoaderResponse responseWithError:error]);
+        } else if (data) {
+          AnimaXLoaderResponse* response = [AnimaXLoaderResponse responseWithPayload:data];
+          SetResponseExtra(response, extra);
+          completion(response);
+        } else {
+          completion([AnimaXLoaderResponse responseWithErrorMessage:@"No data received"]);
+        }
+      };
+  BOOL reportsExtra = self.enableResourceLoadReporting &&
+                      [fetcher respondsToSelector:@selector(fetchResource:onResponse:)];
+  if (reportsExtra) {
+    [fetcher fetchResource:request
+                onResponse:^(LynxResourceResponse* _Nonnull response) {
+                  onComplete(response.data, response.error, response.extra);
+                }];
+  } else {
+    [fetcher fetchResource:request
+                onComplete:^(NSData* _Nullable data, NSError* _Nullable error) {
+                  onComplete(data, error, nil);
+                }];
+  }
 
   return YES;
 }

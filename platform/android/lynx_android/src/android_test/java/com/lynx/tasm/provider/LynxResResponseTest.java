@@ -4,6 +4,8 @@
 
 package com.lynx.tasm.provider;
 
+import java.util.HashMap;
+import java.util.Map;
 import junit.framework.TestCase;
 
 public class LynxResResponseTest extends TestCase {
@@ -15,5 +17,13 @@ public class LynxResResponseTest extends TestCase {
 
   public void testGetReasonPhrase() {
     assertNotNull(res.getReasonPhrase());
+  }
+
+  public void testExtraIsAbsentUntilTheProviderSetsIt() {
+    assertNull(res.getExtra());
+    Map<String, Object> extra = new HashMap<>();
+    extra.put("cache_source", "offline");
+    res.setExtra(extra);
+    assertSame(extra, res.getExtra());
   }
 }
