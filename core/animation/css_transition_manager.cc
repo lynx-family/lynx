@@ -839,8 +839,10 @@ void CSSTransitionManager::RequestPlatformFallback(
     PlatformTransition& transition, bool keyframe_override) {
   auto& snapshot = transition.pending_snapshot;
   if (!snapshot) {
-    snapshot =
-        fml::MakeRefCounted<gfx::PlatformTransitionSnapshot>(keyframe_override);
+    using Snapshot = gfx::PlatformTransitionSnapshot;
+    snapshot = fml::MakeRefCounted<Snapshot>(
+        keyframe_override ? Snapshot::Capture::kTimeline
+                          : Snapshot::Capture::kPresentation);
     QueuePlatformAnimationCommands(*transition.state,
                                    gfx::PlatformAnimationCommandType::kDetach)
         .transition_snapshot = snapshot;
@@ -874,7 +876,7 @@ void CSSTransitionManager::ApplyReadyPlatformFallbacks() {
   auto& start = frames[0].second->begin()->second;
   const auto& end = frames[1].second->begin()->second;
   if (captured) {
-    start = tasm::CSSValue(*captured, tasm::CSSValuePattern::NUMBER);
+    start = tasm::CSSValue(captured->opacity, tasm::CSSValuePattern::NUMBER);
   }
   auto core = start == end
                   ? nullptr
