@@ -72,19 +72,20 @@ public class LynxResourceLoader {
   }
 
   @CalledByNative
-  private void loadResource(long responseHandler, String url, int type, boolean reqInCurThread) {
+  private void loadResource(
+      long responseHandler, String url, int type, boolean reqInCurThread, boolean isFrame) {
     if (LynxHostScriptResourceHooks.intercept(
             this, mViewId, responseHandler, url, type, reqInCurThread)) {
       return;
     }
     if (reqInCurThread) {
-      loadResource(responseHandler, url, type);
+      loadResource(responseHandler, url, type, isFrame);
     } else {
       try {
         LynxThreadPool.getBriefIOExecutor().execute(new Runnable() {
           @Override
           public void run() {
-            loadResource(responseHandler, url, type);
+            loadResource(responseHandler, url, type, isFrame);
           }
         });
       } catch (Throwable e) {
@@ -97,15 +98,20 @@ public class LynxResourceLoader {
 
   // Answers a lazy or frame bundle request with Host Script mock bytes, keeping verification.
   void deliverMockedBundle(long responseHandler, String url, int type, byte[] data) {
-    LynxResourceRequest.LynxResourceType resourceType =
-        type == LynxResourceType.LYNX_RESOURCE_TYPE_FRAME
-        ? LynxResourceRequest.LynxResourceType.LynxResourceTypeTemplate
-        : LynxResourceRequest.LynxResourceType.LynxResourceTypeDynamicComponent;
-    new TemplateResourceCallback(url, responseHandler, mReportHelper, resourceType)
+    new TemplateResourceCallback(url, responseHandler, mReportHelper,
+        LynxResourceRequest.LynxResourceType.LynxResourceTypeDynamicComponent,
+        type == LynxResourceType.LYNX_RESOURCE_TYPE_FRAME)
         .onTemplateLoaded(true, data, null, null, null);
   }
 
+  // Resumes the unchanged Host Script callback contract.
   void loadResource(long responseHandler, String url, int type) {
+    boolean isFrame = type == LynxResourceType.LYNX_RESOURCE_TYPE_FRAME;
+    loadResource(responseHandler, url,
+        isFrame ? LynxResourceType.LYNX_RESOURCE_TYPE_JS_LAZY_BUNDLE : type, isFrame);
+  }
+
+  private void loadResource(long responseHandler, String url, int type, boolean isFrame) {
     switch (type) {
       case LynxResourceType.LYNX_RESOURCE_TYPE_ASSETS: {
         byte[] data = null;
@@ -141,26 +147,15 @@ public class LynxResourceLoader {
         LynxResourceRequest.LynxResourceType resourceType =
             LynxResourceRequest.LynxResourceType.LynxResourceTypeDynamicComponent;
         // 1. try to use LynxTemplateResourceFetcher
-        if (fetchTemplateByGenericTemplateFetcher(responseHandler, url, resourceType)) {
+        if (fetchTemplateByGenericTemplateFetcher(responseHandler, url, resourceType, isFrame)) {
           break;
         }
         // 2. try to use LynxExternalResourceFetcherWrapper
-        if (fetchTemplateByFetcherWrapper(responseHandler, url, resourceType)) {
+        if (fetchTemplateByFetcherWrapper(responseHandler, url, resourceType, isFrame)) {
           break;
         }
         // 3. try to use LynxResourceProvider
-        if (fetchTemplateByProvider(responseHandler, url, resourceType)) {
-          break;
-        }
-        // invoke callback directly if no provider or fetcher set;
-        InvokeNativeCallbackWithBytes(
-            responseHandler, null, RESOURCE_LOADER_FAILED, "No available provider or fetcher.");
-      } break;
-      case LynxResourceType.LYNX_RESOURCE_TYPE_FRAME: {
-        // 1. frame only support LynxTemplateResourceFetcher
-        LynxResourceRequest.LynxResourceType resourceType =
-            LynxResourceRequest.LynxResourceType.LynxResourceTypeTemplate;
-        if (fetchTemplateByGenericTemplateFetcher(responseHandler, url, resourceType)) {
+        if (fetchTemplateByProvider(responseHandler, url, resourceType, isFrame)) {
           break;
         }
         // invoke callback directly if no provider or fetcher set;
@@ -341,12 +336,12 @@ public class LynxResourceLoader {
   /**
    * fetch lazy bundle template by LynxExternalResourceFetcherWrapper
    */
-  private boolean fetchTemplateByFetcherWrapper(
-      long responseHandler, String url, LynxResourceRequest.LynxResourceType resourceType) {
+  private boolean fetchTemplateByFetcherWrapper(long responseHandler, String url,
+      LynxResourceRequest.LynxResourceType resourceType, boolean isFrame) {
     return mFetcherWrapper.fetchResourceWithDynamicComponentFetcher(
         url, new LynxExternalResourceFetcherWrapper.LoadedHandler() {
-          private final TemplateResourceCallback mCallback =
-              new TemplateResourceCallback(url, responseHandler, mReportHelper, resourceType);
+          private final TemplateResourceCallback mCallback = new TemplateResourceCallback(
+              url, responseHandler, mReportHelper, resourceType, isFrame);
 
           @Override
           public void onLoaded(@Nullable byte[] data, @Nullable Throwable error) {
@@ -360,8 +355,8 @@ public class LynxResourceLoader {
    * fetch lazy bundle template by LynxResourceProvider
    * @return whether the request has been sent, to determine whether using another loader
    */
-  private boolean fetchTemplateByProvider(
-      long responseHandler, String url, LynxResourceRequest.LynxResourceType resourceType) {
+  private boolean fetchTemplateByProvider(long responseHandler, String url,
+      LynxResourceRequest.LynxResourceType resourceType, boolean isFrame) {
     LynxResourceProvider provider =
         getResourceProviderByType(LynxResourceType.LYNX_RESOURCE_TYPE_JS_LAZY_BUNDLE);
     if (provider == null) {
@@ -371,7 +366,7 @@ public class LynxResourceLoader {
         new com.lynx.tasm.provider.LynxResourceRequest(url);
     provider.request(request, new LynxResourceCallback<byte[]>() {
       private final TemplateResourceCallback mCallback =
-          new TemplateResourceCallback(url, responseHandler, mReportHelper, resourceType);
+          new TemplateResourceCallback(url, responseHandler, mReportHelper, resourceType, isFrame);
 
       @Override
       public void onResponse(@NonNull LynxResourceResponse<byte[]> response) {
@@ -387,15 +382,15 @@ public class LynxResourceLoader {
    * fetch lazy bundle or frame template by LynxTemplateResourceFetcher
    * @return whether the request has been sent, to determine whether using another loader
    */
-  private boolean fetchTemplateByGenericTemplateFetcher(
-      long responseHandler, String url, LynxResourceRequest.LynxResourceType resourceType) {
+  private boolean fetchTemplateByGenericTemplateFetcher(long responseHandler, String url,
+      LynxResourceRequest.LynxResourceType resourceType, boolean isFrame) {
     boolean hasTemplateFetcher = mTemplateLoaderHelper.hasTemplateFetcher();
     LLog.i(TAG, "Generic template fetcher existed: " + hasTemplateFetcher);
     if (!hasTemplateFetcher) {
       return false;
     }
     final TemplateResourceCallback callback =
-        new TemplateResourceCallback(url, responseHandler, mReportHelper, resourceType);
+        new TemplateResourceCallback(url, responseHandler, mReportHelper, resourceType, isFrame);
     mTemplateLoaderHelper.fetchTemplateByGenericTemplateFetcher(url, callback);
     return true;
   }
@@ -499,6 +494,8 @@ public class LynxResourceLoader {
 
   static native void nativeInvokeCallback(long responseHandler, byte[] data, long bundleNativePtr,
       ByteBuffer buffer, int errCode, String errMsg);
+
+  static native boolean nativeIsValidBinary(byte[] data, ByteBuffer buffer);
 
   private native void nativeConfigLynxResourceSetting();
 }
