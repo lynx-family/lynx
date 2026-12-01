@@ -20,92 +20,60 @@
 
 namespace {
 
-std::vector<std::string> SeparateString(const std::string& src, char ch,
-                                        char end_ch) {
-  std::vector<std::string> temp_vec;
-
-  const size_t len = src.length();
-  size_t start = 0;
-  size_t end = 0;
-
-  while (start < len) {
-    end = src.find(ch, start);
-    // for url(string), string can have ch
-    // inside, so we should skip this case
-    while (end != std::string::npos && end > 1 && src[end - 1] != ')') {
-      end = src.find(ch, end + 1);
-    }
-    if (end == std::string::npos) {
-      break;
-    }
-    // skip ','
-    if (end - start != 0) {
-      temp_vec.emplace_back(src.substr(start, end - start));
-    }
-
-    start = end + 1;
+std::string_view TrimFontDelimiter(std::string_view value, char delimiter) {
+  while (!value.empty() && value.front() == delimiter) {
+    value.remove_prefix(1);
   }
-
-  if (start < len) {
-    size_t is_end_ch = src.find_last_not_of(end_ch);
-    if (is_end_ch == std::string::npos || is_end_ch < start) {
-      temp_vec.emplace_back(src.substr(start));
-    } else {
-      temp_vec.emplace_back(src.substr(start, is_end_ch - start + 1));
-    }
+  while (!value.empty() && value.back() == delimiter) {
+    value.remove_suffix(1);
   }
-
-  return temp_vec;
+  return value;
 }
 
-std::vector<std::string> ParseFontFaceSrcAttr(const std::string& src) {
-  // for example:
-  // "local("text1"),url("test2")" -->
-  // 1. test1
-  // 2. test2
-  const std::string identify = "http";
-  const std::string url_prefix = "url(";
-  const std::string local_prefix = "local(";
-
-  // align with lynx behavior
-  const std::string asset_prefix = "asset://lynx-fonts/";
-
-  std::vector<std::string> src_vec;
-  src_vec = SeparateString(src, ',', ';');
-  for (auto& src_str : src_vec) {
-    std::string_view str = src_str;
-    if (str.empty()) continue;
-    str = lynx::base::TrimString(str, " ", lynx::base::TrimPositions::TRIM_ALL);
-
-    size_t is_find_url = str.find(url_prefix);
-    if (is_find_url != std::string::npos) {
-      str = str.substr(url_prefix.length());
-      size_t pos = str.find(')');
-      if (pos != std::string::npos) {
-        str = str.substr(0, pos);
-        str = lynx::base::TrimString(str, "\"",
-                                     lynx::base::TrimPositions::TRIM_ALL);
-        str = lynx::base::TrimString(str, "\'",
-                                     lynx::base::TrimPositions::TRIM_ALL);
-      }
-      src_str = str;
-    } else {
-      size_t is_find_local = str.find(local_prefix);
-      if (is_find_local != std::string::npos) {
-        str = str.substr(local_prefix.length());
-        size_t pos = str.find(')');
-        if (pos != std::string::npos) {
-          str = str.substr(0, pos);
-          str = lynx::base::TrimString(str, "\"",
-                                       lynx::base::TrimPositions::TRIM_ALL);
-          str = lynx::base::TrimString(str, "\'",
-                                       lynx::base::TrimPositions::TRIM_ALL);
-        }
-        src_str = asset_prefix + std::string(str);
-      }
-    }
+void AppendFontSource(std::vector<std::string>& urls, std::string_view token) {
+  auto value = TrimFontDelimiter(token, ' ');
+  constexpr std::string_view kUrl = "url(", kLocal = "local(";
+  bool local = value.find(kUrl) == std::string_view::npos;
+  if (local && value.find(kLocal) == std::string_view::npos) {
+    urls.emplace_back(token);
+    return;
   }
-  return src_vec;
+  value.remove_prefix(local ? kLocal.size() : kUrl.size());
+  auto close = value.find(')');
+  if (close != std::string_view::npos) {
+    value = TrimFontDelimiter(value.substr(0, close), '"');
+    value = TrimFontDelimiter(value, '\'');
+  }
+  if (local) {
+    urls.emplace_back("asset://lynx-fonts/").append(value);
+  } else {
+    urls.emplace_back(value);
+  }
+}
+
+std::vector<std::string> ParseFontFaceSrcAttr(std::string_view src) {
+  std::vector<std::string> urls;
+  for (size_t start = 0; start < src.size();) {
+    auto end = src.find(',', start);
+    // A comma inside a URL (including a data URI) belongs to the source.
+    while (end != src.npos && end > 1 && src[end - 1] != ')') {
+      end = src.find(',', end + 1);
+    }
+    if (end == src.npos) {
+      auto last = src.find_last_not_of(';');
+      auto tail = src.substr(start);
+      if (last != src.npos && last >= start) {
+        tail = tail.substr(0, last - start + 1);
+      }
+      AppendFontSource(urls, tail);
+      break;
+    }
+    if (end > start) {
+      AppendFontSource(urls, src.substr(start, end - start));
+    }
+    start = end + 1;
+  }
+  return urls;
 }
 
 }  // namespace
@@ -253,27 +221,18 @@ std::unique_ptr<PlatformExtraBundle> LayoutContextClay::GetPlatformExtraBundle(
 }
 
 void LayoutContextClay::SetFontFaces(const CSSFontFaceRuleMap& fontfaces) {
-  for (auto iter = fontfaces.begin(); iter != fontfaces.end(); ++iter) {
-    std::string font_family = iter->first;
-    auto token_list = iter->second;
-    if (token_list.size() == 0) {
+  for (const auto& [font_family, tokens] : fontfaces) {
+    if (tokens.empty()) {
       continue;
     }
-    auto token = token_list[0];
-    auto src_map = token->second;
-    if (src_map.find("src") == src_map.end()) {
+    const auto& properties = tokens.front()->second;
+    auto src_property = properties.find("src");
+    if (src_property == properties.end()) {
       continue;
     }
 
-    std::string src_value = src_map["src"];
-    auto src_vec = ParseFontFaceSrcAttr(src_value);
-    size_t size = src_vec.size();
-    const char* src[size];
-    int index = 0;
-    for (auto& str : src_vec) {
-      src[index++] = str.c_str();
-    }
-    view_context_->SetFontFace(font_family.c_str(), src, (int)size);
+    view_context_->SetFontFace(font_family.c_str(),
+                               ParseFontFaceSrcAttr(src_property->second));
   }
 }
 

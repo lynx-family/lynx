@@ -192,7 +192,7 @@ void TextView::SetAttribute(const char* attr, const clay::Value& value) {
 
 void TextView::SetBorderWidth(std::vector<Side> sides,
                               std::vector<float> widths) {
-  BaseView::SetBorderWidth(sides, widths);
+  BaseView::SetBorderWidth(std::move(sides), std::move(widths));
   UpdateInlineImageInfo();
 }
 void TextView::SetPaddings(float padding_left, float padding_top,
@@ -906,8 +906,8 @@ bool TextView::ClickOnText(size_t glyph_index,
                            const FloatPoint& point_by_paragraph,
                            txt::Paragraph* paragraph) {
   if (paragraph) {
-    auto line_metrics = paragraph->GetLineMetrics();
-    for (auto line_metric : line_metrics) {
+    const auto& line_metrics = paragraph->GetLineMetrics();
+    for (const auto& line_metric : line_metrics) {
       // The trailing half of the last glyph can resolve to the end caret.
       if (glyph_index < line_metric.start_index ||
           glyph_index > line_metric.end_index) {

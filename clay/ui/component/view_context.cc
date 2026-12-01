@@ -956,10 +956,25 @@ void ViewContext::SetFontFace(const char* font_family, const char* src[],
   }
 
   std::vector<std::string> src_vec;
+  src_vec.reserve(size);
   for (int i = 0; i < size; ++i) {
     src_vec.emplace_back(src[i]);
   }
+  SetFontFace(font_family, std::move(src_vec));
+}
 
+void ViewContext::SetFontFace(const char* font_family,
+                              std::vector<std::string> urls) {
+  if (urls.empty()) {
+    return;
+  }
+  // Font loaders historically receive C strings, including for CSS sources.
+  for (auto& url : urls) {
+    auto end = url.find('\0');
+    if (end != std::string::npos) {
+      url.resize(end);
+    }
+  }
   const auto& service_manager = page_view_->GetServiceManager();
   bool sync_font_loading = false;
 #if defined(OS_LINUX)
@@ -975,7 +990,7 @@ void ViewContext::SetFontFace(const char* font_family, const char* src[],
       page_view_->GetTaskRunner(),
       page_view_->GetTaskRunners().GetIOTaskRunner(),
       page_view_->GetResourceLoaderIntercept(), service_manager,
-      std::string(font_family), std::move(src_vec), sync_font_loading);
+      std::string(font_family), std::move(urls), sync_font_loading);
 }
 
 void ViewContext::GetAbsolutePosition(int id, float& top, float& left) {

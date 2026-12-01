@@ -9,11 +9,11 @@
 
 #include "build/build_config.h"
 #include "clay/testing/testing.h"
-#include "gtest/gtest.h"
 #include "clay/third_party/txt/src/txt/asset_font_manager_skity.h"
 #include "clay/third_party/txt/src/txt/font_collection_skity.h"
 #include "clay/third_party/txt/src/txt/font_features.h"
 #include "clay/third_party/txt/src/txt/typeface_font_asset_provider_skity.h"
+#include "gtest/gtest.h"
 #if defined(OS_IOS) || defined(OS_MAC) || defined(OS_OSX)
 #include "skity/text/ports/typeface_ct.hpp"
 #endif
@@ -125,6 +125,30 @@ TEST(VariableFontSkityTest, MaterializesFiltersAndCachesRealAxes) {
                                                    cached->font_style);
   ASSERT_NE(cached_typeface, nullptr);
   EXPECT_EQ(cached_typeface->TypefaceId(), varied->TypefaceId());
+}
+
+TEST(VariableFontSkityTest, CacheUsesClampedSupportedAxes) {
+  auto base = LoadVariableFont();
+  ASSERT_NE(base, nullptr);
+  DynamicFontManager manager;
+  const auto axes = base->GetVariationDesignParameters();
+  for (const auto& axis : axes) {
+    if (axis.tag != Tag("wght")) {
+      continue;
+    }
+    ASSERT_LT(axis.min, axis.max);
+    auto maximum = manager.GetOrCreateVariation(base, {{"wght", axis.max}});
+    auto clamped = manager.GetOrCreateVariation(
+        base, {{"wght", axis.max + 1.f}, {"xxxx", 42.f}});
+    auto minimum = manager.GetOrCreateVariation(base, {{"wght", axis.min}});
+    ASSERT_TRUE(maximum.has_value());
+    ASSERT_TRUE(clamped.has_value());
+    ASSERT_TRUE(minimum.has_value());
+    EXPECT_EQ(maximum->family_name, clamped->family_name);
+    EXPECT_NE(maximum->family_name, minimum->family_name);
+    return;
+  }
+  FAIL() << "Variable.ttf must expose a weight axis";
 }
 
 TEST(VariableFontSkityTest, ResolvesSansSerifThroughDefaultTypeface) {

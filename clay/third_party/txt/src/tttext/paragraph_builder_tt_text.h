@@ -5,8 +5,8 @@
 #ifndef CLAY_THIRD_PARTY_TXT_SRC_TTTEXT_PARAGRAPH_BUILDER_TT_TEXT_H_
 #define CLAY_THIRD_PARTY_TXT_SRC_TTTEXT_PARAGRAPH_BUILDER_TT_TEXT_H_
 
+#include <forward_list>
 #include <memory>
-#include <vector>
 #include "clay/third_party/txt/src/tttext/paragraph_tt_text.h"
 #include "textra/layout_definition.h"
 #ifdef ENABLE_SKITY
@@ -56,8 +56,13 @@ class ParagraphBuilderTTText : public ParagraphBuilder {
   std::shared_ptr<DynamicFontManager> variation_font_manager_ =
       std::make_shared<DynamicFontManager>();
 #endif
-  std::vector<TextStyle> text_style_stack_;
-  std::vector<tttext::Style> run_style_stack_;
+  struct StyleEntry {
+    StyleEntry(const TextStyle& source, ParagraphBuilderTTText& builder)
+        : text(source), run(builder.ToTTStyle(text)) {}
+    TextStyle text;
+    tttext::Style run;
+  };
+  std::forward_list<StyleEntry> styles_;
   std::unique_ptr<ParagraphTTText> paragraph_;
   tttext::ParagraphStyle paragraph_style_;
 };

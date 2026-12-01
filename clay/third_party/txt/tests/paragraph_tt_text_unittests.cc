@@ -145,6 +145,22 @@ TEST(ParagraphTTTextTest, HandlesEmptyText) {
   EXPECT_EQ(mapper.ToUTF16Position(1), 0u);
 }
 
+TEST(ParagraphTTTextTest, AppendsOnlyTheRequestedUTF16Slice) {
+  TTTextIndexMapper mapper;
+  const std::u16string_view source = u"x\U0001F600\U0001F601y";
+  mapper.AppendText(u"A");
+  mapper.AppendText(source.substr(1, 4));
+  mapper.AppendText(source.substr(5, 0));
+  mapper.AppendText(u"B");
+
+  ASSERT_EQ(mapper.GetUTF16Size(), 6u);
+  // Offset 4 bisects the second emoji: a start rounds down, an end rounds up.
+  EXPECT_EQ(mapper.ToTTTextPosition(4), 2u);
+  EXPECT_EQ(mapper.ToTTTextRangeEnd(4), 3u);
+  EXPECT_EQ(mapper.ToUTF16Position(3), 5u);
+  EXPECT_EQ(mapper.ToTTTextPosition(6), 4u);
+}
+
 TEST(ParagraphTTTextTest, KeepsIndexesInSyncForEmbeddedNull) {
   tttext::ParagraphStyle paragraph_style;
 #if defined(ENABLE_SKITY)
@@ -163,6 +179,67 @@ TEST(ParagraphTTTextTest, KeepsIndexesInSyncForEmbeddedNull) {
 }
 
 #if defined(ENABLE_SKITY)
+TEST(ParagraphTTTextTest, PoppingNestedStylesRestoresRunWidths) {
+  auto fonts = CreateFixtureFontCollection();
+  ASSERT_NE(fonts, nullptr);
+  ParagraphStyle style;
+  style.font_family = kFixtureFontFamily;
+  style.font_size = 16;
+  ParagraphBuilderTTText builder(style, fonts);
+  auto nested = style.GetTextStyle();
+  builder.AddText(u"M");
+  nested.font_size = 32;
+  builder.PushStyle(nested);
+  builder.AddText(u"M");
+  nested.font_size = 64;
+  builder.PushStyle(nested);
+  builder.AddText(u"M");
+  builder.Pop();
+  builder.AddText(u"M");
+  builder.Pop();
+  builder.AddText(u"M");
+
+  auto paragraph = builder.Build();
+  paragraph->Layout(1024);
+  std::vector<float> widths;
+  for (size_t i = 0; i < 5; ++i) {
+    const auto boxes = paragraph->GetRectsForLayoutRange(i, i + 1);
+    ASSERT_EQ(boxes.size(), 1u);
+    widths.push_back(boxes.front().rect.Width());
+  }
+  EXPECT_GT(widths[1], widths[0]);
+  EXPECT_GT(widths[2], widths[1]);
+  EXPECT_FLOAT_EQ(widths[3], widths[1]);
+  EXPECT_FLOAT_EQ(widths[4], widths[0]);
+}
+
+TEST(ParagraphTTTextTest, PlaceholderIdsSurviveEmptyLinesAndRelayout) {
+  auto fonts = CreateFixtureFontCollection();
+  ASSERT_NE(fonts, nullptr);
+  tttext::ParagraphStyle paragraph_style;
+  ParagraphTTText paragraph(fonts, paragraph_style, nullptr);
+  auto style = MakeFixtureStyle(20.f);
+  PlaceholderRun first(12.f, 10.f, PlaceholderAlignment::kBaseline,
+                       TextBaseline::kAlphabetic, 8.f);
+  PlaceholderRun second(23.f, 10.f, PlaceholderAlignment::kBaseline,
+                        TextBaseline::kAlphabetic, 8.f);
+  paragraph.AddTextRun(style, u"\U0001F600");
+  paragraph.AddPlaceholder(style, first, false);
+  paragraph.AddTextRun(style, u"\n\n");
+  paragraph.AddPlaceholder(style, second, false);
+  for (float width : {256.f, 26.f}) {
+    SCOPED_TRACE(width);
+    paragraph.Layout(width);
+    const auto boxes = paragraph.GetRectsForPlaceholders();
+    ASSERT_EQ(boxes.size(), 2u);
+    EXPECT_EQ(boxes[0].placeholder_id, 0u);
+    EXPECT_EQ(boxes[1].placeholder_id, 1u);
+    EXPECT_FLOAT_EQ(boxes[0].rect.Width(), first.width);
+    EXPECT_FLOAT_EQ(boxes[1].rect.Width(), second.width);
+    EXPECT_GT(boxes[1].rect.Top(), boxes[0].rect.Bottom());
+  }
+}
+
 TEST(ParagraphTTTextTest, MiddleUsesResolvedFontMetrics) {
   constexpr float kFontSize = 40.f;
   auto font_collection = CreateFixtureFontCollection();
@@ -227,7 +304,8 @@ TEST(ParagraphTTTextTest, MapsPlaceholderAlignmentsToExpectedMetrics) {
   const AlignmentExpectation expectations[] = {
       {PlaceholderAlignment::kAboveBaseline, -kPlaceholderHeight, 0.f},
       {PlaceholderAlignment::kBelowBaseline, 0.f, kPlaceholderHeight},
-      {PlaceholderAlignment::kTop, font_ascent, font_ascent + kPlaceholderHeight},
+      {PlaceholderAlignment::kTop, font_ascent,
+       font_ascent + kPlaceholderHeight},
       {PlaceholderAlignment::kBottom, font_descent - kPlaceholderHeight,
        font_descent},
   };
@@ -375,9 +453,9 @@ TEST(ParagraphTTTextTest, NormalAndTightRectsShareParagraphCoordinates) {
   float normal[4] = {0};
   line->GetBoundingRectByCharRange(normal, start, end);
 
-  const auto normal_boxes = paragraph.GetRectsForRange(
-      start, end, Paragraph::RectHeightStyle::kMax,
-      Paragraph::RectWidthStyle::kMax);
+  const auto normal_boxes =
+      paragraph.GetRectsForRange(start, end, Paragraph::RectHeightStyle::kMax,
+                                 Paragraph::RectWidthStyle::kMax);
   ASSERT_EQ(normal_boxes.size(), 1u);
   EXPECT_FLOAT_EQ(normal_boxes[0].rect.Left(), normal[0]);
   EXPECT_FLOAT_EQ(normal_boxes[0].rect.Top(), normal[1]);
@@ -388,9 +466,9 @@ TEST(ParagraphTTTextTest, NormalAndTightRectsShareParagraphCoordinates) {
   ASSERT_EQ(inline_boxes.size(), 1u);
   EXPECT_EQ(inline_boxes[0].rect, normal_boxes[0].rect);
 
-  const auto tight_boxes = paragraph.GetRectsForRange(
-      start, end, Paragraph::RectHeightStyle::kTight,
-      Paragraph::RectWidthStyle::kTight);
+  const auto tight_boxes =
+      paragraph.GetRectsForRange(start, end, Paragraph::RectHeightStyle::kTight,
+                                 Paragraph::RectWidthStyle::kTight);
   ASSERT_EQ(tight_boxes.size(), 1u);
 #ifdef CLAY_TTTEXT_HAS_TIGHT_RANGE_BOUNDS
   const float baseline = line->GetLineBaseLine();
@@ -457,13 +535,13 @@ TEST(ParagraphTTTextTest, MultiLineRangeRectsShareParagraphCoordinates) {
   ASSERT_EQ(metrics.size(), 2u);
 
   const size_t total = paragraph.GetTextSize();
-  const auto normal = paragraph.GetRectsForRange(
-      0, total, Paragraph::RectHeightStyle::kMax,
-      Paragraph::RectWidthStyle::kMax);
+  const auto normal =
+      paragraph.GetRectsForRange(0, total, Paragraph::RectHeightStyle::kMax,
+                                 Paragraph::RectWidthStyle::kMax);
   ASSERT_EQ(normal.size(), 2u);
-  const auto tight = paragraph.GetRectsForRange(
-      0, total, Paragraph::RectHeightStyle::kTight,
-      Paragraph::RectWidthStyle::kTight);
+  const auto tight =
+      paragraph.GetRectsForRange(0, total, Paragraph::RectHeightStyle::kTight,
+                                 Paragraph::RectWidthStyle::kTight);
   ASSERT_EQ(tight.size(), 2u);
 
   for (size_t k = 0; k < 2u; ++k) {
@@ -498,22 +576,22 @@ TEST(ParagraphTTTextTest, MixedRunSizesReturnPerRunBounds) {
   const size_t total = paragraph.GetTextSize();
   ASSERT_EQ(total, 7u);
 
-  const auto normal = paragraph.GetRectsForRange(
-      0, total, Paragraph::RectHeightStyle::kMax,
-      Paragraph::RectWidthStyle::kMax);
+  const auto normal =
+      paragraph.GetRectsForRange(0, total, Paragraph::RectHeightStyle::kMax,
+                                 Paragraph::RectWidthStyle::kMax);
   ASSERT_EQ(normal.size(), 1u);
-  const auto tight = paragraph.GetRectsForRange(
-      0, total, Paragraph::RectHeightStyle::kTight,
-      Paragraph::RectWidthStyle::kTight);
+  const auto tight =
+      paragraph.GetRectsForRange(0, total, Paragraph::RectHeightStyle::kTight,
+                                 Paragraph::RectWidthStyle::kTight);
   ASSERT_EQ(tight.size(), 1u);
   EXPECT_GT(normal[0].rect.Bottom(), normal[0].rect.Top());
   EXPECT_GE(tight[0].rect.Top(), normal[0].rect.Top() - 0.01f);
   EXPECT_LE(tight[0].rect.Bottom(), normal[0].rect.Bottom() + 0.01f);
 
   // Second (larger) run range returns a valid, non-empty box.
-  const auto second_run = paragraph.GetRectsForRange(
-      2, total, Paragraph::RectHeightStyle::kMax,
-      Paragraph::RectWidthStyle::kMax);
+  const auto second_run =
+      paragraph.GetRectsForRange(2, total, Paragraph::RectHeightStyle::kMax,
+                                 Paragraph::RectWidthStyle::kMax);
   ASSERT_EQ(second_run.size(), 1u);
   EXPECT_GT(second_run[0].rect.Bottom(), second_run[0].rect.Top());
 }
@@ -535,13 +613,13 @@ TEST(ParagraphTTTextTest, HybridTightStylesFallBackToNormalBounds) {
       0, 5, Paragraph::RectHeightStyle::kMax, Paragraph::RectWidthStyle::kMax);
   ASSERT_EQ(normal.size(), 1u);
 
-  const auto tight_height_only = paragraph.GetRectsForRange(
-      0, 5, Paragraph::RectHeightStyle::kTight,
-      Paragraph::RectWidthStyle::kMax);
+  const auto tight_height_only =
+      paragraph.GetRectsForRange(0, 5, Paragraph::RectHeightStyle::kTight,
+                                 Paragraph::RectWidthStyle::kMax);
   ASSERT_EQ(tight_height_only.size(), 1u);
-  const auto tight_width_only = paragraph.GetRectsForRange(
-      0, 5, Paragraph::RectHeightStyle::kMax,
-      Paragraph::RectWidthStyle::kTight);
+  const auto tight_width_only =
+      paragraph.GetRectsForRange(0, 5, Paragraph::RectHeightStyle::kMax,
+                                 Paragraph::RectWidthStyle::kTight);
   ASSERT_EQ(tight_width_only.size(), 1u);
 
   for (const auto* hybrid : {&tight_height_only[0], &tight_width_only[0]}) {
@@ -553,9 +631,9 @@ TEST(ParagraphTTTextTest, HybridTightStylesFallBackToNormalBounds) {
 
   // The combined tight path still produces a no-taller glyph box when both
   // axes request tight bounds.
-  const auto tight = paragraph.GetRectsForRange(
-      0, 5, Paragraph::RectHeightStyle::kTight,
-      Paragraph::RectWidthStyle::kTight);
+  const auto tight =
+      paragraph.GetRectsForRange(0, 5, Paragraph::RectHeightStyle::kTight,
+                                 Paragraph::RectWidthStyle::kTight);
   ASSERT_EQ(tight.size(), 1u);
   EXPECT_LE(tight[0].rect.Bottom() - tight[0].rect.Top(),
             normal[0].rect.Bottom() - normal[0].rect.Top() + 0.02f);
@@ -586,18 +664,18 @@ TEST(ParagraphTTTextTest, RangeAcrossPlaceholderPreservesObjectBounds) {
   EXPECT_LE(normal[0].rect.Top(), placeholders[0].rect.Top() + 0.01f);
   EXPECT_GE(normal[0].rect.Bottom(), placeholders[0].rect.Bottom() - 0.01f);
 
-  const auto object = paragraph.GetRectsForRange(
-      1, 2, Paragraph::RectHeightStyle::kTight,
-      Paragraph::RectWidthStyle::kTight);
+  const auto object =
+      paragraph.GetRectsForRange(1, 2, Paragraph::RectHeightStyle::kTight,
+                                 Paragraph::RectWidthStyle::kTight);
   ASSERT_EQ(object.size(), 1u);
   EXPECT_NEAR(object[0].rect.Left(), placeholders[0].rect.Left(), 0.01f);
   EXPECT_NEAR(object[0].rect.Top(), placeholders[0].rect.Top(), 0.01f);
   EXPECT_NEAR(object[0].rect.Right(), placeholders[0].rect.Right(), 0.01f);
   EXPECT_NEAR(object[0].rect.Bottom(), placeholders[0].rect.Bottom(), 0.01f);
 
-  const auto mixed = paragraph.GetRectsForRange(
-      0, 3, Paragraph::RectHeightStyle::kTight,
-      Paragraph::RectWidthStyle::kTight);
+  const auto mixed =
+      paragraph.GetRectsForRange(0, 3, Paragraph::RectHeightStyle::kTight,
+                                 Paragraph::RectWidthStyle::kTight);
   ASSERT_EQ(mixed.size(), 1u);
   EXPECT_LT(mixed[0].rect.Left(), object[0].rect.Left());
   EXPECT_GT(mixed[0].rect.Right(), object[0].rect.Right());

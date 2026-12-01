@@ -252,6 +252,7 @@ class ViewContext : public std::enable_shared_from_this<ViewContext> {
                    float& out_height);
 
   void SetFontFace(const char* font_family, const char* src[], int size);
+  void SetFontFace(const char* font_family, std::vector<std::string> urls);
   void SetNetLoadCallback(NetLoadCallback net_load_callback);
 
   void GetTransformValue(int id, const float* pad_border_margin_layout,
