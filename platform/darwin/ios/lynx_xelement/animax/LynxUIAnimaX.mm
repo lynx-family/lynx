@@ -29,6 +29,7 @@
 #import <XElement/LynxAnimaXPropsPrioritySetter.h>
 #import <XElement/LynxAnimaXResourceFactoryServiceImpl.h>
 #import <XElement/LynxAnimaXResourceFetcherLoader.h>
+#include <cmath>
 #include "include/base/visibility_state.h"
 #include "src/base/log/log.h"
 #include "src/player/animax_event.h"
@@ -55,6 +56,79 @@ static NSString *const DisplayModeAuto = @"auto";
 
 static Class<LynxAnimaXCompositionHost> LynxAnimaXCompositionHostClass() {
   return NSClassFromString(@"LynxAnimaXPreloadModule");
+}
+
+// Describe the optional selectors without depending on newer SDK headers.
+@protocol LynxAnimaXLayerAnimationTrack <NSObject>
+- (instancetype)initWithPropertyType:(LayerPropertyType)propertyType
+                             keyPath:(NSArray<NSString *> *)keyPath
+                           fromValue:(double)fromValue
+                             toValue:(double)toValue
+                              stepAt:(nullable NSNumber *)stepAt;
+@end
+
+@protocol LynxAnimaXLayerAnimationPlayer <NSObject>
+- (void)animateLayerProperties:(NSArray<id<LynxAnimaXLayerAnimationTrack>> *)tracks
+                    durationMs:(double)durationMs
+                    completion:(void (^)(NSInteger result))completion;
+- (void)cancelLayerPropertyAnimation;
+@end
+
+// Match the SDK's AnimaXLayerPropertyAnimationResult values.
+static constexpr NSInteger kLayerAnimationFinished = 0;
+static constexpr NSInteger kLayerAnimationInvalid = 2;
+
+static BOOL ReadLayerAnimationNumber(id value, BOOL allowBoolean, double *number) {
+  if (![value isKindOfClass:NSNumber.class] ||
+      (!allowBoolean && CFGetTypeID((__bridge CFTypeRef)value) == CFBooleanGetTypeID())) {
+    return NO;
+  }
+  *number = [value doubleValue];
+  return std::isfinite(*number);
+}
+
+static id<LynxAnimaXLayerAnimationTrack> ReadLayerAnimationTrack(id value, Class trackClass) {
+  if (![value isKindOfClass:NSDictionary.class]) {
+    return nil;
+  }
+  NSDictionary *track = value;
+  double type = 0;
+  double from = 0;
+  double to = 0;
+  if (!ReadLayerAnimationNumber(track[@"type"], NO, &type) || type < 0 || type > UINT16_MAX ||
+      std::trunc(type) != type) {
+    return nil;
+  }
+  const BOOL visibility = type == LayerPropertyTypeVisibility;
+  if (!ReadLayerAnimationNumber(track[@"from"], visibility, &from) ||
+      !ReadLayerAnimationNumber(track[@"to"], visibility, &to)) {
+    return nil;
+  }
+
+  NSArray *keys = track[@"layerName"];
+  if (![keys isKindOfClass:NSArray.class] || keys.count == 0) {
+    return nil;
+  }
+  for (NSString *key in keys) {
+    if (![key isKindOfClass:NSString.class] || key.length == 0) {
+      return nil;
+    }
+  }
+
+  NSNumber *stepAt = nil;
+  if (track[@"stepAt"]) {
+    double step = 0;
+    if (!ReadLayerAnimationNumber(track[@"stepAt"], NO, &step)) {
+      return nil;
+    }
+    stepAt = @(step);
+  }
+  id<LynxAnimaXLayerAnimationTrack> layerTrack = [trackClass alloc];
+  return [layerTrack initWithPropertyType:static_cast<LayerPropertyType>(type)
+                                  keyPath:keys
+                                fromValue:from
+                                  toValue:to
+                                   stepAt:stepAt];
 }
 
 @interface LynxUIAnimaX () <LynxForegroundProtocol, AnimaXAnimationListener>
@@ -622,6 +696,82 @@ LYNX_UI_METHOD(playSegment) {
     if (callback) {
       callback(kUIMethodParamInvalid, @"startFrame and endFrame type are not valid!");
     }
+  }
+}
+
+LYNX_UI_METHOD(animateLayerProperties) {
+  id<LynxAnimaXLayerAnimationPlayer> player = (id<LynxAnimaXLayerAnimationPlayer>)self.animaxPlayer;
+  if (!player) {
+    if (callback) {
+      callback(kUIMethodUnknown, @"animax view is not inited.");
+    }
+    return;
+  }
+  Class trackClass = NSClassFromString(@"AnimaXLayerPropertyAnimationTrack");
+  SEL trackInitializer = @selector(initWithPropertyType:keyPath:fromValue:toValue:stepAt:);
+  if ([trackClass instancesRespondToSelector:trackInitializer] &&
+      [player respondsToSelector:@selector(animateLayerProperties:durationMs:completion:)]) {
+    double duration = 0;
+    NSDictionary *input = [params isKindOfClass:NSDictionary.class] ? params : nil;
+    NSArray *inputTracks = input[@"tracks"];
+    if (!ReadLayerAnimationNumber(input[@"durationMs"], NO, &duration) || duration < 0 ||
+        ![inputTracks isKindOfClass:NSArray.class] || inputTracks.count == 0) {
+      if (callback) {
+        callback(kUIMethodParamInvalid, @"Expected a nonnegative duration and at least one track.");
+      }
+      return;
+    }
+    NSMutableArray<id<LynxAnimaXLayerAnimationTrack>> *tracks =
+        [NSMutableArray arrayWithCapacity:inputTracks.count];
+    for (id value in inputTracks) {
+      id<LynxAnimaXLayerAnimationTrack> track = ReadLayerAnimationTrack(value, trackClass);
+      if (!track) {
+        if (callback) {
+          callback(kUIMethodParamInvalid, @"Invalid layer property animation track.");
+        }
+        return;
+      }
+      [tracks addObject:track];
+    }
+    [player animateLayerProperties:tracks
+                        durationMs:duration
+                        completion:^(NSInteger result) {
+                          if (!callback) {
+                            return;
+                          }
+                          if (result == kLayerAnimationInvalid) {
+                            callback(kUIMethodParamInvalid,
+                                     @"Property animation rejected by the player.");
+                            return;
+                          }
+                          NSString *status =
+                              result == kLayerAnimationFinished ? @"finished" : @"cancelled";
+                          callback(kUIMethodSuccess, @{@"result" : status});
+                        }];
+    return;
+  }
+  if (callback) {
+    callback(kUIMethodMethodNotFound, @"AnimaX layer property animation is unavailable.");
+  }
+}
+
+LYNX_UI_METHOD(cancelLayerPropertyAnimation) {
+  id<LynxAnimaXLayerAnimationPlayer> player = (id<LynxAnimaXLayerAnimationPlayer>)self.animaxPlayer;
+  if (!player) {
+    if (callback) {
+      callback(kUIMethodUnknown, @"animax view is not inited.");
+    }
+    return;
+  }
+  if ([player respondsToSelector:@selector(cancelLayerPropertyAnimation)]) {
+    [player cancelLayerPropertyAnimation];
+    if (callback) {
+      callback(kUIMethodSuccess, nil);
+    }
+    return;
+  }
+  if (callback) {
+    callback(kUIMethodMethodNotFound, @"AnimaX layer property animation is unavailable.");
   }
 }
 
