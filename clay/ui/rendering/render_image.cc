@@ -361,13 +361,10 @@ void RenderImage::Paint(PaintingContext& context, const FloatPoint& offset) {
     GraphicsContext::AutoRestore canvas_saver(graphics_context, true);
     graphics_context->Translate(offset.x(), offset.y());
 
-    // radius clip
-    skity::Rect draw_rect =
-        skity::Rect::MakeXYWH(0, 0, ContentWidth(), ContentHeight());
-    skity::RRect round_rect;
-    round_rect.SetRect(draw_rect);
-    bool has_border_radius = HasBorder() && Border().HasBorderRadius();
-    if (has_border_radius) {
+    ImageData image_data;
+    CreateImageData(image_data);
+    if (image_data.image_resource && !image_data.has_cap_insets &&
+        HasBorder() && Border().HasBorderRadius()) {
       const auto& borders_data = Border();
       skity::Vec2 radii[4];
       radii[skity::RRect::kUpperLeft] = {
@@ -384,18 +381,17 @@ void RenderImage::Paint(PaintingContext& context, const FloatPoint& offset) {
           borders_data.radius_x_bottom_left_ - PaddingLeft() - BorderLeft(),
           borders_data.radius_y_bottom_left_ - PaddingBottom() -
               BorderBottom()};
-      round_rect.SetRectRadii(draw_rect, radii);
+      image_data.round_rect.SetRectRadii(
+          skity::Rect::MakeWH(ContentWidth(), ContentHeight()), radii);
     }
 
     // Translate to content_rect where the ImagePainter is going to paint into.
-    graphics_context->Translate(PaintOffset().x(), PaintOffset().y());
+    const auto content_offset = PaintOffset();
+    graphics_context->Translate(content_offset.x(), content_offset.y());
 
     // Paint image into content_rect.
-    ImageData image_data;
-    CreateImageData(image_data);
-    image_data.round_rect = round_rect;
     ImagePainter(static_cast<RenderBox*>(this))
-        .PaintImage(context.GetGraphicsContext(), image_data);
+        .PaintImage(graphics_context, image_data);
 
 #ifndef ENABLE_SKITY
     ImageResource* resource = GetResourceForDisplay();
