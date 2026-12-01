@@ -7,6 +7,7 @@
 
 #include <array>
 #include <memory>
+#include <utility>
 
 #include "clay/gfx/geometry/float_point.h"
 #include "clay/gfx/geometry/float_rect.h"
@@ -37,7 +38,7 @@ class GraphicsContext final {
   };
 
   explicit GraphicsContext(fml::RefPtr<GPUUnrefQueue> unref_queue)
-      : unref_queue_(unref_queue), paint_recorder_(unref_queue) {}
+      : unref_queue_(unref_queue), paint_recorder_(std::move(unref_queue)) {}
 
   bool BeginRecording(const skity::Rect& bounds);
 #ifndef ENABLE_SKITY

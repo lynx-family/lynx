@@ -67,45 +67,31 @@ constexpr std::array<DirectionStartPoint, 8> kDirectionToStartPoints = {{
     {LinearGradientDirection::kToBottomLeft, -1.f, 1.f},
 }};
 
-template <typename T>
-void ConvertColorAndStops(Gradient::ColorAndStops* position_colors,
-                          const T& gradient_data) {
-  // invalid or empty positions:
-  bool has_valid_positions = true;
-  std::vector<GradientPosition> positions;
-  if ((!gradient_data.positions) ||
-      (gradient_data.positions && gradient_data.positions_length < 2) ||
-      (gradient_data.positions &&
-       gradient_data.positions_length != gradient_data.colors_length)) {
-    has_valid_positions = false;
-
-    // If given positions are invalid or empty, generate by ourself.
-    // positions.size() should be same as |gradient_data.colors_length|.
-    // push the first element:
-    positions.push_back({0.f, GradientPositionType::kPercent});
-
-    auto position = positions[0];
-    float delta = 1.f / (gradient_data.colors_length - 1);
-    // push the middle |gradient_data.colors_length - 2| elements:
-    for (int i = 0; i < gradient_data.colors_length - 2; i++) {
-      position.value += delta;
-      positions.push_back(position);
+void ConvertColorAndStops(Gradient::ColorAndStops& stops,
+                          const unsigned int* colors, int count,
+                          const float* positions,
+                          const ClayGradientPositionType* types,
+                          int position_count) {
+  stops.reserve(count);
+  if (positions && position_count == count) {
+    for (int i = 0; i < count; ++i) {
+      stops.emplace_back(
+          GradientPosition{positions[i],
+                           static_cast<GradientPositionType>(types[i])},
+          colors[i]);
     }
-    // push the last element:
-    positions.push_back({1.f, GradientPositionType::kPercent});
+    return;
   }
 
-  for (int i = 0; i < gradient_data.colors_length; i++) {
-    GradientPosition position;
-    if (has_valid_positions) {
-      position.value = gradient_data.positions[i];
-      position.type =
-          static_cast<GradientPositionType>(gradient_data.position_types[i]);
-    } else {
-      position = positions[i];
-    }
-    position_colors->emplace_back(position, gradient_data.colors[i]);
+  // Accumulate intermediate stops, but keep the last stop exactly at 100%.
+  const float step = 1.f / (count - 1);
+  GradientPosition position{0.f, GradientPositionType::kPercent};
+  for (int i = 0; i < count - 1; ++i) {
+    stops.emplace_back(position, colors[i]);
+    position.value += step;
   }
+  position.value = 1.f;
+  stops.emplace_back(position, colors[count - 1]);
 }
 
 uint32_t LerpColor(uint32_t start_color, uint32_t end_color, float start_pos,
@@ -213,7 +199,10 @@ std::optional<Gradient> GradientFactory::CreateLinear(
   res->type_ = GradientType::kLinear;
   res->direction_ = LinearGradientDirection::kAngle;
   res->angle_ = gradient_data.degree / 180.0 * M_PI;
-  ConvertColorAndStops(&res->position_colors_, gradient_data);
+  ConvertColorAndStops(res->position_colors_, gradient_data.colors,
+                       gradient_data.colors_length, gradient_data.positions,
+                       gradient_data.position_types,
+                       gradient_data.positions_length);
 
   return res;
 }
@@ -248,7 +237,10 @@ std::optional<Gradient> GradientFactory::CreateRadial(
       static_cast<GradientLengthType>(gradient_data.length_y_unit);
   res->length_y_.value = gradient_data.length_y;
 
-  ConvertColorAndStops(&res->position_colors_, gradient_data);
+  ConvertColorAndStops(res->position_colors_, gradient_data.colors,
+                       gradient_data.colors_length, gradient_data.positions,
+                       gradient_data.position_types,
+                       gradient_data.positions_length);
 
   return res;
 }
@@ -274,7 +266,10 @@ std::optional<Gradient> GradientFactory::CreateConic(
   res->start_angle_ = gradient_data.start_angle;
   res->end_angle_ = gradient_data.end_angle;
 
-  ConvertColorAndStops(&res->position_colors_, gradient_data);
+  ConvertColorAndStops(res->position_colors_, gradient_data.colors,
+                       gradient_data.colors_length, gradient_data.positions,
+                       gradient_data.position_types,
+                       gradient_data.positions_length);
   return res;
 }
 

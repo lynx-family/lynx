@@ -113,75 +113,28 @@ void GraphicsContext::DrawNinePatchIndividually(
     const GraphicsImage* image, float pixel_ratio,
     const std::array<float, 4>& cap_insets, const skity::Rect& center,
     const skity::Rect& dst_rect) {
-  skity::Rect src0 = skity::Rect::MakeLTRB(0, 0, center.Left(), center.Top());
-  skity::Rect src1 = skity::Rect::MakeLTRB(src0.Right(), src0.Top(),
-                                           center.Right(), src0.Bottom());
-  skity::Rect src2 = skity::Rect::MakeLTRB(src1.Right(), src0.Top(),
-                                           image->width(), src0.Bottom());
-  skity::Rect src3 = skity::Rect::MakeLTRB(src0.Left(), src0.Bottom(),
-                                           src0.Right(), center.Bottom());
-  skity::Rect src4 = skity::Rect::MakeLTRB(src3.Right(), src3.Top(),
-                                           src1.Right(), src3.Bottom());
-  skity::Rect src5 = skity::Rect::MakeLTRB(src4.Right(), src3.Top(),
-                                           src2.Right(), src3.Bottom());
-  skity::Rect src6 = skity::Rect::MakeLTRB(src3.Left(), src3.Bottom(),
-                                           src3.Right(), image->height());
-  skity::Rect src7 = skity::Rect::MakeLTRB(src6.Right(), src6.Top(),
-                                           src4.Right(), src6.Bottom());
-  skity::Rect src8 = skity::Rect::MakeLTRB(src7.Right(), src6.Top(),
-                                           src5.Right(), src6.Bottom());
-
-  float offset_x = dst_rect.Left();
-  float offset_y = dst_rect.Top();
-  skity::Rect dst0 = skity::Rect::MakeLTRB(0, 0, cap_insets[3] * pixel_ratio,
-                                           cap_insets[0] * pixel_ratio);
-  skity::Rect dst1 = skity::Rect::MakeLTRB(
-      dst0.Right(), dst0.Top(), dst_rect.Width() - cap_insets[1] * pixel_ratio,
-      dst0.Bottom());
-  skity::Rect dst2 = skity::Rect::MakeLTRB(dst1.Right(), dst0.Top(),
-                                           dst_rect.Width(), dst0.Bottom());
-  skity::Rect dst3 =
-      skity::Rect::MakeLTRB(dst0.Left(), dst0.Bottom(), dst0.Right(),
-                            dst_rect.Height() - cap_insets[2] * pixel_ratio);
-  skity::Rect dst4 = skity::Rect::MakeLTRB(dst3.Right(), dst3.Top(),
-                                           dst1.Right(), dst3.Bottom());
-  skity::Rect dst5 = skity::Rect::MakeLTRB(dst4.Right(), dst2.Bottom(),
-                                           dst2.Right(), dst3.Bottom());
-  skity::Rect dst6 = skity::Rect::MakeLTRB(dst0.Left(), dst3.Bottom(),
-                                           dst3.Right(), dst_rect.Height());
-  skity::Rect dst7 = skity::Rect::MakeLTRB(dst6.Right(), dst4.Bottom(),
-                                           dst4.Right(), dst6.Bottom());
-  skity::Rect dst8 = skity::Rect::MakeLTRB(dst7.Right(), dst5.Bottom(),
-                                           dst5.Right(), dst7.Bottom());
-
-  dst0.Offset(offset_x, offset_y);
-  dst1.Offset(offset_x, offset_y);
-  dst2.Offset(offset_x, offset_y);
-  dst3.Offset(offset_x, offset_y);
-  dst4.Offset(offset_x, offset_y);
-  dst5.Offset(offset_x, offset_y);
-  dst6.Offset(offset_x, offset_y);
-  dst7.Offset(offset_x, offset_y);
-  dst8.Offset(offset_x, offset_y);
-
-  Canvas()->DrawImageRect(image, src0, dst0,
-                          SAMPLING_OPTIONS(FilterMode::kLinear, 0), nullptr);
-  Canvas()->DrawImageRect(image, src1, dst1,
-                          SAMPLING_OPTIONS(FilterMode::kLinear, 0), nullptr);
-  Canvas()->DrawImageRect(image, src2, dst2,
-                          SAMPLING_OPTIONS(FilterMode::kLinear, 0), nullptr);
-  Canvas()->DrawImageRect(image, src3, dst3,
-                          SAMPLING_OPTIONS(FilterMode::kLinear, 0), nullptr);
-  Canvas()->DrawImageRect(image, src4, dst4,
-                          SAMPLING_OPTIONS(FilterMode::kLinear, 0), nullptr);
-  Canvas()->DrawImageRect(image, src5, dst5,
-                          SAMPLING_OPTIONS(FilterMode::kLinear, 0), nullptr);
-  Canvas()->DrawImageRect(image, src6, dst6,
-                          SAMPLING_OPTIONS(FilterMode::kLinear, 0), nullptr);
-  Canvas()->DrawImageRect(image, src7, dst7,
-                          SAMPLING_OPTIONS(FilterMode::kLinear, 0), nullptr);
-  Canvas()->DrawImageRect(image, src8, dst8,
-                          SAMPLING_OPTIONS(FilterMode::kLinear, 0), nullptr);
+  const float src_x[] = {0, center.Left(), center.Right(),
+                         static_cast<float>(image->width())};
+  const float src_y[] = {0, center.Top(), center.Bottom(),
+                         static_cast<float>(image->height())};
+  const float dst_x[] = {0, cap_insets[3] * pixel_ratio,
+                         dst_rect.Width() - cap_insets[1] * pixel_ratio,
+                         dst_rect.Width()};
+  const float dst_y[] = {0, cap_insets[0] * pixel_ratio,
+                         dst_rect.Height() - cap_insets[2] * pixel_ratio,
+                         dst_rect.Height()};
+  auto* canvas = Canvas();
+  const auto sampling = SAMPLING_OPTIONS(FilterMode::kLinear, 0);
+  for (int row = 0; row < 3; ++row) {
+    for (int col = 0; col < 3; ++col) {
+      auto src = skity::Rect::MakeLTRB(src_x[col], src_y[row], src_x[col + 1],
+                                       src_y[row + 1]);
+      auto dst = skity::Rect::MakeLTRB(dst_x[col], dst_y[row], dst_x[col + 1],
+                                       dst_y[row + 1]);
+      dst.Offset(dst_rect.Left(), dst_rect.Top());
+      canvas->DrawImageRect(image, src, dst, sampling, nullptr);
+    }
+  }
 }
 
 void GraphicsContext::ApplyBlurEffect(float blur, Paint* paint) const {

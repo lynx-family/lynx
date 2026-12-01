@@ -8,6 +8,7 @@
 #include <array>
 #include <cmath>
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include "base/trace/native/trace_event.h"
@@ -22,23 +23,6 @@
 
 namespace clay {
 namespace {
-
-bool IsIntrinsicSizeMode(FillMode mode) {
-  switch (mode) {
-    case FillMode::kCenter:
-    case FillMode::kTop:
-    case FillMode::kBottom:
-    case FillMode::kLeft:
-    case FillMode::kRight:
-    case FillMode::kTopLeft:
-    case FillMode::kTopRight:
-    case FillMode::kBottomLeft:
-    case FillMode::kBottomRight:
-      return true;
-    default:
-      return false;
-  }
-}
 
 skity::Vec2 GetImageAlignment(FillMode mode) {
   switch (mode) {
@@ -144,8 +128,20 @@ std::vector<skity::Rect> GenerateImageTileRects(
       tile_rects.push_back(rect);
     }
   }
-
   return tile_rects;
+}
+
+void SetImageShader(Paint& paint, const fml::RefPtr<GraphicsImage>& image,
+                    const skity::Rect& src, const skity::Rect& dst,
+                    ImageSampling sampling) {
+  skity::Matrix matrix = skity::Matrix::Translate(dst.Left(), dst.Top()) *
+                         skity::Matrix::Scale(dst.Width() / src.Width(),
+                                              dst.Height() / src.Height()) *
+                         skity::Matrix::Translate(-src.Left(), -src.Top());
+  paint.setColorSource(
+      ColorSource::MakeImage(PaintImage::Make(image), TileMode::kDecal,
+                             TileMode::kDecal, sampling, &matrix));
+  paint.setAntiAlias(true);
 }
 
 ImageRepeat BackgroundRepeatToImageRepeat(
@@ -413,21 +409,13 @@ void ImagePainter::PaintImage(GraphicsContext* context,
   const skity::Vec2 alignment = GetImageAlignment(image_data.mode);
   float output_x = output_rect.Left();
   float output_y = output_rect.Top();
-  float dest_x =
-      output_x +
-      (output_size.x - dest_size.x) *
-          (IsIntrinsicSizeMode(image_data.mode) ? alignment.x : 0.5f);
-  float dest_y =
-      output_y +
-      (output_size.y - dest_size.y) *
-          (IsIntrinsicSizeMode(image_data.mode) ? alignment.y : 0.5f);
+  float dest_x = output_x + (output_size.x - dest_size.x) * alignment.x;
+  float dest_y = output_y + (output_size.y - dest_size.y) * alignment.y;
   skity::Rect dst_rect =
       skity::Rect::MakeXYWH(dest_x, dest_y, dest_size.x, dest_size.y);
 
-  float src_x = (input_size.x - src_size.x) *
-                (IsIntrinsicSizeMode(image_data.mode) ? alignment.x : 0.5f);
-  float src_y = (input_size.y - src_size.y) *
-                (IsIntrinsicSizeMode(image_data.mode) ? alignment.y : 0.5f);
+  float src_x = (input_size.x - src_size.x) * alignment.x;
+  float src_y = (input_size.y - src_size.y) * alignment.y;
   skity::Rect src_rect =
       skity::Rect::MakeXYWH(src_x, src_y, src_size.x, src_size.y);
 
@@ -445,29 +433,19 @@ void ImagePainter::PaintImage(GraphicsContext* context,
     paint.setColorFilter(tint_filter);
   }
 
-  skity::RRect round_rect = image_data.round_rect;
+  const auto& round_rect = image_data.round_rect;
   if (repeat == ImageRepeat::kNoRepeat) {
     if (round_rect.IsEmpty() || round_rect.IsRect()) {
       context->DrawImageRect(image, src_rect, dst_rect,
                              GetSamplingOptions(mipmapped), &paint);
     } else {
-      Paint work_paint = paint;
-      work_paint.setDrawStyle(DrawStyle::kFill);
-      work_paint.setAntiAlias(true);
-      skity::Matrix local_matrix =
-          skity::Matrix::Translate(dst_rect.Left(), dst_rect.Top()) *
-          skity::Matrix::Scale(dst_rect.Width() / src_rect.Width(),
-                               dst_rect.Height() / src_rect.Height()) *
-          skity::Matrix::Translate(-src_rect.Left(), -src_rect.Top());
-      auto shader = ColorSource::MakeImage(
-          PaintImage::Make(image), TileMode::kDecal, TileMode::kDecal,
-          render_box_->ImageFilterMode() == FilterMode::kLinear
-              ? (mipmapped ? ImageSampling::kMipmapLinear
-                           : ImageSampling::kLinear)
-              : ImageSampling::kNearestNeighbor,
-          &local_matrix);
-      work_paint.setColorSource(shader);
-      context->DrawRRect(round_rect, work_paint);
+      paint.setDrawStyle(DrawStyle::kFill);
+      SetImageShader(paint, image, src_rect, dst_rect,
+                     render_box_->ImageFilterMode() == FilterMode::kLinear
+                         ? (mipmapped ? ImageSampling::kMipmapLinear
+                                      : ImageSampling::kLinear)
+                         : ImageSampling::kNearestNeighbor);
+      context->DrawRRect(round_rect, paint);
     }
   } else {
     GraphicsContext::AutoRestore saver(context, true);
@@ -476,11 +454,22 @@ void ImagePainter::PaintImage(GraphicsContext* context,
     } else {
       context->ClipRRect(round_rect, GrClipOp::kIntersect, true);
     }
-    std::vector<skity::Rect> tiles =
-        GenerateImageTileRects(output_rect, dst_rect, repeat);
-    for (auto& tile : tiles) {
-      context->DrawImageRect(image, src_rect, tile,
-                             GetSamplingOptions(mipmapped), &paint);
+    auto tiles = GenerateImageTileRects(output_rect, dst_rect, repeat);
+    auto* canvas = context->Canvas();
+    const auto sampling = GetSamplingOptions(mipmapped);
+    if (image->IsLazyImage()) {
+      // The recorder tracks lazy images for decoding during playback.
+      for (const auto& tile : tiles) {
+        canvas->DrawImageRect(image.get(), src_rect, tile, sampling, &paint);
+      }
+    } else {
+      auto bitmap = image->gr_image();
+      auto tile_paint = paint.gr_object();
+      auto* native_canvas = canvas->GetGrCanvas();
+      for (const auto& tile : tiles) {
+        CANVAS_DRAW_IMAGE_SRC_RECT(native_canvas, bitmap, src_rect, tile,
+                                   sampling, tile_paint);
+      }
     }
   }
 }
@@ -571,12 +560,38 @@ void ImagePainter::PaintBackgroundImage(
   if (!rounded_rect.IsEmpty()) {
     draw_rounded_rect.SetRectRadii(dst_rect, rounded_rect.Radii());
   }
+  // Tile placement changes the canvas transform, not the gradient's geometry.
+  std::optional<GrPaint> gradient_paint;
+  if (!bg_image.GetImageResource()) {
+    auto& paint = gradient_paint.emplace();
+    PAINT_SET_ANTI_ALIAS(paint, true);
+#ifndef ENABLE_SKITY
+    paint.setDither(true);
+#endif
+    auto source = GradientFactory::CreateShader(bg_image.GetGradient(),
+                                                FloatRect(src_rect));
+    if (source) {
+      PAINT_SET_SHADER(paint, source->gr_object());
+    }
+  }
+  const auto draw_tile = [&] {
+    if (gradient_paint) {
+#ifdef ENABLE_SKITY
+      context->GetGrCanvas()->DrawRRect(draw_rounded_rect, *gradient_paint);
+#else
+      context->GetGrCanvas()->drawRRect(
+          ConvertSkityRRectToSkia(draw_rounded_rect), *gradient_paint);
+#endif
+    } else {
+      PaintBackgroundBitmap(context, bg_image, src_rect, draw_rounded_rect);
+    }
+  };
   ImageRepeat image_repeat_x = BackgroundRepeatToImageRepeat(repeat_x);
   ImageRepeat image_repeat_y = BackgroundRepeatToImageRepeat(repeat_y);
   if (image_repeat_x == ImageRepeat::kNoRepeat &&
       image_repeat_y == ImageRepeat::kNoRepeat) {
     context->Translate(output_x, output_y);
-    PaintBackgroundImage(context, bg_image, src_rect, draw_rounded_rect);
+    draw_tile();
     return;
   }
   // Draw the repeating images
@@ -607,7 +622,7 @@ void ImagePainter::PaintBackgroundImage(
     for (float y = start_y; y < end_y; y += height) {
       GraphicsContext::AutoRestore saver(context, true);
       context->Translate(x, y);
-      PaintBackgroundImage(context, bg_image, src_rect, draw_rounded_rect);
+      draw_tile();
       if (image_repeat_y == ImageRepeat::kNoRepeat) {
         break;
       }
@@ -618,70 +633,48 @@ void ImagePainter::PaintBackgroundImage(
   }
 }
 
-void ImagePainter::PaintBackgroundImage(GraphicsContext* context,
-                                        const BackgroundImage& bg_image,
-                                        const skity::Rect& src_rect,
-                                        const skity::RRect& dst_rrect) {
+void ImagePainter::PaintBackgroundBitmap(GraphicsContext* context,
+                                         const BackgroundImage& bg_image,
+                                         const skity::Rect& src_rect,
+                                         const skity::RRect& dst_rrect) {
   FML_DCHECK(context);
 
-  if (bg_image.IsEmpty()) {
+  auto image_resource = bg_image.GetImageResource();
+  FML_DCHECK(image_resource);
+#ifdef ENABLE_SKITY
+  if (!image_resource->GetImage()) {
     return;
   }
-
-  auto image_resource = bg_image.GetImageResource();
-  if (image_resource) {
-#ifdef ENABLE_SKITY
-    if (!image_resource->GetImage()) {
-      return;
-    }
-    image_resource->Upload(
-        context->GetUnrefQueue(),
-        Size{static_cast<int>(
-                 render_box_->GetRenderer()->ConvertTo<kPixelTypePhysical>(
-                     src_rect.Width())),
-             static_cast<int>(
-                 render_box_->GetRenderer()->ConvertTo<kPixelTypePhysical>(
-                     src_rect.Height()))});
+  image_resource->Upload(
+      context->GetUnrefQueue(),
+      Size{static_cast<int>(
+               render_box_->GetRenderer()->ConvertTo<kPixelTypePhysical>(
+                   src_rect.Width())),
+           static_cast<int>(
+               render_box_->GetRenderer()->ConvertTo<kPixelTypePhysical>(
+                   src_rect.Height()))});
 #endif  // ENABLE_SKITY
 
 #ifndef ENABLE_SKITY
-    DecodePriority priority = DecodePriority::kImmediate;
-    if (render_box_->ImageDecodeWithPriority() &&
-        image_resource->GetImage()->NeedDecode()) {
-      priority = DecodeUtils::GetDecodePriority(render_box_);
-    }
-    auto image = image_resource->GetGraphicsImage(priority);
-#else
-    auto image = image_resource->GetGraphicsImage();
-#endif  // ENABLE_SKITY
-    if (!image) {
-      return;
-    }
-    auto dst_rect = dst_rrect.GetRect();
-    Paint paint;
-    skity::Matrix local_matrix =
-        skity::Matrix::Translate(dst_rect.Left(), dst_rect.Top()) *
-        skity::Matrix::Scale(dst_rect.Width() / src_rect.Width(),
-                             dst_rect.Height() / src_rect.Height()) *
-        skity::Matrix::Translate(-src_rect.Left(), -src_rect.Top());
-    auto shader = ColorSource::MakeImage(
-        PaintImage::Make(image), TileMode::kDecal, TileMode::kDecal,
-        render_box_->ImageFilterMode() == FilterMode::kLinear
-            ? ImageSampling::kLinear
-            : ImageSampling::kNearestNeighbor,
-        &local_matrix);
-    paint.setColorSource(shader);
-    paint.setAntiAlias(true);
-    context->DrawRRect(dst_rrect, paint);
-  } else {
-    auto color_source = GradientFactory::CreateShader(bg_image.GetGradient(),
-                                                      FloatRect(src_rect));
-    Paint paint;
-    paint.setDither(true);
-    paint.setColorSource(color_source);
-    paint.setAntiAlias(true);
-    context->DrawRRect(dst_rrect, paint);
+  DecodePriority priority = DecodePriority::kImmediate;
+  if (render_box_->ImageDecodeWithPriority() &&
+      image_resource->GetImage()->NeedDecode()) {
+    priority = DecodeUtils::GetDecodePriority(render_box_);
   }
+  auto image = image_resource->GetGraphicsImage(priority);
+#else
+  auto image = image_resource->GetGraphicsImage();
+#endif  // ENABLE_SKITY
+  if (!image) {
+    return;
+  }
+  auto dst_rect = dst_rrect.GetRect();
+  Paint paint;
+  SetImageShader(paint, image, src_rect, dst_rect,
+                 render_box_->ImageFilterMode() == FilterMode::kLinear
+                     ? ImageSampling::kLinear
+                     : ImageSampling::kNearestNeighbor);
+  context->DrawRRect(dst_rrect, paint);
 }
 
 GrSamplingOptions ImagePainter::GetSamplingOptions(bool mipmapped) const {
