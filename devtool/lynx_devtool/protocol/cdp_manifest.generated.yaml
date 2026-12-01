@@ -42,6 +42,26 @@ domains:
         origin: standard
         since: '4.4'
         source: devtool/lynx_devtool/agent/domain_agent/inspector_animation_agent.cc
+  - name: BtsCoverage
+    origin: lynx-extension
+    scope: global
+    methods:
+      - name: end
+        origin: lynx-extension
+        since: '4.5'
+        source: devtool/lynx_devtool/agent/domain_agent/inspector_bts_coverage_agent.cc
+      - name: getStatus
+        origin: lynx-extension
+        since: '4.5'
+        source: devtool/lynx_devtool/agent/domain_agent/inspector_bts_coverage_agent.cc
+      - name: read
+        origin: lynx-extension
+        since: '4.5'
+        source: devtool/lynx_devtool/agent/domain_agent/inspector_bts_coverage_agent.cc
+      - name: start
+        origin: lynx-extension
+        since: '4.5'
+        source: devtool/lynx_devtool/agent/domain_agent/inspector_bts_coverage_agent.cc
   - name: CSS
     origin: standard
     scope: instance

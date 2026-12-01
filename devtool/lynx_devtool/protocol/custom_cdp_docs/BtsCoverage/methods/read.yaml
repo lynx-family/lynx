@@ -1,0 +1,28 @@
+summary: Reads a chunk of the most recent completed BTS coverage capture.
+parameters:
+  - name: recordingId
+    type: string
+    description: The recording identity returned by BtsCoverage.end.
+  - name: offset
+    type: integer
+    minimum: 0
+    description: Byte offset into the JSON capture, before base64 encoding.
+returns:
+  - name: data
+    type: string
+    description: Base64 encoding of at most 1048576 capture bytes.
+  - name: eof
+    type: boolean
+    description: Whether this chunk reached the end of the capture.
+events: []
+notes:
+  - Send to global DevTool session -1. Start at offset zero and advance by the decoded byte count.
+  - The same offset can be read again until the next successful BtsCoverage.start. An unknown recording ID or offset beyond the capture size returns an error.
+examples:
+  - title: Read the first chunk
+    request:
+      id: 4
+      method: BtsCoverage.read
+      params:
+        recordingId: '1789036800000-1'
+        offset: 0
