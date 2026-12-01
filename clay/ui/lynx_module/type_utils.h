@@ -91,6 +91,17 @@ bool CastLynxModuleArgs(const LynxModuleValues& values,
 }
 
 template <typename... DstTypes>
+bool CastNamedLynxModuleArgs(
+    const char* const (&arg_names)[sizeof...(DstTypes)],
+    const LynxModuleValues& values, DstTypes&... dst_values) {
+  size_t i = 0;
+  ((LynxModuleArgCastor<DstTypes>::Cast(values.GetByName(arg_names[i++]),
+                                        dst_values)),
+   ...);
+  return true;
+}
+
+template <typename... DstTypes>
 bool CastNamedLynxModuleArgs(const std::vector<std::string>& arg_names,
                              const LynxModuleValues& values,
                              DstTypes&... dst_values) {

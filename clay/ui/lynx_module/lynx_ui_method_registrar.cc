@@ -5,6 +5,7 @@
 #include "clay/ui/lynx_module/lynx_ui_method_registrar.h"
 
 #include <string>
+#include <tuple>
 #include <utility>
 
 #include "base/include/compiler_specific.h"
@@ -24,8 +25,9 @@ void LynxUIMethodRegistrar::Register(std::string&& method_name,
                                      TypeId validation_data,
                                      LynxUIMethod&& method) {
   FML_DCHECK(method);
-  methods_.emplace(std::move(method_name),
-                   Method(validation_data, std::move(method)));
+  methods_.emplace(std::piecewise_construct,
+                   std::forward_as_tuple(std::move(method_name)),
+                   std::forward_as_tuple(validation_data, std::move(method)));
 }
 
 bool LynxUIMethodRegistrar::Invoke(const std::string& method_name,
@@ -61,5 +63,16 @@ bool LynxUIMethodRegistrar::Invoke(const std::string& method_name,
   FML_LOG(ERROR) << "UI Method (" << method_name << ") can't match view type";
   return false;
 }
+
+#if defined(OS_ANDROID)
+void LynxUIMethodRegistrar::RegisterStatic(
+    const char* name, TypeId type,
+    void (*invoke)(BaseView*, const LynxModuleValues&,
+                   const LynxUIMethodCallback&)) {
+  Instance().methods_.emplace(std::piecewise_construct,
+                              std::forward_as_tuple(name),
+                              std::forward_as_tuple(type, invoke));
+}
+#endif
 
 }  // namespace clay

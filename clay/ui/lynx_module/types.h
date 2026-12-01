@@ -9,6 +9,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -39,6 +40,7 @@ struct LynxModuleValues {
   void DoCleanup();
   bool HasKey(const std::string& name) const;
   const clay::Value& Get(const std::string& name) const;
+  const clay::Value& GetByName(std::string_view name) const;
 
   std::vector<std::string> names;
   clay::Value::Array values;

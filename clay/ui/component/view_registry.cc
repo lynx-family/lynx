@@ -4,6 +4,8 @@
 
 #include "clay/ui/component/view_registry.h"
 
+#include <utility>
+
 #include "base/trace/native/trace_event.h"
 #include "clay/ui/component/builtin_views.h"
 #include "clay/ui/component/extend_views.h"
@@ -63,7 +65,7 @@ bool IsInternalPlatformViewWithoutShadowNodeTag(const std::string& tag_name) {
 
 ShadowNode* CreateNativeViewShadowNode(int32_t id, ShadowNodeOwner* owner,
                                        const std::string& tag_name) {
-  return GetShadowNodeCreator<NativeViewShadowNode>()(id, owner, tag_name);
+  return new NativeViewShadowNode(owner, tag_name, id);
 }
 
 }  // namespace
@@ -84,11 +86,19 @@ ViewRegistry::ViewRegistry() {
 #endif
 }
 
+void ViewRegistry::RegisterBuiltin(const char* tag, ViewFactory view,
+                                   ShadowNodeFactory shadow_node) {
+  GetInstance()->RegisterView(tag, view, shadow_node);
+}
+
 void ViewRegistry::RegisterView(const std::string& tag,
                                 ViewCreator view_creator,
                                 ShadowNodeCreator shadow_node_creator,
                                 bool is_native_view) {
-  registry_[tag] = {view_creator, shadow_node_creator, is_native_view};
+  auto& entry = registry_[tag];
+  entry.view_creator = std::move(view_creator);
+  entry.shadow_node_creator = std::move(shadow_node_creator);
+  entry.is_native_view = is_native_view;
 }
 
 BaseView* ViewRegistry::CreateView(int32_t id, const std::string& tag_name,

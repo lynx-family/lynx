@@ -35,8 +35,8 @@ namespace clay {
 
 #define REGISTER_VIEW_TAG(TAG, VIEW, SHADOW_NODE)                             \
   KEEP_SYMBOL inline static const bool UNIQUE_NAME(VIEW##_registered_) = [] { \
-    ViewRegistry::GetInstance()->RegisterView(                                \
-        TAG, GetViewCreator<VIEW>(), GetShadowNodeCreator<SHADOW_NODE>());    \
+    ViewRegistry::RegisterBuiltin(TAG, GetViewFactory<VIEW>(),                \
+                                  GetShadowNodeFactory<SHADOW_NODE>());       \
     return true;                                                              \
   }();
 
@@ -49,21 +49,38 @@ using ViewCreator = std::function<BaseView*(int id, PageView* page_view)>;
 using ShadowNodeCreator = std::function<ShadowNode*(
     int id, ShadowNodeOwner* owner, const std::string& tag_name)>;
 
+using ViewFactory = BaseView* (*)(int, PageView*);
+using ShadowNodeFactory = ShadowNode* (*)(int, ShadowNodeOwner*,
+                                          const std::string&);
+
 template <typename T>
-inline ViewCreator GetViewCreator() {
-  return [](int id, PageView* page_view) { return new T(id, page_view); };
+constexpr ViewFactory GetViewFactory() {
+  return [](int id, PageView* page_view) -> BaseView* {
+    return new T(id, page_view);
+  };
 }
 
 template <typename T>
-inline ShadowNodeCreator GetShadowNodeCreator() {
-  return [](int id, ShadowNodeOwner* owner, const std::string& tag_name) {
+constexpr ShadowNodeFactory GetShadowNodeFactory() {
+  return [](int id, ShadowNodeOwner* owner,
+            const std::string& tag_name) -> ShadowNode* {
     return new T(owner, tag_name, id);
   };
 }
 
 template <>
-inline ShadowNodeCreator GetShadowNodeCreator<void>() {
+constexpr ShadowNodeFactory GetShadowNodeFactory<void>() {
   return nullptr;
+}
+
+template <typename T>
+inline ViewCreator GetViewCreator() {
+  return GetViewFactory<T>();
+}
+
+template <typename T>
+inline ShadowNodeCreator GetShadowNodeCreator() {
+  return GetShadowNodeFactory<T>();
 }
 
 struct ViewRegistryDescription {
@@ -103,6 +120,14 @@ class ViewRegistry {
   };
 
   static ViewRegistry* GetInstance();
+  // Construct the string and type-erased callbacks in one shared call for
+  // literal tags, instead of once in each static initializer.
+  static void RegisterBuiltin(const char* tag, ViewFactory view,
+                              ShadowNodeFactory shadow_node);
+  static void RegisterBuiltin(const std::string& tag, ViewFactory view,
+                              ShadowNodeFactory shadow_node) {
+    GetInstance()->RegisterView(tag, view, shadow_node);
+  }
 
   // NOTE: Use macro `REGISTER_VIEW_TAG` to register views.
   void RegisterView(const std::string& tag, ViewCreator view_creator,
