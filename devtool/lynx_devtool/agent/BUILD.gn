@@ -5,6 +5,8 @@ import("../devtool.gni")
 
 #devtool_agent_shared_sources
 devtool_agent_shared_sources = [
+  "../bts_coverage/bts_coverage_controller.cc",
+  "../bts_coverage/bts_coverage_controller.h",
   "../lynx_devtool_ng.cc",
   "../lynx_devtool_ng.h",
   "devtool_platform_facade.cc",
