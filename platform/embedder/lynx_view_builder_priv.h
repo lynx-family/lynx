@@ -25,6 +25,9 @@
 #endif
 
 namespace lynx {
+namespace runtime {
+class NativeModuleFactory;
+}  // namespace runtime
 namespace embedder {
 class LynxUIRenderer;
 class LynxVSyncMonitor;
@@ -76,6 +79,11 @@ struct lynx_view_builder_t {
 #if ENABLE_EMBEDDER_LITE
   lynx::embedder::LynxCapiModuleMap capi_modules;
 #endif
+  struct PlatformModuleFactories {
+    std::shared_ptr<lynx::runtime::NativeModuleFactory> mts;
+    std::shared_ptr<lynx::runtime::NativeModuleFactory> bts;
+  };
+  const PlatformModuleFactories* platform_module_factories = nullptr;
   std::unordered_map<std::string, std::pair<lynx_native_view_creator, void*>>
       native_view_creators;
 

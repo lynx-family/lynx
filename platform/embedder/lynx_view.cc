@@ -304,30 +304,30 @@ LYNX_EXTERN_C lynx_view_t* lynx_view_create(lynx_view_builder_t* builder,
   lynx::embedder::RuntimeProxyCallback runtime_proxy_callback = nullptr;
 #endif
 #if ENABLE_EMBEDDER_LITE
-  if (auto registry = view->capi_module_registry) {
-#if !ENABLE_NAPI_BINDING || !ENABLE_EMBEDDER_NAPI_MODULE
-    settings.native_module_manager_creator = [registry] {
+  const auto* platform = builder->platform_module_factories;
+  if (view->capi_module_registry || platform) {
+    auto install_capi = [view](lynx::pub::LynxNativeModuleManager& manager) {
+      if (view->capi_module_registry) {
+        manager.SetModuleFactory(
+            std::make_unique<lynx::embedder::LynxCapiModuleFactory>(
+                view->capi_module_registry));
+      }
+    };
+    settings.native_module_manager_creator = [install_capi, platform] {
       auto manager = std::make_unique<lynx::pub::LynxNativeModuleManager>();
-      manager->SetModuleFactory(
-          std::make_unique<lynx::embedder::LynxCapiModuleFactory>(registry));
+      install_capi(*manager);
+      if (platform) {
+        manager->SetPlatformModuleFactory(platform->mts);
+      }
       return manager;
     };
-#endif
-    runtime_proxy_callback =
-        [registry, previous = std::move(runtime_proxy_callback)](
-            std::shared_ptr<lynx::shell::LynxEngineProxy> engine_proxy,
-            std::shared_ptr<lynx::shell::LynxRuntimeProxy> runtime_proxy,
-            std::shared_ptr<lynx::runtime::js::LynxModuleManager>
-                module_manager,
-            const fml::RefPtr<fml::TaskRunner>& js_runner) {
-          if (previous) {
-            previous(std::move(engine_proxy), std::move(runtime_proxy),
-                     module_manager, js_runner);
-          }
-          module_manager->SetModuleFactory(
-              std::make_unique<lynx::embedder::LynxCapiModuleFactory>(
-                  registry));
-        };
+    runtime_proxy_callback = [install_capi, platform](auto, auto, auto manager,
+                                                      const auto&) {
+      install_capi(*manager);
+      if (platform) {
+        manager->SetPlatformModuleFactory(platform->bts);
+      }
+    };
   }
 #endif
 

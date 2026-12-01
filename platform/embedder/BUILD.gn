@@ -143,6 +143,9 @@ lynx_core_source_set("embedder") {
     embedder_base_dep,
   ]
   if (is_harmony && !is_headless) {
+    if (!enable_unittests) {
+      sources += [ "harmony/lynx_harmony_module_registry.cc" ]
+    }
     sources += [ "harmony/lynx_view_harmony.cc" ]
     deps += [ "../harmony/lynx_harmony/src/main/cpp" ]
   }
