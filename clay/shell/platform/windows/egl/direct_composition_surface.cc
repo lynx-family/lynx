@@ -20,10 +20,6 @@ RECT ToRECT(const clay::Rect& rect) {
   return r;
 }
 
-clay::Rect FlipYAxis(const clay::Rect& rect, int height) {
-  return {rect.x(), height - rect.MaxY(), rect.width(), rect.height()};
-}
-
 clay::Rect NormalizeDamageRect(const std::optional<clay::Rect>& region,
                                const clay::Rect& full_rect,
                                bool force_full_damage) {
@@ -293,12 +289,12 @@ void DirectCompositionSurface::SetDamageRegion(const clay::Rect& region) {
       NormalizeDamageRect(region, full_rect,
                           first_swap_ || !swap_chain_ ||
                               (enable_display_p3_ && !p3_contents_valid_));
-  if (logical_damage_rect.IsEmpty()) {
-    logical_damage_rect = full_rect;
+  if (!enable_display_p3_ && logical_damage_rect.IsEmpty()) {
+    // Nothing will be painted. Leave the swap chain and its buffer ages alone.
+    return;
   }
 
-  clay::Rect draw_rect = FlipYAxis(logical_damage_rect, size_.height());
-  if (!SetDrawRectangle(draw_rect)) {
+  if (!SetDrawRectangle(logical_damage_rect)) {
     return;
   }
   pending_swap_rect_ = logical_damage_rect;
@@ -364,10 +360,12 @@ bool DirectCompositionSurface::ReleaseDrawTexture(bool will_discard) {
       UINT flags = use_swap_chain_tearing ? DXGI_PRESENT_ALLOW_TEARING : 0;
 
       DXGI_PRESENT_PARAMETERS params = {};
-      clay::Rect present_rect =
-          FlipYAxis(enable_display_p3_ ? full_rect
-                                       : pending_swap_rect_.value_or(full_rect),
-                    size_.height());
+      // The root transform compensates for the GL render target orientation.
+      // In the displayed DXGI buffer, damage is already relative to the
+      // top-left of the client area.
+      const clay::Rect present_rect =
+          enable_display_p3_ ? full_rect
+                             : pending_swap_rect_.value_or(full_rect);
       RECT dirty_rect = ToRECT(present_rect);
       if (!present_rect.IsEmpty()) {
         params.DirtyRectsCount = 1;
