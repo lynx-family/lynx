@@ -6891,6 +6891,8 @@ public class com::lynx::tasm::provider::LynxResourceResponse :  {
 }
 
 public class com::lynx::tasm::resourceprovider::LynxResourceResponse :  {
+  public void com.lynx.tasm.resourceprovider.LynxResourceResponse< T >.setExtra(@Nullable Map< String, Object > extra);
+  public Map< String, Object > com.lynx.tasm.resourceprovider.LynxResourceResponse< T >.getExtra();
   public ResponseState com.lynx.tasm.resourceprovider.LynxResourceResponse< T >.getState();
   public Throwable com.lynx.tasm.resourceprovider.LynxResourceResponse< T >.getError();
   public T com.lynx.tasm.resourceprovider.LynxResourceResponse< T >.getData();
@@ -6988,6 +6990,8 @@ public class com::lynx::tasm::provider::LynxResResponse :  {
   public void com.lynx.tasm.provider.LynxResResponse.setResponseHeaders(Map< String, List< String > > responseHeaders);
   public InputStream com.lynx.tasm.provider.LynxResResponse.getInputStream();
   public void com.lynx.tasm.provider.LynxResResponse.setInputStream(InputStream inputStream);
+  public void com.lynx.tasm.provider.LynxResResponse.setExtra(@Nullable Map< String, Object > extra);
+  public Map< String, Object > com.lynx.tasm.provider.LynxResResponse.getExtra();
 }
 
 public class com::lynx::tasm::navigator::LynxRoute :  {

@@ -23,6 +23,11 @@ FOUNDATION_EXPORT NSInteger const LynxResourceResponseCodeFailed;
 
 @property(nonatomic, readonly, assign) NSInteger code;
 
+/// Additional information about this response, such as how the data was obtained. A fetcher sets it
+/// before invoking the callback. Lynx passes it to the requester without reading it; the keys and
+/// values are agreed between the fetcher and the requester.
+@property(nonatomic, copy, nullable) NSDictionary<NSString*, id>* extra;
+
 - (instancetype)initWithData:(id)data;
 
 - (instancetype)initWithError:(NSError*)error code:(NSInteger)code;

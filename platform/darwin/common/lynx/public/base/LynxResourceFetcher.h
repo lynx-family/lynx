@@ -36,6 +36,10 @@ typedef NS_ENUM(NSInteger, LynxFetchResType) {
 
 typedef void (^LynxResourceLoadCompletionBlock)(BOOL isSyncCallback, NSData *_Nullable data,
                                                 NSError *_Nullable error, NSURL *_Nullable resURL);
+typedef void (^LynxResourceLoadExtraCompletionBlock)(BOOL isSyncCallback, NSData *_Nullable data,
+                                                     NSError *_Nullable error,
+                                                     NSURL *_Nullable resURL,
+                                                     NSDictionary<NSString *, id> *_Nullable extra);
 typedef void (^LynxResourceResolveHandler)(NSString *resolvedURL, id fetcher, id params,
                                            NSError *_Nullable error);
 typedef void (^LynxResourceCompletionHandler)(NSData *_Nullable data, NSError *_Nullable error);
@@ -67,6 +71,25 @@ typedef void (^LynxResourceLoadCompletedBlock)(LynxResourceResponse *_Nonnull re
 - (dispatch_block_t)loadResourceWithURL:(NSURL *)url
                                    type:(LynxFetchResType)type
                              completion:(LynxResourceLoadCompletionBlock)completionBlock;
+
+/*!
+ Same as loadResourceWithURL:type:completion:, and also passes additional information about the
+ response, such as how the data was obtained. Lynx passes extra to the caller without reading it;
+ its keys and values are agreed between the fetcher and the caller.
+ A caller that needs this information uses this method when the fetcher implements it, and
+ loadResourceWithURL:type:completion: otherwise. An implementation must load the resource the same
+ way as loadResourceWithURL:type:completion:.
+ @param url: target resource url.
+ @param type: target resource type.
+ @param completionBlock: the block to provide resource fetcher result. extra may be nil.
+ @return: A block which can cancel the resource request if it is not finished. nil if cancel action
+ is not supported.
+*/
+@optional
+- (_Nullable dispatch_block_t)loadResourceWithURL:(NSURL *)url
+                                             type:(LynxFetchResType)type
+                              completionWithExtra:
+                                  (LynxResourceLoadExtraCompletionBlock)completionBlock;
 
 /*!
  Add extra res types to help

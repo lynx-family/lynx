@@ -10,6 +10,14 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+/**
+ * Loads AnimaX resources through Lynx resource fetchers.
+ *
+ * The loader reads ANIMAX_ENABLE_RESOURCE_CACHE_REPORT from LynxEnv when it is created.
+ * Only while it is on does the loader ask the fetchers how they obtained each resource.
+ * A native player that uses this loader with AnimaXContext.enableResourceLoadReporting
+ * must turn on this switch as well; otherwise the reported source is unknown.
+ */
 @interface LynxAnimaXResourceFetcherLoader : NSObject <AnimaXLoaderProtocol>
 
 - (instancetype)init NS_UNAVAILABLE;

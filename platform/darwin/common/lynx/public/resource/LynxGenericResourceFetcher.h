@@ -13,6 +13,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 typedef void (^LynxGenericResourceCompletionBlock)(NSData *_Nullable data,
                                                    NSError *_Nullable error);
+typedef void (^LynxGenericResourceResponseBlock)(LynxResourceResponse *_Nonnull response);
 typedef void (^LynxGenericResourcePathCompletionBlock)(NSString *_Nullable path,
                                                        NSError *_Nullable error);
 typedef void (^LynxGenericResourceHandleCompletionBlock)(LynxResourceHandle *_Nullable handle,
@@ -70,6 +71,26 @@ typedef void (^LynxGenericResourceHandleCompletionBlock)(LynxResourceHandle *_Nu
 @required
 - (dispatch_block_t)fetchResourcePath:(nonnull LynxResourceRequest *)request
                            onComplete:(LynxGenericResourcePathCompletionBlock _Nonnull)callback;
+
+/**
+ * @apidoc
+ * @brief Same as `fetchResource:onComplete:`, but passes the result as a `LynxResourceResponse`,
+ * which can also carry additional information about the response, such as how the data was
+ * obtained.
+ *
+ * On success, `data` of the response is the resource content as `NSData*`; on failure, `error`
+ * describes the failure. `extra` may be nil. Lynx passes it to the caller without reading it; its
+ * keys and values are agreed between the fetcher and the caller. A caller that needs this
+ * information uses this method when the fetcher implements it, and `fetchResource:onComplete:`
+ * otherwise. An implementation must load the resource the same way as `fetchResource:onComplete:`.
+ *
+ * @param request Request for the requiring resource.
+ * @param callback The response of the requiring resource.
+ * @note This method is optional to be implemented.
+ */
+@optional
+- (_Nullable dispatch_block_t)fetchResource:(nonnull LynxResourceRequest *)request
+                                 onResponse:(LynxGenericResourceResponseBlock _Nonnull)callback;
 
 /**
  * @apidoc
