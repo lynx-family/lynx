@@ -1,0 +1,40 @@
+summary: Completes a recording and makes its offline capture available for download.
+parameters:
+  - name: recordingId
+    type: string
+    optional: true
+    description: Nonempty active recording identity. A mismatch returns an error without changing the active recording. An ended identity can recover the most recent capture.
+  - name: timeoutMs
+    type: integer
+    optional: true
+    minimum: 1
+    maximum: 60000
+    description: Maximum wait for JS task runners in milliseconds. Defaults to 5000.
+returns:
+  - name: recordingId
+    type: string
+    description: Identity of the completed recording.
+  - name: dataLossOccurred
+    type: boolean
+    description: True for missing runtimes, unsupported inputs, unavailable dumps, or capacity limits.
+events: []
+notes:
+  - Send to the global DevTool session with session ID -1. Wait for the response to confirm completion.
+  - Each live VM is read on its own JS task runner. Destroyed runtimes save their snapshots before releasing the context. A timeout retains completed script reads. The missingRuntimeCount includes runtimes with unfinished snapshots.
+  - Read the capture with BtsCoverage.read using the returned recordingId. The capture is JSON with format lynx-bts-coverage, version 1, recordingId, thread background, runtime quickjs, offsetUnit utf8-byte, timestampUnit millisecond, startedAt and endedAt as Unix milliseconds, dataLossOccurred, missingRuntimeCount, and records.
+  - Each record contains targetId, runtimeId, pageUrl, coverage.result, sources, and diagnostics. Sources contain scriptId, url, and source. targetId identifies a runtime registration independently of runtimeId, which can be zero for a shared global runtime. Match scripts and sources by scriptId within the same record; repeated URLs may refer to different evaluations.
+  - Coverage ranges use compact tuples [startOffset, endOffset, count] and half-open UTF-8 byte offsets into the captured source. Source maps are not applied.
+  - The most recent completed capture is retained until the next successful start. Repeating end with its recordingId returns the same metadata.
+examples:
+  - title: Collect and export a recording
+    request:
+      id: 3
+      method: BtsCoverage.end
+      params:
+        recordingId: '1789036800000-1'
+        timeoutMs: 5000
+    response:
+      id: 3
+      result:
+        recordingId: '1789036800000-1'
+        dataLossOccurred: false

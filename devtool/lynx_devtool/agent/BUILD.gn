@@ -15,6 +15,7 @@ devtool_agent_shared_sources = [
   "domain_agent/inspector_agent.h",
   "domain_agent/inspector_animation_agent.cc",
   "domain_agent/inspector_animation_agent.h",
+  "domain_agent/inspector_bts_coverage_agent.h",
   "domain_agent/inspector_component_agent.cc",
   "domain_agent/inspector_component_agent.h",
   "domain_agent/inspector_css_agent_ng.cc",
@@ -161,6 +162,9 @@ if (is_android) {
 
 devtool_source_set("agent") {
   sources = devtool_agent_shared_sources + devtool_agent_ng_sources
+  if (enable_inspector) {
+    sources += [ "domain_agent/inspector_bts_coverage_agent.cc" ]
+  }
   deps = [
     "../../../base/src:base_log_headers",
     "../input",

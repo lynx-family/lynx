@@ -1,0 +1,38 @@
+summary: Returns the process-local coverage recording state.
+parameters: []
+returns:
+  - name: supported
+    type: boolean
+    description: Whether the QuickJS background runtime is available.
+  - name: recording
+    type: boolean
+    description: Whether newly evaluated scripts can join the active recording.
+  - name: stopping
+    type: boolean
+    description: Whether end is waiting for runtime snapshots.
+  - name: ended
+    type: boolean
+    description: Whether the most recent capture remains available for recovery.
+  - name: recordingId
+    type: string
+    description: Active or retained recording identity, or an empty string.
+  - name: runtimeCount
+    type: integer
+    description: Number of runtime registrations in the active recording, including destroyed runtimes already saved.
+  - name: thread
+    type: string
+    description: Always background.
+  - name: runtime
+    type: string
+    description: Always quickjs.
+events: []
+notes:
+  - The BtsCoverage domain requires an Inspector build.
+  - Send to the global DevTool session with session ID -1.
+  - Reconnect and inspect this state after a transport failure. Recover an ended capture with BtsCoverage.end using its recordingId before starting another recording.
+examples:
+  - title: Read recording status
+    request:
+      id: 2
+      method: BtsCoverage.getStatus
+      params: {}

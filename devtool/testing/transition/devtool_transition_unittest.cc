@@ -1,9 +1,20 @@
 // Copyright 2024 The Lynx Authors. All rights reserved.
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
+
+#include <chrono>
+#include <future>
+#include <memory>
+#include <string>
+
 #define private public
 #define protected public
 
+#include "core/renderer/utils/lynx_env.h"
+#include "devtool/base_devtool/native/public/abstract_devtool.h"
+#include "devtool/base_devtool/native/public/cdp_responder.h"
+#include "devtool/lynx_devtool/agent/domain_agent/inspector_bts_coverage_agent.h"
+#include "devtool/lynx_devtool/lynx_devtool_ng.h"
 #include "devtool/testing/mock/element_observer_mock.h"
 #include "devtool/testing/utils/devtool_env_testing.h"
 #include "third_party/googletest/googletest/include/gtest/gtest.h"
@@ -31,6 +42,119 @@ TEST_F(DevToolTransitionTest, CheckOnDomNodeAdd) {
   element_manager->OnElementNodeAddedForInspector(nullptr);
   */
 }
+
+#if ENABLE_INSPECTOR
+namespace {
+
+class BtsCoverageTestSender final : public devtool::MessageSender {
+ public:
+  void SendMessage(const std::string&, const Json::Value& message) override {
+    response.set_value(message);
+  }
+
+  void SendMessage(const std::string& type,
+                   const std::string& message) override {
+    Json::Reader reader;
+    Json::Value parsed;
+    EXPECT_TRUE(reader.parse(message, parsed, false));
+    SendMessage(type, parsed);
+  }
+
+  std::promise<Json::Value> response;
+};
+
+Json::Value CallBtsCoverage(devtool::InspectorBtsCoverageAgent& agent,
+                            const char* method, Json::Value params = {}) {
+  auto sender = std::make_shared<BtsCoverageTestSender>();
+  auto response = sender->response.get_future();
+  Json::Value message(Json::objectValue);
+  message["method"] = method;
+  message["params"] = params;
+  agent.CallMethod(std::make_shared<devtool::CDPResponder>(sender, 1), message);
+  if (response.wait_for(std::chrono::seconds(5)) != std::future_status::ready) {
+    ADD_FAILURE() << method << " did not return a CDP response";
+    return {};
+  }
+  return response.get();
+}
+
+}  // namespace
+
+TEST_F(DevToolTransitionTest, RegistersBtsCoverageWithDevToolDisabled) {
+  auto& env = tasm::LynxEnv::GetInstance();
+  if (env.IsDebugModeEnabled()) {
+    GTEST_SKIP() << "Debug mode already enables global DevTool domains";
+  }
+  const bool enabled = env.GetBoolEnv(tasm::LynxEnv::Key::ENABLE_DEVTOOL, false,
+                                      tasm::LynxEnv::EnvType::LOCAL);
+  env.SetBoolLocalEnv(tasm::LynxEnv::kLynxDevToolEnable, false);
+  auto view_devtool = std::make_shared<devtool::LynxDevToolNG>(false);
+  auto& dispatcher =
+      devtool::AbstractDevTool::GetGlobalMessageDispatcherInstance();
+  env.SetBoolLocalEnv(tasm::LynxEnv::kLynxDevToolEnable, enabled);
+  EXPECT_NE(dispatcher.GetAgent("BtsCoverage"), nullptr);
+}
+
+TEST_F(DevToolTransitionTest, BtsCoverageProtocolRoundTrip) {
+  devtool::InspectorBtsCoverageAgent agent;
+  const auto status = CallBtsCoverage(agent, "BtsCoverage.getStatus")["result"];
+  ASSERT_TRUE(status["supported"].isBool());
+  if (!status["supported"].asBool()) {
+    GTEST_SKIP() << "BTS coverage requires the QuickJS runtime";
+  }
+  EXPECT_FALSE(status["recording"].asBool());
+
+  auto& env = tasm::LynxEnv::GetInstance();
+  using Key = tasm::LynxEnv::Key;
+  using EnvType = tasm::LynxEnv::EnvType;
+  const bool devtool_enabled =
+      env.GetBoolEnv(Key::ENABLE_DEVTOOL, false, EnvType::LOCAL);
+  const bool lynx_debug_enabled =
+      env.GetBoolEnv(Key::LYNX_DEBUG_ENABLED, false, EnvType::LOCAL);
+  env.SetBoolLocalEnv(tasm::LynxEnv::kLynxDevToolEnable, false);
+  if (!env.IsDebugModeEnabled()) {
+    const auto denied = CallBtsCoverage(agent, "BtsCoverage.start");
+    EXPECT_EQ(denied["error"]["message"].asString(),
+              "Enable Lynx DevTool to start BTS coverage");
+  }
+  env.SetBoolLocalEnv(tasm::LynxEnv::kLynxDebugEnabled, true);
+  env.SetBoolLocalEnv(tasm::LynxEnv::kLynxDevToolEnable, true);
+  const auto started = CallBtsCoverage(agent, "BtsCoverage.start")["result"];
+  env.SetBoolLocalEnv(tasm::LynxEnv::kLynxDevToolEnable, devtool_enabled);
+  env.SetBoolLocalEnv(tasm::LynxEnv::kLynxDebugEnabled, lynx_debug_enabled);
+
+  const auto recording_id = started["recordingId"].asString();
+  EXPECT_TRUE(started["started"].asBool());
+  EXPECT_FALSE(recording_id.empty());
+  const auto recording =
+      CallBtsCoverage(agent, "BtsCoverage.getStatus")["result"];
+  EXPECT_TRUE(recording["recording"].asBool());
+  EXPECT_EQ(recording["recordingId"].asString(), recording_id);
+
+  Json::Value params(Json::objectValue);
+  params["recordingId"] = recording_id;
+  params["timeoutMs"] = 0;
+  const auto invalid_end = CallBtsCoverage(agent, "BtsCoverage.end", params);
+  EXPECT_EQ(invalid_end["error"]["code"].asInt(),
+            static_cast<int>(devtool::CDPErrorCode::InvalidParams));
+  params.removeMember("timeoutMs");
+  const auto ended =
+      CallBtsCoverage(agent, "BtsCoverage.end", params)["result"];
+  ASSERT_EQ(ended["recordingId"].asString(), recording_id);
+  ASSERT_TRUE(ended["dataLossOccurred"].isBool());
+  EXPECT_FALSE(ended["dataLossOccurred"].asBool());
+
+  params["offset"] = 0;
+  const auto read =
+      CallBtsCoverage(agent, "BtsCoverage.read", params)["result"];
+  EXPECT_FALSE(read["data"].asString().empty());
+  EXPECT_TRUE(read["eof"].asBool());
+  params["offset"] = -1;
+  const auto invalid_read = CallBtsCoverage(agent, "BtsCoverage.read", params);
+  EXPECT_EQ(invalid_read["error"]["code"].asInt(),
+            static_cast<int>(devtool::CDPErrorCode::InvalidParams));
+}
+#endif  // ENABLE_INSPECTOR
 
 }  // namespace testing
 }  // namespace lynx
