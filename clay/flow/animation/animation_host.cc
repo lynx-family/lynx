@@ -4,6 +4,7 @@
 
 #include "clay/flow/animation/animation_host.h"
 
+#include <optional>
 #include <utility>
 
 namespace clay {
@@ -76,12 +77,16 @@ void AnimationHost::MergeAnimations(const AnimationHost* prev_animation_host) {
   }
 
   // Merge animations for the new layer.
-  auto prev_mutators = prev_animation_host->animation_mutators_;
+  const auto& prev_mutators = prev_animation_host->animation_mutators_;
+  std::optional<AnimationMutators> picture_order;
   for (auto& [layer_id, mutator] : animation_mutators_) {
     if (mutator->GetType() == AnimationMutatorType::kPicture) {
-      for (const auto& [prev_layer_id, prev_mutator] : prev_mutators) {
+      // Multiple pictures can share an element. Their synchronization order
+      // must match the snapshot; ID lookups below don't need that copy.
+      if (!picture_order) picture_order.emplace(prev_mutators);
+      for (const auto& [prev_layer_id, prev_mutator] : *picture_order) {
         if (prev_mutator->GetType() == AnimationMutatorType::kPicture &&
-            mutator->HasSameElementId(prev_mutator)) {
+            mutator->element_id() == prev_mutator->element_id()) {
           mutator->SyncProperties(prev_mutator);
         }
       }
