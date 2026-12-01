@@ -13,7 +13,9 @@
 #include "base/include/fml/synchronization/waitable_event.h"
 #include "base/include/no_destructor.h"
 #include "clay/fml/logging.h"
+#if defined(OS_HARMONY)
 #include "clay/net/cache/net_disk_cache.h"
+#endif
 #include "clay/net/cache/net_resource_cache_key.h"
 #include "clay/net/fetcher/http_resource_fetcher_factory.h"
 #include "clay/net/fetcher/http_resource_fetcher_host.h"
@@ -32,6 +34,7 @@ NetLoaderManager::NetLoaderManager() {}
 
 void NetLoaderManager::EnsureSetup(fml::RefPtr<fml::TaskRunner> task_runner,
                                    int64_t max_cache_size) {
+#if defined(OS_HARMONY)
   if (task_runner_) {
     return;
   }
@@ -46,6 +49,7 @@ void NetLoaderManager::EnsureSetup(fml::RefPtr<fml::TaskRunner> task_runner,
       FML_LOG(WARNING) << "NetLoaderManager::SetupCache!";
     }
   }
+#endif
 }
 
 NetLoaderManager::~NetLoaderManager() = default;
@@ -73,6 +77,7 @@ void NetLoaderManager::SetResponse(const std::string& uri,
 }
 
 void NetLoaderManager::UnsetCache() {
+#if defined(OS_HARMONY)
   std::scoped_lock lock(disk_cache_mutex_);
   if (!disk_cache_) {
     FML_DLOG(WARNING)
@@ -84,6 +89,7 @@ void NetLoaderManager::UnsetCache() {
   auto destroy_task =
       fml::MakeCopyable([disk_cache = std::move(disk_cache_)]() mutable {});
   task_runner->PostTask([destroy_task]() { destroy_task(); });
+#endif
 }
 
 size_t NetLoaderManager::Request(const std::string& url,
@@ -128,6 +134,7 @@ size_t NetLoaderManager::Request(const std::string& uri,
     return kInvalidRequestSeq;
   }
 
+#if defined(OS_HARMONY)
   {
     std::unique_lock lock(disk_cache_mutex_);
     if (disk_cache_ && disk_cache_->ContainsKey(&cache_key)) {
@@ -138,6 +145,7 @@ size_t NetLoaderManager::Request(const std::string& uri,
       return request_seq;
     }
   }
+#endif
 
   // Fetch resource
   auto fetcher = HttpResourceFetcherFactory::CreateFetcher(
@@ -225,11 +233,13 @@ RawResource NetLoaderManager::RequestSync(const std::string& uri) {
 }
 
 void NetLoaderManager::NotifyLowMemory() {
+#if defined(OS_HARMONY)
   FML_CHECK(task_runner_->RunsTasksOnCurrentThread());
   std::unique_lock lock(disk_cache_mutex_);
   if (disk_cache_) {
     disk_cache_->ClearCaches();
   }
+#endif
 }
 
 void NetLoaderManager::Clear() {
@@ -313,8 +323,6 @@ void NetLoaderManager::OnSucceeded(const std::string& uri, size_t request_seq,
     waiter.callback.OnSucceeded(resource);
   }
 
-// TODO(zuojinglong.9) Now open on Harmony platform, gradually expanding to
-// other platforms.
 #if defined(OS_HARMONY)
   if (!from_disk_cache) {
     std::scoped_lock lock(disk_cache_mutex_);

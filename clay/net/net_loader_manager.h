@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "base/include/fml/concurrent_message_loop.h"
+#include "build/build_config.h"
 #include "clay/net/fetcher/http_resource_fetcher.h"
 #include "clay/net/net_loader_callback.h"
 #include "third_party/googletest/googletest/include/gtest/gtest_prod.h"  // nogncheck
@@ -67,6 +68,8 @@ class NetLoaderManager {
   void OnFinished(size_t request_seq, bool success, const uint8_t* data,
                   size_t length);
 
+  // Disk caching is currently enabled only on Harmony. Cache lifecycle
+  // methods are no-ops on other platforms.
   void NotifyLowMemory();
 
   void Clear();
@@ -102,8 +105,11 @@ class NetLoaderManager {
   NetLoaderWaiters TakeWaiters(const std::string& uri,
                                size_t owner_request_seq);
 
+#if defined(OS_HARMONY)
   fml::RefPtr<NetDiskCache> disk_cache_;
   fml::RefPtr<fml::TaskRunner> task_runner_;
+  std::mutex disk_cache_mutex_;
+#endif
 
   size_t current_request_seq_ = 0;
   // A URL may start a replacement physical request before the canceled
@@ -125,7 +131,6 @@ class NetLoaderManager {
   std::unordered_map<std::string, std::string> response_by_uri_;
   std::mutex response_mutex_;
 
-  std::mutex disk_cache_mutex_;
   std::mutex waiters_mutex_;
 };
 
