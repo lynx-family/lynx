@@ -5,7 +5,8 @@
 #include "clay/gfx/animation/keyframes_manager.h"
 
 #include <algorithm>
-#include <unordered_set>
+#include <cstdlib>
+#include <functional>
 #include <utility>
 
 #include "clay/gfx/animation/animation_properties_util.h"
@@ -70,24 +71,43 @@ bool SampleKeyframePresentationValue(
   return has_value;
 }
 
+template <typename T>
+int ComparePointers(const void* lhs, const void* rhs) {
+  auto a = *static_cast<T* const*>(lhs);
+  auto b = *static_cast<T* const*>(rhs);
+  std::less<T*> less;
+  return less(b, a) - less(a, b);
+}
+
 std::vector<AnimationData> NormalizeAnimationData(
     const std::vector<AnimationData>& data) {
   std::vector<AnimationData> normalized;
-  std::unordered_set<std::string> seen_names;
-  for (auto it = data.rbegin(); it != data.rend(); ++it) {
-    AnimationData item = *it;
-    if (item.iteration_count < 0) {
-      continue;
+  std::vector<const AnimationData*> items;
+  for (const auto& item : data) {
+    if (item.iteration_count >= 0) {
+      items.push_back(&item);
     }
-    if (item.duration < 0) {
-      item.duration = 0;
-    }
-    if (!seen_names.insert(item.name).second) {
-      continue;
-    }
-    normalized.push_back(std::move(item));
   }
-  std::reverse(normalized.begin(), normalized.end());
+  if (items.size() > 1) {
+    // Sort equal names last-declaration-first, then restore declaration order.
+    std::qsort(items.data(), items.size(), sizeof(items[0]),
+               [](const void* lhs, const void* rhs) {
+                 auto a = *static_cast<const AnimationData* const*>(lhs);
+                 auto b = *static_cast<const AnimationData* const*>(rhs);
+                 int cmp = a->name.compare(b->name);
+                 return cmp ? cmp : (b > a) - (b < a);
+               });
+    items.erase(std::unique(items.begin(), items.end(),
+                            [](auto a, auto b) { return a->name == b->name; }),
+                items.end());
+    std::qsort(items.data(), items.size(), sizeof(items[0]),
+               ComparePointers<const AnimationData>);
+  }
+  normalized.reserve(items.size());
+  for (auto item : items) {
+    normalized.push_back(*item);
+    normalized.back().duration = std::max(0, item->duration);
+  }
   return normalized;
 }
 
@@ -226,28 +246,24 @@ void KeyframesManager::UpdateAnimator(ValueAnimator* animator,
 void KeyframesManager::StartAnimations(const std::vector<AnimationData>& data) {
   std::vector<KeyframeAnimation> old_animations = std::move(animations_);
   std::vector<KeyframeAnimation> new_animations;
-  std::unordered_set<ValueAnimator*> animators_to_start;
+  std::vector<ValueAnimator*> animators_to_start;
 
-  for (auto item : data) {
-    bool add_new_animation = true;
-    auto it = old_animations.begin();
-    // For new animations and old animations of the same name we will only
-    // update instead of reset,  for animations with different names we will
-    // cancel the old animation and start the new one.
-    while (it != old_animations.end()) {
-      if (it->data.name == item.name) {
-        it->SetAnimationData(item);
-        UpdateAnimator(it->animator.get(), item);
-        add_new_animation = false;
-        new_animations.push_back(std::move(*it));
-        it = old_animations.erase(it);
-        break;
-      } else {
-        it++;
+  new_animations.reserve(data.size());
+  auto first = old_animations.begin();
+  for (const auto& item : data) {
+    auto it = std::find_if(first, old_animations.end(), [&](const auto& old) {
+      return old.animator && old.data.name == item.name;
+    });
+    if (it != old_animations.end()) {
+      it->data = item;
+      UpdateAnimator(it->animator.get(), item);
+      new_animations.push_back(std::move(*it));
+      // Most timing updates retain the existing order. Skip the consumed
+      // prefix without shifting the remaining keyframe maps and listeners.
+      while (first != old_animations.end() && !first->animator) {
+        ++first;
       }
-    }
-
-    if (add_new_animation) {
+    } else {
       KeyframeAnimation animation;
       animation.data = item;
       animation.animator = CreateAnimator(item);
@@ -262,7 +278,7 @@ void KeyframesManager::StartAnimations(const std::vector<AnimationData>& data) {
         animation.animator->SetFrameUpdateMode(
             ValueAnimator::FrameUpdateMode::kLifecycleOnly);
       }
-      animators_to_start.insert(animation.animator.get());
+      animators_to_start.push_back(animation.animator.get());
       new_animations.push_back(std::move(animation));
     }
   }
@@ -270,14 +286,20 @@ void KeyframesManager::StartAnimations(const std::vector<AnimationData>& data) {
   animations_ = std::move(new_animations);
 
   for (const auto& animation : old_animations) {
-    if (animation.animator->IsStarted()) {
+    if (animation.animator && animation.animator->IsStarted()) {
       animation.animator->Cancel();
     }
   }
 
+  if (animators_to_start.empty()) {
+    return;
+  }
+  std::qsort(animators_to_start.data(), animators_to_start.size(),
+             sizeof(animators_to_start[0]), ComparePointers<ValueAnimator>);
   for (auto& animation : animations_) {
-    if (animators_to_start.find(animation.animator.get()) ==
-        animators_to_start.end()) {
+    if (!std::binary_search(animators_to_start.begin(),
+                            animators_to_start.end(), animation.animator.get(),
+                            std::less<ValueAnimator*>())) {
       continue;
     }
     animation.animator->Start();
