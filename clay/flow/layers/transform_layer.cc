@@ -63,7 +63,7 @@ void TransformLayer::Diff(DiffContext* context, const Layer* old_layer) {
   }
   context->PushTransform(transform);
   DiffChildren(context, prev);
-  context->SetLayerPaintRegion(this, context->CurrentSubtreeRegion());
+  context->SetCurrentLayerPaintRegion(this);
 }
 
 void TransformLayer::Preroll(PrerollContext* context) {

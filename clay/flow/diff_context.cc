@@ -27,7 +27,16 @@ DiffContext::DiffContext(skity::Vec2 frame_size,
       this_frame_paint_region_map_(this_frame_paint_region_map),
       last_frame_paint_region_map_(last_frame_paint_region_map),
       has_raster_cache_(has_raster_cache),
-      retained_preroll_generation_(retained_preroll_generation) {}
+      retained_preroll_generation_(retained_preroll_generation) {
+  // A retained tree usually has a similar number of layers next frame. Cap
+  // the initial bucket allocation when a large scene is replaced by a small
+  // one.
+  const size_t expected =
+      std::min<size_t>(last_frame_paint_region_map_.size(), 2048);
+  if (this_frame_paint_region_map_.bucket_count() < expected) {
+    this_frame_paint_region_map_.reserve(expected);
+  }
+}
 
 void DiffContext::BeginSubtree() {
   state_stack_.push_back(state_);
@@ -118,12 +127,13 @@ Damage DiffContext::ComputeDamage(const skity::Rect& accumulated_buffer_damage,
   frame_damage = damage_;
 
   for (const auto& r : readbacks_) {
-    skity::Rect rect = r.rect;
-    if (skity::Rect::Intersect(rect, frame_damage)) {
-      frame_damage.Join(rect);
-    }
+    const auto& rect = r.rect;
+    // Buffer damage includes frame damage and any earlier readback expansion.
     if (skity::Rect::Intersect(rect, buffer_damage)) {
       buffer_damage.Join(rect);
+      if (skity::Rect::Intersect(rect, frame_damage)) {
+        frame_damage.Join(rect);
+      }
     }
   }
 
@@ -177,43 +187,46 @@ void DiffContext::AddLayerBounds(const skity::Rect& rect) {
   // During painting we cull based on non-overriden transform and then
   // override the transform right before paint. Do the same thing here to get
   // identical paint rect.
-  auto transformed_rect =
-      ApplyFilterBoundsAdjustment(state_.transform.MapRect(rect));
-  if (skity::Rect::Intersect(transformed_rect, state_.cull_rect)) {
-    auto paint_rect = state_.transform_override
-                          ? ApplyFilterBoundsAdjustment(
-                                state_.transform_override->MapRect(rect))
-                          : transformed_rect;
+  auto paint_rect = ApplyFilterBoundsAdjustment(state_.transform.MapRect(rect));
+  if (!paint_rect.Intersect(state_.cull_rect)) {
+    return;
+  }
+  if (state_.transform_override) {
+    paint_rect =
+        ApplyFilterBoundsAdjustment(state_.transform_override->MapRect(rect));
     paint_rect.Intersect(state_.cull_rect);
-    rects_->push_back(paint_rect);
-    if (IsSubtreeDirty()) {
-      AddDamage(paint_rect);
-    }
+  }
+  rects_->push_back(paint_rect);
+  if (IsSubtreeDirty()) {
+    AddDamage(paint_rect);
   }
 }
 
-void DiffContext::MarkSubtreeHasDrawableImageLayer() {
-  // Set the has_drawable_image flag on current state and all parent states.
-  // That way we'll know that we can't skip diff for retained layers because
-  // they contain a DrawableImageLayer.
-  for (auto& state : state_stack_) {
-    state.has_drawable_image = true;
+namespace {
+template <class State>
+void SetSubtreeFlag(bool State::*flag, State& current,
+                    std::vector<State>& stack) {
+  current.*flag = true;
+  // A marked ancestor has already propagated this flag to its own parents.
+  for (auto i = stack.rbegin(); i != stack.rend(); ++i) {
+    if ((*i).*flag) {
+      break;
+    }
+    (*i).*flag = true;
   }
-  state_.has_drawable_image = true;
+}
+}  // namespace
+
+void DiffContext::MarkSubtreeHasDrawableImageLayer() {
+  SetSubtreeFlag(&State::has_drawable_image, state_, state_stack_);
 }
 
 void DiffContext::MarkSubtreeHasDeferredImage() {
-  for (auto& state : state_stack_) {
-    state.has_deferred_image = true;
-  }
-  state_.has_deferred_image = true;
+  SetSubtreeFlag(&State::has_deferred_image, state_, state_stack_);
 }
 
 void DiffContext::MarkSubtreeHasRasterAnimation() {
-  for (auto& state : state_stack_) {
-    state.has_animation = true;
-  }
-  state_.has_animation = true;
+  SetSubtreeFlag(&State::has_animation, state_, state_stack_);
 }
 
 void DiffContext::AddExistingPaintRegion(const PaintRegion& region) {
@@ -235,9 +248,10 @@ void DiffContext::AddReadbackRegion(const skity::Rect& rect) {
 }
 
 PaintRegion DiffContext::CurrentSubtreeRegion() const {
-  bool has_readback = std::any_of(
-      readbacks_.begin(), readbacks_.end(),
-      [&](const Readback& r) { return r.position >= state_.rect_index_; });
+  // Readback positions increase in paint order. If the last one precedes
+  // this subtree, all earlier readbacks do too.
+  const bool has_readback =
+      !readbacks_.empty() && readbacks_.back().position >= state_.rect_index_;
   return PaintRegion(rects_, state_.rect_index_, rects_->size(), has_readback,
                      state_.has_drawable_image, state_.has_animation,
                      state_.has_deferred_image);
@@ -257,14 +271,24 @@ void DiffContext::SetLayerPaintRegion(const Layer* layer,
   this_frame_paint_region_map_[layer->unique_id()] = region;
 }
 
+void DiffContext::SetCurrentLayerPaintRegion(const Layer* layer) {
+  this_frame_paint_region_map_[layer->unique_id()] = CurrentSubtreeRegion();
+}
+
 PaintRegion DiffContext::GetOldLayerPaintRegion(const Layer* layer) const {
+  return BorrowOldLayerPaintRegion(layer);
+}
+
+const PaintRegion& DiffContext::BorrowOldLayerPaintRegion(
+    const Layer* layer) const {
   auto i = last_frame_paint_region_map_.find(layer->unique_id());
   if (i != last_frame_paint_region_map_.end()) {
     return i->second;
   } else {
     // This is valid when Layer::PreservePaintRegion is called for retained
     // layer with zero sized parent clip (these layers are not diffed)
-    return PaintRegion();
+    static const PaintRegion empty;
+    return empty;
   }
 }
 

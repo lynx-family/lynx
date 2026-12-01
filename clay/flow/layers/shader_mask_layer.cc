@@ -52,7 +52,7 @@ void ShaderMaskLayer::Diff(DiffContext* context, const Layer* old_layer) {
 #endif
   DiffChildren(context, prev);
 
-  context->SetLayerPaintRegion(this, context->CurrentSubtreeRegion());
+  context->SetCurrentLayerPaintRegion(this);
 }
 
 void ShaderMaskLayer::Preroll(PrerollContext* context) {

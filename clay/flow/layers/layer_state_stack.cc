@@ -772,68 +772,62 @@ void LayerStateStack::restore_to_count(size_t restore_count) {
   }
 }
 
+template <typename Entry, typename... Args>
+void LayerStateStack::emplace_state(Args&&... args) {
+  auto entry = std::make_unique<Entry>(std::forward<Args>(args)...);
+  auto* current = entry.get();
+  state_stack_.push_back(std::move(entry));
+  current->Entry::apply(this);
+}
+
 void LayerStateStack::push_opacity(const skity::Rect& bounds, float opacity) {
   maybe_save_layer(opacity);
-  state_stack_.emplace_back(
-      std::make_unique<OpacityEntry>(bounds, opacity, outstanding_));
-  apply_last_entry();
+  emplace_state<OpacityEntry>(bounds, opacity, outstanding_);
 }
 
 void LayerStateStack::push_color_filter(
     const skity::Rect& bounds,
     const std::shared_ptr<const clay::ColorFilter>& filter) {
   maybe_save_layer(filter);
-  state_stack_.emplace_back(
-      std::make_unique<ColorFilterEntry>(bounds, filter, outstanding_));
-  apply_last_entry();
+  emplace_state<ColorFilterEntry>(bounds, filter, outstanding_);
 }
 
 void LayerStateStack::push_image_filter(
     const skity::Rect& bounds,
     const std::shared_ptr<const clay::ImageFilter>& filter) {
   maybe_save_layer(filter);
-  state_stack_.emplace_back(
-      std::make_unique<ImageFilterEntry>(bounds, filter, outstanding_));
-  apply_last_entry();
+  emplace_state<ImageFilterEntry>(bounds, filter, outstanding_);
 }
 
 void LayerStateStack::push_backdrop(
     const skity::Rect& bounds,
     const std::shared_ptr<const clay::ImageFilter>& filter,
     clay::BlendMode blend_mode) {
-  state_stack_.emplace_back(std::make_unique<BackdropFilterEntry>(
-      bounds, filter, blend_mode, outstanding_));
-  apply_last_entry();
+  emplace_state<BackdropFilterEntry>(bounds, filter, blend_mode, outstanding_);
 }
 
 void LayerStateStack::push_translate(float tx, float ty) {
-  state_stack_.emplace_back(std::make_unique<TranslateEntry>(tx, ty));
-  apply_last_entry();
+  emplace_state<TranslateEntry>(tx, ty);
 }
 
 void LayerStateStack::push_transform(const skity::Matrix& m44) {
-  state_stack_.emplace_back(std::make_unique<TransformM44Entry>(m44));
-  apply_last_entry();
+  emplace_state<TransformM44Entry>(m44);
 }
 
 void LayerStateStack::push_integral_transform() {
-  state_stack_.emplace_back(std::make_unique<IntegralTransformEntry>());
-  apply_last_entry();
+  emplace_state<IntegralTransformEntry>();
 }
 
 void LayerStateStack::push_clip_rect(const skity::Rect& rect, bool is_aa) {
-  state_stack_.emplace_back(std::make_unique<ClipRectEntry>(rect, is_aa));
-  apply_last_entry();
+  emplace_state<ClipRectEntry>(rect, is_aa);
 }
 
 void LayerStateStack::push_clip_rrect(const skity::RRect& rrect, bool is_aa) {
-  state_stack_.emplace_back(std::make_unique<ClipRRectEntry>(rrect, is_aa));
-  apply_last_entry();
+  emplace_state<ClipRRectEntry>(rrect, is_aa);
 }
 
 void LayerStateStack::push_clip_path(const clay::GrPath& path, bool is_aa) {
-  state_stack_.emplace_back(std::make_unique<ClipPathEntry>(path, is_aa));
-  apply_last_entry();
+  emplace_state<ClipPathEntry>(path, is_aa);
 }
 
 bool LayerStateStack::needs_save_layer(int flags) const {
@@ -852,15 +846,11 @@ bool LayerStateStack::needs_save_layer(int flags) const {
   return false;
 }
 
-void LayerStateStack::do_save() {
-  state_stack_.emplace_back(std::make_unique<SaveEntry>());
-  apply_last_entry();
-}
+void LayerStateStack::do_save() { emplace_state<SaveEntry>(); }
 
 void LayerStateStack::save_layer(const skity::Rect& bounds) {
-  state_stack_.emplace_back(std::make_unique<SaveLayerEntry>(
-      bounds, clay::BlendMode::kSrcOver, outstanding_));
-  apply_last_entry();
+  emplace_state<SaveLayerEntry>(bounds, clay::BlendMode::kSrcOver,
+                                outstanding_);
 }
 
 void LayerStateStack::maybe_save_layer_for_transform(bool save_needed) {

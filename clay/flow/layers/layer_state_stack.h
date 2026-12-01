@@ -352,7 +352,8 @@ class LayerStateStack {
   void restore_to_count(size_t restore_count);
   void reapply_all();
 
-  void apply_last_entry() { state_stack_.back()->apply(this); }
+  template <typename Entry, typename... Args>
+  void emplace_state(Args&&... args);
 
   // The push methods simply push an associated StateEntry on the stack
   // and then apply it to the current canvas and builder.
