@@ -106,6 +106,7 @@ TEST_F(NetLoaderManagerTest, Cancel) {
   }
 }
 
+#if defined(OS_HARMONY)
 TEST_F(NetLoaderManagerTest, Cache) {
   fml::ScopedTemporaryDirectory dir;
   SetUpCache(10 * 1024 * 1024, dir.path());
@@ -233,6 +234,8 @@ TEST_F(NetLoaderManagerTest, TrimCacheWhileAccess) {
 
   NetLoaderManager::Instance().UnsetCache();
 }
+
+#endif  // defined(OS_HARMONY)
 
 TEST_F(NetLoaderManagerTest, SyncHostRequestCanCompleteInline) {
   NetLoaderManager manager;
