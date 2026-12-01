@@ -1,5 +1,19 @@
 # CHANGELOG
 
+## 4.5.0
+
+### Minor Changes
+
+- Add `Config.enableIntersectionObserverInitialRatioCompatibility` to opt into threshold-based first IntersectionObserver notifications on Android, iOS, and HarmonyOS.
+
+- Add `Config.enableRawInput` for raw input on Android and HarmonyOS Fragment Layer Rendering pages.
+
+## 4.4.0
+
+### Minor Changes
+
+- Publish the LynxSDK 4.4 package line and export `Config.preferredFps` with its runtime `configKeys` entry. The preferred frame-rate mode defaults to `auto` and supports `high`, `low`, and `auto`.
+
 ## 4.3.0
 
 ### Minor Changes
