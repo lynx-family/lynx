@@ -5,8 +5,6 @@
 #include "clay/gfx/geometry/box_shadow_operations.h"
 
 #include <algorithm>
-#include <memory>
-#include <utility>
 
 #include "clay/fml/logging.h"
 #include "clay/gfx/geometry/math_util.h"
@@ -32,17 +30,11 @@ bool BoxShadowOperation::BlendOperations(const BoxShadowOperation* from,
                                          const BoxShadowOperation* to,
                                          float progress,
                                          BoxShadowOperation* result) {
-  std::unique_ptr<BoxShadowOperation> op = nullptr;
   FML_DCHECK(result);
-  if (from == nullptr) {
-    FML_DCHECK(to);
-    op = std::make_unique<BoxShadowOperation>();
-    from = op.get();
-  } else if (to == nullptr) {
-    FML_DCHECK(from);
-    op = std::make_unique<BoxShadowOperation>();
-    to = op.get();
-  }
+  FML_DCHECK(from || to);
+  const BoxShadowOperation identity{};
+  from = from ? from : &identity;
+  to = to ? to : &identity;
   FML_DCHECK(from->shadow.inset == to->shadow.inset);
   result->shadow.inset = from->shadow.inset;
   result->shadow.offset_x =
@@ -59,11 +51,8 @@ bool BoxShadowOperation::BlendOperations(const BoxShadowOperation* from,
 }
 
 BoxShadowOperations::BoxShadowOperations(
-    const std::vector<BoxShadowValue>& values) {
-  for (auto& value : values) {
-    operations_.emplace_back(value);
-  }
-}
+    const std::vector<BoxShadowValue>& values)
+    : operations_(values.begin(), values.end()) {}
 
 BoxShadowOperations BoxShadowOperations::Blend(const BoxShadowOperations& other,
                                                float fraction) const {
@@ -81,16 +70,21 @@ bool BoxShadowOperations::BlendInternal(const BoxShadowOperations& other,
                                         float progress,
                                         BoxShadowOperations* result) const {
   size_t matching_prefix_length = MatchingPrefixLength(other);
+  if (!matching_prefix_length) {
+    return true;
+  }
   size_t from_size = other.operations_.size();
   size_t to_size = operations_.size();
+  auto& output = result->operations_;
+  output.reserve(output.size() + matching_prefix_length);
   for (size_t i = 0; i < matching_prefix_length; ++i) {
-    BoxShadowOperation blended;
     if (!BoxShadowOperation::BlendOperations(
             i >= from_size ? nullptr : &other.operations_[i],
-            i >= to_size ? nullptr : &operations_[i], progress, &blended)) {
+            i >= to_size ? nullptr : &operations_[i], progress,
+            &output.emplace_back())) {
+      output.pop_back();
       return false;
     }
-    result->Append(std::move(blended));
   }
   return true;
 }
