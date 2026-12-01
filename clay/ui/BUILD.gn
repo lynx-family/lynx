@@ -280,6 +280,7 @@ if (enable_unittests) {
       "event/pointer_data_to_event_unittests.cc",
       "gesture/gesture_manager_unittests.cc",
       "gesture/mouse_region_manager_unittests.cc",
+      "gesture/pointer_router_unittests.cc",
       "gesture/velocity_tracker_unittests.cc",
       "gesture_handler/handler/fling_scroller_unittests.cc",
       "gesture_handler/unified_gesture_handler_unittests.cc",

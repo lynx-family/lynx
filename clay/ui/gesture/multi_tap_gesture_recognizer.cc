@@ -70,9 +70,10 @@ void MultiTapGestureRecognizer::TrackTap(const PointerEvent& pointer) {
       gesture_manager_, pointer,
       gesture_manager_->arena_manager()->Add(pointer.pointer_id,
                                              weak_factory_.GetWeakPtr()));
-  tracker->StartTracking(route_id(), [this](auto&& PH1) {
-    HandleEvent(std::forward<decltype(PH1)>(PH1));
-  });
+  tracker->StartTracking(
+      route_id(),
+      PointerRoute::Bind<MultiTapGestureRecognizer,
+                         &MultiTapGestureRecognizer::HandleEvent>(this));
   tracking_taps_.emplace(pointer.pointer_id, std::move(tracker));
 }
 
