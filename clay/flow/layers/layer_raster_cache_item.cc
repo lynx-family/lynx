@@ -7,6 +7,7 @@
 
 #include "clay/flow/layers/layer_raster_cache_item.h"
 
+#include <functional>
 #include <utility>
 
 #include "clay/flow/layers/container_layer.h"
@@ -195,12 +196,15 @@ bool LayerRasterCacheItem::TryToPrepareRasterCache(const PaintContext& context,
           .flow_type          = flow_type,
           // clang-format on
       };
-      has_been_cached_ = context.raster_cache->UpdateCacheEntry(
-          GetId().value(), r_context,
-          [ctx = context, cache_state = cache_state_,
-           layer = layer_](clay::GrCanvas* canvas) {
-            Rasterize(cache_state, layer, ctx, canvas);
-          });
+      auto draw = [ctx = context, cache_state = cache_state_,
+                   layer = layer_](clay::GrCanvas* canvas) {
+        Rasterize(cache_state, layer, ctx, canvas);
+      };
+      const auto& id =
+          cache_state_ == kCurrent ? key_id_ : layer_children_id_.value();
+      // UpdateCacheEntry invokes draw synchronously on a cache miss.
+      has_been_cached_ =
+          context.raster_cache->UpdateCacheEntry(id, r_context, std::ref(draw));
       return has_been_cached_;
     }
   }

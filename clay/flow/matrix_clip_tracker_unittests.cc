@@ -28,6 +28,19 @@ TEST(DisplayListMatrixClipTracker, Constructor) {
   ASSERT_EQ(tracker1.matrix_4x4(), ConvertSkM44ToMatrix(m44));
 }
 
+TEST(DisplayListMatrixClipTracker, CullingTranslatedBoundsAndSingularMatrix) {
+  const auto bounds = skity::Rect::MakeWH(10, 10);
+  MatrixClipTracker tracker(skity::Rect::MakeLTRB(20, 20, 40, 40),
+                            skity::Matrix::Translate(15, 15));
+  EXPECT_FALSE(tracker.content_culled(bounds));
+  tracker.setTransform(skity::Matrix::Translate(40, 40));
+  EXPECT_TRUE(tracker.content_culled(bounds));
+
+  // Collapsing Z leaves the 2D bounds intact but makes the matrix singular.
+  tracker.setTransform(ConvertSkM44ToMatrix(SkM44::Scale(1, 1, 0)));
+  EXPECT_TRUE(tracker.content_culled(skity::Rect::MakeWH(50, 50)));
+}
+
 TEST(DisplayListMatrixClipTracker, Constructor4x4) {
   const SkRect cull_rect = SkRect::MakeLTRB(20, 20, 60, 60);
   // clang-format off

@@ -84,7 +84,7 @@ void PerformanceOverlayLayer::Diff(DiffContext* context,
     context->MarkSubtreeDirty(context->GetOldLayerPaintRegion(prev));
   }
   context->AddLayerBounds(paint_bounds());
-  context->SetLayerPaintRegion(this, context->CurrentSubtreeRegion());
+  context->SetCurrentLayerPaintRegion(this);
 }
 
 void PerformanceOverlayLayer::Paint(PaintContext& context) const {

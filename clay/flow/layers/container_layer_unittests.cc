@@ -99,6 +99,38 @@ TEST_F(ContainerLayerTest, PrerollPreservesSubtreeWhenCullRectIsEmpty) {
   EXPECT_EQ(layer->children_renderable_state_flags(), 0);
 }
 
+TEST_F(ContainerLayerTest, PrerollSkipsRetainedButNotNewOffscreenChild) {
+  const auto retained = MockLayer::MakeOpacityCompatible(
+      SkPath().addRect(SkRect::MakeLTRB(40, 40, 50, 50)));
+  auto group = std::make_shared<ContainerLayer>();
+  group->Add(retained);
+  auto* context = preroll_context();
+  group->Preroll(context);
+  ASSERT_EQ(retained->preroll_count(), 1u);
+
+  PaintRegionMap empty, previous, current;
+  DiffContext first({100, 100}, 1, previous, empty, false);
+  first.MarkSubtreeDirty();
+  group->Diff(&first, nullptr);
+  context->state_stack.set_preroll_delegate(skity::Rect::MakeWH(10, 10),
+                                            skity::Matrix());
+  const auto added = MockLayer::MakeOpacityCompatible(
+      SkPath().addRect(SkRect::MakeLTRB(45, 45, 60, 60)));
+  auto next = std::make_shared<ContainerLayer>();
+  next->Add(retained);
+  next->Add(added);
+  DiffContext diff({100, 100}, 1, current, previous, false, 1);
+  next->Diff(&diff, group.get());
+  context->retained_preroll_generation = diff.retained_preroll_generation();
+  next->Preroll(context);
+
+  EXPECT_EQ(retained->preroll_count(), 1u);
+  EXPECT_EQ(added->preroll_count(), 1u);
+  EXPECT_EQ(next->paint_bounds(), skity::Rect::MakeLTRB(40, 40, 60, 60));
+  // The retained child's bounds still participate in the overlap check.
+  EXPECT_EQ(next->children_renderable_state_flags(), 0);
+}
+
 TEST_F(ContainerLayerTest, LayerWithParentHasDrawableImageLayerNeedsResetFlag) {
   SkPath child_path1;
   child_path1.addRect(5.0f, 6.0f, 20.5f, 21.5f);

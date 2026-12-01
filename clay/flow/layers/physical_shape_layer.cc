@@ -98,7 +98,7 @@ void PhysicalShapeLayer::Diff(DiffContext* context, const Layer* old_layer) {
   if (clip_behavior_ == Clip::none || context->PushCullRect(bounds)) {
     DiffChildren(context, prev);
   }
-  context->SetLayerPaintRegion(this, context->CurrentSubtreeRegion());
+  context->SetCurrentLayerPaintRegion(this);
 }
 
 void PhysicalShapeLayer::Preroll(PrerollContext* context) {

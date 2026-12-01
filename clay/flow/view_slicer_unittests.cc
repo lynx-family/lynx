@@ -77,6 +77,27 @@ TEST(ViewSlicerTest, IgnoresFractionalOverlaps) {
   EXPECT_TRUE(computed_overlays.empty());
 }
 
+TEST(ViewSlicerTest, MixedHitsKeepOuterEdgeOnlyForInteriorOverlap) {
+  const auto bounds = skity::Rect::MakeWH(64, 64);
+  SkPictureRecorder recorder;
+  auto* canvas =
+      recorder.beginRecording(clay::ConvertSkityRectToSkRect(bounds));
+  auto slice = std::make_unique<SkPictureEmbedderViewSlice>(bounds);
+  SkPaint paint;
+  // The first draw touches only the fractional left edge of the view.
+  slice->canvas()->drawRect(SkRect::MakeLTRB(5, 15, 11, 20), paint);
+  // The second draw crosses the right edge and must retain that edge pixel.
+  slice->canvas()->drawRect(SkRect::MakeLTRB(40, 30, 55, 35), paint);
+  std::unordered_map<int64_t, std::unique_ptr<EmbedderViewSlice>> slices;
+  slices[1] = std::move(slice);
+  std::unordered_map<int64_t, std::unique_ptr<EmbeddedViewParams>> params;
+  params[1] = MakeParams(skity::Rect::MakeLTRB(10.5, 10, 50.5, 50));
+
+  const auto overlays = SliceViews(canvas, {1}, slices, params);
+  ASSERT_EQ(overlays.size(), 1u);
+  EXPECT_EQ(overlays.front().rect, skity::Rect::MakeLTRB(40, 30, 51, 35));
+}
+
 TEST(ViewSlicerTest, ComputesOverlapWith1PV) {
   SkPictureRecorder recorder;
   SkCanvas* canvas = recorder.beginRecording(SkRect::MakeLTRB(0, 0, 100, 100));

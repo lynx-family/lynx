@@ -21,7 +21,7 @@ void PunchHoleLayer::Diff(DiffContext* context, const Layer* old_layer) {
     }
   }
   context->AddLayerBounds(punch_hole_);
-  context->SetLayerPaintRegion(this, context->CurrentSubtreeRegion());
+  context->SetCurrentLayerPaintRegion(this);
 }
 
 void PunchHoleLayer::Preroll(PrerollContext* context) {
