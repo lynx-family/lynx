@@ -68,7 +68,6 @@ namespace clay {
 
 class WatchDog;
 class GapWorker;
-typedef std::vector<std::unique_ptr<clay::Value::Map>> ExposureDataList;
 
 class ServiceManager;
 class ViewContext;
@@ -292,9 +291,10 @@ class PageView : public BaseView,
 
   InputClientManager* GetInputClientManager();
 
-  template <typename... Args>
-  void SendEvent(int id, const char* event_name,
-                 const std::vector<std::string>& keys, Args&&... args) {
+  template <typename Keys = std::initializer_list<std::string_view>,
+            typename... Args>
+  void SendEvent(int id, const char* event_name, const Keys& keys,
+                 Args&&... args) {
     SendCustomEvent(id, event_name, CreateClayMap(keys, args...));
   }
 
@@ -306,8 +306,7 @@ class PageView : public BaseView,
     }
   }
 
-  void AddGlobalExposureEvent(bool exposure,
-                              std::unique_ptr<clay::Value::Map> params,
+  void AddGlobalExposureEvent(bool exposure, clay::Value::Map params,
                               BaseView* view);
   void SendGlobalExposureEvent();
 
@@ -704,11 +703,14 @@ class PageView : public BaseView,
 
   std::unique_ptr<GapWorker> gap_worker_;
 
-  ExposureDataList exposure_event_arr_;
-  ExposureDataList disexposure_event_arr_;
-
-  std::vector<fml::WeakPtr<BaseView>> exposure_event_data_set_;
-  std::vector<fml::WeakPtr<BaseView>> disexposure_event_data_set_;
+  struct ExposureBatch {
+    clay::Value::Array events;
+    std::vector<fml::WeakPtr<BaseView>> owners;
+    void Clear();
+    clay::Value TakeEvents();
+  };
+  ExposureBatch exposure_batch_;
+  ExposureBatch disexposure_batch_;
 
   bool use_texture_backend_ = true;
   EventDelegate* event_delegate_ = nullptr;

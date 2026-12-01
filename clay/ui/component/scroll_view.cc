@@ -134,7 +134,7 @@ void ScrollView::AddChild(BaseView* child, int index) {
         static_cast<BaseImageView*>(v)->TryDecodeImmediately();
       }
     };
-    child->VisitChildren(func);
+    child->VisitDescendants(func);
   }
 }
 

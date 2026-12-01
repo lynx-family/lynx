@@ -4,6 +4,9 @@
 
 #include "clay/ui/component/view_callback/scroll_event_callback_manager.h"
 
+#include <iterator>
+#include <string_view>
+
 #include "clay/fml/logging.h"
 #include "clay/ui/component/component_constants.h"
 
@@ -79,16 +82,30 @@ void ScrollEventCallbackManager::NotifyScrollEnd(
   }
 }
 
+Value::Map ScrollEventCallbackManager::BuildScrollEvent(
+    const FloatPoint& scrolled, const FloatPoint& offset,
+    const FloatSize& content, bool is_dragging) {
+  constexpr std::string_view names[] = {"scrollLeft",   "scrollTop",
+                                        "scrollHeight", "scrollWidth",
+                                        "deltaX",       "deltaY"};
+  const float values[] = {offset.x(),      offset.y(),   content.height(),
+                          content.width(), scrolled.x(), scrolled.y()};
+  static_assert(std::size(names) == std::size(values));
+  Value::Map args;
+  for (size_t i = 0; i < std::size(names); ++i) {
+    args.emplace(names[i], values[i]);
+  }
+  args.emplace("isDragging", is_dragging);
+  return args;
+}
+
 void ScrollEventCallbackManager::SendScrollEvent(
     const char* event_name, const FloatPoint& scrolled,
     const FloatPoint& offset, const FloatSize& content, const bool is_dragging,
     [[maybe_unused]] const EventSource event_source) const {
-  page_view_->SendEvent(callback_id_, event_name,
-                        {"scrollLeft", "scrollTop", "scrollHeight",
-                         "scrollWidth", "deltaX", "deltaY", "isDragging"},
-                        offset.x(), offset.y(), content.height(),
-                        content.width(), scrolled.x(), scrolled.y(),
-                        is_dragging);
+  page_view_->SendCustomEvent(
+      callback_id_, event_name,
+      BuildScrollEvent(scrolled, offset, content, is_dragging));
 }
 
 }  // namespace clay
