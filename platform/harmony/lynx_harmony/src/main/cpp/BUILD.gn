@@ -181,6 +181,8 @@ lynx_core_source_set("cpp") {
     "ui/background/box_shadow_layer.h",
     "ui/background/layer_manager.cc",
     "ui/background/layer_manager.h",
+    "ui/base/foreground_filter.cc",
+    "ui/base/foreground_filter.h",
     "ui/base/lynx_base_image.cc",
     "ui/base/lynx_base_image.h",
     "ui/base/lynx_image_config.cc",

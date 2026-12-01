@@ -4,6 +4,7 @@
 
 import lynx, { NativeContent } from 'liblynx.so';
 import { UIContext, window } from '@kit.ArkUI';
+import { ForegroundFilterHost } from './ForegroundFilterHost';
 import { BehaviorRegistryMap, NodeType } from './Behavior';
 import { NodeContent } from '@ohos.arkui.node';
 import { TraceCategory, TraceEvent } from '../../base/TraceEvent';
@@ -153,6 +154,10 @@ export class UIOwner {
 
   createFrameHost(nativeFrame: lynx.UIFrame, _sign: number): FrameHost {
     return new FrameHost(this.lynxContext, this.uiContext, nativeFrame);
+  }
+
+  createForegroundFilterHost(radiusPx: number, stackId: number): ForegroundFilterHost | undefined {
+    return ForegroundFilterHost.create(this.uiContext, stackId, radiusPx);
   }
 
   destroy() {

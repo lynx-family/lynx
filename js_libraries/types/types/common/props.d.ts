@@ -165,6 +165,13 @@ export interface StandardProps extends LynxEventProps {
    */
   overlap?: boolean;
   /**
+   * On HarmonyOS API 21 and later, apply CSS filters to this element and its descendants while preserving the backdrop.
+   * Once enabled, this option stays enabled for the lifetime of the element. The filter style can still change.
+   * @Harmony 4.5
+   * @defaultValue false
+   */
+  'harmony-use-foreground-filter'?: boolean;
+  /**
    * Controls whether to overlap the drawing of the background and content to achieve the correct alpha blend effect
    * @iOS 2.5
    * @defaultValue false
