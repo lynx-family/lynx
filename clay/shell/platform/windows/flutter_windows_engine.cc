@@ -732,12 +732,12 @@ GLFBOInfo FlutterWindowsEngine::GLContextFBO(GLFrameInfo frame_info) const {
   if (!view_) {
     return {.fbo_id = kWindowFrameBufferID, .existing_damage = std::nullopt};
   }
-  auto damage_rect = view_->GetDamageRegion();
-  return {
-      .fbo_id = view_->GetFrameBufferId(frame_info.width, frame_info.height),
-      .existing_damage = damage_rect,
-      .has_depth_stencil_attachment = true,
-      .color_space = view_->GetColorSpace()};
+  // Getting the framebuffer can resize the swap chain and reset buffer ages.
+  auto fbo_id = view_->GetFrameBufferId(frame_info.width, frame_info.height);
+  return {.fbo_id = fbo_id,
+          .existing_damage = view_->GetDamageRegion(),
+          .has_depth_stencil_attachment = true,
+          .color_space = view_->GetColorSpace()};
 }
 
 bool FlutterWindowsEngine::GLContextFBOResetAfterPresent() const {
