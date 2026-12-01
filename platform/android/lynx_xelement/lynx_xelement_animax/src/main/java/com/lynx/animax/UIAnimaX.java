@@ -1060,6 +1060,29 @@ public class UIAnimaX extends LynxUI<View> implements ForegroundListener, PatchF
     }
   }
 
+  /**
+   * Runs an animation on layer properties independently of composition playback.
+   * Accepted requests invoke the callback when the animation finishes or is cancelled.
+   */
+  @LynxUIMethod
+  public void animateLayerProperties(ReadableMap params, Callback callback) {
+    if (mAnimaXPlayer == null) {
+      invokeErrorCallback(callback);
+      return;
+    }
+    LayerPropertyAnimationAdapter.animate(mAnimaXPlayer, params, callback);
+  }
+
+  /** Cancels the active layer property animation. */
+  @LynxUIMethod
+  public void cancelLayerPropertyAnimation(ReadableMap params, Callback callback) {
+    if (mAnimaXPlayer == null) {
+      invokeErrorCallback(callback);
+      return;
+    }
+    LayerPropertyAnimationAdapter.cancel(mAnimaXPlayer, callback);
+  }
+
   private void invokeErrorCallback(Callback callback) {
     invokeErrorCallback(callback, "animax view is not inited.");
   }
