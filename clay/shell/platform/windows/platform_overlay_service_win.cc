@@ -131,10 +131,9 @@ GLFBOInfo PlatformOverlayWin::GLContextFBO(GLFrameInfo frame_info) const {
   if (!overlay_view) {
     return {.fbo_id = kWindowFrameBufferID, .existing_damage = std::nullopt};
   }
-  auto damage_rect = overlay_view->GetDamageRegion();
-  return {.fbo_id = overlay_view->GetFrameBufferId(frame_info.width,
-                                                   frame_info.height),
-          .existing_damage = damage_rect};
+  auto fbo_id =
+      overlay_view->GetFrameBufferId(frame_info.width, frame_info.height);
+  return {.fbo_id = fbo_id, .existing_damage = overlay_view->GetDamageRegion()};
 }
 
 skity::Matrix PlatformOverlayWin::GLContextSurfaceTransformation() const {
