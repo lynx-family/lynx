@@ -196,23 +196,27 @@ RawResource NetLoaderManager::RequestSync(const std::string& uri) {
     return {0, nullptr};
   }
 
-  size_t request_sep = kInvalidRequestSeq;
+  size_t request_seq = kInvalidRequestSeq;
   {
     std::scoped_lock lock(waiters_mutex_);
     ++current_request_seq_;
     if (current_request_seq_ == kInvalidRequestSeq) {
       ++current_request_seq_;
     }
-    request_sep = current_request_seq_;
+    request_seq = current_request_seq_;
   }
 
   RawResource resource;
-  std::unique_ptr<HttpResourceFetcher> fetcher =
+  std::shared_ptr<HttpResourceFetcher> fetcher =
       HttpResourceFetcherFactory::CreateFetcher(host_net_loader_, parsed_uri,
-                                                request_sep);
+                                                request_seq);
   if (!fetcher) {
     FML_LOG(ERROR) << "No available fetcher for synchronous resource request.";
     return {0, nullptr};
+  }
+  if (fetcher->IsHostLoader()) {
+    std::scoped_lock lock(waiters_mutex_);
+    synchronous_fetchers_.emplace(request_seq, fetcher);
   }
   resource = fetcher->LoadSync();
   NET_LOG << " request finish " << parsed_uri.Spec()
@@ -400,6 +404,15 @@ void NetLoaderManager::OnFailed(const std::string& uri, size_t request_seq,
 void NetLoaderManager::OnFinished(size_t request_seq, bool success,
                                   const uint8_t* raw_data, size_t length) {
   std::unique_lock lock(waiters_mutex_);
+  auto sync_it = synchronous_fetchers_.find(request_seq);
+  if (sync_it != synchronous_fetchers_.end()) {
+    auto fetcher = std::move(sync_it->second);
+    synchronous_fetchers_.erase(sync_it);
+    lock.unlock();
+    static_cast<HttpResourceFetcherHost*>(fetcher.get())
+        ->OnFinished(success, raw_data, length);
+    return;
+  }
   auto it = running_fetchers_.find(request_seq);
   if (it == running_fetchers_.end()) {
     return;
