@@ -144,6 +144,7 @@ if (enable_unittests) {
       "animation/cubic_bezier_interpolator_unittests.cc",
       "animation/value_animator_unittests.cc",
       "atrributes_testing.h",
+      "geometry/filter_operations_unittests.cc",
       "geometry/float_rect_unittests.cc",
       "gpu_object_unittests.cc",
       "image/image_data_cache_unittests.cc",

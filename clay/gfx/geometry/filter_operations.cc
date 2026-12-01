@@ -7,7 +7,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
-#include <memory>
 #include <utility>
 
 #include "clay/fml/logging.h"
@@ -23,32 +22,25 @@ void ColorMatrixSetIdentity(std::array<float, 20>& matrix) {
   matrix[0] = matrix[6] = matrix[12] = matrix[18] = 1.f;
 }
 
-void ColorMatrixPreConcat(float result[20], const float mat_a[20],
-                          const float mat_b[20]) {
-  float tmp[20];
-  float* target;
-
-  if (mat_a == result || mat_b == result) {
-    target = tmp;  // will memcpy answer when we're done into result
-  } else {
-    target = result;
-  }
-
-  int index = 0;
+void ColorMatrixPreConcat(float result[20], const float rhs[20]) {
+  // Each output row depends only on the corresponding input row.
   for (int j = 0; j < 20; j += 5) {
-    for (int i = 0; i < 4; i++) {
-      target[index++] =
-          mat_a[j + 0] * mat_b[i + 0] + mat_a[j + 1] * mat_b[i + 5] +
-          mat_a[j + 2] * mat_b[i + 10] + mat_a[j + 3] * mat_b[i + 15];
+    const float a = result[j], b = result[j + 1], c = result[j + 2],
+                d = result[j + 3], offset = result[j + 4];
+    for (int i = 0; i < 5; ++i) {
+      result[j + i] =
+          a * rhs[i] + b * rhs[i + 5] + c * rhs[i + 10] + d * rhs[i + 15];
     }
-    target[index++] = mat_a[j + 0] * mat_b[4] + mat_a[j + 1] * mat_b[9] +
-                      mat_a[j + 2] * mat_b[14] + mat_a[j + 3] * mat_b[19] +
-                      mat_a[j + 4];
+    result[j + 4] += offset;
   }
+}
 
-  if (target != result) {
-    std::copy_n(target, 20, result);
-  }
+float IdentityValue(FilterOperation::Type type) {
+  return type == FilterOperation::kTypeBrightness ||
+                 type == FilterOperation::kTypeContrast ||
+                 type == FilterOperation::kTypeSaturate
+             ? 1.f
+             : 0.f;
 }
 
 }  // namespace
@@ -202,12 +194,10 @@ void FilterOperation::MakeDefault(Type type) {
     case kTypeGrayscale:
     case kTypeHueRotate:
     case kTypeBlur:
-      value = 0.f;
-      break;
     case kTypeBrightness:
     case kTypeContrast:
     case kTypeSaturate:
-      value = 1.f;
+      value = IdentityValue(type);
       break;
     case kTypeNone:
     case kTypeMatrix:
@@ -219,26 +209,12 @@ void FilterOperation::MakeDefault(Type type) {
 bool FilterOperation::BlendOperations(const FilterOperation* from,
                                       const FilterOperation* to, float fraction,
                                       FilterOperation* result) {
-  FilterOperation::Type interpolation_type = FilterOperation::kTypeIdentity;
-  std::unique_ptr<FilterOperation> op = nullptr;
-  if (from == nullptr) {
-    FML_DCHECK(to);
-    op = std::make_unique<FilterOperation>();
-    op->MakeDefault(to->type);
-    from = op.get();
-    interpolation_type = to->type;
-  } else if (to == nullptr) {
-    FML_DCHECK(from);
-    op = std::make_unique<FilterOperation>();
-    op->MakeDefault(from->type);
-    to = op.get();
-    interpolation_type = from->type;
-  } else {
-    interpolation_type = from->type;
-  }
-
-  result->type = interpolation_type;
-  result->value = linearInterpolate(from->value, to->value, fraction);
+  FML_DCHECK(from || to);
+  const Type type = from ? from->type : to->type;
+  result->type = type;
+  result->value =
+      linearInterpolate(from ? from->value : IdentityValue(type),
+                        to ? to->value : IdentityValue(type), fraction);
   result->Bake();
   return true;
 }
@@ -247,8 +223,7 @@ std::array<float, 20> FilterOperations::Apply() const {
   std::array<float, 20> result;
   ColorMatrixSetIdentity(result);
   for (const auto& operation : operations_) {
-    ColorMatrixPreConcat(result.data(), result.data(),
-                         operation.color_matrix.data());
+    ColorMatrixPreConcat(result.data(), operation.color_matrix.data());
   }
   return result;
 }
