@@ -192,6 +192,10 @@ class LynxShellTest : public ::testing::Test {
 };
 
 TEST_F(LynxShellTest, LifecycleControlsElementVsyncOnEngineThread) {
+  shell_->engine_actor_->ActSync([](auto& engine) {
+    auto* manager = engine->GetTasm()->page_proxy()->element_manager().get();
+    manager->enable_pause_element_vsync_in_background_ = true;
+  });
   auto is_paused = [this]() {
     return shell_->engine_actor_->ActSync([](auto& engine) {
       return engine->GetTasm()
@@ -208,6 +212,10 @@ TEST_F(LynxShellTest, LifecycleControlsElementVsyncOnEngineThread) {
 }
 
 TEST_F(LynxShellTest, ElementVsyncUsesUnifiedPauseState) {
+  shell_->engine_actor_->ActSync([](auto& engine) {
+    auto* manager = engine->GetTasm()->page_proxy()->element_manager().get();
+    manager->enable_pause_element_vsync_in_background_ = true;
+  });
   auto is_paused = [this]() {
     return shell_->engine_actor_->ActSync([](auto& engine) {
       auto* manager = engine->GetTasm()->page_proxy()->element_manager().get();

@@ -9,6 +9,10 @@
 #include <thread>
 #include <utility>
 
+#define private public
+#include "core/renderer/dom/element_manager.h"
+#undef private
+
 #include "base/include/fml/message_loop.h"
 #include "core/animation/animation.h"
 #include "core/animation/css_keyframe_manager.h"
@@ -18,7 +22,6 @@
 #include "core/base/threading/task_runner_manufactor.h"
 #include "core/base/threading/vsync_monitor.h"
 #include "core/renderer/dom/element.h"
-#include "core/renderer/dom/element_manager.h"
 #include "core/renderer/dom/fiber/view_element.h"
 #include "core/renderer/dom/vdom/radon/radon_component.h"
 #include "core/renderer/starlight/types/nlength.h"
@@ -127,6 +130,7 @@ class ElementVsyncProxyTest : public ::testing::Test {
     manager = std::make_unique<lynx::tasm::ElementManager>(
         std::make_unique<MockPaintingContext>(), tasm_mediator.get(),
         lynx_env_config);
+    manager->enable_pause_element_vsync_in_background_ = true;
     auto config = std::make_shared<PageConfig>();
     config->SetEnableZIndex(true);
     manager->SetConfig(config);
