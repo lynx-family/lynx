@@ -29,6 +29,10 @@ bool LynxModuleValues::HasKey(const std::string& name) const {
 }
 
 const clay::Value& LynxModuleValues::Get(const std::string& name) const {
+  return GetByName(name);
+}
+
+const clay::Value& LynxModuleValues::GetByName(std::string_view name) const {
   auto it = std::find(names.begin(), names.end(), name);
   if (it != names.end()) {
     return values[it - names.begin()];
