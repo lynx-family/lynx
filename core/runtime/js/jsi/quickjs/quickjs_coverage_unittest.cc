@@ -10,6 +10,7 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "base/include/fml/message_loop.h"
 #define private public
@@ -17,6 +18,10 @@
 #undef private
 
 #include "core/renderer/tasm/testing/event_tracker_mock.h"
+#if ENABLE_INSPECTOR
+#include "core/runtime/js/jsi/quickjs/quickjs_bts_coverage.h"
+#endif  // ENABLE_INSPECTOR
+#include "core/runtime/js/jsi/quickjs/quickjs_helper.h"
 #include "core/runtime/js/jsi/quickjs/quickjs_runtime.h"
 #include "third_party/googletest/googletest/include/gtest/gtest.h"
 
@@ -39,8 +44,9 @@ __attribute__((weak)) LEPUSValue LEPUS_Eval_WITH_COVERAGE(
     const char* filename, int eval_flags, int start_line_number,
     int32_t runtime_id) {
   g_coverage_runtime_id_for_testing = runtime_id;
+  const char* url = (eval_flags & LEPUS_EVAL_FLAG_STRIP) ? "" : filename;
   g_coverage_dump_for_testing =
-      std::string("{\"url\":\"") + filename + "\",\"ranges\":[0,1,1]}";
+      std::string("{\"url\":\"") + url + "\",\"ranges\":[0,1,1]}";
   return LEPUS_Eval2(ctx, input, input_len, filename, eval_flags,
                      start_line_number);
 }
@@ -231,6 +237,115 @@ TEST(QuickjsRuntimeCoverageTest, CoverageDisabledRuntimeDoesNotDumpCoverage) {
   runtime->BeforeDestroy();
   EXPECT_EQ(g_coverage_dump_call_count_for_testing, 0);
 }
+
+#if ENABLE_INSPECTOR
+namespace {
+thread_local std::vector<std::string> recorded_urls;
+thread_local bool runtime_finished = false;
+
+void FinishTestRuntime(const Runtime&) { runtime_finished = true; }
+
+constexpr QuickjsBtsCoverageCallbacks kTestCallbacks{
+    [](Runtime&, const QuickjsBtsCoverageScript& script,
+       QuickjsBtsCoverageCallbacks::Dump) -> int32_t {
+      recorded_urls.emplace_back(script.url);
+      return 100 + static_cast<int32_t>(recorded_urls.size());
+    },
+    FinishTestRuntime};
+constexpr QuickjsBtsCoverageCallbacks kTestStoppingCallbacks{nullptr,
+                                                             FinishTestRuntime};
+
+class ScopedBtsCoverageCallbacks {
+ public:
+  ScopedBtsCoverageCallbacks() {
+    recorded_urls.clear();
+    runtime_finished = false;
+    SetQuickjsBtsCoverageCallbacks(&kTestCallbacks);
+  }
+  ~ScopedBtsCoverageCallbacks() { SetQuickjsBtsCoverageCallbacks(nullptr); }
+};
+}  // namespace
+
+TEST(QuickjsRuntimeCoverageTest, LocalRecordingKeepsScriptUrlInStripMode) {
+  fml::MessageLoop::EnsureInitializedForCurrentThread();
+  ScopedJSCoverageSamplingEnv sampling_env("0");
+  auto runtime = std::make_unique<QuickjsRuntime>();
+  runtime->InitRuntime(runtime->createContext(runtime->createVM(nullptr)));
+
+  ScopedBtsCoverageCallbacks coverage;
+  constexpr char kSource[] = "globalThis.stripCoverageValue = 1;";
+  constexpr char kUrl[] = "strip-mode.js";
+  const auto result = detail::QuickjsHelper::evalBuf(
+      runtime.get(), runtime->getJSContext(), kSource, sizeof(kSource) - 1,
+      kUrl, LEPUS_EVAL_TYPE_GLOBAL | LEPUS_EVAL_FLAG_STRIP, 0, false);
+  ASSERT_TRUE(result.has_value());
+  ASSERT_EQ(recorded_urls, (std::vector<std::string>{kUrl}));
+  size_t length = 0;
+  const char* dump =
+      JS_GetCoverageDumpString(runtime->getJSContext(), 101, &length);
+  ASSERT_NE(dump, nullptr);
+  EXPECT_NE(std::string(dump, length).find(kUrl), std::string::npos);
+  JS_FreeCoverageDumpString(dump);
+}
+
+TEST(QuickjsRuntimeCoverageTest, LocalRecordingSkipsNonPageRuntime) {
+  fml::MessageLoop::EnsureInitializedForCurrentThread();
+  ScopedJSCoverageSamplingEnv sampling_env("0");
+  auto runtime = std::make_unique<QuickjsRuntime>();
+  JSRuntimeExternalParams params;
+  params.runtime_id = tasm::PageOptions::kUnknownInstanceID;
+  runtime->SetExternalParams(params);
+  runtime->InitRuntime(runtime->createContext(runtime->createVM(nullptr)));
+  ScopedBtsCoverageCallbacks coverage;
+  const auto source = std::make_shared<StringBuffer>("globalThis.value = 1;");
+  ASSERT_TRUE(runtime->evaluateJavaScript(source, "host.js").has_value());
+  EXPECT_TRUE(recorded_urls.empty());
+
+  params.is_shared_global_context = true;
+  runtime->SetExternalParams(params);
+  ASSERT_TRUE(runtime->evaluateJavaScript(source, "shared.js").has_value());
+  EXPECT_EQ(recorded_urls, (std::vector<std::string>{"shared.js"}));
+}
+
+TEST(QuickjsRuntimeCoverageTest,
+     JoiningExistingRuntimeUsesPreparedSourceAndResumesNormalEvaluation) {
+  fml::MessageLoop::EnsureInitializedForCurrentThread();
+  ScopedJSCoverageSamplingEnv sampling_env("0");
+  auto runtime = std::make_unique<QuickjsRuntime>();
+  auto context = runtime->createContext(runtime->createVM(nullptr));
+  runtime->InitRuntime(context);
+
+  QuickjsJavaScriptPreparation prepared(
+      std::make_shared<StringBuffer>("globalThis.localCoverageValue = 1;"),
+      std::make_shared<StringBuffer>("invalid cached bytecode"), "first.js", 0);
+  {
+    ScopedBtsCoverageCallbacks coverage;
+    ASSERT_TRUE(runtime->evaluatePreparedJavaScript(prepared).has_value());
+    ASSERT_TRUE(
+        runtime
+            ->evaluateJavaScript(std::make_shared<StringBuffer>(
+                                     "globalThis.localCoverageValue = 2;"),
+                                 "second.js")
+            .has_value());
+    SetQuickjsBtsCoverageCallbacks(&kTestStoppingCallbacks);
+    ASSERT_TRUE(
+        runtime
+            ->evaluateJavaScript(std::make_shared<StringBuffer>(
+                                     "globalThis.localCoverageValue = 3;"),
+                                 "while-stopping.js")
+            .has_value());
+    runtime->BeforeDestroy();
+    EXPECT_TRUE(runtime_finished);
+  }
+  ASSERT_TRUE(
+      runtime
+          ->evaluateJavaScript(std::make_shared<StringBuffer>(
+                                   "globalThis.localCoverageValue = 3;"),
+                               "after-stop.js")
+          .has_value());
+  EXPECT_EQ(recorded_urls, (std::vector<std::string>{"first.js", "second.js"}));
+}
+#endif  // ENABLE_INSPECTOR
 
 }  // namespace test
 }  // namespace js
