@@ -24,6 +24,26 @@ namespace {
 // researched in future.
 static const int kWheelScrollDelay = 500;
 
+void CollectResponsiveFlags(const HitTestResult& targets, bool include_static,
+                            HitTestResponsiveResult& result) {
+  for (const auto& target : targets) {
+    if (!target) {
+      continue;
+    }
+    result.scrollable_direction =
+        result.scrollable_direction | target->GetScrollableDirection();
+    if (include_static) {
+      result.tappable |=
+          target->HasTapGestureRecognizer() || target->HasTapEvent();
+      result.should_block_native_event |=
+          target->ShouldBlockNativeEvent() || target->ShouldInterceptGesture();
+      result.has_consume_slide_event |= target->HasConsumeSlideEventAngles();
+      // IsolatedGestureDetector registers long press as an event on the node.
+      result.has_longpress_event |= target->HasLongPressEvent();
+    }
+  }
+}
+
 }  // namespace
 
 GestureManager::GestureManager(fml::RefPtr<fml::TaskRunner> task_runner,
@@ -209,7 +229,7 @@ bool GestureManager::ConsumeSlideEvent(const PointerEvent& event) {
     consume_slide_event_status_ = ConsumeSlideEventStatus::kUndefined;
     can_consume_slide_event_ = false;
     if (!hit_test_result.empty()) {
-      for (auto target : hit_test_result) {
+      for (const auto& target : hit_test_result) {
         if (target && target->HasConsumeSlideEventAngles()) {
           can_consume_slide_event_ = true;
           break;
@@ -233,7 +253,7 @@ bool GestureManager::ConsumeSlideEvent(const PointerEvent& event) {
     if (consume_slide_event_status_ == ConsumeSlideEventStatus::kUndefined) {
       consume_slide_event_status_ = ConsumeSlideEventStatus::kUnconsumed;
       float angle = atan2(distance_y, distance_x) * 180 / M_PI;
-      for (auto target : hit_test_result) {
+      for (const auto& target : hit_test_result) {
         if (target && target->ConsumeSlideEvent(angle)) {
           consume_slide_event_status_ = ConsumeSlideEventStatus::kConsumed;
           break;
@@ -263,7 +283,7 @@ void GestureManager::DispatchEvent(const PointerEvent& event,
   }
 
   if (hit_test_result) {
-    for (auto target : *hit_test_result) {
+    for (const auto& target : *hit_test_result) {
       if (target) {
         target->HandleEvent(event_copy);
       }
@@ -329,29 +349,8 @@ void GestureManager::UpdateHitTestTargetResponsive(int pointer_id,
     hit_test_responsive_result_ = HitTestResponsiveResult();
   }
   hit_test_responsive_result_.scrollable_direction = ScrollableDirection::kNone;
-  for (auto target : hit_tests_[pointer_id]) {
-    if (!target) {
-      continue;
-    }
-    hit_test_responsive_result_.scrollable_direction =
-        hit_test_responsive_result_.scrollable_direction |
-        target->GetScrollableDirection();
-    if (is_down) {
-      // These values don't change on touch move.
-      hit_test_responsive_result_.tappable |=
-          target->HasTapGestureRecognizer() || target->HasTapEvent();
-      hit_test_responsive_result_.should_block_native_event |=
-          target->ShouldBlockNativeEvent() || target->ShouldInterceptGesture();
-      hit_test_responsive_result_.has_consume_slide_event |=
-          target->HasConsumeSlideEventAngles();
-      // Considering that longpress callback bound in the node is accomplished
-      // by IsolatedGestureDetector, such node only has longpress in its
-      // events_. So we don't take `HasLongPressGestureRecognizer` into
-      // consideration.
-      hit_test_responsive_result_.has_longpress_event |=
-          target->HasLongPressEvent();
-    }
-  }
+  CollectResponsiveFlags(hit_tests_[pointer_id], is_down,
+                         hit_test_responsive_result_);
 
   if (const auto& it = gesture_accepted_map_.find(pointer_id);
       it != gesture_accepted_map_.end()) {
@@ -379,22 +378,7 @@ void GestureManager::RefreshHitTestTargetResponsive() {
       old_value.cxx_foldview_is_expanded;
 
   for (const auto& [_, hit_test_result] : hit_tests_) {
-    for (auto target : hit_test_result) {
-      if (target) {
-        hit_test_responsive_result_.scrollable_direction =
-            hit_test_responsive_result_.scrollable_direction |
-            target->GetScrollableDirection();
-        hit_test_responsive_result_.tappable |=
-            target->HasTapGestureRecognizer() || target->HasTapEvent();
-        hit_test_responsive_result_.should_block_native_event |=
-            target->ShouldBlockNativeEvent() ||
-            target->ShouldInterceptGesture();
-        hit_test_responsive_result_.has_consume_slide_event |=
-            target->HasConsumeSlideEventAngles();
-        hit_test_responsive_result_.has_longpress_event |=
-            target->HasLongPressEvent();
-      }
-    }
+    CollectResponsiveFlags(hit_test_result, true, hit_test_responsive_result_);
   }
 
   for (const auto& [pointer_id, _] : hit_tests_) {
@@ -418,7 +402,7 @@ void GestureManager::RefreshHitTestTargetResponsive() {
 
 bool GestureManager::ShouldInterceptGesture() const {
   for (const auto& [_, hit_test_result] : hit_tests_) {
-    for (auto target : hit_test_result) {
+    for (const auto& target : hit_test_result) {
       if (target && target->ShouldInterceptGesture()) {
         return true;
       }
@@ -429,7 +413,7 @@ bool GestureManager::ShouldInterceptGesture() const {
 
 void GestureManager::ResetInterceptGestureStatus(
     const HitTestResult& hit_test_result) {
-  for (auto target : hit_test_result) {
+  for (const auto& target : hit_test_result) {
     if (target) {
       target->ResetInterceptGesture();
     }
@@ -438,7 +422,7 @@ void GestureManager::ResetInterceptGestureStatus(
 
 void GestureManager::ResetUnreferencedInterceptGestureStatus(
     const HitTestResult& hit_test_result, int pointer_id) {
-  for (auto target : hit_test_result) {
+  for (const auto& target : hit_test_result) {
     auto* raw_target = target.get();
     if (!raw_target) {
       continue;
@@ -448,7 +432,7 @@ void GestureManager::ResetUnreferencedInterceptGestureStatus(
       if (other_pointer_id == pointer_id) {
         continue;
       }
-      for (auto other_target : other_hit_test_result) {
+      for (const auto& other_target : other_hit_test_result) {
         if (other_target.get() == raw_target) {
           still_referenced = true;
           break;

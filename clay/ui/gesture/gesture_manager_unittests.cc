@@ -2,6 +2,7 @@
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
+#include <functional>
 #include <future>
 #include <memory>
 #include <vector>
@@ -195,6 +196,127 @@ TEST_F(GestureManagerTest, Exception_Test) {
   gesture_manager()->HandlePointerEvents(root(), pointers4);
   auto pointers5 = CreatePointer(pointer_id, PointerEvent::EventType::kUpEvent);
   gesture_manager()->HandlePointerEvents(root(), pointers5);
+}
+
+class ResponsiveTarget : public MockHitTestTargetBase {
+ public:
+  bool HasTapEvent() const override { return tap; }
+  bool HasLongPressEvent() const override { return long_press; }
+  bool HasConsumeSlideEventAngles() const override { return slide; }
+  ScrollableDirection GetScrollableDirection() const override {
+    return direction;
+  }
+
+  ScrollableDirection direction = ScrollableDirection::kNone;
+  bool tap = false;
+  bool long_press = false;
+  bool slide = false;
+};
+
+TEST_F(GestureManagerTest, MoveUpdatesDirectionButRefreshRechecksStaticFlags) {
+  ResponsiveTarget child, parent;
+  child.tap = true;
+  child.direction = ScrollableDirection::kUpwards;
+  parent.long_press = true;
+  parent.slide = true;
+  parent.SetInterceptGesture(true);
+  parent.direction = ScrollableDirection::kLeftwards;
+  AddHitTestTarget(&child);
+  AddHitTestTarget(&parent);
+  auto events = CreatePointer(ID(), PointerEvent::EventType::kDownEvent);
+  gesture_manager()->HandlePointerEvents(root(), events);
+  const auto& flags = gesture_manager()->GetHitTestResponsiveResult();
+  EXPECT_EQ(flags.scrollable_direction,
+            ScrollableDirection::kUpwards | ScrollableDirection::kLeftwards);
+  EXPECT_TRUE(flags.tappable);
+  EXPECT_TRUE(flags.should_block_native_event);
+  EXPECT_TRUE(flags.has_longpress_event);
+  EXPECT_TRUE(flags.has_consume_slide_event);
+
+  child.tap = parent.long_press = parent.slide = false;
+  parent.SetInterceptGesture(false);
+  child.direction = ScrollableDirection::kNone;
+  parent.direction = ScrollableDirection::kRightwards;
+  MovePointer(events.front(), {1, 0}, kFastMoveTime);
+  gesture_manager()->HandlePointerEvents(root(), events);
+  EXPECT_EQ(flags.scrollable_direction, ScrollableDirection::kRightwards);
+  EXPECT_TRUE(flags.tappable);
+  EXPECT_TRUE(flags.should_block_native_event);
+  EXPECT_TRUE(flags.has_longpress_event);
+  EXPECT_TRUE(flags.has_consume_slide_event);
+
+  gesture_manager()->RefreshHitTestTargetResponsive();
+  EXPECT_EQ(flags.scrollable_direction, ScrollableDirection::kRightwards);
+  EXPECT_FALSE(flags.tappable);
+  EXPECT_FALSE(flags.should_block_native_event);
+  EXPECT_FALSE(flags.has_longpress_event);
+  EXPECT_FALSE(flags.has_consume_slide_event);
+}
+
+TEST_F(GestureManagerTest, SharedTargetKeepsInterceptionUntilLastPointerEnds) {
+  ResponsiveTarget shared, first_only, second_only;
+  shared.SetInterceptGesture(true);
+  first_only.SetInterceptGesture(true);
+  first_only.tap = true;
+  second_only.long_press = true;
+  AddHitTestTarget(&first_only);
+  AddHitTestTarget(&shared);
+  auto first = CreatePointer(ID(), PointerEvent::EventType::kDownEvent);
+  gesture_manager()->HandlePointerEvents(root(), first);
+  ClearHitTestTarget();
+  AddHitTestTarget(&shared);
+  AddHitTestTarget(&second_only);
+  auto second = CreatePointer(ID(), PointerEvent::EventType::kDownEvent);
+  gesture_manager()->HandlePointerEvents(root(), second);
+
+  gesture_manager()->RefreshHitTestTargetResponsive();
+  const auto& flags = gesture_manager()->GetHitTestResponsiveResult();
+  EXPECT_TRUE(flags.tappable);
+  EXPECT_TRUE(flags.has_longpress_event);
+  first.front().type = PointerEvent::EventType::kCancel;
+  gesture_manager()->HandlePointerEvents(root(), first);
+  EXPECT_FALSE(first_only.ShouldInterceptGesture());
+  EXPECT_TRUE(shared.ShouldInterceptGesture());
+  EXPECT_TRUE(gesture_manager()->ShouldInterceptGesture());
+  EXPECT_FALSE(flags.tappable);
+  EXPECT_TRUE(flags.has_longpress_event);
+  UpPointer(second.front());
+  gesture_manager()->HandlePointerEvents(root(), second);
+  EXPECT_FALSE(shared.ShouldInterceptGesture());
+  EXPECT_FALSE(gesture_manager()->ShouldInterceptGesture());
+  EXPECT_FALSE(flags.has_longpress_event);
+}
+
+TEST_F(GestureManagerTest, DispatchSkipsTargetDestroyedByEarlierCallback) {
+  struct Target : ResponsiveTarget {
+    std::function<void()> on_move;
+    void HandleEvent(const PointerEvent& event) override {
+      if (event.type == PointerEvent::EventType::kMoveEvent) {
+        on_move();
+      }
+    }
+  };
+  Target first, last;
+  auto middle = std::make_unique<Target>();
+  middle->tap = true;
+  std::vector<int> visited;
+  first.on_move = [&] {
+    visited.push_back(1);
+    middle.reset();
+  };
+  middle->on_move = [&] { visited.push_back(2); };
+  last.on_move = [&] { visited.push_back(3); };
+  AddHitTestTarget(&first);
+  AddHitTestTarget(middle.get());
+  AddHitTestTarget(&last);
+  auto events = CreatePointer(ID(), PointerEvent::EventType::kDownEvent);
+  gesture_manager()->HandlePointerEvents(root(), events);
+  ASSERT_TRUE(gesture_manager()->GetHitTestResponsiveResult().tappable);
+  MovePointer(events.front(), {1, 0}, kFastMoveTime);
+  gesture_manager()->HandlePointerEvents(root(), events);
+  EXPECT_EQ(visited, (std::vector<int>{1, 3}));
+  gesture_manager()->RefreshHitTestTargetResponsive();
+  EXPECT_FALSE(gesture_manager()->GetHitTestResponsiveResult().tappable);
 }
 
 TEST(ArenaManagerTest, AddDropsStaleClosedArenaBeforeReusingPointer) {
