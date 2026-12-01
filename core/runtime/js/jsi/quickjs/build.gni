@@ -4,6 +4,7 @@
 
 lynx_jsi_quickjs_sources = [
   "quickjs_api.h",
+  "quickjs_bts_coverage.h",
   "quickjs_context_wrapper.cc",
   "quickjs_context_wrapper.h",
   "quickjs_exception.cc",

@@ -4,6 +4,7 @@
 
 #include "core/runtime/js/jsi/quickjs/quickjs_runtime.h"
 
+#include <atomic>
 #include <cstdint>
 #include <limits>
 #include <random>
@@ -23,6 +24,9 @@
 #include "core/runtime/js/jsi/args_converter.h"
 #include "core/runtime/js/jsi/jsi.h"
 #include "core/runtime/js/jsi/quickjs/quickjs_api.h"
+#if ENABLE_INSPECTOR
+#include "core/runtime/js/jsi/quickjs/quickjs_bts_coverage.h"
+#endif  // ENABLE_INSPECTOR
 #include "core/runtime/js/jsi/quickjs/quickjs_exception.h"
 #include "core/runtime/js/jsi/quickjs/quickjs_host_function.h"
 #include "core/runtime/js/jsi/quickjs/quickjs_host_object.h"
@@ -49,6 +53,17 @@ using detail::QuickjsHostObjectProxy;
 using detail::QuickjsJSValueValue;
 
 namespace {
+#if ENABLE_INSPECTOR
+// DevTool publishes the callback table while JS threads read it.
+std::atomic<const QuickjsBtsCoverageCallbacks *> bts_coverage_callbacks{
+    nullptr};
+
+void FinishBtsCoverage(const Runtime &runtime) {
+  const auto *callbacks = GetQuickjsBtsCoverageCallbacks();
+  if (callbacks && callbacks->finish) callbacks->finish(runtime);
+}
+#endif  // ENABLE_INSPECTOR
+
 void reportLepusToCStringError(Runtime &rt, const std::string &func_name,
                                int tag) {
   std::string error =
@@ -90,6 +105,27 @@ bool SampleJSCoverageForPage() {
 }
 }  // namespace
 
+#if ENABLE_INSPECTOR
+bool IsQuickjsBtsCoverageSupported() {
+#if defined(JS_ENGINE_TYPE)
+  // V8 and JSVM builds do not support this recorder.
+  return JS_ENGINE_TYPE != 0 && JS_ENGINE_TYPE != 3;
+#else
+  // DevTool tests can omit JS_ENGINE_TYPE.
+  return true;
+#endif
+}
+
+void SetQuickjsBtsCoverageCallbacks(
+    const QuickjsBtsCoverageCallbacks *callbacks) {
+  bts_coverage_callbacks.store(callbacks, std::memory_order_release);
+}
+
+const QuickjsBtsCoverageCallbacks *GetQuickjsBtsCoverageCallbacks() {
+  return bts_coverage_callbacks.load(std::memory_order_acquire);
+}
+#endif  // ENABLE_INSPECTOR
+
 QuickjsRuntime::QuickjsRuntime()
     : quickjs_runtime_wrapper_(nullptr),
       enable_js_coverage_(SampleJSCoverageForPage()) {
@@ -103,6 +139,9 @@ QuickjsRuntime::QuickjsRuntime()
 };
 
 QuickjsRuntime::~QuickjsRuntime() {
+#if ENABLE_INSPECTOR
+  FinishBtsCoverage(*this);
+#endif  // ENABLE_INSPECTOR
   *is_runtime_destroyed_ = true;
   ClearHostContainers();
   if (quickjs_runtime_wrapper_) {
@@ -113,6 +152,9 @@ QuickjsRuntime::~QuickjsRuntime() {
 }
 
 void QuickjsRuntime::BeforeDestroy() {
+#if ENABLE_INSPECTOR
+  FinishBtsCoverage(*this);
+#endif  // ENABLE_INSPECTOR
   coverage_dump_timer_.reset();
   DumpCoverage();
 }
@@ -331,6 +373,17 @@ QuickjsRuntime::evaluatePreparedJavaScript(const PreparedJavaScript &js) {
 
   base::expected<Value, JSINativeException> eval_res;
   if (const auto bytecode = preparation->Bytecode()) {
+#if ENABLE_INSPECTOR
+    // Coverage counters are inserted during source compilation. Use the
+    // retained source so this evaluation can join the recording.
+    if (const auto *callbacks = GetQuickjsBtsCoverageCallbacks();
+        callbacks && callbacks->record) {
+      if (const auto source = preparation->Source()) {
+        return evaluateJavaScript(source, preparation->source_url,
+                                  preparation->start_line_offset);
+      }
+    }
+#endif  // ENABLE_INSPECTOR
     eval_res = evaluateJavaScriptBytecode(bytecode, preparation->source_url);
     if (eval_res.has_value()) {
       return eval_res;

@@ -8,6 +8,9 @@
 #include <memory>
 
 #include "core/runtime/js/jsi/jsi.h"
+#if ENABLE_INSPECTOR
+#include "core/runtime/js/jsi/quickjs/quickjs_bts_coverage.h"
+#endif  // ENABLE_INSPECTOR
 #include "core/runtime/js/jsi/quickjs/quickjs_exception.h"
 // #include "quickjs_runtime.h"
 #include <fstream>
@@ -38,6 +41,32 @@ namespace runtime {
 namespace js {
 namespace detail {
 namespace {
+
+#if ENABLE_INSPECTOR
+int32_t RecordBtsCoverage(Runtime &runtime,
+                          const QuickjsBtsCoverageScript &script) {
+  const auto *callbacks = GetQuickjsBtsCoverageCallbacks();
+  if (!callbacks || !callbacks->record) return -1;
+  // Host Script uses the unknown instance ID because it has no page.
+  // Keep the shared BTS context eligible for scripts such as corejs,
+  // which run for the group without a page session.
+  if (runtime.getRuntimeId() == tasm::PageOptions::kUnknownInstanceID &&
+      !runtime.isSharedGlobalContext()) {
+    return -1;
+  }
+  return callbacks->record(
+      runtime, script, [](JSIContext &context, int32_t id, size_t limit) {
+        auto *ctx = static_cast<QuickjsContextWrapper &>(context).getContext();
+        size_t length = 0;
+        const auto *dump = JS_GetCoverageDumpString(ctx, id, &length);
+        if (!dump) return std::string();
+        auto result =
+            length <= limit ? std::string(dump, length) : std::string();
+        JS_FreeCoverageDumpString(dump);
+        return result;
+      });
+}
+#endif  // ENABLE_INSPECTOR
 
 class QuickjsHeapSnapshot final : public CStringRefBuffer {
  public:
@@ -258,11 +287,25 @@ base::expected<Value, JSINativeException> QuickjsHelper::evalBuf(
     const char *filename, int eval_flags, int start_line_offset,
     bool enable_js_coverage) {
   eval_flags = ApplyJSModeStripFlag(rt, eval_flags);
+  int32_t coverage_id =
+      enable_js_coverage ? static_cast<int32_t>(rt->getRuntimeId()) : -1;
+#if ENABLE_INSPECTOR
+  // PrimJS takes one coverage ID per evaluation. Keep the ID used by
+  // online sampling and report the gap in the local capture.
+  const auto bts_coverage_id = RecordBtsCoverage(
+      *rt, {filename, buf, buf_len,
+            enable_js_coverage ? "online_sampling_active" : nullptr});
+  if (!enable_js_coverage && bts_coverage_id > 0) {
+    coverage_id = bts_coverage_id;
+    enable_js_coverage = true;
+    // Strip mode clears the dump URL used to match counts to source.
+    eval_flags &= ~LEPUS_EVAL_FLAG_STRIP;
+  }
+#endif  // ENABLE_INSPECTOR
   LEPUSValue val;
   if (enable_js_coverage) {
     val = LEPUS_Eval_WITH_COVERAGE(ctx, buf, buf_len, filename, eval_flags,
-                                   start_line_offset,
-                                   static_cast<int32_t>(rt->getRuntimeId()));
+                                   start_line_offset, coverage_id);
   } else {
     val =
         LEPUS_Eval2(ctx, buf, buf_len, filename, eval_flags, start_line_offset);
@@ -286,6 +329,9 @@ base::expected<Value, JSINativeException> QuickjsHelper::evalBin(
     QuickjsRuntime *rt, LEPUSContext *ctx, const char *buf, size_t buf_len,
     const char *filename, int eval_flags) {
   eval_flags = ApplyJSModeStripFlag(rt, eval_flags);
+#if ENABLE_INSPECTOR
+  RecordBtsCoverage(*rt, {filename, nullptr, 0, "bytecode_only_unsupported"});
+#endif  // ENABLE_INSPECTOR
   LEPUSValue val = LEPUS_EvalBinary(ctx, reinterpret_cast<const uint8_t *>(buf),
                                     buf_len, eval_flags);
   auto maybe_error = QuickjsException::TryCatch(*rt, val);
