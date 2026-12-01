@@ -5,17 +5,27 @@
 #ifndef CLAY_UI_GESTURE_POINTER_ROUTER_H_
 #define CLAY_UI_GESTURE_POINTER_ROUTER_H_
 
-#include <functional>
+#include <cstdint>
 #include <list>
-#include <map>
-#include <utility>
+#include <vector>
 
 namespace clay {
 
 struct PointerEvent;
 
-using PointerRoute = std::function<void(const PointerEvent&)>;
-// As std::function can not do comparison, so use identifier.
+// The recognizer owns the target and removes its routes before destruction.
+struct PointerRoute {
+  template <class T, void (T::*method)(const PointerEvent&)>
+  static PointerRoute Bind(T* target) {
+    return {target, [](void* self, const PointerEvent& e) {
+              (static_cast<T*>(self)->*method)(e);
+            }};
+  }
+  void* owner;
+  void (*call)(void*, const PointerEvent&);
+  void operator()(const PointerEvent& event) const { call(owner, event); }
+};
+// A recognizer can register the same route for multiple pointers.
 using RouteId = uint64_t;
 
 inline RouteId GenerateRouteId() {
@@ -30,8 +40,21 @@ class PointerRouter {
   void Route(const PointerEvent& event);
 
  private:
-  // Routes within one pointer_id must be ordered, so use list instead of map.
-  std::map<int, std::list<std::pair<RouteId, PointerRoute>>> routes_;
+  struct Entry {
+    uint64_t removed_at;
+    RouteId id;
+    PointerRoute route;
+  };
+  struct Routes {
+    explicit Routes(int id) : pointer(id) {}
+    int pointer;
+    std::vector<Entry> entries;
+    unsigned depth = 0;
+    uint64_t removals = 0;
+  };
+  // First group whose pointer is at least pointer_id, or end().
+  std::list<Routes>::iterator Find(int pointer_id);
+  std::list<Routes> routes_;
 };
 
 }  // namespace clay

@@ -32,7 +32,8 @@ void OneSequenceGestureRecognizer::StartTrackingPointer(int pointer_id) {
               << pointer_id << " , add to router id = " << route_id_;
   gesture_manager_->pointer_router().AddRoute(
       pointer_id, route_id_,
-      [this](auto&& PH1) { HandleEvent(std::forward<decltype(PH1)>(PH1)); });
+      PointerRoute::Bind<OneSequenceGestureRecognizer,
+                         &OneSequenceGestureRecognizer::HandleEvent>(this));
   arena_entries_[pointer_id] = gesture_manager_->arena_manager()->Add(
       pointer_id, weak_factory_.GetWeakPtr());
 }
