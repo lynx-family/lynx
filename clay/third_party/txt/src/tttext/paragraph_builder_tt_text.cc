@@ -4,6 +4,8 @@
 
 #include "clay/third_party/txt/src/tttext/paragraph_builder_tt_text.h"
 
+#include <vector>
+
 #include <textra/layout_region.h>
 #include "clay/fml/logging.h"
 #include "clay/third_party/txt/src/tttext/tttext_headers.h"
@@ -15,28 +17,27 @@ ParagraphBuilderTTText::ParagraphBuilderTTText(
     const ParagraphStyle& style,
     const std::shared_ptr<FontCollection>& font_collection)
     : font_collection_(font_collection) {
-  ToTTParaStyle(style);
   ParagraphBuilderTTText::PushStyle(style.GetTextStyle());
+  ToTTParaStyle(style);
+  paragraph_style_.SetDefaultStyle(styles_.front().run);
 }
 ParagraphBuilderTTText::~ParagraphBuilderTTText() = default;
 void ParagraphBuilderTTText::PushStyle(const TextStyle& style) {
-  text_style_stack_.push_back(style);
-  run_style_stack_.push_back(ToTTStyle(style));
+  styles_.emplace_front(style, *this);
 }
 void ParagraphBuilderTTText::Pop() {
-  text_style_stack_.pop_back();
-  run_style_stack_.pop_back();
+  styles_.pop_front();
 }
 const TextStyle& ParagraphBuilderTTText::PeekStyle() {
-  return text_style_stack_.back();
+  return styles_.front().text;
 }
 void ParagraphBuilderTTText::AddText(const std::u16string& text) {
   CreateParagraph();
-  paragraph_->AddTextRun(run_style_stack_.back(), text);
+  paragraph_->AddTextRun(styles_.front().run, text);
 }
 void ParagraphBuilderTTText::AddPlaceholder(PlaceholderRun& span) {
   CreateParagraph();
-  paragraph_->AddPlaceholder(run_style_stack_.back(), span, false);
+  paragraph_->AddPlaceholder(styles_.front().run, span, false);
 }
 std::unique_ptr<Paragraph> ParagraphBuilderTTText::Build() {
   CreateParagraph();
@@ -44,7 +45,7 @@ std::unique_ptr<Paragraph> ParagraphBuilderTTText::Build() {
 }
 void ParagraphBuilderTTText::AddText(const char* text, size_t len) {
   CreateParagraph();
-  paragraph_->AddTextRun(run_style_stack_.back(), std::string(text, len));
+  paragraph_->AddTextRun(styles_.front().run, std::string(text, len));
 }
 
 tttext::LineType ParagraphBuilderTTText::ToTTLineType(
@@ -96,7 +97,6 @@ tttext::Style ParagraphBuilderTTText::ToTTStyle(const TextStyle& text_style) {
       weight = tttext::FontStyle::kBlack_Weight;
       break;
   }
-  auto font_families = text_style.font_families;
   tttext::Weight descriptor_weight = weight;
   tttext::Width descriptor_width = tttext::FontStyle::kNormal_Width;
   tttext::Slant descriptor_slant = tttext::FontStyle::kUpright_Slant;
@@ -108,40 +108,43 @@ tttext::Style ParagraphBuilderTTText::ToTTStyle(const TextStyle& text_style) {
   }
   use_synthetic_italic = false;
 #endif
+  auto resolve_font_families = [&]() -> std::vector<std::string> {
 #if defined(ENABLE_SKITY)
-  const auto font_variations = text_style.GetResolvedFontVariations();
-  if (!font_variations.GetAxisValues().empty()) {
-    skity::FontStyle::Slant slant = skity::FontStyle::kUpright_Slant;
-    if (text_style.font_style == FontStyle::italic) {
-      slant = skity::FontStyle::kItalic_Slant;
-    } else if (text_style.font_style == FontStyle::oblique) {
-      slant = skity::FontStyle::kOblique_Slant;
+    if (text_style.font_optical_sizing ||
+        !text_style.font_variations.GetAxisValues().empty()) {
+      skity::FontStyle::Slant slant = skity::FontStyle::kUpright_Slant;
+      if (text_style.font_style == FontStyle::italic) {
+        slant = skity::FontStyle::kItalic_Slant;
+      } else if (text_style.font_style == FontStyle::oblique) {
+        slant = skity::FontStyle::kOblique_Slant;
+      }
+      auto variation = font_collection_->GetVariationFontFamilies(
+          text_style.font_families,
+          skity::FontStyle(static_cast<int>(weight),
+                           skity::FontStyle::kNormal_Width, slant),
+          text_style.GetResolvedFontVariations(), variation_font_manager_);
+      if (variation.font_style) {
+        if (variation.overrides_weight) {
+          descriptor_weight =
+              static_cast<tttext::Weight>(variation.font_style->weight());
+        }
+        if (variation.overrides_width) {
+          descriptor_width =
+              static_cast<tttext::Width>(variation.font_style->width());
+        }
+        if (variation.overrides_slant) {
+          descriptor_slant =
+              static_cast<tttext::Slant>(variation.font_style->slant());
+          use_synthetic_italic = false;
+        }
+      }
+      return std::move(variation.font_families);
     }
-    auto variation = font_collection_->GetVariationFontFamilies(
-        text_style.font_families,
-        skity::FontStyle(static_cast<int>(weight),
-                         skity::FontStyle::kNormal_Width, slant),
-        font_variations, variation_font_manager_);
-    font_families = std::move(variation.font_families);
-    if (variation.font_style) {
-      if (variation.overrides_weight) {
-        descriptor_weight =
-            static_cast<tttext::Weight>(variation.font_style->weight());
-      }
-      if (variation.overrides_width) {
-        descriptor_width =
-            static_cast<tttext::Width>(variation.font_style->width());
-      }
-      if (variation.overrides_slant) {
-        descriptor_slant =
-            static_cast<tttext::Slant>(variation.font_style->slant());
-        use_synthetic_italic = false;
-      }
-    }
-  }
 #endif
+    return text_style.font_families;
+  };
   tttext::FontDescriptor fd{
-      {font_families},
+      resolve_font_families(),
       {descriptor_weight, descriptor_width, descriptor_slant},
       0};
   style.SetTextSize(text_style.font_size);
@@ -207,7 +210,6 @@ tttext::Style ParagraphBuilderTTText::ToTTStyle(const TextStyle& text_style) {
 }
 void ParagraphBuilderTTText::ToTTParaStyle(const ParagraphStyle& para_style) {
   auto& tt_para_style = paragraph_style_;
-  auto text_style = para_style.GetTextStyle();
   switch (para_style.text_align) {
     case TextAlign::left:
       tt_para_style.SetHorizontalAlign(
@@ -255,7 +257,6 @@ void ParagraphBuilderTTText::ToTTParaStyle(const ParagraphStyle& para_style) {
       para_style.height,
       static_cast<ttoffice::tttext::RulerType>(para_style.height_type));
   tt_para_style.EnableTextBounds(para_style.enable_text_bounds);
-  tt_para_style.SetDefaultStyle(ToTTStyle(text_style));
   tt_para_style.SetLineSpaceAfterPx(para_style.line_spacing);
   tt_para_style.SetHalfLeading(para_style.half_leading);
 }

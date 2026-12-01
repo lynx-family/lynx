@@ -28,29 +28,9 @@ uint64_t NextVariationFontId() {
   return next_id.fetch_add(1, std::memory_order_relaxed);
 }
 
-std::string VariationFontKey(
-    skity::TypefaceID typeface_id,
-    const std::map<std::string, float>& normalized_axes) {
-  std::string key;
-  AppendUint32(key, typeface_id);
-  for (const auto& [axis, value] : normalized_axes) {
-    key.append(axis);
-    uint32_t value_bits = 0;
-    static_assert(sizeof(value_bits) == sizeof(value));
-    std::memcpy(&value_bits, &value, sizeof(value));
-    AppendUint32(key, value_bits);
-  }
-  return key;
-}
-
 std::shared_ptr<skity::Typeface> MakeSkityVariation(
     const std::shared_ptr<skity::Typeface>& base_typeface,
-    const std::map<std::string, float>& normalized_axes) {
-  skity::VariationPosition position;
-  for (const auto& [axis, value] : normalized_axes) {
-    position.AddCoordinate(
-        skity::SetFourByteTag(axis[0], axis[1], axis[2], axis[3]), value);
-  }
+    const skity::VariationPosition& position) {
   skity::FontArguments arguments;
   arguments
       .SetCollectionIndex(base_typeface->GetFontDescriptor().collection_index)
@@ -61,7 +41,7 @@ std::shared_ptr<skity::Typeface> MakeSkityVariation(
 #if defined(OS_IOS) || defined(OS_MAC) || defined(OS_OSX)
 std::shared_ptr<skity::Typeface> MakeDarwinVariationWithoutCache(
     const std::shared_ptr<skity::Typeface>& base_typeface,
-    const std::map<std::string, float>& normalized_axes) {
+    const skity::VariationPosition& position) {
   CTFontRef base_font = skity::TypefaceCT::CTFontFromTypeface(base_typeface);
   if (!base_font) {
     return nullptr;
@@ -113,10 +93,8 @@ std::shared_ptr<skity::Typeface> MakeDarwinVariationWithoutCache(
         CFNumberGetValue(old_value, kCFNumberFloatType, &value);
       }
     }
-    for (const auto& [requested_axis, requested_value] : normalized_axes) {
-      const auto requested_tag =
-          skity::SetFourByteTag(requested_axis[0], requested_axis[1],
-                                requested_axis[2], requested_axis[3]);
+    for (const auto& [requested_tag, requested_value] :
+         position.GetCoordinates()) {
       if (static_cast<uint32_t>(tag) == requested_tag) {
         value = requested_value;
         break;
@@ -248,7 +226,10 @@ DynamicFontManager::GetOrCreateVariation(
     return std::nullopt;
   }
 
-  std::map<std::string, float> normalized_axes;
+  // The input map already orders the axes. Use the normalized key directly
+  // for lookup and only materialize backend coordinates on a cache miss.
+  std::string cache_key;
+  AppendUint32(cache_key, base_typeface->TypefaceId());
   const auto supported_axes = base_typeface->GetVariationDesignParameters();
   for (const auto& [axis, value] : axis_values) {
     if (axis.size() != 4 || !std::isfinite(value)) {
@@ -263,44 +244,55 @@ DynamicFontManager::GetOrCreateVariation(
     if (supported == supported_axes.end()) {
       continue;
     }
-    normalized_axes[axis] = std::clamp(value, supported->min, supported->max);
+    const float clamped = std::clamp(value, supported->min, supported->max);
+    cache_key.append(axis);
+    cache_key.append(reinterpret_cast<const char*>(&clamped), sizeof(clamped));
   }
-  if (normalized_axes.empty()) {
+  if (cache_key.size() == sizeof(uint32_t)) {
     return std::nullopt;
   }
 
-  const std::string cache_key =
-      VariationFontKey(base_typeface->TypefaceId(), normalized_axes);
   std::lock_guard<std::mutex> lock(font_provider_mutex_);
   auto cached = variation_typefaces_.find(cache_key);
   if (cached != variation_typefaces_.end()) {
     return cached->second;
   }
 
+  static_assert(sizeof(float) == sizeof(uint32_t));
+  skity::VariationPosition position;
+  VariationTypeface result;
+  for (size_t offset = sizeof(uint32_t); offset < cache_key.size();
+       offset += 4 + sizeof(float)) {
+    const char* axis = cache_key.data() + offset;
+    const auto tag = skity::SetFourByteTag(axis[0], axis[1], axis[2], axis[3]);
+    float value;
+    std::memcpy(&value, axis + 4, sizeof(value));
+    position.AddCoordinate(tag, value);
+    result.overrides_weight |= tag == skity::SetFourByteTag('w', 'g', 'h', 't');
+    result.overrides_width |= tag == skity::SetFourByteTag('w', 'd', 't', 'h');
+    result.overrides_slant |=
+        tag == skity::SetFourByteTag('s', 'l', 'n', 't') ||
+        tag == skity::SetFourByteTag('i', 't', 'a', 'l');
+  }
 #if defined(OS_IOS) || defined(OS_MAC) || defined(OS_OSX)
   constexpr auto kCoreTextFactory = skity::SetFourByteTag('c', 't', 'x', 't');
   auto varied_typeface =
       base_typeface->GetFontDescriptor().factory_id == kCoreTextFactory
-          ? MakeDarwinVariationWithoutCache(base_typeface, normalized_axes)
-          : MakeSkityVariation(base_typeface, normalized_axes);
+          ? MakeDarwinVariationWithoutCache(base_typeface, position)
+          : MakeSkityVariation(base_typeface, position);
 #else
-  auto varied_typeface = MakeSkityVariation(base_typeface, normalized_axes);
+  auto varied_typeface = MakeSkityVariation(base_typeface, position);
 #endif
   if (!varied_typeface) {
     return std::nullopt;
   }
 
-  VariationTypeface result;
-  result.family_name = "__clay_internal_variable_font_" +
-                       std::to_string(NextVariationFontId());
+  result.family_name =
+      "__clay_internal_variable_font_" + std::to_string(NextVariationFontId());
   result.font_style = varied_typeface->GetFontStyle();
-  result.overrides_weight = normalized_axes.count("wght") != 0;
-  result.overrides_width = normalized_axes.count("wdth") != 0;
-  result.overrides_slant =
-      normalized_axes.count("slnt") != 0 || normalized_axes.count("ital") != 0;
   static_cast<TypefaceFontAssetProvider&>(*font_provider_)
       .RegisterTypeface(std::move(varied_typeface), result.family_name);
-  variation_typefaces_.emplace(cache_key, result);
+  variation_typefaces_.emplace(std::move(cache_key), result);
   return result;
 }
 

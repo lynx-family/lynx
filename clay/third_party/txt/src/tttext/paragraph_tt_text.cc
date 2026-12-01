@@ -34,7 +34,7 @@ namespace {
 class ClaySkityCanvasHelper final : public tttext::SkityCanvasHelper {
  public:
   explicit ClaySkityCanvasHelper(clay::GraphicsCanvas* canvas,
-                                 bool paint_as_mask = false)
+                                 bool paint_as_mask)
       : tttext::SkityCanvasHelper(canvas->GetGrCanvas()),
         canvas_(canvas),
         paint_as_mask_(paint_as_mask) {}
@@ -86,6 +86,19 @@ class ClaySkityCanvasHelper final : public tttext::SkityCanvasHelper {
   bool paint_as_mask_;
 };
 
+void DrawParagraph(clay::GraphicsCanvas* canvas,
+                   tttext::LayoutRegion* region,
+                   double x,
+                   double y,
+                   bool paint_as_mask) {
+  canvas->Save();
+  canvas->Translate(x, y);
+  ClaySkityCanvasHelper helper(canvas, paint_as_mask);
+  tttext::LayoutDrawer drawer(&helper);
+  drawer.DrawLayoutPage(region);
+  canvas->Restore();
+}
+
 }  // namespace
 #endif
 
@@ -120,9 +133,8 @@ class TTShapeRun : public tttext::RunDelegate {
         if (text_size <= 0) {
           text_size = height;
         }
-        const float font_ascent = font_info.has_value()
-                                      ? font_info->GetAscent()
-                                      : -text_size * 0.75f;
+        const float font_ascent =
+            font_info.has_value() ? font_info->GetAscent() : -text_size * 0.75f;
         ascent_ = font_ascent;
         descent_ = height + font_ascent;
         break;
@@ -132,9 +144,8 @@ class TTShapeRun : public tttext::RunDelegate {
         if (text_size <= 0) {
           text_size = height;
         }
-        const float font_descent = font_info.has_value()
-                                       ? font_info->GetDescent()
-                                       : text_size * 0.25f;
+        const float font_descent =
+            font_info.has_value() ? font_info->GetDescent() : text_size * 0.25f;
         ascent_ = font_descent - height;
         descent_ = font_descent;
         break;
@@ -150,8 +161,10 @@ class TTShapeRun : public tttext::RunDelegate {
                                        ? font_info->GetDescent()
                                        : text_size - text_ascent;
         const float middle = (text_ascent - text_descent) / 2.f;
-        ascent_ = -std::max(0.f, middle + static_cast<float>(span.height) / 2.f);
-        descent_ = std::max(0.f, -middle + static_cast<float>(span.height) / 2.f);
+        ascent_ =
+            -std::max(0.f, middle + static_cast<float>(span.height) / 2.f);
+        descent_ =
+            std::max(0.f, -middle + static_cast<float>(span.height) / 2.f);
         break;
       }
     }
@@ -436,23 +449,13 @@ void ParagraphTTText::PaintMask(SkCanvas* canvas, double x, double y) {
 
 #ifdef ENABLE_SKITY
 void ParagraphTTText::Paint(clay::GraphicsCanvas* canvas, double x, double y) {
-  canvas->Save();
-  canvas->Translate(x, y);
-  ClaySkityCanvasHelper helper(canvas);
-  tttext::LayoutDrawer drawer(&helper);
-  drawer.DrawLayoutPage(region_.get());
-  canvas->Restore();
+  DrawParagraph(canvas, region_.get(), x, y, false);
 }
 
 void ParagraphTTText::PaintMask(clay::GraphicsCanvas* canvas,
                                 double x,
                                 double y) {
-  canvas->Save();
-  canvas->Translate(x, y);
-  ClaySkityCanvasHelper helper(canvas, true);
-  tttext::LayoutDrawer drawer(&helper);
-  drawer.DrawLayoutPage(region_.get());
-  canvas->Restore();
+  DrawParagraph(canvas, region_.get(), x, y, true);
 }
 #endif
 
@@ -514,20 +517,23 @@ std::vector<Paragraph::TextBox> ParagraphTTText::GetRectsForRange(
 }
 std::vector<Paragraph::TextBox> ParagraphTTText::GetRectsForPlaceholders() {
   std::vector<TextBox> result;
+  if (placeholder_pos_.empty()) {
+    return result;
+  }
   for (uint32_t k = 0; k < region_->GetLineCount(); k++) {
     auto* text_line = region_->GetLine(k);
     size_t start_index = text_line->GetStartCharPos();
     size_t end_index = text_line->GetEndCharPos();
-    for (size_t i = 0; i < placeholder_pos_.size(); i++) {
-      if (placeholder_pos_[i] >= start_index &&
-          placeholder_pos_[i] < end_index) {
-        float rect[4] = {0};
-        text_line->GetCharBoundingRect(rect, placeholder_pos_[i]);
-        if (rect[2] != 0 && rect[3] != 0) {
-          result.push_back(
-              TextBox(skity::Rect::MakeXYWH(rect[0], rect[1], rect[2], rect[3]),
-                      TextDirection::ltr, i));
-        }
+    // AddPlaceholder records positions in logical character order.
+    auto pos = std::lower_bound(placeholder_pos_.begin(),
+                                placeholder_pos_.end(), start_index);
+    for (; pos != placeholder_pos_.end() && *pos < end_index; ++pos) {
+      float rect[4] = {0};
+      text_line->GetCharBoundingRect(rect, *pos);
+      if (rect[2] != 0 && rect[3] != 0) {
+        result.emplace_back(
+            skity::Rect::MakeXYWH(rect[0], rect[1], rect[2], rect[3]),
+            TextDirection::ltr, pos - placeholder_pos_.begin());
       }
     }
   }
@@ -587,17 +593,17 @@ Paragraph::Range<size_t> ParagraphTTText::GetGraphemeBoundary(
 
 void ParagraphTTText::UpdateForegroundPaint(size_t text_size,
 #ifdef ENABLE_SKITY
-                                            skity::Paint paint) {
+                                            const skity::Paint& paint) {
+  auto& foreground = tt_painter_.platform_painter_;
 #else
-                                            SkPaint paint) {
+                                            const SkPaint& paint) {
+  auto& foreground = tt_painter_.sk_paint_;
 #endif
-  sk_paint_ = paint;
-
-#ifdef ENABLE_SKITY
-  tt_painter_.platform_painter_ = std::make_unique<skity::Paint>(sk_paint_);
-#else
-  tt_painter_.sk_paint_ = std::make_unique<SkPaint>(sk_paint_);
-#endif
+  if (foreground) {
+    *foreground = paint;
+  } else {
+    foreground = std::make_unique<clay::GrPaint>(paint);
+  }
   tttext::Style style;
   style.SetForegroundPainter(&tt_painter_);
   text_size = index_mapper_.ToTTTextRangeEnd(text_size);
@@ -607,7 +613,7 @@ void ParagraphTTText::UpdateForegroundPaint(size_t text_size,
 #ifdef ENABLE_SKITY
 void ParagraphTTText::UpdateForegroundPaint(size_t start,
                                             size_t end,
-                                            skity::Paint paint) {
+                                            const skity::Paint& paint) {
   // Make sure start and end are valid positions.
   tttext::Style style;
   auto skity_painter = std::make_unique<tttext::SkityPainter>();
@@ -638,8 +644,7 @@ void ParagraphTTText::AddPlaceholder(tttext::Style& style,
 
 void ParagraphTTText::AddTextRun(tttext::Style& style,
                                  const std::u16string& content) {
-  const std::u16string supported_content =
-      content.substr(0, content.find(u'\0'));
+  const std::u16string_view supported_content(content.c_str());
   index_mapper_.AppendText(supported_content);
   const std::string utf8_content = lynx::base::U16StringToU8(supported_content);
   paragraph_->AddTextRun(&style, utf8_content.data(),
@@ -647,7 +652,8 @@ void ParagraphTTText::AddTextRun(tttext::Style& style,
 }
 void ParagraphTTText::AddTextRun(tttext::Style& style,
                                  const std::string& content) {
-  const std::string supported_content = content.substr(0, content.find('\0'));
+  // Textra also validates a C string, so the prefix must be NUL-terminated.
+  const std::string_view supported_content(content.c_str());
   index_mapper_.AppendText(lynx::base::U8StringToU16(supported_content));
   paragraph_->AddTextRun(&style, supported_content.data(),
                          static_cast<uint32_t>(supported_content.size()));

@@ -302,17 +302,14 @@ void TextPainter::UpdateGradientIfNeeded(GraphicsContext* context) {
       ->UpdateForegroundPaint(GetTextSize(), paint.gr_object());
 #endif
 #else
-  std::unordered_map<int, skity::Paint> paint_map;
   class Paint paint;
-  for (auto gradient_shader : gradient_shader_map_) {
+  for (const auto& gradient_shader : gradient_shader_map_) {
     if (gradient_shader.second) {
       paint.setColorSource(gradient_shader.second);
     }
-    paint_map[gradient_shader.first] = paint.gr_object();
-
-    if (gradient_shader_range_map_.find(gradient_shader.first) !=
-        gradient_shader_range_map_.end()) {
-      auto& [start, end] = gradient_shader_range_map_.at(gradient_shader.first);
+    auto range = gradient_shader_range_map_.find(gradient_shader.first);
+    if (range != gradient_shader_range_map_.end()) {
+      const auto& [start, end] = range->second;
       static_cast<txt::ParagraphTTText*>(paragraph_)
           ->UpdateForegroundPaint(start, end, paint.gr_object());
     }
@@ -388,8 +385,8 @@ std::vector<FloatRect> TextPainter::GetTextLineRects(int start, int end) {
   if (start >= end || !paragraph_) {
     return line_rects;
   }
-  auto line_metrics = paragraph_->GetLineMetrics();
-  for (auto metric : line_metrics) {
+  const auto& line_metrics = paragraph_->GetLineMetrics();
+  for (const auto& metric : line_metrics) {
     if (std::max(start, static_cast<int>(metric.start_index)) <
         std::min(end, static_cast<int>(metric.end_index))) {
       auto text_boxes = paragraph_->GetRectsForRange(

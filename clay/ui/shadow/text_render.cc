@@ -218,7 +218,7 @@ clay::Value TextRender::GetTextInfo(const char* text, const clay::Value& params,
   builder->AddText(UnicodeUtil::Utf8ToUtf16(text));
   auto paragraph = Build(std::move(builder));
   paragraph->Layout(layout_width);
-  auto line_metrics = paragraph->GetLineMetrics();
+  const auto& line_metrics = paragraph->GetLineMetrics();
   clay::Value::Array content_array(line_metrics.size());
   for (size_t i = 0; i < content_array.size(); i++) {
     auto value = clay::Value(
@@ -280,29 +280,16 @@ void TextRender::MeasureText(const std::string& text, bool show_content,
   }
   if (show_content && measured_content) {
     size_t indent = text_indent_value > 0.f ? 1 : 0;
-    auto line_metrics = paragraph->GetLineMetrics();
-    if (!line_metrics.empty() && indent) {
-      auto first_line = line_metrics.begin();
+    const auto& line_metrics = paragraph->GetLineMetrics();
+    const bool truncated =
+        max_length_value > 0 && max_length_value < text.length();
+    for (const auto& line : line_metrics) {
+      const bool first_indent = indent && &line == &line_metrics.front();
+      const bool trim_marker =
+          first_indent || (truncated && &line == &line_metrics.back());
       measured_content->emplace_back(
-          text.c_str() + first_line->start_index,
-          first_line->end_index - first_line->start_index - indent);
-      line_metrics.erase(line_metrics.begin());
-    }
-    std::unique_ptr<txt::LineMetrics> last_line;
-    if (!line_metrics.empty() && max_length_value > 0 &&
-        max_length_value < text.length()) {
-      last_line = std::make_unique<txt::LineMetrics>(line_metrics.back());
-      line_metrics.pop_back();
-    }
-    for (auto& line_metric : line_metrics) {
-      measured_content->emplace_back(
-          text.c_str() + line_metric.start_index - indent,
-          line_metric.end_index - line_metric.start_index);
-    }
-    if (last_line) {
-      measured_content->emplace_back(
-          text.c_str() + last_line->start_index - indent,
-          last_line->end_index - last_line->start_index - 1 /*ellipsis size*/);
+          text.c_str() + line.start_index - (first_indent ? 0 : indent),
+          line.end_index - line.start_index - (trim_marker ? 1 : 0));
     }
   }
 }
@@ -479,8 +466,9 @@ std::vector<LineInfo> TextRender::GetLineInfo() {
   if (cache_paragraph_ == nullptr) {
     return res;
   }
-  auto line_metrics = cache_paragraph_->GetLineMetrics();
-  for (auto line_metric : line_metrics) {
+  const auto& line_metrics = cache_paragraph_->GetLineMetrics();
+  res.reserve(line_metrics.size());
+  for (const auto& line_metric : line_metrics) {
     res.emplace_back(LineInfo{static_cast<int>(line_metric.start_index),
                               static_cast<int>(line_metric.end_index), 0});
   }
@@ -912,7 +900,7 @@ void TextRender::HandleInlineTruncation(const MeasureConstraint& constraint,
         }
         truncation_node->SetNeedLayout(true);
         truncation_node->SetNeedMount(true);
-        auto line_metrics = cache_paragraph_->GetLineMetrics();
+        const auto& line_metrics = cache_paragraph_->GetLineMetrics();
         if (line_metrics.empty()) {
           truncation_node->SetNeedMount(false);
           return;

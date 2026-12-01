@@ -107,10 +107,12 @@ class ParagraphTTText : public Paragraph {
   Range<size_t> GetGraphemeBoundary(size_t offset) const;
 
 #ifdef ENABLE_SKITY
-  void UpdateForegroundPaint(size_t text_size, skity::Paint paint);
-  void UpdateForegroundPaint(size_t start, size_t end, skity::Paint paint);
+  void UpdateForegroundPaint(size_t text_size, const skity::Paint& paint);
+  void UpdateForegroundPaint(size_t start,
+                             size_t end,
+                             const skity::Paint& paint);
 #else
-  void UpdateForegroundPaint(size_t text_size, SkPaint paint);
+  void UpdateForegroundPaint(size_t text_size, const SkPaint& paint);
 #endif
 
   void SetNeedTrimSpace(bool need_trim_space) {
@@ -144,11 +146,9 @@ class ParagraphTTText : public Paragraph {
   TTTextIndexMapper index_mapper_;
   bool need_trim_space_ = false;
 #ifdef ENABLE_SKITY
-  skity::Paint sk_paint_;
   tttext::SkityPainter tt_painter_;
   std::vector<std::unique_ptr<tttext::SkityPainter>> tt_painters_;
 #else
-  SkPaint sk_paint_;
   tttext::SkiaPainter tt_painter_;
 #endif
 };

@@ -240,8 +240,8 @@ void TextShadowNode::ProcessParagraph(
   LayoutInlineText(paragraph);
 
   if (context_measure && owner_) {
-    auto line_metrics = paragraph->GetLineMetrics();
 #ifndef CLAY_ENABLE_TTTEXT
+    const auto& line_metrics = paragraph->GetLineMetrics();
     auto line_spacing = std::max(
         text_style_->line_spacing.value_or(0) -
             (line_metrics.size() > 0
