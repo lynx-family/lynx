@@ -4,6 +4,7 @@
 
 #include "core/animation/css_transition_manager.h"
 
+#include <array>
 #include <optional>
 #include <utility>
 
@@ -13,6 +14,7 @@
 #include "core/animation/keyframed_animation_curve.h"
 #include "core/renderer/css/css_style_utils.h"
 #include "core/renderer/css/layout_property.h"
+#include "core/renderer/css/transforms/transform_operations_helper.h"
 #include "core/renderer/dom/element.h"
 #include "core/renderer/dom/element_manager.h"
 
@@ -237,6 +239,66 @@ base::flex_optional<tasm::CSSValue> ConvertComputedFilterForTransition(
   array->emplace_back(std::move(amount->value));
   array->emplace_back(static_cast<int>(amount->pattern));
   return tasm::CSSValue(std::move(array));
+}
+
+bool HasPlatformTransformContext(const starlight::ComputedCSSStyle& style) {
+  const auto& values = style.GetResolvedValues();
+  return style.GetOffsetPath() ||
+         values.contains(tasm::kPropertyIDPerspective) ||
+         values.contains(tasm::kPropertyIDTransformOrigin);
+}
+
+constexpr std::array kRotationTypes{gfx::TransformOperation::kRotateX,
+                                    gfx::TransformOperation::kRotateY,
+                                    gfx::TransformOperation::kRotateZ};
+
+tasm::CSSValue ConvertWithRotationPrefix(
+    const gfx::TransformOperations& operations,
+    gfx::TransformOperation::Type axis, float degrees, float scale) {
+  gfx::TransformOperations result;
+  result.AppendRotate(axis, degrees);
+  result.AppendMatrix(gfx::TransformOperation::kMatrix3d,
+                      gfx::TransformOperation::Matrix{}.matrix_data);
+  result.AppendRotate(axis, -degrees);
+  for (const auto& operation : operations.GetOperations()) {
+    result.Append(operation);
+  }
+  return transforms::ConvertToCSSValue(result, scale);
+}
+
+tasm::CSSValue RestoreTransformStart(
+    const gfx::TransformOperations& operations,
+    const gfx::PlatformTransitionSnapshot::Rotation& rotation,
+    tasm::Element* element, tasm::CSSValue& end, bool resume_timeline) {
+  const auto& context = CSSKeyframeManager::GetLengthContext(element);
+  const float scale = context.layouts_unit_per_px_;
+  for (size_t axis = 0; axis < kRotationTypes.size(); ++axis) {
+    if (rotation.axes != (1u << axis)) {
+      continue;
+    }
+    const auto size = element->layout_result().size_;
+    auto target = transforms::ResolveTransformOperations(
+        end, context, element->element_manager()->GetCSSParserConfigs(),
+        size.width_, size.height_);
+    if (!target) {
+      break;
+    }
+    const auto type = kRotationTypes[axis];
+    std::optional<float> degrees;
+    for (const auto& operation : target->operations.GetOperations()) {
+      if (operation.type == type) {
+        degrees = degrees.value_or(0.f) + operation.rotate.degree;
+      }
+    }
+    if (degrees || resume_timeline) {
+      end = ConvertWithRotationPrefix(target->operations, type,
+                                      degrees.value_or(0.f), scale);
+      return ConvertWithRotationPrefix(operations, type, rotation.degrees[axis],
+                                       scale);
+    }
+    break;
+  }
+  return transforms::ConvertToCSSValue(operations, scale);
 }
 
 bool ShouldUseLayoutOnlyTransitionSource(tasm::Element* element,
@@ -751,6 +813,11 @@ void CSSTransitionManager::UpdateTransitionsForNewPipeline(
 
     auto* platform =
         kHasPlatformAnimationBackend ? FindPlatformTransition(css_id) : nullptr;
+    const bool has_transform_context =
+        platform && css_id == tasm::kPropertyIDTransform &&
+        element()->supports_platform_animation_routing() &&
+        (HasPlatformTransformContext(previous_final_style) ||
+         HasPlatformTransformContext(new_base_style));
 
     const auto previous_underlying =
         previous_base_style.ExtractCanonicalComputedValue(css_id);
@@ -758,12 +825,20 @@ void CSSTransitionManager::UpdateTransitionsForNewPipeline(
         previous_final_style.ExtractCanonicalComputedValue(css_id);
     const auto new_underlying =
         new_base_style.ExtractCanonicalComputedValue(css_id);
-    if (!previous_underlying || !displayed_start || !new_underlying ||
-        *previous_underlying == *new_underlying) {
+    if (!previous_underlying || !displayed_start || !new_underlying) {
+      continue;
+    }
+    if (*previous_underlying == *new_underlying) {
+      if (has_transform_context && platform->state &&
+          !platform->pending_snapshot) {
+        RequestPlatformFallback(*platform,
+                                Snapshot::Capture::kTimelineWithHold);
+      }
       continue;
     }
     if (platform && platform->pending_snapshot &&
-        platform->pending_snapshot->capture_timeline()) {
+        platform->pending_snapshot->capture_timeline() &&
+        !platform->pending_snapshot->keep_platform_effect()) {
       RemovePlatformTransition(*platform, true);
     }
     if ((!platform || !platform->state) &&
@@ -783,20 +858,20 @@ void CSSTransitionManager::UpdateTransitionsForNewPipeline(
 
     // Existing native keyframes may take effect after a delay.
     const bool allow_platform =
-        platform && !keyframe_overrides.contains(css_id) &&
+        platform && !has_transform_context &&
+        !keyframe_overrides.contains(css_id) &&
         (!keyframes || !keyframes->PlatformKeyframeCanAffectProperty(css_id));
     UpdateTransitionAnimator(css_id, property_type, std::move(*start_value),
                              std::move(*end_value), false, allow_platform);
   }
-  if constexpr (kHasPlatformAnimationBackend) {
+  if (kHasPlatformAnimationBackend && !keyframe_overrides.empty()) {
     // Retargeting requests the presentation value before releasing its hold.
-    auto& transition = platform_transitions_[0];
-    const auto keyframe = transition.state
-                              ? keyframe_overrides.find(transition.property)
-                              : keyframe_overrides.end();
-    if (keyframe != keyframe_overrides.end()) {
-      transition.last_keyframe_opacity = keyframe->second.GetNumber();
-      RequestPlatformFallback(transition, true);
+    for (auto& transition : platform_transitions_) {
+      if (auto keyframe = keyframe_overrides.find(transition.property);
+          transition.state && keyframe != keyframe_overrides.end()) {
+        transition.last_keyframe_value = keyframe->second;
+        RequestPlatformFallback(transition, Snapshot::Capture::kTimeline);
+      }
     }
   }
 }
@@ -808,89 +883,109 @@ CSSTransitionManager::CollectTransitionUpdatesForNewPipeline(
               TRANSITION_MANAGER_COLLECT_TRANSITION_UPDATES_FOR_NEW_PIPELINE);
   if constexpr (kHasPlatformAnimationBackend) {
     if (frame_time != fml::TimePoint::Min()) {
-      ApplyReadyPlatformFallbacks();
+      auto& opacity = platform_transitions_[0];
+      auto& transform = platform_transitions_[1];
+      // Preserve start-event order if both handoffs complete in this frame.
+      const size_t first =
+          opacity.pending_snapshot && transform.pending_snapshot &&
+          transform.state->animation_id < opacity.state->animation_id;
+      ApplyReadyPlatformFallback(platform_transitions_[first], frame_time);
+      ApplyReadyPlatformFallback(platform_transitions_[1 - first], frame_time);
     }
-    const auto& transition = platform_transitions_[0];
-    if (transition.pending_snapshot &&
-        (transition.hold_release_queued ||
-         transition.pending_snapshot->capture_timeline())) {
-      // Keep the last keyframe opacity until Core can sample the transition.
-      CSSKeyframeManager::NotifyClientAnimated(
-          pending_property_overrides_,
-          tasm::CSSValue(transition.last_keyframe_opacity,
-                         tasm::CSSValuePattern::NUMBER),
-          transition.property);
+    for (const auto& transition : platform_transitions_) {
+      if (transition.pending_snapshot &&
+          !transition.last_keyframe_value.IsEmpty()) {
+        CSSKeyframeManager::NotifyClientAnimated(pending_property_overrides_,
+                                                 transition.last_keyframe_value,
+                                                 transition.property);
+      }
     }
   }
   return CSSKeyframeManager::CollectAnimationUpdatesForNewPipeline(frame_time);
 }
 
-bool CSSTransitionManager::HasPendingOpacitySnapshot() const {
-  return kHasPlatformAnimationBackend &&
-         platform_transitions_[0].pending_snapshot;
+void CSSTransitionManager::DropPendingKeyframeRestores(
+    CSSKeyframeManager& keyframes) const {
+  for (const auto& transition : platform_transitions_) {
+    if (kHasPlatformAnimationBackend && transition.pending_snapshot) {
+      keyframes.DropPendingPropertyRestore(transition.property);
+    }
+  }
 }
 
 bool CSSTransitionManager::NeedsFutureTickForNewPipeline() const {
-  return HasPendingOpacitySnapshot() ||
+  return (kHasPlatformAnimationBackend &&
+          (platform_transitions_[0].pending_snapshot ||
+           platform_transitions_[1].pending_snapshot)) ||
          CSSKeyframeManager::NeedsFutureTickForNewPipeline();
 }
 
 void CSSTransitionManager::RequestPlatformFallback(
-    PlatformTransition& transition, bool keyframe_override) {
+    PlatformTransition& transition, Snapshot::Capture capture) {
+  const bool resume_timeline = capture != Snapshot::Capture::kPresentation;
   auto& snapshot = transition.pending_snapshot;
-  if (!snapshot) {
-    using Snapshot = gfx::PlatformTransitionSnapshot;
-    snapshot = fml::MakeRefCounted<Snapshot>(
-        keyframe_override ? Snapshot::Capture::kTimeline
-                          : Snapshot::Capture::kPresentation);
+  if (!snapshot || (!resume_timeline && snapshot->keep_platform_effect() &&
+                    !transition.hold_release_queued)) {
+    transition.resume_timeline = resume_timeline;
+    snapshot = fml::MakeRefCounted<Snapshot>(capture);
     QueuePlatformAnimationCommands(*transition.state,
                                    gfx::PlatformAnimationCommandType::kDetach)
         .transition_snapshot = snapshot;
-  } else if (keyframe_override && !snapshot->capture_timeline() &&
-             !transition.hold_release_queued) {
-    // The keyframe already supplies opacity. Release the retarget hold in
-    // this commit and keep its pending snapshot for the Core transition.
+    return;
+  }
+  transition.resume_timeline &= resume_timeline;
+  if (capture == Snapshot::Capture::kTimeline &&
+      !transition.hold_release_queued &&
+      (!snapshot->capture_timeline() || snapshot->keep_platform_effect())) {
     QueuePlatformAnimationCommands(*transition.state,
                                    gfx::PlatformAnimationCommandType::kDetach);
     transition.hold_release_queued = true;
   }
 }
 
-void CSSTransitionManager::ApplyReadyPlatformFallbacks() {
-  auto& transition = platform_transitions_[0];
-  auto& state = transition.state;
-  auto& pending_snapshot = transition.pending_snapshot;
-  const gfx::PlatformTransitionSnapshot::Value* captured = nullptr;
-  if (!pending_snapshot || !pending_snapshot->Read(captured)) {
+void CSSTransitionManager::ApplyReadyPlatformFallback(
+    PlatformTransition& transition, fml::TimePoint frame_time) {
+  const auto& snapshot = transition.pending_snapshot;
+  const Snapshot::Value* captured = nullptr;
+  if (!snapshot || !snapshot->Read(captured)) {
     return;
   }
 
-  const bool resume_timeline = pending_snapshot->capture_timeline();
+  const bool resume_timeline = transition.resume_timeline;
   if (resume_timeline && !captured) {
     RemovePlatformTransition(transition, true);
     return;
   }
-
-  // Transition keyframe maps keep the two endpoints in offset order.
-  auto frames = keyframe_tokens_.find(state->animation->name())->second.begin();
-  auto& start = frames[0].second->begin()->second;
-  const auto& end = frames[1].second->begin()->second;
-  if (captured) {
-    start = tasm::CSSValue(captured->opacity, tasm::CSSValuePattern::NUMBER);
+  const bool is_transform = transition.property == tasm::kPropertyIDTransform;
+  if (is_transform && resume_timeline &&
+      frame_time == Animation::GetAnimationDummyStartTime()) {
+    return;
   }
-  auto core = start == end
-                  ? nullptr
-                  : BuildTransitionAnimation(
-                        state->animation->get_animation_data(), false, false)
-                        .new_animator_animation;
+
+  auto& logical = transition.state->animation;
+  // Transition keyframe maps keep the two endpoints in offset order.
+  auto frames = keyframe_tokens_.find(logical->name())->second.begin();
+  auto& start = frames[0].second->begin()->second;
+  auto& end = frames[1].second->begin()->second;
+  if (captured && (resume_timeline || !snapshot->capture_timeline())) {
+    start =
+        is_transform
+            ? RestoreTransformStart(captured->transform, captured->rotation,
+                                    element(), end, resume_timeline)
+            : tasm::CSSValue(captured->opacity, tasm::CSSValuePattern::NUMBER);
+  }
+  auto core = start == end ? nullptr
+                           : BuildTransitionAnimation(
+                                 logical->get_animation_data(), false)
+                                 .new_animator_animation;
   if (core) {
     if (core->get_animation_data().delay > 0) {
-      core->keyframe_effect()->SetOpacityBeforeDelay(start.GetNumber());
+      core->keyframe_effect()->SetTransitionStartBeforeDelay(
+          transition.property, start);
     }
     if (resume_timeline) {
-      auto& logical = state->animation;
       logical->UpdatePlaybackState();
-      const auto& timeline = pending_snapshot->timeline();
+      const auto& timeline = snapshot->timeline();
       const auto now = fml::TimePoint::Now();
       logical->playback()->SetCurrentTime(now - timeline.start_time, now);
       if (timeline.started) {
@@ -949,6 +1044,9 @@ void CSSTransitionManager::StopTransitionAnimator(
 
 CSSTransitionManager::PlatformTransition*
 CSSTransitionManager::FindPlatformTransition(tasm::CSSPropertyID css_id) {
+  if (css_id == tasm::kPropertyIDTransform) {
+    return &platform_transitions_[1];
+  }
   return css_id == tasm::kPropertyIDOpacity ? &platform_transitions_[0]
                                             : nullptr;
 }
@@ -971,9 +1069,7 @@ void CSSTransitionManager::RemovePlatformTransition(
   if (cancel) {
     ClearPreviousEndValue(transition.property);
   }
-  transition.state.reset();
-  transition.pending_snapshot = nullptr;
-  transition.hold_release_queued = false;
+  transition = PlatformTransition{transition.property};
 }
 
 void CSSTransitionManager::PrepareTransitionRemovalCleanup(
@@ -1045,7 +1141,9 @@ bool CSSTransitionManager::UpdateTransitionAnimator(
   auto build_result =
       has_platform && !can_route
           ? AnimationBuildResult{}
-          : BuildTransitionAnimation(data->second, can_route, has_platform);
+          : BuildTransitionAnimation(
+                data->second, can_route,
+                has_platform ? &platform->state->transition_rotation : nullptr);
   if (!build_result.new_animator_animation &&
       !build_result.platform_animation && !has_platform) {
     return false;
@@ -1060,13 +1158,12 @@ bool CSSTransitionManager::UpdateTransitionAnimator(
         command_type = gfx::PlatformAnimationCommandType::kUpdate;
       }
       QueuePlatformAnimationCommands(next, command_type);
-      platform->state = std::move(build_result.platform_animation);
-      platform->pending_snapshot = nullptr;
-      platform->hold_release_queued = false;
+      *platform = PlatformTransition{
+          css_id, std::move(build_result.platform_animation)};
       return true;
     }
     if (has_platform) {
-      RequestPlatformFallback(*platform);
+      RequestPlatformFallback(*platform, Snapshot::Capture::kPresentation);
       // The pending snapshot captures the displayed value. The latest update
       // supplies the timing when Core replaces the platform transition.
       platform->state->animation->set_animation_data(data->second);

@@ -117,7 +117,7 @@ class CSSKeyframeManager : public AnimationDelegate {
   AnimationSampleForNewPipeline CollectAnimationUpdatesForNewPipeline(
       fml::TimePoint& time);
 
-  void DropPendingOpacityRestore();
+  void DropPendingPropertyRestore(tasm::CSSPropertyID id);
 
   AnimationEventRecordsForNewPipeline
   TakePendingAnimationEventsForNewPipeline();
@@ -218,6 +218,7 @@ class CSSKeyframeManager : public AnimationDelegate {
     gfx::AnimationId animation_id{0};
     uint32_t generation{1};
     gfx::TimingFunctionData platform_timing;
+    TransitionRotation transition_rotation;
     // Empty after submission; later commands reuse the platform keyframes.
     base::Vector<gfx::PlatformAnimationProperty> properties;
     bool handed_off{false};
@@ -241,9 +242,9 @@ class CSSKeyframeManager : public AnimationDelegate {
     PlatformAnimationPtr platform_animation;
   };
 
-  AnimationBuildResult BuildTransitionAnimation(starlight::AnimationData& data,
-                                                bool allow_platform,
-                                                bool defer_core);
+  AnimationBuildResult BuildTransitionAnimation(
+      starlight::AnimationData& data, bool allow_platform,
+      const TransitionRotation* previous_rotation = nullptr);
   gfx::PlatformAnimationCommand& QueuePlatformAnimationCommands(
       PlatformAnimationState& animation,
       gfx::PlatformAnimationCommandType type);

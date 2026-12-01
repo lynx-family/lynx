@@ -195,14 +195,13 @@ KeyframeEffect::KeyframeSampleResult KeyframeEffect::SampleKeyframeModel(
   }
 
   // Preserve a transferred transition's start value until its easing begins.
-  if (LYNX_HAS_PLATFORM_ANIMATION_BACKEND && opacity_before_delay_ &&
+  if (LYNX_HAS_PLATFORM_ANIMATION_BACKEND && transition_start_before_delay_ &&
       tick_result.samples.empty() && animation_delegate_ &&
       CurrentTime(monotonic_time) < fml::TimeDelta::FromMilliseconds(
                                         animation_->animation_data()->delay)) {
     animation_delegate_->NotifyClientAnimated(
-        result.styles,
-        tasm::CSSValue(*opacity_before_delay_, tasm::CSSValuePattern::NUMBER),
-        tasm::kPropertyIDOpacity);
+        result.styles, transition_start_before_delay_->value,
+        transition_start_before_delay_->property);
   }
 
   for (const auto& sample : tick_result.samples) {

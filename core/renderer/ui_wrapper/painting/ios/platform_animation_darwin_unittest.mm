@@ -7,6 +7,7 @@
 #import <Lynx/LynxConverter+Transform.h>
 #import <Lynx/LynxEventEmitter.h>
 #import <Lynx/LynxPlatformAnimation.h>
+#import <Lynx/LynxPropsProcessor.h>
 #import <Lynx/LynxTransitionAnimationManager.h>
 #import <Lynx/LynxUI+Internal.h>
 #import <Lynx/LynxUI+Private.h>
@@ -585,6 +586,44 @@ id HasElapsedTime(NSTimeInterval elapsedTime) {
   const Snapshot::Value* captured = nullptr;
   XCTAssertTrue(snapshot->Read(captured) && captured);
   XCTAssertTrue(captured && captured->transform.ApproximatelyEqual(from, 1e-5f));
+}
+
+- (void)testPerspectiveRefreshAfterRoutedTransformDoesNotStartTransition {
+  LynxTransformRaw* rotation = [LynxTransformRaw new];
+  rotation.type = LynxTransformTypeRotateY;
+  rotation.p0 = 30;
+  self.ui.transformRaw = @[ rotation ];
+  [self.ui setValue:@YES forKey:@"didTransformChanged"];
+  [self.ui onNodeReadyForUIOwner];
+
+  CALayer* layer = self.ui.view.layer;
+  const CATransform3D original = layer.transform;
+  NSString* const key = @"transition-transform";
+  [[self.ui transitionManagerCreatingIfNeeded:YES] assembleTransitions:@[
+    @[ @(TRANSITION_TRANSFORM), @1000, @(LynxTimingFunctionLinear), @0, @0, @0, @0, @0, @0 ]
+  ]];
+  void (^setPerspective)(id) = ^(id value) {
+    [LynxPropsProcessor updateProp:value withKey:@"perspective" forUI:self.ui];
+    [self.ui onNodeReadyForUIOwner];
+  };
+  setPerspective(@[ @500, @(LynxPerspectiveLengthUnitNumber) ]);
+  XCTAssertTrue(CATransform3DEqualToTransform(layer.transform, original));
+  XCTAssertNil([layer animationForKey:key]);
+  setPerspective(NSNull.null);
+
+  gfx::TransformOperations target;
+  target.AppendRotate(gfx::TransformOperation::kRotateY, 30);
+  ApplyTransformTransition(self.ui, {}, target);
+  CAAnimation* routed = [layer animationForKey:key];
+  XCTAssertNotNil(routed);
+  [routed.delegate animationDidStop:routed finished:YES];
+
+  setPerspective(@[ @800, @(LynxPerspectiveLengthUnitNumber) ]);
+  XCTAssertFalse(CATransform3DEqualToTransform(layer.transform, original));
+  XCTAssertNil([layer animationForKey:key]);
+  setPerspective(NSNull.null);
+  XCTAssertTrue(CATransform3DEqualToTransform(layer.transform, original));
+  XCTAssertNil([layer animationForKey:key]);
 }
 
 - (void)testOpacityKeyframesKeepTransitionAndItsEvents {

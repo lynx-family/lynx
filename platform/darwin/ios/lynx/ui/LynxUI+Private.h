@@ -48,6 +48,7 @@ typedef void (^LynxPropsDidUpdateBlockReadyBlock)(LynxUI*);
                                  maxOffset:(CGFloat)maxOffset;
 
 /** @cond */
+@property(nonatomic, assign) BOOL hasRoutedTransformTransition;
 - (nullable LynxTransitionAnimationManager*)transitionManagerCreatingIfNeeded:(BOOL)createIfNeeded
     __attribute__((objc_direct));
 /** @endcond */

@@ -135,6 +135,7 @@ static int64_t LynxSaturatedAddMemoryUsageBytes(int64_t lhs, int64_t rhs) {
 @property(nonatomic, strong, nullable) LynxLayoutAnimationManager* layoutAnimationManager;
 @property(nonatomic, assign) CGRect lastUpdatedFrame;
 @property(nonatomic, assign) BOOL didTransformChanged;
+@property(nonatomic, assign) BOOL didPerspectiveChanged;
 @property(nonatomic, strong) Class accessibilityAttachedCellClass;
 @property(nonatomic, strong) UIView* accessibilityAttachedCell;
 @property(nonatomic, assign) BOOL accessibilityAutoScroll;
@@ -325,6 +326,8 @@ static int64_t LynxSaturatedAddMemoryUsageBytes(int64_t lhs, int64_t rhs) {
 }
 
 - (void)setSign:(NSInteger)sign {
+  _hasRoutedTransformTransition = _hasRoutedTransformTransition && _sign == sign;
+  _didPerspectiveChanged = _didPerspectiveChanged && _sign == sign;
   _sign = sign;
   self.view.lynxSign = [NSNumber numberWithInteger:sign];
 }
@@ -740,7 +743,7 @@ static int64_t LynxSaturatedAddMemoryUsageBytes(int64_t lhs, int64_t rhs) {
 
 - (void)onAnimationNodeReady {
   // 1. Apply transform
-  if ([self shouldReDoTransform]) {
+  if ([self shouldReDoTransform] || _didPerspectiveChanged) {
     [self applyTransform];
     // A transform update overwrites the layer transform, so reapply the
     // existing offset effect to keep offset-rotate/position composed.
@@ -792,6 +795,7 @@ static int64_t LynxSaturatedAddMemoryUsageBytes(int64_t lhs, int64_t rhs) {
     _isFirstAnimatedReady = NO;
   }
   _didTransformChanged = NO;
+  _didPerspectiveChanged = NO;
   _lastUpdatedFrame = _updatedFrame;
 }
 
@@ -1911,11 +1915,8 @@ LYNX_PROP_DEFINE("transform-origin", setTransformOrigin, NSArray*) {
 }
 
 LYNX_PROP_DEFINE("perspective", setPerspective, NSArray*) {
-  if (requestReset) {
-    _perspective = nil;
-    return;
-  }
-  _perspective = value;
+  _didPerspectiveChanged = _hasRoutedTransformTransition;
+  _perspective = requestReset ? nil : value;
 }
 
 LYNX_PROP_DEFINE("async-display", setAsyncDisplay, BOOL) {
@@ -1988,7 +1989,9 @@ LYNX_PROP_DEFINE("async-display", setAsyncDisplay, BOOL) {
 - (void)applyTransform {
   LYNX_ASSERT_ON_MAIN_THREAD;
   [self prepareLastInfo];
-  [_transitionAnimationManager removeLegacyTransformTransition];
+  if (!_didPerspectiveChanged || [self shouldReDoTransform]) {
+    [_transitionAnimationManager removeLegacyTransformTransition];
+  }
   if (_enableNewTransformOrigin) {
     [self applyTransformOrigin];
   }

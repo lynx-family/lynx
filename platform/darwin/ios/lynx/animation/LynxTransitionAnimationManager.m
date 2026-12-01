@@ -11,6 +11,7 @@
 #import <Lynx/LynxGlobalObserver.h>
 #import <Lynx/LynxTransitionAnimationManager+Private.h>
 #import <Lynx/LynxUI+Internal.h>
+#import <Lynx/LynxUI+Private.h>
 #import <Lynx/LynxUI.h>
 #import <Lynx/LynxUIContext+Internal.h>
 #import <Lynx/LynxUIUnitUtils.h>
@@ -509,6 +510,7 @@ static BOOL IsCurrentRoutedInstallation(LynxRoutedTransition* transition, CAAnim
   if (property == OPACITY) {
     animation = [LynxAnimationUtils createBasicAnimation:@"opacity" from:from to:to info:info];
   } else {
+    ui.hasRoutedTransformTransition = YES;
     transition->_transform.sizeDependent =
         [LynxTransformRaw hasPercent:to] ||
         ([from isKindOfClass:[NSArray class]] && [LynxTransformRaw hasPercent:from]);

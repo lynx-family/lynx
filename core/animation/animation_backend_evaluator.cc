@@ -189,18 +189,48 @@ bool IsTransformOperationSupported(
 
 bool IsTransformValueSupported(
     const gfx::Keyframe* keyframe,
-    const gfx::AnimationPropertyCapability& capability) {
+    const gfx::AnimationPropertyCapability& capability,
+    TransitionRotation* rotation) {
+  using TransformOperation = gfx::TransformOperation;
   const auto* transform_keyframe =
       static_cast<const gfx::TransformKeyframe*>(keyframe);
   if (!transform_keyframe->HasResolvedValue()) {
     return false;
   }
-  const auto& operations = transform_keyframe->ResolvedValue();
-  return std::all_of(
-      operations.GetOperations().begin(), operations.GetOperations().end(),
-      [&capability](const gfx::TransformOperation& operation) {
-        return IsTransformOperationSupported(operation, capability);
-      });
+  bool endpoint_has_rotation = false;
+  int endpoint_scale_count = 0;
+  for (const auto& operation :
+       transform_keyframe->ResolvedValue().GetOperations()) {
+    if (!IsTransformOperationSupported(operation, capability)) {
+      return false;
+    }
+    if (!rotation) {
+      continue;
+    }
+    if (operation.type == TransformOperation::kScale &&
+        ++endpoint_scale_count > 1) {
+      return false;
+    }
+    const auto axis = operation.type & TransitionRotation::kAllAxes;
+    if (axis) {
+      if (endpoint_has_rotation) {
+        return false;
+      }
+      endpoint_has_rotation = true;
+      rotation->axes |= axis;
+      rotation->compatible_axes &= axis;
+    } else if (operation.type == TransformOperation::kTranslate) {
+      const auto& translate = operation.translate;
+      constexpr int all_axes = TransitionRotation::kAllAxes;
+      rotation->compatible_axes &=
+          (translate.x.value ? TransformOperation::kRotateX : all_axes) &
+          (translate.y.value ? TransformOperation::kRotateY : all_axes) &
+          (translate.z.value ? TransformOperation::kRotateZ : all_axes);
+    } else if (!operation.IsIdentity()) {
+      rotation->compatible_axes = 0;
+    }
+  }
+  return !rotation || rotation->CanSplit();
 }
 
 }  // namespace
@@ -232,10 +262,14 @@ AnimationBackendResult EvaluateAnimationBackend(
 
   AnimationBackendResult result{true, AnimationFallbackReason::kNone};
   const bool single_interval = request.keyframes.size() == 2;
+  auto* rotation = capabilities.backend == gfx::AnimationBackendType::kIOS &&
+                           request.kind == gfx::AnimationKind::kTransition
+                       ? &result.transition_rotation
+                       : nullptr;
   for (size_t index = 0; index < request.keyframes.size(); ++index) {
     const auto* keyframe = request.keyframes[index];
     if (value_type == gfx::KeyframeValueType::kTransform &&
-        !IsTransformValueSupported(keyframe, *property_capability)) {
+        !IsTransformValueSupported(keyframe, *property_capability, rotation)) {
       return Unsupported(AnimationFallbackReason::kUnsupportedValue);
     }
     // The builder resolves CSS timing for each outgoing interval. The last
@@ -261,6 +295,17 @@ AnimationBackendResult EvaluateAnimationBackend(
       // TODO: Enable this only when the backend preserves interval timing,
       // including synthesized transform rotation frames and reverse playback.
       return Unsupported(AnimationFallbackReason::kUnsupportedTimingFunction);
+    }
+  }
+  if (rotation && rotation->axes) {
+    const auto& from =
+        static_cast<const gfx::TransformKeyframe*>(request.keyframes.front())
+            ->ResolvedValue();
+    const auto& to =
+        static_cast<const gfx::TransformKeyframe*>(request.keyframes.back())
+            ->ResolvedValue();
+    if (from.MatchingPrefixLength(to) != std::max(from.size(), to.size())) {
+      return Unsupported(AnimationFallbackReason::kUnsupportedValue);
     }
   }
   return result;
