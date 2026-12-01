@@ -3,6 +3,8 @@
 // LICENSE file in the root directory of this source tree.
 package com.lynx.tasm.provider;
 
+import androidx.annotation.Nullable;
+import com.lynx.tasm.resourceprovider.LynxResourceResponseInfo;
 import java.io.InputStream;
 import java.util.List;
 import java.util.Map;
@@ -18,6 +20,7 @@ public class LynxResResponse {
   private String mReasonPhrase = "Unknown error occurs in requesting resource.";
   private Map<String, List<String>> mResponseHeaders;
   private InputStream mInputStream;
+  private LynxResourceResponseInfo mResponseInfo;
 
   public String getMimeType() {
     return mMimeType;
@@ -65,5 +68,20 @@ public class LynxResResponse {
 
   public void setInputStream(InputStream inputStream) {
     this.mInputStream = inputStream;
+  }
+
+  /**
+   * Attaches how the data was obtained. A provider sets it before invoking the callback.
+   */
+  public void setResponseInfo(@Nullable LynxResourceResponseInfo responseInfo) {
+    this.mResponseInfo = responseInfo;
+  }
+
+  /**
+   * @return how the data was obtained, or null if the provider did not report it.
+   */
+  @Nullable
+  public LynxResourceResponseInfo getResponseInfo() {
+    return mResponseInfo;
   }
 }

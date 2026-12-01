@@ -108,6 +108,7 @@ common_lynx_shared_sources = [
   "resource/LynxProviderRegistry.m",
   "resource/LynxResourceRequest.m",
   "resource/LynxResourceResponse.m",
+  "resource/LynxResourceResponseInfo.m",
   "resource/LynxTemplateResource.m",
   "service/LynxService.m",
   "service/LynxServiceResourceRequestParameters.m",

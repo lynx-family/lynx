@@ -2004,6 +2004,7 @@ public class LynxFSPTracer : NSObject, <LynxPerformanceObserverProtocol> {
 public protocol LynxGenericResourceFetcher-p : <NSObject> {
   public dispatch_block_t LynxGenericResourceFetcher-p::fetchResource:onComplete:(nonnull LynxResourceRequest *request,[onComplete] LynxGenericResourceCompletionBlock _Nonnull callback);
   public dispatch_block_t LynxGenericResourceFetcher-p::fetchResourcePath:onComplete:(nonnull LynxResourceRequest *request,[onComplete] LynxGenericResourcePathCompletionBlock _Nonnull callback);
+  public _Nullable dispatch_block_t LynxGenericResourceFetcher-p::fetchResource:onCompleteWithInfo:(nonnull LynxResourceRequest *request,[onCompleteWithInfo] LynxGenericResourceInfoCompletionBlock _Nonnull callback);
   public dispatch_block_t LynxGenericResourceFetcher-p::fetchBytecode:onComplete:(nonnull LynxResourceRequest *request,[onComplete] LynxGenericResourceCompletionBlock _Nonnull callback);
   public BOOL LynxGenericResourceFetcher-p::fetchBytecodeHandle:onComplete:(nonnull LynxResourceRequest *request,[onComplete] LynxGenericResourceHandleCompletionBlock _Nonnull callback);
   public dispatch_block_t LynxGenericResourceFetcher-p::fetchStream:withStream:(nonnull LynxResourceRequest *request,[withStream] nonnull id< LynxResourceStreamLoadDelegate > delegate);
@@ -3379,6 +3380,7 @@ public protocol LynxRendererHost-p : <NSObject> {
 
 public protocol LynxResourceFetcher-p : <NSObject> {
   public dispatch_block_t LynxResourceFetcher-p::loadResourceWithURL:type:completion:(NSURL *url,[type] LynxFetchResType type,[completion] LynxResourceLoadCompletionBlock completionBlock);
+  public _Nullable dispatch_block_t LynxResourceFetcher-p::loadResourceWithURL:type:completionWithInfo:(NSURL *url,[type] LynxFetchResType type,[completionWithInfo] LynxResourceLoadInfoCompletionBlock completionBlock);
   public dispatch_block_t LynxResourceFetcher-p::fetchResourceWithURL:type:completion:(NSURL *url,[type] LynxFetchResType type,[completion] LynxResourceLoadCompletionBlock completionBlock);
   public NSString * LynxResourceFetcher-p::translatedResourceWithId:theme:themeKey:view:(NSString *resId,[theme] LynxTheme *theme,[themeKey] NSString *key,[view] __weak LynxView *view);
   public NSString * LynxResourceFetcher-p::redirectURL:(NSString *urlString);
@@ -3453,6 +3455,12 @@ public class LynxResourceResponse : NSObject {
 public protocol LynxResourceResponseDataInfoProtocol-p : <NSObject> {
   public nullable NSData * LynxResourceResponseDataInfoProtocol-p::data();
   public BOOL LynxResourceResponseDataInfoProtocol-p::isSuccess();
+}
+
+public class LynxResourceResponseInfo : NSObject {
+  public LynxResourceSource LynxResourceResponseInfo::source source;
+  public BOOL LynxResourceResponseInfo::requestReused requestReused;
+  public instancetype LynxResourceResponseInfo::initWithSource:requestReused:(LynxResourceSource source,[requestReused] BOOL requestReused);
 }
 
 public class LynxResourceServiceFetcher : NSObject, <LynxResourceFetcher> {
@@ -6445,6 +6453,7 @@ public enum LynxFetchResType {
 }
 
   typedef void(^ LynxResourceLoadCompletionBlock) (BOOL isSyncCallback, NSData *_Nullable data, NSError *_Nullable error, NSURL *_Nullable resURL)
+  typedef void(^ LynxResourceLoadInfoCompletionBlock) (BOOL isSyncCallback, NSData *_Nullable data, NSError *_Nullable error, NSURL *_Nullable resURL, LynxResourceResponseInfo *_Nullable info)
   typedef void(^ LynxResourceResolveHandler) (NSString *resolvedURL, id fetcher, id params, NSError *_Nullable error)
   typedef void(^ LynxResourceCompletionHandler) (NSData *_Nullable data, NSError *_Nullable error)
   typedef void(^ LynxLocalFileCompletionHandler) (NSURL *_Nullable url, NSError *_Nullable error)
@@ -6870,9 +6879,10 @@ public enum LynxUIMeaningfulContentStatus {
   public LynxPerformanceMetric* totalFcp totalFcp;
   public instancetype initWithDictionary initWithDictionary;
 
+  typedef void(^ LynxGenericResourceCompletionBlock) (NSData *_Nullable data, NSError *_Nullable error)
+  typedef void(^ LynxGenericResourceInfoCompletionBlock) (NSData *_Nullable data, NSError *_Nullable error, LynxResourceResponseInfo *_Nullable info)
   typedef void(^ LynxGenericResourcePathCompletionBlock) (NSString *_Nullable path, NSError *_Nullable error)
   typedef void(^ LynxGenericResourceHandleCompletionBlock) (LynxResourceHandle *_Nullable handle, NSError *_Nullable error)
-  public NS_ASSUME_NONNULL_BEGIN typedef void(^ LynxGenericResourceCompletionBlock) (NSData *_Nullable data, NSError *_Nullable error) LynxGenericResourceCompletionBlock;
 
 public enum LynxResourceOptionalBool {
   LynxResourceOptionalBoolTrue
@@ -6921,6 +6931,16 @@ public enum LynxResourceRequestType {
 
   public NS_ASSUME_NONNULL_BEGIN FOUNDATION_EXPORT NSInteger const LynxResourceResponseCodeSuccess LynxResourceResponseCodeSuccess;
   public FOUNDATION_EXPORT NSInteger const LynxResourceResponseCodeFailed LynxResourceResponseCodeFailed;
+
+public enum LynxResourceSource {
+  LynxResourceSourceUnknown
+  LynxResourceSourceMemory
+  LynxResourceSourceDiskCache
+  LynxResourceSourceOffline
+  LynxResourceSourceBuiltin
+  LynxResourceSourceNetwork
+}
+
 
   typedef void(^ LynxSSRResourceCompletionBlock) (NSData *_Nullable data, NSError *_Nullable error)
   public NS_ASSUME_NONNULL_BEGIN typedef void(^ LynxTemplateResourceCompletionBlock) (LynxTemplateResource *_Nullable data, NSError *_Nullable error) LynxTemplateResourceCompletionBlock;

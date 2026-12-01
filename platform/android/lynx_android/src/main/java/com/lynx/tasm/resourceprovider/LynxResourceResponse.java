@@ -3,14 +3,32 @@
 // LICENSE file in the root directory of this source tree.
 package com.lynx.tasm.resourceprovider;
 
+import androidx.annotation.Nullable;
+
 public final class LynxResourceResponse<T> {
   public enum ResponseState { FAILED, SUCCESS }
 
   private ResponseState state;
   private T data;
   private Throwable error;
+  private LynxResourceResponseInfo responseInfo;
 
   private LynxResourceResponse() {}
+
+  /**
+   * Attaches how the data was obtained. A fetcher sets it before invoking the callback.
+   */
+  public void setResponseInfo(@Nullable LynxResourceResponseInfo responseInfo) {
+    this.responseInfo = responseInfo;
+  }
+
+  /**
+   * @return how the data was obtained, or null if the fetcher did not report it.
+   */
+  @Nullable
+  public LynxResourceResponseInfo getResponseInfo() {
+    return this.responseInfo;
+  }
 
   public ResponseState getState() {
     return this.state;

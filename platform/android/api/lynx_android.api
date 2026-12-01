@@ -6858,11 +6858,19 @@ public class com::lynx::tasm::provider::LynxResourceResponse :  {
 }
 
 public class com::lynx::tasm::resourceprovider::LynxResourceResponse :  {
+  public void com.lynx.tasm.resourceprovider.LynxResourceResponse< T >.setResponseInfo(@Nullable LynxResourceResponseInfo responseInfo);
+  public LynxResourceResponseInfo com.lynx.tasm.resourceprovider.LynxResourceResponse< T >.getResponseInfo();
   public ResponseState com.lynx.tasm.resourceprovider.LynxResourceResponse< T >.getState();
   public Throwable com.lynx.tasm.resourceprovider.LynxResourceResponse< T >.getError();
   public T com.lynx.tasm.resourceprovider.LynxResourceResponse< T >.getData();
   public static LynxResourceResponse com.lynx.tasm.resourceprovider.LynxResourceResponse< T >.onFailed(Throwable error);
   public static< T > LynxResourceResponse< T > com.lynx.tasm.resourceprovider.LynxResourceResponse< T >.onSuccess(T data);
+}
+
+public class com::lynx::tasm::resourceprovider::LynxResourceResponseInfo :  {
+  public com.lynx.tasm.resourceprovider.LynxResourceResponseInfo.LynxResourceResponseInfo(@Nullable Source source, boolean requestReused);
+  public Source com.lynx.tasm.resourceprovider.LynxResourceResponseInfo.getSource();
+  public boolean com.lynx.tasm.resourceprovider.LynxResourceResponseInfo.isRequestReused();
 }
 
 public class abstract com::lynx::tasm::service::LynxResourceServiceCallback :  {
@@ -6955,6 +6963,8 @@ public class com::lynx::tasm::provider::LynxResResponse :  {
   public void com.lynx.tasm.provider.LynxResResponse.setResponseHeaders(Map< String, List< String > > responseHeaders);
   public InputStream com.lynx.tasm.provider.LynxResResponse.getInputStream();
   public void com.lynx.tasm.provider.LynxResResponse.setInputStream(InputStream inputStream);
+  public void com.lynx.tasm.provider.LynxResResponse.setResponseInfo(@Nullable LynxResourceResponseInfo responseInfo);
+  public LynxResourceResponseInfo com.lynx.tasm.provider.LynxResResponse.getResponseInfo();
 }
 
 public class com::lynx::tasm::navigator::LynxRoute :  {
@@ -10377,6 +10387,15 @@ public class com::lynx::tasm::behavior::ui::scroll::utils::ScrollSnapHelper::Sna
   public final int com.lynx.tasm.behavior.ui.scroll.utils.ScrollSnapHelper.SnapTarget.index index;
   public final int com.lynx.tasm.behavior.ui.scroll.utils.ScrollSnapHelper.SnapTarget.targetOffset targetOffset;
   public boolean com.lynx.tasm.behavior.ui.scroll.utils.ScrollSnapHelper.SnapTarget.hasTarget();
+}
+
+public enum com::lynx::tasm::resourceprovider::LynxResourceResponseInfo::Source {
+  public com.lynx.tasm.resourceprovider.LynxResourceResponseInfo.Source.UNKNOWN UNKNOWN;
+  public com.lynx.tasm.resourceprovider.LynxResourceResponseInfo.Source.MEMORY MEMORY;
+  public com.lynx.tasm.resourceprovider.LynxResourceResponseInfo.Source.DISK_CACHE DISK_CACHE;
+  public com.lynx.tasm.resourceprovider.LynxResourceResponseInfo.Source.OFFLINE OFFLINE;
+  public com.lynx.tasm.resourceprovider.LynxResourceResponseInfo.Source.BUILTIN BUILTIN;
+  public com.lynx.tasm.resourceprovider.LynxResourceResponseInfo.Source.NETWORK NETWORK;
 }
 
 public class com::lynx::tasm::behavior::ui::utils::Spacing :  {

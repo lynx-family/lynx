@@ -18,8 +18,10 @@ import com.lynx.tasm.provider.LynxResResponse;
 import com.lynx.tasm.resourceprovider.LynxResourceCallback;
 import com.lynx.tasm.resourceprovider.LynxResourceRequest;
 import com.lynx.tasm.resourceprovider.LynxResourceResponse;
+import com.lynx.tasm.resourceprovider.LynxResourceResponseInfo;
 import com.lynx.tasm.resourceprovider.generic.LynxGenericResourceFetcher;
 import java.lang.ref.WeakReference;
+import java.util.HashMap;
 import java.util.Map;
 
 public class LynxHttpAnimaXLoader implements IAnimaXLoader {
@@ -43,25 +45,25 @@ public class LynxHttpAnimaXLoader implements IAnimaXLoader {
 
   @Override
   public void load(IAnimaXLoaderRequest request, IAnimaXLoaderCompletionHandler completionHandler) {
-    loadWithCacheSource(request, completionHandler, null);
+    loadWithResponseInfo(request, completionHandler, null);
   }
 
   @Keep
-  public void loadWithCacheSource(IAnimaXLoaderRequest request,
+  public void loadWithResponseInfo(IAnimaXLoaderRequest request,
       IAnimaXLoaderCompletionHandler completionHandler,
-      Map<AnimaXLoaderResponse<?>, String> sources) {
+      Map<AnimaXLoaderResponse<?>, Map<String, Object>> results) {
     // Handle image loading with image service if request contains image info
     if (handleImageRequest(request, completionHandler)) {
       return;
     }
 
     // Try to load resource with generic fetcher first (since Lynx 3.2)
-    if (tryLoadWithGenericFetcher(request, completionHandler, sources)) {
+    if (tryLoadWithGenericFetcher(request, completionHandler, results)) {
       return;
     }
 
     // Fallback to legacy loader if generic fetcher fails or not available
-    loadWithLegacyLoader(request, completionHandler);
+    loadWithLegacyLoader(request, completionHandler, results);
   }
 
   /**
@@ -98,7 +100,7 @@ public class LynxHttpAnimaXLoader implements IAnimaXLoader {
    */
   private boolean tryLoadWithGenericFetcher(IAnimaXLoaderRequest request,
       IAnimaXLoaderCompletionHandler completionHandler,
-      Map<AnimaXLoaderResponse<?>, String> sources) {
+      Map<AnimaXLoaderResponse<?>, Map<String, Object>> results) {
     if (mUseLegacyFetcher) {
       return false;
     }
@@ -123,24 +125,8 @@ public class LynxHttpAnimaXLoader implements IAnimaXLoader {
       public void onResponse(LynxResourceResponse<byte[]> response) {
         byte[] rawData = response.getData();
         if (rawData != null && response.getState() == LynxResourceResponse.ResponseState.SUCCESS) {
-          AnimaXLoaderResponse<byte[]> result =
-              AnimaXLoaderResponse.createByteArrayResponse(rawData);
-          if (sources != null) {
-            try {
-              Map<String, Object> params = lynxRequest.getParams();
-              Object source = params == null ? null : params.get("animax_resource_load");
-              if (source instanceof String)
-                sources.put(result, (String) source);
-            } catch (RuntimeException ignored) {
-              // Host diagnostics are optional.
-            }
-          }
-          try {
-            completionHandler.onComplete(result);
-          } finally {
-            if (sources != null)
-              sources.remove(result);
-          }
+          complete(completionHandler, AnimaXLoaderResponse.createByteArrayResponse(rawData),
+              results != null ? response.getResponseInfo() : null, results);
         } else {
           completionHandler.onComplete(
               AnimaXLoaderResponse.createErrorResponse(response.getError()));
@@ -153,8 +139,9 @@ public class LynxHttpAnimaXLoader implements IAnimaXLoader {
   /**
    * Load resource using legacy loader
    */
-  private void loadWithLegacyLoader(
-      IAnimaXLoaderRequest request, IAnimaXLoaderCompletionHandler completionHandler) {
+  private void loadWithLegacyLoader(IAnimaXLoaderRequest request,
+      IAnimaXLoaderCompletionHandler completionHandler,
+      Map<AnimaXLoaderResponse<?>, Map<String, Object>> results) {
     LynxContext lynxContext = mLynxContext.get();
     Object lynxExtraData = lynxContext != null ? lynxContext.getLynxExtraData() : null;
     LynxResRequest resRequest = new LynxResRequest(request.getUri(), lynxExtraData);
@@ -162,14 +149,13 @@ public class LynxHttpAnimaXLoader implements IAnimaXLoader {
       @Override
       public void onSuccess(@NonNull LynxResResponse response) {
         byte[] result = LynxResourceUtil.getByteArrayFromLynxResResponse(response);
-        AnimaXLoaderResponse<?> animaxResponse = null;
         if (result != null) {
-          animaxResponse = AnimaXLoaderResponse.createByteArrayResponse(result);
+          complete(completionHandler, AnimaXLoaderResponse.createByteArrayResponse(result),
+              results != null ? response.getResponseInfo() : null, results);
         } else {
-          animaxResponse = AnimaXLoaderResponse.createErrorResponse(
-              new Throwable("Failed to load raw data with LynxResRequest"));
+          completionHandler.onComplete(AnimaXLoaderResponse.createErrorResponse(
+              new Throwable("Failed to load raw data with LynxResRequest")));
         }
-        completionHandler.onComplete(animaxResponse);
       }
 
       @Override
@@ -182,6 +168,47 @@ public class LynxHttpAnimaXLoader implements IAnimaXLoader {
     };
 
     ResManager.inst().requestResource(resRequest, resCallback);
+  }
+
+  /**
+   * Completes a successful load and passes how the host obtained the data to the SDK.
+   *
+   * Callers read the response info only when results is not null. Lynx versions without
+   * getResponseInfo() can then still complete loads that are not reported.
+   */
+  private static void complete(IAnimaXLoaderCompletionHandler completionHandler,
+      AnimaXLoaderResponse<?> response, LynxResourceResponseInfo info,
+      Map<AnimaXLoaderResponse<?>, Map<String, Object>> results) {
+    if (results == null || info == null) {
+      completionHandler.onComplete(response);
+      return;
+    }
+    Map<String, Object> result = new HashMap<>();
+    result.put("cache_source", cacheSource(info.getSource()));
+    result.put("request_reused", info.isRequestReused());
+    results.put(response, result);
+    try {
+      completionHandler.onComplete(response);
+    } finally {
+      results.remove(response);
+    }
+  }
+
+  private static String cacheSource(LynxResourceResponseInfo.Source source) {
+    switch (source) {
+      case MEMORY:
+        return "memory";
+      case DISK_CACHE:
+        return "disk_cache";
+      case OFFLINE:
+        return "offline";
+      case BUILTIN:
+        return "builtin";
+      case NETWORK:
+        return "network";
+      default:
+        return "unknown";
+    }
   }
 
   @Override

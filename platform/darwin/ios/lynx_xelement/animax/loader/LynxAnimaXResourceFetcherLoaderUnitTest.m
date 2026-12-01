@@ -3,9 +3,12 @@
 // LICENSE file in the root directory of this source tree.
 #import <AnimaX/AnimaXLoaderRequest.h>
 #import <AnimaX/AnimaXLoaderResponse.h>
+#import <Lynx/LynxEnv+Internal.h>
+#import <Lynx/LynxEnv.h>
 #import <Lynx/LynxGenericResourceFetcher.h>
 #import <Lynx/LynxResourceFetcher.h>
 #import <Lynx/LynxResourceRequest.h>
+#import <Lynx/LynxResourceResponseInfo.h>
 #import <OCMock/OCMock.h>
 #import <XCTest/XCTest.h>
 #import <XElement/LynxAnimaXResourceFetcherLoader.h>
@@ -43,6 +46,82 @@
 }
 @end
 
+// Plays a host whose generic fetcher implements both methods and reports how it obtained each
+// resource through the one with info.
+@interface ReportingGenericResourceFetcher : MockGenericResourceFetcher
+@property(nonatomic, strong) LynxResourceResponseInfo *info;
+@property(nonatomic, strong) NSError *error;
+@property(nonatomic, assign) BOOL calledOriginalMethod;
+@property(nonatomic, assign) BOOL calledInfoMethod;
+@end
+
+@implementation ReportingGenericResourceFetcher
+- (dispatch_block_t)fetchResource:(LynxResourceRequest *)request
+                       onComplete:(LynxGenericResourceCompletionBlock)callback {
+  self.calledOriginalMethod = YES;
+  callback(self.error ? nil : [@"{}" dataUsingEncoding:NSUTF8StringEncoding], self.error);
+  return nil;
+}
+
+- (dispatch_block_t)fetchResource:(LynxResourceRequest *)request
+               onCompleteWithInfo:(LynxGenericResourceInfoCompletionBlock)callback {
+  self.calledInfoMethod = YES;
+  callback(self.error ? nil : [@"{}" dataUsingEncoding:NSUTF8StringEncoding], self.error,
+           self.info);
+  return nil;
+}
+@end
+
+// Plays a host whose legacy fetcher implements both methods and reports how it obtained each
+// resource through the one with info.
+@interface ReportingLynxResourceFetcher : MockLynxResourceFetcher
+@property(nonatomic, strong) LynxResourceResponseInfo *info;
+@property(nonatomic, strong) NSURL *fileURL;
+@property(nonatomic, strong) NSError *error;
+@property(nonatomic, assign) LynxFetchResType requestedType;
+@property(nonatomic, assign) BOOL calledOriginalMethod;
+@property(nonatomic, assign) BOOL calledInfoMethod;
+@end
+
+@implementation ReportingLynxResourceFetcher
+- (NSData *)payload {
+  return self.fileURL || self.error ? nil : [@"{}" dataUsingEncoding:NSUTF8StringEncoding];
+}
+
+- (dispatch_block_t)loadResourceWithURL:(NSURL *)url
+                                   type:(LynxFetchResType)type
+                             completion:(LynxResourceLoadCompletionBlock)completionBlock {
+  self.calledOriginalMethod = YES;
+  completionBlock(NO, [self payload], self.error, self.fileURL);
+  return nil;
+}
+
+- (dispatch_block_t)loadResourceWithURL:(NSURL *)url
+                                   type:(LynxFetchResType)type
+                     completionWithInfo:(LynxResourceLoadInfoCompletionBlock)completionBlock {
+  self.requestedType = type;
+  self.calledInfoMethod = YES;
+  completionBlock(NO, [self payload], self.error, self.fileURL, self.info);
+  return nil;
+}
+@end
+
+static NSString *const kResourceLoadReportingSetting = @"ANIMAX_ENABLE_RESOURCE_CACHE_REPORT";
+
+// The public build may use an AnimaX SDK without these properties, so read them by name.
+static BOOL SDKReportsCacheSource(void) {
+  return [AnimaXLoaderResponse instancesRespondToSelector:NSSelectorFromString(@"cacheSource")];
+}
+
+// Both return nothing when the SDK cannot report a source.
+static NSString *CacheSource(AnimaXLoaderResponse *response) {
+  return SDKReportsCacheSource() ? [response valueForKey:@"cacheSource"] : nil;
+}
+
+static BOOL RequestReused(AnimaXLoaderResponse *response) {
+  return SDKReportsCacheSource() && [[response valueForKey:@"requestReused"] boolValue];
+}
+
 @interface LynxAnimaXResourceFetcherLoaderUnitTest : XCTestCase
 @property(nonatomic) NSData *expectedData;
 @property(nonatomic) NSError *expectedError;
@@ -51,17 +130,26 @@
 @property(nonatomic) id mockGenericFetcher;
 @property(nonatomic) id mockContext;
 @property(nonatomic) id<AnimaXLoaderProtocol> loader;
+@property(nonatomic, copy) NSString *previousReportingSetting;
 @end
 
 @implementation LynxAnimaXResourceFetcherLoaderUnitTest
 
 - (void)setUp {
   [super setUp];
+  // Loaders read the setting when they are created. Tests run with reporting enabled unless they
+  // turn it off before creating a loader.
+  _previousReportingSetting =
+      [[LynxEnv sharedInstance] _stringFromExternalEnv:kResourceLoadReportingSetting];
+  [[LynxEnv sharedInstance] updateExternalEnvCacheForKey:kResourceLoadReportingSetting
+                                               withValue:@"true"];
   _expectedData = nil;
   _expectedError = nil;
   _expectedURL = nil;
-  _mockFetcher = OCMProtocolMock(@protocol(LynxResourceFetcher));
-  _mockGenericFetcher = OCMProtocolMock(@protocol(LynxGenericResourceFetcher));
+  // Partial mocks of classes that implement only the original methods. A protocol mock would also
+  // answer the optional methods that report how the data was obtained.
+  _mockFetcher = OCMPartialMock([MockLynxResourceFetcher new]);
+  _mockGenericFetcher = OCMPartialMock([MockGenericResourceFetcher new]);
   _mockContext = OCMClassMock([LynxUIContext class]);
 
   OCMStub([_mockContext resourceFetcher]).andReturn(_mockFetcher);
@@ -77,6 +165,8 @@
   _mockFetcher = nil;
   _mockGenericFetcher = nil;
   _mockContext = nil;
+  [[LynxEnv sharedInstance] updateExternalEnvCacheForKey:kResourceLoadReportingSetting
+                                               withValue:self.previousReportingSetting];
   [super tearDown];
 }
 
@@ -98,37 +188,149 @@
                     XCTAssertEqualObjects(response.payload, expectedData,
                                           @"Payload should match expected data");
                     XCTAssertNil(response.error, @"Error should be nil");
+                    // A host without the methods with info reports nothing.
+                    XCTAssertNil(CacheSource(response));
                     [expectation fulfill];
                   }];
 
   [self waitForExpectationsWithTimeout:5.0 handler:nil];
 }
 
-- (void)testGenericFetcherCanReturnCacheSourceForThisRequest {
-  AnimaXLoaderRequest *request =
-      [AnimaXLoaderRequest requestWithURL:@"https://example.org/animation"];
-  XCTSkipUnless([request respondsToSelector:NSSelectorFromString(@"setResourceLoadInfo:")],
-                @"Requires SDK resource diagnostics");
-  NSMutableDictionary *info = [@{@"request_id" : @"test-id"} mutableCopy];
-  [request setValue:info forKey:@"resourceLoadInfo"];
-  NSData *data = [@"{}" dataUsingEncoding:NSUTF8StringEncoding];
-  OCMStub([self.mockGenericFetcher
-      fetchResource:[OCMArg checkWithBlock:^BOOL(LynxResourceRequest *req) {
-        XCTAssertEqualObjects(req.url, request.url);
-        XCTAssertEqual(req.type, LynxResourceTypeLottie);
-        XCTAssertNil(req.requestParams);
-        req.requestParams = @{@"animax_resource_load" : @"offline"};
-        return YES;
-      }]
-         onComplete:([OCMArg invokeBlockWithArgs:data, [NSNull null], nil])]);
+- (void)testGenericFetcherReportsHowTheHostObtainedTheData {
+  ReportingGenericResourceFetcher *host = [ReportingGenericResourceFetcher new];
+  host.info = [[LynxResourceResponseInfo alloc] initWithSource:LynxResourceSourceDiskCache
+                                                 requestReused:YES];
+  id<AnimaXLoaderProtocol> loader =
+      [LynxAnimaXResourceFetcherLoader loaderWithLynxGenericFetcher:host];
   XCTestExpectation *done = [self expectationWithDescription:@"Resource completed"];
-  [self.loader handleRequest:request
-                  completion:^(AnimaXLoaderResponse *response) {
-                    XCTAssertEqualObjects(response.payload, data);
-                    XCTAssertEqualObjects(info[@"cache_source"], @"offline");
-                    [done fulfill];
-                  }];
+  [loader
+      handleRequest:[AnimaXLoaderRequest requestWithURL:@"https://example.org/animation"]
+         completion:^(AnimaXLoaderResponse *response) {
+           XCTAssertEqualObjects(response.payload, [@"{}" dataUsingEncoding:NSUTF8StringEncoding]);
+           if (SDKReportsCacheSource()) {
+             XCTAssertEqualObjects(CacheSource(response), @"disk_cache");
+             XCTAssertTrue(RequestReused(response));
+           }
+           [done fulfill];
+         }];
   [self waitForExpectationsWithTimeout:5 handler:nil];
+  XCTAssertTrue(host.calledInfoMethod);
+  XCTAssertFalse(host.calledOriginalMethod);
+}
+
+- (void)testGenericFetcherFailureDropsTheHostResult {
+  ReportingGenericResourceFetcher *host = [ReportingGenericResourceFetcher new];
+  host.info = [[LynxResourceResponseInfo alloc] initWithSource:LynxResourceSourceNetwork
+                                                 requestReused:NO];
+  host.error = [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorTimedOut userInfo:nil];
+  id<AnimaXLoaderProtocol> loader =
+      [LynxAnimaXResourceFetcherLoader loaderWithLynxGenericFetcher:host];
+  XCTestExpectation *done = [self expectationWithDescription:@"Resource completed"];
+  [loader handleRequest:[AnimaXLoaderRequest requestWithURL:@"https://example.org/animation"]
+             completion:^(AnimaXLoaderResponse *response) {
+               XCTAssertEqualObjects(response.error, host.error);
+               XCTAssertNil(CacheSource(response));
+               [done fulfill];
+             }];
+  [self waitForExpectationsWithTimeout:5 handler:nil];
+}
+
+- (void)testLegacyFetcherReportsHowTheHostObtainedTheData {
+  ReportingLynxResourceFetcher *host = [ReportingLynxResourceFetcher new];
+  host.info = [[LynxResourceResponseInfo alloc] initWithSource:LynxResourceSourceNetwork
+                                                 requestReused:NO];
+  id<AnimaXLoaderProtocol> loader =
+      [LynxAnimaXResourceFetcherLoader loaderWithLynxResourceFetcher:host];
+  XCTestExpectation *done = [self expectationWithDescription:@"Resource completed"];
+  [loader
+      handleRequest:[AnimaXLoaderRequest requestWithURL:@"https://example.org/animation"]
+         completion:^(AnimaXLoaderResponse *response) {
+           XCTAssertEqualObjects(response.payload, [@"{}" dataUsingEncoding:NSUTF8StringEncoding]);
+           if (SDKReportsCacheSource()) {
+             XCTAssertEqualObjects(CacheSource(response), @"network");
+           }
+           XCTAssertFalse(RequestReused(response));
+           [done fulfill];
+         }];
+  [self waitForExpectationsWithTimeout:5 handler:nil];
+  XCTAssertEqual(host.requestedType, LynxFetchResUnknown);
+  XCTAssertTrue(host.calledInfoMethod);
+  XCTAssertFalse(host.calledOriginalMethod);
+}
+
+- (void)testLegacyFetcherReportsTheSourceOfALocalFile {
+  ReportingLynxResourceFetcher *host = [ReportingLynxResourceFetcher new];
+  host.fileURL = [NSURL fileURLWithPath:@"/tmp/offline/animation.json"];
+  host.info = [[LynxResourceResponseInfo alloc] initWithSource:LynxResourceSourceOffline
+                                                 requestReused:NO];
+  id<AnimaXLoaderProtocol> loader =
+      [LynxAnimaXResourceFetcherLoader loaderWithLynxResourceFetcher:host];
+  XCTestExpectation *done = [self expectationWithDescription:@"Resource completed"];
+  [loader handleRequest:[AnimaXLoaderRequest requestWithURL:@"https://example.org/animation"]
+             completion:^(AnimaXLoaderResponse *response) {
+               XCTAssertEqualObjects(response.payload, @"/tmp/offline/animation.json");
+               if (SDKReportsCacheSource()) {
+                 XCTAssertEqualObjects(CacheSource(response), @"offline");
+               }
+               [done fulfill];
+             }];
+  [self waitForExpectationsWithTimeout:5 handler:nil];
+}
+
+- (void)testInfoMethodWithoutInfoLeavesTheSourceUnset {
+  ReportingGenericResourceFetcher *host = [ReportingGenericResourceFetcher new];
+  id<AnimaXLoaderProtocol> loader =
+      [LynxAnimaXResourceFetcherLoader loaderWithLynxGenericFetcher:host];
+  XCTestExpectation *done = [self expectationWithDescription:@"Resource completed"];
+  [loader handleRequest:[AnimaXLoaderRequest requestWithURL:@"https://example.org/animation"]
+             completion:^(AnimaXLoaderResponse *response) {
+               XCTAssertNotNil(response.payload);
+               XCTAssertNil(CacheSource(response));
+               [done fulfill];
+             }];
+  [self waitForExpectationsWithTimeout:5 handler:nil];
+}
+
+- (void)testLegacyFetcherFailureDropsTheHostResult {
+  ReportingLynxResourceFetcher *host = [ReportingLynxResourceFetcher new];
+  host.info = [[LynxResourceResponseInfo alloc] initWithSource:LynxResourceSourceNetwork
+                                                 requestReused:NO];
+  host.error = [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorTimedOut userInfo:nil];
+  id<AnimaXLoaderProtocol> loader =
+      [LynxAnimaXResourceFetcherLoader loaderWithLynxResourceFetcher:host];
+  XCTestExpectation *done = [self expectationWithDescription:@"Resource completed"];
+  [loader handleRequest:[AnimaXLoaderRequest requestWithURL:@"https://example.org/animation"]
+             completion:^(AnimaXLoaderResponse *response) {
+               XCTAssertEqualObjects(response.error, host.error);
+               XCTAssertNil(CacheSource(response));
+               [done fulfill];
+             }];
+  [self waitForExpectationsWithTimeout:5 handler:nil];
+}
+
+- (void)testReportingOffCallsOnlyTheOriginalMethods {
+  [[LynxEnv sharedInstance] updateExternalEnvCacheForKey:kResourceLoadReportingSetting
+                                               withValue:@"false"];
+  ReportingGenericResourceFetcher *genericHost = [ReportingGenericResourceFetcher new];
+  ReportingLynxResourceFetcher *legacyHost = [ReportingLynxResourceFetcher new];
+  for (id<AnimaXLoaderProtocol> loader in @[
+         [LynxAnimaXResourceFetcherLoader loaderWithLynxGenericFetcher:genericHost],
+         [LynxAnimaXResourceFetcherLoader loaderWithLynxResourceFetcher:legacyHost]
+       ]) {
+    XCTestExpectation *done = [self expectationWithDescription:@"Resource completed"];
+    [loader handleRequest:[AnimaXLoaderRequest requestWithURL:@"https://example.org/animation"]
+               completion:^(AnimaXLoaderResponse *response) {
+                 XCTAssertEqualObjects(response.payload,
+                                       [@"{}" dataUsingEncoding:NSUTF8StringEncoding]);
+                 XCTAssertNil(CacheSource(response));
+                 [done fulfill];
+               }];
+    [self waitForExpectationsWithTimeout:5 handler:nil];
+  }
+  XCTAssertTrue(genericHost.calledOriginalMethod);
+  XCTAssertFalse(genericHost.calledInfoMethod);
+  XCTAssertTrue(legacyHost.calledOriginalMethod);
+  XCTAssertFalse(legacyHost.calledInfoMethod);
 }
 
 - (void)testHandleRequestWithValidURL_ReturnFileNSURL {
@@ -322,8 +524,7 @@
 }
 
 - (void)testLoaderWithLynxGenericFetcher {
-  id<LynxGenericResourceFetcher> mockGenericFetcher =
-      OCMProtocolMock(@protocol(LynxGenericResourceFetcher));
+  id mockGenericFetcher = OCMPartialMock([MockGenericResourceFetcher new]);
   NSString *urlString = @"http://example.com/resource";
   NSURL *expectedURL = [NSURL URLWithString:urlString];
   NSData *expectedData = [@"test data" dataUsingEncoding:NSUTF8StringEncoding];
@@ -351,7 +552,7 @@
 }
 
 - (void)testLoaderWithLynxResourceFetcher {
-  id<LynxResourceFetcher> mockResourceFetcher = OCMProtocolMock(@protocol(LynxResourceFetcher));
+  id mockResourceFetcher = OCMPartialMock([MockLynxResourceFetcher new]);
   NSString *urlString = @"http://example.com/resource";
   NSURL *expectedURL = [NSURL URLWithString:urlString];
   NSURL *resultURL = [NSURL URLWithString:@"/tmp/user/a.json"];

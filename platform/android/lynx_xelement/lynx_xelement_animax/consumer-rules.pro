@@ -8,3 +8,8 @@
 -keepclassmembers class * {
     @androidx.annotation.Keep *;
 }
+
+# Older Lynx versions do not have these classes. The AnimaX loader uses them
+# only while resource load reporting is enabled.
+-dontwarn com.lynx.tasm.resourceprovider.LynxResourceResponseInfo
+-dontwarn com.lynx.tasm.resourceprovider.LynxResourceResponseInfo$Source
