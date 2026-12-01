@@ -313,35 +313,7 @@ ClayDeclarationTypeList(NormalTypePushMapImpl)
 
     // static
     std::unique_ptr<pub::Value> ClayValueWrapper::wrap(const clay::Value& val) {
-  switch (val.type()) {
-    case clay::Value::kNone:
-    case clay::Value::kPointer:
-      return std::make_unique<ClayValue>(clay::Value::Null());
-    case clay::Value::kBool:
-      return std::make_unique<ClayValue>(clay::Value(val.GetBool()));
-    case clay::Value::kInt:
-      return std::make_unique<ClayValue>(clay::Value(val.GetInt()));
-    case clay::Value::kLong:
-      return std::make_unique<ClayValue>(clay::Value(val.GetLong()));
-    case clay::Value::kUInt:
-      return std::make_unique<ClayValue>(clay::Value(val.GetUint()));
-    case clay::Value::kFloat:
-      return std::make_unique<ClayValue>(clay::Value(val.GetFloat()));
-    case clay::Value::kDouble:
-      return std::make_unique<ClayValue>(clay::Value(val.GetDouble()));
-    case clay::Value::kString:
-      return std::make_unique<ClayValue>(clay::Value(val.GetString()));
-    case clay::Value::kArray:
-      return std::make_unique<ClayValue>(
-          clay::Value(val.value<std::shared_ptr<clay::Value::Array>>()));
-    case clay::Value::kArrayBuffer:
-      return std::make_unique<ClayValue>(
-          clay::Value(val.value<std::shared_ptr<clay::Value::ArrayBuffer>>()));
-    case clay::Value::kMap:
-      return std::make_unique<ClayValue>(
-          clay::Value(val.value<std::shared_ptr<clay::Value::Map>>()));
-  }
-  return nullptr;
+  return std::make_unique<ClayValue>(ClayValue::Lookup{val});
 }
 
 }  // namespace lynx

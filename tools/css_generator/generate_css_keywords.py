@@ -6,6 +6,7 @@
 """Generate the CSS keyword lookup table with the host's gperf tool."""
 
 import argparse
+import json
 import os
 from pathlib import Path
 import re
@@ -27,35 +28,60 @@ CLAY_LICENSE = """// Copyright 2026 The Lynx Authors. All rights reserved.
 CLAY_GPERF_TEMPLATE = """%%language=C++
 %%define class-name KeywordHash
 %%define lookup-function-name find
-%%define string-pool-name StringPool
 %%struct-type
 %%global-table
 %%readonly-tables
-%%pic
 
 %%{
 %(license)s
 #include "clay/ui/component/keywords.h"
 
+#include <cstring>
 #include <string>
 
 namespace clay {
+
+static constexpr char kNames[] =
+%(pool)s;
+
+struct NameOffset {
+  unsigned short offset;
+  operator const char*() const { return kNames + offset; }
+};
 %%}
 
 struct TokenValue {
-  short name;
+  NameOffset name;
   short id;
+  // gperf supplies the spelling; only its offset is needed at runtime.
+  constexpr TokenValue(const char*, short id = -1, unsigned short offset = 0)
+      : name{offset}, id(id) {}
 };
 
 %%%%
 %(entries)s
 %%%%
 
-static_assert(sizeof(StringPool_contents) < 32767);
+static_assert(sizeof(kNames) <= 65535);
+
+const char* GetCSSPropertyName(int id) {
+  static constexpr unsigned short offsets[] = {%(offsets)s};
+  return id > 0 && static_cast<size_t>(id) < sizeof(offsets) / sizeof(offsets[0])
+             ? kNames + offsets[id]
+             : kNames;
+}
+
+static KeywordID LookupKeyword(const char* str, size_t length) {
+  auto* token = KeywordHash::find(str, length);
+  return token ? static_cast<KeywordID>(token->id) : KeywordID::kInvalid;
+}
 
 KeywordID GetKeywordID(const std::string& str) {
-  auto* token = KeywordHash::find(str.c_str(), str.size());
-  return token ? static_cast<KeywordID>(token->id) : KeywordID::kInvalid;
+  return LookupKeyword(str.c_str(), str.size());
+}
+
+KeywordID GetKeywordID(const char* str) {
+  return str ? LookupKeyword(str, std::strlen(str)) : KeywordID::kInvalid;
 }
 
 }  // namespace clay
@@ -77,12 +103,12 @@ def find_gperf(buildtools_dir):
         "to the host gperf binary in args.gn.")
 
 
-def run_gperf(gperf, template, arguments):
+def run_gperf(gperf, template, arguments, *, stderr=None):
     gperf = os.path.abspath(gperf)
     template = Path(template).resolve()
     generated = subprocess.check_output(
         [gperf, *arguments, template.name], cwd=template.parent,
-        text=True, encoding="utf-8")
+        text=True, encoding="utf-8", stderr=stderr)
     # gperf 3.0.x (macOS and Windows) emits the removed C++17 keyword.
     generated = re.sub(r"\bregister\s+", "", generated)
     # Newer gperf releases already emit fallthrough attributes.
@@ -131,9 +157,33 @@ def read_keyword_list(path):
     return keywords
 
 
+def read_property_names(path):
+    path = Path(path) if path else Path(__file__).with_name("property_index.json")
+    index = json.loads(path.read_text(encoding="utf-8"))
+    if not index or index[0]["count"] != len(index) - 1:
+        raise ValueError(f"{path}: inconsistent CSS property count")
+    entries = sorted(index[1:], key=lambda entry: entry["id"])
+    if any(entry["id"] != i for i, entry in enumerate(entries, 1)):
+        raise ValueError(f"{path}: CSS property IDs must be contiguous and start at 1")
+    return [entry["name"] for entry in entries]
+
+
+def pack_names(names):
+    # Store only maximal names. Group common prefixes for package compression.
+    names = set(names)
+    suffixes = {name[i:] for name in names for i in range(1, len(name))}
+    roots = sorted(names - suffixes)
+    pool = b"\0" + b"".join(name.encode("ascii") + b"\0" for name in roots)
+    offsets = {name: pool.index(name.encode("ascii") + b"\0") for name in names}
+    literals = ['"\\0"'] + [json.dumps(name) + ' "\\0"' for name in roots]
+    return offsets, literals
+
+
 def generate_clay_keywords(gperf, keyword_list, header_template,
-                           header_output, source_output):
+                           header_output, source_output, property_index=None):
     keywords = read_keyword_list(keyword_list)
+    names = read_property_names(property_index)
+    offsets, literals = pack_names(names + keywords)
     header = Path(header_template).read_text(encoding="utf-8")
     if header.count("{{ id_list }}") != 1:
         raise ValueError(
@@ -145,17 +195,25 @@ def generate_clay_keywords(gperf, keyword_list, header_template,
     write_if_changed(header_output, header.replace("{{ id_list }}", identifiers))
 
     entries = "\n".join(
-        f"{keyword}, (short)KeywordID::k{camel_case_name(keyword)}"
+        f"{keyword}, (short)KeywordID::k{camel_case_name(keyword)}, {offsets[keyword]}"
         for keyword in keywords
     )
     contents = CLAY_GPERF_TEMPLATE % {
         "license": CLAY_LICENSE,
         "entries": entries,
+        "pool": "\n".join(literals),
+        "offsets": ", ".join(["0"] + [str(offsets[name]) for name in names]),
     }
     with tempfile.TemporaryDirectory() as temporary_dir:
         template = Path(temporary_dir) / "keywords.gperf"
         template.write_text(contents, encoding="utf-8")
-        generated = run_gperf(gperf, template, ["-m", "100"])
+        # Keep the tokens densely packed. Names sharing a bucket are
+        # distinguished by their full length and contents, including for the
+        # std::string overload where an embedded NUL is not a terminator.
+        positions = "1,5,$" if max(map(len, keywords)) >= 5 else "1,$"
+        generated = run_gperf(
+            gperf, template, ["-D", "-l", "-m", "100", "-k", positions],
+            stderr=subprocess.PIPE)
     lines = []
     for line in generated.splitlines(True):
         if line.startswith("#line") or line.startswith("/* Command-line:"):
@@ -171,6 +229,7 @@ def main():
     parser.add_argument("--input", help="Path to css_keywords.tmpl")
     parser.add_argument("--output", help="Path to the generated C++ source")
     parser.add_argument("--clay-keyword-list")
+    parser.add_argument("--clay-property-index")
     parser.add_argument("--header-template")
     parser.add_argument("--header-output")
     parser.add_argument("--source-output")
@@ -198,6 +257,7 @@ def main():
                 args.header_template,
                 args.header_output,
                 args.source_output,
+                args.clay_property_index,
             )
             return
         if not args.input or not args.output:
@@ -206,7 +266,8 @@ def main():
             Path(__file__).resolve().parents[2] / "buildtools")
         generate(os.path.abspath(gperf), args.input, args.output)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
-        parser.exit(1, f"Keyword generation failed: {error}\n")
+        detail = getattr(error, "stderr", None)
+        parser.exit(1, f"Keyword generation failed: {error}\n{detail or ''}")
 
 
 if __name__ == "__main__":

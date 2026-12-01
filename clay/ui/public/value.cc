@@ -8,15 +8,7 @@
 
 namespace clay {
 
-Value::Value(Value&& that) {
-  value_ = std::move(that.value_);
-  that.value_.emplace<std::monostate>();
-  if (IsExternal()) {
-    wrapper_ = std::move(that.wrapper_);
-  } else {
-    wrapper_.reset();
-  }
-}
+Value::Value(Value&& that) { *this = std::move(that); }
 
 Value::Value(std::initializer_list<Value>&& v) {
   Value::Array array;

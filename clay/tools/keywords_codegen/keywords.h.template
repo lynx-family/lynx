@@ -19,6 +19,8 @@ enum class KeywordID {
 };
 
 KeywordID GetKeywordID(const std::string& str);
+KeywordID GetKeywordID(const char* str);
+const char* GetCSSPropertyName(int id);
 
 }  // namespace clay
 

@@ -14,6 +14,55 @@
 
 namespace lynx {
 
+void ValueConverter::InitShallowCopy(const clay::Value& source,
+                                     clay::Value& empty) {
+  FML_DCHECK(empty.IsNone());
+  using Value = clay::Value;
+  switch (source.type()) {
+    case Value::kBool:
+      empty.value_.emplace<bool>(source.value<bool>());
+      break;
+    case Value::kInt:
+      empty.value_.emplace<int32_t>(source.value<int32_t>());
+      break;
+    case Value::kUInt:
+      empty.value_.emplace<uint32_t>(source.value<uint32_t>());
+      break;
+    case Value::kLong:
+      empty.value_.emplace<int64_t>(source.value<int64_t>());
+      break;
+    case Value::kFloat:
+      empty.value_.emplace<float>(source.value<float>());
+      break;
+    case Value::kDouble:
+      empty.value_.emplace<double>(source.value<double>());
+      break;
+    case Value::kString:
+      empty.value_.emplace<std::string>(source.value<std::string>());
+      break;
+    case Value::kPointer:
+      empty.value_.emplace<ClayPointer>(source.value<ClayPointer>());
+      if (empty.IsNull()) {
+        empty.value<ClayPointer>().type = ClayPointer::kClayPointerTypeVoidPtr;
+      }
+      break;
+    case Value::kArray:
+      empty.value_.emplace<std::shared_ptr<Value::Array>>(
+          source.value<std::shared_ptr<Value::Array>>());
+      break;
+    case Value::kArrayBuffer:
+      empty.value_.emplace<std::shared_ptr<Value::ArrayBuffer>>(
+          source.value<std::shared_ptr<Value::ArrayBuffer>>());
+      break;
+    case Value::kMap:
+      empty.value_.emplace<std::shared_ptr<Value::Map>>(
+          source.value<std::shared_ptr<Value::Map>>());
+      break;
+    case Value::kNone:
+      break;
+  }
+}
+
 clay::Value ValueConverter::CreateClayValue(
     const pub::Value& source,
     std::vector<std::unique_ptr<pub::Value>>* prev_value_vector, int depth) {
@@ -81,20 +130,22 @@ clay::Value ValueConverter::CreateClayValue(
   return clay::Value::Null();
 }
 
+namespace {
+
+template <typename T>
+clay::Value NumericArray(const T* data, size_t size) {
+  return clay::Value(size ? clay::Value::Array(data, data + size)
+                          : clay::Value::Array{});
+}
+
+}  // namespace
+
 clay::Value ValueConverter::CreateClayValue(const uint8_t* data, size_t size) {
-  clay::Value::Array array;
-  for (size_t i = 0; i < size; ++i) {
-    array.push_back(clay::Value{data[i]});
-  }
-  return clay::Value(std::move(array));
+  return NumericArray(data, size);
 }
 
 clay::Value ValueConverter::CreateClayValue(const uint32_t* data, size_t size) {
-  clay::Value::Array array;
-  for (size_t i = 0; i < size; ++i) {
-    array.push_back(clay::Value{data[i]});
-  }
-  return clay::Value(std::move(array));
+  return NumericArray(data, size);
 }
 
 #if OS_WIN || OS_MAC || OS_LINUX || OS_HARMONY

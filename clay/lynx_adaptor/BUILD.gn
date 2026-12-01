@@ -29,6 +29,7 @@ if (enable_unittests) {
 
     public_deps = [
       "../fml:fml",
+      "../ui:keywords",
       "../ui:ui",
     ]
 
@@ -100,6 +101,7 @@ source_set("lynx_adaptor") {
 
   public_deps = [
     "../fml:fml",
+    "../ui:keywords",
     "../ui:ui",
   ]
   if (enable_clay_ui_tree) {

@@ -9,73 +9,23 @@
 #include <utility>
 
 #include "clay/lynx_adaptor/value_converter.h"
+#include "clay/ui/component/keywords.h"
 #include "core/gesture/gesture_config.h"
-#include "core/renderer/css/css_property_id.h"
 
 namespace lynx {
 
 namespace {
 
-clay::Value ShallowCloneValue(const clay::Value& value) {
-  if (value.IsNone()) {
-    return clay::Value();
-  }
-  if (value.IsNull()) {
-    return clay::Value::Null();
-  }
-  switch (value.type()) {
-    case clay::Value::kBool:
-      return clay::Value(value.GetBool());
-    case clay::Value::kInt:
-      return clay::Value(value.GetInt());
-    case clay::Value::kUInt:
-      return clay::Value(value.GetUint());
-    case clay::Value::kLong:
-      return clay::Value(value.GetLong());
-    case clay::Value::kFloat:
-      return clay::Value(value.GetFloat());
-    case clay::Value::kDouble:
-      return clay::Value(value.GetDouble());
-    case clay::Value::kString:
-      return clay::Value(value.GetString());
-    case clay::Value::kPointer:
-      return clay::Value(value.value<ClayPointer>());
-    case clay::Value::kArray:
-      return clay::Value(value.value<std::shared_ptr<clay::Value::Array>>());
-    case clay::Value::kArrayBuffer:
-      return clay::Value(
-          value.value<std::shared_ptr<clay::Value::ArrayBuffer>>());
-    case clay::Value::kMap:
-      return clay::Value(value.value<std::shared_ptr<clay::Value::Map>>());
-    default:
-      return clay::Value();
-  }
-}
-
 clay::Value::Map ShallowCloneMap(const clay::Value::Map& map) {
   clay::Value::Map result;
   result.reserve(map.size());
   for (const auto& [key, value] : map) {
-    result.emplace(key, ShallowCloneValue(value));
+    ValueConverter::InitShallowCopy(value, result[key]);
   }
   return result;
 }
 
 }  // namespace
-
-// Get rid of Lynx symbol exporting
-static const char* GetPropertyName(tasm::CSSPropertyID id) {
-  static const char* kLynxCSSPropertyNames[] = {
-      "",  // start
-#define DECLARE_PROPERTY_ID(name, c, value) tasm::kPropertyName##name,
-      FOREACH_ALL_PROPERTY(DECLARE_PROPERTY_ID)
-#undef DECLARE_PROPERTY_ID
-  };
-  if (id > tasm::kPropertyStart && id < tasm::kPropertyEnd) {
-    return kLynxCSSPropertyNames[id];
-  }
-  return kLynxCSSPropertyNames[0];  // Empty string
-}
 
 PropBundleImpl::SharedData::SharedData(
     const clay::Value::Map& props,
@@ -157,51 +107,51 @@ void PropBundleImpl::SetProps(const pub::Value& value) {
 }
 
 void PropBundleImpl::SetNullPropsByID(tasm::CSSPropertyID id) {
-  auto property_name = GetPropertyName(id);
+  auto property_name = clay::GetCSSPropertyName(id);
   SetNullProps(property_name);
 }
 
 void PropBundleImpl::SetPropsByID(tasm::CSSPropertyID id, unsigned int value) {
-  auto property_name = GetPropertyName(id);
+  auto property_name = clay::GetCSSPropertyName(id);
   SetProps(property_name, value);
 }
 
 void PropBundleImpl::SetPropsByID(tasm::CSSPropertyID id, int value) {
-  auto property_name = GetPropertyName(id);
+  auto property_name = clay::GetCSSPropertyName(id);
   SetProps(property_name, value);
 }
 
 void PropBundleImpl::SetPropsByID(tasm::CSSPropertyID id, const char* value) {
-  auto property_name = GetPropertyName(id);
+  auto property_name = clay::GetCSSPropertyName(id);
   SetProps(property_name, value);
 }
 
 void PropBundleImpl::SetPropsByID(tasm::CSSPropertyID id, bool value) {
-  auto property_name = GetPropertyName(id);
+  auto property_name = clay::GetCSSPropertyName(id);
   SetProps(property_name, value);
 }
 
 void PropBundleImpl::SetPropsByID(tasm::CSSPropertyID id, double value) {
-  auto property_name = GetPropertyName(id);
+  auto property_name = clay::GetCSSPropertyName(id);
   SetProps(property_name, value);
 }
 
 void PropBundleImpl::SetPropsByID(tasm::CSSPropertyID id,
                                   const pub::Value& value) {
-  auto property_name = GetPropertyName(id);
+  auto property_name = clay::GetCSSPropertyName(id);
   SetProps(property_name, value);
 }
 
 void PropBundleImpl::SetPropsByID(tasm::CSSPropertyID id, const uint8_t* data,
                                   size_t size) {
-  auto property_name = GetPropertyName(id);
+  auto property_name = clay::GetCSSPropertyName(id);
   auto array = ValueConverter::CreateClayValue(data, size);
   UniqueData().map_[property_name] = std::move(array);
 }
 
 void PropBundleImpl::SetPropsByID(tasm::CSSPropertyID id, const uint32_t* data,
                                   size_t size) {
-  auto property_name = GetPropertyName(id);
+  auto property_name = clay::GetCSSPropertyName(id);
   auto array = ValueConverter::CreateClayValue(data, size);
   UniqueData().map_[property_name] = std::move(array);
 }

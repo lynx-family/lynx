@@ -43,6 +43,7 @@ config("ui_defines") {
 }
 
 keywords_input = "component/keywords.in"
+keywords_property_index = "../../tools/css_generator/property_index.json"
 keywords_header = "$root_gen_dir/clay/ui/component/keywords.h"
 keywords_source = "$root_gen_dir/clay/ui/component/keywords.cc"
 keywords_header_template = "../tools/keywords_codegen/keywords.h.template"
@@ -59,6 +60,8 @@ keywords_generator_args = [
   rebase_path(gperf_executable, root_build_dir),
   "--clay-keyword-list",
   rebase_path(keywords_input, root_build_dir),
+  "--clay-property-index",
+  rebase_path(keywords_property_index, root_build_dir),
   "--header-template",
   rebase_path(keywords_header_template, root_build_dir),
   "--header-output",
@@ -75,6 +78,7 @@ exec_script(keywords_generator,
               keywords_generator,
               keywords_header_template,
               keywords_input,
+              keywords_property_index,
             ])
 
 action("generate_keywords") {
@@ -83,6 +87,7 @@ action("generate_keywords") {
     gperf_executable,
     keywords_header_template,
     keywords_input,
+    keywords_property_index,
   ]
   outputs = [
     keywords_header,
