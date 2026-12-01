@@ -22,11 +22,22 @@ enum class AnimationFallbackReason {
   kUnsupportedEvent,
 };
 
+struct TransitionRotation {
+  static constexpr int kAllAxes = gfx::TransformOperation::kRotateX |
+                                  gfx::TransformOperation::kRotateY |
+                                  gfx::TransformOperation::kRotateZ;
+  int axes{0};
+  int compatible_axes{kAllAxes};
+
+  bool CanSplit() const { return (axes & compatible_axes) == axes; }
+};
+
 struct AnimationBackendResult {
   bool can_run{false};
   AnimationFallbackReason fallback_reason{AnimationFallbackReason::kNone};
   // The equivalent effect timing for a backend without segment timing.
   gfx::TimingFunctionData platform_timing;
+  TransitionRotation transition_rotation;
 
   bool CanRun() const { return can_run; }
 };

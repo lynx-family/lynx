@@ -529,6 +529,9 @@ void CSSKeyframeManager::SetAnimationDataAndPlayInternal(
     // Reserve one slot per declaration before any slot owns a result.
     prepared.reserve(animation_data_.size());
     tasm::CSSIDBitset core_properties;
+    if (use_new_pipeline_cleanup && element_->HasRoutedTransformTransition()) {
+      core_properties.Set(tasm::kPropertyIDTransform);
+    }
     for (auto& data : animation_data_) {
       auto& result = prepared.emplace_back().value;
       if (data.name.empty()) {
@@ -1007,8 +1010,8 @@ CSSKeyframeManager::CollectAnimationUpdatesForNewPipeline(
                             : AnimationSampleForNewPipeline{};
 }
 
-void CSSKeyframeManager::DropPendingOpacityRestore() {
-  pending_property_overrides_.erase(tasm::kPropertyIDOpacity);
+void CSSKeyframeManager::DropPendingPropertyRestore(tasm::CSSPropertyID id) {
+  pending_property_overrides_.erase(id);
 }
 
 AnimationEventRecordsForNewPipeline
@@ -1242,6 +1245,7 @@ CSSKeyframeManager::BuildPreparedAnimation(
     auto platform =
         CreatePlatformAnimationState(parsed_properties, std::move(animation));
     platform->platform_timing = prepared.backend.platform_timing;
+    platform->transition_rotation = prepared.backend.transition_rotation;
     return {nullptr, std::move(platform)};
   }
   auto effect = KeyframeEffect::Create();
@@ -1259,12 +1263,17 @@ CSSKeyframeManager::BuildPreparedAnimation(
 }
 
 CSSKeyframeManager::AnimationBuildResult
-CSSKeyframeManager::BuildTransitionAnimation(starlight::AnimationData& data,
-                                             bool allow_platform,
-                                             bool defer_core) {
+CSSKeyframeManager::BuildTransitionAnimation(
+    starlight::AnimationData& data, bool allow_platform,
+    const TransitionRotation* previous_rotation) {
   PreparedAnimation prepared(*this, data, nullptr, nullptr, allow_platform);
-  if (defer_core && !prepared.backend.CanRun()) {
-    return {};
+  if (previous_rotation) {
+    auto& rotation = prepared.backend.transition_rotation;
+    rotation.axes |= previous_rotation->axes;
+    rotation.compatible_axes &= previous_rotation->compatible_axes;
+    if (!prepared.backend.CanRun() || !rotation.CanSplit()) {
+      return {};
+    }
   }
   return BuildPreparedAnimation(data, std::move(prepared),
                                 Animation::Origin::kCSSTransition);

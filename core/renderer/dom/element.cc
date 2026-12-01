@@ -2381,6 +2381,11 @@ bool Element::use_cpp_animation_builder() const {
   return enable_new_animator_ || supports_platform_animation_routing();
 }
 
+bool Element::HasRoutedTransformTransition() const {
+  return css_transition_manager_ &&
+         css_transition_manager_->HasRoutedTransformTransition();
+}
+
 void Element::SetDataToNativeKeyframeAnimator(bool from_resume) {
   if (element_manager_->IsPause()) {
     element_manager_->AddPausedAnimationElement(this);

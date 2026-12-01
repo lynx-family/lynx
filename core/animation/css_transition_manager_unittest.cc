@@ -6,6 +6,7 @@
 
 #include "core/animation/css_transition_manager.h"
 
+#include <array>
 #include <cstdint>
 #include <initializer_list>
 #include <memory>
@@ -20,7 +21,9 @@
 #include "core/base/threading/task_runner_manufactor.h"
 #include "core/inspector/observer/inspector_animation_observer.h"
 #include "core/renderer/css/computed_css_style.h"
+#include "core/renderer/css/css_style_utils.h"
 #include "core/renderer/css/measure_context.h"
+#include "core/renderer/css/transforms/transform_operations_helper.h"
 #include "core/renderer/css/unit_handler.h"
 #include "core/renderer/dom/element.h"
 #include "core/renderer/dom/element_manager.h"
@@ -46,6 +49,8 @@ static constexpr float kDefaultLayoutsUnitPerPx = 1.f;
 static constexpr double kDefaultPhysicalPixelsPerLayoutUnit = 1.f;
 
 namespace {
+
+using Command = gfx::PlatformAnimationCommandType;
 
 CssMeasureContext MakeTransitionMeasureContext(
     float layouts_unit_per_px = kDefaultLayoutsUnitPerPx) {
@@ -85,6 +90,31 @@ float GetBoxShadowLength(const tasm::CSSValue& value, const char* key) {
 uint32_t GetBoxShadowColor(const tasm::CSSValue& value) {
   auto shadow = value.GetArray()->get(0).Table();
   return static_cast<uint32_t>(shadow->GetValue("color").Number());
+}
+
+void PublishTransitionMatrix(
+    gfx::PlatformTransitionSnapshot& snapshot,
+    const std::array<float, 16>& matrix,
+    gfx::PlatformTransitionSnapshot::Rotation rotation,
+    gfx::PlatformTransitionSnapshot::Timeline timeline = {fml::TimePoint::Min(),
+                                                          false}) {
+  gfx::TransformOperations transform;
+  transform.AppendMatrix(gfx::TransformOperation::kMatrix3d, matrix);
+  snapshot.PublishTransform(transform, rotation, timeline);
+}
+
+void ExpectTransformRotation(animation::CSSTransitionManager& transition,
+                             fml::TimePoint& frame, double degrees,
+                             double tolerance = 1e-3) {
+  const auto sample = transition.CollectTransitionUpdatesForNewPipeline(frame);
+  const auto transform = sample.property_overrides.find(kPropertyIDTransform);
+  ASSERT_NE(transform, sample.property_overrides.end());
+  const auto operations = transform->second.GetArray();
+  ASSERT_GT(operations->size(), 0u);
+  const auto rotation = operations->get(0).Array();
+  ASSERT_NE(rotation, nullptr);
+  ASSERT_GT(rotation->size(), 1u);
+  EXPECT_NEAR(rotation->get(1).Number(), degrees, tolerance);
 }
 
 class RoutingMockPaintingContext : public MockPaintingContext {
@@ -141,6 +171,14 @@ class CSSTransitionManagerTest : public ::testing::Test {
     return test_element;
   }
 
+  fml::RefPtr<Element> InitRoutedElement() {
+    manager->supports_platform_animation_routing_ = true;
+    manager->GetConfig()->SetEnableFiberArch(true);
+    auto element = InitElement();
+    element->has_painting_node_ = true;
+    return element;
+  }
+
   void SetTransitionProperties(
       starlight::ComputedCSSStyle& style,
       std::initializer_list<starlight::AnimationPropertyType> properties) {
@@ -152,6 +190,30 @@ class CSSTransitionManagerTest : public ::testing::Test {
     transition_data.durations.push_back(2000);
     transition_data.delays.push_back(0);
     transition_data.timing_funcs.emplace_back();
+  }
+
+  starlight::ComputedCSSStyle MakeTransformTransitionStyle(
+      const char* transform, const char* perspective = nullptr) {
+    starlight::ComputedCSSStyle style{1.f, 1.f};
+    SetTransitionProperties(style,
+                            {starlight::AnimationPropertyType::kTransform});
+    auto parsed =
+        UnitHandler::Process(kPropertyIDTransform, lepus::Value(transform), {});
+    style.SetValue(kPropertyIDTransform, parsed.at(kPropertyIDTransform));
+    if (perspective) {
+      style.SetValue(kPropertyIDPerspective,
+                     UnitHandler::Process(kPropertyIDPerspective,
+                                          lepus::Value(perspective), {})
+                         .at(kPropertyIDPerspective));
+    }
+    return style;
+  }
+
+  void UpdateTransition(animation::CSSTransitionManager& transition,
+                        const starlight::ComputedCSSStyle& previous,
+                        const starlight::ComputedCSSStyle& target) {
+    transition.UpdateTransitionsForNewPipeline(previous, previous, target, {},
+                                               {});
   }
 
   const tasm::CSSValue* FindTransitionKeyframeValue(
@@ -958,8 +1020,7 @@ TEST_F(CSSTransitionManagerTest,
     base_opacity.emplace(kPropertyIDOpacity,
                          tasm::CSSValue(0.5f, CSSValuePattern::NUMBER));
     keyframes.ClearAnimationEffects(removed, &base_opacity, nullptr);
-    ASSERT_TRUE(transition.HasPendingOpacitySnapshot());
-    keyframes.DropPendingOpacityRestore();
+    transition.DropPendingKeyframeRestores(keyframes);
     auto cleanup = keyframes.CollectAnimationUpdatesForNewPipeline(frame);
     EXPECT_FALSE(cleanup.property_overrides.contains(kPropertyIDOpacity));
     transition.UpdateTransitionsForNewPipeline(new_target, make_style(0.9f),
@@ -984,6 +1045,221 @@ TEST_F(CSSTransitionManagerTest,
     EXPECT_NEAR(resumed.property_overrides.at(kPropertyIDOpacity).GetNumber(),
                 0.215, 0.001);
   }
+}
+
+TEST_F(CSSTransitionManagerTest,
+       TransformRetargetWithPerspectiveUsesPresentationRotation) {
+  auto element = InitRoutedElement();
+  animation::CSSTransitionManager transition(element.get());
+  const auto initial = MakeTransformTransitionStyle("rotate(0deg)");
+  const auto target = MakeTransformTransitionStyle("rotate(720deg)");
+  const auto with_perspective =
+      MakeTransformTransitionStyle("rotate(720deg)", "500px");
+  const auto retarget =
+      MakeTransformTransitionStyle("rotate(1080deg)", "500px");
+
+  UpdateTransition(transition, initial, target);
+  ASSERT_TRUE(element->HasPendingPlatformAnimationCommands());
+  const auto& commands = *element->platform_animation_commands_;
+  ASSERT_EQ(commands.back().type, Command::kHandoff);
+  UpdateTransition(transition, target, with_perspective);
+  ASSERT_TRUE(commands.back().transition_snapshot);
+  EXPECT_TRUE(commands.back().transition_snapshot->keep_platform_effect());
+
+  UpdateTransition(transition, with_perspective, retarget);
+  ASSERT_EQ(commands.size(), 3u);
+  ASSERT_EQ(commands.back().type, Command::kDetach);
+  auto snapshot = commands.back().transition_snapshot;
+  ASSERT_TRUE(snapshot && !snapshot->capture_timeline());
+  auto frame = fml::TimePoint::FromTicks(1000000000);
+  EXPECT_TRUE(transition.CollectTransitionUpdatesForNewPipeline(frame)
+                  .property_overrides.empty());
+  EXPECT_TRUE(transition.NeedsFutureTickForNewPipeline());
+
+  PublishTransitionMatrix(*snapshot,
+                          {0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1},
+                          {{0, 0, 450}, 4});
+  ExpectTransformRotation(transition, frame, 450);
+  EXPECT_EQ(commands.back().type, Command::kDetach);
+  EXPECT_FALSE(commands.back().transition_snapshot);
+}
+
+TEST_F(CSSTransitionManagerTest,
+       DelayedTransformKeyframeTakesOverRoutedTransitionWhenInEffect) {
+  manager->enable_new_styling_pipeline_ = true;
+  auto element = InitRoutedElement();
+  const auto initial = MakeTransformTransitionStyle("translateX(0px)");
+  auto target = MakeTransformTransitionStyle("translateX(100px)");
+  auto sample = [&](const starlight::ComputedCSSStyle& old_style,
+                    int elapsed_ms) {
+    element->SetAnimationSampleTimeForNewPipeline(
+        fml::TimePoint::FromTicks(1000000000) +
+        fml::TimeDelta::FromMilliseconds(elapsed_ms));
+    const auto* previous = &old_style;
+    return element->SampleAnimationOverridesForNewPipeline(target, false, false,
+                                                           {}, previous);
+  };
+
+  sample(initial, 0);
+  ASSERT_TRUE(element->HasPendingPlatformAnimationCommands());
+  const auto& commands = *element->platform_animation_commands_;
+  ASSERT_EQ(commands.size(), 1u);
+  ASSERT_EQ(commands.front().type, Command::kHandoff);
+  ASSERT_EQ(commands.front().kind, gfx::AnimationKind::kTransition);
+
+  auto& animation = target.animation_data().emplace_back();
+  animation.name = base::String("move");
+  animation.delay = 100;
+  animation.duration = 1000;
+  animation.fill_mode = starlight::AnimationFillModeType::kNone;
+  auto frames = lepus::Dictionary::Create();
+  for (const bool end : {false, true}) {
+    auto frame = lepus::Dictionary::Create();
+    frame->SetValue("transform", lepus::Value(end ? "translateX(80px)"
+                                                  : "translateX(20px)"));
+    frames->SetValue(end ? "100" : "0", lepus::Value(frame));
+  }
+  starlight::CSSStyleUtils::UpdateCSSKeyframes(
+      *element->keyframes_map_, animation.name, lepus::Value(frames),
+      manager->GetCSSParserConfigs());
+
+  EXPECT_FALSE(
+      sample(target, 0).property_overrides.contains(kPropertyIDTransform));
+  ASSERT_EQ(commands.size(), 1u);
+  EXPECT_TRUE(
+      sample(target, 150).property_overrides.contains(kPropertyIDTransform));
+  ASSERT_EQ(commands.size(), 2u);
+  EXPECT_EQ(commands.back().type, Command::kDetach);
+  ASSERT_TRUE(commands.back().transition_snapshot);
+  EXPECT_TRUE(commands.back().transition_snapshot->capture_timeline());
+}
+
+TEST_F(CSSTransitionManagerTest,
+       TransformTimelineHandoffKeepsRotationTowardTranslation) {
+  auto element = InitRoutedElement();
+  animation::CSSTransitionManager transition(element.get());
+  const auto initial =
+      MakeTransformTransitionStyle("translateZ(0px) rotate(0deg)");
+  const auto spin =
+      MakeTransformTransitionStyle("translateZ(0px) rotate(900deg)");
+  auto translation = MakeTransformTransitionStyle("translateZ(100px)");
+  const auto perspective =
+      MakeTransformTransitionStyle("translateZ(100px)", "500px");
+  // Leave room for the monotonic clock to advance during the handoff.
+  constexpr long duration = 200000;
+  translation.transition_data().durations.front() = duration;
+
+  UpdateTransition(transition, initial, spin);
+  ASSERT_TRUE(element->HasPendingPlatformAnimationCommands());
+  const auto& commands = *element->platform_animation_commands_;
+  ASSERT_EQ(commands.back().type, Command::kHandoff);
+  UpdateTransition(transition, spin, translation);
+  ASSERT_EQ(commands.back().type, Command::kUpdate);
+  UpdateTransition(transition, translation, perspective);
+  ASSERT_EQ(commands.back().type, Command::kDetach);
+  auto snapshot = commands.back().transition_snapshot;
+  ASSERT_TRUE(snapshot && snapshot->keep_platform_effect());
+
+  auto frame = fml::TimePoint::Now();
+  PublishTransitionMatrix(
+      *snapshot, {0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1},
+      {{0, 0, 450}, 4},
+      {frame - fml::TimeDelta::FromMilliseconds(duration / 2), true});
+  ExpectTransformRotation(transition, frame, 225, 2);
+  EXPECT_EQ(commands.back().type, Command::kDetach);
+  EXPECT_FALSE(commands.back().transition_snapshot);
+}
+
+TEST_F(CSSTransitionManagerTest,
+       TransformRetargetStartsAtKeyframeAfterTimelineHoldRelease) {
+  auto element = InitRoutedElement();
+  animation::CSSTransitionManager transition(element.get());
+  const auto initial = MakeTransformTransitionStyle("rotate(0deg)");
+  const auto target = MakeTransformTransitionStyle("rotate(360deg)");
+  const auto context = MakeTransformTransitionStyle("rotate(360deg)", "500px");
+  const auto displayed = MakeTransformTransitionStyle("rotate(90deg)", "500px");
+  const auto retarget = MakeTransformTransitionStyle("rotate(540deg)");
+
+  UpdateTransition(transition, initial, target);
+  UpdateTransition(transition, target, context);
+  ASSERT_TRUE(element->HasPendingPlatformAnimationCommands());
+  const auto& commands = *element->platform_animation_commands_;
+  auto snapshot = commands.back().transition_snapshot;
+  ASSERT_TRUE(snapshot && snapshot->keep_platform_effect());
+
+  const auto overrides = UnitHandler::Process(
+      kPropertyIDTransform, lepus::Value("rotate(90deg)"), {});
+  transition.UpdateTransitionsForNewPipeline(context, context, context, {}, {},
+                                             overrides);
+  ASSERT_EQ(commands.size(), 3u);
+  EXPECT_EQ(commands.back().type, Command::kDetach);
+  EXPECT_FALSE(commands.back().transition_snapshot);
+  transition.UpdateTransitionsForNewPipeline(context, displayed, retarget, {},
+                                             {});
+  EXPECT_EQ(commands.size(), 3u);
+
+  auto frame = fml::TimePoint::FromTicks(1000000000);
+  ExpectTransformRotation(transition, frame, 90);
+  gfx::TransformOperations original_start;
+  original_start.AppendRotate(gfx::TransformOperation::kRotateZ, 0.f);
+  snapshot->PublishTransform(original_start, {{0, 0, 0}, 4},
+                             {fml::TimePoint::Min(), true});
+  ExpectTransformRotation(transition, frame, 90);
+}
+
+TEST_F(CSSTransitionManagerTest, TransformRetargetToRepeatedAxisKeepsTurns) {
+  auto element = InitRoutedElement();
+  animation::CSSTransitionManager transition(element.get());
+  const auto initial = MakeTransformTransitionStyle("rotate(0deg)");
+  const auto target = MakeTransformTransitionStyle("rotate(900deg)");
+  const auto retarget =
+      MakeTransformTransitionStyle("rotate(450deg) rotateZ(270deg)");
+  UpdateTransition(transition, initial, target);
+  UpdateTransition(transition, target, retarget);
+  ASSERT_TRUE(element->HasPendingPlatformAnimationCommands());
+  const auto& command = element->platform_animation_commands_->back();
+  ASSERT_EQ(command.type, Command::kDetach);
+  auto snapshot = command.transition_snapshot;
+  ASSERT_TRUE(snapshot && !snapshot->capture_timeline());
+  PublishTransitionMatrix(*snapshot,
+                          gfx::TransformOperation::Matrix{}.matrix_data,
+                          {{0, 0, 360}, 4});
+
+  auto frame = fml::TimePoint::FromTicks(1000000000);
+  transition.CollectTransitionUpdatesForNewPipeline(frame);
+  frame = frame + fml::TimeDelta::FromMilliseconds(500);
+  ExpectTransformRotation(transition, frame, 450);
+}
+
+TEST_F(CSSTransitionManagerTest,
+       TransformRetargetAcrossLiveRotationAxesUsesPresentation) {
+  auto element = InitRoutedElement();
+  animation::CSSTransitionManager transition(element.get());
+  const auto initial =
+      MakeTransformTransitionStyle("translateX(0px) rotateX(120deg)");
+  const auto target = MakeTransformTransitionStyle("translateX(0px)");
+  const auto retarget =
+      MakeTransformTransitionStyle("translateX(0px) rotateY(90deg)");
+  UpdateTransition(transition, initial, target);
+  UpdateTransition(transition, target, retarget);
+  ASSERT_TRUE(element->HasPendingPlatformAnimationCommands());
+  const auto& command = element->platform_animation_commands_->back();
+  ASSERT_EQ(command.type, Command::kDetach);
+  auto snapshot = command.transition_snapshot;
+  ASSERT_TRUE(snapshot && !snapshot->capture_timeline());
+
+  gfx::TransformOperations displayed;
+  displayed.AppendMatrix(
+      gfx::TransformOperation::kMatrix3d,
+      std::array<float, 16>{1, 0, 0, 0, 0, 0.5f, 0.8660254f, 0, 0, -0.8660254f,
+                            0.5f, 0, 0, 0, 0, 1});
+  snapshot->PublishTransform(displayed, {{60, 0, 0}, 1},
+                             {fml::TimePoint::Min(), false});
+  auto frame = fml::TimePoint::FromTicks(1000000000);
+  auto sample = transition.CollectTransitionUpdatesForNewPipeline(frame);
+  ASSERT_TRUE(sample.property_overrides.contains(kPropertyIDTransform));
+  EXPECT_EQ(sample.property_overrides.at(kPropertyIDTransform),
+            transforms::ConvertToCSSValue(displayed, 1.f));
 }
 
 TEST_F(CSSTransitionManagerTest,

@@ -300,6 +300,60 @@ TEST(AnimationBackendEvaluatorTest, IOSChecksTransformAxes) {
   }
 }
 
+TEST(AnimationBackendEvaluatorTest, IOSTransitionsRequireRotationOrder) {
+  gfx::TransformOperations end;
+  end.AppendRotate(gfx::TransformOperation::kRotateZ, 720);
+  end.AppendTranslate({}, {}, {100, gfx::LengthUnit::kNumber});
+  auto keyframes = MakeTransformKeyframes({}, end);
+  auto request = MakeRequest(keyframes, gfx::AnimationPropertyType::kTransform);
+  const auto& capabilities = gfx::GetIOSAnimationBackendCapabilities();
+  request.kind = gfx::AnimationKind::kTransition;
+  EXPECT_TRUE(EvaluateAnimationBackend(request, capabilities).CanRun());
+
+  const auto& rotate = end.GetOperations().front();
+  const auto& translate_z = end.GetOperations().back();
+  auto zero_rotation = rotate;
+  zero_rotation.rotate.degree = 0;
+  gfx::TransformOperations start;
+  start.Append(zero_rotation);
+  start.Append(translate_z);
+  static_cast<gfx::TransformKeyframe&>(*keyframes.front())
+      .SetResolvedValue(std::move(start));
+  EXPECT_TRUE(EvaluateAnimationBackend(request, capabilities).CanRun());
+
+  auto translate_x = translate_z;
+  std::swap(translate_x.translate.x, translate_x.translate.z);
+  auto& last_frame = static_cast<gfx::TransformKeyframe&>(*keyframes.back());
+  for (const auto& [first, second] :
+       {std::pair{translate_z, rotate}, std::pair{rotate, translate_x},
+        std::pair{translate_x, rotate}, std::pair{rotate, zero_rotation}}) {
+    gfx::TransformOperations rejected;
+    rejected.Append(first);
+    rejected.Append(second);
+    last_frame.SetResolvedValue(std::move(rejected));
+    EXPECT_EQ(EvaluateAnimationBackend(request, capabilities).fallback_reason,
+              AnimationFallbackReason::kUnsupportedValue);
+  }
+  request.kind = gfx::AnimationKind::kKeyframe;
+  EXPECT_TRUE(EvaluateAnimationBackend(request, capabilities).CanRun());
+}
+
+TEST(AnimationBackendEvaluatorTest, IOSTransitionsWithRepeatedScaleStayInCore) {
+  gfx::TransformOperations start;
+  start.AppendScale(0.5f, 0.5f);
+  start.AppendScale(2.f, 2.f);
+  gfx::TransformOperations end;
+  end.AppendScale(2.f, 2.f);
+  end.AppendScale(0.5f, 0.5f);
+  auto keyframes = MakeTransformKeyframes(std::move(start), std::move(end));
+  auto request = MakeRequest(keyframes, gfx::AnimationPropertyType::kTransform);
+  const auto& capabilities = gfx::GetIOSAnimationBackendCapabilities();
+  EXPECT_TRUE(EvaluateAnimationBackend(request, capabilities).CanRun());
+  request.kind = gfx::AnimationKind::kTransition;
+  EXPECT_EQ(EvaluateAnimationBackend(request, capabilities).fallback_reason,
+            AnimationFallbackReason::kUnsupportedValue);
+}
+
 TEST(AnimationBackendEvaluatorTest, IOSChecksMatrixDimensionCapability) {
   std::array<float, 16> identity = {1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f,
                                     0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f,
