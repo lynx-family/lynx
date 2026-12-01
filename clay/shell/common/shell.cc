@@ -14,7 +14,6 @@
 #include <utility>
 #include <vector>
 
-#include "base/include/fml/make_copyable.h"
 #include "base/include/fml/message_loop.h"
 #include "base/include/fml/time/time_delta.h"
 #include "base/include/fml/unique_fd.h"
@@ -77,6 +76,28 @@
 namespace clay {
 
 namespace {
+
+using EngineAction = void (*)(Engine&);
+
+void PostEngineAction(const fml::RefPtr<fml::TaskRunner>& runner,
+                      fml::WeakPtr<Engine> engine, EngineAction action) {
+  runner->PostTask([engine = std::move(engine), action] {
+    if (engine) {
+      action(*engine);
+    }
+  });
+}
+
+void RunOrPostEngineAction(const fml::RefPtr<fml::TaskRunner>& runner,
+                           fml::WeakPtr<Engine> engine, EngineAction action) {
+  if (runner->RunsTasksOnCurrentThread()) {
+    if (engine) {
+      action(*engine);
+    }
+  } else {
+    PostEngineAction(runner, std::move(engine), action);
+  }
+}
 
 class AwaitFirstFrameState
     : public std::enable_shared_from_this<AwaitFirstFrameState> {
@@ -217,7 +238,7 @@ std::unique_ptr<Shell> Shell::CreateShellOnPlatformThread(
     std::shared_ptr<clay::ServiceManager> service_manager,
     const std::shared_ptr<ResourceCacheLimitCalculator>&
         resource_cache_limit_calculator,
-    const TaskRunners& task_runners, Settings settings,
+    const TaskRunners& task_runners, Settings& settings,
     const Shell::CreateCallback<PlatformView>& on_create_platform_view,
     const Shell::CreateCallbackFnPtr<Rasterizer>& on_create_rasterizer,
     const Shell::EngineCreateCallback& on_create_engine, bool is_gpu_disabled) {
@@ -254,8 +275,8 @@ std::unique_ptr<Shell> Shell::CreateShellOnPlatformThread(
   auto engine_future = engine_promise.get_future();
   fml::TaskRunner::RunNowOrPostTask(
       shell->GetTaskRunners().GetUITaskRunner(),
-      fml::MakeCopyable([shell = shell.get(), service_manager, &engine_promise,
-                         unref_queue, &on_create_engine]() mutable {
+      [shell = shell.get(), service_manager, &engine_promise, unref_queue,
+       &on_create_engine]() mutable {
         TRACE_EVENT("clay", "ShellSetupUISubsystem");
         const auto& task_runners = shell->GetTaskRunners();
 
@@ -264,7 +285,7 @@ std::unique_ptr<Shell> Shell::CreateShellOnPlatformThread(
                              shell->GetSettings(), unref_queue, shell);
 
         engine_promise.set_value(std::move(engine));
-      }));
+      });
 
   fml::TaskRunner::RunNowOrPostTask(shell->GetTaskRunners().GetIOTaskRunner(),
                                     []() {
@@ -317,13 +338,12 @@ std::unique_ptr<Shell> Shell::CreateShellOnPlatformThread(
 
   fml::TaskRunner::RunNowOrPostTask(
       shell->GetTaskRunners().GetUITaskRunner(),
-      fml::MakeCopyable([service_manager, engine = shell->GetEngine(),
-                         unref_queue]() mutable {
+      [service_manager, engine = shell->GetEngine(), unref_queue]() mutable {
         if (engine) {
           service_manager->Attach<clay::Owner::kUI>(
               clay::UIServiceContext{.engine = engine.get()});
         }
-      }));
+      });
 
   return shell;
 }
@@ -333,7 +353,7 @@ std::unique_ptr<Shell> Shell::CreateWithSnapshot(
     const TaskRunners& task_runners,
     const std::shared_ptr<ResourceCacheLimitCalculator>&
         resource_cache_limit_calculator,
-    Settings settings,
+    Settings& settings,
     const Shell::CreateCallback<PlatformView>& on_create_platform_view,
     const Shell::CreateCallbackFnPtr<Rasterizer>& on_create_rasterizer,
     const Shell::EngineCreateCallback& on_create_engine, bool is_gpu_disabled) {
@@ -352,30 +372,19 @@ std::unique_ptr<Shell> Shell::CreateWithSnapshot(
     return nullptr;
   }
 
-  fml::AutoResetWaitableEvent latch;
   std::unique_ptr<Shell> shell;
   auto platform_task_runner = task_runners.GetPlatformTaskRunner();
-  fml::TaskRunner::RunNowOrPostTask(
-      platform_task_runner,
-      fml::MakeCopyable([service_manager, &latch,                            //
-                         &shell,                                             //
-                         resource_cache_limit_calculator,                    //
-                         task_runners = task_runners,                        //
-                         settings = settings,                                //
-                         on_create_platform_view = on_create_platform_view,  //
-                         on_create_rasterizer = on_create_rasterizer,        //
-                         on_create_engine = on_create_engine,
-                         is_gpu_disabled]() mutable {
-        shell = CreateShellOnPlatformThread(service_manager,
-                                            resource_cache_limit_calculator,  //
-                                            task_runners,                     //
-                                            settings,                         //
-                                            on_create_platform_view,          //
-                                            on_create_rasterizer,             //
-                                            on_create_engine, is_gpu_disabled);
-        latch.Signal();
-      }));
-  latch.Wait();
+  // The platform task finishes before this call returns. Borrow our settings
+  // snapshot instead of copying its strings and callbacks into the task.
+  platform_task_runner->PostSyncTask(
+      [&shell, &settings, service_manager, resource_cache_limit_calculator,
+       task_runners, on_create_platform_view, on_create_rasterizer,
+       on_create_engine, is_gpu_disabled] {
+        shell = CreateShellOnPlatformThread(
+            service_manager, resource_cache_limit_calculator, task_runners,
+            settings, on_create_platform_view, on_create_rasterizer,
+            on_create_engine, is_gpu_disabled);
+      });
 #if defined(OS_ANDROID)
   shell->SetUpMemoryPressureListener();
 #endif
@@ -469,23 +478,23 @@ Shell::~Shell() {
 
   fml::TaskRunner::RunNowOrPostTask(
       task_runners_.GetPlatformTaskRunner(),
-      fml::MakeCopyable(
-          [platform_view = platform_view_.get(), &platform_latch]() mutable {
-            if (platform_view) {
-              platform_view->ReleasePlatformInstanceManager();
-            }
-            platform_latch.Signal();
-          }));
+
+      [platform_view = platform_view_.get(), &platform_latch]() mutable {
+        if (platform_view) {
+          platform_view->ReleasePlatformInstanceManager();
+        }
+        platform_latch.Signal();
+      });
   platform_latch.Wait();
 
   fml::TaskRunner::RunNowOrPostTask(
       task_runners_.GetUITaskRunner(),
-      fml::MakeCopyable([service_manager = service_manager_,
-                         engine = std::move(engine_), &ui_latch]() mutable {
+      [service_manager = service_manager_, engine = std::move(engine_),
+       &ui_latch]() mutable {
         service_manager->Detach<clay::Owner::kUI>();
         engine.reset();
         ui_latch.Signal();
-      }));
+      });
   ui_latch.Wait();
 
   std::optional<std::promise<void>> raster_thread_promise;
@@ -527,13 +536,12 @@ Shell::~Shell() {
   // example, the NSOpenGLContext on the Mac.
   fml::TaskRunner::RunNowOrPostTask(
       task_runners_.GetPlatformTaskRunner(),
-      fml::MakeCopyable([service_manager = service_manager_,
-                         platform_view = std::move(platform_view_),
-                         &platform_latch]() mutable {
+      [service_manager = service_manager_,
+       platform_view = std::move(platform_view_), &platform_latch]() mutable {
         service_manager->Detach<clay::Owner::kPlatform>();
         platform_view.reset();
         platform_latch.Signal();
-      }));
+      });
   platform_latch.Wait();
 }
 
@@ -555,7 +563,7 @@ std::unique_ptr<Shell> Shell::Spawn(
   settings.custom_vsync_request = std::move(custom_vsync_request);
   std::unique_ptr<Shell> result = CreateWithSnapshot(
       service_manager, task_runners_, resource_cache_limit_calculator_,
-      std::move(settings), on_create_platform_view, on_create_rasterizer,
+      settings, on_create_platform_view, on_create_rasterizer,
       [engine = this->engine_.get()](
           std::shared_ptr<clay::ServiceManager> service_manager,
           TaskRunners task_runners, Settings settings,
@@ -725,12 +733,8 @@ fml::WeakPtr<PlatformView> Shell::GetPlatformView() {
 void Shell::OnPlatformViewCreated() {
   TRACE_EVENT("clay", "Shell::OnPlatformViewCreated");
 
-  fml::TaskRunner::RunNowOrPostTask(task_runners_.GetUITaskRunner(),
-                                    [engine = engine_->GetWeakPtr()] {
-                                      if (engine) {
-                                        engine->OnPlatformViewCreated();
-                                      }
-                                    });
+  RunOrPostEngineAction(task_runners_.GetUITaskRunner(), engine_->GetWeakPtr(),
+                        [](Engine& engine) { engine.OnPlatformViewCreated(); });
 
   SetupOutputSurface(false);
 }
@@ -830,11 +834,8 @@ void Shell::OnPlatformViewSurfaceDestroyed() {
   rasterizer_service_.Act([waiting_for_first_frame = waiting_for_first_frame_](
                               auto&) { waiting_for_first_frame->store(true); });
 
-  task_runners_.GetUITaskRunner()->PostTask([engine = engine_->GetWeakPtr()]() {
-    if (engine) {
-      engine->OnOutputSurfaceDestroyed();
-    }
-  });
+  PostEngineAction(task_runners_.GetUITaskRunner(), engine_->GetWeakPtr(),
+                   [](Engine& engine) { engine.OnOutputSurfaceDestroyed(); });
 }
 
 // |PlatformView::Delegate|
@@ -848,11 +849,8 @@ void Shell::OnPlatformViewDestroyed() {
   raster_frame_service.Act(
       [](auto& impl) { impl.SetOutputSurfaceValid(false); });
 
-  task_runners_.GetUITaskRunner()->PostTask([engine = engine_->GetWeakPtr()]() {
-    if (engine) {
-      engine->OnOutputSurfaceDestroyed();
-    }
-  });
+  PostEngineAction(task_runners_.GetUITaskRunner(), engine_->GetWeakPtr(),
+                   [](Engine& engine) { engine.OnOutputSurfaceDestroyed(); });
 
   rasterizer_service_.Act(
       [waiting_for_first_frame = waiting_for_first_frame_](auto& impl) {
@@ -867,11 +865,8 @@ void Shell::OnPlatformViewScheduleFrame() {
   FML_DCHECK(is_setup_);
   FML_DCHECK(task_runners_.GetPlatformTaskRunner()->RunsTasksOnCurrentThread());
 
-  task_runners_.GetUITaskRunner()->PostTask([engine = engine_->GetWeakPtr()]() {
-    if (engine) {
-      engine->ScheduleFrame();
-    }
-  });
+  PostEngineAction(task_runners_.GetUITaskRunner(), engine_->GetWeakPtr(),
+                   [](Engine& engine) { engine.ScheduleFrame(); });
 }
 
 // |PlatformView::Delegate|
@@ -963,25 +958,25 @@ void Shell::OnPlatformViewDispatchKeyEvent(
     std::function<void(bool /* handled */)> callback) {
   FML_DCHECK(task_runners_.GetPlatformTaskRunner()->RunsTasksOnCurrentThread());
 
-  task_runners_.GetUITaskRunner()->PostTask(fml::MakeCopyable(
+  task_runners_.GetUITaskRunner()->PostTask(
       [engine = engine_->GetWeakPtr(), event = std::move(key_event),
        callback = std::move(callback)]() mutable {
         if (engine) {
           engine->DispatchKeyEvent(std::move(event), std::move(callback));
         }
-      }));
+      });
 }
 
 void Shell::OnPlatformViewSendKeyboardEvent(
     std::unique_ptr<clay::KeyEvent> key_event) {
   FML_DCHECK(task_runners_.GetPlatformTaskRunner()->RunsTasksOnCurrentThread());
 
-  task_runners_.GetUITaskRunner()->PostTask(fml::MakeCopyable(
+  task_runners_.GetUITaskRunner()->PostTask(
       [engine = engine_->GetWeakPtr(), event = std::move(key_event)]() mutable {
         if (engine) {
           engine->SendKeyboardEvent(std::move(event));
         }
-      }));
+      });
 }
 
 void Shell::OnPlatformViewPerformEditorAction(
@@ -1011,25 +1006,15 @@ void Shell::OnPlatformViewDeleteSurroundingText(int before_length,
 void Shell::OnPlatformViewOnEnterForeground() {
   FML_DCHECK(task_runners_.GetPlatformTaskRunner()->RunsTasksOnCurrentThread());
 
-  fml::TaskRunner::RunNowOrPostTask(task_runners_.GetUITaskRunner(),
-                                    [engine = engine_->GetWeakPtr()] {
-                                      if (!engine) {
-                                        return;
-                                      }
-                                      engine->OnEnterForeground();
-                                    });
+  RunOrPostEngineAction(task_runners_.GetUITaskRunner(), engine_->GetWeakPtr(),
+                        [](Engine& engine) { engine.OnEnterForeground(); });
 }
 
 void Shell::OnPlatformViewOnEnterBackground() {
   FML_DCHECK(task_runners_.GetPlatformTaskRunner()->RunsTasksOnCurrentThread());
 
-  fml::TaskRunner::RunNowOrPostTask(task_runners_.GetUITaskRunner(),
-                                    [engine = engine_->GetWeakPtr()] {
-                                      if (!engine) {
-                                        return;
-                                      }
-                                      engine->OnEnterBackground();
-                                    });
+  RunOrPostEngineAction(task_runners_.GetUITaskRunner(), engine_->GetWeakPtr(),
+                        [](Engine& engine) { engine.OnEnterBackground(); });
 }
 
 void Shell::OnPlatformViewSetDefaultFocusRingEnabled(bool enable) {
@@ -1340,20 +1325,19 @@ void Shell::ScreenshotAsync(ScreenshotData::ScreenshotType screenshot_type,
       if (state->done.exchange(true)) {
         return;
       }
-      raster_task_runner->PostTask(
-          fml::MakeCopyable([state, weak_rasterizer, screenshot_type,
-                             background_color]() mutable {
-            ScreenshotData result;
-            if (weak_rasterizer) {
-              result = weak_rasterizer->ScreenshotLastLayerTree(
-                  screenshot_type, false, background_color);
-            }
-            state->platform_task_runner->PostTask(fml::MakeCopyable(
-                [state, result = std::move(result)]() mutable {
-                  state->callback(std::move(result));
-                  state->screenshot->store(true);
-                }));
-          }));
+      raster_task_runner->PostTask([state, weak_rasterizer, screenshot_type,
+                                    background_color]() mutable {
+        ScreenshotData result;
+        if (weak_rasterizer) {
+          result = weak_rasterizer->ScreenshotLastLayerTree(
+              screenshot_type, false, background_color);
+        }
+        state->platform_task_runner->PostTask(
+            [state, result = std::move(result)]() mutable {
+              state->callback(std::move(result));
+              state->screenshot->store(true);
+            });
+      });
     };
 
     uint64_t callback_id = 0;
@@ -1364,26 +1348,25 @@ void Shell::ScreenshotAsync(ScreenshotData::ScreenshotType screenshot_type,
       return;
     }
 
-    ui_task_runner->PostTask(fml::MakeCopyable(
-        [engine, weak_rasterizer, callback_id, raster_task_runner]() mutable {
-          if (engine) {
-            engine->ForceBeginFrame(
-                [weak_rasterizer, callback_id, raster_task_runner]() mutable {
-                  raster_task_runner->PostTask([weak_rasterizer, callback_id] {
-                    if (weak_rasterizer) {
-                      weak_rasterizer->CompleteNextFrameSnapshotCallback(
-                          callback_id);
-                    }
-                  });
-                });
-          } else {
-            raster_task_runner->PostTask([weak_rasterizer, callback_id] {
-              if (weak_rasterizer) {
-                weak_rasterizer->CompleteNextFrameSnapshotCallback(callback_id);
-              }
-            });
+    ui_task_runner->PostTask([engine, weak_rasterizer, callback_id,
+                              raster_task_runner]() mutable {
+      if (engine) {
+        engine->ForceBeginFrame([weak_rasterizer, callback_id,
+                                 raster_task_runner]() mutable {
+          raster_task_runner->PostTask([weak_rasterizer, callback_id] {
+            if (weak_rasterizer) {
+              weak_rasterizer->CompleteNextFrameSnapshotCallback(callback_id);
+            }
+          });
+        });
+      } else {
+        raster_task_runner->PostTask([weak_rasterizer, callback_id] {
+          if (weak_rasterizer) {
+            weak_rasterizer->CompleteNextFrameSnapshotCallback(callback_id);
           }
-        }));
+        });
+      }
+    });
   });
 }
 
@@ -1493,13 +1476,12 @@ void Shell::OnDisplayUpdates(DisplayUpdateType update_type,
 }
 
 void Shell::OnPostInvalidate(bool is_raster_frame) {
-  fml::TaskRunner::RunNowOrPostTask(
-      GetTaskRunners().GetPlatformTaskRunner(),
-      fml::MakeCopyable([weak = weak_platform_view_]() mutable {
-        if (weak) {
-          weak->PostInvalidate();
-        }
-      }));
+  fml::TaskRunner::RunNowOrPostTask(GetTaskRunners().GetPlatformTaskRunner(),
+                                    [weak = weak_platform_view_]() mutable {
+                                      if (weak) {
+                                        weak->PostInvalidate();
+                                      }
+                                    });
 }
 
 const std::weak_ptr<VsyncWaiter> Shell::GetVsyncWaiter() const {

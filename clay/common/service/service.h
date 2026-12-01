@@ -344,7 +344,7 @@ class Actor : public std::enable_shared_from_this<Actor<ImplPtr>> {
   }
 
   Actor(std::shared_ptr<ServiceTaskRunners> task_runners, ImplPtr impl)
-      : task_runners_(task_runners),
+      : task_runners_(std::move(task_runners)),
         impl_(std::make_unique<ImplPtr>(std::move(impl))) {}
 
   template <Owner get_owner, typename I = Impl,
