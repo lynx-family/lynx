@@ -5,7 +5,9 @@
 #include "clay/ui/event/key_code_converter.h"
 
 #include <algorithm>
+#include <iterator>
 #include <sstream>
+#include <string_view>
 #include <utility>
 
 #include "clay/ui/event/key_codes.h"
@@ -17,7 +19,7 @@ using namespace keycodes;  // NOLINT
 namespace {  // anonymous namespace to force internal linkage
 
 // Keep this table sorted by logical key for binary search.
-constexpr std::pair<uint64_t, const char*> logical_key2web_key[] = {
+constexpr std::pair<uint64_t, std::string_view> kWebKeys[] = {
     // translate from kWebToLogicalKey
     {0x00100000001, "Unidentified"},
     {0x00100000008, "Backspace"},
@@ -331,19 +333,77 @@ constexpr std::pair<uint64_t, const char*> logical_key2web_key[] = {
     {kLogicalMetaRight, "Meta"},
 };
 
+// Key codes occur in contiguous runs. Only the first code of each run and
+// offsets into a single name pool are needed at runtime. Adjacent offsets
+// delimit each name, so the pool needs neither pointers nor terminators.
+constexpr size_t CountRuns() {
+  size_t runs = 1;
+  for (size_t i = 1; i < std::size(kWebKeys); ++i) {
+    if (kWebKeys[i].first != kWebKeys[i - 1].first + 1) ++runs;
+  }
+  return runs;
+}
+
+constexpr size_t NameBytes() {
+  size_t bytes = 0;
+  for (const auto& entry : kWebKeys) bytes += entry.second.size();
+  return bytes;
+}
+
+struct KeyNames {
+  struct Run {
+    uint64_t key;
+    uint16_t first;
+    uint16_t count;
+  };
+  Run runs[CountRuns()] = {};
+  uint16_t offsets[std::size(kWebKeys) + 1] = {};
+  char names[NameBytes()] = {};
+
+  constexpr KeyNames() {
+    size_t run = 0;
+    size_t pos = 0;
+    for (size_t i = 0; i < std::size(kWebKeys); ++i) {
+      const auto& entry = kWebKeys[i];
+      if (i && entry.first != kWebKeys[i - 1].first + 1) ++run;
+      if (!runs[run].count) {
+        runs[run].key = entry.first;
+        runs[run].first = static_cast<uint16_t>(i);
+      }
+      ++runs[run].count;
+      offsets[i] = static_cast<uint16_t>(pos);
+      for (char c : entry.second) names[pos++] = c;
+    }
+    offsets[std::size(kWebKeys)] = static_cast<uint16_t>(pos);
+  }
+};
+
+static_assert(NameBytes() <= UINT16_MAX && std::size(kWebKeys) <= UINT16_MAX);
+static_assert(
+    [] {
+      for (size_t i = 1; i < std::size(kWebKeys); ++i) {
+        if (kWebKeys[i - 1].first >= kWebKeys[i].first) return false;
+      }
+      return true;
+    }(),
+    "Logical keys must be unique and sorted");
+constexpr KeyNames kNames;
+
 }  // namespace
 
 std::string KeyCodeConverter::ConvertToWebKey(LogicalKeyboardKey key_code,
                                               const std::string& character) {
   uint64_t logical = static_cast<uint64_t>(key_code);
-  const auto* end = logical_key2web_key + sizeof(logical_key2web_key) /
-                                              sizeof(logical_key2web_key[0]);
-  const auto* entry =
-      std::lower_bound(logical_key2web_key, end, logical,
-                       [](const std::pair<uint64_t, const char*>& entry,
-                          uint64_t key) { return entry.first < key; });
-  if (entry != end && entry->first == logical) {
-    return entry->second;
+  if (logical >= kNames.runs[0].key) {
+    const auto* run = std::prev(std::upper_bound(
+        std::begin(kNames.runs), std::end(kNames.runs), logical,
+        [](uint64_t key, const KeyNames::Run& r) { return key < r.key; }));
+    const auto index = logical - run->key;
+    if (index < run->count) {
+      const auto i = run->first + index;
+      return std::string(kNames.names + kNames.offsets[i],
+                         kNames.offsets[i + 1] - kNames.offsets[i]);
+    }
   }
   if (!character.empty()) {  // visual characters
     return character;
