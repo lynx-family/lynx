@@ -6,6 +6,7 @@
 #define CLAY_UI_SEMANTICS_SEMANTICS_UPDATE_BUILDER_H_
 
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "clay/gfx/geometry/float_rect.h"
@@ -31,6 +32,7 @@ class SemanticsUpdateBuilder {
                   const std::vector<int>& children_in_hittest_order);
 
   const SemanticsUpdateNodes& GetSemanticsNodeUpdates() const { return nodes_; }
+  SemanticsUpdateNodes TakeSemanticsNodeUpdates() { return std::move(nodes_); }
 
  private:
   SemanticsUpdateNodes nodes_;

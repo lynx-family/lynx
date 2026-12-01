@@ -42,7 +42,7 @@ class IntersectionObserverManager {
   bool TryReconcileLargeExposureTargetAfterLayout(BaseView* view);
 
   void RemoveExposeObserver(BaseView* view);
-  bool UpdateExposeData(const char* attr_key, const clay::Value& value,
+  bool UpdateExposeData(KeywordID kw, const clay::Value& value,
                         BaseView* target_view);
   bool HasExposeObserver(BaseView* view);
 

@@ -9,7 +9,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
-#include <list>
 #include <memory>
 #include <unordered_map>
 #include <unordered_set>
@@ -90,6 +89,25 @@
 namespace clay {
 
 namespace {
+
+void VisitPageBreadthFirst(PageView& page,
+                           void (*visit)(PageView&, BaseView&)) {
+  // Snapshot each view's children before notifying it: callbacks can change
+  // the tree. Keep only the current and next levels, including for deep pages.
+  std::vector<BaseView*> pending(page.GetChildren());
+  visit(page, page);
+  while (!pending.empty()) {
+    const auto count = pending.size();
+    for (size_t i = 0; i < count; ++i) {
+      BaseView* view = pending[i];
+      for (auto* child : view->GetChildren()) {
+        pending.push_back(child);
+      }
+      visit(page, *view);
+    }
+    pending.erase(pending.begin(), pending.begin() + count);
+  }
+}
 
 class MeaningfulPaintingAreaCollector {
  public:
@@ -239,25 +257,6 @@ bool CanDeferTapMovement(BaseView* target) {
     }
   }
   return has_tap_event;
-}
-
-clay::Value CreateExposeArray(
-    ExposureDataList& data_arr,
-    std::vector<fml::WeakPtr<BaseView>>& data_set_arr) {
-  clay::Value::Array wrapper_array(data_arr.size());
-  for (size_t i = 0; i < data_arr.size() && i < data_set_arr.size(); i++) {
-    auto& exposure_event = *data_arr[i];
-    BaseView* data_set_owner = data_set_arr[i].get();
-    if (data_set_owner) {
-      const auto& data_set = data_set_owner->GetDataSet();
-      exposure_event["dataset"] = CloneClayValue(data_set);
-      exposure_event["dataSet"] = CloneClayValue(data_set);
-    }
-    wrapper_array[i] = clay::Value(std::move(exposure_event));
-  }
-  data_arr.clear();
-  data_set_arr.clear();
-  return clay::Value(std::move(wrapper_array));
 }
 
 static constexpr int64_t kEventStateUpdateDelayTime = 1000;
@@ -472,8 +471,8 @@ void PageView::OnDestroy() {
   mouse_region_manager_->Reset();
 #endif
   image_resource_fetcher_ = nullptr;
-  exposure_event_arr_.clear();
-  disexposure_event_arr_.clear();
+  exposure_batch_.Clear();
+  disexposure_batch_.Clear();
   overlay_manager_ = nullptr;
 }
 
@@ -742,15 +741,13 @@ void PageView::SetRenderDelegate(RenderDelegate* delegate) {
 
 void PageView::SendGlobalExposureEvent() {
   if (event_delegate_) {
-    if (!exposure_event_arr_.empty()) {
-      auto params =
-          CreateExposeArray(exposure_event_arr_, exposure_event_data_set_);
-      event_delegate_->OnSendGlobalEvent("exposure", std::move(params));
+    if (!exposure_batch_.events.empty()) {
+      event_delegate_->OnSendGlobalEvent("exposure",
+                                         exposure_batch_.TakeEvents());
     }
-    if (!disexposure_event_arr_.empty()) {
-      auto params = CreateExposeArray(disexposure_event_arr_,
-                                      disexposure_event_data_set_);
-      event_delegate_->OnSendGlobalEvent("disexposure", std::move(params));
+    if (!disexposure_batch_.events.empty()) {
+      event_delegate_->OnSendGlobalEvent("disexposure",
+                                         disexposure_batch_.TakeEvents());
     }
   }
 }
@@ -943,7 +940,7 @@ void PageView::FlushSemantics() {
         if (node->IsAccessibilityElement()) {
           node_to_process.insert(node);
         }
-        node->VisitChildren([&node_to_process](BaseView* child_view) {
+        node->VisitDescendants([&node_to_process](BaseView* child_view) {
           if (child_view && child_view->attach_to_tree() &&
               child_view->IsAccessibilityElement()) {
             node_to_process.insert(child_view);
@@ -1370,25 +1367,13 @@ void PageView::SuppressTapForFlingStop(const PointerEvent& event) {
 }
 
 void PageView::DispatchEnterForeground() {
-  std::list<BaseView*> to_visit{this};
-  while (!to_visit.empty()) {
-    BaseView* cur = to_visit.front();
-    to_visit.pop_front();
-    to_visit.insert(to_visit.end(), cur->GetChildren().begin(),
-                    cur->GetChildren().end());
-    cur->OnEnterForeground();
-  }
+  VisitPageBreadthFirst(
+      *this, [](PageView&, BaseView& view) { view.OnEnterForeground(); });
 }
 
 void PageView::DispatchEnterBackground() {
-  std::list<BaseView*> to_visit{this};
-  while (!to_visit.empty()) {
-    BaseView* cur = to_visit.front();
-    to_visit.pop_front();
-    to_visit.insert(to_visit.end(), cur->GetChildren().begin(),
-                    cur->GetChildren().end());
-    cur->OnEnterBackground();
-  }
+  VisitPageBreadthFirst(
+      *this, [](PageView&, BaseView& view) { view.OnEnterBackground(); });
 }
 
 void PageView::ReportTopViewRawEvents(const std::vector<PointerEvent>& events) {
@@ -2227,16 +2212,11 @@ void PageView::UnRegisterUploadTask() {
 }
 
 void PageView::DispatchViewportMetricsUpdate() {
-  std::list<BaseView*> to_visit{this};
-  while (!to_visit.empty()) {
-    BaseView* cur = to_visit.front();
-    to_visit.pop_front();
-    to_visit.insert(to_visit.end(), cur->GetChildren().begin(),
-                    cur->GetChildren().end());
-    cur->OnViewportMetricsUpdated(physical_size_.width(),
-                                  physical_size_.height(),
-                                  metrics_.device_pixel_ratio);
-  }
+  VisitPageBreadthFirst(*this, [](PageView& page, BaseView& view) {
+    view.OnViewportMetricsUpdated(page.physical_size_.width(),
+                                  page.physical_size_.height(),
+                                  page.metrics_.device_pixel_ratio);
+  });
   if (event_delegate_) {
     event_delegate_->OnViewportMetricsChanged(
         metrics_.device_pixel_ratio, metrics_.device_density_dpi, size_.width(),
@@ -2260,6 +2240,19 @@ void PageView::SetKeyframesData(const Value& keyframes_value) {
     }
 
     KeyframesMap keyframes_map;
+    FloatKeyframeSet* opacity = nullptr;
+    ColorKeyframeSet* foreground = nullptr;
+    ColorKeyframeSet* background = nullptr;
+    RawTransformKeyframeSet* transform = nullptr;
+    FilterKeyframeSet* filter = nullptr;
+    BoxShadowKeyframeSet* shadow = nullptr;
+    // Keep the first-seen insertion order. Later offsets can append to the
+    // map-owned set without looking up the same property again.
+    auto retain = [&keyframes_map](auto owned) {
+      auto* set = owned.get();
+      keyframes_map[set->Type()] = std::move(owned);
+      return set;
+    };
     const auto& keyframes_map_val = keyframes_val.GetMap();
     for (const auto& kf : keyframes_map_val) {
       const std::string& fraction_str = kf.first;
@@ -2277,94 +2270,53 @@ void PageView::SetKeyframesData(const Value& keyframes_value) {
         auto kw = GetKeywordID(prop_name);
         switch (kw) {
           case KeywordID::kOpacity: {
-            auto it = keyframes_map.find(ClayAnimationPropertyType::kOpacity);
-            if (it == keyframes_map.end()) {
-              it = keyframes_map
-                       .try_emplace(ClayAnimationPropertyType::kOpacity,
-                                    FloatKeyframeSet::Create(
-                                        ClayAnimationPropertyType::kOpacity))
-                       .first;
+            if (!opacity) {
+              opacity = retain(FloatKeyframeSet::Create(
+                  ClayAnimationPropertyType::kOpacity));
             }
-            auto* float_set = static_cast<FloatKeyframeSet*>(it->second.get());
             auto keyframe = FloatKeyframe::Create(keyframe_time);
             keyframe->SetValue(static_cast<float>(prop_value.GetDouble()));
-            float_set->AddKeyframe(std::move(keyframe));
+            opacity->AddKeyframe(std::move(keyframe));
             break;
           }
-          case KeywordID::kBackgroundColor: {
-            auto it =
-                keyframes_map.find(ClayAnimationPropertyType::kBackgroundColor);
-            if (it == keyframes_map.end()) {
-              it = keyframes_map
-                       .try_emplace(
-                           ClayAnimationPropertyType::kBackgroundColor,
-                           ColorKeyframeSet::Create(
-                               ClayAnimationPropertyType::kBackgroundColor))
-                       .first;
-            }
-            auto* color_set = static_cast<ColorKeyframeSet*>(it->second.get());
-            auto keyframe = ColorKeyframe::Create(keyframe_time);
-            keyframe->SetValue(prop_value.GetUint());
-            color_set->AddKeyframe(std::move(keyframe));
-            break;
-          }
+          case KeywordID::kBackgroundColor:
           case KeywordID::kColor: {
-            auto it = keyframes_map.find(ClayAnimationPropertyType::kColor);
-            if (it == keyframes_map.end()) {
-              it = keyframes_map
-                       .try_emplace(ClayAnimationPropertyType::kColor,
-                                    ColorKeyframeSet::Create(
-                                        ClayAnimationPropertyType::kColor))
-                       .first;
+            auto type = kw == KeywordID::kColor
+                            ? ClayAnimationPropertyType::kColor
+                            : ClayAnimationPropertyType::kBackgroundColor;
+            auto& color_set = kw == KeywordID::kColor ? foreground : background;
+            if (!color_set) {
+              color_set = retain(ColorKeyframeSet::Create(type));
             }
-            auto* color_set = static_cast<ColorKeyframeSet*>(it->second.get());
             auto keyframe = ColorKeyframe::Create(keyframe_time);
             keyframe->SetValue(prop_value.GetUint());
             color_set->AddKeyframe(std::move(keyframe));
             break;
           }
           case KeywordID::kTransform: {
-            auto it = keyframes_map.find(ClayAnimationPropertyType::kTransform);
-            if (it == keyframes_map.end()) {
-              it = keyframes_map
-                       .try_emplace(ClayAnimationPropertyType::kTransform,
-                                    RawTransformKeyframeSet::Create())
-                       .first;
+            if (!transform) {
+              transform = retain(RawTransformKeyframeSet::Create());
             }
-            auto* transform_set =
-                static_cast<RawTransformKeyframeSet*>(it->second.get());
             auto ops = ParseTransformRawValues(prop_value);
-            transform_set->AddKeyframe(
+            transform->AddKeyframe(
                 RawTransformKeyframe::Create(keyframe_time, ops));
             break;
           }
           case KeywordID::kFilter: {
-            auto it = keyframes_map.find(ClayAnimationPropertyType::kFilter);
-            if (it == keyframes_map.end()) {
-              it = keyframes_map
-                       .try_emplace(ClayAnimationPropertyType::kFilter,
-                                    FilterKeyframeSet::Create())
-                       .first;
+            if (!filter) {
+              filter = retain(FilterKeyframeSet::Create());
             }
-            auto* filter_set =
-                static_cast<FilterKeyframeSet*>(it->second.get());
             auto values = ParseFilterValues(prop_value);
-            filter_set->AddKeyframe(FilterKeyframe::Create(
+            filter->AddKeyframe(FilterKeyframe::Create(
                 keyframe_time, FilterOperations(values)));
             break;
           }
           case KeywordID::kBoxShadow: {
-            auto it = keyframes_map.find(ClayAnimationPropertyType::kBoxShadow);
-            if (it == keyframes_map.end()) {
-              it = keyframes_map
-                       .try_emplace(ClayAnimationPropertyType::kBoxShadow,
-                                    BoxShadowKeyframeSet::Create())
-                       .first;
+            if (!shadow) {
+              shadow = retain(BoxShadowKeyframeSet::Create());
             }
-            auto* shadow_set =
-                static_cast<BoxShadowKeyframeSet*>(it->second.get());
             auto values = ParseBoxShadowValues(prop_value);
-            shadow_set->AddKeyframe(BoxShadowKeyframe::Create(
+            shadow->AddKeyframe(BoxShadowKeyframe::Create(
                 keyframe_time, BoxShadowOperations(values)));
             break;
           }
@@ -2573,26 +2525,38 @@ void PageView::ResetPageView(bool recycle) {
     image_resource_fetcher_ = nullptr;
   }
 
-  exposure_event_arr_.clear();
-  disexposure_event_arr_.clear();
+  exposure_batch_.Clear();
+  disexposure_batch_.Clear();
   if (default_background_color_) {
     SetBackgroundColor(*default_background_color_);
   }
   RequestPaintBase();
 }
 
-void PageView::AddGlobalExposureEvent(bool exposure,
-                                      std::unique_ptr<clay::Value::Map> params,
-                                      BaseView* view) {
-  if (exposure) {
-    // should keep following vector size equal
-    exposure_event_arr_.emplace_back(std::move(params));
-    exposure_event_data_set_.push_back(view->GetWeakPtr());
-  } else {
-    // should keep following vector size equal
-    disexposure_event_arr_.emplace_back(std::move(params));
-    disexposure_event_data_set_.push_back(view->GetWeakPtr());
+void PageView::ExposureBatch::Clear() {
+  events.clear();
+  owners.clear();
+}
+
+clay::Value PageView::ExposureBatch::TakeEvents() {
+  FML_DCHECK(events.size() == owners.size());
+  for (size_t i = 0; i < events.size(); ++i) {
+    if (auto* view = owners[i].get()) {
+      auto& params = events[i].GetMap();
+      params["dataset"] = CloneClayValue(view->GetDataSet());
+      params["dataSet"] = CloneClayValue(view->GetDataSet());
+    }
   }
+  clay::Value result(std::move(events));
+  Clear();
+  return result;
+}
+
+void PageView::AddGlobalExposureEvent(bool exposure, clay::Value::Map params,
+                                      BaseView* view) {
+  auto& batch = exposure ? exposure_batch_ : disexposure_batch_;
+  batch.events.emplace_back(std::move(params));
+  batch.owners.push_back(view->GetWeakPtr());
 }
 
 void PageView::MoveWindow() {
