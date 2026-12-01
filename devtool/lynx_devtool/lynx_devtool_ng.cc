@@ -10,6 +10,7 @@
 #include "devtool/base_devtool/native/public/abstract_devtool.h"
 #include "devtool/lynx_devtool/agent/domain_agent/inspector_agent.h"
 #include "devtool/lynx_devtool/agent/domain_agent/inspector_animation_agent.h"
+#include "devtool/lynx_devtool/agent/domain_agent/inspector_bts_coverage_agent.h"
 #include "devtool/lynx_devtool/agent/domain_agent/inspector_component_agent.h"
 #include "devtool/lynx_devtool/agent/domain_agent/inspector_css_agent_ng.h"
 #include "devtool/lynx_devtool/agent/domain_agent/inspector_debugger_agent.h"
@@ -55,6 +56,8 @@
 namespace lynx {
 namespace devtool {
 static constexpr char kDomainKeyPrefix[] = "enable_cdp_domain_";
+static constexpr char kBtsCoverageDomainKey[] =
+    "enable_cdp_domain_bts_coverage";
 static constexpr char kTypeGetStopAtEntry[] = "GetStopAtEntry";
 static constexpr char kTypeSetStopAtEntry[] = "SetStopAtEntry";
 static constexpr char kTypeGetFetchDebugInfo[] = "GetFetchDebugInfo";
@@ -72,6 +75,9 @@ LynxDevToolNG::LynxDevToolNG(bool debuggable)
 
     global_dispatcher.RegisterAgent("HSR",
                                     std::make_unique<InspectorHSRAgent>());
+
+    // Hosts can enable DevTool after this one-time registration.
+    RegisterGlobalDomainAgents(global_dispatcher, kBtsCoverageDomainKey);
 
     if (lynx::tasm::LynxEnv::GetInstance().IsDevToolEnabled() ||
         lynx::tasm::LynxEnv::GetInstance().IsDebugModeEnabled()) {
@@ -140,6 +146,14 @@ void LynxDevToolNG::RegisterGlobalDomainAgents(
 void LynxDevToolNG::RegisterGlobalDomainAgents(
     DevToolMessageDispatcher& global_dispatcher,
     const std::string& domain_key) {
+  if (domain_key == kBtsCoverageDomainKey) {
+#if ENABLE_INSPECTOR
+    global_dispatcher.RegisterAgent(
+        "BtsCoverage", std::make_unique<InspectorBtsCoverageAgent>());
+#endif  // ENABLE_INSPECTOR
+    return;
+  }
+
   std::string domain_key_prefix(kDomainKeyPrefix);
   if (!domain_key.compare(domain_key_prefix + "tracing")) {
     global_dispatcher.RegisterAgent("Tracing",
