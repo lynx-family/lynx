@@ -40,6 +40,8 @@ export class WebViewParams {
 
   @Trace url: string = '';
   @Trace html: string = '';
+  @Trace horizontalScrollBarEnabled: boolean = false;
+  @Trace verticalScrollBarEnabled: boolean = false;
   ui: UIWebView;
 }
 
@@ -73,6 +75,10 @@ export abstract class LynxWebViewNodeController extends NodeController implement
   abstract reload(): void;
 
   abstract evaluateJavaScript(script: string): Promise<string>;
+
+  getWebViewParams(): WebViewParams {
+    return this.webviewParams;
+  }
 
   abstract makeWebViewNode(context: UIContext, javaScriptProxy: JavaScriptProxy,
     javaScriptOnDocumentEnd: Array<ScriptItem>): FrameNode | null;
@@ -165,6 +171,10 @@ struct LynxDefaultWebView {
       Web({ src: '', controller: this.initParams.nodeController.getController() })
         .attributeModifier(this.initParams.gestureModifier)
         .backgroundColor(Color.Transparent)
+        .horizontalScrollBarAccess(
+          this.initParams.nodeController.getWebViewParams().horizontalScrollBarEnabled)
+        .verticalScrollBarAccess(
+          this.initParams.nodeController.getWebViewParams().verticalScrollBarEnabled)
         .onControllerAttached(() => {
           this.initParams.nodeController.onControllerAttached()
         })
@@ -261,6 +271,7 @@ export class UIWebView extends UIBase {
     super.update(props);
     let urlChanged: boolean = false;
     let htmlChanged: boolean = false;
+    let scrollBarChanged: boolean = false;
     for (const entry of Object.entries(props)) {
       if (entry[0] == 'src') {
         this.webviewParams.url = entry[1] as string;
@@ -270,6 +281,18 @@ export class UIWebView extends UIBase {
         htmlChanged = true;
       } else if (entry[0] == 'enable-debug') {
         webview.WebviewController.setWebDebuggingAccess(entry[1] as boolean);
+      } else if (entry[0] == 'enable-horizontal-scroll-bar') {
+        const enabled = entry[1] as boolean;
+        if (this.webviewParams.horizontalScrollBarEnabled !== enabled) {
+          scrollBarChanged = true;
+        }
+        this.webviewParams.horizontalScrollBarEnabled = enabled;
+      } else if (entry[0] == 'enable-vertical-scroll-bar') {
+        const enabled = entry[1] as boolean;
+        if (this.webviewParams.verticalScrollBarEnabled !== enabled) {
+          scrollBarChanged = true;
+        }
+        this.webviewParams.verticalScrollBarEnabled = enabled;
       } else if (entry[0] == 'webview-type') {
         this.webviewType = entry[1] as string;
         if (this.webviewType !== 'default' && LynxWebViewService.has(this.webviewType)) {
@@ -290,6 +313,9 @@ export class UIWebView extends UIBase {
     if (this.attached) {
       if (urlChanged || htmlChanged) {
         this.updateSrc(urlChanged, this.webviewParams.url, this.webviewParams.html);
+      } else if (scrollBarChanged) {
+        // ArkWeb requires a refresh for dynamic scrollbar visibility changes to take effect.
+        this.webviewNodeController?.reload();
       }
     }
   }

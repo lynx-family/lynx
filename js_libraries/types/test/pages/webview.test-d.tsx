@@ -20,6 +20,12 @@ let a: unknown;
   <webview scroll-bar-enable={true} />;
   assertType<boolean | undefined>(a as IntrinsicElements['webview']['scroll-bar-enable']);
 
+  <webview enable-horizontal-scroll-bar={true} />;
+  assertType<boolean | undefined>(a as IntrinsicElements['webview']['enable-horizontal-scroll-bar']);
+
+  <webview enable-vertical-scroll-bar={true} />;
+  assertType<boolean | undefined>(a as IntrinsicElements['webview']['enable-vertical-scroll-bar']);
+
   <webview ios-hide-keyboard-accessory-view={true} />;
   assertType<boolean | undefined>(a as IntrinsicElements['webview']['ios-hide-keyboard-accessory-view']);
 

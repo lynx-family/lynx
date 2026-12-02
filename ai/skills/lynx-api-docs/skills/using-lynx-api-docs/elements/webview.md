@@ -82,6 +82,8 @@ The built-in default webview paths can render transparent page content where the
 | Prop | Platforms | What It Does |
 | --- | --- | --- |
 | `params` | Android, iOS | Passes loader-specific setup data; do not treat it as a portable content API |
+| `enable-horizontal-scroll-bar` | Android, iOS, Harmony | Toggles the horizontal scrollbar; defaults to `false` |
+| `enable-vertical-scroll-bar` | Android, iOS, Harmony | Toggles the vertical scrollbar; defaults to `false` |
 | `bounces` | iOS | Controls `WKWebView` bounce behavior |
 | `scroll-bar-enable` | iOS | Toggles both horizontal and vertical scroll indicators |
 | `ios-hide-keyboard-accessory-view` | iOS 13+, Lynx 4.3+ | Hides the system keyboard accessory view for the built-in loader; defaults to `false` |
