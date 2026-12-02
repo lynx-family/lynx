@@ -26,6 +26,7 @@ using Kind = InterceptKind;
 using Value = lepus::Value;
 BASE_STATIC_STRING_DECL(kKind, "kind");
 BASE_STATIC_STRING_DECL(kBytes, "bytes");
+BASE_STATIC_STRING_DECL(kSize, "size");
 BASE_STATIC_STRING_DECL(kSource, "source");
 BASE_STATIC_STRING_DECL(kArgs, "args");
 BASE_STATIC_STRING_DECL(kCallbacks, "callbacks");
@@ -39,12 +40,17 @@ BASE_STATIC_STRING_DECL(kMethods, "methods");
 BASE_STATIC_STRING_DECL(kUrl, "url");
 BASE_STATIC_STRING_DECL(kWidth, "width");
 BASE_STATIC_STRING_DECL(kHeight, "height");
+BASE_STATIC_STRING_DECL(kLynxViewConfig, "lynxViewConfig");
 
 enum class Action { kInvalid, kProceed, kMock, kNext };
 
-bool SupportsNext(Kind kind) {
+bool IsJsbKind(Kind kind) {
   return kind == Kind::kResolveModule || kind == Kind::kCall ||
          kind == Kind::kResult || kind == Kind::kCallback;
+}
+
+bool SupportsNext(Kind kind) {
+  return kind != Kind::kCreated && kind != Kind::kCount;
 }
 
 // Creation notifications are available in every domain. Decisions stay on
@@ -57,7 +63,7 @@ bool Accepts(Interceptor::Domain domain, Kind kind) {
              kind == Kind::kUpdateMetaData || kind == Kind::kUpdateViewport ||
              kind == Kind::kResourceFetch;
     case Interceptor::Domain::kBTS:
-      return SupportsNext(kind);
+      return IsJsbKind(kind);
     default:
       return false;
   }
@@ -82,14 +88,13 @@ Napi::Value MakeDecision(const Napi::CallbackInfo& info) {
 }
 
 Napi::Object CreateChain(Napi::Env env, Kind kind) {
-  static const char* actions[] = {"proceed", "mock"};
-  static const char* next = "next";
+  static const char* actions[] = {"proceed", "mock", "next"};
   auto chain = Napi::Object::New(env);
-  for (auto& action : actions) {
-    chain.Set(action, Napi::Function::New(env, MakeDecision, action, &action));
+  const size_t count = SupportsNext(kind) ? 3 : 2;
+  for (size_t i = 0; i < count; ++i) {
+    chain.Set(actions[i],
+              Napi::Function::New(env, MakeDecision, actions[i], &actions[i]));
   }
-  if (SupportsNext(kind))
-    chain.Set(next, Napi::Function::New(env, MakeDecision, next, &next));
   return chain;
 }
 
@@ -117,6 +122,29 @@ Napi::Value ToJS(Napi::Env env, const Value& value) {
       result.Set(item.first.c_str(), ToJS(env, item.second));
   }
   return result;
+}
+
+Value CloneValue(const Value& value) {
+  if (value.IsUndefined()) {
+    Value copy;
+    copy.SetUndefined();
+    return copy;
+  }
+  if (value.IsTable()) {
+    Value copy(lepus::Dictionary::Create());
+    for (const auto& [key, child] : *value.Table()) {
+      copy.SetProperty(key, CloneValue(child));
+    }
+    return copy;
+  }
+  if (value.IsArray()) {
+    auto array = lepus::CArray::Create();
+    for (int i = 0; i < value.GetLength(); ++i) {
+      array->push_back(CloneValue(value.GetProperty(static_cast<uint32_t>(i))));
+    }
+    return Value(std::move(array));
+  }
+  return value;
 }
 
 // Copy data between VMs without sharing JS references. Reject executable,
@@ -346,9 +374,6 @@ Action ReadDecision(Napi::Value returned, Kind kind, const Value& original,
   if (!action.IsString()) return Action::kInvalid;
   *payload = decision->GetProperty(kPayload);
   auto name = action.StdString();
-  if (name == "next" && SupportsNext(kind) && payload->IsTable() &&
-      payload->GetLength() == 0)
-    return Action::kNext;
   if (name == "mock") {
     const bool valid =
         (kind == Kind::kCall && ValidMock(*payload, original)) ||
@@ -356,7 +381,9 @@ Action ReadDecision(Napi::Value returned, Kind kind, const Value& original,
         (kind == Kind::kResolveModule && ValidModuleMock(*payload));
     return valid ? Action::kMock : Action::kInvalid;
   }
-  if (name != "proceed") return Action::kInvalid;
+  if (name != "proceed" && (name != "next" || !SupportsNext(kind))) {
+    return Action::kInvalid;
+  }
   // Explicit undefined fields mean omission, except that a result value may
   // be replaced with undefined.
   if (kind != Kind::kResult && payload->IsTable()) {
@@ -366,21 +393,74 @@ Action ReadDecision(Napi::Value returned, Kind kind, const Value& original,
     for (const auto& key : omitted) payload->Table()->Erase(key);
   }
   if (!ValidPatch(kind, *payload, original)) return Action::kInvalid;
-  return Action::kProceed;
+  return name == "next" ? Action::kNext : Action::kProceed;
+}
+
+void ApplyPatch(Kind kind, const Value& patch, Value& working_event,
+                Value& merged_patch) {
+  if (!patch.IsTable() || patch.GetLength() == 0) return;
+  if (!merged_patch.IsTable())
+    merged_patch = Value(lepus::Dictionary::Create());
+  Value target =
+      HasRequest(kind) ? working_event.GetProperty(kRequest) : working_event;
+  for (const auto& [key, val] : *patch.Table()) {
+    if (kind == Kind::kLoadTemplate && key == kSource) {
+      if (val == target.GetProperty(kSource)) continue;
+      merged_patch.SetProperty(key, val);
+      Value next_source(lepus::Dictionary::Create());
+      auto source_kind = val.GetProperty(kKind);
+      next_source.SetProperty(kKind, source_kind);
+      if (source_kind.IsString() && source_kind.StdString() == "bytes") {
+        auto bytes = val.GetProperty(kBytes);
+        if (bytes.IsByteArray()) {
+          next_source.SetProperty(
+              kSize,
+              Value(static_cast<double>(bytes.ByteArray()->GetLength())));
+        }
+      }
+      target.SetProperty(kSource, std::move(next_source));
+      continue;
+    }
+    if (kind == Kind::kCreate && key == kLynxViewConfig) {
+      auto merged_cfg = merged_patch.GetProperty(kLynxViewConfig);
+      if (!merged_cfg.IsTable()) {
+        merged_cfg = Value(lepus::Dictionary::Create());
+        merged_patch.SetProperty(kLynxViewConfig, merged_cfg);
+      }
+      auto target_cfg = target.GetProperty(kLynxViewConfig);
+      if (!target_cfg.IsTable()) {
+        target_cfg = Value(lepus::Dictionary::Create());
+        target.SetProperty(kLynxViewConfig, target_cfg);
+      }
+      for (const auto& [cfg_key, cfg_val] : *val.Table()) {
+        merged_cfg.SetProperty(cfg_key, cfg_val);
+        target_cfg.SetProperty(cfg_key, cfg_val);
+      }
+      continue;
+    }
+    if (kind == Kind::kCreate && key.str() == "deviceScreenSize") {
+      continue;
+    }
+    merged_patch.SetProperty(key, CloneValue(val));
+    target.SetProperty(key, CloneValue(val));
+  }
 }
 }  // namespace
 
 std::function<void(InterceptCompletion)>
 HostScriptInterceptor::WaitForCallbacks(Napi::Array promises,
-                                        const Value& event, uint64_t handler,
-                                        bool mock, uint64_t last_handler,
+                                        const Value& event,
+                                        const Value& merged_patch,
+                                        uint64_t handler, bool mock,
+                                        uint64_t last_handler,
                                         const std::string& view_url) {
   // Attach then only after the caller supplies its completion. No early-result
   // buffering or separate subscription lifetime is needed.
   auto refs = std::make_shared<Napi::Reference<Napi::Array>>(
       Napi::Persistent(promises));
-  return [weak = weak_from_this(), refs, event, handler, last_handler, view_url,
-          mock](InterceptCompletion complete) mutable {
+  return [weak = weak_from_this(), refs, event = CloneValue(event),
+          merged_patch = CloneValue(merged_patch), handler, last_handler,
+          view_url, mock](InterceptCompletion complete) mutable {
     if (!refs) return;
     auto self = weak.lock();
     if (!self || !self->IsAttached()) {
@@ -396,7 +476,8 @@ HostScriptInterceptor::WaitForCallbacks(Napi::Array promises,
     for (uint32_t i = 0; i < promises.Length(); ++i) {
       uint64_t id = self->next_pending_++;
       self->pending_.emplace(
-          id, Pending{complete, event, handler, last_handler, view_url, mock});
+          id, Pending{complete, CloneValue(event), CloneValue(merged_patch),
+                      handler, last_handler, view_url, mock});
       bool registered = false;
       for (const auto& entries : self->entries_)
         for (const auto& entry : entries) registered |= entry->id == handler;
@@ -436,14 +517,23 @@ void HostScriptInterceptor::Complete(uint64_t id, Napi::Value value,
       result.mock.SetProperty(kCallbacks, Value(callbacks));
       result.failed = !data || !ValidMock(result.mock, pending.event);
     } else {
+      Value step_patch;
       const auto action =
-          ReadDecision(value, Kind::kCallback, pending.event, &result.patch);
-      if (action == Action::kNext) {
-        result =
-            DispatchFrom(Kind::kCallback, pending.event, pending.handler,
-                         pending.last_handler, std::move(pending.view_url));
+          ReadDecision(value, Kind::kCallback, pending.event, &step_patch);
+      if (action == Action::kInvalid) {
+        result.failed = true;
       } else {
-        result.failed = action != Action::kProceed;
+        ApplyPatch(Kind::kCallback, step_patch, pending.event,
+                   pending.merged_patch);
+        if (action == Action::kNext) {
+          result =
+              DispatchFrom(Kind::kCallback, std::move(pending.event),
+                           std::move(pending.merged_patch), pending.handler,
+                           pending.last_handler, std::move(pending.view_url));
+        } else if (pending.merged_patch.IsTable() &&
+                   pending.merged_patch.GetLength() > 0) {
+          result.patch = std::move(pending.merged_patch);
+        }
       }
     }
   }
@@ -586,12 +676,6 @@ Napi::Value HostScriptInterceptor::Add(const Napi::CallbackInfo& info) {
     return env.Undefined();
   }
   auto& entries = entries_[static_cast<size_t>(kind)];
-  if (!SupportsNext(kind) && !entries.empty()) {
-    Napi::Error::New(
-        env, ("Interceptor handler already registered for " + name).c_str())
-        .ThrowAsJavaScriptException();
-    return env.Undefined();
-  }
   auto entry = std::make_shared<Entry>();
   entry->id = next_id_++;
   entry->kind = kind;
@@ -638,36 +722,41 @@ void HostScriptInterceptor::ReportError(const std::string& message) {
 void HostScriptInterceptor::NotifyCreated(base::LynxEntityId view,
                                           uint64_t id) {
   if (!active_ || !IsAttached() || !views_) return;
-  const auto& entries = entries_[static_cast<size_t>(Kind::kCreated)];
+  const auto entries = entries_[static_cast<size_t>(Kind::kCreated)];
   if (entries.empty()) return;
-  auto entry = entries.front();
-  if (id && entry->id != id) return;
   Napi::Env env(env_);
   Napi::ContextScope context_scope(env);
   Napi::HandleScope scope(env);
-  // A View destroyed before delivery is skipped rather than handed out stale.
-  auto proxy = views_->Get(view);
-  if (proxy.IsNull() || !entry->created.insert(view).second) return;
-  entry->function.Value().Call({proxy});
-  if (env.IsExceptionPending()) {
-    auto exception = env.GetAndClearPendingException();
-    auto text = exception.ToString();
-    ReportCoverageGap(Kind::kCreated, env.IsExceptionPending()
-                                          ? "view.created handler failed"
-                                          : text.Utf8Value().c_str());
-    if (env.IsExceptionPending()) env.GetAndClearPendingException();
+  for (const auto& entry : entries) {
+    if (!active_ || !IsAttached()) break;
+    if (!entry->active || (id && entry->id != id)) continue;
+    // A View destroyed before delivery is skipped rather than handed out stale.
+    auto proxy = views_->Get(view);
+    if (proxy.IsNull()) return;
+    if (!entry->created.insert(view).second) continue;
+    Napi::HandleScope handler_scope(env);
+    entry->function.Value().Call({proxy});
+    if (env.IsExceptionPending()) {
+      auto exception = env.GetAndClearPendingException();
+      auto text = exception.ToString();
+      ReportCoverageGap(Kind::kCreated, env.IsExceptionPending()
+                                            ? "view.created handler failed"
+                                            : text.Utf8Value().c_str());
+      if (env.IsExceptionPending()) env.GetAndClearPendingException();
+    }
   }
 }
 
 std::function<void(InterceptCompletion)> HostScriptInterceptor::ReadCallbacks(
-    Napi::Value& returned, Kind kind, const Value& event, uint64_t handler,
-    uint64_t last_handler, const std::string& view_url) {
+    Napi::Value& returned, Kind kind, const Value& event,
+    const Value& merged_patch, uint64_t handler, uint64_t last_handler,
+    const std::string& view_url) {
   if (env_.IsExceptionPending() || returned.IsEmpty()) return {};
   auto promises = Napi::Array::New(env_);
   if (kind == Kind::kCallback && returned.IsPromise()) {
     promises.Set(uint32_t{0}, returned);
-    return WaitForCallbacks(promises, event, handler, false, last_handler,
-                            view_url);
+    return WaitForCallbacks(promises, event, merged_patch, handler, false,
+                            last_handler, view_url);
   }
   if (kind != Kind::kCall || !returned.IsObject()) return {};
   auto decision = returned.As<Napi::Object>();
@@ -702,23 +791,39 @@ std::function<void(InterceptCompletion)> HostScriptInterceptor::ReadCallbacks(
   replacement.Set("action", action);
   replacement.Set("payload", copy);
   returned = replacement;
-  return promises.Length() ? WaitForCallbacks(promises, event, handler, true)
-                           : std::function<void(InterceptCompletion)>();
+  return promises.Length()
+             ? WaitForCallbacks(promises, event, merged_patch, handler, true)
+             : std::function<void(InterceptCompletion)>();
 }
 
 InterceptResult HostScriptInterceptor::Dispatch(Kind kind, const Value& event) {
-  return DispatchFrom(kind, event, 0, 0, {});
+  if (!active_ || !IsAttached() || kind == Kind::kCreated ||
+      !HasHandlers(kind)) {
+    return {};
+  }
+  std::string view_url;
+  if (kind == Kind::kLoadTemplate) {
+    const auto url = event.GetProperty(kRequest).GetProperty(kUrl);
+    if (url.IsString()) view_url = url.StdString();
+  } else {
+    const auto view_id = event.GetProperty(kViewId);
+    const auto view = view_id.IsString()
+                          ? static_cast<base::LynxEntityId>(std::strtoll(
+                                view_id.StdString().c_str(), nullptr, 10))
+                          : base::kUnavailableLynxEntityId;
+    view_url = ViewUrl(view);
+  }
+  return DispatchFrom(kind, CloneValue(event), Value(), 0, 0,
+                      std::move(view_url));
 }
 
-InterceptResult HostScriptInterceptor::DispatchFrom(Kind kind,
-                                                    const Value& event,
-                                                    uint64_t after_handler,
-                                                    uint64_t last_handler,
-                                                    std::string view_url) {
+InterceptResult HostScriptInterceptor::DispatchFrom(
+    Kind kind, Value working_event, Value merged_patch, uint64_t after_handler,
+    uint64_t last_handler, std::string view_url) {
   InterceptResult result;
   if (!active_ || !IsAttached()) return result;
   // Creation is delivered by NotifyCreated with a View proxy.
-  if (kind == Kind::kCreated || !HasHandlers(kind)) return result;
+  if (kind == Kind::kCreated) return result;
   if (dispatching_) {
     ReportCoverageGap(kind, "Reentrant interceptor dispatch is not supported");
     result.failed = true;
@@ -731,20 +836,12 @@ InterceptResult HostScriptInterceptor::DispatchFrom(Kind kind,
   // Registration can change from a handler. Hold the original order and
   // release its references while the owning NAPI context is entered.
   const auto entries = entries_[static_cast<size_t>(kind)];
-  if (last_handler == 0) last_handler = entries.back()->id;
-  const Value& original =
-      HasRequest(kind) ? event.GetProperty(kRequest) : event;
-  const auto view_id = event.GetProperty(kViewId);
+  if (last_handler == 0 && !entries.empty()) last_handler = entries.back()->id;
+  const auto view_id = working_event.GetProperty(kViewId);
   const auto view = view_id.IsString()
                         ? static_cast<base::LynxEntityId>(std::strtoll(
                               view_id.StdString().c_str(), nullptr, 10))
                         : base::kUnavailableLynxEntityId;
-  if (kind == Kind::kLoadTemplate) {
-    const auto url = original.GetProperty(kUrl);
-    if (url.IsString()) view_url = url.StdString();
-  } else if (after_handler == 0) {
-    view_url = ViewUrl(view);
-  }
   auto proxy = views_ ? views_->Get(view) : env.Null();
   bool failed = false;
   for (const auto& entry : entries) {
@@ -752,33 +849,43 @@ InterceptResult HostScriptInterceptor::DispatchFrom(Kind kind,
     if (entry->id > last_handler) break;
     if (!entry->active || entry->id <= after_handler) continue;
     Napi::HandleScope handler_scope(env);
-    auto snapshot = ToJS(env, event).As<Napi::Object>();
+    auto snapshot = ToJS(env, working_event).As<Napi::Object>();
     snapshot.DefineProperty(Napi::PropertyDescriptor::Value(
         "viewURL", Napi::String::New(env, view_url), napi_enumerable));
     auto returned =
         entry->function.Value().Call({snapshot, CreateChain(env, kind), proxy});
-    result.pending =
-        ReadCallbacks(returned, kind, event, entry->id, last_handler, view_url);
+    result.pending = ReadCallbacks(returned, kind, working_event, merged_patch,
+                                   entry->id, last_handler, view_url);
     failed = returned.IsEmpty() || env.IsExceptionPending() ||
              (returned.IsPromise() && !result.pending);
     if (failed || returned.IsPromise()) break;
 
+    const Value& current =
+        HasRequest(kind) ? working_event.GetProperty(kRequest) : working_event;
     Value patch;
-    auto action = ReadDecision(returned, kind, original, &patch);
-    if (action == Action::kNext) continue;
+    auto action = ReadDecision(returned, kind, current, &patch);
+    if (action == Action::kNext) {
+      ApplyPatch(kind, patch, working_event, merged_patch);
+      continue;
+    }
     if (action == Action::kInvalid) {
       failed = true;
     } else if (action == Action::kMock) {
+      merged_patch = Value();
       if (kind != Kind::kResolveModule || (active_ && entry->active)) {
         result.mock = std::move(patch);
         if (kind == Kind::kResolveModule) result.subscription = entry;
       }
-    } else if (patch.GetLength()) {
-      result.patch = std::move(patch);
+    } else {
+      ApplyPatch(kind, patch, working_event, merged_patch);
     }
     break;
   }
   dispatching_ = false;
+  if (!failed && !result.pending && !result.mock.IsTable() &&
+      merged_patch.IsTable() && merged_patch.GetLength() > 0) {
+    result.patch = std::move(merged_patch);
+  }
   if (failed) {
     std::string message = "Invalid synchronous interceptor decision";
     if (env.IsExceptionPending()) {
