@@ -59,6 +59,8 @@
   NSDictionary<NSString *, id> *values = @{
     @"bounces" : @NO,
     @"scroll-bar-enable" : @YES,
+    @"enable-horizontal-scroll-bar" : @YES,
+    @"enable-vertical-scroll-bar" : @YES,
     @"params" : @{@"key" : @"value"},
     @"src" : @"about:blank",
     @"html" : @"<input>",
@@ -76,6 +78,8 @@
   NSDictionary<NSString *, id> *resetValues = @{
     @"bounces" : @NO,
     @"scroll-bar-enable" : @NO,
+    @"enable-horizontal-scroll-bar" : @NO,
+    @"enable-vertical-scroll-bar" : @NO,
     @"params" : @{},
     @"src" : @"",
     @"html" : @"",
@@ -90,11 +94,28 @@
   XCTAssertEqualObjects([ui valueForKey:@"loaderType"], @"");
 }
 
+- (void)testLegacyScrollBarPropertyUpdatesBothIndicators {
+  LynxUIWebView *ui = [LynxUIWebView new];
+  LynxPropertyDiffMap *diffMap = [ui valueForKey:@"diffMap"];
+
+  [LynxPropsProcessor updateProp:@YES withKey:@"scroll-bar-enable" forUI:ui];
+
+  XCTAssertTrue([[diffMap getValueForKey:@"enable-horizontal-scroll-bar"] boolValue]);
+  XCTAssertTrue([[diffMap getValueForKey:@"enable-vertical-scroll-bar"] boolValue]);
+
+  [LynxPropsProcessor updateProp:@NO withKey:@"enable-horizontal-scroll-bar" forUI:ui];
+
+  XCTAssertFalse([[diffMap getValueForKey:@"enable-horizontal-scroll-bar"] boolValue]);
+  XCTAssertTrue([[diffMap getValueForKey:@"enable-vertical-scroll-bar"] boolValue]);
+}
+
 - (void)testHideKeyboardAccessoryView {
   LynxWebViewLoaderDelegateStub *delegate = [LynxWebViewLoaderDelegateStub new];
   id<LynxWebViewLoader> loader = [[LynxWebViewDefaultLoader alloc] initWithDelegate:delegate];
   WKWebView *webView = [loader getWebView];
 
+  XCTAssertFalse(webView.scrollView.showsHorizontalScrollIndicator);
+  XCTAssertFalse(webView.scrollView.showsVerticalScrollIndicator);
   XCTAssertFalse([[webView valueForKey:@"keyboardAccessoryViewHidden"] boolValue]);
   XCTAssertTrue(class_getMethodImplementation(webView.class, @selector(inputAccessoryView)) !=
                 class_getMethodImplementation(WKWebView.class, @selector(inputAccessoryView)));

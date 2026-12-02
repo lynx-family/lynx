@@ -66,26 +66,39 @@
   self.diffMap = [[LynxPropertyDiffMap alloc] init];
   [self.diffMap putValue:@(YES) forKey:@"bounces"];
   [self.diffMap putValue:@(NO) forKey:@"scroll-bar-enable"];
+  [self.diffMap putValue:@(NO) forKey:@"enable-horizontal-scroll-bar"];
+  [self.diffMap putValue:@(NO) forKey:@"enable-vertical-scroll-bar"];
   [self.diffMap putValue:@(NO) forKey:@"enable-debug"];
   [self.diffMap putValue:@(NO) forKey:@"ios-hide-keyboard-accessory-view"];
   self.loaderType = @"default";
   return [[LynxWebViewWrapper alloc] init];
 }
 
-LYNX_PROPS_GROUP_DECLARE(LYNX_PROP_DECLARE("bounces", bounces, BOOL),
-                         LYNX_PROP_DECLARE("scroll-bar-enable", setScrollBarEnable, BOOL),
-                         LYNX_PROP_DECLARE("params", setParams, NSDictionary *),
-                         LYNX_PROP_DECLARE("src", src, NSString *),
-                         LYNX_PROP_DECLARE("html", html, NSString *),
-                         LYNX_PROP_DECLARE("enable-debug", setEnableDebug, BOOL),
-                         LYNX_PROP_DECLARE("ios-hide-keyboard-accessory-view",
-                                           setIOSHideKeyboardAccessoryView, BOOL),
-                         LYNX_PROP_DECLARE("webview-type", setWebViewType, NSString *))
+LYNX_PROPS_GROUP_DECLARE(
+    LYNX_PROP_DECLARE("bounces", bounces, BOOL),
+    LYNX_PROP_DECLARE("scroll-bar-enable", setScrollBarEnable, BOOL),
+    LYNX_PROP_DECLARE("enable-horizontal-scroll-bar", setHorizontalScrollBarEnable, BOOL),
+    LYNX_PROP_DECLARE("enable-vertical-scroll-bar", setVerticalScrollBarEnable, BOOL),
+    LYNX_PROP_DECLARE("params", setParams, NSDictionary *),
+    LYNX_PROP_DECLARE("src", src, NSString *), LYNX_PROP_DECLARE("html", html, NSString *),
+    LYNX_PROP_DECLARE("enable-debug", setEnableDebug, BOOL),
+    LYNX_PROP_DECLARE("ios-hide-keyboard-accessory-view", setIOSHideKeyboardAccessoryView, BOOL),
+    LYNX_PROP_DECLARE("webview-type", setWebViewType, NSString *))
 
 LYNX_PROP_DEFINE("bounces", bounces, BOOL) { [self.diffMap putValue:@(value) forKey:@"bounces"]; }
 
 LYNX_PROP_DEFINE("scroll-bar-enable", setScrollBarEnable, BOOL) {
   [self.diffMap putValue:@(value) forKey:@"scroll-bar-enable"];
+  [self.diffMap putValue:@(value) forKey:@"enable-horizontal-scroll-bar"];
+  [self.diffMap putValue:@(value) forKey:@"enable-vertical-scroll-bar"];
+}
+
+LYNX_PROP_DEFINE("enable-horizontal-scroll-bar", setHorizontalScrollBarEnable, BOOL) {
+  [self.diffMap putValue:@(value) forKey:@"enable-horizontal-scroll-bar"];
+}
+
+LYNX_PROP_DEFINE("enable-vertical-scroll-bar", setVerticalScrollBarEnable, BOOL) {
+  [self.diffMap putValue:@(value) forKey:@"enable-vertical-scroll-bar"];
 }
 
 LYNX_PROP_DEFINE("params", setParams, NSDictionary *) {
@@ -211,9 +224,13 @@ LYNX_UI_METHOD(reload) {
     BOOL bounces = [[self.diffMap getValueForKey:@"bounces"] boolValue];
     webView.scrollView.bounces = bounces;
 
-    BOOL scrollBarEnable = [[self.diffMap getValueForKey:@"scroll-bar-enable"] boolValue];
-    webView.scrollView.showsVerticalScrollIndicator = scrollBarEnable;
-    webView.scrollView.showsHorizontalScrollIndicator = scrollBarEnable;
+    BOOL horizontalScrollBarEnable =
+        [[self.diffMap getValueForKey:@"enable-horizontal-scroll-bar"] boolValue];
+    webView.scrollView.showsHorizontalScrollIndicator = horizontalScrollBarEnable;
+
+    BOOL verticalScrollBarEnable =
+        [[self.diffMap getValueForKey:@"enable-vertical-scroll-bar"] boolValue];
+    webView.scrollView.showsVerticalScrollIndicator = verticalScrollBarEnable;
 
     if ([self.loader respondsToSelector:@selector(setKeyboardAccessoryViewHidden:)]) {
       BOOL hidden = [[self.diffMap getValueForKey:@"ios-hide-keyboard-accessory-view"] boolValue];

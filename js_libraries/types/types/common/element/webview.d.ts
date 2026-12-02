@@ -137,6 +137,22 @@ export interface WebviewProps extends Omit<StandardProps, 'binderror'> {
    */
   'scroll-bar-enable'?: boolean;
   /**
+   * Enable the horizontal scrollbar
+   * @Android
+   * @iOS
+   * @Harmony
+   * @defaultValue false
+   */
+  'enable-horizontal-scroll-bar'?: boolean;
+  /**
+   * Enable the vertical scrollbar
+   * @Android
+   * @iOS
+   * @Harmony
+   * @defaultValue false
+   */
+  'enable-vertical-scroll-bar'?: boolean;
+  /**
    * Hide the system keyboard accessory view above the software keyboard.
    * Supported by the built-in loader on iOS 13 and later. Custom loaders must opt in.
    * @iOS 4.3

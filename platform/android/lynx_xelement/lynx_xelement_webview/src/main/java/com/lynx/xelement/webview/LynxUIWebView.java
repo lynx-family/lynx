@@ -44,6 +44,8 @@ public class LynxUIWebView<T extends LynxWebViewContainer> extends UISimpleView<
   private String url;
   private String html;
   private String type = DEFAULT;
+  private boolean horizontalScrollBarEnabled = false;
+  private boolean verticalScrollBarEnabled = false;
 
   public LynxUIWebView(LynxContext context) {
     this(context, null);
@@ -134,6 +136,22 @@ public class LynxUIWebView<T extends LynxWebViewContainer> extends UISimpleView<
     }
   }
 
+  @LynxProp(name = "enable-horizontal-scroll-bar", defaultBoolean = false)
+  public void setHorizontalScrollBarEnabled(boolean enabled) {
+    horizontalScrollBarEnabled = enabled;
+    if (webView != null) {
+      webView.setHorizontalScrollBarEnabled(enabled);
+    }
+  }
+
+  @LynxProp(name = "enable-vertical-scroll-bar", defaultBoolean = false)
+  public void setVerticalScrollBarEnabled(boolean enabled) {
+    verticalScrollBarEnabled = enabled;
+    if (webView != null) {
+      webView.setVerticalScrollBarEnabled(enabled);
+    }
+  }
+
   @Override
   public void onNodeReady() {
     super.onNodeReady();
@@ -178,6 +196,8 @@ public class LynxUIWebView<T extends LynxWebViewContainer> extends UISimpleView<
         });
         webView = webViewService.getWebView();
         if (webView != null) {
+          webView.setHorizontalScrollBarEnabled(horizontalScrollBarEnabled);
+          webView.setVerticalScrollBarEnabled(verticalScrollBarEnabled);
           webView.setBackgroundColor(Color.TRANSPARENT);
           mView.addView(webView,
               new ViewGroup.LayoutParams(
