@@ -75,7 +75,7 @@ public class LynxResourceLoader {
   private void loadResource(
       long responseHandler, String url, int type, boolean reqInCurThread, boolean isFrame) {
     if (LynxHostScriptResourceHooks.intercept(
-            this, mViewId, responseHandler, url, type, reqInCurThread)) {
+            this, mViewId, responseHandler, url, type, reqInCurThread, isFrame)) {
       return;
     }
     if (reqInCurThread) {
@@ -96,22 +96,18 @@ public class LynxResourceLoader {
     }
   }
 
-  // Answers a lazy or frame bundle request with Host Script mock bytes, keeping verification.
-  void deliverMockedBundle(long responseHandler, String url, int type, byte[] data) {
+  void deliverMockedResource(
+      long responseHandler, String url, int type, boolean isFrame, byte[] data) {
+    if (type == LynxResourceType.LYNX_RESOURCE_TYPE_EXTERNAL_JS) {
+      new ExternalScriptResourceCallback(url, responseHandler).onScriptLoaded(true, data, null);
+      return;
+    }
     new TemplateResourceCallback(url, responseHandler, mReportHelper,
-        LynxResourceRequest.LynxResourceType.LynxResourceTypeDynamicComponent,
-        type == LynxResourceType.LYNX_RESOURCE_TYPE_FRAME)
+        LynxResourceRequest.LynxResourceType.LynxResourceTypeDynamicComponent, isFrame)
         .onTemplateLoaded(true, data, null, null, null);
   }
 
-  // Resumes the unchanged Host Script callback contract.
-  void loadResource(long responseHandler, String url, int type) {
-    boolean isFrame = type == LynxResourceType.LYNX_RESOURCE_TYPE_FRAME;
-    loadResource(responseHandler, url,
-        isFrame ? LynxResourceType.LYNX_RESOURCE_TYPE_JS_LAZY_BUNDLE : type, isFrame);
-  }
-
-  private void loadResource(long responseHandler, String url, int type, boolean isFrame) {
+  void loadResource(long responseHandler, String url, int type, boolean isFrame) {
     switch (type) {
       case LynxResourceType.LYNX_RESOURCE_TYPE_ASSETS: {
         byte[] data = null;
