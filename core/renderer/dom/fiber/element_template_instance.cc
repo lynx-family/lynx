@@ -234,7 +234,7 @@ fml::RefPtr<Element> CreateTypedRootElement(ElementManager* manager,
 }
 
 template <typename Apply>
-void ApplyInitialAttributeSlots(
+void ApplyAttributeSlotsToTargets(
     const base::Vector<fml::RefPtr<Element>>& targets,
     const lepus::Value& attribute_slots, Apply apply) {
   Element* previous_element = nullptr;
@@ -251,7 +251,7 @@ void ApplyInitialAttributeSlots(
 void ApplyInitialNonEventAttributeSlots(
     const base::Vector<fml::RefPtr<Element>>& targets,
     const lepus::Value& attribute_slots) {
-  ApplyInitialAttributeSlots(
+  ApplyAttributeSlotsToTargets(
       targets, attribute_slots,
       [](Element* element, const lepus::Value& slots) {
         TreeResolver::ApplyTemplateNonEventAttributesToElement(element, slots);
@@ -261,7 +261,7 @@ void ApplyInitialNonEventAttributeSlots(
 void ApplyInitialEventAttributeSlots(
     const base::Vector<fml::RefPtr<Element>>& targets,
     const lepus::Value& attribute_slots) {
-  ApplyInitialAttributeSlots(
+  ApplyAttributeSlotsToTargets(
       targets, attribute_slots,
       [](Element* element, const lepus::Value& slots) {
         TreeResolver::ApplyTemplateEventAttributesToElement(element, slots);
@@ -1008,7 +1008,7 @@ void ElementTemplateInstance::InitGeneratedElementTree(
     return;
   }
   if (prepared_attribute_slots_generation != attribute_slots_generation_) {
-    ApplyInitialAttributeSlots(
+    ApplyAttributeSlotsToTargets(
         attribute_slot_targets_, attribute_slots_,
         [&prepared_attribute_slots](Element* element,
                                     const lepus::Value& slots) {
@@ -1654,23 +1654,23 @@ bool ElementTemplateInstance::HydrateImpl(
   // 3. Update attributes and events from the old physical state. Remove fields
   // that disappeared from the old spread attributes.
   const auto previous_attribute_slots = before_instance.attribute_slots_;
-  // TODO: Check for attribute changes and skip applying unchanged values.
+
+  const auto apply_hydrated_attributes =
+      [&previous_attribute_slots,
+       element_manager = after_instance.element_manager_](
+          Element* element, const lepus::Value& attribute_slots) {
+        TreeResolver::ApplyTemplateAttributesToElement(
+            element, previous_attribute_slots, attribute_slots);
+        NotifyTemplateAttributesChangedForInspector(element_manager, element);
+      };
+
   if (after_instance.IsTypedTemplate()) {
-    TreeResolver::ApplyTemplateAttributesToElement(
-        after_instance.result_.get(), previous_attribute_slots,
-        after_instance.attribute_slots_);
-    NotifyTemplateAttributesChangedForInspector(after_instance.element_manager_,
-                                                after_instance.result_.get());
+    apply_hydrated_attributes(after_instance.result_.get(),
+                              after_instance.attribute_slots_);
   } else {
-    ApplyInitialAttributeSlots(
-        after_instance.attribute_slot_targets_, after_instance.attribute_slots_,
-        [&previous_attribute_slots, &after_instance](
-            Element* element, const lepus::Value& slots) {
-          TreeResolver::ApplyTemplateAttributesToElement(
-              element, previous_attribute_slots, slots);
-          NotifyTemplateAttributesChangedForInspector(
-              after_instance.element_manager_, element);
-        });
+    ApplyAttributeSlotsToTargets(after_instance.attribute_slot_targets_,
+                                 after_instance.attribute_slots_,
+                                 apply_hydrated_attributes);
   }
 
   // 4. Recursively hydrate slot children.

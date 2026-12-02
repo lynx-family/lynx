@@ -29,6 +29,7 @@
 #include "core/renderer/template_assembler.h"
 #include "core/renderer/trace/renderer_trace_event_def.h"
 #include "core/renderer/utils/base/tasm_constants.h"
+#include "core/services/timing_handler/timing_constants_deprecated.h"
 
 namespace lynx {
 namespace tasm {
@@ -52,7 +53,6 @@ constexpr char kGestureType[] = "type";
 constexpr char kGestureId[] = "id";
 constexpr char kGestureRelations[] = "relationMap";
 constexpr char kHasReactGesture[] = "has-react-gesture";
-constexpr char kGestureFlatten[] = "flatten";
 
 enum class TemplateAttributeApplyMode {
   kAll,
@@ -376,8 +376,7 @@ void ApplyTemplateGestureAttribute(Element* element, const lepus::Value& value,
   if (gestures.GetLength() != 0) {
     element->SetAttribute(BASE_STATIC_STRING(kHasReactGesture),
                           lepus::Value(true));
-    element->SetAttribute(BASE_STATIC_STRING(kGestureFlatten),
-                          lepus::Value(false));
+    element->SetAttribute(BASE_STATIC_STRING(kFlatten), lepus::Value(false));
   }
   // An ordinary slot update replays attributes on the same node. Keep active
   // recognizers and callback state when the gesture slot itself did not change.
@@ -471,7 +470,6 @@ struct ResolvedTemplateGesture {
 ResolvedTemplateGesture ResolveEffectiveTemplateGesture(
     const TemplateAttributes& template_attributes,
     const lepus::Value& attribute_slots) {
-  BASE_STATIC_STRING_DECL(kMainThreadGesture, "main-thread:gesture");
   ResolvedTemplateGesture resolved;
   for (const auto& attr : template_attributes) {
     if (attr.type_ == ATTRIBUTE_BINDING_TYPE_DYNAMIC &&
@@ -485,9 +483,10 @@ ResolvedTemplateGesture ResolveEffectiveTemplateGesture(
     if (attr.type_ == ATTRIBUTE_BINDING_TYPE_SPREAD) {
       const auto spread_value =
           ResolveAttributeSlotValue(attribute_slots, attr.slot_index_);
-      if (spread_value.Contains(kMainThreadGesture)) {
+      const auto& gesture_key = BASE_STATIC_STRING(kMainThreadGesture);
+      if (spread_value.Contains(gesture_key)) {
         resolved.has_binding = true;
-        resolved.value = spread_value.GetProperty(kMainThreadGesture);
+        resolved.value = spread_value.GetProperty(gesture_key);
         resolved.winning_slot_index = attr.slot_index_;
       }
     }
@@ -526,6 +525,58 @@ void ClearPreviousTemplateSpreadAttributes(
   }
 }
 
+bool IsNotEventOrGestureTemplateAttribute(const base::String& key) {
+  return !TreeResolver::IsTemplateEventAttribute(key) &&
+         !TreeResolver::IsTemplateGestureAttribute(key);
+}
+
+bool ShouldDiffDirectTemplateAttribute(const base::String& key) {
+  return IsNotEventOrGestureTemplateAttribute(key) &&
+         !key.IsEqual(kElementClass) && !key.IsEqual(kElementStyle) &&
+         !key.IsEqual(kElementId) && !key.IsEqual(kElementAttrCSSID) &&
+         !key.IsEqual(timing::kTimingFlag);
+}
+
+/*
+ * When can_direct_diff() is true, process dynamic attributes in declaration
+ * order. Static attributes were applied during materialization. For dynamic
+ * attributes eligible for comparison, read both slot values at slot_index_
+ * and skip the attribute if they match. Pass events and special attributes
+ * such as id directly to ApplyTemplateAttributeValue, which honors mode.
+ *
+ * Consider this update in kAll mode.
+ *   <view data-a="static-a" data-b={b} data-c={c} id={id} />
+ *   previous_attribute_slots = ["same-b", "old-c", "item"]
+ *   attribute_slots          = ["same-b", "new-c", "item"]
+ *
+ *   Declaration 0 (static) is skipped. data-a retains "static-a".
+ *   Declaration 1 (dynamic) compares slot 0 and skips unchanged data-b.
+ *   Declaration 2 (dynamic) compares slot 1 and applies "new-c" to data-c.
+ *   Declaration 3 (dynamic) reads slot 2 and applies id in declaration order,
+ *   even when its value is unchanged.
+ */
+void DiffAndApplyTemplateAttributesDirectly(
+    Element* element, const TemplateAttributes& template_attributes,
+    const lepus::Value& previous_attribute_slots,
+    const lepus::Value& attribute_slots, TemplateAttributeApplyMode mode) {
+  TRACE_EVENT(LYNX_TRACE_CATEGORY,
+              TREE_RESOLVER_APPLY_DIRECT_TEMPLATE_ATTRIBUTES);
+  for (const auto& attr : template_attributes) {
+    if (attr.type_ == ATTRIBUTE_BINDING_TYPE_DYNAMIC) {
+      const auto& value =
+          ResolveAttributeSlotValue(attribute_slots, attr.slot_index_);
+      if (ShouldDiffDirectTemplateAttribute(attr.key_)) {
+        const auto previous_value = ResolveAttributeSlotValue(
+            previous_attribute_slots, attr.slot_index_);
+        if (previous_value == value) {
+          continue;
+        }
+      }
+      ApplyTemplateAttributeValue(element, attr.key_, value, mode);
+    }
+  }
+}
+
 void ApplyTemplateAttributesToElementInternal(
     Element* element, const lepus::Value* previous_attribute_slots,
     const lepus::Value& attribute_slots, TemplateAttributeApplyMode mode,
@@ -535,10 +586,20 @@ void ApplyTemplateAttributesToElementInternal(
   }
 
   const auto& template_attributes = element->template_attributes();
-  const bool rebuild_static_attributes = previous_attribute_slots != nullptr;
-  DCHECK(!rebuild_static_attributes ||
+  const bool has_previous_attribute_slots = previous_attribute_slots != nullptr;
+  DCHECK(!has_previous_attribute_slots ||
          mode != TemplateAttributeApplyMode::kEventOnly);
-  if (rebuild_static_attributes) {
+
+  // With one direct declaration per key, each key has a fixed static value or
+  // dynamic slot. Compare dynamic values in declaration order.
+  if (has_previous_attribute_slots && template_attributes->can_direct_diff()) {
+    DiffAndApplyTemplateAttributesDirectly(element, *template_attributes,
+                                           *previous_attribute_slots,
+                                           attribute_slots, mode);
+    return;
+  }
+
+  if (has_previous_attribute_slots) {
     ClearPreviousTemplateSpreadAttributes(element, *template_attributes,
                                           *previous_attribute_slots, mode);
   }
@@ -552,7 +613,7 @@ void ApplyTemplateAttributesToElementInternal(
       continue;
     }
     if (attr.type_ == ATTRIBUTE_BINDING_TYPE_STATIC) {
-      if (has_applied_spread || rebuild_static_attributes) {
+      if (has_applied_spread || has_previous_attribute_slots) {
         ApplyTemplateAttributeValue(element, attr.key_, attr.value_, mode);
       }
       continue;
@@ -603,7 +664,7 @@ bool TreeResolver::IsTemplateEventAttribute(const base::String& key) {
 // Gesture callbacks need the attached element's MTS runtime. Like events,
 // direct gesture slots are applied after detached template preparation.
 bool TreeResolver::IsTemplateGestureAttribute(const base::String& key) {
-  return key.IsEqual("main-thread:gesture");
+  return key.IsEqual(BASE_STATIC_STRING(kMainThreadGesture));
 }
 
 void TreeResolver::ApplyTemplateAttributesToElement(
