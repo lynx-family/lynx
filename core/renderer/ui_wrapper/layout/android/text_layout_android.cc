@@ -682,6 +682,18 @@ void TextLayoutAndroid::AppendTextProps(Element* element, size_t pos_start,
           break;
         }
 
+        case kPropertyIDFontFeatureSettings: {
+          props->AddProp(kTextPropFontFeatureSettings);
+          const auto& settings = text_attributes->font_feature_settings;
+          const size_t feature_count = settings ? settings->size() / 2 : 0;
+          props->AddProp(static_cast<int>(feature_count));
+          for (size_t i = 0; i < feature_count; ++i) {
+            props->AddProp(settings->get(i * 2).String().c_str());
+            props->AddProp(settings->get(i * 2 + 1).Int32());
+          }
+          break;
+        }
+
         case kPropertyIDFontFamily:
           props->AddProp(kTextPropFontFamily);
           props->AddProp(text_attributes->font_family.c_str());
