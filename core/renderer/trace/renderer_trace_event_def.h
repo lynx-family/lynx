@@ -694,6 +694,9 @@ inline constexpr const char* const TREE_RESOLVER_CLONE_ELEMENTS =
 inline constexpr const char* const TREE_RESOLVER_FROM_TEMPLATE_INFO =
     "TreeResolver::FromTemplateInfo";
 inline constexpr const char* const
+    TREE_RESOLVER_APPLY_DIRECT_TEMPLATE_ATTRIBUTES =
+        "TreeResolver::ApplyDirectTemplateAttributes";
+inline constexpr const char* const
     TEMPLATE_ELEMENT_APPLY_INITIAL_ELEMENT_SLOTS =
         "TemplateElement::ApplyInitialElementSlots";
 inline constexpr const char* const TEMPLATE_ELEMENT_GET_ROOT =
