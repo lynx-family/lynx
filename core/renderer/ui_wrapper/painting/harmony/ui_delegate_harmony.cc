@@ -367,20 +367,19 @@ int UIDelegateHarmony::GetNodeForLocation(int x, int y) {
     if (!root) {
       return 0;
     }
-    float scaled_density = root->GetContext()->ScaledDensity();
+    float scaled_density =
+        root->GetContext() ? root->GetContext()->ScaledDensity() : 1.f;
     if (scaled_density <= 0.f) {
       scaled_density = 1.f;
     }
-    float local_x = static_cast<float>(x);
-    float local_y = static_cast<float>(y);
+    float pos[2] = {static_cast<float>(x), static_cast<float>(y)};
     if (GetActualScreenshotMode() == kScreenShotModeFullScreen) {
       ArkUI_IntOffset root_offset = {0, 0};
       OH_ArkUI_NodeUtils_GetPositionWithTranslateInWindow(root->GetProxyNode(),
                                                           &root_offset);
-      local_x -= root_offset.x;
-      local_y -= root_offset.y;
+      pos[0] -= root_offset.x / scaled_density;
+      pos[1] -= root_offset.y / scaled_density;
     }
-    float pos[2] = {local_x / scaled_density, local_y / scaled_density};
     tasm::harmony::EventTarget* ui = root->HitTest(pos);
     return ui ? ui->Sign() : 0;
   }
@@ -429,11 +428,19 @@ std::vector<float> UIDelegateHarmony::GetTransformValue(
   if (!ui) {
     return {};
   }
-  ArkUI_IntOffset root_offset = {0, 0};
+  float scaled_density = lynx_context->ScaledDensity();
+  if (scaled_density <= 0.f) {
+    scaled_density = 1.f;
+  }
+  float root_offset_x = 0.f;
+  float root_offset_y = 0.f;
   auto root = lynx_context->GetUIOwner()->Root();
   if (root) {
+    ArkUI_IntOffset root_offset = {0, 0};
     OH_ArkUI_NodeUtils_GetPositionWithTranslateInWindow(root->GetProxyNode(),
                                                         &root_offset);
+    root_offset_x = root_offset.x / scaled_density;
+    root_offset_y = root_offset.y / scaled_density;
   }
   for (int i = 0; i < 4; ++i) {
     if (i == 0) {
@@ -481,8 +488,8 @@ std::vector<float> UIDelegateHarmony::GetTransformValue(
           point);
     }
     for (int j = 0; j < 8; j += 2) {
-      point[j] += root_offset.x;
-      point[j + 1] += root_offset.y;
+      point[j] += root_offset_x;
+      point[j + 1] += root_offset_y;
     }
     res[i * 8] = point[0];
     res[i * 8 + 1] = point[1];

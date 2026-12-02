@@ -34,6 +34,18 @@ if (is_mac || is_linux || is_win) {
     sources = []
     deps = [ ":harmony_input_event_target_testset" ]
   }
+
+  unittest_set("harmony_emulated_touch_coordinates_testset") {
+    sources = [
+      "../../platform/harmony/lynx_harmony/src/main/cpp/devtool/harmony_emulated_touch_coordinates.cc",
+      "../../platform/harmony/lynx_harmony/src/main/cpp/devtool/harmony_emulated_touch_coordinates_unittest.cc",
+    ]
+  }
+
+  unittest_exec("harmony_emulated_touch_coordinates_unittests_exec") {
+    sources = []
+    deps = [ ":harmony_emulated_touch_coordinates_testset" ]
+  }
 }
 
 if (is_mac || is_linux) {
@@ -66,7 +78,10 @@ group("devtool_ng_unit_test") {
     "../lynx_devtool/shared_data:shared_data_unittest_exec",
   ]
   if (is_mac || is_linux || is_win) {
-    deps += [ ":harmony_input_event_target_unittests_exec" ]
+    deps += [
+      ":harmony_emulated_touch_coordinates_unittests_exec",
+      ":harmony_input_event_target_unittests_exec",
+    ]
     if (enable_inspector) {
       deps +=
           [ "../../platform/embedder:clay_input_event_target_unittests_exec" ]
