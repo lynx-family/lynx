@@ -314,6 +314,49 @@ TEST_F(GestureManagerTest, PlatformRejectAfterCancelDoesNotAcceptEndedDrag) {
 }
 #endif
 
+TEST_F(GestureManagerTest, ScrollUpdatesRespectConsumedDirection) {
+  class ConsumeLeftTarget : public MultiRecognizerHitTestTarget {
+   public:
+    bool HasConsumeSlideEventAngles() const override { return true; }
+    bool ConsumeSlideEvent(float angle) override { return angle > 90.f; }
+  } target;
+
+  auto drag = CreateDragRecognizerByDirection(ScrollDirection::kHorizontal,
+                                              gesture_manager());
+  std::vector<float> updates;
+  drag->SetDragUpdateCallback([&](const FloatPoint&, const FloatSize& delta) {
+    updates.push_back(delta.width());
+  });
+  target.recognizers_.push_back(std::move(drag));
+  AddHitTestTarget(&target);
+
+  const FloatPoint origin{100.f, 200.f};
+  auto pointers =
+      CreatePointer(ID(), PointerEvent::EventType::kDownEvent, origin);
+  gesture_manager()->HandlePointerEvents(root(), pointers);
+  // Cross the threshold to the left, then move back close to the origin.
+  for (float dx : {-1.f, -40.f, 40.f}) {
+    MovePointer(pointers.front(), {dx, 0.f}, kFastMoveTime);
+    gesture_manager()->HandlePointerEvents(root(), pointers);
+    EXPECT_TRUE(updates.empty());
+  }
+  UpPointer(pointers.front());
+  gesture_manager()->HandlePointerEvents(root(), pointers);
+
+  pointers = CreatePointer(ID(), PointerEvent::EventType::kDownEvent, origin);
+  gesture_manager()->HandlePointerEvents(root(), pointers);
+  const int previous_move_events = target.move_events_;
+  MovePointer(pointers.front(), {1.f, 0.f}, kFastMoveTime);
+  gesture_manager()->HandlePointerEvents(root(), pointers);
+  EXPECT_TRUE(updates.empty());
+  EXPECT_EQ(target.move_events_, previous_move_events + 1);
+  MovePointer(pointers.front(), {40.f, 0.f}, kFastMoveTime);
+  gesture_manager()->HandlePointerEvents(root(), pointers);
+  EXPECT_EQ(updates, std::vector<float>{40.f});
+  UpPointer(pointers.front());
+  gesture_manager()->HandlePointerEvents(root(), pointers);
+}
+
 TEST_F(GestureManagerTest, NoConflict_Tap_Test) {
   auto empty_target = std::make_unique<MockHitTestTargetBase>();
   AddHitTestTarget(empty_target.get());

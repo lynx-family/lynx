@@ -130,6 +130,13 @@ void DragGestureRecognizer::HandleEvent(const PointerEvent& pointer) {
                           ? pointer.delta
                           : pointer.pan_delta;
     if (state_ == DragState::kAccepted) {
+      // A scroll recognizer can win the arena before the first move. Wait
+      // until the hit target allows this direction before updating the scroll.
+      if (pointer.type == PointerEvent::EventType::kMoveEvent &&
+          role_ == Role::kScroll &&
+          gesture_manager_->ShouldSuppressScrollUpdate()) {
+        return;
+      }
       if (!drag_started_) {
         StartDrag();
       }

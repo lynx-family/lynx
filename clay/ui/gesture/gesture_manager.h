@@ -81,6 +81,11 @@ class GestureManager final : public PixelHelper<kPixelTypeClay>,
     return hit_test_responsive_result_;
   }
   bool ShouldInterceptGesture() const;
+  bool ShouldSuppressScrollUpdate() const {
+    return hit_tests_.size() == 1 && can_consume_slide_event_ &&
+           consume_slide_event_status_ != ConsumeSlideEventStatus::kUnconsumed;
+  }
+
   void RefreshHitTestTargetResponsive();
 
   void UpdateCxxFoldViewState(bool has_cxx_foldview, bool cxx_foldview_is_fold,

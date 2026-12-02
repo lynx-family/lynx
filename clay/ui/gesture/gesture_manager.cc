@@ -82,7 +82,6 @@ bool GestureManager::HandlePointerEvent(HitTestable* root,
             impl.GetOuterScrollableDirection() != ScrollableDirection::kNone;
       });
       arena_manager_->SetHasOuterGestures(has_outer_gestures);
-      down_event_point_ = event.position;
       down_event_pointer_id_ = event.pointer_id;
       consume_slide_event_status_ = ConsumeSlideEventStatus::kUndefined;
       ResetHitTestTargetResponsive();
@@ -206,6 +205,9 @@ bool GestureManager::ConsumeSlideEvent(const PointerEvent& event) {
   const auto& hit_test_result = hit_tests_[event.pointer_id];
 
   if (event.type == PointerEvent::EventType::kDownEvent) {
+    if (hit_tests_.size() == 1) {
+      down_event_point_ = event.position;
+    }
     consume_slide_event_status_ = ConsumeSlideEventStatus::kUndefined;
     can_consume_slide_event_ = false;
     if (!hit_test_result.empty()) {
