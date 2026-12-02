@@ -36,7 +36,7 @@ class InspectorUIExecutor
   bool ShellIsDestroyed() { return shell_ == nullptr; }
 
   // dom domain
-  DECLARE_DEVTOOL_METHOD(GetNodeForLocation)
+  DECLARE_DEVTOOL_CDP_METHOD(GetNodeForLocation);
 
   // page domain
   DECLARE_DEVTOOL_CDP_METHOD(StartScreencast);
