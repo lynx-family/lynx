@@ -1018,9 +1018,10 @@ TEST_F(HostScriptInterceptorTest, ResourceFetchRechecksViewAndHandlerOnUI) {
   EXPECT_FALSE(Interceptor::HasResourceFetchHandler(7));
   Script(R"(
     globalThis.seen = [];
-    globalThis.subscription = interceptor.on('resource.fetch', (e, c) => {
-      seen.push([e.viewId, e.viewURL, e.request.url].join(' '));
-      return c.proceed({url: 'target'});
+    globalThis.subscription = interceptor.on('resource.fetch', (event, chain) => {
+      seen.push([event.viewId, event.viewURL, event.request.url,
+                 event.resourceType].join(' '));
+      return chain.proceed({url: 'target'});
     });
   )");
   // Checking from the requester must not enter the UI provider.
@@ -1029,19 +1030,19 @@ TEST_F(HostScriptInterceptorTest, ResourceFetchRechecksViewAndHandlerOnUI) {
     EXPECT_FALSE(Interceptor::HasResourceFetchHandler(-1));
   });
   requester.join();
-  auto result = Interceptor::DispatchResourceFetch(7, "original");
+  auto result = Interceptor::DispatchResourceFetch(7, "original", "externalJs");
   EXPECT_EQ(result.patch.GetProperty("url").StdString(), "target");
 
   Interceptor::DestroyView(7);
   Interceptor::ClearViewUrl(7);
-  EXPECT_FALSE(
-      Interceptor::DispatchResourceFetch(7, "destroyed").patch.IsTable());
+  EXPECT_FALSE(Interceptor::DispatchResourceFetch(7, "destroyed", "lazyBundle")
+                   .patch.IsTable());
   Interceptor::RegisterView(7);
   Script("subscription.dispose()");
   EXPECT_FALSE(Interceptor::HasResourceFetchHandler(7));
-  EXPECT_FALSE(
-      Interceptor::DispatchResourceFetch(7, "disposed").patch.IsTable());
-  EXPECT_EQ(EvalString("seen.join(',')"), "7 page original");
+  EXPECT_FALSE(Interceptor::DispatchResourceFetch(7, "disposed", "lazyBundle")
+                   .patch.IsTable());
+  EXPECT_EQ(EvalString("seen.join(',')"), "7 page original externalJs");
   Interceptor::DestroyView(7);
 }
 

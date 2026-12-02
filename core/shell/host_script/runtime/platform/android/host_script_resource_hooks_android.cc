@@ -29,11 +29,13 @@ static jboolean HasHandler(JNIEnv*, jclass, jlong view_id) {
   return lynx::shell::Interceptor::HasResourceFetchHandler(view_id);
 }
 
-static jobject Dispatch(JNIEnv* env, jclass, jlong view_id, jbyteArray url) {
+static jobject Dispatch(JNIEnv* env, jclass, jlong view_id, jbyteArray url,
+                        jstring resource_type) {
   using lynx::base::android::JNIConvertHelper;
   using lynx::shell::Interceptor;
   auto decision = Interceptor::DispatchResourceFetch(
-      view_id, JNIConvertHelper::ConvertToString(env, url));
+      view_id, JNIConvertHelper::ConvertToString(env, url),
+      JNIConvertHelper::ConvertToString(env, resource_type));
   if (decision.mock.IsTable()) {
     auto bytes = decision.mock.GetProperty(kBytes).ByteArray();
     if (bytes->GetLength() > std::numeric_limits<jsize>::max()) {

@@ -72,7 +72,8 @@ class LYNX_EXPORT Interceptor {
   static bool HasResourceFetchHandler(base::LynxEntityId view);
   // Dispatch on UI, rechecking the View and handler after any thread hop.
   static InterceptResult DispatchResourceFetch(base::LynxEntityId view,
-                                               std::string url);
+                                               std::string url,
+                                               std::string resource_type);
   static void HandlerAdded(InterceptKind kind, Domain domain = Domain::kUI);
   static void HandlerRemoved(InterceptKind kind, Domain domain = Domain::kUI);
   static bool IsEnabled();
