@@ -1528,7 +1528,7 @@ public class com::lynx::tasm::DefaultLogicExecutor : com.lynx.tasm.ILynxLogicExe
 
 public interface com::lynx::tasm::core::resource::LynxHostScriptResourceHooks::Delegate {
   public boolean com.lynx.tasm.core.resource.LynxHostScriptResourceHooks.Delegate.hasHandler(long viewId);
-  public void com.lynx.tasm.core.resource.LynxHostScriptResourceHooks.Delegate.dispatch(long viewId, @NonNull String url, boolean reqInCurThread, @NonNull Callback callback);
+  public void com.lynx.tasm.core.resource.LynxHostScriptResourceHooks.Delegate.dispatch(long viewId, @NonNull String url, @NonNull String resourceType, boolean reqInCurThread, @NonNull Callback callback);
 }
 
 public interface com::lynx::tasm::LynxHostScriptViewHooks::Delegate {
