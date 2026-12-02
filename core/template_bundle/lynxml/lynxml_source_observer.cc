@@ -11,6 +11,7 @@ namespace lynxml {
 namespace {
 
 constexpr char kEngineVersionAttributeName[] = "engine-version";
+constexpr char kConfigAttributeName[] = "config";
 constexpr char kThreadAttributeName[] = "thread";
 constexpr char kMainThreadValue[] = "main";
 constexpr char kBackgroundThreadValue[] = "background";
@@ -22,11 +23,11 @@ constexpr char kBackgroundThreadScriptBlockDescription[] =
 }  // namespace
 
 void LynxMLSourceObserver::OnDocumentStart(std::vector<Attribute> attributes) {
-  // TODO: Consume the remaining <lynx> attributes as page config. Currently,
-  // only engine-version is handled.
   for (const auto& attribute : attributes) {
     if (attribute.name == kEngineVersionAttributeName) {
       result_.sources.engine_version = attribute.value;
+    } else if (attribute.name == kConfigAttributeName) {
+      result_.sources.page_config = attribute.value;
     }
   }
 }
