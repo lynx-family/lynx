@@ -111,7 +111,7 @@ std::vector<uint8_t> ConvertNSBinary(NSData *binary) {
     self.url = url;
 
     NSScreen *screen = [NSScreen mainScreen];
-    _lastScaleFactor = screen.backingScaleFactor;
+    _lastScaleFactor = screen ? screen.backingScaleFactor : 1.0;
 #if ENABLE_TESTBENCH_REPLAY
     self.isTestBenchReplay = [_url hasPrefix:@"sslocal://arkview?"];
 #endif
@@ -132,6 +132,10 @@ std::vector<uint8_t> ConvertNSBinary(NSData *binary) {
   [[NSNotificationCenter defaultCenter] addObserver:self
                                            selector:@selector(windowScreenDidChange:)
                                                name:NSWindowDidChangeScreenNotification
+                                             object:nil];
+  [[NSNotificationCenter defaultCenter] addObserver:self
+                                           selector:@selector(windowScreenDidChange:)
+                                               name:NSWindowDidChangeBackingPropertiesNotification
                                              object:nil];
   [super viewDidLoad];
   [self loadLynxView];
@@ -162,6 +166,10 @@ std::vector<uint8_t> ConvertNSBinary(NSData *binary) {
 
 - (void)viewDidLayout {
   [super viewDidLayout];
+  NSScreen *screen = self.view.window.screen;
+  if (screen && screen.backingScaleFactor > 0.0) {
+    _lastScaleFactor = screen.backingScaleFactor;
+  }
   _lynxView->UpdateScreenMetrics(self.view.frame.size.width, self.view.frame.size.height,
                                  _lastScaleFactor);
   _lynxView->SetFrame(0, 0, self.view.frame.size.width, self.view.frame.size.height);
@@ -300,8 +308,14 @@ std::vector<uint8_t> ConvertNSBinary(NSData *binary) {
   }
   BOOL enableNapiAddon = ShouldEnableNapiAddonForURL(resolvedUrl);
   uint64_t tokenId = reinterpret_cast<uint64_t>((__bridge void *)self);
+  NSScreen *screen = self.view.window.screen ?: [NSScreen mainScreen];
+  if (screen && screen.backingScaleFactor > 0.0) {
+    _lastScaleFactor = screen.backingScaleFactor;
+  }
   lynx::pub::LynxView::Builder builder;
-  builder.SetScreenSize(self.view.frame.size.width, self.view.frame.size.height, 1.0)
+  builder
+      .SetScreenSize(self.view.frame.size.width, self.view.frame.size.height,
+                     _lastScaleFactor > 0.0 ? _lastScaleFactor : 1.0)
       .SetFrame(0, 0, self.view.frame.size.width, self.view.frame.size.height)
       .SetParent((__bridge NativeWindow)self.view)
       // .SetLynxGroup(group)
