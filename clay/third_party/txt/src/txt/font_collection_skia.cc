@@ -142,7 +142,6 @@ void FontCollection::DisableFontFallback() {
   enable_font_fallback_ = false;
 
 #if defined(CLAY_ENABLE_SKSHAPER) || defined(CLAY_ENABLE_TTTEXT)
-  // Existing paragraphs retain their configuration; new ones use the update.
   skt_collection_.reset();
 #endif
 }
@@ -401,52 +400,34 @@ void FontCollection::ClearFontFamilyCache() {
 #endif  // CLAY_ENABLE_MINIKIN
 
 #if defined(CLAY_ENABLE_SKSHAPER) || defined(CLAY_ENABLE_TTTEXT)
-  if (skt_collection_) {
-    skt_collection_->clearCaches();
-  }
+  ClearShaperFontCache();
 #endif  // CLAY_ENABLE_SKSHAPER
 }
 
 #if defined(CLAY_ENABLE_TTTEXT)
 
-std::shared_ptr<ttoffice::tttext::FontmgrCollection>
+void FontCollection::ClearShaperFontCache() {
+  skt_collection_.reset();
+}
+
+std::shared_ptr<const FontCollection::TTFontCollection>
 FontCollection::CreateTTFontCollection() {
   std::scoped_lock lock(mutex_);
   if (!skt_collection_) {
-    auto collection = std::make_shared<ttoffice::tttext::FontmgrCollection>();
-
-    if (default_font_manager_ != nullptr) {
-      collection->SetDefaultFontManager(
-          std::make_shared<ttoffice::tttext::SkiaFontManager>(
-              default_font_manager_));
-    }
-    if (asset_font_manager_ != nullptr) {
-      collection->SetAssetFontManager(
-          std::make_shared<ttoffice::tttext::SkiaFontManager>(
-              asset_font_manager_));
-    }
-    if (dynamic_font_manager_ != nullptr) {
-      collection->SetDynamicFontManager(
-          std::make_shared<ttoffice::tttext::SkiaFontManager>(
-              dynamic_font_manager_));
-    }
-    if (test_font_manager_ != nullptr) {
-      collection->SetTestFontManager(
-          std::make_shared<ttoffice::tttext::SkiaFontManager>(
-              test_font_manager_));
-    }
-    if (!enable_font_fallback_) {
-      collection->disableFontFallback();
-    }
-    skt_collection_ = std::move(collection);
+    skt_collection_ = std::make_shared<const TTFontCollection>(TTFontCollection{
+        default_font_manager_, asset_font_manager_, dynamic_font_manager_,
+        test_font_manager_, enable_font_fallback_});
   }
-
   return skt_collection_;
 }
-
-#endif  // CLAY_ENABLE_SKSHAPER
+#endif  // CLAY_ENABLE_TTTEXT
 
 #if defined(CLAY_ENABLE_SKSHAPER)
+
+void FontCollection::ClearShaperFontCache() {
+  if (skt_collection_)
+    skt_collection_->clearCaches();
+}
 
 sk_sp<skia::textlayout::FontCollection>
 FontCollection::CreateSktFontCollection() {

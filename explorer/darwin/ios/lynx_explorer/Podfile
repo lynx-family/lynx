@@ -162,7 +162,7 @@ post_install do |installer|
   installer.pod_target_subprojects.flat_map { |p| p.targets }.each do |t|
     t.build_configurations.each do |c|
       c.build_settings['CODE_SIGNING_ALLOWED'] = "NO"
-      # AnimaX 1.1.0 packages an incompatible base/include/fml/thread.h.
+      # AnimaX packages an incompatible base/include/fml/thread.h.
       # Compile AnimaX against this checkout's declaration so ThreadConfig
       # keeps one ABI. Remove this override once AnimaX stops packaging the
       # duplicate FML header.
@@ -210,7 +210,9 @@ target 'LynxExplorer' do
     :output_dir => File.join(__dir__, 'generated/lynx-library')
   )
 
-  use_pod 'AnimaX', :subspecs => [
+  pod 'AnimaX',
+      :podspec => 'https://github.com/lynx-family/animax/releases/download/1.2.0-rc.3/AnimaX.podspec.json',
+      :subspecs => [
     'Core',
     'Framework',
     'Textra',
