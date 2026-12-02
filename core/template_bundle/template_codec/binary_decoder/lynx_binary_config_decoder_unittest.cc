@@ -102,6 +102,13 @@ TEST_F(LynxBinaryConfigDecoderTest,
   }
 }
 
+TEST_F(LynxBinaryConfigDecoderTest, RejectsMalformedOrNonObjectPageConfig) {
+  for (const std::string json : {"{", "[]", "null"}) {
+    SCOPED_TRACE(json);
+    EXPECT_FALSE(config_decoder_->DecodePageConfig(json, page_config_));
+  }
+}
+
 TEST_F(LynxBinaryConfigDecoderTest, ReadPipelineSchedulerConfig) {
   EXPECT_FALSE(page_config_->GetEnableParallelParseElementTemplate());
   config_decoder_->DecodePageConfig("{\n  \"pipelineSchedulerConfig\" : 1\n}",

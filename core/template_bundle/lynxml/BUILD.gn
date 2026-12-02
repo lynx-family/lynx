@@ -31,6 +31,7 @@ lynx_core_source_set("lynxml_style_parser") {
 
 unittest_set("lynxml_parser_testset") {
   sources = [
+    "lynxml_page_config_unittest.cc",
     "lynxml_parser_unittest.cc",
     "lynxml_source_observer_unittest.cc",
   ]
