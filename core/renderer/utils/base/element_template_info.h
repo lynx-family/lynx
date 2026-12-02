@@ -48,10 +48,29 @@ struct Attribute {
 class TemplateAttributes {
  public:
   using AttributeArray = base::InlineVector<Attribute, 6>;
+  using NamedBindingIndexMap = base::LinearFlatMap<base::String, uint32_t>;
+  using SpreadBindingIndexArray = base::InlineVector<uint32_t, 1>;
 
   explicit TemplateAttributes(AttributeArray&& attribute_array)
       : attribute_array_(std::move(attribute_array)),
-        can_direct_diff_(ComputeSupportsDirectDiff()) {}
+        can_direct_diff_(ComputeSupportsDirectDiff()) {
+    // The fallback path looks up attributes by declaration index. Keep the
+    // last index for each named key and collect spread indices in order.
+    if (!can_direct_diff_) {
+      for (uint32_t index = 0; index < attribute_array_.size(); ++index) {
+        const auto& attribute = attribute_array_[index];
+        switch (attribute.type_) {
+          case ATTRIBUTE_BINDING_TYPE_STATIC:
+          case ATTRIBUTE_BINDING_TYPE_DYNAMIC:
+            named_binding_index_map_.insert_or_assign(attribute.key_, index);
+            break;
+          case ATTRIBUTE_BINDING_TYPE_SPREAD:
+            spread_binding_index_array_.push_back(index);
+            break;
+        }
+      }
+    }
+  }
 
   explicit TemplateAttributes(std::initializer_list<Attribute> attribute_array)
       : TemplateAttributes(AttributeArray(attribute_array)) {}
@@ -70,6 +89,14 @@ class TemplateAttributes {
 
   bool can_direct_diff() const { return can_direct_diff_; }
 
+  const NamedBindingIndexMap& named_binding_index_map() const {
+    return named_binding_index_map_;
+  }
+
+  const SpreadBindingIndexArray& spread_binding_index_array() const {
+    return spread_binding_index_array_;
+  }
+
  private:
   bool ComputeSupportsDirectDiff() const {
     // Compute eligibility once when the template descriptor is decoded or
@@ -85,9 +112,10 @@ class TemplateAttributes {
           attribute.key_.IsEqual(BASE_STATIC_STRING(kMainThreadGesture))) {
         return false;
       }
-      // Duplicate keys require resolving overrides in declaration order.
-      // Distinct keys can still share a slot. A single declaration needs no
-      // set insertion.
+      // Check the compiled keys for duplicates. Both attributes below compile
+      // to class, so updates must resolve overrides in declaration order.
+      //   <view class={dynamicClass} className='static-class' />
+      // Distinct keys can share a slot. A single declaration needs no check.
       if (attribute_array_.size() > 1 && !keys.insert(attribute.key_).second) {
         return false;
       }
@@ -98,6 +126,8 @@ class TemplateAttributes {
  private:
   AttributeArray attribute_array_;
   bool can_direct_diff_{false};
+  NamedBindingIndexMap named_binding_index_map_;
+  SpreadBindingIndexArray spread_binding_index_array_;
 };
 
 using SharedTemplateAttributes = std::shared_ptr<const TemplateAttributes>;
