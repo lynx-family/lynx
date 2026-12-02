@@ -53,7 +53,12 @@ dependencies {
     implementation "org.jetbrains.kotlin:kotlin-stdlib-jdk7:$kotlin_version"
     implementation 'androidx.appcompat:appcompat:1.0.0'
 
-    def animaxVersion = "1.0.1-alpha.12"
+    def animaxPreviewVersion = rootProject.findProperty("animaxPreviewVersion")
+    def animaxVersion = animaxPreviewVersion ? "${animaxPreviewVersion}@aar" : "1.0.1-alpha.12"
+    if (animaxPreviewVersion) {
+        // Release assets contain AARs without Maven dependency metadata.
+        implementation "org.lynxsdk.lynx:skity-native:1.1.0-alpha.3"
+    }
     implementation("org.lynxsdk.lynx:animax-sdk:${animaxVersion}") {
         exclude group: 'org.lynxsdk.lynx', module: 'lynx-base'
         exclude group: 'org.lynxsdk.lynx', module: 'lynx-trace'
