@@ -350,8 +350,9 @@ class GlobalMemoryMonitor {
       BtsVmState* only_vm = nullptr);
   void BindInstance(int32_t id, InstanceState& state,
                     runtime::js::VMInstance* previous);
-  // Called only by MemoryMonitor::OnFirstLoadComplete on the reporter thread.
-  const InstanceState* ResolveInstancePageKey(int32_t id);
+  // Pool attribution can resolve the key earlier without emitting a trace.
+  const InstanceState* ResolveInstancePageKey(int32_t id,
+                                              bool emit_trace = true);
   void ResolveMTSRuntimePoolPageKeys();
   std::vector<report::MoveOnlyEvent> TakeResidencyReports(int64_t now_ms);
   void RefreshPageBts(InstanceState& page, const BtsVmState& vm);

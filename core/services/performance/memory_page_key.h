@@ -5,14 +5,23 @@
 #ifndef CORE_SERVICES_PERFORMANCE_MEMORY_PAGE_KEY_H_
 #define CORE_SERVICES_PERFORMANCE_MEMORY_PAGE_KEY_H_
 
+#include <cstdint>
 #include <string>
 
 namespace lynx {
+namespace perfetto {
+class TrackEvent;
+}  // namespace perfetto
 namespace tasm {
 namespace performance {
 
 // Returns the platform-defined fallback key used when host page_id is empty.
 std::string NormalizeMemoryPageUrl(const std::string& url);
+
+#if ENABLE_TRACE_PERFETTO
+// Adds host-specific resource identity to the first-load trace event.
+void AddMemoryPageResourceTraceArgs(int32_t id, perfetto::TrackEvent& event);
+#endif
 
 }  // namespace performance
 }  // namespace tasm
