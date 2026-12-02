@@ -96,18 +96,21 @@ bool Interceptor::HasResourceFetchHandler(base::LynxEntityId view) {
 }
 
 InterceptResult Interceptor::DispatchResourceFetch(base::LynxEntityId view,
-                                                   std::string url) {
+                                                   std::string url,
+                                                   std::string resource_type) {
   if (!HasResourceFetchHandler(view)) return {};
   auto provider = Current({InterceptKind::kResourceFetch}, Domain::kUI);
   if (!provider) return {};
   BASE_STATIC_STRING_DECL(kViewId, "viewId");
   BASE_STATIC_STRING_DECL(kRequest, "request");
   BASE_STATIC_STRING_DECL(kUrl, "url");
+  BASE_STATIC_STRING_DECL(kResourceType, "resourceType");
   lepus::Value detail(lepus::Dictionary::Create());
   detail.SetProperty(kUrl, lepus::Value(std::move(url)));
   lepus::Value event(lepus::Dictionary::Create());
   event.SetProperty(kViewId, lepus::Value(std::to_string(view)));
   event.SetProperty(kRequest, std::move(detail));
+  event.SetProperty(kResourceType, lepus::Value(std::move(resource_type)));
   return provider->Dispatch(InterceptKind::kResourceFetch, event);
 }
 
