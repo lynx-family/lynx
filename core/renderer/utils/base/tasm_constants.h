@@ -79,7 +79,6 @@ static constexpr const char* kElementIsComponent = "isComponent";
 static constexpr const char* kElementParsedStyleKey = "parsedStyleKey";
 static constexpr const char* kElementConfig = "config";
 static constexpr const char* kElementParsedStyle = "parsedStyle";
-
 static constexpr const char* kElementComponentName = "name";
 static constexpr const char* kElementComponentPath = "path";
 static constexpr const char* kElementCSSID = "cssID";
@@ -88,6 +87,8 @@ static constexpr const char kLazyBundleUrl[] = "lazy-bundle-url";
 static constexpr const char kDirtyID[] = "dirtyID";
 static constexpr const char kDepth[] = "depth";
 static constexpr const char kCloneResolvedProps[] = "cloneResolvedProps";
+inline constexpr const char kFlatten[] = "flatten";
+inline constexpr const char kMainThreadGesture[] = "main-thread:gesture";
 
 // Constant string associated with tasm
 static constexpr const char kRemoveComponents[] = "removeComponents";

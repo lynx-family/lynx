@@ -383,6 +383,54 @@ class ListElementTemplateInstanceTest : public ElementTemplateInstanceTest {
     return item;
   }
 
+  // Items 0 and 4 share one compiled template. The caller decides when to
+  // materialize them.
+  std::array<InstanceRefPtr, 2> CreateCompiledListItemsForReuse(
+      ElementInfo root_info, const lepus::Value& before_slots,
+      const lepus::Value& after_slots) {
+    static constexpr char kTemplateKey[] = "direct_diff_list_item";
+    auto entry = std::make_shared<TemplateEntry>();
+    entry->SetName(DEFAULT_ENTRY_NAME);
+    tasm->template_entries_[DEFAULT_ENTRY_NAME] = entry;
+
+    auto info = std::make_shared<ElementTemplateInfo>();
+    info->exist_ = true;
+    info->key_ = kTemplateKey;
+    root_info.tag_ = base::String("list-item");
+    info->elements_.emplace_back(std::move(root_info));
+    entry->template_bundle_.element_template_infos_[kTemplateKey] =
+        std::move(info);
+
+    const auto create_item = [this](int32_t uid, const lepus::Value& slots) {
+      auto item = fml::AdoptRef(new ElementTemplateInstance(manager));
+      item->SetTASM(tasm.get());
+      item->SetTemplateKey(base::String(kTemplateKey));
+      item->SetBundleUrl(base::String(DEFAULT_ENTRY_NAME));
+      item->SetUid(lepus::Value(uid));
+      item->SetAttributeSlots(slots);
+      return item;
+    };
+    return {create_item(0, before_slots), create_item(4, after_slots)};
+  }
+
+  static lepus::Value AttributeSlots(
+      std::initializer_list<lepus::Value> values) {
+    auto slots = lepus::CArray::Create();
+    for (const auto& value : values) {
+      slots->emplace_back(value);
+    }
+    return lepus::Value(std::move(slots));
+  }
+
+  static Attribute DynamicAttribute(base::String key, uint32_t slot) {
+    return {ATTRIBUTE_BINDING_TYPE_DYNAMIC, std::move(key), lepus::Value(),
+            slot};
+  }
+
+  static Attribute StaticAttribute(base::String key, lepus::Value value) {
+    return {ATTRIBUTE_BINDING_TYPE_STATIC, std::move(key), std::move(value), 0};
+  }
+
   void ExpectSlotChildren(const InstanceRefPtr& parent, uint32_t slot_index,
                           std::initializer_list<InstanceRefPtr> expected) {
     auto children = parent->GetChildSlots().GetProperty(slot_index);
@@ -1382,6 +1430,602 @@ TEST_P(ListElementTemplateInstanceTest,
   EXPECT_FALSE(list_instance_ptr->HasPendingListUpdates());
   EXPECT_TRUE(manager->pending_element_template_list_updates_.empty());
   EXPECT_TRUE(manager->pending_element_template_child_mounts_.empty());
+}
+
+TEST_P(ListElementTemplateInstanceTest,
+       PAPIReusesItemZeroForItemFourWithDirectAttributeDiff) {
+  /*
+   * Items 0 and 4 share a template. Item 4 reuses item 0's physical node.
+   *   <list-item item-key={itemKey} accessibility-label={label}
+   *              accessibility-hint={hint} accessibility-element={true} />
+   *   previous_attribute_slots = ["list-item-0", "old label", "old hint"]
+   *   attribute_slots          = ["list-item-4", "new label", undefined]
+   *
+   * Slots 0, 1, and 2 update the item key, label, and hint, respectively.
+   * Setting the hint to undefined clears its old value. The static
+   * accessibility-element attribute keeps its template value of true.
+   */
+  constexpr char kTemplateKey[] = "list_item_attribute_diff";
+  constexpr char kLabel[] = "accessibility-label";
+  constexpr char kHint[] = "accessibility-hint";
+  constexpr char kIsAccessible[] = "accessibility-element";
+
+  auto entry = std::make_shared<TemplateEntry>();
+  entry->SetName(DEFAULT_ENTRY_NAME);
+  tasm->template_entries_[DEFAULT_ENTRY_NAME] = entry;
+
+  auto info = std::make_shared<ElementTemplateInfo>();
+  info->exist_ = true;
+  info->key_ = kTemplateKey;
+  ElementInfo root_info;
+  root_info.tag_ = base::String("list-item");
+  root_info.attributes_ =
+      std::make_shared<const TemplateAttributes>(TemplateAttributes{
+          Attribute{ATTRIBUTE_BINDING_TYPE_DYNAMIC, base::String("item-key"),
+                    lepus::Value(), 0},
+          Attribute{ATTRIBUTE_BINDING_TYPE_DYNAMIC, base::String(kLabel),
+                    lepus::Value(), 1},
+          Attribute{ATTRIBUTE_BINDING_TYPE_DYNAMIC, base::String(kHint),
+                    lepus::Value(), 2},
+          Attribute{ATTRIBUTE_BINDING_TYPE_STATIC, base::String(kIsAccessible),
+                    lepus::Value(true), 0}});
+  info->elements_.emplace_back(std::move(root_info));
+  entry->template_bundle_.element_template_infos_[kTemplateKey] =
+      std::move(info);
+
+  auto mts_runtime = CreatePAPIRuntime();
+  auto* ctx = runtime::MTSRuntime::ToQuickContext(mts_runtime.get());
+  ASSERT_NE(ctx, nullptr);
+  const auto create_item = [ctx, &kTemplateKey](int32_t uid, const char* key,
+                                                const char* label,
+                                                lepus::Value hint) {
+    auto slots = lepus::CArray::Create();
+    slots->emplace_back(lepus::Value(key));
+    slots->emplace_back(lepus::Value(label));
+    slots->emplace_back(std::move(hint));
+    lepus::Value args[] = {lepus::Value(kTemplateKey), lepus::Value(),
+                           lepus::Value(std::move(slots)), lepus::Value(),
+                           lepus::Value(uid)};
+    return ElementTemplateInstance::ResolveElementTemplateInstanceValue(
+        RendererFunctions::FiberCreateElementTemplate(ctx, args, 5));
+  };
+  auto item0 =
+      create_item(0, "list-item-0", "old label", lepus::Value("old hint"));
+  auto item4 = create_item(4, "list-item-4", "new label",
+                           lepus::Value(lepus::Value::kCreateAsUndefinedTag));
+  auto root = item0->GetRoot();
+  ASSERT_NE(root, nullptr);
+  ASSERT_TRUE(root->HasTemplateAttributes());
+  ASSERT_TRUE(root->template_attributes()->can_direct_diff());
+  // Consume the initial attributes so the pending update map reflects only
+  // changes from reuse.
+  ASSERT_TRUE(root->ConsumeAllAttributes());
+
+  const auto& attributes = root->data_model()->attributes();
+  ASSERT_EQ(attributes.count(kHint), 1u);
+  ASSERT_TRUE(item4->ReuseElementsFrom(*item0));
+  EXPECT_EQ(item4->PeekMaterializedRoot(), root);
+  EXPECT_EQ(item0->PeekMaterializedRoot(), nullptr);
+
+  // Both paths queue item 4's new item-key and label.
+  const auto& updates = root->updated_attr_map();
+  const auto item_key = updates.find("item-key");
+  ASSERT_NE(item_key, updates.end());
+  EXPECT_EQ(item_key->second, lepus::Value("list-item-4"));
+  const auto label = updates.find(kLabel);
+  ASSERT_NE(label, updates.end());
+  EXPECT_EQ(label->second, lepus::Value("new label"));
+
+  // An undefined hint removes the old value from the data model immediately
+  // and queues the key for reset on the next attribute flush.
+  EXPECT_EQ(attributes.count(kHint), 0u);
+  ASSERT_TRUE(root->reset_attr_vec_.has_value());
+  EXPECT_THAT(*root->reset_attr_vec_,
+              ::testing::ElementsAre(base::String(kHint)));
+
+  // A pending static attribute distinguishes the paths. The generic path
+  // reapplies and queues the static declaration. The direct diff keeps true in
+  // the data model and skips queuing accessibility-element.
+  const auto accessible = attributes.find(kIsAccessible);
+  ASSERT_NE(accessible, attributes.end());
+  EXPECT_EQ(accessible->second, lepus::Value(true));
+  EXPECT_EQ(updates.count(kIsAccessible), 0u);
+}
+
+TEST_P(ListElementTemplateInstanceTest, ReuseUpdatesManyDatasetSlotsOnOneNode) {
+  /*
+   * AttributeSlotStress and AttributeSlotStress2 put all dataset bindings on
+   * the root. Item 4 reuses item 0's physical node. The example shows the first
+   * two dataset bindings.
+   *   <list-item full-span={true} data-probe-0={v0} data-probe-1={v1} />
+   *   previous_attribute_slots = ["slot-0-0", "slot-1-0"]
+   *   attribute_slots          = ["slot-0-4", "slot-1-4"]
+   *
+   * The test generates 128 dynamic slots using this pattern and checks each
+   * new value after reuse. The static full-span attribute keeps its original
+   * value without queuing an update.
+   */
+  constexpr uint32_t kSlotCount = 128;
+  TemplateAttributes::AttributeArray attributes;
+  attributes.emplace_back(StaticAttribute("full-span", lepus::Value(true)));
+  auto before_slots = lepus::CArray::Create();
+  auto after_slots = lepus::CArray::Create();
+  for (uint32_t slot = 0; slot < kSlotCount; ++slot) {
+    const auto index = std::to_string(slot);
+    attributes.emplace_back(
+        DynamicAttribute(base::String("data-probe-" + index), slot));
+    before_slots->emplace_back(lepus::Value("slot-" + index + "-0"));
+    after_slots->emplace_back(lepus::Value("slot-" + index + "-4"));
+  }
+  ElementInfo root_info;
+  root_info.attributes_ =
+      std::make_shared<const TemplateAttributes>(std::move(attributes));
+  auto [item0, item4] = CreateCompiledListItemsForReuse(
+      std::move(root_info), lepus::Value(std::move(before_slots)),
+      lepus::Value(std::move(after_slots)));
+  auto root = item0->GetRoot();
+  ASSERT_NE(root, nullptr);
+  ASSERT_TRUE(root->ConsumeAllAttributes());
+
+  ASSERT_TRUE(item4->ReuseElementsFrom(*item0));
+
+  // Every dynamic value comes from item 4. The direct diff skips reapplying
+  // the static full-span attribute.
+  const auto& dataset = root->data_model()->dataset();
+  for (uint32_t slot = 0; slot < kSlotCount; ++slot) {
+    const auto index = std::to_string(slot);
+    const auto value = dataset.find(base::String("probe-" + index));
+    ASSERT_NE(value, dataset.end()) << "slot " << slot;
+    EXPECT_EQ(value->second, lepus::Value("slot-" + index + "-4"));
+  }
+  EXPECT_EQ(root->updated_attr_map().count("full-span"), 0u);
+}
+
+TEST_P(ListElementTemplateInstanceTest,
+       ReuseSkipsUnchangedDatasetSlotsOnDifferentNodes) {
+  /*
+   * AttributeSlotStress1 puts one dataset binding on each of 128 child views.
+   * Item 4 reuses item 0's physical node. The example shows the root and its
+   * first two child views.
+   *   <list-item item-key={itemKey} accessibility-label="same label">
+   *     <view data-probe-0={v0} />
+   *     <view data-probe-1={v1} />
+   *   </list-item>
+   *   previous_attribute_slots = ["list-item-0", "slot-0", "slot-1"]
+   *   attribute_slots          = ["list-item-4", "slot-0", "slot-1"]
+   *
+   * Slot 0 updates the root's item-key. Starting at slot 1, every child view's
+   * dataset value stays the same. Reuse skips these writes to avoid setting
+   * kDirtyDataset again.
+   */
+  constexpr uint32_t kChildCount = 128;
+  ElementInfo root_info;
+  root_info.attributes_ =
+      std::make_shared<const TemplateAttributes>(TemplateAttributes{
+          DynamicAttribute("item-key", 0),
+          StaticAttribute("accessibility-label", lepus::Value("same label"))});
+  auto before_slots = lepus::CArray::Create();
+  auto after_slots = lepus::CArray::Create();
+  before_slots->emplace_back(lepus::Value("list-item-0"));
+  after_slots->emplace_back(lepus::Value("list-item-4"));
+  for (uint32_t index = 0; index < kChildCount; ++index) {
+    const auto child_index = std::to_string(index);
+    ElementInfo child;
+    child.tag_enum_ = ElementBuiltInTagEnum::ELEMENT_VIEW;
+    child.attributes_ = std::make_shared<const TemplateAttributes>(
+        TemplateAttributes{DynamicAttribute(
+            base::String("data-probe-" + child_index), index + 1)});
+    root_info.children_.emplace_back(std::move(child));
+    const lepus::Value value("slot-" + child_index);
+    before_slots->emplace_back(value);
+    after_slots->emplace_back(value);
+  }
+  auto [item0, item4] = CreateCompiledListItemsForReuse(
+      std::move(root_info), lepus::Value(std::move(before_slots)),
+      lepus::Value(std::move(after_slots)));
+  auto root = item0->GetRoot();
+  ASSERT_NE(root, nullptr);
+  ASSERT_TRUE(root->ConsumeAllAttributes());
+  ASSERT_EQ(root->children().size(), kChildCount);
+  for (const auto& child : root->children()) {
+    child->ResetAllDirtyBits();
+  }
+
+  ASSERT_TRUE(item4->ReuseElementsFrom(*item0));
+
+  // Reuse updates the root's item-key and skips reapplying the static label,
+  // as in UnchangedDiff.
+  const auto& updates = root->updated_attr_map();
+  const auto item_key = updates.find("item-key");
+  ASSERT_NE(item_key, updates.end());
+  EXPECT_EQ(item_key->second, lepus::Value("list-item-4"));
+  EXPECT_EQ(updates.count("accessibility-label"), 0u);
+  // Writing even the same dataset value marks it dirty. Each child should
+  // keep kDirtyDataset clear.
+  for (const auto& child : root->children()) {
+    EXPECT_EQ(child->dirty_ & Element::kDirtyDataset, 0u);
+  }
+}
+
+TEST_P(ListElementTemplateInstanceTest,
+       ReusesItemZeroForItemFourWithDirectClassAndIdDiff) {
+  /*
+   * Check class and id after reuse, as in ClassIdDiff.
+   *   <list-item className={className} id={id} full-span={true} />
+   *   previous_attribute_slots = ["Item VariantA", "old-id-0"]
+   *   attribute_slots          = ["Item VariantB", ""]
+   */
+  ElementInfo root_info;
+  root_info.attributes_ =
+      std::make_shared<const TemplateAttributes>(TemplateAttributes{
+          DynamicAttribute(base::String("class"), 0),
+          DynamicAttribute(base::String("id"), 1),
+          StaticAttribute(base::String("full-span"), lepus::Value(true))});
+  auto [item0, item4] = CreateCompiledListItemsForReuse(
+      std::move(root_info),
+      AttributeSlots({lepus::Value("Item VariantA"), lepus::Value("old-id-0")}),
+      AttributeSlots({lepus::Value("Item VariantB"), lepus::Value("")}));
+
+  auto root = item0->GetRoot();
+  ASSERT_NE(root, nullptr);
+  ASSERT_EQ(root->GetIdSelector(), "old-id-0");
+  ASSERT_TRUE(root->ConsumeAllAttributes());
+  ASSERT_TRUE(item4->ReuseElementsFrom(*item0));
+
+  EXPECT_THAT(
+      root->classes(),
+      ::testing::ElementsAre(base::String("Item"), base::String("VariantB")));
+  EXPECT_TRUE(root->GetIdSelector().empty());
+  // The direct diff updates class and id and skips the static full-span.
+  EXPECT_EQ(root->updated_attr_map().count("full-span"), 0u);
+}
+
+TEST_P(ListElementTemplateInstanceTest,
+       ReusesItemWithDuplicateClassDeclarationsInOrder) {
+  /*
+   * The compiler normalizes className to class in this JSX.
+   *
+   *   <view class={dynamicClass} className='static-class'>
+   *     <text>Dynamic Class Test</text>
+   *   </view>
+   *
+   * The view's attributesArray preserves both declarations in source order.
+   * This test puts dynamicClass in slot 0.
+   *
+   *   "attributesArray": [
+   *     {
+   *       "kind": "slot",
+   *       "key": "class",
+   *       "attrSlotIndex": 0
+   *     },
+   *     {
+   *       "kind": "static",
+   *       "key": "class",
+   *       "value": "static-class"
+   *     }
+   *   ]
+   *
+   * Slot 0 changes from "old-dynamic-class" on item 0 to "new-dynamic-class"
+   * on item 4. The duplicate key forces the fallback to replay both
+   * declarations in order, so "static-class" replaces the new slot value.
+   * The direct diff would skip the static declaration and leave
+   * "new-dynamic-class" on the reused view.
+   */
+  ElementInfo view;
+  view.tag_enum_ = ElementBuiltInTagEnum::ELEMENT_VIEW;
+  view.attributes_ = std::make_shared<const TemplateAttributes>(
+      TemplateAttributes{DynamicAttribute(base::String("class"), 0),
+                         StaticAttribute(base::String("class"),
+                                         lepus::Value("static-class"))});
+  ElementInfo root_info;
+  root_info.children_.emplace_back(std::move(view));
+  auto [item0, item4] = CreateCompiledListItemsForReuse(
+      std::move(root_info), AttributeSlots({lepus::Value("old-dynamic-class")}),
+      AttributeSlots({lepus::Value("new-dynamic-class")}));
+
+  auto root = item0->GetRoot();
+  ASSERT_NE(root, nullptr);
+  ASSERT_EQ(root->children().size(), 1u);
+  auto* child = root->children().front().get();
+  ASSERT_TRUE(child->HasTemplateAttributes());
+  // Both declarations use the class key, which disables direct diff.
+  EXPECT_FALSE(child->template_attributes()->can_direct_diff());
+  ASSERT_TRUE(item4->ReuseElementsFrom(*item0));
+  EXPECT_EQ(item4->PeekMaterializedRoot(), root);
+  // The fallback applies "new-dynamic-class" from slot 0, then replaces it
+  // with "static-class" from the later declaration.
+  EXPECT_THAT(child->classes(),
+              ::testing::ElementsAre(base::String("static-class")));
+}
+
+TEST_P(ListElementTemplateInstanceTest,
+       ReusesItemZeroForItemFourWithDirectStyleDiff) {
+  /*
+   * Cover both types of the old style value, as in StyleDiff and StyleTypeDiff.
+   *   <list-item style={style} full-span={true} />
+   * StyleDiff before and after reuse
+   *   [{backgroundColor: "#fecaca", opacity: 1, border: "3px solid red"}]
+   *   [{backgroundColor: "#bbf7d0", opacity: 1}]
+   * StyleTypeDiff before and after reuse
+   *   ["background-color: #fecaca; opacity: 0.4; border: 3px solid red;"]
+   *   [{backgroundColor: "#bbf7d0"}]
+   */
+  auto old_style = lepus::Dictionary::Create();
+  old_style->SetValue("backgroundColor", lepus::Value("#fecaca"));
+  old_style->SetValue("opacity", lepus::Value(1));
+  old_style->SetValue("border", lepus::Value("3px solid red"));
+
+  for (bool source_is_string : {false, true}) {
+    SCOPED_TRACE(source_is_string ? "StyleTypeDiff" : "StyleDiff");
+    ElementInfo root_info;
+    root_info.attributes_ =
+        std::make_shared<const TemplateAttributes>(TemplateAttributes{
+            DynamicAttribute(base::String("style"), 0),
+            StaticAttribute(base::String("full-span"), lepus::Value(true))});
+    auto new_style = lepus::Dictionary::Create();
+    new_style->SetValue("backgroundColor", lepus::Value("#bbf7d0"));
+    if (!source_is_string) {
+      new_style->SetValue("opacity", lepus::Value(1));
+    }
+    const auto source = source_is_string
+                            ? lepus::Value(
+                                  "background-color: #fecaca; opacity: 0.4; "
+                                  "border: 3px solid red;")
+                            : lepus::Value(old_style);
+    auto [item0, item4] = CreateCompiledListItemsForReuse(
+        std::move(root_info), AttributeSlots({source}),
+        AttributeSlots({lepus::Value(std::move(new_style))}));
+
+    auto root = item0->GetRoot();
+    ASSERT_NE(root, nullptr);
+    // Parse the old string so the test can verify that reuse clears the
+    // previously parsed styles.
+    root->ProcessFullRawInlineStyle(nullptr);
+    const auto& styles = root->GetCurrentRawInlineStyles();
+    ASSERT_TRUE(styles.has_value());
+    ASSERT_EQ(styles->count(CSSPropertyID::kPropertyIDBorder), 1u);
+    ASSERT_TRUE(root->ConsumeAllAttributes());
+    ASSERT_TRUE(item4->ReuseElementsFrom(*item0));
+
+    ASSERT_TRUE(styles.has_value());
+    const auto background =
+        styles->find(CSSPropertyID::kPropertyIDBackgroundColor);
+    ASSERT_NE(background, styles->end());
+    EXPECT_EQ(background->second, lepus::Value("#bbf7d0"));
+    EXPECT_EQ(styles->count(CSSPropertyID::kPropertyIDBorder), 0u);
+    const auto opacity = styles->find(CSSPropertyID::kPropertyIDOpacity);
+    if (source_is_string) {
+      EXPECT_EQ(opacity, styles->end());
+    } else {
+      ASSERT_NE(opacity, styles->end());
+      EXPECT_EQ(opacity->second, lepus::Value(1));
+    }
+    // The absence of a static full-span update confirms use of the direct diff.
+    EXPECT_EQ(root->updated_attr_map().count("full-span"), 0u);
+  }
+}
+
+TEST_P(ListElementTemplateInstanceTest,
+       ReusesItemZeroForItemFourWithDirectListItemPropsDiff) {
+  /*
+   * Combine the root attribute updates from ListItemPropsDiff and
+   * EstimatedSizeDiff.
+   *   <list-item full-span={fullSpan} estimated-main-axis-size-px={size}
+   *              recyclable={true} />
+   *   previous_attribute_slots = [false, 64]
+   *   attribute_slots          = [true, 96]
+   */
+  constexpr char kEstimatedSize[] = "estimated-main-axis-size-px";
+  ElementInfo root_info;
+  root_info.attributes_ =
+      std::make_shared<const TemplateAttributes>(TemplateAttributes{
+          DynamicAttribute(base::String("full-span"), 0),
+          DynamicAttribute(base::String(kEstimatedSize), 1),
+          StaticAttribute(base::String("recyclable"), lepus::Value(true))});
+  auto [item0, item4] = CreateCompiledListItemsForReuse(
+      std::move(root_info),
+      AttributeSlots({lepus::Value(false), lepus::Value(64)}),
+      AttributeSlots({lepus::Value(true), lepus::Value(96)}));
+
+  auto root = item0->GetRoot();
+  ASSERT_NE(root, nullptr);
+  ASSERT_TRUE(root->ConsumeAllAttributes());
+  ASSERT_TRUE(item4->ReuseElementsFrom(*item0));
+
+  // The physical root queues both dynamic values and skips the static
+  // recyclable attribute.
+  const auto& updates = root->updated_attr_map();
+  const auto full_span = updates.find("full-span");
+  ASSERT_NE(full_span, updates.end());
+  EXPECT_EQ(full_span->second, lepus::Value(true));
+  const auto estimated_size = updates.find(kEstimatedSize);
+  ASSERT_NE(estimated_size, updates.end());
+  EXPECT_EQ(estimated_size->second, lepus::Value(96));
+  EXPECT_EQ(updates.count("recyclable"), 0u);
+}
+
+TEST_P(ListElementTemplateInstanceTest,
+       ReusesListItemWithDirectDiffAndReplaysFlattenChildAttributes) {
+  /*
+   * FlattenDiff
+   *   <list-item item-key={itemKey} full-span={true}>
+   *     <view flatten={flatten} accessibility-label="a11y-label" />
+   *   </list-item>
+   *   previous_attribute_slots = ["list-item-0", true]
+   *   attribute_slots          = ["list-item-4", false]
+   * The root skips the static full-span. The view with a flatten update
+   * reapplies its static label.
+   */
+  ElementInfo root_info;
+  root_info.attributes_ =
+      std::make_shared<const TemplateAttributes>(TemplateAttributes{
+          DynamicAttribute(base::String("item-key"), 0),
+          StaticAttribute(base::String("full-span"), lepus::Value(true))});
+  ElementInfo view;
+  view.tag_enum_ = ElementBuiltInTagEnum::ELEMENT_VIEW;
+  view.attributes_ = std::make_shared<const TemplateAttributes>(
+      TemplateAttributes{DynamicAttribute(base::String("flatten"), 1),
+                         StaticAttribute(base::String("accessibility-label"),
+                                         lepus::Value("a11y-label"))});
+  root_info.children_.emplace_back(std::move(view));
+  auto [item0, item4] = CreateCompiledListItemsForReuse(
+      std::move(root_info),
+      AttributeSlots({lepus::Value("list-item-0"), lepus::Value(true)}),
+      AttributeSlots({lepus::Value("list-item-4"), lepus::Value(false)}));
+
+  auto root = item0->GetRoot();
+  ASSERT_NE(root, nullptr);
+  ASSERT_EQ(root->children().size(), 1u);
+  auto* child = root->children().front().get();
+  ASSERT_TRUE(root->ConsumeAllAttributes());
+  ASSERT_TRUE(child->ConsumeAllAttributes());
+  ASSERT_TRUE(item4->ReuseElementsFrom(*item0));
+
+  EXPECT_EQ(root->updated_attr_map().count("item-key"), 1u);
+  EXPECT_EQ(root->updated_attr_map().count("full-span"), 0u);
+  EXPECT_EQ(child->updated_attr_map().count("accessibility-label"), 1u);
+  const auto flatten = child->updated_attr_map().find("flatten");
+  ASSERT_NE(flatten, child->updated_attr_map().end());
+  EXPECT_EQ(flatten->second, lepus::Value(false));
+}
+
+TEST_P(ListElementTemplateInstanceTest, ReusesItemsWithDirectEventDiff) {
+  /*
+   * Combine EventDiff, EventAddition, and EventRemoval. Use three distinct
+   * event names so replacement, addition, and removal stay independent.
+   *   <list-item bindtap={tap} bindlongpress={longPress}
+   *              bindtouchstart={touchStart} full-span={true} />
+   *   previous_attribute_slots = ["0:0:", null, "0:2:"]
+   *   attribute_slots          = ["4:0:", "4:1:", null]
+   * Native code receives BTS event handles as strings. A null value unbinds
+   * the handler.
+   */
+  ElementInfo root_info;
+  root_info.attributes_ =
+      std::make_shared<const TemplateAttributes>(TemplateAttributes{
+          DynamicAttribute("bindtap", 0), DynamicAttribute("bindlongpress", 1),
+          DynamicAttribute("bindtouchstart", 2),
+          StaticAttribute("full-span", lepus::Value(true))});
+  auto [item0, item4] = CreateCompiledListItemsForReuse(
+      std::move(root_info),
+      AttributeSlots(
+          {lepus::Value("0:0:"), lepus::Value(), lepus::Value("0:2:")}),
+      AttributeSlots(
+          {lepus::Value("4:0:"), lepus::Value("4:1:"), lepus::Value()}));
+  auto root = item0->GetRoot();
+  ASSERT_NE(root, nullptr);
+  ASSERT_TRUE(root->ConsumeAllAttributes());
+  ASSERT_EQ(root->event_map().count("touchstart"), 1u);
+
+  ASSERT_TRUE(item4->ReuseElementsFrom(*item0));
+  const auto& events = root->event_map();
+  const auto tap = events.find("tap");
+  ASSERT_NE(tap, events.end());
+  EXPECT_EQ(tap->second->function().str(), "4:0:");
+  const auto long_press = events.find("longpress");
+  ASSERT_NE(long_press, events.end());
+  EXPECT_EQ(long_press->second->function().str(), "4:1:");
+  EXPECT_EQ(events.count("touchstart"), 0u);
+  // The generic path queues the static full-span again. The direct diff skips
+  // it.
+  EXPECT_EQ(root->updated_attr_map().count("full-span"), 0u);
+}
+
+TEST_P(ListElementTemplateInstanceTest,
+       ReusesItemsWithDirectMainThreadEventDiff) {
+  /*
+   * Update both BTS and MTS event handlers, as in MainThreadEventDiff.
+   *   <list-item bindtap={onTap} main-thread:bindtap={onMainTap}
+   *              full-span={true} />
+   *   previous_attribute_slots = ["0:0:", worklet0]
+   *   attribute_slots          = ["4:0:", worklet4]
+   * Both worklets have the same function ID. They capture index values of 0
+   * and 4, respectively.
+   */
+  auto runtime = CreatePAPIRuntime();
+  auto* ctx = runtime::MTSRuntime::ToQuickContext(runtime.get());
+  // cspell:ignore wklt
+  constexpr char kWorklets[] = R"JS([
+    {type: 'worklet', value: {_wkltId: 'tap', _c: {index: 0}}},
+    {type: 'worklet', value: {_wkltId: 'tap', _c: {index: 4}}}
+  ])JS";
+  lepus::Value worklets;
+  ASSERT_TRUE(ctx->EvalBuf(kWorklets, sizeof(kWorklets) - 1, worklets,
+                           "direct_diff_worklets.js"));
+  const auto worklet4 = worklets.GetProperty(1);
+
+  ElementInfo root_info;
+  root_info.attributes_ = std::make_shared<const TemplateAttributes>(
+      TemplateAttributes{DynamicAttribute("bindtap", 0),
+                         DynamicAttribute("main-thread:bindtap", 1),
+                         StaticAttribute("full-span", lepus::Value(true))});
+  auto [item0, item4] = CreateCompiledListItemsForReuse(
+      std::move(root_info),
+      AttributeSlots({lepus::Value("0:0:"), worklets.GetProperty(0)}),
+      AttributeSlots({lepus::Value("4:0:"), worklet4}));
+  tasm->template_entries_[DEFAULT_ENTRY_NAME]->SetVm(runtime);
+  auto root = item0->GetRoot();
+  ASSERT_NE(root, nullptr);
+  ASSERT_TRUE(root->ConsumeAllAttributes());
+
+  ASSERT_TRUE(item4->ReuseElementsFrom(*item0));
+  const auto tap = root->event_map().find("tap");
+  ASSERT_NE(tap, root->event_map().end());
+  EXPECT_EQ(tap->second->function().str(), "4:0:");
+  const auto main_tap = root->lepus_event_map().find("tap");
+  ASSERT_NE(main_tap, root->lepus_event_map().end());
+  // MTS registers item 4's original worklet context.
+  EXPECT_TRUE(
+      main_tap->second->lepus_object().IsEqual(worklet4.GetProperty("value")));
+  EXPECT_EQ(root->updated_attr_map().count("full-span"), 0u);
+}
+
+TEST_P(ListElementTemplateInstanceTest,
+       ReusesItemsWithDirectEventPropagationDiff) {
+  /*
+   * Cover capture, bubbling, and removal of the child's catch handler, as in
+   * EventPropagationDiff.
+   *   <list-item bindtap={bubble} capture-bindtap={capture} full-span={true}>
+   *     <view catchtap={stop} />
+   *   </list-item>
+   *   previous_attribute_slots = ["0:0:", "0:1:", "0:2:"]
+   *   attribute_slots          = ["4:0:", "4:1:", null]
+   */
+  manager->config_->SetEnableEventHandleRefactor(true);
+  manager->SetConfig(manager->config_);
+  tasm->page_config_ = manager->config_;
+  ElementInfo root_info;
+  root_info.attributes_ = std::make_shared<const TemplateAttributes>(
+      TemplateAttributes{DynamicAttribute("bindtap", 0),
+                         DynamicAttribute("capture-bindtap", 1),
+                         StaticAttribute("full-span", lepus::Value(true))});
+  ElementInfo child_info;
+  child_info.tag_enum_ = ElementBuiltInTagEnum::ELEMENT_VIEW;
+  child_info.attributes_ = std::make_shared<const TemplateAttributes>(
+      TemplateAttributes{DynamicAttribute("catchtap", 2)});
+  root_info.children_.emplace_back(std::move(child_info));
+  auto [item0, item4] = CreateCompiledListItemsForReuse(
+      std::move(root_info),
+      AttributeSlots(
+          {lepus::Value("0:0:"), lepus::Value("0:1:"), lepus::Value("0:2:")}),
+      AttributeSlots(
+          {lepus::Value("4:0:"), lepus::Value("4:1:"), lepus::Value()}));
+  auto root = item0->GetRoot();
+  ASSERT_NE(root, nullptr);
+  ASSERT_TRUE(root->ConsumeAllAttributes());
+  ASSERT_EQ(root->children().size(), 1u);
+  auto* child = root->children().front().get();
+  ASSERT_TRUE(child->HasEventListener("tap"));
+
+  ASSERT_TRUE(item4->ReuseElementsFrom(*item0));
+  EXPECT_FALSE(child->HasEventListener("tap"));
+  // The parent keeps both tap listeners with their capture and bubble options.
+  const auto* listeners = root->GetEventListenerMap()->Find("tap");
+  ASSERT_NE(listeners, nullptr);
+  ASSERT_EQ(listeners->size(), 2u);
+  EXPECT_NE((*listeners)[0]->GetOptions().IsCapture(),
+            (*listeners)[1]->GetOptions().IsCapture());
+  EXPECT_EQ(root->updated_attr_map().count("full-span"), 0u);
 }
 
 TEST_P(ListElementTemplateInstanceTest,
