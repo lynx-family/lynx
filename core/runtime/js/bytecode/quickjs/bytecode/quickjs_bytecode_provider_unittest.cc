@@ -107,6 +107,48 @@ TEST(QuickjsBytecodeProvider, IsBytecodeValidFail) {
                      std::make_shared<StringBuffer>(str))
                      .first);
   }
+
+  // uint32_t wrap-around: offset + size wraps to a small value that
+  // matches the buffer size. Without 64-bit arithmetic this passes the
+  // size check and the subsequent std::next(data(), offset) reads ~4GB
+  // out of bounds.
+  {
+    Bytecode::HeaderV1 header(0, base::Version(""));
+    const_cast<uint32_t &>(header.bytecode_offset) = 0xFFFFFFF0u;
+    const_cast<uint32_t &>(header.bytecode_size) =
+        static_cast<uint32_t>(sizeof(header)) + 0x10u;
+    std::string str;
+    str.append(reinterpret_cast<char *>(&header), sizeof(header));
+    // Sanity check: in 32-bit arithmetic the sum wraps around and
+    // equals the buffer size, so the old check would have passed.
+    ASSERT_EQ(str.size(),
+              static_cast<uint32_t>(header.bytecode_offset +
+                                    header.bytecode_size));
+    // In 64-bit arithmetic the sum is ~4GB larger than the buffer.
+    ASSERT_NE(str.size(), static_cast<uint64_t>(header.bytecode_offset) +
+                              static_cast<uint64_t>(header.bytecode_size));
+    EXPECT_FALSE(QuickjsBytecodeProvider::ValidateBytecode(
+                     std::make_shared<StringBuffer>(str))
+                     .first);
+  }
+
+  // offset smaller than the header itself: the raw bytecode would
+  // overlap the header. Must be rejected even though offset + size
+  // matches the buffer size.
+  {
+    Bytecode::HeaderV1 header(0, base::Version(""));
+    const_cast<uint32_t &>(header.bytecode_offset) =
+        Bytecode::HeaderV1::MIN_SIZE - 4;
+    const_cast<uint32_t &>(header.bytecode_size) = 8;
+    std::string str;
+    str.append(reinterpret_cast<char *>(&header), sizeof(header));
+    str.append(4, '\0');
+    ASSERT_EQ(str.size(), static_cast<size_t>(header.bytecode_offset) +
+                              header.bytecode_size);
+    EXPECT_FALSE(QuickjsBytecodeProvider::ValidateBytecode(
+                     std::make_shared<StringBuffer>(str))
+                     .first);
+  }
 }
 
 TEST(QuickjsBytecodeProviderSrc, CompileToProviderPass) {
