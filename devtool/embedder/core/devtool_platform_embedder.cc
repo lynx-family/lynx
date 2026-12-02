@@ -100,7 +100,11 @@ class DevtoolPlatformImpl : public lynx::devtool::DevToolPlatformFacade {
            embedder->DispatchKeyEvent(type, key, text, modifiers, auto_repeat);
   }
 
-  std::vector<float> GetRectToWindow() const override { return {}; }
+  std::vector<float> GetRectToWindow() const override {
+    auto embedder = weak_embedder_.lock();
+    CHECK_NULL_AND_LOG_RETURN_VALUE(embedder, "embedder is null", {});
+    return embedder->GetRectToWindow();
+  }
 
   std::string GetLynxVersion() const override {
     return lynx::tasm::Config::GetCurrentLynxVersion();
@@ -337,6 +341,11 @@ void DevtoolPlatformEmbedder::DispatchScreencastVisibilityChanged(bool status) {
   CHECK_NULL_AND_LOG_RETURN(devtool_platform_facade_,
                             "devtool_platform_facade_ is null");
   devtool_platform_facade_->SendPageScreencastVisibilityChangedEvent(status);
+}
+
+std::vector<float> DevtoolPlatformEmbedder::GetRectToWindow() {
+  CHECK_NULL_AND_LOG_RETURN_VALUE(proxy_, "proxy_ is null", {});
+  return proxy_->GetRectToWindow();
 }
 
 std::vector<float> DevtoolPlatformEmbedder::GetTransformValue(

@@ -69,6 +69,7 @@ class UIDelegateHarmony : public UIDelegate {
     return screen_shot_mode_;
   }
 
+  std::vector<float> GetRectToWindow() override;
   std::vector<float> GetTransformValue(
       int id, const std::vector<float>& pad_border_margin_layout) override;
 
