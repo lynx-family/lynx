@@ -21,9 +21,11 @@
 #include "core/renderer/dom/fiber/list_element.h"
 #include "core/renderer/dom/fiber/page_element.h"
 #include "core/renderer/dom/fiber/raw_text_element.h"
+#include "core/renderer/dom/fiber/tree_resolver.h"
 #include "core/renderer/dom/testing/element_template_instance_test.h"
 #include "core/renderer/template_assembler.h"
 #include "core/renderer/template_entry.h"
+#include "core/renderer/ui_wrapper/common/testing/prop_bundle_mock.h"
 #include "core/renderer/utils/base/element_template_info.h"
 #include "core/renderer/utils/base/tasm_constants.h"
 #include "core/runtime/lepus/bindings/renderer.h"
@@ -97,16 +99,19 @@ class ListElementTemplateInstanceTest : public ElementTemplateInstanceTest {
    * Prepare template definitions, a PAPI runtime, and logical ET instances for
    * the initial render of a vertical List.
    *
-   * Prepare a Page ET and a detached List ET whose subtree contains 20 compiled
-   * item ETs, each with its own raw-text ET. Item keys and text range from
-   * list-item-0 to list-item-19. Only the Page root is materialized on return.
+   * Prepare a Page ET and a detached List ET whose subtree contains compiled
+   * item ETs, each with its own raw-text ET. Item keys and text start at
+   * list-item-0. Only the Page root is materialized on return.
    * The caller can mount the List, submit initial updates, and request item
    * materialization by index.
    *
    * @param data Holds the runtime and Page/List Values for subsequent PAPI
    * calls.
+   * @param item_count Number of logical items to create.
    */
-  void PrepareInitialList(InitialListTestData& data) {
+  void PrepareInitialList(
+      InitialListTestData& data,
+      uint32_t item_count = InitialListTestData::kItemCount) {
     /**
      * Prepare the main bundle's compiled template table.
      *
@@ -117,7 +122,7 @@ class ListElementTemplateInstanceTest : public ElementTemplateInstanceTest {
      *
      * TemplateEntry holds a bundle's context; DEFAULT_ENTRY_NAME identifies the
      * main bundle. element_template_infos_ maps template keys to definitions.
-     * The two definitions below are shared by 20 item ETs and 20 text ETs.
+     * The two definitions below are shared by all item ETs and text ETs.
      * Subsequent PAPI calls supply each instance's UID, attributeSlots, and
      * childSlots. List and Page use typed PAPI, with their root tags supplied
      * directly.
@@ -272,8 +277,7 @@ class ListElementTemplateInstanceTest : public ElementTemplateInstanceTest {
     ASSERT_NE(page_root, nullptr);
     ASSERT_TRUE(page_root->is_page());
 
-    runtime->SetGlobalData("itemCount",
-                           lepus::Value(InitialListTestData::kItemCount));
+    runtime->SetGlobalData("itemCount", lepus::Value(item_count));
     lepus::BytecodeGenerator::GenerateBytecode(runtime->GetMTSContext(), R"JS(
           let nextUid = -1;
           const items = Array.from(
@@ -1430,6 +1434,391 @@ TEST_P(ListElementTemplateInstanceTest,
   EXPECT_FALSE(list_instance_ptr->HasPendingListUpdates());
   EXPECT_TRUE(manager->pending_element_template_list_updates_.empty());
   EXPECT_TRUE(manager->pending_element_template_child_mounts_.empty());
+}
+
+TEST_P(ListElementTemplateInstanceTest, NativeListHydrateAttributeDiffCase) {
+  /*
+   * Items 0 and 4 share a template and reuse identifier in AttributeDiff.
+   * After item 0 is recycled, item 4 reuses its physical root and text node.
+   * The markup below uses the compiled attribute names.
+   *   <list-item item-key={itemKey} reuse-identifier={reuseId}
+   *              recyclable={true} full-span={true} class="Item"
+   *              accessibility-label={label} accessibility-hint={hint}
+   *              accessibility-element={true}>
+   *     <text class="ItemText">{indexText}</text>
+   *   </list-item>
+   *
+   * Root attribute slots before and after reuse
+   *   previous_attribute_slots = ["attribute-0", "attribute:probe",
+   *                               "old label", "old hint"]
+   *   attribute_slots          = ["attribute-4", "attribute:probe",
+   *                               "new label", undefined]
+   *
+   * Slots 0 and 2 update item-key and label. Slot 1 keeps its reuse identifier.
+   * Slot 3 becomes undefined, so the data model removes the old hint and the
+   * prop bundle records an empty value to reset it. The static
+   * accessibility-element stays true and is omitted from the prop bundle.
+   * The raw-text slot 0 contains "0" for item 0 and "4" for item 4.
+   * The test checks that item 4 takes over item 0's raw-text node and that
+   * the reused node contains "4".
+   */
+  constexpr uint32_t kSourceIndex = 0;
+  constexpr uint32_t kTargetIndex = 4;
+  constexpr char kLabel[] = "accessibility-label";
+  constexpr char kHint[] = "accessibility-hint";
+  constexpr char kAccessibilityElement[] = "accessibility-element";
+
+  InitialListTestData initial_list;
+  ASSERT_NO_FATAL_FAILURE(PrepareInitialList(initial_list, kTargetIndex + 1));
+  auto list_instance =
+      ElementTemplateInstance::ResolveElementTemplateInstanceValue(
+          initial_list.list_value);
+  ASSERT_NE(list_instance, nullptr);
+  auto source_item = list_instance->GetChildInstanceAt(0, kSourceIndex);
+  auto target_item = list_instance->GetChildInstanceAt(0, kTargetIndex);
+  ASSERT_NE(source_item, nullptr);
+  ASSERT_NE(target_item, nullptr);
+
+  // Use the AttributeDiff root bindings and keep the fixture's text subtree.
+  auto& bundle =
+      tasm->template_entries_.at(DEFAULT_ENTRY_NAME)->template_bundle_;
+  auto& item_root_info =
+      bundle.element_template_infos_.at(source_item->GetTemplateKey().str())
+          ->elements_.front();
+  item_root_info.class_selector_.clear();
+  item_root_info.attributes_ =
+      std::make_shared<const TemplateAttributes>(TemplateAttributes{
+          Attribute{ATTRIBUTE_BINDING_TYPE_DYNAMIC, base::String("item-key"),
+                    lepus::Value(), 0},
+          Attribute{ATTRIBUTE_BINDING_TYPE_DYNAMIC,
+                    base::String("reuse-identifier"), lepus::Value(), 1},
+          Attribute{ATTRIBUTE_BINDING_TYPE_STATIC, base::String("recyclable"),
+                    lepus::Value(true), 0},
+          Attribute{ATTRIBUTE_BINDING_TYPE_STATIC, base::String("full-span"),
+                    lepus::Value(true), 0},
+          Attribute{ATTRIBUTE_BINDING_TYPE_STATIC, base::String("class"),
+                    lepus::Value("Item"), 0},
+          Attribute{ATTRIBUTE_BINDING_TYPE_DYNAMIC, base::String(kLabel),
+                    lepus::Value(), 2},
+          Attribute{ATTRIBUTE_BINDING_TYPE_DYNAMIC, base::String(kHint),
+                    lepus::Value(), 3},
+          Attribute{ATTRIBUTE_BINDING_TYPE_STATIC,
+                    base::String(kAccessibilityElement), lepus::Value(true),
+                    0}});
+
+  // Only items 0 and 4 share a reuse bucket. Slot 1 and the List platform
+  // info carry the same reuse identifier.
+  for (uint32_t index = kSourceIndex; index <= kTargetIndex; ++index) {
+    auto item = list_instance->GetChildInstanceAt(0, index);
+    ASSERT_NE(item, nullptr);
+    const auto index_text = std::to_string(index);
+    const auto item_key = lepus::Value("attribute-" + index_text);
+    const bool is_target = index == kTargetIndex;
+    const auto reuse_id = lepus::Value(index == kSourceIndex || is_target
+                                           ? "attribute:probe"
+                                           : "attribute:middle-" + index_text);
+    auto slots = lepus::CArray::Create();
+    slots->emplace_back(item_key);
+    slots->emplace_back(reuse_id);
+    slots->emplace_back(lepus::Value(is_target ? "new label" : "old label"));
+    slots->emplace_back(is_target
+                            ? lepus::Value(lepus::Value::kCreateAsUndefinedTag)
+                            : lepus::Value("old hint"));
+    item->SetAttributeSlots(lepus::Value(std::move(slots)));
+
+    auto platform_info = lepus::Dictionary::Create();
+    platform_info->SetValue("item-key", item_key);
+    platform_info->SetValue("reuse-identifier", reuse_id);
+    platform_info->SetValue("recyclable", lepus::Value(true));
+    platform_info->SetValue("full-span", lepus::Value(true));
+    item->SetListItemPlatformInfo(lepus::Value(std::move(platform_info)));
+
+    auto text = item->GetChildInstanceAt(0, 0);
+    ASSERT_NE(text, nullptr);
+    auto text_slots = lepus::CArray::Create();
+    text_slots->emplace_back(lepus::Value(index_text));
+    text->SetAttributeSlots(lepus::Value(std::move(text_slots)));
+  }
+
+  auto page_instance =
+      ElementTemplateInstance::ResolveElementTemplateInstanceValue(
+          initial_list.page_value);
+  ASSERT_NE(page_instance, nullptr);
+  auto page_root = page_instance->PeekMaterializedRoot();
+  ASSERT_NE(page_root, nullptr);
+  auto* ctx = runtime::MTSRuntime::ToQuickContext(initial_list.runtime.get());
+  lepus::Value insert_args[] = {initial_list.page_value, lepus::Value(0),
+                                initial_list.list_value, lepus::Value()};
+  RendererFunctions::FiberInsertNodeToElementTemplate(ctx, insert_args, 4);
+  auto options = std::make_shared<PipelineOptions>();
+  manager->OnPatchFinish(options, page_root.get());
+  platform_impl_->Flush();
+  auto list_root = list_instance->PeekMaterializedRoot();
+  ASSERT_NE(list_root, nullptr);
+  ASSERT_TRUE(list_root->is_list());
+  auto* list = static_cast<ListElement*>(list_root.get());
+  ASSERT_TRUE(list->is_element_template_list_);
+
+  const auto source_sign = list->ComponentAtIndex(kSourceIndex, 1, false);
+  auto source_root = source_item->PeekMaterializedRoot();
+  ASSERT_NE(source_root, nullptr);
+  ASSERT_EQ(source_sign, source_root->impl_id());
+  auto source_text = source_item->GetChildInstanceAt(0, 0);
+  ASSERT_NE(source_text, nullptr);
+  auto text_root = source_text->PeekMaterializedRoot();
+  ASSERT_NE(text_root, nullptr);
+
+  const auto expect_attribute = [](const Element& element, const char* key,
+                                   const lepus::Value& value) {
+    const auto& attributes = element.data_model()->attributes();
+    const auto attribute = attributes.find(key);
+    ASSERT_NE(attribute, attributes.end()) << key;
+    EXPECT_EQ(attribute->second, value) << key;
+  };
+  expect_attribute(*source_root, kLabel, lepus::Value("old label"));
+  expect_attribute(*source_root, kHint, lepus::Value("old hint"));
+  expect_attribute(*source_root, kAccessibilityElement, lepus::Value(true));
+
+  list->EnqueueComponent(source_sign);
+  for (uint32_t index = kSourceIndex + 1; index < kTargetIndex; ++index) {
+    // Items 1 through 3 use separate buckets and leave item 0's root available.
+    const auto sign = list->ComponentAtIndex(index, index + 1, false);
+    auto middle_item = list_instance->GetChildInstanceAt(0, index);
+    ASSERT_NE(middle_item, nullptr);
+    auto middle_root = middle_item->PeekMaterializedRoot();
+    ASSERT_NE(middle_root, nullptr);
+    EXPECT_EQ(sign, middle_root->impl_id());
+    EXPECT_NE(sign, source_sign);
+  }
+  ASSERT_EQ(target_item->PeekMaterializedRoot(), nullptr);
+  ASSERT_EQ(source_item->PeekMaterializedRoot(), source_root);
+
+  // Discard the initial prop bundle to isolate the delta from reuse.
+  source_root->pre_prop_bundle_ = nullptr;
+  ASSERT_EQ(list->ComponentAtIndex(kTargetIndex, kTargetIndex + 1, false),
+            source_sign);
+  ASSERT_EQ(target_item->PeekMaterializedRoot(), source_root);
+  EXPECT_EQ(source_item->PeekMaterializedRoot(), nullptr);
+  auto* list_template =
+      static_cast<ListElementTemplateInstance*>(list_instance.get());
+  EXPECT_EQ(list_template->reuse_pool_.GetInstance(source_sign), target_item);
+  auto target_text = target_item->GetChildInstanceAt(0, 0);
+  ASSERT_NE(target_text, nullptr);
+  EXPECT_EQ(target_text->PeekMaterializedRoot(), text_root);
+  EXPECT_EQ(source_text->PeekMaterializedRoot(), nullptr);
+  expect_attribute(*text_root, RawTextElement::kTextAttr, lepus::Value("4"));
+
+  expect_attribute(*source_root, "item-key", lepus::Value("attribute-4"));
+  expect_attribute(*source_root, kLabel, lepus::Value("new label"));
+  EXPECT_EQ(source_root->data_model()->attributes().count(kHint), 0u);
+  expect_attribute(*source_root, kAccessibilityElement, lepus::Value(true));
+
+  // The prop bundle contains the new label and an empty value to reset the
+  // hint. It omits the static accessibility flag.
+  const auto* bundle_delta =
+      static_cast<const PropBundleMock*>(source_root->pre_prop_bundle_.get());
+  ASSERT_NE(bundle_delta, nullptr);
+  const auto& props = bundle_delta->GetPropsMap();
+  ASSERT_EQ(props.count(kLabel), 1u);
+  ASSERT_EQ(props.count(kHint), 1u);
+  EXPECT_EQ(props.at(kLabel), lepus::Value("new label"));
+  EXPECT_TRUE(props.at(kHint).IsEmpty());
+  EXPECT_EQ(props.count(kAccessibilityElement), 0u);
+  platform_impl_->Flush();
+}
+
+TEST_P(ListElementTemplateInstanceTest, NativeListHydrateSpreadDiffCase) {
+  /*
+   * In SpreadDiff, item 4 reuses item 0's physical root. The test template
+   * declares a static hint before spreading props.
+   *   <list-item item-key={itemKey} reuse-identifier={reuseId}
+   *              recyclable={true} full-span={true} class="Item"
+   *              accessibility-hint="default hint" {...props} />
+   *
+   * Slots 0 and 1 hold item-key and the reuse identifier. Slot 2 holds the
+   * entire props object.
+   *   previous_attribute_slots = [
+   *     "spread-0", "spread:probe",
+   *     {"accessibility-label": "old label", "accessibility-element": true,
+   *      "accessibility-hint": "old hint"}
+   *   ]
+   *   attribute_slots = [
+   *     "spread-4", "spread:probe",
+   *     {"accessibility-label": "new label", "accessibility-element": true,
+   *      "id": "spread-target"}
+   *   ]
+   *
+   * Item 0's spread overrides the static hint. Item 4 omits hint from props,
+   * so reuse restores "default hint" and updates the label and ID selector.
+   * The prop bundle contains the new label, restored hint, and new ID
+   * selector. Both props objects set accessibility-element to true, so the
+   * bundle omits the unchanged key.
+   */
+  constexpr uint32_t kSourceIndex = 0;
+  constexpr uint32_t kTargetIndex = 4;
+  constexpr char kLabel[] = "accessibility-label";
+  constexpr char kHint[] = "accessibility-hint";
+  constexpr char kAccessibilityElement[] = "accessibility-element";
+  constexpr char kDefaultHint[] = "default hint";
+  constexpr char kTargetId[] = "spread-target";
+
+  InitialListTestData initial_list;
+  ASSERT_NO_FATAL_FAILURE(PrepareInitialList(initial_list, kTargetIndex + 1));
+  auto list_instance =
+      ElementTemplateInstance::ResolveElementTemplateInstanceValue(
+          initial_list.list_value);
+  ASSERT_NE(list_instance, nullptr);
+  auto source_item = list_instance->GetChildInstanceAt(0, kSourceIndex);
+  auto target_item = list_instance->GetChildInstanceAt(0, kTargetIndex);
+  ASSERT_NE(source_item, nullptr);
+  ASSERT_NE(target_item, nullptr);
+
+  // Declare root attributes in the compiled SpreadDiff order. The spread
+  // reads slot 2 and can override the earlier static hint.
+  auto& bundle =
+      tasm->template_entries_.at(DEFAULT_ENTRY_NAME)->template_bundle_;
+  auto& item_root_info =
+      bundle.element_template_infos_.at(source_item->GetTemplateKey().str())
+          ->elements_.front();
+  item_root_info.class_selector_.clear();
+  item_root_info.attributes_ =
+      std::make_shared<const TemplateAttributes>(TemplateAttributes{
+          Attribute{ATTRIBUTE_BINDING_TYPE_DYNAMIC, base::String("item-key"),
+                    lepus::Value(), 0},
+          Attribute{ATTRIBUTE_BINDING_TYPE_DYNAMIC,
+                    base::String("reuse-identifier"), lepus::Value(), 1},
+          Attribute{ATTRIBUTE_BINDING_TYPE_STATIC, base::String("recyclable"),
+                    lepus::Value(true), 0},
+          Attribute{ATTRIBUTE_BINDING_TYPE_STATIC, base::String("full-span"),
+                    lepus::Value(true), 0},
+          Attribute{ATTRIBUTE_BINDING_TYPE_STATIC, base::String("class"),
+                    lepus::Value("Item"), 0},
+          Attribute{ATTRIBUTE_BINDING_TYPE_STATIC, base::String(kHint),
+                    lepus::Value(kDefaultHint), 0},
+          Attribute{ATTRIBUTE_BINDING_TYPE_SPREAD, base::String("spread"),
+                    lepus::Value(), 2}});
+
+  // Only items 0 and 4 share a reuse bucket. Slot 1 and the List platform
+  // info carry the same reuse identifier.
+  for (uint32_t index = kSourceIndex; index <= kTargetIndex; ++index) {
+    auto item = list_instance->GetChildInstanceAt(0, index);
+    ASSERT_NE(item, nullptr);
+    const auto index_text = std::to_string(index);
+    const auto item_key = lepus::Value("spread-" + index_text);
+    const bool is_target = index == kTargetIndex;
+    const auto reuse_id = lepus::Value(index == kSourceIndex || is_target
+                                           ? "spread:probe"
+                                           : "spread:middle-" + index_text);
+    auto spread = lepus::Dictionary::Create();
+    spread->SetValue(kLabel,
+                     lepus::Value(is_target ? "new label" : "old label"));
+    spread->SetValue(kAccessibilityElement, lepus::Value(true));
+    if (is_target) {
+      spread->SetValue("id", lepus::Value(kTargetId));
+    } else {
+      spread->SetValue(kHint, lepus::Value("old hint"));
+    }
+    auto slots = lepus::CArray::Create();
+    slots->emplace_back(item_key);
+    slots->emplace_back(reuse_id);
+    slots->emplace_back(lepus::Value(std::move(spread)));
+    item->SetAttributeSlots(lepus::Value(std::move(slots)));
+
+    auto platform_info = lepus::Dictionary::Create();
+    platform_info->SetValue("item-key", item_key);
+    platform_info->SetValue("reuse-identifier", reuse_id);
+    platform_info->SetValue("recyclable", lepus::Value(true));
+    platform_info->SetValue("full-span", lepus::Value(true));
+    item->SetListItemPlatformInfo(lepus::Value(std::move(platform_info)));
+  }
+
+  auto page_instance =
+      ElementTemplateInstance::ResolveElementTemplateInstanceValue(
+          initial_list.page_value);
+  ASSERT_NE(page_instance, nullptr);
+  auto page_root = page_instance->PeekMaterializedRoot();
+  ASSERT_NE(page_root, nullptr);
+  auto* ctx = runtime::MTSRuntime::ToQuickContext(initial_list.runtime.get());
+  lepus::Value insert_args[] = {initial_list.page_value, lepus::Value(0),
+                                initial_list.list_value, lepus::Value()};
+  RendererFunctions::FiberInsertNodeToElementTemplate(ctx, insert_args, 4);
+  auto options = std::make_shared<PipelineOptions>();
+  manager->OnPatchFinish(options, page_root.get());
+  platform_impl_->Flush();
+  auto list_root = list_instance->PeekMaterializedRoot();
+  ASSERT_NE(list_root, nullptr);
+  ASSERT_TRUE(list_root->is_list());
+  auto* list = static_cast<ListElement*>(list_root.get());
+  ASSERT_TRUE(list->is_element_template_list_);
+
+  const auto source_sign = list->ComponentAtIndex(kSourceIndex, 1, false);
+  auto source_root = source_item->PeekMaterializedRoot();
+  ASSERT_NE(source_root, nullptr);
+  ASSERT_EQ(source_sign, source_root->impl_id());
+  const auto& previous_attributes = source_root->data_model()->attributes();
+  ASSERT_EQ(previous_attributes.count(kLabel), 1u);
+  ASSERT_EQ(previous_attributes.count(kHint), 1u);
+  ASSERT_EQ(previous_attributes.count(kAccessibilityElement), 1u);
+  EXPECT_EQ(previous_attributes.find(kLabel)->second,
+            lepus::Value("old label"));
+  EXPECT_EQ(previous_attributes.find(kHint)->second, lepus::Value("old hint"));
+  EXPECT_EQ(previous_attributes.find(kAccessibilityElement)->second,
+            lepus::Value(true));
+  EXPECT_TRUE(source_root->GetIdSelector().empty());
+
+  // Recycle item 0 and verify that requests for items 1 through 3 leave its
+  // root available for item 4.
+  list->EnqueueComponent(source_sign);
+  for (uint32_t index = kSourceIndex + 1; index < kTargetIndex; ++index) {
+    const auto sign = list->ComponentAtIndex(index, index + 1, false);
+    auto middle_item = list_instance->GetChildInstanceAt(0, index);
+    ASSERT_NE(middle_item, nullptr);
+    auto middle_root = middle_item->PeekMaterializedRoot();
+    ASSERT_NE(middle_root, nullptr);
+    EXPECT_EQ(sign, middle_root->impl_id());
+    EXPECT_NE(sign, source_sign);
+  }
+  ASSERT_EQ(source_item->PeekMaterializedRoot(), source_root);
+  ASSERT_EQ(target_item->PeekMaterializedRoot(), nullptr);
+
+  // Discard the initial prop bundle to inspect the delta when item 4 reuses
+  // the same root.
+  source_root->pre_prop_bundle_ = nullptr;
+  ASSERT_EQ(list->ComponentAtIndex(kTargetIndex, kTargetIndex + 1, false),
+            source_sign);
+  ASSERT_EQ(target_item->PeekMaterializedRoot(), source_root);
+  EXPECT_EQ(source_item->PeekMaterializedRoot(), nullptr);
+  auto* list_template =
+      static_cast<ListElementTemplateInstance*>(list_instance.get());
+  EXPECT_EQ(list_template->reuse_pool_.GetInstance(source_sign), target_item);
+
+  // Reuse updates the label and ID. The hint omitted from the spread falls
+  // back to the static default.
+  const auto& attributes = source_root->data_model()->attributes();
+  ASSERT_EQ(attributes.count("item-key"), 1u);
+  ASSERT_EQ(attributes.count(kLabel), 1u);
+  ASSERT_EQ(attributes.count(kHint), 1u);
+  ASSERT_EQ(attributes.count(kAccessibilityElement), 1u);
+  EXPECT_EQ(attributes.find("item-key")->second, lepus::Value("spread-4"));
+  EXPECT_EQ(attributes.find(kLabel)->second, lepus::Value("new label"));
+  EXPECT_EQ(attributes.find(kHint)->second, lepus::Value(kDefaultHint));
+  EXPECT_EQ(attributes.find(kAccessibilityElement)->second, lepus::Value(true));
+  EXPECT_TRUE(source_root->GetIdSelector().IsEqual(kTargetId));
+
+  // accessibility-element stays true and the prop bundle omits it.
+  const auto* bundle_delta =
+      static_cast<const PropBundleMock*>(source_root->pre_prop_bundle_.get());
+  ASSERT_NE(bundle_delta, nullptr);
+  const auto& props = bundle_delta->GetPropsMap();
+  ASSERT_EQ(props.count(kLabel), 1u);
+  ASSERT_EQ(props.count(kHint), 1u);
+  ASSERT_EQ(props.count(AttributeHolder::kIdSelectorAttrName), 1u);
+  EXPECT_EQ(props.at(kLabel), lepus::Value("new label"));
+  EXPECT_EQ(props.at(kHint), lepus::Value(kDefaultHint));
+  EXPECT_EQ(props.at(AttributeHolder::kIdSelectorAttrName),
+            lepus::Value(kTargetId));
+  EXPECT_EQ(props.count(kAccessibilityElement), 0u);
+  platform_impl_->Flush();
 }
 
 TEST_P(ListElementTemplateInstanceTest,
