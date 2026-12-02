@@ -145,11 +145,15 @@ void RegisterElementSlotMountPoint(base::Vector<ElementSlotMountPoint>* targets,
 // TODO(songshourui.null): Unify this class application path with Render
 // Functions when both paths can share the same attribute setter.
 void ApplyTemplateClassAttribute(Element* element, const lepus::Value& value) {
-  ClassList old_classes = element->ReleaseClasses();
-  element->RemoveAllClass();
+  const bool had_classes = !element->classes().empty();
+  ClassList old_classes;
+  if (had_classes) {
+    old_classes = element->ReleaseClasses();
+    element->RemoveAllClass();
+  }
   if (value.IsString()) {
     ClassList classes;
-    base::SplitString(value.String().str(), ' ', true,
+    base::SplitString(value.String().string_view(), ' ', true,
                       [&classes](const char* s, size_t length, int index) {
                         classes.emplace_back(s, length);
                         return true;
@@ -158,7 +162,9 @@ void ApplyTemplateClassAttribute(Element* element, const lepus::Value& value) {
       element->SetClasses(std::move(classes));
     }
   }
-  element->OnClassChanged(old_classes, element->classes());
+  if (had_classes || !element->classes().empty()) {
+    element->OnClassChanged(old_classes, element->classes());
+  }
 }
 
 // TODO(songshourui.null): Unify this style application path with Render
@@ -271,6 +277,12 @@ void SyncJSEventListenersAfterAttach(Element* element) {
     return;
   }
 
+  const auto& static_events = element->data_model()->static_events();
+  const auto& global_bind_events = element->data_model()->global_bind_events();
+  if (static_events.empty() && global_bind_events.empty()) {
+    return;
+  }
+
   std::vector<JSEventBinding> event_bindings;
   auto collect_event_bindings = [&event_bindings](const auto& events) {
     for (const auto& event : events) {
@@ -282,8 +294,8 @@ void SyncJSEventListenersAfterAttach(Element* element) {
           {handler->type(), handler->name(), handler->function()});
     }
   };
-  collect_event_bindings(element->data_model()->static_events());
-  collect_event_bindings(element->data_model()->global_bind_events());
+  collect_event_bindings(static_events);
+  collect_event_bindings(global_bind_events);
 
   for (const auto& event : event_bindings) {
     element->FiberAddEvent(event.type, event.name, lepus::Value(event.callback),
@@ -900,18 +912,90 @@ base::Vector<fml::RefPtr<Element>> TreeResolver::FromTemplateInfo(
 }
 
 GeneratedElementsResult TreeResolver::GenerateElementsFromTemplateInfo(
-    const ElementTemplateInfo& info) {
+    const ElementTemplateInfo& info,
+    const lepus::Value* initial_attribute_slots) {
   TRACE_EVENT(LYNX_TRACE_CATEGORY, TREE_RESOLVER_FROM_TEMPLATE_INFO);
   GeneratedElementsResult generated;
   if (info.elements_.empty()) {
     return generated;
   }
   DCHECK_EQ(info.elements_.size(), 1u);
-  generated.result_ = FromElementInfo(-1, info.elements_.front(), &generated);
+  const auto& root_info = info.elements_.front();
+  // Fast path for single-node RawTextElement templates (dynamic text slots):
+  // bypass general multi-way attribute dispatch and child scanning on both
+  // worker threads and MTS.
+  if (root_info.tag_enum_ == ELEMENT_RAW_TEXT && root_info.children_.empty() &&
+      root_info.id_selector_.empty() && root_info.class_selector_.empty() &&
+      root_info.inline_styles_.empty() && root_info.events_.empty() &&
+      !root_info.has_parser_style_ && root_info.attrs_.empty() &&
+      root_info.data_set_.IsEmpty() && root_info.builtin_attrs_.empty() &&
+      !root_info.config_.IsTable() && root_info.attributes_ != nullptr &&
+      root_info.attributes_->size() == 1) {
+    const auto& attr = root_info.attributes_->front();
+    if (attr.type_ == ATTRIBUTE_BINDING_TYPE_DYNAMIC &&
+        attr.key_.IsEqual(RawTextElement::kTextAttr)) {
+      auto raw_text =
+          fml::AdoptRef<RawTextElement>(new RawTextElement(nullptr));
+      raw_text->MarkTemplateElement();
+      raw_text->SetTemplateAttributes(root_info.attributes_);
+      if (root_info.css_id_ != kInvalidCssId) {
+        raw_text->SetCSSID(root_info.css_id_);
+      }
+      if (initial_attribute_slots != nullptr) {
+        raw_text->SetAttribute(BASE_STATIC_STRING(RawTextElement::kTextAttr),
+                               ResolveAttributeSlotValue(
+                                   *initial_attribute_slots, attr.slot_index_));
+      }
+      RegisterSlotTarget(&generated.attribute_slot_targets_,
+                         static_cast<int32_t>(attr.slot_index_), raw_text);
+      generated.result_ = std::move(raw_text);
+      return generated;
+    }
+  }
+
+  generated.result_ = FromElementInfo(-1, root_info, &generated);
   if (generated.result_ != nullptr) {
     generated.result_->MarkTemplateElement();
   }
+  if (initial_attribute_slots != nullptr) {
+    Element* previous_element = nullptr;
+    for (const auto& target : generated.attribute_slot_targets_) {
+      auto* element = target.get();
+      if (element == nullptr || element == previous_element) {
+        continue;
+      }
+      ApplyTemplateNonEventAttributesToElement(element,
+                                               *initial_attribute_slots);
+      previous_element = element;
+    }
+  }
   return generated;
+}
+
+void TreeResolver::InitCompiledElementTree(
+    Element* element, int64_t pid, ElementManager* manager,
+    const std::shared_ptr<CSSStyleSheetManager>& style_manager,
+    int32_t inherited_css_id) {
+  if (element == nullptr) {
+    return;
+  }
+  auto css_id = element->GetCSSID();
+  if (css_id == kInvalidCssId) {
+    css_id = inherited_css_id;
+  }
+  element->set_style_sheet_manager(style_manager);
+  element->SetCSSID(css_id);
+  element->AttachToElementManager(manager, style_manager, false);
+  SyncJSEventListenersAfterAttach(element);
+  const int64_t own_pid = element->is_page() ? element->impl_id() : pid;
+  element->SetParentComponentUniqueIdForFiber(own_pid);
+  const int64_t child_pid = (element->is_page() || element->is_component())
+                                ? element->impl_id()
+                                : pid;
+  for (const auto& child : element->children()) {
+    InitCompiledElementTree(child.get(), child_pid, manager, style_manager,
+                            css_id);
+  }
 }
 
 void TreeResolver::InitElementTree(
@@ -1101,29 +1185,33 @@ fml::RefPtr<Element> TreeResolver::FromElementInfo(
     parent_component_id = res->impl_id();
   }
 
-  auto it = info.children_.begin();
-  while (it != info.children_.end()) {
-    base::Vector<int32_t> pending_slot_indices;
-    while (it != info.children_.end() && it->tag_enum_ == ELEMENT_SLOT) {
-      pending_slot_indices.push_back(it->slot_index_);
-      ++it;
-    }
-
-    fml::RefPtr<Element> materialized_child = nullptr;
-    if (it != info.children_.end()) {
-      materialized_child = FromElementInfo(parent_component_id, *it, generated);
-      ++it;
-    }
-
-    if (generated != nullptr) {
-      for (auto slot_index : pending_slot_indices) {
-        RegisterElementSlotMountPoint(&generated->element_slot_targets_,
-                                      slot_index, res, materialized_child);
+  if (!info.children_.empty()) {
+    base::InlineVector<int32_t, 2> pending_slot_indices;
+    auto it = info.children_.begin();
+    while (it != info.children_.end()) {
+      pending_slot_indices.clear();
+      while (it != info.children_.end() && it->tag_enum_ == ELEMENT_SLOT) {
+        pending_slot_indices.push_back(it->slot_index_);
+        ++it;
       }
-    }
 
-    if (materialized_child != nullptr) {
-      res->InsertNode(materialized_child);
+      fml::RefPtr<Element> materialized_child = nullptr;
+      if (it != info.children_.end()) {
+        materialized_child =
+            FromElementInfo(parent_component_id, *it, generated);
+        ++it;
+      }
+
+      if (generated != nullptr) {
+        for (auto slot_index : pending_slot_indices) {
+          RegisterElementSlotMountPoint(&generated->element_slot_targets_,
+                                        slot_index, res, materialized_child);
+        }
+      }
+
+      if (materialized_child != nullptr) {
+        res->InsertNode(materialized_child);
+      }
     }
   }
 
