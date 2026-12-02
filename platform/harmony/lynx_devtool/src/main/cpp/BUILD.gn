@@ -14,6 +14,7 @@ devtool_source_set("cpp") {
     "debug_bridge_harmony.h",
     "devtool_env_harmony.cc",
     "devtool_env_harmony.h",
+    "embedder_devtool_injector.h",
     "entry.cc",
     "env_embedder.cc",
     "harmony_input_event_target.cc",
@@ -28,6 +29,11 @@ devtool_source_set("cpp") {
     "message_handler_harmony.cc",
     "message_handler_harmony.h",
   ]
+  if (enable_embedder_lite) {
+    sources += [ "embedder_devtool_injector.cc" ]
+  } else {
+    sources += [ "embedder_devtool_injector_stub.cc" ]
+  }
   deps = [ "../../../../../../devtool/lynx_devtool/js_debug:rts_inspector_manager_factory_stub" ]
 
   if (enable_testbench_replay) {
