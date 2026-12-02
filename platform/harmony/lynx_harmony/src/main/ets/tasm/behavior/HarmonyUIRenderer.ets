@@ -253,10 +253,14 @@ export class HarmonyUIRenderer implements LynxUIRenderer {
       }
       const packOpts: image.PackingOption = { format: `image/${format}`, quality: quality };
       const data = await imagePackerApi.packing(pixelMap, packOpts);
+      let density = this.lynxContext.getDensity();
+      if (!(density > 0)) {
+        density = 1;
+      }
       const response: DevtoolResult = {
         result: data,
-        width: imageWidth,
-        height: imageHeight,
+        width: imageWidth / density,
+        height: imageHeight / density,
       }
       return response;
     } catch (e) {

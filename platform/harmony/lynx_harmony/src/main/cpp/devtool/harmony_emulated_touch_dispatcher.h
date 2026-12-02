@@ -33,7 +33,8 @@ class HarmonyEmulatedTouchDispatcher {
                               float delta_y, bool use_window_coordinates);
   bool InjectTouch(LynxContext* context, int32_t action, int x, int y,
                    int64_t event_time_us, bool use_window_coordinates);
-  bool ToEventPoint(LynxContext* context, int x, int y, int32_t* display_x,
+  bool ToEventPoint(LynxContext* context, int x, int y,
+                    bool use_window_coordinates, int32_t* display_x,
                     int32_t* display_y, int32_t* window_x, int32_t* window_y);
   void CancelActiveTouch(LynxContext* context, int64_t event_time_us);
 

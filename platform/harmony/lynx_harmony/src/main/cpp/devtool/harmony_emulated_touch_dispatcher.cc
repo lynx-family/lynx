@@ -7,12 +7,11 @@
 #include <dlfcn.h>
 
 #include <chrono>
-#include <cmath>
 #include <cstdint>
 
-#include "base/include/float_comparison.h"
 #include "base/include/log/logging.h"
 #include "platform/embedder/public/lynx_event_simulation_proxy.h"
+#include "platform/harmony/lynx_harmony/src/main/cpp/devtool/harmony_emulated_touch_coordinates.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/lynx_context.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/ui_root.h"
 
@@ -207,20 +206,9 @@ bool HarmonyEmulatedTouchDispatcher::InjectTouch(LynxContext* context,
   int32_t display_y = 0;
   int32_t window_x = 0;
   int32_t window_y = 0;
-  if (use_window_coordinates) {
-    if (!context || !context->HasWindowInfo()) {
-      LOGE("InjectTouch: window info is not available");
-      return false;
-    }
-    window_x = x;
-    window_y = y;
-    display_x = context->WindowLeftPx() + x;
-    display_y = context->WindowTopPx() + y;
-  } else {
-    if (!ToEventPoint(context, x, y, &display_x, &display_y, &window_x,
-                      &window_y)) {
-      return false;
-    }
+  if (!ToEventPoint(context, x, y, use_window_coordinates, &display_x,
+                    &display_y, &window_x, &window_y)) {
+    return false;
   }
 
   auto* input_api = GetOhInputTouchEventApi();
@@ -257,11 +245,10 @@ bool HarmonyEmulatedTouchDispatcher::InjectTouch(LynxContext* context,
   return injected;
 }
 
-bool HarmonyEmulatedTouchDispatcher::ToEventPoint(LynxContext* context, int x,
-                                                  int y, int32_t* display_x,
-                                                  int32_t* display_y,
-                                                  int32_t* window_x,
-                                                  int32_t* window_y) {
+bool HarmonyEmulatedTouchDispatcher::ToEventPoint(
+    LynxContext* context, int x, int y, bool use_window_coordinates,
+    int32_t* display_x, int32_t* display_y, int32_t* window_x,
+    int32_t* window_y) {
   if (!context || !display_x || !display_y || !window_x || !window_y) {
     return false;
   }
@@ -269,23 +256,23 @@ bool HarmonyEmulatedTouchDispatcher::ToEventPoint(LynxContext* context, int x,
     LOGE("ToEventPoint: window info is not available");
     return false;
   }
-  UIRoot* root = context->Root();
-  if (!root) {
-    LOGE("ToEventPoint: root is null");
-    return false;
-  }
-  float scaled_density = context->ScaledDensity();
-  if (base::FloatsLargerOrEqual(0.f, scaled_density)) {
-    scaled_density = 1.f;
-  }
   float offset_screen[2] = {0.f, 0.f};
-  root->GetOffsetToScreen(offset_screen);
-  *display_x =
-      static_cast<int32_t>(std::llround(offset_screen[0] * scaled_density + x));
-  *display_y =
-      static_cast<int32_t>(std::llround(offset_screen[1] * scaled_density + y));
-  *window_x = *display_x - context->WindowLeftPx();
-  *window_y = *display_y - context->WindowTopPx();
+  if (!use_window_coordinates) {
+    UIRoot* root = context->Root();
+    if (!root) {
+      LOGE("ToEventPoint: root is null");
+      return false;
+    }
+    root->GetOffsetToScreen(offset_screen);
+  }
+  const auto point = ResolveHarmonyEmulatedTouchCoordinates(
+      x, y, use_window_coordinates, context->ScaledDensity(),
+      context->WindowLeftPx(), context->WindowTopPx(), offset_screen[0],
+      offset_screen[1]);
+  *display_x = point.display_x;
+  *display_y = point.display_y;
+  *window_x = point.window_x;
+  *window_y = point.window_y;
   return true;
 }
 
