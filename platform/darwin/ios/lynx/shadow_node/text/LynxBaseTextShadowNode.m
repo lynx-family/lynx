@@ -2,11 +2,13 @@
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
+#import <CoreText/CoreText.h>
 #import <Lynx/LynxBaseTextShadowNode.h>
 #import <Lynx/LynxBoxShadowManager.h>
 #import <Lynx/LynxConverter+NSShadow.h>
 #import <Lynx/LynxConverter+UI.h>
 #import <Lynx/LynxEnv+Internal.h>
+#import <Lynx/LynxFontCascade.h>
 #import <Lynx/LynxFontFaceManager.h>
 #import <Lynx/LynxGradient.h>
 #import <Lynx/LynxHtmlEscape.h>
@@ -39,6 +41,38 @@ NSAttributedStringKey const LynxVerticalAlignKey = @"LynxVerticalAlignKey";
 }
 
 @end
+
+static void ApplyFallbackFontMatrices(NSMutableAttributedString* text, NSRange range,
+                                      UIFont* font) {
+  NSArray* cascade =
+      [font.fontDescriptor objectForKey:(__bridge NSString*)kCTFontCascadeListAttribute];
+  NSDictionary* matrices = [cascade.firstObject objectForKey:LYNX_FALLBACK_FONT_MATRICES_KEY];
+  if (!matrices || !range.length) return;
+
+  // CoreText uses the primary font's matrix for fallback. Correct just the ranges it
+  // actually selected, leaving shaping, clusters and system fallback to CoreText.
+  NSAttributedString* span = [text attributedSubstringFromRange:range];
+  CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)span);
+  for (id item in (__bridge NSArray*)CTLineGetGlyphRuns(line)) {
+    CTRunRef run = (__bridge CTRunRef)item;
+    UIFont* selected =
+        [(__bridge NSDictionary*)CTRunGetAttributes(run) objectForKey:NSFontAttributeName];
+    if ([selected.fontName isEqualToString:font.fontName]) continue;
+    NSValue* value = matrices[selected.fontName];
+    if (!value) continue;
+    CGAffineTransform matrix = value.CGAffineTransformValue;
+    CTFontRef runFont = (__bridge CTFontRef)selected;
+    if (CGAffineTransformEqualToTransform(matrix, CTFontGetMatrix(runFont))) continue;
+    UIFont* corrected =
+        CFBridgingRelease(CTFontCreateCopyWithAttributes(runFont, 0, &matrix, NULL));
+    if (!corrected) continue;
+    CFRange runRange = CTRunGetStringRange(run);
+    [text addAttribute:NSFontAttributeName
+                 value:corrected
+                 range:NSMakeRange(range.location + runRange.location, runRange.length)];
+  }
+  CFRelease(line);
+}
 
 @interface LynxBaseTextShadowNode () <LynxFontFaceObserver>
 
@@ -278,6 +312,12 @@ NSAttributedStringKey const LynxVerticalAlignKey = @"LynxVerticalAlignKey";
       [attributedString appendAttributedString:ellipsisAttributedString];
       *textMaxLength = 0;
     }
+  }
+  if (_textStyle.fontStyle != LynxFontStyleNormal &&
+      self.uiOwner.fontFaceContext.enableTextFontFamilyCascade) {
+    ApplyFallbackFontMatrices(attributedString,
+                              NSMakeRange(preLength, attributedString.length - preLength),
+                              textAttributes[NSFontAttributeName]);
   }
   if (!isRootText) {
     // if contains baseTextAttribute means this is not root TextShadowNode
