@@ -48,6 +48,11 @@ LYNX_CAPI_EXPORT int lynx_view_attach_harmony(lynx_view_t* view,
 // Removes the root from its parent without destroying the page engine.
 LYNX_CAPI_EXPORT void lynx_view_detach_harmony(lynx_view_t* view);
 
+// Pass the result of convertBehaviorArgs() on the SDK's N-API UI thread.
+// The builder and its views retain the arguments. Returns nonzero on success.
+LYNX_CAPI_EXPORT int lynx_view_builder_set_harmony_behaviors(
+    lynx_view_builder_t* builder, void* env, void* behavior_args);
+
 LYNX_EXTERN_C_END
 
 #endif  // PLATFORM_EMBEDDER_PUBLIC_CAPI_LYNX_VIEW_HARMONY_CAPI_H_

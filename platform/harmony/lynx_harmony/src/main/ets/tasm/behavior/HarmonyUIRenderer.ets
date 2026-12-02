@@ -5,7 +5,7 @@
 import { LLog } from '../../base/LLog';
 import { LynxContext } from '../LynxContext';
 import { DevtoolResult, EmbedderPlatform } from 'liblynx.so';
-import { BehaviorRegistryMap, BUILTIN_BEHAVIORS } from './Behavior';
+import { BehaviorRegistryMap, mergeBehaviors } from './Behavior';
 import { componentSnapshot, Size, UIContext } from '@kit.ArkUI';
 import image from '@ohos.multimedia.image';
 import { AsyncCallback, BusinessError } from '@ohos.base';
@@ -150,13 +150,7 @@ export class HarmonyUIRenderer implements LynxUIRenderer {
     TraceEvent.beginSection(TraceCategory.Lynx, TraceEventDef.TEMPLATE_RENDER_INIT);
 
     this.lynxContext = context;
-    const mergedBehaviors: BehaviorRegistryMap = new Map();
-    BUILTIN_BEHAVIORS.forEach((value, key) => {
-      mergedBehaviors.set(key, value);
-    });
-    behaviors.forEach((value, key) => {
-      mergedBehaviors.set(key, value);
-    });
+    const mergedBehaviors = mergeBehaviors(behaviors);
     // todo(renzhongyue): context here and contextDelegate in UIBase should be merged, they do the same thing.
     this.uiOwner = new UIOwner(mergedBehaviors, uiContext, context, perfController);
     context.setUIOwner(this.uiOwner);

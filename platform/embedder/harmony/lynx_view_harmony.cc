@@ -25,12 +25,21 @@
 #include "platform/embedder/public/capi/lynx_view_harmony_capi.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/lynx_context.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/shadow_node/shadow_node_owner.h"
+#include "platform/harmony/lynx_harmony/src/main/cpp/ui/custom_ui_factory.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/ui_owner.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/ui_root.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/utils/lynx_ui_screenshot_helper.h"
 
 namespace lynx {
 namespace embedder {
+
+struct HarmonyBehaviorArgs {
+  HarmonyBehaviorArgs(napi_env env, napi_ref ref) : env(env), ref(ref) {}
+  ~HarmonyBehaviorArgs() { napi_delete_reference(env, ref); }
+  napi_env env;
+  napi_ref ref;
+};
+
 namespace {
 
 void InvokeSnapshotCallback(tasm::TakeSnapshotCompletedCallback callback,
@@ -110,7 +119,8 @@ class HarmonyLynxUIRenderer final : public LynxUIRenderer,
                         ArkUI_ContextHandle ark_ui_context)
       : LynxUIRenderer(builder),
         ark_ui_context_(ark_ui_context),
-        embedded_mode_(builder->embedded_mode) {
+        embedded_mode_(builder->embedded_mode),
+        behavior_args_(builder->harmony_behavior_args) {
     Reset();
     ui_delegate_->OnUpdateScreenMetrics(builder->screen_size.width,
                                         builder->screen_size.height,
@@ -142,6 +152,10 @@ class HarmonyLynxUIRenderer final : public LynxUIRenderer,
     ui_owner->SetArkUIContext(ark_ui_context_);
     ui_owner->SetContext(context_);
     node_owner->SetContext(context_);
+    if (behavior_args_) {
+      ui_owner->SetCustomUIFactory(tasm::harmony::CustomUIFactory::Create(
+          behavior_args_->env, behavior_args_->ref));
+    }
     if (parent_ && !ui_owner->Root()->AttachToParent(parent_)) {
       parent_ = nullptr;
     }
@@ -266,6 +280,7 @@ class HarmonyLynxUIRenderer final : public LynxUIRenderer,
   std::shared_ptr<tasm::harmony::LynxContext> context_;
   ArkUI_ContextHandle ark_ui_context_;
   const tasm::EmbeddedMode embedded_mode_;
+  std::shared_ptr<HarmonyBehaviorArgs> behavior_args_;
   ArkUI_NodeHandle parent_{nullptr};
   LynxViewClients* clients_{nullptr};
 };
@@ -300,6 +315,22 @@ LYNX_EXTERN_C lynx_view_builder_t* lynx_view_builder_create_harmony(
         static_cast<ArkUI_ContextHandle>(builder->ui_renderer_context));
   };
   return builder;
+}
+
+LYNX_EXTERN_C int lynx_view_builder_set_harmony_behaviors(
+    lynx_view_builder_t* builder, void* env, void* behavior_args) {
+  if (!builder || builder->harmony_behavior_args) {
+    return 0;
+  }
+  auto napi = static_cast<napi_env>(env);
+  napi_ref ref = nullptr;
+  if (napi_create_reference(napi, static_cast<napi_value>(behavior_args), 1,
+                            &ref) != napi_ok) {
+    return 0;
+  }
+  builder->harmony_behavior_args =
+      std::make_shared<lynx::embedder::HarmonyBehaviorArgs>(napi, ref);
+  return 1;
 }
 
 LYNX_EXTERN_C int lynx_view_attach_harmony(lynx_view_t* view,

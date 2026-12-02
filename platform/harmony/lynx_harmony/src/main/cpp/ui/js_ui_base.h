@@ -7,9 +7,12 @@
 
 #include <node_api.h>
 
+#include <memory>
 #include <string>
+#include <utility>
 
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/base/node_manager.h"
+#include "platform/harmony/lynx_harmony/src/main/cpp/ui/custom_ui_factory.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/ui_base.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/ui_view.h"
 
@@ -27,6 +30,11 @@ struct JSCallbackWrapper {
 class JSUIBase : public UIBase {
  public:
   static napi_value Init(napi_env env, napi_value exports);
+  static JSUIBase* Unwrap(napi_env env, napi_value value);
+
+  void SetBehaviorContext(std::unique_ptr<BehaviorContextBinding> binding) {
+    behavior_context_ = std::move(binding);
+  }
 
   void AddChild(UIBase* child, int index) override;
   void UpdateProps(PropBundleHarmony* props) override;
@@ -72,7 +80,7 @@ class JSUIBase : public UIBase {
   }
   void OnEnterForeground() override;
   void OnEnterBackground() override;
-  void OnDestroy() override { destroyed_ = true; }
+  void OnDestroy() override;
 
  private:
   void OnDescendantInvalidated() override;
@@ -98,6 +106,7 @@ class JSUIBase : public UIBase {
 
   napi_env env_{nullptr};
   napi_ref js_ref_{nullptr};
+  napi_ref wrapper_ref_{nullptr};
   napi_ref js_update_{nullptr};
   napi_ref js_layout_{nullptr};
   napi_ref js_node_ready_{nullptr};
@@ -121,6 +130,7 @@ class JSUIBase : public UIBase {
   const bool is_layout_placeholder_{false};
   bool is_reused_by_client_{false};
   bool destroyed_{false};
+  std::unique_ptr<BehaviorContextBinding> behavior_context_;
 };
 
 }  // namespace harmony

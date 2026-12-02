@@ -1,0 +1,226 @@
+// Copyright 2026 The Lynx Authors. All rights reserved.
+// Licensed under the Apache License Version 2.0 that can be found in the
+// LICENSE file in the root directory of this source tree.
+
+#include "platform/harmony/lynx_harmony/src/main/cpp/ui/custom_ui_factory.h"
+
+#include <iterator>
+#include <memory>
+#include <string>
+#include <utility>
+
+#include "base/include/log/logging.h"
+#include "base/include/platform/harmony/napi_util.h"
+#include "core/base/harmony/napi_convert_helper.h"
+#include "platform/harmony/lynx_harmony/src/main/cpp/event/custom_event.h"
+#include "platform/harmony/lynx_harmony/src/main/cpp/lynx_context.h"
+#include "platform/harmony/lynx_harmony/src/main/cpp/ui/js_ui_base.h"
+
+namespace lynx::tasm::harmony {
+BehaviorContextBinding::BehaviorContextBinding(napi_env env,
+                                               LynxContext* context)
+    : context_(context->weak_from_this()), env_(env) {}
+
+std::unique_ptr<BehaviorContextBinding> BehaviorContextBinding::Bind(
+    napi_env env, napi_value receiver, LynxContext* context) {
+  auto binding = std::unique_ptr<BehaviorContextBinding>(
+      new BehaviorContextBinding(env, context));
+  if (napi_create_reference(env, receiver, 0, &binding->receiver_) != napi_ok) {
+    return nullptr;
+  }
+  if (napi_wrap(
+          env, receiver, binding.get(), [](napi_env, void*, void*) {}, nullptr,
+          nullptr) != napi_ok) {
+    napi_delete_reference(env, std::exchange(binding->receiver_, nullptr));
+    return nullptr;
+  }
+  return binding;
+}
+
+std::shared_ptr<LynxContext> BehaviorContextBinding::GetContext(
+    napi_env env, napi_value receiver) {
+  void* data = nullptr;
+  napi_unwrap(env, receiver, &data);
+  auto* binding = static_cast<BehaviorContextBinding*>(data);
+  return binding ? binding->context_.lock() : nullptr;
+}
+
+BehaviorContextBinding::~BehaviorContextBinding() {
+  if (receiver_) {
+    base::NapiHandleScope scope(env_);
+    if (auto receiver =
+            base::NapiUtil::GetReferenceNapiValue(env_, receiver_)) {
+      void* removed = nullptr;
+      napi_remove_wrap(env_, receiver, &removed);
+    }
+    napi_delete_reference(env_, receiver_);
+  }
+}
+
+namespace {
+using base::NapiUtil;
+
+void ClearException(napi_env env) {
+  napi_value exception;
+  napi_get_and_clear_last_exception(env, &exception);
+}
+
+napi_value SendCustomEvent(napi_env env, napi_callback_info info) {
+  size_t argc = 4;
+  napi_value argv[4] = {};
+  napi_value receiver = nullptr;
+  napi_get_cb_info(env, info, &argc, argv, &receiver, nullptr);
+  auto context = BehaviorContextBinding::GetContext(env, receiver);
+  if (!context) return nullptr;
+  CustomEvent event(NapiUtil::ConvertToInt32(env, argv[0]),
+                    NapiUtil::ConvertToString(env, argv[1]),
+                    NapiUtil::ConvertToString(env, argv[3]),
+                    base::NapiConvertHelper::ConvertToLepusValue(env, argv[2]));
+  bool pending = false;
+  napi_is_exception_pending(env, &pending);
+  if (!pending) context->HandleCustomEvent(event);
+  return nullptr;
+}
+
+napi_value CreateElement(napi_env env, napi_ref factory,
+                         const char* create_context, const char* create,
+                         LynxContext* context, int sign, const std::string& tag,
+                         std::unique_ptr<BehaviorContextBinding>& binding) {
+  napi_value args[3];
+  napi_create_string_utf8(env, tag.data(), tag.size(), &args[0]);
+  args[1] = NapiUtil::CreateInt32(env, sign);
+  napi_create_double(env, context->DevicePixelRatio(), &args[2]);
+  napi_value receiver = nullptr;
+  if (NapiUtil::InvokeJsMethod(env, factory, create_context, 3, args,
+                               &receiver) != napi_ok) {
+    ClearException(env);
+    LOGE("Custom behavior context creation failed for tag " << tag);
+    return nullptr;
+  }
+  if (!receiver || NapiUtil::NapiIsType(env, receiver, napi_undefined)) {
+    return nullptr;
+  }
+
+  binding = BehaviorContextBinding::Bind(env, receiver, context);
+  if (!binding) {
+    return nullptr;
+  }
+
+  napi_value argv[] = {args[0], receiver};
+  napi_value result = nullptr;
+  if (NapiUtil::InvokeJsMethod(env, factory, create, 2, argv, &result) !=
+      napi_ok) {
+    ClearException(env);
+    LOGE("Custom behavior " << create << " failed for tag " << tag);
+    return nullptr;
+  }
+  return result;
+}
+
+}  // namespace
+
+void CustomUIFactory::Init(napi_env env, napi_value exports) {
+  const napi_property_descriptor methods[] = {
+      {"sendNativeEvent", nullptr, SendCustomEvent, nullptr, nullptr, nullptr,
+       napi_default, nullptr},
+  };
+  napi_value ctor = nullptr;
+  napi_define_class(
+      env, "NativeBehaviorContext", NAPI_AUTO_LENGTH,
+      [](napi_env env, napi_callback_info info) -> napi_value {
+        napi_value receiver = nullptr;
+        napi_get_cb_info(env, info, nullptr, nullptr, &receiver, nullptr);
+        return receiver;
+      },
+      nullptr, std::size(methods), methods, &ctor);
+  napi_set_named_property(env, exports, "NativeBehaviorContext", ctor);
+}
+
+std::shared_ptr<CustomUIFactory> CustomUIFactory::Create(napi_env env,
+                                                         napi_ref args) {
+  base::NapiHandleScope scope(env);
+  auto object = NapiUtil::GetReferenceNapiValue(env, args);
+  napi_value ui_context = nullptr;
+  napi_value factory = nullptr;
+  napi_get_named_property(env, object, "uiContext", &ui_context);
+  if (NapiUtil::InvokeJsMethod(env, object, "createFactory", 0, nullptr,
+                               &factory) != napi_ok) {
+    ClearException(env);
+    return nullptr;
+  }
+  auto ui_factory = std::shared_ptr<CustomUIFactory>(new CustomUIFactory(env));
+  if (napi_create_reference(env, ui_context, 1, &ui_factory->ui_context_) !=
+          napi_ok ||
+      napi_create_reference(env, factory, 1, &ui_factory->factory_) !=
+          napi_ok) {
+    return nullptr;
+  }
+  return ui_factory;
+}
+
+CustomUIFactory::~CustomUIFactory() {
+  if (factory_) napi_delete_reference(env_, factory_);
+  if (ui_context_) napi_delete_reference(env_, ui_context_);
+}
+
+void CustomUIFactory::SetEnableSyncXElementRegistry() {
+  base::NapiHandleScope scope(env_);
+  NapiUtil::InvokeJsMethod(env_, factory_, "setEnableSyncXElementRegistry", 0,
+                           nullptr);
+}
+
+UIBase* CustomUIFactory::CreateUI(LynxContext* context, int sign,
+                                  const std::string& tag) {
+  auto env = env_;
+  base::NapiHandleScope scope(env);
+  std::unique_ptr<BehaviorContextBinding> binding;
+  auto object = CreateElement(env, factory_, "createUIContext", "create",
+                              context, sign, tag, binding);
+  if (!object || NapiUtil::NapiIsType(env, object, napi_undefined)) {
+    return nullptr;
+  }
+
+  napi_value attach_args[] = {
+      NapiUtil::GetReferenceNapiValue(env, ui_context_),
+      NapiUtil::CreatePtrArray(env, reinterpret_cast<uintptr_t>(context))};
+  auto status = NapiUtil::InvokeJsMethod(env, object, "attachToNative", 2,
+                                         attach_args, nullptr);
+  // attachToNative can throw after setting nativeUI.
+  if (status != napi_ok) ClearException(env);
+  napi_value native_ui = nullptr;
+  napi_get_named_property(env, object, "nativeUI", &native_ui);
+  auto* ui = JSUIBase::Unwrap(env, native_ui);
+  std::unique_ptr<UIBase> owned(ui);
+  if (status == napi_ok && ui &&
+      NapiUtil::InvokeJsMethod(env, object, "onCreate", 0, nullptr) ==
+          napi_ok) {
+    ui->SetBehaviorContext(std::move(binding));
+    return owned.release();
+  }
+
+  ClearException(env);
+  binding.reset();
+  if (!owned) {
+    NapiUtil::InvokeJsMethod(env, object, "dispose", 0, nullptr, nullptr);
+  }
+  owned.reset();
+  ClearException(env);
+  LOGE("Custom behavior initialization failed for tag " << tag);
+  return nullptr;
+}
+
+void CustomUIFactory::CreateNodeContent(UIBase* ui) {
+  base::NapiHandleScope scope(env_);
+  napi_value object = nullptr;
+  if (NapiUtil::InvokeJsMethod(env_, factory_, "createNativeContent", 0,
+                               nullptr, &object) != napi_ok) {
+    ClearException(env_);
+    LOGE("Custom behavior factory failed to create node content");
+    return;
+  }
+  NativeNodeContent* content = nullptr;
+  napi_unwrap(env_, object, reinterpret_cast<void**>(&content));
+  if (content) ui->AttachToNodeContent(content);
+}
+
+}  // namespace lynx::tasm::harmony

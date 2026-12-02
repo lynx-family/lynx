@@ -33,6 +33,7 @@ class LynxTemplateBundle;
 
 namespace harmony {
 class UIRoot;
+class CustomUIFactory;
 class GestureArenaManager;
 class LynxImageConfig;
 
@@ -75,6 +76,7 @@ class UIOwner {
   }
 
   LynxContext* Context() const { return context_.get(); }
+  void SetCustomUIFactory(std::shared_ptr<CustomUIFactory> factory);
   void OnLayoutFinish(int32_t component_id, int64_t operation_id);
   void UpdateContentOffsetForListContainer(int32_t container_id,
                                            float content_size, float delta_x,
@@ -332,6 +334,7 @@ class UIOwner {
   std::shared_ptr<PositionChangeDispatchState> position_change_dispatch_state_;
 
   napi_env env_{nullptr};
+  std::shared_ptr<CustomUIFactory> custom_ui_factory_;
   napi_ref js_this_{nullptr};
   napi_ref js_ui_context_{nullptr};
   napi_ref js_create_{nullptr};

@@ -5,8 +5,7 @@
 import lynx, { NativeContent } from 'liblynx.so';
 import { UIContext } from '@kit.ArkUI';
 import { ForegroundFilterHost } from './ForegroundFilterHost';
-import { BehaviorRegistryMap, NodeType } from './Behavior';
-import { NodeContent } from '@ohos.arkui.node';
+import { BehaviorRegistryMap, createNativeContent, getBehaviorNodeType, NodeType, syncXElementRegistry } from './Behavior';
 import { TraceCategory, TraceEvent } from '../../base/TraceEvent';
 import { TraceEventDef } from '../../base/TraceEventDef';
 import { FluencyTraceHelper } from '../performance/fluency/FluencyTraceHelper';
@@ -94,14 +93,11 @@ export class UIOwner {
   }
 
   getNodeType(tag: string): NodeType {
-    return this.behaviors.get(tag)?.type ?? NodeType.UNKNOWN;
+    return getBehaviorNodeType(this.behaviors, tag);
   }
 
   setEnableSyncXElementRegistry(): void {
-    const behavior = this.behaviors.get('x-webview');
-    if (behavior !== undefined) {
-      this.behaviors.set('webview', behavior);
-    }
+    syncXElementRegistry(this.behaviors);
   }
 
   attachPageRoot(nativeContent: NativeContent) {
@@ -130,9 +126,7 @@ export class UIOwner {
   }
 
   createNativeContent(): lynx.NativeContent {
-    let content = new NodeContent();
-    let nodeContent = new lynx.NativeContent(content);
-    return nodeContent;
+    return createNativeContent();
   }
 
   createFrameHost(nativeFrame: lynx.UIFrame, _sign: number): FrameHost {
