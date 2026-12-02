@@ -34,6 +34,7 @@
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/base/lynx_image_config.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/base/native_node_content.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/base/node_manager.h"
+#include "platform/harmony/lynx_harmony/src/main/cpp/ui/custom_ui_factory.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/js_ui_base.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/ui_base.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/ui_flatten_image.h"
@@ -124,6 +125,9 @@ napi_value UIOwner::Init(napi_env env, napi_value exports) {
 }
 
 UIBase* UIOwner::CreateJSUI(int sign, const std::string& tag) {
+  if (custom_ui_factory_) {
+    return custom_ui_factory_->CreateUI(context_.get(), sign, tag);
+  }
   if (!env_) {
     return nullptr;
   }
@@ -537,6 +541,10 @@ UIRoot* UIOwner::Root() {
 }
 
 void UIOwner::CreateNodeContent(UIBase* ui) const {
+  if (custom_ui_factory_) {
+    custom_ui_factory_->CreateNodeContent(ui);
+    return;
+  }
   if (!env_) {
     return;
   }
@@ -900,6 +908,10 @@ void UIOwner::SetFrameAppBundle(
     static_cast<UIFrame*>(it->second.get())
         ->SetFrameAppBundle(std::move(bundle));
   }
+}
+
+void UIOwner::SetCustomUIFactory(std::shared_ptr<CustomUIFactory> factory) {
+  custom_ui_factory_ = std::move(factory);
 }
 
 int32_t UIOwner::GetTagInfo(const std::string& tag) const {
@@ -1869,6 +1881,10 @@ void UIOwner::SetEnableSyncXElementRegistry() {
     }
   }
 
+  if (custom_ui_factory_) {
+    custom_ui_factory_->SetEnableSyncXElementRegistry();
+    return;
+  }
   if (!js_this_) {
     return;
   }

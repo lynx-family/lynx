@@ -25,6 +25,7 @@
 #include "platform/harmony/lynx_harmony/src/main/cpp/lynx_white_board_harmony.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/memory_usage_query.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/shadow_node/js_shadow_node.h"
+#include "platform/harmony/lynx_harmony/src/main/cpp/ui/custom_ui_factory.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/js_ui_base.h"
 
 #if __has_include(                                                                 \
@@ -55,6 +56,7 @@ void LynxNapiInit(napi_env env, napi_value exports) {
   lynx::shell::EmbedderPlatformHarmony::Init(env, exports);
   lynx::tasm::harmony::JSShadowNode::Init(env, exports);
   lynx::tasm::harmony::JSUIBase::Init(env, exports);
+  lynx::tasm::harmony::CustomUIFactory::Init(env, exports);
   lynx::tasm::harmony::NativeNodeContent::Init(env, exports);
   lynx::tasm::harmony::LynxTrailHubImplHarmony::Init(env, exports);
   lynx::trace::TraceControllerHarmony::Init(env, exports);

@@ -31,6 +31,7 @@ namespace runtime {
 class NativeModuleFactory;
 }  // namespace runtime
 namespace embedder {
+struct HarmonyBehaviorArgs;
 class LynxUIRenderer;
 class LynxVSyncMonitor;
 }  // namespace embedder
@@ -103,6 +104,7 @@ struct lynx_view_builder_t {
   const PlatformModuleFactories* platform_module_factories = nullptr;
   std::unordered_map<std::string, std::pair<lynx_native_view_creator, void*>>
       native_view_creators;
+  std::shared_ptr<lynx::embedder::HarmonyBehaviorArgs> harmony_behavior_args;
 
   const char* GetICUDataPath() const {
     return !icu_data_path.empty() ? icu_data_path.c_str()

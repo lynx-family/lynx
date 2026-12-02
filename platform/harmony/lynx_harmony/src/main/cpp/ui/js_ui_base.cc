@@ -19,6 +19,15 @@ namespace lynx {
 namespace tasm {
 namespace harmony {
 
+JSUIBase* JSUIBase::Unwrap(napi_env env, napi_value value) {
+  if (!env || !value) return nullptr;
+  JSUIBase* ui = nullptr;
+  if (napi_unwrap(env, value, reinterpret_cast<void**>(&ui)) != napi_ok) {
+    return nullptr;
+  }
+  return ui;
+}
+
 void JSUIBase::SetOverlayContent(UIBase* ui, bool is_overlay_content) {
   ui->SetIsOverlayContent(is_overlay_content);
   auto& manager = NodeManager::Instance();
@@ -162,6 +171,7 @@ napi_value JSUIBase::Constructor(napi_env env, napi_callback_info info) {
                           observe_invalidation);
   ui->env_ = env;
   napi_create_reference(env, argv[0], 1, &ui->js_ref_);
+  napi_create_reference(env, js_this, 0, &ui->wrapper_ref_);
   napi_create_reference(env, argv[5], 1, &ui->js_update_);
   napi_create_reference(env, argv[6], 1, &ui->js_layout_);
   napi_create_reference(env, argv[7], 1, &ui->js_ui_method_);
@@ -417,8 +427,21 @@ napi_value JSUIBase::SetChildrenManagementFuncs(napi_env env,
   return nullptr;
 }
 
+void JSUIBase::OnDestroy() {
+  destroyed_ = true;
+  behavior_context_.reset();
+}
+
 JSUIBase::~JSUIBase() {
+  OnDestroy();
   base::NapiHandleScope scope(env_);
+  napi_value wrapper =
+      base::NapiUtil::GetReferenceNapiValue(env_, wrapper_ref_);
+  if (wrapper) {
+    void* removed = nullptr;
+    napi_remove_wrap(env_, wrapper, &removed);
+  }
+  napi_delete_reference(env_, wrapper_ref_);
   napi_value js_recv = base::NapiUtil::GetReferenceNapiValue(env_, js_ref_);
   napi_value dispose = base::NapiUtil::GetReferenceNapiValue(env_, js_dispose_);
   if (!js_recv || !dispose) {
@@ -456,10 +479,6 @@ JSUIBase::~JSUIBase() {
   if (js_invalidate_) {
     napi_delete_reference(env_, js_invalidate_);
   }
-  napi_value js_object = base::NapiUtil::GetReferenceNapiValue(env_, js_ref_);
-  if (js_object) {
-    napi_remove_wrap(env_, js_object, nullptr);
-  }
   napi_delete_reference(env_, js_ref_);
 }
 
@@ -477,6 +496,10 @@ void JSUIBase::AddChild(UIBase* child, int index) {
   } else {
     if (!child->NodeContent()) {
       context_->CreateNodeContent(child);
+    }
+    if (!child->NodeContent()) {
+      LOGE("Custom UI could not create child node content");
+      return;
     }
     base::NapiHandleScope scope(env_);
     napi_value js_recv = base::NapiUtil::GetReferenceNapiValue(env_, js_ref_);

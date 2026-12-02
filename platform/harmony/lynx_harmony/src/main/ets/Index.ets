@@ -45,6 +45,8 @@ export {
   Behavior, BehaviorRegistryMap, NodeType, BUILTIN_BEHAVIORS
 } from './tasm/behavior/Behavior'
 
+export { convertBehaviorArgs, BehaviorArgs } from './tasm/behavior/BehaviorAdapter';
+
 export {
   UIBase
 } from './tasm/behavior/ui/UIBase'

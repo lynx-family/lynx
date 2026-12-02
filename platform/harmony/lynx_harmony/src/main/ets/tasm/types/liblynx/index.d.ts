@@ -50,6 +50,10 @@ export class PaintingContext {
     updateNodeReadyPatching: Function): number[];
 }
 
+export class NativeBehaviorContext {
+  sendNativeEvent(sign: number, name: string, params: Object, paramName: string): void;
+}
+
 export class ShadowNodeOwner {
   constructor(ref: Object, create: Function);
 

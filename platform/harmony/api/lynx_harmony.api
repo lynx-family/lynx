@@ -907,6 +907,12 @@ export enum NodeType {
 export type BehaviorRegistryMap = Map<string, Behavior> {
 }
 
+export class BehaviorArgs {
+  constructor(uiContext: UIContext, behaviors: BehaviorRegistryMap);
+  createFactory(): BehaviorFactory;
+  uiContext: UIContext;
+}
+
 export abstract class UIBase {
   constructor(context: IContext, param: Object);
   onCreate(): void;
