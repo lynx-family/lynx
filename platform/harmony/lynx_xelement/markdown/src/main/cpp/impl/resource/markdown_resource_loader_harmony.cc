@@ -4,6 +4,10 @@
 
 #include "platform/harmony/lynx_xelement/markdown/src/main/cpp/impl/resource/markdown_resource_loader_harmony.h"
 
+#include <native_drawing/drawing_canvas.h>
+#include <native_drawing/drawing_rect.h>
+#include <native_drawing/drawing_sampling_options.h>
+
 #include <algorithm>
 #include <cmath>
 #include <memory>
@@ -109,7 +113,8 @@ class FixedSizeMarkdownDrawable final
       : width_(NormalizeNonNegativeSize(width)),
         height_(NormalizeNonNegativeSize(height)) {}
 
-  void Draw(tttext::ICanvasHelper* canvas, float x, float y) override {
+  void Draw(serval::markdown::MarkdownCanvas* canvas, float x,
+            float y) override {
     (void)canvas;
     (void)x;
     (void)y;
@@ -211,14 +216,14 @@ class CanvasImageMarkdownDrawable final
     return visible_ && previous_frame != frame_index_;
   }
 
-  void Draw(tttext::ICanvasHelper* canvas, float x, float y) override {
+  void Draw(serval::markdown::MarkdownCanvas* canvas, float x,
+            float y) override {
     if (!canvas) {
       return;
     }
 
     std::shared_ptr<LynxBaseImage> image;
     serval::markdown::SizeF measured_size;
-    serval::markdown::SizeF intrinsic_size;
     bool visible = false;
     int frame_index = 0;
     auto loader = loader_.lock();
@@ -226,7 +231,6 @@ class CanvasImageMarkdownDrawable final
       std::lock_guard<std::mutex> lock(mutex_);
       image = image_;
       measured_size = measured_size_;
-      intrinsic_size = intrinsic_size_;
       visible = visible_;
       frame_index = loader && loader->EnableGif() ? frame_index_ : 0;
     }
@@ -242,23 +246,23 @@ class CanvasImageMarkdownDrawable final
       return;
     }
 
-    const float source_width = intrinsic_size.width_ > 0.f
-                                   ? intrinsic_size.width_
-                                   : measured_size.width_;
-    const float source_height = intrinsic_size.height_ > 0.f
-                                    ? intrinsic_size.height_
-                                    : measured_size.height_;
-    if (source_width <= 0.f || source_height <= 0.f) {
+    const auto options = canvas->NativeOptions();
+    if (options.backend != TEXTRA_RENDERING_BACKEND_OHOS ||
+        !options.native_canvas || !pixel_map->DrawBitmap()) {
       return;
     }
-
-    canvas->Save();
-    canvas->Translate(x, y);
-    canvas->Scale(measured_size.width_ / source_width,
-                  measured_size.height_ / source_height);
-    canvas->DrawImage(reinterpret_cast<const char*>(pixel_map->Bitmap()), 0.f,
-                      0.f, source_width, source_height, nullptr);
-    canvas->Restore();
+    auto* source =
+        OH_Drawing_RectCreate(0, 0, pixel_map->Width(), pixel_map->Height());
+    auto* destination = OH_Drawing_RectCreate(x, y, x + measured_size.width_,
+                                              y + measured_size.height_);
+    auto* sampling =
+        OH_Drawing_SamplingOptionsCreate(FILTER_MODE_LINEAR, MIPMAP_MODE_NONE);
+    OH_Drawing_CanvasDrawPixelMapRect(
+        static_cast<OH_Drawing_Canvas*>(options.native_canvas),
+        pixel_map->DrawBitmap(), source, destination, sampling);
+    OH_Drawing_SamplingOptionsDestroy(sampling);
+    OH_Drawing_RectDestroy(destination);
+    OH_Drawing_RectDestroy(source);
   }
 
   void SetBounds(serval::markdown::RectF bounds) override {
@@ -316,7 +320,8 @@ class InlineViewMarkdownDrawable final
         baseline_(ResolveBaseline(measure_result.baseline_,
                                   measured_size_.height_)) {}
 
-  void Draw(tttext::ICanvasHelper* canvas, float x, float y) override {
+  void Draw(serval::markdown::MarkdownCanvas* canvas, float x,
+            float y) override {
     (void)canvas;
     (void)x;
     (void)y;
@@ -411,7 +416,7 @@ MarkdownResourceLoaderHarmony::LoadInlineView(const char* id_selector,
   return nullptr;
 }
 
-void* MarkdownResourceLoaderHarmony::LoadFont(
+textra_host::FontDescriptor MarkdownResourceLoaderHarmony::LoadFont(
     const char* family, serval::markdown::MarkdownFontWeight weight) {
   (void)family;
   (void)weight;

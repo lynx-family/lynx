@@ -162,7 +162,7 @@ post_install do |installer|
   installer.pod_target_subprojects.flat_map { |p| p.targets }.each do |t|
     t.build_configurations.each do |c|
       c.build_settings['CODE_SIGNING_ALLOWED'] = "NO"
-      # AnimaX 1.1.0 packages an incompatible base/include/fml/thread.h.
+      # AnimaX packages an incompatible base/include/fml/thread.h.
       # Compile AnimaX against this checkout's declaration so ThreadConfig
       # keeps one ABI. Remove this override once AnimaX stops packaging the
       # duplicate FML header.
@@ -210,15 +210,20 @@ target 'LynxExplorer' do
     :output_dir => File.join(__dir__, 'generated/lynx-library')
   )
 
-  use_pod 'AnimaX', :subspecs => [
+  pod 'AnimaX',
+      :podspec => 'https://github.com/hfuttyh/animax/releases/download/capi-d7d9397/AnimaX.podspec.json',
+      :subspecs => [
     'Core',
     'Framework',
     'Textra',
     'RenderBackend/Skity',
   ]
   use_pod 'skity'
-  use_pod 'LynxTextra'
-  use_pod 'ServalMarkdown'
+  pod 'LynxTextra',
+      :podspec => 'https://github.com/lynx-family/lynx-textra/releases/download/0.3.0-rc.3/LynxTextra.podspec'
+  pod 'ServalMarkdown',
+      :git => 'https://github.com/lynx-family/serval-kit.git',
+      :commit => 'f8d47887d2d17e9cd357e44d4bb4bf77fffb50cd'
 
   pod 'XElement', :path => '../../../..', :subspecs => [
     'AnimaX',

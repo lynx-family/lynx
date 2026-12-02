@@ -19,17 +19,18 @@
 
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
 #include "base/include/fml/macros.h"
+#include "clay/third_party/txt/src/txt/asset_font_manager_skia.h"
+#include "clay/third_party/txt/src/txt/text_style.h"
 #include "third_party/googletest/googletest/include/gtest/gtest_prod.h"  // nogncheck
 #include "third_party/skia/include/core/SkFontMgr.h"
 #include "third_party/skia/include/core/SkRefCnt.h"
-#include "clay/third_party/txt/src/txt/asset_font_manager_skia.h"
-#include "clay/third_party/txt/src/txt/text_style.h"
 
 #if CLAY_ENABLE_MINIKIN
 #include "clay/third_party/txt/src/minikin/FontCollection.h"
@@ -40,14 +41,18 @@
 #if CLAY_ENABLE_SKSHAPER
 #include "third_party/skia/modules/skparagraph/include/FontCollection.h"  // nogncheck
 #elif defined(CLAY_ENABLE_TTTEXT)
-#include "third_party/textlayout/textra/public/textra/fontmgr_collection.h"  // nogncheck
-#include "third_party/textlayout/textra/public/textra/platform/skia/skia_font_manager.h"
+#include <textra/capi/host/skia_callbacks.h>
+#include "clay/third_party/txt/src/tttext/tttext_headers.h"
 #endif
 
 namespace txt {
 
 class FontCollection : public std::enable_shared_from_this<FontCollection> {
  public:
+  static uint32_t GetPaintColor(const clay::GrPaint& paint) {
+    return paint.getColor();
+  }
+
   FontCollection();
 
   ~FontCollection();
@@ -78,11 +83,14 @@ class FontCollection : public std::enable_shared_from_this<FontCollection> {
 
   // Remove all entries in the font family cache.
   void ClearFontFamilyCache();
+  void ClearShaperFontCache();
 
 #if defined(CLAY_ENABLE_TTTEXT)
 
   // Construct a Skia text layout FontCollection based on this collection.
-  std::shared_ptr<ttoffice::tttext::FontmgrCollection> CreateTTFontCollection();
+  std::shared_ptr<textra_text_layout_t> CreateTextLayout();
+  std::optional<textra_backend_font_metrics_t> GetFontInfo(
+      const textra_style_t* style);
 
 #endif  // CLAY_ENABLE_SKSHAPER
 
@@ -134,7 +142,7 @@ class FontCollection : public std::enable_shared_from_this<FontCollection> {
 
 #if defined(CLAY_ENABLE_TTTEXT)
   // An equivalent font collection usable by the Skia text shaper library.
-  std::shared_ptr<ttoffice::tttext::FontmgrCollection> skt_collection_;
+  std::shared_ptr<textra_text_layout_t> skt_collection_;
 #endif
 
 #if defined(CLAY_ENABLE_SKSHAPER)

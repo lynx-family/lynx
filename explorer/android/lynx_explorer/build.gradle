@@ -161,8 +161,8 @@ dependencies {
     implementation 'com.squareup.retrofit2:retrofit:2.7.0'
     implementation 'org.lynxsdk.lynx:v8so:11.1.277.4'
     implementation 'com.google.android.material:material:1.4.0'
-    implementation 'org.lynxsdk.lynx:lynxtextra:0.2.4'
-    implementation "org.lynxsdk.lynx:serval_markdown:0.3.7"
+    implementation 'org.lynxsdk.lynx:lynxtextra:0.3.0-rc.3'
+    implementation "org.lynxsdk.lynx:serval_markdown:0.4.0-rc.2"
 
     implementation project(':LynxAndroid')
     implementation project(':LynxBase')

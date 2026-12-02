@@ -5,43 +5,57 @@
 #ifndef CLAY_THIRD_PARTY_TXT_SRC_TTTEXT_TTTEXT_HEADERS_H_
 #define CLAY_THIRD_PARTY_TXT_SRC_TTTEXT_TTTEXT_HEADERS_H_
 
+#include <textra/capi/host/capi_handle.h>
 #include "build/build_config.h"
+#include "clay/fml/logging.h"
 
-#if defined(OS_IOS)
-#import <textra/font_info.h>
-#import <textra/fontmgr_collection.h>
-#import <textra/i_canvas_helper.h>
-#import <textra/i_font_manager.h>
-#import <textra/i_typeface_helper.h>
-#import <textra/macro.h>
-#import <textra/painter.h>
-#import <textra/run_delegate.h>
-#import <textra/style.h>
-#import <textra/text_layout.h>
-#else
-#include <textra/font_info.h>
-#include <textra/fontmgr_collection.h>
-#include <textra/i_canvas_helper.h>
-#include <textra/i_font_manager.h>
-#include <textra/i_typeface_helper.h>
-#include <textra/macro.h>
-#include <textra/painter.h>
-#include <textra/run_delegate.h>
-#include <textra/style.h>
-#include <textra/text_layout.h>
-#endif
+#include <string>
+#include <vector>
 
-#if !defined(OS_IOS) && !defined(OS_WIN)
-#include <textra/icu_wrapper.h>
-#endif
+namespace txt {
 
-#if defined(ENABLE_SKITY)
-#if defined(OS_IOS) || defined(OS_MAC)
-#import <textra/platform/skity/skity_canvas_helper.h>
-#import <textra/platform/skity/skity_font_manager_coretext.h>
-#else
-#include <textra/platform/skity/skity_canvas_helper.h>
-#include <textra/platform/skity/skity_font_manager.h>
-#endif
-#endif
+inline bool CheckTTText(textra_status_t status) {
+  if (status == TEXTRA_STATUS_OK)
+    return true;
+  FML_LOG(ERROR) << "Text C API failed, status=" << status;
+  return false;
+}
+
+struct TTFontProperties {
+  std::vector<std::string> families;
+  textra_font_style_t style{};
+  float size = 0;
+};
+
+inline bool GetTTFontProperties(const textra_style_t* style,
+                                TTFontProperties& properties) {
+  textra_host::FontDescriptor descriptor;
+  uint32_t count = 0;
+  if (!CheckTTText(textra_host::CreateHandle(
+          descriptor, textra_style_get_font_descriptor, style)) ||
+      !CheckTTText(textra_style_get_text_size(style, &properties.size)) ||
+      !CheckTTText(textra_font_descriptor_get_font_style(descriptor.get(),
+                                                         &properties.style)) ||
+      !CheckTTText(
+          textra_font_descriptor_get_family_count(descriptor.get(), &count)))
+    return false;
+  properties.families.clear();
+  for (uint32_t index = 0; index < count; ++index) {
+    uint32_t length = 0;
+    textra_bool_t literal = false;
+    if (!CheckTTText(textra_font_descriptor_copy_family(
+            descriptor.get(), index, nullptr, 0, &length, &literal)))
+      return false;
+    std::string name(length, '\0');
+    if (!CheckTTText(textra_font_descriptor_copy_family(
+            descriptor.get(), index, name.data(), length, &length, &literal))) {
+      return false;
+    }
+    properties.families.push_back(std::move(name));
+  }
+  return true;
+}
+
+}  // namespace txt
+
 #endif  // CLAY_THIRD_PARTY_TXT_SRC_TTTEXT_TTTEXT_HEADERS_H_

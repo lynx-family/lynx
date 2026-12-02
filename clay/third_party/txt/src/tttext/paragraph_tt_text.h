@@ -9,27 +9,15 @@
 #include <string>
 #include <vector>
 
-#include <textra/paragraph_style.h>
 #include "clay/gfx/graphics_canvas.h"
-#ifdef ENABLE_SKITY
 #include "clay/third_party/txt/src/tttext/tttext_headers.h"
-#else
-#include "third_party/textlayout/textra/public/textra/platform/skia/skia_painter.h"
-#endif
 #include "clay/third_party/txt/src/tttext/tttext_index_mapper.h"
 #include "clay/third_party/txt/src/txt/paragraph.h"
 
 namespace clay {
 class TextParagraphBuilderTTTextTest_BaselineShiftPropagatesToTTTextStyle_Test;
-}
+}  // namespace clay
 
-namespace ttoffice {
-namespace tttext {
-class Paragraph;
-class Style;
-class LayoutRegion;
-}  // namespace tttext
-}  // namespace ttoffice
 namespace txt {
 class FontCollection;
 class PlaceholderRun;
@@ -42,11 +30,11 @@ class ParagraphTTText : public Paragraph {
  public:
 #ifdef ENABLE_SKITY
   ParagraphTTText(std::shared_ptr<FontCollection> font_collection,
-                  const tttext::ParagraphStyle& paragraph_style,
+                  const textra_paragraph_style_t* paragraph_style,
                   std::shared_ptr<DynamicFontManager> variation_font_manager);
 #else
   ParagraphTTText(std::shared_ptr<FontCollection> font_collection,
-                  const tttext::ParagraphStyle& paragraph_style);
+                  const textra_paragraph_style_t* paragraph_style);
 #endif
 
   ~ParagraphTTText() override = default;
@@ -116,13 +104,13 @@ class ParagraphTTText : public Paragraph {
   void SetNeedTrimSpace(bool need_trim_space) {
     need_trim_space_ = need_trim_space;
   }
-  void AddPlaceholder(tttext::Style& style,
+  void AddPlaceholder(const textra_style_t* style,
                       PlaceholderRun& span,
                       bool is_float);
-  void AddTextRun(tttext::Style& style, const std::u16string& content);
-  void AddTextRun(tttext::Style& style, const std::string& content);
+  void AddTextRun(const textra_style_t* style, const std::u16string& content);
+  void AddTextRun(const textra_style_t* style, const std::string& content);
   uint32_t GetTextSize() const;
-  tttext::WriteDirection GetResolvedWriteDirection() const;
+  textra_write_direction_t GetResolvedWriteDirection() const;
 
  private:
   friend class clay::
@@ -137,20 +125,27 @@ class ParagraphTTText : public Paragraph {
 #ifdef ENABLE_SKITY
   std::shared_ptr<DynamicFontManager> variation_font_manager_;
 #endif
-  std::unique_ptr<tttext::Paragraph> paragraph_;
-  std::unique_ptr<tttext::LayoutRegion> region_;
+  std::shared_ptr<textra_text_layout_t> text_layout_;
+  textra_host::ParagraphStyle paragraph_style_;
+  textra_host::Paragraph paragraph_;
+  textra_host::Region region_;
   std::vector<LineMetrics> line_metrics_;
   std::vector<size_t> placeholder_pos_;
   TTTextIndexMapper index_mapper_;
   bool need_trim_space_ = false;
 #ifdef ENABLE_SKITY
-  skity::Paint sk_paint_;
-  tttext::SkityPainter tt_painter_;
-  std::vector<std::unique_ptr<tttext::SkityPainter>> tt_painters_;
+  using ForegroundPaint = skity::Paint;
 #else
-  SkPaint sk_paint_;
-  tttext::SkiaPainter tt_painter_;
+  using ForegroundPaint = SkPaint;
 #endif
+  textra_host::HostPaint foreground_paint_;
+  ForegroundPaint* foreground_object_ = nullptr;
+  textra_layout_region_metrics_t RegionMetrics() const;
+  bool LineMetrics(uint32_t index, textra_text_line_metrics_t* metrics) const;
+  uint32_t CharacterCount() const;
+  bool HasFontVariations() const;
+  std::string ContentString(uint32_t start, uint32_t length) const;
+  void Draw(const textra_canvas_options_t& canvas);
 };
 }  // namespace txt
 #endif  // CLAY_THIRD_PARTY_TXT_SRC_TTTEXT_PARAGRAPH_TT_TEXT_H_

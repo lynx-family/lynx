@@ -2,9 +2,6 @@
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
-#include <textra/paragraph.h>
-#include <textra/style.h>
-
 #include <cstdint>
 #include <initializer_list>
 
@@ -29,7 +26,7 @@ TEST(TextParagraphBuilderTTTextTest, BaselineShiftPropagatesToTTTextStyle) {
     child.baseline_shift = shift;
     builder.PushStyle(child);
     EXPECT_EQ(builder.PeekStyleForTesting().align_type,
-              tttext::CharacterVerticalAlignment::kBaseLine);
+              TEXTRA_CHARACTER_ALIGNMENT_BASELINE);
     EXPECT_FLOAT_EQ(builder.PeekStyleForTesting().text_baseline_shift, shift);
     builder.AddText(u"x");
     builder.Pop();
@@ -42,9 +39,16 @@ TEST(TextParagraphBuilderTTTextTest, BaselineShiftPropagatesToTTTextStyle) {
     auto paragraph = builder.builder_->Build();
     auto* tt_paragraph = static_cast<txt::ParagraphTTText*>(paragraph.get());
     for (uint32_t index : {0u, 1u}) {
-      tttext::Style final_style;
-      tt_paragraph->paragraph_->QueryStyle(index, &final_style);
-      EXPECT_FLOAT_EQ(final_style.GetBaselineOffset(), shift);
+      textra_host::Style final_style;
+      ASSERT_EQ(
+          textra_host::CreateHandle(final_style, textra_paragraph_query_style,
+                                    tt_paragraph->paragraph_.get(), index),
+          TEXTRA_STATUS_OK);
+      float baseline_offset = 0;
+      ASSERT_EQ(
+          textra_style_get_baseline_offset(final_style.get(), &baseline_offset),
+          TEXTRA_STATUS_OK);
+      EXPECT_FLOAT_EQ(baseline_offset, shift);
     }
     EXPECT_FLOAT_EQ(child.baseline_shift.value(), shift);
   }

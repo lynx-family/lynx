@@ -74,15 +74,15 @@ class MarkdownEventListenerHarmony final
   int32_t last_end_{-1};
 };
 
-tttext::LayoutMode ToMarkdownLayoutMode(MeasureMode mode) {
+textra_layout_mode_t ToMarkdownLayoutMode(MeasureMode mode) {
   switch (mode) {
     case MeasureMode::Definite:
-      return tttext::LayoutMode::kDefinite;
+      return TEXTRA_LAYOUT_MODE_DEFINITE;
     case MeasureMode::AtMost:
-      return tttext::LayoutMode::kAtMost;
+      return TEXTRA_LAYOUT_MODE_AT_MOST;
     case MeasureMode::Indefinite:
     default:
-      return tttext::LayoutMode::kIndefinite;
+      return TEXTRA_LAYOUT_MODE_INDEFINITE;
   }
 }
 

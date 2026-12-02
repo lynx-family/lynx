@@ -56,8 +56,8 @@ class MarkdownResourceLoaderHarmony final
       float max_height, float border_radius) override;
   std::shared_ptr<serval::markdown::MarkdownDrawable> LoadInlineView(
       const char* id_selector, float max_width, float max_height) override;
-  void* LoadFont(const char* family,
-                 serval::markdown::MarkdownFontWeight weight) override;
+  textra_host::FontDescriptor LoadFont(
+      const char* family, serval::markdown::MarkdownFontWeight weight) override;
   serval::markdown::MarkdownReplacementView LoadReplacementView(
       void* ud, int32_t id, float max_width, float max_height) override;
 
