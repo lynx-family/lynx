@@ -20,25 +20,25 @@ namespace {
 constexpr char16_t kDefaultEllipsis[] = u"\u2026";
 
 #if defined(CLAY_ENABLE_TTTEXT)
-ttoffice::tttext::CharacterVerticalAlignment ToTTTextAlign(
-    VerticalAlignType type, txt::TextStyle& txt_style,
-    const TextStyle& clay_style) {
+textra_character_alignment_t ToTTTextAlign(VerticalAlignType type,
+                                           txt::TextStyle& txt_style,
+                                           const TextStyle& clay_style) {
   if (type == VerticalAlignType::kVerticalAlignTop) {
-    return ttoffice::tttext::CharacterVerticalAlignment::kTop;
+    return TEXTRA_CHARACTER_ALIGNMENT_TOP;
   } else if (type == VerticalAlignType::kVerticalAlignCenter) {
-    return ttoffice::tttext::CharacterVerticalAlignment::kMiddle;
+    return TEXTRA_CHARACTER_ALIGNMENT_MIDDLE;
   } else if (type == VerticalAlignType::kVerticalAlignBottom) {
-    return ttoffice::tttext::CharacterVerticalAlignment::kBottom;
+    return TEXTRA_CHARACTER_ALIGNMENT_BOTTOM;
   } else if (type == VerticalAlignType::kVerticalAlignMiddle) {
-    return ttoffice::tttext::CharacterVerticalAlignment::kMiddle;
+    return TEXTRA_CHARACTER_ALIGNMENT_MIDDLE;
   } else if (type == VerticalAlignType::kVerticalAlignTextTop) {
-    return ttoffice::tttext::CharacterVerticalAlignment::kTextTop;
+    return TEXTRA_CHARACTER_ALIGNMENT_TEXT_TOP;
   } else if (type == VerticalAlignType::kVerticalAlignTextBottom) {
-    return ttoffice::tttext::CharacterVerticalAlignment::kTextBottom;
+    return TEXTRA_CHARACTER_ALIGNMENT_TEXT_BOTTOM;
   } else if (type == VerticalAlignType::kVerticalAlignSub) {
-    return ttoffice::tttext::CharacterVerticalAlignment::kSubScript;
+    return TEXTRA_CHARACTER_ALIGNMENT_SUB_SCRIPT;
   } else if (type == VerticalAlignType::kVerticalAlignSuper) {
-    return ttoffice::tttext::CharacterVerticalAlignment::kSuperScript;
+    return TEXTRA_CHARACTER_ALIGNMENT_SUPER_SCRIPT;
   } else if (type == VerticalAlignType::kVerticalAlignBaseline) {
     // Reprocessed baseline shifts already use the backend's signed offset.
     // Keep the resolved value instead of applying the CSS length conversion.
@@ -53,7 +53,7 @@ ttoffice::tttext::CharacterVerticalAlignment ToTTTextAlign(
         (clay_style.line_height ? clay_style.line_height.value()
                                 : clay_style.font_size.value_or(0) * 1.2);
   }
-  return ttoffice::tttext::CharacterVerticalAlignment::kBaseLine;
+  return TEXTRA_CHARACTER_ALIGNMENT_BASELINE;
 }
 #endif
 
