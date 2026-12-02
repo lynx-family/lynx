@@ -130,6 +130,7 @@ class LynxContext : public std::enable_shared_from_this<LynxContext> {
   }
 
   UIOwner* GetUIOwner() const { return ui_owner_; }
+  ShadowNodeOwner* GetShadowNodeOwner() const { return node_owner_; }
 
   const std::shared_ptr<base::VSyncMonitor> VSyncMonitor();
 

@@ -14,6 +14,8 @@
 #include "core/base/harmony/napi_convert_helper.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/event/custom_event.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/lynx_context.h"
+#include "platform/harmony/lynx_harmony/src/main/cpp/shadow_node/js_shadow_node.h"
+#include "platform/harmony/lynx_harmony/src/main/cpp/shadow_node/shadow_node_owner.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/js_ui_base.h"
 
 namespace lynx::tasm::harmony {
@@ -42,7 +44,7 @@ std::shared_ptr<LynxContext> BehaviorContextBinding::GetContext(
   void* data = nullptr;
   napi_unwrap(env, receiver, &data);
   auto* binding = static_cast<BehaviorContextBinding*>(data);
-  return binding ? binding->context_.lock() : nullptr;
+  return binding && !binding->destroyed_ ? binding->context_.lock() : nullptr;
 }
 
 BehaviorContextBinding::~BehaviorContextBinding() {
@@ -120,9 +122,17 @@ napi_value CreateElement(napi_env env, napi_ref factory,
 }  // namespace
 
 void CustomUIFactory::Init(napi_env env, napi_value exports) {
+  // Mark layout callbacks that use a Behavior context.
+  static char behavior_receiver;
   const napi_property_descriptor methods[] = {
       {"sendNativeEvent", nullptr, SendCustomEvent, nullptr, nullptr, nullptr,
        napi_default, nullptr},
+      {"findNativeShadowNode", nullptr, ShadowNodeOwner::FindJSShadowNodeBySign,
+       nullptr, nullptr, nullptr, napi_default, &behavior_receiver},
+      {"measureNativeLayout", nullptr, ShadowNodeOwner::MeasureLayoutNode,
+       nullptr, nullptr, nullptr, napi_default, &behavior_receiver},
+      {"alignNativeLayout", nullptr, ShadowNodeOwner::AlignLayoutNode, nullptr,
+       nullptr, nullptr, napi_default, &behavior_receiver},
   };
   napi_value ctor = nullptr;
   napi_define_class(
@@ -169,6 +179,18 @@ void CustomUIFactory::SetEnableSyncXElementRegistry() {
                            nullptr);
 }
 
+int CustomUIFactory::GetNodeType(const std::string& tag) const {
+  base::NapiHandleScope scope(env_);
+  napi_value name, result = nullptr;
+  napi_create_string_utf8(env_, tag.data(), tag.size(), &name);
+  if (NapiUtil::InvokeJsMethod(env_, factory_, "getNodeType", 1, &name,
+                               &result) != napi_ok) {
+    ClearException(env_);
+    return LayoutNodeType::UNKNOWN;
+  }
+  return NapiUtil::ConvertToInt32(env_, result);
+}
+
 UIBase* CustomUIFactory::CreateUI(LynxContext* context, int sign,
                                   const std::string& tag) {
   auto env = env_;
@@ -206,6 +228,38 @@ UIBase* CustomUIFactory::CreateUI(LynxContext* context, int sign,
   owned.reset();
   ClearException(env);
   LOGE("Custom behavior initialization failed for tag " << tag);
+  return nullptr;
+}
+
+ShadowNode* CustomUIFactory::CreateShadowNode(LynxContext* context, int sign,
+                                              const std::string& tag) {
+  base::NapiHandleScope scope(env_);
+  std::unique_ptr<BehaviorContextBinding> binding;
+  auto object = CreateElement(env_, factory_, "createShadowContext",
+                              "createShadowNode", context, sign, tag, binding);
+  if (!object || NapiUtil::NapiIsType(env_, object, napi_undefined)) {
+    return nullptr;
+  }
+  auto status =
+      NapiUtil::InvokeJsMethod(env_, object, "createNativeNode", 0, nullptr);
+  if (status != napi_ok) {
+    ClearException(env_);
+    LOGE("Custom shadow node initialization failed for tag " << tag);
+  }
+  napi_value native_node = nullptr;
+  napi_get_named_property(env_, object, "nativeShadowNode", &native_node);
+  auto* node = JSShadowNode::Unwrap(env_, native_node);
+  if (status == napi_ok && node) {
+    node->SetVirtual(GetNodeType(tag) & LayoutNodeType::VIRTUAL);
+    node->SetBehaviorContext(std::move(binding));
+    return node;
+  }
+  binding.reset();
+  if (node) {
+    auto owned = fml::AdoptRef(node);
+    owned->MarkDestroyed();
+    owned->Destroy();
+  }
   return nullptr;
 }
 

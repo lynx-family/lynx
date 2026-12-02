@@ -2174,10 +2174,13 @@ void UIOwner::StopFluencyTrace(int sign) const {
 }
 
 int UIOwner::GetJSNodeType(int sign, const std::string& tag) const {
-  if (!env_) {
+  if (!custom_ui_factory_ && !env_) {
     return 0;
   }
   auto runnable = [this, &tag]() -> int {
+    if (custom_ui_factory_) {
+      return custom_ui_factory_->GetNodeType(tag);
+    }
     // napi_ref could be reset to nullptr on ui thread.;
 
     if (!js_this_) {
@@ -2206,7 +2209,7 @@ int UIOwner::GetJSNodeType(int sign, const std::string& tag) const {
     return node_type;
   };
 
-  int result;
+  int result = 0;
   context_->PostSyncTaskOnUIThread(
       [&result, runnable = std::move(runnable)]() { result = runnable(); });
   return result;

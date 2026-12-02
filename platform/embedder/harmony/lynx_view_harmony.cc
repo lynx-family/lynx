@@ -153,8 +153,10 @@ class HarmonyLynxUIRenderer final : public LynxUIRenderer,
     ui_owner->SetContext(context_);
     node_owner->SetContext(context_);
     if (behavior_args_) {
-      ui_owner->SetCustomUIFactory(tasm::harmony::CustomUIFactory::Create(
-          behavior_args_->env, behavior_args_->ref));
+      auto factory = tasm::harmony::CustomUIFactory::Create(
+          behavior_args_->env, behavior_args_->ref);
+      ui_owner->SetCustomUIFactory(factory);
+      node_owner->SetCustomUIFactory(std::move(factory));
     }
     if (parent_ && !ui_owner->Root()->AttachToParent(parent_)) {
       parent_ = nullptr;
