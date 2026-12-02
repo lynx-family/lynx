@@ -418,8 +418,10 @@ std::unique_ptr<pub::Value> ListEventManager::ScrollSnapshot() const {
   auto* layout = list_container_->list_layout_manager();
   const float offset = layout->content_offset();
   const bool vertical = layout->CanScrollVertically();
+  // Synchronous scroll callers depend on the original snapshot coordinates:
+  // leading edges are viewport-relative, trailing edges content-relative.
   auto cells = GenerateVisibleCellsInfo(vertical ? 0.f : offset,
-                                        vertical ? offset : 0.f, true);
+                                        vertical ? offset : 0.f, true, true);
   if (!cells) return nullptr;
   info->PushValueToMap(kScrollInfoAttachedCells, *cells);
   return info;
@@ -494,7 +496,8 @@ std::unique_ptr<pub::Value> ListEventManager::GenerateScrollInfo(
  *    }]
  */
 std::unique_ptr<pub::Value> ListEventManager::GenerateVisibleCellsInfo(
-    float scroll_left, float scroll_top, bool for_scroll_info) const {
+    float scroll_left, float scroll_top, bool for_scroll_info,
+    bool preserve_snapshot_trailing_edges) const {
   std::unique_ptr<pub::Value> visible_cells_info;
   const auto& value_factory = list_container_->value_factory();
   if (value_factory) {
@@ -508,8 +511,8 @@ std::unique_ptr<pub::Value> ListEventManager::GenerateVisibleCellsInfo(
       list_children_helper->ForEachChild(
           list_children_helper->on_screen_children(),
           [list_adapter, layouts_unit_per_px, scroll_left, scroll_top,
-           for_scroll_info, &visible_cells_info,
-           &value_factory](ItemHolder* item_holder) {
+           for_scroll_info, preserve_snapshot_trailing_edges,
+           &visible_cells_info, &value_factory](ItemHolder* item_holder) {
             ItemElementDelegate* list_item_delegate =
                 list_adapter->GetItemElementDelegate(item_holder);
             if (list_item_delegate) {
@@ -528,13 +531,17 @@ std::unique_ptr<pub::Value> ListEventManager::GenerateVisibleCellsInfo(
                       kCellInfoTop, (top - scroll_top) / layouts_unit_per_px);
                   item_info->PushDoubleToMap(
                       kCellInfoBottom,
-                      (top + item_holder->height()) / layouts_unit_per_px);
+                      (top + item_holder->height() -
+                       (preserve_snapshot_trailing_edges ? 0.f : scroll_top)) /
+                          layouts_unit_per_px);
                   item_info->PushDoubleToMap(
                       kCellInfoLeft,
                       (left - scroll_left) / layouts_unit_per_px);
                   item_info->PushDoubleToMap(
                       kCellInfoRight,
-                      (left + item_holder->width()) / layouts_unit_per_px);
+                      (left + item_holder->width() -
+                       (preserve_snapshot_trailing_edges ? 0.f : scroll_left)) /
+                          layouts_unit_per_px);
                   // for legacy API
                   item_info->PushInt32ToMap(kCellInfoPosition,
                                             item_holder->index());

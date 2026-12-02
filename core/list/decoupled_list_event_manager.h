@@ -101,7 +101,8 @@ class ListEventManager {
                                                  float deltaY) const;
 
   std::unique_ptr<pub::Value> GenerateVisibleCellsInfo(
-      float scroll_left, float scroll_top, bool for_scroll_info) const;
+      float scroll_left, float scroll_top, bool for_scroll_info,
+      bool preserve_snapshot_trailing_edges = false) const;
 
   std::unique_ptr<pub::Value> GenerateNodeExposureInfo(
       const ItemHolder* item_holder) const;
