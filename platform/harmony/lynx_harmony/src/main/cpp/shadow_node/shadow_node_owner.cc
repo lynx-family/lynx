@@ -19,6 +19,7 @@
 #include "platform/harmony/lynx_harmony/src/main/cpp/lynx_context.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/shadow_node/inline_placeholder_shadow_node.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/shadow_node/js_shadow_node.h"
+#include "platform/harmony/lynx_harmony/src/main/cpp/ui/custom_ui_factory.h"
 
 namespace lynx {
 namespace tasm {
@@ -81,6 +82,11 @@ void ShadowNodeOwner::SetContext(const std::shared_ptr<LynxContext>& context) {
   context_ = context;
 
   font_face_manager_->SetLayoutTaskRunner(context->GetLayoutTaskRunner());
+}
+
+void ShadowNodeOwner::SetCustomUIFactory(
+    std::shared_ptr<CustomUIFactory> factory) {
+  custom_ui_factory_ = std::move(factory);
 }
 
 void ShadowNodeOwner::SetLayoutNodeManager(
@@ -203,6 +209,13 @@ void ShadowNodeOwner::ScheduleLayout() {
 ShadowNode* ShadowNodeOwner::CreateJSShadowNode(int sign,
                                                 const std::string& tag,
                                                 PropBundleHarmony* props) {
+  if (custom_ui_factory_) {
+    ShadowNode* result = nullptr;
+    NativeCallJSTask([&] {
+      result = custom_ui_factory_->CreateShadowNode(context_.get(), sign, tag);
+    });
+    return result;
+  }
   if (!env_) {
     return nullptr;
   }
@@ -352,16 +365,29 @@ napi_value ShadowNodeOwner::New(napi_env env, napi_callback_info info) {
   return js_this;
 }
 
+ShadowNodeOwner* ShadowNodeOwner::FromCallback(
+    napi_env env, napi_callback_info info, size_t* argc, napi_value* argv,
+    std::shared_ptr<LynxContext>& context) {
+  napi_value js_this;
+  void* data = nullptr;
+  napi_get_cb_info(env, info, argc, argv, &js_this, &data);
+  if (data) {
+    context = BehaviorContextBinding::GetContext(env, js_this);
+    return context ? context->GetShadowNodeOwner() : nullptr;
+  }
+  ShadowNodeOwner* node_owner = nullptr;
+  napi_unwrap(env, js_this, reinterpret_cast<void**>(&node_owner));
+  return node_owner;
+}
+
 napi_value ShadowNodeOwner::FindJSShadowNodeBySign(napi_env env,
                                                    napi_callback_info info) {
   size_t argc = 1;
   napi_value argv[argc];
-  napi_value js_this;
-  napi_get_cb_info(env, info, &argc, argv, &js_this, nullptr);
+  std::shared_ptr<LynxContext> context;
+  auto* node_owner = FromCallback(env, info, &argc, argv, context);
   int sign = -1;
   napi_get_value_int32(env, argv[0], &sign);
-  ShadowNodeOwner* node_owner = nullptr;
-  napi_unwrap(env, js_this, reinterpret_cast<void**>(&node_owner));
 
   if (!node_owner) {
     return nullptr;
@@ -382,12 +408,10 @@ napi_value ShadowNodeOwner::MeasureLayoutNode(napi_env env,
   constexpr int INDEX_HEIGHT_MODE = 4;
   constexpr int INDEX_FINAL_MEASURE = 5;
 
-  napi_value js_this;
   size_t argc = 6;
   napi_value argv[argc];
-  napi_get_cb_info(env, info, &argc, argv, &js_this, nullptr);
-  ShadowNodeOwner* node_owner = nullptr;
-  napi_unwrap(env, js_this, reinterpret_cast<void**>(&node_owner));
+  std::shared_ptr<LynxContext> context;
+  auto* node_owner = FromCallback(env, info, &argc, argv, context);
 
   if (!node_owner) {
     return nullptr;
@@ -428,12 +452,10 @@ napi_value ShadowNodeOwner::AlignLayoutNode(napi_env env,
   constexpr int INDEX_TOP = 1;
   constexpr int INDEX_LEFT = 2;
 
-  napi_value js_this;
   size_t argc = 3;
   napi_value argv[argc];
-  napi_get_cb_info(env, info, &argc, argv, &js_this, nullptr);
-  ShadowNodeOwner* node_owner = nullptr;
-  napi_unwrap(env, js_this, reinterpret_cast<void**>(&node_owner));
+  std::shared_ptr<LynxContext> context;
+  auto* node_owner = FromCallback(env, info, &argc, argv, context);
 
   if (!node_owner) {
     return nullptr;
