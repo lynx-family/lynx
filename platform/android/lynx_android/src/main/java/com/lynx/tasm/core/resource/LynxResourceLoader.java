@@ -4,6 +4,8 @@
 
 package com.lynx.tasm.core.resource;
 
+import static com.lynx.tasm.resourceprovider.LynxResourceResponse.ResponseState.SUCCESS;
+
 import android.text.TextUtils;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -25,6 +27,7 @@ import com.lynx.tasm.resourceprovider.LynxResourceRequest;
 import com.lynx.tasm.resourceprovider.LynxResourceUtil;
 import com.lynx.tasm.resourceprovider.generic.LynxGenericResourceFetcher;
 import com.lynx.tasm.resourceprovider.template.LynxTemplateResourceFetcher;
+import com.lynx.tasm.resourceprovider.template.TemplateProviderResult;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
@@ -49,7 +52,7 @@ public class LynxResourceLoader {
 
   private final LynxBackgroundRuntimeOptions mLynxRuntimeOptions;
   private final LynxExternalResourceFetcherWrapper mFetcherWrapper;
-  private final TemplateLoaderHelper mTemplateLoaderHelper;
+  private final LynxTemplateResourceFetcher mTemplateFetcher;
   private final LynxGenericResourceFetcher mGenericResourceFetcher;
   private volatile long mViewId = -1;
 
@@ -61,7 +64,7 @@ public class LynxResourceLoader {
       LynxGenericResourceFetcher genericResourceFetcher) {
     mLynxRuntimeOptions = runtimeOptions;
     mFetcherWrapper = new LynxExternalResourceFetcherWrapper(fetcher);
-    mTemplateLoaderHelper = new TemplateLoaderHelper(templateFetcher);
+    mTemplateFetcher = templateFetcher;
     mGenericResourceFetcher = genericResourceFetcher;
   }
 
@@ -169,25 +172,14 @@ public class LynxResourceLoader {
   void loadBytecode(long responseHandler, String url, int type) {
     if (type == LynxResourceType.LYNX_RESOURCE_TYPE_EXTERNAL_BYTE_CODE) {
       if (mGenericResourceFetcher != null) {
-        com.lynx.tasm.resourceprovider.LynxResourceRequest request =
-            new com.lynx.tasm.resourceprovider.LynxResourceRequest(url,
-                com.lynx.tasm.resourceprovider.LynxResourceRequest.LynxResourceType
-                    .LynxResourceTypeExternalByteCode);
-        mGenericResourceFetcher.fetchBytecode(
-            request, new com.lynx.tasm.resourceprovider.LynxResourceCallback<byte[]>() {
-              private final GenericResourceCallback callback =
-                  new GenericResourceCallback(url, responseHandler);
-
-              @Override
-              public void onResponse(
-                  com.lynx.tasm.resourceprovider.LynxResourceResponse<byte[]> response) {
-                boolean success = response.getState()
-                    == com.lynx.tasm.resourceprovider.LynxResourceResponse.ResponseState.SUCCESS;
-                Throwable error = response.getError();
-                callback.onResourceLoaded(
-                    success, response.getData(), error != null ? error.getMessage() : "");
-              }
-            });
+        LynxResourceRequest request = new LynxResourceRequest(
+            url, LynxResourceRequest.LynxResourceType.LynxResourceTypeExternalByteCode);
+        final GenericResourceCallback callback = new GenericResourceCallback(url, responseHandler);
+        mGenericResourceFetcher.fetchBytecode(request, response -> {
+          Throwable error = response.getError();
+          callback.onResourceLoaded(response.getState() == SUCCESS, response.getData(),
+              error != null ? error.getMessage() : "");
+        });
         return;
       }
       InvokeNativeCallbackWithBytes(
@@ -380,69 +372,38 @@ public class LynxResourceLoader {
    */
   private boolean fetchTemplateByGenericTemplateFetcher(long responseHandler, String url,
       LynxResourceRequest.LynxResourceType resourceType, boolean isFrame) {
-    boolean hasTemplateFetcher = mTemplateLoaderHelper.hasTemplateFetcher();
-    LLog.i(TAG, "Generic template fetcher existed: " + hasTemplateFetcher);
-    if (!hasTemplateFetcher) {
+    LLog.i(TAG, "Generic template fetcher existed: " + (mTemplateFetcher != null));
+    if (mTemplateFetcher == null) {
       return false;
     }
     final TemplateResourceCallback callback =
         new TemplateResourceCallback(url, responseHandler, mReportHelper, resourceType, isFrame);
-    mTemplateLoaderHelper.fetchTemplateByGenericTemplateFetcher(url, callback);
+    mTemplateFetcher.fetchTemplate(new LynxResourceRequest(url, resourceType), response -> {
+      TemplateProviderResult data = response.getData();
+      Throwable error = response.getError();
+      callback.onTemplateLoaded(response.getState() == SUCCESS,
+          data != null ? data.getTemplateBinary() : null,
+          data != null ? data.getTemplateBundle() : null,
+          data != null ? data.getTemplateBuffer() : null,
+          error != null ? error.getMessage() : null);
+    });
     return true;
   }
 
-  // TODO(nihao.royal): merge api called for generic fetcher;
-  private boolean fetchExternalByteCodeByGenericFetcher(long responseHandler, String url) {
+  private boolean fetchScriptByGenericFetcher(long responseHandler, String url) {
     if (mGenericResourceFetcher == null) {
       return false;
     }
-    com.lynx.tasm.resourceprovider.LynxResourceRequest request =
-        new com.lynx.tasm.resourceprovider.LynxResourceRequest(url,
-            com.lynx.tasm.resourceprovider.LynxResourceRequest.LynxResourceType
-                .LynxResourceTypeExternalByteCode);
-    mGenericResourceFetcher.fetchResource(
-        request, new com.lynx.tasm.resourceprovider.LynxResourceCallback<byte[]>() {
-          private final GenericResourceCallback callback =
-              new GenericResourceCallback(url, responseHandler);
-
-          @Override
-          public void onResponse(
-              com.lynx.tasm.resourceprovider.LynxResourceResponse<byte[]> response) {
-            boolean success = response.getState()
-                == com.lynx.tasm.resourceprovider.LynxResourceResponse.ResponseState.SUCCESS;
-            Throwable error = response.getError();
-            callback.onResourceLoaded(
-                success, response.getData(), error != null ? error.getMessage() : "");
-          }
-        });
+    LynxResourceRequest request = new LynxResourceRequest(
+        url, LynxResourceRequest.LynxResourceType.LynxResourceTypeExternalJSSource);
+    final ExternalScriptResourceCallback callback =
+        new ExternalScriptResourceCallback(url, responseHandler);
+    mGenericResourceFetcher.fetchResource(request, response -> {
+      Throwable error = response.getError();
+      callback.onScriptLoaded(response.getState() == SUCCESS, response.getData(),
+          error != null ? error.getMessage() : "");
+    });
     return true;
-  }
-
-  // use package path to avoid class name conflict
-  private boolean fetchScriptByGenericFetcher(long responseHandler, String url) {
-    if (mGenericResourceFetcher != null) {
-      com.lynx.tasm.resourceprovider.LynxResourceRequest resourceRequest =
-          new com.lynx.tasm.resourceprovider.LynxResourceRequest(url,
-              com.lynx.tasm.resourceprovider.LynxResourceRequest.LynxResourceType
-                  .LynxResourceTypeExternalJSSource);
-      mGenericResourceFetcher.fetchResource(
-          resourceRequest, new com.lynx.tasm.resourceprovider.LynxResourceCallback<byte[]>() {
-            private final ExternalScriptResourceCallback callback =
-                new ExternalScriptResourceCallback(url, responseHandler);
-
-            @Override
-            public void onResponse(
-                com.lynx.tasm.resourceprovider.LynxResourceResponse<byte[]> response) {
-              boolean success = response.getState()
-                  == com.lynx.tasm.resourceprovider.LynxResourceResponse.ResponseState.SUCCESS;
-              Throwable error = response.getError();
-              callback.onScriptLoaded(
-                  success, response.getData(), error != null ? error.getMessage() : "");
-            }
-          });
-      return true;
-    }
-    return false;
   }
 
   /**
