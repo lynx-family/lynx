@@ -619,6 +619,10 @@ bool LynxEnv::EnableLevelOrderTraversing() {
   return GetBoolEnv(Key::ENABLE_LEVEL_ORDER_TRAVERSING, false);
 }
 
+bool LynxEnv::EnableSystemConcurrentLoopBackend() {
+  return GetBoolEnv(Key::ENABLE_SYSTEM_CONCURRENT_LOOP_BACKEND, true);
+}
+
 bool LynxEnv::EnableHarmonyDrawBehind() {
   return GetBoolEnv(Key::ENABLE_HARMONY_DRAW_BEHIND, true);
 }
