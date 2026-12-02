@@ -13,6 +13,7 @@
 #include "base/include/flex_optional.h"
 #include "base/include/log/logging.h"
 #include "base/include/no_destructor.h"
+#include "build/build_config.h"
 #include "core/animation/animation.h"
 #include "core/animation/animation_backend_evaluator.h"
 #include "core/animation/animation_delegate.h"
@@ -28,6 +29,7 @@
 #include "core/renderer/css/layout_property.h"
 #include "core/renderer/dom/element.h"
 #include "core/renderer/dom/element_manager.h"
+#include "core/renderer/dom/fiber/platform_types.h"
 #include "core/renderer/starlight/style/css_type.h"
 #include "gfx/animation/animation_timing.h"
 #include "gfx/animation/timing_function.h"
@@ -41,6 +43,8 @@ namespace {
 // Unit tests supply capabilities through their painting context.
 constexpr bool kHasPlatformAnimationBackend =
     LYNX_HAS_PLATFORM_ANIMATION_BACKEND;
+constexpr bool kSupportsUIKitTranslation =
+    tasm::GetOSType() == tasm::OSType::kIOS;
 
 // LOGD may be compiled out depending on LYNX_MIN_LOG_LEVEL.
 [[maybe_unused]] const char* AnimationFallbackReasonToString(
@@ -395,6 +399,11 @@ bool CSSKeyframeManager::PlatformKeyframeCanAffectProperty(
       continue;
     }
     const auto& animation = *state->animation;
+    if (kSupportsUIKitTranslation && state->use_uikit && animation.playback() &&
+        animation.playback()->event_state() ==
+            gfx::AnimationPlaybackState::EventState::kCanceled) {
+      continue;
+    }
     const auto data = ToGfxAnimationData(*animation.animation_data());
     if (data.fill_mode == gfx::AnimationFillModeType::kForwards ||
         data.fill_mode == gfx::AnimationFillModeType::kBoth) {
@@ -453,6 +462,9 @@ CSSKeyframeManager::QueuePlatformAnimationCommands(
   command.animation_id = animation.animation_id;
   command.generation = animation.generation;
   command.kind = GetAnimationKind();
+  if constexpr (kSupportsUIKitTranslation) {
+    command.use_uikit = animation.use_uikit;
+  }
   command.name = animation.animation->name();
   command.playback = animation.animation->playback();
   command.executor = animation.animation->executor();
@@ -524,8 +536,16 @@ void CSSKeyframeManager::SetAnimationDataAndPlayInternal(
     using TriviallyRelocatable = bool;
   };
   base::InlineVector<PreparedSlot, 4> prepared;
-  if (kHasPlatformAnimationBackend &&
-      element_->supports_platform_animation_routing()) {
+  const bool automatic_routing =
+      kHasPlatformAnimationBackend &&
+      element_->supports_platform_animation_routing();
+  const bool has_uikit_request =
+      kSupportsUIKitTranslation && kHasPlatformAnimationBackend &&
+      std::any_of(animation_data_.begin(), animation_data_.end(),
+                  [this](const auto& data) {
+                    return element_->ImperativeAnimationUsesUIKit(data.name);
+                  });
+  if (automatic_routing || has_uikit_request) {
     // Reserve one slot per declaration before any slot owns a result.
     prepared.reserve(animation_data_.size());
     tasm::CSSIDBitset core_properties;
@@ -548,8 +568,25 @@ void CSSKeyframeManager::SetAnimationDataAndPlayInternal(
       result = std::make_unique<PreparedAnimation>(
           *this, data, new_base_custom_properties, new_base_resolved_styles,
           !has_duplicate_name);
-      if (!result->backend.CanRun()) {
+      if (!result->backend.CanRun() &&
+          !(kSupportsUIKitTranslation && result->use_uikit)) {
         core_properties.Or(result->property_ids);
+      }
+    }
+    const bool has_other_transform =
+        has_uikit_request &&
+        std::any_of(prepared.begin(), prepared.end(), [](const auto& slot) {
+          return slot.value && !slot.value->use_uikit &&
+                 slot.value->property_ids.Has(tasm::kPropertyIDTransform);
+        });
+    if (has_other_transform) {
+      for (auto& slot : prepared) {
+        if (slot.value && slot.value->use_uikit &&
+            slot.value->backend.CanRun()) {
+          LOGE("[animation] UIKit cannot share an animated transform");
+          slot.value->backend = {false,
+                                 AnimationFallbackReason::kUnsupportedProperty};
+        }
       }
     }
     // A layer animation overrides Core's model values regardless of CSS order.
@@ -672,6 +709,8 @@ void CSSKeyframeManager::SetAnimationDataAndPlayInternal(
       auto* existing_platform = platform ? platform->get() : nullptr;
       const bool reuse =
           existing_platform && can_route && !keyframes_changed &&
+          (!kSupportsUIKitTranslation ||
+           existing_platform->use_uikit == prepared[index].value->use_uikit) &&
           previous->get_animation_data().EqualsIgnoringPlayState(data) &&
           !underlying_values_changed(*existing_platform);
       auto rebuilt = reuse ? AnimationBuildResult{nullptr, std::move(*platform)}
@@ -1173,7 +1212,11 @@ CSSKeyframeManager::PreparedAnimation::PreparedAnimation(
     CSSKeyframeManager& manager, starlight::AnimationData& data,
     const tasm::CustomPropertiesMap* base_custom_properties,
     const tasm::StyleMap* base_resolved_styles, bool allow_platform)
-    : properties(manager.ParseKeyframes(data.name, base_custom_properties)) {
+    : properties(manager.ParseKeyframes(data.name, base_custom_properties)),
+      use_uikit(kSupportsUIKitTranslation &&
+                manager.GetAnimationKind() == gfx::AnimationKind::kKeyframe &&
+                manager.element_ != nullptr &&
+                manager.element_->ImperativeAnimationUsesUIKit(data.name)) {
   auto& parsed_properties = properties;
   const auto animation_timing = ToGfxTimingFunctionData(data.timing_func);
   for (auto& [type, property] : parsed_properties) {
@@ -1196,7 +1239,8 @@ CSSKeyframeManager::PreparedAnimation::PreparedAnimation(
   const bool routing_enabled =
       kHasPlatformAnimationBackend && allow_platform &&
       manager.element_ != nullptr &&
-      manager.element_->supports_platform_animation_routing();
+      ((kSupportsUIKitTranslation && use_uikit) ||
+       manager.element_->supports_platform_animation_routing());
 
   auto& backend_result = backend;
   if (routing_enabled && !parsed_properties.empty() &&
@@ -1206,7 +1250,7 @@ CSSKeyframeManager::PreparedAnimation::PreparedAnimation(
     if (backend_result.CanRun() && manager.element_->IsShadowNodeVirtual()) {
       backend_result = {false, AnimationFallbackReason::kBackendUnavailable};
     }
-    if (!backend_result.CanRun()) {
+    if (!backend_result.CanRun() && !(kSupportsUIKitTranslation && use_uikit)) {
       LOGD("[AnimationRouting] executor=new-animator element_id="
            << manager.element_->impl_id() << " name=" << data.name.str()
            << " kind="
@@ -1216,6 +1260,9 @@ CSSKeyframeManager::PreparedAnimation::PreparedAnimation(
            << " fallback_reason="
            << AnimationFallbackReasonToString(backend_result.fallback_reason));
     }
+  } else if (kSupportsUIKitTranslation && use_uikit) {
+    backend_result.fallback_reason =
+        AnimationFallbackReason::kBackendUnavailable;
   }
 }
 
@@ -1224,6 +1271,12 @@ CSSKeyframeManager::BuildPreparedAnimation(
     starlight::AnimationData& data, PreparedAnimation&& prepared,
     std::optional<Animation::Origin> origin) {
   auto& parsed_properties = prepared.properties;
+  if (kSupportsUIKitTranslation && prepared.use_uikit &&
+      !prepared.backend.CanRun()) {
+    LOGE("[animation] Rejected UIKit animation: "
+         << AnimationFallbackReasonToString(prepared.backend.fallback_reason));
+    return {};
+  }
   // Parsing keeps only supported curves. Custom-property-only animations
   // still need a C++ effect even without property models.
   if (parsed_properties.empty() && !prepared.has_custom_property_keyframes) {
@@ -1246,7 +1299,14 @@ CSSKeyframeManager::BuildPreparedAnimation(
         CreatePlatformAnimationState(parsed_properties, std::move(animation));
     platform->platform_timing = prepared.backend.platform_timing;
     platform->transition_rotation = prepared.backend.transition_rotation;
+    if constexpr (kSupportsUIKitTranslation) {
+      platform->use_uikit = prepared.use_uikit;
+    }
     return {nullptr, std::move(platform)};
+  }
+  if (kSupportsUIKitTranslation && prepared.use_uikit) {
+    LOGE("[animation] UIKit requires a platform UI element");
+    return {};
   }
   auto effect = KeyframeEffect::Create();
   effect->BindAnimationDelegate(this);

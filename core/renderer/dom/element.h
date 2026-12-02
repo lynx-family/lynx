@@ -354,6 +354,7 @@ class Element : public lepus::RefCounted,
   // Returns true when imperative metadata or retained new-pipeline state owns
   // |animation_name|. Used to classify a newly created Animation's origin.
   bool HasImperativeAnimationMetadata(const base::String& animation_name) const;
+  bool ImperativeAnimationUsesUIKit(const base::String& animation_name) const;
   Element* parent() const { return parent_; }
   Element* next_sibling() const { return Sibling(1); }
   Element* previous_sibling() const { return Sibling(-1); }
@@ -620,7 +621,8 @@ class Element : public lepus::RefCounted,
 
   // For Animation API
   void AnimateV2(const lepus::Value& args,
-                 std::shared_ptr<PipelineOptions>& pipeline_option);
+                 std::shared_ptr<PipelineOptions>& pipeline_option,
+                 bool allow_ios_highfps = false);
 
   // For JS API setNativeProps
   virtual void SetNativeProps(
@@ -2181,7 +2183,8 @@ class Element : public lepus::RefCounted,
                                       const base::String& js_name,
                                       const base::String& animation_name,
                                       bool owns_generated_keyframe,
-                                      const StyleMap& timing_styles);
+                                      const StyleMap& timing_styles,
+                                      bool use_uikit = false);
   void UpdateImperativeAnimationPlayState(ImperativeAnimationSource source,
                                           const base::String& name,
                                           const StyleMap& timing_styles,

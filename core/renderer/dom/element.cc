@@ -7,7 +7,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <memory>
+#include <type_traits>
 #include <utility>
 
 #include "base/include/auto_reset.h"
@@ -18,6 +20,7 @@
 #include "base/include/value/table.h"
 #include "base/trace/native/trace_event.h"
 #include "core/animation/animation_delegate.h"
+#include "core/animation/transform_animation_curve.h"
 #include "core/renderer/css/computed_css_style_css_text_helper.h"
 #include "core/renderer/css/css_color.h"
 #include "core/renderer/css/css_fragment.h"
@@ -107,6 +110,98 @@ starlight::DirectionValue<float> ConvertToDirectionValue(
 
 bool IsOverlayTag(const base::String& tag) {
   return tag.IsEquals("overlay") || tag.IsEquals("x-overlay-ng");
+}
+
+bool IsUIKitAnimationOption(CSSPropertyID property, const lepus::Value& value,
+                            const CSSParserConfigs& configs) {
+  switch (property) {
+    case kPropertyIDAnimationDuration:
+      return value.IsNumber() && value.Number() >= 1 &&
+             value.Number() <
+                 static_cast<double>(std::numeric_limits<long>::max());
+    case kPropertyIDAnimationDelay:
+      return value.IsNumber() && value.Number() == 0;
+    case kPropertyIDAnimationIterationCount:
+      return value.IsNumber() && value.Number() == 1;
+    case kPropertyIDAnimationDirection:
+      return value.IsString() && value.String().IsEquals("normal");
+    case kPropertyIDAnimationFillMode:
+      return value.IsString() && (value.String().IsEquals("none") ||
+                                  value.String().IsEquals("forwards"));
+    case kPropertyIDAnimationPlayState:
+      return value.IsString() && value.String().IsEquals("running");
+    case kPropertyIDAnimationTimingFunction: {
+      if (!value.IsString()) {
+        return false;
+      }
+      CSSValue easing;
+      auto parser = CSSStringParser::FromLepusString(value, configs);
+      if (!parser.ParseTimingFunction(/*single=*/true, easing)) {
+        return false;
+      }
+      if (easing.IsEnum()) {
+        return true;
+      }
+      if (!easing.IsArray() || easing.GetValue().Array()->size() != 5) {
+        return false;
+      }
+      const auto points = easing.GetValue().Array();
+      if (points->get(0).Int32() !=
+          static_cast<int>(starlight::TimingFunctionType::kCubicBezier)) {
+        return false;
+      }
+      for (size_t index = 1; index < 5; ++index) {
+        const auto coordinate = points->get(index).Number();
+        if (!(0 <= coordinate && coordinate <= 1)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    default:
+      return false;
+  }
+}
+
+bool HasUIKitTranslateKeyframes(const lepus::Value& keyframes, Element* element,
+                                const CSSParserConfigs& configs) {
+  BASE_STATIC_STRING_DECL(kTransform, "transform");
+  if (!keyframes.IsArray() || keyframes.Array()->size() != 2) {
+    return false;
+  }
+  for (size_t index = 0; index < 2; ++index) {
+    const auto& frame = keyframes.Array()->get(index);
+    if (!frame.IsTable() || frame.Table()->size() != 1) {
+      return false;
+    }
+    StyleMap style;
+    if (!UnitHandler::Process(kPropertyIDTransform,
+                              frame.GetProperty(kTransform), style, configs)) {
+      return false;
+    }
+    auto transform =
+        animation::TransformKeyframe::Create(fml::TimeDelta::Zero(), nullptr);
+    if (!transform->SetValue(kPropertyIDTransform,
+                             style.at(kPropertyIDTransform), element) ||
+        !transform->HasResolvedValue() || transform->HasDynamicDependencies()) {
+      return false;
+    }
+    for (const auto& operation : transform->ResolvedValue().GetOperations()) {
+      if (operation.type == gfx::TransformOperation::kIdentity) {
+        continue;
+      }
+      if (operation.type != gfx::TransformOperation::kTranslate ||
+          operation.translate.x.unit != gfx::LengthUnit::kNumber ||
+          operation.translate.y.unit != gfx::LengthUnit::kNumber ||
+          operation.translate.z.unit != gfx::LengthUnit::kNumber ||
+          !std::isfinite(operation.translate.x.value) ||
+          !std::isfinite(operation.translate.y.value) ||
+          operation.translate.z.value != 0) {
+        return false;
+      }
+    }
+  }
+  return true;
 }
 
 #if ENABLE_TESTBENCH_REPLAY
@@ -1485,10 +1580,13 @@ void Element::Animate(const lepus::Value& args,
 }
 
 void Element::AnimateV2(const lepus::Value& args,
-                        std::shared_ptr<PipelineOptions>& pipeline_option) {
-  // AnimateV2 only work on NewAnimator.
-  if (!enable_new_animator()) {
-    return;
+                        std::shared_ptr<PipelineOptions>& pipeline_option,
+                        bool allow_ios_highfps) {
+  constexpr bool kSupportsUIKit = GetOSType() == OSType::kIOS;
+  if constexpr (!kSupportsUIKit) {
+    if (!enable_new_animator()) {
+      return;
+    }
   }
   // animate's args: operation, js_name, keyframes, animation_data.
   if (!args.IsArrayOrJSArray()) {
@@ -1502,6 +1600,59 @@ void Element::AnimateV2(const lepus::Value& args,
   const auto& op =
       static_cast<runtime::js::JavaScriptElement::AnimationOperation>(
           args.GetProperty(0).Int32());
+  const auto ios_options =
+      kSupportsUIKit &&
+              op == runtime::js::JavaScriptElement::AnimationOperation::START
+          ? args.GetProperty(3)
+          : lepus::Value();
+  bool use_uikit = false;
+  if constexpr (kSupportsUIKit) {
+    if (allow_ios_highfps && ios_options.IsTable()) {
+      // cspell:ignore highfps
+      BASE_STATIC_STRING_DECL(kIOSHighFPS, "-x-ios-highfps");
+      const auto high_fps = ios_options.Table()->find(kIOSHighFPS);
+      if (high_fps != ios_options.Table()->end()) {
+        if (!high_fps->second.IsBool()) {
+          LOGE("[animation] -x-ios-highfps must be a boolean");
+          return;
+        }
+        use_uikit = high_fps->second.Bool();
+        auto* context = painting_context();
+        if (use_uikit &&
+            (!context || context->GetPlatformAnimationCapabilities().backend !=
+                             gfx::AnimationBackendType::kIOS)) {
+          LOGE("[animation] -x-ios-highfps requires the native iOS renderer");
+          return;
+        }
+      }
+    }
+    // AnimateV2 requires New Animator for effect construction and controls.
+    if (!enable_new_animator()) {
+      if (use_uikit) {
+        LOGE("[animation] -x-ios-highfps requires New Animator");
+      }
+      return;
+    }
+  }
+  const auto handle =
+      kSupportsUIKit ? args.GetProperty(1).String() : base::String();
+  auto control_name = handle;
+  bool controls_uikit = false;
+  if (kSupportsUIKit && allow_ios_highfps &&
+      op != runtime::js::JavaScriptElement::AnimationOperation::START) {
+    const auto* metadata = imperative_animation_metadata_.get();
+    const auto* name = metadata
+                           ? metadata->FindAnimationNameByHandle(
+                                 ImperativeAnimationSource::kAnimateV2, handle)
+                           : nullptr;
+    if (name == nullptr) {
+      return;
+    }
+    if (metadata->UsesUIKit(*name)) {
+      controls_uikit = true;
+      control_name = *name;
+    }
+  }
   StyleMap styles;
   auto& parser_configs = element_manager()->GetCSSParserConfigs();
   const bool track_imperative_animations =
@@ -1510,16 +1661,23 @@ void Element::AnimateV2(const lepus::Value& args,
       needs_keyframe_effect_rebuild_;
   switch (op) {
     case runtime::js::JavaScriptElement::AnimationOperation::START: {
-      if (args.GetLength() != 4) {
-        LOGE("When start Element::Animate, the para size must be 4");
+      if (args.GetLength() != 4 || (kSupportsUIKit && !ios_options.IsTable())) {
+        LOGE(
+            "When start Element::Animate, expected a four-item animation "
+            "request");
         return;
       }
       lepus::Value lepus_name;
       base::String animate_name;
       base::String js_name = args.GetProperty(1).String();
-      const auto& table = args.GetProperty(3).Table();
+      const auto& table =
+          kSupportsUIKit ? ios_options.Table() : args.GetProperty(3).Table();
       BASE_STATIC_STRING_DECL(kName, "name");
       auto iter = table->find(kName);
+      if (use_uikit && iter != table->end() && !iter->second.IsString()) {
+        LOGE("[animation] -x-ios-highfps name must be a string");
+        return;
+      }
       bool owns_generated_keyframe = iter == table->end();
       if (iter == table->end()) {
         // If the user has not set animation_name, the system-generated
@@ -1531,29 +1689,73 @@ void Element::AnimateV2(const lepus::Value& args,
         animate_name = iter->second.String();
       }
 
-      starlight::CSSStyleUtils::UpdateCSSKeyframes(
-          *keyframes_map_, animate_name, args.GetProperty(2), parser_configs);
+      if constexpr (!kSupportsUIKit) {
+        starlight::CSSStyleUtils::UpdateCSSKeyframes(
+            *keyframes_map_, animate_name, args.GetProperty(2), parser_configs);
+      }
       lepus_name = lepus::Value(animate_name);
       UnitHandler::Process(kPropertyIDAnimationName, lepus_name, styles,
                            parser_configs);
       for (auto& [key, value] : *table) {
+        if (use_uikit && (key == kName || key.IsEquals("-x-ios-highfps"))) {
+          continue;
+        }
         const auto& id = CSSProperty::GetTimingOptionsPropertyID(key);
+        if (use_uikit && !IsUIKitAnimationOption(id, value, parser_configs)) {
+          LOGE("[animation] Unsupported -x-ios-highfps option: " << key.str());
+          return;
+        }
         if (id == kPropertyEnd) {
           continue;
         }
+        // A rejected UIKit request must leave the caller's options intact.
+        std::conditional_t<kSupportsUIKit, lepus::Value, lepus::Value&>
+            option_value = value;
         if (id == kPropertyIDAnimationIterationCount && value.IsNumber()) {
           if (isinf(value.Number()) == 1) {
             BASE_STATIC_STRING_DECL(kInf, "infinite");
-            value = lepus::Value(kInf);
+            option_value = lepus::Value(kInf);
           } else {
-            value = lepus::Value(std::to_string(value.Number()));
+            option_value = lepus::Value(std::to_string(value.Number()));
           }
         }
-        UnitHandler::Process(id, value, styles, parser_configs);
+        if (!UnitHandler::Process(id, option_value, styles, parser_configs) &&
+            use_uikit) {
+          LOGE("[animation] Invalid -x-ios-highfps option: " << key.str());
+          return;
+        }
       }
-      RecordImperativeAnimationStart(ImperativeAnimationSource::kAnimateV2,
-                                     js_name, animate_name,
-                                     owns_generated_keyframe, styles);
+      const auto keyframes =
+          kSupportsUIKit ? args.GetProperty(2) : lepus::Value();
+      if (use_uikit) {
+        if (!IsFiberArch() || IsShadowNodeVirtual() || animate_name.empty() ||
+            !styles.count(kPropertyIDAnimationDuration) ||
+            !HasUIKitTranslateKeyframes(keyframes, this, parser_configs)) {
+          LOGE(
+              "[animation] -x-ios-highfps requires a UI element, positive "
+              "duration, and two absolute XY translation keyframes");
+          return;
+        }
+        const auto* animations = computed_css_style()->animation_data_or_null();
+        if (!ImperativeAnimationUsesUIKit(animate_name) &&
+            (HasImperativeAnimationMetadata(animate_name) ||
+             (animations && std::any_of(animations->begin(), animations->end(),
+                                        [&animate_name](const auto& animation) {
+                                          return animation.name == animate_name;
+                                        })))) {
+          LOGE(
+              "[animation] -x-ios-highfps cannot take over an existing "
+              "animation name");
+          return;
+        }
+      }
+      if constexpr (kSupportsUIKit) {
+        starlight::CSSStyleUtils::UpdateCSSKeyframes(
+            *keyframes_map_, animate_name, keyframes, parser_configs);
+      }
+      RecordImperativeAnimationStart(
+          ImperativeAnimationSource::kAnimateV2, js_name, animate_name,
+          owns_generated_keyframe, styles, use_uikit);
       break;
     }
     case runtime::js::JavaScriptElement::AnimationOperation::PAUSE: {
@@ -1565,11 +1767,13 @@ void Element::AnimateV2(const lepus::Value& args,
       UnitHandler::Process(kPropertyIDAnimationPlayState, lepus::Value(kPaused),
                            styles, parser_configs);
       UnitHandler::Process(kPropertyIDAnimationName,
-                           lepus::Value(args.GetProperty(1).StdString()),
+                           kSupportsUIKit
+                               ? lepus::Value(control_name)
+                               : lepus::Value(args.GetProperty(1).StdString()),
                            styles, parser_configs);
-      UpdateImperativeAnimationPlayState(ImperativeAnimationSource::kAnimateV2,
-                                         args.GetProperty(1).String(), styles,
-                                         true);
+      UpdateImperativeAnimationPlayState(
+          ImperativeAnimationSource::kAnimateV2,
+          kSupportsUIKit ? handle : args.GetProperty(1).String(), styles, true);
       break;
     }
     case runtime::js::JavaScriptElement::AnimationOperation::PLAY: {
@@ -1581,16 +1785,30 @@ void Element::AnimateV2(const lepus::Value& args,
       UnitHandler::Process(kPropertyIDAnimationPlayState,
                            lepus::Value(kRunning), styles, parser_configs);
       UnitHandler::Process(kPropertyIDAnimationName,
-                           lepus::Value(args.GetProperty(1).StdString()),
+                           kSupportsUIKit
+                               ? lepus::Value(control_name)
+                               : lepus::Value(args.GetProperty(1).StdString()),
                            styles, parser_configs);
-      UpdateImperativeAnimationPlayState(ImperativeAnimationSource::kAnimateV2,
-                                         args.GetProperty(1).String(), styles,
-                                         false);
+      UpdateImperativeAnimationPlayState(
+          ImperativeAnimationSource::kAnimateV2,
+          kSupportsUIKit ? handle : args.GetProperty(1).String(), styles,
+          false);
       break;
     }
     case runtime::js::JavaScriptElement::AnimationOperation::CANCEL: {
-      CancelImperativeAnimation(ImperativeAnimationSource::kAnimateV2,
-                                args.GetProperty(1).String());
+      CancelImperativeAnimation(
+          ImperativeAnimationSource::kAnimateV2,
+          kSupportsUIKit ? handle : args.GetProperty(1).String());
+      if (controls_uikit) {
+        auto& animations = computed_css_style()->animation_data();
+        animations.erase(std::remove_if(animations.begin(), animations.end(),
+                                        [&control_name](const auto& animation) {
+                                          return animation.name == control_name;
+                                        }),
+                         animations.end());
+        has_keyframe_props_changed_ = true;
+        break;
+      }
       BASE_STATIC_STRING_DECL(kRunning, "running");
       UnitHandler::Process(kPropertyIDAnimationPlayState,
                            lepus::Value(kRunning), styles, parser_configs);
@@ -1605,8 +1823,9 @@ void Element::AnimateV2(const lepus::Value& args,
       break;
     }
     case runtime::js::JavaScriptElement::AnimationOperation::FINISH: {
-      FinishImperativeAnimation(ImperativeAnimationSource::kAnimateV2,
-                                args.GetProperty(1).String());
+      FinishImperativeAnimation(
+          ImperativeAnimationSource::kAnimateV2,
+          kSupportsUIKit ? handle : args.GetProperty(1).String());
       break;
     }
     default:

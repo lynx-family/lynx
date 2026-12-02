@@ -16,6 +16,7 @@
 #import <XCTest/XCTest.h>
 #import <malloc/malloc.h>
 #include <objc/runtime.h>
+#import "../animation/LynxUIKitTranslationAnimation+Private.h"
 #import "LynxGestureArenaManager.h"
 #import "LynxUI+Gesture.h"
 #import "LynxUI+Private.h"
@@ -34,6 +35,18 @@
 
 @interface LynxUIUnitTest : XCTestCase
 @end
+
+static LynxKeyframeParsedData *TranslationKeyframes(void) {
+  LynxKeyframeParsedData *data = [LynxKeyframeParsedData new];
+  NSValue *start = [NSValue valueWithCATransform3D:CATransform3DMakeTranslation(20, 10, 0)];
+  NSValue *end = [NSValue valueWithCATransform3D:CATransform3DMakeTranslation(120, 50, 0)];
+  data.keyframeValues[@"transform"] = [@[ start, end ] mutableCopy];
+  data.keyframeTimes[@"transform"] = [@[ @0, @1 ] mutableCopy];
+  data.beginStyles[@"transform"] = start;
+  data.endStyles[@"transform"] = end;
+  return data;
+}
+
 @implementation LynxUIUnitTest
 
 - (void)setUp {
@@ -95,6 +108,164 @@
         XCTAssertTrue(CAFrameRateRangeIsEqualToRange(child.preferredFrameRateRange, expected));
       }
     }
+  }
+}
+
+- (void)testRoutedUIKitTranslationPausesAndRestoresTransformOnCancel {
+  if (@available(iOS 15.4, tvOS 15.4, *)) {
+    __attribute__((objc_precise_lifetime)) UIWindow *window =
+        [[UIWindow alloc] initWithFrame:CGRectMake(0, 0, 100, 100)];
+    UIView *view = [[UIView alloc] initWithFrame:window.bounds];
+    [window addSubview:view];
+    view.transform = CGAffineTransformMakeTranslation(12, 4);
+    LynxUI *ui = [[LynxUI alloc] initWithView:view];
+    LynxKeyframeManager *manager = [[LynxKeyframeManager alloc] initWithUI:ui];
+    XCTAssertNil([LynxKeyframeAnimator UIKitTranslationRejectionReasonForUI:ui]);
+
+    LynxAnimationInfo *info = [[LynxAnimationInfo alloc] initWithName:@"explicit-translation"];
+    info.duration = 10;
+    info.iterationCount = 1;
+    info.fillMode = kCAFillModeRemoved;
+    info.timingFunction = [CAMediaTimingFunction functionWithControlPoints:0.3:0.3:0.7:0.7];
+    info.playState = LynxAnimationPlayStatePaused;
+    LynxPlatformAnimationPlayback *playback = [LynxPlatformAnimationPlayback new];
+    playback.useUIKit = YES;
+    playback.currentTime = ^NSTimeInterval {
+      return 2.5;
+    };
+    playback.isCurrentExecutor = ^BOOL {
+      return YES;
+    };
+    XCTestExpectation *started = [self expectationWithDescription:@"UIKit animation starts"];
+    started.assertForOverFulfill = YES;
+    __block NSUInteger cancels = 0;
+    playback.claimEvent = ^BOOL(NSString *event) {
+      if ([event isEqualToString:@"animationstart"]) {
+        [started fulfill];
+      } else if ([event isEqualToString:@"animationcancel"]) {
+        ++cancels;
+      }
+      return YES;
+    };
+    [manager applyAnimationInfo:info
+              keyframesProvider:^LynxKeyframeParsedData *(LynxUI *target) {
+                return TranslationKeyframes();
+              }
+                 reuseKeyframes:NO
+                    animationID:1
+                     generation:1
+                         cancel:NO
+                         detach:NO
+                       playback:playback];
+
+    XCTAssertEqualWithAccuracy(view.transform.tx, 45, 0.001);
+    XCTAssertEqualWithAccuracy(view.transform.ty, 20, 0.001);
+    XCTAssertNil([view.layer animationForKey:[@"transform" stringByAppendingString:info.name]]);
+    XCTAssertFalse([manager canApplyUIKitTranslation:2 isUpdate:NO]);
+
+    LynxAnimationInfo *runningInfo = [info copy];
+    runningInfo.playState = LynxAnimationPlayStateRunning;
+    runningInfo.timingFunction = [CAMediaTimingFunction functionWithControlPoints:0.3:0.3:0.7:0.7];
+    [manager applyAnimationInfo:runningInfo
+              keyframesProvider:nil
+                 reuseKeyframes:YES
+                    animationID:1
+                     generation:2
+                         cancel:NO
+                         detach:NO
+                       playback:playback];
+    [self waitForExpectationsWithTimeout:2 handler:nil];
+    [manager applyAnimationInfo:info
+              keyframesProvider:nil
+                 reuseKeyframes:YES
+                    animationID:1
+                     generation:3
+                         cancel:NO
+                         detach:NO
+                       playback:playback];
+    [manager applyAnimationInfo:runningInfo
+              keyframesProvider:nil
+                 reuseKeyframes:YES
+                    animationID:1
+                     generation:4
+                         cancel:NO
+                         detach:NO
+                       playback:playback];
+    [manager applyAnimationInfo:nil
+              keyframesProvider:nil
+                 reuseKeyframes:NO
+                    animationID:1
+                     generation:4
+                         cancel:YES
+                         detach:NO
+                       playback:nil];
+    XCTAssertEqualWithAccuracy(view.transform.tx, 12, 0.001);
+    XCTAssertEqualWithAccuracy(view.transform.ty, 4, 0.001);
+    XCTAssertEqual(cancels, 1u);
+    XCTAssertTrue([manager canApplyUIKitTranslation:2 isUpdate:NO]);
+  }
+}
+
+- (void)testRoutedUIKitTranslationFinishesOnceAndAppliesFill {
+  if (@available(iOS 15.4, tvOS 15.4, *)) {
+    UIWindow *window = [[UIWindow alloc] initWithFrame:CGRectMake(0, 0, 100, 100)];
+    window.hidden = NO;
+    for (CAMediaTimingFillMode fill in @[ kCAFillModeRemoved, kCAFillModeForwards ]) {
+      UIView *view = [[UIView alloc] initWithFrame:window.bounds];
+      [window addSubview:view];
+      view.transform = CGAffineTransformMakeTranslation(12, 4);
+      LynxUI *ui = [[LynxUI alloc] initWithView:view];
+      LynxKeyframeManager *manager = [[LynxKeyframeManager alloc] initWithUI:ui];
+      LynxAnimationInfo *info = [[LynxAnimationInfo alloc] initWithName:@"explicit-translation"];
+      info.duration = 0.08;
+      info.iterationCount = 1;
+      info.fillMode = fill;
+      info.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionLinear];
+      info.playState = LynxAnimationPlayStateRunning;
+      LynxPlatformAnimationPlayback *playback = [LynxPlatformAnimationPlayback new];
+      playback.useUIKit = YES;
+      CFTimeInterval begin = CACurrentMediaTime();
+      playback.currentTime = ^NSTimeInterval {
+        return CACurrentMediaTime() - begin;
+      };
+      playback.isCurrentExecutor = ^BOOL {
+        return YES;
+      };
+      XCTestExpectation *completion = [self expectationWithDescription:@"UIKit animation ends"];
+      completion.assertForOverFulfill = YES;
+      __block NSUInteger starts = 0;
+      __block NSUInteger ends = 0;
+      playback.claimEvent = ^BOOL(NSString *event) {
+        if ([event isEqualToString:@"animationstart"]) {
+          ++starts;
+        } else if ([event isEqualToString:@"animationend"]) {
+          ++ends;
+          [completion fulfill];
+        }
+        return YES;
+      };
+      [manager applyAnimationInfo:info
+                keyframesProvider:^LynxKeyframeParsedData *(LynxUI *target) {
+                  return TranslationKeyframes();
+                }
+                   reuseKeyframes:NO
+                      animationID:1
+                       generation:1
+                           cancel:NO
+                           detach:NO
+                         playback:playback];
+      XCTAssertNil([view.layer animationForKey:[@"transform" stringByAppendingString:info.name]]);
+      [self waitForExpectationsWithTimeout:2 handler:nil];
+      [manager notifyAnimationUpdated];
+      XCTAssertEqual(starts, 1u);
+      XCTAssertEqual(ends, 1u);
+      XCTAssertTrue([manager canApplyUIKitTranslation:2 isUpdate:NO]);
+      const BOOL forwards = [fill isEqualToString:kCAFillModeForwards];
+      XCTAssertEqualWithAccuracy(view.transform.tx, forwards ? 120 : 12, 0.001);
+      XCTAssertEqualWithAccuracy(view.transform.ty, forwards ? 50 : 4, 0.001);
+      [view removeFromSuperview];
+    }
+    window.hidden = YES;
   }
 }
 

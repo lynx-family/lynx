@@ -6,6 +6,7 @@
 
 #import <Lynx/LynxAnimationInfo.h>
 #import <Lynx/LynxKeyframeAnimator.h>
+#import <Lynx/LynxLog.h>
 #import <Lynx/LynxPlatformAnimation.h>
 #import <Lynx/LynxTransformRaw.h>
 #import <Lynx/LynxTransitionAnimationManager+Private.h>
@@ -16,6 +17,7 @@
 #include <array>
 
 #include "gfx/animation/animation_timing.h"
+#import "platform/darwin/ios/lynx/animation/LynxUIKitTranslationAnimation+Private.h"
 
 namespace lynx::tasm {
 namespace {
@@ -203,6 +205,7 @@ LynxPlatformAnimationPlayback* MakePlatformPlayback(
     return nil;
   }
   LynxPlatformAnimationPlayback* platformPlayback = [LynxPlatformAnimationPlayback new];
+  platformPlayback.useUIKit = command->use_uikit;
   platformPlayback.currentTime = ^NSTimeInterval {
     return command->playback->CurrentTime().ToSecondsF();
   };
@@ -238,6 +241,58 @@ LynxPlatformAnimationPlayback* MakePlatformPlayback(
     }
   };
   return platformPlayback;
+}
+
+bool AnimatesTransform(CAAnimation* animation) {
+  if ([animation isKindOfClass:[CAPropertyAnimation class]]) {
+    NSString* key = ((CAPropertyAnimation*)animation).keyPath;
+    return [key isEqualToString:@"transform"] || [key hasPrefix:@"transform."];
+  }
+  if ([animation isKindOfClass:[CAAnimationGroup class]]) {
+    for (CAAnimation* child in ((CAAnimationGroup*)animation).animations) {
+      if (AnimatesTransform(child)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+NSString* UIKitTranslationRejection(LynxUI* ui, const gfx::PlatformAnimationCommand& command) {
+  if (!ui) {
+    return @"the element has no native view";
+  }
+  NSString* reason = [LynxKeyframeAnimator UIKitTranslationRejectionReasonForUI:ui];
+  if (reason) {
+    return reason;
+  }
+  bool update = command.type == gfx::PlatformAnimationCommandType::kUpdate;
+  if (!command.playback || ((ui.animationManager || update) &&
+                            ![ui.animationManager canApplyUIKitTranslation:command.animation_id
+                                                                  isUpdate:update])) {
+    return update ? @"there is no matching UIKit playback"
+                  : @"another keyframe animation owns the native transform";
+  }
+  if (!update) {
+    CALayer* layer = ui.view.layer;
+    for (NSString* key in layer.animationKeys) {
+      if (AnimatesTransform([layer animationForKey:key])) {
+        return @"another animation owns the native transform";
+      }
+    }
+  }
+  return nil;
+}
+
+void RejectUIKitTranslation(LynxUI* ui, const gfx::PlatformAnimationCommand& command,
+                            NSString* reason) {
+  LLogWarn(@"UIKit translation animation '%s' rejected: %@", command.name.c_str(), reason);
+  if ([ui.animationManager hasPlatformAnimation:command.animation_id]) {
+    [ui.animationManager cancelUIKitTranslation:command.animation_id];
+  } else if (command.playback) {
+    command.playback->ClaimEvent(command.executor,
+                                 gfx::AnimationPlaybackState::EventState::kCanceled);
+  }
 }
 
 gfx::TransformOperations MatrixTransform(const CATransform3D& value) {
@@ -340,7 +395,7 @@ void ApplyPlatformAnimationCommands(
       ApplyTransitionCommand(ui, command, commands);
       continue;
     }
-    if (!ui || command.kind != gfx::AnimationKind::kKeyframe) {
+    if (command.kind != gfx::AnimationKind::kKeyframe) {
       continue;
     }
     const bool cancel = command.type == gfx::PlatformAnimationCommandType::kCancel;
@@ -360,8 +415,25 @@ void ApplyPlatformAnimationCommands(
     if (command.playback && !command.playback->IsCurrentExecutor(command.executor)) {
       continue;
     }
+    if (command.use_uikit) {
+      if ([ui.animationManager isStaleUIKitTranslation:command.animation_id
+                                            generation:command.generation]) {
+        continue;
+      }
+      NSString* rejection = UIKitTranslationRejection(ui, command);
+      if (rejection) {
+        RejectUIKitTranslation(ui, command, rejection);
+        continue;
+      }
+    }
+    if (!ui) {
+      continue;
+    }
     LynxAnimationInfo* info = MakeAnimationInfo(command);
     if (info == nil || (command.properties.empty() && !command.reuse_keyframes)) {
+      if (command.use_uikit) {
+        RejectUIKitTranslation(ui, command, @"native animation timing or keyframes are missing");
+      }
       continue;
     }
     // Keep the immutable command alive with its batch; providers can run again
@@ -385,6 +457,19 @@ void ApplyPlatformAnimationCommands(
           }
         }
         return parsed_data;
+      };
+    }
+    if (command.use_uikit && provider) {
+      LynxKeyframeParsedData* parsedData = provider(ui);
+      if (!parsedData) {
+        RejectUIKitTranslation(ui, command,
+                               @"the native transform keyframes could not be resolved");
+        continue;
+      }
+      // The opt-in accepts only absolute translation, so its resolved values
+      // do not depend on later layout sizes.
+      provider = ^LynxKeyframeParsedData*(LynxUI* target) {
+        return parsedData;
       };
     }
     [ui prepareKeyframeManager];

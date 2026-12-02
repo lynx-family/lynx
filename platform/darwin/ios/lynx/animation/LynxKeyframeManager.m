@@ -8,6 +8,7 @@
 #import <Lynx/LynxUI.h>
 
 #import <Lynx/LynxPlatformAnimation.h>
+#import "LynxUIKitTranslationAnimation+Private.h"
 
 @implementation LynxKeyframeManager {
   // Legacy platform path: animation props select CSS keyframes parsed on iOS;
@@ -56,6 +57,43 @@
   [self forEachAnimator:^(LynxKeyframeAnimator* animator) {
     animator.autoResumeAnimation = autoResume;
   }];
+}
+
+- (BOOL)canApplyUIKitTranslation:(uint64_t)animationID isUpdate:(BOOL)isUpdate {
+  LynxKeyframeAnimator* owner = _platformAnimators[@(animationID)];
+  if (isUpdate) {
+    return [owner hasUIKitTranslation];
+  }
+  for (LynxKeyframeAnimator* animator in _animators.allValues) {
+    if ([animator hasActiveTransformKeyframes]) {
+      return NO;
+    }
+  }
+  for (LynxKeyframeAnimator* animator in _platformAnimators.allValues) {
+    if ([animator hasActiveTransformKeyframes]) {
+      return NO;
+    }
+  }
+  return YES;
+}
+
+- (void)cancelUIKitTranslations {
+  [self forEachAnimator:^(LynxKeyframeAnimator* animator) {
+    [animator cancelUIKitTranslation];
+  }];
+}
+
+- (BOOL)isStaleUIKitTranslation:(uint64_t)animationID generation:(uint32_t)generation {
+  NSNumber* installed = _platformGenerations[@(animationID)];
+  return installed && generation <= installed.unsignedIntValue;
+}
+
+- (BOOL)hasPlatformAnimation:(uint64_t)animationID {
+  return _platformAnimators[@(animationID)] != nil;
+}
+
+- (void)cancelUIKitTranslation:(uint64_t)animationID {
+  [_platformAnimators[@(animationID)] cancelUIKitTranslation];
 }
 
 - (void)applyAnimationInfo:(LynxAnimationInfo*)info
