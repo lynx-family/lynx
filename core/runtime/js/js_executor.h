@@ -72,6 +72,9 @@ class LYNX_EXPORT_FOR_DEVTOOL JSExecutor {
       bool ensure_console, const JSRuntimeExternalParams& create_params,
       const tasm::PageOptions& page_options);
 
+  // Creates an isolated global on the same owner and VM as the framework.
+  LYNX_HSR_EXECUTOR_EXPORT void InitSiblingRealm(Runtime& framework);
+
   void SetObserver(JSIObserver* observer);
 
   void invokeCallback(std::shared_ptr<ModuleCallback> callback,

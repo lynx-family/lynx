@@ -42,7 +42,10 @@ class HostScriptInterceptor final
   // delivered.
   static std::shared_ptr<HostScriptInterceptor> Install(
       Napi::Env env, Domain domain, Reporter reporter = nullptr,
-      Guard guard = {}, std::shared_ptr<HostScriptLynxViews> views = nullptr);
+      Guard guard = {}, std::shared_ptr<HostScriptLynxViews> views = nullptr,
+      bool activate = true, bool observer_only = false);
+  bool Activate();
+  void Deactivate();
   bool IsAttached() const override {
     return Interceptor::IsAttached() && (!guard_ || guard_());
   }
@@ -105,6 +108,7 @@ class HostScriptInterceptor final
   Guard guard_;
   std::shared_ptr<HostScriptLynxViews> views_;
   uint64_t next_id_ = 1;
+  bool observer_only_ = false;
   bool active_ = true;
   bool dispatching_ = false;
   Napi::ObjectReference api_;
