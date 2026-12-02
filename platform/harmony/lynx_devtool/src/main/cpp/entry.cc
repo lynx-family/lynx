@@ -11,6 +11,7 @@
 #include "devtool/lynx_devtool/js_debug/lepus/manager/rts_inspector_manager_factory.h"
 #include "platform/harmony/lynx_devtool/src/main/cpp/debug_bridge_harmony.h"
 #include "platform/harmony/lynx_devtool/src/main/cpp/devtool_env_harmony.h"
+#include "platform/harmony/lynx_devtool/src/main/cpp/embedder_devtool_injector.h"
 #include "platform/harmony/lynx_devtool/src/main/cpp/inspector_owner_harmony.h"
 
 EXTERN_C_START static napi_value Init(napi_env env, napi_value exports) {
@@ -22,6 +23,7 @@ EXTERN_C_START static napi_value Init(napi_env env, napi_value exports) {
   lynx::devtool::DebugBridgeHarmony::Init(env, exports);
   lynx::devtool::InspectorOwnerHarmony::Init(env, exports);
   lynx::devtool::DevToolEnvHarmony::Init(env, exports);
+  lynx::devtool::RegisterHarmonyEmbedderDevToolProvider();
 
   return exports;
 }
