@@ -10,6 +10,10 @@ namespace performance {
 
 std::string NormalizeMemoryPageUrl(const std::string& url) { return url; }
 
+#if ENABLE_TRACE_PERFETTO
+void AddMemoryPageResourceTraceArgs(int32_t, perfetto::TrackEvent&) {}
+#endif
+
 }  // namespace performance
 }  // namespace tasm
 }  // namespace lynx
