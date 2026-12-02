@@ -23,6 +23,7 @@
 #include "platform/harmony/lynx_harmony/src/main/cpp/shadow_node/image_shadow_node.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/base/lynx_image_constants.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/base/lynx_image_effect_processor.h"
+#include "platform/harmony/lynx_harmony/src/main/cpp/ui/base/lynx_image_helper.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/image_drawable.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/ui_base.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/ui_owner.h"
@@ -180,6 +181,15 @@ void LynxImageManager::RequestImage(int32_t sign, std::string src, float width,
     return;
   }
 
+  if (!paint_info_.skip_redirection) {
+    auto context = context_.lock();
+    if (!context) {
+      return;
+    }
+    // Keep the loader alive across the synchronous ArkTS callback.
+    auto loader = context->GetResourceLoader();
+    src = LynxImageHelper::GetRedirectUrl(src, loader);
+  }
   ImageRequestInfo request{.url = std::move(src)};
 
   std::shared_ptr<ImageProcessor> cap_insets_processor;

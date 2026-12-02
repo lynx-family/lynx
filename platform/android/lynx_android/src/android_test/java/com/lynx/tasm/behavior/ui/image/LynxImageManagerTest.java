@@ -19,6 +19,7 @@ import android.graphics.Rect;
 import android.graphics.RectF;
 import android.view.View;
 import androidx.test.annotation.UiThreadTest;
+import androidx.test.platform.app.InstrumentationRegistry;
 import com.lynx.tasm.EventEmitter;
 import com.lynx.tasm.LynxError;
 import com.lynx.tasm.behavior.LynxContext;
@@ -29,8 +30,14 @@ import com.lynx.tasm.behavior.ui.utils.BackgroundDrawable;
 import com.lynx.tasm.event.EventsListener;
 import com.lynx.tasm.event.LynxCustomEvent;
 import com.lynx.tasm.image.ImageContent;
+import com.lynx.tasm.image.LynxImageConfig;
+import com.lynx.tasm.image.LynxImageRequestDelegate;
 import com.lynx.tasm.image.LynxScaleTypeDrawable;
 import com.lynx.tasm.image.ScalingUtils;
+import com.lynx.tasm.image.model.ImageRequestInfo;
+import com.lynx.tasm.image.model.LynxImageFetcher;
+import com.lynx.tasm.resourceprovider.media.LynxMediaResourceFetcher;
+import com.lynx.tasm.resourceprovider.media.OptionalBool;
 import com.lynx.testing.base.TestingUtils;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
@@ -52,6 +59,94 @@ public class LynxImageManagerTest {
 
   @After
   public void tearDown() {}
+
+  @Test
+  public void onlyRendererMainImageResolvesUrlAtRequestTime() {
+    String src = "https://example.com/image.png";
+    String redirected = "file:///image.png";
+    LynxContext context = spy(mContext);
+    LynxImageFetcher loader = mock(LynxImageFetcher.class);
+    LynxMediaResourceFetcher media = mock(LynxMediaResourceFetcher.class);
+    when(context.getImageFetcher()).thenReturn(loader);
+    when(context.getMediaResourceFetcher()).thenReturn(media);
+    when(context.isEnableCheckLocalImage()).thenReturn(true);
+    when(media.isLocalResource(src)).thenReturn(OptionalBool.TRUE);
+    when(media.shouldRedirectUrl(any())).thenReturn(redirected);
+
+    LynxImageManager renderer = new LynxImageManager(context, true);
+    renderer.setSrc(src);
+    renderer.tryFetchImageFromService(100, 80);
+    assertEquals(src, renderer.getSrc());
+    renderer.setSkipRedirection(true);
+    renderer.tryFetchImageFromService(100, 80);
+    LynxImageManager ordinary = new LynxImageManager(context);
+    ordinary.setSrc(src);
+    ordinary.tryFetchImageFromService(100, 80);
+
+    ArgumentCaptor<ImageRequestInfo> requests = ArgumentCaptor.forClass(ImageRequestInfo.class);
+    verify(loader, times(3)).loadImage(requests.capture(), any(), any(), any());
+    assertEquals(redirected, requests.getAllValues().get(0).getUrl());
+    assertEquals(src, requests.getAllValues().get(1).getUrl());
+    assertEquals(src, requests.getAllValues().get(2).getUrl());
+    verify(media).isLocalResource(src);
+    verify(media).shouldRedirectUrl(any());
+  }
+
+  @Test
+  @UiThreadTest
+  public void rendererLoadsRedirectedPlaceholderOnce() {
+    String placeholder = "app-image://preview";
+    String redirected = "file:///preview.png";
+    LynxContext context = spy(mContext);
+    LynxImageFetcher loader = mock(LynxImageFetcher.class);
+    LynxMediaResourceFetcher media = mock(LynxMediaResourceFetcher.class);
+    when(context.getImageFetcher()).thenReturn(loader);
+    when(context.getMediaResourceFetcher()).thenReturn(media);
+    when(context.isEnableCheckLocalImage()).thenReturn(true);
+    when(media.isLocalResource(placeholder)).thenReturn(OptionalBool.TRUE);
+    LynxImageManager renderer = new LynxImageManager(context, true);
+    renderer.setSrc("");
+    renderer.setPlaceholder(placeholder);
+
+    when(media.shouldRedirectUrl(any())).thenReturn(redirected);
+    renderer.tryFetchImageFromService(100, 80);
+    renderer.tryFetchPlaceholderFromService(100, 80);
+
+    verify(media).isLocalResource(placeholder);
+    verify(media, never()).isLocalResource("");
+    verify(media).shouldRedirectUrl(any());
+    ArgumentCaptor<ImageRequestInfo> request = ArgumentCaptor.forClass(ImageRequestInfo.class);
+    verify(loader).loadImage(request.capture(), any(), any(), any());
+    assertEquals(redirected, request.getValue().getUrl());
+  }
+
+  @Test
+  public void rendererDestroyedDuringRequestPreparationSkipsLoad() {
+    LynxContext context = spy(mContext);
+    LynxImageFetcher loader = mock(LynxImageFetcher.class);
+    LynxImageRequestDelegate delegate = mock(LynxImageRequestDelegate.class);
+    EventEmitter emitter = mock(EventEmitter.class);
+    LynxImageConfig config = new LynxImageConfig();
+    config.setImageRequestDelegate(delegate);
+    when(context.getLynxImageConfig()).thenReturn(config);
+    when(context.getImageFetcher()).thenReturn(loader);
+    when(context.getEventEmitter()).thenReturn(emitter);
+
+    LynxImageManager renderer = new LynxImageManager(context, true);
+    renderer.setSrc("https://example.com/image.png");
+    renderer.setSkipRedirection(true);
+    renderer.setFallbackSign(42);
+    renderer.setEventMask(1 << 5); // loadstart
+    when(delegate.prepareImageRequest(any())).thenAnswer(invocation -> {
+      InstrumentationRegistry.getInstrumentation().runOnMainSync(renderer::destroy);
+      return null;
+    });
+
+    renderer.tryFetchImageFromService(100, 80);
+    verify(delegate).prepareImageRequest(any());
+    verify(emitter, never()).sendCustomEvent(any());
+    verify(loader, never()).loadImage(any(), any(), any(), any());
+  }
 
   @Test
   @UiThreadTest

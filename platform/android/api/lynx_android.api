@@ -6150,6 +6150,7 @@ public class com::lynx::tasm::behavior::ui::image::LynxImageManager : Drawable.C
   public final String com.lynx.tasm.behavior.ui.image.LynxImageManager.EVENT_LOAD EVENT_LOAD;
   public final String com.lynx.tasm.behavior.ui.image.LynxImageManager.EVENT_ERROR EVENT_ERROR;
   public com.lynx.tasm.behavior.ui.image.LynxImageManager.LynxImageManager(LynxContext context);
+  public com.lynx.tasm.behavior.ui.image.LynxImageManager.LynxImageManager(LynxContext context, boolean rendererImage);
   public void com.lynx.tasm.behavior.ui.image.LynxImageManager.onNodeReload();
   public void com.lynx.tasm.behavior.ui.image.LynxImageManager.onPatchFinish();
   public void com.lynx.tasm.behavior.ui.image.LynxImageManager.setSkipRedirection(boolean skipRedirection);

@@ -129,6 +129,8 @@ public class LynxImageManager implements Drawable.Callback {
 
   private final @Nullable Object mImageCallerContext;
 
+  private final boolean mRendererImage;
+  private volatile boolean mDestroyed;
   private String mSrc;
   private LynxDetailEvent mLastImageResult;
   private boolean mPendingReload;
@@ -509,6 +511,11 @@ public class LynxImageManager implements Drawable.Callback {
   private Rect mDrawableBounds;
 
   public LynxImageManager(LynxContext context) {
+    this(context, false);
+  }
+
+  public LynxImageManager(LynxContext context, boolean rendererImage) {
+    mRendererImage = rendererImage;
     mContext = context;
     mImageLoader = new LynxImageLoader(mContext.getImageFetcher());
     mMediaResourceFetcher = new LynxImageMediaFetcherProxy(mContext);
@@ -1236,6 +1243,10 @@ public class LynxImageManager implements Drawable.Callback {
     }
     if (isSrc) {
       LynxImageRequestOptions requestOptions = prepareImageRequest(builder.build());
+      // The renderer image may be destroyed while the host prepares the request.
+      if (mRendererImage && mDestroyed) {
+        return null;
+      }
       mIsPiercedImage = requestOptions != null && requestOptions.isPiercedImage();
       if (mIsPiercedImage) {
         if (mPreImageRequestInfo != mCurImageRequest) {
@@ -1267,7 +1278,15 @@ public class LynxImageManager implements Drawable.Callback {
         (shouldEmitFinalLoopEvent() || shouldEmitStartPlayEvent() || shouldEmitCurrentLoopEvent())
         ? mAnimationListener
         : null;
-    ImageRequestInfo requestInfo = createImageRequest(width, height, mSrc, true);
+    String requestUrl = mSrc;
+    if (mRendererImage) {
+      // Resolve on the existing image request worker, before constructing the cache key.
+      requestUrl = resolveRendererImageUrl(requestUrl);
+      if (mDestroyed) {
+        return;
+      }
+    }
+    ImageRequestInfo requestInfo = createImageRequest(width, height, requestUrl, true);
     if (requestInfo != null) {
       mLastImageResult = null;
       mCurImageRequest = requestInfo;
@@ -1307,11 +1326,28 @@ public class LynxImageManager implements Drawable.Callback {
     return url != null && url.startsWith(HTTP_PREFIX);
   }
 
+  private String resolveRendererImageUrl(String url) {
+    if (TextUtils.isEmpty(url) || !mEnableCheckLocalImage || mSkipRedirection
+        || mImageLoader.canParseUrl(url)
+        || mMediaResourceFetcher.isLocalResource(url) == OptionalBool.FALSE) {
+      return url;
+    }
+    return mMediaResourceFetcher.shouldRedirectUrl(
+        new LynxResourceRequest(url, LynxResourceRequest.LynxResourceType.LynxResourceTypeImage));
+  }
+
   public void tryFetchPlaceholderFromService(int width, int height) {
     if (mImageDrawable != null) {
       return;
     }
-    ImageRequestInfo requestInfo = createImageRequest(width, height, mPlaceholder, false);
+    String url = mPlaceholder;
+    if (mRendererImage) {
+      url = resolveRendererImageUrl(url);
+      if (mDestroyed || mImageDrawable != null) {
+        return;
+      }
+    }
+    ImageRequestInfo requestInfo = createImageRequest(width, height, url, false);
     if (requestInfo != null) {
       mCurPlaceholderRequest = requestInfo;
       mImageLoader.fetchImage(requestInfo, mPlaceHolderListener, null, mContext);
@@ -1319,6 +1355,7 @@ public class LynxImageManager implements Drawable.Callback {
   }
 
   public void destroy() {
+    mDestroyed = true;
     mLastImageResult = null;
     releaseAllImage();
   }
