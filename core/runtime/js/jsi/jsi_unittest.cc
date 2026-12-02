@@ -782,6 +782,91 @@ TEST_P(JSITest, ArrayTest) {
   }
 }
 
+// Regression test: Array::size() must validate the value returned by a
+// user-defined "length" getter (via Proxy or Object.defineProperty).
+// Before the fix, QuickJS used LEPUS_VALUE_GET_INT (a raw bit reinterpret
+// cast) and JSC used static_cast<size_t>(double), both of which produce
+// garbage or undefined behavior for non-integer / negative / NaN / huge
+// values. The fix makes size() return std::nullopt for invalid lengths.
+TEST_P(JSITest, ArraySizeWithMaliciousLengthGetter) {
+  auto make_proxy_with_length = [this](const char* length_expr) {
+    return function(std::string("function () {"
+                                "  var handler = {"
+                                "    get(target, property) {"
+                                "      if (property === 'length') return " +
+                                std::string(length_expr) +
+                                ";"
+                                "      return target[property];"
+                                "    }"
+                                "  };"
+                                "  return new Proxy([1, 2, 3], handler);"
+                                "}"))
+        .call(rt);
+  };
+
+  // Negative length: must not be reinterpreted as a huge size_t.
+  {
+    auto proxy_value = make_proxy_with_length("-1");
+    ASSERT_TRUE(proxy_value->isObject());
+    auto proxy_obj = proxy_value->getObject(rt);
+    ASSERT_TRUE(proxy_obj.isArray(rt));
+    auto proxy_arr = proxy_obj.getArray(rt);
+    EXPECT_FALSE(proxy_arr.size(rt).has_value());
+  }
+
+  // Non-integer (double) length.
+  {
+    auto proxy_value = make_proxy_with_length("1.5");
+    ASSERT_TRUE(proxy_value->isObject());
+    auto proxy_obj = proxy_value->getObject(rt);
+    ASSERT_TRUE(proxy_obj.isArray(rt));
+    auto proxy_arr = proxy_obj.getArray(rt);
+    EXPECT_FALSE(proxy_arr.size(rt).has_value());
+  }
+
+  // NaN length.
+  {
+    auto proxy_value = make_proxy_with_length("NaN");
+    ASSERT_TRUE(proxy_value->isObject());
+    auto proxy_obj = proxy_value->getObject(rt);
+    ASSERT_TRUE(proxy_obj.isArray(rt));
+    auto proxy_arr = proxy_obj.getArray(rt);
+    EXPECT_FALSE(proxy_arr.size(rt).has_value());
+  }
+
+  // Length exceeding uint32_t range.
+  {
+    auto proxy_value = make_proxy_with_length("4294967296");  // 2^32
+    ASSERT_TRUE(proxy_value->isObject());
+    auto proxy_obj = proxy_value->getObject(rt);
+    ASSERT_TRUE(proxy_obj.isArray(rt));
+    auto proxy_arr = proxy_obj.getArray(rt);
+    EXPECT_FALSE(proxy_arr.size(rt).has_value());
+  }
+
+  // Non-numeric length (string).
+  {
+    auto proxy_value = make_proxy_with_length("'not a number'");
+    ASSERT_TRUE(proxy_value->isObject());
+    auto proxy_obj = proxy_value->getObject(rt);
+    ASSERT_TRUE(proxy_obj.isArray(rt));
+    auto proxy_arr = proxy_obj.getArray(rt);
+    EXPECT_FALSE(proxy_arr.size(rt).has_value());
+  }
+
+  // Sanity check: a valid length returned from a getter still works.
+  {
+    auto proxy_value = make_proxy_with_length("3");
+    ASSERT_TRUE(proxy_value->isObject());
+    auto proxy_obj = proxy_value->getObject(rt);
+    ASSERT_TRUE(proxy_obj.isArray(rt));
+    auto proxy_arr = proxy_obj.getArray(rt);
+    auto size = proxy_arr.size(rt);
+    ASSERT_TRUE(size.has_value());
+    EXPECT_EQ(size.value(), 3u);
+  }
+}
+
 TEST_P(JSITest, FunctionTest) {
   // test move ctor
   Function fmove = function("function() { return 1 }");
