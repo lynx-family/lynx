@@ -108,6 +108,53 @@ bool ReadMeasureSpec(const Napi::Value& value, int32_t* result) {
   *result = spec;
   return true;
 }
+
+// Collection-level `globalThis.lynxViews` binding; kept separate from the
+// per-View proxy methods on `HostScriptLynxViews`.
+struct CollectionData {
+  std::weak_ptr<HostScriptLynxViews> views;
+  std::shared_ptr<std::atomic<bool>> alive;
+  HostScriptLynxViews::Guard guard;
+};
+
+Napi::Value ListLynxViews(const Napi::CallbackInfo& info) {
+  auto env = info.Env();
+  auto* data = static_cast<CollectionData*>(info.Data());
+  auto views = data->views.lock();
+  if (!views || !data->alive->load() || (data->guard && !data->guard())) {
+    return Throw(env, kInvalidState, "Host Script context is detached");
+  }
+  auto result = Napi::Array::New(env);
+  uint32_t index = 0;
+  for (const auto& entry : LynxViewRegistry::GetInstance().List()) {
+    auto proxy = views->Get(entry.view);
+    if (!proxy.IsNull()) result.Set(index++, proxy);
+  }
+  return result;
+}
+
+void InstallLynxViews(Napi::Env env,
+                      const std::shared_ptr<HostScriptLynxViews>& views,
+                      const std::shared_ptr<std::atomic<bool>>& alive,
+                      const HostScriptLynxViews::Guard& guard) {
+  Napi::ContextScope context_scope(env);
+  Napi::HandleScope scope(env);
+  auto global = env.Global();
+  if (global.Has("lynxViews")) return;
+  auto* data = new CollectionData{views, alive, guard};
+  auto list = Napi::Function::New(env, ListLynxViews, "list", data);
+  list.AddFinalizer(data, [](auto, void* data, void*) {
+    delete static_cast<CollectionData*>(data);
+  });
+  auto api = Napi::Object::New(env);
+  api.Set("list", list);
+  global.Get("Object")
+      .As<Napi::Object>()
+      .Get("freeze")
+      .As<Napi::Function>()
+      .Call({api});
+  global.Set("lynxViews", api);
+}
 }  // namespace
 
 struct HostScriptLynxViews::CallbackData {
@@ -119,6 +166,7 @@ std::shared_ptr<HostScriptLynxViews> HostScriptLynxViews::Create(
     Napi::Env env, fml::RefPtr<fml::TaskRunner> owner, Guard guard) {
   auto views = std::shared_ptr<HostScriptLynxViews>(
       new HostScriptLynxViews(env, std::move(owner), std::move(guard)));
+  InstallLynxViews(env, views, views->alive_, views->guard_);
   LynxViewRegistry::GetInstance().AddObserver(views);
   return views;
 }
@@ -146,6 +194,8 @@ void HostScriptLynxViews::Detach() {
   created_handler_ = nullptr;
   destroyed_handler_ = nullptr;
   Napi::ContextScope context_scope(env_);
+  Napi::HandleScope scope(env_);
+  Napi::Env(env_).Global().Delete("lynxViews");
   views_.clear();
 }
 
