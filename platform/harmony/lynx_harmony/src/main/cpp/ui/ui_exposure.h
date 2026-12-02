@@ -36,7 +36,9 @@ class UIExposure : public UIObserverCallback,
     UIExposureDetail() = default;
     UIExposureDetail(int ui_id, std::string unique_id, std::string exposure_id,
                      std::string exposure_scene, lepus::Value extra_data,
-                     lepus::Value dataset, bool is_custom_event);
+                     bool is_custom_event);
+    UIExposureDetail(const UIExposureDetail& registration,
+                     const lepus::Value& dataset);
 
     int ID() const;
     bool IsCustomEvent() const;

@@ -31,15 +31,19 @@ UIExposure::UIExposureDetail::UIExposureDetail(int ui_id, std::string unique_id,
                                                std::string exposure_id,
                                                std::string exposure_scene,
                                                lepus::Value extra_data,
-                                               lepus::Value dataset,
                                                bool is_custom_event)
     : ui_id_(ui_id),
       unique_id_(std::move(unique_id)),
       exposure_id_(std::move(exposure_id)),
       exposure_scene_(std::move(exposure_scene)),
       extra_data_(std::move(extra_data)),
-      dataset_(std::move(dataset)),
       is_custom_event_(is_custom_event) {}
+
+UIExposure::UIExposureDetail::UIExposureDetail(
+    const UIExposureDetail& registration, const lepus::Value& dataset)
+    : UIExposureDetail(registration) {
+  dataset_ = dataset;
+}
 
 int UIExposure::UIExposureDetail::ID() const { return ui_id_; }
 
@@ -116,7 +120,7 @@ void UIExposure::AddUIToExposedMap(UIBase* ui, std::string unique_id,
   }
   exposed_ui_map_[key] = UIExposureDetail(
       ui->Sign(), std::move(unique_id), ui->ExposureID(), ui->ExposureScene(),
-      std::move(extra_data), ui->Dataset(), is_custom_event);
+      std::move(extra_data), is_custom_event);
   if (was_empty) {
     UpdateExposureCheckScheduling(true);
   }
@@ -226,7 +230,8 @@ void UIExposure::ExecExposureCheck() {
     auto ui = ui_owner_->FindUIBySign(it.second.ID());
     if (ui &&
         ui->IsVisibleForExposure(common_ancestor_ui_rect_map_, offset_screen)) {
-      ui_visible_now.insert(it.second);
+      // Keep the dataset from this observation for its eventual disexposure.
+      ui_visible_now.emplace(it.second, ui->Dataset());
     }
   }
   ResetCommonAncestorUIRect();
@@ -243,11 +248,11 @@ void UIExposure::ExecExposureCheck() {
     if (it == exposed_ui_map_.end()) {
       continue;
     }
-    const auto& detail = it->second;
-    if (ui_visible_before_.find(detail) != ui_visible_before_.end() &&
-        ui_visible_now.find(detail) != ui_visible_now.end()) {
-      disappear_ui_set.insert(detail);
-      appear_ui_set.insert(detail);
+    auto before = ui_visible_before_.find(it->second);
+    auto now = ui_visible_now.find(it->second);
+    if (before != ui_visible_before_.end() && now != ui_visible_now.end()) {
+      disappear_ui_set.insert(*before);
+      appear_ui_set.insert(*now);
     }
   }
   force_refresh_exposure_keys_.clear();
