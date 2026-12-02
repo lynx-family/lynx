@@ -629,7 +629,7 @@ bool ElementBinaryReader::DecodeBuiltinAttributesSection(ElementInfo& info) {
 
 bool ElementBinaryReader::DecodeAttributesArraySection(ElementInfo& info) {
   DECODE_COMPACT_U32(size);
-  TemplateAttributes attributes;
+  TemplateAttributes::AttributeArray attributes;
   attributes.reserve(size);
   for (uint32_t i = 0; i < size; ++i) {
     Attribute attr;

@@ -4,12 +4,17 @@
 #ifndef CORE_RENDERER_UTILS_BASE_ELEMENT_TEMPLATE_INFO_H_
 #define CORE_RENDERER_UTILS_BASE_ELEMENT_TEMPLATE_INFO_H_
 
+#include <cstddef>
+#include <initializer_list>
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include "base/include/value/base_value.h"
+#include "base/include/vector.h"
 #include "core/renderer/css/css_property.h"
 #include "core/renderer/dom/element_property.h"
 #include "core/renderer/utils/base/tasm_constants.h"
@@ -29,16 +34,72 @@ struct ElementEventInfo {
 };
 
 struct Attribute {
+  // attribute type
   AttributeBindingType type_;
-
+  // key
   base::String key_;
-
+  // value
   lepus::Value value_;
-
+  // Index into attribute_slots for dynamic and spread bindings.
+  // Static bindings read value_ directly.
   uint32_t slot_index_;
 };
 
-using TemplateAttributes = base::InlineVector<Attribute, 6>;
+class TemplateAttributes {
+ public:
+  using AttributeArray = base::InlineVector<Attribute, 6>;
+
+  explicit TemplateAttributes(AttributeArray&& attribute_array)
+      : attribute_array_(std::move(attribute_array)),
+        can_direct_diff_(ComputeSupportsDirectDiff()) {}
+
+  explicit TemplateAttributes(std::initializer_list<Attribute> attribute_array)
+      : TemplateAttributes(AttributeArray(attribute_array)) {}
+
+  AttributeArray::const_iterator begin() const {
+    return attribute_array_.begin();
+  }
+
+  AttributeArray::const_iterator end() const { return attribute_array_.end(); }
+
+  size_t size() const { return attribute_array_.size(); }
+
+  const Attribute& operator[](size_t index) const {
+    return attribute_array_[index];
+  }
+
+  bool can_direct_diff() const { return can_direct_diff_; }
+
+ private:
+  bool ComputeSupportsDirectDiff() const {
+    // Compute eligibility once when the template descriptor is decoded or
+    // created. All elements using the descriptor share the result.
+    std::unordered_set<base::String> keys;
+    for (const auto& attribute : attribute_array_) {
+      // Spread keys are known only at runtime. Flatten and gestures need the
+      // existing application order to replay attributes that depend on the
+      // flatten state.
+      if ((attribute.type_ != ATTRIBUTE_BINDING_TYPE_STATIC &&
+           attribute.type_ != ATTRIBUTE_BINDING_TYPE_DYNAMIC) ||
+          attribute.key_.IsEqual(BASE_STATIC_STRING(kFlatten)) ||
+          attribute.key_.IsEqual(BASE_STATIC_STRING(kMainThreadGesture))) {
+        return false;
+      }
+      // Duplicate keys require resolving overrides in declaration order.
+      // Distinct keys can still share a slot. A single declaration needs no
+      // set insertion.
+      if (attribute_array_.size() > 1 && !keys.insert(attribute.key_).second) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+ private:
+  AttributeArray attribute_array_;
+  bool can_direct_diff_{false};
+};
+
 using SharedTemplateAttributes = std::shared_ptr<const TemplateAttributes>;
 
 // Element Info
