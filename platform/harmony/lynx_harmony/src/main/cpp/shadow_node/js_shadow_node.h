@@ -7,11 +7,14 @@
 
 #include <node_api.h>
 
+#include <memory>
 #include <shared_mutex>
 #include <string>
+#include <utility>
 
 #include "base/include/fml/memory/ref_counted.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/shadow_node/shadow_node.h"
+#include "platform/harmony/lynx_harmony/src/main/cpp/ui/custom_ui_factory.h"
 
 namespace lynx {
 namespace tasm {
@@ -47,6 +50,12 @@ class JSShadowNode : public ShadowNode, public CustomMeasureFunc {
   void OnPropsUpdate(const std::string& name,
                      const lepus::Value& value) override;
   static napi_value Init(napi_env env, napi_value exports);
+  static JSShadowNode* Unwrap(napi_env env, napi_value value);
+  bool IsVirtual() const override { return is_virtual_; }
+  void SetVirtual(bool value) { is_virtual_ = value; }
+  void SetBehaviorContext(std::unique_ptr<BehaviorContextBinding> binding) {
+    behavior_context_ = std::move(binding);
+  }
   napi_value GetJSObject() const override;
   bool HasJSObject() const override { return true; }
   fml::RefPtr<fml::RefCountedThreadSafeStorage> getExtraBundle() override;
@@ -67,7 +76,10 @@ class JSShadowNode : public ShadowNode, public CustomMeasureFunc {
   napi_ref align_{nullptr};
   napi_ref extra_bundle_getter_{nullptr};
   napi_ref js_ref_{nullptr};
+  napi_ref wrapper_ref_{nullptr};
   napi_env env_{nullptr};
+  bool is_virtual_{false};
+  std::unique_ptr<BehaviorContextBinding> behavior_context_;
   ~JSShadowNode() override;
 };
 

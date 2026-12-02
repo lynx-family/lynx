@@ -73,11 +73,14 @@ napi_value JSShadowNode::RequestLayout(napi_env env, napi_callback_info info) {
 
 napi_value JSShadowNode::GetChildren(napi_env env, napi_callback_info info) {
   // Deprecated.
-  JSShadowNode* node;
+  JSShadowNode* node = nullptr;
   napi_value js_this;
   size_t argc = 0;
   napi_get_cb_info(env, info, &argc, nullptr, &js_this, nullptr);
   napi_unwrap(env, js_this, reinterpret_cast<void**>(&node));
+  if (!node) {
+    return nullptr;
+  }
   const auto& native_children = node->ShadowNode::GetChildren();
   const size_t count = native_children.size();
   int children_ids[count];
@@ -196,6 +199,7 @@ napi_value JSShadowNode::Constructor(napi_env env, napi_callback_info info) {
   JSShadowNode* node = new JSShadowNode(sign, tag, env);
 
   napi_create_reference(env, args[0], 1, &node->js_ref_);
+  napi_create_reference(env, js_this, 0, &node->wrapper_ref_);
   napi_wrap(
       env, js_this, node, [](napi_env, void* data, void*) {}, nullptr, nullptr);
   return js_this;
@@ -232,6 +236,14 @@ napi_value JSShadowNode::Init(napi_env env, napi_value exports) {
 
 napi_value JSShadowNode::GetJSObject() const {
   return base::NapiUtil::GetReferenceNapiValue(env_, js_ref_);
+}
+
+JSShadowNode* JSShadowNode::Unwrap(napi_env env, napi_value value) {
+  JSShadowNode* node = nullptr;
+  if (value) {
+    napi_unwrap(env, value, reinterpret_cast<void**>(&node));
+  }
+  return node;
 }
 
 // Should Only be called inside JSObject's constructor.
@@ -282,8 +294,8 @@ fml::RefPtr<fml::RefCountedThreadSafeStorage> JSShadowNode::getExtraBundle() {
     return nullptr;
   }
 
-  napi_value result = nullptr;
-  context_->PostSyncTaskOnUIThread([this, ret = &result] {
+  fml::RefPtr<fml::RefCountedThreadSafeStorage> bundle;
+  context_->PostSyncTaskOnUIThread([this, &bundle] {
     base::NapiHandleScope scope(env_);
     napi_value extra_bundle_getter =
         base::NapiUtil::GetReferenceNapiValue(env_, extra_bundle_getter_);
@@ -293,22 +305,33 @@ fml::RefPtr<fml::RefCountedThreadSafeStorage> JSShadowNode::getExtraBundle() {
       return;
     }
     size_t argc = 0;
-    napi_call_function(env_, js_this, extra_bundle_getter, argc, nullptr, ret);
+    napi_value result = nullptr;
+    napi_call_function(env_, js_this, extra_bundle_getter, argc, nullptr,
+                       &result);
+    if (result) {
+      bundle =
+          fml::AdoptRef(reinterpret_cast<fml::RefCountedThreadSafeStorage*>(
+              new JSExtraBundle(env_, result)));
+    }
   });
 
-  return result ? fml::AdoptRef(
-                      reinterpret_cast<fml::RefCountedThreadSafeStorage*>(
-                          new JSExtraBundle(env_, result)))
-                : nullptr;
+  return bundle;
 }
 
 // Called by ShadowNodeOwner.
 void JSShadowNode::Destroy() {
-  base::NapiHandleScope scope(env_);
-  napi_value js_object = GetJSObject();
-  if (js_object) {
-    napi_remove_wrap(env_, js_object, nullptr);
+  if (!env_) {
+    return;
   }
+  behavior_context_.reset();
+  base::NapiHandleScope scope(env_);
+  napi_value wrapper =
+      base::NapiUtil::GetReferenceNapiValue(env_, wrapper_ref_);
+  if (wrapper) {
+    void* removed = nullptr;
+    napi_remove_wrap(env_, wrapper, &removed);
+  }
+  napi_delete_reference(env_, wrapper_ref_);
   napi_delete_reference(env_, js_ref_);
   if (measure_) {
     napi_delete_reference(env_, measure_);
@@ -321,6 +344,8 @@ void JSShadowNode::Destroy() {
   }
   measure_ = nullptr;
   align_ = nullptr;
+  extra_bundle_getter_ = nullptr;
+  wrapper_ref_ = nullptr;
   env_ = nullptr;
   js_ref_ = nullptr;
 }
@@ -333,6 +358,9 @@ void JSShadowNode::MarkDestroyed() {
   // asynchronously.
   std::unique_lock<std::shared_mutex> lock(destroyed_mutex_);
   ShadowNode::MarkDestroyed();
+  if (behavior_context_) {
+    behavior_context_->MarkDestroyed();
+  }
 }
 
 void JSShadowNode::MarkDirty() const {

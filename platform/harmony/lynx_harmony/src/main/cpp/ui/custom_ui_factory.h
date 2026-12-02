@@ -7,12 +7,14 @@
 
 #include <node_api.h>
 
+#include <atomic>
 #include <memory>
 #include <string>
 
 namespace lynx::tasm::harmony {
 class LynxContext;
 class UIBase;
+class ShadowNode;
 
 // The native node owns the binding and unbinds it on the UI thread.
 class BehaviorContextBinding {
@@ -24,12 +26,15 @@ class BehaviorContextBinding {
                                                  napi_value receiver);
   ~BehaviorContextBinding();
 
+  void MarkDestroyed() { destroyed_ = true; }
+
  private:
   BehaviorContextBinding(napi_env env, LynxContext* context);
 
   std::weak_ptr<LynxContext> context_;
   napi_env env_;
   napi_ref receiver_ = nullptr;
+  std::atomic<bool> destroyed_{false};
 };
 
 class CustomUIFactory {
@@ -38,7 +43,10 @@ class CustomUIFactory {
   static std::shared_ptr<CustomUIFactory> Create(napi_env env, napi_ref args);
   ~CustomUIFactory();
   void SetEnableSyncXElementRegistry();
+  int GetNodeType(const std::string& tag) const;
   UIBase* CreateUI(LynxContext* context, int sign, const std::string& tag);
+  ShadowNode* CreateShadowNode(LynxContext* context, int sign,
+                               const std::string& tag);
   void CreateNodeContent(UIBase* ui);
 
  private:

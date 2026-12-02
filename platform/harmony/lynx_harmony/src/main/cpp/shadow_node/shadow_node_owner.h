@@ -27,6 +27,7 @@ namespace tasm {
 namespace harmony {
 
 class LynxContext;
+class CustomUIFactory;
 
 class LayoutVSyncProxy : public std::enable_shared_from_this<LayoutVSyncProxy> {
  public:
@@ -57,6 +58,10 @@ class ShadowNodeOwner : public std::enable_shared_from_this<ShadowNodeOwner> {
   ShadowNodeOwner();
   ~ShadowNodeOwner();
   static napi_value Init(napi_env env, napi_value exports);
+  static napi_value FindJSShadowNodeBySign(napi_env env,
+                                           napi_callback_info info);
+  static napi_value MeasureLayoutNode(napi_env env, napi_callback_info info);
+  static napi_value AlignLayoutNode(napi_env env, napi_callback_info info);
 
   int CreateShadowNode(int sign, const std::string& tag,
                        PropBundleHarmony* props, bool allow_inline);
@@ -75,6 +80,7 @@ class ShadowNodeOwner : public std::enable_shared_from_this<ShadowNodeOwner> {
   void PrepareForDestroy();
   fml::RefPtr<fml::RefCountedThreadSafeStorage> GetExtraBundle(int sign);
   void SetContext(const std::shared_ptr<LynxContext>& context);
+  void SetCustomUIFactory(std::shared_ptr<CustomUIFactory> factory);
 
   LynxContext* Context() const { return context_.get(); }
   std::weak_ptr<LynxContext> GetWeakContext() const { return context_; }
@@ -112,10 +118,9 @@ class ShadowNodeOwner : public std::enable_shared_from_this<ShadowNodeOwner> {
   void DestroyNode(const fml::RefPtr<ShadowNode>& node);
 
   static napi_value New(napi_env env, napi_callback_info info);
-  static napi_value FindJSShadowNodeBySign(napi_env env,
-                                           napi_callback_info info);
-  static napi_value MeasureLayoutNode(napi_env env, napi_callback_info info);
-  static napi_value AlignLayoutNode(napi_env env, napi_callback_info info);
+  static ShadowNodeOwner* FromCallback(napi_env env, napi_callback_info info,
+                                       size_t* argc, napi_value* argv,
+                                       std::shared_ptr<LynxContext>& context);
   static napi_value Destroy(napi_env env, napi_callback_info info);
   static napi_value PrefetchFont(napi_env env, napi_callback_info info);
   const std::shared_ptr<LayoutVSyncProxy>& GetLayoutVSyncProxy();
@@ -123,6 +128,7 @@ class ShadowNodeOwner : public std::enable_shared_from_this<ShadowNodeOwner> {
   napi_ref create_{nullptr};
   napi_ref destroy_{nullptr};
   napi_env env_{nullptr};
+  std::shared_ptr<CustomUIFactory> custom_ui_factory_;
   std::unordered_map<int, fml::RefPtr<ShadowNode>> node_holder_;
   std::unique_ptr<TextMeasureCache> text_measure_cache_{nullptr};
   std::shared_ptr<FontFaceManager> font_face_manager_{nullptr};

@@ -6,7 +6,7 @@ import lynx from 'liblynx.so';
 import { Size } from '@kit.ArkUI';
 import { ShadowNode } from './shadow/ShadowNode';
 import { LynxContext } from '../LynxContext';
-import { BehaviorRegistryMap } from './Behavior';
+import { BehaviorRegistryMap, createShadowNode, decodeMeasureResult } from './Behavior';
 
 export class ShadowNodeOwner {
   public readonly native: lynx.ShadowNodeOwner;
@@ -26,14 +26,9 @@ export class ShadowNodeOwner {
   }
 
   create(sign: number, tag: string): lynx.ShadowNode | undefined {
-    let behavior = this.behaviors.get(tag);
-    if (behavior != undefined && behavior.shadowNodeClass != undefined) {
-      let node: ShadowNode | undefined = behavior.createShadowNode(this.context);
-      node?.setSign(sign, tag);
-      node?.createNativeNode();
-      return node?.nativeShadowNode;
-    }
-    return;
+    const node = createShadowNode(this.behaviors.get(tag), this.context, sign, tag);
+    node?.createNativeNode();
+    return node?.nativeShadowNode;
   }
 
   findJSShadowNodeBySign(sign: number) {
@@ -52,8 +47,7 @@ export class ShadowNodeOwner {
     let resultBuffer: ArrayBuffer =
       this.native.measureNativeNode(sign, width, widthMode, height, heightMode, finalMeasure);
     if (resultBuffer) {
-      let resultArray = new Float32Array(resultBuffer);
-      return [resultArray[0], resultArray[1], resultArray[2]];
+      return decodeMeasureResult(resultBuffer);
     }
     return [0, 0, 0];
   }
