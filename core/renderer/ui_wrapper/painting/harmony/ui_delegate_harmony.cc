@@ -391,6 +391,32 @@ void UIDelegateHarmony::SetScreenshotMode(const std::string& screen_shot_mode) {
   screen_shot_mode_ = screen_shot_mode;
 }
 
+std::vector<float> UIDelegateHarmony::GetRectToWindow() {
+  auto lynx_context = lynx_context_.lock();
+  if (!lynx_context || !lynx_context->GetUIOwner()) {
+    return {};
+  }
+  auto* root = lynx_context->GetUIOwner()->Root();
+  if (!root) {
+    return {};
+  }
+  if (!root->IsVisible()) {
+    return {0.f, 0.f, 0.f, 0.f};
+  }
+  ArkUI_IntOffset root_offset = {0, 0};
+  if (OH_ArkUI_NodeUtils_GetPositionWithTranslateInWindow(
+          root->GetProxyNode(), &root_offset) != ARKUI_ERROR_CODE_NO_ERROR) {
+    return {};
+  }
+  float scaled_density =
+      root->GetContext() ? root->GetContext()->ScaledDensity() : 1.f;
+  if (scaled_density <= 0.f) {
+    scaled_density = 1.f;
+  }
+  return {static_cast<float>(root_offset.x), static_cast<float>(root_offset.y),
+          root->width_ * scaled_density, root->height_ * scaled_density};
+}
+
 std::vector<float> UIDelegateHarmony::GetTransformValue(
     int id, const std::vector<float>& pad_border_margin_layout) {
   std::vector<float> res(32, 0);

@@ -35,6 +35,7 @@ class LynxDevToolProxy {
       const lynx::fml::RefPtr<lynx::fml::TaskRunner>& screenshot_runner,
       tasm::TakeSnapshotCompletedCallback callback) = 0;
   virtual int GetNodeForLocation(int x, int y) = 0;
+  virtual std::vector<float> GetRectToWindow() { return {}; }
   virtual std::vector<float> GetTransformValue(
       int id, const std::vector<float>& pad_border_margin_layout) = 0;
   virtual std::string GetLynxUITree() = 0;

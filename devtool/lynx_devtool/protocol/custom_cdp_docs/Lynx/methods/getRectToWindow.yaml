@@ -17,7 +17,7 @@ events: []
 notes:
   - Dispatches through LynxDevToolMediator to InspectorUIExecutor on the UI thread.
   - The result is the four-value vector returned by the platform facade as left, top, width, and height.
-  - Android reads the root UI rect from UITreeHelper. Darwin reads the root UI rect and multiplies it by the screen scale.
+  - Android reads the root UI rect from UITreeHelper. Darwin reads the root UI rect and multiplies it by the screen scale. Harmony reads the root proxy window offset and scales the root UI size by the screen density.
   - The native implementation does not read request params.
   - If the UI task runner, UI executor, or platform facade is unavailable, the handler returns a ServerError.
   - If the platform facade returns fewer than four values, the handler returns a MethodNotFound error.
