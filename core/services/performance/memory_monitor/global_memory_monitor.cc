@@ -24,6 +24,7 @@
 #include "base/include/value/table.h"
 #include "base/include/vector.h"
 #include "base/trace/native/trace_defines.h"
+#include "base/trace/native/trace_event.h"
 #include "core/runtime/js/js_realm_manager.h"
 #include "core/services/event_report/event_tracker_platform_impl.h"
 #include "core/services/performance/memory_monitor/memory_monitor.h"
@@ -691,7 +692,8 @@ void GlobalMemoryMonitor::EmitSlotOverflowTrigger(BtsVmState& vm) {
   });
 }
 
-const InstanceState* GlobalMemoryMonitor::ResolveInstancePageKey(int32_t id) {
+const InstanceState* GlobalMemoryMonitor::ResolveInstancePageKey(
+    int32_t id, [[maybe_unused]] bool emit_trace) {
   assert(ReportRunner()->RunsTasksOnCurrentThread());
   const auto it = instance_state_.find(id);
   if (it == instance_state_.end()) return nullptr;
@@ -704,6 +706,19 @@ const InstanceState* GlobalMemoryMonitor::ResolveInstancePageKey(int32_t id) {
     if (auto* vm = FindVM(state.bts_vm); vm && vm->sampled_page_id == id) {
       vm->sampled_page_key = state.page_key;
     }
+#if ENABLE_TRACE_PERFETTO
+    if (emit_trace) {
+      TRACE_EVENT_INSTANT(
+          LYNX_TRACE_CATEGORY, "LynxPageMetadata",
+          [&](perfetto::EventContext ctx) {
+            auto* event = ctx.event();
+            event->add_debug_annotations(kInstanceIdKey, std::to_string(id));
+            event->add_debug_annotations("page_id", state.page_key);
+            event->add_debug_annotations("url", state.url());
+            AddMemoryPageResourceTraceArgs(id, *event);
+          });
+    }
+#endif
   }
   return &state;
 }
@@ -726,7 +741,7 @@ void GlobalMemoryMonitor::ResolveMTSRuntimePoolPageKeys() {
       }
     }
     if (matching_id == std::numeric_limits<int32_t>::max()) continue;
-    if (const auto* page = ResolveInstancePageKey(matching_id)) {
+    if (const auto* page = ResolveInstancePageKey(matching_id, false)) {
       pool.page_key = page->page_key;
       pool.page_key_resolved = true;
     }
