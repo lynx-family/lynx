@@ -5,6 +5,8 @@
 #ifndef CORE_PUBLIC_UI_DELEGATE_H_
 #define CORE_PUBLIC_UI_DELEGATE_H_
 
+#include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -38,6 +40,10 @@ class PageConfig;
  */
 class UIDelegate {
  public:
+  using AudioFrameCallback = std::function<void(
+      const int16_t* data, int32_t byte_length, int32_t samples,
+      int32_t sample_rate, int32_t channels, int64_t timestamp_us)>;
+
   UIDelegate() : weak_flag_(std::make_shared<WeakFlag>(this)) {}
   virtual ~UIDelegate() = default;
   virtual std::unique_ptr<PaintingCtxPlatformImpl> CreatePaintingContext() = 0;
@@ -99,6 +105,10 @@ class UIDelegate {
 
   // Accesses the renderer's attached SharedImage output on the UI thread.
   virtual void* GetPlatformViewSharedImageSink() { return nullptr; }
+
+  // Configures Canvas audio on the UI thread. Empty callbacks restore playback.
+  virtual void SetAudioDownstreamCallback(AudioFrameCallback callback,
+                                          bool replace_playback) {}
 
   // Returns the source configured before this renderer creates its engine.
   // A null source uses the platform display clock.
