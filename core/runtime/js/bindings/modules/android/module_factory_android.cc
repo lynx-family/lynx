@@ -36,6 +36,9 @@ ModuleFactoryAndroid::ModuleFactoryAndroid(JNIEnv* env, jobject moduleFactory)
     : jni_object_(env, moduleFactory) {
   Java_LynxModuleFactory_setNativePtr(env, moduleFactory,
                                       reinterpret_cast<jlong>(this));
+  auto shared_factory =
+      Java_LynxModuleFactory_getSharedModuleFactory(env, moduleFactory);
+  shared_module_factory_ = CreateOrReuse(env, shared_factory.Get());
 }
 
 ModuleFactoryAndroid::~ModuleFactoryAndroid() {
@@ -53,11 +56,15 @@ ModuleFactoryAndroid::~ModuleFactoryAndroid() {
 }
 
 bool ModuleFactoryAndroid::RetainJniObject() {
-  JNIEnv* env = base::android::AttachCurrentThread();
-  if (env->IsSameObject(jni_object_.Get(), nullptr)) {
-    return false;
+  return RetainOwnJniObject() && (!shared_module_factory_ ||
+                                  shared_module_factory_->RetainOwnJniObject());
+}
+
+bool ModuleFactoryAndroid::RetainOwnJniObject() {
+  std::lock_guard<std::mutex> lock(retain_mutex_);
+  if (strong_jni_object_.IsNull()) {
+    strong_jni_object_.Reset(jni_object_);
   }
-  strong_jni_object_.Reset(env, jni_object_.Get());
   return !strong_jni_object_.IsNull();
 }
 

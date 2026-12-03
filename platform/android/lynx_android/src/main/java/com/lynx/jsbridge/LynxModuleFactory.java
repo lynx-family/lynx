@@ -9,8 +9,10 @@ import androidx.annotation.Nullable;
 import androidx.annotation.RestrictTo;
 import com.lynx.tasm.base.CalledByNative;
 import com.lynx.tasm.base.LLog;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -37,6 +39,8 @@ public class LynxModuleFactory {
    * Used for assembling Module instances, including CommonModuleCreator and SharedModuleCreator.
    */
   private IModuleCreator mModuleCreator;
+  @Nullable private LynxModuleFactory mSharedModuleFactory;
+  private Set<ParamWrapper> mPageModuleRegistrations = Collections.emptySet();
   /**
    * Extra data that will be passed to Every LynxModule {@link LynxModule#mExtraData}.
    */
@@ -81,6 +85,13 @@ public class LynxModuleFactory {
    */
   public void bind(IModuleCreator creator) {
     mModuleCreator = creator;
+  }
+
+  @RestrictTo(RestrictTo.Scope.LIBRARY)
+  public void setSharedModuleFactory(
+      @Nullable LynxModuleFactory factory, @NonNull Set<ParamWrapper> pageModuleRegistrations) {
+    mSharedModuleFactory = factory;
+    mPageModuleRegistrations = pageModuleRegistrations;
   }
 
   protected Map<String, ParamWrapper> getWrappers() {
@@ -164,6 +175,19 @@ public class LynxModuleFactory {
   }
 
   public LynxModuleWrapper getModule(String name) {
+    LynxModuleFactory sharedFactory = mSharedModuleFactory;
+    if (sharedFactory != null && name != null) {
+      ParamWrapper registration = mWrappers.get(name);
+      // Only explicit page registrations override a group registration.
+      if (registration == null
+          || (!mPageModuleRegistrations.contains(registration)
+              && sharedFactory.mWrappers.containsKey(name))) {
+        LynxModuleWrapper sharedModule = sharedFactory.getModule(name);
+        if (sharedModule != null) {
+          return sharedModule;
+        }
+      }
+    }
     if (mModuleCreator == null) {
       return null;
     }
@@ -201,6 +225,11 @@ public class LynxModuleFactory {
   }
 
   @CalledByNative
+  private LynxModuleFactory getSharedModuleFactory() {
+    return mSharedModuleFactory;
+  }
+
+  @CalledByNative
   public void destroy() {
     if (mHasDestroyed) {
       return;
@@ -212,6 +241,8 @@ public class LynxModuleFactory {
       mModuleCreator.destroy();
     }
     mWrappers.clear();
+    mSharedModuleFactory = null;
+    mPageModuleRegistrations = Collections.emptySet();
     mNativePtr = 0;
     mHasDestroyed = true;
   }
