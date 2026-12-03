@@ -17,51 +17,118 @@ import com.lynx.tasm.base.LLog;
 import com.lynx.tasm.utils.CallStackUtil;
 import com.lynx.tasm.utils.UIThreadUtils;
 import java.lang.ref.WeakReference;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
 
 public class VSyncMonitor {
   public final static long DEFAULT_FRAME_TIME_NS = 1000000000 / 60;
-  private static WeakReference<WindowManager> mWindowManager;
+  private static volatile WeakReference<WindowManager> mWindowManager;
 
-  private static DisplayManager mDisplayManager;
+  private static volatile DisplayManager mDisplayManager;
   private static Choreographer sUIThreadChoreographer = null;
 
-  private static boolean mUseDisplayManager = false;
+  private static volatile boolean mUseDisplayManager = false;
+  private static volatile long mFrameRefreshTimeNS = DEFAULT_FRAME_TIME_NS;
 
+  // Registration is confined to the refresh executor. Removal callbacks can invalidate the display.
+  private static DisplayManager mRegisteredDisplayManager;
   private static DisplayManager.DisplayListener mDisplayListener = null;
+  private static volatile Display mPrimaryDisplay;
 
-  // FIXME(linxs): shall we need to make it volatile? Actually, we will make the VSyncMonitor to be
-  // called on UI thread soon
-  private static long mFrameRefreshTimeNS = -1;
+  private static final Executor sRefreshExecutor = Executors.newSingleThreadExecutor(runnable -> {
+    Thread thread = new Thread(runnable, "lynx-refresh-rate");
+    thread.setDaemon(false);
+    thread.setPriority(Thread.NORM_PRIORITY);
+    return thread;
+  });
+  private static final RefreshRateCache sRefreshRateCache =
+      new RefreshRateCache(DEFAULT_FRAME_TIME_NS, sRefreshExecutor, new RefreshRateCache.Reader() {
+        @Override
+        float getRefreshRate() {
+          return queryRefreshRate();
+        }
+      });
 
   @RequiresApi(api = Build.VERSION_CODES.JELLY_BEAN_MR1)
   static class DisplayListener implements DisplayManager.DisplayListener {
     @Override
-    public void onDisplayAdded(int displayId) {}
+    public void onDisplayAdded(int displayId) {
+      invalidateDisplay(displayId);
+    }
 
     @Override
-    public void onDisplayRemoved(int displayId) {}
+    public void onDisplayRemoved(int displayId) {
+      invalidateDisplay(displayId);
+    }
+
+    private void invalidateDisplay(int displayId) {
+      if (displayId == Display.DEFAULT_DISPLAY && shouldRefreshAsync()) {
+        mPrimaryDisplay = null;
+        sRefreshRateCache.invalidate();
+      }
+    }
 
     @Override
     public void onDisplayChanged(int displayId) {
       if (displayId == Display.DEFAULT_DISPLAY && mDisplayManager != null) {
-        updateFreshRate();
+        if (shouldRefreshAsync()) {
+          sRefreshRateCache.invalidate();
+        } else {
+          updateRefreshRateSynchronously();
+        }
       }
     }
   }
 
-  private static void updateFreshRate() {
+  private static boolean shouldRefreshAsync() {
+    return RefreshRateCache.shouldRefreshAsync(Build.VERSION.SDK_INT);
+  }
+
+  private static void updateRefreshRateSynchronously() {
     try {
-      final Display primaryDisplay;
-      if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.JELLY_BEAN_MR1) {
-        primaryDisplay = mDisplayManager.getDisplay(Display.DEFAULT_DISPLAY);
-        float fps = primaryDisplay.getRefreshRate();
-        mFrameRefreshTimeNS = (long) (1000000000 / fps);
-      } else {
-        mFrameRefreshTimeNS = DEFAULT_FRAME_TIME_NS;
+      Display primaryDisplay = mDisplayManager.getDisplay(Display.DEFAULT_DISPLAY);
+      if (primaryDisplay != null) {
+        long frameIntervalNS = RefreshRateCache.frameIntervalNS(primaryDisplay.getRefreshRate());
+        if (frameIntervalNS > 0) {
+          mFrameRefreshTimeNS = frameIntervalNS;
+        }
       }
     } catch (RuntimeException e) {
       LLog.e("VSyncMonitor",
-          "onDisplayChanged failed: " + CallStackUtil.getStackTraceStringTrimmed(e));
+          "refresh rate query failed: " + CallStackUtil.getStackTraceStringTrimmed(e));
+    }
+  }
+
+  private static float queryRefreshRate() {
+    try {
+      DisplayManager displayManager = mDisplayManager;
+      if (!mUseDisplayManager || displayManager == null || !shouldRefreshAsync()
+          || Build.VERSION.SDK_INT < Build.VERSION_CODES.JELLY_BEAN_MR1) {
+        return 0;
+      }
+      if (mRegisteredDisplayManager != displayManager) {
+        if (mRegisteredDisplayManager != null) {
+          mRegisteredDisplayManager.unregisterDisplayListener(mDisplayListener);
+        }
+        if (mDisplayListener == null) {
+          mDisplayListener = new DisplayListener();
+        }
+        displayManager.registerDisplayListener(
+            mDisplayListener, new Handler(Looper.getMainLooper()));
+        mRegisteredDisplayManager = displayManager;
+        mPrimaryDisplay = null;
+      }
+      Display primaryDisplay = mPrimaryDisplay;
+      if (primaryDisplay == null) {
+        primaryDisplay = displayManager.getDisplay(Display.DEFAULT_DISPLAY);
+        mPrimaryDisplay = primaryDisplay;
+      }
+      return primaryDisplay != null ? primaryDisplay.getRefreshRate() : 0;
+    } catch (RuntimeException e) {
+      mPrimaryDisplay = null;
+      LLog.e("VSyncMonitor",
+          "refresh rate query failed: " + CallStackUtil.getStackTraceStringTrimmed(e));
+      return 0;
     }
   }
 
@@ -74,12 +141,21 @@ public class VSyncMonitor {
   public static void setCurrentDisplayManager(DisplayManager dm) {
     if (dm != null) {
       mDisplayManager = dm;
-      updateFreshRate();
-      if (mDisplayListener == null) {
-        mDisplayListener = new DisplayListener();
+      if (shouldRefreshAsync()) {
+        mUseDisplayManager = true;
+        sRefreshRateCache.invalidate();
+        // Register and obtain the initial period asynchronously without requesting an extra frame.
+        sRefreshRateCache.getFrameIntervalNS();
+      } else {
+        // Preserve synchronous period updates on systems that dispatch display events outside
+        // mLock.
+        updateRefreshRateSynchronously();
+        if (mDisplayListener == null) {
+          mDisplayListener = new DisplayListener();
+        }
+        dm.registerDisplayListener(mDisplayListener, new Handler(Looper.getMainLooper()));
+        mUseDisplayManager = true;
       }
-      dm.registerDisplayListener(mDisplayListener, new Handler(Looper.getMainLooper()));
-      mUseDisplayManager = true;
     }
   }
 
@@ -132,22 +208,21 @@ public class VSyncMonitor {
   }
 
   private static long getRefreshRate() {
-    if (!mUseDisplayManager) {
-      try {
-        mFrameRefreshTimeNS = DEFAULT_FRAME_TIME_NS;
-        WindowManager wm = mWindowManager.get();
-        if (wm != null) {
-          mFrameRefreshTimeNS = (long) (1000000000.0 / wm.getDefaultDisplay().getRefreshRate());
-        }
-      } catch (RuntimeException e) {
-        // These code contains an inter-process communication, which may throw DeadSystemException.
-        // And inside DisplayManagerGlobal, the DeadSystemException is wrapped into a
-        // RuntimeException and rethrown, so we attempt to catch RuntimeException here.
-        LLog.e("VSyncMonitor", "getRefreshRate failed: " + e.getMessage());
-      }
+    if (mUseDisplayManager) {
+      return shouldRefreshAsync() ? sRefreshRateCache.getFrameIntervalNS() : mFrameRefreshTimeNS;
     }
-
-    return mFrameRefreshTimeNS;
+    long frameRefreshTimeNS = DEFAULT_FRAME_TIME_NS;
+    try {
+      WeakReference<WindowManager> windowManager = mWindowManager;
+      WindowManager wm = windowManager != null ? windowManager.get() : null;
+      if (wm != null) {
+        frameRefreshTimeNS = (long) (1000000000.0 / wm.getDefaultDisplay().getRefreshRate());
+      }
+    } catch (RuntimeException e) {
+      // DisplayManagerGlobal wraps failures of the synchronous IPC in RuntimeException.
+      LLog.e("VSyncMonitor", "getRefreshRate failed: " + e.getMessage());
+    }
+    return frameRefreshTimeNS;
   }
 
   private static void doFrame(long nativePtr, long frameTimeNanos) {
