@@ -75,6 +75,9 @@ struct InstanceState {
   // teardown. Global snapshots use it to aggregate current producer records.
   MemoryMonitor* memory_monitor{nullptr};
   bool page_key_resolved{false};
+#if ENABLE_TRACE_PERFETTO
+  bool page_metadata_trace_complete{false};
+#endif
   // Logical shell exit excludes this page from active sampling. Only tracked
   // shared-slot metadata survives for residual attribution; page summaries
   // own their saved observations and do not hold up cleanup.
@@ -350,9 +353,12 @@ class GlobalMemoryMonitor {
       BtsVmState* only_vm = nullptr);
   void BindInstance(int32_t id, InstanceState& state,
                     runtime::js::VMInstance* previous);
-  // Pool attribution can resolve the key earlier without emitting a trace.
-  const InstanceState* ResolveInstancePageKey(int32_t id,
-                                              bool emit_trace = true);
+  // Pool attribution can resolve the key before the first page sample.
+  const InstanceState* ResolveInstancePageKey(int32_t id);
+#if ENABLE_TRACE_PERFETTO
+  static void TracePageMetadata(int32_t id, InstanceState& state,
+                                const char* phase);
+#endif
   void ResolveMTSRuntimePoolPageKeys();
   std::vector<report::MoveOnlyEvent> TakeResidencyReports(int64_t now_ms);
   void RefreshPageBts(InstanceState& page, const BtsVmState& vm);

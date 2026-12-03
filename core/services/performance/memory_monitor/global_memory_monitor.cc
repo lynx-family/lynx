@@ -343,6 +343,9 @@ void GlobalMemoryMonitor::OnInstanceDestroyed(int32_t id, int64_t at_ms) {
   fml::TaskRunner::RunNowOrPostTask(ReportRunner(), [this, id, at_ms] {
     auto it = instance_state_.find(id);
     if (it == instance_state_.end() || it->second.destroyed) return;
+#if ENABLE_TRACE_PERFETTO
+    TracePageMetadata(id, it->second, "destroy");
+#endif
     if (!MemoryMonitor::Enable()) {
       instance_state_.erase(it);
       return;
@@ -692,8 +695,7 @@ void GlobalMemoryMonitor::EmitSlotOverflowTrigger(BtsVmState& vm) {
   });
 }
 
-const InstanceState* GlobalMemoryMonitor::ResolveInstancePageKey(
-    int32_t id, [[maybe_unused]] bool emit_trace) {
+const InstanceState* GlobalMemoryMonitor::ResolveInstancePageKey(int32_t id) {
   assert(ReportRunner()->RunsTasksOnCurrentThread());
   const auto it = instance_state_.find(id);
   if (it == instance_state_.end()) return nullptr;
@@ -706,22 +708,31 @@ const InstanceState* GlobalMemoryMonitor::ResolveInstancePageKey(
     if (auto* vm = FindVM(state.bts_vm); vm && vm->sampled_page_id == id) {
       vm->sampled_page_key = state.page_key;
     }
-#if ENABLE_TRACE_PERFETTO
-    if (emit_trace) {
-      TRACE_EVENT_INSTANT(
-          LYNX_TRACE_CATEGORY, "LynxPageMetadata",
-          [&](perfetto::EventContext ctx) {
-            auto* event = ctx.event();
-            event->add_debug_annotations(kInstanceIdKey, std::to_string(id));
-            event->add_debug_annotations("page_id", state.page_key);
-            event->add_debug_annotations("url", state.url());
-            AddMemoryPageResourceTraceArgs(id, *event);
-          });
-    }
-#endif
   }
   return &state;
 }
+
+#if ENABLE_TRACE_PERFETTO
+void GlobalMemoryMonitor::TracePageMetadata(int32_t id, InstanceState& state,
+                                            const char* phase) {
+  if (state.page_metadata_trace_complete) return;
+  TRACE_EVENT_INSTANT(
+      LYNX_TRACE_CATEGORY, "LynxPageMetadata", [&](perfetto::EventContext ctx) {
+        auto* event = ctx.event();
+        // A late host ID can improve the trace without changing attribution.
+        const auto page_id =
+            report::EventTracker::GetGenericInfoOrExtraParam(id, "page_id");
+        event->add_debug_annotations(kInstanceIdKey, std::to_string(id));
+        event->add_debug_annotations(
+            "page_id",
+            page_id.empty() || page_id == "unknown" ? state.page_key : page_id);
+        event->add_debug_annotations("url", state.url());
+        event->add_debug_annotations("phase", phase);
+        state.page_metadata_trace_complete =
+            AddMemoryPageResourceTraceArgs(id, *event);
+      });
+}
+#endif
 
 InstanceState* GlobalMemoryMonitor::GetInstanceState(int32_t id) {
   assert(ReportRunner()->RunsTasksOnCurrentThread());
@@ -741,7 +752,7 @@ void GlobalMemoryMonitor::ResolveMTSRuntimePoolPageKeys() {
       }
     }
     if (matching_id == std::numeric_limits<int32_t>::max()) continue;
-    if (const auto* page = ResolveInstancePageKey(matching_id, false)) {
+    if (const auto* page = ResolveInstancePageKey(matching_id)) {
       pool.page_key = page->page_key;
       pool.page_key_resolved = true;
     }
