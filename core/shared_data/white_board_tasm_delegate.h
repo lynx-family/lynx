@@ -6,6 +6,7 @@
 #define CORE_SHARED_DATA_WHITE_BOARD_TASM_DELEGATE_H_
 
 #include <memory>
+#include <mutex>
 #include <string>
 
 #include "core/shared_data/white_board_delegate.h"
@@ -26,6 +27,7 @@ class WhiteBoardTasmDelegate : public WhiteBoardDelegate {
   void CallJSApiCallbackWithValue(runtime::js::ApiCallBack callback,
                                   const lepus::Value& param) override;
   void RemoveJSApiCallback(runtime::js::ApiCallBack callback) override;
+  void DetachJSCallbacks() override;
 
   void CallPlatformCallbackWithValue(
       const std::shared_ptr<lynx::shell::PlatformCallBackHolder>& callback,
@@ -35,14 +37,14 @@ class WhiteBoardTasmDelegate : public WhiteBoardDelegate {
       const std::shared_ptr<lynx::shell::PlatformCallBackHolder>& callback)
       override;
 
-  // Move Only.
   WhiteBoardTasmDelegate(const WhiteBoardTasmDelegate&) = delete;
   WhiteBoardTasmDelegate& operator=(const WhiteBoardTasmDelegate&) = delete;
-  WhiteBoardTasmDelegate(WhiteBoardTasmDelegate&&) = default;
-  WhiteBoardTasmDelegate& operator=(WhiteBoardTasmDelegate&&) = default;
 
  private:
   TemplateAssembler* tasm_{nullptr};
+  // A shared board can notify JS subscribers on another engine's thread.
+  std::mutex js_callback_mutex_;
+  TemplateAssembler::Delegate* js_callback_delegate_;
 };
 }  // namespace tasm
 }  // namespace lynx
