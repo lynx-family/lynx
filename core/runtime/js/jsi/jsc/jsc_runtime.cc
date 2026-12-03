@@ -10,6 +10,8 @@
 #include "core/runtime/js/jsi/jsc/jsc_runtime.h"
 
 #include <atomic>
+#include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
@@ -687,12 +689,20 @@ std::optional<size_t> JSCRuntime::size(const Array& arr) {
   auto size = getProperty(
       arr, JSCHelper::createPropNameID(
                objectCounter(), JSCHelper::getJSStringFromPool("length")));
-  if (!size) {
+  if (!size || !size->isNumber()) {
     return std::optional<size_t>();
   }
-  return static_cast<size_t>(
-
-      size->getNumber());
+  // The "length" property may be produced by a getter (Proxy or
+  // Object.defineProperty) and is not guaranteed to be a non-negative
+  // integer. Reject NaN / infinity / negatives / non-integers / values
+  // that exceed uint32_t range before casting to size_t, since
+  // static_cast<size_t>(double) on those is undefined behavior.
+  const double len = size->getNumber();
+  if (!std::isfinite(len) || len < 0 ||
+      len > static_cast<double>(UINT32_MAX) || std::floor(len) != len) {
+    return std::nullopt;
+  }
+  return static_cast<size_t>(len);
 }
 
 std::optional<Value> JSCRuntime::getValueAtIndex(const Array& arr, size_t i) {

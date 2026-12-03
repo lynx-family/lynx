@@ -846,8 +846,20 @@ std::optional<size_t> QuickjsRuntime::size(const Array &array) {
   LEPUSValue arr = QuickjsHelper::objectRef(array);
   LEPUSValue jsLength =
       LEPUS_GetPropertyStr(context_->getContext(), arr, "length");
-  size_t l = LEPUS_VALUE_GET_INT(jsLength);
-  return l;
+  // The "length" property may be produced by a getter (Proxy or
+  // Object.defineProperty) and is not guaranteed to be a non-negative
+  // integer. LEPUS_VALUE_GET_INT is a raw bit reinterpret cast, so
+  // reading it without checking the tag would yield garbage for
+  // doubles / NaN / negatives, which then becomes a huge size_t.
+  if (!LEPUS_IsNumber(jsLength)) {
+    return std::nullopt;
+  }
+  int64_t len = 0;
+  if (LEPUS_ToInt64(context_->getContext(), &len, jsLength) != 0 ||
+      len < 0 || len > static_cast<int64_t>(UINT32_MAX)) {
+    return std::nullopt;
+  }
+  return static_cast<size_t>(len);
 }
 
 size_t QuickjsRuntime::size(const ArrayBuffer &buffer) {
