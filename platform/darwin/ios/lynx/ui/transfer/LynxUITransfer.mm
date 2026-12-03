@@ -99,6 +99,10 @@ LYNX_PROP_SETTER("transfer-id", setTransferId, NSString*) {
   return self.wrapperView ?: self.view;
 }
 
+- (LynxEventHandler*)touchEventHandler {
+  return self.transferEventHandler ?: [super touchEventHandler];
+}
+
 - (BOOL)isVisible {
   return !self.wrapperView.hidden && self.wrapperView.alpha >= 0.01;
 }

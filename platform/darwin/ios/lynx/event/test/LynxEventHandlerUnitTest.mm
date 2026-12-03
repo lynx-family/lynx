@@ -12,7 +12,6 @@
 #import <Lynx/LynxTouchEvent.h>
 #import <Lynx/LynxTouchHandler+Internal.h>
 #import <Lynx/LynxTouchHandler.h>
-#import <Lynx/LynxTransferWrapperView.h>
 #import <Lynx/LynxTransformRaw.h>
 #import <Lynx/LynxUIContext.h>
 #import <Lynx/LynxUIOwner.h>
@@ -28,6 +27,7 @@
 - (NSInteger)iosPanInterceptViewTag;
 - (BOOL)hasIosPanInterceptViewTag;
 - (BOOL)hasResponseChainEvent:(NSString*)eventName;
+- (void)onNodeReadyForUIOwner;
 @end
 
 @interface LynxUIContext ()
@@ -432,6 +432,61 @@ static const NSInteger kLynxPanInterceptUnitTestViewTag = 1001;
   }
 }
 
+- (void)testConsumeSlideRecognizerUsesTheTransferHandler {
+  LynxUIView* page = [[LynxUIView alloc] initWithView:[UIView new]];
+  LynxEventHandler* pageHandler = [[LynxEventHandler alloc] initWithRootView:page.view
+                                                                  withRootUI:page];
+  LynxUIContext* context = [LynxUIContext new];
+  context.eventHandler = pageHandler;
+  page.context = context;
+  NSArray* angles = @[ @[ @(-10), @10 ] ];
+
+  for (NSNumber* configureChild in @[ @NO, @YES ]) {
+    LynxUITransfer* transfer = [LynxUITransfer new];
+    transfer.context = context;
+    [page insertChild:transfer atIndex:0];
+    UIView* host = [UIView new];
+    LynxEventHandler* transferHandler = transfer.transferEventHandler;
+    UIView* wrapper = transferHandler.rootView;
+    XCTAssertNotNil(wrapper);
+    [host addSubview:wrapper];
+
+    LynxUIView* child = [[LynxUIView alloc] initWithView:[UIView new]];
+    child.context = context;
+    [transfer insertChild:child atIndex:0];
+    LynxUI* target = configureChild.boolValue ? (LynxUI*)child : transfer;
+    [target onNodeReadyForUIOwner];
+    XCTAssertNil([transferHandler valueForKey:@"panGestureRecognizer"]);
+
+    [LynxPropsProcessor updateProp:angles withKey:@"consume-slide-event" forUI:target];
+    [target onNodeReadyForUIOwner];
+    UIGestureRecognizer* pan = [transferHandler valueForKey:@"panGestureRecognizer"];
+    XCTAssertNotNil(pan);
+    XCTAssertEqual(pan.view, wrapper);
+    XCTAssertNil([pageHandler valueForKey:@"panGestureRecognizer"]);
+  }
+
+  [LynxPropsProcessor updateProp:angles withKey:@"consume-slide-event" forUI:page];
+  [page onNodeReadyForUIOwner];
+  UIGestureRecognizer* pagePan = [pageHandler valueForKey:@"panGestureRecognizer"];
+  XCTAssertNotNil(pagePan);
+  XCTAssertEqual(pagePan.view, page.view);
+}
+
+- (void)testTransferUsesWrapperForBlockNativeEventAreas {
+  LynxUITransfer* transfer = [LynxUITransfer new];
+  LynxUIContext* context = [LynxUIContext new];
+  transfer.context = context;
+  UIView* wrapper = transfer.transferEventHandler.rootView;
+  wrapper.frame = CGRectMake(40, 60, 200, 100);
+  [LynxPropsProcessor updateProp:@[ @[ @"0px", @"0px", @"50%", @"100%" ] ]
+                         withKey:@"block-native-event-areas"
+                           forUI:transfer];
+  UIGestureRecognizer* gesture = OCMClassMock([UIGestureRecognizer class]);
+  OCMStub([gesture locationInView:wrapper]).andReturn(CGPointMake(50, 20));
+  XCTAssertTrue([transfer blockNativeEvent:gesture]);
+}
+
 - (void)testTouchEventSourceCoordinateConversion {
   UIView* payloadRootView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 300, 300)];
   UIView* touchSourceView = [[UIView alloc] initWithFrame:CGRectMake(30, 40, 120, 120)];
@@ -453,19 +508,15 @@ static const NSInteger kLynxPanInterceptUnitTestViewTag = 1001;
 }
 
 - (void)testTransferRootHitReturnsWrapper {
-  id transfer = OCMClassMock([LynxUITransfer class]);
-  id handler = OCMClassMock([LynxEventHandler class]);
-  UIView* hiddenHost = [UIView new];
-  hiddenHost.hidden = YES;
-  OCMStub([transfer view]).andReturn(hiddenHost);
-  OCMStub([transfer transferEventHandler]).andReturn(handler);
-  CGPoint point = CGPointMake(20, 30);
-  OCMStub([handler hitTest:point withEvent:nil]).andReturn(transfer);
-  OCMStub([transfer eventThrough:point]).andReturn(NO);
-  LynxTransferWrapperView* wrapper = [[LynxTransferWrapperView alloc] initWithTransfer:transfer];
+  LynxUITransfer* transfer = [LynxUITransfer new];
+  LynxUIContext* context = [LynxUIContext new];
+  transfer.context = context;
+  UIView* wrapper = transfer.transferEventHandler.rootView;
   wrapper.frame = CGRectMake(0, 0, 100, 100);
+  CGPoint point = CGPointMake(20, 30);
   XCTAssertEqual([wrapper hitTest:point withEvent:nil], wrapper);
-  OCMVerify([transfer eventThrough:point]);
+  [LynxPropsProcessor updateProp:@YES withKey:@"event-through" forUI:transfer];
+  XCTAssertNil([wrapper hitTest:point withEvent:nil]);
 }
 
 - (void)testExternalCurrentTargetCoordinatesUsePayloadRoot {

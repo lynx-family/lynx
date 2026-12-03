@@ -21,6 +21,7 @@ import android.os.Looper;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
+import android.view.ViewParent;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import com.lynx.devtoolwrapper.CDPResultCallback;
@@ -309,11 +310,16 @@ public class TouchEventDispatcher {
   }
 
   private boolean requestNativeDisallowIntercept(boolean flag) {
-    if (mUIOwner.getRootUI() == null || mUIOwner.getRootUI().getView().getParent() == null) {
-      LLog.e(TAG, "requestNativeDisallowIntercept failed, root ui or root ui'parent is null.");
+    View source = mTouchEventSource;
+    if (source == null && mUIOwner.getRootUI() != null) {
+      source = mUIOwner.getRootUI().getView();
+    }
+    ViewParent parent = source != null ? source.getParent() : null;
+    if (parent == null) {
+      LLog.e(TAG, "requestNativeDisallowIntercept failed, touch event source has no parent.");
       return false;
     }
-    mUIOwner.getRootUI().getView().getParent().requestDisallowInterceptTouchEvent(flag);
+    parent.requestDisallowInterceptTouchEvent(flag);
     return flag;
   }
 
@@ -461,12 +467,30 @@ public class TouchEventDispatcher {
     }
     EventTarget target = mActiveUI;
     while (target != null && target.parent() != target) {
-      if (target.blockNativeEvent(ev)) {
+      if (blockNativeEventAtTarget(target, ev)) {
         return true;
       }
       target = target.parent();
     }
     return false;
+  }
+
+  private boolean blockNativeEventAtTarget(EventTarget target, MotionEvent ev) {
+    if (mTouchEventSource != null && target instanceof LynxBaseUI) {
+      LynxBaseUI ui = (LynxBaseUI) target;
+      if (ui.shouldCheckBlockNativeEventAreas()) {
+        if (ui == mActiveEventRootUI) {
+          return ui.isInBlockNativeEventArea(
+              ev.getX(), ev.getY(), mTouchEventSource.getWidth(), mTouchEventSource.getHeight());
+        }
+        Point point = convertToViewPointFromTouchEventSource(ui, new Point(ev.getX(), ev.getY()));
+        return point != null
+            && ui.isInBlockNativeEventArea(
+                point.getX(), point.getY(), ui.getWidth(), ui.getHeight());
+      }
+      return ui.isBlockNativeEventEnabled();
+    }
+    return target.blockNativeEvent(ev);
   }
 
   public boolean eventThrough() {

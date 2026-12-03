@@ -5,6 +5,7 @@ package com.lynx.tasm.behavior.ui.transfer;
 
 import android.content.Context;
 import android.view.MotionEvent;
+import android.view.ViewParent;
 import android.view.ViewTreeObserver;
 import com.lynx.tasm.base.trace.TraceEventDef;
 import com.lynx.tasm.base.trace.TransferTrace;
@@ -19,6 +20,7 @@ final class TransferWrapperView extends AndroidView {
   private final ViewTreeObserver.OnScrollChangedListener mScrollChangedListener;
   private final ViewTreeObserver.OnDrawListener mDrawListener;
   private ViewTreeObserver mExposureObserver;
+  private boolean mConsumeSlideEvent;
 
   TransferWrapperView(Context context, UITransfer transferView) {
     super(context);
@@ -75,12 +77,25 @@ final class TransferWrapperView extends AndroidView {
 
   @Override
   public boolean dispatchTouchEvent(MotionEvent ev) {
+    if (ev.getActionMasked() == MotionEvent.ACTION_DOWN) {
+      mConsumeSlideEvent = false;
+    }
     TouchEventDispatcher eventDispatcher = mTransferView.getTouchEventDispatcher();
-    boolean consumed = eventDispatcher.onTouchEvent(ev, mTransferView);
-    if (consumed && !eventDispatcher.consumeSlideEvent(ev)) {
+    if (!eventDispatcher.onTouchEvent(ev, mTransferView)) {
+      return false;
+    }
+    ViewParent parent = getParent();
+    if (parent != null && eventDispatcher.blockNativeEvent(ev)) {
+      parent.requestDisallowInterceptTouchEvent(true);
+    }
+    // TODO: Resolve conflicting interception requests when both attributes are set.
+    if (!mConsumeSlideEvent) {
+      mConsumeSlideEvent = eventDispatcher.consumeSlideEvent(ev);
+    }
+    if (!mConsumeSlideEvent) {
       super.dispatchTouchEvent(ev);
     }
-    return consumed;
+    return true;
   }
 
   @Override
