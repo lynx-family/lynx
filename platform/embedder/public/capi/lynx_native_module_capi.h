@@ -19,6 +19,17 @@ typedef napi_value (*napi_module_creator)(napi_env, napi_value exports,
                                           const char* module_name,
                                           void* opaque);
 
+// Registers a global native module. No effect when NAPI modules are disabled.
+LYNX_CAPI_EXPORT void lynx_env_register_native_module(
+    const char* name, napi_module_creator creator, void* opaque);
+
+struct lynx_view_builder_t;
+// Instance-level native modules take precedence over global registrations.
+// Has no effect when NAPI modules are disabled.
+LYNX_CAPI_EXPORT void lynx_view_builder_register_native_module(
+    struct lynx_view_builder_t* builder, const char* name,
+    napi_module_creator creator, void* opaque);
+
 // Stores a data with key to the global map.
 LYNX_CAPI_EXPORT void lynx_napi_set_instance_data(napi_env env, uint64_t key,
                                                   void* data,

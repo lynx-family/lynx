@@ -11,7 +11,6 @@
 #include "lynx_extension_module_types_capi.h"
 #include "lynx_generic_resource_fetcher_capi.h"
 #include "lynx_group_capi.h"
-#include "lynx_native_module_capi.h"
 #include "lynx_native_view_capi.h"
 #include "lynx_types.h"
 #include "lynx_vsync_monitor_capi.h"
@@ -156,12 +155,8 @@ LYNX_CAPI_EXPORT void lynx_view_builder_set_font_scale(lynx_view_builder_t*,
                                                        const float& scale);
 #endif
 
-// Instance-level native and extension modules take precedence over global
-// registrations. Both calls have no effect when NAPI modules are disabled.
-LYNX_CAPI_EXPORT void lynx_view_builder_register_native_module(
-    lynx_view_builder_t* builder, const char* name, napi_module_creator creator,
-    void* opaque);
-
+// Instance-level extension modules take precedence over global registrations.
+// Has no effect when NAPI modules are disabled.
 LYNX_CAPI_EXPORT void lynx_view_builder_register_extension_module(
     lynx_view_builder_t* builder, const char* name,
     extension_module_creator creator, bool is_lazy_create, void* opaque);
