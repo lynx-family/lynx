@@ -4,12 +4,15 @@
 
 #include "core/renderer/dom/imperative_animation_metadata.h"
 
+#include "build/build_config.h"
+#include "core/renderer/dom/fiber/platform_types.h"
+
 namespace lynx {
 namespace tasm {
 
 void ImperativeAnimationMetadata::RecordStart(
     ImperativeAnimationSource source, const base::String& js_name,
-    const base::String& animation_name) {
+    const base::String& animation_name, bool use_uikit) {
   for (auto iter = records_.begin(); iter != records_.end();) {
     const bool same_identity =
         iter->source == source &&
@@ -25,7 +28,8 @@ void ImperativeAnimationMetadata::RecordStart(
       ++iter;
     }
   }
-  records_.emplace_back(Record{source, js_name, animation_name});
+  records_.emplace_back(Record{source, GetOSType() == OSType::kIOS && use_uikit,
+                               js_name, animation_name});
 }
 
 void ImperativeAnimationMetadata::Cancel(ImperativeAnimationSource source,
@@ -55,6 +59,32 @@ bool ImperativeAnimationMetadata::HasAnimationName(
     }
   }
   return false;
+}
+
+bool ImperativeAnimationMetadata::UsesUIKit(
+    const base::String& animation_name) const {
+  if constexpr (GetOSType() != OSType::kIOS) {
+    return false;
+  }
+  for (const auto& record : records_) {
+    if (record.use_uikit && record.animation_name == animation_name) {
+      return true;
+    }
+  }
+  return false;
+}
+
+const base::String* ImperativeAnimationMetadata::FindAnimationNameByHandle(
+    ImperativeAnimationSource source, const base::String& js_name) const {
+  if constexpr (GetOSType() != OSType::kIOS) {
+    return nullptr;
+  }
+  for (const auto& record : records_) {
+    if (record.source == source && record.js_name == js_name) {
+      return &record.animation_name;
+    }
+  }
+  return nullptr;
 }
 
 }  // namespace tasm

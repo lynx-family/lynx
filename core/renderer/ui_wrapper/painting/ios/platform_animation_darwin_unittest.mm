@@ -363,6 +363,44 @@ id HasElapsedTime(NSTimeInterval elapsedTime) {
   XCTAssertEqualWithAccuracy(transform.m41, 75, 0.001);
 }
 
+- (void)testUIKitTranslationCommandRunsAndCancelsOnNativeView {
+  if (@available(iOS 15.4, tvOS 15.4, *)) {
+    UIWindow* window = [[UIWindow alloc] initWithFrame:CGRectMake(0, 0, 100, 100)];
+    window.hidden = NO;
+    UIView* view = [[UIView alloc] initWithFrame:window.bounds];
+    [window addSubview:view];
+    view.transform = CGAffineTransformMakeTranslation(12, 4);
+    self.ui = [[LynxUI alloc] initWithView:view];
+    self.ui.updatedFrame = view.bounds;
+
+    gfx::TransformOperations end;
+    end.AppendTranslate({120.f, gfx::LengthUnit::kNumber}, {50.f, gfx::LengthUnit::kNumber}, {});
+    auto command = TransformCommand({}, end);
+    command.use_uikit = true;
+    auto playback = lynx::fml::MakeRefCounted<gfx::AnimationPlaybackState>(
+        lynx::fml::TimeDelta::Zero(), false, EventState::kNotStarted);
+    command.playback = playback;
+    command.executor = playback->ChangeExecutor();
+    Apply(self.ui, std::move(command));
+    [self drainMainQueue];
+
+    XCTAssertTrue(playback->event_state() == EventState::kStarted);
+    XCTAssertTrue([self.ui.animationManager hasAnimationRunning]);
+    XCTAssertEqualWithAccuracy(view.transform.tx, 120, 0.001);
+    XCTAssertEqualWithAccuracy(view.transform.ty, 50, 0.001);
+    XCTAssertNil([self animationForKeyPath:@"transform"]);
+
+    auto cancel = TransformCommand({}, end);
+    cancel.type = gfx::PlatformAnimationCommandType::kCancel;
+    Apply(self.ui, std::move(cancel));
+    XCTAssertTrue(playback->event_state() == EventState::kCanceled);
+    XCTAssertFalse([self.ui.animationManager hasAnimationRunning]);
+    XCTAssertEqualWithAccuracy(view.transform.tx, 12, 0.001);
+    XCTAssertEqualWithAccuracy(view.transform.ty, 4, 0.001);
+    window.hidden = YES;
+  }
+}
+
 - (void)testTypedTransformConstructionMatchesLegacyConversion {
   gfx::TransformOperations operations;
   operations.AppendTranslate({25.f, gfx::LengthUnit::kPercent}, {12.f, gfx::LengthUnit::kNumber},

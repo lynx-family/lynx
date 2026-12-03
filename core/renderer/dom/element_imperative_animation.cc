@@ -5,10 +5,12 @@
 #include <utility>
 
 #include "base/include/value/base_value.h"
+#include "build/build_config.h"
 #include "core/public/prop_bundle.h"
 #include "core/renderer/css/css_keyframes_token.h"
 #include "core/renderer/dom/element.h"
 #include "core/renderer/dom/element_manager.h"
+#include "core/renderer/dom/fiber/platform_types.h"
 #include "core/value_wrapper/value_impl_lepus.h"
 
 namespace lynx {
@@ -55,8 +57,10 @@ void Element::RecordImperativeAnimationStart(ImperativeAnimationSource source,
                                              const base::String& js_name,
                                              const base::String& animation_name,
                                              bool owns_generated_keyframe,
-                                             const StyleMap& timing_styles) {
-  imperative_animation_metadata_->RecordStart(source, js_name, animation_name);
+                                             const StyleMap& timing_styles,
+                                             bool use_uikit) {
+  imperative_animation_metadata_->RecordStart(source, js_name, animation_name,
+                                              use_uikit);
   if (!ShouldTrackImperativeAnimationsForNewPipeline()) {
     return;
   }
@@ -149,6 +153,15 @@ bool Element::HasImperativeAnimationMetadata(
   const auto* metadata = imperative_animation_metadata_.get();
   return (metadata && metadata->HasAnimationName(animation_name)) ||
          imperative_animation_state_.HasAnimationName(animation_name);
+}
+
+bool Element::ImperativeAnimationUsesUIKit(
+    const base::String& animation_name) const {
+  if constexpr (GetOSType() != OSType::kIOS) {
+    return false;
+  }
+  const auto* metadata = imperative_animation_metadata_.get();
+  return metadata && metadata->UsesUIKit(animation_name);
 }
 
 void Element::ClearImperativeAnimationState() {
