@@ -355,6 +355,8 @@ class LynxShell {
   // The platform renderer owns the delegate. Resolve it on the UI thread.
   void SetPlatformUIDelegate(tasm::UIDelegate& delegate);
   void* GetPlatformViewSharedImageSink();
+  void SetAudioDownstreamCallback(tasm::UIDelegate::AudioFrameCallback callback,
+                                  bool replace_playback);
 
   std::shared_ptr<LynxActor<tasm::LayoutContext>> GetLayoutActor() {
     return layout_actor_;
