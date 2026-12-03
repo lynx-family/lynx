@@ -655,7 +655,7 @@ void ElementContainer::UpdateLayout(float left, float top,
           element()->NodeIndex(), element()->display_none());
     }
     if (need_update_impl || props_changed_) {
-      painting_context()->OnNodeReady(element()->impl_id());
+      BaseElementContainer::OnNodeReady();
       props_changed_ = false;
     }
   }
@@ -831,7 +831,7 @@ bool ElementContainer::ShouldUpdateStickyRange() {
 
 void ElementContainer::UpdateLayoutWithoutChange() {
   if (props_changed_) {
-    painting_context()->OnNodeReady(element()->impl_id());
+    BaseElementContainer::OnNodeReady();
     props_changed_ = false;
   }
   auto* child = element()->first_render_child();
@@ -839,6 +839,11 @@ void ElementContainer::UpdateLayoutWithoutChange() {
     child->element_container_impl()->UpdateLayoutWithoutChange();
     child = child->next_render_sibling();
   }
+}
+
+void ElementContainer::CommitPaintOnlyStyleUpdate() {
+  painting_context()->OnPaintOnlyNodeReady(element()->impl_id());
+  props_changed_ = false;
 }
 
 void ElementContainer::TransitionToNativeView(

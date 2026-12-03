@@ -134,7 +134,12 @@ class PaintingContext {
   }
 
   void OnNodeReady(int tag);
+  void OnPaintOnlyNodeReady(int tag);
   void OnNodeReload(int tag);
+  bool HasPendingNodeReadyPatching() const {
+    return !patching_node_ready_ids_.empty() ||
+           !patching_paint_only_node_ready_ids_.empty();
+  }
   void UpdateNodeReadyPatching();
   void UpdateNodeReloadPatching();
 
@@ -327,6 +332,7 @@ class PaintingContext {
   std::shared_ptr<shell::DynamicUIOperationQueue> ui_operation_queue_;
 
   std::vector<int> patching_node_ready_ids_{};
+  base::InlineVector<int, 4> patching_paint_only_node_ready_ids_;
   std::vector<int> patching_node_remove_ids_{};
   std::vector<int> patching_node_reload_ids_{};
 

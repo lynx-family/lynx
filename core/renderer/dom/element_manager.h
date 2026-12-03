@@ -1470,6 +1470,11 @@ class ElementManager : public LayoutScheduler::LayoutSchedulerImpl {
   std::shared_ptr<InspectorAnimationObserver> inspector_animation_observer_;
 
  private:
+  enum class PatchFinishSource { kDefault, kAnimationFrame };
+
+  void OnPatchFinishInternal(std::shared_ptr<PipelineOptions> &option,
+                             Element *element, PatchFinishSource source);
+
   /**
    * a special onPatchFinish function for fiber
    * @param option options for onPatchFinish
@@ -1479,7 +1484,8 @@ class ElementManager : public LayoutScheduler::LayoutSchedulerImpl {
   void OnPatchFinishForFiber(
       std::shared_ptr<PipelineOptions> &option,
       base::MoveOnlyClosure<void, bool> patch_finish_callback,
-      Element *root = nullptr);
+      Element *root = nullptr,
+      PatchFinishSource source = PatchFinishSource::kDefault);
   void Repaint();
   void UpdateDirtyStackingContexts();
   void WillDestroy();

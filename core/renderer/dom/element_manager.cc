@@ -1556,10 +1556,12 @@ void ElementManager::TickAllElement(fml::TimePoint &frame_time) {
       // it as root to flush action.
       if (element_ids.size() == 1) {
         auto *element = node_manager_->Get(element_ids.front());
-        OnPatchFinish(options,
-                      element && !element->IsDetached() ? element : nullptr);
+        OnPatchFinishInternal(
+            options, element && !element->IsDetached() ? element : nullptr,
+            PatchFinishSource::kAnimationFrame);
       } else {
-        OnPatchFinish(options);
+        OnPatchFinishInternal(options, nullptr,
+                              PatchFinishSource::kAnimationFrame);
       }
     }
   }
@@ -1893,6 +1895,12 @@ void ElementManager::FlushPendingListItemUpdates(
 
 void ElementManager::OnPatchFinish(std::shared_ptr<PipelineOptions> &option,
                                    Element *element) {
+  OnPatchFinishInternal(option, element, PatchFinishSource::kDefault);
+}
+
+void ElementManager::OnPatchFinishInternal(
+    std::shared_ptr<PipelineOptions> &option, Element *element,
+    PatchFinishSource source) {
   if (element == nullptr) {
     element = static_cast<Element *>(root());
   }
@@ -1916,7 +1924,8 @@ void ElementManager::OnPatchFinish(std::shared_ptr<PipelineOptions> &option,
         }
       };
   // in fiber, do element style resolve and request layout;
-  OnPatchFinishForFiber(option, std::move(patch_finish_callback), element);
+  OnPatchFinishForFiber(option, std::move(patch_finish_callback), element,
+                        source);
 
   // TODO(@limeng.amer): Move this to Pipeline Lifecycle Observer if provided;
   if (should_collect_memory) {
@@ -1963,7 +1972,8 @@ void ElementManager::ResolveStyle(std::shared_ptr<PipelineOptions> &option,
 
 void ElementManager::OnPatchFinishForFiber(
     std::shared_ptr<PipelineOptions> &options,
-    base::MoveOnlyClosure<void, bool> patch_finish_callback, Element *element) {
+    base::MoveOnlyClosure<void, bool> patch_finish_callback, Element *element,
+    PatchFinishSource source) {
   TRACE_EVENT(LYNX_TRACE_CATEGORY, ELEMENT_MANAGER_ON_PATCH_FINISH_FOR_FIBER);
   if (options->need_timestamps && EnableEventReporter()) {
     report::EventTracker::UpdateGenericInfo(
@@ -2048,8 +2058,21 @@ void ElementManager::OnPatchFinishForFiber(
         root() && root()->EnableFragmentLayerRender()) {
       Repaint();
     }
-    if (root() && (root()->EnableFragmentLayerRender() ||
-                   root()->EnableLayoutInElementMode())) {
+    const bool use_root_container =
+        root() && (root()->EnableFragmentLayerRender() ||
+                   root()->EnableLayoutInElementMode());
+    const bool is_animation_frame =
+        source == PatchFinishSource::kAnimationFrame;
+    // Standalone animation ticks bypass the engine's painting flush.
+    const bool flush_animation_painting =
+        is_animation_frame && EnableNewStylingPipeline() &&
+        !options->enable_unified_pixel_pipeline && root() &&
+        !root()->EnableFragmentLayerRender() &&
+        painting_context()->HasPendingNodeReadyPatching();
+    if (flush_animation_painting) {
+      painting_context()->UpdateNodeReadyPatching();
+    }
+    if (use_root_container) {
       root()->element_container()->FinishLayoutOperation(options);
     } else {
       catalyzer_->painting_context()->FinishLayoutOperation(options);
@@ -2068,15 +2091,18 @@ void ElementManager::OnPatchFinishForFiber(
             key, options->pipeline_id);
       }
     }
-    if (root() && (root()->EnableFragmentLayerRender() ||
-                   root()->EnableLayoutInElementMode())) {
+    if (use_root_container) {
       // NoPatch skips layout, but still enqueues completion operations.
       // Embedded mode skips LynxEngine::Flush(), so flush here to publish
       // pending operations and notify async queue waiters. Otherwise a
       // subsequent syncFlush can time out despite rendering being finished.
       root()->element_container()->Flush();
+    } else if (flush_animation_painting) {
+      painting_context()->Flush();
     }
-    delegate_->OnUpdateDataWithoutChange();
+    if (!is_animation_frame) {
+      delegate_->OnUpdateDataWithoutChange();
+    }
     patch_finish_callback(false);
   } else {
     LOGI("ElementManager::OnPatchFinishForFiber WithPatch!");
