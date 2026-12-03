@@ -179,6 +179,15 @@ class AndroidLynxView final : public lynx::shell::LynxViewRefProxy {
     });
   }
 
+  int32_t SessionId() const override {
+    if (invalidated_.load()) return 0;
+    JNIEnv* env = lynx::base::android::AttachCurrentThread();
+    ScopedLocalJavaRef<jobject> view(view_);
+    if (invalidated_.load() || view.IsNull()) return 0;
+    return static_cast<int32_t>(
+        Java_HostScriptViewHooks_getSessionId(env, view.Get()));
+  }
+
   void Invalidate() override { invalidated_.store(true); }
 
  private:

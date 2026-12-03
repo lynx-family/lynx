@@ -5,6 +5,8 @@
 #ifndef CORE_SHELL_HOST_SCRIPT_LYNX_VIEW_LYNX_VIEW_REF_PROXY_H_
 #define CORE_SHELL_HOST_SCRIPT_LYNX_VIEW_LYNX_VIEW_REF_PROXY_H_
 
+#include <cstdint>
+
 #include "core/shell/host_script/lynx_view/lynx_view_ref_types.h"
 
 namespace lynx {
@@ -24,6 +26,10 @@ class LynxViewRefProxy {
   virtual bool ReloadTemplate(LynxViewRefReloadTemplateRequest request) = 0;
   virtual bool SendGlobalEvent(LynxViewRefGlobalEventRequest request) = 0;
   virtual bool UpdateViewport(LynxViewRefUpdateViewportRequest request) = 0;
+
+  // Returns the current DebugRouter session ID (> 0), or 0 when unattached.
+  // May be called from any Host Script context thread.
+  virtual int32_t SessionId() const { return 0; }
 
   virtual void Invalidate() = 0;
 };

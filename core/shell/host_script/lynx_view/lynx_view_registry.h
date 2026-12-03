@@ -70,6 +70,8 @@ class LynxViewRegistry {
 
   bool IsRegistered(base::LynxEntityId view) const;
   std::string Url(base::LynxEntityId view) const;
+  // DebugRouter assigns positive ids to attached Views; 0 when unavailable.
+  int32_t SessionId(base::LynxEntityId view) const;
   std::vector<Entry> List() const;
 
   // Returns whether the command was accepted. On the UI runner it is skipped

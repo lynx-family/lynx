@@ -261,6 +261,7 @@ Napi::Object HostScriptLynxViews::CreateObject(base::LynxEntityId view) {
   auto define = constructor.Get("defineProperty").As<Napi::Function>();
   for (const auto& [name, getter] :
        {std::make_pair("url", GetUrl),
+        std::make_pair("debugRouterSessionId", GetSessionId),
         std::make_pair("available", GetAvailable)}) {
     auto descriptor = Napi::Object::New(env);
     descriptor.Set("get", Bind(name, getter, view));
@@ -294,6 +295,14 @@ Napi::Value HostScriptLynxViews::GetUrl(const Napi::CallbackInfo& info) {
   From(info, &view);
   return Napi::String::New(info.Env(),
                            LynxViewRegistry::GetInstance().Url(view));
+}
+
+Napi::Value HostScriptLynxViews::GetSessionId(const Napi::CallbackInfo& info) {
+  base::LynxEntityId view;
+  if (!From(info, &view)) return info.Env().Null();
+  const int32_t id = LynxViewRegistry::GetInstance().SessionId(view);
+  if (id <= 0) return info.Env().Null();
+  return Napi::Number::New(info.Env(), id);
 }
 
 Napi::Value HostScriptLynxViews::GetAvailable(const Napi::CallbackInfo& info) {

@@ -74,6 +74,17 @@ std::string LynxViewRegistry::Url(base::LynxEntityId view) const {
   return found == views_.end() ? std::string() : found->second.url;
 }
 
+int32_t LynxViewRegistry::SessionId(base::LynxEntityId view) const {
+  std::shared_ptr<LynxViewRefProxy> proxy;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto found = views_.find(view);
+    if (found == views_.end()) return 0;
+    proxy = found->second.proxy;
+  }
+  return proxy ? proxy->SessionId() : 0;
+}
+
 std::vector<LynxViewRegistry::Entry> LynxViewRegistry::List() const {
   std::lock_guard<std::mutex> lock(mutex_);
   std::vector<Entry> entries;
