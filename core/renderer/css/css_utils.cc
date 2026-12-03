@@ -231,7 +231,7 @@ ClassList SplitClasses(const char* content, size_t length) {
   ClassList output;
   while (i < len) {
     char current_char = content[i];
-    if (current_char == ' ' && start == i) {
+    if (base::IsHTMLSpace(current_char) && start == i) {
       i++;
       start = i;
       // skip whitespace
@@ -239,7 +239,7 @@ ClassList SplitClasses(const char* content, size_t length) {
     }
 
     size_t end = 0;
-    if (current_char == ' ' || current_char == '\0') {
+    if (base::IsHTMLSpace(current_char)) {
       end = i;
     } else if (i == len - 1) {
       // end of the string

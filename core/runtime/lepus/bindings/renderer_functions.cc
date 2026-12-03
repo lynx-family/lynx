@@ -4453,7 +4453,7 @@ RENDERER_FUNCTION_CC(FiberSetClasses) {
     RETURN_UNDEFINED();
   }
 
-  if (clazz.str().find(" ") == std::string::npos) {
+  if (clazz.str().find_first_of(" \t\n\f\r") == std::string::npos) {
     element->SetClass(clazz);
     element->OnClassChanged(old_classes, {clazz});
     ON_NODE_MODIFIED(element);
