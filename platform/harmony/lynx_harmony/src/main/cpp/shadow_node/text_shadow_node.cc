@@ -428,9 +428,19 @@ fml::RefPtr<ParagraphHarmony> TextShadowNode::LayoutNode(
     origin_char_count_ = builder->GetCharCount();
   }
   float layout_max_width = ConstructTextWidthConstraint(width_mode, width);
-  paragraph->Layout(layout_max_width);
-  HandleMaxWidthMode(shadow_node, paragraph.get(), width * ScaleDensity(),
-                     width_mode, layout_max_width, paragraph->GetLongestLine());
+  const float width_px = width * ScaleDensity();
+  if (paragraph_style_->GetWhiteSpace() == starlight::WhiteSpaceType::kNowrap &&
+      text_props_->text_overflow == starlight::TextOverflowType::kClip &&
+      inline_truncation_shadow_node_ == nullptr &&
+      !builder->NeedsRebuilding()) {
+    layout_max_width = paragraph->LayoutClippedNoWrap(
+        layout_max_width, width_mode == MeasureMode::Definite ? width_px : 0.f,
+        paragraph_style_->GetEffectiveAlignment());
+  } else {
+    paragraph->Layout(layout_max_width);
+  }
+  HandleMaxWidthMode(shadow_node, paragraph.get(), width_px, width_mode,
+                     layout_max_width, paragraph->GetLongestLine());
   LayoutResult result =
       GetLayoutResult(paragraph.get(), width, width_mode, height, height_mode);
   paragraph->SetMeasuredSize(result.width_, result.height_, result.baseline_);

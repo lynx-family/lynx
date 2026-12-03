@@ -112,6 +112,9 @@ class ParagraphHarmony : public fml::RefCountedThreadSafeStorage {
     //    line_metrics_ = OH_Drawing_TypographyGetLineMetrics(paragraph_);
   }
 
+  float LayoutClippedNoWrap(float wide_width, float definite_width,
+                            starlight::TextAlignType alignment);
+
   void Draw(OH_Drawing_Canvas* canvas, double x, double y) const;
 
   void SetEmojiInvalidateTarget(std::weak_ptr<UIBase> target) {

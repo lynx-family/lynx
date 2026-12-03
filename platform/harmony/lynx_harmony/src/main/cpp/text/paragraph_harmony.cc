@@ -9,6 +9,7 @@
 #include <native_drawing/drawing_sampling_options.h>
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 #include "platform/harmony/lynx_harmony/src/main/cpp/text/emoji_resource_manager.h"
@@ -73,6 +74,45 @@ void DrawInlineEmoji(OH_Drawing_Canvas* canvas, const InlineEmojiInfo& emoji,
 }
 
 }  // namespace
+
+float ParagraphHarmony::LayoutClippedNoWrap(
+    float wide_width, float definite_width,
+    starlight::TextAlignType alignment) {
+  Layout(wide_width);
+  if ((alignment != starlight::TextAlignType::kCenter &&
+       alignment != starlight::TextAlignType::kRight) ||
+      GetLineCount() != 1 || !GetPlaceholders().empty()) {
+    return wide_width;
+  }
+
+  // A wide paragraph avoids wrapping, but its large alignment offset
+  // magnifies glyph positioning errors under scale. Keep only enough width
+  // for the whole line and its alignment box.
+  const float longest_line = GetLongestLine();
+  const float line_width = GetLineWidth(0);
+  const float fitted_width =
+      std::ceil(std::max({definite_width, longest_line, GetMaxIntrinsicWidth(),
+                          line_width + GetIndent()}));
+  if (!std::isfinite(fitted_width) || fitted_width <= 0 ||
+      fitted_width >= wide_width) {
+    return wide_width;
+  }
+
+  const float height = GetHeight();
+  const float baseline = GetBaseline();
+  const auto end_index = GetLineMetrics(0).EndIndex();
+  const bool exceeded_max_lines = DidExceedMaxLines();
+  Layout(fitted_width);
+  if (GetLineCount() == 1 && GetLongestLine() == longest_line &&
+      GetLineWidth(0) == line_width && GetHeight() == height &&
+      GetBaseline() == baseline && GetLineMetrics(0).EndIndex() == end_index &&
+      DidExceedMaxLines() == exceeded_max_lines) {
+    return fitted_width;
+  }
+
+  Layout(wide_width);
+  return wide_width;
+}
 
 void ParagraphHarmony::Draw(OH_Drawing_Canvas* canvas, const double x,
                             const double y) const {

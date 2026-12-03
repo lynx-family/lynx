@@ -631,10 +631,17 @@ std::optional<LayoutResult> TextMeasurerHarmony::MeasureInternal(
   // Match native text layout: nowrap with clipping must not soft-wrap.
   const bool nowrap_clip = white_space == starlight::WhiteSpaceType::kNowrap &&
                            text_overflow == starlight::TextOverflowType::kClip;
-  const float max_width = IsSLIndefiniteMode(measure_width_mode) || nowrap_clip
-                              ? kTextMaxLayoutWidth
-                              : width * density;
-  paragraph->Layout(max_width);
+  const float width_px = width * density;
+  float max_width = IsSLIndefiniteMode(measure_width_mode) || nowrap_clip
+                        ? kTextMaxLayoutWidth
+                        : width_px;
+  if (nowrap_clip) {
+    max_width = paragraph->LayoutClippedNoWrap(
+        max_width, IsSLDefiniteMode(measure_width_mode) ? width_px : 0.f,
+        paragraph_style.GetEffectiveAlignment());
+  } else {
+    paragraph->Layout(max_width);
+  }
 
   LayoutResult result{static_cast<float>(paragraph->GetLongestLine() / density),
                       static_cast<float>(paragraph->GetHeight() / density),
@@ -656,9 +663,9 @@ std::optional<LayoutResult> TextMeasurerHarmony::MeasureInternal(
   if (!IsSLDefiniteMode(measure_width_mode) ||
       white_space == starlight::WhiteSpaceType::kNowrap) {
     float text_width = paragraph->GetLongestLine();
-    if (IsSLDefiniteMode(measure_width_mode) && width * density > text_width &&
+    if (IsSLDefiniteMode(measure_width_mode) && width_px > text_width &&
         text_overflow != starlight::TextOverflowType::kEllipsis) {
-      text_width = width * density;
+      text_width = width_px;
     }
     const auto alignment = paragraph_style.GetEffectiveAlignment();
     if (alignment == starlight::TextAlignType::kCenter) {
