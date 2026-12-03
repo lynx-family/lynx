@@ -11,6 +11,7 @@
 
 #include "base/include/closure.h"
 #include "base/include/fml/task_runner.h"
+#include "core/services/timing_handler/timing_constants.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/event/custom_event.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/event/event_target.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/event/gesture_event.h"
@@ -851,6 +852,17 @@ void LynxContext::OnLynxCreate(
       page_lifecycle_listeners_.emplace(entry.first, std::move(listener));
     }
   }
+}
+
+void LynxContext::MarkPaintEndTiming(const PipelineID& pipeline_id,
+                                     uint64_t timestamp_us) const {
+  if (!perf_controller_proxy_) {
+    return;
+  }
+  perf_controller_proxy_->SetTiming(timing::kPaintEnd, timestamp_us,
+                                    pipeline_id);
+  perf_controller_proxy_->SetTiming(timing::kPipelineEnd, timestamp_us,
+                                    pipeline_id);
 }
 
 void LynxContext::PostTaskOnUIThread(base::closure task) const {

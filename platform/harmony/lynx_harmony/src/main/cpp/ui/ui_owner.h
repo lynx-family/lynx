@@ -233,8 +233,7 @@ class UIOwner {
   void StartFluencyTrace(int sign, const std::string& scene,
                          const std::string& tag) const;
   void StopFluencyTrace(int sign) const;
-  void PostDrawEndTimingFrameCallback(
-      const tasm::PipelineID& pipeline_id) const;
+  void PostDrawEndTimingFrameCallback(const tasm::PipelineID& pipeline_id);
   void OnAvoidKeyboardCallback(float translate_y) const;
   void SetSoftInputMode(const std::string& mode) const;
   void KeyboardAvoidingInputDidFocus(UIBase* owner, bool avoid_keyboard,
@@ -276,6 +275,7 @@ class UIOwner {
   void NotifyInvalidationObserver(int observer_sign);
 
  private:
+  struct DrawEndTimingFrameState;
   struct PositionChangeDispatchState;
   void UpdateInvalidationObserver(UIBase* ui, int observer_sign);
   void FlushInvalidationObservers();
@@ -305,6 +305,8 @@ class UIOwner {
   void MarkHasUIOperationsBottomUp(UIBase* ui);
   void RequestLayout();
   void NotifyIntrinsicContentSizeChangedIfNeeded();
+  static void OnNativeTimingFrame(uint64_t nano_timestamp, uint32_t frame_count,
+                                  void* data);
   void UpdateComponentIdMap(UIBase* ui, PropBundleHarmony* painting_data);
   void InitLynxImageConfig(bool enable_image_load_callback,
                            bool enable_redirect_url);
@@ -356,6 +358,8 @@ class UIOwner {
   ArkUI_ContextHandle ark_ui_context_{nullptr};
   std::shared_ptr<UIBase> root_{nullptr};
   bool root_ui_created_{false};
+  // Accessed on the UI thread. Reset before release to suppress late callbacks.
+  std::shared_ptr<DrawEndTimingFrameState> draw_end_timing_frame_state_;
   AttachLynxPageUICallback attach_lynx_page_ui_callback_;
   IntrinsicContentSizeChangeCallback intrinsic_content_size_change_callback_;
 
