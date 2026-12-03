@@ -17,7 +17,9 @@ namespace tasm {
 
 WhiteBoardTasmDelegate::WhiteBoardTasmDelegate(
     TemplateAssembler* tasm, const std::shared_ptr<WhiteBoard>& white_board)
-    : WhiteBoardDelegate(white_board), tasm_(tasm) {
+    : WhiteBoardDelegate(white_board),
+      tasm_(tasm),
+      js_callback_delegate_(tasm ? &tasm->GetDelegate() : nullptr) {
   if (tasm_) {
     AddEventListeners(
         tasm->GetContextProxy(runtime::ContextProxy::Type::kJSContext));
@@ -33,19 +35,24 @@ void WhiteBoardTasmDelegate::CallLepusCallbackWithValue(
 
 void WhiteBoardTasmDelegate::CallJSApiCallbackWithValue(
     runtime::js::ApiCallBack callback, const lepus::Value& param) {
-  if (tasm_) {
-    // Invoke JSApiCallback without remove, js storage callback maybe invoked
-    // multiple times.
-    tasm_->GetDelegate().CallJSApiCallbackWithValue(std::move(callback), param,
-                                                    true);
+  std::lock_guard<std::mutex> lock(js_callback_mutex_);
+  if (js_callback_delegate_) {
+    js_callback_delegate_->CallJSApiCallbackWithValue(std::move(callback),
+                                                      param, true);
   }
 }
 
 void WhiteBoardTasmDelegate::RemoveJSApiCallback(
     runtime::js::ApiCallBack callback) {
-  if (tasm_) {
-    tasm_->GetDelegate().RemoveJSApiCallback(std::move(callback));
+  std::lock_guard<std::mutex> lock(js_callback_mutex_);
+  if (js_callback_delegate_) {
+    js_callback_delegate_->RemoveJSApiCallback(std::move(callback));
   }
+}
+
+void WhiteBoardTasmDelegate::DetachJSCallbacks() {
+  std::lock_guard<std::mutex> lock(js_callback_mutex_);
+  js_callback_delegate_ = nullptr;
 }
 
 void WhiteBoardTasmDelegate::CallPlatformCallbackWithValue(

@@ -42,6 +42,8 @@ class WhiteBoardDelegate
   virtual void RemovePlatformCallback(
       const std::shared_ptr<lynx::shell::PlatformCallBackHolder>& callback) = 0;
 
+  virtual void DetachJSCallbacks() {}
+
   void SetSessionStorageItem(const std::string& key, const lepus::Value& value);
 
   lepus::Value GetSessionStorageItem(const std::string& key);

@@ -6,10 +6,13 @@
 
 #include <utility>
 
+#include "core/base/threading/task_runner_manufactor.h"
 #include "core/public/pub_value.h"
+#include "core/renderer/tasm/react/testing/mock_painting_context.h"
 #include "core/shared_data/white_board_runtime_delegate.h"
 #include "core/shared_data/white_board_tasm_delegate.h"
 #include "core/shell/testing/mock_native_facade.h"
+#include "core/shell/testing/mock_tasm_delegate.h"
 #include "core/value_wrapper/value_impl_lepus.h"
 #include "third_party/googletest/googletest/include/gtest/gtest.h"
 
@@ -106,6 +109,34 @@ TEST(WhiteBoardTasmDelegateTest, TestRemoveJSApiCallback) {
   runtime::js::ApiCallBack callback;
 
   delegate.RemoveJSApiCallback(callback);
+}
+
+TEST(WhiteBoardTasmDelegateTest, DetachesJSSubscriptionsOnEngineDestruction) {
+  base::UIThread::Init();
+  ::testing::NiceMock<test::MockTasmDelegate> mediator;
+  auto manager = std::make_unique<ElementManager>(
+      std::make_unique<MockPaintingContext>(), &mediator,
+      LynxEnvConfig(100, 100, 1.f, 1.f));
+  TemplateAssembler tasm(mediator, std::move(manager), &mediator, 0);
+  auto board = std::make_shared<WhiteBoard>();
+  tasm.SetWhiteBoard(board);
+  auto subscriber = tasm.GetWhiteBoardDelegate();
+  subscriber->SubscribeJSSessionStorage("key", 1, runtime::js::ApiCallBack(1));
+  subscriber->SubscribeJSSessionStorage("key", 2, runtime::js::ApiCallBack(2));
+  auto value = std::make_shared<pub::ValueImplLepus>(lepus::Value(42));
+  board->SetGlobalSharedData("key", value);
+  subscriber->UnsubscribeJSSessionStorage("key", 1);
+  EXPECT_THAT(mediator.DumpDelegate(),
+              ::testing::HasSubstr("CallJSApiCallbackWithValue 2"));
+  EXPECT_THAT(mediator.DumpDelegate(),
+              ::testing::HasSubstr("RemoveJSApiCallback 1"));
+
+  tasm.Destroy();
+  const auto calls = mediator.DumpDelegate();
+  // An in-flight notification can still hold the subscriber after teardown.
+  board->SetGlobalSharedData("key", value);
+  subscriber->UnsubscribeJSSessionStorage("key", 2);
+  EXPECT_EQ(calls, mediator.DumpDelegate());
 }
 
 TEST(WhiteBoardTasmDelegateTest, TestCallPlatformCallbackWithValue) {

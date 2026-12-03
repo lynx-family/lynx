@@ -2064,6 +2064,9 @@ void TemplateAssembler::Destroy() {
   LOGI(GetLogContext() << " TemplateAssembler::Destroy url:" << url_
                        << " this:" << this);
 
+  if (white_board_delegate_) {
+    white_board_delegate_->DetachJSCallbacks();
+  }
   page_proxy_.element_manager()->StopAnimationVsync();
   EnsureOnLayoutReadyHooksFinish();
 
