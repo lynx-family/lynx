@@ -301,7 +301,9 @@ public class LynxDevtool {
 
   public void attachToDebugBridge(String url) {
     if (mOwner != null) {
+      TraceEvent.beginSection(TraceEventDef.DEVTOOL_ATTACH_TO_DEBUG_BRIDGE);
       mOwner.attachToDebugBridge(url);
+      TraceEvent.endSection(TraceEventDef.DEVTOOL_ATTACH_TO_DEBUG_BRIDGE);
     }
   }
 

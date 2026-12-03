@@ -92,6 +92,16 @@ public class TraceEventDef {
 
   public static final String DEVTOOL_INIT = "LynxDevtool initialized";
 
+  /** @hide */
+  public static final String DEVTOOL_ATTACH_TO_DEBUG_BRIDGE = "LynxDevtool.attachToDebugBridge";
+  public static final String TEMPLATE_RENDER_APPLY_LOAD_META = "TemplateRender.applyLoadMeta";
+  public static final String TEMPLATE_RENDER_PREPARE_TEMPLATE_BUNDLE =
+      "TemplateRender.prepareTemplateBundle";
+  public static final String TEMPLATE_RENDER_PREPARE_TEMPLATE_DATA =
+      "TemplateRender.prepareTemplateData";
+  public static final String TEMPLATE_RENDER_ATTACH_PAGE_CONFIG = "TemplateRender.attachPageConfig";
+  /** @endhide */ // cspell:ignore endhide
+
   public static final String CANCEL_RESOURCE_PREFETCH = "cancelResourcePrefetch";
   public static final String REQUEST_RESOURCE_PREFETCH = "requestResourcePrefetch";
   public static final String ENGINE_BUILDER_BUILD = "LynxEngineBuilder.build";

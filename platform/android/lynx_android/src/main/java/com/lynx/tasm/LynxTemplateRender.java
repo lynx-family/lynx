@@ -1747,6 +1747,7 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
   // init lynxEngine with info in LynxLoadMeta
   private void initLynxEngineWithLoadMeta(LynxLoadMeta loadMeta) {
     if (mNativePtr != 0) {
+      TraceEvent.beginSection(TraceEventDef.TEMPLATE_RENDER_APPLY_LOAD_META);
       if (loadMeta.enableProcessLayout()) {
         setEnableUIFlush(false);
       }
@@ -1775,6 +1776,7 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
           this.updateGlobalProps(loadMeta.getGlobalProps());
         }
       }
+      TraceEvent.endSection(TraceEventDef.TEMPLATE_RENDER_APPLY_LOAD_META);
     }
   }
 
@@ -4033,15 +4035,18 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
       return;
     }
 
+    TraceEvent.beginSection(TraceEventDef.TEMPLATE_RENDER_PREPARE_TEMPLATE_BUNDLE);
     long initDataNativePtr = 0;
     String processorName = null;
     boolean read_only = false;
     if (initData != null) {
+      TraceEvent.beginSection(TraceEventDef.TEMPLATE_RENDER_PREPARE_TEMPLATE_DATA);
       initData.flush();
       initDataNativePtr = initData.getNativePtr();
       processorName = initData.processorName();
       read_only = initData.isReadOnly();
       initData.markConsumed();
+      TraceEvent.endSection(TraceEventDef.TEMPLATE_RENDER_PREPARE_TEMPLATE_DATA);
     }
 
     if (initDataNativePtr == 0) {
@@ -4054,7 +4059,10 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
     if (mDevTool != null) {
       mDevTool.attachToDebugBridge(url);
     }
+    TraceEvent.beginSection(TraceEventDef.TEMPLATE_RENDER_ATTACH_PAGE_CONFIG);
     PageConfig.attachPageConfig(bundle.getPageConfig(), mLynxContext, mLynxUIRender);
+    TraceEvent.endSection(TraceEventDef.TEMPLATE_RENDER_ATTACH_PAGE_CONFIG);
+    TraceEvent.endSection(TraceEventDef.TEMPLATE_RENDER_PREPARE_TEMPLATE_BUNDLE);
     timingOption.markTiming(TimingConstants.FFI_START);
     nativeLoadTemplateBundleByPreParsedData(nativePtr, nativeLifecycle, url, bundle.getNativePtr(),
         isPrePainting, initDataNativePtr, read_only, processorName, initData, options,

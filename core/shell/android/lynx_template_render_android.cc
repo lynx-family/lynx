@@ -750,6 +750,7 @@ void LoadTemplateBundleByPreParsedData(JNIEnv* env, jclass jcaller, jlong ptr,
                                        jboolean readOnly, jstring processorName,
                                        jobject android_template_data,
                                        jint options, jobject j_timing_option) {
+  TRACE_EVENT(LYNX_TRACE_CATEGORY, ANDROID_LOAD_TEMPLATE_BUNDLE);
   std::string processor_name =
       JNIConvertHelper::ConvertToString(env, processorName);
   std::string url = JNIConvertHelper::ConvertToString(env, j_url);
@@ -761,6 +762,8 @@ void LoadTemplateBundleByPreParsedData(JNIEnv* env, jclass jcaller, jlong ptr,
   lynx::tasm::LynxTemplateBundle copied_bundle = *bundle;
 
   if (bundle->GetContainsElementTree()) {
+    TRACE_EVENT(LYNX_TRACE_CATEGORY,
+                ANDROID_LOAD_TEMPLATE_BUNDLE_CLONE_ELEMENT_TREE);
     // The Element Bundle cannot be reused for rendering and is disposable.
     // Therefore, a deep copy is needed here to ensure that the internal
     // rendering does not invalidate the element bundle passed in by the
