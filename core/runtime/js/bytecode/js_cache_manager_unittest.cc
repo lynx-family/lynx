@@ -1138,7 +1138,7 @@ TEST_F(JsCacheManagerTest, TryGetCacheWithGlobalCallback) {
 // once (synchronously). Before the fix, the task was both executed inline
 // and posted to the concurrent loop, running twice.
 TEST_F(JsCacheManagerTest, DoPostTaskRunsOnceOnWorker) {
-  auto &instance = QuickjsCacheManagerForTesting::GetInstance();
+  auto& instance = QuickjsCacheManagerForTesting::GetInstance();
   std::atomic<int> counter{0};
   fml::AutoResetWaitableEvent latch;
 
@@ -1165,7 +1165,7 @@ TEST_F(JsCacheManagerTest, DoPostTaskRunsOnceOnWorker) {
 // Same as above, but invoked from a non-worker thread: the task must be
 // posted to the concurrent loop and run exactly once.
 TEST_F(JsCacheManagerTest, DoPostTaskRunsOnceOffWorker) {
-  auto &instance = QuickjsCacheManagerForTesting::GetInstance();
+  auto& instance = QuickjsCacheManagerForTesting::GetInstance();
   std::atomic<int> counter{0};
 
   ASSERT_FALSE(base::TaskRunnerManufactor::IsOnConcurrentLoopWorker(
