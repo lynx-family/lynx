@@ -34,12 +34,53 @@
 #include "core/shell/testing/mock_native_facade.h"
 #include "core/shell/testing/mock_runner_manufactor.h"
 #include "core/template_bundle/lynx_template_bundle.h"
+#include "platform/embedder/public/capi/lynx_platform_view_capi.h"
 #include "third_party/googletest/googletest/include/gtest/gtest.h"
 
 namespace lynx {
 namespace shell {
 
 namespace {
+
+class AudioTestUIDelegate : public tasm::UIDelegate {
+ public:
+  std::unique_ptr<tasm::PaintingCtxPlatformImpl> CreatePaintingContext()
+      override {
+    return nullptr;
+  }
+  std::unique_ptr<tasm::LayoutCtxPlatformImpl> CreateLayoutContext() override {
+    return nullptr;
+  }
+  std::unique_ptr<tasm::PropBundleCreator> CreatePropBundleCreator() override {
+    return nullptr;
+  }
+  std::unique_ptr<runtime::NativeModuleFactory> GetCustomModuleFactory()
+      override {
+    return nullptr;
+  }
+  bool UsesLogicalPixels() const override { return false; }
+  void OnLynxCreate(const std::shared_ptr<ListEngineProxy>&,
+                    const std::shared_ptr<LynxEngineProxy>&,
+                    const std::shared_ptr<LynxRuntimeProxy>&,
+                    const std::shared_ptr<LynxLayoutProxy>&,
+                    const std::shared_ptr<PerfControllerProxy>&,
+                    const std::shared_ptr<EventTrackerProxy>&,
+                    const std::shared_ptr<pub::LynxResourceLoader>&,
+                    const fml::RefPtr<fml::TaskRunner>&,
+                    const fml::RefPtr<fml::TaskRunner>&, int32_t,
+                    bool) override {}
+
+  void SetAudioDownstreamCallback(AudioFrameCallback callback,
+                                  bool replace_playback) override {
+    callback_ = std::move(callback);
+    replace_playback_ = replace_playback;
+    ++settings_count_;
+  }
+
+  AudioFrameCallback callback_;
+  bool replace_playback_ = false;
+  int settings_count_ = 0;
+};
 
 class FrameRateTestPlatformInvoker : public TasmPlatformInvoker {
  public:
@@ -190,6 +231,79 @@ class LynxShellTest : public ::testing::Test {
   TasmMediator* tasm_mediator_ = nullptr;
   std::shared_ptr<fml::AutoResetWaitableEvent> arwe_;
 };
+
+TEST_F(LynxShellTest, AudioDownstreamCAPIDeliversFrameAndClearsCallback) {
+  AudioTestUIDelegate delegate;
+  int callback_count = 0;
+  auto callback = [](void* context, const int16_t* data, int32_t byte_length,
+                     int32_t samples, int32_t sample_rate, int32_t channels,
+                     int64_t timestamp_us) {
+    ++*static_cast<int*>(context);
+    EXPECT_EQ(data[0], -123);
+    EXPECT_EQ(byte_length, 4);
+    EXPECT_EQ(samples, 1);
+    EXPECT_EQ(sample_rate, 48000);
+    EXPECT_EQ(channels, 2);
+    EXPECT_EQ(timestamp_us, 1234567890123LL);
+  };
+  shell_->runners_.GetUITaskRunner()->PostSyncTask([&] {
+    shell_->SetPlatformUIDelegate(delegate);
+    lynx_view_set_audio_downstream_callback(
+        shell_.get(), callback, &callback_count,
+        kLynxAudioDownstreamModeReplacePlayback);
+    ASSERT_TRUE(delegate.callback_);
+    EXPECT_TRUE(delegate.replace_playback_);
+    const int16_t data[] = {-123, 456};
+    delegate.callback_(data, sizeof(data), 1, 48000, 2, 1234567890123LL);
+
+    lynx_view_set_audio_downstream_callback(
+        shell_.get(), callback, &callback_count,
+        kLynxAudioDownstreamModeKeepPlayback);
+    EXPECT_TRUE(delegate.callback_);
+    EXPECT_FALSE(delegate.replace_playback_);
+
+    lynx_view_set_audio_downstream_callback(
+        shell_.get(), nullptr, nullptr,
+        kLynxAudioDownstreamModeReplacePlayback);
+    EXPECT_FALSE(delegate.callback_);
+    EXPECT_FALSE(delegate.replace_playback_);
+    EXPECT_EQ(delegate.settings_count_, 3);
+  });
+  EXPECT_EQ(callback_count, 1);
+}
+
+TEST_F(LynxShellTest, AudioDownstreamCAPIIgnoresInvalidAccess) {
+  AudioTestUIDelegate delegate;
+  auto set_callback = [this] {
+    lynx_view_set_audio_downstream_callback(
+        shell_.get(), nullptr, nullptr, kLynxAudioDownstreamModeKeepPlayback);
+  };
+  lynx_view_set_audio_downstream_callback(nullptr, nullptr, nullptr,
+                                          kLynxAudioDownstreamModeKeepPlayback);
+  shell_->runners_.GetUITaskRunner()->PostSyncTask([&] { set_callback(); });
+  shell_->runners_.GetUITaskRunner()->PostSyncTask(
+      [&] { shell_->SetPlatformUIDelegate(delegate); });
+  EXPECT_FALSE(shell_->runners_.GetUITaskRunner()->RunsTasksOnCurrentThread());
+  set_callback();
+  EXPECT_EQ(delegate.settings_count_, 0);
+  shell_->runners_.GetUITaskRunner()->PostSyncTask([&] {
+    shell_->Destroy();
+    set_callback();
+  });
+  EXPECT_EQ(delegate.settings_count_, 0);
+}
+
+TEST_F(LynxShellTest, AudioDownstreamCAPIIgnoresExpiredDelegate) {
+  shell_->runners_.GetUITaskRunner()->PostSyncTask([&] {
+    {
+      AudioTestUIDelegate delegate;
+      shell_->SetPlatformUIDelegate(delegate);
+    }
+    EXPECT_TRUE(shell_->platform_ui_delegate_.expired());
+    lynx_view_set_audio_downstream_callback(
+        shell_.get(), nullptr, nullptr, kLynxAudioDownstreamModeKeepPlayback);
+  });
+}
 
 class LynxShellThreadModeTest
     : public ::testing::TestWithParam<base::ThreadStrategyForRendering> {

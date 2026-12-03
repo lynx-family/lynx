@@ -94,6 +94,8 @@ class UIDelegateClay : public UIDelegate {
     platform_view_ = std::move(platform_view);
   }
   void* GetPlatformViewSharedImageSink() override;
+  void SetAudioDownstreamCallback(AudioFrameCallback callback,
+                                  bool replace_playback) override;
 
   clay::ViewContext* GetViewContext() const { return view_context_; }
 
