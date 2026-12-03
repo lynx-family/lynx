@@ -15,6 +15,7 @@ typedef UIImage *_Nullable (^lynx_async_get_background_image_block_t)(void);
 
 FOUNDATION_EXPORT short const OVERFLOW_XY_VAL;
 FOUNDATION_EXPORT short const OVERFLOW_HIDDEN_VAL;
+@class LynxEventHandler;
 @class LynxGestureArenaManager;
 @class LynxSizeValue;
 @class LynxMeaningfulContentInfo;
@@ -100,6 +101,10 @@ FOUNDATION_EXPORT short const OVERFLOW_HIDDEN_VAL;
 // like containers whose logical root stays on the original Lynx tree while the real content view is
 // mounted under another native host.
 - (void)setTouchEventSourceView:(nullable UIView *)view;
+/** @cond */
+- (nullable LynxEventHandler *)touchEventHandler;
+// cspell:ignore endcond
+/** @endcond */
 
 - (BOOL)enableExposureUIMargin;
 

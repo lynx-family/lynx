@@ -3678,37 +3678,50 @@ public abstract class LynxBaseUI
 
   @Override
   public boolean blockNativeEvent(MotionEvent ev) {
-    boolean blockNativeEventAll = this.mBlockNativeEvent;
-    if (blockNativeEventAll) {
-      return true;
-    }
-    if (this.mBlockNativeEventAreas == null) {
-      return false;
+    if (!shouldCheckBlockNativeEventAreas()) {
+      return mBlockNativeEvent;
     }
 
-    boolean blockNativeEventThisPoint = false;
     Rect clientRect = getLynxContext().getUIBody().getBoundingClientRect();
     Rect viewRect = getBoundingClientRect();
     LynxTouchEvent.Point clientPoint = new LynxTouchEvent.Point(ev.getX(), ev.getY());
     LynxTouchEvent.Point viewPoint = clientPoint.convert(clientRect, viewRect);
+    return isInBlockNativeEventArea(
+        viewPoint.getX(), viewPoint.getY(), viewRect.width(), viewRect.height());
+  }
 
-    for (int i = 0; i < this.mBlockNativeEventAreas.size(); ++i) {
-      ArrayList<SizeValue> area = this.mBlockNativeEventAreas.get(i);
+  /** @cond */
+  @RestrictTo(RestrictTo.Scope.LIBRARY)
+  public boolean isBlockNativeEventEnabled() {
+    return mBlockNativeEvent;
+  }
+
+  @RestrictTo(RestrictTo.Scope.LIBRARY)
+  public boolean shouldCheckBlockNativeEventAreas() {
+    return !mBlockNativeEvent && mBlockNativeEventAreas != null;
+  }
+
+  @RestrictTo(RestrictTo.Scope.LIBRARY)
+  public boolean isInBlockNativeEventArea(float x, float y, int width, int height) {
+    if (mBlockNativeEventAreas == null) {
+      return false;
+    }
+    for (ArrayList<SizeValue> area : mBlockNativeEventAreas) {
       if (area != null && area.size() == 4) {
-        float left = area.get(0).convertToDevicePx(viewRect.right - viewRect.left);
-        float top = area.get(1).convertToDevicePx(viewRect.bottom - viewRect.top);
-        float right = left + area.get(2).convertToDevicePx(viewRect.right - viewRect.left);
-        float bottom = top + area.get(3).convertToDevicePx(viewRect.bottom - viewRect.top);
-        blockNativeEventThisPoint = viewPoint.getX() >= left && viewPoint.getX() < right
-            && viewPoint.getY() >= top && viewPoint.getY() < bottom;
-        if (blockNativeEventThisPoint) {
+        float left = area.get(0).convertToDevicePx(width);
+        float top = area.get(1).convertToDevicePx(height);
+        float right = left + area.get(2).convertToDevicePx(width);
+        float bottom = top + area.get(3).convertToDevicePx(height);
+        if (x >= left && x < right && y >= top && y < bottom) {
           LLog.i(TAG, "blocked this point!");
-          break;
+          return true;
         }
       }
     }
-    return blockNativeEventThisPoint;
+    return false;
   }
+  // cspell:ignore endcond
+  /** @endcond */
 
   @Override
   public boolean eventThrough(float x, float y) {

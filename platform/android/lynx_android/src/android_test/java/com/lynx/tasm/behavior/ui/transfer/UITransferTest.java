@@ -24,11 +24,16 @@ import static org.mockito.Mockito.when;
 
 import android.app.Application;
 import android.content.Context;
+import android.os.SystemClock;
 import android.util.DisplayMetrics;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import androidx.test.annotation.UiThreadTest;
 import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+import com.lynx.react.bridge.JavaOnlyArray;
 import com.lynx.react.bridge.JavaOnlyMap;
 import com.lynx.tasm.EventEmitter;
 import com.lynx.tasm.LynxEnv;
@@ -39,11 +44,15 @@ import com.lynx.tasm.behavior.LynxUIOwner;
 import com.lynx.tasm.behavior.TouchEventDispatcher;
 import com.lynx.tasm.behavior.shadow.MeasureMode;
 import com.lynx.tasm.behavior.shadow.ShadowNode;
+import com.lynx.tasm.behavior.ui.UIBody;
 import com.lynx.tasm.behavior.ui.UIExposure;
 import com.lynx.tasm.behavior.ui.UIGroup;
 import com.lynx.tasm.behavior.ui.view.AndroidView;
 import com.lynx.tasm.behavior.ui.view.UIView;
 import com.lynx.tasm.utils.DisplayMetricsHolder;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -111,6 +120,134 @@ public class UITransferTest {
     UITransfer transferUI = new UITransfer(lynxContext);
     transferUI.setSign(SIGN, "transfer-view");
     return transferUI;
+  }
+
+  private static class TouchInterceptParent extends FrameLayout {
+    final ArrayList<Boolean> requests = new ArrayList<>();
+
+    TouchInterceptParent(Context context) {
+      super(context);
+    }
+
+    boolean isInterceptDisallowed() {
+      return !requests.isEmpty() && requests.get(requests.size() - 1);
+    }
+
+    @Override
+    public void requestDisallowInterceptTouchEvent(boolean disallowIntercept) {
+      requests.add(disallowIntercept);
+      super.requestDisallowInterceptTouchEvent(disallowIntercept);
+    }
+  }
+
+  private UIBody createTouchTestPage(TestLynxContext context) {
+    UIBody page = new UIBody(context, new UIBody.UIBodyView(context));
+    context.setUIBody(page);
+    when(context.getLynxUIOwner().getRootUI()).thenReturn(page);
+    return page;
+  }
+
+  private boolean dispatchTouch(View target, long downTime, int action, float x, float y) {
+    MotionEvent event = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action, x, y, 0);
+    try {
+      return target.dispatchTouchEvent(event);
+    } finally {
+      event.recycle();
+    }
+  }
+
+  @Test
+  @UiThreadTest
+  public void wrapperArbitratesSlideAndBlockNativeEventInItsOwnHost() {
+    TestLynxContext context = createLynxContext(
+        mock(LynxView.class), mock(EventEmitter.class), mock(TouchEventDispatcher.class));
+    UIBody page = createTouchTestPage(context);
+    TouchInterceptParent pageParent = new TouchInterceptParent(context);
+    pageParent.addView(page.getView());
+    UITransfer transferUI = new UITransfer(context) {
+      @Override
+      public boolean blockNativeEvent(MotionEvent ev) {
+        throw new AssertionError("Transfer should read the block-native-event flag directly.");
+      }
+    };
+    transferUI.setSign(SIGN, "transfer-view");
+    transferUI.setConsumeSlideEvent(JavaOnlyArray.of(JavaOnlyArray.of(-10, 10)));
+    View wrapper = transferUI.getChildViewGroup();
+    TouchInterceptParent wrapperParent = new TouchInterceptParent(context);
+    wrapperParent.addView(wrapper);
+    wrapper.layout(40, 60, 340, 360);
+
+    long downTime = SystemClock.uptimeMillis();
+    assertTrue(dispatchTouch(wrapper, downTime, MotionEvent.ACTION_DOWN, 10, 10));
+    assertTrue(wrapperParent.isInterceptDisallowed());
+    assertTrue(dispatchTouch(wrapper, downTime, MotionEvent.ACTION_MOVE, 150, 10));
+    assertTrue(wrapperParent.isInterceptDisallowed());
+    int requestCount = wrapperParent.requests.size();
+    assertTrue(dispatchTouch(wrapper, downTime, MotionEvent.ACTION_MOVE, 11, 10));
+    assertTrue(dispatchTouch(wrapper, downTime, MotionEvent.ACTION_CANCEL, 11, 10));
+    assertEquals(requestCount, wrapperParent.requests.size());
+
+    for (boolean blockNativeEvent : new boolean[] {false, true}) {
+      transferUI.setBlockNativeEvent(blockNativeEvent);
+      wrapperParent.requests.clear();
+      downTime = SystemClock.uptimeMillis();
+      assertTrue(dispatchTouch(wrapper, downTime, MotionEvent.ACTION_DOWN, 10, 10));
+      assertTrue(wrapperParent.isInterceptDisallowed());
+      wrapperParent.requests.clear();
+      assertTrue(dispatchTouch(wrapper, downTime, MotionEvent.ACTION_MOVE, 10, 150));
+      assertEquals(blockNativeEvent ? Arrays.asList(true, false) : Collections.singletonList(false),
+          wrapperParent.requests);
+      dispatchTouch(wrapper, downTime, MotionEvent.ACTION_CANCEL, 10, 150);
+    }
+    assertTrue(pageParent.requests.isEmpty());
+  }
+
+  @Test
+  @UiThreadTest
+  public void wrapperRespectsThroughAndBlocksNativeEventsInItsLocalArea() {
+    TestLynxContext context = createLynxContext(
+        mock(LynxView.class), mock(EventEmitter.class), mock(TouchEventDispatcher.class));
+    createTouchTestPage(context);
+    UITransfer transferUI = createTransferUI(context);
+    UIView child = new UIView(context);
+    child.setSign(SIGN + 1, "view");
+    child.setLeft(15);
+    child.setTop(10);
+    child.setWidth(90);
+    child.setHeight(90);
+    transferUI.insertChild(child, 0);
+    ViewGroup wrapper = transferUI.getChildViewGroup();
+    wrapper.addView(child.getView(), new ViewGroup.LayoutParams(90, 90));
+    TouchInterceptParent parent = new TouchInterceptParent(context);
+    parent.addView(wrapper);
+    wrapper.layout(40, 60, 340, 360);
+
+    JavaOnlyArray areas = JavaOnlyArray.of(JavaOnlyArray.of("0px", "0px", "50%", "100%"));
+    transferUI.setBlockNativeEventAreas(JavaOnlyArray.of(areas).getDynamic(0));
+    long downTime = SystemClock.uptimeMillis();
+    assertTrue(dispatchTouch(wrapper, downTime, MotionEvent.ACTION_DOWN, 180, 20));
+    assertTrue(parent.requests.isEmpty());
+    dispatchTouch(wrapper, downTime, MotionEvent.ACTION_CANCEL, 180, 20);
+    parent.requests.clear();
+
+    downTime = SystemClock.uptimeMillis();
+    assertTrue(dispatchTouch(wrapper, downTime, MotionEvent.ACTION_DOWN, 120, 20));
+    assertEquals(Collections.singletonList(true), parent.requests);
+    dispatchTouch(wrapper, downTime, MotionEvent.ACTION_CANCEL, 120, 20);
+    parent.requests.clear();
+
+    transferUI.setBlockNativeEventAreas(null);
+    transferUI.setEventThrough(JavaOnlyArray.of(true).getDynamic(0));
+    downTime = SystemClock.uptimeMillis();
+    assertFalse(dispatchTouch(wrapper, downTime, MotionEvent.ACTION_DOWN, 120, 20));
+    assertFalse(dispatchTouch(wrapper, downTime, MotionEvent.ACTION_DOWN, 50, 20));
+    assertTrue(parent.requests.isEmpty());
+
+    child.setEventThrough(JavaOnlyArray.of(false).getDynamic(0));
+    child.setBlockNativeEventAreas(JavaOnlyArray.of(areas).getDynamic(0));
+    assertTrue(dispatchTouch(wrapper, downTime, MotionEvent.ACTION_DOWN, 50, 20));
+    assertEquals(Collections.singletonList(true), parent.requests);
+    dispatchTouch(wrapper, downTime, MotionEvent.ACTION_CANCEL, 50, 20);
   }
 
   @Test
