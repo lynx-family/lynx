@@ -698,8 +698,8 @@ std::optional<size_t> JSCRuntime::size(const Array& arr) {
   // that exceed uint32_t range before casting to size_t, since
   // static_cast<size_t>(double) on those is undefined behavior.
   const double len = size->getNumber();
-  if (!std::isfinite(len) || len < 0 ||
-      len > static_cast<double>(UINT32_MAX) || std::floor(len) != len) {
+  if (!std::isfinite(len) || len < 0 || len > static_cast<double>(UINT32_MAX) ||
+      std::floor(len) != len) {
     return std::nullopt;
   }
   return static_cast<size_t>(len);

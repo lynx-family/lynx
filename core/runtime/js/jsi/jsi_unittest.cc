@@ -401,7 +401,7 @@ TEST_P(JSITest, HostObjectTest) {
   // EXPECT_TRUE(cho.getHostObject<ConstantHostObject>(rt).get() != nullptr);
 
   struct SameRuntimeHostObject : HostObject {
-    explicit SameRuntimeHostObject(Runtime& rt) : rt_(rt){};
+    explicit SameRuntimeHostObject(Runtime& rt) : rt_(rt) {};
 
     Value get(Runtime* rt, const PropNameID& sym) override {
       EXPECT_EQ(rt, &rt_);
@@ -810,23 +810,23 @@ TEST_P(JSITest, ArraySizeWithMaliciousLengthGetter) {
         .call(rt);
   };
 
-  auto check_malicious_length = [this, &make_proxy_with_length](
-                                    const char* length_expr) {
-    auto proxy_value = make_proxy_with_length(length_expr);
-    ASSERT_TRUE(proxy_value->isObject());
-    auto proxy_obj = proxy_value->getObject(rt);
-    ASSERT_TRUE(proxy_obj.isArray(rt));
-    auto proxy_arr = proxy_obj.getArray(rt);
-    auto size = proxy_arr.size(rt);
-    if (size.has_value()) {
-      // V8 bypasses the getter for Proxy arrays and returns the target's
-      // length. Any other runtime that invokes the getter must have
-      // rejected the malicious value; a returned value here means the
-      // runtime did not invoke the getter.
-      EXPECT_EQ(size.value(), 3u);
-    }
-    // else: getter was invoked and correctly rejected with nullopt.
-  };
+  auto check_malicious_length =
+      [this, &make_proxy_with_length](const char* length_expr) {
+        auto proxy_value = make_proxy_with_length(length_expr);
+        ASSERT_TRUE(proxy_value->isObject());
+        auto proxy_obj = proxy_value->getObject(rt);
+        ASSERT_TRUE(proxy_obj.isArray(rt));
+        auto proxy_arr = proxy_obj.getArray(rt);
+        auto size = proxy_arr.size(rt);
+        if (size.has_value()) {
+          // V8 bypasses the getter for Proxy arrays and returns the target's
+          // length. Any other runtime that invokes the getter must have
+          // rejected the malicious value; a returned value here means the
+          // runtime did not invoke the getter.
+          EXPECT_EQ(size.value(), 3u);
+        }
+        // else: getter was invoked and correctly rejected with nullopt.
+      };
 
   // Negative length: must not be reinterpreted as a huge size_t.
   check_malicious_length("-1");
