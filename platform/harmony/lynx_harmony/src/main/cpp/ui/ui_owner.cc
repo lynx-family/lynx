@@ -20,6 +20,7 @@
 #include "base/include/float_comparison.h"
 #include "base/include/fml/time/time_delta.h"
 #include "base/include/platform/harmony/napi_util.h"
+#include "base/include/timer/time_utils.h"
 #include "base/trace/native/trace_event.h"
 #include "core/base/harmony/harmony_function_loader.h"
 #include "core/base/harmony/harmony_trace_event_def.h"
@@ -50,6 +51,30 @@
 namespace lynx {
 namespace tasm {
 namespace harmony {
+
+namespace {
+using PostFrameCallback = int32_t (*)(ArkUI_ContextHandle, void*,
+                                      void (*)(uint64_t, uint32_t, void*));
+
+PostFrameCallback GetPostFrameCallback() {
+  static const auto callback = []() {
+    auto* handle =
+        base::harmony::GetSharedObjectHandler(base::harmony::kAceNdkSoName);
+    return handle ? reinterpret_cast<PostFrameCallback>(
+                        dlsym(handle, "OH_ArkUI_PostFrameCallback"))
+                  : nullptr;
+  }();
+  return callback;
+}
+}  // namespace
+
+struct UIOwner::DrawEndTimingFrameState {
+  explicit DrawEndTimingFrameState(std::weak_ptr<LynxContext> context)
+      : context(std::move(context)) {}
+
+  std::weak_ptr<LynxContext> context;
+  std::vector<tasm::PipelineID> pending_pipeline_ids;
+};
 
 struct UIOwner::PositionChangeDispatchState {
   explicit PositionChangeDispatchState(UIOwner* owner) : owner(owner) {}
@@ -821,6 +846,7 @@ void UIOwner::PrepareForDestroy() {
   if (destroyed_) {
     return;
   }
+  draw_end_timing_frame_state_.reset();
   accessibility_exclusive_.clear();
   for (const auto& entry : ui_holder_) {
     entry.second->DestroyForegroundFilter();
@@ -856,6 +882,7 @@ void UIOwner::PrepareForDestroy() {
 }
 
 UIOwner::~UIOwner() {
+  draw_end_timing_frame_state_.reset();
   if (position_change_dispatch_state_) {
     position_change_dispatch_state_->owner = nullptr;
     position_change_dispatch_state_->pending = false;
@@ -2202,9 +2229,57 @@ int UIOwner::GetJSNodeType(int sign, const std::string& tag) const {
   return result;
 }
 
+void UIOwner::OnNativeTimingFrame(uint64_t, uint32_t, void* data) {
+  std::unique_ptr<std::weak_ptr<DrawEndTimingFrameState>> callback_state(
+      static_cast<std::weak_ptr<DrawEndTimingFrameState>*>(data));
+  auto state = callback_state->lock();
+  auto context = state ? state->context.lock() : nullptr;
+  if (!context) {
+    return;
+  }
+  const auto timestamp_us = base::CurrentSystemTimeMicroseconds();
+  auto& pipelines = state->pending_pipeline_ids;
+  for (const auto& pipeline_id : pipelines) {
+    context->MarkPaintEndTiming(pipeline_id, timestamp_us);
+  }
+  pipelines.clear();
+}
+
 void UIOwner::PostDrawEndTimingFrameCallback(
-    const tasm::PipelineID& pipeline_id) const {
+    const tasm::PipelineID& pipeline_id) {
   if (!env_) {
+    if (destroyed_ || !context_ || !ark_ui_context_) {
+      return;
+    }
+    auto post_frame_callback = GetPostFrameCallback();
+    if (!post_frame_callback) {
+      LOGW("Native frame timing requires ArkUI API 18.");
+      return;
+    }
+    if (!draw_end_timing_frame_state_) {
+      draw_end_timing_frame_state_ =
+          std::make_shared<DrawEndTimingFrameState>(context_);
+    }
+    auto& pipelines = draw_end_timing_frame_state_->pending_pipeline_ids;
+    if (std::find(pipelines.begin(), pipelines.end(), pipeline_id) !=
+        pipelines.end()) {
+      return;
+    }
+    pipelines.push_back(pipeline_id);
+    if (pipelines.size() > 1) {
+      return;
+    }
+    auto callback_state =
+        std::make_unique<std::weak_ptr<DrawEndTimingFrameState>>(
+            draw_end_timing_frame_state_);
+    auto result = post_frame_callback(ark_ui_context_, callback_state.get(),
+                                      OnNativeTimingFrame);
+    if (result != 0) {
+      pipelines.clear();
+      LOGW("Failed to post native ArkUI frame timing callback: " << result);
+    } else {
+      callback_state.release();
+    }
     return;
   }
   base::NapiHandleScope scope(env_);

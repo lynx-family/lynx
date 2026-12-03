@@ -370,6 +370,8 @@ class LynxContext : public std::enable_shared_from_this<LynxContext> {
       const fml::RefPtr<fml::TaskRunner>& ui_task_runner,
       const fml::RefPtr<fml::TaskRunner>& layout_task_runner,
       bool is_embedded_mode = false);
+  void MarkPaintEndTiming(const PipelineID& pipeline_id,
+                          uint64_t timestamp_us) const;
   void PostTaskOnUIThread(base::closure task) const;
 
   // The task will run immediately if on main thread, or it will post to ui task
