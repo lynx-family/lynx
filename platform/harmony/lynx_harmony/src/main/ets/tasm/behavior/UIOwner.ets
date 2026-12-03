@@ -3,7 +3,7 @@
 // LICENSE file in the root directory of this source tree.
 
 import lynx, { NativeContent } from 'liblynx.so';
-import { UIContext, window } from '@kit.ArkUI';
+import { FrameCallback, UIContext, window } from '@kit.ArkUI';
 import { ForegroundFilterHost } from './ForegroundFilterHost';
 import { BehaviorRegistryMap, NodeType } from './Behavior';
 import { NodeContent } from '@ohos.arkui.node';
@@ -15,6 +15,50 @@ import { DrawEndTimingFrameCallback } from '../performance/DrawEndTimingFrameCal
 import { PerformanceController } from '../performance/PerformanceController';
 import { LynxResourceLoadInfo, LynxViewClient } from '../LynxViewClient';
 import { FrameHost } from './frame/FrameHost';
+
+const ANIMATION_FRAME_TIMEOUT_MS = 250;
+
+class AnimationFrameCallback extends FrameCallback {
+  private callback?: (frameTimeNanos: number) => void;
+  private timeoutId?: number;
+  private readonly pending: Set<AnimationFrameCallback>;
+
+  constructor(callback: (frameTimeNanos: number) => void, pending: Set<AnimationFrameCallback>) {
+    super();
+    this.callback = callback;
+    this.pending = pending;
+  }
+
+  onFrame(frameTimeNanos: number): void {
+    this.complete(frameTimeNanos);
+  }
+
+  startTimeout(): void {
+    if (this.callback && this.timeoutId === undefined) {
+      // A zero timestamp reports a missing frame to the native requester.
+      this.timeoutId = setTimeout(() => this.complete(0), ANIMATION_FRAME_TIMEOUT_MS);
+    }
+  }
+
+  stopTimeout(): void {
+    if (this.timeoutId !== undefined) {
+      clearTimeout(this.timeoutId);
+      this.timeoutId = undefined;
+    }
+  }
+
+  cancel(): void {
+    this.stopTimeout();
+    this.pending.delete(this);
+    this.callback = undefined;
+  }
+
+  private complete(frameTimeNanos: number): void {
+    const callback = this.callback;
+    this.cancel();
+    callback?.(frameTimeNanos);
+  }
+}
 
 export class UIOwner {
   native: lynx.UIOwner;
@@ -28,6 +72,8 @@ export class UIOwner {
   private clients?: LynxViewClient[];
   private rawInputEnabled: boolean = false;
   private rawInputEnabledListener?: (enabled: boolean) => void;
+  private readonly pendingAnimationFrames = new Set<AnimationFrameCallback>();
+  private isForeground: boolean = true;
 
   constructor(behaviors: BehaviorRegistryMap, uiContext: UIContext, lynxContext: LynxContext,
     perfCollector: PerformanceController) {
@@ -73,6 +119,23 @@ export class UIOwner {
 
   postDrawEndTimingFrameCallback(pipelineId:string) {
     this.uiContext?.postFrameCallback(new DrawEndTimingFrameCallback(this.perfController, pipelineId));
+  }
+
+  postAnimationFrameCallback(callback: (frameTimeNanos: number) => void): void {
+    const request = new AnimationFrameCallback(callback, this.pendingAnimationFrames);
+    this.pendingAnimationFrames.add(request);
+    let registered = false;
+    try {
+      this.uiContext.postFrameCallback(request);
+      registered = true;
+    } finally {
+      if (!registered) {
+        request.cancel();
+      }
+    }
+    if (this.isForeground) {
+      request.startTimeout();
+    }
   }
 
   getId(): string {
@@ -161,6 +224,7 @@ export class UIOwner {
   }
 
   destroy() {
+    this.pendingAnimationFrames.forEach(request => request.cancel());
     this.setAvoidKeyboardListener(undefined);
     this.setRawInputEnabledListener(undefined);
     this.native.destroy(this.id);
@@ -198,10 +262,14 @@ export class UIOwner {
   }
 
   public onEnterForeground(): void {
+    this.isForeground = true;
+    this.pendingAnimationFrames.forEach(request => request.startTimeout());
     this.native.onEnterForeground();
   }
 
   public onEnterBackground(): void {
+    this.isForeground = false;
+    this.pendingAnimationFrames.forEach(request => request.stopTimeout());
     this.native.onEnterBackground();
   }
 

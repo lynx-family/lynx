@@ -81,8 +81,7 @@ class ElementDelegate {
   virtual bool IsAttachToElementManager() const { return true; }
   virtual void MarkTiming(ListTiming flag) {}
   virtual void RequestNextFrame() {}
-  // Returns the page monitor using host-provided VSync. A null result lets
-  // the animator create its default platform monitor.
+  // Returns the page's override for the list animator's default monitor.
   virtual std::shared_ptr<base::VSyncMonitor> GetCustomVSyncMonitor() const {
     return nullptr;
   }

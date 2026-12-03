@@ -380,7 +380,11 @@ std::shared_ptr<base::VSyncMonitor> ListMediator::GetCustomVSyncMonitor()
     const {
   auto* manager = list_element_->element_manager();
   auto monitor = manager ? manager->vsync_monitor() : nullptr;
-  return monitor && monitor->UsesCustomVSync() ? monitor : nullptr;
+  if (monitor &&
+      (manager->UsesPageVSyncMonitor() || monitor->UsesCustomVSync())) {
+    return monitor;
+  }
+  return nullptr;
 }
 
 void ListMediator::CheckZIndex(

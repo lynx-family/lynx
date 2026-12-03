@@ -104,8 +104,6 @@ class CountingTickElement : public ViewElement {
   fml::TimePoint last_element_tick_time{fml::TimePoint::Min()};
 };
 
-}  // namespace
-
 class TestVSyncMonitor : public base::VSyncMonitor {
  public:
   TestVSyncMonitor() = default;
@@ -127,6 +125,8 @@ class TestVSyncMonitor : public base::VSyncMonitor {
  private:
   int64_t current_ = kFrameDuration;
 };
+
+}  // namespace
 
 static constexpr int32_t kWidth = 1080;
 static constexpr int32_t kHeight = 1920;
