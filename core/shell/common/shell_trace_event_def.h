@@ -20,6 +20,11 @@ inline constexpr const char* const LYNX_ENGINE_LOAD_TEMPLATE =
  */
 inline constexpr const char* const LYNX_ENGINE_LOAD_TEMPLATE_BUNDLE =
     "LynxEngine::LoadTemplateBundle";
+inline constexpr const char* const ANDROID_LOAD_TEMPLATE_BUNDLE =
+    "LynxTemplateRenderAndroid::LoadTemplateBundleByPreParsedData";
+inline constexpr const char* const
+    ANDROID_LOAD_TEMPLATE_BUNDLE_CLONE_ELEMENT_TREE =
+        "LynxTemplateRenderAndroid::CloneElementTree";
 
 inline constexpr const char* const LYNX_ENGINE_DESTRUCTOR =
     "LynxEngine::~LynxEngine";
