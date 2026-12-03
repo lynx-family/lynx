@@ -837,6 +837,17 @@ class ElementManager : public LayoutScheduler::LayoutSchedulerImpl {
       dirty_stacking_contexts_.erase(it);
   }
 
+  void InsertDirtyRestackingFragment(BaseElementContainer *fragment) {
+    dirty_restacking_fragments_.insert(fragment);
+  }
+
+  void RemoveDirtyRestackingFragment(BaseElementContainer *fragment) {
+    auto it = dirty_restacking_fragments_.find(fragment);
+    if (it != dirty_restacking_fragments_.end()) {
+      dirty_restacking_fragments_.erase(it);
+    }
+  }
+
   std::string GetTargetSdkVersion() {
     return config_ ? config_->GetTargetSDKVersion() : "";
   }
@@ -1215,6 +1226,10 @@ class ElementManager : public LayoutScheduler::LayoutSchedulerImpl {
 
   void SetFiberPageElement(const fml::RefPtr<PageElement> &page) {
     if (fiber_page_) {
+      if (auto *container = fiber_page_->element_container()) {
+        RemoveDirtyContext(container);
+        RemoveDirtyRestackingFragment(container);
+      }
       fiber_page_->set_will_destroy(true);
       node_manager()->Erase(fiber_page_->impl_id());
     }
@@ -1612,6 +1627,8 @@ class ElementManager : public LayoutScheduler::LayoutSchedulerImpl {
   std::shared_ptr<tasm::PropBundleCreator> prop_bundle_creator_ =
       std::make_shared<lynx::tasm::PropBundleCreatorDefault>();
 
+  base::InlineLinearFlatSet<BaseElementContainer *, 4>
+      dirty_restacking_fragments_;
   base::InlineLinearFlatSet<BaseElementContainer *, 4> dirty_stacking_contexts_;
 
   // TODO(yuyang), check this
