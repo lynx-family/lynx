@@ -1589,6 +1589,15 @@ LYNX_UI_METHOD(boundingClientRect) {
   _touchEventSourceView = view;
 }
 
+- (LynxEventHandler*)touchEventHandler {
+  // TODO: Use the overlay container's event handler for the overlay subtree.
+  LynxUI* parent = self.parent;
+  if (parent != nil && parent.context == self.context) {
+    return [parent touchEventHandler];
+  }
+  return self.context.eventHandler;
+}
+
 // TODO(zhixuan): Deprecated API, remove me.
 LYNX_UI_METHOD(requestUIInfo) {
   NSMutableDictionary* dict = [[NSMutableDictionary alloc] init];
@@ -3188,7 +3197,7 @@ LYNX_PROP_DEFINE("consume-slide-event", setConsumeSlideEvent, NSArray*) {
   }
   if ([_angleArray count] > 0) {
     [self.nodeReadyBlockArray addObject:^(LynxUI* ui) {
-      [ui.context.eventHandler needCheckConsumeSlideEvent];
+      [[ui touchEventHandler] needCheckConsumeSlideEvent];
     }];
   }
 }
@@ -3498,8 +3507,9 @@ LYNX_PROP_DEFINE("ios-pan-intercept-view-tag", setIosPanInterceptViewTag, NSInte
   if (!_blockNativeEventAreas) {
     return NO;
   }
-  CGPoint p = [gestureRecognizer locationInView:self.view];
-  CGSize size = self.view.bounds.size;
+  UIView* touchView = self.touchEventSourceView ?: self.view;
+  CGPoint p = [gestureRecognizer locationInView:touchView];
+  CGSize size = touchView.bounds.size;
 
   __block BOOL blockNativeEventThisPoint = NO;
   [_blockNativeEventAreas enumerateObjectsUsingBlock:^(NSArray<LynxSizeValue*>* _Nonnull obj,
