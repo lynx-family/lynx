@@ -283,6 +283,26 @@ TEST(CSSUtils, SplitClasses) {
 
   EXPECT_TRUE(out3.size() == 1);
   EXPECT_TRUE(out3[0] == "dark");
+
+  const char* input4 = "\t\r\n\f dark\t\rblue\n\fblack \t\r\n\f";
+  ClassList out4 = SplitClasses(input4, strlen(input4));
+
+  ASSERT_EQ(out4.size(), 3u);
+  EXPECT_EQ(out4[0], "dark");
+  EXPECT_EQ(out4[1], "blue");
+  EXPECT_EQ(out4[2], "black");
+
+  const char* input5 = "dark\vblue";
+  ClassList out5 = SplitClasses(input5, strlen(input5));
+
+  ASSERT_EQ(out5.size(), 1u);
+  EXPECT_EQ(out5[0], "dark\vblue");
+
+  const char input6[] = "dark\0blue";
+  ClassList out6 = SplitClasses(input6, sizeof(input6) - 1);
+
+  ASSERT_EQ(out6.size(), 1u);
+  EXPECT_EQ(out6[0], base::String("dark\0blue", 9));
 }
 
 TEST(CSSUtils, StripImportant) {
