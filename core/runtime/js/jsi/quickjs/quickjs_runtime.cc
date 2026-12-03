@@ -4,6 +4,7 @@
 
 #include "core/runtime/js/jsi/quickjs/quickjs_runtime.h"
 
+#include <cmath>
 #include <cstdint>
 #include <limits>
 #include <random>
@@ -801,12 +802,15 @@ std::optional<size_t> QuickjsRuntime::size(const Array &array) {
   if (!LEPUS_IsNumber(jsLength)) {
     return std::nullopt;
   }
-  int64_t len = 0;
-  if (LEPUS_ToInt64(context_->getContext(), &len, jsLength) != 0 ||
-      len < 0 || len > static_cast<int64_t>(UINT32_MAX)) {
+  // Use ToFloat64 + floor to reject non-integer doubles like 1.5, which
+  // LEPUS_ToInt64 would silently truncate to 1.
+  double dlen = 0;
+  if (LEPUS_ToFloat64(context_->getContext(), &dlen, jsLength) != 0 ||
+      !std::isfinite(dlen) || dlen < 0 ||
+      dlen > static_cast<double>(UINT32_MAX) || std::floor(dlen) != dlen) {
     return std::nullopt;
   }
-  return static_cast<size_t>(len);
+  return static_cast<size_t>(dlen);
 }
 
 size_t QuickjsRuntime::size(const ArrayBuffer &buffer) {
