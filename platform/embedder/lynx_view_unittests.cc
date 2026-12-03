@@ -14,6 +14,8 @@
 
 #include "base/include/fml/message_loop.h"
 #include "core/base/threading/task_runner_manufactor.h"
+#include "core/public/lynx_resource_loader.h"
+#include "core/public/vsync_monitor_platform_impl.h"
 #include "core/renderer/events/closure_event_listener.h"
 #include "core/runtime/js/jsi/jsi.h"
 #include "core/runtime/js/runtime_constant.h"
@@ -35,6 +37,26 @@
 #include "third_party/jsoncpp/include/json/json.h"
 
 namespace {
+
+class IdleVSyncSource : public lynx::base::VSyncMonitorPlatformImpl {
+ public:
+  void RequestVSync(Callback) override {}
+};
+
+class PreloadTestResourceLoader : public lynx::pub::LynxResourceLoader {
+ protected:
+  void LoadResourceInternal(
+      const lynx::pub::LynxResourceRequest& request,
+      lynx::base::MoveOnlyClosure<void, lynx::pub::LynxResourceResponse&>
+          callback) override {
+    const std::string source = request.url == "test://preload.js"
+                                   ? "globalThis.__preload_reset_test = 42;"
+                                   : "void 0;";
+    lynx::pub::LynxResourceResponse response;
+    response.data.assign(source.begin(), source.end());
+    callback(response);
+  }
+};
 
 class InspectableTemplateRenderer
     : public lynx::embedder::LynxTemplateRenderer {
@@ -407,6 +429,8 @@ TEST_F(LynxViewTest, AttachesPrefetchedRuntimeOnlyToInitialShell) {
   auto group =
       std::make_shared<lynx::pub::LynxGroup>("prewarm", LYNX_SINGLE_GROUP);
   group->SetEnableJSGroupThread(true);
+  group->SetJSGroupThreadName("prefetch-thread");
+  EXPECT_EQ(group->GetJSGroupThreadName(), "prefetch-thread");
   group->SetPreloadJSPaths({"test://preload.js"});
   builder.SetLynxGroup(group)
       .SetScreenSize(320, 480, 1)
@@ -437,6 +461,8 @@ TEST_F(LynxViewTest, AttachesPrefetchedRuntimeOnlyToInitialShell) {
   lynx_generic_resource_fetcher_release(fetcher);
   ASSERT_NE(runtime, nullptr);
   auto actor = runtime->standalone->GetRuntimeActor();
+  EXPECT_EQ(actor->GetRunner(),
+            lynx::base::TaskRunnerManufactor::GetJSRunner("prefetch-thread"));
   auto id = runtime->standalone->GetRuntimeId();
   actor->ActSync([](auto& bts) {
     EXPECT_EQ(bts->GetDelegate()->CreatePropBundle(), nullptr);
@@ -507,6 +533,41 @@ TEST_F(LynxViewTest, ResetPreservesEmbeddedMode) {
   renderer.Reset();
   EXPECT_EQ(renderer.shell()->GetPageOptions().GetEmbeddedMode(),
             lynx::tasm::EMBEDDED_MODE_ALL);
+}
+
+TEST_F(LynxViewTest, ResetReevaluatesPreloadScripts) {
+  lynx::pub::LynxView::Builder builder;
+  lynx::embedder::TestLynxUIRenderer ui_renderer(builder.Impl());
+  InspectableTemplateRenderer::Settings settings;
+  settings.screen_size = {320, 480};
+  settings.viewport_size = {320, 480};
+  settings.preload_js_paths = {"test://preload.js"};
+  settings.use_quickjs = true;
+  settings.resource_loader = std::make_shared<PreloadTestResourceLoader>();
+  settings.vsync_monitor_platform_impl = std::make_shared<IdleVSyncSource>();
+  {
+    InspectableTemplateRenderer renderer(settings, ui_renderer.GetUIDelegate(),
+                                         nullptr, nullptr);
+    auto expect_preload = [&renderer](const char* phase) {
+      auto actor = renderer.shell()->GetRuntimeActor();
+      ASSERT_NE(actor, nullptr) << phase;
+      actor->ActSync([phase](auto& bts) {
+        SCOPED_TRACE(phase);
+        auto* runtime = bts->GetJSRuntimeWeak().Lock();
+        ASSERT_NE(runtime, nullptr);
+        lynx::runtime::js::Scope scope(*runtime);
+        auto marker =
+            runtime->global().getProperty(*runtime, "__preload_reset_test");
+        ASSERT_TRUE(marker && marker->isNumber());
+        EXPECT_EQ(marker->getNumber(), 42);
+      });
+    };
+    renderer.Initialize();
+    expect_preload("initial runtime");
+    renderer.Reset(true);
+    expect_preload("reset runtime");
+  }
+  lynx::base::TaskRunnerManufactor::GetJSRunner("")->PostSyncTask([] {});
 }
 
 TEST_F(LynxViewTest, DisabledJSInitializesMTSWithoutBTS) {

@@ -225,6 +225,7 @@ LYNX_EXTERN_C lynx_view_t* lynx_view_create(lynx_view_builder_t* builder,
   if (builder->group) {
     settings.group_id = builder->group->id;
     settings.enable_js_group_thread = builder->group->enable_js_group_thread;
+    settings.js_group_thread_name = builder->group->js_group_thread_name;
     settings.preload_js_paths = builder->group->preload_js_paths;
     settings.white_board = builder->group->white_board;
   }
@@ -401,8 +402,11 @@ LYNX_EXTERN_C lynx_background_runtime_t* lynx_background_runtime_create(
   auto modules = std::make_shared<lynx::runtime::js::LynxModuleManager>();
   const lynx_group_t default_group{.id = LYNX_SINGLE_GROUP};
   const auto& config = group ? *group : default_group;
+  const auto& thread_name = config.js_group_thread_name.empty()
+                                ? config.id
+                                : config.js_group_thread_name;
   auto standalone = lynx::shell::BTSRuntimeStandalone::InitRuntimeStandalone(
-      config.enable_js_group_thread ? config.id : "", config.id,
+      config.enable_js_group_thread ? thread_name : "", config.id,
       std::make_unique<lynx::shell::NativeFacadeEmptyImpl>(), nullptr, loader,
       modules, nullptr, config.white_board,
       [&modules](const auto& actor, const auto& facade) {
