@@ -1023,7 +1023,7 @@ void LynxShell::RegisterNotificationCallbacks() {
                // existed before the trace started.
                if (this->perf_controller_actor_) {
                  this->perf_controller_actor_->ActAsync([](auto& performance) {
-                   performance->GetMemoryMonitor().ReportMemoryUsage(true);
+                   performance->GetMemoryMonitor().OnTraceBegin();
                  });
                }
 
