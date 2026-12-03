@@ -220,6 +220,10 @@ class MemoryMonitor {
   // Refresh at 16ms while tracing, otherwise at 60s, and emit trace counters
   // when tracing is active.
   void ReportMemoryUsage(bool force_report = false, bool is_exit = false);
+#if ENABLE_TRACE_PERFETTO
+  // Re-emit metadata and memory usage for this page in a new trace.
+  void OnTraceBegin();
+#endif
   static bool ReachesThreshold(size_t bytes, uint32_t threshold_mb) {
     return threshold_mb && bytes >= uint64_t{threshold_mb} * 1024 * 1024;
   }

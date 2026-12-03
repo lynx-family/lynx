@@ -11,7 +11,9 @@ namespace performance {
 std::string NormalizeMemoryPageUrl(const std::string& url) { return url; }
 
 #if ENABLE_TRACE_PERFETTO
-void AddMemoryPageResourceTraceArgs(int32_t, perfetto::TrackEvent&) {}
+bool AddMemoryPageResourceTraceArgs(int32_t, perfetto::TrackEvent&) {
+  return true;
+}
 #endif
 
 }  // namespace performance

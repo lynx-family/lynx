@@ -360,6 +360,17 @@ void MemoryMonitor::ReportHighMemoryEvent(const lepus::Value& event) {
                                      reinterpret_cast<intptr_t>(&event));
 }
 
+#if ENABLE_TRACE_PERFETTO
+void MemoryMonitor::OnTraceBegin() {
+  if (auto* state = global_->GetInstanceState(instance_id_);
+      state && !state->destroyed) {
+    state->page_metadata_trace_complete = false;
+    GlobalMemoryMonitor::TracePageMetadata(instance_id_, *state, "trace_begin");
+  }
+  ReportMemoryUsage(true);
+}
+#endif
+
 void MemoryMonitor::ReportMemoryUsage(bool force_report, bool is_exit) {
   bool tracing = false;
 #if ENABLE_TRACE_PERFETTO
@@ -564,7 +575,7 @@ void MemoryMonitor::AddEarlySummary(report::MoveOnlyEvent& event,
 }
 
 void MemoryMonitor::ReportScheduled(size_t index, int64_t now_ms) {
-  const auto* state = global_->GetInstanceState(instance_id_);
+  auto* state = global_->GetInstanceState(instance_id_);
   if (!state || state->destroyed) {
     // Untracked pages can already be erased by the single exit notification.
     // Stop rather than treating a missing page as eligible for more samples.
@@ -572,6 +583,10 @@ void MemoryMonitor::ReportScheduled(size_t index, int64_t now_ms) {
     next_sample_ = kPageMemoryOffsetsMs.size();
     return;
   }
+#if ENABLE_TRACE_PERFETTO
+  GlobalMemoryMonitor::TracePageMetadata(
+      instance_id_, *state, index == 0 ? "first_load" : "scheduled");
+#endif
   const auto usage = RefreshMemoryUsage();
   if (index < kEarlyMemorySampleCount && !summary_published_) {
     ObserveEarly(usage, static_cast<int>(index));
