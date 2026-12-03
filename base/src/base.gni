@@ -10,6 +10,12 @@ declare_args() {
   # If true, symbols decorated with `BASE_EXPORT` are exported.
   # Otherwise, no symbols from this library are exported.
   base_export_symbols = true
+
+  # Whether fml::ConcurrentMessageLoop can run its tasks on the system
+  # backend, which is FFRT on HarmonyOS. It only takes effect on platforms
+  # that have a system backend. When it is false, that backend and its
+  # dependency are left out of the build.
+  enable_system_concurrent_loop_backend = true
 }
 
 base_configs = rebase_path([ ":base_private_config" ])

@@ -61,6 +61,7 @@ base_core_public_headers_list = [
   "flex_optional.h",
   "float_comparison.h",
   "fml/concurrent_message_loop.h",
+  "fml/concurrent_message_loop_backend.h",
   "fml/cpu_affinity.h",
   "fml/delayed_task.h",
   "fml/eintr_wrapper.h",
