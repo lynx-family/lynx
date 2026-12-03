@@ -216,9 +216,13 @@ void LynxTemplateRenderer::CreateShell(
     shell_option.enable_js_group_thread_ =
         !shell_option.js_group_thread_name_.empty();
   } else {
-    shell_option.js_group_thread_name_ =
-        settings_.enable_js_group_thread ? settings_.group_id : "";
     shell_option.enable_js_group_thread_ = settings_.enable_js_group_thread;
+    if (settings_.enable_js_group_thread) {
+      shell_option.js_group_thread_name_ =
+          settings_.js_group_thread_name.empty()
+              ? settings_.group_id
+              : settings_.js_group_thread_name;
+    }
   }
   shell_option.enable_js_ = settings_.enable_js;
   shell_option.page_options_.SetEmbeddedMode(settings_.embedded_mode);
@@ -308,7 +312,7 @@ void LynxTemplateRenderer::CreateShell(
           false, settings_.use_quickjs, false, settings_.enable_bytecode);
       shell_->InitRuntime(settings_.group_id, settings_.resource_loader,
                           module_manager_, std::move(on_runtime_actor_created),
-                          std::move(settings_.preload_js_paths), runtime_flags,
+                          settings_.preload_js_paths, runtime_flags,
                           settings_.bytecode_source_url,
                           settings_.vsync_monitor_platform_impl);
     }

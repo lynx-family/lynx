@@ -34,6 +34,11 @@ LYNX_CAPI_EXPORT void lynx_group_set_preload_js_paths(lynx_group_t*,
 LYNX_CAPI_EXPORT void lynx_group_set_enable_js_group_thread(lynx_group_t*,
                                                             int enable);
 
+// Copies the name. NULL or empty uses the group ID.
+// Match thread settings across views sharing a JS context.
+LYNX_CAPI_EXPORT void lynx_group_set_js_group_thread_name(lynx_group_t* group,
+                                                          const char* name);
+
 // Enables or disables the shared white board for a lynx group. When enabled,
 // Lynx views in the same group share one white board instance.
 LYNX_CAPI_EXPORT void lynx_group_set_enable_white_board(lynx_group_t*,

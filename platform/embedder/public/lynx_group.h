@@ -38,6 +38,16 @@ class LynxGroup {
 
   bool EnableWhiteBoard() const { return enable_white_board_; }
 
+  const std::string& GetJSGroupThreadName() const {
+    return js_group_thread_name_;
+  }
+
+  // An empty name uses the group ID.
+  void SetJSGroupThreadName(std::string name) {
+    js_group_thread_name_ = std::move(name);
+    lynx_group_set_js_group_thread_name(group_, js_group_thread_name_.c_str());
+  }
+
   void SetEnableJSGroupThread(bool enable) {
     enable_js_group_thread_ = enable;
     lynx_group_set_enable_js_group_thread(group_, enable);
@@ -68,6 +78,7 @@ class LynxGroup {
   std::string name_;
   std::string id_;
   std::vector<std::string> preload_js_paths_;
+  std::string js_group_thread_name_;
   bool enable_js_group_thread_ = false;
   bool enable_white_board_ = false;
 };
