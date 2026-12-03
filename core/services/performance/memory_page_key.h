@@ -19,8 +19,8 @@ namespace performance {
 std::string NormalizeMemoryPageUrl(const std::string& url);
 
 #if ENABLE_TRACE_PERFETTO
-// Adds host-specific resource identity to the first-load trace event.
-void AddMemoryPageResourceTraceArgs(int32_t id, perfetto::TrackEvent& event);
+// Returns true when every supported resource field has a nonempty value.
+bool AddMemoryPageResourceTraceArgs(int32_t id, perfetto::TrackEvent& event);
 #endif
 
 }  // namespace performance
