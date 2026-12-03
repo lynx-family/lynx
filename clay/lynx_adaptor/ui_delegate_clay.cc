@@ -48,6 +48,14 @@ void* UIDelegateClay::GetPlatformViewSharedImageSink() {
   return view ? view->GetAttachedSharedImageSink().get() : nullptr;
 }
 
+void UIDelegateClay::SetAudioDownstreamCallback(AudioFrameCallback callback,
+                                                bool replace_playback) {
+  if (view_context_) {
+    view_context_->SetAudioDownstreamCallback(std::move(callback),
+                                              replace_playback);
+  }
+}
+
 std::unique_ptr<PaintingCtxPlatformImpl>
 UIDelegateClay::CreatePaintingContext() {
   auto painting_context = std::make_unique<PaintingContextClay>(view_context_);
