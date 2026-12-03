@@ -7,6 +7,7 @@
 
 #include <stdint.h>
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <set>
@@ -86,6 +87,14 @@ class FrameObserver {
 
 class ViewContext : public std::enable_shared_from_this<ViewContext> {
  public:
+  using AudioFrameCallback = std::function<void(
+      const int16_t* data, int32_t byte_length, int32_t samples,
+      int32_t sample_rate, int32_t channels, int64_t timestamp_us)>;
+
+  // Optional Canvas audio support, configured on the UI thread.
+  virtual void SetAudioDownstreamCallback(AudioFrameCallback callback,
+                                          bool replace_playback) {}
+
   // The '#' in `id_selector` should not by passed.
   static BaseView* FindViewByIdSelector(std::string_view id_selector,
                                         BaseView* root);

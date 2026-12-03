@@ -87,7 +87,7 @@ if (!enable_unittests) {
   ]
 }
 
-if (is_android || is_ios) {
+if (is_android || is_ios || enable_unittests) {
   shell_shared_sources += [ "lynx_platform_view_capi.cc" ]
 }
 
