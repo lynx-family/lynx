@@ -1845,7 +1845,7 @@ class Element : public lepus::RefCounted,
   void DidParallelFlushAsRoot(PerfStatistic& stats);
   void OnParallelFlushAsRoot(PerfStatistic& stats);
   void PrepareAndGenerateChildrenActions();
-  void ResolveCSSStyles(StyleMap& parsed_styles,
+  bool ResolveCSSStyles(StyleMap& parsed_styles,
                         base::InlineVector<CSSPropertyID, 16>& reset_style_ids,
                         bool& need_update,
                         bool& force_use_current_parsed_style_map);
@@ -2042,8 +2042,10 @@ class Element : public lepus::RefCounted,
   // style snapshots or ownership. It only reports what the caller should do
   // after the element has resolved and optionally committed its style.
   struct NewPipelineResolveOutcome {
-    // Whether this element needs a platform node update/layout request.
+    // Whether this element needs a platform node update.
     bool need_update{false};
+    // A sampled transform still needs a painting update when skipping layout.
+    bool render_only_animation_update{false};
     // Whether descendants must be resolved because this element changed a
     // context they depend on, such as inherited styles, variables, or font
     // units.
@@ -2171,7 +2173,7 @@ class Element : public lepus::RefCounted,
       double old_font_size, double old_root_font_size);
   NewPipelineResolveOutcome ResolveCSSStylesNewPipelineCore(
       const NewPipelineResolveRequest& request);
-  void ResolveCSSStylesNewPipeline(bool& need_update);
+  bool ResolveCSSStylesNewPipeline(bool& need_update);
 
   // Mark flush_required without recursively mark parent element
   inline void MarkRequireFlush() { flush_required_ = true; }

@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstring>
 #include <functional>
+#include <initializer_list>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -40,6 +41,7 @@
 #include "core/renderer/css/ng/selector/css_selector_parser.h"
 #include "core/renderer/css/parser/css_string_parser.h"
 #include "core/renderer/dom/element.h"
+#include "core/renderer/dom/element_container.h"
 #include "core/renderer/dom/element_layout_coordinates.h"
 #include "core/renderer/dom/element_layout_node_manager.h"
 #include "core/renderer/dom/element_manager.h"
@@ -330,14 +332,25 @@ fml::TimePoint TimePointFromMs(int64_t ms) {
   return fml::TimePoint::FromTicks(ms * 1000 * 1000);
 }
 
-void UpdateLeftKeyframesForTest(Element* element, const base::String& name,
-                                const char* from, const char* to) {
+void TickAnimationFrameForTest(ElementManager* manager, int64_t ms,
+                               std::initializer_list<Element*> elements) {
+  for (auto* element : elements) {
+    manager->RequestNextFrame(element);
+  }
+  auto frame_time = TimePointFromMs(ms);
+  manager->TickAllElement(frame_time);
+}
+
+void UpdateSinglePropertyKeyframesForTest(Element* element,
+                                          const base::String& name,
+                                          const char* property,
+                                          const char* from, const char* to) {
   auto keyframes = lepus::Dictionary::Create();
   auto from_frame = lepus::Dictionary::Create();
-  from_frame->SetValue("left", lepus::Value(from));
+  from_frame->SetValue(property, lepus::Value(from));
   keyframes->SetValue("0", lepus::Value(from_frame));
   auto to_frame = lepus::Dictionary::Create();
-  to_frame->SetValue("left", lepus::Value(to));
+  to_frame->SetValue(property, lepus::Value(to));
   keyframes->SetValue("100", lepus::Value(to_frame));
 
   CSSParserConfigs configs;
@@ -26492,6 +26505,113 @@ TEST_P(FiberElementTest, ImperativeAnimationOriginAcrossStylingPipelines) {
   }
 }
 
+TEST_P(FiberElementTest, NewStylingScaleAnimationSkipsLayout) {
+  class RecordingDelegate : public FiberElementMockTasmDelegate {
+   public:
+    void OnUpdateDataWithoutChange() override { ++no_change_callbacks; }
+    int no_change_callbacks = 0;
+  } recording;
+  base::AutoReset<ElementManager::Delegate*> delegate(&manager->delegate_,
+                                                      &recording);
+  manager->enable_new_styling_pipeline_ = true;
+  auto page = manager->CreateFiberPage("page", 11);
+  manager->SetFiberPageElement(page);
+  auto element = manager->CreateFiberView();
+  element->enable_new_animator_ = true;
+  UpdateSinglePropertyKeyframesForTest(element.get(), base::String("settle"),
+                                       "transform", "scale(1.05)", "scale(1)");
+  element->SetRawInlineStyles(
+      "transform: scale(1.05); animation: settle 1000ms linear forwards;");
+  page->InsertNode(element);
+  page->FlushActionsAsRoot();
+  manager->painting_context()->UpdateNodeReadyPatching();
+  platform_impl_->Flush();
+  manager->need_layout_ = false;
+
+  int layout_requests = 0;
+  manager->SetLayoutTick([&](const auto&) { ++layout_requests; });
+  TickAnimationFrameForTest(manager, 1000, {element.get()});
+  const auto* props = PaintingPropsFor(manager, element.get());
+  ASSERT_NE(props, nullptr);
+  const auto initial_transform = props->at("transform");
+  platform_impl_->ResetFlushFlag();
+  TickAnimationFrameForTest(manager, 1500, {element.get()});
+  EXPECT_EQ(layout_requests, 0);
+  EXPECT_TRUE(platform_impl_->HasFlushed());
+  EXPECT_NE(props->at("transform"), initial_transform);
+  EXPECT_EQ(recording.no_change_callbacks, 0);
+
+  auto options = std::make_shared<PipelineOptions>();
+  manager->OnPatchFinish(options);
+  EXPECT_EQ(recording.no_change_callbacks, 1);
+}
+
+TEST_P(FiberElementTest, NewStylingTransformStackingContextRequestsLayout) {
+  manager->enable_new_styling_pipeline_ = true;
+  manager->GetConfig()->SetEnableZIndex(true);
+  auto page = manager->CreateFiberPage("page", 11);
+  manager->SetFiberPageElement(page);
+  auto parent = manager->CreateFiberView();
+  auto child = manager->CreateFiberView();
+  parent->enable_new_animator_ = true;
+  UpdateSinglePropertyKeyframesForTest(parent.get(), base::String("settle"),
+                                       "transform", "scale(1.05)", "scale(1)");
+  parent->SetRawInlineStyles(
+      "background-color: red; animation: settle 1000ms linear 300ms forwards;");
+  child->SetRawInlineStyles("position: absolute; z-index: 2;");
+  parent->InsertNode(child);
+  page->InsertNode(parent);
+  page->FlushActionsAsRoot();
+  manager->painting_context()->UpdateNodeReadyPatching();
+  platform_impl_->Flush();
+  manager->need_layout_ = false;
+
+  ASSERT_EQ(child->element_container()->parent(), page->element_container());
+  int layout_requests = 0;
+  manager->SetLayoutTick([&](const auto&) { ++layout_requests; });
+  TickAnimationFrameForTest(manager, 1000, {parent.get()});
+  TickAnimationFrameForTest(manager, 1500, {parent.get()});
+  EXPECT_EQ(child->element_container()->parent(), parent->element_container());
+  EXPECT_EQ(layout_requests, 1);
+}
+
+TEST_P(FiberElementTest, NewStylingMixedAnimationFrameNotifiesMovedNodeOnce) {
+  manager->enable_new_styling_pipeline_ = true;
+  PrepareLayoutInElementFirstScreenTest(this);
+  manager->UpdateViewport(400, SLMeasureModeDefinite, 100,
+                          SLMeasureModeDefinite, true);
+  auto page = manager->CreateFiberPage("page", 11);
+  manager->SetFiberPageElement(page);
+  page->SetRawInlineStyles("flex-direction: row;");
+  auto growing = manager->CreateFiberView();
+  auto scaling = manager->CreateFiberView();
+  growing->enable_new_animator_ = true;
+  scaling->enable_new_animator_ = true;
+  UpdateSinglePropertyKeyframesForTest(growing.get(), base::String("grow"),
+                                       "width", "100px", "200px");
+  UpdateSinglePropertyKeyframesForTest(scaling.get(), base::String("settle"),
+                                       "transform", "scale(1.05)", "scale(1)");
+  growing->SetRawInlineStyles(
+      "width: 100px; height: 20px; background-color: blue; "
+      "animation: grow 1000ms linear forwards;");
+  scaling->SetRawInlineStyles(
+      "width: 100px; height: 20px; transform: scale(1.05); "
+      "animation: settle 1000ms linear forwards;");
+  page->InsertNode(growing);
+  page->InsertNode(scaling);
+  auto options = std::make_shared<PipelineOptions>();
+  manager->OnPatchFinish(options, page.get());
+  ASSERT_FLOAT_EQ(scaling->left(), 100.f);
+
+  TickAnimationFrameForTest(manager, 1000, {growing.get(), scaling.get()});
+  TickAnimationFrameForTest(manager, 1500, {growing.get(), scaling.get()});
+  EXPECT_FLOAT_EQ(scaling->left(), 150.f);
+  const auto& ready = static_cast<MockPaintingContextPlatformRef*>(
+                          platform_impl_->GetPlatformRef().get())
+                          ->ready_ids_;
+  EXPECT_EQ(std::count(ready.begin(), ready.end(), scaling->impl_id()), 1);
+}
+
 TEST_P(FiberElementTest,
        NewStylingRunningAnimationKeepsProgressDuringStyleUpdate) {
   manager->enable_new_styling_pipeline_ = true;
@@ -26499,8 +26619,8 @@ TEST_P(FiberElementTest,
   manager->SetFiberPageElement(page);
   auto element = manager->CreateFiberView();
   element->enable_new_animator_ = true;
-  UpdateLeftKeyframesForTest(element.get(), base::String("move"), "0px",
-                             "200px");
+  UpdateSinglePropertyKeyframesForTest(element.get(), base::String("move"),
+                                       "left", "0px", "200px");
   element->SetRawInlineStyles(
       "left: 0px; animation: move 1000ms linear forwards;");
   page->InsertNode(element);
@@ -26538,8 +26658,8 @@ TEST_P(FiberElementTest,
   manager->SetFiberPageElement(page);
   auto element = manager->CreateFiberView();
   element->enable_new_animator_ = true;
-  UpdateLeftKeyframesForTest(element.get(), base::String("move"), "0px",
-                             "200px");
+  UpdateSinglePropertyKeyframesForTest(element.get(), base::String("move"),
+                                       "left", "0px", "200px");
   element->SetRawInlineStyles(
       "left: 0px; animation: move 1000ms linear forwards;");
   page->InsertNode(element);

@@ -56,6 +56,7 @@ class ElementContainer : public BaseElementContainer {
   PlatformLayout CalculatePlatformLayout(float left, float top) const;
   PlatformLayout CalculateCurrentPlatformLayout() const;
   void UpdateLayoutWithoutChange() override;
+  void CommitPaintOnlyStyleUpdate();
 
   void TransitionToNativeView(fml::RefPtr<PropBundle> prop_bundle) override;
   void StyleChanged() override;

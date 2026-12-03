@@ -39,6 +39,7 @@
 #include "core/renderer/css/parser/length_handler.h"
 #include "core/renderer/css/unit_handler.h"
 #include "core/renderer/dom/element.h"
+#include "core/renderer/dom/element_container.h"
 #include "core/renderer/dom/element_manager.h"
 #include "core/renderer/dom/element_manager_delegate.h"
 #include "core/renderer/dom/fiber/block_element.h"
@@ -2159,6 +2160,8 @@ Element::NewPipelineResolveOutcome Element::ResolveCSSStylesNewPipelineCore(
       first_render_baseline->CopyFrom(*platform_css_style_);
       first_render_baseline->ClearDirtyBits();
     }
+    const bool is_animation_frame =
+        animation_sample_time_for_new_pipeline_.has_value();
     auto resolved_styles = ResolveComputedStyles(old_final_style, old_font_size,
                                                  old_root_font_size);
 
@@ -2254,6 +2257,25 @@ Element::NewPipelineResolveOutcome Element::ResolveCSSStylesNewPipelineCore(
     CSSIDBitset replayed_ids;
     if (should_commit) {
       outcome.need_update = needs_element_update;
+      if (is_animation_frame && !first_render && HasPaintingNode() &&
+          !IsLayoutOnly() && !is_inline_element() && !IsShadowNodeCustom() &&
+          !HasCustomLayoutFunctions() && !dynamic_refresh_needed &&
+          !HasPendingImperativeAnimationCleanupProperties() &&
+          !outcome.force_children && mutation_plan.update_values.size() == 1 &&
+          !mutation_plan.reset_ids.HasAny()) {
+        const auto &[id, value] = *mutation_plan.update_values.begin();
+        const auto &overrides =
+            resolved_styles.animation_sample.property_overrides;
+        // A transform can change the native parent of z-index descendants.
+        const bool preserves_stacking_context =
+            !GetEnableZIndex() ||
+            mutation_baseline.HasTransform() ==
+                resolved_styles.final_style->HasTransform();
+        outcome.render_only_animation_update =
+            id == kPropertyIDTransform &&
+            overrides.find(id) != overrides.end() &&
+            preserves_stacking_context && !NeedFullFlushPath(id, value);
+      }
       resolved_styles.CommitPlatformStyleIfNeeded(platform_css_style_,
                                                   should_commit);
       if (EnableLayoutInElementMode()) {
@@ -2330,13 +2352,14 @@ Element::NewPipelineResolveOutcome Element::ResolveCSSStylesNewPipelineCore(
   return outcome;
 }
 
-void Element::ResolveCSSStylesNewPipeline(bool &need_update) {
+bool Element::ResolveCSSStylesNewPipeline(bool &need_update) {
   NewPipelineResolveRequest request;
   auto outcome = ResolveCSSStylesNewPipelineCore(request);
   need_update |= outcome.need_update;
+  return outcome.render_only_animation_update;
 }
 
-void Element::ResolveCSSStyles(
+bool Element::ResolveCSSStyles(
     StyleMap &parsed_styles,
     base::InlineVector<CSSPropertyID, 16> &reset_style_ids, bool &need_update,
     bool &force_use_current_parsed_style_map) {
@@ -2344,8 +2367,7 @@ void Element::ResolveCSSStyles(
   const bool enable_new_styling_pipeline =
       element_manager()->EnableNewStylingPipeline();
   if (enable_new_styling_pipeline) {
-    ResolveCSSStylesNewPipeline(need_update);
-    return;
+    return ResolveCSSStylesNewPipeline(need_update);
   }
 
   if (dirty_ & kDirtyStyle) {
@@ -2739,6 +2761,7 @@ void Element::ResolveCSSStyles(
   }
 
   FinalizeAnimationPropsChange(need_update);
+  return false;
 }
 
 ParallelFlushReturn Element::PrepareForCreateOrUpdate() {
@@ -2766,11 +2789,14 @@ ParallelFlushReturn Element::PrepareForCreateOrUpdate() {
     MarkDirtyLite(kDirtyPropagateInherited);
   }
 
+  bool need_style_update = false;
+  bool render_only_animation_update = false;
   if (element_manager()->EnableSimpleStyle()) {
     ResolveSimpleStyles();
   } else {
-    ResolveCSSStyles(parsed_styles, reset_style_ids, need_update,
-                     force_use_current_parsed_style_map);
+    render_only_animation_update =
+        ResolveCSSStyles(parsed_styles, reset_style_ids, need_style_update,
+                         force_use_current_parsed_style_map);
   }
 
   // Pseudo-element resolution can emit platform attributes, including resets.
@@ -2783,11 +2809,13 @@ ParallelFlushReturn Element::PrepareForCreateOrUpdate() {
   // bindings after style resolution so it cannot overwrite those dirty bits.
   need_update |= FlushCustomDrawHandler();
 
-  // If props, styles or custom layout functions changed, this patch needs to
-  // trigger layout.
-  if (need_update || dirty_ & kDirtyCreated || dirty_ & kDirtyForceUpdate) {
+  const bool need_layout =
+      need_update || (need_style_update && !render_only_animation_update) ||
+      (dirty_ & (kDirtyCreated | kDirtyForceUpdate));
+  if (need_layout) {
     RequestLayout();
   }
+  need_update |= need_style_update;
 
   // events
   if (dirty_ & kDirtyEvent) {
@@ -2849,6 +2877,16 @@ ParallelFlushReturn Element::PrepareForCreateOrUpdate() {
 
   // Commit Create or Update UI Ops
   PerformElementContainerCreateOrUpdate(need_update, true);
+  if (render_only_animation_update && !need_layout &&
+      !EnableFragmentLayerRender()) {
+    HandleBeforeFlushActionsTask(
+        [this]() {
+          if (auto *container = element_container_impl()) {
+            container->CommitPaintOnlyStyleUpdate();
+          }
+        },
+        kFlagGreedyParallel | kFlagLevelOrderParallel);
+  }
 
   if (ShouldProcessParallelTasks()) {
     return CreateParallelTaskHandler();

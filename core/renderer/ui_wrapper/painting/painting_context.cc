@@ -4,7 +4,9 @@
 
 #include "core/renderer/ui_wrapper/painting/painting_context.h"
 
+#include <algorithm>
 #include <array>
+#include <unordered_set>
 
 #include "base/include/fml/synchronization/waitable_event.h"
 #include "core/base/threading/task_runner_manufactor.h"
@@ -64,6 +66,10 @@ void PaintingContext::OnNodeReady(int tag) {
   patching_node_ready_ids_.emplace_back(tag);
 }
 
+void PaintingContext::OnPaintOnlyNodeReady(int tag) {
+  patching_paint_only_node_ready_ids_.emplace_back(tag);
+}
+
 void PaintingContext::OnNodeReload(int tag) {
   patching_node_reload_ids_.emplace_back(tag);
 }
@@ -111,6 +117,29 @@ void PaintingContext::DestroyPaintingNode(int parent, int child, int index) {
 }
 
 void PaintingContext::UpdateNodeReadyPatching() {
+  // Keep regular ready notifications in layout order. A paint-only
+  // update needs its own notification only if layout didn't queue one.
+  if (patching_paint_only_node_ready_ids_.size() == 1) {
+    const int tag = patching_paint_only_node_ready_ids_.front();
+    if (std::find(patching_node_ready_ids_.begin(),
+                  patching_node_ready_ids_.end(),
+                  tag) == patching_node_ready_ids_.end()) {
+      patching_node_ready_ids_.emplace_back(tag);
+    }
+  } else if (!patching_paint_only_node_ready_ids_.empty()) {
+    std::unordered_set<int> ready_ids;
+    ready_ids.reserve(patching_node_ready_ids_.size() +
+                      patching_paint_only_node_ready_ids_.size());
+    ready_ids.insert(patching_node_ready_ids_.begin(),
+                     patching_node_ready_ids_.end());
+    for (int tag : patching_paint_only_node_ready_ids_) {
+      if (ready_ids.insert(tag).second) {
+        patching_node_ready_ids_.emplace_back(tag);
+      }
+    }
+  }
+  patching_paint_only_node_ready_ids_.clear();
+
   const bool should_request_external_memory_report =
       enable_external_memory_report_ && !patching_node_remove_ids_.empty();
   Enqueue([platform_ref = platform_impl_->GetPlatformRef(),
