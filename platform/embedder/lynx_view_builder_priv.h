@@ -17,6 +17,7 @@
 #include "platform/embedder/public/capi/lynx_env_capi.h"
 #include "platform/embedder/public/capi/lynx_generic_resource_fetcher_capi.h"
 #include "platform/embedder/public/capi/lynx_group_capi.h"
+#include "platform/embedder/public/capi/lynx_native_module_capi.h"
 #include "platform/embedder/public/capi/lynx_native_view_capi.h"
 #include "platform/embedder/public/capi/lynx_view_builder_capi.h"
 #if ENABLE_EMBEDDER_LITE

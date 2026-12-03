@@ -10,7 +10,6 @@
 #include "base/include/value/lynx_value_types.h"
 #include "lynx_export.h"
 #include "lynx_load_meta_capi.h"
-#include "lynx_runtime_lifecycle_observer_capi.h"
 #include "lynx_update_meta_capi.h"
 #include "lynx_view_builder_capi.h"
 #include "lynx_view_client_capi.h"
@@ -253,6 +252,9 @@ LYNX_CAPI_EXPORT void lynx_view_set_font_scale(lynx_view_t*,
 LYNX_CAPI_EXPORT void lynx_view_load_lynx_ml(
     lynx_view_t*, const char* source, const char* url,
     lynx_template_data_t* initial_data);
+
+typedef struct lynx_runtime_lifecycle_observer_t
+    lynx_runtime_lifecycle_observer_t;
 
 // Registers an observer for runtime attach and detach events.
 // Without NAPI modules, this call does not retain or notify the observer.
