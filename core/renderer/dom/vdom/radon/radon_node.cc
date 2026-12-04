@@ -497,11 +497,15 @@ bool RadonNode::ShouldFlush(const std::unique_ptr<RadonBase>& old_radon_base,
                 UpdateTraceDebugInfo(ctx.event());
               });
 
+  auto* old_radon_node = static_cast<RadonNode*>(old_radon_base.get());
   if (!option.need_diff_) {
-    return HydrateNode(option);
+    bool updated = HydrateNode(option);
+    if (option.ssr_hydrating_) {
+      ProcessEvents(old_radon_node, true);
+    }
+    return updated;
   }
 
-  auto* old_radon_node = static_cast<RadonNode*>(old_radon_base.get());
   bool updated = false;
   id_dirty_ = !(id_selector() == old_radon_node->id_selector());
   class_dirty_ = false;
@@ -526,7 +530,7 @@ bool RadonNode::ShouldFlush(const std::unique_ptr<RadonBase>& old_radon_base,
       NotifyElementNodeSetted();
     }
   });
-  ProcessEvents(old_radon_node);
+  ProcessEvents(old_radon_node, option.ssr_hydrating_);
   id_dirty_ = false;
   class_dirty_ = false;
   style_invalidated_ = true;
@@ -744,7 +748,8 @@ void RadonNode::MarkChildStyleDirtyRecursively(bool mark_whole_tree) {
   }
 }
 
-void RadonNode::ProcessEvents(const RadonNode* old_radon_node) {
+void RadonNode::ProcessEvents(const RadonNode* old_radon_node,
+                              bool ssr_hydrating) {
   if (!element() || !tasm_ || !tasm_->EnableEventHandleRefactor()) {
     return;
   }
@@ -771,10 +776,11 @@ void RadonNode::ProcessEvents(const RadonNode* old_radon_node) {
       }
     }
   };
-  auto add_changed_events = [this](const EventMap& events,
-                                   const EventMap* old_events) {
+  auto add_changed_events = [this, ssr_hydrating](const EventMap& events,
+                                                  const EventMap* old_events) {
     for (const auto& event_entry : events) {
-      if (old_events != nullptr) {
+      // The SSR element can have matching declarations without listeners.
+      if (!ssr_hydrating && old_events != nullptr) {
         auto it = old_events->find(event_entry.first);
         if (it != old_events->end() &&
             IsSameEventHandler(it->second.get(), event_entry.second.get())) {

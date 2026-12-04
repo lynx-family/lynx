@@ -1180,6 +1180,21 @@ lepus::Value PageProxy::GetGlobalComponentPathMap(
   return tasm_delegate_->GetComponentPathMap(entry_name);
 }
 
+void PageProxy::RestoreFiberSSREventListeners() {
+  auto &pending_ids = hydrate_info_.pending_event_listener_node_ids_;
+  if (pending_ids.empty() || !element_manager()->EnableEventHandleRefactor()) {
+    return;
+  }
+
+  auto *node_manager = element_manager()->node_manager();
+  for (auto id : pending_ids) {
+    if (auto *element = node_manager->Get(id)) {
+      element->RestoreSSREventListeners();
+    }
+  }
+  pending_ids.clear();
+}
+
 void PageProxy::HydrateOnFirstScreenIfPossible(
     TemplateAssembler *tasm,
     std::shared_ptr<PipelineOptions> &pipeline_options) {

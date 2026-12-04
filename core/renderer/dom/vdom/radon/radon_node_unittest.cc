@@ -8,11 +8,14 @@
 #include "core/renderer/dom/vdom/radon/radon_node.h"
 
 #include "base/include/value/base_string.h"
+#include "core/event/event_dispatcher.h"
+#include "core/event/touch_event.h"
 #include "core/renderer/dom/element_manager.h"
 #include "core/renderer/dom/fiber/page_element.h"
 #include "core/renderer/dom/vdom/radon/radon_page.h"
 #include "core/renderer/page_proxy.h"
 #include "core/renderer/tasm/react/testing/mock_painting_context.h"
+#include "core/renderer/template_assembler.h"
 #include "core/shell/testing/mock_tasm_delegate.h"
 #include "third_party/googletest/googletest/include/gtest/gtest.h"
 
@@ -75,6 +78,81 @@ TEST_F(RadonNodeTest, CreateFiberElementText) {
   auto element = radon_node->CreateFiberElement();
 
   EXPECT_TRUE(element->is_text());
+}
+
+TEST_F(RadonNodeTest, SSRHydrateRegistersUnchangedAncestorTap) {
+  LynxEnvConfig env(kWidth, kHeight, kDefaultLayoutsUnitPerPx,
+                    kDefaultPhysicalPixelsPerLayoutUnit);
+  TemplateAssembler tasm(
+      *tasm_mediator,
+      std::make_unique<ElementManager>(std::make_unique<MockPaintingContext>(),
+                                       tasm_mediator.get(), env),
+      tasm_mediator.get(), 0);
+  auto* proxy = tasm.page_proxy();
+  auto* manager = proxy->element_manager().get();
+  auto config = std::make_shared<PageConfig>();
+  tasm.SetPageConfig(config);
+  tasm.SetPageConfigClient();
+
+  for (bool need_diff : {false, true}) {
+    SCOPED_TRACE(need_diff);
+    config->SetEnableEventHandleRefactor(false);
+    auto page = manager->CreateFiberPage("0", 0);
+    auto snapshot = std::make_unique<RadonNode>(proxy, "view", 123);
+    snapshot->SetStaticEvent("catchEvent", "tap", "clickBubble");
+    snapshot->CreateElementIfNeeded();
+    snapshot->DispatchFirstTime();
+    auto* reused = snapshot->element();
+    auto target = manager->CreateFiberNode("view");
+    page->InsertNode(snapshot->GetElementRef());
+    reused->InsertNode(target);
+    ASSERT_FALSE(reused->HasEventListener("tap"));
+
+    config->SetEnableEventHandleRefactor(true);
+    auto client = std::make_unique<RadonNode>(proxy, "view", 123);
+    client->SetTasm(&tasm);
+    client->SetStaticEvent("catchEvent", "tap", "clickBubble");
+    if (need_diff) {
+      client->SetStaticAttribute("name", lepus::Value("different"));
+    }
+    DispatchOption hydrate(proxy);
+    hydrate.ssr_hydrating_ = true;
+    hydrate.need_diff_ = need_diff;
+    client->SwapElement(std::move(snapshot), hydrate);
+
+    ASSERT_EQ(client->element(), reused);
+    const auto* listeners = reused->GetEventListenerMap()->Find("tap");
+    ASSERT_NE(listeners, nullptr);
+    ASSERT_EQ(listeners->size(), 1u);
+    EXPECT_TRUE(listeners->front()->GetOptions().IsCatch());
+    const auto tap = [&target]() {
+      return event::EventDispatcher::DispatchEvent(
+          *target, fml::MakeRefCounted<event::TouchEvent>("tap"));
+    };
+    const auto before_tap = tasm_mediator->DumpDelegate().size();
+    EXPECT_TRUE(tap().consumed);
+    EXPECT_NE(tasm_mediator->DumpDelegate().find(" clickBubble ", before_tap),
+              std::string::npos);
+
+    DispatchOption update(proxy);
+    auto updated = std::make_unique<RadonNode>(proxy, "view", 123);
+    updated->SetTasm(&tasm);
+    updated->SetStaticEvent("catchEvent", "tap", "updatedClick");
+    updated->SwapElement(std::move(client), update);
+    const auto before_update_tap = tasm_mediator->DumpDelegate().size();
+    EXPECT_TRUE(tap().consumed);
+    EXPECT_NE(
+        tasm_mediator->DumpDelegate().find(" updatedClick ", before_update_tap),
+        std::string::npos);
+    EXPECT_EQ(
+        tasm_mediator->DumpDelegate().find(" clickBubble ", before_update_tap),
+        std::string::npos);
+
+    auto removed = std::make_unique<RadonNode>(proxy, "view", 123);
+    removed->SetTasm(&tasm);
+    removed->SwapElement(std::move(updated), update);
+    EXPECT_FALSE(tap().consumed);
+  }
 }
 
 TEST_F(RadonNodeTest, PseudoRefreshPreservesCommittedNewStylingValues) {

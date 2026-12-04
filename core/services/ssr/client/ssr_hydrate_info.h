@@ -5,6 +5,7 @@
 #ifndef CORE_SERVICES_SSR_CLIENT_SSR_HYDRATE_INFO_H_
 #define CORE_SERVICES_SSR_CLIENT_SSR_HYDRATE_INFO_H_
 
+#include <cstdint>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -26,6 +27,7 @@ struct SSRHydrateInfo {
   std::string custom_hydrate_info_ = "";
   // ssr list element.
   std::vector<fml::RefPtr<Element>> list_node_ref_;
+  std::vector<int32_t> pending_event_listener_node_ids_;
 };
 
 }  // namespace tasm
