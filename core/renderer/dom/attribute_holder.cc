@@ -78,6 +78,10 @@ bool AttributeHolder::ContainsTagSelector(const std::string& selector) const {
   return tag().str() == selector;
 }
 
+css::StyleSheetScope* AttributeHolder::ShadowStyleScope() const {
+  return element_ ? element_->ShadowStyleScope() : nullptr;
+}
+
 // "[attribute]" or "[attribute=value]"
 bool AttributeHolder::ContainsAttributeSelector(
     const std::string& selector) const {

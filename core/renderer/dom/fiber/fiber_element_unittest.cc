@@ -1188,6 +1188,87 @@ void AddLifecycleKeyframes(SharedCSSFragmentWrapper& sheet, double opacity,
 }
 }  // namespace
 
+TEST_P(FiberElementTest, ShadowStyleSheetBindingsManageIndependentLists) {
+  auto entry = std::make_shared<TemplateEntry>();
+  ASSERT_TRUE(
+      entry->template_bundle_
+          .FromLynxML("<!doctype lynx><lynx><style>.target {}</style><script "
+                      "thread=main>void 0;</script></lynx>",
+                      "test.lynxml")
+          .empty());
+  manager->SetConfig(entry->template_bundle_.GetPageConfig());
+  tasm->template_entries_[DEFAULT_ENTRY_NAME] = entry;
+
+  auto runtime = CreateRendererRuntime(tasm.get());
+  Renderer::RegisterBuiltin(runtime.get(), ArchOption::FIBER_ARCH);
+  auto host = manager->CreateFiberView();
+  auto sibling = manager->CreateFiberView();
+  auto unattached = manager->CreateFiberView();
+  auto document_sheet = MakeLifecycleSheet();
+  auto shared_sheet = MakeLifecycleSheet();
+  runtime->SetGlobalData("host", lepus::Value(host));
+  runtime->SetGlobalData("sibling", lepus::Value(sibling));
+  runtime->SetGlobalData("unattached", lepus::Value(unattached));
+  runtime->SetGlobalData("documentSheet", lepus::Value(document_sheet));
+  runtime->SetGlobalData("sharedSheet", lepus::Value(shared_sheet));
+  const auto eval = [&](const char* source) {
+    lepus::Value result;
+    EXPECT_TRUE(runtime::MTSRuntime::ToQuickContext(runtime.get())
+                    ->EvalBuf(source, strlen(source), result, "scope-api.js"))
+        << source;
+    return result;
+  };
+
+  ASSERT_TRUE(eval("__AttachShadowRoot(host)").Bool());
+  ASSERT_TRUE(eval("__AttachShadowRoot(sibling)").Bool());
+  ASSERT_NE(host->ShadowStyleScope(), nullptr);
+  EXPECT_EQ(host->data_model()->ShadowStyleScope(), host->ShadowStyleScope());
+  EXPECT_EQ(host->ShadowStyleScope()->host(), host->data_model());
+  EXPECT_EQ(unattached->data_model()->ShadowStyleScope(), nullptr);
+  EXPECT_FALSE(eval("__AttachShadowRoot(host)").Bool());
+  EXPECT_FALSE(eval("__AttachShadowRoot(null)").Bool());
+  EXPECT_FALSE(eval("__AttachShadowRoot(sharedSheet)").Bool());
+
+  eval(
+      "__AdoptStyleSheet(documentSheet);"
+      "__AdoptStyleSheet(host, sharedSheet);"
+      "__AdoptStyleSheet(sibling, sharedSheet)");
+  using SheetList = std::vector<fml::RefPtr<SharedCSSFragmentWrapper>>;
+  EXPECT_EQ(manager->GetAdoptedStyleSheets(), SheetList{document_sheet});
+  EXPECT_EQ(manager->GetAdoptedStyleSheets(host.get()),
+            SheetList{shared_sheet});
+  EXPECT_EQ(manager->GetAdoptedStyleSheets(sibling.get()),
+            SheetList{shared_sheet});
+
+  ASSERT_TRUE(eval("__ReplaceStyleSheets(host, [sharedSheet, "
+                   "'.target { opacity: 0.6; }'])")
+                  .Bool());
+  const auto replacement = manager->GetAdoptedStyleSheets(host.get());
+  ASSERT_EQ(replacement.size(), 2u);
+  EXPECT_EQ(replacement.front(), shared_sheet);
+  ASSERT_TRUE(replacement.back()->fragment_);
+
+  EXPECT_FALSE(eval("__ReplaceStyleSheets(host, [documentSheet, 1])").Bool());
+  EXPECT_FALSE(eval("__ReplaceStyleSheets(null, [])").Bool());
+  EXPECT_FALSE(eval("__ReplaceStyleSheets(unattached, [])").Bool());
+  eval("__AdoptStyleSheet(unattached, sharedSheet)");
+  EXPECT_FALSE(eval("__RemoveStyleSheet(unattached, documentSheet)").Bool());
+  EXPECT_FALSE(unattached->HasShadowRoot());
+  EXPECT_FALSE(manager->HasAdoptedStyleSheets(unattached.get()));
+  EXPECT_TRUE(manager->GetAdoptedStyleSheets(unattached.get()).empty());
+  EXPECT_EQ(manager->GetAdoptedStyleSheets(host.get()), replacement);
+  EXPECT_EQ(manager->GetAdoptedStyleSheets(), SheetList{document_sheet});
+
+  ASSERT_TRUE(eval("__RemoveStyleSheet(sibling, sharedSheet)").Bool());
+  EXPECT_FALSE(eval("__RemoveStyleSheet(sibling, sharedSheet)").Bool());
+  EXPECT_TRUE(manager->GetAdoptedStyleSheets(sibling.get()).empty());
+  EXPECT_EQ(manager->GetAdoptedStyleSheets(host.get()), replacement);
+  ASSERT_TRUE(eval("__RemoveStyleSheet(documentSheet)").Bool());
+  EXPECT_TRUE(manager->GetAdoptedStyleSheets().empty());
+  ASSERT_TRUE(eval("__ReplaceStyleSheets(host, [])").Bool());
+  EXPECT_TRUE(manager->GetAdoptedStyleSheets(host.get()).empty());
+}
+
 TEST_P(FiberElementTest, RemoveStyleSheetRestoresNodesAndKeepsOtherSheets) {
   for (bool new_styling : {false, true}) {
     SCOPED_TRACE(new_styling);
@@ -1267,6 +1348,45 @@ TEST_P(FiberElementTest, RemoveStyleSheetValidatesHandlesBeforeMutation) {
     EXPECT_EQ(manager->GetAdoptedStyleSheets(),
               (std::vector<fml::RefPtr<SharedCSSFragmentWrapper>>{adopted}));
   }
+}
+
+TEST_P(FiberElementTest, AdoptStyleSheetForEachAdoptsPageSheetsInOrder) {
+  auto runtime = CreateRendererRuntime(tasm.get());
+  Renderer::RegisterBuiltin(runtime.get(), ArchOption::FIBER_ARCH);
+  auto host = manager->CreateFiberView();
+  auto unattached = manager->CreateFiberView();
+  auto sheet_a = MakeLifecycleSheet();
+  auto sheet_b = MakeLifecycleSheet();
+  runtime->SetGlobalData("host", lepus::Value(host));
+  runtime->SetGlobalData("unattached", lepus::Value(unattached));
+  runtime->SetGlobalData("sheetA", lepus::Value(sheet_a));
+  runtime->SetGlobalData("sheetB", lepus::Value(sheet_b));
+  const auto eval = [&](const char* source) {
+    lepus::Value result;
+    EXPECT_TRUE(runtime::MTSRuntime::ToQuickContext(runtime.get())
+                    ->EvalBuf(source, strlen(source), result, "adopt-api.js"))
+        << source;
+    return result;
+  };
+
+  ASSERT_TRUE(eval("__AttachShadowRoot(host)").Bool());
+  eval("[sheetA, sheetB].forEach(__AdoptStyleSheet)");
+  using SheetList = std::vector<fml::RefPtr<SharedCSSFragmentWrapper>>;
+  EXPECT_EQ(manager->GetAdoptedStyleSheets(), (SheetList{sheet_a, sheet_b}));
+  EXPECT_TRUE(manager->GetAdoptedStyleSheets(host.get()).empty());
+
+  eval(
+      "__AdoptStyleSheet(host, sheetA, 0);"
+      "__AdoptStyleSheet(unattached, sheetA);"
+      "__AdoptStyleSheet(host)");
+  EXPECT_FALSE(manager->HasAdoptedStyleSheets(unattached.get()));
+  EXPECT_TRUE(manager->GetAdoptedStyleSheets(unattached.get()).empty());
+  EXPECT_TRUE(manager->GetAdoptedStyleSheets(host.get()).empty());
+  EXPECT_EQ(manager->GetAdoptedStyleSheets(), (SheetList{sheet_a, sheet_b}));
+
+  eval("__AdoptStyleSheet(host, sheetB)");
+  EXPECT_EQ(manager->GetAdoptedStyleSheets(host.get()), SheetList{sheet_b});
+  EXPECT_EQ(manager->GetAdoptedStyleSheets(), (SheetList{sheet_a, sheet_b}));
 }
 
 TEST_P(FiberElementTest, RemoveStyleSheetClearsPendingInvalidations) {

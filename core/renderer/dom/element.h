@@ -62,6 +62,9 @@
 #include "core/renderer/utils/base/tasm_constants.h"
 
 namespace lynx {
+namespace css {
+class StyleSheetScope;
+}  // namespace css
 namespace gfx {
 class Matrix44;
 }  // namespace gfx
@@ -355,6 +358,8 @@ class Element : public lepus::RefCounted,
   // |animation_name|. Used to classify a newly created Animation's origin.
   bool HasImperativeAnimationMetadata(const base::String& animation_name) const;
   Element* parent() const { return parent_; }
+  bool HasShadowRoot() const { return shadow_root_ != nullptr; }
+  css::StyleSheetScope* ShadowStyleScope() const { return shadow_root_.get(); }
   Element* next_sibling() const { return Sibling(1); }
   Element* previous_sibling() const { return Sibling(-1); }
   virtual Element* Sibling(int offset) const;
@@ -2396,6 +2401,9 @@ class Element : public lepus::RefCounted,
 
   // relevant to hierarchy
   Element* parent_{nullptr};
+  std::unique_ptr<css::StyleSheetScope> shadow_root_;
+
+  friend class ElementManager;
 
   std::unique_ptr<starlight::ComputedCSSStyle> base_css_style_;
   std::unique_ptr<starlight::ComputedCSSStyle> platform_css_style_;

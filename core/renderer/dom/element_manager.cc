@@ -257,10 +257,24 @@ void ElementManager::SetLogContext(const base::LogContext &log_context) {
   catalyzer_->SetLogContext(log_context);
 }
 
+bool ElementManager::AttachShadowRoot(Element *host) {
+  // A control-flow block splices its children into its parent; it has no
+  // element subtree of its own to use as a CSS scope.
+  if (!host || host->element_manager() != this || !host->data_model() ||
+      host->is_block() || host->HasShadowRoot()) {
+    return false;
+  }
+  host->shadow_root_ =
+      std::make_unique<css::StyleSheetScope>(host->data_model());
+  return true;
+}
+
 void ElementManager::AdoptStyleSheet(
-    fml::RefPtr<SharedCSSFragmentWrapper> sheet) {
-  auto result = document_style_scope_.Adopt(std::move(sheet));
-  if (result.has_touch_pseudo) {
+    fml::RefPtr<SharedCSSFragmentWrapper> sheet, Element *host) {
+  auto *scope = FindStyleSheetScope(host);
+  if (!scope) return;
+  auto result = scope->Adopt(std::move(sheet));
+  if (!host && result.has_touch_pseudo) {
     UpdateTouchPseudoStatus(true);
   }
 }
@@ -275,21 +289,23 @@ void ElementManager::InvalidateCascadeLayerMapCache() {
 }
 
 bool ElementManager::RemoveStyleSheet(
-    const fml::RefPtr<SharedCSSFragmentWrapper> &sheet) {
-  if (!sheet || !sheet->fragment_) {
+    const fml::RefPtr<SharedCSSFragmentWrapper> &sheet, Element *host) {
+  if (!FindStyleSheetScope(host) || !sheet || !sheet->fragment_) {
     return false;
   }
-  auto remaining = GetAdoptedStyleSheets();
+  auto remaining = GetAdoptedStyleSheets(host);
   const auto end = std::remove(remaining.begin(), remaining.end(), sheet);
   if (end == remaining.end()) {
     return false;
   }
   remaining.erase(end, remaining.end());
-  return ReplaceStyleSheets(std::move(remaining));
+  return ReplaceStyleSheets(std::move(remaining), host);
 }
 
 bool ElementManager::ReplaceStyleSheets(
-    std::vector<fml::RefPtr<SharedCSSFragmentWrapper>> sheets) {
+    std::vector<fml::RefPtr<SharedCSSFragmentWrapper>> sheets, Element *host) {
+  auto *scope = FindStyleSheetScope(host);
+  if (!scope) return false;
   if (std::any_of(sheets.begin(), sheets.end(), [](const auto &sheet) {
         return !sheet || !sheet->fragment_;
       })) {
@@ -297,7 +313,7 @@ bool ElementManager::ReplaceStyleSheets(
   }
   // Deferred ID/class invalidations must finish before their borrowed pointers
   // are discarded. Wait outside the stylesheet lock used by those readers.
-  if (CSSFragmentParsingOnTASMWorkerMTSRender()) {
+  if (!host && CSSFragmentParsingOnTASMWorkerMTSRender()) {
     GetTasmWorkerTaskRunner()->WaitForCompletion();
   }
   css::StyleSheetScope::SheetList next_sheets;
@@ -305,9 +321,12 @@ bool ElementManager::ReplaceStyleSheets(
   for (auto &sheet : sheets) {
     next_sheets.push_back(std::move(sheet));
   }
-  auto invalidation = document_style_scope_.Replace(std::move(next_sheets));
+  auto invalidation = scope->Replace(std::move(next_sheets));
   if (!invalidation.changed) {
     return false;
+  }
+  if (host) {
+    return true;
   }
   if (invalidation.has_touch_pseudo) {
     UpdateTouchPseudoStatus(true);

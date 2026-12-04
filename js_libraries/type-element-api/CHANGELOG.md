@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## 0.0.13
+
+### Patch Changes
+
+- Add `__AttachShadowRoot` and host-first overloads for `__AdoptStyleSheet`, `__RemoveStyleSheet`, and `__ReplaceStyleSheets`.
+
 ## 0.0.12
 
 ### Patch Changes

@@ -304,6 +304,7 @@ constexpr static const char* kCFunctionElementFromBinary =
 constexpr static const char* kCFunctionElementFromBinaryAsync =
     "__ElementFromBinaryAsync";
 constexpr static const char* kCFuncLoadStyleSheet = "__LoadStyleSheet";
+constexpr static const char* kCFuncAttachShadowRoot = "__AttachShadowRoot";
 constexpr static const char* kCFuncAdoptStyleSheet = "__AdoptStyleSheet";
 constexpr static const char* kCFuncReplaceStyleSheets = "__ReplaceStyleSheets";
 constexpr static const char* kCFuncRemoveStyleSheet = "__RemoveStyleSheet";
