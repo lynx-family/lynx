@@ -588,11 +588,29 @@ void SerializeBTSBundle(const runtime::js::JsBundle& js_bundle,
             rapidjson::Value(js_content.IsByteCode() ? "bytecode" : "source",
                              allocator),
             allocator);
-        std::string str(
-            reinterpret_cast<const char*>(js_content.GetBuffer()->data()),
-            js_content.GetBuffer()->size());
-        js_content_document.AddMember(
-            "content", rapidjson::Value(std::move(str), allocator), allocator);
+        const auto& js_buffer = js_content.GetBuffer();
+        const size_t raw_size = js_buffer ? js_buffer->size() : 0;
+        if (js_content.IsByteCode()) {
+          rapidjson::Value bytecode(rapidjson::kArrayType);
+          const auto* ptr = js_buffer ? js_buffer->data() : nullptr;
+          if (raw_size <= std::numeric_limits<rapidjson::SizeType>::max()) {
+            bytecode.Reserve(static_cast<rapidjson::SizeType>(raw_size),
+                             allocator);
+          }
+          for (size_t i = 0; ptr != nullptr && i < raw_size; ++i) {
+            bytecode.PushBack(static_cast<unsigned>(ptr[i]), allocator);
+          }
+          js_content_document.AddMember("bytecode", bytecode, allocator);
+        } else {
+          const char* raw_data =
+              js_buffer && js_buffer->data()
+                  ? reinterpret_cast<const char*>(js_buffer->data())
+                  : "";
+          std::string str(raw_data, raw_size);
+          js_content_document.AddMember(
+              "content", rapidjson::Value(std::move(str), allocator),
+              allocator);
+        }
         document.PushBack(rapidjson::Value(js_content_document, allocator),
                           allocator);
       });
@@ -670,6 +688,36 @@ LynxTemplateBundleConverter::ConvertTemplateBundleToSerializedString(
   rapidjson::Document mts_document(&allocator);
   mts_document.SetObject();
   SerializeMTSBundle(template_bundle.context_bundle_, mts_document);
+  if (template_bundle.lepus_chunk_manager_ &&
+      !template_bundle.lepus_chunk_manager_->lepus_chunk_map_.empty()) {
+    std::vector<std::string> chunk_keys;
+    chunk_keys.reserve(
+        template_bundle.lepus_chunk_manager_->lepus_chunk_map_.size());
+    for (const auto& entry :
+         template_bundle.lepus_chunk_manager_->lepus_chunk_map_) {
+      chunk_keys.push_back(entry.first);
+    }
+    std::sort(chunk_keys.begin(), chunk_keys.end());
+
+    rapidjson::Value chunks_document(rapidjson::kObjectType);
+    for (const auto& key : chunk_keys) {
+      const auto& chunk_bundle =
+          template_bundle.lepus_chunk_manager_->lepus_chunk_map_.at(key);
+      rapidjson::Document chunk_entry(&allocator);
+      chunk_entry.SetObject();
+      SerializeMTSBundle(chunk_bundle, chunk_entry);
+      if (chunk_entry.MemberCount() == 0) {
+        continue;
+      }
+      rapidjson::Value key_value(
+          key.data(), static_cast<rapidjson::SizeType>(key.size()), allocator);
+      chunks_document.AddMember(
+          key_value, rapidjson::Value(chunk_entry, allocator), allocator);
+    }
+    if (chunks_document.MemberCount() > 0) {
+      mts_document.AddMember("chunks", chunks_document, allocator);
+    }
+  }
   main_document.AddMember("main-thread-script",
                           rapidjson::Value(mts_document, allocator), allocator);
 
