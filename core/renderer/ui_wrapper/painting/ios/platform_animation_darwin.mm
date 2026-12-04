@@ -6,6 +6,7 @@
 
 #import <Lynx/LynxAnimationInfo.h>
 #import <Lynx/LynxKeyframeAnimator.h>
+#import <Lynx/LynxLog.h>
 #import <Lynx/LynxPlatformAnimation.h>
 #import <Lynx/LynxTransformRaw.h>
 #import <Lynx/LynxTransitionAnimationManager+Private.h>
@@ -14,8 +15,10 @@
 #import <objc/runtime.h>
 
 #include <array>
+#include <cmath>
 
 #include "gfx/animation/animation_timing.h"
+#import "platform/darwin/ios/lynx/animation/LynxUIKitTranslationAnimation+Private.h"
 
 namespace lynx::tasm {
 namespace {
@@ -209,12 +212,25 @@ struct RetainedPlatformAnimationCommand {
   const gfx::PlatformAnimationCommand* operator->() const { return command; }
 };
 
+bool ClaimKeyframeCancelEvent(const gfx::PlatformAnimationCommand& command) {
+  if (!command.playback ||
+      !command.playback->ClaimEvent(command.executor,
+                                    gfx::AnimationPlaybackState::EventState::kCanceled)) {
+    return false;
+  }
+  if (command.use_uikit) {
+    command.playback->SetPaused(true);
+  }
+  return true;
+}
+
 LynxPlatformAnimationPlayback* MakePlatformPlayback(
     const RetainedPlatformAnimationCommand command) {
   if (!command->playback) {
     return nil;
   }
   LynxPlatformAnimationPlayback* platformPlayback = [LynxPlatformAnimationPlayback new];
+  platformPlayback.useUIKit = command->use_uikit;
   platformPlayback.currentTime = ^NSTimeInterval {
     return command->playback->CurrentTime().ToSecondsF();
   };
@@ -238,18 +254,115 @@ LynxPlatformAnimationPlayback* MakePlatformPlayback(
     } else if ([event isEqualToString:@"animationend"]) {
       return playback->ClaimEvent(executor, EventState::kFinished);
     } else if ([event isEqualToString:@"animationcancel"]) {
-      return playback->ClaimEvent(executor, EventState::kCanceled);
-    } else if ([event isEqualToString:@"animationiteration"]) {
-      // TODO: Integrate iteration event tracking when the iOS animator
-      // supports it. Iterations need boundary-based deduplication across
-      // executor switches and must not change the lifecycle event state.
-      return NO;
+      return ClaimKeyframeCancelEvent(*command.command);
     } else {
-      // Unknown events must not change the logical animation's event state.
+      // Iteration and unknown events do not change the logical animation state.
       return NO;
     }
   };
   return platformPlayback;
+}
+
+bool AnimatesTransform(CAAnimation* animation) {
+  if ([animation isKindOfClass:[CAPropertyAnimation class]]) {
+    NSString* key = ((CAPropertyAnimation*)animation).keyPath;
+    return [key isEqualToString:@"transform"] || [key hasPrefix:@"transform."];
+  }
+  if ([animation isKindOfClass:[CAAnimationGroup class]]) {
+    for (CAAnimation* child in ((CAAnimationGroup*)animation).animations) {
+      if (AnimatesTransform(child)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+bool HasUIKitTranslationKeyframes(const gfx::PlatformAnimationCommand& command) {
+  if (command.properties.empty()) {
+    return command.type == gfx::PlatformAnimationCommandType::kUpdate && command.reuse_keyframes;
+  }
+  const auto& property = command.properties.front();
+  if (command.properties.size() != 1 ||
+      property.property != gfx::AnimationPropertyType::kTransform ||
+      property.keyframes.size() != 2) {
+    return false;
+  }
+  for (size_t index = 0; index < 2; ++index) {
+    const auto& keyframe = property.keyframes[index];
+    if (!keyframe || keyframe->IsEmpty() ||
+        keyframe->ValueType() != gfx::KeyframeValueType::kTransform ||
+        keyframe->Offset() != static_cast<double>(index)) {
+      return false;
+    }
+    const auto& transform = static_cast<const gfx::TransformKeyframe&>(*keyframe);
+    if (!transform.HasResolvedValue()) {
+      return false;
+    }
+    for (const auto& operation : transform.ResolvedValue().GetOperations()) {
+      if (operation.type == gfx::TransformOperation::kIdentity) {
+        continue;
+      }
+      if (operation.type != gfx::TransformOperation::kTranslate ||
+          operation.translate.x.unit != gfx::LengthUnit::kNumber ||
+          operation.translate.y.unit != gfx::LengthUnit::kNumber ||
+          !std::isfinite(operation.translate.x.value) ||
+          !std::isfinite(operation.translate.y.value) || operation.translate.z.value != 0) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+bool SupportsUIKitTranslationTiming(const gfx::TimingFunctionData& timing) {
+  const auto is_unit_coordinate = [](float value) { return value >= 0 && value <= 1; };
+  return timing.timing_func == gfx::TimingFunctionType::kLinear ||
+         (timing.timing_func == gfx::TimingFunctionType::kCubicBezier &&
+          is_unit_coordinate(timing.x1) && is_unit_coordinate(timing.y1) &&
+          is_unit_coordinate(timing.x2) && is_unit_coordinate(timing.y2));
+}
+
+bool CanApplyUIKitTranslation(LynxUI* ui, const gfx::PlatformAnimationCommand& command) {
+  const auto& timing = command.animation_data;
+  if (!ui || !command.playback || !HasUIKitTranslationKeyframes(command) || timing.duration <= 0 ||
+      timing.delay != 0 || timing.iteration_count != 1 ||
+      timing.direction != gfx::AnimationDirectionType::kNormal ||
+      (timing.fill_mode != gfx::AnimationFillModeType::kNone &&
+       timing.fill_mode != gfx::AnimationFillModeType::kForwards) ||
+      !SupportsUIKitTranslationTiming(timing.timing_func) ||
+      [LynxKeyframeAnimator UIKitTranslationRejectionReasonForUI:ui]) {
+    return false;
+  }
+  LynxKeyframeManager* manager = ui.animationManager;
+  if (command.type == gfx::PlatformAnimationCommandType::kUpdate) {
+    return [manager canApplyUIKitTranslation:command.animation_id isUpdate:YES];
+  }
+  if (manager && ![manager canApplyUIKitTranslation:command.animation_id isUpdate:NO]) {
+    return false;
+  }
+  CALayer* layer = ui.view.layer;
+  for (NSString* key in layer.animationKeys) {
+    if (AnimatesTransform([layer animationForKey:key])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+void RejectUIKitTranslation(LynxUI* ui, const gfx::PlatformAnimationCommand& command) {
+  LLogWarn(@"UIKit translation '%s' rejected: invalid animation or unavailable transform",
+           command.name.c_str());
+  [ui.animationManager cancelUIKitTranslation:command.animation_id];
+  if (ClaimKeyframeCancelEvent(command) && ui) {
+    // The logical effect can already have started before a native animator is installed.
+    gfx::AnimationTimingInput timing;
+    timing.animation_data = &command.animation_data;
+    timing.duration = fml::TimeDelta::FromMilliseconds(command.animation_data.duration);
+    const auto elapsed = gfx::CalculateEventTime(timing, command.playback->CurrentTime());
+    LynxSendKeyframeCancelEvent(ui, [NSString stringWithUTF8String:command.name.c_str()] ?: @"",
+                                elapsed.ToSecondsF());
+  }
 }
 
 gfx::TransformOperations MatrixTransform(const CATransform3D& value) {
@@ -360,7 +473,7 @@ void ApplyPlatformAnimationCommands(
       ApplyTransitionCommand(ui, command, commands);
       continue;
     }
-    if (!ui || command.kind != gfx::AnimationKind::kKeyframe) {
+    if (command.kind != gfx::AnimationKind::kKeyframe) {
       continue;
     }
     const bool cancel = command.type == gfx::PlatformAnimationCommandType::kCancel;
@@ -380,8 +493,26 @@ void ApplyPlatformAnimationCommands(
     if (command.playback && !command.playback->IsCurrentExecutor(command.executor)) {
       continue;
     }
+    if (command.use_uikit) {
+      if ((command.playback &&
+           command.playback->event_state() == gfx::AnimationPlaybackState::EventState::kCanceled) ||
+          [ui.animationManager isStaleUIKitTranslation:command.animation_id
+                                            generation:command.generation]) {
+        continue;
+      }
+      if (!CanApplyUIKitTranslation(ui, command)) {
+        RejectUIKitTranslation(ui, command);
+        continue;
+      }
+    }
+    if (!ui) {
+      continue;
+    }
     LynxAnimationInfo* info = MakeAnimationInfo(command);
     if (info == nil || (command.properties.empty() && !command.reuse_keyframes)) {
+      if (command.use_uikit) {
+        RejectUIKitTranslation(ui, command);
+      }
       continue;
     }
     // Keep the immutable command alive with its batch; providers can run again
