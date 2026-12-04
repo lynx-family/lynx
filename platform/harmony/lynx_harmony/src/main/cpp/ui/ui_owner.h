@@ -201,7 +201,6 @@ class UIOwner {
   void InitGestureArenaManager(LynxContext* context, bool unified = false,
                                bool enabled = true);
   void SetEnableSyncXElementRegistry();
-  void GetWindowScale(float scale[2]) const;
 
   void DispatchTouchEventToGestureArena(
       const std::string& type, const std::shared_ptr<TouchEvent>& touch_event,
