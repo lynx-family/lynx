@@ -6,6 +6,7 @@
 #define CORE_RENDERER_CSS_CSS_UTILS_H_
 
 #include <string>
+#include <string_view>
 #include <utility>
 
 #include "base/include/closure.h"
@@ -31,6 +32,10 @@ LYNX_EXPORT_FOR_DEVTOOL bool StripImportant(const char* value,
                                             uint32_t value_length,
                                             const char** out_value_start,
                                             uint32_t* out_value_length);
+
+// Length of the custom-property value preceding its priority annotation, or
+// the full length if the declaration is normal.
+size_t CustomPropertyValueLength(std::string_view declaration);
 
 inline std::string MaybeStripImportant(const std::string& value) {
   const char* start;

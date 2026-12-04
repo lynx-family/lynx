@@ -1942,6 +1942,7 @@ bool Element::CollectCustomProperties(AttributeHolder* holder) {
   }
 
   for (const auto& [name, value] : inline_variables) {
+    if (holder->MatchedVariableOverridesInline(name)) continue;
     CSSStringParser parser{value.c_str(), static_cast<uint32_t>(value.length()),
                            element_manager()->GetCSSParserConfigs()};
     map->insert_or_assign(name, parser.ParseVariable());

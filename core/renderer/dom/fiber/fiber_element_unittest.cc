@@ -1908,6 +1908,35 @@ TEST_P(ShadowStyleScopeTest, HostAnimationUsesWinningDeclarationScope) {
   }
 }
 
+TEST_P(ShadowStyleScopeTest, ImportantCustomPropertiesCascadeAcrossHost) {
+  manager->config_->SetEnableCSSInheritance(true);
+  manager->config_->css_configs_.enable_css_inline_variables_ = true;
+  for (bool new_styling : {false, true}) {
+    SCOPED_TRACE(new_styling);
+    StartPage(new_styling);
+    auto host = AddView(page.get(), "host", "card");
+    auto child = AddView(host.get(), "child", "child");
+    auto document = AddView(page.get(), "documentControl", "control");
+    ASSERT_TRUE(Eval("__AttachShadowRoot(host)").Bool());
+    ASSERT_TRUE(Eval(R"JS(__ReplaceStyleSheets([`
+      .card { --tone: 0.3 !important; }
+      .control { --tone: 0.2 !important; opacity: var(--tone); }
+      .control { --tone: 0.1; }
+    `]))JS")
+                    .Bool());
+    ASSERT_TRUE(Eval(R"JS(__ReplaceStyleSheets(host, [`
+      :host { --tone: 0.7 !important; }
+      .child { opacity: var(--tone); }
+    `]))JS")
+                    .Bool());
+    page->FlushActionsAsRoot();
+    EXPECT_EQ(host->GetComputedStyleByKey("--tone").StdString(), "0.7");
+    EXPECT_FLOAT_EQ(child->computed_css_style()->GetOpacity(), 0.7);
+    EXPECT_EQ(document->GetComputedStyleByKey("--tone").StdString(), "0.2");
+    EXPECT_FLOAT_EQ(document->computed_css_style()->GetOpacity(), 0.2);
+  }
+}
+
 INSTANTIATE_TEST_SUITE_P(FiberElementTestModule, ShadowStyleScopeTest,
                          ::testing::ValuesIn(fiber_element_generation_params));
 
