@@ -305,6 +305,10 @@ bool CSSFragmentDecorator::HasAdjacentSiblingRules() {
   });
 }
 
+css::StyleNode* CSSFragmentDecorator::SelectorScopeHost() const {
+  return style_scope_ ? style_scope_->host() : nullptr;
+}
+
 uint8_t CSSFragmentDecorator::GetFeatureFlags() {
   uint8_t flags = CSSFragment::GetFeatureFlags();
   if (style_scope_) {
