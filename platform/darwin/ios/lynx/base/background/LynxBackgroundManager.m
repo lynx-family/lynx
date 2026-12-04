@@ -23,6 +23,7 @@
 #import <math.h>
 #import "LynxConvertUtils.h"
 #import "LynxLayerCornerRadii.h"
+#import "platform/darwin/ios/lynx/animation/LynxUIKitTranslationAnimation+Private.h"
 
 @interface LynxBackgroundBorderInfo : NSObject
 @property(nonatomic, assign) LynxBorderRadii borderRadius;
@@ -1231,10 +1232,14 @@ static int64_t LynxEstimateBackgroundImageMemoryUsageBytes(UIImage* image) {
     return;
   }
 
-  // to get the real size, reset the transform
-  CATransform3D layerTransform = _ui.view.layer.transform;
-  _ui.view.layer.transform = CATransform3DIdentity;
-  const CGSize newViewSize = CGSizeMake(_ui.view.frame.size.width, _ui.view.frame.size.height);
+  UIView* view = _ui.view;
+  const BOOL hasUIKitTransform = [_ui.animationManager hasAppliedUIKitTranslation];
+  CATransform3D layerTransform = view.layer.transform;
+  if (!hasUIKitTransform) {
+    view.layer.transform = CATransform3DIdentity;
+  }
+  // UIKit owns a pure translation, so the bounds already give the untransformed size.
+  const CGSize newViewSize = hasUIKitTransform ? view.bounds.size : view.frame.size;
   const BOOL isSizeChanged = !CGSizeEqualToSize(_backgroundSize, newViewSize) || forceRedraw;
 
   if (isSizeChanged && [self hasBorder]) {
@@ -1248,7 +1253,9 @@ static int64_t LynxEstimateBackgroundImageMemoryUsageBytes(UIImage* image) {
       (isSizeChanged || _isBGChangedNoneImage || [_backgroundInfo BGChangedNoneImage])) {
     [_ui updateLayerMaskOnFrameChanged];
   }
-  _ui.view.layer.transform = layerTransform;
+  if (!hasUIKitTransform) {
+    view.layer.transform = layerTransform;
+  }
 
   const LynxBorderRadii resolvedRadii = _backgroundInfo.borderRadius;
   const BOOL hasDifferentRadii = !internalHasSameBorderRadius(resolvedRadii);
@@ -1356,7 +1363,9 @@ static int64_t LynxEstimateBackgroundImageMemoryUsageBytes(UIImage* image) {
   CALayer* viewLayer = _ui.view.layer;
   LynxSetLayerCornerRadii(viewLayer, radii);
 
-  if (!CGSizeEqualToSize(newViewSize, CGSizeZero) || _withAnimation) {
+  // Creating a separate layer above can cancel the translation.
+  if ((!CGSizeEqualToSize(newViewSize, CGSizeZero) || _withAnimation) &&
+      !(hasUIKitTransform && [_ui.animationManager hasAppliedUIKitTranslation])) {
     // if lynxUI has sticky attribute, transform = _transform + stickyTransform
     // else transform is default _transform
     CATransform3D transformWithSticky =

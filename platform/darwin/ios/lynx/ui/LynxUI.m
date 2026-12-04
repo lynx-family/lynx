@@ -66,6 +66,7 @@
 #import "LynxUIOwner+Private.h"
 #import "LynxUnifiedGestureArena.h"
 #import "list/container/LynxUIListContainer+Internal.h"
+#import "platform/darwin/ios/lynx/animation/LynxUIKitTranslationAnimation+Private.h"
 
 @interface LynxEventSpec (ResponseChainEvent)
 @property(nonatomic, readonly) BOOL hasResponseChainListener;
@@ -310,6 +311,9 @@ static int64_t LynxSaturatedAddMemoryUsageBytes(int64_t lhs, int64_t rhs) {
 }
 
 - (void)setView:(UIView*)view {
+  if (_view != view) {
+    [_animationManager cancelUIKitTranslations];
+  }
   _view = view;
   _view.lynxSign = [NSNumber numberWithInteger:self.sign];
 }
@@ -559,6 +563,7 @@ static int64_t LynxSaturatedAddMemoryUsageBytes(int64_t lhs, int64_t rhs) {
 
 - (void)onNodeRemoved {
   [super onNodeRemoved];
+  [_animationManager cancelUIKitTranslations];
   if (self.context.enableNewSticky) {
     [self removeSelfFromStickyScrollerIfNeeded];
     [self.backgroundManager setPostTranslate:CGPointZero];
@@ -2004,6 +2009,11 @@ LYNX_PROP_DEFINE("async-display", setAsyncDisplay, BOOL) {
   if (_enableNewTransformOrigin) {
     [self applyTransformOrigin];
   }
+  const BOOL hasUIKitTransform = [_animationManager hasAppliedUIKitTranslation];
+  if (hasUIKitTransform && !_didTransformChanged && !_didPerspectiveChanged) {
+    // Resizing may update the anchor, but an absolute translation is unchanged.
+    return;
+  }
   char rotationType = LynxTransformRotationNone;
   CGFloat currentRotationX = 0;
   CGFloat currentRotationY = 0;
@@ -2032,6 +2042,7 @@ LYNX_PROP_DEFINE("async-display", setAsyncDisplay, BOOL) {
                                              newTransform:transform3D] ||
        [_transitionAnimationManager isTransitionTransformRotation:oldTransformRotation
                                              newTransformRotation:newTransformRotation])) {
+    [_animationManager cancelUIKitTranslations];
     __weak LynxUI* weakSelf = self;
     [_transitionAnimationManager
         performTransitionAnimationsWithTransform:transform3D
@@ -2052,6 +2063,9 @@ LYNX_PROP_DEFINE("async-display", setAsyncDisplay, BOOL) {
   } else {
     if (!CATransform3DEqualToTransform(_view.layer.transform, transform3D) ||
         ![_lastInfo.lastTransformRotation isEqualToTransformRotation:newTransformRotation]) {
+      if (hasUIKitTransform) {
+        [_animationManager cancelUIKitTranslations];
+      }
       // Transform will be apply on background manager
       _view.layer.transform = transform3D;
       _backgroundManager.transform = transform3D;
@@ -4800,6 +4814,9 @@ LYNX_PROP_DEFINE("hit-slop", setHitSlop, NSObject*) {
   if (!isfinite(resultPoint.x) || !isfinite(resultPoint.y) || !isfinite(rotateDeg)) {
     return NO;
   }
+  if (_offsetPath || _lastInfo.hasOffsetEffect) {
+    [_animationManager cancelUIKitTranslations];
+  }
   [self prepareLastInfo];
   CATransform3D baseTransform = self.view.layer.transform;
   if (_lastInfo.hasOffsetEffect) {
@@ -4868,6 +4885,7 @@ LYNX_PROP_DEFINE("hit-slop", setHitSlop, NSObject*) {
 }
 
 - (void)detachView {
+  [_animationManager cancelUIKitTranslations];
   _view = nil;
 }
 
