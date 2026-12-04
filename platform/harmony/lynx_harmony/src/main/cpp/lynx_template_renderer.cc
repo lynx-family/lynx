@@ -888,6 +888,7 @@ napi_value LynxTemplateRenderer::Init(napi_env env, napi_value exports) {
       DECLARE_NAPI_METHOD("getInstanceId", GetInstanceId),
       DECLARE_NAPI_METHOD("updateFontScale", UpdateFontScale),
       DECLARE_NAPI_METHOD("updateColorScheme", UpdateColorScheme),
+      DECLARE_NAPI_METHOD("nativeSetPlatformConfig", NativeSetPlatformConfig),
       DECLARE_NAPI_METHOD("nativeSetEnableBytecode", NativeSetEnableBytecode),
       DECLARE_NAPI_METHOD("getPageDataByKey", GetPageDataByKey),
       DECLARE_NAPI_METHOD("getPageDataByKeyAsync", GetPageDataByKeyAsync),
@@ -2252,6 +2253,22 @@ napi_value LynxTemplateRenderer::UpdateColorScheme(napi_env env,
     return nullptr;
   }
   obj->UpdateColorScheme(scheme);
+  return nullptr;
+}
+
+napi_value LynxTemplateRenderer::NativeSetPlatformConfig(
+    napi_env env, napi_callback_info info) {
+  napi_value js_this;
+  size_t argc = 1;
+  napi_value args[1] = {nullptr};
+  napi_get_cb_info(env, info, &argc, args, &js_this, nullptr);
+  LynxTemplateRenderer* obj = nullptr;
+  auto status = napi_unwrap(env, js_this, reinterpret_cast<void**>(&obj));
+  if (CheckNapiUnwrapObject(status, obj, "NativeSetPlatformConfig failed") &&
+      obj->shell_ && argc == 1) {
+    obj->shell_->SetPlatformConfig(
+        base::NapiUtil::ConvertToString(env, args[0]));
+  }
   return nullptr;
 }
 

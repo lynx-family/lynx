@@ -101,6 +101,11 @@ export class LynxContext implements IContext {
     TraceEvent.endSection(TraceCategory.Lynx, TraceEventDef.CONTEXT_ALIGN_NATIVE);
   }
 
+  /** Set native page configuration before loading the template for this view. */
+  public setPlatformConfig(config: string): void {
+    this.renderer?.setPlatformConfig(config);
+  }
+
   setRenderer(renderer?: LynxTemplateRenderer) {
     this.renderer = renderer;
   }
