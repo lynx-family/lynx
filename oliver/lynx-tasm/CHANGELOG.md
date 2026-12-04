@@ -1,5 +1,10 @@
 # CHANGELOG
 
+# 0.0.55
+* Add `encodeAsync`, which encodes on the native thread pool and returns a Promise, so multiple entries can be encoded concurrently without worker threads.
+* Make template id generators thread-local so concurrent encodes in one process no longer race.
+* Return the encoded buffer to JS without an extra copy.
+
 # 0.0.54
 * Report invalid CSS selectors through encoder diagnostics without logging the same error separately.
 

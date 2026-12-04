@@ -98,14 +98,34 @@ async function encode_wasm(options, enableTrace = false) {
     disposeClassHandle(res);
   }
 }
-function encode_napi(options, enableTrace = false) {
-  const lepus = require(`./build/${process.platform}/Release/lepus.node`);
-  const res = lepus.encode(JSON.stringify({...options}), enableTrace === true);
+function checkEncodeResult(res, enableTrace) {
   printEncodeTrace(res.trace, enableTrace);
   if (res.status !== 0) {
     throw new Error(`encode error: ${res.error_msg}`);
   }
-  return res
+  return res;
+}
+
+function encode_napi(options, enableTrace = false) {
+  const lepus = require(`./build/${process.platform}/Release/lepus.node`);
+  const res = lepus.encode(JSON.stringify({...options}), enableTrace === true);
+  return checkEncodeResult(res, enableTrace);
+}
+
+// Encodes on a native thread pool and resolves with the same result shape as
+// encode_napi. Several calls can run concurrently from a single JS thread, so
+// callers no longer need worker threads to parallelize encoding. Falls back to
+// encode_wasm where N-API is unavailable.
+async function encodeAsync(options, enableTrace = false) {
+  if (!supportNapi()) {
+    return encode_wasm(options, enableTrace);
+  }
+  const lepus = require(`./build/${process.platform}/Release/lepus.node`);
+  const res = await lepus.encodeAsync(
+    JSON.stringify({...options}),
+    enableTrace === true,
+  );
+  return checkEncodeResult(res, enableTrace);
 }
 
 async function lepusCheck(sourceFile, targetSdkVersion, execute = 0) {
@@ -193,6 +213,7 @@ module.exports = {
   supportNapi,
   encode,
   encode_napi,
+  encodeAsync,
   encode_wasm,
   lepusCheck,
   getEncodeMode,
