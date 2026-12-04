@@ -322,6 +322,12 @@ Element::Element(const Element& element, bool clone_resolved_props)
     }
   }
 
+  if (element.GetStyleScopeHost()) {
+    // A clone starts detached, outside the source's shadow tree. Do not carry
+    // its borrowed invalidation sets or its cached shadow declarations.
+    InvalidateStyleSheet(nullptr);
+  }
+
   if (element.config().IsTable() && element.config().GetLength() > 0) {
     config_ = lepus::Value::ShallowCopy(element.config()).Table();
   }
@@ -947,19 +953,27 @@ void Element::MarkStyleDirty(bool recursive) {
   }
 }
 
+void Element::MarkSelectorStyleDirty(bool recursive) {
+  MarkStyleDirty();
+  if (recursive && !HasShadowRoot()) {
+    ForEachStyleScopeDescendant(
+        [](Element* child) { child->MarkStyleDirty(); });
+  }
+}
+
 // TODO(wujintian) : Perhaps we can provide an rvalue version of the API to
 // achieve better performance. However, this would result in the need to
 // maintain two versions of the code: one for lvalues and one for rvalues.
 void Element::SetClass(const base::String& clazz) {
   TRACE_EVENT(LYNX_TRACE_CATEGORY, FIBER_ELEMENT_SET_CLASS);
   data_model_->SetClass(clazz);
-  MarkStyleDirty(NeedForceClassChangeTransmit());
+  MarkSelectorStyleDirty(NeedForceClassChangeTransmit());
 }
 
 void Element::SetClasses(ClassList&& classes) {
   TRACE_EVENT(LYNX_TRACE_CATEGORY, FIBER_ELEMENT_SET_CLASSES);
   data_model_->SetClasses(std::move(classes));
-  MarkStyleDirty(NeedForceClassChangeTransmit());
+  MarkSelectorStyleDirty(NeedForceClassChangeTransmit());
 
   // clear ssr parsed style
   if (has_extreme_parsed_styles_) {
@@ -970,7 +984,7 @@ void Element::SetClasses(ClassList&& classes) {
 
 void Element::RemoveAllClass() {
   data_model_->RemoveAllClass();
-  MarkStyleDirty(NeedForceClassChangeTransmit());
+  MarkSelectorStyleDirty(NeedForceClassChangeTransmit());
 }
 
 void Element::SetAttribute(const base::String& key, const lepus::Value& value,
@@ -1057,6 +1071,7 @@ void Element::SetBuiltinAttribute(ElementBuiltInAttributeEnum key,
 void Element::SetIdSelector(const base::String& idSelector) {
   TRACE_EVENT(LYNX_TRACE_CATEGORY, FIBER_ELEMENT_SET_ID_SELECTOR);
   if (element_manager() && element_manager()->GetEnableStandardCSSSelector()) {
+    can_bind_initial_style_scope_ = false;
     if (element_manager()->CSSFragmentParsingOnTASMWorkerMTSRender()) {
       element_manager()->GetTasmWorkerTaskRunner()->PostTask(
           [this, old_id = data_model_->idSelector().str(),
@@ -2806,7 +2821,7 @@ CSSKeyframesToken* Element::GetCSSKeyframesToken(
   }
 
   auto* manager = element_manager();
-  if (manager && manager->EnableSimpleStyle()) {
+  if (manager && manager->EnableSimpleStyle() && !GetStyleScopeHost()) {
     return GetSimpleStyleKeyframesToken(animation_name);
   }
 
@@ -3607,23 +3622,76 @@ bool Element::IfNeedsUpdateLayoutInfo() {
 
 void Element::ResetStyleSheet() { style_sheet_ = nullptr; }
 
+void Element::VisitStyleScopeDescendants(StyleScopeVisitor visit,
+                                         const void* context) {
+  const auto descend = [&](const auto& child) {
+    visit(child.get(), context);
+    if (!child->HasShadowRoot()) {
+      child->VisitStyleScopeDescendants(visit, context);
+    }
+  };
+  for (const auto& child : scoped_children_) descend(child);
+  if (scoped_virtual_children_) {
+    for (const auto& child : *scoped_virtual_children_) descend(child);
+  }
+}
+
+void Element::ChangeStyleScopeForSubtree(Element* parent, Element* host) {
+  if (can_bind_initial_style_scope_ && !scheduler_adapter_ &&
+      resolve_status_ == AsyncResolveStatus::kCreated && IsNewlyCreated() &&
+      !HasShadowRoot() && scoped_children_.empty() &&
+      (!scoped_virtual_children_ || scoped_virtual_children_->empty()) &&
+      !style_sheet_ && !has_extreme_parsed_styles_ &&
+      parsed_styles_map_.empty() && !custom_properties_.Get() &&
+      data_model()->css_variables_map().empty() && !css_keyframe_manager_) {
+    parent_ = parent;
+    style_scope_host_ = host;
+    MarkStyleDirty(false);
+    return;
+  }
+  if (element_manager_ &&
+      element_manager_->CSSFragmentParsingOnTASMWorkerMTSRender()) {
+    element_manager_->GetTasmWorkerTaskRunner()->WaitForCompletion();
+  }
+  parent_ = parent;
+  SetStyleScopeHost(host);
+  if (!HasShadowRoot()) {
+    ForEachStyleScopeDescendant(
+        [host](Element* element) { element->SetStyleScopeHost(host); });
+  }
+}
+
+void Element::SetStyleScopeHost(Element* host) {
+  style_scope_host_ = host;
+  // All currently referenced keyframes may have a different definition.
+  InvalidateStyleSheet(nullptr);
+}
+
 void Element::InvalidateStyleSheet(
-    const base::LinearFlatSet<base::String>& changed_keyframes) {
-  // Full style invalidation supersedes these borrowed rule-set pointers.
+    const base::LinearFlatSet<base::String>* changed_keyframes) {
+  // Inspector-only nodes have no style data to invalidate.
+  if (!data_model()) return;
   invalidation_lists_.descendants.clear_and_shrink();
   ResetStyleSheet();
-  // Recollect stylesheet variables without discarding inline/runtime values.
-  data_model()->set_css_variables_map(CSSVariableMap{});
+  ClearExtremeParsedStyles();
+  // Preserve the old legacy declarations until resolve can report removals to
+  // inheriting descendants, including descendants inside another shadow tree.
+  if (element_manager_ && !element_manager_->EnableNewStylingPipeline()) {
+    needs_style_sheet_variable_diff_ =
+        !data_model()->css_variables_map().empty();
+  } else {
+    data_model()->set_css_variables_map(CSSVariableMap{});
+  }
   MarkCustomPropertiesDirty();
   MarkStyleDirty(false);
   // C++ consumes keyframes before routing playback to a backend. Keep
   // stylesheet invalidation on this builder path as backends evolve;
   // legacy platform animators resolve and cache keyframes independently.
-  if (!use_cpp_animation_builder() || !css_keyframe_manager_) {
+  if (!css_keyframe_manager_ || !use_cpp_animation_builder()) {
     return;
   }
   for (const auto& data : computed_css_style()->animation_data()) {
-    if (changed_keyframes.count(data.name)) {
+    if (!changed_keyframes || changed_keyframes->count(data.name)) {
       has_keyframe_props_changed_ = true;
       css_keyframe_manager_->InvalidateKeyframes(data.name);
     }
@@ -3672,7 +3740,7 @@ void Element::MarkPlatformNodeDestroyed() {
     // Element may be referenced by JS engine. Just clear the parent-child
     // relationship.
     if (child->parent_ == this) {
-      child->parent_ = nullptr;
+      child->set_parent(nullptr);
     }
     if (child->render_parent_ == this) {
       child->render_parent_ = nullptr;
@@ -3682,7 +3750,7 @@ void Element::MarkPlatformNodeDestroyed() {
     for (size_t i = 0; i < scoped_virtual_children_->size(); ++i) {
       auto* virtual_child = (*scoped_virtual_children_)[i].get();
       if (virtual_child->parent_ == this) {
-        virtual_child->parent_ = nullptr;
+        virtual_child->set_parent(nullptr);
       }
     }
   }

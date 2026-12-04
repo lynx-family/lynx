@@ -134,6 +134,7 @@ void RuleSet::AddConditionRule(fml::RefPtr<ConditionRule> rule) {
   if (rule->HasStructuredSupportsRules()) {
     feature_flags_ |= kHasSupports;
   }
+  feature_flags_ |= rule->GetRuleSet().GetFeatureFlags();
   condition_rules_.emplace_back(std::move(rule));
 }
 
@@ -237,6 +238,7 @@ bool RuleSet::AddToRuleSetInternal(const LynxCSSSelector& selector,
   }
 
   if (pseudo_type != LynxCSSSelector::kPseudoUnknown) {
+    feature_flags_ |= kHasPseudoRules;
     pseudo_rules_.push_back(rule_data);
     return true;
   }
