@@ -12,6 +12,9 @@ import android.content.Context;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 import com.lynx.tasm.base.LLog;
+import com.lynx.tasm.common.LepusBuffer;
+import java.io.ByteArrayOutputStream;
+import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
@@ -80,6 +83,80 @@ public class TemplateDataTest {
     }
 
     assertEquals(templateData.toMap(), TemplateData.nativeGetData(templateData.mJsNativeData));
+  }
+
+  @Test
+  public void nestedValuesSurviveMutationAndRecycleAcrossBufferConsumers() {
+    Map<String, Object> firstValue = Collections.singletonMap("name", "first");
+    Map<String, Object> secondValue = Collections.singletonMap("name", "second");
+    TemplateData first = TemplateData.fromMap(firstValue);
+    TemplateData second = TemplateData.fromMap(secondValue);
+    Map<String, Object> input = Collections.singletonMap("items", Arrays.asList(first, second));
+    Map<String, Object> expected =
+        Collections.singletonMap("items", Arrays.asList(firstValue, secondValue));
+
+    TemplateData fromMap = TemplateData.fromMap(input);
+    TemplateData flushed = TemplateData.empty();
+    flushed.updateData(input);
+    flushed.flush();
+    TemplateData copiedActions = flushed.getTemplateDataForJSThread();
+
+    first.put("name", "changed");
+    first.flush();
+    assertEquals(expected, TemplateData.nativeGetData(copiedActions.getDataForJSThread()));
+
+    first.recycle();
+    second.recycle();
+    assertEquals(expected, TemplateData.nativeGetData(flushed.getDataForJSThread()));
+    assertEquals(expected, TemplateData.nativeGetData(fromMap.getDataForJSThread()));
+  }
+
+  @Test
+  public void defaultEncoderSnapshotsNestedTemplateData() {
+    Map<String, Object> original = Collections.singletonMap("name", "first");
+    TemplateData child = TemplateData.empty();
+    child.put("name", "first");
+    ByteBuffer buffer = LepusBuffer.INSTANCE.encodeMessage(Collections.singletonMap("user", child));
+
+    child.put("name", "changed");
+    child.flush();
+    TemplateData replay = TemplateData.empty();
+    replay.mUpdateActions.add(TemplateData.UpdateAction.buildBufferAction(buffer));
+    assertEquals(Collections.singletonMap("user", original),
+        TemplateData.nativeGetData(replay.getDataForJSThread()));
+  }
+
+  @Test
+  public void encodeMessageUsesCustomWriterForNestedData() {
+    Map<String, Object> original = Collections.singletonMap("name", "first");
+    TemplateData child = TemplateData.fromMap(original);
+    LepusBuffer codec = new LepusBuffer() {
+      @Override
+      protected void writeValue(ByteArrayOutputStream stream, Object value) {
+        super.writeValue(stream, Collections.singletonMap("child", value));
+      }
+    };
+    ByteBuffer buffer = codec.encodeMessage(child);
+    child.recycle();
+
+    TemplateData replay = TemplateData.empty();
+    replay.mUpdateActions.add(TemplateData.UpdateAction.buildBufferAction(buffer));
+    assertEquals(Collections.singletonMap("child", original),
+        TemplateData.nativeGetData(replay.getDataForJSThread()));
+  }
+
+  @Test
+  public void flushNestedValueWithoutJSData() {
+    Map<String, Object> value = Collections.singletonMap("name", "first");
+    TemplateData child = TemplateData.fromMap(value);
+    TemplateData parent = TemplateData.empty();
+    parent.setEnableJSData(false);
+    parent.put("child", child);
+    parent.flush();
+    child.recycle();
+
+    assertEquals(Collections.singletonMap("child", value), parent.toMap());
+    assertTrue(parent.mUpdateActions.isEmpty());
   }
 
   @Test

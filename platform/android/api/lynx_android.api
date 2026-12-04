@@ -10812,6 +10812,7 @@ public class com::lynx::tasm::TemplateData :  {
   public static TemplateData com.lynx.tasm.TemplateData.fromNativeDataPtr(long nativePtr);
   public void com.lynx.tasm.TemplateData.markConcurrent();
   public long com.lynx.tasm.TemplateData.getNativePtr();
+  public final TemplateData com.lynx.tasm.TemplateData.copyForLepusBuffer();
   public void com.lynx.tasm.TemplateData.removeKey(String key);
   public Map< Object, Object > com.lynx.tasm.TemplateData.toMap();
   public void com.lynx.tasm.TemplateData.updateWithTemplateData(TemplateData diff);
