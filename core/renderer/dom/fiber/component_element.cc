@@ -307,6 +307,10 @@ void ComponentElement::OnNodeRemoved(Element* child) {
   }
 }
 void ComponentElement::SetupFragmentBehavior(Fragment* fragment) {
+  if (is_list_item()) {
+    Element::SetupFragmentBehavior(fragment);
+    return;
+  }
   fragment->SetBehavior(std::make_unique<ViewFragmentBehavior>(fragment));
 }
 
