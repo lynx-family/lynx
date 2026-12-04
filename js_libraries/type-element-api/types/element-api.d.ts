@@ -247,8 +247,22 @@ declare global {
   /** Loads a compiled CSS section from an already loaded bundle. */
   function __LoadStyleSheet(sectionName: string, bundleUrl: string): StyleSheetRef | undefined;
 
+  /**
+   * Attaches an initially empty stylesheet list to the host.
+   * @param host The element that hosts the new scope.
+   * @returns Whether a new scope was attached.
+   */
+  function __AttachShadowRoot(host: ElementRef): boolean;
+
   /** Appends the stylesheet to the page's adopted stylesheets. */
   function __AdoptStyleSheet(styleSheet: StyleSheetRef): void;
+
+  /**
+   * Appends a loaded stylesheet to the host's attached scope.
+   * @param host An element with a scope attached by `__AttachShadowRoot`.
+   * @param styleSheet The loaded stylesheet handle.
+   */
+  function __AdoptStyleSheet(host: ElementRef, styleSheet: StyleSheetRef): void;
 
   /**
    * Removes every adoption of this handle from the current page, preserving
@@ -258,6 +272,15 @@ declare global {
    * Loaded platform fonts retain their registration/cache lifecycle.
    */
   function __RemoveStyleSheet(styleSheet: StyleSheetRef): boolean;
+
+  /**
+   * Removes every adoption of a loaded stylesheet from the host's attached
+   * scope, preserving the order of other sheets.
+   * @param host An element with a scope attached by `__AttachShadowRoot`.
+   * @param styleSheet The loaded stylesheet handle.
+   * @returns Whether any adoption was removed.
+   */
+  function __RemoveStyleSheet(host: ElementRef, styleSheet: StyleSheetRef): boolean;
 
   /**
    * Replaces the page's complete adopted stylesheet set in array order.
@@ -274,6 +297,22 @@ declare global {
    * are not unregistered or refreshed by stylesheet replacement.
    */
   function __ReplaceStyleSheets(styleSheets: (StyleSheetRef | string)[]): boolean;
+
+  /**
+   * Replaces the complete adopted stylesheet set in the host's attached scope.
+   * Entries are validated and parsed together before the scope is updated.
+   * CSS text requires standard selectors to be enabled for the page.
+   * @param host An element with a scope attached by `__AttachShadowRoot`.
+   * @param styleSheets Loaded handles or CSS text in cascade order.
+   * @returns Whether the ordered adopted set changed.
+   */
+  function __ReplaceStyleSheets(host: ElementRef, styleSheets: (StyleSheetRef | string)[]): boolean;
+
+  /** Alias for `__ReplaceStyleSheets` on the page. */
+  function __ReplaceStyleSheet(styleSheets: (StyleSheetRef | string)[]): boolean;
+
+  /** Alias for `__ReplaceStyleSheets` on the host's attached scope. */
+  function __ReplaceStyleSheet(host: ElementRef, styleSheets: (StyleSheetRef | string)[]): boolean;
 
   function __CreatePage(componentId: string, cssId: number, info?: ElementInfo): PageElementRef;
 
