@@ -698,112 +698,7 @@ void Element::FiberAddEvent(const base::String &type, const base::String &name,
     SetJSEventHandler(name, type, callback.String());
     if (should_sync_listener) {
       remove_event_listener(event::ClosureEventListener::ClosureType::kJS);
-      auto handler_name = callback.StdString();
-      if (handler_name.empty()) {
-        return;
-      }
-      const bool should_handle_air_fiber_event =
-          manager != nullptr && !manager->IsEmbeddedModeOn() &&
-          manager->IsAirModeFiberEnabled();
-      const bool support_component_js = manager->SupportComponentJS();
-      auto *default_vm_context = manager->GetDefaultEntryRuntime();
-      auto default_entry_name = manager->GetDefaultEntryLogicalName();
-      AddEventListener(
-          event_name,
-          std::make_unique<event::ClosureEventListener>(
-              [element = this, event_name, handler_name,
-               should_handle_air_fiber_event, support_component_js,
-               default_vm_context, default_entry_name](lepus::Value args) {
-                const auto &args_array = args.Array();
-                if (!args.IsArray() || args_array->size() != 3) {
-                  return;
-                }
-                const auto &event_info = args_array->get(0);
-                const auto &event_detail = args_array->get(1);
-                const auto &event_info_array = event_info.Array();
-                if (!event_info.IsArray() || event_info_array->size() != 2) {
-                  return;
-                }
-                if (should_handle_air_fiber_event) {
-                  auto event = fml::static_ref_ptr_cast<event::Event>(
-                      args_array->get(2).RefCounted());
-                  if (event == nullptr || !event->target() ||
-                      !event->current_target()) {
-                    return;
-                  }
-                  auto *target = static_cast<Element *>(event->target().get());
-                  auto *current_target =
-                      static_cast<Element *>(event->current_target().get());
-                  auto *parent_component =
-                      current_target->GetParentComponentElement();
-                  if (default_vm_context == nullptr) {
-                    return;
-                  }
-                  if (!current_target->InComponent()) {
-                    if (parent_component) {
-                      BASE_STATIC_STRING_DECL(kCallPageEvent, "$callPageEvent");
-                      default_vm_context->Call(
-                          kCallPageEvent, lepus::Value(handler_name),
-                          lepus_value::ShallowCopy(event_detail),
-                          lepus::Value(parent_component->impl_id()));
-                    }
-                  } else if (parent_component && target) {
-                    BASE_STATIC_STRING_DECL(kCallComponentEvent,
-                                            "$callComponentEvent");
-                    default_vm_context->Call(
-                        kCallComponentEvent,
-                        lepus::Value(parent_component->impl_id()),
-                        lepus::Value(handler_name),
-                        lepus_value::ShallowCopy(event_detail),
-                        lepus::Value(target->impl_id()));
-                  }
-                  return;
-                }
-
-                auto call_method_name =
-                    !support_component_js || event_info_array->get(0).Bool();
-                auto dispatched_event = fml::static_ref_ptr_cast<event::Event>(
-                    args_array->get(2).RefCounted());
-                auto page_name_or_component_id =
-                    call_method_name
-                        ? (dispatched_event->event_type() ==
-                                   event::Event::EventType::kCustomEvent
-                               ? std::string()
-                               : default_entry_name)
-                        : event_info_array->get(1).StdString();
-                TRACE_EVENT(
-                    LYNX_TRACE_CATEGORY, CLOSURE_EVENT_LISTENER_CLOSURE,
-                    [&event_name, &handler_name, &page_name_or_component_id](
-                        lynx::perfetto::EventContext ctx) {
-                      ctx.event()->add_debug_annotations("name", event_name);
-                      ctx.event()->add_debug_annotations("callback",
-                                                         handler_name);
-                      ctx.event()->add_debug_annotations(
-                          "component", page_name_or_component_id);
-                    });
-                LOGI("Invoke the Closure of ClosureEventListener for event: "
-                     << event_name << " with callback: " << handler_name
-                     << " in component: " << page_name_or_component_id)
-                auto message = lepus::CArray::Create();
-                message->emplace_back(page_name_or_component_id);
-                message->emplace_back(handler_name);
-                message->emplace_back(lepus_value::ShallowCopy(event_detail));
-                auto event = fml::MakeRefCounted<runtime::MessageEvent>(
-                    call_method_name
-                        ? runtime::kMessageEventTypeSendPageEvent
-                        : runtime::kMessageEventTypePublishComponentEvent,
-                    runtime::ContextProxy::Type::kCoreContext,
-                    runtime::ContextProxy::Type::kJSContext,
-                    std::make_unique<pub::ValueImplLepus>(
-                        lepus::Value(std::move(message))));
-                element->DispatchMessageEvent(std::move(event));
-#if ENABLE_TESTBENCH_REPLAY
-                RecordRefactoredEventForReplay(
-                    call_method_name ? "Page" : "Component",
-                    dispatched_event.get(), event_detail);
-#endif
-              },
-              event_options, event::ClosureEventListener::ClosureType::kJS));
+      AddJSEventListener(event_name, event_options, callback.StdString());
     }
     return;
   }
@@ -940,11 +835,126 @@ void Element::FiberAddEvent(const base::String &type, const base::String &name,
       "callable.");
 }
 
+void Element::AddJSEventListener(
+    const std::string &event_name,
+    const event::EventListener::Options &event_options,
+    const std::string &handler_name) {
+  if (handler_name.empty()) {
+    return;
+  }
+
+  auto *manager = element_manager();
+  const bool should_handle_air_fiber_event =
+      !manager->IsEmbeddedModeOn() && manager->IsAirModeFiberEnabled();
+  const bool support_component_js = manager->SupportComponentJS();
+  auto default_entry_name = manager->GetDefaultEntryLogicalName();
+  AddEventListener(
+      event_name,
+      std::make_unique<event::ClosureEventListener>(
+          [element = this, event_name, handler_name,
+           should_handle_air_fiber_event, support_component_js,
+           default_entry_name](lepus::Value args) {
+            const auto &args_array = args.Array();
+            if (!args.IsArray() || args_array->size() != 3) {
+              return;
+            }
+            const auto &event_info = args_array->get(0);
+            const auto &event_detail = args_array->get(1);
+            const auto &event_info_array = event_info.Array();
+            if (!event_info.IsArray() || event_info_array->size() != 2) {
+              return;
+            }
+            if (should_handle_air_fiber_event) {
+              auto event = fml::static_ref_ptr_cast<event::Event>(
+                  args_array->get(2).RefCounted());
+              if (event == nullptr || !event->target() ||
+                  !event->current_target()) {
+                return;
+              }
+              // SSR can install the listener before the client VM exists.
+              auto *manager = element->element_manager();
+              auto *default_vm_context =
+                  manager ? manager->GetDefaultEntryRuntime() : nullptr;
+              if (default_vm_context == nullptr) {
+                return;
+              }
+              auto *target = static_cast<Element *>(event->target().get());
+              auto *current_target =
+                  static_cast<Element *>(event->current_target().get());
+              auto *parent_component =
+                  current_target->GetParentComponentElement();
+              if (!current_target->InComponent()) {
+                if (parent_component) {
+                  BASE_STATIC_STRING_DECL(kCallPageEvent, "$callPageEvent");
+                  default_vm_context->Call(
+                      kCallPageEvent, lepus::Value(handler_name),
+                      lepus_value::ShallowCopy(event_detail),
+                      lepus::Value(parent_component->impl_id()));
+                }
+              } else if (parent_component && target) {
+                BASE_STATIC_STRING_DECL(kCallComponentEvent,
+                                        "$callComponentEvent");
+                default_vm_context->Call(
+                    kCallComponentEvent,
+                    lepus::Value(parent_component->impl_id()),
+                    lepus::Value(handler_name),
+                    lepus_value::ShallowCopy(event_detail),
+                    lepus::Value(target->impl_id()));
+              }
+              return;
+            }
+
+            auto call_method_name =
+                !support_component_js || event_info_array->get(0).Bool();
+            auto dispatched_event = fml::static_ref_ptr_cast<event::Event>(
+                args_array->get(2).RefCounted());
+            auto page_name_or_component_id =
+                call_method_name
+                    ? (dispatched_event->event_type() ==
+                               event::Event::EventType::kCustomEvent
+                           ? std::string()
+                           : default_entry_name)
+                    : event_info_array->get(1).StdString();
+            TRACE_EVENT(
+                LYNX_TRACE_CATEGORY, CLOSURE_EVENT_LISTENER_CLOSURE,
+                [&event_name, &handler_name,
+                 &page_name_or_component_id](lynx::perfetto::EventContext ctx) {
+                  ctx.event()->add_debug_annotations("name", event_name);
+                  ctx.event()->add_debug_annotations("callback", handler_name);
+                  ctx.event()->add_debug_annotations("component",
+                                                     page_name_or_component_id);
+                });
+            LOGI("Invoke the Closure of ClosureEventListener for event: "
+                 << event_name << " with callback: " << handler_name
+                 << " in component: " << page_name_or_component_id)
+            auto message = lepus::CArray::Create();
+            message->emplace_back(page_name_or_component_id);
+            message->emplace_back(handler_name);
+            message->emplace_back(lepus_value::ShallowCopy(event_detail));
+            auto event = fml::MakeRefCounted<runtime::MessageEvent>(
+                call_method_name
+                    ? runtime::kMessageEventTypeSendPageEvent
+                    : runtime::kMessageEventTypePublishComponentEvent,
+                runtime::ContextProxy::Type::kCoreContext,
+                runtime::ContextProxy::Type::kJSContext,
+                std::make_unique<pub::ValueImplLepus>(
+                    lepus::Value(std::move(message))));
+            element->DispatchMessageEvent(std::move(event));
+#if ENABLE_TESTBENCH_REPLAY
+            RecordRefactoredEventForReplay(
+                call_method_name ? "Page" : "Component", dispatched_event.get(),
+                event_detail);
+#endif
+          },
+          event_options, event::ClosureEventListener::ClosureType::kJS));
+}
+
 void Element::FiberAddPiperEvent(
     const base::String &type, const base::String &name,
     std::vector<std::pair<base::String, lepus::Value>> piper_event_content) {
   data_model_->SetStaticEvent(type, name, piper_event_content);
   OnEventHandlersChanged(name);
+  MarkDirty(kDirtyEvent);
 
   auto *manager = element_manager();
   if (manager == nullptr || !manager->EnableEventHandleRefactor()) {
@@ -953,14 +963,18 @@ void Element::FiberAddPiperEvent(
 
   const auto event_options = GetEventListenerOptions(type);
   const auto event_name = name.str();
-  auto remove_event_listener =
-      [this, &event_name,
-       &event_options](event::ClosureEventListener::ClosureType closure_type) {
-        RemoveEventListener(
-            event_name, std::make_unique<event::ClosureEventListener>(
-                            [](lepus::Value) {}, event_options, closure_type));
-      };
-  remove_event_listener(event::ClosureEventListener::ClosureType::kJS);
+  RemoveEventListener(event_name,
+                      std::make_unique<event::ClosureEventListener>(
+                          [](lepus::Value) {}, event_options,
+                          event::ClosureEventListener::ClosureType::kJS));
+  AddPiperEventListener(event_name, event_options,
+                        std::move(piper_event_content));
+}
+
+void Element::AddPiperEventListener(
+    const std::string &event_name,
+    const event::EventListener::Options &event_options,
+    std::vector<std::pair<base::String, lepus::Value>> piper_event_content) {
   if (piper_event_content.empty()) {
     return;
   }
@@ -991,6 +1005,46 @@ void Element::FiberAddPiperEvent(
             }
           },
           event_options, event::ClosureEventListener::ClosureType::kJS));
+}
+
+void Element::RestoreSSREventListeners() {
+  auto restore = [this](const EventMap &events) {
+    for (const auto &[name, handler] : events) {
+      if (!handler->is_js_event()) {
+        continue;
+      }
+      const auto event_name = name.str();
+      const auto event_options = GetEventListenerOptions(handler->type());
+      if (const auto *listeners = GetEventListenerMap()->Find(event_name)) {
+        event::ClosureEventListener binding(
+            [](lepus::Value) {}, event_options,
+            event::ClosureEventListener::ClosureType::kJS);
+        if (std::any_of(listeners->begin(), listeners->end(),
+                        [&binding](const auto &listener) {
+                          return binding.Matches(listener.get());
+                        })) {
+          continue;
+        }
+      }
+
+      if (handler->is_piper_event()) {
+        const auto &piper_events = *handler->piper_event_vec();
+        std::vector<std::pair<base::String, lepus::Value>> piper_event_content;
+        piper_event_content.reserve(piper_events.size());
+        for (const auto &event : piper_events) {
+          piper_event_content.emplace_back(event.piper_func_name_,
+                                           event.piper_func_args_);
+        }
+        AddPiperEventListener(event_name, event_options,
+                              std::move(piper_event_content));
+      } else {
+        AddJSEventListener(event_name, event_options,
+                           handler->function().str());
+      }
+    }
+  };
+  restore(event_map());
+  restore(global_bind_event_map());
 }
 
 void Element::AttachToElementManager(

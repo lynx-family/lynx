@@ -388,6 +388,8 @@ class PageProxy {
 
   bool HydrateByRootPage() { return hydrate_info_.hydrate_by_root_page_; }
 
+  void RestoreFiberSSREventListeners();
+
   void OnSsrScriptReady(std::string script);
 
   // used for unified pipeline;
