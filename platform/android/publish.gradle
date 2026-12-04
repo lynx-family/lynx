@@ -4,8 +4,9 @@
 
 apply plugin: 'maven-publish'
 apply plugin: 'signing'
-import org.gradle.api.internal.artifacts.dependencies.DefaultExternalModuleDependency
-import org.gradle.api.internal.artifacts.dependencies.DefaultProjectDependency
+import org.gradle.api.artifacts.ExternalModuleDependency
+import org.gradle.api.artifacts.ModuleDependency
+import org.gradle.api.artifacts.ProjectDependency
 
 def baseVersion = findProperty("version")
 
@@ -165,28 +166,129 @@ def configureSigningForPublications() {
     }
 }
 
+boolean publishesDevArtifact(Project targetProject) {
+    def androidExtension = targetProject.extensions.findByName('android')
+    return targetProject.plugins.hasPlugin('maven-publish') &&
+        targetProject.plugins.hasPlugin('com.android.library') &&
+        androidExtension != null &&
+        androidExtension.productFlavors.any { it.name == 'dev' }
+}
+
+String resolveProjectDependencyVersion(Project targetProject, String requestedVersion) {
+    if (requestedVersion == null || publishesDevArtifact(targetProject)) {
+        return requestedVersion
+    }
+    if (requestedVersion.endsWith('-dev-SNAPSHOT')) {
+        return requestedVersion.substring(
+            0, requestedVersion.length() - '-dev-SNAPSHOT'.length()
+        ) + '-SNAPSHOT'
+    }
+    if (requestedVersion.endsWith('-dev')) {
+        return requestedVersion.substring(
+            0, requestedVersion.length() - '-dev'.length()
+        )
+    }
+    return requestedVersion
+}
+
+def dependencyCoordinates(dependency) {
+    if (dependency instanceof ExternalModuleDependency) {
+        return [group: dependency.group, name: dependency.name, version: dependency.version]
+    }
+    if (dependency instanceof ProjectDependency) {
+        def targetProject = dependency.dependencyProject
+        def group = targetProject.findProperty('ARTIFACT_GROUP')
+        def name = targetProject.findProperty('ARTIFACT_NAME')
+        if (group == null || name == null) {
+            throw new GradleException(
+                "Missing ARTIFACT_GROUP or ARTIFACT_NAME for ${targetProject.path}"
+            )
+        }
+        return [
+            group: group,
+            name: name,
+            version: resolveProjectDependencyVersion(
+                targetProject, dependency.version?.toString()
+            )
+        ]
+    }
+    return null
+}
+
+def dependencyKey(dependency) {
+    def coordinates = dependencyCoordinates(dependency)
+    if (coordinates == null || coordinates.group == null || coordinates.name == null) {
+        return null
+    }
+    return "${coordinates.group}:${coordinates.name}"
+}
+
+def appendExclusions(Node dependencyNode, dependency) {
+    if (!(dependency instanceof ModuleDependency)) {
+        return
+    }
+    def excludeRules = dependency.excludeRules
+    if (excludeRules.isEmpty()) {
+        return
+    }
+    def exclusionsNode = dependencyNode.appendNode('exclusions')
+    excludeRules.each { rule ->
+        def exclusionNode = exclusionsNode.appendNode('exclusion')
+        exclusionNode.appendNode('groupId', rule.group ?: '*')
+        exclusionNode.appendNode('artifactId', rule.module ?: '*')
+    }
+}
+
 def addDependenciesToPom(Node pomNode) {
     def dependenciesNode = pomNode.appendNode('dependencies')
-    configurations.implementation.allDependencies.each { dependency ->
-        if (dependency instanceof DefaultExternalModuleDependency) {
-            def dependencyNode = dependenciesNode.appendNode('dependency')
-            dependencyNode.appendNode('groupId', dependency.group)
-            dependencyNode.appendNode('artifactId', dependency.name)
-            dependencyNode.appendNode('version', dependency.version)
-            dependencyNode.appendNode('scope', 'runtime')
-        } else if (dependency instanceof DefaultProjectDependency) {
-            String scope = "runtime"
-            if (configurations.api.dependencies.contains(dependency)) {
-                scope = "compile"
+    def seen = new HashSet<String>()
+    def annotationOnly = new HashSet<String>()
+
+    ['annotationProcessor', 'kapt'].each { configName ->
+        def configuration = configurations.findByName(configName)
+        if (configuration == null) {
+            return
+        }
+        configuration.allDependencies.each { dependency ->
+            def key = dependencyKey(dependency)
+            if (key != null) {
+                annotationOnly.add(key)
             }
-            def project = project(":${dependency.dependencyProject.path}")
-            def artifactId = project.findProperty('ARTIFACT_NAME')
-            def groupId = project.findProperty('ARTIFACT_GROUP')
+        }
+    }
+
+    def scopeConfigurations = [
+        [configuration: 'api', scope: 'compile'],
+        [configuration: 'implementation', scope: 'runtime'],
+        [configuration: 'runtimeOnly', scope: 'runtime'],
+        [configuration: 'compileOnly', scope: 'provided']
+    ]
+
+    scopeConfigurations.each { entry ->
+        def configuration = configurations.findByName(entry.configuration)
+        if (configuration == null) {
+            return
+        }
+        configuration.allDependencies.each { dependency ->
+            def key = dependencyKey(dependency)
+            if (key == null || seen.contains(key)) {
+                return
+            }
+            if (entry.scope == 'provided' && annotationOnly.contains(key)) {
+                return
+            }
+
+            def coordinates = dependencyCoordinates(dependency)
+            seen.add(key)
+
             def dependencyNode = dependenciesNode.appendNode('dependency')
-            dependencyNode.appendNode('groupId', groupId)
-            dependencyNode.appendNode('artifactId', artifactId)
-            dependencyNode.appendNode('version', dependency.version)
-            dependencyNode.appendNode('scope', scope)
+            dependencyNode.appendNode('groupId', coordinates.group)
+            dependencyNode.appendNode('artifactId', coordinates.name)
+            if (coordinates.version != null) {
+                dependencyNode.appendNode('version', coordinates.version)
+            }
+            dependencyNode.appendNode('scope', entry.scope)
+            appendExclusions(dependencyNode, dependency)
         }
     }
 }
