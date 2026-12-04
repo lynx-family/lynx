@@ -117,7 +117,7 @@ class CSSSelectorParser {
 
   void PrependTypeSelectorIfNeeded(bool has_element_name,
                                    const std::u16string& element_name,
-                                   LynxCSSParserSelector*);
+                                   LynxCSSParserSelector*, bool contains_host);
   static std::unique_ptr<LynxCSSParserSelector> AddSimpleSelectorToCompound(
       std::unique_ptr<LynxCSSParserSelector> compound_selector,
       std::unique_ptr<LynxCSSParserSelector> simple_selector);
@@ -127,6 +127,8 @@ class CSSSelectorParser {
 
   bool failed_parsing_ = false;
   bool disallow_pseudo_elements_ = false;
+  bool inside_compound_pseudo_ = false;
+  size_t host_selector_count_ = 0;
   // When parsing a compound which includes a pseudo-element, the simple
   // selectors permitted to follow that pseudo-element may be restricted.
   // If this is the case, then restricting_pseudo_element_ will be set to the

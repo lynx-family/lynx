@@ -186,6 +186,29 @@ const LynxCSSSelector* LynxCSSSelector::SelectorListSelector() const {
   }
 }
 
+bool LynxCSSSelector::CompoundMatchesShadowHost() const {
+  if (Match() == kPseudoElement && Relation() == kUAShadow && TagHistory()) {
+    return TagHistory()->CompoundMatchesShadowHost();
+  }
+  for (const auto* simple = this; simple; simple = simple->TagHistory()) {
+    if (simple->Match() != kPseudoClass) return false;
+    if (simple->GetPseudoType() == kPseudoNot) {
+      // Negation alone must not expose the host: :not(.x) cannot match it,
+      // but :not(:host(.x)) explicitly tests a host selector.
+      auto* argument = simple->SelectorListSelector();
+      if (!argument) return false;
+      for (; argument; argument = LynxCSSSelectorList::Next(*argument)) {
+        if (!argument->CompoundMatchesShadowHost()) return false;
+      }
+    } else if (simple->GetPseudoType() != kPseudoHost) {
+      return false;
+    }
+    // A shadow sheet cannot match a parent or sibling of its host.
+    if (simple->Relation() != kSubSelector) return false;
+  }
+  return true;
+}
+
 const LynxCSSSelector* LynxCSSSelector::SerializeCompound(
     std::string& result) const {
   if (Match() == kTag && !tag_is_implicit_) {

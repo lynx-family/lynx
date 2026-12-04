@@ -28,6 +28,7 @@ class RuleInvalidationSet {
   void Clear();
 
   void AddSelector(const LynxCSSSelector&);
+  static void AddSubjectFeatures(const LynxCSSSelector&, InvalidationSet&);
 
   void CollectClass(InvalidationLists&, const std::string& class_name) const;
   void CollectId(InvalidationLists&, const std::string& id) const;
@@ -52,8 +53,8 @@ class RuleInvalidationSet {
   const LynxCSSSelector* ExtractCompound(const LynxCSSSelector&,
                                          InvalidationSetFeature&, PositionType);
   void ExtractSelectorList(const LynxCSSSelector&, PositionType);
-  void AddFeatureToInvalidationSet(InvalidationSet&,
-                                   const InvalidationSetFeature&);
+  static void AddFeatureToInvalidationSet(InvalidationSet&,
+                                          const InvalidationSetFeature&);
   void AddSelectorToInvalidationSets(
       const LynxCSSSelector&, InvalidationSetFeature& descendant_feature);
   const LynxCSSSelector* AddCompoundSelectorToInvalidationSets(

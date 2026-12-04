@@ -4,10 +4,7 @@
 
 #include "core/renderer/css/ng/matcher/selector_matcher.h"
 
-#include <string>
-
 #include "base/include/auto_reset.h"
-#include "base/include/string/string_utils.h"
 #include "core/renderer/css/ng/css_ng_utils.h"
 #include "core/renderer/css/ng/selector/lynx_css_selector_list.h"
 
@@ -16,7 +13,13 @@ namespace css {
 
 static StyleNode* Parent(
     const SelectorMatcher::SelectorMatchingContext& context) {
-  return context.holder->SelectorMatchingParent();
+  if (context.holder == context.shadow_host) return nullptr;
+  auto* parent = context.holder->SelectorMatchingParent();
+  if (!parent && context.shadow_host &&
+      context.holder->HolderParent() == context.shadow_host) {
+    return context.shadow_host;
+  }
+  return parent;
 }
 
 bool SelectorMatcher::Match(const SelectorMatchingContext& context) const {
@@ -27,6 +30,11 @@ bool SelectorMatcher::Match(const SelectorMatchingContext& context) const {
 
 SelectorMatcher::MatchResult SelectorMatcher::MatchSelector(
     const SelectorMatchingContext& context) const {
+  if (context.holder == context.shadow_host &&
+      !context.matching_host_argument &&
+      !context.selector->CompoundMatchesShadowHost()) {
+    return kFailsLocally;
+  }
   if (!MatchSimple(context)) {
     return kFailsLocally;
   }
@@ -59,6 +67,7 @@ SelectorMatcher::MatchResult SelectorMatcher::MatchForSubSelector(
 
 SelectorMatcher::MatchResult SelectorMatcher::MatchForRelation(
     const SelectorMatchingContext& context) const {
+  if (context.matching_host_argument) return kFailsCompletely;
   SelectorMatchingContext next_context = NextContext(context);
   LynxCSSSelector::RelationType relation = context.selector->Relation();
 
@@ -101,7 +110,8 @@ SelectorMatcher::MatchResult SelectorMatcher::MatchForRelation(
     }
     case LynxCSSSelector::kUAShadow: {
       next_context.holder = context.holder->PseudoElementOwner();
-      return MatchSelector(next_context);
+      return next_context.holder ? MatchSelector(next_context)
+                                 : kFailsCompletely;
     }
     case LynxCSSSelector::kSubSelector:
     default:
@@ -155,6 +165,15 @@ bool SelectorMatcher::MatchPseudoClass(
   const LynxCSSSelector& selector = *context.selector;
 
   switch (selector.GetPseudoType()) {
+    case LynxCSSSelector::kPseudoHost: {
+      if (&element != context.shadow_host) return false;
+      auto* argument = selector.SelectorListSelector();
+      if (!argument) return true;
+      SelectorMatchingContext nested(context);
+      nested.selector = argument;
+      nested.matching_host_argument = true;
+      return MatchSelector(nested) == kMatches;
+    }
     case LynxCSSSelector::kPseudoNot:
       return MatchPseudoNot(context);
     case LynxCSSSelector::kPseudoHover:

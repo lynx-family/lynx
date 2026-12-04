@@ -114,7 +114,9 @@ class LYNX_EXPORT_FOR_DEVTOOL LynxCSSSelector {
     kPseudoSelection,
     kPseudoDir,
     kPseudoHas,
-    kPseudoRelativeAnchor
+    kPseudoRelativeAnchor,
+    // Pseudo IDs are serialized in compiled stylesheets. Append new IDs here.
+    kPseudoHost
   };
 
   PseudoType GetPseudoType() const {
@@ -187,6 +189,9 @@ class LYNX_EXPORT_FOR_DEVTOOL LynxCSSSelector {
   const LynxCSSSelector* SerializeCompound(std::string&) const;
 
   const LynxCSSSelector* SelectorListSelector() const;
+
+  // Whether this compound can select its own rule scope's featureless host.
+  bool CompoundMatchesShadowHost() const;
 
   LynxCSSSelector& operator=(LynxCSSSelector&&) = default;
   LynxCSSSelector& operator=(const LynxCSSSelector&) = delete;

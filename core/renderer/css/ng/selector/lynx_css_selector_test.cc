@@ -34,7 +34,7 @@ TEST_P(LynxSelectorTest, Parse) {
   LynxCSSSelectorVector vector =
       CSSSelectorParser::ParseSelector(range, &context);
   auto list = CSSSelectorParser::AdoptSelectorVector(vector);
-  EXPECT_TRUE(list.IsValid());
+  ASSERT_TRUE(list.IsValid());
   // Encode
   auto array = lepus::CArray::Create();
   auto current = list.First();
@@ -54,8 +54,8 @@ TEST_P(LynxSelectorTest, Parse) {
   }
   auto result = LynxCSSSelectorList(std::move(selector_array));
 
-  // EXPECT_EQ(param.input, list.SelectorsText());
   EXPECT_EQ(result.SelectorsText(), list.SelectorsText());
+  EXPECT_EQ(result.First()->Specificity(), list.First()->Specificity());
 }
 
 static const LynxSelectorTestCase lynx_css_selector_test_data[] = {
@@ -84,6 +84,9 @@ static const LynxSelectorTestCase lynx_css_selector_test_data[] = {
     {"div text *"},
     {"div text *"},
     {"*"},
+    {":host"},
+    {":host(view#main.active) > .child"},
+    {":host(:active) .leaf"},
 };
 
 INSTANTIATE_TEST_SUITE_P(LynxCSSSelectorTest, LynxSelectorTest,

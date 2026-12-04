@@ -111,6 +111,11 @@ CSSSelectorParser::ConsumeComplexSelector(CSSParserTokenRange& range) {
   std::unique_ptr<LynxCSSParserSelector> selector =
       ConsumeCompoundSelector(range);
   if (!selector) return nullptr;
+  if (inside_compound_pseudo_) {
+    // A nested logical pseudo-class inherits :host()'s compound-only grammar.
+    range.ConsumeWhitespace();
+    return selector;
+  }
 
   unsigned previous_compound_flags = 0;
 
@@ -179,6 +184,7 @@ const static NameToPseudoStruct kPseudoTypeWithoutArgumentsMap[] = {
     {"first-line", LynxCSSSelector::kPseudoFirstLine},
     {"first-of-type", LynxCSSSelector::kPseudoFirstOfType},
     {"focus", LynxCSSSelector::kPseudoFocus},
+    {"host", LynxCSSSelector::kPseudoHost},
     {"hover", LynxCSSSelector::kPseudoHover},
     {"last-child", LynxCSSSelector::kPseudoLastChild},
     {"last-of-type", LynxCSSSelector::kPseudoLastOfType},
@@ -193,6 +199,7 @@ const static NameToPseudoStruct kPseudoTypeWithoutArgumentsMap[] = {
 const static NameToPseudoStruct kPseudoTypeWithArgumentsMap[] = {
     {"dir", LynxCSSSelector::kPseudoDir},
     {"has", LynxCSSSelector::kPseudoHas},
+    {"host", LynxCSSSelector::kPseudoHost},
     {"is", LynxCSSSelector::kPseudoIs},
     {"lang", LynxCSSSelector::kPseudoLang},
     {"not", LynxCSSSelector::kPseudoNot},
@@ -235,7 +242,7 @@ static LynxCSSSelector::PseudoType NameToPseudoType(const std::string& name,
 
 LynxCSSSelector::PseudoType CSSSelectorParser::ParsePseudoType(
     const std::u16string& name, bool has_arguments) {
-  auto key = ustring_helper::to_string(name);
+  auto key = ToLowerASCII(name);
   LynxCSSSelector::PseudoType pseudo_type =
       NameToPseudoType(key, has_arguments);
   if (pseudo_type != LynxCSSSelector::PseudoType::kPseudoUnknown)
@@ -283,6 +290,7 @@ CSSSelectorParser::ConsumeCompoundSelector(CSSParserTokenRange& range) {
       &restricting_pseudo_element_, restricting_pseudo_element_);
 
   std::unique_ptr<LynxCSSParserSelector> compound_selector;
+  const size_t previous_host_count = host_selector_count_;
   std::u16string element_name;
   const bool has_tag_name = ConsumeName(range, element_name);
   if (!has_tag_name) {
@@ -312,13 +320,9 @@ CSSSelectorParser::ConsumeCompoundSelector(CSSParserTokenRange& range) {
         ustring_helper::to_string(element_name));
   }
 
-  // Prepending a type selector to the compound is
-  // unnecessary if this compound is an argument to a pseudo selector like
-  // :not(), since a type selector will be prepended at the top level of the
-  // selector if necessary. We need to propagate that context information here
-  // to tell if we are at the top level.
   PrependTypeSelectorIfNeeded(has_tag_name, element_name,
-                              compound_selector.get());
+                              compound_selector.get(),
+                              host_selector_count_ != previous_host_count);
   return SplitCompoundAtImplicitShadowCrossingCombinator(
       std::move(compound_selector));
 }
@@ -482,6 +486,7 @@ std::unique_ptr<LynxCSSParserSelector> CSSSelectorParser::ConsumePseudo(
                                    ? ustring_helper::to_string(value)
                                    : lower_value);
   selector->selector->UpdatePseudoType(pseudo_type);
+  if (pseudo_type == LynxCSSSelector::kPseudoHost) ++host_selector_count_;
 
   if (selector->selector->Match() == LynxCSSSelector::kPseudoElement) {
     switch (selector->selector->GetPseudoType()) {
@@ -510,6 +515,18 @@ std::unique_ptr<LynxCSSParserSelector> CSSSelectorParser::ConsumePseudo(
     return nullptr;
 
   switch (selector->selector->GetPseudoType()) {
+    case LynxCSSSelector::kPseudoHost: {
+      DisallowPseudoElementsScope scope(this);
+      base::AutoReset<bool> compound_only(&inside_compound_pseudo_, true);
+      auto compound = ConsumeCompoundSelector(block);
+      block.ConsumeWhitespace();
+      if (!compound || !block.AtEnd()) return nullptr;
+      LynxCSSSelectorVector argument;
+      argument.push_back(std::move(compound));
+      selector->selector->SetSelectorList(
+          std::make_unique<LynxCSSSelectorList>(AdoptSelectorVector(argument)));
+      return selector;
+    }
     case LynxCSSSelector::kPseudoNot: {
       DisallowPseudoElementsScope scope(this);
 
@@ -711,26 +728,24 @@ bool CSSSelectorParser::ConsumeANPlusB(CSSParserTokenRange& range,
 
 void CSSSelectorParser::PrependTypeSelectorIfNeeded(
     bool has_q_name, const std::u16string& element_name,
-    LynxCSSParserSelector* compound_selector) {
-  if (!has_q_name &&
+    LynxCSSParserSelector* compound_selector, bool contains_host) {
+  const bool implicit_universal =
+      !has_q_name || (element_name == CSSGlobalStarU16String() &&
+                      !contains_host && !inside_compound_pseudo_);
+  if (implicit_universal &&
       !NeedsImplicitShadowCombinatorForMatching(compound_selector))
     return;
 
-  std::u16string determined_element_name =
-      !has_q_name ? CSSGlobalStarU16String() : element_name;
-  std::u16string tag = determined_element_name;
-
-  if (tag != CSSGlobalStarU16String() ||
-      NeedsImplicitShadowCombinatorForMatching(compound_selector)) {
-    std::unique_ptr<LynxCSSParserSelector> second =
-        std::make_unique<LynxCSSParserSelector>();
-    second->selector = std::move(compound_selector->selector);
-    second->tag_history = std::move(compound_selector->tag_history);
-    compound_selector->tag_history = std::move(second);
-    compound_selector->selector = std::make_unique<LynxCSSSelector>(
-        ustring_helper::to_string(tag),
-        determined_element_name == CSSGlobalStarU16String());
-  }
+  // An explicit universal is not redundant on a featureless shadow host:
+  // *:host must not select it.
+  auto second = std::make_unique<LynxCSSParserSelector>();
+  second->selector = std::move(compound_selector->selector);
+  second->tag_history = std::move(compound_selector->tag_history);
+  compound_selector->tag_history = std::move(second);
+  compound_selector->selector = std::make_unique<LynxCSSSelector>(
+      has_q_name ? ustring_helper::to_string(element_name)
+                 : CSSGlobalStarString(),
+      implicit_universal);
 }
 
 std::unique_ptr<LynxCSSParserSelector>
