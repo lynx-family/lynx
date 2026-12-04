@@ -153,6 +153,71 @@
   [context removeUIFromExposedMap:ui];
 }
 
+- (void)testUIDisappearDispatchesOncePerViewportExit {
+  LynxEngineProxy *engineProxy = OCMClassMock([LynxEngineProxy class]);
+  LynxEventEmitter *emitter = [[LynxEventEmitter alloc] initWithLynxEngineProxy:engineProxy];
+  NSMutableArray<LynxCustomEvent *> *events = [NSMutableArray array];
+  OCMStub([engineProxy sendCustomEvent:[OCMArg any]]).andDo(^(NSInvocation *invocation) {
+    __unsafe_unretained LynxCustomEvent *event;
+    [invocation getArgument:&event atIndex:2];
+    [events addObject:event];
+  });
+
+  CGRect viewport = CGRectMake(0, 0, 100, 100);
+  CGRect screen = CGRectMake(0, 0, 100, 200);
+  __attribute__((objc_precise_lifetime)) LynxRootUI *root = OCMClassMock([LynxRootUI class]);
+  OCMStub([root getBoundingClientRectToScreen]).andReturn(viewport);
+  LynxUIExposure *exposure = OCMPartialMock([[LynxUIExposure alloc] init]);
+  exposure.rootUI = root;
+  // Drive exposure scans explicitly so their count does not depend on display refresh timing.
+  OCMStub([exposure addExposureToRunLoop]);
+  LynxUIContext *context = OCMPartialMock([[LynxUIContext alloc] init]);
+  context.uiExposure = exposure;
+  OCMStub([context eventEmitter]).andReturn(emitter);
+
+  LynxUIView *ui = OCMPartialMock([[LynxUIView alloc] initWithView:[UIView new]]);
+  // Supply the mounted state without relying on a simulator key window.
+  OCMStub([ui isVisible]).andReturn(YES);
+  ui.sign = 42;
+  ui.context = context;
+  ui.frame = CGRectMake(10, 10, 20, 20);
+  ui.exposureID = @"item";
+  ui.exposureScene = @"list";
+  [ui setRawEvents:[NSSet setWithArray:@[ @"uiappear(bindEvent)", @"uidisappear(bindEvent)" ]]
+      andLepusRawEvents:[NSSet set]];
+  CGRect outsideViewport = CGRectOffset(ui.frame, 0, CGRectGetHeight(viewport));
+  __block CGRect targetRect = outsideViewport;
+  OCMStub([ui getBoundingClientRectToScreen]).andDo(^(NSInvocation *invocation) {
+    [invocation setReturnValue:&targetRect];
+  });
+  OCMStub([exposure borderOfExposureScreen:ui]).andReturn(screen);
+  [context addUIToExposedMap:ui];
+
+  [exposure exposureHandler:nil];
+  XCTAssertEqual(events.count, 0u);
+  targetRect = ui.frame;
+  [exposure exposureHandler:nil];
+  XCTAssertEqual(events.count, 1u);
+  targetRect = outsideViewport;
+  [exposure exposureHandler:nil];
+  [exposure exposureHandler:nil];
+  XCTAssertEqual(events.count, 2u);
+
+  targetRect = ui.frame;
+  [exposure exposureHandler:nil];
+  targetRect = outsideViewport;
+  [exposure exposureHandler:nil];
+  XCTAssertEqualObjects([events valueForKey:@"eventName"],
+                        (@[ @"uiappear", @"uidisappear", @"uiappear", @"uidisappear" ]));
+  for (LynxCustomEvent *event in events) {
+    XCTAssertEqual(event.targetSign, 42);
+    XCTAssertEqualObjects(event.paramsName, @"detail");
+    XCTAssertEqualObjects(event.params[@"exposure-id"], @"item");
+    XCTAssertEqualObjects(event.params[@"exposure-scene"], @"list");
+  }
+  [context removeUIFromExposedMap:ui];
+}
+
 - (void)testEventObserverCanRemoveItselfDuringLayoutCallback {
   LynxEngineProxy *engineProxy = OCMClassMock([LynxEngineProxy class]);
   LynxEventEmitter *emitter = [[LynxEventEmitter alloc] initWithLynxEngineProxy:engineProxy];

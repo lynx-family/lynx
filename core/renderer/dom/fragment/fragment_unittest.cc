@@ -16,9 +16,11 @@
 #include <tuple>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include "base/include/fml/message_loop.h"
+#include "base/include/lynx_actor.h"
 #include "base/include/vector.h"
 #include "core/base/threading/task_runner_manufactor.h"
 #include "core/renderer/css/parser/css_string_parser.h"
@@ -38,6 +40,7 @@
 #include "core/renderer/lynx_env_config.h"
 #include "core/renderer/starlight/types/layout_result.h"
 #include "core/renderer/tasm/react/testing/mock_painting_context.h"
+#include "core/renderer/template_assembler.h"
 #include "core/renderer/ui_component/list/mediator/list_item_mediator.h"
 #include "core/renderer/ui_wrapper/common/testing/prop_bundle_mock.h"
 #include "core/renderer/ui_wrapper/painting/native_painting_context_platform_ref.h"
@@ -46,6 +49,7 @@
 #include "core/renderer/utils/lynx_env.h"
 #include "core/runtime/lepus/bindings/renderer_functions.h"
 #include "core/runtime/lepusng/quick_context.h"
+#include "core/shell/lynx_engine.h"
 #include "core/shell/runtime/mts/mts_runtime.h"
 #include "core/shell/testing/mock_tasm_delegate.h"
 #include "gfx/geometry/matrix44.h"
@@ -5686,6 +5690,61 @@ TEST_F(FragmentTest, SplitPointerSequenceKeepsItsFirstTargetUntilTap) {
   send(0, 4, 110.f);
   EXPECT_EQ(handler.FirstTargetSign(), 2);
   EXPECT_TRUE(handler.CanRespondFocus());
+}
+
+TEST_F(FragmentTest, PlatformPointerSequenceUpdatesEngineActiveResponseChain) {
+  auto tasm = std::make_unique<TemplateAssembler>(
+      *tasm_mediator, std::move(manager), tasm_mediator.get(),
+      shell::kUnknownInstanceId);
+  auto* element_manager = tasm->page_proxy()->element_manager().get();
+  fml::MessageLoop::EnsureInitializedForCurrentThread();
+  auto engine_actor = std::make_shared<shell::LynxActor<shell::LynxEngine>>(
+      std::make_unique<shell::LynxEngine>(std::move(tasm), nullptr, nullptr,
+                                          base::LogContext{},
+                                          shell::kUnknownInstanceId),
+      fml::MessageLoop::GetCurrent().GetTaskRunner());
+  auto page = element_manager->CreateFiberPage("0", 0);
+  auto parent = element_manager->CreateFiberView();
+  auto child = element_manager->CreateFiberView();
+  page->InsertNode(parent);
+  parent->InsertNode(child);
+  ASSERT_FALSE(child->IsDetached());
+
+  TestNativePaintingCtxPlatformRef ref;
+  ref.SetLynxEngineActorForPlatformContextRef(engine_actor);
+  ref.UpdateEventInfo(true);
+  auto root = fml::MakeRefCounted<TestPlatformRenderer>(
+      kRootId, PlatformRendererType::kPage);
+  DisplayListBuilder builder;
+  builder.Begin(kRootId, PlatformRendererType::kPage, 0.f, 0.f, 200.f, 100.f)
+      .Begin(parent->impl_id(), PlatformRendererType::kView, 10.f, 10.f, 80.f,
+             80.f)
+      .Begin(child->impl_id(), PlatformRendererType::kView, 10.f, 10.f, 40.f,
+             40.f)
+      .End()
+      .End()
+      .End();
+  root->UpdateDisplayList(builder.Build());
+  ref.renderers_.insert_or_assign(kRootId, root);
+
+  constexpr int kDown = 0;
+  constexpr int kUp = 1;
+  constexpr int kCancel = 3;
+  for (int terminal_action : {kUp, kCancel}) {
+    SCOPED_TRACE(terminal_action);
+    int down[] = {PlatformInputEvent::kPointerEvent, kDown, 0, 1};
+    float point[] = {0.f, 30.f, 30.f};
+    ASSERT_TRUE(ref.DispatchPlatformInputEvent(down, point, kRootId));
+    EXPECT_EQ(child->data_model()->GetPseudoState(), kPseudoStateActive);
+    EXPECT_EQ(parent->data_model()->GetPseudoState(), kPseudoStateActive);
+
+    // The platform can cancel the sequence without reporting any contacts.
+    int terminal[] = {PlatformInputEvent::kPointerEvent, terminal_action, 0,
+                      terminal_action == kUp ? 1 : 0};
+    ASSERT_TRUE(ref.DispatchPlatformInputEvent(terminal, point, kRootId));
+    EXPECT_EQ(child->data_model()->GetPseudoState(), kPseudoStateNone);
+    EXPECT_EQ(parent->data_model()->GetPseudoState(), kPseudoStateNone);
+  }
 }
 
 TEST_F(FragmentTest, PlatformTapSlopMatchesThePlatformMovementBoundary) {

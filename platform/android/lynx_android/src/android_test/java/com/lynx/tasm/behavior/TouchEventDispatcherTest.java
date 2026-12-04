@@ -5,17 +5,22 @@ package com.lynx.tasm.behavior;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 
 import android.graphics.Matrix;
 import android.graphics.PointF;
 import android.os.SystemClock;
 import android.view.MotionEvent;
+import androidx.test.platform.app.InstrumentationRegistry;
 import com.lynx.react.bridge.DynamicFromArray;
 import com.lynx.react.bridge.JavaOnlyArray;
 import com.lynx.react.bridge.ReadableMap;
+import com.lynx.tasm.EventEmitter.LynxEventReporter;
 import com.lynx.tasm.LynxEventEmitter;
 import com.lynx.tasm.LynxTemplateRender;
 import com.lynx.tasm.behavior.event.EventTarget;
@@ -26,6 +31,7 @@ import com.lynx.tasm.behavior.ui.view.AndroidView;
 import com.lynx.tasm.behavior.ui.view.UIView;
 import com.lynx.tasm.event.EventsListener;
 import com.lynx.tasm.event.LynxEventDetail;
+import com.lynx.tasm.event.LynxTouchEvent;
 import com.lynx.tasm.gesture.arena.GestureArenaManager;
 import com.lynx.tasm.gesture.detector.GestureDetector;
 import com.lynx.tasm.gesture.handler.GestureConstants;
@@ -34,10 +40,13 @@ import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedList;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.FutureTask;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
+import org.mockito.ArgumentCaptor;
 
 public class TouchEventDispatcherTest {
   private LynxContext mContext;
@@ -355,6 +364,86 @@ public class TouchEventDispatcherTest {
       e.printStackTrace();
       assertEquals(1, 0, 0);
     }
+  }
+
+  @Test
+  public void testTouchEndKeepsOriginalTargetAfterMovingAcrossSibling() throws Exception {
+    assertTouchSequence(MotionEvent.ACTION_UP, "touchend", 20, LynxTouchEvent.kPseudoStateNone);
+  }
+
+  @Test
+  public void testTouchCancelClearsSequenceWithoutTap() throws Exception {
+    // Keep the movement within tap slop so an erroneous tap on cancel would be emitted.
+    assertTouchSequence(
+        MotionEvent.ACTION_CANCEL, "touchcancel", 200, LynxTouchEvent.kPseudoStateActive);
+  }
+
+  private void assertTouchSequence(int terminalAction, String terminalEventName, int tapSlop,
+      int movedPseudoState) throws Exception {
+    FutureTask<Void> task = new FutureTask<>(() -> {
+      LynxEventReporter reporter = mock(LynxEventReporter.class);
+      mContext.getEventEmitter().registerEventReporter(reporter);
+      UIBody root = mOwner.getRootUI();
+      UIView first = addTouchTarget(root, 11, 20);
+      UIView second = addTouchTarget(root, 12, 140);
+      mDispatcher.setTapSlop(tapSlop);
+
+      long downTime = SystemClock.uptimeMillis();
+      sendMotionEvent(downTime, 0, MotionEvent.ACTION_DOWN, 35, 45);
+      assertEquals(LynxTouchEvent.kPseudoStateActive, first.getPseudoStatus());
+      sendMotionEvent(downTime, 10, MotionEvent.ACTION_MOVE, 155, 52);
+      assertEquals(movedPseudoState, first.getPseudoStatus());
+      sendMotionEvent(downTime, 20, terminalAction, 161, 55);
+      assertEquals(LynxTouchEvent.kPseudoStateNone, first.getPseudoStatus());
+
+      // A move after termination must not dispatch against the old hit target.
+      sendMotionEvent(downTime, 30, MotionEvent.ACTION_MOVE, 165, 55);
+      long nextDownTime = downTime + 40;
+      sendMotionEvent(nextDownTime, 0, MotionEvent.ACTION_DOWN, 150, 45);
+      sendMotionEvent(nextDownTime, 10, MotionEvent.ACTION_CANCEL, 150, 45);
+
+      ArgumentCaptor<LynxTouchEvent> captured = ArgumentCaptor.forClass(LynxTouchEvent.class);
+      verify(reporter, times(5)).onLynxEvent(captured.capture());
+      List<LynxTouchEvent> events = captured.getAllValues();
+      assertTouchEvent(events.get(0), "touchstart", first, 35, 45, 15, 15);
+      assertTouchEvent(events.get(1), "touchmove", first, 155, 52, 135, 22);
+      assertTouchEvent(events.get(2), terminalEventName, first, 161, 55, 141, 25);
+      assertTouchEvent(events.get(3), "touchstart", second, 150, 45, 10, 15);
+      assertTouchEvent(events.get(4), "touchcancel", second, 150, 45, 10, 15);
+    }, null);
+    InstrumentationRegistry.getInstrumentation().runOnMainSync(task);
+    task.get();
+  }
+
+  private UIView addTouchTarget(UIBody root, int sign, int left) {
+    UIView target = new UIView(mContext);
+    target.setSign(sign, "view");
+    target.setLeft(left);
+    target.setTop(30);
+    target.setWidth(100);
+    target.setHeight(100);
+    root.insertChild(target, root.getChildCount());
+    root.insertView(target);
+    target.getView().layout(left, 30, left + 100, 130);
+    return target;
+  }
+
+  private void sendMotionEvent(long downTime, long delay, int action, float x, float y) {
+    MotionEvent event = MotionEvent.obtain(downTime, downTime + delay, action, x, y, 0);
+    try {
+      mDispatcher.onTouchEvent(event, null);
+    } finally {
+      event.recycle();
+    }
+  }
+
+  private static void assertTouchEvent(LynxTouchEvent event, String name, UIView target,
+      float pageX, float pageY, float targetX, float targetY) {
+    assertEquals(name, event.getName());
+    assertEquals(target.getSign(), event.getTag());
+    assertSame(target, event.getTarget());
+    assertEquals(new LynxTouchEvent.Point(pageX, pageY), event.getPagePoint());
+    assertEquals(new LynxTouchEvent.Point(targetX, targetY), event.getViewPoint());
   }
 
   @Test
