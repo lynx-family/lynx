@@ -37,6 +37,7 @@
 #include "core/public/pipeline_option.h"
 #include "core/public/prop_bundle.h"
 #include "core/renderer/css/computed_css_style.h"
+#include "core/renderer/css/css_fragment_decorator.h"
 #include "core/renderer/css/css_variable_handler.h"
 #include "core/renderer/css/shared_css_fragment.h"
 #include "core/renderer/dom/element.h"
@@ -94,8 +95,20 @@ class ElementManagerDelegate;
 
 // The document and each shadow host own independent author stylesheet lists.
 struct StyleSheetScope {
+  StyleSheetScope() = default;
+  StyleSheetScope(ElementManager *manager, Element *host)
+      : fragment_(
+            std::make_unique<CSSFragmentDecorator>(nullptr, manager, host)) {}
+
+  // Shadow children share this fragment, even when the adopted list is empty.
+  // Document elements retain their existing component-specific decorators.
+  std::unique_ptr<CSSFragmentDecorator> fragment_;
   mutable std::shared_mutex mutex_;
   std::vector<fml::RefPtr<SharedCSSFragmentWrapper>> sheets_;
+  std::atomic<uint8_t> feature_flags_{css::RuleSet::kNoFeatures};
+  std::unordered_map<const CSSFragment *,
+                     std::shared_ptr<const css::CascadeLayerMap>>
+      cascade_layer_map_cache_;
 };
 
 class HierarchyObserver {
@@ -491,13 +504,7 @@ class ElementManager : public LayoutScheduler::LayoutSchedulerImpl {
   bool AttachShadowRoot(Element *host);
   void AdoptStyleSheet(fml::RefPtr<SharedCSSFragmentWrapper> wrapper,
                        Element *host = nullptr);
-  void ClearAdoptedStyleSheets() {
-    std::unique_lock<std::shared_mutex> lock(document_style_scope_.mutex_);
-    document_style_scope_.sheets_.clear();
-    adopted_feature_flags_.store(css::RuleSet::kNoFeatures,
-                                 std::memory_order_release);
-    cascade_layer_map_cache_.clear();
-  }
+  void ClearAdoptedStyleSheets() { ReplaceStyleSheets({}); }
 
   // Replaces the complete adopted set in the supplied cascade order. Empty
   // clears it. Returns false for invalid handles or an unchanged ordered set.
@@ -514,15 +521,16 @@ class ElementManager : public LayoutScheduler::LayoutSchedulerImpl {
   // Iterates adopted stylesheets under a shared lock without copying.
   // Visitor returns true to continue, false to stop early.
   template <typename Visitor>
-  void ForEachAdoptedStyleSheet(Visitor &&visitor, bool reverse = false) const {
-    std::shared_lock<std::shared_mutex> lock(document_style_scope_.mutex_);
+  void ForEachAdoptedStyleSheet(Visitor &&visitor, bool reverse = false,
+                                const Element *host = nullptr) const {
+    const auto &scope = GetStyleSheetScope(host);
+    std::shared_lock<std::shared_mutex> lock(scope.mutex_);
     if (reverse) {
-      for (auto it = document_style_scope_.sheets_.rbegin();
-           it != document_style_scope_.sheets_.rend(); ++it) {
+      for (auto it = scope.sheets_.rbegin(); it != scope.sheets_.rend(); ++it) {
         if (!visitor(*it)) return;
       }
     } else {
-      for (const auto &wrapper : document_style_scope_.sheets_) {
+      for (const auto &wrapper : scope.sheets_) {
         if (!visitor(wrapper)) return;
       }
     }
@@ -534,21 +542,18 @@ class ElementManager : public LayoutScheduler::LayoutSchedulerImpl {
     return !scope.sheets_.empty();
   }
 
-  // These flags are updated with document_style_scope_.sheets_ so style
-  // resolution can avoid taking its lock and scanning the list in feature fast
-  // paths.
+  // Style resolution can read feature flags without locking the sheet list.
   bool HasAdoptedCascadeLayers() const {
     return GetAdoptedFeatureFlags() & css::RuleSet::kHasCascadeLayers;
   }
 
-  // Returns the OR-ed feature flags of adopted stylesheets without taking
-  // document_style_scope_.mutex_.
-  uint8_t GetAdoptedFeatureFlags() const {
-    return adopted_feature_flags_.load(std::memory_order_acquire);
+  uint8_t GetAdoptedFeatureFlags(const Element *host = nullptr) const {
+    return GetStyleSheetScope(host).feature_flags_.load(
+        std::memory_order_acquire);
   }
 
   std::shared_ptr<const css::CascadeLayerMap> GetCascadeLayerMap(
-      CSSFragment *intrinsic_style_sheet);
+      CSSFragment *intrinsic_style_sheet, const Element *host = nullptr);
 
   // Call when an intrinsic fragment is freed (stylesheet replace/remove) so a
   // new fragment reusing its address cannot hit a stale entry.
@@ -1655,14 +1660,9 @@ class ElementManager : public LayoutScheduler::LayoutSchedulerImpl {
   bool IsStyleSheetTarget(const Element *host) const {
     return !host || (host->element_manager() == this && host->HasShadowRoot());
   }
-
-  std::atomic<uint8_t> adopted_feature_flags_{css::RuleSet::kNoFeatures};
-
-  // Cascade-layer maps are shared by decorators with the same intrinsic
-  // stylesheet and cleared whenever adopted stylesheets change.
-  std::unordered_map<const CSSFragment *,
-                     std::shared_ptr<const css::CascadeLayerMap>>
-      cascade_layer_map_cache_;
+  void InvalidateStyleSheetScope(
+      Element *host,
+      const base::LinearFlatSet<base::String> &changed_keyframes);
 
   // Intrinsic CSSFragment pointers whose font-face maps have already been
   // resolved in this ElementManager. Used by CSSFragmentDecorator to avoid

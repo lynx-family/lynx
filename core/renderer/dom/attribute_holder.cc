@@ -253,15 +253,16 @@ css::StyleNode* AttributeHolder::SelectorMatchingParent() const {
     }
     return HolderParent();
   }
-  if (!element_->parent()) {
+  auto* parent = element_->ParentForCSSSelectors();
+  if (!parent) {
     return nullptr;
   }
-  // Descendant selector only works in current component scope.
-  if (element_->is_component() &&
+  // Document sheets retain Lynx's optional component selector boundary.
+  if (element_->is_component() && !element_->GetStyleScopeHost() &&
       !element_->element_manager()->GetRemoveDescendantSelectorScope()) {
     return nullptr;
   }
-  return element_->parent()->data_model();
+  return parent->data_model();
 }
 
 // RadonNode override this method, so only work in fiber mode

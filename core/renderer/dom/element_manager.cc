@@ -293,42 +293,56 @@ bool ElementManager::AttachShadowRoot(Element *host) {
       host->is_block() || host->HasShadowRoot()) {
     return false;
   }
-  host->shadow_root_ = std::make_unique<StyleSheetScope>();
+  if (CSSFragmentParsingOnTASMWorkerMTSRender()) {
+    GetTasmWorkerTaskRunner()->WaitForCompletion();
+  }
+  host->shadow_root_ = std::make_unique<StyleSheetScope>(this, host);
+  host->ForEachStyleScopeDescendant(
+      [host](Element *child) { child->SetStyleScopeHost(host); });
   return true;
 }
 
 void ElementManager::AdoptStyleSheet(
     fml::RefPtr<SharedCSSFragmentWrapper> sheet, Element *host) {
   if (!IsStyleSheetTarget(host)) return;
+  base::LinearFlatSet<base::String> changed_keyframes;
   auto &scope = GetStyleSheetScope(host);
-  std::unique_lock<std::shared_mutex> lock(scope.mutex_);
-  if (!host) {
+  if (CSSFragmentParsingOnTASMWorkerMTSRender()) {
+    GetTasmWorkerTaskRunner()->WaitForCompletion();
+  }
+  {
+    std::unique_lock<std::shared_mutex> lock(scope.mutex_);
     if (sheet && sheet->fragment_) {
-      adopted_feature_flags_.fetch_or(sheet->fragment_->GetFeatureFlags(),
-                                      std::memory_order_release);
+      scope.feature_flags_.fetch_or(sheet->fragment_->GetFeatureFlags(),
+                                    std::memory_order_release);
       if (sheet->fragment_->HasTouchPseudoToken())
         UpdateTouchPseudoStatus(true);
+      for (const auto &entry : sheet->fragment_->GetKeyframesRuleMap()) {
+        changed_keyframes.insert(entry.first);
+      }
     }
-    cascade_layer_map_cache_.clear();
+    scope.sheets_.push_back(std::move(sheet));
+    scope.cascade_layer_map_cache_.clear();
   }
-  scope.sheets_.push_back(std::move(sheet));
+  InvalidateStyleSheetScope(host, changed_keyframes);
 }
 
 std::shared_ptr<const css::CascadeLayerMap> ElementManager::GetCascadeLayerMap(
-    CSSFragment *intrinsic_style_sheet) {
+    CSSFragment *intrinsic_style_sheet, const Element *host) {
+  auto &scope = GetStyleSheetScope(host);
   {
-    std::shared_lock<std::shared_mutex> lock(document_style_scope_.mutex_);
-    auto it = cascade_layer_map_cache_.find(intrinsic_style_sheet);
-    if (it != cascade_layer_map_cache_.end()) {
+    std::shared_lock<std::shared_mutex> lock(scope.mutex_);
+    auto it = scope.cascade_layer_map_cache_.find(intrinsic_style_sheet);
+    if (it != scope.cascade_layer_map_cache_.end()) {
       return it->second;
     }
   }
 
   // A cache miss upgrades to the exclusive lock. Recheck after the upgrade
   // because another reader may have built the same map first.
-  std::unique_lock<std::shared_mutex> lock(document_style_scope_.mutex_);
-  auto it = cascade_layer_map_cache_.find(intrinsic_style_sheet);
-  if (it != cascade_layer_map_cache_.end()) {
+  std::unique_lock<std::shared_mutex> lock(scope.mutex_);
+  auto it = scope.cascade_layer_map_cache_.find(intrinsic_style_sheet);
+  if (it != scope.cascade_layer_map_cache_.end()) {
     return it->second;
   }
 
@@ -340,7 +354,7 @@ std::shared_ptr<const css::CascadeLayerMap> ElementManager::GetCascadeLayerMap(
     }
   };
   collect_if_css_rule(intrinsic_style_sheet);
-  for (const auto &wrapper : document_style_scope_.sheets_) {
+  for (const auto &wrapper : scope.sheets_) {
     if (wrapper) {
       collect_if_css_rule(wrapper->fragment_.get());
     }
@@ -348,13 +362,15 @@ std::shared_ptr<const css::CascadeLayerMap> ElementManager::GetCascadeLayerMap(
   if (map) {
     map->ComputeLayerOrder();
   }
-  return cascade_layer_map_cache_.emplace(intrinsic_style_sheet, std::move(map))
+  return scope.cascade_layer_map_cache_
+      .emplace(intrinsic_style_sheet, std::move(map))
       .first->second;
 }
 
 void ElementManager::InvalidateCascadeLayerMapCache() {
+  // Only the document has intrinsic stylesheets.
   std::unique_lock<std::shared_mutex> lock(document_style_scope_.mutex_);
-  cascade_layer_map_cache_.clear();
+  document_style_scope_.cascade_layer_map_cache_.clear();
 }
 
 bool ElementManager::RemoveStyleSheet(
@@ -382,7 +398,7 @@ bool ElementManager::ReplaceStyleSheets(
   }
   // Deferred ID/class invalidations must finish before their borrowed pointers
   // are discarded. Wait outside the stylesheet lock used by those readers.
-  if (!host && CSSFragmentParsingOnTASMWorkerMTSRender()) {
+  if (CSSFragmentParsingOnTASMWorkerMTSRender()) {
     GetTasmWorkerTaskRunner()->WaitForCompletion();
   }
   std::vector<fml::RefPtr<SharedCSSFragmentWrapper>> previous;
@@ -410,7 +426,6 @@ bool ElementManager::ReplaceStyleSheets(
     // been discarded. Later sheets win for each keyframe name.
     previous = std::move(scope.sheets_);
     scope.sheets_ = std::move(sheets);
-    if (host) return true;
     for (const auto &sheet : previous) {
       if (sheet && sheet->fragment_) {
         for (const auto &keyframe : sheet->fragment_->GetKeyframesRuleMap()) {
@@ -438,16 +453,29 @@ bool ElementManager::ReplaceStyleSheets(
         }
       }
     }
-    adopted_feature_flags_.store(feature_flags, std::memory_order_release);
-    cascade_layer_map_cache_.clear();
+    scope.feature_flags_.store(feature_flags, std::memory_order_release);
+    scope.cascade_layer_map_cache_.clear();
   }
 
-  // Include detached nodes: they can retain invalidation pointers and be
-  // reinserted without another selector-style mutation.
-  for (const auto &entry : node_manager_->GetNodes()) {
-    entry.second->InvalidateStyleSheet(changed_keyframes);
-  }
+  InvalidateStyleSheetScope(host, changed_keyframes);
   return true;
+}
+
+void ElementManager::InvalidateStyleSheetScope(
+    Element *host, const base::LinearFlatSet<base::String> &changed_keyframes) {
+  if (host) {
+    host->ForEachStyleScopeDescendant([&changed_keyframes](Element *element) {
+      element->InvalidateStyleSheet(&changed_keyframes);
+    });
+    return;
+  }
+  // Detached document trees can retain borrowed rule pointers too. A shadow
+  // tree, even one with no adopted sheets, never borrows document rules.
+  for (const auto &entry : node_manager_->GetNodes()) {
+    if (!entry.second->GetStyleScopeHost()) {
+      entry.second->InvalidateStyleSheet(&changed_keyframes);
+    }
+  }
 }
 
 void ElementManager::ReportElementStatistic() {

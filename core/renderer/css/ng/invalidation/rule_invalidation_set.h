@@ -4,6 +4,7 @@
 #ifndef CORE_RENDERER_CSS_NG_INVALIDATION_RULE_INVALIDATION_SET_H_
 #define CORE_RENDERER_CSS_NG_INVALIDATION_RULE_INVALIDATION_SET_H_
 
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -81,6 +82,10 @@ class RuleInvalidationSet {
   InvalidationSetMap class_invalidation_sets_;
   InvalidationSetMap id_invalidation_sets_;
   PseudoTypeInvalidationSetMap pseudo_invalidation_sets_;
+
+  // Created only for sheets containing sibling combinators. Maps use the same
+  // mutation keys as descendant invalidation, but target following siblings.
+  std::unique_ptr<RuleInvalidationSet> sibling_sets_;
 
   friend class RuleInvalidationSetTest;
 };

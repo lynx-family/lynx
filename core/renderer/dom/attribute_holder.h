@@ -275,6 +275,10 @@ class AttributeHolder : public fml::RefCountedThreadSafeStorage,
     css_variables_->css_variables_ = std::move(css_variables);
   }
 
+  CSSVariableMap TakeMatchedCSSVariables() {
+    return std::exchange(css_variables_->css_variables_, {});
+  }
+
   const CSSVariableMap& css_variables_map() const {
     return css_variables_.has_value()
                ? css_variables_->css_variables_
