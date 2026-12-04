@@ -116,9 +116,18 @@ struct HostScriptLynxViews::CallbackData {
 };
 
 std::shared_ptr<HostScriptLynxViews> HostScriptLynxViews::Create(
-    Napi::Env env, fml::RefPtr<fml::TaskRunner> owner, Guard guard) {
+    Napi::Env env, fml::RefPtr<fml::TaskRunner> owner, Guard guard,
+    AfterCommit after_commit) {
   auto views = std::shared_ptr<HostScriptLynxViews>(
       new HostScriptLynxViews(env, std::move(owner), std::move(guard)));
+  views->after_commit_ = std::move(after_commit);
+  Napi::ContextScope context(env);
+  Napi::HandleScope scope(env);
+  auto framework = env.Global().Get("__hostScriptFramework");
+  if (framework.IsFunction()) {
+    views->framework_ = Napi::Persistent(framework.As<Napi::Function>());
+    env.Global().Set("getLynxView", views->Bind("getLynxView", Lookup, -1));
+  }
   LynxViewRegistry::GetInstance().AddObserver(views);
   return views;
 }
@@ -143,9 +152,11 @@ HostScriptLynxViews::~HostScriptLynxViews() {
 void HostScriptLynxViews::Detach() {
   if (!alive_->exchange(false)) return;
   LynxViewRegistry::GetInstance().RemoveObserver(this);
+  after_commit_ = {};
   created_handler_ = nullptr;
   destroyed_handler_ = nullptr;
   Napi::ContextScope context_scope(env_);
+  framework_.Reset();
   views_.clear();
 }
 
@@ -273,11 +284,15 @@ Napi::Object HostScriptLynxViews::CreateObject(base::LynxEntityId view) {
 
 bool HostScriptLynxViews::Dispatch(base::LynxEntityId view,
                                    LynxViewRegistry::Command command) {
-  if (!IsActive()) return false;
-  return LynxViewRegistry::GetInstance().Post(
-      view, std::move(command), [alive = alive_, guard = guard_] {
-        return alive->load() && (!guard || guard());
-      });
+  if (!after_commit_ || !IsActive() ||
+      !LynxViewRegistry::GetInstance().IsRegistered(view))
+    return false;
+  return after_commit_([view, command = std::move(command), alive = alive_,
+                        guard = guard_]() mutable {
+    return LynxViewRegistry::GetInstance().Post(
+        view, std::move(command),
+        [alive, guard] { return alive->load() && (!guard || guard()); });
+  });
 }
 
 HostScriptLynxViews* HostScriptLynxViews::From(const Napi::CallbackInfo& info,
@@ -287,6 +302,22 @@ HostScriptLynxViews* HostScriptLynxViews::From(const Napi::CallbackInfo& info,
   auto views = data->views.lock();
   // The owning bindings keep the instance alive while its context runs.
   return views && views->IsActive() ? views.get() : nullptr;
+}
+
+Napi::Value HostScriptLynxViews::Lookup(const Napi::CallbackInfo& info) {
+  if (info.Length() != 1 || !info[0].IsString())
+    return Throw(info.Env(), kInvalidArgument, "Expected a string viewId");
+  auto views = static_cast<CallbackData*>(info.Data())->views.lock();
+  if (!views || !views->IsActive()) return info.Env().Null();
+  auto env = info.Env();
+  auto payload = Napi::Object::New(env);
+  payload.Set("viewId", info[0]);
+  auto reply = views->framework_.Value().Call(
+      {Napi::String::New(env, "view.lookup"), payload});
+  if (env.IsExceptionPending() || !reply.IsObject()) return env.Null();
+  auto id = reply.As<Napi::Object>().Get("id");
+  if (!id.IsNumber()) return env.Null();
+  return views->Get(id.As<Napi::Number>().Int32Value());
 }
 
 Napi::Value HostScriptLynxViews::GetUrl(const Napi::CallbackInfo& info) {

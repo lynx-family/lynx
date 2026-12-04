@@ -335,6 +335,20 @@ JSRealmState JSRealmManager::CreateRealm(
     runtime::js::JSExecutor& executor,
     const runtime::js::JSRuntimeExternalParams& create_params,
     const tasm::PageOptions& page_options) {
+  return CreateRealmOnVM(std::move(js_pre_sources_getter),
+                         force_use_lightweight_js_engine, ensure_console,
+                         executor, create_params, page_options, nullptr);
+}
+
+JSRealmState JSRealmManager::CreateRealmOnVM(
+    base::MoveOnlyClosure<std::vector<
+        std::pair<std::string, std::shared_ptr<runtime::js::Buffer>>>>
+        js_pre_sources_getter,
+    bool force_use_lightweight_js_engine, bool ensure_console,
+    runtime::js::JSExecutor& executor,
+    const runtime::js::JSRuntimeExternalParams& create_params,
+    const tasm::PageOptions& page_options,
+    std::shared_ptr<js::VMInstance> owner_vm) {
   const auto& group_id = create_params.group_id;
   TRACE_EVENT(LYNX_TRACE_CATEGORY_VITALS, JS_REALM_MANAGER_CREATE_REALM,
               "group_id", group_id);
@@ -359,9 +373,22 @@ JSRealmState JSRealmManager::CreateRealm(
   if (is_single_context) {
     TRACE_EVENT(LYNX_TRACE_CATEGORY_VITALS,
                 JS_REALM_MANAGER_CREATE_SINGLE_CONTEXT_RUNTIME);
+    if (owner_vm) {
+      AlignRuntimeEngineWithVM(owner_vm, force_use_lightweight_js_engine,
+                               "host script tool realm");
+    }
     js_runtime = CreateRuntime(force_use_lightweight_js_engine, false,
                                create_params, page_options);
-    js_context = CreateJSIContext(*js_runtime, create_params);
+    if (owner_vm) {
+      if (js_runtime->type() != owner_vm->GetRuntimeType()) {
+        return {nullptr, nullptr, JSRealmState::Sharing::kNone};
+      }
+      js_context = js_runtime->createContext(owner_vm);
+      if (!js_context) return {nullptr, nullptr, JSRealmState::Sharing::kNone};
+      js_runtime->setCreatedType(runtime::js::JSRuntimeCreatedType::context);
+    } else {
+      js_context = CreateJSIContext(*js_runtime, create_params);
+    }
     LOGI("create single_context:" << js_context.get());
   } else {
     TRACE_EVENT(LYNX_TRACE_CATEGORY_VITALS,
