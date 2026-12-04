@@ -258,6 +258,20 @@ public class TemplateData {
     return mNativeData;
   }
 
+  /** Returns an owned shallow copy for buffer encoding, or null if there is no native value. */
+  @RestrictTo(RestrictTo.Scope.LIBRARY)
+  public final TemplateData copyForLepusBuffer() {
+    synchronized (mNativeDataLock) {
+      long ptr = getNativePtr();
+      if (ptr == 0) {
+        return null;
+      }
+      TemplateData snapshot = TemplateData.empty();
+      snapshot.mNativeData = nativeShallowCopy(ptr);
+      return snapshot;
+    }
+  }
+
   /**
    * Use {@link com.lynx.tasm.TemplateData#remove(String)} instead
    */
