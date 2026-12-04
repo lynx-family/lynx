@@ -67,7 +67,7 @@ class LynxBinaryBaseCSSReader : public lepus::BaseBinaryReader,
   bool DecodeCSSAttributes(CSSParseToken* token);
   bool DecodeCSSAttributes(StyleMap&, RawStyleMap&, const CSSParserConfigs&);
   bool DecodeCSSKeyframesCustomProperty(CustomPropertiesMap&);
-  bool DecodeCSSStyleVariables(CSSVariableMap& style_variables);
+  bool DecodeCSSStyleVariables(CSSParseToken& token);
   bool DecodeCSSKeyframesMap(CSSKeyframesContent*, CSSRawKeyframesContent*,
                              const CSSParserConfigs&);
   bool DecodeCSSKeyframesCustomPropertyContent(

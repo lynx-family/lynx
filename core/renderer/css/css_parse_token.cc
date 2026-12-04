@@ -10,10 +10,34 @@
 #include "base/include/log/logging.h"
 #include "base/trace/native/trace_event.h"
 #include "core/renderer/css/css_parser_token.h"
+#include "core/renderer/css/css_utils.h"
 #include "core/renderer/trace/renderer_trace_event_def.h"
 
 namespace lynx {
 namespace tasm {
+
+void CSSParseToken::SetStyleVariable(base::String name, base::String value,
+                                     bool important) {
+  if (important) {
+    if (!important_style_variables_) {
+      important_style_variables_ = std::make_unique<CSSVariableMap>();
+    }
+    important_style_variables_->insert_or_assign(name, value);
+  } else if (IsStyleVariableImportant(name)) {
+    return;
+  }
+  style_variables_.insert_or_assign(std::move(name), std::move(value));
+}
+
+void CSSParseToken::ParseStyleVariable(base::String name,
+                                       base::String declaration) {
+  const size_t length = CustomPropertyValueLength(declaration.str());
+  const bool important = length != declaration.length();
+  SetStyleVariable(std::move(name),
+                   important ? base::String(declaration.c_str(), length)
+                             : std::move(declaration),
+                   important);
+}
 
 bool CSSParseToken::IsPseudoStyleToken() const {
   const auto& target_sheet_ptr = TargetSheet();

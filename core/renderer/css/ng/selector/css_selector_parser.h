@@ -127,6 +127,7 @@ class CSSSelectorParser {
 
   bool failed_parsing_ = false;
   bool disallow_pseudo_elements_ = false;
+  bool inside_compound_pseudo_ = false;
   // When parsing a compound which includes a pseudo-element, the simple
   // selectors permitted to follow that pseudo-element may be restricted.
   // If this is the case, then restricting_pseudo_element_ will be set to the

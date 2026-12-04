@@ -195,13 +195,6 @@ void AppendStyleMapDeclarations(const StyleMap* styles,
   }
 }
 
-void AppendCSSVariableDeclarations(const CSSVariableMap& variables,
-                                   std::vector<CSSDeclaration>& declarations) {
-  for (const auto& entry : variables) {
-    AppendDeclaration(declarations, entry.first.str(), entry.second.str());
-  }
-}
-
 void AppendCustomPropertyDeclarations(
     const CustomPropertiesMap& properties,
     std::vector<CSSDeclaration>& declarations) {
@@ -222,7 +215,10 @@ std::string SerializeDeclarations(const CSSParseToken& token) {
 
   std::vector<CSSDeclaration> declarations;
   AppendStyleMapDeclarations(&styles, &important_styles, declarations);
-  AppendCSSVariableDeclarations(token.GetStyleVariables(), declarations);
+  for (const auto& [name, value] : token.GetStyleVariables()) {
+    AppendDeclaration(declarations, name.str(), value.str(),
+                      token.IsStyleVariableImportant(name));
+  }
   return SerializeDeclarations(declarations);
 }
 
