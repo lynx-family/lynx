@@ -286,10 +286,38 @@ void ElementManager::SetLogContext(const base::LogContext &log_context) {
   catalyzer_->SetLogContext(log_context);
 }
 
+bool ElementManager::AttachShadowRoot(Element *host) {
+  // A control-flow block splices its children into its parent; it has no
+  // element subtree of its own to use as a CSS scope.
+  if (!host || host->element_manager() != this || !host->data_model() ||
+      host->is_block() || host->HasShadowRoot()) {
+    return false;
+  }
+  host->shadow_root_ = std::make_unique<StyleSheetScope>();
+  return true;
+}
+
+void ElementManager::AdoptStyleSheet(
+    fml::RefPtr<SharedCSSFragmentWrapper> sheet, Element *host) {
+  if (!IsStyleSheetTarget(host)) return;
+  auto &scope = GetStyleSheetScope(host);
+  std::unique_lock<std::shared_mutex> lock(scope.mutex_);
+  if (!host) {
+    if (sheet && sheet->fragment_) {
+      adopted_feature_flags_.fetch_or(sheet->fragment_->GetFeatureFlags(),
+                                      std::memory_order_release);
+      if (sheet->fragment_->HasTouchPseudoToken())
+        UpdateTouchPseudoStatus(true);
+    }
+    cascade_layer_map_cache_.clear();
+  }
+  scope.sheets_.push_back(std::move(sheet));
+}
+
 std::shared_ptr<const css::CascadeLayerMap> ElementManager::GetCascadeLayerMap(
     CSSFragment *intrinsic_style_sheet) {
   {
-    std::shared_lock<std::shared_mutex> lock(adopted_style_sheets_mutex_);
+    std::shared_lock<std::shared_mutex> lock(document_style_scope_.mutex_);
     auto it = cascade_layer_map_cache_.find(intrinsic_style_sheet);
     if (it != cascade_layer_map_cache_.end()) {
       return it->second;
@@ -298,7 +326,7 @@ std::shared_ptr<const css::CascadeLayerMap> ElementManager::GetCascadeLayerMap(
 
   // A cache miss upgrades to the exclusive lock. Recheck after the upgrade
   // because another reader may have built the same map first.
-  std::unique_lock<std::shared_mutex> lock(adopted_style_sheets_mutex_);
+  std::unique_lock<std::shared_mutex> lock(document_style_scope_.mutex_);
   auto it = cascade_layer_map_cache_.find(intrinsic_style_sheet);
   if (it != cascade_layer_map_cache_.end()) {
     return it->second;
@@ -312,7 +340,7 @@ std::shared_ptr<const css::CascadeLayerMap> ElementManager::GetCascadeLayerMap(
     }
   };
   collect_if_css_rule(intrinsic_style_sheet);
-  for (const auto &wrapper : adopted_stylesheets_) {
+  for (const auto &wrapper : document_style_scope_.sheets_) {
     if (wrapper) {
       collect_if_css_rule(wrapper->fragment_.get());
     }
@@ -325,26 +353,28 @@ std::shared_ptr<const css::CascadeLayerMap> ElementManager::GetCascadeLayerMap(
 }
 
 void ElementManager::InvalidateCascadeLayerMapCache() {
-  std::unique_lock<std::shared_mutex> lock(adopted_style_sheets_mutex_);
+  std::unique_lock<std::shared_mutex> lock(document_style_scope_.mutex_);
   cascade_layer_map_cache_.clear();
 }
 
 bool ElementManager::RemoveStyleSheet(
-    const fml::RefPtr<SharedCSSFragmentWrapper> &sheet) {
-  if (!sheet || !sheet->fragment_) {
+    const fml::RefPtr<SharedCSSFragmentWrapper> &sheet, Element *host) {
+  if (!IsStyleSheetTarget(host) || !sheet || !sheet->fragment_) {
     return false;
   }
-  auto remaining = GetAdoptedStyleSheets();
+  auto remaining = GetAdoptedStyleSheets(host);
   const auto end = std::remove(remaining.begin(), remaining.end(), sheet);
   if (end == remaining.end()) {
     return false;
   }
   remaining.erase(end, remaining.end());
-  return ReplaceStyleSheets(std::move(remaining));
+  return ReplaceStyleSheets(std::move(remaining), host);
 }
 
 bool ElementManager::ReplaceStyleSheets(
-    std::vector<fml::RefPtr<SharedCSSFragmentWrapper>> sheets) {
+    std::vector<fml::RefPtr<SharedCSSFragmentWrapper>> sheets, Element *host) {
+  if (!IsStyleSheetTarget(host)) return false;
+  auto &scope = GetStyleSheetScope(host);
   if (std::any_of(sheets.begin(), sheets.end(), [](const auto &sheet) {
         return !sheet || !sheet->fragment_;
       })) {
@@ -352,7 +382,7 @@ bool ElementManager::ReplaceStyleSheets(
   }
   // Deferred ID/class invalidations must finish before their borrowed pointers
   // are discarded. Wait outside the stylesheet lock used by those readers.
-  if (CSSFragmentParsingOnTASMWorkerMTSRender()) {
+  if (!host && CSSFragmentParsingOnTASMWorkerMTSRender()) {
     GetTasmWorkerTaskRunner()->WaitForCompletion();
   }
   std::vector<fml::RefPtr<SharedCSSFragmentWrapper>> previous;
@@ -372,20 +402,21 @@ bool ElementManager::ReplaceStyleSheets(
     return nullptr;
   };
   {
-    std::unique_lock<std::shared_mutex> lock(adopted_style_sheets_mutex_);
-    if (adopted_stylesheets_ == sheets) {
+    std::unique_lock<std::shared_mutex> lock(scope.mutex_);
+    if (scope.sheets_ == sheets) {
       return false;
     }
     // Preserve the old owners until every borrowed invalidation pointer has
     // been discarded. Later sheets win for each keyframe name.
-    previous = std::move(adopted_stylesheets_);
-    adopted_stylesheets_ = std::move(sheets);
+    previous = std::move(scope.sheets_);
+    scope.sheets_ = std::move(sheets);
+    if (host) return true;
     for (const auto &sheet : previous) {
       if (sheet && sheet->fragment_) {
         for (const auto &keyframe : sheet->fragment_->GetKeyframesRuleMap()) {
           const auto &name = keyframe.first;
           const auto *old = find_keyframes(previous, name);
-          const auto *current = find_keyframes(adopted_stylesheets_, name);
+          const auto *current = find_keyframes(scope.sheets_, name);
           if (!current || *old != *current) {
             changed_keyframes.insert(name);
           }
@@ -394,7 +425,7 @@ bool ElementManager::ReplaceStyleSheets(
     }
 
     uint8_t feature_flags = css::RuleSet::kNoFeatures;
-    for (const auto &sheet : adopted_stylesheets_) {
+    for (const auto &sheet : scope.sheets_) {
       if (sheet && sheet->fragment_) {
         feature_flags |= sheet->fragment_->GetFeatureFlags();
         for (const auto &keyframe : sheet->fragment_->GetKeyframesRuleMap()) {

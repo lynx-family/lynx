@@ -73,6 +73,7 @@ namespace tasm {
 
 class AttributeHolder;
 class ElementManager;
+struct StyleSheetScope;
 class ElementContainer;
 class HierarchyObserver;
 class ListNode;
@@ -355,6 +356,7 @@ class Element : public lepus::RefCounted,
   // |animation_name|. Used to classify a newly created Animation's origin.
   bool HasImperativeAnimationMetadata(const base::String& animation_name) const;
   Element* parent() const { return parent_; }
+  bool HasShadowRoot() const { return shadow_root_ != nullptr; }
   Element* next_sibling() const { return Sibling(1); }
   Element* previous_sibling() const { return Sibling(-1); }
   virtual Element* Sibling(int offset) const;
@@ -2392,6 +2394,9 @@ class Element : public lepus::RefCounted,
 
   // relevant to hierarchy
   Element* parent_{nullptr};
+  std::unique_ptr<StyleSheetScope> shadow_root_;
+
+  friend class ElementManager;
 
   std::unique_ptr<starlight::ComputedCSSStyle> base_css_style_;
   std::unique_ptr<starlight::ComputedCSSStyle> platform_css_style_;
