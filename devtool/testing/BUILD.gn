@@ -23,6 +23,18 @@ unittest_exec("devtool_agent_unittest_exec") {
 }
 
 if (is_mac || is_linux || is_win) {
+  unittest_set("clay_snapshot_metadata_testset") {
+    sources = [
+      "../../clay/lynx_adaptor/snapshot_metadata_clay.cc",
+      "../../clay/lynx_adaptor/snapshot_metadata_clay_unittest.cc",
+    ]
+  }
+
+  unittest_exec("clay_snapshot_metadata_unittests_exec") {
+    sources = []
+    deps = [ ":clay_snapshot_metadata_testset" ]
+  }
+
   unittest_set("harmony_input_event_target_testset") {
     sources = [
       "../../platform/harmony/lynx_devtool/src/main/cpp/harmony_input_event_target.cc",
@@ -66,7 +78,10 @@ group("devtool_ng_unit_test") {
     "../lynx_devtool/shared_data:shared_data_unittest_exec",
   ]
   if (is_mac || is_linux || is_win) {
-    deps += [ ":harmony_input_event_target_unittests_exec" ]
+    deps += [
+      ":clay_snapshot_metadata_unittests_exec",
+      ":harmony_input_event_target_unittests_exec",
+    ]
     if (enable_inspector) {
       deps +=
           [ "../../platform/embedder:clay_input_event_target_unittests_exec" ]

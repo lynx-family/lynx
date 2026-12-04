@@ -16,6 +16,7 @@
 #include "clay/lynx_adaptor/painting_context_clay.h"
 #include "clay/lynx_adaptor/perf_controller_clay.h"
 #include "clay/lynx_adaptor/prop_bundle_impl.h"
+#include "clay/lynx_adaptor/snapshot_metadata_clay.h"
 #include "clay/shell/common/platform_view.h"
 #include "clay/ui/common/attribute_utils.h"
 #include "clay/ui/component/page_view.h"
@@ -168,6 +169,7 @@ void UIDelegateClay::TakeSnapshot(
   if (!page_view) {
     return;
   }
+  const bool uses_logical_pixels = view_context_->UsesLogicalPixels();
   clay::ScreenshotRequest request;
   request.max_width_ = max_width;
   request.max_height_ = max_height;
@@ -178,19 +180,24 @@ void UIDelegateClay::TakeSnapshot(
   request.task_runner_ = screenshot_runner;
   request.screen_scale_factor_ = screen_scale_factor;
   request.is_sync_ = false;
-  request.callback_ = [callback = std::move(callback), screenshot_runner](
-                          clay::GrDataPtr data,
-                          const clay::ScreenMetadata& metadata) {
-    screenshot_runner->PostTask([data = std::move(data), metadata,
-                                 callback = std::move(callback)] {
-      float timestamp =
-          std::chrono::steady_clock::now().time_since_epoch().count();
-      std::string base64_str = std::string(
-          static_cast<const char*>(DATA_GET_DATA(data)), DATA_GET_SIZE(data));
-      callback(std::move(base64_str), timestamp, metadata.device_width_,
-               metadata.device_height_, metadata.page_scale_factor_);
-    });
-  };
+  request.callback_ =
+      [callback = std::move(callback), screenshot_runner, uses_logical_pixels](
+          clay::GrDataPtr data, const clay::ScreenMetadata& metadata) {
+        screenshot_runner->PostTask([data = std::move(data), metadata,
+                                     uses_logical_pixels,
+                                     callback = std::move(callback)] {
+          float timestamp =
+              std::chrono::steady_clock::now().time_since_epoch().count();
+          std::string base64_str =
+              std::string(static_cast<const char*>(DATA_GET_DATA(data)),
+                          DATA_GET_SIZE(data));
+          const auto normalized = NormalizeClaySnapshotMetadata(
+              metadata.device_width_, metadata.device_height_,
+              metadata.page_scale_factor_, uses_logical_pixels);
+          callback(std::move(base64_str), timestamp, normalized.device_width,
+                   normalized.device_height, normalized.page_scale_factor);
+        });
+      };
   page_view->TakeScreenshotHardware(request);
 }
 
