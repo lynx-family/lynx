@@ -1689,6 +1689,225 @@ TEST_P(ShadowStyleScopeTest, InheritedPropertiesCrossNestedScopeBoundaries) {
   }
 }
 
+TEST_P(ShadowStyleScopeTest, HostCascadeUsesEncapsulationBeforeSpecificity) {
+  for (bool new_styling : {false, true}) {
+    SCOPED_TRACE(new_styling);
+    StartPage(new_styling);
+    auto host = AddView(page.get(), "host", "card");
+    host->SetIdSelector("main");
+    auto child = AddView(host.get(), "child", "child");
+    auto nested = AddView(host.get(), "nested", "card");
+    auto outside = AddView(page.get(), "outside", "outside");
+    Eval("__AttachShadowRoot(host); __AttachShadowRoot(nested)");
+    ASSERT_TRUE(Eval(R"JS(__ReplaceStyleSheets([`
+      .card { font-size: 20px; }
+      #main.card { opacity: 0.3 !important; }
+      :host { opacity: 0.9 !important; }
+      :host > .outside { opacity: 0.8; }
+    `]))JS")
+                    .Bool());
+    page->FlushActionsAsRoot();
+    EXPECT_FLOAT_EQ(page->computed_css_style()->GetOpacity(), 1);
+    EXPECT_FLOAT_EQ(host->computed_css_style()->GetOpacity(), 0.3);
+    EXPECT_FLOAT_EQ(outside->computed_css_style()->GetOpacity(), 1);
+    ASSERT_TRUE(Eval(R"JS(__ReplaceStyleSheets(host, [`
+      :host(#main.card) { font-size: 40px; }
+      :host { font-size: 30px; opacity: 0.6 !important; }
+      * { opacity: 0.2; }
+    `]))JS")
+                    .Bool());
+    EXPECT_TRUE(host->StyleDirty());
+    EXPECT_FALSE(outside->StyleDirty());
+    page->FlushActionsAsRoot();
+    EXPECT_FLOAT_EQ(host->GetFontSize(), 20);
+    EXPECT_FLOAT_EQ(host->computed_css_style()->GetOpacity(), 0.6);
+    EXPECT_FLOAT_EQ(child->computed_css_style()->GetOpacity(), 0.2);
+    EXPECT_FLOAT_EQ(nested->computed_css_style()->GetOpacity(), 0.2);
+
+    ASSERT_TRUE(Eval("__ReplaceStyleSheets(nested, ["
+                     "':host(.card) { opacity: 0.7 !important; }'])")
+                    .Bool());
+    EXPECT_FALSE(host->StyleDirty());
+    EXPECT_FALSE(child->StyleDirty());
+    page->FlushActionsAsRoot();
+    EXPECT_FLOAT_EQ(nested->computed_css_style()->GetOpacity(), 0.7);
+    EXPECT_FLOAT_EQ(host->computed_css_style()->GetOpacity(), 0.6);
+
+    ASSERT_TRUE(Eval("__ReplaceStyleSheets([])").Bool());
+    page->FlushActionsAsRoot();
+    EXPECT_FLOAT_EQ(host->GetFontSize(), 40);
+    ASSERT_TRUE(
+        Eval("__ReplaceStyleSheets(host, ['* { opacity: 0.2; }'])").Bool());
+    EXPECT_TRUE(host->StyleDirty());  // The old sheet styled the host.
+    EXPECT_FALSE(outside->StyleDirty());
+    page->FlushActionsAsRoot();
+    EXPECT_FLOAT_EQ(host->computed_css_style()->GetOpacity(), 1);
+    EXPECT_FLOAT_EQ(host->GetFontSize(), page->GetFontSize());
+    EXPECT_FLOAT_EQ(child->computed_css_style()->GetOpacity(), 0.2);
+  }
+}
+
+TEST_P(ShadowStyleScopeTest, HostStateRestylesOnlyItsRuleScope) {
+  for (bool new_styling : {false, true}) {
+    SCOPED_TRACE(new_styling);
+    StartPage(new_styling);
+    auto host = AddView(page.get(), "host", "off");
+    auto direct = AddView(host.get(), "direct", "direct");
+    auto leaf = AddView(direct.get(), "leaf", "leaf");
+    auto nested = AddView(host.get(), "nested", "off");
+    auto deep = AddView(nested.get(), "deep", "leaf");
+    auto sibling = AddView(page.get(), "sibling", "on");
+    auto other = AddView(sibling.get(), "other", "direct");
+    Eval(
+        "__AttachShadowRoot(host); __AttachShadowRoot(nested);"
+        "__AttachShadowRoot(sibling)");
+    ASSERT_TRUE(Eval(R"JS(
+      const rules = [`
+        :host(.on) { opacity: 0.2; }
+        :host(.on) > .direct { opacity: 0.3; }
+        :host(#chosen) .leaf { opacity: 0.4; }
+        :host(:active) .leaf { opacity: 0.5; }
+        :host([mode="on"]) > .direct { opacity: 0.6; }
+        .on > .direct { opacity: 0.9 !important; }
+      `];
+      __ReplaceStyleSheets(host, rules) && __ReplaceStyleSheets(nested, rules) &&
+        __ReplaceStyleSheets(sibling, rules)
+    )JS")
+                    .Bool());
+    page->FlushActionsAsRoot();
+    const auto expect_styles = [&](float direct_opacity, float leaf_opacity) {
+      EXPECT_FALSE(deep->StyleDirty());
+      EXPECT_FALSE(sibling->StyleDirty());
+      EXPECT_FALSE(other->StyleDirty());
+      page->FlushActionsAsRoot();
+      EXPECT_FLOAT_EQ(direct->computed_css_style()->GetOpacity(),
+                      direct_opacity);
+      EXPECT_FLOAT_EQ(leaf->computed_css_style()->GetOpacity(), leaf_opacity);
+      EXPECT_FLOAT_EQ(deep->computed_css_style()->GetOpacity(), 1);
+      EXPECT_FLOAT_EQ(other->computed_css_style()->GetOpacity(), 0.3);
+    };
+    expect_styles(1, 1);
+    Eval("__SetClasses(host, 'on')");
+    expect_styles(0.3, 1);
+    EXPECT_FLOAT_EQ(host->computed_css_style()->GetOpacity(), 0.2);
+    Eval("__SetClasses(host, 'off')");
+    expect_styles(1, 1);
+    EXPECT_FLOAT_EQ(host->computed_css_style()->GetOpacity(), 1);
+    Eval("__SetID(host, 'chosen')");
+    expect_styles(1, 0.4);
+    Eval("__SetID(host, 'other')");
+    expect_styles(1, 1);
+    host->OnPseudoStatusChanged(kPseudoStateNone, kPseudoStateActive);
+    expect_styles(1, 0.5);
+    host->OnPseudoStatusChanged(kPseudoStateActive, kPseudoStateNone);
+    expect_styles(1, 1);
+    Eval("__SetAttribute(host, 'mode', 'on')");
+    expect_styles(0.6, 1);
+    Eval("__SetAttribute(host, 'mode', 'off')");
+    expect_styles(1, 1);
+  }
+}
+
+TEST_P(ShadowStyleScopeTest, RemovingLastHostRuleResetsInheritedVariable) {
+  manager->config_->SetEnableCSSInheritance(true);
+  manager->config_->css_configs_.enable_css_inline_variables_ = true;
+  for (bool new_styling : {false, true}) {
+    SCOPED_TRACE(new_styling);
+    StartPage(new_styling);
+    auto host = AddView(page.get(), "host", "card");
+    auto nested = AddView(host.get(), "nested", "card");
+    auto deep = AddView(nested.get(), "deep", "consumer");
+    auto sibling = AddView(page.get(), "sibling", "card");
+    auto other = AddView(sibling.get(), "other", "consumer");
+    Eval(
+        "__AttachShadowRoot(host); __AttachShadowRoot(nested);"
+        "__AttachShadowRoot(sibling)");
+    ASSERT_TRUE(Eval(R"JS(
+      const consumers = ['.consumer { opacity: var(--tone,0.1); }'];
+      __ReplaceStyleSheets(nested, consumers) &&
+        __ReplaceStyleSheets(sibling, consumers) &&
+        __ReplaceStyleSheets(host, [':host { --tone: 0.7; }'])
+    )JS")
+                    .Bool());
+    page->FlushActionsAsRoot();
+    EXPECT_FLOAT_EQ(deep->computed_css_style()->GetOpacity(), 0.7);
+    EXPECT_FLOAT_EQ(other->computed_css_style()->GetOpacity(), 0.1);
+    const auto sheets = manager->GetAdoptedStyleSheets(host.get());
+    ASSERT_EQ(sheets.size(), 1u);
+    runtime_->SetGlobalData("hostSheet", lepus::Value(sheets.front()));
+    ASSERT_TRUE(Eval("__RemoveStyleSheet(host, hostSheet)").Bool());
+    EXPECT_TRUE(host->StyleDirty());
+    EXPECT_FALSE(deep->StyleDirty());  // Inheritance propagates during flush.
+    EXPECT_FALSE(other->StyleDirty());
+    page->FlushActionsAsRoot();
+    EXPECT_FLOAT_EQ(deep->computed_css_style()->GetOpacity(), 0.1);
+    EXPECT_FLOAT_EQ(other->computed_css_style()->GetOpacity(), 0.1);
+
+    Eval("__AdoptStyleSheet(host, hostSheet)");
+    EXPECT_TRUE(host->StyleDirty());
+    EXPECT_FALSE(deep->StyleDirty());
+    EXPECT_FALSE(other->StyleDirty());
+    page->FlushActionsAsRoot();
+    EXPECT_FLOAT_EQ(deep->computed_css_style()->GetOpacity(), 0.7);
+    EXPECT_FLOAT_EQ(other->computed_css_style()->GetOpacity(), 0.1);
+  }
+}
+
+TEST_P(ShadowStyleScopeTest, HostAnimationUsesWinningDeclarationScope) {
+  for (bool new_styling : {false, true}) {
+    SCOPED_TRACE(new_styling);
+    StartPage(new_styling);
+    auto host = AddView(page.get(), "host", "card");
+    auto child = AddView(host.get(), "child", "child");
+    ASSERT_TRUE(Eval("__AttachShadowRoot(host)").Bool());
+    ASSERT_TRUE(Eval(R"JS(__ReplaceStyleSheets([`
+      @keyframes shared { from { opacity: 0.2; } to { opacity: 0.3; } }
+    `]))JS")
+                    .Bool());
+    ASSERT_TRUE(Eval(R"JS(__ReplaceStyleSheets(host, [`
+      @keyframes shared { from { opacity: 0.7; } to { opacity: 0.9; } }
+      :host, .child { animation-name: shared; }
+    `]))JS")
+                    .Bool());
+    const auto document_sheets = manager->GetAdoptedStyleSheets();
+    const auto shadow_sheets = manager->GetAdoptedStyleSheets(host.get());
+    ASSERT_EQ(document_sheets.size(), 1u);
+    ASSERT_EQ(shadow_sheets.size(), 1u);
+    auto* document_token =
+        document_sheets.front()->fragment_->GetKeyframesRule("shared");
+    auto* shadow_token =
+        shadow_sheets.front()->fragment_->GetKeyframesRule("shared");
+    ASSERT_NE(document_token, nullptr);
+    ASSERT_NE(shadow_token, nullptr);
+    ASSERT_NE(document_token, shadow_token);
+    const auto expect_keyframes = [&](const char* phase,
+                                      CSSKeyframesToken* expected) {
+      SCOPED_TRACE(phase);
+      page->FlushActionsAsRoot();
+      const auto& animations = host->computed_css_style()->animation_data();
+      ASSERT_EQ(animations.size(), 1u);
+      EXPECT_EQ(animations.front().name, "shared");
+      EXPECT_EQ(host->GetCSSKeyframesToken("shared"), expected);
+      EXPECT_EQ(child->GetCSSKeyframesToken("shared"), shadow_token);
+    };
+    expect_keyframes("shadow declaration", shadow_token);
+
+    runtime_->SetGlobalData("documentKeyframes",
+                            lepus::Value(document_sheets.front()));
+    ASSERT_TRUE(Eval("__ReplaceStyleSheets([documentKeyframes, "
+                     "'.card { animation-name: shared; }'])")
+                    .Bool());
+    expect_keyframes("document declaration", document_token);
+
+    const auto sheets_with_override = manager->GetAdoptedStyleSheets();
+    ASSERT_EQ(sheets_with_override.size(), 2u);
+    runtime_->SetGlobalData("documentOverride",
+                            lepus::Value(sheets_with_override.back()));
+    ASSERT_TRUE(Eval("__RemoveStyleSheet(documentOverride)").Bool());
+    expect_keyframes("shadow declaration restored", shadow_token);
+  }
+}
+
 INSTANTIATE_TEST_SUITE_P(FiberElementTestModule, ShadowStyleScopeTest,
                          ::testing::ValuesIn(fiber_element_generation_params));
 
