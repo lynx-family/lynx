@@ -41,7 +41,10 @@ group("default") {
       deps += [ "platform/embedder:lynx_vsync_monitor_unittests" ]
     }
     if (is_mac || is_linux) {
-      deps += [ "platform/harmony/lynx_harmony/src/main/cpp/gesture/testing:harmony_gesture_baseline_unittests_exec" ]
+      deps += [
+        "platform/harmony/lynx_harmony/src/main/cpp/gesture/testing:harmony_gesture_baseline_unittests_exec",
+        "platform/harmony/lynx_harmony/src/main/cpp/ui/testing:harmony_ui_exposure_unittests_exec",
+      ]
     }
     if (is_mac || is_linux || is_win) {
       deps += [

@@ -1,0 +1,33 @@
+# Copyright 2026 The Lynx Authors. All rights reserved.
+# Licensed under the Apache License Version 2.0 that can be found in the
+# LICENSE file in the root directory of this source tree.
+
+import("../../../../../../../../testing/test.gni")
+
+unittest_set("harmony_ui_exposure_testset") {
+  sources = [
+    "../ui_exposure.cc",
+    "stubs/exposure_platform_stubs.h",
+    "stubs/platform/harmony/lynx_harmony/src/main/cpp/lynx_context.h",
+    "stubs/platform/harmony/lynx_harmony/src/main/cpp/ui/base/node_manager.h",
+    "stubs/platform/harmony/lynx_harmony/src/main/cpp/ui/ui_base.h",
+    "stubs/platform/harmony/lynx_harmony/src/main/cpp/ui/ui_observer.h",
+    "stubs/platform/harmony/lynx_harmony/src/main/cpp/ui/ui_owner.h",
+    "stubs/platform/harmony/lynx_harmony/src/main/cpp/ui/ui_root.h",
+    "ui_exposure_unittest.cc",
+  ]
+  include_dirs = [ "stubs" ]
+
+  # Resolve ArkUI boundaries to test fakes only in this host target.
+  cflags_cc = [ "-iquote" + rebase_path("stubs", root_build_dir) ]
+  configs = [ "../../../../../../../../core:lynx_public_config" ]
+  deps = [
+    "../../../../../../../../base/src:base_group",
+    "../../../../../../../../core/renderer/dom",
+  ]
+}
+
+unittest_exec("harmony_ui_exposure_unittests_exec") {
+  sources = []
+  deps = [ ":harmony_ui_exposure_testset" ]
+}
