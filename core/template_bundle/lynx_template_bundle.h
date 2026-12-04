@@ -80,6 +80,7 @@ class LepusChunkManager {
 
   friend class TemplateBinaryReader;
   friend class LynxBinaryReader;
+  friend class LynxTemplateBundleConverter;
 };
 // LynxTemplateBundle is used to hold the result of DecodeResult.
 // It is usually used when user needs to decode a template without loading

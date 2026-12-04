@@ -5,6 +5,7 @@
 #include "core/template_bundle/template_codec/public/tasm_codec.h"
 
 #include <cassert>
+#include <cstdlib>
 #include <iostream>
 #include <memory>
 #include <string>
@@ -17,6 +18,7 @@
 #include "core/renderer/css/ng/supports/supports_condition.h"
 #include "core/renderer/css/shared_css_fragment.h"
 #include "core/renderer/template_entry.h"
+#include "core/runtime/lepusng/quick_context.h"
 #include "core/template_bundle/lynx_template_bundle.h"
 #include "core/template_bundle/lynx_template_bundle_converter.h"
 #include "core/template_bundle/template_codec/binary_decoder/lynx_binary_lazy_reader_delegate.h"
@@ -345,6 +347,72 @@ void TestFromBinary() {
   std::cout << "  PASSED" << std::endl;
 }
 
+void TestConvertSerializesChunksAndBTSBytecode() {
+  std::cout << "TestConvertSerializesChunksAndBTSBytecode..." << std::endl;
+  const auto check = [](bool ok, const char* msg) {
+    assert(ok);
+    if (!ok) {
+      std::cerr << "CHECK FAILED: " << msg << std::endl;
+      std::abort();
+    }
+  };
+  lynx::tasm::LynxTemplateBundle bundle;
+  const auto empty_result = SerializeBundle(bundle);
+  check(empty_result.find(R"("chunks":)") == std::string::npos, "empty chunks");
+  check(empty_result.find(R"("bytecode":)") == std::string::npos,
+        "empty bytecode");
+
+  auto z_chunk = std::make_shared<lynx::lepus::QuickContextBundle>();
+  z_chunk->lepus_code() = {0x09, 0x0a};
+  z_chunk->lepusng_code_len() = 2;
+  auto a_chunk = std::make_shared<lynx::lepus::QuickContextBundle>();
+  a_chunk->lepus_code() = {0x01, 0x80, 0xff};
+  a_chunk->lepusng_code_len() = 3;
+  bundle.GetLepusChunkManager()->AddLepusChunk("z-chunk", std::move(z_chunk));
+  bundle.GetLepusChunkManager()->AddLepusChunk("a-chunk", std::move(a_chunk));
+
+  const std::string raw_bts({static_cast<char>(0x17), static_cast<char>(0x4e),
+                             static_cast<char>(0xc5), static_cast<char>(0xd8),
+                             static_cast<char>(0x00), static_cast<char>(0xff)});
+  bundle.GetJsBundle().AddJsContent(
+      "/app-service.js",
+      lynx::runtime::js::JsContent(
+          raw_bts, lynx::runtime::js::JsContent::Type::BYTECODE));
+  bundle.GetJsBundle().AddJsContent(
+      "/helper.js",
+      lynx::runtime::js::JsContent("var x = 1;",
+                                   lynx::runtime::js::JsContent::Type::SOURCE));
+
+  const auto result = SerializeBundle(bundle);
+  const auto a_pos =
+      result.find(R"("a-chunk":{"lepus_code":[1,128,255],"lepus_code_len":3})");
+  const auto z_pos =
+      result.find(R"("z-chunk":{"lepus_code":[9,10],"lepus_code_len":2})");
+  check(a_pos != std::string::npos, "a-chunk");
+  check(z_pos != std::string::npos, "z-chunk");
+  check(a_pos < z_pos, "chunk sort order");
+  const std::string bts_entry =
+      R"({"path":"/app-service.js","type":"bytecode","bytecode":[23,78,197,216,0,255]})";
+  const auto bts_pos = result.find(bts_entry);
+  check(bts_pos != std::string::npos, "bts bytecode entry");
+  check(result.find(R"("bytecode":)") > bts_pos &&
+            result.find(R"("bytecode":)", bts_pos + bts_entry.size()) ==
+                std::string::npos,
+        "single bytecode");
+  const std::string src_entry =
+      R"({"path":"/helper.js","type":"source","content":"var x = 1;"})";
+  const auto src_pos = result.find(src_entry);
+  check(src_pos != std::string::npos, "bts source entry");
+  const auto first_content_pos = result.find(R"("content":)");
+  check(first_content_pos != std::string::npos && first_content_pos > src_pos &&
+            first_content_pos < src_pos + src_entry.size(),
+        "first content pos");
+  check(result.find(R"("content":)", src_pos + src_entry.size()) ==
+            std::string::npos,
+        "single content");
+  std::cout << "  PASSED" << std::endl;
+}
+
 }  // namespace
 
 int main() {
@@ -364,6 +432,7 @@ int main() {
   TestConvertSerializesConditionalRules();
   TestConvertSerializesNthSelector();
   TestFromBinary();
+  TestConvertSerializesChunksAndBTSBytecode();
 
   std::cout << "=== All tests passed ===" << std::endl;
   return 0;
