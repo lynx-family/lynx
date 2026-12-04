@@ -43,6 +43,7 @@ void LynxCSSSelector::UpdatePseudoType(PseudoType pseudo_type) {
     case kPseudoFirstOfType:
     case kPseudoFocus:
     case kPseudoHas:
+    case kPseudoHost:
     case kPseudoHover:
     case kPseudoIs:
     case kPseudoLang:
@@ -102,6 +103,14 @@ unsigned LynxCSSSelector::CalcSpecificityForSimple() const {
       switch (GetPseudoType()) {
         case kPseudoWhere:
           return 0;
+        case kPseudoHost: {
+          unsigned argument =
+              SelectorList() ? SelectorList()->CalcSpecificity() : 0;
+          // Saturate the class component without carrying into the ID
+          // component.
+          return (argument & 0xff00) == 0xff00 ? argument
+                                               : argument + kClassSpecificity;
+        }
         case kPseudoNot:
           DCHECK(SelectorList());
           [[fallthrough]];
@@ -125,7 +134,10 @@ unsigned LynxCSSSelector::CalcSpecificityForSimple() const {
     case kAttributeEnd:
       return kClassSpecificity;
     case kTag:
-      if (Value() == CSSGlobalEmptyString()) return 0;
+      if (Value() == CSSGlobalEmptyString() ||
+          Value() == CSSGlobalStarString()) {
+        return 0;
+      }
       return kTagSpecificity;
     case kUnknown:
       return 0;

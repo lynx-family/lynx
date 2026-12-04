@@ -155,6 +155,9 @@ class CSSFragment {
     }
   }
 
+  // The tree context belongs to the sheet, not the element being matched.
+  virtual css::StyleNode* SelectorScopeHost() const { return nullptr; }
+
   // Iterate all rule sets that contribute to this stylesheet.
   // For CSSFragmentDecorator, this includes adopted stylesheets.
   using ForEachRuleSetVisitor = void (*)(css::RuleSet*, void*);

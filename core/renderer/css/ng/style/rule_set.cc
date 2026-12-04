@@ -4,6 +4,7 @@
 
 #include "core/renderer/css/ng/style/rule_set.h"
 
+#include <algorithm>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -31,12 +32,23 @@ void RuleSet::Merge(const RuleSet& rule_set) {
   feature_flags_ |= rule_set.GetFeatureFlags();
 }
 
-static void MatchKey(StyleNode* node, const CompactRuleDataVector& list,
-                     unsigned level, base::Vector<MatchedRule>& matched) {
+static void MatchKey(StyleNode* node, StyleNode* shadow_host,
+                     const CompactRuleDataVector& list, unsigned level,
+                     base::Vector<MatchedRule>& matched) {
+  const bool host_pseudo =
+      shadow_host && node->PseudoElementOwner() == shadow_host;
   for (const auto& rule : list) {
+    // The synthetic node isn't itself the host. Only e.g. :host::placeholder,
+    // not * or ::placeholder in its shadow sheet, may style the host's pseudo.
+    if (host_pseudo &&
+        (rule.Selector().Match() != LynxCSSSelector::kPseudoElement ||
+         !rule.Selector().CompoundMatchesShadowHost())) {
+      continue;
+    }
     SelectorMatcher matcher;
     SelectorMatcher::SelectorMatchingContext context(node);
     context.selector = &rule.Selector();
+    context.shadow_host = shadow_host;
     auto ret = matcher.Match(context);
     if (ret) {
       // Avoid copying the RuleData, only used in the local scope
@@ -46,14 +58,14 @@ static void MatchKey(StyleNode* node, const CompactRuleDataVector& list,
 }
 
 static void MatchKey(
-    StyleNode* node, const std::string& key,
+    StyleNode* node, StyleNode* shadow_host, const std::string& key,
     const std::unordered_map<std::string, CompactRuleDataVector>& map,
     unsigned level, base::Vector<MatchedRule>& matched) {
   if (key.empty()) return;
 
   auto list = map.find(key);
   if (list != map.end()) {
-    MatchKey(node, list->second, level, matched);
+    MatchKey(node, shadow_host, list->second, level, matched);
   }
 }
 
@@ -71,13 +83,14 @@ void RuleSet::AddToRuleSet(const std::string& text,
 void RuleSet::MatchStyles(StyleNode* node, unsigned& level,
                           base::Vector<MatchedRule>& output,
                           const MediaQueryEvaluator* media_query_evaluator,
-                          const SupportsEvaluator* supports_evaluator) const {
+                          const SupportsEvaluator* supports_evaluator,
+                          StyleNode* shadow_host) const {
   for (const auto* dep : deps_) {
     dep->MatchStyles(node, level, output, media_query_evaluator,
-                     supports_evaluator);
+                     supports_evaluator, shadow_host);
   }
   ++level;
-  MatchOwnStyles(node, level, output);
+  MatchOwnStyles(node, level, output, shadow_host);
   for (const auto& condition_rule : condition_rules_) {
     // Media query evaluation keeps the legacy fallback: without viewport
     // values, structured media rules still match.
@@ -89,21 +102,121 @@ void RuleSet::MatchStyles(StyleNode* node, unsigned& level,
     if (!condition_rule->MatchesSupportsCondition(supports_evaluator)) {
       continue;
     }
-    condition_rule->GetRuleSet().MatchOwnStyles(node, level, output);
+    condition_rule->GetRuleSet().MatchOwnStyles(node, level, output,
+                                                shadow_host);
   }
 }
 
 void RuleSet::MatchOwnStyles(StyleNode* node, unsigned level,
-                             base::Vector<MatchedRule>& output) const {
-  MatchKey(node, universal_rules_, level, output);
+                             base::Vector<MatchedRule>& output,
+                             StyleNode* shadow_host) const {
+  MatchKey(node, shadow_host, universal_rules_, level, output);
   if (node->GetPseudoState() != tasm::kPseudoStateNone) {
-    MatchKey(node, pseudo_rules_, level, output);
+    MatchKey(node, shadow_host, pseudo_rules_, level, output);
   }
-  MatchKey(node, node->tag().str(), tag_rules_, level, output);
+  MatchKey(node, shadow_host, node->tag().str(), tag_rules_, level, output);
   for (const auto& c : node->classes()) {
-    MatchKey(node, c.str(), class_rules_, level, output);
+    MatchKey(node, shadow_host, c.str(), class_rules_, level, output);
   }
-  MatchKey(node, node->idSelector().str(), id_rules_, level, output);
+  MatchKey(node, shadow_host, node->idSelector().str(), id_rules_, level,
+           output);
+}
+
+void RuleSet::AddHostRuleFeatures(const LynxCSSSelector& subject) {
+  // Only the leftmost compound can match the host from inside this scope.
+  const auto* compound = &subject;
+  const auto* originating_element = &subject;
+  for (auto* simple = &subject; simple; simple = simple->TagHistory()) {
+    if (simple->Relation() != LynxCSSSelector::kSubSelector) {
+      compound = simple->TagHistory();
+      // Pseudo-element style is recomputed on its originating DOM element.
+      if (simple->Relation() == LynxCSSSelector::kUAShadow) {
+        originating_element = compound;
+      }
+    }
+  }
+  if (!compound || !compound->CompoundMatchesShadowHost()) return;
+  if (compound == originating_element) feature_flags_ |= kHasHostRules;
+  for (auto* simple = compound; simple; simple = simple->TagHistory()) {
+    if (simple->SelectorListSelector()) {
+      // A bare :host is invariant under host mutations. Functional selectors
+      // can depend on host attributes or state, including via :not().
+      feature_flags_ |= kHasHostDependentRules;
+      host_dependencies_.push_back(
+          HostDependency{compound, originating_element});
+      return;
+    }
+  }
+}
+
+bool RuleSet::HostMutation::Matches(const LynxCSSSelector& selector) const {
+  switch (kind) {
+    case kClass:
+    case kClassList: {
+      if (selector.IsAttributeSelector())
+        return selector.Attribute() == "class";
+      if (selector.Match() != LynxCSSSelector::kClass) return false;
+      if (kind == kClass) return selector.Value() == names.key->str();
+      const auto contains = [&](const tasm::ClassList& list) {
+        return std::any_of(list.begin(), list.end(), [&](const auto& name) {
+          return name.str() == selector.Value();
+        });
+      };
+      return contains(*classes.previous) != contains(*classes.next);
+    }
+    case kId:
+      if (selector.IsAttributeSelector()) return selector.Attribute() == "id";
+      return selector.Match() == LynxCSSSelector::kId &&
+             (selector.Value() == names.previous->str() ||
+              selector.Value() == names.key->str());
+    case kAttribute:
+      return selector.IsAttributeSelector() &&
+             selector.Attribute() == names.key->str();
+    case kDataset: {
+      if (!selector.IsAttributeSelector()) return false;
+      const auto& name = selector.Attribute();
+      return name.compare(0, 5, "data-") == 0 &&
+             (!names.key ||
+              name.compare(5, std::string::npos, names.key->str()) == 0);
+    }
+    case kPseudo:
+      return (selector.GetPseudoType() == LynxCSSSelector::kPseudoActive &&
+              (states & tasm::kPseudoStateActive)) ||
+             (selector.GetPseudoType() == LynxCSSSelector::kPseudoFocus &&
+              (states & tasm::kPseudoStateFocus)) ||
+             (selector.GetPseudoType() == LynxCSSSelector::kPseudoHover &&
+              (states & tasm::kPseudoStateHover));
+  }
+  return false;
+}
+
+static bool HostCompoundAffected(const LynxCSSSelector& compound,
+                                 const RuleSet::HostMutation& changed) {
+  for (auto* simple = &compound; simple; simple = simple->TagHistory()) {
+    if (changed.Matches(*simple)) return true;
+    for (auto* nested = simple->SelectorListSelector(); nested;
+         nested = LynxCSSSelectorList::Next(*nested)) {
+      if (HostCompoundAffected(*nested, changed)) return true;
+    }
+  }
+  return false;
+}
+
+void RuleSet::CollectHostInvalidation(
+    const HostMutation& changed, DescendantInvalidationSet& targets) const {
+  if (!(feature_flags_ & kHasHostDependentRules)) return;
+  for (const auto& dependency : host_dependencies_) {
+    if (!HostCompoundAffected(*dependency.compound, changed)) continue;
+    if (dependency.subject == dependency.compound) {
+      targets.SetInvalidatesSelf();
+    } else {
+      RuleInvalidationSet::AddSubjectFeatures(*dependency.subject, targets);
+    }
+  }
+  for (const auto* dep : deps_) dep->CollectHostInvalidation(changed, targets);
+  for (const auto& rule : condition_rules_) {
+    rule->GetRuleSet().CollectHostInvalidation(changed, targets);
+  }
 }
 
 void RuleSet::AddStyleRule(fml::RefPtr<StyleRule> rule, CascadeLayer* layer) {
@@ -118,11 +231,13 @@ void RuleSet::AddStyleRule(fml::RefPtr<StyleRule> rule, CascadeLayer* layer) {
        selector_index = rule->IndexOfNextSelectorAfter(selector_index)) {
     RuleData rule_data(rule, selector_index, position, layer);
     ++rule_count_;
-    AddToRuleSetInternal(rule->SelectorAt(selector_index), rule_data);
+    const auto& selector = rule->SelectorAt(selector_index);
+    AddHostRuleFeatures(selector);
+    AddToRuleSetInternal(selector, rule_data);
     if (!fragment_) continue;
     RuleInvalidationSet* set = fragment_->GetRuleInvalidationSet();
     if (!set) continue;
-    set->AddSelector(rule->SelectorAt(selector_index));
+    set->AddSelector(selector);
   }
 }
 
