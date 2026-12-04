@@ -5166,12 +5166,13 @@ void Element::ParseRawInlineStyles(CSSVariableMap *changed_css_vars) {
           target_map->insert_or_assign(id, std::move(value));
         } else if (IsCSSInlineVariablesEnabled() &&
                    CSSProperty::IsCustomProperty(key_start, key_length)) {
-          current_raw_inline_custom_properties_->insert_or_assign(
-              base::String(key_start, key_length),
-              base::String(value_start, value_length));
-          data_model()->UpdateCSSInlineVariables(
-              base::String(key_start, key_length),
-              base::String(value_start, value_length));
+          base::String name(key_start, key_length);
+          if (important || !data_model()->IsInlineVariableImportant(name)) {
+            base::String value(value_start, value_length);
+            current_raw_inline_custom_properties_->insert_or_assign(name,
+                                                                    value);
+            data_model()->UpdateCSSInlineVariables(name, value, important);
+          }
         }
 
         // DevTool needs to get InlineStyle information from DataModel's

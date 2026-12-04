@@ -314,7 +314,7 @@ bool TemplateBinaryWriter::EncodeCSSParseToken(CSSParseToken* token) {
   if (lynx::tasm::Config::IsHigherOrEqual(compile_options_.target_sdk_version_,
                                           FEATURE_CSS_STYLE_VARIABLES) &&
       compile_options_.enable_css_variable_) {
-    EncodeCSSStyleVariables(token->GetStyleVariables());
+    EncodeCSSStyleVariables(*token);
   }
   if (compile_options_.enable_css_selector_) {
     return true;
@@ -688,13 +688,18 @@ bool TemplateBinaryWriter::EncodeCSSAttributes(const StyleMap& attrs) {
   return true;
 }
 
-bool TemplateBinaryWriter::EncodeCSSStyleVariables(
-    const CSSVariableMap& style_variables) {
-  uint32_t size = style_variables.size();
-  WriteCompactU32(size);
-  for (auto it = style_variables.begin(); it != style_variables.end(); ++it) {
-    WriteStringDirectly(it->first.c_str());
-    WriteStringDirectly(it->second.c_str());
+bool TemplateBinaryWriter::EncodeCSSStyleVariables(const CSSParseToken& token) {
+  const auto& variables = token.GetStyleVariables();
+  WriteCompactU32(variables.size());
+  for (const auto& [name, value] : variables) {
+    WriteStringDirectly(name.c_str());
+    // Keep the existing string-pair wire format. The reader splits priority
+    // from the value before either can enter the cascade.
+    if (token.IsStyleVariableImportant(name)) {
+      WriteStringDirectly((value.str() + " !important").c_str());
+    } else {
+      WriteStringDirectly(value.c_str());
+    }
   }
   return true;
 }
