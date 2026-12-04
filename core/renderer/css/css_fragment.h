@@ -106,8 +106,7 @@ class CSSFragment {
   // Check if this stylesheet (including adopted sheets for decorators)
   // contains pseudo rules.
   virtual bool HasPseudoRules() {
-    auto* rs = rule_set();
-    return rs && !rs->pseudo_rules().empty();
+    return GetFeatureFlags() & css::RuleSet::kHasPseudoRules;
   }
 
   // Check if this stylesheet (including adopted sheets for decorators)

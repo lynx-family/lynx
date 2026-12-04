@@ -1,13 +1,14 @@
 # Stylesheet lifecycle in LynxML
 
-This example loads two compiled stylesheets and sets, replaces, and clears
-them on the same page elements. The base styles live in the LynxML `<style>`
-block; the theme handles come from a separately fetched bundle.
+This example attaches a shadow style scope and switches themes on its preview.
+A page preview uses the same classes so you can compare the two scopes. The page
+base styles live in the LynxML `<style>` block. The shadow preview's base and
+theme stylesheets come from a separately fetched bundle.
 
 ## Run
 
 Use Node.js 18+, npm, Python 3, and an Android host that supports native
-`.lynxml` loading and `__ReplaceStyleSheets`. For example,
+`.lynxml` loading and `__AttachShadowRoot`. For example,
 build [Lynx Explorer](../../android/README.md) with an SDK containing these APIs.
 The `engine-version="4.2"` value in the XML is a parsing target, not a guarantee
 that a released SDK has the new APIs. The page reports missing APIs explicitly.
@@ -55,40 +56,47 @@ after rebuilding; this example does not require changes to the host app.
 
 ## Try it
 
-Wait for **Ready - base styles**, then use these buttons:
+Wait for **Ready - base styles**, then use the theme buttons. The page preview
+stays white with gray 16px text throughout.
 
 | Action                                  | Expected result                                                                        |
 | --------------------------------------- | -------------------------------------------------------------------------------------- |
-| Initial load                            | White card, gray 16px text, opacity 1. Loading alone does not apply a theme.           |
+| Initial load                            | White shadow card, gray 16px text, opacity 1.                                        |
 | Set Theme A                             | Pink card, red 30px text, card opacity 0.45.                                           |
 | Set Theme B                             | Blue card and text. Theme B omits font size and opacity, so they return to 16px and 1. |
-| Clear Themes                            | White card and gray text again. The base `<style>` remains active.                     |
+| Clear Themes                            | White card and gray text again. The adopted shadow base stylesheet remains active.    |
 | Repeat the current theme or clear       | Returns false because the ordered adopted set is unchanged.                           |
 | Set Theme A after clearing              | The original handle can be reused.                                                    |
 
-The status shows the current theme and whether `__ReplaceStyleSheets` changed
-the adopted set.
+The status shows the current theme and whether the action changed the shadow
+scope's adopted set.
 
 ## Source and API flow
 
 - `index.lynxml`: base CSS, main-thread script, preview elements, and buttons.
-- `themes.json`: selector/property definitions for the two named CSS sections.
+- `themes.json`: selector/property definitions for the shadow base and two themes.
 - `build.mjs`: encodes those sections and substitutes the configured bundle URL.
 
-The main-thread script waits for `__RenderPage`, creates the elements once, and
-fetches the theme bundle. It keeps the handles returned by:
+The main-thread script creates both previews on `__RenderPage`, attaches a CSS
+scope to the shadow preview's parent, and fetches the stylesheet bundle.
 
 ```js
+__AttachShadowRoot(shadowHost);
+// After the bundle loads:
+const base = __LoadStyleSheet('shadow-base.css', response.url);
 const a = __LoadStyleSheet('theme-a.css', response.url);
 const b = __LoadStyleSheet('theme-b.css', response.url);
+__AdoptStyleSheet(shadowHost, base);
 ```
 
-Button callbacks call `__ReplaceStyleSheets([a])`, `__ReplaceStyleSheets([b])`,
-or `__ReplaceStyleSheets([])`, then flush the element tree. Each array supplies
-the complete adopted set in cascade order. Loaded handles remain reusable.
+The theme buttons call `__ReplaceStyleSheets(shadowHost, [base, a])` and
+`__ReplaceStyleSheets(shadowHost, [base, b])`. Clear calls
+`__RemoveStyleSheet(shadowHost, activeSheet)` when a theme is active. The script
+flushes the element tree after each action. Each replacement array supplies the
+complete adopted set in cascade order. Loaded handles remain reusable.
 
 The `.css` names identify compiled bundle sections, not standalone CSS files.
-This example keeps the XML `<style>` node as its compiled base styles. The API
-also accepts raw CSS strings mixed with handles, validates the complete array
-before updating, and returns false for invalid input or an unchanged handle
-array. It uses native LynxML and does not depend on ReactLynx.
+The replacement API also accepts raw CSS strings mixed with handles, validates
+the complete array before updating, and returns false for invalid input or an
+unchanged handle array. To update the page scope, call the stylesheet APIs with
+only the handle or replacement array.
