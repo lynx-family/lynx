@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "core/renderer/css/css_fragment.h"
+#include "core/renderer/css/css_fragment_decorator.h"
 #include "core/renderer/css/ng/style/cascade_layer_map.h"
 
 namespace lynx {
@@ -58,9 +59,14 @@ const fml::RefPtr<tasm::CSSKeyframesToken>* FindKeyframes(
 
 }  // namespace
 
-StyleSheetScope::StyleSheetScope(StyleNode* host) : host_(host) {}
+StyleSheetScope::StyleSheetScope(StyleNode* host)
+    : host_(host),
+      fragment_(host ? std::make_unique<tasm::CSSFragmentDecorator>(*this)
+                     : nullptr) {}
 
 StyleSheetScope::~StyleSheetScope() = default;
+
+tasm::CSSFragment* StyleSheetScope::Fragment() const { return fragment_.get(); }
 
 StyleSheetScope::Invalidation StyleSheetScope::Adopt(SheetHandle sheet) {
   Invalidation invalidation;
@@ -71,6 +77,9 @@ StyleSheetScope::Invalidation StyleSheetScope::Adopt(SheetHandle sheet) {
                             std::memory_order_release);
     if (sheet->fragment_->HasTouchPseudoToken()) {
       invalidation.has_touch_pseudo = true;
+    }
+    for (const auto& entry : sheet->fragment_->GetKeyframesRuleMap()) {
+      invalidation.changed_keyframes.insert(entry.first);
     }
   }
   sheets_.push_back(std::move(sheet));
