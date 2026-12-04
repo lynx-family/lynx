@@ -37,6 +37,24 @@ public class LynxInspectorOwnerTest {
   }
 
   @Test
+  public void testDebugBridgeRequiresRegisteredSession() {
+    LynxInspectorOwner.RecorderState recorder = new LynxInspectorOwner.RecorderState(0);
+    assertFalse(recorder.isReady(0));
+    assertTrue(recorder.isReady(1));
+  }
+
+  @Test
+  public void testDebugBridgeRequiresRecorderConfigurationForCurrentAssemblerAndSession() {
+    LynxInspectorOwner.RecorderState recorder = new LynxInspectorOwner.RecorderState(2);
+    assertFalse(recorder.isReady(1));
+    recorder.configuredSessionId = 1;
+    assertTrue(recorder.isReady(1));
+    assertFalse(recorder.isReady(2));
+    assertFalse(new LynxInspectorOwner.RecorderState(2).isReady(1));
+    assertFalse(new LynxInspectorOwner.RecorderState(3).isReady(1));
+  }
+
+  @Test
   public void testSetGlobalSwitch_EnableDevTool() throws JSONException {
     // Construct message for enabling devtool
     JSONObject message = new JSONObject();

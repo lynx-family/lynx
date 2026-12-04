@@ -29,6 +29,13 @@ public interface LynxBaseInspectorController {
   void attach(LynxView view);
   void attachLynxUIOwnerToAgent(LynxUIOwner uiOwner);
   void attachToDebugBridge(String url);
+
+  /** @hide */
+  default boolean isDebugBridgeReady() {
+    return false;
+  }
+  /** @endhide */ // cspell:ignore endhide
+
   void destroy();
 
   void reload(boolean ignoreCache, String templateBin, boolean fromTemplateFragments,

@@ -54,6 +54,19 @@ public class LynxInspectorOwner implements LynxBaseInspectorOwnerNG, LynxBaseIns
   private static final String GLOBAL_KEY = "global_key";
   private static final String GLOBAL_VALUE = "global_value";
 
+  static final class RecorderState {
+    final long recordId;
+    volatile int configuredSessionId;
+
+    RecorderState(long recordId) {
+      this.recordId = recordId;
+    }
+
+    boolean isReady(int sessionId) {
+      return sessionId != 0 && (recordId == 0 || configuredSessionId == sessionId);
+    }
+  }
+
   private WeakReference<LynxView> mLynxView;
 
   private boolean mIsDebugging;
@@ -71,7 +84,7 @@ public class LynxInspectorOwner implements LynxBaseInspectorOwnerNG, LynxBaseIns
   //  DevToolPlatformAndroidDelegate for new architecture
   private DevToolPlatformAndroidDelegate mPlatform;
 
-  private long mRecordID;
+  private volatile RecorderState mRecorderState = new RecorderState(0);
 
   private IDevToolDelegate mDevToolDelegate = null;
 
@@ -92,8 +105,6 @@ public class LynxInspectorOwner implements LynxBaseInspectorOwnerNG, LynxBaseIns
 
     // Base Data
     mLynxView = new WeakReference<>(lynxView);
-
-    mRecordID = 0;
 
     mIsDebugging = false;
 
@@ -185,11 +196,20 @@ public class LynxInspectorOwner implements LynxBaseInspectorOwnerNG, LynxBaseIns
     return mIsDebugging;
   }
 
+  /** @hide */
+  @Override
+  public boolean isDebugBridgeReady() {
+    LynxDevToolNGDelegate devTool = mLynxDevToolNG;
+    return devTool != null && mRecorderState.isReady(devTool.getSessionId());
+  }
+  /** @endhide */ // cspell:ignore endhide
+
   public void attachToDebugBridge(String url) {
     LLog.i(TAG, "attachToDebugBridge:" + url);
-    if (mLynxDevToolNG != null) {
-      if (!mLynxDevToolNG.isAttachToDebugRouter()) {
-        int sessionId = mLynxDevToolNG.attachToDebug(url == null ? "" : url);
+    LynxDevToolNGDelegate devTool = mLynxDevToolNG;
+    if (devTool != null) {
+      if (!devTool.isAttachToDebugRouter()) {
+        int sessionId = devTool.attachToDebug(url == null ? "" : url);
         if (mDebuggable) {
           DebugRouter.getInstance().enableSingleSession(sessionId);
         }
@@ -198,13 +218,14 @@ public class LynxInspectorOwner implements LynxBaseInspectorOwnerNG, LynxBaseIns
           DebugRouter.getInstance().setSessionIdOfView(lynxView, sessionId);
         }
       }
-      if (mRecordID != 0) {
-        initRecord();
+      RecorderState recorder = mRecorderState;
+      if (recorder.recordId != 0) {
+        initRecord(recorder, devTool.getSessionId());
       }
     }
   }
 
-  private void initRecord() {
+  private void initRecord(RecorderState recorder, int sessionId) {
     LynxView lynxView = getLynxView();
     if (lynxView == null || lynxView.getLynxContext() == null) {
       return;
@@ -213,8 +234,8 @@ public class LynxInspectorOwner implements LynxBaseInspectorOwnerNG, LynxBaseIns
     DisplayMetrics dm = resources.getDisplayMetrics();
     float screenWidth = dm.widthPixels;
     float screenHeight = dm.heightPixels;
-    nativeInitRecorderConfig(
-        "", mLynxDevToolNG.getSessionId(), screenWidth, screenHeight, mRecordID);
+    nativeInitRecorderConfig("", sessionId, screenWidth, screenHeight, recorder.recordId);
+    recorder.configuredSessionId = sessionId;
   }
 
   private void sendConsoleMessage(String text, int level, long timestamp) {
@@ -272,7 +293,8 @@ public class LynxInspectorOwner implements LynxBaseInspectorOwnerNG, LynxBaseIns
         mPlatform.setDevToolDelegate(mDevToolDelegate);
       }
     }
-    mRecordID = ptr;
+    // Each assembler needs its own recorder configuration, even if it reuses a native address.
+    mRecorderState = new RecorderState(ptr);
   }
 
   @Override
@@ -357,14 +379,14 @@ public class LynxInspectorOwner implements LynxBaseInspectorOwnerNG, LynxBaseIns
       values[1] = String.valueOf(motionEvent.getX());
       values[2] = String.valueOf(motionEvent.getY());
       values[3] = String.valueOf(motionEvent.getMetaState());
-      nativeRecordEventAndroid(0, values, mRecordID);
+      nativeRecordEventAndroid(0, values, mRecorderState.recordId);
     } else if (event instanceof KeyEvent) {
       KeyEvent keyEvent = (KeyEvent) event;
       String[] values = new String[3];
       values[0] = String.valueOf(keyEvent.getAction());
       values[1] = String.valueOf(keyEvent.getKeyCode());
       values[2] = String.valueOf(keyEvent.getMetaState());
-      nativeRecordEventAndroid(1, values, mRecordID);
+      nativeRecordEventAndroid(1, values, mRecorderState.recordId);
     }
   }
 
