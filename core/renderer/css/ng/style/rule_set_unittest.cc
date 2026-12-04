@@ -4,9 +4,11 @@
 
 #include "core/renderer/css/ng/style/rule_set.h"
 
+#include <utility>
 #include <vector>
 
 #include "core/renderer/css/css_parser_token.h"
+#include "core/renderer/css/ng/invalidation/invalidation_set.h"
 #include "core/renderer/css/ng/parser/css_parser_token_range.h"
 #include "core/renderer/css/ng/parser/css_tokenizer.h"
 #include "core/renderer/css/ng/parser/media_query_parser.h"
@@ -14,6 +16,7 @@
 #include "core/renderer/css/ng/selector/css_selector_parser.h"
 #include "core/renderer/css/ng/style/condition_rule.h"
 #include "core/renderer/css/ng/supports/supports_evaluator.h"
+#include "core/renderer/tasm/testing/mock_attribute_holder.h"
 #include "third_party/googletest/googletest/include/gtest/gtest.h"
 
 namespace lynx {
@@ -37,7 +40,8 @@ fml::RefPtr<const SupportsConditionNode> EngineVersion(uint16_t begin_major,
 
 struct TestFragment {
   TestFragment() : rule_set_(nullptr) {}
-  void AddCSSRules(const std::string& input) {
+  void AddCSSRules(const std::string& input,
+                   fml::RefPtr<tasm::CSSParseToken> token = nullptr) {
     CSSParserContext context;
     CSSTokenizer tokenizer(input);
     const auto tokens = tokenizer.TokenizeToEOF();
@@ -48,12 +52,64 @@ struct TestFragment {
     auto selector_array = std::make_unique<LynxCSSSelector[]>(flattened_size);
     CSSSelectorParser::AdoptSelectorVector(vector, selector_array.get(),
                                            flattened_size);
-    rule_set_.AddStyleRule(
-        fml::MakeRefCounted<StyleRule>(std::move(selector_array), nullptr));
+    rule_set_.AddStyleRule(fml::MakeRefCounted<StyleRule>(
+        std::move(selector_array), std::move(token)));
   }
   RuleSet& GetRuleSet() { return rule_set_; }
   RuleSet rule_set_;
 };
+
+TEST(RuleSetTest, HostClassChangeSelectsOnlyDependentTargets) {
+  TestFragment fragment;
+  fragment.AddCSSRules(":host(.active)");
+  fragment.AddCSSRules(":host(.active) .label");
+  fragment.AddCSSRules(":host(.other) .icon");
+  tasm::MockAttributeHolder label("view"), icon("view");
+  label.SetClass("label");
+  icon.SetClass("icon");
+
+  DescendantInvalidationSet targets;
+  const base::String active("active");
+  fragment.GetRuleSet().CollectHostInvalidation(
+      {RuleSet::HostMutation::kClass, &active}, targets);
+  EXPECT_TRUE(targets.InvalidatesSelf());
+  EXPECT_TRUE(targets.InvalidatesElement(label));
+  EXPECT_FALSE(targets.InvalidatesElement(icon));
+}
+
+TEST(RuleSetTest, UniversalRootSuppliesComponentVariables) {
+  for (const char* selector : {":root", "*:root"}) {
+    SCOPED_TRACE(selector);
+    TestFragment fragment;
+    auto token =
+        fml::MakeRefCounted<tasm::CSSParseToken>(tasm::CSSParserConfigs{});
+    token->style_variables().insert_or_assign("--theme-color", "red");
+    fragment.AddCSSRules(selector, token);
+    EXPECT_EQ(fragment.GetRuleSet().GetRootToken(), token);
+  }
+}
+
+TEST(RuleSetTest, NegatedHostAncestorInvalidatesTheOuterSubject) {
+  TestFragment fragment;
+  fragment.AddCSSRules(".label:not(:host(.active) .label)");
+  fragment.AddCSSRules(".row:not(.disabled, :not(:host(.active) .row)) .icon");
+  fragment.AddCSSRules(".other:not(:host(.inactive) .other)");
+  tasm::MockAttributeHolder label("view"), icon("view"), row("view"),
+      other("view");
+  label.SetClass("label");
+  icon.SetClass("icon");
+  row.SetClass("row");
+  other.SetClass("other");
+  DescendantInvalidationSet targets;
+  const base::String active("active");
+  fragment.GetRuleSet().CollectHostInvalidation(
+      {RuleSet::HostMutation::kClass, &active}, targets);
+  EXPECT_TRUE(targets.InvalidatesElement(label));
+  EXPECT_TRUE(targets.InvalidatesElement(icon));
+  EXPECT_FALSE(targets.InvalidatesElement(row));
+  EXPECT_FALSE(targets.InvalidatesElement(other));
+  EXPECT_FALSE(targets.InvalidatesSelf());
+}
 
 TEST(RuleSetTest, FindBestRuleSetAndAdd_Id) {
   TestFragment fragment;

@@ -25,6 +25,9 @@ class SelectorMatcher {
     explicit SelectorMatchingContext(StyleNode* holder) : holder(holder) {}
     const LynxCSSSelector* selector = nullptr;
     StyleNode* holder = nullptr;
+    // The host of the rule's shadow tree, not the target's nearest ancestor.
+    StyleNode* shadow_host = nullptr;
+    bool matching_host_argument = false;
   };
 
   bool Match(const SelectorMatchingContext& context) const;
