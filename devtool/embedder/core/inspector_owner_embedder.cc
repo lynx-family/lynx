@@ -15,6 +15,10 @@
 #include "devtool/embedder/core/invoke_cdp_from_sdk_sender_embedder.h"
 #include "devtool/lynx_devtool/agent/inspector_util.h"
 
+#if OS_HARMONY
+#include "debug_router/common/debug_router.h"
+#endif
+
 namespace lynx {
 namespace devtool {
 
@@ -139,6 +143,12 @@ void InspectorOwnerEmbedder::OnLoaded(const std::string& url) {
 void InspectorOwnerEmbedder::AttachDebugBridge(const std::string& url) {
   if (devtoolng_delegate_ && (!devtoolng_delegate_->isAttachToDebugRouter())) {
     devtoolng_delegate_->attachToDebug(url);
+#if OS_HARMONY
+    if (debuggable_) {
+      debugrouter::common::DebugRouter::GetInstance().EnableSingleSession(
+          devtoolng_delegate_->getSessionId());
+    }
+#endif
     InitRecord();
   }
 }
