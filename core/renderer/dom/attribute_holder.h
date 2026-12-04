@@ -431,6 +431,8 @@ class AttributeHolder : public fml::RefCountedThreadSafeStorage,
   bool ContainsClassSelector(const std::string& selector) const override;
   bool ContainsTagSelector(const std::string& selector) const override;
   css::StyleSheetScope* ShadowStyleScope() const override;
+  std::optional<std::string> SelectorAttributeValue(
+      const std::string& name) const override;
   bool ContainsAttributeSelector(const std::string& selector) const;
   void SetElement(Element* element) { element_ = element; }
 

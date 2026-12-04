@@ -806,7 +806,7 @@ class Element : public lepus::RefCounted,
   // Data model accessor methods
   const ClassList& classes() { return data_model_->classes(); }
 
-  ClassList ReleaseClasses() { return data_model_->ReleaseClasses(); }
+  ClassList ReleaseClasses();
 
   const base::String& GetIdSelector() { return data_model_->idSelector(); }
 
@@ -1331,6 +1331,7 @@ class Element : public lepus::RefCounted,
   CSSKeyframesToken* GetCSSKeyframesToken(const base::String& animation_name);
 
   virtual CSSFragment* GetRelatedCSSFragment();
+  CSSFragment* GetHostRuleFragment() const;
 
   virtual void FlushProps();
 
@@ -2267,6 +2268,19 @@ class Element : public lepus::RefCounted,
   void VisitStyleInvalidationChildren(
       const base::MoveOnlyClosure<void, Element*>& visitor);
   void MarkSelectorStyleDirty(bool recursive);
+  bool InvalidateHostRules(const css::RuleSet::HostMutation& changed);
+  void InvalidateHostClassChange(const ClassList& old_classes,
+                                 const ClassList& new_classes);
+  void InvalidateHostDatasetChange(const base::String* key);
+  void InvalidateMatchedStyle();
+  void SetAnimationNameFromHostRule(bool from_host);
+  Element* GetAnimationNameScopeHost();
+  void InvalidateShadowDescendantKeyframes(
+      Element* changed_scope,
+      const base::LinearFlatSet<base::String>* changed_names);
+  bool InvalidateReferencedKeyframes(
+      Element* changed_scope,
+      const base::LinearFlatSet<base::String>* changed_names);
   void SetFontSizeForAllElement(double cur_node_font_size,
                                 double root_node_font_size);
   void UpdateLengthContextValueForAllElement(const LynxEnvConfig& env_config);
