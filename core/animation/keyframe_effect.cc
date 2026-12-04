@@ -114,7 +114,7 @@ gfx::KeyframeEffect::TickResult KeyframeEffect::TickKeyframeModel(
   if (animation_ != nullptr && tick_result.active_time) {
     animation_->MaybeReportOverTime(*tick_result.active_time);
   }
-  ApplyTickResult(tick_result, suppress_animation_events);
+  ApplyTickResult(tick_result, monotonic_time, suppress_animation_events);
   return tick_result;
 }
 
@@ -194,16 +194,7 @@ KeyframeEffect::KeyframeSampleResult KeyframeEffect::SampleKeyframeModel(
     return result;
   }
 
-  // Preserve a transferred transition's start value until its easing begins.
-  if (LYNX_HAS_PLATFORM_ANIMATION_BACKEND && transition_start_before_delay_ &&
-      tick_result.samples.empty() && animation_delegate_ &&
-      CurrentTime(monotonic_time) < fml::TimeDelta::FromMilliseconds(
-                                        animation_->animation_data()->delay)) {
-    animation_delegate_->NotifyClientAnimated(
-        result.styles, transition_start_before_delay_->value,
-        transition_start_before_delay_->property);
-  }
-
+  ApplyTransitionStartBeforeDelay(tick_result, monotonic_time, result.styles);
   for (const auto& sample : tick_result.samples) {
     auto* curve = static_cast<AnimationCurve*>(sample.curve);
     if (curve == nullptr) {
@@ -251,9 +242,23 @@ bool KeyframeEffect::HasFinishedAll() const {
   return gfx_effect_->HasFinishedAll();
 }
 
+void KeyframeEffect::ApplyTransitionStartBeforeDelay(
+    const gfx::KeyframeEffect::TickResult& tick_result,
+    fml::TimePoint monotonic_time, tasm::StyleMap& styles) {
+  // Preserve a transferred transition's start value until its easing begins.
+  if (LYNX_HAS_PLATFORM_ANIMATION_BACKEND && transition_start_before_delay_ &&
+      tick_result.samples.empty() && animation_delegate_ &&
+      CurrentTime(monotonic_time) < fml::TimeDelta::FromMilliseconds(
+                                        animation_->animation_data()->delay)) {
+    animation_delegate_->NotifyClientAnimated(
+        styles, transition_start_before_delay_->value,
+        transition_start_before_delay_->property);
+  }
+}
+
 void KeyframeEffect::ApplyTickResult(
     const lynx::gfx::KeyframeEffect::TickResult& tick_result,
-    bool suppress_animation_events) {
+    fml::TimePoint monotonic_time, bool suppress_animation_events) {
   tasm::StyleMap style_map;
   bool should_persist_fill_styles = false;
   bool should_clear_fill_styles = false;
@@ -267,6 +272,7 @@ void KeyframeEffect::ApplyTickResult(
         tick_result.event_timing.iteration_elapsed_time);
   }
 
+  ApplyTransitionStartBeforeDelay(tick_result, monotonic_time, style_map);
   for (const auto& sample : tick_result.samples) {
     auto* curve = static_cast<AnimationCurve*>(sample.curve);
     if (curve == nullptr) {

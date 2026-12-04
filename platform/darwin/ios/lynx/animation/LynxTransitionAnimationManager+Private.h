@@ -28,7 +28,8 @@ typedef struct {
                            from:(id)from
                              to:(id)to
                     animationID:(uint64_t)animationID
-                     generation:(uint32_t)generation __attribute__((objc_direct));
+                     generation:(uint32_t)generation
+                      didFinish:(void (^_Nullable)(void))didFinish __attribute__((objc_direct));
 @end
 /** @endcond */
 

@@ -1072,7 +1072,10 @@ class Element : public lepus::RefCounted,
   bool enable_new_animator() { return enable_new_animator_; }
   bool supports_platform_animation_routing() const;
   bool use_cpp_animation_builder() const;
-  bool HasRoutedTransformTransition() const;
+  bool CanRouteLegacyTransition(CSSPropertyID id);
+  bool HasRoutedTransition(CSSPropertyID id) const;
+  bool HasLegacyKeyframeEffect(CSSPropertyID id) const;
+  void UpdateLegacyPlatformTransitionKeyframeOverrides(const StyleMap& styles);
 
   PropertiesResolvingStatus GenerateRootPropertyStatus() const;
 
@@ -1292,7 +1295,7 @@ class Element : public lepus::RefCounted,
                                   const tasm::CSSValue& value);
   void ResetElementPreviousStyle(CSSPropertyID css_id);
 
-  std::optional<CSSValue> GetElementPreviousStyle(tasm::CSSPropertyID css_id);
+  const CSSValue* FindElementPreviousStyle(CSSPropertyID id) const;
 
   virtual std::optional<CSSValue> GetElementStyle(tasm::CSSPropertyID css_id);
 
@@ -1334,6 +1337,7 @@ class Element : public lepus::RefCounted,
   void DispatchAnimationEventsForNewPipeline(
       const animation::AnimationEventRecordsForNewPipeline& event_records);
   void UpdateFinalStyleMap(const StyleMap& styles);
+  void RestoreAnimatedStyle(CSSPropertyID id);
   virtual void MarkLayoutInElementTextMeasurerPropertyIfNeeded(
       CSSPropertyID id) {}
   // Hook for subclasses to replay element-specific derived style state.
@@ -2547,6 +2551,8 @@ class Element : public lepus::RefCounted,
   bool is_compose_layout_{false};
 
  private:
+  const CSSValue* FindElementStyle(CSSPropertyID id) const;
+  const CSSValue* FindLegacyElementStyle(CSSPropertyID id) const;
   bool FlushCustomLayoutFunctions();
 
   void EnsureExplicitChildActionsForInsertion(

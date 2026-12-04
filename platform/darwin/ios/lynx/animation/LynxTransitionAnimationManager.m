@@ -61,6 +61,7 @@ typedef struct {
   id _targetValue;
   NSArray<LynxTransformRaw*>* _heldRawTransform;
   LynxAnimationInfo* _animationInfo;
+  void (^_didFinish)(void);
   CFTimeInterval _beginTime;
   BOOL _didStart;
   LynxTransitionTransformState _transform;
@@ -257,7 +258,8 @@ static CAAnimationGroup* CreateRoutedTransformTransition(LynxUI* ui,
 @property(nonatomic, weak, readonly) LynxUI* ui;
 @property(nonatomic) CGRect latestFrame;
 
-- (BOOL)removePlatformTransition:(LynxRoutedTransition*)transition __attribute__((objc_direct));
+- (BOOL)removePlatformTransition:(LynxRoutedTransition*)transition
+                           state:(LynxRoutedTransitionState)state __attribute__((objc_direct));
 - (void)transitionsDidAssemble;
 - (BOOL)isTransitionSize:(CGRect)oldFrame newFrame:(CGRect)newFrame;
 - (BOOL)isTransitionPosition:(CGRect)oldFrame newFrame:(CGRect)newFrame;
@@ -277,6 +279,11 @@ static CAAnimationGroup* CreateRoutedTransformTransition(LynxUI* ui,
                                             config:(LynxAnimationInfo*)config
                                           withProp:(LynxAnimationProp)prop;
 @end
+
+static BOOL HasPlatformTransitionEffect(LynxRoutedTransition* transition) {
+  return transition && transition->_state != LynxRoutedTransitionDetached &&
+         transition->_state != LynxRoutedTransitionStopped;
+}
 
 static BOOL IsCurrentRoutedInstallation(LynxRoutedTransition* transition, CAAnimation* animation) {
   const uint32_t revision = transition->_transform.installRevision;
@@ -304,9 +311,13 @@ static BOOL IsCurrentRoutedInstallation(LynxRoutedTransition* transition, CAAnim
     if (!finished) {
       _targetValue = nil;
     }
-    if (![_manager removePlatformTransition:self]) {
+    if (![_manager removePlatformTransition:self state:LynxRoutedTransitionStopped]) {
       [self endObservation];
     } else if (finished) {
+      if (_didFinish) {
+        _didFinish();
+        _didFinish = nil;
+      }
       [self sendTransitionEvent:(NSString*)kTransitionEventEnd elapsedTime:animation.duration];
     } else {
       [self sendCancelEvent];
@@ -485,7 +496,8 @@ static BOOL IsCurrentRoutedInstallation(LynxRoutedTransition* transition, CAAnim
                            from:(id)from
                              to:(id)to
                     animationID:(uint64_t)animationID
-                     generation:(uint32_t)generation {
+                     generation:(uint32_t)generation
+                      didFinish:(void (^)(void))didFinish {
   const LynxAnimationProp property = info.prop;
   const NSUInteger slot = RoutedTransitionSlot(property);
   LynxRoutedTransition* previous = _routedTransitions[slot];
@@ -505,6 +517,7 @@ static BOOL IsCurrentRoutedInstallation(LynxRoutedTransition* transition, CAAnim
   transition->_startValue = from;
   transition->_targetValue = to;
   transition->_animationInfo = info;
+  transition->_didFinish = [didFinish copy];
 
   CAAnimation* animation;
   if (property == OPACITY) {
@@ -556,12 +569,15 @@ static BOOL IsCurrentRoutedInstallation(LynxRoutedTransition* transition, CAAnim
     return nil;
   }
   if (!snapshot) {
-    const BOOL canceled = cancel && (transition->_state == LynxRoutedTransitionRunning ||
-                                     transition->_state == LynxRoutedTransitionHoldingTimeline ||
-                                     transition->_state == LynxRoutedTransitionDetached);
+    const BOOL canCancel = transition->_state == LynxRoutedTransitionRunning ||
+                           transition->_state == LynxRoutedTransitionHoldingTimeline ||
+                           transition->_state == LynxRoutedTransitionDetached;
+    // Releasing the effect can precede either Core taking over or a later cancel.
+    const LynxRoutedTransitionState state =
+        canCancel && !cancel ? LynxRoutedTransitionDetached : LynxRoutedTransitionStopped;
     transition->_generation = generation;
     transition->_targetValue = nil;
-    if ([self removePlatformTransition:transition] && canceled) {
+    if ([self removePlatformTransition:transition state:state] && cancel && canCancel) {
       [transition sendCancelEvent];
     }
     return nil;
@@ -650,23 +666,28 @@ static BOOL IsCurrentRoutedInstallation(LynxRoutedTransition* transition, CAAnim
   return captured;
 }
 
-- (BOOL)removePlatformTransition:(LynxRoutedTransition*)transition {
+- (BOOL)removePlatformTransition:(LynxRoutedTransition*)transition
+                           state:(LynxRoutedTransitionState)state {
   if (!transition || transition->_state == LynxRoutedTransitionStopped ||
+      transition->_state == state ||
       _routedTransitions[RoutedTransitionSlot(transition->_property)] != transition) {
     return NO;
   }
-  transition->_state = LynxRoutedTransitionStopped;
+  const BOOL hadEffect = HasPlatformTransitionEffect(transition);
+  transition->_state = state;
   transition->_startValue = nil;
   transition->_heldRawTransform = nil;
-  [LynxAnimationUtils removeAnimation:_ui
-                             withName:[LynxConverter toLynxPropName:transition->_property]];
-  [transition endObservation];
+  if (hadEffect) {
+    [LynxAnimationUtils removeAnimation:_ui
+                               withName:[LynxConverter toLynxPropName:transition->_property]];
+    [transition endObservation];
+  }
   return YES;
 }
 
 - (void)removeLegacyTransformTransition {
   LynxRoutedTransition* transition = _routedTransitions[kTransformTransitionSlot];
-  if (!transition || transition->_state == LynxRoutedTransitionStopped) {
+  if (!HasPlatformTransitionEffect(transition)) {
     [self removeTransitionAnimation:TRANSITION_TRANSFORM];
   }
 }
@@ -1206,9 +1227,9 @@ static void RefreshPlatformTransform(LynxUI* ui, LynxRoutedTransition* transitio
 - (void)removeTransitionAnimation:(LynxAnimationProp)prop {
   if (prop == OPACITY || prop == TRANSITION_TRANSFORM) {
     LynxRoutedTransition* transition = _routedTransitions[RoutedTransitionSlot(prop)];
-    if (transition && transition->_state != LynxRoutedTransitionStopped) {
+    if (HasPlatformTransitionEffect(transition)) {
       transition->_targetValue = nil;
-      [self removePlatformTransition:transition];
+      [self removePlatformTransition:transition state:LynxRoutedTransitionStopped];
       return;
     }
   }

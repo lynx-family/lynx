@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <initializer_list>
 #include <memory>
+#include <utility>
 
 #include "base/include/value/array.h"
 #include "base/include/value/table.h"
@@ -521,10 +522,7 @@ TEST_F(CSSTransitionManagerTest, setTransitionData) {
   EXPECT_TRUE(test_manager->transition_data().count(
       static_cast<unsigned int>(starlight::AnimationPropertyType::kOpacity)));
 
-  // property_type_value check
-  EXPECT_TRUE(test_manager->property_types().find(static_cast<unsigned int>(
-                  starlight::AnimationPropertyType::kOpacity)) !=
-              test_manager->property_types().end());
+  EXPECT_TRUE(test_manager->NeedsTransition(kPropertyIDOpacity));
 
   // Transition ALL Check
   transition_data =
@@ -541,8 +539,7 @@ TEST_F(CSSTransitionManagerTest, setTransitionData) {
   const auto& transition_props_map =
       animation::GetPropertyIDToAnimationPropertyTypeMap();
   for (const auto& iterator : transition_props_map) {
-    test_manager->property_types().emplace(
-        static_cast<unsigned int>(iterator.second));
+    EXPECT_TRUE(test_manager->NeedsTransition(iterator.first));
     auto& ani_data =
         test_manager
             ->transition_data()[static_cast<unsigned int>(iterator.second)];
@@ -551,9 +548,6 @@ TEST_F(CSSTransitionManagerTest, setTransitionData) {
     EXPECT_TRUE(ani_data.duration == 3000);
     EXPECT_TRUE(ani_data.delay == 500);
   }
-  // property_type_value check
-  EXPECT_TRUE(test_manager->property_types().size() ==
-              transition_props_map.size());
 }
 
 TEST_F(CSSTransitionManagerTest, NoNeedUpdateExistingAnimator) {
@@ -773,6 +767,253 @@ TEST_F(CSSTransitionManagerTest, ClearEffect) {
     // animation does not require applying the end effect.
     EXPECT_TRUE(test_manager->GetClearEffectAnimationName() == "left");
   }
+}
+
+TEST_F(CSSTransitionManagerTest,
+       LegacyStylingCommitsTargetsForRoutedTransitions) {
+  manager->enable_new_styling_pipeline_ = false;
+  auto element = InitRoutedElement();
+  element->dirty_ &= ~Element::kDirtyCreated;
+  element->parsed_styles_map_ =
+      UnitHandler::Process(kPropertyIDAnimationName, lepus::Value("none"), {});
+  element->ConsumeStyle(element->parsed_styles_map_, nullptr);
+  auto make_styles = [](float opacity, const char* transform) {
+    auto styles =
+        UnitHandler::Process(kPropertyIDTransform, lepus::Value(transform), {});
+    styles.emplace(kPropertyIDOpacity,
+                   CSSValue(opacity, CSSValuePattern::NUMBER));
+    return styles;
+  };
+  element->ConsumeStyle(make_styles(0.2f, "translateX(0px)"), nullptr);
+  element->css_transition_manager_ =
+      std::make_unique<animation::CSSTransitionManager>(element.get());
+  auto& transition = *element->css_transition_manager_;
+  auto& computed = *element->computed_css_style();
+  SetTransitionProperties(computed,
+                          {starlight::AnimationPropertyType::kOpacity,
+                           starlight::AnimationPropertyType::kTransform});
+  transition.setTransitionData(computed.transition_data());
+
+  const auto target = make_styles(0.8f, "translateX(100px)");
+  element->ConsumeStyle(target, nullptr);
+  ASSERT_TRUE(element->HasPendingPlatformAnimationCommands());
+  const auto& commands = *element->platform_animation_commands_;
+  ASSERT_EQ(commands.size(), 2u);
+  EXPECT_EQ(commands.front().type, Command::kHandoff);
+  EXPECT_EQ(commands.back().type, Command::kHandoff);
+  EXPECT_TRUE(transition.HasRoutedTransition(kPropertyIDOpacity));
+  EXPECT_TRUE(transition.HasRoutedTransition(kPropertyIDTransform));
+  EXPECT_FLOAT_EQ(computed.GetOpacity(), 0.8f);
+  const auto& resolved = computed.GetResolvedValues();
+  ASSERT_TRUE(resolved.contains(kPropertyIDTransform));
+  EXPECT_EQ(resolved.find(kPropertyIDTransform)->second,
+            target.find(kPropertyIDTransform)->second);
+
+  element->ConsumeStyle(target, nullptr);
+  EXPECT_EQ(commands.size(), 2u);
+
+  const auto& old_opacity = commands.front().name.IsEqual("opacity")
+                                ? commands.front()
+                                : commands.back();
+  auto old_playback = old_opacity.playback;
+  ASSERT_TRUE(old_playback);
+  const auto old_executor = old_opacity.executor;
+  element->ConsumeStyle(
+      {{kPropertyIDOpacity, CSSValue(0.7f, CSSValuePattern::NUMBER)}}, nullptr);
+  ASSERT_EQ(commands.size(), 3u);
+  EXPECT_EQ(commands.back().type, Command::kUpdate);
+  using Event = gfx::AnimationPlaybackState::EventState;
+  old_playback->ClaimEvent(old_executor, Event::kFinished);
+  EXPECT_TRUE(transition.HasRoutedTransition(kPropertyIDOpacity));
+  ASSERT_TRUE(commands.back().playback);
+  commands.back().playback->ClaimEvent(commands.back().executor,
+                                       Event::kFinished);
+  EXPECT_FALSE(transition.HasRoutedTransition(kPropertyIDOpacity));
+
+  EXPECT_TRUE(element->CanRouteLegacyTransition(kPropertyIDOpacity));
+  computed.animation_data().emplace_back().name = base::String("imperative");
+  EXPECT_FALSE(element->CanRouteLegacyTransition(kPropertyIDOpacity));
+
+  element->UpdateFinalStyleMap(UnitHandler::Process(
+      kPropertyIDTransformOrigin, lepus::Value("0px 0px"), {}));
+  element->FlushAnimatedStyle();
+  ASSERT_EQ(commands.size(), 4u);
+  EXPECT_EQ(commands.back().type, Command::kDetach);
+  ASSERT_TRUE(commands.back().transition_snapshot);
+  EXPECT_TRUE(commands.back().transition_snapshot->keep_platform_effect());
+
+  transition.UpdatePlatformTransitionKeyframeOverrides(UnitHandler::Process(
+      kPropertyIDTransform, lepus::Value("translateX(50px)"), {}));
+  ASSERT_EQ(commands.size(), 5u);
+  EXPECT_EQ(commands.back().type, Command::kDetach);
+  EXPECT_FALSE(commands.back().transition_snapshot);
+
+  transition.setTransitionData({});
+  ASSERT_EQ(commands.size(), 6u);
+  EXPECT_EQ(commands.back().type, Command::kCancel);
+}
+
+TEST_F(CSSTransitionManagerTest,
+       LegacyStylingSamplesFallbackBeforeReleasingPlatformTransition) {
+  manager->enable_new_styling_pipeline_ = false;
+  auto element = InitRoutedElement();
+  element->dirty_ &= ~Element::kDirtyCreated;
+  animation::CSSTransitionManager transition(element.get());
+  auto data = InitTransitionData(starlight::AnimationPropertyType::kOpacity,
+                                 2000, 0, {});
+  auto opacity = [](float value) {
+    return CSSValue(value, CSSValuePattern::NUMBER);
+  };
+  element->RecordElementPreviousStyle(kPropertyIDOpacity, opacity(0.2f));
+  transition.setTransitionData(data);
+  EXPECT_FALSE(
+      transition.ConsumeCSSProperty(kPropertyIDOpacity, opacity(0.8f)));
+  ASSERT_TRUE(transition.HasRoutedTransition(kPropertyIDOpacity));
+  element->RecordElementPreviousStyle(kPropertyIDOpacity, opacity(0.8f));
+
+  data.timing_funcs.front().timing_func = starlight::TimingFunctionType::kSteps;
+  data.timing_funcs.front().x1 = 4;
+  data.delays.front() = 100;
+  transition.setTransitionData(data);
+  EXPECT_FALSE(
+      transition.ConsumeCSSProperty(kPropertyIDOpacity, opacity(0.6f)));
+  const auto& commands = *element->platform_animation_commands_;
+  ASSERT_EQ(commands.size(), 2u);
+  auto snapshot = commands.back().transition_snapshot;
+  ASSERT_TRUE(snapshot);
+  auto frame = fml::TimePoint::FromTicks(1000000000);
+  transition.TickAllAnimation(frame);
+  EXPECT_EQ(commands.size(), 2u);
+
+  snapshot->PublishOpacity(0.3f);
+  transition.TickAllAnimation(frame);
+  ASSERT_EQ(commands.size(), 3u);
+  EXPECT_EQ(commands.back().type, Command::kDetach);
+  EXPECT_FALSE(commands.back().transition_snapshot);
+  EXPECT_FALSE(transition.HasRoutedTransition(kPropertyIDOpacity));
+  ASSERT_TRUE(element->final_animator_map_.has_value());
+  ASSERT_TRUE(element->final_animator_map_->contains(kPropertyIDOpacity));
+  EXPECT_FLOAT_EQ(
+      element->final_animator_map_->at(kPropertyIDOpacity).GetNumber(), 0.3f);
+}
+
+TEST_F(CSSTransitionManagerTest,
+       LegacyStylingResolvesKeyframeFillAfterHandoff) {
+  manager->enable_new_styling_pipeline_ = false;
+  manager->enable_animation_forward_update_preservation_ = false;
+  for (const auto [remove_keyframe, has_capture] :
+       {std::pair{false, false}, std::pair{false, true}, std::pair{true, false},
+        std::pair{true, true}}) {
+    SCOPED_TRACE(remove_keyframe);
+    SCOPED_TRACE(has_capture);
+    auto element = InitRoutedElement();
+    element->dirty_ &= ~Element::kDirtyCreated;
+    element->ConsumeStyle(
+        {{kPropertyIDOpacity, CSSValue(0.2f, CSSValuePattern::NUMBER)}},
+        nullptr);
+    element->css_transition_manager_ =
+        std::make_unique<animation::CSSTransitionManager>(element.get());
+    auto& transition = *element->css_transition_manager_;
+    transition.setTransitionData(InitTransitionData(
+        starlight::AnimationPropertyType::kOpacity, 2000, 0, {}));
+    auto& authored = element->parsed_styles_map_;
+    authored.emplace(kPropertyIDOpacity,
+                     CSSValue(0.8f, CSSValuePattern::NUMBER));
+    element->ConsumeStyle(authored, nullptr);
+    ASSERT_TRUE(element->HasPendingPlatformAnimationCommands());
+    const auto& commands = *element->platform_animation_commands_;
+    ASSERT_EQ(commands.size(), 1u);
+    ASSERT_EQ(commands.front().type, Command::kHandoff);
+
+    auto& computed = *element->computed_css_style();
+    auto& animation_data = computed.animation_data();
+    auto& keyframe = animation_data.emplace_back();
+    keyframe.name = base::String("fade");
+    keyframe.duration = 0;
+    keyframe.fill_mode = starlight::AnimationFillModeType::kForwards;
+    auto frames = lepus::Dictionary::Create();
+    for (const bool end : {false, true}) {
+      auto frame = lepus::Dictionary::Create();
+      frame->SetValue("opacity", lepus::Value(end ? 0.4 : 0.6));
+      frames->SetValue(end ? "100" : "0", lepus::Value(frame));
+    }
+    starlight::CSSStyleUtils::UpdateCSSKeyframes(
+        *element->keyframes_map_, keyframe.name, lepus::Value(frames),
+        manager->GetCSSParserConfigs());
+    element->has_keyframe_props_changed_ = true;
+    element->HandleKeyframePropsChange();
+    const auto& keyframes = element->css_keyframe_manager_->animations_map_;
+    auto finished = keyframes.find(keyframe.name);
+    ASSERT_NE(finished, keyframes.end());
+    ASSERT_EQ(finished->second->GetState(), animation::Animation::State::kStop);
+    ASSERT_EQ(commands.size(), 2u);
+    auto snapshot = commands.back().transition_snapshot;
+    ASSERT_TRUE(snapshot && snapshot->capture_timeline());
+    EXPECT_FLOAT_EQ(computed.GetOpacity(), 0.4f);
+
+    if (remove_keyframe) {
+      animation_data.clear();
+      element->has_keyframe_props_changed_ = true;
+      element->HandleKeyframePropsChange();
+    }
+    if (has_capture) {
+      const auto start_time =
+          fml::TimePoint::Now() - fml::TimeDelta::FromMilliseconds(200);
+      snapshot->PublishOpacity(remove_keyframe ? 0.8f : 0.2f,
+                               {start_time, true});
+    } else {
+      snapshot->Publish();
+    }
+    auto frame = fml::TimePoint::FromTicks(1000000000);
+    transition.TickAllAnimation(frame);
+    element->FlushAnimatedStyle();
+    EXPECT_FALSE(transition.HasRoutedTransition(kPropertyIDOpacity));
+    EXPECT_EQ(transition.HasActiveTransition(kPropertyIDOpacity),
+              has_capture && !remove_keyframe);
+    EXPECT_FLOAT_EQ(computed.GetOpacity(), remove_keyframe ? 0.8f : 0.4f);
+    if (has_capture && !remove_keyframe) {
+      transition.setTransitionData({});
+      EXPECT_FALSE(transition.HasActiveTransition(kPropertyIDOpacity));
+      EXPECT_FLOAT_EQ(computed.GetOpacity(), 0.4f);
+    }
+  }
+}
+
+TEST_F(CSSTransitionManagerTest, LegacyStylingSupersedesPendingPresentation) {
+  manager->enable_new_styling_pipeline_ = false;
+  auto element = InitRoutedElement();
+  element->dirty_ &= ~Element::kDirtyCreated;
+  animation::CSSTransitionManager transition(element.get());
+  auto data = InitTransitionData(starlight::AnimationPropertyType::kOpacity,
+                                 2000, 0, {});
+  auto opacity = [](float value) {
+    return CSSValue(value, CSSValuePattern::NUMBER);
+  };
+  element->RecordElementPreviousStyle(kPropertyIDOpacity, opacity(0.2f));
+  transition.setTransitionData(data);
+  transition.ConsumeCSSProperty(kPropertyIDOpacity, opacity(0.8f));
+  ASSERT_TRUE(transition.HasRoutedTransition(kPropertyIDOpacity));
+  data.timing_funcs.front().timing_func = starlight::TimingFunctionType::kSteps;
+  data.timing_funcs.front().x1 = 4;
+  data.timing_funcs.front().steps_type = starlight::StepsType::kEnd;
+  transition.setTransitionData(data);
+  transition.ConsumeCSSProperty(kPropertyIDOpacity, opacity(0.6f));
+  auto snapshot =
+      element->platform_animation_commands_->back().transition_snapshot;
+  ASSERT_TRUE(snapshot && !snapshot->capture_timeline());
+  transition.UpdatePlatformTransitionKeyframeOverrides(
+      {{kPropertyIDOpacity, opacity(0.4f)}});
+
+  StyleMap unrelated{{kPropertyIDWidth, CSSValue(50, CSSValuePattern::PX)}};
+  transition.ApplyPendingPlatformFallbackStyles(unrelated, true);
+  EXPECT_FALSE(unrelated.contains(kPropertyIDOpacity));
+  EXPECT_TRUE(transition.ConsumeCSSProperty(kPropertyIDOpacity, opacity(0.5f)));
+  snapshot->PublishOpacity(0.3f);
+  auto frame = fml::TimePoint::FromTicks(1000000000);
+  transition.TickAllAnimation(frame);
+  element->FlushAnimatedStyle();
+  EXPECT_FALSE(transition.HasRoutedTransition(kPropertyIDOpacity));
+  EXPECT_FLOAT_EQ(element->computed_css_style()->GetOpacity(), 0.4f);
 }
 
 TEST_F(CSSTransitionManagerTest,

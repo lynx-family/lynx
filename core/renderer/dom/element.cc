@@ -8,6 +8,7 @@
 #include <array>
 #include <cmath>
 #include <memory>
+#include <string_view>
 #include <utility>
 
 #include "base/include/auto_reset.h"
@@ -2381,9 +2382,92 @@ bool Element::use_cpp_animation_builder() const {
   return enable_new_animator_ || supports_platform_animation_routing();
 }
 
-bool Element::HasRoutedTransformTransition() const {
+namespace {
+
+bool HasKeyframeName(std::string_view name) {
+  constexpr std::string_view kNone = "none";
+  return !name.empty() && (name.size() != kNone.size() ||
+                           !std::equal(name.begin(), name.end(), kNone.begin(),
+                                       [](char input, char lower) {
+                                         return input == lower ||
+                                                input == lower - 'a' + 'A';
+                                       }));
+}
+
+bool HasKeyframeNames(const CSSValue* value) {
+  if (!value) {
+    return false;
+  }
+  if (value->IsVariable() || value->NeedsVariableResolution()) {
+    return true;
+  }
+  if (!value->IsArray()) {
+    return value->IsString() && HasKeyframeName(value->AsStdString());
+  }
+  const auto names = value->GetArray();
+  for (size_t i = 0; i < names->size(); ++i) {
+    const auto& name = names->get(i);
+    if (name.IsString() && HasKeyframeName(name.StringView())) {
+      return true;
+    }
+  }
+  return false;
+}
+
+}  // namespace
+
+bool Element::CanRouteLegacyTransition(CSSPropertyID id) {
+  if (!supports_platform_animation_routing() || !HasPaintingNode() ||
+      IsNewlyCreated()) {
+    return false;
+  }
+  // Legacy styling consumes transition targets before updating keyframes.
+  if (HasKeyframeNames(FindLegacyElementStyle(kPropertyIDAnimationName))) {
+    return false;
+  }
+  const auto* animations = computed_css_style()->animation_data_or_null();
+  if (animations) {
+    for (const auto& animation : *animations) {
+      if (HasKeyframeName(animation.name.string_view())) {
+        return false;
+      }
+    }
+  }
+  if (HasLegacyKeyframeEffect(id) ||
+      (css_keyframe_manager_ &&
+       css_keyframe_manager_->PlatformKeyframeCanAffectProperty(id))) {
+    return false;
+  }
+  if (id != kPropertyIDTransform) {
+    return true;
+  }
+  for (const auto property : {kPropertyIDOffsetPath, kPropertyIDPerspective,
+                              kPropertyIDTransformOrigin}) {
+    if (FindLegacyElementStyle(property)) {
+      return false;
+    }
+  }
+  return !animation::CSSTransitionManager::HasPlatformTransformContext(
+      *computed_css_style());
+}
+
+bool Element::HasRoutedTransition(CSSPropertyID id) const {
   return css_transition_manager_ &&
-         css_transition_manager_->HasRoutedTransformTransition();
+         css_transition_manager_->HasRoutedTransition(id);
+}
+
+bool Element::HasLegacyKeyframeEffect(CSSPropertyID id) const {
+  return (animation_override_styles_map_.has_value() &&
+          animation_override_styles_map_->contains(id)) ||
+         (css_keyframe_manager_ &&
+          css_keyframe_manager_->CoreKeyframeInEffect(id));
+}
+
+void Element::UpdateLegacyPlatformTransitionKeyframeOverrides(
+    const StyleMap& styles) {
+  if (css_transition_manager_) {
+    css_transition_manager_->UpdatePlatformTransitionKeyframeOverrides(styles);
+  }
 }
 
 void Element::SetDataToNativeKeyframeAnimator(bool from_resume) {
@@ -2464,7 +2548,7 @@ bool Element::TickAllAnimation(fml::TimePoint& frame_time,
       element_manager_->OnFinishUpdateProps(this, options);
     }
   }
-  return need_layout;
+  return need_layout || HasPendingPlatformAnimationCommands();
 }
 
 void Element::SetAnimationSampleTimeForNewPipeline(
@@ -2543,9 +2627,25 @@ void Element::UpdateFinalStyleMap(const StyleMap& styles) {
   }
 }
 
+void Element::RestoreAnimatedStyle(CSSPropertyID id) {
+  const auto* value = FindElementStyle(id);
+  auto& style = (*final_animator_map_)[id];
+  if (value) {
+    style = *value;
+  } else {
+    style = {};
+  }
+}
+
 std::tuple<bool, bool> Element::FlushAnimatedStyle() {
   if (!final_animator_map_.has_value() || final_animator_map_->empty()) {
     return {false, false};
+  }
+  const bool legacy_transition =
+      css_transition_manager_ && !element_manager_->EnableNewStylingPipeline();
+  if (legacy_transition) {
+    css_transition_manager_->ApplyPendingPlatformFallbackStyles(
+        *final_animator_map_, true);
   }
   TRACE_EVENT(LYNX_TRACE_CATEGORY, ELEMENT_FLUSH_ANIMATED_STYLE);
   bool has_layout_style = false;
@@ -2579,6 +2679,10 @@ std::tuple<bool, bool> Element::FlushAnimatedStyle() {
       // If it's a render property, push it to the temporary bundle.
       has_pending_bundle |= WriteRenderStyleToBundle(style.first, style.second);
     }
+  }
+  if (legacy_transition &&
+      final_animator_map_->contains(kPropertyIDTransformOrigin)) {
+    css_transition_manager_->UpdateLegacyPlatformTransformContext();
   }
   if (has_pending_bundle && need_dispatch) {
     // if prop_bundle_ not null, it means the element is dirty,no need to
@@ -2670,16 +2774,12 @@ void Element::ResetElementPreviousStyle(CSSPropertyID css_id) {
   }
 }
 
-std::optional<CSSValue> Element::GetElementPreviousStyle(
-    tasm::CSSPropertyID css_id) {
+const CSSValue* Element::FindElementPreviousStyle(CSSPropertyID id) const {
   if (!ShouldUseLegacyTransitionInterception()) {
-    return std::optional<CSSValue>();
+    return nullptr;
   }
-  auto iter = animation_previous_styles_.find(css_id);
-  if (iter == animation_previous_styles_.end()) {
-    return std::optional<CSSValue>();
-  }
-  return iter->second;
+  const auto iter = animation_previous_styles_.find(id);
+  return iter == animation_previous_styles_.end() ? nullptr : &iter->second;
 }
 
 CSSKeyframesToken* Element::GetSimpleStyleKeyframesToken(
@@ -3795,26 +3895,33 @@ void Element::FlushAnimatedStyleInternal(tasm::CSSPropertyID id,
 }
 
 std::optional<CSSValue> Element::GetElementStyle(tasm::CSSPropertyID css_id) {
-  if (element_manager_ && element_manager_->EnableNewStylingPipeline()) {
-    const auto& resolved_values = computed_css_style()->GetResolvedValues();
-    auto iter = resolved_values.find(css_id);
-    if (iter != resolved_values.end()) {
-      return iter->second;
-    }
-    return {};
-  }
-
-  auto iter = parsed_styles_map_.find(css_id);
-  if (iter != parsed_styles_map_.end()) {
-    return iter->second;
-  }
-  if (updated_inherited_styles_.has_value()) {
-    iter = updated_inherited_styles_->find(css_id);
-    if (iter != updated_inherited_styles_->end()) {
-      return iter->second;
-    }
+  if (const auto* value = FindElementStyle(css_id)) {
+    return *value;
   }
   return {};
+}
+
+const CSSValue* Element::FindElementStyle(CSSPropertyID id) const {
+  if (element_manager_ && element_manager_->EnableNewStylingPipeline()) {
+    const auto& resolved_values = computed_css_style()->GetResolvedValues();
+    const auto iter = resolved_values.find(id);
+    return iter == resolved_values.end() ? nullptr : &iter->second;
+  }
+  return FindLegacyElementStyle(id);
+}
+
+const CSSValue* Element::FindLegacyElementStyle(CSSPropertyID id) const {
+  auto iter = parsed_styles_map_.find(id);
+  if (iter != parsed_styles_map_.end()) {
+    return &iter->second;
+  }
+  if (updated_inherited_styles_.has_value()) {
+    const auto inherited = updated_inherited_styles_->find(id);
+    if (inherited != updated_inherited_styles_->end()) {
+      return &inherited->second;
+    }
+  }
+  return nullptr;
 }
 
 const AttrMap& Element::GetAttributesForWorklet() {
