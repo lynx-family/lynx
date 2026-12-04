@@ -2381,9 +2381,52 @@ bool Element::use_cpp_animation_builder() const {
   return enable_new_animator_ || supports_platform_animation_routing();
 }
 
-bool Element::HasRoutedTransformTransition() const {
+bool Element::CanRouteLegacyTransition(CSSPropertyID id) {
+  if (!supports_platform_animation_routing() || !HasPaintingNode() ||
+      IsNewlyCreated()) {
+    return false;
+  }
+  const auto* styles_from_attributes = PeekCachedStylesFromAttributes();
+  const auto authored = [&](CSSPropertyID property) {
+    return GetElementStyle(property).has_value() ||
+           (styles_from_attributes &&
+            styles_from_attributes->contains(property));
+  };
+  // Legacy styling consumes transition targets before updating keyframes.
+  if (authored(kPropertyIDAnimationName) || HasLegacyKeyframeEffect(id) ||
+      (css_keyframe_manager_ &&
+       css_keyframe_manager_->PlatformKeyframeCanAffectProperty(id))) {
+    return false;
+  }
+  if (id != kPropertyIDTransform) {
+    return true;
+  }
+  const auto& values = computed_css_style()->GetResolvedValues();
+  return !computed_css_style()->GetOffsetPath() &&
+         !values.contains(kPropertyIDPerspective) &&
+         !values.contains(kPropertyIDTransformOrigin) &&
+         !authored(kPropertyIDOffsetPath) &&
+         !authored(kPropertyIDPerspective) &&
+         !authored(kPropertyIDTransformOrigin);
+}
+
+bool Element::HasRoutedTransition(CSSPropertyID id) const {
   return css_transition_manager_ &&
-         css_transition_manager_->HasRoutedTransformTransition();
+         css_transition_manager_->HasRoutedTransition(id);
+}
+
+bool Element::HasLegacyKeyframeEffect(CSSPropertyID id) const {
+  return (animation_override_styles_map_.has_value() &&
+          animation_override_styles_map_->contains(id)) ||
+         (css_keyframe_manager_ &&
+          css_keyframe_manager_->CoreKeyframeInEffect(id));
+}
+
+void Element::UpdateLegacyPlatformTransitionKeyframeOverrides(
+    const StyleMap& styles) {
+  if (css_transition_manager_) {
+    css_transition_manager_->UpdatePlatformTransitionKeyframeOverrides(styles);
+  }
 }
 
 void Element::SetDataToNativeKeyframeAnimator(bool from_resume) {
@@ -2464,7 +2507,7 @@ bool Element::TickAllAnimation(fml::TimePoint& frame_time,
       element_manager_->OnFinishUpdateProps(this, options);
     }
   }
-  return need_layout;
+  return need_layout || HasPendingPlatformAnimationCommands();
 }
 
 void Element::SetAnimationSampleTimeForNewPipeline(
@@ -2544,7 +2587,15 @@ void Element::UpdateFinalStyleMap(const StyleMap& styles) {
 }
 
 std::tuple<bool, bool> Element::FlushAnimatedStyle() {
-  if (!final_animator_map_.has_value() || final_animator_map_->empty()) {
+  if (!final_animator_map_.has_value()) {
+    return {false, false};
+  }
+  if (css_transition_manager_ &&
+      !element_manager_->EnableNewStylingPipeline()) {
+    css_transition_manager_->ApplyPendingPlatformFallbackStyles(
+        *final_animator_map_);
+  }
+  if (final_animator_map_->empty()) {
     return {false, false};
   }
   TRACE_EVENT(LYNX_TRACE_CATEGORY, ELEMENT_FLUSH_ANIMATED_STYLE);

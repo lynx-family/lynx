@@ -412,6 +412,35 @@ bool CSSKeyframeManager::PlatformKeyframeCanAffectProperty(
   return false;
 }
 
+bool CSSKeyframeManager::CoreKeyframeInEffect(
+    tasm::CSSPropertyID property) const {
+  for (const auto& [name, animation] : animations_map_) {
+    if (!animation || !animation->GetRawStyleSet().count(property)) {
+      continue;
+    }
+    if (animation->GetState() == Animation::State::kStop) {
+      // A finished keyframe can keep its final value without sampling again.
+      auto* effect = animation->keyframe_effect();
+      const auto type = static_cast<AnimationCurve::CurveType>(property);
+      const auto* model =
+          effect ? effect->GetKeyframeModelByCurveType(type) : nullptr;
+      if (model && model->is_finished() && model->ShouldPersistFillStyle()) {
+        return true;
+      }
+      continue;
+    }
+    const auto data = ToGfxAnimationData(*animation->animation_data());
+    gfx::AnimationTimingInput timing;
+    timing.animation_data = &data;
+    timing.duration = fml::TimeDelta::FromMilliseconds(data.duration);
+    if (gfx::IsInEffect(timing, fml::TimePoint::FromEpochDelta(
+                                    animation->GetCurrentTime()))) {
+      return true;
+    }
+  }
+  return false;
+}
+
 CSSKeyframeManager::PlatformAnimationPtr
 CSSKeyframeManager::CreatePlatformAnimationState(
     ParsedPropertyMap& properties, std::shared_ptr<Animation> logical) {
@@ -529,8 +558,12 @@ void CSSKeyframeManager::SetAnimationDataAndPlayInternal(
     // Reserve one slot per declaration before any slot owns a result.
     prepared.reserve(animation_data_.size());
     tasm::CSSIDBitset core_properties;
-    if (use_new_pipeline_cleanup && element_->HasRoutedTransformTransition()) {
+    if (element_->HasRoutedTransition(tasm::kPropertyIDTransform)) {
       core_properties.Set(tasm::kPropertyIDTransform);
+    }
+    if (!use_new_pipeline_cleanup &&
+        element_->HasRoutedTransition(tasm::kPropertyIDOpacity)) {
+      core_properties.Set(tasm::kPropertyIDOpacity);
     }
     for (auto& data : animation_data_) {
       auto& result = prepared.emplace_back().value;
@@ -1452,6 +1485,12 @@ void CSSKeyframeManager::RequestNextFrame(std::weak_ptr<Animation> ptr) {
 }
 
 void CSSKeyframeManager::UpdateFinalStyleMap(const tasm::StyleMap& styles) {
+  if (kHasPlatformAnimationBackend &&
+      GetAnimationKind() == gfx::AnimationKind::kKeyframe &&
+      element()->supports_platform_animation_routing() &&
+      !element()->element_manager()->EnableNewStylingPipeline()) {
+    element()->UpdateLegacyPlatformTransitionKeyframeOverrides(styles);
+  }
   element()->UpdateFinalStyleMap(styles);
 }
 

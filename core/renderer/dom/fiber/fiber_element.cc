@@ -2783,6 +2783,11 @@ ParallelFlushReturn Element::PrepareForCreateOrUpdate() {
   // bindings after style resolution so it cannot overwrite those dirty bits.
   need_update |= FlushCustomDrawHandler();
 
+  if (css_transition_manager_ &&
+      !element_manager()->EnableNewStylingPipeline()) {
+    css_transition_manager_->UpdateLegacyPlatformTransformContext();
+  }
+
   // If props, styles or custom layout functions changed, this patch needs to
   // trigger layout.
   if (need_update || dirty_ & kDirtyCreated || dirty_ & kDirtyForceUpdate) {

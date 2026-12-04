@@ -111,7 +111,11 @@ class KeyframeEffect {
   fml::TimeDelta CurrentTime(fml::TimePoint sample_time) const;
   void SeekTo(fml::TimeDelta current_time, fml::TimePoint reference_time,
               bool paused);
+  void CollectSampledStyles(const gfx::KeyframeEffect::TickResult& tick_result,
+                            fml::TimePoint monotonic_time,
+                            tasm::StyleMap& styles);
   void ApplyTickResult(const gfx::KeyframeEffect::TickResult& tick_result,
+                       fml::TimePoint monotonic_time,
                        bool suppress_animation_events);
 
   tasm::Element* element_{nullptr};

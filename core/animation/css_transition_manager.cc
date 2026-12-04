@@ -734,9 +734,25 @@ bool CSSTransitionManager::ConsumeCSSProperty(tasm::CSSPropertyID css_id,
   starlight::AnimationPropertyType property_type =
       GetAnimationPropertyType(css_id);
   if (IsShouldTransitionType(property_type)) {
-    // 1. get transition start value and end value
+    auto* platform =
+        kHasPlatformAnimationBackend ? FindPlatformTransition(css_id) : nullptr;
+    auto end_value_internal =
+        end_value.IsEmpty() ? GetDefaultValue(property_type) : end_value;
+    if (platform && platform->state) {
+      const auto previous_end = previous_end_values_.find(css_id);
+      if (previous_end != previous_end_values_.end() &&
+          previous_end->second == end_value_internal) {
+        return false;
+      }
+      if (platform->pending_snapshot &&
+          platform->pending_snapshot->capture_timeline() &&
+          !platform->pending_snapshot->keep_platform_effect()) {
+        RemovePlatformTransition(*platform, true);
+      }
+    }
+
+    // The legacy pipeline records the latest Core animation sample as start.
     tasm::CSSValue start_value_internal;
-    tasm::CSSValue end_value_internal;
     std::optional<tasm::CSSValue> start_value_opt =
         element()->GetElementPreviousStyle(css_id);
     if (!start_value_opt || start_value_opt->IsEmpty()) {
@@ -747,16 +763,18 @@ bool CSSTransitionManager::ConsumeCSSProperty(tasm::CSSPropertyID css_id,
       start_value_internal = std::move(*start_value_opt);
     }
 
-    if (end_value.IsEmpty()) {
-      // If the end value is empty, we should give it a default value rather
-      // than return directly.
-      end_value_internal = GetDefaultValue(property_type);
-    } else {
-      end_value_internal = end_value;
+    const bool consumes_style = UpdateTransitionAnimator(
+        css_id, property_type, std::move(start_value_internal),
+        std::move(end_value_internal), true,
+        platform && element()->CanRouteLegacyTransition(css_id));
+    if (platform && platform->state) {
+      if (platform->pending_snapshot) {
+        element()->RequestNextFrame();
+      }
+      // The native effect animates the presentation over the target value.
+      return false;
     }
-    return UpdateTransitionAnimator(css_id, property_type,
-                                    std::move(start_value_internal),
-                                    std::move(end_value_internal), true);
+    return consumes_style;
   }
   return false;
 }
@@ -864,6 +882,31 @@ void CSSTransitionManager::UpdateTransitionsForNewPipeline(
     UpdateTransitionAnimator(css_id, property_type, std::move(*start_value),
                              std::move(*end_value), false, allow_platform);
   }
+  UpdatePlatformTransitionKeyframeOverrides(keyframe_overrides, false);
+}
+
+bool CSSTransitionManager::HasRoutedTransition(
+    tasm::CSSPropertyID css_id) const {
+  for (const auto& transition : platform_transitions_) {
+    if (transition.property == css_id) {
+      return transition.state != nullptr;
+    }
+  }
+  return false;
+}
+
+void CSSTransitionManager::UpdateLegacyPlatformTransformContext() {
+  auto& transform = platform_transitions_[1];
+  if (kHasPlatformAnimationBackend && transform.state &&
+      !transform.pending_snapshot &&
+      HasPlatformTransformContext(*element()->computed_css_style())) {
+    RequestPlatformFallback(transform, Snapshot::Capture::kTimelineWithHold);
+    element()->RequestNextFrame();
+  }
+}
+
+void CSSTransitionManager::UpdatePlatformTransitionKeyframeOverrides(
+    const tasm::StyleMap& keyframe_overrides, bool legacy) {
   if (kHasPlatformAnimationBackend && !keyframe_overrides.empty()) {
     // Retargeting requests the presentation value before releasing its hold.
     for (auto& transition : platform_transitions_) {
@@ -871,6 +914,22 @@ void CSSTransitionManager::UpdateTransitionsForNewPipeline(
           transition.state && keyframe != keyframe_overrides.end()) {
         transition.last_keyframe_value = keyframe->second;
         RequestPlatformFallback(transition, Snapshot::Capture::kTimeline);
+        if (legacy) {
+          element()->RequestNextFrame();
+        }
+      }
+    }
+  }
+}
+
+void CSSTransitionManager::ApplyPendingPlatformFallbackStyles(
+    tasm::StyleMap& styles) {
+  if constexpr (kHasPlatformAnimationBackend) {
+    for (const auto& transition : platform_transitions_) {
+      if (transition.pending_snapshot &&
+          !transition.last_keyframe_value.IsEmpty()) {
+        CSSKeyframeManager::NotifyClientAnimated(
+            styles, transition.last_keyframe_value, transition.property);
       }
     }
   }
@@ -881,26 +940,8 @@ CSSTransitionManager::CollectTransitionUpdatesForNewPipeline(
     fml::TimePoint& frame_time) {
   TRACE_EVENT(LYNX_TRACE_CATEGORY,
               TRANSITION_MANAGER_COLLECT_TRANSITION_UPDATES_FOR_NEW_PIPELINE);
-  if constexpr (kHasPlatformAnimationBackend) {
-    if (frame_time != fml::TimePoint::Min()) {
-      auto& opacity = platform_transitions_[0];
-      auto& transform = platform_transitions_[1];
-      // Preserve start-event order if both handoffs complete in this frame.
-      const size_t first =
-          opacity.pending_snapshot && transform.pending_snapshot &&
-          transform.state->animation_id < opacity.state->animation_id;
-      ApplyReadyPlatformFallback(platform_transitions_[first], frame_time);
-      ApplyReadyPlatformFallback(platform_transitions_[1 - first], frame_time);
-    }
-    for (const auto& transition : platform_transitions_) {
-      if (transition.pending_snapshot &&
-          !transition.last_keyframe_value.IsEmpty()) {
-        CSSKeyframeManager::NotifyClientAnimated(pending_property_overrides_,
-                                                 transition.last_keyframe_value,
-                                                 transition.property);
-      }
-    }
-  }
+  ApplyReadyPlatformFallbacks(frame_time, false);
+  ApplyPendingPlatformFallbackStyles(pending_property_overrides_);
   return CSSKeyframeManager::CollectAnimationUpdatesForNewPipeline(frame_time);
 }
 
@@ -914,10 +955,14 @@ void CSSTransitionManager::DropPendingKeyframeRestores(
 }
 
 bool CSSTransitionManager::NeedsFutureTickForNewPipeline() const {
-  return (kHasPlatformAnimationBackend &&
-          (platform_transitions_[0].pending_snapshot ||
-           platform_transitions_[1].pending_snapshot)) ||
+  return HasPendingPlatformFallback() ||
          CSSKeyframeManager::NeedsFutureTickForNewPipeline();
+}
+
+bool CSSTransitionManager::HasPendingPlatformFallback() const {
+  return kHasPlatformAnimationBackend &&
+         (platform_transitions_[0].pending_snapshot ||
+          platform_transitions_[1].pending_snapshot);
 }
 
 void CSSTransitionManager::RequestPlatformFallback(
@@ -943,8 +988,24 @@ void CSSTransitionManager::RequestPlatformFallback(
   }
 }
 
+void CSSTransitionManager::ApplyReadyPlatformFallbacks(
+    fml::TimePoint frame_time, bool legacy) {
+  if (frame_time == fml::TimePoint::Min() || !HasPendingPlatformFallback()) {
+    return;
+  }
+  auto& opacity = platform_transitions_[0];
+  auto& transform = platform_transitions_[1];
+  // Preserve start-event order if both handoffs complete in this frame.
+  const size_t first =
+      opacity.pending_snapshot && transform.pending_snapshot &&
+      transform.state->animation_id < opacity.state->animation_id;
+  ApplyReadyPlatformFallback(platform_transitions_[first], frame_time, legacy);
+  ApplyReadyPlatformFallback(platform_transitions_[1 - first], frame_time,
+                             legacy);
+}
+
 void CSSTransitionManager::ApplyReadyPlatformFallback(
-    PlatformTransition& transition, fml::TimePoint frame_time) {
+    PlatformTransition& transition, fml::TimePoint frame_time, bool legacy) {
   const auto& snapshot = transition.pending_snapshot;
   const Snapshot::Value* captured = nullptr;
   if (!snapshot || !snapshot->Read(captured)) {
@@ -953,6 +1014,13 @@ void CSSTransitionManager::ApplyReadyPlatformFallback(
 
   const bool resume_timeline = transition.resume_timeline;
   if (resume_timeline && !captured) {
+    if (legacy && !transition.last_keyframe_value.IsEmpty() &&
+        !element()->HasLegacyKeyframeEffect(transition.property)) {
+      element()->UpdateFinalStyleMap(
+          {{transition.property, element()
+                                     ->GetElementStyle(transition.property)
+                                     .value_or(tasm::CSSValue())}});
+    }
     RemovePlatformTransition(transition, true);
     return;
   }
@@ -996,6 +1064,9 @@ void CSSTransitionManager::ApplyReadyPlatformFallback(
       logical->ReplaceEffectFrom(*core);
       core = logical;
     }
+    if (legacy) {
+      RequestNextFrame(core);
+    }
     StartCoreTransition(std::move(core), false);
   } else {
     ClearPreviousEndValue(transition.property);
@@ -1006,6 +1077,10 @@ void CSSTransitionManager::ApplyReadyPlatformFallback(
 
 void CSSTransitionManager::TickAllAnimation(fml::TimePoint& frame_time) {
   TRACE_EVENT(LYNX_TRACE_CATEGORY, TRANSITION_MANAGER_NEEDS_ANIMATION_RECALC);
+  ApplyReadyPlatformFallbacks(frame_time, true);
+  if (HasPendingPlatformFallback()) {
+    element()->RequestNextFrame();
+  }
   CSSKeyframeManager::TickAllAnimation(frame_time);
   // After traversing the set, the final_animator_maps_ is now assembled.
 }
@@ -1037,7 +1112,7 @@ void CSSTransitionManager::StopTransitionAnimator(
     }
     animations_map_.erase(animation);
   }
-  if (kHasPlatformAnimationBackend && !play_handles_initial_frame) {
+  if (kHasPlatformAnimationBackend) {
     CancelPlatformTransition(css_id);
   }
 }
@@ -1132,7 +1207,6 @@ bool CSSTransitionManager::UpdateTransitionAnimator(
     }
     animations_map_.erase(existing_new_animator_animation);
   }
-  // New styling commits the target independently of transition sampling.
   // The Inspector can backfill running transitions on Animation.enable.
   const bool can_route = platform && allow_platform &&
                          !manager->inspector_animation_observer() &&
@@ -1311,6 +1385,9 @@ bool CSSTransitionManager::HasActiveTransition(tasm::CSSPropertyID css_id) {
 
 bool CSSTransitionManager::ConsumeCSSPropertyForActiveTransition(
     tasm::CSSPropertyID css_id, const tasm::CSSValue& end_value) {
+  if (HasRoutedTransition(css_id)) {
+    return ConsumeCSSProperty(css_id, end_value);
+  }
   if (!HasActiveTransition(css_id)) {
     return false;
   }

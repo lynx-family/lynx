@@ -124,6 +124,7 @@ class CSSKeyframeManager : public AnimationDelegate {
 
   bool NeedsFutureTickForNewPipeline() const;
   bool PlatformKeyframeCanAffectProperty(tasm::CSSPropertyID property) const;
+  bool CoreKeyframeInEffect(tasm::CSSPropertyID property) const;
 
   virtual void TickAllAnimation(fml::TimePoint& time);
 
