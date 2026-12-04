@@ -14,6 +14,8 @@
 namespace lynx {
 namespace css {
 
+class StyleSheetScope;
+
 class StyleNode {
  public:
   StyleNode() = default;
@@ -46,6 +48,8 @@ class StyleNode {
   virtual bool ContainsClassSelector(const std::string& selector) const = 0;
 
   virtual bool ContainsTagSelector(const std::string& selector) const = 0;
+
+  virtual StyleSheetScope* ShadowStyleScope() const = 0;
 };
 
 }  // namespace css

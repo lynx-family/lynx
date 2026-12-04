@@ -57,17 +57,23 @@ describe('Test Animation Types', () => {
 
 describe('Test Element API Types', () => {
   it('keeps stylesheet handles separate from element handles', () => {
-    const sheet = {} as StyleSheetRef;
     expectTypeOf<typeof __LoadStyleSheet>().returns.toEqualTypeOf<StyleSheetRef | undefined>();
-    expectTypeOf<typeof __AdoptStyleSheet>().toBeCallableWith(sheet);
-    expectTypeOf<typeof __RemoveStyleSheet>().toBeCallableWith(sheet);
-    expectTypeOf<typeof __RemoveStyleSheet>().parameters.toEqualTypeOf<[StyleSheetRef]>();
-    expectTypeOf<typeof __RemoveStyleSheet>().returns.toBeBoolean();
-    expectTypeOf<typeof __ReplaceStyleSheets>().toBeCallableWith([sheet, '.card { color: red; }']);
-    expectTypeOf<typeof __ReplaceStyleSheets>().toBeCallableWith([]);
-    expectTypeOf<typeof __ReplaceStyleSheets>().returns.toBeBoolean();
     expectTypeOf<ElementRef>().not.toMatchTypeOf<StyleSheetRef>();
-    expectTypeOf<typeof __ReplaceStyleSheets>().parameters.toEqualTypeOf<[(StyleSheetRef | string)[]]>();
+    expectTypeOf<StyleSheetRef>().not.toMatchTypeOf<ElementRef>();
+
+    expectTypeOf<typeof __AttachShadowRoot>().toEqualTypeOf<(host: ElementRef) => boolean>();
+    expectTypeOf<typeof __AdoptStyleSheet>().toEqualTypeOf<{
+      (styleSheet: StyleSheetRef): void;
+      (host: ElementRef, styleSheet: StyleSheetRef): void;
+    }>();
+    expectTypeOf<typeof __RemoveStyleSheet>().toEqualTypeOf<{
+      (styleSheet: StyleSheetRef): boolean;
+      (host: ElementRef, styleSheet: StyleSheetRef): boolean;
+    }>();
+    expectTypeOf<typeof __ReplaceStyleSheets>().toEqualTypeOf<{
+      (styleSheets: (StyleSheetRef | string)[]): boolean;
+      (host: ElementRef, styleSheets: (StyleSheetRef | string)[]): boolean;
+    }>();
   });
 
   it('should have correct ElementRef types', () => {

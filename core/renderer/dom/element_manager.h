@@ -488,18 +488,22 @@ class ElementManager : public LayoutScheduler::LayoutSchedulerImpl {
     return document_style_scope_;
   }
 
-  void AdoptStyleSheet(fml::RefPtr<SharedCSSFragmentWrapper> wrapper);
+  bool AttachShadowRoot(Element *host);
+  void AdoptStyleSheet(fml::RefPtr<SharedCSSFragmentWrapper> wrapper,
+                       Element *host = nullptr);
   void ClearAdoptedStyleSheets() { document_style_scope_.Clear(); }
 
   // Replaces the complete adopted set in the supplied cascade order. Empty
   // clears it. Returns false for invalid handles or an unchanged ordered set.
   bool ReplaceStyleSheets(
-      std::vector<fml::RefPtr<tasm::SharedCSSFragmentWrapper>> sheets);
+      std::vector<fml::RefPtr<tasm::SharedCSSFragmentWrapper>> sheets,
+      Element *host = nullptr);
 
   // Removes every adoption of the handle, preserving the remaining order.
   // Returns false for invalid or unadopted handles. The handle stays reusable.
   bool RemoveStyleSheet(
-      const fml::RefPtr<tasm::SharedCSSFragmentWrapper> &sheet);
+      const fml::RefPtr<tasm::SharedCSSFragmentWrapper> &sheet,
+      Element *host = nullptr);
 
   // Iterates adopted stylesheets under a shared lock without copying.
   // Visitor returns true to continue, false to stop early.
@@ -508,8 +512,9 @@ class ElementManager : public LayoutScheduler::LayoutSchedulerImpl {
     document_style_scope_.ForEachSheet(std::forward<Visitor>(visitor), reverse);
   }
 
-  bool HasAdoptedStyleSheets() const {
-    return document_style_scope_.HasSheets();
+  bool HasAdoptedStyleSheets(const Element *host = nullptr) const {
+    const auto *scope = FindStyleSheetScope(host);
+    return scope && scope->HasSheets();
   }
 
   // These flags are updated with document_style_scope_ so style resolution can
@@ -533,8 +538,10 @@ class ElementManager : public LayoutScheduler::LayoutSchedulerImpl {
 
   // Returns a copy under the shared lock.
   std::vector<fml::RefPtr<tasm::SharedCSSFragmentWrapper>>
-  GetAdoptedStyleSheets() const {
-    auto sheets = document_style_scope_.GetSheets();
+  GetAdoptedStyleSheets(const Element *host = nullptr) const {
+    const auto *scope = FindStyleSheetScope(host);
+    if (!scope) return {};
+    auto sheets = scope->GetSheets();
     return {sheets.begin(), sheets.end()};
   }
 
@@ -1622,6 +1629,16 @@ class ElementManager : public LayoutScheduler::LayoutSchedulerImpl {
   std::shared_ptr<CSSKeyframesTokenMap> key_frames_;
 
   css::StyleSheetScope document_style_scope_;
+  const css::StyleSheetScope *FindStyleSheetScope(const Element *host) const {
+    if (!host) return &document_style_scope_;
+    if (host->element_manager() != this) return nullptr;
+    return host->ShadowStyleScope();
+  }
+  css::StyleSheetScope *FindStyleSheetScope(const Element *host) {
+    if (!host) return &document_style_scope_;
+    if (host->element_manager() != this) return nullptr;
+    return host->ShadowStyleScope();
+  }
 
   // Intrinsic CSSFragment pointers whose font-face maps have already been
   // resolved in this ElementManager. Used by CSSFragmentDecorator to avoid
