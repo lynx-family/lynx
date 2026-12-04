@@ -24,6 +24,12 @@ interface LynxMapLatLngResult {
   latLng: LynxMapLatLng;
 }
 
+interface LynxMapMethodRequest {
+  method: string;
+  params: Record<string, Object>;
+  callback: (code: number, res: Object) => void;
+}
+
 @ObservedV2
 class LynxMapParams {
   @Trace mapView?: LynxAbstractMapView;
@@ -52,6 +58,8 @@ export class LynxUIMap extends UIGroup implements ILynxMapViewListener {
   readonly builder: WrappedBuilder<[UIBase]> = wrapBuilder<[UIBase]>(buildMap);
   private initParams: LynxMapInitParams = new LynxMapInitParams();
   private nodeReadyScales: number[] = [];
+  private pendingMapMethods: LynxMapMethodRequest[] = [];
+  private replayingMapMethods: boolean = false;
   private initialized: boolean = false;
   private ready: boolean = false;
   private disposed: boolean = false;
@@ -175,6 +183,7 @@ export class LynxUIMap extends UIGroup implements ILynxMapViewListener {
       return;
     }
     this.ready = true;
+    this.replayPendingMapMethods();
     for (const child of this.children) {
       const marker = UIBase.getUIFromNativeContent(child);
       if (marker instanceof LynxUIMapMarker) {
@@ -222,7 +231,12 @@ export class LynxUIMap extends UIGroup implements ILynxMapViewListener {
       'fitPoints', 'setAnchor', 'latLngToPx', 'pxToLatLng'].indexOf(method) < 0) {
       return super.invokeMethod(method, params, callback);
     }
-    this.invokeMapMethod(method, params as Record<string, Object>, callback);
+    const methodParams = params as Record<string, Object>;
+    if (!this.disposed && (!this.ready || !this.mapParams.mapView || this.replayingMapMethods)) {
+      this.enqueueMapMethod({ method: method, params: methodParams, callback: callback });
+    } else {
+      this.invokeMapMethod(method, methodParams, callback);
+    }
     return true;
   }
 
@@ -353,6 +367,34 @@ export class LynxUIMap extends UIGroup implements ILynxMapViewListener {
       }
     } catch (error) {
       callback(LynxUIMethodConstants.INVALID_STATE_ERROR, this.methodError(`${error}`));
+    }
+  }
+
+  private enqueueMapMethod(request: LynxMapMethodRequest): void {
+    for (let index = this.pendingMapMethods.length - 1; index >= 0; index--) {
+      if (this.pendingMapMethods[index].method === request.method) {
+        this.pendingMapMethods.splice(index, 1);
+        break;
+      }
+    }
+    this.pendingMapMethods.push(request);
+  }
+
+  private async replayPendingMapMethods(): Promise<void> {
+    if (this.replayingMapMethods) {
+      return;
+    }
+    this.replayingMapMethods = true;
+    try {
+      while (!this.disposed && this.ready && this.mapParams.mapView && this.pendingMapMethods.length > 0) {
+        const request = this.pendingMapMethods.shift();
+        if (!request) {
+          break;
+        }
+        await this.invokeMapMethod(request.method, request.params, request.callback);
+      }
+    } finally {
+      this.replayingMapMethods = false;
     }
   }
 
