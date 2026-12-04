@@ -44,20 +44,21 @@ public class LepusBuffer implements MessageCodec {
       TraceEvent.endSection(TraceEventDef.LEPUS_BUFFER_ENCODE_MESSAGE);
       return null;
     }
-    final ExposedByteArrayOutputStream stream = new ExposedByteArrayOutputStream();
+    final LepusBufferOutputStream stream = new LepusBufferOutputStream();
     try {
       writeValue(stream, message);
+      final ByteBuffer buffer = stream.toByteBuffer();
+      TraceEvent.endSection(TraceEventDef.LEPUS_BUFFER_ENCODE_MESSAGE);
+      return buffer;
     } catch (IllegalArgumentException e) {
       LynxError error = new LynxError(e.toString(), LynxError.JAVA_ERROR);
       LynxEnv.inst().getLynxViewClient().onReceivedError(error);
       LLog.e(TAG, error.toString());
       TraceEvent.endSection(TraceEventDef.LEPUS_BUFFER_ENCODE_MESSAGE);
       return null;
+    } finally {
+      stream.release();
     }
-    final ByteBuffer buffer = ByteBuffer.allocateDirect(stream.size());
-    buffer.put(stream.buffer(), 0, stream.size());
-    TraceEvent.endSection(TraceEventDef.LEPUS_BUFFER_ENCODE_MESSAGE);
-    return buffer;
   }
 
   @Override
@@ -304,9 +305,21 @@ public class LepusBuffer implements MessageCodec {
       stream.write(BYTE_ARRAY);
       writeBytes(stream, (byte[]) value);
     } else if (value instanceof TemplateData) {
-      ((TemplateData) value).flush();
-      stream.write(TEMPLATE_DATA);
-      writeLong(stream, ((TemplateData) value).getNativePtr());
+      TemplateData data = (TemplateData) value;
+      data.flush();
+      if (!(stream instanceof LepusBufferOutputStream)) {
+        stream.write(TEMPLATE_DATA);
+        writeLong(stream, data.getNativePtr());
+        return;
+      }
+      long pointer = ((LepusBufferOutputStream) stream).copyNativeData(data);
+      if (pointer == 0) {
+        stream.write(MAP);
+        writeSize(stream, 0);
+      } else {
+        stream.write(TEMPLATE_DATA);
+        writeLong(stream, pointer);
+      }
     } else {
       stream.write(NULL);
       LLog.e(TAG, "Unsupported type: " + value.getClass() + " value: " + value);
@@ -443,11 +456,5 @@ public class LepusBuffer implements MessageCodec {
         throw new IllegalArgumentException("Message corrupted");
     }
     return result;
-  }
-
-  static final class ExposedByteArrayOutputStream extends ByteArrayOutputStream {
-    byte[] buffer() {
-      return buf;
-    }
   }
 }
