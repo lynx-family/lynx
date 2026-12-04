@@ -567,6 +567,7 @@ class Element : public lepus::RefCounted,
   void FiberAddPiperEvent(
       const base::String& type, const base::String& name,
       std::vector<std::pair<base::String, lepus::Value>> piper_event_content);
+  void RestoreSSREventListeners();
 
   /**
    * Element API for adding config.
@@ -1863,6 +1864,13 @@ class Element : public lepus::RefCounted,
   virtual void OnNodeAdded(Element* child);
   virtual void OnNodeRemoved(Element* child);
   virtual void OnEventHandlersChanged(const base::String& name) {}
+  void AddJSEventListener(const std::string& event_name,
+                          const event::EventListener::Options& event_options,
+                          const std::string& handler_name);
+  void AddPiperEventListener(
+      const std::string& event_name,
+      const event::EventListener::Options& event_options,
+      std::vector<std::pair<base::String, lepus::Value>> piper_event_content);
 
   void UpdateNodeInfo(int32_t node_info);
   // Returns whether consuming the attribute should update the element.

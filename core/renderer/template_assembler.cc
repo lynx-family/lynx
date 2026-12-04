@@ -749,6 +749,8 @@ void TemplateAssembler::RenderTemplateForFiber(
         context, kRenderPage, runtime::kMessageEventTypeRenderPage, false,
         data.GetValue(), std::move(render_options));
   } else {
+    page_proxy_.RestoreFiberSSREventListeners();
+
     // When Hydrating SSR page, the extreme_parsed_style flag has to be cleared
     // to make element do full CSS resolving when the classes is updated after
     // hydrated.
