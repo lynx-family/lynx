@@ -57,9 +57,15 @@ class CSSTransitionManager : public CSSKeyframeManager {
       fml::TimePoint& time);
   void DropPendingKeyframeRestores(CSSKeyframeManager& keyframes) const;
   bool NeedsFutureTickForNewPipeline() const;
-  bool HasRoutedTransformTransition() const {
-    return platform_transitions_[1].state != nullptr;
-  }
+
+  bool HasRoutedTransition(tasm::CSSPropertyID css_id) const;
+  static bool HasPlatformTransformContext(
+      const starlight::ComputedCSSStyle& style);
+  void UpdatePlatformTransitionKeyframeOverrides(
+      const tasm::StyleMap& keyframe_overrides);
+  void UpdateLegacyPlatformTransformContext();
+  void ApplyPendingPlatformFallbackStyles(tasm::StyleMap& styles, bool legacy);
+  void UpdateFinalStyleMap(const tasm::StyleMap& styles) override;
 
   bool NeedsTransition(tasm::CSSPropertyID css_id);
 
@@ -71,6 +77,8 @@ class CSSTransitionManager : public CSSKeyframeManager {
   void ClearPreviousEndValue(tasm::CSSPropertyID css_id);
 
  private:
+  bool ShouldKeepLegacyKeyframeStyle(tasm::CSSPropertyID property) override;
+
   using Snapshot = gfx::PlatformTransitionSnapshot;
   struct PlatformTransition {
     tasm::CSSPropertyID property;
@@ -79,18 +87,29 @@ class CSSTransitionManager : public CSSKeyframeManager {
     bool hold_release_queued{false};
     bool resume_timeline{false};
     tasm::CSSValue last_keyframe_value{};
+
+    bool IsActive() const {
+      return state && (pending_snapshot ||
+                       state->animation->playback()->event_state() !=
+                           gfx::AnimationPlaybackState::EventState::kFinished);
+    }
+    void Reset(PlatformAnimationPtr next_state, bool keep_keyframe_value);
   };
 
   PlatformTransition* FindPlatformTransition(tasm::CSSPropertyID css_id);
-  void RemovePlatformTransition(PlatformTransition& transition, bool cancel);
+  void RemovePlatformTransition(PlatformTransition& transition, bool cancel,
+                                bool keep_keyframe_value = false);
   void RequestPlatformFallback(PlatformTransition& transition,
                                Snapshot::Capture capture);
+  void ApplyReadyPlatformFallbacks(fml::TimePoint frame_time, bool legacy);
   void ApplyReadyPlatformFallback(PlatformTransition& transition,
-                                  fml::TimePoint frame_time);
+                                  fml::TimePoint frame_time, bool legacy);
+  void AbandonPlatformFallback(PlatformTransition& transition, bool legacy,
+                               bool cancel);
   void StartCoreTransition(std::shared_ptr<Animation>&& animation,
                            bool play_handles_initial_frame);
   void StopTransitionAnimator(tasm::CSSPropertyID css_id,
-                              starlight::AnimationPropertyType property_type,
+                              const base::String& name,
                               bool play_handles_initial_frame);
   void CancelPlatformTransition(tasm::CSSPropertyID css_id);
   void PrepareTransitionRemovalCleanup(
@@ -99,10 +118,11 @@ class CSSTransitionManager : public CSSKeyframeManager {
                           bool use_legacy_destroy_path);
   bool UpdateTransitionAnimator(tasm::CSSPropertyID css_id,
                                 starlight::AnimationPropertyType property_type,
+                                starlight::AnimationData& data,
                                 tasm::CSSValue&& start_value,
                                 tasm::CSSValue&& end_value,
                                 bool play_handles_initial_frame,
-                                bool allow_platform = false);
+                                bool allow_platform_in_new_styling = false);
   bool IsValueValid(starlight::AnimationPropertyType type,
                     const tasm::CSSValue& value,
                     const tasm::CSSParserConfigs& configs);
@@ -114,8 +134,6 @@ class CSSTransitionManager : public CSSKeyframeManager {
 
   static starlight::AnimationPropertyType GetAnimationPropertyType(
       tasm::CSSPropertyID id);
-
-  bool IsShouldTransitionType(starlight::AnimationPropertyType type);
 
   PlatformTransition platform_transitions_[2]{{tasm::kPropertyIDOpacity},
                                               {tasm::kPropertyIDTransform}};
@@ -131,7 +149,6 @@ class CSSTransitionManager : public CSSKeyframeManager {
   }
   base::LinearFlatMap<unsigned int, starlight::AnimationData> transition_data_;
   base::LinearFlatMap<base::String, tasm::CSSKeyframesContent> keyframe_tokens_;
-  base::LinearFlatSet<unsigned int> property_types_;
   tasm::StyleMap previous_end_values_;
 };
 

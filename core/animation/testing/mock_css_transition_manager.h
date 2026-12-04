@@ -29,8 +29,6 @@ class MockCSSTransitionManager : public CSSTransitionManager {
     return animation_data_;
   }
 
-  auto& property_types() { return property_types_; }
-
   auto& keyframe_tokens() { return keyframe_tokens_; }
 
   auto& animations_map() { return animations_map_; }

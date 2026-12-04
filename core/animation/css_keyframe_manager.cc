@@ -412,6 +412,35 @@ bool CSSKeyframeManager::PlatformKeyframeCanAffectProperty(
   return false;
 }
 
+bool CSSKeyframeManager::CoreKeyframeInEffect(
+    tasm::CSSPropertyID property) const {
+  for (const auto& [name, animation] : animations_map_) {
+    if (!animation || !animation->GetRawStyleSet().count(property)) {
+      continue;
+    }
+    if (animation->GetState() == Animation::State::kStop) {
+      // A finished keyframe can keep its final value without sampling again.
+      auto* effect = animation->keyframe_effect();
+      const auto type = static_cast<AnimationCurve::CurveType>(property);
+      const auto* model =
+          effect ? effect->GetKeyframeModelByCurveType(type) : nullptr;
+      if (model && model->is_finished() && model->ShouldPersistFillStyle()) {
+        return true;
+      }
+      continue;
+    }
+    const auto data = ToGfxAnimationData(*animation->animation_data());
+    gfx::AnimationTimingInput timing;
+    timing.animation_data = &data;
+    timing.duration = fml::TimeDelta::FromMilliseconds(data.duration);
+    if (gfx::IsInEffect(timing, fml::TimePoint::FromEpochDelta(
+                                    animation->GetCurrentTime()))) {
+      return true;
+    }
+  }
+  return false;
+}
+
 CSSKeyframeManager::PlatformAnimationPtr
 CSSKeyframeManager::CreatePlatformAnimationState(
     ParsedPropertyMap& properties, std::shared_ptr<Animation> logical) {
@@ -529,8 +558,12 @@ void CSSKeyframeManager::SetAnimationDataAndPlayInternal(
     // Reserve one slot per declaration before any slot owns a result.
     prepared.reserve(animation_data_.size());
     tasm::CSSIDBitset core_properties;
-    if (use_new_pipeline_cleanup && element_->HasRoutedTransformTransition()) {
+    if (element_->HasRoutedTransition(tasm::kPropertyIDTransform)) {
       core_properties.Set(tasm::kPropertyIDTransform);
+    }
+    if (!use_new_pipeline_cleanup &&
+        element_->HasRoutedTransition(tasm::kPropertyIDOpacity)) {
+      core_properties.Set(tasm::kPropertyIDOpacity);
     }
     for (auto& data : animation_data_) {
       auto& result = prepared.emplace_back().value;
@@ -1452,6 +1485,11 @@ void CSSKeyframeManager::RequestNextFrame(std::weak_ptr<Animation> ptr) {
 }
 
 void CSSKeyframeManager::UpdateFinalStyleMap(const tasm::StyleMap& styles) {
+  if (kHasPlatformAnimationBackend &&
+      element()->supports_platform_animation_routing() &&
+      !element()->element_manager()->EnableNewStylingPipeline()) {
+    element()->UpdateLegacyPlatformTransitionKeyframeOverrides(styles);
+  }
   element()->UpdateFinalStyleMap(styles);
 }
 
@@ -1498,34 +1536,29 @@ void CSSKeyframeManager::SetNeedsAnimationStyleRecalc(
   // clear effect
   TRACE_EVENT(LYNX_TRACE_CATEGORY, KEYFRAME_MANAGER_NEEDS_ANIMATION_RECALC);
   if (element_) {
-    std::shared_ptr<Animation> animation;
+    Animation* animation = nullptr;
     if (auto it = animations_map_.find(name); it != animations_map_.end()) {
-      animation = it->second;
+      animation = it->second.get();
     } else if (auto it = temp_active_animations_map_.find(name);
                it != temp_active_animations_map_.end()) {
-      animation = it->second;
+      animation = it->second.get();
     } else if (kHasPlatformAnimationBackend) {
       if (auto it = FindPlatformAnimation(name); it != nullptr) {
-        animation = (*it)->animation;
+        animation = (*it)->animation.get();
       }
     }
     if (animation) {
-      tasm::StyleMap reset_origin_css_styles;
-      const auto& raw_style_set = animation->GetRawStyleSet();
-      reset_origin_css_styles.reserve(raw_style_set.size());
-      for (tasm::CSSPropertyID key : raw_style_set) {
-        if (!animation->GetTransitionFlag()) {
+      const bool is_transition = animation->GetTransitionFlag();
+      for (auto key : animation->GetRawStyleSet()) {
+        if (is_transition) {
+          if (ShouldKeepLegacyKeyframeStyle(key)) {
+            continue;
+          }
+        } else {
           element_->ClearPersistedAnimationFillStyle(key);
         }
-        std::optional<tasm::CSSValue> value_opt =
-            element_->GetElementStyle(key);
-        if (!value_opt) {
-          reset_origin_css_styles[key] = tasm::CSSValue();
-        } else {
-          reset_origin_css_styles[key] = std::move(*value_opt);
-        }
+        element_->RestoreAnimatedStyle(key);
       }
-      element()->UpdateFinalStyleMap(reset_origin_css_styles);
     }
   }
 }

@@ -124,6 +124,7 @@ class CSSKeyframeManager : public AnimationDelegate {
 
   bool NeedsFutureTickForNewPipeline() const;
   bool PlatformKeyframeCanAffectProperty(tasm::CSSPropertyID property) const;
+  bool CoreKeyframeInEffect(tasm::CSSPropertyID property) const;
 
   virtual void TickAllAnimation(fml::TimePoint& time);
 
@@ -159,6 +160,9 @@ class CSSKeyframeManager : public AnimationDelegate {
   void NotifyUnitValuesUpdatedToAnimation(tasm::CSSValuePattern);
 
  protected:
+  virtual bool ShouldKeepLegacyKeyframeStyle(tasm::CSSPropertyID property) {
+    return false;
+  }
   virtual Animation::Origin ResolveAnimationOrigin(
       const starlight::AnimationData& data) const;
 

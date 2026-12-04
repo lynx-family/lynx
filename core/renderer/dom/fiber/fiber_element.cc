@@ -4137,6 +4137,10 @@ bool Element::ConsumeAllAttributes() {
 
 void Element::PerformElementContainerCreateOrUpdate(bool need_update,
                                                     bool need_reset) {
+  if (css_transition_manager_ &&
+      !element_manager()->EnableNewStylingPipeline()) {
+    css_transition_manager_->UpdateLegacyPlatformTransformContext();
+  }
   PushStyleToBundle();
 
   if (dirty_ & kDirtyCreated) {

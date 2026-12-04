@@ -320,11 +320,19 @@ void ApplyTransitionCommand(LynxUI* ui, const gfx::PlatformAnimationCommand& com
   }
   info.prop = transform ? TRANSITION_TRANSFORM : OPACITY;
   auto* manager = [ui transitionManagerCreatingIfNeeded:YES];
+  const auto playback = command.playback;
+  const auto executor = command.executor;
   [manager applyPlatformTransition:info
                               from:from
                                 to:to
                        animationID:command.animation_id
-                        generation:command.generation];
+                        generation:command.generation
+                         didFinish:^{
+                           if (playback) {
+                             playback->ClaimEvent(
+                                 executor, gfx::AnimationPlaybackState::EventState::kFinished);
+                           }
+                         }];
 }
 
 }  // namespace

@@ -360,7 +360,7 @@ struct PlatformAnimationCommand {
   base::Vector<PlatformAnimationProperty> properties;
   // The evaluator normalizes timing_func before platform handoff.
   AnimationData animation_data;
-  // Present for routed keyframe animations.
+  // Shared playback and lifecycle state for routed animations.
   fml::RefPtr<AnimationPlaybackState> playback;
   // Snapshot of playback's execution ownership token, not an animator or thread
   // ID. IsCurrentExecutor() rejects stale work after execution switches between

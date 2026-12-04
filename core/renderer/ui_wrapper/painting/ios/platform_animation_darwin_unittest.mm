@@ -735,6 +735,42 @@ id HasElapsedTime(NSTimeInterval elapsedTime) {
   [context stopMocking];
 }
 
+- (void)testTransformTransitionCancelsOnceAfterHoldRelease {
+  using Command = gfx::PlatformAnimationCommandType;
+  gfx::TransformOperations target;
+  target.AppendTranslate({100.f, gfx::LengthUnit::kNumber}, {}, {});
+  ApplyTransformTransition(self.ui, {}, target);
+  CALayer* layer = self.ui.view.layer;
+  NSString* const key = @"transition-transform";
+  CAAnimation* running = [layer animationForKey:key];
+  XCTAssertNotNil(running);
+  OCMStub([self.events sendAnimationEvent:self.ui
+                                eventName:@"transitioncancel"
+                              eventParams:[OCMArg any]]);
+  DetachTransition(self.ui, 1, Snapshot::Capture::kTimelineWithHold);
+  XCTAssertNotNil([layer animationForKey:key]);
+
+  const auto stop = [&](Command type) {
+    gfx::PlatformAnimationCommand command;
+    command.kind = gfx::AnimationKind::kTransition;
+    command.type = type;
+    command.animation_id = 1;
+    command.generation = 1;
+    Apply(self.ui, std::move(command));
+  };
+  stop(Command::kDetach);
+  XCTAssertNil([layer animationForKey:key]);
+  OCMVerify(never(), [self.events sendAnimationEvent:self.ui
+                                           eventName:@"transitioncancel"
+                                         eventParams:[OCMArg any]]);
+  stop(Command::kCancel);
+  stop(Command::kCancel);
+  [running.delegate animationDidStop:running finished:NO];
+  OCMVerify(times(1), [self.events sendAnimationEvent:self.ui
+                                            eventName:@"transitioncancel"
+                                          eventParams:[OCMArg any]]);
+}
+
 - (void)testOpacityTransitionRetargetsBeforeFirstFrameAndCancels {
   auto command = OpacityCommand();
   command.kind = gfx::AnimationKind::kTransition;
