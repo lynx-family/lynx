@@ -218,6 +218,10 @@ thread_local StyleResolver::MatchedVector<const StyleMap*>
 thread_local size_t StyleResolver::matched_host_normal_count_ = 0;
 thread_local StyleResolver::MatchedVector<const CSSVariableMap*>
     StyleResolver::matched_variable_map;
+thread_local StyleResolver::MatchedVector<const CSSVariableMap*>
+    StyleResolver::matched_important_variables;
+thread_local StyleResolver::MatchedVector<const CSSVariableMap*>
+    StyleResolver::matched_host_important_variables;
 
 Element* StyleResolver::element() const {
 #pragma GCC diagnostic push
@@ -707,6 +711,20 @@ void StyleResolver::ResolvePseudoElement(PseudoState pseudo_state,
   element->PrepareOrUpdatePseudoElement(pseudo_state, result);
 }
 
+template <typename Visitor>
+void StyleResolver::ForEachImportantVariable(const AttributeHolder& holder,
+                                             Visitor&& visitor) {
+  for (const auto* vars : matched_important_variables) {
+    for (const auto& [name, value] : *vars) {
+      visitor(name, value, !holder.IsInlineVariableImportant(name));
+    }
+  }
+  // Inner important declarations outrank even an inline important declaration.
+  for (const auto* vars : matched_host_important_variables) {
+    for (const auto& [name, value] : *vars) visitor(name, value, true);
+  }
+}
+
 void StyleResolver::DidCollectMatchedRules(AttributeHolder* holder,
                                            StyleMap& result,
                                            StyleMap& important_result,
@@ -745,8 +763,21 @@ void StyleResolver::DidCollectMatchedRules(AttributeHolder* holder,
     // are empty, no difference check is needed.
     if (tls_matched_variable_map.empty() &&
         holder->css_variables_map().empty()) {
+      holder->UpdateVariableOverrides({}, changed_css_vars);
       return;
     }
+
+    base::LinearFlatSet<base::String> overrides;
+    auto cascade = [&](auto&& apply) {
+      for (const auto* vars : tls_matched_variable_map) {
+        for (const auto& [name, value] : *vars) apply(name, value);
+      }
+      ForEachImportantVariable(*holder, [&](const auto& name, const auto& value,
+                                            bool overrides_inline) {
+        apply(name, value);
+        if (overrides_inline) overrides.insert(name);
+      });
+    };
 
     // When CSSInlineVariables is enabled, use bulk update for better
     // performance and proper invalidation handling.
@@ -760,24 +791,23 @@ void StyleResolver::DidCollectMatchedRules(AttributeHolder* holder,
       }
       CSSVariableMap merged_vars;
       merged_vars.reserve(reserve_count);
-      for (auto variable_ptr : tls_matched_variable_map) {
-        for (const auto& [key, value] : *variable_ptr) {
-          merged_vars.insert_or_assign(key, value);
-        }
-      }
+      cascade([&](const auto& key, const auto& value) {
+        merged_vars.insert_or_assign(key, value);
+      });
       holder->UpdateCSSVariable(std::move(merged_vars), changed_css_vars);
     } else {
       // Legacy path: update variables one at a time
       // Note: Removal handling is only properly supported in the new bulk
       // update path with CSSInlineVariablesEnabled(). Legacy mode will be
       // deprecated.
-      for (auto variable_ptr : tls_matched_variable_map) {
-        for (const auto& [key, value] : *variable_ptr) {
-          holder->UpdateCSSVariable(key, value, changed_css_vars);
-        }
-      }
+      cascade([&](const auto& key, const auto& value) {
+        holder->UpdateCSSVariable(key, value, changed_css_vars);
+      });
     }
+    holder->UpdateVariableOverrides(std::move(overrides), changed_css_vars);
     tls_matched_variable_map.clear();
+    matched_important_variables.clear();
+    matched_host_important_variables.clear();
   }
 }
 
@@ -832,13 +862,20 @@ void StyleResolver::MergeHostImportantStyles(StyleMap& result) {
   matched_host_important_style_map.clear();
 }
 
-void StyleResolver::MergeToken(
-    CSSParseToken* token, MatchedVector<const StyleMap*>& important_styles) {
+void StyleResolver::ImportantDeclarations::Append(CSSParseToken& token) {
+  AppendMatchedStyle(token.GetImportantAttributes(), styles);
+  if (const auto* vars = token.GetImportantStyleVariables()) {
+    variables.emplace_back(vars);
+  }
+}
+
+void StyleResolver::MergeToken(CSSParseToken* token,
+                               ImportantDeclarations important) {
   if (!token) {
     return;
   }
   AppendMatchedStyle(token->GetAttributes(), matched_style_map);
-  AppendMatchedStyle(token->GetImportantAttributes(), important_styles);
+  important.Append(*token);
   SetCSSVariableToNode(token->GetStyleVariables());
 }
 
@@ -957,9 +994,9 @@ StyleResolver::BuildMediaQueryEvaluator(ElementManager* element_manager,
   return std::make_unique<css::MediaQueryEvaluator>(values);
 }
 
-void StyleResolver::GetCSSStyleNew(
-    AttributeHolder* node, CSSFragment* style_sheet,
-    MatchedVector<const StyleMap*>& important_styles) {
+void StyleResolver::GetCSSStyleNew(AttributeHolder* node,
+                                   CSSFragment* style_sheet,
+                                   ImportantDeclarations important) {
   const uint8_t flags = GetFeatureFlags(style_sheet);
   std::unique_ptr<css::MediaQueryEvaluator> media_query_evaluator;
   if (flags & css::RuleSet::kHasMediaQuery) {
@@ -999,7 +1036,7 @@ void StyleResolver::GetCSSStyleNew(
       for (auto it = group_begin; it != group_end; ++it) {
         if (it->Data()->Rule()->Token() != nullptr) {
           auto* token = it->Data()->Rule()->Token().get();
-          AppendMatchedStyle(token->GetImportantAttributes(), important_styles);
+          important.Append(*token);
         }
       }
       group_end = group_begin;
@@ -1008,7 +1045,7 @@ void StyleResolver::GetCSSStyleNew(
     for (const auto& matched : matched_rules) {
       if (matched.Data()->Rule()->Token() != nullptr) {
         auto* token = matched.Data()->Rule()->Token().get();
-        MergeToken(token, important_styles);
+        MergeToken(token, important);
       }
     }
   }
@@ -1840,6 +1877,8 @@ void StyleResolver::CollectMatchedRules(CSSFragment* style_sheet) {
   matched_style_map.clear();
   matched_important_style_map.clear();
   matched_host_important_style_map.clear();
+  matched_important_variables.clear();
+  matched_host_important_variables.clear();
   matched_variable_map.clear();
 
   CollectRulesFromScopes(current_element->data_model(), style_sheet,
@@ -1853,12 +1892,16 @@ void StyleResolver::CollectRulesFromScopes(AttributeHolder* node,
   // come first for normal properties, but after even inline !important for
   // important properties. Each scope sorts its own rules independently.
   if (host_fragment) {
-    GetCSSStyleNew(node, host_fragment, matched_host_important_style_map);
+    GetCSSStyleNew(
+        node, host_fragment,
+        {matched_host_important_style_map, matched_host_important_variables});
   }
   matched_host_normal_count_ = host_fragment ? matched_style_map.size() : 0;
   if (containing) {
     if (containing->enable_css_selector()) {
-      GetCSSStyleNew(node, containing, matched_important_style_map);
+      GetCSSStyleNew(
+          node, containing,
+          {matched_important_style_map, matched_important_variables});
     } else {
       GetCSSStyleForFiber(element(), containing);
     }
@@ -1935,6 +1978,19 @@ void StyleResolver::CollectStaticStyleInputs(
   }
   CollectInlineCustomProperties(new_style);
   CollectHolderCustomProperties(new_style);
+  if (!matched_important_variables.empty() ||
+      !matched_host_important_variables.empty()) {
+    const auto& configs = manager()->GetCSSParserConfigs();
+    ForEachImportantVariable(
+        *current_element->data_model(),
+        [&](const auto& name, const auto& value, bool overrides_inline) {
+          if (overrides_inline) {
+            CSSStringParser parser{
+                value.c_str(), static_cast<uint32_t>(value.length()), configs};
+            new_style.SetCustomProperty(name, parser.ParseVariable());
+          }
+        });
+  }
 }
 
 void StyleResolver::FinalizeCustomProperties(
@@ -2220,6 +2276,8 @@ void StyleResolver::ApplyCascadingAffectingProperties(
     matched_style_map.clear();
     matched_important_style_map.clear();
     matched_host_important_style_map.clear();
+    matched_important_variables.clear();
+    matched_host_important_variables.clear();
     matched_variable_map.clear();
   }
 }

@@ -169,8 +169,13 @@ class StyleResolver {
   Element* element() const;
   ElementManager* manager() const;
 
+  struct ImportantDeclarations {
+    MatchedVector<const StyleMap*>& styles;
+    MatchedVector<const CSSVariableMap*>& variables;
+    void Append(CSSParseToken& token);
+  };
   void GetCSSStyleNew(AttributeHolder* node, CSSFragment* style_sheet,
-                      MatchedVector<const StyleMap*>& important_styles);
+                      ImportantDeclarations important);
   void CollectRulesFromScopes(AttributeHolder* node, CSSFragment* containing,
                               CSSFragment* host_fragment);
   enum class HostAnimationNamePriority { kNone, kNormal, kImportant };
@@ -188,9 +193,12 @@ class StyleResolver {
 
   void SetCSSVariableToNode(const CSSVariableMap& matched);
 
-  void MergeToken(CSSParseToken* token,
-                  MatchedVector<const StyleMap*>& important_styles =
-                      matched_important_style_map);
+  void MergeToken(CSSParseToken* token, ImportantDeclarations important = {
+                                            matched_important_style_map,
+                                            matched_important_variables});
+  template <typename Visitor>
+  static void ForEachImportantVariable(const AttributeHolder& holder,
+                                       Visitor&& visitor);
 
   void GetCSSByRule(CSSSheet::SheetType type, CSSFragment* style_sheet,
                     AttributeHolder* node, const std::string& rule);
@@ -253,6 +261,10 @@ class StyleResolver {
   static thread_local MatchedVector<const StyleMap*>
       matched_host_important_style_map;
   static thread_local MatchedVector<const CSSVariableMap*> matched_variable_map;
+  static thread_local MatchedVector<const CSSVariableMap*>
+      matched_important_variables;
+  static thread_local MatchedVector<const CSSVariableMap*>
+      matched_host_important_variables;
 
   struct NewPipelineCollectedStyleInputs {
     StyleMap matched_styles;

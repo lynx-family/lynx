@@ -161,7 +161,7 @@ bool AttributeHolder::ContainsSelector(const std::string& selector) const {
 
 void AttributeHolder::UpdateCSSVariableFromSetProperty(
     const base::String& key, const base::String& value) {
-  css_variables_->css_variables_from_js_[key] = value;
+  UpdateCSSInlineVariables(key, value);
   OnStyleChange();
 }
 
@@ -188,6 +188,28 @@ void AttributeHolder::UpdateCSSVariable(CSSVariableMap new_matched_vars,
   current_map = std::move(new_matched_vars);
 }
 
+void AttributeHolder::UpdateVariableOverrides(
+    base::LinearFlatSet<base::String> keys, CSSVariableMap* changed_css_vars) {
+  if (keys.empty() && (!css_variables_.has_value() ||
+                       css_variables_->override_inline_variables_.empty()))
+    return;
+  auto& vars = *css_variables_;
+  if (changed_css_vars) {
+    // A priority-only change can unmask an inline value even when the sheet's
+    // value is unchanged. Report the new winner to inherited consumers.
+    for (const auto& [name, value] : vars.css_variables_from_js_) {
+      const bool matched_wins = keys.count(name);
+      if (matched_wins !=
+          static_cast<bool>(vars.override_inline_variables_.count(name))) {
+        changed_css_vars->insert_or_assign(
+            name,
+            matched_wins ? vars.css_variables_.find(name)->second : value);
+      }
+    }
+  }
+  vars.override_inline_variables_ = std::move(keys);
+}
+
 void AttributeHolder::MergeWithCSSVariables(
     lepus::Value& css_variable_updated) {
   if (css_variables_.has_value() && css_variable_updated.IsTable()) {
@@ -199,7 +221,8 @@ void AttributeHolder::MergeWithCSSVariables(
     auto& css_variable_updated_table = *css_variable_updated.Table();
     for (auto& pair : css_variable_updated_table) {
       auto it = css_variables_->css_variables_from_js_.find(pair.first);
-      if (it != css_variables_->css_variables_from_js_.end()) {
+      if (it != css_variables_->css_variables_from_js_.end() &&
+          !MatchedVariableOverridesInline(pair.first)) {
         pair.second.SetString(it->second);
         continue;
       }
@@ -218,7 +241,8 @@ base::String AttributeHolder::GetCSSVariableValue(
   while (base != nullptr) {
     if (base->css_variables_.has_value()) {
       auto it = base->css_variables_->css_variables_from_js_.find(key);
-      if (it != base->css_variables_->css_variables_from_js_.end()) {
+      if (it != base->css_variables_->css_variables_from_js_.end() &&
+          !base->MatchedVariableOverridesInline(key)) {
         return it->second;
       }
       it = base->css_variables_->css_variables_.find(key);
