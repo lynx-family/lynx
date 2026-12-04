@@ -102,6 +102,12 @@ targets({
         "coverage": True,
         "enable_parallel": True,
     },
+    "harmony_ui_exposure_unittests_exec": {
+        "cwd": ".",
+        "owners": ["luochangan.adrian"],
+        "coverage": True,
+        "enable_parallel": True,
+    },
     "create_view_scheduler_unittest_exec": {
         "cwd": ".",
         "owners":["renzhongyue"],
