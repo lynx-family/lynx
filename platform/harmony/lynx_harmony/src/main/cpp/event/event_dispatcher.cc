@@ -22,7 +22,6 @@
 #include "core/renderer/dom/fragment/event/platform_event_target_helper.h"
 #include "core/renderer/ui_wrapper/painting/native_painting_context_platform_ref.h"
 #include "core/renderer/utils/devtool_lifecycle.h"
-#include "core/renderer/utils/lynx_env.h"
 #include "core/runtime/common/lynx_console_helper.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/event/event_emitter.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/event/touch_event.h"
@@ -295,18 +294,15 @@ GestureReceiver EventDispatcher::velocity_tracker_pan_receiver_callback_ =
 
 GestureInterrupter EventDispatcher::event_gesture_interrupter_callback_ =
     [](ArkUI_GestureInterruptInfo* info) -> ArkUI_GestureInterruptResult {
-  EventDispatcher* event_dispatcher =
-      NodeManager::Instance().GetEventDispatcher();
-  if (LynxEnv::GetInstance().EnableHarmonyGestureInterrupterUserData() &&
-      OH_GetSdkApiVersion() >= kGestureInterrupterUserDataSupportVersion) {
-    void* func = GestureInterrupterGetUserDataFuncHandle();
-    if (func != nullptr) {
-      using OhGetUserData = void* (*)(ArkUI_GestureInterruptInfo*);
-      // A null dispatcher marks an invalid callback; do not fall back to
-      // another page's dispatcher after the original dispatcher is destroyed.
-      event_dispatcher = EventDispatcher::ResolveDispatcherFromGestureUserData(
-          reinterpret_cast<OhGetUserData>(func)(info));
-    }
+  EventDispatcher* event_dispatcher;
+  if (void* func = GestureInterrupterGetUserDataFuncHandle()) {
+    using OhGetUserData = void* (*)(ArkUI_GestureInterruptInfo*);
+    // A null dispatcher marks an invalid callback; do not fall back to
+    // another page's dispatcher after the original dispatcher is destroyed.
+    event_dispatcher = EventDispatcher::ResolveDispatcherFromGestureUserData(
+        reinterpret_cast<OhGetUserData>(func)(info));
+  } else {
+    event_dispatcher = NodeManager::Instance().GetEventDispatcher();
   }
   if (!event_dispatcher) {
     return GESTURE_INTERRUPT_RESULT_REJECT;

@@ -628,10 +628,6 @@ bool LynxEnv::EnableImageLoadSVG() {
   return GetBoolEnv(Key::ENABLE_IMAGE_LOAD_SVG, true);
 }
 
-bool LynxEnv::EnableHarmonyGestureInterrupterUserData() {
-  return GetBoolEnv(Key::ENABLE_HARMONY_GESTURE_INTERRUPTER_USER_DATA, false);
-}
-
 bool LynxEnv::EnableHarmonyTextCustomEmoji() {
   return GetBoolEnv(Key::ENABLE_HARMONY_TEXT_CUSTOM_EMOJI, true);
 }
