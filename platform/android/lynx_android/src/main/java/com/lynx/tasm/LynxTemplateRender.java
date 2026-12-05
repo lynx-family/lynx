@@ -4058,7 +4058,7 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
     facade.setCallback(callback);
     facade.setSize(bundle.getTemplateSize());
     if (mDevTool != null) {
-      mDevTool.attachToDebugBridge(url);
+      mDevTool.attachToDebugBridgeIfNeeded(url);
     }
     PageConfig.attachPageConfig(bundle.getPageConfig(), mLynxContext, mLynxUIRender);
     timingOption.markTiming(TimingConstants.FFI_START);

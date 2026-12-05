@@ -305,6 +305,15 @@ public class LynxDevtool {
     }
   }
 
+  /** @hide */
+  public void attachToDebugBridgeIfNeeded(String url) {
+    LynxBaseInspectorController owner = mOwner;
+    if (owner != null && !owner.isDebugBridgeReady()) {
+      attachToDebugBridge(url);
+    }
+  }
+  /** @endhide */ // cspell:ignore endhide
+
   public void onPageUpdate() {
     if (mOwner != null) {
       mOwner.onPageUpdate();
