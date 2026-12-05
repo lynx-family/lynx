@@ -44,6 +44,17 @@ class CSSParseToken : public fml::RefCountedThreadSafeStorage {
 
   void SetStyleVariables(CSSVariableMap&& vars) {
     style_variables_ = std::move(vars);
+    important_style_variables_.reset();
+  }
+
+  void SetStyleVariable(base::String name, base::String value, bool important);
+  void ParseStyleVariable(base::String name, base::String declaration);
+  const CSSVariableMap* GetImportantStyleVariables() const {
+    return important_style_variables_.get();
+  }
+  bool IsStyleVariableImportant(const base::String& name) const {
+    return important_style_variables_ &&
+           important_style_variables_->count(name);
   }
 
   void SetAttribute(CSSPropertyID id, const CSSValue& value) {
@@ -88,7 +99,10 @@ class CSSParseToken : public fml::RefCountedThreadSafeStorage {
   RawStyleMap raw_attributes_;
   StyleMap important_attributes_;
   RawStyleMap raw_important_attributes_;
+  // All winning declarations in this block, with the annotation removed.
   CSSVariableMap style_variables_;
+  // Only important declarations need to be replayed at important priority.
+  std::unique_ptr<CSSVariableMap> important_style_variables_;
   CSSParserConfigs parser_configs_;
 
  private:
