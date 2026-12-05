@@ -4,6 +4,7 @@
 
 #include "clay/ui/painter/gradient.h"
 
+#include <cmath>
 #include <optional>
 #include <string>
 
@@ -16,32 +17,52 @@ namespace clay {
 namespace utils = attribute_utils;
 
 namespace {
-// These values are defined in Lynx
-constexpr int kPositionTypeNumber = 2;
-constexpr int kPositionTypePercent = 11;
-
-template <typename T>
-void SetColorAndStop(const clay::Value::Array& color_array,
-                     const clay::Value::Array& position_array, T& gradient) {
-  // colors:
-  for (size_t j = 0; j < color_array.size(); j++) {
-    gradient.colors[j] = utils::GetUint(color_array[j]);
+bool ReadStops(const Value::Array& colors, const Value::Array& positions,
+               bool conic, Gradient::ColorAndStops& stops) {
+  FML_DCHECK(positions.empty() || positions.size() == colors.size());
+  const bool doubled = conic && !positions.empty();
+  const size_t count = colors.size() * (doubled ? 2 : 1);
+  if (count < 2) {
+    return false;
   }
-  // positions (maybe empty):
-  for (size_t j = 0; j < position_array.size(); j++) {
-    float value = utils::GetNum(position_array[j]) / 100;
-    auto type = kPositionTypePercent;
-    if (type == kPositionTypeNumber) {
-      gradient.position_types[j] = ClayGradientPositionType::kNumber;
-    } else {
-      FML_DCHECK(type == kPositionTypePercent);
-      gradient.position_types[j] = ClayGradientPositionType::kPercent;
+  // Flat conic positions historically leave the second half transparent.
+  stops.assign(count, {{0.f, GradientPositionType::kPercent}, Color(0u)});
+  const bool pairs = doubled && positions.front().IsArray();
+  if (pairs) {
+    for (size_t i = 0; i < colors.size(); ++i) {
+      const auto color = utils::GetUint(colors[i]);
+      stops[2 * i].second = stops[2 * i + 1].second = Color(color);
     }
-    gradient.positions[j] = value;
+  } else {
+    for (size_t i = 0; i < colors.size(); ++i) {
+      stops[i].second = Color(utils::GetUint(colors[i]));
+    }
   }
-  if (position_array.size() > 0) {
-    FML_DCHECK(position_array.size() == color_array.size());
+  if (positions.size() != colors.size()) {
+    const float step = 1.f / (count - 1);
+    float at = 0.f;
+    for (auto& stop : stops) {
+      stop.first = {at, GradientPositionType::kPercent};
+      at += step;
+    }
+    stops.back().first.value = 1.f;
+  } else if (pairs) {
+    for (size_t i = 0; i < positions.size(); ++i) {
+      const auto& angles = utils::GetArray(positions[i]);
+      FML_DCHECK(angles.size() == 2);
+      for (size_t j = 0; j < 2; ++j) {
+        stops[2 * i + j].first = {
+            static_cast<float>(utils::GetDouble(angles[j])),
+            GradientPositionType::kNumber};
+      }
+    }
+  } else {
+    for (size_t i = 0; i < positions.size(); ++i) {
+      stops[i].first = {static_cast<float>(utils::GetNum(positions[i]) / 100),
+                        GradientPositionType::kPercent};
+    }
   }
+  return true;
 }
 
 }  // namespace
@@ -52,25 +73,18 @@ Gradient::Gradient() : type_(GradientType::kNotSet) {}
 std::optional<Gradient> Gradient::CreateLinear(
     const clay::Value::Array& linear_array) {
   FML_DCHECK(linear_array.size() > 0);
-  ClayLinearGradient gradient;
-  // degree:
-  gradient.degree = utils::GetDouble(linear_array[0]);
-  std::vector<unsigned int> colors(utils::GetArray(linear_array[1]).size());
-  std::vector<float> positions(utils::GetArray(linear_array[2]).size());
-  std::vector<ClayGradientPositionType> types(
-      utils::GetArray(linear_array[2]).size());
-  gradient.colors = colors.data();
-  gradient.colors_length = colors.size();
-  gradient.positions = positions.data();
-  gradient.positions_length = positions.size();
-  gradient.position_types = types.data();
-  SetColorAndStop(utils::GetArray(linear_array[1]),
-                  utils::GetArray(linear_array[2]), gradient);
-  auto result = CreateLinear(gradient);
-  if (result.has_value() && linear_array.size() > 3) {
-    result->direction_ =
-        static_cast<LinearGradientDirection>(utils::GetInt(linear_array[3]));
+  std::optional<Gradient> result(std::in_place);
+  if (!ReadStops(utils::GetArray(linear_array[1]),
+                 utils::GetArray(linear_array[2]), false,
+                 result->position_colors_)) {
+    return std::nullopt;
   }
+  result->type_ = GradientType::kLinear;
+  result->angle_ = utils::GetDouble(linear_array[0]) / 180.0 * M_PI;
+  result->direction_ =
+      linear_array.size() > 3
+          ? static_cast<LinearGradientDirection>(utils::GetInt(linear_array[3]))
+          : LinearGradientDirection::kAngle;
   return result;
 }
 
@@ -78,47 +92,40 @@ std::optional<Gradient> Gradient::CreateLinear(
 std::optional<Gradient> Gradient::CreateRadial(
     const clay::Value::Array& radial_array) {
   FML_DCHECK(radial_array.size() > 0);
-  ClayRadialGradient gradient;
+  std::optional<Gradient> result(std::in_place);
+  if (!ReadStops(utils::GetArray(radial_array[1]),
+                 utils::GetArray(radial_array[2]), false,
+                 result->position_colors_)) {
+    return std::nullopt;
+  }
+  result->type_ = GradientType::kRadial;
   auto& shape_size_position = utils::GetArray(radial_array[0]);
   // shape type and size:
-  gradient.shape_type = static_cast<ClayRadialGradientShapeType>(
-      utils::GetInt(shape_size_position[0]));
-  gradient.shape_size = static_cast<ClayRadialGradientSizeType>(
-      utils::GetInt(shape_size_position[1]));
+  result->radial_shape_ =
+      static_cast<RadialShapeType>(utils::GetInt(shape_size_position[0]));
+  result->extent_ =
+      static_cast<RadialGradientExtent>(utils::GetInt(shape_size_position[1]));
   // [x-position-type, x-position, y-position-type y-position]:
-  gradient.center_x = static_cast<ClayRadialGradientCenterType>(
-      utils::GetInt(shape_size_position[2]));
-  gradient.center_x_value =
+  result->center_.center_x =
+      static_cast<RadialCenterType>(utils::GetInt(shape_size_position[2]));
+  result->center_.center_x_value =
       static_cast<float>(utils::GetDouble(shape_size_position[3]));
-  gradient.center_y = static_cast<ClayRadialGradientCenterType>(
-      utils::GetInt(shape_size_position[4]));
-  gradient.center_y_value =
+  result->center_.center_y =
+      static_cast<RadialCenterType>(utils::GetInt(shape_size_position[4]));
+  result->center_.center_y_value =
       static_cast<float>(utils::GetDouble(shape_size_position[5]));
   // For length value: [x_pattern, x_value, y_pattern, y_value]
-  if (gradient.shape_size == ClayRadialGradientSizeType::kLength) {
-    gradient.length_x =
+  if (result->extent_ == RadialGradientExtent::kLength) {
+    result->length_x_.value =
         static_cast<float>(utils::GetDouble(shape_size_position[10]));
-    gradient.length_x_unit = static_cast<ClayPlatformLengthUnit>(
-        utils::GetInt(shape_size_position[11]));
-    gradient.length_y =
+    result->length_x_.type =
+        static_cast<GradientLengthType>(utils::GetInt(shape_size_position[11]));
+    result->length_y_.value =
         static_cast<float>(utils::GetDouble(shape_size_position[12]));
-    gradient.length_y_unit = static_cast<ClayPlatformLengthUnit>(
-        utils::GetInt(shape_size_position[13]));
+    result->length_y_.type =
+        static_cast<GradientLengthType>(utils::GetInt(shape_size_position[13]));
   }
-  // colors:
-  std::vector<unsigned int> colors(utils::GetArray(radial_array[1]).size());
-  // positions
-  std::vector<float> positions(utils::GetArray(radial_array[2]).size());
-  std::vector<ClayGradientPositionType> types(
-      utils::GetArray(radial_array[2]).size());
-  gradient.colors = colors.data();
-  gradient.colors_length = colors.size();
-  gradient.positions = positions.data();
-  gradient.positions_length = positions.size();
-  gradient.position_types = types.data();
-  SetColorAndStop(utils::GetArray(radial_array[1]),
-                  utils::GetArray(radial_array[2]), gradient);
-  return CreateRadial(gradient);
+  return result;
 }
 
 /**
@@ -135,49 +142,25 @@ std::optional<Gradient> Gradient::CreateRadial(
 std::optional<Gradient> Gradient::CreateConic(
     const clay::Value::Array& conic_array) {
   FML_DCHECK(conic_array.size() > 0);
-  ClayConicGradient gradient;
-  gradient.start_angle = utils::GetDouble(conic_array[0]);
+  std::optional<Gradient> result(std::in_place);
+  if (!ReadStops(utils::GetArray(conic_array[2]),
+                 utils::GetArray(conic_array[3]), true,
+                 result->position_colors_)) {
+    return std::nullopt;
+  }
+  result->type_ = GradientType::kConic;
+  result->start_angle_ = utils::GetDouble(conic_array[0]);
+  result->end_angle_ = 360.f;
   auto& center_array = utils::GetArray(conic_array[1]);
-  gradient.center_x = static_cast<float>(utils::GetDouble(center_array[0]));
-  gradient.x_is_percent = static_cast<bool>(utils::GetInt(center_array[1]));
-  gradient.center_y = static_cast<float>(utils::GetDouble(center_array[2]));
-  gradient.y_is_percent = static_cast<bool>(utils::GetInt(center_array[3]));
-  auto& color_array = utils::GetArray(conic_array[2]);
-  auto& position_array = utils::GetArray(conic_array[3]);
-  bool angle_pair = false;
-  int factor = 1;
-  if (!position_array
-           .empty()) {  // Check if the position array is a angle-pair array
-    angle_pair = position_array[0].IsArray();
-    factor = 2;
-  }
-  std::vector<unsigned int> colors(color_array.size() * factor);
-  std::vector<float> positions(position_array.size() * factor);
-  std::vector<ClayGradientPositionType> types(position_array.size() * factor);
-  gradient.colors = colors.data();
-  gradient.colors_length = colors.size();
-  gradient.positions = positions.data();
-  gradient.positions_length = positions.size();
-  gradient.position_types = types.data();
-  if (angle_pair) {
-    // Flatten angle-pair array to angle pair, and also transform color array.
-    FML_DCHECK(color_array.size() == position_array.size());
-    for (size_t i = 0; i < color_array.size(); i++) {
-      gradient.colors[i * 2] = utils::GetUint(color_array[i]);
-      gradient.colors[i * 2 + 1] = utils::GetUint(color_array[i]);
-    }
-    for (size_t i = 0; i < position_array.size(); i++) {
-      auto& angles = utils::GetArray(position_array[i]);
-      FML_DCHECK(angles.size() == 2);
-      gradient.positions[i * 2] = utils::GetDouble(angles[0]);
-      gradient.positions[i * 2 + 1] = utils::GetDouble(angles[1]);
-      gradient.position_types[i * 2] = ClayGradientPositionType::kNumber;
-      gradient.position_types[i * 2 + 1] = ClayGradientPositionType::kNumber;
-    }
-  } else {
-    SetColorAndStop(color_array, position_array, gradient);
-  }
-  return CreateConic(gradient);
+  auto center = [&](size_t i) {
+    return GradientPosition{
+        static_cast<float>(utils::GetDouble(center_array[i])),
+        utils::GetInt(center_array[i + 1]) ? GradientPositionType::kPercent
+                                           : GradientPositionType::kNumber};
+  };
+  result->conic_center_x_ = center(0);
+  result->conic_center_y_ = center(2);
+  return result;
 }
 
 // static

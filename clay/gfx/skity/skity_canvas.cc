@@ -16,10 +16,7 @@ int SkityCanvas::Save() { return canvas_->Save(); }
 void SkityCanvas::Restore() { canvas_->Restore(); }
 
 int SkityCanvas::SaveLayer(const skity::Rect& bounds, const Paint* paint) {
-  skity::Paint skity_paint;
-  if (paint) {
-    skity_paint = paint->gr_object();
-  }
+  auto skity_paint = paint ? paint->gr_object() : skity::Paint();
   return canvas_->SaveLayer(bounds, skity_paint);
 }
 
@@ -145,10 +142,7 @@ void SkityCanvas::DrawImage(const GraphicsImage* image, float x, float y,
 
   skity::Rect rect =
       skity::Rect::MakeLTRB(x, y, x + image->width(), y + image->height());
-  skity::Paint skity_paint;
-  if (paint) {
-    skity_paint = paint->gr_object();
-  }
+  auto skity_paint = paint ? paint->gr_object() : skity::Paint();
   auto skity_image = image->gr_image();
   has_lazy_image_ |= image->IsLazyImage();
   canvas_->DrawImage(
@@ -168,10 +162,7 @@ void SkityCanvas::DrawImageRect(const GraphicsImage* image,
   FML_DCHECK(image);
   FML_DCHECK(image->IsLazyImage() || image->isTextureBacked());
 
-  skity::Paint skity_paint;
-  if (paint) {
-    skity_paint = paint->gr_object();
-  }
+  auto skity_paint = paint ? paint->gr_object() : skity::Paint();
   skity::SamplingOptions skity_sampling_options(
       static_cast<skity::FilterMode>(sampling.filter),
       static_cast<skity::MipmapMode>(sampling.mipmap));
@@ -255,7 +246,7 @@ void SkityCanvas::RecordDynamicOpOffset(const Paint& paint) {
 
 SkityRecorderCanvas::SkityRecorderCanvas(const skity::Rect& bounds,
                                          fml::RefPtr<GPUUnrefQueue> unref_queue)
-    : unref_queue_(unref_queue),
+    : unref_queue_(std::move(unref_queue)),
       picture_recorder_(std::make_unique<skity::PictureRecorder>()) {
   skity::DisplayListBuildOptions options;
   options.build_rtree = true;
