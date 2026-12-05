@@ -24,6 +24,12 @@ interface LynxMapLatLngResult {
   latLng: LynxMapLatLng;
 }
 
+interface LynxMapMethodRequest {
+  method: string;
+  params: Record<string, Object>;
+  callback: (code: number, res: Object) => void;
+}
+
 @ObservedV2
 class LynxMapParams {
   @Trace mapView?: LynxAbstractMapView;
@@ -52,6 +58,9 @@ export class LynxUIMap extends UIGroup implements ILynxMapViewListener {
   readonly builder: WrappedBuilder<[UIBase]> = wrapBuilder<[UIBase]>(buildMap);
   private initParams: LynxMapInitParams = new LynxMapInitParams();
   private nodeReadyScales: number[] = [];
+  private pendingMapMethods: LynxMapMethodRequest[] = [];
+  private replayingMapMethods: boolean = false;
+  private mapLoadFailed: boolean = false;
   private initialized: boolean = false;
   private ready: boolean = false;
   private disposed: boolean = false;
@@ -175,6 +184,8 @@ export class LynxUIMap extends UIGroup implements ILynxMapViewListener {
       return;
     }
     this.ready = true;
+    this.mapLoadFailed = false;
+    this.replayPendingMapMethods();
     for (const child of this.children) {
       const marker = UIBase.getUIFromNativeContent(child);
       if (marker instanceof LynxUIMapMarker) {
@@ -195,6 +206,10 @@ export class LynxUIMap extends UIGroup implements ILynxMapViewListener {
 
   onMapError(message: string, code: number = 1): void {
     LLog.e('LynxUIMap', message);
+    if (!this.ready) {
+      this.mapLoadFailed = true;
+      this.failPendingMapMethods(message);
+    }
     this.onMapEvent('error', { errCode: code, errMsg: message } as LynxMapErrorEvent);
   }
 
@@ -222,7 +237,13 @@ export class LynxUIMap extends UIGroup implements ILynxMapViewListener {
       'fitPoints', 'setAnchor', 'latLngToPx', 'pxToLatLng'].indexOf(method) < 0) {
       return super.invokeMethod(method, params, callback);
     }
-    this.invokeMapMethod(method, params as Record<string, Object>, callback);
+    const methodParams = params as Record<string, Object>;
+    if (!this.disposed && !this.mapLoadFailed &&
+      (!this.ready || !this.mapParams.mapView || this.replayingMapMethods)) {
+      this.pendingMapMethods.push({ method: method, params: methodParams, callback: callback });
+    } else {
+      this.invokeMapMethod(method, methodParams, callback);
+    }
     return true;
   }
 
@@ -356,6 +377,32 @@ export class LynxUIMap extends UIGroup implements ILynxMapViewListener {
     }
   }
 
+  private async replayPendingMapMethods(): Promise<void> {
+    if (this.replayingMapMethods) {
+      return;
+    }
+    this.replayingMapMethods = true;
+    try {
+      while (!this.disposed && this.ready && this.mapParams.mapView && this.pendingMapMethods.length > 0) {
+        const request = this.pendingMapMethods.shift();
+        if (!request) {
+          break;
+        }
+        await this.invokeMapMethod(request.method, request.params, request.callback);
+      }
+    } finally {
+      this.replayingMapMethods = false;
+    }
+  }
+
+  private failPendingMapMethods(message: string): void {
+    const pendingMethods = this.pendingMapMethods;
+    this.pendingMapMethods = [];
+    for (const request of pendingMethods) {
+      request.callback(LynxUIMethodConstants.INVALID_STATE_ERROR, this.methodError(message));
+    }
+  }
+
   private methodError(message: string): LynxMapMethodError {
     return { message: message };
   }
@@ -391,6 +438,7 @@ export class LynxUIMap extends UIGroup implements ILynxMapViewListener {
     }
     this.disposed = true;
     this.nodeReadyScales = [];
+    this.failPendingMapMethods('map is no longer available');
     this.onMapUnavailable();
     this.mapParams.mapView?.destroy();
     this.mapParams.mapView = undefined;
