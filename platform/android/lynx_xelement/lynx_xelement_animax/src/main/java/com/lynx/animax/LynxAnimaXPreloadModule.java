@@ -298,6 +298,11 @@ public final class LynxAnimaXPreloadModule
   }
 
   @Override
+  public boolean renewCompositionReceiver(AnimaXPlayer player) {
+    return player.renewCompositionReceiver();
+  }
+
+  @Override
   public synchronized boolean attachPlayer(AnimaXPlayer player) {
     UIThreadUtils.assertOnUiThread();
     if (mDestroyed || mRuntime == null || !LynxAnimaX.inst().hasInitialized()) {

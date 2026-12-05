@@ -50,6 +50,7 @@ static NSString *const DisplayModeAuto = @"auto";
 + (void)setCompositionMode:(BOOL)enabled forPlayer:(AnimaXPlayer *)player;
 + (NSDictionary *)compositionReceiverInfoForPlayer:(AnimaXPlayer *)player;
 + (void)cancelPendingCompositionBindingForPlayer:(AnimaXPlayer *)player;
++ (BOOL)renewCompositionReceiverForPlayer:(AnimaXPlayer *)player;
 - (void)ensureReady:(void (^)(BOOL))callback;
 - (BOOL)attachCompositionPlayer:(AnimaXPlayer *)player;
 @end
@@ -141,6 +142,8 @@ static id<LynxAnimaXLayerAnimationTrack> ReadLayerAnimationTrack(id value, Class
 @property(nonatomic, assign) BOOL compositionMode;
 @property(nonatomic, assign) BOOL hasCompositionMode;
 @property(nonatomic, assign) BOOL initialPropsCommitted;
+// The last component that used this node. See the composition-owner setter.
+@property(nonatomic, copy, nullable) NSString *compositionOwner;
 
 @property(nonatomic, strong) NSString *displayMode;
 @property(nonatomic, strong) NSString *tag;
@@ -197,16 +200,42 @@ LYNX_PROP_SETTER("composition-mode", compositionMode, BOOL) {
   self.compositionMode = value;
 }
 
+LYNX_PROP_SETTER("composition-owner", compositionOwner, NSString *) {
+  if (value.length == 0) {
+    return;
+  }
+  // A list gives this node to another item by setting that item's owner. The
+  // item needs a receiver of its own, and the previous item can no longer bind
+  // here. A reset keeps the last owner.
+  BOOL reused = self.compositionOwner.length > 0 && ![self.compositionOwner isEqualToString:value];
+  self.compositionOwner = value;
+  Class<LynxAnimaXCompositionHost> hostClass = LynxAnimaXCompositionHostClass();
+  if (!reused || !self.compositionMode || !self.animaxPlayer ||
+      ![hostClass renewCompositionReceiverForPlayer:self.animaxPlayer]) {
+    return;
+  }
+  NSDictionary *receiverInfo = [hostClass compositionReceiverInfoForPlayer:self.animaxPlayer];
+  if (receiverInfo) {
+    // cspell:ignore playercreated
+    [self sendEventToJS:@"playercreated" params:receiverInfo];
+  }
+}
+
 - (void)reportSourceConflict:(NSString *)message {
   // 14 is PropertyUpdateResult::kSourceConflict, the code Android also reports.
   [self onError:@{@"code" : @14, @"errorCode" : @"SourceConflict", @"message" : message}];
 }
 
-- (BOOL)rejectSourceProperty:(NSString *)name {
+- (BOOL)rejectSourceProperty:(NSString *)name reset:(BOOL)reset {
   if (!self.compositionMode) {
     return NO;
   }
-  [self reportSourceConflict:[name stringByAppendingString:@" is unavailable in composition mode"]];
+  // A reset only clears a source that was never set, for example a static JSX
+  // attribute left undefined in composition mode. It is not a conflict.
+  if (!reset) {
+    [self
+        reportSourceConflict:[name stringByAppendingString:@" is unavailable in composition mode"]];
+  }
   return YES;
 }
 
@@ -254,7 +283,7 @@ LYNX_PROP_SETTER("src", src, NSString *) {
   [self.propsPrioritySetter
       enqueueTask:^(AnimaXPlayer *player) {
         __strong typeof(weakSelf) self = weakSelf;
-        if (!self || [self rejectSourceProperty:@"src"]) {
+        if (!self || [self rejectSourceProperty:@"src" reset:requestReset]) {
           return;
         }
         [player setSrc:value];
@@ -271,7 +300,7 @@ LYNX_PROP_SETTER("src-format", srcFormat, NSString *) {
   [self.propsPrioritySetter
       enqueueTask:^(AnimaXPlayer *player) {
         __strong typeof(weakSelf) self = weakSelf;
-        if (!self || [self rejectSourceProperty:@"src-format"]) {
+        if (!self || [self rejectSourceProperty:@"src-format" reset:requestReset]) {
           return;
         }
         [player setSrc:value];
@@ -288,7 +317,7 @@ LYNX_PROP_SETTER("src-polyfill", srcPolyfill, NSDictionary *) {
   [self.propsPrioritySetter
       enqueueTask:^(AnimaXPlayer *player) {
         __strong typeof(weakSelf) self = weakSelf;
-        if (!self || [self rejectSourceProperty:@"src-polyfill"]) {
+        if (!self || [self rejectSourceProperty:@"src-polyfill" reset:requestReset]) {
           return;
         }
         [player setPolyfill:value];
@@ -304,7 +333,7 @@ LYNX_PROP_SETTER("json", json, NSString *) {
   [self.propsPrioritySetter
       enqueueTask:^(AnimaXPlayer *player) {
         __strong typeof(weakSelf) self = weakSelf;
-        if (!self || [self rejectSourceProperty:@"json"]) {
+        if (!self || [self rejectSourceProperty:@"json" reset:requestReset]) {
           return;
         }
         [player setJson:value];
@@ -429,7 +458,8 @@ LYNX_PROP_SETTER("dynamic-resource", dynamicResource, BOOL) {
   [self.propsPrioritySetter
       enqueueTask:^(AnimaXPlayer *player) {
         __strong typeof(weakSelf) self = weakSelf;
-        if (!self || (value && [self rejectSourceProperty:@"dynamic-resource"])) {
+        if (!self || (value && [self rejectSourceProperty:@"dynamic-resource"
+                                                    reset:requestReset])) {
           return;
         }
         [player setDynamicResource:value];
