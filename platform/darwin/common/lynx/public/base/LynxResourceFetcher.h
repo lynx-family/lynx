@@ -31,11 +31,16 @@ typedef NS_ENUM(NSInteger, LynxFetchResType) {
   LynxFetchResData
 };
 
+@class LynxResourceResponseInfo;
 @class LynxTheme;
 @class LynxView;
 
 typedef void (^LynxResourceLoadCompletionBlock)(BOOL isSyncCallback, NSData *_Nullable data,
                                                 NSError *_Nullable error, NSURL *_Nullable resURL);
+typedef void (^LynxResourceLoadInfoCompletionBlock)(BOOL isSyncCallback, NSData *_Nullable data,
+                                                    NSError *_Nullable error,
+                                                    NSURL *_Nullable resURL,
+                                                    LynxResourceResponseInfo *_Nullable info);
 typedef void (^LynxResourceResolveHandler)(NSString *resolvedURL, id fetcher, id params,
                                            NSError *_Nullable error);
 typedef void (^LynxResourceCompletionHandler)(NSData *_Nullable data, NSError *_Nullable error);
@@ -67,6 +72,23 @@ typedef void (^LynxResourceLoadCompletedBlock)(LynxResourceResponse *_Nonnull re
 - (dispatch_block_t)loadResourceWithURL:(NSURL *)url
                                    type:(LynxFetchResType)type
                              completion:(LynxResourceLoadCompletionBlock)completionBlock;
+
+/*!
+ Same as loadResourceWithURL:type:completion:, and also reports how the data was obtained.
+ A caller that needs this information uses this method when the fetcher implements it, and
+ loadResourceWithURL:type:completion: otherwise. An implementation must load the resource the same
+ way as loadResourceWithURL:type:completion:.
+ @param url: target resource url.
+ @param type: target resource type.
+ @param completionBlock: the block to provide resource fetcher result. info may be nil.
+ @return: A block which can cancel the resource request if it is not finished. nil if cancel action
+ is not supported.
+*/
+@optional
+- (_Nullable dispatch_block_t)loadResourceWithURL:(NSURL *)url
+                                             type:(LynxFetchResType)type
+                               completionWithInfo:
+                                   (LynxResourceLoadInfoCompletionBlock)completionBlock;
 
 /*!
  Add extra res types to help
