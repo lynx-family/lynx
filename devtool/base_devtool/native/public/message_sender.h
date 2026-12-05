@@ -11,38 +11,12 @@
 
 namespace lynx {
 namespace devtool {
-// refer to chromium
-constexpr int kInspectorErrorCode = -32601;
 /**
- * CDP domain agents uses this MessageSender instance
- * to send the execution result of CDP messages. ViewMessageChannel
- * and GlobalMessageChannel implement this interface, allowing the
- * execution result of CDP messages to be sent to the DebugRouter.
+ * Transports DevTool messages. ViewMessageChannel and GlobalMessageChannel
+ * implement this interface to send messages to DebugRouter.
  */
 class MessageSender {
  public:
-  // TODO(devtool): The following response helpers (SendOKResponse and the two
-  // SendErrorResponse overloads) are transitional and will be removed once the
-  // CDP error handling refactoring is complete.
-  void SendOKResponse(int64_t id) {
-    Json::Value res;
-    res["result"] = Json::Value(Json::ValueType::objectValue);
-    res["id"] = id;
-    SendMessage("CDP", res);
-  }
-
-  void SendErrorResponse(int64_t id, const std::string& error) {
-    SendErrorResponse(id, kInspectorErrorCode, error);
-  }
-
-  void SendErrorResponse(int64_t id, int code, const std::string& error) {
-    Json::Value res;
-    res["error"]["code"] = code;
-    res["error"]["message"] = error;
-    res["id"] = id;
-    SendMessage("CDP", res);
-  }
-
   /**
    * Sends a message of the specified type with the given content in Json::Value
    * format.
