@@ -92,6 +92,12 @@ class TemplateAssembler;
 class ElementLayoutNodeManager;
 class ElementManagerDelegate;
 
+// The document and each shadow host own independent author stylesheet lists.
+struct StyleSheetScope {
+  mutable std::shared_mutex mutex_;
+  std::vector<fml::RefPtr<SharedCSSFragmentWrapper>> sheets_;
+};
+
 class HierarchyObserver {
  public:
   virtual ~HierarchyObserver() {}
@@ -482,32 +488,12 @@ class ElementManager : public LayoutScheduler::LayoutSchedulerImpl {
     return *kDefaultCSSConfigs;
   }
 
-  // Thread-safe adopted stylesheet accessors using a read-write lock.
-  // Writers (Adopt/Replace/Clear) take an exclusive lock.
-  // Readers (Get) take a shared lock.
-  void AdoptStyleSheet(fml::RefPtr<tasm::SharedCSSFragmentWrapper> wrapper) {
-    const uint8_t feature_flags = (wrapper && wrapper->fragment_)
-                                      ? wrapper->fragment_->GetFeatureFlags()
-                                      : css::RuleSet::kNoFeatures;
-    const bool has_touch_pseudo = wrapper && wrapper->fragment_ &&
-                                  wrapper->fragment_->HasTouchPseudoToken();
-    std::unique_lock<std::shared_mutex> lock(adopted_style_sheets_mutex_);
-    adopted_stylesheets_.push_back(std::move(wrapper));
-    if (feature_flags) {
-      const uint8_t existing_flags =
-          adopted_feature_flags_.load(std::memory_order_relaxed);
-      adopted_feature_flags_.store(existing_flags | feature_flags,
-                                   std::memory_order_release);
-    }
-    cascade_layer_map_cache_.clear();
-    if (has_touch_pseudo) {
-      UpdateTouchPseudoStatus(true);
-    }
-  }
-
+  bool AttachShadowRoot(Element *host);
+  void AdoptStyleSheet(fml::RefPtr<SharedCSSFragmentWrapper> wrapper,
+                       Element *host = nullptr);
   void ClearAdoptedStyleSheets() {
-    std::unique_lock<std::shared_mutex> lock(adopted_style_sheets_mutex_);
-    adopted_stylesheets_.clear();
+    std::unique_lock<std::shared_mutex> lock(document_style_scope_.mutex_);
+    document_style_scope_.sheets_.clear();
     adopted_feature_flags_.store(css::RuleSet::kNoFeatures,
                                  std::memory_order_release);
     cascade_layer_map_cache_.clear();
@@ -516,43 +502,47 @@ class ElementManager : public LayoutScheduler::LayoutSchedulerImpl {
   // Replaces the complete adopted set in the supplied cascade order. Empty
   // clears it. Returns false for invalid handles or an unchanged ordered set.
   bool ReplaceStyleSheets(
-      std::vector<fml::RefPtr<tasm::SharedCSSFragmentWrapper>> sheets);
+      std::vector<fml::RefPtr<tasm::SharedCSSFragmentWrapper>> sheets,
+      Element *host = nullptr);
 
   // Removes every adoption of the handle, preserving the remaining order.
   // Returns false for invalid or unadopted handles. The handle stays reusable.
   bool RemoveStyleSheet(
-      const fml::RefPtr<tasm::SharedCSSFragmentWrapper> &sheet);
+      const fml::RefPtr<tasm::SharedCSSFragmentWrapper> &sheet,
+      Element *host = nullptr);
 
   // Iterates adopted stylesheets under a shared lock without copying.
   // Visitor returns true to continue, false to stop early.
   template <typename Visitor>
   void ForEachAdoptedStyleSheet(Visitor &&visitor, bool reverse = false) const {
-    std::shared_lock<std::shared_mutex> lock(adopted_style_sheets_mutex_);
+    std::shared_lock<std::shared_mutex> lock(document_style_scope_.mutex_);
     if (reverse) {
-      for (auto it = adopted_stylesheets_.rbegin();
-           it != adopted_stylesheets_.rend(); ++it) {
+      for (auto it = document_style_scope_.sheets_.rbegin();
+           it != document_style_scope_.sheets_.rend(); ++it) {
         if (!visitor(*it)) return;
       }
     } else {
-      for (const auto &wrapper : adopted_stylesheets_) {
+      for (const auto &wrapper : document_style_scope_.sheets_) {
         if (!visitor(wrapper)) return;
       }
     }
   }
 
-  bool HasAdoptedStyleSheets() const {
-    std::shared_lock<std::shared_mutex> lock(adopted_style_sheets_mutex_);
-    return !adopted_stylesheets_.empty();
+  bool HasAdoptedStyleSheets(const Element *host = nullptr) const {
+    const auto &scope = GetStyleSheetScope(host);
+    std::shared_lock<std::shared_mutex> lock(scope.mutex_);
+    return !scope.sheets_.empty();
   }
 
-  // These flags are updated with adopted_stylesheets_ so style resolution can
-  // avoid taking its lock and scanning the list in feature fast paths.
+  // These flags are updated with document_style_scope_.sheets_ so style
+  // resolution can avoid taking its lock and scanning the list in feature fast
+  // paths.
   bool HasAdoptedCascadeLayers() const {
     return GetAdoptedFeatureFlags() & css::RuleSet::kHasCascadeLayers;
   }
 
   // Returns the OR-ed feature flags of adopted stylesheets without taking
-  // adopted_style_sheets_mutex_.
+  // document_style_scope_.mutex_.
   uint8_t GetAdoptedFeatureFlags() const {
     return adopted_feature_flags_.load(std::memory_order_acquire);
   }
@@ -566,9 +556,10 @@ class ElementManager : public LayoutScheduler::LayoutSchedulerImpl {
 
   // Returns a copy under the shared lock.
   std::vector<fml::RefPtr<tasm::SharedCSSFragmentWrapper>>
-  GetAdoptedStyleSheets() const {
-    std::shared_lock<std::shared_mutex> lock(adopted_style_sheets_mutex_);
-    return adopted_stylesheets_;
+  GetAdoptedStyleSheets(const Element *host = nullptr) const {
+    const auto &scope = GetStyleSheetScope(host);
+    std::shared_lock<std::shared_mutex> lock(scope.mutex_);
+    return scope.sheets_;
   }
 
   bool GetEnableLayoutOnly() {
@@ -1654,9 +1645,17 @@ class ElementManager : public LayoutScheduler::LayoutSchedulerImpl {
 
   std::shared_ptr<CSSKeyframesTokenMap> key_frames_;
 
-  // Adopted stylesheets for runtime CSS adoption with highest cascade priority
-  mutable std::shared_mutex adopted_style_sheets_mutex_;
-  std::vector<fml::RefPtr<tasm::SharedCSSFragmentWrapper>> adopted_stylesheets_;
+  StyleSheetScope document_style_scope_;
+  const StyleSheetScope &GetStyleSheetScope(const Element *host) const {
+    return host ? *host->shadow_root_ : document_style_scope_;
+  }
+  StyleSheetScope &GetStyleSheetScope(const Element *host) {
+    return host ? *host->shadow_root_ : document_style_scope_;
+  }
+  bool IsStyleSheetTarget(const Element *host) const {
+    return !host || (host->element_manager() == this && host->HasShadowRoot());
+  }
+
   std::atomic<uint8_t> adopted_feature_flags_{css::RuleSet::kNoFeatures};
 
   // Cascade-layer maps are shared by decorators with the same intrinsic

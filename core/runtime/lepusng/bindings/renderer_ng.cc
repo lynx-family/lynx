@@ -486,6 +486,8 @@ const runtime::RenderBindingFunction* Renderer::GetBuiltinFunctionsForFiber(
     /* 150 */ {kCFunctionGetComposeMountElement, &RendererFunctions::FiberGetComposeMountElement, true, true},
     /* 151 */ {kCFunctionGetComposeContentElement, &RendererFunctions::FiberGetComposeContentElement, true, true},
     /* 152 */ {kCFunctionQueryLayoutCoordinates, &RendererFunctions::FiberQueryLayoutCoordinates, false, true},
+    /* 153 */ {kCFuncAttachShadowRoot, &RendererFunctions::AttachShadowRoot, true, true},
+    /* 154 */ {kCFuncReplaceStyleSheet, &RendererFunctions::ReplaceStyleSheets, true, true},
   };
   // clang-format on
   size = sizeof(kFuncs) / sizeof(kFuncs[0]);

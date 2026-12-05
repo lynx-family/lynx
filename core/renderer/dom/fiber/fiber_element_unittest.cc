@@ -1188,6 +1188,81 @@ void AddLifecycleKeyframes(SharedCSSFragmentWrapper& sheet, double opacity,
 }
 }  // namespace
 
+TEST_P(FiberElementTest, ShadowStyleSheetBindingsManageIndependentLists) {
+  auto entry = std::make_shared<TemplateEntry>();
+  ASSERT_TRUE(
+      entry->template_bundle_
+          .FromLynxML("<!doctype lynx><lynx><style>.target {}</style><script "
+                      "thread=main>void 0;</script></lynx>",
+                      "test.lynxml")
+          .empty());
+  manager->SetConfig(entry->template_bundle_.GetPageConfig());
+  tasm->template_entries_[DEFAULT_ENTRY_NAME] = entry;
+
+  auto runtime = CreateRendererRuntime(tasm.get());
+  Renderer::RegisterBuiltin(runtime.get(), ArchOption::FIBER_ARCH);
+  auto host = manager->CreateFiberView();
+  auto sibling = manager->CreateFiberView();
+  auto unattached = manager->CreateFiberView();
+  auto document_sheet = MakeLifecycleSheet();
+  auto shared_sheet = MakeLifecycleSheet();
+  runtime->SetGlobalData("host", lepus::Value(host));
+  runtime->SetGlobalData("sibling", lepus::Value(sibling));
+  runtime->SetGlobalData("unattached", lepus::Value(unattached));
+  runtime->SetGlobalData("documentSheet", lepus::Value(document_sheet));
+  runtime->SetGlobalData("sharedSheet", lepus::Value(shared_sheet));
+  const auto eval = [&](const char* source) {
+    lepus::Value result;
+    EXPECT_TRUE(runtime::MTSRuntime::ToQuickContext(runtime.get())
+                    ->EvalBuf(source, strlen(source), result, "scope-api.js"))
+        << source;
+    return result;
+  };
+
+  ASSERT_TRUE(eval("__AttachShadowRoot(host)").Bool());
+  ASSERT_TRUE(eval("__AttachShadowRoot(sibling)").Bool());
+  EXPECT_FALSE(eval("__AttachShadowRoot(host)").Bool());
+  EXPECT_FALSE(eval("__AttachShadowRoot(null)").Bool());
+  EXPECT_FALSE(eval("__AttachShadowRoot(sharedSheet)").Bool());
+
+  eval(
+      "__AdoptStyleSheet(documentSheet);"
+      "__AdoptStyleSheet(host, sharedSheet);"
+      "__AdoptStyleSheet(sibling, sharedSheet)");
+  using SheetList = std::vector<fml::RefPtr<SharedCSSFragmentWrapper>>;
+  EXPECT_EQ(manager->GetAdoptedStyleSheets(), SheetList{document_sheet});
+  EXPECT_EQ(manager->GetAdoptedStyleSheets(host.get()),
+            SheetList{shared_sheet});
+  EXPECT_EQ(manager->GetAdoptedStyleSheets(sibling.get()),
+            SheetList{shared_sheet});
+
+  ASSERT_TRUE(eval("__ReplaceStyleSheet(host, [sharedSheet, "
+                   "'.target { opacity: 0.6; }'])")
+                  .Bool());
+  const auto replacement = manager->GetAdoptedStyleSheets(host.get());
+  ASSERT_EQ(replacement.size(), 2u);
+  EXPECT_EQ(replacement.front(), shared_sheet);
+  ASSERT_TRUE(replacement.back()->fragment_);
+
+  EXPECT_FALSE(eval("__ReplaceStyleSheets(host, [documentSheet, 1])").Bool());
+  EXPECT_FALSE(eval("__ReplaceStyleSheet(null, [])").Bool());
+  EXPECT_FALSE(eval("__ReplaceStyleSheets(unattached, [])").Bool());
+  eval("__AdoptStyleSheet(unattached, sharedSheet)");
+  EXPECT_FALSE(eval("__RemoveStyleSheet(unattached, documentSheet)").Bool());
+  EXPECT_FALSE(unattached->HasShadowRoot());
+  EXPECT_EQ(manager->GetAdoptedStyleSheets(host.get()), replacement);
+  EXPECT_EQ(manager->GetAdoptedStyleSheets(), SheetList{document_sheet});
+
+  ASSERT_TRUE(eval("__RemoveStyleSheet(sibling, sharedSheet)").Bool());
+  EXPECT_FALSE(eval("__RemoveStyleSheet(sibling, sharedSheet)").Bool());
+  EXPECT_TRUE(manager->GetAdoptedStyleSheets(sibling.get()).empty());
+  EXPECT_EQ(manager->GetAdoptedStyleSheets(host.get()), replacement);
+  ASSERT_TRUE(eval("__RemoveStyleSheet(documentSheet)").Bool());
+  EXPECT_TRUE(manager->GetAdoptedStyleSheets().empty());
+  ASSERT_TRUE(eval("__ReplaceStyleSheets(host, [])").Bool());
+  EXPECT_TRUE(manager->GetAdoptedStyleSheets(host.get()).empty());
+}
+
 TEST_P(FiberElementTest, RemoveStyleSheetRestoresNodesAndKeepsOtherSheets) {
   for (bool new_styling : {false, true}) {
     SCOPED_TRACE(new_styling);
