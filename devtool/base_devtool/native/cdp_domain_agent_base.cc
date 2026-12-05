@@ -6,22 +6,12 @@
 
 #include <string>
 
-#include "devtool/base_devtool/native/public/cdp_responder.h"
 #include "third_party/jsoncpp/include/json/json.h"
 #include "third_party/modp_b64/modp_b64.h"
 #include "third_party/zlib/zlib.h"
 
 namespace lynx {
 namespace devtool {
-
-void CDPDomainAgentBase::CallMethod(
-    const std::shared_ptr<CDPResponder>& responder, const Json::Value& msg) {
-  // Default bridge for agents not yet migrated to the responder API: retrieve
-  // the raw sender (which also releases it from the responder so the responder
-  // will not emit a duplicate fallback response) and forward to the legacy
-  // sender-based CallMethod.
-  CallMethod(responder->RetrieveSender(), msg);
-}
 
 int CDPDomainAgentBase::CompressData(const std::string& tag,
                                      const std::string& data,
@@ -55,12 +45,6 @@ bool CDPDomainAgentBase::UseCompression() const { return use_compression_; }
 
 void CDPDomainAgentBase::SetCompressionThreshold(uint32_t threshold) {
   compression_threshold_ = threshold;
-}
-
-void CDPDomainAgentBase::SendNotImplementedResponse(
-    const std::shared_ptr<MessageSender>& sender, int64_t id,
-    const std::string& method) {
-  sender->SendErrorResponse(id, "Not implemented: " + method);
 }
 
 }  // namespace devtool

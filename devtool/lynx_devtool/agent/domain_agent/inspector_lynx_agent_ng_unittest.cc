@@ -237,7 +237,7 @@ class InspectorLynxPlatformTest : public ::testing::Test {
     auto sender = std::make_shared<LogLevelSender>();
     {
       InspectorLynxAgentNG agent(mediator_);
-      // Use the dispatcher entry so the legacy sender adapter is exercised.
+      // Exercise the same virtual entry point used by the dispatcher.
       static_cast<CDPDomainAgentBase&>(agent).CallMethod(
           std::make_shared<CDPResponder>(sender, kRequestId), message);
     }
