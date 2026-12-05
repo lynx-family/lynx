@@ -64,9 +64,9 @@ typedef void (*lynx_capi_module_finalizer)(void* opaque);
 // Its CAPI registrations are transferred to the next view created from it.
 // CAPI modules take precedence over same-name native and extension NAPI modules
 // on both MTS and BTS.
-// Method names must be unique. The host supplies a method arity supported by
-// the script runtime; calls must match it. Returns SUCCESS on registration
-// and ERROR for invalid input.
+// Method names must be unique. argument_count is method metadata. The invoke
+// callback receives the arguments and count supplied by the script.
+// Returns SUCCESS on registration and ERROR for invalid input.
 // If finalizer is non-null, the registration owns opaque on success and calls
 // finalizer once, outside registry locks, after the builder or view releases
 // the registration and all in-flight invocations finish. It may run on any
