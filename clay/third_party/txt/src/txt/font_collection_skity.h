@@ -5,6 +5,8 @@
 #ifndef CLAY_THIRD_PARTY_TXT_SRC_TXT_FONT_COLLECTION_SKITY_H_
 #define CLAY_THIRD_PARTY_TXT_SRC_TXT_FONT_COLLECTION_SKITY_H_
 
+#include <textra/capi/host/skity_canvas_callbacks.h>
+
 #include <memory>
 #include <optional>
 #include <set>
@@ -31,6 +33,10 @@ class FontCollection : public std::enable_shared_from_this<FontCollection> {
     bool overrides_slant = false;
   };
 
+  static uint32_t GetPaintColor(const clay::GrPaint& paint) {
+    return paint.GetColor();
+  }
+
   FontCollection();
 
   ~FontCollection();
@@ -50,7 +56,10 @@ class FontCollection : public std::enable_shared_from_this<FontCollection> {
   void ClearFontFamilyCache();
 
   // Construct a Skia text layout FontCollection based on this collection.
-  tttext::FontmgrCollection GetIFontCollection(
+  std::shared_ptr<textra_text_layout_t> CreateTextLayout(
+      const std::shared_ptr<DynamicFontManager>& dynamic_font_manager);
+  std::optional<textra_backend_font_metrics_t> GetFontInfo(
+      const textra_style_t* style,
       const std::shared_ptr<DynamicFontManager>& dynamic_font_manager);
 
   VariationFontFamilies GetVariationFontFamilies(

@@ -546,7 +546,7 @@ std::unique_ptr<txt::Paragraph> TextRender::LayoutParagraph(
 #if defined(CLAY_ENABLE_TTTEXT)
   auto* tttext_paragraph = static_cast<txt::ParagraphTTText*>(paragraph.get());
   truncation_direction_ = tttext_paragraph->GetResolvedWriteDirection() ==
-                                  tttext::WriteDirection::kRTL
+                                  TEXTRA_WRITE_DIRECTION_RTL
                               ? TextDirection::kRtl
                               : TextDirection::kLtr;
 #endif

@@ -85,41 +85,84 @@ void FontCollection::DisableFontFallback() {
 
 void FontCollection::ClearFontFamilyCache() {}
 
-tttext::FontmgrCollection FontCollection::GetIFontCollection(
+std::shared_ptr<textra_text_layout_t> FontCollection::CreateTextLayout(
     const std::shared_ptr<DynamicFontManager>& dynamic_font_manager) {
-  tttext::FontmgrCollection collection(nullptr);
-
   assert(default_font_manager_ != nullptr);
-  if (default_font_manager_ != nullptr) {
-#if OS_IOS
-    collection.SetDefaultFontManager(
-        std::make_shared<tttext::SkityFontManagerCoreText>());
-#else
-    collection.SetDefaultFontManager(
-        std::make_shared<tttext::SkityFontManager>());
-#endif
+  // Retain the existing adapter's system-manager policy. Paragraph-local
+  // variation aliases and asset fonts remain higher-priority sources.
+  textra_host::SkityFontSource system(
+      default_font_manager_ ? skity::FontManager::RefDefault() : nullptr,
+      textra_host::SkityFamilyPolicy::kLegacy);
+  textra_host::SkityFontSource asset(asset_font_manager_,
+                                     textra_host::SkityFamilyPolicy::kLegacy);
+  textra_host::SkityFontSource dynamic(dynamic_font_manager,
+                                       textra_host::SkityFamilyPolicy::kLegacy);
+  textra_text_layout_options_t options{};
+  options.struct_size = sizeof(options);
+  options.backend =
+      textra_get_self_rendering_backend(TEXTRA_RENDERING_BACKEND_SKITY);
+  options.default_font_manager = system.Get();
+  options.asset_font_manager = asset.Get();
+  options.dynamic_font_manager = dynamic.Get();
+  textra_host::Layout engine;
+  if (!options.default_font_manager ||
+      (asset_font_manager_ && !options.asset_font_manager) ||
+      (dynamic_font_manager && !options.dynamic_font_manager) ||
+      !CheckTTText(textra_host::CreateHandle(engine, textra_text_layout_create,
+                                             &options)))
+    return nullptr;
+  system.Adopt();
+  asset.Adopt();
+  dynamic.Adopt();
+  return {engine.release(), textra_text_layout_destroy};
+}
+
+std::optional<textra_backend_font_metrics_t> FontCollection::GetFontInfo(
+    const textra_style_t* style,
+    const std::shared_ptr<DynamicFontManager>& dynamic_font_manager) {
+  TTFontProperties properties;
+  if (!GetTTFontProperties(style, properties) || properties.size <= 0) {
+    return std::nullopt;
   }
-  if (asset_font_manager_ != nullptr) {
-#if OS_IOS
-    collection.SetAssetFontManager(
-        std::make_shared<tttext::SkityFontManagerCoreText>(
-            asset_font_manager_));
-#else
-    collection.SetAssetFontManager(
-        std::make_shared<tttext::SkityFontManager>(asset_font_manager_));
-#endif
+  std::vector<std::shared_ptr<skity::FontManager>> managers;
+  if (dynamic_font_manager)
+    managers.push_back(dynamic_font_manager);
+  if (asset_font_manager_)
+    managers.push_back(asset_font_manager_);
+  if (default_font_manager_)
+    managers.push_back(skity::FontManager::RefDefault());
+  auto match = [&](const std::string& family) {
+    for (const auto& manager : managers) {
+      textra_host::SkityFontManager source{
+          manager, textra_host::SkityFamilyPolicy::kLegacy};
+      auto face = textra_host::MatchSkityFamily(
+          source, family.c_str(), textra_host::SkityFontStyle(properties.style),
+          true);
+      if (face)
+        return face;
+    }
+    return std::shared_ptr<skity::Typeface>();
+  };
+  std::shared_ptr<skity::Typeface> face;
+  for (const auto& family : properties.families) {
+    face = match(family);
+    if (face)
+      break;
   }
-  if (dynamic_font_manager != nullptr) {
-#if OS_IOS
-    collection.SetDynamicFontManager(
-        std::make_shared<tttext::SkityFontManagerCoreText>(
-            dynamic_font_manager));
-#else
-    collection.SetDynamicFontManager(
-        std::make_shared<tttext::SkityFontManager>(dynamic_font_manager));
-#endif
-  }
-  return collection;
+  if (!face)
+    face = match("sans-serif");
+  if (!face)
+    return std::nullopt;
+  skity::Font font(std::move(face), properties.size);
+  font.SetHinting(skity::Font::FontHinting::kSlight);
+  skity::FontMetrics metrics{};
+  font.GetMetrics(&metrics);
+  textra_backend_font_metrics_t result{};
+  result.struct_size = sizeof(result);
+  result.ascent = metrics.ascent_;
+  result.descent = metrics.descent_;
+  result.font_size = properties.size;
+  return result;
 }
 
 FontCollection::VariationFontFamilies FontCollection::GetVariationFontFamilies(
@@ -139,7 +182,7 @@ FontCollection::VariationFontFamilies FontCollection::GetVariationFontFamilies(
       if (!manager) {
         return std::shared_ptr<skity::Typeface>();
       }
-      if (family == tttext::FontmgrCollection::kDefaultFontFamily) {
+      if (family == "sans-serif") {
         return manager->GetDefaultTypeface(font_style);
       }
       return manager->MatchFamilyStyle(family.c_str(), font_style);

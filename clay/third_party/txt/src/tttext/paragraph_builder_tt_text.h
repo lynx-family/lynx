@@ -8,21 +8,13 @@
 #include <memory>
 #include <vector>
 #include "clay/third_party/txt/src/tttext/paragraph_tt_text.h"
-#include "textra/layout_definition.h"
 #ifdef ENABLE_SKITY
 #include "clay/third_party/txt/src/txt/font_collection_skity.h"
 #else
 #include "txt/font_collection_skia.h"
 #endif
-#include <textra/paragraph_style.h>
 #include "clay/third_party/txt/src/txt/paragraph_builder.h"
 
-namespace ttoffice {
-namespace textlayout {
-class Paragraph;
-class Style;
-}  // namespace textlayout
-}  // namespace ttoffice
 namespace txt {
 class ParagraphBuilderTTText : public ParagraphBuilder {
  public:
@@ -40,11 +32,10 @@ class ParagraphBuilderTTText : public ParagraphBuilder {
   std::unique_ptr<Paragraph> Build() override;
 
   void AddText(const char* text, size_t len);
-  tttext::ParagraphStyle GetTTParagraphStyle() { return paragraph_style_; }
 
  private:
-  tttext::LineType ToTTLineType(TextDecorationStyle decoration_style);
-  tttext::Style ToTTStyle(const TextStyle& text_style);
+  textra_line_style_t ToTTLineType(TextDecorationStyle decoration_style);
+  textra_host::Style ToTTStyle(const TextStyle& text_style);
   void ToTTParaStyle(const ParagraphStyle& para_style);
   void CreateParagraph();
 
@@ -57,9 +48,9 @@ class ParagraphBuilderTTText : public ParagraphBuilder {
       std::make_shared<DynamicFontManager>();
 #endif
   std::vector<TextStyle> text_style_stack_;
-  std::vector<tttext::Style> run_style_stack_;
+  std::vector<textra_host::Style> run_style_stack_;
   std::unique_ptr<ParagraphTTText> paragraph_;
-  tttext::ParagraphStyle paragraph_style_;
+  textra_host::ParagraphStyle paragraph_style_;
 };
 }  // namespace txt
 #endif  // CLAY_THIRD_PARTY_TXT_SRC_TTTEXT_PARAGRAPH_BUILDER_TT_TEXT_H_

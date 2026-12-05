@@ -155,8 +155,7 @@ void UIMarkdown::UpdateExtraData(
   if (new_markdown_measurer != markdown_measurer_) {
     DetachMarkdownView();
     if (new_markdown_measurer) {
-      auto view =
-          std::make_unique<serval::markdown::NativeServalMarkdownView>(false);
+      auto view = serval::markdown::NativeServalMarkdownView::Create(false);
       view->DisableInternalVSync(true);
       view->SetExternalMeasure(true);
       const bool attached = view->SetMeasurer(new_markdown_measurer.get());
