@@ -18,12 +18,14 @@ import { ShadowNode } from './shadow/ShadowNode';
 class BehaviorContext extends NativeBehaviorContext implements IContext {
   readonly sign: number;
   private density: number;
+  private readonly genericResourceFetcher?: LynxGenericResourceFetcher;
   private data?: Record<string, Object>;
 
-  constructor(sign: number, density: number) {
+  constructor(sign: number, density: number, genericResourceFetcher?: LynxGenericResourceFetcher) {
     super();
     this.sign = sign;
     this.density = density;
+    this.genericResourceFetcher = genericResourceFetcher;
   }
 
   setContextData(data?: Record<string, Object>): void {
@@ -50,7 +52,7 @@ class BehaviorContext extends NativeBehaviorContext implements IContext {
   }
 
   getGenericResourceFetcher(): LynxGenericResourceFetcher | undefined {
-    return undefined;
+    return this.genericResourceFetcher;
   }
 
   getMediaResourceFetcher(): LynxMediaResourceFetcher | undefined {
@@ -90,9 +92,11 @@ class BehaviorContext extends NativeBehaviorContext implements IContext {
 
 class BehaviorFactory {
   private behaviors: BehaviorRegistryMap;
+  private readonly genericResourceFetcher?: LynxGenericResourceFetcher;
 
-  constructor(behaviors: BehaviorRegistryMap) {
+  constructor(behaviors: BehaviorRegistryMap, genericResourceFetcher?: LynxGenericResourceFetcher) {
     this.behaviors = behaviors;
+    this.genericResourceFetcher = genericResourceFetcher;
   }
 
   setEnableSyncXElementRegistry(): void {
@@ -100,7 +104,9 @@ class BehaviorFactory {
   }
 
   createUIContext(tag: string, sign: number, density: number): BehaviorContext | undefined {
-    return this.behaviors.has(tag) ? new BehaviorContext(sign, density) : undefined;
+    return this.behaviors.has(tag)
+      ? new BehaviorContext(sign, density, this.genericResourceFetcher)
+      : undefined;
   }
 
   createShadowContext(tag: string, sign: number, density: number): BehaviorContext | undefined {
@@ -129,19 +135,25 @@ class BehaviorFactory {
 export class BehaviorArgs {
   uiContext: UIContext;
   private behaviors: BehaviorRegistryMap;
+  private readonly genericResourceFetcher?: LynxGenericResourceFetcher;
 
-  constructor(uiContext: UIContext, behaviors: BehaviorRegistryMap) {
+  constructor(uiContext: UIContext, behaviors: BehaviorRegistryMap,
+    genericResourceFetcher?: LynxGenericResourceFetcher) {
     this.uiContext = uiContext;
     this.behaviors = behaviors;
+    this.genericResourceFetcher = genericResourceFetcher;
   }
 
   createFactory(): BehaviorFactory {
-    return new BehaviorFactory(new Map(this.behaviors));
+    return new BehaviorFactory(new Map(this.behaviors), this.genericResourceFetcher);
   }
 }
 
-/** Snapshots builtins with page overrides. Treat the result as read-only. */
+/**
+ * Snapshots builtins with page overrides. Treat the result as read-only.
+ * UI behaviors use the supplied fetcher directly.
+ */
 export function convertBehaviorArgs(uiContext: UIContext,
-  behaviors?: BehaviorRegistryMap): BehaviorArgs {
-  return new BehaviorArgs(uiContext, mergeBehaviors(behaviors));
+  behaviors?: BehaviorRegistryMap, genericResourceFetcher?: LynxGenericResourceFetcher): BehaviorArgs {
+  return new BehaviorArgs(uiContext, mergeBehaviors(behaviors), genericResourceFetcher);
 }
