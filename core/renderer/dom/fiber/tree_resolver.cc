@@ -1495,6 +1495,7 @@ std::list<ParallelFlushReturn> TreeResolver::StyleTrees(
     target->InvalidateChildrenIfNeeded();
     for (auto& child : target->children()) {
       auto* element_child = child.get();
+      element_child->InvalidateFollowingSiblingsIfNeeded();
       if (target->NeedPropagateInheritedDirtyFlag(true)) {
         element_child->MarkDirtyLite(Element::kDirtyPropagateInherited);
       }

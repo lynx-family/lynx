@@ -633,7 +633,9 @@ void StyleResolver::ResolvePseudoElement(PseudoState pseudo_state,
     attribute_holder.AddPseudoState(pseudo_state);
     attribute_holder.SetPseudoElementOwner(element->data_model());
     GetCSSStyleNew(&attribute_holder, fragment);
-    DidCollectMatchedRules(element->data_model(), result, important_result);
+    // A pseudo match must not replace the originating element's variable map;
+    // its children (including shadow children) still inherit from that element.
+    DidCollectMatchedRules(&attribute_holder, result, important_result);
   } else if (fragment) {
     ParsePseudoCSSTokensForFiber(element, fragment, pseudo_selector, result);
     // Note: old pseudo token path doesn't have important_attributes_ yet.
@@ -1379,11 +1381,11 @@ void StyleResolver::ApplyCascadeStylesForFiber(CSSFragment* style_sheet,
   // for descendant selector, we just find the parent class in current
   // component scope!
   if (style_sheet->HasCascadeStyle()) {
-    Element* node_parent = node->parent();
-    while (node_parent) {
+    for (auto* node_parent = node->ParentForCSSSelectors(); node_parent;
+         node_parent = node_parent->ParentForCSSSelectors()) {
       // TTML: all the element in the same scope
       // React:  decided by react runtime
-      if (node->IsInSameCSSScope(node_parent) ||
+      if (node->GetStyleScopeHost() || node->IsInSameCSSScope(node_parent) ||
           node->element_manager()->GetRemoveDescendantSelectorScope()) {
         // class descendant selector
         for (const auto& clazz : node_parent->data_model()->classes()) {
@@ -1415,12 +1417,11 @@ void StyleResolver::ApplyCascadeStylesForFiber(CSSFragment* style_sheet,
           }
         }
       }
-      if (!node->element_manager()->GetRemoveDescendantSelectorScope() &&
-          node_parent->is_component()) {
+      if (node_parent->is_component() && !node->GetStyleScopeHost() &&
+          !node->element_manager()->GetRemoveDescendantSelectorScope()) {
         // descendant selector only works in current component scope!
         break;
       }
-      node_parent = node_parent->parent();
     }
   }
 }

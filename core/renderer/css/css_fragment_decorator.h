@@ -15,6 +15,7 @@
 namespace lynx {
 namespace tasm {
 
+class Element;
 class ElementManager;
 
 // A decorator that lives in each component and takes into account both
@@ -23,7 +24,8 @@ class CSSFragmentDecorator : public CSSFragment {
  public:
   explicit CSSFragmentDecorator(CSSFragment* intrinsic_style_sheets);
   CSSFragmentDecorator(CSSFragment* intrinsic_style_sheets,
-                       ElementManager* element_manager);
+                       ElementManager* element_manager,
+                       const Element* shadow_host = nullptr);
   ~CSSFragmentDecorator() override;
 
   const CSSParserTokenMap& css() override;
@@ -58,7 +60,6 @@ class CSSFragmentDecorator : public CSSFragment {
   bool enable_css_invalidation() override;
   bool enable_css_rule() override;
 
-  bool HasPseudoRules() override;
   bool HasAdjacentSiblingRules() override;
   uint8_t GetFeatureFlags() override;
 
@@ -106,6 +107,7 @@ class CSSFragmentDecorator : public CSSFragment {
 
   CSSFragment* intrinsic_style_sheets_ = nullptr;
   ElementManager* element_manager_ = nullptr;
+  const Element* shadow_host_ = nullptr;
   CSSParserTokenMap external_css_;
 };
 

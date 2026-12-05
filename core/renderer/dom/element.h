@@ -73,6 +73,7 @@ namespace tasm {
 
 class AttributeHolder;
 class ElementManager;
+struct StyleSheetScope;
 class ElementContainer;
 class HierarchyObserver;
 class ListNode;
@@ -355,6 +356,13 @@ class Element : public lepus::RefCounted,
   // |animation_name|. Used to classify a newly created Animation's origin.
   bool HasImperativeAnimationMetadata(const base::String& animation_name) const;
   Element* parent() const { return parent_; }
+  bool HasShadowRoot() const { return shadow_root_ != nullptr; }
+  // A host itself matches in its enclosing tree, not its own shadow tree.
+  Element* GetStyleScopeHost() const { return style_scope_host_; }
+  // Ordinary CSS selectors cannot see the host from within its shadow tree.
+  Element* ParentForCSSSelectors() const {
+    return parent_ && !parent_->HasShadowRoot() ? parent_ : nullptr;
+  }
   Element* next_sibling() const { return Sibling(1); }
   Element* previous_sibling() const { return Sibling(-1); }
   virtual Element* Sibling(int offset) const;
@@ -817,7 +825,7 @@ class Element : public lepus::RefCounted,
 
   void ResetStyleSheet();
   void InvalidateStyleSheet(
-      const base::LinearFlatSet<base::String>& changed_keyframes);
+      const base::LinearFlatSet<base::String>* changed_keyframes);
 
   void ResetSheetRecursively(
       const std::shared_ptr<CSSStyleSheetManager>& manager);
@@ -1004,7 +1012,16 @@ class Element : public lepus::RefCounted,
   virtual void EnqueueLayoutTask(base::MoveOnlyClosure<void> operation);
 
   virtual void HandleDelayTask(base::MoveOnlyClosure<void> operation);
-  void set_parent(Element* parent) { parent_ = parent; }
+  void set_parent(Element* parent) {
+    auto* host =
+        parent ? (parent->HasShadowRoot() ? parent : parent->style_scope_host_)
+               : nullptr;
+    if (unlikely(style_scope_host_ != host) && data_model_) {
+      ChangeStyleScopeForSubtree(parent, host);
+    } else {
+      parent_ = parent;
+    }
+  }
   bool EnableTriggerGlobalEvent() const { return trigger_global_event_; }
 
   void PreparePropBundleIfNeed();
@@ -1780,6 +1797,7 @@ class Element : public lepus::RefCounted,
   bool NeedPropagateInheritedDirtyFlag(bool force_propagate);
 
   void InvalidateChildrenIfNeeded();
+  void InvalidateFollowingSiblingsIfNeeded();
 
   /**
    * Check if the CSS fragment has id selector map.
@@ -1850,7 +1868,7 @@ class Element : public lepus::RefCounted,
                         bool& need_update,
                         bool& force_use_current_parsed_style_map);
   bool ShouldFallbackToSerialForNewStylingPipeline() const;
-  bool HasAdjacentSiblingRulesInStyleSheets();
+  bool HasAdjacentSiblingRulesForChildren();
 
   // For snapshot test
   void DumpStyle(StyleMap& parsed_styles);
@@ -2224,7 +2242,10 @@ class Element : public lepus::RefCounted,
   void RecursivelyMarkCustomPropertiesDirty();
   bool InvalidateChildren(css::InvalidationSet* invalidation_set,
                           bool match_dirty_children = false);
-  void VisitChildren(const base::MoveOnlyClosure<void, Element*>& visitor);
+  bool InvalidateFollowingSiblings(const css::InvalidationSetVector& sets);
+  void VisitStyleInvalidationChildren(
+      const base::MoveOnlyClosure<void, Element*>& visitor);
+  void MarkSelectorStyleDirty(bool recursive);
   void SetFontSizeForAllElement(double cur_node_font_size,
                                 double root_node_font_size);
   void UpdateLengthContextValueForAllElement(const LynxEnvConfig& env_config);
@@ -2340,6 +2361,7 @@ class Element : public lepus::RefCounted,
   // But in Radon Arch, this switch should be get from page_config.
   bool enable_extended_layout_only_opt_{true};
   bool enable_component_layout_only_{true};
+  bool needs_style_sheet_variable_diff_{false};
 
   /**
    StyleResolver has no member variables and its size is 1 byte. Put it here
@@ -2392,6 +2414,25 @@ class Element : public lepus::RefCounted,
 
   // relevant to hierarchy
   Element* parent_{nullptr};
+  Element* style_scope_host_{nullptr};
+  std::unique_ptr<StyleSheetScope> shadow_root_;
+
+  friend class ElementManager;
+  void ChangeStyleScopeForSubtree(Element* parent, Element* host);
+  void SetStyleScopeHost(Element* host);
+  template <typename Visitor>
+  void ForEachStyleScopeDescendant(const Visitor& visit) {
+    const auto descend = [&visit](const auto& child) {
+      visit(child.get());
+      if (!child->HasShadowRoot()) {
+        child->ForEachStyleScopeDescendant(visit);
+      }
+    };
+    for (const auto& child : scoped_children_) descend(child);
+    if (scoped_virtual_children_) {
+      for (const auto& child : *scoped_virtual_children_) descend(child);
+    }
+  }
 
   std::unique_ptr<starlight::ComputedCSSStyle> base_css_style_;
   std::unique_ptr<starlight::ComputedCSSStyle> platform_css_style_;
