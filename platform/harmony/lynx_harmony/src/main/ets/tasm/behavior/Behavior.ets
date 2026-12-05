@@ -76,6 +76,19 @@ export function getBehaviorNodeType(behaviors: BehaviorRegistryMap, tag: string)
   return behaviors.get(tag)?.type ?? NodeType.UNKNOWN;
 }
 
+export function createShadowNode(behavior: Behavior | undefined, context: IContext,
+  sign: number, tag: string): ShadowNode | undefined {
+  if (!behavior?.shadowNodeClass) return undefined;
+  const node = behavior.createShadowNode(context);
+  node?.setSign(sign, tag);
+  return node;
+}
+
 export function createNativeContent(): NativeContent {
   return new lynx.NativeContent(new NodeContent());
+}
+
+export function decodeMeasureResult(buffer: ArrayBuffer): [number, number, number] {
+  const result = new Float32Array(buffer);
+  return [result[0], result[1], result[2]];
 }

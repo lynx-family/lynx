@@ -52,6 +52,12 @@ export class PaintingContext {
 
 export class NativeBehaviorContext {
   sendNativeEvent(sign: number, name: string, params: Object, paramName: string): void;
+  findNativeShadowNode(sign: number): Object | undefined;
+  measureNativeLayout(sign: number, width: number, widthMode: number, height: number,
+    heightMode: number, finalMeasure: boolean): ArrayBuffer | undefined;
+  alignNativeLayout(sign: number, left: number, top: number): void;
+  fetchNativeResource(url: string, type: number,
+    callback: (code: number, result: ArrayBuffer | string) => void): boolean;
 }
 
 export class ShadowNodeOwner {

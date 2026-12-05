@@ -4,16 +4,21 @@
 
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/custom_ui_factory.h"
 
-#include <iterator>
+#include <cstring>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <utility>
+#include <vector>
 
 #include "base/include/log/logging.h"
 #include "base/include/platform/harmony/napi_util.h"
 #include "core/base/harmony/napi_convert_helper.h"
+#include "core/public/lynx_resource_loader.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/event/custom_event.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/lynx_context.h"
+#include "platform/harmony/lynx_harmony/src/main/cpp/shadow_node/js_shadow_node.h"
+#include "platform/harmony/lynx_harmony/src/main/cpp/shadow_node/shadow_node_owner.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/js_ui_base.h"
 
 namespace lynx::tasm::harmony {
@@ -42,7 +47,7 @@ std::shared_ptr<LynxContext> BehaviorContextBinding::GetContext(
   void* data = nullptr;
   napi_unwrap(env, receiver, &data);
   auto* binding = static_cast<BehaviorContextBinding*>(data);
-  return binding ? binding->context_.lock() : nullptr;
+  return binding && !binding->destroyed_ ? binding->context_.lock() : nullptr;
 }
 
 BehaviorContextBinding::~BehaviorContextBinding() {
@@ -63,6 +68,75 @@ using base::NapiUtil;
 void ClearException(napi_env env) {
   napi_value exception;
   napi_get_and_clear_last_exception(env, &exception);
+}
+
+void DeliverResource(napi_env env, napi_value callback,
+                     const std::vector<uint8_t>& bytes, int32_t code,
+                     std::string_view message) {
+  napi_value result = nullptr;
+  if (code == 0) {
+    void* data = nullptr;
+    if (napi_create_arraybuffer(env, bytes.size(), &data, &result) != napi_ok) {
+      ClearException(env);
+      code = -1;
+      message = "Could not allocate a resource buffer.";
+    } else if (!bytes.empty()) {
+      std::memcpy(data, bytes.data(), bytes.size());
+    }
+  }
+  if (code != 0) {
+    napi_create_string_utf8(env, message.data(), message.size(), &result);
+  }
+  napi_value args[] = {NapiUtil::CreateInt32(env, code), result};
+  napi_value undefined = nullptr;
+  napi_get_undefined(env, &undefined);
+  if (napi_call_function(env, undefined, callback, 2, args, nullptr) !=
+      napi_ok) {
+    ClearException(env);
+    LOGE("Custom behavior resource callback failed");
+  }
+}
+
+napi_value FetchResource(napi_env env, napi_callback_info info) {
+  size_t argc = 3;
+  napi_value args[3] = {};
+  napi_value receiver = nullptr;
+  napi_get_cb_info(env, info, &argc, args, &receiver, nullptr);
+  auto context = BehaviorContextBinding::GetContext(env, receiver);
+  napi_value accepted = nullptr;
+  napi_get_boolean(env, false, &accepted);
+  if (!context) return accepted;
+  auto loader = context->GetResourceLoader();
+  auto runner = context->GetUITaskRunner();
+  if (!loader || !runner) return accepted;
+
+  auto type = static_cast<pub::LynxResourceType>(
+      NapiUtil::ConvertToInt32(env, args[1]));
+  napi_ref context_ref = nullptr;
+  napi_ref callback = nullptr;
+  napi_create_reference(env, receiver, 0, &context_ref);
+  napi_create_reference(env, args[2], 1, &callback);
+  loader->LoadResource(
+      {NapiUtil::ConvertToString(env, args[0]), type},
+      [context_ref, runner, env,
+       callback](pub::LynxResourceResponse& response) {
+        // Always post to avoid reentrant UI updates.
+        runner->PostTask(
+            [context_ref, env, callback, bytes = std::move(response.data),
+             code = response.err_code, message = std::move(response.err_msg)] {
+              base::NapiHandleScope scope(env);
+              auto receiver = NapiUtil::GetReferenceNapiValue(env, context_ref);
+              auto function = NapiUtil::GetReferenceNapiValue(env, callback);
+              napi_delete_reference(env, context_ref);
+              napi_delete_reference(env, callback);
+              if (function && receiver &&
+                  BehaviorContextBinding::GetContext(env, receiver)) {
+                DeliverResource(env, function, bytes, code, message);
+              }
+            });
+      });
+  napi_get_boolean(env, true, &accepted);
+  return accepted;
 }
 
 napi_value SendCustomEvent(napi_env env, napi_callback_info info) {
@@ -120,8 +194,18 @@ napi_value CreateElement(napi_env env, napi_ref factory,
 }  // namespace
 
 void CustomUIFactory::Init(napi_env env, napi_value exports) {
+  // Mark layout callbacks that use a Behavior context.
+  static char behavior_receiver;
   const napi_property_descriptor methods[] = {
       {"sendNativeEvent", nullptr, SendCustomEvent, nullptr, nullptr, nullptr,
+       napi_default, nullptr},
+      {"findNativeShadowNode", nullptr, ShadowNodeOwner::FindJSShadowNodeBySign,
+       nullptr, nullptr, nullptr, napi_default, &behavior_receiver},
+      {"measureNativeLayout", nullptr, ShadowNodeOwner::MeasureLayoutNode,
+       nullptr, nullptr, nullptr, napi_default, &behavior_receiver},
+      {"alignNativeLayout", nullptr, ShadowNodeOwner::AlignLayoutNode, nullptr,
+       nullptr, nullptr, napi_default, &behavior_receiver},
+      {"fetchNativeResource", nullptr, FetchResource, nullptr, nullptr, nullptr,
        napi_default, nullptr},
   };
   napi_value ctor = nullptr;
@@ -169,6 +253,18 @@ void CustomUIFactory::SetEnableSyncXElementRegistry() {
                            nullptr);
 }
 
+int CustomUIFactory::GetNodeType(const std::string& tag) const {
+  base::NapiHandleScope scope(env_);
+  napi_value name, result = nullptr;
+  napi_create_string_utf8(env_, tag.data(), tag.size(), &name);
+  if (NapiUtil::InvokeJsMethod(env_, factory_, "getNodeType", 1, &name,
+                               &result) != napi_ok) {
+    ClearException(env_);
+    return LayoutNodeType::UNKNOWN;
+  }
+  return NapiUtil::ConvertToInt32(env_, result);
+}
+
 UIBase* CustomUIFactory::CreateUI(LynxContext* context, int sign,
                                   const std::string& tag) {
   auto env = env_;
@@ -206,6 +302,38 @@ UIBase* CustomUIFactory::CreateUI(LynxContext* context, int sign,
   owned.reset();
   ClearException(env);
   LOGE("Custom behavior initialization failed for tag " << tag);
+  return nullptr;
+}
+
+ShadowNode* CustomUIFactory::CreateShadowNode(LynxContext* context, int sign,
+                                              const std::string& tag) {
+  base::NapiHandleScope scope(env_);
+  std::unique_ptr<BehaviorContextBinding> binding;
+  auto object = CreateElement(env_, factory_, "createShadowContext",
+                              "createShadowNode", context, sign, tag, binding);
+  if (!object || NapiUtil::NapiIsType(env_, object, napi_undefined)) {
+    return nullptr;
+  }
+  auto status =
+      NapiUtil::InvokeJsMethod(env_, object, "createNativeNode", 0, nullptr);
+  if (status != napi_ok) {
+    ClearException(env_);
+    LOGE("Custom shadow node initialization failed for tag " << tag);
+  }
+  napi_value native_node = nullptr;
+  napi_get_named_property(env_, object, "nativeShadowNode", &native_node);
+  auto* node = JSShadowNode::Unwrap(env_, native_node);
+  if (status == napi_ok && node) {
+    node->SetVirtual(GetNodeType(tag) & LayoutNodeType::VIRTUAL);
+    node->SetBehaviorContext(std::move(binding));
+    return node;
+  }
+  binding.reset();
+  if (node) {
+    auto owned = fml::AdoptRef(node);
+    owned->MarkDestroyed();
+    owned->Destroy();
+  }
   return nullptr;
 }
 
