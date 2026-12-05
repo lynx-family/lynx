@@ -6,7 +6,11 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <functional>
+#include <optional>
 #include <string_view>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "base/include/log/logging.h"
@@ -420,18 +424,6 @@ void ApplyTemplateGestureAttribute(Element* element, const lepus::Value& value,
   }
 }
 
-void ApplyTemplateSpreadAttributes(Element* element, const lepus::Value& value,
-                                   TemplateAttributeApplyMode mode) {
-  if (element == nullptr || !value.IsObject()) {
-    return;
-  }
-
-  tasm::ForEachLepusValue(
-      value, [element, mode](const auto& key, const auto& item) {
-        ApplyTemplateAttributeValue(element, key.String(), item, mode);
-      });
-}
-
 lepus::Value ResolveAttributeSlotValue(const lepus::Value& attribute_slots,
                                        uint32_t slot_index) {
   if (!attribute_slots.IsArrayOrJSArray() ||
@@ -441,12 +433,105 @@ lepus::Value ResolveAttributeSlotValue(const lepus::Value& attribute_slots,
   return attribute_slots.GetProperty(slot_index);
 }
 
+bool IsOrdinaryTemplateAttribute(const base::String& key) {
+  return !TreeResolver::IsTemplateEventAttribute(key) &&
+         !TreeResolver::IsTemplateGestureAttribute(key);
+}
+
+struct ResolvedTemplateAttribute {
+  // The value supplied by this declaration. The caller selects the effective
+  // declaration before comparing values.
+  lepus::Value value;
+  // The declaration's position in AttributeArray. Dynamic and spread
+  // declarations read from attribute_slots using their slot_index_.
+  uint32_t binding_index;
+};
+
+using ResolvedSpreadAttributeMap =
+    std::unordered_map<base::String, ResolvedTemplateAttribute>;
+
+/*
+ * Collect attributes from the spread bindings in one set of attribute_slots.
+ * Event and gesture keys are handled separately.
+ *   <view data-a="static-a" data-b={b} {...extraA} {...extraB} />
+ *   attribute_slots =
+ *   [
+ *     "dynamic-b",
+ *     {"data-a": "spread-a", "data-b": "spread-b", "data-c": null},
+ *     {"data-b": "spread-b-2", "data-d": "spread-d"}
+ *   ]
+ *
+ * spread_binding_index_array() contains [2, 3]. Declaration 2 reads extraA
+ * from slot 1 and adds data-a, data-b, and data-c. Declaration 3 reads extraB
+ * from slot 2, replaces data-b, and adds data-d.
+ *
+ * Each entry maps a key to {value, spread declaration index}.
+ *   data-a -> {"spread-a", 2}
+ *   data-b -> {"spread-b-2", 3}
+ *   data-c -> {null, 2}
+ *   data-d -> {"spread-d", 3}
+ *
+ * Explicit null values are retained. The caller looks up named declarations,
+ * such as static data-a and dynamic data-b, and compares their declaration
+ * indices with the spread indices to select the effective values.
+ */
+ResolvedSpreadAttributeMap ResolveSpreadAttributes(
+    const TemplateAttributes& template_attributes,
+    const lepus::Value& attribute_slots) {
+  ResolvedSpreadAttributeMap resolved_spread_attr_map;
+  for (uint32_t spread_binding_index :
+       template_attributes.spread_binding_index_array()) {
+    const auto& spread_attribute = template_attributes[spread_binding_index];
+    const auto spread_value = ResolveAttributeSlotValue(
+        attribute_slots, spread_attribute.slot_index_);
+    if (!spread_value.IsObject()) {
+      continue;
+    }
+    tasm::ForEachLepusValue(
+        spread_value, [&resolved_spread_attr_map, spread_binding_index](
+                          const auto& key, const auto& value) {
+          const auto name = key.String();
+          if (IsOrdinaryTemplateAttribute(name)) {
+            resolved_spread_attr_map.insert_or_assign(
+                name, ResolvedTemplateAttribute{value, spread_binding_index});
+          }
+        });
+  }
+  return resolved_spread_attr_map;
+}
+
 struct ResolvedTemplateGesture {
   bool has_binding = false;
   lepus::Value value;
   std::optional<uint32_t> winning_slot_index;
 };
 
+/*
+ * Resolve the effective main-thread:gesture in declaration order. A dynamic
+ * gesture reads its slot directly. A spread participates only when it contains
+ * the gesture key. The last matching declaration wins.
+ *
+ * has_binding records whether a binding was found, including explicit null.
+ * value holds the winning binding's original value. winning_slot_index holds
+ * its slot_index_ so the caller can detect a change to the winning slot.
+ *
+ *   <view data-scope="target" main-thread:gesture={gestureA} {...extra} />
+ * The dynamic declaration at index 1 reads slot 0. The spread at index 2
+ * reads slot 1. A and B are gesture descriptors whose value fields contain
+ * arrays of detectors.
+ *   A = {type: "gesture", value: [{id: 1, type: 3, ...}]}
+ *   B = {type: "gesture", value: [{id: 2, type: 3, ...}]}
+ *
+ * With previous_attribute_slots = [A, {"main-thread:gesture": B}], the spread
+ * overrides A and the result is {has_binding: true, value: B,
+ * winning_slot_index: 1}.
+ *
+ * With attribute_slots = [A, {}], the missing spread key reveals A. The result
+ * is {has_binding: true, value: A, winning_slot_index: 0}.
+ *
+ * An explicit {"main-thread:gesture": null} still overrides A and yields
+ * {has_binding: true, value: null, winning_slot_index: 1}.
+ */
 ResolvedTemplateGesture ResolveEffectiveTemplateGesture(
     const TemplateAttributes& template_attributes,
     const lepus::Value& attribute_slots) {
@@ -477,7 +562,8 @@ ResolvedTemplateGesture ResolveEffectiveTemplateGesture(
 void ClearPreviousTemplateSpreadAttributes(
     Element* element, const TemplateAttributes& template_attributes,
     const lepus::Value& previous_attribute_slots,
-    TemplateAttributeApplyMode mode) {
+    TemplateAttributeApplyMode mode,
+    const std::function<bool(const base::String&)>& can_diff_key) {
   if (!previous_attribute_slots.IsArrayOrJSArray()) {
     return;
   }
@@ -491,30 +577,29 @@ void ClearPreviousTemplateSpreadAttributes(
     if (!previous_value.IsObject()) {
       continue;
     }
-    tasm::ForEachLepusValue(previous_value, [element, mode](const auto& key,
-                                                            const auto&) {
-      if (mode != TemplateAttributeApplyMode::kEventOnly &&
-          RemoveTemplateDataAttribute(element, key.String())) {
+    tasm::ForEachLepusValue(previous_value, [element, mode, &can_diff_key](
+                                                const auto& key, const auto&) {
+      const auto name = key.String();
+      if (can_diff_key(name)) {
         return;
       }
-      // Re-apply previous spread keys with an empty value to clear keys
-      // that disappeared from the current spread object. data-* is handled
-      // above because __AddDataset preserves empty values.
-      ApplyTemplateAttributeValue(element, key.String(), lepus::Value(), mode);
+      if (mode != TemplateAttributeApplyMode::kEventOnly &&
+          RemoveTemplateDataAttribute(element, name)) {
+        return;
+      }
+      // Clear old spread keys excluded from diffing according to mode.
+      // Current declarations can reapply the key in declaration order.
+      // Remove data-* above because AddDataset preserves empty values.
+      ApplyTemplateAttributeValue(element, name, lepus::Value(), mode);
     });
   }
 }
 
-bool IsNotEventOrGestureTemplateAttribute(const base::String& key) {
-  return !TreeResolver::IsTemplateEventAttribute(key) &&
-         !TreeResolver::IsTemplateGestureAttribute(key);
-}
-
 bool ShouldDiffDirectTemplateAttribute(const base::String& key) {
-  return IsNotEventOrGestureTemplateAttribute(key) &&
-         !key.IsEqual(kElementClass) && !key.IsEqual(kElementStyle) &&
-         !key.IsEqual(kElementId) && !key.IsEqual(kElementAttrCSSID) &&
-         !key.IsEqual(timing::kTimingFlag);
+  // Events, gestures, and the keys below use their regular application paths.
+  return IsOrdinaryTemplateAttribute(key) && !key.IsEqual(kElementClass) &&
+         !key.IsEqual(kElementStyle) && !key.IsEqual(kElementId) &&
+         !key.IsEqual(kElementAttrCSSID) && !key.IsEqual(timing::kTimingFlag);
 }
 
 /*
@@ -579,56 +664,224 @@ void ApplyTemplateAttributesToElementInternal(
     return;
   }
 
+  const auto& named_binding_index_map =
+      template_attributes->named_binding_index_map();
+  const auto has_named_binding = [&named_binding_index_map,
+                                  has_previous_attribute_slots](
+                                     const base::String& key) {
+    return has_previous_attribute_slots &&
+           named_binding_index_map.find(key) != named_binding_index_map.end();
+  };
+
+  ResolvedSpreadAttributeMap previous_spread_attr_map;
+  ResolvedSpreadAttributeMap current_spread_attr_map;
+  if (has_previous_attribute_slots) {
+    previous_spread_attr_map = ResolveSpreadAttributes(
+        *template_attributes, *previous_attribute_slots);
+    current_spread_attr_map =
+        ResolveSpreadAttributes(*template_attributes, attribute_slots);
+  }
+
+  ResolvedTemplateGesture current_gesture;
+  ResolvedTemplateGesture previous_gesture;
+  // Resolve the current gesture whenever the mode permits it. Resolve the
+  // previous binding when old slots are available to detect a change in the
+  // winning slot and clean up old detectors.
+  if (mode != TemplateAttributeApplyMode::kNonEventOnly) {
+    current_gesture =
+        ResolveEffectiveTemplateGesture(*template_attributes, attribute_slots);
+    if (has_previous_attribute_slots) {
+      previous_gesture = ResolveEffectiveTemplateGesture(
+          *template_attributes, *previous_attribute_slots);
+    }
+  }
+
+  /*
+   * Replay the current declarations, including unchanged ordinary attributes,
+   * when either snapshot supplies flatten or a gesture binding resolved in
+   * the current mode.
+   *
+   * In <view flatten={allowFlatten} {...extra} />, let allowFlatten change from
+   * false to true while extra stays {name: "anchor"}. Attribute consumption
+   * skips the flatten check for name when flatten is false. Once flatten
+   * becomes true, name must be checked again to retain a separate platform
+   * view.
+   *
+   * Gesture handling forces flatten=false after ordinary attributes when
+   * detectors are present. current_gesture.has_binding triggers replay when a
+   * gesture binding is added. On removal, previous_gesture.has_binding also
+   * triggers replay so an explicit current flatten declaration can take
+   * effect again. Gesture cleanup removes the old detectors.
+   */
+  const auto& flatten = BASE_STATIC_STRING(kFlatten);
+  const bool need_replay_attributes =
+      has_named_binding(flatten) ||
+      previous_spread_attr_map.count(flatten) != 0 ||
+      current_spread_attr_map.count(flatten) != 0 ||
+      previous_gesture.has_binding || current_gesture.has_binding;
+
+  // The diff below decides whether to remove, write, or skip eligible keys.
+  const auto should_diff_key = [&](const base::String& key) {
+    return has_previous_attribute_slots && !need_replay_attributes &&
+           ShouldDiffDirectTemplateAttribute(key);
+  };
+
   if (has_previous_attribute_slots) {
     ClearPreviousTemplateSpreadAttributes(element, *template_attributes,
-                                          *previous_attribute_slots, mode);
+                                          *previous_attribute_slots, mode,
+                                          should_diff_key);
   }
-  bool has_applied_spread = false;
-  for (const auto& attr : *template_attributes) {
-    if (attr.type_ == ATTRIBUTE_BINDING_TYPE_SPREAD) {
-      ApplyTemplateSpreadAttributes(
-          element, ResolveAttributeSlotValue(attribute_slots, attr.slot_index_),
-          mode);
-      has_applied_spread = true;
+
+  for (const auto& entry : previous_spread_attr_map) {
+    const auto& key = entry.first;
+    if (!should_diff_key(key) || has_named_binding(key) ||
+        current_spread_attr_map.find(key) != current_spread_attr_map.end()) {
+      // The cleanup above handles old keys excluded from diffing. Keys still
+      // supplied by a named declaration or spread are resolved below.
       continue;
     }
+    /*
+     * <view data-a="fixed" {...extra} />
+     * previous_attribute_slots =
+     *   [{
+     *     "data-a": "from-spread",
+     *     "data-b": "old-b",
+     *     "data-c": "old-c",
+     *     "accessibility-hint": "old hint",
+     *     id: "old-id",
+     *   }]
+     * attribute_slots =
+     *   [{
+     *     "data-b": null,
+     *   }]
+     * In kAll mode, old spread cleanup has already cleared id. The update
+     * below restores data-a to "fixed" and writes an explicit null for data-b.
+     * Neither current source supplies data-c or accessibility-hint, so remove
+     * the dataset entry and reset the attribute with an empty value.
+     */
+    if (!RemoveTemplateDataAttribute(element, key)) {
+      ApplyTemplateAttributeValue(element, key, lepus::Value(), mode);
+    }
+  }
+
+  const auto resolve_attribute =
+      [&named_binding_index_map, &template_attributes](
+          const base::String& key, const lepus::Value& current_attribute_slots,
+          const ResolvedSpreadAttributeMap& current_spread_attr_map)
+      -> std::optional<ResolvedTemplateAttribute> {
+    const auto named_binding_index_it = named_binding_index_map.find(key);
+    const auto spread_attr_it = current_spread_attr_map.find(key);
+    // A spread wins when it supplies the key and follows any named declaration.
+    if (spread_attr_it != current_spread_attr_map.end() &&
+        (named_binding_index_it == named_binding_index_map.end() ||
+         spread_attr_it->second.binding_index >
+             named_binding_index_it->second)) {
+      return spread_attr_it->second;
+    }
+    // Without either source, the key is absent from this snapshot.
+    if (named_binding_index_it == named_binding_index_map.end()) {
+      return std::nullopt;
+    }
+    // Read from the declaration for static attributes or from the snapshot's
+    // slot for dynamic attributes.
+    const auto& attr = (*template_attributes)[named_binding_index_it->second];
     if (attr.type_ == ATTRIBUTE_BINDING_TYPE_STATIC) {
-      if (has_applied_spread || has_previous_attribute_slots) {
-        ApplyTemplateAttributeValue(element, attr.key_, attr.value_, mode);
-      }
-      continue;
+      return ResolvedTemplateAttribute{attr.value_,
+                                       named_binding_index_it->second};
+    } else if (attr.type_ == ATTRIBUTE_BINDING_TYPE_DYNAMIC) {
+      return ResolvedTemplateAttribute{
+          ResolveAttributeSlotValue(current_attribute_slots, attr.slot_index_),
+          named_binding_index_it->second};
     }
-    if (attr.type_ == ATTRIBUTE_BINDING_TYPE_DYNAMIC) {
+    return std::nullopt;
+  };
+
+  const auto apply_attribute = [&](const base::String& key,
+                                   const lepus::Value& value,
+                                   uint32_t binding_index) {
+    if (should_diff_key(key)) {
+      const auto current_attr =
+          resolve_attribute(key, attribute_slots, current_spread_attr_map);
+      if (current_attr) {
+        // Consider writing the value only at its effective declaration.
+        if (current_attr->binding_index != binding_index) {
+          return;
+        }
+        const auto previous_attr = resolve_attribute(
+            key, *previous_attribute_slots, previous_spread_attr_map);
+        // Compare the effective values from the two template snapshots using
+        // lepus::Value equality.
+        if (previous_attr && previous_attr->value == current_attr->value) {
+          return;
+        }
+      }
+    }
+    ApplyTemplateAttributeValue(element, key, value, mode);
+  };
+
+  /*
+   * <view data-a="static-a" data-b={b} {...extra} />
+   * previous_attribute_slots =
+   *   [
+   *     "dynamic-b",
+   *     {"data-a": "spread-a", "data-b": "spread-b", "data-c": null}
+   *   ]
+   * attribute_slots =
+   *   [
+   *     "dynamic-b",
+   *     {"data-b": "spread-b", "data-d": null}
+   *   ]
+   *
+   * Declaration 0 restores data-a to "static-a". Declaration 1 reads
+   * "dynamic-b" from slot 0, but declaration 2 supplies the effective data-b,
+   * so declaration 1 is skipped. The effective data-b still equals "spread-b",
+   * so it is left as is. data-d is new and is written as a null dataset entry.
+   * The cleanup above removed the old data-c.
+   */
+  bool has_applied_spread = false;
+  for (uint32_t binding_index = 0; binding_index < template_attributes->size();
+       ++binding_index) {
+    const auto& attr = (*template_attributes)[binding_index];
+    if (attr.type_ == ATTRIBUTE_BINDING_TYPE_STATIC) {
+      // Initial application replays statics after a spread. The fallback
+      // update considers all static declarations so an earlier value can be
+      // restored when a spread stops overriding it.
+      if (has_applied_spread || has_previous_attribute_slots) {
+        apply_attribute(attr.key_, attr.value_, binding_index);
+      }
+    } else if (attr.type_ == ATTRIBUTE_BINDING_TYPE_DYNAMIC) {
       if (TreeResolver::IsTemplateGestureAttribute(attr.key_)) {
         continue;
       }
-      ApplyTemplateAttributeValue(
-          element, attr.key_,
-          ResolveAttributeSlotValue(attribute_slots, attr.slot_index_), mode);
-      continue;
+      apply_attribute(
+          attr.key_,
+          ResolveAttributeSlotValue(attribute_slots, attr.slot_index_),
+          binding_index);
+    } else if (attr.type_ == ATTRIBUTE_BINDING_TYPE_SPREAD) {
+      const auto spread_value =
+          ResolveAttributeSlotValue(attribute_slots, attr.slot_index_);
+      if (spread_value.IsObject()) {
+        tasm::ForEachLepusValue(
+            spread_value, [binding_index, &apply_attribute](const auto& key,
+                                                            const auto& value) {
+              apply_attribute(key.String(), value, binding_index);
+            });
+      }
+      has_applied_spread = true;
     }
   }
+
   // A detector requires a real platform view, including when a later template
   // attribute sets flatten=true. Apply its native constraints after attributes.
-  if (mode != TemplateAttributeApplyMode::kNonEventOnly) {
-    const auto current_gesture =
-        ResolveEffectiveTemplateGesture(*template_attributes, attribute_slots);
-    const auto previous_gesture =
-        previous_attribute_slots != nullptr
-            ? ResolveEffectiveTemplateGesture(*template_attributes,
-                                              *previous_attribute_slots)
-            : ResolvedTemplateGesture{};
-    if (current_gesture.has_binding || previous_gesture.has_binding) {
-      const bool gesture_slot_updated =
-          !updated_slot_index.has_value() ||
-          current_gesture.winning_slot_index !=
-              previous_gesture.winning_slot_index ||
-          (current_gesture.winning_slot_index.has_value() &&
-           *current_gesture.winning_slot_index == *updated_slot_index);
-      ApplyTemplateGestureAttribute(element, current_gesture.value,
-                                    previous_gesture.value,
-                                    gesture_slot_updated);
-    }
+  if (current_gesture.has_binding || previous_gesture.has_binding) {
+    const bool gesture_slot_updated =
+        !updated_slot_index.has_value() ||
+        current_gesture.winning_slot_index !=
+            previous_gesture.winning_slot_index ||
+        (current_gesture.winning_slot_index.has_value() &&
+         *current_gesture.winning_slot_index == *updated_slot_index);
+    ApplyTemplateGestureAttribute(element, current_gesture.value,
+                                  previous_gesture.value, gesture_slot_updated);
   }
 }
 
