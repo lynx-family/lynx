@@ -9,6 +9,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 @interface LynxAnimaXAbility : BaseAnimaXAbility
 
++ (AnimaXServiceScope *)serviceScope;
+
 - (AnimaXServiceScope *)getServiceScope;
 
 @end

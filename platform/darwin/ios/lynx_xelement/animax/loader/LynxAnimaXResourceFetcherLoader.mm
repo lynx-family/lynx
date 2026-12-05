@@ -2,11 +2,14 @@
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
+#import <AnimaX/AnimaXServiceCenter.h>
+#import <AnimaX/AnimaXSettingService.h>
 #import <Lynx/LynxEnv+Internal.h>
 #import <Lynx/LynxEnv.h>
 #import <Lynx/LynxGenericResourceFetcher.h>
 #import <Lynx/LynxResourceFetcher.h>
 #import <Lynx/LynxView+Internal.h>
+#import <XElement/LynxAnimaXAbility.h>
 #import <XElement/LynxAnimaXResourceFetcherLoader.h>
 #include "src/base/log/log.h"
 
@@ -30,10 +33,15 @@
   static BOOL isLegacyFetcherEnabled = NO;
   static dispatch_once_t onceToken;
   dispatch_once(&onceToken, ^{
-    isLegacyFetcherEnabled =
-        [LynxEnv stringValueToBool:[[LynxEnv sharedInstance]
-                                       _stringFromExternalEnv:@"ANIMAX_USE_LEGACY_FETCHER"]
-                      defaultValue:NO];
+    id<AnimaXSettingService> settings =
+        (id<AnimaXSettingService>)[[AnimaXServiceCenter sharedInstance]
+            getServiceWithScope:[LynxAnimaXAbility serviceScope]
+                       protocol:@protocol(AnimaXSettingService)];
+    NSObject* value = [settings settingValueForKey:@"ANIMAX_USE_LEGACY_FETCHER"];
+    isLegacyFetcherEnabled = [value isKindOfClass:NSNumber.class]
+                                 ? [(NSNumber*)value isEqualToNumber:@YES]
+                                 : [value isKindOfClass:NSString.class] &&
+                                       [LynxEnv stringValueToBool:(NSString*)value defaultValue:NO];
     if (isLegacyFetcherEnabled) {
       ANIMAX_LOGI("Generic fetcher unavailable: setting is disabled");
     }

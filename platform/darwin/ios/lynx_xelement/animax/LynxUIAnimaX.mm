@@ -39,10 +39,6 @@ static NSString *const DisplayModeImage = @"image";
 static NSString *const DisplayModeSurface = @"surface";
 static NSString *const DisplayModeAuto = @"auto";
 
-@interface AnimaXContext (ResourceLoadReporting)
-- (void)setEnableResourceLoadReporting:(BOOL)enabled;
-@end
-
 // Resolve dynamically so builds without the preload module retain their
 // existing UI path. Composition player APIs are reached only through it.
 @protocol LynxAnimaXCompositionHost <NSObject>
@@ -819,22 +815,7 @@ LYNX_UI_METHOD(cancelLayerPropertyAnimation) {
 - (LynxAnimaXContainerView *)createView {
   LynxAnimaXAbility *ability = [[LynxAnimaXAbility alloc] init];
   [ability addAnimationListener:self];
-  AnimaXContext *animaxContext = [[AnimaXContext alloc] initWithAbility:ability];
-  animaxContext.disablePlaybackOnAssetLoadFailure = [LynxEnv
-      stringValueToBool:[[LynxEnv sharedInstance]
-                            _stringFromExternalEnv:@"ANIMAX_DISABLE_PLAYBACK_ON_ASSET_LOAD_FAILURE"]
-           defaultValue:NO];
-  animaxContext.enableDownsampleVideo =
-      [LynxEnv stringValueToBool:[[LynxEnv sharedInstance]
-                                     _stringFromExternalEnv:@"ANIMAX_ENABLE_DOWNSAMPLE_VIDEO"]
-                    defaultValue:NO];
-  if ([animaxContext respondsToSelector:@selector(setEnableResourceLoadReporting:)]) {
-    animaxContext.enableResourceLoadReporting = [LynxEnv
-        stringValueToBool:[[LynxEnv sharedInstance]
-                              _stringFromExternalEnv:@"ANIMAX_ENABLE_RESOURCE_CACHE_REPORT"]
-             defaultValue:NO];
-  }
-  self.animaxContext = animaxContext;
+  self.animaxContext = [[AnimaXContext alloc] initWithAbility:ability];
   LynxAnimaXContainerView *container = [[LynxAnimaXContainerView alloc] init];
   return container;
 }
