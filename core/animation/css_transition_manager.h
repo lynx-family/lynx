@@ -57,9 +57,12 @@ class CSSTransitionManager : public CSSKeyframeManager {
       fml::TimePoint& time);
   void DropPendingKeyframeRestores(CSSKeyframeManager& keyframes) const;
   bool NeedsFutureTickForNewPipeline() const;
-  bool HasRoutedTransformTransition() const {
-    return platform_transitions_[1].state != nullptr;
-  }
+
+  bool HasRoutedTransition(tasm::CSSPropertyID css_id) const;
+  void UpdatePlatformTransitionKeyframeOverrides(
+      const tasm::StyleMap& keyframe_overrides, bool legacy = true);
+  void UpdateLegacyPlatformTransformContext();
+  void ApplyPendingPlatformFallbackStyles(tasm::StyleMap& styles);
 
   bool NeedsTransition(tasm::CSSPropertyID css_id);
 
@@ -85,8 +88,10 @@ class CSSTransitionManager : public CSSKeyframeManager {
   void RemovePlatformTransition(PlatformTransition& transition, bool cancel);
   void RequestPlatformFallback(PlatformTransition& transition,
                                Snapshot::Capture capture);
+  bool HasPendingPlatformFallback() const;
+  void ApplyReadyPlatformFallbacks(fml::TimePoint frame_time, bool legacy);
   void ApplyReadyPlatformFallback(PlatformTransition& transition,
-                                  fml::TimePoint frame_time);
+                                  fml::TimePoint frame_time, bool legacy);
   void StartCoreTransition(std::shared_ptr<Animation>&& animation,
                            bool play_handles_initial_frame);
   void StopTransitionAnimator(tasm::CSSPropertyID css_id,

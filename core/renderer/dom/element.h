@@ -1072,7 +1072,10 @@ class Element : public lepus::RefCounted,
   bool enable_new_animator() { return enable_new_animator_; }
   bool supports_platform_animation_routing() const;
   bool use_cpp_animation_builder() const;
-  bool HasRoutedTransformTransition() const;
+  bool CanRouteLegacyTransition(CSSPropertyID id);
+  bool HasRoutedTransition(CSSPropertyID id) const;
+  bool HasLegacyKeyframeEffect(CSSPropertyID id) const;
+  void UpdateLegacyPlatformTransitionKeyframeOverrides(const StyleMap& styles);
 
   PropertiesResolvingStatus GenerateRootPropertyStatus() const;
 
