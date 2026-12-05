@@ -97,14 +97,12 @@ class LynxCapiModule final
     if (!active_.load(std::memory_order_acquire) || !registration) {
       return error("module has been detached.");
     }
-    auto method = method_list_->find(method_name);
-    if (method == method_list_->end()) {
+    if (method_list_->find(method_name) == method_list_->end()) {
       return error("method is not registered.");
     }
     if (!args || !args->IsArray() ||
-        static_cast<size_t>(args->Length()) != count ||
-        count != method->second.args_count) {
-      return error("invalid argument count.");
+        static_cast<size_t>(args->Length()) != count) {
+      return error("invalid argument array.");
     }
     // Both runtime adapters build this array with PubValueFactoryDefault.
     auto source = pub::ValueUtils::ConvertValueToLepusValue(*args);

@@ -136,6 +136,10 @@ class LynxCapiModuleTest : public testing::Test {
     ASSERT_EQ(lynx_view_builder_register_capi_module(
                   &builder, "TestModule", methods, 1, invoke, &state_, nullptr),
               LYNX_CAPI_MODULE_SUCCESS);
+    CreateModule(builder);
+  }
+
+  void CreateModule(lynx_view_builder_t& builder) {
     registry_ = std::make_shared<LynxCapiModuleRegistry>(
         std::move(builder.capi_modules));
     module_ = LynxCapiModuleFactory(registry_).CreateModule("TestModule");
@@ -184,9 +188,41 @@ TEST_F(LynxCapiModuleTest, RejectsInvalidInvocationBeforeCallingConsumer) {
   EXPECT_FALSE(module_->InvokeMethod("call", nullptr, 1, {}).has_value());
   EXPECT_FALSE(
       module_->InvokeMethod("call", CreateArguments(), 1, {}).has_value());
-  EXPECT_FALSE(
-      module_->InvokeMethod("call", CreateArguments(), 0, {}).has_value());
   EXPECT_EQ(state_.invoke_count, 0);
+}
+
+TEST_F(LynxCapiModuleTest, ForwardsActualArguments) {
+  Register(2);
+  ASSERT_TRUE(
+      module_->InvokeMethod("call", CreateArguments(), 0, {}).has_value());
+  EXPECT_TRUE(state_.arguments.empty());
+
+  const lepus::Value data("data");
+  ASSERT_TRUE(module_->InvokeMethod("call", CreateArguments({data}), 1, {})
+                  .has_value());
+  ASSERT_EQ(state_.arguments.size(), 1u);
+  EXPECT_EQ(state_.arguments[0].StdString(), "data");
+  EXPECT_TRUE(state_.callbacks.empty());
+
+  lepus::Value null_value;
+  null_value.SetNil();
+  for (const auto& value : {null_value, lepus::Value()}) {
+    ASSERT_TRUE(
+        module_->InvokeMethod("call", CreateArguments({data, value}), 2, {})
+            .has_value());
+    ASSERT_EQ(state_.arguments.size(), 2u);
+    EXPECT_EQ(state_.arguments[1].value().type, value.value().type);
+    EXPECT_TRUE(state_.callbacks.empty());
+  }
+
+  ASSERT_TRUE(module_
+                  ->InvokeMethod("call",
+                                 CreateArguments({data, data, lepus::Value()}),
+                                 3, {{2, callback_}})
+                  .has_value());
+  EXPECT_EQ(state_.arguments.size(), 3u);
+  ASSERT_EQ(state_.callbacks.size(), 1u);
+  EXPECT_EQ(state_.callbacks[0].argument_index, 2u);
 }
 
 TEST_F(LynxCapiModuleTest, ReleasesUnretainedCallbacksOnInvocationError) {
