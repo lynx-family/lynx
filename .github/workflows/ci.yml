@@ -845,6 +845,206 @@ jobs:
       - name: Build Explorer App
         uses: ./lynx/.github/actions/harmony-explorer-build
 
+  harmony-sdk-release:
+    timeout-minutes: 180
+    runs-on: lynx-custom-container
+    container:
+      image: ghcr.io/lynx-family/ubuntu24.04-harmony@sha256:da3d7313011f5f0e63a118197d15c005617cf3147282e77b1cd30402dcd142ac
+      credentials:
+        username: lynx-family
+        password: ${{ secrets.GITHUB_TOKEN }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: lynx
+    env:
+      HARMONY_CI_VERSION: '0.0.1'
+    steps:
+      - name: Download Source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          path: lynx
+      - name: Install Common Dependencies
+        uses: ./lynx/.github/actions/common-deps
+        with:
+          cache-key-prefix: '-container'
+      - name: Check OHPM package sources
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json5
+          import os
+          import re
+          import sys
+
+          harmony_root = os.path.join(os.getcwd(), 'explorer', 'harmony')
+          with open(os.path.join(harmony_root, 'build-profile.json5'), encoding='utf-8') as f:
+              modules = json5.load(f)['modules']
+
+          required_fields = (
+              'name',
+              'version',
+              'main',
+              'license',
+              'description',
+              'repository',
+              'author',
+          )
+          failures = []
+          checked = 0
+
+          for module in modules:
+              module_name = module.get('name')
+              source_path = module.get('srcPath')
+              if not module_name or not source_path:
+                  failures.append(f'{module_name or "<unknown>"}: invalid build-profile entry')
+                  continue
+
+              package_dir = os.path.normpath(os.path.join(harmony_root, source_path))
+              module_json_path = os.path.join(package_dir, 'src', 'main', 'module.json5')
+              if not os.path.isfile(module_json_path):
+                  continue
+              with open(module_json_path, encoding='utf-8') as f:
+                  module_json = json5.load(f)
+              if module_json.get('module', {}).get('type') != 'har':
+                  continue
+              checked += 1
+
+              def fail(message):
+                  failures.append(f'{module_name}: {message}')
+
+              for filename in ('oh-package.json5', 'README.md', 'LICENSE'):
+                  path = os.path.join(package_dir, filename)
+                  if not os.path.isfile(path):
+                      fail(f'missing {filename}')
+                  elif not open(path, encoding='utf-8').read().strip():
+                      fail(f'{filename} is empty')
+
+              package_json_path = os.path.join(package_dir, 'oh-package.json5')
+              if not os.path.isfile(package_json_path):
+                  continue
+              with open(package_json_path, encoding='utf-8') as f:
+                  package_info = json5.load(f)
+
+              for field in required_fields:
+                  if not package_info.get(field):
+                      fail(f'oh-package.json5 is missing required field "{field}"')
+
+              package_name = package_info.get('name', module_name)
+              main_path = package_info.get('main')
+              if main_path and not os.path.isfile(os.path.join(package_dir, main_path)):
+                  fail(f'main entry "{main_path}" does not exist')
+
+              readme_path = os.path.join(package_dir, 'README.md')
+              if os.path.isfile(readme_path):
+                  with open(readme_path, encoding='utf-8') as f:
+                      readme = f.read()
+                  install_pattern = rf'^\s*ohpm\s+install\s+{re.escape(package_name)}\s*$'
+                  if not re.search(install_pattern, readme, re.MULTILINE):
+                      fail(f'README.md must document "ohpm install {package_name}"')
+
+              if package_info.get('artifactType') == 'obfuscation':
+                  types_path = package_info.get('types')
+                  if not types_path:
+                      fail('oh-package.json5 must set "types" when artifactType is "obfuscation"')
+                  elif not types_path.endswith(('.d.ts', '.d.ets')):
+                      fail(f'types entry "{types_path}" must end with .d.ts or .d.ets')
+                  elif not os.path.isfile(os.path.join(package_dir, types_path)):
+                      fail(f'types entry "{types_path}" does not exist')
+
+          if checked == 0:
+              failures.append('No HAR modules found in explorer/harmony/build-profile.json5')
+
+          if failures:
+              print('OHPM package source checks failed:')
+              for failure in failures:
+                  print(f'  - {failure}')
+              sys.exit(1)
+
+          print(f'OHPM package source checks passed for {checked} HAR module(s).')
+          PY
+      - name: Prepare OHPM changelogs
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json5
+          import os
+          import subprocess
+
+          harmony_root = os.path.join(os.getcwd(), 'explorer', 'harmony')
+          version = os.environ['HARMONY_CI_VERSION']
+          commit = subprocess.check_output(
+              ['git', 'log', '-1', '--format=%h %s'], text=True).strip()
+
+          with open(os.path.join(harmony_root, 'build-profile.json5'), encoding='utf-8') as f:
+              modules = json5.load(f)['modules']
+
+          for module in modules:
+              package_dir = os.path.normpath(
+                  os.path.join(harmony_root, module['srcPath']))
+              module_json_path = os.path.join(package_dir, 'src', 'main', 'module.json5')
+              if not os.path.isfile(module_json_path):
+                  continue
+              with open(module_json_path, encoding='utf-8') as f:
+                  module_json = json5.load(f)
+              if module_json.get('module', {}).get('type') != 'har':
+                  continue
+
+              package_json_path = os.path.join(package_dir, 'oh-package.json5')
+              with open(package_json_path, encoding='utf-8') as f:
+                  package_info = json5.load(f)
+              package_name = package_info['name']
+
+              changelog_path = os.path.join(package_dir, 'CHANGELOG.md')
+              if os.path.isfile(changelog_path):
+                  with open(changelog_path, encoding='utf-8') as f:
+                      if f.read().strip():
+                          continue
+
+              with open(changelog_path, 'w', encoding='utf-8') as f:
+                  f.write(f'## {version}\n\n')
+                  f.write(f'- CI validation build for `{package_name}` ({commit}).\n')
+              print(f'Prepared {changelog_path}')
+          PY
+      - name: Build Harmony HARs
+        run: |
+          set -eo pipefail
+          source tools/envsetup.sh
+          pushd platform/harmony
+          ohpm install
+          popd
+          pushd explorer/harmony
+          ohpm install
+          popd
+          python3 explorer/harmony/script/build.py \
+            --build_lynx_core \
+            --build_har \
+            --modules default \
+            --override_version "$HARMONY_CI_VERSION" \
+            --verbose
+      - name: Validate HARs with ohpm prepublish
+        run: |
+          set -eo pipefail
+          source tools/envsetup.sh
+          ohpm --version
+
+          mapfile -t har_files < <(
+            find base/platform/harmony gfx/platform/harmony platform/harmony \
+              -path '*/build/default/outputs/default/*.har' -type f | sort
+          )
+          if [ "${#har_files[@]}" -eq 0 ]; then
+            echo "No HAR artifacts found to validate." >&2
+            exit 1
+          fi
+
+          printf 'Validating %d HAR package(s) with ohpm prepublish.\n' "${#har_files[@]}"
+          for har in "${har_files[@]}"; do
+            echo "::group::ohpm prepublish $har"
+            ohpm prepublish "$har"
+            echo "::endgroup::"
+          done
+
   ios-explorer-build:
     needs: [darwin-impact-check]
     if: ${{ needs.darwin-impact-check.outputs.darwin == 'true' }}
