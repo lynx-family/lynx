@@ -39,6 +39,9 @@ ClayHeadlessEngine::ClayHeadlessEngine(
 ClayHeadlessEngine::~ClayHeadlessEngine() {
   // Engine will reset rasterizer synchronously during `Shutdown`,
   // so there is no need to wait a latch here.
+  if (auto* engine_renderer = renderer_ ? Renderer() : nullptr) {
+    engine_renderer->StopInitialization();
+  }
   fml::TaskRunner::RunNowOrPostTask(GetTaskRunners().GetRasterTaskRunner(),
                                     [&] { renderer_->CleanupGPUResources(); });
 
