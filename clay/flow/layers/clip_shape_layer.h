@@ -45,7 +45,7 @@ class ClipShapeLayer : public CacheableContainerLayer {
     if (context->PushCullRect(clip_shape_bounds())) {
       DiffChildren(context, prev);
     }
-    context->SetLayerPaintRegion(this, context->CurrentSubtreeRegion());
+    context->SetCurrentLayerPaintRegion(this);
   }
 
   void Preroll(PrerollContext* context) override {

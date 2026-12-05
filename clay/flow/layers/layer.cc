@@ -35,7 +35,7 @@ uint64_t Layer::NextUniqueID() {
 void Layer::PreservePaintRegion(DiffContext* context) {
   // retained layer means same instance so 'this' is used to index into both
   // current and old region
-  context->SetLayerPaintRegion(this, context->GetOldLayerPaintRegion(this));
+  context->SetLayerPaintRegion(this, context->BorrowOldLayerPaintRegion(this));
   retained_preroll_generation_ = context->retained_preroll_generation();
 }
 

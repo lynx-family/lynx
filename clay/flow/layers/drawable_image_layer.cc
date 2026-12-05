@@ -58,7 +58,7 @@ void DrawableImageLayer::Diff(DiffContext* context, const Layer* old_layer) {
   context->MarkSubtreeHasDrawableImageLayer();
   context->AddLayerBounds(
       skity::Rect::MakeXYWH(offset_.x, offset_.y, size_.x, size_.y));
-  context->SetLayerPaintRegion(this, context->CurrentSubtreeRegion());
+  context->SetCurrentLayerPaintRegion(this);
 }
 
 void DrawableImageLayer::Preroll(PrerollContext* context) {

@@ -19,7 +19,7 @@ void ContainerLayer::Diff(DiffContext* context, const Layer* old_layer) {
   auto old_container = static_cast<const ContainerLayer*>(old_layer);
   DiffContext::AutoSubtreeRestore subtree(context);
   DiffChildren(context, old_container);
-  context->SetLayerPaintRegion(this, context->CurrentSubtreeRegion());
+  context->SetCurrentLayerPaintRegion(this);
 }
 
 void ContainerLayer::PreservePaintRegion(DiffContext* context) {
@@ -71,40 +71,31 @@ void ContainerLayer::DiffChildren(DiffContext* context,
 
   // old layers that don't match
   for (int i = old_children_top; i <= old_children_bottom; ++i) {
-    auto layer = prev_layers[i];
-    context->AddDamage(context->GetOldLayerPaintRegion(layer.get()));
+    context->AddDamage(
+        context->BorrowOldLayerPaintRegion(prev_layers[i].get()));
   }
 
   for (int i = 0; i < static_cast<int>(layers_.size()); ++i) {
     if (i < new_children_top || i > new_children_bottom) {
       int i_prev =
           i < new_children_top ? i : prev_layers.size() - (layers_.size() - i);
-      auto layer = layers_[i];
-      auto prev_layer = prev_layers[i_prev];
-      auto paint_region = context->GetOldLayerPaintRegion(prev_layer.get());
-      if (layer == prev_layer && !paint_region.has_readback() &&
-          !paint_region.has_drawable_image() && !paint_region.has_animation() &&
-          !paint_region.has_deferred_image()) {
-        // for retained layers, stop processing the subtree and add existing
-        // region; We know current subtree is not dirty (every ancestor up to
-        // here matches) so the retained subtree will render identically to
-        // previous frame; We can only do this if there is no readback in the
-        // subtree. Layers that do readback must be able to register readback
-        // inside Diff
-        context->AddExistingPaintRegion(paint_region);
-
-        // While we don't need to diff retained layers, we still need to
-        // associate their paint region with current layer tree so that we can
-        // retrieve it in next frame diff
-        layer->PreservePaintRegion(context);
-      } else {
-        layer->Diff(context, prev_layer.get());
+      Layer* layer = layers_[i].get();
+      const Layer* prev_layer = prev_layers[i_prev].get();
+      if (layer == prev_layer) {
+        const auto& region = context->BorrowOldLayerPaintRegion(layer);
+        if (!region.has_readback() && !region.has_drawable_image() &&
+            !region.has_animation() && !region.has_deferred_image()) {
+          // Reuse the geometry and keep the subtree indexed for the next diff.
+          context->AddExistingPaintRegion(region);
+          layer->PreservePaintRegion(context);
+          continue;
+        }
       }
+      layer->Diff(context, prev_layer);
     } else {
       DiffContext::AutoSubtreeRestore subtree(context);
       context->MarkSubtreeDirty();
-      auto layer = layers_[i];
-      layer->Diff(context, nullptr);
+      layers_[i]->Diff(context, nullptr);
     }
   }
 }
@@ -175,10 +166,8 @@ void ContainerLayer::PrerollChildren(PrerollContext* context,
 
     const bool is_retained =
         layer->WasRetainedForPreroll(context->retained_preroll_generation);
-    const bool is_outside_damage =
-        context->state_stack.content_culled(layer->paint_bounds());
-    if (is_retained && is_outside_damage &&
-        layer->CanReusePrerollSummary(*context)) {
+    if (is_retained && layer->CanReusePrerollSummary(*context) &&
+        context->state_stack.content_culled(layer->paint_bounds())) {
       layer->RestorePrerollSummary(context);
     } else {
       const size_t raster_cache_entry_count_before =
@@ -190,7 +179,8 @@ void ContainerLayer::PrerollChildren(PrerollContext* context,
     }
 
     all_renderable_state_flags &= context->renderable_state_flags;
-    if (safe_intersection_test(child_paint_bounds, layer->paint_bounds())) {
+    if (all_renderable_state_flags &&
+        safe_intersection_test(child_paint_bounds, layer->paint_bounds())) {
       // This will allow inheritance by a linear sequence of non-overlapping
       // children, but will fail with a grid or other arbitrary 2D layout.
       // See https://github.com/flutter/flutter/issues/93899

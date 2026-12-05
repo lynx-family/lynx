@@ -7,8 +7,6 @@
 
 #include "clay/flow/view_slicer.h"
 
-#include <list>
-
 #include "base/trace/native/trace_event.h"
 #include "clay/flow/embedded_views.h"
 #include "clay/gfx/rendering_backend.h"
@@ -76,56 +74,18 @@ std::vector<OverlayData> SliceViews(
         skity::Rect rounded_in_platform_view_rect = current_view_rect;
         rounded_in_platform_view_rect.RoundIn();
 
-        // Each rect corresponds to a native view that renders Flutter UI.
-        std::list<skity::Rect> intersection_rects;
-        intersection_rects =
-            slice->searchNonOverlappingDrawnRects(current_view_rect);
-
-        // Ignore intersections of single width/height on the edge of the
-        // platform view. This is to address the following performance issue
-        // when interleaving adjacent platform views and layers: Since we
-        // `roundOut` both platform view rects and the layer rects, as long as
-        // the coordinate is fractional, there will be an intersection of a
-        // single pixel width (or height) after rounding out, even if they do
-        // not intersect before rounding out. We have to round out both platform
-        // view rect and the layer rect. Rounding in platform view rect will
-        // result in missing pixel on the intersection edge. Rounding in layer
-        // rect will result in missing pixel on the edge of the layer on top of
-        // the platform view.
-        for (auto it = intersection_rects.begin();
-             it != intersection_rects.end();
-             /*no-op*/) {
-          // If intersection_rect does not intersect with the *rounded in*
-          // platform view rect, then the intersection must be a single pixel
-          // width (or height) on edge.
-          if (!skity::Rect::Intersect(*it, rounded_in_platform_view_rect)) {
-            it = intersection_rects.erase(it);
-          } else {
-            ++it;
+        // Ignore hits confined to a fractional edge. Join the original bounds
+        // of each remaining hit so its edge pixels are preserved.
+        skity::Rect partial_joined_rect = skity::Rect::MakeEmpty();
+        for (const auto& rect :
+             slice->searchNonOverlappingDrawnRects(current_view_rect)) {
+          if (skity::Rect::Intersect(rect, rounded_in_platform_view_rect)) {
+            partial_joined_rect.Join(rect);
           }
         }
 
-        // Limit the number of native views, so it doesn't grow forever.
-        //
-        // In this case, the rects are merged into a single one that is the
-        // union of all the rects.
-        skity::Rect partial_joined_rect = skity::Rect::MakeEmpty();
-        for (const skity::Rect& rect : intersection_rects) {
-          partial_joined_rect.Join(rect);
-        }
-
         current_view_rect.RoundOut();
-        // Get the intersection rect with the `current_view_rect`,
         if (partial_joined_rect.Intersect(current_view_rect)) {
-          // Join the `partial_joined_rect` into `full_joined_rect` to get the
-          // rect above the current `slice`, only if it intersects the indicated
-          // view. This should always be the case because we just deleted any
-          // rects that don't intersect the "rounded-in" view, so they must
-          // all intersect the "rounded-out" view (or the partial join could
-          // be empty in which case this would be a NOP). Either way, the
-          // penalty for not checking the return value of the intersect method
-          // would be to join a non-overlapping rectangle into the overlay
-          // bounds - if the above implementation ever changes - so we check it.
           full_joined_rect.Join(partial_joined_rect);
         }
       }

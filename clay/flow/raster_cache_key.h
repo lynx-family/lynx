@@ -81,8 +81,8 @@ class RasterCacheKey {
                  const skity::Matrix& ctm)
       : RasterCacheKey(RasterCacheKeyID(unique_id, type), ctm) {}
 
-  RasterCacheKey(RasterCacheKeyID id, const skity::Matrix& ctm)
-      : id_(std::move(id)), matrix_(ctm) {
+  RasterCacheKey(const RasterCacheKeyID& id, const skity::Matrix& ctm)
+      : id_(id), matrix_(ctm) {
     matrix_.SetTranslateX(0);
     matrix_.SetTranslateY(0);
   }
