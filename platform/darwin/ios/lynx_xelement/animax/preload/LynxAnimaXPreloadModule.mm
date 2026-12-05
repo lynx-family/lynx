@@ -264,6 +264,11 @@ class PreloadRuntimeListener : public lynx::runtime::RuntimeLifecycleListenerDel
   if (nativePlayer) nativePlayer->CancelPendingCompositionBinding();
 }
 
++ (BOOL)renewCompositionReceiverForPlayer:(AnimaXPlayer *)player {
+  auto nativePlayer = [player getPlayerShared];
+  return nativePlayer && nativePlayer->RenewCompositionReceiver();
+}
+
 - (void)acquireCapabilities:(PreloadHost::Callback)callback runtimeId:(int64_t)runtimeId {
   LynxContext *context = _lynxContext;
   std::shared_ptr<PreloadInitialization> state;
