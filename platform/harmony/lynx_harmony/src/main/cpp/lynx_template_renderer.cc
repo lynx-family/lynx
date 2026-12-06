@@ -235,17 +235,16 @@ void LynxTemplateRenderer::SetUpLynxShell(
   ui_delegate_ = ui_delegate;
   resource_loader_ = resource_loader;
   is_host_renderer_ = is_host_renderer;
+  // Reset can replace the delegate while the old context is still alive.
+  lynx_context_.reset();
   napi_value devtool_param[1];
   devtool_param[0] =
       base::NapiUtil::CreatePtrArray(env, reinterpret_cast<uintptr_t>(this));
   base::NapiUtil::InvokeJsMethod(env, template_renderer_ref_, "prepareDevTool",
                                  1, devtool_param, nullptr);
   if (is_host_renderer_) {
-    lynx_context_ = GetHarmonyLynxContext();
     SyncInspectorOwnerToLynxContext();
     SyncWindowInfoToLynxContext();
-  } else {
-    lynx_context_.reset();
   }
 
   float w = width / display_density_;
@@ -274,9 +273,7 @@ void LynxTemplateRenderer::SetUpLynxShell(
   auto mode = static_cast<tasm::EmbeddedMode>(embedded_mode);
   shell_option.page_options_.SetEmbeddedMode(mode);
   shell_option.page_options_.SetDebuggable(debuggable);
-  auto lynx_context =
-      static_cast<tasm::harmony::UIDelegateHarmony*>(ui_delegate_)
-          ->GetLynxContext();
+  auto lynx_context = GetHarmonyLynxContext();
   if (lynx_context != nullptr) {
     lynx_context->SetEmbeddedMode(mode);
   }
@@ -816,39 +813,21 @@ void LynxTemplateRenderer::OnTemplateBundleReady(
 
 void LynxTemplateRenderer::OnEventCapture(long target_id, bool is_catch,
                                           int64_t event_id) {
-  if (!ui_delegate_) {
-    return;
-  }
-  auto lynx_context =
-      static_cast<tasm::harmony::UIDelegateHarmony*>(ui_delegate_)
-          ->GetLynxContext();
-  if (lynx_context) {
+  if (auto lynx_context = GetHarmonyLynxContext()) {
     lynx_context->OnEventCapture(target_id, is_catch, event_id);
   }
 }
 
 void LynxTemplateRenderer::OnEventBubble(long target_id, bool is_catch,
                                          int64_t event_id) {
-  if (!ui_delegate_) {
-    return;
-  }
-  auto lynx_context =
-      static_cast<tasm::harmony::UIDelegateHarmony*>(ui_delegate_)
-          ->GetLynxContext();
-  if (lynx_context) {
+  if (auto lynx_context = GetHarmonyLynxContext()) {
     lynx_context->OnEventBubble(target_id, is_catch, event_id);
   }
 }
 
 void LynxTemplateRenderer::OnEventFire(long target_id, bool is_stop,
                                        int64_t event_id) {
-  if (!ui_delegate_) {
-    return;
-  }
-  auto lynx_context =
-      static_cast<tasm::harmony::UIDelegateHarmony*>(ui_delegate_)
-          ->GetLynxContext();
-  if (lynx_context) {
+  if (auto lynx_context = GetHarmonyLynxContext()) {
     lynx_context->OnEventFire(target_id, is_stop, event_id);
   }
 }
@@ -2783,6 +2762,7 @@ void LynxTemplateRenderer::SetInspectorOwner(
 
 std::shared_ptr<tasm::harmony::LynxContext>
 LynxTemplateRenderer::GetHarmonyLynxContext() {
+  // A custom renderer can supply a delegate that has no ArkUI context.
   if (!is_host_renderer_ || !ui_delegate_) {
     return nullptr;
   }
