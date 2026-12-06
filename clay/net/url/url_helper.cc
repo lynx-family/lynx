@@ -153,5 +153,37 @@ std::string TrimUrl(std::string_view url) {
   return std::string(trimmed_url);
 }
 
+bool IsSvgUrl(std::string_view url) {
+  std::string_view trimmed = lynx::base::TrimToStringView(url);
+  if (trimmed.empty()) {
+    return false;
+  }
+
+  if (trimmed.size() >= 5 &&
+      lynx::base::StringToLowerASCII(trimmed.substr(0, 5)) == "data:") {
+    static constexpr std::string_view kDataSvgPrefix = "data:image/svg+xml";
+    return trimmed.size() > kDataSvgPrefix.size() &&
+           lynx::base::StringToLowerASCII(
+               trimmed.substr(0, kDataSvgPrefix.size())) == kDataSvgPrefix &&
+           (trimmed[kDataSvgPrefix.size()] == ',' ||
+            trimmed[kDataSvgPrefix.size()] == ';');
+  }
+
+  size_t end = trimmed.find_first_of("?#");
+  std::string_view path =
+      (end == std::string_view::npos) ? trimmed : trimmed.substr(0, end);
+
+  if (size_t scheme_sep = path.find("://"); scheme_sep != std::string_view::npos) {
+    size_t slash_pos = path.find('/', scheme_sep + 3);
+    if (slash_pos == std::string_view::npos) {
+      return false;
+    }
+    path = path.substr(slash_pos);
+  }
+
+  return path.size() >= 4 &&
+         lynx::base::StringToLowerASCII(path.substr(path.size() - 4)) == ".svg";
+}
+
 }  // namespace url
 }  // namespace clay

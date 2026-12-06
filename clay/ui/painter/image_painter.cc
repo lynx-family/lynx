@@ -303,6 +303,31 @@ BlendMode MaskCompositeToBlendMode(ClayMaskCompositeType composite) {
   return BlendMode::kSrcOver;
 }
 
+bool IsSvgBackgroundImage(const BackgroundImage& bg_image) {
+  auto image_resource = bg_image.GetImageResource();
+  return image_resource && image_resource->GetImage() &&
+         image_resource->GetImage()->IsSVG();
+}
+
+#ifdef ENABLE_SKITY
+bool UploadImageForTarget(RenderBox* render_box,
+                          const BaseImageInstance* image_resource,
+                          fml::RefPtr<GPUUnrefQueue> unref_queue, float src_w,
+                          float src_h, float dst_w, float dst_h) {
+  const bool is_svg = image_resource->GetImage()->IsSVG();
+  const float upload_w = is_svg ? dst_w : src_w;
+  const float upload_h = is_svg ? dst_h : src_h;
+  auto* renderer = render_box->GetRenderer();
+  image_resource->Upload(
+      std::move(unref_queue),
+      Size{std::max(1, static_cast<int>(std::ceil(
+                           renderer->ConvertTo<kPixelTypePhysical>(upload_w)))),
+           std::max(1, static_cast<int>(std::ceil(
+                           renderer->ConvertTo<kPixelTypePhysical>(upload_h))))});
+  return is_svg;
+}
+#endif  // ENABLE_SKITY
+
 }  // namespace
 
 skity::Vec2 ImagePainter::CalculateSize(FillMode mode,
@@ -505,10 +530,14 @@ void ImagePainter::PaintBackgroundImage(
   float output_y = rect.y();
   float output_w = rect.width();
   float output_h = rect.height();
+  if (output_w <= 0 || output_h <= 0) {
+    return;
+  }
 
+  const bool is_svg_image = IsSvgBackgroundImage(bg_image);
   static const float pixel_ratio = GetPixelRatio(render_box_->GetRenderer());
   float image_width, image_height, width, height;
-  if (bg_image.IsSkImage()) {
+  if (bg_image.IsSkImage() && !is_svg_image) {
     image_width = bg_image.Width();
     image_height = bg_image.Height();
     width = image_width * pixel_ratio;
@@ -518,17 +547,18 @@ void ImagePainter::PaintBackgroundImage(
     height = image_height = output_h;
   }
 
-  FloatSize size = GetBackgroundSize(width, height, size_x, size_y, output_w,
-                                     output_h, (bg_image.GetImageResource()));
+  FloatSize size =
+      GetBackgroundSize(width, height, size_x, size_y, output_w, output_h,
+                        bg_image.GetImageResource() && !is_svg_image);
   width = size.width();
   height = size.height();
   if (width < 1 || height < 1) {
     return;
   }
 
-  // linear-gradient size should be updated by
-  // the background-size
-  if (!bg_image.GetImageResource()) {
+  // linear-gradient and SVG vector image sizes should match the resolved
+  // background-size.
+  if (!bg_image.GetImageResource() || is_svg_image) {
     image_width = width;
     image_height = height;
   }
@@ -630,18 +660,14 @@ void ImagePainter::PaintBackgroundImage(GraphicsContext* context,
 
   auto image_resource = bg_image.GetImageResource();
   if (image_resource) {
+    auto dst_rect = dst_rrect.GetRect();
 #ifdef ENABLE_SKITY
     if (!image_resource->GetImage()) {
       return;
     }
-    image_resource->Upload(
-        context->GetUnrefQueue(),
-        Size{static_cast<int>(
-                 render_box_->GetRenderer()->ConvertTo<kPixelTypePhysical>(
-                     src_rect.Width())),
-             static_cast<int>(
-                 render_box_->GetRenderer()->ConvertTo<kPixelTypePhysical>(
-                     src_rect.Height()))});
+    const bool is_svg = UploadImageForTarget(
+        render_box_, image_resource, context->GetUnrefQueue(), src_rect.Width(),
+        src_rect.Height(), dst_rect.Width(), dst_rect.Height());
 #endif  // ENABLE_SKITY
 
 #ifndef ENABLE_SKITY
@@ -654,16 +680,23 @@ void ImagePainter::PaintBackgroundImage(GraphicsContext* context,
 #else
     auto image = image_resource->GetGraphicsImage();
 #endif  // ENABLE_SKITY
-    if (!image) {
+    if (!image || image->width() <= 0 || image->height() <= 0) {
       return;
     }
-    auto dst_rect = dst_rrect.GetRect();
+    skity::Rect effective_src_rect = src_rect;
+#ifdef ENABLE_SKITY
+    if (is_svg) {
+      effective_src_rect =
+          skity::Rect::MakeXYWH(0, 0, image->width(), image->height());
+    }
+#endif  // ENABLE_SKITY
     Paint paint;
     skity::Matrix local_matrix =
         skity::Matrix::Translate(dst_rect.Left(), dst_rect.Top()) *
-        skity::Matrix::Scale(dst_rect.Width() / src_rect.Width(),
-                             dst_rect.Height() / src_rect.Height()) *
-        skity::Matrix::Translate(-src_rect.Left(), -src_rect.Top());
+        skity::Matrix::Scale(dst_rect.Width() / effective_src_rect.Width(),
+                             dst_rect.Height() / effective_src_rect.Height()) *
+        skity::Matrix::Translate(-effective_src_rect.Left(),
+                                 -effective_src_rect.Top());
     auto shader = ColorSource::MakeImage(
         PaintImage::Make(image), TileMode::kDecal, TileMode::kDecal,
         render_box_->ImageFilterMode() == FilterMode::kLinear
@@ -711,8 +744,12 @@ void ImagePainter::PaintMaskImage(GrCanvas* canvas,
       origin = mask.origins[origin_index];
     }
     auto painting_box = GetPaintingBox(render_box_, frame_rect, origin);
+    if (painting_box.width() <= 0 || painting_box.height() <= 0) {
+      return true;
+    }
+    const bool is_svg_image = IsSvgBackgroundImage(mask_image);
     float image_width, image_height, width, height;
-    if (mask_image.IsSkImage()) {
+    if (mask_image.IsSkImage() && !is_svg_image) {
       image_width = mask_image.Width();
       image_height = mask_image.Height();
       width = image_width * pixel_ratio;
@@ -733,16 +770,17 @@ void ImagePainter::PaintMaskImage(GrCanvas* canvas,
         size_x = mask.sizes[size_index * 2];
         size_y = mask.sizes[size_index * 2 + 1];
       }
-      FloatSize size =
-          GetBackgroundSize(width, height, size_x, size_y, painting_box.width(),
-                            painting_box.height(), mask_image.IsSkImage());
+      FloatSize size = GetBackgroundSize(width, height, size_x, size_y,
+                                         painting_box.width(),
+                                         painting_box.height(),
+                                         mask_image.IsSkImage() && !is_svg_image);
       width = size.width();
       height = size.height();
       if (width < 1 || height < 1) {
         return false;
       }
-      // linear-gradient size should be updated by mask-size.
-      if (!mask_image.IsSkImage()) {
+      // linear-gradient and SVG vector mask sizes should match mask-size.
+      if (!mask_image.IsSkImage() || is_svg_image) {
         image_width = width;
         image_height = height;
       }
@@ -878,27 +916,31 @@ void ImagePainter::PaintSingleMaskImage(
   PAINT_SET_BLEND_MODE(mask_paint, blend_mode);
 
 #ifdef ENABLE_SKITY
+  bool is_svg = false;
   if (image_resource) {
     FML_DCHECK(unref_queue);
     if (!image_resource->GetImage()) {
       return;
     }
-    image_resource->Upload(
-        unref_queue,
-        Size{static_cast<int>(
-                 render_box_->GetRenderer()->ConvertTo<kPixelTypePhysical>(
-                     src_rect.width())),
-             static_cast<int>(
-                 render_box_->GetRenderer()->ConvertTo<kPixelTypePhysical>(
-                     src_rect.height()))});
+    is_svg = UploadImageForTarget(render_box_, image_resource, unref_queue,
+                                  src_rect.width(), src_rect.height(),
+                                  dst_rect.width(), dst_rect.height());
   }
 #endif  // ENABLE_SKITY
 
-  if (image_resource && image_resource->GetGraphicsImage() &&
-      image_resource->GetGraphicsImage()->gr_image()) {
-    auto image = image_resource->GetGraphicsImage()->gr_image();
-
-    CANVAS_DRAW_IMAGE_SRC_RECT(canvas, image, src_rect, dst_rect,
+  auto graphics_image =
+      image_resource ? image_resource->GetGraphicsImage() : nullptr;
+  if (graphics_image && graphics_image->gr_image() &&
+      graphics_image->width() > 0 && graphics_image->height() > 0) {
+    FloatRect effective_src_rect = src_rect;
+#ifdef ENABLE_SKITY
+    if (is_svg) {
+      effective_src_rect =
+          FloatRect(0, 0, graphics_image->width(), graphics_image->height());
+    }
+#endif  // ENABLE_SKITY
+    CANVAS_DRAW_IMAGE_SRC_RECT(canvas, graphics_image->gr_image(),
+                               effective_src_rect, dst_rect,
                                GetSamplingOptions(false), mask_paint);
   } else if (!mask_image.IsSkImage()) {
     auto color_source =

@@ -174,5 +174,27 @@ TEST_F(UrlHelperTest, CaseInsensitiveScheme) {
             "http://eXaMpLe.CoM:8080/path?query=value");
 }
 
+// Test case for SVG URL detection
+TEST_F(UrlHelperTest, IsSvgUrl) {
+  EXPECT_TRUE(IsSvgUrl("https://example.com/icon.svg"));
+  EXPECT_TRUE(IsSvgUrl("https://example.com/ICON.SVG?v=1#hash"));
+  EXPECT_TRUE(IsSvgUrl("file:///tmp/a.svg"));
+  EXPECT_TRUE(IsSvgUrl("icons/copy.svg"));
+  EXPECT_TRUE(IsSvgUrl("  https://example.com/a.svg  "));
+  EXPECT_TRUE(IsSvgUrl("data:image/svg+xml;base64,PHN2Zz48L3N2Zz4="));
+  EXPECT_TRUE(IsSvgUrl("data:image/svg+xml,%3Csvg%3E%3C/svg%3E"));
+  EXPECT_TRUE(IsSvgUrl("data:image/svg+xml;charset=utf-8,<svg></svg>"));
+  EXPECT_TRUE(IsSvgUrl("DATA:IMAGE/SVG+XML;UTF8,<svg></svg>"));
+
+  EXPECT_FALSE(IsSvgUrl(""));
+  EXPECT_FALSE(IsSvgUrl("   "));
+  EXPECT_FALSE(IsSvgUrl("https://example.com/icon.png"));
+  EXPECT_FALSE(IsSvgUrl("https://example.com/icon.svgz"));
+  EXPECT_FALSE(IsSvgUrl("https://example.svg"));
+  EXPECT_FALSE(IsSvgUrl("https://example.com/a.png?img=icon.svg"));
+  EXPECT_FALSE(IsSvgUrl("data:image/png;base64,abc.svg"));
+  EXPECT_FALSE(IsSvgUrl("data:image/svg+xmlfoo,<svg></svg>"));
+}
+
 }  // namespace url
 }  // namespace clay

@@ -48,6 +48,11 @@ UriSchemeType ParseUriScheme(std::string_view uri);
 // http, 443 for https). Returns the trimmed URL.
 std::string TrimUrl(std::string_view url);
 
+// Returns true if the URL refers to an SVG resource, either via a
+// "data:image/svg+xml" data URI or a ".svg" path extension (ignoring query
+// strings and fragments, case-insensitive).
+bool IsSvgUrl(std::string_view url);
+
 }  // namespace url
 }  // namespace clay
 
