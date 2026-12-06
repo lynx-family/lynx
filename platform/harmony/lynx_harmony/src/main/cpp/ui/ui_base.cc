@@ -3298,13 +3298,8 @@ void UIBase::GetLocationOnScreen(std::pair<float, float>& point) {
   float origin_point[2] = {point.first, point.second};
   float root_point[2] = {point.first, point.second};
   LynxUIHelper::ConvertPointFromUIToRootUI(root_point, this, origin_point);
-
-  float scaled_density = context_ ? context_->ScaledDensity() : 1.f;
-  if (base::FloatsLargerOrEqual(0.f, scaled_density)) {
-    scaled_density = 1.f;
-  }
-  point.first = root_point[0] * scaled_density;
-  point.second = root_point[1] * scaled_density;
+  point.first = root_point[0];
+  point.second = root_point[1];
 }
 
 void UIBase::SetVisibility(bool visible) {
