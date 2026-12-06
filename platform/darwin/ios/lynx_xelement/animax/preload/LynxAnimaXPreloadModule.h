@@ -24,6 +24,8 @@
 // The playercreated event payload, or nil when the player has no native player.
 + (NSDictionary *)compositionReceiverInfoForPlayer:(AnimaXPlayer *)player;
 + (void)cancelPendingCompositionBindingForPlayer:(AnimaXPlayer *)player;
+// For list reuse. Returns NO when the player is not in composition mode.
++ (BOOL)renewCompositionReceiverForPlayer:(AnimaXPlayer *)player;
 // A call from another thread is dispatched to Main first. Concurrent callers
 // share initialization. Completion runs on Main or on the JS thread.
 - (void)ensureReady:(void (^)(BOOL ready))callback;

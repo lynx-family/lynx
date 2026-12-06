@@ -125,6 +125,8 @@ public class UIAnimaX extends LynxUI<View> implements ForegroundListener, PatchF
   // Pre-painting drops custom events, so the composition player is attached
   // and reported after the page leaves pre-painting.
   private boolean mCompositionReportPending = false;
+  // The last component that used this node. See setCompositionOwner.
+  private String mCompositionOwner;
 
   public UIAnimaX(LynxContext context) {
     this(context, null);
@@ -675,6 +677,9 @@ public class UIAnimaX extends LynxUI<View> implements ForegroundListener, PatchF
     Map<String, Object> getCompositionReceiverInfo(AnimaXPlayer player);
 
     void cancelPendingCompositionBinding(AnimaXPlayer player);
+
+    // Returns false when the player is not in composition mode.
+    boolean renewCompositionReceiver(AnimaXPlayer player);
   }
 
   @LynxProp(name = "composition-mode")
@@ -686,6 +691,28 @@ public class UIAnimaX extends LynxUI<View> implements ForegroundListener, PatchF
     // Source work is queued; record mode synchronously before any queued work runs.
     mHasCompositionMode = true;
     mCompositionMode = enabled;
+  }
+
+  @LynxProp(name = "composition-owner")
+  public void setCompositionOwner(String owner) {
+    if (owner == null || owner.isEmpty()) {
+      return;
+    }
+    // A list gives this node to another item by setting that item's owner. The
+    // item needs a receiver of its own, and the previous item can no longer bind
+    // here. A reset keeps the last owner.
+    boolean reused = mCompositionOwner != null && !mCompositionOwner.equals(owner);
+    mCompositionOwner = owner;
+    CompositionHost host =
+        reused && mCompositionMode && mAnimaXPlayer != null ? getCompositionHost() : null;
+    if (host == null || !host.renewCompositionReceiver(mAnimaXPlayer)) {
+      return;
+    }
+    if (mContext.isInPreLoad()) {
+      mCompositionReportPending = true;
+    } else {
+      sendCompositionReceiver(host);
+    }
   }
 
   private boolean rejectSourceProperty(String name, Object value) {
@@ -773,6 +800,10 @@ public class UIAnimaX extends LynxUI<View> implements ForegroundListener, PatchF
     }
     // The checked receiver still requires the page's preload host; this event
     // does not create one.
+    sendCompositionReceiver(host);
+  }
+
+  private void sendCompositionReceiver(CompositionHost host) {
     Map<String, Object> receiver =
         host == null ? null : host.getCompositionReceiverInfo(mAnimaXPlayer);
     if (receiver != null) {
