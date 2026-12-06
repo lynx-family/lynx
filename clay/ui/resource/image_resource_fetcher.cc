@@ -76,6 +76,7 @@ ImageFetchID ImageResourceFetcher::FetchImageAsync(
     return kDefaultImageFetchID;
   }
 
+  const bool effective_is_svg = is_svg || url::IsSvgUrl(trimmed_url);
   auto begin = fml::TimePoint::Now();
   std::string cache_identifier = trimmed_url.compare(0, 5, "data:") == 0
                                      ? lynx::base::md5(trimmed_url)
@@ -96,14 +97,15 @@ ImageFetchID ImageResourceFetcher::FetchImageAsync(
             callback(std::move(image_resource), hit_cache);
           },
           use_texture_backend, is_deferred, decode_with_priority,
-          enable_low_quality_image, is_promise, is_svg)) {
+          enable_low_quality_image, is_promise, effective_is_svg)) {
     return kDefaultImageFetchID;
   }
 
   return FetchImageAsyncInternal(trimmed_url, cache_identifier, callback,
                                  use_texture_backend, is_deferred,
                                  decode_with_priority, need_redirect,
-                                 enable_low_quality_image, is_promise, is_svg);
+                                 enable_low_quality_image, is_promise,
+                                 effective_is_svg);
 }
 
 ImageFetchID ImageResourceFetcher::FetchImageAsyncInternal(

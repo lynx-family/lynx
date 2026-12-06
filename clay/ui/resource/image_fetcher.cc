@@ -112,6 +112,7 @@ uint64_t ImageFetcher::FetchImage(const std::string& original_url, bool is_svg,
     callback(image->NewInstance(), true);
     return 0;
   }
+  const bool effective_is_svg = is_svg || url::IsSvgUrl(trimmed_url);
   // Mobile image loaders need the target size when starting a decode. Pending
   // requests for the same URL but different explicit decode sizes must not
   // share one ImageRequest: a URL-only key would merge them and use the first
@@ -121,7 +122,7 @@ uint64_t ImageFetcher::FetchImage(const std::string& original_url, bool is_svg,
   // The cache identifier remains URL-based; FindImageFromCache separately
   // checks whether a cached image can satisfy the requested size.
   std::string request_key = trimmed_url;
-  if (decode_size && !decode_size->IsZero()) {
+  if (!effective_is_svg && decode_size && !decode_size->IsZero()) {
     request_key.push_back('\x1f');
     request_key += std::to_string(decode_size->width());
     request_key.push_back('x');
@@ -133,7 +134,7 @@ uint64_t ImageFetcher::FetchImage(const std::string& original_url, bool is_svg,
   it->second.callbacks.emplace_back(fetch_id, callback);
   if (inserted) {
     std::weak_ptr<bool> lifetime = it->second.lifetime;
-    if (is_svg) {
+    if (effective_is_svg) {
       auto loader = GetOrCreateResourceLoader(
           resource_loader_intercept_, trimmed_url,
           task_runners_.GetUITaskRunner(), service_manager_);
