@@ -22,7 +22,6 @@
 #include "core/renderer/css/css_color.h"
 #include "core/renderer/css/css_selector_constants.h"
 #include "core/renderer/css/dynamic_css_styles_manager.h"
-#include "core/renderer/css/ng/style/cascade_layer_map.h"
 #include "core/renderer/css/parser/css_string_parser.h"
 #include "core/renderer/css/parser/length_handler.h"
 #include "core/renderer/dom/element_layout_node_manager.h"
@@ -62,34 +61,6 @@
 namespace lynx {
 namespace tasm {
 namespace {
-
-// Rule sets visited while collecting layer trees. The set is small (intrinsic
-// + deps + adopted fragments), so a linear flat set with inline storage avoids
-// per-collect heap allocation.
-using VisitedRuleSets = base::InlineLinearFlatSet<const css::RuleSet *, 8>;
-
-// Merges every reachable fragment's layer tree into |map|, creating |map|
-// lazily on the first fragment that declares an @layer.
-void CollectLayerTreesFromRuleSet(const css::RuleSet *rule_set,
-                                  VisitedRuleSets &visited,
-                                  std::shared_ptr<css::CascadeLayerMap> &map) {
-  if (!rule_set || !visited.insert(rule_set).second) {
-    // Dedup shared deps: merging a fragment twice would duplicate its anonymous
-    // layers (each merge makes a new node) and skew layer order.
-    return;
-  }
-  for (const auto *dep : rule_set->deps()) {
-    CollectLayerTreesFromRuleSet(dep, visited, map);
-  }
-  if (auto *fragment = rule_set->fragment()) {
-    if (fragment->root_layer()) {
-      if (!map) {
-        map = std::make_shared<css::CascadeLayerMap>();
-      }
-      map->MergeLayerTree(fragment->root_layer());
-    }
-  }
-}
 
 void PostTaskBatchToConcurrentLoop(
     const std::shared_ptr<base::Vector<base::closure>> &batch) {
@@ -286,47 +257,21 @@ void ElementManager::SetLogContext(const base::LogContext &log_context) {
   catalyzer_->SetLogContext(log_context);
 }
 
+void ElementManager::AdoptStyleSheet(
+    fml::RefPtr<SharedCSSFragmentWrapper> sheet) {
+  auto result = document_style_scope_.Adopt(std::move(sheet));
+  if (result.has_touch_pseudo) {
+    UpdateTouchPseudoStatus(true);
+  }
+}
+
 std::shared_ptr<const css::CascadeLayerMap> ElementManager::GetCascadeLayerMap(
     CSSFragment *intrinsic_style_sheet) {
-  {
-    std::shared_lock<std::shared_mutex> lock(adopted_style_sheets_mutex_);
-    auto it = cascade_layer_map_cache_.find(intrinsic_style_sheet);
-    if (it != cascade_layer_map_cache_.end()) {
-      return it->second;
-    }
-  }
-
-  // A cache miss upgrades to the exclusive lock. Recheck after the upgrade
-  // because another reader may have built the same map first.
-  std::unique_lock<std::shared_mutex> lock(adopted_style_sheets_mutex_);
-  auto it = cascade_layer_map_cache_.find(intrinsic_style_sheet);
-  if (it != cascade_layer_map_cache_.end()) {
-    return it->second;
-  }
-
-  std::shared_ptr<css::CascadeLayerMap> map;
-  VisitedRuleSets visited;
-  const auto collect_if_css_rule = [&visited, &map](CSSFragment *fragment) {
-    if (fragment && fragment->enable_css_rule()) {
-      CollectLayerTreesFromRuleSet(fragment->rule_set(), visited, map);
-    }
-  };
-  collect_if_css_rule(intrinsic_style_sheet);
-  for (const auto &wrapper : adopted_stylesheets_) {
-    if (wrapper) {
-      collect_if_css_rule(wrapper->fragment_.get());
-    }
-  }
-  if (map) {
-    map->ComputeLayerOrder();
-  }
-  return cascade_layer_map_cache_.emplace(intrinsic_style_sheet, std::move(map))
-      .first->second;
+  return document_style_scope_.GetCascadeLayerMap(intrinsic_style_sheet);
 }
 
 void ElementManager::InvalidateCascadeLayerMapCache() {
-  std::unique_lock<std::shared_mutex> lock(adopted_style_sheets_mutex_);
-  cascade_layer_map_cache_.clear();
+  document_style_scope_.InvalidateCascadeLayerMapCache();
 }
 
 bool ElementManager::RemoveStyleSheet(
@@ -355,66 +300,23 @@ bool ElementManager::ReplaceStyleSheets(
   if (CSSFragmentParsingOnTASMWorkerMTSRender()) {
     GetTasmWorkerTaskRunner()->WaitForCompletion();
   }
-  std::vector<fml::RefPtr<SharedCSSFragmentWrapper>> previous;
-  base::LinearFlatSet<base::String> changed_keyframes;
-  const auto find_keyframes =
-      [](const auto &sheets,
-         const base::String &name) -> const fml::RefPtr<CSSKeyframesToken> * {
-    for (auto sheet = sheets.rbegin(); sheet != sheets.rend(); ++sheet) {
-      if (*sheet && (*sheet)->fragment_) {
-        const auto &keyframes = (*sheet)->fragment_->GetKeyframesRuleMap();
-        const auto token = keyframes.find(name);
-        if (token != keyframes.end()) {
-          return &token->second;
-        }
-      }
-    }
-    return nullptr;
-  };
-  {
-    std::unique_lock<std::shared_mutex> lock(adopted_style_sheets_mutex_);
-    if (adopted_stylesheets_ == sheets) {
-      return false;
-    }
-    // Preserve the old owners until every borrowed invalidation pointer has
-    // been discarded. Later sheets win for each keyframe name.
-    previous = std::move(adopted_stylesheets_);
-    adopted_stylesheets_ = std::move(sheets);
-    for (const auto &sheet : previous) {
-      if (sheet && sheet->fragment_) {
-        for (const auto &keyframe : sheet->fragment_->GetKeyframesRuleMap()) {
-          const auto &name = keyframe.first;
-          const auto *old = find_keyframes(previous, name);
-          const auto *current = find_keyframes(adopted_stylesheets_, name);
-          if (!current || *old != *current) {
-            changed_keyframes.insert(name);
-          }
-        }
-      }
-    }
-
-    uint8_t feature_flags = css::RuleSet::kNoFeatures;
-    for (const auto &sheet : adopted_stylesheets_) {
-      if (sheet && sheet->fragment_) {
-        feature_flags |= sheet->fragment_->GetFeatureFlags();
-        for (const auto &keyframe : sheet->fragment_->GetKeyframesRuleMap()) {
-          if (!find_keyframes(previous, keyframe.first)) {
-            changed_keyframes.insert(keyframe.first);
-          }
-        }
-        if (sheet->fragment_->HasTouchPseudoToken()) {
-          UpdateTouchPseudoStatus(true);
-        }
-      }
-    }
-    adopted_feature_flags_.store(feature_flags, std::memory_order_release);
-    cascade_layer_map_cache_.clear();
+  css::StyleSheetScope::SheetList next_sheets;
+  next_sheets.reserve(sheets.size());
+  for (auto &sheet : sheets) {
+    next_sheets.push_back(std::move(sheet));
+  }
+  auto invalidation = document_style_scope_.Replace(std::move(next_sheets));
+  if (!invalidation.changed) {
+    return false;
+  }
+  if (invalidation.has_touch_pseudo) {
+    UpdateTouchPseudoStatus(true);
   }
 
   // Include detached nodes: they can retain invalidation pointers and be
   // reinserted without another selector-style mutation.
   for (const auto &entry : node_manager_->GetNodes()) {
-    entry.second->InvalidateStyleSheet(changed_keyframes);
+    entry.second->InvalidateStyleSheet(invalidation.changed_keyframes);
   }
   return true;
 }
