@@ -14,6 +14,7 @@
 #include <unordered_set>
 #include <utility>
 
+#include "build/build_config.h"
 #include "core/animation/animation.h"
 #include "core/animation/css_transition_manager.h"
 #include "core/animation/keyframe_effect.h"
@@ -26,10 +27,12 @@
 #include "core/renderer/css/css_style_utils.h"
 #include "core/renderer/dom/element.h"
 #include "core/renderer/dom/element_manager.h"
+#include "core/renderer/dom/fiber/platform_types.h"
 #include "core/renderer/dom/vdom/radon/radon_component.h"
 #include "core/renderer/starlight/types/nlength.h"
 #include "core/renderer/tasm/react/testing/mock_painting_context.h"
 #include "core/renderer/utils/lynx_env.h"
+#include "core/runtime/js/bindings/java_script_element.h"
 #include "core/shell/tasm_operation_queue.h"
 #include "core/shell/testing/mock_tasm_delegate.h"
 #include "core/style/animation_data.h"
@@ -2243,6 +2246,95 @@ class CSSAnimationRoutingTest : public CSSAnimationPreparationTest {
   std::unique_ptr<animation::MockCSSKeyframeManager> animator;
   base::Vector<starlight::AnimationData> data;
 };
+
+TEST_F(CSSAnimationRoutingTest, PrivateUIKitRequestDoesNotEnableCSSRouting) {
+  if constexpr (GetOSType() != OSType::kIOS) {
+    GTEST_SKIP() << "UIKit command routing requires iOS";
+  }
+  manager->supports_platform_animation_routing_ = false;
+  target->enable_new_animator_ = true;
+  auto start = [&](const char* name, const char* to, const char* easing,
+                   bool from_mts, const char* css_name = nullptr) {
+    auto frames = lepus::CArray::Create();
+    for (const auto* transform : {"translateX(0px)", to}) {
+      auto frame = lepus::Dictionary::Create();
+      frame->SetValue("transform", lepus::Value(transform));
+      frames->emplace_back(std::move(frame));
+    }
+    auto options = lepus::Dictionary::Create();
+    // cspell:ignore highfps
+    options->SetValue("-x-ios-highfps", lepus::Value(true));
+    options->SetValue("duration", lepus::Value(300));
+    options->SetValue("easing", lepus::Value(easing));
+    if (css_name) {
+      options->SetValue("name", lepus::Value(css_name));
+    }
+    auto request = lepus::CArray::Create();
+    request->emplace_back(static_cast<int>(
+        runtime::js::JavaScriptElement::AnimationOperation::START));
+    request->emplace_back(lepus::Value(name));
+    request->emplace_back(std::move(frames));
+    request->emplace_back(std::move(options));
+    auto pipeline = std::make_shared<PipelineOptions>();
+    target->AnimateV2(lepus::Value(std::move(request)), pipeline, from_mts);
+  };
+  using Operation = runtime::js::JavaScriptElement::AnimationOperation;
+  const auto control = [&](Operation operation, const char* name) {
+    auto request = lepus::CArray::Create();
+    request->emplace_back(static_cast<int>(operation));
+    request->emplace_back(lepus::Value(name));
+    auto pipeline = std::make_shared<PipelineOptions>();
+    target->AnimateV2(lepus::Value(std::move(request)), pipeline, true);
+  };
+  start("invalid-easing", "translateX(120px)", "steps(2)", true);
+  start("invalid-transform", "scale(2)", "linear", true);
+  start("invalid-unit", "translateX(50%)", "linear", true);
+  EXPECT_FALSE(target->HasImperativeAnimationMetadata("invalid-easing"));
+  EXPECT_FALSE(target->HasImperativeAnimationMetadata("invalid-transform"));
+  EXPECT_FALSE(target->HasImperativeAnimationMetadata("invalid-unit"));
+  start("bts", "translateX(120px)", "linear", false);
+  EXPECT_TRUE(target->HasImperativeAnimationMetadata("bts"));
+  EXPECT_FALSE(target->ImperativeAnimationUsesUIKit("bts"));
+  start("bts", "translateX(60px)", "linear", true);
+  EXPECT_FALSE(target->ImperativeAnimationUsesUIKit("bts"));
+  const auto ordinary_animations =
+      target->computed_css_style()->animation_data();
+  control(Operation::PAUSE, "invalid-easing");
+  control(Operation::PLAY, "invalid-transform");
+  control(Operation::CANCEL, "invalid-unit");
+  EXPECT_EQ(target->computed_css_style()->animation_data(),
+            ordinary_animations);
+
+  start("mts-handle", "translateX(120px)", "cubic-bezier(.4,0,.2,1)", true,
+        "mts");
+  ASSERT_TRUE(target->ImperativeAnimationUsesUIKit("mts"));
+
+  auto& opted_effect = data.emplace_back();
+  opted_effect.name = base::String("mts");
+  opted_effect.duration = 300;
+  data[0].name = base::String("ordinary-css-animation");
+  UpdateOpacityKeyframes(target.get(), data[0].name, 0, 1);
+  animator->SyncAnimationDataForNewPipeline(data);
+  ASSERT_EQ(animator->platform_animations_.size(), 1u);
+  EXPECT_TRUE(animator->platform_animations_.front()->use_uikit);
+  EXPECT_TRUE(animator->animations_map_.contains(data[0].name));
+  ASSERT_TRUE(target->HasPendingPlatformAnimationCommands());
+  const auto& command = target->platform_animation_commands_->back();
+  EXPECT_TRUE(command.use_uikit);
+  ASSERT_EQ(command.properties.size(), 1u);
+  EXPECT_EQ(command.properties.front().property,
+            gfx::AnimationPropertyType::kTransform);
+  EXPECT_TRUE(
+      animator->PlatformKeyframeCanAffectProperty(kPropertyIDTransform));
+  ASSERT_TRUE(command.playback->ClaimEvent(
+      command.executor, gfx::AnimationPlaybackState::EventState::kCanceled));
+  EXPECT_FALSE(
+      animator->PlatformKeyframeCanAffectProperty(kPropertyIDTransform));
+  control(Operation::CANCEL, "mts-handle");
+  EXPECT_FALSE(target->HasImperativeAnimationMetadata("mts"));
+  EXPECT_EQ(target->computed_css_style()->animation_data(),
+            ordinary_animations);
+}
 
 TEST_F(CSSAnimationRoutingTest, RoutesUsingInitiallyBoundAnimationEvents) {
   for (const auto* type : {"bindEvent", "global-bindEvent", "worklet"}) {

@@ -55,6 +55,7 @@
 #import <limits.h>
 #import <malloc/malloc.h>
 #import <math.h>
+#import "../animation/LynxUIKitTranslationAnimation+Private.h"
 #import "LBSCoreGraphicsPathParser.h"
 #import "LynxFeatureCounter.h"
 #import "LynxFilterUtil.h"
@@ -559,6 +560,7 @@ static int64_t LynxSaturatedAddMemoryUsageBytes(int64_t lhs, int64_t rhs) {
 
 - (void)onNodeRemoved {
   [super onNodeRemoved];
+  [_animationManager cancelUIKitTranslations];
   if (self.context.enableNewSticky) {
     [self removeSelfFromStickyScrollerIfNeeded];
     [self.backgroundManager setPostTranslate:CGPointZero];
@@ -4868,6 +4870,7 @@ LYNX_PROP_DEFINE("hit-slop", setHitSlop, NSObject*) {
 }
 
 - (void)detachView {
+  [_animationManager cancelUIKitTranslations];
   _view = nil;
 }
 

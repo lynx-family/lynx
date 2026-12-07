@@ -21,7 +21,7 @@ class ImperativeAnimationMetadata {
   // replaces only an entry with the same identity.
   void RecordStart(ImperativeAnimationSource source,
                    const base::String& js_name,
-                   const base::String& animation_name);
+                   const base::String& animation_name, bool use_uikit = false);
 
   // Removes entries matched by either their JS-facing name or final animation
   // name. Source is also matched so the two imperative APIs remain isolated.
@@ -38,6 +38,9 @@ class ImperativeAnimationMetadata {
   // Returns whether an active imperative entry owns |animation_name|. This is
   // queried only when a new Animation object needs its initial Origin.
   bool HasAnimationName(const base::String& animation_name) const;
+  const base::String* FindAnimationNameByHandle(
+      ImperativeAnimationSource source, const base::String& js_name) const;
+  bool UsesUIKit(const base::String& animation_name) const;
 
  private:
   // Identity required to correlate an imperative API operation with the final
@@ -46,6 +49,7 @@ class ImperativeAnimationMetadata {
   struct Record {
     // API variant that created this entry.
     ImperativeAnimationSource source{ImperativeAnimationSource::kAnimate};
+    bool use_uikit;
     // Handle supplied by the JavaScript API and used by later operations.
     base::String js_name;
     // Final animation-name written into style and used to create Animation.
