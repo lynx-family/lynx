@@ -13,6 +13,8 @@
 
 #import "LynxFilterUtil.h"
 
+#include "core/renderer/ui_wrapper/painting/ios/platform_renderer_darwin.h"
+
 namespace {
 
 void UseTopLeftAnchorAtLayoutOrigin(UIView* view, CGPoint layout_origin) {
@@ -23,6 +25,52 @@ void UseTopLeftAnchorAtLayoutOrigin(UIView* view, CGPoint layout_origin) {
 
   layer.anchorPoint = CGPointZero;
   layer.position = layout_origin;
+}
+
+// Map the child plane through the native wrappers, including cell transforms.
+// A child's local hit coordinates start at its bounds origin. Wrapper bounds
+// origins, in contrast, include any scrolling not represented in the event tree.
+CATransform3D ChildTransform(UIView* child, UIView* root, CGPoint* position,
+                             bool* transformedWrapper) {
+  CATransform3D matrix = CATransform3DIdentity;
+  for (UIView* view = child; view != root; view = view.superview) {
+    CALayer* layer = view.layer;
+    CGRect bounds = layer.bounds;
+    CGPoint anchor = {bounds.size.width * layer.anchorPoint.x,
+                      bounds.size.height * layer.anchorPoint.y};
+    CGPoint origin = view == child ? CGPointZero : bounds.origin;
+    position->x += layer.position.x - anchor.x - origin.x;
+    position->y += layer.position.y - anchor.y - origin.y;
+    if (view != child && !CATransform3DIsIdentity(layer.transform)) *transformedWrapper = true;
+    matrix = CATransform3DConcat(
+        matrix, CATransform3DMakeTranslation(-anchor.x - origin.x, -anchor.y - origin.y, 0));
+    matrix = CATransform3DConcat(matrix, layer.transform);
+    matrix = CATransform3DConcat(
+        matrix, CATransform3DMakeTranslation(layer.position.x, layer.position.y, 0));
+  }
+  return matrix;
+}
+
+// Compare the first different branches under their common native ancestor.
+NSComparisonResult CompareNativeOrder(UIView* a, UIView* b) {
+  if (a == b) return NSOrderedSame;
+  UIView* left = a;
+  UIView* right = b;
+  while (left != right) {
+    left = left ? left.superview : b;
+    right = right ? right.superview : a;
+  }
+  UIView* common = left;
+  if (common == a) return NSOrderedAscending;
+  if (common == b) return NSOrderedDescending;
+  while (a.superview != common) a = a.superview;
+  while (b.superview != common) b = b.superview;
+  if (a.layer.zPosition != b.layer.zPosition)
+    return a.layer.zPosition < b.layer.zPosition ? NSOrderedAscending : NSOrderedDescending;
+  NSArray* siblings = common.subviews;
+  return [siblings indexOfObjectIdenticalTo:a] < [siblings indexOfObjectIdenticalTo:b]
+             ? NSOrderedAscending
+             : NSOrderedDescending;
 }
 
 }  // namespace
@@ -54,6 +102,50 @@ void UseTopLeftAnchorAtLayoutOrigin(UIView* view, CGPoint layout_origin) {
 
 - (void)setPlatformRenderer:(const lynx::fml::WeakPtr<lynx::tasm::PlatformRenderer>&)renderer {
   platform_renderer_ = renderer;
+}
+
+- (void)publishNativeChildGeometryForPages:(BOOL)pages includeOrder:(BOOL)includeOrder {
+  auto* parent = platform_renderer_.get();
+  UIView* root = _host;
+  if (!parent || !root) return;
+
+  // Only a scroll host's own offset is consumed separately by the event tree.
+  // Internal scroll views are wrappers and contribute to child positions below.
+  if ([root isKindOfClass:UIScrollView.class]) {
+    [self publishScrollOffset:((UIScrollView*)root).contentOffset];
+  }
+  NSMutableArray<UIView<LynxRendererHost>*>* ordered = includeOrder ? [NSMutableArray array] : nil;
+  for (const auto& entry : parent->Children()) {
+    auto* child = static_cast<lynx::tasm::PlatformRendererDarwin*>(entry.get());
+    if (child->IsOverlay()) continue;
+    UIView<LynxRendererHost>* view = child->GetUIView();
+    BOOL attached = view && [view isDescendantOfView:root];
+    child->UpdateIsOnTree(attached);
+    if (!attached) continue;
+    CGPoint position = CGPointZero;
+    bool transformedWrapper = false;
+    CATransform3D matrix = ChildTransform(view, root, &position, &transformedWrapper);
+    child->UpdateLayoutPosition(position.x, position.y);
+    if (pages) child->UpdateViewSize(view.bounds.size.width, view.bounds.size.height);
+    if (transformedWrapper) {
+      matrix =
+          CATransform3DConcat(matrix, CATransform3DMakeTranslation(-position.x, -position.y, 0));
+      const float projected[] = {static_cast<float>(matrix.m11), static_cast<float>(matrix.m21),
+                                 static_cast<float>(matrix.m41), static_cast<float>(matrix.m12),
+                                 static_cast<float>(matrix.m22), static_cast<float>(matrix.m42),
+                                 static_cast<float>(matrix.m14), static_cast<float>(matrix.m24),
+                                 static_cast<float>(matrix.m44)};
+      child->UpdateViewTransform(projected);
+    } else {
+      child->UpdateViewTransform(nullptr);
+    }
+    [ordered addObject:view];
+  }
+  [ordered sortUsingComparator:^NSComparisonResult(UIView* a, UIView* b) {
+    return CompareNativeOrder(a, b);
+  }];
+  int32_t rank = 0;
+  for (UIView<LynxRendererHost>* view in ordered) [view.renderer publishSiblingOrder:rank++];
 }
 
 - (void)publishLayoutPosition:(CGPoint)position {
