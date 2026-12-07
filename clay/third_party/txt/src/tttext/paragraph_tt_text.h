@@ -92,10 +92,7 @@ class ParagraphTTText : public Paragraph {
       RectWidthStyle rect_width_style) override;
 
   std::vector<TextBox> GetRectsForLayoutRange(size_t start,
-                                              size_t end) override {
-    return GetRectsForRange(start, end, RectHeightStyle::kMax,
-                            RectWidthStyle::kMax);
-  }
+                                              size_t end) override;
 
   std::vector<TextBox> GetRectsForPlaceholders() override;
 
@@ -125,6 +122,13 @@ class ParagraphTTText : public Paragraph {
   tttext::WriteDirection GetResolvedWriteDirection() const;
 
  private:
+  enum class RangeBounds { kLayout, kTight, kFullLineHeight };
+
+  std::vector<TextBox> GetRangeRects(size_t start,
+                                     size_t end,
+                                     RangeBounds bounds,
+                                     bool extend_width);
+
   friend class clay::
       TextParagraphBuilderTTTextTest_BaselineShiftPropagatesToTTTextStyle_Test;
   friend class ParagraphTTTextTest_KeepsIndexesInSyncForEmbeddedNull_Test;
