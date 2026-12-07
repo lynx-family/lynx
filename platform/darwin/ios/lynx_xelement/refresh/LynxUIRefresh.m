@@ -3,6 +3,8 @@
 // LICENSE file in the root directory of this source tree.
 
 #import <Lynx/LynxPropsProcessor.h>
+#import <Lynx/LynxRenderer+Internal.h>
+#import <Lynx/LynxRendererHost.h>
 #import <Lynx/LynxUICollection.h>
 #import <Lynx/LynxUIMethodProcessor.h>
 #import <Lynx/LynxWeakProxy.h>
@@ -142,6 +144,20 @@ typedef NS_ENUM(NSUInteger, LynxUIRefreshState) {
   [super scrollViewContentOffsetDidChange:change];
 
   self.mj_h = originH;
+  [self publishRefreshGeometry];
+}
+
+- (void)layoutSubviews {
+  [super layoutSubviews];
+  // MJRefresh positions the header above the content during layout.
+  [self publishRefreshGeometry];
+}
+
+- (void)publishRefreshGeometry {
+  if ([self.delegate isKindOfClass:LynxUIRefresh.class]) {
+    UIView *host = ((LynxUIRefresh *)self.delegate).view;
+    [((id<LynxRendererHost>)host).renderer publishNativeChildGeometryForPages:NO includeOrder:YES];
+  }
 }
 @end
 
@@ -239,6 +255,8 @@ typedef NS_ENUM(NSUInteger, LynxUIRefreshState) {
     self.scrollView.mj_header = header;
   } else {
     [self.lynxHeader.view removeFromSuperview];
+    [((id<LynxRendererHost>)self.view).renderer publishNativeChildGeometryForPages:NO
+                                                                      includeOrder:YES];
   }
 }
 

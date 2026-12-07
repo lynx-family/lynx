@@ -4,6 +4,8 @@
 
 #import <Lynx/LynxGlobalObserver.h>
 #import <Lynx/LynxPropsProcessor.h>
+#import <Lynx/LynxRenderer+Internal.h>
+#import <Lynx/LynxRendererHost.h>
 #import <Lynx/LynxUIMethodProcessor.h>
 #import <Lynx/UIView+Lynx.h>
 #import <XElement/LynxUIViewPager.h>
@@ -526,6 +528,8 @@ static const NSInteger kInvalidViewPagerIndex = -1;
 }
 
 - (void)scrollViewDidScroll:(UIScrollView *)scrollView {
+  [((id<LynxRendererHost>)self.view).renderer publishNativeChildGeometryForPages:YES
+                                                                    includeOrder:NO];
   // Notify viewpager did scroll.
   [self.context.observer notifyScroll:nil];
   if (self.ignoreScrollEvent) {
@@ -597,6 +601,8 @@ static const NSInteger kInvalidViewPagerIndex = -1;
       }
     }
   }
+  [((id<LynxRendererHost>)self.view).renderer publishNativeChildGeometryForPages:YES
+                                                                    includeOrder:NO];
 }
 
 - (UIView *)lynxView {
