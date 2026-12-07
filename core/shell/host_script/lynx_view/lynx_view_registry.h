@@ -9,6 +9,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -38,7 +39,6 @@ class LynxViewRegistry {
  public:
   struct Entry {
     base::LynxEntityId view;
-    std::string url;
   };
 
   // Receives events on the reporting thread. Implementations post them to
@@ -49,8 +49,6 @@ class LynxViewRegistry {
     virtual void OnViewEvent(const LynxViewEvent& event) = 0;
   };
 
-  // A command runs on the UI runner, against a View that is still registered.
-  using Command = std::function<void(LynxViewRefProxy&)>;
   using Guard = std::function<bool()>;
 
   static LynxViewRegistry& GetInstance();
@@ -59,22 +57,30 @@ class LynxViewRegistry {
   void SetUIRunner(fml::RefPtr<fml::TaskRunner> runner);
 
   // Platform UI thread. A View registers once; a repeated id is ignored.
-  bool Register(base::LynxEntityId view,
-                std::shared_ptr<LynxViewRefProxy> proxy, std::string url);
+  // Optional initial_properties seed cached JSON-encoded values for Query().
+  bool Register(
+      base::LynxEntityId view, std::shared_ptr<LynxViewRefProxy> proxy,
+      std::unordered_map<std::string, std::string> initial_properties = {});
   // Invalidates the proxy immediately, then reports destruction once.
   void Unregister(base::LynxEntityId view);
-  // The most recent URL committed by a load.
-  void UpdateUrl(base::LynxEntityId view, std::string url);
+  // Updates a cached JSON-encoded property value for fast synchronous Query().
+  void SetProperty(base::LynxEntityId view, std::string key,
+                   std::string value_json);
   void NotifyLifecycle(base::LynxEntityId view, std::string name,
                        int32_t code = 0, std::string message = {});
 
   bool IsRegistered(base::LynxEntityId view) const;
-  std::string Url(base::LynxEntityId view) const;
+  // Reads a JSON-encoded property value from cached properties first, then
+  // falls back to LynxViewRefProxy::Query(key) outside the registry lock.
+  std::optional<std::string> Query(base::LynxEntityId view,
+                                   const std::string& key) const;
   std::vector<Entry> List() const;
 
   // Returns whether the command was accepted. On the UI runner it is skipped
   // when the guard fails or the View was unregistered meanwhile.
-  bool Post(base::LynxEntityId view, Command command, Guard guard);
+  bool PostCommand(base::LynxEntityId view, std::string op,
+                   ViewCommandPayload payload, Guard guard,
+                   LynxViewRefProxy::CommandCallback callback = {});
 
   void AddObserver(const std::shared_ptr<Observer>& observer);
   void RemoveObserver(const Observer* observer);
@@ -82,7 +88,7 @@ class LynxViewRegistry {
  private:
   struct Record {
     std::shared_ptr<LynxViewRefProxy> proxy;
-    std::string url;
+    std::unordered_map<std::string, std::string> properties;
   };
   LynxViewRegistry() = default;
   void Broadcast(const LynxViewEvent& event);

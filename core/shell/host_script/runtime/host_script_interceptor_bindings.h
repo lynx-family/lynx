@@ -7,52 +7,49 @@
 
 #include <memory>
 #include <string>
+#include <utility>
 
+#include "core/shell/host_script/runtime/host_script_bridge.h"
 #include "core/shell/host_script/runtime/process_runtime.h"
 
-namespace lynx {
-namespace runtime {
-namespace js {
-class NapiEnvironment;
-}  // namespace js
-}  // namespace runtime
-namespace shell {
+namespace lynx::shell {
 
-class HostScriptInterceptor;
-class HostScriptLynxViews;
-class HostScriptResources;
-
-// Owns one process runtime context's N-API environment, interceptor, LynxView
-// proxies and resource reader. Replacing the context releases them all.
+// Enables HSR interceptor, Views, and local resources on the domain's
+// persistent Framework bridge.
 class HostScriptInterceptorBindings final
     : public ProcessRuntime::RuntimeBindings {
  public:
-  // Returns null for a domain without interceptable events.
   static std::unique_ptr<ProcessRuntime::RuntimeBindings> Create(
-      ProcessRuntime::Domain domain);
-  // The platform supplies the resource root; scripts cannot change it.
-  static ProcessRuntime::BindingFactory CreateFactory(
-      std::string resource_root);
-  ~HostScriptInterceptorBindings() override;
+      ProcessRuntime::Domain domain) {
+    if (HostScriptDomainIndex(domain) >= kHostScriptDomainCount) return nullptr;
+    return std::unique_ptr<ProcessRuntime::RuntimeBindings>(
+        new HostScriptInterceptorBindings({}));
+  }
 
-  // Failing to install leaves the context usable without interception.
-  bool Attach(base::UnsafeWeakPtr<runtime::js::Runtime> runtime,
-              fml::RefPtr<fml::TaskRunner> runner,
-              ProcessRuntime::Guard guard) override;
+  static ProcessRuntime::BindingFactory CreateFactory(
+      std::string resource_root) {
+    return [root = std::move(resource_root)](ProcessRuntime::Domain) {
+      return std::unique_ptr<ProcessRuntime::RuntimeBindings>(
+          new HostScriptInterceptorBindings(root));
+    };
+  }
+
+  bool Attach(base::UnsafeWeakPtr<runtime::js::Runtime>,
+              fml::RefPtr<fml::TaskRunner>,
+              ProcessRuntime::RealmAccess access) override {
+    if (access.is_framework && access.bridge) {
+      access.bridge->EnableInterceptor(resource_root_);
+    }
+    return true;
+  }
 
  private:
-  explicit HostScriptInterceptorBindings(ProcessRuntime::Domain domain,
-                                         std::string resource_root = {});
+  explicit HostScriptInterceptorBindings(std::string resource_root)
+      : resource_root_(std::move(resource_root)) {}
 
-  ProcessRuntime::Domain domain_;
   std::string resource_root_;
-  std::shared_ptr<HostScriptResources> resources_;
-  std::unique_ptr<runtime::js::NapiEnvironment> napi_;
-  std::shared_ptr<HostScriptLynxViews> views_;
-  std::shared_ptr<HostScriptInterceptor> provider_;
 };
 
-}  // namespace shell
-}  // namespace lynx
+}  // namespace lynx::shell
 
 #endif  // CORE_SHELL_HOST_SCRIPT_RUNTIME_HOST_SCRIPT_INTERCEPTOR_BINDINGS_H_
