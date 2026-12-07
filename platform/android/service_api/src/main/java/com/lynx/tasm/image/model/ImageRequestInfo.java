@@ -26,7 +26,7 @@ public class ImageRequestInfo {
 
   // TODO(chengjunnan) Perhaps better abstraction is needed here
   private final boolean mEnableGifLiteDecoder;
-  private final boolean mSkipContentLengthCheck;
+  private final Boolean mSkipContentLengthCheck;
   private final boolean mEnableLowMemoryDecode;
 
   private boolean mEnableDownSampling = true;
@@ -80,7 +80,7 @@ public class ImageRequestInfo {
     mLoopCount = builder.getLoopCount();
     mConfig = builder.getConfig();
     mEnableGifLiteDecoder = builder.enableGifLiteDecoder();
-    mSkipContentLengthCheck = builder.isSkipContentLengthCheck();
+    mSkipContentLengthCheck = builder.getSkipContentLengthCheckOverride();
     mEnableLowMemoryDecode = builder.isEnableLowMemoryDecode();
     mCustomParam = builder.getCustomParam();
     mCacheChoice = builder.getCacheChoice();
@@ -130,7 +130,12 @@ public class ImageRequestInfo {
   }
 
   public boolean isSkipContentLengthCheck() {
-    return mSkipContentLengthCheck;
+    return Boolean.TRUE.equals(mSkipContentLengthCheck);
+  }
+
+  /** Whether this request explicitly overrides the image library's content length check. */
+  public boolean hasSkipContentLengthCheck() {
+    return mSkipContentLengthCheck != null;
   }
 
   public boolean isEnableGifLiteDecoder() {
@@ -226,6 +231,8 @@ public class ImageRequestInfo {
       return false;
     if (mEnableGifLiteDecoder != that.mEnableGifLiteDecoder)
       return false;
+    if (!Objects.equals(mSkipContentLengthCheck, that.mSkipContentLengthCheck))
+      return false;
     if (mEnableDownSampling != that.mEnableDownSampling)
       return false;
     if (mEnableLowMemoryDecode != that.mEnableLowMemoryDecode)
@@ -252,6 +259,7 @@ public class ImageRequestInfo {
     result = 31 * result + (mConfig != null ? mConfig.hashCode() : 0);
     result = 31 * result + (mEnableResourceHint ? 1 : 0);
     result = 31 * result + (mEnableGifLiteDecoder ? 1 : 0);
+    result = 31 * result + Objects.hashCode(mSkipContentLengthCheck);
     result = 31 * result + (mEnableDownSampling ? 1 : 0);
     result = 31 * result + (mEnableAsyncRequest ? 1 : 0);
     result = 31 * result + (mEnableLowMemoryDecode ? 1 : 0);

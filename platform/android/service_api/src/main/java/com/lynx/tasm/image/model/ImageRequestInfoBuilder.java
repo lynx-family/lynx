@@ -22,7 +22,7 @@ public class ImageRequestInfoBuilder {
   private Bitmap.Config mConfig;
 
   private boolean mEnableGifLiteDecoder;
-  private boolean mSkipContentLengthCheck;
+  private Boolean mSkipContentLengthCheck;
   private boolean mEnableLowMemoryDecode;
 
   private Map<String, String> mCustomParam;
@@ -315,6 +315,10 @@ public class ImageRequestInfoBuilder {
   }
 
   public boolean isSkipContentLengthCheck() {
+    return Boolean.TRUE.equals(mSkipContentLengthCheck);
+  }
+
+  Boolean getSkipContentLengthCheckOverride() {
     return mSkipContentLengthCheck;
   }
 
