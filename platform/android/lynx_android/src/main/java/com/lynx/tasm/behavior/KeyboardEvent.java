@@ -163,7 +163,11 @@ public class KeyboardEvent {
         UIThreadUtils.runOnUiThread(new Runnable() {
           @Override
           public void run() {
-            mKeyboardMonitor.getDecorView().requestLayout();
+            View monitorDecorView = mKeyboardMonitor.getDecorView();
+            if (monitorDecorView == null) {
+              return;
+            }
+            monitorDecorView.requestLayout();
           }
         });
         return;
