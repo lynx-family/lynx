@@ -18,23 +18,32 @@ Transform::Transform(const lepus::Value& value) {
     return;
   }
   const fml::RefPtr<lepus::CArray>& array = value.Array();
-  for (size_t i = 0; i < value.Array()->size(); i++) {
-    if (const lepus::Value& transform = array->get(i);
-        transform.IsArray() && transform.Array()->size() >= 4) {
-      const auto& transform_array = transform.Array();
-
-      raw_.emplace_back((TransformRaw){
-          .func_type = static_cast<starlight::TransformType>(
-              transform_array->get(0).Number()),
-          .params = {(PlatformLength){transform_array->get(1),
-                                      static_cast<PlatformLengthType>(
-                                          transform_array->get(2).Number())},
-                     (PlatformLength){transform_array->get(3),
-                                      static_cast<PlatformLengthType>(
-                                          transform_array->get(4).Number())},
-                     (PlatformLength){transform_array->get(5),
-                                      static_cast<PlatformLengthType>(
-                                          transform_array->get(6).Number())}}});
+  for (size_t i = 0; i < array->size(); ++i) {
+    const auto& item = array->get(i);
+    if (!item.IsArray() || item.Array()->size() == 0) {
+      continue;
+    }
+    const auto& args = item.Array();
+    const auto type =
+        static_cast<starlight::TransformType>(args->get(0).Number());
+    if (type == starlight::TransformType::kMatrix ||
+        type == starlight::TransformType::kMatrix3d) {
+      if (args->size() == 17) {
+        auto& raw = raw_.emplace_back();
+        raw.func_type = type;
+        raw.matrix = std::make_unique<std::array<float, 16>>();
+        for (size_t j = 0; j < raw.matrix->size(); ++j) {
+          (*raw.matrix)[j] = args->get(j + 1).Number();
+        }
+      }
+    } else if (args->size() >= 7) {
+      auto& raw = raw_.emplace_back();
+      raw.func_type = type;
+      for (size_t j = 0; j < 3; ++j) {
+        raw.params[j] = PlatformLength(
+            args->get(2 * j + 1),
+            static_cast<PlatformLengthType>(args->get(2 * j + 2).Number()));
+      }
     }
   }
 }
@@ -54,8 +63,19 @@ gfx::Matrix44 Transform::GetTransformMatrix(float width, float height,
         transform_origin_.x.GetValue(width) * scaled_density,
         transform_origin_.y.GetValue(height) * scaled_density, 0);
   }
-  for (const auto& [type, params] : raw_) {
+  for (const auto& [type, params, matrix] : raw_) {
     switch (type) {
+      case starlight::TransformType::kMatrix:
+      case starlight::TransformType::kMatrix3d: {
+        auto values = *matrix;
+        // Convert from layout coordinates to the caller's coordinate space.
+        for (size_t axis = 0; axis < 3; ++axis) {
+          values[12 + axis] *= scaled_density;
+          values[4 * axis + 3] /= scaled_density;
+        }
+        transform.Matrix(values);
+        break;
+      }
       case starlight::TransformType::kRotateX:
         transform.setRotateAboutXAxis(params[0].AsNumber());
         break;
