@@ -4,6 +4,7 @@
 
 #ifndef CLAY_SHELL_COMMON_SERVICES_SYNC_COMPOSITOR_SERVICE_H_
 #define CLAY_SHELL_COMMON_SERVICES_SYNC_COMPOSITOR_SERVICE_H_
+#include <functional>
 #include <memory>
 
 #include "build/build_config.h"
@@ -18,8 +19,8 @@ class SyncCompositorService
   void Invalidate(bool is_raster_frame);
 
   void OnFirstMeaningfulLayout();
-  // Publish a completion future and dispatch UI/Raster work for a sync draw.
-  void DemandDrawHw(bool force_draw);
+  // Dispatch UI/Raster work and deliver its result at the completion site.
+  void DemandDrawHw(bool force_draw, std::function<void(bool)> completion);
   // Prepare UI on the shared Platform/UI thread without drawing on Raster.
   bool PrepareFrame();
 

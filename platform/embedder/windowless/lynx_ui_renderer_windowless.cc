@@ -156,7 +156,7 @@ LynxUIRendererWindowless::LynxUIRendererWindowless(lynx_view_builder_t* builder)
 LynxUIRendererWindowless::~LynxUIRendererWindowless() {
   InvalidateInputEvents();
   windowless_renderer_->headless_engine = nullptr;
-  windowless_renderer_->frame_draw_future = {};
+  windowless_renderer_->CancelDraw();
   headless_engine_->SetHeadlessDelegate(nullptr);
   windowless_renderer_->run_task = nullptr;
   windowless_renderer_->send_pointer_event = nullptr;
@@ -164,6 +164,7 @@ LynxUIRendererWindowless::~LynxUIRendererWindowless() {
 }
 
 void LynxUIRendererWindowless::PrepareForDestroy() {
+  windowless_renderer_->CancelDraw();
 #if defined(OS_LINUX)
   const auto& manager = headless_engine_->GetServiceManager();
   if (!manager) {
@@ -312,10 +313,6 @@ void LynxUIRendererWindowless::OnInvalidate() {
         reinterpret_cast<lynx_windowless_renderer_t*>(
             windowless_renderer_.get()));
   }
-}
-
-void LynxUIRendererWindowless::SubmitFrameFuture(std::future<bool> future) {
-  windowless_renderer_->frame_draw_future = future.share();
 }
 
 const char* LynxUIRendererWindowless::GetClipboardData() const {

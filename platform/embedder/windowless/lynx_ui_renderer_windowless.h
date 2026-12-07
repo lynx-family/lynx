@@ -69,7 +69,6 @@ class LynxUIRendererWindowless : public LynxUIRenderer,
   void SetCursorPosition(int position) override;
 
   void OnInvalidate() override;
-  void SubmitFrameFuture(std::future<bool> future) override;
 
  private:
   void SendPointerEvent(const ClayPointerEvent& event) override;

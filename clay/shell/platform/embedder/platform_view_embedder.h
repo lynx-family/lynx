@@ -9,7 +9,6 @@
 #define CLAY_SHELL_PLATFORM_EMBEDDER_PLATFORM_VIEW_EMBEDDER_H_
 
 #include <functional>
-#include <future>
 #include <memory>
 #include <string>
 #include <vector>
@@ -68,8 +67,6 @@ class PlatformViewEmbedder final : public PlatformView {
   using ActivateSystemCursorCallback =
       std::function<void(int type, const std::string& path)>;
   using InvalidateCallback = std::function<void()>;
-  using SubmitFrameFutureCallback =
-      std::function<void(std::future<bool> future)>;
 
   struct PlatformDispatchTable {
     ComputePlatformResolvedLocaleCallback
@@ -101,11 +98,6 @@ class PlatformViewEmbedder final : public PlatformView {
     // work is pending. The host defers preparation and drawing to a later loop
     // turn.
     InvalidateCallback invalidate_callback;
-
-    // Optional windowless sync callback on the platform thread; transfers the
-    // draw future for later polling. Its result does not guarantee fresh host
-    // output.
-    SubmitFrameFutureCallback submit_frame_future_callback;
   };
 
   // Create a platform view that sets up a software rasterizer.
@@ -144,7 +136,6 @@ class PlatformViewEmbedder final : public PlatformView {
   // |PlatformView|
   void NotifyDestroyed() override;
   void PostInvalidate() override;
-  void SubmitFrameFuture(std::future<bool> future) override;
 
   std::string ShouldInterceptUrl(const std::string& origin_url,
                                  bool should_decode) override;

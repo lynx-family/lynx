@@ -75,40 +75,35 @@ LYNX_EXTERN_C bool lynx_windowless_renderer_prepare_frame(
     lynx_windowless_renderer_t* renderer) {
   auto* impl =
       reinterpret_cast<lynx::embedder::LynxWindowlessRenderer*>(renderer);
-  if (!impl->CanDriveFrame()) {
+  if (!impl || !impl->CanDriveFrame()) {
     return false;
   }
   return impl->headless_engine->PrepareFrame();
 }
 
-LYNX_EXTERN_C bool lynx_windowless_renderer_demand_draw_hw(
-    lynx_windowless_renderer_t* renderer) {
+LYNX_EXTERN_C void lynx_windowless_renderer_demand_draw_hw(
+    lynx_windowless_renderer_t* renderer,
+    lynx_windowless_draw_callback callback, void* user_data) {
+  // A null callback is a caller contract violation.
+  if (!callback) return;
   auto* impl =
       reinterpret_cast<lynx::embedder::LynxWindowlessRenderer*>(renderer);
-  if (!impl->CanDriveFrame()) {
-    return false;
+  if (!impl || impl->type != kRendererTypeGLDirect || !impl->CanDriveFrame()) {
+    callback(user_data, kLynxWindowlessDrawRejected, nullptr);
+    return;
   }
-  impl->frame_draw_future = {};
-  impl->headless_engine->DemandDrawHw();
-  return impl->frame_draw_future.valid();
-}
-
-LYNX_EXTERN_C lynx_frame_draw_status_e
-lynx_windowless_renderer_get_frame_draw_status(
-    lynx_windowless_renderer_t* renderer) {
-  auto* impl =
-      reinterpret_cast<lynx::embedder::LynxWindowlessRenderer*>(renderer);
-  if (!impl->enable_sync_compositor || !impl->frame_draw_future.valid()) {
-    return kFrameDrawUnavailable;
-  }
-  if (impl->frame_draw_future.wait_for(std::chrono::seconds(0)) !=
-      std::future_status::ready) {
-    return kFrameDrawPending;
-  }
-  if (impl->frame_draw_future.get()) {
-    return kFrameDrawn;
-  }
-  return kFrameNotDrawn;
+  auto request =
+      std::make_shared<lynx::embedder::LynxWindowlessRenderer::DrawRequest>(
+          callback, user_data);
+  impl->draw_request = request;
+  // Raster callbacks use the renderer through a raw pointer, so retain it
+  // until the draw completion exits, even if UI cancels the request.
+  auto retained =
+      lynx::fml::RefPtr<lynx::embedder::LynxWindowlessRenderer>(impl);
+  impl->headless_engine->DemandDrawHw([request, retained](bool drawn) {
+    // Successful draws retain the context made current by the Raster path.
+    request->CompleteDraw(drawn);
+  });
 }
 
 LYNX_EXTERN_C void lynx_windowless_renderer_bind_on_gl_make_current(
@@ -368,6 +363,15 @@ ClayHeadlessRendererConfig* LynxWindowlessRenderer::GetRendererConfig() {
     renderer_config_.opengl.present = [](void* user_data) -> bool {
       LynxWindowlessRenderer* renderer =
           reinterpret_cast<LynxWindowlessRenderer*>(user_data);
+      if (renderer && renderer->enable_sync_compositor) {
+        auto request = renderer->draw_request;
+        if (!request) return false;
+        if (!request->frame.fbo || request->frame.width <= 0 ||
+            request->frame.height <= 0)
+          return false;
+        request->presented = true;
+        return true;
+      }
       if (renderer && renderer->on_gl_present) {
         return renderer->on_gl_present(
             reinterpret_cast<lynx_windowless_renderer_t*>(renderer));
@@ -380,9 +384,17 @@ ClayHeadlessRendererConfig* LynxWindowlessRenderer::GetRendererConfig() {
       LynxWindowlessRenderer* renderer =
           reinterpret_cast<LynxWindowlessRenderer*>(user_data);
       if (renderer && renderer->on_gl_create_fbo) {
-        return renderer->on_gl_create_fbo(
+        const auto fbo = renderer->on_gl_create_fbo(
             reinterpret_cast<lynx_windowless_renderer_t*>(renderer),
             info->width, info->height);
+        if (renderer->enable_sync_compositor) {
+          auto request = renderer->draw_request;
+          if (request) {
+            request->frame = {fbo, static_cast<int32_t>(info->width),
+                              static_cast<int32_t>(info->height)};
+          }
+        }
+        return fbo;
       }
       return 0;
     };
@@ -495,6 +507,12 @@ bool LynxWindowlessRenderer::GetAcceleratedPaintInfo(
   return false;
 }
 
+void LynxWindowlessRenderer::CancelDraw() {
+  if (!enable_sync_compositor) return;
+  auto request = draw_request;
+  if (request) request->Complete(kLynxWindowlessDrawCancelled);
+}
+
 bool LynxWindowlessRenderer::CanDriveFrame() const {
   if (!enable_sync_compositor) {
     return false;
@@ -506,11 +524,8 @@ bool LynxWindowlessRenderer::CanDriveFrame() const {
     return false;
   }
   return headless_engine->GetTaskRunners()
-             .GetPlatformTaskRunner()
-             ->RunsTasksOnCurrentThread() &&
-         (!frame_draw_future.valid() ||
-          frame_draw_future.wait_for(std::chrono::seconds(0)) ==
-              std::future_status::ready);
+      .GetPlatformTaskRunner()
+      ->RunsTasksOnCurrentThread();
 }
 
 }  // namespace embedder
