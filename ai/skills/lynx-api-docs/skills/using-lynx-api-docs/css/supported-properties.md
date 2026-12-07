@@ -216,7 +216,7 @@ Lynx supports most commonly used CSS properties, along with several Lynx-specifi
 - `text-align`
 - `text-decoration`
 - `text-overflow: clip | ellipsis`
-- `white-space: normal | nowrap`
+- `white-space: normal | nowrap | collapse` (`collapse` on Android and iOS)
 
 ### Lynx-specific text properties
 

@@ -79,6 +79,25 @@ TEST(EnumHandler, DisplayXBox) {
   EXPECT_TRUE(output.empty());
 }
 
+TEST(EnumHandler, WhiteSpace) {
+  using starlight::WhiteSpaceType;
+  const struct {
+    const char* keyword;
+    WhiteSpaceType value;
+  } cases[] = {{"normal", WhiteSpaceType::kNormal},
+               {"nowrap", WhiteSpaceType::kNowrap},
+               {"collapse", WhiteSpaceType::kCollapse}};
+  CSSParserConfigs configs;
+  for (const auto& test : cases) {
+    SCOPED_TRACE(test.keyword);
+    StyleMap output;
+    ASSERT_TRUE(UnitHandler::Process(
+        kPropertyIDWhiteSpace, lepus::Value(test.keyword), output, configs));
+    EXPECT_EQ(output.at(kPropertyIDWhiteSpace).GetEnum<WhiteSpaceType>(),
+              test.value);
+  }
+}
+
 TEST(EnumHandler, TextSpacingTrim) {
   using starlight::TextSpacingTrimType;
   const struct {

@@ -609,6 +609,7 @@ public class com::lynx::tasm::behavior::shadow::text::TextAttributes::AutoFontSi
 public interface com::lynx::tasm::behavior::AutoGenStyleConstants {
   public final int com.lynx.tasm.behavior.AutoGenStyleConstants.WHITESPACE_NORMAL WHITESPACE_NORMAL;
   public final int com.lynx.tasm.behavior.AutoGenStyleConstants.WHITESPACE_NOWRAP WHITESPACE_NOWRAP;
+  public final int com.lynx.tasm.behavior.AutoGenStyleConstants.WHITESPACE_COLLAPSE WHITESPACE_COLLAPSE;
   public final int com.lynx.tasm.behavior.AutoGenStyleConstants.TEXTOVERFLOW_CLIP TEXTOVERFLOW_CLIP;
   public final int com.lynx.tasm.behavior.AutoGenStyleConstants.TEXTOVERFLOW_ELLIPSIS TEXTOVERFLOW_ELLIPSIS;
   public final int com.lynx.tasm.behavior.AutoGenStyleConstants.FONTWEIGHT_NORMAL FONTWEIGHT_NORMAL;
@@ -12301,6 +12302,8 @@ public class com::lynx::tasm::behavior::utils::UnicodeFontUtils :  {
   public final int com.lynx.tasm.behavior.utils.UnicodeFontUtils.DECODE_DEFAULT DECODE_DEFAULT;
   public final int com.lynx.tasm.behavior.utils.UnicodeFontUtils.DECODE_INSERT_ZERO_WIDTH_CHAR DECODE_INSERT_ZERO_WIDTH_CHAR;
   public final int com.lynx.tasm.behavior.utils.UnicodeFontUtils.DECODE_CJK_INSERT_WORD_JOINER DECODE_CJK_INSERT_WORD_JOINER;
+  public static String com.lynx.tasm.behavior.utils.UnicodeFontUtils.decodeWithSpaceCollapse(String text, int decodeProperty, boolean previousSpace);
+  public static String com.lynx.tasm.behavior.utils.UnicodeFontUtils.decodeCSSContentWithSpaceCollapse(String text, int decodeProperty, boolean previousSpace);
   public static String com.lynx.tasm.behavior.utils.UnicodeFontUtils.decodeCSSContent(String unicodeStr, int decodeProperty);
   public static String com.lynx.tasm.behavior.utils.UnicodeFontUtils.decode(String unicodeStr, int decodeProperty);
 }

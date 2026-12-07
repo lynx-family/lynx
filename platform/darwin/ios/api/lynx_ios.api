@@ -787,6 +787,7 @@ public protocol LynxBaseScrollViewDelegate-p : <UIScrollViewDelegate> {
 
 public class LynxBaseTextShadowNode : LynxShadowNode {
   public LynxTextStyle* LynxBaseTextShadowNode::textStyle textStyle;
+  public LynxWhiteSpaceType LynxBaseTextShadowNode::whiteSpace whiteSpace;
   public BOOL LynxBaseTextShadowNode::hasNonVirtualOffspring hasNonVirtualOffspring;
   public BOOL LynxBaseTextShadowNode::enableTextRefactor enableTextRefactor;
   public BOOL LynxBaseTextShadowNode::enableNewClipMode enableNewClipMode;
@@ -6172,6 +6173,7 @@ public enum LynxFeature {
 public enum LynxWhiteSpaceType {
   LynxWhiteSpaceNormal
   LynxWhiteSpaceNowrap
+  LynxWhiteSpaceCollapse
 }
 
 public enum LynxTextOverflowType {

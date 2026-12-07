@@ -127,7 +127,7 @@ transform: translate, scale, rotate
 ```css
 color, font-size, font-weight, font-family, font-style
 line-height, text-align, text-decoration
-white-space: normal | nowrap
+white-space: normal | nowrap | collapse
 text-overflow: clip | ellipsis
 ```
 
