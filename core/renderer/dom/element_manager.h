@@ -39,6 +39,7 @@
 #include "core/renderer/css/computed_css_style.h"
 #include "core/renderer/css/css_variable_handler.h"
 #include "core/renderer/css/shared_css_fragment.h"
+#include "core/renderer/css/style_sheet_scope.h"
 #include "core/renderer/dom/element.h"
 #include "core/renderer/dom/element_container.h"
 #include "core/renderer/dom/element_vsync_proxy.h"
@@ -482,36 +483,13 @@ class ElementManager : public LayoutScheduler::LayoutSchedulerImpl {
     return *kDefaultCSSConfigs;
   }
 
-  // Thread-safe adopted stylesheet accessors using a read-write lock.
-  // Writers (Adopt/Replace/Clear) take an exclusive lock.
-  // Readers (Get) take a shared lock.
-  void AdoptStyleSheet(fml::RefPtr<tasm::SharedCSSFragmentWrapper> wrapper) {
-    const uint8_t feature_flags = (wrapper && wrapper->fragment_)
-                                      ? wrapper->fragment_->GetFeatureFlags()
-                                      : css::RuleSet::kNoFeatures;
-    const bool has_touch_pseudo = wrapper && wrapper->fragment_ &&
-                                  wrapper->fragment_->HasTouchPseudoToken();
-    std::unique_lock<std::shared_mutex> lock(adopted_style_sheets_mutex_);
-    adopted_stylesheets_.push_back(std::move(wrapper));
-    if (feature_flags) {
-      const uint8_t existing_flags =
-          adopted_feature_flags_.load(std::memory_order_relaxed);
-      adopted_feature_flags_.store(existing_flags | feature_flags,
-                                   std::memory_order_release);
-    }
-    cascade_layer_map_cache_.clear();
-    if (has_touch_pseudo) {
-      UpdateTouchPseudoStatus(true);
-    }
+  css::StyleSheetScope &document_style_scope() { return document_style_scope_; }
+  const css::StyleSheetScope &document_style_scope() const {
+    return document_style_scope_;
   }
 
-  void ClearAdoptedStyleSheets() {
-    std::unique_lock<std::shared_mutex> lock(adopted_style_sheets_mutex_);
-    adopted_stylesheets_.clear();
-    adopted_feature_flags_.store(css::RuleSet::kNoFeatures,
-                                 std::memory_order_release);
-    cascade_layer_map_cache_.clear();
-  }
+  void AdoptStyleSheet(fml::RefPtr<SharedCSSFragmentWrapper> wrapper);
+  void ClearAdoptedStyleSheets() { document_style_scope_.Clear(); }
 
   // Replaces the complete adopted set in the supplied cascade order. Empty
   // clears it. Returns false for invalid handles or an unchanged ordered set.
@@ -527,34 +505,23 @@ class ElementManager : public LayoutScheduler::LayoutSchedulerImpl {
   // Visitor returns true to continue, false to stop early.
   template <typename Visitor>
   void ForEachAdoptedStyleSheet(Visitor &&visitor, bool reverse = false) const {
-    std::shared_lock<std::shared_mutex> lock(adopted_style_sheets_mutex_);
-    if (reverse) {
-      for (auto it = adopted_stylesheets_.rbegin();
-           it != adopted_stylesheets_.rend(); ++it) {
-        if (!visitor(*it)) return;
-      }
-    } else {
-      for (const auto &wrapper : adopted_stylesheets_) {
-        if (!visitor(wrapper)) return;
-      }
-    }
+    document_style_scope_.ForEachSheet(std::forward<Visitor>(visitor), reverse);
   }
 
   bool HasAdoptedStyleSheets() const {
-    std::shared_lock<std::shared_mutex> lock(adopted_style_sheets_mutex_);
-    return !adopted_stylesheets_.empty();
+    return document_style_scope_.HasSheets();
   }
 
-  // These flags are updated with adopted_stylesheets_ so style resolution can
+  // These flags are updated with document_style_scope_ so style resolution can
   // avoid taking its lock and scanning the list in feature fast paths.
   bool HasAdoptedCascadeLayers() const {
     return GetAdoptedFeatureFlags() & css::RuleSet::kHasCascadeLayers;
   }
 
-  // Returns the OR-ed feature flags of adopted stylesheets without taking
-  // adopted_style_sheets_mutex_.
+  // Returns the OR-ed feature flags of adopted stylesheets without taking the
+  // scope lock.
   uint8_t GetAdoptedFeatureFlags() const {
-    return adopted_feature_flags_.load(std::memory_order_acquire);
+    return document_style_scope_.GetFeatureFlags();
   }
 
   std::shared_ptr<const css::CascadeLayerMap> GetCascadeLayerMap(
@@ -567,8 +534,8 @@ class ElementManager : public LayoutScheduler::LayoutSchedulerImpl {
   // Returns a copy under the shared lock.
   std::vector<fml::RefPtr<tasm::SharedCSSFragmentWrapper>>
   GetAdoptedStyleSheets() const {
-    std::shared_lock<std::shared_mutex> lock(adopted_style_sheets_mutex_);
-    return adopted_stylesheets_;
+    auto sheets = document_style_scope_.GetSheets();
+    return {sheets.begin(), sheets.end()};
   }
 
   bool GetEnableLayoutOnly() {
@@ -1654,16 +1621,7 @@ class ElementManager : public LayoutScheduler::LayoutSchedulerImpl {
 
   std::shared_ptr<CSSKeyframesTokenMap> key_frames_;
 
-  // Adopted stylesheets for runtime CSS adoption with highest cascade priority
-  mutable std::shared_mutex adopted_style_sheets_mutex_;
-  std::vector<fml::RefPtr<tasm::SharedCSSFragmentWrapper>> adopted_stylesheets_;
-  std::atomic<uint8_t> adopted_feature_flags_{css::RuleSet::kNoFeatures};
-
-  // Cascade-layer maps are shared by decorators with the same intrinsic
-  // stylesheet and cleared whenever adopted stylesheets change.
-  std::unordered_map<const CSSFragment *,
-                     std::shared_ptr<const css::CascadeLayerMap>>
-      cascade_layer_map_cache_;
+  css::StyleSheetScope document_style_scope_;
 
   // Intrinsic CSSFragment pointers whose font-face maps have already been
   // resolved in this ElementManager. Used by CSSFragmentDecorator to avoid

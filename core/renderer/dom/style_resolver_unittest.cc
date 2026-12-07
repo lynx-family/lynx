@@ -896,9 +896,11 @@ TEST_F(CSSPatchingTest, CascadeLayerMapCachesNoLayerResult) {
 
   EXPECT_EQ(first.GetCascadeLayerMap(), nullptr);
   EXPECT_EQ(second.GetCascadeLayerMap(), nullptr);
-  ASSERT_EQ(manager->cascade_layer_map_cache_.size(), 1u);
-  EXPECT_EQ(manager->cascade_layer_map_cache_.at(intrinsic_fragment.get()),
-            nullptr);
+  const auto& cache = manager->document_style_scope().cascade_layer_map_cache();
+  ASSERT_EQ(cache.size(), 1u);
+  auto it = cache.find(intrinsic_fragment.get());
+  ASSERT_NE(it, cache.end());
+  EXPECT_EQ(it->second, nullptr);
 }
 
 TEST_F(CSSPatchingTest, CSSFragmentDecoratorForwardsEnableCSSRule) {
@@ -963,11 +965,12 @@ TEST_F(CSSPatchingTest, InvalidateCascadeLayerMapCacheClearsCache) {
 
   CSSFragmentDecorator decorator(intrinsic_fragment.get(), manager.get());
   ASSERT_NE(decorator.GetCascadeLayerMap(), nullptr);
-  ASSERT_EQ(manager->cascade_layer_map_cache_.size(), 1u);
+  const auto& cache = manager->document_style_scope().cascade_layer_map_cache();
+  ASSERT_EQ(cache.size(), 1u);
 
   manager->InvalidateCascadeLayerMapCache();
 
-  EXPECT_TRUE(manager->cascade_layer_map_cache_.empty());
+  EXPECT_TRUE(cache.empty());
 }
 
 // HasCascadeLayers is the O(1) gate StyleResolver uses to skip the cascade

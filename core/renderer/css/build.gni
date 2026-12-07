@@ -225,6 +225,8 @@ lynx_css_runtime_sources = [
   "css_style_utils.h",
   "measure_context.cc",
   "measure_context.h",
+  "style_sheet_scope.cc",
+  "style_sheet_scope.h",
   "text_attributes.cc",
   "text_attributes.h",
   "transforms/transform_operations_helper.cc",
