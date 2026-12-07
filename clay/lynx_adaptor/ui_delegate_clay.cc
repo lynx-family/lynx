@@ -4,6 +4,7 @@
 
 #include "clay/lynx_adaptor/ui_delegate_clay.h"
 
+#include <cmath>
 #include <memory>
 #include <optional>
 #include <string>
@@ -168,6 +169,7 @@ void UIDelegateClay::TakeSnapshot(
   if (!page_view) {
     return;
   }
+  const bool uses_logical_pixels = view_context_->UsesLogicalPixels();
   clay::ScreenshotRequest request;
   request.max_width_ = max_width;
   request.max_height_ = max_height;
@@ -178,19 +180,33 @@ void UIDelegateClay::TakeSnapshot(
   request.task_runner_ = screenshot_runner;
   request.screen_scale_factor_ = screen_scale_factor;
   request.is_sync_ = false;
-  request.callback_ = [callback = std::move(callback), screenshot_runner](
-                          clay::GrDataPtr data,
-                          const clay::ScreenMetadata& metadata) {
-    screenshot_runner->PostTask([data = std::move(data), metadata,
-                                 callback = std::move(callback)] {
-      float timestamp =
-          std::chrono::steady_clock::now().time_since_epoch().count();
-      std::string base64_str = std::string(
-          static_cast<const char*>(DATA_GET_DATA(data)), DATA_GET_SIZE(data));
-      callback(std::move(base64_str), timestamp, metadata.device_width_,
-               metadata.device_height_, metadata.page_scale_factor_);
-    });
-  };
+  request.callback_ =
+      [callback = std::move(callback), screenshot_runner, uses_logical_pixels](
+          clay::GrDataPtr data, const clay::ScreenMetadata& metadata) {
+        screenshot_runner->PostTask([data = std::move(data), metadata,
+                                     uses_logical_pixels,
+                                     callback = std::move(callback)] {
+          float timestamp =
+              std::chrono::steady_clock::now().time_since_epoch().count();
+          std::string base64_str =
+              std::string(static_cast<const char*>(DATA_GET_DATA(data)),
+                          DATA_GET_SIZE(data));
+          float device_width = metadata.device_width_;
+          float device_height = metadata.device_height_;
+          float page_scale_factor = metadata.page_scale_factor_;
+          if (uses_logical_pixels) {
+            const float dpr =
+                (std::isfinite(page_scale_factor) && page_scale_factor > 0.f)
+                    ? page_scale_factor
+                    : 1.f;
+            device_width /= dpr;
+            device_height /= dpr;
+            page_scale_factor = 1.f;
+          }
+          callback(std::move(base64_str), timestamp, device_width,
+                   device_height, page_scale_factor);
+        });
+      };
   page_view->TakeScreenshotHardware(request);
 }
 
