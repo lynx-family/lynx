@@ -22,6 +22,7 @@ import { LLog } from '../base/LLog';
 import { LynxElement, LynxElementCallback, LynxElementOwner } from './LynxElement';
 import { LynxLogContext } from './LynxLogContext';
 import { LynxViewInsets } from './LynxViewInsets';
+import { LynxContext } from './LynxContext';
 
 const TAG = 'LynxTemplateRenderer';
 
@@ -86,7 +87,7 @@ export class LynxTemplateRenderer extends lynx.LynxTemplateRenderer {
     }
   }
 
-  reset(uiDelegate: number[], perfController: PerformanceController) {
+  reset(uiDelegate: number[], perfController: PerformanceController, lynxContext?: LynxContext) {
     this.perfController = perfController;
     let whiteBoard: lynx.LynxWhiteBoard | undefined = undefined;
     if (this.backgroundRuntimeOptions.lynxGroup) {
@@ -109,7 +110,7 @@ export class LynxTemplateRenderer extends lynx.LynxTemplateRenderer {
       convertModuleArgs(this.sendableModuleManager), this.lynxView?.backgroundRuntime, whiteBoard,
       this.enableMultiAsyncThread, this.logContext.viewId, this.embeddedMode,
       this.backgroundRuntimeOptions.enableNewShareGroup(),
-      this.enablePendingJsTask, this.debuggable);
+      this.enablePendingJsTask, this.debuggable, lynxContext);
   }
 
   override startLynxRuntime(): void {

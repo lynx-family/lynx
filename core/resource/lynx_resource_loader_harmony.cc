@@ -170,6 +170,21 @@ LynxResourceLoaderHarmony::LynxResourceLoaderHarmony(napi_env env,
 
 LynxResourceLoaderHarmony::~LynxResourceLoaderHarmony() {}
 
+void LynxResourceLoaderHarmony::SetLynxContext(napi_env env,
+                                               napi_value lynx_context) {
+  if (lynx_context_ref_ != nullptr) {
+    napi_delete_reference(env_, lynx_context_ref_);
+    lynx_context_ref_ = nullptr;
+  }
+  if (lynx_context == nullptr) {
+    return;
+  }
+  napi_valuetype type = napi_undefined;
+  if (napi_typeof(env, lynx_context, &type) == napi_ok && type == napi_object) {
+    napi_create_reference(env, lynx_context, 0, &lynx_context_ref_);
+  }
+}
+
 void LynxResourceLoaderHarmony::LoadResourceInternal(
     const pub::LynxResourceRequest& request,
     base::MoveOnlyClosure<void, pub::LynxResourceResponse&> callback) {
@@ -235,7 +250,7 @@ void LynxResourceLoaderHarmony::LoadResourceInternal(
       return;
     }
 
-    napi_value call_args[2];
+    napi_value call_args[3];
     napi_create_object(env, &call_args[0]);
     BuildResourceRequestValue(env, call_args[0], url,
                               static_cast<int32_t>(resource_type));
@@ -266,8 +281,16 @@ void LynxResourceLoaderHarmony::LoadResourceInternal(
       napi_create_function(env, "callback", 9,
                            CallbackHandler::HandleTemplateRequestCallback,
                            callback_handler, &call_args[1]);
+      call_args[2] = nullptr;
+      if (shared_this->lynx_context_ref_ != nullptr) {
+        call_args[2] = base::NapiUtil::GetReferenceNapiValue(
+            env, shared_this->lynx_context_ref_);
+      }
+      if (call_args[2] == nullptr) {
+        napi_get_undefined(env, &call_args[2]);
+      }
       status = base::NapiUtil::InvokeJsMethod(
-          env, resource_fetcher, "fetchTemplateAndVerify", 2, call_args);
+          env, resource_fetcher, "fetchTemplateAndVerify", 3, call_args);
     } else {
       napi_create_function(env, "callback", 9,
                            CallbackHandler::HandleRequestCallback,
@@ -482,6 +505,11 @@ void LynxResourceLoaderHarmony::DeleteRef() {
 
   napi_delete_reference(env_, template_fetcher_);
   template_fetcher_ = nullptr;
+
+  if (lynx_context_ref_ != nullptr) {
+    napi_delete_reference(env_, lynx_context_ref_);
+    lynx_context_ref_ = nullptr;
+  }
 }
 
 napi_value LynxResourceLoaderHarmony::CallbackHandler::HandleRequestCallback(

@@ -156,7 +156,7 @@ export class LynxTemplateRenderer {
     sendableModuleManagerArgs: Object[], backgroundRuntime: NativeLynxBackgroundRuntime,
     whiteBoard: LynxWhiteBoard | undefined, enableMultiAsyncThread: boolean, viewId: number,
     embeddedMode?: number, enableNewShareGroup?: boolean, enablePendingJsTask?: boolean,
-    debuggable?: boolean): void;
+    debuggable?: boolean, lynxContext?: Object): void;
 
   nativeDetach(): void;
 
