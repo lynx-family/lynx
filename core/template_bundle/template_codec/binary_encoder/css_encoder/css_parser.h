@@ -97,6 +97,8 @@ class CSSParser {
   std::unordered_map<std::string, encoder::SharedCSSFragment *> fragments_;
   const CompileOptions &compile_options_;
   std::vector<Diagnostic> css_diagnostics_;
+  // Per-encode fragment id counter; must not be shared between encodes.
+  int32_t css_id_generator_{0};
 };
 
 }  // namespace tasm

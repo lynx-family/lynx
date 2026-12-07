@@ -7,6 +7,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -376,9 +377,8 @@ std::pair<std::vector<uint8_t>, std::string> GenerateEncodeResult(
 
 lynx::tasm::EncodeResult EncodeInner(const std::string& options_str,
                                      EncodeTracer* trace) {
-  // To ensure the stability of the compiled output in concurrent scenarios,
-  // reset before each compilation. TODO: Address instability in multithreading
-  // scenarios
+  // Reset before each compilation so the output is stable. The generator is
+  // thread_local, so concurrent encodes on different threads do not interfere.
   sComponentInstanceIdGenerator = 0;
 
   // Parse input str to json object
@@ -388,10 +388,20 @@ lynx::tasm::EncodeResult EncodeInner(const std::string& options_str,
     options.Parse(options_str);
   }
   if (options.HasParseError()) {
+    // Options may be several MB; only echo the text around the error.
+    constexpr size_t kErrorContextRadius = 128;
+    const size_t offset = options.GetErrorOffset();
+    const size_t begin =
+        offset > kErrorContextRadius ? offset - kErrorContextRadius : 0;
+    const std::string_view excerpt =
+        std::string_view(options_str).substr(begin, 2 * kErrorContextRadius);
     std::stringstream ss;
-    ss << "Parse '" << options_str << "' error. Source is not valid json file. "
+    ss << "Parse '" << (begin > 0 ? "..." : "") << excerpt
+       << (begin + excerpt.size() < options_str.size() ? "..." : "")
+       << "' error. Source is not valid json file. "
        << options.GetParseErrorMsg()
-       << " Error position: " << options.GetErrorOffset();
+       << " Error position: " << options.GetErrorOffset()
+       << " Source length: " << options_str.size();
     return CreateErrorResult(ss.str());
   }
 

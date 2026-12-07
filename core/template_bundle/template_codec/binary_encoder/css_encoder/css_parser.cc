@@ -27,14 +27,12 @@
 namespace lynx {
 namespace tasm {
 
-static int32_t sCSSIDGenerator = 0;
-
 CSSParser::CSSParser(const CompileOptions &compile_options)
     : compile_options_(compile_options) {}
 
 bool CSSParser::Parse(const rapidjson::Value &value) {
   DCHECK(value.IsObject());
-  sCSSIDGenerator = 0;
+  css_id_generator_ = 0;
   ParseAppTTSS(value);
   ParseOtherTTSS(value);
   return true;
@@ -128,7 +126,7 @@ void CSSParser::ParseCSS(const rapidjson::Value &value,
       }
     }
     // page css
-    ParseCSS(value[path], path, dependent_css_list, sCSSIDGenerator++);
+    ParseCSS(value[path], path, dependent_css_list, css_id_generator_++);
   }
 }
 
