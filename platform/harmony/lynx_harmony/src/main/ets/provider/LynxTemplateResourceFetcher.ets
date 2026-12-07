@@ -10,6 +10,7 @@ import { ILynxSecurityService, LynxTasmType, SecurityResult } from '../tasm/serv
 import { LLog } from '../base/LLog';
 import { LynxSubErrorCode } from '../tasm/gen/LynxSubErrorCode';
 import { TemplateBundle } from '../tasm/TemplateBundle';
+import { LynxContext } from '../tasm/LynxContext';
 
 export interface TemplateProviderResult {
   binary?: ArrayBuffer;
@@ -67,7 +68,8 @@ export abstract class LynxTemplateResourceFetcher implements LynxResourceProvide
   }
 
   private fetchTemplateAndVerify(request: LynxResourceRequest,
-    callback: AsyncCallback<TemplateProviderResult, string>) {
+    callback: AsyncCallback<TemplateProviderResult, string>,
+    lynxContext?: LynxContext) {
     let fetchCallback: AsyncCallback<TemplateProviderResult> =
       (fetchError: BusinessError, fetchResult: TemplateProviderResult) => {
         try {
@@ -99,7 +101,7 @@ export abstract class LynxTemplateResourceFetcher implements LynxResourceProvide
             if (securityService != undefined) {
               securityResult =
                 securityService.verifyTASM(fetchResult.binary, request.url, LynxTasmType.TYPE_DYNAMIC_COMPONENT,
-                  undefined);
+                  lynxContext);
             }
             if (!securityResult.verified) {
               let errorMessage = securityResult.errMsg ?? "Signature check failed for template binary";

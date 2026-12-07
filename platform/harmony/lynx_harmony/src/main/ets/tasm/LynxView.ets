@@ -508,7 +508,7 @@ export struct LynxView {
     if (!this.templateRenderer) {
       return;
     }
-    this.templateRenderer.reset(uiDelegate, this.perfController);
+    this.templateRenderer.reset(uiDelegate, this.perfController, this.context);
     // reset creates the native shell and its instance ID.
     this.updateGenericInfoURL(this.url);
     if (this.platformConfig) {

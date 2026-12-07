@@ -77,6 +77,8 @@ class LynxResourceLoaderHarmony : public pub::LynxResourceLoader {
     ui_task_runner_ = task_runner;
   }
 
+  void SetLynxContext(napi_env env, napi_value lynx_context);
+
   virtual void LoadStream(
       const pub::LynxResourceRequest& request,
       const std::shared_ptr<pub::LynxStreamDelegate>& stream_delegate) override;
@@ -113,6 +115,7 @@ class LynxResourceLoaderHarmony : public pub::LynxResourceLoader {
   napi_ref generic_fetcher_;
   napi_ref media_fetcher_;
   napi_ref template_fetcher_;
+  napi_ref lynx_context_ref_ = nullptr;
 
   static void BuildResourceRequestValue(napi_env env, napi_value& request,
                                         const std::string& url, int32_t type);
