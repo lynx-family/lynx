@@ -141,7 +141,7 @@ LynxRuntimeWrapper::LynxRuntimeWrapper(
     bool enable_bytecode, std::string bytecode_source_url,
     std::unique_ptr<ModuleFactoryHarmony> module_factory,
     lepus::Value global_props, bool enable_new_share_group, bool debuggable)
-    : env_(env) {
+    : env_(env), resource_loader_(resource_loader) {
   napi_create_reference(env, js_this, 0, &runtime_wrapper_ref_);
 
   const std::string group_name =

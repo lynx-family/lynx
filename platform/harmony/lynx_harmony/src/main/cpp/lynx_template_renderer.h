@@ -311,6 +311,7 @@ class LynxTemplateRenderer : public devtool::LynxDevToolProxy {
   int32_t window_left_px_{0};
   int32_t window_top_px_{0};
   std::shared_ptr<LynxResourceLoaderHarmony> resource_loader_;
+  std::weak_ptr<LynxResourceLoaderHarmony> runtime_resource_loader_;
   std::weak_ptr<tasm::harmony::LynxContext> lynx_context_;
   std::shared_ptr<WeakFlag> weak_flag_;
   std::recursive_mutex inspector_owner_mutex_;
