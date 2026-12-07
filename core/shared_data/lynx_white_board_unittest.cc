@@ -6,10 +6,16 @@
 
 #include <utility>
 
+#include "base/include/fml/message_loop.h"
+#include "base/include/lynx_actor.h"
 #include "core/public/pub_value.h"
+#include "core/renderer/dom/element_manager.h"
+#include "core/renderer/ui_wrapper/painting/empty/painting_context_implementation.h"
 #include "core/shared_data/white_board_runtime_delegate.h"
 #include "core/shared_data/white_board_tasm_delegate.h"
+#include "core/shell/lynx_engine.h"
 #include "core/shell/testing/mock_native_facade.h"
+#include "core/shell/testing/mock_tasm_delegate.h"
 #include "core/value_wrapper/value_impl_lepus.h"
 #include "third_party/googletest/googletest/include/gtest/gtest.h"
 
@@ -106,6 +112,60 @@ TEST(WhiteBoardTasmDelegateTest, TestRemoveJSApiCallback) {
   runtime::js::ApiCallBack callback;
 
   delegate.RemoveJSApiCallback(callback);
+}
+
+TEST(WhiteBoardTasmDelegateTest,
+     DispatchesJSSubscriptionsUntilEngineIsDestroyed) {
+  class RecordingDelegate : public test::MockTasmDelegate {
+   public:
+    void CallJSApiCallbackWithValue(runtime::js::ApiCallBack,
+                                    const lepus::Value& value,
+                                    bool persist) override {
+      EXPECT_TRUE(persist);
+      EXPECT_EQ(value, lepus::Value(42));
+      ++notifications;
+    }
+    void RemoveJSApiCallback(runtime::js::ApiCallBack) override { ++removals; }
+
+    int notifications = 0;
+    int removals = 0;
+  } recording_delegate;
+
+  auto& loop = fml::MessageLoop::EnsureInitializedForCurrentThread();
+  auto white_board = std::make_shared<WhiteBoard>();
+  auto manager = std::make_unique<ElementManager>(
+      std::make_unique<PaintingContextPlatformImpl>(), &recording_delegate,
+      LynxEnvConfig(1024, 768, 1.f, 1.0));
+  auto assembler = std::make_unique<TemplateAssembler>(
+      recording_delegate, std::move(manager), &recording_delegate, 0);
+  assembler->SetWhiteBoard(white_board);
+  auto subscriber = std::static_pointer_cast<WhiteBoardTasmDelegate>(
+      assembler->GetWhiteBoardDelegate());
+  auto actor = std::make_shared<shell::LynxActor<shell::LynxEngine>>(
+      std::make_unique<shell::LynxEngine>(std::move(assembler), nullptr,
+                                          nullptr, base::LogContext{}, 0),
+      loop.GetTaskRunner());
+  subscriber->SetEngineActor(actor);
+  WhiteBoardTasmDelegate publisher(nullptr, white_board);
+  runtime::js::ApiCallBack callback;
+
+  subscriber->SubscribeJSSessionStorage("key", 1, callback);
+  publisher.SetSessionStorageItem("key", lepus::Value(42));
+  subscriber->UnsubscribeJSSessionStorage("key", 1);
+  EXPECT_EQ(recording_delegate.notifications, 0);
+  EXPECT_EQ(recording_delegate.removals, 0);
+  loop.RunExpiredTasksNow();
+  EXPECT_EQ(recording_delegate.notifications, 1);
+  EXPECT_EQ(recording_delegate.removals, 1);
+
+  subscriber->SubscribeJSSessionStorage("key", 2, callback);
+  actor->ActAsync([](auto& engine) { engine.reset(); });
+  publisher.SetSessionStorageItem("key", lepus::Value(42));
+  subscriber->UnsubscribeJSSessionStorage("key", 2);
+  loop.RunExpiredTasksNow();
+  EXPECT_EQ(actor->Impl(), nullptr);
+  EXPECT_EQ(recording_delegate.notifications, 1);
+  EXPECT_EQ(recording_delegate.removals, 1);
 }
 
 TEST(WhiteBoardTasmDelegateTest, TestCallPlatformCallbackWithValue) {
