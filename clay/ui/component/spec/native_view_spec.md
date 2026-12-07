@@ -498,17 +498,29 @@ Current example:
 ## 13. Optional Clay Subtree Raster Snapshot Extension
 
 A wrapped internal native view may expose a Clay subtree raster snapshot
-provider to Java.
+provider to platform code. The shared `NativeView` implementation validates the
+requested scale, dimensions, and render-layer readiness before requesting an
+encoded snapshot from `PageView`.
 
 Generic flow:
 
 1. Java wrapper calls `requestSubtreeRasterSnapshot(scale, callback)` through
    `InternalPlatformView`
 2. `PlatformViewPlugin.requestSubtreeRasterSnapshot(...)` forwards to JNI
-3. native `RequestSubtreeRasterSnapshot(...)` chooses a snapshot root
+3. JNI delegates to `NativeView::RequestSubtreeRasterSnapshot(...)`, which uses
+   the requested `NativeView` as the snapshot root
 4. `PageView::MakeRasterSnapshot(...)` renders the subtree into encoded bytes
 5. the result is delivered asynchronously; Java consumers that touch Android UI
    state must switch to the UI thread themselves
+
+On Harmony, a Clay platform view exposes the optional
+`IContext.requestRasterSnapshot(sign)` method. Its ArkTS provider waits for a
+frame, forwards the request through the native service to the shared
+`NativeView` implementation, and decodes the encoded result into a `PixelMap`.
+Unavailable or failed snapshots resolve to `undefined` after bounded retries.
+Destroying the platform view resolves an outstanding request without returning
+a stale image, and the native asynchronous continuation checks a weak view
+reference before accessing the view.
 
 Current Android implementation characteristics:
 
