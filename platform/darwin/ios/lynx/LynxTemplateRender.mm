@@ -1738,6 +1738,8 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
 }
 
 - (void)updateFontScale:(CGFloat)scale {
+  // A reload recreates the shell with _fontScale, so keep the latest value there.
+  _fontScale = scale;
   if (shell_->IsDestroyed()) {
     return;
   }

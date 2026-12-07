@@ -2647,6 +2647,8 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
   }
 
   public void updateFontScale(float scale) {
+    // A reload recreates the engine with mFontScale, so keep the latest value there.
+    mFontScale = scale;
     if (!checkIfEnvPrepared() || mNativePtr == 0) {
       return;
     }
