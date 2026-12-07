@@ -2,6 +2,7 @@
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
+#import <CoreText/CoreText.h>
 #import <Lynx/LynxBaseTextShadowNode.h>
 #import <Lynx/LynxBaselineShiftLayoutManager.h>
 #import <Lynx/LynxEnv.h>
@@ -55,9 +56,6 @@ static BOOL layoutManagerIsTruncated(NSLayoutManager *layoutManager) {
 
 @end
 
-@interface LynxTextRenderer () <NSLayoutManagerDelegate>
-@end
-
 @implementation LynxTextRenderer {
   CGSize _calculatedSize;
   CGSize _textSize;
@@ -66,6 +64,7 @@ static BOOL layoutManagerIsTruncated(NSLayoutManager *layoutManager) {
   NSLayoutManager *_layoutManager;
   NSTextStorage *_textStorage;
   NSTextContainer *_textContainer;
+  CGSize _truncatedSize;
   CGRect _textBoundingRect;
 }
 
@@ -77,14 +76,11 @@ static BOOL layoutManagerIsTruncated(NSLayoutManager *layoutManager) {
     if (spec.textStyle.truncationAttributedStr.length > 0 && _attrStr.length > 0) {
       NSMutableAttributedString *truncationString =
           [spec.textStyle.truncationAttributedStr mutableCopy];
-      id paragraphStyle = [_attrStr attribute:NSParagraphStyleAttributeName
-                                      atIndex:0
-                               effectiveRange:NULL];
-      if (paragraphStyle) {
-        [truncationString addAttribute:NSParagraphStyleAttributeName
-                                 value:paragraphStyle
-                                 range:NSMakeRange(0, truncationString.length)];
-      }
+      [truncationString addAttribute:NSParagraphStyleAttributeName
+                               value:[_attrStr attribute:NSParagraphStyleAttributeName
+                                                 atIndex:0
+                                          effectiveRange:NULL]
+                               range:NSMakeRange(0, truncationString.length)];
       _truncationToken = truncationString;
     }
     _layoutSpec = spec;
@@ -623,211 +619,221 @@ static BOOL layoutManagerIsTruncated(NSLayoutManager *layoutManager) {
                   effectiveRange:NULL];
 }
 
-- (NSInteger)numberOfVisibleLines {
-  return [self countVisibleLinesWithLastGlyphRange:NULL];
+- (BOOL)shouldAppendTruncatedToken {
+  return (self.textStorage.length > 0 && self.truncationToken.length > 0);
 }
 
-- (NSInteger)countVisibleLinesWithLastGlyphRange:(NSRange *_Nullable)lastLine {
-  BOOL heightIsLimited = _layoutSpec.heightMode != LynxMeasureModeIndefinite;
-  __block NSInteger count = 0;
-  __block CGFloat height = 0;
-  [_layoutManager enumerateLineFragmentsForGlyphRange:[self visibleGlyphRange]
-                                           usingBlock:^(CGRect rect, CGRect usedRect,
-                                                        NSTextContainer *container, NSRange glyphs,
-                                                        BOOL *stop) {
-                                             height += rect.size.height;
-                                             *stop = heightIsLimited &&
-                                                     height > self->_layoutSpec.height;
-                                             // Keep the first line even when it is taller than the
-                                             // available height.
-                                             if (!*stop || count == 0) {
-                                               ++count;
-                                               if (lastLine) {
-                                                 *lastLine = glyphs;
-                                               }
-                                             }
-                                           }];
-  return count;
+- (NSInteger)numberOfVisibleLines {
+  __block NSInteger lineCount = 0;
+  __block CGFloat sumOfLineHeight = 0.f;
+  NSRange glyphRange = [self visibleGlyphRange];
+  [self.layoutManager
+      enumerateLineFragmentsForGlyphRange:glyphRange
+                               usingBlock:^(CGRect rect, CGRect usedRect,
+                                            NSTextContainer *_Nonnull textContainer,
+                                            NSRange glyphRange, BOOL *_Nonnull stop) {
+                                 sumOfLineHeight += rect.size.height;
+                                 if (self->_layoutSpec.heightMode != LynxMeasureModeIndefinite &&
+                                     sumOfLineHeight > self->_layoutSpec.height) {
+                                   *stop = true;
+                                   if (lineCount == 0) {
+                                     // display one line at least
+                                     lineCount = 1;
+                                   }
+                                   return;
+                                 }
+                                 ++lineCount;
+                               }];
+  return lineCount;
 }
 
 - (NSRange)visibleGlyphRange {
   return [self.layoutManager glyphRangeForTextContainer:_textContainer];
 }
 
-- (CGFloat)truncationTokenWidth {
-  NS_VALID_UNTIL_END_OF_SCOPE NSTextStorage *storage =
-      [[NSTextStorage alloc] initWithAttributedString:_truncationToken];
-  LynxTextLayoutManager *layoutManager = [LynxTextLayoutManager new];
-  layoutManager.usesFontLeading = NO;
-  [storage addLayoutManager:layoutManager];
-  NSTextContainer *container =
-      [self createTextContainerWithSize:CGSizeMake(CGFLOAT_MAX, CGFLOAT_MAX) spec:_layoutSpec];
-  [layoutManager addTextContainer:container];
-  [layoutManager ensureLayoutForTextContainer:container];
-  return [layoutManager usedRectForTextContainer:container].size.width;
+- (void)updateTruncatedSize {
+  if (_truncationToken.length > 0) {
+    NSTextStorage *truncationTokeStorage =
+        [[NSTextStorage alloc] initWithAttributedString:_truncationToken];
+    LynxTextLayoutManager *layoutManager = [[LynxTextLayoutManager alloc] init];
+    layoutManager.usesFontLeading = NO;
+    [truncationTokeStorage addLayoutManager:layoutManager];
+    NSTextContainer *textContainer =
+        [self createTextContainerWithSize:CGSizeMake(CGFLOAT_MAX, CGFLOAT_MAX) spec:_layoutSpec];
+    [layoutManager addTextContainer:textContainer];
+    [layoutManager ensureLayoutForTextContainer:textContainer];
+    _truncatedSize = [layoutManager usedRectForTextContainer:textContainer].size;
+  }
+}
+
+- (CGFloat)layoutMaxWidth {
+  return _layoutSpec.width;
 }
 
 - (void)handleInlineTruncation {
-  if (_textStorage.length == 0 || _truncationToken.length == 0) {
+  if (![self shouldAppendTruncatedToken]) {
     return;
   }
 
-  NSRange lastLineGlyphs;
-  if ([self countVisibleLinesWithLastGlyphRange:&lastLineGlyphs] > 0 &&
-      [self truncateLineIfNeeded:lastLineGlyphs]) {
-    return;
-  }
-}
-
-- (BOOL)isTextTruncated {
-  if (_textContainer.lineBreakMode != NSLineBreakByClipping) {
-    return layoutManagerIsTruncated(_layoutManager);
+  // must should set, self.textStorage.string.length == NSMaxRange(lineCharacterRange)
+  _textContainer.lineBreakMode = NSLineBreakByCharWrapping;
+  NSInteger approximateNumberOfLines = [self numberOfVisibleLines];
+  if (_layoutSpec.maxLineNum > 0 && approximateNumberOfLines > _layoutSpec.maxLineNum) {
+    approximateNumberOfLines = _layoutSpec.maxLineNum;
   }
 
-  // Clipping can include the entire paragraph in the last fragment and cap its used width.
-  // Tail truncation exposes the overflow at the same size, including a partially clipped glyph.
-  _textContainer.lineBreakMode = NSLineBreakByTruncatingTail;
-  BOOL truncated = layoutManagerIsTruncated(_layoutManager);
-  _textContainer.lineBreakMode = NSLineBreakByClipping;
-  [_layoutManager ensureLayoutForTextContainer:_textContainer];
-  return truncated;
-}
-
-- (BOOL)truncateLineIfNeeded:(NSRange)lastLineGlyphs {
-  NSUInteger originalLength = _textStorage.length;
-  NSRange lastLine = [_layoutManager characterRangeForGlyphRange:lastLineGlyphs
-                                                actualGlyphRange:NULL];
-  if (NSMaxRange(lastLine) >= originalLength && _calculatedSize.width <= _layoutSpec.width &&
-      ![self isTextTruncated]) {
-    return NO;
-  }
-  CGFloat remainingWidth = _layoutSpec.width - [self truncationTokenWidth];
-  if (remainingWidth < 0) {
-    return NO;
-  }
-  NSUInteger truncationPositionIndex = [self truncationIndexForLastLine:lastLine
-                                                         availableWidth:remainingWidth];
-
-  NSUInteger lineStart = lastLine.location;
-  NSCharacterSet *nonWhitespace = NSCharacterSet.whitespaceAndNewlineCharacterSet.invertedSet;
-  while (YES) {
-    NSRange prefix = NSMakeRange(lineStart, truncationPositionIndex - lineStart);
-    NSRange lastCharacter = [_textStorage.string rangeOfCharacterFromSet:nonWhitespace
-                                                                 options:NSBackwardsSearch
-                                                                   range:prefix];
-    truncationPositionIndex =
-        lastCharacter.location == NSNotFound ? lineStart : NSMaxRange(lastCharacter);
-    [self ensureTextRenderLayoutAfterTruncated:truncationPositionIndex];
-    if (truncationPositionIndex == lineStart ||
-        ![self isTextOverflowAfterTruncated:lastLineGlyphs.location]) {
+  NSInteger numberOfLines, index, numberOfGlyphs = [self.layoutManager numberOfGlyphs];
+  NSRange lineGlyphRange = NSMakeRange(NSNotFound, 0);
+  NSRange lastLineCharacterRange = lineGlyphRange;
+  NSUInteger originTextStorageLength = _textStorage.length;
+  for (numberOfLines = 0, index = 0; index < numberOfGlyphs && approximateNumberOfLines > 0;
+       numberOfLines++) {
+    [self.layoutManager lineFragmentRectForGlyphAtIndex:index effectiveRange:&lineGlyphRange];
+    if (numberOfLines == approximateNumberOfLines - 1) {
+      lastLineCharacterRange = [self.layoutManager characterRangeForGlyphRange:lineGlyphRange
+                                                              actualGlyphRange:NULL];
       break;
     }
-    truncationPositionIndex =
-        [_textStorage.string rangeOfComposedCharacterSequenceAtIndex:truncationPositionIndex - 1]
-            .location;
+    index = NSMaxRange(lineGlyphRange);
+  }
+  if ((lastLineCharacterRange.location == NSNotFound ||
+       originTextStorageLength <= NSMaxRange(lastLineCharacterRange)) &&
+      _calculatedSize.width <= [self layoutMaxWidth]) {
+    return;
   }
 
-  _ellipsisCount = originalLength - truncationPositionIndex;
-  return YES;
-}
-
-// Let the measurement container fill the last visible line even when it ends inside a word.
-- (BOOL)layoutManager:(NSLayoutManager *)layoutManager
-    shouldBreakLineByWordBeforeCharacterAtIndex:(NSUInteger)charIndex {
-  return NO;
-}
-
-- (NSUInteger)truncationIndexForLastLine:(NSRange)lastLine availableWidth:(CGFloat)availableWidth {
-  if (availableWidth <= 0) {
-    return lastLine.location;
+  [self updateTruncatedSize];
+  if (_truncatedSize.width > [self layoutMaxWidth]) {
+    return;
   }
 
-  NSMutableParagraphStyle *style = [[_textStorage attribute:NSParagraphStyleAttributeName
-                                                    atIndex:lastLine.location
-                                             effectiveRange:NULL] mutableCopy]
-                                       ?: [NSMutableParagraphStyle new];
-  style.lineBreakMode = NSLineBreakByCharWrapping;
-  if (style.firstLineHeadIndent != style.headIndent) {
-    NSUInteger paragraphStart;
-    [_textStorage.string getParagraphStart:&paragraphStart
-                                       end:NULL
-                               contentsEnd:NULL
-                                  forRange:NSMakeRange(lastLine.location, 0)];
-    if (paragraphStart != lastLine.location) {
-      style.firstLineHeadIndent = style.headIndent;
+  NSRange lastLineGlyphRange = [_layoutManager glyphRangeForCharacterRange:lastLineCharacterRange
+                                                      actualCharacterRange:NULL];
+  NSUInteger truncationPositionIndex = NSMaxRange(lastLineCharacterRange);
+
+  NSDictionary *lastLineGlyphWidthDic = [self calculateLastLineGlyphWidth:lastLineGlyphRange];
+  CGFloat sumOfGlyphWidth = 0.f;
+  CGFloat remainLastLineWidth = [self layoutMaxWidth] - _truncatedSize.width;
+  NSUInteger truncatedGlyphIndex = NSMaxRange(lastLineGlyphRange);
+  for (NSUInteger i = lastLineGlyphRange.location; i < NSMaxRange(lastLineGlyphRange); i++) {
+    id glyphWidth = [lastLineGlyphWidthDic objectForKey:@(i)];
+    if (glyphWidth) {
+      sumOfGlyphWidth += [glyphWidth floatValue];
+      if (sumOfGlyphWidth > remainLastLineWidth) {
+        truncatedGlyphIndex = i;
+        break;
+      }
     }
   }
+  truncationPositionIndex = [_layoutManager characterIndexForGlyphAtIndex:truncatedGlyphIndex];
 
-  // Shape just the first line in a vertically unbounded container, including any attachments.
-  NSTextStorage *lineStorage = [NSTextStorage new];
-  NSLayoutManager *layoutManager = [NSLayoutManager new];
-  layoutManager.delegate = self;
-  layoutManager.usesFontLeading = NO;
-  NSTextContainer *container =
-      [[NSTextContainer alloc] initWithSize:CGSizeMake(availableWidth, CGFLOAT_MAX)];
-  container.lineFragmentPadding = 0;
-  [lineStorage addLayoutManager:layoutManager];
-  [layoutManager addTextContainer:container];
-
-  // Start with the word-wrapped line and one extra character. Double the sample only if it fits.
-  NSUInteger start = lastLine.location;
-  NSUInteger chunkLength = lastLine.length + 1;
-  while (start < _textStorage.length) {
-    NSUInteger lastIndex = start + MIN(chunkLength, _textStorage.length - start) - 1;
-    NSUInteger end =
-        NSMaxRange([_textStorage.string rangeOfComposedCharacterSequenceAtIndex:lastIndex]);
-    NSRange chunk = NSMakeRange(start, end - start);
-    NSUInteger offset = lineStorage.length;
-    [lineStorage beginEditing];
-    [lineStorage appendAttributedString:[_textStorage attributedSubstringFromRange:chunk]];
-    [lineStorage addAttribute:NSParagraphStyleAttributeName
-                        value:style
-                        range:NSMakeRange(offset, chunk.length)];
-    [lineStorage endEditing];
-
-    NSRange glyphs;
-    [layoutManager lineFragmentRectForGlyphAtIndex:0 effectiveRange:&glyphs];
-    NSUInteger count = NSMaxRange([layoutManager characterRangeForGlyphRange:glyphs
-                                                            actualGlyphRange:NULL]);
-    if (count < lineStorage.length) {
-      return lastLine.location +
-             [lineStorage.string rangeOfComposedCharacterSequenceAtIndex:count].location;
+  while (truncationPositionIndex >= lastLineCharacterRange.location) {
+    if (truncationPositionIndex > lastLineCharacterRange.location) {
+      NSString *truncatedLineStr = [[self.textStorage string]
+          substringWithRange:NSMakeRange(
+                                 lastLineCharacterRange.location,
+                                 truncationPositionIndex - lastLineCharacterRange.location)];
+      // remove newline character
+      while (truncationPositionIndex > lastLineCharacterRange.location &&
+             [truncatedLineStr
+                 rangeOfCharacterFromSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]
+                                 options:NSBackwardsSearch]
+                     .location == truncatedLineStr.length - 1) {
+        truncatedLineStr = [truncatedLineStr substringToIndex:truncatedLineStr.length - 1];
+        truncationPositionIndex--;
+      }
     }
-    start = end;
-    chunkLength = lineStorage.length;
-  }
-  return start;
+
+    [self ensureTextRenderLayoutAfterTruncated:truncationPositionIndex];
+    if ([self isTextOverflowAfterTruncated:lastLineGlyphRange.location] &&
+        truncationPositionIndex > lastLineCharacterRange.location) {
+      truncationPositionIndex--;
+    } else {
+      break;
+    }
+  };
+
+  _ellipsisCount = originTextStorageLength - truncationPositionIndex;
 }
 
 - (BOOL)isTextOverflowAfterTruncated:(NSInteger)lastLineStartIndex {
   NSRange lastLineGlyphRange;
-  CGRect usedRect = [_layoutManager lineFragmentUsedRectForGlyphAtIndex:lastLineStartIndex
-                                                         effectiveRange:&lastLineGlyphRange];
+  [_layoutManager lineFragmentRectForGlyphAtIndex:lastLineStartIndex
+                                   effectiveRange:&lastLineGlyphRange];
   NSRange characterRange = [_layoutManager characterRangeForGlyphRange:lastLineGlyphRange
                                                       actualGlyphRange:NULL];
-  return NSMaxRange(characterRange) < _textStorage.length ||
-         (_layoutSpec.widthMode != LynxMeasureModeIndefinite &&
-          usedRect.size.width > _layoutSpec.width) ||
-         [self isTextTruncated];
+  return NSMaxRange(characterRange) < _textStorage.length;
 }
 
 - (void)ensureTextRenderLayoutAfterTruncated:(NSUInteger)truncationPositionIndex {
-  NSUInteger length = _textStorage.length;
-  if (truncationPositionIndex >= length) {
-    return;
+  // Defensive check to prevent NSRangeException.
+  // If the calculated range exceeds the actual length of the text storage,
+  // it indicates an inconsistency in the truncation logic. Adjust to bounds.
+  NSUInteger length = self.textStorage.length;
+  if (truncationPositionIndex > length) {
+    truncationPositionIndex = length;
+  }
+  NSRange tokenRange = NSMakeRange(truncationPositionIndex, length - truncationPositionIndex);
+  if (NSMaxRange(tokenRange) > length) {
+    tokenRange.length = length - tokenRange.location;
+  }
+  if (tokenRange.length > 0) {
+    [self.layoutManager invalidateDisplayForCharacterRange:tokenRange];
+    [self.textStorage beginEditing];
+    [self.textStorage replaceCharactersInRange:tokenRange
+                          withAttributedString:self.truncationToken];
+    if (self.layoutTruncationBlock) {
+      self.layoutTruncationBlock(self.textStorage);
+    }
+    [self.textStorage endEditing];
+
+    [_layoutManager ensureLayoutForTextContainer:_textContainer];
+    _calculatedSize = [_layoutManager usedRectForTextContainer:_textContainer].size;
+  }
+}
+
+- (NSDictionary *)calculateLastLineGlyphWidth:(NSRange)lastLineGlyphRange {
+  NSMutableDictionary *glyphWidthDic = [[NSMutableDictionary alloc] init];
+  NSMutableSet *locationSet = [[NSMutableSet alloc] init];
+  NSMutableArray *glyphLocationArray = [[NSMutableArray alloc] init];
+  NSUInteger glyphIndex = lastLineGlyphRange.location;
+  while (glyphIndex < NSMaxRange(lastLineGlyphRange)) {
+    NSRange actualGlyphRange;
+    [_layoutManager characterRangeForGlyphRange:NSMakeRange(glyphIndex, 1)
+                               actualGlyphRange:&actualGlyphRange];
+    CGPoint location = [_layoutManager locationForGlyphAtIndex:actualGlyphRange.location];
+    if (![locationSet containsObject:@(location.x)]) {
+      [glyphWidthDic setObject:@(location.x) forKey:@(glyphIndex)];
+      [locationSet addObject:@(location.x)];
+      [glyphLocationArray addObject:@(location.x)];
+    }
+    glyphIndex = NSMaxRange(actualGlyphRange);
+  }
+  CGRect lastLineRect =
+      [_layoutManager lineFragmentUsedRectForGlyphAtIndex:lastLineGlyphRange.location
+                                           effectiveRange:NULL];
+  [glyphLocationArray addObject:@(lastLineRect.origin.x)];
+  [glyphLocationArray addObject:@(lastLineRect.origin.x + lastLineRect.size.width)];
+  [glyphLocationArray sortUsingSelector:@selector(compare:)];
+  NSRange arrayRange = NSMakeRange(0, glyphLocationArray.count);
+  for (NSNumber *key in glyphWidthDic.allKeys) {
+    id location = glyphWidthDic[key];
+    NSUInteger lastEqualIndex =
+        [glyphLocationArray indexOfObject:location
+                            inSortedRange:arrayRange
+                                  options:NSBinarySearchingLastEqual
+                          usingComparator:^NSComparisonResult(id _Nonnull obj1, id _Nonnull obj2) {
+                            return [obj1 compare:obj2];
+                          }];
+    if (lastEqualIndex < glyphLocationArray.count - 1) {
+      glyphWidthDic[key] = @([[glyphLocationArray objectAtIndex:(lastEqualIndex + 1)] floatValue] -
+                             [location floatValue]);
+    } else {
+      glyphWidthDic[key] = @0;
+    }
   }
 
-  NSRange tail = NSMakeRange(truncationPositionIndex, length - truncationPositionIndex);
-  [_layoutManager invalidateDisplayForCharacterRange:tail];
-  [_textStorage beginEditing];
-  [_textStorage replaceCharactersInRange:tail withAttributedString:_truncationToken];
-  if (self.layoutTruncationBlock) {
-    self.layoutTruncationBlock(_textStorage);
-  }
-  [_textStorage endEditing];
-
-  [_layoutManager ensureLayoutForTextContainer:_textContainer];
-  _calculatedSize = [_layoutManager usedRectForTextContainer:_textContainer].size;
+  return glyphWidthDic;
 }
 
 /**
