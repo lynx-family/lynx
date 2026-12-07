@@ -13,6 +13,7 @@
 
 #include "core/renderer/dom/element_manager.h"
 #include "core/renderer/dom/lynx_get_ui_result.h"
+#include "core/renderer/ui_wrapper/painting/platform_renderer.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/lynx_context.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/base/node_manager.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/ui_base.h"
@@ -122,10 +123,16 @@ void UIViewPager::FinishLayoutOperation() {
         row_, NODE_WIDTH, width_ * Children().size());
     NodeManager::Instance().SetAttributeWithNumberValue(row_, NODE_HEIGHT,
                                                         height_);
+    const bool publish = publish_geometry_ && GetPlatformRenderer();
+    if (publish) GetPlatformRenderer()->UpdateScrollOffset(ScrollX(), 0);
     int index = 0;
     for (const auto child : Children()) {
-      NodeManager::Instance().SetAttributeWithNumberValue(
-          child->DrawNode(), NODE_POSITION, width_ * index++, 0);
+      const float x = width_ * index++;
+      NodeManager::Instance().SetAttributeWithNumberValue(child->DrawNode(),
+                                                          NODE_POSITION, x, 0);
+      if (publish && child->GetPlatformRenderer()) {
+        child->GetPlatformRenderer()->UpdateLayoutPosition(x, 0);
+      }
     }
   }
 
@@ -259,7 +266,8 @@ void UIViewPager::SelectTab(
 
 UIViewPager::UIViewPager(LynxContext* context, ArkUI_NodeType type, int sign,
                          const std::string& tag)
-    : UIBase(context, type, sign, tag) {
+    : UIBase(context, type, sign, tag),
+      publish_geometry_(tag == "x-viewpager-ng") {
   scroll_ = NodeManager::Instance().CreateNode(ARKUI_NODE_SCROLL);
 
   NodeManager::Instance().SetAttributeWithNumberValue(
@@ -334,8 +342,11 @@ void UIViewPager::OnNodeEvent(ArkUI_NodeEvent* event) {
   } else if (type == NODE_SCROLL_EVENT_ON_SCROLL) {
     GestureRecognized();
     context_->NotifyUIScroll();
-    const int current_offset = NodeManager::Instance().GetAttribute<float>(
-        scroll_, NODE_SCROLL_OFFSET, 0);
+    const float offset = ScrollX();
+    if (publish_geometry_ && GetPlatformRenderer()) {
+      GetPlatformRenderer()->UpdateScrollOffset(offset, 0);
+    }
+    const int current_offset = offset;
 
     if (width_ > 0) {
       const float progress = 1.0 * current_offset / width_;

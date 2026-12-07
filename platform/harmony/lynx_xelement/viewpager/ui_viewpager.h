@@ -45,6 +45,7 @@ class UIViewPager : public UIBase {
   void OnLayout() override;
 
  private:
+  const bool publish_geometry_;
   bool layout_changed_{false};
   bool should_reload_data_{false};
   bool enable_nested_scroll_{false};
