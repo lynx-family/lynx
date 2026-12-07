@@ -58,6 +58,9 @@ class ClayHeadlessRenderer {
    */
   virtual ClayHeadlessRenderer* GetEngineRenderer() { return this; }
 
+  // Called on the engine renderer before raster teardown is queued.
+  virtual void StopInitialization() {}
+
   static std::unique_ptr<ClayHeadlessRenderer> Create(
       ClayHeadlessEngine* engine, const ClayHeadlessRendererConfig& config);
 
