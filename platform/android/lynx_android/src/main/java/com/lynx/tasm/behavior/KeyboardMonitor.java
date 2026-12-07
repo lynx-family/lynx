@@ -17,6 +17,7 @@ import android.view.Gravity;
 import android.view.Surface;
 import android.view.View;
 import android.view.ViewTreeObserver;
+import android.view.Window;
 import android.view.WindowManager;
 import androidx.annotation.NonNull;
 import com.lynx.tasm.base.LLog;
@@ -107,7 +108,8 @@ public class KeyboardMonitor extends Dialog {
   }
 
   public View getDecorView() {
-    return getWindow().getDecorView();
+    Window window = getWindow();
+    return window == null ? null : window.getDecorView();
   }
 
   private static Activity getActivity(Context context) {
