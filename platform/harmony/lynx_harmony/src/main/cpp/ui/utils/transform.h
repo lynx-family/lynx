@@ -7,7 +7,9 @@
 
 #include <node_api.h>
 
+#include <array>
 #include <cstddef>
+#include <memory>
 #include <vector>
 
 #include "base/include/value/base_value.h"
@@ -22,6 +24,7 @@ namespace harmony {
 struct TransformRaw {
   starlight::TransformType func_type = starlight::TransformType::kNone;
   PlatformLength params[3];
+  std::unique_ptr<std::array<float, 16>> matrix;
 };
 
 struct TransformOrigin {
