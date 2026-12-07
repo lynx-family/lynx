@@ -740,6 +740,7 @@ void JsCacheManager::DoPostTask(base::closure task) {
   if (base::TaskRunnerManufactor::IsOnConcurrentLoopWorker(
           base::ConcurrentTaskType::NORMAL_PRIORITY)) {
     task();
+    return;
   }
   base::TaskRunnerManufactor::PostTaskToConcurrentLoop(
       [task = std::move(task)] { task(); },

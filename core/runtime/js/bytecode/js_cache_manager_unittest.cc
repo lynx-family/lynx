@@ -4,6 +4,7 @@
 
 #include "core/runtime/js/bytecode/js_cache_manager.h"
 
+#include <atomic>
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
@@ -1130,6 +1131,48 @@ TEST_F(JsCacheManagerTest, TryGetCacheWithGlobalCallback) {
   WaitNormalTaskFinish();
   JsCacheManager::g_bytecode_generate_callback = nullptr;
   EXPECT_FALSE(latch.WaitWithTimeout(fml::TimeDelta::FromSeconds(5)));
+}
+
+// Regression test for the missing `return` in `JsCacheManager::DoPostTask`:
+// when invoked on the concurrent loop worker, the task must run exactly
+// once (synchronously). Before the fix, the task was both executed inline
+// and posted to the concurrent loop, running twice.
+TEST_F(JsCacheManagerTest, DoPostTaskRunsOnceOnWorker) {
+  auto& instance = QuickjsCacheManagerForTesting::GetInstance();
+  std::atomic<int> counter{0};
+  fml::AutoResetWaitableEvent latch;
+
+  // Hop onto the concurrent loop worker and invoke DoPostTask there.
+  base::TaskRunnerManufactor::PostTaskToConcurrentLoop(
+      [&instance, &counter, &latch]() {
+        ASSERT_TRUE(base::TaskRunnerManufactor::IsOnConcurrentLoopWorker(
+            base::ConcurrentTaskType::NORMAL_PRIORITY));
+        instance.DoPostTask([&counter]() { counter.fetch_add(1); });
+        // Give any erroneously-posted duplicate task a chance to run by
+        // yielding the worker back to the loop.
+        base::TaskRunnerManufactor::PostTaskToConcurrentLoop(
+            [&latch]() { latch.Signal(); },
+            base::ConcurrentTaskType::NORMAL_PRIORITY);
+      },
+      base::ConcurrentTaskType::NORMAL_PRIORITY);
+
+  EXPECT_FALSE(latch.WaitWithTimeout(fml::TimeDelta::FromSeconds(10)));
+  // Drain any pending tasks on the concurrent loop.
+  WaitNormalTaskFinish();
+  EXPECT_EQ(counter.load(), 1);
+}
+
+// Same as above, but invoked from a non-worker thread: the task must be
+// posted to the concurrent loop and run exactly once.
+TEST_F(JsCacheManagerTest, DoPostTaskRunsOnceOffWorker) {
+  auto& instance = QuickjsCacheManagerForTesting::GetInstance();
+  std::atomic<int> counter{0};
+
+  ASSERT_FALSE(base::TaskRunnerManufactor::IsOnConcurrentLoopWorker(
+      base::ConcurrentTaskType::NORMAL_PRIORITY));
+  instance.DoPostTask([&counter]() { counter.fetch_add(1); });
+  WaitNormalTaskFinish();
+  EXPECT_EQ(counter.load(), 1);
 }
 
 }  // namespace testing
