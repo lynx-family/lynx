@@ -25,6 +25,16 @@ void* LynxShell::GetPlatformViewSharedImageSink() {
   return delegate ? delegate->GetPlatformViewSharedImageSink() : nullptr;
 }
 
+void* LynxShell::GetCanvasNativeApp() {
+  if (!runners_.GetUITaskRunner()->RunsTasksOnCurrentThread() ||
+      IsDestroyed()) {
+    return nullptr;
+  }
+  auto flag = platform_ui_delegate_.lock();
+  auto* delegate = flag ? flag->ui_delegate : nullptr;
+  return delegate ? delegate->GetCanvasNativeApp() : nullptr;
+}
+
 void LynxShell::SetAudioDownstreamCallback(
     tasm::UIDelegate::AudioFrameCallback callback, bool replace_playback) {
   if (!runners_.GetUITaskRunner()->RunsTasksOnCurrentThread() ||
@@ -44,6 +54,11 @@ void LynxShell::SetAudioDownstreamCallback(
 void* lynx_view_get_shared_image_sink(void* user_data) {
   auto* shell = static_cast<lynx::shell::LynxShell*>(user_data);
   return shell ? shell->GetPlatformViewSharedImageSink() : nullptr;
+}
+
+LYNX_EXTERN_C void* lynx_view_get_canvas_native_app(void* user_data) {
+  auto* shell = static_cast<lynx::shell::LynxShell*>(user_data);
+  return shell ? shell->GetCanvasNativeApp() : nullptr;
 }
 
 LYNX_EXTERN_C void lynx_view_set_audio_downstream_callback(

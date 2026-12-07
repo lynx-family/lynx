@@ -59,6 +59,10 @@ void UIDelegateClay::SetAudioDownstreamCallback(AudioFrameCallback callback,
   }
 }
 
+void* UIDelegateClay::GetCanvasNativeApp() {
+  return view_context_ ? view_context_->GetCanvasNativeApp() : nullptr;
+}
+
 std::unique_ptr<PaintingCtxPlatformImpl>
 UIDelegateClay::CreatePaintingContext() {
   auto painting_context = std::make_unique<PaintingContextClay>(view_context_);

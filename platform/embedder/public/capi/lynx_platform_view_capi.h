@@ -17,6 +17,11 @@ LYNX_EXTERN_C_BEGIN
 // returned sink before keeping it or passing it to another thread.
 LYNX_CAPI_EXPORT void* lynx_view_get_shared_image_sink(void* user_data);
 
+// Pass a fresh borrowed LynxShell handle and call on the UI thread, as above.
+// Returns the current Canvas backend's native app, or NULL if unavailable.
+// Use the borrowed pointer synchronously; do not cache or release it.
+LYNX_CAPI_EXPORT void* lynx_view_get_canvas_native_app(void* user_data);
+
 typedef enum lynx_audio_downstream_mode_e {
   kLynxAudioDownstreamModeKeepPlayback = 0,
   kLynxAudioDownstreamModeReplacePlayback = 1,
