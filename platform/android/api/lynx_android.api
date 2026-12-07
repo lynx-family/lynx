@@ -3069,6 +3069,7 @@ public class com::lynx::tasm::image::model::ImageRequestInfo :  {
   public Bitmap.Config com.lynx.tasm.image.model.ImageRequestInfo.getConfig();
   public boolean com.lynx.tasm.image.model.ImageRequestInfo.isEnableLowMemoryDecode();
   public boolean com.lynx.tasm.image.model.ImageRequestInfo.isSkipContentLengthCheck();
+  public boolean com.lynx.tasm.image.model.ImageRequestInfo.hasSkipContentLengthCheck();
   public boolean com.lynx.tasm.image.model.ImageRequestInfo.isEnableGifLiteDecoder();
   public boolean com.lynx.tasm.image.model.ImageRequestInfo.isEnablePremultiplied();
   public Map< String, String > com.lynx.tasm.image.model.ImageRequestInfo.getCustomParam();

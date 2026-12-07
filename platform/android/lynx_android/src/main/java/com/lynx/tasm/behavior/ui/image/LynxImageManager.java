@@ -146,7 +146,7 @@ public class LynxImageManager implements Drawable.Callback {
   private boolean mEnableResourceHint;
 
   private boolean mEnableCustomGifDecoder;
-  private boolean mSkipContentLengthCheck;
+  @Nullable private Boolean mSkipContentLengthCheck;
   private boolean mEnableLowMemoryDecode;
 
   private LynxScaleTypeDrawable mImageDrawable;
@@ -1202,13 +1202,16 @@ public class LynxImageManager implements Drawable.Callback {
         .setEnableDownSampling(!mDisableDefaultResize && !usesAutoSize())
         .setEnableAsyncRequest(mEnableAsyncRequest)
         .setEnableGifLiteDecoder(mEnableCustomGifDecoder)
-        .setSkipContentLengthCheck(mSkipContentLengthCheck)
         .setEnableLowMemoryDecode(mEnableLowMemoryDecode)
         .setEnableResourceHint(mEnableResourceHint)
         .setSmoothAnimation(mEnableSmoothAnimation)
         .setProgressiveRendering(mEnableProgressiveRendering)
         .setEnableReportInfo(mEnableReportInfo)
         .setCacheKeyPathOnly(mCacheKeyPathOnly);
+
+    if (mSkipContentLengthCheck != null) {
+      builder.setSkipContentLengthCheck(mSkipContentLengthCheck);
+    }
 
     if (mImageSRScale > 0.0f) {
       builder.setImageSRScale(mImageSRScale);
