@@ -674,10 +674,10 @@ public class UIBody extends UIGroup<UIBodyView> {
 
     @Override
     protected void dispatchDraw(final Canvas canvas) {
+      ITimingCollector timingCollector = mTimingCollector.get();
       if (shouldDrawWithDisplayList()) {
         super.dispatchDraw(canvas);
         mRenderer.afterDispatchDraw(canvas);
-        ITimingCollector timingCollector = mTimingCollector.get();
         if (timingCollector != null) {
           timingCollector.markPaintEndTimingIfNeeded();
         }
@@ -685,7 +685,6 @@ public class UIBody extends UIGroup<UIBodyView> {
       }
 
       mIsMeaningfulPaintingAreaInvalidate = false;
-      ITimingCollector timingCollector = mTimingCollector.get();
       if (timingCollector != null) {
         timingCollector.markHostPlatformTiming(HOST_PLATFORM_DRAW_START);
       }
