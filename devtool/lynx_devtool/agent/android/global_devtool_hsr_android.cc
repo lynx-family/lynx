@@ -170,7 +170,8 @@ void OnHSRScriptFetched(JNIEnv* env, jlong request_id, jbyteArray bytes,
   if (error.empty()) {
     if (!bytes) {
       error = "HSR_SOURCE_LOAD_FAILED";
-    } else if (env->GetArrayLength(bytes) > 512 * 1024) {
+    } else if (env->GetArrayLength(bytes) > 16 * 1024 * 1024) {
+      // Reject oversized payloads before JNI copy (matches kMaxSourceBytes).
       error = "INVALID_SCRIPT_SOURCE";
     } else {
       source = JNIConvertHelper::ConvertToString(env, bytes);

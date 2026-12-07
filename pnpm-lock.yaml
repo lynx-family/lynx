@@ -16,6 +16,9 @@ importers:
       sparkling-navigation: 2.1.0-rc.12
       typescript: 4.9.4
 
+  ai/skills/lynx-api-docs:
+    specifiers: {}
+
   devtool/base_devtool/js_libraries/logbox:
     specifiers:
       '@ant-design/icons': ^5.5.2
@@ -214,7 +217,7 @@ importers:
       '@types/react': 18.3.18
       prettier: 3.4.2
 
-  ai/skills/lynx-api-docs:
+  js_libraries/host-script-core:
     specifiers: {}
 
   js_libraries/lynx-core:
@@ -252,27 +255,6 @@ importers:
     dependencies:
       tslib: 2.5.0
 
-  oliver/node-lynx:
-    specifiers:
-      '@lynx-js/node-lynx-darwin-arm64': workspace:*
-      '@lynx-js/node-lynx-linux-x64': workspace:*
-      '@types/node': ^20.10.0
-      run-script-os: 1.1.6
-      typescript: ^5.7.2
-    optionalDependencies:
-      '@lynx-js/node-lynx-darwin-arm64': link:platform/darwin-arm64
-      '@lynx-js/node-lynx-linux-x64': link:platform/linux-x64
-    devDependencies:
-      '@types/node': 20.19.43
-      run-script-os: 1.1.6
-      typescript: 5.8.3
-
-  oliver/node-lynx/platform/darwin-arm64:
-    specifiers: {}
-
-  oliver/node-lynx/platform/linux-x64:
-    specifiers: {}
-
   js_libraries/type-config:
     specifiers:
       tsd: 0.30.4
@@ -307,6 +289,27 @@ importers:
       tsd: 0.30.4
       typescript: 5.8.3
       vitest: 2.1.9
+
+  oliver/node-lynx:
+    specifiers:
+      '@lynx-js/node-lynx-darwin-arm64': workspace:*
+      '@lynx-js/node-lynx-linux-x64': workspace:*
+      '@types/node': ^20.10.0
+      run-script-os: 1.1.6
+      typescript: ^5.7.2
+    optionalDependencies:
+      '@lynx-js/node-lynx-darwin-arm64': link:platform/darwin-arm64
+      '@lynx-js/node-lynx-linux-x64': link:platform/linux-x64
+    devDependencies:
+      '@types/node': 20.19.43
+      run-script-os: 1.1.6
+      typescript: 5.8.3
+
+  oliver/node-lynx/platform/darwin-arm64:
+    specifiers: {}
+
+  oliver/node-lynx/platform/linux-x64:
+    specifiers: {}
 
   testing/grid_lanes_conformance:
     specifiers:
