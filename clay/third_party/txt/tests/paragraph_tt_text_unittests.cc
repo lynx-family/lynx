@@ -14,9 +14,6 @@
 #include <utility>
 #endif
 
-#include <textra/layout_region.h>
-#include <textra/paragraph.h>
-#include <textra/style.h>
 #if defined(ENABLE_SKITY)
 #include "clay/fml/paths.h"
 #include "clay/testing/testing.h"
@@ -29,14 +26,19 @@
 namespace txt {
 
 TEST(ParagraphTTTextTest, GraphemeBoundariesUseUTF16Positions) {
-  tttext::ParagraphStyle paragraph_style;
+  textra_host::ParagraphStyle paragraph_style;
+  ASSERT_EQ(
+      textra_host::CreateHandle(paragraph_style, textra_paragraph_style_create),
+      TEXTRA_STATUS_OK);
 #if defined(ENABLE_SKITY)
-  ParagraphTTText paragraph(nullptr, paragraph_style, nullptr);
+  ParagraphTTText paragraph(nullptr, paragraph_style.get(), nullptr);
 #else
-  ParagraphTTText paragraph(nullptr, paragraph_style);
+  ParagraphTTText paragraph(nullptr, paragraph_style.get());
 #endif
-  tttext::Style style;
-  paragraph.AddTextRun(style,
+  textra_host::Style style;
+  ASSERT_EQ(textra_host::CreateHandle(style, textra_style_create),
+            TEXTRA_STATUS_OK);
+  paragraph.AddTextRun(style.get(),
                        u"A\U0001F44D\U0001F3FB"
                        u"e\u0301B");
 
@@ -76,24 +78,32 @@ std::shared_ptr<FontCollection> CreateFixtureFontCollection(
   return font_collection;
 }
 
-std::optional<tttext::FontInfo> GetFixtureFontInfo(
+std::optional<textra_backend_font_metrics_t> GetFixtureFontInfo(
     const std::shared_ptr<FontCollection>& font_collection,
-    const tttext::Style& style) {
-  auto tt_font_collection = font_collection->GetIFontCollection(nullptr);
-  auto typefaces = tt_font_collection.findTypefaces(style.GetFontDescriptor());
-  if (typefaces.empty() || typefaces.front() == nullptr) {
-    return std::nullopt;
-  }
-  return typefaces.front()->GetFontInfo(style.GetTextSize());
+    const textra_style_t* style) {
+  return font_collection->GetFontInfo(style, nullptr);
 }
 
-tttext::Style MakeFixtureStyle(float text_size) {
-  tttext::Style style;
-  tttext::FontDescriptor font_descriptor;
-  font_descriptor.font_family_list_ = {kFixtureFontFamily};
-  font_descriptor.font_style_ = tttext::FontStyle::Bold();
-  style.SetFontDescriptor(font_descriptor);
-  style.SetTextSize(text_size);
+textra_host::Style MakeFixtureStyle(float text_size) {
+  textra_host::Style style;
+  EXPECT_EQ(textra_host::CreateHandle(style, textra_style_create),
+            TEXTRA_STATUS_OK);
+  textra_host::FontDescriptor descriptor;
+  EXPECT_EQ(
+      textra_host::CreateHandle(descriptor, textra_font_descriptor_create),
+      TEXTRA_STATUS_OK);
+  EXPECT_EQ(
+      textra_font_descriptor_add_family(descriptor.get(), kFixtureFontFamily,
+                                        sizeof(kFixtureFontFamily) - 1, true),
+      TEXTRA_STATUS_OK);
+  textra_font_style_t font_style{700, 5, TEXTRA_FONT_SLANT_UPRIGHT};
+  EXPECT_EQ(
+      textra_font_descriptor_set_font_style(descriptor.get(), &font_style),
+      TEXTRA_STATUS_OK);
+  EXPECT_EQ(textra_style_set_font_descriptor(style.get(), descriptor.get()),
+            TEXTRA_STATUS_OK);
+  EXPECT_EQ(textra_style_set_text_size(style.get(), text_size),
+            TEXTRA_STATUS_OK);
   return style;
 }
 
@@ -146,20 +156,34 @@ TEST(ParagraphTTTextTest, HandlesEmptyText) {
 }
 
 TEST(ParagraphTTTextTest, KeepsIndexesInSyncForEmbeddedNull) {
-  tttext::ParagraphStyle paragraph_style;
+  textra_host::ParagraphStyle paragraph_style;
+  ASSERT_EQ(
+      textra_host::CreateHandle(paragraph_style, textra_paragraph_style_create),
+      TEXTRA_STATUS_OK);
 #if defined(ENABLE_SKITY)
-  ParagraphTTText paragraph(nullptr, paragraph_style, nullptr);
+  ParagraphTTText paragraph(nullptr, paragraph_style.get(), nullptr);
 #else
-  ParagraphTTText paragraph(nullptr, paragraph_style);
+  ParagraphTTText paragraph(nullptr, paragraph_style.get());
 #endif
-  tttext::Style style;
+  textra_host::Style style;
+  ASSERT_EQ(textra_host::CreateHandle(style, textra_style_create),
+            TEXTRA_STATUS_OK);
 
-  paragraph.AddTextRun(style, std::u16string(u"A\0B", 3));
-  paragraph.AddTextRun(style, std::string("A\0B", 3));
+  paragraph.AddTextRun(style.get(), std::u16string(u"A\0B", 3));
+  paragraph.AddTextRun(style.get(), std::string("A\0B", 3));
 
   EXPECT_EQ(paragraph.GetTextSize(), 2u);
-  ASSERT_EQ(paragraph.paragraph_->GetCharCount(), 2u);
-  EXPECT_EQ(paragraph.paragraph_->GetContentString(0, 2), "AA");
+  uint32_t count = 0;
+  ASSERT_EQ(textra_paragraph_get_char_count(paragraph.paragraph_.get(), &count),
+            TEXTRA_STATUS_OK);
+  EXPECT_EQ(count, 2u);
+  char text[3]{};
+  textra_text_range_t range{0, count};
+  uint32_t size = 0;
+  ASSERT_EQ(textra_paragraph_copy_text(paragraph.paragraph_.get(), &range, text,
+                                       sizeof(text), &size),
+            TEXTRA_STATUS_OK);
+  EXPECT_EQ(std::string(text, size), "AA");
 }
 
 #if defined(ENABLE_SKITY)
@@ -168,28 +192,44 @@ TEST(ParagraphTTTextTest, MiddleUsesResolvedFontMetrics) {
   auto font_collection = CreateFixtureFontCollection();
   ASSERT_NE(font_collection, nullptr);
 
-  tttext::Style style;
-  tttext::FontDescriptor font_descriptor;
-  font_descriptor.font_family_list_ = {kFixtureFontFamily};
-  font_descriptor.font_style_ = tttext::FontStyle::Bold();
-  style.SetFontDescriptor(font_descriptor);
-  style.SetTextSize(kFontSize);
-
-  const auto font_info = GetFixtureFontInfo(font_collection, style);
+  textra_host::Style style;
+  ASSERT_EQ(textra_host::CreateHandle(style, textra_style_create),
+            TEXTRA_STATUS_OK);
+  textra_host::FontDescriptor font_descriptor;
+  ASSERT_EQ(
+      textra_host::CreateHandle(font_descriptor, textra_font_descriptor_create),
+      TEXTRA_STATUS_OK);
+  ASSERT_EQ(textra_font_descriptor_add_family(
+                font_descriptor.get(), kFixtureFontFamily,
+                sizeof(kFixtureFontFamily) - 1, true),
+            TEXTRA_STATUS_OK);
+  textra_font_style_t font_style{700, 5, TEXTRA_FONT_SLANT_UPRIGHT};
+  ASSERT_EQ(
+      textra_font_descriptor_set_font_style(font_descriptor.get(), &font_style),
+      TEXTRA_STATUS_OK);
+  ASSERT_EQ(
+      textra_style_set_font_descriptor(style.get(), font_descriptor.get()),
+      TEXTRA_STATUS_OK);
+  ASSERT_EQ(textra_style_set_text_size(style.get(), kFontSize),
+            TEXTRA_STATUS_OK);
+  const auto font_info = GetFixtureFontInfo(font_collection, style.get());
   ASSERT_TRUE(font_info.has_value());
   const float expected_center_from_baseline =
-      (font_info->GetAscent() + font_info->GetDescent()) / 2.f;
+      (font_info->ascent + font_info->descent) / 2.f;
   const float heuristic_center_from_baseline =
       (kFontSize * 0.25f - kFontSize * 0.75f) / 2.f;
   EXPECT_GT(
       std::abs(expected_center_from_baseline - heuristic_center_from_baseline),
       0.5f);
 
-  tttext::ParagraphStyle paragraph_style;
-  ParagraphTTText paragraph(font_collection, paragraph_style, nullptr);
+  textra_host::ParagraphStyle paragraph_style;
+  ASSERT_EQ(
+      textra_host::CreateHandle(paragraph_style, textra_paragraph_style_create),
+      TEXTRA_STATUS_OK);
+  ParagraphTTText paragraph(font_collection, paragraph_style.get(), nullptr);
   PlaceholderRun placeholder(20.f, 40.f, PlaceholderAlignment::kMiddle,
                              TextBaseline::kAlphabetic, 0.f);
-  paragraph.AddPlaceholder(style, placeholder, false);
+  paragraph.AddPlaceholder(style.get(), placeholder, false);
   paragraph.Layout(100.f);
 
   const auto boxes = paragraph.GetRectsForPlaceholders();
@@ -207,17 +247,31 @@ TEST(ParagraphTTTextTest, MapsPlaceholderAlignmentsToExpectedMetrics) {
   auto font_collection = CreateFixtureFontCollection();
   ASSERT_NE(font_collection, nullptr);
 
-  tttext::Style style;
-  tttext::FontDescriptor font_descriptor;
-  font_descriptor.font_family_list_ = {kFixtureFontFamily};
-  font_descriptor.font_style_ = tttext::FontStyle::Bold();
-  style.SetFontDescriptor(font_descriptor);
-  style.SetTextSize(kFontSize);
+  textra_host::Style style;
+  ASSERT_EQ(textra_host::CreateHandle(style, textra_style_create),
+            TEXTRA_STATUS_OK);
+  textra_host::FontDescriptor font_descriptor;
+  ASSERT_EQ(
+      textra_host::CreateHandle(font_descriptor, textra_font_descriptor_create),
+      TEXTRA_STATUS_OK);
+  ASSERT_EQ(textra_font_descriptor_add_family(
+                font_descriptor.get(), kFixtureFontFamily,
+                sizeof(kFixtureFontFamily) - 1, true),
+            TEXTRA_STATUS_OK);
+  textra_font_style_t font_style{700, 5, TEXTRA_FONT_SLANT_UPRIGHT};
+  ASSERT_EQ(
+      textra_font_descriptor_set_font_style(font_descriptor.get(), &font_style),
+      TEXTRA_STATUS_OK);
+  ASSERT_EQ(
+      textra_style_set_font_descriptor(style.get(), font_descriptor.get()),
+      TEXTRA_STATUS_OK);
+  ASSERT_EQ(textra_style_set_text_size(style.get(), kFontSize),
+            TEXTRA_STATUS_OK);
 
-  const auto font_info = GetFixtureFontInfo(font_collection, style);
+  const auto font_info = GetFixtureFontInfo(font_collection, style.get());
   ASSERT_TRUE(font_info.has_value());
-  const float font_ascent = font_info->GetAscent();
-  const float font_descent = font_info->GetDescent();
+  const float font_ascent = font_info->ascent;
+  const float font_descent = font_info->descent;
 
   struct AlignmentExpectation {
     PlaceholderAlignment alignment;
@@ -227,18 +281,22 @@ TEST(ParagraphTTTextTest, MapsPlaceholderAlignmentsToExpectedMetrics) {
   const AlignmentExpectation expectations[] = {
       {PlaceholderAlignment::kAboveBaseline, -kPlaceholderHeight, 0.f},
       {PlaceholderAlignment::kBelowBaseline, 0.f, kPlaceholderHeight},
-      {PlaceholderAlignment::kTop, font_ascent, font_ascent + kPlaceholderHeight},
+      {PlaceholderAlignment::kTop, font_ascent,
+       font_ascent + kPlaceholderHeight},
       {PlaceholderAlignment::kBottom, font_descent - kPlaceholderHeight,
        font_descent},
   };
 
   for (const auto& expectation : expectations) {
     SCOPED_TRACE(static_cast<int>(expectation.alignment));
-    tttext::ParagraphStyle paragraph_style;
-    ParagraphTTText paragraph(font_collection, paragraph_style, nullptr);
+    textra_host::ParagraphStyle paragraph_style;
+    ASSERT_EQ(textra_host::CreateHandle(paragraph_style,
+                                        textra_paragraph_style_create),
+              TEXTRA_STATUS_OK);
+    ParagraphTTText paragraph(font_collection, paragraph_style.get(), nullptr);
     PlaceholderRun placeholder(20.f, kPlaceholderHeight, expectation.alignment,
                                TextBaseline::kAlphabetic, 0.f);
-    paragraph.AddPlaceholder(style, placeholder, false);
+    paragraph.AddPlaceholder(style.get(), placeholder, false);
     paragraph.Layout(100.f);
 
     const auto boxes = paragraph.GetRectsForPlaceholders();
@@ -255,17 +313,31 @@ TEST(ParagraphTTTextTest, SmallHeightTopBottomKeepSignedOffsetsWithoutClamp) {
   auto font_collection = CreateFixtureFontCollection();
   ASSERT_NE(font_collection, nullptr);
 
-  tttext::Style style;
-  tttext::FontDescriptor font_descriptor;
-  font_descriptor.font_family_list_ = {kFixtureFontFamily};
-  font_descriptor.font_style_ = tttext::FontStyle::Bold();
-  style.SetFontDescriptor(font_descriptor);
-  style.SetTextSize(kFontSize);
+  textra_host::Style style;
+  ASSERT_EQ(textra_host::CreateHandle(style, textra_style_create),
+            TEXTRA_STATUS_OK);
+  textra_host::FontDescriptor font_descriptor;
+  ASSERT_EQ(
+      textra_host::CreateHandle(font_descriptor, textra_font_descriptor_create),
+      TEXTRA_STATUS_OK);
+  ASSERT_EQ(textra_font_descriptor_add_family(
+                font_descriptor.get(), kFixtureFontFamily,
+                sizeof(kFixtureFontFamily) - 1, true),
+            TEXTRA_STATUS_OK);
+  textra_font_style_t font_style{700, 5, TEXTRA_FONT_SLANT_UPRIGHT};
+  ASSERT_EQ(
+      textra_font_descriptor_set_font_style(font_descriptor.get(), &font_style),
+      TEXTRA_STATUS_OK);
+  ASSERT_EQ(
+      textra_style_set_font_descriptor(style.get(), font_descriptor.get()),
+      TEXTRA_STATUS_OK);
+  ASSERT_EQ(textra_style_set_text_size(style.get(), kFontSize),
+            TEXTRA_STATUS_OK);
 
-  const auto font_info = GetFixtureFontInfo(font_collection, style);
+  const auto font_info = GetFixtureFontInfo(font_collection, style.get());
   ASSERT_TRUE(font_info.has_value());
-  const float font_ascent = font_info->GetAscent();
-  const float font_descent = font_info->GetDescent();
+  const float font_ascent = font_info->ascent;
+  const float font_descent = font_info->descent;
   // Shorter than both the font ascent magnitude and descent, so the Top
   // descent stays negative and the Bottom ascent stays negative; the
   // contract keeps signed ascent/descent offsets without clamping to zero.
@@ -285,11 +357,14 @@ TEST(ParagraphTTTextTest, SmallHeightTopBottomKeepSignedOffsetsWithoutClamp) {
 
   for (const auto& expectation : expectations) {
     SCOPED_TRACE(static_cast<int>(expectation.alignment));
-    tttext::ParagraphStyle paragraph_style;
-    ParagraphTTText paragraph(font_collection, paragraph_style, nullptr);
+    textra_host::ParagraphStyle paragraph_style;
+    ASSERT_EQ(textra_host::CreateHandle(paragraph_style,
+                                        textra_paragraph_style_create),
+              TEXTRA_STATUS_OK);
+    ParagraphTTText paragraph(font_collection, paragraph_style.get(), nullptr);
     PlaceholderRun placeholder(20.f, kSmallHeight, expectation.alignment,
                                TextBaseline::kAlphabetic, 0.f);
-    paragraph.AddPlaceholder(style, placeholder, false);
+    paragraph.AddPlaceholder(style.get(), placeholder, false);
     paragraph.Layout(100.f);
 
     const auto boxes = paragraph.GetRectsForPlaceholders();
@@ -307,16 +382,18 @@ TEST(ParagraphTTTextTest, SmallHeightTopBottomKeepSignedOffsetsWithoutClamp) {
 TEST(ParagraphTTTextTest, TopBottomFallBackToHeuristicMetricsWithoutFontInfo) {
   constexpr float kPlaceholderHeight = 40.f;
 
-  // An unset (zero) text size makes ResolveFontInfo return nullopt while the
+  // An unset (zero) text size makes font resolution return nullopt while the
   // paragraph keeps a usable collection; the mapping then falls back to the
   // height-based heuristic ascent/descent instead of a resolved typeface.
   auto font_collection = CreateFixtureFontCollection();
   ASSERT_NE(font_collection, nullptr);
 
-  tttext::Style style;
-  // A zero text size short-circuits ResolveFontInfo to nullopt; the mapping
+  textra_host::Style style;
+  ASSERT_EQ(textra_host::CreateHandle(style, textra_style_create),
+            TEXTRA_STATUS_OK);
+  // A zero text size short-circuits font resolution to nullopt; the mapping
   // then falls back to the height-based heuristic ascent/descent.
-  style.SetTextSize(0.f);
+  ASSERT_EQ(textra_style_set_text_size(style.get(), 0.f), TEXTRA_STATUS_OK);
   const float heuristic_ascent = -kPlaceholderHeight * 0.75f;
   const float heuristic_descent = kPlaceholderHeight * 0.25f;
 
@@ -334,11 +411,14 @@ TEST(ParagraphTTTextTest, TopBottomFallBackToHeuristicMetricsWithoutFontInfo) {
 
   for (const auto& expectation : expectations) {
     SCOPED_TRACE(static_cast<int>(expectation.alignment));
-    tttext::ParagraphStyle paragraph_style;
-    ParagraphTTText paragraph(font_collection, paragraph_style, nullptr);
+    textra_host::ParagraphStyle paragraph_style;
+    ASSERT_EQ(textra_host::CreateHandle(paragraph_style,
+                                        textra_paragraph_style_create),
+              TEXTRA_STATUS_OK);
+    ParagraphTTText paragraph(font_collection, paragraph_style.get(), nullptr);
     PlaceholderRun placeholder(20.f, kPlaceholderHeight, expectation.alignment,
                                TextBaseline::kAlphabetic, 0.f);
-    paragraph.AddPlaceholder(style, placeholder, false);
+    paragraph.AddPlaceholder(style.get(), placeholder, false);
     paragraph.Layout(100.f);
 
     const auto boxes = paragraph.GetRectsForPlaceholders();
@@ -355,51 +435,53 @@ TEST(ParagraphTTTextTest, NormalAndTightRectsShareParagraphCoordinates) {
   ASSERT_NE(font_collection, nullptr);
 
   constexpr float kFontSize = 40.f;
-  tttext::Style style;
-  tttext::FontDescriptor font_descriptor;
-  font_descriptor.font_family_list_ = {kFixtureFontFamily};
-  font_descriptor.font_style_ = tttext::FontStyle::Bold();
-  style.SetFontDescriptor(font_descriptor);
-  style.SetTextSize(kFontSize);
+  auto style = MakeFixtureStyle(kFontSize);
 
-  tttext::ParagraphStyle paragraph_style;
-  ParagraphTTText paragraph(font_collection, paragraph_style, nullptr);
-  paragraph.AddTextRun(style, std::u16string(u"Hello"));
+  textra_host::ParagraphStyle paragraph_style;
+  ASSERT_EQ(
+      textra_host::CreateHandle(paragraph_style, textra_paragraph_style_create),
+      TEXTRA_STATUS_OK);
+  ParagraphTTText paragraph(font_collection, paragraph_style.get(), nullptr);
+  paragraph.AddTextRun(style.get(), std::u16string(u"Hello"));
   paragraph.Layout(1024);
 
-  ASSERT_EQ(paragraph.region_->GetLineCount(), 1u);
-  auto* line = paragraph.region_->GetLine(0);
-  const uint32_t start = line->GetStartCharPos();
-  const uint32_t end = line->GetEndCharPos();
+  ASSERT_EQ(paragraph.RegionMetrics().line_count, 1u);
+  textra_text_line_metrics_t line{};
+  ASSERT_TRUE(paragraph.LineMetrics(0, &line));
+  const uint32_t start = line.start_char;
+  const uint32_t end = line.end_char;
+  const textra_text_range_t range{start, end};
+  textra_rect_t normal{};
+  ASSERT_EQ(textra_text_line_get_bounds(paragraph.region_.get(), 0, &range,
+                                        false, &normal),
+            TEXTRA_STATUS_OK);
 
-  float normal[4] = {0};
-  line->GetBoundingRectByCharRange(normal, start, end);
-
-  const auto normal_boxes = paragraph.GetRectsForRange(
-      start, end, Paragraph::RectHeightStyle::kMax,
-      Paragraph::RectWidthStyle::kMax);
+  const auto normal_boxes =
+      paragraph.GetRectsForRange(start, end, Paragraph::RectHeightStyle::kMax,
+                                 Paragraph::RectWidthStyle::kMax);
   ASSERT_EQ(normal_boxes.size(), 1u);
-  EXPECT_FLOAT_EQ(normal_boxes[0].rect.Left(), normal[0]);
-  EXPECT_FLOAT_EQ(normal_boxes[0].rect.Top(), normal[1]);
-  EXPECT_FLOAT_EQ(normal_boxes[0].rect.Right(), normal[0] + normal[2]);
-  EXPECT_FLOAT_EQ(normal_boxes[0].rect.Bottom(), normal[1] + normal[3]);
+  EXPECT_FLOAT_EQ(normal_boxes[0].rect.Left(), normal.left);
+  EXPECT_FLOAT_EQ(normal_boxes[0].rect.Top(), normal.top);
+  EXPECT_FLOAT_EQ(normal_boxes[0].rect.Right(), normal.right);
+  EXPECT_FLOAT_EQ(normal_boxes[0].rect.Bottom(), normal.bottom);
 
   const auto inline_boxes = paragraph.GetRectsForLayoutRange(start, end);
   ASSERT_EQ(inline_boxes.size(), 1u);
   EXPECT_EQ(inline_boxes[0].rect, normal_boxes[0].rect);
 
-  const auto tight_boxes = paragraph.GetRectsForRange(
-      start, end, Paragraph::RectHeightStyle::kTight,
-      Paragraph::RectWidthStyle::kTight);
+  const auto tight_boxes =
+      paragraph.GetRectsForRange(start, end, Paragraph::RectHeightStyle::kTight,
+                                 Paragraph::RectWidthStyle::kTight);
   ASSERT_EQ(tight_boxes.size(), 1u);
 #ifdef CLAY_TTTEXT_HAS_TIGHT_RANGE_BOUNDS
-  const float baseline = line->GetLineBaseLine();
-  float tight[4] = {0};
-  line->GetTightBoundingRectByCharRange(tight, start, end);
-  EXPECT_FLOAT_EQ(tight_boxes[0].rect.Left(), tight[0]);
-  EXPECT_FLOAT_EQ(tight_boxes[0].rect.Right(), tight[2]);
-  EXPECT_FLOAT_EQ(tight_boxes[0].rect.Top(), baseline + tight[1]);
-  EXPECT_FLOAT_EQ(tight_boxes[0].rect.Bottom(), baseline + tight[3]);
+  textra_rect_t tight{};
+  ASSERT_EQ(textra_text_line_get_bounds(paragraph.region_.get(), 0, &range,
+                                        true, &tight),
+            TEXTRA_STATUS_OK);
+  EXPECT_FLOAT_EQ(tight_boxes[0].rect.Left(), tight.left);
+  EXPECT_FLOAT_EQ(tight_boxes[0].rect.Right(), tight.right);
+  EXPECT_FLOAT_EQ(tight_boxes[0].rect.Top(), tight.top);
+  EXPECT_FLOAT_EQ(tight_boxes[0].rect.Bottom(), tight.bottom);
 
   // Tight glyph bounds stay inside the normal line-metric bounds.
   EXPECT_GE(tight_boxes[0].rect.Top(), normal_boxes[0].rect.Top() - 0.01f);
@@ -416,15 +498,19 @@ TEST(ParagraphTTTextTest, RtlTightStylesUseLogicalBounds) {
   auto font_collection = CreateFixtureFontCollection();
   ASSERT_NE(font_collection, nullptr);
 
-  tttext::ParagraphStyle paragraph_style;
-  paragraph_style.SetWriteDirection(tttext::WriteDirection::kRTL);
-  ParagraphTTText paragraph(font_collection, paragraph_style, nullptr);
+  textra_host::ParagraphStyle paragraph_style;
+  ASSERT_EQ(
+      textra_host::CreateHandle(paragraph_style, textra_paragraph_style_create),
+      TEXTRA_STATUS_OK);
+  ASSERT_EQ(textra_paragraph_style_set_write_direction(
+                paragraph_style.get(), TEXTRA_WRITE_DIRECTION_RTL),
+            TEXTRA_STATUS_OK);
+  ParagraphTTText paragraph(font_collection, paragraph_style.get(), nullptr);
   auto style = MakeFixtureStyle(40.f);
-  paragraph.AddTextRun(style,
+  paragraph.AddTextRun(style.get(),
                        std::u16string(u"Hello \u0633\u0644\u0627\u0645"));
   paragraph.Layout(1024);
-  ASSERT_EQ(paragraph.GetResolvedWriteDirection(),
-            tttext::WriteDirection::kRTL);
+  ASSERT_EQ(paragraph.GetResolvedWriteDirection(), TEXTRA_WRITE_DIRECTION_RTL);
 
   const size_t end = paragraph.GetTextSize();
   const auto normal =
@@ -446,24 +532,27 @@ TEST(ParagraphTTTextTest, MultiLineRangeRectsShareParagraphCoordinates) {
   auto font_collection = CreateFixtureFontCollection();
   ASSERT_NE(font_collection, nullptr);
 
-  tttext::ParagraphStyle paragraph_style;
-  ParagraphTTText paragraph(font_collection, paragraph_style, nullptr);
+  textra_host::ParagraphStyle paragraph_style;
+  ASSERT_EQ(
+      textra_host::CreateHandle(paragraph_style, textra_paragraph_style_create),
+      TEXTRA_STATUS_OK);
+  ParagraphTTText paragraph(font_collection, paragraph_style.get(), nullptr);
   auto style28 = MakeFixtureStyle(28.f);
-  paragraph.AddTextRun(style28, std::u16string(u"First"));
-  paragraph.AddTextRun(style28, std::u16string(u"\nSecond"));
+  paragraph.AddTextRun(style28.get(), std::u16string(u"First"));
+  paragraph.AddTextRun(style28.get(), std::u16string(u"\nSecond"));
   paragraph.Layout(300.f);
 
   const auto& metrics = paragraph.GetLineMetrics();
   ASSERT_EQ(metrics.size(), 2u);
 
   const size_t total = paragraph.GetTextSize();
-  const auto normal = paragraph.GetRectsForRange(
-      0, total, Paragraph::RectHeightStyle::kMax,
-      Paragraph::RectWidthStyle::kMax);
+  const auto normal =
+      paragraph.GetRectsForRange(0, total, Paragraph::RectHeightStyle::kMax,
+                                 Paragraph::RectWidthStyle::kMax);
   ASSERT_EQ(normal.size(), 2u);
-  const auto tight = paragraph.GetRectsForRange(
-      0, total, Paragraph::RectHeightStyle::kTight,
-      Paragraph::RectWidthStyle::kTight);
+  const auto tight =
+      paragraph.GetRectsForRange(0, total, Paragraph::RectHeightStyle::kTight,
+                                 Paragraph::RectWidthStyle::kTight);
   ASSERT_EQ(tight.size(), 2u);
 
   for (size_t k = 0; k < 2u; ++k) {
@@ -487,33 +576,36 @@ TEST(ParagraphTTTextTest, MixedRunSizesReturnPerRunBounds) {
   auto font_collection = CreateFixtureFontCollection();
   ASSERT_NE(font_collection, nullptr);
 
-  tttext::ParagraphStyle paragraph_style;
-  ParagraphTTText paragraph(font_collection, paragraph_style, nullptr);
+  textra_host::ParagraphStyle paragraph_style;
+  ASSERT_EQ(
+      textra_host::CreateHandle(paragraph_style, textra_paragraph_style_create),
+      TEXTRA_STATUS_OK);
+  ParagraphTTText paragraph(font_collection, paragraph_style.get(), nullptr);
   auto style20 = MakeFixtureStyle(20.f);
   auto style40 = MakeFixtureStyle(40.f);
-  paragraph.AddTextRun(style20, std::u16string(u"Hi"));
-  paragraph.AddTextRun(style40, std::u16string(u"World"));
+  paragraph.AddTextRun(style20.get(), std::u16string(u"Hi"));
+  paragraph.AddTextRun(style40.get(), std::u16string(u"World"));
   paragraph.Layout(1024);
 
   const size_t total = paragraph.GetTextSize();
   ASSERT_EQ(total, 7u);
 
-  const auto normal = paragraph.GetRectsForRange(
-      0, total, Paragraph::RectHeightStyle::kMax,
-      Paragraph::RectWidthStyle::kMax);
+  const auto normal =
+      paragraph.GetRectsForRange(0, total, Paragraph::RectHeightStyle::kMax,
+                                 Paragraph::RectWidthStyle::kMax);
   ASSERT_EQ(normal.size(), 1u);
-  const auto tight = paragraph.GetRectsForRange(
-      0, total, Paragraph::RectHeightStyle::kTight,
-      Paragraph::RectWidthStyle::kTight);
+  const auto tight =
+      paragraph.GetRectsForRange(0, total, Paragraph::RectHeightStyle::kTight,
+                                 Paragraph::RectWidthStyle::kTight);
   ASSERT_EQ(tight.size(), 1u);
   EXPECT_GT(normal[0].rect.Bottom(), normal[0].rect.Top());
   EXPECT_GE(tight[0].rect.Top(), normal[0].rect.Top() - 0.01f);
   EXPECT_LE(tight[0].rect.Bottom(), normal[0].rect.Bottom() + 0.01f);
 
   // Second (larger) run range returns a valid, non-empty box.
-  const auto second_run = paragraph.GetRectsForRange(
-      2, total, Paragraph::RectHeightStyle::kMax,
-      Paragraph::RectWidthStyle::kMax);
+  const auto second_run =
+      paragraph.GetRectsForRange(2, total, Paragraph::RectHeightStyle::kMax,
+                                 Paragraph::RectWidthStyle::kMax);
   ASSERT_EQ(second_run.size(), 1u);
   EXPECT_GT(second_run[0].rect.Bottom(), second_run[0].rect.Top());
 }
@@ -525,23 +617,26 @@ TEST(ParagraphTTTextTest, HybridTightStylesFallBackToNormalBounds) {
   auto font_collection = CreateFixtureFontCollection();
   ASSERT_NE(font_collection, nullptr);
 
-  tttext::ParagraphStyle paragraph_style;
-  ParagraphTTText paragraph(font_collection, paragraph_style, nullptr);
+  textra_host::ParagraphStyle paragraph_style;
+  ASSERT_EQ(
+      textra_host::CreateHandle(paragraph_style, textra_paragraph_style_create),
+      TEXTRA_STATUS_OK);
+  ParagraphTTText paragraph(font_collection, paragraph_style.get(), nullptr);
   auto style40 = MakeFixtureStyle(40.f);
-  paragraph.AddTextRun(style40, std::u16string(u"Hello"));
+  paragraph.AddTextRun(style40.get(), std::u16string(u"Hello"));
   paragraph.Layout(1024);
 
   const auto normal = paragraph.GetRectsForRange(
       0, 5, Paragraph::RectHeightStyle::kMax, Paragraph::RectWidthStyle::kMax);
   ASSERT_EQ(normal.size(), 1u);
 
-  const auto tight_height_only = paragraph.GetRectsForRange(
-      0, 5, Paragraph::RectHeightStyle::kTight,
-      Paragraph::RectWidthStyle::kMax);
+  const auto tight_height_only =
+      paragraph.GetRectsForRange(0, 5, Paragraph::RectHeightStyle::kTight,
+                                 Paragraph::RectWidthStyle::kMax);
   ASSERT_EQ(tight_height_only.size(), 1u);
-  const auto tight_width_only = paragraph.GetRectsForRange(
-      0, 5, Paragraph::RectHeightStyle::kMax,
-      Paragraph::RectWidthStyle::kTight);
+  const auto tight_width_only =
+      paragraph.GetRectsForRange(0, 5, Paragraph::RectHeightStyle::kMax,
+                                 Paragraph::RectWidthStyle::kTight);
   ASSERT_EQ(tight_width_only.size(), 1u);
 
   for (const auto* hybrid : {&tight_height_only[0], &tight_width_only[0]}) {
@@ -553,9 +648,9 @@ TEST(ParagraphTTTextTest, HybridTightStylesFallBackToNormalBounds) {
 
   // The combined tight path still produces a no-taller glyph box when both
   // axes request tight bounds.
-  const auto tight = paragraph.GetRectsForRange(
-      0, 5, Paragraph::RectHeightStyle::kTight,
-      Paragraph::RectWidthStyle::kTight);
+  const auto tight =
+      paragraph.GetRectsForRange(0, 5, Paragraph::RectHeightStyle::kTight,
+                                 Paragraph::RectWidthStyle::kTight);
   ASSERT_EQ(tight.size(), 1u);
   EXPECT_LE(tight[0].rect.Bottom() - tight[0].rect.Top(),
             normal[0].rect.Bottom() - normal[0].rect.Top() + 0.02f);
@@ -565,14 +660,17 @@ TEST(ParagraphTTTextTest, RangeAcrossPlaceholderPreservesObjectBounds) {
   auto font_collection = CreateFixtureFontCollection();
   ASSERT_NE(font_collection, nullptr);
 
-  tttext::ParagraphStyle paragraph_style;
-  ParagraphTTText paragraph(font_collection, paragraph_style, nullptr);
+  textra_host::ParagraphStyle paragraph_style;
+  ASSERT_EQ(
+      textra_host::CreateHandle(paragraph_style, textra_paragraph_style_create),
+      TEXTRA_STATUS_OK);
+  ParagraphTTText paragraph(font_collection, paragraph_style.get(), nullptr);
   auto style = MakeFixtureStyle(40.f);
-  paragraph.AddTextRun(style, std::u16string(u"A"));
+  paragraph.AddTextRun(style.get(), std::u16string(u"A"));
   PlaceholderRun placeholder(20.f, 40.f, PlaceholderAlignment::kMiddle,
                              TextBaseline::kAlphabetic, 0.f);
-  paragraph.AddPlaceholder(style, placeholder, false);
-  paragraph.AddTextRun(style, std::u16string(u"B"));
+  paragraph.AddPlaceholder(style.get(), placeholder, false);
+  paragraph.AddTextRun(style.get(), std::u16string(u"B"));
   paragraph.Layout(100.f);
 
   EXPECT_EQ(paragraph.GetTextSize(), 3u);
@@ -586,18 +684,18 @@ TEST(ParagraphTTTextTest, RangeAcrossPlaceholderPreservesObjectBounds) {
   EXPECT_LE(normal[0].rect.Top(), placeholders[0].rect.Top() + 0.01f);
   EXPECT_GE(normal[0].rect.Bottom(), placeholders[0].rect.Bottom() - 0.01f);
 
-  const auto object = paragraph.GetRectsForRange(
-      1, 2, Paragraph::RectHeightStyle::kTight,
-      Paragraph::RectWidthStyle::kTight);
+  const auto object =
+      paragraph.GetRectsForRange(1, 2, Paragraph::RectHeightStyle::kTight,
+                                 Paragraph::RectWidthStyle::kTight);
   ASSERT_EQ(object.size(), 1u);
   EXPECT_NEAR(object[0].rect.Left(), placeholders[0].rect.Left(), 0.01f);
   EXPECT_NEAR(object[0].rect.Top(), placeholders[0].rect.Top(), 0.01f);
   EXPECT_NEAR(object[0].rect.Right(), placeholders[0].rect.Right(), 0.01f);
   EXPECT_NEAR(object[0].rect.Bottom(), placeholders[0].rect.Bottom(), 0.01f);
 
-  const auto mixed = paragraph.GetRectsForRange(
-      0, 3, Paragraph::RectHeightStyle::kTight,
-      Paragraph::RectWidthStyle::kTight);
+  const auto mixed =
+      paragraph.GetRectsForRange(0, 3, Paragraph::RectHeightStyle::kTight,
+                                 Paragraph::RectWidthStyle::kTight);
   ASSERT_EQ(mixed.size(), 1u);
   EXPECT_LT(mixed[0].rect.Left(), object[0].rect.Left());
   EXPECT_GT(mixed[0].rect.Right(), object[0].rect.Right());
@@ -611,10 +709,13 @@ TEST(ParagraphTTTextTest, HitTestCoordinateMatchesRangeRect) {
   auto font_collection = CreateFixtureFontCollection();
   ASSERT_NE(font_collection, nullptr);
 
-  tttext::ParagraphStyle paragraph_style;
-  ParagraphTTText paragraph(font_collection, paragraph_style, nullptr);
+  textra_host::ParagraphStyle paragraph_style;
+  ASSERT_EQ(
+      textra_host::CreateHandle(paragraph_style, textra_paragraph_style_create),
+      TEXTRA_STATUS_OK);
+  ParagraphTTText paragraph(font_collection, paragraph_style.get(), nullptr);
   auto style40 = MakeFixtureStyle(40.f);
-  paragraph.AddTextRun(style40, std::u16string(u"Hello"));
+  paragraph.AddTextRun(style40.get(), std::u16string(u"Hello"));
   paragraph.Layout(1024);
 
   const auto boxes = paragraph.GetRectsForRange(
@@ -626,26 +727,71 @@ TEST(ParagraphTTTextTest, HitTestCoordinateMatchesRangeRect) {
   EXPECT_GE(position.position, 0u);
   EXPECT_LE(position.position, 5u);
 }
+TEST(ParagraphTTTextTest, NewlineDoesNotMoveLineStartHitToPreviousLine) {
+  auto fonts = CreateFixtureFontCollection();
+  ASSERT_NE(fonts, nullptr);
+  for (auto alignment :
+       {TEXTRA_HORIZONTAL_ALIGNMENT_LEFT, TEXTRA_HORIZONTAL_ALIGNMENT_CENTER,
+        TEXTRA_HORIZONTAL_ALIGNMENT_RIGHT}) {
+    SCOPED_TRACE(static_cast<int>(alignment));
+    textra_host::ParagraphStyle paragraph_style;
+    ASSERT_EQ(textra_host::CreateHandle(paragraph_style,
+                                        textra_paragraph_style_create),
+              TEXTRA_STATUS_OK);
+    ASSERT_EQ(textra_paragraph_style_set_horizontal_alignment(
+                  paragraph_style.get(), alignment),
+              TEXTRA_STATUS_OK);
+    ParagraphTTText paragraph(fonts, paragraph_style.get(), nullptr);
+    auto style = MakeFixtureStyle(40.f);
+    paragraph.AddTextRun(style.get(), std::u16string(u"AAA\nBBB\nCCC"));
+    paragraph.Layout(400);
+    const auto& lines = paragraph.GetLineMetrics();
+    ASSERT_EQ(lines.size(), 3u);
+    for (const auto& line : lines) {
+      SCOPED_TRACE(line.line_number);
+      const auto start = line.start_index;
+      const auto boxes = paragraph.GetRectsForRange(
+          start, start + 1, Paragraph::RectHeightStyle::kMax,
+          Paragraph::RectWidthStyle::kMax);
+      ASSERT_EQ(boxes.size(), 1u);
+      const auto& rect = boxes.front().rect;
+      const auto position = paragraph.GetGlyphPositionAtCoordinate(
+          rect.Left() + rect.Width() * 0.25f,
+          (rect.Top() + rect.Bottom()) / 2.f);
+      EXPECT_EQ(position.position, start);
+      EXPECT_EQ(position.affinity, Paragraph::DOWNSTREAM);
+    }
+  }
+}
+
 #endif
 
 TEST(ParagraphTTTextTest, DefaultPlaceholderUsesAlphabeticBaseline) {
-  tttext::ParagraphStyle paragraph_style;
+  textra_host::ParagraphStyle paragraph_style;
+  ASSERT_EQ(
+      textra_host::CreateHandle(paragraph_style, textra_paragraph_style_create),
+      TEXTRA_STATUS_OK);
 #if defined(ENABLE_SKITY)
-  ParagraphTTText paragraph(nullptr, paragraph_style, nullptr);
+  ParagraphTTText paragraph(nullptr, paragraph_style.get(), nullptr);
 #else
-  ParagraphTTText paragraph(nullptr, paragraph_style);
+  ParagraphTTText paragraph(nullptr, paragraph_style.get());
 #endif
-  tttext::Style style;
+  textra_host::Style style;
+  ASSERT_EQ(textra_host::CreateHandle(style, textra_style_create),
+            TEXTRA_STATUS_OK);
   PlaceholderRun placeholder;
   placeholder.width = 10;
   placeholder.height = 1;
 
   EXPECT_EQ(placeholder.alignment, PlaceholderAlignment::kBaseline);
   EXPECT_EQ(placeholder.baseline, TextBaseline::kAlphabetic);
-  paragraph.AddPlaceholder(style, placeholder, false);
+  paragraph.AddPlaceholder(style.get(), placeholder, false);
 
   EXPECT_EQ(paragraph.GetTextSize(), 1u);
-  EXPECT_EQ(paragraph.paragraph_->GetCharCount(), 1u);
+  uint32_t count = 0;
+  ASSERT_EQ(textra_paragraph_get_char_count(paragraph.paragraph_.get(), &count),
+            TEXTRA_STATUS_OK);
+  EXPECT_EQ(count, 1u);
 }
 
 #if defined(ENABLE_SKITY)
@@ -765,6 +911,54 @@ TEST_F(ParagraphTTTextReuseTest, ShrinkingPreservesRealCjkGeometry) {
     word_break_ = word_break;
     ExpectShrinkingPreservesGeometry(u"\u662f\u662f\u662f");
   }
+}
+
+TEST_F(ParagraphTTTextReuseTest, PaintUpdatesPreserveLayoutAndHitTesting) {
+  auto paragraph = Build(u"AB\U0001f600 CD");
+  paragraph->Layout(1000);
+  auto& native = static_cast<ParagraphTTText&>(*paragraph);
+  const auto width = paragraph->GetMaxWidth();
+  const auto height = paragraph->GetHeight();
+  ASSERT_GT(width, 0);
+  const auto initial =
+      paragraph->GetGlyphPositionAtCoordinate(width / 2, height / 2);
+  const auto boxes =
+      paragraph->GetRectsForRange(0, 8, Paragraph::RectHeightStyle::kTight,
+                                  Paragraph::RectWidthStyle::kTight);
+  ASSERT_FALSE(boxes.empty());
+  for (uint32_t frame = 0; frame < 20; ++frame) {
+    skity::Paint paint;
+    paint.SetColor(0xff000000u | frame);
+    native.UpdateForegroundPaint(native.GetTextSize(), paint);
+    EXPECT_DOUBLE_EQ(paragraph->GetMaxWidth(), width);
+    EXPECT_DOUBLE_EQ(paragraph->GetHeight(), height);
+    EXPECT_EQ(
+        paragraph->GetGlyphPositionAtCoordinate(width / 2, height / 2).position,
+        initial.position);
+    EXPECT_EQ(paragraph
+                  ->GetRectsForRange(0, 8, Paragraph::RectHeightStyle::kTight,
+                                     Paragraph::RectWidthStyle::kTight)
+                  .size(),
+              boxes.size());
+  }
+  skity::Paint range_paint;
+  range_paint.SetColor(0xff00ff00);
+  native.UpdateForegroundPaint(2, 4, range_paint);
+  EXPECT_DOUBLE_EQ(paragraph->GetHeight(), height);
+  EXPECT_DOUBLE_EQ(paragraph->GetMaxWidth(), width);
+}
+
+TEST_F(ParagraphTTTextReuseTest, UnboundedLayoutUsesSupportedExtent) {
+  auto paragraph = Build(u"Text");
+  paragraph->Layout(std::numeric_limits<double>::infinity());
+  const auto width = paragraph->GetMaxWidth();
+  ASSERT_GT(width, 0);
+  const auto height = paragraph->GetHeight();
+  paragraph->Layout(std::numeric_limits<double>::max());
+  EXPECT_DOUBLE_EQ(paragraph->GetMaxWidth(), width);
+  EXPECT_DOUBLE_EQ(paragraph->GetHeight(), height);
+  paragraph->Layout(1000);
+  EXPECT_DOUBLE_EQ(paragraph->GetMaxWidth(), width);
 }
 
 TEST_F(ParagraphTTTextReuseTest, WidthBoundaryAndInvalidValues) {

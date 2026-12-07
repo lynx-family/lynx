@@ -285,7 +285,7 @@ source_set("txt") {
     include_dirs += [ "src/tttext/" ]
 
     if (!(is_android && enable_skity)) {
-      public_deps += [ "//third_party/textlayout/src:textlayout" ]
+      public_deps += [ "//third_party/textlayout/src:capi" ]
       public_configs += [ "//third_party/textlayout/src:textlayout_public" ]
     }
 
@@ -464,7 +464,7 @@ if (enable_unittests) {
         sources += [ "tests/font_variation_skity_unittests.cc" ]
         deps += [
           ":txt_fixtures",
-          "../../third_party/skity:skity_lib",
+          "//clay/third_party/skity:skity_lib",
         ]
       }
 

@@ -56,7 +56,7 @@ class UIMarkdown : public UIBase {
   std::shared_ptr<serval::markdown::NativeMarkdownMeasurer> markdown_measurer_;
   std::shared_ptr<serval::markdown::MarkdownEventListener> event_listener_;
   std::shared_ptr<MarkdownResourceLoaderHarmony> resource_loader_;
-  std::unique_ptr<serval::markdown::NativeServalMarkdownView> markdown_view_;
+  std::shared_ptr<serval::markdown::NativeServalMarkdownView> markdown_view_;
   serval::markdown::MeasureResult measured_size_{};
   bool renderer_frame_requested_{false};
   bool animation_paused_{false};

@@ -401,52 +401,112 @@ void FontCollection::ClearFontFamilyCache() {
 #endif  // CLAY_ENABLE_MINIKIN
 
 #if defined(CLAY_ENABLE_SKSHAPER) || defined(CLAY_ENABLE_TTTEXT)
-  if (skt_collection_) {
-    skt_collection_->clearCaches();
-  }
+  ClearShaperFontCache();
 #endif  // CLAY_ENABLE_SKSHAPER
 }
 
 #if defined(CLAY_ENABLE_TTTEXT)
 
-std::shared_ptr<ttoffice::tttext::FontmgrCollection>
-FontCollection::CreateTTFontCollection() {
+void FontCollection::ClearShaperFontCache() {
+  if (skt_collection_)
+    textra_text_layout_clear_font_cache(skt_collection_.get());
+}
+
+std::shared_ptr<textra_text_layout_t> FontCollection::CreateTextLayout() {
   std::scoped_lock lock(mutex_);
-  if (!skt_collection_) {
-    auto collection = std::make_shared<ttoffice::tttext::FontmgrCollection>();
-
-    if (default_font_manager_ != nullptr) {
-      collection->SetDefaultFontManager(
-          std::make_shared<ttoffice::tttext::SkiaFontManager>(
-              default_font_manager_));
-    }
-    if (asset_font_manager_ != nullptr) {
-      collection->SetAssetFontManager(
-          std::make_shared<ttoffice::tttext::SkiaFontManager>(
-              asset_font_manager_));
-    }
-    if (dynamic_font_manager_ != nullptr) {
-      collection->SetDynamicFontManager(
-          std::make_shared<ttoffice::tttext::SkiaFontManager>(
-              dynamic_font_manager_));
-    }
-    if (test_font_manager_ != nullptr) {
-      collection->SetTestFontManager(
-          std::make_shared<ttoffice::tttext::SkiaFontManager>(
-              test_font_manager_));
-    }
-    if (!enable_font_fallback_) {
-      collection->disableFontFallback();
-    }
-    skt_collection_ = std::move(collection);
-  }
-
+  if (skt_collection_)
+    return skt_collection_;
+  textra_host::SkiaFontSource system(default_font_manager_);
+  textra_host::SkiaFontSource asset(asset_font_manager_);
+  textra_host::SkiaFontSource dynamic(dynamic_font_manager_);
+  textra_host::SkiaFontSource test(test_font_manager_);
+  textra_text_layout_options_t options{};
+  options.struct_size = sizeof(options);
+  options.backend = TEXTRA_RENDERING_BACKEND_SKIA;
+  options.default_font_manager = system.Get();
+  options.asset_font_manager = asset.Get();
+  options.dynamic_font_manager = dynamic.Get();
+  options.test_font_manager = test.Get();
+  options.disable_font_fallback = !enable_font_fallback_;
+  textra_host::Layout engine;
+  if (!options.default_font_manager ||
+      (asset_font_manager_ && !options.asset_font_manager) ||
+      (dynamic_font_manager_ && !options.dynamic_font_manager) ||
+      (test_font_manager_ && !options.test_font_manager) ||
+      !CheckTTText(textra_host::CreateHandle(engine, textra_text_layout_create,
+                                             &options)))
+    return nullptr;
+  system.Adopt();
+  asset.Adopt();
+  dynamic.Adopt();
+  test.Adopt();
+  skt_collection_ = {engine.release(), textra_text_layout_destroy};
   return skt_collection_;
+}
+
+std::optional<textra_backend_font_metrics_t> FontCollection::GetFontInfo(
+    const textra_style_t* style) {
+  TTFontProperties properties;
+  if (!GetTTFontProperties(style, properties) || properties.size <= 0) {
+    return std::nullopt;
+  }
+  std::vector<sk_sp<SkFontMgr>> managers;
+  {
+    std::scoped_lock lock(mutex_);
+    if (dynamic_font_manager_)
+      managers.push_back(dynamic_font_manager_);
+    if (asset_font_manager_)
+      managers.push_back(asset_font_manager_);
+    if (test_font_manager_)
+      managers.push_back(test_font_manager_);
+    if (default_font_manager_ && enable_font_fallback_)
+      managers.push_back(default_font_manager_);
+  }
+  SkFontStyle font_style(
+      properties.style.weight, properties.style.width,
+      static_cast<SkFontStyle::Slant>(properties.style.slant));
+  auto match = [&](const std::string& family) {
+    for (const auto& manager : managers) {
+      auto face = manager->matchFamilyStyle(family.c_str(), font_style);
+      if (face)
+        return face;
+    }
+    for (const auto& manager : managers) {
+      auto face = manager->legacyMakeTypeface(family.c_str(), font_style);
+      if (face)
+        return face;
+    }
+    return sk_sp<SkTypeface>();
+  };
+  sk_sp<SkTypeface> face;
+  for (const auto& family : properties.families) {
+    face = match(family);
+    if (face)
+      break;
+  }
+  if (!face)
+    face = match("sans-serif");
+  if (!face)
+    return std::nullopt;
+  SkFont font(std::move(face), properties.size);
+  SkFontMetrics metrics{};
+  font.getMetrics(&metrics);
+  textra_backend_font_metrics_t result{};
+  result.struct_size = sizeof(result);
+  result.ascent = metrics.fAscent;
+  result.descent = metrics.fDescent;
+  result.font_size = properties.size;
+  return result;
 }
 
 #endif  // CLAY_ENABLE_SKSHAPER
 
 #if defined(CLAY_ENABLE_SKSHAPER)
+
+void FontCollection::ClearShaperFontCache() {
+  if (skt_collection_)
+    skt_collection_->clearCaches();
+}
 
 sk_sp<skia::textlayout::FontCollection>
 FontCollection::CreateSktFontCollection() {

@@ -11,7 +11,8 @@ const CDP_REQUEST_TIMEOUT_MS = 5000;
 const DOM_READY_TIMEOUT_MS = 60000;
 const DOM_READY_POLL_INTERVAL_MS = 250;
 const CHILD_OUTPUT_TAIL_CHARS = 4000;
-const DEBUG_ROUTER_READY_TEXT = 'Node Lynx debug-router initialized.';
+const DEBUG_ROUTER_READY_TEXT =
+  'Headless Lynx is waiting for DebugRouter OpenCard.';
 const MAX_CACHED_DEBUG_ROUTER_MESSAGES = 100;
 
 function delay(ms) {

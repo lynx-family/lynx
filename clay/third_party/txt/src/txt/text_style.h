@@ -28,7 +28,7 @@
 #include "clay/third_party/txt/src/txt/text_decoration.h"
 #include "clay/third_party/txt/src/txt/text_shadow.h"
 #if defined(CLAY_ENABLE_TTTEXT)
-#include <textra/layout_definition.h>
+#include <textra/capi/textra_types.h>
 #endif  // ENABLE_TTTEXT
 
 namespace txt {
@@ -76,8 +76,7 @@ class TextStyle {
   bool font_optical_sizing = false;
   WordBreak word_break = kNormal;
 #if defined(CLAY_ENABLE_TTTEXT)
-  ttoffice::tttext::CharacterVerticalAlignment align_type =
-      ttoffice::tttext::CharacterVerticalAlignment::kBaseLine;
+  textra_character_alignment_t align_type = TEXTRA_CHARACTER_ALIGNMENT_BASELINE;
   bool enable_text_bounds_ = false;
   float stroke_width = 0;
   clay::Color stroke_color = clay::Color::kTransparent();

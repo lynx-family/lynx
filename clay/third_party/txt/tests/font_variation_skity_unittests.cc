@@ -9,11 +9,11 @@
 
 #include "build/build_config.h"
 #include "clay/testing/testing.h"
-#include "gtest/gtest.h"
 #include "clay/third_party/txt/src/txt/asset_font_manager_skity.h"
 #include "clay/third_party/txt/src/txt/font_collection_skity.h"
 #include "clay/third_party/txt/src/txt/font_features.h"
 #include "clay/third_party/txt/src/txt/typeface_font_asset_provider_skity.h"
+#include "gtest/gtest.h"
 #if defined(OS_IOS) || defined(OS_MAC) || defined(OS_OSX)
 #include "skity/text/ports/typeface_ct.hpp"
 #endif
@@ -141,8 +141,7 @@ TEST(VariableFontSkityTest, ResolvesSansSerifThroughDefaultTypeface) {
   variations.SetAxisValue("wght", 715.f);
   auto dynamic_manager = std::make_shared<DynamicFontManager>();
   auto result = collection.GetVariationFontFamilies(
-      {tttext::FontmgrCollection::kDefaultFontFamily},
-      skity::FontStyle::Normal(), variations, dynamic_manager);
+      {"sans-serif"}, skity::FontStyle::Normal(), variations, dynamic_manager);
 
   EXPECT_EQ(default_manager->default_match_count(), 1);
   ASSERT_EQ(result.font_families.size(), 1u);
