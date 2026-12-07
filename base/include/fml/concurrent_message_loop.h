@@ -23,6 +23,7 @@
 namespace lynx {
 namespace fml {
 
+class ConcurrentLoopBackend;
 class ConcurrentTaskRunner;
 
 class BASE_EXPORT ConcurrentMessageLoop
@@ -58,6 +59,11 @@ class BASE_EXPORT ConcurrentMessageLoop
   void Terminate();
 
  private:
+  ConcurrentMessageLoop(const std::string& name_prefix,
+                        const Thread::ThreadConfigSetter& setter,
+                        Thread::ThreadPriority priority, size_t worker_count,
+                        std::unique_ptr<ConcurrentLoopBackend> backend);
+
   std::mutex notify_mutex_;
   std::condition_variable notify_condition_;
   std::vector<std::thread> workers_;
@@ -66,6 +72,10 @@ class BASE_EXPORT ConcurrentMessageLoop
   std::queue<base::closure> tasks_;
   std::atomic<std::uint32_t> task_count_ = 0;
   std::atomic_bool shutdown_ = false;
+
+  // The backend the loop forwards to, or nullptr when the loop runs tasks on
+  // its own std worker threads. Destroyed before the members above.
+  std::unique_ptr<ConcurrentLoopBackend> backend_;
 
   void WorkerMain(uint32_t index);
 };

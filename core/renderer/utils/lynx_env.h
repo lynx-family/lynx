@@ -162,6 +162,7 @@ class LYNX_EXPORT_FOR_DEVTOOL LynxEnv {
     ENABLE_ANIMATION_ROUTING,
     ENABLE_PAUSE_ELEMENT_VSYNC_IN_BACKGROUND,
     ENABLE_UNIFIED_GESTURE_HANDLER,
+    ENABLE_SYSTEM_CONCURRENT_LOOP_BACKEND,
     // Please add new enum values above
     END_MARK,  // Keep this as the last enum value, and do not use
   };
@@ -296,6 +297,8 @@ class LYNX_EXPORT_FOR_DEVTOOL LynxEnv {
              "enable_quickjs_thread_checker"},
             {Key::ENABLE_LEVEL_ORDER_TRAVERSING,
              "enable_level_order_traversing"},
+            {Key::ENABLE_SYSTEM_CONCURRENT_LOOP_BACKEND,
+             "enable_system_concurrent_loop_backend"},
             {Key::ENABLE_HARMONY_DRAW_BEHIND, "enable_harmony_draw_behind"},
             {Key::ENABLE_HARMONY_NEW_IMAGE, "enable_harmony_new_image"},
             {Key::ENABLE_IMAGE_LOAD_SVG, "enable_image_load_svg"},
@@ -496,6 +499,7 @@ class LYNX_EXPORT_FOR_DEVTOOL LynxEnv {
   bool EnableListNewArchitecture();
   bool EnableQuickJsThreadChecker();
   bool EnableLevelOrderTraversing();
+  bool EnableSystemConcurrentLoopBackend();
   bool EnableHarmonyDrawBehind();
   bool EnableHarmonyNewImage();
   bool EnableImageLoadSVG();

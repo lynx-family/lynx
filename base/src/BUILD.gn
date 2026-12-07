@@ -8,6 +8,10 @@ import("../../testing/test.gni")
 import("../include/base_public_headers.gni")
 import("base.gni")
 
+if (is_harmony && enable_system_concurrent_loop_backend) {
+  import("../platform/harmony/harmony.gni")
+}
+
 static_library("base_static") {
   sources = [
     "../platform/windows/lynx_base_env.cc",
@@ -61,6 +65,10 @@ config("base_public_config") {
   }
   if (!is_debug) {
     defines += [ "NDEBUG" ]
+  }
+
+  if (is_harmony && enable_system_concurrent_loop_backend) {
+    defines += [ "FML_ENABLE_SYSTEM_CONCURRENT_LOOP_BACKEND=1" ]
   }
 
   if (is_android) {
@@ -230,6 +238,7 @@ lynx_base_source_set("base_core") {
               "buffer.cc",
               "file_utils.cc",
               "fml/concurrent_message_loop.cc",
+              "fml/concurrent_message_loop_backend.cc",
               "fml/cpu_affinity.cc",
               "fml/memory/task_runner_checker.cc",
               "fml/message_loop.cc",
@@ -300,6 +309,9 @@ lynx_base_source_set("base_core") {
       "platform/harmony/harmony_vsync_manager.cc",
       "platform/harmony/napi_util.cc",
     ]
+    if (enable_system_concurrent_loop_backend) {
+      sources += [ "fml/platform/harmony/concurrent_loop_backend_ffrt.cc" ]
+    }
   } else if (is_linux) {
     sources += [
       "fml/platform/posix/thread_name_setter_posix.cc",
@@ -347,6 +359,10 @@ lynx_base_source_set("base_core") {
   }
   if (is_harmony) {
     libs += [ "ohhidebug" ]
+    if (enable_system_concurrent_loop_backend) {
+      include_dirs = [ ffrt_include_dir ]
+      libs += [ "ffrt.z" ]
+    }
   }
   if (is_win) {
     libs += [
@@ -373,6 +389,7 @@ if (enable_unittests) {
       "debug/lynx_error_unittest.cc",
       "expected_unittest.cc",
       "flex_optional_unittest.cc",
+      "fml/concurrent_message_loop_backend_unittests.cc",
       "fml/cpu_affinity_unittests.cc",
       "fml/hash_combine_unittests.cc",
       "fml/memory/ref_counted_unittest.cc",
