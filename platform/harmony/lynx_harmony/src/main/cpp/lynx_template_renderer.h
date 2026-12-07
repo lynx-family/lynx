@@ -247,6 +247,8 @@ class LynxTemplateRenderer : public devtool::LynxDevToolProxy {
                                                 napi_callback_info info);
   static napi_value UpdateFontScale(napi_env env, napi_callback_info info);
   static napi_value UpdateColorScheme(napi_env env, napi_callback_info info);
+  static napi_value NativeSetPlatformConfig(napi_env env,
+                                            napi_callback_info info);
   static napi_value NativeSetEnableBytecode(napi_env env,
                                             napi_callback_info info);
   static napi_value GetPageDataByKey(napi_env env, napi_callback_info info);

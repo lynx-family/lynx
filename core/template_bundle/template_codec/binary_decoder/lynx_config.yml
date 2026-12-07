@@ -1389,6 +1389,7 @@ enableReloadLifecycle:
   description: Controls whether reload patching triggers the LynxUI onNodeReload lifecycle on affected elements. When enabled, refresh patching walks reloaded elements and calls onNodeReload; when disabled, reload updates skip that lifecycle callback.
   defaultValue: 'false'
   valueType: bool
+  readNative: true
   author: nhsprite
   since: '2.17'
   supportPlatform:

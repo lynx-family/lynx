@@ -462,6 +462,17 @@ TEST(PageConfigTest, GetEnableLevelOrderTraversing) {
   EXPECT_EQ(page_config.GetEnableLevelOrderTraversing(), false);
 }
 
+TEST(PageConfigTest, EnableReloadLifecycleFromHost) {
+  PageConfig config;
+  EXPECT_FALSE(config.GetEnableReloadLifecycle());
+  config.DecodePageConfigFromJsonStringWhileUndefined(
+      R"({"enableReloadLifecycle":true})");
+  EXPECT_TRUE(config.GetEnableReloadLifecycle());
+
+  PageConfig another_view;
+  EXPECT_FALSE(another_view.GetEnableReloadLifecycle());
+}
+
 TEST(PageConfigTest, EnableNativeScheduleCreateViewAsync) {
   PageConfig page_config;
   EXPECT_EQ(page_config.GetEnableNativeScheduleCreateViewAsyncAsBool(), false);
