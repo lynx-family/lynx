@@ -17,11 +17,11 @@
 #include "base/include/lynx_actor.h"
 #include "base/include/string/string_utils.h"
 #include "core/renderer/utils/devtool_lifecycle.h"
+#include "core/runtime/common/napi/napi_environment.h"
 #include "core/runtime/js/js_executor.h"
-#include "core/shell/host_script/runtime/host_script_thread_bindings.h"
-#if defined(OS_ANDROID)
-#include "core/shell/host_script/runtime/platform/android/process_runtime_android.h"
-#endif
+#include "core/shell/host_script/runtime/host_script_bridge.h"
+#include "core/shell/host_script/runtime/host_script_constants.h"
+#include "core/shell/host_script/runtime/host_script_framework.h"
 
 namespace lynx {
 namespace shell {
@@ -60,7 +60,8 @@ bool IsValidDomain(Domain domain) {
 
 // Input-byte normalization only; JavaScript syntax belongs to the engine.
 bool NormalizeScriptSource(std::string& source, bool allow_empty = false) {
-  constexpr size_t kMaxSourceBytes = 512 * 1024;
+  // Single script / evaluate source cap (keep aligned with Android CDP fetch).
+  constexpr size_t kMaxSourceBytes = 16 * 1024 * 1024;
   if ((!allow_empty && source.empty()) || source.size() > kMaxSourceBytes ||
       !base::IsValidUtf8(reinterpret_cast<const uint8_t*>(source.data()),
                          source.size()))
@@ -78,60 +79,66 @@ Result WithError(Result result, std::string error) {
   return result;
 }
 
-// Owns one existing JSExecutor and its JSI handles on the selected runner.
+// One replaceable tool realm, owned exclusively by the domain runner.
+// All native capabilities live in the persistent HostScriptFramework bridge.
 class DomainRuntime final {
  public:
   DomainRuntime(Result identity, fml::RefPtr<fml::TaskRunner> runner,
                 std::unique_ptr<ProcessRuntime::RuntimeBindings> bindings,
-                std::shared_ptr<std::atomic<ProcessState>> lifetime)
+                std::shared_ptr<std::atomic<ProcessState>> lifetime,
+                HostScriptFramework& framework)
       : identity_(std::move(identity)),
         runner_(std::move(runner)),
         bindings_(std::move(bindings)),
-        lifetime_(std::move(lifetime)) {}
+        lifetime_(std::move(lifetime)),
+        framework_(framework) {}
 
   ~DomainRuntime() {
     DCHECK(runner_->RunsTasksOnCurrentThread());
-    if (thread_bindings_) {
-      thread_bindings_->Detach();
-      thread_bindings_.reset();
-    }
+    alive_->store(false);
     bindings_.reset();
+    if (attached_) {
+      framework_.DetachTool(identity_.runtime_id);
+      attached_ = false;
+    }
+    if (napi_) {
+      napi_->Detach();
+      napi_.reset();
+    }
     stringify_.reset();
     if (executor_) executor_->Destroy();
   }
 
   Result Initialize() {
     DCHECK(runner_->RunsTasksOnCurrentThread());
+    if (lifetime_->load() != ProcessState::kRunning)
+      return WithError(Identity(), kHostScriptErrRuntimeShutdown);
     if (!IsHostScriptRuntimeEnabled())
-      return WithError(Identity(), "HSR_DEBUG_DISABLED");
+      return WithError(Identity(), kHostScriptErrHsrDebugDisabled);
     identity_.owner_thread = CurrentThread();
-#if defined(OS_ANDROID)
-    executor_ = CreateHostScriptExecutor();
-    if (!executor_) return WithError(Identity(), "RUNTIME_ALLOCATION_FAILED");
-#else
-    executor_ =
-        std::make_unique<runtime::js::JSExecutor>("-1", nullptr, nullptr, true);
-#endif
-    runtime::js::JSRuntimeExternalParams params;
-    // These contexts have no page and must not update page instrumentation.
-    params.runtime_id = tasm::PageOptions::kUnknownInstanceID;
-    params.group_id = "-1";
-    executor_->loadPreJSBundle(
-        [] {
-          return std::vector<
-              std::pair<std::string, std::shared_ptr<runtime::js::Buffer>>>{};
-        },
-        true, std::move(params), tasm::PageOptions{});
+    executor_ = framework_.CreateToolRealm();
+    if (!executor_)
+      return WithError(Identity(), kHostScriptErrRuntimeAllocationFailed);
     auto* runtime = executor_->GetJSRuntime().Lock();
-    if (!runtime) return WithError(Identity(), "RUNTIME_ALLOCATION_FAILED");
-    runtime->SetEnableJsBindingApiThrowException(true);
-    if (bindings_ &&
-        !bindings_->Attach(executor_->GetJSRuntime(), runner_,
-                           [lifetime = lifetime_] {
-                             return lifetime->load(std::memory_order_acquire) ==
-                                    ProcessState::kRunning;
-                           }))
-      return WithError(Identity(), "RUNTIME_BINDINGS_ATTACH_FAILED");
+    if (!runtime)
+      return WithError(Identity(), kHostScriptErrRuntimeAllocationFailed);
+    Guard alive = [lifetime = lifetime_, realm = alive_] {
+      return realm->load() && lifetime->load() == ProcessState::kRunning;
+    };
+    napi_ = HostScriptFramework::CreateNapiEnvironment(
+        executor_->GetJSRuntime(), runner_);
+    if (!napi_)
+      return WithError(Identity(), kHostScriptErrRuntimeAllocationFailed);
+
+    if (bindings_ && !bindings_->Attach(executor_->GetJSRuntime(), runner_,
+                                        {alive, false, framework_.Bridge()})) {
+      return WithError(Identity(), kHostScriptErrRuntimeBindingsAttachFailed);
+    }
+    if (!framework_.AttachTool(identity_.runtime_id, napi_->proxy()->Env())) {
+      return WithError(Identity(), kHostScriptErrThreadBindingsAttachFailed);
+    }
+    attached_ = true;
+    identity_.framework_context_id = framework_.ContextId();
     identity_.context_id =
         reinterpret_cast<uintptr_t>(runtime->getSharedContext().get());
     runtime::js::Scope scope(*runtime);
@@ -142,24 +149,15 @@ class DomainRuntime final {
     auto stringify = json.getPropertyAsFunction(*runtime, "stringify");
     if (!stringify) return FailedCall();
     stringify_.emplace(std::move(*stringify));
-    thread_bindings_ = HostScriptThreadBindings::Create(
-        *runtime, runner_,
-        [lifetime = lifetime_](Domain domain, std::string source,
-                               std::string url, Completion completion,
-                               Guard guard) {
-          ProcessRuntime::GetInstance().RunOnThread(
-              domain, std::move(source), std::move(url), std::move(completion),
-              [lifetime, guard = std::move(guard)] {
-                return lifetime->load(std::memory_order_acquire) ==
-                           ProcessState::kRunning &&
-                       (!guard || guard());
-              });
-        });
-    if (!thread_bindings_ || !thread_bindings_->Install(identity_.domain))
-      return WithError(Identity(), "HOST_SCRIPT_THREAD_BINDINGS_ATTACH_FAILED");
     auto result = Identity();
     result.success = true;
     return result;
+  }
+
+  uint64_t ToolId() const { return identity_.runtime_id; }
+  bool Activate() { return !bindings_ || bindings_->Activate(); }
+  void Deactivate() {
+    if (bindings_) bindings_->Deactivate();
   }
 
   Result Identity() const {
@@ -171,10 +169,13 @@ class DomainRuntime final {
   Result Execute(const std::string& source, const std::string& url,
                  CompletionValue completion_value = CompletionValue::kJSON) {
     DCHECK(runner_->RunsTasksOnCurrentThread());
+    if (lifetime_->load() != ProcessState::kRunning)
+      return WithError(Identity(), kHostScriptErrRuntimeShutdown);
     // Recheck owner admission on platforms with a revocable lifecycle.
     if (!IsHostScriptRuntimeEnabled())
-      return WithError(Identity(), "HSR_DEBUG_DISABLED");
-    if (executing_) return WithError(Identity(), "REENTRANT_EVALUATION");
+      return WithError(Identity(), kHostScriptErrHsrDebugDisabled);
+    if (executing_)
+      return WithError(Identity(), kHostScriptErrReentrantEvaluation);
     executing_ = true;
     struct Reset {
       bool& flag;
@@ -192,14 +193,14 @@ class DomainRuntime final {
       auto then = value->getObject(runtime).getProperty(runtime, "then");
       if (!then) return FailedCall();
       if (then->isObject() && then->getObject(runtime).isFunction(runtime))
-        return WithError(Identity(), "ASYNC_RESULT_UNSUPPORTED");
+        return WithError(Identity(), kHostScriptErrAsyncResultUnsupported);
     }
     if (completion_value == CompletionValue::kJSON && !value->isUndefined()) {
       auto encoded = stringify_->call(
           runtime, static_cast<const runtime::js::Value*>(&*value), size_t{1});
       if (!encoded) return FailedCall();
       if (!encoded->isString())
-        return WithError(Identity(), "RESULT_NOT_JSON_SERIALIZABLE");
+        return WithError(Identity(), kHostScriptErrResultNotJsonSerializable);
       result.has_value = true;
       result.value_json = encoded->getString(runtime).utf8(runtime);
     }
@@ -211,20 +212,20 @@ class DomainRuntime final {
   Result FailedCall() const {
     const auto& error =
         runtime::js::JSINativeExceptionCollector::Instance()->GetException();
-    return WithError(Identity(),
-                     error ? error->message() : "JAVASCRIPT_CALL_FAILED");
+    return WithError(Identity(), error ? error->message()
+                                       : kHostScriptErrJavaScriptCallFailed);
   }
 
   Result identity_;
   const fml::RefPtr<fml::TaskRunner> runner_;
-#if defined(OS_ANDROID)
-  HostScriptExecutor executor_{nullptr, nullptr};
-#else
-  std::unique_ptr<runtime::js::JSExecutor> executor_;
-#endif
-  std::shared_ptr<HostScriptThreadBindings> thread_bindings_;
+  HostScriptFramework::Executor executor_{nullptr, nullptr};
+  std::unique_ptr<runtime::js::NapiEnvironment> napi_;
+  std::shared_ptr<std::atomic<bool>> alive_ =
+      std::make_shared<std::atomic<bool>>(true);
+  bool attached_ = false;
   std::unique_ptr<ProcessRuntime::RuntimeBindings> bindings_;
   const std::shared_ptr<std::atomic<ProcessState>> lifetime_;
+  HostScriptFramework& framework_;
   std::optional<runtime::js::Function> stringify_;
   bool executing_ = false;
 };
@@ -268,23 +269,30 @@ class DomainState final {
     AssertOwner();
     if (initialization_result_) return *initialization_result_;
     identity_.owner_thread = CurrentThread();
-    Result result = WithError(Identity(), "RUNTIME_SHUTDOWN");
-    if (IsRunning()) {
-      runtime_ = std::make_unique<DomainRuntime>(
-          identity_, runner_,
-          binding_factory_ ? binding_factory_(domain_) : nullptr,
-          process_state_);
-      result = runtime_->Initialize();
-      if (result.success && !bootstrap_.empty()) {
-        result = runtime_->Execute(bootstrap_, "host-script-bootstrap.js",
-                                   CompletionValue::kSynchronous);
-      }
-      bootstrap_.clear();
-      identity_ = runtime_->Identity();
-      if (!IsRunning()) result = WithError(Identity(), "RUNTIME_SHUTDOWN");
-      if (!result.success) runtime_.reset();
+    Result result = WithError(Identity(), kHostScriptErrRuntimeShutdown);
+    if (IsRunning() && IsHostScriptRuntimeEnabled()) {
+      result = Replace(identity_.runtime_id, "", "");
+      if (result.success) return result;
+    } else if (IsRunning()) {
+      result = WithError(Identity(), kHostScriptErrHsrDebugDisabled);
     }
-    binding_factory_ = {};
+    PublishInitialization(result);
+    NotifyReady(result);
+    return result;
+  }
+
+  Result Load(uint64_t id, const std::string& source, const std::string& url) {
+    AssertOwner();
+    identity_.owner_thread = CurrentThread();
+    if (!IsRunning())
+      return WithError(Identity(), kHostScriptErrRuntimeShutdown);
+    if (!IsHostScriptRuntimeEnabled())
+      return WithError(Identity(), kHostScriptErrHsrDebugDisabled);
+    return Replace(id, source, url);
+  }
+
+ private:
+  void PublishInitialization(const Result& result) {
     std::atomic_store(&publication_->initialized_identity,
                       std::make_shared<const Result>(identity_));
     publication_->ready.store(result.success, std::memory_order_release);
@@ -293,33 +301,114 @@ class DomainState final {
          << result.domain << " runtime=" << result.runtime_id << " owner="
          << result.owner_thread << " executing=" << result.executing_thread
          << " success=" << result.success);
+  }
+
+  void NotifyReady(const Result& result) {
     auto ready = std::move(ready_callback_);
     if (ready) ready(result);
+  }
+
+  Result Replace(uint64_t id, const std::string& source,
+                 const std::string& url) {
+    AssertOwner();
+    if (!IsRunning())
+      return WithError(Identity(), kHostScriptErrRuntimeShutdown);
+    if (!framework_) {
+      auto framework = std::make_unique<HostScriptFramework>();
+      auto thread_eval = [](Domain target, std::string source, std::string url,
+                            HostScriptBridge::ThreadEvalCompletion completion,
+                            Guard guard) {
+        ProcessRuntime::GetInstance().RunOnThread(
+            target, std::move(source), std::move(url),
+            [completion = std::move(completion)](Result result) mutable {
+              if (completion) {
+                completion(result.success, result.has_value,
+                           std::move(result.value_json),
+                           std::move(result.error));
+              }
+            },
+            std::move(guard));
+      };
+      if (framework->Initialize(
+              runner_, binding_factory_ ? binding_factory_(domain_) : nullptr,
+              [state = process_state_] {
+                return state->load() == ProcessState::kRunning;
+              },
+              domain_, std::move(thread_eval), &IsHostScriptRuntimeEnabled)) {
+        framework_ = std::move(framework);
+      } else {
+        return WithError(Identity(), kHostScriptErrFrameworkInitFailed);
+      }
+    }
+    auto identity = identity_;
+    identity.runtime_id = id;
+    auto candidate = std::make_unique<DomainRuntime>(
+        std::move(identity), runner_,
+        binding_factory_ ? binding_factory_(domain_) : nullptr, process_state_,
+        *framework_);
+    auto result = candidate->Initialize();
+    if (result.success && !bootstrap_.empty())
+      result = candidate->Execute(bootstrap_, "host-script-bootstrap.js",
+                                  CompletionValue::kSynchronous);
+    if (result.success && !url.empty())
+      result = candidate->Execute(source, url, CompletionValue::kIgnored);
+    if (!IsRunning()) return WithError(result, kHostScriptErrRuntimeShutdown);
+    if (!IsHostScriptRuntimeEnabled())
+      return WithError(result, kHostScriptErrHsrDebugDisabled);
+    if (!result.success) return result;
+
+    if (runtime_) runtime_->Deactivate();
+    if (!candidate->Activate()) {
+      if (runtime_) runtime_->Activate();
+      return WithError(result, kHostScriptErrRuntimeBindingsActivationFailed);
+    }
+    auto previous = std::move(runtime_);
+    runtime_ = std::move(candidate);
+    identity_ = runtime_->Identity();
+    const bool first_ready =
+        !initialization_result_ || !initialization_result_->success;
+    if (first_ready) {
+      // Publish readiness before flushing staged entry tasks so same-domain
+      // runOn* calls from an eager first load do not see RUNTIME_NOT_READY,
+      // while deferring ready_callback_ until CommitTool activates handlers.
+      PublishInitialization(result);
+    } else {
+      std::atomic_store(&publication_->initialized_identity,
+                        std::make_shared<const Result>(identity_));
+    }
+    if (IsRunning()) framework_->CommitTool(runtime_->ToolId());
+    previous.reset();
+    if (first_ready) NotifyReady(result);
     return result;
   }
 
-  void Evaluate(const std::string& source, const std::string& url,
-                Completion completion, const Guard& guard,
+ public:
+  void Evaluate(uint64_t expected_id, const std::string& source,
+                const std::string& url, Completion completion,
+                const Guard& guard,
                 CompletionValue completion_value = CompletionValue::kJSON) {
     AssertOwner();
     Result result;
     if (!IsRunning()) {
-      result = WithError(Identity(), "RUNTIME_SHUTDOWN");
+      result = WithError(Identity(), kHostScriptErrRuntimeShutdown);
     } else if (guard && !guard()) {
-      result = WithError(Identity(), "SOURCE_RUNTIME_DETACHED");
+      result = WithError(Identity(), kHostScriptErrSourceRuntimeDetached);
     } else if (!IsRunning()) {
       // A guard is allowed to request shutdown.
-      result = WithError(Identity(), "RUNTIME_SHUTDOWN");
+      result = WithError(Identity(), kHostScriptErrRuntimeShutdown);
     } else {
       result = Initialize();
       // Bootstrap or the readiness callback may have detached the source.
       if (result.success && guard && !guard()) {
-        result = WithError(Identity(), "SOURCE_RUNTIME_DETACHED");
+        result = WithError(Identity(), kHostScriptErrSourceRuntimeDetached);
       }
+      if (result.success && identity_.runtime_id != expected_id)
+        result = WithError(Identity(), kHostScriptErrTargetRuntimeDetached);
       if (result.success && IsRunning()) {
         result = runtime_->Execute(source, url, completion_value);
       }
-      if (!IsRunning()) result = WithError(Identity(), "RUNTIME_SHUTDOWN");
+      if (!IsRunning())
+        result = WithError(Identity(), kHostScriptErrRuntimeShutdown);
     }
     LOGI("Host Script execution: domain="
          << result.domain << " runtime=" << result.runtime_id << " owner="
@@ -335,6 +424,7 @@ class DomainState final {
     Initialize();
     publication_->ready.store(false, std::memory_order_release);
     runtime_.reset();
+    framework_.reset();
   }
 
  private:
@@ -360,6 +450,7 @@ class DomainState final {
   const Domain domain_;
   BindingFactory binding_factory_;
   std::string bootstrap_;
+  std::unique_ptr<HostScriptFramework> framework_;
   std::unique_ptr<DomainRuntime> runtime_;
 };
 
@@ -372,15 +463,10 @@ Result ShutdownResult() {
 }
 
 // A domain generation owns one immutable endpoint. Independent admission and
-// lifetime state prevent replacement from redirecting old tasks to a new VM.
+// lifetime state keep its executor alive until owner-local cleanup.
 class RuntimeGeneration final
     : public std::enable_shared_from_this<RuntimeGeneration> {
  public:
-  struct Endpoint {
-    std::shared_ptr<DomainPublication> publication;
-    std::shared_ptr<DomainState::Actor> actor;
-  };
-
   RuntimeGeneration(Domain domain, fml::RefPtr<fml::TaskRunner> owner,
                     fml::RefPtr<fml::TaskRunner> control, uint64_t runtime_id,
                     const Completion& ready,
@@ -389,32 +475,31 @@ class RuntimeGeneration final
       : control_(std::move(control)),
         state_(std::make_shared<std::atomic<ProcessState>>(
             ProcessState::kRunning)),
-        mode_(mode) {
-    auto publication =
-        std::make_shared<DomainPublication>(domain, runtime_id, owner);
-    auto target = std::make_unique<DomainState>(
-        owner, publication, state_, ready, domain, binding_factory, bootstrap);
-    endpoint_ = {std::move(publication), std::make_shared<DomainState::Actor>(
-                                             std::move(target), owner)};
-  }
+        mode_(mode),
+        publication_(
+            std::make_shared<DomainPublication>(domain, runtime_id, owner)),
+        actor_(std::make_shared<DomainState::Actor>(
+            std::make_unique<DomainState>(owner, publication_, state_, ready,
+                                          domain, binding_factory, bootstrap),
+            owner)) {}
 
   ProcessState State() const { return state_->load(std::memory_order_acquire); }
   bool IsLazy() const { return mode_ == InitializationMode::kLazy; }
-
-  const Endpoint* Find(Domain domain) const {
-    return IsValidDomain(domain) ? &endpoint_ : nullptr;
+  bool IsReady() const {
+    return publication_->ready.load(std::memory_order_acquire);
   }
+  Result Snapshot() const { return publication_->Snapshot(); }
 
   // Count admission until work is queued. Closing never waits: the last
   // submission wakes the lifecycle runner.
   template <typename Factory>
-  bool Post(const Endpoint& endpoint, Factory&& task) {
+  bool Post(Factory&& task) {
     auto postings = postings_.load(std::memory_order_acquire);
     do {
       if (postings & kClosed) return false;
     } while (!postings_.compare_exchange_weak(postings, postings + 1,
                                               std::memory_order_acq_rel));
-    endpoint.actor->ActAsync(task());
+    actor_->ActAsync(task());
     if (postings_.fetch_sub(1, std::memory_order_acq_rel) == kClosed + 1) {
       control_->PostTask(
           [self = shared_from_this()] { self->StopOnControl(); });
@@ -430,7 +515,7 @@ class RuntimeGeneration final
     if (State() != ProcessState::kRunning ||
         initialization_posted_.exchange(true))
       return;
-    Post(endpoint_, [] { return [](auto& owner) { owner->Initialize(); }; });
+    Post([] { return [](auto& owner) { owner->Initialize(); }; });
   }
 
   // This also invalidates guards originating in this domain before owner-local
@@ -479,7 +564,7 @@ class RuntimeGeneration final
       return;
     stop_posted_ = true;
     // Every admitted submission is now enqueued ahead of its owner's Stop.
-    endpoint_.actor->ActAsync([self = shared_from_this()](auto& owner) {
+    actor_->ActAsync([self = shared_from_this()](auto& owner) {
       owner->Stop();
       self->control_->PostTask([self] { self->DomainStopped(); });
     });
@@ -499,7 +584,8 @@ class RuntimeGeneration final
   const fml::RefPtr<fml::TaskRunner> control_;
   const std::shared_ptr<std::atomic<ProcessState>> state_;
   const InitializationMode mode_;
-  Endpoint endpoint_;
+  std::shared_ptr<DomainPublication> publication_;
+  std::shared_ptr<DomainState::Actor> actor_;
   // Only control_ accesses these fields. No per-request process registry.
   std::vector<Completion> shutdown_waiters_;
   bool started_ = false;
@@ -547,27 +633,24 @@ class ProcessRuntime::Impl {
 
   bool IsReady(Domain domain) const {
     auto generation = Current(domain);
-    auto* endpoint = generation ? generation->Find(domain) : nullptr;
     return IsHostScriptRuntimeEnabled() && !IsLoading(domain) && generation &&
-           generation->State() == ProcessState::kRunning && endpoint &&
-           endpoint->publication->ready.load(std::memory_order_acquire);
+           generation->State() == ProcessState::kRunning &&
+           generation->IsReady();
   }
 
   void Evaluate(Domain domain, std::string source, std::string url,
                 Completion completion, Guard guard, bool from_binding = false) {
     auto generation = Current(domain);
-    auto* endpoint = generation ? generation->Find(domain) : nullptr;
     const char* error =
-        !IsHostScriptRuntimeEnabled()        ? "HSR_DEBUG_DISABLED"
-        : IsLoading(domain) && !from_binding ? "RUNTIME_LOADING"
-        : !IsValidDomain(domain)             ? "INVALID_DOMAIN"
+        !IsHostScriptRuntimeEnabled()        ? kHostScriptErrHsrDebugDisabled
+        : IsLoading(domain) && !from_binding ? kHostScriptErrRuntimeLoading
+        : !IsValidDomain(domain)             ? kHostScriptErrInvalidDomain
         : !generation || generation->State() != ProcessState::kRunning
-            ? "RUNTIME_NOT_RUNNING"
-        : !generation->IsLazy() &&
-                !endpoint->publication->ready.load(std::memory_order_acquire)
-            ? "RUNTIME_NOT_READY"
+            ? kHostScriptErrRuntimeNotRunning
+        : !generation->IsLazy() && !generation->IsReady()
+            ? kHostScriptErrRuntimeNotReady
             : nullptr;
-    auto identity = endpoint ? endpoint->publication->Snapshot() : Result{};
+    auto identity = generation ? generation->Snapshot() : Result{};
     identity.domain = HostScriptDomainName(domain);
     if (error) {
       if (completion) completion(WithError(std::move(identity), error));
@@ -575,20 +658,21 @@ class ProcessRuntime::Impl {
     }
     if (!NormalizeScriptSource(source) || url.empty()) {
       if (completion)
-        completion(WithError(std::move(identity), "INVALID_SCRIPT_SOURCE"));
+        completion(
+            WithError(std::move(identity), kHostScriptErrInvalidScriptSource));
       return;
     }
-    if (!generation->Post(
-            *endpoint,
-            [&] {
-              return [source = std::move(source), url = std::move(url),
-                      completion = std::move(completion),
-                      guard = std::move(guard)](auto& owner) mutable {
-                owner->Evaluate(source, url, std::move(completion), guard);
-              };
-            }) &&
+    if (!generation->Post([&] {
+          return [expected_id = identity.runtime_id, source = std::move(source),
+                  url = std::move(url), completion = std::move(completion),
+                  guard = std::move(guard)](auto& owner) mutable {
+            owner->Evaluate(expected_id, source, url, std::move(completion),
+                            guard);
+          };
+        }) &&
         completion) {
-      completion(WithError(std::move(identity), "RUNTIME_NOT_RUNNING"));
+      completion(
+          WithError(std::move(identity), kHostScriptErrRuntimeNotRunning));
     }
   }
 
@@ -623,9 +707,14 @@ class ProcessRuntime::Impl {
         if (--*remaining != 0) return;
         {
           std::lock_guard<std::mutex> lock(lifecycle_mutex_);
-          if (process_id_ == process_id) state_ = ProcessState::kStopped;
+          if (process_id_ == process_id) {
+            state_ = ProcessState::kStopped;
+            for (auto& domain : current_)
+              std::atomic_store(&domain, std::shared_ptr<RuntimeGeneration>{});
+          }
         }
-        if (load) FinishLoad(load, WithError({}, "RUNTIME_SHUTDOWN"));
+        if (load)
+          FinishLoad(load, WithError({}, kHostScriptErrRuntimeShutdown));
         if (*done) {
           auto completion = std::move(*done);
           completion(ShutdownResult());
@@ -637,11 +726,12 @@ class ProcessRuntime::Impl {
   void LoadScript(Domain domain, std::string source, std::string url,
                   Completion completion) {
     if (!IsValidDomain(domain)) {
-      if (completion) completion(WithError({}, "INVALID_DOMAIN"));
+      if (completion) completion(WithError({}, kHostScriptErrInvalidDomain));
       return;
     }
     if (!NormalizeScriptSource(source, true) || url.empty()) {
-      if (completion) completion(WithError({}, "INVALID_SCRIPT_SOURCE"));
+      if (completion)
+        completion(WithError({}, kHostScriptErrInvalidScriptSource));
       return;
     }
     auto load = std::make_shared<Load>();
@@ -654,23 +744,29 @@ class ProcessRuntime::Impl {
     {
       std::lock_guard<std::mutex> lock(lifecycle_mutex_);
       generation = Current(domain);
-      error = !IsHostScriptRuntimeEnabled() ? "HSR_DEBUG_DISABLED"
-              : load_                       ? "RUNTIME_LOADING"
+      error = !IsHostScriptRuntimeEnabled() ? kHostScriptErrHsrDebugDisabled
+              : load_                       ? kHostScriptErrRuntimeLoading
               : state_ != ProcessState::kRunning || !generation
-                  ? "RUNTIME_NOT_RUNNING"
+                  ? kHostScriptErrRuntimeNotRunning
                   : nullptr;
       if (!error) {
         load_ = load;
         loading_domain_.store(static_cast<int>(domain),
                               std::memory_order_release);
-        generation->Close();
       }
     }
     if (error) {
       if (load->completion) load->completion(WithError({}, error));
       return;
     }
-    generation->Shutdown([this, load](Result) { RestartLoad(load); });
+    const auto id = next_runtime_id_.fetch_add(1) + 1;
+    if (!generation->Post([this, load, id] {
+          return [this, load, id](auto& owner) {
+            auto result = owner->Load(id, load->source, load->url);
+            FinishLoad(load, std::move(result));
+          };
+        }))
+      FinishLoad(load, WithError({}, kHostScriptErrRuntimeShutdown));
   }
 
  private:
@@ -692,93 +788,17 @@ class ProcessRuntime::Impl {
         mode);
   }
 
-  void RestartLoad(const std::shared_ptr<Load>& load) {
-    std::shared_ptr<RuntimeGeneration> next;
-    const char* error = "RUNTIME_SHUTDOWN";
-    {
-      std::lock_guard<std::mutex> lock(lifecycle_mutex_);
-      if (load_ != load) return;
-      if (!load->cancelled && state_ == ProcessState::kRunning) {
-        if (IsHostScriptRuntimeEnabled()) {
-          next = MakeDomain(
-              load->domain,
-              [this, load](Result result) { LoadDomainReady(load, result); },
-              InitializationMode::kEager);
-          std::atomic_store(&current_[HostScriptDomainIndex(load->domain)],
-                            next);
-        } else {
-          error = "HSR_DEBUG_DISABLED";
-        }
-      }
-    }
-    if (next) {
-      next->Start();
-    } else {
-      FinishLoad(load, WithError({}, error));
-    }
-  }
-
-  void LoadDomainReady(const std::shared_ptr<Load>& load, const Result& ready) {
-    std::shared_ptr<RuntimeGeneration> generation;
-    {
-      std::lock_guard<std::mutex> lock(lifecycle_mutex_);
-      if (load_ != load || load->cancelled) return;
-      generation = Current(load->domain);
-    }
-    if (!ready.success) {
-      StopFailedLoad(load, ready);
-      return;
-    }
-    if (!generation->Post(*generation->Find(load->domain), [this, load] {
-          return [this, load](auto& owner) {
-            owner->Evaluate(
-                load->source, load->url,
-                [this, load](Result result) {
-                  if (result.success) {
-                    FinishLoad(load, std::move(result));
-                  } else {
-                    StopFailedLoad(load, std::move(result));
-                  }
-                },
-                {}, CompletionValue::kIgnored);
-          };
-        })) {
-      StopFailedLoad(load, WithError({}, "RUNTIME_SHUTDOWN"));
-    }
-  }
-
-  void StopFailedLoad(const std::shared_ptr<Load>& load, Result result) {
-    std::shared_ptr<RuntimeGeneration> generation;
-    {
-      std::lock_guard<std::mutex> lock(lifecycle_mutex_);
-      if (load_ != load) return;
-      generation = Current(load->domain);
-    }
-    generation->Shutdown(
-        [this, load, result = std::move(result)](Result) mutable {
-          FinishLoad(load, std::move(result));
-        });
-  }
-
   void FinishLoad(const std::shared_ptr<Load>& load, Result result) {
     Completion completion;
-    bool cleanup = false;
     {
       std::lock_guard<std::mutex> lock(lifecycle_mutex_);
       if (load_ != load) return;
-      cleanup =
-          result.success && (load->cancelled || !IsHostScriptRuntimeEnabled());
       if (load->cancelled)
-        result = WithError(std::move(result), "RUNTIME_SHUTDOWN");
-      else if (cleanup)
-        result = WithError(std::move(result), "HSR_DEBUG_DISABLED");
-      if (!cleanup) {
-        completion = std::move(load->completion);
-        load_.reset();
-        loading_domain_.store(-1, std::memory_order_release);
-      }
+        result = WithError(std::move(result), kHostScriptErrRuntimeShutdown);
+      completion = std::move(load->completion);
+      load_.reset();
+      loading_domain_.store(-1, std::memory_order_release);
     }
-    if (cleanup) StopFailedLoad(load, std::move(result));
     if (completion) completion(std::move(result));
   }
 
