@@ -26,6 +26,9 @@
 #include "core/shell/host_script/runtime/host_script_interceptor_bindings.h"
 #include "core/shell/host_script/runtime/interceptor.h"
 #include "third_party/googletest/googletest/include/gtest/gtest.h"
+#include "third_party/rapidjson/document.h"
+#include "third_party/rapidjson/stringbuffer.h"
+#include "third_party/rapidjson/writer.h"
 
 namespace lynx {
 namespace shell {
@@ -108,40 +111,85 @@ class CommandLog {
   std::vector<std::string> commands_;
 };
 
+std::string EncodeJsonString(const std::string& text) {
+  rapidjson::StringBuffer buffer;
+  rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
+  writer.String(text.c_str(), static_cast<rapidjson::SizeType>(text.size()));
+  return {buffer.GetString(), buffer.GetSize()};
+}
+
 class FakeLynxView final : public LynxViewRefProxy {
  public:
-  explicit FakeLynxView(std::shared_ptr<CommandLog> log)
-      : log_(std::move(log)) {}
-  bool LoadTemplate(LynxViewRefLoadTemplateRequest request) override {
-    std::string command = "loadTemplate:" + request.url;
-    if (request.has_template) command += "+bytes";
-    if (!request.initial_data_json.empty())
-      command += " " + request.initial_data_json;
-    if (!request.processor_name.empty())
-      command += " " + request.processor_name;
-    if (request.read_only) command += " ro";
-    return Add(std::move(command));
+  explicit FakeLynxView(
+      std::shared_ptr<CommandLog> log, int session_id = 0,
+      std::shared_ptr<std::atomic<int>> session_queries = nullptr)
+      : log_(std::move(log)),
+        session_id_(session_id),
+        session_queries_(std::move(session_queries)) {}
+
+  bool DispatchCommand(const std::string& op, ViewCommandPayload payload,
+                       CommandCallback) override {
+    rapidjson::Document params;
+    params.Parse(payload.params_json.c_str(), payload.params_json.size());
+    if (params.HasParseError() || !params.IsObject()) return false;
+    auto read_str = [&](const char* key) -> std::string {
+      auto it = params.FindMember(key);
+      return (it != params.MemberEnd() && it->value.IsString())
+                 ? std::string(it->value.GetString(),
+                               it->value.GetStringLength())
+                 : std::string();
+    };
+    auto read_bool = [&](const char* key, bool fallback = false) -> bool {
+      auto it = params.FindMember(key);
+      return (it != params.MemberEnd() && it->value.IsBool())
+                 ? it->value.GetBool()
+                 : fallback;
+    };
+    if (op == "loadTemplate") {
+      std::string command = "loadTemplate:" + read_str("url");
+      if (read_bool("hasTemplate") && !payload.binary.empty()) {
+        command += "+bytes";
+      }
+      auto initial_data = read_str("initialData");
+      if (!initial_data.empty()) command += " " + initial_data;
+      auto processor = read_str("processor");
+      if (!processor.empty()) command += " " + processor;
+      if (read_bool("readOnly")) command += " ro";
+      return Add(std::move(command));
+    }
+    if (op == "loadSSR") return Add("loadSSR:" + read_str("url"));
+    if (op == "hydrateSSR") return Add("hydrateSSR:" + read_str("url"));
+    if (op == "updateMetaData") {
+      return Add("updateMetaData:" + read_str("updateData"));
+    }
+    if (op == "reloadTemplate") {
+      return Add("reloadTemplate:" + read_str("data"));
+    }
+    if (op == "sendGlobalEvent") {
+      return Add("sendGlobalEvent:" + read_str("name") + read_str("params"));
+    }
+    if (op == "updateViewport") {
+      int width = params.HasMember("width") && params["width"].IsInt()
+                      ? params["width"].GetInt()
+                      : 0;
+      int height = params.HasMember("height") && params["height"].IsInt()
+                       ? params["height"].GetInt()
+                       : 0;
+      bool need_layout = read_bool("needLayout", true);
+      return Add("updateViewport:" + std::to_string(width) + "," +
+                 std::to_string(height) + "," + (need_layout ? "1" : "0"));
+    }
+    return false;
   }
-  bool LoadSSR(LynxViewRefSsrRequest request) override {
-    return Add("loadSSR:" + request.url);
+
+  std::optional<std::string> Query(const std::string& key) const override {
+    if (key == "debugRouterSessionId") {
+      if (session_queries_) session_queries_->fetch_add(1);
+      return session_id_ > 0 ? std::to_string(session_id_) : "null";
+    }
+    return std::nullopt;
   }
-  bool HydrateSSR(LynxViewRefSsrRequest request) override {
-    return Add("hydrateSSR:" + request.url);
-  }
-  bool UpdateMetaData(LynxViewRefUpdateMetaDataRequest request) override {
-    return Add("updateMetaData:" + request.data_json);
-  }
-  bool ReloadTemplate(LynxViewRefReloadTemplateRequest request) override {
-    return Add("reloadTemplate:" + request.data_json);
-  }
-  bool SendGlobalEvent(LynxViewRefGlobalEventRequest request) override {
-    return Add("sendGlobalEvent:" + request.name + request.params_json);
-  }
-  bool UpdateViewport(LynxViewRefUpdateViewportRequest request) override {
-    return Add("updateViewport:" + std::to_string(request.width) + "," +
-               std::to_string(request.height) + "," +
-               (request.need_layout ? "1" : "0"));
-  }
+
   void Invalidate() override {}
 
  private:
@@ -150,6 +198,8 @@ class FakeLynxView final : public LynxViewRefProxy {
     return true;
   }
   std::shared_ptr<CommandLog> log_;
+  int session_id_ = 0;
+  std::shared_ptr<std::atomic<int>> session_queries_;
 };
 
 lepus::Value LoadEvent(const std::string& view) {
@@ -236,12 +286,19 @@ class ProcessRuntimeTest : public ::testing::Test {
     return result.value_json;
   }
 
-  void RegisterView(base::LynxEntityId view, const std::string& url) {
+  void RegisterView(
+      base::LynxEntityId view, const std::string& url, int session_id = 0,
+      std::shared_ptr<std::atomic<int>> session_queries = nullptr) {
     registered_.insert(view);
-    OnRunner(platform_->GetTaskRunner(), [this, view, url] {
-      EXPECT_TRUE(LynxViewRegistry::GetInstance().Register(
-          view, std::make_shared<FakeLynxView>(commands_), url));
-    });
+    OnRunner(platform_->GetTaskRunner(),
+             [this, view, url, session_id,
+              session_queries = std::move(session_queries)] {
+               EXPECT_TRUE(LynxViewRegistry::GetInstance().Register(
+                   view,
+                   std::make_shared<FakeLynxView>(commands_, session_id,
+                                                  session_queries),
+                   {{"url", EncodeJsonString(url)}}));
+             });
   }
 
   // Waits for platform commands queued so far.
@@ -266,25 +323,27 @@ class ProcessRuntimeTest : public ::testing::Test {
   std::shared_ptr<CommandLog> commands_ = std::make_shared<CommandLog>();
 };
 
-TEST_F(ProcessRuntimeTest, ViewCreatedReplaysViewsOncePerSubscription) {
+TEST_F(ProcessRuntimeTest,
+       ViewCreatedNotifiesOnlyViewsCreatedAfterSubscription) {
   RegisterView(1, "https://example.com/🌍");
   InitializeWithInterceptor();
   for (auto domain : {Domain::kBTS, Domain::kMTS, Domain::kUI}) {
-    // Replay is asynchronous: nothing runs inside the registration call.
+    // Existing Views are not replayed; query them synchronously via lynxViews.
     EXPECT_EQ(Value(domain, R"(
       globalThis.seen = [];
       globalThis.subscription = interceptor.on('view.created', view =>
           seen.push([view.viewId, view.url, view.available]));
-      seen.length)"),
-              "0");
+      const existing = lynxViews.get('1');
+      [seen.length, existing ? [existing.viewId, existing.url, existing.available] : null])"),
+              "[0,[\"1\",\"https://example.com/🌍\",true]]");
   }
   RegisterView(2, "");
   for (auto domain : {Domain::kBTS, Domain::kMTS, Domain::kUI}) {
-    EXPECT_EQ(Value(domain, "seen"),
-              "[[\"1\",\"https://example.com/🌍\",true],[\"2\",\"\",true]]");
+    EXPECT_EQ(Value(domain, "seen"), "[[\"2\",\"\",true]]");
   }
 
-  // A live creation queued before the replay is not delivered twice.
+  // Disposing stops delivery and a fresh registration only sees subsequent
+  // Views.
   auto subscribed = std::make_shared<Results>();
   {
     RunnerBlock blocked(runners_.ui);
@@ -297,7 +356,7 @@ TEST_F(ProcessRuntimeTest, ViewCreatedReplaysViewsOncePerSubscription) {
     RegisterView(3, "");
   }
   ASSERT_TRUE(subscribed->WaitFor(1));
-  EXPECT_EQ(Value(Domain::kUI, "seen"), "[\"3\",\"1\",\"2\"]");
+  EXPECT_EQ(Value(Domain::kUI, "seen"), "[\"3\"]");
 }
 
 TEST_F(ProcessRuntimeTest,
@@ -306,6 +365,8 @@ TEST_F(ProcessRuntimeTest,
   InitializeWithInterceptor();
   const char* save = R"(
     globalThis.saved = new Map();
+    const existing = lynxViews.get('1');
+    if (existing) saved.set(existing.viewId, existing);
     interceptor.on('view.created', view => saved.set(view.viewId, view));
     0)";
   ASSERT_EQ(Value(Domain::kUI, save), "0");
@@ -350,7 +411,7 @@ TEST_F(ProcessRuntimeTest, LynxViewProxyValidatesAndQueuesOperations) {
   RegisterView(4, "");
   InitializeWithInterceptor();
   ASSERT_EQ(Value(Domain::kBTS, R"(
-    interceptor.on('view.created', view => { globalThis.view = view; });
+    globalThis.view = lynxViews.get('4');
     0)"),
             "0");
   EXPECT_EQ(Value(Domain::kBTS, R"(
@@ -407,11 +468,9 @@ TEST_F(ProcessRuntimeTest, DestroyedViewInvalidatesProxiesAndQueuedCommands) {
   InitializeWithInterceptor();
   ASSERT_EQ(Value(Domain::kBTS, R"(
     globalThis.events = [];
-    interceptor.on('view.created', view => {
-      globalThis.view = view;
-      view.on('loadSuccess', () => events.push('loadSuccess'))
-          .on('destroyed', () => events.push('destroyed'));
-    });
+    globalThis.view = lynxViews.get('5');
+    view.on('loadSuccess', () => events.push('loadSuccess'))
+        .on('destroyed', () => events.push('destroyed'));
     0)"),
             "0");
   ASSERT_EQ(Value(Domain::kBTS, "view.viewId"), "\"5\"");
@@ -441,8 +500,7 @@ TEST_F(ProcessRuntimeTest, ReplacedContextDropsCommandsAndReobtainsViews) {
   RegisterView(7, "");
   InitializeWithInterceptor();
   ASSERT_EQ(Value(Domain::kBTS, R"(
-    globalThis.views = [];
-    interceptor.on('view.created', view => views.push(view));
+    globalThis.views = lynxViews.list();
     0)"),
             "0");
   ASSERT_EQ(Value(Domain::kBTS, "views.length"), "1");
@@ -450,8 +508,7 @@ TEST_F(ProcessRuntimeTest, ReplacedContextDropsCommandsAndReobtainsViews) {
     RunnerBlock blocked(platform_->GetTaskRunner());
     EXPECT_EQ(Value(Domain::kBTS, "views[0].sendGlobalEvent('old')"), "true");
     auto loaded = Load(R"(
-      globalThis.views = [];
-      interceptor.on('view.created', view => views.push(view));
+      globalThis.views = lynxViews.list();
     )");
     ASSERT_TRUE(loaded.success) << loaded.error;
   }
@@ -465,12 +522,12 @@ TEST_F(ProcessRuntimeTest, ReplacedContextDropsCommandsAndReobtainsViews) {
   EXPECT_EQ(Commands(), (std::vector<std::string>{"sendGlobalEvent:new[]"}));
 }
 
-TEST_F(ProcessRuntimeTest, ClosingContextDropsOnlyItsQueuedViewCommands) {
+TEST_F(ProcessRuntimeTest, OldToolRemainsLiveUntilCandidateCommits) {
   RegisterView(8, "");
   InitializeWithInterceptor();
   for (auto domain : {Domain::kBTS, Domain::kUI}) {
     ASSERT_EQ(Value(domain, R"(
-      interceptor.on('view.created', view => { globalThis.view = view; });
+      globalThis.view = lynxViews.get('8');
       0)"),
               "0");
     ASSERT_EQ(Value(domain, "view.viewId"), "\"8\"");
@@ -483,24 +540,24 @@ TEST_F(ProcessRuntimeTest, ClosingContextDropsOnlyItsQueuedViewCommands) {
   {
     RunnerBlock blocked_owner(runners_.bts);
     runtime_.LoadScript("0", "replacement.js", Collect(loaded));
-    // Close has happened, but the blocked owner cannot reach Detach yet.
+    // A queued replacement has not committed while its owner is blocked.
     blocked_platform.reset();
     Flush();
-    EXPECT_EQ(Commands(), (std::vector<std::string>{"sendGlobalEvent:ui[]"}));
+    EXPECT_EQ(Commands(), (std::vector<std::string>{"sendGlobalEvent:old[]",
+                                                    "sendGlobalEvent:ui[]"}));
   }
   ASSERT_TRUE(loaded->WaitFor(1));
   EXPECT_TRUE(loaded->Values().front().success);
 }
 
-TEST_F(ProcessRuntimeTest, ClosingContextDropsQueuedViewLifecycleCallbacks) {
+TEST_F(ProcessRuntimeTest, OldToolReceivesEventsOrderedBeforeReplacement) {
   RegisterView(9, "");
   InitializeWithInterceptor();
   ASSERT_EQ(Value(Domain::kBTS, R"(
-    interceptor.on('view.created', view => {
-      globalThis.view = view;
-      view.on('loadSuccess', () => {
-        interceptor.on('jsb.call', (event, chain) => chain.proceed());
-      });
+    interceptor.on('view.created', () => {});
+    globalThis.view = lynxViews.get('9');
+    view.on('loadSuccess', () => {
+      interceptor.on('jsb.call', (event, chain) => chain.proceed());
     });
     0)"),
             "0");
@@ -518,14 +575,14 @@ TEST_F(ProcessRuntimeTest, ClosingContextDropsQueuedViewLifecycleCallbacks) {
     OnRunner(platform_->GetTaskRunner(), [] {
       LynxViewRegistry::GetInstance().NotifyLifecycle(9, "loadSuccess");
     });
-    // Inspect the provider directly: Current would hide it through its guard.
+    // The lifecycle callback was queued before the replacement.
     runners_.bts->PostTask([provider, observed] {
       observed->set_value(provider->HasHandlers(InterceptKind::kCall));
     });
     runtime_.LoadScript("0", "replacement.js", Collect(loaded));
   }
   ASSERT_EQ(observed_future.wait_for(kTimeout), std::future_status::ready);
-  EXPECT_FALSE(observed_future.get());
+  EXPECT_TRUE(observed_future.get());
   ASSERT_TRUE(loaded->WaitFor(1));
   EXPECT_TRUE(loaded->Values().front().success);
 }
@@ -686,7 +743,7 @@ TEST_F(ProcessRuntimeTest, InvalidLoadSourcePreservesCurrentGeneration) {
                           .front()
                           .runtime_id;
   for (const auto& source :
-       {std::string(1, '\xff'), std::string(512 * 1024 + 1, ' ')}) {
+       {std::string(1, '\xff'), std::string(16 * 1024 * 1024 + 1, ' ')}) {
     auto loaded = Load(source);
     EXPECT_FALSE(loaded.success);
     EXPECT_EQ(loaded.error, "INVALID_SCRIPT_SOURCE");
@@ -698,9 +755,13 @@ TEST_F(ProcessRuntimeTest, InvalidLoadSourcePreservesCurrentGeneration) {
   auto after = Evaluate(Domain::kBTS, "keep")->Values().front();
   EXPECT_EQ(after.runtime_id, before);
   EXPECT_EQ(after.value_json, "42");
+  // Scripts above the old 512 KiB limit (up to 16 MiB) are accepted.
+  EXPECT_TRUE(Load(std::string(600 * 1024, ' ') + "globalThis.largeOk = true;")
+                  .success);
+  EXPECT_EQ(Value(Domain::kBTS, "largeOk"), "true");
 }
 
-TEST_F(ProcessRuntimeTest, FailedEntryStopsOnlySelectedDomainAndAllowsRetry) {
+TEST_F(ProcessRuntimeTest, FailedEntryPreservesSelectedToolAndAllowsRetry) {
   Initialize("");
   for (auto selected : {Domain::kBTS, Domain::kMTS, Domain::kUI}) {
     SCOPED_TRACE(HostScriptDomainName(selected));
@@ -715,9 +776,8 @@ TEST_F(ProcessRuntimeTest, FailedEntryStopsOnlySelectedDomainAndAllowsRetry) {
         "globalThis.partial = true; throw new Error('entry failed')", selected);
     EXPECT_FALSE(loaded.success);
     EXPECT_NE(loaded.error.find("entry failed"), std::string::npos);
-    EXPECT_FALSE(runtime_.IsReady(selected));
-    EXPECT_EQ(Evaluate(selected, "typeof partial")->Values().front().error,
-              "RUNTIME_NOT_RUNNING");
+    EXPECT_TRUE(runtime_.IsReady(selected));
+    EXPECT_EQ(Value(selected, "[typeof partial, keep]"), R"(["undefined",42])");
     for (size_t i = 0; i < old_ids.size(); ++i) {
       auto domain = static_cast<Domain>(i);
       if (domain == selected) continue;
@@ -733,13 +793,14 @@ TEST_F(ProcessRuntimeTest, FailedEntryStopsOnlySelectedDomainAndAllowsRetry) {
   }
 }
 
-TEST_F(ProcessRuntimeTest, FailedBindingsStopOnlySelectedDomainAndAllowRetry) {
+TEST_F(ProcessRuntimeTest, FailedBindingsPreserveSelectedToolAndAllowRetry) {
   class Binding final : public ProcessRuntime::RuntimeBindings {
    public:
     explicit Binding(const std::shared_ptr<std::atomic<bool>>& fail)
         : fail_(fail) {}
     bool Attach(base::UnsafeWeakPtr<runtime::js::Runtime>,
-                fml::RefPtr<fml::TaskRunner>, ProcessRuntime::Guard) override {
+                fml::RefPtr<fml::TaskRunner>,
+                ProcessRuntime::RealmAccess) override {
       return !fail_->load();
     }
 
@@ -765,9 +826,8 @@ TEST_F(ProcessRuntimeTest, FailedBindingsStopOnlySelectedDomainAndAllowRetry) {
     auto loaded = Load("42", selected);
     EXPECT_FALSE(loaded.success);
     EXPECT_EQ(loaded.error, "RUNTIME_BINDINGS_ATTACH_FAILED");
-    EXPECT_FALSE(runtime_.IsReady(selected));
-    EXPECT_EQ(Evaluate(selected, "keep")->Values().front().error,
-              "RUNTIME_NOT_RUNNING");
+    EXPECT_TRUE(runtime_.IsReady(selected));
+    EXPECT_EQ(Value(selected, "keep"), "42");
     for (size_t i = 0; i < old_ids.size(); ++i) {
       auto domain = static_cast<Domain>(i);
       if (domain == selected) continue;
@@ -860,8 +920,7 @@ TEST_F(ProcessRuntimeTest, DebugDisableDuringReplacementPreventsRestart) {
   EXPECT_EQ(loaded->Values().front().error, "HSR_DEBUG_DISABLED");
   tasm::DevToolLifecycle::GetInstance().SyncStateFromPlatform(
       tasm::DevToolState::ENABLED);
-  EXPECT_EQ(Evaluate(Domain::kBTS, "1")->Values().front().error,
-            "RUNTIME_NOT_RUNNING");
+  EXPECT_EQ(Value(Domain::kBTS, "1"), "1");
 }
 
 TEST_F(ProcessRuntimeTest,
@@ -904,6 +963,216 @@ TEST_F(ProcessRuntimeTest, ExplicitShutdownDiscardsLoadConfiguration) {
   EXPECT_EQ(Load("42").error, "RUNTIME_NOT_RUNNING");
   Initialize("");
   EXPECT_TRUE(Load("42").success);
+}
+
+TEST_F(ProcessRuntimeTest, FrameworkViewsAndLynxViewsContract) {
+  InitializeWithInterceptor();
+  auto session_queries = std::make_shared<std::atomic<int>>(0);
+  RegisterView(101, "https://example.com/v101", 501, session_queries);
+  OnRunner(platform_->GetTaskRunner(), [] {
+    for (int i = 0; i < 260; ++i) {
+      LynxViewRegistry::GetInstance().NotifyLifecycle(101, "pageUpdate", 0, "");
+    }
+    LynxViewRegistry::GetInstance().NotifyLifecycle(101, "error", 404, "boom");
+  });
+  OnRunner(runners_.bts, [] {});
+  // Background view.created and lifecycle events must not query sessionId.
+  EXPECT_EQ(session_queries->load(), 0);
+
+  ASSERT_TRUE(Load("globalThis.tag = 'tool-1';").success);
+  // list() returns lightweight summaries by default; get() includes lifecycle
+  // by default and supports includeLifecycle / lifecycleLimit options.
+  EXPECT_EQ(
+      Value(Domain::kBTS,
+            "(() => {"
+            "const l = lynxViews.list();"
+            "const byId = lynxViews.get('101');"
+            "const bySid = lynxViews.getByDebugRouterSessionId(501);"
+            "const fwSummary = hsrFramework.views.list();"
+            "const fwFull = hsrFramework.views.list({includeLifecycle: true});"
+            "const oneFull = hsrFramework.views.get('101');"
+            "const oneSummary = hsrFramework.views.get('101', "
+            "{includeLifecycle: false});"
+            "const oneTail = hsrFramework.views.get('101', {lifecycleLimit: "
+            "3});"
+            "const sidTail = hsrFramework.views.getByDebugRouterSessionId(501, "
+            "{lifecycleLimit: 2});"
+            "const counts = hsrFramework.views.count();"
+            "return [l.length, byId && byId.viewId, bySid && "
+            "bySid.debugRouterSessionId, fwSummary.length, "
+            "('lifecycle' in fwSummary[0]), fwSummary[0].lifecycleCount, "
+            "fwFull[0].lifecycle.length, oneFull.lifecycle.length, "
+            "('lifecycle' in oneSummary), oneTail.lifecycle.length, "
+            "oneTail.lifecycle[2].name, sidTail.lifecycle.length, "
+            "fwSummary[0].lastError.code, fwSummary[0].lastError.message, "
+            "counts.live, counts.destroyed];"
+            "})()"),
+      "[1,\"101\",501,1,false,256,256,256,false,3,\"error\",2,404,\"boom\",1,"
+      "0]");
+
+  // Pending-archive window: unregister on platform while BTS event is blocked.
+  {
+    RunnerBlock block_bts(runners_.bts);
+    OnRunner(platform_->GetTaskRunner(),
+             [] { LynxViewRegistry::GetInstance().Unregister(101); });
+    block_bts.Release();
+  }
+  OnRunner(runners_.bts, [] {});
+
+  // Replace Tool and verify Framework View history survives LoadScript.
+  ASSERT_TRUE(Load("globalThis.tag = 'tool-2';").success);
+  EXPECT_EQ(
+      Value(Domain::kBTS,
+            "(() => {"
+            "const live = hsrFramework.views.list();"
+            "const all = hsrFramework.views.list({includeDestroyed: true});"
+            "const bySid = hsrFramework.views.getByDebugRouterSessionId(501, "
+            "{includeLifecycle: false});"
+            "const counts = hsrFramework.views.count();"
+            "return [live.length, all.length, all[0].viewId, all[0].available, "
+            "all[0].url, all[0].debugRouterSessionId, ('lifecycle' in all[0]), "
+            "bySid && bySid.viewId, bySid && bySid.lastError.code, "
+            "('lifecycle' in bySid), counts.live, counts.destroyed];"
+            "})()"),
+      "[0,1,\"101\",false,\"https://example.com/v101\",501,false,\"101\",404,"
+      "false,0,1]");
+
+  // Destroyed ring buffer is bounded at 1024 entries and list({limit}) returns
+  // only the latest entries in ascending seq order.
+  OnRunner(platform_->GetTaskRunner(), [this] {
+    for (int id = 200; id < 1230; ++id) {
+      LynxViewRegistry::GetInstance().Register(
+          id, std::make_shared<FakeLynxView>(commands_),
+          {{"url", EncodeJsonString("https://example.com/v")}});
+      LynxViewRegistry::GetInstance().Unregister(id);
+    }
+  });
+  OnRunner(runners_.bts, [] {});
+  EXPECT_EQ(
+      Value(Domain::kBTS,
+            "(() => {"
+            "const counts = hsrFramework.views.count();"
+            "const latest = hsrFramework.views.list({includeDestroyed: true, "
+            "limit: 3});"
+            "const empty = hsrFramework.views.list({includeDestroyed: true, "
+            "limit: 0});"
+            "const evicted = hsrFramework.views.get('101');"
+            "const kept = hsrFramework.views.get('1229', {includeLifecycle: "
+            "false});"
+            "return [counts.live, counts.destroyed, latest.map(v => v.viewId), "
+            "empty.length, evicted === null, kept && kept.viewId];"
+            "})()"),
+      "[0,1024,[\"1227\",\"1228\",\"1229\"],0,true,\"1229\"]");
+}
+
+TEST_F(ProcessRuntimeTest, ViewCreatedDoesNotReplayAndIsolatesHandlerErrors) {
+  InitializeWithInterceptor();
+  RegisterView(301, "https://example.com/existing");
+  OnRunner(runners_.bts, [] {});
+
+  ASSERT_TRUE(Load(R"(
+    globalThis.seen = [];
+    globalThis.thirdArgRejected = false;
+    try {
+      interceptor.on('view.created', () => {}, { replay: false });
+    } catch (e) {
+      globalThis.thirdArgRejected = e instanceof TypeError;
+    }
+    interceptor.on('view.created', () => { throw Error('first-failed'); });
+    interceptor.on('view.created', (v, secondArg) => {
+      seen.push('h1:' + v.viewId + ':' + typeof secondArg);
+    });
+    interceptor.on('view.created', (v) => {
+      seen.push('h2:' + v.viewId);
+    });
+  )")
+                  .success);
+  OnRunner(runners_.bts, [] {});
+  EXPECT_EQ(Value(Domain::kBTS, "[thirdArgRejected, seen]"), "[true,[]]");
+
+  RegisterView(302, "https://example.com/new");
+  OnRunner(runners_.bts, [] {});
+  EXPECT_EQ(Value(Domain::kBTS, "seen"), "[\"h1:302:undefined\",\"h2:302\"]");
+}
+
+TEST_F(ProcessRuntimeTest, ReadyCallbackRunsAfterCommitToolActivatesBootstrap) {
+  Interceptor::RegisterView(401);
+  std::atomic<bool> saw_resource_handler_in_ready{false};
+  auto ready = std::make_shared<Results>();
+  ASSERT_TRUE(runtime_.Initialize(
+      runners_,
+      [ready, &saw_resource_handler_in_ready](Result result) {
+        if (result.domain == "ui" && result.success) {
+          saw_resource_handler_in_ready.store(
+              Interceptor::HasResourceFetchHandler(401));
+        }
+        ready->Add(std::move(result));
+      },
+      &HostScriptInterceptorBindings::Create,
+      "if (hsrFramework.domain === 'ui') {"
+      "  interceptor.on('resource.fetch', (e, c) => c.proceed());"
+      "}"));
+  ASSERT_TRUE(ready->WaitFor(3));
+  EXPECT_TRUE(saw_resource_handler_in_ready.load());
+  Interceptor::DestroyView(401);
+}
+
+TEST_F(ProcessRuntimeTest,
+       DebugDisableStopsActiveInterceptorsAndQueuedCommands) {
+  InitializeWithInterceptor();
+  RegisterView(501, "https://example.com/v501");
+  Interceptor::RegisterView(501);
+  ASSERT_TRUE(Load("interceptor.on('resource.fetch', (e, c) => "
+                   "c.proceed({url: 'https://example.com/mocked'}));",
+                   Domain::kUI)
+                  .success);
+  ASSERT_TRUE(
+      Load("globalThis.v = lynxViews.get('501');", Domain::kBTS).success);
+
+  {
+    RunnerBlock block_platform(platform_->GetTaskRunner());
+    EXPECT_EQ(Value(Domain::kBTS, "v.loadURL('https://example.com/queued')"),
+              "true");
+    tasm::DevToolLifecycle::GetInstance().SyncStateFromPlatform(
+        tasm::DevToolState::ATTACHED);
+    block_platform.Release();
+  }
+  Flush();
+  EXPECT_TRUE(Commands().empty());
+
+  InterceptResult res;
+  OnRunner(runners_.ui, [&] {
+    res = Interceptor::DispatchResourceFetch(501, "https://example.com/orig",
+                                             "lazyBundle");
+  });
+  EXPECT_FALSE(res.patch.IsTable());
+  EXPECT_FALSE(res.mock.IsTable());
+  Interceptor::DestroyView(501);
+}
+
+TEST_F(ProcessRuntimeTest, ProviderGenerationAdvancesAcrossToolReplacement) {
+  InitializeWithInterceptor();
+  ASSERT_TRUE(Load("interceptor.on('jsb.callback', (e, c) => c.proceed());",
+                   Domain::kBTS)
+                  .success);
+  uint64_t gen1 = 0;
+  OnRunner(runners_.bts, [&] {
+    auto p = Interceptor::Current({InterceptKind::kCallback}, Domain::kBTS);
+    ASSERT_NE(p, nullptr);
+    gen1 = p->Generation();
+  });
+  ASSERT_TRUE(Load("interceptor.on('jsb.callback', (e, c) => c.proceed());",
+                   Domain::kBTS)
+                  .success);
+  uint64_t gen2 = 0;
+  OnRunner(runners_.bts, [&] {
+    auto p = Interceptor::Current({InterceptKind::kCallback}, Domain::kBTS);
+    ASSERT_NE(p, nullptr);
+    gen2 = p->Generation();
+  });
+  EXPECT_NE(gen1, 0u);
+  EXPECT_NE(gen2, 0u);
+  EXPECT_NE(gen1, gen2);
 }
 
 }  // namespace

@@ -7,6 +7,8 @@
 #include <algorithm>
 #include <utility>
 
+#include "core/shell/host_script/runtime/host_script_constants.h"
+
 namespace lynx {
 namespace shell {
 
@@ -21,13 +23,16 @@ void LynxViewRegistry::SetUIRunner(fml::RefPtr<fml::TaskRunner> runner) {
   ui_runner_ = std::move(runner);
 }
 
-bool LynxViewRegistry::Register(base::LynxEntityId view,
-                                std::shared_ptr<LynxViewRefProxy> proxy,
-                                std::string url) {
+bool LynxViewRegistry::Register(
+    base::LynxEntityId view, std::shared_ptr<LynxViewRefProxy> proxy,
+    std::unordered_map<std::string, std::string> initial_properties) {
   if (view < 0 || !proxy) return false;
   {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (!views_.emplace(view, Record{std::move(proxy), std::move(url)}).second)
+    if (!views_
+             .emplace(view,
+                      Record{std::move(proxy), std::move(initial_properties)})
+             .second)
       return false;
   }
   // Inserted before broadcasting, so a concurrent List() either includes the
@@ -49,10 +54,13 @@ void LynxViewRegistry::Unregister(base::LynxEntityId view) {
   Broadcast({LynxViewEvent::Type::kDestroyed, view});
 }
 
-void LynxViewRegistry::UpdateUrl(base::LynxEntityId view, std::string url) {
+void LynxViewRegistry::SetProperty(base::LynxEntityId view, std::string key,
+                                   std::string value_json) {
   std::lock_guard<std::mutex> lock(mutex_);
-  if (auto found = views_.find(view); found != views_.end())
-    found->second.url = std::move(url);
+  if (auto found = views_.find(view); found != views_.end()) {
+    found->second.properties.insert_or_assign(std::move(key),
+                                              std::move(value_json));
+  }
 }
 
 void LynxViewRegistry::NotifyLifecycle(base::LynxEntityId view,
@@ -68,44 +76,61 @@ bool LynxViewRegistry::IsRegistered(base::LynxEntityId view) const {
   return views_.count(view) != 0;
 }
 
-std::string LynxViewRegistry::Url(base::LynxEntityId view) const {
-  std::lock_guard<std::mutex> lock(mutex_);
-  auto found = views_.find(view);
-  return found == views_.end() ? std::string() : found->second.url;
+std::optional<std::string> LynxViewRegistry::Query(
+    base::LynxEntityId view, const std::string& key) const {
+  std::shared_ptr<LynxViewRefProxy> proxy;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto found = views_.find(view);
+    if (found == views_.end()) return std::nullopt;
+    auto cached = found->second.properties.find(key);
+    if (cached != found->second.properties.end()) return cached->second;
+    proxy = found->second.proxy;
+  }
+  return proxy ? proxy->Query(key) : std::nullopt;
 }
 
 std::vector<LynxViewRegistry::Entry> LynxViewRegistry::List() const {
   std::lock_guard<std::mutex> lock(mutex_);
   std::vector<Entry> entries;
   entries.reserve(views_.size());
-  for (const auto& [view, record] : views_)
-    entries.push_back({view, record.url});
+  for (const auto& [view, record] : views_) entries.push_back({view});
   // Replay in creation order; engine identities increase monotonically.
   std::sort(entries.begin(), entries.end(),
             [](const Entry& a, const Entry& b) { return a.view < b.view; });
   return entries;
 }
 
-bool LynxViewRegistry::Post(base::LynxEntityId view, Command command,
-                            Guard guard) {
+bool LynxViewRegistry::PostCommand(base::LynxEntityId view, std::string op,
+                                   ViewCommandPayload payload, Guard guard,
+                                   LynxViewRefProxy::CommandCallback callback) {
   fml::RefPtr<fml::TaskRunner> runner;
   {
     std::lock_guard<std::mutex> lock(mutex_);
     if (!ui_runner_ || !views_.count(view)) return false;
     runner = ui_runner_;
   }
-  runner->PostTask(
-      [this, view, command = std::move(command), guard = std::move(guard)] {
-        if (guard && !guard()) return;
-        std::shared_ptr<LynxViewRefProxy> proxy;
-        {
-          std::lock_guard<std::mutex> lock(mutex_);
-          auto found = views_.find(view);
-          if (found == views_.end()) return;
-          proxy = found->second.proxy;
-        }
-        command(*proxy);
-      });
+  runner->PostTask([this, view, op = std::move(op),
+                    payload = std::move(payload), guard = std::move(guard),
+                    callback = std::move(callback)]() mutable {
+    if (guard && !guard()) {
+      if (callback) callback(kHostScriptErrInvalidState, std::nullopt);
+      return;
+    }
+    std::shared_ptr<LynxViewRefProxy> proxy;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      auto found = views_.find(view);
+      if (found == views_.end()) {
+        if (callback) callback(kHostScriptErrInvalidState, std::nullopt);
+        return;
+      }
+      proxy = found->second.proxy;
+    }
+    if (!proxy->DispatchCommand(op, std::move(payload), callback) && callback) {
+      callback(kHostScriptErrUnsupportedCommand, std::nullopt);
+    }
+  });
   return true;
 }
 

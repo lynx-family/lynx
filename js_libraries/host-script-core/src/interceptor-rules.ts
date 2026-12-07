@@ -1,0 +1,373 @@
+// Copyright 2026 The Lynx Authors. All rights reserved.
+// Licensed under the Apache License Version 2.0 that can be found in the
+// LICENSE file in the root directory of this source tree.
+
+import type { Intrinsics } from './intrinsics.js';
+import { InterceptKind, InterceptKindNames } from './protocol.js';
+import type { HostScriptDomain } from './protocol.js';
+
+export function isJsbKind(kind: number): boolean {
+  return (
+    kind === InterceptKind.JsbResolveModule ||
+    kind === InterceptKind.JsbCall ||
+    kind === InterceptKind.JsbResult ||
+    kind === InterceptKind.JsbCallback
+  );
+}
+
+export function supportsNext(kind: number): boolean {
+  return kind !== InterceptKind.ViewCreated;
+}
+
+export function accepts(domain: HostScriptDomain, kind: number): boolean {
+  if (kind === InterceptKind.ViewCreated) return true;
+  if (domain === 'ui') {
+    return (
+      kind === InterceptKind.ViewCreate ||
+      kind === InterceptKind.ViewLoadTemplate ||
+      kind === InterceptKind.ViewUpdateMetaData ||
+      kind === InterceptKind.ViewUpdateViewport ||
+      kind === InterceptKind.ResourceFetch
+    );
+  }
+  if (domain === 'bts') {
+    return isJsbKind(kind);
+  }
+  return false;
+}
+
+export function hasRequest(kind: number): boolean {
+  return (
+    kind === InterceptKind.ViewCreate ||
+    kind === InterceptKind.ViewLoadTemplate ||
+    kind === InterceptKind.ViewUpdateMetaData ||
+    kind === InterceptKind.ViewUpdateViewport ||
+    kind === InterceptKind.ResourceFetch
+  );
+}
+
+export function findKind(name: string): number {
+  for (let i = 0; i < InterceptKindNames.length; i++) {
+    if (InterceptKindNames[i] === name) return i;
+  }
+  return -1;
+}
+
+// Pure decision builders live independently of provider lifetime so saved
+// references (e.g. `const p = chain.proceed`) outlive Uninstall().
+export function makeProceed(
+  payload?: unknown
+): { action: string; payload: unknown } {
+  return { action: 'proceed', payload: payload === undefined ? {} : payload };
+}
+
+export function makeMock(
+  payload?: unknown
+): { action: string; payload: unknown } {
+  return { action: 'mock', payload: payload === undefined ? {} : payload };
+}
+
+export function makeNext(
+  payload?: unknown
+): { action: string; payload: unknown } {
+  return { action: 'next', payload: payload === undefined ? {} : payload };
+}
+
+export function createChainCache(
+  intrinsics: Intrinsics
+): (kind: number) => Record<string, unknown> {
+  const withNext = intrinsics.ObjectFreeze({
+    proceed: makeProceed,
+    mock: makeMock,
+    next: makeNext,
+  });
+  const withoutNext = intrinsics.ObjectFreeze({
+    proceed: makeProceed,
+    mock: makeMock,
+  });
+  return (kind: number): Record<string, unknown> =>
+    supportsNext(kind) ? withNext : withoutNext;
+}
+
+export function validateOnArgs(
+  intrinsics: Intrinsics,
+  args: unknown[]
+): { name: string; fn: Function } {
+  if (
+    args.length !== 2 ||
+    typeof args[0] !== 'string' ||
+    typeof args[1] !== 'function'
+  ) {
+    throw new intrinsics.TypeError(
+      'interceptor.on expects an event name and callback'
+    );
+  }
+  return { name: args[0], fn: args[1] as Function };
+}
+
+export interface InterceptorValidator {
+  validPatch(
+    kind: number,
+    patch: unknown,
+    original: Record<string, unknown>
+  ): Record<string, unknown> | null;
+  validResourceMock(mock: unknown): boolean;
+  validModuleMock(mock: unknown): boolean;
+  validMockCallback(cb: unknown, indices: unknown, seen: Set<number>): boolean;
+  validCallMock<T>(
+    mock: unknown,
+    event: Record<string, unknown>,
+    extractAsync: (item: unknown) => T | null
+  ): {
+    cleaned: Record<string, unknown>;
+    asyncItems: T[];
+    seen: Set<number>;
+  } | null;
+}
+
+export function createInterceptorValidator(
+  intrinsics: Intrinsics
+): InterceptorValidator {
+  const isData = (val: unknown): boolean =>
+    val === null || intrinsics.isPlainObject(val);
+
+  const isInteger = (val: unknown, min: number, max: number): boolean => {
+    return (
+      typeof val === 'number' &&
+      intrinsics.NumberIsFinite(val) &&
+      val >= min &&
+      val <= max &&
+      intrinsics.MathFloor(val) === val
+    );
+  };
+
+  const isPositive = (val: unknown): boolean => {
+    return typeof val === 'number' && intrinsics.NumberIsFinite(val) && val > 0;
+  };
+
+  const isMeasureSpec = (val: unknown): boolean => {
+    if (!isInteger(val, -2147483648, 2147483647)) return false;
+    return ((val as number) | 0) >>> 30 !== 3;
+  };
+
+  const validSize = (val: unknown, measureSpec: boolean): boolean => {
+    if (!intrinsics.isPlainObject(val)) return false;
+    if (intrinsics.ObjectKeys(val).length !== 2) return false;
+    return measureSpec
+      ? isMeasureSpec(val.width) && isMeasureSpec(val.height)
+      : isInteger(val.width, 1, 2147483647) &&
+          isInteger(val.height, 1, 2147483647);
+  };
+
+  const validStringRecord = (val: unknown): boolean => {
+    if (!intrinsics.isPlainObject(val)) return false;
+    const keys = intrinsics.ObjectKeys(val);
+    for (let i = 0; i < keys.length; i++) {
+      if (typeof val[keys[i]] !== 'string') return false;
+    }
+    return true;
+  };
+
+  const validCreateField = (
+    key: string,
+    val: unknown,
+    original: Record<string, unknown>
+  ): boolean => {
+    if (key === 'threadStrategy') return isInteger(val, 0, 3);
+    if (
+      key === 'enableJSRuntime' ||
+      key === 'enableAirStrictMode' ||
+      key === 'enableMTSModule' ||
+      key === 'forceDarkAllowed'
+    ) {
+      return typeof val === 'boolean';
+    }
+    if (key === 'presetMeasuredSpec') return validSize(val, true);
+    if (key === 'screenSize') return validSize(val, false);
+    if (key === 'density' || key === 'fontScale') return isPositive(val);
+    if (key === 'lynxViewConfig') return validStringRecord(val);
+    if (key === 'deviceScreenSize')
+      return intrinsics.deepEqual(val, original[key]);
+    return false;
+  };
+
+  const validPatchField = (
+    kind: number,
+    key: string,
+    val: unknown,
+    original: Record<string, unknown>
+  ): boolean => {
+    switch (kind) {
+      case InterceptKind.ViewLoadTemplate:
+        if (key === 'url') return typeof val === 'string' && val.length > 0;
+        if (key === 'initialData' || key === 'globalProps') return isData(val);
+        if (key === 'source' && intrinsics.isPlainObject(val)) {
+          const tag = val.kind;
+          if (typeof tag !== 'string') return false;
+          const keys = intrinsics.ObjectKeys(val);
+          const bytesLen = intrinsics.getArrayBufferByteLength(val.bytes);
+          return (
+            (tag === 'url' && keys.length === 1) ||
+            (tag === 'bytes' &&
+              keys.length === 2 &&
+              bytesLen !== null &&
+              bytesLen > 0) ||
+            intrinsics.deepEqual(val, original.source)
+          );
+        }
+        return false;
+      case InterceptKind.ViewUpdateMetaData:
+        return (key === 'updateData' || key === 'globalProps') && isData(val);
+      case InterceptKind.JsbCall: {
+        if (key === 'context') return true;
+        if (key === 'method') return typeof val === 'string' && val.length > 0;
+        const origArgs = original.args;
+        if (
+          key !== 'args' ||
+          !intrinsics.ArrayIsArray(val) ||
+          !intrinsics.ArrayIsArray(origArgs) ||
+          val.length !== origArgs.length
+        ) {
+          return false;
+        }
+        for (const field of ['callbackIndices', 'opaqueIndices']) {
+          const indices = original[field];
+          if (!intrinsics.ArrayIsArray(indices)) continue;
+          for (let i = 0; i < indices.length; i++) {
+            const idx = indices[i] as number;
+            if (!intrinsics.deepEqual(val[idx], origArgs[idx])) return false;
+          }
+        }
+        return true;
+      }
+      case InterceptKind.JsbResult:
+        return key === 'value';
+      case InterceptKind.JsbCallback:
+        return key === 'args' && intrinsics.ArrayIsArray(val);
+      case InterceptKind.ViewCreate:
+        return validCreateField(key, val, original);
+      case InterceptKind.ViewUpdateViewport:
+        return (key === 'width' || key === 'height') && isMeasureSpec(val);
+      case InterceptKind.ResourceFetch:
+        return key === 'url' && typeof val === 'string' && val.length > 0;
+      default:
+        return false;
+    }
+  };
+
+  const validPatch = (
+    kind: number,
+    patch: unknown,
+    original: Record<string, unknown>
+  ): Record<string, unknown> | null => {
+    if (!intrinsics.isPlainObject(patch)) return null;
+    const keys = intrinsics.ObjectKeys(patch);
+    const cleaned: Record<string, unknown> = {};
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i];
+      const v = patch[k];
+      if (kind !== InterceptKind.JsbResult && v === undefined) continue;
+      if (!validPatchField(kind, k, v, original)) return null;
+      cleaned[k] = v;
+    }
+    return cleaned;
+  };
+
+  const validResourceMock = (mock: unknown): boolean => {
+    if (!intrinsics.isPlainObject(mock)) return false;
+    if (intrinsics.ObjectKeys(mock).length !== 1) return false;
+    const len = intrinsics.getArrayBufferByteLength(mock.bytes);
+    return len !== null && len > 0;
+  };
+
+  const validModuleMock = (mock: unknown): boolean => {
+    if (!intrinsics.isPlainObject(mock)) return false;
+    if (intrinsics.ObjectKeys(mock).length !== 1) return false;
+    const methods = mock.methods;
+    if (!intrinsics.ArrayIsArray(methods) || methods.length === 0) return false;
+    for (let i = 0; i < methods.length; i++) {
+      if (
+        typeof methods[i] !== 'string' ||
+        (methods[i] as string).length === 0
+      ) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  const validMockCallback = (
+    cb: unknown,
+    indices: unknown,
+    seen: Set<number>
+  ): boolean => {
+    if (!intrinsics.isPlainObject(cb)) return false;
+    if (
+      intrinsics.ObjectKeys(cb).length !== 2 ||
+      !intrinsics.ArrayIsArray(cb.args)
+    ) {
+      return false;
+    }
+    if (!intrinsics.ArrayIsArray(indices)) return false;
+    let found = false;
+    for (let j = 0; j < indices.length; j++) {
+      if (intrinsics.deepEqual(cb.argumentIndex, indices[j])) {
+        found = true;
+        break;
+      }
+    }
+    if (!found) return false;
+    const idx = cb.argumentIndex as number;
+    if (seen.has(idx)) return false;
+    seen.add(idx);
+    return true;
+  };
+
+  const validCallMock = <T>(
+    mock: unknown,
+    event: Record<string, unknown>,
+    extractAsync: (item: unknown) => T | null
+  ): {
+    cleaned: Record<string, unknown>;
+    asyncItems: T[];
+    seen: Set<number>;
+  } | null => {
+    if (!intrinsics.isPlainObject(mock)) return null;
+    const keys = intrinsics.ObjectKeys(mock);
+    for (let i = 0; i < keys.length; i++) {
+      if (keys[i] !== 'returnValue' && keys[i] !== 'callbacks') return null;
+    }
+    const cleaned: Record<string, unknown> = {};
+    if (intrinsics.HasOwn(mock, 'returnValue')) {
+      cleaned.returnValue = mock.returnValue;
+    }
+    const asyncItems: T[] = [];
+    const seen = new intrinsics.Set<number>();
+    if (intrinsics.HasOwn(mock, 'callbacks')) {
+      const cbs = mock.callbacks;
+      if (!intrinsics.ArrayIsArray(cbs)) return null;
+      const immediate: unknown[] = [];
+      for (let i = 0; i < cbs.length; i++) {
+        const item = cbs[i];
+        const asyncItem = extractAsync(item);
+        if (asyncItem !== null) {
+          asyncItems.push(asyncItem);
+        } else {
+          if (!validMockCallback(item, event.callbackIndices, seen))
+            return null;
+          immediate.push(item);
+        }
+      }
+      cleaned.callbacks = immediate;
+    }
+    return { cleaned, asyncItems, seen };
+  };
+
+  return {
+    validPatch,
+    validResourceMock,
+    validModuleMock,
+    validMockCallback,
+    validCallMock,
+  };
+}

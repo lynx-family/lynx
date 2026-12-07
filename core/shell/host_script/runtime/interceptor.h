@@ -5,6 +5,7 @@
 #ifndef CORE_SHELL_HOST_SCRIPT_RUNTIME_INTERCEPTOR_H_
 #define CORE_SHELL_HOST_SCRIPT_RUNTIME_INTERCEPTOR_H_
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <initializer_list>
@@ -58,12 +59,17 @@ class LYNX_EXPORT Interceptor {
   virtual InterceptResult Dispatch(InterceptKind kind,
                                    const lepus::Value& event) = 0;
   virtual void ReportError(const std::string& message) = 0;
+  // Monotonic script-generation identifier for providers that hot-replace
+  // tools.
+  virtual uint64_t Generation() const { return 0; }
+  // Invoked when the last native render registration for `view` disappears.
+  virtual void OnViewDestroyed(base::LynxEntityId view) {}
 
-  // One provider per domain on its owning thread. Domains may share a thread.
-  // Call sites must name the execution domain; platform entries default to UI.
+  // Each domain may attach one active provider. Call sites must name the
+  // execution domain; platform entries default to UI.
   static bool Attach(const std::shared_ptr<Interceptor>& provider,
                      Domain domain = Domain::kUI);
-  virtual bool IsAttached() const { return attached_; }
+  bool IsAttached() const { return attached_.load(std::memory_order_acquire); }
   static void Detach(const Interceptor* provider);
   // Select one provider for a call with multiple observation stages. Report
   // missing coverage at most once, using the first registered stage.
@@ -95,7 +101,7 @@ class LYNX_EXPORT Interceptor {
   static const char* Name(InterceptKind kind);
 
  private:
-  bool attached_ = false;
+  std::atomic<bool> attached_{false};
 };
 
 }  // namespace lynx::shell
