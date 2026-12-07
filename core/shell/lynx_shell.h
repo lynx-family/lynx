@@ -530,6 +530,7 @@ class LynxShell {
 
   void PublishLogContextIfReady();
 
+  void BindWhiteBoardEngineActor();
   void BuildLynxEngine(
       std::unique_ptr<TasmPlatformInvoker> tasm_platform_invoker,
       std::unique_ptr<lynx::tasm::LayoutCtxPlatformImpl>
