@@ -1350,8 +1350,18 @@ void EditableView::setSelectionRange(const LynxModuleValues& args,
 
 void EditableView::getValue(const LynxModuleValues&,
                             const LynxUIMethodCallback& callback) {
-  auto str = GetTextEditingValue().GetText();
-  callback(LynxUIMethodResult::kSuccess, clay::Value(str));
+  const auto& value = GetTextEditingValue();
+  const auto& selection = value.selection();
+  const bool focused = IsFocused();
+  const int selection_start =
+      focused ? static_cast<int>(selection.start()) : -1;
+  const int selection_end = focused ? static_cast<int>(selection.end()) : -1;
+  clay::Value::Map result;
+  result.emplace("value", clay::Value(value.GetText()));
+  result.emplace("selectionStart", clay::Value(selection_start));
+  result.emplace("selectionEnd", clay::Value(selection_end));
+  result.emplace("isComposing", clay::Value(value.composing()));
+  callback(LynxUIMethodResult::kSuccess, clay::Value(std::move(result)));
 }
 
 bool EditableView::ApplyHotKey(const KeyEvent* key_event) {
