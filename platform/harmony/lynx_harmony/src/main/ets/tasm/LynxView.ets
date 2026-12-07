@@ -505,7 +505,7 @@ export struct LynxView {
     if (!this.templateRenderer) {
       return;
     }
-    this.templateRenderer.reset(uiDelegate, this.perfController);
+    this.templateRenderer.reset(uiDelegate, this.perfController, this.context);
     if (this.platformConfig) {
       this.templateRenderer.setPlatformConfig(this.platformConfig);
     }

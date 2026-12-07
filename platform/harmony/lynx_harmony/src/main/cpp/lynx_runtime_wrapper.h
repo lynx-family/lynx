@@ -134,6 +134,10 @@ class LynxRuntimeWrapper : public devtool::LynxDevToolProxy {
     return runtime_proxy_;
   }
 
+  std::shared_ptr<LynxResourceLoaderHarmony> GetResourceLoader() {
+    return resource_loader_.lock();
+  }
+
   void SetAttached(bool is_attached);
   void AddLifecycleListener(
       std::unique_ptr<runtime::RuntimeLifecycleListenerDelegate> delegate);
@@ -164,6 +168,7 @@ class LynxRuntimeWrapper : public devtool::LynxDevToolProxy {
   std::unique_ptr<shell::BTSRuntimeStandalone> runtime_standalone_;
   std::shared_ptr<shell::LynxBTSRuntimeProxyImpl> runtime_proxy_;
   std::weak_ptr<runtime::js::LynxModuleManager> module_manager_;
+  std::weak_ptr<LynxResourceLoaderHarmony> resource_loader_;
   bool is_attached_{false};
   devtool::LynxInspectorOwner* inspector_owner_ = nullptr;
   std::unordered_map<int32_t, napi_ref> session_storage_callback_refs_;

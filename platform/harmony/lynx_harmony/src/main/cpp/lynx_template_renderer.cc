@@ -209,6 +209,9 @@ LynxTemplateRenderer::~LynxTemplateRenderer() {
     static_cast<LynxResourceLoaderHarmony*>(resource_loader_.get())
         ->DeleteRef();
   }
+  if (auto runtime_loader = runtime_resource_loader_.lock()) {
+    runtime_loader->SetLynxContext(env_, nullptr);
+  }
   for (auto& it : session_storage_callback_refs_) {
     napi_delete_reference(env_, it.second);
   }
@@ -1275,8 +1278,8 @@ napi_value LynxTemplateRenderer::NativeAttach(napi_env env,
 napi_value LynxTemplateRenderer::NativeReset(napi_env env,
                                              napi_callback_info info) {
   napi_value js_this;
-  size_t argc = 25;
-  napi_value args[25] = {nullptr};
+  size_t argc = 26;
+  napi_value args[26] = {nullptr};
   napi_get_cb_info(env, info, &argc, args, &js_this, nullptr);
 
   // UIDelegate
@@ -1387,12 +1390,29 @@ napi_value LynxTemplateRenderer::NativeReset(napi_env env,
     napi_get_value_bool(env, args[24], &debuggable);
   }
 
+  napi_value lynx_context = nullptr;
+  if (argc > 25) {
+    lynx_context = args[25];
+  }
+
   LynxTemplateRenderer* obj = nullptr;
   napi_status status =
       napi_unwrap(env, js_this, reinterpret_cast<void**>(&obj));
   if (!CheckNapiUnwrapObject(status, obj,
                              "LynxTemplateRenderer NativeReset failed")) {
     return nullptr;
+  }
+
+  resource_loader->SetLynxContext(env, lynx_context);
+  if (auto old_runtime_loader = obj->runtime_resource_loader_.lock()) {
+    old_runtime_loader->SetLynxContext(env, nullptr);
+  }
+  obj->runtime_resource_loader_.reset();
+  if (runtime_wrapper != nullptr) {
+    if (auto runtime_resource_loader = runtime_wrapper->GetResourceLoader()) {
+      runtime_resource_loader->SetLynxContext(env, lynx_context);
+      obj->runtime_resource_loader_ = runtime_resource_loader;
+    }
   }
 
   napi_value devtool_param[1];
