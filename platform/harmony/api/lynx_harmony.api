@@ -908,7 +908,7 @@ export type BehaviorRegistryMap = Map<string, Behavior> {
 }
 
 export class BehaviorArgs {
-  constructor(uiContext: UIContext, behaviors: BehaviorRegistryMap);
+  constructor(uiContext: UIContext, behaviors: BehaviorRegistryMap, genericResourceFetcher: LynxGenericResourceFetcher);
   createFactory(): BehaviorFactory;
   uiContext: UIContext;
 }
