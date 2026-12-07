@@ -27,6 +27,9 @@ class VSyncObserver {
  public:
   VSyncObserver(lynx_vsync_observer_t* c_observer) : c_observer_(c_observer) {}
   virtual ~VSyncObserver() = default;
+  lynx_frame_tick_work_t GetCurrentFrameTickWork() {
+    return lynx_vsync_observer_get_current_frame_tick_work(c_observer_);
+  }
 
   /**
    * @apidoc
@@ -127,7 +130,7 @@ class VSyncObserver {
                                             int64_t frame_end_time) {
     auto* callback =
         reinterpret_cast<std::function<void(int64_t, int64_t)>*>(user_data);
-    if (frame_start_time == 0 || frame_end_time == 0) {
+    if (frame_start_time == 0 && frame_end_time == 0) {
       delete callback;
     } else {
       (*callback)(frame_start_time, frame_end_time);

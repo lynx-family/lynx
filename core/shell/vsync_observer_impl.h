@@ -45,6 +45,7 @@ class VSyncObserverImpl : public runtime::IVSyncObserver {
       base::MoveOnlyClosure<void, int64_t, int64_t> callback) override;
 
   void SetHighRefreshRate();
+  std::shared_ptr<base::VSyncFrameTickWork> GetCurrentFrameTickWork() override;
 
  private:
   using VSyncCallback = base::MoveOnlyClosure<void, int64_t, int64_t>;
@@ -54,6 +55,7 @@ class VSyncObserverImpl : public runtime::IVSyncObserver {
   fml::RefPtr<fml::TaskRunner> js_runner_{nullptr};
   std::shared_ptr<LynxActor<BTSRuntime>> runtime_actor_;
 
+  std::shared_ptr<base::VSyncFrameTickWork> current_frame_tick_work_;
   bool has_pending_vsync_request_{false};
   VSyncCallbackMap vsync_callbacks_;
   VSyncCallbackMap before_animation_frame_callbacks_;

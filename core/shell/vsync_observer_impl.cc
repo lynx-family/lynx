@@ -4,10 +4,18 @@
 
 #include "core/shell/vsync_observer_impl.h"
 
+#include "base/include/auto_reset.h"
 #include "core/base/threading/vsync_monitor.h"
 
 namespace lynx {
 namespace shell {
+
+std::shared_ptr<base::VSyncFrameTickWork>
+VSyncObserverImpl::GetCurrentFrameTickWork() {
+  return js_runner_ && js_runner_->RunsTasksOnCurrentThread()
+             ? current_frame_tick_work_
+             : nullptr;
+}
 
 void VSyncObserverImpl::SetHighRefreshRate() {
   if (vsync_monitor_) {
@@ -23,14 +31,24 @@ void VSyncObserverImpl::RequestVSync() {
     return;
   }
   has_pending_vsync_request_ = true;
-  vsync_monitor_->AsyncRequestVSync(
-      [this](int64_t frame_start_time, int64_t frame_end_time) {
-        runtime_actor_->Act(
-            [this, frame_start_time, frame_end_time](auto& runtime) {
-              has_pending_vsync_request_ = false;
-              DoFrame(frame_start_time, frame_end_time);
-            });
+  vsync_monitor_->AsyncRequestVSync([this](int64_t frame_start_time,
+                                           int64_t frame_end_time) {
+    auto run_frame = [this, frame_start_time, frame_end_time](auto&) {
+      has_pending_vsync_request_ = false;
+      DoFrame(frame_start_time, frame_end_time);
+    };
+#if defined(ENABLE_FRAME_TICK_FENCE)
+    if (auto work = vsync_monitor_->AcquireFrameTickWork(frame_start_time)) {
+      runtime_actor_->Act([this, work = std::move(work),
+                           run_frame = std::move(run_frame)](auto& runtime) {
+        base::AutoReset frame_work(&current_frame_tick_work_, work);
+        run_frame(runtime);
       });
+      return;
+    }
+#endif
+    runtime_actor_->Act(std::move(run_frame));
+  });
 }
 
 inline void VSyncObserverImpl::SwapVSyncCallbacks(

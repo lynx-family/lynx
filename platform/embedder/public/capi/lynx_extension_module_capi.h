@@ -21,12 +21,22 @@ LYNX_EXTERN_C_BEGIN
 
 typedef struct lynx_vsync_observer_t lynx_vsync_observer_t;
 
+// Gets a work handle for the current frame tick from a VSync callback on the
+// BTS runtime thread. Call finish(opaque) once the task ends to release it.
+// A null opaque pointer means there is no active frame tick work.
+typedef struct {
+  void* opaque;
+  void (*finish)(void*);
+} lynx_frame_tick_work_t;
+LYNX_CAPI_EXPORT lynx_frame_tick_work_t
+lynx_vsync_observer_get_current_frame_tick_work(lynx_vsync_observer_t*);
+
 typedef void (*vsync_observer_callback)(void* user_data, int64_t, int64_t);
 
 // Make requests on the attached BTS runtime thread. One-shot requests receive
 // (0, 0) synchronously when discarded (for example, duplicate ids), or before
 // the module's runtime_detach, on_destroy or finalizer callback during
-// teardown. Zero timestamps indicate cancellation, not a frame. Keep user_data
+// teardown. The pair (0, 0) indicates cancellation, not a frame. Keep user_data
 // valid until delivery or cancellation. Requests made while detached are
 // cancelled at once.
 //

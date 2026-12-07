@@ -143,6 +143,7 @@ lynx_core_source_set("base") {
   libs = []
   sources = []
   deps = []
+  defines = []
   public_deps = [ "../build:build" ]
   if (is_oliver_ssr) {
     not_needed(base_shared_sources)
@@ -168,7 +169,10 @@ lynx_core_source_set("base") {
     }
 
     if (is_headless) {
-      defines = [ "ENABLE_HEADLESS" ]
+      defines += [ "ENABLE_HEADLESS" ]
+    }
+    if (enable_frame_tick_fence) {
+      defines += [ "ENABLE_FRAME_TICK_FENCE" ]
     }
 
     deps += [

@@ -8,8 +8,10 @@
 #include <stdio.h>
 
 #include <functional>
+#include <memory>
 
 #include "base/include/closure.h"
+#include "base/include/vsync_frame_tick_work.h"
 #include "core/base/lynx_export.h"
 
 namespace lynx {
@@ -29,6 +31,10 @@ class LYNX_EXPORT IVSyncObserver {
 
   virtual void RegisterAfterAnimationFrameListener(
       base::MoveOnlyClosure<void, int64_t, int64_t> callback) = 0;
+
+  virtual std::shared_ptr<base::VSyncFrameTickWork> GetCurrentFrameTickWork() {
+    return nullptr;
+  }
 };
 
 }  // namespace runtime

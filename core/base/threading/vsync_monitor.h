@@ -56,6 +56,11 @@ class LYNX_EXPORT_FOR_DEVTOOL VSyncMonitor
 
   void StopVSync();
 
+  std::shared_ptr<VSyncFrameTickWork> AcquireFrameTickWork(int64_t start) {
+    return platform_impl_ ? platform_impl_->AcquireFrameTickWork(start)
+                          : nullptr;
+  }
+
   bool UsesCustomVSync() const { return platform_impl_ != nullptr; }
 
   virtual void RequestVSyncOnUIThread(Callback callback) {}

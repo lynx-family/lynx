@@ -108,12 +108,24 @@ void VSyncMonitor::OnVSync(int64_t frame_start_time,
       self->OnVSyncInternal(frame_start_time, frame_target_time);
     }
   };
-  if (is_vsync_post_task_by_emergency_ &&
-      tasm::LynxEnv::GetInstance().IsVSyncPostTaskByEmergency()) {
-    runner_->PostEmergencyTask(std::move(task));
-  } else {
-    runner_->PostTask(std::move(task));
+  auto post_task = [this](base::closure pending_task) {
+    if (is_vsync_post_task_by_emergency_ &&
+        tasm::LynxEnv::GetInstance().IsVSyncPostTaskByEmergency()) {
+      runner_->PostEmergencyTask(std::move(pending_task));
+    } else {
+      runner_->PostTask(std::move(pending_task));
+    }
+  };
+#if defined(ENABLE_FRAME_TICK_FENCE)
+  if (auto work = AcquireFrameTickWork(frame_start_time)) {
+    post_task([work = std::move(work), task = std::move(task)]() mutable {
+      task();
+      work.reset();
+    });
+    return;
   }
+#endif
+  post_task(std::move(task));
 }
 
 void VSyncMonitor::OnVSyncInternal(int64_t frame_start_time,

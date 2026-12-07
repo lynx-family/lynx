@@ -150,6 +150,9 @@ if (is_android) {
 
 lynx_core_source_set("shell") {
   sources = shell_shared_sources
+  if (enable_frame_tick_fence) {
+    defines = [ "ENABLE_FRAME_TICK_FENCE" ]
+  }
   if (is_android) {
     deps = [ "host_script/android:host_script_init" ]
   }

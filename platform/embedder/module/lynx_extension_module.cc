@@ -66,6 +66,18 @@ LYNX_EXTERN_C void lynx_vsync_observer_register_after_animation_frame_listener(
       });
 }
 
+LYNX_EXTERN_C lynx_frame_tick_work_t
+lynx_vsync_observer_get_current_frame_tick_work(
+    lynx_vsync_observer_t* observer) {
+  if (!observer) return {};
+  auto* impl = observer->extension_module->VSyncObserver();
+  auto work = impl ? impl->GetCurrentFrameTickWork() : nullptr;
+  if (!work) return {};
+  using Work = std::shared_ptr<lynx::base::VSyncFrameTickWork>;
+  return {new Work(std::move(work)),
+          [](void* opaque) { delete static_cast<Work*>(opaque); }};
+}
+
 // lynx_extension_module_t
 LYNX_EXTERN_C lynx_extension_module_t* lynx_extension_module_create(
     void* user_data) {

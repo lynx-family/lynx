@@ -29,7 +29,9 @@ TEST(FrameTickFenceTest, CompletesOnlyAfterSealAndAllWork) {
   fence.Seal(99);
   EXPECT_EQ(completed, 0);
   fence.Seal(100);
-  EXPECT_EQ(fence.AcquireWork(100), nullptr);
+  auto nested = fence.AcquireWork(100);
+  ASSERT_NE(nested, nullptr);
+  nested.reset();
   EXPECT_EQ(completed, 0);
   second.reset();
   EXPECT_EQ(completed, 1);

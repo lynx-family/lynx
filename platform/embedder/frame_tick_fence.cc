@@ -20,7 +20,7 @@ struct FrameTickFence::State {
 
   bool Acquire() {
     std::lock_guard<std::mutex> lock(mutex);
-    if (sealed) {
+    if (completed) {
       return false;
     }
     ++pending;
