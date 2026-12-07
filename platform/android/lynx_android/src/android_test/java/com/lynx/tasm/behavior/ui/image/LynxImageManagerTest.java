@@ -20,9 +20,11 @@ import android.graphics.RectF;
 import android.view.View;
 import androidx.test.annotation.UiThreadTest;
 import androidx.test.platform.app.InstrumentationRegistry;
+import com.lynx.react.bridge.JavaOnlyMap;
 import com.lynx.tasm.EventEmitter;
 import com.lynx.tasm.LynxError;
 import com.lynx.tasm.behavior.LynxContext;
+import com.lynx.tasm.behavior.PropsConstants;
 import com.lynx.tasm.behavior.render.IRendererHost;
 import com.lynx.tasm.behavior.render.RoundedRectangle;
 import com.lynx.tasm.behavior.ui.LynxBaseUI;
@@ -41,6 +43,7 @@ import com.lynx.tasm.resourceprovider.media.OptionalBool;
 import com.lynx.testing.base.TestingUtils;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -59,6 +62,32 @@ public class LynxImageManagerTest {
 
   @After
   public void tearDown() {}
+
+  @Test
+  public void contentLengthOverrideDefaultsToFalseWhenRemoved() {
+    LynxContext context = spy(mContext);
+    LynxImageFetcher loader = mock(LynxImageFetcher.class);
+    when(context.getImageFetcher()).thenReturn(loader);
+    LynxImageManager manager = new LynxImageManager(context);
+    String prop = PropsConstants.ANDROID_SKIP_CONTENT_LENGTH_CHECK;
+    manager.setSrc("https://example.com/initial.png");
+    manager.tryFetchImageFromService(100, 80);
+    for (Boolean value : new Boolean[] {false, true, null}) {
+      manager.updatePropertiesInterval(JavaOnlyMap.from(Collections.singletonMap(prop, value)));
+      manager.setSrc("https://example.com/" + value + ".png");
+      manager.tryFetchImageFromService(100, 80);
+    }
+    ArgumentCaptor<ImageRequestInfo> captor = ArgumentCaptor.forClass(ImageRequestInfo.class);
+    verify(loader, times(4)).loadImage(captor.capture(), any(), any(), any());
+    List<ImageRequestInfo> requests = captor.getAllValues();
+    assertFalse(requests.get(0).hasSkipContentLengthCheck());
+    assertTrue(requests.get(1).hasSkipContentLengthCheck());
+    assertFalse(requests.get(1).isSkipContentLengthCheck());
+    assertTrue(requests.get(2).hasSkipContentLengthCheck());
+    assertTrue(requests.get(2).isSkipContentLengthCheck());
+    assertTrue(requests.get(3).hasSkipContentLengthCheck());
+    assertFalse(requests.get(3).isSkipContentLengthCheck());
+  }
 
   @Test
   public void onlyRendererMainImageResolvesUrlAtRequestTime() {
