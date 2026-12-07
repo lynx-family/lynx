@@ -33,6 +33,7 @@
 #include "core/services/timing_handler/timing_constants_deprecated.h"
 #include "core/services/watch_dog/watch_dog.h"
 #include "core/shared_data/lynx_white_board.h"
+#include "core/shared_data/white_board_tasm_delegate.h"
 #include "core/shell/common/shell_trace_event_def.h"
 #include "core/shell/list_engine_proxy_impl.h"
 #include "core/shell/lynx_engine_wrapper.h"
@@ -345,6 +346,19 @@ void LynxShell::BuildEngineActor(
       engine_context, instance_id_);
   engine_actor_ = std::make_shared<LynxActor<LynxEngine>>(
       std::move(lynx_engine), runners_.GetTASMTaskRunner(), instance_id_);
+  BindWhiteBoardEngineActor();
+}
+
+void LynxShell::BindWhiteBoardEngineActor() {
+  auto* tasm = engine_actor_->Impl()->GetTasm();
+  if (!tasm) {
+    return;
+  }
+  if (const auto& white_board_delegate = tasm->GetWhiteBoardDelegate()) {
+    auto* tasm_delegate =
+        static_cast<tasm::WhiteBoardTasmDelegate*>(white_board_delegate.get());
+    tasm_delegate->SetEngineActor(engine_actor_);
+  }
 }
 
 void LynxShell::OnLynxEngineBuilt(
