@@ -100,6 +100,7 @@ class Provider : public Interceptor {
     return dispatch ? dispatch(kind, event) : InterceptResult{};
   }
   void ReportError(const std::string&) override {}
+  uint64_t Generation() const override { return generation; }
   std::vector<lepus::Value> Events(Kind kind) const {
     std::vector<lepus::Value> matched;
     for (const auto& [event_kind, event] : events) {
@@ -107,6 +108,7 @@ class Provider : public Interceptor {
     }
     return matched;
   }
+  uint64_t generation = 1;
   bool enabled = true;
   bool call_enabled = true;
   bool result_enabled = true;
@@ -1000,6 +1002,47 @@ TEST_F(HostScriptModuleInterceptorTest, DetachedProviderIsNotReplaced) {
   EXPECT_EQ(values, (std::vector<double>{6}));
   EXPECT_TRUE(replacement->events.empty());
   Interceptor::Detach(replacement.get());
+}
+
+TEST_F(HostScriptModuleInterceptorTest,
+       GenerationChangeSkipsInFlightRealCallback) {
+  std::vector<double> values;
+  Value args[] = {Callback(values)};
+  ASSERT_TRUE(Call(args, 1).has_value());
+  auto callback = native->saved_callbacks.at(0);
+  // Simulate Tool B replacing Tool A on the same persistent provider.
+  provider->generation = 2;
+  provider->dispatch = [](Kind kind, const lepus::Value&) {
+    return kind == Kind::kCallback ? Patch("args", Array(lepus::Value(99)))
+                                   : InterceptResult{};
+  };
+  Deliver(callback, 6);
+  EXPECT_EQ(values, (std::vector<double>{6}));
+  EXPECT_TRUE(provider->Events(Kind::kCallback).empty());
+}
+
+TEST_F(HostScriptModuleInterceptorTest,
+       ArgsConversionFailureDropsPendingMockCallbacks) {
+  auto binder_destroyed = std::make_shared<bool>(false);
+  provider->dispatch = [binder_destroyed](Kind kind, const lepus::Value&) {
+    if (kind != Kind::kCall) return InterceptResult{};
+    InterceptResult decision;
+    decision.mock = lepus::Value(lepus::Dictionary::Create());
+    decision.mock.SetProperty("returnValue", lepus::Value(1));
+    struct Guard {
+      std::shared_ptr<bool> flag;
+      ~Guard() { *flag = true; }
+    };
+    auto guard = std::make_shared<Guard>(Guard{binder_destroyed});
+    decision.pending = [guard](InterceptCompletion) {};
+    return decision;
+  };
+  std::vector<double> values;
+  Value bad_arg = Evaluate("({get broken() { throw Error('bad-arg'); }})");
+  Value args[] = {Callback(values), std::move(bad_arg)};
+  (void)Call(args, 2);
+  EXPECT_TRUE(*binder_destroyed);
+  EXPECT_TRUE(delegate->functions.empty());
 }
 
 TEST_F(HostScriptModuleInterceptorTest, DestroyedViewStopsCallbacks) {
