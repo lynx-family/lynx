@@ -346,7 +346,8 @@ class Shell final : public PlatformView::Delegate,
   fml::RefPtr<PaintImage> MakeRasterSnapshot(GrPicturePtr picture,
                                              skity::Vec2 picture_size) override;
 
-  void OnDrawHardware(bool force_draw);
+  void OnDrawHardware(bool force_draw,
+                      std::function<void(bool)> completion = nullptr);
 
   void SetClipboardData(const std::u16string& data) override {
     platform_view_->SetClipboardData(data);

@@ -4,7 +4,8 @@
 #ifndef PLATFORM_EMBEDDER_WINDOWLESS_LYNX_WINDOWLESS_RENDERER_PRIV_H_
 #define PLATFORM_EMBEDDER_WINDOWLESS_LYNX_WINDOWLESS_RENDERER_PRIV_H_
 
-#include <future>
+#include <memory>
+#include <mutex>
 
 #include "base/include/fml/memory/ref_counted.h"
 #include "build/build_config.h"
@@ -43,7 +44,42 @@ class LynxWindowlessRenderer
   // Configuration is frozen once a LynxView starts creating its engine.
   bool config_locked = false;
   on_invalidate on_invalidate_callback = nullptr;
-  std::shared_future<bool> frame_draw_future;
+  struct DrawRequest {
+    DrawRequest(lynx_windowless_draw_callback callback, void* user_data)
+        : callback_(callback), user_data_(user_data) {}
+
+    lynx_windowless_gl_frame_info_t frame{};  // Written/read on Raster only.
+    bool presented = false;
+
+    // Serialize the host callback with cancellation and deliver only once.
+    void Complete(lynx_windowless_draw_result_e result,
+                  const lynx_windowless_gl_frame_info_t* output = nullptr) {
+      std::lock_guard<std::mutex> lock(completion_mutex_);
+      if (delivered_) return;
+      delivered_ = true;
+      callback_(user_data_, result, output);
+    }
+
+    void CompleteDraw(bool drawn) {
+      if (!drawn) {
+        Complete(kLynxWindowlessDrawNoOutput);
+      } else if (!presented) {
+        Complete(kLynxWindowlessDrawFailed);
+      } else {
+        Complete(kLynxWindowlessDrawSubmitted, &frame);
+      }
+    }
+
+   private:
+    const lynx_windowless_draw_callback callback_;
+    void* const user_data_;
+    bool delivered_ = false;  // Protected by completion_mutex_.
+    std::mutex completion_mutex_;
+  };
+  // Installed on UI before dispatch to Raster. Raster finishes accessing this
+  // pointer before delivering the result; only then may UI replace it.
+  std::shared_ptr<DrawRequest> draw_request;
+  void CancelDraw();
 
   // Non-owning bridge to the engine for windowless synchronous frame APIs.
   // Owned by LynxUIRendererWindowless; detached before engine destruction.

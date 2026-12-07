@@ -87,19 +87,19 @@ bool UIFrameService::PrepareFrame() {
          !engine_->GetPageView()->HasPendingFrameChanges();
 }
 
-void UIFrameService::DemandDrawHw(std::promise<bool> frame_promise) {
+void UIFrameService::DemandDrawHw(std::function<void(bool)> completion) {
   std::unique_ptr<FrameTimingsRecorder> recorder =
       std::make_unique<FrameTimingsRecorder>();
   const fml::TimePoint placeholder_time = fml::TimePoint::Now();
   recorder->RecordVsync(placeholder_time, placeholder_time);
-  // Call BeginFrame synchronously first to build and push LayerTree to
-  // Scheduler, and will be scheduled with state machine in DemandDrawHw bellow.
+  // Build and push the layer tree synchronously on UI before queuing the
+  // scheduler draw on Raster.
   BeginFrame(std::move(recorder));
 
   raster_frame_service_->puppet_.Act(
-      [frame_promise = std::move(frame_promise)](auto& impl) mutable {
+      [completion = std::move(completion)](auto& impl) mutable {
         bool result = impl.DemandDrawHw();
-        frame_promise.set_value(result);
+        completion(result);
       });
 }
 

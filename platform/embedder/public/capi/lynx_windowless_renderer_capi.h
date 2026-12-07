@@ -118,15 +118,15 @@ LYNX_CAPI_EXPORT void* lynx_windowless_renderer_get_user_data(
 // successful configuration request do not guarantee backend compatibility.
 // Configure before building the LynxView. Call these APIs on the host/platform
 // thread, which also runs UI tasks in the windowless implementation.
-// Invalidation is delivered there too. Defer prepare_frame and demand_draw_hw
+// Invalidation is delivered there too. Defer preparation and draw requests
 // to a later host-loop iteration; do not call them reentrantly from this
 // callback.
 typedef void (*on_invalidate)(lynx_windowless_renderer_t*);
 // Disabled by default. Returns true when the configuration is accepted.
 // Must be configured before creating the LynxView; later requests return false.
 // Disabling before creation also clears the invalidation callback.
-// This does not validate the rendering backend. Hosts must check preparation,
-// draw submission, completion status and fresh output when driving frames.
+// This does not validate the rendering backend. Hosts must check preparation
+// and the result supplied to each draw callback.
 LYNX_CAPI_EXPORT bool lynx_windowless_renderer_set_sync_compositor(
     lynx_windowless_renderer_t*, bool enabled);
 // Registers the notification for new frame work in synchronous composition.
@@ -134,31 +134,66 @@ LYNX_CAPI_EXPORT void lynx_windowless_renderer_bind_on_invalidate(
     lynx_windowless_renderer_t*, on_invalidate);
 // Build UI and execute layout-dependent methods, without drawing on Raster.
 // Call this to complete layout-dependent methods while collecting inputs.
-// Returns false when unavailable, a draw is pending, or UI preparation remains
-// incomplete. This does not replace UI preparation inside demand_draw_hw.
+// Call on the host/UI thread with no draw in progress. Returns false when
+// unavailable or UI preparation remains incomplete. This does not replace UI
+// preparation inside a draw request.
 LYNX_CAPI_EXPORT bool lynx_windowless_renderer_prepare_frame(
     lynx_windowless_renderer_t*);
-// Start the synchronous compositor draw path. Only one request may be
-// outstanding. Prepares UI, then queues the Raster draw. Returns true if a
-// completion future was installed; poll it for the draw result. Returns false
-// when synchronous composition is unavailable or a request is still pending.
-LYNX_CAPI_EXPORT bool lynx_windowless_renderer_demand_draw_hw(
-    lynx_windowless_renderer_t*);
-typedef enum lynx_frame_draw_status_e {
-  kFrameDrawUnavailable = -1,
-  kFrameDrawPending = 0,
-  kFrameDrawn = 1,
-  // The compositor completed the request without drawing.
-  kFrameNotDrawn = 2,
-} lynx_frame_draw_status_e;
-// Nonblocking status of the latest compositor request. The result remains
-// available until the next request. Pump the host loop while pending. Returns
-// kFrameDrawUnavailable when this mode is disabled,
-// or before any draw request has been established.
-// kFrameDrawn does not prove host presentation or readback succeeded.
-// The host must validate fresh output and track any separate output dependency.
-LYNX_CAPI_EXPORT lynx_frame_draw_status_e
-lynx_windowless_renderer_get_frame_draw_status(lynx_windowless_renderer_t*);
+// Completion of one Linux GLDirect synchronous draw request.
+typedef enum lynx_windowless_draw_result_e {
+  // Raster finished issuing the draw. GPU work and host readback may still be
+  // pending. The callback supplies frame information with GL current.
+  kLynxWindowlessDrawSubmitted = 0,
+  // The request completed without a reported draw. No frame is supplied; this
+  // does not indicate that a previous frame can be reused.
+  kLynxWindowlessDrawNoOutput,
+  // The request was not started: the renderer/mode is unavailable, the calling
+  // thread is incorrect.
+  kLynxWindowlessDrawRejected,
+  // A draw was reported, but no usable presented frame was produced.
+  // No frame is supplied.
+  kLynxWindowlessDrawFailed,
+  // View teardown cancelled the request before its result was delivered.
+  kLynxWindowlessDrawCancelled,
+} lynx_windowless_draw_result_e;
+
+// Borrowed metadata, valid only during a successful callback. FBO names belong
+// to the current Raster GL context, not to a reader's shared context. The host
+// owns the backing storage and must retain it and prevent the target from being
+// reused or overwritten until its readback finishes.
+typedef struct lynx_windowless_gl_frame_info_t {
+  uint32_t fbo;
+  int32_t width;
+  int32_t height;
+} lynx_windowless_gl_frame_info_t;
+
+typedef void (*lynx_windowless_draw_callback)(
+    void* user_data, lynx_windowless_draw_result_e result,
+    const lynx_windowless_gl_frame_info_t* frame_info);
+
+// Request a draw in Linux GLDirect synchronous mode after loading the template
+// or bundle. Call on the host/UI thread with a pumped event loop and a non-null
+// callback, and keep user_data alive through its invocation.
+// Each call with a non-null callback invokes it exactly once, including
+// rejected requests. The host must serialize requests: submit the next draw
+// only after receiving the previous callback. Overlapping requests are
+// unsupported. Host readback and encoding may continue while the next draw
+// runs, provided the host prevents reuse of targets whose readback has not
+// finished. Callbacks run directly on the thread that determines the result;
+// rejection and no-output may invoke it before this function returns. The host
+// dispatches its continuation to the appropriate thread. Successful submission
+// runs after the draw returns, on Raster with GL current, instead of calling
+// on_gl_present. The host may fence/flush and queue readback there (or read
+// synchronously for one FBO). It must not wait for host-thread work, reenter
+// draw APIs or destroy the view from the callback. Submission does not mean
+// GPU/readback completion. No-output/failure runs on the thread where
+// preparation or drawing completes. Cancellation runs on the UI thread during
+// view teardown. For every result other than kLynxWindowlessDrawSubmitted,
+// frame_info is NULL and no GL context is guaranteed. Hosts should post their
+// own continuation to their event loop.
+LYNX_CAPI_EXPORT void lynx_windowless_renderer_demand_draw_hw(
+    lynx_windowless_renderer_t* renderer,
+    lynx_windowless_draw_callback callback, void* user_data);
 
 /* ----- Callbacks for GL renderer type ----- */
 // The callback function type for making the current context. Returns true if

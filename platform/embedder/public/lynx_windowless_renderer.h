@@ -232,7 +232,7 @@ class LynxWindowlessRenderer
   // Disabling before creation also clears the invalidation callback.
   // A true result means configuration was accepted, not that the backend was
   // validated.
-  // Hosts must check frame preparation, draw completion and fresh output.
+  // Hosts must check frame preparation and the result of each draw callback.
   bool SetSyncCompositor(bool enabled) {
     InitIfNeeded();
     if (!lynx_windowless_renderer_set_sync_compositor(windowless_renderer_,
@@ -253,29 +253,24 @@ class LynxWindowlessRenderer
   }
 
   // Prepare UI without drawing to complete layout-dependent methods.
-  // Requires enabled synchronous composition; otherwise returns
-  // false.
+  // Call on the host/UI thread. Returns false if synchronous composition is
+  // disabled, the renderer is not ready, or UI preparation remains incomplete.
+  // Call with no draw in progress.
   bool PrepareFrame() {
     return windowless_renderer_ &&
            lynx_windowless_renderer_prepare_frame(windowless_renderer_);
   }
 
-  // Requires enabled synchronous composition; otherwise returns
-  // false. Returns whether a completion future was installed, not whether
-  // drawing succeeded. UI preparation still runs inside the draw request.
-  bool DemandDrawHw() {
-    return windowless_renderer_ &&
-           lynx_windowless_renderer_demand_draw_hw(windowless_renderer_);
-  }
-
-  // Gets compositor status without blocking or consuming the result.
-  // Returns kFrameDrawUnavailable when disabled or
-  // when no draw request has been established.
-  lynx_frame_draw_status_e GetFrameDrawStatus() const {
-    return windowless_renderer_
-               ? lynx_windowless_renderer_get_frame_draw_status(
-                     windowless_renderer_)
-               : kFrameDrawUnavailable;
+  // Call after loading the template or bundle, on the host/UI thread in
+  // GLDirect synchronous mode. Provide a non-null callback and keep user_data
+  // alive through its invocation. Submit the next draw only after receiving
+  // the previous callback; overlapping draws are
+  // unsupported. Rejected requests also invoke the callback once.
+  // See lynx_windowless_renderer_demand_draw_hw for callback threading and
+  // frame lifetime requirements.
+  void DemandDrawHw(lynx_windowless_draw_callback callback, void* user_data) {
+    lynx_windowless_renderer_demand_draw_hw(windowless_renderer_, callback,
+                                            user_data);
   }
 
   virtual ~LynxWindowlessRenderer() {

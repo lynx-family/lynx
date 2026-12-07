@@ -61,12 +61,6 @@ void PlatformViewEmbedder::PostInvalidate() {
   }
 }
 
-void PlatformViewEmbedder::SubmitFrameFuture(std::future<bool> future) {
-  if (platform_dispatch_table_.submit_frame_future_callback) {
-    platform_dispatch_table_.submit_frame_future_callback(std::move(future));
-  }
-}
-
 void PlatformViewEmbedder::NotifyDestroyed() {
   PlatformView::NotifyDestroyed();
 #ifndef ENABLE_SKITY

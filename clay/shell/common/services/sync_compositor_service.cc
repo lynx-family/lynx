@@ -4,7 +4,7 @@
 
 #include "clay/shell/common/services/sync_compositor_service.h"
 
-#include <atomic>
+#include <future>
 #include <memory>
 #include <utility>
 
@@ -34,16 +34,21 @@ bool SyncCompositorService::PrepareFrame() {
   has_invalidated_ = false;
   clay::Puppet<clay::Owner::kPlatform, UIFrameService> ui_frame_service =
       shell_->GetServiceManager()->GetService<UIFrameService>();
-  auto prepared = std::make_shared<std::atomic<bool>>(false);
+  static_assert(
+      is_owner_same_thread<Owner::kPlatform, UIFrameService::kOwner>::value,
+      "PrepareFrame requires synchronous UI preparation");
+  bool prepared = false;
   ui_frame_service.Act(
-      [prepared](auto& impl) { prepared->store(impl.PrepareFrame()); });
-  return prepared->load();
+      [&prepared](auto& impl) { prepared = impl.PrepareFrame(); });
+  return prepared;
 }
 
-void SyncCompositorService::DemandDrawHw(bool force_draw) {
+void SyncCompositorService::DemandDrawHw(bool force_draw,
+                                         std::function<void(bool)> completion) {
   has_invalidated_ = false;
   if (!first_meaningful_layout_) {
-    // First meaningful layout is not ready, ignore this frame.
+    // No layer tree can be produced yet.
+    if (completion) completion(false);
     return;
   }
 
@@ -57,14 +62,17 @@ void SyncCompositorService::DemandDrawHw(bool force_draw) {
 
   clay::Puppet<clay::Owner::kPlatform, UIFrameService> ui_frame_service =
       shell_->GetServiceManager()->GetService<UIFrameService>();
-  // Publish the future before dispatching the draw. The platform chooses how
-  // to wait for or poll the result.
-  std::promise<bool> promise;
-  platform_view_->SubmitFrameFuture(promise.get_future());
-  // Build UI first, then queue the synchronous scheduler call on Raster.
-  ui_frame_service.Act([promise = std::move(promise)](auto& impl) mutable {
-    impl.DemandDrawHw(std::move(promise));
-  });
+  // Fall back to the platform's future-based completion when no callback is
+  // supplied.
+  if (!completion) {
+    auto promise = std::make_shared<std::promise<bool>>();
+    platform_view_->SubmitFrameFuture(promise->get_future());
+    completion = [promise](bool result) { promise->set_value(result); };
+  }
+  ui_frame_service.Act(
+      [completion = std::move(completion)](auto& impl) mutable {
+        impl.DemandDrawHw(std::move(completion));
+      });
 }
 
 void SyncCompositorService::OnInit(clay::ServiceManager& service_manager,

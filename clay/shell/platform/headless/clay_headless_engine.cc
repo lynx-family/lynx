@@ -6,7 +6,6 @@
 
 #include <assert.h>
 
-#include <atomic>
 #include <memory>
 #include <string>
 #include <utility>
@@ -178,12 +177,6 @@ bool ClayHeadlessEngine::RunEngine(
         delegate_->OnInvalidate();
       }
     };
-    platform_dispatch_table.submit_frame_future_callback =
-        [this](std::future<bool> future) {
-          if (delegate_) {
-            delegate_->SubmitFrameFuture(std::move(future));
-          }
-        };
   }
 
   renderer_ = ClayHeadlessRenderer::Create(this, *renderer_config);
@@ -260,22 +253,27 @@ bool ClayHeadlessEngine::PrepareFrame() {
   if (!enable_sync_compositor_) {
     return false;
   }
-  auto prepared = std::make_shared<std::atomic<bool>>(false);
+  bool prepared = false;
   Puppet<Owner::kPlatform, SyncCompositorService> service =
       service_manager_->GetService<SyncCompositorService>();
-  service.Act([](auto& impl) { return impl.PrepareFrame(); },
-              [prepared](bool result) { prepared->store(result); });
-  return prepared->load();
+  static_assert(is_owner_same_thread<Owner::kPlatform,
+                                     SyncCompositorService::kOwner>::value,
+                "PrepareFrame requires synchronous platform preparation");
+  service.Act([&prepared](auto& impl) { prepared = impl.PrepareFrame(); });
+  return prepared;
 }
 
-void ClayHeadlessEngine::DemandDrawHw() {
+void ClayHeadlessEngine::DemandDrawHw(std::function<void(bool)> completion) {
   if (!IsReadyForFrame()) {
     FML_LOG(ERROR) << "DemandDrawHw called before headless engine "
                       "initialization completed.";
+    if (completion) completion(false);
     return;
   }
   if (enable_sync_compositor_) {
-    engine_->GetShell().OnDrawHardware(true);
+    engine_->GetShell().OnDrawHardware(true, std::move(completion));
+  } else if (completion) {
+    completion(false);
   }
 }
 

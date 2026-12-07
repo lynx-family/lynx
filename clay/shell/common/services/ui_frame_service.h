@@ -5,7 +5,7 @@
 #ifndef CLAY_SHELL_COMMON_SERVICES_UI_FRAME_SERVICE_H_
 #define CLAY_SHELL_COMMON_SERVICES_UI_FRAME_SERVICE_H_
 
-#include <future>
+#include <functional>
 #include <memory>
 
 #include "base/include/closure.h"
@@ -31,9 +31,9 @@ class UIFrameService : public clay::Service<UIFrameService, clay::Owner::kUI> {
   // can build first frame now.
   void OnFirstMeaningfulLayout();
 
-  // Queue the synchronous scheduler call on Raster and fulfill the promise
+  // Queue the synchronous scheduler call on Raster and invoke completion
   // when it returns. UI preparation runs first on the calling UI thread.
-  void DemandDrawHw(std::promise<bool> frame_promise);
+  void DemandDrawHw(std::function<void(bool)> completion);
 
   // Sync mode only. Process pending UI work without requesting a draw.
   // Returns whether UI is ready for synchronous composition.
