@@ -15,6 +15,7 @@
 #include "core/renderer/css/unit_handler.h"
 #include "core/renderer/dom/element_manager.h"
 #include "core/renderer/dom/fiber/compose_element_handle.h"
+#include "core/renderer/dom/fiber/raw_text_element.h"
 #include "core/renderer/dom/fiber/text_element.h"
 #include "core/renderer/dom/fragment/event/platform_event_bundle.h"
 #include "core/renderer/events/closure_event_listener.h"
@@ -41,6 +42,7 @@ class DetachedTextElement : public TextElement {
 using FontFeatures = std::vector<std::pair<std::string, int32_t>>;
 
 struct BackendState {
+  bool single_line_layout{false};
   bool fail_builder{false};
   bool fail_paragraph{false};
   int paragraph_token{0};
@@ -66,6 +68,7 @@ class FakeParagraphBuilder : public text::ParagraphBuilder {
  public:
   explicit FakeParagraphBuilder(BackendState& state) : state_(state) {
     ++state_.live_builder_count;
+    state_.single_line_layout = false;
     state_.line_height.reset();
     state_.font_variations.reset();
     state_.font_feature_updates.clear();
@@ -79,7 +82,9 @@ class FakeParagraphBuilder : public text::ParagraphBuilder {
   void SetParagraphListener(text::ParagraphListener*) override {}
   void SetParagraphStyle(TextPropertyKeyID key, void* value,
                          size_t length) override {
-    if (key == kTextPropLineHeight && length == sizeof(float)) {
+    if (key == kTextPropSingleLineLayout && length == sizeof(bool)) {
+      state_.single_line_layout = *static_cast<bool*>(value);
+    } else if (key == kTextPropLineHeight && length == sizeof(float)) {
       state_.line_height = *static_cast<float*>(value);
     } else if (key == kTextPropLineHeightAlignment &&
                length == sizeof(uint32_t)) {
@@ -261,7 +266,7 @@ class TextLayoutTextraTest : public ::testing::Test {
                                                   ComposeElementKind::kText));
   }
 
-  fml::RefPtr<Element> CreateTextWithEventRanges() {
+  fml::RefPtr<TextElement> CreateTextRoot() {
     auto context = std::make_unique<TextEventRangePaintingContext>();
     event_context_ = context.get();
     event_delegate_ =
@@ -276,6 +281,12 @@ class TextLayoutTextraTest : public ::testing::Test {
     event_manager_->SetConfig(config);
     auto page = event_manager_->CreateFiberPage("page", 11);
     auto text = event_manager_->CreateFiberText("text");
+    page->InsertNode(text);
+    return text;
+  }
+
+  fml::RefPtr<Element> CreateTextWithEventRanges() {
+    auto text = CreateTextRoot();
     auto child = event_manager_->CreateFiberText("text");
     static_cast<TextElement*>(child.get())->content() = "abc";
     child->AddEventListener(
@@ -284,8 +295,13 @@ class TextLayoutTextraTest : public ::testing::Test {
     text->InsertNode(child);
     // Populate the render children normally assembled by the flush pipeline.
     text->StoreLayoutNode(child.get(), nullptr);
-    page->InsertNode(text);
     return text;
+  }
+
+  bool UsesSingleLine(TextElement* text) {
+    text->PrepareForDetachedMeasurement();
+    layout_->DispatchLayoutBefore(text);
+    return state_.single_line_layout;
   }
 
   BackendState state_;
@@ -322,6 +338,52 @@ TEST_F(TextLayoutTextraTest, ZeroSizeIsSuccessful) {
   EXPECT_EQ(result->baseline_, 0);
   EXPECT_EQ(state_.measured_count, 1);
   EXPECT_EQ(state_.live_builder_count, 0);
+}
+
+TEST_F(TextLayoutTextraTest, SingleLineRequiresNowrapClipAndNoSelection) {
+  auto text = CreateTextRoot();
+  text->content() = "label";
+  text->SetAttribute("text-maxline", lepus::Value(1));
+  EXPECT_FALSE(UsesSingleLine(text.get()));
+  auto check_style = [&](CSSPropertyID id, const auto& value, bool expected) {
+    text->SetStyle(id, value);
+    EXPECT_EQ(UsesSingleLine(text.get()), expected);
+  };
+  check_style(kPropertyIDWhiteSpace, lepus::Value("nowrap"), true);
+  for (const auto& clip : {lepus::Value("clip"), lepus::Value()}) {
+    check_style(kPropertyIDTextOverflow, lepus::Value("ellipsis"), false);
+    check_style(kPropertyIDTextOverflow, clip, true);
+  }
+  for (const auto& value : {lepus::Value(true), lepus::Value(false),
+                            lepus::Value(true), lepus::Value()}) {
+    text->SetAttribute("text-selection", value);
+    EXPECT_EQ(UsesSingleLine(text.get()), !(value.IsBool() && value.Bool()));
+  }
+  check_style(kPropertyIDWhiteSpace, lepus::Value("normal"), false);
+  check_style(kPropertyIDWhiteSpace, lepus::Value("nowrap"), true);
+  check_style(kPropertyIDWhiteSpace, lepus::Value(), false);
+}
+
+TEST_F(TextLayoutTextraTest, SingleLineRequiresOnePlainTextRun) {
+  auto text = CreateTextRoot();
+  text->SetStyle(kPropertyIDWhiteSpace, lepus::Value("nowrap"));
+  auto wrapper = event_manager_->CreateFiberElement("wrapper");
+  auto raw = event_manager_->CreateFiberRawText();
+  text->InsertNode(wrapper);
+  text->StoreLayoutNode(wrapper.get(), nullptr);
+  wrapper->InsertNode(raw);
+  wrapper->StoreLayoutNode(raw.get(), nullptr);
+  EXPECT_FALSE(UsesSingleLine(text.get()));
+  raw->SetText(lepus::Value("label"));
+  EXPECT_TRUE(UsesSingleLine(text.get()));
+  for (auto tag : {"inline-text", "x-inline-text", "inline-truncation"}) {
+    auto child = event_manager_->CreateFiberNode(tag);
+    wrapper->StoreLayoutNode(child.get(), nullptr);
+    EXPECT_FALSE(UsesSingleLine(text.get())) << tag;
+    wrapper->RestoreLayoutNode(child.get());
+  }
+  text->content() = "another run";
+  EXPECT_FALSE(UsesSingleLine(text.get()));
 }
 
 TEST_F(TextLayoutTextraTest, OnlyInlineTextForwardsRunBackground) {
@@ -622,7 +684,8 @@ TEST_F(TextLayoutTextraTest, PreparationFailureClearsPublishedEventRanges) {
 
 TEST_F(TextLayoutTextraTest, DestroyClearsPublishedEventRangesOnce) {
   auto text = CreateTextWithEventRanges();
-  layout_->DispatchLayoutBefore(text.get());
+  text->SetStyle(kPropertyIDWhiteSpace, lepus::Value("nowrap"));
+  EXPECT_FALSE(UsesSingleLine(static_cast<TextElement*>(text.get())));
   ASSERT_EQ(event_context_->range_updates.size(), 1u);
   ASSERT_FALSE(event_context_->range_updates.back().empty());
   layout_->Destroy(text.get());
