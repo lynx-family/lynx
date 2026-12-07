@@ -3,9 +3,9 @@
   "version": "0.0.18",
   "description": "Property definitions of Lynx Styling module",
   "scripts": {
-    "gen:types": "ts-node scripts/generate-types.ts",
-    "copy:types": "cp dist/csstype.d.ts ../../js_libraries/types/types/common/",
-    "build": "npm run gen:types && npm run copy:types",
+    "gen:types": "python3 generate_types.py --preview",
+    "build": "npm run gen:types",
+    "update:types": "python3 generate_types.py",
     "validate": "ts-node scripts/validate.ts",
     "lint:compat-keys": "node scripts/lint-compat-keys.js",
     "test": "ts-node scripts/test-validation.ts"

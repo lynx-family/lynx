@@ -12,9 +12,7 @@ This package serves as the source of truth for all CSS APIs defined in the Lynx 
     - [Vendor Prefix](#vendor-prefix)
     - [Adding a New Property](#adding-a-new-property)
   - [TypeScript Type Generation](#typescript-type-generation)
-    - [Type Generation Rules](#type-generation-rules)
-    - [Build Process](#build-process)
-    - [Usage](#usage)
+    - [Build and Usage](#build-and-usage)
   - [Schema](#schema)
   - [Tutorial: Implementing a CSS Property](#tutorial-implementing-a-css-property)
 
@@ -72,47 +70,21 @@ Once you have decided to add a new property, you can follow the steps below:
 
 ## TypeScript Type Generation
 
-### Type Generation Rules
+`generate_types.py` generates the `@lynx-js/css-defines` package declarations (`index.d.ts`) from `css_defines/*.json` and `value_defines/value_defines.json`.
 
-The type definitions in `js_libraries/types/types/common/csstype.d.ts` are automatically generated from CSS define files in the `css_defines` directory. The generation process follows these rules:
+The frontend declarations in `js_libraries/types/types/common/csstype.d.ts` are maintained separately and are never overwritten by this package's build scripts.
 
-1. For enum types (properties with `"type": "enum"`):
-   - Uses the `values` array to generate a union type of string literals
-   - Example: `display?: 'none' | 'flex' | 'grid' | 'linear' | 'relative' | 'block' | 'auto';`
-
-2. For properties with keywords:
-   - Uses the `keywords` array to generate a union type of string literals
-   - Adds `(string & {})` for open-ended string types
-   - Example: `animationTimingFunction?: 'linear' | 'ease-in' | 'ease-out' | ... | (string & {});`
-
-3. For other types:
-   - Uses `string` type
-   - Example: `color?: string;`
-
-### Build Process
-
-The build process generates TypeScript type definitions and copies them to the types package:
-
-1. `npm run gen:types` - Generates types in the `dist/` directory (gitignored)
-2. `npm run copy:types` - Copies generated types to `js_libraries/types/types/common/`
-3. `npm run build` - Runs both steps in sequence
-
-Note: The `dist/` directory is gitignored because it's an intermediate build artifact. The final types are always in `js_libraries/types/types/common/csstype.d.ts`.
-
-### Usage
+### Build and Usage
 
 ```bash
-# Validate all CSS defines
-npm run validate
-
-# Test validation with invalid CSS defines
-npm run test
-
-# Generate types and copy to types package
-npm run build
-
-# Generate types in dist/ for testing (without copying)
+# Preview generated declarations in dist/csstype.d.ts (gitignored)
 npm run gen:types
+
+# Update packaged declarations in index.d.ts
+npm run update:types
+
+# Verify packaged index.d.ts matches the generator output
+python3 generate_types.py --check
 ```
 
 ## Schema
