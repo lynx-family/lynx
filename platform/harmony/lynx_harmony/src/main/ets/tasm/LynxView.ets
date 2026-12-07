@@ -420,9 +420,6 @@ export struct LynxView {
         this.backgroundRuntimeOptions, this, !this.enableAirStrictMode,
         this.moduleManager, this.sendableModuleManager, this.enableMultiAsyncThread, this.enablePendingJsTask,
         this.screenSize, this.embeddedMode, this.debuggable);
-    if (this.platformConfig) {
-      this.templateRenderer.setPlatformConfig(this.platformConfig);
-    }
 
     this.templateLoaded = false;
     this.loadingID++;
@@ -509,6 +506,9 @@ export struct LynxView {
       return;
     }
     this.templateRenderer.reset(uiDelegate, this.perfController);
+    if (this.platformConfig) {
+      this.templateRenderer.setPlatformConfig(this.platformConfig);
+    }
 
     this.uiRenderer.updateRefreshRate(LynxEnv.getDisplayInfo().refreshRate);
     this.context.setRenderer(this.templateRenderer);
