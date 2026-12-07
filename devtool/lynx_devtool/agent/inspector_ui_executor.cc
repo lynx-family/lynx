@@ -4,6 +4,7 @@
 
 #include "devtool/lynx_devtool/agent/inspector_ui_executor.h"
 
+#include <limits>
 #include <utility>
 
 #include "base/include/fml/task_runner.h"
@@ -82,40 +83,43 @@ void InspectorUIExecutor::SetShell(lynx::shell::LynxShell* shell) {
 }
 
 void InspectorUIExecutor::GetNodeForLocation(
-    const std::shared_ptr<lynx::devtool::MessageSender>& sender,
-    const Json::Value& message) {
-  CHECK_NULL_AND_LOG_RETURN(shell_, "GetNodeForLocation: shell_ is null");
-  const std::unique_ptr<tasm::ElementManager>& element_manager =
-      shell_->GetTasm()->page_proxy()->element_manager();
-  CHECK_NULL_AND_LOG_RETURN(element_manager,
-                            "GetNodeForLocation: element_manager is null");
-  float layouts_unit_per_px =
-      element_manager->GetLynxEnvConfig().LayoutsUnitPerPx();
-  Json::Value response(Json::ValueType::objectValue);
-  Json::Value content(Json::ValueType::objectValue);
-  Json::Value params = message["params"];
-  int x = params["x"].asInt();
-  int y = params["y"].asInt();
-
-  x = x * layouts_unit_per_px;
-  y = y * layouts_unit_per_px;
-
-  std::string screen_shot_mode =
-      lynx::devtool::DevToolStatus::GetInstance().GetStatus(
-          lynx::devtool::DevToolStatus::kDevToolStatusKeyScreenShotMode,
-          lynx::devtool::DevToolStatus::SCREENSHOT_MODE_FULLSCREEN);
-
-  CHECK_NULL_AND_LOG_RETURN(devtool_platform_facade_,
-                            "devtool_platform_facade_ is null");
-
-  int node_id =
-      devtool_platform_facade_->FindNodeIdForLocation(x, y, screen_shot_mode);
-
-  content["backendNodeId"] = node_id;
-  content["nodeId"] = node_id;
-  response["result"] = content;
-  response["id"] = message["id"].asInt64();
-  sender->SendMessage("CDP", response);
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  int x = 0;
+  int y = 0;
+  if (!params.isObject() || !ReadIntParam(params["x"], x) ||
+      !ReadIntParam(params["y"], y)) {
+    responder->SendError(CDPErrorCode::InvalidParams,
+                         "x and y must be integers");
+    return;
+  }
+  auto* tasm = shell_ ? shell_->GetTasm() : nullptr;
+  auto* page = tasm ? tasm->page_proxy() : nullptr;
+  auto* manager = page ? page->element_manager().get() : nullptr;
+  if (!manager || !devtool_platform_facade_) {
+    responder->SendError(CDPErrorCode::ServerError,
+                         "DOM UI target is unavailable");
+    return;
+  }
+  float layouts_unit_per_px = manager->GetLynxEnvConfig().LayoutsUnitPerPx();
+  double layout_x = x * static_cast<double>(layouts_unit_per_px);
+  double layout_y = y * static_cast<double>(layouts_unit_per_px);
+  if (!(layout_x >= std::numeric_limits<int>::min() &&
+        layout_x <= std::numeric_limits<int>::max() &&
+        layout_y >= std::numeric_limits<int>::min() &&
+        layout_y <= std::numeric_limits<int>::max())) {
+    responder->SendError(CDPErrorCode::InvalidParams,
+                         "Coordinates out of range");
+    return;
+  }
+  std::string screen_shot_mode = DevToolStatus::GetInstance().GetStatus(
+      DevToolStatus::kDevToolStatusKeyScreenShotMode,
+      DevToolStatus::SCREENSHOT_MODE_FULLSCREEN);
+  int node_id = devtool_platform_facade_->FindNodeIdForLocation(
+      static_cast<int>(layout_x), static_cast<int>(layout_y), screen_shot_mode);
+  Json::Value result(Json::objectValue);
+  result["backendNodeId"] = node_id;
+  result["nodeId"] = node_id;
+  responder->SendSuccess(std::move(result));
 }
 
 void InspectorUIExecutor::ScrollIntoView(int node_id) {

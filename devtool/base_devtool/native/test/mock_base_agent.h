@@ -10,6 +10,7 @@
 #include <memory>
 
 #include "devtool/base_devtool/native/public/cdp_domain_agent_base.h"
+#include "devtool/base_devtool/native/public/cdp_responder.h"
 #include "devtool/base_devtool/native/test/mock_receiver.h"
 
 namespace lynx {
@@ -18,9 +19,10 @@ namespace devtool {
 class MockBaseAgent : public lynx::devtool::CDPDomainAgentBase {
  public:
   MockBaseAgent() = default;
-  void CallMethod(const std::shared_ptr<lynx::devtool::MessageSender>& sender,
+  void CallMethod(const std::shared_ptr<CDPResponder>& responder,
                   const Json::Value& msg) override {
     MockReceiver::GetInstance().OnMethodCalled(msg.toStyledString());
+    responder->SendSuccess();
   }
 };
 

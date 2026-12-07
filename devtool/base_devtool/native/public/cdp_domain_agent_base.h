@@ -10,7 +10,6 @@
 
 #include "devtool/base_devtool/native/public/base_devtool_export.h"
 #include "devtool/base_devtool/native/public/cdp_responder.h"
-#include "devtool/base_devtool/native/public/message_sender.h"
 
 namespace lynx {
 namespace devtool {
@@ -24,21 +23,9 @@ class BASE_DEVTOOL_EXPORT CDPDomainAgentBase {
  public:
   virtual ~CDPDomainAgentBase() = default;
 
-  // Legacy sender-based entry point. Agents not yet migrated to the responder
-  // API override this. It is no longer pure virtual so a migrated agent that
-  // only overrides the responder-based CallMethod can still be instantiated;
-  // the default is a no-op and is never reached for such agents.
-  virtual void CallMethod(const std::shared_ptr<MessageSender>& /*sender*/,
-                          const Json::Value& /*msg*/) {}
-
-  // Responder-based entry point. New agents should override this and produce
-  // the response through |responder| (SendSuccess() / SendError()) instead of
-  // assembling the CDP envelope by hand. The default implementation bridges to
-  // the legacy sender-based CallMethod so existing agents keep working during
-  // the migration: it retrieves the raw sender from the responder and forwards
-  // to CallMethod(sender, msg).
+  // Handles a CDP request using the supplied responder.
   virtual void CallMethod(const std::shared_ptr<CDPResponder>& responder,
-                          const Json::Value& msg);
+                          const Json::Value& msg) = 0;
 
   int CompressData(const std::string& tag, const std::string& data,
                    Json::Value& value, const std::string& key);
@@ -49,9 +36,6 @@ class BASE_DEVTOOL_EXPORT CDPDomainAgentBase {
   bool UseCompression() const;
 
  protected:
-  void SendNotImplementedResponse(const std::shared_ptr<MessageSender>& sender,
-                                  int64_t id, const std::string& method);
-
   bool use_compression_ = false;
   uint32_t compression_threshold_ = 10240;
 };

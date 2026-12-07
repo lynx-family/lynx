@@ -46,6 +46,7 @@
 #include "devtool/base_devtool/native/test/message_sender_mock.h"
 #include "devtool/base_devtool/native/test/mock_receiver.h"
 #include "devtool/lynx_devtool/agent/domain_agent/inspector_css_agent_ng.h"
+#include "devtool/lynx_devtool/agent/domain_agent/inspector_dom_agent_ng.h"
 #include "devtool/lynx_devtool/agent/domain_agent/inspector_overlay_agent_ng.h"
 #include "devtool/lynx_devtool/agent/inspector_ui_executor.h"
 #include "devtool/lynx_devtool/agent/inspector_util.h"
@@ -732,9 +733,8 @@ TEST_F(InspectorTasmExecutorTest,
   devtools_ng_->message_sender_ = event_sender;
   auto response_sender = std::make_shared<RecordingMessageSender>();
 
-  Json::Value command(Json::ValueType::objectValue);
-  command["id"] = 301;
-  element_executor_->DOM_Enable(response_sender, command);
+  element_executor_->DOM_Enable(
+      std::make_shared<devtool::CDPResponder>(response_sender, 301), {});
 
   element_executor_->OnAddInlineStyle(first_target->impl_id(),
                                       tasm::kPropertyIDTransform,
@@ -810,16 +810,15 @@ TEST_F(InspectorTasmExecutorTest,
   devtools_ng_->message_sender_ = event_sender;
   auto response_sender = std::make_shared<RecordingMessageSender>();
 
-  Json::Value command(Json::ValueType::objectValue);
-  command["id"] = 311;
-  element_executor->DOM_Enable(response_sender, command);
+  element_executor->DOM_Enable(
+      std::make_shared<devtool::CDPResponder>(response_sender, 311), {});
   element_executor->OnAddInlineStyle(target->impl_id(),
                                      tasm::kPropertyIDTransform,
                                      lepus::Value("translateX(4px)"));
-  command["id"] = 312;
-  element_executor->DOM_Disable(response_sender, command);
-  command["id"] = 313;
-  element_executor->DOM_Enable(response_sender, command);
+  element_executor->DOM_Disable(
+      std::make_shared<devtool::CDPResponder>(response_sender, 312), {});
+  element_executor->DOM_Enable(
+      std::make_shared<devtool::CDPResponder>(response_sender, 313), {});
   element_executor->OnFiberFlushElementTree();
 
   element_executor->OnAddInlineStyle(target->impl_id(),
@@ -894,6 +893,168 @@ TEST_F(InspectorTasmExecutorTest, CompositingReasonsReturnsElementPayload) {
   EXPECT_EQ(response["result"], expected);
   EXPECT_TRUE(
       devtool::MockReceiver::GetInstance().received_message_.second.empty());
+}
+
+TEST_F(InspectorTasmExecutorTest, CSSAgentRejectsUnavailableTargets) {
+  for (const char* method :
+       {"CSS.enable", "CSS.disable", "CSS.getMatchedStylesForNode",
+        "CSS.getLayersForNode", "CSS.getComputedStyleForNode",
+        "CSS.getInlineStylesForNode", "CSS.setStyleTexts",
+        "CSS.getStyleSheetText", "CSS.getBackgroundColors",
+        "CSS.setStyleSheetText", "CSS.createStyleSheet", "CSS.addRule",
+        "CSS.startRuleUsageTracking", "CSS.updateRuleUsageTracking",
+        "CSS.stopRuleUsageTracking", "CSS.getMediaQueries", "CSS.setMediaText",
+        "CSS.setSupportsText"}) {
+    SCOPED_TRACE(method);
+    for (int unavailable = 0; unavailable < 2; ++unavailable) {
+      auto mediator = std::make_shared<devtool::LynxDevToolMediator>();
+      if (unavailable == 1) {
+        mediator->element_executor_ = element_executor_;
+      } else {
+        mediator->tasm_task_runner_ = ui_thread_->GetTaskRunner();
+      }
+      devtool::InspectorCSSAgentNG agent(mediator);
+      auto sender = std::make_shared<RecordingMessageSender>();
+      Json::Value message;
+      message["method"] = method;
+      message["id"] = 1;
+      constexpr int64_t id = 1LL << 40;
+      devtool::CDPDomainAgentBase& base = agent;
+      base.CallMethod(std::make_shared<devtool::CDPResponder>(sender, id),
+                      message);
+      ASSERT_EQ(sender->json_messages_.size(), 1U);
+      EXPECT_EQ(sender->json_messages_[0].second["id"].asInt64(), id);
+      EXPECT_EQ(sender->json_messages_[0].second["error"]["code"], -32000);
+      EXPECT_FALSE(sender->json_messages_[0].second.isMember("result"));
+    }
+  }
+}
+
+TEST_F(InspectorTasmExecutorTest, AttributeEditSendsEventsBeforeResponse) {
+  auto node = CreateInlineStyleUpdateTarget();
+  ASSERT_FALSE(node->IsDetached());
+  auto sender = std::make_shared<RecordingMessageSender>();
+  devtools_ng_->message_sender_ = sender;
+  constexpr int64_t id = 1LL << 40;
+  Json::Value params;
+  params["nodeId"] = devtool::ElementInspector::NodeId(node.get());
+  params["name"] = "id";
+  params["text"] = "id=edited";
+  element_executor_->SetAttributesAsText(
+      std::make_shared<devtool::CDPResponder>(sender, id), params);
+
+  ASSERT_EQ(sender->json_messages_.size(), 2U);
+  const auto& event = sender->json_messages_[0].second;
+  EXPECT_EQ(event["method"], "DOM.attributeModified");
+  EXPECT_EQ(event["params"]["value"], "#edited");
+  EXPECT_FALSE(event.isMember("id"));
+  EXPECT_EQ(sender->json_messages_[1].second["id"].asInt64(), id);
+  EXPECT_TRUE(sender->json_messages_[1].second["result"].isObject());
+
+  params["name"] = true;
+  element_executor_->SetAttributesAsText(
+      std::make_shared<devtool::CDPResponder>(sender, id + 1), params);
+  ASSERT_EQ(sender->json_messages_.size(), 3U);
+  EXPECT_EQ(sender->json_messages_.back().second["error"]["code"], -32602);
+}
+
+TEST_F(InspectorTasmExecutorTest,
+       DOMAgentKeepsCallerResponderAcrossQueuedEdit) {
+  auto node = CreateInlineStyleUpdateTarget();
+  devtool_mediator_->element_executor_ = element_executor_;
+  devtool_mediator_->tasm_task_runner_ = ui_thread_->GetTaskRunner();
+  auto sender = std::make_shared<RecordingMessageSender>();
+  auto events = std::make_shared<RecordingMessageSender>();
+  devtools_ng_->message_sender_ = events;
+
+  std::promise<void> release;
+  auto gate = release.get_future().share();
+  ui_thread_->GetTaskRunner()->PostTask([gate] { gate.wait(); });
+  constexpr int64_t id = 1LL << 40;
+  {
+    devtool::InspectorDOMAgentNG agent(devtool_mediator_);
+    devtool::CDPDomainAgentBase& base = agent;
+    Json::Value message;
+    message["id"] = 1;
+    message["method"] = "DOM.setAttributesAsText";
+    message["params"]["nodeId"] = devtool::ElementInspector::NodeId(node.get());
+    message["params"]["name"] = "id";
+    message["params"]["text"] = "id=queued";
+    base.CallMethod(std::make_shared<devtool::CDPResponder>(sender, id),
+                    message);
+  }
+  release.set_value();
+  FlushUITasks();
+
+  ASSERT_EQ(sender->json_messages_.size(), 1U);
+  const auto& response = sender->json_messages_[0].second;
+  EXPECT_EQ(response["id"].asInt64(), id);
+  EXPECT_EQ(response["result"], Json::Value(Json::objectValue));
+  EXPECT_FALSE(response.isMember("method"));
+  ASSERT_EQ(events->json_messages_.size(), 1U);
+  const auto& event = events->json_messages_[0].second;
+  EXPECT_EQ(event["method"], "DOM.attributeModified");
+  EXPECT_EQ(event["params"]["value"], "#queued");
+  EXPECT_FALSE(event.isMember("id"));
+}
+
+TEST_F(InspectorTasmExecutorTest, CSSAgentKeepsResponderAcrossQueuedDispatch) {
+  auto dom = BuildMediaQueryTestDom(
+      manager_.get(), {{".plain", tasm::CSSPropertyID::kPropertyIDWidth, "10px",
+                        "(min-width: 1000px)"}});
+  element_executor_->element_root_ = dom.style_value;
+  devtool_mediator_->element_executor_ = element_executor_;
+  devtool_mediator_->tasm_task_runner_ = ui_thread_->GetTaskRunner();
+  auto sender = std::make_shared<RecordingMessageSender>();
+  auto events = std::make_shared<RecordingMessageSender>();
+  devtools_ng_->message_sender_ = events;
+  std::promise<void> release;
+  auto gate = release.get_future().share();
+  ui_thread_->GetTaskRunner()->PostTask([gate] { gate.wait(); });
+  constexpr int64_t id = 1LL << 40;
+  {
+    devtool::InspectorCSSAgentNG agent(devtool_mediator_);
+    Json::Value message;
+    message["method"] = "CSS.enable";
+    message["id"] = 1;
+    agent.CallMethod(std::make_shared<devtool::CDPResponder>(sender, id),
+                     message);
+    message["method"] = "CSS.startRuleUsageTracking";
+    agent.CallMethod(std::make_shared<devtool::CDPResponder>(sender, id + 1),
+                     message);
+    message["method"] = "CSS.updateRuleUsageTracking";
+    message["params"]["selector"].append(".plain");
+    agent.CallMethod(std::make_shared<devtool::CDPResponder>(sender, id + 2),
+                     message);
+  }
+  release.set_value();
+  FlushUITasks();
+  ASSERT_EQ(sender->json_messages_.size(), 3U);
+  for (size_t index = 0; index < 3; ++index) {
+    EXPECT_EQ(sender->json_messages_[index].second["id"].asInt64(),
+              id + static_cast<int64_t>(index));
+    EXPECT_EQ(sender->json_messages_[index].second["result"],
+              Json::Value(Json::objectValue));
+    EXPECT_FALSE(sender->json_messages_[index].second.isMember("method"));
+  }
+  EXPECT_EQ(element_executor_->css_used_selector_.count(".plain"), 1U);
+  ASSERT_EQ(events->json_messages_.size(), 1U);
+  EXPECT_EQ(events->json_messages_[0].second["method"], "CSS.styleSheetAdded");
+  EXPECT_FALSE(events->json_messages_[0].second.isMember("id"));
+}
+
+TEST_F(InspectorTasmExecutorTest, CSSAgentReportsUnknownMethod) {
+  devtool::InspectorCSSAgentNG agent(devtool_mediator_);
+  auto sender = std::make_shared<RecordingMessageSender>();
+  Json::Value message;
+  message["method"] = "CSS.unknown";
+  agent.CallMethod(std::make_shared<devtool::CDPResponder>(sender, 31),
+                   message);
+  ASSERT_EQ(sender->json_messages_.size(), 1U);
+  EXPECT_EQ(sender->json_messages_[0].second["id"], 31);
+  EXPECT_EQ(sender->json_messages_[0].second["error"]["code"], -32601);
+  EXPECT_EQ(sender->json_messages_[0].second["error"]["message"],
+            "'CSS.unknown' wasn't found");
 }
 
 TEST_F(InspectorTasmExecutorTest, CSSRuleUsageAcknowledgesAndValidatesUpdates) {
@@ -996,6 +1157,99 @@ TEST_F(InspectorTasmExecutorTest, CSSRuleUsageStopReturnsTrackedRules) {
   EXPECT_TRUE(element_executor_->css_used_selector_.empty());
 }
 
+TEST_F(InspectorTasmExecutorTest, CSSNodeQueriesRejectInvalidAndMissingNodes) {
+  for (auto method : {&devtool::InspectorTasmExecutor::GetMatchedStylesForNode,
+                      &devtool::InspectorTasmExecutor::GetLayersForNode,
+                      &devtool::InspectorTasmExecutor::GetInlineStylesForNode,
+                      &devtool::InspectorTasmExecutor::GetBackgroundColors}) {
+    auto check = [&](const Json::Value& params, int code) {
+      auto sender = std::make_shared<RecordingMessageSender>();
+      constexpr int64_t id = 1LL << 40;
+      (element_executor_.get()->*method)(
+          std::make_shared<devtool::CDPResponder>(sender, id), params);
+      ASSERT_EQ(sender->json_messages_.size(), 1U);
+      const auto& response = sender->json_messages_[0].second;
+      EXPECT_EQ(response["id"].asInt64(), id);
+      EXPECT_EQ(response["error"]["code"], code);
+      EXPECT_FALSE(response.isMember("result"));
+    };
+    for (auto params :
+         {Json::Value(), Json::Value(1), Json::Value(Json::arrayValue)}) {
+      check(params, -32602);
+    }
+    for (auto node : {Json::Value(), Json::Value("1"), Json::Value(-1),
+                      Json::Value(Json::UInt64(1) << 32)}) {
+      Json::Value params;
+      params["nodeId"] = node;
+      check(params, -32602);
+    }
+    Json::Value params;
+    params["nodeId"] = 999999;
+    check(params, -32000);
+  }
+}
+
+TEST_F(InspectorTasmExecutorTest,
+       CSSComputedStylePreservesEmptyResultForMissingNodes) {
+  auto element = CreateInlineStyleUpdateTarget();
+  element_executor_->element_root_ = element.get();
+  constexpr int64_t id = 1LL << 40;
+
+  for (const auto& params :
+       {Json::Value(), Json::Value(1), Json::Value(Json::arrayValue)}) {
+    auto sender = std::make_shared<RecordingMessageSender>();
+    element_executor_->GetComputedStyleForNode(
+        std::make_shared<devtool::CDPResponder>(sender, id), params);
+    ASSERT_EQ(sender->json_messages_.size(), 1U);
+    EXPECT_EQ(sender->json_messages_[0].second["id"].asInt64(), id);
+    EXPECT_EQ(sender->json_messages_[0].second["error"]["code"], -32602);
+  }
+
+  for (const auto& node :
+       {Json::Value(), Json::Value("1"), Json::Value(Json::UInt64(1) << 32)}) {
+    Json::Value params;
+    params["nodeId"] = node;
+    auto sender = std::make_shared<RecordingMessageSender>();
+    element_executor_->GetComputedStyleForNode(
+        std::make_shared<devtool::CDPResponder>(sender, id), params);
+    ASSERT_EQ(sender->json_messages_.size(), 1U);
+    EXPECT_EQ(sender->json_messages_[0].second["error"]["code"], -32602);
+  }
+
+  for (int node_id : {-1, 999999}) {
+    Json::Value params;
+    params["nodeId"] = node_id;
+    auto sender = std::make_shared<RecordingMessageSender>();
+    element_executor_->GetComputedStyleForNode(
+        std::make_shared<devtool::CDPResponder>(sender, id), params);
+    ASSERT_EQ(sender->json_messages_.size(), 1U);
+    EXPECT_EQ(sender->json_messages_[0].second["id"].asInt64(), id);
+    EXPECT_EQ(sender->json_messages_[0].second["result"],
+              Json::Value(Json::objectValue));
+    EXPECT_FALSE(sender->json_messages_[0].second.isMember("error"));
+  }
+}
+
+TEST_F(InspectorTasmExecutorTest, CSSComputedStyleRejectsMissingReplyThread) {
+  auto element = manager_->CreateFiberElement("view");
+  element->MarkCanBeLayoutOnly(false);
+  devtool::ElementInspector::InitForInspector(std::make_tuple(element.get()));
+  element->CreateElementContainer(false);
+  element->MarkAttached();
+  element_executor_->element_root_ = element.get();
+  devtool_mediator_->default_task_runner_ = nullptr;
+
+  Json::Value params;
+  params["nodeId"] = devtool::ElementInspector::NodeId(element.get());
+  auto sender = std::make_shared<RecordingMessageSender>();
+  element_executor_->GetComputedStyleForNode(
+      std::make_shared<devtool::CDPResponder>(sender, 17), params);
+  FlushUITasks();
+  ASSERT_EQ(sender->json_messages_.size(), 1U);
+  EXPECT_EQ(sender->json_messages_[0].second["id"], 17);
+  EXPECT_EQ(sender->json_messages_[0].second["error"]["code"], -32000);
+}
+
 TEST_F(InspectorTasmExecutorTest, GetLayersForNodeReturnsCanonicalLayerTree) {
   auto dom = BuildMediaQueryTestDom(manager_.get(),
                                     {{".layered",
@@ -1011,7 +1265,10 @@ TEST_F(InspectorTasmExecutorTest, GetLayersForNodeReturnsCanonicalLayerTree) {
   message["id"] = 100;
   message["params"]["nodeId"] =
       devtool::ElementInspector::NodeId(dom.element.get());
-  element_executor_->GetLayersForNode(response_sender, message);
+  element_executor_->GetLayersForNode(
+      std::make_shared<devtool::CDPResponder>(response_sender,
+                                              message["id"].asInt64()),
+      message["params"]);
 
   ASSERT_EQ(response_sender->json_messages_.size(), 1U);
   const Json::Value& response = response_sender->json_messages_[0].second;
@@ -1043,7 +1300,9 @@ TEST_F(InspectorTasmExecutorTest,
   node_without_layers["id"] = 101;
   node_without_layers["params"]["nodeId"] =
       devtool::ElementInspector::NodeId(dom.element.get());
-  element_executor_->GetLayersForNode(response_sender, node_without_layers);
+  element_executor_->GetLayersForNode(
+      std::make_shared<devtool::CDPResponder>(response_sender, 101),
+      node_without_layers["params"]);
   ASSERT_EQ(response_sender->json_messages_.size(), 1U);
   const Json::Value& root_layer =
       response_sender->json_messages_[0].second["result"]["rootLayer"];
@@ -1054,7 +1313,9 @@ TEST_F(InspectorTasmExecutorTest,
   response_sender->json_messages_.clear();
   Json::Value invalid_params(Json::ValueType::objectValue);
   invalid_params["id"] = 102;
-  element_executor_->GetLayersForNode(response_sender, invalid_params);
+  element_executor_->GetLayersForNode(
+      std::make_shared<devtool::CDPResponder>(response_sender, 102),
+      invalid_params["params"]);
   ASSERT_EQ(response_sender->json_messages_.size(), 1U);
   EXPECT_EQ(response_sender->json_messages_[0].second["error"]["code"].asInt(),
             devtool::kInvalidParams);
@@ -1063,13 +1324,214 @@ TEST_F(InspectorTasmExecutorTest,
   Json::Value missing_node(Json::ValueType::objectValue);
   missing_node["id"] = 103;
   missing_node["params"]["nodeId"] = 999999;
-  element_executor_->GetLayersForNode(response_sender, missing_node);
+  element_executor_->GetLayersForNode(
+      std::make_shared<devtool::CDPResponder>(response_sender, 103),
+      missing_node["params"]);
   ASSERT_EQ(response_sender->json_messages_.size(), 1U);
   EXPECT_EQ(response_sender->json_messages_[0].second["error"]["code"].asInt(),
             devtool::kServerError);
   EXPECT_EQ(
       response_sender->json_messages_[0].second["error"]["message"].asString(),
       "Node is not an Element");
+}
+
+TEST_F(InspectorTasmExecutorTest, CSSStyleEditsValidateBatchBeforeMutation) {
+  auto element = CreateInlineStyleUpdateTarget();
+  auto sender = std::make_shared<RecordingMessageSender>();
+  devtools_ng_->message_sender_ = sender;
+  Json::Value edit;
+  edit["styleSheetId"] =
+      std::to_string(devtool::ElementInspector::NodeId(element.get()));
+  edit["text"] = "color: red;";
+  for (auto key : {"startLine", "endLine", "startColumn", "endColumn"}) {
+    edit["range"][key] = 0;
+  }
+  Json::Value params;
+  params["edits"].append(edit);
+  params["edits"].append(edit);
+  params["edits"][1]["text"] = 42;
+  const auto before =
+      devtool::ElementHelper::GetInlineStyleTexts(element.get()).css_text_;
+  element_executor_->SetStyleTexts(
+      std::make_shared<devtool::CDPResponder>(sender, 27), params);
+  ASSERT_EQ(sender->json_messages_.size(), 1U);
+  EXPECT_EQ(sender->json_messages_[0].second["error"]["code"], -32602);
+  EXPECT_EQ(
+      devtool::ElementHelper::GetInlineStyleTexts(element.get()).css_text_,
+      before);
+
+  sender->json_messages_.clear();
+  params["edits"].resize(1);
+  constexpr int64_t id = 1LL << 40;
+  ui_thread_->GetTaskRunner()->PostSyncTask([&] {
+    element_executor_->SetStyleTexts(
+        std::make_shared<devtool::CDPResponder>(sender, id), params);
+  });
+  ASSERT_EQ(sender->json_messages_.size(), 3U);
+  EXPECT_EQ(sender->json_messages_[0].second["method"],
+            "DOM.attributeModified");
+  EXPECT_EQ(sender->json_messages_[1].second["method"],
+            "CSS.styleSheetChanged");
+  EXPECT_EQ(sender->json_messages_[2].second["id"].asInt64(), id);
+  EXPECT_EQ(
+      sender->json_messages_[2].second["result"],
+      devtool::ElementHelper::GetStyleSheetAsTextOfNode(
+          element.get(), edit["styleSheetId"].asString(), devtool::Range()));
+  EXPECT_NE(devtool::ElementHelper::GetInlineStyleTexts(element.get())
+                .css_text_.find("red"),
+            std::string::npos);
+}
+
+TEST_F(InspectorTasmExecutorTest, CSSAddRuleReturnsRuleOrTopLevelError) {
+  auto document = manager_->CreateFiberElement("doc");
+  devtool::ElementInspector::InitForInspector(std::make_tuple(document.get()));
+  element_executor_->element_root_ = document.get();
+  Json::Value params;
+  params["styleSheetId"] =
+      std::to_string(devtool::ElementInspector::NodeId(document.get()));
+  params["ruleText"] = ".example {}";
+  for (auto key : {"startLine", "endLine", "startColumn", "endColumn"}) {
+    params["location"][key] = 0;
+  }
+  auto sender = std::make_shared<RecordingMessageSender>();
+  element_executor_->AddRule(
+      std::make_shared<devtool::CDPResponder>(sender, 28), params);
+  ASSERT_EQ(sender->json_messages_.size(), 1U);
+  EXPECT_EQ(sender->json_messages_[0]
+                .second["result"]["rule"]["selectorList"]["text"],
+            ".example");
+  EXPECT_EQ(devtool::ElementInspector::GetCssRules(document.get()).size(), 1U);
+
+  sender->json_messages_.clear();
+  params["ruleText"] = "invalid";
+  element_executor_->AddRule(
+      std::make_shared<devtool::CDPResponder>(sender, 29), params);
+  ASSERT_EQ(sender->json_messages_.size(), 1U);
+  EXPECT_EQ(sender->json_messages_[0].second["error"]["code"], -32000);
+  EXPECT_FALSE(sender->json_messages_[0].second.isMember("result"));
+  EXPECT_EQ(devtool::ElementInspector::GetCssRules(document.get()).size(), 1U);
+  sender->json_messages_.clear();
+  params["location"]["startLine"] = "0";
+  element_executor_->AddRule(
+      std::make_shared<devtool::CDPResponder>(sender, 30), params);
+  ASSERT_EQ(sender->json_messages_.size(), 1U);
+  EXPECT_EQ(sender->json_messages_[0].second["error"]["code"], -32602);
+}
+
+TEST_F(InspectorTasmExecutorTest,
+       CSSStyleSheetCommandsPreserveRepliesAndEvents) {
+  auto element = CreateInlineStyleUpdateTarget();
+  element_executor_->element_root_ = element.get();
+  auto sender = std::make_shared<RecordingMessageSender>();
+  devtools_ng_->message_sender_ = sender;
+  Json::Value params;
+  constexpr int64_t id = 1LL << 40;
+  element_executor_->CreateStyleSheet(
+      std::make_shared<devtool::CDPResponder>(sender, id), params);
+  ASSERT_EQ(sender->json_messages_.size(), 2U);
+  EXPECT_EQ(sender->json_messages_[0].second["id"].asInt64(), id);
+  const auto sheet = sender->json_messages_[0].second["result"]["styleSheetId"];
+  EXPECT_EQ(sender->json_messages_[1].second["method"], "CSS.styleSheetAdded");
+  EXPECT_EQ(
+      sender->json_messages_[1].second["params"]["header"]["styleSheetId"],
+      sheet);
+
+  sender->json_messages_.clear();
+  params["styleSheetId"] = sheet;
+  element_executor_->GetStyleSheetText(
+      std::make_shared<devtool::CDPResponder>(sender, id), params);
+  ASSERT_EQ(sender->json_messages_.size(), 1U);
+  EXPECT_TRUE(sender->json_messages_[0].second["result"]["text"].isString())
+      << sender->json_messages_[0].second;
+  params["text"] = ".example {}";
+  element_executor_->SetStyleSheetText(
+      std::make_shared<devtool::CDPResponder>(sender, id), params);
+  ASSERT_EQ(sender->json_messages_.size(), 2U);
+  EXPECT_EQ(sender->json_messages_[1].second["result"]["sourceMapURL"], "");
+}
+
+TEST_F(InspectorTasmExecutorTest, CSSStyleSheetCommandsRejectBadIdsAndNoRoot) {
+  for (auto method : {&devtool::InspectorTasmExecutor::GetStyleSheetText,
+                      &devtool::InspectorTasmExecutor::SetStyleSheetText}) {
+    for (auto value : {Json::Value(), Json::Value(1), Json::Value(""),
+                       Json::Value("1.bad"), Json::Value("1.2tail"),
+                       Json::Value("4294967296"), Json::Value("-1")}) {
+      auto sender = std::make_shared<RecordingMessageSender>();
+      Json::Value params;
+      params["styleSheetId"] = value;
+      params["text"] = "";
+      (element_executor_.get()->*method)(
+          std::make_shared<devtool::CDPResponder>(sender, 23), params);
+      ASSERT_EQ(sender->json_messages_.size(), 1U);
+      EXPECT_EQ(sender->json_messages_[0].second["error"]["code"], -32602);
+    }
+  }
+  auto sender = std::make_shared<RecordingMessageSender>();
+  for (const auto& invalid_params :
+       {Json::Value(1), Json::Value(Json::arrayValue)}) {
+    element_executor_->CreateStyleSheet(
+        std::make_shared<devtool::CDPResponder>(sender, 24), invalid_params);
+  }
+  Json::Value params;
+  params["frameId"] = 1;
+  element_executor_->CreateStyleSheet(
+      std::make_shared<devtool::CDPResponder>(sender, 24), params);
+  ASSERT_EQ(sender->json_messages_.size(), 3U);
+  for (const auto& message : sender->json_messages_) {
+    EXPECT_EQ(message.second["error"]["code"], -32602);
+    EXPECT_FALSE(message.second.isMember("result"));
+  }
+
+  sender->json_messages_.clear();
+  params["frameId"] = "1";
+  element_executor_->CreateStyleSheet(
+      std::make_shared<devtool::CDPResponder>(sender, 24), params);
+  params["styleSheetId"] = "999999";
+  element_executor_->GetStyleSheetText(
+      std::make_shared<devtool::CDPResponder>(sender, 25), params);
+  ASSERT_EQ(sender->json_messages_.size(), 2U);
+  for (const auto& message : sender->json_messages_) {
+    EXPECT_EQ(message.second["error"]["code"], -32000);
+    EXPECT_FALSE(message.second.isMember("result"));
+  }
+}
+
+TEST_F(InspectorTasmExecutorTest, CSSConditionsRejectMalformedParamsAndNoRoot) {
+  for (auto method : {&devtool::InspectorTasmExecutor::SetMediaText,
+                      &devtool::InspectorTasmExecutor::SetSupportsText}) {
+    auto check = [&](const Json::Value& params, int code) {
+      auto sender = std::make_shared<RecordingMessageSender>();
+      constexpr int64_t id = 1LL << 40;
+      (element_executor_.get()->*method)(
+          std::make_shared<devtool::CDPResponder>(sender, id), params);
+      ASSERT_EQ(sender->json_messages_.size(), 1U);
+      EXPECT_EQ(sender->json_messages_[0].second["id"].asInt64(), id);
+      EXPECT_EQ(sender->json_messages_[0].second["error"]["code"], code);
+      EXPECT_FALSE(sender->json_messages_[0].second.isMember("result"));
+    };
+    check(Json::Value(1), -32602);
+    Json::Value params;
+    params["styleSheetId"] = "1";
+    params["text"] = "(display: flex)";
+    params["range"]["startLine"] = 0;
+    check(params, -32000);
+    for (auto line : {Json::Value("0"), Json::Value(-1),
+                      Json::Value(Json::UInt64(1) << 32)}) {
+      params["range"]["startLine"] = line;
+      check(params, -32602);
+    }
+    params["range"]["startLine"] = 0;
+    params["text"] = Json::Value(Json::arrayValue);
+    check(params, -32602);
+    params["text"] = "(display: flex)";
+    params["styleSheetId"] = 1;
+    check(params, -32602);
+  }
+  auto sender = std::make_shared<RecordingMessageSender>();
+  element_executor_->GetMediaQueries(
+      std::make_shared<devtool::CDPResponder>(sender, 19), Json::Value());
+  ASSERT_EQ(sender->json_messages_.size(), 1U);
+  EXPECT_EQ(sender->json_messages_[0].second["error"]["code"], -32000);
 }
 
 TEST_F(InspectorTasmExecutorTest, GetMediaQueriesReturnsMediaRules) {
@@ -1085,7 +1547,10 @@ TEST_F(InspectorTasmExecutorTest, GetMediaQueriesReturnsMediaRules) {
   auto response_sender = std::make_shared<RecordingMessageSender>();
   Json::Value message(Json::ValueType::objectValue);
   message["id"] = 101;
-  element_executor_->GetMediaQueries(response_sender, message);
+  element_executor_->GetMediaQueries(
+      std::make_shared<devtool::CDPResponder>(response_sender,
+                                              message["id"].asInt64()),
+      message["params"]);
 
   ASSERT_EQ(response_sender->json_messages_.size(), 1U);
   const Json::Value& response = response_sender->json_messages_[0].second;
@@ -1132,7 +1597,9 @@ TEST_F(InspectorTasmExecutorTest, SetMediaTextUpdatesRuleCacheAndSendsEvents) {
       static_cast<int>(std::string("(min-width: 1000px)").length());
   message["params"]["text"] = "@media (min-width: 100px)";
 
-  element_executor_->SetMediaText(response_sender, message);
+  element_executor_->SetMediaText(std::make_shared<devtool::CDPResponder>(
+                                      response_sender, message["id"].asInt64()),
+                                  message["params"]);
 
   ASSERT_EQ(response_sender->json_messages_.size(), 1U);
   const Json::Value& response = response_sender->json_messages_[0].second;
@@ -1199,7 +1666,9 @@ TEST_F(InspectorTasmExecutorTest,
       static_cast<int>(std::string("(min-width: 1000px)").length());
   message["params"]["text"] = "@media (min-width: 100px)";
 
-  element_executor_->SetMediaText(response_sender, message);
+  element_executor_->SetMediaText(std::make_shared<devtool::CDPResponder>(
+                                      response_sender, message["id"].asInt64()),
+                                  message["params"]);
 
   ASSERT_EQ(response_sender->json_messages_.size(), 1U);
   const Json::Value& response = response_sender->json_messages_[0].second;
@@ -1240,7 +1709,9 @@ TEST_F(InspectorTasmExecutorTest, SetMediaTextReportsErrors) {
   invalid_message["id"] = 103;
   invalid_message["params"]["styleSheetId"] = "";
   invalid_message["params"]["text"] = "(min-width: 100px)";
-  element_executor_->SetMediaText(response_sender, invalid_message);
+  element_executor_->SetMediaText(
+      std::make_shared<devtool::CDPResponder>(response_sender, 103),
+      invalid_message["params"]);
 
   ASSERT_EQ(response_sender->json_messages_.size(), 1U);
   EXPECT_EQ(response_sender->json_messages_[0].second["error"]["code"].asInt(),
@@ -1256,7 +1727,9 @@ TEST_F(InspectorTasmExecutorTest, SetMediaTextReportsErrors) {
   not_found_message["params"]["range"]["endLine"] = 99;
   not_found_message["params"]["range"]["endColumn"] = 10;
   not_found_message["params"]["text"] = "(min-width: 100px)";
-  element_executor_->SetMediaText(response_sender, not_found_message);
+  element_executor_->SetMediaText(
+      std::make_shared<devtool::CDPResponder>(response_sender, 104),
+      not_found_message["params"]);
 
   ASSERT_EQ(response_sender->json_messages_.size(), 1U);
   EXPECT_EQ(response_sender->json_messages_[0].second["error"]["code"].asInt(),
@@ -1306,7 +1779,10 @@ TEST_F(InspectorTasmExecutorTest,
       static_cast<int>(std::string("(display: flex)").length());
   message["params"]["text"] = "@supports (color: red)";
 
-  element_executor_->SetSupportsText(response_sender, message);
+  element_executor_->SetSupportsText(
+      std::make_shared<devtool::CDPResponder>(response_sender,
+                                              message["id"].asInt64()),
+      message["params"]);
 
   ASSERT_EQ(response_sender->json_messages_.size(), 1U);
   const Json::Value& response = response_sender->json_messages_[0].second;
@@ -1357,7 +1833,10 @@ TEST_F(InspectorTasmExecutorTest,
       static_cast<int>(std::string("(display: flex)").length());
   message["params"]["text"] = "(unknown-property: value)";
 
-  element_executor_->SetSupportsText(response_sender, message);
+  element_executor_->SetSupportsText(
+      std::make_shared<devtool::CDPResponder>(response_sender,
+                                              message["id"].asInt64()),
+      message["params"]);
 
   ASSERT_EQ(response_sender->json_messages_.size(), 1U);
   const Json::Value& response = response_sender->json_messages_[0].second;
@@ -1388,7 +1867,9 @@ TEST_F(InspectorTasmExecutorTest, SetSupportsTextReportsErrors) {
   invalid_location_message["id"] = 107;
   invalid_location_message["params"]["styleSheetId"] = "";
   invalid_location_message["params"]["text"] = "(color: red)";
-  element_executor_->SetSupportsText(response_sender, invalid_location_message);
+  element_executor_->SetSupportsText(
+      std::make_shared<devtool::CDPResponder>(response_sender, 107),
+      invalid_location_message["params"]);
 
   ASSERT_EQ(response_sender->json_messages_.size(), 1U);
   EXPECT_EQ(response_sender->json_messages_[0].second["error"]["code"].asInt(),
@@ -1404,8 +1885,9 @@ TEST_F(InspectorTasmExecutorTest, SetSupportsTextReportsErrors) {
   invalid_condition_message["params"]["range"]["endLine"] = 0;
   invalid_condition_message["params"]["range"]["endColumn"] = 15;
   invalid_condition_message["params"]["text"] = "not not (display: flex)";
-  element_executor_->SetSupportsText(response_sender,
-                                     invalid_condition_message);
+  element_executor_->SetSupportsText(
+      std::make_shared<devtool::CDPResponder>(response_sender, 108),
+      invalid_condition_message["params"]);
 
   ASSERT_EQ(response_sender->json_messages_.size(), 1U);
   EXPECT_EQ(response_sender->json_messages_[0].second["error"]["code"].asInt(),
@@ -1424,7 +1906,9 @@ TEST_F(InspectorTasmExecutorTest, SetSupportsTextReportsErrors) {
   not_found_message["params"]["range"]["endLine"] = 99;
   not_found_message["params"]["range"]["endColumn"] = 10;
   not_found_message["params"]["text"] = "(color: red)";
-  element_executor_->SetSupportsText(response_sender, not_found_message);
+  element_executor_->SetSupportsText(
+      std::make_shared<devtool::CDPResponder>(response_sender, 109),
+      not_found_message["params"]);
 
   ASSERT_EQ(response_sender->json_messages_.size(), 1U);
   EXPECT_EQ(response_sender->json_messages_[0].second["error"]["code"].asInt(),
@@ -1448,7 +1932,10 @@ TEST_F(InspectorTasmExecutorTest, GetComputedStyleOfNodeStyleOrderCase) {
   message["id"] = 100;
   message["params"]["nodeId"] =
       devtool::ElementInspector::NodeId(element.get());
-  element_executor_->GetComputedStyleForNode(message_sender_, message);
+  element_executor_->GetComputedStyleForNode(
+      std::make_shared<devtool::CDPResponder>(message_sender_,
+                                              message["id"].asInt64()),
+      message["params"]);
   FlushUITasks();
 
   Json::Value response;
@@ -1508,7 +1995,10 @@ TEST_F(InspectorTasmExecutorTest, GetComputedStyleUsesResolvedElementStyle) {
   message["id"] = 110;
   message["params"]["nodeId"] =
       devtool::ElementInspector::NodeId(element.get());
-  element_executor_->GetComputedStyleForNode(message_sender_, message);
+  element_executor_->GetComputedStyleForNode(
+      std::make_shared<devtool::CDPResponder>(message_sender_,
+                                              message["id"].asInt64()),
+      message["params"]);
   FlushUITasks();
 
   Json::Value response;
@@ -1550,7 +2040,10 @@ TEST_F(InspectorTasmExecutorTest,
   message["id"] = 13;
   message["params"]["nodeId"] =
       devtool::ElementInspector::NodeId(element.get());
-  element_executor_->GetComputedStyleForNode(message_sender_, message);
+  element_executor_->GetComputedStyleForNode(
+      std::make_shared<devtool::CDPResponder>(message_sender_,
+                                              message["id"].asInt64()),
+      message["params"]);
   FlushUITasks();
 
   Json::Value res;
@@ -1592,7 +2085,10 @@ TEST_F(InspectorTasmExecutorTest,
   message["id"] = 14;
   message["params"]["nodeId"] =
       devtool::ElementInspector::NodeId(element.get());
-  element_executor_->GetComputedStyleForNode(message_sender_, message);
+  element_executor_->GetComputedStyleForNode(
+      std::make_shared<devtool::CDPResponder>(message_sender_,
+                                              message["id"].asInt64()),
+      message["params"]);
   FlushUITasks();
 
   Json::Value res;
@@ -1631,7 +2127,10 @@ TEST_F(InspectorTasmExecutorTest, GetOriginalNodeSourceInfoCase) {
   message["params"]["nodeId"] =
       lynx::devtool::ElementInspector::NodeId(element.get());
 
-  element_executor_->GetOriginalNodeSourceInfo(message_sender_, message);
+  element_executor_->GetOriginalNodeSourceInfo(
+      std::make_shared<devtool::CDPResponder>(message_sender_,
+                                              message["id"].asInt64()),
+      message["params"]);
 
   Json::Value response = ReceivedMessage();
   EXPECT_EQ(response["id"].asInt(), 21);
@@ -1661,7 +2160,10 @@ TEST_F(InspectorTasmExecutorTest,
   message["params"]["nodeId"] =
       lynx::devtool::ElementInspector::NodeId(wrapper.get());
 
-  element_executor_->GetOriginalNodeSourceInfo(message_sender_, message);
+  element_executor_->GetOriginalNodeSourceInfo(
+      std::make_shared<devtool::CDPResponder>(message_sender_,
+                                              message["id"].asInt64()),
+      message["params"]);
 
   Json::Value response = ReceivedMessage();
   EXPECT_EQ(response["id"].asInt(), 22);
@@ -1701,7 +2203,10 @@ TEST_F(InspectorTasmExecutorTest,
   message["params"]["nodeId"] =
       lynx::devtool::ElementInspector::NodeId(child.get());
 
-  element_executor_->GetOriginalNodeSourceInfo(message_sender_, message);
+  element_executor_->GetOriginalNodeSourceInfo(
+      std::make_shared<devtool::CDPResponder>(message_sender_,
+                                              message["id"].asInt64()),
+      message["params"]);
 
   Json::Value response = ReceivedMessage();
   EXPECT_EQ(response["id"].asInt(), 23);
@@ -1723,7 +2228,10 @@ TEST_F(InspectorTasmExecutorTest,
   message["id"] = 24;
   message["params"]["nodeId"] = 99999;
 
-  element_executor_->GetOriginalNodeSourceInfo(message_sender_, message);
+  element_executor_->GetOriginalNodeSourceInfo(
+      std::make_shared<devtool::CDPResponder>(message_sender_,
+                                              message["id"].asInt64()),
+      message["params"]);
 
   Json::Value response = ReceivedMessage();
   EXPECT_EQ(response["id"].asInt(), 24);
@@ -1885,6 +2393,46 @@ TEST_F(InspectorTasmExecutorTest,
   EXPECT_FALSE(document["children"][0].isMember("box_model_index"));
 }
 
+TEST_F(InspectorTasmExecutorTest,
+       DocumentWithBoxModelIncludesPlatformGeometry) {
+  auto facade = std::make_shared<testing::DevToolPlatformFacadeMock>();
+  facade->box_model_response_ = BuildBoxModel(20);
+  devtool_mediator_->ui_executor_ =
+      std::make_shared<devtool::InspectorUIExecutor>(devtool_mediator_);
+  devtool_mediator_->ui_executor_->SetDevToolPlatformFacade(facade);
+
+  auto root = manager_->CreateFiberElement("view");
+  devtool::ElementInspector::InitForInspector(std::make_tuple(root.get()));
+  root->MarkCanBeLayoutOnly(false);
+  root->CreateElementContainer(false);
+  root->MarkAttached();
+  element_executor_->element_root_ = root.get();
+
+  auto& status = devtool::DevToolStatus::GetInstance();
+  const auto mode =
+      status.GetStatus(devtool::DevToolStatus::kDevToolStatusKeyScreenShotMode);
+  status.SetStatus(devtool::DevToolStatus::kDevToolStatusKeyScreenShotMode,
+                   devtool::DevToolStatus::SCREENSHOT_MODE_FULLSCREEN);
+  auto sender = std::make_shared<RecordingMessageSender>();
+  constexpr int64_t id = 1LL << 40;
+  element_executor_->GetDocumentWithBoxModel(
+      std::make_shared<devtool::CDPResponder>(sender, id), {});
+  FlushUITasks();
+  status.SetStatus(devtool::DevToolStatus::kDevToolStatusKeyScreenShotMode,
+                   mode);
+
+  ASSERT_EQ(sender->json_messages_.size(), 1U);
+  const auto& response = sender->json_messages_[0].second;
+  EXPECT_EQ(response["id"].asInt64(), id);
+  EXPECT_EQ(response["result"]["compress"], false);
+  const auto& root_result = response["result"]["root"];
+  EXPECT_EQ(root_result["nodeId"],
+            devtool::ElementInspector::NodeId(root.get()));
+  EXPECT_EQ(root_result["box_model"]["width"], 20);
+  ASSERT_EQ(facade->box_model_queries_.size(), 1U);
+  EXPECT_EQ(facade->box_model_queries_[0].layout_object.id, root->impl_id());
+}
+
 TEST_F(InspectorTasmExecutorTest, DOMGetBoxModelRequestsBoxModelOnUICase) {
   auto facade = std::make_shared<testing::DevToolPlatformFacadeMock>();
   facade->box_model_response_ = BuildBoxModel(20);
@@ -1910,7 +2458,10 @@ TEST_F(InspectorTasmExecutorTest, DOMGetBoxModelRequestsBoxModelOnUICase) {
   message["id"] = 9;
   message["params"]["nodeId"] =
       devtool::ElementInspector::NodeId(element.get());
-  element_executor_->DOM_GetBoxModel(message_sender_, message);
+  element_executor_->DOM_GetBoxModel(
+      std::make_shared<devtool::CDPResponder>(message_sender_,
+                                              message["id"].asInt64()),
+      message["params"]);
   FlushUITasks();
   devtool::DevToolStatus::GetInstance().SetStatus(
       devtool::DevToolStatus::kDevToolStatusKeyScreenShotMode,
@@ -1964,7 +2515,10 @@ TEST_F(InspectorTasmExecutorTest, DOMGetBoxModelAppliesRootOffsetCase) {
   Json::Value message(Json::ValueType::objectValue);
   message["id"] = 10;
   message["params"]["nodeId"] = devtool::ElementInspector::NodeId(child.get());
-  element_executor_->DOM_GetBoxModel(message_sender_, message);
+  element_executor_->DOM_GetBoxModel(
+      std::make_shared<devtool::CDPResponder>(message_sender_,
+                                              message["id"].asInt64()),
+      message["params"]);
   FlushUITasks();
   devtool::DevToolStatus::GetInstance().SetStatus(
       devtool::DevToolStatus::kDevToolStatusKeyScreenShotMode,
@@ -1991,7 +2545,10 @@ TEST_F(InspectorTasmExecutorTest,
   Json::Value message(Json::ValueType::objectValue);
   message["id"] = 11;
   message["params"]["nodeId"] = 99999;
-  element_executor_->DOM_GetBoxModel(message_sender_, message);
+  element_executor_->DOM_GetBoxModel(
+      std::make_shared<devtool::CDPResponder>(message_sender_,
+                                              message["id"].asInt64()),
+      message["params"]);
   FlushDevtoolTasks();
 
   Json::Value res;
@@ -2023,7 +2580,10 @@ TEST_F(InspectorTasmExecutorTest, GetComputedStyleForNodeUsesBoxModelCase) {
   message["id"] = 12;
   message["params"]["nodeId"] =
       devtool::ElementInspector::NodeId(element.get());
-  element_executor_->GetComputedStyleForNode(message_sender_, message);
+  element_executor_->GetComputedStyleForNode(
+      std::make_shared<devtool::CDPResponder>(message_sender_,
+                                              message["id"].asInt64()),
+      message["params"]);
   FlushUITasks();
 
   Json::Value res;
@@ -2114,7 +2674,9 @@ TEST_F(InspectorTasmExecutorTest, GetDocumentWithDepthCase) {
   Json::Value message(Json::ValueType::objectValue);
   message["id"] = 7;
   message["params"]["depth"] = 1;
-  element_executor_->GetDocument(message_sender_, message);
+  element_executor_->GetDocument(std::make_shared<devtool::CDPResponder>(
+                                     message_sender_, message["id"].asInt64()),
+                                 message["params"]);
   FlushDevtoolTasks();
 
   Json::Value res;
@@ -2150,7 +2712,9 @@ TEST_F(InspectorTasmExecutorTest, GetDocumentDefaultDepthReturnsFullTreeCase) {
 
   Json::Value message(Json::ValueType::objectValue);
   message["id"] = 8;
-  element_executor_->GetDocument(message_sender_, message);
+  element_executor_->GetDocument(std::make_shared<devtool::CDPResponder>(
+                                     message_sender_, message["id"].asInt64()),
+                                 message["params"]);
   FlushDevtoolTasks();
 
   Json::Value res;
@@ -2182,7 +2746,9 @@ TEST_F(InspectorTasmExecutorTest, DescribeNodeByNodeIdCase) {
   Json::Value message(Json::ValueType::objectValue);
   message["id"] = 1;
   message["params"]["nodeId"] = devtool::ElementInspector::NodeId(root.get());
-  element_executor_->DescribeNode(message_sender_, message);
+  element_executor_->DescribeNode(std::make_shared<devtool::CDPResponder>(
+                                      message_sender_, message["id"].asInt64()),
+                                  message["params"]);
   FlushDevtoolTasks();
 
   Json::Value res;
@@ -2217,7 +2783,9 @@ TEST_F(InspectorTasmExecutorTest, DescribeNodeDepthZeroCase) {
   message["id"] = 2;
   message["params"]["nodeId"] = devtool::ElementInspector::NodeId(root.get());
   message["params"]["depth"] = 0;
-  element_executor_->DescribeNode(message_sender_, message);
+  element_executor_->DescribeNode(std::make_shared<devtool::CDPResponder>(
+                                      message_sender_, message["id"].asInt64()),
+                                  message["params"]);
   FlushDevtoolTasks();
 
   Json::Value res;
@@ -2249,7 +2817,9 @@ TEST_F(InspectorTasmExecutorTest, DescribeNodeWithFullDepthCase) {
   message["params"]["backendNodeId"] =
       devtool::ElementInspector::NodeId(child.get());
   message["params"]["depth"] = -1;
-  element_executor_->DescribeNode(message_sender_, message);
+  element_executor_->DescribeNode(std::make_shared<devtool::CDPResponder>(
+                                      message_sender_, message["id"].asInt64()),
+                                  message["params"]);
   FlushDevtoolTasks();
 
   Json::Value res;
@@ -2268,7 +2838,9 @@ TEST_F(InspectorTasmExecutorTest, DescribeNodeMissingNodeCase) {
   Json::Value message(Json::ValueType::objectValue);
   message["id"] = 4;
   message["params"]["nodeId"] = 99999;
-  element_executor_->DescribeNode(message_sender_, message);
+  element_executor_->DescribeNode(std::make_shared<devtool::CDPResponder>(
+                                      message_sender_, message["id"].asInt64()),
+                                  message["params"]);
 
   Json::Value res;
   Json::Reader reader;
@@ -2283,7 +2855,9 @@ TEST_F(InspectorTasmExecutorTest, DescribeNodeUnsupportedObjectIdCase) {
   Json::Value message(Json::ValueType::objectValue);
   message["id"] = 5;
   message["params"]["objectId"] = "remote-object-id";
-  element_executor_->DescribeNode(message_sender_, message);
+  element_executor_->DescribeNode(std::make_shared<devtool::CDPResponder>(
+                                      message_sender_, message["id"].asInt64()),
+                                  message["params"]);
 
   Json::Value res;
   Json::Reader reader;
@@ -2357,7 +2931,9 @@ TEST_F(InspectorTasmExecutorTest, SearchProtocolUsesStringSearchIdCase) {
   Json::Value perform_search_message(Json::ValueType::objectValue);
   perform_search_message["id"] = 1;
   perform_search_message["params"]["query"] = "view";
-  element_executor_->PerformSearch(message_sender_, perform_search_message);
+  element_executor_->PerformSearch(
+      std::make_shared<devtool::CDPResponder>(message_sender_, 1),
+      perform_search_message["params"]);
 
   Json::Reader reader;
   Json::Value perform_search_response;
@@ -2375,8 +2951,9 @@ TEST_F(InspectorTasmExecutorTest, SearchProtocolUsesStringSearchIdCase) {
   get_search_results_message["params"]["searchId"] = search_id;
   get_search_results_message["params"]["fromIndex"] = 0;
   get_search_results_message["params"]["toIndex"] = 1;
-  element_executor_->GetSearchResults(message_sender_,
-                                      get_search_results_message);
+  element_executor_->GetSearchResults(
+      std::make_shared<devtool::CDPResponder>(message_sender_, 2),
+      get_search_results_message["params"]);
 
   Json::Value get_search_results_response;
   is_valid = reader.parse(
@@ -2389,8 +2966,9 @@ TEST_F(InspectorTasmExecutorTest, SearchProtocolUsesStringSearchIdCase) {
   Json::Value discard_search_results_message(Json::ValueType::objectValue);
   discard_search_results_message["id"] = 3;
   discard_search_results_message["params"]["searchId"] = search_id;
-  element_executor_->DiscardSearchResults(message_sender_,
-                                          discard_search_results_message);
+  element_executor_->DiscardSearchResults(
+      std::make_shared<devtool::CDPResponder>(message_sender_, 3),
+      discard_search_results_message["params"]);
 
   Json::Value discard_search_results_response;
   is_valid = reader.parse(
@@ -2400,15 +2978,17 @@ TEST_F(InspectorTasmExecutorTest, SearchProtocolUsesStringSearchIdCase) {
   EXPECT_TRUE(discard_search_results_response.isMember("result"));
 
   get_search_results_message["id"] = 4;
-  element_executor_->GetSearchResults(message_sender_,
-                                      get_search_results_message);
+  element_executor_->GetSearchResults(
+      std::make_shared<devtool::CDPResponder>(message_sender_, 4),
+      get_search_results_message["params"]);
   Json::Value get_after_discard_response;
   is_valid = reader.parse(
       devtool::MockReceiver::GetInstance().received_message_.second,
       get_after_discard_response);
   EXPECT_TRUE(is_valid);
   EXPECT_TRUE(get_after_discard_response.isMember("error"));
-  EXPECT_EQ(get_after_discard_response["error"]["code"], 32000);
+  EXPECT_EQ(get_after_discard_response["error"]["code"],
+            static_cast<int>(devtool::CDPErrorCode::ServerError));
 }
 
 }  // namespace testing

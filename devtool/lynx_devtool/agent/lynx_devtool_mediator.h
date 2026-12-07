@@ -92,56 +92,56 @@ class LynxDevToolMediator
 
  public:
   // DOM domain -> tasm executor
-  DECLARE_DEVTOOL_METHOD(QuerySelector);
-  DECLARE_DEVTOOL_METHOD(GetAttributes);
-  DECLARE_DEVTOOL_METHOD(InnerText);
-  DECLARE_DEVTOOL_METHOD(QuerySelectorAll);
-  DECLARE_DEVTOOL_METHOD(DOM_Enable);
-  DECLARE_DEVTOOL_METHOD(DOM_Disable);
-  DECLARE_DEVTOOL_METHOD(GetDocument);
-  DECLARE_DEVTOOL_METHOD(DescribeNode);
-  DECLARE_DEVTOOL_METHOD(GetDocumentWithBoxModel);
-  DECLARE_DEVTOOL_METHOD(RequestChildNodes);
-  DECLARE_DEVTOOL_METHOD(DOM_GetBoxModel);
-  DECLARE_DEVTOOL_METHOD(SetAttributesAsText);
-  DECLARE_DEVTOOL_METHOD(MarkUndoableState);
-  DECLARE_DEVTOOL_METHOD(PushNodesByBackendIdsToFrontend);
-  DECLARE_DEVTOOL_METHOD(RemoveNode);
-  DECLARE_DEVTOOL_METHOD(MoveTo);
-  DECLARE_DEVTOOL_METHOD(CopyTo);
-  DECLARE_DEVTOOL_METHOD(GetOuterHTML);
-  DECLARE_DEVTOOL_METHOD(SetOuterHTML);
-  DECLARE_DEVTOOL_METHOD(SetInspectedNode);
-  DECLARE_DEVTOOL_METHOD(PerformSearch);
-  DECLARE_DEVTOOL_METHOD(GetSearchResults);
-  DECLARE_DEVTOOL_METHOD(DiscardSearchResults);
-  DECLARE_DEVTOOL_METHOD(GetOriginalNodeIndex);
-  DECLARE_DEVTOOL_METHOD(GetOriginalNodeSourceInfo);
-  DECLARE_DEVTOOL_METHOD(ScrollIntoViewIfNeeded);
-  DECLARE_DEVTOOL_METHOD(DOM_Focus);
-  DECLARE_DEVTOOL_METHOD(DOMEnableDomTree);
-  DECLARE_DEVTOOL_METHOD(DOMDisableDomTree);
-  DECLARE_DEVTOOL_METHOD(GetNodeForLocation);
+  DECLARE_DEVTOOL_CDP_METHOD(QuerySelector);
+  DECLARE_DEVTOOL_CDP_METHOD(GetAttributes);
+  DECLARE_DEVTOOL_CDP_METHOD(InnerText);
+  DECLARE_DEVTOOL_CDP_METHOD(QuerySelectorAll);
+  DECLARE_DEVTOOL_CDP_METHOD(DOM_Enable);
+  DECLARE_DEVTOOL_CDP_METHOD(DOM_Disable);
+  DECLARE_DEVTOOL_CDP_METHOD(GetDocument);
+  DECLARE_DEVTOOL_CDP_METHOD(DescribeNode);
+  DECLARE_DEVTOOL_CDP_METHOD(GetDocumentWithBoxModel);
+  DECLARE_DEVTOOL_CDP_METHOD(RequestChildNodes);
+  DECLARE_DEVTOOL_CDP_METHOD(DOM_GetBoxModel);
+  DECLARE_DEVTOOL_CDP_METHOD(SetAttributesAsText);
+  DECLARE_DEVTOOL_CDP_METHOD(MarkUndoableState);
+  DECLARE_DEVTOOL_CDP_METHOD(PushNodesByBackendIdsToFrontend);
+  DECLARE_DEVTOOL_CDP_METHOD(RemoveNode);
+  DECLARE_DEVTOOL_CDP_METHOD(MoveTo);
+  DECLARE_DEVTOOL_CDP_METHOD(CopyTo);
+  DECLARE_DEVTOOL_CDP_METHOD(GetOuterHTML);
+  DECLARE_DEVTOOL_CDP_METHOD(SetOuterHTML);
+  DECLARE_DEVTOOL_CDP_METHOD(SetInspectedNode);
+  DECLARE_DEVTOOL_CDP_METHOD(PerformSearch);
+  DECLARE_DEVTOOL_CDP_METHOD(GetSearchResults);
+  DECLARE_DEVTOOL_CDP_METHOD(DiscardSearchResults);
+  DECLARE_DEVTOOL_CDP_METHOD(GetOriginalNodeIndex);
+  DECLARE_DEVTOOL_CDP_METHOD(GetOriginalNodeSourceInfo);
+  DECLARE_DEVTOOL_CDP_METHOD(ScrollIntoViewIfNeeded);
+  DECLARE_DEVTOOL_CDP_METHOD(DOM_Focus);
+  DECLARE_DEVTOOL_CDP_METHOD(DOMEnableDomTree);
+  DECLARE_DEVTOOL_CDP_METHOD(DOMDisableDomTree);
+  DECLARE_DEVTOOL_CDP_METHOD(GetNodeForLocation);
 
   // CSS domain -> tasm executor
   DECLARE_DEVTOOL_CDP_METHOD(CSS_Enable);
   DECLARE_DEVTOOL_CDP_METHOD(CSS_Disable);
-  DECLARE_DEVTOOL_METHOD(GetMatchedStylesForNode);
-  DECLARE_DEVTOOL_METHOD(GetLayersForNode);
-  DECLARE_DEVTOOL_METHOD(GetComputedStyleForNode);
-  DECLARE_DEVTOOL_METHOD(GetInlineStylesForNode);
-  DECLARE_DEVTOOL_METHOD(SetStyleTexts);
-  DECLARE_DEVTOOL_METHOD(GetStyleSheetText);
-  DECLARE_DEVTOOL_METHOD(GetBackgroundColors);
-  DECLARE_DEVTOOL_METHOD(SetStyleSheetText);
-  DECLARE_DEVTOOL_METHOD(CreateStyleSheet);
-  DECLARE_DEVTOOL_METHOD(AddRule);
+  DECLARE_DEVTOOL_CDP_METHOD(GetMatchedStylesForNode);
+  DECLARE_DEVTOOL_CDP_METHOD(GetLayersForNode);
+  DECLARE_DEVTOOL_CDP_METHOD(GetComputedStyleForNode);
+  DECLARE_DEVTOOL_CDP_METHOD(GetInlineStylesForNode);
+  DECLARE_DEVTOOL_CDP_METHOD(SetStyleTexts);
+  DECLARE_DEVTOOL_CDP_METHOD(GetStyleSheetText);
+  DECLARE_DEVTOOL_CDP_METHOD(GetBackgroundColors);
+  DECLARE_DEVTOOL_CDP_METHOD(SetStyleSheetText);
+  DECLARE_DEVTOOL_CDP_METHOD(CreateStyleSheet);
+  DECLARE_DEVTOOL_CDP_METHOD(AddRule);
   DECLARE_DEVTOOL_CDP_METHOD(StartRuleUsageTracking);
   DECLARE_DEVTOOL_CDP_METHOD(UpdateRuleUsageTracking);
   DECLARE_DEVTOOL_CDP_METHOD(StopRuleUsageTracking);
-  DECLARE_DEVTOOL_METHOD(GetMediaQueries);
-  DECLARE_DEVTOOL_METHOD(SetMediaText);
-  DECLARE_DEVTOOL_METHOD(SetSupportsText);
+  DECLARE_DEVTOOL_CDP_METHOD(GetMediaQueries);
+  DECLARE_DEVTOOL_CDP_METHOD(SetMediaText);
+  DECLARE_DEVTOOL_CDP_METHOD(SetSupportsText);
 
   // Performance domain -> ui executor
   DECLARE_DEVTOOL_CDP_METHOD(PerformanceEnable);
@@ -312,8 +312,8 @@ class LynxDevToolMediator
   void SendLayerTreeDidChangeEvent();
 
   // implemented by ui executor
-  void ScrollIntoView(int node_id);
-  void Focus(int node_id);
+  bool ScrollIntoView(int node_id);
+  bool Focus(int node_id);
   void PageReload(bool ignore_cache);
 
   void InitWhiteBoardInspector(

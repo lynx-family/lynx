@@ -86,8 +86,6 @@ void DevToolMessageDispatcher::DispatchCDPMessage(
     return;
   }
 
-  // Hand the responder down to the agent. New agents fill it directly; legacy
-  // agents fall back to the sender-based CallMethod via the base class default.
   iter->second->CallMethod(responder, msg);
 }
 

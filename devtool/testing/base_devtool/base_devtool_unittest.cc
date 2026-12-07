@@ -123,12 +123,15 @@ TEST_F(BaseDevToolTest, DispatchCDPMessageAllowsNullParams) {
       "method": "MockAgent.test",
       "params": null
     })";
-  mock_devtool_->DispatchMessage(std::make_shared<devtool::MessageSenderMock>(),
-                                 "CDP", message);
+  auto sender = std::make_shared<CapturingMessageSender>();
+  mock_devtool_->DispatchMessage(sender, "CDP", message);
 
   EXPECT_FALSE(devtool::MockReceiver::GetInstance().received_json_.empty());
-  EXPECT_TRUE(
-      devtool::MockReceiver::GetInstance().received_message_.second.empty());
+  ASSERT_EQ(sender->Messages().size(), 1u);
+  EXPECT_EQ(sender->Messages()[0].first, "CDP");
+  const auto& response = sender->Messages()[0].second;
+  EXPECT_EQ(response["id"].asInt64(), 1);
+  EXPECT_EQ(response["result"], Json::Value(Json::objectValue));
 }
 
 TEST_F(BaseDevToolTest, DispatchCDPMessageRejectsNonObjectRoot) {
@@ -486,10 +489,6 @@ TEST_F(BaseDevToolTest, GlobalMessageDispatcherGetSender) {
 
   std::string test_string_msg = R"({"id": 2, "method": "Test.stringMethod"})";
   EXPECT_NO_THROW(sender->SendMessage("CDP", test_string_msg));
-
-  EXPECT_NO_THROW(sender->SendOKResponse(123));
-
-  EXPECT_NO_THROW(sender->SendErrorResponse(456, "Test error message"));
 
   auto sender2 = global_dispatcher->GetSender();
   ASSERT_NE(sender2, nullptr);
