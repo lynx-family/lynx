@@ -5,9 +5,12 @@
 import("../../../../testing/test.gni")
 import("../../../Lynx.gni")
 
-# Header only: the execution domain shared by every Host Script target.
+# Header only: the execution domain and constants shared by every Host Script target.
 lynx_core_source_set("host_script_domain") {
-  sources = [ "host_script_domain.h" ]
+  sources = [
+    "host_script_constants.h",
+    "host_script_domain.h",
+  ]
 }
 
 lynx_core_source_set("interceptor_core") {
@@ -21,26 +24,62 @@ lynx_core_source_set("interceptor_core") {
   ]
 }
 
-lynx_core_source_set("host_script") {
+lynx_core_source_set("lynx_view_registry") {
   sources = [
     "../lynx_view/lynx_view_ref_proxy.h",
-    "../lynx_view/lynx_view_ref_types.h",
     "../lynx_view/lynx_view_registry.cc",
     "../lynx_view/lynx_view_registry.h",
-    "host_script_interceptor.cc",
-    "host_script_interceptor.h",
-    "host_script_lynx_views.cc",
-    "host_script_lynx_views.h",
+  ]
+  public_deps = [
+    ":host_script_domain",
+    "../../../../base/src:base_public_headers",
+  ]
+}
+
+lynx_core_source_set("host_script_platform_registry") {
+  sources = [
+    "host_script_platform_registry.cc",
+    "host_script_platform_registry.h",
+  ]
+  public_deps = [
+    ":host_script_domain",
+    "../../../../base/src:base_public_headers",
+  ]
+}
+
+lynx_core_source_set("host_script") {
+  sources = [
+    "host_script_bridge.cc",
+    "host_script_bridge.h",
+    "host_script_napi_value.cc",
+    "host_script_napi_value.h",
+    "host_script_resources.cc",
+    "host_script_resources.h",
+    "hsr_core_js_embedded.h",
   ]
 
   public_deps = [
+    ":host_script_platform_registry",
     ":interceptor_core",
+    ":lynx_view_registry",
     "../../../../base/src:base_values",
   ]
   deps = [
+    "../../../../base/src:base_log_headers",
     "../../../../third_party/binding/napi:napi_binding_base",
     "../../../build",
     "../../../runtime/common/napi:napi_binding_core",
+  ]
+}
+
+lynx_core_source_set("host_script_value_snapshot") {
+  sources = [
+    "host_script_value_snapshot.cc",
+    "host_script_value_snapshot.h",
+  ]
+  deps = [
+    "../../../runtime/js/jsi",
+    "../../../value_wrapper:value_wrapper",
   ]
 }
 
@@ -49,10 +88,9 @@ lynx_core_source_set("jsb_interceptor") {
   sources = [
     "host_script_module_interceptor.cc",
     "host_script_module_interceptor.h",
-    "host_script_value_snapshot.cc",
-    "host_script_value_snapshot.h",
   ]
   deps = [
+    ":host_script_value_snapshot",
     ":interceptor_core",
     "../../../runtime/js:js",
     "../../../runtime/js/jsi",
@@ -62,32 +100,33 @@ lynx_core_source_set("jsb_interceptor") {
 
 lynx_core_source_set("process_runtime") {
   sources = [
-    "host_script_thread_bindings.cc",
-    "host_script_thread_bindings.h",
+    "host_script_framework.cc",
+    "host_script_framework.h",
     "process_runtime.cc",
     "process_runtime.h",
   ]
-  public_deps = [ ":host_script_domain" ]
+  if (!is_android) {
+    sources += [ "host_script_executor.cc" ]
+  }
+  public_deps = [
+    ":host_script_domain",
+    "../../../../base/src:base_values",
+  ]
   deps = [
+    ":host_script",
+    ":host_script_value_snapshot",
     "../../../../base/src:base_log_headers",
+    "../../../runtime/common/napi:napi_binding_core",
     "../../../runtime/js:js",
   ]
 }
 
 # Installs `interceptor` into process runtime contexts.
 lynx_core_source_set("interceptor_bindings") {
-  sources = [
-    "host_script_interceptor_bindings.cc",
-    "host_script_interceptor_bindings.h",
-    "host_script_resources.cc",
-    "host_script_resources.h",
-  ]
+  sources = [ "host_script_interceptor_bindings.h" ]
   deps = [
     ":host_script",
     ":process_runtime",
-    "../../../../base/src:base_log_headers",
-    "../../../runtime/common/napi:napi_binding_core",
-    "../../../runtime/js:js",
   ]
 }
 

@@ -11,7 +11,10 @@
 #include "base/include/log/logging.h"
 #include "core/base/threading/task_runner_manufactor.h"
 #include "core/shell/host_script/android/runtime/process_runtime_init_android.h"
+#include "core/shell/host_script/runtime/host_script_constants.h"
+#include "core/shell/host_script/runtime/host_script_framework.h"
 #include "core/shell/host_script/runtime/host_script_interceptor_bindings.h"
+#include "core/shell/host_script/runtime/host_script_platform_registry.h"
 #include "core/shell/host_script/runtime/platform/android/host_script_task_runners.h"
 #include "core/shell/host_script/runtime/platform/android/host_script_view_hooks_android.h"
 
@@ -20,6 +23,7 @@ namespace shell {
 namespace {
 std::atomic<bool> ui_initialized{false};
 std::atomic<bool> view_created{false};
+std::atomic<bool> debug_was_enabled{false};
 std::atomic<bool (*)()> debug_enabled_reader{nullptr};
 std::atomic<const HostScriptExecutorFactory*> executor_factory{nullptr};
 std::atomic<const HostScriptEngineOps*> engine_ops{nullptr};
@@ -33,7 +37,7 @@ ProcessRuntime::BindingFactory CreateAndroidProcessBindings() {
 bool CheckUIInitialized(const ProcessRuntime::Completion& completion) {
   if (ui_initialized.load(std::memory_order_acquire)) return true;
   ProcessRuntime::Result result;
-  result.error = "RUNTIME_NOT_RUNNING";
+  result.error = kHostScriptErrRuntimeNotRunning;
   if (completion) completion(std::move(result));
   return false;
 }
@@ -48,7 +52,7 @@ const HostScriptEngineOps* GetHostScriptEngineOps() {
   return engine_ops.load(std::memory_order_acquire);
 }
 
-HostScriptExecutor CreateHostScriptExecutor() {
+HostScriptFramework::Executor HostScriptFramework::NewExecutor() {
   const auto* factory = executor_factory.load(std::memory_order_acquire);
   if (!factory || !factory->create || !factory->destroy)
     return {nullptr, nullptr};
@@ -62,6 +66,8 @@ bool InitializeHostScriptRuntime(ProcessRuntime::Completion ready,
   executor_factory.store(runners.executor_factory, std::memory_order_release);
   debug_enabled_reader.store(runners.is_debug_enabled,
                              std::memory_order_release);
+  if (IsHostScriptDebugEnabled())
+    debug_was_enabled.store(true, std::memory_order_release);
   engine_ops.store(runners.engine_ops, std::memory_order_release);
   return ProcessRuntime::GetInstance().Initialize(
       {runners.bts, runners.mts, runners.ui}, std::move(ready),
@@ -100,9 +106,12 @@ void PrepareStandaloneHostScriptRuntime(bool had_view) {
     executor_factory.store(runners.executor_factory, std::memory_order_release);
     debug_enabled_reader.store(runners.is_debug_enabled,
                                std::memory_order_release);
+    if (IsHostScriptDebugEnabled())
+      debug_was_enabled.store(true, std::memory_order_release);
     engine_ops.store(runners.engine_ops, std::memory_order_release);
     DCHECK(runners.ui->RunsTasksOnCurrentThread());
     EnableHostScriptViewRegistry(runners.ui);
+    HostScriptPlatformRegistry::GetInstance().SetUIRunner(runners.ui);
     InstallHostScriptViewHooks();
     auto& runtime = ProcessRuntime::GetInstance();
     runtime.Initialize({runners.bts, runners.mts, runners.ui}, {},
@@ -117,9 +126,19 @@ void UpdateStandaloneHostScriptDebugState(bool) {
   if (!ui_initialized.load(std::memory_order_acquire)) return;
   fml::TaskRunner::RunNowOrPostTask(base::UIThread::GetRunner(), [] {
     if (IsHostScriptDebugEnabled()) {
+      debug_was_enabled.store(true, std::memory_order_release);
       PrepareStandaloneHostScriptRuntime(false);
     } else {
       UninstallHostScriptViewHooks();
+      // Only shut down on an explicit enabled -> disabled transition so tests
+      // and hosts driving LynxHostScript directly without DevTool stay intact.
+      if (debug_was_enabled.exchange(false, std::memory_order_acq_rel)) {
+        ProcessRuntime::GetInstance().Shutdown([](ProcessRuntime::Result) {
+          if (IsHostScriptDebugEnabled()) {
+            PrepareStandaloneHostScriptRuntime(false);
+          }
+        });
+      }
     }
   });
 }
