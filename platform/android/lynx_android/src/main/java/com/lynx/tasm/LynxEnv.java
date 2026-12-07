@@ -170,7 +170,6 @@ public class LynxEnv {
 
   protected boolean mEnableFlattenImageFlickerFix = false;
   protected boolean mDisableBigImageHelper = false;
-  protected boolean mEnableDataListFix = false;
   private boolean mEnableClearUpdatedDataList = false;
 
   protected boolean mEnableImageEventReport = false;
@@ -358,7 +357,6 @@ public class LynxEnv {
     initEnableCheckAccessFromNonUiThread();
     initEnableLazyInitA11y();
     initEnableTextLayoutCache();
-    initEnableDataListFix();
     initEnableClearUpdatedDataList();
 
     // FSP related initializations
@@ -1549,10 +1547,6 @@ public class LynxEnv {
     }
   }
 
-  boolean enableDataListFix() {
-    return mEnableDataListFix;
-  }
-
   boolean enableUpdateGlobalPropsOnUiThread() {
     return getBooleanFromExternalEnv(LynxEnvKey.ENABLE_UPDATE_GLOBAL_PROPS_ON_UI_THREAD, true);
   }
@@ -1599,10 +1593,6 @@ public class LynxEnv {
         }
       }
     }
-  }
-
-  private void initEnableDataListFix() {
-    mEnableDataListFix = getBooleanFromExternalEnv(LynxEnvKey.ENABLE_DATA_LIST_FIX, false);
   }
 
   private void initEnableClearUpdatedDataList() {

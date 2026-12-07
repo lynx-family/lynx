@@ -2272,15 +2272,15 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
   // called after renderTemplate or updateData.
   private void postRenderOrUpdateData(TemplateData data) {
     if (data != null) {
-      if (LynxEnv.inst().enableDataListFix()) {
+      if (LynxEnv.inst().enableClearUpdatedDataList()) {
         data.bindContext(mLynxContext);
+      } else {
+        // add to updatedList and recycle it manually at destroy period.
+        updatedDataList.add(data);
+        LLog.i(TAG,
+            "retain TemplateData for lifecycle, url=" + getTemplateUrl() + ", data=" + data
+                + ", listSize=" + updatedDataList.size());
       }
-      // add to updatedList and recycle it manually at destroy period.
-      updatedDataList.add(data);
-      LLog.i(TAG,
-          "retain TemplateData for lifecycle, url=" + getTemplateUrl() + ", data=" + data
-              + ", listSize=" + updatedDataList.size()
-              + ", bindContextEnabled=" + LynxEnv.inst().enableDataListFix());
     }
   }
 
@@ -2325,9 +2325,6 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
       }
       nativeResetDataByPreParsedData(mNativePtr, mNativeLifecycle, data.getNativePtr(),
           data.processorName(), data.isReadOnly(), data);
-      if (LynxEnv.inst().enableClearUpdatedDataList()) {
-        updatedDataList.clear();
-      }
     }
     postRenderOrUpdateData(data);
     LLog.i(TAG, formatLynxMessage("reset"));
@@ -2378,9 +2375,6 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
       nativeReloadTemplate(mNativePtr, mNativeLifecycle, data.getNativePtr(), propsNativePtr,
           data.processorName(), data.isReadOnly(), newGlobalProps, data,
           timingOption.toJavaOnlyMap());
-      if (LynxEnv.inst().enableClearUpdatedDataList()) {
-        updatedDataList.clear();
-      }
     }
     postRenderOrUpdateData(data);
     LLog.i(TAG, formatLynxMessage("reload"));
