@@ -275,6 +275,8 @@ static id<LynxServiceTextProtocol> getTextService() {
   LynxUIContext *uiContext = _uiOwner.uiContext;
   LUIConfigAdapter *configAdapter = [[LUIConfigAdapter alloc] initWithConfig:pageConfig.get()];
   [uiContext setEnableUnifiedGestureHandler:configAdapter.enableUnifiedGestureHandler];
+  _uiOwner.fontFaceContext.enableTextFontFamilyCascade =
+      pageConfig->GetEnableTextFontFamilyCascade();
 
   // Since page config is a C++ class and Event Handler is a pure OC class, the set methods must be
   // called here.
