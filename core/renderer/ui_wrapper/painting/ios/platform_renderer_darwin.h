@@ -56,6 +56,11 @@ class PlatformRendererDarwin : public PlatformRendererImpl {
   void InitializeUIView();
   void InitializeUIView(const fml::RefPtr<PropBundle>& init_data);
 
+  UIView* GetParentView() const {
+    auto* parent = static_cast<PlatformRendererDarwin*>(GetParent());
+    return parent ? parent->GetUIView() : nil;
+  }
+
   virtual UIView<LynxRendererHost>* GetUIView() { return _view; }
 
  private:

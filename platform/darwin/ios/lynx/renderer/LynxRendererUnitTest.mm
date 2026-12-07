@@ -51,6 +51,50 @@
   // class.
 }
 
+- (void)testNativePageGeometryIncludesWrapperScrollingAndTransform {
+  using namespace lynx::tasm;
+  PlatformRendererContextDarwin context(nil, nil, nil);
+  auto parent =
+      fml::MakeRefCounted<PlatformRendererDarwin>(&context, 1, PlatformRendererType::kView);
+  auto page = fml::MakeRefCounted<PlatformRendererDarwin>(&context, 2, PlatformRendererType::kView);
+  parent->AddChild(page);
+  UIView* root = parent->GetUIView();
+  UIScrollView* scroll = [[UIScrollView alloc] initWithFrame:CGRectMake(10, 0, 100, 100)];
+  scroll.contentSize = CGSizeMake(400, 100);
+  [root addSubview:scroll];
+  UIView* cell = [[UIView alloc] initWithFrame:CGRectMake(100, 0, 100, 40)];
+  [scroll addSubview:cell];
+  UIView* view = page->GetUIView();
+  [cell addSubview:view];
+  view.frame = cell.bounds;
+  scroll.contentOffset = CGPointMake(60, 0);
+  cell.transform = CGAffineTransformMakeScale(0.5, 0.5);
+  auto publish = [&] {
+    [parent->GetUIView().renderer publishNativeChildGeometryForPages:YES includeOrder:YES];
+  };
+  publish();
+  const auto* state = page->GetPlatformState();
+  XCTAssertTrue(state->is_on_tree.value());
+  XCTAssertEqual(state->view_size.value()[0], 100);
+  XCTAssertEqual(state->layout_position.value()[0], 50);
+  XCTAssertTrue(state->view_transform != nullptr);
+  if (state->view_transform) {
+    float point[] = {10, 20};
+    state->view_transform->mapPoint(point, point);
+    CGPoint expected = [view convertPoint:CGPointMake(10, 20) toView:root];
+    XCTAssertEqualWithAccuracy(point[0] + state->layout_position.value()[0], expected.x, 0.01);
+    XCTAssertEqualWithAccuracy(point[1] + state->layout_position.value()[1], expected.y, 0.01);
+  }
+  [cell removeFromSuperview];
+  publish();
+  XCTAssertFalse(state->is_on_tree.value());
+  [scroll addSubview:cell];
+  cell.transform = CGAffineTransformIdentity;
+  publish();
+  XCTAssertTrue(state->is_on_tree.value());
+  XCTAssertTrue(state->view_transform == nullptr);
+}
+
 - (void)testPublishedStateUsesWeakRendererAndIndependentFields {
   using namespace lynx::tasm;
   PlatformRendererContextDarwin context(nil, nil, nil);
