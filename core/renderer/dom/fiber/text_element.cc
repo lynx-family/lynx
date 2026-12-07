@@ -322,11 +322,18 @@ bool TextElement::ProcessAttributeForLayoutInElement(const base::String& key,
       EnsureTextProps();
       text_props_->line_height_mode = mode;
     }
-  } else if (is_reset) {
-    Element::ResetAttribute(key);
-    return true;
   } else {
-    return Element::SetAttributeInternal(key, value);
+    const bool was_selectable = HasTextSelection();
+    if (is_reset) {
+      Element::ResetAttribute(key);
+    } else if (!Element::SetAttributeInternal(key, value)) {
+      return false;
+    }
+    // A selection change on the paragraph requires a new layout.
+    if (was_selectable == HasTextSelection() || is_inline_element() ||
+        !UsingTextService()) {
+      return true;
+    }
   }
   if (!preparing_detached_measurement_) {
     MarkLayoutDirty();

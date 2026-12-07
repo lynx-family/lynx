@@ -1403,6 +1403,27 @@ TEST_P(TextElementTest, PunctuationTrimRulesInvalidValueClearsOverrides) {
   EXPECT_TRUE(text->text_props()->punctuation_trim_rules.empty());
 }
 
+TEST_P(TextElementTest, TextServiceSelectionChangesRequestLayout) {
+  manager->page_options_.SetEmbeddedMode(static_cast<EmbeddedMode>(
+      EmbeddedMode::LAYOUT_IN_ELEMENT | EmbeddedMode::USE_TEXT_SERVICE));
+  auto page = manager->CreateFiberPage("page", 11);
+  auto text = manager->CreateFiberText("text");
+  text->SetAttribute("text", lepus::Value("label"));
+  text->SetStyle(kPropertyIDWhiteSpace, lepus::Value("nowrap"));
+  page->InsertNode(text);
+  page->FlushActionsAsRoot();
+
+  text->slnode()->is_dirty_ = false;
+  text->SetAttributeInternal("text-selection", lepus::Value(true));
+  EXPECT_TRUE(text->slnode()->IsDirty());
+  EXPECT_TRUE(text->HasTextSelection());
+  EXPECT_TRUE(text->CloneElement(true)->HasTextSelection());
+  text->slnode()->is_dirty_ = false;
+  text->ResetAttribute("text-selection");
+  EXPECT_TRUE(text->slnode()->IsDirty());
+  EXPECT_FALSE(text->HasTextSelection());
+}
+
 TEST_P(TextElementTest, ResetTextMaxlineClearsLayoutInElementProp) {
   auto config = std::make_shared<PageConfig>();
   config->SetEnableFiberArch(true);
