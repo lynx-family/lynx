@@ -69,6 +69,7 @@ public class TextMeasurer {
   private final static int kTextPropFontStyle = 8;
   private final static int kTextPropFontFamily = 9;
   private final static int kTextPropFontVariationSettings = 25;
+  private final static int kTextPropFontFeatureSettings = 29;
   private final static int kTextPropLineHeight = 10;
   private final static int kTextPropLetterSpacing = 11;
   private final static int kTextPropLineSpacing = 12;
@@ -212,6 +213,21 @@ public class TextMeasurer {
           String settings = TextHelper.fontVariationSettingsToString(axes);
           // Empty means an explicit reset; null means no inline override.
           textAttributes.setFontVariationSettings(settings == null ? "" : settings);
+          break;
+        }
+        case kTextPropFontFeatureSettings: {
+          int featureCount = iterator.next().getInt();
+          StringBuilder settings = new StringBuilder();
+          for (int i = 0; i < featureCount; ++i) {
+            if (i > 0) {
+              settings.append(",");
+            }
+            settings.append("'").append(iterator.next().getString()).append("' ");
+            settings.append(iterator.next().getInt());
+          }
+          textAttributes = ensureTextAttributes(textAttributes);
+          // Empty means an explicit reset; null means no inline override.
+          textAttributes.setFontFeatureSettings(settings.toString());
           break;
         }
         case kTextPropFontFamily:
@@ -922,6 +938,7 @@ public class TextMeasurer {
     // FIXME(zhouzhuangzhuang): need to fix the inline node default attributes not working issue
     // later
     if (attributes.isFontWeightBOLD() || attributes.mFontStyle > Typeface.NORMAL
+        || attributes.getFontFeatureSettings() != null
         || (operation == kPropInlineEndWithFont
             && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)) {
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
