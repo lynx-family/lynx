@@ -6,11 +6,17 @@
 #define CORE_SHARED_DATA_WHITE_BOARD_TASM_DELEGATE_H_
 
 #include <memory>
+#include <mutex>
 #include <string>
 
 #include "core/shared_data/white_board_delegate.h"
 
 namespace lynx {
+namespace shell {
+class LynxEngine;
+template <typename T>
+class LynxActor;
+}  // namespace shell
 namespace tasm {
 
 class WhiteBoardTasmDelegate : public WhiteBoardDelegate {
@@ -19,6 +25,9 @@ class WhiteBoardTasmDelegate : public WhiteBoardDelegate {
                          const std::shared_ptr<WhiteBoard>& white_board);
 
   ~WhiteBoardTasmDelegate() override = default;
+
+  void SetEngineActor(
+      std::weak_ptr<shell::LynxActor<shell::LynxEngine>> engine_actor);
 
   void CallLepusCallbackWithValue(const lepus::Value& closure,
                                   const lepus::Value& param) override;
@@ -35,13 +44,15 @@ class WhiteBoardTasmDelegate : public WhiteBoardDelegate {
       const std::shared_ptr<lynx::shell::PlatformCallBackHolder>& callback)
       override;
 
-  // Move Only.
   WhiteBoardTasmDelegate(const WhiteBoardTasmDelegate&) = delete;
   WhiteBoardTasmDelegate& operator=(const WhiteBoardTasmDelegate&) = delete;
-  WhiteBoardTasmDelegate(WhiteBoardTasmDelegate&&) = default;
-  WhiteBoardTasmDelegate& operator=(WhiteBoardTasmDelegate&&) = default;
 
  private:
+  template <typename Task>
+  void DispatchJSCallback(Task task);
+
+  std::mutex engine_actor_mutex_;
+  std::weak_ptr<shell::LynxActor<shell::LynxEngine>> engine_actor_;
   TemplateAssembler* tasm_{nullptr};
 };
 }  // namespace tasm

@@ -62,6 +62,7 @@ void LynxEngineWrapper::BindShell(lynx::shell::LynxShell *shell) {
         ->painting_context()
         ->SetUIOperationQueue(shell->ui_operation_queue_);
   }
+  shell->BindWhiteBoardEngineActor();
   this->engine_actor_ = shell->engine_actor_;
   this->layout_actor_ = shell->layout_actor_;
 }
