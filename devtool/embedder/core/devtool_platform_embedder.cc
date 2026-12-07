@@ -227,11 +227,15 @@ void DevtoolPlatformEmbedder::AttachProxy(devtool::LynxDevToolProxy* proxy) {
   if (reload_helper_) {
     reload_helper_->AttachProxy(proxy);
   }
-  if (proxy_ &&
-      proxy_->SetScreenshotMode(DevToolStatus::SCREENSHOT_MODE_LYNXVIEW)) {
-    DevToolStatus::GetInstance().SetStatus(
+  if (proxy_) {
+    std::string screen_shot_mode = DevToolStatus::GetInstance().GetStatus(
         DevToolStatus::kDevToolStatusKeyScreenShotMode,
-        proxy_->GetActualScreenshotMode());
+        DevToolStatus::SCREENSHOT_MODE_FULLSCREEN);
+    if (proxy_->SetScreenshotMode(screen_shot_mode)) {
+      DevToolStatus::GetInstance().SetStatus(
+          DevToolStatus::kDevToolStatusKeyScreenShotMode,
+          proxy_->GetActualScreenshotMode());
+    }
   }
 }
 

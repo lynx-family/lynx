@@ -110,7 +110,7 @@ class UIDelegateHarmony : public UIDelegate {
   std::weak_ptr<LynxContext> lynx_context_;
   HarmonyEmulatedTouchDispatcher emulated_touch_dispatcher_;
   shell::EmbedderPlatformHarmony* platform_ = nullptr;
-  std::string screen_shot_mode_ = "lynxview";
+  std::string screen_shot_mode_ = "fullscreen";
 
   float screen_width_ = 0.f;
   float screen_height_ = 0.f;
