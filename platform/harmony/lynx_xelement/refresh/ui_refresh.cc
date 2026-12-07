@@ -4,11 +4,13 @@
 
 #include "platform/harmony/lynx_xelement/refresh/ui_refresh.h"
 
+#include <algorithm>
 #include <string>
 #include <utility>
 
 #include "base/include/platform/harmony/harmony_vsync_manager.h"
 #include "core/renderer/dom/lynx_get_ui_result.h"
+#include "core/renderer/ui_wrapper/painting/platform_renderer.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/base/node_manager.h"
 
 namespace lynx {
@@ -90,10 +92,24 @@ UIRefresh::~UIRefresh() {
   refresh_header_ = nullptr;
 }
 
+void UIRefresh::PublishRefreshGeometry() {
+  if (!publish_geometry_ || !GetPlatformRenderer()) return;
+  const float offset = std::clamp(refresh_offset_, 0.f, std::max(0.f, height_));
+  GetPlatformRenderer()->UpdateScrollOffset(0, -offset);
+  if (refresh_header_ && refresh_header_->GetPlatformRenderer()) {
+    auto* renderer = refresh_header_->GetPlatformRenderer();
+    renderer->UpdateIsOnTree(enable_refresh_);
+    if (enable_refresh_) {
+      renderer->UpdateLayoutPosition(0, -refresh_header_->height_);
+    }
+  }
+}
+
 void UIRefresh::UpdateRefreshViewHeight() {
   if (refresh_header_ != nullptr) {
     NodeManager::Instance().SetAttributeWithNumberValue(
         Node(), NODE_REFRESH_OFFSET, refresh_header_->height_);
+    PublishRefreshGeometry();
   }
 }
 
@@ -221,6 +237,7 @@ void UIRefresh::OnNodeEvent(ArkUI_NodeEvent* event) {
     context_->NotifyUIScroll();
     auto* component_event = OH_ArkUI_NodeEvent_GetNodeComponentEvent(event);
     refresh_offset_ = component_event->data[0].f32;
+    PublishRefreshGeometry();
     OnRefreshOffsetChanged();
   }
 }
