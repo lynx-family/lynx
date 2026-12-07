@@ -33,10 +33,7 @@ class InputStream {
   inline size_t offset() const { return offset_; }
 
   inline bool CheckSize(size_t len) const {
-    if (size() == 0 || cursor() + len > end()) {
-      return false;
-    }
-    return true;
+    return size_ != 0 && offset_ <= size_ && len <= size_ - offset_;
   }
 
   size_t Seek(size_t offset) {
@@ -62,7 +59,9 @@ class InputStream {
     return true;
   }
 
-  bool ReadData(uint8_t* dst, int len) {
+  // `dst` may be null to validate and advance past the bytes without copying
+  // them.
+  bool ReadData(uint8_t* dst, size_t len) {
     if (!CheckSize(len)) {
       return false;
     }
@@ -99,6 +98,12 @@ class InputStream {
   size_t ReadCompactU64(uint64_t* out_value);
 
   virtual std::unique_ptr<InputStream> DeriveInputStream() = 0;
+
+  // Returns the immutable bytes backing this stream when they can be shared
+  // without copying, so callers can reference a slice in place.
+  virtual std::shared_ptr<const std::vector<uint8_t>> SharedBytes() const {
+    return nullptr;
+  }
 
  protected:
   size_t offset_{0};
@@ -157,6 +162,10 @@ class ByteArrayInputStream : public InputStream {
 
   std::unique_ptr<InputStream> DeriveInputStream() override {
     return std::make_unique<ByteArrayInputStream>(buf_);
+  }
+
+  std::shared_ptr<const std::vector<uint8_t>> SharedBytes() const override {
+    return buf_ ? buf_->data : nullptr;
   }
 
  private:
