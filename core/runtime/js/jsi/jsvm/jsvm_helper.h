@@ -23,7 +23,7 @@ class JSVMSymbolValue final : public Runtime::PointerValue {
   std::string Name() override { return "JSVMSymbolValue"; }
 
   JSVMRuntime* rt_;
-  JSVM_Ref sym_ref_;
+  JSVM_Ref sym_ref_ = nullptr;
 };
 
 class JSVMStringValue final : public Runtime::PointerValue {
@@ -34,7 +34,7 @@ class JSVMStringValue final : public Runtime::PointerValue {
   std::string Name() override { return "JSVMStringValue"; }
 
   JSVMRuntime* rt_;
-  JSVM_Ref str_ref_;
+  JSVM_Ref str_ref_ = nullptr;
 };
 
 class JSVMObjectValue final : public Runtime::PointerValue {
@@ -44,7 +44,7 @@ class JSVMObjectValue final : public Runtime::PointerValue {
   std::string Name() override { return "JSVMObjectValue"; }
 
   JSVMRuntime* rt_;
-  JSVM_Ref obj_ref_;
+  JSVM_Ref obj_ref_ = nullptr;
 };
 
 class JSVMHelper {
