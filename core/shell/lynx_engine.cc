@@ -84,10 +84,10 @@ LynxEngine::LynxEngine(
     const std::shared_ptr<LynxCardCacheDataManager>& card_cached_data_mgr,
     const base::LogContext& initial_context, int32_t instance_id)
     : log_context_(initial_context),
-      tasm_(std::move(tasm)),
       delegate_(std::move(delegate)),
       card_cached_data_mgr_(card_cached_data_mgr),
-      instance_id_(instance_id) {
+      instance_id_(instance_id),
+      tasm_(std::move(tasm)) {
   if (tasm_) {
     tasm_->SetLogContext(log_context_);
   }
@@ -108,6 +108,10 @@ LynxEngine::~LynxEngine() {
   // when runtime, will remove when LynxEngine no longer be a wrapper for tasm
   if (tasm_ != nullptr) {
     tasm_->Destroy();
+  }
+  if (delegate_) {
+    // Release pending worklet callbacks while their N-API environment is alive.
+    delegate_->StopVsync();
   }
 }
 

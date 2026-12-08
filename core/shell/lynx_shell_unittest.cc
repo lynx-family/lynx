@@ -38,6 +38,9 @@
 #include "platform/embedder/public/capi/lynx_platform_view_capi.h"
 #include "third_party/googletest/googletest/include/gtest/gtest.h"
 
+// Observe the real N-API cleanup hook during shell teardown.
+#include "core/runtime/common/napi/napi_environment.h"
+
 namespace lynx {
 namespace shell {
 
@@ -232,6 +235,46 @@ class LynxShellTest : public ::testing::Test {
   TasmMediator* tasm_mediator_ = nullptr;
   std::shared_ptr<fml::AutoResetWaitableEvent> arwe_;
 };
+
+TEST_F(LynxShellTest, ReleasesPendingVsyncCallbacksBeforeNapiCleanup) {
+  if (!ENABLE_LEPUSNG_WORKLET) {
+    GTEST_SKIP() << "Worklet N-API is disabled.";
+  }
+  struct ReleaseOrder {
+    std::weak_ptr<int> callback_reference;
+    bool env_cleaned_up = false;
+  } order;
+  shell_->engine_actor_->ActSync([&](auto& engine) {
+    auto* assembler = engine->GetTasm();
+    auto entry = assembler->FindEntry(tasm::DEFAULT_ENTRY_NAME);
+    auto vm = runtime::MTSRuntime::CreateContext(runtime::LepusNGContextType);
+    vm->Initialize();
+    entry->SetVm(vm);
+    entry->SetTemplateAssembler(assembler);
+    vm->RegisterLynx(false);
+    entry->AttachNapiEnvironment();
+    ASSERT_NE(entry->napi_environment(), nullptr);
+    entry->napi_environment()->proxy()->Env().AddCleanupHook(
+        +[](ReleaseOrder* order) {
+          EXPECT_TRUE(order->callback_reference.expired());
+          order->env_cleaned_up = true;
+        },
+        &order);
+
+    auto monitor = std::make_shared<FrameRateTestVSyncMonitor>();
+    monitor->BindToCurrentThread();
+    tasm_mediator_->vsync_monitor_ = monitor;
+    auto ref = std::make_shared<int>(0);
+    order.callback_reference = ref;
+    tasm_mediator_->RequestVsync(
+        1, [ref = std::move(ref)](int64_t, int64_t) { ADD_FAILURE(); });
+    EXPECT_FALSE(order.callback_reference.expired());
+  });
+
+  shell_->Destroy();
+  shell_->engine_actor_->ActSync([](auto&) {});
+  EXPECT_TRUE(order.env_cleaned_up);
+}
 
 TEST_F(LynxShellTest, AudioDownstreamCAPIDeliversFrameAndClearsCallback) {
   AudioTestUIDelegate delegate;
