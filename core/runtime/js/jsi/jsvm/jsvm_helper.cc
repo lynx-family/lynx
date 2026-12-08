@@ -27,8 +27,8 @@ JSVMSymbolValue::JSVMSymbolValue(JSVMRuntime* rt, JSVM_Value sym_val)
 
 void JSVMSymbolValue::invalidate() {
   if (sym_ref_) {
-    uint32_t result = 0;
-    JSVM_CALL(rt_, OH_JSVM_ReferenceUnref, rt_->getEnv(), sym_ref_, &result);
+    JSVM_CALL(rt_, OH_JSVM_DeleteReference, rt_->getEnv(), sym_ref_);
+    sym_ref_ = nullptr;
   }
   delete this;
 }
@@ -40,8 +40,8 @@ JSVMStringValue::JSVMStringValue(JSVMRuntime* rt, JSVM_Value str_val)
 
 void JSVMStringValue::invalidate() {
   if (str_ref_) {
-    uint32_t result = 0;
-    JSVM_CALL(rt_, OH_JSVM_ReferenceUnref, rt_->getEnv(), str_ref_, &result);
+    JSVM_CALL(rt_, OH_JSVM_DeleteReference, rt_->getEnv(), str_ref_);
+    str_ref_ = nullptr;
   }
   delete this;
 }
@@ -53,8 +53,8 @@ JSVMObjectValue::JSVMObjectValue(JSVMRuntime* rt, JSVM_Value obj_val)
 
 void JSVMObjectValue::invalidate() {
   if (obj_ref_) {
-    uint32_t result = 0;
-    JSVM_CALL(rt_, OH_JSVM_ReferenceUnref, rt_->getEnv(), obj_ref_, &result);
+    JSVM_CALL(rt_, OH_JSVM_DeleteReference, rt_->getEnv(), obj_ref_);
+    obj_ref_ = nullptr;
   }
   delete this;
 }
