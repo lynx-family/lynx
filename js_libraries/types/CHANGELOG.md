@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## 4.3.4
+
+- Add `bindtextClick` and `MarkdownTextClickEvent` typings for `<markdown>` text attachment clicks.
+
 ## 4.3.3
 
 - Add `<transfer-view>` typings with a required string `transfer-id` for Android and iOS.
