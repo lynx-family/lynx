@@ -54,8 +54,9 @@ public enum LynxEnvKey {
   ENABLE_DISMISS_TEXT_SELECTION_MENU_ON_BACKGROUND(
       "enable_dismiss_text_selection_menu_on_background"),
   ENABLE_FLATTEN_IMAGE_ATTACH_FIX("enable_flatten_image_attach_fix"),
-  // cspell:words harmonyos
-  DISABLE_VIEW_BLUR_ON_ANDROID_10_HARMONY_OS("disable_view_blur_on_android_10_harmonyos");
+  DISABLE_VIEW_BLUR_ON_ANDROID_10_HARMONY_OS(
+      "disable_view_blur_on_android_10_harmonyos"), // cspell:words harmonyos
+  ENABLE_ASYNC_VSYNC_REFRESH_RATE("enable_async_vsync_refresh_rate");
 
   private final String description;
 

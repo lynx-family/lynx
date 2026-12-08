@@ -12,29 +12,42 @@ import android.view.Choreographer;
 import android.view.Display;
 import android.view.WindowManager;
 import androidx.annotation.RequiresApi;
+import com.lynx.tasm.LynxEnv;
+import com.lynx.tasm.LynxEnvKey;
 import com.lynx.tasm.base.CalledByNative;
 import com.lynx.tasm.base.LLog;
 import com.lynx.tasm.utils.CallStackUtil;
 import com.lynx.tasm.utils.UIThreadUtils;
 import java.lang.ref.WeakReference;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class VSyncMonitor {
   public final static long DEFAULT_FRAME_TIME_NS = 1000000000 / 60;
   private static WeakReference<WindowManager> mWindowManager;
 
-  private static DisplayManager mDisplayManager;
+  private static volatile DisplayManager mDisplayManager;
   private static Choreographer sUIThreadChoreographer = null;
 
   private static boolean mUseDisplayManager = false;
 
   private static DisplayManager.DisplayListener mDisplayListener = null;
 
-  // FIXME(linxs): shall we need to make it volatile? Actually, we will make the VSyncMonitor to be
-  // called on UI thread soon
-  private static long mFrameRefreshTimeNS = -1;
+  private static volatile long mFrameRefreshTimeNS = -1;
+
+  private static boolean enableAsyncRefreshRate() {
+    // Android 14 dispatches display listener notifications outside the display lock.
+    return Build.VERSION.SDK_INT < 34
+        && LynxEnv.getBooleanFromExternalEnv(LynxEnvKey.ENABLE_ASYNC_VSYNC_REFRESH_RATE, false);
+  }
 
   @RequiresApi(api = Build.VERSION_CODES.JELLY_BEAN_MR1)
   static class DisplayListener implements DisplayManager.DisplayListener {
+    private final Executor mRefreshExecutor =
+        enableAsyncRefreshRate() ? Executors.newSingleThreadExecutor() : null;
+    private final AtomicBoolean mRefreshQueued = new AtomicBoolean();
+
     @Override
     public void onDisplayAdded(int displayId) {}
 
@@ -44,7 +57,15 @@ public class VSyncMonitor {
     @Override
     public void onDisplayChanged(int displayId) {
       if (displayId == Display.DEFAULT_DISPLAY && mDisplayManager != null) {
-        updateFreshRate();
+        if (mRefreshExecutor == null) {
+          updateFreshRate();
+        } else if (mRefreshQueued.compareAndSet(false, true)) {
+          mRefreshExecutor.execute(() -> {
+            // Allow one follow-up read if the display changes during this read.
+            mRefreshQueued.set(false);
+            updateFreshRate();
+          });
+        }
       }
     }
   }
