@@ -7,15 +7,11 @@
 
 #import "clay/shell/platform/darwin/macos/framework/Source/FlutterRenderer.h"
 
+#import <Metal/Metal.h>
+
 #include <memory>
 
 #include "clay/fml/logging.h"
-
-#ifndef ENABLE_SKITY
-#include "clay/shell/platform/darwin/graphics/FlutterDarwinContextMetalSkia.h"
-#else
-#include "clay/shell/platform/darwin/graphics/FlutterDarwinContextMetalSkity.h"
-#endif
 
 #import "clay/shell/platform/darwin/macos/framework/Source/FlutterEngine_Internal.h"
 #import "clay/shell/platform/darwin/macos/framework/Source/FlutterViewController_Internal.h"
@@ -49,11 +45,6 @@ class EmbedderSurfaceSoftwareDelegateImpl : public EmbedderSurfaceSoftwareDelega
 
 @implementation FlutterRenderer {
   FlutterViewEngineProvider* _viewProvider;
-#ifndef ENABLE_SKITY
-  FlutterDarwinContextMetalSkia* _darwinMetalContext;
-#else
-  FlutterDarwinContextMetalSkity* _darwinMetalContext;
-#endif
   clay::EmbedderSurfaceMetalDelegateImpl* _embedderSurfaceMetalDelegate;
   std::unique_ptr<clay::EmbedderSurfaceSoftwareDelegateImpl> _softwareDelegate;
 }
@@ -84,14 +75,7 @@ class EmbedderSurfaceSoftwareDelegateImpl : public EmbedderSurfaceSoftwareDelega
       FML_LOG(ERROR) << "Could not create Metal command queue.";
       return nil;
     }
-
-#ifndef ENABLE_SKITY
-    _darwinMetalContext = [[FlutterDarwinContextMetalSkia alloc] initWithMTLDevice:_device
-                                                                      commandQueue:_commandQueue];
-#else
-    _darwinMetalContext = [[FlutterDarwinContextMetalSkity alloc] initWithMTLDevice:_device
-                                                                       commandQueue:_commandQueue];
-#endif
+    [_commandQueue setLabel:@"Flutter Main Queue"];
 
     _embedderSurfaceMetalDelegate =
         new clay::EmbedderSurfaceMetalDelegateImpl((__bridge void*)self);

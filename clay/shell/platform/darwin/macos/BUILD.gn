@@ -90,7 +90,6 @@ source_set("flutter_framework_source") {
     "../../embedder:embedder",
     "../common:common",
     "../common:framework_shared",
-    "../graphics:graphics",
   ]
 
   if (!enable_skity) {
