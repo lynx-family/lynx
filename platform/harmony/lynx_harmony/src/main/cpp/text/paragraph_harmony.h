@@ -114,6 +114,8 @@ class ParagraphHarmony : public fml::RefCountedThreadSafeStorage {
 
   void Draw(OH_Drawing_Canvas* canvas, double x, double y) const;
 
+  bool HasShaderEffect() const { return effects_ && !effects_->empty(); }
+
   void SetEmojiInvalidateTarget(std::weak_ptr<UIBase> target) {
     emoji_invalidate_target_ = std::move(target);
   }

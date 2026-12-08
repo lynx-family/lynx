@@ -19,6 +19,7 @@
 #include "base/trace/native/trace_event.h"
 #include "core/base/lynx_trace_categories.h"
 #include "core/renderer/dom/lynx_get_ui_result.h"
+#include "core/renderer/utils/lynx_env.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/lynx_context.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/text/font_collection_harmony.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/text/paragraph_harmony.h"
@@ -205,18 +206,29 @@ void UIText::OnDrawBehind(OH_Drawing_Canvas* canvas, ArkUI_NodeHandle node) {
 
 void UIText::Render(OH_Drawing_Canvas* canvas) const {
   if (paragraph_) {
+    const bool has_selection = HasValidSelection();
+    const float paragraph_offset = paragraph_->GetTranslateLeftOffset();
+
+    // TODO: Remove when all supported HarmonyOS versions have the ArkUI fix.
+    // A large canvas translation can displace text under a parent transform.
+    // Keep the canvas origin for selection geometry and paint shaders.
+    const bool use_paint_offset =
+        !has_selection && paragraph_offset != 0.f &&
+        !paragraph_->HasShaderEffect() &&
+        LynxEnv::GetInstance().EnableHarmonyTextPaintOffset();
+    const float paint_x = use_paint_offset ? paragraph_offset : 0.f;
+
     OH_Drawing_CanvasSave(canvas);
-    OH_Drawing_CanvasTranslate(canvas, translate_left_offset_,
+    OH_Drawing_CanvasTranslate(canvas, translate_left_offset_ - paint_x,
                                translate_top_offset_);
 
-    if (HasValidSelection()) {
+    if (has_selection) {
       DrawSelectionHighlight(canvas);
     }
 
-    // Paint paragraph at translated origin.
-    paragraph_->Draw(canvas, 0, 0);
+    paragraph_->Draw(canvas, paint_x, 0);
 
-    if (HasValidSelection()) {
+    if (has_selection) {
       DrawSelectionHandles(canvas);
     }
 

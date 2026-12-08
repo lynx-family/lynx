@@ -150,6 +150,7 @@ class LYNX_EXPORT_FOR_DEVTOOL LynxEnv {
     ENABLE_FRAME_NATIVE_DATA,
     ENABLE_ELEMENT_API_NEW_REGISTRATION,
     ENABLE_HARMONY_TEXT_CUSTOM_EMOJI,
+    ENABLE_HARMONY_TEXT_PAINT_OFFSET,
     ENABLE_HARMONY_MESSAGE_LOOP_PROMISE_MICROTASK,
     ENABLE_ELEMENT_INVOKE_UI_METHOD_PENDING_TASK,
     ENABLE_AUTO_NON_FLATTEN,
@@ -333,6 +334,8 @@ class LYNX_EXPORT_FOR_DEVTOOL LynxEnv {
              "enable_element_api_new_registration"},
             {Key::ENABLE_HARMONY_TEXT_CUSTOM_EMOJI,
              "enable_harmony_text_custom_emoji"},
+            {Key::ENABLE_HARMONY_TEXT_PAINT_OFFSET,
+             "enable_harmony_text_paint_offset"},
             {Key::ENABLE_HARMONY_MESSAGE_LOOP_PROMISE_MICROTASK,
              "enable_harmony_message_loop_promise_microtask"},
             {Key::ENABLE_ELEMENT_INVOKE_UI_METHOD_PENDING_TASK,
@@ -516,6 +519,7 @@ class LYNX_EXPORT_FOR_DEVTOOL LynxEnv {
   bool EnableSimpleStyleNoPatchOptimization();
   bool EnableFrameNativeData();
   bool EnableHarmonyTextCustomEmoji();
+  bool EnableHarmonyTextPaintOffset();
   bool EnableHarmonyMessageLoopPromiseMicrotask();
   bool EnableElementApiNewRegistration();
   bool EnableElementInvokeUIMethodPendingTask();
