@@ -24,6 +24,17 @@ namespace tasm {
 std::string LynxTemplateBundle::FromBinary(std::vector<uint8_t> binary,
                                            bool is_card,
                                            const std::string &template_url) {
+  return FromBinary(
+      std::make_shared<const std::vector<uint8_t>>(std::move(binary)), is_card,
+      template_url);
+}
+
+std::string LynxTemplateBundle::FromBinary(
+    std::shared_ptr<const std::vector<uint8_t>> binary, bool is_card,
+    const std::string &template_url) {
+  if (binary == nullptr) {
+    return "Cannot decode template from a null binary";
+  }
   auto input_stream =
       std::make_unique<lepus::ByteArrayInputStream>(std::move(binary));
   auto reader =

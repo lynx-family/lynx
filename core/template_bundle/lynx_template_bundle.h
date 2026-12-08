@@ -91,6 +91,9 @@ class LynxTemplateBundle final {
   std::string FromBinary(std::vector<uint8_t> binary, bool is_card,
                          const std::string& template_url);
 
+  std::string FromBinary(std::shared_ptr<const std::vector<uint8_t>> binary,
+                         bool is_card, const std::string& template_url);
+
   // Decodes using LynxBinaryReader. Suitable for non-rendering paths where
   // all content must be decoded immediately (no lazy/async delegation).
   // If is_card is set, the decoder will verify the bundle's app type matches
