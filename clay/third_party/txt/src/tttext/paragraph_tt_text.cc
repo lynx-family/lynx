@@ -4,6 +4,7 @@
 
 #include "clay/third_party/txt/src/tttext/paragraph_tt_text.h"
 
+#include <textra/i_typeface_helper.h>
 #include <textra/layout_drawer.h>
 #include <textra/layout_region.h>
 #include <textra/platform_helper.h>
@@ -180,42 +181,6 @@ class TTShapeRun : public tttext::RunDelegate {
   float advance_;
 };
 
-namespace {
-
-#ifdef ENABLE_SKITY
-std::optional<tttext::FontInfo> ResolveFontInfo(
-    const std::shared_ptr<FontCollection>& font_collection,
-    const tttext::Style& style,
-    const std::shared_ptr<DynamicFontManager>& variation_font_manager) {
-#else
-std::optional<tttext::FontInfo> ResolveFontInfo(
-    const std::shared_ptr<FontCollection>& font_collection,
-    const tttext::Style& style) {
-#endif
-  if (font_collection == nullptr || style.GetTextSize() <= 0) {
-    return std::nullopt;
-  }
-#ifdef ENABLE_SKITY
-  auto tt_font_collection =
-      font_collection->GetIFontCollection(variation_font_manager);
-  auto* tt_font_collection_ptr = &tt_font_collection;
-#else
-  auto tt_font_collection = font_collection->CreateTTFontCollection();
-  auto* tt_font_collection_ptr = tt_font_collection.get();
-#endif
-  if (tt_font_collection_ptr == nullptr) {
-    return std::nullopt;
-  }
-  auto typefaces =
-      tt_font_collection_ptr->findTypefaces(style.GetFontDescriptor());
-  if (typefaces.empty() || typefaces.front() == nullptr) {
-    return std::nullopt;
-  }
-  return typefaces.front()->GetFontInfo(style.GetTextSize());
-}
-
-}  // namespace
-
 #ifdef ENABLE_SKITY
 ParagraphTTText::ParagraphTTText(
     std::shared_ptr<FontCollection> font_collection,
@@ -266,6 +231,50 @@ double ParagraphTTText::GetIdeographicBaseline() {
 }
 std::vector<LineMetrics>& ParagraphTTText::GetLineMetrics() {
   return line_metrics_;
+}
+
+bool ParagraphTTText::GetFontRunMetrics(FontRunMetrics& out) {
+  if (font_collection_ == nullptr || paragraph_ == nullptr ||
+      region_ == nullptr || region_->GetLineCount() == 0) {
+    return false;
+  }
+
+  tttext::Style style;
+  paragraph_->QueryStyle(0, &style);
+  const auto& descriptor = style.GetFontDescriptor();
+  if (descriptor.platform_font_ == 0 && descriptor.font_family_list_.empty()) {
+    return false;
+  }
+  auto typeface = FindTypeface(style);
+  if (typeface == nullptr) {
+    return false;
+  }
+  const auto& info = typeface->GetFontInfo(style.GetTextSize());
+
+  out.ascent = info.GetAscent();
+  out.descent = info.GetDescent();
+  out.top = info.GetTop();
+  out.bottom = info.GetBottom();
+  out.typeface_id = typeface->GetUniqueId();
+  // A resolved TypefaceRef backs the identity on this backend.
+  out.identity_available = true;
+
+  // Identity must come from the typeface that was actually resolved, not the
+  // requested descriptor: when the requested family/style falls back to a
+  // different font, copying the descriptor would misreport the fallback's
+  // identity.
+  const auto& resolved_style = typeface->FontStyle();
+  out.font_weight = static_cast<int>(resolved_style.GetWeight());
+  out.font_slant = static_cast<int>(resolved_style.GetSlant());
+  // The family below is filled only from the resolved typeface. The requested
+  // descriptor list is deliberately not copied: doing so would report the
+  // fallback font as if it were the requested family.
+  out.font_family.clear();
+  out.family_resolved = false;
+
+  PopulateBackendFontRunMetrics(*typeface, style.GetTextSize(), out);
+  out.valid = true;
+  return true;
 }
 
 bool ParagraphTTText::DidExceedMaxLines() {
@@ -630,12 +639,10 @@ void ParagraphTTText::UpdateForegroundPaint(size_t start,
 void ParagraphTTText::AddPlaceholder(tttext::Style& style,
                                      PlaceholderRun& span,
                                      bool is_float) {
-#ifdef ENABLE_SKITY
-  auto font_info =
-      ResolveFontInfo(font_collection_, style, variation_font_manager_);
-#else
-  auto font_info = ResolveFontInfo(font_collection_, style);
-#endif
+  std::optional<tttext::FontInfo> font_info;
+  if (auto typeface = FindTypeface(style)) {
+    font_info = typeface->GetFontInfo(style.GetTextSize());
+  }
   auto delegate = std::make_unique<TTShapeRun>(span, style, font_info);
   placeholder_pos_.push_back(paragraph_->GetCharCount());
   index_mapper_.AppendText(u"\uFFFC");

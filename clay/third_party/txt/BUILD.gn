@@ -282,6 +282,12 @@ source_set("txt") {
       "src/tttext/tttext_index_mapper.h",
     ]
 
+    if (enable_skity) {
+      sources += [ "src/tttext/paragraph_tt_text_metrics_skity.cc" ]
+    } else {
+      sources += [ "src/tttext/paragraph_tt_text_metrics_skia.cc" ]
+    }
+
     include_dirs += [ "src/tttext/" ]
 
     if (!(is_android && enable_skity)) {
@@ -403,6 +409,10 @@ if (enable_unittests) {
         "tests/MinikinFontForTest.cpp",
         "tests/MinikinFontForTest.h",
       ]
+    }
+
+    if (clay_enable_skshaper) {
+      sources += [ "tests/paragraph_skia_metrics_unittests.cc" ]
     }
 
     configs += [
