@@ -47,6 +47,7 @@
 #import "LynxGroup+Internal.h"
 #import "LynxIntersectionObserverModule.h"
 #import "LynxLogContext+Internal.h"
+#import "LynxResourceHandle+Internal.h"
 #import "LynxResourceModule.h"
 #import "LynxSSRHelper.h"
 #import "LynxStaticPageTemplateData.h"
@@ -65,6 +66,8 @@
 @interface LynxViewBuilder (RuntimeOptions)
 - (LynxBackgroundRuntimeOptions*)effectiveLynxRuntimeOptions;
 @end
+
+#include <service_api/services/security/security_service.h>
 
 #include <cmath>
 #include <functional>
@@ -117,6 +120,69 @@
 #pragma pop_macro("LynxElement")
 #undef LYNX_RESTORE_LYNX_ELEMENT_TEMPLATE_RENDER
 #endif
+
+namespace {
+
+std::shared_ptr<const std::vector<uint8_t>> ExtractResourceHandleSnapshot(
+    LynxResourceHandle* handle, NSString* _Nullable* errorMessage) {
+  auto setError = [&](NSString* message) {
+    if (errorMessage != nullptr) {
+      *errorMessage = message;
+    }
+  };
+  auto resource = [handle rawResourceHandle];
+  if (resource == nullptr) {
+    setError([NSString
+        stringWithFormat:@"Cannot read from an invalidated resource handle: %@", handle.filePath]);
+    return nullptr;
+  }
+  auto result = resource->GetData();
+  if (!result.has_value() || result.value() == nullptr) {
+    setError([NSString stringWithFormat:@"Failed to read resource: %@", handle.filePath]);
+    return nullptr;
+  }
+  if (result.value()->empty()) {
+    setError(@"Cannot read from an empty resource");
+    return nullptr;
+  }
+  return std::move(result.value());
+}
+
+NSData* WrapSnapshotAsNSData(std::shared_ptr<const std::vector<uint8_t>> snapshot) {
+  return [[NSData alloc] initWithBytesNoCopy:const_cast<uint8_t*>(snapshot->data())
+                                      length:snapshot->size()
+                                 deallocator:^(__unused void* bytes, __unused NSUInteger length) {
+                                   (void)snapshot;
+                                 }];
+}
+
+LynxVerificationResult* VerifyTemplateBytes(
+    lynx::service::security_service::LynxSecurityService* nativeService,
+    id<LynxServiceSecurityProtocol> protocolService,
+    const std::shared_ptr<const std::vector<uint8_t>>& snapshot, NSData* binaryData, NSString* url,
+    const std::string& utf8Url, id<LynxSecurityTarget> target) {
+  if (snapshot && nativeService != nullptr) {
+    __attribute__((objc_precise_lifetime)) id<LynxSecurityTarget> retainedTarget = target;
+    auto res = nativeService->VerifyTASM(snapshot->data(), snapshot->size(), utf8Url,
+                                         lynx::service::security_service::LynxTasmType::kTemplate,
+                                         (__bridge void*)retainedTarget);
+    LynxVerificationResult* result = [[LynxVerificationResult alloc] init];
+    result.verified = res.verified;
+    if (!res.verified) {
+      result.errorMsg = res.error_message.empty()
+                            ? @"Template verification failed"
+                            : ([[NSString alloc] initWithBytes:res.error_message.data()
+                                                        length:res.error_message.size()
+                                                      encoding:NSUTF8StringEncoding]
+                                   ?: @"Template verification failed");
+    }
+    return result;
+  }
+  NSData* dataToVerify = snapshot ? WrapSnapshotAsNSData(snapshot) : binaryData;
+  return [protocolService verifyTASM:dataToVerify target:target url:url type:LynxTASMTypeTemplate];
+}
+
+}  // namespace
 
 @implementation LynxTemplateRender
 
@@ -675,22 +741,17 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
              }
              if (!error) {
                LynxTemplateBundle* bundle = templateRes.bundle;
-               if (bundle == nil && templateRes.resourceHandle != nil) {
-                 LynxError* bundleError = nil;
-                 // Match the NSData path's View-scoped verification policy.
-                 bundle = LynxCreateTemplateBundleFromResourceHandle(
-                     templateRes.resourceHandle, url, [strongSelf getLynxView], &bundleError);
-                 if (bundle == nil) {
-                   [strongSelf onErrorOccurred:bundleError];
-                   return;
-                 }
-               }
                if (bundle) {
                  [strongSelf.devTool onLoadFromBundle:bundle withURL:url initData:data];
                  // TODO(zhoumingsong.smile) move attachToDebugBridge to dispatchViewDidStartLoading
                  // Due to lynxDevTool UI session limitations, we cannot do this yet
                  [strongSelf->_devTool attachDebugBridge:url];
                  [strongSelf internalLoadTemplateBundle:bundle withURL:url initData:data];
+               } else if (templateRes.resourceHandle) {
+                 [strongSelf internalLoadTemplateWithUrl:url
+                                                initData:data
+                                              binaryData:nil
+                                          resourceHandle:templateRes.resourceHandle];
                } else if (templateRes.data) {
                  [strongSelf.devTool onTemplateLoadSuccess:templateRes.data];
                  // TODO(zhoumingsong.smile) move attachToDebugBridge to dispatchViewDidStartLoading
@@ -813,7 +874,10 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
       }];
 }
 
-- (void)internalLoadTemplate:(NSData*)tem withUrl:(NSString*)url initData:(LynxTemplateData*)data {
+- (void)internalLoadTemplateWithUrl:(NSString*)url
+                           initData:(LynxTemplateData*)data
+                         binaryData:(nullable NSData*)tem
+                     resourceHandle:(nullable LynxResourceHandle*)resourceHandle {
   TRACE_EVENT(LYNX_TRACE_CATEGORY, TEMPLATE_RENDER_INTERNAL_LOAD_TEMPLATE, "url", [url UTF8String]);
   // TODO(zhoumingsong.smile) move attachToDebugBridge to dispatchViewDidStartLoading
   // Due to lynxDevTool UI session limitations, we cannot do this yet
@@ -835,49 +899,67 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
   [self
       executeNativeOpSafely:^() {
         [self prepareForLoadTemplateWithUrl:url initData:data];
-        lynx::lepus::Value value;
         std::shared_ptr<lynx::tasm::TemplateData> ptr(nullptr);
         if (data != nil) {
           TRACE_EVENT(LYNX_TRACE_CATEGORY, TEMPLATE_RENDER_CREATE_TEMPLATE_DATA);
-          value = *LynxGetLepusValueFromTemplateData(data);
+          auto value = *LynxGetLepusValueFromTemplateData(data);
           ptr = std::make_shared<lynx::tasm::TemplateData>(
               value, data.isReadOnly, data.processorName ? data.processorName.UTF8String : "");
           ptr->SetPlatformData(std::make_unique<lynx::tasm::PlatformDataDarwin>(data));
         }
-        auto securityService = LynxService(LynxServiceSecurityProtocol);
-        if (securityService == nil) {
-          // if securityService is nil, Skip Security Check.
-          [self markTiming:lynx::tasm::timing::kFfiStart
-                pipelineID:pipeline_options->pipeline_id.c_str()];
-          self->shell_->LoadTemplate(lynx::base::SafeStringConvert([url UTF8String]),
-                                     ConvertNSBinary(tem), pipeline_options, ptr);
-          _hasStartedLoad = YES;
-        } else {
-          [self markTiming:lynx::tasm::timing::kVerifyTasmStart
-                pipelineID:pipeline_options->pipeline_id.c_str()];
-          LynxVerificationResult* verification = [securityService verifyTASM:tem
-                                                                      target:[self getLynxView]
-                                                                         url:url
-                                                                        type:LynxTASMTypeTemplate];
-          [self markTiming:lynx::tasm::timing::kVerifyTasmEnd
-                pipelineID:pipeline_options->pipeline_id.c_str()];
-          if (verification.verified) {
-            [self markTiming:lynx::tasm::timing::kFfiStart
-                  pipelineID:pipeline_options->pipeline_id.c_str()];
-            self->shell_->LoadTemplate(lynx::base::SafeStringConvert([url UTF8String]),
-                                       ConvertNSBinary(tem), pipeline_options, ptr);
-            _hasStartedLoad = YES;
-          } else {
+
+        const char* pipelineID = pipeline_options->pipeline_id.c_str();
+        std::string utf8Url = lynx::base::SafeStringConvert([url UTF8String]);
+        std::shared_ptr<const std::vector<uint8_t>> snapshot;
+        if (resourceHandle != nil) {
+          NSString* handleErrorMsg = nil;
+          snapshot = ExtractResourceHandleSnapshot(resourceHandle, &handleErrorMsg);
+          if (!snapshot) {
+            [self onErrorOccurred:[LynxError lynxErrorWithCode:ECLynxAppBundleLoadBadBundle
+                                                       message:handleErrorMsg]];
+            return;
+          }
+          if (self.devTool != nil) {
+            [self.devTool onTemplateLoadSuccess:WrapSnapshotAsNSData(snapshot)];
+          }
+        }
+
+        auto* nativeSecurityService =
+            snapshot
+                ? lynx::service::get_service<lynx::service::security_service::LynxSecurityService>()
+                : nullptr;
+        id<LynxServiceSecurityProtocol> protocolSecurityService =
+            nativeSecurityService == nullptr ? LynxService(LynxServiceSecurityProtocol) : nil;
+        if (nativeSecurityService != nullptr || protocolSecurityService != nil) {
+          [self markTiming:lynx::tasm::timing::kVerifyTasmStart pipelineID:pipelineID];
+          LynxVerificationResult* verification =
+              VerifyTemplateBytes(nativeSecurityService, protocolSecurityService, snapshot, tem,
+                                  url, utf8Url, [self getLynxView]);
+          [self markTiming:lynx::tasm::timing::kVerifyTasmEnd pipelineID:pipelineID];
+          if (!verification.verified) {
             [self reportError:ECLynxAppBundleVerifyInvalidSignature
                       withMsg:verification.errorMsg
                      rawStack:nil];
+            return;
           }
         }
+
+        [self markTiming:lynx::tasm::timing::kFfiStart pipelineID:pipelineID];
+        if (snapshot) {
+          self->shell_->LoadTemplate(utf8Url, std::move(snapshot), pipeline_options, ptr);
+        } else {
+          self->shell_->LoadTemplate(utf8Url, ConvertNSBinary(tem), pipeline_options, ptr);
+        }
+        _hasStartedLoad = YES;
       }
       withErrorCallback:^(NSString* msg, NSString* stack) {
         __strong LynxTemplateRender* strongSelf = weakSelf;
         [strongSelf reportError:ECLynxAppBundleLoadException withMsg:msg rawStack:stack];
       }];
+}
+
+- (void)internalLoadTemplate:(NSData*)tem withUrl:(NSString*)url initData:(LynxTemplateData*)data {
+  [self internalLoadTemplateWithUrl:url initData:data binaryData:tem resourceHandle:nil];
 }
 
 - (void)internalLoadLynxML:(NSString*)source

@@ -899,9 +899,21 @@ void TemplateAssembler::LoadTemplate(
     const std::string& url, std::vector<uint8_t> source,
     const std::shared_ptr<TemplateData>& template_data,
     std::shared_ptr<PipelineOptions>& pipeline_options) {
-  RECORD(LoadTemplate, GetLogContext(), url, source, template_data, record_id_);
+  LoadTemplate(url,
+               std::make_shared<const std::vector<uint8_t>>(std::move(source)),
+               template_data, pipeline_options);
+}
+
+void TemplateAssembler::LoadTemplate(
+    const std::string& url, std::shared_ptr<const std::vector<uint8_t>> source,
+    const std::shared_ptr<TemplateData>& template_data,
+    std::shared_ptr<PipelineOptions>& pipeline_options) {
+  static const std::vector<uint8_t> kEmptySource;
+  const auto& source_bytes = source != nullptr ? *source : kEmptySource;
+  RECORD(LoadTemplate, GetLogContext(), url, source_bytes, template_data,
+         record_id_);
   SyncRecordIdToElementManager();
-  source_size_ = source.size();
+  source_size_ = source_bytes.size();
   url_ = url;
   pre_painting_ = pipeline_options->enable_pre_painting;
   if (pre_painting_) {
@@ -2463,6 +2475,14 @@ void TemplateAssembler::UpdateDataByJS(
 
 bool TemplateAssembler::FromBinary(const std::shared_ptr<TemplateEntry>& entry,
                                    std::vector<uint8_t> source, bool is_card) {
+  return FromBinary(
+      entry, std::make_shared<const std::vector<uint8_t>>(std::move(source)),
+      is_card);
+}
+
+bool TemplateAssembler::FromBinary(
+    const std::shared_ptr<TemplateEntry>& entry,
+    std::shared_ptr<const std::vector<uint8_t>> source, bool is_card) {
   TRACE_EVENT(LYNX_TRACE_CATEGORY, FROM_BINARY);
 
   auto ReportDecodeError = [this](bool is_card,
@@ -2480,7 +2500,7 @@ bool TemplateAssembler::FromBinary(const std::shared_ptr<TemplateEntry>& entry,
     }
   };
 
-  if (source.empty()) {
+  if (source == nullptr || source->empty()) {
     constexpr char kEmptyTemplate[] =
         "the template file size is 0. Maybe the device is not connected to the "
         "network. ";
