@@ -272,6 +272,11 @@ class TemplateAssembler final : public TemplateEntryHolder,
                     const std::shared_ptr<TemplateData>& template_data,
                     std::shared_ptr<PipelineOptions>& pipeline_options);
 
+  void LoadTemplate(const std::string& url,
+                    std::shared_ptr<const std::vector<uint8_t>> source,
+                    const std::shared_ptr<TemplateData>& template_data,
+                    std::shared_ptr<PipelineOptions>& pipeline_options);
+
   void LoadLynxML(const std::string& url, std::string source,
                   const std::shared_ptr<TemplateData>& template_data,
                   std::shared_ptr<PipelineOptions>& pipeline_options);
@@ -981,6 +986,9 @@ class TemplateAssembler final : public TemplateEntryHolder,
                                       bool isFinalFallback);
   bool FromBinary(const std::shared_ptr<TemplateEntry>& entry,
                   std::vector<uint8_t> source, bool is_card = true);
+  bool FromBinary(const std::shared_ptr<TemplateEntry>& entry,
+                  std::shared_ptr<const std::vector<uint8_t>> source,
+                  bool is_card = true);
 
   bool UpdateGlobalDataInternal(
       const lepus_value& value, const UpdatePageOption& update_page_option,
