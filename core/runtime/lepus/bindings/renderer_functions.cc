@@ -206,6 +206,35 @@ ElementTemplateInstance* GetElementTemplateInstanceFromValue(
   return static_cast<ElementTemplateInstance*>(value.RefCounted().get());
 }
 
+Element* GetStyleSheetHost(const lepus::Value& value,
+                           const ElementManager& manager) {
+  if (!value.IsRefCounted()) {
+    return nullptr;
+  }
+  auto ref = value.RefCounted();
+  if (!ref || ref->GetRefType() != lepus::RefType::kElement) {
+    return nullptr;
+  }
+  auto* host = static_cast<Element*>(ref.get());
+  if (!host->IsFiberArch() || host->element_manager() != &manager) {
+    return nullptr;
+  }
+  return host;
+}
+
+fml::RefPtr<SharedCSSFragmentWrapper> GetStyleSheetHandle(
+    const lepus::Value& value) {
+  if (!value.IsRefCounted()) {
+    return nullptr;
+  }
+  auto ref = value.RefCounted();
+  if (!ref || ref->GetRefType() != lepus::RefType::kCSSFragment) {
+    return nullptr;
+  }
+  auto sheet = fml::static_ref_ptr_cast<SharedCSSFragmentWrapper>(ref);
+  return sheet->fragment_ ? sheet.strongify() : nullptr;
+}
+
 std::optional<uint32_t> DecodeElementTemplateSlotIndex(
     const lepus::Value& value) {
   if (!value.IsNumber()) {
@@ -931,71 +960,70 @@ RENDERER_FUNCTION_CC(LoadStyleSheet) {
   RETURN_UNDEFINED();
 }
 
-RENDERER_FUNCTION_CC(AdoptStyleSheet) {
-  // Takes a SharedCSSFragmentWrapper and adopts it with highest cascade
-  // priority
-  CHECK_ARGC_GE(AdoptStyleSheet, 1);
-  CONVERT_ARG_AND_CHECK(arg0, 0, RefCounted, AdoptStyleSheet);
+RENDERER_FUNCTION_CC(AttachShadowRoot) {
+  if (argc != 1) RETURN(lepus::Value(false));
+  auto* tasm = GET_TASM_POINTER();
+  if (!tasm) RETURN(lepus::Value(false));
+  auto& manager = tasm->page_proxy()->element_manager();
+  if (!manager) RETURN(lepus::Value(false));
+  auto* host = GetStyleSheetHost(argv[0], *manager);
+  RETURN(lepus::Value(host && manager->AttachShadowRoot(host)));
+}
 
+RENDERER_FUNCTION_CC(AdoptStyleSheet) {
+  if (argc != 1 && argc != 2) RETURN_UNDEFINED();
   auto* tasm = GET_TASM_POINTER();
   if (!tasm) RETURN_UNDEFINED();
-
-  // Get the SharedCSSFragmentWrapper from the RefCounted value
-  // The wrapper is created by LoadStyleSheet function
-  auto ref_counted = arg0->RefCounted();
-  if (!ref_counted ||
-      ref_counted->GetRefType() != lepus::RefType::kCSSFragment) {
-    LOGI("AdoptStyleSheet: Invalid SharedCSSFragmentWrapper");
-    RETURN_UNDEFINED();
-  }
-
-  auto wrapper = fml::RefPtr<SharedCSSFragmentWrapper>(
-      static_cast<SharedCSSFragmentWrapper*>(ref_counted.get()));
-  if (!wrapper || !wrapper->fragment_) {
-    LOGI("AdoptStyleSheet: Empty CSS fragment in wrapper");
-    RETURN_UNDEFINED();
-  }
-
-  // Adopt the stylesheet wrapper (shared ownership)
-  // The wrapper stays alive and keeps the fragment
   auto& manager = tasm->page_proxy()->element_manager();
-  manager->AdoptStyleSheet(wrapper);
-
-  // Mark all elements as style dirty to trigger re-resolution
-  auto root = manager->root();
-  if (root) {
-    root->ApplyFunctionRecursive(
-        [](auto element) { element->MarkStyleDirty(false); });
+  if (!manager) RETURN_UNDEFINED();
+  auto sheet = GetStyleSheetHandle(argv[argc - 1]);
+  if (!sheet) RETURN_UNDEFINED();
+  auto* host = argc == 2 ? GetStyleSheetHost(argv[0], *manager) : nullptr;
+  if (argc == 2 && (!host || !host->HasShadowRoot())) {
+    RETURN_UNDEFINED();
   }
-
+  manager->AdoptStyleSheet(std::move(sheet), host);
   RETURN_UNDEFINED();
 }
 
 RENDERER_FUNCTION_CC(ReplaceStyleSheets) {
-  CHECK_ARGC_EQ(ReplaceStyleSheets, 1);
-  CONVERT_ARG(arg0, 0);
-  if (!arg0->IsArrayOrJSArray()) {
+  if (argc != 1 && argc != 2) RETURN(lepus::Value(false));
+  const auto& list = argv[argc - 1];
+  if (!list.IsArrayOrJSArray()) {
     LOGI("ReplaceStyleSheets: Expected an array");
     RETURN(lepus::Value(false));
   }
   auto* tasm = GET_TASM_POINTER();
-  if (!tasm) RETURN_UNDEFINED();
+  if (!tasm) RETURN(lepus::Value(false));
+  auto& manager = tasm->page_proxy()->element_manager();
+  if (!manager) RETURN(lepus::Value(false));
+  auto* host = argc == 2 ? GetStyleSheetHost(argv[0], *manager) : nullptr;
+  if (argc == 2 && (!host || !host->HasShadowRoot())) {
+    RETURN(lepus::Value(false));
+  }
 
   // Validate and parse the whole update before changing the current set.
   std::vector<fml::RefPtr<SharedCSSFragmentWrapper>> sheets;
-  for (int i = 0; i < arg0->GetLength(); ++i) {
-    const auto value = arg0->GetProperty(static_cast<uint32_t>(i));
+  for (int i = 0; i < list.GetLength(); ++i) {
+    const auto value = list.GetProperty(static_cast<uint32_t>(i));
     if (value.IsString()) {
       auto entry = tasm->FindTemplateEntry(DEFAULT_ENTRY_NAME);
-      if (!entry) RETURN(lepus::Value(false));
-      auto* base_fragment =
-          entry->GetStyleSheetManager()->GetCSSStyleSheetForComponent(0);
-      if (!entry->compile_options().enable_css_selector_ || !base_fragment ||
-          !base_fragment->enable_css_selector()) {
-        LOGI(
-            "ReplaceStyleSheets: CSS text requires a standard-selector base "
-            "stylesheet");
+      if (!entry || !entry->compile_options().enable_css_selector_) {
+        LOGI("ReplaceStyleSheets: CSS text requires standard selectors");
         RETURN(lepus::Value(false));
+      }
+      if (!host) {
+        auto& stylesheet_manager = entry->GetStyleSheetManager();
+        auto* base_fragment =
+            stylesheet_manager
+                ? stylesheet_manager->GetCSSStyleSheetForComponent(0)
+                : nullptr;
+        if (!base_fragment || !base_fragment->enable_css_selector()) {
+          LOGI(
+              "ReplaceStyleSheets: CSS text requires a standard-selector base "
+              "stylesheet");
+          RETURN(lepus::Value(false));
+        }
       }
       auto result =
           ParseLynxMLStyle(value.StdString(), entry->compile_options());
@@ -1007,35 +1035,29 @@ RENDERER_FUNCTION_CC(ReplaceStyleSheets) {
         sheets.push_back(fml::MakeRefCounted<SharedCSSFragmentWrapper>(
             std::move(result.fragment)));
       }
-    } else if (value.IsRefCounted() && value.RefCounted() &&
-               value.RefCounted()->GetRefType() ==
-                   lepus::RefType::kCSSFragment) {
-      auto wrapper = fml::static_ref_ptr_cast<SharedCSSFragmentWrapper>(
-          value.RefCounted());
-      if (!wrapper->fragment_) RETURN(lepus::Value(false));
-      sheets.push_back(std::move(wrapper));
+    } else if (auto sheet = GetStyleSheetHandle(value)) {
+      sheets.push_back(std::move(sheet));
     } else {
       LOGI("ReplaceStyleSheets: Expected CSS text or stylesheet handles");
       RETURN(lepus::Value(false));
     }
   }
-  RETURN(lepus::Value(tasm->page_proxy()->element_manager()->ReplaceStyleSheets(
-      std::move(sheets))));
+  RETURN(lepus::Value(manager->ReplaceStyleSheets(std::move(sheets), host)));
 }
 
 RENDERER_FUNCTION_CC(RemoveStyleSheet) {
-  CHECK_ARGC_EQ(RemoveStyleSheet, 1);
-  CONVERT_ARG(arg0, 0);
-  if (!arg0->IsRefCounted() || !arg0->RefCounted() ||
-      arg0->RefCounted()->GetRefType() != lepus::RefType::kCSSFragment) {
+  if (argc != 1 && argc != 2) RETURN(lepus::Value(false));
+  auto* tasm = GET_TASM_POINTER();
+  if (!tasm) RETURN(lepus::Value(false));
+  auto& manager = tasm->page_proxy()->element_manager();
+  if (!manager) RETURN(lepus::Value(false));
+  auto sheet = GetStyleSheetHandle(argv[argc - 1]);
+  if (!sheet) RETURN(lepus::Value(false));
+  auto* host = argc == 2 ? GetStyleSheetHost(argv[0], *manager) : nullptr;
+  if (argc == 2 && (!host || !host->HasShadowRoot())) {
     RETURN(lepus::Value(false));
   }
-  auto* tasm = GET_TASM_POINTER();
-  if (!tasm) RETURN_UNDEFINED();
-  auto wrapper =
-      fml::static_ref_ptr_cast<SharedCSSFragmentWrapper>(arg0->RefCounted());
-  RETURN(lepus::Value(
-      tasm->page_proxy()->element_manager()->RemoveStyleSheet(wrapper)));
+  RETURN(lepus::Value(manager->RemoveStyleSheet(sheet, host)));
 }
 
 /* NativeModule Lynx API END */

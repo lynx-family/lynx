@@ -16,7 +16,13 @@ namespace css {
 
 static StyleNode* Parent(
     const SelectorMatcher::SelectorMatchingContext& context) {
-  return context.holder->SelectorMatchingParent();
+  if (context.holder == context.shadow_host) return nullptr;
+  auto* parent = context.holder->SelectorMatchingParent();
+  if (!parent && context.shadow_host &&
+      context.holder->HolderParent() == context.shadow_host) {
+    return context.shadow_host;
+  }
+  return parent;
 }
 
 bool SelectorMatcher::Match(const SelectorMatchingContext& context) const {
@@ -27,6 +33,11 @@ bool SelectorMatcher::Match(const SelectorMatchingContext& context) const {
 
 SelectorMatcher::MatchResult SelectorMatcher::MatchSelector(
     const SelectorMatchingContext& context) const {
+  if (context.holder == context.shadow_host &&
+      !context.matching_host_argument &&
+      !context.selector->CompoundMatchesShadowHost()) {
+    return kFailsLocally;
+  }
   if (!MatchSimple(context)) {
     return kFailsLocally;
   }
@@ -59,6 +70,7 @@ SelectorMatcher::MatchResult SelectorMatcher::MatchForSubSelector(
 
 SelectorMatcher::MatchResult SelectorMatcher::MatchForRelation(
     const SelectorMatchingContext& context) const {
+  if (context.matching_host_argument) return kFailsCompletely;
   SelectorMatchingContext next_context = NextContext(context);
   LynxCSSSelector::RelationType relation = context.selector->Relation();
 
@@ -101,13 +113,46 @@ SelectorMatcher::MatchResult SelectorMatcher::MatchForRelation(
     }
     case LynxCSSSelector::kUAShadow: {
       next_context.holder = context.holder->PseudoElementOwner();
-      return MatchSelector(next_context);
+      return next_context.holder ? MatchSelector(next_context)
+                                 : kFailsCompletely;
     }
     case LynxCSSSelector::kSubSelector:
     default:
       break;
   }
   return kFailsCompletely;
+}
+
+static bool MatchHostAttribute(const LynxCSSSelector& selector,
+                               const StyleNode& element) {
+  auto value = element.SelectorAttributeValue(selector.Attribute());
+  if (!value) return false;
+  if (selector.Match() == LynxCSSSelector::kAttributeSet) return true;
+  std::string expected = selector.Value();
+  if (selector.AttributeMatch() ==
+      LynxCSSSelector::AttributeMatchType::kCaseInsensitive) {
+    *value = base::StringToLowerASCII(*value);
+    expected = base::StringToLowerASCII(expected);
+  }
+  switch (selector.Match()) {
+    case LynxCSSSelector::kAttributeExact:
+      return *value == expected;
+    case LynxCSSSelector::kAttributeHyphen:
+      return *value == expected || base::BeginsWith(*value, expected + '-');
+    case LynxCSSSelector::kAttributeList:
+      for (auto token : base::SplitToStringViews(*value, " \t\n\r\f")) {
+        if (token == expected) return true;
+      }
+      return false;
+    case LynxCSSSelector::kAttributeBegin:
+      return !expected.empty() && base::BeginsWith(*value, expected);
+    case LynxCSSSelector::kAttributeEnd:
+      return !expected.empty() && base::EndsWith(*value, expected);
+    case LynxCSSSelector::kAttributeContain:
+      return !expected.empty() && value->find(expected) != std::string::npos;
+    default:
+      return false;
+  }
 }
 
 bool SelectorMatcher::MatchSimple(
@@ -130,7 +175,8 @@ bool SelectorMatcher::MatchSimple(
     case LynxCSSSelector::kPseudoElement:
       return MatchPseudoElement(context);
     default:
-      return false;
+      return context.matching_host_argument && selector.IsAttributeSelector() &&
+             MatchHostAttribute(selector, element);
   }
 }
 
@@ -155,6 +201,15 @@ bool SelectorMatcher::MatchPseudoClass(
   const LynxCSSSelector& selector = *context.selector;
 
   switch (selector.GetPseudoType()) {
+    case LynxCSSSelector::kPseudoHost: {
+      if (&element != context.shadow_host) return false;
+      auto* argument = selector.SelectorListSelector();
+      if (!argument) return true;
+      SelectorMatchingContext nested(context);
+      nested.selector = argument;
+      nested.matching_host_argument = true;
+      return MatchSelector(nested) == kMatches;
+    }
     case LynxCSSSelector::kPseudoNot:
       return MatchPseudoNot(context);
     case LynxCSSSelector::kPseudoHover:
@@ -164,7 +219,7 @@ bool SelectorMatcher::MatchPseudoClass(
     case LynxCSSSelector::kPseudoFocus:
       return element.HasPseudoState(tasm::kPseudoStateFocus);
     case LynxCSSSelector::kPseudoRoot:
-      return element.tag().str() == "page";
+      return element.tag().str() == "page" && !element.HolderParent();
     case LynxCSSSelector::kPseudoUnknown:
     default:
       break;

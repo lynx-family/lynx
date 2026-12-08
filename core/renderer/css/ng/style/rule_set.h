@@ -5,6 +5,7 @@
 #ifndef CORE_RENDERER_CSS_NG_STYLE_RULE_SET_H_
 #define CORE_RENDERER_CSS_NG_STYLE_RULE_SET_H_
 
+#include <functional>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -27,6 +28,7 @@ class SharedCSSFragment;
 namespace css {
 
 class ConditionRule;
+class DescendantInvalidationSet;
 class MediaQueryEvaluator;
 class RuleInvalidationSet;
 class SupportsEvaluator;
@@ -60,10 +62,12 @@ class RuleSet {
   void MatchStyles(StyleNode* node, unsigned& level,
                    base::Vector<MatchedRule>& output,
                    const MediaQueryEvaluator* media_query_evaluator,
-                   const SupportsEvaluator* supports_evaluator) const;
+                   const SupportsEvaluator* supports_evaluator,
+                   StyleNode* shadow_host = nullptr) const;
 
   LYNX_EXPORT_FOR_DEVTOOL void MatchOwnStyles(
-      StyleNode* node, unsigned level, base::Vector<MatchedRule>& output) const;
+      StyleNode* node, unsigned level, base::Vector<MatchedRule>& output,
+      StyleNode* shadow_host = nullptr) const;
 
   void AddToRuleSet(const std::string& text,
                     const fml::RefPtr<tasm::CSSParseToken>& token);
@@ -113,6 +117,9 @@ class RuleSet {
     kHasCascadeLayers = 1 << 0,
     kHasMediaQuery = 1 << 1,
     kHasSupports = 1 << 2,
+    kHasPseudoRules = 1 << 3,
+    kHasHostRules = 1 << 4,
+    kHasHostDependentRules = 1 << 5,
   };
 
   void AddFeatureFlag(FeatureFlags feature_flag) {
@@ -120,6 +127,10 @@ class RuleSet {
   }
 
   uint8_t GetFeatureFlags() const { return feature_flags_; }
+
+  using HostMutation = std::function<bool(const LynxCSSSelector&)>;
+  void CollectHostInvalidation(const HostMutation& changed,
+                               DescendantInvalidationSet& targets) const;
 
   template <typename ForEachConditionalRuleVisitor>
   void ForEachConditionRule(ForEachConditionalRuleVisitor&& visitor) const {
@@ -171,6 +182,13 @@ class RuleSet {
   tasm::SharedCSSFragment* fragment() const { return fragment_; }
 
  private:
+  void AddHostRuleFeatures(const LynxCSSSelector& subject);
+  struct HostDependency {
+    const LynxCSSSelector* compound;
+    const LynxCSSSelector* subject;
+  };
+  base::Vector<HostDependency> host_dependencies_;
+
   bool AddToRuleSetInternal(const LynxCSSSelector& component,
                             const RuleData& rule);
 

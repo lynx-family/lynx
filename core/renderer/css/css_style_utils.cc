@@ -19,6 +19,7 @@
 #include "core/renderer/css/computed_css_style.h"
 #include "core/renderer/css/css_keyframes_token.h"
 #include "core/renderer/css/css_value.h"
+#include "core/renderer/css/css_variable_handler.h"
 #include "core/renderer/css/measure_context.h"
 #include "core/renderer/css/parser/css_string_parser.h"
 #include "core/renderer/css/parser/length_handler.h"
@@ -1419,12 +1420,10 @@ tasm::CSSValue CSSStyleUtils::ResolveCSSKeyframeValueWithCustomProperties(
     }
   }
   tasm::CSSValue::SubstituteAll(resolved_custom_properties);
-  auto resolved_value = tasm::CSSValue::SubstitutionResolved(
-      value, resolved_custom_properties, nullptr);
 
   tasm::StyleMap parsed_styles;
-  tasm::UnitHandler::Process(id, lepus::Value(std::move(resolved_value)),
-                             parsed_styles, configs);
+  tasm::CSSVariableHandler(true).ResolveCSSVariables(
+      id, value, parsed_styles, &resolved_custom_properties, configs);
   auto it = parsed_styles.find(id);
   return it != parsed_styles.end() ? it->second : value;
 }
