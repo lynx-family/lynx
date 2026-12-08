@@ -86,6 +86,33 @@ class ClaySkityCanvasHelper final : public tttext::SkityCanvasHelper {
   bool paint_as_mask_;
 };
 
+float ResolveParentXHeight(
+    const std::shared_ptr<FontCollection>& font_collection,
+    const tttext::Style* style,
+    const std::shared_ptr<DynamicFontManager>& variation_font_manager) {
+  // Other parent alignments require their final position in the line box.
+  if (style == nullptr || font_collection == nullptr ||
+      style->GetTextSize() <= 0 ||
+      style->GetVerticalAlignment() !=
+          tttext::CharacterVerticalAlignment::kBaseLine) {
+    return 0.f;
+  }
+  auto tt_font_collection =
+      font_collection->GetIFontCollection(variation_font_manager);
+  auto typefaces = tt_font_collection.findTypefaces(style->GetFontDescriptor());
+  if (typefaces.empty() || typefaces.front() == nullptr) {
+    return 0.f;
+  }
+  const auto& typeface = typefaces.front();
+  const auto glyph = typeface->UnicharToGlyph('x');
+  if (glyph == 0) {
+    return 0.f;
+  }
+  float bounds[4] = {};
+  typeface->GetWidthBound(bounds, glyph, style->GetTextSize());
+  return std::max(0.f, -bounds[1]);
+}
+
 }  // namespace
 #endif
 
@@ -623,11 +650,31 @@ void ParagraphTTText::UpdateForegroundPaint(size_t start,
 
 void ParagraphTTText::AddPlaceholder(tttext::Style& style,
                                      PlaceholderRun& span,
-                                     bool is_float) {
+                                     bool is_float,
+                                     const tttext::Style* parent_style) {
 #ifdef ENABLE_SKITY
   auto font_info =
       ResolveFontInfo(font_collection_, style, variation_font_manager_);
+  const float parent_x_height = ResolveParentXHeight(
+      font_collection_, parent_style, variation_font_manager_);
+  if (parent_x_height > 0.f) {
+    // Express CSS middle as baseline-relative metrics so TTText does not apply
+    // its line-box middle adjustment a second time.
+    auto middle_style = style;
+    middle_style.SetVerticalAlignment(
+        tttext::CharacterVerticalAlignment::kBaseLine);
+    auto middle_span = span;
+    middle_span.alignment = PlaceholderAlignment::kBaseline;
+    middle_span.baseline_offset = (span.height + parent_x_height) / 2.f;
+    auto delegate =
+        std::make_unique<TTShapeRun>(middle_span, middle_style, font_info);
+    placeholder_pos_.push_back(paragraph_->GetCharCount());
+    index_mapper_.AppendText(u"\uFFFC");
+    paragraph_->AddShapeRun(&middle_style, std::move(delegate), is_float);
+    return;
+  }
 #else
+  (void)parent_style;
   auto font_info = ResolveFontInfo(font_collection_, style);
 #endif
   auto delegate = std::make_unique<TTShapeRun>(span, style, font_info);

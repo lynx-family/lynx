@@ -72,7 +72,8 @@ std::shared_ptr<FontCollection> CreateFixtureFontCollection(
   auto font_manager =
       std::make_shared<AssetFontManager>(std::move(font_provider));
   auto font_collection = std::make_shared<FontCollection>();
-  font_collection->SetDefaultFontManager(std::move(font_manager));
+  font_collection->SetDefaultFontManager(font_manager);
+  font_collection->SetAssetFontManager(std::move(font_manager));
   return font_collection;
 }
 
@@ -199,6 +200,129 @@ TEST(ParagraphTTTextTest, MiddleUsesResolvedFontMetrics) {
       (rect.Top() + rect.Bottom()) / 2.f - paragraph.GetAlphabeticBaseline();
   EXPECT_NEAR(actual_center_from_baseline, expected_center_from_baseline,
               0.01f);
+}
+
+TEST(ParagraphTTTextTest, CssMiddleUsesParentStyleForInlineObject) {
+  constexpr float kParentFontSize = 40.f;
+  auto font_collection = CreateFixtureFontCollection();
+  ASSERT_NE(font_collection, nullptr);
+
+  const auto parent_tt_style = MakeFixtureStyle(kParentFontSize);
+  auto tt_font_collection = font_collection->GetIFontCollection(nullptr);
+  auto typefaces =
+      tt_font_collection.findTypefaces(parent_tt_style.GetFontDescriptor());
+  ASSERT_FALSE(typefaces.empty());
+  ASSERT_NE(typefaces.front(), nullptr);
+  const auto glyph = typefaces.front()->UnicharToGlyph('x');
+  ASSERT_NE(glyph, 0);
+  float bounds[4] = {};
+  typefaces.front()->GetWidthBound(bounds, glyph, kParentFontSize);
+  const float parent_x_height = -bounds[1];
+  ASSERT_GT(parent_x_height, 0.f);
+
+  for (const float child_font_size : {14.f, 60.f}) {
+    for (const float object_baseline : {5.f, 25.f}) {
+      for (const float object_height : {10.f, 60.f}) {
+        for (const auto alignment :
+             {PlaceholderAlignment::kBaseline, PlaceholderAlignment::kMiddle}) {
+          for (const float line_height : {0.f, 20.f, 80.f}) {
+            SCOPED_TRACE(child_font_size);
+            SCOPED_TRACE(object_baseline);
+            SCOPED_TRACE(object_height);
+            SCOPED_TRACE(static_cast<int>(alignment));
+            SCOPED_TRACE(line_height);
+            ParagraphStyle paragraph_style;
+            if (line_height > 0.f) {
+              paragraph_style.height = line_height;
+              paragraph_style.height_type = RulerType::kExact;
+              paragraph_style.has_height_override = true;
+            }
+            ParagraphBuilderTTText builder(paragraph_style, font_collection);
+            TextStyle parent_style;
+            parent_style.font_families = {kFixtureFontFamily};
+            parent_style.font_weight = FontWeight::w700;
+            parent_style.font_size = kParentFontSize;
+            builder.PushStyle(parent_style);
+            builder.AddText(u"A");
+
+            TextStyle object_style = parent_style;
+            object_style.font_size = child_font_size;
+            object_style.align_type =
+                tttext::CharacterVerticalAlignment::kMiddle;
+            builder.PushStyle(object_style);
+            PlaceholderRun placeholder(object_height, object_height, alignment,
+                                       TextBaseline::kAlphabetic,
+                                       object_baseline);
+            placeholder.use_parent_x_height_for_middle = true;
+            builder.AddPlaceholder(placeholder);
+            builder.Pop();
+            builder.AddText(u"A");
+            builder.Pop();
+
+            auto paragraph = builder.Build();
+            paragraph->Layout(1000.f);
+            const auto boxes = paragraph->GetRectsForPlaceholders();
+            ASSERT_EQ(boxes.size(), 1u);
+            const auto& rect = boxes.front().rect;
+            const float center_from_baseline =
+                (rect.Top() + rect.Bottom()) / 2.f -
+                paragraph->GetAlphabeticBaseline();
+            EXPECT_NEAR(center_from_baseline, -parent_x_height / 2.f, 0.01f);
+            EXPECT_NEAR(rect.Bottom() - rect.Top(), object_height, 0.01f);
+          }
+        }
+      }
+    }
+  }
+}
+
+TEST(ParagraphTTTextTest, CssMiddleFallsBackForUnsupportedParentMetrics) {
+  auto font_collection = CreateFixtureFontCollection();
+  ASSERT_NE(font_collection, nullptr);
+  const auto layout_top = [&](bool use_parent_x_height,
+                              PlaceholderAlignment alignment,
+                              float parent_size,
+                              tttext::CharacterVerticalAlignment parent_align) {
+    ParagraphStyle paragraph_style;
+    ParagraphBuilderTTText builder(paragraph_style, font_collection);
+    TextStyle parent_style;
+    parent_style.font_families = {kFixtureFontFamily};
+    parent_style.font_weight = FontWeight::w700;
+    parent_style.font_size = parent_size;
+    parent_style.align_type = parent_align;
+    builder.PushStyle(parent_style);
+    auto object_style = parent_style;
+    object_style.font_size = 40.f;
+    object_style.align_type = tttext::CharacterVerticalAlignment::kMiddle;
+    builder.PushStyle(object_style);
+    builder.AddText(u"A");
+    PlaceholderRun placeholder(20.f, 20.f, alignment, TextBaseline::kAlphabetic,
+                               5.f);
+    placeholder.use_parent_x_height_for_middle = use_parent_x_height;
+    builder.AddPlaceholder(placeholder);
+    builder.Pop();
+    builder.Pop();
+    auto paragraph = builder.Build();
+    paragraph->Layout(1000.f);
+    const auto boxes = paragraph->GetRectsForPlaceholders();
+    EXPECT_EQ(boxes.size(), 1u);
+    return boxes.empty() ? 0.f : boxes.front().rect.Top();
+  };
+  for (const auto alignment :
+       {PlaceholderAlignment::kBaseline, PlaceholderAlignment::kMiddle}) {
+    SCOPED_TRACE(static_cast<int>(alignment));
+    for (const auto parent_align :
+         {tttext::CharacterVerticalAlignment::kBaseLine,
+          tttext::CharacterVerticalAlignment::kSuperScript}) {
+      const float parent_size =
+          parent_align == tttext::CharacterVerticalAlignment::kBaseLine ? 0.f
+                                                                       : 40.f;
+      SCOPED_TRACE(static_cast<int>(parent_align));
+      EXPECT_NEAR(layout_top(true, alignment, parent_size, parent_align),
+                  layout_top(false, alignment, parent_size, parent_align),
+                  0.01f);
+    }
+  }
 }
 
 TEST(ParagraphTTTextTest, MapsPlaceholderAlignmentsToExpectedMetrics) {

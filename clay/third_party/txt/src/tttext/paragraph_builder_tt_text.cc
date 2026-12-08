@@ -36,7 +36,12 @@ void ParagraphBuilderTTText::AddText(const std::u16string& text) {
 }
 void ParagraphBuilderTTText::AddPlaceholder(PlaceholderRun& span) {
   CreateParagraph();
-  paragraph_->AddPlaceholder(run_style_stack_.back(), span, false);
+  const tttext::Style* parent_style = nullptr;
+  if (span.use_parent_x_height_for_middle && run_style_stack_.size() > 1) {
+    parent_style = &run_style_stack_[run_style_stack_.size() - 2];
+  }
+  paragraph_->AddPlaceholder(run_style_stack_.back(), span, false,
+                             parent_style);
 }
 std::unique_ptr<Paragraph> ParagraphBuilderTTText::Build() {
   CreateParagraph();
