@@ -75,6 +75,9 @@ class PlaceholderRun {
   // the alphabetic baseline.
   double baseline_offset = 0;
 
+  // Explicit CSS middle uses the parent text style in supported builders.
+  bool use_parent_x_height_for_middle = false;
+
   PlaceholderRun();
 
   PlaceholderRun(double width,

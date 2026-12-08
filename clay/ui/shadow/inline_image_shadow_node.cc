@@ -35,6 +35,10 @@ void InlineImageShadowNode::TextLayout(LayoutContext* context) {
                                : txt::PlaceholderAlignment::kBaseline,
       txt::TextBaseline::kAlphabetic,
       Height() + MarginTop() + MarginBottom() + baseline_offset_);
+  const auto vertical_align = GetVerticalAlign();
+  placeholder.use_parent_x_height_for_middle =
+      vertical_align.has_value() &&
+      vertical_align->type == kVerticalAlignMiddle;
   auto* text_context = static_cast<LayoutContextText*>(context);
   start_glyph_ = text_context->TextSizeIncludingPlaceholders();
   end_glyph_ = start_glyph_ + 1;

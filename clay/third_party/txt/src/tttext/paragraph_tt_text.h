@@ -118,7 +118,8 @@ class ParagraphTTText : public Paragraph {
   }
   void AddPlaceholder(tttext::Style& style,
                       PlaceholderRun& span,
-                      bool is_float);
+                      bool is_float,
+                      const tttext::Style* parent_style = nullptr);
   void AddTextRun(tttext::Style& style, const std::u16string& content);
   void AddTextRun(tttext::Style& style, const std::string& content);
   uint32_t GetTextSize() const;
