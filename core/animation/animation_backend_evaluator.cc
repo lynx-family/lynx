@@ -189,7 +189,7 @@ bool IsTransformOperationSupported(
 
 bool IsTransformValueSupported(
     const gfx::Keyframe* keyframe,
-    const gfx::AnimationPropertyCapability& capability,
+    const gfx::AnimationPropertyCapability& capability, bool is_ios,
     TransitionRotation* rotation) {
   using TransformOperation = gfx::TransformOperation;
   const auto* transform_keyframe =
@@ -197,13 +197,19 @@ bool IsTransformValueSupported(
   if (!transform_keyframe->HasResolvedValue()) {
     return false;
   }
-  bool endpoint_has_rotation = false;
+  int endpoint_rotation_axes = 0;
   int endpoint_scale_count = 0;
   for (const auto& operation :
        transform_keyframe->ResolvedValue().GetOperations()) {
     if (!IsTransformOperationSupported(operation, capability)) {
       return false;
     }
+    const auto axis = operation.type & TransitionRotation::kAllAxes;
+    if ((is_ios && (endpoint_rotation_axes & axis)) ||
+        (rotation && endpoint_rotation_axes && axis)) {
+      return false;
+    }
+    endpoint_rotation_axes |= axis;
     if (!rotation) {
       continue;
     }
@@ -211,12 +217,7 @@ bool IsTransformValueSupported(
         ++endpoint_scale_count > 1) {
       return false;
     }
-    const auto axis = operation.type & TransitionRotation::kAllAxes;
     if (axis) {
-      if (endpoint_has_rotation) {
-        return false;
-      }
-      endpoint_has_rotation = true;
       rotation->axes |= axis;
       rotation->compatible_axes &= axis;
     } else if (operation.type == TransformOperation::kTranslate) {
@@ -262,14 +263,15 @@ AnimationBackendResult EvaluateAnimationBackend(
 
   AnimationBackendResult result{true, AnimationFallbackReason::kNone};
   const bool single_interval = request.keyframes.size() == 2;
-  auto* rotation = capabilities.backend == gfx::AnimationBackendType::kIOS &&
-                           request.kind == gfx::AnimationKind::kTransition
+  const bool is_ios = capabilities.backend == gfx::AnimationBackendType::kIOS;
+  auto* rotation = is_ios && request.kind == gfx::AnimationKind::kTransition
                        ? &result.transition_rotation
                        : nullptr;
   for (size_t index = 0; index < request.keyframes.size(); ++index) {
     const auto* keyframe = request.keyframes[index];
     if (value_type == gfx::KeyframeValueType::kTransform &&
-        !IsTransformValueSupported(keyframe, *property_capability, rotation)) {
+        !IsTransformValueSupported(keyframe, *property_capability, is_ios,
+                                   rotation)) {
       return Unsupported(AnimationFallbackReason::kUnsupportedValue);
     }
     // The builder resolves CSS timing for each outgoing interval. The last

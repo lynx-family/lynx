@@ -98,6 +98,7 @@ class CSSKeyframeManager : public AnimationDelegate {
   void InvalidateKeyframes(const base::String& name) {
     invalidated_keyframes_.insert(name);
   }
+  bool InvalidatePlatformKeyframesForIterationEvents();
 
   void SyncAnimationDataForNewPipeline(
       base::Vector<starlight::AnimationData>& anim_data,

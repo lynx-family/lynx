@@ -333,9 +333,11 @@ TEST(AnimationBackendEvaluatorTest, IOSTransitionsRequireRotationOrder) {
     last_frame.SetResolvedValue(std::move(rejected));
     EXPECT_EQ(EvaluateAnimationBackend(request, capabilities).fallback_reason,
               AnimationFallbackReason::kUnsupportedValue);
+    request.kind = gfx::AnimationKind::kKeyframe;
+    EXPECT_EQ(EvaluateAnimationBackend(request, capabilities).CanRun(),
+              first.type != second.type);
+    request.kind = gfx::AnimationKind::kTransition;
   }
-  request.kind = gfx::AnimationKind::kKeyframe;
-  EXPECT_TRUE(EvaluateAnimationBackend(request, capabilities).CanRun());
 }
 
 TEST(AnimationBackendEvaluatorTest, IOSTransitionsWithRepeatedScaleStayInCore) {

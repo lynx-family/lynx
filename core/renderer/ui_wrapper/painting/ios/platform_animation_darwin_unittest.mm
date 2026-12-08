@@ -180,6 +180,10 @@ id HasElapsedTime(NSTimeInterval elapsedTime) {
   command.animation_data.delay = 1000;
   command.animation_data.play_state = gfx::AnimationPlayStateType::kPaused;
   command.animation_data.direction = gfx::AnimationDirectionType::kReverse;
+  auto& timing = command.animation_data.timing_func;
+  timing.timing_func = gfx::TimingFunctionType::kCubicBezier;
+  timing.x1 = 0.42f;
+  timing.x2 = timing.y2 = 1.0f;
   OCMReject([self.events sendAnimationEvent:self.ui
                                   eventName:[OCMArg any]
                                 eventParams:[OCMArg any]]);
@@ -190,6 +194,13 @@ id HasElapsedTime(NSTimeInterval elapsedTime) {
   XCTAssertEqual(native.speed, 0);
   XCTAssertEqualWithAccuracy(native.timeOffset, 2, 0.001);
   XCTAssertEqualWithAccuracy([native.values.firstObject doubleValue], 0.8, 0.001);
+  float controlPoint[2];
+  [native.timingFunction getControlPointAtIndex:1 values:controlPoint];
+  XCTAssertEqualWithAccuracy(controlPoint[0], 0, 0.001);
+  XCTAssertEqualWithAccuracy(controlPoint[1], 0, 0.001);
+  [native.timingFunction getControlPointAtIndex:2 values:controlPoint];
+  XCTAssertEqualWithAccuracy(controlPoint[0], 0.58, 0.001);
+  XCTAssertEqualWithAccuracy(controlPoint[1], 1, 0.001);
   [native.delegate animationDidStop:native finished:NO];
   XCTAssertNotNil([self animationForKeyPath:@"opacity"]);
 

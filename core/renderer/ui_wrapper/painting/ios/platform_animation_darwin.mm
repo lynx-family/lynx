@@ -33,6 +33,11 @@ CAMediaTimingFillMode ToCAMediaTimingFillMode(gfx::AnimationFillModeType fill_mo
   return kCAFillModeRemoved;
 }
 
+bool StartsReversed(gfx::AnimationDirectionType direction) {
+  return direction == gfx::AnimationDirectionType::kReverse ||
+         direction == gfx::AnimationDirectionType::kAlternateReverse;
+}
+
 LynxAnimationInfo* MakeAnimationInfo(const gfx::PlatformAnimationCommand& command) {
   NSString* name = [NSString stringWithUTF8String:command.name.c_str()];
   if (name == nil) {
@@ -48,8 +53,16 @@ LynxAnimationInfo* MakeAnimationInfo(const gfx::PlatformAnimationCommand& comman
   LynxAnimationInfo* info = [[LynxAnimationInfo alloc] initWithName:name];
   // initWithName: already supplies the linear timing function.
   if (timing.timing_func == gfx::TimingFunctionType::kCubicBezier) {
-    info.timingFunction =
-        [CAMediaTimingFunction functionWithControlPoints:timing.x1:timing.y1:timing.x2:timing.y2];
+    if (command.kind == gfx::AnimationKind::kKeyframe && StartsReversed(data.direction)) {
+      // Match the reversed values with the reversed progress curve.
+      info.timingFunction = [CAMediaTimingFunction functionWithControlPoints:1 - timing.x2
+                                                                           :1 - timing.y2
+                                                                           :1 - timing.x1
+                                                                           :1 - timing.y1];
+    } else {
+      info.timingFunction =
+          [CAMediaTimingFunction functionWithControlPoints:timing.x1:timing.y1:timing.x2:timing.y2];
+    }
   }
   info.duration = static_cast<NSTimeInterval>(data.duration) / 1000.0;
   info.delay = static_cast<NSTimeInterval>(data.delay) / 1000.0;
@@ -144,8 +157,7 @@ LynxKeyframeParsedData* MakeTypedKeyframes(const gfx::PlatformAnimationProperty&
       property.keyframes.size() < 2 || (transform && ui == nil)) {
     return nil;
   }
-  const bool reverse = animation_data.direction == gfx::AnimationDirectionType::kReverse ||
-                       animation_data.direction == gfx::AnimationDirectionType::kAlternateReverse;
+  const bool reverse = StartsReversed(animation_data.direction);
   NSMutableArray* values = [[NSMutableArray alloc] initWithCapacity:property.keyframes.size()];
   NSMutableArray<NSNumber*>* times =
       [[NSMutableArray alloc] initWithCapacity:property.keyframes.size()];

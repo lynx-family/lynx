@@ -71,6 +71,18 @@ void KeyframeEffect::SetPauseTime(fml::TimePoint& time) {
 void KeyframeEffect::RestoreTiming(fml::TimePoint start_time,
                                    fml::TimePoint sample_time,
                                    gfx::KeyframeModel::RunState run_state) {
+  // Priming styles during a handoff can advance the effect to RUNNING before
+  // the first VSync. Preserve that state when rebasing its clock.
+  if (run_state == gfx::KeyframeModel::STARTING) {
+    const bool already_running =
+        keyframe_models_.empty()
+            ? custom_property_run_state_ == gfx::TimingRunState::RUNNING
+            : keyframe_models_.front()->gfx_model_->GetRunState() ==
+                  gfx::KeyframeModel::RUNNING;
+    if (already_running) {
+      run_state = gfx::KeyframeModel::RUNNING;
+    }
+  }
   for (auto& model : keyframe_models_) {
     model->gfx_model_->RestoreTiming(start_time, run_state);
     // Do not replay iterations that elapsed in the previous effect.

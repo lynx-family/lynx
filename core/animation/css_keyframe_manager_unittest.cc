@@ -23,6 +23,7 @@
 #include "core/animation/transform_animation_curve.h"
 #include "core/base/threading/task_runner_manufactor.h"
 #include "core/inspector/observer/inspector_animation_observer.h"
+#include "core/public/pipeline_option.h"
 #include "core/renderer/css/css_style_utils.h"
 #include "core/renderer/dom/element.h"
 #include "core/renderer/dom/element_manager.h"
@@ -2263,6 +2264,81 @@ TEST_F(CSSAnimationRoutingTest, RoutesUsingInitiallyBoundAnimationEvents) {
   UpdateOpacityKeyframes(target.get(), data[0].name, 0, 1);
   animator->SyncAnimationDataForNewPipeline(data);
   EXPECT_EQ(animator->platform_animations_.size(), 1u);
+}
+
+TEST_F(CSSAnimationRoutingTest, LateIterationListenerReturnsPlaybackToCore) {
+  const auto name = data[0].name;
+  using EventState = gfx::AnimationPlaybackState::EventState;
+  for (const auto [new_styling, native_started] :
+       {std::pair{false, true}, std::pair{true, true}, std::pair{false, false},
+        std::pair{true, false}}) {
+    SCOPED_TRACE(::testing::Message() << "new_styling=" << new_styling
+                                      << ", native_started=" << native_started);
+    manager->enable_new_styling_pipeline_ = new_styling;
+    auto page = manager->CreateFiberPage("page", 11);
+    manager->SetFiberPageElement(page);
+    auto view = manager->CreateFiberElement("view");
+    UpdateOpacityKeyframes(view.get(), name, 0, 1);
+    std::string styles =
+        "animation-name: test; animation-duration: 4s;"
+        "animation-iteration-count: 4; animation-timing-function: linear;";
+    if (!native_started) {
+      styles += "animation-delay: -6s;";
+    }
+    view->SetRawInlineStyles(base::String(std::move(styles)));
+    page->InsertNode(view);
+    page->FlushActionsAsRoot();
+
+    ASSERT_NE(view->css_keyframe_manager_, nullptr);
+    auto& keyframes = *view->css_keyframe_manager_;
+    ASSERT_EQ(keyframes.platform_animations_.size(), 1u);
+    auto logical = keyframes.platform_animations_.front()->animation;
+    const auto executor = logical->executor();
+    auto playback = logical->playback();
+    const auto delay_offset = native_started ? fml::TimeDelta::Zero()
+                                             : fml::TimeDelta::FromSeconds(6);
+    playback->SetCurrentTime(fml::TimeDelta::FromSeconds(6) - delay_offset);
+    if (native_started) {
+      ASSERT_TRUE(playback->ClaimEvent(executor, EventState::kStarted));
+    }
+
+    tasm_mediator->ClearAnimationEvent();
+    view->SetJSEventHandler("animationstart", "bindEvent", "onStart");
+    view->SetJSEventHandler("animationiteration", "bindEvent", "onIteration");
+    page->FlushActionsAsRoot();
+    EXPECT_TRUE(native_started
+                    ? tasm_mediator->not_received_any_event()
+                    : tasm_mediator->only_received_animation_start_event());
+
+    EXPECT_TRUE(keyframes.platform_animations_.empty());
+    ASSERT_EQ(keyframes.animations_map_.at(name), logical);
+    EXPECT_FALSE(playback->IsCurrentExecutor(executor));
+    auto dummy_time = animation::Animation::GetAnimationDummyStartTime();
+    auto sample = logical->SampleAt(dummy_time);
+    ASSERT_FALSE(sample.styles.empty());
+    EXPECT_NEAR(sample.styles.at(kPropertyIDOpacity).AsNumber(), 0.5, 0.01);
+    EXPECT_EQ(sample.iteration_events_due, 0);
+
+    tasm_mediator->ClearAnimationEvent();
+    playback->SetCurrentTime(fml::TimeDelta::FromMilliseconds(8001) -
+                             delay_offset);
+    auto options = std::make_shared<PipelineOptions>();
+    if (native_started) {
+      // A size update can refresh the sampled style before the first VSync.
+      view->NotifyElementSizeUpdated();
+      view->TickAllAnimation(dummy_time, options);
+      page->FlushActionsAsRoot();
+      EXPECT_TRUE(tasm_mediator->not_received_any_event());
+    }
+
+    auto frame_time = TimePointFromMs(100000);
+    view->TickAllAnimation(frame_time, options);
+    page->FlushActionsAsRoot();
+    EXPECT_TRUE(tasm_mediator->only_received_animation_iteration_event());
+    const auto& params = tasm_mediator->GetAnimationEventParams();
+    ASSERT_TRUE(params.IsTable());
+    EXPECT_DOUBLE_EQ(params.Table()->GetValue("elapsedTime").Number(), 8.0);
+  }
 }
 
 TEST_F(CSSAnimationRoutingTest, PausedAnimationSurvivesBackendRoundTrip) {
