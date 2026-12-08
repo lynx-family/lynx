@@ -4,9 +4,13 @@
 
 #include "core/resource/lynx_resource_loader_android.h"
 
+#include <memory>
+
 #include "base/include/log/logging.h"
 #include "base/trace/native/trace_event.h"
 #include "core/base/android/jni_helper.h"
+#include "core/build/gen/lynx_sub_error_code.h"
+#include "core/resource/lynx_resource_handle_android.h"
 #include "core/resource/lynx_resource_setting.h"
 #include "platform/android/lynx_android/src/main/jni/gen/LynxResourceLoader_jni.h"
 #include "platform/android/lynx_android/src/main/jni/gen/LynxResourceLoader_register_jni.h"
@@ -27,8 +31,10 @@ using lynx::base::android::ScopedLocalJavaRef;
 
 // JNI method
 void InvokeCallback(JNIEnv* env, jclass jcaller, jlong response_handler,
-                    jbyteArray data, jlong bundle_ptr, jobject bufferPtr,
-                    jint err_code, jstring err_msg) {
+                    jbyteArray data, jlong bundle_ptr, jobject bundle,
+                    jobject bufferPtr, jobject resource_handle, jint err_code,
+                    jstring err_msg) {
+  // The JNI bundle reference keeps its native pointer alive through callback_.
   auto* handler = reinterpret_cast<
       lynx::shell::LynxResourceLoaderAndroid::ResponseHandler*>(
       response_handler);
@@ -46,10 +52,17 @@ void InvokeCallback(JNIEnv* env, jclass jcaller, jlong response_handler,
   } else {
     vec = JNIConvertHelper::ConvertJavaBinary(env, data);
   }
+  auto handle =
+      lynx::shell::GetResourceHandleFromJavaObject(env, resource_handle);
+  auto error_message = JNIConvertHelper::ConvertToString(env, err_msg);
+  if (resource_handle != nullptr && handle == nullptr && err_code == 0) {
+    err_code = lynx::error::E_RESOURCE_EXTERNAL_RESOURCE_REQUEST_FAILED;
+    error_message = "Cannot load bytecode from an invalidated resource handle";
+  }
   handler->HandleResponse(
       std::move(vec),
-      bundle_ptr != 0 ? reinterpret_cast<void*>(bundle_ptr) : nullptr, err_code,
-      JNIConvertHelper::ConvertToString(env, err_msg));
+      bundle_ptr != 0 ? reinterpret_cast<void*>(bundle_ptr) : nullptr,
+      std::move(handle), err_code, std::move(error_message));
   delete handler;
 }
 
@@ -110,12 +123,15 @@ void LynxResourceLoaderAndroid::LoadBytecode(
 }
 
 void LynxResourceLoaderAndroid::ResponseHandler::HandleResponse(
-    std::vector<uint8_t> data, void* bundle_ptr, int32_t err_code,
+    std::vector<uint8_t> data, void* bundle_ptr,
+    std::shared_ptr<pub::LynxResourceHandle> resource_handle, int32_t err_code,
     std::string err_msg) {
-  pub::LynxResourceResponse response{.data = std::move(data),
-                                     .bundle = bundle_ptr,
-                                     .err_code = err_code,
-                                     .err_msg = std::move(err_msg)};
+  pub::LynxResourceResponse response{
+      .data = std::move(data),
+      .bundle = bundle_ptr,
+      .resource_handle = std::move(resource_handle),
+      .err_code = err_code,
+      .err_msg = std::move(err_msg)};
   callback_(response);
 }
 
