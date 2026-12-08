@@ -25,6 +25,7 @@ class TextParagraphBuilderTTTextTest_BaselineShiftPropagatesToTTTextStyle_Test;
 
 namespace ttoffice {
 namespace tttext {
+class ITypefaceHelper;
 class Paragraph;
 class Style;
 class LayoutRegion;
@@ -66,6 +67,8 @@ class ParagraphTTText : public Paragraph {
   double GetIdeographicBaseline() override;
 
   std::vector<LineMetrics>& GetLineMetrics() override;
+
+  bool GetFontRunMetrics(FontRunMetrics& metrics) override;
 
   bool DidExceedMaxLines() override;
 
@@ -134,6 +137,12 @@ class ParagraphTTText : public Paragraph {
       ParagraphTTTextTest_DefaultPlaceholderUsesAlphabeticBaseline_Test;
   friend class
       ParagraphTTTextTest_NormalAndTightRectsShareParagraphCoordinates_Test;
+
+  std::shared_ptr<tttext::ITypefaceHelper> FindTypeface(
+      const tttext::Style& style) const;
+  static void PopulateBackendFontRunMetrics(tttext::ITypefaceHelper& typeface,
+                                            float text_size,
+                                            FontRunMetrics& metrics);
 
   std::shared_ptr<FontCollection> font_collection_;
 #ifdef ENABLE_SKITY

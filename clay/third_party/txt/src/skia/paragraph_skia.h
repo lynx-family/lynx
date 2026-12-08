@@ -22,7 +22,7 @@
 #include <unordered_map>
 #include <vector>
 
-#include "txt/paragraph.h"
+#include "clay/third_party/txt/src/txt/paragraph.h"
 
 #include "third_party/skia/modules/skparagraph/include/Paragraph.h"
 
@@ -55,6 +55,8 @@ class ParagraphSkia : public Paragraph {
   double GetIdeographicBaseline() override;
 
   std::vector<LineMetrics>& GetLineMetrics() override;
+
+  bool GetFontRunMetrics(FontRunMetrics& metrics) override;
 
   bool DidExceedMaxLines() override;
 
