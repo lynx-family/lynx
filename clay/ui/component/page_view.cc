@@ -2025,6 +2025,11 @@ void PageView::DispatchKeyEvent(
     std::unique_ptr<KeyEvent> event,
     std::function<void(bool /* handled */)> callback) {
   FML_DCHECK(event);
+#if OS_HARMONY
+  // In Harmony touchscreen scenarios, derive modifier state from key events.
+  // Update it before reporting so the current event has the latest flags.
+  UpdateKeyModifierState(*event);
+#endif
   bool keyevent_handled = false;
   if (overlay_manager_->DispatchKeyEvent(event.get())) {
     keyevent_handled = true;
