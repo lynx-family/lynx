@@ -5900,6 +5900,7 @@ public class abstract com::lynx::tasm::resourceprovider::generic::LynxGenericRes
   public abstract void com.lynx.tasm.resourceprovider.generic.LynxGenericResourceFetcher.fetchResource(LynxResourceRequest request, LynxResourceCallback< byte[]> callback);
   public abstract void com.lynx.tasm.resourceprovider.generic.LynxGenericResourceFetcher.fetchResourcePath(LynxResourceRequest request, LynxResourceCallback< String > callback);
   public void com.lynx.tasm.resourceprovider.generic.LynxGenericResourceFetcher.fetchBytecode(LynxResourceRequest request, LynxResourceCallback< byte[]> callback);
+  public boolean com.lynx.tasm.resourceprovider.generic.LynxGenericResourceFetcher.fetchBytecodeHandle(LynxResourceRequest request, LynxResourceCallback< LynxResourceHandle > callback);
   public void com.lynx.tasm.resourceprovider.generic.LynxGenericResourceFetcher.fetchStream(LynxResourceRequest request, StreamDelegate delegate);
   public void com.lynx.tasm.resourceprovider.generic.LynxGenericResourceFetcher.cancel(LynxResourceRequest request);
 }
@@ -6666,6 +6667,15 @@ public interface com::lynx::tasm::resourceprovider::LynxResourceCallback {
 public class abstract com::lynx::tasm::provider::LynxResourceFetcher :  {
   public abstract ILynxResourceRequestOperation com.lynx.tasm.provider.LynxResourceFetcher< T >.request( @NonNull final LynxResourceRequest< T > request, @NonNull final LynxResourceCallback< ILynxResourceResponseDataInfo > callback);
   public abstract LynxResourceResponse< ILynxResourceResponseDataInfo > com.lynx.tasm.provider.LynxResourceFetcher< T >.requestSync( @NonNull final LynxResourceRequest< T > request);
+}
+
+public class com::lynx::tasm::LynxResourceHandle :  {
+  public static LynxResourceHandle com.lynx.tasm.LynxResourceHandle.fromFilePath(@NonNull String filePath);
+  public static LynxResourceHandle com.lynx.tasm.LynxResourceHandle.fromAssets(@NonNull Context context, @NonNull String assetPath);
+  public String com.lynx.tasm.LynxResourceHandle.getFilePath();
+  public long com.lynx.tasm.LynxResourceHandle.getSize();
+  public boolean com.lynx.tasm.LynxResourceHandle.isValid();
+  public void com.lynx.tasm.LynxResourceHandle.invalidate();
 }
 
 public class com::lynx::tasm::core::resource::LynxResourceLoader :  {
