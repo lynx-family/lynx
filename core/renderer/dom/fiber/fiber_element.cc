@@ -2172,9 +2172,6 @@ void Element::ResolveSimpleStyles() {
         style_objects_ ? style_objects_.get() : nullptr, this);
   }
   if (simple_style_direction_) CommitSimpleStyleDirection();
-  if (has_keyframe_props_changed_) {
-    HandleDelayTask([this]() { HandleKeyframePropsChange(); });
-  }
   dirty_ &= ~(kDirtyStyleObjects | kDirtyDynamicStyleObjects);
 }
 
@@ -2820,9 +2817,20 @@ ParallelFlushReturn Element::PrepareForCreateOrUpdate() {
     MarkDirtyLite(kDirtyPropagateInherited);
   }
 
+  const bool keyframe_events_changed =
+      (dirty_ & kDirtyEvent) && css_keyframe_manager_ &&
+      css_keyframe_manager_->InvalidatePlatformKeyframesForIterationEvents();
+  has_keyframe_props_changed_ |= keyframe_events_changed;
   if (element_manager()->EnableSimpleStyle()) {
     ResolveSimpleStyles();
+    if (has_keyframe_props_changed_) {
+      HandleDelayTask([this]() { HandleKeyframePropsChange(); });
+    }
   } else {
+    if (keyframe_events_changed &&
+        element_manager()->EnableNewStylingPipeline()) {
+      MarkDirtyLite(kDirtyStyle);
+    }
     ResolveCSSStyles(parsed_styles, reset_style_ids, need_update,
                      force_use_current_parsed_style_map);
   }

@@ -646,7 +646,8 @@ void Animation::ReplaceEffectFrom(Animation& replacement) {
   const auto delay =
       fml::TimeDelta::FromMilliseconds(std::max(animation_data_.delay, 0L));
   const auto event_state = playback_->event_state();
-  if (playback_->CurrentTime() < delay ||
+  current_time_at_pause_ = playback_->CurrentTime();
+  if (current_time_at_pause_ < delay ||
       event_state == gfx::AnimationPlaybackState::EventState::kNotStarted) {
     pending_run_state_ = gfx::KeyframeModel::STARTING;
   } else if (event_state ==
@@ -675,9 +676,14 @@ void Animation::RebaseEffectTiming(fml::TimePoint frame_time) {
   pause_time_ = fml::TimePoint::Min();
   total_paused_duration_ = fml::TimeDelta::Zero();
   was_paused_ = false;
-  keyframe_effect_->RestoreTiming(start_time_, frame_time, *pending_run_state_);
-  // A dummy sample primes styles only; rebase again at the first real frame.
-  if (frame_time != GetAnimationDummyStartTime()) {
+  const bool is_dummy_frame = frame_time == GetAnimationDummyStartTime();
+  // Prime styles with the sampled iteration already accounted for. The first
+  // real frame counts boundaries from the handoff position.
+  const auto iteration_sample_time =
+      is_dummy_frame ? frame_time : start_time_ + current_time_at_pause_;
+  keyframe_effect_->RestoreTiming(start_time_, iteration_sample_time,
+                                  *pending_run_state_);
+  if (!is_dummy_frame) {
     pending_run_state_.reset();
   }
 }

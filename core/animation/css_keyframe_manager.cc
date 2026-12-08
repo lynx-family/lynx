@@ -520,6 +520,24 @@ void CSSKeyframeManager::SetAnimationDataAndPlay(
   SetAnimationDataAndPlayInternal(anim_data, false, true, false);
 }
 
+bool CSSKeyframeManager::InvalidatePlatformKeyframesForIterationEvents() {
+  if (!kHasPlatformAnimationBackend || platform_animations_.empty() ||
+      element_->painting_context()
+          ->GetPlatformAnimationCapabilities()
+          .SupportsEvents(gfx::AnimationKind::kKeyframe,
+                          gfx::kAnimationEventIteration)) {
+    return false;
+  }
+  bool needs_rebuild = false;
+  for (const auto& slot : platform_animations_) {
+    if (slot && slot->animation->HasIterationEvent()) {
+      InvalidateKeyframes(slot->animation->name());
+      needs_rebuild = true;
+    }
+  }
+  return needs_rebuild;
+}
+
 void CSSKeyframeManager::SetAnimationDataAndPlayInternal(
     base::Vector<starlight::AnimationData>& anim_data, bool force_rebuild,
     bool play_handles_initial_frame, bool use_new_pipeline_cleanup,
