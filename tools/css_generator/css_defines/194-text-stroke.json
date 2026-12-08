@@ -7,6 +7,7 @@
   "author": "liumiao",
   "consumption_status": "skip",
   "desc": "The `text-stroke` CSS property specifies the width and color of strokes for text characters.",
+  "formal_syntax": "none | [ <length> && <color> ]",
   "is_shorthand": false,
   "compat_data": {
     "text-stroke": {

@@ -24,6 +24,7 @@
       "desc": ""
     }
   ],
+  "formal_syntax": "auto | crisp-edges | pixelated",
   "is_shorthand": false,
   "compat_data": {
     "image-rendering": {

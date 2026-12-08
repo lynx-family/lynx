@@ -7,6 +7,7 @@
   "author": "zhangqinghua",
   "consumption_status": "skip",
   "desc": "The `mask-image` CSS property sets the image that is used as mask layer for an element.",
+  "formal_syntax": "<bg-image>#",
   "is_shorthand": false,
   "compat_data": {
     "mask-image": {

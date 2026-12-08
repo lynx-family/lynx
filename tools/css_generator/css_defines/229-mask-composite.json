@@ -7,5 +7,6 @@
   "author": "fanjinsong",
   "consumption_status": "skip",
   "desc": "Defines how mask layers are composited together.",
+  "formal_syntax": "<compositing-operator>#",
   "is_shorthand": false
 }

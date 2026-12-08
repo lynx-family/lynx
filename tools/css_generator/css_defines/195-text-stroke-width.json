@@ -7,6 +7,7 @@
   "author": "liumiao",
   "consumption_status": "skip",
   "desc": "The `text-stroke-width` property specifies the width of the text stroke.",
+  "formal_syntax": "<line-width>",
   "is_shorthand": false,
   "compat_data": {
     "text-stroke-width": {

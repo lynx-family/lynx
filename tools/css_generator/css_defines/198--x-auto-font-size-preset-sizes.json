@@ -7,6 +7,7 @@
   "author": "zhouzhuangzhuang",
   "consumption_status": "skip",
   "desc": "",
+  "formal_syntax": "<length-percentage>+",
   "is_shorthand": false,
   "compat_data": {
     "-x-auto-font-size-preset-sizes": {

@@ -7,6 +7,7 @@
   "author": "tangruiwen",
   "consumption_status": "skip",
   "desc": "The `line-height` CSS property sets the height of a line box.",
+  "formal_syntax": "normal | <number> | <length-percentage>",
   "is_shorthand": false,
   "compat_data": {
     "line-height": {

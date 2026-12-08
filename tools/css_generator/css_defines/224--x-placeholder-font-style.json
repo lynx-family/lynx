@@ -24,5 +24,6 @@
       "desc": ""
     }
   ],
+  "formal_syntax": "normal | italic | oblique",
   "is_shorthand": false
 }

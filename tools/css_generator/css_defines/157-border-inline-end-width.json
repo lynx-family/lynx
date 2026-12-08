@@ -7,6 +7,7 @@
   "author": "liting.src",
   "consumption_status": "skip",
   "desc": "The `border-inline-end-width` CSS property defines the width of the logical inline-end border of an element.",
+  "formal_syntax": "<line-width>",
   "is_shorthand": false,
   "compat_data": {
     "border-inline-end-width": {

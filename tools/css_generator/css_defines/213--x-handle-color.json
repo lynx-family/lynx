@@ -7,6 +7,7 @@
   "author": "zhouzhuangzhuang",
   "consumption_status": "skip",
   "desc": "The `-x-handle-color` property specifies the color of the floating marker when copying text, only valid in the selection pseudo-element.",
+  "formal_syntax": "<color>",
   "is_shorthand": false,
   "compat_data": {
     "-x-handle-color": {

@@ -24,6 +24,7 @@
       "desc": ""
     }
   ],
+  "formal_syntax": "normal | break-all | keep-all",
   "is_shorthand": false,
   "compat_data": {
     "word-break": {

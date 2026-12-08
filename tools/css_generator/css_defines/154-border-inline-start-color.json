@@ -7,6 +7,7 @@
   "author": "liting.src",
   "consumption_status": "skip",
   "desc": "The `border-inline-start-color` CSS property defines the color of the logical inline start border of an element.",
+  "formal_syntax": "<color>",
   "is_shorthand": false,
   "compat_data": {
     "border-inline-start-color": {

@@ -7,6 +7,7 @@
   "author": "liting.src",
   "consumption_status": "skip",
   "desc": "The `border-inline-end-style` CSS property defines the style of the logical inline end border of an element.",
+  "formal_syntax": "<line-style>",
   "is_shorthand": false,
   "compat_data": {
     "border-inline-end-style": {

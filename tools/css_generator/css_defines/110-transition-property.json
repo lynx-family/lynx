@@ -25,6 +25,7 @@
     "all"
   ],
   "desc": "The transition-property CSS property sets the CSS properties to which a transition effect should be applied.",
+  "formal_syntax": "none | <single-transition-property>#",
   "is_shorthand": false,
   "compat_data": {
     "transition-property": {

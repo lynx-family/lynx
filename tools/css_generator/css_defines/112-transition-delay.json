@@ -7,6 +7,7 @@
   "author": "liyanbo,linxiaosong",
   "consumption_status": "skip",
   "desc": "The transition-delay CSS property specifies the duration to wait before starting a property's transition effect when its value changes.",
+  "formal_syntax": "<time>#",
   "is_shorthand": false,
   "compat_data": {
     "transition-delay": {

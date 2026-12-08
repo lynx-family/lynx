@@ -39,6 +39,7 @@
       "desc": ""
     }
   ],
+  "formal_syntax": "left | center | right | start | end | justify",
   "is_shorthand": false,
   "compat_data": {
     "text-align": {

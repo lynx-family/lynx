@@ -7,5 +7,6 @@
   "version": "1.0",
   "consumption_status": "skip",
   "desc": "",
+  "formal_syntax": "normal | <length>",
   "is_shorthand": false
 }

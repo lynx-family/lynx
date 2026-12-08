@@ -7,5 +7,6 @@
   "author": "nihao",
   "consumption_status": "skip",
   "desc": "enter transition name",
+  "formal_syntax": "<single-animation>#",
   "is_shorthand": false
 }

@@ -19,6 +19,7 @@
       "desc": ""
     }
   ],
+  "formal_syntax": "none | auto",
   "is_shorthand": false,
   "compat_data": {
     "font-optical-sizing": {

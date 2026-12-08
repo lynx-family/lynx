@@ -7,5 +7,6 @@
   "author": "baiqiang",
   "consumption_status": "skip",
   "desc": "",
+  "formal_syntax": "<bg-position>#",
   "is_shorthand": false
 }

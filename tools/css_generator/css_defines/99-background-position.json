@@ -7,6 +7,7 @@
   "author": "tangruiwen",
   "consumption_status": "skip",
   "desc": "The `background-position` CSS property sets the initial position for each background image.",
+  "formal_syntax": "<bg-position>#",
   "is_shorthand": true,
   "compat_data": {
     "background-position": {

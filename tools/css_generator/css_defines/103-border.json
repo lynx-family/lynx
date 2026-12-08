@@ -7,6 +7,7 @@
   "author": "liyun",
   "consumption_status": "layout-wanted",
   "desc": "The border shorthand CSS property sets an element's border.",
+  "formal_syntax": "<line-width> || <line-style> || <color>",
   "is_shorthand": true,
   "compat_data": {
     "border": {

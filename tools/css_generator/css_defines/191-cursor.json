@@ -7,6 +7,7 @@
   "author": "baiqiang",
   "consumption_status": "skip",
   "desc": "",
+  "formal_syntax": "[ <url()> [ <number> <number> ]? , ]* <cursor-predefined>",
   "is_shorthand": false,
   "compat_data": {
     "cursor": {

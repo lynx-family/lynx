@@ -12,6 +12,7 @@
     "line-through"
   ],
   "desc": "The `text-decoration` shorthand CSS property sets the appearance of decorative lines on text.",
+  "formal_syntax": "none | [ [ underline || line-through ] || [ solid | double | dotted | dashed | wavy ] || <color> || <length> ]",
   "is_shorthand": true,
   "compat_data": {
     "text-decoration": {

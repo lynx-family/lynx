@@ -343,5 +343,6 @@
       }
     }
   },
+  "formal_syntax": "<easing-function>#",
   "is_shorthand": false
 }

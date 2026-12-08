@@ -7,6 +7,7 @@
   "author": "baiqiang",
   "consumption_status": "skip",
   "desc": "The `mask` CSS shorthand property hides an element (partially or fully) by masking or clipping the image at specific points.",
+  "formal_syntax": "<mask-layer>#",
   "is_shorthand": true,
   "compat_data": {
     "mask": {

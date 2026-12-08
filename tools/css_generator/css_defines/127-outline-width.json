@@ -7,5 +7,6 @@
   "author": "liyun",
   "consumption_status": "skip",
   "desc": "",
+  "formal_syntax": "<line-width>",
   "is_shorthand": false
 }

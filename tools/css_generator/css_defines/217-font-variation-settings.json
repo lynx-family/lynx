@@ -7,6 +7,7 @@
   "author": "zhouzhuangzhuang",
   "consumption_status": "layout-wanted",
   "desc": "",
+  "formal_syntax": "normal | [ <opentype-tag> <number> ]#",
   "is_shorthand": false,
   "compat_data": {
     "font-variation-settings": {

@@ -7,6 +7,7 @@
   "version": "1.0",
   "consumption_status": "skip",
   "desc": "`animation-name` property specifies a list of animations to apply to an element.",
+  "formal_syntax": "[ none | <custom-ident> ]#",
   "is_shorthand": false,
   "compat_data": {
     "animation-name": {

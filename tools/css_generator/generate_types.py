@@ -4,7 +4,6 @@
 import json
 import os
 import re
-from mako.template import Template
 
 # --- Configuration ---
 DEFINES_PATH = os.path.join(
@@ -22,6 +21,35 @@ def to_camel_case(kebab_case_str):
     e.g. 'border-top-color' -> 'borderTopColor'
     """
     return re.sub(r"-([a-zA-Z])", lambda m: m.group(1).upper(), kebab_case_str)
+
+
+def strip_type_ranges(syntax):
+    """Remove range constraints such as [0,∞] from CSS type references."""
+    return re.sub(r"(<[\w-]+)\s*\[[^\]]+\]>", r"\1>", syntax)
+
+
+def split_alternatives(syntax):
+    """Split on top-level |, keeping ||, function arguments and groups intact."""
+    start = depth = 0
+    for match in re.finditer(r"\|\||\||[()\[\]]", syntax):
+        token = match.group()
+        if token in ("(", "["):
+            depth += 1
+        elif token in (")", "]"):
+            depth -= 1
+        elif token == "|" and depth == 0:
+            yield syntax[start : match.start()].strip()
+            start = match.end()
+    yield syntax[start:].strip()
+
+
+def standalone_list_items(syntax):
+    """Keep single-value choices, not individual parts of a sequence."""
+    for part in split_alternatives(syntax):
+        if part.startswith("[") and part.endswith("]"):
+            yield from standalone_list_items(part[1:-1])
+        elif re.fullmatch(r"<[\w-]+>|[\w-]+", part):
+            yield part
 
 
 def resolve_type(type_str, values_map, resolved_cache):
@@ -78,14 +106,21 @@ def resolve_type(type_str, values_map, resolved_cache):
         # It's a custom type like <angle> that is not in value_defines.json, return as is
         return type_str
 
-    definition = values_map[type_str]
+    definition = strip_type_ranges(values_map[type_str])
 
-    # If the definition itself is a complex function, treat as string
+    # Keep keywords alongside functions, but never expose their arguments.
     if "(" in definition:
+        parts = [
+            part
+            for part in split_alternatives(definition)
+            if re.fullmatch(r"[\w-]+", part)
+        ]
+        parts.append("string")
+    elif "||" in definition or "{" in definition:
         resolved_cache[type_str] = "(string & {})"
         return "(string & {})"
-
-    parts = [part.strip() for part in definition.split("|")]
+    else:
+        parts = split_alternatives(definition)
 
     resolved_parts = [resolve_type(part, values_map, resolved_cache) for part in parts]
 
@@ -105,6 +140,8 @@ def main():
     """
     Main function to generate the d.ts file.
     """
+    from mako.template import Template
+
     print(f"Loading value definitions from: {DEFINES_PATH}")
     with open(DEFINES_PATH, "r", encoding="utf-8") as f:
         defines = json.load(f)
@@ -146,8 +183,7 @@ def main():
             final_types.add("(string & {})")
             final_types.add("(number & {})")
         else:
-            # Strip range specifiers like [0,∞] from inside type definitions
-            prop_syntax = re.sub(r"(<[\w-]+)\s*\[[^\]]+\](>)", r"\1\2", prop_syntax)
+            prop_syntax = strip_type_ranges(prop_syntax)
 
             # Handle syntax multipliers like {1,2}
             has_multiplier = re.search(r"\{[0-9,]+\}", prop_syntax)
@@ -158,6 +194,9 @@ def main():
             has_hash_multiplier = prop_syntax.endswith("#")
             if has_hash_multiplier:
                 prop_syntax = prop_syntax[:-1].strip()
+                # A font tag and its value form one list item.
+                if prop_syntax.endswith("]"):
+                    prop_syntax = " | ".join(standalone_list_items(prop_syntax))
 
             # Remove compound [ ... && ... ] groups so their keywords don't leak
             # as standalone types (e.g., "span" in [span && <number>]).
@@ -166,7 +205,7 @@ def main():
             # More aggressive cleanup of the syntax string to isolate types and keywords.
             # This will find all <type> definitions and also standalone keywords.
             # We replace grammar symbols with spaces to help with splitting.
-            cleaned_syntax = re.sub(r"[[\]?|/]", " ", prop_syntax)
+            cleaned_syntax = re.sub(r"[\[\]?|/]", " ", prop_syntax)
             syntax_parts = re.findall(r"<[^>]+>|[\w\d.-]+", cleaned_syntax)
 
             resolved_syntax_parts = [

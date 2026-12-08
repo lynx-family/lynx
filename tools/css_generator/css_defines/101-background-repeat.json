@@ -39,6 +39,7 @@
       "desc": ""
     }
   ],
+  "formal_syntax": "<repeat-style>#",
   "is_shorthand": false,
   "compat_data": {
     "background-repeat": {

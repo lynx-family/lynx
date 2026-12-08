@@ -7,5 +7,6 @@
   "author": "fanjinsong",
   "consumption_status": "skip",
   "desc": "Sets the editable caret corner radius.",
+  "formal_syntax": "<length>",
   "is_shorthand": false
 }

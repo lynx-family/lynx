@@ -7,6 +7,7 @@
   "author": "liumiao",
   "consumption_status": "skip",
   "desc": "`text-stroke-color` specifies the stroke color of characters of text.",
+  "formal_syntax": "<color>",
   "is_shorthand": false,
   "compat_data": {
     "text-stroke-color": {

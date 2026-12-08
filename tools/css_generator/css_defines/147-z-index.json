@@ -7,6 +7,7 @@
   "author": "unknow",
   "consumption_status": "skip",
   "desc": "The z-index CSS property sets the z-order of an element and its descendants or flex items.",
+  "formal_syntax": "<integer>",
   "is_shorthand": false,
   "compat_data": {
     "z-index": {
