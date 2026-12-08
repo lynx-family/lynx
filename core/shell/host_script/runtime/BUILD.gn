@@ -21,12 +21,18 @@ lynx_core_source_set("interceptor_core") {
   ]
 }
 
-lynx_core_source_set("host_script") {
+lynx_core_source_set("lynx_view_registry") {
   sources = [
     "../lynx_view/lynx_view_ref_proxy.h",
     "../lynx_view/lynx_view_ref_types.h",
     "../lynx_view/lynx_view_registry.cc",
     "../lynx_view/lynx_view_registry.h",
+  ]
+  public_deps = [ "../../../../base/src:base_public_headers" ]
+}
+
+lynx_core_source_set("host_script") {
+  sources = [
     "host_script_interceptor.cc",
     "host_script_interceptor.h",
     "host_script_lynx_views.cc",
@@ -35,6 +41,7 @@ lynx_core_source_set("host_script") {
 
   public_deps = [
     ":interceptor_core",
+    ":lynx_view_registry",
     "../../../../base/src:base_values",
   ]
   deps = [
@@ -44,15 +51,25 @@ lynx_core_source_set("host_script") {
   ]
 }
 
+lynx_core_source_set("host_script_value_snapshot") {
+  sources = [
+    "host_script_value_snapshot.cc",
+    "host_script_value_snapshot.h",
+  ]
+  deps = [
+    "../../../runtime/js/jsi",
+    "../../../value_wrapper:value_wrapper",
+  ]
+}
+
 # BTS native module interception, installed into each module manager.
 lynx_core_source_set("jsb_interceptor") {
   sources = [
     "host_script_module_interceptor.cc",
     "host_script_module_interceptor.h",
-    "host_script_value_snapshot.cc",
-    "host_script_value_snapshot.h",
   ]
   deps = [
+    ":host_script_value_snapshot",
     ":interceptor_core",
     "../../../runtime/js:js",
     "../../../runtime/js/jsi",
@@ -62,6 +79,8 @@ lynx_core_source_set("jsb_interceptor") {
 
 lynx_core_source_set("process_runtime") {
   sources = [
+    "host_script_framework.cc",
+    "host_script_framework.h",
     "host_script_thread_bindings.cc",
     "host_script_thread_bindings.h",
     "process_runtime.cc",
@@ -69,6 +88,7 @@ lynx_core_source_set("process_runtime") {
   ]
   public_deps = [ ":host_script_domain" ]
   deps = [
+    ":host_script_value_snapshot",
     "../../../../base/src:base_log_headers",
     "../../../runtime/js:js",
   ]

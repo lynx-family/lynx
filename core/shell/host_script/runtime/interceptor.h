@@ -59,10 +59,12 @@ class LYNX_EXPORT Interceptor {
                                    const lepus::Value& event) = 0;
   virtual void ReportError(const std::string& message) = 0;
 
-  // One provider per domain on its owning thread. Domains may share a thread.
+  // Each domain may attach a framework observer and one decision provider.
   // Call sites must name the execution domain; platform entries default to UI.
   static bool Attach(const std::shared_ptr<Interceptor>& provider,
                      Domain domain = Domain::kUI);
+  static bool Attach(const std::shared_ptr<Interceptor>& provider,
+                     Domain domain, bool observer_only);
   virtual bool IsAttached() const { return attached_; }
   static void Detach(const Interceptor* provider);
   // Select one provider for a call with multiple observation stages. Report

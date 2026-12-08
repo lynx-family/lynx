@@ -485,7 +485,8 @@ bool HostScriptInterceptor::Supports(Domain domain) {
 
 std::shared_ptr<HostScriptInterceptor> HostScriptInterceptor::Install(
     Napi::Env env, Domain domain, Reporter reporter, Guard guard,
-    std::shared_ptr<HostScriptLynxViews> views) {
+    std::shared_ptr<HostScriptLynxViews> views, bool activate,
+    bool observer_only) {
   Napi::ContextScope context_scope(env);
   Napi::HandleScope scope(env);
   Napi::Env napi(env);
@@ -497,15 +498,20 @@ std::shared_ptr<HostScriptInterceptor> HostScriptInterceptor::Install(
                                          .As<Napi::Object>()
                                          .Get("then")
                                          .As<Napi::Function>());
+  provider->observer_only_ = observer_only;
   provider->guard_ = std::move(guard);
   provider->views_ = std::move(views);
-  if (!Interceptor::Attach(provider, domain)) return nullptr;
+  if (activate && !provider->Activate()) return nullptr;
   if (provider->views_) {
     provider->views_->SetDestroyedHandler(
         [weak = std::weak_ptr<HostScriptInterceptor>(provider)](
             base::LynxEntityId view) {
-          if (auto self = weak.lock())
+          if (auto self = weak.lock()) {
+            for (const auto& entry :
+                 self->entries_[static_cast<size_t>(Kind::kCreated)])
+              entry->created.erase(view);
             self->CancelPending(0, std::to_string(view));
+          }
         });
     provider->views_->SetCreatedHandler(
         [weak = std::weak_ptr<HostScriptInterceptor>(provider)](
@@ -520,16 +526,29 @@ std::shared_ptr<HostScriptInterceptor> HostScriptInterceptor::Install(
   return provider;
 }
 
+bool HostScriptInterceptor::Activate() {
+  if (Interceptor::IsAttached()) return true;
+  if (!Interceptor::Attach(shared_from_this(), domain_, observer_only_))
+    return false;
+  for (const auto& entries : entries_)
+    for (const auto& entry : entries) HandlerAdded(entry->kind, domain_);
+  return true;
+}
+
+void HostScriptInterceptor::Deactivate() {
+  if (!Interceptor::IsAttached()) return;
+  Interceptor::Detach(this);
+  for (const auto& entries : entries_)
+    for (const auto& entry : entries) HandlerRemoved(entry->kind, domain_);
+}
+
 void HostScriptInterceptor::Uninstall() {
   if (!active_) return;
   Napi::ContextScope context_scope(env_);
   Napi::HandleScope scope(env_);
   active_ = false;
-  Interceptor::Detach(this);
-  for (auto& entries : entries_) {
-    for (const auto& entry : entries) HandlerRemoved(entry->kind, domain_);
-    entries.clear();
-  }
+  Deactivate();
+  for (auto& entries : entries_) entries.clear();
   auto global = Napi::Env(env_).Global();
   if (global.Get("interceptor").StrictEquals(api_.Value()))
     global.Delete("interceptor");
@@ -597,15 +616,20 @@ Napi::Value HostScriptInterceptor::Add(const Napi::CallbackInfo& info) {
   entry->kind = kind;
   entry->function = Napi::Persistent(info[1].As<Napi::Function>());
   entries.push_back(entry);
-  HandlerAdded(kind, domain_);
+  if (Interceptor::IsAttached()) HandlerAdded(kind, domain_);
   if (kind == Kind::kCreated && views_) {
-    // Replay later, so the handler never runs inside its own registration.
-    views_->Post([weak = weak_from_this(), id = entry->id] {
+    auto replay = [weak = weak_from_this(), id = entry->id] {
       auto self = weak.lock();
       if (!self) return;
       for (const auto& view : LynxViewRegistry::GetInstance().List())
         self->NotifyCreated(view.view, id);
-    });
+    };
+    // Seed the resident framework before the first tool runs in this task.
+    // User subscriptions retain their asynchronous replay.
+    if (observer_only_)
+      replay();
+    else
+      views_->Post(std::move(replay));
   }
   auto result = Napi::Object::New(env);
   result.Set("dispose", Bind(env, "dispose", Dispose, entry->id));
@@ -618,7 +642,7 @@ void HostScriptInterceptor::Remove(uint64_t id) {
         std::find_if(entries.begin(), entries.end(),
                      [id](const auto& entry) { return entry->id == id; });
     if (found == entries.end()) continue;
-    HandlerRemoved((*found)->kind, domain_);
+    if (Interceptor::IsAttached()) HandlerRemoved((*found)->kind, domain_);
     (*found)->active = false;
     entries.erase(found);
     CancelPending(id);
@@ -755,6 +779,19 @@ InterceptResult HostScriptInterceptor::DispatchFrom(Kind kind,
     auto snapshot = ToJS(env, event).As<Napi::Object>();
     snapshot.DefineProperty(Napi::PropertyDescriptor::Value(
         "viewURL", Napi::String::New(env, view_url), napi_enumerable));
+    if (observer_only_) {
+      entry->function.Value().Call({snapshot, env.Undefined(), proxy});
+      if (env.IsExceptionPending()) {
+        auto message = env.GetAndClearPendingException().ToString();
+        if (env.IsExceptionPending()) {
+          env.GetAndClearPendingException();
+          ReportError("Framework observer threw");
+        } else {
+          ReportError(message.Utf8Value());
+        }
+      }
+      continue;
+    }
     auto returned =
         entry->function.Value().Call({snapshot, CreateChain(env, kind), proxy});
     result.pending =

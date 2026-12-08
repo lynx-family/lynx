@@ -38,7 +38,9 @@ class HostScriptInterceptorBindings final
   // Failing to install leaves the context usable without interception.
   bool Attach(base::UnsafeWeakPtr<runtime::js::Runtime> runtime,
               fml::RefPtr<fml::TaskRunner> runner,
-              ProcessRuntime::Guard guard) override;
+              ProcessRuntime::RealmAccess access) override;
+  bool Activate() override;
+  void Deactivate() override;
 
  private:
   explicit HostScriptInterceptorBindings(ProcessRuntime::Domain domain,

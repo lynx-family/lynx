@@ -116,7 +116,18 @@ class LYNX_EXPORT_FOR_DEVTOOL JSRealmManager {
 #endif
 
  private:
+  friend class js::JSExecutor;
   JSRealmManager();
+
+  JSRealmState CreateRealmOnVM(
+      base::MoveOnlyClosure<std::vector<
+          std::pair<std::string, std::shared_ptr<runtime::js::Buffer>>>>
+          js_pre_sources_getter,
+      bool forceUseLightweightJSEngine, bool ensure_console,
+      runtime::js::JSExecutor& executor,
+      const runtime::js::JSRuntimeExternalParams& create_params,
+      const tasm::PageOptions& page_options,
+      std::shared_ptr<js::VMInstance> owner_vm);
 
   JSRealmState CreateSharedVMRealm(
       base::MoveOnlyClosure<std::vector<

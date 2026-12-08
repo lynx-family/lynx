@@ -103,6 +103,19 @@ void JSExecutor::loadPreJSBundle(
   }
 }
 
+void JSExecutor::InitSiblingRealm(Runtime& framework) {
+  JSRuntimeExternalParams params;
+  params.runtime_id = tasm::PageOptions::kUnknownInstanceID;
+  params.group_id = "-1";
+  realm_state_ = std::make_unique<
+      JSRealmState>(realmManagerInstance()->CreateRealmOnVM(
+      [] {
+        return std::vector<std::pair<std::string, std::shared_ptr<Buffer>>>{};
+      },
+      force_use_light_weight_js_engine_, true, *this, params,
+      tasm::PageOptions{}, framework.getSharedContext()->getVM()));
+}
+
 void JSExecutor::SetObserver(JSIObserver* observer) {
   if (auto* runtime = GetJSRuntime().Lock()) {
     runtime->SetObserver(observer);

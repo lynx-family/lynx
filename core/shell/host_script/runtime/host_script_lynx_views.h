@@ -30,9 +30,11 @@ class HostScriptLynxViews final
  public:
   using CreatedHandler = std::function<void(base::LynxEntityId)>;
   using Guard = std::function<bool()>;
+  using AfterCommit = std::function<bool(std::function<bool()>)>;
 
   static std::shared_ptr<HostScriptLynxViews> Create(
-      Napi::Env env, fml::RefPtr<fml::TaskRunner> owner, Guard guard);
+      Napi::Env env, fml::RefPtr<fml::TaskRunner> owner, Guard guard,
+      AfterCommit after_commit);
   ~HostScriptLynxViews() override;
 
   // Owner thread, while the environment is alive. Releases every JS reference
@@ -72,6 +74,7 @@ class HostScriptLynxViews final
 
   static HostScriptLynxViews* From(const Napi::CallbackInfo& info,
                                    base::LynxEntityId* view);
+  static Napi::Value Lookup(const Napi::CallbackInfo& info);
   static Napi::Value GetUrl(const Napi::CallbackInfo& info);
   static Napi::Value GetAvailable(const Napi::CallbackInfo& info);
   static Napi::Value LoadURL(const Napi::CallbackInfo& info);
@@ -91,6 +94,8 @@ class HostScriptLynxViews final
   // Shared with queued commands; cleared on Detach from the owner thread.
   const std::shared_ptr<std::atomic<bool>> alive_;
   const Guard guard_;
+  AfterCommit after_commit_;
+  Napi::FunctionReference framework_;
   CreatedHandler created_handler_;
   CreatedHandler destroyed_handler_;
   std::unordered_map<base::LynxEntityId, View> views_;

@@ -23,7 +23,7 @@ class Runtime;
 }  // namespace runtime
 namespace shell {
 
-// Exactly three process-owned control contexts, one per BTS/MTS/UI domain.
+// Exactly three process-owned framework contexts, one per BTS/MTS/UI domain.
 // Each context stays on the runner supplied at initialization; pages cannot
 // create additional control contexts or change those runners.
 // These do not replace a page's JS or MTS context.
@@ -36,13 +36,24 @@ class LYNX_EXPORT_FOR_DEVTOOL ProcessRuntime final {
   // closes.
   using Guard = std::function<bool()>;
 
+  // Owner-only capabilities. A candidate buffers external work until its entry
+  // succeeds. The lifetime guard can also be checked on the destination runner.
+  struct RealmAccess {
+    Guard alive;
+    std::function<bool(std::function<bool()>)> after_commit;
+    bool observer_only = false;
+  };
+
   // Optional capabilities are created, attached and destroyed on their owner.
   // They do not participate in cross-runtime scheduling.
   class RuntimeBindings {
    public:
     virtual ~RuntimeBindings() = default;
     virtual bool Attach(base::UnsafeWeakPtr<runtime::js::Runtime> runtime,
-                        fml::RefPtr<fml::TaskRunner> runner, Guard guard) = 0;
+                        fml::RefPtr<fml::TaskRunner> runner,
+                        RealmAccess access) = 0;
+    virtual bool Activate() { return true; }
+    virtual void Deactivate() {}
   };
   using BindingFactory =
       std::function<std::unique_ptr<RuntimeBindings>(Domain)>;
@@ -62,6 +73,7 @@ class LYNX_EXPORT_FOR_DEVTOOL ProcessRuntime final {
     std::string domain;
     uint64_t runtime_id = 0;
     uint64_t context_id = 0;
+    uint64_t framework_context_id = 0;
     uint64_t owner_runner_id = 0;
     std::string owner_thread;
     std::string executing_thread;
@@ -101,17 +113,11 @@ class LYNX_EXPORT_FOR_DEVTOOL ProcessRuntime final {
   void RunOnThread(Domain domain, std::string source, std::string url,
                    Completion completion, Guard guard = {});
 
-  // Replaces the selected control context using its configured runner and
-  // bindings, then executes source there. Source bytes are validated
-  // before closing the old generation; an empty script is allowed. The entry
-  // script's completion value is ignored, including Promise values. Completion
-  // means synchronous entry execution finished, not that async work settled.
-  // Evaluate on that domain and another LoadScript return RUNTIME_LOADING
-  // during replacement. A failed replacement is cleaned up and leaves only that
-  // domain unavailable; a later LoadScript may retry with the retained
-  // configuration. Other domains and live Views are preserved. Shutdown cancels
-  // replacement without reviving the old script. Callbacks run on an owner
-  // runner, or the caller for admission errors.
+  // Evaluates an entry in a fresh realm on this domain's VM. On success it
+  // replaces the active tool and publishes its registrations. On failure the
+  // previous tool remains usable. The framework and other domains survive.
+  // Entry completion is ignored; admission and Shutdown retain their existing
+  // asynchronous completion semantics. An empty entry clears the active tool.
   void LoadScript(std::string source, std::string url, Completion completion,
                   Domain domain = Domain::kBTS);
 

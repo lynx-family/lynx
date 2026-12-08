@@ -18,8 +18,60 @@
 
 namespace lynx::shell {
 namespace {
-thread_local std::array<std::weak_ptr<Interceptor>, kHostScriptDomainCount>
-    current;
+// Native calls keep a weak reference to the provider selected at call start.
+class RealmInterceptors final : public Interceptor {
+ public:
+  RealmInterceptors(std::weak_ptr<Interceptor> observer,
+                    std::weak_ptr<Interceptor> tool)
+      : observer_(std::move(observer)), tool_(std::move(tool)) {}
+
+  bool IsAttached() const override {
+    return Active(observer_) || Active(tool_);
+  }
+  bool HasHandlers(InterceptKind kind) const override {
+    return Handles(observer_, kind) || Handles(tool_, kind);
+  }
+  InterceptResult Dispatch(InterceptKind kind,
+                           const lepus::Value& event) override {
+    if (auto observer = Handles(observer_, kind))
+      observer->Dispatch(kind, event);
+    if (auto tool = Handles(tool_, kind)) return tool->Dispatch(kind, event);
+    return {};
+  }
+  void ReportError(const std::string& message) override {
+    if (auto tool = Active(tool_)) tool->ReportError(message);
+  }
+
+ private:
+  static std::shared_ptr<Interceptor> Active(
+      const std::weak_ptr<Interceptor>& slot) {
+    auto provider = slot.lock();
+    return provider && provider->IsAttached() ? provider : nullptr;
+  }
+  static std::shared_ptr<Interceptor> Handles(
+      const std::weak_ptr<Interceptor>& slot, InterceptKind kind) {
+    auto provider = Active(slot);
+    return provider && provider->HasHandlers(kind) ? provider : nullptr;
+  }
+  const std::weak_ptr<Interceptor> observer_;
+  const std::weak_ptr<Interceptor> tool_;
+};
+
+struct RealmSlots {
+  std::weak_ptr<Interceptor> observer;
+  std::weak_ptr<Interceptor> tool;
+  std::shared_ptr<RealmInterceptors> pair;
+  void Refresh() {
+    pair = !observer.expired()
+               ? std::make_shared<RealmInterceptors>(observer, tool)
+               : nullptr;
+  }
+  std::shared_ptr<Interceptor> Current() const {
+    if (pair) return pair;
+    return tool.lock();
+  }
+};
+thread_local std::array<RealmSlots, kHostScriptDomainCount> current;
 constexpr size_t kKinds = static_cast<size_t>(InterceptKind::kCount);
 struct State {
   std::array<std::array<std::atomic<size_t>, kKinds>, kHostScriptDomainCount>
@@ -53,27 +105,39 @@ const char* Interceptor::Name(InterceptKind kind) {
 
 bool Interceptor::Attach(const std::shared_ptr<Interceptor>& provider,
                          Domain domain) {
-  auto& slot = current[HostScriptDomainIndex(domain)];
+  return Attach(provider, domain, false);
+}
+
+bool Interceptor::Attach(const std::shared_ptr<Interceptor>& provider,
+                         Domain domain, bool observer_only) {
+  auto& realms = current[HostScriptDomainIndex(domain)];
+  auto& slot = observer_only ? realms.observer : realms.tool;
   if (!provider || provider->attached_ || !slot.expired()) return false;
   slot = provider;
   provider->attached_ = true;
+  realms.Refresh();
   ++GetState().providers;
   return true;
 }
 
 void Interceptor::Detach(const Interceptor* provider) {
-  for (auto& slot : current) {
-    if (auto existing = slot.lock(); existing.get() == provider) slot.reset();
+  if (!provider || !provider->attached_) return;
+  for (auto& realms : current) {
+    if (realms.observer.lock().get() == provider) {
+      realms.observer.reset();
+      realms.Refresh();
+    } else if (realms.tool.lock().get() == provider) {
+      realms.tool.reset();
+      realms.Refresh();
+    }
   }
-  if (provider && provider->attached_) {
-    const_cast<Interceptor*>(provider)->attached_ = false;
-    --GetState().providers;
-  }
+  const_cast<Interceptor*>(provider)->attached_ = false;
+  --GetState().providers;
 }
 
 std::shared_ptr<Interceptor> Interceptor::Current(
     std::initializer_list<InterceptKind> kinds, Domain domain) {
-  if (auto provider = current[HostScriptDomainIndex(domain)].lock()) {
+  if (auto provider = current[HostScriptDomainIndex(domain)].Current()) {
     if (!provider->IsAttached()) return nullptr;
     for (auto kind : kinds)
       if (provider->HasHandlers(kind)) return provider;

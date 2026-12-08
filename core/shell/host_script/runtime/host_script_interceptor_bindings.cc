@@ -49,7 +49,7 @@ HostScriptInterceptorBindings::~HostScriptInterceptorBindings() {
 
 bool HostScriptInterceptorBindings::Attach(
     base::UnsafeWeakPtr<runtime::js::Runtime> runtime,
-    fml::RefPtr<fml::TaskRunner> runner, ProcessRuntime::Guard guard) {
+    fml::RefPtr<fml::TaskRunner> runner, ProcessRuntime::RealmAccess access) {
   auto* js_runtime = runtime.Lock();
   if (!js_runtime) return false;
   auto proxy = runtime::js::NapiRuntimeProxy::Create(
@@ -65,16 +65,27 @@ bool HostScriptInterceptorBindings::Attach(
   napi_->SetRuntimeProxy(std::move(proxy));
   napi_->Attach();
   auto env = napi_->proxy()->Env();
-  views_ = HostScriptLynxViews::Create(env, runner, guard);
-  resources_ =
-      HostScriptResources::Install(env, std::move(runner), resource_root_);
+  views_ = HostScriptLynxViews::Create(env, runner, access.alive,
+                                       std::move(access.after_commit));
+  if (!access.observer_only)
+    resources_ =
+        HostScriptResources::Install(env, std::move(runner), resource_root_);
   provider_ = HostScriptInterceptor::Install(env, domain_, nullptr,
-                                             std::move(guard), views_);
+                                             std::move(access.alive), views_,
+                                             false, access.observer_only);
   if (!provider_) {
     LOGE("Host Script interceptor: install failed for "
          << HostScriptDomainName(domain_));
   }
   return true;
+}
+
+bool HostScriptInterceptorBindings::Activate() {
+  return !provider_ || provider_->Activate();
+}
+
+void HostScriptInterceptorBindings::Deactivate() {
+  if (provider_) provider_->Deactivate();
 }
 
 }  // namespace shell

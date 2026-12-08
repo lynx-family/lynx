@@ -23,6 +23,7 @@
 #include "core/renderer/utils/devtool_lifecycle.h"
 #include "core/renderer/utils/devtool_state.h"
 #include "core/shell/host_script/lynx_view/lynx_view_registry.h"
+#include "core/shell/host_script/runtime/host_script_framework.h"
 #include "core/shell/host_script/runtime/host_script_interceptor_bindings.h"
 #include "core/shell/host_script/runtime/interceptor.h"
 #include "third_party/googletest/googletest/include/gtest/gtest.h"
@@ -465,7 +466,7 @@ TEST_F(ProcessRuntimeTest, ReplacedContextDropsCommandsAndReobtainsViews) {
   EXPECT_EQ(Commands(), (std::vector<std::string>{"sendGlobalEvent:new[]"}));
 }
 
-TEST_F(ProcessRuntimeTest, ClosingContextDropsOnlyItsQueuedViewCommands) {
+TEST_F(ProcessRuntimeTest, OldToolRemainsLiveUntilCandidateCommits) {
   RegisterView(8, "");
   InitializeWithInterceptor();
   for (auto domain : {Domain::kBTS, Domain::kUI}) {
@@ -483,16 +484,17 @@ TEST_F(ProcessRuntimeTest, ClosingContextDropsOnlyItsQueuedViewCommands) {
   {
     RunnerBlock blocked_owner(runners_.bts);
     runtime_.LoadScript("0", "replacement.js", Collect(loaded));
-    // Close has happened, but the blocked owner cannot reach Detach yet.
+    // A queued replacement has not committed while its owner is blocked.
     blocked_platform.reset();
     Flush();
-    EXPECT_EQ(Commands(), (std::vector<std::string>{"sendGlobalEvent:ui[]"}));
+    EXPECT_EQ(Commands(), (std::vector<std::string>{"sendGlobalEvent:old[]",
+                                                    "sendGlobalEvent:ui[]"}));
   }
   ASSERT_TRUE(loaded->WaitFor(1));
   EXPECT_TRUE(loaded->Values().front().success);
 }
 
-TEST_F(ProcessRuntimeTest, ClosingContextDropsQueuedViewLifecycleCallbacks) {
+TEST_F(ProcessRuntimeTest, OldToolReceivesEventsOrderedBeforeReplacement) {
   RegisterView(9, "");
   InitializeWithInterceptor();
   ASSERT_EQ(Value(Domain::kBTS, R"(
@@ -518,14 +520,14 @@ TEST_F(ProcessRuntimeTest, ClosingContextDropsQueuedViewLifecycleCallbacks) {
     OnRunner(platform_->GetTaskRunner(), [] {
       LynxViewRegistry::GetInstance().NotifyLifecycle(9, "loadSuccess");
     });
-    // Inspect the provider directly: Current would hide it through its guard.
+    // The lifecycle callback was queued before the replacement.
     runners_.bts->PostTask([provider, observed] {
       observed->set_value(provider->HasHandlers(InterceptKind::kCall));
     });
     runtime_.LoadScript("0", "replacement.js", Collect(loaded));
   }
   ASSERT_EQ(observed_future.wait_for(kTimeout), std::future_status::ready);
-  EXPECT_FALSE(observed_future.get());
+  EXPECT_TRUE(observed_future.get());
   ASSERT_TRUE(loaded->WaitFor(1));
   EXPECT_TRUE(loaded->Values().front().success);
 }
@@ -655,6 +657,205 @@ TEST_F(ProcessRuntimeTest, LoadReplacesOnlySelectedDomainAndRunsEntryThere) {
   }
 }
 
+TEST_F(ProcessRuntimeTest, SiblingToolsUseDistinctContextsOnOneVM) {
+  OnRunner(runners_.bts, [] {
+    HostScriptFramework framework;
+    ASSERT_TRUE(framework.Initialize());
+    auto a = framework.CreateToolRealm();
+    auto b = framework.CreateToolRealm();
+    ASSERT_TRUE(a && b);
+    auto first = a->GetJSRuntime().Lock()->getSharedContext();
+    auto second = b->GetJSRuntime().Lock()->getSharedContext();
+    EXPECT_NE(first.get(), second.get());
+    EXPECT_EQ(first->getVM(), second->getVM());
+    EXPECT_NE(reinterpret_cast<uintptr_t>(first.get()), framework.ContextId());
+    a->Destroy();
+    b->Destroy();
+  });
+}
+
+TEST_F(ProcessRuntimeTest, FrameworkBridgeCopiesGenericPayloadsAndReplies) {
+  OnRunner(runners_.bts, [] {
+    HostScriptFramework host;
+    ASSERT_TRUE(host.Initialize());
+    auto framework = host.CreateToolRealm();
+    auto tool = host.CreateToolRealm();
+    auto& owner = *framework->GetJSRuntime().Lock();
+    auto& caller = *tool->GetJSRuntime().Lock();
+    auto eval = [](runtime::js::Runtime& rt, const char* source) {
+      return rt.evaluateJavaScript(
+          std::make_shared<runtime::js::StringBuffer>(source),
+          "realm-bridge-test.js");
+    };
+    {
+      auto source = eval(owner, R"((method, data) => {
+        if (method === 'read') return globalThis.saved;
+        if (method !== 'save') throw Error('unknown method');
+        data.items.push('framework');
+        new Uint8Array(data.bytes)[0] = 9;
+        globalThis.saved = data;
+        return data;
+      })");
+      ASSERT_TRUE(source.has_value());
+      auto handler = source->getObject(owner).getFunction(owner);
+      ASSERT_TRUE(InstallFrameworkBridge(caller, owner, handler));
+      {
+        auto result = eval(caller, R"((() => {
+        const input = { items: ['tool'], bytes: new Uint8Array([3]).buffer };
+        const reply = __hostScriptFramework('save', input);
+        reply.items.push('caller');
+        new Uint8Array(reply.bytes)[0] = 12;
+        const read = __hostScriptFramework('read', null);
+        let rejected = 0;
+        const cycle = {}; cycle.self = cycle;
+        for (const bad of [cycle, () => {}, {get a() { throw Error('getter'); }}]) {
+          try { __hostScriptFramework('save', bad); } catch (_) { rejected++; }
+        }
+        return JSON.stringify([input.items, new Uint8Array(input.bytes)[0],
+                               read.items, new Uint8Array(read.bytes)[0], rejected]);
+      })())");
+        ASSERT_TRUE(result.has_value());
+        ASSERT_TRUE(result->isString());
+        EXPECT_EQ(result->getString(caller).utf8(caller),
+                  R"([["tool"],3,["tool","framework"],9,3])");
+      }
+      // Release the tool's callable before its framework target.
+      tool->Destroy();
+    }
+    framework->Destroy();
+  });
+}
+
+TEST_F(ProcessRuntimeTest, FrameworkObserversCannotDecideNativeCalls) {
+  OnRunner(runners_.bts, [this] {
+    HostScriptFramework host;
+    ASSERT_TRUE(host.Initialize());
+    auto first = host.CreateToolRealm();
+    auto second = host.CreateToolRealm();
+    auto observer = HostScriptInterceptorBindings::Create(Domain::kBTS);
+    auto tool = HostScriptInterceptorBindings::Create(Domain::kBTS);
+    ASSERT_TRUE(
+        observer->Attach(first->GetJSRuntime(), runners_.bts, {{}, {}, true}));
+    ASSERT_TRUE(observer->Activate());
+    auto eval = [](const HostScriptFramework::Executor& executor,
+                   const char* source) {
+      return executor->GetJSRuntime()
+          .Lock()
+          ->evaluateJavaScript(
+              std::make_shared<runtime::js::StringBuffer>(source),
+              "intercept-test.js")
+          .has_value();
+    };
+    ASSERT_TRUE(eval(first, R"(
+      globalThis.calls = 0;
+      interceptor.on('jsb.call', (event, chain) => {
+        if (chain !== undefined) throw Error('observer received chain');
+        calls++;
+        event.method = 'mutated';
+        if (calls === 2) throw Error('observer failure');
+        return {action:'mock', payload:{returnValue:'observer'}};
+      });
+    )"));
+    lepus::Value event(lepus::Dictionary::Create());
+    event.SetProperty("method", lepus::Value("original"));
+    auto dispatch = [&event] {
+      return Interceptor::Current({InterceptKind::kCall}, Domain::kBTS)
+          ->Dispatch(InterceptKind::kCall, event);
+    };
+    auto only_observer = dispatch();
+    EXPECT_FALSE(only_observer.failed);
+    EXPECT_FALSE(only_observer.mock.IsTable());
+    ASSERT_TRUE(tool->Attach(second->GetJSRuntime(), runners_.bts, {}));
+    ASSERT_TRUE(tool->Activate());
+    ASSERT_TRUE(eval(second, R"(
+      interceptor.on('jsb.call', (event, chain) => chain.mock({returnValue:event.method}));
+    )"));
+    for (int i = 0; i < 2; ++i) {
+      auto result = dispatch();
+      EXPECT_FALSE(result.failed);
+      EXPECT_EQ(result.mock.GetProperty("returnValue").StdString(), "original");
+    }
+    tool.reset();
+    EXPECT_FALSE(dispatch().mock.IsTable());
+    EXPECT_TRUE(
+        eval(first, "if (calls !== 4) throw Error('missed observation')"));
+    observer.reset();
+    second->Destroy();
+    first->Destroy();
+  });
+}
+
+TEST_F(ProcessRuntimeTest, FrameworkSurvivesReplacementAndLooksUpLiveView) {
+  RegisterView(37, "before.js");
+  InitializeWithInterceptor();
+  for (auto domain : {Domain::kBTS, Domain::kMTS, Domain::kUI}) {
+    auto a = Load(R"(
+      globalThis.saved = getLynxView('37');
+      globalThis.privateValue = 7;
+      Array.prototype.toolTag = true;
+    )",
+                  domain);
+    ASSERT_TRUE(a.success) << a.error;
+    ASSERT_NE(a.framework_context_id, 0u);
+    EXPECT_NE(a.framework_context_id, a.context_id);
+    EXPECT_EQ(Value(domain, "[saved === getLynxView('37'), saved.url]"),
+              R"([true,"before.js"])");
+    auto failed =
+        Load("globalThis.failed = 1; throw Error('rollback')", domain);
+    EXPECT_FALSE(failed.success);
+    EXPECT_EQ(Value(domain, "[privateValue, typeof failed, [].toolTag]"),
+              R"([7,"undefined",true])");
+    auto c = Load("globalThis.newView = getLynxView('37')", domain);
+    ASSERT_TRUE(c.success) << c.error;
+    EXPECT_EQ(c.framework_context_id, a.framework_context_id);
+    EXPECT_NE(c.context_id, a.context_id);
+    EXPECT_EQ(Value(domain,
+                    "[typeof privateValue, typeof [].toolTag, newView.viewId]"),
+              R"(["undefined","undefined","37"])");
+    EXPECT_EQ(Value(domain, "[getLynxView('999'), getLynxView('037')]"),
+              "[null,null]");
+  }
+  LynxViewRegistry::GetInstance().UpdateUrl(37, "after.js");
+  EXPECT_EQ(Value(Domain::kBTS, "newView.url"), R"("after.js")");
+  LynxViewRegistry::GetInstance().Unregister(37);
+  for (auto domain : {Domain::kBTS, Domain::kMTS, Domain::kUI}) {
+    EXPECT_EQ(Value(domain, "[getLynxView('37'), newView.available]"),
+              "[null,false]");
+  }
+  RegisterView(37, "recreated.js");
+  for (auto domain : {Domain::kBTS, Domain::kMTS, Domain::kUI}) {
+    EXPECT_EQ(
+        Value(domain, "[newView === getLynxView('37'), getLynxView('37').url]"),
+        R"([false,"recreated.js"])");
+  }
+}
+
+TEST_F(ProcessRuntimeTest, FailedCandidatePublishesNoExternalWork) {
+  InitializeWithInterceptor();
+  RegisterView(27, "");
+  ASSERT_TRUE(Load(R"(interceptor.on('view.created', view => {
+      globalThis.oldView = view;
+    }))")
+                  .success);
+  auto failed = Load(R"(
+    interceptor.on('view.created', view => view.sendGlobalEvent('failed-listener'));
+    getLynxView('27').sendGlobalEvent('failed-entry');
+    runOnUIThread(() => { globalThis.failedPost = 1; });
+    throw Error('reject entry');
+  )");
+  ASSERT_FALSE(failed.success);
+  Flush();
+  EXPECT_TRUE(Commands().empty());
+  EXPECT_EQ(Value(Domain::kUI, "typeof failedPost"), R"("undefined")");
+  EXPECT_EQ(Value(Domain::kBTS, "oldView === getLynxView('27')"), "true");
+  RegisterView(28, "");
+  EXPECT_EQ(Value(Domain::kBTS, "oldView.viewId"), R"("28")");
+  ASSERT_TRUE(Load("getLynxView('27').sendGlobalEvent('committed')").success);
+  Flush();
+  EXPECT_EQ(Commands(),
+            (std::vector<std::string>{"sendGlobalEvent:committed[]"}));
+}
+
 TEST_F(ProcessRuntimeTest, LoadIgnoresCompletionValuesAndAllowsEmptySource) {
   Initialize("");
   for (const auto& source :
@@ -700,7 +901,7 @@ TEST_F(ProcessRuntimeTest, InvalidLoadSourcePreservesCurrentGeneration) {
   EXPECT_EQ(after.value_json, "42");
 }
 
-TEST_F(ProcessRuntimeTest, FailedEntryStopsOnlySelectedDomainAndAllowsRetry) {
+TEST_F(ProcessRuntimeTest, FailedEntryPreservesSelectedToolAndAllowsRetry) {
   Initialize("");
   for (auto selected : {Domain::kBTS, Domain::kMTS, Domain::kUI}) {
     SCOPED_TRACE(HostScriptDomainName(selected));
@@ -715,9 +916,8 @@ TEST_F(ProcessRuntimeTest, FailedEntryStopsOnlySelectedDomainAndAllowsRetry) {
         "globalThis.partial = true; throw new Error('entry failed')", selected);
     EXPECT_FALSE(loaded.success);
     EXPECT_NE(loaded.error.find("entry failed"), std::string::npos);
-    EXPECT_FALSE(runtime_.IsReady(selected));
-    EXPECT_EQ(Evaluate(selected, "typeof partial")->Values().front().error,
-              "RUNTIME_NOT_RUNNING");
+    EXPECT_TRUE(runtime_.IsReady(selected));
+    EXPECT_EQ(Value(selected, "[typeof partial, keep]"), R"(["undefined",42])");
     for (size_t i = 0; i < old_ids.size(); ++i) {
       auto domain = static_cast<Domain>(i);
       if (domain == selected) continue;
@@ -733,13 +933,14 @@ TEST_F(ProcessRuntimeTest, FailedEntryStopsOnlySelectedDomainAndAllowsRetry) {
   }
 }
 
-TEST_F(ProcessRuntimeTest, FailedBindingsStopOnlySelectedDomainAndAllowRetry) {
+TEST_F(ProcessRuntimeTest, FailedBindingsPreserveSelectedToolAndAllowRetry) {
   class Binding final : public ProcessRuntime::RuntimeBindings {
    public:
     explicit Binding(const std::shared_ptr<std::atomic<bool>>& fail)
         : fail_(fail) {}
     bool Attach(base::UnsafeWeakPtr<runtime::js::Runtime>,
-                fml::RefPtr<fml::TaskRunner>, ProcessRuntime::Guard) override {
+                fml::RefPtr<fml::TaskRunner>,
+                ProcessRuntime::RealmAccess) override {
       return !fail_->load();
     }
 
@@ -765,9 +966,8 @@ TEST_F(ProcessRuntimeTest, FailedBindingsStopOnlySelectedDomainAndAllowRetry) {
     auto loaded = Load("42", selected);
     EXPECT_FALSE(loaded.success);
     EXPECT_EQ(loaded.error, "RUNTIME_BINDINGS_ATTACH_FAILED");
-    EXPECT_FALSE(runtime_.IsReady(selected));
-    EXPECT_EQ(Evaluate(selected, "keep")->Values().front().error,
-              "RUNTIME_NOT_RUNNING");
+    EXPECT_TRUE(runtime_.IsReady(selected));
+    EXPECT_EQ(Value(selected, "keep"), "42");
     for (size_t i = 0; i < old_ids.size(); ++i) {
       auto domain = static_cast<Domain>(i);
       if (domain == selected) continue;
@@ -824,6 +1024,23 @@ TEST_F(ProcessRuntimeTest, ReplacementBlocksOnlySelectedDomainAndOtherLoads) {
   }
 }
 
+TEST_F(ProcessRuntimeTest, QueuedCrossDomainTaskCannotEnterReplacementTool) {
+  Initialize("");
+  RunnerBlock blocked(runners_.ui);
+  auto loaded = std::make_shared<Results>();
+  auto posted = std::make_shared<Results>();
+  runtime_.LoadScript("globalThis.marker = 'new'", "new.js", Collect(loaded),
+                      Domain::kUI);
+  runtime_.RunOnThread(Domain::kUI, "globalThis.marker = 'stale'", "stale.js",
+                       Collect(posted), [] { return true; });
+  blocked.Release();
+  ASSERT_TRUE(loaded->WaitFor(1));
+  ASSERT_TRUE(loaded->Values().front().success);
+  ASSERT_TRUE(posted->WaitFor(1));
+  EXPECT_EQ(posted->Values().front().error, "TARGET_RUNTIME_DETACHED");
+  EXPECT_EQ(Value(Domain::kUI, "marker"), "\"new\"");
+}
+
 TEST_F(ProcessRuntimeTest, ShutdownCancelsReplacementWithoutRestarting) {
   Initialize("");
   RunnerBlock blocked(runners_.bts);
@@ -860,8 +1077,7 @@ TEST_F(ProcessRuntimeTest, DebugDisableDuringReplacementPreventsRestart) {
   EXPECT_EQ(loaded->Values().front().error, "HSR_DEBUG_DISABLED");
   tasm::DevToolLifecycle::GetInstance().SyncStateFromPlatform(
       tasm::DevToolState::ENABLED);
-  EXPECT_EQ(Evaluate(Domain::kBTS, "1")->Values().front().error,
-            "RUNTIME_NOT_RUNNING");
+  EXPECT_EQ(Value(Domain::kBTS, "1"), "1");
 }
 
 TEST_F(ProcessRuntimeTest,
