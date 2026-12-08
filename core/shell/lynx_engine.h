@@ -44,6 +44,7 @@ class LynxEngine {
 
     using tasm::TemplateAssembler::Delegate::InvokeUIMethod;
 
+    virtual void StopVsync() {}
     virtual void NotifyJSUpdatePageData() = 0;
     virtual void BindPipelineIDWithTimingFlag(
         const tasm::PipelineID& pipeline_id,
@@ -358,13 +359,14 @@ class LynxEngine {
 
  private:
   base::LogContext log_context_;
-  std::unique_ptr<tasm::TemplateAssembler> tasm_;
   std::unique_ptr<Delegate> delegate_;
   std::shared_ptr<LynxCardCacheDataManager> card_cached_data_mgr_;
   // tasm thread and layout thread is same one
   // when strategy is {ALL_ON_UI, MOST_ON_TASM}
   std::shared_ptr<TASMOperationQueue> operation_queue_;
   const int32_t instance_id_;
+  // Keep tasm_ last so it is destroyed first. Its teardown can call delegate_.
+  std::unique_ptr<tasm::TemplateAssembler> tasm_;
 };
 
 }  // namespace shell
