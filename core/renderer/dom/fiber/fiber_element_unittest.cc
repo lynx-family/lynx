@@ -23092,6 +23092,176 @@ TEST_P(FiberElementTest, UnifiedPipelineFiberFlushMergesResolveTargets) {
   EXPECT_EQ(options->target_node, parent->impl_id());
 }
 
+class ElementAnimatePipelineTest : public FiberElementTest {
+ protected:
+  void SetUp() override {
+    FiberElementTest::SetUp();
+    manager->SetEnableNewAnimatorFiber(true);
+    context_ = runtime::MTSRuntime::CreateContext(
+        runtime::ContextType::LepusNGContextType);
+    ASSERT_TRUE(context_);
+    context_->Initialize();
+    context_->SetGlobalData(
+        BASE_STATIC_STRING(tasm::kTemplateAssembler),
+        lepus::Value(static_cast<runtime::MTSRuntime::Delegate*>(tasm.get())));
+    mts_context_ = runtime::MTSRuntime::ToQuickContext(context_.get());
+    ASSERT_NE(mts_context_, nullptr);
+  }
+
+  void Animate(const fml::RefPtr<Element>& element) {
+    auto frames = lepus::Dictionary::Create();
+    for (const auto& [offset, opacity] :
+         {std::pair{"0%", "0.2"}, std::pair{"100%", "0.8"}}) {
+      auto frame = lepus::Dictionary::Create();
+      frame->SetValue("opacity", lepus::Value(opacity));
+      frames->SetValue(offset, lepus::Value(frame));
+    }
+    auto timing = lepus::Dictionary::Create();
+    timing->SetValue("duration", lepus::Value(1000));
+    auto animation = lepus::CArray::Create();
+    animation->push_back(lepus::Value(static_cast<int32_t>(
+        runtime::js::JavaScriptElement::AnimationOperation::START)));
+    animation->push_back(lepus::Value("fade"));
+    animation->push_back(lepus::Value(frames));
+    animation->push_back(lepus::Value(timing));
+    lepus::Value args[] = {lepus::Value(element), lepus::Value(animation)};
+    RendererFunctions::ElementAnimate(mts_context_, args, 2);
+  }
+
+  std::shared_ptr<runtime::MTSRuntime> context_;
+  runtime::MTSContext* mts_context_ = nullptr;
+};
+
+TEST_P(ElementAnimatePipelineTest, DefersFirstRenderToEnclosingPipeline) {
+  tasm->pipeline_context_manager_->SetEnableUnifiedPixelPipeline(true);
+  auto options = std::make_shared<PipelineOptions>();
+  options->is_first_screen = true;
+  options->need_timestamps = true;
+  auto* context = tasm->CreateAndUpdateCurrentPipelineContext(options);
+  ASSERT_NE(context, nullptr);
+
+  auto page = manager->CreateFiberPage("page", 11);
+  auto animated = manager->CreateFiberView();
+  auto sibling = manager->CreateFiberView();
+  page->InsertNode(animated);
+  page->InsertNode(sibling);
+  RendererFunctions::FiberFlushElementTree(mts_context_, nullptr, 0);
+  ASSERT_TRUE(options->resolve_requested);
+  ASSERT_EQ(options->target_node, PipelineOptions::kInvalidTargetNodeId);
+  Animate(animated);
+
+  EXPECT_EQ(tasm->GetCurrentPipelineContext(), context);
+  EXPECT_EQ(context->GetOptions(), options);
+  EXPECT_TRUE(options->resolve_requested);
+  EXPECT_EQ(options->target_node, PipelineOptions::kInvalidTargetNodeId);
+  EXPECT_FALSE(tasm_mediator.dispatch_layout_updates_called_);
+  EXPECT_TRUE(platform_impl_->captured_create_tags_map_.empty());
+
+  tasm->RunPixelPipeline();
+  EXPECT_EQ(tasm->GetCurrentPipelineContext(), nullptr);
+  EXPECT_TRUE(tasm_mediator.dispatch_layout_updates_called_);
+  EXPECT_TRUE(options->is_first_screen);
+  EXPECT_TRUE(options->has_layout);
+  platform_impl_->Flush();
+  EXPECT_TRUE(HasCapturePlatformNodeTag(animated->impl_id(), "view"));
+  EXPECT_TRUE(HasCapturePlatformNodeTag(sibling->impl_id(), "view"));
+  ASSERT_NE(animated->css_keyframe_manager_, nullptr);
+  EXPECT_EQ(animated->css_keyframe_manager_->animations_map_.count("fade"), 1u);
+}
+
+TEST_P(ElementAnimatePipelineTest, FirstResolveTargetsOnlyAnimatedNode) {
+  tasm->pipeline_context_manager_->SetEnableUnifiedPixelPipeline(true);
+  auto page = manager->CreateFiberPage("page", 11);
+  auto animated = manager->CreateFiberView();
+  auto sibling = manager->CreateFiberView();
+  page->InsertNode(animated);
+  page->InsertNode(sibling);
+  page->FlushActionsAsRoot();
+  manager->painting_context()->OnFirstScreen();
+  platform_impl_->Flush();
+
+  auto options = std::make_shared<PipelineOptions>();
+  auto* context = tasm->CreateAndUpdateCurrentPipelineContext(options);
+  ASSERT_NE(context, nullptr);
+  ASSERT_FALSE(options->resolve_requested);
+  ASSERT_EQ(options->target_node, PipelineOptions::kInvalidTargetNodeId);
+  Animate(animated);
+
+  EXPECT_EQ(tasm->GetCurrentPipelineContext(), context);
+  EXPECT_TRUE(options->resolve_requested);
+  EXPECT_EQ(options->target_node, animated->impl_id());
+  EXPECT_FALSE(tasm_mediator.dispatch_layout_updates_called_);
+  tasm->RunPixelPipeline();
+  platform_impl_->Flush();
+  EXPECT_EQ(tasm->GetCurrentPipelineContext(), nullptr);
+  EXPECT_TRUE(tasm_mediator.dispatch_layout_updates_called_);
+  ASSERT_NE(animated->css_keyframe_manager_, nullptr);
+  EXPECT_EQ(animated->css_keyframe_manager_->animations_map_.count("fade"), 1u);
+}
+
+TEST_P(ElementAnimatePipelineTest, MergesAnimationAndPendingSubtreeTargets) {
+  tasm->pipeline_context_manager_->SetEnableUnifiedPixelPipeline(true);
+  auto page = manager->CreateFiberPage("page", 11);
+  auto parent = manager->CreateFiberView();
+  auto first = manager->CreateFiberView();
+  auto second = manager->CreateFiberView();
+  auto sibling = manager->CreateFiberView();
+  page->InsertNode(parent);
+  parent->InsertNode(first);
+  parent->InsertNode(second);
+  page->InsertNode(sibling);
+  page->FlushActionsAsRoot();
+  manager->painting_context()->OnFirstScreen();
+  platform_impl_->Flush();
+  first->SetRawInlineStyles("opacity: 0.35;");
+  auto options = std::make_shared<PipelineOptions>();
+  ASSERT_NE(tasm->CreateAndUpdateCurrentPipelineContext(options), nullptr);
+  lepus::Value args[] = {lepus::Value(first)};
+  RendererFunctions::FiberFlushElementTree(mts_context_, args, 1);
+
+  Animate(second);
+  EXPECT_EQ(options->target_node, parent->impl_id());
+  Animate(sibling);
+  EXPECT_EQ(options->target_node, page->impl_id());
+  EXPECT_FALSE(tasm_mediator.dispatch_layout_updates_called_);
+  tasm->RunPixelPipeline();
+  platform_impl_->Flush();
+  EXPECT_TRUE(HasCapturePlatformNodeTag(first->impl_id(), "view"));
+  EXPECT_TRUE(HasCapturePlatformNodeTag(second->impl_id(), "view"));
+  EXPECT_TRUE(HasCapturePlatformNodeTag(sibling->impl_id(), "view"));
+  EXPECT_FLOAT_EQ(first->computed_css_style()->GetOpacity(), 0.35);
+  ASSERT_NE(second->css_keyframe_manager_, nullptr);
+  ASSERT_NE(sibling->css_keyframe_manager_, nullptr);
+  EXPECT_EQ(second->css_keyframe_manager_->animations_map_.count("fade"), 1u);
+  EXPECT_EQ(sibling->css_keyframe_manager_->animations_map_.count("fade"), 1u);
+}
+
+TEST_P(ElementAnimatePipelineTest, StandaloneAnimationKeepsLegacyCommitPath) {
+  auto page = manager->CreateFiberPage("page", 11);
+  auto animated = manager->CreateFiberView();
+  page->InsertNode(animated);
+  page->FlushActionsAsRoot();
+  for (bool unified : {false, true}) {
+    SCOPED_TRACE(unified);
+    tasm->pipeline_context_manager_->SetEnableUnifiedPixelPipeline(unified);
+    tasm_mediator.dispatch_layout_updates_called_ = false;
+    int context_creation_count = 0;
+    tasm->pipeline_context_manager_->SetOnCreateHook(
+        [&context_creation_count]() { ++context_creation_count; });
+    Animate(animated);
+    tasm->pipeline_context_manager_->SetOnCreateHook({});
+    EXPECT_EQ(context_creation_count, 0);
+    EXPECT_EQ(tasm->GetCurrentPipelineContext(), nullptr);
+    EXPECT_TRUE(tasm_mediator.dispatch_layout_updates_called_);
+    ASSERT_NE(animated->css_keyframe_manager_, nullptr);
+    EXPECT_EQ(animated->css_keyframe_manager_->animations_map_.count("fade"),
+              1u);
+  }
+}
+
+INSTANTIATE_TEST_SUITE_P(ElementAnimatePipeline, ElementAnimatePipelineTest,
+                         ::testing::ValuesIn(fiber_element_generation_params));
+
 TEST_P(FiberElementTest,
        InspectorElementObserverReceivesInlineStyleFlushHooks) {
   auto observer = std::make_shared<RecordingInspectorElementObserver>();

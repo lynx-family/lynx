@@ -7180,8 +7180,19 @@ RENDERER_FUNCTION_CC(ElementAnimate) {
   auto element = fml::static_ref_ptr_cast<Element>(arg0->RefCounted());
   CONVERT_ARG_AND_CHECK_FOR_ELEMENT_API(arg1, 1, ArrayOrJSArray,
                                         ElementAnimate);
-  auto pipeline_option = std::make_shared<PipelineOptions>();
+  auto* self = GET_TASM_POINTER();
+  auto* context = self->GetCurrentPipelineContext();
+  auto pipeline_option =
+      context ? context->GetOptions() : std::make_shared<PipelineOptions>();
+  const bool had_resolve_request = pipeline_option->resolve_requested;
+  const auto previous_target = pipeline_option->target_node;
   element->AnimateV2(arg1->ToLepusValue(), pipeline_option);
+  if (context && had_resolve_request) {
+    // OnFinishUpdateProps selects the animated node. Merge only an existing
+    // resolve request; otherwise keep the animated node as the first target.
+    pipeline_option->target_node =
+        MergeResolveTarget(self, previous_target, element.get());
+  }
   RETURN_UNDEFINED();
 }
 
