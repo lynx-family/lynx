@@ -6,6 +6,8 @@
 
 #import <Lynx/LynxContext+Internal.h>
 #import <Lynx/LynxFontFaceManager.h>
+#import <Lynx/LynxGenericResourceFetcher.h>
+#import <Lynx/LynxResourceRequest.h>
 #import <Lynx/LynxService.h>
 #import <Lynx/LynxServiceImageProtocol.h>
 #import <Lynx/LynxServiceResourceProtocol.h>
@@ -13,9 +15,13 @@
 #import <Lynx/LynxTemplateRender+Internal.h>
 #import <Lynx/LynxTraceEvent.h>
 #import <Lynx/LynxTraceEventWrapper.h>
+#import <Lynx/LynxUIContext.h>
 #import <Lynx/LynxUIOwner.h>
 #import <Lynx/LynxView+Internal.h>
 #import "LynxTraceEventDef.h"
+
+#include <atomic>
+#include <memory>
 
 @interface LynxResourceModule () <LynxFontFaceObserver>
 @end
@@ -64,6 +70,7 @@ typedef void (^LynxPrefetchInternalCompletionBlock)(NSInteger code, NSString* _N
 
 @implementation LynxResourceModule {
   __weak LynxContext* context_;
+  std::atomic_bool destroyed_;
   NSMutableDictionary<NSString*, LynxFontFacePrefetchObserver*>* _fontFacePrefetchObserverMap;
 }
 
@@ -78,6 +85,7 @@ typedef void (^LynxPrefetchInternalCompletionBlock)(NSInteger code, NSString* _N
     @"cancelResourcePrefetch" : NSStringFromSelector(@selector(cancelResourcePrefetch:callback:)),
     @"requestResourcePrefetchImage" :
         NSStringFromSelector(@selector(requestResourcePrefetchImage:callback:)),
+    @"readBytes" : NSStringFromSelector(@selector(readBytes:options:callback:)),
   };
 }
 
@@ -85,9 +93,61 @@ typedef void (^LynxPrefetchInternalCompletionBlock)(NSInteger code, NSString* _N
   self = [super init];
   if (self) {
     context_ = context;
+    destroyed_.store(false);
     _fontFacePrefetchObserverMap = [[NSMutableDictionary alloc] init];
   }
   return self;
+}
+
+- (void)destroy {
+  destroyed_.store(true);
+}
+
+- (void)readBytes:(nullable NSString*)uri
+          options:(nullable NSDictionary*)options
+         callback:(nullable LynxCallbackBlock)callback {
+  if (!callback || destroyed_.load()) {
+    return;
+  }
+
+  LynxUIContext* uiContext = context_.uiOwner.uiContext;
+  id<LynxGenericResourceFetcher> fetcher = uiContext.genericResourceFetcher;
+  if (![uri isKindOfClass:[NSString class]] || uri.length == 0 ||
+      ![fetcher respondsToSelector:@selector(fetchResource:onComplete:)]) {
+    callback([NSNull null]);
+    return;
+  }
+
+  id syncOption = [options isKindOfClass:[NSDictionary class]] ? options[@"sync"] : nil;
+  BOOL sync = [syncOption isKindOfClass:[NSNumber class]] && [syncOption boolValue];
+  LynxResourceRequest* request = [[LynxResourceRequest alloc] initWithUrl:uri
+                                                                     type:LynxResourceTypeGeneric
+                                                                  context:uiContext];
+  request.mode = sync ? EXACTLY_SYNC : EXACTLY_ASYNC;
+
+  __weak LynxResourceModule* weakModule = self;
+  dispatch_block_t fetch = ^{
+    LynxResourceModule* module = weakModule;
+    if (!module || module->destroyed_.load()) {
+      return;
+    }
+
+    auto completed = std::make_shared<std::atomic_bool>(false);
+    [fetcher fetchResource:request
+                onComplete:^(NSData* data, NSError* error) {
+                  LynxResourceModule* module = weakModule;
+                  if (!module || module->destroyed_.load() || completed->exchange(true)) {
+                    return;
+                  }
+                  id result = error ? nil : data;
+                  callback(result ?: [NSNull null]);
+                }];
+  };
+  if (sync) {
+    fetch();
+  } else {
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), fetch);
+  }
 }
 
 - (void)reportError:(NSInteger)code

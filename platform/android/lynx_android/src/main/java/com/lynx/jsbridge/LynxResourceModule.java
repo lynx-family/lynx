@@ -20,17 +20,23 @@ import com.lynx.tasm.base.LLog;
 import com.lynx.tasm.base.TraceEvent;
 import com.lynx.tasm.base.trace.TraceEventDef;
 import com.lynx.tasm.behavior.LynxContext;
+import com.lynx.tasm.core.LynxThreadPool;
 import com.lynx.tasm.fontface.FontFaceManager;
 import com.lynx.tasm.image.ImageContent;
 import com.lynx.tasm.image.model.ImageInfo;
 import com.lynx.tasm.image.model.ImageLoadListener;
 import com.lynx.tasm.image.model.ImageRequestInfo;
+import com.lynx.tasm.resourceprovider.LynxResourceCallback;
+import com.lynx.tasm.resourceprovider.LynxResourceRequest;
+import com.lynx.tasm.resourceprovider.LynxResourceResponse;
+import com.lynx.tasm.resourceprovider.generic.LynxGenericResourceFetcher;
 import com.lynx.tasm.service.ILynxImageService;
 import com.lynx.tasm.service.ILynxResourceService;
 import com.lynx.tasm.service.LynxServiceCenter;
 import com.lynx.tasm.utils.UIThreadUtils;
 import java.lang.ref.WeakReference;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.json.JSONObject;
 
 public class LynxResourceModule extends LynxContextModule {
@@ -63,6 +69,7 @@ public class LynxResourceModule extends LynxContextModule {
     void onComplete(int code, String msg);
   }
 
+  private final AtomicBoolean mDestroyed = new AtomicBoolean();
   private ILynxImageService mImagePrefetchHelper;
 
   @RequiresApi(api = Build.VERSION_CODES.KITKAT)
@@ -80,6 +87,62 @@ public class LynxResourceModule extends LynxContextModule {
               + "help from the client RD.",
           null, null);
     }
+  }
+
+  /**
+   * Reads bytes through the page fetcher. Set options.sync to request a synchronous fetch.
+   * The callback receives the resource bytes, or null on failure.
+   */
+  @LynxMethod
+  void readBytes(@Nullable String uri, @Nullable ReadableMap options, @Nullable Callback callback) {
+    if (callback == null || mDestroyed.get()) {
+      return;
+    }
+    LynxGenericResourceFetcher fetcher = mLynxContext.getGenericResourceFetcher();
+    if (fetcher == null || uri == null || uri.isEmpty()) {
+      callback.invoke((Object) null);
+      return;
+    }
+    LynxResourceRequest request = new LynxResourceRequest(
+        uri, LynxResourceRequest.LynxResourceType.LynxResourceTypeGeneric, mLynxContext);
+    boolean sync = options != null && options.getBoolean("sync", false);
+    request.setAsyncMode(sync ? LynxResourceRequest.AsyncMode.EXACTLY_SYNC
+                              : LynxResourceRequest.AsyncMode.EXACTLY_ASYNC);
+    AtomicBoolean destroyed = mDestroyed;
+    Runnable fetch = () -> {
+      if (destroyed.get()) {
+        return;
+      }
+      AtomicBoolean completed = new AtomicBoolean();
+      LynxResourceCallback<byte[]> result = response -> {
+        if (!completed.compareAndSet(false, true) || destroyed.get()) {
+          return;
+        }
+        byte[] data =
+            response != null && response.getState() == LynxResourceResponse.ResponseState.SUCCESS
+            ? response.getData()
+            : null;
+        if (!destroyed.get()) {
+          callback.invoke(data);
+        }
+      };
+      try {
+        fetcher.fetchResource(request, result);
+      } catch (RuntimeException e) {
+        result.onResponse(null);
+      }
+    };
+    if (sync) {
+      fetch.run();
+    } else {
+      LynxThreadPool.getBriefIOExecutor().execute(fetch);
+    }
+  }
+
+  @Override
+  public void destroy() {
+    mDestroyed.set(true);
+    super.destroy();
   }
 
   @LynxMethod
