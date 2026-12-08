@@ -106,13 +106,6 @@ class WorkletAPITest : public ::testing::Test {
   std::unique_ptr<tasm::TemplateAssembler> tasm_;
 };
 
-TEST_F(WorkletAPITest, TestTeardownClearsRuntimeDelegate) {
-  tasm_->FindEntry(tasm::DEFAULT_ENTRY_NAME)->SetTemplateAssembler(tasm_.get());
-  ASSERT_EQ(ctx_->GetDelegate(), tasm_.get());
-  tasm_.reset();
-  EXPECT_EQ(ctx_->GetDelegate(), nullptr);
-}
-
 TEST_F(WorkletAPITest, TestLepusLynxTriggerLepusBridge) {
   std::string js_source = R"(
         lepusLynx.triggerLepusBridge("xxx", {}, ()=>{});

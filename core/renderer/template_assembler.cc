@@ -242,9 +242,6 @@ TemplateAssembler::~TemplateAssembler() {
   LOGI(GetLogContext() << " TemplateAssembler::Release url:" << url_
                        << " this:" << this);
   ForEachEntry([](const auto& entry) { entry->DetachNapiEnvironment(); });
-  // Finish all NAPI finalizers before disconnecting shared runtimes. Releasing
-  // entries in the base destructor can still trigger GC callbacks.
-  ForEachEntry([](const auto& entry) { entry->DetachTemplateAssembler(); });
 };
 
 void TemplateAssembler::TriggerVmGC() {
