@@ -632,6 +632,13 @@ bool LynxEnv::EnableHarmonyTextCustomEmoji() {
   return GetBoolEnv(Key::ENABLE_HARMONY_TEXT_CUSTOM_EMOJI, true);
 }
 
+bool LynxEnv::EnableHarmonyTextPaintOffset() {
+  // Read once per process to keep settings lookups out of text painting.
+  static const bool enabled =
+      GetBoolEnv(Key::ENABLE_HARMONY_TEXT_PAINT_OFFSET, true);
+  return enabled;
+}
+
 bool LynxEnv::EnableHarmonyMessageLoopPromiseMicrotask() {
   return GetBoolEnv(Key::ENABLE_HARMONY_MESSAGE_LOOP_PROMISE_MICROTASK, false);
 }
