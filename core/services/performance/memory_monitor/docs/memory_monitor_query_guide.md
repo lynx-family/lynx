@@ -1,9 +1,9 @@
 # Memory Monitor Query Guide
 
 Applies to `schema_version=13` and the memory events below.
-Recipes use top-level property filters, grouping, aggregates, and arithmetic
-**between aggregate results**. They do not require bitwise operations,
-cross-event joins, or custom row-wise expressions.
+The standard event UI recipes use top-level property filters, grouping,
+aggregates, and arithmetic **between aggregate results**. They do not require
+bitwise operations, cross-event joins, or custom row-wise expressions.
 
 The question overview is also documented in [memory_monitor.h](../memory_monitor.h).
 For full property types and emission conditions, see the
@@ -176,8 +176,11 @@ when that URL changes before identity resolution.
 this source tree. Host integrations may provide their own stable `page_id`.
 An exit before first load uses the saved fallback.
 
-VM names use group IDs for shared QuickJS/JSC and fixed RuntimeManager names
-for V8/JSVM; page URL normalization does not apply to VM names.
+A nonempty monitoring label takes precedence in `vm_name`. The fallback is the
+group ID for shared QuickJS/JSC or the RuntimeManager name for V8/JSVM.
+Page URL normalization does not apply to VM names. The page event's
+`bts_group_id` identifies a business group and can differ from `vm_name`; do
+not use it to match a Q7.1 VM name to pages.
 
 Bundle-local pools first use their template URL as `page_key`. Before a
 snapshot, the monitor finds the lowest active instance ID whose original URL
@@ -789,6 +792,89 @@ The residual still uses the latest qualifying full-GC slot value, while N is
 captured at selection. N can increase before the next full GC, so this filter
 does not ensure that the saved GC followed all N bindings.
 
+### Which pages occasionally retain a large amount?
+
+#### Newer builds with `leak_page_retained_bytes`
+
+Find page keys with at least 16 MiB left in an exited page's slot after full
+GC, observed when its VM has accepted at least two more bindings.
+
+- **Event:** `lynxsdk_memory_page_residual` (`schema_version=13`). Select
+  the app, platform, SDK build, and time range to investigate.
+- **Global filters (A–D):** `leak_page_vm_post_exit_page_count >= 2` and
+  `leak_page_retained_bytes` exists. This keeps rows without a raw slot size
+  out of the denominators as well as the numerators.
+- **Group by:** `leak_page_key`. Leave the page key unfiltered to rank all keys.
+
+| Metric | Aggregation | Metric filter |
+| --- | --- | --- |
+| A | `SUM(shared_vm_tracked_exited_page_retained_bytes)` | None |
+| B | `SUM(leak_page_selection_weight)` | None |
+| C | `SUM(leak_page_selection_weight)` | `leak_page_retained_bytes >= 16777216` |
+| D | `SUM(shared_vm_tracked_exited_page_retained_bytes)` | `leak_page_retained_bytes >= 16777216` |
+
+Sort by **D descending** to rank keys by their cumulative large-residual
+bytes across snapshots. Display `C/B` for the estimated fraction of positive
+page-snapshots at or above 16 MiB and `D/A` for their share of the key's
+residual bytes. Leave ratios undefined for a zero denominator. Show actual
+threshold-hit rows and independent processes: an exited instance can recur
+across snapshots, so `C/B` is not a leak probability per exit.
+
+When C is positive, `D/C` estimates the weighted mean retained bytes per
+page-snapshot that met the 16 MiB threshold. Display `D/C/1048576` in MiB.
+Sort by `D/C` descending to find keys with the largest residuals **on average
+when they hit**. A key can lead this ranking even if its hit fraction (`C/B`)
+and cumulative contribution (D) rank low.
+
+For example, 99 positive page-snapshots at 4 MiB and one at 50 MiB have a
+mean of 4.46 MiB overall and 50 MiB among hits. The hit accounts for 1% of
+those snapshots and about 11% of their bytes. Raw event counts and unweighted
+percentiles overrepresent large residuals because selection is proportional
+to bytes.
+
+#### Older builds without `leak_page_retained_bytes`
+
+Find page keys with at least 16 MiB of post-full-GC slot residual, observed
+after at least two subsequent bindings to the same VM. The selected page's
+size is `T/W`, where `T` is the process snapshot's confirmed residual total
+and `W` is the selected page's inverse selection probability.
+
+- **Event:** `lynxsdk_memory_page_residual` (`schema_version=13`). Select
+  the app, platform, older SDK build, and time range to investigate.
+- **Global filters (A–D):** `leak_page_vm_post_exit_page_count >= 2`,
+  `shared_vm_tracked_exited_page_retained_bytes > 0` (T), and
+  `leak_page_selection_weight > 0` (W). A missing binding count cannot
+  qualify. No filter uses `leak_page_retained_bytes`.
+- **Group by:** `leak_page_key`. Leave the page key unfiltered to rank all keys.
+
+| Metric | Aggregation | Metric filter: standard event UI | Metric filter: per-event calculation or export |
+| --- | --- | --- | --- |
+| A | `SUM(shared_vm_tracked_exited_page_retained_bytes)` | None | None |
+| B | `SUM(leak_page_selection_weight)` | None | None |
+| C | `SUM(leak_page_selection_weight)` | `shared_vm_tracked_exited_page_retained_bytes >= 33554432` AND `leak_page_selection_weight <= 2` | `T/W >= 16777216` |
+| D | `SUM(shared_vm_tracked_exited_page_retained_bytes)` | `shared_vm_tracked_exited_page_retained_bytes >= 33554432` AND `leak_page_selection_weight <= 2` | `T/W >= 16777216` |
+
+The standard UI finds **definite candidates**: every hit has `T/W >= 16 MiB`.
+For example, a 24 MiB page with weight 1 qualifies, but its 24 MiB total
+falls below the 32 MiB total filter. The per-event calculation finds **all
+threshold hits in the reported samples**. For an export, select all keys,
+apply the global filters, and calculate `T/W` on each row before grouping.
+`SUM(T)/SUM(W)` is a page key's mean and cannot test an individual observation.
+
+Sort by **D descending** to rank keys by the cumulative residual bytes in
+the hits. Display `C/B` for the estimated fraction of positive page-snapshots
+represented by those hits and `D/A` for their share of the key's residual
+bytes. With the standard UI, both numerators can miss qualifying observations.
+Leave ratios undefined for a zero denominator. Show actual hit rows and
+independent processes; repeated snapshots do not represent distinct page exits.
+
+When C is positive, `D/C` estimates the weighted mean retained bytes per
+page-snapshot that passed the chosen filter. Display `D/C/1048576` in MiB.
+In the standard UI this mean covers only the definite candidates; with the
+per-event filter it covers all reported hits at or above 16 MiB. Sort by
+`D/C` descending to rank keys by mean size when they hit, even when their
+hit fraction (`C/B`) or cumulative contribution (D) is small.
+
 ### Contribution versus mean
 
 For selected residual L and total confirmed residual T:
@@ -816,9 +902,9 @@ zero. This default Q6 query deliberately estimates that confirmed subset rather
 than all tracked exited pages.
 
 For residuals of 90 and 10 bytes, the corrected mean target is 50 bytes.
-An ordinary average of inferred `L=T/selection_weight` favors the 90-byte page
-because it is more likely to be selected. It cannot replace corrected means or
-quantiles.
+An ordinary average of `leak_page_retained_bytes` favors the 90-byte page
+because it is more likely to be selected. On older rows, L can be recovered
+as `T/selection_weight` before aggregation; the same sampling bias applies.
 
 T is bytes in one event. SUM(T) after selected-key attribution estimates
 **cumulative residual byte-snapshot burden** across processes and times.
@@ -868,6 +954,9 @@ interval; failed heap collection omits this field.
 
 This is a snapshot-endpoint rectangle estimate. Heap changes within an
 interval and VM destruction between snapshots can leave area unobserved.
+To investigate a high contributor, take its exact `vm_name` and
+`vm_runtime_type` to [Q9.4](#q94-which-pages-have-used-a-given-vm-name).
+That lookup identifies candidate pages; it cannot split VM byte-time among them.
 
 ### Q7.2 Which exited pages contribute the most residual byte-time?
 
@@ -935,7 +1024,7 @@ This ratio uses the available-record numerator. Keep
 memory as underestimation. Small threshold cohorts can validate formulas
 without providing a stable production P99.
 
-## Q9. Which VMs repeatedly serve pages?
+## Q9. How are shared VMs used across pages?
 
 ### Q9.1 Cross-engine reuse
 
@@ -1045,7 +1134,8 @@ For illustration, the current hash gives these grouped results:
 
 **Step 2: inspect raw names for an exact candidate page.**
 
-Keep the same app/version/time and runtime conditions. Select, for example:
+Use [Q9.5](#q95-which-vm-names-have-served-a-given-page-key) with the same
+app/version/time and runtime conditions. Select, for example:
 
 ```text
 vm_page_key = feed/detail
@@ -1111,6 +1201,52 @@ Display row and independent-process counts. Contributions are snapshot-weighted
 cumulative history, not period PV, distinct VM counts, or page heap usage.
 Do not attribute `vm_heap_bytes_weighted` to `vm_page_key` or assume the sampled
 page exclusively owns that VM.
+
+### Q9.4 Which pages have used a given VM name?
+
+Use `lynxsdk_memory_vm_stat` (`schema_version=13`). Copy the exact name and
+runtime from Q7.1 and keep the same app, version, platform, time range, and
+monitoring configuration. For example, if Q7.1 shows `default_lynx_group`
+under `quickjs`:
+
+```text
+Filter:   vm_name = "default_lynx_group" AND vm_runtime_type = "quickjs"
+          AND vm_page_key != ""
+Group by: vm_page_key
+A = SUM(vm_total_page_count_weighted), descending
+```
+
+Each result is a page key observed in the binding history of at least one
+shared VM with that name and runtime. Several physical VMs can share a name.
+A ranks historical bindings across timer snapshots; it does not rank pages
+by their share of Q7.1 heap byte-time. For shared QuickJS, use
+[Q2.3](#q23-bts-only-page-ranking) to check a candidate's measured page-slot
+bytes at a fixed age.
+
+### Q9.5 Which VM names have served a given page key?
+
+Use `lynxsdk_memory_vm_stat` (`schema_version=13`) in the same analysis cohort.
+Filter the known `page_key` value on the VM event's **`vm_page_key`** field:
+
+```text
+Filter:   vm_page_key = "feed/detail" AND vm_name != ""
+Group by: vm_name, vm_runtime_type
+A = SUM(vm_total_page_count_weighted), descending
+```
+
+This lists observed name/runtime pairs even when a page uses just one name.
+Neither lookup needs a name bucket, successful heap collection, slot tracking,
+or an active page. Each timer row represents one sampled historical binding;
+its weight already includes both VM and binding selection. The sample can
+survive page exit and recur across snapshots, so A is not PV or a count of
+distinct VMs. Missing keys or names, sampling, and the UI's Top N can all hide
+associations; an unlisted pair does not establish that the page never used it.
+
+For a percentage in either direction, calculate `B=SUM(vm_total_page_count_weighted)`
+in a separate ungrouped query. Keep the same input filter and cohort, but
+include missing output keys (Q9.4) or empty output names (Q9.5). `A/B` is
+the group's estimated share of historical bindings when B is positive. Do not
+use the sum of the displayed Top N groups as B.
 
 ## Q10. Which VMs have high Unknown, Common, or Overflow memory?
 
@@ -1269,7 +1405,7 @@ must determine success.
 | Q7.1 | All-trigger VM endpoints, creation clipping, 5-minute cap, and missing heap fields |
 | Q7.2 | Slot GC integral, zeroed residual history, area PPS, draining, and destruction flush |
 | Q8 | Per-event ratio distributions and crossings spanning multiple buckets |
-| Q9 | Cross-engine bindings independently of heap support; capacity versus first failure |
+| Q9 | Cross-engine bindings independently of heap support; capacity versus first failure; sampled page/name pairs and their binding weights |
 | Q10 | Three independent reserved-slot rankings, zero values, missing tracking, and heap overlap |
 | Q11 | Four context types, zero heaps, page-key resolution, process-only accounting, lifecycle cleanup, and matching pool weights |
 | Q12 | First reuse/cross-app deduplication, lookup failures, JSON/async/wrapper paths, exited creator attribution, and same-key creator sampling weights |

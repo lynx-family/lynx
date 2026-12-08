@@ -39,7 +39,7 @@ inline constexpr char kHighMemoryEventNotification[] = "lynx_high_memory_event";
 // - lynxsdk_performance_entry_memory_v2: Q1/Q2 page observations.
 // - lynxsdk_memory_page_residency: Q3.1 fixed 10min lifecycle cohorts.
 // - lynxsdk_memory_page: Q3.2/Q4 periodic active-page samples.
-// - lynxsdk_memory_vm_stat: Q5.1/Q5.2/Q9.1/Q9.3/Q12 all-engine VM samples.
+// - lynxsdk_memory_vm_stat: Q5.1/Q5.2, Q9.1, Q9.3-Q9.5, Q12 (all engines).
 // - lynxsdk_memory_vm_quickjs: Q5.3/Q9.2/Q10 QuickJS-only data.
 // - lynxsdk_memory_page_residual: Q6 periodic positive-residual PPS samples.
 // - lynxsdk_memory_persistence: Q7.1 VM endpoints; Q7.2 slot residual
@@ -92,8 +92,11 @@ inline constexpr char kHighMemoryEventNotification[] = "lynx_high_memory_event";
 //    slots measured strictly after exit and residual PPS.
 //    A=SUM(L/p), B=SUM(selection_weight=1/p), and positive-residual mean A/B.
 //    Both sums require the same rows with a present, positive weight.
-//    Zero, pending, reserved and untracked slots never enter the residual draw.
-//    Pending pages do not invalidate confirmed samples.
+//    For rows with raw L=leak_page_retained_bytes, filter by L >= threshold
+//    only in C=SUM(1/p) and D=SUM(L/p). By key, C/B is the fraction of
+//    positive page-snapshots above or at the threshold; D/A is their byte
+//    share. Zero, pending, reserved and untracked slots never enter the
+//    residual draw. Pending pages do not invalidate confirmed samples.
 // Q7 Which memory persists? Both questions use lynxsdk_memory_persistence;
 //    field presence is the source-specific validity gate.
 //    Q7.1: VM heap byte-time, grouped by vm_name/vm_runtime_type.
@@ -107,7 +110,7 @@ inline constexpr char kHighMemoryEventNotification[] = "lynx_high_memory_event";
 // Q8 What is Lynx's measured share at 1/2/3GiB? Process events require positive
 //    PSS and complete synchronous VM collection. Group ratios by RAM/milestone.
 //    A ratio percentile is not the ratio of separate memory percentiles.
-// Q9 Which VMs repeatedly load pages?
+// Q9 How are shared VMs used across pages?
 //    Q9.1: uniform all-engine lifetime binding counts with no heap gate;
 //    A=SUM(vm_total_page_count_weighted),
 //    B=SUM(vm_selection_weight); mean bindings per VM snapshot=A/B.
@@ -115,8 +118,11 @@ inline constexpr char kHighMemoryEventNotification[] = "lynx_high_memory_event";
 //    Q9.2: report_kind=slot_overflow age and load count, with no entity weight.
 //    Q9.3: group by vm_page_key/runtime; A=MIN(vm_name_bucket),
 //    B=MAX(vm_name_bucket), C=B-A. For C>0, filter by exact page key and
-//    inspect raw vm_name groups. One uniform historical binding per VM;
-//    V*N weights binding-snapshot contribution, not PV or heap attribution.
+//    inspect raw vm_name groups.
+//    Q9.4: filter by exact vm_name/runtime from Q7.1; group by vm_page_key.
+//    Q9.5: filter by exact vm_page_key; group by vm_name and vm_runtime_type.
+//    Rank both by SUM(vm_total_page_count_weighted). One sampled historical
+//    binding represents V*N bindings at that snapshot, not PV or heap bytes.
 // Q10 Which shared QuickJS VM names have high Unknown(0)/Common(1)/Overflow(2)?
 //    Use report_kind=sample.
 //    Group raw slot bytes by vm_name and compare P50/P90/P95/P99.
