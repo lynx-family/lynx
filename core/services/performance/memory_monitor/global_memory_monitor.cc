@@ -1403,6 +1403,7 @@ std::vector<report::MoveOnlyEvent> GlobalMemoryMonitor::BuildEvents(
     auto event = make_event("lynxsdk_memory_page_residual");
     event.SetProps("shared_vm_tracked_exited_page_retained_bytes", retained);
     event.SetProps("leak_page_key", sampled_residual->page_key);
+    event.SetProps("leak_page_retained_bytes", residual_bytes);
     event.SetProps("leak_page_selection_weight", retained / residual_bytes);
     event.SetProps("leak_page_vm_post_exit_page_count",
                    residual_post_exit_page_count);

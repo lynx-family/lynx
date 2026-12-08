@@ -71,7 +71,7 @@ instance is selected uniformly from N instances.
 | `evaluated_page_count` | double | Instances whose process completed the window. |
 | `alive_page_count` | double | Evaluated instances alive at the deadline. |
 
-## `lynxsdk_memory_page_residual` - 5 properties
+## `lynxsdk_memory_page_residual` - 6 properties
 
 Produced only for timer snapshots with a confirmed positive-residual page
 selected by probability proportional to bytes.
@@ -80,6 +80,7 @@ selected by probability proportional to bytes.
 | --- | --- | --- |
 | `shared_vm_tracked_exited_page_retained_bytes` | double | Confirmed residual total T. |
 | `leak_page_key` | string | Selected exited page key. |
+| `leak_page_retained_bytes` | double | Raw positive bytes L in the selected page's slot at the latest valid full GC after exit. Use L for size thresholds; earlier builds omit it. |
 | `leak_page_selection_weight` | double | Inverse PPS probability T/L. |
 | `leak_page_vm_post_exit_page_count` | double | Accepted bindings to the selected page's BTS VM between its logical exit and residual selection; includes untracked pages and incomplete loads, excludes repeated updates/reload on the same binding. Present even when zero. |
 
@@ -129,6 +130,9 @@ that VM's heap or establish that all its pages belong to the same business.
 Discover page/runtime groups with `MAX(vm_name_bucket)-MIN(vm_name_bucket)>0`,
 then filter by the exact page key/runtime and group by raw `vm_name`.
 The bucket is not a weight; do not multiply it by V or N.
+For direct lookups by [VM name](./memory_monitor_query_guide.md#q94-which-pages-have-used-a-given-vm-name)
+or [page key](./memory_monitor_query_guide.md#q95-which-vm-names-have-served-a-given-page-key),
+use `vm_name`, `vm_runtime_type`, and `vm_page_key` on the same row.
 
 Q12 adds the following 14 optional properties when the selected VM has at
 least one observed cache creator. There is no heap gate. Counts cover observed

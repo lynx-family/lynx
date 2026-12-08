@@ -29,7 +29,8 @@ The monitor supports these questions:
 2. Which page keys have high combined memory because many instances coexist?
 3. Which large shared VMs persist, including RuntimeManager-owned V8/JSVM?
 4. Which exited pages leave substantial residuals in living shared QuickJS VMs?
-5. Which VMs repeatedly serve pages, and when do QuickJS page slots fill?
+5. Which pages do shared VMs serve, how often are those VMs reused, and when
+   do QuickJS page slots fill?
 6. Which shared QuickJS VMs have high Unknown, Common, or Overflow memory?
 7. What fraction of process PSS is accounted for by Lynx, grouped by physical
    RAM and observed PSS milestones?
@@ -44,7 +45,7 @@ The monitor supports these questions:
 | `lynxsdk_memory_page_residency` | One or more due 10-minute observations | Q3.1 |
 | `lynxsdk_memory_page_residual` | Timer snapshot with a positive residual PPS sample | Q6 |
 | `lynxsdk_memory_persistence` | Valid VM endpoint area or pending residual integral; residual flush on VM destruction | Q7.1 VM heap byte-time and Q7.2 exited-page residual byte-time |
-| `lynxsdk_memory_vm_stat` | Timer snapshot with an all-engine VM sample | Q5.1, Q5.2, Q9.1, Q9.3, and Q12 |
+| `lynxsdk_memory_vm_stat` | Timer snapshot with an all-engine VM sample | Q5.1, Q5.2, Q9.1, Q9.3–Q9.5, and Q12 |
 | `lynxsdk_memory_vm_quickjs` | `report_kind=sample` for usable timer data; `report_kind=slot_overflow` for a first overflow | Q5.3, Q9.2, and Q10 |
 | `lynxsdk_memory_mts_pool` | Timer snapshot with a bundle-local pool sample | Q11 |
 
@@ -508,6 +509,7 @@ Let T be the sum of all confirmed exited-slot residuals:
 
 ```text
 p_i = L_i/T
+L_i = leak_page_retained_bytes
 selection_weight = T/L_i
 L_i/p_i = T = shared_vm_tracked_exited_page_retained_bytes
 ```
@@ -548,9 +550,10 @@ by SUM(T) over all baseline timer snapshots.
 
 The compact event deliberately omits owning-VM and tracking-coverage
 diagnostics. Tracking cannot recover untracked, overflow, other-engine, or
-private-VM post-exit bytes. An inferred raw residual `T/selection_weight` remains
-size-biased under ordinary AVG/PCT; observed residuals are not a guaranteed
-lower bound on permanent leakage.
+private-VM post-exit bytes. Ordinary AVG/PCT of `leak_page_retained_bytes` is
+size-biased under PPS. Use the raw field for the [large-residual threshold](./memory_monitor_query_guide.md#which-pages-occasionally-retain-a-large-amount),
+and keep the original weights when estimating shares. Observed residuals are
+not a guaranteed lower bound on permanent leakage.
 
 ## 7. Shared-VM sampling and rankings
 
@@ -842,7 +845,7 @@ increment the counter; reload within the same VM does not. Summing over
 snapshots repeats existing binding history rather than counting new loads in
 the query period.
 
-For provenance (Q9.3), each VM keeps one uniformly sampled historical binding.
+For provenance (Q9.3–Q9.5), each VM keeps one uniformly sampled historical binding.
 At the Nth accepted binding, replace the sample with probability 1/N, including
 untracked pages and pages without a usable key. This uses the existing binding
 counter and reporter-thread random generator. Repeated property updates/reload
@@ -864,9 +867,10 @@ JSC, zero/missing heaps, disabled tracking, and idle VMs remain eligible.
 Each snapshot represents cumulative bindings observed so far, not new loads
 or distinct pages/VMs in the query period. A reservoir can remain unchanged
 across reports, so observations from one VM are correlated. The sample does
-not assign VM heap to a page or prove exclusive business ownership. Use the
-exact-match recipes and coverage denominator in
-[Q9.3](./memory_monitor_query_guide.md#q93-which-pages-use-vms-with-unstable-names).
+not assign VM heap to a page or prove exclusive business ownership. The query
+guide covers [name diversity and key coverage](./memory_monitor_query_guide.md#q93-which-pages-use-vms-with-unstable-names),
+[pages by VM name](./memory_monitor_query_guide.md#q94-which-pages-have-used-a-given-vm-name),
+and [VM names by page key](./memory_monitor_query_guide.md#q95-which-vm-names-have-served-a-given-page-key).
 
 QuickJS slot layout:
 
