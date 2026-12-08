@@ -79,6 +79,11 @@ class LynxEngine {
                     const std::shared_ptr<tasm::TemplateData>& template_data,
                     std::shared_ptr<tasm::PipelineOptions> pipeline_options);
 
+  void LoadTemplate(const std::string& url,
+                    std::shared_ptr<const std::vector<uint8_t>> source,
+                    const std::shared_ptr<tasm::TemplateData>& template_data,
+                    std::shared_ptr<tasm::PipelineOptions> pipeline_options);
+
   void LoadLynxML(const std::string& url, std::string source,
                   const std::shared_ptr<tasm::TemplateData>& template_data,
                   std::shared_ptr<tasm::PipelineOptions> pipeline_options);

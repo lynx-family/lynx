@@ -806,6 +806,15 @@ void LynxShell::LoadTemplate(
     const std::string& url, std::vector<uint8_t> source,
     std::shared_ptr<tasm::PipelineOptions> pipeline_options,
     const std::shared_ptr<tasm::TemplateData>& template_data) {
+  LoadTemplate(url,
+               std::make_shared<const std::vector<uint8_t>>(std::move(source)),
+               std::move(pipeline_options), template_data);
+}
+
+void LynxShell::LoadTemplate(
+    const std::string& url, std::shared_ptr<const std::vector<uint8_t>> source,
+    std::shared_ptr<tasm::PipelineOptions> pipeline_options,
+    const std::shared_ptr<tasm::TemplateData>& template_data) {
   SetUrl(url);
   ResetShouldSendEventToMainThread();
 

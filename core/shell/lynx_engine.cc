@@ -132,6 +132,15 @@ void LynxEngine::LoadTemplate(
     const std::string& url, std::vector<uint8_t> source,
     const std::shared_ptr<tasm::TemplateData>& template_data,
     std::shared_ptr<tasm::PipelineOptions> pipeline_options) {
+  LoadTemplate(url,
+               std::make_shared<const std::vector<uint8_t>>(std::move(source)),
+               template_data, std::move(pipeline_options));
+}
+
+void LynxEngine::LoadTemplate(
+    const std::string& url, std::shared_ptr<const std::vector<uint8_t>> source,
+    const std::shared_ptr<tasm::TemplateData>& template_data,
+    std::shared_ptr<tasm::PipelineOptions> pipeline_options) {
   TRACE_EVENT(LYNX_TRACE_CATEGORY, LYNX_ENGINE_LOAD_TEMPLATE, "url", url,
               INSTANCE_ID, instance_id_);
   tasm::TimingCollector::Scope<Delegate> scope(delegate_.get(),
