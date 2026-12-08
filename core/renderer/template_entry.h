@@ -182,6 +182,11 @@ class TemplateEntry : public VmContextHolder, public CSSStyleSheetDelegate {
     template_bundle_.js_bundle_ = std::move(bundle);
   }
   void SetVm(std::shared_ptr<runtime::MTSRuntime> vm) { vm_context_ = vm; }
+  void DetachTemplateAssembler() {
+    if (vm_context_) {
+      SetTemplateAssembler(nullptr);
+    }
+  }
   void SetName(const std::string& name);
 
   void AddLazyBundleDeclaration(const std::string& name,

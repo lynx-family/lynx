@@ -194,6 +194,7 @@ class TasmMediator : public LynxEngine::Delegate {
   void RequestVsync(
       uintptr_t id,
       base::MoveOnlyClosure<void, int64_t, int64_t> callback) override;
+  void StopVsync() override;
 
   std::unordered_map<int32_t, tasm::LayoutInfoArray> GetSubTreeLayoutInfo(
       int32_t root_id, tasm::Viewport viewport = tasm::Viewport{}) override;
