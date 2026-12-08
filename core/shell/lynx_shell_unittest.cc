@@ -834,7 +834,8 @@ TEST_F(LynxShellTest, LoadTemplateResetsShouldSendEventToMainThread) {
   shell_->engine_actor_->enable_ = false;
 
   set_should_send_event_to_main_thread(false);
-  shell_->LoadTemplate("url", {}, pipeline_options, nullptr);
+  shell_->LoadTemplate("url", std::vector<uint8_t>{}, pipeline_options,
+                       nullptr);
   arwe_->Wait();
   EXPECT_TRUE(
       std::any_cast<bool>((*facade_)["should_send_event_to_main_thread"]));
