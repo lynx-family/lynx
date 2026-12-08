@@ -6816,6 +6816,7 @@ public class com::lynx::jsbridge::LynxResourceModule : com.lynx.jsbridge.LynxCon
   public final String com.lynx.jsbridge.LynxResourceModule.FONT_TYPE FONT_TYPE;
   public final long com.lynx.jsbridge.LynxResourceModule.DEFAULT_MEDIA_SIZE DEFAULT_MEDIA_SIZE;
   public com.lynx.jsbridge.LynxResourceModule.LynxResourceModule(LynxContext context);
+  public void com.lynx.jsbridge.LynxResourceModule.destroy();
   public void com.lynx.jsbridge.LynxResourceModule.requestResourcePrefetchImage(final ReadableMap data, final Callback callback);
 }
 

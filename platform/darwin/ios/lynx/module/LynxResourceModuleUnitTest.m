@@ -4,15 +4,40 @@
 
 #import <Lynx/LynxContext.h>
 #import <Lynx/LynxFontFaceManager.h>
+#import <Lynx/LynxGenericResourceFetcher.h>
 #import <Lynx/LynxService.h>
 #import <Lynx/LynxServiceResourceProtocol.h>
 #import <Lynx/LynxSubErrorCode.h>
+#import <Lynx/LynxUIContext.h>
 #import <Lynx/LynxUIOwner.h>
 #import <OCMock/OCMock.h>
 #import <XCTest/XCTest.h>
 #import "LynxResourceModule.h"
 
+@interface LynxReadBytesTestFetcher : NSObject <LynxGenericResourceFetcher>
+@property(nonatomic, copy) void (^onFetch)
+    (LynxResourceRequest *, LynxGenericResourceCompletionBlock);
+@end
+
+@implementation LynxReadBytesTestFetcher
+- (dispatch_block_t)fetchResource:(LynxResourceRequest *)request
+                       onComplete:(LynxGenericResourceCompletionBlock)callback {
+  self.onFetch(request, callback);
+  return ^{
+  };
+}
+
+- (dispatch_block_t)fetchResourcePath:(LynxResourceRequest *)request
+                           onComplete:(LynxGenericResourcePathCompletionBlock)callback {
+  return ^{
+  };
+}
+@end
+
 @interface LynxResourceModule (Testing)
+- (void)readBytes:(nullable NSString *)uri
+          options:(nullable NSDictionary *)options
+         callback:(nullable LynxCallbackBlock)callback;
 - (void)requestResourcePrefetch:(NSDictionary *)params
                        callback:(nullable LynxCallbackBlock)callback
                          config:(nullable NSDictionary *)config;
@@ -57,6 +82,111 @@
   [mockFontFaceManager stopMocking];
   module = nil;
   [super tearDown];
+}
+
+- (LynxReadBytesTestFetcher *)stubReadBytesFetcher {
+  id uiContext = OCMClassMock([LynxUIContext class]);
+  LynxReadBytesTestFetcher *fetcher = [[LynxReadBytesTestFetcher alloc] init];
+  OCMStub([mockUIOwner uiContext]).andReturn(uiContext);
+  OCMStub([uiContext genericResourceFetcher]).andReturn(fetcher);
+  return fetcher;
+}
+
+- (void)testReadBytesPassesThroughUriAndDataInSyncMode {
+  XCTAssertEqualObjects([LynxResourceModule methodLookup][@"readBytes"],
+                        NSStringFromSelector(@selector(readBytes:options:callback:)));
+  LynxReadBytesTestFetcher *fetcher = [self stubReadBytesFetcher];
+  NSString *uri = @"resource://images/file.bin?version=1";
+  const uint8_t bytes[] = {0x00, 0x80, 0xff};
+  NSData *expected = [NSData dataWithBytes:bytes length:sizeof(bytes)];
+  NSThread *callingThread = [NSThread currentThread];
+  fetcher.onFetch = ^(LynxResourceRequest *request, LynxGenericResourceCompletionBlock complete) {
+    XCTAssertEqualObjects(request.url, uri);
+    XCTAssertEqual(request.type, LynxResourceTypeGeneric);
+    XCTAssertEqual(request.mode, EXACTLY_SYNC);
+    XCTAssertNotNil(request.uiContext);
+    XCTAssertEqualObjects([NSThread currentThread], callingThread);
+    complete(expected, nil);
+  };
+
+  __block NSUInteger callbacks = 0;
+  [module readBytes:uri
+            options:@{@"sync" : @YES}
+           callback:^(id result) {
+             XCTAssertEqualObjects(result, expected);
+             callbacks++;
+           }];
+  XCTAssertEqual(callbacks, 1U);
+}
+
+- (void)testReadBytesStartsAsyncOnAWorkerByDefault {
+  LynxReadBytesTestFetcher *fetcher = [self stubReadBytesFetcher];
+  XCTestExpectation *callback = [self expectationWithDescription:@"empty bytes returned"];
+  NSThread *callingThread = [NSThread currentThread];
+  fetcher.onFetch = ^(LynxResourceRequest *request, LynxGenericResourceCompletionBlock complete) {
+    XCTAssertEqualObjects(request.url, @"https://example.com/file.bin");
+    XCTAssertEqual(request.mode, EXACTLY_ASYNC);
+    XCTAssertNotEqualObjects([NSThread currentThread], callingThread);
+    complete([NSData data], nil);
+  };
+
+  [module readBytes:@"https://example.com/file.bin"
+            options:nil
+           callback:^(id result) {
+             XCTAssertEqualObjects(result, [NSData data]);
+             [callback fulfill];
+           }];
+  [self waitForExpectations:@[ callback ] timeout:2];
+}
+
+- (void)testReadBytesReturnsNullOnceOnFetchError {
+  LynxReadBytesTestFetcher *fetcher = [self stubReadBytesFetcher];
+  fetcher.onFetch = ^(LynxResourceRequest *request, LynxGenericResourceCompletionBlock complete) {
+    XCTAssertEqualObjects(request.url, @"local:///file.bin");
+    complete([NSData data], [NSError errorWithDomain:NSCocoaErrorDomain
+                                                code:NSFileReadUnknownError
+                                            userInfo:nil]);
+    complete([NSData data], nil);
+  };
+
+  __block NSUInteger callbacks = 0;
+  [module readBytes:@"local:///file.bin"
+            options:@{@"sync" : @YES}
+           callback:^(id result) {
+             XCTAssertEqualObjects(result, [NSNull null]);
+             callbacks++;
+           }];
+  XCTAssertEqual(callbacks, 1U);
+}
+
+- (void)testReadBytesReturnsNullWithoutAFetcher {
+  __block NSUInteger callbacks = 0;
+  [module readBytes:@"local:///file.bin"
+            options:nil
+           callback:^(id result) {
+             XCTAssertEqualObjects(result, [NSNull null]);
+             callbacks++;
+           }];
+  XCTAssertEqual(callbacks, 1U);
+}
+
+- (void)testReadBytesIgnoresCompletionAfterDestroy {
+  LynxReadBytesTestFetcher *fetcher = [self stubReadBytesFetcher];
+  __block LynxGenericResourceCompletionBlock completion;
+  fetcher.onFetch = ^(LynxResourceRequest *request, LynxGenericResourceCompletionBlock complete) {
+    completion = complete;
+  };
+
+  [module readBytes:@"local:///file.bin"
+            options:@{@"sync" : @YES}
+           callback:^(id result) {
+             XCTFail(@"A destroyed module must not deliver a resource callback");
+           }];
+  XCTAssertNotNil(completion);
+  [module destroy];
+  if (completion) {
+    completion([NSData data], nil);
+  }
 }
 
 - (void)testRequestResourcePrefetch_Font_Success {
