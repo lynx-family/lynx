@@ -78,12 +78,9 @@ class MockOnlyNativeModule final : public LynxNativeModule {
   MockOnlyNativeModule(const lepus::Value& methods,
                        const std::shared_ptr<ModuleDelegate>& delegate)
       : module_delegate_(delegate) {
-    if (!methods.IsArray()) return;
     for (int i = 0; i < methods.GetLength(); ++i) {
-      auto entry = methods.GetProperty(i);
-      if (!entry.IsString()) continue;
-      auto method = entry.StdString();
-      if (!method.empty()) methods_.try_emplace(method, method, 0);
+      auto method = methods.GetProperty(i).StdString();
+      methods_.try_emplace(method, method, 0);
     }
   }
 
@@ -145,10 +142,9 @@ lepus::Value Patched(const InterceptResult& decision,
 class HostScriptModuleInterceptor::Call final : public ModuleCallContext {
  public:
   explicit Call(bool mock_only) : mock_only_(mock_only) {}
-  Call(std::shared_ptr<Interceptor> provider, base::LynxEntityId view,
+  Call(std::weak_ptr<Interceptor> provider, base::LynxEntityId view,
        std::string module, std::string method, bool mock_only)
-      : generation_(provider ? provider->Generation() : 0),
-        provider_(std::move(provider)),
+      : provider_(std::move(provider)),
         id_(next_id_.fetch_add(1, std::memory_order_relaxed)),
         view_(view),
         module_(std::move(module)),
@@ -156,12 +152,10 @@ class HostScriptModuleInterceptor::Call final : public ModuleCallContext {
     method_name = std::move(method);
   }
 
-  // The provider selected at the start, while it still handles `kind` under the
-  // same script generation.
+  // The provider selected at the start, while it still handles `kind`.
   std::shared_ptr<Interceptor> Provider(Kind kind) const {
     auto provider = provider_.lock();
     if (!provider || !provider->IsAttached() ||
-        provider->Generation() != generation_ ||
         !Interceptor::IsViewAlive(view_) || !provider->HasHandlers(kind)) {
       return nullptr;
     }
@@ -197,7 +191,6 @@ class HostScriptModuleInterceptor::Call final : public ModuleCallContext {
 
  private:
   static inline std::atomic<int64_t> next_id_{1};
-  uint64_t generation_ = 0;
   std::weak_ptr<Interceptor> provider_;
   int64_t id_ = 0;
   base::LynxEntityId view_ = -1;
@@ -232,8 +225,7 @@ void HostScriptModuleInterceptor::ResolveMissingModule(
   event.SetProperty(kModule, lepus::Value(request.name));
   event.SetProperty(kViewId, lepus::Value(std::to_string(view)));
   auto result = provider->Dispatch(Kind::kResolveModule, event);
-  if (result.failed || result.subscription.expired() || !result.mock.IsTable())
-    return;
+  if (result.failed || result.subscription.expired()) return;
   const auto& methods = result.mock.GetProperty(kMethods);
   if (!methods.IsArray() || methods.GetLength() == 0 ||
       !Interceptor::IsViewAlive(view))
@@ -329,15 +321,13 @@ HostScriptModuleInterceptor::BeforeConvertArgs(
 
   auto patched = Patched(decision, kArgs);
   if (patched.IsArray()) {
-    const size_t patched_len = static_cast<size_t>(patched.GetLength());
     std::vector<Value> replaced;
     replaced.reserve(count);
     for (size_t i = 0; i < count; ++i) {
       replaced.push_back(
-          kept[i] || i >= patched_len
-              ? CopyValue(rt, args[i])
-              : RestoreJSValue(rt,
-                               patched.GetProperty(static_cast<uint32_t>(i))));
+          kept[i] ? CopyValue(rt, args[i])
+                  : RestoreJSValue(
+                        rt, patched.GetProperty(static_cast<uint32_t>(i))));
     }
     rewritten = std::move(replaced);
   }
@@ -370,21 +360,18 @@ ModuleInterceptorResult HostScriptModuleInterceptor::InterceptModuleMethod(
         delegate->CallJSCallback(nullptr, nullptr, callback->CallbackId());
     }
     void Deliver(const lepus::Value& mock) {
-      if (!Interceptor::IsViewAlive(view) || !mock.IsTable()) return;
+      if (!Interceptor::IsViewAlive(view)) return;
       auto deliveries = mock.GetProperty(kCallbacks);
       for (int i = 0; deliveries.IsArray() && i < deliveries.GetLength(); ++i) {
         auto delivery = deliveries.GetProperty(i);
-        if (!delivery.IsTable()) continue;
-        auto index_val = delivery.GetProperty(kArgumentIndex);
-        auto delivery_args = delivery.GetProperty(kArgs);
-        if (!index_val.IsNumber() || !delivery_args.IsArray()) continue;
-        auto index = static_cast<int64_t>(index_val.Number());
+        auto index =
+            static_cast<int64_t>(delivery.GetProperty(kArgumentIndex).Number());
         auto entry = callbacks.find(index);
         if (entry == callbacks.end()) continue;
         auto callback = std::static_pointer_cast<ModuleCallback>(entry->second);
         callbacks.erase(entry);
         callback->SetArgs(
-            std::make_unique<pub::ValueImplLepus>(std::move(delivery_args)));
+            std::make_unique<pub::ValueImplLepus>(delivery.GetProperty(kArgs)));
         if (callback->timing_collector_) {
 #if defined(LYNX_HOST_SCRIPT_STANDALONE)
           GetHostScriptEngineOps()->callback_thread_switch_start(
@@ -481,7 +468,7 @@ void HostScriptModuleInterceptor::WillInvokeCallback(
     return;
   }
   auto patched = Patched(decision, kArgs);
-  if (patched.IsArray()) {
+  if (!patched.IsNil()) {
     args = std::make_unique<pub::ValueImplLepus>(std::move(patched));
   }
 }

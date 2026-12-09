@@ -14,7 +14,7 @@ public class LynxDevToolNGDelegate {
   // native LynxDevToolNG
   private long mLynxDevToolNGPtr = 0;
 
-  private volatile int mSessionId = 0;
+  private int mSessionId = 0;
   private final AtomicBoolean mHasDestroy = new AtomicBoolean(false);
   private final Object mDevToolLock = new Object();
   private final LynxNetworkRequestObserverDelegate mNetworkRequestObserver;

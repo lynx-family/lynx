@@ -2,6 +2,8 @@
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
+#include "core/shell/host_script/runtime/host_script_interceptor.h"
+
 #include <cmath>
 #include <memory>
 #include <string>
@@ -17,7 +19,6 @@
 #include "core/runtime/common/napi/napi_environment.h"
 #include "core/runtime/common/napi/napi_runtime_proxy.h"
 #include "core/runtime/common/napi/napi_runtime_proxy_quickjs.h"
-#include "core/shell/host_script/runtime/host_script_bridge.h"
 #include "quickjs/include/quickjs.h"
 #include "third_party/googletest/googletest/include/gtest/gtest.h"
 
@@ -25,7 +26,6 @@ namespace lynx {
 namespace shell {
 namespace {
 
-using HostScriptInterceptor = HostScriptBridge;
 using runtime::js::NapiEnvironment;
 using runtime::js::NapiRuntimeProxy;
 using runtime::js::NapiRuntimeProxyQuickjs;
@@ -42,13 +42,6 @@ class QueuedTaskRunner final : public fml::TaskRunner {
   void PostTask(base::closure closure) override {
     tasks_.push_back(std::move(closure));
   }
-  void Flush() {
-    while (!tasks_.empty()) {
-      auto batch = std::move(tasks_);
-      tasks_.clear();
-      for (auto& task : batch) task();
-    }
-  }
 
  private:
   std::vector<base::closure> tasks_;
@@ -58,14 +51,6 @@ class HostScriptInterceptorEnvTest : public ::testing::Test {
  public:
   HostScriptInterceptorEnvTest()
       : runtime_(LEPUS_NewRuntime()),
-        fw_context_(LEPUS_NewContext(runtime_)),
-        fw_proxy_(static_cast<NapiRuntimeProxy*>(
-            NapiRuntimeProxyQuickjs::Create(
-                fw_context_,
-                std::make_shared<runtime::js::DelegateObserver>(task_runner_))
-                .release())),
-        fw_environment_(std::make_unique<EnvironmentDelegate>()),
-        fw_env_(fw_proxy_->Env()),
         context_(LEPUS_NewContext(runtime_)),
         runtime_proxy_(static_cast<NapiRuntimeProxy*>(
             NapiRuntimeProxyQuickjs::Create(
@@ -74,35 +59,25 @@ class HostScriptInterceptorEnvTest : public ::testing::Test {
                 .release())),
         environment_(std::make_unique<EnvironmentDelegate>()),
         env_(runtime_proxy_->Env()) {
-    fw_environment_.SetRuntimeProxy(std::move(fw_proxy_));
-    fw_environment_.Attach();
     environment_.SetRuntimeProxy(std::move(runtime_proxy_));
     environment_.Attach();
   }
 
   ~HostScriptInterceptorEnvTest() override {
     environment_.Detach();
-    fw_environment_.Detach();
     LEPUS_FreeContext(context_);
-    LEPUS_FreeContext(fw_context_);
     LEPUS_FreeRuntime(runtime_);
   }
 
  protected:
   std::string EvalString(const char* script) {
-    Napi::ContextScope context(env_);
-    Napi::HandleScope scope(env_);
     return env_.RunScript(script).ToString().Utf8Value();
   }
 
   LEPUSRuntime* runtime_;
+  LEPUSContext* context_;
   fml::RefPtr<QueuedTaskRunner> task_runner_ =
       fml::MakeRefCounted<QueuedTaskRunner>();
-  LEPUSContext* fw_context_;
-  std::unique_ptr<NapiRuntimeProxy> fw_proxy_;
-  NapiEnvironment fw_environment_;
-  Napi::Env fw_env_;
-  LEPUSContext* context_;
   std::unique_ptr<NapiRuntimeProxy> runtime_proxy_;
   NapiEnvironment environment_;
   Napi::Env env_;
@@ -113,22 +88,12 @@ class HostScriptInterceptorTest : public HostScriptInterceptorEnvTest {
   ~HostScriptInterceptorTest() override {
     if (provider_) provider_->Uninstall();
   }
-  void Install(HostScriptBridge::Domain thread = HostScriptBridge::Domain::kUI,
-               HostScriptBridge::Guard guard = {}) {
-    HostScriptBridge::Config cfg;
-    cfg.domain = thread;
-    cfg.enable_interceptor = true;
-    cfg.alive = std::move(guard);
-    provider_ = HostScriptBridge::Create(fw_env_, std::move(cfg));
+  void Install(HostScriptInterceptor::Domain thread =
+                   HostScriptInterceptor::Domain::kUI) {
+    provider_ = HostScriptInterceptor::Install(env_, thread);
     ASSERT_NE(provider_, nullptr);
-    ASSERT_TRUE(provider_->Activate());
-    ASSERT_TRUE(provider_->Bootstrap());
-    ASSERT_TRUE(provider_->AttachTool(1, env_));
-    provider_->CommitTool(1);
   }
   void Script(const char* source) {
-    Napi::ContextScope context(env_);
-    Napi::HandleScope scope(env_);
     env_.RunScript(source);
     ASSERT_FALSE(env_.IsExceptionPending());
   }
@@ -301,7 +266,10 @@ TEST_F(HostScriptInterceptorTest, DomainLookupRequiresOwnerThread) {
 
 TEST_F(HostScriptInterceptorTest, GuardDisablesLookupAndDispatch) {
   auto ready = std::make_shared<bool>(true);
-  Install(HostScriptBridge::Domain::kUI, [ready] { return *ready; });
+  provider_ =
+      HostScriptInterceptor::Install(env_, HostScriptInterceptor::Domain::kUI,
+                                     nullptr, [ready] { return *ready; });
+  ASSERT_NE(provider_, nullptr);
   Script(
       "interceptor.on('view.loadTemplate',(e,c)=>c.proceed({url:'patched-2'})"
       ")");
@@ -347,34 +315,31 @@ TEST_F(HostScriptInterceptorTest, DomainsCanShareOneOwnerThread) {
   mts->Uninstall();
 }
 
-TEST_F(HostScriptInterceptorTest, SupportsMultipleHandlersAcrossAllEventKinds) {
-  for (auto domain : {Interceptor::Domain::kUI, Interceptor::Domain::kBTS,
-                      Interceptor::Domain::kMTS}) {
+TEST_F(HostScriptInterceptorTest,
+       RejectsDuplicateHandlersForSingleHandlerEvents) {
+  for (auto domain : {Interceptor::Domain::kUI, Interceptor::Domain::kBTS}) {
     Install(domain);
     const char* names =
         // In InterceptKind order, which is the dispatch order below.
         domain == Interceptor::Domain::kUI
             ? "['view.created','view.loadTemplate','view.updateMetaData',"
               "'view.create','view.updateViewport','resource.fetch']"
-            : (domain == Interceptor::Domain::kBTS
-                   ? "['view.created','jsb.call','jsb.result',"
-                     "'jsb.callback','jsb.resolveModule']"
-                   : "['view.created']");
+            : "['view.created']";
     std::string script = R"(
       globalThis.calls = [];
-      globalThis.firstSubs = [];
       globalThis.names = )" +
                          std::string(names) + R"(;
       for (const name of names) {
         // Without View bindings every proxy is null and creation never fires.
-        firstSubs.push(interceptor.on(name, (e, c, v) => {
-          calls.push(v === null ? name + '#1' : 'proxy');
-          return c.next();
-        }));
-        interceptor.on(name, (e, c, v) => {
-          calls.push(v === null ? name + '#2' : 'proxy');
+        interceptor.on(name, (e,c,v) => {
+          calls.push(v === null ? name : 'proxy');
           return c.proceed();
         });
+        let message = '';
+        try { interceptor.on(name, () => { throw Error('duplicate ran'); }); }
+        catch (e) { message = e.message; }
+        if (!message.includes('already registered'))
+          throw Error('duplicate registration was not rejected');
       }
     )";
     Script(script.c_str());
@@ -382,41 +347,25 @@ TEST_F(HostScriptInterceptorTest, SupportsMultipleHandlersAcrossAllEventKinds) {
       auto kind = static_cast<InterceptKind>(i);
       if (provider_->HasHandlers(kind)) EXPECT_FALSE(Dispatch(kind).failed);
     }
-    EXPECT_EQ(
-        EvalString("calls.join(',')"),
-        EvalString(
-            "names.slice(1).flatMap(n => [n + '#1', n + '#2']).join(',')"));
-    Script("calls = []; for (const sub of firstSubs) sub.dispose();");
-    for (size_t i = 0; i < static_cast<size_t>(InterceptKind::kCount); ++i) {
-      auto kind = static_cast<InterceptKind>(i);
-      if (provider_->HasHandlers(kind)) EXPECT_FALSE(Dispatch(kind).failed);
-    }
     EXPECT_EQ(EvalString("calls.join(',')"),
-              EvalString("names.slice(1).map(n => n + '#2').join(',')"));
+              EvalString("names.slice(1).join(',')"));
     provider_->Uninstall();
     provider_.reset();
   }
 }
 
-TEST_F(HostScriptInterceptorTest, ProceedCommitsPatchAndStopsChain) {
+TEST_F(HostScriptInterceptorTest, ProceedCommitsSingleHandlerPatch) {
   Install();
   Script(R"(
-    globalThis.calls = [];
-    interceptor.on('view.loadTemplate', (e, c) => {
-      if (Object.keys(c).sort().join() !== 'mock,next,proceed')
+    interceptor.on('view.loadTemplate', (e,c) => {
+      if ('next' in c || Object.keys(c).sort().join() !== 'mock,proceed')
         throw Error('unexpected chain decisions');
-      calls.push('first');
       return c.proceed({url:'patched-2'});
-    });
-    interceptor.on('view.loadTemplate', (e, c) => {
-      calls.push('second');
-      return c.proceed({url:'patched-3'});
     });
   )");
   auto result = Dispatch();
   EXPECT_FALSE(result.failed);
   EXPECT_EQ(result.patch.GetProperty("url").StdString(), "patched-2");
-  EXPECT_EQ(EvalString("calls.join(',')"), "first");
 }
 
 TEST_F(HostScriptInterceptorTest, ExplicitUndefinedMeansOmission) {
@@ -451,41 +400,12 @@ TEST_F(HostScriptInterceptorTest, ExplicitUndefinedMeansOmission) {
   EXPECT_TRUE(result.patch.GetProperty("value").IsUndefined());
 }
 
-TEST_F(HostScriptInterceptorTest, NextRejectsNonEmptyPayload) {
+TEST_F(HostScriptInterceptorTest, RejectsRemovedNextDecision) {
   Install();
   Script(R"(
-    globalThis.calls = [];
-    globalThis.first = interceptor.on('view.loadTemplate', (e, c) => {
-      calls.push('first');
-      return c.next({url: 'ignored'});
-    });
-    globalThis.second = interceptor.on('view.loadTemplate', (e, c) => {
-      calls.push('second');
-      return c.proceed({url: 'from-second'});
-    });
+    interceptor.on('view.loadTemplate', () => ({action:'next', payload:{}}));
   )");
-  auto rejected = Dispatch();
-  EXPECT_TRUE(rejected.failed);
-  EXPECT_FALSE(rejected.patch.IsTable());
-  EXPECT_EQ(EvalString("calls.join(',')"), "first");
-
-  Script(R"(
-    first.dispose();
-    second.dispose();
-    calls = [];
-    interceptor.on('view.loadTemplate', (e, c) => {
-      calls.push('pass-undefined');
-      return c.next(undefined);
-    });
-    interceptor.on('view.loadTemplate', (e, c) => {
-      calls.push('final');
-      return c.proceed({url: 'after-undefined'});
-    });
-  )");
-  auto accepted = Dispatch();
-  EXPECT_FALSE(accepted.failed);
-  EXPECT_EQ(accepted.patch.GetProperty("url").StdString(), "after-undefined");
-  EXPECT_EQ(EvalString("calls.join(',')"), "pass-undefined,final");
+  EXPECT_TRUE(Dispatch().failed);
 }
 
 TEST_F(HostScriptInterceptorTest, RegistrationSnapshotAndDispose) {
@@ -1143,416 +1063,6 @@ TEST_F(HostScriptInterceptorTest, TracksExistingLogContextIDsIncludingZero) {
   EXPECT_FALSE(Interceptor::IsViewAlive(0));
   EXPECT_TRUE(Interceptor::IsViewAlive(42));
   Interceptor::DestroyView(42);
-}
-
-TEST_F(HostScriptInterceptorTest,
-       ToolGlobalTamperingDoesNotCrashOrBreakDispatch) {
-  Install(Interceptor::Domain::kBTS);
-  Script(R"(
-    globalThis.mode = 'proceed';
-    globalThis.sym = Symbol('ignored');
-    interceptor.on('jsb.call', (event, chain) => {
-      if (mode === 'throwGetter') {
-        return { action: 'proceed', payload: { get args() { throw Error('boom'); } } };
-      }
-      return chain.proceed({ args: ['ok'], [sym]: 1 });
-    });
-    interceptor.on('jsb.callback', (event, chain) =>
-      Promise.resolve(chain.proceed({ args: ['async-ok'] })));
-    Object.prototype.polluted = 123;
-    Object.keys = null;
-    Object.getPrototypeOf = null;
-    globalThis.Object = null;
-    Function.prototype.call = () => { throw Error('tampered-call'); };
-    Promise.prototype.then = () => { throw Error('tampered-then'); };
-  )");
-
-  auto make_args_event = []() {
-    lepus::Value event(lepus::Dictionary::Create());
-    event.SetProperty("viewId", lepus::Value("1"));
-    auto args = lepus::CArray::Create();
-    args->push_back(lepus::Value("orig"));
-    event.SetProperty("args", lepus::Value(args));
-    return event;
-  };
-  auto sync_res = provider_->Dispatch(InterceptKind::kCall, make_args_event());
-  ASSERT_FALSE(sync_res.failed);
-  EXPECT_EQ(sync_res.patch.GetProperty("args").GetProperty(0).StdString(),
-            "ok");
-
-  Script("mode = 'throwGetter';");
-  auto bad_res = provider_->Dispatch(InterceptKind::kCall, make_args_event());
-  EXPECT_TRUE(bad_res.failed);
-
-  Script("mode = 'proceed';");
-  auto recovered = provider_->Dispatch(InterceptKind::kCall, make_args_event());
-  ASSERT_FALSE(recovered.failed);
-  EXPECT_EQ(recovered.patch.GetProperty("args").GetProperty(0).StdString(),
-            "ok");
-
-  auto cb_res =
-      provider_->Dispatch(InterceptKind::kCallback, make_args_event());
-  ASSERT_TRUE(cb_res.pending);
-  InterceptResult completed;
-  int calls = 0;
-  cb_res.pending([&](InterceptResult r) {
-    ++calls;
-    completed = std::move(r);
-  });
-  DrainJobs();
-  ASSERT_EQ(calls, 1);
-  ASSERT_FALSE(completed.failed);
-  EXPECT_EQ(completed.patch.GetProperty("args").GetProperty(0).StdString(),
-            "async-ok");
-}
-
-TEST_F(HostScriptInterceptorTest,
-       AsyncCallbackNextSurvivesPriorDisposeAndChecksSelfDispose) {
-  Install(Interceptor::Domain::kBTS);
-  auto make_event = []() {
-    lepus::Value event(lepus::Dictionary::Create());
-    event.SetProperty("viewId", lepus::Value("1"));
-    auto args = lepus::CArray::Create();
-    args->push_back(lepus::Value("orig"));
-    event.SetProperty("args", lepus::Value(args));
-    return event;
-  };
-
-  // Race A: handler 2 disposes handler 1 after handler 1 resolved to next().
-  Script(R"(
-    globalThis.sub1 = interceptor.on('jsb.callback', (e, c) =>
-      Promise.resolve(c.next()));
-    globalThis.sub2 = interceptor.on('jsb.callback', (e, c) => {
-      sub1.dispose();
-      return c.proceed({ args: ['from-h2'] });
-    });
-  )");
-  auto res_a = provider_->Dispatch(InterceptKind::kCallback, make_event());
-  ASSERT_TRUE(res_a.pending);
-  InterceptResult out_a;
-  int calls_a = 0;
-  res_a.pending([&](InterceptResult r) {
-    ++calls_a;
-    out_a = std::move(r);
-  });
-  DrainJobs();
-  ASSERT_EQ(calls_a, 1);
-  EXPECT_FALSE(out_a.cancelled);
-  EXPECT_FALSE(out_a.failed);
-  EXPECT_EQ(out_a.patch.GetProperty("args").GetProperty(0).StdString(),
-            "from-h2");
-  Script("sub2.dispose();");
-
-  // Race B: handler 2 disposes itself before returning a Promise.
-  Script(R"(
-    globalThis.sub1 = interceptor.on('jsb.callback', (e, c) =>
-      Promise.resolve(c.next()));
-    globalThis.sub2 = interceptor.on('jsb.callback', (e, c) => {
-      sub2.dispose();
-      return new Promise(() => {});
-    });
-  )");
-  auto res_b = provider_->Dispatch(InterceptKind::kCallback, make_event());
-  ASSERT_TRUE(res_b.pending);
-  InterceptResult out_b;
-  int calls_b = 0;
-  res_b.pending([&](InterceptResult r) {
-    ++calls_b;
-    out_b = std::move(r);
-  });
-  DrainJobs();
-  ASSERT_EQ(calls_b, 1);
-  EXPECT_TRUE(out_b.cancelled);
-  Script("sub1.dispose();");
-
-  // Failure reporting: handler 2 throwing after async next() increments count.
-  Script(R"(
-    globalThis.sub1 = interceptor.on('jsb.callback', (e, c) =>
-      Promise.resolve(c.next()));
-    globalThis.sub2 = interceptor.on('jsb.callback', () => {
-      throw Error('downstream-boom');
-    });
-  )");
-  const auto before_failures = Interceptor::FailureCount();
-  auto res_c = provider_->Dispatch(InterceptKind::kCallback, make_event());
-  ASSERT_TRUE(res_c.pending);
-  InterceptResult out_c;
-  res_c.pending([&](InterceptResult r) { out_c = std::move(r); });
-  DrainJobs();
-  EXPECT_TRUE(out_c.failed);
-  EXPECT_EQ(Interceptor::FailureCount(), before_failures + 1);
-}
-
-TEST_F(HostScriptInterceptorTest, RenderOnlyDestroyCancelsPendingCallbackOnce) {
-  Install(Interceptor::Domain::kBTS);
-  Interceptor::RegisterView(77);
-  Script("interceptor.on('jsb.callback', () => new Promise(() => {}));");
-  lepus::Value event(lepus::Dictionary::Create());
-  event.SetProperty("viewId", lepus::Value("77"));
-  event.SetProperty("args", lepus::Value(lepus::CArray::Create()));
-  auto res = provider_->Dispatch(InterceptKind::kCallback, event);
-  ASSERT_TRUE(res.pending);
-  int calls = 0;
-  bool cancelled = false;
-  res.pending([&](InterceptResult r) {
-    ++calls;
-    cancelled = r.cancelled;
-  });
-  Interceptor::DestroyView(77);
-  EXPECT_EQ(calls, 1);
-  EXPECT_TRUE(cancelled);
-  // A second destroy notification must not re-fire completion.
-  Interceptor::DestroyView(77);
-  EXPECT_EQ(calls, 1);
-}
-
-TEST_F(HostScriptInterceptorTest,
-       UnarmedAsyncBinderDropsPendingStateOnDestroy) {
-  Install(Interceptor::Domain::kBTS);
-  Script(R"(
-    interceptor.on('jsb.call', (e, c) => c.mock({
-      returnValue: 'ok',
-      callbacks: [new Promise(() => {})]
-    }));
-  )");
-  auto make_call = []() {
-    lepus::Value event(lepus::Dictionary::Create());
-    event.SetProperty("viewId", lepus::Value("1"));
-    auto cb = lepus::CArray::Create();
-    cb->push_back(lepus::Value(0));
-    event.SetProperty("callbackIndices", lepus::Value(cb));
-    event.SetProperty("args", lepus::Value(lepus::CArray::Create()));
-    return event;
-  };
-  {
-    auto res = provider_->Dispatch(InterceptKind::kCall, make_call());
-    ASSERT_FALSE(res.failed);
-    ASSERT_TRUE(res.pending);
-    // Drop res.pending without invoking it to exercise UnarmedGuard cleanup.
-  }
-  auto res2 = provider_->Dispatch(InterceptKind::kCall, make_call());
-  ASSERT_FALSE(res2.failed);
-  EXPECT_EQ(res2.mock.GetProperty("returnValue").StdString(), "ok");
-}
-
-TEST_F(HostScriptInterceptorTest, AsyncMockRejectsDuplicateCallbackIndices) {
-  Install(Interceptor::Domain::kBTS);
-  auto make_call = []() {
-    lepus::Value event(lepus::Dictionary::Create());
-    event.SetProperty("viewId", lepus::Value("1"));
-    auto cb = lepus::CArray::Create();
-    cb->push_back(lepus::Value(0));
-    event.SetProperty("callbackIndices", lepus::Value(cb));
-    event.SetProperty("args", lepus::Value(lepus::CArray::Create()));
-    return event;
-  };
-
-  // Sync + async both targeting index 0: async settlement must fail.
-  Script(R"(
-    globalThis.sub = interceptor.on('jsb.call', (e, c) => c.mock({
-      callbacks: [
-        { argumentIndex: 0, args: ['sync'] },
-        Promise.resolve({ argumentIndex: 0, args: ['dup-async'] }),
-      ],
-    }));
-  )");
-  const auto before_sync_dup = Interceptor::FailureCount();
-  auto res1 = provider_->Dispatch(InterceptKind::kCall, make_call());
-  ASSERT_FALSE(res1.failed);
-  ASSERT_TRUE(res1.pending);
-  std::vector<InterceptResult> settled1;
-  res1.pending([&](InterceptResult r) { settled1.push_back(std::move(r)); });
-  DrainJobs();
-  ASSERT_EQ(settled1.size(), 1u);
-  EXPECT_TRUE(settled1[0].failed);
-  EXPECT_EQ(Interceptor::FailureCount(), before_sync_dup + 1);
-  Script("sub.dispose();");
-
-  // Two async Promises both targeting index 0: first succeeds, second fails.
-  Script(R"(
-    interceptor.on('jsb.call', (e, c) => c.mock({
-      callbacks: [
-        Promise.resolve({ argumentIndex: 0, args: ['first'] }),
-        Promise.resolve({ argumentIndex: 0, args: ['second'] }),
-      ],
-    }));
-  )");
-  const auto before_async_dup = Interceptor::FailureCount();
-  auto res2 = provider_->Dispatch(InterceptKind::kCall, make_call());
-  ASSERT_FALSE(res2.failed);
-  ASSERT_TRUE(res2.pending);
-  std::vector<InterceptResult> settled2;
-  res2.pending([&](InterceptResult r) { settled2.push_back(std::move(r)); });
-  DrainJobs();
-  ASSERT_EQ(settled2.size(), 2u);
-  EXPECT_FALSE(settled2[0].failed);
-  EXPECT_TRUE(settled2[1].failed);
-  EXPECT_EQ(Interceptor::FailureCount(), before_async_dup + 1);
-}
-
-TEST_F(HostScriptInterceptorTest,
-       AsyncCallbackNextBlocksReentrantDispatchAndThrowsTypeError) {
-  Install(Interceptor::Domain::kBTS);
-  // Unknown event and wrong domain must throw TypeError.
-  EXPECT_EQ(EvalString(R"(
-    (() => {
-      const checks = [];
-      for (const name of ['unknown.event', 'view.create']) {
-        try {
-          interceptor.on(name, () => {});
-          checks.push('no-throw');
-        } catch (e) {
-          checks.push(e instanceof TypeError ? 'TypeError' : e.name);
-        }
-      }
-      return checks.join(',');
-    })()
-  )"),
-            "TypeError,TypeError");
-
-  // Expose a native hook in Tool Realm that attempts reentrant Dispatch().
-  bool reentrant_failed = false;
-  {
-    Napi::ContextScope ctx(env_);
-    Napi::HandleScope scope(env_);
-    struct ReenterData {
-      HostScriptBridge* bridge;
-      bool* failed;
-    };
-    auto* data = new ReenterData{provider_.get(), &reentrant_failed};
-    auto trigger = Napi::Function::New(
-        env_,
-        [](const Napi::CallbackInfo& info) -> Napi::Value {
-          auto* d = static_cast<ReenterData*>(info.Data());
-          lepus::Value ev(lepus::Dictionary::Create());
-          ev.SetProperty("viewId", lepus::Value("1"));
-          ev.SetProperty("args", lepus::Value(lepus::CArray::Create()));
-          *d->failed = d->bridge->Dispatch(InterceptKind::kCall, ev).failed;
-          return info.Env().Undefined();
-        },
-        "reenter", data);
-    trigger.AddFinalizer(data, [](napi_env, void* ptr, void*) {
-      delete static_cast<ReenterData*>(ptr);
-    });
-    env_.Global().Set("__reenter", trigger);
-  }
-  Script(R"(
-    interceptor.on('jsb.call', (e, c) => c.proceed());
-    interceptor.on('jsb.callback', (e, c) => Promise.resolve(c.next()));
-    interceptor.on('jsb.callback', (e, c) => {
-      __reenter();
-      return c.proceed({ args: ['done'] });
-    });
-  )");
-  lepus::Value event(lepus::Dictionary::Create());
-  event.SetProperty("viewId", lepus::Value("1"));
-  auto args = lepus::CArray::Create();
-  args->push_back(lepus::Value("orig"));
-  event.SetProperty("args", lepus::Value(args));
-
-  const auto failures_before = Interceptor::FailureCount();
-  auto res = provider_->Dispatch(InterceptKind::kCallback, event);
-  ASSERT_TRUE(res.pending);
-  InterceptResult out;
-  res.pending([&](InterceptResult r) { out = std::move(r); });
-  DrainJobs();
-  EXPECT_TRUE(reentrant_failed);
-  EXPECT_EQ(Interceptor::FailureCount(), failures_before + 1);
-  ASSERT_FALSE(out.failed);
-  EXPECT_EQ(out.patch.GetProperty("args").GetProperty(0).StdString(), "done");
-}
-
-TEST_F(HostScriptInterceptorEnvTest, PlatformChannelQueryDispatchAndEvent) {
-  class FakePlatformProxy final : public HostScriptPlatformProxy {
-   public:
-    std::optional<std::string> Query(const std::string& key,
-                                     const std::string& params_json) override {
-      if (key == "appInfo") return "{\"params\":" + params_json + "}";
-      return std::nullopt;
-    }
-
-    bool Dispatch(const std::string& op, PlatformCommandPayload payload,
-                  CommandCallback callback) override {
-      if (op != "echo") return false;
-      PlatformCommandResult result;
-      result.result_json = payload.params_json;
-      result.has_binary = payload.has_binary;
-      result.binary = std::move(payload.binary);
-      if (callback) callback(std::nullopt, std::move(result));
-      return true;
-    }
-  };
-
-  auto ui_runner = fml::MakeRefCounted<QueuedTaskRunner>();
-  auto& registry = HostScriptPlatformRegistry::GetInstance();
-  registry.SetUIRunner(ui_runner);
-  registry.SetProxy(std::make_shared<FakePlatformProxy>());
-
-  HostScriptBridge::Config cfg;
-  cfg.domain = HostScriptBridge::Domain::kBTS;
-  cfg.runner = task_runner_;
-  auto bridge = HostScriptBridge::Create(fw_env_, std::move(cfg));
-  ASSERT_NE(bridge, nullptr);
-  ASSERT_TRUE(bridge->Bootstrap());
-
-  {
-    Napi::ContextScope ctx(fw_env_);
-    Napi::HandleScope scope(fw_env_);
-    fw_env_.Global().Set("__bridge", bridge->CreateObject());
-    fw_env_.RunScript(R"(
-      globalThis.__events = [];
-      globalThis.__results = {};
-      __bridge.setCallbacks(null, (type, payload) => {
-        __events.push([type, payload.type, payload.payloadJson]);
-      }, null);
-      __results.qHit = __bridge.query('platform.appInfo', {paramsJson: '{"v":1}'});
-      __results.qMiss = __bridge.query('platform.unknown');
-      __results.echoAccepted = __bridge.dispatch(
-        'platform.echo',
-        {paramsJson: '{"msg":"hi"}', binary: new Uint8Array([3, 4]).buffer},
-        (err, res) => {
-          __results.echo = {
-            err,
-            json: res && res.resultJson,
-            bytes: res && res.binary ? Array.from(new Uint8Array(res.binary)) : null
-          };
-        }
-      );
-      __results.unknownAccepted = __bridge.dispatch(
-        'platform.unknown', {}, (err) => { __results.unknownErr = err; });
-    )");
-  }
-
-  ui_runner->Flush();
-  task_runner_->Flush();
-  registry.EmitEvent("network.change", "{\"online\":true}");
-  task_runner_->Flush();
-
-  registry.SetProxy(nullptr);
-  {
-    Napi::ContextScope ctx(fw_env_);
-    Napi::HandleScope scope(fw_env_);
-    fw_env_.RunScript(R"(
-      __results.noProxyAccepted = __bridge.dispatch(
-        'platform.echo', {}, (err) => { __results.noProxyErr = err; });
-    )");
-    auto summary =
-        fw_env_.RunScript("JSON.stringify({r: __results, e: __events})")
-            .ToString()
-            .Utf8Value();
-    EXPECT_EQ(
-        summary,
-        "{\"r\":{\"qHit\":\"{\\\"params\\\":{\\\"v\\\":1}}\",\"qMiss\":null,"
-        "\"echoAccepted\":true,\"unknownAccepted\":true,"
-        "\"echo\":{\"err\":null,\"json\":\"{\\\"msg\\\":\\\"hi\\\"}\","
-        "\"bytes\":[3,4]},\"unknownErr\":\"UNSUPPORTED_COMMAND\","
-        "\"noProxyErr\":\"INVALID_STATE\",\"noProxyAccepted\":false},"
-        "\"e\":[[\"platform.network.change\",\"network.change\","
-        "\"{\\\"online\\\":true}\"]]}");
-  }
-
-  bridge->Detach();
-  registry.SetUIRunner(nullptr);
 }
 
 }  // namespace

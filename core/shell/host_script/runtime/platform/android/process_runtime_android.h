@@ -49,6 +49,7 @@ struct HostScriptTransport {
 void PrepareStandaloneHostScriptRuntime(bool view_created);
 void UpdateStandaloneHostScriptDebugState(bool enabled);
 bool IsHostScriptDebugEnabled();
+HostScriptExecutor CreateHostScriptExecutor();
 const HostScriptEngineOps* GetHostScriptEngineOps();
 const HostScriptTransport* GetStandaloneHostScriptTransport();
 

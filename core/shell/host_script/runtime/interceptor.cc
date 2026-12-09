@@ -4,20 +4,17 @@
 
 #include "core/shell/host_script/runtime/interceptor.h"
 
-#include <algorithm>
 #include <array>
 #include <atomic>
 #include <iterator>
 #include <mutex>
 #include <unordered_map>
 #include <utility>
-#include <vector>
 
 #include "base/include/log/logging.h"
 #include "base/include/no_destructor.h"
 #include "base/include/value/base_string.h"
 #include "base/include/value/table.h"
-#include "core/shell/host_script/runtime/host_script_constants.h"
 
 namespace lynx::shell {
 namespace {
@@ -32,7 +29,6 @@ struct State {
   std::mutex mutex;
   std::unordered_map<base::LynxEntityId, size_t> views;
   std::unordered_map<base::LynxEntityId, std::string> view_urls;
-  std::vector<std::weak_ptr<Interceptor>> attached_providers;
 };
 State& GetState() {
   static base::NoDestructor<State> state;
@@ -58,44 +54,27 @@ const char* Interceptor::Name(InterceptKind kind) {
 bool Interceptor::Attach(const std::shared_ptr<Interceptor>& provider,
                          Domain domain) {
   auto& slot = current[HostScriptDomainIndex(domain)];
-  if (!provider || provider->IsAttached() || !slot.expired()) return false;
+  if (!provider || provider->attached_ || !slot.expired()) return false;
   slot = provider;
-  provider->attached_.store(true, std::memory_order_release);
-  {
-    auto& state = GetState();
-    std::lock_guard<std::mutex> lock(state.mutex);
-    state.attached_providers.push_back(provider);
-  }
+  provider->attached_ = true;
   ++GetState().providers;
   return true;
 }
 
 void Interceptor::Detach(const Interceptor* provider) {
-  if (!provider || !const_cast<Interceptor*>(provider)->attached_.exchange(
-                       false, std::memory_order_acq_rel)) {
-    return;
-  }
   for (auto& slot : current) {
-    if (slot.lock().get() == provider) slot.reset();
+    if (auto existing = slot.lock(); existing.get() == provider) slot.reset();
   }
-  {
-    auto& state = GetState();
-    std::lock_guard<std::mutex> lock(state.mutex);
-    auto& list = state.attached_providers;
-    list.erase(std::remove_if(list.begin(), list.end(),
-                              [provider](const std::weak_ptr<Interceptor>& w) {
-                                auto sp = w.lock();
-                                return !sp || sp.get() == provider;
-                              }),
-               list.end());
+  if (provider && provider->attached_) {
+    const_cast<Interceptor*>(provider)->attached_ = false;
+    --GetState().providers;
   }
-  --GetState().providers;
 }
 
 std::shared_ptr<Interceptor> Interceptor::Current(
     std::initializer_list<InterceptKind> kinds, Domain domain) {
-  if (auto provider = current[HostScriptDomainIndex(domain)].lock();
-      provider && provider->IsAttached()) {
+  if (auto provider = current[HostScriptDomainIndex(domain)].lock()) {
+    if (!provider->IsAttached()) return nullptr;
     for (auto kind : kinds)
       if (provider->HasHandlers(kind)) return provider;
     return nullptr;
@@ -122,9 +101,9 @@ InterceptResult Interceptor::DispatchResourceFetch(base::LynxEntityId view,
   if (!HasResourceFetchHandler(view)) return {};
   auto provider = Current({InterceptKind::kResourceFetch}, Domain::kUI);
   if (!provider) return {};
-  const auto kViewId = BASE_STATIC_STRING(kHostScriptKeyViewId);
-  const auto kRequest = BASE_STATIC_STRING(kHostScriptKeyRequest);
-  const auto kUrl = BASE_STATIC_STRING(kHostScriptKeyUrl);
+  BASE_STATIC_STRING_DECL(kViewId, "viewId");
+  BASE_STATIC_STRING_DECL(kRequest, "request");
+  BASE_STATIC_STRING_DECL(kUrl, "url");
   BASE_STATIC_STRING_DECL(kResourceType, "resourceType");
   lepus::Value detail(lepus::Dictionary::Create());
   detail.SetProperty(kUrl, lepus::Value(std::move(url)));
@@ -156,27 +135,11 @@ void Interceptor::RegisterView(base::LynxEntityId view) {
   ++state.views[view];
 }
 void Interceptor::DestroyView(base::LynxEntityId view) {
-  std::vector<std::shared_ptr<Interceptor>> to_notify;
-  {
-    auto& state = GetState();
-    std::lock_guard<std::mutex> lock(state.mutex);
-    auto entry = state.views.find(view);
-    if (entry != state.views.end() && --entry->second == 0) {
-      state.views.erase(entry);
-      auto& list = state.attached_providers;
-      for (auto it = list.begin(); it != list.end();) {
-        if (auto sp = it->lock()) {
-          to_notify.push_back(std::move(sp));
-          ++it;
-        } else {
-          it = list.erase(it);
-        }
-      }
-    }
-  }
-  for (const auto& provider : to_notify) {
-    if (provider->IsAttached()) provider->OnViewDestroyed(view);
-  }
+  auto& state = GetState();
+  std::lock_guard<std::mutex> lock(state.mutex);
+  auto entry = state.views.find(view);
+  if (entry != state.views.end() && --entry->second == 0)
+    state.views.erase(entry);
 }
 bool Interceptor::IsViewAlive(base::LynxEntityId view) {
   auto& state = GetState();

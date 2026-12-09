@@ -9,7 +9,6 @@
 #include <cstdint>
 #include <iterator>
 #include <memory>
-#include <optional>
 #include <string>
 #include <utility>
 
@@ -23,7 +22,6 @@
 #include "core/base/android/android_jni.h"
 #include "core/runtime/lepus/json_parser.h"
 #include "core/shell/host_script/lynx_view/lynx_view_registry.h"
-#include "core/shell/host_script/runtime/host_script_constants.h"
 #include "core/shell/host_script/runtime/interceptor.h"
 #include "core/shell/host_script/runtime/platform/android/process_runtime_android.h"
 #include "platform/android/lynx_host_script/src/main/jni/gen/HostScriptViewHooks_jni.h"
@@ -75,14 +73,14 @@ using lynx::shell::LynxViewRegistry;
 
 BASE_STATIC_STRING_DECL(kUpdateData, "updateData");
 BASE_STATIC_STRING_DECL(kGlobalProps, "globalProps");
-const auto kViewId = BASE_STATIC_STRING(lynx::shell::kHostScriptKeyViewId);
-const auto kRequest = BASE_STATIC_STRING(lynx::shell::kHostScriptKeyRequest);
+BASE_STATIC_STRING_DECL(kViewId, "viewId");
+BASE_STATIC_STRING_DECL(kRequest, "request");
 BASE_STATIC_STRING_DECL(kKind, "kind");
 BASE_STATIC_STRING_DECL(kSize, "size");
-const auto kUrl = BASE_STATIC_STRING(lynx::shell::kHostScriptKeyUrl);
+BASE_STATIC_STRING_DECL(kUrl, "url");
 BASE_STATIC_STRING_DECL(kSource, "source");
 BASE_STATIC_STRING_DECL(kInitialData, "initialData");
-const auto kBytes = BASE_STATIC_STRING(lynx::shell::kHostScriptKeyBytes);
+BASE_STATIC_STRING_DECL(kBytes, "bytes");
 BASE_STATIC_STRING_DECL(kOrigin, "origin");
 BASE_STATIC_STRING_DECL(kWidth, "width");
 BASE_STATIC_STRING_DECL(kHeight, "height");
@@ -115,42 +113,81 @@ class AndroidLynxView final : public lynx::shell::LynxViewRefProxy {
   AndroidLynxView(JNIEnv* env, jobject view, jlong view_id)
       : view_(env, view), view_id_(view_id) {}
 
-  bool DispatchCommand(const std::string& op,
-                       lynx::shell::ViewCommandPayload payload,
-                       CommandCallback callback) override {
-    bool dispatched = false;
-    bool ran = Run([&](JNIEnv* env, jobject view) {
-      auto params = ToJavaBytes(env, payload.params_json);
-      ScopedLocalJavaRef<jbyteArray> binary;
-      if (!payload.binary.empty()) {
-        binary = JNIConvertHelper::ConvertToJNIByteArray(
-            env, payload.binary.data(),
-            static_cast<int32_t>(payload.binary.size()));
+  bool LoadTemplate(
+      lynx::shell::LynxViewRefLoadTemplateRequest request) override {
+    return Run([&](JNIEnv* env, jobject view) {
+      ScopedLocalJavaRef<jbyteArray> bytes;
+      if (request.has_template) {
+        bytes = JNIConvertHelper::ConvertToJNIByteArray(
+            env, request.template_data.data(),
+            static_cast<int32_t>(request.template_data.size()));
       }
-      dispatched = static_cast<bool>(Java_HostScriptViewHooks_dispatchCommand(
-          env, view, view_id_, ToJavaString(env, op).Get(), params.Get(),
-          binary.Get()));
+      Java_HostScriptViewHooks_loadTemplate(
+          env, view, view_id_, bytes.Get(),
+          ToJavaString(env, request.url).Get(),
+          Optional(env, request.initial_data_json).Get(),
+          Optional(env, request.global_props_json).Get(),
+          Optional(env, request.processor_name).Get(), request.read_only);
     });
-    if (ran && dispatched && callback) {
-      callback(std::nullopt, std::nullopt);
-    }
-    return ran && dispatched;
   }
 
-  std::optional<std::string> Query(const std::string& key) const override {
-    if (invalidated_.load()) return std::nullopt;
-    JNIEnv* env = lynx::base::android::AttachCurrentThread();
-    ScopedLocalJavaRef<jobject> view(view_);
-    if (invalidated_.load() || view.IsNull()) return std::nullopt;
-    auto value = Java_HostScriptViewHooks_queryProperty(
-        env, view.Get(), ToJavaString(env, key).Get());
-    if (value.IsNull()) return std::nullopt;
-    return JNIConvertHelper::ConvertToString(env, value.Get());
+  bool LoadSSR(lynx::shell::LynxViewRefSsrRequest request) override {
+    return Ssr(std::move(request), false);
+  }
+
+  bool HydrateSSR(lynx::shell::LynxViewRefSsrRequest request) override {
+    return Ssr(std::move(request), true);
+  }
+
+  bool UpdateMetaData(
+      lynx::shell::LynxViewRefUpdateMetaDataRequest request) override {
+    return Run([&](JNIEnv* env, jobject view) {
+      ScopedLocalJavaRef<jstring> data;
+      ScopedLocalJavaRef<jstring> props;
+      if (request.has_data) data = ToJavaString(env, request.data_json);
+      if (request.has_global_props)
+        props = ToJavaString(env, request.global_props_json);
+      Java_HostScriptViewHooks_updateMetaData(env, view, view_id_, data.Get(),
+                                              props.Get());
+    });
+  }
+
+  bool ReloadTemplate(
+      lynx::shell::LynxViewRefReloadTemplateRequest request) override {
+    return Run([&](JNIEnv* env, jobject view) {
+      Java_HostScriptViewHooks_reloadTemplate(
+          env, view, view_id_, ToJavaString(env, request.data_json).Get(),
+          Optional(env, request.global_props_json).Get());
+    });
+  }
+
+  bool SendGlobalEvent(
+      lynx::shell::LynxViewRefGlobalEventRequest request) override {
+    return Run([&](JNIEnv* env, jobject view) {
+      Java_HostScriptViewHooks_sendGlobalEvent(
+          env, view, view_id_, ToJavaString(env, request.name).Get(),
+          ToJavaString(env, request.params_json).Get());
+    });
+  }
+
+  bool UpdateViewport(
+      lynx::shell::LynxViewRefUpdateViewportRequest request) override {
+    return Run([&](JNIEnv* env, jobject view) {
+      Java_HostScriptViewHooks_updateViewport(env, view, view_id_,
+                                              request.width, request.height,
+                                              request.need_layout);
+    });
   }
 
   void Invalidate() override { invalidated_.store(true); }
 
  private:
+  static ScopedLocalJavaRef<jstring> Optional(JNIEnv* env,
+                                              const std::string& value) {
+    return value.empty() ? ScopedLocalJavaRef<jstring>()
+                         : ToJavaString(env, value);
+  }
+
   template <typename Invoke>
   bool Run(Invoke invoke) {
     JNIEnv* env = lynx::base::android::AttachCurrentThread();
@@ -160,30 +197,26 @@ class AndroidLynxView final : public lynx::shell::LynxViewRefProxy {
     return true;
   }
 
+  bool Ssr(lynx::shell::LynxViewRefSsrRequest request, bool hydrate) {
+    return Run([&](JNIEnv* env, jobject view) {
+      auto bytes = JNIConvertHelper::ConvertToJNIByteArray(
+          env, request.data.data(), static_cast<int32_t>(request.data.size()));
+      Java_HostScriptViewHooks_loadSSR(
+          env, view, view_id_, bytes.Get(),
+          ToJavaString(env, request.url).Get(),
+          Optional(env, request.initial_data_json).Get(), hydrate);
+    });
+  }
+
   ScopedWeakGlobalJavaRef<jobject> view_;
   const jlong view_id_;
   std::atomic<bool> invalidated_{false};
 };
 
-std::string EncodeJsonString(const std::string& value) {
-  rapidjson::StringBuffer buffer;
-  rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
-  writer.String(value.data(), static_cast<rapidjson::SizeType>(value.size()));
-  return {buffer.GetString(), buffer.GetSize()};
-}
-
 // Returns the patch of a UI view event, or nil when nothing changed.
-lynx::lepus::Value DispatchView(
-    InterceptKind kind, lynx::lepus::Value request,
-    std::optional<jlong> view_id = std::nullopt,
-    std::optional<jboolean> from_script = std::nullopt) {
+lynx::lepus::Value DispatchView(InterceptKind kind, lynx::lepus::Value event) {
   auto provider = Interceptor::Current({kind}, Interceptor::Domain::kUI);
   if (!provider) return lynx::lepus::Value();
-  lynx::lepus::Value event(lynx::lepus::Dictionary::Create());
-  if (view_id)
-    event.SetProperty(kViewId, lynx::lepus::Value(std::to_string(*view_id)));
-  if (from_script) event.SetProperty(kOrigin, Origin(*from_script));
-  event.SetProperty(kRequest, std::move(request));
   auto result = provider->Dispatch(kind, event);
   return result.failed ? lynx::lepus::Value() : std::move(result.patch);
 }
@@ -243,11 +276,10 @@ jlong PackMeasureSpecs(jint width, jint height) {
 static void RegisterView(JNIEnv* env, jclass, jlong view_id, jobject view,
                          jstring url) {
   if (!view) return;
-  auto url_value = JNIConvertHelper::ConvertToString(env, url);
   LynxViewRegistry::GetInstance().Register(
       static_cast<lynx::base::LynxEntityId>(view_id),
       std::make_shared<AndroidLynxView>(env, view, view_id),
-      {{lynx::shell::kHostScriptKeyUrl, EncodeJsonString(url_value)}});
+      JNIConvertHelper::ConvertToString(env, url));
 }
 
 static void UnregisterView(JNIEnv*, jclass, jlong view_id) {
@@ -263,8 +295,7 @@ static void UpdateUrl(JNIEnv* env, jclass, jlong view_id, jstring url) {
   auto view = static_cast<lynx::base::LynxEntityId>(view_id);
   auto value = JNIConvertHelper::ConvertToString(env, url);
   Interceptor::UpdateViewUrl(view, value);
-  LynxViewRegistry::GetInstance().SetProperty(
-      view, lynx::shell::kHostScriptKeyUrl, EncodeJsonString(value));
+  LynxViewRegistry::GetInstance().UpdateUrl(view, std::move(value));
 }
 
 static void NotifyView(JNIEnv* env, jclass, jlong view_id, jstring event,
@@ -300,33 +331,31 @@ static jbyteArray DispatchUpdateMetaData(JNIEnv* env, jclass, jlong view_id,
     request.SetProperty(kUpdateData, *reinterpret_cast<Value*>(update_data));
   if (global_props)
     request.SetProperty(kGlobalProps, *reinterpret_cast<Value*>(global_props));
+  Value event(lynx::lepus::Dictionary::Create());
+  event.SetProperty(kViewId, Value(std::to_string(view_id)));
+  event.SetProperty(kOrigin, Origin(from_script));
+  event.SetProperty(kRequest, request);
   return PatchBytes(
-      env, DispatchView(InterceptKind::kUpdateMetaData, std::move(request),
-                        view_id, from_script));
+      env, DispatchView(InterceptKind::kUpdateMetaData, std::move(event)));
 }
 
-static_assert(static_cast<int>(InterceptKind::kLoadTemplate) == 1);
-static_assert(static_cast<int>(InterceptKind::kUpdateMetaData) == 2);
-static_assert(static_cast<int>(InterceptKind::kCreate) == 6);
-
-static jboolean HasHandler(JNIEnv*, jclass, jint kind) {
-  if (kind < 0 || kind >= static_cast<jint>(InterceptKind::kCount)) {
-    return JNI_FALSE;
-  }
-  return Interceptor::IsEnabled() &&
-         Interceptor::Current({static_cast<InterceptKind>(kind)},
+static jboolean HasCreateHandler(JNIEnv*, jclass) {
+  return Interceptor::Current({InterceptKind::kCreate},
                               Interceptor::Domain::kUI) != nullptr;
 }
 
 // The request is the JSON of the effective builder configuration. A View that
 // is not yet constructed has no identity, proxy or page URL.
 static jbyteArray DispatchCreate(JNIEnv* env, jclass, jbyteArray request_json) {
+  using lynx::lepus::Value;
   if (!Interceptor::IsEnabled()) return nullptr;
   auto json = JNIConvertHelper::ConvertToString(env, request_json);
   auto request = lynx::lepus::jsonValueTolepusValue(json.c_str());
   if (!request.IsTable()) return nullptr;
+  Value event(lynx::lepus::Dictionary::Create());
+  event.SetProperty(kRequest, request);
   return PatchBytes(env,
-                    DispatchView(InterceptKind::kCreate, std::move(request)));
+                    DispatchView(InterceptKind::kCreate, std::move(event)));
 }
 
 static jlong DispatchUpdateViewport(JNIEnv*, jclass, jlong view_id, jint width,
@@ -340,8 +369,10 @@ static jlong DispatchUpdateViewport(JNIEnv*, jclass, jlong view_id, jint width,
   Value request(lynx::lepus::Dictionary::Create());
   request.SetProperty(kWidth, Value(width));
   request.SetProperty(kHeight, Value(height));
-  auto patch =
-      DispatchView(InterceptKind::kUpdateViewport, std::move(request), view_id);
+  Value event(lynx::lepus::Dictionary::Create());
+  event.SetProperty(kViewId, Value(std::to_string(view_id)));
+  event.SetProperty(kRequest, request);
+  auto patch = DispatchView(InterceptKind::kUpdateViewport, std::move(event));
   if (!patch.IsTable()) return PackMeasureSpecs(width, height);
   auto next_width = patch.GetProperty(kWidth);
   auto next_height = patch.GetProperty(kHeight);
@@ -370,8 +401,11 @@ static jobjectArray DispatchLoadTemplate(JNIEnv* env, jclass, jlong view_id,
     request.SetProperty(kInitialData, *reinterpret_cast<Value*>(initial_data));
   if (global_props)
     request.SetProperty(kGlobalProps, *reinterpret_cast<Value*>(global_props));
-  auto patch = DispatchView(InterceptKind::kLoadTemplate, std::move(request),
-                            view_id, from_script);
+  Value event(lynx::lepus::Dictionary::Create());
+  event.SetProperty(kViewId, Value(std::to_string(view_id)));
+  event.SetProperty(kOrigin, Origin(from_script));
+  event.SetProperty(kRequest, request);
+  auto patch = DispatchView(InterceptKind::kLoadTemplate, std::move(event));
   if (!patch.IsTable()) return nullptr;
 
   // Report only a replaced source, and move its bytes out of the JSON.
@@ -382,11 +416,9 @@ static jobjectArray DispatchLoadTemplate(JNIEnv* env, jclass, jlong view_id,
       changes.SetProperty(key, value);
       continue;
     }
-    if (value == original_source || !value.IsTable()) continue;
-    auto source_kind = value.GetProperty(kKind);
-    if (!source_kind.IsString()) continue;
+    if (value == original_source) continue;
     Value kind(lynx::lepus::Dictionary::Create());
-    kind.SetProperty(kKind, std::move(source_kind));
+    kind.SetProperty(kKind, value.GetProperty(kKind));
     changes.SetProperty(key, kind);
     bytes = value.GetProperty(kBytes);
   }
@@ -396,7 +428,7 @@ static jobjectArray DispatchLoadTemplate(JNIEnv* env, jclass, jlong view_id,
   env->SetObjectArrayElement(
       result, 0,
       ToJavaBytes(env, lynx::lepus::lepusValueToString(changes)).Get());
-  if (bytes.IsByteArray() && bytes.ByteArray()) {
+  if (bytes.IsByteArray()) {
     auto array = bytes.ByteArray();
     env->SetObjectArrayElement(
         result, 1,
