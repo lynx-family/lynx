@@ -112,6 +112,11 @@ class ScrollEventCallbackManager {
   };
 
  protected:
+  static Value::Map BuildScrollEvent(const FloatPoint& scrolled,
+                                     const FloatPoint& offset,
+                                     const FloatSize& content,
+                                     bool is_dragging);
+
   void HandleScrolled(const FloatPoint& scrolled, const FloatPoint& offset,
                       const BorderStatus& current_status,
                       bool const is_dragging = false);

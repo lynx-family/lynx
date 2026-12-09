@@ -28,6 +28,8 @@
 #include "clay/gfx/style/borders_data.h"
 #include "clay/ui/common/attribute_utils.h"
 #include "clay/ui/common/background_data.h"
+#include "clay/ui/common/painting_order.h"
+#include "clay/ui/common/value_utils.h"
 #include "clay/ui/component/base_view_animation_mutator.h"
 #include "clay/ui/component/component_constants.h"
 #include "clay/ui/component/expose_manager/expose_observer.h"
@@ -187,24 +189,6 @@ const int DEFAULT_PERSPECTIVE_FACTOR = 100;
 const float CAMERA_DISTANCE_NORMALIZATION_MULTIPLIER = 1;
 
 }  // namespace
-
-constexpr std::array<KeywordID, 15> kExposureAttributes = {{
-    KeywordID::kExposureScene,
-    KeywordID::kExposureId,
-    KeywordID::kExposureArea,
-    KeywordID::kEnableExposureUiMargin,
-    KeywordID::kEnableExposureUiClip,
-    KeywordID::kExposureUiMarginLeft,
-    KeywordID::kExposureUiMarginRight,
-    KeywordID::kExposureUiMarginTop,
-    KeywordID::kExposureUiMarginBottom,
-    KeywordID::kExposureScreenMarginLeft,
-    KeywordID::kExposureScreenMarginRight,
-    KeywordID::kExposureScreenMarginTop,
-    KeywordID::kExposureScreenMarginBottom,
-    KeywordID::kUiappear,
-    KeywordID::kUidisappear,
-}};
 
 BaseView::BaseView(std::unique_ptr<RenderObject> render_object,
                    PageView* page_view)
@@ -813,35 +797,36 @@ void BaseView::SetBorderRadius(const FloatSize& left_top,
   OnLayoutChange();
 }
 
-void BaseView::SetBorderRadius(size_t index, const std::vector<Length>& array) {
-  auto& border = render_object()->MutableBorder();
-  if (array.size() == 0 && index == 4) {  // reset all
-    for (size_t i = 0; i < index; i++) {
-      border.SetRadius(i, Length(), Length());
-    }
-
-  } else if (array.size() == 0 && index < 4) {  // reset single
-    border.SetRadius(index, Length(), Length());
-
-  } else if (array.size() == 8 && index == 4) {  // update all
-    for (size_t i = 0; i < index; i++) {
-      Length length_x = array.at(i * 2);
-      Length length_y = array.at(i * 2 + 1);
-      border.SetRadius(i, length_x, length_y);
-    }
-
-  } else if (array.size() == 2 && index < 4) {  // update single
-    Length length_x = array.at(0);
-    Length length_y = array.at(1);
-    border.SetRadius(index, length_x, length_y);
-
-  } else {
+template <typename ReadLength>
+static void ApplyCornerRadii(BaseView& view, size_t index, size_t length_count,
+                             ReadLength read) {
+  auto& border = view.render_object()->MutableBorder();
+  const size_t corners = index == 4 ? 4 : 1;
+  if (index > 4 || (length_count && length_count != 2 * corners)) {
     FML_DCHECK(false);
     return;
   }
+  for (size_t i = 0; i < corners; ++i) {
+    Length x = length_count ? read(2 * i) : Length();
+    Length y = length_count ? read(2 * i + 1) : Length();
+    border.SetRadius(index == 4 ? i : index, x, y);
+  }
+  border.UpdateRadius(view.Width(), view.Height());
+  view.OnBorderChanged(border);
+}
 
-  border.UpdateRadius(width_, height_);
-  OnBorderChanged(border);
+void BaseView::SetBorderRadius(size_t index, const std::vector<Length>& array) {
+  ApplyCornerRadii(*this, index, array.size(),
+                   [&](size_t i) { return array[i]; });
+}
+
+void BaseView::SetCSSBorderRadius(size_t index,
+                                  const clay::Value::Array& array) {
+  const bool paired = array.size() % 2 == 0;
+  FML_DCHECK(paired);
+  ApplyCornerRadii(*this, index, paired ? array.size() / 2 : 0, [&](size_t i) {
+    return ParseLengthValue(array[2 * i], array[2 * i + 1]);
+  });
 }
 
 void BaseView::SetOutline(const OutlineData& outline) {
@@ -2806,9 +2791,8 @@ bool BaseView::ShouldPassEventToNativeAt(const FloatPoint& position) const {
     should_pass = parent_->ShouldPassEventToNativeAt(position);
   }
 
-  const FloatPoint point_by_self = GetPointBySelf(position);
   if (!event_through_active_regions_.empty() &&
-      !HitEventThroughActiveRegions(point_by_self)) {
+      !HitEventThroughActiveRegions(GetPointBySelf(position))) {
     should_pass = !should_pass;
   }
   return should_pass;
@@ -2819,6 +2803,16 @@ bool BaseView::IsPointInsideHitSlop(const FloatPoint& point_by_self) const {
          point_by_self.x() <= width_ + hit_slop_right_ &&
          point_by_self.y() >= -hit_slop_top_ &&
          point_by_self.y() <= height_ + hit_slop_bottom_;
+}
+
+bool BaseView::ClipsHitPoint(const FloatPoint& point) const {
+  if (overflow_ == CSSProperty::OVERFLOW_Y) {
+    return point.x() < -hit_slop_left_ || point.x() > width_ + hit_slop_right_;
+  }
+  if (overflow_ == CSSProperty::OVERFLOW_X) {
+    return point.y() < -hit_slop_top_ || point.y() > height_ + hit_slop_bottom_;
+  }
+  return false;
 }
 
 bool BaseView::AcceptsPointerEvents() const {
@@ -2853,16 +2847,7 @@ bool BaseView::HitTest(const PointerEvent& event, HitTestResult& result) {
     return false;
   }
 
-  // we should consider the case of overflow visible
-  bool clip_x = (GetOverflow() == CSSProperty::OVERFLOW_Y);
-  bool clip_y = (GetOverflow() == CSSProperty::OVERFLOW_X);
-  if (clip_x && (point_by_self.x() < -hit_slop_left_ ||
-                 point_by_self.x() > width_ + hit_slop_right_)) {
-    return false;
-  }
-
-  if (clip_y && (point_by_self.y() < -hit_slop_top_ ||
-                 point_by_self.y() > height_ + hit_slop_bottom_)) {
+  if (ClipsHitPoint(point_by_self)) {
     return false;
   }
 
@@ -3071,14 +3056,7 @@ BaseView* BaseView::GetTopViewToAcceptEvent(const FloatPoint& position,
     return nullptr;
   }
 
-  bool clip_x = (GetOverflow() == CSSProperty::OVERFLOW_Y);
-  bool clip_y = (GetOverflow() == CSSProperty::OVERFLOW_X);
-  if (clip_x && (point_by_self.x() < -hit_slop_left_ ||
-                 point_by_self.x() > width_ + hit_slop_right_)) {
-    return nullptr;
-  }
-  if (clip_y && (point_by_self.y() < -hit_slop_top_ ||
-                 point_by_self.y() > height_ + hit_slop_bottom_)) {
+  if (ClipsHitPoint(point_by_self)) {
     return nullptr;
   }
 
@@ -3329,28 +3307,24 @@ bool BaseView::HandleCommonAttribute(const char* attr,
         if (map.empty()) {
           return true;
         }
-        auto& top = attribute_utils::GetMapItem(map, "top");
-        if (top.IsString()) {
-          hit_slop_top_ = attribute_utils::ToPxWithDisplayMetrics(
-              utils::GetCString(top, ""), page_view());
-        }
-        auto& left = attribute_utils::GetMapItem(map, "left");
-        if (left.IsString()) {
-          hit_slop_left_ = attribute_utils::ToPxWithDisplayMetrics(
-              utils::GetCString(left, ""), page_view());
-        }
-        auto& right = attribute_utils::GetMapItem(map, "right");
-        if (right.IsString()) {
-          hit_slop_right_ = attribute_utils::ToPxWithDisplayMetrics(
-              utils::GetCString(right, ""), page_view());
-        }
-        auto& bottom = attribute_utils::GetMapItem(map, "bottom");
-        if (bottom.IsString()) {
-          hit_slop_bottom_ = attribute_utils::ToPxWithDisplayMetrics(
-              utils::GetCString(bottom, ""), page_view());
+        struct Edge {
+          const char* name;
+          float BaseView::*value;
+        };
+        static constexpr Edge kEdges[] = {
+            {"top", &BaseView::hit_slop_top_},
+            {"left", &BaseView::hit_slop_left_},
+            {"right", &BaseView::hit_slop_right_},
+            {"bottom", &BaseView::hit_slop_bottom_}};
+        for (const auto& edge : kEdges) {
+          const auto& length = attribute_utils::GetMapItem(map, edge.name);
+          if (length.IsString()) {
+            this->*edge.value = attribute_utils::ToPxWithDisplayMetrics(
+                length.GetString(), page_view());
+          }
         }
       } else if (value.IsString()) {
-        std::string value_with_unit = attribute_utils::GetCString(value, "");
+        const std::string& value_with_unit = value.GetString();
         float slop_value = attribute_utils::ToPxWithDisplayMetrics(
             value_with_unit, page_view());
         hit_slop_top_ = slop_value;
@@ -3365,7 +3339,7 @@ bool BaseView::HandleCommonAttribute(const char* attr,
         return true;
       }
       // Handle exposure properties
-      if (UpdateExposeAttrs(attr, value)) {
+      if (UpdateExposeAttrs(kw, value)) {
         return true;
       }
       FML_DLOG(ERROR) << "Setting attribute " << attr
@@ -3393,11 +3367,26 @@ void BaseView::NotifyBgImageLoadStatus(bool success, clay::Value::Map params) {
   }
 }
 
-bool BaseView::UpdateExposeAttrs(const char* attr, const clay::Value& value) {
-  auto kw = GetKeywordID(attr);
-  if (std::find(kExposureAttributes.begin(), kExposureAttributes.end(), kw) ==
-      kExposureAttributes.end()) {
-    return false;
+bool BaseView::UpdateExposeAttrs(KeywordID kw, const clay::Value& value) {
+  switch (kw) {
+    case KeywordID::kExposureScene:
+    case KeywordID::kExposureId:
+    case KeywordID::kExposureArea:
+    case KeywordID::kEnableExposureUiMargin:
+    case KeywordID::kEnableExposureUiClip:
+    case KeywordID::kExposureUiMarginLeft:
+    case KeywordID::kExposureUiMarginRight:
+    case KeywordID::kExposureUiMarginTop:
+    case KeywordID::kExposureUiMarginBottom:
+    case KeywordID::kExposureScreenMarginLeft:
+    case KeywordID::kExposureScreenMarginRight:
+    case KeywordID::kExposureScreenMarginTop:
+    case KeywordID::kExposureScreenMarginBottom:
+    case KeywordID::kUiappear:
+    case KeywordID::kUidisappear:
+      break;
+    default:
+      return false;
   }
   auto* manager = page_view_->intersection_observer_manager();
   if (manager) {
@@ -3408,7 +3397,7 @@ bool BaseView::UpdateExposeAttrs(const char* attr, const clay::Value& value) {
       newAddedObserver = observer.get();
       manager->AddObserver(std::move(observer));
     }
-    auto result = manager->UpdateExposeData(attr, value, this);
+    auto result = manager->UpdateExposeData(kw, value, this);
     if (result) {
       has_intersection_observer_ = true;
     } else if (newAddedObserver) {
@@ -3430,7 +3419,7 @@ void BaseView::AddEventCallback(const char* event_c) {
     enable_layout_change_event_ = true;
   } else {
     // Handle exposure properties
-    if (UpdateExposeAttrs(event_c, {})) {
+    if (UpdateExposeAttrs(GetKeywordID(event_c), {})) {
       return;
     }
   }
@@ -4317,10 +4306,32 @@ SemanticsOwner* BaseView::GetSemanticsOwner() const {
 #endif
 
 void BaseView::VisitChildren(const std::function<void(BaseView*)>& visitor) {
-  std::vector<BaseView*> children_copy(children_.begin(), children_.end());
-  for (auto* child : children_copy) {
-    visitor(child);
-    child->VisitChildren(visitor);
+  VisitDescendants(visitor);
+}
+
+void BaseView::VisitDescendantsImpl(const void* context,
+                                    void (*visit)(const void*, BaseView*)) {
+  if (children_.empty()) {
+    return;
+  }
+  std::vector<BaseView*> pending;
+  pending.reserve(children_.size() - 1);
+  BaseView* node = this;
+  for (;;) {
+    const auto& children = node->children_;
+    if (!children.empty()) {
+      // Save the siblings in reverse order before the visitor can change them.
+      for (size_t i = children.size(); i > 1; --i) {
+        pending.push_back(children[i - 1]);
+      }
+      node = children.front();
+    } else if (!pending.empty()) {
+      node = pending.back();
+      pending.pop_back();
+    } else {
+      break;
+    }
+    visit(context, node);
   }
 }
 
@@ -4342,16 +4353,7 @@ void BaseView::RebuildSortedChildrenIfNeeded() {
     return;
   }
 
-  std::stable_sort(
-      sorted_children_.begin(), sorted_children_.end(),
-      [](BaseView* node1, BaseView* node2) {
-        if (node1->GetTranslateZ() < node2->GetTranslateZ()) {
-          return true;
-        } else if (node1->GetTranslateZ() == node2->GetTranslateZ()) {
-          return node1->GetPaintingOrder() < node2->GetPaintingOrder();
-        }
-        return false;
-      });
+  painting_order::Sort(sorted_children_);
 }
 
 float BaseView::FromLogical(float value) const {
@@ -4380,7 +4382,8 @@ void BaseView::UpdateInlineImageInfo() {
 }
 
 void BaseView::DecodeImagesRecursively() {
-  VisitChildren([](BaseView* view) { view->render_object()->DecodeImages(); });
+  VisitDescendants(
+      [](BaseView* view) { view->render_object()->DecodeImages(); });
 }
 
 }  // namespace clay

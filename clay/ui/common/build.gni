@@ -25,6 +25,7 @@ ui_common_sources = [
   "measure_constraint.h",
   "overlay_manager.cc",
   "overlay_manager.h",
+  "painting_order.h",
   "render_settings.cc",
   "render_settings.h",
   "text_input_type_traits.h",

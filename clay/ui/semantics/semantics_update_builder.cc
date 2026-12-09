@@ -28,7 +28,7 @@ void SemanticsUpdateBuilder::UpdateNode(
     const std::vector<std::string>& accessibility_elements,
     const Transform& transform,
     const std::vector<int>& children_in_hittest_order) {
-  SemanticsUpdateNode node;
+  auto& node = nodes_[id];
   node.id = id;
   node.actions = actions;
   node.flags = flags;
@@ -42,8 +42,6 @@ void SemanticsUpdateBuilder::UpdateNode(
   node.accessibility_elements = ConvertFromUtf8Vector(accessibility_elements);
   node.transform = transform.matrix();
   node.children_in_hittest_order = children_in_hittest_order;
-
-  nodes_[id] = node;
 }
 
 }  // namespace clay

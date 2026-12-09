@@ -4,6 +4,7 @@
 
 #include "clay/ui/semantics/semantics_node.h"
 
+#include <utility>
 #include <vector>
 
 #include "clay/fml/logging.h"
@@ -25,10 +26,10 @@ void SemanticsNode::MarkDirty() {
   }
   dirty_ = true;
   if (Attached()) {
-    fml::RefPtr<SemanticsNode> node = owner_->nodes_[id_];
-    FML_DCHECK(node);
+    fml::RefPtr<SemanticsNode> node(this);
+    FML_DCHECK(owner_->nodes_.at(id_).get() == this);
     FML_DCHECK(owner_->dirty_nodes_.find(node) == owner_->dirty_nodes_.end());
-    owner_->dirty_nodes_.insert(node);
+    owner_->dirty_nodes_.insert(std::move(node));
   }
 }
 
@@ -48,11 +49,11 @@ void SemanticsNode::Attach(SemanticsOwner* owner) {
 
 void SemanticsNode::Detach() {
   FML_DCHECK(owner_ && owner_->nodes_.find(id_) != owner_->nodes_.end());
-  fml::RefPtr<SemanticsNode> node = owner_->nodes_[id_];
+  fml::RefPtr<SemanticsNode> node(this);
   FML_DCHECK(owner_ && owner_->detached_nodes_.find(node) ==
                            owner_->detached_nodes_.end());
   owner_->nodes_.erase(id_);
-  owner_->detached_nodes_.insert(node);
+  owner_->detached_nodes_.insert(std::move(node));
   owner_ = nullptr;
 
   if (!children_.empty()) {

@@ -4,8 +4,7 @@
 
 #include "clay/ui/component/scrollbar/scrollbar_wrapper.h"
 
-#include <algorithm>
-#include <array>
+#include <cmath>
 #include <limits>
 #include <string>
 #include <utility>
@@ -21,17 +20,22 @@ const double kDefaultScrollbarWidth = 12;  // in logical pixels
 
 namespace {
 
-constexpr std::array<KeywordID, 9> kProxyAttributes = {{
-    KeywordID::kScrollBarThumbWidth,
-    KeywordID::kScrollBarThumbMinLength,
-    KeywordID::kScrollBarThumbRadius,
-    KeywordID::kScrollBarThumbColor,
-    KeywordID::kScrollBarThumbActiveColor,
-    KeywordID::kScrollBarThumbHoverColor,
-    KeywordID::kScrollBarTrackColor,
-    KeywordID::kScrollBarAutoHide,
-    KeywordID::kScrollBarAutoHideDelay,
-}};
+bool IsProxyAttribute(KeywordID kw) {
+  switch (kw) {
+    case KeywordID::kScrollBarThumbWidth:
+    case KeywordID::kScrollBarThumbMinLength:
+    case KeywordID::kScrollBarThumbRadius:
+    case KeywordID::kScrollBarThumbColor:
+    case KeywordID::kScrollBarThumbActiveColor:
+    case KeywordID::kScrollBarThumbHoverColor:
+    case KeywordID::kScrollBarTrackColor:
+    case KeywordID::kScrollBarAutoHide:
+    case KeywordID::kScrollBarAutoHideDelay:
+      return true;
+    default:
+      return false;
+  }
+}
 
 inline bool NearlyZeroFloat(float value) {
   return std::abs(value) < std::numeric_limits<float>::epsilon();
@@ -88,9 +92,12 @@ void ScrollbarWrapper::OnDestroy() {
 
 void ScrollbarWrapper::SetAttribute(const char* attr_c,
                                     const clay::Value& value) {
-  auto kw = GetKeywordID(attr_c);
-  if (std::find(kProxyAttributes.begin(), kProxyAttributes.end(), kw) !=
-      kProxyAttributes.end()) {
+  SetScrollbarAttribute(GetKeywordID(attr_c), attr_c, value);
+}
+
+void ScrollbarWrapper::SetScrollbarAttribute(KeywordID kw, const char* attr_c,
+                                             const clay::Value& value) {
+  if (IsProxyAttribute(kw)) {
     scrollbar_->SetAttribute(attr_c, value);
   } else if (kw == KeywordID::kScrollBarWidth) {
     scrollbar_width_ = FromLogical(attribute_utils::GetNum(value));
@@ -171,16 +178,16 @@ void ScrollbarWrapper::SetBorder(const BordersData& data) {
 
 void ScrollbarWrapper::SetBorderStyle(std::vector<Side> sides,
                                       std::vector<BorderStyleType> styles) {
-  view_->SetBorderStyle(sides, styles);
+  view_->SetBorderStyle(std::move(sides), std::move(styles));
 }
 void ScrollbarWrapper::SetBorderWidth(std::vector<Side> sides,
                                       std::vector<float> widths) {
-  view_->SetBorderWidth(sides, widths);
+  view_->SetBorderWidth(std::move(sides), std::move(widths));
 }
 
 void ScrollbarWrapper::SetBorderColor(std::vector<Side> sides,
                                       std::vector<uint32_t> colors) {
-  view_->SetBorderColor(sides, colors);
+  view_->SetBorderColor(std::move(sides), std::move(colors));
 }
 
 void ScrollbarWrapper::SetBorderRadius(const FloatSize& left_top,

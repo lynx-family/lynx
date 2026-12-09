@@ -30,11 +30,16 @@ LYNX_UI_METHOD_BEGIN(ScrollCoordinator) {
 }
 LYNX_UI_METHOD_END(ScrollCoordinator);
 
-constexpr std::array<KeywordID, 3> kProxyAttributes = {{
-    KeywordID::kHeaderOverSlot,
-    KeywordID::kScrollEnable,
-    KeywordID::kGranularity,
-}};
+bool IsProxyAttribute(KeywordID kw) {
+  switch (kw) {
+    case KeywordID::kHeaderOverSlot:
+    case KeywordID::kScrollEnable:
+    case KeywordID::kGranularity:
+      return true;
+    default:
+      return false;
+  }
+}
 
 constexpr std::array<std::string_view, 1> kProxyEvents = {{
     "offset",
@@ -143,8 +148,7 @@ float ScrollCoordinator::ScrollY() {
 void ScrollCoordinator::SetAttribute(const char* attr_c,
                                      const clay::Value& value) {
   auto kw = GetKeywordID(attr_c);
-  if (std::find(kProxyAttributes.begin(), kProxyAttributes.end(), kw) !=
-      kProxyAttributes.end()) {
+  if (IsProxyAttribute(kw)) {
     scroll_view_->SetAttribute(attr_c, value);
   } else {
     BaseView::SetAttribute(attr_c, value);
