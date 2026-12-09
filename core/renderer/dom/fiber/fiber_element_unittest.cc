@@ -1377,6 +1377,51 @@ TEST_P(ShadowStyleScopeTest, CombinatorsAndInvalidationStopAtHosts) {
   }
 }
 
+TEST_P(ShadowStyleScopeTest, ClassChangesRestyleMatchingSiblingsWithinScope) {
+  for (bool new_styling : {false, true}) {
+    SCOPED_TRACE(new_styling);
+    StartPage(new_styling);
+    auto host = AddView(page.get(), "host");
+    AddView(host.get(), "marker", "marker");
+    auto direct = AddView(host.get(), "direct", "direct");
+    auto later = AddView(host.get(), "later", "later");
+    auto other_host = AddView(page.get(), "otherHost");
+    AddView(other_host.get(), "otherMarker", "marker");
+    auto other_direct = AddView(other_host.get(), "otherDirect", "direct");
+    auto other_later = AddView(other_host.get(), "otherLater", "later");
+    Eval("__AttachShadowRoot(host); __AttachShadowRoot(otherHost)");
+    ASSERT_TRUE(Eval(R"JS(
+      const siblingRules = [
+        '.marker + .direct { opacity: 0.3; } .marker ~ .later { opacity: 0.4; }'
+      ];
+      __ReplaceStyleSheets(host, siblingRules) &&
+        __ReplaceStyleSheets(otherHost, siblingRules)
+    )JS")
+                    .Bool());
+    page->FlushActionsAsRoot();
+    ASSERT_FLOAT_EQ(direct->computed_css_style()->GetOpacity(), 0.3);
+    ASSERT_FLOAT_EQ(later->computed_css_style()->GetOpacity(), 0.4);
+
+    Eval("__SetClasses(marker, 'other')");
+    EXPECT_FALSE(other_direct->StyleDirty());
+    EXPECT_FALSE(other_later->StyleDirty());
+    page->FlushActionsAsRoot();
+    EXPECT_FLOAT_EQ(direct->computed_css_style()->GetOpacity(), 1);
+    EXPECT_FLOAT_EQ(later->computed_css_style()->GetOpacity(), 1);
+    EXPECT_FLOAT_EQ(other_direct->computed_css_style()->GetOpacity(), 0.3);
+    EXPECT_FLOAT_EQ(other_later->computed_css_style()->GetOpacity(), 0.4);
+
+    Eval("__SetClasses(marker, 'marker')");
+    EXPECT_FALSE(other_direct->StyleDirty());
+    EXPECT_FALSE(other_later->StyleDirty());
+    page->FlushActionsAsRoot();
+    EXPECT_FLOAT_EQ(direct->computed_css_style()->GetOpacity(), 0.3);
+    EXPECT_FLOAT_EQ(later->computed_css_style()->GetOpacity(), 0.4);
+    EXPECT_FLOAT_EQ(other_direct->computed_css_style()->GetOpacity(), 0.3);
+    EXPECT_FLOAT_EQ(other_later->computed_css_style()->GetOpacity(), 0.4);
+  }
+}
+
 TEST_P(ShadowStyleScopeTest, CompiledMediaRuleReevaluatesOnViewportChanges) {
   for (bool new_styling : {false, true}) {
     SCOPED_TRACE(new_styling);

@@ -3455,6 +3455,7 @@ void Element::FlushActions() {
 
   // Step III: recursively call FlushActions for each child
   for (const auto &child : scoped_children_) {
+    child->InvalidateFollowingSiblingsIfNeeded();
     if (NeedPropagateInheritedDirtyFlag(false)) {
       child->MarkDirtyLite(kDirtyPropagateInherited);
     }
@@ -5385,7 +5386,8 @@ bool Element::InvalidatePseudoStatus(
       }
       needs_resolve |= InvalidateChildren(invalidation_set, true);
     }
-    return needs_resolve || host_invalidated;
+    return InvalidateFollowingSiblings(invalidation_lists.siblings) ||
+           needs_resolve || host_invalidated;
   }
 
   if (!css_fragment || css_fragment->pseudo_map().empty()) {
@@ -5576,10 +5578,10 @@ bool Element::CheckHasInvalidationForId(const std::string &old_id,
   if (!css_fragment || !css_fragment->enable_css_invalidation()) {
     return false;
   }
-  auto old_size = invalidation_lists_.descendants.size();
+  auto old_size = invalidation_lists_.size();
   CSSFragment::CollectIdChangedInvalidation(css_fragment, invalidation_lists_,
                                             old_id, new_id);
-  return invalidation_lists_.descendants.size() != old_size;
+  return invalidation_lists_.size() != old_size;
 }
 
 bool Element::CheckHasInvalidationForClass(const ClassList &old_classes,
@@ -5589,10 +5591,43 @@ bool Element::CheckHasInvalidationForClass(const ClassList &old_classes,
   if (!css_fragment || !css_fragment->enable_css_invalidation()) {
     return false;
   }
-  auto old_size = invalidation_lists_.descendants.size();
+  auto old_size = invalidation_lists_.size();
   CSSFragment::CollectClassChangedInvalidation(
       css_fragment, invalidation_lists_, old_classes, new_classes);
-  return invalidation_lists_.descendants.size() != old_size;
+  return invalidation_lists_.size() != old_size;
+}
+
+bool Element::InvalidateFollowingSiblings(
+    const css::InvalidationSetVector &sets) {
+  if (sets.empty() || !parent_) return false;
+  const auto &siblings = parent_->children();
+  auto index = parent_->IndexOf(this);
+  if (index < 0) return false;
+  const size_t start = static_cast<size_t>(index) + 1;
+  bool invalidated = false;
+  for (auto *set : sets) {
+    for (size_t i = start;
+         i < siblings.size() && i - start < set->MaxSiblings(); ++i) {
+      auto *sibling = siblings[i].get();
+      if (!sibling->is_raw_text() && sibling->data_model() &&
+          set->InvalidatesElement(*sibling->data_model())) {
+        sibling->MarkStyleDirty();
+        invalidated = true;
+      }
+      if (set->InvalidatesSiblingDescendants()) {
+        invalidated |= sibling->InvalidateChildren(set, true);
+      }
+    }
+  }
+  return invalidated;
+}
+
+void Element::InvalidateFollowingSiblingsIfNeeded() {
+  if (invalidation_lists_.siblings.empty()) return;
+  // Run from the parent's child loop, before a following sibling can be
+  // skipped as clean or scheduled on a parallel styling worker.
+  InvalidateFollowingSiblings(invalidation_lists_.siblings);
+  invalidation_lists_.siblings.clear_and_shrink();
 }
 
 bool Element::InvalidateChildren(css::InvalidationSet *invalidation_set,

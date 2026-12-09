@@ -43,6 +43,10 @@ class InvalidationSetFeature {
   }
   size_t Size() const { return classes.size() + ids.size() + tag_names.size(); }
 
+  // Path from the current compound to the subject of the selector.
+  unsigned sibling_distance = 0;
+  bool crosses_child = false;
+
   base::InlineVector<std::string, 4> classes;
   base::InlineVector<std::string, 2> ids;
   base::InlineVector<std::string, 2> tag_names;

@@ -3782,6 +3782,7 @@ void Element::InvalidateStyleSheet(
   // Inspector-only nodes have no style data to invalidate.
   if (!data_model()) return;
   invalidation_lists_.descendants.clear_and_shrink();
+  invalidation_lists_.siblings.clear_and_shrink();
   ResetStyleSheet();
   InvalidateMatchedStyle();
   InvalidateReferencedKeyframes(GetStyleScopeHost(), changed_keyframes);
