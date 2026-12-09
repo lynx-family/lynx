@@ -354,7 +354,10 @@ void BTSRuntime::ReadCoreJS(
     delete js_core_source_;
     static constexpr const char* core_js_name = "assets://lynx_core.js";
     js_core_source_ = new std::string(delegate_->LoadJSSource(core_js_name));
-    DCHECK(js_core_source_->length() > 0);
+    if (js_core_source_->empty()) {
+      LOGE(log_context_ << "Empty core script: " << core_js_name);
+      return;
+    }
     delegate_->OnCoreJSUpdated(*js_core_source_);
   }
   ret.emplace_back(
