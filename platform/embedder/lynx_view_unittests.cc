@@ -956,8 +956,8 @@ TEST_F(LynxViewTest, LoadsBundleAndRendersFirstScreen) {
   EXPECT_FLOAT_EQ(painting->nodes.at(child_id).width, 125);
 
   auto* view = view_->Impl();
-  auto props =
-      std::make_shared<lynx::pub::LynxTemplateData>(R"({"retained":true})");
+  auto props = std::make_shared<lynx::pub::LynxTemplateData>(
+      R"({"retained":true,"theme":{"color":"red","fontSize":14}})");
   view_->ReloadTemplate(replacement, props);
   view_->ReloadTemplate(replacement, nullptr);
   lynx_value null_value{};
@@ -968,14 +968,18 @@ TEST_F(LynxViewTest, LoadsBundleAndRendersFirstScreen) {
   lynx_template_data_release(null_props);
 
   auto update = std::make_shared<lynx::pub::LynxUpdateMeta>();
-  update->SetGlobalProps(
-      std::make_shared<lynx::pub::LynxTemplateData>(R"({"updated":true})"));
+  update->SetGlobalProps(std::make_shared<lynx::pub::LynxTemplateData>(
+      R"({"updated":true,"theme":{"color":"blue"}})"));
   view_->UpdateData(update);
   lynx::fml::MessageLoop::GetCurrent().RunExpiredTasksNow();
   const auto cached_props = view->global_props->GetValue();
   EXPECT_TRUE(cached_props.GetProperty(lynx::base::String("retained")).Bool());
   EXPECT_TRUE(cached_props.GetProperty(lynx::base::String("updated")).Bool());
   EXPECT_FALSE(cached_props.Contains(lynx::base::String("previous")));
+  const auto theme = cached_props.GetProperty(lynx::base::String("theme"));
+  ASSERT_TRUE(theme.IsTable());
+  EXPECT_EQ(theme.GetProperty(lynx::base::String("color")).StdString(), "blue");
+  EXPECT_FALSE(theme.Contains(lynx::base::String("fontSize")));
 
   view_->ReloadTemplate(replacement,
                         std::make_shared<lynx::pub::LynxTemplateData>("{}"));

@@ -119,29 +119,6 @@ class LynxViewEventSimulationTargetImpl final
   lynx_view_t* view_;
 };
 
-std::shared_ptr<lynx::tasm::TemplateData> MergeGlobalProps(
-    const std::shared_ptr<lynx::tasm::TemplateData>& old_global_props,
-    const std::shared_ptr<lynx::tasm::TemplateData>& new_global_props) {
-  if (!new_global_props) {
-    return old_global_props;
-  }
-
-  auto merged_global_props = std::make_shared<lynx::tasm::TemplateData>(
-      old_global_props
-          ? lynx::lepus::Value::Clone(old_global_props->GetValue())
-          : lynx::lepus::Value::Clone(new_global_props->GetValue()),
-      old_global_props ? old_global_props->IsReadOnly()
-                       : new_global_props->IsReadOnly(),
-      old_global_props ? old_global_props->PreprocessorName()
-                       : new_global_props->PreprocessorName());
-  if (!old_global_props) {
-    return merged_global_props;
-  }
-  lynx::tasm::LynxViewDataManager::UpdateData(merged_global_props->value(),
-                                              new_global_props->GetValue());
-  return merged_global_props;
-}
-
 }  // namespace
 
 LYNX_EXTERN_C lynx_view_t* lynx_view_create(lynx_view_builder_t* builder,
@@ -528,17 +505,23 @@ LYNX_EXTERN_C void lynx_view_load_lynx_ml(lynx_view_t* view, const char* source,
 
 LYNX_EXTERN_C void lynx_view_update_data(lynx_view_t* view,
                                          lynx_update_meta_t* update_meta) {
-  if (!update_meta->update_data && !update_meta->global_props) {
+  const auto& updated_props = update_meta->global_props;
+  lynx::lepus::Value global_props;
+  if (updated_props && updated_props->GetValue().IsTable()) {
+    global_props = lynx::lepus::Value(lynx::lepus::Dictionary::Create());
+    if (view->global_props) {
+      lynx::tasm::LynxViewDataManager::MergeData(
+          global_props, view->global_props->GetValue());
+    }
+    lynx::tasm::LynxViewDataManager::MergeData(global_props,
+                                               updated_props->GetValue());
+    view->global_props =
+        std::make_shared<lynx::tasm::TemplateData>(global_props, false);
+  } else if (!update_meta->update_data) {
     return;
   }
-  if (update_meta->global_props) {
-    view->global_props =
-        MergeGlobalProps(view->global_props, update_meta->global_props);
-  }
-  view->lynx_template_renderer->UpdateMetaData(
-      update_meta->update_data, update_meta->global_props
-                                    ? view->global_props->GetValue()
-                                    : lynx::lepus::Value());
+  view->lynx_template_renderer->UpdateMetaData(update_meta->update_data,
+                                               global_props);
 }
 
 LYNX_EXTERN_C void lynx_view_reset_data(lynx_view_t* view,
