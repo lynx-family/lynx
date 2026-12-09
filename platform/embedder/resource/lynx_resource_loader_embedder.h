@@ -5,6 +5,7 @@
 #define PLATFORM_EMBEDDER_RESOURCE_LYNX_RESOURCE_LOADER_EMBEDDER_H_
 
 #include <memory>
+#include <string>
 #include <utility>
 
 #include "core/public/lynx_resource_loader.h"
@@ -21,6 +22,13 @@ class LynxResourceLoaderEmbedder : public pub::LynxResourceLoader {
 
   void SetResourceFetcherHolder(
       std::shared_ptr<LynxResourceFetcherHolder> resource_fetcher_holder);
+
+  std::string ShouldRedirectUrl(
+      const pub::LynxResourceRequest& request) override;
+  void ShouldRedirectUrlAsync(
+      const pub::LynxResourceRequest& request,
+      base::MoveOnlyClosure<void, pub::LynxPathResponse&> path_callback)
+      override;
 
  protected:
   void LoadResourceInternal(

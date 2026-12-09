@@ -7,6 +7,8 @@
 #include <vector>
 
 #include "base/include/byte_utils.h"
+#include "core/base/threading/task_runner_manufactor.h"
+#include "platform/embedder/public/capi/lynx_memory_capi.h"
 
 namespace {
 static lynx_resource_type_e ConvertResourceType(
@@ -51,6 +53,35 @@ namespace embedder {
 void LynxResourceLoaderEmbedder::SetResourceFetcherHolder(
     std::shared_ptr<LynxResourceFetcherHolder> holder) {
   resource_fetcher_holder_ = std::move(holder);
+}
+
+std::string LynxResourceLoaderEmbedder::ShouldRedirectUrl(
+    const pub::LynxResourceRequest& request) {
+  if (!resource_fetcher_holder_) {
+    return request.url;
+  }
+  char* redirected = lynx_generic_resource_fetcher_intercept(
+      resource_fetcher_holder_->GenericFetcher(), request.url.c_str(), false);
+  if (!redirected) {
+    return request.url;
+  }
+  std::string url = *redirected ? redirected : request.url;
+  lynx_free(redirected);
+  return url;
+}
+
+void LynxResourceLoaderEmbedder::ShouldRedirectUrlAsync(
+    const pub::LynxResourceRequest& request,
+    base::MoveOnlyClosure<void, pub::LynxPathResponse&> path_callback) {
+  base::UIThread::GetRunner()->PostTask(
+      [weak_loader = weak_from_this(), request,
+       callback = std::move(path_callback)]() mutable {
+        auto loader = weak_loader.lock();
+        pub::LynxPathResponse response{
+            .path = loader ? loader->ShouldRedirectUrl(request) : request.url,
+            .err_code = loader ? 0 : -1};
+        callback(response);
+      });
 }
 
 void LynxResourceLoaderEmbedder::LoadResourceInternal(
