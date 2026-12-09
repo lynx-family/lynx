@@ -5,12 +5,16 @@
 import { LynxModule } from '../jsbridge/LynxModule';
 import { AsyncCallback, BusinessError } from '@ohos.base';
 import { LynxGenericResourceFetcher } from '../provider/LynxGenericResourceFetcher';
-import { LynxResourceRequest, LynxResourceType } from '../provider/LynxResourceRequest';
+import { LynxResourceAsyncMode, LynxResourceRequest, LynxResourceType } from '../provider/LynxResourceRequest';
 import { LynxSubErrorCode } from '../tasm/gen/LynxSubErrorCode';
 import { LLog } from '../base/LLog';
 import { LynxContext } from '../tasm/LynxContext';
 
 const TAG = 'LynxResourceModule';
+
+interface ReadBytesOptions {
+  sync?: boolean;
+}
 
 export interface ResourcePrefetchParams {
   // for image, optional parameter, indicates the priority of the image.
@@ -66,6 +70,37 @@ export class LynxResourceModule extends LynxModule {
   private static readonly VIDEO_TYPE = 'video';
   private static readonly AUDIO_TYPE = 'audio';
   private static readonly FONT_TYPE = 'font';
+
+  readBytes(uri: string | null, options: ReadBytesOptions | null,
+    callback?: (data: ArrayBuffer | null) => void): void {
+    if (typeof callback !== 'function') {
+      return;
+    }
+    const fetcher = this.context.getGenericResourceFetcher();
+    if (typeof uri !== 'string' || uri.length === 0 || fetcher === undefined) {
+      callback(null);
+      return;
+    }
+
+    const request = new LynxResourceRequest(uri, LynxResourceType.LYNX_RESOURCE_TYPE_GENERIC, this.context);
+    request.mode = options?.sync === true ? LynxResourceAsyncMode.EXACTLY_SYNC : LynxResourceAsyncMode.EXACTLY_ASYNC;
+
+    let completed = false;
+    const complete = (data: ArrayBuffer | null): void => {
+      if (completed) {
+        return;
+      }
+      completed = true;
+      callback(data);
+    };
+    try {
+      fetcher.fetchResource(request, (error: BusinessError, data: ArrayBuffer) => {
+        complete(error ? null : (data ?? null));
+      });
+    } catch (error) {
+      complete(null);
+    }
+  }
 
   requestResourcePrefetch(data: ResourcePrefetchData, callback: (res: ResourcePrefetchCallback) => void,
     config?: ResourcePrefetchConfig): void {
