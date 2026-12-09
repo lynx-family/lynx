@@ -64,6 +64,10 @@ if (is_win) {
   }
 }
 
+# Explicit macOS JSC builds use wasm3, including the optional QuickJS debugger.
+use_primjs_jsc_wasm = is_mac && target_os == "mac" && jsengine_type == "jsc" &&
+                      !is_oliver_node_lynx
+
 if (enable_lite) {
   # these args are up to enable_lite arg
   enable_just_lepusng = !enable_lite_keep_lepus_vm

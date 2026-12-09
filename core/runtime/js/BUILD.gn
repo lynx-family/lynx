@@ -110,6 +110,12 @@ lynx_core_source_set("js") {
     "//third_party/modp_b64",
   ]
 
+  if (use_primjs_jsc_wasm) {
+    sources -= rebase_path([ "jsi/jsc/jsc_wasm_default.cc" ])
+    sources += [ "jsi/jsc/jsc_wasm_primjs.cc" ]
+    deps += [ "../../../third_party/quickjs:jsc_wasm" ]
+  }
+
   if (is_android || is_ios || is_win || is_mac || enable_unittests) {
     deps += [ "../profile/v8:v8_profile" ]
   }

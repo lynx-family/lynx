@@ -50,9 +50,6 @@ LEPUSRuntime* QuickjsContextWrapper::getRuntime() const {
 LEPUSContext* QuickjsContextWrapper::getContext() const { return ctx_; }
 
 // static
-RegisterWasmFuncType QuickjsContextWrapper::register_wasm_func_ = [](void*,
-                                                                     void*) {};
-// static
 RegisterWasmFuncType& QuickjsContextWrapper::RegisterWasmFunc() {
   static RegisterWasmFuncType RegisterWebAssembly = register_wasm_func_;
   return RegisterWebAssembly;

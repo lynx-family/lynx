@@ -20,6 +20,7 @@ lynx_jsi_quickjs_sources = [
   "quickjs_runtime.h",
   "quickjs_runtime_wrapper.cc",
   "quickjs_runtime_wrapper.h",
+  "quickjs_wasm_default.cc",
 ]
 
 lynx_jsi_quickjs_sources_path =

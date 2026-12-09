@@ -77,12 +77,22 @@ bundle_data("lynx_core_dev_js") {
   public_deps = [ ":lynx_core" ]
 }
 
+if (use_primjs_jsc_wasm) {
+  bundle_data("wasm3_notice") {
+    sources = [ "../../../third_party/quickjs/src/third_party/wasm3/LICENSE" ]
+    outputs = [ "{{bundle_resources_dir}}/licenses/wasm3/LICENSE" ]
+  }
+}
+
 darwin_general_bundle("lynx_resources_bundle") {
   bundle_identifier = "com.lynx.LynxResources"
   info_plist = "Resource/Info.plist"
   deployment_target = mac_deployment_target
   output_name = "resource_bundles/LynxResources"
   public_deps = [ ":lynx_core_js" ]
+  if (use_primjs_jsc_wasm) {
+    public_deps += [ ":wasm3_notice" ]
+  }
 }
 
 darwin_general_bundle("lynx_debug_resources_bundle") {
