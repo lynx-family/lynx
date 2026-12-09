@@ -12,6 +12,7 @@
 
 #include "base/include/log/logging.h"
 #include "base/include/timer/time_utils.h"
+#include "clay/common/service/service_manager.h"
 #include "clay/lynx_adaptor/native_module/lynx_module_factory.h"
 #include "clay/lynx_adaptor/native_view_service_embedder.h"
 #include "clay/lynx_adaptor/resource_loader_embedder.h"
@@ -20,6 +21,7 @@
 #if defined(OS_LINUX)
 #include "clay/shell/common/services/error_reporting_service.h"
 #endif
+#include "clay/shell/common/services/instrumentation_service.h"
 #include "clay/ui/component/page_view.h"
 #include "clay/ui/component/view_context.h"
 #include "clay/ui/event/key_codes.h"
@@ -38,7 +40,8 @@ std::unique_ptr<LynxUIRenderer> LynxUIRenderer::CreateWindowlessUIRenderer(
 }
 
 LynxUIRendererWindowless::LynxUIRendererWindowless(lynx_view_builder_t* builder)
-    : LynxUIRenderer(builder) {
+    : LynxUIRenderer(builder),
+      frame_timing_listener_(std::make_shared<FrameTimingListenerImpl>()) {
 #if !defined(OS_WIN)
   base::UIThread::Init();
 #endif
@@ -111,6 +114,17 @@ LynxUIRendererWindowless::LynxUIRendererWindowless(lynx_view_builder_t* builder)
   ui_delegate_ = std::make_unique<lynx::tasm::UIDelegateClay>(
       view_context, std::move(module_factory));
 
+  auto service_manager = headless_engine_->GetServiceManager();
+  if (service_manager) {
+    clay::Puppet<clay::Owner::kPlatform, clay::InstrumentationService>
+        instrumentation_service =
+            service_manager->GetService<clay::InstrumentationService>();
+    instrumentation_service.Act(
+        [frame_timing_listener = frame_timing_listener_](auto& impl) {
+          impl.AddFrameTimingListener(frame_timing_listener);
+        });
+  }
+
 #if defined(OS_WIN) || defined(OS_MAC) || defined(OS_LINUX) || \
     defined(OS_HARMONY)
   clay::NativeViewServiceEmbedder::SetViewFactories(
@@ -155,6 +169,7 @@ LynxUIRendererWindowless::LynxUIRendererWindowless(lynx_view_builder_t* builder)
 
 LynxUIRendererWindowless::~LynxUIRendererWindowless() {
   InvalidateInputEvents();
+  frame_timing_listener_->RemoveAllClients();
   windowless_renderer_->headless_engine = nullptr;
   windowless_renderer_->CancelDraw();
   headless_engine_->SetHeadlessDelegate(nullptr);
@@ -164,6 +179,8 @@ LynxUIRendererWindowless::~LynxUIRendererWindowless() {
 }
 
 void LynxUIRendererWindowless::PrepareForDestroy() {
+  // Detach before view-owned clients are destroyed, including queued frames.
+  frame_timing_listener_->RemoveAllClients();
   windowless_renderer_->CancelDraw();
 #if defined(OS_LINUX)
   const auto& manager = headless_engine_->GetServiceManager();
@@ -181,6 +198,7 @@ void LynxUIRendererWindowless::PrepareForDestroy() {
 }
 
 void LynxUIRendererWindowless::AddClient(LynxViewClients* client) {
+  frame_timing_listener_->AddClient(client);
 #if defined(OS_LINUX)
   const auto& manager = headless_engine_->GetServiceManager();
   if (!manager) {

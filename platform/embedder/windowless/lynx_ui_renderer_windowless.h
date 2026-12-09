@@ -12,6 +12,7 @@
 #include "clay/public/clay.h"
 #include "clay/shell/platform/headless/clay_headless_engine.h"
 #include "clay/shell/platform/headless/public/embdder_headless_delegate.h"
+#include "platform/embedder/frame_timing_listener_impl.h"
 #include "platform/embedder/lynx_ui_renderer.h"
 #include "platform/embedder/windowless/lynx_windowless_renderer_priv.h"
 
@@ -80,6 +81,7 @@ class LynxUIRendererWindowless : public LynxUIRenderer,
 
   std::unique_ptr<clay::ClayHeadlessEngine> headless_engine_;
   std::unique_ptr<lynx::tasm::UIDelegate> ui_delegate_;
+  std::shared_ptr<FrameTimingListenerImpl> frame_timing_listener_;
 };
 }  // namespace embedder
 }  // namespace lynx
