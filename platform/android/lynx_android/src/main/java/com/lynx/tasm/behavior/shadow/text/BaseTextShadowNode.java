@@ -582,12 +582,15 @@ public class BaseTextShadowNode extends ShadowNode {
 
   protected void alignNativeNode(Layout layout, SpannableStringBuilder sb, AlignParam param,
       AlignContext ctx, PointF textTranslateOffset) {
+    // Max-line clipping can retain source characters after the last visible line.
+    // Android TextLine cannot measure an offset beyond that line's end.
+    int visibleTextLength = layout.getLineEnd(layout.getLineCount() - 1);
     for (int i = 0; i < getChildCount(); ++i) {
       ShadowNode child = getChildAt(i);
       if (child instanceof NativeLayoutNodeRef) {
         NativeLayoutNodeRef layoutNode = ((NativeLayoutNodeRef) child);
         AlignParam nParam = new AlignParam();
-        if (layoutNode.getSpanStart() >= layout.getText().length()) {
+        if (layoutNode.getSpanStart() >= visibleTextLength) {
           // Even if the inline view is hidden, the align function needs to be called to avoid
           // incorrect subtree positions within the inline view.
           layoutNode.alignNativeNode(ctx, nParam);
