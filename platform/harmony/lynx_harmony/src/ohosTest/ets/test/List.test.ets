@@ -5,9 +5,11 @@
 import LynxLogContextTest from './LynxLogContextTest.test';
 import LynxErrorTest from './LynxErrorTest.test';
 import DevToolSettingsTest from './DevToolSettingsTest.test';
+import LynxResourceModuleTest from './LynxResourceModuleTest.test';
 
 export default function testsuite() {
   LynxLogContextTest();
   LynxErrorTest();
   DevToolSettingsTest();
+  LynxResourceModuleTest();
 }
