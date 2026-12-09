@@ -379,6 +379,7 @@ if (enable_unittests && !enable_embedder_lite) {
     defines = embedder_defines
     include_dirs = [ "../../base/include/value" ]
     sources = [
+      "frame_timing_listener_impl_unittests.cc",
       "lynx_env_unittests.cc",
       "lynx_error_unittests.cc",
       "lynx_group_unittests.cc",
