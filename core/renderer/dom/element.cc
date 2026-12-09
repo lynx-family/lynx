@@ -1908,11 +1908,9 @@ void Element::SetComputedFontSize(double font_size, double root_font_size) {
                     CSSValue(font_size, CSSValuePattern::NUMBER));
 }
 
-void Element::CheckFlattenRelatedProp(const base::String& key,
-                                      const lepus::Value& value) {
-  constexpr const static char* kFlatten = "flatten";
-
-  constexpr const static std::array<const char*, 4> kNonFlattenKeys = {
+bool Element::CheckNonFlattenKey(const base::String& key,
+                                 bool enable_auto_non_flatten) {
+  static constexpr std::array<const char*, 4> kNonFlattenKeys = {
       "name",
       // Native interaction semantics are implemented by each platform's real
       // view hierarchy. Keep the element non-flatten so Android, iOS, and
@@ -1924,7 +1922,7 @@ void Element::CheckFlattenRelatedProp(const base::String& key,
   };
   // Android-only attributes whose capability relies on a real platform View.
   // Keep this list behind enableAutoNonFlatten while the behavior rolls out.
-  constexpr const static std::array<const char*, 11> kAutoNonFlattenKeys = {
+  static constexpr std::array<const char*, 11> kAutoNonFlattenKeys = {
       "text-selection",          "custom-context-menu",
       "custom-text-selection",   "selection-background-color",
       "selection-handle-color",  "selection-handle-size",
@@ -1939,12 +1937,48 @@ void Element::CheckFlattenRelatedProp(const base::String& key,
   // - "blur-sampling" / "android-enable-auto-blur": both only take effect when
   //   `filter: blur(...)` is set, and `filter` already makes the node
   //   non-flatten via CheckHasNonFlattenCSSProps, so they add nothing.
+  const auto matches = [&key](const char* candidate) {
+    return key.IsEqual(candidate);
+  };
+  return std::any_of(kNonFlattenKeys.begin(), kNonFlattenKeys.end(), matches) ||
+         (enable_auto_non_flatten &&
+          std::any_of(kAutoNonFlattenKeys.begin(), kAutoNonFlattenKeys.end(),
+                      matches));
+}
 
-  // TODO(hexionghui): remove this latter.
+bool Element::CheckNonFlattenKeyAndValue(const base::String& key,
+                                         const lepus::Value& value) {
+  // TODO(hexionghui): Remove the legacy exposure attributes.
   constexpr const static char* kExposureScene = "exposure-scene";
   constexpr const static char* kExposureId = "exposure-id";
-  // TODO(renzhongyue): remove this latter.
+  return (key.IsEqual(kExposureScene) || key.IsEqual(kExposureId)) &&
+         !value.IsEmpty();
+}
+
+bool Element::CheckClipRadius(const base::String& key,
+                              const lepus::Value& value) {
+  // TODO(renzhongyue): Remove this legacy attribute.
   constexpr const static char* kClipRadius = "clip-radius";
+  if (key.IsEqual(kClipRadius)) {
+    if (tasm::LynxEnv::GetInstance().GetBoolEnv(
+            tasm::LynxEnv::Key::CLIP_RADIUS_FLATTEN, false)) {
+      return true;
+    }
+
+    if ((value.IsString() && value.StdString() == kTrue) ||
+        (value.IsBool() && value.Bool())) {
+      return true;
+    }
+
+    return false;
+  }
+
+  return false;
+}
+
+void Element::CheckFlattenRelatedProp(const base::String& key,
+                                      const lepus::Value& value) {
+  constexpr const static char* kFlatten = "flatten";
 
   if (key.IsEqual(kFlatten)) {
     if ((value.IsString() && value.String().IsEqual(kFalse)) ||
@@ -1960,45 +1994,10 @@ void Element::CheckFlattenRelatedProp(const base::String& key,
   // is no need to proceed with subsequent checks.
   if (has_non_flatten_attrs_ || !config_flatten_) return;
 
-  const auto check_key = [this](const base::String& key) {
-    const auto matches = [&key](const char* candidate) {
-      return key.IsEqual(candidate);
-    };
-    return std::any_of(kNonFlattenKeys.begin(), kNonFlattenKeys.end(),
-                       matches) ||
-           (element_manager()->GetEnableAutoNonFlatten() &&
-            std::any_of(kAutoNonFlattenKeys.begin(), kAutoNonFlattenKeys.end(),
-                        matches));
-  };
-
-  const static auto check_key_and_value = [](const base::String& key,
-                                             const lepus::Value& value) {
-    return (key.IsEqual(kExposureScene) || key.IsEqual(kExposureId)) &&
-           !value.IsEmpty();
-  };
-
-  const static auto check_clip_radius = [](const base::String& key,
-                                           const lepus::Value& value) {
-    if (key.IsEqual(kClipRadius)) {
-      if (tasm::LynxEnv::GetInstance().GetBoolEnv(
-              tasm::LynxEnv::Key::CLIP_RADIUS_FLATTEN, false)) {
-        return true;
-      }
-
-      if ((value.IsString() && value.StdString() == kTrue) ||
-          (value.IsBool() && value.Bool())) {
-        return true;
-      }
-
-      return false;
-    }
-
-    return false;
-  };
-
-  if (check_key(key) ||
-      (!EnableFragmentLayerRender() && check_key_and_value(key, value)) ||
-      check_clip_radius(key, value)) {
+  if (CheckNonFlattenKey(key, element_manager()->GetEnableAutoNonFlatten()) ||
+      (!EnableFragmentLayerRender() &&
+       CheckNonFlattenKeyAndValue(key, value)) ||
+      CheckClipRadius(key, value)) {
     has_non_flatten_attrs_ = true;
   }
 }

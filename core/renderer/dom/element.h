@@ -1160,6 +1160,13 @@ class Element : public lepus::RefCounted,
 
   void ResetPropBundle();
 
+  static bool CheckNonFlattenKey(const base::String& key,
+                                 bool enable_auto_non_flatten);
+  static bool CheckNonFlattenKeyAndValue(const base::String& key,
+                                         const lepus::Value& value);
+  static bool CheckClipRadius(const base::String& key,
+                              const lepus::Value& value);
+
   void CheckFlattenRelatedProp(const base::String& key,
                                const lepus::Value& value = lepus::Value(true));
 
