@@ -1814,6 +1814,7 @@ class Element : public lepus::RefCounted,
   bool NeedPropagateInheritedDirtyFlag(bool force_propagate);
 
   void InvalidateChildrenIfNeeded();
+  void InvalidateFollowingSiblingsIfNeeded();
 
   /**
    * Check if the CSS fragment has id selector map.
@@ -2265,6 +2266,7 @@ class Element : public lepus::RefCounted,
   void RecursivelyMarkCustomPropertiesDirty();
   bool InvalidateChildren(css::InvalidationSet* invalidation_set,
                           bool match_dirty_children = false);
+  bool InvalidateFollowingSiblings(const css::InvalidationSetVector& sets);
   void VisitStyleInvalidationChildren(
       const base::MoveOnlyClosure<void, Element*>& visitor);
   void MarkSelectorStyleDirty(bool recursive);

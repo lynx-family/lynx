@@ -5,6 +5,7 @@
 #include "core/renderer/css/ng/invalidation/rule_invalidation_set.h"
 
 #include <algorithm>
+#include <limits>
 #include <utility>
 
 #include "core/renderer/css/ng/css_ng_utils.h"
@@ -13,13 +14,6 @@
 
 namespace lynx {
 namespace css {
-
-static inline bool SupportedRelation(LynxCSSSelector::RelationType relation) {
-  return relation == LynxCSSSelector::kSubSelector ||
-         relation == LynxCSSSelector::kDescendant ||
-         relation == LynxCSSSelector::kChild ||
-         relation == LynxCSSSelector::kUAShadow;
-}
 
 InvalidationSet& RuleInvalidationSet::GetInvalidationSet(
     PositionType position, InvalidationSetPtr& invalidation_set) {
@@ -128,17 +122,7 @@ void RuleInvalidationSet::UpdateInvalidationSets(
     feature.SetFullInvalid(true);
   }
 
-  const LynxCSSSelector* next_compound = last_in_compound->TagHistory();
-  // For example, '.a .b', only support descendants
-  if (next_compound && SupportedRelation(last_in_compound->Relation())) {
-    // Add next_compound in *_invalidation_sets_
-    AddSelectorToInvalidationSets(*next_compound, feature);
-  }
-
-  if (!next_compound) {
-    return;
-  }
-
+  AddSelectorToInvalidationSets(*last_in_compound, feature);
   feature.SetFullInvalid(was_full_invalid);
 }
 
@@ -209,12 +193,25 @@ void RuleInvalidationSet::AddSimpleSelectorToInvalidationSets(
     const LynxCSSSelector& simple_selector,
     InvalidationSetFeature& descendant_feature) {
   if (simple_selector.GetPseudoType() == LynxCSSSelector::kPseudoHost) return;
-  // Add invalidation-set to *_invalidation_sets_ with type kAncestor
-  if (InvalidationSet* invalidation_set =
-          GetInvalidationSetForSimpleSelector(simple_selector, kAncestor)) {
-    // For example, if we have a selector, that is '.m .p', for class m we
-    // only have a descendant containing class p
+  auto* index = this;
+  if (descendant_feature.sibling_distance) {
+    if (!sibling_sets_) sibling_sets_ = std::make_unique<RuleInvalidationSet>();
+    index = sibling_sets_.get();
+  }
+  if (auto* invalidation_set = index->GetInvalidationSetForSimpleSelector(
+          simple_selector, kAncestor)) {
+    if (descendant_feature.sibling_distance) {
+      invalidation_set->ExtendSiblingRange(descendant_feature.sibling_distance,
+                                           descendant_feature.crosses_child);
+    }
     AddFeatureToInvalidationSet(*invalidation_set, descendant_feature);
+  }
+  // A mutation in a :not() argument can change the enclosing compound too.
+  for (auto* nested = simple_selector.SelectorListSelector(); nested;
+       nested = LynxCSSSelectorList::Next(*nested)) {
+    auto nested_feature = descendant_feature;
+    auto* last = AddCompoundSelectorToInvalidationSets(*nested, nested_feature);
+    AddSelectorToInvalidationSets(*last, nested_feature);
   }
 }
 
@@ -242,21 +239,31 @@ RuleInvalidationSet::AddCompoundSelectorToInvalidationSets(
 void RuleInvalidationSet::AddSelectorToInvalidationSets(
     const LynxCSSSelector& selector,
     InvalidationSetFeature& descendant_feature) {
-  // The 'selector' is the selector immediately to the left of the rightmost
-  // combinator. descendant_feature has the feature of the rightmost compound
-  // selector.
-  const LynxCSSSelector* compound = &selector;
-  while (compound) {
-    // NOTE: We only support descendants
-    if (!SupportedRelation(compound->Relation())) {
-      return;
+  // Walk left from the subject. In A + B + C, A affects the next two
+  // siblings. In A ~ B C, A affects descendants of following siblings.
+  constexpr auto kAllSiblings = std::numeric_limits<unsigned>::max();
+  auto* last = &selector;
+  while (auto* next = last->TagHistory()) {
+    switch (last->Relation()) {
+      case LynxCSSSelector::kDirectAdjacent:
+        if (descendant_feature.sibling_distance < kAllSiblings) {
+          ++descendant_feature.sibling_distance;
+        }
+        break;
+      case LynxCSSSelector::kIndirectAdjacent:
+        descendant_feature.sibling_distance = kAllSiblings;
+        break;
+      case LynxCSSSelector::kChild:
+      case LynxCSSSelector::kDescendant:
+        descendant_feature.crosses_child = true;
+        descendant_feature.sibling_distance = 0;
+        break;
+      case LynxCSSSelector::kUAShadow:
+        break;
+      default:
+        return;
     }
-
-    // For example, for selector '.m .n.x .p' the loop is '.n' and '.m'
-    const LynxCSSSelector* last_in_compound =
-        AddCompoundSelectorToInvalidationSets(*compound, descendant_feature);
-    DCHECK(last_in_compound);
-    compound = last_in_compound->TagHistory();
+    last = AddCompoundSelectorToInvalidationSets(*next, descendant_feature);
   }
 }
 
@@ -286,6 +293,10 @@ void RuleInvalidationSet::CombineInvalidationSet(
 }
 
 void RuleInvalidationSet::Merge(const RuleInvalidationSet& other) {
+  if (other.sibling_sets_) {
+    if (!sibling_sets_) sibling_sets_ = std::make_unique<RuleInvalidationSet>();
+    sibling_sets_->Merge(*other.sibling_sets_);
+  }
   for (const auto& entry : other.class_invalidation_sets_)
     CombineInvalidationSet(class_invalidation_sets_, entry.first,
                            entry.second.get());
@@ -299,25 +310,27 @@ void RuleInvalidationSet::Merge(const RuleInvalidationSet& other) {
 }
 
 void RuleInvalidationSet::Clear() {
+  sibling_sets_.reset();
   class_invalidation_sets_.clear();
   id_invalidation_sets_.clear();
   pseudo_invalidation_sets_.clear();
 }
 
+template <typename Map, typename Key>
+static void CollectSet(const Map& map, const Key& key,
+                       InvalidationSetVector& output) {
+  auto it = map.find(key);
+  if (it != map.end() && it->second->IsAlive()) {
+    output.push_back(it->second.get());
+  }
+}
+
 #define COLLECT_INVALIDATION_SETS(field, name, key_type)                  \
   void RuleInvalidationSet::Collect##name(                                \
       InvalidationLists& invalidation_lists, const key_type& key) const { \
-    auto it = field.find(key);                                            \
-    if (it == field.end()) {                                              \
-      return;                                                             \
-    }                                                                     \
-    if (!it->second->IsAlive()) {                                         \
-      return;                                                             \
-    }                                                                     \
-    DescendantInvalidationSet* descendants =                              \
-        static_cast<DescendantInvalidationSet*>(it->second.get());        \
-    if (descendants) {                                                    \
-      invalidation_lists.descendants.push_back(descendants);              \
+    CollectSet(field, key, invalidation_lists.descendants);               \
+    if (sibling_sets_) {                                                  \
+      CollectSet(sibling_sets_->field, key, invalidation_lists.siblings); \
     }                                                                     \
   }
 
