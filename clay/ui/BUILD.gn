@@ -270,7 +270,6 @@ if (enable_unittests) {
       "component/selection_handle_view_unittests.cc",
       "component/text/text_selection_unittests.cc",
       "component/video_engine_tag_priority_unittests.cc",
-      "component/view_scroll_traversal_unittests.cc",
       "compositing/frame_builder_unittests.cc",
       "compositing/pending_container_layer_unittests.cc",
       "compositing/pending_layer_unittests.cc",

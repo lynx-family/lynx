@@ -70,7 +70,6 @@ class ListContainerView : public WithTypeInfo<ListContainerView, ScrollView>,
                              std::vector<std::string>& item_key_array);
 
   clay::Value::Array GetVisibleCells();
-  clay::Value::Array GetVisiblePositions();
   float GetMaxContent() const { return max_content_; }
 
  protected:
@@ -85,15 +84,6 @@ class ListContainerView : public WithTypeInfo<ListContainerView, ScrollView>,
   bool OnScrollToMiddle(BaseView* target_view);
 
  private:
-  struct VisibleItemInfo {
-    Component* item;
-    FloatRect rect;
-    int position;
-    bool is_sticky;
-  };
-
-  std::vector<VisibleItemInfo> CollectVisibleItems();
-
   void DidScroll() override;
   void DidUpdateAttributes() override;
 
@@ -104,7 +94,7 @@ class ListContainerView : public WithTypeInfo<ListContainerView, ScrollView>,
   void SetScrollState(ListScrollState state);
 
   void SetMaxContent(float value);
-  int GetIndexFromItemKey(const std::string& item_key) const;
+  int GetIndexFromItemKey(std::string itemKey) const;
 
   void ResolveItemSnapProp(const clay::Value& value);
   void ResetItemSnapProp();

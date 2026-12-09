@@ -55,7 +55,7 @@ class ExposeObserver : public IntersectionObserver {
 
   ~ExposeObserver() override = default;
 
-  bool UpdateExposeData(KeywordID kw, const clay::Value& value);
+  bool UpdateExposeData(const char* attr, const clay::Value& value);
 
   void StopExposure(bool send_event);
 

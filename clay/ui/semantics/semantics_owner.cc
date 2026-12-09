@@ -4,7 +4,6 @@
 
 #include "clay/ui/semantics/semantics_owner.h"
 
-#include <cstdlib>
 #include <vector>
 
 #include "clay/fml/logging.h"
@@ -16,37 +15,27 @@ void SemanticsOwner::SendSemanticsUpdate() {
   if (dirty_nodes_.empty()) {
     return;
   }
-  struct Entry {
-    SemanticsNode* node;
-    size_t sequence;
-  };
-  // dirty_nodes_ owns each pointer until the synchronous builder is finished.
-  std::vector<Entry> pending;
-  bool ordered = true;
-  for (const auto& node : dirty_nodes_) {
-    if (!detached_nodes_.count(node)) {
-      ordered &=
-          pending.empty() || pending.back().node->Depth() <= node->Depth();
-      pending.push_back({node.get(), pending.size()});
-    }
-  }
-  if (!ordered) {
-    std::qsort(pending.data(), pending.size(), sizeof(Entry),
-               [](const void* a, const void* b) {
-                 const auto& lhs = *static_cast<const Entry*>(a);
-                 const auto& rhs = *static_cast<const Entry*>(b);
-                 if (lhs.node->Depth() != rhs.node->Depth()) {
-                   return lhs.node->Depth() < rhs.node->Depth() ? -1 : 1;
-                 }
-                 // Preserve enumeration order for nodes at the same depth.
-                 return (lhs.sequence > rhs.sequence) -
-                        (lhs.sequence < rhs.sequence);
+  std::vector<fml::RefPtr<SemanticsNode>> local_dirty_nodes;
+  // local_dirty_nodes should hava all dirty nodes which are not detached.
+  std::copy_if(dirty_nodes_.begin(), dirty_nodes_.end(),
+               std::back_inserter(local_dirty_nodes),
+               [this](fml::RefPtr<SemanticsNode> node) {
+                 return std::none_of(
+                     detached_nodes_.begin(), detached_nodes_.end(),
+                     [&node](fml::RefPtr<SemanticsNode> detached_node) {
+                       return node == detached_node;
+                     });
                });
-  }
+  dirty_nodes_.clear();
+  detached_nodes_.clear();
+  std::stable_sort(
+      local_dirty_nodes.begin(), local_dirty_nodes.end(),
+      [](fml::RefPtr<SemanticsNode> a, fml::RefPtr<SemanticsNode> b) {
+        return a->Depth() < b->Depth();
+      });
 
   SemanticsUpdateBuilder builder;
-  for (const auto& entry : pending) {
-    auto* node = entry.node;
+  for (auto node : local_dirty_nodes) {
     // All nodes that have been visited will be marked as not dirty.
     // And parent nodes will be visited prior to children nodes.
     FML_DCHECK(!node->Parent() ||
@@ -55,10 +44,8 @@ void SemanticsOwner::SendSemanticsUpdate() {
       node->AddToUpdate(&builder);
     }
   }
-  dirty_nodes_.clear();
-  detached_nodes_.clear();
   if (on_semantics_update_) {
-    on_semantics_update_(builder.TakeSemanticsNodeUpdates());
+    on_semantics_update_(builder.GetSemanticsNodeUpdates());
   }
 }
 
@@ -72,12 +59,10 @@ void SemanticsOwner::RemoveDirtySemanticsForDescendants(BaseView* node) {
   if (!IsSemanticsEnabled() || !node) {
     return;
   }
-  if (semantics_nodes_to_update_descendants_.empty()) return;
+  node->VisitChildren([this](BaseView* child_view) {
+    RemoveDirtySemanticsForDescendants(child_view);
+  });
   semantics_nodes_to_update_descendants_.erase(node);
-  for (auto* child : node->GetChildren()) {
-    if (semantics_nodes_to_update_descendants_.empty()) break;
-    RemoveDirtySemanticsForDescendants(child);
-  }
 }
 
 BaseView* SemanticsOwner::GetViewFromId(int id) const {

@@ -15,7 +15,6 @@
 #include "clay/gfx/geometry/math_util.h"
 #include "clay/gfx/image/image_resource_client.h"
 #include "clay/gfx/style/borders_data.h"
-#include "clay/ui/common/painting_order.h"
 #include "clay/ui/component/component_constants.h"
 #include "clay/ui/component/css_property.h"
 #include "clay/ui/compositing/pending_offset_layer.h"
@@ -642,7 +641,24 @@ void RenderObject::RebuildSortedChildrenIfNeeded() {
     return;
   }
 
-  painting_order::Sort(sorted_children_);
+  std::stable_sort(
+      sorted_children_.begin(), sorted_children_.end(),
+      [](RenderObject* node1, RenderObject* node2) {
+        if (node1->GetTranslateZ() < node2->GetTranslateZ()) {
+          return true;
+        } else if (node1->GetTranslateZ() == node2->GetTranslateZ()) {
+          return node1->GetPaintingOrder() < node2->GetPaintingOrder();
+        }
+        return false;
+      });
+}
+
+void RenderObject::VisitChildren(
+    const std::function<void(RenderObject*)> visitor) {
+  RebuildSortedChildrenIfNeeded();
+  for (auto* child : sorted_children_) {
+    visitor(child);
+  }
 }
 
 void RenderObject::SetTransformOrigin(const FloatPoint& origin) {

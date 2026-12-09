@@ -5,7 +5,6 @@
 #include "clay/ui/rendering/renderer.h"
 
 #include <algorithm>
-#include <iterator>
 
 #include "clay/fml/logging.h"
 #include "clay/ui/painter/painting_context.h"
@@ -77,47 +76,12 @@ void Renderer::Paint() {
   root_->WillPaint();
   std::list<RenderObject*> dirty_nodes;
   dirty_nodes.swap(nodes_needing_paint_);
+  nodes_needing_paint_.clear();
   dirty_nodes.unique();
-  if (dirty_nodes.size() <= 12) {
-    // Insert into the sorted prefix. The common equal-depth case is one
-    // comparison per node, with no relinking.
-    for (auto it = dirty_nodes.begin(); it != dirty_nodes.end();) {
-      auto current = it++;
-      auto pos = current;
-      const unsigned depth = (*current)->Depth();
-      while (pos != dirty_nodes.begin() && (*std::prev(pos))->Depth() < depth) {
-        --pos;
-      }
-      if (pos != current) {
-        dirty_nodes.splice(pos, dirty_nodes, current);
-      }
-    }
-  } else {
-    unsigned previous = dirty_nodes.front()->Depth();
-    unsigned differing = 0;
-    bool ordered = true;
-    for (const auto* node : dirty_nodes) {
-      const unsigned depth = node->Depth();
-      ordered &= previous >= depth;
-      differing |= previous ^ depth;
-      previous = depth;
-    }
-    // Stable radix sort, deepest first. Moving the zero-bit nodes to the
-    // back keeps both groups in their previous order.
-    if (!ordered) {
-      while (differing) {
-        const unsigned bit = differing & -differing;
-        differing ^= bit;
-        auto it = dirty_nodes.begin();
-        for (auto left = dirty_nodes.size(); left; --left) {
-          auto current = it++;
-          if (!((*current)->Depth() & bit)) {
-            dirty_nodes.splice(dirty_nodes.end(), dirty_nodes, current);
-          }
-        }
-      }
-    }
-  }
+  // Sort the dirty nodes in reverse order (deepest first).
+  dirty_nodes.sort([](RenderObject* node1, RenderObject* node2) {
+    return node1->Depth() > node2->Depth();
+  });
 
   for (auto* node : dirty_nodes) {
     if (!node->IsRepaintBoundary()) {

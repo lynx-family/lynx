@@ -81,8 +81,6 @@ class ScrollbarWrapper : public BaseView, public ScrollbarView::Delegate {
 #endif
 
  protected:
-  void SetScrollbarAttribute(KeywordID kw, const char* attr_c,
-                             const clay::Value& value);
   void OnDestroy() override;
   void GestureDetectorDidSet() override;
 

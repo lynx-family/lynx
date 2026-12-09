@@ -174,12 +174,12 @@ void IntersectionObserverManager::SetExposureUIMarginEnabled(bool enabled) {
   exposure_ui_margin_enabled_ = enabled;
 }
 
-bool IntersectionObserverManager::UpdateExposeData(KeywordID kw,
+bool IntersectionObserverManager::UpdateExposeData(const char* attr_key,
                                                    const clay::Value& value,
                                                    BaseView* target_view) {
   auto target = expose_observers_map_.find(target_view);
   if (target != expose_observers_map_.end()) {
-    return target->second->UpdateExposeData(kw, value);
+    return ((target->second).get())->UpdateExposeData(attr_key, value);
   }
   return false;
 }

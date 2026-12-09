@@ -19,39 +19,67 @@
 namespace clay {
 namespace utils = attribute_utils;
 
-template <typename T>
-static void AppendLengthPairs(std::vector<T>& result,
-                              const clay::Value::Array& array) {
+static std::vector<Length> GetBorderRadius(const clay::Value::Array& array) {
+  std::vector<Length> values;
+  if (array.size() % 2 != 0) {
+    FML_DCHECK(false);
+    return values;
+  }
+
+  for (size_t i = 0; i < array.size() / 2; i++) {
+    values.emplace_back(ParseLengthValue(array[i * 2], array[i * 2 + 1]));
+  }
+  return values;
+}
+
+static void AppendMaskPositions(std::vector<MaskPosition>& positions,
+                                const clay::Value::Array& array) {
   FML_DCHECK(array.size() % 2 == 0);
   if (array.size() % 2 != 0) {
     return;
   }
   for (size_t i = 0; i < array.size(); i += 2) {
-    result.emplace_back(
+    positions.emplace_back(
         utils::GetDouble(array[i]),
         static_cast<ClayPlatformLengthUnit>(utils::GetInt(array[i + 1])));
   }
 }
 
-template <typename T>
-static std::vector<T> ParseMaskLengthPairs(const clay::Value::Array& array) {
-  std::vector<T> result;
+static void SetMaskPosition(BaseView* view, const clay::Value::Array& array) {
+  std::vector<MaskPosition> positions;
   if (!array.empty() && array.front().IsArray()) {
     for (const auto& layer : array) {
-      AppendLengthPairs(result, utils::GetArray(layer));
+      AppendMaskPositions(positions, utils::GetArray(layer));
     }
   } else {
-    AppendLengthPairs(result, array);
+    AppendMaskPositions(positions, array);
   }
-  return result;
+  view->SetMaskPosition(positions);
 }
 
-static void SetMaskPosition(BaseView* view, const clay::Value::Array& array) {
-  view->SetMaskPosition(ParseMaskLengthPairs<MaskPosition>(array));
+static void AppendMaskSizes(std::vector<MaskSize>& sizes,
+                            const clay::Value::Array& array) {
+  FML_DCHECK(array.size() % 2 == 0);
+  if (array.size() % 2 != 0) {
+    return;
+  }
+  for (size_t i = 0; i < array.size(); i += 2) {
+    sizes.emplace_back(
+        utils::GetDouble(array[i]),
+        static_cast<ClayPlatformLengthUnit>(utils::GetInt(array[i + 1])));
+  }
 }
 
 static void SetMaskSize(BaseView* view, const clay::Value::Array& array) {
-  view->SetMaskSize(ParseMaskLengthPairs<MaskSize>(array));
+  std::vector<MaskSize> sizes;
+  if (!array.empty() && array.front().IsArray()) {
+    for (const auto& layer : array) {
+      AppendMaskSizes(sizes, utils::GetArray(layer));
+    }
+  } else {
+    AppendMaskSizes(sizes, array);
+  }
+  view->SetMaskSize(sizes);
 }
 
 static void SetMaskRepeat(BaseView* view, const clay::Value::Array& array) {
@@ -96,16 +124,6 @@ static bool IsMaskImageNone(const clay::Value::Array& array) {
 
 bool CSSProperty::SetAttribute(BaseView* view, KeywordID property_id,
                                const clay::Value& value) {
-  const auto set_border_color = [&](Side side) {
-    view->SetBorderColor({side}, {utils::GetUint(value)});
-  };
-  const auto set_border_style = [&](Side side) {
-    view->SetBorderStyle({side},
-                         {static_cast<BorderStyleType>(utils::GetInt(value))});
-  };
-  const auto set_border_width = [&](Side side) {
-    view->SetBorderWidth({side}, {static_cast<float>(utils::GetDouble(value))});
-  };
   switch (property_id) {
     case KeywordID::kOpacity: {
       view->SetOpacity(utils::GetDouble(value, 1.0f));
@@ -128,8 +146,16 @@ bool CSSProperty::SetAttribute(BaseView* view, KeywordID property_id,
       FML_DCHECK(array.size() % 2 == 0);
       if (array.size() % 2 == 0) {
         std::vector<BackgroundPosition> positions;
-        AppendLengthPairs(positions, array);
-        view->SetBackgroundPosition(positions);
+        for (size_t i = 0; i < array.size(); i += 2) {
+          // For keyword values, Lynx is responsible for converting them to
+          // {value, kPercent} format. For example, 'top' would be converted to
+          // {0.f, kPercent}
+          double value = utils::GetDouble(array[i]);
+          ClayPlatformLengthUnit type =
+              static_cast<ClayPlatformLengthUnit>(utils::GetInt(array[i + 1]));
+          positions.emplace_back(value, type);
+        }
+        view->SetBackgroundPosition(std::move(positions));
       }
     } break;
 
@@ -142,8 +168,13 @@ bool CSSProperty::SetAttribute(BaseView* view, KeywordID property_id,
       FML_DCHECK(array.size() % 2 == 0);
       if (array.size() % 2 == 0) {
         std::vector<BackgroundSize> sizes;
-        AppendLengthPairs(sizes, array);
-        view->SetBackgroundSize(sizes);
+        for (size_t i = 0; i < array.size(); i += 2) {
+          double value = utils::GetDouble(array[i]);
+          ClayPlatformLengthUnit type =
+              static_cast<ClayPlatformLengthUnit>(utils::GetInt(array[i + 1]));
+          sizes.emplace_back(value, type);
+        }
+        view->SetBackgroundSize(std::move(sizes));
       }
     } break;
     case KeywordID::kMask: {
@@ -187,64 +218,75 @@ bool CSSProperty::SetAttribute(BaseView* view, KeywordID property_id,
       view->SetMaskComposite(utils::GetArray(value));
     } break;
     case KeywordID::kBorderColor: {
-      set_border_color(Side::kAll);
+      view->SetBorderColor({Side::kAll}, {utils::GetUint(value)});
     } break;
     case KeywordID::kBorderTopColor: {
-      set_border_color(Side::kTop);
+      view->SetBorderColor({Side::kTop}, {utils::GetUint(value)});
     } break;
     case KeywordID::kBorderRightColor: {
-      set_border_color(Side::kRight);
+      view->SetBorderColor({Side::kRight}, {utils::GetUint(value)});
     } break;
     case KeywordID::kBorderBottomColor: {
-      set_border_color(Side::kBottom);
+      view->SetBorderColor({Side::kBottom}, {utils::GetUint(value)});
     } break;
     case KeywordID::kBorderLeftColor: {
-      set_border_color(Side::kLeft);
+      view->SetBorderColor({Side::kLeft}, {utils::GetUint(value)});
     } break;
     case KeywordID::kBorderStyle: {
-      set_border_style(Side::kAll);
+      view->SetBorderStyle(
+          {Side::kAll}, {static_cast<BorderStyleType>(utils::GetInt(value))});
     } break;
     case KeywordID::kBorderTopStyle: {
-      set_border_style(Side::kTop);
+      view->SetBorderStyle(
+          {Side::kTop}, {static_cast<BorderStyleType>(utils::GetInt(value))});
     } break;
     case KeywordID::kBorderRightStyle: {
-      set_border_style(Side::kRight);
+      view->SetBorderStyle(
+          {Side::kRight}, {static_cast<BorderStyleType>(utils::GetInt(value))});
     } break;
     case KeywordID::kBorderBottomStyle: {
-      set_border_style(Side::kBottom);
+      view->SetBorderStyle(
+          {Side::kBottom},
+          {static_cast<BorderStyleType>(utils::GetInt(value))});
     } break;
     case KeywordID::kBorderLeftStyle: {
-      set_border_style(Side::kLeft);
+      view->SetBorderStyle(
+          {Side::kLeft}, {static_cast<BorderStyleType>(utils::GetInt(value))});
     } break;
     case KeywordID::kBorderWidth: {
-      set_border_width(Side::kAll);
+      float width = utils::GetDouble(value);
+      view->SetBorderWidth({Side::kAll}, {width});
     } break;
     case KeywordID::kBorderTopWidth: {
-      set_border_width(Side::kTop);
+      float width = utils::GetDouble(value);
+      view->SetBorderWidth({Side::kTop}, {width});
     } break;
     case KeywordID::kBorderRightWidth: {
-      set_border_width(Side::kRight);
+      float width = utils::GetDouble(value);
+      view->SetBorderWidth({Side::kRight}, {width});
     } break;
     case KeywordID::kBorderBottomWidth: {
-      set_border_width(Side::kBottom);
+      float width = utils::GetDouble(value);
+      view->SetBorderWidth({Side::kBottom}, {width});
     } break;
     case KeywordID::kBorderLeftWidth: {
-      set_border_width(Side::kLeft);
+      float width = utils::GetDouble(value);
+      view->SetBorderWidth({Side::kLeft}, {width});
     } break;
     case KeywordID::kBorderRadius: {
-      view->SetCSSBorderRadius(4, utils::GetArray(value));
+      view->SetBorderRadius(4, GetBorderRadius(utils::GetArray(value)));
     } break;
     case KeywordID::kBorderTopLeftRadius: {
-      view->SetCSSBorderRadius(0, utils::GetArray(value));
+      view->SetBorderRadius(0, GetBorderRadius(utils::GetArray(value)));
     } break;
     case KeywordID::kBorderTopRightRadius: {
-      view->SetCSSBorderRadius(1, utils::GetArray(value));
+      view->SetBorderRadius(1, GetBorderRadius(utils::GetArray(value)));
     } break;
     case KeywordID::kBorderBottomRightRadius: {
-      view->SetCSSBorderRadius(2, utils::GetArray(value));
+      view->SetBorderRadius(2, GetBorderRadius(utils::GetArray(value)));
     } break;
     case KeywordID::kBorderBottomLeftRadius: {
-      view->SetCSSBorderRadius(3, utils::GetArray(value));
+      view->SetBorderRadius(3, GetBorderRadius(utils::GetArray(value)));
     } break;
 
     case KeywordID::kTransform: {

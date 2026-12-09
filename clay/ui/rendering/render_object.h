@@ -526,13 +526,7 @@ class RenderObject : public AbstractNode {
   void SetPreviousSibling(RenderObject* previous) { previous_ = previous; }
   void SetNextSibling(RenderObject* next) { next_ = next; }
 
-  template <typename Visitor>
-  void VisitChildren(Visitor&& visitor) {
-    RebuildSortedChildrenIfNeeded();
-    for (auto* child : sorted_children_) {
-      visitor(child);
-    }
-  }
+  void VisitChildren(const std::function<void(RenderObject*)> visitor);
 
   bool HasTransformExpansion() const;
 

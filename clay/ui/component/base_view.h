@@ -61,7 +61,6 @@
             const clay::LynxUIMethodCallback& callback);
 
 namespace clay {
-enum class KeywordID;
 class BaseViewAnimationMutator;
 class InlineSpecStyles;
 class KeyEvent;
@@ -220,7 +219,6 @@ class BaseView : public TypeIdentifiable<BaseView>,
                                const FloatSize& right_bottom,
                                const FloatSize& left_bottom);
   void SetBorderRadius(size_t index, const std::vector<Length>& array);
-  void SetCSSBorderRadius(size_t index, const clay::Value::Array& array);
   bool IsDelayDestroy() { return delay_destroy_; }
   bool ShouldIgnoreFocus() const;
   void SetOutline(const OutlineData& outline);
@@ -508,15 +506,6 @@ class BaseView : public TypeIdentifiable<BaseView>,
   }
 
   void VisitChildren(const std::function<void(BaseView*)>& visitor);
-
-  // Synchronous preorder traversal. Capture each node's children before
-  // visiting the first one so reparenting live views preserves visit order.
-  template <class Visitor>
-  void VisitDescendants(const Visitor& visitor) {
-    VisitDescendantsImpl(&visitor, [](const void* context, BaseView* child) {
-      (*static_cast<const Visitor*>(context))(child);
-    });
-  }
 
   class LayoutIgnoreHelper {
    public:
@@ -854,10 +843,7 @@ class BaseView : public TypeIdentifiable<BaseView>,
   std::unique_ptr<BaseViewAnimationMutator> animation_mutator_;
 
  private:
-  void VisitDescendantsImpl(const void* context,
-                            void (*visit)(const void*, BaseView*));
   bool ShouldPassEventToNativeAt(const FloatPoint& position) const;
-  bool ClipsHitPoint(const FloatPoint& point) const;
   bool HitEventThroughActiveRegions(const FloatPoint& position) const;
 
   void NotifyBgImageLoadStatus(bool success, clay::Value::Map params);
@@ -865,7 +851,7 @@ class BaseView : public TypeIdentifiable<BaseView>,
   void NotifyBgImageLoadStatus(bool success,
                                const std::vector<std::string>& keys,
                                Args&&... args);
-  bool UpdateExposeAttrs(KeywordID kw, const clay::Value& value);
+  bool UpdateExposeAttrs(const char* attr, const clay::Value& value);
   void DirtyChildrenPaintingOrder() { sorted_children_.clear(); }
   void RebuildSortedChildrenIfNeeded();
   void NotifyBoundChangeIfNeeded(const FloatRect& old_bounds);

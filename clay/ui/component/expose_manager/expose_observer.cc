@@ -136,19 +136,19 @@ void ExposeObserver::NotifyGlobalEvent(bool appear) {
   if (!attached_view_ || !attached_view_->page_view()) {
     return;
   }
-  clay::Value::Map params;
-  params.emplace(detail_attr::kExposureId,
-                 clay::Value(expose_attrs_.exposure_id));
-  params.emplace(detail_attr::kExposureIdCompat,
-                 clay::Value(expose_attrs_.exposure_id));
-  params.emplace(detail_attr::kExposureScene,
-                 clay::Value(expose_attrs_.exposure_scene));
-  params.emplace(detail_attr::kExposureSceneCompat,
-                 clay::Value(expose_attrs_.exposure_scene));
-  params.emplace(detail_attr::kSign,
-                 clay::Value(attached_view_->GetCallbackId()));
-  params.emplace(detail_attr::kUniqueId,
-                 clay::Value(attached_view_->GetCallbackId()));
+  auto params = std::make_unique<clay::Value::Map>();
+  params->emplace(detail_attr::kExposureId,
+                  clay::Value(expose_attrs_.exposure_id));
+  params->emplace(detail_attr::kExposureIdCompat,
+                  clay::Value(expose_attrs_.exposure_id));
+  params->emplace(detail_attr::kExposureScene,
+                  clay::Value(expose_attrs_.exposure_scene));
+  params->emplace(detail_attr::kExposureSceneCompat,
+                  clay::Value(expose_attrs_.exposure_scene));
+  params->emplace(detail_attr::kSign,
+                  clay::Value(attached_view_->GetCallbackId()));
+  params->emplace(detail_attr::kUniqueId,
+                  clay::Value(attached_view_->GetCallbackId()));
   attached_view_->page_view()->AddGlobalExposureEvent(appear, std::move(params),
                                                       attached_view_);
 }
@@ -244,11 +244,13 @@ void ExposeObserver::CheckForIntersectionWithTarget() {
   }
 }
 
-bool ExposeObserver::UpdateExposeData(KeywordID kw, const clay::Value& value) {
+bool ExposeObserver::UpdateExposeData(const char* attr,
+                                      const clay::Value& value) {
   if (!this->attached_view_ || !this->attached_view_->page_view()) {
     return false;
   }
   auto page_view = this->attached_view_->page_view();
+  auto kw = GetKeywordID(attr);
   if (KeywordID::kExposureId == kw) {
     auto id = utils::GetCString(value, "");
     if (!id.empty() && id != expose_attrs_.exposure_id) {

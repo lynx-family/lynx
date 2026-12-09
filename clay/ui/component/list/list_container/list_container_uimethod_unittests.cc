@@ -2,11 +2,8 @@
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
-#include <initializer_list>
 #include <limits>
 #include <memory>
-#include <string>
-#include <utility>
 #include <vector>
 
 #include "clay/ui/common/attribute_utils.h"
@@ -178,47 +175,6 @@ TEST_F_UI(ListContainerUIMethodTest, GetVisibleCellsReturnsArray) {
 
   EXPECT_TRUE(callback_invoked);
   wrapper_->RemoveListItemPaintingNode(item.get());
-}
-
-TEST_F_UI(ListContainerUIMethodTest, VisibleQueriesFollowUpdatedItemKeys) {
-  const auto set_keys = [&](std::initializer_list<const char*> keys) {
-    Value::Array values;
-    for (const char* key : keys) {
-      values.emplace_back(key);
-    }
-    Value::Map info;
-    info.emplace("itemkeys", std::move(values));
-    wrapper_->SetAttribute("list-container-info", Value(std::move(info)));
-  };
-  set_keys({"a", "b"});
-  Component a(2, page_.get()), b(3, page_.get());
-  a.SetAttribute("item-key", Value("a"));
-  b.SetAttribute("item-key", Value("b"));
-  a.SetBound(0, 0, 20, 20);
-  b.SetBound(0, 20, 20, 20);
-  wrapper_->InsertListItemPaintingNode(&a);
-  wrapper_->InsertListItemPaintingNode(&b);
-  auto* list = wrapper_->GetListContainerView();
-  const auto check = [&](const std::vector<int>& indexes,
-                         const std::vector<std::string>& keys) {
-    const auto positions = list->GetVisiblePositions();
-    const auto cells = list->GetVisibleCells();
-    ASSERT_EQ(positions.size(), indexes.size());
-    ASSERT_EQ(cells.size(), keys.size());
-    for (size_t i = 0; i < indexes.size(); ++i) {
-      EXPECT_EQ(positions[i].GetInt(), indexes[i]);
-      const auto& cell = cells[i].GetMap();
-      EXPECT_EQ(cell.at("position").GetInt(), indexes[i]);
-      EXPECT_EQ(cell.at("itemKey").GetString(), keys[i]);
-    }
-  };
-  check({0, 1}, {"a", "b"});
-  set_keys({"b", "a", "a"});
-  check({0, 2}, {"b", "a"});
-  set_keys({"a"});
-  check({0}, {"a"});
-  wrapper_->RemoveListItemPaintingNode(&b);
-  wrapper_->RemoveListItemPaintingNode(&a);
 }
 
 TEST_F_UI(ListContainerUIMethodTest, GetVisibleItemsPositionsReturnsArray) {

@@ -6,7 +6,6 @@
 
 #include <algorithm>
 #include <cstdint>
-#include <cstdlib>
 #include <limits>
 #include <memory>
 #include <tuple>
@@ -56,28 +55,29 @@ void ListContainerView::SetAttribute(const char* attr_c,
       item_keys_.clear();
       item_key_map_.clear();
       for (size_t i = 0; i < itemkeys.size(); i++) {
-        item_keys_.push_back(attribute_utils::GetCString(itemkeys[i]));
-        item_key_map_[item_keys_.back()] = i;
+        auto s = attribute_utils::GetCString(itemkeys[i]);
+        item_keys_.push_back(s);
+        item_key_map_[s] = i;
       }
 #ifdef ENABLE_ACCESSIBILITY
       MarkRebuildSemanticsTree();
 #endif
     }
-    auto update_sticky_indexes = [&](const char* name,
-                                     std::vector<int>& indexes) {
-      auto it = info.find(name);
-      if (it == info.end()) {
-        return;
+    if (auto it = info.find(details::kDataSourceStickyStart);
+        it != info.end()) {
+      const auto& itemkeys = attribute_utils::GetArray(it->second);
+      sticky_top_indexes_.clear();
+      for (size_t i = 0; i < itemkeys.size(); i++) {
+        sticky_top_indexes_.push_back(attribute_utils::GetInt(itemkeys[i]));
       }
-      const auto& values = attribute_utils::GetArray(it->second);
-      indexes.clear();
-      for (const auto& value : values) {
-        indexes.push_back(attribute_utils::GetInt(value));
+    }
+    if (auto it = info.find(details::kDataSourceStickyEnd); it != info.end()) {
+      const auto& itemkeys = attribute_utils::GetArray(it->second);
+      sticky_bottom_indexes_.clear();
+      for (size_t i = 0; i < itemkeys.size(); i++) {
+        sticky_bottom_indexes_.push_back(attribute_utils::GetInt(itemkeys[i]));
       }
-    };
-    update_sticky_indexes(details::kDataSourceStickyStart, sticky_top_indexes_);
-    update_sticky_indexes(details::kDataSourceStickyEnd,
-                          sticky_bottom_indexes_);
+    }
   } else if (kw == KeywordID::kExperimentalBatchRenderStrategy) {
     enable_batch_render_strategy_ = attribute_utils::GetInt(value) > 0;
   } else if (kw == KeywordID::kSticky) {
@@ -101,7 +101,7 @@ void ListContainerView::SetAttribute(const char* attr_c,
   }
 }
 
-int ListContainerView::GetIndexFromItemKey(const std::string& item_key) const {
+int ListContainerView::GetIndexFromItemKey(std::string item_key) const {
   if (item_key.empty()) {
     return -1;
   }
@@ -356,42 +356,22 @@ void ListContainerView::PrepareSemantics(
              GetSemanticsOwner()->NeedRebuildSemanticsTree());
   FML_DCHECK(Parent());
 
-  struct Entry {
-    unsigned index;
-    size_t sibling;
-  };
   std::vector<BaseView*> ordered_children = children_;
-  if (ordered_children.size() > 1) {
-    std::unique_ptr<Entry[]> order(new Entry[ordered_children.size()]);
-    bool sorted = true;
-    unsigned previous = 0;
-    for (size_t i = 0; i < ordered_children.size(); ++i) {
-      auto* child = ordered_children[i];
-      const int index = child ? GetIndexFromItemKey(child->ItemKey()) : -1;
-      // Missing keys follow every valid index, including INT_MAX.
-      const unsigned rank = index < 0 ? std::numeric_limits<unsigned>::max()
-                                      : static_cast<unsigned>(index);
-      order[i] = {rank, i};
-      sorted &= previous <= rank;
-      previous = rank;
-    }
-    if (!sorted) {
-      std::qsort(order.get(), ordered_children.size(), sizeof(Entry),
-                 [](const void* a, const void* b) {
-                   const auto& lhs = *static_cast<const Entry*>(a);
-                   const auto& rhs = *static_cast<const Entry*>(b);
-                   if (lhs.index != rhs.index) {
-                     return lhs.index < rhs.index ? -1 : 1;
-                   }
-                   // Preserve sibling order for duplicate and missing keys.
-                   return (lhs.sibling > rhs.sibling) -
-                          (lhs.sibling < rhs.sibling);
-                 });
-      for (size_t i = 0; i < ordered_children.size(); ++i) {
-        ordered_children[i] = children_[order[i].sibling];
-      }
-    }
-  }
+  std::stable_sort(
+      ordered_children.begin(), ordered_children.end(),
+      [this](BaseView* lhs, BaseView* rhs) {
+        const int lhs_index = lhs ? GetIndexFromItemKey(lhs->ItemKey()) : -1;
+        const int rhs_index = rhs ? GetIndexFromItemKey(rhs->ItemKey()) : -1;
+        const bool lhs_has_index = lhs_index >= 0;
+        const bool rhs_has_index = rhs_index >= 0;
+        if (lhs_has_index && rhs_has_index && lhs_index != rhs_index) {
+          return lhs_index < rhs_index;
+        }
+        if (lhs_has_index != rhs_has_index) {
+          return lhs_has_index;
+        }
+        return false;
+      });
 
   PrepareSemanticsWithChildren(ordered_children, parent_node, result,
                                ancestor_a11y_elements);
@@ -501,7 +481,7 @@ void ListContainerView::OnNodeReady() {
 
 void ListContainerView::OnComponentNodeReady(Component* component) {
   if (enable_list_sticky_ && update_sticky_for_diff_ && component != nullptr) {
-    const auto& item_key = component->ItemKey();
+    std::string item_key = component->ItemKey();
     if (!item_key.empty()) {
       if (sticky_top_item_key_set_.count(item_key)) {
         UpdateStickyItemMap(component, sticky_top_item_map_, true);
@@ -515,18 +495,6 @@ void ListContainerView::OnComponentNodeReady(Component* component) {
     }
   }
 }
-
-namespace {
-void SetStickyPosition(Component* item, bool vertical, int offset) {
-  lynx::gfx::TransformOperations ops;
-  ops.AppendTranslate(
-      {vertical ? 0.f : offset - item->Left(), lynx::gfx::LengthUnit::kNumber},
-      {vertical ? offset - item->Top() : 0.f, lynx::gfx::LengthUnit::kNumber},
-      {static_cast<float>(std::numeric_limits<int>::max()),
-       lynx::gfx::LengthUnit::kNumber});
-  item->SetTransform(ops, FloatPoint());
-}
-}  // namespace
 
 void ListContainerView::UpdateStickyEnds(float offset_x, float offset_y) {
   if (!enable_list_sticky_) {
@@ -595,7 +563,26 @@ void ListContainerView::UpdateStickyEnds(float offset_x, float offset_y) {
         sticky_start_offset += squash_sticky_end_delta;
       }
     }
-    SetStickyPosition(sticky_end_item, is_vertical, sticky_start_offset);
+    if (sticky_end_item != nullptr) {
+      lynx::gfx::TransformOperations ops;
+      if (is_vertical) {
+        ops.AppendTranslate(
+            {0.0f, lynx::gfx::LengthUnit::kNumber},
+            {sticky_start_offset - sticky_end_item->Top(),
+             lynx::gfx::LengthUnit::kNumber},
+            {static_cast<float>(std::numeric_limits<int>::max()),
+             lynx::gfx::LengthUnit::kNumber});
+      } else {
+        ops.AppendTranslate(
+            {sticky_start_offset - sticky_end_item->Left(),
+             lynx::gfx::LengthUnit::kNumber},
+            {0.0f, lynx::gfx::LengthUnit::kNumber},
+            {static_cast<float>(std::numeric_limits<int>::max()),
+             lynx::gfx::LengthUnit::kNumber});
+      }
+
+      sticky_end_item->SetTransform(ops, FloatPoint());
+    }
   }
 }
 
@@ -605,7 +592,7 @@ void ListContainerView::UpdateStickyItemMap(
     bool is_sticky_item) {
   if (component && !component->ItemKey().empty()) {
     if (is_sticky_item) {
-      const auto& item_key = component->ItemKey();
+      std::string item_key = component->ItemKey();
       for (auto iter = sticky_item_map.begin();
            iter != sticky_item_map.end();) {
         if (iter->second == component && iter->first != item_key) {
@@ -689,7 +676,26 @@ void ListContainerView::UpdateStickyStarts(float offset_x, float offset_y) {
         sticky_start_offset -= squash_sticky_top_delta;
       }
     }
-    SetStickyPosition(sticky_start_item, is_vertical, sticky_start_offset);
+    if (sticky_start_item != nullptr) {
+      lynx::gfx::TransformOperations ops;
+      if (is_vertical) {
+        ops.AppendTranslate(
+            {0.0f, lynx::gfx::LengthUnit::kNumber},
+            {sticky_start_offset - sticky_start_item->Top(),
+             lynx::gfx::LengthUnit::kNumber},
+            {static_cast<float>(std::numeric_limits<int>::max()),
+             lynx::gfx::LengthUnit::kNumber});
+      } else {
+        ops.AppendTranslate(
+            {sticky_start_offset - sticky_start_item->Left(),
+             lynx::gfx::LengthUnit::kNumber},
+            {0.0f, lynx::gfx::LengthUnit::kNumber},
+            {static_cast<float>(std::numeric_limits<int>::max()),
+             lynx::gfx::LengthUnit::kNumber});
+      }
+
+      sticky_start_item->SetTransform(ops, FloatPoint());
+    }
   }
 }
 
@@ -897,36 +903,28 @@ void ListContainerView::DidUpdateAttributes() {
   }
 }
 
-clay::Value::Array ListContainerView::GetVisiblePositions() {
-  auto items = CollectVisibleItems();
-  clay::Value::Array positions;
-  positions.reserve(items.size());
-  for (const auto& item : items) {
-    positions.emplace_back(item.position);
-  }
-  return positions;
-}
-
 clay::Value::Array ListContainerView::GetVisibleCells() {
-  auto items = CollectVisibleItems();
-  clay::Value::Array cells_array;
-  cells_array.reserve(items.size());
-  for (const auto& item : items) {
-    const auto rect = page_view_->ConvertTo<kPixelTypeLogical>(item.rect);
+  std::vector<float> left_array, right_array, top_array, bottom_array;
+  std::vector<int> position_array;
+  std::vector<std::string> id_array;
+  std::vector<std::string> item_key_array;
+
+  size_t visible_count =
+      GetVisibleItemsInfo(top_array, bottom_array, left_array, right_array,
+                          position_array, id_array, item_key_array);
+
+  clay::Value::Array cells_array(visible_count);
+  for (size_t i = 0; i < visible_count; i++) {
     clay::Value::Map cell;
-    cell.reserve(8);
-    cell["id"] = clay::Value(item.item->GetIdSelector());
-    cell["position"] = clay::Value(item.position);
-    cell["index"] = clay::Value(item.position);
-    for (const auto& [name, value] :
-         {std::pair<const char*, float>{"left", rect.x()},
-          {"right", rect.MaxX()},
-          {"top", rect.y()},
-          {"bottom", rect.MaxY()}}) {
-      cell[name] = clay::Value(value);
-    }
-    cell["itemKey"] = clay::Value(item.item->ItemKey());
-    cells_array.emplace_back(std::move(cell));
+    cell["id"] = clay::Value(id_array[i]);
+    cell["position"] = clay::Value(position_array[i]);
+    cell["index"] = clay::Value(position_array[i]);
+    cell["left"] = clay::Value(left_array[i]);
+    cell["right"] = clay::Value(right_array[i]);
+    cell["top"] = clay::Value(top_array[i]);
+    cell["bottom"] = clay::Value(bottom_array[i]);
+    cell["itemKey"] = clay::Value(item_key_array[i]);
+    cells_array[i] = clay::Value(std::move(cell));
   }
 
   return cells_array;
@@ -1139,17 +1137,21 @@ float ListContainerView::GetScrollRange() const {
   return std::max(0.f, content_size - view_size);
 }
 
-std::vector<ListContainerView::VisibleItemInfo>
-ListContainerView::CollectVisibleItems() {
+size_t ListContainerView::GetVisibleItemsInfo(
+    std::vector<float>& top_array, std::vector<float>& bottom_array,
+    std::vector<float>& left_array, std::vector<float>& right_array,
+    std::vector<int>& position, std::vector<std::string>& id_array,
+    std::vector<std::string>& item_key_array) {
+  struct VisibleItemInfo {
+    Component* item = nullptr;
+    FloatRect rect;
+    int position = -1;
+    bool is_sticky = false;
+  };
+
   std::vector<VisibleItemInfo> visible_items;
-  const bool has_sticky_items =
-      enable_list_sticky_ &&
-      (current_sticky_top_item_ || current_sticky_bottom_item_);
-  if (children_.empty() && !has_sticky_items) {
-    return visible_items;
-  }
-  const FloatRect viewport(0, 0, Width(), Height());
-  const auto list_origin = AbsoluteLocationWithScroll();
+  FloatRect viewport(0, 0, Width(), Height());
+
   auto add_visible_item = [&](BaseView* child, bool is_sticky) {
     if (!child || !child->Is<Component>()) {
       return;
@@ -1163,8 +1165,7 @@ ListContainerView::CollectVisibleItems() {
     if (item_position < 0) {
       return;
     }
-    const auto offset = item->AbsoluteLocationWithScroll() - list_origin;
-    FloatRect item_rect(offset.x(), offset.y(), item->Width(), item->Height());
+    auto item_rect = item->BoundsRelativeTo(this);
     if (is_sticky && !item->GetTransformOps().IsIdentity()) {
       item_rect = FloatRect(
           ApplyTransform(item->GetTransformOps(), 0.0f, 0.0f, 0.0f, 0.0f, 0.0f)
@@ -1181,7 +1182,7 @@ ListContainerView::CollectVisibleItems() {
     add_visible_item(child, false);
   }
 
-  if (has_sticky_items) {
+  if (enable_list_sticky_) {
     add_visible_item(current_sticky_top_item_, true);
     add_visible_item(current_sticky_bottom_item_, true);
   }
@@ -1195,40 +1196,29 @@ ListContainerView::CollectVisibleItems() {
                 return !lhs.is_sticky && rhs.is_sticky;
               });
 
-    auto out = visible_items.begin();
-    for (auto it = out; it != visible_items.end();) {
-      auto selected = it++;
-      // Keep the first regular item unless a sticky copy overrides it.
-      while (it != visible_items.end() && it->position == selected->position) {
-        if (it->is_sticky) {
-          selected = it;
+    std::vector<VisibleItemInfo> deduplicated_items;
+    for (const auto& item_info : visible_items) {
+      if (!deduplicated_items.empty() &&
+          deduplicated_items.back().position == item_info.position) {
+        if (item_info.is_sticky) {
+          deduplicated_items.back() = item_info;
         }
-        ++it;
+        continue;
       }
-      if (out != selected) {
-        *out = *selected;
-      }
-      ++out;
+      deduplicated_items.push_back(item_info);
     }
-    visible_items.erase(out, visible_items.end());
-  }
-  return visible_items;
-}
 
-size_t ListContainerView::GetVisibleItemsInfo(
-    std::vector<float>& top_array, std::vector<float>& bottom_array,
-    std::vector<float>& left_array, std::vector<float>& right_array,
-    std::vector<int>& position, std::vector<std::string>& id_array,
-    std::vector<std::string>& item_key_array) {
-  for (const auto& item : CollectVisibleItems()) {
-    position.push_back(item.position);
-    const auto rect = page_view_->ConvertTo<kPixelTypeLogical>(item.rect);
-    top_array.push_back(rect.y());
-    bottom_array.push_back(rect.MaxY());
-    left_array.push_back(rect.x());
-    right_array.push_back(rect.MaxX());
-    id_array.push_back(item.item->GetIdSelector());
-    item_key_array.push_back(item.item->ItemKey());
+    for (const auto& item_info : deduplicated_items) {
+      position.push_back(item_info.position);
+      auto rect = item_info.rect;
+      auto logical_rect = page_view_->ConvertTo<kPixelTypeLogical>(rect);
+      top_array.push_back(logical_rect.y());
+      bottom_array.push_back(logical_rect.MaxY());
+      left_array.push_back(logical_rect.x());
+      right_array.push_back(logical_rect.MaxX());
+      id_array.push_back(item_info.item->GetIdSelector());
+      item_key_array.push_back(item_info.item->ItemKey());
+    }
   }
   return top_array.size();
 }
