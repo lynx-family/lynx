@@ -94,6 +94,8 @@ class EmbedderUIDelegateHarmony final
         node_owner_holder_.release());
   }
 
+  bool EnableNativeList() const override { return true; }
+
   void TakeSnapshot(size_t max_width, size_t max_height, int quality,
                     const std::string& format, float,
                     const fml::RefPtr<fml::TaskRunner>& screenshot_runner,
