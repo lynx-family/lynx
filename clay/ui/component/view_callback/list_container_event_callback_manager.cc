@@ -50,13 +50,10 @@ void ListContainerEventCallbackManager::SendScrollEvent(
   if (needs_visible_cells_) {
     cells_array = static_cast<ListContainerView*>(view_)->GetVisibleCells();
   }
-  page_view_->SendEvent(
-      callback_id_, event_name,
-      {"scrollLeft", "scrollTop", "scrollHeight", "scrollWidth", "deltaX",
-       "deltaY", "isDragging", "attachedCells", "eventSource"},
-      offset.x(), offset.y(), content.height(), content.width(), scrolled.x(),
-      scrolled.y(), is_dragging, std::move(cells_array),
-      static_cast<int>(event_source));
+  auto args = BuildScrollEvent(scrolled, offset, content, is_dragging);
+  args.emplace("attachedCells", std::move(cells_array));
+  args.emplace("eventSource", static_cast<int>(event_source));
+  page_view_->SendCustomEvent(callback_id_, event_name, std::move(args));
 }
 
 void ListContainerEventCallbackManager::SendScrollStateChangeEvent(

@@ -6,8 +6,6 @@
 
 #include <math.h>
 
-#include <algorithm>
-#include <array>
 #include <cmath>
 #include <string>
 #include <utility>
@@ -21,29 +19,35 @@ namespace clay {
 namespace {
 
 // Attributes that should be forwarded to the scroll view.
-constexpr std::array<KeywordID, 22> kProxyAttributes = {
-    {KeywordID::kScrollX,
-     KeywordID::kScrollY,
-     KeywordID::kLowerThreshold,
-     KeywordID::kUpperThreshold,
-     KeywordID::kEnableScroll,
-     KeywordID::kEnableNestedScroll,
-     KeywordID::kScrollMonitorTag,
-     KeywordID::kScrollTop,
-     KeywordID::kScrollLeft,
-     KeywordID::kScrollToIndex,
-     KeywordID::kInitialScrollOffset,
-     KeywordID::kInitialScrollIndex,
-     KeywordID::kInitialScrollToIndex,
-     KeywordID::kScrollOrientation,
-     KeywordID::kScrollForwardMode,
-     KeywordID::kScrollBackwardMode,
-     KeywordID::kPrevScrollable,
-     KeywordID::kNextScrollable,
-     KeywordID::kBounce,
-     KeywordID::kBounces,
-     KeywordID::kScrollToId,
-     KeywordID::kScrollEventThrottle}};
+bool IsProxyAttribute(KeywordID kw) {
+  switch (kw) {
+    case KeywordID::kScrollX:
+    case KeywordID::kScrollY:
+    case KeywordID::kLowerThreshold:
+    case KeywordID::kUpperThreshold:
+    case KeywordID::kEnableScroll:
+    case KeywordID::kEnableNestedScroll:
+    case KeywordID::kScrollMonitorTag:
+    case KeywordID::kScrollTop:
+    case KeywordID::kScrollLeft:
+    case KeywordID::kScrollToIndex:
+    case KeywordID::kInitialScrollOffset:
+    case KeywordID::kInitialScrollIndex:
+    case KeywordID::kInitialScrollToIndex:
+    case KeywordID::kScrollOrientation:
+    case KeywordID::kScrollForwardMode:
+    case KeywordID::kScrollBackwardMode:
+    case KeywordID::kPrevScrollable:
+    case KeywordID::kNextScrollable:
+    case KeywordID::kBounce:
+    case KeywordID::kBounces:
+    case KeywordID::kScrollToId:
+    case KeywordID::kScrollEventThrottle:
+      return true;
+    default:
+      return false;
+  }
+}
 constexpr char kScrollWrapperTag[] = "scroll-view";
 
 LYNX_UI_METHOD_BEGIN(ScrollWrapper) {
@@ -150,8 +154,7 @@ void ScrollWrapper::getScrollInfo(const LynxModuleValues& args,
 
 void ScrollWrapper::SetAttribute(const char* attr_c, const clay::Value& value) {
   auto kw = GetKeywordID(attr_c);
-  if (std::find(kProxyAttributes.begin(), kProxyAttributes.end(), kw) !=
-      kProxyAttributes.end()) {
+  if (IsProxyAttribute(kw)) {
     view_->SetAttribute(attr_c, value);
     if (kw == KeywordID::kScrollX || kw == KeywordID::kScrollY) {
       scrollbar_->SetScrollDirection(
@@ -166,7 +169,7 @@ void ScrollWrapper::SetAttribute(const char* attr_c, const clay::Value& value) {
       }
     }
   } else {
-    ScrollbarWrapper::SetAttribute(attr_c, value);
+    SetScrollbarAttribute(kw, attr_c, value);
   }
 }
 

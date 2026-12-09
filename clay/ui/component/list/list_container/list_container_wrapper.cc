@@ -7,7 +7,6 @@
 #include <math.h>
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <string>
 #include <utility>
@@ -24,39 +23,45 @@
 namespace clay {
 namespace {
 
-constexpr std::array<KeywordID, 32> kProxyAttributes = {
-    {KeywordID::kSticky,
-     KeywordID::kStickyOffset,
-     KeywordID::kExperimentalRecycleStickyItem,
-     KeywordID::kExperimentalBatchRenderStrategy,
-     KeywordID::kExperimentalUpdateStickyForDiff,
-     KeywordID::kListContainerInfo,
-     KeywordID::kScrollX,
-     KeywordID::kScrollY,
-     KeywordID::kLowerThreshold,
-     KeywordID::kUpperThreshold,
-     KeywordID::kEnableScroll,
-     KeywordID::kEnableNestedScroll,
-     KeywordID::kScrollMonitorTag,
-     KeywordID::kScrollTop,
-     KeywordID::kScrollLeft,
-     KeywordID::kScrollToIndex,
-     KeywordID::kDirection,
-     KeywordID::kInitialScrollOffset,
-     KeywordID::kInitialScrollIndex,
-     KeywordID::kScrollOrientation,
-     KeywordID::kScrollForwardMode,
-     KeywordID::kScrollBackwardMode,
-     KeywordID::kPrevScrollable,
-     KeywordID::kNextScrollable,
-     KeywordID::kBounce,
-     KeywordID::kBounces,
-     KeywordID::kScrollToId,
-     KeywordID::kScrollEventThrottle,
-     KeywordID::kItemSnap,
-     KeywordID::kEnableInsertPlatformViewOperation,
-     KeywordID::kNeedVisibleItemInfo,
-     KeywordID::kNeedsVisibleCells}};
+bool IsProxyAttribute(KeywordID kw) {
+  switch (kw) {
+    case KeywordID::kSticky:
+    case KeywordID::kStickyOffset:
+    case KeywordID::kExperimentalRecycleStickyItem:
+    case KeywordID::kExperimentalBatchRenderStrategy:
+    case KeywordID::kExperimentalUpdateStickyForDiff:
+    case KeywordID::kListContainerInfo:
+    case KeywordID::kScrollX:
+    case KeywordID::kScrollY:
+    case KeywordID::kLowerThreshold:
+    case KeywordID::kUpperThreshold:
+    case KeywordID::kEnableScroll:
+    case KeywordID::kEnableNestedScroll:
+    case KeywordID::kScrollMonitorTag:
+    case KeywordID::kScrollTop:
+    case KeywordID::kScrollLeft:
+    case KeywordID::kScrollToIndex:
+    case KeywordID::kDirection:
+    case KeywordID::kInitialScrollOffset:
+    case KeywordID::kInitialScrollIndex:
+    case KeywordID::kScrollOrientation:
+    case KeywordID::kScrollForwardMode:
+    case KeywordID::kScrollBackwardMode:
+    case KeywordID::kPrevScrollable:
+    case KeywordID::kNextScrollable:
+    case KeywordID::kBounce:
+    case KeywordID::kBounces:
+    case KeywordID::kScrollToId:
+    case KeywordID::kScrollEventThrottle:
+    case KeywordID::kItemSnap:
+    case KeywordID::kEnableInsertPlatformViewOperation:
+    case KeywordID::kNeedVisibleItemInfo:
+    case KeywordID::kNeedsVisibleCells:
+      return true;
+    default:
+      return false;
+  }
+}
 constexpr char kListContainerWrapperTag[] = "list-container-wrapper";
 constexpr char kClayDisablePlatformScrollEvent[] =
     "clay-disable-platform-scroll-event";
@@ -238,8 +243,7 @@ void ListContainerWrapper::SetAttribute(const char* attr_c,
     // kClayDisablePlatformScrollEvent is handle in BeforeSetAttribute.
     // No need to set this attribute on the view.
     return;
-  } else if (std::find(kProxyAttributes.begin(), kProxyAttributes.end(), kw) !=
-             kProxyAttributes.end()) {
+  } else if (IsProxyAttribute(kw)) {
     view_->SetAttribute(attr_c, value);
     if (kw == KeywordID::kScrollX || kw == KeywordID::kScrollY ||
         kw == KeywordID::kScrollOrientation ||
@@ -248,7 +252,7 @@ void ListContainerWrapper::SetAttribute(const char* attr_c,
           GetListContainerView()->GetScrollDirection());
     }
   } else {
-    ScrollbarWrapper::SetAttribute(attr_c, value);
+    SetScrollbarAttribute(kw, attr_c, value);
   }
 }
 
@@ -281,21 +285,8 @@ void ListContainerWrapper::OnScrollToPosition(int position, float offset,
 
 void ListContainerWrapper::getVisibleItemsPositions(
     const LynxModuleValues&, const LynxUIMethodCallback& callback) {
-  std::vector<float> left_array, right_array, top_array, bottom_array;
-  std::vector<int> position_array;
-  std::vector<std::string> id_array;
-  std::vector<std::string> item_key_array;
-  size_t visible_count = 0;
-  visible_count = GetListContainerView()->GetVisibleItemsInfo(
-      top_array, bottom_array, left_array, right_array, position_array,
-      id_array, item_key_array);
-
-  clay::Value::Array visible_position_array(visible_count);
-  for (size_t i = 0; i < visible_count; ++i) {
-    visible_position_array[i] = clay::Value(position_array[i]);
-  }
   callback(LynxUIMethodResult::kSuccess,
-           clay::Value(std::move(visible_position_array)));
+           clay::Value(GetListContainerView()->GetVisiblePositions()));
 }
 
 void ListContainerWrapper::getScrollInfo(const LynxModuleValues& args,

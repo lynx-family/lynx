@@ -1674,6 +1674,26 @@ class BaseViewWithChildrenTest : public UITest {
   std::vector<std::unique_ptr<BaseView>> nodeList;
 };
 
+TEST_F_UI(BaseViewWithChildrenTest, VisitChildrenSnapshotsSiblingsPerParent) {
+  auto* root = nodeList[0].get();
+  std::vector<int> visited;
+  root->VisitChildren([&](BaseView* node) {
+    visited.push_back(node->id());
+    if (node == nodeList[1].get()) {
+      // The root's siblings have already been captured. Keep 2 alive while
+      // detached; its subtree must still be visited on this pass.
+      root->RemoveChild(nodeList[2].get());
+      // Children of 1 have not yet been captured.
+      node->RemoveChild(nodeList[4].get());
+      node->AddChild(nodeList[4].get());
+    }
+  });
+  EXPECT_EQ(visited, (std::vector<int>{1, 3, 5, 4, 2, 6}));
+  visited.clear();
+  root->VisitChildren([&](BaseView* node) { visited.push_back(node->id()); });
+  EXPECT_EQ(visited, (std::vector<int>{1, 3, 5, 4}));
+}
+
 TEST_F_UI(BaseViewWithChildrenTest, PaintOrder) {
   const auto translate_z = [](float value) {
     lynx::gfx::TransformOperations result;
