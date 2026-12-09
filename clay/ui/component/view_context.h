@@ -94,9 +94,6 @@ class ViewContext : public std::enable_shared_from_this<ViewContext> {
   virtual void SetAudioDownstreamCallback(AudioFrameCallback callback,
                                           bool replace_playback) {}
 
-  // Borrows the Canvas backend's native app on the UI thread.
-  virtual void* GetCanvasNativeApp() { return nullptr; }
-
   // The '#' in `id_selector` should not by passed.
   static BaseView* FindViewByIdSelector(std::string_view id_selector,
                                         BaseView* root);

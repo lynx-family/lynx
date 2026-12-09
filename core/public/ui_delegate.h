@@ -111,9 +111,6 @@ class UIDelegate {
   virtual void SetAudioDownstreamCallback(AudioFrameCallback callback,
                                           bool replace_playback) {}
 
-  // Borrows the Canvas backend's native app on the UI thread.
-  virtual void* GetCanvasNativeApp() { return nullptr; }
-
   // Returns the source configured before this renderer creates its engine.
   // A null source uses the platform display clock.
   virtual std::shared_ptr<base::VSyncMonitorPlatformImpl>

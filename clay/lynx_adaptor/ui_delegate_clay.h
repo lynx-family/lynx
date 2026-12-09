@@ -96,7 +96,6 @@ class UIDelegateClay : public UIDelegate {
   void* GetPlatformViewSharedImageSink() override;
   void SetAudioDownstreamCallback(AudioFrameCallback callback,
                                   bool replace_playback) override;
-  void* GetCanvasNativeApp() override;
 
   clay::ViewContext* GetViewContext() const { return view_context_; }
 
