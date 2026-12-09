@@ -59,5 +59,9 @@ unittest_set("jsi_unittests_testset") {
     sources += js_v8_bridge_shared_sources +
                [ "v8/v8_isolate_wrapper_impl_unittest.cc" ]
     include_dirs = [ v8_headers_search_path ]
+    if (use_primjs_jsc_wasm) {
+      sources += [ "jsc/jsc_context_wrapper_unittest.cc" ]
+      deps += [ "..:js" ]
+    }
   }
 }

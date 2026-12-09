@@ -71,9 +71,6 @@ std::atomic<intptr_t>& JSCContextWrapper::objectCounter() const {
 JSGlobalContextRef JSCContextWrapper::getContext() const { return ctx_; }
 
 // static
-RegisterWasmFuncType JSCContextWrapper::register_wasm_func_ = [](void*, void*) {
-};
-// static
 RegisterWasmFuncType& JSCContextWrapper::RegisterWasmFunc() {
   static RegisterWasmFuncType RegisterWebAssembly = register_wasm_func_;
   return RegisterWebAssembly;

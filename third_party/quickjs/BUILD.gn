@@ -4,6 +4,9 @@
 #
 
 import("../../config.gni")
+if (is_mac) {
+  import("../../core/Lynx.gni")
+}
 if (is_win) {
   import("//build/config/win/win.gni")
 }
@@ -65,6 +68,115 @@ config("quickjs_public_config") {
   cflags = []
   if (is_win || is_mac) {
     cflags += [ "-Wno-c99-designator" ]
+  }
+}
+
+if (is_mac && use_primjs_jsc_wasm) {
+  wasm3_src = "src/third_party/wasm3/source"
+  wasm_src = "src/src/wasm"
+
+  # PrimJS includes the interpreter headers by their installed names.
+  copy("wasm3_headers") {
+    sources = [
+      "$wasm3_src/m3_api_libc.h",
+      "$wasm3_src/m3_env.h",
+      "$wasm3_src/wasm3.h",
+    ]
+    outputs = [ "$target_gen_dir/include/wasm3/{{source_file_part}}" ]
+  }
+
+  source_set("wasm3") {
+    sources = [
+      "$wasm3_src/m3_api_libc.c",
+      "$wasm3_src/m3_bind.c",
+      "$wasm3_src/m3_code.c",
+      "$wasm3_src/m3_compile.c",
+      "$wasm3_src/m3_core.c",
+      "$wasm3_src/m3_env.c",
+      "$wasm3_src/m3_function.c",
+      "$wasm3_src/m3_info.c",
+      "$wasm3_src/m3_module.c",
+      "$wasm3_src/m3_parse.c",
+    ]
+    configs -= [ "//build/config/compiler:chromium_code" ]
+    configs += [ "//build/config/compiler:no_chromium_code" ]
+
+    # The interpreter dispatches each opcode by tail call, even in debug builds.
+    if (is_debug) {
+      configs -= [ "//build/config/compiler:no_optimize" ]
+      configs += [ "//build/config/compiler:optimize" ]
+    }
+    cflags_c = [ "-foptimize-sibling-calls" ]
+  }
+
+  source_set("jsc_wasm") {
+    # The shared interop layer references both JS environments and both Wasm
+    # runtimes. Only wasm3 is registered; the Prism C API is stubbed out.
+    sources = [
+      "$wasm_src/jsc/js_env_jsc.cc",
+      "$wasm_src/jsc/jsc_builtin_objects.cc",
+      "$wasm_src/jsc/jsc_class_creator.cc",
+      "$wasm_src/jsc/jsc_ext_api.cc",
+      "$wasm_src/jsc/jsc_wasm.cc",
+      "$wasm_src/jsc/jsc_wasm.h",
+      "$wasm_src/jsc/jsc_wasm_function.cc",
+      "$wasm_src/jsc/jsc_wasm_global.cc",
+      "$wasm_src/jsc/jsc_wasm_instance.cc",
+      "$wasm_src/jsc/jsc_wasm_memory.cc",
+      "$wasm_src/jsc/jsc_wasm_module.cc",
+      "$wasm_src/jsc/jsc_wasm_table.cc",
+      "$wasm_src/prism/prism_dummy.cc",
+      "$wasm_src/qjs/js_env_qjs.cc",
+      "$wasm_src/qjs/qjs_ext_api.cc",
+      "$wasm_src/qjs/qjs_wasm_function.cc",
+      "$wasm_src/qjs/qjs_wasm_global.cc",
+      "$wasm_src/qjs/qjs_wasm_memory.cc",
+      "$wasm_src/qjs/qjs_wasm_table.cc",
+      "$wasm_src/runtime/prism/wasm_function.cc",
+      "$wasm_src/runtime/prism/wasm_global.cc",
+      "$wasm_src/runtime/prism/wasm_instance.cc",
+      "$wasm_src/runtime/prism/wasm_memory.cc",
+      "$wasm_src/runtime/prism/wasm_module.cc",
+      "$wasm_src/runtime/prism/wasm_runtime.cc",
+      "$wasm_src/runtime/prism/wasm_table.cc",
+      "$wasm_src/runtime/wasm3/wasm_function.cc",
+      "$wasm_src/runtime/wasm3/wasm_global.cc",
+      "$wasm_src/runtime/wasm3/wasm_instance.cc",
+      "$wasm_src/runtime/wasm3/wasm_memory.cc",
+      "$wasm_src/runtime/wasm3/wasm_module.cc",
+      "$wasm_src/runtime/wasm3/wasm_runtime.cc",
+      "$wasm_src/runtime/wasm3/wasm_table.cc",
+      "src/src/basic/modp_b64/modp_b64.cc",
+    ]
+    if (enable_inspector) {
+      # QuickJS debugging in a JSC build uses the same wasm3 interpreter.
+      sources += [
+        "$wasm_src/qjs/qjs_wasm.cc",
+        "$wasm_src/qjs/qjs_wasm.h",
+        "$wasm_src/qjs/qjs_wasm_instance.cc",
+        "$wasm_src/qjs/qjs_wasm_module.cc",
+      ]
+    }
+    include_dirs = [
+      "$target_gen_dir/include",
+      wasm3_src,
+      wasm_src,
+      "$wasm_src/include",
+    ]
+    configs -= [ "//build/config/compiler:chromium_code" ]
+    configs += [
+      "//build/config/compiler:no_chromium_code",
+      ":quickjs_private_config",
+    ]
+
+    # Do not let monitor settings override WASM3 with the stubbed Prism backend.
+    cflags_cc = [ "-UENABLE_MONITOR" ]
+    frameworks = [ "JavaScriptCore.framework" ]
+    deps = [
+      ":quickjs",
+      ":wasm3",
+      ":wasm3_headers",
+    ]
   }
 }
 

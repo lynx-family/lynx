@@ -19,6 +19,11 @@ lynx_core_source_set("quickjs") {
   if (is_mac || is_ios || is_linux) {
     deps += [ "../../../../../third_party/quickjs" ]
   }
+  if (use_primjs_jsc_wasm && enable_inspector) {
+    sources -= get_path_info([ "quickjs_wasm_default.cc" ], "abspath")
+    sources += [ "quickjs_wasm_primjs.cc" ]
+    deps += [ "../../../../../third_party/quickjs:jsc_wasm" ]
+  }
 }
 
 unittest_set("quickjs_unittests_testset") {
@@ -35,6 +40,10 @@ unittest_set("quickjs_unittests_testset") {
   sources += jscache_quickjs_unittest_sources
 
   configs = [ "../../bytecode:jscache_config" ]
+
+  if (use_primjs_jsc_wasm && enable_inspector) {
+    sources += [ "quickjs_wasm_unittest.cc" ]
+  }
 
   deps = [ ":quickjs" ]
 }
