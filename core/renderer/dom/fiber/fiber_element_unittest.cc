@@ -1698,7 +1698,7 @@ TEST_P(ShadowStyleScopeTest, InheritedPropertiesCrossNestedScopeBoundaries) {
     auto deep = AddView(nested.get(), "deep");
     Eval("__AttachShadowRoot(host); __AttachShadowRoot(nested)");
     ASSERT_TRUE(Eval("__ReplaceStyleSheets(nested, ['.target { opacity: "
-                     "var(--tone,0.1); }'])")
+                     "var(--tone, 0.1); }'])")
                     .Bool());
     ASSERT_TRUE(Eval("__ReplaceStyleSheets(['.host { font-size: 20px; "
                      "--tone: 0.4; }'])")
@@ -1731,6 +1731,26 @@ TEST_P(ShadowStyleScopeTest, InheritedPropertiesCrossNestedScopeBoundaries) {
     EXPECT_FLOAT_EQ(deep->GetFontSize(), page->GetFontSize());
     EXPECT_FLOAT_EQ(deep->computed_css_style()->GetOpacity(), 0.1);
     EXPECT_EQ(deep->GetComputedStyleByKey("--tone").StdString(), "");
+  }
+}
+
+TEST_P(ShadowStyleScopeTest, SpacedVariableFallbackWorksInDocumentScope) {
+  manager->config_->SetEnableCSSInheritance(true);
+  manager->config_->css_configs_.enable_css_inline_variables_ = true;
+  for (bool new_styling : {false, true}) {
+    SCOPED_TRACE(new_styling);
+    StartPage(new_styling);
+    auto spaced = AddView(page.get(), "spaced", "spaced");
+    auto compact = AddView(page.get(), "compact", "compact");
+    ASSERT_TRUE(Eval(R"JS(__ReplaceStyleSheets([`
+      .spaced { opacity: var(--missing, 0.1); }
+      .compact { opacity: var(--missing,0.2); }
+    `]))JS")
+                    .Bool());
+    page->FlushActionsAsRoot();
+    EXPECT_FLOAT_EQ(spaced->computed_css_style()->GetOpacity(), 0.1);
+    EXPECT_FLOAT_EQ(compact->computed_css_style()->GetOpacity(), 0.2);
+    ASSERT_TRUE(Eval("__ReplaceStyleSheets([])").Bool());
   }
 }
 
@@ -1868,7 +1888,7 @@ TEST_P(ShadowStyleScopeTest, RemovingLastHostRuleResetsInheritedVariable) {
         "__AttachShadowRoot(host); __AttachShadowRoot(nested);"
         "__AttachShadowRoot(sibling)");
     ASSERT_TRUE(Eval(R"JS(
-      const consumers = ['.consumer { opacity: var(--tone,0.1); }'];
+      const consumers = ['.consumer { opacity: var(--tone, 0.1); }'];
       __ReplaceStyleSheets(nested, consumers) &&
         __ReplaceStyleSheets(sibling, consumers) &&
         __ReplaceStyleSheets(host, [':host { --tone: 0.7; }'])

@@ -3,9 +3,11 @@
 // LICENSE file in the root directory of this source tree.
 #include "core/renderer/css/css_variable_handler.h"
 
+#include <string_view>
 #include <utility>
 
 #include "base/include/no_destructor.h"
+#include "base/include/string/string_utils.h"
 #include "base/include/value/table.h"
 #include "base/trace/native/trace_event.h"
 #include "core/renderer/css/css_property.h"
@@ -205,6 +207,13 @@ void CSSVariableHandler::ResolveCSSVariables(
   }
   auto resolved = CSSValue::SubstitutionResolved(value, *effective_properties,
                                                  on_custom_property);
+  // Keep whitespace during substitution. Only the finished declaration can
+  // discard the whitespace around its value before the property parser runs.
+  auto trimmed =
+      base::TrimString(std::string_view(resolved), " \t\n\r\f", base::TRIM_ALL);
+  if (trimmed.size() != resolved.size()) {
+    resolved.assign(trimmed);
+  }
   UnitHandler::Process(id, lepus::Value(std::move(resolved)), result, configs);
 }
 
