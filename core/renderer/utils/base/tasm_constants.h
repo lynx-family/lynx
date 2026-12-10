@@ -89,6 +89,7 @@ static constexpr const char kDepth[] = "depth";
 static constexpr const char kCloneResolvedProps[] = "cloneResolvedProps";
 inline constexpr const char kFlatten[] = "flatten";
 inline constexpr const char kMainThreadGesture[] = "main-thread:gesture";
+inline constexpr const char kMainThreadRef[] = "main-thread:ref";
 
 // Constant string associated with tasm
 static constexpr const char kRemoveComponents[] = "removeComponents";

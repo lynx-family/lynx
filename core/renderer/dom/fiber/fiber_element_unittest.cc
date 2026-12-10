@@ -17285,8 +17285,9 @@ TEST_P(FiberElementTest, ApplyTemplateInitialAttributesCanSplitEvents) {
                     lepus::Value(), 2}});
   target->SetTemplateAttributes(template_attributes);
 
-  TreeResolver::ApplyTemplateNonEventAttributesToElement(target.get(),
-                                                         slot_value);
+  TreeResolver::ApplyTemplateNonEventAttributesToElement(
+      target.get(), slot_value,
+      TemplateFlattenOptions::FromElementManager(target->element_manager()));
   auto* test_data = DatasetValue(target.get(), "test");
   ASSERT_NE(test_data, nullptr);
   EXPECT_EQ(test_data->StdString(), "data-value");

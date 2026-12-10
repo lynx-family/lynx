@@ -56,6 +56,7 @@ constexpr char kGestureType[] = "type";
 constexpr char kGestureId[] = "id";
 constexpr char kGestureRelations[] = "relationMap";
 constexpr char kHasReactGesture[] = "has-react-gesture";
+constexpr char kHasReactRef[] = "has-react-ref";
 
 enum class TemplateAttributeApplyMode {
   kAll,
@@ -350,20 +351,22 @@ bool IsTemplateGestureDescriptor(const lepus::Value& value) {
   return type.IsString() && type.String().IsEqual("gesture");
 }
 
+lepus::Value GetTemplateGestures(const lepus::Value& value) {
+  return IsTemplateGestureDescriptor(value)
+             ? value.GetProperty(BASE_STATIC_STRING(kGestureValue))
+             : lepus::Value();
+}
+
 void ApplyTemplateGestureAttribute(Element* element, const lepus::Value& value,
                                    const lepus::Value& previous_value,
                                    bool gesture_slot_updated) {
-  const auto gestures =
-      IsTemplateGestureDescriptor(value)
-          ? value.GetProperty(BASE_STATIC_STRING(kGestureValue))
-          : lepus::Value();
+  const auto gestures = GetTemplateGestures(value);
   if (gestures.GetLength() != 0) {
     element->SetAttribute(BASE_STATIC_STRING(kHasReactGesture),
                           lepus::Value(true));
-    element->SetAttribute(BASE_STATIC_STRING(kFlatten), lepus::Value(false));
   }
-  // An ordinary slot update replays attributes on the same node. Keep active
-  // recognizers and callback state when the gesture slot itself did not change.
+  // Keep active recognizers and callback state when an ordinary slot update
+  // leaves the gesture slot unchanged.
   if (!gesture_slot_updated) {
     return;
   }
@@ -563,7 +566,8 @@ void ClearPreviousTemplateSpreadAttributes(
     Element* element, const TemplateAttributes& template_attributes,
     const lepus::Value& previous_attribute_slots,
     TemplateAttributeApplyMode mode,
-    const std::function<bool(const base::String&)>& can_diff_key) {
+    const std::function<bool(const base::String&)>&
+        should_skip_spread_cleanup) {
   if (!previous_attribute_slots.IsArrayOrJSArray()) {
     return;
   }
@@ -577,21 +581,22 @@ void ClearPreviousTemplateSpreadAttributes(
     if (!previous_value.IsObject()) {
       continue;
     }
-    tasm::ForEachLepusValue(previous_value, [element, mode, &can_diff_key](
-                                                const auto& key, const auto&) {
-      const auto name = key.String();
-      if (can_diff_key(name)) {
-        return;
-      }
-      if (mode != TemplateAttributeApplyMode::kEventOnly &&
-          RemoveTemplateDataAttribute(element, name)) {
-        return;
-      }
-      // Clear old spread keys excluded from diffing according to mode.
-      // Current declarations can reapply the key in declaration order.
-      // Remove data-* above because AddDataset preserves empty values.
-      ApplyTemplateAttributeValue(element, name, lepus::Value(), mode);
-    });
+    tasm::ForEachLepusValue(
+        previous_value, [element, mode, &should_skip_spread_cleanup](
+                            const auto& key, const auto&) {
+          const auto name = key.String();
+          if (should_skip_spread_cleanup(name)) {
+            return;
+          }
+          if (mode != TemplateAttributeApplyMode::kEventOnly &&
+              RemoveTemplateDataAttribute(element, name)) {
+            return;
+          }
+          // Current declarations can reapply cleared keys in declaration
+          // order. Remove data-* above because AddDataset preserves empty
+          // values.
+          ApplyTemplateAttributeValue(element, name, lepus::Value(), mode);
+        });
   }
 }
 
@@ -642,10 +647,151 @@ void DiffAndApplyTemplateAttributesDirectly(
   }
 }
 
+bool IsTemplateFlattenConstraintKey(const base::String& key,
+                                    const lepus::Value& value,
+                                    bool enable_auto_non_flatten,
+                                    bool enable_fragment_layer_render) {
+  return Element::CheckNonFlattenKey(key, enable_auto_non_flatten) ||
+         (!enable_fragment_layer_render &&
+          Element::CheckNonFlattenKeyAndValue(key, value)) ||
+         Element::CheckClipRadius(key, value) ||
+         (key.IsEqual(kHasReactRef) && value.IsBool() && value.Bool());
+}
+
+/*
+ * <view flatten={true} clip-radius={true} {...extra} />
+ * With extra = {"clip-radius": false}, the spread value replaces the earlier
+ * true during the merge. Identify relevant attributes by key for merging and
+ * ordering. IsTemplateFlattenConstraintKey checks the merged value to decide
+ * whether to write flatten=false.
+ */
+bool MayAffectTemplateFlatten(const base::String& key,
+                              bool enable_auto_non_flatten,
+                              bool enable_fragment_layer_render) {
+  return key.IsEqual(kHasReactRef) ||
+         Element::CheckNonFlattenKey(key, enable_auto_non_flatten) ||
+         key.IsEqual("clip-radius") ||
+         (!enable_fragment_layer_render &&
+          (key.IsEqual("exposure-scene") || key.IsEqual("exposure-id")));
+}
+
+/*
+ * Compute the flatten value to apply for one attribute snapshot.
+ * template_attributes preserves declaration order. Static values come from
+ * the declarations. Dynamic and spread values come from attribute_slots.
+ * Later declarations override earlier values for the same key. Check the
+ * merged keys and values against the native rules and configuration.
+ * Preserve empty values during the merge so key-only constraints still apply.
+ *
+ * <view flatten={allow} {...extra} />
+ * Here flatten reads slot 0, the spread reads slot 1, and has_gesture is false.
+ * [true, {name: "anchor", flatten: true}] still has name, so it yields false.
+ * [true, {name: null}] still contains the name key, so the result is false.
+ * [true, {"hardware-layer": true}] yields false only with AutoNonFlatten on.
+ * [true, {"clip-radius": false}] yields true with CLIP_RADIUS_FLATTEN off.
+ * [true, {}] restores the true value from slot 0.
+ * [true, {flatten: null}] overrides slot 0 with null and yields an empty value.
+ *
+ * An active gesture or a direct main-thread:ref declaration yields false.
+ * If no constraint applies, return the merged flatten value, or lepus::Value()
+ * when it is missing or explicitly empty. The caller compares the previous
+ * and current results to decide whether to write flatten.
+ */
+lepus::Value ResolveTemplateFlatten(
+    const TemplateAttributes& template_attributes,
+    const lepus::Value& attribute_slots, bool enable_auto_non_flatten,
+    bool enable_fragment_layer_render, bool has_gesture = false) {
+  // Direct main-thread refs stay in the framework, so their Native slots are
+  // empty even when a ref is bound. Keep the declared target non-flattened.
+  if (has_gesture || template_attributes.has_main_thread_ref()) {
+    return lepus::Value(false);
+  }
+  const auto& key_flatten = BASE_STATIC_STRING(kFlatten);
+  base::LinearFlatMap<base::String, lepus::Value> flatten_related_attrs;
+  const auto collect_flatten_related_attr = [&](const base::String& key,
+                                                const lepus::Value& value) {
+    if (key == key_flatten ||
+        MayAffectTemplateFlatten(key, enable_auto_non_flatten,
+                                 enable_fragment_layer_render)) {
+      flatten_related_attrs.insert_or_assign(key, value);
+    }
+  };
+  for (const auto& attr : template_attributes) {
+    if (attr.type_ == ATTRIBUTE_BINDING_TYPE_SPREAD) {
+      const auto spread =
+          ResolveAttributeSlotValue(attribute_slots, attr.slot_index_);
+      if (spread.IsObject()) {
+        tasm::ForEachLepusValue(
+            spread, [&](const auto& key, const auto& spread_value) {
+              collect_flatten_related_attr(key.String(), spread_value);
+            });
+      }
+    } else if (attr.type_ == ATTRIBUTE_BINDING_TYPE_STATIC) {
+      collect_flatten_related_attr(attr.key_, attr.value_);
+    } else if (attr.type_ == ATTRIBUTE_BINDING_TYPE_DYNAMIC) {
+      collect_flatten_related_attr(
+          attr.key_,
+          ResolveAttributeSlotValue(attribute_slots, attr.slot_index_));
+    }
+  }
+  for (const auto& [key, value] : flatten_related_attrs) {
+    if (key != key_flatten &&
+        IsTemplateFlattenConstraintKey(key, value, enable_auto_non_flatten,
+                                       enable_fragment_layer_render)) {
+      return lepus::Value(false);
+    }
+  }
+  const auto flatten_it = flatten_related_attrs.find(key_flatten);
+  return flatten_it != flatten_related_attrs.end() &&
+                 !flatten_it->second.IsEmpty()
+             ? flatten_it->second
+             : lepus::Value();
+}
+
+void ApplyTemplateFlatten(Element* element,
+                          const lepus::Value* previous_attribute_slots,
+                          const lepus::Value& attribute_slots,
+                          TemplateAttributeApplyMode mode,
+                          const ResolvedTemplateGesture& previous_gesture,
+                          const ResolvedTemplateGesture& current_gesture,
+                          bool enable_auto_non_flatten,
+                          bool enable_fragment_layer_render) {
+  const bool has_gesture =
+      GetTemplateGestures(current_gesture.value).GetLength() != 0;
+  if (mode == TemplateAttributeApplyMode::kEventOnly && !has_gesture) {
+    return;
+  }
+  const auto& template_attributes = *element->template_attributes();
+
+  // Resolve the previous flatten value.
+  lepus::Value previous_flatten;
+  if (previous_attribute_slots != nullptr) {
+    const bool previous_has_gesture =
+        GetTemplateGestures(previous_gesture.value).GetLength() != 0;
+    previous_flatten = ResolveTemplateFlatten(
+        template_attributes, *previous_attribute_slots, enable_auto_non_flatten,
+        enable_fragment_layer_render, previous_has_gesture);
+  }
+
+  // Resolve the current flatten value.
+  const auto current_flatten = ResolveTemplateFlatten(
+      template_attributes, attribute_slots, enable_auto_non_flatten,
+      enable_fragment_layer_render, has_gesture);
+
+  if (previous_flatten != current_flatten) {
+    // For <view flatten={true} {...{name: "anchor"}} />, queue flatten=false
+    // before name so Native consumes flatten first.
+    ApplyTemplateAttributeValue(element, BASE_STATIC_STRING(kFlatten),
+                                current_flatten,
+                                TemplateAttributeApplyMode::kAll);
+  }
+}
+
 void ApplyTemplateAttributesToElementInternal(
     Element* element, const lepus::Value* previous_attribute_slots,
     const lepus::Value& attribute_slots, TemplateAttributeApplyMode mode,
-    std::optional<uint32_t> updated_slot_index = std::nullopt) {
+    std::optional<uint32_t> updated_slot_index = std::nullopt,
+    std::optional<TemplateFlattenOptions> flatten_options = std::nullopt) {
   if (element == nullptr || !element->HasTemplateAttributes()) {
     return;
   }
@@ -654,6 +800,28 @@ void ApplyTemplateAttributesToElementInternal(
   const bool has_previous_attribute_slots = previous_attribute_slots != nullptr;
   DCHECK(!has_previous_attribute_slots ||
          mode != TemplateAttributeApplyMode::kEventOnly);
+
+  ResolvedTemplateGesture current_gesture;
+  ResolvedTemplateGesture previous_gesture;
+  if (mode != TemplateAttributeApplyMode::kNonEventOnly) {
+    current_gesture =
+        ResolveEffectiveTemplateGesture(*template_attributes, attribute_slots);
+    if (has_previous_attribute_slots) {
+      previous_gesture = ResolveEffectiveTemplateGesture(
+          *template_attributes, *previous_attribute_slots);
+    }
+  }
+
+  if (!flatten_options) {
+    flatten_options =
+        TemplateFlattenOptions::FromElementManager(element->element_manager());
+  }
+  const bool enable_auto_non_flatten = flatten_options->enable_auto_non_flatten;
+  const bool enable_fragment_layer_render =
+      flatten_options->enable_fragment_layer_render;
+  ApplyTemplateFlatten(element, previous_attribute_slots, attribute_slots, mode,
+                       previous_gesture, current_gesture,
+                       enable_auto_non_flatten, enable_fragment_layer_render);
 
   // With one direct declaration per key, each key has a fixed static value or
   // dynamic slot. Compare dynamic values in declaration order.
@@ -664,6 +832,7 @@ void ApplyTemplateAttributesToElementInternal(
     return;
   }
 
+  const auto& flatten_key = BASE_STATIC_STRING(kFlatten);
   const auto& named_binding_index_map =
       template_attributes->named_binding_index_map();
   const auto has_named_binding = [&named_binding_index_map,
@@ -673,71 +842,37 @@ void ApplyTemplateAttributesToElementInternal(
            named_binding_index_map.find(key) != named_binding_index_map.end();
   };
 
+  const auto current_spread_attr_map =
+      ResolveSpreadAttributes(*template_attributes, attribute_slots);
   ResolvedSpreadAttributeMap previous_spread_attr_map;
-  ResolvedSpreadAttributeMap current_spread_attr_map;
   if (has_previous_attribute_slots) {
     previous_spread_attr_map = ResolveSpreadAttributes(
         *template_attributes, *previous_attribute_slots);
-    current_spread_attr_map =
-        ResolveSpreadAttributes(*template_attributes, attribute_slots);
   }
-
-  ResolvedTemplateGesture current_gesture;
-  ResolvedTemplateGesture previous_gesture;
-  // Resolve the current gesture whenever the mode permits it. Resolve the
-  // previous binding when old slots are available to detect a change in the
-  // winning slot and clean up old detectors.
-  if (mode != TemplateAttributeApplyMode::kNonEventOnly) {
-    current_gesture =
-        ResolveEffectiveTemplateGesture(*template_attributes, attribute_slots);
-    if (has_previous_attribute_slots) {
-      previous_gesture = ResolveEffectiveTemplateGesture(
-          *template_attributes, *previous_attribute_slots);
-    }
-  }
-
-  /*
-   * Replay the current declarations, including unchanged ordinary attributes,
-   * when either snapshot supplies flatten or a gesture binding resolved in
-   * the current mode.
-   *
-   * In <view flatten={allowFlatten} {...extra} />, let allowFlatten change from
-   * false to true while extra stays {name: "anchor"}. Attribute consumption
-   * skips the flatten check for name when flatten is false. Once flatten
-   * becomes true, name must be checked again to retain a separate platform
-   * view.
-   *
-   * Gesture handling forces flatten=false after ordinary attributes when
-   * detectors are present. current_gesture.has_binding triggers replay when a
-   * gesture binding is added. On removal, previous_gesture.has_binding also
-   * triggers replay so an explicit current flatten declaration can take
-   * effect again. Gesture cleanup removes the old detectors.
-   */
-  const auto& flatten = BASE_STATIC_STRING(kFlatten);
-  const bool need_replay_attributes =
-      has_named_binding(flatten) ||
-      previous_spread_attr_map.count(flatten) != 0 ||
-      current_spread_attr_map.count(flatten) != 0 ||
-      previous_gesture.has_binding || current_gesture.has_binding;
 
   // The diff below decides whether to remove, write, or skip eligible keys.
   const auto should_diff_key = [&](const base::String& key) {
-    return has_previous_attribute_slots && !need_replay_attributes &&
+    return has_previous_attribute_slots && key != flatten_key &&
            ShouldDiffDirectTemplateAttribute(key);
   };
 
   if (has_previous_attribute_slots) {
+    const auto should_skip_spread_cleanup = [&](const base::String& key) {
+      return key == flatten_key || should_diff_key(key);
+    };
+    // Reset old spread keys such as class and id first. The attribute loop
+    // reapplies those keys if the current slots still supply them.
     ClearPreviousTemplateSpreadAttributes(element, *template_attributes,
                                           *previous_attribute_slots, mode,
-                                          should_diff_key);
+                                          should_skip_spread_cleanup);
   }
 
   for (const auto& entry : previous_spread_attr_map) {
     const auto& key = entry.first;
     if (!should_diff_key(key) || has_named_binding(key) ||
         current_spread_attr_map.find(key) != current_spread_attr_map.end()) {
-      // The cleanup above handles old keys excluded from diffing. Keys still
-      // supplied by a named declaration or spread are resolved below.
+      // The cleanup above handles old keys excluded from diffing, except
+      // flatten. Keys still supplied by a declaration are resolved below.
       continue;
     }
     /*
@@ -771,51 +906,73 @@ void ApplyTemplateAttributesToElementInternal(
       -> std::optional<ResolvedTemplateAttribute> {
     const auto named_binding_index_it = named_binding_index_map.find(key);
     const auto spread_attr_it = current_spread_attr_map.find(key);
-    // A spread wins when it supplies the key and follows any named declaration.
+    // A spread wins if it supplies the key and follows the last static or
+    // dynamic declaration for that key, or if there is no such declaration.
     if (spread_attr_it != current_spread_attr_map.end() &&
         (named_binding_index_it == named_binding_index_map.end() ||
          spread_attr_it->second.binding_index >
              named_binding_index_it->second)) {
       return spread_attr_it->second;
     }
-    // Without either source, the key is absent from this snapshot.
-    if (named_binding_index_it == named_binding_index_map.end()) {
-      return std::nullopt;
+    // Otherwise, use the last static or dynamic declaration for this key.
+    if (named_binding_index_it != named_binding_index_map.end()) {
+      // Read from the declaration for static attributes or from the snapshot's
+      // slot for dynamic attributes.
+      const auto& attr = (*template_attributes)[named_binding_index_it->second];
+      if (attr.type_ == ATTRIBUTE_BINDING_TYPE_STATIC) {
+        return ResolvedTemplateAttribute{attr.value_,
+                                         named_binding_index_it->second};
+      } else if (attr.type_ == ATTRIBUTE_BINDING_TYPE_DYNAMIC) {
+        return ResolvedTemplateAttribute{
+            ResolveAttributeSlotValue(current_attribute_slots,
+                                      attr.slot_index_),
+            named_binding_index_it->second};
+      }
     }
-    // Read from the declaration for static attributes or from the snapshot's
-    // slot for dynamic attributes.
-    const auto& attr = (*template_attributes)[named_binding_index_it->second];
-    if (attr.type_ == ATTRIBUTE_BINDING_TYPE_STATIC) {
-      return ResolvedTemplateAttribute{attr.value_,
-                                       named_binding_index_it->second};
-    } else if (attr.type_ == ATTRIBUTE_BINDING_TYPE_DYNAMIC) {
-      return ResolvedTemplateAttribute{
-          ResolveAttributeSlotValue(current_attribute_slots, attr.slot_index_),
-          named_binding_index_it->second};
-    }
+    // No declaration supplies this key in the current snapshot.
     return std::nullopt;
   };
 
   const auto apply_attribute = [&](const base::String& key,
                                    const lepus::Value& value,
                                    uint32_t binding_index) {
-    if (should_diff_key(key)) {
-      const auto current_attr =
+    // Skip the raw flatten value. ApplyTemplateFlatten handles the effective
+    // value.
+    if (key == flatten_key) {
+      return;
+    }
+
+    const bool compare_previous_value = should_diff_key(key);
+
+    // Find the effective declaration before comparing or writing the value.
+    std::optional<ResolvedTemplateAttribute> current_attr;
+    if (compare_previous_value ||
+        MayAffectTemplateFlatten(key, enable_auto_non_flatten,
+                                 enable_fragment_layer_render)) {
+      // Resolve the declaration that affects flatten on the first render
+      // even without previous slots. In <view name="old" {...{name: null}} />,
+      // the spread overrides the static name. If both values were queued,
+      // Native would consume "old" before resetting name.
+      current_attr =
           resolve_attribute(key, attribute_slots, current_spread_attr_map);
-      if (current_attr) {
-        // Consider writing the value only at its effective declaration.
-        if (current_attr->binding_index != binding_index) {
-          return;
-        }
-        const auto previous_attr = resolve_attribute(
-            key, *previous_attribute_slots, previous_spread_attr_map);
-        // Compare the effective values from the two template snapshots using
-        // lepus::Value equality.
-        if (previous_attr && previous_attr->value == current_attr->value) {
-          return;
-        }
+    }
+
+    // binding_index identifies the declaration being visited. Skip it if a
+    // later declaration overrides it.
+    if (current_attr && current_attr->binding_index != binding_index) {
+      return;
+    }
+
+    // Resolve the previous value in declaration order too. Skip the write
+    // when the effective values match.
+    if (compare_previous_value && current_attr) {
+      const auto previous_attr = resolve_attribute(
+          key, *previous_attribute_slots, previous_spread_attr_map);
+      if (previous_attr && previous_attr->value == current_attr->value) {
+        return;
       }
     }
+
     ApplyTemplateAttributeValue(element, key, value, mode);
   };
 
@@ -843,10 +1000,16 @@ void ApplyTemplateAttributesToElementInternal(
        ++binding_index) {
     const auto& attr = (*template_attributes)[binding_index];
     if (attr.type_ == ATTRIBUTE_BINDING_TYPE_STATIC) {
-      // Initial application replays statics after a spread. The fallback
-      // update considers all static declarations so an earlier value can be
-      // restored when a spread stops overriding it.
-      if (has_applied_spread || has_previous_attribute_slots) {
+      if (has_applied_spread || has_previous_attribute_slots ||
+          MayAffectTemplateFlatten(attr.key_, enable_auto_non_flatten,
+                                   enable_fragment_layer_render)) {
+        // 1. On the first render, let a static declaration after a spread
+        //    take precedence, as in <view {...extra} data-a="fixed" />.
+        // 2. On update, restore a static value when a spread stops overriding
+        //    it. In <view data-a="fixed" {...extra} />, extra changes from
+        //    {"data-a": "from-spread"} to {}.
+        // 3. On the first render, apply static attributes deferred during
+        //    materialization.
         apply_attribute(attr.key_, attr.value_, binding_index);
       }
     } else if (attr.type_ == ATTRIBUTE_BINDING_TYPE_DYNAMIC) {
@@ -871,8 +1034,6 @@ void ApplyTemplateAttributesToElementInternal(
     }
   }
 
-  // A detector requires a real platform view, including when a later template
-  // attribute sets flatten=true. Apply its native constraints after attributes.
   if (current_gesture.has_binding || previous_gesture.has_binding) {
     const bool gesture_slot_updated =
         !updated_slot_index.has_value() ||
@@ -886,6 +1047,12 @@ void ApplyTemplateAttributesToElementInternal(
 }
 
 }  // namespace
+
+TemplateFlattenOptions TemplateFlattenOptions::FromElementManager(
+    const ElementManager* element_manager) {
+  return {element_manager && element_manager->GetEnableAutoNonFlatten(),
+          element_manager && element_manager->IsFragmentLayerRenderModeOn()};
+}
 
 bool TreeResolver::IsTemplateEventAttribute(const base::String& key) {
   base::String event_type;
@@ -916,18 +1083,20 @@ void TreeResolver::ApplyTemplateAttributesToElement(
 }
 
 void TreeResolver::ApplyTemplateNonEventAttributesToElement(
-    Element* element, const lepus::Value& attribute_slots) {
+    Element* element, const lepus::Value& attribute_slots,
+    TemplateFlattenOptions flatten_options) {
   ApplyTemplateAttributesToElementInternal(
       element, nullptr, attribute_slots,
-      TemplateAttributeApplyMode::kNonEventOnly);
+      TemplateAttributeApplyMode::kNonEventOnly, std::nullopt, flatten_options);
 }
 
 void TreeResolver::ApplyTemplateNonEventAttributesToElement(
     Element* element, const lepus::Value& previous_attribute_slots,
-    const lepus::Value& attribute_slots) {
+    const lepus::Value& attribute_slots,
+    TemplateFlattenOptions flatten_options) {
   ApplyTemplateAttributesToElementInternal(
       element, &previous_attribute_slots, attribute_slots,
-      TemplateAttributeApplyMode::kNonEventOnly);
+      TemplateAttributeApplyMode::kNonEventOnly, std::nullopt, flatten_options);
 }
 
 void TreeResolver::ApplyTemplateEventAttributesToElement(
@@ -1186,7 +1355,7 @@ base::Vector<fml::RefPtr<Element>> TreeResolver::FromTemplateInfo(
   TRACE_EVENT(LYNX_TRACE_CATEGORY, TREE_RESOLVER_FROM_TEMPLATE_INFO);
   base::Vector<fml::RefPtr<Element>> res;
   for (const auto& element_info : info.elements_) {
-    auto element_node = FromElementInfo(-1, element_info, nullptr);
+    auto element_node = FromElementInfo(-1, element_info);
     element_node->MarkTemplateElement();
     res.emplace_back(std::move(element_node));
   }
@@ -1194,14 +1363,15 @@ base::Vector<fml::RefPtr<Element>> TreeResolver::FromTemplateInfo(
 }
 
 GeneratedElementsResult TreeResolver::GenerateElementsFromTemplateInfo(
-    const ElementTemplateInfo& info) {
+    const ElementTemplateInfo& info, TemplateFlattenOptions flatten_options) {
   TRACE_EVENT(LYNX_TRACE_CATEGORY, TREE_RESOLVER_FROM_TEMPLATE_INFO);
   GeneratedElementsResult generated;
   if (info.elements_.empty()) {
     return generated;
   }
   DCHECK_EQ(info.elements_.size(), 1u);
-  generated.result_ = FromElementInfo(-1, info.elements_.front(), &generated);
+  generated.result_ =
+      FromElementInfo(-1, info.elements_.front(), &generated, flatten_options);
   if (generated.result_ != nullptr) {
     generated.result_->MarkTemplateElement();
   }
@@ -1284,14 +1454,10 @@ void TreeResolver::GetPartsRecursively(
   }
 }
 
-fml::RefPtr<Element> TreeResolver::FromElementInfo(int64_t parent_component_id,
-                                                   const ElementInfo& info) {
-  return FromElementInfo(parent_component_id, info, nullptr);
-}
-
 fml::RefPtr<Element> TreeResolver::FromElementInfo(
     int64_t parent_component_id, const ElementInfo& info,
-    GeneratedElementsResult* generated) {
+    GeneratedElementsResult* generated,
+    TemplateFlattenOptions flatten_options) {
   TRACE_EVENT(LYNX_TRACE_CATEGORY, TREE_RESOLVER_FROM_ELEMENT_INFO);
   fml::RefPtr<Element> res =
       ElementManager::StaticCreateFiberElement(info.tag_enum_, info.tag_);
@@ -1354,9 +1520,38 @@ fml::RefPtr<Element> TreeResolver::FromElementInfo(
   }
 
   if (info.attributes_ != nullptr) {
+    const bool enable_auto_non_flatten =
+        flatten_options.enable_auto_non_flatten;
+    const bool enable_fragment_layer_render =
+        flatten_options.enable_fragment_layer_render;
+    const bool has_attribute_slots = info.attributes_->has_attribute_slots();
+    if (generated != nullptr && !has_attribute_slots) {
+      // <view name="anchor" /> has no attribute slots. Apply flatten before
+      // queuing name.
+      const auto flatten = ResolveTemplateFlatten(
+          *info.attributes_, lepus::Value(), enable_auto_non_flatten,
+          enable_fragment_layer_render);
+      if (!flatten.IsEmpty()) {
+        ApplyTemplateAttributeValue(res.get(), BASE_STATIC_STRING(kFlatten),
+                                    flatten, TemplateAttributeApplyMode::kAll);
+      }
+    }
     bool has_static_template_event = false;
     for (const auto& attr : *info.attributes_) {
       if (attr.type_ == ATTRIBUTE_BINDING_TYPE_STATIC) {
+        // 1. <view flatten="false" /> has no attribute slots. The resolved
+        //    flatten was applied above. Skip the original declaration.
+        // 2. <view flatten={true} name="old" {...extra} /> has attribute slots.
+        //    Defer static flatten and name during materialization. On the
+        //    first slot application, resolve and apply flatten from the full
+        //    attribute set, then apply the effective name.
+        if (generated != nullptr &&
+            (attr.key_.IsEqual(kFlatten) ||
+             (has_attribute_slots &&
+              MayAffectTemplateFlatten(attr.key_, enable_auto_non_flatten,
+                                       enable_fragment_layer_render)))) {
+          continue;
+        }
         if (generated != nullptr &&
             TreeResolver::IsTemplateEventAttribute(attr.key_)) {
           has_static_template_event = true;
@@ -1368,8 +1563,8 @@ fml::RefPtr<Element> TreeResolver::FromElementInfo(
       if (generated != nullptr &&
           (attr.type_ == ATTRIBUTE_BINDING_TYPE_DYNAMIC ||
            attr.type_ == ATTRIBUTE_BINDING_TYPE_SPREAD)) {
-        // attrSlotIndex only needs to locate the affected element. Attribute
-        // re-application will happen in a later flush-oriented patch.
+        // Record the element for each slot so initial application and later
+        // slot updates can find it.
         RegisterSlotTarget(&generated->attribute_slot_targets_,
                            static_cast<int32_t>(attr.slot_index_), res);
         if (attr.type_ == ATTRIBUTE_BINDING_TYPE_SPREAD ||
@@ -1405,7 +1600,8 @@ fml::RefPtr<Element> TreeResolver::FromElementInfo(
 
     fml::RefPtr<Element> materialized_child = nullptr;
     if (it != info.children_.end()) {
-      materialized_child = FromElementInfo(parent_component_id, *it, generated);
+      materialized_child =
+          FromElementInfo(parent_component_id, *it, generated, flatten_options);
       ++it;
     }
 
