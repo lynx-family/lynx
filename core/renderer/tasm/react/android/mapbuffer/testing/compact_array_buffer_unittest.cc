@@ -12,6 +12,29 @@
 namespace lynx {
 namespace tasm {
 
+TEST(ArrayBufferTest, BuildPreservingInputMatchesBuildAndKeepsOrder) {
+  auto builder = base::android::CompactArrayBufferBuilder();
+  builder.putInt(3);
+  builder.putInt(1);
+  builder.putString("array value");
+  builder.putDouble(3.25);
+  auto first = builder.build();
+  builder.putInt(9);
+  auto second = builder.build();
+  EXPECT_EQ(first.count(), 4);
+  EXPECT_EQ(first.getInt(0), 3);
+  EXPECT_EQ(first.getInt(1), 1);
+  EXPECT_EQ(first.getString(2), "array value");
+  EXPECT_DOUBLE_EQ(first.getDouble(3), 3.25);
+  EXPECT_EQ(second.count(), 5);
+  EXPECT_EQ(second.getInt(4), 9);
+  EXPECT_NE(first.data(), second.data());
+  auto read_only = builder.buildPreservingInput();
+  EXPECT_EQ(std::vector<uint8_t>(read_only.data(),
+                                 read_only.data() + read_only.size()),
+            std::vector<uint8_t>(second.data(), second.data() + second.size()));
+}
+
 TEST(ArrayBufferTest, TestSimpleCompactArrayBuffer) {
   auto builder = base::android::CompactArrayBufferBuilder();
   builder.putInt(1234);

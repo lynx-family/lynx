@@ -5,6 +5,7 @@
 #ifndef CORE_RENDERER_UI_WRAPPER_COMMON_ANDROID_PROP_BUNDLE_ANDROID_H_
 #define CORE_RENDERER_UI_WRAPPER_COMMON_ANDROID_PROP_BUNDLE_ANDROID_H_
 
+#include <atomic>
 #include <memory>
 #include <string>
 #include <vector>
@@ -36,6 +37,7 @@ class PropBundleAndroid : public PropBundle {
           jni_object);
 
   explicit PropBundleAndroid(const NativePropBundle& prop_bundle);
+  ~PropBundleAndroid() override;
   PropBundleAndroid& operator=(const NativePropBundle& prop_bundle);
 
   PropBundleAndroid(const PropBundleAndroid&) = delete;
@@ -82,6 +84,11 @@ class PropBundleAndroid : public PropBundle {
 
   void SetGestureDetector(const GestureDetector& detector) override;
 
+  // Enables lock-free concurrent style serialization for finalized bundles
+  // shared across async view creation workers and UI fallback. Must be called
+  // on the producer thread before dispatching concurrent readers.
+  void EnableConcurrentStyleRead() { concurrent_style_read_ = true; }
+
   // Acquire Styled `ReadableMapBuffer` if `enable_map_buffer_` enabled.
   base::android::ScopedLocalJavaRef<jobject> GetStyleMapBuffer();
 
@@ -109,10 +116,12 @@ class PropBundleAndroid : public PropBundle {
   std::shared_ptr<base::android::ScopedGlobalJavaRef<jobject>> jni_object_;
 
   base::android::MapBufferBuilder style_buffer_builder_{};
-  std::unique_ptr<base::android::MapBuffer> style_map_buffer_{nullptr};
+  // Owned until the bundle is destroyed or assigned new contents.
+  std::atomic<const base::android::MapBuffer*> style_map_buffer_{nullptr};
 
   bool is_const_{false};
   [[maybe_unused]] bool use_map_buffer_{false};
+  bool concurrent_style_read_{false};
 };
 
 class PropArrayAndroid {
