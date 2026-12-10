@@ -15,6 +15,13 @@ namespace lynx {
 namespace tasm {
 
 class ElementManager;
+enum CSSPropertyID : int32_t;
+struct LynxElementJSONOptions {
+  enum class ComputedStylesMode : uint8_t { kOmit, kAll, kSelected };
+  ComputedStylesMode computed_styles_mode{ComputedStylesMode::kOmit};
+  std::vector<CSSPropertyID> computed_styles;
+  static LynxElementJSONOptions Parse(const std::string& argument);
+};
 
 struct LynxElementIdentity {
   int32_t sign{0};
@@ -88,7 +95,11 @@ class LynxElementQuery {
   static lepus::Value GetAttributes(ElementManager* manager, int32_t sign);
   static lepus::Value GetAttribute(ElementManager* manager, int32_t sign,
                                    std::string name);
-  static std::string ToJSONString(ElementManager* manager, int32_t root_sign);
+  // The bridge sends a JSON array of property names, or "" for all getters.
+  static lepus::Value GetComputedStyles(ElementManager* manager, int32_t sign,
+                                        const std::string& properties);
+  static std::string ToJSONString(ElementManager* manager, int32_t root_sign,
+                                  const LynxElementJSONOptions& options = {});
 };
 
 }  // namespace tasm

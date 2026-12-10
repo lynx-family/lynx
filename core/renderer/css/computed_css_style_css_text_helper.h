@@ -22,6 +22,10 @@ class ComputedCSSStyleCssTextHelper {
   ComputedCSSStyleCssTextHelper() = default;
   ~ComputedCSSStyleCssTextHelper() = default;
 
+  static bool Supports(CSSPropertyID id) {
+    return id > kPropertyStart && id < kPropertyEnd && GetterFuncMap()[id];
+  }
+
   base::String GetComputedStyleByPropertyID(
       tasm::CSSPropertyID id, starlight::ComputedCSSStyle* computed_css_style,
       starlight::LayoutResultForRendering ref_layout_result) {
@@ -55,6 +59,7 @@ class ComputedCSSStyleCssTextHelper {
   V(Opacity)                                             \
   V(Color)                                               \
   V(BackgroundColor)                                     \
+  V(BackgroundImage)                                     \
   V(ZIndex)                                              \
   V(Filter)                                              \
   V(Direction)                                           \
@@ -92,6 +97,21 @@ class ComputedCSSStyleCssTextHelper {
   FOREACH_GET_COMPUTED_VALUE_SUPPORTED_PROPERTY(GETTER_STYLE_STRING_VALUE)
 #undef GETTER_STYLE_STRING_VALUE
 
+ public:
+  template <typename Emit>
+  void ForEachComputedStyle(starlight::ComputedCSSStyle* style,
+                            starlight::LayoutResultForRendering layout,
+                            Emit emit) {
+    layouts_unit_per_px_ = style->GetMeasureContext().layouts_unit_per_px_;
+    const auto* func_map = GetterFuncMap();
+    for (int32_t i = kPropertyStart + 1; i < kPropertyEnd; ++i) {
+      if (StyleStringValueGetter func = func_map[i]) {
+        emit(static_cast<CSSPropertyID>(i), (this->*func)(style, layout));
+      }
+    }
+  }
+
+ private:
   base::Vector<base::String> ParseBackgroundPositionArray(
       starlight::ComputedCSSStyle* computed_css_style);
 
