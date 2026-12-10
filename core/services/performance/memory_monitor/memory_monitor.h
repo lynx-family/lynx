@@ -119,7 +119,7 @@ inline constexpr char kUIMemoryRefreshNotification[] = "lynx_ui_memory_refresh";
 //    Q9.2: report_kind=slot_overflow age and load count, with no entity weight.
 //    Q9.3: group by vm_page_key/runtime; A=MIN(vm_name_bucket),
 //    B=MAX(vm_name_bucket), C=B-A. For C>0, filter by exact page key and
-//    inspect raw vm_name groups.
+//    inspect reported vm_name groups (#number# for ASCII digit-only names).
 //    Q9.4: filter by exact vm_name/runtime from Q7.1; group by vm_page_key.
 //    Q9.5: filter by exact vm_page_key; group by vm_name and vm_runtime_type.
 //    Rank both by SUM(vm_total_page_count_weighted). One sampled historical
@@ -242,6 +242,7 @@ class MemoryMonitor {
   // Later completions and reload do not restart it.
   // Pages without this anchor still participate in global residency.
   void OnFirstLoadComplete();
+  void UpdateSummaryPageKey(const std::string& page_key);
   // Bound the due scheduled points and stop platform refreshes at logical exit.
   void SetExitTime(int64_t at_ms) {
     exit_at_ms_ = at_ms;
@@ -302,7 +303,8 @@ class MemoryMonitor {
   // A summary already attached to a scheduled event consumes this budget,
   // even if invalid. No exit-time memory read or second summary is needed.
   void ReportPendingSummary(int64_t end_at_ms);
-  report::MoveOnlyEvent BuildIdentityEvent(const InstanceState& state);
+  report::MoveOnlyEvent BuildIdentityEvent(const InstanceState& state,
+                                           bool bts_shared);
   report::MoveOnlyEvent BuildPageEvent(const PageMemoryUsage& usage,
                                        const InstanceState& state,
                                        size_t scheduled_index);
@@ -334,9 +336,8 @@ class MemoryMonitor {
   // Invalid/partial summaries also consume the budget. Retrying only failed
   // summaries would change each instance's inclusion probability.
   bool summary_published_{false};
-  // Identity and schema metadata frozen at the anchor. Destruction can emit
-  // this even after InstanceState/VM removal, without querying either or
-  // rebuilding metadata from teardown-mutated records.
+  // Engine and schema metadata are frozen at the anchor. The pending event
+  // itself receives any later page_key correction before publication.
   report::MoveOnlyEvent summary_identity_;
   // Independent bounded state for kEarlyMemorySampleCount points, no exit
   // point.
