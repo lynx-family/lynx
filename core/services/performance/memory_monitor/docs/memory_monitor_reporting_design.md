@@ -109,8 +109,10 @@ vm_runtime_type:
 
 `GlobalMemoryMonitor` derives the base name above; a nonempty host-provided
 `monitoring_group_label` takes precedence. Either input can be unstable.
-Local registration uses object identity
-and weak-reference ownership; pointer addresses are not included in names.
+VM events write `#number#` for a nonempty effective name made up solely of
+ASCII digits. The underlying name, VM registration, and sampling weights are
+unchanged. Local registration uses object identity and weak-reference
+ownership; pointer addresses are not included in names.
 Same-name VMs remain distinct candidates and contribute separately. A page's
 business group does not necessarily identify its actual VM name.
 
@@ -121,9 +123,10 @@ aggregation dimension, not a unique lifecycle ID or a basis for joining
 reconstructed VM lifetimes.
 
 Schema 12 timer VM rows also carry `vm_name_bucket` for nonempty effective
-names. Hash every byte with 32-bit FNV-1a, apply the Murmur3 32-bit finalizer,
-then keep the low 6 bits (0..63). The finalizer mixes higher bits so changes
-such as letter case are not confined to a few buckets. Arithmetic, constants,
+names. Hash every byte before numeric normalization with 32-bit FNV-1a,
+apply the Murmur3 32-bit finalizer, then keep the low 6 bits (0..63).
+The finalizer mixes higher bits so changes such as letter case are not
+confined to a few buckets. Arithmetic, constants,
 and bucket count are fixed across processes/platforms; changing them requires
 a schema update. There is no process-dependent salt or `std::hash` dependency.
 
@@ -132,7 +135,7 @@ random substrings, delimiters, or host-specific formats. First group by stable
 `vm_page_key` and runtime within a fixed app/version/time cohort. Compute
 `A=MIN(vm_name_bucket)`, `B=MAX(vm_name_bucket)`, and `C=B-A`. Groups with C>0
 have observed different names. Then filter by an exact candidate page key and
-runtime, group by raw `vm_name`, and inspect the returned examples. This
+runtime, group by reported `vm_name`, and inspect the returned examples. This
 two-query workflow uses standard aggregations and predicates; discovery does
 not require knowing a page key in advance.
 
@@ -142,9 +145,9 @@ sorting is for candidate visibility, not a randomness ranking. A stable
 name always occupies the same bucket; changes anywhere in the name participate
 in hashing, but distinct names can collide. Many occupied buckets establish
 multiple observed names, not random naming or a precise distinct-name count.
-Multiple intentional stable names can also spread across buckets. Inspect raw
-`vm_name` examples after selecting the page to determine whether governance is
-needed. No bucket can be interpreted as one naming template or business.
+Multiple intentional stable names can also spread across buckets. Numeric
+names may have different buckets but appear as one `#number#` group in the
+drilldown. No bucket can be interpreted as one naming template or business.
 
 V8/JSVM heap queries post to the owning JS thread and wait for at most one
 second. The JS task locks the weak reference, reads the heap, and releases the
@@ -293,17 +296,18 @@ Global-event deduplication is provided by the data platform. The monitor does
 not add process/session or snapshot-sequence properties, and the documented
 queries require no cross-event join.
 
-At first-load completion, the reporter queries
-`GetGenericInfoOrExtraParam(instance_id, "page_id")` once. A nonempty value other
-than `unknown` becomes `page_key`; otherwise
-[NormalizeMemoryPageUrl](../../memory_page_key.cc) supplies the fallback.
-The implementation in this source tree returns the URL unchanged.
+`GetGenericInfoOrExtraParam(instance_id, "page_id")` gets at most three
+attempts per instance, including the first. Scheduled observations, global
+timer draws (even before first load), and exit share this budget. A retry
+within 3 seconds of the last host lookup uses the cached key without consuming
+an attempt. Multiple draws of one instance within a snapshot count once.
+Exit may use a remaining attempt after the interval; it never initiates the
+first lookup or schedules another retry.
 
-`page_id` is a host input, not a monitor-owned output property. Before resolution,
-URL changes update the fallback. After resolution, planned observations and
-snapshots read the saved key. Exit before first load preserves the current
-fallback without querying host storage. Residency begins at creation and uses
-the active state's key or the key saved at exit.
+The first lookup pins the [URL fallback](../../memory_page_key.cc), allowing
+an initially absent URL to arrive later. The first valid host ID replaces the
+fallback permanently. Earlier rows are not rewritten. Residency begins at
+creation and uses the live key or the key saved at exit.
 
 Completed events capture values rather than mutable states or owning object
 references.
@@ -427,7 +431,10 @@ With varying N, raw PCT is not corrected for instance selection.
 
 ### 5.3 Same-key aggregation
 
-After selecting a page with key u, scan all active instances with that key:
+Use the keys cached before drawing a page: for the selected key u, scan all
+active instances with that key. Freeze the page row before retrying the
+selected page, VM binding, or cache creator's host ID. Otherwise the draw
+itself could change n, invalidating its selection probability:
 
 ```text
 n = active instances with key u
