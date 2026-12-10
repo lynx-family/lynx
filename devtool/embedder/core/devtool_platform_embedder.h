@@ -91,6 +91,7 @@ class DevtoolPlatformEmbedder
   void DispatchScreencastVisibilityChanged(bool status);
 
   std::vector<float> GetRectToWindow();
+  std::vector<int32_t> GetViewLocationOnScreen();
 
   std::vector<float> GetTransformValue(
       int id, const std::vector<float>& pad_border_margin_layout);
