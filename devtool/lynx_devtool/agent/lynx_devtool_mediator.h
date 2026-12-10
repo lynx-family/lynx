@@ -128,8 +128,8 @@ class LynxDevToolMediator
   DECLARE_DEVTOOL_CDP_METHOD(CSS_Disable);
   DECLARE_DEVTOOL_CDP_METHOD(GetMatchedStylesForNode);
   DECLARE_DEVTOOL_CDP_METHOD(GetLayersForNode);
-  DECLARE_DEVTOOL_METHOD(GetComputedStyleForNode);
-  DECLARE_DEVTOOL_METHOD(GetInlineStylesForNode);
+  DECLARE_DEVTOOL_CDP_METHOD(GetComputedStyleForNode);
+  DECLARE_DEVTOOL_CDP_METHOD(GetInlineStylesForNode);
   DECLARE_DEVTOOL_METHOD(SetStyleTexts);
   DECLARE_DEVTOOL_METHOD(GetStyleSheetText);
   DECLARE_DEVTOOL_CDP_METHOD(GetBackgroundColors);

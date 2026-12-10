@@ -2265,69 +2265,69 @@ void InspectorTasmExecutor::GetLayersForNode(
 }
 
 void InspectorTasmExecutor::GetComputedStyleForNode(
-    const std::shared_ptr<lynx::devtool::MessageSender>& sender,
-    const Json::Value& message) {
-  Json::Value response(Json::ValueType::objectValue);
-  Json::Value content(Json::ValueType::objectValue);
-  Json::Value params = message["params"];
-  size_t index = static_cast<size_t>(params["nodeId"].asInt64());
-  Element* ptr = GetElementById(static_cast<int>(index));
-  if (ptr != nullptr && !ptr->IsDetached()) {
-    ComputedStyleMap dict = BuildComputedStyleMap(ptr);
-    if (ElementInspector::HasDataModel(ptr)) {
-      auto* element_manager = ptr->element_manager();
-      if (element_manager != nullptr) {
-        const float layouts_unit_per_px =
-            element_manager->GetLynxEnvConfig().LayoutsUnitPerPx();
-        dict["font-size"] = lynx::tasm::CSSDecoder::ToPxValue(
-            ptr->GetFontSize() / layouts_unit_per_px);
-        InspectorBoxModelQuery query;
-        if (BuildBoxModelQuery(ptr, query)) {
-          response["id"] = message["id"].asInt64();
-          auto devtool_mediator = devtool_mediator_wp_.lock();
-          if (devtool_mediator) {
-            devtool_mediator->GetBoxModel(
-                query, [sender, self = shared_from_this(), devtool_mediator,
-                        response, dict = std::move(dict), layouts_unit_per_px](
-                           std::vector<double> box_info) mutable {
-                  Json::Value content(Json::ValueType::objectValue);
-                  ApplyBoxModelToComputedStyle(dict, box_info,
-                                               layouts_unit_per_px);
-                  content["computedStyle"] = ConvertComputedStyleToJson(dict);
-                  devtool_mediator->RunOnDevToolThread(
-                      [sender, self = std::move(self), response,
-                       content = std::move(content)]() mutable {
-                        response["result"] = content;
-                        sender->SendMessage("CDP", response);
-                      },
-                      true);
-                });
-            return;
-          }
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  int node_id = 0;
+  if (!params.isObject() || !ReadIntParam(params["nodeId"], node_id)) {
+    responder->SendError(CDPErrorCode::InvalidParams,
+                         "nodeId must be an integer");
+    return;
+  }
+  Element* ptr = node_id > 0 ? GetElementById(node_id) : nullptr;
+  if (!ptr || ptr->IsDetached()) {
+    responder->SendError(CDPErrorCode::ServerError,
+                         "Could not find node with given id");
+    return;
+  }
+  ComputedStyleMap dict = BuildComputedStyleMap(ptr);
+  if (ElementInspector::HasDataModel(ptr)) {
+    auto* element_manager = ptr->element_manager();
+    if (element_manager != nullptr) {
+      const float layouts_unit_per_px =
+          element_manager->GetLynxEnvConfig().LayoutsUnitPerPx();
+      dict["font-size"] = lynx::tasm::CSSDecoder::ToPxValue(
+          ptr->GetFontSize() / layouts_unit_per_px);
+      InspectorBoxModelQuery query;
+      if (BuildBoxModelQuery(ptr, query)) {
+        auto devtool_mediator = devtool_mediator_wp_.lock();
+        if (devtool_mediator) {
+          devtool_mediator->GetBoxModel(
+              query, [responder, self = shared_from_this(), devtool_mediator,
+                      dict = std::move(dict), layouts_unit_per_px](
+                         std::vector<double> box_info) mutable {
+                Json::Value content(Json::ValueType::objectValue);
+                ApplyBoxModelToComputedStyle(dict, box_info,
+                                             layouts_unit_per_px);
+                content["computedStyle"] = ConvertComputedStyleToJson(dict);
+                if (!devtool_mediator->RunOnDevToolThread(
+                        [responder, self = std::move(self),
+                         content = std::move(content)]() mutable {
+                          responder->SendSuccess(std::move(content));
+                        },
+                        true)) {
+                  responder->SendError(CDPErrorCode::ServerError,
+                                       "DevTool thread is unavailable");
+                }
+              });
+          return;
         }
       }
     }
-    content["computedStyle"] = ConvertComputedStyleToJson(dict);
   }
-  response["result"] = content;
-  response["id"] = message["id"].asInt64();
-  sender->SendMessage("CDP", response);
+  Json::Value result(Json::ValueType::objectValue);
+  result["computedStyle"] = ConvertComputedStyleToJson(dict);
+  responder->SendSuccess(std::move(result));
 }
 
 void InspectorTasmExecutor::GetInlineStylesForNode(
-    const std::shared_ptr<lynx::devtool::MessageSender>& sender,
-    const Json::Value& message) {
-  Json::Value response(Json::ValueType::objectValue);
-  Json::Value content(Json::ValueType::objectValue);
-  Json::Value params = message["params"];
-  size_t index = static_cast<size_t>(params["nodeId"].asInt64());
-  Element* ptr = GetElementById(static_cast<int>(index));
-  if (ptr != nullptr && !ptr->IsDetached()) {
-    content["inlineStyle"] = ElementHelper::GetInlineStyleOfNode(ptr);
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  int node_id = 0;
+  if (!params.isObject() || !ReadNodeIdParam(params, node_id)) {
+    responder->SendError(CDPErrorCode::InvalidParams,
+                         "nodeId must be a non-negative integer");
+    return;
   }
-  response["result"] = content;
-  response["id"] = message["id"].asInt64();
-  sender->SendMessage("CDP", response);
+  auto result = ElementHelper::GetInlineStylesForNode(GetElementById(node_id));
+  SendCSSNodeQueryResult(responder, std::move(result));
 }
 
 void InspectorTasmExecutor::SetStyleTexts(

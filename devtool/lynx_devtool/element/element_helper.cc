@@ -884,68 +884,76 @@ std::pair<bool, Json::Value> ElementHelper::GetKeyframesRule(
   return std::make_pair(true, keyframes_rule);
 }
 
+Json::Value ElementHelper::GetInlineStylesForNode(Element* ptr) {
+  Json::Value result(Json::ValueType::objectValue);
+  if (!ptr || ptr->IsDetached()) {
+    result["error"] = "Node is not an Element";
+    return result;
+  }
+  result["inlineStyle"] = GetInlineStyleOfNode(ptr);
+  return result;
+}
+
 Json::Value ElementHelper::GetInlineStyleOfNode(Element* ptr) {
-  Json::Value content(Json::ValueType::objectValue);
+  Json::Value result(Json::ValueType::objectValue);
+  if (!ptr) {
+    result["error"] = "Node is not an Element";
+    return result;
+  }
+
+  InspectorStyleSheet inline_style_sheet =
+      ElementInspector::GetInlineStyleSheet(ptr);
+  if (inline_style_sheet.empty) {
+    return result;
+  }
+
+  result["shorthandEntries"] = Json::Value(Json::ValueType::arrayValue);
+  result["cssProperties"] = Json::Value(Json::ValueType::arrayValue);
   Json::Value temp(Json::ValueType::objectValue);
   Json::Value range(Json::ValueType::objectValue);
-  if (ptr != nullptr) {
-    InspectorStyleSheet inline_style_sheet =
-        ElementInspector::GetInlineStyleSheet(ptr);
-    if (!inline_style_sheet.empty) {
-      content["shorthandEntries"] = Json::Value(Json::ValueType::arrayValue);
-      content["cssProperties"] = Json::Value(Json::ValueType::arrayValue);
-      auto& css_properties = inline_style_sheet.css_properties_;
-      for (auto& item : css_properties) item.second.looped_ = false;
-      for (const std::string& name : inline_style_sheet.property_order_) {
-        auto iter_range = css_properties.equal_range(name);
-        for (auto it = iter_range.first; it != iter_range.second; ++it) {
-          if (it->second.looped_) continue;
-          CSSPropertyDetail& css_property_detail = it->second;
-          css_property_detail.looped_ = true;
-          temp["name"] = name;
-          std::string value;
-          if (name == "animation") {
-            value = NormalizeAnimationString(css_property_detail.value_);
-          } else {
-            value = css_property_detail.value_;
-          }
-          temp["value"] = CSSPropertyValueForProtocol(
-              value, css_property_detail.important_);
-          if (css_property_detail.important_) {
-            temp["important"] = true;
-          } else {
-            temp.removeMember("important");
-          }
-          temp["implicit"] = css_property_detail.implicit_;
-          temp["disabled"] = css_property_detail.disabled_;
-          temp["parsedOk"] = css_property_detail.parsed_ok_;
-          temp["text"] = css_property_detail.text_;
-          range["startLine"] = css_property_detail.property_range_.start_line_;
-          range["startColumn"] =
-              css_property_detail.property_range_.start_column_;
-          range["endLine"] = css_property_detail.property_range_.end_line_;
-          range["endColumn"] = css_property_detail.property_range_.end_column_;
-          temp["range"] = range;
-          content["cssProperties"].append(temp);
-          break;
-        }
+  auto& css_properties = inline_style_sheet.css_properties_;
+  for (auto& item : css_properties) item.second.looped_ = false;
+  for (const std::string& name : inline_style_sheet.property_order_) {
+    auto iter_range = css_properties.equal_range(name);
+    for (auto it = iter_range.first; it != iter_range.second; ++it) {
+      if (it->second.looped_) continue;
+      CSSPropertyDetail& css_property_detail = it->second;
+      css_property_detail.looped_ = true;
+      temp["name"] = name;
+      std::string value;
+      if (name == "animation") {
+        value = NormalizeAnimationString(css_property_detail.value_);
+      } else {
+        value = css_property_detail.value_;
       }
-      range["startLine"] = inline_style_sheet.style_value_range_.start_line_;
-      range["startColumn"] =
-          inline_style_sheet.style_value_range_.start_column_;
-      range["endLine"] = inline_style_sheet.style_value_range_.end_line_;
-      range["endColumn"] = inline_style_sheet.style_value_range_.end_column_;
-      content["range"] = range;
-      content["cssText"] = inline_style_sheet.css_text_;
-      content["styleSheetId"] = inline_style_sheet.style_sheet_id_;
+      temp["value"] =
+          CSSPropertyValueForProtocol(value, css_property_detail.important_);
+      if (css_property_detail.important_) {
+        temp["important"] = true;
+      } else {
+        temp.removeMember("important");
+      }
+      temp["implicit"] = css_property_detail.implicit_;
+      temp["disabled"] = css_property_detail.disabled_;
+      temp["parsedOk"] = css_property_detail.parsed_ok_;
+      temp["text"] = css_property_detail.text_;
+      range["startLine"] = css_property_detail.property_range_.start_line_;
+      range["startColumn"] = css_property_detail.property_range_.start_column_;
+      range["endLine"] = css_property_detail.property_range_.end_line_;
+      range["endColumn"] = css_property_detail.property_range_.end_column_;
+      temp["range"] = range;
+      result["cssProperties"].append(temp);
+      break;
     }
-  } else {
-    Json::Value error = Json::Value(Json::ValueType::objectValue);
-    error["code"] = Json::Value(-32000);
-    error["message"] = Json::Value("Node is not an Element");
-    content["error"] = error;
   }
-  return content;
+  range["startLine"] = inline_style_sheet.style_value_range_.start_line_;
+  range["startColumn"] = inline_style_sheet.style_value_range_.start_column_;
+  range["endLine"] = inline_style_sheet.style_value_range_.end_line_;
+  range["endColumn"] = inline_style_sheet.style_value_range_.end_column_;
+  result["range"] = range;
+  result["cssText"] = inline_style_sheet.css_text_;
+  result["styleSheetId"] = inline_style_sheet.style_sheet_id_;
+  return result;
 }
 
 Json::Value ElementHelper::GetBackGroundColorsOfNode(Element* ptr) {
