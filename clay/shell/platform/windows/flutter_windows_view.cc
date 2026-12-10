@@ -109,7 +109,7 @@ FlutterWindowsView::FlutterWindowsView(
 }
 
 FlutterWindowsView::~FlutterWindowsView() {
-  if (view_id_ == kImplicitViewId) {
+  if (view_id_ == kImplicitViewId && engine_) {
     // stop draw texture in raster thread before destroy window view avoid crash
     engine_->Stop();
     engine_->SetView(nullptr);
