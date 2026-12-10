@@ -33,6 +33,7 @@ import com.lynx.react.bridge.Callback;
 import com.lynx.react.bridge.JavaOnlyMap;
 import com.lynx.react.bridge.ReadableArray;
 import com.lynx.react.bridge.ReadableMap;
+import com.lynx.react.bridge.ReadableType;
 import com.lynx.tasm.base.LLog;
 import com.lynx.tasm.behavior.ForegroundListener;
 import com.lynx.tasm.behavior.LynxContext;
@@ -1112,6 +1113,29 @@ public class UIAnimaX extends LynxUI<View> implements ForegroundListener, PatchF
       return;
     }
     LayerPropertyAnimationAdapter.cancel(mAnimaXPlayer, callback);
+  }
+
+  /** Play an independent video asset from its first frame or pause the selected asset. */
+  @LynxUIMethod
+  public void setVideoLayerPlayback(ReadableMap params, Callback callback) {
+    if (mAnimaXPlayer == null) {
+      invokeErrorCallback(callback);
+      return;
+    }
+    String assetId = params != null && params.hasKey("assetId")
+            && params.getType("assetId") == ReadableType.String
+        ? params.getString("assetId")
+        : null;
+    if (assetId == null || assetId.isEmpty() || !params.hasKey("playing")
+        || params.getType("playing") != ReadableType.Boolean) {
+      if (callback != null) {
+        callback.invoke(LynxUIMethodConstants.PARAM_INVALID,
+            "Expected a video assetId and a boolean playing flag.");
+      }
+      return;
+    }
+    LayerPropertyAnimationAdapter.setVideoLayerPlayback(
+        mAnimaXPlayer, assetId, params.getBoolean("playing"), callback);
   }
 
   private void invokeErrorCallback(Callback callback) {
