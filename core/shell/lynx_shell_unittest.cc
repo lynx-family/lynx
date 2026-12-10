@@ -172,6 +172,12 @@ TEST(TasmMediatorTest, DestructionReleasesCallbacksWithRetainedMonitor) {
 
 class LynxShellTest : public ::testing::Test {
  protected:
+  struct Facade : MockNativeFacade {
+    void RequestUIMemoryRefresh(int32_t id) override {
+      memory_refreshes.push_back(id);
+    }
+    std::vector<int32_t> memory_refreshes;
+  };
   LynxShellTest() = default;
   ~LynxShellTest() override = default;
 
@@ -180,7 +186,7 @@ class LynxShellTest : public ::testing::Test {
     auto& env = lynx::tasm::LynxEnv::GetInstance();
     env.SetBoolLocalEnv(lynx::tasm::LynxEnv::kLynxDebugEnabled, false);
     env.SetBoolLocalEnv(lynx::tasm::LynxEnv::kLynxDevToolEnable, false);
-    facade_ = new MockNativeFacade;
+    facade_ = new Facade;
 
     // FIXME(heshan): tricky, here must ensure manufactor not create thread
     // POSIX thread exit may cause crash...
@@ -215,9 +221,8 @@ class LynxShellTest : public ::testing::Test {
 
   void TearDown() override {
     shell_->Destroy();
-    arwe_->Wait();
-    // check destroy life cycle
-
+    // Handoff callbacks also signal arwe_; wait for the UI teardown itself.
+    shell_->runners_.GetUITaskRunner()->PostSyncTask([] {});
     ASSERT_TRUE(shell_->facade_actor_->impl_ == nullptr);
 
     // check call after destroy, no crash is ok
@@ -230,11 +235,39 @@ class LynxShellTest : public ::testing::Test {
     env.SetBoolLocalEnv(lynx::tasm::LynxEnv::kLynxDevToolEnable, false);
   }
 
-  MockNativeFacade* facade_;
+  Facade* facade_;
   std::unique_ptr<LynxShell> shell_;
   TasmMediator* tasm_mediator_ = nullptr;
   std::shared_ptr<fml::AutoResetWaitableEvent> arwe_;
 };
+
+TEST_F(LynxShellTest, CachedEngineReceivesUIMemoryRefreshWithoutTemplateLoad) {
+  LynxEngineWrapper cached_engine;
+  cached_engine.SetupCore(shell_->GetLogContextSnapshot(),
+                          shell_->engine_actor_, shell_->layout_actor_,
+                          shell_->tasm_mediator_, shell_->layout_mediator_);
+  shell_->PrepareEngineHandoff();
+
+  auto facade = std::make_unique<Facade>();
+  auto* receiver = facade.get();
+  std::unique_ptr<LynxShell> reused_shell(
+      LynxShellBuilder()
+          .SetLynxEngineWrapper(&cached_engine)
+          .SetNativeFacade(std::move(facade))
+          .SetStrategy(base::ThreadStrategyForRendering::ALL_ON_UI)
+          .SetPropBundleCreator(
+              std::make_shared<tasm::PropBundleCreatorDefault>())
+          .build());
+  const auto id = reused_shell->GetInstanceId();
+  base::NotificationCallback::Notify(
+      tasm::performance::kUIMemoryRefreshNotification, shell_->GetInstanceId());
+  base::NotificationCallback::Notify(
+      tasm::performance::kUIMemoryRefreshNotification, id);
+  reused_shell->runners_.GetUITaskRunner()->PostSyncTask([&] {
+    fml::MessageLoop::GetCurrent().RunExpiredTasksNow();
+    EXPECT_EQ(receiver->memory_refreshes, std::vector<int32_t>{id});
+  });
+}
 
 TEST_F(LynxShellTest, ReleasesPendingVsyncCallbacksBeforeNapiCleanup) {
   if (!ENABLE_LEPUSNG_WORKLET) {

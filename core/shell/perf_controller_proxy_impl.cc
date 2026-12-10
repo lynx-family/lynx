@@ -107,7 +107,9 @@ void PerfControllerProxyImpl::UpdateUIMemoryUsage(
           tag, entry.size_bytes, entry.instance_count, nullptr, true));
     }
     monitor.UpdateMemoryUsage(tasm::performance::MemoryRecord(
-        tasm::performance::kUIMemorySnapshotEnd));
+                                  tasm::performance::kUIMemorySnapshotEnd),
+                              /*force_report=*/false,
+                              /*allow_ui_refresh=*/false);
   });
 }
 

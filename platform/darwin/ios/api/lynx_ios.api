@@ -6015,6 +6015,7 @@ public protocol TemplateRenderCallbackProtocol-p : <LynxErrorReceiverProtocol> {
   public void TemplateRenderCallbackProtocol-p::onReceiveMessageEvent:(NSDictionary *event);
   public long TemplateRenderCallbackProtocol-p::initStartTiming();
   public long TemplateRenderCallbackProtocol-p::initEndTiming();
+  public void TemplateRenderCallbackProtocol-p::requestUIMemoryRefresh:(int32_t instanceId);
   public void TemplateRenderCallbackProtocol-p::onLogContextUpdatedWithViewId:engineId:runtimeId:(int64_t viewId,[engineId] int64_t engineId,[runtimeId] int64_t runtimeId);
   public BOOL TemplateRenderCallbackProtocol-p::enableAirStrictMode();
   public void TemplateRenderCallbackProtocol-p::onShouldSendEventToMainThreadChanged:(BOOL enable);

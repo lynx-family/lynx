@@ -31,6 +31,7 @@ inline constexpr char kRuntimeGroupId[] = "groupId";
 // Synchronous reporter-thread notification. Adapters copy the dictionary before
 // posting to the platform main thread; the pointer is valid only during Notify.
 inline constexpr char kHighMemoryEventNotification[] = "lynx_high_memory_event";
+inline constexpr char kUIMemoryRefreshNotification[] = "lynx_ui_memory_refresh";
 
 // Caches page memory by source and emits scheduled observations plus one
 // early summary. GlobalMemoryMonitor owns process snapshots and residency.
@@ -221,7 +222,9 @@ class MemoryMonitor {
   // the record, effectively updating the memory usage information.
   // UI records between kUIMemorySnapshotBegin and kUIMemorySnapshotEnd replace
   // the previous UI snapshot only when the end sentinel arrives.
-  void UpdateMemoryUsage(MemoryRecord&& record, bool force_report = false);
+  // Push-only collectors disable refresh requests on the end sentinel.
+  void UpdateMemoryUsage(MemoryRecord&& record, bool force_report = false,
+                         bool allow_ui_refresh = true);
 
   // Refresh at 16ms while tracing, otherwise at 60s, and emit trace counters
   // when tracing is active.
@@ -239,9 +242,11 @@ class MemoryMonitor {
   // Later completions and reload do not restart it.
   // Pages without this anchor still participate in global residency.
   void OnFirstLoadComplete();
-  // Timing metadata only: bounds the due scheduled points, never triggers a
-  // measurement. Shell supplies this without waiting for runtime teardown.
-  void SetExitTime(int64_t at_ms) { exit_at_ms_ = at_ms; }
+  // Bound the due scheduled points and stop platform refreshes at logical exit.
+  void SetExitTime(int64_t at_ms) {
+    exit_at_ms_ = at_ms;
+    graphics_refresh_timer_.reset();
+  }
   static void AddCommonProps(report::MoveOnlyEvent& event);
 
   // Checks if memory monitoring is enabled.
@@ -289,6 +294,7 @@ class MemoryMonitor {
                                           uint64_t bytes,
                                           const char* vm_type = nullptr);
   PageMemoryUsage RefreshMemoryUsage();
+  void ScheduleGraphicsRefresh(fml::TimeDelta delay);
   void ScheduleNext();
   void ReportScheduled(size_t index, int64_t now_ms);
   // Publish a pending summary from saved observations at destruction or when
@@ -318,6 +324,7 @@ class MemoryMonitor {
   // Latest ownership-correct cache for normal updates. Never read to generate
   // an end-of-page summary; only scheduled observations enter that summary.
   PageMemoryUsage last_usage_;
+  std::unique_ptr<fml::OneshotTimer> graphics_refresh_timer_;
   std::unique_ptr<fml::OneshotTimer> sample_timer_;
   // First completed loadBundle receipt on report thread, not paintEnd.
   int64_t anchor_at_ms_{-1};

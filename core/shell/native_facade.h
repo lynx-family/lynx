@@ -139,6 +139,8 @@ class NativeFacade {
 
   virtual void StopRecording(const lepus::Value& value) = 0;
 
+  virtual void RequestUIMemoryRefresh(int32_t instance_id) {}
+
  protected:
   PlatformCallBackManager call_back_manager_;
 };

@@ -2856,11 +2856,8 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
   }
 
   private void updateMemoryUsage() {
-    if (mIsMemoryCollecting) {
-      return;
-    }
-
-    if (!PerformanceController.isMemoryMonitorEnabled()) {
+    if (mIsMemoryCollecting || mPerformanceController.isEmbeddedMode()
+        || !PerformanceController.isMemoryMonitorEnabled()) {
       return;
     }
     mIsMemoryCollecting = true;
@@ -2872,6 +2869,21 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
     // collect as much
     // resource memory as possible.
     UIThreadUtils.runOnUiThread(new UpdateMemoryUsageTask(this), delayMs);
+  }
+
+  private void collectUIMemoryUsage() {
+    if (mIsDestroyed.get()) {
+      return;
+    }
+    PerformanceController perfController = mPerformanceController;
+    ILynxUIRenderer renderer = mLynxUIRender;
+    if (perfController == null || renderer == null) {
+      return;
+    }
+    LynxUIOwner uiOwner = renderer.lynxUIOwner();
+    if (uiOwner != null) {
+      perfController.updateUIMemoryUsage(uiOwner.getMemoryUsage());
+    }
   }
 
   private class InnerSSRLoadedCallback implements AbsTemplateProvider.Callback {
@@ -3099,6 +3111,7 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
             }
           }
         });
+        updateMemoryUsage();
       } catch (Throwable e) {
         e.printStackTrace();
       }
@@ -3519,6 +3532,14 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
         onTraceEventBegin(TraceEventDef.CLIENT_ON_DATA_UPDATED);
         mClient.onDataUpdated();
         onTraceEventEnd(TraceEventDef.CLIENT_ON_DATA_UPDATED);
+      }
+    }
+
+    @Override
+    public void requestUIMemoryRefresh(int instanceId) {
+      LynxContext context = mLynxContext;
+      if (context != null && context.getInstanceId() == instanceId && !mIsMemoryCollecting) {
+        collectUIMemoryUsage();
       }
     }
 
@@ -4509,19 +4530,7 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
         return;
       }
       render.mIsMemoryCollecting = false;
-      PerformanceController perfController = render.mPerformanceController;
-      if (perfController == null) {
-        return;
-      }
-      ILynxUIRenderer renderer = render.mLynxUIRender;
-      if (renderer == null) {
-        return;
-      }
-      LynxUIOwner uiOwner = renderer.lynxUIOwner();
-      if (uiOwner == null) {
-        return;
-      }
-      perfController.updateUIMemoryUsage(uiOwner.getMemoryUsage());
+      render.collectUIMemoryUsage();
     }
   }
 

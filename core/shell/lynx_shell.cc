@@ -28,6 +28,7 @@
 #include "core/services/feature_count/feature_counter.h"
 #include "core/services/feature_count/global_feature_counter.h"
 #include "core/services/performance/memory_monitor/global_memory_monitor.h"
+#include "core/services/performance/memory_monitor/memory_monitor.h"
 #include "core/services/recorder/record.h"
 #include "core/services/recorder/recorder_controller.h"
 #include "core/services/timing_handler/timing_constants_deprecated.h"
@@ -943,6 +944,16 @@ void LynxShell::RegisterNotificationCallbacks() {
   if (!memory_pressure_callback_) {
     memory_pressure_callback_ = std::make_unique<base::NotificationCallback>(
         base::NotificationCallback::CallbackList{
+            {tasm::performance::kUIMemoryRefreshNotification,
+             [id = instance_id_, facade = facade_actor_](const std::string&,
+                                                         intptr_t target) {
+               if (target == id) {
+                 // Notify is synchronous; collect outside the notification
+                 // center lock on this instance's UI runner.
+                 facade->ActAsync(
+                     [id](auto& ui) { ui->RequestUIMemoryRefresh(id); });
+               }
+             }},
             {base::MEMORY_PRESSURE_NOTIFICATION,
              [engine_actor = engine_actor_](const std::string& tag,
                                             intptr_t data) {

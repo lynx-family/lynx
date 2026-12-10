@@ -65,6 +65,9 @@ void LynxEngineWrapper::BindShell(lynx::shell::LynxShell *shell) {
   shell->BindWhiteBoardEngineActor();
   this->engine_actor_ = shell->engine_actor_;
   this->layout_actor_ = shell->layout_actor_;
+  // A cache hit can skip the template load that normally registers these
+  // callbacks.
+  shell->RegisterNotificationCallbacks();
 }
 
 void LynxEngineWrapper::DetachEngine() {}

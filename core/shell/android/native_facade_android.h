@@ -33,6 +33,7 @@ class NativeFacadeAndroid : public NativeFacade {
   void OnDataUpdated() override;
 
   void OnPageChanged(bool is_first_screen) override;
+  void RequestUIMemoryRefresh(int32_t instance_id) override;
 
   void OnTemplateLoaded(const std::string& url) override;
 

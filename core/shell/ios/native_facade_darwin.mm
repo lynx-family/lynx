@@ -48,6 +48,13 @@ void NativeFacadeDarwin::OnPageChanged(bool is_first_screen) {
   [render onPageChanged:is_first_screen];
 }
 
+void NativeFacadeDarwin::RequestUIMemoryRefresh(int32_t instance_id) {
+  id<TemplateRenderCallbackProtocol> render = _render;
+  if ([render respondsToSelector:@selector(requestUIMemoryRefresh:)]) {
+    [render requestUIMemoryRefresh:instance_id];
+  }
+}
+
 void NativeFacadeDarwin::OnTasmFinishByNative() {
   TRACE_EVENT(LYNX_TRACE_CATEGORY, NATIVE_FACADE_DARWIN_ON_TASM_FINISH_BY_NATIVE);
   __strong id<TemplateRenderCallbackProtocol> render = _render;

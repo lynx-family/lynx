@@ -57,6 +57,7 @@ public class NativeFacade implements EventEmitter.LynxEventReporter {
     void onDataUpdated();
 
     void onPageChanged(boolean isFirstScreen);
+    default void requestUIMemoryRefresh(int instanceId) {}
 
     void onDynamicComponentPerfReady(HashMap<String, Object> perf);
 
@@ -314,6 +315,13 @@ public class NativeFacade implements EventEmitter.LynxEventReporter {
     LLog.i(TAG, "native->java onDataUpdated");
     if (mCallback != null) {
       mCallback.onDataUpdated();
+    }
+  }
+
+  @CalledByNative
+  private void requestUIMemoryRefresh(int instanceId) {
+    if (mCallback != null) {
+      mCallback.requestUIMemoryRefresh(instanceId);
     }
   }
 

@@ -590,6 +590,20 @@ records still contribute to page totals without contributing to UI totals.
 The graphics subtotal is already included in UI and page totals. It is emitted
 only on scheduled rows; early summaries do not gain graphics statistics.
 
+On Android and iOS, the first screen and later page updates request a full UI
+snapshot when UI memory collection is enabled. Those requests share a two-second
+delay. Once a complete snapshot contains a graphics category with at least one
+UI instance (even at zero bytes), the C++ monitor requests another full UI
+snapshot after five seconds without an update. While Memory Trace is recording,
+the delay is one second. Starting Memory Trace shortens a pending five-second
+wait; if the UI is already collecting, the monitor waits for its reply.
+After recording stops, the next complete snapshot uses five seconds again.
+The platform collects on the UI thread and uses the usual shared-owner
+deduplication. Ordinary pages have no refresh timer; a snapshot with
+no graphics instances or page teardown cancels it. Scheduled page observations
+still read the latest cache without waiting for the UI thread. A component
+whose getter returns an estimate contributes that estimate, not a GPU heap query.
+
 Summary properties:
 
 ```text
