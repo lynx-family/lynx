@@ -308,7 +308,12 @@ void OverlayManager::RequestCloseOverlay(std::string_view overlay_id) {
 
   OverlayView* overlay = GetOverlay(overlay_id);
   FML_DCHECK(overlay);
-  SendOverlayEvent(overlay, "onRequestClose");
+  // A platform dialog can dispatch requestclose for a system overlay.
+  const bool use_standard_event =
+      !overlay->IsSystemOverlay() &&
+      overlay->HasEvent(event_attr::kEventRequestClose);
+  SendOverlayEvent(overlay, use_standard_event ? event_attr::kEventRequestClose
+                                               : "onRequestClose");
 }
 
 void OverlayManager::SendOverlayEvent(OverlayView* overlay,

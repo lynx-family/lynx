@@ -63,7 +63,26 @@ class HitTestTarget {
   bool intercept_gesture_{false};
 };
 
-using HitTestResult = std::list<fml::WeakPtr<HitTestTarget>>;
+class HitTestEntry {
+ public:
+  HitTestEntry() = default;
+  // NOLINTNEXTLINE(google-explicit-constructor)
+  HitTestEntry(fml::WeakPtr<HitTestTarget> target,
+               bool blocks_native_event_in_area = false)
+      : target_(std::move(target)),
+        blocks_native_event_in_area_(blocks_native_event_in_area) {}
+
+  explicit operator bool() const { return static_cast<bool>(target_); }
+  HitTestTarget* operator->() const { return target_.operator->(); }
+  HitTestTarget* get() const { return target_.get(); }
+  bool BlocksNativeEventInArea() const { return blocks_native_event_in_area_; }
+
+ private:
+  fml::WeakPtr<HitTestTarget> target_;
+  bool blocks_native_event_in_area_ = false;
+};
+
+using HitTestResult = std::list<HitTestEntry>;
 
 class HitTestable {
  public:
