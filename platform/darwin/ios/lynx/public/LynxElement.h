@@ -27,6 +27,12 @@ FOUNDATION_EXPORT LynxElementStatus const LynxElementStatusDetached;
 typedef void (^LynxElementResultCallback)(id _Nullable result);
 typedef BOOL (^LynxElementFilter)(LynxElement *node);
 
+/// Subtree export options. Computed styles are omitted by default.
+@interface LynxElementJSONOptions : NSObject
+- (void)includeComputedStyles;
+- (void)includeComputedStyles:(NSArray<NSString *> *)properties;
+@end
+
 @interface LynxElement : NSObject
 
 - (instancetype)init NS_UNAVAILABLE;
@@ -62,6 +68,14 @@ typedef BOOL (^LynxElementFilter)(LynxElement *node);
  * @param callback Receives the JSON string, or nil if the element is unavailable.
  */
 - (void)toJSONString:(nullable void (^)(NSString *_Nullable result))callback;
+
+/// Omitting properties selects all readable computed styles; an empty list selects none.
+- (void)getComputedStyles:(nullable void (^)(NSDictionary<NSString *, NSString *> *result))callback;
+- (void)getComputedStyles:(nullable NSArray<NSString *> *)properties
+                 callback:(nullable void (^)(NSDictionary<NSString *, NSString *> *result))callback;
+
+- (void)toJSONStringWithOptions:(nullable LynxElementJSONOptions *)options
+                       callback:(nullable void (^)(NSString *_Nullable result))callback;
 
 @end
 
