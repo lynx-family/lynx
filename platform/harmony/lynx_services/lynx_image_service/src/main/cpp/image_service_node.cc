@@ -95,8 +95,9 @@ void ImageServiceNode::FetchImage(tasm::harmony::ImageRequestInfo info) {
 
   option->objectFit = info.mode;
   option->downSampling =
-      info.downsampling ? ImageKnifePro::DownSamplingStrategy::FIT_CENTER_MEMORY
-                        : ImageKnifePro::DownSamplingStrategy::DEFAULT;
+      info.downsampling
+          ? ImageKnifePro::DownSamplingStrategy::FIT_CENTER_QUALITY
+          : ImageKnifePro::DownSamplingStrategy::DEFAULT;
   UpdateImageSource(service_, option, info.url, option->loadSrc);
   UpdateImageSource(service_, option, info.placeholder, option->placeholderSrc);
   option->fallbackUrls = std::move(info.fallback_urls);
