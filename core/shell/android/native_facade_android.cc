@@ -140,6 +140,13 @@ void NativeFacadeAndroid::OnPageChanged(bool is_first_screen) {
   Java_NativeFacade_onPageChanged(env, local_ref.Get(), is_first_screen);
 }
 
+void NativeFacadeAndroid::RequestUIMemoryRefresh(int32_t instance_id) {
+  ScopedLocalJavaRef<jobject> local_ref(jni_object_);
+  if (local_ref.IsNull()) return;
+  Java_NativeFacade_requestUIMemoryRefresh(AttachCurrentThread(),
+                                           local_ref.Get(), instance_id);
+}
+
 void NativeFacadeAndroid::OnTasmFinishByNative() {
   ScopedLocalJavaRef<jobject> local_ref(jni_object_);
   if (local_ref.IsNull()) return;

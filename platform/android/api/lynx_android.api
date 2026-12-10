@@ -1271,6 +1271,7 @@ public interface com::lynx::tasm::NativeFacade::Callback {
   public void com.lynx.tasm.NativeFacade.Callback.onRuntimeReady();
   public void com.lynx.tasm.NativeFacade.Callback.onDataUpdated();
   public void com.lynx.tasm.NativeFacade.Callback.onPageChanged(boolean isFirstScreen);
+  public default void com.lynx.tasm.NativeFacade.Callback.requestUIMemoryRefresh(int instanceId);
   public void com.lynx.tasm.NativeFacade.Callback.onDynamicComponentPerfReady(HashMap< String, Object > perf);
   public void com.lynx.tasm.NativeFacade.Callback.onErrorOccurred(LynxError error);
   public String com.lynx.tasm.NativeFacade.Callback.translateResourceForTheme(String resId, String themedKey);
@@ -10731,6 +10732,7 @@ public class com::lynx::tasm::LynxTemplateRender::TASMCallback : com.lynx.tasm.N
   public void com.lynx.tasm.LynxTemplateRender.TASMCallback.onSSRHydrateFinished();
   public void com.lynx.tasm.LynxTemplateRender.TASMCallback.onRuntimeReady();
   public void com.lynx.tasm.LynxTemplateRender.TASMCallback.onDataUpdated();
+  public void com.lynx.tasm.LynxTemplateRender.TASMCallback.requestUIMemoryRefresh(int instanceId);
   public void com.lynx.tasm.LynxTemplateRender.TASMCallback.onPageChanged(boolean isFirstScreen);
   public void com.lynx.tasm.LynxTemplateRender.TASMCallback.onDynamicComponentPerfReady(HashMap< String, Object > perf);
   public void com.lynx.tasm.LynxTemplateRender.TASMCallback.onErrorOccurred(LynxError error);

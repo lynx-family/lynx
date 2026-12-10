@@ -2460,11 +2460,14 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
   }
 }
 
+- (void)requestUIMemoryRefresh:(int32_t)instanceId {
+  if (_isDestroyed || self.instanceId != instanceId || _isMemoryCollecting) return;
+  [self.performanceController updateUIMemoryUsage:[self.uiOwner getMemoryUsage]];
+}
+
 - (void)updateMemoryUsage {
-  if (![LynxPerformanceController isMemoryMonitorEnabled]) {
-    return;
-  }
-  if (_isMemoryCollecting) {
+  if (_isMemoryCollecting || _context.isEmbeddedModeOn ||
+      ![LynxPerformanceController isMemoryMonitorEnabled]) {
     return;
   }
   _isMemoryCollecting = YES;

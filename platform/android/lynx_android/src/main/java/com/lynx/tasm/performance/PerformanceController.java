@@ -64,7 +64,7 @@ public class PerformanceController implements IMemoryMonitor, ITimingCollector {
   private boolean mUseEmbeddedMode = false;
   private JavaOnlyMap mHostPlatformTiming;
   private JavaOnlyArray mPendingPaintEndPipelineIds = new JavaOnlyArray();
-  private int mInstanceId = LynxEventReporter.INSTANCE_ID_UNKNOWN;
+  private volatile int mInstanceId = LynxEventReporter.INSTANCE_ID_UNKNOWN;
   private FSPTracer mFSPTracer = null;
   private Boolean mFSPEnabled;
 
@@ -220,11 +220,14 @@ public class PerformanceController implements IMemoryMonitor, ITimingCollector {
 
   @Override
   public void updateUIMemoryUsage(Map<String, MemoryRecord> recordMap) {
-    if (isEmbeddedMode() || recordMap == null) {
+    if (recordMap == null) {
       return;
     }
+    final int instanceId = mInstanceId;
+    final long nativePtr = mNativePerformanceActorPtr;
     runOnReportThread(() -> {
-      if (mNativePerformanceActorPtr == 0) {
+      if (mNativePerformanceActorPtr == 0 || mInstanceId != instanceId
+          || (nativePtr != 0 && nativePtr != mNativePerformanceActorPtr)) {
         return;
       }
       nativeUpdateMemoryUsage(

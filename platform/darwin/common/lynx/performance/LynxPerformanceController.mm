@@ -144,9 +144,6 @@ std::unique_ptr<std::unordered_map<std::string, std::string>> ConvertNSDictToUno
 }
 
 - (void)updateUIMemoryUsage:(NSDictionary<NSString*, LynxMemoryRecord*>*)records {
-  if (_embeddedModeEnabled) {
-    return;
-  }
   if (!records) {
     return;
   }

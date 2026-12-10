@@ -38,6 +38,17 @@ constexpr char kBytesKey[] = "bytes";
 constexpr char kCountsKey[] = "counts";
 constexpr char kVMTypeKey[] = "vm_type";
 constexpr char kInstanceIdKey[] = "instance_id";
+constexpr auto kGraphicsRefreshInterval = fml::TimeDelta::FromSeconds(5);
+constexpr auto kMemoryTraceGraphicsRefreshInterval =
+    fml::TimeDelta::FromSeconds(1);
+
+bool IsMemoryTracing() {
+#if ENABLE_TRACE_PERFETTO
+  return trace::TraceController::Instance()->GetMemoryTraceConfig() != nullptr;
+#else
+  return false;
+#endif
+}
 
 constexpr char kForceEnableMarkerName[] = ".lynx-memory-monitor-force-enabled";
 
@@ -233,8 +244,8 @@ void MemoryMonitor::DeallocateMemory(MemoryRecord&& record) {
   ReportMemoryUsage();
 }
 
-void MemoryMonitor::UpdateMemoryUsage(MemoryRecord&& record,
-                                      bool force_report) {
+void MemoryMonitor::UpdateMemoryUsage(MemoryRecord&& record, bool force_report,
+                                      bool allow_ui_refresh) {
   if (!Enable()) {
     return;
   }
@@ -253,10 +264,28 @@ void MemoryMonitor::UpdateMemoryUsage(MemoryRecord&& record,
         ++it;
       }
     }
+    const bool can_refresh =
+        allow_ui_refresh && GetSettings().lynx_ui.enabled && exit_at_ms_ < 0;
+    bool has_graphics = false;
     for (auto& [category, pending] : *pending_ui_records_) {
+      if (can_refresh && !has_graphics && pending.is_ui_ &&
+          pending.instance_count_ > 0) {
+        has_graphics = IsGraphicsMemoryCategory(category);
+      }
       memory_records_.insert_or_assign(category, std::move(pending));
     }
     pending_ui_records_.reset();
+    if (has_graphics) {
+      if (!graphics_refresh_timer_) {
+        graphics_refresh_timer_ = std::make_unique<fml::OneshotTimer>(
+            report::EventTrackerPlatformImpl::GetReportTaskRunner());
+      }
+      ScheduleGraphicsRefresh(IsMemoryTracing()
+                                  ? kMemoryTraceGraphicsRefreshInterval
+                                  : kGraphicsRefreshInterval);
+    } else {
+      graphics_refresh_timer_.reset();
+    }
   } else {
     auto category = record.category_;
     auto& records =
@@ -267,6 +296,16 @@ void MemoryMonitor::UpdateMemoryUsage(MemoryRecord&& record,
     }
   }
   ReportMemoryUsage(force_report);
+}
+
+void MemoryMonitor::ScheduleGraphicsRefresh(fml::TimeDelta delay) {
+  graphics_refresh_timer_->Start(delay, [this] {
+    const auto* state = global_->GetInstanceState(instance_id_);
+    if (state && !state->destroyed) {
+      base::NotificationCallback::Notify(kUIMemoryRefreshNotification,
+                                         instance_id_);
+    }
+  });
 }
 
 PageMemoryUsage MemoryMonitor::RefreshMemoryUsage() {
@@ -366,17 +405,18 @@ void MemoryMonitor::OnTraceBegin() {
       state && !state->destroyed) {
     state->page_metadata_trace_complete = false;
     GlobalMemoryMonitor::TracePageMetadata(instance_id_, *state, "trace_begin");
+    // Shorten a pending wait, but let an outstanding UI request finish.
+    if (graphics_refresh_timer_ && !graphics_refresh_timer_->Stopped() &&
+        IsMemoryTracing()) {
+      ScheduleGraphicsRefresh(kMemoryTraceGraphicsRefreshInterval);
+    }
   }
   ReportMemoryUsage(true);
 }
 #endif
 
 void MemoryMonitor::ReportMemoryUsage(bool force_report, bool is_exit) {
-  bool tracing = false;
-#if ENABLE_TRACE_PERFETTO
-  tracing =
-      trace::TraceController::Instance()->GetMemoryTraceConfig() != nullptr;
-#endif
+  const bool tracing = IsMemoryTracing();
   const auto now = MemoryNowMs();
   if (!force_report && now - last_refresh_at_ms_ < (tracing ? 16 : 60000)) {
     return;

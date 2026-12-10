@@ -499,6 +499,10 @@ once within each page collection, without deduplication across pages. It is
 already included in `current_platform_ui_bytes` and `current_page_memory_bytes`,
 so do not add it to either total. Builds whose graphics classifier selects no
 categories report zero; keep the build and classification rules fixed.
+On Android and iOS, a UI snapshot containing a graphics component requests
+another collection after five seconds without a new snapshot (one second while
+Memory Trace is recording). The fixed-point event does not wait for that
+collection or force the component to recalculate.
 
 ## Q3. Which pages remain resident after creation?
 
