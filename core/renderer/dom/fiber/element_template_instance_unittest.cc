@@ -15,11 +15,15 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
 #include <type_traits>
 #include <vector>
 
 #include "core/event/event_dispatcher.h"
 #include "core/event/touch_event.h"
+#include "core/public/page_options.h"
 #include "core/public/pipeline_option.h"
 #include "core/renderer/css/css_style_sheet_manager.h"
 #include "core/renderer/css/ng/parser/css_tokenizer.h"
@@ -38,6 +42,7 @@
 #include "core/renderer/template_entry.h"
 #include "core/renderer/utils/base/element_template_info.h"
 #include "core/renderer/utils/base/tasm_constants.h"
+#include "core/renderer/utils/lynx_env.h"
 #include "core/runtime/common/bindings/event/message_event.h"
 #include "core/runtime/lepus/bindings/renderer.h"
 #include "core/runtime/lepus/bindings/renderer_functions.h"
@@ -120,6 +125,34 @@ const lepus::Value* DatasetValue(const Element* element,
   }
   return &it->second;
 }
+
+class ScopedClipRadiusFlattenEnv {
+ public:
+  explicit ScopedClipRadiusFlattenEnv(bool enabled) {
+    auto& env = LynxEnv::GetInstance();
+    std::lock_guard<std::recursive_mutex> lock(env.external_env_mutex_);
+    auto it = env.external_env_map_.find(kKey);
+    if (it != env.external_env_map_.end()) {
+      previous_value_ = it->second;
+    }
+    env.external_env_map_[kKey] =
+        enabled ? LynxEnv::kLocalEnvValueTrue : LynxEnv::kLocalEnvValueFalse;
+  }
+
+  ~ScopedClipRadiusFlattenEnv() {
+    auto& env = LynxEnv::GetInstance();
+    std::lock_guard<std::recursive_mutex> lock(env.external_env_mutex_);
+    if (previous_value_.has_value()) {
+      env.external_env_map_[kKey] = *previous_value_;
+    } else {
+      env.external_env_map_.erase(kKey);
+    }
+  }
+
+ private:
+  static constexpr auto kKey = LynxEnv::Key::CLIP_RADIUS_FLATTEN;
+  std::optional<std::string> previous_value_;
+};
 }  // namespace
 
 TEST_P(ElementTemplateInstanceTest, CompiledCSSUsesOwningEntryAndRootScope) {
@@ -717,6 +750,319 @@ TEST_P(ElementTemplateInstanceTest, UsesIndependentLepusRefType) {
 
   EXPECT_EQ(instance->GetRefType(), lepus::RefType::kElementTemplate);
   static_assert(!std::is_base_of_v<Element, ElementTemplateInstance>);
+}
+
+TEST_P(ElementTemplateInstanceTest, ResolvesFlattenForAllConstraintAttributes) {
+  // Use a fresh element for each case and read the queued flatten value.
+  const auto resolve_flatten =
+      [this](std::initializer_list<Attribute> attributes,
+             const lepus::Value& attribute_slots = lepus::Value()) {
+        auto target = manager->CreateFiberView();
+        target->SetTemplateAttributes(
+            std::make_shared<const TemplateAttributes>(attributes));
+        TreeResolver::ApplyTemplateAttributesToElement(target.get(),
+                                                       attribute_slots);
+        const auto& updates = target->updated_attr_map();
+        const auto flatten = updates.find("flatten");
+        return flatten == updates.end() ? lepus::Value() : flatten->second;
+      };
+  const Attribute flatten_true{ATTRIBUTE_BINDING_TYPE_STATIC,
+                               base::String(kFlatten), lepus::Value(true), 0};
+  const auto expect_flatten = [&](const char* key, const lepus::Value& value,
+                                  bool expected) {
+    SCOPED_TRACE(key);
+    EXPECT_EQ(
+        resolve_flatten({flatten_true, Attribute{ATTRIBUTE_BINDING_TYPE_STATIC,
+                                                 base::String(key), value, 0}}),
+        lepus::Value(expected));
+  };
+
+  // With no constraint, preserve the explicit value. A missing value or an
+  // explicit null yields an empty value.
+  EXPECT_TRUE(resolve_flatten({}).IsEmpty());
+  for (const auto& value : {lepus::Value(true), lepus::Value(false),
+                            lepus::Value("false"), lepus::Value()}) {
+    EXPECT_EQ(resolve_flatten({Attribute{ATTRIBUTE_BINDING_TYPE_STATIC,
+                                         base::String(kFlatten), value, 0}}),
+              value);
+  }
+
+  // Unconditional constraints depend only on the key. A false or empty value
+  // still forces flatten=false.
+  expect_flatten("name", lepus::Value("anchor"), false);
+  expect_flatten("native-interaction-enabled", lepus::Value(false), false);
+  expect_flatten("user-interaction-enabled", lepus::Value(false), false);
+  expect_flatten("overlap", lepus::Value(true), false);
+  expect_flatten("name", lepus::Value(), false);
+
+  // Check every AutoNonFlatten key with the page flag off and on.
+  constexpr const char* kAutoNonFlattenKeys[] = {
+      "text-selection",          "custom-context-menu",
+      "custom-text-selection",   "selection-background-color",
+      "selection-handle-color",  "selection-handle-size",
+      "hardware-layer",          "shared-element",
+      "pan-intercept-direction", "pan-intercept-scope",
+      "lynx-test-tag",
+  };
+  manager->GetConfig()->SetAutoNonFlattenPlatformSupported(true);
+  for (bool enabled : {false, true}) {
+    SCOPED_TRACE(::testing::Message() << "AutoNonFlatten=" << enabled);
+    manager->GetConfig()->SetEnableAutoNonFlatten(enabled);
+    for (const auto* key : kAutoNonFlattenKeys) {
+      expect_flatten(key, lepus::Value(true), !enabled);
+      expect_flatten(key, lepus::Value(), !enabled);
+    }
+  }
+
+  // Exposure attributes prevent flattening only when Fragment Layer Render
+  // is disabled and the value is nonempty.
+  const PageOptions original_page_options = manager->GetPageOptions();
+  for (bool enabled : {false, true}) {
+    SCOPED_TRACE(::testing::Message() << "FragmentLayerRender=" << enabled);
+    auto options = original_page_options;
+    options.SetEmbeddedMode(enabled ? EmbeddedMode::FRAGMENT_LAYER_RENDER
+                                    : EmbeddedMode::UNSET);
+    manager->SetPageOptions(options);
+    for (const auto* key : {"exposure-scene", "exposure-id"}) {
+      expect_flatten(key, lepus::Value("visible"), enabled);
+      expect_flatten(key, lepus::Value(), true);
+    }
+  }
+  manager->SetPageOptions(original_page_options);
+
+  // Check clip-radius with the flag on and off and with boolean, string, and
+  // empty values.
+  const struct {
+    const char* description;
+    lepus::Value value;
+    bool flatten_when_disabled;
+    bool flatten_when_enabled;
+  } clip_radius_cases[] = {
+      {"bool true", lepus::Value(true), false, false},
+      {"bool false", lepus::Value(false), true, false},
+      {"string true", lepus::Value("true"), false, false},
+      {"string false", lepus::Value("false"), true, false},
+      {"number", lepus::Value(1), true, false},
+      {"null", lepus::Value(), true, false},
+  };
+  for (bool enabled : {false, true}) {
+    SCOPED_TRACE(::testing::Message() << "ClipRadiusFlatten=" << enabled);
+    ScopedClipRadiusFlattenEnv env(enabled);
+    for (const auto& test_case : clip_radius_cases) {
+      SCOPED_TRACE(test_case.description);
+      expect_flatten("clip-radius", test_case.value,
+                     enabled ? test_case.flatten_when_enabled
+                             : test_case.flatten_when_disabled);
+    }
+  }
+
+  // A spread ref marker requires the boolean true. A direct ref declaration
+  // prevents flattening even when its slot is empty.
+  expect_flatten("has-react-ref", lepus::Value(true), false);
+  expect_flatten("has-react-ref", lepus::Value(false), true);
+  expect_flatten("has-react-ref", lepus::Value("true"), true);
+  auto slots = lepus::CArray::Create();
+  slots->emplace_back();
+  EXPECT_EQ(resolve_flatten(
+                {flatten_true, Attribute{ATTRIBUTE_BINDING_TYPE_DYNAMIC,
+                                         BASE_STATIC_STRING(kMainThreadRef),
+                                         lepus::Value(), 0}},
+                lepus::Value(slots)),
+            lepus::Value(false));
+
+  // An active gesture overrides explicit flatten. An empty gesture list
+  // leaves the explicit value in effect.
+  auto runtime = CreatePAPIRuntime();
+  auto entry = std::make_shared<TemplateEntry>();
+  entry->SetName(DEFAULT_ENTRY_NAME);
+  entry->SetVm(runtime);
+  tasm->template_entries_[DEFAULT_ENTRY_NAME] = entry;
+  const Attribute gesture{ATTRIBUTE_BINDING_TYPE_DYNAMIC,
+                          BASE_STATIC_STRING(kMainThreadGesture),
+                          lepus::Value(), 0};
+  slots->set(0, GestureDescriptor({1}, 1));
+  EXPECT_EQ(resolve_flatten({flatten_true, gesture}, lepus::Value(slots)),
+            lepus::Value(false));
+  slots->set(0, GestureDescriptor({}, 1));
+  EXPECT_EQ(resolve_flatten({flatten_true, gesture}, lepus::Value(slots)),
+            lepus::Value(true));
+
+  // A later spread can override the value-dependent has-react-ref constraint
+  // and the flatten value from slot 0.
+  const auto resolve_spread = [&](const lepus::Value& spread) {
+    auto spread_slots = lepus::CArray::Create();
+    spread_slots->emplace_back(lepus::Value(true));
+    spread_slots->emplace_back(spread);
+    return resolve_flatten(
+        {Attribute{ATTRIBUTE_BINDING_TYPE_DYNAMIC, base::String(kFlatten),
+                   lepus::Value(), 0},
+         Attribute{ATTRIBUTE_BINDING_TYPE_STATIC, base::String("has-react-ref"),
+                   lepus::Value(true), 0},
+         Attribute{ATTRIBUTE_BINDING_TYPE_SPREAD, base::String("spread"),
+                   lepus::Value(), 1}},
+        lepus::Value(spread_slots));
+  };
+  auto spread = lepus::Dictionary::Create();
+  EXPECT_EQ(resolve_spread(lepus::Value(spread)), lepus::Value(false));
+  spread->SetValue("has-react-ref", lepus::Value());
+  EXPECT_EQ(resolve_spread(lepus::Value(spread)), lepus::Value(true));
+  spread->SetValue("flatten", lepus::Value(false));
+  EXPECT_EQ(resolve_spread(lepus::Value(spread)), lepus::Value(false));
+  spread->SetValue("flatten", lepus::Value());
+  EXPECT_TRUE(resolve_spread(lepus::Value(spread)).IsEmpty());
+}
+
+TEST_P(ElementTemplateInstanceTest,
+       StaticLynxTestTagSetsFlattenFromPageConfigOnFirstScreen) {
+  // The template is <view lynx-test-tag="anchor" /> with no attribute slots.
+  // With AutoNonFlatten enabled, the first render should write flatten=false.
+  manager->GetConfig()->SetEnableAutoNonFlatten(true);
+  manager->GetConfig()->SetAutoNonFlattenPlatformSupported(true);
+  auto instance = CreateCompiledSpreadInstance();
+  auto& root_info =
+      tasm->template_entries_[DEFAULT_ENTRY_NAME]
+          ->template_bundle_.element_template_infos_["spread_template"]
+          ->elements_[0];
+  root_info.attributes_ =
+      std::make_shared<const TemplateAttributes>(TemplateAttributes{
+          Attribute{ATTRIBUTE_BINDING_TYPE_STATIC,
+                    base::String("lynx-test-tag"), lepus::Value("anchor"), 0}});
+
+  auto root = instance->GetRoot();
+  ASSERT_NE(root, nullptr);
+  const auto flatten = root->updated_attr_map().find("flatten");
+  ASSERT_NE(flatten, root->updated_attr_map().end());
+  EXPECT_EQ(flatten->second, lepus::Value(false));
+}
+
+TEST_P(ElementTemplateInstanceTest, SpreadNameDiffsEffectiveFlatten) {
+  // In <view flatten={allowFlatten} {...extra} />, slot 0 holds flatten and
+  // slot 1 holds the spread.
+  auto instance = CreateCompiledSpreadInstance();
+  auto& root_info =
+      tasm->template_entries_[DEFAULT_ENTRY_NAME]
+          ->template_bundle_.element_template_infos_["spread_template"]
+          ->elements_[0];
+  root_info.attributes_ = std::make_shared<const TemplateAttributes>(
+      TemplateAttributes{Attribute{ATTRIBUTE_BINDING_TYPE_DYNAMIC,
+                                   base::String("flatten"), lepus::Value(), 0},
+                         Attribute{ATTRIBUTE_BINDING_TYPE_SPREAD,
+                                   base::String("spread"), lepus::Value(), 1}});
+  auto spread = lepus::Dictionary::Create();
+  spread->SetValue("name", lepus::Value("anchor"));
+  instance->SetAttributeSlot(0, lepus::Value(true));
+  instance->SetAttributeSlot(1, lepus::Value(spread));
+
+  auto root = instance->GetRoot();
+  ASSERT_NE(root, nullptr);
+  root->ConsumeAllAttributes();
+  // The initial slots [true, {name: "anchor"}] resolve to flatten=false.
+  EXPECT_FALSE(root->config_flatten_);
+
+  // Change the explicit flatten value twice. With name still present, the
+  // effective value stays false.
+  instance->SetAttributeSlot(0, lepus::Value(false));
+  instance->SetAttributeSlot(0, lepus::Value(true));
+  EXPECT_EQ(root->updated_attr_map().count("flatten"), 0u);
+
+  // A null name leaves the key present, so the effective flatten stays false.
+  auto spread_with_empty_name = lepus::Dictionary::Create();
+  spread_with_empty_name->SetValue("name", lepus::Value());
+  instance->SetAttributeSlot(1, lepus::Value(spread_with_empty_name));
+  EXPECT_EQ(root->updated_attr_map().count("flatten"), 0u);
+
+  // Removing name restores the true flatten value from slot 0.
+  instance->SetAttributeSlot(1, lepus::Value(lepus::Dictionary::Create()));
+  const auto flatten = root->updated_attr_map().find("flatten");
+  ASSERT_NE(flatten, root->updated_attr_map().end());
+  EXPECT_EQ(flatten->second, lepus::Value(true));
+}
+
+TEST_P(ElementTemplateInstanceTest,
+       DirectMainThreadRefForcesNonFlattenWithEmptyNativeSlot) {
+  auto instance = CreateCompiledSpreadInstance();
+  const auto& entry = tasm->template_entries_[DEFAULT_ENTRY_NAME];
+  auto& root_info =
+      entry->template_bundle_.element_template_infos_["spread_template"]
+          ->elements_[0];
+  root_info.attributes_ =
+      std::make_shared<const TemplateAttributes>(TemplateAttributes{
+          Attribute{ATTRIBUTE_BINDING_TYPE_STATIC, base::String("flatten"),
+                    lepus::Value(true), 0},
+          Attribute{ATTRIBUTE_BINDING_TYPE_DYNAMIC,
+                    BASE_STATIC_STRING(kMainThreadRef), lepus::Value(), 0}});
+  auto slots = lepus::CArray::Create();
+  slots->emplace_back();
+  instance->SetAttributeSlots(lepus::Value(slots));
+
+  auto root = instance->GetRoot();
+  ASSERT_NE(root, nullptr);
+  root->ConsumeAllAttributes();
+  // The native ref slot is empty on the first render. The ref declaration
+  // still overrides flatten={true}.
+  EXPECT_FALSE(root->config_flatten_);
+}
+
+TEST_P(ElementTemplateInstanceTest, SpreadHasReactRefDiffsEffectiveFlatten) {
+  auto instance = CreateCompiledSpreadInstance();
+  auto spread_with_ref = lepus::Dictionary::Create();
+  spread_with_ref->SetValue("flatten", lepus::Value(true));
+  spread_with_ref->SetValue("has-react-ref", lepus::Value(true));
+  instance->SetAttributeSlot(0, lepus::Value(spread_with_ref));
+
+  auto root = instance->GetRoot();
+  ASSERT_NE(root, nullptr);
+  root->ConsumeAllAttributes();
+  // The spread ref marker alone prevents flattening on the first render.
+  EXPECT_FALSE(root->config_flatten_);
+
+  // Add accessibility-label and keep has-react-ref=true in this spread slot.
+  // The effective flatten stays false, so the update skips writing it.
+  auto spread_with_new_ref = lepus::Dictionary::Create();
+  spread_with_new_ref->SetValue("flatten", lepus::Value(true));
+  spread_with_new_ref->SetValue("has-react-ref", lepus::Value(true));
+  spread_with_new_ref->SetValue("accessibility-label", lepus::Value("updated"));
+  instance->SetAttributeSlot(0, lepus::Value(spread_with_new_ref));
+  EXPECT_EQ(root->updated_attr_map().count("flatten"), 0u);
+
+  auto spread_without_ref = lepus::Dictionary::Create();
+  spread_without_ref->SetValue("flatten", lepus::Value(true));
+  instance->SetAttributeSlot(0, lepus::Value(spread_without_ref));
+  root->ConsumeAllAttributes();
+  // Removing the marker restores the explicit flatten={true}.
+  EXPECT_TRUE(root->config_flatten_);
+}
+
+TEST_P(ElementTemplateInstanceTest, SpreadGestureDiffsEffectiveFlatten) {
+  auto runtime = CreatePAPIRuntime();
+  auto instance = CreateCompiledSpreadInstance();
+  tasm->template_entries_[DEFAULT_ENTRY_NAME]->SetVm(runtime);
+  auto make_spread = [](const lepus::Value& gesture) {
+    auto spread = lepus::Dictionary::Create();
+    spread->SetValue("flatten", lepus::Value(true));
+    if (!gesture.IsEmpty()) {
+      spread->SetValue("main-thread:gesture", gesture);
+    }
+    return lepus::Value(spread);
+  };
+  instance->SetAttributeSlot(0, make_spread(GestureDescriptor({1}, 1)));
+
+  auto root = instance->GetRoot();
+  ASSERT_NE(root, nullptr);
+  root->ConsumeAllAttributes();
+  // Gesture A makes the effective flatten false on the first render.
+  EXPECT_FALSE(root->config_flatten_);
+
+  // Replacing it with gesture B keeps the effective flatten false.
+  instance->SetAttributeSlot(0, make_spread(GestureDescriptor({2}, 2)));
+  EXPECT_EQ(root->gesture_map().count(2), 1u);
+  EXPECT_EQ(root->updated_attr_map().count("flatten"), 0u);
+
+  // Removing the gesture restores the explicit flatten=true from the spread.
+  instance->SetAttributeSlot(0, make_spread(lepus::Value()));
+  const auto flatten = root->updated_attr_map().find("flatten");
+  ASSERT_NE(flatten, root->updated_attr_map().end());
+  EXPECT_EQ(flatten->second, lepus::Value(true));
 }
 
 TEST_P(ElementTemplateInstanceTest,
