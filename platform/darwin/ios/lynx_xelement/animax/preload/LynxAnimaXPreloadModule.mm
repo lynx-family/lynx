@@ -14,6 +14,7 @@
 #import <Lynx/LynxUIOwner.h>
 #import <XElement/LynxAnimaXAbility.h>
 #import <XElement/LynxAnimaXImageDecoderServiceImpl.h>
+#import <XElement/LynxAnimaXMonitorServiceImpl.h>
 #import <XElement/LynxAnimaXResourceFactoryServiceImpl.h>
 
 #include <cmath>
@@ -118,6 +119,19 @@ class PreloadRuntimeListener : public lynx::runtime::RuntimeLifecycleListenerDel
 };
 
 }  // namespace
+
+// Reports preload requests as a player reports its requests, with phase set to
+// preload so they can be told apart.
+@interface LynxAnimaXPreloadMonitorService : LynxAnimaXMonitorServiceImpl
+@end
+
+@implementation LynxAnimaXPreloadMonitorService
+- (void)reportResourceLoad:(NSDictionary<NSString *, NSObject *> *)params {
+  NSMutableDictionary *props = [params mutableCopy];
+  props[@"phase"] = @"preload";
+  [super reportResourceLoad:props];
+}
+@end
 
 // The standard per-page NativeModule factory creates this entry lazily,
 // including pages sharing a JavaScript runtime through LynxGroup. A
@@ -300,10 +314,17 @@ class PreloadRuntimeListener : public lynx::runtime::RuntimeLifecycleListenerDel
                     withImpl:[LynxAnimaXImageDecoderServiceImpl new]];
   }
   AnimaXContext *animaxContext = [[AnimaXContext alloc] initWithAbility:ability];
+  // The switch that controls a player's reporting also controls preload's.
+  LynxAnimaXPreloadMonitorService *monitor = nil;
+  if ([LynxEnv stringValueToBool:[[LynxEnv sharedInstance]
+                                     _stringFromExternalEnv:@"ANIMAX_ENABLE_RESOURCE_CACHE_REPORT"]
+                    defaultValue:NO]) {
+    monitor = [[LynxAnimaXPreloadMonitorService alloc] initWithLynxUIContext:uiContext];
+  }
   // Keep the page's service instance in its own pipeline. The global native
   // factory cache is unsuitable for distinct pages with the same service scope.
   lynx::animax::Loader<lynx::animax::ResourceRequest, lynx::animax::ResourceResponse>::Ptr
-      resourceLoader = lynx::animax::ResourcePipelineIOS::MakePipeline(animaxContext);
+      resourceLoader = lynx::animax::ResourcePipelineIOS::MakePipeline(animaxContext, monitor);
   lynx::animax::Loader<lynx::animax::UnzipRequest, lynx::animax::UnzipResponse>::Ptr unzipLoader =
       lynx::animax::UnzipLoaderIOS::Make<lynx::animax::UnzipLoaderIOS>();
   if (!resourceLoader || !unzipLoader) {

@@ -7,9 +7,13 @@ import android.content.Context;
 import androidx.annotation.Keep;
 import androidx.annotation.RestrictTo;
 import com.lynx.animax.ability.LynxAbility;
+import com.lynx.animax.loader.AnimaXResourceLoadInfo;
 import com.lynx.animax.loader.AnimaXResourceLoaderHolder;
 import com.lynx.animax.loader.LynxHttpAnimaXLoader;
+import com.lynx.animax.monitor.LynxAnimaXMonitorDefault;
+import com.lynx.animax.service.IAnimaXResourceFactoryService;
 import com.lynx.animax.util.AnimaX;
+import com.lynx.animax.util.DeviceUtil;
 import com.lynx.animax.util.LynxAnimaX;
 import com.lynx.animax.util.UIThreadUtils;
 import com.lynx.jsbridge.LynxExtensionModule;
@@ -345,10 +349,24 @@ public final class LynxAnimaXPreloadModule
     if (mResourceLoader == null) {
       AnimaX.inst().setAppContextIfUnset(mContext.getApplicationContext());
       mAbility = new LynxAbility(null, mContext);
-      mResourceLoader = new AnimaXResourceLoaderHolder(
-          () -> Collections.singletonList(new LynxHttpAnimaXLoader(mAbility, mContext)));
+      IAnimaXResourceFactoryService resourceFactory =
+          () -> Collections.singletonList(new LynxHttpAnimaXLoader(mAbility, mContext));
+      mResourceLoader = new AnimaXResourceLoaderHolder(resourceFactory, createResourceLoadInfo());
     }
     return mResourceLoader;
+  }
+
+  // Report preload requests under the switch that controls a player's
+  // reporting, with phase set to preload so they can be told apart.
+  private AnimaXResourceLoadInfo createResourceLoadInfo() {
+    if (!DeviceUtil.enableResourceLoadReporting(mAbility)) {
+      return null;
+    }
+    LynxAnimaXMonitorDefault monitor = new LynxAnimaXMonitorDefault(mContext);
+    return new AnimaXResourceLoadInfo(properties -> {
+      properties.put("phase", "preload");
+      monitor.reportResourceLoad(properties);
+    });
   }
 
   @Override
