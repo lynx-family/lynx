@@ -30,10 +30,11 @@ class DevtoolPlatformImpl : public lynx::devtool::DevToolPlatformFacade {
     weak_embedder_ = embedder;
   }
 
-  int FindNodeIdForLocation(float x, float y, std::string) override {
+  int FindNodeIdForLocation(float x, float y,
+                            std::string screen_shot_mode) override {
     auto embedder = weak_embedder_.lock();
     CHECK_NULL_AND_LOG_RETURN_VALUE(embedder, "embedder is null", 0);
-    return embedder->FindNodeIdForLocation(x, y);
+    return embedder->FindNodeIdForLocation(x, y, screen_shot_mode);
   }
 
   std::string GetDebugInfoByUrl(const std::string& url) override {
@@ -237,8 +238,12 @@ void DevtoolPlatformEmbedder::AttachProxy(devtool::LynxDevToolProxy* proxy) {
 
 DevtoolPlatformEmbedder::~DevtoolPlatformEmbedder() {}
 
-int DevtoolPlatformEmbedder::FindNodeIdForLocation(float x, float y) {
+int DevtoolPlatformEmbedder::FindNodeIdForLocation(
+    float x, float y, const std::string& screen_shot_mode) {
   CHECK_NULL_AND_LOG_RETURN_VALUE(proxy_, "proxy_ is null", 0);
+  if (!screen_shot_mode.empty()) {
+    proxy_->SetScreenshotMode(screen_shot_mode);
+  }
   return proxy_->GetNodeForLocation(x, y);
 }
 
