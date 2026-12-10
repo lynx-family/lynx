@@ -522,6 +522,14 @@ using RuntimeTestBTSActor = std::shared_ptr<lynx::shell::LynxActor<lynx::shell::
   XCTAssertEqualObjects(executor.lastEvent[@"method"], kSendGlobalEvent);
   XCTAssertEqualObjects(executor.lastEvent[@"name"], @"runtime-test-event");
   XCTAssertEqualObjects(executor.lastEvent[@"params"], @[ @"payload" ]);
+  [[view getLynxContext] setEmbeddedMode:LynxEmbeddedModeLayoutInElement];
+  [view sendGlobalEvent:@"layout-only-event" withParams:nil];
+  XCTAssertEqualObjects(executor.lastEvent[@"name"], @"layout-only-event");
+  XCTAssertEqualObjects(executor.lastEvent[@"params"], @[]);
+
+  [[view getLynxContext] setEmbeddedMode:LynxEmbeddedModeUnset];
+  [view sendGlobalEvent:@"ordinary-event" withParams:nil];
+  XCTAssertEqualObjects(executor.lastEvent[@"name"], @"layout-only-event");
 }
 
 - (void)testEmbeddedModeWithoutLogicExecutorKeepsRuntime {

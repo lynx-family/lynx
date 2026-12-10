@@ -611,7 +611,8 @@ class TemplateAssembler final : public TemplateEntryHolder,
       CompileOptionAirMode air_mode = page_config_->GetLynxAirMode();
       if (air_mode == CompileOptionAirMode::AIR_MODE_FIBER ||
           air_mode == CompileOptionAirMode::AIR_MODE_STRICT) {
-        if (IsEmbeddedModeOn() && !GetPageOptions().HasLogicExecutor()) {
+        if (GetPageOptions().IsLayoutInElementModeOn() &&
+            !GetPageOptions().HasLogicExecutor()) {
           return enable_bts_runtime_;
         }
         return false;
@@ -880,21 +881,18 @@ class TemplateAssembler final : public TemplateEntryHolder,
   // Called After Layout Ends;
   void OnLayoutAfter(PipelineLayoutData& layout_data);
 
-  // In Embedded mode, we disable event reporter by now.
-  bool EnableEventReporter() const { return !IsEmbeddedModeOn(); }
+  bool EnableEventReporter() const {
+    return !page_options_.IsEmbeddedBaseModeOn();
+  }
 
   void RegisterOnLayoutReadyHook(base::closure closure) {
     on_layout_ready_hooks_.emplace_back(std::move(closure));
   }
 
-  bool IsEmbeddedModeOn() const { return page_options_.IsEmbeddedModeOn(); }
-
   bool EnableEventHandleRefactor() const {
-    return page_config_
-               ? (page_config_->GetEnableEventHandleRefactor() ||
-                  IsEmbeddedModeOn() ||
-                  page_proxy_.element_manager()->IsFragmentLayerRenderModeOn())
-               : false;
+    return page_config_ ? (page_config_->GetEnableEventHandleRefactor() ||
+                           page_options_.IsLayoutInElementModeOn())
+                        : false;
   }
 
  private:
