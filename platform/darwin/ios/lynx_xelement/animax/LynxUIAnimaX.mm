@@ -60,6 +60,10 @@ static Class<LynxAnimaXCompositionHost> LynxAnimaXCompositionHostClass() {
 }
 
 // Describe the optional selectors without depending on newer SDK headers.
+@protocol LynxAnimaXVideoPlaybackPlayer <NSObject>
+- (void)setVideoLayerPlayback:(NSString *)assetId playing:(BOOL)playing;
+@end
+
 @protocol LynxAnimaXLayerAnimationTrack <NSObject>
 - (instancetype)initWithPropertyType:(LayerPropertyType)propertyType
                              keyPath:(NSArray<NSString *> *)keyPath
@@ -704,6 +708,36 @@ LYNX_UI_METHOD(seek) {
 LYNX_UI_METHOD(getCurrentFrame) {
   if (callback) {
     callback(kUIMethodSuccess, @([self.animaxPlayer currentFrame]));
+  }
+}
+
+LYNX_UI_METHOD(setVideoLayerPlayback) {
+  NSString *assetId = params[@"assetId"];
+  NSNumber *playing = params[@"playing"];
+  if (![assetId isKindOfClass:NSString.class] || !assetId.length ||
+      ![playing isKindOfClass:NSNumber.class] ||
+      CFGetTypeID((__bridge CFTypeRef)playing) != CFBooleanGetTypeID()) {
+    if (callback) {
+      callback(kUIMethodParamInvalid, @"Expected a video assetId and a boolean playing flag.");
+    }
+    return;
+  }
+  id<LynxAnimaXVideoPlaybackPlayer> player = (id<LynxAnimaXVideoPlaybackPlayer>)self.animaxPlayer;
+  if (!player) {
+    if (callback) {
+      callback(kUIMethodUnknown, @"The AnimaX player is unavailable.");
+    }
+    return;
+  }
+  if (![player respondsToSelector:@selector(setVideoLayerPlayback:playing:)]) {
+    if (callback) {
+      callback(kUIMethodMethodNotFound, @"Independent video playback is unavailable.");
+    }
+    return;
+  }
+  [player setVideoLayerPlayback:assetId playing:playing.boolValue];
+  if (callback) {
+    callback(kUIMethodSuccess, nil);
   }
 }
 
