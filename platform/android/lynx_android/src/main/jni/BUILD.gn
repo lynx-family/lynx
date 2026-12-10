@@ -90,6 +90,8 @@ lynx_core_source_set("build") {
     "gen/LynxModuleWrapper_register_jni.h",
     "gen/LynxNativeMemoryTracer_jni.h",
     "gen/LynxNativeMemoryTracer_register_jni.h",
+    "gen/LynxResourceHandle_jni.h",
+    "gen/LynxResourceHandle_register_jni.h",
     "gen/LynxResourceLoader_jni.h",
     "gen/LynxResourceLoader_register_jni.h",
     "gen/LynxTemplateRender_jni.h",

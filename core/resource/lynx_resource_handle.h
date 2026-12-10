@@ -35,6 +35,10 @@ class LynxResourceHandle {
   // when its data is requested.
   static CreateResult CreateFile(std::string file_path);
 
+  // Synchronously creates an immutable snapshot from owned bytes. The bytes
+  // are moved into the snapshot. This handle does not describe a local file.
+  static CreateResult CreateFromBytes(std::vector<uint8_t> bytes);
+
   // Returns the source path when this handle describes a local file.
   virtual std::optional<std::string> FilePath() const = 0;
 

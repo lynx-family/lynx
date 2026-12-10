@@ -3,6 +3,7 @@
 // LICENSE file in the root directory of this source tree.
 package com.lynx.tasm.resourceprovider.generic;
 
+import com.lynx.tasm.LynxResourceHandle;
 import com.lynx.tasm.resourceprovider.LynxResourceCallback;
 import com.lynx.tasm.resourceprovider.LynxResourceRequest;
 import com.lynx.tasm.resourceprovider.LynxResourceResponse;
@@ -52,6 +53,25 @@ public abstract class LynxGenericResourceFetcher {
   public void fetchBytecode(LynxResourceRequest request, LynxResourceCallback<byte[]> callback) {
     callback.onResponse(
         LynxResourceResponse.onFailed(new Throwable("fetchBytecode is not implemented.")));
+  }
+
+  /**
+   * @apidoc
+   * @brief `LynxEngine` calls this method to obtain bytecode through a reusable resource handle.
+   *
+   * Returning `false` declines the request and must not invoke `callback`; Lynx then calls
+   * `fetchBytecode`. Returning `true` accepts the request and requires exactly one callback.
+   * Lynx shares ownership of a successful handle during the callback, so the provider may
+   * invalidate or reuse its handle after the callback returns.
+   *
+   * @param request Request for the requiring resource.
+   * @param callback Resource handle for the requiring resource.
+   * @return Whether this method accepted responsibility for the request.
+   * @note This method is optional to be implemented.
+   */
+  public boolean fetchBytecodeHandle(
+      LynxResourceRequest request, LynxResourceCallback<LynxResourceHandle> callback) {
+    return false;
   }
 
   /**
