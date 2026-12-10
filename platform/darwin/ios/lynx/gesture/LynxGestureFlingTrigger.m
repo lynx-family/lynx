@@ -8,6 +8,11 @@
 static const CGFloat kLynxMinVelocity = 50.0;
 static const CGFloat kLynxMaxVelocity = 10000.0;
 
+static CGFloat updateDistance(NSTimeInterval elapsedTime, CGFloat velocity, CGFloat dCoefficient,
+                              CGFloat decelerationRate) {
+  return (pow(decelerationRate, 1000. * elapsedTime) - 1.) / dCoefficient * velocity;
+}
+
 @interface LynxGestureFlingTrigger ()
 @property(readonly, nonatomic, weak) id target;
 @property(readonly, nonatomic, assign) SEL action;
@@ -20,12 +25,11 @@ static const CGFloat kLynxMaxVelocity = 10000.0;
 @property(readonly, nonatomic, assign) NSTimeInterval durationY;
 @property(readonly, nonatomic, assign) BOOL flingX;
 @property(readonly, nonatomic, assign) BOOL flingY;
-@property(readonly, nonatomic, assign) BOOL proMotion;
-@property(readonly, nonatomic, assign) NSTimeInterval interval;
-@property(readonly, nonatomic, assign) NSInteger tickCount;
 @end
 
-@implementation LynxGestureFlingTrigger
+@implementation LynxGestureFlingTrigger {
+  NSUInteger _generation;
+}
 
 - (instancetype)initWithTarget:(nullable id)target action:(nullable SEL)action {
   if (self = [super init]) {
@@ -38,49 +42,65 @@ static const CGFloat kLynxMaxVelocity = 10000.0;
     // TODO(xiamengfei.moonface): [ResizableWindowScale] Check whether this should use window or
     // physical screen metrics.
     _threshold = 0.5f / [[UIScreen mainScreen] scale];
-    if (@available(iOS 10.3, *)) {
-      _proMotion = UIScreen.mainScreen.maximumFramesPerSecond > 60;
-    } else {
-      _proMotion = NO;
+    NSInteger maxFPS = 60;
+    if (@available(iOS 10.3, tvOS 10.3, *)) {
+      NSInteger screenFPS = UIScreen.mainScreen.maximumFramesPerSecond;
+      if (screenFPS > 0) {
+        maxFPS = screenFPS;
+      }
     }
-    _interval = _proMotion ? 0.008 : 0.016;
-    if (@available(iOS 10.0, *)) {
-      _displayLink.preferredFramesPerSecond = _proMotion ? 120 : 60;
+    if (@available(iOS 15.0, tvOS 15.0, *)) {
+      _displayLink.preferredFrameRateRange = CAFrameRateRangeMake(MIN(30, maxFPS), maxFPS, maxFPS);
+    } else if (@available(iOS 10.0, tvOS 10.0, *)) {
+      _displayLink.preferredFramesPerSecond = maxFPS;
     }
     _state = LynxGestureFlingTriggerStateEnd;
   }
   return self;
 }
 
+- (NSTimeInterval)currentMediaTime {
+  return CACurrentMediaTime();
+}
+
 - (void)tick:(CADisplayLink *)displayLink {
-  IMP imp = [_target methodForSelector:_action];
+  // A callback can stop, reset, or replace the fling before this tick returns.
+  NSUInteger generation = _generation;
+  id target = _target;
+  IMP imp = target && _action ? [target methodForSelector:_action] : NULL;
   void (*invoke)(id, SEL, LynxGestureFlingTrigger *) = (void *)imp;
   if (_state == LynxGestureFlingTriggerStateStart) {
     // Start
     if (invoke) {
-      invoke(_target, _action, self);
+      invoke(target, _action, self);
+    }
+    if (generation != _generation) {
+      return;
     }
 
     _state = LynxGestureFlingTriggerStateUpdate;
   }
 
-  NSTimeInterval currentTime = _beginTime + _interval * ++_tickCount;
-  NSTimeInterval timeProgressX = getTimeProgress(currentTime, _beginTime, _durationX);
-  NSTimeInterval timeProgressY = getTimeProgress(currentTime, _beginTime, _durationY);
+  NSTimeInterval elapsedTime = MAX(0.0, [self currentMediaTime] - _beginTime);
+  NSTimeInterval clampedTimeX = MIN(elapsedTime, _durationX);
+  NSTimeInterval clampedTimeY = MIN(elapsedTime, _durationY);
 
-  BOOL willEnd = (!_flingX || timeProgressX >= 1.0) && (!_flingY || timeProgressY >= 1.0);
+  BOOL willEnd = (!_flingX || elapsedTime >= _durationX) && (!_flingY || elapsedTime >= _durationY);
 
   // calculate current distance. Use C function to speed up.
-  _distance.x = _flingX ? updateDistance(timeProgressX, _durationX, _velocity.x, _dCoefficient,
-                                         _decelerationRate)
-                        : _lastDistance.x;
-  _distance.y = _flingY ? updateDistance(timeProgressY, _durationY, _velocity.y, _dCoefficient,
-                                         _decelerationRate)
-                        : _lastDistance.y;
+  _distance.x = _flingX
+                    ? updateDistance(clampedTimeX, _velocity.x, _dCoefficient, _decelerationRate)
+                    : _lastDistance.x;
+  _distance.y = _flingY
+                    ? updateDistance(clampedTimeY, _velocity.y, _dCoefficient, _decelerationRate)
+                    : _lastDistance.y;
 
   // Update
   if (invoke) {
-    invoke(_target, _action, self);
+    invoke(target, _action, self);
+  }
+  if (generation != _generation) {
+    return;
   }
 
   _lastDistance = _distance;
@@ -89,21 +109,14 @@ static const CGFloat kLynxMaxVelocity = 10000.0;
     _state = LynxGestureFlingTriggerStateEnd;
     // END
     if (invoke) {
-      invoke(_target, _action, self);
+      invoke(target, _action, self);
+    }
+    if (generation != _generation) {
+      return;
     }
 
     [self stop];
   }
-}
-
-NSTimeInterval getTimeProgress(NSTimeInterval currentTime, NSTimeInterval beginTime,
-                               CGFloat duration) {
-  return MIN(1.0, (currentTime - beginTime) / duration);
-}
-
-CGFloat updateDistance(NSTimeInterval timeProgress, CGFloat duration, CGFloat velocity,
-                       CGFloat dCoefficient, CGFloat decelerationRate) {
-  return (pow(decelerationRate, 1000. * timeProgress * duration) - 1.) / dCoefficient * velocity;
 }
 
 - (BOOL)startWithVelocity:(CGPoint)velocity {
@@ -119,13 +132,12 @@ CGFloat updateDistance(NSTimeInterval timeProgress, CGFloat duration, CGFloat ve
     return NO;
   }
 
-  // Stop previous FLING
-  [self stop];
+  ++_generation;
 
   _flingX = flingX;
   _flingY = flingY;
 
-  _beginTime = CACurrentMediaTime();
+  _beginTime = [self currentMediaTime];
   _velocity = velocity;
 
   // Do some math to get the duration of FLING
@@ -133,26 +145,27 @@ CGFloat updateDistance(NSTimeInterval timeProgress, CGFloat duration, CGFloat ve
 
   _dCoefficient = 1000.f * log(_decelerationRate);
 
-  _durationX = log(-_dCoefficient * _threshold / fabs(velocity.x)) / _dCoefficient;
-  _durationY = log(-_dCoefficient * _threshold / fabs(velocity.y)) / _dCoefficient;
+  _durationX = flingX ? log(-_dCoefficient * _threshold / fabs(velocity.x)) / _dCoefficient : 0.0;
+  _durationY = flingY ? log(-_dCoefficient * _threshold / fabs(velocity.y)) / _dCoefficient : 0.0;
 
   _lastDistance = CGPointZero;
   _distance = CGPointZero;
   _state = LynxGestureFlingTriggerStateStart;
-  _tickCount = 0;
   // Start ticking
   _displayLink.paused = NO;
   return YES;
 }
 
 - (void)stop {
+  ++_generation;
   if (!_displayLink.paused) {
     _displayLink.paused = YES;
   }
 }
 
 - (void)reset {
-  _beginTime = CACurrentMediaTime();
+  ++_generation;
+  _beginTime = [self currentMediaTime];
   _lastDistance = CGPointZero;
   _distance = CGPointZero;
   _state = LynxGestureFlingTriggerStateEnd;
