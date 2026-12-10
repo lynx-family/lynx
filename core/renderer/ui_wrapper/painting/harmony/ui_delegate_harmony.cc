@@ -7,6 +7,7 @@
 #include <arkui/native_node.h>
 
 #include <cctype>
+#include <cmath>
 #include <functional>
 #include <iomanip>
 #include <sstream>
@@ -415,6 +416,22 @@ std::vector<float> UIDelegateHarmony::GetRectToWindow() {
   }
   return {static_cast<float>(root_offset.x), static_cast<float>(root_offset.y),
           root->width_ * scaled_density, root->height_ * scaled_density};
+}
+
+std::vector<int32_t> UIDelegateHarmony::GetViewLocationOnScreen() {
+  auto lynx_context = lynx_context_.lock();
+  if (!lynx_context || !lynx_context->GetUIOwner()) {
+    return {};
+  }
+  auto* root = lynx_context->GetUIOwner()->Root();
+  float offset_screen[2] = {0.f, 0.f};
+  if (!root || !root->IsVisible() || !root->GetOffsetToScreen(offset_screen)) {
+    return {};
+  }
+  return {
+      static_cast<int32_t>(std::lround(offset_screen[0])),
+      static_cast<int32_t>(std::lround(offset_screen[1])),
+  };
 }
 
 std::vector<float> UIDelegateHarmony::GetTransformValue(

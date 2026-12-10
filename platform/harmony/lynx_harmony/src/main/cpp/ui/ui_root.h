@@ -32,7 +32,7 @@ class UIRoot : public UIView {
   ArkUI_NodeHandle GetProxyNode();
   bool IsRoot() override;
   ArkUI_NodeHandle RootNode() override { return node_; }
-  void GetOffsetToScreen(float offset_screen[2]);
+  bool GetOffsetToScreen(float offset_screen[2]);
   bool GetOffsetToWindow(float offset_window[2]);
   bool IsVisible() override;
   void OnNodeReady() override;

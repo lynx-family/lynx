@@ -5,6 +5,7 @@
 #ifndef CORE_RENDERER_UI_WRAPPER_PAINTING_HARMONY_UI_DELEGATE_HARMONY_H_
 #define CORE_RENDERER_UI_WRAPPER_PAINTING_HARMONY_UI_DELEGATE_HARMONY_H_
 
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
@@ -70,6 +71,7 @@ class UIDelegateHarmony : public UIDelegate {
   }
 
   std::vector<float> GetRectToWindow() override;
+  std::vector<int32_t> GetViewLocationOnScreen() override;
   std::vector<float> GetTransformValue(
       int id, const std::vector<float>& pad_border_margin_layout) override;
 

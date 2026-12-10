@@ -329,13 +329,24 @@ void UIRoot::SetChildrenLynxPageUI(EventTarget::LynxPageUIMap children) {
       std::make_unique<EventTarget::LynxPageUIMap>(std::move(children));
 }
 
-void UIRoot::GetOffsetToScreen(float offset_screen[2]) {
-  ArkUI_IntOffset page_offset;
-  OH_ArkUI_NodeUtils_GetPositionWithTranslateInScreen(root_proxy_,
-                                                      &page_offset);
-  float scaled_density = context_->ScaledDensity();
+bool UIRoot::GetOffsetToScreen(float offset_screen[2]) {
+  if (!offset_screen) {
+    return false;
+  }
+  offset_screen[0] = 0.f;
+  offset_screen[1] = 0.f;
+  ArkUI_IntOffset page_offset{};
+  if (OH_ArkUI_NodeUtils_GetPositionWithTranslateInScreen(
+          root_proxy_, &page_offset) != ARKUI_ERROR_CODE_NO_ERROR) {
+    return false;
+  }
+  const float scaled_density = context_ ? context_->ScaledDensity() : 0.f;
+  if (!(scaled_density > 0.f)) {
+    return false;
+  }
   offset_screen[0] = page_offset.x / scaled_density;
   offset_screen[1] = page_offset.y / scaled_density;
+  return true;
 }
 
 bool UIRoot::GetOffsetToWindow(float offset_window[2]) {

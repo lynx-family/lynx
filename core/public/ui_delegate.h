@@ -87,6 +87,7 @@ class UIDelegate {
       TakeSnapshotCompletedCallback callback) {}
   virtual int GetNodeForLocation(int x, int y) { return -1; }
   virtual std::vector<float> GetRectToWindow() { return {}; }
+  virtual std::vector<int32_t> GetViewLocationOnScreen() { return {}; }
   virtual std::vector<float> GetTransformValue(
       int id, const std::vector<float>& pad_border_margin_layout) {
     return {};
