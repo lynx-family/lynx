@@ -59,7 +59,24 @@ void ParagraphBuilderHarmony::PushTextStyle(const TextStyleHarmony& style) {
     needs_rebuilding_ = true;
   }
   if (!text_no_wrap_and_after_break_) {
-    OH_Drawing_TypographyHandlerPushTextStyle(builder_, style.GetRawStruct());
+    auto* native_style = style.GetRawStruct();
+    if (font_size_override_) {
+      const double original_size = style.GetFontSize();
+      const double font_height = style.GetFontHeight();
+      OH_Drawing_SetTextStyleFontSize(native_style, *font_size_override_);
+      // Preserve a fixed line-height when changing the font size.
+      if (font_height != 0.0) {
+        OH_Drawing_SetTextStyleFontHeight(
+            native_style, font_height * original_size / *font_size_override_);
+      }
+      OH_Drawing_TypographyHandlerPushTextStyle(builder_, native_style);
+      OH_Drawing_SetTextStyleFontSize(native_style, original_size);
+      if (font_height != 0.0) {
+        OH_Drawing_SetTextStyleFontHeight(native_style, font_height);
+      }
+    } else {
+      OH_Drawing_TypographyHandlerPushTextStyle(builder_, native_style);
+    }
     // Effects' lifetime should be as long as the Paragraph's.
     if (auto effect = style.GradientShaderEffect()) {
       // TODO(renzhongyue): extract the util function to a base public module.
