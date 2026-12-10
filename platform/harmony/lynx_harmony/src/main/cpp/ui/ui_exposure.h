@@ -88,7 +88,6 @@ class UIExposure : public UIObserverCallback,
   void UpdateExposureCheckScheduling(bool request_check);
   void SetExposurePaused(ExposurePauseReason reason, bool paused);
   bool CanRunExposureCheck() const;
-  bool NeedExposureVSync() const;
   void AddCommonAncestorUI(UIBase* ui);
   void RemoveCommonAncestorUI(UIBase* ui);
   void ResetCommonAncestorUIRect();
@@ -102,6 +101,7 @@ class UIExposure : public UIObserverCallback,
   int time_interval_for_exposure_check_{50};
   long long last_lynxview_check_time_{0};
   int time_interval_for_lynxview_check_{50};
+  int64_t last_full_check_time_{0};
   std::array<float, 4> last_root_rect_{};
   std::array<float, 4> last_window_rect_{};
   bool exposure_check_flag_{false};

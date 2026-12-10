@@ -63,6 +63,9 @@ UIRoot::UIRoot(LynxContext* context, int sign, const std::string& tag)
                                             this);
   NodeManager::Instance().RegisterNodeEvent(
       root_proxy_, NODE_EVENT_ON_VISIBLE_AREA_CHANGE, this);
+  // Exposure needs root movement even without positionchange listeners.
+  NodeManager::Instance().RegisterNodeEvent(root_proxy_,
+                                            NODE_EVENT_ON_AREA_CHANGE, this);
 }
 
 UIRoot::~UIRoot() {
@@ -91,10 +94,8 @@ UIRoot::~UIRoot() {
                                               NODE_EVENT_ON_ATTACH);
   NodeManager::Instance().UnregisterNodeEvent(root_proxy_,
                                               NODE_EVENT_ON_DETACH);
-  if (is_position_change_observation_enabled_) {
-    NodeManager::Instance().UnregisterNodeEvent(root_proxy_,
-                                                NODE_EVENT_ON_AREA_CHANGE);
-  }
+  NodeManager::Instance().UnregisterNodeEvent(root_proxy_,
+                                              NODE_EVENT_ON_AREA_CHANGE);
   NodeManager::Instance().UnregisterNodeEvent(
       root_proxy_, NODE_EVENT_ON_VISIBLE_AREA_CHANGE);
   NodeManager::Instance().DisposeNode(root_proxy_);
@@ -164,7 +165,9 @@ void UIRoot::OnNodeEvent(ArkUI_NodeEvent* event) {
       }
     }
   } else if (event_type == NODE_EVENT_ON_AREA_CHANGE) {
-    if (auto* owner = context_->GetUIOwner(); owner != nullptr) {
+    context_->NotifyUIScroll();
+    if (auto* owner = context_->GetUIOwner();
+        is_position_change_observation_enabled_ && owner) {
       owner->RequestPositionChangeEvents();
     }
   } else if (event_type == NODE_ON_TOUCH_INTERCEPT) {
@@ -252,17 +255,7 @@ bool UIRoot::IsVisible() {
 }
 
 void UIRoot::SetPositionChangeObservationEnabled(bool enabled) {
-  if (is_position_change_observation_enabled_ == enabled) {
-    return;
-  }
   is_position_change_observation_enabled_ = enabled;
-  if (enabled) {
-    NodeManager::Instance().RegisterNodeEvent(root_proxy_,
-                                              NODE_EVENT_ON_AREA_CHANGE, this);
-  } else {
-    NodeManager::Instance().UnregisterNodeEvent(root_proxy_,
-                                                NODE_EVENT_ON_AREA_CHANGE);
-  }
 }
 
 void UIRoot::OnNodeReady() {

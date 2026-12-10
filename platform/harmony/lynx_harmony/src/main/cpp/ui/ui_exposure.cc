@@ -5,6 +5,7 @@
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/ui_exposure.h"
 
 #include <algorithm>
+#include <chrono>
 #include <limits>
 #include <memory>
 #include <utility>
@@ -26,6 +27,9 @@
 namespace lynx {
 namespace tasm {
 namespace harmony {
+namespace {
+constexpr int kFullExposureCheckIntervalMs = 250;
+}  // namespace
 
 UIExposure::UIExposureDetail::UIExposureDetail(int ui_id, std::string unique_id,
                                                std::string exposure_id,
@@ -331,34 +335,39 @@ void OnVSync(const std::weak_ptr<UIExposure>& weak_this) {
 
 void UIExposure::CheckOnUIThread() {
   exposure_vsync_scheduled_ = false;
-  if (!CanRunExposureCheck() || !NeedExposureVSync()) {
+  if (!CanRunExposureCheck()) {
     return;
   }
 
-  // do Exec if needed
-  auto time_stamp = std::chrono::duration_cast<std::chrono::milliseconds>(
-                        std::chrono::system_clock::now().time_since_epoch())
-                        .count();
-  int check_duration = time_interval_for_lynxview_check_ > 0
-                           ? std::min(time_interval_for_lynxview_check_,
-                                      time_interval_for_exposure_check_)
-                           : time_interval_for_exposure_check_;
-  // use the min duration as vsync check interval
-  if (time_stamp - last_lynxview_check_time_ < check_duration) {
-    ScheduleUIExposureCheck();
-    return;
+  const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
+                       std::chrono::steady_clock::now().time_since_epoch())
+                       .count();
+  const int check_interval = time_interval_for_lynxview_check_ > 0
+                                 ? std::min(time_interval_for_lynxview_check_,
+                                            time_interval_for_exposure_check_)
+                                 : time_interval_for_exposure_check_;
+  const bool regular_check_due =
+      (time_interval_for_lynxview_check_ > 0 || exposure_check_flag_) &&
+      now - last_lynxview_check_time_ >= check_interval;
+  // Host scrolling can change visibility without changing the cached bounds
+  // or notifying Lynx observers. Keep the fallback independent of page polling.
+  const bool full_check_due =
+      now - last_full_check_time_ >=
+      std::max(kFullExposureCheckIntervalMs, check_interval);
+  if (regular_check_due || full_check_due) {
+    const bool only_if_bounds_changed =
+        !exposure_check_flag_ && !full_check_due;
+    last_lynxview_check_time_ = now;
+    if (!only_if_bounds_changed) {
+      last_full_check_time_ = now;
+    }
+    ExecExposureCheck(only_if_bounds_changed);
   }
-  last_lynxview_check_time_ = time_stamp;
-
-  ExecExposureCheck(!exposure_check_flag_);
   ScheduleUIExposureCheck();
 }
 
 void UIExposure::ScheduleUIExposureCheck() {
-  // lynxview_check and exposure_check both need to request to new frame to
-  // do checking
-  if (!CanRunExposureCheck() || !NeedExposureVSync() ||
-      exposure_vsync_scheduled_) {
+  if (!CanRunExposureCheck() || exposure_vsync_scheduled_) {
     return;
   }
   exposure_vsync_scheduled_ = true;
@@ -391,10 +400,6 @@ void UIExposure::SetExposurePaused(ExposurePauseReason reason, bool paused) {
 bool UIExposure::CanRunExposureCheck() const {
   return ui_owner_ && !ui_owner_->Destroyed() && !exposed_ui_map_.empty() &&
          exposure_pause_reasons_ == 0;
-}
-
-bool UIExposure::NeedExposureVSync() const {
-  return time_interval_for_lynxview_check_ > 0 || exposure_check_flag_;
 }
 
 void UIExposure::SetObserverFrameRate(const lepus::Value& options) {
