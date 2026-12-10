@@ -4,7 +4,10 @@
 
 #include "clay/public/clay.h"
 
+#include <cstdlib>
+#include <cstring>
 #include <future>
+#include <limits>
 #include <memory>
 #include <string>
 #include <utility>
@@ -23,6 +26,11 @@
 #include "clay/ui/common/isolate.h"
 #if OS_HARMONY
 #include "clay/gfx/shared_image/native_image_image_backing.h"
+#endif
+#if defined(ENABLE_SKITY) && !defined(ENABLE_SKITY_CODEC) && \
+    (OS_ANDROID || OS_IOS)
+#define CLAY_USE_PLATFORM_BITMAP_DECODER
+#include "clay/gfx/image/platform_image.h"
 #endif
 #ifdef ENABLE_SKITY
 #ifdef ENABLE_SKITY_CODEC
@@ -142,18 +150,65 @@ GrDataPtr GetImagePixels(fml::RefPtr<clay::GraphicsImage> image) {
 
   return SkData::MakeWithCopy(pixmap.addr(), pixmap.computeByteSize());
 }
+#else
+[[maybe_unused]] bool MakeClayBitmap(std::shared_ptr<skity::Pixmap> pixmap,
+                                     ClayBitmap* out) {
+  if (!pixmap || !pixmap->Addr() ||
+      pixmap->GetColorType() != skity::ColorType::kRGBA || !pixmap->Width() ||
+      !pixmap->Height() || pixmap->Width() > pixmap->RowBytes() / 4) {
+    return false;
+  }
+  const size_t row_bytes = static_cast<size_t>(pixmap->Width()) * 4;
+  if (pixmap->Height() >
+      std::numeric_limits<size_t>::max() / pixmap->RowBytes()) {
+    return false;
+  }
+  const size_t size = row_bytes * pixmap->Height();
+  out->struct_size = sizeof(*out);
+  out->width = pixmap->Width();
+  out->height = pixmap->Height();
+  out->pixels.size = size;
+  if (row_bytes == pixmap->RowBytes()) {
+    // Keep the pixmap and its backing storage alive until canvas is done.
+    out->pixels.ptr = pixmap->Addr();
+    out->pixels.user_data =
+        new std::shared_ptr<skity::Pixmap>(std::move(pixmap));
+    out->pixels.destruction_callback = [](const void*, void* owner) {
+      delete static_cast<std::shared_ptr<skity::Pixmap>*>(owner);
+    };
+    return true;
+  }
+
+  // ClayBitmap has no stride field; only padded images need a packed copy.
+  auto* pixels = static_cast<uint8_t*>(std::malloc(size));
+  if (!pixels) {
+    return false;
+  }
+  for (uint32_t y = 0; y < pixmap->Height(); ++y) {
+    std::memcpy(pixels + y * row_bytes, pixmap->Addr8(0, y), row_bytes);
+  }
+  out->pixels.ptr = pixels;
+  out->pixels.user_data = pixels;
+  out->pixels.destruction_callback = [](const void*, void* buffer) {
+    std::free(buffer);
+  };
+  return true;
+}
 #endif  // ENABLE_SKITY
 
 void DecodeImage(
     GrDataPtr data,
     std::function<void(const char* error_message, const ClayBitmap* bitmap)>
         callback) {
-#if defined(ENABLE_SKITY) && !defined(ENABLE_SKITY_CODEC)
-  callback("Image decoding requires Skity codec support.", nullptr);
-#else
-#ifdef ENABLE_SKITY
+#if defined(CLAY_USE_PLATFORM_BITMAP_DECODER) || \
+    (defined(ENABLE_SKITY) && defined(ENABLE_SKITY_CODEC))
   GraphicsIsolate::Instance().GetConcurrentWorkerTaskRunner()->PostTask(
       [data = std::move(data), callback = std::move(callback)]() {
+#ifdef CLAY_USE_PLATFORM_BITMAP_DECODER
+        auto pixmap = data ? PlatformImage::DecodeToPixmap(DATA_GET_DATA(data),
+                                                           DATA_GET_SIZE(data))
+                           : nullptr;
+#else
         auto codec = skity::Codec::MakeFromData(data);
         if (!codec) {
           callback("Invalid image data.", nullptr);
@@ -161,28 +216,23 @@ void DecodeImage(
         }
         codec->SetData(data);
         auto pixmap = codec->Decode();
-        if (!pixmap) {
+        // The codec returns unpremultiplied RGBA; canvas expects premultiplied.
+        if (!pixmap ||
+            !pixmap->SetColorInfo(skity::AlphaType::kPremul_AlphaType,
+                                  pixmap->GetColorType())) {
           callback("Failed to decode image", nullptr);
           return;
         }
-        // Convert alpha type from kUnpremul_AlphaType to kPremul_AlphaType
-        pixmap->SetColorInfo(skity::AlphaType::kPremul_AlphaType,
-                             pixmap->GetColorType());
-        auto image_pixels = skity::Data::MakeWithCopy(
-            pixmap->Addr(), pixmap->Height() * pixmap->RowBytes());
-        auto* shared_ptr_holder = new GrDataPtr(std::move(image_pixels));
+#endif
         ClayBitmap result{};
-        result.struct_size = sizeof(result);
-        result.width = pixmap->Width();
-        result.height = pixmap->Height();
-        result.pixels.size = DATA_GET_SIZE((*shared_ptr_holder));
-        result.pixels.ptr = DATA_GET_DATA((*shared_ptr_holder));
-        result.pixels.user_data = shared_ptr_holder;
-        result.pixels.destruction_callback = [](const void*, void* user_data) {
-          delete static_cast<GrDataPtr*>(user_data);
-        };
+        if (!MakeClayBitmap(std::move(pixmap), &result)) {
+          callback("Failed to decode image", nullptr);
+          return;
+        }
         callback(nullptr, &result);
       });
+#elif defined(ENABLE_SKITY)
+  callback("Image decoding requires Skity codec support.", nullptr);
 #else
   fml::RefPtr<clay::ImageDescriptor> image_descriptor =
       clay::ImageDescriptor::Create(std::move(data));
@@ -226,7 +276,6 @@ void DecodeImage(
             });
       });
 #endif
-#endif  // ENABLE_SKITY && !ENABLE_SKITY_CODEC
 }
 
 class ClayBitmapCallbackWrapper {
