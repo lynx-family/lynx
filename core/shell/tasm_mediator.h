@@ -285,7 +285,6 @@ class TasmMediator : public LynxEngine::Delegate {
 
  private:
   void InitVSyncMonitorIfNeeded();
-  bool IsEmbeddedModeOn() const { return page_options_.IsEmbeddedModeOn(); }
   std::shared_ptr<LynxActor<NativeFacade>> facade_actor_;
 
   std::shared_ptr<LynxActor<BTSRuntime>> runtime_actor_;
