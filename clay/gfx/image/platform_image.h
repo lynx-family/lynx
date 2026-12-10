@@ -32,6 +32,11 @@ class PlatformImageAnimation {
 
 class PlatformImage : public std::enable_shared_from_this<PlatformImage> {
  public:
+  // Decode encoded bytes at their intrinsic size for CPU pixel consumers.
+  // Implemented by the Android and iOS platform image backends.
+  static std::shared_ptr<skity::Pixmap> DecodeToPixmap(const void* bytes,
+                                                       size_t size);
+
   virtual ~PlatformImage() = default;
 
   virtual int GetWidth() = 0;
