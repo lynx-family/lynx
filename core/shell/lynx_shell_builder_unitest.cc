@@ -137,6 +137,28 @@ class LynxShellBuilderTest : public ::testing::Test {
 
 };  // LynxShellBuilderTest
 
+TEST_F(LynxShellBuilderTest, BaseBitDisablesStandardPerformanceController) {
+  for (int mode : {0, 1, 4, 5, 28, 29}) {
+    SCOPED_TRACE(mode);
+    option_->page_options_.SetEmbeddedMode(
+        static_cast<tasm::EmbeddedMode>(mode));
+    auto shell = std::unique_ptr<LynxShell>(
+        LynxShellBuilder()
+            .SetNativeFacade(std::make_unique<MockNativeFacade>())
+            .SetPaintingContextCreator([](LynxShell*) {
+              return std::make_unique<tasm::PaintingContextPlatformImpl>();
+            })
+            .SetLynxEnvConfig(*lynx_env_config_)
+            .SetLazyBundleLoader(loader_)
+            .SetStrategy(strategy_)
+            .SetShellOption(*option_)
+            .build());
+    EXPECT_EQ(shell->GetPerfControllerActor() != nullptr,
+              mode == 0 || mode == 4 || mode == 28);
+    shell->Destroy();
+  }
+}
+
 TEST_F(LynxShellBuilderTest, CustomSourceSetAfterEnableDrivesCoreAndMTSVSync) {
   class Source : public base::VSyncMonitorPlatformImpl {
    public:

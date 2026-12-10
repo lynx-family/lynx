@@ -1778,7 +1778,7 @@ public class LynxView extends UIBodyView implements ILynxSecurityTarget {
       return;
     }
     LynxContext context = mLynxTemplateRender.getLynxContext();
-    if (context == null || !context.isEmbeddedModeOn() || !mLynxTemplateRender.hasLogicExecutor()) {
+    if (context == null || !mLynxTemplateRender.hasLogicExecutor()) {
       return;
     }
     UIThreadUtils.runOnUiThread(new Runnable() {

@@ -34,7 +34,7 @@ typedef NS_ENUM(NSInteger, LynxThreadStrategyForRender) {
  * Usage:
  * 1. Basic usage:
  *    - Use LynxEmbeddedModeUnset for no options selected
- *    - Use LynxEmbeddedModeBase for basic optimizations
+ *    - Use LynxEmbeddedModeBase for lightweight timing
  *    - Use LynxEmbeddedModeAll for all optimizations
  *
  * 2. Combine options:
@@ -51,7 +51,7 @@ typedef NS_OPTIONS(NSInteger, LynxEmbeddedMode) {
    */
   LynxEmbeddedModeUnset = 0,
   /**
-   * Basic embedded mode with minimal optimizations
+   * Use lightweight timing and disable standard event reporting
    */
   LynxEmbeddedModeBase = 1 << 0,
   /**

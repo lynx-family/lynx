@@ -17,7 +17,6 @@ import com.lynx.tasm.LynxViewBuilder;
 import com.lynx.tasm.ThreadStrategyForRendering;
 import com.lynx.tasm.behavior.Behavior;
 import com.lynx.tasm.behavior.BehaviorRegistry;
-import com.lynx.tasm.behavior.BuiltInUIRegistry;
 import com.lynx.tasm.behavior.LynxUIRendererCreator;
 import com.lynx.tasm.behavior.TouchEventDispatcher;
 import com.lynx.tasm.provider.LynxResourceProvider;
@@ -537,9 +536,6 @@ public class LynxBaseConfigurator<T extends LynxBaseConfigurator<T>> {
   public T setEmbeddedMode(@EmbeddedMode.Mode int embeddedMode) {
     this.embeddedMode = embeddedMode;
     this.hasEmbeddedModeSet = true;
-    if ((embeddedMode & EmbeddedMode.EMBEDDED_MODE_BASE) > 0) {
-      behaviorRegistry.setBuiltInBehaviors(BuiltInUIRegistry.getInstance().getBuiltInUIBehaviors());
-    }
     return (T) this;
   }
 

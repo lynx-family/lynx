@@ -201,7 +201,7 @@ LynxShell* LynxShellBuilder::build() {
     shell->perf_mediator_ = nullptr;
     shell->perf_controller_actor_ = perf_controller_actor_;
   } else {
-    if (!shell_option_.page_options_.IsEmbeddedModeOn()) {
+    if (!shell_option_.page_options_.IsEmbeddedBaseModeOn()) {
       // create timing mediator & actor
       auto timing_mediator =
           std::make_unique<lynx::tasm::timing::TimingMediator>(

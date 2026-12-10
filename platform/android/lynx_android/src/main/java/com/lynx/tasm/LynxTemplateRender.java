@@ -1352,8 +1352,7 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
         LLog.e(TAG, "sendGlobalEvent error, can't get GlobalEventEmitter in " + this.toString());
       }
     }
-    context = mLynxContext;
-    if (context != null && context.isEmbeddedModeOn()) {
+    if (hasLogicExecutor()) {
       JavaOnlyMap args = new JavaOnlyMap();
       args.putString(DefaultLogicExecutor.EVENT_METHOD, DefaultLogicExecutor.GLOBAL_EVENT_METHOD);
       args.putString(DefaultLogicExecutor.GLOBAL_EVENT_NAME, name);
@@ -1596,7 +1595,7 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
     if (TextUtils.isEmpty(mUrl)) {
       return;
     }
-    if (mLynxContext != null && !mLynxContext.isEmbeddedModeOn() && mReportHelper != null) {
+    if (mLynxContext != null && mLynxContext.enableEventReporter() && mReportHelper != null) {
       // Refresh the process-wide tag even when this load keeps the previous URL.
       mReportHelper.reportLynxCrashContext(LynxInfoReportHelper.KEY_LAST_LYNX_URL, mUrl);
     }
@@ -1849,8 +1848,8 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
       return;
     }
 
-    if (mLynxContext.isEmbeddedModeOn() && getLynxView() != null && (mBodyView instanceof LynxView)
-        && getLynxView().getCurrentWidthMeasureSpec() >= 0
+    if (mLynxContext.isLayoutInElementModeOn() && getLynxView() != null
+        && (mBodyView instanceof LynxView) && getLynxView().getCurrentWidthMeasureSpec() >= 0
         && getLynxView().getCurrentHeightMeasureSpec() >= 0) {
       updateViewport(getLynxView().getCurrentWidthMeasureSpec(),
           getLynxView().getCurrentHeightMeasureSpec(), false);
@@ -1881,8 +1880,8 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
       }
     }
 
-    if (mLynxContext.isEmbeddedModeOn() && getLynxView() != null && (mBodyView instanceof LynxView)
-        && getLynxView().getCurrentWidthMeasureSpec() >= 0
+    if (mLynxContext.isLayoutInElementModeOn() && getLynxView() != null
+        && (mBodyView instanceof LynxView) && getLynxView().getCurrentWidthMeasureSpec() >= 0
         && getLynxView().getCurrentHeightMeasureSpec() >= 0) {
       updateViewport(getLynxView().getCurrentWidthMeasureSpec(),
           getLynxView().getCurrentHeightMeasureSpec(), false);
@@ -3790,7 +3789,8 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
     String eventName = "LynxTemplateRender.syncFlush";
     onTraceEventBegin(eventName);
     UIThreadUtils.assertOnUiThread();
-    if (mEmbeddedMode > 0 && !mHasSubmittedViewport) {
+    if ((mEmbeddedMode & (EmbeddedMode.LAYOUT_IN_ELEMENT | EmbeddedMode.FRAGMENT_LAYER_RENDER)) != 0
+        && !mHasSubmittedViewport) {
       LLog.i(TAG, "Skip syncFlush without a submitted viewport.");
       onTraceEventEnd(eventName);
       return;

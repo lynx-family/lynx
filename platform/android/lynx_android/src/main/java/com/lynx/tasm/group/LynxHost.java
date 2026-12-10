@@ -7,13 +7,11 @@ import android.content.Context;
 import androidx.annotation.NonNull;
 import androidx.annotation.RestrictTo;
 import androidx.annotation.UiThread;
-import com.lynx.tasm.EmbeddedMode;
 import com.lynx.tasm.LynxGroup;
 import com.lynx.tasm.LynxHostEnvironment;
 import com.lynx.tasm.LynxPageView;
 import com.lynx.tasm.base.TraceEvent;
 import com.lynx.tasm.behavior.BehaviorRegistry;
-import com.lynx.tasm.behavior.BuiltInUIRegistry;
 import com.lynx.tasm.utils.UIThreadUtils;
 import java.util.ArrayList;
 import java.util.WeakHashMap;
@@ -41,9 +39,6 @@ public final class LynxHost {
     BehaviorRegistry behaviors = new BehaviorRegistry();
     for (String name : registry.getAllBehaviorRegistryName()) {
       behaviors.addBehavior(registry.get(name));
-    }
-    if (EmbeddedMode.isBaseModeEnable(mEmbeddedMode)) {
-      behaviors.setBuiltInBehaviors(BuiltInUIRegistry.getInstance().getBuiltInUIBehaviors());
     }
     mEnvironment = new LynxHostEnvironment(builder.lynxRuntimeOptions, behaviors);
     LynxGroup group = mEnvironment.getRuntimeOptions().getLynxGroup();

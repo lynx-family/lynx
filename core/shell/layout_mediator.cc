@@ -138,10 +138,7 @@ void LayoutMediator::OnLayoutAfter(
       // first screen.
       HandleListOrComponentUpdated(node_manager, options, queue);
 
-      // In EmbeddedMode, we're still exploring new client callback approaches.
-      // For performance considerations, we'll temporarily disable triggering
-      // the OnPageChanged callback.
-      if (options->has_layout && !page_options.IsEmbeddedModeOn()) {
+      if (options->has_layout && !page_options.IsLayoutInElementModeOn()) {
         // TODO(heshan): now trigger onFirstScreen when first layout,
         // but it is inconsistent with options->is_first_screen.
         facade_actor->Act([is_first_screen = is_first_layout](auto &facade) {
@@ -164,10 +161,7 @@ void LayoutMediator::OnLayoutAfter(
                                   &operations);
           HandleListOrComponentUpdated(node_manager, options, nullptr);
 
-          // In EmbeddedMode, we're still exploring new client callback
-          // approaches. For performance considerations, we'll temporarily
-          // disable triggering the OnPageChanged callback.
-          if (options->has_layout && !page_options.IsEmbeddedModeOn()) {
+          if (options->has_layout && !page_options.IsLayoutInElementModeOn()) {
             // TODO(klaxxi): now trigger onFirstScreen when first layout,
             // but it is inconsistent with options->is_first_screen.
             facade_actor->Act(

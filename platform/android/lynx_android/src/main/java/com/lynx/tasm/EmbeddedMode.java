@@ -17,7 +17,7 @@ import java.lang.annotation.RetentionPolicy;
  * Usage:
  * 1. Basic usage:
  *    - Use UNSET for no options selected
- *    - Use EMBEDDED_MODE_BASE for basic optimizations
+ *    - Use EMBEDDED_MODE_BASE for lightweight timing
  *    - Use EMBEDDED_MODE_ALL for all optimizations
  *
  * 2. Combine options:
@@ -42,7 +42,7 @@ public final class EmbeddedMode {
    */
   public static final int UNSET = 0;
   /**
-   * Basic embedded mode with minimal optimizations
+   * Use lightweight timing and disable standard event reporting
    */
   public static final int EMBEDDED_MODE_BASE = 1 << 0;
   /**
@@ -72,7 +72,7 @@ public final class EmbeddedMode {
   public static final int EMBEDDED_MODE_ALL = EMBEDDED_MODE_BASE | ENGINE_POOL | LAYOUT_IN_ELEMENT;
 
   public static boolean isEnginePoolEnable(@EmbeddedMode.Mode int mode) {
-    return (mode & EmbeddedMode.ENGINE_POOL) > 0 && isBaseModeEnable(mode);
+    return (mode & EmbeddedMode.ENGINE_POOL) > 0;
   }
 
   public static boolean isBaseModeEnable(@EmbeddedMode.Mode int mode) {

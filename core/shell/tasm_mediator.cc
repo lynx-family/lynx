@@ -181,7 +181,7 @@ void TasmMediator::OnRunPipelineFinished() {
 }
 
 void TasmMediator::SetTiming(tasm::Timing timing) {
-  if (IsEmbeddedModeOn()) {
+  if (page_options_.IsEmbeddedBaseModeOn()) {
     for (const auto& timing_entry : timing.timings_) {
       if (timing_entry.first != tasm::timing::kLoadBundleEnd) {
         continue;
@@ -406,8 +406,8 @@ void TasmMediator::ScheduleUIOperationFlush() {
   engine_actor_->ActAsync([this](auto& engine) {
     ui_operation_flush_scheduled_ = false;
     auto* tasm = engine->GetTasm();
-    // Embedded pages skip the actor's usual painting flush.
-    if (tasm->IsEmbeddedModeOn()) {
+    // Element layout skips the actor's usual painting flush.
+    if (tasm->GetPageOptions().IsLayoutInElementModeOn()) {
       tasm->page_proxy()->element_manager()->painting_context()->Flush();
     }
   });

@@ -3775,7 +3775,8 @@ void TemplateAssembler::RequestLayout(
         ->MarkUIOperationQueueFlushForRecreateEngine(false);
   }
 
-  if (pipeline_options->need_timestamps && !page_options_.IsEmbeddedModeOn()) {
+  if (pipeline_options->need_timestamps &&
+      !page_options_.IsEmbeddedBaseModeOn()) {
     page_proxy()
         ->element_manager()
         ->painting_context()
@@ -3837,9 +3838,12 @@ void TemplateAssembler::RunPixelPipeline() {
     // layout_requested flag here.
     current_pipeline_context->ResetLayoutRequested();
 
-    // Execute Layout Job.
-    // Maybe Happened On Layout Thread. Trigger layout by engine here;
-    RequestLayout(pipeline_option);
+    {
+      // Deferred layout can run after the caller's timing scope has ended.
+      TimingCollector::Scope<Delegate> timing_scope(&delegate_,
+                                                    pipeline_option);
+      RequestLayout(pipeline_option);
+    }
 
     // In sync layout, requestLayout will eventually trigger onLayoutAfter
     // to reset current_pipeline_context to nullptr.
@@ -3963,10 +3967,9 @@ void TemplateAssembler::OnLayoutAfter(PipelineLayoutData& layout_data) {
 
   ExecuteOnLayoutReadyHooks();
 
-  if (IsEmbeddedModeOn()) {
-    if (layout_data.layout_triggered) {
-      delegate_.OnPageUpdated(layout_data.is_first_layout);
-    }
+  // Element layout reports page updates directly from this completion path.
+  if (layout_data.layout_triggered && page_options_.IsLayoutInElementModeOn()) {
+    delegate_.OnPageUpdated(layout_data.is_first_layout);
   }
 
   if (!layout_data.pipeline_version) {
