@@ -62,6 +62,7 @@ class UIScrollCoordinator : public UIView {
 
  private:
   bool header_over_slot_{false};
+  bool scroll_enabled_{true};
   float fold_distance_{0.0};
   float granularity_{0.01};
   float pre_offset_{0.0};
@@ -76,11 +77,16 @@ class UIScrollCoordinator : public UIView {
   UIBase* header_{nullptr};
   UIBase* slot_{nullptr};
 
+  void UpdateScrollInteraction(bool require_native_gesture);
+
   void SetFoldExpanded(const lepus::Value& args,
                        base::MoveOnlyClosure<void, int32_t, const lepus::Value&> callback);
 
   void ScrollByMethod(const lepus::Value& args,
                       base::MoveOnlyClosure<void, int32_t, const lepus::Value&> callback);
+
+  void GetScrollInfo(const lepus::Value& args,
+                     base::MoveOnlyClosure<void, int32_t, const lepus::Value&> callback);
 };
 
 class UIScrollCoordinatorToolBar : public UIView {

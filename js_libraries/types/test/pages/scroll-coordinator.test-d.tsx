@@ -53,6 +53,15 @@ function invoke<T extends keyof { 'scroll-coordinator': ScrollCoordinatorUIMetho
     },
   });
 
+  invoke<'scroll-coordinator'>({
+    method: 'getScrollInfo',
+    success: ({ scrollX, scrollY, scrollRange }) => {
+      assertType<number>(scrollX);
+      assertType<number>(scrollY);
+      assertType<number>(scrollRange);
+    },
+  });
+
   let methodType: unknown;
-  assertType<'setFoldExpanded'>(methodType as ScrollCoordinatorUIMethods['method']);
+  assertType<'setFoldExpanded' | 'getScrollInfo'>(methodType as ScrollCoordinatorUIMethods['method']);
 }

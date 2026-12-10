@@ -7,6 +7,7 @@
 #include <arkui/native_node.h>
 #include <arkui/native_node_napi.h>
 
+#include <algorithm>
 #include <cmath>
 #include <string>
 #include <utility>
@@ -219,15 +220,29 @@ std::vector<float> UIScrollCoordinator::ScrollBy(float delta_x, float delta_y) {
   return GestureScrollBy(delta_x, delta_y);
 }
 
+void UIScrollCoordinator::UpdateScrollInteraction(bool require_native_gesture) {
+  const auto& detectors = GetGestureDetectorMap();
+  const bool enabled =
+      scroll_enabled_ &&
+      (!require_native_gesture ||
+       std::any_of(detectors.begin(), detectors.end(), [](const auto& entry) {
+         return entry.second->gesture_type() == GestureType::NATIVE;
+       }));
+  // ArkUI expects this attribute as an i32 flag.
+  NodeManager::Instance().SetAttributeWithNumberValue(
+      foldview_, NODE_SCROLL_ENABLE_SCROLL_INTERACTION, enabled ? 1 : 0);
+}
+
 void UIScrollCoordinator::OnPropUpdate(const std::string& name,
                                        const lepus::Value& value) {
   UIView::OnPropUpdate(name, value);
   if (name == "granularity") {
     granularity_ = value.Number();
   } else if (name == "enable-scroll" || name == "scroll-enable") {
-    NodeManager::Instance().SetAttributeWithNumberValue(
-        foldview_, NODE_SCROLL_ENABLE_SCROLL_INTERACTION,
-        static_cast<int32_t>(value.Bool()));
+    const bool reset = value.IsNil();
+    scroll_enabled_ = reset || value.Bool();
+    // Resetting the prop restores the gesture mode's default interaction.
+    UpdateScrollInteraction(reset && IsEnableNewGesture());
   } else if (name == "bounces" || name == "allow-vertical-bounce") {
     NodeManager::Instance().SetAttributeWithNumberValue(
         foldview_, NODE_SCROLL_EDGE_EFFECT,
@@ -305,11 +320,8 @@ void UIScrollCoordinator::UpdateFoldViewLayout() {
                                                         NODE_POSITION, 0, 0);
     NodeManager::Instance().SetAttributeWithNumberValue(
         slot_->DrawNode(), NODE_POSITION, 0, header_->height_);
-    fold_distance_ = header_->height_ - (toolbar_ ? toolbar_->height_ : 0);
-
-    int32_t toolbar_height = toolbar_ ? toolbar_->height_ : 0;
-
-    fold_distance_ = header_->height_ - toolbar_height;
+    const float toolbar_height = toolbar_ ? toolbar_->height_ : 0.f;
+    fold_distance_ = std::max(0.f, header_->height_ - toolbar_height);
 
     NodeManager::Instance().SetAttributeWithNumberValue(
         column_, NODE_HEIGHT, slot_->height_ + header_->height_);
@@ -371,17 +383,7 @@ void UIScrollCoordinator::OnNodeReady() {
   UpdateFoldViewLayout();
 
   if (IsEnableNewGesture()) {
-    NodeManager::Instance().SetAttributeWithNumberValue(
-        foldview_, NODE_SCROLL_ENABLE_SCROLL_INTERACTION, false);
-    auto map = UIBase::GetGestureDetectorMap();
-    if (!map.empty()) {
-      for (const auto& entry : map) {
-        if (entry.second->gesture_type() == GestureType::NATIVE) {
-          NodeManager::Instance().SetAttributeWithNumberValue(
-              foldview_, NODE_SCROLL_ENABLE_SCROLL_INTERACTION, true);
-        }
-      }
-    }
+    UpdateScrollInteraction(true);
   }
 }
 
@@ -470,7 +472,8 @@ bool UIScrollCoordinator::CanConsumeGesture(float deltaX, float deltaY) {
 std::unordered_map<std::string, UIScrollCoordinator::UIMethod>
     UIScrollCoordinator::foldview_ui_method_map_ = {
         {"setFoldExpanded", &UIScrollCoordinator::SetFoldExpanded},
-        {"scrollBy", &UIScrollCoordinator::ScrollByMethod}};
+        {"scrollBy", &UIScrollCoordinator::ScrollByMethod},
+        {"getScrollInfo", &UIScrollCoordinator::GetScrollInfo}};
 
 void UIScrollCoordinator::InvokeMethod(
     const std::string& method, const lepus::Value& args,
@@ -481,6 +484,16 @@ void UIScrollCoordinator::InvokeMethod(
   } else {
     UIBase::InvokeMethod(method, args, std::move(callback));
   }
+}
+
+void UIScrollCoordinator::GetScrollInfo(
+    const lepus::Value&,
+    base::MoveOnlyClosure<void, int32_t, const lepus::Value&> callback) {
+  auto info = lepus::Dictionary::Create();
+  info->SetValue("scrollX", 0);
+  info->SetValue("scrollY", ScrollY());
+  info->SetValue("scrollRange", fold_distance_);
+  callback(LynxGetUIResult::SUCCESS, lepus_value(std::move(info)));
 }
 
 void UIScrollCoordinator::ScrollByMethod(
