@@ -22,6 +22,7 @@ namespace embedder {
 
 class LynxViewClients;
 class ClayInputEventTarget;
+class CanvasHost;
 
 // Abstract class for UI Renderer.
 class LynxUIRenderer {
@@ -103,6 +104,8 @@ class LynxUIRenderer {
   virtual void RegisterIMEHandler(void* handler, void* opaque) = 0;
 
   virtual void AddClient(LynxViewClients* client) {}
+
+  virtual CanvasHost* GetCanvasHost() { return nullptr; }
 
   // Called at the start of view release on the UI thread, while view-owned
   // clients are still alive. Stops client notifications before teardown.

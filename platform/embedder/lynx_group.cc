@@ -44,6 +44,11 @@ LYNX_EXTERN_C void lynx_group_set_enable_js_group_thread(lynx_group_t* group,
   group->enable_js_group_thread = enable;
 }
 
+LYNX_EXTERN_C void lynx_group_set_enable_canvas(lynx_group_t* group,
+                                                int enable) {
+  group->enable_canvas = enable;
+}
+
 LYNX_EXTERN_C void lynx_group_set_enable_white_board(lynx_group_t* group,
                                                      int enable) {
   if (enable) {

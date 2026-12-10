@@ -34,6 +34,11 @@ LYNX_CAPI_EXPORT void lynx_group_set_preload_js_paths(lynx_group_t*,
 LYNX_CAPI_EXPORT void lynx_group_set_enable_js_group_thread(lynx_group_t*,
                                                             int enable);
 
+// Enables Canvas for views created with this group on supported Harmony builds.
+// Canvas is disabled by default.
+LYNX_CAPI_EXPORT void lynx_group_set_enable_canvas(lynx_group_t* group,
+                                                   int enable);
+
 // Copies the name. NULL or empty uses the group ID.
 // Match thread settings across views sharing a JS context.
 LYNX_CAPI_EXPORT void lynx_group_set_js_group_thread_name(lynx_group_t* group,
