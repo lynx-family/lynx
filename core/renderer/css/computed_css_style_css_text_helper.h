@@ -59,6 +59,7 @@ class ComputedCSSStyleCssTextHelper {
   V(Opacity)                                             \
   V(Color)                                               \
   V(BackgroundColor)                                     \
+  V(BackgroundImage)                                     \
   V(ZIndex)                                              \
   V(Filter)                                              \
   V(Direction)                                           \

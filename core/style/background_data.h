@@ -23,6 +23,7 @@ struct BackgroundData {
     uint32_t image_count{DefaultComputedStyle::DEFAULT_LONG};
     bool clone_image = false;
     lepus::Value image;
+    lepus::Value raw_image;
 
     base::InlineVector<NLength, 1> position;
     base::InlineVector<NLength, 1> size;
@@ -33,9 +34,9 @@ struct BackgroundData {
 
     bool operator==(const BackgroundImageData& o) const {
       return image_count == o.image_count && clone_image == o.clone_image &&
-             image == o.image && position == o.position && size == o.size &&
-             repeat == o.repeat && origin == o.origin && clip == o.clip &&
-             composite == o.composite;
+             image == o.image && raw_image == o.raw_image &&
+             position == o.position && size == o.size && repeat == o.repeat &&
+             origin == o.origin && clip == o.clip && composite == o.composite;
     }
     bool operator!=(const BackgroundImageData& o) const {
       return !(*this == o);
