@@ -22,10 +22,21 @@ const QUERY_ATTRIBUTES = 7;
 const QUERY_ATTRIBUTE = 8;
 const QUERY_JSON = 9;
 const QUERY_POSITION = 10;
+const QUERY_COMPUTED_STYLES = 11;
 const INVALID_LYNX_ELEMENT_SIGN = -1;
 
 interface NativeQueryRenderer {
   nativeQueryLynxElement(sign: number, queryType: number, argument: string | null, callback: NativeQueryCallback): void;
+}
+
+/** Options for exporting a subtree. Unconfigured fields are omitted from JSON. */
+export class LynxElementJSONOptions {
+  private computedStyles?: boolean | string[];
+
+  includeComputedStyles(properties?: string[]): LynxElementJSONOptions {
+    this.computedStyles = properties === undefined ? true : properties.slice();
+    return this;
+  }
 }
 
 function isRecord(value: LynxValue | undefined): boolean {
@@ -200,11 +211,28 @@ export class LynxElement {
   /**
    * Serializes this LynxElement tree to a JSON string.
    */
-  toJSONString(callback?: LynxElementCallback<string | null>): void {
-    if (!callback) {
-      return;
+  toJSONString(callback?: LynxElementCallback<string | null>): void;
+  toJSONString(options: LynxElementJSONOptions, callback: LynxElementCallback<string | null>): void;
+  toJSONString(optionsOrCallback?: LynxElementJSONOptions | LynxElementCallback<string | null>,
+    callback?: LynxElementCallback<string | null>): void {
+    const done = typeof optionsOrCallback === 'function' ? optionsOrCallback : callback;
+    if (done) {
+      const argument = optionsOrCallback instanceof LynxElementJSONOptions ? JSON.stringify(optionsOrCallback) : null;
+      this.owner.query(this.sign, QUERY_JSON, argument,
+        result => done(typeof result === 'string' && result.length > 0 ? result : null));
     }
-    this.owner.query(this.sign, QUERY_JSON, null, result => callback(typeof result === 'string' && result.length > 0 ? result : null));
+  }
+
+  /** Omitting properties selects all readable computed styles; an empty list selects none. */
+  getComputedStyles(callback: LynxElementCallback<LynxRecord>): void;
+  getComputedStyles(properties: string[], callback: LynxElementCallback<LynxRecord>): void;
+  getComputedStyles(propertiesOrCallback: string[] | LynxElementCallback<LynxRecord>,
+    callback?: LynxElementCallback<LynxRecord>): void {
+    const done = typeof propertiesOrCallback === 'function' ? propertiesOrCallback : callback;
+    if (done) {
+      const argument = typeof propertiesOrCallback === 'function' ? null : JSON.stringify(propertiesOrCallback);
+      this.owner.query(this.sign, QUERY_COMPUTED_STYLES, argument, result => done(this.owner.asRecord(result)));
+    }
   }
 
   private collectMatches(filter: LynxElementFilter | null, matches: LynxElement[], complete: () => void): void {
