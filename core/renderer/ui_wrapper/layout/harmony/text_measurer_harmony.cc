@@ -25,6 +25,7 @@
 #include "core/style/default_computed_style.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/font/font_face_manager.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/lynx_context.h"
+#include "platform/harmony/lynx_harmony/src/main/cpp/text/auto_font_size.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/text/font_collection_harmony.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/text/paragraph_builder_harmony.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/text/paragraph_harmony.h"
@@ -635,6 +636,55 @@ std::optional<LayoutResult> TextMeasurerHarmony::MeasureInternal(
                               ? kTextMaxLayoutWidth
                               : width * density;
   paragraph->Layout(max_width);
+
+  if (attributes && attributes->is_auto_font_size &&
+      !IsSLIndefiniteMode(measure_width_mode) && builder.GetCharCount() > 0) {
+    const harmony::AutoFontSize sizes{
+        attributes->auto_font_size_min_size * density,
+        attributes->auto_font_size_max_size * density,
+        attributes->auto_font_size_step_granularity * density};
+    const float max_height = IsSLIndefiniteMode(measure_height_mode)
+                                 ? std::numeric_limits<float>::infinity()
+                                 : height * density;
+    const float line_height =
+        attributes->computed_line_height ==
+                starlight::DefaultComputedStyle::DEFAULT_LINE_HEIGHT
+            ? 0.f
+            : attributes->computed_line_height * density;
+    std::vector<InlinePlaceholderInfo> resized_placeholders;
+    std::vector<PlatformTextEventTargetRange> resized_event_ranges;
+    const auto layout_at_font_size =
+        [&](float size) -> fml::RefPtr<harmony::ParagraphHarmony> {
+      harmony::ParagraphBuilderHarmony resized_builder(&paragraph_style,
+                                                       font_collection_.get());
+      resized_builder.SetFontSizeOverride(size);
+      resized_placeholders.clear();
+      resized_event_ranges.clear();
+      if (!resized_builder.GetRawStruct() ||
+          !AppendTextSubtree(resized_builder, text_element, density, context_,
+                             inline_sizes, resized_placeholders,
+                             resized_event_ranges)) {
+        return nullptr;
+      }
+      auto resized = resized_builder.CreateParagraph(font_collection_, width);
+      if (!resized->GetRawStruct()) {
+        return nullptr;
+      }
+      resized->Layout(max_width);
+      return resized;
+    };
+    const auto font_size = harmony::ResolveAutoFontSize(
+        sizes, text_element->computed_css_style()->GetFontSize() * density,
+        *paragraph, width * density, max_height, line_height,
+        layout_at_font_size);
+    if (font_size) {
+      if (auto resized = layout_at_font_size(*font_size)) {
+        paragraph = std::move(resized);
+        placeholder_infos = std::move(resized_placeholders);
+        event_ranges = std::move(resized_event_ranges);
+      }
+    }
+  }
 
   LayoutResult result{static_cast<float>(paragraph->GetLongestLine() / density),
                       static_cast<float>(paragraph->GetHeight() / density),
