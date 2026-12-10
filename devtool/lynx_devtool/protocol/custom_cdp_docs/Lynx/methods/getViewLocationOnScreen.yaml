@@ -11,7 +11,7 @@ events: []
 notes:
   - Dispatches through LynxDevToolMediator to InspectorUIExecutor on the UI thread.
   - The handler returns x and y from DevToolPlatformFacade::GetViewLocationOnScreen().
-  - Android reads the LynxView location on screen and divides the stored coordinates by display density. Darwin returns the root view point converted to screen coordinates.
+  - Android reads the LynxView location on screen and divides the stored coordinates by display density. Darwin returns the root view point converted to screen coordinates. Embedder platforms (such as Harmony) derive the origin from GetRectToWindow() and divide by the screen scale factor.
   - If the platform facade returns fewer than two coordinates, the response uses x = -1 and y = -1.
   - The native implementation does not read request params.
   - If the UI task runner, UI executor, or platform facade is unavailable, the handler returns a ServerError.

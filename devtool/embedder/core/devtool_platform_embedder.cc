@@ -111,7 +111,11 @@ class DevtoolPlatformImpl : public lynx::devtool::DevToolPlatformFacade {
   }
 
   void OnReceiveTemplateFragment(const std::string& data, bool eof) override {}
-  std::vector<int32_t> GetViewLocationOnScreen() const override { return {}; }
+  std::vector<int32_t> GetViewLocationOnScreen() const override {
+    auto embedder = weak_embedder_.lock();
+    CHECK_NULL_AND_LOG_RETURN_VALUE(embedder, "embedder is null", {});
+    return embedder->GetViewLocationOnScreen();
+  }
 
   void SendEventToVM(const std::string& vm_type, const std::string& event_name,
                      const std::string& data) override {
@@ -346,6 +350,20 @@ void DevtoolPlatformEmbedder::DispatchScreencastVisibilityChanged(bool status) {
 std::vector<float> DevtoolPlatformEmbedder::GetRectToWindow() {
   CHECK_NULL_AND_LOG_RETURN_VALUE(proxy_, "proxy_ is null", {});
   return proxy_->GetRectToWindow();
+}
+
+std::vector<int32_t> DevtoolPlatformEmbedder::GetViewLocationOnScreen() {
+  CHECK_NULL_AND_LOG_RETURN_VALUE(proxy_, "proxy_ is null", {});
+  std::vector<float> rect = proxy_->GetRectToWindow();
+  if (rect.size() < 2) {
+    return {};
+  }
+  double scale = proxy_->GetScreenScaleFactor();
+  if (scale <= 0.0) {
+    scale = 1.0;
+  }
+  return {static_cast<int32_t>(rect[0] / scale),
+          static_cast<int32_t>(rect[1] / scale)};
 }
 
 std::vector<float> DevtoolPlatformEmbedder::GetTransformValue(
