@@ -198,8 +198,7 @@ class VMContext : public runtime::MTSContext {
   // used to control closure context
   class ContextScope {
    public:
-    ContextScope(VMContext* ctx, const fml::RefPtr<lepus::Closure>& closure)
-        : ctx_(ctx) {
+    ContextScope(VMContext* ctx, const Closure* closure) : ctx_(ctx) {
       last_closure_context_ = ctx->PrepareClosureContext(closure);
     }
     ~ContextScope() { ctx_->closure_context_ = last_closure_context_; }
@@ -211,7 +210,7 @@ class VMContext : public runtime::MTSContext {
 
   class ClosureManager {
    public:
-    void AddClosure(fml::RefPtr<lepus::Closure>& closure,
+    void AddClosure(const fml::RefPtr<lepus::Closure>& closure,
                     bool context_executed);
     ~ClosureManager();
     ClosureManager() : itr_(0){};
@@ -231,11 +230,10 @@ class VMContext : public runtime::MTSContext {
 
   void RunFrame();
   bool GenerateClosure(RestrictedValue* value, long index);
-  RestrictedValue PrepareClosureContext(const fml::RefPtr<lepus::Closure>& clo);
+  RestrictedValue PrepareClosureContext(const Closure* closure);
   // Returns true if the exception is caught by a `catch` label.
   bool ReportException(const std::string& exception_info, int& pc,
-                       int& instruction_length,
-                       fml::RefPtr<Closure>& current_frame_closure,
+                       int& instruction_length, Closure*& current_frame_closure,
                        Function*& current_frame_function,
                        const Instruction*& current_frame_base,
                        RestrictedValue*& current_frame_regs, bool report_logbox,
@@ -317,7 +315,7 @@ class VMContext : public runtime::MTSContext {
                                                 RestrictedValue* b,
                                                 RestrictedValue* c);
   void RunFrame_Op_CreateBlockContext(RunFrameContext& ctx);
-  void RunFrame_Label_EnterBlock(fml::RefPtr<Closure>& closure);
+  void RunFrame_Label_EnterBlock(Closure* closure);
   void RunFrame_Label_LeaveBlock();
 };
 
