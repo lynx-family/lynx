@@ -67,6 +67,10 @@ TEST(ComputedCSSStyleCssTextHelperTest, OpacityCSSText) {
 TEST(ComputedCSSStyleCssTextHelperTest, TransformOriginCSSText) {
   auto helper = ComputedCSSStyleCssTextHelper();
   starlight::ComputedCSSStyle computed_css_style{1.f, 1.f};
+  starlight::LayoutResultForRendering default_layout = {};
+  default_layout.size_ = FloatSize(100.f, 100.f);
+  EXPECT_EQ(helper.TransformOriginCSSText(&computed_css_style, default_layout),
+            "50px 50px");
   starlight::CSSStyleUtils::PrepareOptional(
       computed_css_style.transform_origin_);
   computed_css_style.transform_origin_->x =

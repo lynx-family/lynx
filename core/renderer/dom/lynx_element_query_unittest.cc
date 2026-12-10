@@ -74,6 +74,51 @@ TEST_F(LynxElementQueryTest, GetRootSignReturnsPageElement) {
   EXPECT_EQ(LynxElementQuery::GetRootSign(manager_.get()), page->impl_id());
 }
 
+TEST_F(LynxElementQueryTest, ComputedStyleSelectionAndTreeExport) {
+  auto page = CreatePage();
+  auto child = CreateView("cover");
+  child->SetStyle(kPropertyIDOpacity, lepus::Value(0.5));
+  page->InsertNode(child);
+  page->FlushActionsAsRoot();
+  const auto sign = page->impl_id();
+  const std::string selection = R"(["opacity","unknown-property"])";
+  auto selected =
+      LynxElementQuery::GetComputedStyles(manager_.get(), sign, selection);
+  EXPECT_EQ(selected.Table()->size(), 1u);
+  EXPECT_EQ(selected.Table()->GetValue("opacity").StdString(), "1");
+  auto all = LynxElementQuery::GetComputedStyles(manager_.get(), sign, "");
+  EXPECT_GT(all.Table()->size(), selected.Table()->size());
+  auto empty = LynxElementQuery::GetComputedStyles(manager_.get(), sign, "[]");
+  EXPECT_EQ(empty.Table()->size(), 0u);
+
+  rapidjson::Document doc;
+  doc.Parse(LynxElementQuery::ToJSONString(
+                manager_.get(), sign,
+                LynxElementJSONOptions::Parse(
+                    "{\"computedStyles\":" + selection + "}"))
+                .c_str());
+  ASSERT_FALSE(doc.HasParseError());
+  ASSERT_EQ(doc["children"].Size(), 1u);
+  EXPECT_EQ(doc["computedStyles"].MemberCount(), 1u);
+  EXPECT_STREQ(doc["children"][0]["computedStyles"]["opacity"].GetString(),
+               "0.5");
+  doc.Parse(LynxElementQuery::ToJSONString(manager_.get(), sign).c_str());
+  EXPECT_FALSE(doc.HasMember("computedStyles"));
+  EXPECT_FALSE(doc["children"][0].HasMember("computedStyles"));
+  doc.Parse(LynxElementQuery::ToJSONString(
+                manager_.get(), sign,
+                LynxElementJSONOptions::Parse(R"({"computedStyles":[]})"))
+                .c_str());
+  EXPECT_EQ(doc["computedStyles"].MemberCount(), 0u);
+  EXPECT_EQ(doc["children"][0]["computedStyles"].MemberCount(), 0u);
+  doc.Parse(LynxElementQuery::ToJSONString(
+                manager_.get(), sign,
+                LynxElementJSONOptions::Parse(R"({"computedStyles":true})"))
+                .c_str());
+  EXPECT_EQ(doc["computedStyles"].MemberCount(), all.Table()->size());
+  EXPECT_TRUE(doc["children"][0]["computedStyles"].HasMember("opacity"));
+}
+
 TEST_F(LynxElementQueryTest, QueryIdentityReturnsTagIdAndSign) {
   auto page = CreatePage();
   auto child = CreateView(base::String("title"));

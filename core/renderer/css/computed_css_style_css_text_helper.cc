@@ -219,17 +219,19 @@ base::String ComputedCSSStyleCssTextHelper::TransformCSSText(
 base::String ComputedCSSStyleCssTextHelper::TransformOriginCSSText(
     starlight::ComputedCSSStyle* computed_css_style,
     starlight::LayoutResultForRendering ref_layout_result) {
+  const auto& origin =
+      computed_css_style->transform_origin_
+          ? *computed_css_style->transform_origin_
+          : starlight::DefaultComputedStyle::DEFAULT_TRANSFORM_ORIGIN();
   base::Vector<base::String> tokens;
   tokens.reserve(2);
   tokens.emplace_back(FloatToPixelString(
       starlight::NLengthToLayoutUnit(
-          computed_css_style->transform_origin_->x,
-          starlight::LayoutUnit(ref_layout_result.size_.width_))
+          origin.x, starlight::LayoutUnit(ref_layout_result.size_.width_))
           .ToFloat()));
   tokens.emplace_back(FloatToPixelString(
       starlight::NLengthToLayoutUnit(
-          computed_css_style->transform_origin_->y,
-          starlight::LayoutUnit(ref_layout_result.size_.height_))
+          origin.y, starlight::LayoutUnit(ref_layout_result.size_.height_))
           .ToFloat()));
   return ConcatStringsWithWhitespace(tokens);
 }
