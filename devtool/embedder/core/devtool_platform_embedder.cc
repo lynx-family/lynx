@@ -30,10 +30,11 @@ class DevtoolPlatformImpl : public lynx::devtool::DevToolPlatformFacade {
     weak_embedder_ = embedder;
   }
 
-  int FindNodeIdForLocation(float x, float y, std::string) override {
+  int FindNodeIdForLocation(float x, float y,
+                            std::string screen_shot_mode) override {
     auto embedder = weak_embedder_.lock();
     CHECK_NULL_AND_LOG_RETURN_VALUE(embedder, "embedder is null", 0);
-    return embedder->FindNodeIdForLocation(x, y);
+    return embedder->FindNodeIdForLocation(x, y, screen_shot_mode);
   }
 
   std::string GetDebugInfoByUrl(const std::string& url) override {
@@ -227,22 +228,31 @@ void DevtoolPlatformEmbedder::AttachProxy(devtool::LynxDevToolProxy* proxy) {
   if (reload_helper_) {
     reload_helper_->AttachProxy(proxy);
   }
-  if (proxy_) {
-    std::string screen_shot_mode = DevToolStatus::GetInstance().GetStatus(
+  if (SyncScreenshotMode()) {
+    DevToolStatus::GetInstance().SetStatus(
         DevToolStatus::kDevToolStatusKeyScreenShotMode,
-        DevToolStatus::SCREENSHOT_MODE_FULLSCREEN);
-    if (proxy_->SetScreenshotMode(screen_shot_mode)) {
-      DevToolStatus::GetInstance().SetStatus(
-          DevToolStatus::kDevToolStatusKeyScreenShotMode,
-          proxy_->GetActualScreenshotMode());
-    }
+        proxy_->GetActualScreenshotMode());
   }
+}
+
+bool DevtoolPlatformEmbedder::SyncScreenshotMode(const std::string& mode) {
+  if (!proxy_) {
+    return false;
+  }
+  const std::string requested_mode =
+      mode.empty() ? DevToolStatus::GetInstance().GetStatus(
+                         DevToolStatus::kDevToolStatusKeyScreenShotMode,
+                         DevToolStatus::SCREENSHOT_MODE_FULLSCREEN)
+                   : mode;
+  return proxy_->SetScreenshotMode(requested_mode);
 }
 
 DevtoolPlatformEmbedder::~DevtoolPlatformEmbedder() {}
 
-int DevtoolPlatformEmbedder::FindNodeIdForLocation(float x, float y) {
+int DevtoolPlatformEmbedder::FindNodeIdForLocation(
+    float x, float y, const std::string& screen_shot_mode) {
   CHECK_NULL_AND_LOG_RETURN_VALUE(proxy_, "proxy_ is null", 0);
+  SyncScreenshotMode(screen_shot_mode);
   return proxy_->GetNodeForLocation(x, y);
 }
 
@@ -250,13 +260,7 @@ void DevtoolPlatformEmbedder::StartCasting(int32_t quality, int32_t max_width,
                                            int32_t max_height,
                                            const std::string& format) {
   CHECK_NULL_AND_LOG_RETURN(cast_helper_, "cast_helper_ is null");
-  if (proxy_) {
-    std::string requested_screen_shot_mode =
-        DevToolStatus::GetInstance().GetStatus(
-            DevToolStatus::kDevToolStatusKeyScreenShotMode,
-            DevToolStatus::SCREENSHOT_MODE_LYNXVIEW);
-    proxy_->SetScreenshotMode(requested_screen_shot_mode);
-  }
+  SyncScreenshotMode();
   cast_helper_->StartCasting(quality, max_width, max_height, format);
 }
 
@@ -361,6 +365,7 @@ std::vector<float> DevtoolPlatformEmbedder::GetTransformValue(
 void DevtoolPlatformEmbedder::EmulateTouch(
     std::shared_ptr<lynx::devtool::MouseEvent> input) {
   CHECK_NULL_AND_LOG_RETURN(proxy_, "proxy_ is null");
+  SyncScreenshotMode();
   proxy_->EmulateTouch(input->type_, input->x_, input->y_, input->button_,
                        input->delta_x_, input->delta_y_, input->modifiers_,
                        input->click_count_);
