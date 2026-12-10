@@ -4,6 +4,7 @@ returns:
   - name: result
     type: string
     description: Always an empty string.
+returnsRoot: true
 events: []
 notes:
   - This method does not call the mediator or platform facade.

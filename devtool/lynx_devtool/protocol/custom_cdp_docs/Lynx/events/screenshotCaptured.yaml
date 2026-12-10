@@ -1,0 +1,4 @@
+summary: Emitted when Lynx.screenshotCaptured occurs.
+parameters:
+  - name: data
+    type: string

@@ -1,0 +1,6 @@
+summary: Emitted when WhiteBoard.onSharedDataUpdated occurs.
+parameters:
+  - name: key
+    type: string
+  - name: newValue
+    type: string

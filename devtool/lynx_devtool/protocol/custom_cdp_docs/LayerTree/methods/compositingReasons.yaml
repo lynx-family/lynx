@@ -1,0 +1,34 @@
+summary: Reports the element backing a layer as its compositing reason.
+parameters:
+  - name: layerId
+    type: string
+    description: Layer id. Lynx layer ids are element node ids written as decimal strings.
+returns:
+  - name: compositingReasons
+    type: array
+    description: The local name of the element backing the layer, or empty when the layer is unknown.
+    items:
+      type: string
+  - name: compositingReasonsIds
+    type: array
+    description: Lynx extension. The node id of the element backing the layer.
+    items:
+      type: integer
+events: []
+notes:
+  - Lynx reports compositingReasonsIds (integer node ids) instead of the standard compositingReasonIds (strings).
+  - A layerId that is not a decimal integer string is rejected with invalid params.
+examples:
+  - title: Query a layer
+    request:
+      id: 1
+      method: LayerTree.compositingReasons
+      params:
+        layerId: '12'
+    response:
+      id: 1
+      result:
+        compositingReasons:
+          - view
+        compositingReasonsIds:
+          - 12

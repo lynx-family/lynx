@@ -1,0 +1,9 @@
+route: engine
+parameters:
+  - name: executionContextId
+    type: integer
+  - name: executionContextUniqueId
+    type: string
+    optional: true
+notes:
+  - Lynx forwards the unique ID from executionContextCreated when supplied by the engine. Older engines only expose the numeric context ID.
