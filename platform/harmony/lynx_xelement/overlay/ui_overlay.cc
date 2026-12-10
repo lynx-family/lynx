@@ -9,6 +9,8 @@
 #include <deviceinfo.h>
 #include <dlfcn.h>
 
+#include <cmath>
+#include <limits>
 #include <utility>
 #include <vector>
 
@@ -72,23 +74,38 @@ void UIOverlay::OnPropUpdate(const std::string& name,
       }
     }
   } else if (name == "harmony-level-unique-id") {
-    enable_level_unique_id_ = value.IsBool() && value.Bool();
+    const double unique_id = value.IsNumber() ? value.Number() : -1;
+    if (unique_id >= 0 && unique_id <= std::numeric_limits<int32_t>::max() &&
+        std::trunc(unique_id) == unique_id) {
+      explicit_level_unique_id_ = static_cast<int32_t>(unique_id);
+    } else {
+      explicit_level_unique_id_.reset();
+    }
   }
 }
 
 void UIOverlay::ApplyLevelUniqueId(ArkUI_NativeDialogAPI_2* dialog_api) {
-  if (!enable_level_unique_id_) {
-    return;
+  auto unique_id = explicit_level_unique_id_;
+  if (!unique_id) {
+    void* handle = NodeUniqueIdFuncHandle();
+    ArkUI_NodeHandle node = DrawNode();
+    using GetNodeUniqueId = int32_t (*)(ArkUI_NodeHandle, int32_t*);
+    int32_t node_unique_id = 0;
+    if (handle && node &&
+        reinterpret_cast<GetNodeUniqueId>(handle)(node, &node_unique_id) == 0) {
+      unique_id = node_unique_id;
+    }
   }
-  void* handle = NodeUniqueIdFuncHandle();
-  ArkUI_NodeHandle node = DrawNode();
-  if (!handle || !node) {
-    return;
-  }
-  using GetNodeUniqueId = int32_t (*)(ArkUI_NodeHandle, int32_t*);
-  int32_t unique_id = 0;
-  if (reinterpret_cast<GetNodeUniqueId>(handle)(node, &unique_id) == 0) {
-    dialog_api->setLevelUniqueId(native_dialog_, unique_id);
+  if (unique_id) {
+    if (dialog_api->setLevelUniqueId(native_dialog_, *unique_id) ==
+        ARKUI_ERROR_CODE_NO_ERROR) {
+      dialog_has_level_unique_id_ = true;
+    }
+  } else if (dialog_has_level_unique_id_) {
+    // ArkUI retains the page anchor across close and has no API to clear it.
+    NodeManager::DialogInstance()->dispose(native_dialog_);
+    CreateNativeDialog();
+    dialog_has_level_unique_id_ = false;
   }
 }
 
@@ -103,7 +120,10 @@ void UIOverlay::ApplyLevelMode() {
   if (!dialog_api) {
     return;
   }
-  ApplyLevelUniqueId(dialog_api);
+  if (harmony_level_mode_ == ARKUI_LEVEL_MODE_EMBEDDED) {
+    // ArkUI requires the page anchor to be set before the dialog level mode.
+    ApplyLevelUniqueId(dialog_api);
+  }
   dialog_api->setLevelMode(native_dialog_, harmony_level_mode_);
 }
 
@@ -201,9 +221,16 @@ UIOverlay::UIOverlay(LynxContext* context, int sign, const std::string& tag)
                                             this);
   NodeManager::Instance().RegisterNodeEvent(stack_, NODE_ON_FOCUS, this);
   NodeManager::Instance().RegisterNodeEvent(stack_, NODE_ON_BLUR, this);
+  CreateNativeDialog();
+  ApplyLevelMode();
+  global_dialogs.push_back(this);
+}
+
+void UIOverlay::CreateNativeDialog() {
   native_dialog_ = NodeManager::DialogInstance()->create();
-  LOGI("overlay construction create dialog sign="
-       << Sign() << " tag=" << tag << " this=" << static_cast<const void*>(this)
+  LOGI("overlay create dialog sign="
+       << Sign() << " tag=" << Tag()
+       << " this=" << static_cast<const void*>(this)
        << " dialog=" << static_cast<const void*>(native_dialog_));
   NodeManager::DialogInstance()->enableCustomStyle(native_dialog_, true);
   NodeManager::DialogInstance()->setAutoCancel(native_dialog_, false);
@@ -212,7 +239,6 @@ UIOverlay::UIOverlay(LynxContext* context, int sign, const std::string& tag)
   NodeManager::DialogInstance()->setMask(native_dialog_, 0x00000000, nullptr);
   NodeManager::DialogInstance()->setContentAlignment(
       native_dialog_, ARKUI_ALIGNMENT_TOP_START, 0.f, 0.f);
-  ApplyLevelMode();
   // register onWillDismiss event
   NodeManager::DialogInstance()->registerOnWillDismiss(
       native_dialog_, [](int32_t reason) -> bool {
@@ -223,8 +249,6 @@ UIOverlay::UIOverlay(LynxContext* context, int sign, const std::string& tag)
         }
         return true;
       });
-
-  global_dialogs.push_back(this);
 }
 
 void UIOverlay::UpdateLayout(float left, float top, float width, float height,
