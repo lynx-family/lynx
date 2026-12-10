@@ -6,6 +6,7 @@
 #define PLATFORM_HARMONY_LYNX_HARMONY_SRC_MAIN_CPP_SHADOW_NODE_TEXT_SHADOW_NODE_H_
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -13,6 +14,7 @@
 #include "platform/harmony/lynx_harmony/src/main/cpp/shadow_node/base_text_shadow_node.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/shadow_node/shadow_node.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/shadow_node/text/text_attributes.h"
+#include "platform/harmony/lynx_harmony/src/main/cpp/text/auto_font_size.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/text/style_harmony.h"
 
 namespace lynx {
@@ -74,6 +76,10 @@ class TextShadowNode final : public BaseTextShadowNode,
                                            float height,
                                            MeasureMode height_mode,
                                            bool final_measure);
+  void ApplyAutoFontSize(ParagraphBuilderHarmony& builder,
+                         fml::RefPtr<ParagraphHarmony>& paragraph, float width,
+                         float height, MeasureMode height_mode,
+                         float layout_max_width);
   LayoutResult GetLayoutResult(ParagraphHarmony* paragraph, float width,
                                MeasureMode width_mode, float height,
                                MeasureMode height_mode);
@@ -82,6 +88,7 @@ class TextShadowNode final : public BaseTextShadowNode,
   std::shared_ptr<FontCollectionHarmony> font_collection_;
   std::unique_ptr<ParagraphBuilderHarmony> paragraph_builder_;
   fml::RefPtr<ParagraphHarmony> paragraph_;
+  std::optional<AutoFontSize> auto_font_size_;
   InlineTruncationShadowNode* inline_truncation_shadow_node_;
   int32_t origin_char_count_{0};
   int32_t ellipsis_count_{0};

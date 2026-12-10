@@ -213,6 +213,8 @@ class TextStyleHarmony {
     OH_Drawing_SetTextStyleFontHeight(text_style_, height);
   }
 
+  double GetFontHeight() const { return font_height_; }
+
   const std::vector<std::string>& GetCustomFontFamilies() const {
     return custom_font_families_;
   }
