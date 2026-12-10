@@ -4,11 +4,13 @@
 
 #include "core/renderer/dom/lynx_element_query.h"
 
+#include <algorithm>
 #include <utility>
 
 #include "base/include/value/array.h"
 #include "base/include/value/base_string.h"
 #include "base/include/value/table.h"
+#include "core/renderer/css/computed_css_style_css_text_helper.h"
 #include "core/renderer/dom/attribute_holder.h"
 #include "core/renderer/dom/element.h"
 #include "core/renderer/dom/element_manager.h"
@@ -187,7 +189,50 @@ lepus::Value PositionInfoToLepusValue(const LynxElementPositionInfo& info) {
   return lepus::Value(table);
 }
 
-void DumpElement(Element* element, rapidjson::Value& output,
+std::vector<CSSPropertyID> StyleProperties(const rapidjson::Value& names) {
+  std::vector<CSSPropertyID> ids;
+  if (names.IsArray()) {
+    for (const auto& name : names.GetArray()) {
+      if (name.IsString()) {
+        auto id = CSSProperty::GetPropertyID(
+            {name.GetString(), name.GetStringLength()});
+        if (ComputedCSSStyleCssTextHelper::Supports(id) &&
+            std::find(ids.begin(), ids.end(), id) == ids.end()) {
+          ids.push_back(id);
+        }
+      }
+    }
+  }
+  return ids;
+}
+
+lepus::Value ComputedStyles(Element* element,
+                            const LynxElementJSONOptions& options) {
+  auto values = lepus::Dictionary::Create();
+  if (element && element->computed_css_style()) {
+    ComputedCSSStyleCssTextHelper helper;
+    auto layout = element->layout_result();
+    auto emit = [&](CSSPropertyID id, const base::String& text) {
+      if (!text.empty()) {
+        values->SetValue(CSSProperty::GetPropertyName(id), text);
+      }
+    };
+    if (options.computed_styles_mode ==
+        LynxElementJSONOptions::ComputedStylesMode::kAll) {
+      helper.ForEachComputedStyle(element->computed_css_style(), layout, emit);
+    } else if (options.computed_styles_mode ==
+               LynxElementJSONOptions::ComputedStylesMode::kSelected) {
+      for (auto id : options.computed_styles) {
+        emit(id, helper.GetComputedStyleByPropertyID(
+                     id, element->computed_css_style(), layout));
+      }
+    }
+  }
+  return lepus::Value(values);
+}
+
+void DumpElement(Element* element, const LynxElementJSONOptions& options,
+                 rapidjson::Value& output,
                  rapidjson::Document::AllocatorType& allocator) {
   output.SetObject();
   if (element == nullptr) {
@@ -209,9 +254,16 @@ void DumpElement(Element* element, rapidjson::Value& output,
                    AttributesToJson(element, allocator), allocator);
 
   rapidjson::Value children(rapidjson::kArrayType);
+  if (options.computed_styles_mode !=
+      LynxElementJSONOptions::ComputedStylesMode::kOmit) {
+    output.AddMember(
+        "computedStyles",
+        LepusValueToJson(ComputedStyles(element, options), allocator),
+        allocator);
+  }
   for (auto* child : element->GetChildren()) {
     rapidjson::Value child_json;
-    DumpElement(child, child_json, allocator);
+    DumpElement(child, options, child_json, allocator);
     children.PushBack(child_json, allocator);
   }
   output.AddMember(LynxElementQuery::kChildrenKey, children, allocator);
@@ -353,15 +405,45 @@ lepus::Value LynxElementQuery::GetAttribute(ElementManager* manager,
   return attributes.Table()->GetValue(base::String(std::move(name)));
 }
 
-std::string LynxElementQuery::ToJSONString(ElementManager* manager,
-                                           int32_t root_sign) {
+lepus::Value LynxElementQuery::GetComputedStyles(
+    ElementManager* manager, int32_t sign, const std::string& properties) {
+  auto* element = ElementBySign(manager, sign);
+  if (properties.empty()) {
+    return ComputedStyles(
+        element, {LynxElementJSONOptions::ComputedStylesMode::kAll, {}});
+  }
+  rapidjson::Document names;
+  names.Parse(properties.c_str());
+  return ComputedStyles(element,
+                        {LynxElementJSONOptions::ComputedStylesMode::kSelected,
+                         StyleProperties(names)});
+}
+
+LynxElementJSONOptions LynxElementJSONOptions::Parse(
+    const std::string& argument) {
+  if (argument.empty()) return {};
+  rapidjson::Document doc;
+  doc.Parse(argument.c_str());
+  if (doc.IsObject() && doc.HasMember("computedStyles")) {
+    const auto& styles = doc["computedStyles"];
+    if (styles.IsTrue()) return {ComputedStylesMode::kAll, {}};
+    if (styles.IsArray()) {
+      return {ComputedStylesMode::kSelected, StyleProperties(styles)};
+    }
+  }
+  return {};
+}
+
+std::string LynxElementQuery::ToJSONString(
+    ElementManager* manager, int32_t root_sign,
+    const LynxElementJSONOptions& options) {
   Element* root = ElementBySign(manager, root_sign);
   if (root == nullptr) {
     return "{}";
   }
   rapidjson::Document doc;
   auto& allocator = doc.GetAllocator();
-  DumpElement(root, doc, allocator);
+  DumpElement(root, options, doc, allocator);
   rapidjson::StringBuffer buffer;
   rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
   doc.Accept(writer);

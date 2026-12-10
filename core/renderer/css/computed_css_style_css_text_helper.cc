@@ -20,6 +20,7 @@ namespace tasm {
 namespace {
 constexpr const char kDefaultZIndex[] = "0";
 constexpr const char kDefaultFilter[] = "none";
+constexpr const char kDefaultBackgroundImage[] = "none";
 constexpr const char kDirectionLtr[] = "ltr";
 constexpr const char kDirectionRtl[] = "rtl";
 constexpr const char kDefaultBackgroundPosition[] = "0% 0%";
@@ -93,6 +94,19 @@ base::String ComputedCSSStyleCssTextHelper::ColorCSSText(
   }
 
   return base::String();
+}
+
+base::String ComputedCSSStyleCssTextHelper::BackgroundImageCSSText(
+    starlight::ComputedCSSStyle* style, starlight::LayoutResultForRendering) {
+  const auto& background = style->background_data_;
+  if (!background || !background->image_data ||
+      !background->image_data->image.IsArray() ||
+      background->image_data->image.Array()->size() == 0) {
+    return BASE_STATIC_STRING(kDefaultBackgroundImage);
+  }
+  return base::String(CSSDecoder::CSSValueArrayToString(
+      kPropertyIDBackgroundImage,
+      CSSValue(background->image_data->image, CSSValuePattern::ARRAY)));
 }
 
 base::String ComputedCSSStyleCssTextHelper::BackgroundColorCSSText(
