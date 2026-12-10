@@ -26,8 +26,21 @@ TEST(TemplateAttributesTest, EmptyAttributesSupportDirectDiff) {
   const TemplateAttributes attributes(TemplateAttributes::AttributeArray{});
 
   EXPECT_TRUE(attributes.can_direct_diff());
+  EXPECT_FALSE(attributes.has_attribute_slots());
+  EXPECT_FALSE(attributes.has_main_thread_ref());
   EXPECT_TRUE(attributes.named_binding_index_map().empty());
   EXPECT_TRUE(attributes.spread_binding_index_array().empty());
+}
+
+TEST(TemplateAttributesTest, StaticFlattenDoesNotUseAttributeSlots) {
+  // <view flatten="false" /> has a single static declaration. It uses the
+  // general attribute path without reading a slot.
+  const TemplateAttributes attributes{Attribute{ATTRIBUTE_BINDING_TYPE_STATIC,
+                                                base::String(kFlatten),
+                                                lepus::Value("false"), 0}};
+
+  EXPECT_FALSE(attributes.can_direct_diff());
+  EXPECT_FALSE(attributes.has_attribute_slots());
 }
 
 TEST(TemplateAttributesTest, DistinctNamedBindingsCanShareASlot) {
@@ -57,8 +70,32 @@ TEST(TemplateAttributesTest, DistinctNamedBindingsCanShareASlot) {
                 lepus::Value(), 7}};
 
   EXPECT_TRUE(attributes.can_direct_diff());
+  EXPECT_TRUE(attributes.has_attribute_slots());
+  EXPECT_FALSE(attributes.has_main_thread_ref());
   EXPECT_TRUE(attributes.named_binding_index_map().empty());
   EXPECT_TRUE(attributes.spread_binding_index_array().empty());
+}
+
+TEST(TemplateAttributesTest, SpreadBindingUsesAttributeSlot) {
+  // <view {...extra} /> has one spread declaration that reads slot 9.
+  const TemplateAttributes attributes{Attribute{ATTRIBUTE_BINDING_TYPE_SPREAD,
+                                                base::String("spread"),
+                                                lepus::Value(), 9}};
+
+  EXPECT_TRUE(attributes.has_attribute_slots());
+  EXPECT_FALSE(attributes.has_main_thread_ref());
+}
+
+TEST(TemplateAttributesTest, DetectsMainThreadRefFromDeclaration) {
+  // The native value for <view main-thread:ref={ref} /> is empty.
+  // Construction detects ref from the declaration. A single named binding
+  // still qualifies for direct diff.
+  const TemplateAttributes attributes{Attribute{ATTRIBUTE_BINDING_TYPE_DYNAMIC,
+                                                base::String(kMainThreadRef),
+                                                lepus::Value(), 7}};
+
+  EXPECT_TRUE(attributes.has_main_thread_ref());
+  EXPECT_TRUE(attributes.can_direct_diff());
 }
 
 TEST(TemplateAttributesTest, DuplicateKeyIndexesLastNamedDeclaration) {
@@ -168,6 +205,21 @@ TEST(TemplateAttributesTest, SpecialNamedBindingsDisableDirectDiff) {
     EXPECT_EQ(attributes.named_binding_index_map(), expected_named_indices);
     EXPECT_TRUE(attributes.spread_binding_index_array().empty());
   }
+}
+
+TEST(TemplateAttributesTest, CollectsSlotsAndMainThreadRefAfterStaticFlatten) {
+  // <view flatten="false" main-thread:ref={ref} />
+  // Declaration 0 disables direct diff. The scan must still process
+  // declaration 1, the only attribute slot and ref.
+  const TemplateAttributes attributes{
+      Attribute{ATTRIBUTE_BINDING_TYPE_STATIC, base::String(kFlatten),
+                lepus::Value("false"), 0},
+      Attribute{ATTRIBUTE_BINDING_TYPE_DYNAMIC, base::String(kMainThreadRef),
+                lepus::Value(), 7}};
+
+  EXPECT_FALSE(attributes.can_direct_diff());
+  EXPECT_TRUE(attributes.has_attribute_slots());
+  EXPECT_TRUE(attributes.has_main_thread_ref());
 }
 
 }  // namespace tasm

@@ -23,6 +23,13 @@ namespace tasm {
 class ElementManager;
 class CSSStyleSheetManager;
 
+struct TemplateFlattenOptions {
+  static TemplateFlattenOptions FromElementManager(
+      const ElementManager* element_manager);
+  bool enable_auto_non_flatten = false;
+  bool enable_fragment_layer_render = false;
+};
+
 class TreeResolver {
  public:
   // Representing depth levels of cloning operations.
@@ -86,10 +93,12 @@ class TreeResolver {
       const lepus::Value& attribute_slots,
       std::optional<uint32_t> updated_slot_index = std::nullopt);
   static void ApplyTemplateNonEventAttributesToElement(
-      Element* element, const lepus::Value& attribute_slots);
+      Element* element, const lepus::Value& attribute_slots,
+      TemplateFlattenOptions flatten_options);
   static void ApplyTemplateNonEventAttributesToElement(
       Element* element, const lepus::Value& previous_attribute_slots,
-      const lepus::Value& attribute_slots);
+      const lepus::Value& attribute_slots,
+      TemplateFlattenOptions flatten_options);
   static void ApplyTemplateEventAttributesToElement(
       Element* element, const lepus::Value& attribute_slots);
   static void ApplyStaticTemplateEventAttributesToElement(Element* element);
@@ -102,7 +111,7 @@ class TreeResolver {
   // create path. Slot target tables are returned together with the root in one
   // aggregate result so async workers do not mutate the logical owner directly.
   static GeneratedElementsResult GenerateElementsFromTemplateInfo(
-      const ElementTemplateInfo& info);
+      const ElementTemplateInfo& info, TemplateFlattenOptions flatten_options);
 
   static void InitElementTree(
       fml::RefPtr<Element>& elements, int64_t pid, ElementManager* manager,
@@ -143,11 +152,10 @@ class TreeResolver {
                                   fml::RefPtr<lepus::Dictionary>& parts_map);
 
   // Construct element according to the element info.
-  static fml::RefPtr<Element> FromElementInfo(int64_t parent_component_id,
-                                              const ElementInfo& info);
   static fml::RefPtr<Element> FromElementInfo(
       int64_t parent_component_id, const ElementInfo& info,
-      GeneratedElementsResult* generated);
+      GeneratedElementsResult* generated = nullptr,
+      TemplateFlattenOptions flatten_options = {});
 
  private:
   static std::list<ParallelFlushReturn> StyleTrees(

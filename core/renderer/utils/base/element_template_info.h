@@ -52,8 +52,8 @@ class TemplateAttributes {
   using SpreadBindingIndexArray = base::InlineVector<uint32_t, 1>;
 
   explicit TemplateAttributes(AttributeArray&& attribute_array)
-      : attribute_array_(std::move(attribute_array)),
-        can_direct_diff_(ComputeSupportsDirectDiff()) {
+      : attribute_array_(std::move(attribute_array)) {
+    UpdateAttributeFlag();
     // The fallback path looks up attributes by declaration index. Keep the
     // last index for each named key and collect spread indices in order.
     if (!can_direct_diff_) {
@@ -87,6 +87,10 @@ class TemplateAttributes {
     return attribute_array_[index];
   }
 
+  bool has_attribute_slots() const { return has_attribute_slots_; }
+
+  bool has_main_thread_ref() const { return has_main_thread_ref_; }
+
   bool can_direct_diff() const { return can_direct_diff_; }
 
   const NamedBindingIndexMap& named_binding_index_map() const {
@@ -98,34 +102,47 @@ class TemplateAttributes {
   }
 
  private:
-  bool ComputeSupportsDirectDiff() const {
-    // Compute eligibility once when the template descriptor is decoded or
-    // created. All elements using the descriptor share the result.
+  void UpdateAttributeFlag() {
+    can_direct_diff_ = true;
+    has_attribute_slots_ = false;
+    has_main_thread_ref_ = false;
     std::unordered_set<base::String> keys;
     for (const auto& attribute : attribute_array_) {
-      // Spread keys are known only at runtime. Flatten and gestures need the
-      // existing application order to replay attributes that depend on the
-      // flatten state.
+      has_attribute_slots_ =
+          has_attribute_slots_ ||
+          attribute.type_ == ATTRIBUTE_BINDING_TYPE_DYNAMIC ||
+          attribute.type_ == ATTRIBUTE_BINDING_TYPE_SPREAD;
+      has_main_thread_ref_ =
+          has_main_thread_ref_ ||
+          (attribute.type_ != ATTRIBUTE_BINDING_TYPE_SPREAD &&
+           attribute.key_.IsEqual(BASE_STATIC_STRING(kMainThreadRef)));
+      if (!can_direct_diff_) {
+        continue;
+      }
+      // Spread keys are known only at runtime. Flatten and gestures use the
+      // general attribute application path.
       if ((attribute.type_ != ATTRIBUTE_BINDING_TYPE_STATIC &&
            attribute.type_ != ATTRIBUTE_BINDING_TYPE_DYNAMIC) ||
           attribute.key_.IsEqual(BASE_STATIC_STRING(kFlatten)) ||
           attribute.key_.IsEqual(BASE_STATIC_STRING(kMainThreadGesture))) {
-        return false;
+        can_direct_diff_ = false;
+        continue;
       }
       // Check the compiled keys for duplicates. Both attributes below compile
       // to class, so updates must resolve overrides in declaration order.
       //   <view class={dynamicClass} className='static-class' />
       // Distinct keys can share a slot. A single declaration needs no check.
       if (attribute_array_.size() > 1 && !keys.insert(attribute.key_).second) {
-        return false;
+        can_direct_diff_ = false;
       }
     }
-    return true;
   }
 
  private:
   AttributeArray attribute_array_;
-  bool can_direct_diff_{false};
+  bool has_attribute_slots_{false};
+  bool has_main_thread_ref_{false};
+  bool can_direct_diff_{true};
   NamedBindingIndexMap named_binding_index_map_;
   SpreadBindingIndexArray spread_binding_index_array_;
 };
