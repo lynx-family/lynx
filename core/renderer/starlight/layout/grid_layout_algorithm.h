@@ -24,6 +24,7 @@ class GridLayoutAlgorithm : public LayoutAlgorithm {
   void AlignInFlowItems() override;
   void MeasureAbsoluteAndFixed() override;
   void AlignAbsoluteAndFixedItems() override;
+  void AlignAbsoluteItemsForStaticPosition() override;
   void SizeDeterminationByAlgorithm() override;
   void SetContainerBaseline() override{};
 

@@ -105,6 +105,7 @@ void ContainerNode::RemoveChild(ContainerNode* child) {
   child->previous_ = nullptr;
   child->next_ = nullptr;
   child_count_--;
+  child->InvalidateAncestorLinks();
 }
 
 }  // namespace starlight

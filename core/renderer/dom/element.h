@@ -1297,6 +1297,7 @@ class Element : public lepus::RefCounted,
   void UpdateTagToLayoutBundle();
 
   void UpdateLayoutNodeByBundle();
+  bool UpdateAbsoluteContainingBlockEffect();
   void SetComposeLayoutModifiers(
       std::shared_ptr<const starlight::ComposeLayoutModifiers> modifiers);
 

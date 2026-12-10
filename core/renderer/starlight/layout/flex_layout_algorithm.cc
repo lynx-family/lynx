@@ -773,6 +773,31 @@ void FlexLayoutAlgorithm::DetermineContainerCrossSize() {
   return;
 }
 
+void FlexLayoutAlgorithm::AlignAbsoluteItemsForStaticPosition() {
+  for (const auto& entry : absolute_items_for_static_position_) {
+    auto* item = entry.item;
+    const auto* style = item->GetCSSStyle();
+    const auto position = GetAbsoluteOrFixedItemInitialPosition(item);
+    MeasureAtStaticPosition(entry, BoundType::kContent, position[kHorizontal]);
+    // The cross-axis edges of the static-position rectangle of an
+    // absolutely-positioned child of a flex container are the content edges of
+    // the flex container. The main-axis edges of the static-position rectangle
+    // are where the margin edges of the child would be positioned if it were
+    // the sole flex item in the flex container, assuming both the child and the
+    // flex container were fixed-size boxes of their used size.
+    if (style->GetLeft().IsAuto() && style->GetRight().IsAuto()) {
+      position_utils::ResolveAndSetStartOffsetForAbsoluteAndFixed(
+          item, container_, BoundType::kContent, position,
+          container_constraints_, kHorizontal, HorizontalFront());
+    }
+    if (style->GetTop().IsAuto() && style->GetBottom().IsAuto()) {
+      position_utils::ResolveAndSetStartOffsetForAbsoluteAndFixed(
+          item, container_, BoundType::kContent, position,
+          container_constraints_, kVertical, VerticalFront());
+    }
+  }
+}
+
 BoxPositions FlexLayoutAlgorithm::GetAbsoluteOrFixedItemInitialPosition(
     LayoutObject* absolute_or_fixed_item) {
   BoxPositions item_position;
@@ -838,6 +863,9 @@ Position FlexLayoutAlgorithm::GetAbsoluteOrFixedItemMainAxisPosition(
     case JustifyContentType::kCenter:
     case JustifyContentType::kSpaceAround:
     case JustifyContentType::kSpaceEvenly:
+      // TODO: Handle the safe-center fallback for space-around and space-evenly
+      // when the child's margin box overflows the container's main axis,
+      // without changing ordinary center alignment.
       main_axis_position = Position::kCenter;
       break;
   }

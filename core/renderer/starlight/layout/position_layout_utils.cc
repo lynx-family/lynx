@@ -46,6 +46,109 @@ float ResolveRelativeVerticalOffset(const LayoutObject& item,
   return bottom.IsDefinite() ? -bottom.ToFloat() : 0.f;
 }
 
+bool NeedsStaticPosition(const LayoutObject* item) {
+  const auto* style = item->GetCSSStyle();
+  return (style->GetLeft().IsAuto() && style->GetRight().IsAuto()) ||
+         (style->GetTop().IsAuto() && style->GetBottom().IsAuto());
+}
+
+bool NeedsStaticPositionForAutoWidth(const LayoutObject* item) {
+  const auto* style = item->GetCSSStyle();
+  return style->GetWidth().IsAuto() && style->GetLeft().IsAuto() &&
+         style->GetRight().IsAuto();
+}
+
+LayoutObject* GetContainingBlockEstablisherForAbsolute(
+    LayoutObject* item, LayoutObject* container) {
+  if (item->GetCSSStyle()->GetPosition() != PositionType::kAbsolute) {
+    return container;
+  }
+  while (container && !container->EstablishesAbsoluteContainingBlock()) {
+    container = container->ContainingBlockEstablisher();
+  }
+  return container;
+}
+
+Constraints GetAbsolutePositionContainingBlockConstraints(
+    LayoutObject* containing_block) {
+  Constraints content;
+  content[kHorizontal] =
+      OneSideConstraint::Definite(containing_block->GetContentBoundWidth());
+  content[kVertical] =
+      OneSideConstraint::Definite(containing_block->GetContentBoundHeight());
+  return GetContainingBlockForAbsoluteAndFixed(containing_block, content);
+}
+
+FloatPoint TranslateLayoutPositionToContainingBlock(
+    const LayoutObject* item, const LayoutObject* container,
+    FloatPoint position) {
+  auto* containing_block = item->ContainingBlockEstablisher();
+  if (!containing_block || containing_block == container) {
+    return position;
+  }
+
+  // The initial static position is in the layout parent's padding coordinates.
+  // Translate it to the actual containing block's padding coordinates.
+  float static_left = container->GetLayoutBorderLeftWidth() -
+                      containing_block->GetLayoutBorderLeftWidth();
+  float static_top = container->GetLayoutBorderTopWidth() -
+                     containing_block->GetLayoutBorderTopWidth();
+  for (auto* node = container; node != containing_block;
+       node = node->ContainingBlockEstablisher()) {
+    auto* parent = node->ContainingBlockEstablisher();
+    static_left +=
+        node->GetBoundLeftFrom(parent, BoundType::kBorder, BoundType::kBorder);
+    static_top +=
+        node->GetBoundTopFrom(parent, BoundType::kBorder, BoundType::kBorder);
+  }
+  return FloatPoint(position.X() + static_left, position.Y() + static_top);
+}
+
+void ResolveAbsoluteInsetsForContainingBlock(LayoutObject* item) {
+  auto* containing_block = item->ContainingBlockEstablisher();
+  if (!containing_block) {
+    // A measure callback at the root can leave no CSS containing block.
+    // Keep both coordinates supplied by the platform alignment callback.
+    return;
+  }
+  float left = 0.f;
+  float top = 0.f;
+  if (containing_block->IsAbsoluteInContentBound()) {
+    left += containing_block->GetLayoutPaddingLeft();
+    top += containing_block->GetLayoutPaddingTop();
+  }
+
+  const auto constraints =
+      GetAbsolutePositionContainingBlockConstraints(containing_block);
+  const auto* style = item->GetCSSStyle();
+  const auto start_x = NLengthToLayoutUnit(
+      style->GetLeft(), constraints[kHorizontal].ToPercentBase());
+  const auto end_x = NLengthToLayoutUnit(
+      style->GetRight(), constraints[kHorizontal].ToPercentBase());
+  const auto start_y = NLengthToLayoutUnit(
+      style->GetTop(), constraints[kVertical].ToPercentBase());
+  const auto end_y = NLengthToLayoutUnit(
+      style->GetBottom(), constraints[kVertical].ToPercentBase());
+
+  // Explicit insets resolve directly against the actual containing block.
+  if (start_x.IsDefinite()) {
+    item->SetBorderBoundLeftFromParentPaddingBound(left + start_x.ToFloat() +
+                                                   item->GetLayoutMarginLeft());
+  } else if (end_x.IsDefinite()) {
+    item->SetBorderBoundLeftFromParentPaddingBound(
+        left + constraints[kHorizontal].Size() - end_x.ToFloat() -
+        item->GetLayoutMarginRight() - item->GetBorderBoundWidth());
+  }
+  if (start_y.IsDefinite()) {
+    item->SetBorderBoundTopFromParentPaddingBound(top + start_y.ToFloat() +
+                                                  item->GetLayoutMarginTop());
+  } else if (end_y.IsDefinite()) {
+    item->SetBorderBoundTopFromParentPaddingBound(
+        top + constraints[kVertical].Size() - end_y.ToFloat() -
+        item->GetLayoutMarginBottom() - item->GetBorderBoundHeight());
+  }
+}
+
 void CalcRelativePosition(LayoutObject* item,
                           const Constraints& content_constraints) {
   const LayoutComputedStyle* item_style = item->GetCSSStyle();
@@ -177,28 +280,42 @@ void CalcAbsoluteOrFixedPosition(
     LayoutObject* absolute_or_fixed_item, LayoutObject* container,
     const Constraints& container_constraints,
     BoxPositions absolute_or_fixed_item_initial_position,
-    std::array<Direction, 2> directions) {
+    std::array<Direction, 2> directions, bool static_position_only) {
   const auto containing_block =
       GetContainingBlockForAbsoluteAndFixed(container, container_constraints);
   const auto container_bound_type = container->IsAbsoluteInContentBound()
                                         ? BoundType::kContent
                                         : BoundType::kPadding;
 
-  CalcStartOffset(absolute_or_fixed_item, container_bound_type,
-                  absolute_or_fixed_item_initial_position, containing_block,
-                  kHorizontal, directions[kHorizontal]);
-
-  CalcStartOffset(absolute_or_fixed_item, container_bound_type,
-                  absolute_or_fixed_item_initial_position, containing_block,
-                  kVertical, directions[kVertical]);
+  const auto* style = absolute_or_fixed_item->GetCSSStyle();
+  if (!static_position_only ||
+      (style->GetLeft().IsAuto() && style->GetRight().IsAuto())) {
+    ResolveAndSetStartOffsetForAbsoluteAndFixed(
+        absolute_or_fixed_item, container, container_bound_type,
+        absolute_or_fixed_item_initial_position, containing_block, kHorizontal,
+        directions[kHorizontal]);
+  }
+  if (!static_position_only ||
+      (style->GetTop().IsAuto() && style->GetBottom().IsAuto())) {
+    ResolveAndSetStartOffsetForAbsoluteAndFixed(
+        absolute_or_fixed_item, container, container_bound_type,
+        absolute_or_fixed_item_initial_position, containing_block, kVertical,
+        directions[kVertical]);
+  }
+  auto* containing_block_establisher =
+      absolute_or_fixed_item->ContainingBlockEstablisher();
+  if (!static_position_only && containing_block_establisher &&
+      containing_block_establisher != container) {
+    ResolveAbsoluteInsetsForContainingBlock(absolute_or_fixed_item);
+  }
 }
 
 // Start always means left or top for now.
-void CalcStartOffset(LayoutObject* absolute_or_fixed_item,
-                     BoundType container_bound_type,
-                     DimensionValue<Position> positions,
-                     const Constraints& containing_block, Dimension dimension,
-                     Direction direction, float offset) {
+void ResolveAndSetStartOffsetForAbsoluteAndFixed(
+    LayoutObject* absolute_or_fixed_item, LayoutObject* container,
+    BoundType container_bound_type, DimensionValue<Position> positions,
+    const Constraints& containing_block, Dimension dimension,
+    Direction direction, float offset) {
   const float margin_bound_size =
       logic_direction_utils::GetMarginBoundDimensionSize(absolute_or_fixed_item,
                                                          dimension);
@@ -216,21 +333,37 @@ void CalcStartOffset(LayoutObject* absolute_or_fixed_item,
       dimension == Dimension::kHorizontal ? item_style->GetRight()
                                           : item_style->GetBottom(),
       containing_block[dimension].ToPercentBase());
+  float value = init_start + offset;
   if (start_offset.IsDefinite()) {
-    logic_direction_utils::SetBoundOffsetFrom(
-        absolute_or_fixed_item,
-        dimension == Dimension::kHorizontal ? kLeft : kTop, BoundType::kMargin,
-        container_bound_type, start_offset.ToFloat() + offset);
+    direction = dimension == kHorizontal ? kLeft : kTop;
+    value = start_offset.ToFloat() + offset;
   } else if (end_offset.IsDefinite()) {
-    logic_direction_utils::SetBoundOffsetFrom(
-        absolute_or_fixed_item,
-        dimension == Dimension::kHorizontal ? kRight : kBottom,
-        BoundType::kMargin, container_bound_type,
-        end_offset.ToFloat() + offset);
+    direction = dimension == kHorizontal ? kRight : kBottom;
+    value = end_offset.ToFloat() + offset;
+  }
+  // Compute locally without temporarily changing the item's coordinate frame.
+  if (direction == kRight || direction == kBottom) {
+    const float container_size =
+        dimension == kHorizontal
+            ? container->GetBoundTypeWidth(container_bound_type)
+            : container->GetBoundTypeHeight(container_bound_type);
+    value = container_size - margin_bound_size - value;
+  }
+  const float local_offset = absolute_or_fixed_item->CalcBorderBoundOffsetFrom(
+      container, value, BoundType::kMargin, container_bound_type, dimension);
+  const FloatPoint local_position = dimension == kHorizontal
+                                        ? FloatPoint(local_offset, 0)
+                                        : FloatPoint(0, local_offset);
+  const auto position = TranslateLayoutPositionToContainingBlock(
+      absolute_or_fixed_item, container, local_position);
+  // Write only the resolved axis; the other axis may already be positioned
+  // against the containing block by an explicit inset.
+  if (dimension == kHorizontal) {
+    absolute_or_fixed_item->SetBorderBoundLeftFromParentPaddingBound(
+        position.X());
   } else {
-    logic_direction_utils::SetBoundOffsetFrom(
-        absolute_or_fixed_item, direction, BoundType::kMargin,
-        container_bound_type, init_start + offset);
+    absolute_or_fixed_item->SetBorderBoundTopFromParentPaddingBound(
+        position.Y());
   }
 }
 

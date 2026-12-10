@@ -5,6 +5,7 @@
 #include "core/renderer/starlight/layout/layout_algorithm.h"
 
 #include <algorithm>
+#include <cmath>
 
 #include "core/renderer/starlight/layout/box_info.h"
 #include "core/renderer/starlight/layout/layout_object.h"
@@ -52,7 +53,10 @@ void LayoutAlgorithm::InitializeWithCompose(
   // Compose consumes direct children in source order. Visibility follows tree
   // membership rather than CSS display or positioning.
   for (auto* node = container_->FirstChild(); node; node = node->Next()) {
-    inflow_items_.push_back(static_cast<LayoutObject*>(node));
+    auto* child = static_cast<LayoutObject*>(node);
+    // Native children use this coordinate parent to include container padding.
+    child->SetContainingBlockEstablisher(container_);
+    inflow_items_.push_back(child);
   }
   InitializeAlgorithmEnv();
 }
@@ -63,8 +67,6 @@ void LayoutAlgorithm::UpdateWithCompose(const ComposeConstraints& constraints) {
 
 void LayoutAlgorithm::InitializeChildren(const SLNodeSet* fixed_node_set) {
   bool need_order = false;
-  const auto container_display = container_->GetCSSStyle()->GetDisplay(
-      container_->GetLayoutConfigs(), container_->attr_map());
   if (container_->GetEnableFixedNew()) {
     InitializeFixedNode(fixed_node_set);
   }
@@ -74,41 +76,16 @@ void LayoutAlgorithm::InitializeChildren(const SLNodeSet* fixed_node_set) {
     absolute_or_fixed_items_.reserve(child_count);
     sticky_items.reserve(child_count);
   }
+  const bool collect_absolute = container_->ShouldCollectAbsoluteDescendants();
   for (Node* node = container_->FirstChild(); node != nullptr;
        node = node->Next()) {
-    LayoutObject* child = static_cast<LayoutObject*>(node);
-    const LayoutComputedStyle* child_style = child->GetCSSStyle();
-    if (child->IsNewFixed()) {
-      continue;
+    LayoutObject* const child = static_cast<LayoutObject*>(node);
+    CollectLayoutableChildren(child, need_order);
+    if (collect_absolute) {
+      CollectAbsoluteDescendants(child, container_);
     }
-
-    if (child_style->GetDisplay(container_->GetLayoutConfigs(),
-                                container_->attr_map()) == DisplayType::kNone) {
-      child->LayoutDisplayNone();
-      continue;
-    }
-
-    Constraints containing_block = container_constraints_;
-    if (child->IsFixedOrAbsolute() &&
-        !container_->GetLayoutConfigs().IsAbsoluteAndFixedBoxInfoQuirksMode()) {
-      containing_block = position_utils::GetContainingBlockForAbsoluteAndFixed(
-          container_, container_constraints_);
-    }
-    child->GetBoxInfo()->InitializeBoxInfo(containing_block, *child,
-                                           child->GetLayoutConfigs());
-    if (!(container_->GetLayoutConfigs().IsFullQuirksMode() &&
-          container_display != DisplayType::kFlex) &&
-        child->IsFixedOrAbsolute()) {
-      absolute_or_fixed_items_.push_back(child);
-      continue;
-    } else if (child_style->GetPosition() == PositionType::kSticky) {
-      sticky_items.push_back(child);
-    }
-
-    inflow_items_.push_back(child);
-
-    if (child_style->GetOrder()) need_order = true;
   }
+
   if (need_order) {
     std::stable_sort(inflow_items_.begin(), inflow_items_.end(),
                      [](LayoutObject* obj1, LayoutObject* obj2) -> bool {
@@ -116,6 +93,51 @@ void LayoutAlgorithm::InitializeChildren(const SLNodeSet* fixed_node_set) {
                               obj2->GetCSSStyle()->GetOrder();
                      });
   }
+}
+
+bool LayoutAlgorithm::CollectAbsoluteDescendants(LayoutObject* item,
+                                                 LayoutObject* layout_parent) {
+  const auto display = item->GetCSSStyle()->GetDisplay(item->GetLayoutConfigs(),
+                                                       item->attr_map());
+  if (display == DisplayType::kNone ||
+      (display != DisplayType::kContents && item->IsNewFixed())) {
+    return false;
+  }
+  bool needs_static_position = false;
+  if (display != DisplayType::kContents) {
+    // A measure callback controls measurement and alignment of its direct
+    // children, including absolute children. Such a child is not collected
+    // here, but can itself establish a containing block for its descendants.
+    const bool platform_child = layout_parent->GetSLMeasureFunc();
+    if (!platform_child &&
+        item->GetCSSStyle()->GetPosition() == PositionType::kAbsolute) {
+      item->SetContainingBlockEstablisher(container_);
+      // Direct children are already queued by CollectLayoutableChildren().
+      if (layout_parent != container_) {
+        absolute_or_fixed_items_.push_back(item);
+      }
+      needs_static_position = layout_parent != container_ &&
+                              position_utils::NeedsStaticPosition(item);
+    } else {
+      // This relationship also records the coordinate parent of platform
+      // children; it does not make the callback an absolute containing block.
+      item->SetContainingBlockEstablisher(layout_parent);
+    }
+    // Stop at the next containing block, including static boxes with effects.
+    if (item->EstablishesAbsoluteContainingBlock()) {
+      return needs_static_position;
+    }
+    layout_parent = item;
+  }
+  for (auto* node = item->FirstChild(); node; node = node->Next()) {
+    // Do not short-circuit: every owned descendant needs its relationship.
+    needs_static_position |= CollectAbsoluteDescendants(
+        static_cast<LayoutObject*>(node), layout_parent);
+  }
+  if (display != DisplayType::kContents) {
+    item->SetNeedsStaticPositionLayout(needs_static_position);
+  }
+  return needs_static_position;
 }
 
 void LayoutAlgorithm::InitializeFixedNode(const SLNodeSet* fixed_node_set) {
@@ -126,10 +148,21 @@ void LayoutAlgorithm::InitializeFixedNode(const SLNodeSet* fixed_node_set) {
     if (!container_->GetLayoutConfigs().IsFullQuirksMode() ||
         container_display == DisplayType::kFlex) {
       for (auto& item : *fixed_node_set) {
-        if (item->GetCSSStyle()->GetDisplay(container_->GetLayoutConfigs(),
-                                            container_->attr_map()) ==
-            DisplayType::kNone) {
+        const auto display = item->GetCSSStyle()->GetDisplay(
+            item->GetLayoutConfigs(), item->attr_map());
+        // An ancestor may reuse its measurement or be another fixed node that
+        // has not been measured yet. Read its display value directly instead
+        // of relying on hidden flags propagated during layout.
+        const bool hidden_by_ancestor =
+            !item->GetLayoutConfigs().IsFixedNodeWithDisplayNoneQuirksMode() &&
+            item->HasDisplayNoneAncestor();
+        if (display == DisplayType::kNone || hidden_by_ancestor) {
           item->LayoutDisplayNone();
+          continue;
+        }
+        // Contents has no fixed box. Its children are collected at its
+        // structural location, not as children of the layout root.
+        if (display == DisplayType::kContents) {
           continue;
         }
 
@@ -142,9 +175,89 @@ void LayoutAlgorithm::InitializeFixedNode(const SLNodeSet* fixed_node_set) {
         }
         item->GetBoxInfo()->InitializeBoxInfo(containing_block, *item,
                                               item->GetLayoutConfigs());
-        absolute_or_fixed_items_.push_back(item);
+        if (!container_->GetSLAlignmentFunc()) {
+          absolute_or_fixed_items_.push_back(item);
+        }
+        item->SetContainingBlockEstablisher(container_);
       }
     }
+  }
+}
+
+void LayoutAlgorithm::HandleDisplayContents(LayoutObject* const item,
+                                            bool& need_order) {
+  item->HideLayoutObject();
+  for (auto* node = item->FirstChild(); node; node = node->Next()) {
+    CollectLayoutableChildren(static_cast<LayoutObject*>(node), need_order);
+  }
+}
+
+void LayoutAlgorithm::CollectLayoutableChildren(LayoutObject* const item,
+                                                bool& need_order) {
+  const DisplayType display_type = item->GetCSSStyle()->GetDisplay(
+      item->GetLayoutConfigs(), item->attr_map());
+  // New fixed boxes are collected by the root layout algorithm.
+  // Do not skip display:contents nodes: they have no box of their own,
+  // and their children must still be collected by the current container.
+  if (display_type != DisplayType::kContents && item->IsNewFixed()) {
+    return;
+  }
+  if (display_type == DisplayType::kNone) {
+    item->LayoutDisplayNone();
+    return;
+  } else if (display_type == DisplayType::kContents) {
+    HandleDisplayContents(item, need_order);
+    return;
+  }
+
+  if (item->GetCSSStyle()->GetPosition() == PositionType::kAbsolute &&
+      container_->DelegatesAbsoluteLayoutToAncestor() &&
+      item->ContainingBlockEstablisher() &&
+      item->ContainingBlockEstablisher() != container_) {
+    if (position_utils::NeedsStaticPosition(item) &&
+        !position_utils::NeedsStaticPositionForAutoWidth(item)) {
+      absolute_items_for_static_position_.push_back(
+          StaticPositionItem{item, std::nullopt});
+    }
+    // The ancestor establishing the containing block initializes box info and
+    // measures the item once its final size is known. This container supplies
+    // only the static position when needed.
+    return;
+  }
+
+  Constraints containing_block = container_constraints_;
+  if (item->IsFixedOrAbsolute() &&
+      !container_->GetLayoutConfigs().IsAbsoluteAndFixedBoxInfoQuirksMode()) {
+    containing_block = position_utils::GetContainingBlockForAbsoluteAndFixed(
+        container_, container_constraints_);
+  }
+
+  item->GetBoxInfo()->InitializeBoxInfo(containing_block, *item,
+                                        item->GetLayoutConfigs());
+
+  if (!(container_->GetLayoutConfigs().IsFullQuirksMode() &&
+        container_->GetCSSStyle()->GetDisplay(container_->GetLayoutConfigs(),
+                                              container_->attr_map()) !=
+            DisplayType::kFlex) &&
+      item->IsFixedOrAbsolute()) {
+    auto* owner = position_utils::GetContainingBlockEstablisherForAbsolute(
+        item, container_);
+    item->SetContainingBlockEstablisher(owner);
+    // A callback owns direct children. Below a platform root there may be
+    // no CSS containing block, so a static parent must still measure locally.
+    if (!container_->GetSLAlignmentFunc() || !owner) {
+      absolute_or_fixed_items_.push_back(item);
+    }
+    return;
+  } else if (item->GetCSSStyle()->GetPosition() == PositionType::kSticky) {
+    sticky_items.push_back(item);
+  }
+
+  inflow_items_.push_back(item);
+  item->SetContainingBlockEstablisher(container_);
+
+  if (item->GetCSSStyle()->GetOrder()) {
+    need_order = true;
   }
 }
 
@@ -197,6 +310,14 @@ void LayoutAlgorithm::AfterResultBorderBoxSize() {}
 
 void LayoutAlgorithm::AlignAbsoluteAndFixedItems() {
   for (LayoutObject* item : absolute_or_fixed_items_) {
+    if (item->GetShouldDisplayNone()) {
+      continue;
+    }
+    if (container_->IsNonDirectAbsoluteDescendant(item)) {
+      // The layout parent supplies both-auto axes independently.
+      position_utils::ResolveAbsoluteInsetsForContainingBlock(item);
+      continue;
+    }
     auto item_initial_position = GetAbsoluteOrFixedItemInitialPosition(item);
 
     std::array<Direction, 2> directions;
@@ -205,6 +326,60 @@ void LayoutAlgorithm::AlignAbsoluteAndFixedItems() {
     position_utils::CalcAbsoluteOrFixedPosition(
         item, container_, container_constraints_, item_initial_position,
         directions);
+  }
+}
+
+void LayoutAlgorithm::MeasureAtStaticPosition(const StaticPositionItem& entry,
+                                              BoundType parent_bound,
+                                              Position position) {
+  if (!entry.measure_constraints) {
+    return;
+  }
+  auto constraints = *entry.measure_constraints;
+  auto& width = constraints[kHorizontal];
+  if (width.Mode() == SLMeasureModeAtMost) {
+    // CSS Position §3.5.1. Resolve the static rectangle in physical
+    // coordinates so RTL and reversed flex axes use the same area edges.
+    if (HorizontalFront() == kRight) {
+      position = position_utils::ReversePosition(position);
+    }
+    const float local_left = parent_bound == BoundType::kContent
+                                 ? container_->GetLayoutPaddingLeft()
+                                 : 0.f;
+    const auto point = position_utils::TranslateLayoutPositionToContainingBlock(
+        entry.item, container_, FloatPoint(local_left, 0));
+    const float left = point.X() - entry.area_left;
+    const float parent_width = container_->GetBoundTypeWidth(parent_bound);
+    // The deferred constraint already excludes margins. Recover the full
+    // positioning area before computing distances to its edges.
+    const float area_width =
+        entry.item->GetOuterWidthFromBorderBoxWidth(width.Size());
+    float available = area_width - left;
+    if (position == Position::kEnd) {
+      available = left + parent_width;
+    } else if (position == Position::kCenter) {
+      // Centered items have equal space on both sides up to the nearer edge.
+      const float center = left + parent_width / 2;
+      available = 2 * std::min(std::abs(center), std::abs(area_width - center));
+    }
+    width = OneSideConstraint::AtMost(std::max(
+        0.f,
+        property_utils::StripMargins(available, *entry.item, kHorizontal)));
+  }
+  entry.item->UpdateMeasure(constraints, true);
+}
+
+void LayoutAlgorithm::AlignAbsoluteItemsForStaticPosition() {
+  for (const auto& entry : absolute_items_for_static_position_) {
+    auto* item = entry.item;
+    const auto position = GetAbsoluteOrFixedItemInitialPosition(item);
+    const auto bound = container_->IsAbsoluteInContentBound()
+                           ? BoundType::kContent
+                           : BoundType::kPadding;
+    MeasureAtStaticPosition(entry, bound, position[kHorizontal]);
+    position_utils::CalcAbsoluteOrFixedPosition(
+        item, container_, container_constraints_, position,
+        {HorizontalFront(), VerticalFront()}, true);
   }
 }
 
@@ -217,18 +392,42 @@ void LayoutAlgorithm::MeasureAbsoluteAndFixed() {
     if (item->GetShouldDisplayNone()) {
       continue;
     }
-    const Constraints containing_block =
-        position_utils::GetContainingBlockForAbsoluteAndFixed(
-            container_, container_constraints_);
-    // when containing block is formed, resolve box info that contains
-    // percentage
+    auto* deferred = MeasureAbsoluteOrFixedItem(
+        item, position_utils::GetContainingBlockForAbsoluteAndFixed(
+                  container_, container_constraints_));
+    if (deferred && container_->IsAbsoluteInContentBound()) {
+      deferred->area_left = container_->GetLayoutPaddingLeft();
+    }
+  }
+}
+
+LayoutAlgorithm::StaticPositionItem*
+LayoutAlgorithm::MeasureAbsoluteOrFixedItem(
+    LayoutObject* item, const Constraints& containing_block) {
+  // Descendants skipped local initialization. Direct children only need
+  // percentages resolved against the final positioning area.
+  const bool descendant = container_->IsNonDirectAbsoluteDescendant(item);
+  if (descendant) {
+    item->GetBoxInfo()->InitializeBoxInfo(containing_block, *item,
+                                          item->GetLayoutConfigs());
+  } else {
     item->GetBoxInfo()->ResolveBoxInfoForAbsoluteAndFixed(
         containing_block, *item, item->GetLayoutConfigs());
-    Constraints item_size_mode =
-        position_utils::GetAbsoluteOrFixedItemSizeAndMode(item, container_,
-                                                          containing_block);
-    item->UpdateMeasure(item_size_mode, true);
   }
+  Constraints item_size_mode =
+      position_utils::GetAbsoluteOrFixedItemSizeAndMode(item, container_,
+                                                        containing_block);
+  if (descendant && position_utils::NeedsStaticPositionForAutoWidth(item)) {
+    if (auto* provider = item->StaticPositionProvider()) {
+      // Keep percentage bases (including a selected grid area) with the
+      // owner. Only the available width depends on the layout parent's offset.
+      auto& pending = provider->absolute_items_for_static_position_;
+      pending.push_back(StaticPositionItem{item, item_size_mode});
+      return &pending.back();
+    }
+  }
+  item->UpdateMeasure(item_size_mode, true);
+  return nullptr;
 }
 
 void LayoutAlgorithm::HandleRelativePosition() {
@@ -247,10 +446,19 @@ void LayoutAlgorithm::HandleRelativePosition() {
 }
 
 void LayoutAlgorithm::ItemsUpdateAlignment() {
-  for (LayoutObject* item : inflow_items_) {
-    item->UpdateAlignment();
+  // An alignment callback has already aligned its flow children.
+  if (!container_->GetSLAlignmentFunc()) {
+    for (LayoutObject* item : inflow_items_) {
+      item->UpdateAlignment();
+    }
   }
+  // A static descendant can supply the available width during its alignment.
+  // Resolve trailing insets only once the final wrapped height is known.
+  AlignAbsoluteAndFixedItems();
   for (LayoutObject* item : absolute_or_fixed_items_) {
+    if (item->GetShouldDisplayNone()) {
+      continue;
+    }
     item->UpdateAlignment();
   }
 
@@ -264,11 +472,17 @@ void LayoutAlgorithm::Alignment() {
   // unnecessary measurement
   MeasureAbsoluteAndFixed();
 
-  AlignInFlowItems();
-
-  AlignAbsoluteAndFixedItems();
-
-  HandleRelativePosition();
+  if (auto alignment_func = container_->GetSLAlignmentFunc()) {
+    alignment_func(container_->GetContext());
+    // Without a CSS containing block the callback also owns both axes.
+    if (!container_->EstablishesAbsoluteContainingBlock()) {
+      return;
+    }
+  } else {
+    AlignInFlowItems();
+    AlignAbsoluteItemsForStaticPosition();
+    HandleRelativePosition();
+  }
 
   ItemsUpdateAlignment();
 }

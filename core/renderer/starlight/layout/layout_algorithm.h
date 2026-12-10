@@ -37,6 +37,9 @@ class LayoutAlgorithm : public DirectionSelector {
                   const SLNodeSet* fixed_node_set = nullptr);
   virtual void InitializeWithCompose(const ComposeConstraints& constraints);
   virtual void UpdateWithCompose(const ComposeConstraints& constraints);
+  void HandleDisplayContents(LayoutObject* const item, bool& need_order);
+  void CollectLayoutableChildren(LayoutObject* const item, bool& need_order);
+
   FloatSize SizeDetermination();
   virtual void Alignment();
 
@@ -48,6 +51,9 @@ class LayoutAlgorithm : public DirectionSelector {
                                      const LayoutUnit& percent_base);
 
   const NLength& GapStyle(Dimension dimension) const;
+
+  LayoutItems& GetInflowItems() { return inflow_items_; }
+  bool HasPositionedItems() const { return !absolute_or_fixed_items_.empty(); }
 
  protected:
   virtual void Reset(){};
@@ -62,6 +68,18 @@ class LayoutAlgorithm : public DirectionSelector {
 
   // Absolute | Fixed
   virtual void MeasureAbsoluteAndFixed();
+  struct StaticPositionItem {
+    LayoutObject* item;
+    // Only auto widths whose insets are both auto need deferred measurement.
+    std::optional<Constraints> measure_constraints;
+    float area_left = 0.f;  // Physical left in the owner's padding box.
+  };
+  // Only a deferred measurement needs the positioning area's physical origin.
+  StaticPositionItem* MeasureAbsoluteOrFixedItem(
+      LayoutObject* item, const Constraints& containing_block);
+  void MeasureAtStaticPosition(const StaticPositionItem& entry,
+                               BoundType parent_bound, Position position);
+  virtual void AlignAbsoluteItemsForStaticPosition();
 
   virtual void AlignInFlowItems() = 0;
 
@@ -79,7 +97,12 @@ class LayoutAlgorithm : public DirectionSelector {
   std::optional<ComposeConstraints> compose_constraints_;
 
   LayoutItems sticky_items;
+  // All absolute/fixed boxes measured and aligned by this containing block,
+  // including absolute descendants crossing static boxes or measure callbacks.
   LayoutItems absolute_or_fixed_items_;
+  // The owner passes its resolved constraints when the static position is
+  // needed for auto sizing. Other items arrive here already measured.
+  base::InlineVector<StaticPositionItem, 1> absolute_items_for_static_position_;
   LayoutItems inflow_items_;
 
  private:
@@ -93,6 +116,8 @@ class LayoutAlgorithm : public DirectionSelector {
   void ItemsUpdateAlignment();
 
   void InitializeChildren(const SLNodeSet* fixed_node_set = nullptr);
+  bool CollectAbsoluteDescendants(LayoutObject* item,
+                                  LayoutObject* layout_parent);
   void InitializeFixedNode(const SLNodeSet* fixed_node_set = nullptr);
 };
 }  // namespace starlight

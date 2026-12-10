@@ -78,6 +78,31 @@ class LayoutObject : public ContainerNode {
   inline bool IsFixed() const {
     return css_style_->GetPosition() == PositionType::kFixed;
   }
+  bool IsStatic() const {
+    return css_style_->GetPosition() == PositionType::kStatic;
+  }
+  // Layout-in-Element supplies the effect of non-layout styles on absolute
+  // descendants. Returns whether the node's containing block role changed.
+  bool SetHasAbsoluteContainingBlockEffect(bool value);
+  bool EstablishesAbsoluteContainingBlock() const;
+  // Check structural ancestors' display values, not containing blocks or
+  // transient layout flags. A contents wrapper does not stop the search.
+  bool HasDisplayNoneAncestor() const;
+  // Measure callbacks do not establish absolute containing blocks. Their
+  // direct children are platform-positioned but may establish their own CBs.
+  bool ShouldCollectAbsoluteDescendants() const;
+  // Boxes that do not establish a containing block leave the queue with an
+  // ancestor.
+  bool DelegatesAbsoluteLayoutToAncestor() const;
+  // Directness is based on the box tree: display: contents wrappers are
+  // skipped.
+  bool IsNonDirectAbsoluteDescendant(const LayoutObject* item) const;
+  // The layout parent provides the static position unless a callback does.
+  LayoutAlgorithm* StaticPositionProvider() const;
+  bool NeedsStaticPositionLayout() const;
+  void SetNeedsStaticPositionLayout(bool value) {
+    needs_static_position_layout_ = value;
+  }
   inline bool IsFixedOrAbsolute() const {
     return css_style_->GetPosition() == PositionType::kFixed ||
            css_style_->GetPosition() == PositionType::kAbsolute;
@@ -161,15 +186,17 @@ class LayoutObject : public ContainerNode {
   // current constraint.
   bool CanReuseLayoutWithSameSizeAsGivenConstraint(bool is_horizontal) const;
 
+  // Pixel-aligned border-box offset in the containing block's border
+  // coordinates.
   const LayoutResultForRendering& GetLayoutResult() const {
     return layout_result_;
   }
   bool IsList() const { return is_list_; }
 
-  // Position is with respect to top-left of parent's padding bound by default
+  // Position is relative to the containing block's padding origin. The legacy
+  // "ParentPaddingBound" names do not imply the structural parent.
   void SetBorderBoundTopFromParentPaddingBound(float top);
   void SetBorderBoundLeftFromParentPaddingBound(float left);
-  // Position is with respect to top-left of parent's padding bound by default
   void SetBorderBoundWidth(float width);
   void SetBorderBoundHeight(float height);
   void SetBaseline(float baseline);
@@ -186,6 +213,14 @@ class LayoutObject : public ContainerNode {
   const LayoutObject* ParentLayoutObject() const {
     return static_cast<const LayoutObject*>(parent_);
   }
+  LayoutObject* ContainingBlockEstablisher() {
+    return containing_block_establisher_;
+  }
+  const LayoutObject* ContainingBlockEstablisher() const {
+    return containing_block_establisher_;
+  }
+  void SetContainingBlockEstablisher(LayoutObject* establisher);
+
   inline float GetBorderBoundWidth() const { return offset_width_; }
   inline float GetBorderBoundHeight() const { return offset_height_; }
   // If not have/calculate baseline, return border bound height
@@ -221,6 +256,14 @@ class LayoutObject : public ContainerNode {
                         BoundType container_bound_type) const;
   float GetBoundLeftFrom(const LayoutObject* container, BoundType bound_type,
                          BoundType container_bound_type) const;
+
+  // Convert a local bound offset to a border-box offset from the supplied
+  // container's padding origin, without changing this node or its reference
+  // frame. Callers must translate between containers separately.
+  float CalcBorderBoundOffsetFrom(const LayoutObject* container, float value,
+                                  BoundType bound_type,
+                                  BoundType container_bound_type,
+                                  Dimension dimension) const;
 
   // Set the top/left offset of requested bound from specified container bound.
   // param container: the specified container.
@@ -293,6 +336,10 @@ class LayoutObject : public ContainerNode {
       const ComposeConstraints& constraints, bool final_measure);
   virtual void UpdateAlignment();
   void LayoutDisplayNone();
+
+  // Resets this node's layout size and position to zero and marks it as hidden
+  // for rendering.
+  void HideLayoutObject();
   std::vector<double> GetBoxModel();
 
   inline float pos_left() const { return pos_left_; }
@@ -331,17 +378,20 @@ class LayoutObject : public ContainerNode {
   }
 
  protected:
+  void InvalidateAncestorLinks() override;
   void MarkDirtyWithoutResetCache();
   void MarkHasNewLayout();
   void MarkDirtyInternal(bool request_layout, bool force = false);
   bool SetNewLayoutResult(LayoutResultForRendering new_result);
-  void HideLayoutObject();
   void UpdateSize(float width, float height);
   void RoundToPixelGrid(const float container_absolute_left,
                         const float container_absolute_top,
                         const float container_rounded_left,
                         const float container_rounded_top,
-                        bool ancestors_have_new_layout);
+                        bool ancestors_have_new_layout,
+                        bool ancestors_display_none = false);
+  LayoutObject* UpdateContainingBlockForPlatform();
+  bool IsAbsoluteLayoutManagedByContainingBlock() const;
 
   void UpdateMeasureWithMeasureFunc(const Constraints& constraints,
                                     bool final_measure);
@@ -368,6 +418,9 @@ class LayoutObject : public ContainerNode {
   SLComposeMeasureFunc compose_measure_func_ = nullptr;
   std::shared_ptr<const ComposeLayoutModifiers> layout_modifiers_;
   bool compose_layout_ = false;
+  bool has_absolute_containing_block_effect_ = false;
+  // Persists with layout_result_ across MarkUpdated().
+  bool layout_result_has_no_box_ = false;
   SLRequestLayoutFunc request_layout_func_ = nullptr;
   SLAlignmentFunc alignment_func_ = nullptr;
   SLCanReuseLayoutWithSameSizeAsGivenConstraintFunc can_reuse_layout_func_ =
@@ -376,6 +429,7 @@ class LayoutObject : public ContainerNode {
   void* context_ = nullptr;
   LayoutAlgorithm* algorithm_ = nullptr;
   LayoutObject* root_node_ = nullptr;
+  LayoutObject* containing_block_establisher_ = nullptr;
   LayoutEventHandler* event_handler_ = nullptr;
   LayoutComputedStyle* css_style_;
 
@@ -383,13 +437,17 @@ class LayoutObject : public ContainerNode {
   base::Position measured_position_;
   mutable DimensionValue<std::optional<bool>> cached_can_reuse_layout_result_;
   LayoutResultForRendering layout_result_;
+  // Border origins refreshed top-down during rounding. An absolute descendant
+  // can reference these across intervening static or boxless nodes.
+  FloatPoint absolute_position_;
+  FloatPoint rounded_absolute_position_;
 
   AttributesMap attr_map_;
   CacheManager cache_manager_;
 
   bool is_dirty_ = false;
   bool current_node_has_new_layout_ = false;
-  bool is_layout_occurred = false;
+  bool is_layout_occurred_ = false;
   bool current_node_should_display_none_ = false;
 
   bool final_measure_ = false;
@@ -398,7 +456,12 @@ class LayoutObject : public ContainerNode {
   bool has_explicit_direction_style_ = false;
 
   bool inflow_sub_tree_in_sync_with_last_measurement_ = false;
+  // Recomputed by the containing block's ownership scan, not a persistent
+  // membership cache. Only auto-position paths need their local algorithms.
+  bool needs_static_position_layout_ = false;
+  bool has_crossing_containing_block_links_ = false;
 
+  // Unrounded border-box origin relative to the containing block's padding box.
   float offset_top_ = 0;
   float offset_left_ = 0;
   float offset_width_ = 0;
@@ -412,6 +475,8 @@ class LayoutObject : public ContainerNode {
   float pos_bottom_ = 0;
 
  private:
+  void ResetAncestorLinkState();
+
   // Applies the modifier chain to the border box. Margin-box inputs also
   // initialize the box model and resolve native size hints.
   ComposeConstraints ApplyComposeLayoutModifiers(ComposeConstraints bounds,

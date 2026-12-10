@@ -4445,9 +4445,35 @@ void Element::SetComposeLayoutModifiers(
   MarkLayoutDirty();
 }
 
+bool Element::UpdateAbsoluteContainingBlockEffect() {
+  if (!sl_node_ || IsComposeLayout()) {
+    return false;
+  }
+  auto *style = computed_css_style();
+  const auto &transform = style->GetTransformData();
+  const auto &filter = style->GetFilterData();
+  const auto &perspective = style->GetPerspectiveData();
+  // A computed 'none' may still have an allocated value.
+  const bool has_transform =
+      transform &&
+      std::any_of(transform->begin(), transform->end(), [](const auto &op) {
+        return op.type != starlight::TransformType::kNone;
+      });
+  const bool has_effect =
+      has_transform ||
+      (filter && filter->type != starlight::FilterType::kNone) ||
+      (perspective && !perspective->length_.IsAuto());
+  if (!sl_node_->SetHasAbsoluteContainingBlockEffect(has_effect)) {
+    return false;
+  }
+  RequestLayout();
+  return true;
+}
+
 void Element::UpdateLayoutNodeByBundle() {
   if (EnableLayoutInElementMode()) {
     EnsureSLNode();
+    UpdateAbsoluteContainingBlockEffect();
     // Modifier layout is resolved by Compose measurement, which is only
     // available when layout runs in Element mode.
     sl_node_->SetComposeLayoutModifiers(layout_modifiers_);
