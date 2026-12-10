@@ -50,7 +50,8 @@ public enum LynxEnvKey {
   INIT_DISPLAY_METRICS_IN_ENV("init_display_metrics_in_env"),
   // Internal-only Lynx settings key. Do not mention graphics backend details in the key.
   SETUP_CANVAS_SURFACE_EARLIER("setup_canvas_surface_earlier"),
-  ENABLE_FLATTEN_IMAGE_ATTACH_FIX("enable_flatten_image_attach_fix");
+  ENABLE_FLATTEN_IMAGE_ATTACH_FIX("enable_flatten_image_attach_fix"),
+  ENABLE_ASYNC_VSYNC_REFRESH_RATE("enable_async_vsync_refresh_rate");
 
   private final String description;
 
