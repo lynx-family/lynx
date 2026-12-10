@@ -39,13 +39,25 @@ bool MessageLoopImpl::PostTask(base::closure task, fml::TimePoint target_time,
   // TODO(zhengsenyao): Uncomment DCHECK code when DCHECK available.
   // DCHECK(task != nullptr);
   if (terminated_) {
-    // If the message loop has already been terminated, PostTask should destruct
-    // |task| synchronously within this function.
     return false;
   }
-  task_queue_->RegisterTask(internal_queue_id_, std::move(task), target_time,
-                            task_source_grade, instant_task_hint);
-  return true;
+  return task_queue_->TryRegisterTask(internal_queue_id_, std::move(task),
+                                      target_time, task_source_grade,
+                                      instant_task_hint);
+}
+
+bool MessageLoopImpl::PostRunnerCleanup(TaskQueueId id) {
+  if (terminated_) {
+    return false;
+  }
+  return task_queue_->TryRegisterTask(
+      internal_queue_id_,
+      [loop = fml::Ref(this), id] {
+        loop->UnBind(id);
+        loop->task_queue_->DisposeTasks(id);
+        loop->task_queue_->DisposeQueue(id, loop->internal_queue_id_);
+      },
+      fml::TimePoint::Now(), TaskSourceGrade::kEmergency, false, id);
 }
 
 void MessageLoopImpl::AddTaskObserver(intptr_t key, base::closure callback) {
@@ -101,6 +113,12 @@ void MessageLoopImpl::DoRun() {
 void MessageLoopImpl::DoTerminate() {
   terminated_ = true;
   Terminate();
+}
+
+void MessageLoopImpl::OnThreadExit() {
+  // A host-driven thread need not enter Run(). Retire only its internal inbox;
+  // Terminate() would also stop the host's platform loop.
+  task_queue_->CloseInternalQueue(internal_queue_id_);
 }
 
 void MessageLoopImpl::FlushTasks(FlushType type) {
