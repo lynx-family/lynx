@@ -9,7 +9,7 @@
       "kind": "keyframe",
       "property": "opacity",
       "valueType": "float",
-      "supportsPerKeyframeTiming": false,
+      "supportsPerKeyframeTiming": true,
       "timingFunctions": [
         "linear",
         "ease",
@@ -25,7 +25,7 @@
       "kind": "keyframe",
       "property": "transform",
       "valueType": "transform",
-      "supportsPerKeyframeTiming": false,
+      "supportsPerKeyframeTiming": true,
       "timingFunctions": [
         "linear",
         "ease",

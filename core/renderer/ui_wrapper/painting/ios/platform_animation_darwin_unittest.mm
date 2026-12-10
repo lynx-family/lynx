@@ -46,18 +46,32 @@ gfx::PlatformAnimationCommand OpacityCommand(uint32_t generation = 1, long durat
   return command;
 }
 
-gfx::PlatformAnimationCommand TransformCommand(const gfx::TransformOperations& from,
-                                               const gfx::TransformOperations& to) {
+gfx::PlatformAnimationCommand TransformCommand(
+    const gfx::TransformOperations& from, const gfx::TransformOperations& to,
+    std::unique_ptr<gfx::TimingFunction> startTiming = nullptr) {
   auto command = OpacityCommand();
   auto& property = command.properties.front();
   property.property = gfx::AnimationPropertyType::kTransform;
   property.keyframes.clear();
   for (int i = 0; i < 2; ++i) {
-    auto keyframe = gfx::TransformKeyframe::Create(lynx::fml::TimeDelta::FromSeconds(i));
+    auto keyframe = gfx::TransformKeyframe::Create(lynx::fml::TimeDelta::FromSeconds(i),
+                                                   std::move(startTiming));
     keyframe->SetResolvedValue(i == 0 ? from : to);
     property.keyframes.push_back(std::move(keyframe));
   }
   return command;
+}
+
+gfx::TransformOperations RotateX(float degrees) {
+  gfx::TransformOperations operations;
+  operations.AppendRotate(gfx::TransformOperation::kRotateX, degrees);
+  return operations;
+}
+
+CGPoint ControlPoint(CAMediaTimingFunction* timing, NSUInteger index) {
+  float values[2] = {};
+  [timing getControlPointAtIndex:index values:values];
+  return CGPointMake(values[0], values[1]);
 }
 
 void Apply(LynxUI* ui, gfx::PlatformAnimationCommand command) {
@@ -169,6 +183,58 @@ id HasElapsedTime(NSTimeInterval elapsedTime) {
     [expectation fulfill];
   });
   [self waitForExpectations:@[ expectation ] timeout:1];
+}
+
+- (void)testKeyframeTimingFollowsTrackAndDirection {
+  using Direction = gfx::AnimationDirectionType;
+  using Ease = gfx::CubicBezierTimingFunction::EaseType;
+  for (auto direction : {Direction::kNormal, Direction::kReverse, Direction::kAlternate,
+                         Direction::kAlternateReverse}) {
+    const bool reverse =
+        direction == Direction::kReverse || direction == Direction::kAlternateReverse;
+    auto command = OpacityCommand(1, 10000, 2);
+    command.animation_data.direction = direction;
+    auto opacity = gfx::FloatKeyframe::Create(
+        lynx::fml::TimeDelta::Zero(), gfx::CubicBezierTimingFunction::CreatePreset(Ease::EASE_IN));
+    opacity->SetValue(0.2f);
+    command.properties.front().keyframes.front() = std::move(opacity);
+
+    auto transform = TransformCommand({}, RotateX(90),
+                                      gfx::CubicBezierTimingFunction::Create(0.2, 0.1, 0.4, 0.8));
+    auto& property = transform.properties.front();
+    auto middle = gfx::TransformKeyframe::Create(lynx::fml::TimeDelta::FromMilliseconds(250));
+    middle->SetResolvedValue(RotateX(30));
+    property.keyframes.insert(property.keyframes.begin() + 1, std::move(middle));
+    command.properties.push_back(std::move(property));
+    Apply(self.ui, std::move(command));
+
+    CAKeyframeAnimation* alpha = [self animationForKeyPath:@"opacity"];
+    XCTAssertEqual(alpha.timingFunctions.count, 0u);
+    XCTAssertEqualWithAccuracy(ControlPoint(alpha.timingFunction, 2).x, reverse ? 0.58 : 1.0, 1e-6);
+    for (NSString* key in @[ @"transform", @"transform.rotation.x" ]) {
+      CAKeyframeAnimation* track = [self animationForKeyPath:key];
+      XCTAssertEqual(track.autoreverses, direction == Direction::kAlternate ||
+                                             direction == Direction::kAlternateReverse);
+      XCTAssertEqualObjects(track.keyTimes, (@[ @0, @(reverse ? 0.75 : 0.25), @1 ]));
+      XCTAssertEqual(track.timingFunctions.count, 2u);
+      CAMediaTimingFunction* curvedSegment =
+          reverse ? track.timingFunctions.lastObject : track.timingFunctions.firstObject;
+      const CGPoint control = ControlPoint(curvedSegment, 1);
+      XCTAssertEqualWithAccuracy(control.x, reverse ? 0.6 : 0.2, 1e-6);
+      XCTAssertEqualWithAccuracy(control.y, reverse ? 0.2 : 0.1, 1e-6);
+    }
+    [self.ui.animationManager endAllAnimation];
+  }
+}
+
+- (void)testSingleIntervalEasesTheEntireSubdividedRotationTrack {
+  Apply(self.ui, TransformCommand({}, RotateX(360),
+                                  gfx::CubicBezierTimingFunction::CreatePreset(
+                                      gfx::CubicBezierTimingFunction::EaseType::EASE_IN)));
+  CAKeyframeAnimation* track = [self animationForKeyPath:@"transform.rotation.x"];
+  XCTAssertGreaterThan(track.keyTimes.count, 2u);
+  XCTAssertEqual(track.timingFunctions.count, 0u);
+  XCTAssertEqualWithAccuracy(ControlPoint(track.timingFunction, 1).x, 0.42, 1e-6);
 }
 
 - (void)testPausedHandoffUsesLogicalTimeAndDetachPreservesStyle {

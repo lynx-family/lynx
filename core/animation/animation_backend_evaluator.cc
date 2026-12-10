@@ -5,6 +5,7 @@
 #include "core/animation/animation_backend_evaluator.h"
 
 #include <algorithm>
+#include <cmath>
 
 #include "gfx/animation/timing_function.h"
 
@@ -187,17 +188,21 @@ bool IsTransformOperationSupported(
   }
 }
 
+struct KeyframeRotation {
+  int axes{0};
+  double degrees{0.0};
+};
+
 bool IsTransformValueSupported(
     const gfx::Keyframe* keyframe,
     const gfx::AnimationPropertyCapability& capability, bool is_ios,
-    TransitionRotation* rotation) {
+    TransitionRotation* rotation, KeyframeRotation& keyframe_rotation) {
   using TransformOperation = gfx::TransformOperation;
   const auto* transform_keyframe =
       static_cast<const gfx::TransformKeyframe*>(keyframe);
   if (!transform_keyframe->HasResolvedValue()) {
     return false;
   }
-  int endpoint_rotation_axes = 0;
   int endpoint_scale_count = 0;
   for (const auto& operation :
        transform_keyframe->ResolvedValue().GetOperations()) {
@@ -205,11 +210,14 @@ bool IsTransformValueSupported(
       return false;
     }
     const auto axis = operation.type & TransitionRotation::kAllAxes;
-    if ((is_ios && (endpoint_rotation_axes & axis)) ||
-        (rotation && endpoint_rotation_axes && axis)) {
+    if ((is_ios && (keyframe_rotation.axes & axis)) ||
+        (rotation && keyframe_rotation.axes && axis)) {
       return false;
     }
-    endpoint_rotation_axes |= axis;
+    if (axis) {
+      keyframe_rotation.axes |= axis;
+      keyframe_rotation.degrees = operation.rotate.degree;
+    }
     if (!rotation) {
       continue;
     }
@@ -264,15 +272,42 @@ AnimationBackendResult EvaluateAnimationBackend(
   AnimationBackendResult result{true, AnimationFallbackReason::kNone};
   const bool single_interval = request.keyframes.size() == 2;
   const bool is_ios = capabilities.backend == gfx::AnimationBackendType::kIOS;
+  const bool ios_keyframe =
+      is_ios && request.kind == gfx::AnimationKind::kKeyframe;
+  const bool uses_segment_timing =
+      request.kind == gfx::AnimationKind::kKeyframe &&
+      property_capability->supports_per_keyframe_timing;
   auto* rotation = is_ios && request.kind == gfx::AnimationKind::kTransition
                        ? &result.transition_rotation
                        : nullptr;
+  KeyframeRotation previous_rotation;
+  bool has_subdivided_rotation = false;
+  bool has_nonlinear_timing = false;
   for (size_t index = 0; index < request.keyframes.size(); ++index) {
     const auto* keyframe = request.keyframes[index];
-    if (value_type == gfx::KeyframeValueType::kTransform &&
-        !IsTransformValueSupported(keyframe, *property_capability, is_ios,
-                                   rotation)) {
-      return Unsupported(AnimationFallbackReason::kUnsupportedValue);
+    if (value_type == gfx::KeyframeValueType::kTransform) {
+      KeyframeRotation keyframe_rotation;
+      if (!IsTransformValueSupported(keyframe, *property_capability, is_ios,
+                                     rotation, keyframe_rotation)) {
+        return Unsupported(AnimationFallbackReason::kUnsupportedValue);
+      }
+      // Independent iOS axis tracks lose the declared rotation order.
+      if (ios_keyframe) {
+        const int interval_axes =
+            previous_rotation.axes | keyframe_rotation.axes;
+        if ((interval_axes & (interval_axes - 1)) != 0) {
+          return Unsupported(AnimationFallbackReason::kUnsupportedValue);
+        }
+        if (uses_segment_timing && !single_interval && index > 0 &&
+            interval_axes != 0) {
+          // Match the rotation subdivision in LynxKeyframeAnimator.
+          constexpr double kPi = 3.14159265358979323846;
+          const double from = previous_rotation.degrees * kPi / 180.0;
+          const double to = keyframe_rotation.degrees * kPi / 180.0;
+          has_subdivided_rotation |= std::abs(to - from) > 3.0;
+        }
+        previous_rotation = keyframe_rotation;
+      }
     }
     // The builder resolves CSS timing for each outgoing interval. The last
     // frame has no outgoing interval, but its value still needs checking.
@@ -284,20 +319,20 @@ AnimationBackendResult EvaluateAnimationBackend(
                                    property_capability->timing_functions)) {
       return Unsupported(AnimationFallbackReason::kUnsupportedTimingFunction);
     }
-    if (single_interval) {
-      // A single interval can use the platform's effect-wide timing, including
-      // an explicit keyframe override. The adapter receives this resolved
-      // value.
+    const bool nonlinear =
+        timing.timing_func != gfx::TimingFunctionType::kLinear;
+    if (uses_segment_timing) {
+      has_nonlinear_timing |= nonlinear;
+    } else if (single_interval) {
       result.platform_timing = timing;
-    } else if (timing.timing_func != gfx::TimingFunctionType::kLinear &&
-               !property_capability->supports_per_keyframe_timing) {
-      // Equal non-linear functions still restart at every CSS interval. A
-      // single effect-wide function cannot generally reproduce those
-      // boundaries.
-      // TODO: Enable this only when the backend preserves interval timing,
-      // including synthesized transform rotation frames and reverse playback.
+    } else if (nonlinear) {
       return Unsupported(AnimationFallbackReason::kUnsupportedTimingFunction);
     }
+  }
+  // A single interval can ease its entire track, including inserted samples.
+  // Multiple intervals need each native segment to match a CSS interval.
+  if (!single_interval && has_subdivided_rotation && has_nonlinear_timing) {
+    return Unsupported(AnimationFallbackReason::kUnsupportedTimingFunction);
   }
   if (rotation && rotation->axes) {
     const auto& from =

@@ -65,6 +65,11 @@ static NSTimeInterval GetActiveDuration(LynxAnimationInfo* info) {
 @end
 
 #pragma mark - LynxKeyframeParsedData
+@interface LynxKeyframeParsedData ()
+@property(nonatomic, copy, nullable)
+    NSDictionary<NSString*, NSArray<CAMediaTimingFunction*>*>* timingFunctionsByKeyPath;
+@end
+
 @implementation LynxKeyframeParsedData
 - (instancetype)init {
   _keyframeValues = [[NSMutableDictionary alloc] init];
@@ -232,8 +237,11 @@ static const CATransform3D kEmptyCATransform3D = {0};
   if (parsedKeyframes == nil) {
     return;
   }
+  NSDictionary* oldTiming = _keyframeParsedData.timingFunctionsByKeyPath;
+  NSDictionary* newTiming = parsedKeyframes.timingFunctionsByKeyPath;
   BOOL sameValues = [_keyframeParsedData.keyframeValues isEqual:parsedKeyframes.keyframeValues] &&
-                    [_keyframeParsedData.keyframeTimes isEqual:parsedKeyframes.keyframeTimes];
+                    [_keyframeParsedData.keyframeTimes isEqual:parsedKeyframes.keyframeTimes] &&
+                    (oldTiming == newTiming || [oldTiming isEqualToDictionary:newTiming]);
   _typedKeyframesProvider = [provider copy];
   _platformAnimationGeneration = generation;
   _keyframeParsedData = parsedKeyframes;
@@ -1210,7 +1218,14 @@ static void AppendRotationKeyframe(LynxKeyframeParsedData* parsedData, NSString*
   for (NSString* key in sortedKeys) {
     CAKeyframeAnimation* animator = [CAKeyframeAnimation animationWithKeyPath:key];
     animator.duration = info.duration;
-    animator.timingFunction = info.timingFunction;
+    NSArray<CAMediaTimingFunction*>* timingFunctions =
+        _keyframeParsedData.timingFunctionsByKeyPath[key];
+    // A single CSS interval can cover several native rotation samples.
+    animator.timingFunction =
+        timingFunctions.count == 1 ? timingFunctions.firstObject : info.timingFunction;
+    if (timingFunctions.count > 1) {
+      animator.timingFunctions = timingFunctions;
+    }
     animator.repeatCount =
         ([LynxAnimationInfo isDirectionAlternate:info] ? (info.iterationCount / 2)
                                                        : info.iterationCount);
