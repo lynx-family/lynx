@@ -9,6 +9,7 @@ import android.graphics.Rect;
 import android.os.Build;
 import android.text.Layout;
 import android.util.DisplayMetrics;
+import android.util.SparseIntArray;
 import android.view.Display;
 import android.view.MotionEvent;
 import android.view.WindowManager;
@@ -90,6 +91,14 @@ public final class PaintingContext implements IPaintingContext {
   private long mNativePaintingContextPtr = 0;
   private long mTextra = 0;
   private ConcurrentHashMap<Integer, Page> mTextraPages = new ConcurrentHashMap<>();
+
+  // UpdateLayoutPatching can be re-entered: applying a layout may synchronously dispatch a
+  // layoutchange event, a main-thread handler may then mutate the element tree, and the layout
+  // pass it triggers is flushed before the outer patching finishes. The fields below let the outer
+  // call skip the entries that a re-entrant call has already replaced with a newer layout.
+  private int mLayoutPatchingDepth;
+  private int mLayoutPatchingSerial;
+  private final SparseIntArray mReentrantLayoutPatchingSerials = new SparseIntArray();
 
   public PaintingContext(LynxUIOwner uiOwner, int threadStrategy) {
     mUIOwner = uiOwner;
@@ -886,6 +895,22 @@ public final class PaintingContext implements IPaintingContext {
   @CalledByNative
   public void UpdateLayoutPatching(
       int[] signs, int[] ints, float[] bounds, float[] stickies, int[] nodeIndex) {
+    final int serial = ++mLayoutPatchingSerial;
+    final boolean isReentrant = mLayoutPatchingDepth > 0;
+    mLayoutPatchingDepth++;
+    try {
+      updateLayoutPatchingInternal(signs, ints, bounds, stickies, nodeIndex, serial, isReentrant);
+    } finally {
+      mLayoutPatchingDepth--;
+      if (mLayoutPatchingDepth == 0) {
+        mLayoutPatchingSerial = 0;
+        mReentrantLayoutPatchingSerials.clear();
+      }
+    }
+  }
+
+  private void updateLayoutPatchingInternal(int[] signs, int[] ints, float[] bounds,
+      float[] stickies, int[] nodeIndex, int serial, boolean isReentrant) {
     final int size = IntValueIndex.SIZE; // the step of the for loop
     final int length = signs.length; // the count of patching
     int bIndex = 0;
@@ -904,6 +929,14 @@ public final class PaintingContext implements IPaintingContext {
         sticky = new float[STICKY_INFO_COUNT];
         System.arraycopy(stickies, sIndex * STICKY_INFO_COUNT, sticky, 0, STICKY_INFO_COUNT);
         sIndex++;
+      }
+      if (mReentrantLayoutPatchingSerials.get(signs[i]) > serial) {
+        // A re-entrant call started after this one and already applied a newer layout to this
+        // node, so this entry is stale.
+        continue;
+      }
+      if (isReentrant) {
+        mReentrantLayoutPatchingSerials.put(signs[i], serial);
       }
       setLayoutData(signs[i], ints[i * size + IntValueIndex.LEFT],
           ints[i * size + IntValueIndex.TOP], ints[i * size + IntValueIndex.WIDTH],
