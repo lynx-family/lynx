@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <initializer_list>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -278,8 +279,9 @@ TEST(AnimationBackendEvaluatorTest, IOSChecksTransformAxes) {
   cases[0].end.AppendRotate(gfx::TransformOperation::kRotateX, 90.0f);
   cases[1].start.AppendScale(1.0f, 1.0f);
   cases[1].end.AppendScale(1.0f, 2.0f);
-  cases[2].start.AppendSkew(0.0f, 0.0f);
+  cases[2].start.AppendSkew(0.0f, 20.0f);
   cases[2].end.AppendSkew(0.0f, 20.0f);
+  cases[2].end.AppendTranslate({10.f}, {}, {});
 
   for (auto& test : cases) {
     SCOPED_TRACE(test.name);
@@ -300,11 +302,47 @@ TEST(AnimationBackendEvaluatorTest, IOSChecksTransformAxes) {
   }
 }
 
-TEST(AnimationBackendEvaluatorTest, IOSTransitionsRequireRotationOrder) {
+using Ops = gfx::TransformOperations;
+
+AnimationBackendResult RouteTransform(
+    std::initializer_list<Ops> values,
+    gfx::AnimationKind kind = gfx::AnimationKind::kKeyframe) {
+  std::vector<std::unique_ptr<gfx::Keyframe>> frames;
+  for (const auto& value : values) {
+    const double offset =
+        static_cast<double>(frames.size()) / (values.size() - 1);
+    auto frame = gfx::TransformKeyframe::Create(
+        fml::TimeDelta::FromSecondsF(offset),
+        gfx::CubicBezierTimingFunction::CreatePreset(
+            gfx::CubicBezierTimingFunction::EaseType::EASE_IN_OUT));
+    frame->SetResolvedValue(value);
+    frames.push_back(std::move(frame));
+  }
+  auto request = MakeRequest(frames, gfx::AnimationPropertyType::kTransform);
+  request.kind = kind;
+  return EvaluateAnimationBackend(request,
+                                  gfx::GetIOSAnimationBackendCapabilities());
+}
+
+TEST(AnimationBackendEvaluatorTest, IOSChecksRotationPerInterval) {
+  Ops x, y, shift;
+  x.AppendRotate(gfx::TransformOperation::kRotateX, 90);
+  y.AppendRotate(gfx::TransformOperation::kRotateY, 90);
+  shift.AppendTranslate({}, {100.f}, {});
+  EXPECT_TRUE(RouteTransform({x, {}, y}).CanRun());
+  EXPECT_FALSE(RouteTransform({x, y, {}}).CanRun());
+  EXPECT_FALSE(RouteTransform({x, shift, {}}).CanRun());
+  EXPECT_FALSE(RouteTransform({{}, shift, x}).CanRun());
+  y.Append(x.GetOperations().front());
+  EXPECT_FALSE(RouteTransform({{}, y, {}}).CanRun());
+}
+
+TEST(AnimationBackendEvaluatorTest, IOSRequiresMatchingRotationOrder) {
   gfx::TransformOperations end;
   end.AppendRotate(gfx::TransformOperation::kRotateZ, 720);
   end.AppendTranslate({}, {}, {100, gfx::LengthUnit::kNumber});
   auto keyframes = MakeTransformKeyframes({}, end);
+  EXPECT_TRUE(RouteTransform({{}, end}).CanRun());
   auto request = MakeRequest(keyframes, gfx::AnimationPropertyType::kTransform);
   const auto& capabilities = gfx::GetIOSAnimationBackendCapabilities();
   request.kind = gfx::AnimationKind::kTransition;
@@ -317,6 +355,7 @@ TEST(AnimationBackendEvaluatorTest, IOSTransitionsRequireRotationOrder) {
   gfx::TransformOperations start;
   start.Append(zero_rotation);
   start.Append(translate_z);
+  EXPECT_TRUE(RouteTransform({start, end}).CanRun());
   static_cast<gfx::TransformKeyframe&>(*keyframes.front())
       .SetResolvedValue(std::move(start));
   EXPECT_TRUE(EvaluateAnimationBackend(request, capabilities).CanRun());
@@ -334,26 +373,82 @@ TEST(AnimationBackendEvaluatorTest, IOSTransitionsRequireRotationOrder) {
     EXPECT_EQ(EvaluateAnimationBackend(request, capabilities).fallback_reason,
               AnimationFallbackReason::kUnsupportedValue);
     request.kind = gfx::AnimationKind::kKeyframe;
-    EXPECT_EQ(EvaluateAnimationBackend(request, capabilities).CanRun(),
-              first.type != second.type);
+    EXPECT_FALSE(EvaluateAnimationBackend(request, capabilities).CanRun());
     request.kind = gfx::AnimationKind::kTransition;
   }
 }
 
-TEST(AnimationBackendEvaluatorTest, IOSTransitionsWithRepeatedScaleStayInCore) {
+// Both endpoints have the same matrix component, but the midpoint differs.
+gfx::Matrix44 CoreMidpoint(const Ops& from, const Ops& to) {
+  EXPECT_EQ(RouteTransform({from, to, from}).fallback_reason,
+            AnimationFallbackReason::kUnsupportedValue);
+  EXPECT_FALSE(
+      RouteTransform({from, to}, gfx::AnimationKind::kTransition).CanRun());
+  return to.Blend(from, 0.5f, 0, 0).ApplyRemaining(0, 0, 0);
+}
+
+TEST(AnimationBackendEvaluatorTest, IOSRepeatedScaleStaysInCore) {
   gfx::TransformOperations start;
   start.AppendScale(0.5f, 0.5f);
   start.AppendScale(2.f, 2.f);
   gfx::TransformOperations end;
   end.AppendScale(2.f, 2.f);
   end.AppendScale(0.5f, 0.5f);
-  auto keyframes = MakeTransformKeyframes(std::move(start), std::move(end));
-  auto request = MakeRequest(keyframes, gfx::AnimationPropertyType::kTransform);
-  const auto& capabilities = gfx::GetIOSAnimationBackendCapabilities();
-  EXPECT_TRUE(EvaluateAnimationBackend(request, capabilities).CanRun());
-  request.kind = gfx::AnimationKind::kTransition;
-  EXPECT_EQ(EvaluateAnimationBackend(request, capabilities).fallback_reason,
-            AnimationFallbackReason::kUnsupportedValue);
+  EXPECT_FLOAT_EQ(CoreMidpoint(start, end).rc(0, 0), 1.5625f);
+}
+
+TEST(AnimationBackendEvaluatorTest, IOSChangingSkewStaysInCore) {
+  gfx::TransformOperations edge, middle;
+  edge.AppendSkew(0, 0);
+  edge.AppendSkew(45, 0);
+  middle.AppendSkew(45, 0);
+  middle.AppendSkew(0, 0);
+  // The midpoint shear is 2 * tan(22.5 degrees). Both endpoints have shear 1.
+  EXPECT_NEAR(CoreMidpoint(edge, middle).rc(0, 1), 0.828427f, 1e-5f);
+}
+
+TEST(AnimationBackendEvaluatorTest, IOSMixedMatrixStaysInCore) {
+  for (auto type :
+       {gfx::TransformOperation::kMatrix, gfx::TransformOperation::kMatrix3d}) {
+    auto make = [type](float scale) {
+      gfx::TransformOperations ops;
+      ops.AppendScale(scale, 1);
+      auto matrix = gfx::TransformOperation::Matrix{}.matrix_data;
+      matrix[0] = 1 / scale;
+      ops.AppendMatrix(type, matrix);
+      return ops;
+    };
+    EXPECT_FLOAT_EQ(CoreMidpoint(make(2), make(0.5f)).rc(0, 0), 1.5625f);
+  }
+}
+
+TEST(AnimationBackendEvaluatorTest, IOSChecksScaledTranslationPerInterval) {
+  auto scaled = [](float scale, float x) {
+    Ops ops;
+    ops.AppendScale(scale, 1);
+    ops.AppendTranslate({x}, {}, {});
+    return ops;
+  };
+  const auto start = scaled(2, 50), end = scaled(4, 25);
+  EXPECT_FLOAT_EQ(CoreMidpoint(start, end).rc(0, 3), 112.5f);
+  EXPECT_TRUE(RouteTransform({start, scaled(2, 25), end}).CanRun());
+  Ops reversed;
+  reversed.AppendTranslate({50.f}, {}, {});
+  reversed.AppendScale(2, 1);
+  EXPECT_TRUE(RouteTransform({{}, reversed, {}}).CanRun());
+}
+
+TEST(AnimationBackendEvaluatorTest, IOSFixedSkewCouplesScaleAndTranslation) {
+  auto make = [](float scale, float y) {
+    Ops ops;
+    ops.AppendScale(scale, 1);
+    ops.AppendSkew(45, 0);
+    ops.AppendTranslate({}, {y}, {});
+    return ops;
+  };
+  const auto start = make(2, 50);
+  EXPECT_FLOAT_EQ(CoreMidpoint(start, make(4, 25)).rc(0, 3), 112.5f);
+  EXPECT_TRUE(RouteTransform({start, make(2, 25)}).CanRun());
 }
 
 TEST(AnimationBackendEvaluatorTest, IOSChecksMatrixDimensionCapability) {
@@ -371,13 +466,12 @@ TEST(AnimationBackendEvaluatorTest, IOSChecksMatrixDimensionCapability) {
   auto capabilities = MakeIOSCapabilities();
   auto* transform = FindTransformCapability(capabilities);
   ASSERT_NE(transform, nullptr);
+  auto request = MakeRequest(keyframes, gfx::AnimationPropertyType::kTransform);
+  EXPECT_TRUE(EvaluateAnimationBackend(request, capabilities).CanRun());
   transform->transform.matrix_dimensions = gfx::kTransformMatrix2D;
 
-  const auto result = EvaluateAnimationBackend(
-      MakeRequest(keyframes, gfx::AnimationPropertyType::kTransform),
-      capabilities);
-
-  EXPECT_EQ(result.fallback_reason, AnimationFallbackReason::kUnsupportedValue);
+  EXPECT_EQ(EvaluateAnimationBackend(request, capabilities).fallback_reason,
+            AnimationFallbackReason::kUnsupportedValue);
 }
 
 TEST(AnimationBackendEvaluatorTest, IOSRejectsStepsTiming) {
@@ -448,8 +542,7 @@ TEST(AnimationBackendEvaluatorTest, IOSIgnoresUnusedLastKeyframeTiming) {
           .CanRun());
 }
 
-TEST(AnimationBackendEvaluatorTest,
-     IdenticalNonlinearSegmentTimingStillFallsBack) {
+TEST(AnimationBackendEvaluatorTest, IOSRoutesNonlinearOpacitySegments) {
   std::vector<std::unique_ptr<gfx::Keyframe>> keyframes;
   for (double offset : {0.0, 0.5, 1.0}) {
     auto frame = gfx::FloatKeyframe::Create(
@@ -459,18 +552,29 @@ TEST(AnimationBackendEvaluatorTest,
     frame->SetValue(offset);
     keyframes.push_back(std::move(frame));
   }
-  EXPECT_EQ(
-      EvaluateAnimationBackend(MakeRequest(keyframes), MakeIOSCapabilities())
-          .fallback_reason,
-      AnimationFallbackReason::kUnsupportedTimingFunction);
+  auto capabilities = MakeIOSCapabilities();
+  auto request = MakeRequest(keyframes);
+  EXPECT_TRUE(EvaluateAnimationBackend(request, capabilities).CanRun());
+  capabilities.properties.front().supports_per_keyframe_timing = false;
+  EXPECT_EQ(EvaluateAnimationBackend(request, capabilities).fallback_reason,
+            AnimationFallbackReason::kUnsupportedTimingFunction);
 }
 
-TEST(AnimationBackendEvaluatorTest, IOSRejectsNonlinearTimingOnLaterSegment) {
+TEST(AnimationBackendEvaluatorTest, IOSKeyframesPreserveRotationSegmentTiming) {
+  gfx::TransformOperations middle, end;
+  middle.AppendRotate(gfx::TransformOperation::kRotateX, 90.f);
+  end.AppendRotate(gfx::TransformOperation::kRotateX, 360.f);
+  EXPECT_EQ(RouteTransform({{}, middle, end}).fallback_reason,
+            AnimationFallbackReason::kUnsupportedTimingFunction);
+  EXPECT_TRUE(RouteTransform({{}, end}).CanRun());
+  EXPECT_TRUE(RouteTransform({{}, middle, middle}).CanRun());
+}
+
+TEST(AnimationBackendEvaluatorTest, IOSRejectsStepsTimingOnLaterSegment) {
   auto keyframes = MakeOpacityKeyframes();
   auto middle = gfx::FloatKeyframe::Create(
       fml::TimeDelta::FromSecondsF(0.5),
-      gfx::CubicBezierTimingFunction::CreatePreset(
-          gfx::CubicBezierTimingFunction::EaseType::EASE_IN));
+      gfx::StepsTimingFunction::Create(2, gfx::StepsType::kEnd));
   middle->SetValue(0.5f);
   keyframes.insert(keyframes.begin() + 1, std::move(middle));
   EXPECT_EQ(

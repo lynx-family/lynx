@@ -16,6 +16,14 @@ NS_ASSUME_NONNULL_BEGIN
                                    z:(LynxPlatformLength*)z;
 @end
 
+/** @cond */
+@interface LynxKeyframeParsedData ()
+@property(nonatomic, strong, nullable, direct)
+    NSMutableDictionary<NSString*, NSArray<CAMediaTimingFunction*>*>* timingFunctionsByKeyPath;
+@end
+// cspell:ignore endcond
+/** @endcond */
+
 typedef LynxKeyframeParsedData* _Nullable (^LynxTypedKeyframesProvider)(LynxUI* ui);
 
 // The blocks bridge the logical animation without exposing C++ to .m files.

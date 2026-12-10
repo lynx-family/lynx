@@ -29,13 +29,17 @@ struct TransitionRotation {
   int axes{0};
   int compatible_axes{kAllAxes};
 
+  TransitionRotation CombinedWith(const TransitionRotation& other) const {
+    return {axes | other.axes, compatible_axes & other.compatible_axes};
+  }
+
   bool CanSplit() const { return (axes & compatible_axes) == axes; }
 };
 
 struct AnimationBackendResult {
   bool can_run{false};
   AnimationFallbackReason fallback_reason{AnimationFallbackReason::kNone};
-  // The equivalent effect timing for a backend without segment timing.
+  // A single interval on a single property can use effect-wide timing.
   gfx::TimingFunctionData platform_timing;
   TransitionRotation transition_rotation;
 
@@ -50,6 +54,7 @@ struct AnimationBackendRequest {
   // resolved; a null timing function means linear.
   base::Vector<const gfx::Keyframe*> keyframes;
   bool has_dynamic_dependencies{false};
+  bool has_multiple_properties{false};
   // Only bound events constrain routing; unobserved events need no delivery.
   gfx::AnimationEventCapabilityMask required_events{0};
 };

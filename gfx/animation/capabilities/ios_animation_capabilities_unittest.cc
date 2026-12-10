@@ -53,7 +53,7 @@ TEST(IOSAnimationCapabilitiesTest, DeclaresNormalizedTimingFunctions) {
       KeyframeValueType::kFloat);
 
   ASSERT_NE(opacity, nullptr);
-  EXPECT_FALSE(opacity->supports_per_keyframe_timing);
+  EXPECT_TRUE(opacity->supports_per_keyframe_timing);
   EXPECT_EQ(opacity->timing_functions,
             kTimingFunctionLinear | kTimingFunctionCubicBezier);
 }
@@ -66,6 +66,8 @@ TEST(IOSAnimationCapabilitiesTest, DeclaresDetailedTransformFeatures) {
         kind, AnimationPropertyType::kTransform, KeyframeValueType::kTransform);
 
     ASSERT_NE(transform, nullptr);
+    EXPECT_EQ(transform->supports_per_keyframe_timing,
+              kind == AnimationKind::kKeyframe);
     EXPECT_EQ(transform->transform.translate_x_units, kAllTransformUnits);
     EXPECT_EQ(transform->transform.translate_y_units, kAllTransformUnits);
     EXPECT_EQ(transform->transform.translate_z_units, kTransformUnitNumber);
