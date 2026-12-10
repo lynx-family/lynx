@@ -4,8 +4,10 @@
 #ifndef CORE_RUNTIME_LEPUS_HEAP_H_
 #define CORE_RUNTIME_LEPUS_HEAP_H_
 
+#include <utility>
 #include <vector>
 
+#include "core/runtime/lepus/function.h"
 #include "core/runtime/lepus/op_code.h"
 #include "core/runtime/lepus/restricted_value.h"
 
@@ -26,7 +28,11 @@ class Heap {
 struct Frame {
   RestrictedValue* register_;
 
-  RestrictedValue* function_;
+  // The closure being executed, null for C function frames and the top frame.
+  // The register that held the callee stays writable by bytecode while the
+  // frame is live, so the frame owns the closure validated at call time instead
+  // of pointing back to that register.
+  fml::RefPtr<Closure> closure_;
 
   RestrictedValue* return_;
 
@@ -43,18 +49,17 @@ struct Frame {
 
   Frame()
       : register_(nullptr),
-        function_(nullptr),
         return_(nullptr),
         instruction_(nullptr),
         end_(nullptr),
         prev_frame_(nullptr),
         current_pc_(0) {}
 
-  Frame(RestrictedValue* reg, RestrictedValue* function, RestrictedValue* ret,
-        const Instruction* ins, const Instruction* end, Frame* prev_frame,
-        int current_pc)
+  Frame(RestrictedValue* reg, fml::RefPtr<Closure> closure,
+        RestrictedValue* ret, const Instruction* ins, const Instruction* end,
+        Frame* prev_frame, int current_pc)
       : register_(reg),
-        function_(function),
+        closure_(std::move(closure)),
         return_(ret),
         instruction_(ins),
         end_(end),
