@@ -52,7 +52,12 @@ class TaskQueueEntry {
 
   TaskQueueId created_for;
 
+  // Only an internal inbox with deferred runner cleanup needs this set.
+  std::unique_ptr<std::set<TaskQueueId>> pending_disposals;
   bool is_aligned_with_vsync_ = false;
+  bool inbox_closed = false;
+  bool disposal_claimed = false;
+  bool was_merged = false;
 
   bool IsAlignedWithVSync() const { return is_aligned_with_vsync_; }
 
@@ -164,6 +169,18 @@ class BASE_EXPORT MessageLoopTaskQueues {
   bool IsTaskQueueAlignedWithVSync(TaskQueueId queue_id);
 
  private:
+  friend class MessageLoopImpl;
+
+  bool TryRegisterTask(TaskQueueId queue_id, base::closure&& task,
+                       fml::TimePoint target_time, TaskSourceGrade grade,
+                       bool instant_task_hint,
+                       TaskQueueId retiring = _kUnmerged);
+  void RegisterTaskUnlocked(TaskQueueEntry& entry, base::closure&& task,
+                            fml::TimePoint target_time, TaskSourceGrade grade,
+                            bool instant_task_hint);
+  void CloseInternalQueue(TaskQueueId internal);
+  void DisposeQueue(TaskQueueId queue_id, TaskQueueId inbox);
+
   class MergedQueuesRunner;
 
   friend base::NoDestructor<MessageLoopTaskQueues>;

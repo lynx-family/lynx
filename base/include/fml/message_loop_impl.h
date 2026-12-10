@@ -103,6 +103,10 @@ class BASE_EXPORT MessageLoopImpl
   std::vector<TaskQueueId> vsync_aligned_task_queue_ids_;
 
  private:
+  friend class TaskRunner;
+  bool PostRunnerCleanup(TaskQueueId id);
+  void OnThreadExit();
+
   void WakeUpByVSync(fml::TimePoint time_point);
 
   bool WaitForVSyncTimeOut();

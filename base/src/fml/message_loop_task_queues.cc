@@ -50,11 +50,19 @@ MessageLoopTaskQueues::MessageLoopTaskQueues()
 MessageLoopTaskQueues::~MessageLoopTaskQueues() = default;
 
 void MessageLoopTaskQueues::Dispose(TaskQueueId queue_id) {
+  DisposeQueue(queue_id, _kUnmerged);
+}
+
+void MessageLoopTaskQueues::DisposeQueue(TaskQueueId queue_id,
+                                         TaskQueueId inbox) {
   // Destroy entries after releasing queue_mutex_ because observer/task-source
   // teardown may re-enter MessageLoopTaskQueues via RegisterTask().
   std::vector<std::unique_ptr<TaskQueueEntry>> entries_to_dispose;
   {
     std::lock_guard guard(queue_mutex_);
+    if (inbox != _kUnmerged) {
+      queue_entries_.at(inbox)->pending_disposals->erase(queue_id);
+    }
     auto subsumed_set = std::move(queue_entries_.at(queue_id)->owner_of);
     entries_to_dispose.reserve(subsumed_set.size() + 1);
     // Preserve the old teardown order: destroy subsumed queues before the
@@ -97,22 +105,108 @@ void MessageLoopTaskQueues::RegisterTask(TaskQueueId queue_id,
                                          fml::TaskSourceGrade task_source_grade,
                                          bool instant_task_hint) {
   std::lock_guard guard(queue_mutex_);
+  RegisterTaskUnlocked(*queue_entries_.at(queue_id), std::move(task),
+                       target_time, task_source_grade, instant_task_hint);
+}
+
+namespace {
+bool MayDispatchElsewhere(const TaskQueueEntry& entry) {
+  // Even after unmerge, the previous consumer may still be notifying an
+  // observer from its dispatch snapshot.
+  return entry.subsumed_by != _kUnmerged || !entry.owner_of.empty() ||
+         (entry.was_merged && !entry.task_observers.empty());
+}
+}  // namespace
+
+void MessageLoopTaskQueues::CloseInternalQueue(TaskQueueId internal) {
+  TaskSource::PendingTasks pending;
+  std::vector<TaskQueueId> disposals;
+  {
+    std::lock_guard guard(queue_mutex_);
+    auto& inbox = *queue_entries_.at(internal);
+    // A previously merged inbox can have a callback in flight on another loop.
+    if (inbox.was_merged) {
+      return;
+    }
+    if (inbox.pending_disposals) {
+      for (auto id : *inbox.pending_disposals) {
+        auto it = queue_entries_.find(id);
+        if (it == queue_entries_.end()) {
+          continue;
+        }
+        if (MayDispatchElsewhere(*it->second)) {
+          return;  // Keep the existing deferred disposal and merge lifetime.
+        }
+        disposals.push_back(id);
+      }
+      for (auto id : disposals) {
+        queue_entries_.at(id)->disposal_claimed = true;
+      }
+      inbox.pending_disposals.reset();
+    }
+    inbox.inbox_closed = true;
+    pending = inbox.task_source->TakePendingTasks();
+  }
+  // Only these runners have already been destroyed. Their cleanup callbacks
+  // were discarded with the inbox. Never flush a retained runner's queue.
+  for (auto id : disposals) {
+    DisposeTasks(id);
+    Dispose(id);
+  }
+}
+
+bool MessageLoopTaskQueues::TryRegisterTask(TaskQueueId queue_id,
+                                            base::closure&& task,
+                                            fml::TimePoint target_time,
+                                            TaskSourceGrade task_source_grade,
+                                            bool instant_task_hint,
+                                            TaskQueueId retiring) {
+  std::lock_guard guard(queue_mutex_);
+  auto& inbox = *queue_entries_.at(queue_id);
+  const bool closed = inbox.inbox_closed && !inbox.was_merged;
+  // A retained runner may have joined a live owner after its thread exited.
+  // Preserve deferred disposal while that owner can still use the queue.
+  if (retiring != _kUnmerged) {
+    auto it = queue_entries_.find(retiring);
+    if (it == queue_entries_.end()) {
+      return true;  // A merged owner has already disposed this queue.
+    }
+    auto& runner = *it->second;
+    if (closed && !MayDispatchElsewhere(runner)) {
+      runner.disposal_claimed = true;
+      return false;
+    }
+    if (!inbox.pending_disposals) {
+      inbox.pending_disposals = std::make_unique<std::set<TaskQueueId>>();
+    }
+    inbox.pending_disposals->insert(retiring);
+  } else if (closed) {
+    return false;
+  }
+  RegisterTaskUnlocked(inbox, std::move(task), target_time, task_source_grade,
+                       instant_task_hint);
+  return true;
+}
+
+void MessageLoopTaskQueues::RegisterTaskUnlocked(
+    TaskQueueEntry& entry, base::closure&& task, fml::TimePoint target_time,
+    TaskSourceGrade task_source_grade, bool instant_task_hint) {
   size_t order = order_++;
-  const auto& queue_entry = queue_entries_.at(queue_id);
-  queue_entry->task_source->RegisterTask(
+  entry.task_source->RegisterTask(
       {order, std::move(task), target_time, task_source_grade});
+  const auto queue_id = entry.created_for;
   TaskQueueId loop_to_wake = queue_id;
-  if (queue_entry->subsumed_by != _kUnmerged) {
-    loop_to_wake = queue_entry->subsumed_by;
+  if (entry.subsumed_by != _kUnmerged) {
+    loop_to_wake = entry.subsumed_by;
   }
   if (loop_to_wake == queue_id) {
     // A task was just added to queue_id, no need to check
     // HasPendingTasksUnlocked(loop_to_wake)
     if (instant_task_hint) {
       // WakeUp immediately using 0 time point.
-      WakeUpUnlocked(*queue_entry, fml::TimePoint());
+      WakeUpUnlocked(entry, fml::TimePoint());
     } else {
-      WakeUpUnlocked(*queue_entry, GetNextWakeTimeUnlocked(loop_to_wake));
+      WakeUpUnlocked(entry, GetNextWakeTimeUnlocked(loop_to_wake));
     }
   } else if (HasPendingTasksUnlocked(loop_to_wake)) {
     WakeUpUnlocked(loop_to_wake, GetNextWakeTimeUnlocked(loop_to_wake));
@@ -319,6 +413,9 @@ bool MessageLoopTaskQueues::Merge(TaskQueueId owner, TaskQueueId subsumed) {
   std::lock_guard guard(queue_mutex_);
   auto& owner_entry = queue_entries_.at(owner);
   auto& subsumed_entry = queue_entries_.at(subsumed);
+  if (owner_entry->disposal_claimed || subsumed_entry->disposal_claimed) {
+    return false;
+  }
   auto& subsumed_set = owner_entry->owner_of;
   if (subsumed_set.find(subsumed) != subsumed_set.end()) {
     return true;
@@ -359,6 +456,7 @@ bool MessageLoopTaskQueues::Merge(TaskQueueId owner, TaskQueueId subsumed) {
   // All checking is OK, set merged state.
   owner_entry->owner_of.insert(subsumed);
   subsumed_entry->subsumed_by = owner;
+  owner_entry->was_merged = subsumed_entry->was_merged = true;
 
   if (HasPendingTasksUnlocked(owner)) {
     WakeUpUnlocked(owner, GetNextWakeTimeUnlocked(owner));
