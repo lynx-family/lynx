@@ -836,8 +836,9 @@ TEST_F(DevToolMediatorTest, BoxModelDomCommandsRunOnTASMThreadCase) {
       devtool::MockReceiver::GetInstance().received_message_.second, res));
   EXPECT_EQ(res["id"], 51);
 
-  message["id"] = 52;
-  devtool_mediator_->GetComputedStyleForNode(message_sender_, message);
+  devtool_mediator_->GetComputedStyleForNode(
+      std::make_shared<devtool::CDPResponder>(message_sender_, 52),
+      message["params"]);
   FlushTasmTasks();
   ASSERT_TRUE(reader.parse(
       devtool::MockReceiver::GetInstance().received_message_.second, res));

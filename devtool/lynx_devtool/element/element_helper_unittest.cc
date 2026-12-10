@@ -1186,7 +1186,7 @@ TEST_F(ElementHelperTest, SetStyleTextsTest) {
 }
 
 TEST_F(ElementHelperTest,
-       GetInlineStyleOfNodeExcludesMatchedSelectorVariables) {
+       GetInlineStylesForNodeExcludesMatchedSelectorVariables) {
   // Regression test for the DevTool Styles panel showing wrong / struck-through
   // CSS variable values. Variables resolved from matched selector rules (e.g.
   // .light { --doubao-color: red }) live in css_variables_map(), and the var()
@@ -1214,9 +1214,11 @@ TEST_F(ElementHelperTest,
 
   lynx::devtool::ElementInspector::InitForInspector(
       std::make_tuple(element.get()));
+  element->MarkAttached();
 
-  Json::Value inline_style =
-      lynx::devtool::ElementHelper::GetInlineStyleOfNode(element.get());
+  const auto result = ElementHelper::GetInlineStylesForNode(element.get());
+  ASSERT_FALSE(result.isMember("error"));
+  const auto& inline_style = result["inlineStyle"];
 
   bool found_inline_brand = false;
   bool found_doubao = false;
