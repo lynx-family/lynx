@@ -93,6 +93,9 @@ class ListChildrenHelper {
       const std::function<bool(const ItemHolder*)>& func) const;
   void UpdateOnScreenChildren(ListOrientationHelper* orientation_helper,
                               float content_offset);
+  void UpdateOnScreenChildren(ListOrientationHelper* orientation_helper,
+                              float content_offset,
+                              const ItemHolderSet& candidates);
   void UpdateInStickyChildren(ListOrientationHelper* orientation_helper,
                               float content_offset, float content_size,
                               float sticky_offset);

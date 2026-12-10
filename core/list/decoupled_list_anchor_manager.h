@@ -5,6 +5,8 @@
 #ifndef CORE_LIST_DECOUPLED_LIST_ANCHOR_MANAGER_H_
 #define CORE_LIST_DECOUPLED_LIST_ANCHOR_MANAGER_H_
 
+#include <vector>
+
 #include "base/include/vector.h"
 #include "core/list/decoupled_list_adapter.h"
 #include "core/list/decoupled_list_children_helper.h"
@@ -106,6 +108,9 @@ class ListAnchorManager {
   void MarkScrolledInitialScrollIndex();
   void RetrieveAnchorInfoBeforeLayout(AnchorInfo& anchor_info,
                                       int finishing_binding_index);
+  void RetrieveAnchorInfoBeforeLayoutForCircular(
+      AnchorInfo& anchor_info, int finishing_binding_index,
+      const std::vector<ItemHolder*>& visible_holders);
   void AdjustAnchorInfoAfterLayout(AnchorInfo& anchor_info);
   void UpdateDiffAnchorReference();
   bool IsValidInitialScrollIndex() const;
@@ -122,6 +127,17 @@ class ListAnchorManager {
   void AdjustContentOffsetWithAnchor(AnchorInfo& anchor_info,
                                      float content_offset);
   const ScrollingInfo& scrolling_info() const { return scrolling_info_; }
+  /*
+   * Check for a pending initial position or non-smooth scroll target. The
+   * initial index must be in bounds. A scroll target is pending whenever an
+   * index is set and smooth scrolling is disabled. For example, this returns
+   * true even for a non-smooth scroll to index 12 in a list of 10 items.
+   * The anchor lookup determines whether a holder exists for that index.
+   */
+  bool has_pending_target() const {
+    return IsValidInitialScrollIndex() ||
+           scrolling_info_.IsValidNonSmoothScrollTarget();
+  }
 
  private:
   void FindAnchor(AnchorInfo& anchor_info, bool from_begin,
@@ -130,8 +146,23 @@ class ListAnchorManager {
   bool FindAnchorFromPendingData(AnchorInfo& anchor_info);
   void FindAnchorFromChildren(AnchorInfo& anchor_info,
                               int finishing_binding_index);
+  void FindAnchorFromChildrenForCircular(
+      AnchorInfo& anchor_info, int finishing_binding_index,
+      const std::vector<ItemHolder*>& visible_holders);
   base::InlineVector<ItemHolder*, kAnchorCandidateSize> GetAnchorCandidates(
       int finishing_binding_index, bool from_end);
+  base::InlineVector<ItemHolder*, kAnchorCandidateSize>
+  GetAnchorCandidatesForCircular(
+      int finishing_binding_index, bool from_end,
+      const std::vector<ItemHolder*>& visible_holders);
+  // Return true to stop scanning. After recording a fallback, return false
+  // to keep looking for a higher-priority item.
+  bool UpdateAnchorCandidates(ItemHolder* item_holder,
+                              int finishing_binding_index,
+                              ItemHolder*& no_dirty_item_holder,
+                              ItemHolder*& updated_item_holder,
+                              ItemHolder*& binding_item_holder,
+                              ItemHolder*& finishing_binding_item_holder);
   void UpdateAnchorWithItemHolder(AnchorInfo& anchor_info,
                                   ItemHolder* item_holder);
   void AdjustAnchorAlignment(AnchorInfo& anchor_info);

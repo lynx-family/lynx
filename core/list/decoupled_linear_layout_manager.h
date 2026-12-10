@@ -83,6 +83,22 @@ class LinearLayoutManager : public ListLayoutManager {
   void LayoutInvalidItemHolder(int first_invalid_index) override;
   float GetTargetContentSize() override;
   void PreloadSection() override;
+
+  virtual void OnLayoutBefore(LayoutState& layout_state) {}
+  virtual void OnScrollBefore() {}
+  virtual void FillWithAnchor(LayoutState& layout_state,
+                              const ListAnchorManager::AnchorInfo& anchor_info);
+  // Return true only if anchor_info holds a valid anchor for FillWithAnchor.
+  // Return false to stop processing the current scroll update.
+  virtual bool InitScrollAnchor(ListAnchorManager::AnchorInfo& anchor_info);
+  virtual void UpdateOnScreenChildren() {
+    list_children_helper_->UpdateOnScreenChildren(
+        list_orientation_helper_.get(), content_offset_);
+  }
+  virtual bool Preload(LayoutState& layout_state);
+  virtual void HandleLayoutOrScrollResult(LayoutState& layout_state,
+                                          bool is_layout);
+  virtual void PreloadSectionOnNextFrame();
   // Render and layout one ItemHolder, GridLayoutManager overrides this function
   // to render column-count ItemHolders or a full-span ItemHolder.
   virtual void LayoutChunk(LayoutChunkResult& result, LayoutState& layout_state,
@@ -102,6 +118,20 @@ class LinearLayoutManager : public ListLayoutManager {
       LayoutDirection layout_direction);
   virtual int GetTargetIndexForPreloadBuffer(int start_index,
                                              LayoutDirection layout_direction);
+  // Fill the available space along the main axis. Subclasses use LayoutChunk
+  // to decide what to lay out and when to stop.
+  void Fill(LayoutState& layout_state);
+  // If max_chunk_count is negative, preload through the target index.
+  // Otherwise, preload up to max_chunk_count chunks, allowing indices to
+  // wrap around. A count of 0 skips preloading.
+  void PreloadInternal(LayoutState& layout_state, int target_index,
+                       bool preload_section = false, int max_chunk_count = -1);
+  // Reuse the position calculation for a single item. Circular layouts can
+  // skip recording the animation's starting position when moving a holder.
+  void LayoutSingleItemHolder(ItemHolder* item_holder,
+                              const LayoutState& layout_state, float consumed,
+                              bool update_animation = true);
+
 #if ENABLE_TRACE_PERFETTO
   void UpdateTraceDebugInfo(TraceEvent* event) const override;
 #endif
@@ -111,25 +141,18 @@ class LinearLayoutManager : public ListLayoutManager {
                                 LayoutState& layout_state);
   void OnLayoutAfter(LayoutState& layout_state);
   void OnScrollAfter(LayoutState& layout_state, float original_offset);
-  void FillWithAnchor(LayoutState& layout_state,
-                      const ListAnchorManager::AnchorInfo& anchor_info);
-  void Fill(LayoutState& layout_state);
   bool HasMore(int current_index, float remaining) const;
-  bool HasMore(const LayoutState& layout_state, int target_index) const;
+  bool HasMore(const LayoutState& layout_state, int target_index,
+               int remaining_chunk_count) const;
   void UpdateScrollAnchorInfo(ListAnchorManager::AnchorInfo& anchor_info,
                               const ItemHolderSet& on_screen_children,
                               const float content_offset);
-  void HandleLayoutOrScrollResult(LayoutState& layout_state, bool is_layout);
 
   // Implement preload.
   void HandlePreloadIfNeeded(LayoutState& layout_state,
                              ListAnchorManager::AnchorInfo& anchor_info,
                              bool from_layout);
-  bool Preload(LayoutState& layout_state);
-  void PreloadInternal(LayoutState& layout_state, int target_index,
-                       bool preload_section = false);
   void RecycleOffPreloadItemHolders(bool recycle_to_end, int target_index);
-  void PreloadSectionOnNextFrame();
   void PreloadSection(LayoutState& layout_state);
 };
 
