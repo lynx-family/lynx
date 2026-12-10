@@ -30,6 +30,16 @@ TEST_F(JsonParserTest, lepusValueToJSONString) {
   EXPECT_EQ(ss.str(), "123123123123.000000");
 }
 
+TEST_F(JsonParserTest, PreservesFullObjectKeys) {
+  const auto value =
+      jsonValueTolepusValue(R"({"a":1,"a\u0000b":2,"a\u0000c":3})");
+
+  EXPECT_EQ(3, value.GetLength());
+  EXPECT_EQ(1, value.GetProperty("a").Int64());
+  EXPECT_EQ(2, value.GetProperty(base::String("a\0b", 3)).Int64());
+  EXPECT_EQ(3, value.GetProperty(base::String("a\0c", 3)).Int64());
+}
+
 TEST_F(JsonParserTest, lepusValueToString) {
   Value value;
   value.SetNumber(123123123123.0);
