@@ -400,13 +400,16 @@ were due. Direct destruction without that time uses the destruction timestamp;
 the fallback may include additional due points and omit the mean when those
 points were not observed.
 
-The saved identity includes the page key and engine types. The first
-`OnFirstLoadComplete` queries
-`GetGenericInfoOrExtraParam(instance_id, "page_id")` once on the report thread.
-A nonempty value other than `unknown` takes precedence; otherwise use
-[NormalizeMemoryPageUrl](../../memory_page_key.cc), which preserves the input URL
-in this implementation. Later observations and the end summary do not query
-platform storage again. Same-key instances are still measured separately.
+The saved engine types stay fixed at the anchor. The page key initially uses
+the [URL fallback](../../memory_page_key.cc) if the host `page_id` is empty or
+`unknown`. The first-load observation, subsequent page observations and global
+samples share at most three host lookups per instance, at least 3 seconds
+apart. An earlier observation reuses the cached key without using an attempt.
+Exit may use a remaining attempt after the same interval. The first valid
+ID updates the live key and any unpublished end summary; the last `page_key`
+written to the event supplies the value in the reported dictionary.
+Earlier observations are never reissued. Summary publication needs no lookup
+after instance cleanup, and same-key instances are still measured separately.
 
 ### 6.2 Publication outcomes
 

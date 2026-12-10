@@ -300,8 +300,7 @@ void MemoryMonitor::UpdateMemoryUsage(MemoryRecord&& record, bool force_report,
 
 void MemoryMonitor::ScheduleGraphicsRefresh(fml::TimeDelta delay) {
   graphics_refresh_timer_->Start(delay, [this] {
-    const auto* state = global_->GetInstanceState(instance_id_);
-    if (state && !state->destroyed) {
+    if (global_->GetAliveInstanceState(instance_id_)) {
       base::NotificationCallback::Notify(kUIMemoryRefreshNotification,
                                          instance_id_);
     }
@@ -309,8 +308,8 @@ void MemoryMonitor::ScheduleGraphicsRefresh(fml::TimeDelta delay) {
 }
 
 PageMemoryUsage MemoryMonitor::RefreshMemoryUsage() {
-  auto* state = global_->GetInstanceState(instance_id_);
-  if (!state || state->destroyed) return last_usage_;
+  auto* state = global_->GetAliveInstanceState(instance_id_);
+  if (!state) return last_usage_;
   last_refresh_at_ms_ = MemoryNowMs();
   PageMemoryUsage usage;
   for (const auto& [category, record] : memory_records_) {
@@ -401,8 +400,7 @@ void MemoryMonitor::ReportHighMemoryEvent(const lepus::Value& event) {
 
 #if ENABLE_TRACE_PERFETTO
 void MemoryMonitor::OnTraceBegin() {
-  if (auto* state = global_->GetInstanceState(instance_id_);
-      state && !state->destroyed) {
+  if (auto* state = global_->GetAliveInstanceState(instance_id_)) {
     state->page_metadata_trace_complete = false;
     GlobalMemoryMonitor::TracePageMetadata(instance_id_, *state, "trace_begin");
     // Shorten a pending wait, but let an outstanding UI request finish.
@@ -460,20 +458,26 @@ void MemoryMonitor::AddCommonProps(report::MoveOnlyEvent& event) {
   event.SetProps("lynx_ui_memory_enabled", GetSettings().lynx_ui.enabled != 0);
 }
 
+void MemoryMonitor::UpdateSummaryPageKey(const std::string& page_key) {
+  if (summary_identity_.IsValidInstanceId()) {
+    // Reporters apply properties in order; the last page_key wins.
+    summary_identity_.SetProps("page_key", page_key);
+  }
+}
+
 void MemoryMonitor::OnFirstLoadComplete() {
   // Establish one page-memory anchor. Creation-based residency was already
   // enrolled by GlobalMemoryMonitor and is unaffected by load/reload timing.
   if (!Enable() || instance_id_ < 0 || anchor_at_ms_ >= 0) return;
-  const auto anchor = MemoryNowMs();
-  const auto* state = global_->ResolveInstancePageKey(instance_id_);
-  if (!state || state->destroyed) return;
-  anchor_at_ms_ = anchor;
-  const auto usage = RefreshMemoryUsage();
-  summary_identity_ = BuildIdentityEvent(*state);
-  summary_identity_.SetProps("bts_shared", usage.bts_shared);
+  auto* state = global_->GetAliveInstanceState(instance_id_);
+  if (!state) return;
+  // A standalone runtime can create its controller before the page exists.
+  // Bind before saving the summary so later page-key updates reach it.
+  state->memory_monitor = this;
+  anchor_at_ms_ = MemoryNowMs();
   sample_timer_ = std::make_unique<fml::OneshotTimer>(
       report::EventTrackerPlatformImpl::GetReportTaskRunner());
-  ReportScheduled(0, MemoryNowMs());
+  ReportScheduled(0, anchor_at_ms_);
   next_sample_ = 1;
   ScheduleNext();
 }
@@ -506,7 +510,7 @@ void MemoryMonitor::ObserveEarly(const PageMemoryUsage& usage, int index) {
 }
 
 report::MoveOnlyEvent MemoryMonitor::BuildIdentityEvent(
-    const InstanceState& state) {
+    const InstanceState& state, bool bts_shared) {
   // Identity is shared by scheduled observations and saved early summaries.
   // Group the single-page leaderboard by page_key. Use reporter-resolved host
   // page_id when nonempty, otherwise the platform-defined URL fallback.
@@ -517,8 +521,8 @@ report::MoveOnlyEvent MemoryMonitor::BuildIdentityEvent(
   // Use telemetry wall-clock metadata for date cohorts, allowing for delay.
   //
   // Engine types explain capability differences; unknown/-1 must not be
-  // interpreted as "no engine". End summaries reuse the identity saved at the
-  // anchor, so teardown cannot change which page key/runtime owns the samples.
+  // interpreted as "no engine". End summaries retain the anchor's engine
+  // metadata even when their fallback page key is replaced by a host ID.
   report::MoveOnlyEvent event;
   event.Reserve(64);
   event.SetName("lynxsdk_performance_entry_memory_v2");
@@ -526,6 +530,7 @@ report::MoveOnlyEvent MemoryMonitor::BuildIdentityEvent(
   AddCommonProps(event);
   event.SetProps("page_key", state.page_key);
   event.SetProps("bts_group_id", state.group_id);
+  event.SetProps("bts_shared", bts_shared);
   event.SetProps(
       "mts_context_type",
       state.mts_known ? static_cast<int32_t>(state.mts_context_type) : -1);
@@ -542,7 +547,7 @@ report::MoveOnlyEvent MemoryMonitor::BuildPageEvent(
   // current_page_memory_bytes by page_key. The total is the sum of records
   // available to this page; missing MTS/BTS contributions are intentionally
   // left as a lower value and can be filtered using the runtime fields.
-  auto event = BuildIdentityEvent(state);
+  auto event = BuildIdentityEvent(state, usage.bts_shared);
   event.SetProps("report_kind", "scheduled");
   event.SetProps("scheduled_offset_ms", kPageMemoryOffsetsMs[index]);
   // BTS is either a private heap or this page's tracked slot in a shared
@@ -554,7 +559,6 @@ report::MoveOnlyEvent MemoryMonitor::BuildPageEvent(
   event.SetProps("current_platform_ui_bytes", usage.ui_bytes);
   event.SetProps("current_graphics_bytes", usage.graphics_bytes);
   event.SetProps("current_page_memory_bytes", usage.total_bytes);
-  event.SetProps("bts_shared", usage.bts_shared);
   if (GetSettings().lynx_ui.enabled) {
     for (const auto& item : memory_records_) {
       if (item.second.is_ui_) {
@@ -615,8 +619,9 @@ void MemoryMonitor::AddEarlySummary(report::MoveOnlyEvent& event,
 }
 
 void MemoryMonitor::ReportScheduled(size_t index, int64_t now_ms) {
-  auto* state = global_->GetInstanceState(instance_id_);
-  if (!state || state->destroyed) {
+  auto* state = global_->ResolveInstancePageKey(instance_id_,
+                                                /*allow_retry=*/true, now_ms);
+  if (!state) {
     // Untracked pages can already be erased by the single exit notification.
     // Stop rather than treating a missing page as eligible for more samples.
     if (sample_timer_) sample_timer_->Stop();
@@ -628,6 +633,9 @@ void MemoryMonitor::ReportScheduled(size_t index, int64_t now_ms) {
       instance_id_, *state, index == 0 ? "first_load" : "scheduled");
 #endif
   const auto usage = RefreshMemoryUsage();
+  if (index == 0) {
+    summary_identity_ = BuildIdentityEvent(*state, usage.bts_shared);
+  }
   if (index < kEarlyMemorySampleCount && !summary_published_) {
     ObserveEarly(usage, static_cast<int>(index));
   }
@@ -656,8 +664,7 @@ void MemoryMonitor::ReportScheduled(size_t index, int64_t now_ms) {
 void MemoryMonitor::ReportPendingSummary(int64_t end_at_ms) {
   if (anchor_at_ms_ < 0 || summary_published_) return;
   // Do not query GlobalMemoryMonitor, records, slots or engine state here.
-  // The two actors can tear down in either order: these values were frozen
-  // during scheduled sampling, before any runtime teardown callbacks.
+  // Only the saved key can have been upgraded since scheduled sampling.
   auto event = std::move(summary_identity_);
   event.SetProps("report_kind", "early_summary");
   // No exit memory measurement is made. End time only bounds the due plan.

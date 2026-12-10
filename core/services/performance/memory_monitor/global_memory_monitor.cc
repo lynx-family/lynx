@@ -154,7 +154,7 @@ void StoreSample(BtsVmState& state, const BtsMemorySample& sample) {
 
 void AddQuickJSVMProps(report::MoveOnlyEvent& event, const BtsVmState& vm,
                        int64_t now_ms) {
-  event.SetProps("vm_name", vm.vm_name());
+  SetMemoryVMName(event, vm.vm_name());
   event.SetProps("vm_age_ms", now_ms - vm.created_at_ms);
   event.SetProps("vm_total_page_count", vm.total_page_count);
   event.SetProps("vm_slot_allocated_count", vm.allocated_slots);
@@ -167,7 +167,15 @@ void AddQuickJSVMProps(report::MoveOnlyEvent& event, const BtsVmState& vm,
 void InstanceState::SetUrl(const std::string& url) {
   if (url_ == url) return;
   url_ = url;
-  if (!page_key_resolved) page_key = NormalizeMemoryPageUrl(url_);
+  if (!page_key_resolved && (page_key_queries == 0 || page_key.empty())) {
+    // A global sample can precede even the first nonempty URL.
+    SetPageKey(NormalizeMemoryPageUrl(url_));
+  }
+}
+
+void InstanceState::SetPageKey(std::string key) {
+  page_key = std::move(key);
+  if (memory_monitor) memory_monitor->UpdateSummaryPageKey(page_key);
 }
 
 GlobalMemoryMonitor& GlobalMemoryMonitor::GetInstance() {
@@ -264,15 +272,14 @@ BtsVmState* GlobalMemoryMonitor::FindVM(runtime::js::VMInstance* vm) {
 void GlobalMemoryMonitor::WithInstance(int32_t id, WithInstanceCallback&& cb) {
   fml::TaskRunner::RunNowOrPostTask(
       ReportRunner(), [this, id, callback = std::move(cb)] {
-        auto it = instance_state_.find(id);
-        if (it == instance_state_.end() || it->second.destroyed) return;
-        auto& state = it->second;
-        const auto previous = state.bts_vm;
-        callback(state);
+        auto* state = GetAliveInstanceState(id);
+        if (!state) return;
+        const auto previous = state->bts_vm;
+        callback(*state);
         if (!MemoryMonitor::Enable()) return;
-        if (state.bts_vm != previous) BindInstance(id, state, previous);
-        if (auto* vm = FindVM(state.bts_vm)) {
-          if (vm->sampled_page_id == id) vm->sampled_page_key = state.page_key;
+        if (state->bts_vm != previous) BindInstance(id, *state, previous);
+        if (auto* vm = FindVM(state->bts_vm)) {
+          if (vm->sampled_page_id == id) vm->sampled_page_key = state->page_key;
           EmitSlotOverflowTrigger(*vm);
         }
       });
@@ -351,6 +358,9 @@ void GlobalMemoryMonitor::OnInstanceDestroyed(int32_t id, int64_t at_ms) {
       return;
     }
     auto& state = it->second;
+    if (state.page_key_queries != 0 && !state.page_key_resolved) {
+      ResolveInstancePageKey(id, /*allow_retry=*/true);
+    }
     state.engine_actor.reset();
     state.runtime_actor.reset();
     auto* vm = FindVM(state.bts_vm);
@@ -695,21 +705,33 @@ void GlobalMemoryMonitor::EmitSlotOverflowTrigger(BtsVmState& vm) {
   });
 }
 
-const InstanceState* GlobalMemoryMonitor::ResolveInstancePageKey(int32_t id) {
-  assert(ReportRunner()->RunsTasksOnCurrentThread());
-  const auto it = instance_state_.find(id);
-  if (it == instance_state_.end()) return nullptr;
-  auto& state = it->second;
-  if (!state.destroyed && !state.page_key_resolved) {
-    const auto page_id =
-        report::EventTracker::GetGenericInfoOrExtraParam(id, "page_id");
-    if (!page_id.empty() && page_id != "unknown") state.page_key = page_id;
-    state.page_key_resolved = true;
-    if (auto* vm = FindVM(state.bts_vm); vm && vm->sampled_page_id == id) {
-      vm->sampled_page_key = state.page_key;
+InstanceState* GlobalMemoryMonitor::ResolveInstancePageKey(
+    int32_t id, bool allow_retry, int64_t now_ms, int64_t snapshot_ms) {
+  constexpr uint8_t kMaxPageKeyQueries = 3;
+  constexpr int64_t kMinPageKeyRetryIntervalMs = 3000;
+  auto* state = GetAliveInstanceState(id);
+  if (!state || state->page_key_resolved ||
+      state->page_key_queries >= kMaxPageKeyQueries) {
+    return state;
+  }
+  if (state->page_key_queries != 0 &&
+      (!allow_retry ||
+       now_ms - state->last_page_key_query_ms < kMinPageKeyRetryIntervalMs ||
+       (snapshot_ms >= 0 && state->last_page_key_query_ms >= snapshot_ms))) {
+    return state;
+  }
+  state->last_page_key_query_ms = now_ms;
+  ++state->page_key_queries;
+  auto page_id =
+      report::EventTracker::GetGenericInfoOrExtraParam(id, "page_id");
+  if (!page_id.empty() && page_id != "unknown") {
+    state->page_key_resolved = true;
+    state->SetPageKey(std::move(page_id));
+    if (auto* vm = FindVM(state->bts_vm); vm && vm->sampled_page_id == id) {
+      vm->sampled_page_key = state->page_key;
     }
   }
-  return &state;
+  return state;
 }
 
 #if ENABLE_TRACE_PERFETTO
@@ -738,6 +760,12 @@ InstanceState* GlobalMemoryMonitor::GetInstanceState(int32_t id) {
   assert(ReportRunner()->RunsTasksOnCurrentThread());
   auto it = instance_state_.find(id);
   return it == instance_state_.end() ? nullptr : &it->second;
+}
+
+NO_INLINE InstanceState* GlobalMemoryMonitor::GetAliveInstanceState(
+    int32_t id) {
+  auto* state = GetInstanceState(id);
+  return state && !state->destroyed ? state : nullptr;
 }
 
 void GlobalMemoryMonitor::ResolveMTSRuntimePoolPageKeys() {
@@ -889,14 +917,14 @@ InstanceMemoryUsageResult GlobalMemoryMonitor::GetInstanceMemoryUsage(
     result.status = MemoryUsageQueryStatus::kMonitoringDisabled;
     return result;
   }
-  auto it = instance_state_.find(id);
-  if (it == instance_state_.end() || it->second.destroyed) {
+  auto* page = GetAliveInstanceState(id);
+  if (!page) {
     result.status = MemoryUsageQueryStatus::kInvalidInstance;
     return result;
   }
   Snapshot snapshot;
-  RefreshInstanceMemoryUsage(it->second);
-  if (auto* vm = FindVM(it->second.bts_vm)) {
+  RefreshInstanceMemoryUsage(*page);
+  if (auto* vm = FindVM(page->bts_vm)) {
     RefreshVmHeap(*vm, snapshot, true);
     if (IsHeapAvailable(*vm, snapshot.failed_heap_vms) &&
         vm->heap_size <=
@@ -904,9 +932,9 @@ InstanceMemoryUsageResult GlobalMemoryMonitor::GetInstanceMemoryUsage(
       result.bts_heap_bytes = static_cast<int64_t>(vm->heap_size);
     }
   } else {
-    result.bts_heap_bytes = it->second.usage.bts_bytes;
+    result.bts_heap_bytes = page->usage.bts_bytes;
   }
-  result.page = it->second.usage;
+  result.page = page->usage;
   return result;
 }
 
@@ -1167,9 +1195,10 @@ GlobalMemoryMonitor::Snapshot GlobalMemoryMonitor::CollectSnapshot(
     if (page.destroyed) continue;
     RefreshInstanceMemoryUsage(page);
   }
+  const auto started_at_ms = MemoryNowMs();
   ResolveMTSRuntimePoolPageKeys();
   Snapshot snapshot;
-  snapshot.started_at_ms = MemoryNowMs();
+  snapshot.started_at_ms = started_at_ms;
   snapshot.trigger = std::move(trigger);
   for (auto& entry : bts_vm_state_) {
     RefreshVmHeap(*entry, snapshot, refresh_trackable_heaps);
@@ -1252,7 +1281,7 @@ std::vector<report::MoveOnlyEvent> GlobalMemoryMonitor::BuildEvents(
   const BtsVmState* sampled_vm = nullptr;
   const BtsVmState* sampled_quickjs = nullptr;
   const MTSRuntimePoolState* sampled_mts_pool = nullptr;
-  const InstanceState* sampled_page = nullptr;
+  auto sampled_page = instance_state_.cend();
   const InstanceState* sampled_residual = nullptr;
   double residual_bytes = 0;
   uint32_t residual_post_exit_page_count = 0;
@@ -1270,8 +1299,8 @@ std::vector<report::MoveOnlyEvent> GlobalMemoryMonitor::BuildEvents(
       accounted += vm.heap_size;
     }
   }
-  for (const auto& item : instance_state_) {
-    const auto& page = item.second;
+  for (auto it = instance_state_.cbegin(); it != instance_state_.cend(); ++it) {
+    const auto& page = it->second;
     // The VM registry is normally tiny; avoid a per-report hash allocation.
     const auto* vm = FindVM(page.bts_vm);
     if (page.destroyed) {
@@ -1309,7 +1338,7 @@ std::vector<report::MoveOnlyEvent> GlobalMemoryMonitor::BuildEvents(
     // its shared VM is 200MiB -> A=100-40+200=260MiB, not 300MiB.
     accounted += usage.total_bytes - (usage.bts_shared ? usage.bts_bytes : 0);
     if (page_picker.Consider(1, random_)) {
-      sampled_page = &page;
+      sampled_page = it;
     }
   }
   for (const auto& item : mts_runtime_pool_state_) {
@@ -1343,9 +1372,14 @@ std::vector<report::MoveOnlyEvent> GlobalMemoryMonitor::BuildEvents(
     events.push_back(std::move(event));
   }
 
-  if ((snapshot.trigger.reasons & kTimer) && sampled_page) {
+  const auto resolve_sampled_key = [&](int32_t id) {
+    return ResolveInstancePageKey(id, /*allow_retry=*/true, now,
+                                  snapshot.started_at_ms);
+  };
+  if ((snapshot.trigger.reasons & kTimer) &&
+      sampled_page != instance_state_.cend()) {
     auto event = make_event("lynxsdk_memory_page", true);
-    const auto& page = *sampled_page;
+    const auto& page = sampled_page->second;
     const auto age = snapshot.started_at_ms - page.created_at_ms;
     const double weight = active_count;
     event.SetProps("active_page_count", active_count);
@@ -1357,27 +1391,27 @@ std::vector<report::MoveOnlyEvent> GlobalMemoryMonitor::BuildEvents(
         page.bts_known ? RuntimeName(page.bts_runtime_type) : "unknown");
     event.SetProps("page_memory_bytes_weighted",
                    page.usage.total_bytes * weight);
-    // The selected instance chooses a key with probability n/N. N/n is the
-    // inverse weight for the same-key aggregate.
+    event.SetProps("page_key", page.page_key);
+    // N/n is the inverse draw probability only for groups fixed before the
+    // draw. Freeze the row before any sampled page, VM or creator retries.
     uint32_t n = 0;
     double sum = 0, maximum = 0;
-    for (const auto& candidate : instance_state_) {
-      if (!candidate.second.destroyed &&
-          candidate.second.page_key == page.page_key) {
+    for (const auto& [id, candidate] : instance_state_) {
+      if (!candidate.destroyed && candidate.page_key == page.page_key) {
         ++n;
-        const auto& usage = candidate.second.usage;
-        sum += usage.total_bytes;
-        maximum = std::max(maximum, static_cast<double>(usage.total_bytes));
+        const auto bytes = static_cast<double>(candidate.usage.total_bytes);
+        sum += bytes;
+        maximum = std::max(maximum, bytes);
       }
     }
     const double group_weight = weight / n;
-    event.SetProps("page_key", page.page_key);
     event.SetProps("page_group_instance_count", n);
     event.SetProps("page_group_memory_bytes", sum);
     event.SetProps("page_group_max_instance_bytes", maximum);
     event.SetProps("page_group_selection_weight", group_weight);
     event.SetProps("page_group_memory_bytes_weighted", sum * group_weight);
     events.push_back(std::move(event));
+    resolve_sampled_key(sampled_page->first);
   }
 
   if ((snapshot.trigger.reasons & kTimer) && sampled_mts_pool) {
@@ -1416,8 +1450,9 @@ std::vector<report::MoveOnlyEvent> GlobalMemoryMonitor::BuildEvents(
     // always emitted. Heap fields and their matching denominator are emitted
     // only when this VM has usable data for the current snapshot.
     const auto& vm = *sampled_vm;
+    resolve_sampled_key(vm.sampled_page_id);
     const auto& name = vm.vm_name();
-    event.SetProps("vm_name", name);
+    SetMemoryVMName(event, name);
     // Keep the raw bucket: per-page MAX-MIN detects observed name diversity.
     // Weighting it would make one stable name vary with VM/binding counts.
     if (!name.empty()) event.SetProps("vm_name_bucket", VmNameBucket(name));
@@ -1461,7 +1496,7 @@ std::vector<report::MoveOnlyEvent> GlobalMemoryMonitor::BuildEvents(
                    std::uniform_int_distribution<size_t>(
                        0, vm.module_cache_creators.size() - 1)(random_));
       const double creator_weight = vm_weight * vm.module_cache_creators.size();
-      const auto* page = GetInstanceState(selected->first);
+      const auto* page = resolve_sampled_key(selected->first);
       event.SetProps("js_cache_page_key",
                      page ? page->page_key : selected->second.page_key);
       event.SetProps("js_cache_page_weight", creator_weight);
@@ -1513,7 +1548,7 @@ std::vector<report::MoveOnlyEvent> GlobalMemoryMonitor::BuildEvents(
       const auto duration =
           std::max<int64_t>(0, snapshot.started_at_ms -
                                    std::max(interval_start, vm.created_at_ms));
-      event.SetProps("vm_name", vm.vm_name());
+      SetMemoryVMName(event, vm.vm_name());
       event.SetProps("vm_runtime_type", RuntimeName(vm.type));
       event.SetProps("vm_attributed_heap_byte_ms",
                      vm.heap_size * weight * duration);

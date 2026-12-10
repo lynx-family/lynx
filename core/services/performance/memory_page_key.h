@@ -13,10 +13,16 @@ namespace perfetto {
 class TrackEvent;
 }  // namespace perfetto
 namespace tasm {
+namespace report {
+struct MoveOnlyEvent;
+}  // namespace report
 namespace performance {
 
 // Returns the platform-defined fallback key used when host page_id is empty.
 std::string NormalizeMemoryPageUrl(const std::string& url);
+
+// Writes the effective VM name to telemetry, grouping ASCII decimal names.
+void SetMemoryVMName(report::MoveOnlyEvent& event, const std::string& name);
 
 #if ENABLE_TRACE_PERFETTO
 // Returns true when every supported resource field has a nonempty value.
