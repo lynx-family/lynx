@@ -8,6 +8,7 @@ import("../../../oliver/oliver.gni")
 lynx_core_source_set("renderer") {
   defines = [ "ENABLE_EMBEDDER_SERVICE=!${enable_embedder_lite}" ]
   sources = [
+    "lynx_canvas_host.h",
     "lynx_template_renderer.cc",
     "lynx_template_renderer.h",
     "native_facade_impl.cc",
