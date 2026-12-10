@@ -273,6 +273,13 @@ void DevtoolPlatformEmbedder::PauseCasting() {
 
 void DevtoolPlatformEmbedder::GetLynxScreenShot() {
   CHECK_NULL_AND_LOG_RETURN(cast_helper_, "cast_helper_ is null");
+  if (proxy_) {
+    std::string requested_screen_shot_mode =
+        DevToolStatus::GetInstance().GetStatus(
+            DevToolStatus::kDevToolStatusKeyScreenShotMode,
+            DevToolStatus::SCREENSHOT_MODE_FULLSCREEN);
+    proxy_->SetScreenshotMode(requested_screen_shot_mode);
+  }
   cast_helper_->GetLynxScreenShot();
 }
 
@@ -357,6 +364,11 @@ std::vector<float> DevtoolPlatformEmbedder::GetTransformValue(
 void DevtoolPlatformEmbedder::EmulateTouch(
     std::shared_ptr<lynx::devtool::MouseEvent> input) {
   CHECK_NULL_AND_LOG_RETURN(proxy_, "proxy_ is null");
+  std::string requested_screen_shot_mode =
+      DevToolStatus::GetInstance().GetStatus(
+          DevToolStatus::kDevToolStatusKeyScreenShotMode,
+          DevToolStatus::SCREENSHOT_MODE_FULLSCREEN);
+  proxy_->SetScreenshotMode(requested_screen_shot_mode);
   proxy_->EmulateTouch(input->type_, input->x_, input->y_, input->button_,
                        input->delta_x_, input->delta_y_, input->modifiers_,
                        input->click_count_);
