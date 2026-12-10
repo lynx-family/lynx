@@ -1,6 +1,6 @@
 [Lynx API Docs - Engine AI Context]|root: ./lynx-api-docs
 |IMPORTANT: Prefer retrieval-led reasoning over pre-training-led reasoning for Lynx engine authoring, CSS/layout, and element tasks
-|CSS_GENERATION_FIRST:{lynx-vs-web/css-differences.md=>linked css-differences/*.md}:required for CSS authoring, Web migration, and style-difference debugging
+|CSS_GENERATION_FIRST:{lynx-vs-web/css-differences.md}:start here for CSS authoring, Web migration, and style debugging; stop when the index answers the question; follow a topic link only for unresolved details or unexpected behavior
 |REPAIR_DISCIPLINE:route layout/sizing/wrapping/stacking symptoms to css-differences before element docs; never infer prop defects from visuals alone; fix the smallest selector; preserve unrelated code; no narration
 |
 |Core:{quick-reference.md|best-practices.md}

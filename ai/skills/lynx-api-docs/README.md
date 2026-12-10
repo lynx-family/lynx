@@ -93,7 +93,7 @@ Lynx provides four layout systems:
 
 ### As Context for an AI Coding Agent
 
-- **CSS generation, editing, migration, or style debugging**: load [the CSS differences index](./skills/using-lynx-api-docs/lynx-vs-web/css-differences.md) first, then only its applicable topic files.
+- **CSS generation, editing, migration, or style debugging**: start with [the CSS differences index](./skills/using-lynx-api-docs/lynx-vs-web/css-differences.md). Open a linked topic only if the index leaves a question unresolved or the observed behavior differs.
 - **Layout**: load the selected file under `layout/`.
 - **Element APIs**: load the selected file under `elements/`.
 - **Other tasks**: use `quick-reference.md`, `best-practices.md`, or a pattern/example only when relevant.
