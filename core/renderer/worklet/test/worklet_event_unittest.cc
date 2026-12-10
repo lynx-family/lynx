@@ -226,5 +226,55 @@ TEST_F(WorkletEventTest, TestStopPropagation) {
   EXPECT_EQ(LEPUS_VALUE_GET_INT(counter3), 1);
 }
 
+TEST_F(WorkletEventTest, TestEventPropertiesPreservedWithInlineObject) {
+  auto* comp = new lynx::tasm::RadonComponent(tasm_->page_proxy(), 0, nullptr,
+                                              nullptr, nullptr, ctx_.get(), 0);
+  auto quick_context = runtime::MTSRuntime::ToQuickContext(ctx_.get());
+  // Ensure object_ctx_check is disabled so PrimJS uses inline properties on
+  // plain LEPUS_CLASS_OBJECT instances.
+  SetObjectCtxCheckStatus(quick_context->context(), false);
+  quick_context->RegisterGlobalProperty(
+      "$comp", LEPUS_MKPTR(LEPUS_TAG_LEPUS_CPOINTER, comp));
+
+  auto page = manager_->CreateFiberElement("page");
+  manager_->SetRoot(page.get());
+  manager_->SetRootOnLayout(page->impl_id());
+
+  std::string js_source =
+      "var eventType = '';"
+      "var savedStop = null;"
+      "var view1 = _CreateVirtualNode('view', 1);"
+      "_SetScriptEventTo(view1, 'bindEvent', 'tap', $comp, (e, lepusComp) => {"
+      "  eventType = e.type;"
+      "  savedStop = e.stopPropagation;"
+      "  e.stopPropagation();"
+      "});";
+
+  lepus::BytecodeGenerator::GenerateBytecode(quick_context, js_source, "");
+  ctx_->Execute(nullptr);
+  tasm_->template_loaded_ = true;
+
+  auto view1 = CreateElement("view1", 1);
+  page->InsertNode(view1);
+  page->FlushProps();
+
+  SendTouchEvent("tap", 1);
+
+  LEPUSValue event_type = quick_context->SearchGlobalData("eventType");
+  ASSERT_TRUE(LEPUS_IsString(event_type));
+  const char* type_str = LEPUS_ToCString(quick_context->context(), event_type);
+  ASSERT_NE(type_str, nullptr);
+  EXPECT_STREQ(type_str, "tap");
+  if (!LEPUS_IsGCMode(quick_context->context())) {
+    LEPUS_FreeCString(quick_context->context(), type_str);
+  }
+
+  // Calling a retained stopPropagation closure after FireElementWorklet
+  // returns must remain memory-safe.
+  std::string post_call = "if (savedStop) { savedStop(); }";
+  lepus::BytecodeGenerator::GenerateBytecode(quick_context, post_call, "");
+  ctx_->Execute(nullptr);
+}
+
 }  // namespace base
 }  // namespace lynx
