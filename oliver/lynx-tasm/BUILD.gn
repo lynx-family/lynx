@@ -206,6 +206,7 @@ if (build_lynx_lepus_node || is_encoder_ut) {
       "../../core/runtime/js/jsi:jsi",
       "../../core/template_bundle/template_codec:template_encoder",
       "../../core/value_wrapper:value_wrapper_common",
+      "../../style:selector",
       "../../third_party/double-conversion:double_conversion",
     ]
 

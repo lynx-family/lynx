@@ -7,13 +7,13 @@
 #include <vector>
 
 #include "core/renderer/css/css_parser_token.h"
-#include "core/renderer/css/ng/parser/css_parser_token_range.h"
-#include "core/renderer/css/ng/parser/css_tokenizer.h"
 #include "core/renderer/css/ng/parser/media_query_parser.h"
-#include "core/renderer/css/ng/selector/css_parser_context.h"
-#include "core/renderer/css/ng/selector/css_selector_parser.h"
 #include "core/renderer/css/ng/style/condition_rule.h"
 #include "core/renderer/css/ng/supports/supports_evaluator.h"
+#include "style/parser/css_parser_token_range.h"
+#include "style/parser/css_tokenizer.h"
+#include "style/selector/css_parser_context.h"
+#include "style/selector/css_selector_parser.h"
 #include "third_party/googletest/googletest/include/gtest/gtest.h"
 
 namespace lynx {

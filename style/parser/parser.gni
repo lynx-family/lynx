@@ -1,0 +1,25 @@
+# Copyright 2026 The Lynx Authors. All rights reserved.
+# Licensed under the Apache License Version 2.0 that can be found in the
+# LICENSE file in the root directory of this source tree.
+
+style_parser_headers = [
+  "parser/css_parser_idioms.h",
+  "parser/css_parser_token.h",
+  "parser/css_parser_token_range.h",
+  "parser/css_parser_token_stream.h",
+  "parser/css_tokenizer.h",
+  "parser/css_tokenizer_input_stream.h",
+  "parser/number_parsing_options.h",
+  "parser/string_to_number.h",
+]
+
+style_parser_sources = [
+  "parser/css_parser_idioms.cc",
+  "parser/css_parser_token.cc",
+  "parser/css_parser_token_range.cc",
+  "parser/css_parser_token_stream.cc",
+  "parser/css_tokenizer.cc",
+  "parser/css_tokenizer_codepoints.cc",
+  "parser/css_tokenizer_input_stream.cc",
+  "parser/string_to_number.cc",
+]

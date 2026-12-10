@@ -1,0 +1,106 @@
+# Copyright 2026 The Lynx Authors. All rights reserved.
+# Licensed under the Apache License Version 2.0 that can be found in the
+# LICENSE file in the root directory of this source tree.
+
+import("../config.gni")
+import("../testing/test.gni")
+import("parser/parser.gni")
+import("selector/selector.gni")
+
+style_builds_shared_library = false
+
+style_base_public_deps = [
+  "../base/src:base_log_headers",
+  "../base/src:base_public_headers",
+]
+
+style_public_headers = [
+                         "css_utils.h",
+                         "style_export.h",
+                       ] + style_parser_headers + style_selector_ir_headers +
+                       style_selector_parser_headers
+
+config("style_public_config") {
+  include_dirs = [ ".." ]
+}
+
+source_set("css_utils") {
+  visibility = [ "*" ]
+  sources = [
+    "css_utils.cc",
+    "css_utils.h",
+    "style_export.h",
+  ]
+  public_configs = [ ":style_public_config" ]
+  public_deps = style_base_public_deps
+}
+
+source_set("selector_ir") {
+  visibility = [ "*" ]
+  sources = style_selector_ir_headers + style_selector_ir_sources
+  public_configs = [ ":style_public_config" ]
+  public_deps = [ ":css_utils" ]
+}
+
+source_set("tokenizer") {
+  visibility = [ "*" ]
+  sources = style_parser_headers + style_parser_sources
+  public_configs = [ ":style_public_config" ]
+  public_deps = [ ":css_utils" ]
+  deps = [ "../third_party/double-conversion:double_conversion" ]
+}
+
+source_set("selector") {
+  visibility = [ "*" ]
+  sources = style_selector_parser_headers + style_selector_parser_sources
+  public_configs = [ ":style_public_config" ]
+  public_deps = [
+    ":selector_ir",
+    ":tokenizer",
+  ]
+}
+
+source_set("style_headers") {
+  visibility = [ "*" ]
+  sources = style_public_headers
+  public_configs = [ ":style_public_config" ]
+  public_deps = style_base_public_deps
+}
+
+source_set("style_sources") {
+  visibility = [ "*" ]
+  public_configs = [ ":style_public_config" ]
+  public_deps = [ ":selector" ]
+}
+
+if (style_builds_shared_library) {
+  group("style") {
+    public_deps = [ ":style_headers" ]
+  }
+} else {
+  group("style") {
+    public_deps = [ ":style_sources" ]
+  }
+}
+
+unittest_set("style_selector_testset") {
+  testonly = true
+  sources = [
+    "parser/css_parser_token_stream_test.cc",
+    "parser/css_tokenizer_test.cc",
+    "selector/css_selector_parser_test.cc",
+  ]
+  public_deps = [ ":style" ]
+}
+
+unittest_exec("style_selector_unittests_exec") {
+  testonly = true
+  sources = []
+  deps = [ ":style_selector_testset" ]
+}
+
+group("style_tests") {
+  testonly = true
+  deps = [ ":style_selector_unittests_exec" ]
+  public_deps = [ ":style_selector_testset" ]
+}

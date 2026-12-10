@@ -14,8 +14,6 @@
 #include "core/renderer/css/css_color.h"
 #include "core/renderer/css/css_decoder.h"
 #include "core/renderer/css/css_value.h"
-#include "core/renderer/css/ng/parser/css_parser_token_range.h"
-#include "core/renderer/css/ng/parser/css_tokenizer.h"
 #include "core/renderer/dom/element.h"
 #include "core/renderer/dom/element_manager.h"
 #include "core/renderer/dom/fiber/component_element.h"
@@ -29,6 +27,8 @@
 #include "core/renderer/ui_component/list/list_container_impl.h"
 #include "core/renderer/ui_component/list/list_types.h"
 #include "core/shell/testing/mock_tasm_delegate.h"
+#include "style/parser/css_parser_token_range.h"
+#include "style/parser/css_tokenizer.h"
 #include "third_party/googletest/googlemock/include/gmock/gmock.h"
 #include "third_party/googletest/googletest/include/gtest/gtest.h"
 

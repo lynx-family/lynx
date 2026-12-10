@@ -8,10 +8,10 @@
 #include <utility>
 
 #include "base/include/string/string_utils.h"
-#include "core/renderer/css/ng/css_ng_utils.h"
-#include "core/renderer/css/ng/parser/css_parser_token.h"
-#include "core/renderer/css/ng/parser/css_parser_token_stream.h"
-#include "core/renderer/css/ng/parser/css_tokenizer.h"
+#include "style/css_utils.h"
+#include "style/parser/css_parser_token.h"
+#include "style/parser/css_parser_token_stream.h"
+#include "style/parser/css_tokenizer.h"
 
 namespace lynx {
 namespace css {

@@ -17,10 +17,6 @@
 #include "base/include/log/logging.h"
 #include "core/renderer/css/css_parser_token.h"
 #include "core/renderer/css/css_style_sheet_manager.h"
-#include "core/renderer/css/ng/parser/css_parser_token_range.h"
-#include "core/renderer/css/ng/parser/css_tokenizer.h"
-#include "core/renderer/css/ng/selector/css_parser_context.h"
-#include "core/renderer/css/ng/selector/css_selector_parser.h"
 #include "core/renderer/css/parser/css_string_parser.h"
 #include "core/renderer/css/shared_css_fragment.h"
 #include "core/renderer/dom/element.h"
@@ -29,6 +25,10 @@
 #include "core/renderer/dom/fiber/page_element.h"
 #include "core/renderer/pipeline/pipeline_context.h"
 #include "core/template_bundle/template_codec/binary_decoder/page_config.h"
+#include "style/parser/css_parser_token_range.h"
+#include "style/parser/css_tokenizer.h"
+#include "style/selector/css_parser_context.h"
+#include "style/selector/css_selector_parser.h"
 
 namespace lynx {
 namespace tasm {

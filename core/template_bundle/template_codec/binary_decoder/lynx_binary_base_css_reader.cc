@@ -15,12 +15,13 @@
 #include "core/renderer/css/ng/font_face/font_face_rule.h"
 #include "core/renderer/css/ng/media_query/media_query.h"
 #include "core/renderer/css/ng/media_query/media_query_set.h"
-#include "core/renderer/css/ng/selector/lynx_css_selector_list.h"
+#include "core/renderer/css/ng/selector/lynx_css_selector_codec.h"
 #include "core/renderer/css/ng/supports/supports_condition.h"
 #include "core/renderer/css/parser/css_parser_configs.h"
 #include "core/runtime/lepus/base_binary_reader.h"
 #include "core/template_bundle/template_codec/binary_decoder/binary_decoder_trace_event_def.h"
 #include "core/template_bundle/template_codec/binary_decoder/section_range_utils.h"
+#include "style/selector/lynx_css_selector_list.h"
 
 namespace lynx {
 namespace tasm {
@@ -101,7 +102,7 @@ bool LynxBinaryBaseCSSReader::EnableCssVariableMultiDefaultValue(
 bool LynxBinaryBaseCSSReader::DecodeCSSSelector(
     css::LynxCSSSelector* selector) {
   DECODE_VALUE(data);
-  css::LynxCSSSelector::FromLepus(*selector, data);
+  css::DecodeSelectorFromLepus(*selector, data);
   return true;
 }
 
@@ -175,10 +176,14 @@ bool LynxBinaryBaseCSSReader::DecodeCSSFragment(SharedCSSFragment* fragment,
           fragment->MarkHasTouchPseudoToken();
         }
       }
+      auto selector_list = css::LynxCSSSelectorList::FromDecoded(
+          std::move(selector_array), flattened_size);
       auto parser_token = fml::MakeRefCounted<CSSParseToken>(parser_config);
       ERROR_UNLESS(DecodeCSSParseToken(parser_token.get()));
-      fragment->AddStyleRule(std::move(selector_array),
-                             std::move(parser_token));
+      if (selector_list.IsValid()) {
+        fragment->AddStyleRule(std::move(selector_list),
+                               std::move(parser_token));
+      }
     }
   }
 
@@ -310,10 +315,13 @@ bool LynxBinaryBaseCSSReader::DecodeStyleRuleData(
       fragment->MarkHasTouchPseudoToken();
     }
   }
+  auto selector_list = css::LynxCSSSelectorList::FromDecoded(
+      std::move(selector_array), flattened_size);
   auto parse_token = fml::MakeRefCounted<CSSParseToken>(parser_config);
   ERROR_UNLESS(DecodeCSSParseToken(parse_token.get()));
+  ERROR_UNLESS(selector_list.IsValid());
   *out_rule = fml::MakeRefCounted<css::StyleRule>(
-      std::move(selector_array), std::move(parse_token), position);
+      std::move(selector_list), std::move(parse_token), position);
   return true;
 }
 

@@ -224,6 +224,7 @@ subspec_target("Framework") {
 subspec_target("LynxCore") {
   pattern_source_files = [
     "../../../../core/**/*.h",
+    "../../../../style/**/*.h",
     "//core/**/*.h",
   ]
   pattern_exclude_files = [

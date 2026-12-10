@@ -282,6 +282,15 @@ void SharedCSSFragment::FindSpecificMapAndAdd(
   }
 }
 
+void SharedCSSFragment::AddStyleRule(css::LynxCSSSelectorList selector_list,
+                                     fml::RefPtr<CSSParseToken> parse_token) {
+  if (!selector_list.IsValid()) {
+    return;
+  }
+  rule_set_->AddStyleRule(fml::MakeRefCounted<css::StyleRule>(
+      std::move(selector_list), std::move(parse_token)));
+}
+
 void SharedCSSFragment::AddStyleRule(
     std::unique_ptr<css::LynxCSSSelector[]> selector_arr,
     fml::RefPtr<CSSParseToken> parse_token) {

@@ -70,6 +70,7 @@ group("lynx_test") {
     "../../core/shell/testing:shell_tests",
     "../../gfx:animation_keyframe_unittests_exec",
     "../../gfx:geometry_unittests_exec",
+    "../../style:style_tests",
     "../../third_party/binding:binding_tests",
   ]
   if (enable_unittests) {
