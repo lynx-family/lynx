@@ -7,10 +7,12 @@
 #include <memory>
 #include <vector>
 
+#include "core/renderer/css/unit_handler.h"
 #include "core/renderer/dom/element_manager.h"
 #include "core/renderer/dom/fiber/block_element.h"
 #include "core/renderer/dom/fiber/page_element.h"
 #include "core/renderer/dom/fiber/view_element.h"
+#include "core/renderer/simple_styling/style_object.h"
 #include "core/renderer/tasm/react/testing/mock_painting_context.h"
 #include "core/shell/testing/mock_tasm_delegate.h"
 #include "third_party/googletest/googlemock/include/gmock/gmock.h"
@@ -31,9 +33,11 @@ class LynxElementQueryTest : public ::testing::Test {
   void SetUp() override {
     LynxEnvConfig lynx_env_config(kWidth, kHeight, kDefaultLayoutsUnitPerPx,
                                   kDefaultPhysicalPixelsPerLayoutUnit);
-    manager_ = std::make_unique<ElementManager>(
-        std::make_unique<MockPaintingContext>(), &tasm_mediator_,
-        lynx_env_config, PageOptions());
+    auto painting_context = std::make_unique<MockPaintingContext>();
+    painting_context_ = painting_context.get();
+    manager_ = std::make_unique<ElementManager>(std::move(painting_context),
+                                                &tasm_mediator_,
+                                                lynx_env_config, PageOptions());
     auto config = std::make_shared<PageConfig>();
     config->SetEnableFiberArch(true);
     manager_->SetConfig(config);
@@ -65,6 +69,7 @@ class LynxElementQueryTest : public ::testing::Test {
   }
 
   ::testing::NiceMock<test::MockTasmDelegate> tasm_mediator_;
+  MockPaintingContext* painting_context_{nullptr};
   std::unique_ptr<ElementManager> manager_;
 };
 
@@ -72,6 +77,56 @@ TEST_F(LynxElementQueryTest, GetRootSignReturnsPageElement) {
   auto page = CreatePage();
 
   EXPECT_EQ(LynxElementQuery::GetRootSign(manager_.get()), page->impl_id());
+}
+
+TEST_F(LynxElementQueryTest, ComputedStyleSelectionAndTreeExport) {
+  auto page = CreatePage();
+  auto child = CreateView("cover");
+  child->SetStyle(kPropertyIDOpacity, lepus::Value(0.5));
+  child->SetStyle(kPropertyIDBackgroundImage, lepus::Value("url('cover.png')"));
+  page->InsertNode(child);
+  page->FlushActionsAsRoot();
+  const auto sign = page->impl_id();
+  const std::string selection = R"(["opacity","unknown-property"])";
+  auto selected =
+      LynxElementQuery::GetComputedStyles(manager_.get(), sign, selection);
+  EXPECT_EQ(selected.Table()->size(), 1u);
+  EXPECT_EQ(selected.Table()->GetValue("opacity").StdString(), "1");
+  auto all = LynxElementQuery::GetComputedStyles(manager_.get(), sign, "");
+  EXPECT_GT(all.Table()->size(), selected.Table()->size());
+  EXPECT_EQ(all.Table()->GetValue("background-image").StdString(), "none");
+  auto empty = LynxElementQuery::GetComputedStyles(manager_.get(), sign, "[]");
+  EXPECT_EQ(empty.Table()->size(), 0u);
+
+  rapidjson::Document doc;
+  doc.Parse(LynxElementQuery::ToJSONString(
+                manager_.get(), sign,
+                LynxElementJSONOptions::Parse(
+                    "{\"computedStyles\":" + selection + "}"))
+                .c_str());
+  ASSERT_FALSE(doc.HasParseError());
+  ASSERT_EQ(doc["children"].Size(), 1u);
+  EXPECT_EQ(doc["computedStyles"].MemberCount(), 1u);
+  EXPECT_STREQ(doc["children"][0]["computedStyles"]["opacity"].GetString(),
+               "0.5");
+  doc.Parse(LynxElementQuery::ToJSONString(manager_.get(), sign).c_str());
+  EXPECT_FALSE(doc.HasMember("computedStyles"));
+  EXPECT_FALSE(doc["children"][0].HasMember("computedStyles"));
+  doc.Parse(LynxElementQuery::ToJSONString(
+                manager_.get(), sign,
+                LynxElementJSONOptions::Parse(R"({"computedStyles":[]})"))
+                .c_str());
+  EXPECT_EQ(doc["computedStyles"].MemberCount(), 0u);
+  EXPECT_EQ(doc["children"][0]["computedStyles"].MemberCount(), 0u);
+  doc.Parse(LynxElementQuery::ToJSONString(
+                manager_.get(), sign,
+                LynxElementJSONOptions::Parse(R"({"computedStyles":true})"))
+                .c_str());
+  EXPECT_EQ(doc["computedStyles"].MemberCount(), all.Table()->size());
+  EXPECT_TRUE(doc["children"][0]["computedStyles"].HasMember("opacity"));
+  EXPECT_STREQ(
+      doc["children"][0]["computedStyles"]["background-image"].GetString(),
+      "url(\"cover.png\")");
 }
 
 TEST_F(LynxElementQueryTest, QueryIdentityReturnsTagIdAndSign) {
@@ -349,6 +404,89 @@ TEST_F(LynxElementQueryTest, ToJSONStringDumpsTemplateLikeTreeInNative) {
   ASSERT_STREQ(item_json["dataset"]["index"].GetString(), "1");
   ASSERT_STREQ(item_json["children"][0]["attributes"]["text"].GetString(),
                "Item 1");
+}
+
+TEST_F(LynxElementQueryTest,
+       BackgroundAndMaskImageGradientUpdatesOnFontSizeChange) {
+  auto make_styles = [](const char* font_size) {
+    StyleMap styles;
+    constexpr const char* kGradient = "radial-gradient(circle 2em, red, blue)";
+    EXPECT_TRUE(UnitHandler::Process(kPropertyIDFontSize,
+                                     lepus::Value(font_size), styles,
+                                     CSSParserConfigs()));
+    EXPECT_TRUE(UnitHandler::Process(kPropertyIDBackgroundImage,
+                                     lepus::Value(kGradient), styles,
+                                     CSSParserConfigs()));
+    EXPECT_TRUE(UnitHandler::Process(kPropertyIDMaskImage,
+                                     lepus::Value(kGradient), styles,
+                                     CSSParserConfigs()));
+    auto* object = new style::StyleObject(std::move(styles));
+    object->AddRef();
+    auto result = style::CreateStyleObjectArray(2);
+    result.get()[0] = object;
+    result.get()[1] = nullptr;
+    return result;
+  };
+
+  for (bool property_based : {false, true}) {
+    auto config = std::make_shared<PageConfig>();
+    config->SetEnableFiberArch(true);
+    config->SetEnablePropertyBasedSimpleStyle(property_based);
+    config->SetEnableSimpleStyleNoPatchOptimization(true);
+    manager_->SetEnableSimpleStyle(true);
+    manager_->SetConfig(config);
+
+    auto page = CreatePage();
+    auto child = CreateView("gradient-box");
+    page->InsertNode(child);
+
+    child->SetStyleObjects(make_styles("16px"));
+    page->FlushActionsAsRoot();
+
+    auto read_radius = [&](const std::string& prop_name) -> double {
+      auto node_it = painting_context_->node_map_.find(child->impl_id());
+      EXPECT_NE(node_it, painting_context_->node_map_.end());
+      if (node_it == painting_context_->node_map_.end()) {
+        return -1.0;
+      }
+      auto prop_it = node_it->second->props_.find(prop_name);
+      EXPECT_NE(prop_it, node_it->second->props_.end());
+      if (prop_it == node_it->second->props_.end() ||
+          !prop_it->second.IsArray()) {
+        return -1.0;
+      }
+      auto image_arr = prop_it->second.Array();
+      if (!image_arr || image_arr->size() < 2 || !image_arr->get(1).IsArray()) {
+        return -1.0;
+      }
+      auto grad_arr = image_arr->get(1).Array();
+      if (!grad_arr || grad_arr->size() < 1 || !grad_arr->get(0).IsArray()) {
+        return -1.0;
+      }
+      auto shape_arr = grad_arr->get(0).Array();
+      if (!shape_arr || shape_arr->size() < 11) {
+        return -1.0;
+      }
+      return shape_arr->get(10).Number();
+    };
+
+    EXPECT_DOUBLE_EQ(read_radius("background-image"), 32.0);
+    EXPECT_DOUBLE_EQ(read_radius("mask-image"), 32.0);
+    auto first_styles = LynxElementQuery::GetComputedStyles(
+        manager_.get(), child->impl_id(), R"(["background-image"])");
+    EXPECT_EQ(first_styles.Table()->GetValue("background-image").StdString(),
+              "radial-gradient(32px, rgb(255, 0, 0), rgb(0, 0, 255))");
+
+    child->SetStyleObjects(make_styles("32px"));
+    page->FlushActionsAsRoot();
+
+    EXPECT_DOUBLE_EQ(read_radius("background-image"), 64.0);
+    EXPECT_DOUBLE_EQ(read_radius("mask-image"), 64.0);
+    auto second_styles = LynxElementQuery::GetComputedStyles(
+        manager_.get(), child->impl_id(), R"(["background-image"])");
+    EXPECT_EQ(second_styles.Table()->GetValue("background-image").StdString(),
+              "radial-gradient(64px, rgb(255, 0, 0), rgb(0, 0, 255))");
+  }
 }
 
 }  // namespace

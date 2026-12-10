@@ -22,6 +22,7 @@ enum class LynxElementQueryType : int32_t {
   kAttribute = 8,
   kJSONString = 9,
   kPositionInfo = 10,
+  kComputedStyles = 11,
 };
 
 }  // namespace shell

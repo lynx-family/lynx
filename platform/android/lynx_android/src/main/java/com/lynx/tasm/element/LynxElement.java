@@ -10,6 +10,7 @@ import com.lynx.tasm.utils.UIThreadUtils;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import org.json.JSONArray;
 
 public final class LynxElement {
   private final LynxElementOwner mOwner;
@@ -233,7 +234,32 @@ public final class LynxElement {
     mOwner.getPlatformView(mSign, callback);
   }
 
+  /** Returns all readable computed CSS properties as CSS strings. */
+  public void getComputedStyles(LynxElementCallback<Map<String, Object>> callback) {
+    getComputedStyles(null, callback);
+  }
+
+  /** Returns the requested readable properties. An empty list selects none. */
+  public void getComputedStyles(
+      @Nullable List<String> properties, LynxElementCallback<Map<String, Object>> callback) {
+    if (callback == null) {
+      return;
+    }
+    if (mOwner == null) {
+      callback.onResult(LynxElementOwner.asMap(null));
+      return;
+    }
+    mOwner.query(mSign, LynxElementOwner.QUERY_COMPUTED_STYLES,
+        properties == null ? null : new JSONArray(properties).toString(),
+        result -> callback.onResult(LynxElementOwner.asMap(result)));
+  }
+
   public void toJSONString(LynxElementCallback<String> callback) {
+    toJSONString(null, callback);
+  }
+
+  public void toJSONString(
+      @Nullable LynxElementJSONOptions options, LynxElementCallback<String> callback) {
     if (callback == null) {
       return;
     }
@@ -241,7 +267,7 @@ public final class LynxElement {
       UIThreadUtils.runOnUiThread(() -> callback.onResult(null));
       return;
     }
-    mOwner.query(mSign, LynxElementOwner.QUERY_JSON, null,
+    mOwner.query(mSign, LynxElementOwner.QUERY_JSON, options == null ? null : options.argument,
         result -> callback.onResult(result instanceof String ? (String) result : null));
   }
 }

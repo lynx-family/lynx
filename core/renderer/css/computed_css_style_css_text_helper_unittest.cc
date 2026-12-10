@@ -7,11 +7,17 @@
 
 #include "core/renderer/css/computed_css_style_css_text_helper.h"
 
+#include <string>
+#include <utility>
+#include <vector>
+
 #include "core/renderer/css/computed_css_style.h"
+#include "core/renderer/css/css_decoder.h"
 #include "core/renderer/css/css_style_utils.h"
 #include "core/renderer/css/parser/css_string_parser.h"
 #include "core/renderer/css/text_attributes.h"
 #include "core/renderer/starlight/types/layout_result.h"
+#include "third_party/googletest/googlemock/include/gmock/gmock.h"
 #include "third_party/googletest/googletest/include/gtest/gtest.h"
 
 namespace lynx {
@@ -64,9 +70,232 @@ TEST(ComputedCSSStyleCssTextHelperTest, OpacityCSSText) {
             "0.9");
 }
 
+namespace {
+base::String ComputedBackgroundImage(const std::string& input,
+                                     const float cur_font_size = 0.f,
+                                     const float root_font_size = 0.f,
+                                     const bool set_font_sizes = false) {
+  starlight::ComputedCSSStyle style{1.f, 1.f};
+  if (set_font_sizes) {
+    style.SetFontSize(cur_font_size, root_font_size);
+  }
+  CSSParserConfigs configs;
+  CSSStringParser parser(input.c_str(), input.size(), configs);
+  auto value = parser.ParseBackgroundImage();
+  EXPECT_FALSE(value.IsEmpty()) << input;
+  if (value.IsEmpty()) {
+    return base::String();
+  }
+  EXPECT_TRUE(style.SetBackgroundImage(value, false)) << input;
+  ComputedCSSStyleCssTextHelper helper;
+  starlight::LayoutResultForRendering layout;
+  layout.size_ = FloatSize(100.f, 100.f);
+  return helper.BackgroundImageCSSText(&style, layout);
+}
+}  // namespace
+
+TEST(ComputedCSSStyleCssTextHelperTest, BackgroundImageCSSTextCases) {
+  const std::vector<std::pair<std::string, std::string>> cases = {
+      {"none", "none"},
+      {"url(\"a.png\")", "url(\"a.png\")"},
+      {"none, none", "none, none"},
+      {"none, url(\"a.png\")", "none, url(\"a.png\")"},
+      {"url(\"a.png\"), none, url(\"b.png\")",
+       "url(\"a.png\"), none, url(\"b.png\")"},
+      {"url('a\"b.png')", "url(\"a\\\"b.png\")"},
+      {"linear-gradient(red, blue)",
+       "linear-gradient(rgb(255, 0, 0), rgb(0, 0, 255))"},
+      {"linear-gradient(45deg, red, blue)",
+       "linear-gradient(45deg, rgb(255, 0, 0), rgb(0, 0, 255))"},
+      {"linear-gradient(to bottom, red, blue)",
+       "linear-gradient(rgb(255, 0, 0), rgb(0, 0, 255))"},
+      {"linear-gradient(180deg, red, blue)",
+       "linear-gradient(rgb(255, 0, 0), rgb(0, 0, 255))"},
+      {"linear-gradient(to top right, red, blue)",
+       "linear-gradient(to right top, rgb(255, 0, 0), rgb(0, 0, 255))"},
+      {"linear-gradient(to top left, red, blue)",
+       "linear-gradient(to left top, rgb(255, 0, 0), rgb(0, 0, 255))"},
+      {"linear-gradient(to bottom left, red, blue)",
+       "linear-gradient(to left bottom, rgb(255, 0, 0), rgb(0, 0, 255))"},
+      {"linear-gradient(to bottom right, red, blue)",
+       "linear-gradient(to right bottom, rgb(255, 0, 0), rgb(0, 0, 255))"},
+      {"linear-gradient(to left, red 0%, blue 30%, green 90%)",
+       "linear-gradient(to left, rgb(255, 0, 0) 0%, rgb(0, 0, 255) 30%, "
+       "rgb(0, 128, 0) 90%)"},
+      {"linear-gradient(red, white, blue)",
+       "linear-gradient(rgb(255, 0, 0), rgb(255, 255, 255), "
+       "rgb(0, 0, 255))"},
+      {"linear-gradient(red 0%, blue 30%, green 100%)",
+       "linear-gradient(rgb(255, 0, 0) 0%, rgb(0, 0, 255) 30%, "
+       "rgb(0, 128, 0) 100%)"},
+      {"linear-gradient(rgba(0, 0, 255, 0), #ff000080, red)",
+       "linear-gradient(rgba(0, 0, 255, 0), rgba(255, 0, 0, 0.5), "
+       "rgb(255, 0, 0))"},
+      {"linear-gradient(#ff00001f, #ff0000ec, red)",
+       "linear-gradient(rgba(255, 0, 0, 0.12), rgba(255, 0, 0, 0.925), "
+       "rgb(255, 0, 0))"},
+      {"radial-gradient(red, blue)",
+       "radial-gradient(rgb(255, 0, 0), rgb(0, 0, 255))"},
+      {"radial-gradient(circle, red, blue)",
+       "radial-gradient(circle, rgb(255, 0, 0), rgb(0, 0, 255))"},
+      {"radial-gradient(ellipse, red, blue)",
+       "radial-gradient(rgb(255, 0, 0), rgb(0, 0, 255))"},
+      {"radial-gradient(ellipse farthest-corner at center, red, blue)",
+       "radial-gradient(rgb(255, 0, 0), rgb(0, 0, 255))"},
+      {"radial-gradient(circle at top, red, blue)",
+       "radial-gradient(circle at 50% 0%, rgb(255, 0, 0), rgb(0, 0, 255))"},
+      {"radial-gradient(ellipse at top, red, transparent)",
+       "radial-gradient(at 50% 0%, rgb(255, 0, 0), rgba(0, 0, 0, 0))"},
+      {"radial-gradient(circle 10px at top left, red, blue)",
+       "radial-gradient(10px at 0% 0%, rgb(255, 0, 0), rgb(0, 0, 255))"},
+      {"radial-gradient(ellipse 10px 5px, red, blue)",
+       "radial-gradient(10px 5px, rgb(255, 0, 0), rgb(0, 0, 255))"},
+      {"radial-gradient(closest-side, red, blue)",
+       "radial-gradient(closest-side, rgb(255, 0, 0), rgb(0, 0, 255))"},
+      {"radial-gradient(circle closest-side at 20% 30%, red, blue)",
+       "radial-gradient(circle closest-side at 20% 30%, rgb(255, 0, 0), "
+       "rgb(0, 0, 255))"},
+      {"radial-gradient(ellipse farthest-side at 25% 75%, red, blue)",
+       "radial-gradient(farthest-side at 25% 75%, rgb(255, 0, 0), "
+       "rgb(0, 0, 255))"},
+      {"conic-gradient(red, blue)",
+       "conic-gradient(rgb(255, 0, 0), rgb(0, 0, 255))"},
+      {"conic-gradient(from 30deg at 25% 75%, red, blue)",
+       "conic-gradient(from 30deg at 25% 75%, rgb(255, 0, 0), "
+       "rgb(0, 0, 255))"},
+      {"conic-gradient(from 50deg at top right, red 0%, blue 90%)",
+       "conic-gradient(from 50deg at 100% 0%, rgb(255, 0, 0) 0%, "
+       "rgb(0, 0, 255) 90%)"},
+      {"conic-gradient(from 0deg at 50% 50%, red, blue)",
+       "conic-gradient(rgb(255, 0, 0), rgb(0, 0, 255))"},
+      {"conic-gradient(from 0deg, red, blue)",
+       "conic-gradient(rgb(255, 0, 0), rgb(0, 0, 255))"},
+      {"none, url('a\"b.png'), linear-gradient(to top right, red, blue), "
+       "radial-gradient(circle 10px, red, blue), conic-gradient(from 30deg at "
+       "25% 75%, red, blue)",
+       "none, url(\"a\\\"b.png\"), linear-gradient(to right top, "
+       "rgb(255, 0, 0), rgb(0, 0, 255)), radial-gradient(10px, "
+       "rgb(255, 0, 0), rgb(0, 0, 255)), conic-gradient(from 30deg at 25% "
+       "75%, rgb(255, 0, 0), rgb(0, 0, 255))"},
+  };
+
+  for (const auto& [input, expected] : cases) {
+    SCOPED_TRACE(input);
+    auto actual = ComputedBackgroundImage(input);
+    EXPECT_EQ(actual, expected) << actual.c_str();
+  }
+}
+
+TEST(ComputedCSSStyleCssTextHelperTest, BackgroundImageCSSTextRelativeLengths) {
+  EXPECT_EQ(ComputedBackgroundImage(
+                "radial-gradient(circle 2em at 1em 2rem, red, blue)", 16.f,
+                20.f, true),
+            "radial-gradient(32px at 16px 40px, rgb(255, 0, 0), "
+            "rgb(0, 0, 255))");
+  EXPECT_EQ(
+      ComputedBackgroundImage(
+          "conic-gradient(from 30deg at 2em 50%, red, blue)", 16.f, 20.f, true),
+      "conic-gradient(from 30deg at 32px 50%, rgb(255, 0, 0), "
+      "rgb(0, 0, 255))");
+}
+
+TEST(ComputedCSSStyleCssTextHelperTest,
+     BackgroundImageCSSTextViewportAndRpxLengths) {
+  starlight::ComputedCSSStyle style{1.f, 1.f};
+  style.SetViewportWidth(starlight::LayoutUnit(400.f));
+  style.SetViewportHeight(starlight::LayoutUnit(200.f));
+  style.SetScreenWidth(750.f);
+  CSSParserConfigs configs;
+  const std::string input =
+      "radial-gradient(circle 10vw at 5vh 1rpx, red, blue)";
+  CSSStringParser parser(input.c_str(), input.size(), configs);
+  auto value = parser.ParseBackgroundImage();
+  ASSERT_FALSE(value.IsEmpty());
+  ASSERT_TRUE(style.SetBackgroundImage(value, false));
+  ComputedCSSStyleCssTextHelper helper;
+  starlight::LayoutResultForRendering layout;
+  layout.size_ = FloatSize(100.f, 100.f);
+  EXPECT_EQ(helper.BackgroundImageCSSText(&style, layout),
+            "radial-gradient(40px at 10px 1px, rgb(255, 0, 0), "
+            "rgb(0, 0, 255))");
+}
+
+TEST(ComputedCSSStyleCssTextHelperTest, BackgroundImageCSSTextUnset) {
+  starlight::ComputedCSSStyle style{1.f, 1.f};
+  ComputedCSSStyleCssTextHelper helper;
+  starlight::LayoutResultForRendering layout;
+  EXPECT_EQ(helper.BackgroundImageCSSText(&style, layout), "none");
+}
+
+TEST(ComputedCSSStyleCssTextHelperTest,
+     BackgroundImageSurvivesPlatformConversion) {
+  starlight::ComputedCSSStyle style{1.f, 1.f};
+  CSSParserConfigs configs;
+  const std::string layers =
+      "none, url('a\"b.png'), linear-gradient(to top right, red, blue), "
+      "radial-gradient(circle 10px, red, blue), conic-gradient(from 30deg at "
+      "25% 75%, red, blue)";
+  CSSStringParser parser(layers.c_str(), layers.size(), configs);
+  ASSERT_TRUE(style.SetBackgroundImage(parser.ParseBackgroundImage(), false));
+  ComputedCSSStyleCssTextHelper helper;
+  starlight::LayoutResultForRendering layout;
+  layout.size_ = FloatSize(100.f, 100.f);
+  auto text = helper.BackgroundImageCSSText(&style, layout);
+  EXPECT_EQ(text,
+            "none, url(\"a\\\"b.png\"), linear-gradient(to right top, "
+            "rgb(255, 0, 0), rgb(0, 0, 255)), radial-gradient(10px, "
+            "rgb(255, 0, 0), rgb(0, 0, 255)), conic-gradient(from 30deg at 25% "
+            "75%, rgb(255, 0, 0), rgb(0, 0, 255))");
+  style.BackgroundImageToLepus();
+  EXPECT_EQ(helper.BackgroundImageCSSText(&style, layout), text);
+}
+
+TEST(ComputedCSSStyleCssTextHelperTest,
+     BackgroundAndMaskImageChangeDetectionTracksMeasureContext) {
+  starlight::ComputedCSSStyle style{1.f, 1.f};
+  CSSParserConfigs configs;
+  const std::string gradient = "radial-gradient(circle 2em, red, blue)";
+  CSSStringParser parser(gradient.c_str(), gradient.size(), configs);
+  auto parsed = parser.ParseBackgroundImage();
+
+  style.SetFontSize(16.f, 16.f);
+  EXPECT_TRUE(style.SetBackgroundImage(parsed, false));
+  EXPECT_TRUE(style.SetMaskImage(parsed, false));
+  style.BackgroundImageToLepus();
+  style.MaskImageToLepus();
+
+  style.SetFontSize(32.f, 16.f);
+  EXPECT_TRUE(style.SetBackgroundImage(parsed, false));
+  EXPECT_TRUE(style.SetMaskImage(parsed, false));
+
+  ComputedCSSStyleCssTextHelper helper;
+  starlight::LayoutResultForRendering layout;
+  EXPECT_EQ(helper.BackgroundImageCSSText(&style, layout),
+            "radial-gradient(64px, rgb(255, 0, 0), rgb(0, 0, 255))");
+}
+
+TEST(ComputedCSSStyleCssTextHelperTest, BackgroundImageCSSTextMalformed) {
+  starlight::ComputedCSSStyle style{1.f, 1.f};
+  starlight::CSSStyleUtils::PrepareOptional(style.background_data_);
+  starlight::CSSStyleUtils::PrepareOptional(style.background_data_->image_data);
+  auto array = lepus::CArray::Create();
+  array->emplace_back(
+      static_cast<uint32_t>(starlight::BackgroundImageType::kNone));
+  array->emplace_back(
+      static_cast<uint32_t>(starlight::BackgroundImageType::kUrl));
+  style.background_data_->image_data->image = lepus::Value(array);
+  ComputedCSSStyleCssTextHelper helper;
+  starlight::LayoutResultForRendering layout;
+  EXPECT_EQ(helper.BackgroundImageCSSText(&style, layout), "none");
+}
+
 TEST(ComputedCSSStyleCssTextHelperTest, TransformOriginCSSText) {
   auto helper = ComputedCSSStyleCssTextHelper();
   starlight::ComputedCSSStyle computed_css_style{1.f, 1.f};
+  starlight::LayoutResultForRendering default_layout = {};
+  default_layout.size_ = FloatSize(100.f, 100.f);
+  EXPECT_EQ(helper.TransformOriginCSSText(&computed_css_style, default_layout),
+            "50px 50px");
   starlight::CSSStyleUtils::PrepareOptional(
       computed_css_style.transform_origin_);
   computed_css_style.transform_origin_->x =
