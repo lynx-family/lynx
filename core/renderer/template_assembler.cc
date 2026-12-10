@@ -3795,7 +3795,8 @@ void TemplateAssembler::RequestLayout(
         ->MarkUIOperationQueueFlushForRecreateEngine(false);
   }
 
-  if (pipeline_options->need_timestamps && !page_options_.IsEmbeddedModeOn()) {
+  if (pipeline_options->need_timestamps &&
+      !page_options_.IsEmbeddedBaseModeOn()) {
     page_proxy()
         ->element_manager()
         ->painting_context()

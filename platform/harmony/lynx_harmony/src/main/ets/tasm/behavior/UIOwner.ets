@@ -57,6 +57,9 @@ export class UIOwner {
   }
 
   startFluencyTrace(sign: number, scene: string, tag: string, instanceId: number, probability: number) {
+    if (!this.perfController.enableEventReporter()) {
+      return;
+    }
     if (!this.fluencyTraceHelper) {
       this.fluencyTraceHelper = new FluencyTraceHelper();
     }
