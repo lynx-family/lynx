@@ -267,6 +267,35 @@ std::string MakeInvalidBytecodeIndexMessage(const char* kind, size_t index,
 
 using UnsafeOp = RestrictedValue::Unsafe;
 
+namespace {
+
+// Text of a value raised by a `throw` statement. The result is visible to
+// scripts through `catch`, so it must never contain native addresses. Objects
+// are not expanded because they may be cyclic.
+std::string ThrownValueToString(const RestrictedValue& value) {
+  switch (value.value().type) {
+    case lynx_value_null:
+    case lynx_value_undefined:
+    case lynx_value_bool:
+    case lynx_value_double:
+    case lynx_value_int32:
+    case lynx_value_uint32:
+    case lynx_value_int64:
+    case lynx_value_uint64:
+    case lynx_value_nan:
+    case lynx_value_string: {
+      std::ostringstream output;
+      output << Value(value);
+      return output.str();
+    }
+    default:
+      return value.IsClosure() || value.IsCFunction() ? "[function]"
+                                                      : "[object]";
+  }
+}
+
+}  // namespace
+
 void VMContext::Initialize() {
   TRACE_EVENT(LYNX_TRACE_CATEGORY, VM_CONTEXT_INIT);
   RegisterBuiltin(this);
@@ -373,11 +402,10 @@ Value VMContext::CallClosureArgs(const Value& closure, const Value* args[],
   return Value(CallEpilogue(function, args_count));
 }
 
-RestrictedValue VMContext::PrepareClosureContext(
-    const fml::RefPtr<lepus::Closure>& clo) {
+RestrictedValue VMContext::PrepareClosureContext(const Closure* closure) {
   auto result = closure_context_;
-  if (clo.get()) {
-    closure_context_ = clo->GetContext();
+  if (closure != nullptr) {
+    closure_context_ = closure->GetContext();
   }
   return result;
 }
@@ -602,11 +630,11 @@ int32_t VMContext::CallFunction(RestrictedValue* function, size_t argc,
                                 RestrictedValue* ret) {
   if (unlikely(function->IsClosure())) {
     heap_.top_ = function + 1;
-    auto lepus_function = fml::static_ref_ptr_cast<Closure>(
-                              UnsafeOp::TypeSure::GetRefCounted(*function))
-                              ->function();
+    fml::RefPtr<Closure> closure = fml::static_ref_ptr_cast<Closure>(
+        UnsafeOp::TypeSure::GetRefCounted(*function));
+    auto lepus_function = closure->function();
     const Instruction* ins = lepus_function->GetOpCodes();
-    Frame frame(heap_.top_, function, ret, ins,
+    Frame frame(heap_.top_, std::move(closure), ret, ins,
                 ins + lepus_function->OpCodeSize(), current_frame_, 0);
     if (unlikely(is_debug_enabled_)) {
       auto debug_delegate = debug_delegate_.lock();
@@ -623,7 +651,7 @@ int32_t VMContext::CallFunction(RestrictedValue* function, size_t argc,
   } else if (function->IsCFunction()) {
     TRACE_EVENT(LYNX_TRACE_CATEGORY, VM_CONTEXT_CALL_C_FUNCTION);
     heap_.top_ = function + argc + 1;
-    Frame frame(function + 1, function, ret, nullptr, nullptr, current_frame_,
+    Frame frame(function + 1, nullptr, ret, nullptr, nullptr, current_frame_,
                 0);
     if (unlikely(is_debug_enabled_)) {
       auto debug_delegate = debug_delegate_.lock();
@@ -693,7 +721,7 @@ void VMContext::ReportLogBox(const std::string& exception_info, int& pc) {
 
 bool VMContext::ReportException(const std::string& exception_info, int& pc,
                                 int& instruction_length,
-                                fml::RefPtr<Closure>& current_frame_closure,
+                                Closure*& current_frame_closure,
                                 Function*& current_frame_function,
                                 const Instruction*& current_frame_base,
                                 RestrictedValue*& current_frame_regs,
@@ -723,12 +751,9 @@ bool VMContext::ReportException(const std::string& exception_info, int& pc,
                                   BuildBackTrace(frame_pc_, exception_frame_));
         instruction_length = static_cast<int>(current_frame_->end_ -
                                               current_frame_->instruction_);
-        if (current_frame_->function_) {
-          current_frame_closure = fml::static_ref_ptr_cast<Closure>(
-              current_frame_->function_->RefCounted());
-          if (current_frame_closure) {
-            current_frame_function = current_frame_closure->function().get();
-          }
+        if (current_frame_->closure_) {
+          current_frame_closure = current_frame_->closure_.get();
+          current_frame_function = current_frame_closure->function().get();
         }
         current_frame_base = current_frame_->instruction_;
         current_frame_regs = current_frame_->register_;
@@ -750,12 +775,9 @@ bool VMContext::ReportException(const std::string& exception_info, int& pc,
         static_cast<int>(current_frame_->end_ - current_frame_->instruction_);
     current_frame_base = current_frame_->instruction_;
     current_frame_regs = current_frame_->register_;
-    if (current_frame_->function_) {
-      current_frame_closure = fml::static_ref_ptr_cast<Closure>(
-          current_frame_->function_->RefCounted());
-      if (current_frame_closure) {
-        current_frame_function = current_frame_closure->function().get();
-      }
+    if (current_frame_->closure_) {
+      current_frame_closure = current_frame_->closure_.get();
+      current_frame_function = current_frame_closure->function().get();
     }
     exception_info_.erase(exception_info_.find_last_not_of('\n') + 1,
                           exception_info_.size());
@@ -782,9 +804,8 @@ std::string VMContext::BuildBackTrace(const base::Vector<int>& pc,
   size_t index = 0;
   while (current_frame) {
     int current_pc = index >= pc.size() ? -1 : pc[index++];
-    fml::RefPtr<Closure> current_closure = fml::static_ref_ptr_cast<Closure>(
-        current_frame->function_->RefCounted());
-    if (!current_closure.get()) break;
+    const auto& current_closure = current_frame->closure_;
+    if (!current_closure) break;
     fml::RefPtr<Function> current_function = current_closure->function();
     if (!current_function.get()) break;
 
@@ -998,9 +1019,7 @@ LEPUS_NOT_INLINE void VMContext::RunFrame_Op_CreateBlockContext(
 
   a->SetArray(CArray::Create());
   a->Array()->resize(array_size);
-  auto current_closure = fml::static_ref_ptr_cast<Closure>(
-      UnsafeOp::TypeSure::GetRefCounted(*current_frame_->function_));
-  auto pre_context = current_closure->GetContext();
+  auto pre_context = current_frame_->closure_->GetContext();
 
   a->SetProperty(0, pre_context);
   for (auto i = 1; i < array_size; i++) {
@@ -1009,11 +1028,10 @@ LEPUS_NOT_INLINE void VMContext::RunFrame_Op_CreateBlockContext(
   closure_context_ = *a;
 }
 
-LEPUS_NOT_INLINE void VMContext::RunFrame_Label_EnterBlock(
-    fml::RefPtr<Closure>& closure) {
+LEPUS_NOT_INLINE void VMContext::RunFrame_Label_EnterBlock(Closure* closure) {
   closure->SetContext(closure_context_);
   if (!closure_context_.IsNil()) {
-    closures_.AddClosure(closure, executed_);
+    closures_.AddClosure(fml::RefPtr<Closure>(closure), executed_);
   }
   block_context_.push(PrepareClosureContext(closure));
 }
@@ -1055,9 +1073,8 @@ void VMContext::RunFrame() {
   } else {
     current_dispatch_table = const_cast<const void**>(dispatch_table);
   }
-  // function is retained by closure, so we only retain the closure by RefPtr.
-  fml::RefPtr<Closure> closure = fml::static_ref_ptr_cast<Closure>(
-      UnsafeOp::TypeSure::GetRefCounted(*current_frame_->function_));
+  // function is retained by closure, and closure is retained by its frame.
+  Closure* closure = current_frame_->closure_.get();
   Function* function = closure->function().get();
   const Instruction* base = current_frame_->instruction_;
   if (base == nullptr) {
@@ -1347,10 +1364,8 @@ void VMContext::RunFrame() {
         {
           GET_REGISTER_A(i);
           {
-            std::ostringstream msg;
-            msg << a;
-            bool caught = ReportException(msg.str(), pc, length, closure,
-                                          function, base, regs, false);
+            bool caught = ReportException(ThrownValueToString(*a), pc, length,
+                                          closure, function, base, regs, false);
             if (caught) {
               continue;
             }
@@ -1872,10 +1887,7 @@ void VMContext::RunFrame() {
           long array_size = Instruction::GetParamB(i) + 1;
           auto arr = CArray::Create();
           arr->resize(array_size);
-          Frame* frame = current_frame_;
-          auto current_closure =
-              fml::static_ref_ptr_cast<Closure>(frame->function_->RefCounted());
-          arr->set(0, current_closure->GetContext());
+          arr->set(0, current_frame_->closure_->GetContext());
           a->SetArray(std::move(arr));
         }
         RestrictedValue::Assign(closure_context_, *a);
@@ -2492,8 +2504,7 @@ void VMContext::RunFrame() {
 
 bool VMContext::GenerateClosure(RestrictedValue* value, long index) {
   Frame* frame = current_frame_;
-  auto current_closure = fml::static_ref_ptr_cast<Closure>(
-      UnsafeOp::TypeSure::GetRefCounted(*frame->function_));
+  const auto& current_closure = frame->closure_;
   auto function = current_closure->function()->GetChildFunction(index);
   if (unlikely(function == nullptr)) {
     return false;
@@ -2553,8 +2564,8 @@ void VMContext::ClosureManager::ClearClosure() {
   }
 }
 
-void VMContext::ClosureManager::AddClosure(fml::RefPtr<lepus::Closure>& closure,
-                                           bool context_executed) {
+void VMContext::ClosureManager::AddClosure(
+    const fml::RefPtr<lepus::Closure>& closure, bool context_executed) {
   ClearClosure();
   if (context_executed) {
     all_closures_after_executed_.push_back(closure);

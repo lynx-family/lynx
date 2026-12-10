@@ -169,6 +169,148 @@ TEST(VMContextSafety, InvalidChildFunctionIndex_IsReportedAsException) {
             std::string::npos);
 }
 
+// Runs a root function that calls `callee` from register 0, which is also
+// toplevel slot 0, and returns what `callee` returned.
+lepus::Value CallFromToplevelSlotZero(
+    lepus::VMContext& vm, const fml::RefPtr<lepus::Function>& callee) {
+  constexpr long kResultRegister = 8;
+  auto root = lepus::Function::Create();
+  root->AddChildFunction(callee);
+  root->AddInstruction(
+      lepus::Instruction::ABxCode(lepus::TypeOp_Closure, 0, 0));
+  root->AddInstruction(
+      lepus::Instruction::ABCCode(lepus::TypeOp_Call, 0, 0, kResultRegister));
+  vm.SetRootFunction(root);
+  EXPECT_TRUE(vm.ExecuteBinaryWithBundle(nullptr, nullptr));
+  return lepus::Value(*(vm.heap_.base() + 1 + kResultRegister));
+}
+
+// Emits instructions that replace the register `callee` was called from.
+void EmitOverwriteToplevelSlotZero(const fml::RefPtr<lepus::Function>& callee,
+                                   const lepus::Value& value) {
+  const auto index = callee->AddConstValue(value);
+  callee->AddInstruction(
+      lepus::Instruction::ABxCode(lepus::TypeOp_LoadConst, 0, index));
+  callee->AddInstruction(
+      lepus::Instruction::ABCode(lepus::TypeOp_SetToplevelClosureVar, 0, 0));
+}
+
+// Emits instructions that return 42 from `callee`.
+void EmitReturn42(const fml::RefPtr<lepus::Function>& callee) {
+  const auto index = callee->AddConstNumber(42);
+  callee->AddInstruction(
+      lepus::Instruction::ABxCode(lepus::TypeOp_LoadConst, 2, index));
+  callee->AddInstruction(lepus::Instruction::ACode(lepus::TypeOp_Ret, 2));
+}
+
+// Emits instructions that return the result of child function 0 of `callee`,
+// which returns 42.
+void EmitReturnChildResult(const fml::RefPtr<lepus::Function>& callee) {
+  auto child = lepus::Function::Create();
+  EmitReturn42(child);
+  callee->AddChildFunction(child);
+  callee->AddInstruction(
+      lepus::Instruction::ABxCode(lepus::TypeOp_Closure, 1, 0));
+  callee->AddInstruction(
+      lepus::Instruction::ABCCode(lepus::TypeOp_Call, 1, 0, 2));
+  callee->AddInstruction(lepus::Instruction::ACode(lepus::TypeOp_Ret, 2));
+}
+
+std::vector<lepus::Value> NonClosureValues() {
+  return {lepus::Value(7), lepus::Value("string"),
+          lepus::Value(lepus::Dictionary::Create())};
+}
+
+TEST(VMContextSafety, ClosureIgnoresOverwrittenFunctionSlot) {
+  for (const auto& value : NonClosureValues()) {
+    lepus::VMContext vm;
+    vm.Initialize();
+    auto callee = lepus::Function::Create();
+    EmitOverwriteToplevelSlotZero(callee, value);
+    EmitReturnChildResult(callee);
+    EXPECT_EQ(CallFromToplevelSlotZero(vm, callee), lepus::Value(42.0));
+  }
+}
+
+TEST(VMContextSafety, CreateContextIgnoresOverwrittenFunctionSlot) {
+  for (const auto op :
+       {lepus::TypeOp_CreateContext, lepus::TypeOp_CreateBlockContext}) {
+    for (const auto& value : NonClosureValues()) {
+      lepus::VMContext vm;
+      vm.Initialize();
+      auto callee = lepus::Function::Create();
+      EmitOverwriteToplevelSlotZero(callee, value);
+      callee->AddInstruction(lepus::Instruction::ABCode(op, 1, 0));
+      EmitReturn42(callee);
+      EXPECT_EQ(CallFromToplevelSlotZero(vm, callee), lepus::Value(42.0));
+    }
+  }
+}
+
+TEST(VMContextSafety, CaughtExceptionIgnoresOverwrittenFunctionSlot) {
+  for (const auto& value : NonClosureValues()) {
+    lepus::VMContext vm;
+    vm.Initialize();
+    auto callee = lepus::Function::Create();
+    EmitOverwriteToplevelSlotZero(callee, value);
+    callee->AddInstruction(
+        lepus::Instruction::ACode(lepus::TypeLabel_Throw, 0));
+    callee->AddInstruction(lepus::Instruction::Code(lepus::TypeLabel_Catch));
+    EmitReturnChildResult(callee);
+    EXPECT_EQ(CallFromToplevelSlotZero(vm, callee), lepus::Value(42.0));
+  }
+}
+
+TEST(VMContextSafety, UncaughtExceptionIgnoresOverwrittenFunctionSlot) {
+  for (const auto& value : NonClosureValues()) {
+    lepus::VMContext vm;
+    vm.Initialize();
+    auto callee = lepus::Function::Create();
+    callee->SetFunctionName("callee");
+    EmitOverwriteToplevelSlotZero(callee, value);
+    callee->AddInstruction(
+        lepus::Instruction::ACode(lepus::TypeLabel_Throw, 0));
+    CallFromToplevelSlotZero(vm, callee);
+    EXPECT_NE(vm.exception_info_.find("at callee"), std::string::npos);
+  }
+}
+
+TEST(VMContextSafety, ThrowExposesValueInsteadOfAddress) {
+  const std::vector<std::pair<std::string, std::string>> cases = {
+      {"\"err\"", "err"},       {"42", "42"},           {"true", "true"},
+      {"null", "null"},         {"{a: 1}", "[object]"}, {"[1, 2]", "[object]"},
+      {"helper", "[function]"},
+  };
+  for (const auto& [expression, expected] : cases) {
+    lepus::VMContext ctx;
+    ctx.Initialize();
+    const std::string src = R"(
+      let caught = "";
+      function helper() {}
+      function run() {
+        let value = )" + expression +
+                            R"(;
+        try {
+          throw(value);
+        } catch (e) {
+          caught = e;
+        }
+      }
+      run();
+    )";
+    ASSERT_EQ(lepus::BytecodeGenerator::GenerateBytecode(&ctx, src, "null"),
+              "");
+    ctx.Execute();
+
+    lepus::Value caught;
+    ASSERT_TRUE(ctx.GetTopLevelVariableByName("caught", &caught));
+    ASSERT_TRUE(caught.IsString()) << expression;
+    const std::string message = caught.StdString();
+    EXPECT_EQ(message.rfind(expected + "\n", 0), 0u) << message;
+    EXPECT_EQ(message.find("0x"), std::string::npos) << message;
+  }
+}
+
 TEST(LepusBytecodeValidation, RejectsOutOfRangeConstantIndices) {
   lepus::BaseBinaryReader reader(nullptr);
   const std::vector<lepus::Instruction> instructions = {
