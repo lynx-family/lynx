@@ -5,6 +5,7 @@
 #include "core/animation/animation_backend_evaluator.h"
 
 #include <algorithm>
+#include <cmath>
 
 #include "gfx/animation/timing_function.h"
 
@@ -191,51 +192,136 @@ bool IsTransformOperationSupported(
   }
 }
 
+// For scale(s) translate(t), Core interpolates s and t before multiplying.
+// Interpolating the endpoint products is equivalent only if one is constant.
+struct ScaledTranslation {
+  float scale{1.0f};
+  double pixels{0.0};
+  double percent{0.0};
+
+  void Add(const gfx::LengthValue& delta) {
+    if (delta.unit == gfx::LengthUnit::kPercent) {
+      percent += delta.value;
+    } else {
+      pixels += delta.value;
+    }
+  }
+
+  bool CanInterpolateWith(const ScaledTranslation& other) const {
+    return scale == other.scale ||
+           (pixels == other.pixels && percent == other.percent);
+  }
+};
+
+struct TransformEndpoint {
+  ScaledTranslation x;
+  ScaledTranslation y;
+  TransitionRotation rotation;
+  double degrees{0.0};
+  const gfx::TransformOperations* operations{nullptr};
+  bool has_skew{false};
+
+  gfx::TransformOperation::Skew SkewAt(size_t index) const {
+    const auto& ops = operations->GetOperations();
+    if (index < ops.size() &&
+        ops[index].type == gfx::TransformOperation::kSkew) {
+      return ops[index].skew;
+    }
+    return {};
+  }
+
+  bool CanInterpolateWith(const TransformEndpoint& other) const {
+    if (!x.CanInterpolateWith(other.x) || !y.CanInterpolateWith(other.y)) {
+      return false;
+    }
+    // Core blends a mismatched suffix as a matrix. A separate rotation
+    // track would preserve turns that the matrix no longer represents.
+    const size_t count = std::max(operations->size(), other.operations->size());
+    if ((rotation.axes || other.rotation.axes) &&
+        operations->MatchingPrefixLength(*other.operations) != count) {
+      return false;
+    }
+    if (has_skew || other.has_skew) {
+      // A fixed skew can couple scale and translation across axes.
+      if (x.scale != other.x.scale || y.scale != other.y.scale) {
+        return false;
+      }
+      // Core interpolates angles, while the endpoint matrices contain tangents.
+      for (size_t i = 0; i < count; ++i) {
+        const auto a = SkewAt(i);
+        const auto b = other.SkewAt(i);
+        if (a.x != b.x || a.y != b.y) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+};
+
 bool IsTransformValueSupported(
     const gfx::Keyframe* keyframe,
-    const gfx::AnimationPropertyCapability& capability, bool is_ios,
-    TransitionRotation* rotation) {
+    const gfx::AnimationPropertyCapability& capability,
+    TransformEndpoint* endpoint) {
   using TransformOperation = gfx::TransformOperation;
   const auto* transform_keyframe =
       static_cast<const gfx::TransformKeyframe*>(keyframe);
   if (!transform_keyframe->HasResolvedValue()) {
     return false;
   }
-  int endpoint_rotation_axes = 0;
-  int endpoint_scale_count = 0;
-  for (const auto& operation :
-       transform_keyframe->ResolvedValue().GetOperations()) {
+  const auto& operations = transform_keyframe->ResolvedValue();
+  if (endpoint) {
+    endpoint->operations = &operations;
+  }
+  bool has_scale = false;
+  for (const auto& operation : operations.GetOperations()) {
     if (!IsTransformOperationSupported(operation, capability)) {
       return false;
     }
-    const auto axis = operation.type & TransitionRotation::kAllAxes;
-    if ((is_ios && (endpoint_rotation_axes & axis)) ||
-        (rotation && endpoint_rotation_axes && axis)) {
-      return false;
-    }
-    endpoint_rotation_axes |= axis;
-    if (!rotation) {
+    if (!endpoint) {
       continue;
     }
-    if (operation.type == TransformOperation::kScale &&
-        ++endpoint_scale_count > 1) {
+    // A matrix can hide another scale or translation from the checks below.
+    if (operations.size() > 1 &&
+        (operation.type == TransformOperation::kMatrix ||
+         operation.type == TransformOperation::kMatrix3d)) {
       return false;
     }
+    if (operation.type == TransformOperation::kScale) {
+      if (has_scale) {
+        return false;
+      }
+      has_scale = true;
+      endpoint->x.scale = operation.scale.x;
+      endpoint->y.scale = operation.scale.y;
+    } else if (operation.type == TransformOperation::kSkew) {
+      endpoint->has_skew = true;
+    }
+    auto& rotation = endpoint->rotation;
+    const auto axis = operation.type & TransitionRotation::kAllAxes;
     if (axis) {
-      rotation->axes |= axis;
-      rotation->compatible_axes &= axis;
+      if (rotation.axes) {
+        return false;
+      }
+      rotation.axes = axis;
+      rotation.compatible_axes &= axis;
+      endpoint->degrees = operation.rotate.degree;
     } else if (operation.type == TransformOperation::kTranslate) {
       const auto& translate = operation.translate;
+      if (has_scale) {
+        endpoint->x.Add(translate.x);
+        endpoint->y.Add(translate.y);
+      }
       constexpr int all_axes = TransitionRotation::kAllAxes;
-      rotation->compatible_axes &=
+      rotation.compatible_axes &=
           (translate.x.value ? TransformOperation::kRotateX : all_axes) &
           (translate.y.value ? TransformOperation::kRotateY : all_axes) &
           (translate.z.value ? TransformOperation::kRotateZ : all_axes);
     } else if (!operation.IsIdentity()) {
-      rotation->compatible_axes = 0;
+      rotation.compatible_axes = 0;
     }
   }
-  return !rotation || rotation->CanSplit();
+  return true;
 }
 
 }  // namespace
@@ -268,15 +354,45 @@ AnimationBackendResult EvaluateAnimationBackend(
   AnimationBackendResult result{true, AnimationFallbackReason::kNone};
   const bool single_interval = request.keyframes.size() == 2;
   const bool is_ios = capabilities.backend == gfx::AnimationBackendType::kIOS;
-  auto* rotation = is_ios && request.kind == gfx::AnimationKind::kTransition
-                       ? &result.transition_rotation
-                       : nullptr;
+  const bool uses_segment_timing =
+      request.kind == gfx::AnimationKind::kKeyframe &&
+      property_capability->supports_per_keyframe_timing &&
+      (!single_interval || request.has_multiple_properties);
+  const bool ios_transition =
+      is_ios && request.kind == gfx::AnimationKind::kTransition;
+  TransformEndpoint previous;
+  bool has_subdivided_rotation = false;
+  bool has_nonlinear_timing = false;
   for (size_t index = 0; index < request.keyframes.size(); ++index) {
     const auto* keyframe = request.keyframes[index];
-    if (value_type == gfx::KeyframeValueType::kTransform &&
-        !IsTransformValueSupported(keyframe, *property_capability, is_ios,
-                                   rotation)) {
-      return Unsupported(AnimationFallbackReason::kUnsupportedValue);
+    if (value_type == gfx::KeyframeValueType::kTransform) {
+      TransformEndpoint current;
+      if (!IsTransformValueSupported(keyframe, *property_capability,
+                                     is_ios ? &current : nullptr)) {
+        return Unsupported(AnimationFallbackReason::kUnsupportedValue);
+      }
+      // TODO: Apply the same fallback to other native backends that cannot
+      // interpolate transforms in declaration order.
+      if (is_ios) {
+        // Only adjacent keyframes share a rotation interval. Transitions also
+        // retain their constraints for retargeting.
+        const auto interval = current.rotation.CombinedWith(
+            ios_transition ? result.transition_rotation : previous.rotation);
+        if (!interval.CanSplit() ||
+            (index > 0 && !previous.CanInterpolateWith(current))) {
+          return Unsupported(AnimationFallbackReason::kUnsupportedValue);
+        }
+        if (ios_transition) {
+          result.transition_rotation = interval;
+        } else if (!single_interval && index > 0) {
+          // LynxKeyframeAnimator inserts samples every three radians.
+          constexpr double kMaxStepDegrees =
+              3.0 * 180.0 / 3.14159265358979323846;
+          has_subdivided_rotation |=
+              std::abs(current.degrees - previous.degrees) > kMaxStepDegrees;
+        }
+        previous = current;
+      }
     }
     // The builder resolves CSS timing for each outgoing interval. The last
     // frame has no outgoing interval, but its value still needs checking.
@@ -288,31 +404,21 @@ AnimationBackendResult EvaluateAnimationBackend(
                                    property_capability->timing_functions)) {
       return Unsupported(AnimationFallbackReason::kUnsupportedTimingFunction);
     }
-    if (single_interval) {
-      // A single interval can use the platform's effect-wide timing, including
-      // an explicit keyframe override. The adapter receives this resolved
-      // value.
+    const bool nonlinear =
+        timing.timing_func != gfx::TimingFunctionType::kLinear;
+    if (uses_segment_timing) {
+      has_nonlinear_timing |= nonlinear;
+    } else if (single_interval) {
+      // Keep the effect curve for single-track executors such as UIKit.
       result.platform_timing = timing;
-    } else if (timing.timing_func != gfx::TimingFunctionType::kLinear &&
-               !property_capability->supports_per_keyframe_timing) {
-      // Equal non-linear functions still restart at every CSS interval. A
-      // single effect-wide function cannot generally reproduce those
-      // boundaries.
-      // TODO: Enable this only when the backend preserves interval timing,
-      // including synthesized transform rotation frames and reverse playback.
+    } else if (nonlinear) {
       return Unsupported(AnimationFallbackReason::kUnsupportedTimingFunction);
     }
   }
-  if (rotation && rotation->axes) {
-    const auto& from =
-        static_cast<const gfx::TransformKeyframe*>(request.keyframes.front())
-            ->ResolvedValue();
-    const auto& to =
-        static_cast<const gfx::TransformKeyframe*>(request.keyframes.back())
-            ->ResolvedValue();
-    if (from.MatchingPrefixLength(to) != std::max(from.size(), to.size())) {
-      return Unsupported(AnimationFallbackReason::kUnsupportedValue);
-    }
+  // A single interval can ease its entire track, including inserted samples.
+  // Multiple intervals need each native segment to match a CSS interval.
+  if (has_subdivided_rotation && has_nonlinear_timing) {
+    return Unsupported(AnimationFallbackReason::kUnsupportedTimingFunction);
   }
   return result;
 }

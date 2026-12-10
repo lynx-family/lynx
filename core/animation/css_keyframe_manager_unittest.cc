@@ -33,6 +33,7 @@
 #include "core/renderer/tasm/react/testing/mock_painting_context.h"
 #include "core/renderer/utils/lynx_env.h"
 #include "core/runtime/js/bindings/java_script_element.h"
+#include "core/runtime/lepus/json_parser.h"
 #include "core/shell/tasm_operation_queue.h"
 #include "core/shell/testing/mock_tasm_delegate.h"
 #include "core/style/animation_data.h"
@@ -2521,7 +2522,10 @@ TEST_F(CSSAnimationRoutingTest, PausedAnimationSurvivesBackendRoundTrip) {
       animator->SetAnimationDataAndPlayInternal(data, rebuild, legacy, !legacy);
     };
     UpdateOpacityKeyframeTiming(target.get(), data[0].name, nullptr);
-    data[0].timing_func.timing_func = starlight::TimingFunctionType::kEaseIn;
+    data[0].timing_func.timing_func = starlight::TimingFunctionType::kSteps;
+    data[0].timing_func.x1 = 3;
+    data[0].timing_func.steps_type = starlight::StepsType::kEnd;
+    const auto steps = data[0].timing_func;
     sync(false);
     auto logical = animator->animations_map().at(data[0].name);
     const auto held_time = fml::TimeDelta::FromMilliseconds(1000);
@@ -2533,6 +2537,7 @@ TEST_F(CSSAnimationRoutingTest, PausedAnimationSurvivesBackendRoundTrip) {
 
     data[0].timing_func = starlight::TimingFunctionData();
     sync(false);
+    ASSERT_EQ(animator->platform_animations_.size(), 1u);
     EXPECT_EQ(animator->platform_animations_.front()->animation, logical);
     EXPECT_EQ(logical->keyframe_effect(), nullptr);
     const auto executor = logical->executor();
@@ -2541,7 +2546,7 @@ TEST_F(CSSAnimationRoutingTest, PausedAnimationSurvivesBackendRoundTrip) {
     EXPECT_EQ(logical->executor(), executor);
     EXPECT_EQ(logical->GetCurrentTime(), held_time);
 
-    data[0].timing_func.timing_func = starlight::TimingFunctionType::kEaseIn;
+    data[0].timing_func = steps;
     sync(false);
     EXPECT_EQ(animator->animations_map().at(data[0].name), logical);
     EXPECT_EQ(logical->GetState(), animation::Animation::State::kPause);
@@ -2570,7 +2575,7 @@ TEST_F(CSSAnimationRoutingTest, RunningFallbackPreservesTimeAcrossDelay) {
     logical->playback()->SetCurrentTime(fml::TimeDelta::FromMilliseconds(2500));
     logical->playback()->ClaimEvent(
         logical->executor(), gfx::AnimationPlaybackState::EventState::kStarted);
-    UpdateOpacityKeyframeTiming(target.get(), data[0].name, "ease-in");
+    UpdateOpacityKeyframeTiming(target.get(), data[0].name, "steps(3,end)");
     animator->SyncAnimationDataForNewPipeline(data, true);
     auto time = TimePointFromMs(100000);
     auto sample = logical->SampleAt(time);
@@ -2698,6 +2703,40 @@ TEST_F(CSSAnimationRoutingTest, CoreKeyframePreservesOpacityTransitionTime) {
   const auto events = transition.TakePendingAnimationEventsForNewPipeline();
   ASSERT_EQ(events.size(), 1u);
   EXPECT_TRUE(events.front().send_start_event);
+}
+
+TEST_F(CSSAnimationRoutingTest, RoutesPropertiesWithDifferentSegmentTiming) {
+  auto frames = lepus::jsonValueTolepusValue(R"json({
+    "0": {"opacity": 0, "transform": "translateX(0px)", "animation-timing-function": "ease-in"},
+    "40": {"transform": "translateX(25px)", "animation-timing-function": "ease-out"},
+    "100": {"opacity": 1, "transform": "translateX(100px)"}
+  })json");
+  for (bool legacy : {false, true}) {
+    SCOPED_TRACE(legacy);
+    auto element = manager->CreateFiberElement("view");
+    auto keyframe_manager = InitTestKeyframeManager(element.get());
+    starlight::CSSStyleUtils::UpdateCSSKeyframes(
+        *element->keyframes_map_, data[0].name, frames,
+        manager->GetCSSParserConfigs());
+    keyframe_manager->SetAnimationDataAndPlayInternal(data, false, legacy,
+                                                      !legacy);
+    ASSERT_TRUE(element->platform_animation_commands_);
+    const auto& command = element->platform_animation_commands_->back();
+    EXPECT_EQ(command.type, gfx::PlatformAnimationCommandType::kHandoff);
+    EXPECT_EQ(command.animation_data.timing_func.timing_func,
+              gfx::TimingFunctionType::kLinear);
+    ASSERT_EQ(command.properties.size(), 2u);
+    for (const auto& property : command.properties) {
+      const auto& keys = property.keyframes;
+      const bool transform =
+          property.property == gfx::AnimationPropertyType::kTransform;
+      ASSERT_EQ(keys.size(), transform ? 3u : 2u);
+      EXPECT_LT(keys.front()->timing_function()->GetValue(0.5), 0.5);
+      if (transform) {
+        EXPECT_GT(keys[1]->timing_function()->GetValue(0.5), 0.5);
+      }
+    }
+  }
 }
 
 TEST_F(CSSAnimationRoutingTest, KeyframeTimingOverridesAnimationTiming) {

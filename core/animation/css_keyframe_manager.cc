@@ -323,6 +323,7 @@ AnimationBackendResult CSSKeyframeManager::EvaluatePlatformSupport(
     request.kind = GetAnimationKind();
     request.required_events = required_events;
     request.property = property.gfx_property;
+    request.has_multiple_properties = properties.size() > 1;
     request.has_dynamic_dependencies = property.has_dynamic_dependencies;
     request.keyframes.reserve(property.keyframes.size());
     for (auto& parsed : property.keyframes) {
@@ -1372,8 +1373,7 @@ CSSKeyframeManager::BuildTransitionAnimation(
   PreparedAnimation prepared(*this, data, nullptr, nullptr, allow_platform);
   if (previous_rotation) {
     auto& rotation = prepared.backend.transition_rotation;
-    rotation.axes |= previous_rotation->axes;
-    rotation.compatible_axes &= previous_rotation->compatible_axes;
+    rotation = rotation.CombinedWith(*previous_rotation);
     if (!prepared.backend.CanRun() || !rotation.CanSplit()) {
       return {};
     }
