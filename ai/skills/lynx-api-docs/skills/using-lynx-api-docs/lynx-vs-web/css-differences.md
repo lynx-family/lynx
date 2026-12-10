@@ -1,6 +1,6 @@
 # Differences Between Lynx and Web CSS
 
-Lynx supports most commonly used CSS features, but there are several important differences. **Use this index before generating or editing Lynx CSS, not only during migration.** Read every topic that applies to the task; the short rules below point to the complete constraints and examples.
+**Start here before generating or editing Lynx CSS, not only during migration.** If the direct rule answers your question, use it without opening the topic. Follow a link when you need a constraint the table does not give or when the result you observe differs from the rule.
 
 ## Generation-Critical Routing
 
@@ -14,7 +14,7 @@ Lynx supports most commonly used CSS features, but there are several important d
 | Space siblings or parent/child with margins | Margins do not collapse in Lynx; remove duplicate margins, use padding, or use `gap` in Flex/Grid | [Margin collapsing](css-differences/box-model.md#box-model) |
 | Use negative margins or negative padding | Negative margins work in Linear layout; negative padding is invalid on the Web but accepted by Lynx, so replace it with `0` for Web-compatible behavior | [Box model details](css-differences/box-model.md#box-model) |
 | Use `min-content`, `max-content`, `fit-content`, `ch`, `ex`, or physical units | `min-content`, `ch`, `ex`, and physical units are unsupported; check the `fit-content` absolute-positioning limitation | [Length values](css-differences/flex-and-sizing.md#length-values) |
-| Use `calc()` | Supported for listed length properties only, not colors, enums, border radii, transforms, or numeric properties | [`calc()` scope](css-differences/flex-and-sizing.md#support-for-calc) |
+| Use `calc()` | Only certain length properties accept it. For the property list, use the linked section. Colors, enums, border radii, transforms, and numeric properties do not accept it. | [`calc()` scope](css-differences/flex-and-sizing.md#support-for-calc) |
 | Use `position: static` or `fixed` | Use `relative` instead of `static`; on fixed elements, set a definite inset on each axis (`left` or `right`, and `top` or `bottom`) | [Positioning](css-differences/positioning-and-stacking.md#positioning) |
 | Use `float` or `clear` | Unsupported; use Flexbox | [Floats](css-differences/positioning-and-stacking.md#floats-are-not-supported) |
 | Add text or control wrapping | Wrap text in `<text>`; Lynx text does not wrap by default, so set `white-space: normal` when wrapping is required | [Text handling](css-differences/text-selectors-and-fonts.md#text-handling) |
