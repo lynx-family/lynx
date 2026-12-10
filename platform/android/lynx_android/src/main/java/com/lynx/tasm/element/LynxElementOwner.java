@@ -32,6 +32,7 @@ public final class LynxElementOwner {
   static final int QUERY_ATTRIBUTE = 8;
   static final int QUERY_JSON = 9;
   static final int QUERY_POSITION = 10;
+  static final int QUERY_COMPUTED_STYLES = 11;
 
   private final WeakReference<LynxEngineProxy> mEngineProxy;
   private final WeakReference<LynxContext> mLynxContext;

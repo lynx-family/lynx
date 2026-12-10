@@ -1137,6 +1137,12 @@ public enum com::lynx::tasm::behavior::BoxModelOffset {
   public com.lynx.tasm.behavior.BoxModelOffset.LAYOUT_BOTTOM LAYOUT_BOTTOM;
 }
 
+public class com::lynx::tasm::element::LynxElementJSONOptions::Builder :  {
+  public Builder com.lynx.tasm.element.LynxElementJSONOptions.Builder.includeComputedStyles();
+  public Builder com.lynx.tasm.element.LynxElementJSONOptions.Builder.includeComputedStyles(List< String > properties);
+  public LynxElementJSONOptions com.lynx.tasm.element.LynxElementJSONOptions.Builder.build();
+}
+
 public class com::lynx::tasm::image::LynxImageRequestOptions::Builder :  {
   public Builder com.lynx.tasm.image.LynxImageRequestOptions.Builder.setFinalUrl(@NonNull String finalUrl);
   public Builder com.lynx.tasm.image.LynxImageRequestOptions.Builder.setFallbackUrls(@NonNull List< String > fallbackUrls);
@@ -5320,7 +5326,10 @@ public class com::lynx::tasm::element::LynxElement :  {
   public void com.lynx.tasm.element.LynxElement.getAttribute(String name, LynxElementCallback< Object > callback);
   public void com.lynx.tasm.element.LynxElement.getAttributes(LynxElementCallback< Map< String, Object > > callback);
   public void com.lynx.tasm.element.LynxElement.getPlatformView(LynxElementCallback< View > callback);
+  public void com.lynx.tasm.element.LynxElement.getComputedStyles(LynxElementCallback< Map< String, Object > > callback);
+  public void com.lynx.tasm.element.LynxElement.getComputedStyles( @Nullable List< String > properties, LynxElementCallback< Map< String, Object > > callback);
   public void com.lynx.tasm.element.LynxElement.toJSONString(LynxElementCallback< String > callback);
+  public void com.lynx.tasm.element.LynxElement.toJSONString( @Nullable LynxElementJSONOptions options, LynxElementCallback< String > callback);
 }
 
 public interface com::lynx::tasm::element::LynxElementCallback {
@@ -5329,6 +5338,9 @@ public interface com::lynx::tasm::element::LynxElementCallback {
 
 public interface com::lynx::tasm::element::LynxElementFilter {
   public boolean com.lynx.tasm.element.LynxElementFilter.accept(LynxElement element);
+}
+
+public class com::lynx::tasm::element::LynxElementJSONOptions :  {
 }
 
 public class com::lynx::tasm::element::LynxElementOwner :  {

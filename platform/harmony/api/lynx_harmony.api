@@ -457,6 +457,10 @@ export type LynxInsetGeometry = LynxInsetEdges | LynxInsetRects | LynxInsetCorne
 export type SessionStorageCallback = (value: Object | undefined) => void {
 }
 
+export class LynxElementJSONOptions {
+  includeComputedStyles(properties: string[]): LynxElementJSONOptions;
+}
+
 export class LynxElement {
   constructor(owner: LynxElementOwner, sign: number);
   findNodeById(id: string, callback: LynxElementCallback<LynxElement | null>): void;
@@ -474,7 +478,8 @@ export class LynxElement {
   getDataset(callback: LynxElementCallback<LynxRecord>): void;
   getAttribute(name: string, callback: LynxElementCallback<LynxValue | null>): void;
   getAttributes(callback: LynxElementCallback<LynxRecord>): void;
-  toJSONString(callback: LynxElementCallback<string | null>): void;
+  toJSONString(optionsOrCallback: LynxElementJSONOptions | LynxElementCallback<string | null>, callback: LynxElementCallback<string | null>): void;
+  getComputedStyles(propertiesOrCallback: string[] | LynxElementCallback<LynxRecord>, callback: LynxElementCallback<LynxRecord>): void;
 }
 
 export type LynxElementStatus = 'alive' | 'detached' {

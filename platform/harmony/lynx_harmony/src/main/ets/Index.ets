@@ -13,7 +13,7 @@ export {
 } from './tasm/LynxViewInsets';
 export { SessionStorageCallback } from './tasm/SessionStorage'
 
-export { LynxElement, LynxElementCallback, LynxElementFilter, LynxElementStatus, LynxValue } from './tasm/LynxElement'
+export { LynxElement, LynxElementCallback, LynxElementFilter, LynxElementJSONOptions, LynxElementStatus, LynxValue } from './tasm/LynxElement'
 
 export { LynxModule, ModuleClassWrapper, SendableLynxModule, SendableModuleClassWrapper } from './jsbridge/LynxModule'
 
