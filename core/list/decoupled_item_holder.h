@@ -83,6 +83,8 @@ class ItemHolder : public AnimationTarget,
                           float end) const;
   bool VisibleInList(ListOrientationHelper* orientation_helper,
                      float content_offset) const;
+  bool VisibleInList(ListOrientationHelper* orientation_helper,
+                     float content_offset, float start, float end) const;
 
   // Animation
   void DoAnimationFrame(float progress);

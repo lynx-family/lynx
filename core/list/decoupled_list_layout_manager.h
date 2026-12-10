@@ -152,6 +152,13 @@ class ListLayoutManager {
   virtual void LayoutInvalidItemHolder(int first_invalid_index) = 0;
   // Get list's content size.
   virtual float GetTargetContentSize() = 0;
+  // Use ListAnchorManager's offset correction for finite lists by default.
+  // Subclasses can align the anchor using window coordinates.
+  virtual void AdjustContentOffsetWithAnchor(
+      ListAnchorManager::AnchorInfo& anchor_info, float content_offset) {
+    list_anchor_manager_->AdjustContentOffsetWithAnchor(anchor_info,
+                                                        content_offset);
+  }
   virtual bool ShouldRecycleItemHolder(const ItemHolder* item_holder) const;
 #if ENABLE_TRACE_PERFETTO
   virtual void UpdateTraceDebugInfo(TraceEvent* event) const;
@@ -160,6 +167,16 @@ class ListLayoutManager {
   // Init AnchorInfo and layout all item_holders.
   void InitLayoutAndAnchor(ListAnchorManager::AnchorInfo& anchor_info,
                            int finishing_binding_index);
+  // Layout strategies can initialize the physical scroll offset independently
+  // of initial-scroll-index.
+  virtual bool IsInitialScrollOffset() const {
+    // Finite lists treat the offset as initial only while a valid
+    // initial-scroll-index is still pending.
+    return list_anchor_manager_->IsValidInitialScrollIndex();
+  }
+  // Preserve the default handling of update animations. Circular layouts can
+  // opt out of animating position changes caused by data updates.
+  virtual bool SupportsUpdateAnimation() const { return true; }
   void RecycleOffScreenItemHolders();
   void FlushContentSizeAndOffsetToPlatform(
       float content_offset_before_adjustment, bool from_layout);

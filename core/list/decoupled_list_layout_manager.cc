@@ -304,8 +304,7 @@ void ListLayoutManager::FlushContentSizeAndOffsetToPlatform(
                       : 0.f;
   if (list_container_) {
     list_container_->UpdateContentOffsetAndSizeToPlatform(
-        content_size_, delta_x, delta_y,
-        list_anchor_manager_->IsValidInitialScrollIndex(),
+        content_size_, delta_x, delta_y, IsInitialScrollOffset(),
         is_non_smooth_scroll_ || from_layout);
   }
   FlushScrollInfoToPlatformIfNeeded();
@@ -339,10 +338,18 @@ void ListLayoutManager::OnPrepareForLayoutChildren() {
   TRACE_EVENT(LYNX_TRACE_CATEGORY,
               LIST_LAYOUT_MANAGER_PREPARE_FOR_LAYOUT_CHILDREN);
   if (list_container_->use_new_update_animation()) {
-    // Every normal LayoutManager entry point passes through this hook. Before
-    // layout starts, the manager consumes the active transaction's PRE target
-    // snapshot; transaction state filters out repeated calls.
-    list_container_->animation_manager()->BeforeLayout();
+    if (SupportsUpdateAnimation()) {
+      // Every normal LayoutManager entry point passes through this hook. Before
+      // layout starts, the manager consumes the active transaction's PRE target
+      // snapshot; transaction state filters out repeated calls.
+      list_container_->animation_manager()->BeforeLayout();
+    } else {
+      // The adapter may still start a PRE transaction for the diff. Cancel it
+      // here because this layout skips the animation hooks that would consume
+      // the snapshot.
+      list_container_->animation_manager()->CancelAnimationTransaction(
+          AnimationCancelReason::kLayoutInvalidated);
+    }
   }
   SetListLayoutInfoToAllItemHolders();
   list_container_->list_event_manager()->RecordVisibleItemIfNeeded(true);
@@ -458,8 +465,7 @@ bool ListLayoutManager::UpdateStickyItemsAfterLayout(
     }
     LayoutInvalidItemHolder(std::max(changed, 0));
     content_size_ = GetTargetContentSize();
-    list_anchor_manager_->AdjustContentOffsetWithAnchor(anchor_info,
-                                                        content_offset_);
+    AdjustContentOffsetWithAnchor(anchor_info, content_offset_);
     reflowed = true;
     if (!managed) {
       break;

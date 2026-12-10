@@ -244,11 +244,20 @@ bool ItemHolder::VisibleInList(ListOrientationHelper* orientation_helper,
   if (!orientation_helper) {
     return false;
   }
+  float start = orientation_helper->GetDecoratedStart(this);
+  float end = orientation_helper->GetDecoratedEnd(this);
+  return VisibleInList(orientation_helper, content_offset, start, end);
+}
+
+bool ItemHolder::VisibleInList(ListOrientationHelper* orientation_helper,
+                               float content_offset, float start,
+                               float end) const {
+  if (!orientation_helper) {
+    return false;
+  }
   float container_size = orientation_helper->GetMeasurement();
   float list_start = content_offset;
   float list_end = list_start + container_size;
-  float start = orientation_helper->GetDecoratedStart(this);
-  float end = orientation_helper->GetDecoratedEnd(this);
   // case1. visible window's start line is in item's range
   // case2. visible window's end line is in item's range
   // case3. the whole item is in visible window

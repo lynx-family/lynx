@@ -31,9 +31,9 @@ void LinearLayoutManager::OnBatchLayoutChildren() {
   // StartInterceptListElementUpdated() and StopInterceptListElementUpdated()
   // need to be invoked at the begin or end of OnBatchLayoutChildren().
   list_container_->StartInterceptListElementUpdated();
-
   LayoutState layout_state;
   layout_state.latest_updated_content_offset_ = content_offset_;
+  OnLayoutBefore(layout_state);
 
   // step 1. Update anchor info and layout all item_holders
   ListAnchorManager::AnchorInfo anchor_info;
@@ -44,8 +44,7 @@ void LinearLayoutManager::OnBatchLayoutChildren() {
   // step 2. Invoke batch render.
   TRACE_EVENT_BEGIN(LYNX_TRACE_CATEGORY, LINEAR_LAYOUT_MANAGER_BATCH_RENDER);
   LayoutInvalidItemHolder(0);
-  list_children_helper_->UpdateOnScreenChildren(list_orientation_helper_.get(),
-                                                content_offset_);
+  UpdateOnScreenChildren();
   list_container_->list_adapter()->BindItemHolders(
       list_children_helper_->on_screen_children());
   TRACE_EVENT_END(LYNX_TRACE_CATEGORY);
@@ -79,9 +78,9 @@ void LinearLayoutManager::OnLayoutChildren(
   // StartInterceptListElementUpdated() and StopInterceptListElementUpdated()
   // need to be invoked at the begin or end of OnLayoutChildren().
   list_container_->StartInterceptListElementUpdated();
-
   LayoutState layout_state;
   layout_state.latest_updated_content_offset_ = content_offset_;
+  OnLayoutBefore(layout_state);
 
   // step 1. Update anchor info and layout all item_holders
   ListAnchorManager::AnchorInfo anchor_info;
@@ -112,8 +111,7 @@ void LinearLayoutManager::OnLayoutChildrenInternal(
         layout_state.latest_updated_content_offset_, true);
     layout_state.latest_updated_content_offset_ = content_offset_;
     // Note: need update on screen children.
-    list_children_helper_->UpdateOnScreenChildren(
-        list_orientation_helper_.get(), content_offset_);
+    UpdateOnScreenChildren();
     return;
   }
 
@@ -127,8 +125,7 @@ void LinearLayoutManager::OnLayoutChildrenInternal(
                     LINEAR_LAYOUT_MANAGER_HANDLE_CONTENT_SIZE_AND_OFFSET);
   LayoutInvalidItemHolder(0);
   content_size_ = GetTargetContentSize();
-  list_anchor_manager_->AdjustContentOffsetWithAnchor(anchor_info,
-                                                      content_offset_);
+  AdjustContentOffsetWithAnchor(anchor_info, content_offset_);
 
   // step 2.5 Update sticky items
   UpdateStickyItemsAfterLayout(anchor_info);
@@ -145,8 +142,7 @@ void LinearLayoutManager::OnLayoutChildrenInternal(
   // step 3. Handle Preload.
   TRACE_EVENT_BEGIN(LYNX_TRACE_CATEGORY,
                     LINEAR_LAYOUT_MANAGER_HANDLE_PRELOAD_IF_NEED);
-  list_children_helper_->UpdateOnScreenChildren(list_orientation_helper_.get(),
-                                                content_offset_);
+  UpdateOnScreenChildren();
   if (enable_preload_section_) {
     PreloadSectionOnNextFrame();
   } else {
@@ -161,26 +157,26 @@ void LinearLayoutManager::HandlePreloadIfNeeded(
   if (ValidPreloadBufferCount() && Preload(layout_state)) {
     LayoutInvalidItemHolder(0);
     content_size_ = GetTargetContentSize();
-    list_anchor_manager_->AdjustContentOffsetWithAnchor(anchor_info,
-                                                        content_offset_);
+    AdjustContentOffsetWithAnchor(anchor_info, content_offset_);
     FlushContentSizeAndOffsetToPlatform(
         layout_state.latest_updated_content_offset_, from_layout);
     layout_state.latest_updated_content_offset_ = content_offset_;
     // Note: need re-update on screen children after preload
-    list_children_helper_->UpdateOnScreenChildren(
-        list_orientation_helper_.get(), content_offset_);
+    UpdateOnScreenChildren();
   }
 }
 
 void LinearLayoutManager::OnLayoutAfter(LayoutState& layout_state) {
-  if (list_container_->use_new_update_animation()) {
+  if (SupportsUpdateAnimation() &&
+      list_container_->use_new_update_animation()) {
     // Logical layout is complete, but this pass's regular layout patches have
     // not been flushed. Capture POST state now and transfer ownership of
     // removed holders before the normal recycling path runs.
     list_container_->animation_manager()->AfterLayoutBeforeFlush();
   }
   HandleLayoutOrScrollResult(layout_state, true);
-  if (list_container_->use_new_update_animation()) {
+  if (SupportsUpdateAnimation() &&
+      list_container_->use_new_update_animation()) {
     // The regular layout patches have been flushed. Start pending animations
     // now; AnimationManager then flushes the initial updates accumulated while
     // starting the batch.
@@ -408,21 +404,36 @@ bool LinearLayoutManager::Preload(LayoutState& layout_state) {
          layout_state.preload_min_index_ != kInvalidIndex;
 }
 
-/**
- * @description: Preload item holders to target index.
+/*
+ * Resume preloading at the index and offset in layout_state. HasMore first
+ * checks that the index is in bounds.
+ * If max_chunk_count is negative, stop after processing the target index.
+ * For example, preloading from 6 to 8 visits 6, 7, and 8.
+ * Otherwise, preload at most max_chunk_count chunks. In a single-column
+ * circular list of 10 items, a limit of 2 starting at index 9 visits 9 and 0.
+ * LayoutChunk advances the index. This loop advances the main-axis offset by
+ * the space each chunk consumes in the layout direction.
  */
 void LinearLayoutManager::PreloadInternal(LayoutState& layout_state,
                                           int target_index,
-                                          bool preload_section /* = false */) {
-  static LayoutChunkResult result;
-  while (HasMore(layout_state, target_index)) {
+                                          bool preload_section /* = false */,
+                                          int max_chunk_count /* = -1 */) {
+  int remaining_chunk_count = max_chunk_count;
+  // Keep the result local so a nested call during synchronous binding cannot
+  // overwrite the outer call's result.
+  LayoutChunkResult result;
+  while (HasMore(layout_state, target_index, remaining_chunk_count)) {
     result.Reset();
     LayoutChunk(result, layout_state, preload_section);
     if (result.finished_) {
+      // Stop before advancing the offset or counting this chunk.
       break;
     }
     layout_state.next_layout_offset_ +=
         result.consumed_ * static_cast<int32_t>(layout_state.layout_direction_);
+    if (remaining_chunk_count >= 0) {
+      --remaining_chunk_count;
+    }
   }
 }
 
@@ -442,6 +453,10 @@ void LinearLayoutManager::RecycleOffPreloadItemHolders(bool recycle_to_end,
             const int index = item_holder->index();
             const bool outside_preload_buffer =
                 recycle_to_end ? index > target_index : index < target_index;
+            // TODO: Honor recyclable() regardless of the animation mode.
+            // When new update animations are disabled, the condition below
+            // bypasses ShouldRecycleItemHolder() and can recycle non-recyclable
+            // items outside the preload buffer.
             if (outside_preload_buffer &&
                 // TODO: Temporarily gate ShouldRecycleItemHolder with
                 // use_new_update_animation. Remove this gate on the develop
@@ -546,6 +561,24 @@ std::optional<float> LinearLayoutManager::ScrollByDelta(float delta) {
   return static_cast<float>(consumed);
 }
 
+bool LinearLayoutManager::InitScrollAnchor(
+    ListAnchorManager::AnchorInfo& anchor_info) {
+  UpdateOnScreenChildren();
+  const auto& on_screen_children = list_children_helper_->on_screen_children();
+  if (on_screen_children.empty()) {
+    DLIST_LOGE(
+        "LinearLayoutManager::ScrollByInternal: empty on screen children");
+    anchor_info.Reset();
+    return false;
+  }
+  UpdateScrollAnchorInfo(anchor_info, on_screen_children, content_offset_);
+  if (!anchor_info.valid_) {
+    DLIST_LOGE(
+        "LinearLayoutManager::ScrollByInternal: null anchor item holder");
+  }
+  return anchor_info.valid_;
+}
+
 void LinearLayoutManager::ScrollByInternal(float content_offset,
                                            float original_offset,
                                            bool from_platform) {
@@ -564,21 +597,12 @@ void LinearLayoutManager::ScrollByInternal(float content_offset,
       from_platform ? content_offset : content_offset_;
   content_offset_ = content_offset;
 
-  // Note: use the latest content offset to update on screen children first.
-  list_children_helper_->UpdateOnScreenChildren(list_orientation_helper_.get(),
-                                                content_offset_);
-  const auto& on_screen_children = list_children_helper_->on_screen_children();
-  if (on_screen_children.empty()) {
-    DLIST_LOGE(
-        "LinearLayoutManager::ScrollByInternal: empty on screen children");
-    list_container_->StopInterceptListElementUpdated();
-    return;
-  }
+  OnScrollBefore();
+
+  // Subclasses can reposition the anchor when the previous window is entirely
+  // offscreen and still reuse the scroll update and cleanup steps below.
   ListAnchorManager::AnchorInfo anchor_info;
-  UpdateScrollAnchorInfo(anchor_info, on_screen_children, content_offset_);
-  if (!anchor_info.valid_) {
-    DLIST_LOGE(
-        "LinearLayoutManager::ScrollByInternal: null anchor item holder");
+  if (!InitScrollAnchor(anchor_info)) {
     list_container_->StopInterceptListElementUpdated();
     return;
   }
@@ -593,8 +617,8 @@ void LinearLayoutManager::ScrollByInternal(float content_offset,
       layout_state.min_layout_chunk_index_ -
       static_cast<int32_t>(LayoutDirection::kLayoutToStart));
   content_size_ = GetTargetContentSize();
-  list_anchor_manager_->AdjustContentOffsetWithAnchor(
-      anchor_info, layout_state.latest_updated_content_offset_);
+  AdjustContentOffsetWithAnchor(anchor_info,
+                                layout_state.latest_updated_content_offset_);
   FlushContentSizeAndOffsetToPlatform(
       layout_state.latest_updated_content_offset_, false);
   layout_state.latest_updated_content_offset_ = content_offset_;
@@ -619,8 +643,7 @@ void LinearLayoutManager::ScrollByInternal(float content_offset,
         FillWithAnchor(layout_state, anchor_info);
         LayoutInvalidItemHolder(0);
         content_size_ = GetTargetContentSize();
-        list_anchor_manager_->AdjustContentOffsetWithAnchor(anchor_info,
-                                                            content_offset_);
+        AdjustContentOffsetWithAnchor(anchor_info, content_offset_);
         UpdateStickyItemsAfterLayout(anchor_info);
       }
       layout_state.latest_updated_content_offset_ = content_offset_;
@@ -633,8 +656,7 @@ void LinearLayoutManager::ScrollByInternal(float content_offset,
   // step 4. Handle preload
   TRACE_EVENT_BEGIN(LYNX_TRACE_CATEGORY,
                     LINEAR_LAYOUT_MANAGER_HANDLE_PRELOAD_IF_NEED);
-  list_children_helper_->UpdateOnScreenChildren(list_orientation_helper_.get(),
-                                                content_offset_);
+  UpdateOnScreenChildren();
   HandlePreloadIfNeeded(layout_state, anchor_info, false);
   TRACE_EVENT_END(LYNX_TRACE_CATEGORY);
 
@@ -778,40 +800,53 @@ void LinearLayoutManager::LayoutChunk(LayoutChunkResult& result,
                                                     preload_section);
     result.consumed_ =
         list_orientation_helper_->GetDecoratedMeasurement(item_holder);
-    float left = 0.f, top = 0.f;
-    if (orientation_ == Orientation::kVertical) {
-      // vertical
-      left = list_orientation_helper_->GetStartAfterPaddingInOther() +
-             item_holder->GetMargin(FrameDirection::kLeft);
-      if (layout_state.layout_direction_ == LayoutDirection::kLayoutToEnd) {
-        // fill to end
-        top = layout_state.next_layout_offset_ +
-              item_holder->GetMargin(FrameDirection::kTop);
-      } else {
-        // fill to start
-        top = layout_state.next_layout_offset_ - result.consumed_ +
-              item_holder->main_axis_gap() +
-              item_holder->GetMargin(FrameDirection::kTop);
-      }
-    } else {
-      // horizontal
-      top = list_orientation_helper_->GetStartAfterPaddingInOther() +
-            item_holder->GetMargin(FrameDirection::kTop);
-      if (layout_state.layout_direction_ == LayoutDirection::kLayoutToEnd) {
-        // fill to end
-        left = layout_state.next_layout_offset_ +
-               item_holder->GetMargin(FrameDirection::kLeft);
-      } else {
-        // fill to start
-        left = layout_state.next_layout_offset_ - result.consumed_ +
-               item_holder->main_axis_gap() +
-               item_holder->GetMargin(FrameDirection::kLeft);
-      }
-    }
-    item_holder->UpdateLayoutFromManager(left, top);
+    LayoutSingleItemHolder(item_holder, layout_state, result.consumed_);
   }
   layout_state.next_bind_index_ +=
       static_cast<int32_t>(layout_state.layout_direction_);
+}
+
+void LinearLayoutManager::LayoutSingleItemHolder(
+    ItemHolder* item_holder, const LayoutState& layout_state, float consumed,
+    bool update_animation) {
+  float left = 0.f, top = 0.f;
+  if (orientation_ == Orientation::kVertical) {
+    // vertical
+    left = list_orientation_helper_->GetStartAfterPaddingInOther() +
+           item_holder->GetMargin(FrameDirection::kLeft);
+    if (layout_state.layout_direction_ == LayoutDirection::kLayoutToEnd) {
+      // fill to end
+      top = layout_state.next_layout_offset_ +
+            item_holder->GetMargin(FrameDirection::kTop);
+    } else {
+      // fill to start
+      top = layout_state.next_layout_offset_ - consumed +
+            item_holder->main_axis_gap() +
+            item_holder->GetMargin(FrameDirection::kTop);
+    }
+  } else {
+    // horizontal
+    top = list_orientation_helper_->GetStartAfterPaddingInOther() +
+          item_holder->GetMargin(FrameDirection::kTop);
+    if (layout_state.layout_direction_ == LayoutDirection::kLayoutToEnd) {
+      // fill to end
+      left = layout_state.next_layout_offset_ +
+             item_holder->GetMargin(FrameDirection::kLeft);
+    } else {
+      // fill to start
+      left = layout_state.next_layout_offset_ - consumed +
+             item_holder->main_axis_gap() +
+             item_holder->GetMargin(FrameDirection::kLeft);
+    }
+  }
+  if (update_animation) {
+    item_holder->UpdateLayoutFromManager(left, top);
+  } else {
+    // Repositioning the same holder as the list wraps should not trigger a
+    // data update animation.
+    item_holder->SetLeft(left);
+    item_holder->SetTop(top);
+  }
 }
 
 // Update layout state to fill to start, GridLayoutManager overrides this
@@ -865,7 +900,9 @@ void LinearLayoutManager::UpdateLayoutStateToFillPreloadBuffer(
 // of the available area are specified by the LayoutState.
 void LinearLayoutManager::Fill(LayoutState& layout_state) {
   float remaining = layout_state.available_ + layout_state.extra_;
-  static LayoutChunkResult result;
+  // Keep the result local because synchronous binding can call Fill on
+  // another list before this call returns.
+  LayoutChunkResult result;
   while (HasMore(layout_state.next_bind_index_, remaining)) {
     result.Reset();
     LayoutChunk(result, layout_state);
@@ -886,18 +923,23 @@ bool LinearLayoutManager::HasMore(int next_bind_index, float remaining) const {
          next_bind_index < list_container_->GetDataCount();
 }
 
-// Return whether list has more data source to fill.
+// Check the data index first, then use the remaining chunk count or the
+// target index to decide whether to continue preloading.
 bool LinearLayoutManager::HasMore(const LayoutState& layout_state,
-                                  int target_index) const {
-  int next_bind_index = layout_state.next_bind_index_;
+                                  int target_index,
+                                  int remaining_chunk_count) const {
+  const int next_bind_index = layout_state.next_bind_index_;
+  if (next_bind_index < 0 ||
+      next_bind_index >= list_container_->GetDataCount()) {
+    return false;
+  }
+  if (remaining_chunk_count >= 0) {
+    return remaining_chunk_count > 0;
+  }
   if (layout_state.layout_direction_ == LayoutDirection::kLayoutToEnd) {
-    return list_container_ && next_bind_index >= 0 &&
-           next_bind_index < list_container_->GetDataCount() &&
-           next_bind_index <= target_index;
+    return next_bind_index <= target_index;
   } else {
-    return list_container_ && next_bind_index >= 0 &&
-           next_bind_index < list_container_->GetDataCount() &&
-           next_bind_index >= target_index;
+    return next_bind_index >= target_index;
   }
 }
 
