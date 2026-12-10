@@ -41,6 +41,14 @@ class ParagraphBuilderHarmony {
 
   OH_Drawing_TypographyCreate* GetRawStruct() const { return builder_; }
 
+  void SetFontSizeOverride(std::optional<float> font_size) {
+    font_size_override_ = font_size;
+  }
+
+  std::optional<float> GetFontSizeOverride() const {
+    return font_size_override_;
+  }
+
   void PushTextStyle(const TextStyleHarmony& style);
 
   void AddText(const char* text);
@@ -114,6 +122,7 @@ class ParagraphBuilderHarmony {
   OH_Drawing_TypographyCreate* builder_;
   ParagraphStyleHarmony* paragraph_style_;
   FontCollectionHarmony* font_collection_;
+  std::optional<float> font_size_override_;
 
   // white-space:nowrap and after break, ignore all action when true
   bool text_no_wrap_and_after_break_{false};
