@@ -611,7 +611,6 @@ class BaseView : public TypeIdentifiable<BaseView>,
   void CheckStickyOnParentScrollAndReset(int left, int top);
 
   void SetEventThrough(bool event_through) { event_through_ = event_through; }
-  void SetEventThroughActiveRegions(const clay::Value& value);
   // this means whether the entire page through the touch events.
   std::optional<bool> CanEventThrough() const { return event_through_; }
   bool EnableTouchPseudoPropagation() const {
@@ -831,12 +830,13 @@ class BaseView : public TypeIdentifiable<BaseView>,
   enum class PointerEventsMode : uint8_t { kUnset, kAuto, kNone };
   PointerEventsMode pointer_events_mode_ = PointerEventsMode::kUnset;
   std::optional<bool> event_through_;
-  struct EventThroughSizeValue {
+  struct EventRegionSizeValue {
     double value = 0.0;
     bool is_percentage = false;
   };
-  using EventThroughRegion = std::array<EventThroughSizeValue, 4>;
-  std::vector<EventThroughRegion> event_through_active_regions_;
+  using EventRegion = std::array<EventRegionSizeValue, 4>;
+  std::vector<EventRegion> event_through_active_regions_;
+  std::vector<EventRegion> block_native_event_areas_;
   // all slop values means extend x px
   float hit_slop_top_ = 0.f;
   float hit_slop_left_ = 0.f;
@@ -858,7 +858,9 @@ class BaseView : public TypeIdentifiable<BaseView>,
                             void (*visit)(const void*, BaseView*));
   bool ShouldPassEventToNativeAt(const FloatPoint& position) const;
   bool ClipsHitPoint(const FloatPoint& point) const;
-  bool HitEventThroughActiveRegions(const FloatPoint& position) const;
+  static std::vector<EventRegion> ParseEventRegions(const clay::Value& value);
+  bool HitEventRegions(const std::vector<EventRegion>& regions,
+                       const FloatPoint& local_position) const;
 
   void NotifyBgImageLoadStatus(bool success, clay::Value::Map params);
   template <typename... Args>

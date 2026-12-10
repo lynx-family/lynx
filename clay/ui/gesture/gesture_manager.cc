@@ -35,8 +35,9 @@ void CollectResponsiveFlags(const HitTestResult& targets, bool include_static,
     if (include_static) {
       result.tappable |=
           target->HasTapGestureRecognizer() || target->HasTapEvent();
-      result.should_block_native_event |=
-          target->ShouldBlockNativeEvent() || target->ShouldInterceptGesture();
+      result.should_block_native_event |= target->ShouldBlockNativeEvent() ||
+                                          target.BlocksNativeEventInArea() ||
+                                          target->ShouldInterceptGesture();
       result.has_consume_slide_event |= target->HasConsumeSlideEventAngles();
       // IsolatedGestureDetector registers long press as an event on the node.
       result.has_longpress_event |= target->HasLongPressEvent();

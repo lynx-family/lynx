@@ -222,6 +222,7 @@ low-quality
 user-interaction-enabled
 pointer-events
 block-native-event
+block-native-event-areas
 consume-slide-event
 select
 tag
