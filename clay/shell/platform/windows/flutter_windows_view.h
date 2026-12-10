@@ -346,8 +346,8 @@ class FlutterWindowsView : public WindowBindingHandlerDelegate,
   // os window.
   std::unique_ptr<WindowsRenderTarget> render_target_;
 
-  // The engine associated with this view.
-  FlutterWindowsEngine* engine_;
+  // Window messages can arrive before SetEngine attaches the engine.
+  FlutterWindowsEngine* engine_ = nullptr;
 
   // Keeps track of pointer states in relation to the window.
   std::unordered_map<int32_t, std::unique_ptr<PointerState>> pointer_states_;
