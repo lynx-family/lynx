@@ -2234,7 +2234,7 @@ TEST_P(ListElementTemplateInstanceTest,
 }
 
 TEST_P(ListElementTemplateInstanceTest,
-       ReusesListItemWithDirectDiffAndReplaysFlattenChildAttributes) {
+       ReusesListItemWithoutReplayingChildLabelOnFlattenChange) {
   /*
    * FlattenDiff
    *   <list-item item-key={itemKey} full-span={true}>
@@ -2242,8 +2242,8 @@ TEST_P(ListElementTemplateInstanceTest,
    *   </list-item>
    *   previous_attribute_slots = ["list-item-0", true]
    *   attribute_slots          = ["list-item-4", false]
-   * The root skips the static full-span. The view with a flatten update
-   * reapplies its static label.
+   * Reuse updates only item-key and flatten. The effective full-span and
+   * accessibility-label values stay the same, so their writes are skipped.
    */
   ElementInfo root_info;
   root_info.attributes_ =
@@ -2272,7 +2272,7 @@ TEST_P(ListElementTemplateInstanceTest,
 
   EXPECT_EQ(root->updated_attr_map().count("item-key"), 1u);
   EXPECT_EQ(root->updated_attr_map().count("full-span"), 0u);
-  EXPECT_EQ(child->updated_attr_map().count("accessibility-label"), 1u);
+  EXPECT_EQ(child->updated_attr_map().count("accessibility-label"), 0u);
   const auto flatten = child->updated_attr_map().find("flatten");
   ASSERT_NE(flatten, child->updated_attr_map().end());
   EXPECT_EQ(flatten->second, lepus::Value(false));

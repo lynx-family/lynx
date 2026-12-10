@@ -250,11 +250,13 @@ void ApplyAttributeSlotsToTargets(
 
 void ApplyInitialNonEventAttributeSlots(
     const base::Vector<fml::RefPtr<Element>>& targets,
-    const lepus::Value& attribute_slots) {
+    const lepus::Value& attribute_slots,
+    TemplateFlattenOptions flatten_options) {
   ApplyAttributeSlotsToTargets(
       targets, attribute_slots,
-      [](Element* element, const lepus::Value& slots) {
-        TreeResolver::ApplyTemplateNonEventAttributesToElement(element, slots);
+      [flatten_options](Element* element, const lepus::Value& slots) {
+        TreeResolver::ApplyTemplateNonEventAttributesToElement(element, slots,
+                                                               flatten_options);
       });
 }
 
@@ -277,14 +279,16 @@ void ApplyStaticEventAttributes(
 
 GeneratedElementsResult GeneratePreparedElementsResult(
     TemplateEntry* entry, const base::String& template_key,
-    const lepus::Value& attribute_slots, uint32_t attribute_slots_generation) {
+    const lepus::Value& attribute_slots, uint32_t attribute_slots_generation,
+    TemplateFlattenOptions flatten_options) {
   GeneratedElementsResult generated;
   if (entry != nullptr) {
     auto& info = entry->GetElementTemplateInfo(template_key.str());
-    generated = TreeResolver::GenerateElementsFromTemplateInfo(info);
+    generated =
+        TreeResolver::GenerateElementsFromTemplateInfo(info, flatten_options);
   }
   ApplyInitialNonEventAttributeSlots(generated.attribute_slot_targets_,
-                                     attribute_slots);
+                                     attribute_slots, flatten_options);
   generated.prepared_attribute_slots_ = attribute_slots;
   generated.attribute_slots_generation_ = attribute_slots_generation;
   return generated;
@@ -950,12 +954,16 @@ ElementTemplateInstance::CreateElementTreeTask(TemplateEntry* entry) {
     }
   }
   auto attribute_slots_generation = attribute_slots_generation_;
+  // Read the page flags before the detached preparation task can run.
+  const auto flatten_options =
+      TemplateFlattenOptions::FromElementManager(element_manager_);
   return fml::MakeRefCounted<base::OnceTask<GeneratedElementsResult>>(
       [entry, template_key = std::move(template_key),
        attribute_slots = std::move(attribute_slots), attribute_slots_generation,
-       promise = std::move(promise)]() mutable {
+       flatten_options, promise = std::move(promise)]() mutable {
         promise.set_value(GeneratePreparedElementsResult(
-            entry, template_key, attribute_slots, attribute_slots_generation));
+            entry, template_key, attribute_slots, attribute_slots_generation,
+            flatten_options));
       },
       std::move(future));
 }
@@ -1008,12 +1016,14 @@ void ElementTemplateInstance::InitGeneratedElementTree(
     return;
   }
   if (prepared_attribute_slots_generation != attribute_slots_generation_) {
+    const auto flatten_options =
+        TemplateFlattenOptions::FromElementManager(element_manager_);
     ApplyAttributeSlotsToTargets(
         attribute_slot_targets_, attribute_slots_,
-        [&prepared_attribute_slots](Element* element,
-                                    const lepus::Value& slots) {
+        [&prepared_attribute_slots, flatten_options](
+            Element* element, const lepus::Value& slots) {
           TreeResolver::ApplyTemplateNonEventAttributesToElement(
-              element, prepared_attribute_slots, slots);
+              element, prepared_attribute_slots, slots, flatten_options);
         });
   }
   // Resolve root scope while detached, before page CSS can become the fallback.
