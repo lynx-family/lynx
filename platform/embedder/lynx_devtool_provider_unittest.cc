@@ -148,8 +148,12 @@ class RectTestUIDelegate : public tasm::UIDelegate {
                         layout_task_runner, instance_id, is_embedded_mode);
   }
   std::vector<float> GetRectToWindow() override { return rect; }
+  std::vector<int32_t> GetViewLocationOnScreen() override {
+    return location_on_screen;
+  }
 
   std::vector<float> rect;
+  std::vector<int32_t> location_on_screen;
 
  private:
   tasm::UIDelegate* base_;
@@ -164,11 +168,11 @@ TEST_F(LynxDevToolProviderTest, GetRectToWindowPlumbsThroughEmbedderProxy) {
   fml::MessageLoop::GetCurrent().RunExpiredTasksNow();
   ASSERT_NE(renderer.inspector_owner(), nullptr);
 
-  auto invoke_get_rect = [&renderer]() {
+  auto invoke_cdp = [&renderer](const char* request) {
     std::string raw_response;
-    renderer.InvokeCDPFromSDK(
-        R"({"id":1,"method":"Lynx.getRectToWindow"})",
-        [&raw_response](const std::string& res) { raw_response = res; });
+    renderer.InvokeCDPFromSDK(request, [&raw_response](const std::string& res) {
+      raw_response = res;
+    });
     for (int i = 0; i < 10 && raw_response.empty(); ++i) {
       fml::MessageLoop::GetCurrent().RunExpiredTasksNow();
     }
@@ -178,18 +182,31 @@ TEST_F(LynxDevToolProviderTest, GetRectToWindowPlumbsThroughEmbedderProxy) {
     return parsed;
   };
 
-  auto unavailable = invoke_get_rect();
+  auto unavailable = invoke_cdp(R"({"id":1,"method":"Lynx.getRectToWindow"})");
   EXPECT_EQ(unavailable["error"]["code"].asInt(), -32601);
   EXPECT_EQ(unavailable["error"]["message"].asString(),
             "Lynx.getRectToWindow is unavailable");
 
   ui_delegate.rect = {12.5f, 34.0f, 360.0f, 640.0f};
-  auto response = invoke_get_rect();
+  auto response = invoke_cdp(R"({"id":1,"method":"Lynx.getRectToWindow"})");
   EXPECT_FALSE(response.isMember("error"));
   EXPECT_FLOAT_EQ(response["result"]["left"].asFloat(), 12.5f);
   EXPECT_FLOAT_EQ(response["result"]["top"].asFloat(), 34.0f);
   EXPECT_FLOAT_EQ(response["result"]["width"].asFloat(), 360.0f);
   EXPECT_FLOAT_EQ(response["result"]["height"].asFloat(), 640.0f);
+
+  auto unavailable_loc =
+      invoke_cdp(R"({"id":2,"method":"Lynx.getViewLocationOnScreen"})");
+  EXPECT_FALSE(unavailable_loc.isMember("error"));
+  EXPECT_EQ(unavailable_loc["result"]["x"].asInt(), -1);
+  EXPECT_EQ(unavailable_loc["result"]["y"].asInt(), -1);
+
+  ui_delegate.location_on_screen = {28, 96};
+  auto loc_response =
+      invoke_cdp(R"({"id":2,"method":"Lynx.getViewLocationOnScreen"})");
+  EXPECT_FALSE(loc_response.isMember("error"));
+  EXPECT_EQ(loc_response["result"]["x"].asInt(), 28);
+  EXPECT_EQ(loc_response["result"]["y"].asInt(), 96);
 }
 }  // namespace
 }  // namespace embedder

@@ -862,6 +862,11 @@ std::vector<float> LynxTemplateRenderer::GetRectToWindow() {
   return ui_delegate_ ? ui_delegate_->GetRectToWindow() : std::vector<float>{};
 }
 
+std::vector<int32_t> LynxTemplateRenderer::GetViewLocationOnScreen() {
+  return ui_delegate_ ? ui_delegate_->GetViewLocationOnScreen()
+                      : std::vector<int32_t>{};
+}
+
 std::vector<float> LynxTemplateRenderer::GetTransformValue(
     int id, const std::vector<float>& pad_border_margin_layout) {
   return ui_delegate_->GetTransformValue(id, pad_border_margin_layout);

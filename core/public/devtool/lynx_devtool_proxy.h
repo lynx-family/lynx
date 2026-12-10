@@ -5,6 +5,7 @@
 #ifndef CORE_PUBLIC_DEVTOOL_LYNX_DEVTOOL_PROXY_H_
 #define CORE_PUBLIC_DEVTOOL_LYNX_DEVTOOL_PROXY_H_
 
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
@@ -36,6 +37,7 @@ class LynxDevToolProxy {
       tasm::TakeSnapshotCompletedCallback callback) = 0;
   virtual int GetNodeForLocation(int x, int y) = 0;
   virtual std::vector<float> GetRectToWindow() { return {}; }
+  virtual std::vector<int32_t> GetViewLocationOnScreen() { return {}; }
   virtual std::vector<float> GetTransformValue(
       int id, const std::vector<float>& pad_border_margin_layout) = 0;
   virtual std::string GetLynxUITree() = 0;

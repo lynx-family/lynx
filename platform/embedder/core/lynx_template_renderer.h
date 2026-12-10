@@ -279,6 +279,7 @@ class LynxTemplateRenderer : public devtool::LynxDevToolProxy {
       tasm::TakeSnapshotCompletedCallback callback) override;
   int GetNodeForLocation(int x, int y) override;
   std::vector<float> GetRectToWindow() override;
+  std::vector<int32_t> GetViewLocationOnScreen() override;
   std::vector<float> GetTransformValue(
       int id, const std::vector<float>& pad_border_margin_layout) override;
   std::string GetLynxUITree() override;
