@@ -26,7 +26,7 @@ notes:
   - A changed area at or above 35 percent of the full image is sent as a full frame. A full frame is also forced after 60 delta frames, a size change, pause/resume, or a rejected frame. Identical images are skipped before JPEG encoding.
   - mode is a Lynx extension to the standard Page.startScreencast parameters.
   - The selected mode is stored in process-wide DevTool screenshot status, not in ScreenshotRequest. Screenshot capture, hit testing, box-model calculation, and touch emulation read that status.
-  - When no mode has been stored, Android and iOS native implementations default to fullscreen, while Harmony native defaults to lynxview.
+  - When no mode has been stored, Android, iOS, and Harmony native implementations default to fullscreen.
   - Clay SDK implementations only support lynxview captures, so the mode parameter has no effect.
   - Coordinate-sensitive CDP methods that also consume the stored mode include DOM.getNodeForLocation, DOM.getBoxModel, DOM.getDocumentWithBoxModel, and Input.emulateTouchFromMouseEvent.
   - These consumers share the same mode so hit-testing coordinates and box-model results align with the active screencast frame.

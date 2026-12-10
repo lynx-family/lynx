@@ -127,6 +127,10 @@ void ScreenCastHelper::TakeSnapshotAsync(
           return;
         }
 
+        if (auto platform_embedder = sp_self->weak_platform_embedder_.lock()) {
+          platform_embedder->SyncScreenshotMode();
+        }
+
         embedder_proxy->TakeSnapshot(
             sp_self->max_width_, sp_self->max_height_, sp_self->quality_,
             sp_self->format_, sp_self->GetScreenScaleFactor(),
