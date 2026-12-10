@@ -34,6 +34,7 @@ class ElementHelper {
 
   // On failure, return an object with an "error" message string.
   static Json::Value GetMatchedStylesForNode(Element* ptr);
+  static Json::Value GetInlineStylesForNode(Element* ptr);
   static Json::Value GetLayersForNode(Element* ptr);
   static Json::Value GetBackGroundColorsOfNode(Element* ptr);
 
