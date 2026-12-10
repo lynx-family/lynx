@@ -123,7 +123,7 @@ export interface OverlayProps extends Omit<StandardProps, 'binderror'> {
   'ios-enable-swipe-back'?: boolean;
 
   /**
-   * Specifies the level at which overlay content resides. On iOS, window mounts on the app window, top mounts on the topViewController, page mounts on UINavigationController, and other strings customize the client class name. On Harmony native overlay, page embeds in the current page; window, top, missing, and other strings use the default window-like overlay level.
+   * Specifies the level at which overlay content resides. On iOS, window mounts on the app window, top mounts on the topViewController, page mounts on UINavigationController, and other strings customize the client class name. On Harmony native overlay, page embeds in the current page by default. Other values use the window-level overlay.
    * @iOS 3.5
    * @Harmony 4.0
    * @ClayIOS 3.8
@@ -131,7 +131,18 @@ export interface OverlayProps extends Omit<StandardProps, 'binderror'> {
    * @defaultValue 'window'
    */
   mode?: 'window' | 'top' | 'page' | string;
-  
+
+  /**
+   * Selects the target page for `mode="page"` on the HarmonyOS C++ overlay.
+   * On API 15 and later, pass the non-negative ArkUI ID of a node on the target page.
+   * On API 20 and later, `true` selects the page containing the overlay.
+   * With `false` or no value, ArkUI selects the current page.
+   * Changes take effect the next time the overlay opens.
+   * @Harmony 4.2
+   * @defaultValue false
+   */
+  'harmony-level-unique-id'?: boolean | number;
+
   /**
    * Callback when the overlay is displayed
    * @Android 3.5

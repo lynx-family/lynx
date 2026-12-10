@@ -4,6 +4,10 @@
 
 - Add the `harmony-use-foreground-filter` boolean attribute for isolating CSS filters from the backdrop on HarmonyOS API 21 and later.
 
+## 4.6.5
+
+- Add `harmony-level-unique-id` to `OverlayProps` so `<overlay mode="page">` can target a page by ArkUI node ID or use the existing boolean option.
+
 ## 4.6.4
 
 - Allow `whiteSpace: 'collapse'` on `<text>` to collapse consecutive ASCII whitespace on Android and iOS.
