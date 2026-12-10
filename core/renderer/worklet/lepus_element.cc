@@ -59,31 +59,37 @@ static_assert(
     "magic number mismatches");
 
 static LEPUSValue EventAPI_method(LEPUSContext* ctx, LEPUSValueConst this_val,
-                                  int argc, LEPUSValueConst* argv, int magic) {
-  int* result =
-      reinterpret_cast<int*>(LEPUS_GetOpaque(this_val, LEPUS_CLASS_OBJECT));
-  *result |= magic;
+                                  int argc, LEPUSValueConst* argv, int magic,
+                                  LEPUSValue* func_data) {
+  int32_t current = 0;
+  LEPUSValue prev = LEPUS_GetPropertyUint32(ctx, func_data[0], 0);
+  LEPUS_ToInt32(ctx, &current, prev);
+  if (!LEPUS_IsGCMode(ctx)) {
+    LEPUS_FreeValue(ctx, prev);
+  }
+  LEPUS_SetPropertyUint32(ctx, func_data[0], 0,
+                          LEPUS_NewInt32(ctx, current | magic));
   return LEPUS_UNDEFINED;
 }
 
 static void AddEventAPI(LEPUSContext* ctx, LEPUSValue val, const char* name,
-                        int magic) {
-  LEPUSValue func = LEPUS_NewCFunctionMagic(ctx, EventAPI_method, name, 0,
-                                            LEPUS_CFUNC_generic_magic, magic);
+                        int magic, LEPUSValue result_box) {
+  LEPUSValue func =
+      LEPUS_NewCFunctionData(ctx, EventAPI_method, 0, magic, 1, &result_box);
   HandleScope func_scope(ctx, &func, HANDLE_TYPE_LEPUS_VALUE);
   LEPUS_DefinePropertyValueStr(ctx, val, name, func,
                                LEPUS_PROP_WRITABLE | LEPUS_PROP_CONFIGURABLE);
 }
 
-static void SetEventPrototype(Napi::Env& env, LEPUSContext* ctx,
-                              LEPUSValue js_value) {
+static void SetEventPrototype(LEPUSContext* ctx, LEPUSValue js_value,
+                              LEPUSValue result_box) {
   DCHECK(LEPUS_IsObject(js_value));
-  DCHECK(LEPUS_GetOpaque(js_value, LEPUS_CLASS_OBJECT) == nullptr);
 
   // https://developer.mozilla.org/en-US/docs/Web/API/Event
-  AddEventAPI(ctx, js_value, "stopPropagation", kStopPropagationBit);
+  AddEventAPI(ctx, js_value, "stopPropagation", kStopPropagationBit,
+              result_box);
   AddEventAPI(ctx, js_value, "stopImmediatePropagation",
-              kStopImmediatePropagationBit);
+              kStopImmediatePropagationBit, result_box);
 }
 
 static void WrapEventTarget(
@@ -228,14 +234,22 @@ tasm::EventResult LepusElement::FireElementWorklet(
                   task_handler);
   WrapEventTarget(env, ctx, value_js_value, element_id, "currentTarget", tasm,
                   task_handler);
-  SetEventPrototype(env, ctx, value_js_value);
-
-  int event_result = 0;
-  LEPUS_SetOpaque(value_js_value, &event_result);
+  LEPUSValue result_box = LEPUS_NewArray(ctx);
+  HandleScope result_box_scope(ctx, &result_box, HANDLE_TYPE_LEPUS_VALUE);
+  LEPUS_SetPropertyUint32(ctx, result_box, 0, LEPUS_NewInt32(ctx, 0));
+  SetEventPrototype(ctx, value_js_value, result_box);
 
   LepusElement::CallLepusWithComponentInstance(
       tasm, ctx, func_val_js_value, func_obj_js_value, value_js_value,
       component_obj, std::move(gesture_obj));
+
+  int32_t event_result = 0;
+  LEPUSValue res_val = LEPUS_GetPropertyUint32(ctx, result_box, 0);
+  LEPUS_ToInt32(ctx, &event_result, res_val);
+  if (!LEPUS_IsGCMode(ctx)) {
+    LEPUS_FreeValue(ctx, res_val);
+    LEPUS_FreeValue(ctx, result_box);
+  }
 
   return static_cast<tasm::EventResult>(event_result);
 }
