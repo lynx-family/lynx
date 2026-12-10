@@ -164,8 +164,10 @@ fml::RefPtr<ParagraphHarmony> TextShadowNode::HandleTextOverflowAndTruncation(
       return paragraph;
     }
     paragraph_style_->SetTextMaxLines(truncation_line_index + 1);
+    const auto font_size = paragraph_builder_->GetFontSizeOverride();
     paragraph_builder_ = std::make_unique<ParagraphBuilderHarmony>(
         paragraph_style_.get(), font_collection_.get());
+    paragraph_builder_->SetFontSizeOverride(font_size);
     AppendToParagraph(*paragraph_builder_, width * ScaleDensity(),
                       height * ScaleDensity());
     paragraph = paragraph_builder_->CreateParagraph(font_collection_, width);
@@ -192,6 +194,8 @@ fml::RefPtr<ParagraphHarmony> TextShadowNode::HandleTextOverflowAndTruncation(
     AppendToParagraph(*paragraph_builder_, width * ScaleDensity(),
                       height * ScaleDensity());
     paragraph_builder_->SetMaxCharCount(std::numeric_limits<int32_t>::max());
+    // The truncation node was measured at its own font size.
+    paragraph_builder_->SetFontSizeOverride(std::nullopt);
     inline_truncation_shadow_node_->AppendToParagraph(
         *paragraph_builder_, width * ScaleDensity(), height * ScaleDensity());
     paragraph = paragraph_builder_->CreateParagraph(font_collection_, width);
@@ -407,10 +411,60 @@ void TextShadowNode::OnPropsUpdate(const std::string& name,
     paragraph_style_->SetTextIndent(text_props_->text_indent);
   } else if (base::StringEqual(attr, kRichType)) {
     rich_type_ = value.IsString() ? value.StdString() : std::string();
+  } else if (name == "-x-auto-font-size") {
+    auto_font_size_.reset();
+    if (value.IsArray() && value.Array()->size() == 4 &&
+        value.Array()->get(0).Bool()) {
+      const auto& sizes = value.Array();
+      const float density = ScaleDensity();
+      auto_font_size_ =
+          AutoFontSize{static_cast<float>(sizes->get(1).Number()) * density,
+                       static_cast<float>(sizes->get(2).Number()) * density,
+                       static_cast<float>(sizes->get(3).Number()) * density};
+    }
   } else {
     BaseTextShadowNode::OnPropsUpdate(name, value);
   }
   MarkDirty();
+}
+
+void TextShadowNode::ApplyAutoFontSize(ParagraphBuilderHarmony& builder,
+                                       fml::RefPtr<ParagraphHarmony>& paragraph,
+                                       float width, float height,
+                                       MeasureMode height_mode,
+                                       float layout_max_width) {
+  if (builder.GetCharCount() == 0 || !paragraph->GetRawStruct()) {
+    return;
+  }
+  const float density = ScaleDensity();
+  const float max_height = height_mode == MeasureMode::Indefinite
+                               ? std::numeric_limits<float>::infinity()
+                               : height * density;
+  const double line_height = text_props_->line_height;
+  const auto layout = [&](ParagraphBuilderHarmony& paragraph_builder,
+                          float font_size) {
+    paragraph_builder.SetFontSizeOverride(font_size);
+    paragraph_builder.SetRichType(rich_type_);
+    AppendToParagraph(paragraph_builder, 0, 0);
+    auto resized = paragraph_builder.CreateParagraph(font_collection_, width);
+    resized->Layout(layout_max_width);
+    return resized;
+  };
+  const auto font_size = ResolveAutoFontSize(
+      *auto_font_size_, static_cast<float>(style_.GetFontSize()), *paragraph,
+      width * density, max_height,
+      line_height == static_cast<double>(kLineHeightNormal)
+          ? 0.f
+          : static_cast<float>(line_height),
+      [&](float size) {
+        ParagraphBuilderHarmony trial(paragraph_style_.get(),
+                                      font_collection_.get());
+        return layout(trial, size);
+      });
+  if (font_size) {
+    builder.Reset();
+    paragraph = layout(builder, *font_size);
+  }
 }
 
 fml::RefPtr<ParagraphHarmony> TextShadowNode::LayoutNode(
@@ -419,16 +473,21 @@ fml::RefPtr<ParagraphHarmony> TextShadowNode::LayoutNode(
     bool final_measure) {
   // TODO(zhouzhuangzhuang):temporarily remove the text cache because the cache
   // operation takes too much time.
-  fml::RefPtr<ParagraphHarmony> paragraph = nullptr;
   builder->Reset();
   builder->SetRichType(rich_type_);
   shadow_node->AppendToParagraph(*builder, 0, 0);
-  paragraph = builder->CreateParagraph(font_collection_, width);
+  auto paragraph = builder->CreateParagraph(font_collection_, width);
   if (origin_char_count_ == 0) {
     origin_char_count_ = builder->GetCharCount();
   }
-  float layout_max_width = ConstructTextWidthConstraint(width_mode, width);
+  const float layout_max_width =
+      ConstructTextWidthConstraint(width_mode, width);
   paragraph->Layout(layout_max_width);
+  if (auto_font_size_ && shadow_node == this &&
+      width_mode != MeasureMode::Indefinite) {
+    ApplyAutoFontSize(*builder, paragraph, width, height, height_mode,
+                      layout_max_width);
+  }
   HandleMaxWidthMode(shadow_node, paragraph.get(), width * ScaleDensity(),
                      width_mode, layout_max_width, paragraph->GetLongestLine());
   LayoutResult result =
