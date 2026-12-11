@@ -44,6 +44,8 @@ struct ResidencyObservation {
   int64_t exited_at_ms{-1};
   // Saved on exit; live observations read the instance's current key.
   std::string page_key;
+  // Copied on binding so early exits keep their VM cohort until evaluation.
+  std::string vm_name;
 };
 
 struct InstanceState {
@@ -100,6 +102,8 @@ struct InstanceState {
   // Monotonic times: page age uses creation, not the first-load sample anchor.
   int64_t created_at_ms{0};
   int64_t exited_at_ms{0};
+  // Captured on the JS thread when this page is assigned its QuickJS slot.
+  int64_t slot_allocated_at_ms{0};
   // Reporter time of the last host lookup, shared by all attribution paths.
   int64_t last_page_key_query_ms{0};
   ResidencyObservation* residency_observation{nullptr};
@@ -164,6 +168,9 @@ struct BtsVmState {
   // Reserved slots 0/1/2 are Unknown/Common/Overflow, already included in
   // heap_size. They are VM-level categories, never individual page slots.
   std::array<size_t, fml::JSMemoryTrackSlotType::Count> memory_slots{};
+  // Capture time of the latest slot update, including invalidations. A
+  // heap-only query updates measured_at_ms but cannot refresh these slots.
+  int64_t slots_measured_at_ms{0};
   // Preserve the last valid full-GC snapshot across ordinary updates. A page
   // qualifies only if exited_at_ms < full_gc_at_ms (equal-ms order is unknown).
   // Keeping all slots lets a delayed exit start from this saved baseline
@@ -353,8 +360,8 @@ class GlobalMemoryMonitor {
   GlobalMemoryUsage BuildGlobalMemoryUsage(const Snapshot& snapshot);
   BtsVmState* FindVM(runtime::js::VMInstance* vm);
   PageMemoryUsage RefreshInstanceMemoryUsage(InstanceState& page);
-  std::optional<report::MoveOnlyEvent> TakeResidualPersistenceEvent(
-      BtsVmState* only_vm = nullptr);
+  void AppendResidualPersistence(std::optional<report::MoveOnlyEvent>& event,
+                                 BtsVmState* only_vm = nullptr);
   void BindInstance(int32_t id, InstanceState& state,
                     runtime::js::VMInstance* previous);
   // Returns only live state. Failed lookups can retry at most every 3s.

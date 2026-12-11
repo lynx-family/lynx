@@ -123,7 +123,8 @@ Trigger and collection rules:
 
 Each monitored creation enrolls one 600000ms observation, including pages that
 never finish loading. The process poll checks the earliest deadline before
-scanning. Due instances are combined into one event per `page_key`.
+scanning. Due instances are combined by `page_key` and reported `vm_name`.
+Instances without a known VM name remain in the cohort and omit `vm_name`.
 
 - Each instance is evaluated once. Duplicate registration/reload does not
   restart its window.
@@ -135,7 +136,8 @@ scanning. Due instances are combined into one event per `page_key`.
   A late poll changes delivery time, not the evaluation timestamp.
 - Active instances use the key available at evaluation; exited instances use
   the key saved at exit. A global sample can resolve a key before first load.
-- These rows contain identity, key, threshold, and the two counts. They have no
+- The VM name is saved when the page binds to a registered VM, so even a page
+  that exits before its deadline is counted under that name. These rows have no
   trigger, PSS, memory, or random-sample details.
   Counts are actual counts in selected processes, without page weights.
 - Residency needs no additional heap/PSS query. The same poll may independently
@@ -532,8 +534,10 @@ Group both aggregates by `page_key`:
 | B: evaluated instances | `SUM(evaluated_page_count)` | Instances whose processes completed the 10min observation |
 | Survival fraction | `A/B` | Conditional page-instance survival; display as a percentage |
 
-Each instance is evaluated once. Reload does not add another instance, and
-same-key instances due in one batch are combined. Counts are actual counts in
+Each instance is evaluated once. Reload does not add another instance. Sum all
+rows for each `page_key`, including rows without `vm_name`, to retain the
+original counts across VMs. A batch may now contain more rows for the same
+page key, but each instance is still counted once. Counts are actual counts in
 selected processes, not weighted page samples.
 
 An early exit waits until its original deadline before B can increment. If the
@@ -587,6 +591,40 @@ Shared common overhead and exited residuals are excluded. Keep UI and runtime
 cohorts fixed because unavailable MTS/BTS records can lower page values. Do not
 use Q3.1's one-time evaluation count as this denominator or add this page view
 to whole VM heaps.
+
+### Q3.3 Which pages on a given VM name are likely to survive 10 minutes?
+
+```text
+Event:    lynxsdk_memory_page_residency
+Filter:   schema_version = 13 AND residency_threshold_ms = 600000
+          AND vm_name = "default_lynx_group"
+Group by: page_key
+A = SUM(alive_page_count)
+B = SUM(evaluated_page_count)
+C = A / B
+```
+
+Sort by **C descending** to find page keys likely to remain alive. Show A, B
+and the number of independent processes; use a minimum B appropriate to the
+traffic before ranking. Sort by **A descending** to find the businesses
+contributing the most long-lived instances. A high rate on one or two
+observations is different from a frequently used page with many survivors.
+
+Each instance whose process completed its creation-based 10-minute window
+contributes once to B. If it exited at or before the deadline it contributes
+zero to A, even if its VM has since been destroyed. A surviving instance
+contributes one to A. Incomplete windows contribute to neither. Learning
+the VM name does not restart the window. This measures page survival from
+creation, not time since VM binding or time as the VM's only live user.
+
+Use builds carrying `vm_name` on this event. It is the same effective name
+used by `lynxsdk_memory_vm_stat` (including `#number#` for ASCII digit-only
+names); multiple physical VMs and engine types can share it. No heap, slot,
+or engine-type filter is needed. Older rows and pages with no known VM name
+cannot be attributed to a named group. They still count in unfiltered Q3.1.
+A pre-created runtime restores its VM binding when it attaches to a live
+Shell. A short-lived VM that is gone before the reporter processes the
+binding can still leave the instance in the unnamed cohort.
 
 ## Q4. Which pages consume memory through concurrent instances?
 
@@ -951,8 +989,9 @@ does not prove permanent leakage.
 ## Q7. Which memory remains occupied over time?
 
 Event: `lynxsdk_memory_persistence`, filtered to `schema_version=13`.
-Q7.1 measures VM heap byte-time; Q7.2 measures exited-page residual byte-time.
-Both metrics use byte-ms. Divide by `1048576 × 3600000` for MiB-hours.
+Q7.1 measures VM heap byte-time, Q7.2 global exited-page residual byte-time,
+Q7.3 active-page slot byte-time by VM name, and Q7.4 the Q7.2 residual by VM
+name. All use byte-ms. Divide by `1048576 × 3600000` for MiB-hours.
 Do not add these time contributions to instantaneous memory.
 
 ### Q7.1 Which VMs contribute the most heap byte-time?
@@ -971,6 +1010,8 @@ interval and VM destruction between snapshots can leave area unobserved.
 To investigate a high contributor, take its exact `vm_name` and
 `vm_runtime_type` to [Q9.4](#q94-which-pages-have-used-a-given-vm-name).
 That lookup identifies candidate pages; it cannot split VM byte-time among them.
+For the attributable slots of a shared QuickJS VM name, use Q7.3 for active
+pages and Q7.4 for confirmed residuals after page exit.
 
 ### Q7.2 Which exited pages contribute the most residual byte-time?
 
@@ -1005,7 +1046,69 @@ the window. These metrics describe the observed post-GC step function and must
 not be added to instantaneous memory.
 
 Schema 10 used a snapshot-endpoint residual approximation. Keep versions
-separate when querying Q7.2.
+separate when querying Q7.2. The `vm_name` on a persistence row belongs to
+Q7.1's independent draw. It cannot be used to filter Q7.2 by owning VM.
+
+### Q7.3 Which active pages contribute the most BTS slot byte-time for a VM name?
+
+```text
+Event:    lynxsdk_memory_persistence
+Filter:   schema_version = 13 AND active_page_attributed_byte_ms exists
+          AND active_page_vm_name = "default_lynx_group"
+Group by: active_page_key
+A = SUM(active_page_attributed_byte_ms)
+Sort:     A descending
+```
+
+Use builds carrying these fields and include **all snapshot triggers**:
+timer, PSS, overflow and pressure. A is estimated cumulative BTS slot byte-ms
+for that page key across tracked shared QuickJS VMs with the selected name.
+For example, a 2 MiB slot over 10 seconds in a snapshot drawing one of four
+live instances contributes `2 × 10 × 4 = 80 MiB-seconds` on selection.
+The inverse draw weight is already included; do not multiply by page count
+again or restrict to rows with `vm_name` or `vm_runtime_type`.
+
+Active means the reporter has not processed the instance's logical exit;
+visibility is irrelevant. A queued exit can lag the actual exit time.
+The endpoint uses the latest valid slot observation strictly after the page's
+slot allocation and no later than the snapshot. The interval starts at the
+latest of the previous snapshot, current snapshot minus 5 minutes, page
+creation, and slot allocation. A measured zero is valid. No preceding
+snapshot, no usable slot observation, a private VM, or a reserved slot
+(Unknown/Common/Overflow) yields no active area field. A page that lives and
+exits between snapshots is missed. An attached pre-created runtime uses its
+original slot allocation time; the page interval still starts no earlier
+than Shell creation. A page that exits before the attach update is processed
+is not backfilled. This ranks attributable
+slot occupancy, not page loads, total page memory, or the entire VM heap.
+
+### Q7.4 Which exited pages contribute the most residual byte-time for a VM name?
+
+```text
+Event:    lynxsdk_memory_persistence
+Filter:   schema_version = 13 AND leak_page_attributed_byte_ms exists
+          AND leak_page_vm_name = "default_lynx_group"
+Group by: leak_page_key
+A = SUM(leak_page_attributed_byte_ms)
+Sort:     A descending
+```
+
+Use builds carrying `leak_page_vm_name`. Include **all residual rows**,
+including those emitted when a VM is destroyed, even if `vm_name` and
+`active_page_vm_name` are absent. A estimates cumulative confirmed residual
+slot byte-ms for that page key across physical VMs with the selected name.
+The first valid full GC strictly after logical exit establishes the baseline.
+Subsequent full GCs and VM destruction close intervals, without a 5-minute
+cap. A slot now at zero may still contribute earlier area. The existing
+area-proportional draw already accounts for selection; use SUM directly.
+
+Removing only the VM-name filter recovers Q7.2 for the same build cohort.
+Older Q7.2 rows cannot be backfilled with `vm_name`. Both page VM names use
+the host monitoring label when present, otherwise the group name, with
+ASCII digit-only names grouped as `#number#`. To compare the two page phases,
+apply the VM filter separately to each metric; the two page draws and Q7.1's
+VM draw can all select different VMs. Q7.3 plus Q7.4 does not reconstruct
+the whole-heap integral, and their ratio is not a leak probability.
 
 ## Q8. What is Lynx's share when PSS crosses 1/2/3GiB?
 
@@ -1419,6 +1522,8 @@ must determine success.
 | Q6 | Strict post-exit full GC, pending/zero/positive distinctions, matching weighted cohorts |
 | Q7.1 | All-trigger VM endpoints, creation clipping, 5-minute cap, and missing heap fields |
 | Q7.2 | Slot GC integral, zeroed residual history, area PPS, draining, and destruction flush |
+| Q7.3 | Live instance draw, slot allocation/5-minute clipping, measured zero versus unavailable, and all triggers |
+| Q7.4 | Same residual integral and destruction flush as Q7.2, paired with the selected page's own VM name |
 | Q8 | Per-event ratio distributions and crossings spanning multiple buckets |
 | Q9 | Cross-engine bindings independently of heap support; capacity versus first failure; sampled page/name pairs and their binding weights |
 | Q10 | Three independent reserved-slot rankings, zero values, missing tracking, and heap overlap |
