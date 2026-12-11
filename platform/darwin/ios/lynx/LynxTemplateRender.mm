@@ -1448,7 +1448,7 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
     }
   }
 
-  if (_context && _context.isEmbeddedModeOn) {
+  if (_logicExecutor) {
     [self onLynxEventWithDictionary:@{
       @"method" : kSendGlobalEvent,
       @"name" : name,

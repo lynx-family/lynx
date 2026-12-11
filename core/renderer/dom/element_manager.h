@@ -581,8 +581,9 @@ class ElementManager : public LayoutScheduler::LayoutSchedulerImpl {
 
   const PageOptions &GetPageOptions() { return page_options_; }
 
-  // In Embedded mode, we disable event reporter by now.
-  bool EnableEventReporter() const { return !IsEmbeddedModeOn(); }
+  bool EnableEventReporter() const {
+    return !page_options_.IsEmbeddedBaseModeOn();
+  }
 
   void SetEnableLayoutOnly(bool enable) { enable_layout_only_ = enable; }
 
@@ -1376,8 +1377,6 @@ class ElementManager : public LayoutScheduler::LayoutSchedulerImpl {
     return !is_memory_collecting_ && EnableEventReporter() &&
            tasm::performance::MemoryMonitor::Enable();
   }
-
-  bool IsEmbeddedModeOn() const { return page_options_.IsEmbeddedModeOn(); }
 
   bool IsLayoutInElementModeOn() const {
     return page_options_.IsLayoutInElementModeOn();

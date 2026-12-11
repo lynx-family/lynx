@@ -600,16 +600,14 @@ class TemplateAssembler final : public TemplateEntryHolder,
     if (UNLIKELY(IsRTSRuntime(context))) {
       return false;
     }
-    // currently, only air&air_fiber mode should not post data to js
-    // Or EmbeddedMode is On, but logic executor has not been set.
+    // Air pages normally handle updates locally. Element layout also supports
+    // an Air page backed by the BTS runtime when no logic executor is set.
     if (page_config_) {
       CompileOptionAirMode air_mode = page_config_->GetLynxAirMode();
       if (air_mode == CompileOptionAirMode::AIR_MODE_FIBER ||
           air_mode == CompileOptionAirMode::AIR_MODE_STRICT) {
-        if (IsEmbeddedModeOn() && !GetPageOptions().HasLogicExecutor()) {
-          return enable_bts_runtime_;
-        }
-        return false;
+        return page_options_.IsLayoutInElementModeOn() &&
+               !page_options_.HasLogicExecutor();
       }
     }
     return enable_bts_runtime_;
@@ -875,21 +873,18 @@ class TemplateAssembler final : public TemplateEntryHolder,
   // Called After Layout Ends;
   void OnLayoutAfter(PipelineLayoutData& layout_data);
 
-  // In Embedded mode, we disable event reporter by now.
-  bool EnableEventReporter() const { return !IsEmbeddedModeOn(); }
+  bool EnableEventReporter() const {
+    return !page_options_.IsEmbeddedBaseModeOn();
+  }
 
   void RegisterOnLayoutReadyHook(base::closure closure) {
     on_layout_ready_hooks_.emplace_back(std::move(closure));
   }
 
-  bool IsEmbeddedModeOn() const { return page_options_.IsEmbeddedModeOn(); }
-
   bool EnableEventHandleRefactor() const {
-    return page_config_
-               ? (page_config_->GetEnableEventHandleRefactor() ||
-                  IsEmbeddedModeOn() ||
-                  page_proxy_.element_manager()->IsFragmentLayerRenderModeOn())
-               : false;
+    return page_config_ ? (page_config_->GetEnableEventHandleRefactor() ||
+                           page_options_.IsLayoutInElementModeOn())
+                        : false;
   }
 
  private:

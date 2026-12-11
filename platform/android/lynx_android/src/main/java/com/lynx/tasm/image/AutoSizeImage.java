@@ -192,8 +192,8 @@ public class AutoSizeImage extends ShadowNode implements MeasureFunc {
       // do not markDirty & requestLayout if bitmap size cache hit.
       return;
     }
-    if (mContext != null && mContext.isEmbeddedModeOn() && mBlockAutoSizeMarkDirty) {
-      // if measure with exactly and in embeddedMode, we should block markDirty.
+    if (mContext != null && mContext.isLayoutInElementModeOn() && mBlockAutoSizeMarkDirty) {
+      // Skip relayout for images measured with exact dimensions in element layout.
       return;
     }
     if (lastState != autoSize) {

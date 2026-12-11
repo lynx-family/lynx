@@ -17,7 +17,7 @@ namespace tasm {
  * Usage:
  * 1. Basic usage:
  *    - Use UNSET for no options selected
- *    - Use EMBEDDED_MODE_BASE for basic optimizations
+ *    - Use EMBEDDED_MODE_BASE for lightweight timing
  *    - Use EMBEDDED_MODE_ALL for all optimizations
  *
  * 2. Combine options:
@@ -35,7 +35,7 @@ enum EmbeddedMode {
   UNSET = 0,
 
   /**
-   * Basic embedded mode with minimal optimizations
+   * Use lightweight timing and disable standard event reporting
    */
   EMBEDDED_MODE_BASE = 1 << 0,
 
@@ -101,7 +101,7 @@ struct PageOptions {
 
   EmbeddedMode GetEmbeddedMode() const { return embedded_mode_; }
 
-  bool IsEmbeddedModeOn() const {
+  bool IsEmbeddedBaseModeOn() const {
     return embedded_mode_ & EmbeddedMode::EMBEDDED_MODE_BASE;
   }
 

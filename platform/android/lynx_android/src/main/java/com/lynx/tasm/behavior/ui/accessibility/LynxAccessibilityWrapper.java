@@ -122,7 +122,7 @@ public class LynxAccessibilityWrapper implements LynxAccessibilityStateHelper.On
     mWeakHostUI = new WeakReference<>(uiBody);
     LynxContext lynxContext = uiBody.getLynxContext();
     if (lynxContext != null) {
-      mIsLazyInit = lynxContext.isEmbeddedModeOn() || LynxEnv.inst().enableLazyInitA11y();
+      mIsLazyInit = LynxEnv.inst().enableLazyInitA11y();
       mAccessibilityManager = (AccessibilityManager) uiBody.getLynxContext().getSystemService(
           Service.ACCESSIBILITY_SERVICE);
     }

@@ -527,7 +527,7 @@ TEST_F(LynxShellTest, ElementVsyncUsesUnifiedPauseState) {
   EXPECT_FALSE(is_paused());
 }
 
-TEST_F(LynxShellTest, ResetLoadOrderOnlyForEmbeddedMode) {
+TEST_F(LynxShellTest, ElementLayoutResetsLoadOrder) {
   shell_->ui_operation_queue_->is_engine_async_ = true;
   shell_->ui_operation_queue_->CreateImpl();
   ASSERT_EQ(shell_->ui_operation_queue_->UpdateNativeUpdateDataOrder(), 1u);
@@ -543,9 +543,19 @@ TEST_F(LynxShellTest, ResetLoadOrderOnlyForEmbeddedMode) {
   page_options.SetEmbeddedMode(tasm::EmbeddedMode::EMBEDDED_MODE_BASE);
   shell_->page_options_ = page_options;
   shell_->ResetNativeUpdateDataOrderForLoad(pipeline_options);
-  EXPECT_EQ(shell_->ui_operation_queue_->GetNativeUpdateDataOrder(), 0u);
-  EXPECT_EQ(pipeline_options->native_update_data_order_, 0u);
-  EXPECT_EQ(shell_->ui_operation_queue_->UpdateNativeUpdateDataOrder(), 1u);
+  EXPECT_EQ(shell_->ui_operation_queue_->GetNativeUpdateDataOrder(), 2u);
+  EXPECT_EQ(pipeline_options->native_update_data_order_, 42u);
+
+  for (int mode : {4, 5, 28, 29}) {
+    SCOPED_TRACE(mode);
+    page_options.SetEmbeddedMode(static_cast<tasm::EmbeddedMode>(mode));
+    shell_->page_options_ = page_options;
+    pipeline_options->native_update_data_order_ = 42;
+    shell_->ResetNativeUpdateDataOrderForLoad(pipeline_options);
+    EXPECT_EQ(shell_->ui_operation_queue_->GetNativeUpdateDataOrder(), 0u);
+    EXPECT_EQ(pipeline_options->native_update_data_order_, 0u);
+    EXPECT_EQ(shell_->ui_operation_queue_->UpdateNativeUpdateDataOrder(), 1u);
+  }
 }
 
 // for async operation, use arwe wait for result
@@ -856,23 +866,29 @@ TEST_F(LynxShellTest, OnUpdateDataWithoutChange) {
 }
 
 TEST_F(LynxShellTest, EmbeddedTimingForwardsLoadBundleEndToPlatform) {
-  tasm::PageOptions page_options;
-  page_options.SetEmbeddedMode(tasm::EmbeddedMode::EMBEDDED_MODE_BASE);
-  tasm_mediator_->SetPageOptions(page_options);
+  for (int mode : {1, 5, 29}) {
+    SCOPED_TRACE(mode);
+    tasm::PageOptions page_options;
+    page_options.SetEmbeddedMode(static_cast<tasm::EmbeddedMode>(mode));
+    tasm_mediator_->SetPageOptions(page_options);
 
-  constexpr uint64_t kTimestampUs = 123456;
-  const std::string pipeline_id = "pipeline-id";
-  tasm::Timing timing(pipeline_id);
-  timing.timings_.insert_if_absent(tasm::timing::kLoadBundleEnd, kTimestampUs);
+    constexpr uint64_t kTimestampUs = 123456;
+    const std::string pipeline_id = std::to_string(mode);
+    tasm::Timing timing(pipeline_id);
+    timing.timings_.insert_if_absent(tasm::timing::kLoadBundleEnd,
+                                     kTimestampUs);
 
-  tasm_mediator_->SetTiming(std::move(timing));
-  arwe_->Wait();
+    tasm_mediator_->SetTiming(std::move(timing));
+    ASSERT_FALSE(arwe_->WaitWithTimeout(fml::TimeDelta::FromSeconds(5)));
 
-  EXPECT_TRUE(*facade_);
-  EXPECT_EQ(std::any_cast<std::string>((*facade_)["timing_key"]),
-            tasm::timing::kLoadBundleEnd);
-  EXPECT_EQ(std::any_cast<uint64_t>((*facade_)["timestamp_us"]), kTimestampUs);
-  EXPECT_EQ(std::any_cast<std::string>((*facade_)["pipeline_id"]), pipeline_id);
+    EXPECT_TRUE(*facade_);
+    EXPECT_EQ(std::any_cast<std::string>((*facade_)["timing_key"]),
+              tasm::timing::kLoadBundleEnd);
+    EXPECT_EQ(std::any_cast<uint64_t>((*facade_)["timestamp_us"]),
+              kTimestampUs);
+    EXPECT_EQ(std::any_cast<std::string>((*facade_)["pipeline_id"]),
+              pipeline_id);
+  }
 }
 
 TEST_F(LynxShellTest, GetAllPerformanceEntries) {

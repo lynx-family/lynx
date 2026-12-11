@@ -543,7 +543,7 @@ void OnLynxEngineCreated(JNIEnv* env, jclass jcaller, jlong ptr,
       std::move(runtime_proxy), std::move(layout_proxy),
       std::move(perf_controller_proxy), std::move(event_tracker_proxy), nullptr,
       nullptr, nullptr, shell->GetInstanceId(),
-      shell->GetPageOptions().IsEmbeddedModeOn());
+      shell->GetPageOptions().IsLayoutInElementModeOn());
   lynx::shell::OnHostScriptViewCreated();
 }
 
