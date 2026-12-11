@@ -1,4 +1,4 @@
-import { BaseEvent, BaseMethod } from '../events';
+import { BaseEvent, BaseMethod, Callback } from '../events';
 import { StandardProps } from '../props';
 
 export interface ScrollCoordinatorOffset {
@@ -192,4 +192,19 @@ export interface ScrollCoordinatorSetFoldExpandedMethod extends BaseMethod {
   };
 }
 
-export type ScrollCoordinatorUIMethods = ScrollCoordinatorSetFoldExpandedMethod;
+/**
+ * Gets the current scroll offset and fold range.
+ * @Android
+ * @iOS
+ * @Harmony
+ */
+export interface ScrollCoordinatorGetScrollInfoMethod extends BaseMethod {
+  method: 'getScrollInfo';
+  success?: Callback<{
+    scrollX: number;
+    scrollY: number;
+    scrollRange: number;
+  }>;
+}
+
+export type ScrollCoordinatorUIMethods = ScrollCoordinatorSetFoldExpandedMethod | ScrollCoordinatorGetScrollInfoMethod;
