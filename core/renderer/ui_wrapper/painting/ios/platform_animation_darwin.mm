@@ -13,9 +13,15 @@
 #import <Lynx/LynxUI+Private.h>
 #import <objc/runtime.h>
 
+#include <algorithm>
 #include <array>
 
 #include "gfx/animation/animation_timing.h"
+
+@interface LynxKeyframeParsedData (PlatformTiming)
+@property(nonatomic, copy, nullable)
+    NSDictionary<NSString*, NSArray<CAMediaTimingFunction*>*>* timingFunctionsByKeyPath;
+@end
 
 namespace lynx::tasm {
 namespace {
@@ -150,6 +156,47 @@ id GetTypedKeyframeValue(const gfx::Keyframe* frame, bool transform) {
   return @(static_cast<const gfx::FloatKeyframe*>(frame)->Value());
 }
 
+const gfx::CubicBezier* NonlinearCurve(const gfx::Keyframe& keyframe) {
+  const auto* timing = keyframe.timing_function();
+  if (!timing || timing->GetType() != gfx::TimingFunction::Type::CUBIC_BEZIER) {
+    return nullptr;
+  }
+  const auto& curve = static_cast<const gfx::CubicBezierTimingFunction*>(timing)->bezier();
+  return curve.GetX1() == curve.GetY1() && curve.GetX2() == curve.GetY2() ? nullptr : &curve;
+}
+
+NSArray<CAMediaTimingFunction*>* MakeSegmentTimingFunctions(
+    const gfx::PlatformAnimationProperty& property, bool reverse) {
+  const auto& keyframes = property.keyframes;
+  const auto has_nonlinear_timing = [](const auto& keyframe) {
+    return NonlinearCurve(*keyframe) != nullptr;
+  };
+  if (std::none_of(keyframes.begin(), keyframes.end() - 1, has_nonlinear_timing)) {
+    return nil;
+  }
+
+  const size_t segment_count = keyframes.size() - 1;
+  NSMutableArray<CAMediaTimingFunction*>* functions =
+      [[NSMutableArray alloc] initWithCapacity:segment_count];
+  CAMediaTimingFunction* linear =
+      [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionLinear];
+  for (size_t i = 0; i < segment_count; ++i) {
+    const auto& frame = keyframes[reverse ? segment_count - 1 - i : i];
+    const auto* curve = NonlinearCurve(*frame);
+    if (curve == nullptr) {
+      [functions addObject:linear];
+      continue;
+    }
+    // Reversing the segment requires the curve 1 - f(1 - t).
+    const auto x1 = reverse ? 1.0 - curve->GetX2() : curve->GetX1();
+    const auto y1 = reverse ? 1.0 - curve->GetY2() : curve->GetY1();
+    const auto x2 = reverse ? 1.0 - curve->GetX1() : curve->GetX2();
+    const auto y2 = reverse ? 1.0 - curve->GetY1() : curve->GetY2();
+    [functions addObject:[CAMediaTimingFunction functionWithControlPoints:x1:y1:x2:y2]];
+  }
+  return functions;
+}
+
 LynxKeyframeParsedData* MakeTypedKeyframes(const gfx::PlatformAnimationProperty& property,
                                            const gfx::AnimationData& animation_data, LynxUI* ui) {
   const bool transform = property.property == gfx::AnimationPropertyType::kTransform;
@@ -191,6 +238,16 @@ LynxKeyframeParsedData* MakeTypedKeyframes(const gfx::PlatformAnimationProperty&
     parsed.keyframeValues[@"opacity"] = values;
     parsed.keyframeTimes[@"opacity"] = times;
   }
+
+  NSArray<CAMediaTimingFunction*>* timingFunctions = MakeSegmentTimingFunctions(property, reverse);
+  if (timingFunctions != nil) {
+    NSMutableDictionary* timingByKeyPath =
+        [[NSMutableDictionary alloc] initWithCapacity:parsed.keyframeTimes.count];
+    for (NSString* key in parsed.keyframeTimes) {
+      timingByKeyPath[key] = timingFunctions;
+    }
+    parsed.timingFunctionsByKeyPath = timingByKeyPath;
+  }
   return parsed;
 }
 
@@ -199,6 +256,15 @@ void MergeParsedKeyframes(LynxKeyframeParsedData* target, LynxKeyframeParsedData
   [target.keyframeTimes addEntriesFromDictionary:source.keyframeTimes];
   [target.beginStyles addEntriesFromDictionary:source.beginStyles];
   [target.endStyles addEntriesFromDictionary:source.endStyles];
+  if (source.timingFunctionsByKeyPath != nil) {
+    if (target.timingFunctionsByKeyPath == nil) {
+      target.timingFunctionsByKeyPath = source.timingFunctionsByKeyPath;
+    } else {
+      NSMutableDictionary* timingByKeyPath = [target.timingFunctionsByKeyPath mutableCopy];
+      [timingByKeyPath addEntriesFromDictionary:source.timingFunctionsByKeyPath];
+      target.timingFunctionsByKeyPath = timingByKeyPath;
+    }
+  }
   target.isPercentTransform |= source.isPercentTransform;
 }
 

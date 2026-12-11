@@ -300,6 +300,34 @@ TEST(AnimationBackendEvaluatorTest, IOSChecksTransformAxes) {
   }
 }
 
+TEST(AnimationBackendEvaluatorTest, IOSKeyframesKeepMultiAxisIntervalsOnCore) {
+  using Operation = gfx::TransformOperation;
+  gfx::TransformOperations x;
+  gfx::TransformOperations y;
+  x.AppendRotate(Operation::kRotateX, 90.f);
+  y.AppendRotate(Operation::kRotateY, 90.f);
+  auto keyframes = MakeTransformKeyframes(x, y);
+  auto evaluate = [&] {
+    return EvaluateAnimationBackend(
+        MakeRequest(keyframes, gfx::AnimationPropertyType::kTransform),
+        gfx::GetIOSAnimationBackendCapabilities());
+  };
+  EXPECT_EQ(evaluate().fallback_reason,
+            AnimationFallbackReason::kUnsupportedValue);
+
+  auto middle =
+      gfx::TransformKeyframe::Create(fml::TimeDelta::FromSecondsF(0.5));
+  middle->SetResolvedValue({});
+  keyframes.insert(keyframes.begin() + 1, std::move(middle));
+  EXPECT_TRUE(evaluate().CanRun());
+
+  y.AppendRotate(Operation::kRotateX, 90.f);
+  static_cast<gfx::TransformKeyframe&>(*keyframes.back())
+      .SetResolvedValue(std::move(y));
+  EXPECT_EQ(evaluate().fallback_reason,
+            AnimationFallbackReason::kUnsupportedValue);
+}
+
 TEST(AnimationBackendEvaluatorTest, IOSTransitionsRequireRotationOrder) {
   gfx::TransformOperations end;
   end.AppendRotate(gfx::TransformOperation::kRotateZ, 720);
@@ -391,17 +419,18 @@ TEST(AnimationBackendEvaluatorTest, IOSRejectsStepsTiming) {
             AnimationFallbackReason::kUnsupportedTimingFunction);
 }
 
-TEST(AnimationBackendEvaluatorTest, IOSPreservesSingleIntervalTiming) {
+TEST(AnimationBackendEvaluatorTest,
+     IOSPreservesSingleIntervalTransitionTiming) {
   auto keyframes = MakeOpacityKeyframes(
       gfx::CubicBezierTimingFunction::Create(0.25, 0.1, 0.25, 1.0));
-  const auto result =
-      EvaluateAnimationBackend(MakeRequest(keyframes), MakeIOSCapabilities());
+  auto request = MakeRequest(keyframes);
+  request.kind = gfx::AnimationKind::kTransition;
+  auto capabilities = MakeIOSCapabilities();
+  const auto result = EvaluateAnimationBackend(request, capabilities);
   ASSERT_TRUE(result.CanRun());
-  auto actual = gfx::CreateTimingFunction(result.platform_timing);
-  EXPECT_NEAR(actual->GetValue(0.25),
+  EXPECT_NEAR(gfx::CreateTimingFunction(result.platform_timing)->GetValue(0.25),
               keyframes.front()->timing_function()->GetValue(0.25), 1e-6);
 
-  auto capabilities = MakeIOSCapabilities();
   capabilities.properties.front().timing_functions = gfx::kTimingFunctionLinear;
   EXPECT_EQ(EvaluateAnimationBackend(MakeRequest(keyframes), capabilities)
                 .fallback_reason,
@@ -448,29 +477,57 @@ TEST(AnimationBackendEvaluatorTest, IOSIgnoresUnusedLastKeyframeTiming) {
           .CanRun());
 }
 
-TEST(AnimationBackendEvaluatorTest,
-     IdenticalNonlinearSegmentTimingStillFallsBack) {
-  std::vector<std::unique_ptr<gfx::Keyframe>> keyframes;
-  for (double offset : {0.0, 0.5, 1.0}) {
-    auto frame = gfx::FloatKeyframe::Create(
-        fml::TimeDelta::FromSecondsF(offset),
-        gfx::CubicBezierTimingFunction::CreatePreset(
-            gfx::CubicBezierTimingFunction::EaseType::EASE_IN));
-    frame->SetValue(offset);
-    keyframes.push_back(std::move(frame));
-  }
-  EXPECT_EQ(
-      EvaluateAnimationBackend(MakeRequest(keyframes), MakeIOSCapabilities())
-          .fallback_reason,
-      AnimationFallbackReason::kUnsupportedTimingFunction);
+TEST(AnimationBackendEvaluatorTest, IOSRoutesNonlinearOpacitySegments) {
+  auto ease = gfx::CubicBezierTimingFunction::CreatePreset(
+      gfx::CubicBezierTimingFunction::EaseType::EASE_IN);
+  auto keyframes = MakeOpacityKeyframes(ease->Clone());
+  auto middle = gfx::FloatKeyframe::Create(fml::TimeDelta::FromSecondsF(0.5),
+                                           std::move(ease));
+  middle->SetValue(0.5f);
+  keyframes.insert(keyframes.begin() + 1, std::move(middle));
+
+  auto capabilities = MakeIOSCapabilities();
+  auto request = MakeRequest(keyframes);
+  EXPECT_TRUE(EvaluateAnimationBackend(request, capabilities).CanRun());
+  capabilities.properties.front().supports_per_keyframe_timing = false;
+  EXPECT_EQ(EvaluateAnimationBackend(request, capabilities).fallback_reason,
+            AnimationFallbackReason::kUnsupportedTimingFunction);
 }
 
-TEST(AnimationBackendEvaluatorTest, IOSRejectsNonlinearTimingOnLaterSegment) {
+TEST(AnimationBackendEvaluatorTest, IOSKeyframesPreserveRotationSegmentTiming) {
+  using Operation = gfx::TransformOperation;
+  gfx::TransformOperations end;
+  end.AppendRotate(Operation::kRotateX, 360.f);
+  auto keyframes = MakeTransformKeyframes({}, std::move(end));
+  keyframes.front()->SetTimingFunction(
+      gfx::CubicBezierTimingFunction::CreatePreset(
+          gfx::CubicBezierTimingFunction::EaseType::EASE_IN));
+  auto evaluate = [&] {
+    return EvaluateAnimationBackend(
+        MakeRequest(keyframes, gfx::AnimationPropertyType::kTransform),
+        gfx::GetIOSAnimationBackendCapabilities());
+  };
+  EXPECT_TRUE(evaluate().CanRun());
+
+  auto middle =
+      gfx::TransformKeyframe::Create(fml::TimeDelta::FromSecondsF(0.5));
+  gfx::TransformOperations rotation;
+  rotation.AppendRotate(Operation::kRotateX, 90.f);
+  middle->SetResolvedValue(rotation);
+  keyframes.insert(keyframes.begin() + 1, std::move(middle));
+  EXPECT_EQ(evaluate().fallback_reason,
+            AnimationFallbackReason::kUnsupportedTimingFunction);
+
+  static_cast<gfx::TransformKeyframe&>(*keyframes.back())
+      .SetResolvedValue(std::move(rotation));
+  EXPECT_TRUE(evaluate().CanRun());
+}
+
+TEST(AnimationBackendEvaluatorTest, IOSRejectsStepsTimingOnLaterSegment) {
   auto keyframes = MakeOpacityKeyframes();
   auto middle = gfx::FloatKeyframe::Create(
       fml::TimeDelta::FromSecondsF(0.5),
-      gfx::CubicBezierTimingFunction::CreatePreset(
-          gfx::CubicBezierTimingFunction::EaseType::EASE_IN));
+      gfx::StepsTimingFunction::Create(2, gfx::StepsType::kEnd));
   middle->SetValue(0.5f);
   keyframes.insert(keyframes.begin() + 1, std::move(middle));
   EXPECT_EQ(

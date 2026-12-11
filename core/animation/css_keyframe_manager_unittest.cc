@@ -31,6 +31,7 @@
 #include "core/renderer/starlight/types/nlength.h"
 #include "core/renderer/tasm/react/testing/mock_painting_context.h"
 #include "core/renderer/utils/lynx_env.h"
+#include "core/runtime/lepus/json_parser.h"
 #include "core/shell/tasm_operation_queue.h"
 #include "core/shell/testing/mock_tasm_delegate.h"
 #include "core/style/animation_data.h"
@@ -2346,12 +2347,11 @@ TEST_F(CSSAnimationRoutingTest, PausedAnimationSurvivesBackendRoundTrip) {
     SCOPED_TRACE(legacy);
     animator = InitTestKeyframeManager(target.get());
     data[0].play_state = starlight::AnimationPlayStateType::kPaused;
-    auto sync = [&](bool rebuild) {
-      animator->SetAnimationDataAndPlayInternal(data, rebuild, legacy, !legacy);
+    auto sync = [&] {
+      animator->SetAnimationDataAndPlayInternal(data, true, legacy, !legacy);
     };
-    UpdateOpacityKeyframeTiming(target.get(), data[0].name, nullptr);
-    data[0].timing_func.timing_func = starlight::TimingFunctionType::kEaseIn;
-    sync(false);
+    UpdateOpacityKeyframeTiming(target.get(), data[0].name, "steps(3,end)");
+    sync();
     auto logical = animator->animations_map().at(data[0].name);
     const auto held_time = fml::TimeDelta::FromMilliseconds(1000);
     logical->SeekTo(held_time, fml::TimePoint::Now());
@@ -2360,18 +2360,19 @@ TEST_F(CSSAnimationRoutingTest, PausedAnimationSurvivesBackendRoundTrip) {
     const auto expected = logical->SampleAt(sample_time).styles;
     ASSERT_FALSE(expected.empty());
 
-    data[0].timing_func = starlight::TimingFunctionData();
-    sync(false);
+    UpdateOpacityKeyframeTiming(target.get(), data[0].name, nullptr);
+    sync();
+    ASSERT_EQ(animator->platform_animations_.size(), 1u);
     EXPECT_EQ(animator->platform_animations_.front()->animation, logical);
     EXPECT_EQ(logical->keyframe_effect(), nullptr);
     const auto executor = logical->executor();
     auto playback = logical->playback();
-    sync(true);
+    sync();
     EXPECT_EQ(logical->executor(), executor);
     EXPECT_EQ(logical->GetCurrentTime(), held_time);
 
-    data[0].timing_func.timing_func = starlight::TimingFunctionType::kEaseIn;
-    sync(false);
+    UpdateOpacityKeyframeTiming(target.get(), data[0].name, "steps(3,end)");
+    sync();
     EXPECT_EQ(animator->animations_map().at(data[0].name), logical);
     EXPECT_EQ(logical->GetState(), animation::Animation::State::kPause);
     EXPECT_EQ(logical->GetCurrentTime(), held_time);
@@ -2399,7 +2400,7 @@ TEST_F(CSSAnimationRoutingTest, RunningFallbackPreservesTimeAcrossDelay) {
     logical->playback()->SetCurrentTime(fml::TimeDelta::FromMilliseconds(2500));
     logical->playback()->ClaimEvent(
         logical->executor(), gfx::AnimationPlaybackState::EventState::kStarted);
-    UpdateOpacityKeyframeTiming(target.get(), data[0].name, "ease-in");
+    UpdateOpacityKeyframeTiming(target.get(), data[0].name, "steps(3,end)");
     animator->SyncAnimationDataForNewPipeline(data, true);
     auto time = TimePointFromMs(100000);
     auto sample = logical->SampleAt(time);
@@ -2529,6 +2530,44 @@ TEST_F(CSSAnimationRoutingTest, CoreKeyframePreservesOpacityTransitionTime) {
   EXPECT_TRUE(events.front().send_start_event);
 }
 
+TEST_F(CSSAnimationRoutingTest, RoutesPropertiesWithDifferentSegmentTiming) {
+  const auto frames = lepus::jsonValueTolepusValue(R"json({
+    "0": {"opacity": 0, "transform": "translateX(0px)",
+          "animation-timing-function": "ease-in"},
+    "40": {"transform": "translateX(25px)",
+           "animation-timing-function": "ease-out"},
+    "100": {"opacity": 1, "transform": "translateX(100px)",
+            "animation-timing-function": "steps(3,end)"}
+  })json");
+  for (bool legacy : {false, true}) {
+    SCOPED_TRACE(legacy);
+    auto element = manager->CreateFiberElement("view");
+    auto keyframe_manager = InitTestKeyframeManager(element.get());
+    starlight::CSSStyleUtils::UpdateCSSKeyframes(
+        *element->keyframes_map_, data[0].name, frames,
+        manager->GetCSSParserConfigs());
+    keyframe_manager->SetAnimationDataAndPlayInternal(data, false, legacy,
+                                                      !legacy);
+
+    ASSERT_TRUE(element->platform_animation_commands_);
+    const auto& command = element->platform_animation_commands_->back();
+    EXPECT_EQ(command.type, gfx::PlatformAnimationCommandType::kHandoff);
+    EXPECT_EQ(command.animation_data.timing_func.timing_func,
+              gfx::TimingFunctionType::kLinear);
+    ASSERT_EQ(command.properties.size(), 2u);
+    for (const auto& property : command.properties) {
+      const bool transform =
+          property.property == gfx::AnimationPropertyType::kTransform;
+      ASSERT_EQ(property.keyframes.size(), transform ? 3u : 2u);
+      EXPECT_LT(property.keyframes.front()->timing_function()->GetValue(0.5),
+                0.5);
+      if (transform) {
+        EXPECT_GT(property.keyframes[1]->timing_function()->GetValue(0.5), 0.5);
+      }
+    }
+  }
+}
+
 TEST_F(CSSAnimationRoutingTest, KeyframeTimingOverridesAnimationTiming) {
   data[0].timing_func.timing_func = starlight::TimingFunctionType::kEaseIn;
   // A single interval takes its explicit keyframe easing instead of ease-in.
@@ -2536,8 +2575,11 @@ TEST_F(CSSAnimationRoutingTest, KeyframeTimingOverridesAnimationTiming) {
   (*target->keyframes_map_)[data[0].name]->GetKeyframesContent().erase(0.5);
   animator->SyncAnimationDataForNewPipeline(data, true);
   ASSERT_TRUE(animator->animations_map().empty());
-  auto actual = gfx::CreateTimingFunction(
-      target->platform_animation_commands_->back().animation_data.timing_func);
+  const auto& command = target->platform_animation_commands_->back();
+  EXPECT_EQ(command.animation_data.timing_func.timing_func,
+            gfx::TimingFunctionType::kLinear);
+  const auto* actual =
+      command.properties.front().keyframes.front()->timing_function();
   auto expected = gfx::CubicBezierTimingFunction::CreatePreset(
       gfx::CubicBezierTimingFunction::EaseType::EASE_OUT);
   EXPECT_NEAR(actual->GetValue(0.25), expected->GetValue(0.25), 1e-6);
