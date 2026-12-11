@@ -13,49 +13,32 @@ namespace lynx {
 namespace runtime {
 namespace profile {
 
-std::shared_ptr<V8RuntimeProfilerWrapperImpl>
-V8RuntimeProfilerWrapperImpl::GetInstance() {
-  static thread_local std::shared_ptr<V8RuntimeProfilerWrapperImpl> instance =
-      std::make_shared<V8RuntimeProfilerWrapperImpl>();
-  return instance;
-}
-
 V8RuntimeProfilerWrapperImpl::V8RuntimeProfilerWrapperImpl()
-    : cpu_profiler_(nullptr), profiling_count_(0), is_inited_(false) {}
+    : v8_isolate_(nullptr), cpu_profiler_(nullptr), profiling_count_(0) {}
 
 V8RuntimeProfilerWrapperImpl::~V8RuntimeProfilerWrapperImpl() {
   if (cpu_profiler_) {
     cpu_profiler_->Dispose();
-    cpu_profiler_ = nullptr;
-    title_.Clear();
   }
-  v8_isolate_.reset();
 }
 
 void V8RuntimeProfilerWrapperImpl::Initialize(
     std::shared_ptr<runtime::js::V8IsolateInstance> vm) {
-  if (is_inited_) {
-    return;
-  }
-  if (cpu_profiler_) {
-    cpu_profiler_->Dispose();
-    cpu_profiler_ = nullptr;
-    title_.Clear();
-  }
-  v8_isolate_ = vm;
+  if (cpu_profiler_) return;
   auto isolate = vm->Isolate();
+  v8_isolate_ = isolate;
   v8::Isolate::Scope isolate_scope(isolate);
   v8::HandleScope handle_scope(isolate);
   cpu_profiler_ = v8::CpuProfiler::New(isolate);
-  title_ = runtime::js::detail::V8Helper::ConvertToV8String(isolate, "v8");
-  is_inited_ = true;
+  title_.Set(isolate,
+             runtime::js::detail::V8Helper::ConvertToV8String(isolate, "v8"));
 }
 
 void V8RuntimeProfilerWrapperImpl::StartProfiling() {
   if (cpu_profiler_) {
     if (profiling_count_ == 0) {
       // One thread only need start once.
-      cpu_profiler_->StartProfiling(title_, true);
+      cpu_profiler_->StartProfiling(title_.Get(v8_isolate_), true);
     }
     profiling_count_++;
   }
@@ -72,7 +55,8 @@ std::shared_ptr<V8CpuProfile> V8RuntimeProfilerWrapperImpl::StopProfiling() {
     // current thread still have JSContext is profiling
     return nullptr;
   }
-  v8::CpuProfile* cpu_profile = cpu_profiler_->StopProfiling(title_);
+  v8::CpuProfile* cpu_profile =
+      cpu_profiler_->StopProfiling(title_.Get(v8_isolate_));
   if (cpu_profile) {
     std::shared_ptr<V8CpuProfile> runtime_profile =
         std::make_shared<V8CpuProfile>();

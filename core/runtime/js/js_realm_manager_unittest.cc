@@ -13,6 +13,16 @@
 #include "core/services/performance/memory_monitor/memory_monitor.h"
 #include "third_party/googletest/googletest/include/gtest/gtest.h"
 
+#if defined(OS_OSX)
+#include "core/renderer/utils/lynx_env.h"
+#include "core/runtime/js/jsi/v8/v8_api.h"
+#include "v8-isolate.h"
+
+#define private public
+#include "core/renderer/utils/lynx_trail_hub.h"
+#undef private
+#endif
+
 namespace lynx {
 namespace runtime {
 namespace {
@@ -158,7 +168,203 @@ class JSRealmManagerTest : public ::testing::Test {
   // Model an automatically generated ID independently of the reporting label.
   static constexpr const char* kGroupId = "17";
   JSRealmManager* manager_ = nullptr;
+
+#if defined(OS_OSX)
+  class ManualRunner : public fml::TaskRunner {
+   public:
+    ManualRunner() : TaskRunner(nullptr) {}
+    void PostTask(base::closure task) override { task(); }
+    void PostTaskForTime(base::closure task, fml::TimePoint target) override {
+      deadlines.push_back(target);
+      tasks.emplace_back(std::move(task));
+    }
+    std::vector<fml::TimePoint> deadlines;
+    std::vector<base::closure> tasks;
+  };
+
+  class IdleTimeout : public tasm::LynxTrailHub::TrailImpl {
+   public:
+    std::optional<std::string> value;
+    std::optional<std::string> GetStringForTrailKey(
+        const std::string& key) override {
+      return key == "v8_idle_timeout_ms" ? value : std::nullopt;
+    }
+  };
+
+  struct V8Fixture {
+    explicit V8Fixture(std::optional<std::string> timeout = std::nullopt) {
+      fml::MessageLoop::EnsureInitializedForCurrentThread();
+      manager->memory_task_runner_ = runner;
+      trail.impl_ = std::make_unique<IdleTimeout>();
+      SetTimeout(std::move(timeout));
+    }
+    ~V8Fixture() {
+      trail.impl_ = std::move(original);
+      tasm::LynxEnv::GetInstance().CleanExternalCache();
+    }
+    void SetTimeout(std::optional<std::string> value) {
+      static_cast<IdleTimeout*>(trail.impl_.get())->value = std::move(value);
+      tasm::LynxEnv::GetInstance().CleanExternalCache();
+    }
+    std::shared_ptr<js::JSIContext> Open() {
+      return manager->CreateJSIContext(*runtime, {});
+    }
+    void Pressure(base::MemoryPressureLevel level) {
+      manager->OnMemoryPressure(level);
+    }
+    tasm::LynxTrailHub& trail = tasm::LynxTrailHub::GetInstance();
+    std::unique_ptr<tasm::LynxTrailHub::TrailImpl> original =
+        std::move(trail.impl_);
+    fml::RefPtr<ManualRunner> runner = fml::MakeRefCounted<ManualRunner>();
+    std::unique_ptr<JSRealmManager> manager{new JSRealmManager()};
+    std::unique_ptr<js::Runtime> runtime = js::makeV8Runtime();
+  };
+#endif
 };
+
+#if defined(OS_OSX)
+TEST_F(JSRealmManagerTest, V8IdleDeadlineStartsAtLastContextAndOnlyShortens) {
+  V8Fixture v8("300000");
+  auto first = v8.Open();
+  auto second = v8.Open();
+  auto shared = second;
+  std::weak_ptr<js::VMInstance> old = first->getVM();
+  EXPECT_EQ(second->getVM(), old.lock());
+  first.reset();
+  second.reset();
+  v8.Pressure(base::MEMORY_PRESSURE_LEVEL_CRITICAL);
+  EXPECT_TRUE(v8.runner->tasks.empty());
+
+  const auto before = fml::TimePoint::Now();
+  shared.reset();
+  const auto after = fml::TimePoint::Now();
+  ASSERT_EQ(v8.runner->tasks.size(), 1u);
+  const auto normal = v8.runner->deadlines.front();
+  const auto five_minutes = fml::TimeDelta::FromSeconds(300);
+  EXPECT_TRUE(normal >= before + five_minutes &&
+              normal <= after + five_minutes);
+  v8.Pressure(base::MEMORY_PRESSURE_LEVEL_MODERATE);
+  v8.Pressure(base::MEMORY_PRESSURE_LEVEL_MODERATE);
+  v8.Pressure(base::MEMORY_PRESSURE_LEVEL_CRITICAL);
+  v8.Pressure(base::MEMORY_PRESSURE_LEVEL_MODERATE);
+  ASSERT_EQ(v8.runner->tasks.size(), 3u);
+  EXPECT_EQ((normal - v8.runner->deadlines[1]).ToSeconds(), 240);
+  EXPECT_EQ((normal - v8.runner->deadlines[2]).ToSeconds(), 300);
+  auto warm = v8.Open();
+  EXPECT_EQ(warm->getVM(), old.lock());
+  for (auto& task : v8.runner->tasks) task();
+  warm.reset();
+  EXPECT_FALSE(old.expired());
+  v8.runner->tasks.back()();
+  EXPECT_TRUE(old.expired());
+  auto cold = v8.Open();
+  EXPECT_EQ(v8.runtime->getCreatedType(), js::JSRuntimeCreatedType::vm_context);
+  EXPECT_NE(cold->getVM(), nullptr);
+}
+
+TEST_F(JSRealmManagerTest, V8IdleOptOutIncludesPendingTasksAndPressure) {
+  V8Fixture v8;
+  auto ctx = v8.Open();
+  std::weak_ptr<js::VMInstance> vm = ctx->getVM();
+  ctx.reset();
+  EXPECT_EQ(tasm::LynxEnv::GetInstance().GetV8IdleTimeoutMs(), -1);
+  v8.Pressure(base::MEMORY_PRESSURE_LEVEL_MODERATE);
+  v8.Pressure(base::MEMORY_PRESSURE_LEVEL_CRITICAL);
+  EXPECT_TRUE(v8.runner->tasks.empty());
+  EXPECT_FALSE(vm.expired());
+  for (const char* disabled : {"-1", "", "-2", "1s", "2147483648"}) {
+    v8.SetTimeout(disabled);
+    EXPECT_EQ(tasm::LynxEnv::GetInstance().GetV8IdleTimeoutMs(), -1);
+    v8.Pressure(base::MEMORY_PRESSURE_LEVEL_CRITICAL);
+    EXPECT_TRUE(v8.runner->tasks.empty());
+  }
+  v8.SetTimeout("500");
+  v8.Pressure(base::MEMORY_PRESSURE_LEVEL_NONE);
+  v8.Pressure(base::MEMORY_PRESSURE_LEVEL_MODERATE);
+  ASSERT_EQ(v8.runner->tasks.size(), 1u);
+  v8.SetTimeout("-1");
+  v8.runner->tasks.front()();
+  EXPECT_FALSE(vm.expired());
+  v8.SetTimeout("0");
+  v8.Pressure(base::MEMORY_PRESSURE_LEVEL_CRITICAL);
+  ASSERT_EQ(v8.runner->tasks.size(), 2u);
+  v8.manager.reset();
+  EXPECT_TRUE(vm.expired());
+  v8.runner->tasks.back()();  // A timer must not resurrect a retired manager.
+}
+
+TEST_F(JSRealmManagerTest, V8ProfilerPinsItsIsolateAndRebindsAfterEviction) {
+  V8Fixture v8("0");
+  for (int cycle = 0; cycle < 2; ++cycle) {
+    auto ctx = v8.Open();
+    std::weak_ptr<js::VMInstance> vm = ctx->getVM();
+    auto profiler = js::makeV8RuntimeProfiler(ctx);
+    ASSERT_TRUE(profiler);
+    profiler->SetupProfiling(1000);
+    profiler->StartProfiling();
+    ctx.reset();
+    v8.runner->tasks.back()();
+    ASSERT_FALSE(vm.expired());
+    auto next = v8.Open();
+    EXPECT_EQ(next->getVM(), vm.lock());
+    EXPECT_EQ(profiler, js::makeV8RuntimeProfiler(next));
+    EXPECT_NE(profiler->StopProfiling(), nullptr);
+    profiler.reset();
+    next.reset();
+    v8.runner->tasks.back()();
+    EXPECT_TRUE(vm.expired());
+  }
+}
+
+TEST_F(JSRealmManagerTest, PendingV8CaptureCanReopenDuringIsolateTeardown) {
+  V8Fixture v8("0");
+  auto first = v8.Open();
+  std::weak_ptr<js::VMInstance> old = first->getVM();
+  std::shared_ptr<js::JSIContext> reopened;
+  auto reopen = std::make_unique<::fml::ScopedCleanupClosure>(
+      [&] { reopened = v8.Open(); });
+  ASSERT_TRUE(first->getVM()->CaptureJavaScriptStack(
+      [reopen = std::move(reopen)](std::string) {}));
+  first.reset();
+  v8.runner->tasks.back()();
+  EXPECT_TRUE(old.expired());
+  ASSERT_TRUE(reopened);
+  v8.runtime->InitRuntime(reopened);
+  js::Scope scope(*v8.runtime);
+  // Two stack requests around another interrupt must not be coalesced.
+  std::vector<int> order;
+  auto vm = reopened->getVM();
+  ASSERT_TRUE(
+      vm->CaptureJavaScriptStack([&](std::string) { order.push_back(1); }));
+  ::v8::Isolate::GetCurrent()->RequestInterrupt(
+      [](::v8::Isolate*, void* p) {
+        static_cast<std::vector<int>*>(p)->push_back(2);
+      },
+      &order);
+  ASSERT_TRUE(
+      vm->CaptureJavaScriptStack([&](std::string) { order.push_back(3); }));
+  auto result = v8.runtime->evaluateJavaScript(
+      std::make_shared<js::StringBuffer>("6 * 7"), "after-reopen.js");
+  ASSERT_TRUE(result.has_value());
+  EXPECT_EQ(result->getNumber(), 42);
+  EXPECT_EQ(order, (std::vector<int>{1, 2, 3}));
+}
+
+TEST_F(JSRealmManagerTest, InspectedV8StaysCachedUnderPressure) {
+  V8Fixture v8("0");
+  auto ctx = v8.Open();
+  std::weak_ptr<js::VMInstance> vm = ctx->getVM();
+  ctx.reset();
+  ASSERT_FALSE(v8.runner->tasks.empty());
+  ctx = v8.Open();
+  v8.manager->KeepV8ForInspector();
+  ctx.reset();
+  v8.Pressure(base::MEMORY_PRESSURE_LEVEL_CRITICAL);
+  for (auto& task : v8.runner->tasks) task();
+  ASSERT_FALSE(vm.expired());
+  EXPECT_EQ(v8.Open()->getVM(), vm.lock());
+}
+#endif
 
 TEST_F(JSRealmManagerTest, LastExecutorReleasesRealmDespiteExternalContextRef) {
   int destroyed = 0;

@@ -482,8 +482,7 @@ public class LynxBackgroundRuntime {
 
   /**
    * Captures the current JS stack for the isolate identified by the group. The
-   * group must enable V8 and its JS group thread. Completion runs on the main
-   * thread.
+   * group must enable V8 and its JS group thread.
    */
   @AnyThread
   public static void captureJavaScriptStack(

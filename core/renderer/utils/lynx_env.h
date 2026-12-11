@@ -163,6 +163,7 @@ class LYNX_EXPORT_FOR_DEVTOOL LynxEnv {
     ENABLE_ANIMATION_ROUTING,
     ENABLE_PAUSE_ELEMENT_VSYNC_IN_BACKGROUND,
     ENABLE_UNIFIED_GESTURE_HANDLER,
+    V8_IDLE_TIMEOUT_MS,
     // Please add new enum values above
     END_MARK,  // Keep this as the last enum value, and do not use
   };
@@ -219,6 +220,8 @@ class LYNX_EXPORT_FOR_DEVTOOL LynxEnv {
              "trialLynxResourceServiceProvider"},
             {Key::ENABLE_COMPONENT_ASYNC_DECODE, "enableComponentAsyncDecode"},
             {Key::V8_HEAP_SIZE, "V8_HEAP_SIZE"},
+            // NOLINT(harmony-trail-key): No non-debug V8 runtime on Harmony.
+            {Key::V8_IDLE_TIMEOUT_MS, "v8_idle_timeout_ms"},
             {Key::ENABLE_ASYNC_THREAD_CACHE, "enable_async_thread_cache"},
             {Key::MULTI_TASM_THREAD_SIZE, "multi_tasm_thread_size"},
             {Key::MULTI_LAYOUT_THREAD_SIZE, "multi_layout_thread_size"},
@@ -456,6 +459,9 @@ class LYNX_EXPORT_FOR_DEVTOOL LynxEnv {
   uint32_t GetJSCallNativeFrequencyMonitorCooldownMs();
   uint32_t TimingMapExceededSize();
   int64_t GetV8HeapSize();
+  // V8 idle eviction is disabled by default (-1), even under pressure.
+  // A nonnegative timeout opts in; 0 queues eviction as soon as the VM is idle.
+  int32_t GetV8IdleTimeoutMs();
   std::unordered_set<std::string> GetActivatedCDPDomains();
   bool IsDebugModeEnabled();
   int32_t GetGlobalQuickContextPoolSize(int32_t default_value);
