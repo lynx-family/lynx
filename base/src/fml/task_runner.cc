@@ -48,14 +48,7 @@ void TaskRunner::BindOnCreate(fml::RefPtr<MessageLoopImpl> loop) {
 }
 
 TaskRunner::~TaskRunner() {
-  if (loop_ &&
-      loop_->PostTask(
-          [loop = loop_, queue_id = queue_id_]() {
-            loop->UnBind(queue_id);
-            MessageLoopTaskQueues::GetInstance()->DisposeTasks(queue_id);
-            MessageLoopTaskQueues::GetInstance()->Dispose(queue_id);
-          },
-          fml::TimePoint::Now(), fml::TaskSourceGrade::kEmergency)) {
+  if (loop_ && loop_->PostRunnerCleanup(queue_id_)) {
     return;
   }
   MessageLoopTaskQueues::GetInstance()->DisposeTasks(queue_id_);

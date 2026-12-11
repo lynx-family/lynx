@@ -8,10 +8,12 @@
 #define FML_USED_ON_EMBEDDER
 
 #include <iostream>
+#include <memory>
 #include <thread>
 
 #include "base/include/fml/concurrent_message_loop.h"
 #include "base/include/fml/message_loop.h"
+#include "base/include/fml/message_loop_impl.h"
 #include "base/include/fml/synchronization/count_down_latch.h"
 #include "base/include/fml/synchronization/waitable_event.h"
 #include "base/include/fml/task_runner.h"
@@ -34,6 +36,153 @@ TEST(MessageLoop, GetCurrent) {
     ASSERT_TRUE(fml::MessageLoop::GetCurrent().GetTaskRunner());
   });
   thread.join();
+}
+
+TEST(MessageLoop, ExternalThreadExitReleasesQueuesWithoutRunningTasks) {
+  auto* queues = fml::MessageLoopTaskQueues::GetInstance();
+  const auto before = queues->GetAllQueueIds();
+  std::weak_ptr<int> pending;
+  bool ran = false;
+  std::thread([&] {
+    auto& loop = fml::MessageLoop::EnsureInitializedForCurrentThread();
+    auto payload = std::make_shared<int>(1);
+    pending = payload;
+    loop.GetLoopImpl()->PostTask(
+        [impl = loop.GetLoopImpl(), payload, &ran] { ran = true; },
+        fml::TimePoint::Now());
+  }).join();
+  EXPECT_FALSE(ran);
+  EXPECT_TRUE(pending.expired());
+  EXPECT_EQ(queues->GetAllQueueIds(), before);
+}
+
+TEST(MessageLoop, ExternalThreadExitBeforeLastRunnerRelease) {
+  auto* queues = fml::MessageLoopTaskQueues::GetInstance();
+  const auto before = queues->GetAllQueueIds();
+  fml::RefPtr<fml::TaskRunner> runner;
+  std::thread([&] {
+    auto& loop = fml::MessageLoop::EnsureInitializedForCurrentThread();
+    runner = loop.GetTaskRunner();
+    loop.RunExpiredTasksNow();
+  }).join();
+  runner = nullptr;
+  EXPECT_EQ(queues->GetAllQueueIds(), before);
+}
+
+TEST(MessageLoop, ClosingInboxRejectsReentrantAndConcurrentPosts) {
+  auto* queues = fml::MessageLoopTaskQueues::GetInstance();
+  const auto before = queues->GetAllQueueIds();
+  fml::AutoResetWaitableEvent ready, exit;
+  fml::RefPtr<fml::MessageLoopImpl> impl;
+  bool accepted_during_cleanup = true;
+  auto payload = std::make_shared<int>(0);
+  std::weak_ptr<int> weak = payload;
+  std::thread host([&] {
+    impl = fml::MessageLoop::EnsureInitializedForCurrentThread().GetLoopImpl();
+    auto on_drop = std::make_unique<::fml::ScopedCleanupClosure>([&] {
+      accepted_during_cleanup = impl->PostTask([] {}, fml::TimePoint::Now());
+    });
+    impl->PostTask([on_drop = std::move(on_drop)] {}, fml::TimePoint::Max());
+    ready.Signal();
+    exit.Wait();
+  });
+  ready.Wait();
+  exit.Signal();
+  for (int i = 0; i < 100; ++i) {
+    impl->PostTask([impl, payload] {}, fml::TimePoint::Max());
+  }
+  host.join();
+  EXPECT_FALSE(accepted_during_cleanup);
+  EXPECT_FALSE(impl->PostTask([] {}, fml::TimePoint::Now()));
+  payload.reset();
+  EXPECT_TRUE(weak.expired());
+  impl = nullptr;
+  EXPECT_EQ(queues->GetAllQueueIds(), before);
+}
+
+TEST(MessageLoop, PendingRunnerDisposalReleasesItsQueueOnThreadExit) {
+  auto* queues = fml::MessageLoopTaskQueues::GetInstance();
+  const auto before = queues->GetAllQueueIds();
+  std::weak_ptr<int> pending;
+  std::thread([&] {
+    auto& loop = fml::MessageLoop::EnsureInitializedForCurrentThread();
+    auto runner = fml::MakeRefCounted<fml::TaskRunner>(loop.GetLoopImpl());
+    auto payload = std::make_shared<int>(1);
+    pending = payload;
+    runner->PostTaskForTime([payload] {}, fml::TimePoint::Max());
+    // The runner's cleanup is posted to the inbox but never dispatched.
+  }).join();
+  EXPECT_TRUE(pending.expired());
+  EXPECT_EQ(queues->GetAllQueueIds(), before);
+}
+
+TEST(MessageLoop, RetainedRunnerCanDeliverQueuedWorkAfterHostThreadExit) {
+  auto* queues = fml::MessageLoopTaskQueues::GetInstance();
+  const auto before = queues->GetAllQueueIds();
+  for (bool merge_before_exit : {false, true}) {
+    fml::RefPtr<fml::TaskRunner> runner;
+    fml::AutoResetWaitableEvent ready, exit;
+    bool ran = false;
+    std::thread host([&] {
+      auto& loop = fml::MessageLoop::EnsureInitializedForCurrentThread();
+      runner = loop.GetTaskRunner();
+      runner->PostTask([&] { ran = true; });
+      ready.Signal();
+      exit.Wait();
+    });
+    ready.Wait();
+    std::thread([&] {
+      auto& target = fml::MessageLoop::EnsureInitializedForCurrentThread();
+      const auto owner = target.GetTaskRunner()->GetTaskQueueId();
+      const auto child = runner->GetTaskQueueId();
+      if (merge_before_exit) {
+        EXPECT_TRUE(queues->Merge(owner, child));
+      }
+      exit.Signal();
+      host.join();
+      if (!merge_before_exit) {
+        EXPECT_TRUE(queues->Merge(owner, child));
+      }
+      target.RunExpiredTasksNow();
+      EXPECT_TRUE(queues->Unmerge(owner, child));
+    }).join();
+    EXPECT_TRUE(ran);
+  }
+  EXPECT_EQ(queues->GetAllQueueIds(), before);
+}
+
+TEST(MessageLoop, UnmergedObserverSurvivesRunnerReleaseDuringDispatch) {
+  auto* queues = fml::MessageLoopTaskQueues::GetInstance();
+  const auto before = queues->GetAllQueueIds();
+  fml::RefPtr<fml::TaskRunner> runner;
+  fml::RefPtr<fml::MessageLoopImpl> origin;
+  std::thread([&] {
+    auto& loop = fml::MessageLoop::EnsureInitializedForCurrentThread();
+    runner = loop.GetTaskRunner();
+    origin = loop.GetLoopImpl();
+  }).join();
+  std::thread([&] {
+    auto& target = fml::MessageLoop::EnsureInitializedForCurrentThread();
+    const auto owner = target.GetTaskRunner()->GetTaskQueueId();
+    const auto child = runner->GetTaskQueueId();
+    int observed = 0;
+    runner->AddTaskObserver(1, [&] { ++observed; });
+    ASSERT_TRUE(queues->Merge(owner, child));
+    runner->PostTask([&] {
+      EXPECT_TRUE(queues->Unmerge(owner, child));
+      runner = nullptr;  // The observer is already in the dispatch snapshot.
+    });
+    target.RunExpiredTasksNow();
+    EXPECT_EQ(observed, 1);
+
+    // Give the conservatively deferred cleanup a consumer after dispatch.
+    const auto inbox = origin->GetTaskQueueId();
+    ASSERT_TRUE(queues->Merge(owner, inbox));
+    target.RunExpiredTasksNow();
+    EXPECT_TRUE(queues->Unmerge(owner, inbox));
+  }).join();
+  origin = nullptr;
+  EXPECT_EQ(queues->GetAllQueueIds(), before);
 }
 
 TEST(MessageLoop, DifferentThreadsHaveDifferentLoops) {

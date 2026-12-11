@@ -59,7 +59,7 @@ MessageLoop::MessageLoop(void* platform_loop)
   loop_->Bind(task_runner_->GetTaskQueueId());
 }
 
-MessageLoop::~MessageLoop() = default;
+MessageLoop::~MessageLoop() { loop_->OnThreadExit(); }
 
 void MessageLoop::Run() { loop_->DoRun(); }
 
