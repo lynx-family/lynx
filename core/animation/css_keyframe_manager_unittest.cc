@@ -2571,6 +2571,9 @@ TEST_F(UIKitAnimationTest, PrivateUIKitRequestDoesNotEnableCSSRouting) {
             gfx::AnimationPropertyType::kTransform);
   EXPECT_TRUE(
       animator->PlatformKeyframeCanAffectProperty(kPropertyIDTransform));
+  EXPECT_FALSE(animator->HasRoutedKeyframes());
+  animator->CancelRoutedKeyframes();
+  ASSERT_EQ(animator->platform_animations_.size(), 1u);
   ASSERT_TRUE(command.playback->ClaimEvent(
       command.executor, gfx::AnimationPlaybackState::EventState::kCanceled));
   EXPECT_FALSE(

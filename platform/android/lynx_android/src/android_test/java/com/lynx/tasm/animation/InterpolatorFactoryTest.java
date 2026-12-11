@@ -13,6 +13,17 @@ import org.junit.runner.RunWith;
 @RunWith(AndroidJUnit4.class)
 public class InterpolatorFactoryTest {
   @Test
+  public void routedStepsPreserveLegacyEndpoint() {
+    AnimationInfo info = new AnimationInfo();
+    info.setTimingFunction(AnimationConstant.INTERCEPTOR_STEPS, 4, 0, 0, 0, 2);
+    float[] steps = {AnimationConstant.INTERCEPTOR_STEPS, 2, 4, 0, 0};
+    assertEquals(1f, InterpolatorFactory.forTrack(steps, 0).getInterpolation(1f), 0f);
+    assertEquals(.75f, InterpolatorFactory.getInterpolator(info).getInterpolation(1f), 0f);
+    steps[1] = 3; // Core jump-both
+    assertEquals(.6f, InterpolatorFactory.forTrack(steps, 0).getInterpolation(.5f), .001f);
+  }
+
+  @Test
   public void cubicBezierWithOutOfRangeControlPointDoesNotCrash() {
     AnimationInfo info = new AnimationInfo();
     info.setTimingFunction(AnimationConstant.INTERCEPTOR_CUBIC_BEZIER, 1.2f, 0.4f, -0.2f, 0.9f, 0);

@@ -4,6 +4,7 @@
 
 package com.lynx.tasm.behavior.ui.utils;
 
+import static com.lynx.tasm.animation.InterpolatorFactory.VALUE_OFFSET;
 import static com.lynx.tasm.behavior.StyleConstants.TRANSFORM_MATRIX;
 import static com.lynx.tasm.behavior.StyleConstants.TRANSFORM_MATRIX_3d;
 import static com.lynx.tasm.behavior.StyleConstants.TRANSFORM_ROTATE;
@@ -24,8 +25,10 @@ import static com.lynx.tasm.behavior.StyleConstants.TRANSFORM_TRANSLATE_Z;
 
 import android.graphics.Matrix;
 import android.renderscript.Matrix4f;
+import androidx.annotation.RestrictTo;
 import com.lynx.tasm.base.LLog;
 import com.lynx.tasm.behavior.PropsConstants;
+import com.lynx.tasm.behavior.StyleConstants;
 import com.lynx.tasm.utils.FloatUtils;
 import com.lynx.tasm.utils.MatrixMathUtils;
 import java.util.LinkedHashMap;
@@ -215,6 +218,172 @@ public class TransformProps {
     }
     return result;
   }
+
+  // View components in the same order as the routed keyframe lists.
+  static final int TX = 0, TY = 1, RX = 2, RY = 3, RZ = 4, SX = 5, SY = 6, PERCENT_X = 7,
+                   PERCENT_Y = 8, TZ = 9;
+
+  private static boolean canRotateAfterScale(int axis, float sx, float sy) {
+    return axis == RZ ? sx == sy : sx == 1 && sy == 1;
+  }
+
+  /** @hide */
+  @RestrictTo(RestrictTo.Scope.LIBRARY) public static final int TRANSFORM_SIZE = TZ + 1;
+
+  // Read one property frame at a time. The caller reuses the output buffer.
+  @RestrictTo(RestrictTo.Scope.LIBRARY)
+  public static int readAnimationFrame(float[] raw, int pos, float[] out) {
+    if (raw.length - pos <= VALUE_OFFSET) {
+      throw new IllegalArgumentException("Incomplete animation frame");
+    }
+    int start = pos + VALUE_OFFSET + 1;
+    if (out.length == 1) {
+      out[0] = raw[start - 1];
+      return start;
+    }
+    int length = (int) raw[start - 1];
+    if (length < 0 || length > raw.length - start) {
+      throw new IllegalArgumentException("Invalid transform length");
+    }
+    java.util.Arrays.fill(out, 0);
+    readTransform(raw, start, start + length, out);
+    return start + length;
+  }
+
+  private static boolean isMatrix(int type) {
+    return type == TRANSFORM_MATRIX || type == TRANSFORM_MATRIX_3d;
+  }
+
+  private static int rotationAxis(int type) {
+    return type == TRANSFORM_ROTATE_X ? RX : type == TRANSFORM_ROTATE_Y ? RY : RZ;
+  }
+
+  private static void readTransform(float[] raw, int start, int end, float[] out) {
+    // Core only routes standalone matrices and operations representable by View tracks.
+    // Keep explicit angles and percentages intact until the View is updated.
+    if (start < end && isMatrix((int) raw[start])) {
+      if (end - start != 17) {
+        throw new IllegalArgumentException("Invalid matrix record");
+      }
+      Matrix4f matrix = new Matrix4f();
+      System.arraycopy(raw, start + 1, matrix.getArray(), 0, 16);
+      TransformProps props = new TransformProps();
+      matrix4fToTransformProps(matrix, props);
+      out[TX] = props.getTranslationX();
+      out[TY] = props.getTranslationY();
+      out[TZ] = props.getTranslationZ();
+      out[RX] = props.getRotationX();
+      out[RY] = props.getRotationY();
+      out[RZ] = props.getRotation();
+      out[SX] = props.getScaleX();
+      out[SY] = props.getScaleY();
+      return;
+    }
+    if ((end - start) % 7 != 0) {
+      throw new IllegalArgumentException("Invalid transform record");
+    }
+    out[SX] = out[SY] = 1f;
+    for (int i = start; i < end; i += 7) {
+      int type = (int) raw[i];
+      if (type == TRANSFORM_TRANSLATE) {
+        int x = raw[i + 2] == StyleConstants.PLATFORM_LENGTH_UNIT_PERCENT ? PERCENT_X : TX;
+        int y = raw[i + 4] == StyleConstants.PLATFORM_LENGTH_UNIT_PERCENT ? PERCENT_Y : TY;
+        out[x] += out[SX] * raw[i + 1];
+        out[y] += out[SY] * raw[i + 3];
+        out[TZ] += raw[i + 5];
+      } else if (type == TRANSFORM_SCALE) {
+        out[SX] *= raw[i + 1];
+        out[SY] *= raw[i + 3];
+      } else if (type == TRANSFORM_ROTATE_X || type == TRANSFORM_ROTATE_Y
+          || type == TRANSFORM_ROTATE_Z) {
+        out[rotationAxis(type)] += raw[i + 1];
+      } else {
+        throw new IllegalArgumentException("Unsupported transform record");
+      }
+    }
+  }
+
+  @RestrictTo(RestrictTo.Scope.LIBRARY)
+  public static float[] animationSnapshot(float[] records, float[] value, int width, int height) {
+    // Retain typed angles and relative lengths when the target can express
+    // the displayed components. A retarget can leave other axes in flight.
+    if (records.length > 0 && !isMatrix((int) records[0])) {
+      float[] result = records.clone();
+      int translations = 0;
+      boolean scaled = false;
+      int rotations = 0;
+      for (int i = 0; i < result.length; i += 7) {
+        int type = (int) result[i];
+        if (type == TRANSFORM_TRANSLATE && !scaled && rotations == 0) {
+          boolean more = i + 7 < result.length && result[i + 7] == TRANSFORM_TRANSLATE;
+          for (int axis = 0; axis < 2; ++axis) {
+            float px = value[TX + axis], pct = value[PERCENT_X + axis];
+            int p = i + 1 + 2 * axis;
+            boolean single = translations == 0 && !more;
+            boolean relative = translations == 1 || (single && px == 0 && pct != 0);
+            if (single && !relative) {
+              px += pct * (axis == 0 ? width : height);
+            }
+            result[p] = relative ? pct : translations == 0 ? px : 0;
+            result[p + 1] = relative ? StyleConstants.PLATFORM_LENGTH_UNIT_PERCENT
+                                     : StyleConstants.PLATFORM_LENGTH_UNIT_NUMBER;
+          }
+          result[i + 5] = translations++ == 0 ? value[TZ] : 0;
+        } else if (type == TRANSFORM_SCALE) {
+          result[i + 1] = scaled ? 1 : value[SX];
+          result[i + 3] = scaled ? 1 : value[SY];
+          scaled = true;
+        } else if (type != TRANSFORM_TRANSLATE) {
+          int axis = rotationAxis(type);
+          // A retarget can leave a different scale in flight. Preserve full
+          // turns only when the sampled scale still commutes with the rotation.
+          if (scaled && !canRotateAfterScale(axis, value[SX], value[SY])) {
+            return matrixSnapshot(value, width, height);
+          }
+          int bit = 1 << axis;
+          result[i + 1] = (rotations & bit) == 0 ? value[axis] : 0;
+          rotations |= bit;
+        } else {
+          return matrixSnapshot(value, width, height);
+        }
+      }
+      if ((translations != 0
+              || (value[TX] == 0 && value[TY] == 0 && value[TZ] == 0 && value[PERCENT_X] == 0
+                  && value[PERCENT_Y] == 0))
+          && (scaled || (value[SX] == 1 && value[SY] == 1))
+          && ((rotations & (1 << RX)) != 0 || value[RX] == 0)
+          && ((rotations & (1 << RY)) != 0 || value[RY] == 0)
+          && ((rotations & (1 << RZ)) != 0 || value[RZ] == 0)) {
+        return result;
+      }
+    }
+    return matrixSnapshot(value, width, height);
+  }
+
+  private static float[] matrixSnapshot(float[] value, int width, int height) {
+    TransformProps props = new TransformProps();
+    props.setTranslationX(value[TX] + value[PERCENT_X] * width);
+    props.setTranslationY(value[TY] + value[PERCENT_Y] * height);
+    props.setTranslationZ(value[TZ]);
+    props.setRotationX(value[RX]);
+    props.setRotationY(value[RY]);
+    props.setRotation(value[RZ]);
+    props.setScaleX(value[SX]);
+    props.setScaleY(value[SY]);
+    Matrix4f matrix = props.transformPropsToMatrix4f();
+    // MatrixMathUtils flips all three scales for a reflection.
+    if (value[SX] < 0 && value[SY] < 0) {
+      matrix.scale(1, 1, -1);
+    }
+    // An axis omitted by the new target can still be in flight. Keep XYZ
+    // angles after the matrix so Core can recover full turns during handoff.
+    float[] result = new float[20];
+    result[0] = TRANSFORM_MATRIX_3d;
+    System.arraycopy(matrix.getArray(), 0, result, 1, 16);
+    System.arraycopy(value, RX, result, 17, 3);
+    return result;
+  }
+  /** @endhide */
 
   public static TransformProps processTransform(List<TransformRaw> transforms, float rootFontSize,
       float curFontSize, int rootWidth, int rootHeight, int width, int height) {

@@ -1,7 +1,7 @@
 {
   "backend": "android",
   "events": {
-    "keyframe": ["start", "end", "cancel"],
+    "keyframe": ["start", "end", "cancel", "iteration"],
     "transition": ["start", "end", "cancel"]
   },
   "capabilities": [
@@ -18,7 +18,8 @@
         "ease-in-out",
         "ease-in-ease-out",
         "square-bezier",
-        "cubic-bezier"
+        "cubic-bezier",
+        "steps"
       ]
     },
     {
@@ -34,7 +35,8 @@
         "ease-in-out",
         "ease-in-ease-out",
         "square-bezier",
-        "cubic-bezier"
+        "cubic-bezier",
+        "steps"
       ],
       "valueFeatures": {
         "operations": {
@@ -67,7 +69,8 @@
         "ease-in-out",
         "ease-in-ease-out",
         "square-bezier",
-        "cubic-bezier"
+        "cubic-bezier",
+        "steps"
       ]
     },
     {
@@ -82,7 +85,8 @@
         "ease-in-out",
         "ease-in-ease-out",
         "square-bezier",
-        "cubic-bezier"
+        "cubic-bezier",
+        "steps"
       ],
       "valueFeatures": {
         "operations": {

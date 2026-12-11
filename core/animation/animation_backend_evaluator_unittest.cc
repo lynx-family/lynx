@@ -149,8 +149,13 @@ TEST(AnimationBackendEvaluatorTest, ChecksOnlyRequiredEventsForEachKind) {
                                   gfx::kAnimationEventCancel;
         EXPECT_TRUE(EvaluateAnimationBackend(request, *backend).CanRun());
         request.required_events |= gfx::kAnimationEventIteration;
-        EXPECT_EQ(EvaluateAnimationBackend(request, *backend).fallback_reason,
-                  AnimationFallbackReason::kUnsupportedEvent);
+        const auto result = EvaluateAnimationBackend(request, *backend);
+        if (backend == &android && kind == gfx::AnimationKind::kKeyframe) {
+          EXPECT_TRUE(result.CanRun());
+        } else {
+          EXPECT_EQ(result.fallback_reason,
+                    AnimationFallbackReason::kUnsupportedEvent);
+        }
       }
     }
   }
@@ -583,6 +588,28 @@ TEST(AnimationBackendEvaluatorTest, IOSChecksMatrixDimensionCapability) {
 
   EXPECT_EQ(EvaluateAnimationBackend(request, capabilities).fallback_reason,
             AnimationFallbackReason::kUnsupportedValue);
+}
+
+TEST(AnimationBackendEvaluatorTest, AndroidRoutesTypedViewProperties) {
+  const auto& caps = gfx::GetAndroidAnimationBackendCapabilities();
+  using Property = gfx::AnimationPropertyType;
+  auto opacity = MakeOpacityKeyframes(
+      gfx::StepsTimingFunction::Create(4, gfx::StepsType::kStart));
+  auto translate = MakeTransformKeyframes();
+  translate.front()->SetTimingFunction(
+      gfx::StepsTimingFunction::Create(4, gfx::StepsType::kJumpBoth));
+  auto percent = MakeTransformKeyframes(gfx::LengthUnit::kPercent);
+  for (auto kind :
+       {gfx::AnimationKind::kKeyframe, gfx::AnimationKind::kTransition}) {
+    auto routes = [&](const auto& frames, Property property) {
+      auto request = MakeRequest(frames, property);
+      request.kind = kind;
+      return EvaluateAnimationBackend(request, caps).CanRun();
+    };
+    EXPECT_TRUE(routes(opacity, Property::kOpacity));
+    EXPECT_TRUE(routes(translate, Property::kTransform));
+    EXPECT_TRUE(routes(percent, Property::kTransform));
+  }
 }
 
 TEST(AnimationBackendEvaluatorTest, IOSRejectsStepsTiming) {

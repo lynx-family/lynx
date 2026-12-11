@@ -98,7 +98,10 @@ bool IsTimingFunctionSupported(
       // Assume valid CSS curves. Only X coordinates are bounded to [0, 1].
       return (supported_types & gfx::kTimingFunctionCubicBezier) != 0;
     case gfx::TimingFunctionType::kSteps:
-      return (supported_types & gfx::kTimingFunctionSteps) != 0;
+      return (supported_types & gfx::kTimingFunctionSteps) != 0 &&
+             timing.steps_type != gfx::StepsType::kInvalid &&
+             timing.x1 >=
+                 (timing.steps_type == gfx::StepsType::kJumpNone ? 2 : 1);
     default:
       return false;
   }

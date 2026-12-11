@@ -1864,7 +1864,9 @@ bool Element::TendToFlatten() {
          (!has_event_listener_ || EnableFragmentLayerRender()) &&
          !has_non_flatten_attrs_ && !DisableFlattenWithOpacity() &&
          !(has_z_props() && !is_image() && !is_text()) && !is_inline_element_ &&
-         !ShouldAvoidFlattenForView() &&
+         // Routed effects need a native view even when model values are
+         // neutral.
+         !HasRoutedAnimation() && !ShouldAvoidFlattenForView() &&
          // Note: sticky item should not be flatten on Android platform.
          (!element_manager_->GetEnableNewSticky() || !is_sticky_);
 }
@@ -2124,6 +2126,18 @@ void Element::CheckNewAnimatorAttr(const base::String& key,
       } else if (value.IsNil()) {
         has_explicit_new_animator_attr_ = false;
         enable_new_animator_ = element_manager_->GetEnableNewAnimatorForFiber();
+      }
+      if (!use_cpp_animation_builder() && HasRoutedAnimation()) {
+        // Release routed properties before the legacy animator takes over.
+        if (css_transition_manager_) {
+          css_transition_manager_->CancelPlatformTransition(kPropertyIDOpacity);
+          css_transition_manager_->CancelPlatformTransition(
+              kPropertyIDTransform);
+        }
+        if (css_keyframe_manager_) {
+          css_keyframe_manager_->CancelRoutedKeyframes();
+        }
+        CommitPlatformAnimationCommands();
       }
     } else {
       // For RadonArch.
@@ -2520,6 +2534,12 @@ bool Element::CanRouteLegacyTransition(CSSPropertyID id) {
          !FindLegacyElementStyle(kPropertyIDTransformOrigin) &&
          !animation::CSSTransitionManager::HasPlatformTransformContext(
              *computed_css_style(), this);
+}
+
+bool Element::HasRoutedAnimation() const {
+  return HasRoutedTransition(kPropertyIDOpacity) ||
+         HasRoutedTransition(kPropertyIDTransform) ||
+         (css_keyframe_manager_ && css_keyframe_manager_->HasRoutedKeyframes());
 }
 
 bool Element::HasRoutedTransition(CSSPropertyID id) const {

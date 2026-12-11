@@ -125,6 +125,8 @@ class CSSKeyframeManager : public AnimationDelegate {
   TakePendingAnimationEventsForNewPipeline();
 
   bool NeedsFutureTickForNewPipeline() const;
+  bool HasRoutedKeyframes() const;
+  void CancelRoutedKeyframes();
   bool PlatformKeyframeCanAffectProperty(tasm::CSSPropertyID property) const;
   void FilterCleanupProperties(tasm::CSSIDBitset& properties) const;
   bool CoreKeyframeInEffect(tasm::CSSPropertyID property) const;
