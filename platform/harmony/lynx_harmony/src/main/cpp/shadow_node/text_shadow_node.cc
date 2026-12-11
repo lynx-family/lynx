@@ -422,6 +422,32 @@ void TextShadowNode::OnPropsUpdate(const std::string& name,
                        static_cast<float>(sizes->get(2).Number()) * density,
                        static_cast<float>(sizes->get(3).Number()) * density};
     }
+  } else if (name == "-x-auto-font-size-preset-sizes") {
+    auto_font_size_presets_.reset();
+    if (value.IsArray() && value.Array()->size() > 0) {
+      auto& presets = auto_font_size_presets_.emplace();
+      const auto& sizes = value.Array();
+      presets.reserve(sizes->size());
+      for (size_t i = 0; i < sizes->size(); ++i) {
+        presets.push_back(static_cast<float>(sizes->get(i).Number()));
+      }
+    }
+  } else if (name == "-x-auto-font-size-line-ranges") {
+    auto_font_size_line_ranges_.reset();
+    if (value.IsArray() && value.Array()->size() > 0) {
+      auto& ranges = auto_font_size_line_ranges_.emplace();
+      const auto& rules = value.Array();
+      ranges.reserve(rules->size());
+      for (size_t i = 0; i < rules->size(); ++i) {
+        const auto& rule = rules->get(i);
+        if (rule.IsArray() && rule.Array()->size() == 4) {
+          const auto& range = rule.Array();
+          ranges.push_back({range->get(0).Int32(), range->get(1).Int32(),
+                            static_cast<float>(range->get(2).Number()),
+                            static_cast<float>(range->get(3).Number())});
+        }
+      }
+    }
   } else {
     BaseTextShadowNode::OnPropsUpdate(name, value);
   }
@@ -450,9 +476,13 @@ void TextShadowNode::ApplyAutoFontSize(ParagraphBuilderHarmony& builder,
     resized->Layout(layout_max_width);
     return resized;
   };
+  const AutoFontSizeRules rules{
+      auto_font_size_presets_ ? &*auto_font_size_presets_ : nullptr,
+      auto_font_size_line_ranges_ ? &*auto_font_size_line_ranges_ : nullptr,
+      density};
   const auto font_size = ResolveAutoFontSize(
-      *auto_font_size_, static_cast<float>(style_.GetFontSize()), *paragraph,
-      width * density, max_height,
+      *auto_font_size_, rules, static_cast<float>(style_.GetFontSize()),
+      *paragraph, width * density, max_height,
       line_height == static_cast<double>(kLineHeightNormal)
           ? 0.f
           : static_cast<float>(line_height),
