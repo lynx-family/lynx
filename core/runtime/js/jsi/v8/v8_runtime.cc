@@ -876,17 +876,23 @@ std::unique_ptr<Runtime> makeV8Runtime() {
   return std::make_unique<V8Runtime>();
 }
 
+profile::V8RuntimeProfilerWrapperImpl* V8IsolateInstance::GetProfiler() {
+  if (!profiler_) {
+    profiler_ = std::make_shared<profile::V8RuntimeProfilerWrapperImpl>();
+  }
+  return profiler_.get();
+}
+
 std::shared_ptr<lynx::runtime::profile::V8RuntimeProfilerWrapper>
 makeV8RuntimeProfiler(std::shared_ptr<JSIContext> js_context) {
   auto vm = js_context->getVM();
   if (vm->GetRuntimeType() == JSRuntimeType::v8) {
     std::shared_ptr<V8IsolateInstance> v8_vm =
         std::static_pointer_cast<V8IsolateInstance>(vm);
-    auto v8_profiler =
-        lynx::runtime::profile::V8RuntimeProfilerWrapperImpl::GetInstance();
+    auto* v8_profiler = v8_vm->GetProfiler();
     v8_profiler->Initialize(v8_vm);
-    return std::shared_ptr<lynx::runtime::profile::V8RuntimeProfilerWrapper>(
-        v8_profiler);
+    // Queued trace tasks retain the isolate that owns this profiler.
+    return {v8_vm, v8_profiler};
   }
   return nullptr;
 }

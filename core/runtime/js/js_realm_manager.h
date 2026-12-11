@@ -4,6 +4,7 @@
 #ifndef CORE_RUNTIME_JS_JS_REALM_MANAGER_H_
 #define CORE_RUNTIME_JS_JS_REALM_MANAGER_H_
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -110,6 +111,9 @@ class LYNX_EXPORT_FOR_DEVTOOL JSRealmManager {
   JSRealm* GetSharedRealm(const std::string& group_id,
                           bool enable_new_share_group = false);
 
+  // The inspector keeps isolate handles until the realm manager is destroyed.
+  void KeepV8ForInspector();
+
 #ifdef OS_ANDROID
   void PageOutJSRuntimeMemory(const std::string& group_id,
                               bool enable_new_share_group = false);
@@ -118,7 +122,7 @@ class LYNX_EXPORT_FOR_DEVTOOL JSRealmManager {
  private:
   JSRealmManager();
 
-  JSRealmState CreateSharedVMRealm(
+  LYNX_HIDE JSRealmState CreateSharedVMRealm(
       base::MoveOnlyClosure<std::vector<
           std::pair<std::string, std::shared_ptr<runtime::js::Buffer>>>>&
           js_pre_sources_getter,
@@ -134,7 +138,7 @@ class LYNX_EXPORT_FOR_DEVTOOL JSRealmManager {
 
   // Create the opt-in shared global realm once and retain it for live
   // executors.
-  SharedVMGlobalRealm* EnsureNewShareGroupGlobalContext(
+  LYNX_HIDE SharedVMGlobalRealm* EnsureNewShareGroupGlobalContext(
       bool force_use_lightweight_js_engine,
       const runtime::js::JSRuntimeExternalParams& create_params,
       const tasm::PageOptions& page_options,
@@ -160,7 +164,10 @@ class LYNX_EXPORT_FOR_DEVTOOL JSRealmManager {
       const tasm::PageOptions& page_options);
 #endif
 
-  bool EnsureVM(runtime::js::Runtime& rt);
+  LYNX_HIDE bool EnsureVM(js::Runtime& rt,
+                          std::shared_ptr<js::VMInstance>& slot);
+  LYNX_HIDE std::shared_ptr<js::JSIContext> CreateContextOnSharedVM(
+      js::Runtime& rt, const std::shared_ptr<js::VMInstance>& vm);
   void EnsureConsolePostMan(std::shared_ptr<runtime::js::JSIContext>& context,
                             runtime::js::JSExecutor& executor,
                             bool force_use_lightweight_js_engine,
@@ -189,10 +196,13 @@ class LYNX_EXPORT_FOR_DEVTOOL JSRealmManager {
   // Separate maps allow both sharing modes to use the same group id.
   SharedRealmMap shared_realm_map_;
   SharedRealmMap shared_vm_realm_map_;
-  std::unordered_map<runtime::js::JSRuntimeType,
-                     std::shared_ptr<runtime::js::VMInstance>>
-      mVMContainer_;
+  std::array<std::shared_ptr<js::VMInstance>,
+             static_cast<size_t>(js::JSRuntimeType::kLast) + 1>
+      shared_vms_;
   std::unique_ptr<JSRealmManagerDelegate> js_realm_manager_delegate_;
+
+  struct IdleV8;
+  std::unique_ptr<IdleV8> idle_v8_;
 
   // for memory pressure callback
   std::vector<base::UnsafeWeakPtr<runtime::js::Runtime>> weak_runtimes_;
