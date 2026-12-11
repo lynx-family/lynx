@@ -28,6 +28,9 @@
 
 - (void)reattachHostDecorationLayers;
 
+// Returns YES when the view has a renderer that owns its clipping updates.
++ (BOOL)updateClipGeometryForHostView:(UIView *)view;
+
 - (void)syncHostDecorationLayers;
 
 - (CGPoint)rendererLayoutOrigin;
@@ -43,6 +46,7 @@
 // SubtreeProperties support
 #ifdef __cplusplus
 - (void)applySubtreeProperties:(const lynx::tasm::SubtreeProperty *)properties count:(size_t)count;
+- (void)applySubtreePropertiesFromList:(const lynx::tasm::DisplayList *)list;
 #endif
 - (void)applyTransform:(const float *)transform;
 - (void)applyOpacity:(float)opacity;
