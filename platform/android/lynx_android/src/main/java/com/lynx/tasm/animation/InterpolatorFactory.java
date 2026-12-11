@@ -32,6 +32,22 @@ public class InterpolatorFactory {
           put(INTERCEPTOR_EASE_IN_OUT, new AccelerateDecelerateInterpolator());
         }
       };
+  static Interpolator forTrack(float x1, float y1, float x2, float y2) {
+    if (x1 < 0) {
+      // EncodeAnimationTrack stores -gfx::StepsType and the step count.
+      // Core orders jump-both before jump-none, unlike the legacy animator.
+      int position = (int) -x1;
+      int jump = position == 3 ? LynxAnimationStepsJumpBoth
+          : position == 4      ? LynxAnimationStepsJumpNone
+                               : position;
+      StepsInterpolation steps = new StepsInterpolation((int) y1, jump);
+      // Core samples the right limit at the end of the interval.
+      return input -> input >= 1f ? 1f : steps.getInterpolation(input);
+    }
+    return x1 == y1 && x2 == y2 ? INTERPOLATOR.get(INTERCEPTOR_LINEAR)
+                                : PathInterpolatorCompat.create(x1, y1, x2, y2);
+  }
+
   public static Interpolator getInterpolator(AnimationInfo ai) {
     int timingType = ai.getTimingType();
     switch (timingType) {
@@ -54,7 +70,7 @@ public class InterpolatorFactory {
                   + ", fallback to linear.");
           return INTERPOLATOR.get(INTERCEPTOR_LINEAR);
         }
-        return PathInterpolatorCompat.create(ai.getX1(), ai.getY1(), ai.getX2(), ai.getY2());
+        return forTrack(ai.getX1(), ai.getY1(), ai.getX2(), ai.getY2());
       case INTERCEPTOR_STEPS:
         return new StepsInterpolation(ai.getCount(), ai.getStepsType());
       default:

@@ -296,6 +296,11 @@ AnimationBackendResult CSSKeyframeManager::EvaluatePlatformSupport(
       painting_context->GetPlatformAnimationCapabilities();
   gfx::AnimationEventCapabilityMask required_events = 0;
   const bool keyframe = GetAnimationKind() == gfx::AnimationKind::kKeyframe;
+  if (keyframe && capabilities.backend == gfx::AnimationBackendType::kAndroid &&
+      (element_->element_manager()->IsFragmentLayerRenderModeOn() ||
+       element_->element_manager()->inspector_animation_observer())) {
+    return {false, AnimationFallbackReason::kBackendUnavailable};
+  }
   for (const auto* events :
        {&element_->event_map(), &element_->lepus_event_map(),
         &element_->global_bind_event_map()}) {
@@ -323,6 +328,12 @@ AnimationBackendResult CSSKeyframeManager::EvaluatePlatformSupport(
     request.kind = GetAnimationKind();
     request.required_events = required_events;
     request.property = property.gfx_property;
+    if (keyframe &&
+        capabilities.backend == gfx::AnimationBackendType::kAndroid &&
+        request.property == gfx::AnimationPropertyType::kTransform &&
+        element_->computed_css_style()->GetOffsetPath()) {
+      return {false, AnimationFallbackReason::kDynamicDependency};
+    }
     request.has_multiple_properties = properties.size() > 1;
     request.has_dynamic_dependencies = property.has_dynamic_dependencies;
     request.keyframes.reserve(property.keyframes.size());
@@ -394,6 +405,14 @@ void CSSKeyframeManager::RestartUIKitAnimation(const base::String& name) {
   if (auto* slot = FindPlatformAnimation(name); slot && (*slot)->use_uikit) {
     (*slot)->restart = true;
   }
+}
+
+void CSSKeyframeManager::CancelPlatformKeyframes() {
+  for (auto& platform : platform_animations_) {
+    QueuePlatformAnimationCommands(*platform,
+                                   gfx::PlatformAnimationCommandType::kCancel);
+  }
+  platform_animations_.clear();
 }
 
 bool CSSKeyframeManager::PlatformKeyframeCanAffectProperty(
@@ -1313,6 +1332,14 @@ CSSKeyframeManager::PreparedAnimation::PreparedAnimation(
   auto& backend_result = backend;
   if (routing_enabled && !parsed_properties.empty() &&
       !has_custom_property_keyframes) {
+    if (manager.GetAnimationKind() == gfx::AnimationKind::kKeyframe &&
+        (data.duration == 0 || data.iteration_count == 0) &&
+        manager.element_->painting_context() &&
+        manager.element_->painting_context()
+                ->GetPlatformAnimationCapabilities()
+                .backend == gfx::AnimationBackendType::kAndroid) {
+      return;
+    }
     backend_result = manager.EvaluatePlatformSupport(
         parsed_properties, base_resolved_styles != nullptr);
     if (backend_result.CanRun() && manager.element_->IsShadowNodeVirtual()) {
@@ -1361,7 +1388,7 @@ CSSKeyframeManager::BuildPreparedAnimation(
     auto platform =
         CreatePlatformAnimationState(parsed_properties, std::move(animation));
     platform->platform_timing = prepared.backend.platform_timing;
-    platform->transition_rotation = prepared.backend.transition_rotation;
+    platform->transition_transform = prepared.backend.transition_transform;
     platform->use_uikit = prepared.use_uikit;
     return {nullptr, std::move(platform)};
   }
@@ -1385,12 +1412,12 @@ CSSKeyframeManager::BuildPreparedAnimation(
 CSSKeyframeManager::AnimationBuildResult
 CSSKeyframeManager::BuildTransitionAnimation(
     starlight::AnimationData& data, bool allow_platform,
-    const TransitionRotation* previous_rotation) {
+    const TransitionTransform* previous_transform) {
   PreparedAnimation prepared(*this, data, nullptr, nullptr, allow_platform);
-  if (previous_rotation) {
-    auto& rotation = prepared.backend.transition_rotation;
-    rotation = rotation.CombinedWith(*previous_rotation);
-    if (!prepared.backend.CanRun() || !rotation.CanSplit()) {
+  if (previous_transform) {
+    if (!prepared.backend.CanRun() ||
+        !prepared.backend.transition_transform.RetargetFrom(
+            *previous_transform)) {
       return {};
     }
   }

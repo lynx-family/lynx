@@ -59,6 +59,7 @@ class CSSTransitionManager : public CSSKeyframeManager {
   bool NeedsFutureTickForNewPipeline() const;
 
   bool HasRoutedTransition(tasm::CSSPropertyID css_id) const;
+  void CancelPlatformTransition(tasm::CSSPropertyID css_id);
   static bool HasPlatformTransformContext(
       const starlight::ComputedCSSStyle& style);
   void UpdatePlatformTransitionKeyframeOverrides(
@@ -89,9 +90,13 @@ class CSSTransitionManager : public CSSKeyframeManager {
     tasm::CSSValue last_keyframe_value{};
 
     bool IsActive() const {
-      return state && (pending_snapshot ||
-                       state->animation->playback()->event_state() !=
-                           gfx::AnimationPlaybackState::EventState::kFinished);
+      if (!state) {
+        return false;
+      }
+      using EventState = gfx::AnimationPlaybackState::EventState;
+      const auto event = state->animation->playback()->event_state();
+      return pending_snapshot ||
+             (event != EventState::kFinished && event != EventState::kCanceled);
     }
     void Reset(PlatformAnimationPtr next_state, bool keep_keyframe_value);
   };
@@ -111,7 +116,6 @@ class CSSTransitionManager : public CSSKeyframeManager {
   void StopTransitionAnimator(tasm::CSSPropertyID css_id,
                               const base::String& name,
                               bool play_handles_initial_frame);
-  void CancelPlatformTransition(tasm::CSSPropertyID css_id);
   void PrepareTransitionRemovalCleanup(
       const std::shared_ptr<Animation>& animation);
   void SyncTransitionData(const starlight::TransitionData& transition_data,

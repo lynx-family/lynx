@@ -31,7 +31,9 @@ import androidx.annotation.Nullable;
 import com.lynx.react.bridge.ReadableMap;
 import com.lynx.react.bridge.ReadableMapKeySetIterator;
 import com.lynx.tasm.animation.AnimationInfo;
+import com.lynx.tasm.animation.AnimationTrack;
 import com.lynx.tasm.animation.InterpolatorFactory;
+import com.lynx.tasm.animation.keyframe.KeyframeManager.Playback;
 import com.lynx.tasm.base.LLog;
 import com.lynx.tasm.behavior.StyleConstants;
 import com.lynx.tasm.behavior.ui.LynxUI;
@@ -109,6 +111,88 @@ public class LynxKeyframeAnimator {
 
     PropertyValuesHolder[] mViewHolders;
     PropertyValuesHolder[] mBGHolders;
+  }
+
+  // The typed path shares CSS timing and lifecycle with the legacy animator.
+  // Sample into tracks before applying to View: another declaration can own
+  // one property of an otherwise visible multi-property effect.
+  // cspell:ignore ANIMATIONPLAYSTATE
+  static final class Routed {
+    final long id;
+    long generation;
+    AnimationInfo info;
+    AnimationTrack opacity, transform;
+    KeyframeManager.Playback playback;
+    double anchor, elapsed, iteration;
+    boolean visible, started, ended;
+
+    Routed(long id) {
+      this.id = id;
+    }
+
+    void release() {
+      if (playback != null) {
+        playback.claim(Playback.RELEASE, false);
+        playback = null;
+      }
+      visible = false;
+    }
+
+    boolean running() {
+      return playback != null && !ended && info.getPlayState() == ANIMATIONPLAYSTATE_RUNNING;
+    }
+
+    void sample(LynxUI<?> ui, long now) {
+      double active =
+          anchor + (info.getPlayState() == ANIMATIONPLAYSTATE_RUNNING ? now : 0) - info.getDelay();
+      // A queued vsync can predate the initial sample of this generation.
+      if (started && active < elapsed) {
+        return;
+      }
+      double total = getActiveDuration(info);
+      boolean before = active < 0;
+      boolean after = active >= total;
+      elapsed = Math.max(0, Math.min(active, total));
+      visible = before ? AnimationInfo.isFillModeBackwards(info)
+                       : !after || AnimationInfo.isFillModeForwards(info);
+      double position = elapsed / info.getDuration();
+      double previous = iteration;
+      iteration = after ? info.getIterationCount() : Math.floor(position);
+      if (visible) {
+        float fraction = after ? 1f : (float) (position - iteration);
+        if (AnimationInfo.isDirectionReverse(info)
+            ^ (AnimationInfo.isDirectionAlternate(info) && iteration % 2 != 0)) {
+          // Reverse time before applying the outgoing segment's easing.
+          fraction = 1 - fraction;
+        }
+        if (opacity != null) {
+          opacity.sample(fraction);
+        }
+        if (transform != null) {
+          transform.sample(fraction);
+        }
+      }
+      if (!before && !started) {
+        started = true;
+        if (playback.claim(Playback.START, !after)) {
+          AnimationTrack.sendEvent(ui, KeyframeAnimationListener.EVENT_START, info.getName(), false,
+              Math.max(0, Math.min(-(double) info.getDelay(), total)));
+        }
+      } else if (!after && iteration > previous && running() && ui.getEvents() != null
+          && ui.getEvents().containsKey(KeyframeAnimationListener.EVENT_ITERATION)
+          && playback.claim(Playback.ITERATION, true)) {
+        // Match Core: report only the latest boundary between active samples.
+        AnimationTrack.sendEvent(ui, KeyframeAnimationListener.EVENT_ITERATION, info.getName(),
+            false, iteration * info.getDuration());
+      }
+      if (after && !ended && playback != null) {
+        ended = true;
+        if (playback.claim(Playback.END, false)) {
+          AnimationTrack.sendEvent(
+              ui, KeyframeAnimationListener.EVENT_END, info.getName(), false, total);
+        }
+      }
+    }
   }
 
   private static class PauseTimeHelper {

@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "gfx/animation/animation_keyframe.h"
+#include "gfx/animation/capabilities/android_animation_capabilities_generated.h"
 #include "gfx/animation/capabilities/ios_animation_capabilities_generated.h"
 #include "gfx/animation/timing_function.h"
 #include "third_party/googletest/googletest/include/gtest/gtest.h"
@@ -472,6 +473,72 @@ TEST(AnimationBackendEvaluatorTest, IOSChecksMatrixDimensionCapability) {
 
   EXPECT_EQ(EvaluateAnimationBackend(request, capabilities).fallback_reason,
             AnimationFallbackReason::kUnsupportedValue);
+}
+
+TEST(AnimationBackendEvaluatorTest,
+     AndroidRejectsBezierOutsideInterpolatorDomain) {
+  const auto& capabilities = gfx::GetAndroidAnimationBackendCapabilities();
+  for (const auto& [x1, x2] :
+       {std::pair{-0.5f, 0.8f}, std::pair{0.2f, 1.5f}, std::pair{0.2f, 0.8f}}) {
+    auto keyframes = MakeOpacityKeyframes(
+        gfx::CubicBezierTimingFunction::Create(x1, -.25f, x2, 1.25f));
+    auto request = MakeRequest(keyframes);
+    request.kind = gfx::AnimationKind::kTransition;
+    EXPECT_EQ(EvaluateAnimationBackend(request, capabilities).CanRun(),
+              x1 >= 0 && x2 <= 1);
+  }
+}
+
+TEST(AnimationBackendEvaluatorTest, AndroidRoutesTypedViewProperties) {
+  const auto& caps = gfx::GetAndroidAnimationBackendCapabilities();
+  using Property = gfx::AnimationPropertyType;
+  auto opacity = MakeOpacityKeyframes(
+      gfx::StepsTimingFunction::Create(4, gfx::StepsType::kStart));
+  auto translate = MakeTransformKeyframes();
+  translate.front()->SetTimingFunction(
+      gfx::StepsTimingFunction::Create(4, gfx::StepsType::kJumpBoth));
+  auto percent = MakeTransformKeyframes(gfx::LengthUnit::kPercent);
+  gfx::TransformOperations from, to;
+  to.AppendScale(2, 2);
+  to.AppendTranslate({10, gfx::LengthUnit::kNumber}, {}, {});
+  auto reversed = MakeTransformKeyframes(std::move(from), std::move(to));
+  gfx::TransformOperations turn, shift, repeated;
+  turn.AppendRotate(gfx::TransformOperation::kRotateZ, 720);
+  shift.AppendTranslate({10, gfx::LengthUnit::kNumber}, {}, {});
+  repeated.AppendRotate(gfx::TransformOperation::kRotateZ, 90);
+  repeated.AppendRotate(gfx::TransformOperation::kRotateZ, 45);
+  auto rotation = MakeTransformKeyframes({}, turn);
+  gfx::TransformOperations combined;
+  combined.AppendTranslate({}, {}, {});
+  combined.AppendRotate(gfx::TransformOperation::kRotateZ, 720);
+  auto identity_prefix = MakeTransformKeyframes({}, std::move(combined));
+  auto transition = [&](const auto& frames) {
+    auto request = MakeRequest(frames, Property::kTransform);
+    request.kind = gfx::AnimationKind::kTransition;
+    return EvaluateAnimationBackend(request, caps).transition_transform;
+  };
+  auto shape = transition(identity_prefix);
+  EXPECT_EQ(shape.view_operations, gfx::TransformOperation::kTranslate |
+                                       gfx::TransformOperation::kRotateZ);
+  EXPECT_TRUE(shape.RetargetFrom(transition(identity_prefix)));
+  EXPECT_FALSE(shape.RetargetFrom(transition(rotation)));
+  auto mismatch = MakeTransformKeyframes(std::move(shift), std::move(turn));
+  auto duplicate = MakeTransformKeyframes({}, std::move(repeated));
+  for (auto kind :
+       {gfx::AnimationKind::kKeyframe, gfx::AnimationKind::kTransition}) {
+    auto routes = [&](const auto& frames, Property property) {
+      auto request = MakeRequest(frames, property);
+      request.kind = kind;
+      return EvaluateAnimationBackend(request, caps).CanRun();
+    };
+    EXPECT_TRUE(routes(opacity, Property::kOpacity));
+    EXPECT_TRUE(routes(translate, Property::kTransform));
+    EXPECT_FALSE(routes(percent, Property::kTransform));
+    EXPECT_FALSE(routes(reversed, Property::kTransform));
+    EXPECT_TRUE(routes(rotation, Property::kTransform));
+    EXPECT_FALSE(routes(mismatch, Property::kTransform));
+    EXPECT_FALSE(routes(duplicate, Property::kTransform));
+  }
 }
 
 TEST(AnimationBackendEvaluatorTest, IOSRejectsStepsTiming) {

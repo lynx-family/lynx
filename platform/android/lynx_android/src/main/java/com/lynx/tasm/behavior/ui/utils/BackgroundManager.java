@@ -10,6 +10,7 @@ import android.graphics.drawable.LayerDrawable;
 import android.os.Build;
 import android.renderscript.Matrix4f;
 import androidx.annotation.Nullable;
+import androidx.annotation.RestrictTo;
 import androidx.core.view.ViewCompat;
 import com.lynx.tasm.behavior.LynxContext;
 import com.lynx.tasm.behavior.ui.LynxUI;
@@ -20,6 +21,7 @@ import java.util.List;
 public class BackgroundManager extends LynxBackground {
   private WeakReference<LynxUI> mUI;
   private TransformProps mTransformProps;
+  @Nullable private float[] mRoutedTransform;
   private PointF mPostTranslate = null;
   private PointF mMotionPathPostTranslate = null;
   private float mTranslateZ;
@@ -138,7 +140,38 @@ public class BackgroundManager extends LynxBackground {
     ui.setSkewY(mTransformProps.getSkewY());
     ui.getView().invalidate();
   }
+  /** @hide */
+  @RestrictTo(RestrictTo.Scope.LIBRARY)
+  public void setRoutedTransform(@Nullable float[] value) {
+    LynxUI ui = mUI.get();
+    boolean first = mRoutedTransform == null;
+    mRoutedTransform = value;
+    if (ui == null || ui.getView() == null) {
+      return;
+    }
+    if (first && value != null) {
+      ui.getView().setRotationX(0);
+      ui.getView().setRotationY(0);
+      ui.setSkewX(0);
+      ui.setSkewY(0);
+      ViewCompat.setTranslationZ(ui.getView(), 0);
+    }
+    if (value == null) {
+      setTransform(ui.getTransformRaws());
+      updateViewTranslation();
+      return;
+    }
+    updateViewTranslation();
+    ui.getView().setRotation(value[2]);
+    ui.getView().setScaleX(value[3]);
+    ui.getView().setScaleY(value[4]);
+  }
+  /** @endhide */
+
   public void setTransform(@Nullable List<TransformRaw> styleProperty) {
+    if (mRoutedTransform != null) {
+      return;
+    }
     LynxUI ui = mUI.get();
     if (ui == null) {
       return;
@@ -194,7 +227,10 @@ public class BackgroundManager extends LynxBackground {
       x += mMotionPathPostTranslate.x;
       y += mMotionPathPostTranslate.y;
     }
-    if (mTransformProps != null) {
+    if (mRoutedTransform != null) {
+      x += mRoutedTransform[0];
+      y += mRoutedTransform[1];
+    } else if (mTransformProps != null) {
       x += mTransformProps.getTranslationX();
       y += mTransformProps.getTranslationY();
     }

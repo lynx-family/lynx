@@ -13,6 +13,7 @@
 #include "base/include/value/array.h"
 #include "base/include/value/table.h"
 #include "base/trace/native/trace_event.h"
+#include "core/animation/animation_backend_evaluator.h"
 #include "core/base/android/android_jni.h"
 #include "core/base/android/jni_helper.h"
 #include "core/renderer/css/css_property.h"
@@ -29,6 +30,7 @@
 #include "core/runtime/js/bindings/modules/android/method_invoker.h"
 #include "core/shell/lynx_ui_operation_async_queue.h"
 #include "core/value_wrapper/value_impl_lepus.h"
+#include "gfx/animation/capabilities/android_animation_capabilities_generated.h"
 #include "platform/android/lynx_android/src/main/jni/gen/PaintingContext_jni.h"
 #include "platform/android/lynx_android/src/main/jni/gen/PaintingContext_register_jni.h"
 
@@ -64,6 +66,80 @@ jlong CreatePaintingContext(JNIEnv* env, jobject jcaller,
   return reinterpret_cast<jlong>(new lynx::tasm::PaintingContextAndroid(
       env, painting_context, text_layout, textra, thread_strategy,
       enable_context_free));
+}
+
+jboolean CompletePlatformTransition(JNIEnv* env, jobject jcaller,
+                                    jlong playback, jlong executor,
+                                    jboolean finished, jboolean discarded) {
+  using EventState = lynx::gfx::AnimationPlaybackState::EventState;
+  auto* state = reinterpret_cast<lynx::gfx::AnimationPlaybackState*>(playback);
+  const bool claimed =
+      finished && state->ClaimEvent(executor, EventState::kFinished);
+  if (discarded) {
+    state->ClaimEvent(executor, EventState::kCanceled);
+  }
+  state->Release();
+  return claimed;
+}
+
+// Each command retains one playback reference until Java retires its track.
+// Keep the values in sync with KeyframeManager.Playback.
+jboolean ClaimKeyframeEvent(JNIEnv* env, jobject jcaller, jlong playback,
+                            jlong executor, jint event, jboolean active) {
+  using Playback = lynx::gfx::AnimationPlaybackState;
+  using State = Playback::EventState;
+  auto* state = reinterpret_cast<Playback*>(playback);
+  switch (event) {
+    case 0:
+      state->Release();
+      return false;
+    case 1:
+      return state->ClaimEvent(executor, State::kStarted, active);
+    case 2:
+      return state->ClaimEvent(executor, State::kFinished);
+    case 3:
+      return state->ClaimEvent(executor, State::kCanceled);
+    case 4:
+      // Crossing an iteration boundary leaves the playback state unchanged.
+      return state->event_state() == State::kStarted &&
+             state->IsCurrentExecutor(executor);
+    default:
+      return false;
+  }
+}
+
+void PublishTransitionSnapshot(JNIEnv* env, jobject jcaller, jlong snapshot,
+                               jfloatArray values, jlong local_time_ms,
+                               jboolean started, jfloat duration_scale) {
+  using Snapshot = lynx::gfx::PlatformTransitionSnapshot;
+  auto* output = reinterpret_cast<Snapshot*>(snapshot);
+  const double scale = duration_scale > 0 ? duration_scale : 1.0;
+  const auto elapsed =
+      lynx::fml::TimeDelta::FromMilliseconds(local_time_ms) * scale;
+  const Snapshot::Timeline timeline{lynx::fml::TimePoint::Now() - elapsed,
+                                    started != JNI_FALSE, 1.0 / scale};
+  const auto size = env->GetArrayLength(values);
+  if (size == 1) {
+    float opacity;
+    env->GetFloatArrayRegion(values, 0, 1, &opacity);
+    output->PublishOpacity(opacity, timeline);
+  } else if (size == 5) {
+    float value[5];
+    env->GetFloatArrayRegion(values, 0, size, value);
+    lynx::gfx::TransformOperations ops;
+    const int operations = output->view_operations();
+    if (operations & lynx::gfx::TransformOperation::kTranslate) {
+      ops.AppendTranslate({value[0], lynx::gfx::LengthUnit::kNumber},
+                          {value[1], lynx::gfx::LengthUnit::kNumber}, {});
+    }
+    if (operations & lynx::gfx::TransformOperation::kRotateZ) {
+      ops.AppendRotate(lynx::gfx::TransformOperation::kRotateZ, value[2]);
+    }
+    if (operations & lynx::gfx::TransformOperation::kScale) {
+      ops.AppendScale(value[3], value[4]);
+    }
+    output->PublishTransform(ops, {}, timeline);
+  }
 }
 
 namespace lynx {
@@ -377,6 +453,149 @@ void PaintingContextAndroid::SetKeyframes(
 
     JNIEnv* env = base::android::AttachCurrentThread();
     Java_PaintingContext_setKeyframes(env, local_ref.Get(), pda->jni_object());
+  });
+}
+
+const gfx::AnimationBackendCapabilities&
+PaintingContextAndroid::GetPlatformAnimationCapabilities() {
+  if constexpr (LYNX_HAS_PLATFORM_ANIMATION_BACKEND) {
+    return gfx::GetAndroidAnimationBackendCapabilities();
+  }
+  return PaintingCtxPlatformImpl::GetPlatformAnimationCapabilities();
+}
+
+namespace {
+
+// AnimationTrack reads one packed array per property, once at
+// handoff. Playback on the UI thread does not call JNI on every frame.
+base::android::ScopedLocalJavaRef<jfloatArray> EncodeAnimationTrack(
+    JNIEnv* env, const gfx::PlatformAnimationProperty& property) {
+  const bool transform =
+      property.property == gfx::AnimationPropertyType::kTransform;
+  const size_t stride = transform ? 10 : 6;
+  std::vector<jfloat> frames(property.keyframes.size() * stride);
+  size_t offset = 0;
+  for (const auto& frame : property.keyframes) {
+    auto* data = frames.data() + offset;
+    offset += stride;
+    data[0] = static_cast<float>(frame->Offset());
+    if (offset < frames.size()) {
+      auto timing =
+          animation::NormalizeTimingFunction(frame->timing_function());
+      if (timing.timing_func == gfx::TimingFunctionType::kSteps) {
+        // Valid Bezier X coordinates are nonnegative. Reuse the same four
+        // slots for steps without growing every track.
+        data[1] = -static_cast<float>(timing.steps_type);
+        data[2] = timing.x1;
+      } else {
+        data[1] = timing.x1;
+        data[2] = timing.y1;
+        data[3] = timing.x2;
+        data[4] = timing.y2;
+      }
+    }
+    if (!transform) {
+      data[5] = static_cast<const gfx::FloatKeyframe*>(frame.get())->Value();
+      continue;
+    }
+    data[8] = data[9] = 1.f;
+    const auto& ops = static_cast<const gfx::TransformKeyframe*>(frame.get())
+                          ->ResolvedValue();
+    for (const auto& op : ops.GetOperations()) {
+      if (op.type == gfx::TransformOperation::kTranslate) {
+        data[5] = op.translate.x.value;
+        data[6] = op.translate.y.value;
+      } else if (op.type == gfx::TransformOperation::kRotateZ) {
+        data[7] = op.rotate.degree;
+      } else if (op.type == gfx::TransformOperation::kScale) {
+        data[8] = op.scale.x;
+        data[9] = op.scale.y;
+      }
+    }
+  }
+  base::android::ScopedLocalJavaRef<jfloatArray> result(
+      env, env->NewFloatArray(frames.size()));
+  env->SetFloatArrayRegion(result.Get(), 0, frames.size(), frames.data());
+  return result;
+}
+
+}  // namespace
+
+void PaintingContextAndroid::ApplyPlatformAnimationCommands(
+    int id, fml::RefPtr<gfx::PlatformAnimationCommandBatch> commands) {
+  if constexpr (!LYNX_HAS_PLATFORM_ANIMATION_BACKEND) {
+    return;
+  }
+  Enqueue([impl = impl_, id, commands = std::move(commands)]() {
+    base::android::ScopedLocalJavaRef<jobject> ui(*impl);
+    JNIEnv* env = base::android::AttachCurrentThread();
+    for (const auto& command : *commands) {
+      const bool transition = command.kind == gfx::AnimationKind::kTransition;
+      const bool cancel =
+          command.type == gfx::PlatformAnimationCommandType::kCancel;
+      if (cancel ||
+          command.type == gfx::PlatformAnimationCommandType::kDetach) {
+        auto* snapshot = command.transition_snapshot.get();
+        if (!ui.IsNull()) {
+          Java_PaintingContext_stopPlatformAnimation(
+              env, ui.Get(), id, command.animation_id, command.generation,
+              transition, cancel, reinterpret_cast<jlong>(snapshot),
+              snapshot && snapshot->capture_timeline(),
+              snapshot && snapshot->keep_platform_effect());
+        }
+        const gfx::PlatformTransitionSnapshot::Value* value = nullptr;
+        if (snapshot && !snapshot->Read(value)) {
+          snapshot->Publish();
+        }
+        continue;
+      }
+      const auto& playback = command.playback;
+      if (!playback || !playback->IsCurrentExecutor(command.executor)) {
+        continue;
+      }
+      if (ui.IsNull()) {
+        playback->ClaimEvent(
+            command.executor,
+            gfx::AnimationPlaybackState::EventState::kCanceled);
+        continue;
+      }
+      base::android::ScopedLocalJavaRef<jfloatArray> opacity, transform;
+      for (const auto& track : command.properties) {
+        if (track.property == gfx::AnimationPropertyType::kOpacity) {
+          opacity = EncodeAnimationTrack(env, track);
+        } else if (track.property == gfx::AnimationPropertyType::kTransform) {
+          transform = EncodeAnimationTrack(env, track);
+        }
+      }
+      const auto& data = command.animation_data;
+      const auto handle = reinterpret_cast<jlong>(playback.get());
+      if (transition) {
+        if (command.properties.size() != 1 ||
+            command.properties.front().keyframes.size() != 2 ||
+            (opacity.IsNull() && transform.IsNull())) {
+          continue;
+        }
+        playback->AddRef();
+        Java_PaintingContext_startPlatformTransition(
+            env, ui.Get(), id, command.animation_id, command.generation,
+            !transform.IsNull(),
+            transform.IsNull() ? opacity.Get() : transform.Get(), data.duration,
+            data.delay, handle, command.executor);
+      } else {
+        const auto name = command.name.string_view();
+        auto bytes = base::android::JNIConvertHelper::ConvertToJNIByteArray(
+            env, name.data(), name.size());
+        playback->AddRef();
+        Java_PaintingContext_applyPlatformKeyframe(
+            env, ui.Get(), id, command.animation_id, command.generation,
+            bytes.Get(), opacity.Get(), transform.Get(), data.duration,
+            data.delay, data.iteration_count, static_cast<jint>(data.direction),
+            static_cast<jint>(data.fill_mode),
+            data.play_state == gfx::AnimationPlayStateType::kPaused,
+            playback->CurrentTime().ToSecondsF() * 1000, handle,
+            command.executor);
+      }
+    }
   });
 }
 

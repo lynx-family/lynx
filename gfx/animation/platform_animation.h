@@ -34,6 +34,7 @@ enum class AnimationKind : uint8_t {
 enum class AnimationBackendType : uint8_t {
   kNone = 0,
   kIOS,
+  kAndroid,
 };
 
 enum class PlatformAnimationCommandType : uint8_t {
@@ -89,6 +90,26 @@ class AnimationPlaybackState final
     reference_time_ = reference_time;
   }
 
+  // Resume at the platform's clock rate without changing CSS durations or
+  // event elapsed times. Only the Core sampler calls these two methods.
+  void ResumeTimeline(fml::TimePoint start_time, double playback_rate) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    current_time_ = fml::TimeDelta::Zero();
+    reference_time_ = start_time;
+    playback_rate_ = playback_rate;
+    first_frame_ = fml::TimePoint::Min();
+  }
+
+  fml::TimePoint ScaleFrameTime(fml::TimePoint frame_time) {
+    if (playback_rate_ == 1.0) {
+      return frame_time;
+    }
+    if (first_frame_ == fml::TimePoint::Min()) {
+      first_frame_ = frame_time;
+    }
+    return first_frame_ + (frame_time - first_frame_) * playback_rate_;
+  }
+
   uint64_t ChangeExecutor() {
     std::lock_guard<std::mutex> lock(mutex_);
     return ++executor_;
@@ -137,8 +158,12 @@ class AnimationPlaybackState final
 
  private:
   fml::TimeDelta CurrentTimeLocked(fml::TimePoint reference_time) const {
-    return current_time_ + (paused_ ? fml::TimeDelta::Zero()
-                                    : reference_time - reference_time_);
+    if (paused_) {
+      return current_time_;
+    }
+    auto elapsed = reference_time - reference_time_;
+    return current_time_ +
+           (playback_rate_ == 1.0 ? elapsed : elapsed * playback_rate_);
   }
 
   mutable std::mutex mutex_;
@@ -151,6 +176,8 @@ class AnimationPlaybackState final
   // System monotonic clock point corresponding to current_time_, not the
   // animation's start time or its local playback position.
   fml::TimePoint reference_time_{fml::TimePoint::Now()};
+  double playback_rate_{1.0};
+  fml::TimePoint first_frame_{fml::TimePoint::Min()};
   bool paused_;
   EventState event_state_;
   // Execution ownership token, incremented when switching between New Animator
@@ -282,7 +309,7 @@ struct PlatformAnimationProperty {
   using TriviallyRelocatable = bool;
 };
 
-// An iOS transition detach has one UI-thread writer and a Core reader.
+// A platform transition detach has one UI-thread writer and a Core reader.
 class PlatformTransitionSnapshot final
     : public fml::RefCountedThreadSafe<PlatformTransitionSnapshot> {
  public:
@@ -294,6 +321,7 @@ class PlatformTransitionSnapshot final
   struct Timeline {
     fml::TimePoint start_time;
     bool started;
+    double playback_rate{1.0};
   };
   struct Value {
     float opacity{0};
@@ -301,8 +329,10 @@ class PlatformTransitionSnapshot final
     Rotation rotation;
   };
 
-  explicit PlatformTransitionSnapshot(Capture capture = Capture::kPresentation)
-      : capture_(capture) {}
+  explicit PlatformTransitionSnapshot(Capture capture = Capture::kPresentation,
+                                      int view_operations = 0)
+      : capture_(capture), view_operations_(view_operations) {}
+  int view_operations() const { return view_operations_; }
   bool capture_timeline() const { return capture_ != Capture::kPresentation; }
   bool keep_platform_effect() const {
     return capture_ == Capture::kTimelineWithHold;
@@ -312,7 +342,7 @@ class PlatformTransitionSnapshot final
   void Publish() { status_.store(State::kMissing, std::memory_order_release); }
 
   void PublishOpacity(float value,
-                      Timeline timeline = {fml::TimePoint::Min(), false}) {
+                      Timeline timeline = {fml::TimePoint::Min(), false, 1.0}) {
     value_.opacity = value;
     timeline_ = timeline;
     status_.store(State::kReady, std::memory_order_release);
@@ -337,6 +367,7 @@ class PlatformTransitionSnapshot final
   Value value_{};
   Timeline timeline_{};
   const Capture capture_;
+  const int view_operations_;
   std::atomic<State> status_{State::kPending};
 };
 
