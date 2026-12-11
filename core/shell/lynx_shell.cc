@@ -757,6 +757,31 @@ void LynxShell::AttachRuntime() {
                         ctx.event()->add_terminating_flow_ids(flow_id);
                       });
 
+          // A standalone runtime can allocate its slot and bind its VM before
+          // the Shell registers the page with the memory monitor.
+          auto* rt = runtime->GetJSRuntimeWeak().Lock();
+          if (auto vm = rt ? rt->getSharedVM() : nullptr) {
+            const auto id = runtime->GetPageOptions().GetInstanceID();
+            const auto slot = fml::MessageLoop::GetCurrent()
+                                  .GetTaskRunner()
+                                  ->GetInstanceMemorySlotInfo(id);
+            tasm::performance::GlobalMemoryMonitor::GetInstance().WithInstance(
+                id, [weak = std::weak_ptr<runtime::js::VMInstance>(vm),
+                     ptr = vm.get(), type = vm->GetRuntimeType(),
+                     group = runtime->GetGroupId(), slot](auto& page) {
+                  if (weak.expired()) return;
+                  if (!page.bts_known) {
+                    page.group_id = group;
+                    page.bts_runtime_type = type;
+                    page.bts_vm = ptr;
+                    page.bts_known = true;
+                  }
+                  if (!page.slot_allocated_at_ms && slot.allocated_at_ms) {
+                    page.slot = slot.slot;
+                    page.slot_allocated_at_ms = slot.allocated_at_ms;
+                  }
+                });
+          }
           runtime->TransitionToFullRuntime();
           runtime->SetJsBundleHolder(weak_js_bundle_holder);
           static_cast<BTSRuntimeMediator*>(runtime->GetDelegate())

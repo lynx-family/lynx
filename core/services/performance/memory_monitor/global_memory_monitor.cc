@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <iterator>
 #include <limits>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string_view>
@@ -139,16 +140,19 @@ void StoreSample(BtsVmState& state, const BtsMemorySample& sample) {
   state.heap_valid = sample.heap_valid;
   state.heap_size = sample.heap_size;
   state.measured_at_ms = sample.measured_at_ms;
-  state.has_per_instance_data = sample.slots_valid;
-  if (sample.slots_valid) {
-    state.slot_tracking_enabled = true;
-    state.memory_slots = sample.slots;
-    if (sample.is_full_gc && sample.heap_valid &&
-        sample.measured_at_ms > state.full_gc_at_ms) {
-      AccumulateResidualSlots(state, sample.measured_at_ms);
-      state.full_gc_slots = sample.slots;
-      state.full_gc_at_ms = sample.measured_at_ms;
+  if (sample.measured_at_ms >= state.slots_measured_at_ms) {
+    state.slots_measured_at_ms = sample.measured_at_ms;
+    state.has_per_instance_data = sample.slots_valid;
+    if (sample.slots_valid) {
+      state.slot_tracking_enabled = true;
+      state.memory_slots = sample.slots;
     }
+  }
+  if (sample.is_full_gc && sample.slots_valid && sample.heap_valid &&
+      sample.measured_at_ms > state.full_gc_at_ms) {
+    AccumulateResidualSlots(state, sample.measured_at_ms);
+    state.full_gc_slots = sample.slots;
+    state.full_gc_at_ms = sample.measured_at_ms;
   }
 }
 
@@ -295,6 +299,10 @@ void GlobalMemoryMonitor::BindInstance(int32_t id, InstanceState& state,
     }
   }
   if (auto* vm = FindVM(state.bts_vm)) {
+    if (state.residency_observation) {
+      state.residency_observation->vm_name =
+          NormalizeMemoryVMName(vm->vm_name());
+    }
     ++vm->active_page_count;
     ++vm->total_page_count;
     if (vm->total_page_count == 1 ||
@@ -418,7 +426,9 @@ void GlobalMemoryMonitor::OnBtsVMDestroy(runtime::js::VMInstance* vm,
     // VM destruction ends the last held residual segment. Emit before
     // removing the slot/page identities; no engine or page is kept alive.
     AccumulateResidualSlots(**state, at_ms);
-    if (auto event = TakeResidualPersistenceEvent(state->get())) {
+    std::optional<report::MoveOnlyEvent> event;
+    AppendResidualPersistence(event, state->get());
+    if (event) {
       report::EventTracker::OnGlobalEvent(
           [event = std::move(*event)](auto& target) mutable {
             target = std::move(event);
@@ -436,10 +446,11 @@ void GlobalMemoryMonitor::OnBtsVMDestroy(runtime::js::VMInstance* vm,
   });
 }
 
-std::optional<report::MoveOnlyEvent>
-GlobalMemoryMonitor::TakeResidualPersistenceEvent(BtsVmState* only_vm) {
+void GlobalMemoryMonitor::AppendResidualPersistence(
+    std::optional<report::MoveOnlyEvent>& event, BtsVmState* only_vm) {
   MemoryReservoir picker;
   const InstanceState* selected = nullptr;
+  const BtsVmState* selected_vm = nullptr;
   for (const auto& item : instance_state_) {
     const auto& page = item.second;
     if (!page.destroyed || !fml::IsValidInstanceSlot(page.slot)) continue;
@@ -449,19 +460,24 @@ GlobalMemoryMonitor::TakeResidualPersistenceEvent(BtsVmState* only_vm) {
       continue;
     }
     auto& area = vm->residual_slots[page.slot].pending_byte_ms;
-    if (picker.Consider(area, random_)) selected = &page;
+    if (picker.Consider(area, random_)) {
+      selected = &page;
+      selected_vm = vm;
+    }
     // Each batch samples by area, so A_i / (A_i / SUM(A)) = SUM(A).
     // Drain every candidate once, including those not selected.
     area = 0;
   }
-  if (!selected) return std::nullopt;
-  report::MoveOnlyEvent event;
-  event.SetName("lynxsdk_memory_persistence");
-  event.SetInstanceId(report::kUnknownInstanceId);
-  event.SetProps("schema_version", kMemoryEventSchemaVersion);
-  event.SetProps("leak_page_key", selected->page_key);
-  event.SetProps("leak_page_attributed_byte_ms", picker.total());
-  return event;
+  if (!selected) return;
+  if (!event) {
+    event.emplace();
+    event->SetName("lynxsdk_memory_persistence");
+    event->SetInstanceId(report::kUnknownInstanceId);
+    event->SetProps("schema_version", kMemoryEventSchemaVersion);
+  }
+  event->SetProps("leak_page_key", selected->page_key);
+  SetMemoryVMName(*event, selected_vm->vm_name(), "leak_page_vm_name");
+  event->SetProps("leak_page_attributed_byte_ms", picker.total());
 }
 
 void GlobalMemoryMonitor::OnBtsVMMemoryUpdate(runtime::js::VMInstance* vm,
@@ -789,8 +805,8 @@ void GlobalMemoryMonitor::ResolveMTSRuntimePoolPageKeys() {
 
 std::vector<report::MoveOnlyEvent> GlobalMemoryMonitor::TakeResidencyReports(
     int64_t now_ms) {
-  // Q3: exact cohort counts within selected processes, grouped by page_key.
-  // A=SUM(alive_page_count), B=SUM(evaluated_page_count), survival=A/B.
+  // Q3: exact cohort counts within selected processes, grouped by page and VM
+  // name. A=SUM(alive_page_count), B=SUM(evaluated_page_count), survival=A/B.
   // Both counts require observation through creation+10min. A process that
   // ends sooner contributes neither; process age alone is insufficient.
   // If every evaluated instance survives, this ratio is 100% regardless of
@@ -802,7 +818,8 @@ std::vector<report::MoveOnlyEvent> GlobalMemoryMonitor::TakeResidencyReports(
     uint32_t evaluated{0};
     uint32_t alive{0};
   };
-  std::unordered_map<std::string, Counts> counts;
+  // Borrow the strings until the event rows own their copies.
+  std::map<std::pair<const std::string&, const std::string&>, Counts> counts;
   // Move pending unique_ptrs into a replacement vector. Pointee addresses
   // stay stable for InstanceState, and no repeated vector erases are needed.
   // Creation timestamps need not follow notification order.
@@ -824,14 +841,14 @@ std::vector<report::MoveOnlyEvent> GlobalMemoryMonitor::TakeResidencyReports(
     // Live pages read InstanceState directly without duplicating the string:
     // first load may have resolved its fallback to a host page_id since
     // creation. This lookup never queries platform storage.
-    const std::string* key = &observation.page_key;
     // A reused instance ID must not supply the new page's key.
+    const std::string* key = &observation.page_key;
     if (it != instance_state_.end() &&
         it->second.residency_observation == &observation) {
       key = &it->second.page_key;
       it->second.residency_observation = nullptr;
     }
-    auto& count = counts[*key];
+    auto& count = counts[{*key, observation.vm_name}];
     ++count.evaluated;
     // A late poll still evaluates the fixed deadline. Exiting exactly at
     // that deadline means not alive; visibility and memory validity do not
@@ -839,7 +856,6 @@ std::vector<report::MoveOnlyEvent> GlobalMemoryMonitor::TakeResidencyReports(
     count.alive +=
         observation.exited_at_ms < 0 || observation.exited_at_ms > deadline;
   }
-  residency_observations_ = std::move(pending_observations);
   std::vector<report::MoveOnlyEvent> events;
   events.reserve(counts.size());
   // One row per due key, no memory snapshot or entity-selection fields.
@@ -848,12 +864,14 @@ std::vector<report::MoveOnlyEvent> GlobalMemoryMonitor::TakeResidencyReports(
     event.SetName("lynxsdk_memory_page_residency");
     event.SetInstanceId(report::kUnknownInstanceId);
     event.SetProps("schema_version", kMemoryEventSchemaVersion);
-    event.SetProps("page_key", key);
+    event.SetProps("page_key", key.first);
+    if (!key.second.empty()) event.SetProps("vm_name", key.second);
     event.SetProps("residency_threshold_ms", kResidencyThresholdMs);
     event.SetProps("evaluated_page_count", count.evaluated);
     event.SetProps("alive_page_count", count.alive);
     events.push_back(std::move(event));
   }
+  residency_observations_ = std::move(pending_observations);
   return events;
 }
 
@@ -1372,6 +1390,49 @@ std::vector<report::MoveOnlyEvent> GlobalMemoryMonitor::BuildEvents(
     events.push_back(std::move(event));
   }
 
+  // Freeze Q7.3 before any draw retries page keys. Q7.1 uses the same
+  // all-trigger interval, but its VM draw is independent of the page draw.
+  std::optional<report::MoveOnlyEvent> persistence;
+  if (previous_snapshot_at_ms_ > 0 &&
+      snapshot.started_at_ms >= previous_snapshot_at_ms_) {
+    const auto start = std::max(previous_snapshot_at_ms_,
+                                snapshot.started_at_ms - int64_t{300000});
+    if (sampled_vm && IsHeapAvailable(*sampled_vm, snapshot.failed_heap_vms)) {
+      persistence = make_event("lynxsdk_memory_persistence");
+      const auto& vm = *sampled_vm;
+      const double weight = vm_count;
+      const auto duration = std::max<int64_t>(
+          0, snapshot.started_at_ms - std::max(start, vm.created_at_ms));
+      SetMemoryVMName(*persistence, vm.vm_name());
+      persistence->SetProps("vm_runtime_type", RuntimeName(vm.type));
+      persistence->SetProps("vm_attributed_heap_byte_ms",
+                            vm.heap_size * weight * duration);
+    }
+    if (sampled_page != instance_state_.cend()) {
+      const auto& page = sampled_page->second;
+      const auto* vm = FindVM(page.bts_vm);
+      if (vm && vm->type == runtime::js::JSRuntimeType::quickjs &&
+          fml::IsValidInstanceSlot(page.slot) && vm->has_per_instance_data &&
+          page.slot_allocated_at_ms > 0 &&
+          vm->slots_measured_at_ms > page.slot_allocated_at_ms &&
+          vm->slots_measured_at_ms <= snapshot.started_at_ms) {
+        const auto duration =
+            snapshot.started_at_ms -
+            std::max({start, page.created_at_ms, page.slot_allocated_at_ms});
+        if (duration > 0) {
+          if (!persistence)
+            persistence = make_event("lynxsdk_memory_persistence");
+          persistence->SetProps("active_page_key", page.page_key);
+          SetMemoryVMName(*persistence, vm->vm_name(), "active_page_vm_name");
+          persistence->SetProps(
+              "active_page_attributed_byte_ms",
+              static_cast<double>(vm->memory_slots[page.slot]) * duration *
+                  active_count);
+        }
+      }
+    }
+  }
+
   const auto resolve_sampled_key = [&](int32_t id) {
     return ResolveInstancePageKey(id, /*allow_retry=*/true, now,
                                   snapshot.started_at_ms);
@@ -1530,30 +1591,7 @@ std::vector<report::MoveOnlyEvent> GlobalMemoryMonitor::BuildEvents(
   // current-byte draw and unrelated pages still awaiting their first GC.
   // No extrapolation at report time: a GC captured before this report may be
   // delivered afterward. Closing only at GC avoids overlap/backdating.
-  auto persistence = TakeResidualPersistenceEvent();
-  // VM heap Q7 remains an endpoint rectangle across consecutive snapshots.
-  const bool interval_valid =
-      previous_snapshot_at_ms_ > 0 &&
-      snapshot.started_at_ms >= previous_snapshot_at_ms_;
-  if (interval_valid) {
-    const auto interval_start = std::max(
-        previous_snapshot_at_ms_, snapshot.started_at_ms - int64_t{300000});
-    const bool vm_area_valid =
-        sampled_vm && IsHeapAvailable(*sampled_vm, snapshot.failed_heap_vms);
-    if (vm_area_valid) {
-      if (!persistence) persistence = make_event("lynxsdk_memory_persistence");
-      auto& event = *persistence;
-      const auto& vm = *sampled_vm;
-      const double weight = vm_count;
-      const auto duration =
-          std::max<int64_t>(0, snapshot.started_at_ms -
-                                   std::max(interval_start, vm.created_at_ms));
-      SetMemoryVMName(event, vm.vm_name());
-      event.SetProps("vm_runtime_type", RuntimeName(vm.type));
-      event.SetProps("vm_attributed_heap_byte_ms",
-                     vm.heap_size * weight * duration);
-    }
-  }
+  AppendResidualPersistence(persistence);
   if (persistence) events.push_back(std::move(*persistence));
 
   // Q5.3/Q10 use a QuickJS-only uniform draw. Q9.2 reuses the event name but

@@ -9,15 +9,19 @@
 #include <utility>
 #include <vector>
 
+#include "base/include/auto_reset.h"
 #include "core/base/threading/task_runner_manufactor.h"
 #include "core/renderer/lynx_env_config.h"
 #include "core/renderer/ui_wrapper/painting/empty/painting_context_implementation.h"
 #include "core/resource/lazy_bundle/lazy_bundle_loader.h"
 #include "core/runtime/common/bindings/modules/lynx_native_module_manager.h"
+#include "core/services/performance/memory_monitor/global_memory_monitor.h"
 #include "core/services/recorder/record.h"
+#include "core/shared_data/lynx_white_board.h"
 #include "core/shell/lynx_entity_id_generator.h"
 #include "core/shell/lynx_shell.h"
 #include "core/shell/lynx_shell_builder.h"
+#include "core/shell/runtime/bts/bts_runtime_standalone_helper.h"
 #include "core/shell/tasm_mediator.h"
 #include "core/shell/testing/mock_native_facade.h"
 #include "core/shell/testing/mock_runner_manufactor.h"
@@ -489,6 +493,96 @@ TEST_F(LynxShellBuilderTest, InitRuntimePublishesCompleteLogContext) {
   EXPECT_EQ(updates[0].view_id, context.view_id);
   EXPECT_EQ(updates[0].engine_id, context.engine_id);
   EXPECT_EQ(updates[0].runtime_id, context.runtime_id);
+}
+
+TEST_F(LynxShellBuilderTest, AttachRestoresPreviouslyCreatedMemoryBindingOnce) {
+  using tasm::performance::GlobalMemoryMonitor;
+  using tasm::performance::MemoryMonitor;
+  auto& settings =
+      const_cast<MemoryMonitor::Settings&>(MemoryMonitor::GetSettings());
+  base::AutoReset<uint32_t> enable(&settings.global.enabled, 1u);
+  class EmptyLoader : public pub::LynxResourceLoader {
+    void LoadResourceInternal(
+        const pub::LynxResourceRequest&,
+        base::MoveOnlyClosure<void, pub::LynxResourceResponse&> cb) override {
+      pub::LynxResourceResponse response{};
+      cb(response);
+    }
+  };
+  base::UIThread::Init();
+  auto standalone = BTSRuntimeStandalone::InitRuntimeStandalone(
+      "", "attach-test", std::make_unique<MockNativeFacade>(), nullptr,
+      std::make_shared<EmptyLoader>(),
+      std::make_shared<pub::LynxNativeModuleManager>(), nullptr,
+      std::make_shared<tasm::WhiteBoard>(), [](const auto&, const auto&) {}, {},
+      "", LynxRuntimeFlags::FORCE_USE_LIGHT_WEIGHT_JS_ENGINE);
+  const auto id = standalone->GetRuntimeId();
+  const auto actor = standalone->GetRuntimeActor();
+  const auto reporter = standalone->GetPerfControllerActor()->GetRunner();
+  auto& monitor = GlobalMemoryMonitor::GetInstance();
+  auto* vm = actor->ActSync([](auto& runtime) {
+    auto* rt = runtime->GetJSRuntimeWeak().Lock();
+    return rt ? rt->getSharedVM().get() : nullptr;
+  });
+  ASSERT_NE(vm, nullptr);
+  const auto slot = actor->ActSync([id](auto&) {
+    return fml::MessageLoop::GetCurrent()
+        .GetTaskRunner()
+        ->GetInstanceMemorySlotInfo(id);
+  });
+  RecordProperty("original_slot", slot.slot);
+  if (fml::IsValidInstanceSlot(slot.slot)) EXPECT_GT(slot.allocated_at_ms, 0);
+  reporter->PostSyncTask(
+      [&] { EXPECT_EQ(monitor.GetInstanceState(id), nullptr); });
+
+  option_->instance_id_ = id;
+  shell_.reset(
+      shell_builder_->SetNativeFacade(std::make_unique<MockNativeFacade>())
+          .SetPaintingContextCreator([](auto*) {
+            return std::make_unique<tasm::PaintingContextPlatformImpl>();
+          })
+          .SetLynxEnvConfig(*lynx_env_config_)
+          .SetLazyBundleLoader(loader_)
+          .SetStrategy(strategy_)
+          .SetShellOption(*option_)
+          .SetRuntimeActor(actor)
+          .SetPerfControllerActor(standalone->GetPerfControllerActor())
+          .build());
+  uint32_t bindings = 0, active = 0, allocated = 0;
+  reporter->PostSyncTask([&] {
+    auto* state = monitor.FindVM(vm);
+    ASSERT_NE(state, nullptr);
+    bindings = state->total_page_count;
+    active = state->active_page_count;
+    allocated = state->allocated_slots;
+  });
+  for (int i = 0; i < 2; ++i) {
+    shell_->AttachRuntime();
+    actor->ActSync([](auto&) {});
+    reporter->PostSyncTask([&] {
+      auto* page = monitor.GetAliveInstanceState(id);
+      ASSERT_NE(page, nullptr);
+      ASSERT_EQ(page->bts_vm, vm);
+      EXPECT_EQ(page->group_id, "attach-test");
+      EXPECT_EQ(page->slot, slot.slot);
+      EXPECT_EQ(page->slot_allocated_at_ms, slot.allocated_at_ms);
+      auto* state = monitor.FindVM(vm);
+      ASSERT_NE(state, nullptr);
+      ASSERT_NE(page->residency_observation, nullptr);
+      EXPECT_EQ(page->residency_observation->vm_name, state->vm_name());
+      EXPECT_EQ(state->total_page_count, bindings + 1);
+      EXPECT_EQ(state->active_page_count, active + 1);
+      EXPECT_EQ(state->allocated_slots, allocated);
+      if (i == 0 && fml::IsValidInstanceSlot(slot.slot)) {
+        // Also cover Shell creation between the slot and VM notifications.
+        page->slot = fml::JSMemoryTrackSlotType::Unknown;
+        page->slot_allocated_at_ms = 0;
+      }
+    });
+  }
+  shell_.reset();
+  actor->GetRunner()->PostSyncTask([] {});
+  reporter->PostSyncTask([] {});
 }
 
 TEST_F(LynxShellBuilderTest, AttachRuntimePublishesCreationContext) {

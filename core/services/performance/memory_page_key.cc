@@ -13,6 +13,8 @@ namespace tasm {
 namespace performance {
 namespace {
 
+constexpr char kNumericVMName[] = "#number#";
+
 bool IsDecimal(std::string_view value) {
   if (value.empty()) return false;
   for (const char ch : value) {
@@ -25,11 +27,16 @@ bool IsDecimal(std::string_view value) {
 
 std::string NormalizeMemoryPageUrl(const std::string& url) { return url; }
 
-void SetMemoryVMName(report::MoveOnlyEvent& event, const std::string& name) {
+std::string NormalizeMemoryVMName(const std::string& name) {
+  return IsDecimal(name) ? kNumericVMName : name;
+}
+
+void SetMemoryVMName(report::MoveOnlyEvent& event, const std::string& name,
+                     const char* property) {
   if (IsDecimal(name)) {
-    event.SetProps("vm_name", "#number#");
+    event.SetProps(property, kNumericVMName);
   } else {
-    event.SetProps("vm_name", name);
+    event.SetProps(property, name);
   }
 }
 
