@@ -56,6 +56,9 @@ static NSString* _Nonnull const KEY_LYNX_ENABLE_FETCH_UIIMAGE = @"lynx_enable_fe
  * Only runtimes created by the View support a custom source. A pre-created
  * lynxBackgroundRuntime is not supported with custom VSync in this version.
  * Configure before building the View.
+ * If LynxUIRendererCreatorClay also configures a native custom monitor, a warning is
+ * logged and the Creator overwrites this builder's source before renderer creation.
+ * Both Lynx and Clay use that source. An unconfigured Creator leaves this setting intact.
  * Lynx strongly retains the monitor while it is configured on the View.
  * Controls consumers that request Lynx VSync. Forced frames and independently clocked
  * platform animations keep their existing behavior.
