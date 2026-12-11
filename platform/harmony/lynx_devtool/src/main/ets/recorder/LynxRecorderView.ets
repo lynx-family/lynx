@@ -34,6 +34,7 @@ import LynxRecorderReplayDataModule, {
 import {
   LoadComponentWithCallbackParams,
   LoadTemplateParams,
+  RecordedTemplateDataParams,
   SendGlobalEventParams,
   SetGlobalPropsParams,
   SetThreadStrategyParams,
@@ -195,6 +196,7 @@ export default struct LynxRecorderView {
   private viewportWidth: number = 0;
   private viewportHeight: number = 0;
   private loadPending: boolean = false;
+  private pendingReloads: MetaData[] = [];
   private extraTiming: LynxExtraTiming = new LynxExtraTiming();
   private replayOptions: LynxRecorderReplayOptions = new LynxRecorderReplayOptions();
   private templateBundleOption: TemplateBundleOption = new TemplateBundleOption(5, true);
@@ -212,6 +214,12 @@ export default struct LynxRecorderView {
     if (url.length === 0) {
       LLog.e(TAG, 'Unsupported artifact link：' + this.url);
       this.statusText = 'Replay failed: invalid artifact link.';
+      return;
+    }
+
+    const assetPrefix = 'asset:///';
+    if (url.startsWith(assetPrefix)) {
+      this.loadPackagedArtifact(url.substring(assetPrefix.length), replayGeneration);
       return;
     }
 
@@ -260,6 +268,20 @@ export default struct LynxRecorderView {
       httpRequest.off('dataReceive');
       httpRequest.destroy();
     });
+  }
+
+  private async loadPackagedArtifact(path: string, replayGeneration: number): Promise<void> {
+    try {
+      const resourceManager = (getContext(this) as common.UIAbilityContext).resourceManager;
+      const data = await resourceManager.getRawFileContent(path);
+      if (replayGeneration === this.replayGeneration) {
+        await this.loadArtifact(this.sliceDecodedBuffer(data), replayGeneration);
+      }
+    } catch {
+      if (replayGeneration === this.replayGeneration) {
+        this.statusText = 'Replay failed: packaged artifact could not be loaded.';
+      }
+    }
   }
 
   private async loadArtifact(buffer: ArrayBuffer, replayGeneration: number): Promise<void> {
@@ -351,6 +373,10 @@ export default struct LynxRecorderView {
       context.loadTemplate(this.pageUrl, undefined, this.buffer, metaData);
     }
     context.setExtraTiming(this.extraTiming);
+    for (const data of this.pendingReloads) {
+      context.reload(data);
+    }
+    this.pendingReloads = [];
   }
 
   private onLynxViewAreaChange(newValue: Area): void {
@@ -368,6 +394,7 @@ export default struct LynxRecorderView {
   aboutToDisappear(): void {
     this.replayGeneration++;
     this.clearReplayTimers();
+    this.pendingReloads = [];
     this.fixture?.release();
     this.fixture = undefined;
     if (LynxRecorderReplayDataModule.jsbInvokers) {
@@ -423,6 +450,8 @@ export default struct LynxRecorderView {
       }
     } else if (name == 'loadTemplateBundle') {
       that.loadTemplateBundle(params as LoadTemplateParams);
+    } else if (name == 'reloadTemplate') {
+      that.reloadTemplate(params as RecordedTemplateDataParams);
     } else if (name == 'setGlobalProps') {
       that.setGlobalProps(params as SetGlobalPropsParams);
     } else if (name == 'sendGlobalEvent') {
@@ -556,6 +585,18 @@ export default struct LynxRecorderView {
     this.templateData = nextTemplateData;
     let updateMode = params.updatePageOption?.reset_page_data ? LynxUpdateMode.RESET : LynxUpdateMode.UPDATE;
     this.localLynxContext?.updateMetaData(new LynxUpdateMeta(this.templateData, this.globalProps, updateMode));
+  }
+
+  private reloadTemplate(params: RecordedTemplateDataParams): void {
+    const templateData = this.buildRecordedTemplateData(params.value, params.preprocessorName ?? '', true);
+    const data = new MetaData(templateData, undefined);
+    const context = this.localLynxContext;
+    // Keep a recorded reload behind the initial template load.
+    if (!context || this.loadPending) {
+      this.pendingReloads.push(data);
+      return;
+    }
+    context.reload(data);
   }
 
   private sendGlobalEvent(params: SendGlobalEventParams) {
@@ -713,6 +754,7 @@ export default struct LynxRecorderView {
     this.viewportWidth = 0;
     this.viewportHeight = 0;
     this.loadPending = false;
+    this.pendingReloads = [];
     this.statusText = 'Loading...';
   }
 
