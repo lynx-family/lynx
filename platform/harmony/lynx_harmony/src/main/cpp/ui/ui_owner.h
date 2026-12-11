@@ -7,7 +7,6 @@
 
 #include <node_api.h>
 
-#include <array>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -204,7 +203,6 @@ class UIOwner {
   void InitGestureArenaManager(LynxContext* context, bool unified = false,
                                bool enabled = true);
   void SetEnableSyncXElementRegistry();
-  std::array<float, 4> GetExposureWindowRect(const float root_offset[2]) const;
 
   void DispatchTouchEventToGestureArena(
       const std::string& type, const std::shared_ptr<TouchEvent>& touch_event,
