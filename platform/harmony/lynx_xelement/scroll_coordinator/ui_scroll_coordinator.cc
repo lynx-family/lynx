@@ -18,6 +18,7 @@
 #include "core/base/harmony/harmony_trace_event_def.h"
 #include "core/build/gen/lynx_sub_error_code.h"
 #include "core/renderer/dom/lynx_get_ui_result.h"
+#include "core/renderer/ui_wrapper/painting/platform_renderer.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/base/node_manager.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/ui_base.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/utils/lynx_unit_utils.h"
@@ -298,6 +299,14 @@ void UIScrollCoordinator::UpdateLayout(float left, float top, float width,
                        max_height, node_index);
 }
 
+void UIScrollCoordinator::PublishScrollOffset(float offset) {
+  GetPlatformRenderer()->UpdateScrollOffset(0, offset);
+  // The toolbar is hosted outside the native scrolling column.
+  if (toolbar_ && toolbar_->GetPlatformRenderer()) {
+    toolbar_->GetPlatformRenderer()->UpdateLayoutPosition(0, offset);
+  }
+}
+
 void UIScrollCoordinator::UpdateFoldViewLayout() {
   if (slot_ != nullptr && header_ != nullptr) {
     TRACE_EVENT(LYNX_TRACE_CATEGORY, UI_FOLD_VIEW_UPDATE_FOLD_VIEW_LAYOUT);
@@ -320,6 +329,23 @@ void UIScrollCoordinator::UpdateFoldViewLayout() {
     if (current_offset > fold_distance_) {
       NodeManager::Instance().SetAttributeWithNumberValue(
           foldview_, NODE_SCROLL_OFFSET, fold_distance_);
+    }
+    if (publish_geometry_ && GetPlatformRenderer()) {
+      if (auto* renderer = header_->GetPlatformRenderer()) {
+        renderer->UpdateIsOnTree(true);
+        renderer->UpdateLayoutPosition(0, 0);
+        renderer->UpdateSiblingOrder(header_over_slot_ ? 1 : 0);
+      }
+      if (auto* renderer = slot_->GetPlatformRenderer()) {
+        renderer->UpdateIsOnTree(true);
+        renderer->UpdateLayoutPosition(0, header_->height_);
+        renderer->UpdateSiblingOrder(header_over_slot_ ? 0 : 1);
+      }
+      if (toolbar_ && toolbar_->GetPlatformRenderer()) {
+        toolbar_->GetPlatformRenderer()->UpdateIsOnTree(true);
+        toolbar_->GetPlatformRenderer()->UpdateSiblingOrder(2);
+      }
+      PublishScrollOffset(ScrollY());
     }
   }
 }
@@ -562,6 +588,9 @@ void UIScrollCoordinator::OnNodeEvent(ArkUI_NodeEvent* event) {
     const float current_offset = NodeManager::Instance().GetAttribute<float>(
         foldview_, NODE_SCROLL_OFFSET, 1);
 
+    if (publish_geometry_ && GetPlatformRenderer()) {
+      PublishScrollOffset(current_offset);
+    }
     if (current_offset > fold_distance_) {
       NodeManager::Instance().SetAttributeWithNumberValue(
           foldview_, NODE_SCROLL_OFFSET, fold_distance_);

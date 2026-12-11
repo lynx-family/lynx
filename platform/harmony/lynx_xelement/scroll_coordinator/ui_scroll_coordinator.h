@@ -41,6 +41,7 @@ class UIScrollCoordinator : public UIView {
   std::vector<float> ScrollBy(float delta_x, float delta_y) override;
 
  protected:
+  bool publish_geometry_{false};
   UIScrollCoordinator(LynxContext* context, int sign, const std::string& tag);
   virtual bool IsToolbarTag(const std::string& tag) const;
   virtual bool IsHeaderTag(const std::string& tag) const;
@@ -61,6 +62,7 @@ class UIScrollCoordinator : public UIView {
   bool DefaultOverflowValue() override { return false; }
 
  private:
+  void PublishScrollOffset(float offset);
   bool header_over_slot_{false};
   float fold_distance_{0.0};
   float granularity_{0.01};
