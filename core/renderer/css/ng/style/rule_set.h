@@ -27,6 +27,7 @@ class SharedCSSFragment;
 namespace css {
 
 class ConditionRule;
+class DescendantInvalidationSet;
 class MediaQueryEvaluator;
 class RuleInvalidationSet;
 class SupportsEvaluator;
@@ -60,10 +61,12 @@ class RuleSet {
   void MatchStyles(StyleNode* node, unsigned& level,
                    base::Vector<MatchedRule>& output,
                    const MediaQueryEvaluator* media_query_evaluator,
-                   const SupportsEvaluator* supports_evaluator) const;
+                   const SupportsEvaluator* supports_evaluator,
+                   StyleNode* shadow_host = nullptr) const;
 
   LYNX_EXPORT_FOR_DEVTOOL void MatchOwnStyles(
-      StyleNode* node, unsigned level, base::Vector<MatchedRule>& output) const;
+      StyleNode* node, unsigned level, base::Vector<MatchedRule>& output,
+      StyleNode* shadow_host = nullptr) const;
 
   void AddToRuleSet(const std::string& text,
                     const fml::RefPtr<tasm::CSSParseToken>& token);
@@ -113,6 +116,9 @@ class RuleSet {
     kHasCascadeLayers = 1 << 0,
     kHasMediaQuery = 1 << 1,
     kHasSupports = 1 << 2,
+    kHasPseudoRules = 1 << 3,
+    kHasHostRules = 1 << 4,
+    kHasHostDependentRules = 1 << 5,
   };
 
   void AddFeatureFlag(FeatureFlags feature_flag) {
@@ -120,6 +126,35 @@ class RuleSet {
   }
 
   uint8_t GetFeatureFlags() const { return feature_flags_; }
+
+  struct HostMutation {
+    enum Kind { kClass, kClassList, kId, kAttribute, kDataset, kPseudo };
+    HostMutation(Kind kind, const base::String* key,
+                 const base::String* previous = nullptr)
+        : kind(kind), names{key, previous} {}
+    HostMutation(const tasm::ClassList& previous, const tasm::ClassList& next)
+        : kind(kClassList), classes{&previous, &next} {}
+    explicit HostMutation(tasm::PseudoState states)
+        : kind(kPseudo), states(states) {}
+
+    bool Matches(const LynxCSSSelector&) const;
+
+   private:
+    Kind kind;
+    union {
+      struct {
+        const base::String* key;
+        const base::String* previous;
+      } names;
+      struct {
+        const tasm::ClassList* previous;
+        const tasm::ClassList* next;
+      } classes;
+      tasm::PseudoState states;
+    };
+  };
+  void CollectHostInvalidation(const HostMutation& changed,
+                               DescendantInvalidationSet& targets) const;
 
   template <typename ForEachConditionalRuleVisitor>
   void ForEachConditionRule(ForEachConditionalRuleVisitor&& visitor) const {
@@ -171,6 +206,13 @@ class RuleSet {
   tasm::SharedCSSFragment* fragment() const { return fragment_; }
 
  private:
+  void AddHostRuleFeatures(const LynxCSSSelector& subject);
+  struct HostDependency {
+    const LynxCSSSelector* compound;
+    const LynxCSSSelector* subject;
+  };
+  base::Vector<HostDependency> host_dependencies_;
+
   bool AddToRuleSetInternal(const LynxCSSSelector& component,
                             const RuleData& rule);
 

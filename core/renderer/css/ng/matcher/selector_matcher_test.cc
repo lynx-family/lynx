@@ -127,6 +127,78 @@ TEST_P(MatchStatusTest, All) {
   EXPECT_EQ(param.status, ret);
 }
 
+TEST(CSSMatcherTest, HostSelectorsNeverMatchInDocumentContext) {
+  tasm::MockAttributeHolder page("page"), host("view"), child("view");
+  host.SetParent(&page);
+  child.SetParent(&host);
+  host.SetClass("active");
+  child.SetClass("child");
+  CSSParserContext context;
+  SelectorMatcher matcher;
+  for (const char* selector :
+       {":host", ":host(.active)", ":host(.active) > .child"}) {
+    SCOPED_TRACE(selector);
+    CSSTokenizer tokenizer(selector);
+    const auto tokens = tokenizer.TokenizeToEOF();
+    auto selectors = CSSSelectorParser::ParseSelector(tokens, &context);
+    auto list = CSSSelectorParser::AdoptSelectorVector(selectors);
+    ASSERT_TRUE(list.IsValid());
+    for (auto* node : {&page, &host, &child}) {
+      SelectorMatcher::SelectorMatchingContext matching_context(node);
+      matching_context.selector = list.First();
+      EXPECT_FALSE(matcher.Match(matching_context));
+    }
+  }
+}
+
+TEST(CSSMatcherTest, OnlyHostSelectorsCanCrossToTheOwningHost) {
+  struct ShadowChild : tasm::MockAttributeHolder {
+    using MockAttributeHolder::MockAttributeHolder;
+    StyleNode* SelectorMatchingParent() const override { return nullptr; }
+  };
+  tasm::MockAttributeHolder page("page"), host("view"), leaf("view");
+  ShadowChild direct("view");
+  page.SetClass("outside");
+  host.SetParent(&page);
+  host.SetClass("active");
+  host.SetIdSelector("main");
+  direct.SetParent(&host);
+  direct.SetClass("child");
+  leaf.SetParent(&direct);
+  leaf.SetClass("child");
+  const struct {
+    const char* selector;
+    StyleNode* target;
+    bool matches;
+  } cases[] = {{":host", &host, true},
+               {":host(view#main.active)", &host, true},
+               {":host(.other)", &host, false},
+               {":host(:not(.disabled))", &host, true},
+               {":host(:not(.active))", &host, false},
+               {"*", &host, false},
+               {".active:host", &host, false},
+               {":host", &direct, false},
+               {":host(.active) > .child", &direct, true},
+               {":host(.active) > .child", &leaf, false},
+               {":host(.active) .child", &leaf, true},
+               {".active > .child", &direct, false},
+               {".outside :host .child", &leaf, false}};
+  CSSParserContext context;
+  SelectorMatcher matcher;
+  for (const auto& test : cases) {
+    SCOPED_TRACE(test.selector);
+    CSSTokenizer tokenizer(test.selector);
+    const auto tokens = tokenizer.TokenizeToEOF();
+    auto selectors = CSSSelectorParser::ParseSelector(tokens, &context);
+    auto list = CSSSelectorParser::AdoptSelectorVector(selectors);
+    ASSERT_TRUE(list.IsValid());
+    SelectorMatcher::SelectorMatchingContext matching_context(test.target);
+    matching_context.shadow_host = &host;
+    matching_context.selector = list.First();
+    EXPECT_EQ(matcher.Match(matching_context), test.matches);
+  }
+}
+
 TEST(CSSMatcherTest, CheckPseudoElement) {
   const char* test_case = "div .a::placeholder, div::selection";
 

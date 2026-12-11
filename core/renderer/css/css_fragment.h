@@ -106,8 +106,7 @@ class CSSFragment {
   // Check if this stylesheet (including adopted sheets for decorators)
   // contains pseudo rules.
   virtual bool HasPseudoRules() {
-    auto* rs = rule_set();
-    return rs && !rs->pseudo_rules().empty();
+    return GetFeatureFlags() & css::RuleSet::kHasPseudoRules;
   }
 
   // Check if this stylesheet (including adopted sheets for decorators)
@@ -155,6 +154,9 @@ class CSSFragment {
       visitor(GetFontFaceRuleMap(), cb_data);
     }
   }
+
+  // The tree context belongs to the sheet, not the element being matched.
+  virtual css::StyleNode* SelectorScopeHost() const { return nullptr; }
 
   // Iterate all rule sets that contribute to this stylesheet.
   // For CSSFragmentDecorator, this includes adopted stylesheets.

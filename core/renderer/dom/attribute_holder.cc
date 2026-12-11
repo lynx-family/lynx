@@ -82,6 +82,26 @@ css::StyleSheetScope* AttributeHolder::ShadowStyleScope() const {
   return element_ ? element_->ShadowStyleScope() : nullptr;
 }
 
+std::optional<std::string> AttributeHolder::SelectorAttributeValue(
+    const std::string& name) const {
+  if (name == "id" && HasID()) return idSelector().str();
+  if (name == "class" && HasClass()) {
+    std::string value;
+    for (const auto& token : classes()) {
+      if (!value.empty()) value += ' ';
+      value += token.str();
+    }
+    return value;
+  }
+  auto attr = attributes().find(name);
+  if (attr != attributes().end()) return attr->second.ToString();
+  if (name.compare(0, 5, "data-") == 0) {
+    auto data = dataset().find(name.substr(5));
+    if (data != dataset().end()) return data->second.ToString();
+  }
+  return std::nullopt;
+}
+
 // "[attribute]" or "[attribute=value]"
 bool AttributeHolder::ContainsAttributeSelector(
     const std::string& selector) const {
@@ -257,15 +277,16 @@ css::StyleNode* AttributeHolder::SelectorMatchingParent() const {
     }
     return HolderParent();
   }
-  if (!element_->parent()) {
+  auto* parent = element_->ParentForCSSSelectors();
+  if (!parent) {
     return nullptr;
   }
-  // Descendant selector only works in current component scope.
-  if (element_->is_component() &&
+  // Document sheets retain Lynx's optional component selector boundary.
+  if (element_->is_component() && !element_->GetStyleScopeHost() &&
       !element_->element_manager()->GetRemoveDescendantSelectorScope()) {
     return nullptr;
   }
-  return element_->parent()->data_model();
+  return parent->data_model();
 }
 
 // RadonNode override this method, so only work in fiber mode

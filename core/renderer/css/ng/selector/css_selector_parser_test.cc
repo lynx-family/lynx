@@ -167,6 +167,39 @@ TEST(CSSSelectorParserTest, InvalidANPlusB) {
   }
 }
 
+TEST(CSSSelectorParserTest, HostSelectorSpecificity) {
+  const struct {
+    const char* selector;
+    unsigned specificity;
+  } cases[] = {{":host", 0x000100},
+               {":host(*)", 0x000100},
+               {":host(.active)", 0x000200},
+               {":host(view#main.active) > .child", 0x010301}};
+  CSSParserContext context;
+  for (const auto& test : cases) {
+    SCOPED_TRACE(test.selector);
+    CSSTokenizer tokenizer(test.selector);
+    const auto tokens = tokenizer.TokenizeToEOF();
+    auto selectors = CSSSelectorParser::ParseSelector(tokens, &context);
+    auto list = CSSSelectorParser::AdoptSelectorVector(selectors);
+    ASSERT_TRUE(list.IsValid());
+    EXPECT_EQ(list.First()->Specificity(), test.specificity);
+    EXPECT_EQ(list.SelectorsText(), test.selector);
+  }
+}
+
+TEST(CSSSelectorParserTest, HostRequiresOneCompoundSelectorArgument) {
+  CSSParserContext context;
+  for (const char* selector :
+       {":host()", ":host(.a, .b)", ":host(.a .b)", ":host(.a > .b)",
+        ":host(> .a)", ":host(::selection)"}) {
+    SCOPED_TRACE(selector);
+    CSSTokenizer tokenizer(selector);
+    const auto tokens = tokenizer.TokenizeToEOF();
+    EXPECT_TRUE(CSSSelectorParser::ParseSelector(tokens, &context).empty());
+  }
+}
+
 TEST(CSSSelectorParserTest, PseudoElementsInCompoundLists) {
   const char* test_cases[] = {":not(::before)",
                               ":not(::content)",
