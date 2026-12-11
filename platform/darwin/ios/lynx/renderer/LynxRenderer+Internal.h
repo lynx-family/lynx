@@ -18,6 +18,9 @@
 - (lynx::tasm::DisplayList *)getDisplayList;
 #endif
 
+// Publish direct renderer children after their native container lays out or scrolls.
+- (void)publishNativeChildGeometryForPages:(BOOL)pages includeOrder:(BOOL)includeOrder;
+
 - (void)publishLayoutPosition:(CGPoint)position;
 - (void)publishScrollOffset:(CGPoint)offset;
 - (void)publishStickyOffset:(CGPoint)offset;

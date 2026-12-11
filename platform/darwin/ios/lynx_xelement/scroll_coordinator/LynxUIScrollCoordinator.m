@@ -5,6 +5,8 @@
 #import <Lynx/LynxBaseGestureHandler.h>
 #import <Lynx/LynxGlobalObserver.h>
 #import <Lynx/LynxPropsProcessor.h>
+#import <Lynx/LynxRenderer+Internal.h>
+#import <Lynx/LynxRendererHost.h>
 #import <Lynx/LynxUIContext+Internal.h>
 #import <Lynx/LynxUIMethodProcessor.h>
 #import <Lynx/LynxUnitUtils.h>
@@ -607,6 +609,8 @@ typedef NS_ENUM(NSInteger, LynxUIScrollCoordinatorHeaderOverSlot) {
   }
 
   [self.slot updateManagerRelated];
+  [((id<LynxRendererHost>)self.view).renderer publishNativeChildGeometryForPages:NO
+                                                                    includeOrder:YES];
 
   [CATransaction commit];
 }
@@ -858,6 +862,8 @@ LYNX_UI_METHOD(scrollBy) {
   if (scrollView == self.scrollCoordinator &&
       ![self.scrollCoordinator
           respondToScrollViewDidScroll:self.scrollCoordinator.gestureConsumer]) {
+    [((id<LynxRendererHost>)self.view).renderer publishNativeChildGeometryForPages:NO
+                                                                      includeOrder:YES];
     return;
   }
 
@@ -868,6 +874,8 @@ LYNX_UI_METHOD(scrollBy) {
                    self.toolbar.view.frame.size.height);
     [self.toolbar.view setFrame:toolbarFrame];
   }
+  [((id<LynxRendererHost>)self.view).renderer publishNativeChildGeometryForPages:NO
+                                                                    includeOrder:YES];
   CGFloat height = self.scrollCoordinator.expandHeight;
   if (ABS(offset - self.preOffset) >= height * self.granularity ||
       (offset != self.preOffset && (offset == 0 || ABS(offset - height) < DBL_EPSILON))) {
