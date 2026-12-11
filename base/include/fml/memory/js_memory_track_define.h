@@ -32,6 +32,11 @@ inline bool IsValidInstanceSlot(int32_t slot) {
 
 class JSMemoryTrackOwner {
  public:
+  struct InstanceMemorySlot {
+    int32_t slot{JSMemoryTrackSlotType::Unknown};
+    int64_t allocated_at_ms{0};
+  };
+
   int32_t& GetCurrentAllocSlot() { return current_alloc_slot_; }
 
   void PushCurrentAllocSlot(int32_t value) {
@@ -46,16 +51,21 @@ class JSMemoryTrackOwner {
     }
   }
 
-  void SetInstanceMemorySlot(int32_t instance_id, int32_t slot) {
+  void SetInstanceMemorySlot(int32_t instance_id, int32_t slot,
+                             int64_t allocated_at_ms = 0) {
     assert(slot >= 0 && slot <= fml::JSMemoryTrackSlotType::Max);
-    instance_memory_slots_[instance_id] = current_alloc_slot_ = slot;
+    instance_memory_slots_[instance_id] = {slot, allocated_at_ms};
+    current_alloc_slot_ = slot;
+  }
+
+  InstanceMemorySlot GetInstanceMemorySlotInfo(int32_t instance_id) const {
+    auto it = instance_memory_slots_.find(instance_id);
+    return it == instance_memory_slots_.end() ? InstanceMemorySlot{}
+                                              : it->second;
   }
 
   int32_t GetInstanceMemorySlot(int32_t instance_id) const {
-    auto it = instance_memory_slots_.find(instance_id);
-    return it == instance_memory_slots_.end()
-               ? fml::JSMemoryTrackSlotType::Unknown
-               : it->second;
+    return GetInstanceMemorySlotInfo(instance_id).slot;
   }
 
   void RemoveInstanceMemorySlot(int32_t instance_id) {
@@ -65,7 +75,7 @@ class JSMemoryTrackOwner {
  protected:
   int32_t alloc_pointer_stack_ = 0;
   int32_t current_alloc_slot_ = JSMemoryTrackSlotType::Unknown;
-  base::LinearFlatMap<int32_t, int32_t> instance_memory_slots_;
+  base::LinearFlatMap<int32_t, InstanceMemorySlot> instance_memory_slots_;
 };
 
 }  // namespace fml

@@ -63,11 +63,12 @@ use the same cached page keys, before any selected instance retries its ID.
 | `page_group_selection_weight` | double | N/n. |
 | `page_group_memory_bytes_weighted` | double | S multiplied by N/n. |
 
-## `lynxsdk_memory_page_residency` - 5 properties
+## `lynxsdk_memory_page_residency` - up to 6 properties
 
 | Property | Type | Description |
 | --- | --- | --- |
 | `page_key` | string | Page identity for this due cohort. |
+| `vm_name` | string | Effective name of the page's registered BTS VM, saved at binding and retained after exit. ASCII digit-only names share `#number#`. Absent on older builds or when the VM name is unknown. |
 | `residency_threshold_ms` | double | Fixed 600000ms creation-based window. |
 | `evaluated_page_count` | double | Instances whose process completed the window. |
 | `alive_page_count` | double | Evaluated instances alive at the deadline. |
@@ -85,19 +86,25 @@ selected by probability proportional to bytes.
 | `leak_page_selection_weight` | double | Inverse PPS probability T/L. |
 | `leak_page_vm_post_exit_page_count` | double | Accepted bindings to the selected page's BTS VM between its logical exit and residual selection; includes untracked pages and incomplete loads, excludes repeated updates/reload on the same binding. Present even when zero. |
 
-## `lynxsdk_memory_persistence` - up to 6 properties
+## `lynxsdk_memory_persistence` - up to 10 properties
 
-Produced at a snapshot when VM endpoint area or unreported residual area
-exists; also produced with residual fields only when a VM is destroyed.
+Produced at a snapshot when VM heap area, active page slot area, or unreported
+residual area exists; also produced with residual fields only at VM destruction.
 
 | Property | Type | Description |
 | --- | --- | --- |
 | `vm_name` | string | Selected VM's reported name; ASCII digit-only names report as `#number#`. Present with VM area. |
 | `vm_runtime_type` | string | Selected VM engine. |
 | `vm_attributed_heap_byte_ms` | double | Q7.1: heap endpoint area H x V x clipped interval. |
+| `active_page_key` | string | Q7.3: key cached at draw time for the selected non-exited page with usable shared QuickJS slot data. |
+| `active_page_vm_name` | string | Effective name of that active page's physical VM; same numeric normalization as `vm_name`. |
+| `active_page_attributed_byte_ms` | double | Q7.3: current slot bytes × clipped interval in ms × all live instances. A measured zero is emitted; a missing observation or one taken at or before slot allocation is not. |
 | `leak_page_key` | string | Page key drawn independently by positive unreported residual integral. |
+| `leak_page_vm_name` | string | Q7.4: effective name of the VM owning the sampled exited slot, including on destruction flush; same normalization as `vm_name`. |
 | `leak_page_attributed_byte_ms` | double | Q7.2: total pending slot byte-ms in this draw, equivalent to selected area / selection probability. Closed full-GC segments plus the final segment at VM destruction; consumed once, no 5-minute cap. |
 
+The four new page properties are additive within schema 13. A missing property
+on an older build is not zero. Each page VM name belongs only to its own draw.
 A now-zero slot can carry historical area. Residual field presence does not
 require every exited page to have completed a post-exit GC. Schema 10 used a
 snapshot-endpoint residual estimate; do not merge those Q7.2 semantics.

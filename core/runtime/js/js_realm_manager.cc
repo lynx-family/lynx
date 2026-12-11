@@ -216,10 +216,14 @@ void AllocateSlotForTrackableVM(
     // about to be loaded in the virtual machine.
     auto slot = std::static_pointer_cast<js::QuickjsRuntimeInstance>(vm)
                     ->AllocatePageMemorySlot();
+    const auto allocated_at_ms = tasm::performance::MemoryNowMs();
     fml::MessageLoop::GetCurrent().GetTaskRunner()->SetInstanceMemorySlot(
-        instance_id, slot);
+        instance_id, slot, allocated_at_ms);
     tasm::performance::GlobalMemoryMonitor::GetInstance().WithInstance(
-        instance_id, [slot](auto& state) { state.slot = slot; });
+        instance_id, [slot, allocated_at_ms](auto& state) {
+          state.slot = slot;
+          state.slot_allocated_at_ms = allocated_at_ms;
+        });
   }
 }
 
