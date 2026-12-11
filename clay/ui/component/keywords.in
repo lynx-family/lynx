@@ -390,3 +390,5 @@ volume
 ComponentID
 enable-auto-loadmore
 enable-footer-rebound
+markdown-max-height
+typewriter-height-transition-prefetch
