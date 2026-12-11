@@ -107,6 +107,9 @@ void PictureLayer::Diff(DiffContext* context, const Layer* old_layer) {
 
 bool PictureLayer::Compare(DiffContext::Statistics& statistics,
                            const PictureLayer* l1, const PictureLayer* l2) {
+#if ENABLE_CLAY_INSPECTOR
+  if (l1->inspector_border_width_ != l2->inspector_border_width_) return false;
+#endif
 #ifndef ENABLE_SKITY
   // If text color or background color is running, just returns false.
   if (l1->HasAnimationRunning()) {
@@ -150,13 +153,34 @@ void PictureLayer::Preroll(PrerollContext* context) {
 
   AutoCache cache = AutoCache(picture_raster_cache_item_.get(), context,
                               context->state_stack.transform_4x4());
-
   if (context->has_running_picture_animation || has_lazy_image_) {
     cache.ShouldNotBeCached();
   }
-
   set_paint_bounds(bounds_);
+#if ENABLE_CLAY_INSPECTOR
+  // Apply ancestor opacity to picture and stroke as a group, even when
+  // the picture alone is available as a cached image.
+  if (inspector_border_width_ > 0) context->renderable_state_flags = 0;
+#endif
 }
+
+#if ENABLE_CLAY_INSPECTOR
+void PictureLayer::PaintInspectorBorder(PaintContext& context) const {
+  auto rect = bounds_;
+  rect.Offset(-offset_.x, -offset_.y);
+  if (rect.IsEmpty() || !rect.IsFinite()) return;
+  GrPaint paint;
+  PAINT_SET_COLOR(paint, Color::ARGBColor(128, 255, 128, 0));
+  // Keep the stroke inside the paint bounds used for clipping and damage.
+  if (rect.Width() > inspector_border_width_ &&
+      rect.Height() > inspector_border_width_) {
+    rect.Inset(inspector_border_width_ / 2, inspector_border_width_ / 2);
+    PAINT_SET_STYLE(paint, GrPaint::kStroke_Style);
+    PAINT_SET_STROKE_WIDTH(paint, inspector_border_width_);
+  }
+  CANVAS_DRAW_RECT(context.canvas, rect, paint);
+}
+#endif
 
 void PictureLayer::Paint(PaintContext& context) const {
   TRACE_EVENT("clay", "PictureLayer::Paint");
@@ -177,6 +201,9 @@ void PictureLayer::Paint(PaintContext& context) const {
       if (picture_raster_cache_item_->Draw(context,
                                            context.state_stack.fill(paint))) {
         TRACE_EVENT_INSTANT("clay", "raster cache hit");
+#if ENABLE_CLAY_INSPECTOR
+        if (inspector_border_width_ > 0) PaintInspectorBorder(context);
+#endif
         return;
       }
     }
@@ -187,6 +214,9 @@ void PictureLayer::Paint(PaintContext& context) const {
 #else
   picture()->Draw(context.canvas, context.state_stack.local_cull_rect());
 #endif  // ENABLE_SKITY
+#if ENABLE_CLAY_INSPECTOR
+  if (inspector_border_width_ > 0) PaintInspectorBorder(context);
+#endif
 
 #ifndef NDEBUG
   if (context.enable_debug_borders) {

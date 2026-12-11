@@ -65,6 +65,17 @@ void SharedImageExternalTexture::Paint(PaintContext& context,
   std::shared_ptr<skity::Image> skity_image = skity_image_->gr_image();
   FML_DCHECK(skity_image);
   if (custom_painter_) {
+#if ENABLE_CLAY_INSPECTOR && defined(ENABLE_SKITY_CODEC)
+    if (context.record) {
+      if (auto copy = CopyInspectorImage(context, skity_image)) {
+        *context.record = [copy, painter = custom_painter_,
+                           transform = transform_, bounds,
+                           sampling](PaintContext& dst) {
+          painter->Paint(dst, copy.get(), transform, bounds, sampling);
+        };
+      }
+    }
+#endif
     // FIXME(youfeng) alpha video paint maybe broken now.
     custom_painter_->Paint(context, skity_image.get(), transform_, bounds,
                            sampling);

@@ -13,6 +13,7 @@
 #include <memory>
 #include <optional>
 #include <queue>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -146,6 +147,48 @@ class Rasterizer final : public Stopwatch::RefreshRateUpdater,
   ///             has never rendered a frame.
   ///
   clay::LayerTree* GetLastLayerTree();
+#if ENABLE_CLAY_INSPECTOR
+  LayerTree* GetInspectorLayerTree() const {
+    return InspectorSubmissionFailed() ? nullptr : last_layer_tree_.get();
+  }
+  bool InspectorSubmissionFailed() const {
+    return inspector_submission_failed_ ||
+           (compositing_frame_.sequence &&
+            submitted_tree_ != last_layer_tree_.get());
+  }
+#if defined(ENABLE_SKITY) && defined(ENABLE_SKITY_CODEC)
+  // Replay the exact Flow instance into a transparent offscreen target.
+  std::string ReplayPictureLayer(uint64_t layer_id);
+  std::string CaptureCompositingScene(const std::string& snapshot);
+  void StopInspectorImageRecording();
+#endif
+  struct CompositingFrame {
+    uint64_t sequence = 0;
+    uint64_t display_sequence = 0;
+    uint64_t display_only_count = 0;
+    uint64_t image_updates = 0;
+    int64_t image_id = 0;
+    bool had_scene = false;
+    bool matched_image = false;
+    bool raster_pending = false;
+    bool image_outcome_pending = false;
+    const char* image_outcome = nullptr;
+    bool display_requested = false;
+    bool display_only = false;
+    bool reused = false;
+    const char* path = nullptr;
+    bool functor = false;
+    int64_t raster_submit_us = 0;
+    ClayColorSpace output_color_space = kClayColorSpaceSRGB;
+    std::optional<skity::Rect> frame_damage;
+    std::optional<skity::Rect> buffer_damage;
+  };
+  const CompositingFrame& compositing_frame() const {
+    return compositing_frame_;
+  }
+  bool NotifyImageFrameAvailable(int64_t image_id, bool raster_pending);
+  void TraceImageDraw(const char* outcome);
+#endif
 
   //----------------------------------------------------------------------------
   /// @brief      Draws a last layer tree to the render surface. This may seem
@@ -357,6 +400,19 @@ class Rasterizer final : public Stopwatch::RefreshRateUpdater,
   std::unique_ptr<clay::CompositorContext> compositor_context_;
   // This is the last successfully rasterized layer tree.
   std::shared_ptr<clay::LayerTree> last_layer_tree_;
+#if ENABLE_CLAY_INSPECTOR
+  // A texture update may race the UI commit that introduces the texture.
+  std::optional<int64_t> pending_display_image_;
+  CompositingFrame compositing_frame_;
+  bool inspector_submission_failed_ = false;
+  // Identity only: DoDraw installs the tree after DrawToSurface returns.
+  const LayerTree* submitted_tree_ = nullptr;
+#if defined(ENABLE_SKITY) && defined(ENABLE_SKITY_CODEC)
+  std::unique_ptr<fml::OneshotTimer> inspector_image_timeout_;
+  std::optional<DrawableImageRegistry::InspectorFrame> submitted_images_;
+  void RenewInspectorImageRecording();
+#endif
+#endif
   std::vector<fml::closure> next_frame_callbacks_;
   uint64_t next_frame_snapshot_callback_id_ = 0;
   std::vector<std::pair<uint64_t, fml::closure>> next_frame_snapshot_callbacks_;

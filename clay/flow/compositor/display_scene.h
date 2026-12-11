@@ -27,6 +27,9 @@ class DisplayScene {
       std::function<GrImagePtr(EmbedderViewSlice&, const skity::Rect&)>;
 
   static bool CanRecord(const Layer& root);
+#if ENABLE_CLAY_INSPECTOR
+  static bool CanRecord(const Layer& root, int64_t required_image);
+#endif
   DisplayScene(const skity::Rect& bounds, const skity::Matrix& root_transform);
   ~DisplayScene();
 
@@ -38,9 +41,18 @@ class DisplayScene {
   bool Prepare(const Rasterize& rasterize);
   void Paint(GrCanvas* canvas, GrContext* context) const;
   bool ContainsImage(int64_t image_id) const;
+#if ENABLE_CLAY_INSPECTOR
+  void VisitPaintOrder(
+      const std::function<void(const char*, std::optional<int64_t>)>& visitor)
+      const;
+#endif
 
  private:
   struct Entry {
+#if ENABLE_CLAY_INSPECTOR
+    const char* draw_kind = nullptr;
+    std::optional<int64_t> external_image_id;
+#endif
     std::unique_ptr<EmbedderViewSlice> recording;
     GrImagePtr image;
     skity::Rect bounds;

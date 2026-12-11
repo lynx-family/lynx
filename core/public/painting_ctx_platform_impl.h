@@ -36,6 +36,11 @@ namespace tasm {
 class LynxTemplateBundle;
 class NativePaintingContext;
 
+#if ENABLE_CLAY_INSPECTOR
+enum class CompositingQuery { kFrame, kScene, kPicture, kEndInspection };
+enum class PaintOverlay { kPaintRects, kLayerBorders, kAll };
+#endif
+
 // painting context platform object ref.
 class PaintingCtxPlatformRef {
  public:
@@ -121,6 +126,15 @@ class PaintingCtxPlatformRef {
       int32_t sign, const std::vector<float>& offsets) {
     return {};
   }
+
+#if ENABLE_CLAY_INSPECTOR
+  // Inspector queries run on the UI thread. An empty reply denotes an
+  // unsupported renderer; a supported renderer returns a JSON object.
+  virtual bool SetPaintOverlay(PaintOverlay, bool) { return false; }
+  virtual std::string QueryCompositing(CompositingQuery, uint64_t) {
+    return {};
+  }
+#endif
 };
 
 struct PaintingCtxPlatformImplConfig {

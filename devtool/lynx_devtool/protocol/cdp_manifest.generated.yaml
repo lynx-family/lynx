@@ -150,6 +150,23 @@ domains:
         origin: lynx-extension
         since: '4.1'
         source: devtool/lynx_devtool/agent/domain_agent/inspector_component_agent.cc
+  - name: Compositing
+    origin: lynx-extension
+    scope: instance
+    route: native
+    methods:
+      - name: captureScene
+        origin: lynx-extension
+        since: '4.6'
+        source: devtool/lynx_devtool/agent/domain_agent/inspector_compositing_agent.cc
+      - name: getFrame
+        origin: lynx-extension
+        since: '4.6'
+        source: devtool/lynx_devtool/agent/domain_agent/inspector_compositing_agent.cc
+      - name: replayLayer
+        origin: lynx-extension
+        since: '4.6'
+        source: devtool/lynx_devtool/agent/domain_agent/inspector_compositing_agent.cc
   - name: DOM
     origin: standard
     scope: instance
@@ -654,6 +671,10 @@ domains:
     scope: instance
     route: native
     methods:
+      - name: disable
+        origin: standard
+        since: '4.6'
+        source: devtool/lynx_devtool/agent/domain_agent/inspector_overlay_agent_ng.cc
       - name: hideHighlight
         origin: standard
         since: '4.1'
@@ -661,6 +682,14 @@ domains:
       - name: highlightNode
         origin: standard
         since: '4.1'
+        source: devtool/lynx_devtool/agent/domain_agent/inspector_overlay_agent_ng.cc
+      - name: setShowDebugBorders
+        origin: standard
+        since: '4.6'
+        source: devtool/lynx_devtool/agent/domain_agent/inspector_overlay_agent_ng.cc
+      - name: setShowPaintRects
+        origin: standard
+        since: '4.6'
         source: devtool/lynx_devtool/agent/domain_agent/inspector_overlay_agent_ng.cc
   - name: Page
     origin: standard

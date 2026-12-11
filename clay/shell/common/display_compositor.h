@@ -39,12 +39,18 @@ class DisplayCompositor {
   // Read pixels from the retained scene without publishing a display frame.
   ScreenshotData Screenshot(uint32_t background_color);
 
+#if ENABLE_CLAY_INSPECTOR
+  // Replay prepared display entries on the raster thread without presenting.
+  bool PaintRetainedScene(GrCanvas* canvas) const;
+  const DisplayScene* retained_scene() const { return scene_.get(); }
+#endif
+
   // Call with the render context current when invalidating a page or surface.
   void Clear();
   bool CanPresentImage(int64_t image_id) const;
 
  private:
-  bool Submit(const SurfaceFrame::SubmitInfo& submit_info,
+  bool Submit(DisplayScene* scene, const SurfaceFrame::SubmitInfo& submit_info,
               std::unique_ptr<CompositorState> compositor_state,
               const fml::RefPtr<SharedImageBacking>& backing = nullptr,
               GrImagePtr image = nullptr);

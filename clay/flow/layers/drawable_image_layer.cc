@@ -76,6 +76,8 @@ void DrawableImageLayer::Paint(PaintContext& context) const {
   TRACE_EVENT("clay", "DrawableImageLayer::Paint");
   FML_DCHECK(needs_painting(context));
 
+#if !(ENABLE_CLAY_INSPECTOR && defined(ENABLE_SKITY) && \
+      defined(ENABLE_SKITY_CODEC))
   std::shared_ptr<DrawableImage> image =
       context.drawable_image_registry
           ? context.drawable_image_registry->GetDrawableImage(image_id_)
@@ -84,6 +86,7 @@ void DrawableImageLayer::Paint(PaintContext& context) const {
     TRACE_EVENT_INSTANT("clay", "null image");
     return;
   }
+#endif
 
   clay::GrPaint sk_paint;
   clay::Paint clay_paint;
@@ -108,7 +111,15 @@ void DrawableImageLayer::Paint(PaintContext& context) const {
       converter.ConvertTo<clay::kPixelTypePhysical>(paint_bounds().Top()),
       converter.ConvertTo<clay::kPixelTypePhysical>(paint_bounds().Right()),
       converter.ConvertTo<clay::kPixelTypePhysical>(paint_bounds().Bottom()));
+#if ENABLE_CLAY_INSPECTOR && defined(ENABLE_SKITY) && \
+    defined(ENABLE_SKITY_CODEC)
+  if (context.drawable_image_registry)
+    context.drawable_image_registry->PaintLayer(unique_id(), image_id_, ctx,
+                                                physical_bounds, freeze_,
+                                                ToSk(sampling_), fit_mode_);
+#else
   image->Paint(ctx, physical_bounds, freeze_, ToSk(sampling_), fit_mode_);
+#endif
 }
 
 DrawableImageLayer::DisplayPaint DrawableImageLayer::CaptureDisplayPaint(
@@ -126,17 +137,31 @@ DrawableImageLayer::DisplayPaint DrawableImageLayer::CaptureDisplayPaint(
       converter.ConvertTo<kPixelTypePhysical>(paint_bounds().Right()),
       converter.ConvertTo<kPixelTypePhysical>(paint_bounds().Bottom()));
   return [registry = context.drawable_image_registry, root_transform, state,
+#if ENABLE_CLAY_INSPECTOR && defined(ENABLE_SKITY) && \
+    defined(ENABLE_SKITY_CODEC)
+          layer_id = unique_id(),
+#endif
           paint, clay_paint, scale, bounds, id = image_id_, freeze = freeze_,
           sampling = sampling_,
           fit = fit_mode_](GrCanvas* canvas, GrContext* gpu) {
+#if !(ENABLE_CLAY_INSPECTOR && defined(ENABLE_SKITY) && \
+      defined(ENABLE_SKITY_CODEC))
     auto image = registry ? registry->GetDrawableImage(id) : nullptr;
     if (!image) return;
+#endif
     GrAutoCanvasRestore restore(canvas, true);
     CANVAS_CONCAT(canvas, root_transform);
     state(canvas);
     CANVAS_SCALE(canvas, scale, scale);
     DrawableImage::PaintContext ctx{canvas, gpu, &paint, &clay_paint};
+#if ENABLE_CLAY_INSPECTOR && defined(ENABLE_SKITY) && \
+    defined(ENABLE_SKITY_CODEC)
+    if (registry)
+      registry->PaintLayer(layer_id, id, ctx, bounds, freeze, ToSk(sampling),
+                           fit);
+#else
     image->Paint(ctx, bounds, freeze, ToSk(sampling), fit);
+#endif
   };
 }
 

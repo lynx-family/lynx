@@ -88,6 +88,12 @@ source_set("lynx_adaptor") {
     "value_converter.h",
     "video_engine_tag_priority.h",
   ]
+  if (enable_clay_inspector) {
+    sources += [
+      "compositing_frame_request.h",
+      "compositing_inspector.cc",
+    ]
+  }
   if (enable_clay_ui_tree) {
     sources += [
       "../shell/common/devtool/ui_tree_helper.cc",

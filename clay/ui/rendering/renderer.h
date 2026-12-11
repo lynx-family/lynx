@@ -6,6 +6,7 @@
 #define CLAY_UI_RENDERING_RENDERER_H_
 
 #include <list>
+#include <memory>
 #include <unordered_set>
 
 #include "clay/gfx/pixel_helper.h"
@@ -70,7 +71,19 @@ class Renderer : public PixelHelper<kPixelTypeClay> {
 
   void RemoveDirtyNode(RenderObject* node);
 
-  bool HasDirtyNodes() const { return !nodes_needing_paint_.empty(); }
+  bool HasDirtyNodes() const {
+#if ENABLE_CLAY_INSPECTOR
+    if (paint_flash_frame_pending_) return true;
+#endif
+    return !nodes_needing_paint_.empty();
+  }
+
+#if ENABLE_CLAY_INSPECTOR
+  void SetShowPaintRects(bool enabled);
+  bool ShowPaintRects() const { return paint_flashes_ != nullptr; }
+  void FlashRecordedPicture(PendingContainerLayer* parent,
+                            const skity::Rect& bounds);
+#endif
 
   RendererClient* renderer_client() const { return client_; }
 
@@ -88,6 +101,12 @@ class Renderer : public PixelHelper<kPixelTypeClay> {
   std::list<RenderObject*> nodes_needing_paint_;
   std::list<RenderObject*> overlay_children_;
   Size frame_size_;
+#if ENABLE_CLAY_INSPECTOR
+  struct PaintFlashes;
+  std::unique_ptr<PaintFlashes> paint_flashes_;
+  bool paint_flash_frame_pending_ = false;
+  void AdvancePaintFlashes();
+#endif
 };
 
 }  // namespace clay

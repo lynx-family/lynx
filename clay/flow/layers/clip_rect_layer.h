@@ -17,14 +17,19 @@ namespace clay {
 class ClipRectLayer : public ClipShapeLayer<skity::Rect> {
  public:
   ClipRectLayer(const skity::Rect& clip_rect, Clip clip_behavior);
+#if ENABLE_CLAY_INSPECTOR
+  const skity::Rect& inspector_clip() const { return clip_shape(); }
+#endif
 
  protected:
   const skity::Rect& clip_shape_bounds() const override;
 
   void ApplyClip(LayerStateStack::MutatorContext& mutator) const override;
 
-#ifndef NDEBUG
+#if !defined(NDEBUG) || ENABLE_CLAY_INSPECTOR
   std::string DebugName() const override { return "ClipRectLayer"; }
+#endif
+#ifndef NDEBUG
   std::string ToString() const override;
 #endif
 

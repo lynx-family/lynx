@@ -12,6 +12,9 @@
 #include "devtool/lynx_devtool/agent/domain_agent/inspector_animation_agent.h"
 #include "devtool/lynx_devtool/agent/domain_agent/inspector_bts_coverage_agent.h"
 #include "devtool/lynx_devtool/agent/domain_agent/inspector_component_agent.h"
+#if ENABLE_CLAY_INSPECTOR
+#include "devtool/lynx_devtool/agent/domain_agent/inspector_compositing_agent.h"
+#endif
 #include "devtool/lynx_devtool/agent/domain_agent/inspector_css_agent_ng.h"
 #include "devtool/lynx_devtool/agent/domain_agent/inspector_debugger_agent.h"
 #include "devtool/lynx_devtool/agent/domain_agent/inspector_dom_agent_ng.h"
@@ -117,6 +120,13 @@ LynxDevToolNG::LynxDevToolNG(bool debuggable)
 }
 
 LynxDevToolNG::~LynxDevToolNG() { devtool_mediator_->Destroy(); }
+
+#if ENABLE_CLAY_INSPECTOR
+void LynxDevToolNG::Detach() {
+  AbstractDevTool::Detach();
+  devtool_mediator_->EndCompositingInspection();
+}
+#endif
 
 int32_t LynxDevToolNG::Attach(const std::string& url) {
   int32_t session_id = AbstractDevTool::Attach(url);
@@ -225,6 +235,11 @@ void LynxDevToolNG::RegisterInstanceDomainAgents() {
   RegisterAgent("Profiler",
                 std::make_unique<InspectorProfilerAgent>(devtool_mediator_));
   RegisterAgent("Component", std::make_unique<InspectorComponentAgent>());
+#if ENABLE_CLAY_INSPECTOR
+  RegisterAgent("Compositing",
+                std::make_unique<InspectorCompositingAgent>(devtool_mediator_));
+#endif
+
   RegisterAgent("LayerTree",
                 std::make_unique<InspectorLayerTreeAgentNG>(devtool_mediator_));
   RegisterAgent("Animation",
@@ -304,6 +319,12 @@ void LynxDevToolNG::RegisterInstanceDomainAgents(
                   std::make_unique<InspectorProfilerAgent>(devtool_mediator_));
   } else if (!domain_key.compare(domain_key_prefix + "component")) {
     RegisterAgent("Component", std::make_unique<InspectorComponentAgent>());
+#if ENABLE_CLAY_INSPECTOR
+  } else if (!domain_key.compare(domain_key_prefix + "compositing")) {
+    RegisterAgent("Compositing", std::make_unique<InspectorCompositingAgent>(
+                                     devtool_mediator_));
+#endif
+
   } else if (!domain_key.compare(domain_key_prefix + "layertree")) {
     RegisterAgent("LayerTree", std::make_unique<InspectorLayerTreeAgentNG>(
                                    devtool_mediator_));

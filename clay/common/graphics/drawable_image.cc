@@ -37,6 +37,38 @@ DrawableImage::~DrawableImage() = default;
 
 DrawableImageRegistry::DrawableImageRegistry() = default;
 
+#if ENABLE_CLAY_INSPECTOR && defined(ENABLE_SKITY) && \
+    defined(ENABLE_SKITY_CODEC)
+void DrawableImageRegistry::PaintLayer(uint64_t layer, int64_t image_id,
+                                       DrawableImage::PaintContext& ctx,
+                                       const skity::Rect& bounds, bool freeze,
+                                       const GrSamplingOptions& sampling,
+                                       DrawableImage::FitMode fit) {
+  auto* frame = inspector_frame_;
+  if (frame && frame->replay) {
+    auto it = frame->layers.find(layer);
+    if (it == frame->layers.end() || !it->second) {
+      frame->unavailable = true;
+    } else {
+      it->second(ctx);
+    }
+    return;
+  }
+  auto image = GetDrawableImage(image_id);
+  if (frame) {
+    auto& source = frame->layers[layer];
+    source = {};
+    if (!image) {
+      source = [](auto&) {};  // No registered image in this submission.
+      return;
+    }
+    ctx.record = &source;
+  }
+  if (image) image->Paint(ctx, bounds, freeze, sampling, fit);
+  ctx.record = nullptr;
+}
+#endif
+
 void DrawableImageRegistry::RegisterDrawableImage(
     const std::shared_ptr<DrawableImage>& image) {
   if (!image) {
