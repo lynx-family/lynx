@@ -55,6 +55,9 @@ struct lynx_view_t {
   void* user_data = nullptr;
   std::string devtool_target_url;
   std::string webview2_fixed_runtime_path;
+#if defined(OS_HARMONY)
+  int64_t host_window_id = 0;
+#endif
 };
 
 #endif  // PLATFORM_EMBEDDER_LYNX_VIEW_PRIV_H_

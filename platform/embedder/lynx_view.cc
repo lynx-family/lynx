@@ -143,6 +143,9 @@ LYNX_EXTERN_C lynx_view_t* lynx_view_create(lynx_view_builder_t* builder,
       builder->GetWebView2FixedRuntimePath();
   view->webview2_fixed_runtime_path =
       webview_fixed_runtime_path ? webview_fixed_runtime_path : "";
+#if defined(OS_HARMONY)
+  view->host_window_id = builder->host_window_id;
+#endif
   // Construct ui renderer with builder.
   if (builder->ui_renderer_creator) {
     view->lynx_ui_renderer = builder->ui_renderer_creator(builder);
@@ -441,6 +444,12 @@ LYNX_EXTERN_C const char* lynx_view_get_webview2_fixed_runtime_path(
     lynx_view_t* view) {
   return view->webview2_fixed_runtime_path.c_str();
 }
+
+#if defined(OS_HARMONY)
+LYNX_EXTERN_C int64_t lynx_view_get_host_window_id(lynx_view_t* view) {
+  return view ? view->host_window_id : 0;
+}
+#endif
 
 LYNX_EXTERN_C void lynx_view_add_client(lynx_view_t* view,
                                         lynx_view_client_t* client) {

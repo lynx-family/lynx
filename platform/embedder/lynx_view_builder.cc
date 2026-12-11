@@ -115,6 +115,13 @@ LYNX_EXTERN_C void lynx_view_builder_set_webview2_fixed_runtime_path(
       webview2_fixed_runtime_path ? webview2_fixed_runtime_path : "";
 }
 
+#if defined(OS_HARMONY)
+LYNX_EXTERN_C void lynx_view_builder_set_host_window_id(
+    lynx_view_builder_t* builder, int64_t host_window_id) {
+  builder->host_window_id = host_window_id;
+}
+#endif
+
 LYNX_EXTERN_C void lynx_view_builder_set_lynx_group(
     lynx_view_builder_t* builder, lynx_group_t* group) {
   builder->group = group;

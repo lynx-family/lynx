@@ -94,6 +94,15 @@ LYNX_CAPI_EXPORT void lynx_view_builder_set_icu_data_path(
 LYNX_CAPI_EXPORT void lynx_view_builder_set_webview2_fixed_runtime_path(
     lynx_view_builder_t*, const char* webview2_fixed_runtime_path);
 
+#if defined(OS_HARMONY) || defined(__OHOS_FAMILY__)
+// Associates an opaque Harmony host window ID with each view created from this
+// builder. Call before lynx_view_create with a non-null builder. Zero means no
+// host window identity was supplied. Changing the builder does not affect
+// existing views.
+LYNX_CAPI_EXPORT void lynx_view_builder_set_host_window_id(
+    lynx_view_builder_t*, int64_t host_window_id);
+#endif
+
 // Associates a Lynx group with the LynxView being built. This function allows
 // you to assign a specific Lynx group to the LynxView that is currently under
 // construction using the provided builder. The Lynx group can contain shared

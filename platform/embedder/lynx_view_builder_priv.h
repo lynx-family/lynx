@@ -82,6 +82,9 @@ struct lynx_view_builder_t {
   lynx_color_space_e color_space = kLynxColorSpaceSRGB;
   std::string icu_data_path;
   std::string webview2_fixed_runtime_path;
+#if defined(OS_HARMONY)
+  int64_t host_window_id = 0;
+#endif
   lynx_group_t* group = nullptr;
   NativeWindow parent = nullptr;
 #if defined(ENABLE_WINDOWLESS)
