@@ -9,6 +9,8 @@
 #include <arkui/native_type.h>
 #include <node_api.h>
 
+#include <cstdint>
+#include <optional>
 #include <string>
 
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/ui_view.h"
@@ -63,11 +65,13 @@ class UIOverlay : public UIBase {
   bool is_event_pass_through_{false};
   bool consume_event_self_{false};
   bool child_event_through_{false};
-  bool enable_level_unique_id_{false};
+  bool dialog_has_level_unique_id_{false};
   ArkUI_LevelMode harmony_level_mode_{ARKUI_LEVEL_MODE_OVERLAY};
+  std::optional<int32_t> explicit_level_unique_id_;
   ArkUI_NodeHandle stack_{nullptr};
   ArkUI_NativeDialog* native_dialog_{nullptr};
 
+  void CreateNativeDialog();
   void ShowDialog(bool is_show);
   void ApplyLevelUniqueId(ArkUI_NativeDialogAPI_2* dialog_api);
   void ApplyLevelMode();
