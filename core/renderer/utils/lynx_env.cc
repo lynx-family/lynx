@@ -619,6 +619,10 @@ bool LynxEnv::EnableLevelOrderTraversing() {
   return GetBoolEnv(Key::ENABLE_LEVEL_ORDER_TRAVERSING, false);
 }
 
+bool LynxEnv::EnableStarlightParallelMeasure() {
+  return GetBoolEnv(Key::ENABLE_STARLIGHT_PARALLEL_MEASURE, true);
+}
+
 bool LynxEnv::EnableHarmonyDrawBehind() {
   return GetBoolEnv(Key::ENABLE_HARMONY_DRAW_BEHIND, true);
 }
