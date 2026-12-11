@@ -177,8 +177,7 @@ void CSSParseToken::ParseStyleVariables(const rapidjson::Value& value) {
   }
   for (rapid_value::ConstMemberIterator itr = value.MemberBegin();
        itr != value.MemberEnd(); ++itr) {
-    style_variables_.insert_or_assign(itr->name.GetString(),
-                                      itr->value.GetString());
+    ParseStyleVariable(itr->name.GetString(), itr->value.GetString());
   }
 }
 
