@@ -5,6 +5,7 @@
 #ifndef CORE_RENDERER_CSS_STYLE_NODE_H_
 #define CORE_RENDERER_CSS_STYLE_NODE_H_
 
+#include <optional>
 #include <string>
 
 #include "base/include/value/base_string.h"
@@ -50,6 +51,9 @@ class StyleNode {
   virtual bool ContainsTagSelector(const std::string& selector) const = 0;
 
   virtual StyleSheetScope* ShadowStyleScope() const = 0;
+
+  virtual std::optional<std::string> SelectorAttributeValue(
+      const std::string& name) const = 0;
 };
 
 }  // namespace css

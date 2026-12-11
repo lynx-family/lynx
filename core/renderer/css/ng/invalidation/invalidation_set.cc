@@ -83,6 +83,8 @@ void InvalidationSet::Combine(const InvalidationSet& other) {
   }
 
   DCHECK(&other != this);
+  ExtendSiblingRange(other.MaxSiblings(),
+                     other.InvalidatesSiblingDescendants());
 
   if (other.InvalidatesSelf()) {
     SetInvalidatesSelf();

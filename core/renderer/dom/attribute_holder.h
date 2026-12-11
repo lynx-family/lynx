@@ -299,9 +299,27 @@ class AttributeHolder : public fml::RefCountedThreadSafeStorage,
   }
 
   void UpdateCSSInlineVariables(const base::String& key,
-                                const base::String& value) {
-    css_variables_->css_variables_from_js_.insert_or_assign(key, value);
+                                const base::String& value,
+                                bool important = false) {
+    auto& vars = *css_variables_;
+    if (important) {
+      vars.important_inline_variables_.insert(key);
+    } else {
+      vars.important_inline_variables_.erase(key);
+    }
+    vars.css_variables_from_js_.insert_or_assign(key, value);
   }
+
+  bool IsInlineVariableImportant(const base::String& key) const {
+    return css_variables_.has_value() &&
+           css_variables_->important_inline_variables_.count(key);
+  }
+  bool MatchedVariableOverridesInline(const base::String& key) const {
+    return css_variables_.has_value() &&
+           css_variables_->override_inline_variables_.count(key);
+  }
+  void UpdateVariableOverrides(base::LinearFlatSet<base::String> keys,
+                               CSSVariableMap* changed_css_vars);
 
   const CSSVariableMap& GetCSSInlineVariables() const {
     return css_variables_.has_value()
@@ -316,6 +334,7 @@ class AttributeHolder : public fml::RefCountedThreadSafeStorage,
     // changed_css_vars, and at the same time, set the values in
     // changed_css_vars to empty.
     if (css_variables_.has_value()) {
+      css_variables_->important_inline_variables_.clear();
       if (changed_css_vars) {
         *changed_css_vars = std::move(css_variables_->css_variables_from_js_);
       } else {
@@ -431,6 +450,8 @@ class AttributeHolder : public fml::RefCountedThreadSafeStorage,
   bool ContainsClassSelector(const std::string& selector) const override;
   bool ContainsTagSelector(const std::string& selector) const override;
   css::StyleSheetScope* ShadowStyleScope() const override;
+  std::optional<std::string> SelectorAttributeValue(
+      const std::string& name) const override;
   bool ContainsAttributeSelector(const std::string& selector) const;
   void SetElement(Element* element) { element_ = element; }
 
@@ -462,6 +483,9 @@ class AttributeHolder : public fml::RefCountedThreadSafeStorage,
     // this map will hold value like this:
     // `key: --bg-color value: red`
     CSSVariableMap css_variables_from_js_;
+    // Declaration priority is local; only the winning value is inherited.
+    base::LinearFlatSet<base::String> important_inline_variables_;
+    base::LinearFlatSet<base::String> override_inline_variables_;
 
     // css variable related on this node, such as:
     // `background-color: var(--bg-color)`

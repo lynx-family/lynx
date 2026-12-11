@@ -988,13 +988,6 @@ RENDERER_FUNCTION_CC(AdoptStyleSheet) {
     if (!sheet) RETURN_UNDEFINED();
   }
   manager->AdoptStyleSheet(std::move(sheet), host);
-  if (!host) {
-    auto root = manager->root();
-    if (root) {
-      root->ApplyFunctionRecursive(
-          [](auto element) { element->MarkStyleDirty(false); });
-    }
-  }
   RETURN_UNDEFINED();
 }
 

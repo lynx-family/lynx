@@ -34,6 +34,7 @@
 #ifndef CORE_RENDERER_CSS_NG_INVALIDATION_INVALIDATION_SET_H_
 #define CORE_RENDERER_CSS_NG_INVALIDATION_INVALIDATION_SET_H_
 
+#include <algorithm>
 #include <memory>
 #include <string>
 #include <unordered_set>
@@ -104,6 +105,13 @@ class InvalidationSet {
   bool WholeSubtreeInvalid() const { return whole_subtree_invalid_; }
   void SetInvalidatesSelf() { invalidates_self_ = true; }
   bool InvalidatesSelf() const { return invalidates_self_; }
+
+  void ExtendSiblingRange(unsigned distance, bool descendants) {
+    max_siblings_ = std::max(max_siblings_, distance);
+    sibling_descendants_ |= descendants;
+  }
+  unsigned MaxSiblings() const { return max_siblings_; }
+  bool InvalidatesSiblingDescendants() const { return sibling_descendants_; }
 
   bool IsEmpty() const { return HasEmptyBackings(); }
 
@@ -279,6 +287,8 @@ class InvalidationSet {
   Backing<BackingType::kTagNames> tag_names_;
 
   bool whole_subtree_invalid_{false};
+  bool sibling_descendants_{false};
+  unsigned max_siblings_{0};
   BackingFlags backing_flags_;
 
   unsigned type_ : 2;
@@ -310,6 +320,9 @@ using InvalidationSetVector = base::Vector<InvalidationSet*>;
 
 struct InvalidationLists {
   InvalidationSetVector descendants;
+  InvalidationSetVector siblings;
+
+  size_t size() const { return descendants.size() + siblings.size(); }
 };
 
 template <typename InvalidationSet::BackingType type>

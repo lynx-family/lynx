@@ -125,7 +125,7 @@ class TemplateBinaryWriter : public CSRElementBinaryWriter {
   bool EncodeCSSKeyframesToken(encoder::CSSKeyframesToken* token);
   bool EncodeCSSSheet(CSSSheet* sheet);
   bool EncodeCSSAttributes(const StyleMap& attrs);
-  bool EncodeCSSStyleVariables(const CSSVariableMap& style_variables);
+  bool EncodeCSSStyleVariables(const CSSParseToken& token);
   bool EncodeCSSKeyframesMap(const CSSKeyframesMap& keyframes);
   bool EncodeCSSKeyframesCustomProperty(
       const CustomPropertiesMap& custom_properties);

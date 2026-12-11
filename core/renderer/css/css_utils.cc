@@ -3,10 +3,13 @@
 // LICENSE file in the root directory of this source tree.
 #include "core/renderer/css/css_utils.h"
 
+#include <algorithm>
 #include <cmath>
 
 #include "base/include/string/string_utils.h"
 #include "base/include/vector.h"
+#include "core/renderer/css/css_property.h"
+#include "core/renderer/css/ng/parser/css_parser_token_stream.h"
 
 namespace lynx {
 namespace tasm {
@@ -214,11 +217,20 @@ bool ParseStyleDeclarationList(const char* content, uint32_t content_length,
     auto value_end = current;
 
     if (key_end < content_length && value_end <= content_length) {
-      const char* stripped_value_start;
-      uint32_t stripped_value_length;
-      bool important =
-          StripImportant(content + value_start, value_end - value_start,
-                         &stripped_value_start, &stripped_value_length);
+      const char* stripped_value_start = content + value_start;
+      uint32_t stripped_value_length = value_end - value_start;
+      bool important;
+      if (CSSProperty::IsCustomProperty(content + key_start,
+                                        key_end - key_start)) {
+        const std::string_view declaration(stripped_value_start,
+                                           stripped_value_length);
+        stripped_value_length = CustomPropertyValueLength(declaration);
+        important = stripped_value_length != declaration.size();
+      } else {
+        important =
+            StripImportant(stripped_value_start, stripped_value_length,
+                           &stripped_value_start, &stripped_value_length);
+      }
       consume_func(content + key_start, key_end - key_start,
                    stripped_value_start, stripped_value_length, important);
     }
@@ -253,6 +265,42 @@ ClassList SplitClasses(const char* content, size_t length) {
     i++;
   }
   return output;
+}
+
+size_t CustomPropertyValueLength(std::string_view declaration) {
+  if (declaration.find('!') == std::string_view::npos)
+    return declaration.size();
+
+  // Only two trailing top-level tokens, the '!' delimiter and an 'important'
+  // identifier, set priority. Quoted, nested or escaped bangs remain data.
+  css::CSSTokenizer tokenizer{std::string(declaration)};
+  css::CSSParserTokenStream stream(tokenizer);
+  size_t last_token_end = 0;
+  size_t end_before_bang = std::string_view::npos;
+  size_t important_value_end = std::string_view::npos;
+  stream.ConsumeWhitespace();
+  while (!stream.AtEnd()) {
+    const auto& token = stream.Peek();
+    const bool is_priority =
+        end_before_bang != std::string_view::npos &&
+        token.GetType() == css::kIdentToken &&
+        css::EqualIgnoringASCIICase(token.Value(), u"important");
+    important_value_end =
+        is_priority ? end_before_bang : std::string_view::npos;
+    const bool is_bang =
+        token.GetType() == css::kDelimiterToken && token.Delimiter() == '!';
+    end_before_bang = is_bang ? last_token_end : std::string_view::npos;
+    stream.UncheckedConsumeComponentValue();
+    last_token_end = stream.Offset();
+    stream.ConsumeWhitespace();
+  }
+  if (important_value_end == std::string_view::npos || !stream.Peek().IsEOF()) {
+    return declaration.size();
+  }
+  // Tokenizer offsets count UTF-16 code units; the callers slice UTF-8.
+  const auto value = stream.StringRangeAt(0, important_value_end);
+  return std::min(declaration.size(),
+                  css::ustring_helper::to_string(value).size());
 }
 
 bool StripImportant(const char* value, uint32_t value_length,
