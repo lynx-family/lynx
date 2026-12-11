@@ -10,6 +10,8 @@
 #include <string>
 #include <vector>
 
+#include "base/include/flex_optional.h"
+#include "core/renderer/css/text_attributes.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/lynx_context.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/shadow_node/base_text_shadow_node.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/shadow_node/shadow_node.h"
@@ -89,6 +91,9 @@ class TextShadowNode final : public BaseTextShadowNode,
   std::unique_ptr<ParagraphBuilderHarmony> paragraph_builder_;
   fml::RefPtr<ParagraphHarmony> paragraph_;
   std::optional<AutoFontSize> auto_font_size_;
+  base::flex_optional<AutoFontSizePresets> auto_font_size_presets_;
+  base::flex_optional<std::vector<starlight::AutoFontSizeLineRange>>
+      auto_font_size_line_ranges_;
   InlineTruncationShadowNode* inline_truncation_shadow_node_;
   int32_t origin_char_count_{0};
   int32_t ellipsis_count_{0};

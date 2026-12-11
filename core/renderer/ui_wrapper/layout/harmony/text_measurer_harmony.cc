@@ -673,10 +673,14 @@ std::optional<LayoutResult> TextMeasurerHarmony::MeasureInternal(
       resized->Layout(max_width);
       return resized;
     };
+    const auto& presets = attributes->auto_font_size_preset_sizes;
+    const auto& ranges = attributes->auto_font_size_line_ranges;
+    const harmony::AutoFontSizeRules rules{
+        presets ? &*presets : nullptr, ranges ? &*ranges : nullptr, density};
     const auto font_size = harmony::ResolveAutoFontSize(
-        sizes, text_element->computed_css_style()->GetFontSize() * density,
-        *paragraph, width * density, max_height, line_height,
-        layout_at_font_size);
+        sizes, rules,
+        text_element->computed_css_style()->GetFontSize() * density, *paragraph,
+        width * density, max_height, line_height, layout_at_font_size);
     if (font_size) {
       if (auto resized = layout_at_font_size(*font_size)) {
         paragraph = std::move(resized);

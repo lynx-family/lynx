@@ -11,8 +11,11 @@
 #include <limits>
 #include <optional>
 #include <utility>
+#include <vector>
 
 #include "base/include/float_comparison.h"
+#include "base/include/vector.h"
+#include "core/renderer/css/text_attributes.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/text/paragraph_harmony.h"
 
 namespace lynx {
@@ -23,6 +26,14 @@ struct AutoFontSize {
   float min_size;
   float max_size;
   float step;
+};
+
+using AutoFontSizePresets = base::InlineVector<float, 6>;
+
+struct AutoFontSizeRules {
+  const AutoFontSizePresets* presets;
+  const std::vector<starlight::AutoFontSizeLineRange>* line_ranges;
+  float density;
 };
 
 inline bool FitsAutoFontSize(ParagraphHarmony& paragraph, float max_width,
@@ -38,6 +49,7 @@ inline bool FitsAutoFontSize(ParagraphHarmony& paragraph, float max_width,
 
 template <typename Layout>
 std::optional<float> ResolveAutoFontSize(AutoFontSize options,
+                                         AutoFontSizeRules rules,
                                          float original_size,
                                          ParagraphHarmony& original,
                                          float max_width, float max_height,
@@ -49,6 +61,108 @@ std::optional<float> ResolveAutoFontSize(AutoFontSize options,
   if (base::FloatsLarger(line_height, max_height) &&
       !original.DidExceedMaxLines()) {
     return std::nullopt;
+  }
+
+  const auto fits = [&](ParagraphHarmony& paragraph) {
+    return FitsAutoFontSize(paragraph, max_width, max_height);
+  };
+
+  if ((rules.line_ranges && !rules.line_ranges->empty()) ||
+      (rules.presets && !rules.presets->empty())) {
+    const auto find_largest =
+        [&](int32_t first, int32_t last, const auto& size_at, float fallback,
+            uint32_t min_lines, uint32_t max_lines) -> std::optional<float> {
+      float result = fallback;
+      while (first <= last) {
+        const int32_t middle = first + (last - first) / 2;
+        const float size = size_at(middle);
+        auto trial = size == original_size ? nullptr : layout(size);
+        if (size != original_size && (!trial || !trial->GetRawStruct())) {
+          return std::nullopt;
+        }
+        auto& paragraph = trial ? *trial : original;
+        const uint32_t lines = paragraph.GetLineCount();
+        if (lines <= max_lines && fits(paragraph)) {
+          // Too few lines can become valid at a larger size.
+          if (lines >= min_lines) {
+            result = size;
+          }
+          first = middle + 1;
+        } else {
+          last = middle - 1;
+        }
+      }
+      return result == original_size ? std::nullopt
+                                     : std::optional<float>(result);
+    };
+
+    if (rules.line_ranges && !rules.line_ranges->empty()) {
+      const auto lines = original.GetLineCount();
+      const auto& ranges = *rules.line_ranges;
+      const auto range = std::find_if(
+          ranges.begin(), ranges.end(), [lines](const auto& entry) {
+            return lines >= static_cast<uint32_t>(entry.start_line) &&
+                   lines <= static_cast<uint32_t>(entry.end_line);
+          });
+      if (range == ranges.end()) {
+        return std::nullopt;
+      }
+      const float min = std::max(0.f, range->min_size * rules.density);
+      const float max = range->max_size * rules.density;
+      if (!std::isfinite(min) || !std::isfinite(max) || max <= 0.f) {
+        return std::nullopt;
+      }
+      // A single-size rule specifies an exact size even when it falls between
+      // two steps from the original size.
+      if (min == max) {
+        return find_largest(
+            0, 0, [min](int32_t) { return min; }, original_size,
+            range->start_line, range->end_line);
+      }
+      const double step = std::max(
+          std::isfinite(options.step) && options.step > 0.f ? options.step
+                                                            : 1.f,
+          std::max(original_size, max) * std::numeric_limits<float>::epsilon());
+      const auto size_at = [&](int32_t index) {
+        return static_cast<float>(original_size + index * step);
+      };
+      int32_t first = static_cast<int32_t>(
+          std::ceil((static_cast<double>(min) - original_size) / step));
+      int32_t last = static_cast<int32_t>(
+          std::floor((static_cast<double>(max) - original_size) / step));
+      // Native font sizes are rounded to float before measurement.
+      if (size_at(first - 1) >= min) {
+        --first;
+      }
+      if (size_at(first) <= 0.f) {
+        ++first;
+      }
+      if (size_at(last + 1) <= max) {
+        ++last;
+      }
+      return find_largest(first, last, size_at, original_size,
+                          range->start_line, range->end_line);
+    }
+
+    AutoFontSizePresets candidates;
+    for (const float preset : *rules.presets) {
+      const float size = preset * rules.density;
+      if (std::isfinite(size) && size > 0.f) {
+        candidates.push_back(size);
+      }
+    }
+    if (candidates.empty()) {
+      return std::nullopt;
+    }
+    std::sort(candidates.begin(), candidates.end());
+    // Preserve best-effort shrinking if none of the presets can fit.
+    const float fallback = fits(original)
+                               ? original_size
+                               : std::min(original_size, candidates.front());
+    return find_largest(
+        0, static_cast<int32_t>(candidates.size()) - 1,
+        [&](int32_t index) { return candidates[index]; }, fallback, 0,
+        std::numeric_limits<uint32_t>::max());
   }
 
   float min_size =
