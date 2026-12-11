@@ -13,9 +13,6 @@
 #include "base/include/value/table.h"
 #include "core/public/pipeline_option.h"
 #include "core/renderer/css/css_style_sheet_manager.h"
-#include "core/renderer/css/ng/parser/css_tokenizer.h"
-#include "core/renderer/css/ng/selector/css_parser_context.h"
-#include "core/renderer/css/ng/selector/css_selector_parser.h"
 #include "core/renderer/dom/element_manager.h"
 #include "core/renderer/events/gesture.h"
 #include "core/renderer/template_assembler.h"
@@ -25,6 +22,9 @@
 #include "core/runtime/lepus/bindings/renderer_functions.h"
 #include "core/runtime/lepusng/quick_context.h"
 #include "core/shell/runtime/mts/mts_runtime.h"
+#include "style/parser/css_tokenizer.h"
+#include "style/selector/css_parser_context.h"
+#include "style/selector/css_selector_parser.h"
 
 #undef protected
 #undef private

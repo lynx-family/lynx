@@ -7,8 +7,8 @@
 
 #include "benchmark/benchmark.h"
 #include "core/renderer/css/ng/invalidation/rule_invalidation_set.h"
-#include "core/renderer/css/ng/selector/lynx_css_selector_list.h"
 #include "core/renderer/css/ng/style/style_rule.h"
+#include "style/selector/lynx_css_selector_list.h"
 #include "testing/telemetry/styling/css/styling_benchmark_support.h"
 
 namespace lynx {

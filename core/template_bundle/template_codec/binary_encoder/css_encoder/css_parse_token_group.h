@@ -11,13 +11,13 @@
 #include <utility>
 #include <vector>
 
-#include "core/renderer/css/ng/parser/css_parser_token_range.h"
-#include "core/renderer/css/ng/parser/css_tokenizer.h"
-#include "core/renderer/css/ng/selector/css_parser_context.h"
-#include "core/renderer/css/ng/selector/css_selector_parser.h"
 #include "core/template_bundle/template_codec/binary_encoder/css_encoder/css_parser_token.h"
 #include "core/template_bundle/template_codec/binary_encoder/css_encoder/shared_css_fragment.h"
 #include "core/template_bundle/template_codec/compile_options.h"
+#include "style/parser/css_parser_token_range.h"
+#include "style/parser/css_tokenizer.h"
+#include "style/selector/css_parser_context.h"
+#include "style/selector/css_selector_parser.h"
 
 #define TYPE "type"
 #define STYLE_RULE "StyleRule"
@@ -130,25 +130,15 @@ class CSSParseTokenGroup {
             }
           } else {
             // the new css ng logic
-            css::CSSParserContext context;
-            css::CSSTokenizer tokenizer(selector);
-            const auto parser_tokens = tokenizer.TokenizeToEOF();
-            css::CSSParserTokenRange range(parser_tokens);
-            css::LynxCSSSelectorVector selector_vector =
-                css::CSSSelectorParser::ParseSelector(range, &context);
-            size_t flattened_size =
-                css::CSSSelectorParser::FlattenedSize(selector_vector);
-            if (selector_vector.empty() || flattened_size == 0) {
+            auto selector_list = css::CSSSelectorParser::Compile(
+                selector, css::CSSParserContext::Lynx());
+            if (!selector_list.IsValid()) {
               ReportSelectorParseFailed(selector);
               return;
             }
             selector_tuple_.selector_key = selector;
-            selector_tuple_.flattened_size = flattened_size;
-            selector_tuple_.selector_arr =
-                std::make_unique<css::LynxCSSSelector[]>(flattened_size);
-            css::CSSSelectorParser::AdoptSelectorVector(
-                selector_vector, selector_tuple_.selector_arr.get(),
-                flattened_size);
+            selector_tuple_.flattened_size = selector_list.FlattenedSize();
+            selector_tuple_.selector_arr = selector_list.ReleaseSelectorArray();
 
             fml::RefPtr<CSSParseToken> token = fml::AdoptRef(
                 new encoder::CSSParseToken(css_style, selector, path,

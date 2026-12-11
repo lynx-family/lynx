@@ -13,7 +13,7 @@
 #include <utility>
 
 #include "base/include/fml/memory/ref_counted.h"
-#include "core/renderer/css/ng/selector/lynx_css_selector_list.h"
+#include "style/selector/lynx_css_selector_list.h"
 
 namespace lynx {
 
@@ -25,31 +25,41 @@ namespace css {
 
 class StyleRule : public fml::RefCountedThreadSafeStorage {
  public:
+  StyleRule(LynxCSSSelectorList selector_list,
+            fml::RefPtr<tasm::CSSParseToken> token)
+      : selector_list_(std::move(selector_list)), token_(std::move(token)) {}
+
+  StyleRule(LynxCSSSelectorList selector_list,
+            fml::RefPtr<tasm::CSSParseToken> token, uint32_t position)
+      : selector_list_(std::move(selector_list)),
+        token_(std::move(token)),
+        position_(position) {}
+
   StyleRule(std::unique_ptr<LynxCSSSelector[]> selector_array,
             fml::RefPtr<tasm::CSSParseToken> token)
-      : selector_array_(std::move(selector_array)), token_(std::move(token)) {}
+      : selector_list_(std::move(selector_array)), token_(std::move(token)) {}
 
   StyleRule(std::unique_ptr<LynxCSSSelector[]> selector_array,
             fml::RefPtr<tasm::CSSParseToken> token, uint32_t position)
-      : selector_array_(std::move(selector_array)),
+      : selector_list_(std::move(selector_array)),
         token_(std::move(token)),
         position_(position) {}
 
   void ReleaseSelf() const override { delete this; }
 
   unsigned IndexOfNextSelectorAfter(size_t index) const {
-    const LynxCSSSelector& current = SelectorAt(index);
-    const LynxCSSSelector* next = LynxCSSSelectorList::Next(current);
-    if (!next) return UINT_MAX;
-    return SelectorIndex(*next);
+    return selector_list_.IndexOfNextSelectorAfter(index);
   }
 
-  const LynxCSSSelector* FirstSelector() const { return selector_array_.get(); }
+  const LynxCSSSelectorList& SelectorList() const { return selector_list_; }
+  const LynxCSSSelector* FirstSelector() const {
+    return selector_list_.First();
+  }
   const LynxCSSSelector& SelectorAt(size_t index) const {
-    return selector_array_[index];
+    return selector_list_.SelectorAt(index);
   }
   unsigned SelectorIndex(const LynxCSSSelector& selector) const {
-    return static_cast<unsigned>(&selector - FirstSelector());
+    return selector_list_.SelectorIndex(selector);
   }
 
   const auto& Token() { return token_; }
@@ -58,7 +68,7 @@ class StyleRule : public fml::RefCountedThreadSafeStorage {
   uint32_t Position() const { return position_; }
 
  private:
-  std::unique_ptr<LynxCSSSelector[]> selector_array_;
+  LynxCSSSelectorList selector_list_;
   fml::RefPtr<tasm::CSSParseToken> token_;
   uint32_t position_ = 0;
 };

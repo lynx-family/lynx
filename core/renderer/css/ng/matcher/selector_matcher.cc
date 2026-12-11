@@ -8,8 +8,8 @@
 
 #include "base/include/auto_reset.h"
 #include "base/include/string/string_utils.h"
-#include "core/renderer/css/ng/css_ng_utils.h"
-#include "core/renderer/css/ng/selector/lynx_css_selector_list.h"
+#include "style/css_utils.h"
+#include "style/selector/lynx_css_selector_list.h"
 
 namespace lynx {
 namespace css {

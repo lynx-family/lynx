@@ -380,5 +380,11 @@ targets({
         "owners":["dangyingkai", "nihao.royal"],
         "coverage": True,
         "enable_parallel": True,
+    },
+    "style_selector_unittests_exec": {
+        "cwd": ".",
+        "owners":["renzhongyue"],
+        "coverage": True,
+        "enable_parallel": True,
     }
 })

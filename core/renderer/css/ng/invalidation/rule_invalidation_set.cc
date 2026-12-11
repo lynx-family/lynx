@@ -7,9 +7,9 @@
 #include <algorithm>
 #include <utility>
 
-#include "core/renderer/css/ng/css_ng_utils.h"
-#include "core/renderer/css/ng/selector/lynx_css_selector.h"
-#include "core/renderer/css/ng/selector/lynx_css_selector_list.h"
+#include "style/css_utils.h"
+#include "style/selector/lynx_css_selector.h"
+#include "style/selector/lynx_css_selector_list.h"
 
 namespace lynx {
 namespace css {

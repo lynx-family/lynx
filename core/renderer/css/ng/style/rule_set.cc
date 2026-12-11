@@ -11,13 +11,13 @@
 #include <vector>
 
 #include "core/renderer/css/css_property.h"
-#include "core/renderer/css/ng/css_ng_utils.h"
 #include "core/renderer/css/ng/invalidation/rule_invalidation_set.h"
 #include "core/renderer/css/ng/matcher/selector_matcher.h"
 #include "core/renderer/css/ng/media_query/media_query_evaluator.h"
 #include "core/renderer/css/ng/media_query/media_query_set.h"
 #include "core/renderer/css/ng/style/condition_rule.h"
 #include "core/renderer/css/shared_css_fragment.h"
+#include "style/css_utils.h"
 
 namespace lynx {
 namespace css {

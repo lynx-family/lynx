@@ -22,12 +22,8 @@
 
 #include "core/renderer/css/css_fragment_decorator.h"
 #include "core/renderer/css/css_parser_token.h"
-#include "core/renderer/css/ng/parser/css_parser_token_range.h"
-#include "core/renderer/css/ng/parser/css_tokenizer.h"
 #include "core/renderer/css/ng/parser/media_query_parser.h"
 #include "core/renderer/css/ng/parser/supports_condition_parser.h"
-#include "core/renderer/css/ng/selector/css_parser_context.h"
-#include "core/renderer/css/ng/selector/css_selector_parser.h"
 #include "core/renderer/css/ng/style/condition_rule.h"
 #include "core/renderer/css/ng/style/style_rule.h"
 #include "core/renderer/css/shared_css_fragment.h"
@@ -54,6 +50,10 @@
 #include "devtool/lynx_devtool/element/element_inspector.h"
 #include "devtool/testing/mock/devtool_platform_facade_mock.h"
 #include "devtool/testing/mock/lynx_devtool_ng_mock.h"
+#include "style/parser/css_parser_token_range.h"
+#include "style/parser/css_tokenizer.h"
+#include "style/selector/css_parser_context.h"
+#include "style/selector/css_selector_parser.h"
 #include "third_party/googletest/googletest/include/gtest/gtest.h"
 #include "third_party/jsoncpp/include/json/value.h"
 

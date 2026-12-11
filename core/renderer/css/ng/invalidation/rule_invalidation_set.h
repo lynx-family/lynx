@@ -10,7 +10,7 @@
 
 #include "core/renderer/css/ng/invalidation/invalidation_set.h"
 #include "core/renderer/css/ng/invalidation/invalidation_set_feature.h"
-#include "core/renderer/css/ng/selector/lynx_css_selector.h"
+#include "style/selector/lynx_css_selector.h"
 
 namespace lynx {
 namespace css {

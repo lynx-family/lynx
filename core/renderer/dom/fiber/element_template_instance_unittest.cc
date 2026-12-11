@@ -22,9 +22,6 @@
 #include "core/event/touch_event.h"
 #include "core/public/pipeline_option.h"
 #include "core/renderer/css/css_style_sheet_manager.h"
-#include "core/renderer/css/ng/parser/css_tokenizer.h"
-#include "core/renderer/css/ng/selector/css_parser_context.h"
-#include "core/renderer/css/ng/selector/css_selector_parser.h"
 #include "core/renderer/dom/element.h"
 #include "core/renderer/dom/element_manager.h"
 #include "core/renderer/dom/fiber/list_element.h"
@@ -46,6 +43,9 @@
 #include "core/shell/runtime/mts/mts_runtime.h"
 #include "core/value_wrapper/value_impl_lepus.h"
 #include "core/value_wrapper/value_wrapper_utils.h"
+#include "style/parser/css_tokenizer.h"
+#include "style/selector/css_parser_context.h"
+#include "style/selector/css_selector_parser.h"
 #include "third_party/googletest/googletest/include/gtest/gtest.h"
 
 namespace lynx {

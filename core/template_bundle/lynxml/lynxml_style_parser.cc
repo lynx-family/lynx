@@ -17,15 +17,15 @@
 #include "base/include/string/string_utils.h"
 #include "core/renderer/css/css_property.h"
 #include "core/renderer/css/css_utils.h"
-#include "core/renderer/css/ng/css_ng_utils.h"
-#include "core/renderer/css/ng/parser/css_parser_token_stream.h"
-#include "core/renderer/css/ng/parser/css_tokenizer.h"
-#include "core/renderer/css/ng/selector/css_parser_context.h"
-#include "core/renderer/css/ng/selector/css_selector_parser.h"
-#include "core/renderer/css/ng/selector/lynx_css_selector_list.h"
 #include "core/renderer/css/ng/style/style_rule.h"
 #include "core/renderer/css/parser/css_parser_configs.h"
 #include "core/renderer/css/parser/css_string_parser.h"
+#include "style/css_utils.h"
+#include "style/parser/css_parser_token_stream.h"
+#include "style/parser/css_tokenizer.h"
+#include "style/selector/css_parser_context.h"
+#include "style/selector/css_selector_parser.h"
+#include "style/selector/lynx_css_selector_list.h"
 
 namespace lynx {
 namespace tasm {
@@ -111,20 +111,13 @@ class StyleParserImpl {
     if (stream.Peek().GetType() != css::kLeftBraceToken) {
       return ErrorAt(stream.LookAheadOffset(), "expected '{'");
     }
-    css::CSSParserContext context;
-    auto selector_vector =
-        css::CSSSelectorParser::ParseSelector(selector_tokens, &context);
-    const size_t flattened_size =
-        css::CSSSelectorParser::FlattenedSize(selector_vector);
-    if (selector_vector.empty() || flattened_size == 0) {
+    auto selector_list = css::CSSSelectorParser::Compile(
+        selector_tokens, css::CSSParserContext::Lynx());
+    if (!selector_list.IsValid()) {
       return ErrorAt(selector_offset, "invalid selector syntax");
     }
-    auto selector_array =
-        std::make_unique<css::LynxCSSSelector[]>(flattened_size);
-    css::CSSSelectorParser::AdoptSelectorVector(
-        selector_vector, selector_array.get(), flattened_size);
-    for (size_t i = 0; i < flattened_size; ++i) {
-      if (HasTouchPseudo(selector_array[i])) {
+    for (size_t i = 0; i < selector_list.FlattenedSize(); ++i) {
+      if (HasTouchPseudo(selector_list.SelectorAt(i))) {
         fragment_->MarkHasTouchPseudoToken();
         break;
       }
@@ -142,7 +135,7 @@ class StyleParserImpl {
       }
     }
 
-    AddRule(std::move(selector_array), std::move(attributes),
+    AddRule(std::move(selector_list), std::move(attributes),
             std::move(important_attributes), std::move(style_variables));
     return std::nullopt;
   }
@@ -321,15 +314,15 @@ class StyleParserImpl {
     return std::nullopt;
   }
 
-  void AddRule(std::unique_ptr<css::LynxCSSSelector[]> selector_array,
-               RawStyleMap attributes, RawStyleMap important_attributes,
+  void AddRule(css::LynxCSSSelectorList selector_list, RawStyleMap attributes,
+               RawStyleMap important_attributes,
                CSSVariableMap style_variables) {
     auto token = fml::MakeRefCounted<CSSParseToken>(parser_configs_);
     token->raw_attributes() = std::move(attributes);
     token->raw_important_attributes() = std::move(important_attributes);
     token->SetStyleVariables(std::move(style_variables));
     fragment_->AddStyleRule(fml::MakeRefCounted<css::StyleRule>(
-        std::move(selector_array), std::move(token)));
+        std::move(selector_list), std::move(token)));
   }
 
   // Keep diagnostic formatting shared by all validation paths.

@@ -7,8 +7,8 @@
 
 #include <limits>
 
-#include "core/renderer/css/ng/selector/lynx_css_selector.h"
 #include "core/renderer/css/style_node.h"
+#include "style/selector/lynx_css_selector.h"
 
 namespace lynx {
 namespace css {

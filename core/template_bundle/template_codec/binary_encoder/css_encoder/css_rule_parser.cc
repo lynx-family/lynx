@@ -10,22 +10,22 @@
 
 #include "base/include/log/logging.h"
 #include "base/include/value/array.h"
-#include "core/renderer/css/ng/css_ng_utils.h"
 #include "core/renderer/css/ng/media_query/media_query_set.h"
-#include "core/renderer/css/ng/parser/css_parser_token_range.h"
-#include "core/renderer/css/ng/parser/css_parser_token_stream.h"
-#include "core/renderer/css/ng/parser/css_tokenizer.h"
 #include "core/renderer/css/ng/parser/font_face_parser.h"
 #include "core/renderer/css/ng/parser/media_query_parser.h"
 #include "core/renderer/css/ng/parser/supports_condition_parser.h"
-#include "core/renderer/css/ng/selector/css_parser_context.h"
-#include "core/renderer/css/ng/selector/css_selector_parser.h"
 #include "core/renderer/css/ng/supports/supports_condition.h"
 #include "core/template_bundle/template_codec/binary_encoder/css_encoder/css_font_face_token.h"
 #include "core/template_bundle/template_codec/binary_encoder/css_encoder/css_keyframes_token.h"
 #include "core/template_bundle/template_codec/binary_encoder/css_encoder/css_parse_token_group.h"
 #include "core/template_bundle/template_codec/binary_encoder/css_encoder/css_parser.h"
 #include "core/template_bundle/template_codec/binary_encoder/css_encoder/css_parser_token.h"
+#include "style/css_utils.h"
+#include "style/parser/css_parser_token_range.h"
+#include "style/parser/css_parser_token_stream.h"
+#include "style/parser/css_tokenizer.h"
+#include "style/selector/css_parser_context.h"
+#include "style/selector/css_selector_parser.h"
 
 namespace lynx {
 namespace tasm {
@@ -87,23 +87,16 @@ std::unique_ptr<encoder::LynxStyleRule> CSSRuleParser::ParseStyleRule(
   }
   std::string selector = selector_text["value"].GetString();
 
-  css::CSSParserContext context;
-  css::CSSTokenizer tokenizer(selector);
-  const auto parser_tokens = tokenizer.TokenizeToEOF();
-  css::CSSParserTokenRange range(parser_tokens);
-  css::LynxCSSSelectorVector selector_vector =
-      css::CSSSelectorParser::ParseSelector(range, &context);
-
-  flattened_size = css::CSSSelectorParser::FlattenedSize(selector_vector);
-  if (flattened_size == 0) {
+  auto selector_list =
+      css::CSSSelectorParser::Compile(selector, css::CSSParserContext::Lynx());
+  flattened_size = selector_list.FlattenedSize();
+  if (!selector_list.IsValid()) {
     Diagnostic d{"selector", selector};
     CSSParser::ExtractLoc(selector_text, "loc", d.line, d.column);
     diagnostics_.emplace_back(d);
     return nullptr;
   }
-  selector_arr = std::make_unique<css::LynxCSSSelector[]>(flattened_size);
-  css::CSSSelectorParser::AdoptSelectorVector(
-      selector_vector, selector_arr.get(), flattened_size);
+  selector_arr = selector_list.ReleaseSelectorArray();
 
   if (!rule.HasMember(STYLE)) {
     return nullptr;

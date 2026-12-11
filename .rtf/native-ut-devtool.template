@@ -59,6 +59,7 @@ coverage({
         "core/runtime/*",
         "testing/*",
         "gfx/*",
+        "style/*",
     ],
     "type": "llvm",
 })

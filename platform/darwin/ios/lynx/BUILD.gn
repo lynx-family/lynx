@@ -36,7 +36,7 @@ podspec_target("lynx_podspec") {
                     "//")
     if (use_flatten_deps) {
       preserve_paths += [
-        "core/renderer/css/ng/parser/css_parser_token.h",
+        "style/parser/css_parser_token.h",
         "third_party/double-conversion/double-conversion/utils.h",
       ]
     }
@@ -848,7 +848,7 @@ subspec_target("amoeba") {
     # Avoid duplicate CocoaPods header outputs while keeping the excluded
     # implementation headers reachable from their source directories.
     pattern_exclude_files = [
-      "../../../../core/renderer/css/ng/parser/css_parser_token.h",
+      "../../../../style/parser/css_parser_token.h",
       "../../../../third_party/double-conversion/double-conversion/utils.h",
     ]
     pod_target_xcconfig = {
@@ -861,13 +861,15 @@ subspec_target("amoeba") {
     header_mappings_dir = "."
   }
 
-  sources =
-      [ "../../../../core/renderer/css/ng/selector/lynx_css_selector_impl.cc" ]
   deps = [
     "../../../../core/renderer/css",
     "../../../../core/renderer/css:css_keywords",
     "../../../../core/renderer/css:css_parser",
     "../../../../core/renderer/simple_styling",
+    "../../../../style:css_utils",
+    "../../../../style:selector",
+    "../../../../style:selector_ir",
+    "../../../../style:tokenizer",
   ]
   flatten_deps =
       [ "../../../../third_party/double-conversion:DoubleConversion" ]

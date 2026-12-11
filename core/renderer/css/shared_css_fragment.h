@@ -109,6 +109,8 @@ class SharedCSSFragment : public CSSFragment {
   void InitPseudoNotStyle() override;
   void FindSpecificMapAndAdd(const std::string& key,
                              const fml::RefPtr<CSSParseToken>& parse_token);
+  void AddStyleRule(css::LynxCSSSelectorList selector_list,
+                    fml::RefPtr<CSSParseToken> parse_token);
   void AddStyleRule(std::unique_ptr<css::LynxCSSSelector[]> selector_arr,
                     fml::RefPtr<CSSParseToken> parse_token);
   void AddStyleRule(fml::RefPtr<css::StyleRule> rule,

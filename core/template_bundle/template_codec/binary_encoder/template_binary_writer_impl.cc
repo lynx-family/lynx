@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "base/include/sorted_for_each.h"
+#include "core/renderer/css/ng/selector/lynx_css_selector_codec.h"
 #include "core/renderer/simple_styling/style_object.h"
 #include "core/renderer/utils/base/tasm_constants.h"
 #include "core/runtime/lepusng/quick_context.h"
@@ -353,7 +354,7 @@ bool TemplateBinaryWriter::EncodeCSSSelector(
   DCHECK(selector != nullptr);
   auto current = selector;
   while (current) {
-    auto value = current->ToLepus();
+    auto value = css::EncodeSelectorToLepus(*current);
     EncodeValue(&value);
     if (current->IsLastInTagHistory() && current->IsLastInSelectorList()) {
       break;
