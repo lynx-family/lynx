@@ -40,7 +40,7 @@ inline constexpr char kUIMemoryRefreshNotification[] = "lynx_ui_memory_refresh";
 // - lynxsdk_performance_entry_memory_v2: Q1/Q2 page observations.
 // - lynxsdk_memory_page_residency: Q3.1/Q3.3 fixed 10min lifecycle cohorts.
 // - lynxsdk_memory_page: Q3.2/Q4 periodic active-page samples.
-// - lynxsdk_memory_vm_stat: Q5.1/Q5.2, Q9.1, Q9.3-Q9.5, Q12 (all engines).
+// - lynxsdk_memory_vm_stat: Q5.1/Q5.2, Q9.1, Q9.3-Q9.6, Q12 (all engines).
 // - lynxsdk_memory_vm_quickjs: Q5.3/Q9.2/Q10 QuickJS-only data.
 // - lynxsdk_memory_page_residual: Q6 periodic positive-residual PPS samples.
 // - lynxsdk_memory_persistence: Q7.1 VM and Q7.3 active slot endpoints;
@@ -134,6 +134,12 @@ inline constexpr char kUIMemoryRefreshNotification[] = "lynx_ui_memory_refresh";
 //    Q9.5: filter by exact vm_page_key; group by vm_name and vm_runtime_type.
 //    Rank both by SUM(vm_total_page_count_weighted). One sampled historical
 //    binding represents V*N bindings at that snapshot, not PV or heap bytes.
+//    Q9.6: Android runtime_manager/v8 idle snapshots and used heap.
+//    A and B sum vm_selection_weight; C and D sum vm_heap_bytes_weighted;
+//    E sums vm_heap_selection_weight. Filter only B, D and E to
+//    vm_active_page_count=0; add vm_idle_ms>=600000 for 10min idle.
+//    B/A = idle VM-snapshot share; D/C = idle share of measured heap;
+//    D/E/1048576 = mean used heap in MiB per measurable idle VM-snapshot.
 // Q10 Which shared QuickJS VM names have high Unknown(0)/Common(1)/Overflow(2)?
 //    Use report_kind=sample.
 //    Group raw slot bytes by vm_name and compare P50/P90/P95/P99.

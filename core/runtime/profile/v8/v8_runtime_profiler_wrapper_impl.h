@@ -17,8 +17,6 @@ namespace profile {
 
 class V8RuntimeProfilerWrapperImpl : public V8RuntimeProfilerWrapper {
  public:
-  static std::shared_ptr<V8RuntimeProfilerWrapperImpl> GetInstance();
-
   V8RuntimeProfilerWrapperImpl();
   ~V8RuntimeProfilerWrapperImpl();
   void Initialize(std::shared_ptr<runtime::js::V8IsolateInstance> vm);
@@ -29,11 +27,10 @@ class V8RuntimeProfilerWrapperImpl : public V8RuntimeProfilerWrapper {
  private:
   void FlattenProfileNodes(std::vector<V8CpuProfileNode>&,
                            const v8::CpuProfileNode* profile_node);
-  std::weak_ptr<runtime::js::V8IsolateInstance> v8_isolate_;
-  v8::Local<v8::String> title_;
+  v8::Isolate* v8_isolate_;
+  v8::Eternal<v8::String> title_;
   v8::CpuProfiler* cpu_profiler_;
   uint32_t profiling_count_;
-  bool is_inited_;
 };
 
 }  // namespace profile

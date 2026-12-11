@@ -8,6 +8,7 @@
 #include <string>
 #include <tuple>
 #include <utility>
+#include <vector>
 
 #include "base/include/fml/synchronization/count_down_latch.h"
 #include "core/base/threading/task_runner_manufactor.h"
@@ -214,6 +215,30 @@ TEST(JSExecutionControlTest, CaptureCallbackCanTerminateExecution) {
   EXPECT_TRUE(terminated);
   EXPECT_TRUE(vm->terminate_called_);
   UnregisterOnJSRunner(group_name, vm.get());
+}
+
+TEST(JSExecutionControlTest, AbandonedInterruptCompletesAsVMDestroyed) {
+  class PendingVM : public FakeVMInstance {
+   public:
+    bool CaptureJavaScriptStack(
+        base::MoveOnlyClosure<void, std::string> callback) override {
+      pending = std::move(callback);
+      return true;
+    }
+    base::MoveOnlyClosure<void, std::string> pending;
+  };
+  const std::string group = "execution-control-abandoned";
+  auto vm = std::make_shared<PendingVM>();
+  RegisterOnJSRunner(group, vm);
+  std::vector<JSStackCaptureResult> results;
+  CaptureJavaScriptStack(group, [&](JSStackCaptureResult s, std::string) {
+    results.push_back(s);
+  });
+  EXPECT_TRUE(results.empty());
+  UnregisterOnJSRunner(group, vm.get());
+  vm.reset();
+  EXPECT_EQ(results, std::vector<JSStackCaptureResult>{
+                         JSStackCaptureResult::kVMDestroyed});
 }
 
 TEST(JSExecutionControlTest, ExpiredVMReportsDestroyed) {

@@ -39,14 +39,14 @@ void V8InspectorManagerImpl::InitInspector(
 
   static thread_local std::once_flag set_release_vm_callback;
   static thread_local std::once_flag set_release_ctx_callback;
-  std::call_once(set_release_vm_callback, [inspector_client =
-                                               inspector_client_] {
-    auto js_realm_manager_delegate =
-        JSExecutor::GetCurrentRealmManagerInstance()->GetRealmManagerDelegate();
-    js_realm_manager_delegate->SetReleaseVMCallback(
-        JSRuntimeType::v8,
-        [inspector_client]() { inspector_client->DestroyInspector(); });
-  });
+  std::call_once(
+      set_release_vm_callback, [inspector_client = inspector_client_] {
+        auto *manager = JSExecutor::GetCurrentRealmManagerInstance();
+        manager->KeepV8ForInspector();
+        manager->GetRealmManagerDelegate()->SetReleaseVMCallback(
+            JSRuntimeType::v8,
+            [inspector_client]() { inspector_client->DestroyInspector(); });
+      });
   if (group_id_ != devtool::kSingleGroupStr) {
     std::call_once(set_release_ctx_callback, [inspector_client =
                                                   inspector_client_] {

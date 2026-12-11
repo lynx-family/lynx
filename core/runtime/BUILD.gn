@@ -103,6 +103,9 @@ unittest_set("runtime_testset") {
     "js/jsi:jsi_unittests_testset",
     "js/jsi/quickjs:quickjs_unittests_testset",
   ]
+  if (is_mac) {
+    include_dirs = [ v8_headers_search_path ]
+  }
 }
 
 unittest_exec("runtime_tests_exec") {

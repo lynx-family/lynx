@@ -33,8 +33,7 @@ namespace {
 // the JS thread even while it is stuck, which is why capturing works during a
 // dead loop. Currently only the V8 engine supports this.
 void CaptureStackInterrupt(v8::Isolate* isolate, void* data) {
-  std::unique_ptr<base::MoveOnlyClosure<void, std::string>> callback(
-      static_cast<base::MoveOnlyClosure<void, std::string>*>(data));
+  auto callback = static_cast<V8IsolateInstance*>(data)->TakeStackCapture();
   v8::HandleScope scope(isolate);
   auto trace =
       v8::StackTrace::CurrentStackTrace(isolate, 64, v8::StackTrace::kDetailed);
@@ -48,7 +47,7 @@ void CaptureStackInterrupt(v8::Isolate* isolate, void* data) {
     stack.append(":").append(std::to_string(frame->GetLineNumber()));
     stack.append(":").append(std::to_string(frame->GetColumn())).append(")\n");
   }
-  (*callback)(std::move(stack));
+  callback(std::move(stack));
 }
 
 class FMLForegroundTaskRunner : public v8::TaskRunner {
@@ -219,6 +218,7 @@ V8IsolateInstanceImpl::V8IsolateInstanceImpl() = default;
 
 V8IsolateInstanceImpl::~V8IsolateInstanceImpl() {
   if (isolate_ != nullptr) {
+    profiler_.reset();
     GetV8Platform().DeactivateIsolate(isolate_);
     isolate_->Dispose();
     GetV8Platform().UnregisterIsolate(isolate_);
@@ -245,8 +245,8 @@ void V8IsolateInstanceImpl::InitIsolate(const char* arg, bool useSnapshot) {
     v8::V8::Initialize();
   });
   v8::Isolate::CreateParams create_params;
-  create_params.array_buffer_allocator =
-      v8::ArrayBuffer::Allocator::NewDefaultAllocator();
+  create_params.array_buffer_allocator_shared.reset(
+      v8::ArrayBuffer::Allocator::NewDefaultAllocator());
   isolate_ = v8::Isolate::New(create_params);
   auto* message_loop = fml::MessageLoop::IsInitializedForCurrentThread();
   if (message_loop != nullptr) {
@@ -263,9 +263,7 @@ v8::Isolate* V8IsolateInstanceImpl::Isolate() const { return isolate_; }
 bool V8IsolateInstanceImpl::CaptureJavaScriptStack(
     base::MoveOnlyClosure<void, std::string> callback) {
   if (isolate_ == nullptr || isolate_->IsDead()) return false;
-  isolate_->RequestInterrupt(
-      CaptureStackInterrupt,
-      new base::MoveOnlyClosure<void, std::string>(std::move(callback)));
+  RequestStackCapture(CaptureStackInterrupt, std::move(callback));
   return true;
 }
 

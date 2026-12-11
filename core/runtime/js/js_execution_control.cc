@@ -88,9 +88,18 @@ void UnregisterVMInstance(VMInstance* vm) {
 void CaptureJavaScriptStack(
     const std::string& js_group_thread_name,
     base::MoveOnlyClosure<void, JSStackCaptureResult, std::string> callback) {
-  auto completion = std::make_shared<
-      base::MoveOnlyClosure<void, JSStackCaptureResult, std::string>>(
-      std::move(callback));
+  struct Completion {
+    decltype(callback) reply;
+    void operator()(JSStackCaptureResult status, std::string stack) {
+      auto cb = std::move(reply);
+      cb(status, std::move(stack));
+    }
+    ~Completion() {
+      if (reply) reply(JSStackCaptureResult::kVMDestroyed, {});
+    }
+  };
+  auto completion = std::make_shared<Completion>();
+  completion->reply = std::move(callback);
   auto js_runner =
       base::TaskRunnerManufactor::GetJSRunner(js_group_thread_name);
   auto vm =
