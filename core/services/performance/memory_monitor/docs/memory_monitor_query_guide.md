@@ -133,8 +133,8 @@ scanning. Due instances are combined into one event per `page_key`.
 - `alive_page_count` includes instances whose exit is later than the fixed
   deadline, or that have not exited. Exit exactly at the deadline is not alive.
   A late poll changes delivery time, not the evaluation timestamp.
-- Active instances use the key saved at evaluation; exited instances use the
-  key saved at exit. Before first load, the URL fallback is used.
+- Active instances use the key available at evaluation; exited instances use
+  the key saved at exit. A global sample can resolve a key before first load.
 - These rows contain identity, key, threshold, and the two counts. They have no
   trigger, PSS, memory, or random-sample details.
   Counts are actual counts in selected processes, without page weights.
@@ -161,24 +161,34 @@ See the [global design](./memory_monitor_reporting_design.md), and the
 
 ### Page identity
 
-At the first `OnFirstLoadComplete`, the reporter calls
-`GetGenericInfoOrExtraParam(instance_id, "page_id")` once. A nonempty value other
-than `unknown` becomes `page_key`; otherwise use the URL fallback. The result is
-saved in `InstanceState` and later observations/destruction do not query host
-storage again.
+`page_key` uses the first nonempty host `page_id` other than `unknown`. Until
+then it uses [the normalized URL](../../memory_page_key.cc). The first lookup
+pins the fallback; if the URL itself was missing, the first nonempty fallback
+can still fill it. Multiple instances may share a key.
 
-`page_id` is a host input, not an output property owned by the monitor.
-Multiple instances can share a key.
+For memory event attribution, the reporter makes **at most three host lookups
+per instance, including the first lookup**, with at least 3 seconds between
+lookups. Earlier observations use the cached key without spending an attempt.
+Page observations can retry even if scheduled event delivery is disabled.
+Global timer draws can retry for a live page, VM page binding or module-cache
+creator. Multiple draws of the same instance in one snapshot use one lookup.
+Exit can use a remaining attempt after the same interval. The first valid ID
+stops lookups for monitoring attribution; after three misses the URL fallback
+remains, even if the host later supplies an ID. Trace metadata is independent.
 
-`InstanceState::SetUrl` preserves the original URL and updates the fallback only
-when that URL changes before identity resolution.
-[NormalizeMemoryPageUrl](../../memory_page_key.cc) returns the URL unchanged in
-this source tree. Host integrations may provide their own stable `page_id`.
-An exit before first load uses the saved fallback.
+Rows already emitted under the fallback stay there. Later rows and an
+unpublished early summary can use the host ID. The timer page row uses the
+keys cached before the draw for both `page_key` and its group statistics.
+IDs discovered by that draw or the VM/creator draws affect subsequent page
+rows. A peer whose ID is still missing can remain in a different group.
 
 A nonempty monitoring label takes precedence in `vm_name`. The fallback is the
 group ID for shared QuickJS/JSC or the RuntimeManager name for V8/JSVM.
-Page URL normalization does not apply to VM names. The page event's
+If the effective name consists entirely of ASCII digits (`0`–`9`), the VM
+events report `#number#`. For example, `0` and `0012` group together; `-1`
+and `feed_12` stay unchanged. Use `vm_name = "#number#"` to select this group.
+Each VM still contributes independently with its original sampling weight.
+Compare like SDK builds; older builds can report the digits instead. The page event's
 `bts_group_id` identifies a business group and can differ from `vm_name`; do
 not use it to match a Q7.1 VM name to pages.
 
@@ -1091,11 +1101,11 @@ Use the stable `vm_page_key` to find businesses. Do not require a recognized
 name format: an arbitrary substring can vary, and one name alone cannot
 establish which parts are random.
 
-`vm_name_bucket` is a deterministic hash of the entire effective `vm_name`
-into 64 integer buckets (0..63). The nonempty monitoring label takes precedence
-over the group/runtime name. Changes at any position participate in hashing.
-The same name always has the same bucket across processes; different names
-can collide. An empty name has no bucket.
+`vm_name_bucket` hashes the full effective name **before** numeric names are
+grouped into `#number#`. It has 64 buckets (0..63). A nonempty monitoring
+label takes precedence over the group/runtime name. Changes at any position
+participate in hashing. The same name always has the same bucket across
+processes; different names can collide. An empty name has no bucket.
 
 Use the following two queries in the standard event UI. They require field
 predicates, grouping, MIN/MAX/SUM, and arithmetic between aggregate results.
@@ -1136,7 +1146,7 @@ For illustration, the current hash gives these grouped results:
 | `coupon/detail` | 16 | 16 | 0 | No observed bucket variation |
 | `pay/index` | 27 | 27 | 0 | No observed bucket variation |
 
-**Step 2: inspect raw names for an exact candidate page.**
+**Step 2: inspect reported names for an exact candidate page.**
 
 Use [Q9.5](#q95-which-vm-names-have-served-a-given-page-key) with the same
 app/version/time and runtime conditions. Select, for example:
@@ -1158,8 +1168,9 @@ name groups. The resulting rows show actual names such as:
 
 Do not carry a bucket predicate into this query or restrict it to the minimum
 and maximum buckets: the intermediate name at bucket 26 is also relevant.
-The known page key supplies the business lookup; the returned raw names show
-the naming practice to investigate with that business. N limits the examples
+The known page key supplies the business lookup. A `#number#` group does not
+identify the original digits or prove that the SDK generated them. A literal
+host label of `#number#` also belongs to this group. N limits the examples
 shown, so they are not a complete inventory of associated names.
 
 Bucket numbers have no semantic meaning. They do not merge names from the

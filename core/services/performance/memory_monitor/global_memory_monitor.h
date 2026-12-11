@@ -54,14 +54,13 @@ struct InstanceState {
  public:
   void SetUrl(const std::string& url);
   const std::string& url() const { return url_; }
+  void SetPageKey(std::string key);
 
   // On-demand queries also work without monitoring. Never keep a page alive.
   std::weak_ptr<shell::LynxActor<shell::LynxEngine>> engine_actor;
   std::weak_ptr<shell::LynxActor<shell::BTSRuntime>> runtime_actor;
 
-  // Resolved once at first-load completion: nonempty host page_id other than
-  // "unknown", otherwise the platform-specific URL fallback. Before that,
-  // SetUrl updates the fallback; residency does not wait for resolution.
+  // The first lookup pins the URL fallback. A late host ID can replace it once.
   std::string page_key;
   // Page's business group, not necessarily the actual VM's name (V8/JSVM).
   std::string group_id;
@@ -74,7 +73,8 @@ struct InstanceState {
   // Reporter-thread-only observer, cleared before PerformanceController
   // teardown. Global snapshots use it to aggregate current producer records.
   MemoryMonitor* memory_monitor{nullptr};
-  bool page_key_resolved{false};
+  bool page_key_resolved{false};  // A valid host ID, not the URL fallback.
+  uint8_t page_key_queries{0};
 #if ENABLE_TRACE_PERFETTO
   bool page_metadata_trace_complete{false};
 #endif
@@ -100,6 +100,8 @@ struct InstanceState {
   // Monotonic times: page age uses creation, not the first-load sample anchor.
   int64_t created_at_ms{0};
   int64_t exited_at_ms{0};
+  // Reporter time of the last host lookup, shared by all attribution paths.
+  int64_t last_page_key_query_ms{0};
   ResidencyObservation* residency_observation{nullptr};
   // Total is duplicated explicitly for the public sampling contract. `usage`
   // retains the BTS component used in that same total, allowing exact dedup.
@@ -296,7 +298,9 @@ class GlobalMemoryMonitor {
   // Reporter-thread-only reads/updates. Missing shared VM returns SIZE_MAX:
   // use the standalone page BTS record. Zero alone does not prove validity.
   size_t GetInstanceBtsMemoryUsage(int32_t id);
+  // Includes retained state for exited pages.
   InstanceState* GetInstanceState(int32_t id);
+  InstanceState* GetAliveInstanceState(int32_t id);
   PageMemoryUsage UpdatePageMemory(int32_t id, PageMemoryUsage usage);
 
  private:
@@ -353,8 +357,10 @@ class GlobalMemoryMonitor {
       BtsVmState* only_vm = nullptr);
   void BindInstance(int32_t id, InstanceState& state,
                     runtime::js::VMInstance* previous);
-  // Pool attribution can resolve the key before the first page sample.
-  const InstanceState* ResolveInstancePageKey(int32_t id);
+  // Returns only live state. Failed lookups can retry at most every 3s.
+  InstanceState* ResolveInstancePageKey(int32_t id, bool allow_retry = false,
+                                        int64_t now_ms = MemoryNowMs(),
+                                        int64_t snapshot_ms = -1);
 #if ENABLE_TRACE_PERFETTO
   static void TracePageMetadata(int32_t id, InstanceState& state,
                                 const char* phase);

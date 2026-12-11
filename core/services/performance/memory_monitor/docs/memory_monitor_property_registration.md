@@ -44,7 +44,8 @@ this division on each row before taking the percentile.
 ## `lynxsdk_memory_page` - 14 properties
 
 Produced only for timer snapshots with at least one active page. One active
-instance is selected uniformly from N instances.
+instance is selected uniformly from N instances. Its key and group fields
+use the same cached page keys, before any selected instance retries its ID.
 
 | Property | Type | Description |
 | --- | --- | --- |
@@ -91,7 +92,7 @@ exists; also produced with residual fields only when a VM is destroyed.
 
 | Property | Type | Description |
 | --- | --- | --- |
-| `vm_name` | string | Selected all-engine VM name; present with VM area. |
+| `vm_name` | string | Selected VM's reported name; ASCII digit-only names report as `#number#`. Present with VM area. |
 | `vm_runtime_type` | string | Selected VM engine. |
 | `vm_attributed_heap_byte_ms` | double | Q7.1: heap endpoint area H x V x clipped interval. |
 | `leak_page_key` | string | Page key drawn independently by positive unreported residual integral. |
@@ -107,8 +108,8 @@ Produced only for timer snapshots with a uniform all-engine shared-VM sample.
 
 | Property | Type | Description |
 | --- | --- | --- |
-| `vm_name` | string | Effective VM name: nonempty monitoring label, otherwise group/runtime name; may be unstable. |
-| `vm_name_bucket` | int32 | Fixed whole-name hash bucket, 0..63, absent for an empty name. Use unweighted MIN/MAX per page for discovery; zero is valid. Not a naming template or randomness verdict. |
+| `vm_name` | string | Nonempty monitoring label, otherwise group/runtime name. An effective name consisting only of ASCII digits reports as `#number#`. |
+| `vm_name_bucket` | int32 | Hash of the full effective name before numeric normalization, 0..63, absent for an empty name. Use unweighted MIN/MAX per page for discovery; zero is valid. Not a naming template or randomness verdict. |
 | `vm_page_key` | string | One uniformly sampled historical binding's page key; copied through exit/rebind. Absent for no bindings or an empty sampled key; no redraw. |
 | `vm_runtime_type` | string | `quickjs`, `v8`, `jsvm`, or `jsc`. |
 | `vm_age_ms` | double | VM age at snapshot start. |
@@ -128,7 +129,7 @@ These fields have no heap, slot, active-page, or cache-creator gate. Only the
 selected VM's historical binding is represented; the key does not attribute
 that VM's heap or establish that all its pages belong to the same business.
 Discover page/runtime groups with `MAX(vm_name_bucket)-MIN(vm_name_bucket)>0`,
-then filter by the exact page key/runtime and group by raw `vm_name`.
+then filter by the exact page key/runtime and group by reported `vm_name`.
 The bucket is not a weight; do not multiply it by V or N.
 For direct lookups by [VM name](./memory_monitor_query_guide.md#q94-which-pages-have-used-a-given-vm-name)
 or [page key](./memory_monitor_query_guide.md#q95-which-vm-names-have-served-a-given-page-key),
@@ -176,7 +177,7 @@ uniform QuickJS-only draw. A first allocation failure produces a separate
 | Property | Type | Description |
 | --- | --- | --- |
 | `report_kind` | string | `sample` or `slot_overflow`. |
-| `vm_name` | string | Selected or triggering QuickJS VM name. |
+| `vm_name` | string | Selected or triggering QuickJS VM's reported name; ASCII digit-only names report as `#number#`. |
 | `vm_age_ms` | double | VM age at report collection. |
 | `vm_total_page_count` | double | Cumulative accepted bindings. |
 | `vm_slot_allocated_count` | double | Successful page-slot allocations. |
