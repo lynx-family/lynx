@@ -178,6 +178,26 @@ base::String GetRawTextContent(Element* element) {
   return it->second.String();
 }
 
+// Inline descendants require region layout even when they add no text run.
+int CountPlainTextRuns(Element* element, int count) {
+  for (auto* child = element->first_render_child(); child;
+       child = child->next_render_sibling()) {
+    if (child->is_raw_text()) {
+      count += !static_cast<RawTextElement*>(child)->content().empty();
+    } else if (child->GetTag().IsEqual(RawTextElement::kRawTextTag)) {
+      count += !GetRawTextContent(child).empty();
+    } else if (child->is_text() || IsInlineTextElement(child) ||
+               IsInlineTruncationElement(child) || child->is_image() ||
+               child->is_view()) {
+      return 2;
+    } else if (child->is_wrapper()) {
+      count = CountPlainTextRuns(child, count);
+    }
+    if (count > 1) return 2;
+  }
+  return count;
+}
+
 std::string DecodeTextContent(const base::String& text) {
   return base::UnicodeDecodeUtils::Decode(
       std::string_view(text.c_str(), text.length()));
@@ -503,6 +523,15 @@ void TextLayoutTextra::ApplyParagraphStyle(TextElement* text_element) {
   TextProps* text_props = text_element->text_props();
   auto* computed_css_style = text_element->computed_css_style();
   const auto& text_attributes = computed_css_style->GetTextAttributes();
+  if (text_attributes.has_value() &&
+      text_attributes->white_space == starlight::WhiteSpaceType::kNowrap &&
+      text_attributes->text_overflow == starlight::TextOverflowType::kClip &&
+      !text_element->HasTextSelection() &&
+      CountPlainTextRuns(text_element, !text_element->content().empty()) == 1) {
+    bool single_line = true;
+    paragraph_builder_->SetParagraphStyle(kTextPropSingleLineLayout,
+                                          &single_line, sizeof(single_line));
+  }
   if (text_props) {
     if (text_props->text_max_line) {
       auto text_max_line = *text_props->text_max_line;
