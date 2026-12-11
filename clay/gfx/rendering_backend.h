@@ -113,6 +113,10 @@ using GrContext = GrDirectContext;
 using GrContextPtr = sk_sp<GrDirectContext>;
 using GrCanvas = SkCanvas;
 using GrPaint = SkPaint;
+inline uint32_t GetGrPaintColor(const GrPaint& paint) {
+  return paint.getColor();
+}
+
 using GrSurface = SkSurface;
 using GrSurfacePtr = sk_sp<SkSurface>;
 using GrPath = SkPath;
@@ -415,6 +419,10 @@ using GrContext = skity::GPUContext;
 using GrContextPtr = std::shared_ptr<skity::GPUContext>;
 using GrCanvas = skity::Canvas;
 using GrPaint = skity::Paint;
+inline uint32_t GetGrPaintColor(const GrPaint& paint) {
+  return paint.GetColor();
+}
+
 using GrSurface = skity::GPUSurface;
 using GrSurfacePtr = std::shared_ptr<skity::GPUSurface>;
 using GrPath = skity::Path;

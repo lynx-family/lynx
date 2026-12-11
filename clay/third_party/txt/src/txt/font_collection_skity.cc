@@ -5,18 +5,22 @@
 #include "clay/third_party/txt/src/txt/font_collection_skity.h"
 
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <list>
 #include <memory>
 #include <set>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
 
 #include "base/trace/native/trace_event.h"
 #include "clay/fml/logging.h"
+#include <skity/text/font.hpp>
+#include "clay/third_party/txt/src/tttext/tttext_headers.h"
 #include "clay/third_party/txt/src/txt/platform.h"
 #include "clay/third_party/txt/src/txt/text_style.h"
 
@@ -85,41 +89,49 @@ void FontCollection::DisableFontFallback() {
 
 void FontCollection::ClearFontFamilyCache() {}
 
-tttext::FontmgrCollection FontCollection::GetIFontCollection(
-    const std::shared_ptr<DynamicFontManager>& dynamic_font_manager) {
-  tttext::FontmgrCollection collection(nullptr);
-
+FontCollection::TTFontCollection FontCollection::GetIFontCollection(
+    const std::shared_ptr<DynamicFontManager>& dynamic_font_manager) const {
   assert(default_font_manager_ != nullptr);
-  if (default_font_manager_ != nullptr) {
-#if OS_IOS
-    collection.SetDefaultFontManager(
-        std::make_shared<tttext::SkityFontManagerCoreText>());
-#else
-    collection.SetDefaultFontManager(
-        std::make_shared<tttext::SkityFontManager>());
-#endif
-  }
-  if (asset_font_manager_ != nullptr) {
-#if OS_IOS
-    collection.SetAssetFontManager(
-        std::make_shared<tttext::SkityFontManagerCoreText>(
-            asset_font_manager_));
-#else
-    collection.SetAssetFontManager(
-        std::make_shared<tttext::SkityFontManager>(asset_font_manager_));
-#endif
-  }
-  if (dynamic_font_manager != nullptr) {
-#if OS_IOS
-    collection.SetDynamicFontManager(
-        std::make_shared<tttext::SkityFontManagerCoreText>(
-            dynamic_font_manager));
-#else
-    collection.SetDynamicFontManager(
-        std::make_shared<tttext::SkityFontManager>(dynamic_font_manager));
-#endif
-  }
-  return collection;
+  return {default_font_manager_ ? skity::FontManager::RefDefault() : nullptr,
+          asset_font_manager_, dynamic_font_manager};
+}
+
+std::optional<textra_font_metrics_t> FontCollection::GetFontInfo(
+    const textra_style_t* style,
+    const std::shared_ptr<DynamicFontManager>& dynamic_font_manager) {
+  const auto fonts = GetIFontCollection(dynamic_font_manager);
+  return FindTTTextFontMetrics(
+      style,
+      [&](const char* family, float size,
+          const textra_font_style_t& style_descriptor)
+          -> std::optional<textra_font_metrics_t> {
+        textra_font_metrics_t result{};
+        result.struct_size = sizeof(result);
+        result.font_size = size;
+        const std::array<skity::FontManager*, 3> managers = {
+            fonts.dynamic_manager.get(), fonts.asset_manager.get(),
+            fonts.default_manager.get()};
+        const skity::FontStyle font_style(
+            style_descriptor.weight, static_cast<int>(style_descriptor.width),
+            static_cast<skity::FontStyle::Slant>(style_descriptor.slant));
+        for (auto* manager : managers) {
+          if (!manager)
+            continue;
+          auto face = std::string_view(family) == "sans-serif"
+                          ? manager->GetDefaultTypeface(font_style)
+                          : manager->MatchFamilyStyle(family, font_style);
+          if (!face)
+            continue;
+          skity::Font font(std::move(face), size);
+          font.SetHinting(skity::Font::FontHinting::kSlight);
+          skity::FontMetrics metrics{};
+          font.GetMetrics(&metrics);
+          result.ascent = metrics.ascent_;
+          result.descent = metrics.descent_;
+          return result;
+        }
+        return std::nullopt;
+      });
 }
 
 FontCollection::VariationFontFamilies FontCollection::GetVariationFontFamilies(
@@ -139,7 +151,7 @@ FontCollection::VariationFontFamilies FontCollection::GetVariationFontFamilies(
       if (!manager) {
         return std::shared_ptr<skity::Typeface>();
       }
-      if (family == tttext::FontmgrCollection::kDefaultFontFamily) {
+      if (family == "sans-serif") {
         return manager->GetDefaultTypeface(font_style);
       }
       return manager->MatchFamilyStyle(family.c_str(), font_style);

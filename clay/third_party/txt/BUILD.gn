@@ -152,9 +152,16 @@ source_set("txt") {
       "src/txt/asset_font_manager_skity.h",
       "src/txt/font_collection_skity.cc",
       "src/txt/font_collection_skity.h",
+      "src/txt/textra_skity_canvas.h",
+      "src/txt/textra_skity_font_source.h",
       "src/txt/typeface_font_asset_provider_skity.cc",
       "src/txt/typeface_font_asset_provider_skity.h",
     ]
+    if (is_ios) {
+      sources += [ "src/txt/textra_skity_coretext_ios.cc" ]
+    } else {
+      sources += [ "src/txt/textra_skity_coretext_stub.cc" ]
+    }
   } else {
     sources += [
       "src/txt/asset_font_manager_skia.cc",
@@ -277,6 +284,13 @@ source_set("txt") {
       "src/tttext/tttext_index_mapper.cc",
       "src/tttext/tttext_index_mapper.h",
     ]
+
+    if (!enable_skity) {
+      sources += [
+        "src/tttext/font_collection_tt_text_skia.cc",
+        "src/tttext/textra_skia_font_source.h",
+      ]
+    }
 
     include_dirs += [ "src/tttext/" ]
 
@@ -460,7 +474,7 @@ if (enable_unittests) {
         sources += [ "tests/font_variation_skity_unittests.cc" ]
         deps += [
           ":txt_fixtures",
-          "../../third_party/skity:skity_lib",
+          "//clay/third_party/skity:skity_lib",
         ]
       }
 

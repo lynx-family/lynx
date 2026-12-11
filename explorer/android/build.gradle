@@ -47,9 +47,29 @@ plugins {
 ext.pythonEnvScriptPath = "../../tools/env.sh"
 apply from: file("../../tools/android_tools/gradle/python_env.gradle")
 apply from: file("../../tools/android_tools/gradle/ndk.gradle")
+apply from: file("../../tools/android_tools/gradle/serval_markdown.gradle")
+
+ext.animaxPreviewVersion = "1.2.0-rc.2"
+ext.textraPreviewVersion = "0.3.2-SNAPSHOT"
 
 allprojects {
     repositories {
+        exclusiveContent {
+            forRepository {
+                ivy {
+                    url = uri("https://github.com/hfuttyh/animax/releases/download")
+                    patternLayout {
+                        artifact("v[revision]/[artifact]-[revision].[ext]")
+                    }
+                    metadataSources { artifact() }
+                }
+            }
+            filter {
+                includeVersion("org.lynxsdk.lynx", "animax-sdk", rootProject.ext.animaxPreviewVersion)
+                includeVersion("org.lynxsdk.lynx", "animax-napi", rootProject.ext.animaxPreviewVersion)
+                includeVersion("org.lynxsdk.lynx", "animax-textra", rootProject.ext.animaxPreviewVersion)
+            }
+        }
         maven {
             url = uri("https://central.sonatype.com/repository/maven-snapshots/")
             content {

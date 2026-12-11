@@ -2,11 +2,10 @@
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
-#include <textra/paragraph.h>
-#include <textra/style.h>
-
 #include <cstdint>
 #include <initializer_list>
+#include <memory>
+#include <type_traits>
 
 #include "clay/third_party/txt/src/tttext/paragraph_tt_text.h"
 #include "clay/ui/component/text/text_paragraph_builder.h"
@@ -29,7 +28,7 @@ TEST(TextParagraphBuilderTTTextTest, BaselineShiftPropagatesToTTTextStyle) {
     child.baseline_shift = shift;
     builder.PushStyle(child);
     EXPECT_EQ(builder.PeekStyleForTesting().align_type,
-              tttext::CharacterVerticalAlignment::kBaseLine);
+              TEXTRA_CHARACTER_ALIGNMENT_BASELINE);
     EXPECT_FLOAT_EQ(builder.PeekStyleForTesting().text_baseline_shift, shift);
     builder.AddText(u"x");
     builder.Pop();
@@ -42,9 +41,24 @@ TEST(TextParagraphBuilderTTTextTest, BaselineShiftPropagatesToTTTextStyle) {
     auto paragraph = builder.builder_->Build();
     auto* tt_paragraph = static_cast<txt::ParagraphTTText*>(paragraph.get());
     for (uint32_t index : {0u, 1u}) {
-      tttext::Style final_style;
-      tt_paragraph->paragraph_->QueryStyle(index, &final_style);
-      EXPECT_FLOAT_EQ(final_style.GetBaselineOffset(), shift);
+      std::unique_ptr<textra_style_t,
+                      std::integral_constant<decltype(&textra_style_destroy),
+                                             &textra_style_destroy>>
+          final_style;
+      ASSERT_EQ(
+          [&] {
+            textra_style_t* raw_final_style = nullptr;
+            auto status = textra_paragraph_query_style(
+                tt_paragraph->paragraph_.get(), index, &raw_final_style);
+            if (status == TEXTRA_STATUS_OK) final_style.reset(raw_final_style);
+            return status;
+          }(),
+          TEXTRA_STATUS_OK);
+      float baseline_offset = 0;
+      ASSERT_EQ(
+          textra_style_get_baseline_offset(final_style.get(), &baseline_offset),
+          TEXTRA_STATUS_OK);
+      EXPECT_FLOAT_EQ(baseline_offset, shift);
     }
     EXPECT_FLOAT_EQ(child.baseline_shift.value(), shift);
   }
