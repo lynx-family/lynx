@@ -17,6 +17,11 @@ class LinearLayoutManager : public ListLayoutManager {
  protected:
   class LayoutState {
    public:
+    struct FillCursor {
+      int index_{kInvalidIndex};
+      float offset_{0.f};
+    };
+
     bool ValidPreload() const {
       return preload_min_index_ != kInvalidIndex ||
              preload_max_index_ != kInvalidIndex;
@@ -53,6 +58,15 @@ class LinearLayoutManager : public ListLayoutManager {
     float extra_{0.f};
     // The latest updated content offset.
     float latest_updated_content_offset_{0.f};
+    // First duplicate index encountered during this pass, or kInvalidIndex
+    // if none. Keep it when switching fill directions.
+    int duplicate_fill_index_{kInvalidIndex};
+    // Save the forward cursor after filling the viewport so preloading
+    // can continue toward the end.
+    FillCursor end_fill_cursor_;
+    // Save the backward cursor after filling the viewport so preloading
+    // can continue toward the start.
+    FillCursor start_fill_cursor_;
   };
 
   class LayoutChunkResult {

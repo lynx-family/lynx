@@ -928,6 +928,7 @@ void ListContainerImpl::PropsUpdateFinish() {
   // Update all item holders if needed.
   if (need_update_item_holders_) {
     list_adapter_->UpdateItemHolderToLatest(list_children_helper_.get());
+    list_layout_manager_->OnItemHoldersUpdated();
     need_update_item_holders_ = false;
   }
 
