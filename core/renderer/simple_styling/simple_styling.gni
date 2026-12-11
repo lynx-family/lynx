@@ -4,6 +4,8 @@
 import("../../../config.gni")
 lynx_simple_styling_sources = [
   "simple_style_node.h",
+  "simple_style_resolver.cc",
+  "simple_style_resolver.h",
   "style_object.cc",
   "style_object.h",
   "style_object_decoder.h",

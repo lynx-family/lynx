@@ -40,6 +40,7 @@
 #include "core/renderer/dom/fiber/block_element.h"
 #include "core/renderer/dom/fiber/compose_element_handle.h"
 #include "core/renderer/dom/fiber/compose_modifier_applicator.h"
+#include "core/renderer/dom/fiber/element_simple_style.h"
 #include "core/renderer/dom/fiber/element_template_instance.h"
 #include "core/renderer/dom/fiber/element_utils.h"
 #include "core/renderer/dom/fiber/for_element.h"
@@ -7453,7 +7454,8 @@ RENDERER_FUNCTION_CC(SetStyleObject) {
       element_ref->GetRefType() == lepus::RefType::kElement) {
     auto* element_ptr = static_cast<Element*>(element_ref.get());
 
-    element_ptr->SetStyleObjects(std::move(style_object_list));
+    element_ptr->EnsureSimpleStyle().SetStyleObjects(
+        std::move(style_object_list));
     TRACE_EVENT(LYNX_TRACE_CATEGORY, "Devtool::ON_NODE_MODIFIED");
     EXEC_EXPR_FOR_INSPECTOR(GET_TASM_POINTER()
                                 ->page_proxy()
@@ -7481,7 +7483,7 @@ RENDERER_FUNCTION_CC(SetDynamicStyleObject) {
   }
   auto* element_ptr = static_cast<Element*>(element_ref.get());
   auto* tasm = GET_TASM_POINTER();
-  element_ptr->ReplaceDynamicSimpleStyles(
+  element_ptr->EnsureSimpleStyle().ReplaceDynamicSimpleStyles(
       CreateDynamicStyleObjectFromValue(*arg1, tasm));
   RETURN_UNDEFINED();
 }
@@ -7519,9 +7521,11 @@ RENDERER_FUNCTION_CC(SetDynamicStyleObjectKV) {
       for (size_t index = 0; index < count; ++index) {
         reset_styles.insert_or_assign(property_ids[index], CSSValue());
       }
-      element_ptr->AddDynamicSimpleStyles(std::move(reset_styles));
+      element_ptr->EnsureSimpleStyle().AddDynamicSimpleStyles(
+          std::move(reset_styles));
     } else {
-      element_ptr->AddDynamicSimpleStyleKV(css_id, CSSValue());
+      element_ptr->EnsureSimpleStyle().AddDynamicSimpleStyleKV(css_id,
+                                                               CSSValue());
     }
     RETURN_UNDEFINED();
   }
@@ -7542,11 +7546,13 @@ RENDERER_FUNCTION_CC(SetDynamicStyleObjectKV) {
     // Longhand fast path: avoid rebuilding/merging a full map when parsing
     // produced exactly one canonical property.
     if (parsed_styles.size() == 1 && it != parsed_styles.end()) {
-      element_ptr->AddDynamicSimpleStyleKV(css_id, std::move(it->second));
+      element_ptr->EnsureSimpleStyle().AddDynamicSimpleStyleKV(
+          css_id, std::move(it->second));
       RETURN_UNDEFINED();
     }
   }
-  element_ptr->AddDynamicSimpleStyles(std::move(parsed_styles));
+  element_ptr->EnsureSimpleStyle().AddDynamicSimpleStyles(
+      std::move(parsed_styles));
   RETURN_UNDEFINED();
 }
 
