@@ -100,6 +100,25 @@ std::unique_ptr<Picture> FrameBuilder::GeneratePicture(
   return nullptr;
 }
 
+#if ENABLE_CLAY_INSPECTOR
+namespace {
+// Rebuild Flow layers from their existing recordings. Marking render objects
+// dirty here would unnecessarily repaint them and trigger paint flashing.
+void InvalidateRetainedSubtree(PendingLayer* node) {
+  node->MarkNeedsAddToFrame();
+  for (auto* c = node->FirstChild(); c; c = c->NextSibling()) {
+    InvalidateRetainedSubtree(c);
+  }
+}
+}  // namespace
+
+void FrameBuilder::SetPictureBorderWidth(float width, PendingLayer* root) {
+  if (width == picture_border_width_) return;
+  picture_border_width_ = width;
+  if (root) InvalidateRetainedSubtree(root);
+}
+#endif
+
 void FrameBuilder::BuildFrame(PendingLayer* root_layer) {
   has_platform_view_layer_ = false;
   if (!root_layer) {
@@ -297,6 +316,9 @@ void FrameBuilder::AddPicture(double dx, double dy,
     auto layer = std::make_unique<clay::PictureLayer>(
         skity::Vec2(dx, dy), CreateGPUObject(picture), complex_hint,
         change_hint, strategy, picture_layer->picture()->HasLazyImage());
+#if ENABLE_CLAY_INSPECTOR
+    layer->SetInspectorBorderWidth(picture_border_width_);
+#endif
     if (!picture->GetDynamicOps().empty()) {
       FML_DCHECK(picture_layer->Parent());
       auto* container_layer =

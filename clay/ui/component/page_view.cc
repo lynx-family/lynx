@@ -4,6 +4,10 @@
 
 #include "clay/ui/component/page_view.h"
 
+#if ENABLE_CLAY_INSPECTOR
+#include "clay/ui/compositing/compositing_pixel_requests.h"
+#endif
+
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -569,6 +573,27 @@ void PageView::OnFirstMeaningfulLayout() {
   render_delegate_->OnFirstMeaningfulLayout();
 }
 
+#if ENABLE_CLAY_INSPECTOR
+CompositingPixelRequests& PageView::GetCompositingPixelRequests() {
+  if (!inspector_pixel_requests_) {
+    inspector_pixel_requests_ = std::make_unique<CompositingPixelRequests>();
+  }
+  return *inspector_pixel_requests_;
+}
+
+void PageView::ResetCompositingRequests() {
+  ++inspector_page_generation_;
+  inspector_pixel_requests_.reset();
+}
+
+void PageView::SetShowLayerBorders(bool enabled) {
+  if (show_layer_borders_ == enabled) return;
+  show_layer_borders_ = enabled;
+  force_raster_ = true;
+  RequestNewFrame();
+}
+#endif
+
 bool PageView::HasPendingFrameChanges() const {
   return force_raster_ || layout_controller_->HasDirtyNodes() ||
          renderer_->HasDirtyNodes() || !ui_method_tasks_.empty();
@@ -862,6 +887,11 @@ void PageView::CompositeFrame(
     ScopedTimingRecorder scoped_composite_timing(
         *recorder, FrameTimingKey::kBuildFrameStart,
         FrameTimingKey::kBuildFrameEnd);
+#if ENABLE_CLAY_INSPECTOR
+    frame_builder_->SetPictureBorderWidth(
+        show_layer_borders_ ? ConvertFrom<kPixelTypeLogical>(2.f) : 0.f,
+        renderer_->GetLayer());
+#endif
     frame_builder_->BuildFrame(renderer_->GetLayer());
     scoped_composite_timing.MarkRecordEnd();
   }
@@ -2444,6 +2474,10 @@ void PageView::SetDefaultBackgroundColor(const Color& color) {
 }
 
 void PageView::ResetPageView(bool recycle) {
+#if ENABLE_CLAY_INSPECTOR
+  // A recycled page can reuse both the PageView and its numeric node ID.
+  ResetCompositingRequests();
+#endif
   if (tap_return_) {
     ++tap_return_reset_generation_;
     if (!dispatching_isolated_pointer_events_) {
@@ -2486,7 +2520,15 @@ void PageView::ResetPageView(bool recycle) {
   render_object_->SetLeft(left_);
   static_cast<RenderPage*>(render_object_.get())
       ->SetScaleRatio(GetPixelRatio<kPixelTypeClay, kPixelTypePhysical>());
+#if ENABLE_CLAY_INSPECTOR
+  // Inspector overlays belong to the page, not the reusable engine.
+  const bool show_paint_rects = !recycle && renderer_->ShowPaintRects();
+  if (recycle) show_layer_borders_ = false;
+#endif
   renderer_ = std::make_unique<Renderer>(this, unref_queue_);
+#if ENABLE_CLAY_INSPECTOR
+  renderer_->SetShowPaintRects(show_paint_rects);
+#endif
   layout_controller_ = std::make_unique<LayoutController>();
   renderer_->SetRoot(render_object_.get());
   renderer_->SetPixelRatio(metrics_.device_pixel_ratio);

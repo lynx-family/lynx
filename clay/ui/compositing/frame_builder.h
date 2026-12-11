@@ -116,6 +116,9 @@ class FrameBuilder {
 
   // Build a frame (a tree of layers) in the engine.
   void BuildFrame(PendingLayer* root_layer);
+#if ENABLE_CLAY_INSPECTOR
+  void SetPictureBorderWidth(float width, PendingLayer* root);
+#endif
 
   // Build a frame (a tree of layers) in the engine.
   void BuildSubtreeFrame(PendingLayer* root_layer);
@@ -155,6 +158,9 @@ class FrameBuilder {
   std::vector<std::shared_ptr<clay::ContainerLayer>> layer_stack_;
   std::shared_ptr<clay::AnimationHost> animation_host_;
   bool has_platform_view_layer_ = false;
+#if ENABLE_CLAY_INSPECTOR
+  float picture_border_width_ = 0;
+#endif
 };
 
 }  // namespace clay

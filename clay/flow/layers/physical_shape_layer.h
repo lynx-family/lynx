@@ -33,7 +33,7 @@ class PhysicalShapeLayer : public ContainerLayer {
 
   float elevation() const { return elevation_; }
 
-#ifndef NDEBUG
+#if !defined(NDEBUG) || ENABLE_CLAY_INSPECTOR
   std::string DebugName() const override { return "PhysicalShapeLayer"; }
 #endif
 

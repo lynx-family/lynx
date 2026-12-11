@@ -8,9 +8,6 @@
 import("../../config.gni")
 
 declare_args() {
-  # Whether to build with Clay rendering enabled
-  enable_clay = false
-
   # Whether enable clay lite
   enable_clay_lite = false
 
@@ -228,6 +225,10 @@ if (use_skity_codec) {
 
 if (enable_clay_fragment) {
   feature_defines_list += [ "ENABLE_CLAY_FRAGMENT=1" ]
+}
+
+if (enable_clay_inspector) {
+  feature_defines_list += [ "ENABLE_CLAY_INSPECTOR=1" ]
 }
 
 if (enable_clay_text_input) {

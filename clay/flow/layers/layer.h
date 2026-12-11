@@ -334,8 +334,10 @@ class Layer {
   virtual bool SupportsDisplayScene() const { return false; }
 
   virtual bool IsContainer() const { return false; }
-#ifndef NDEBUG
+#if !defined(NDEBUG) || ENABLE_CLAY_INSPECTOR
   virtual std::string DebugName() const { return "Layer"; }
+#endif
+#ifndef NDEBUG
   virtual std::string ToString() const;
   virtual void DebugDumpTree(int depth) const;
 #endif

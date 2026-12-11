@@ -66,6 +66,7 @@
 
 namespace clay {
 
+class CompositingPixelRequests;
 class WatchDog;
 class GapWorker;
 
@@ -257,6 +258,14 @@ class PageView : public BaseView,
 
   // Whether layout, painting, or queued UI methods still need processing.
   bool HasPendingFrameChanges() const;
+#if ENABLE_CLAY_INSPECTOR
+  void SetShowLayerBorders(bool enabled);
+  CompositingPixelRequests& GetCompositingPixelRequests();
+  void ResetCompositingRequests();
+  uint64_t inspector_page_generation() const {
+    return inspector_page_generation_;
+  }
+#endif
 
 #ifndef ENABLE_SKITY
   fml::RefPtr<ImageResourceFetcher> GetImageResourceFetcher();
@@ -628,6 +637,11 @@ class PageView : public BaseView,
   // If set to true, we will do raster in this frame even if there are no
   // nodes need to paint.
   bool force_raster_ = false;
+#if ENABLE_CLAY_INSPECTOR
+  bool show_layer_borders_ = false;
+  std::unique_ptr<CompositingPixelRequests> inspector_pixel_requests_;
+  uint64_t inspector_page_generation_ = 0;
+#endif
   int button_state_ = 0;   // the one button changed recently
   int buttons_state_ = 0;  // bit field, all buttons pressed
 #if defined(OS_WIN) || defined(OS_MAC) || defined(OS_LINUX)

@@ -3,6 +3,7 @@
 # LICENSE file in the root directory of this source tree.
 
 use_flatten_deps = true
+ios_framework_extra_defines = []
 
 # when publish lynx, all lynx components should be the same version
 lynx_version = "0.0.1"

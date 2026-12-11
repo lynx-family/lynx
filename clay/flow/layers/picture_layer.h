@@ -37,10 +37,6 @@ class PictureLayer : public Layer {
 
   clay::PictureSkia* picture_skia() const { return picture_.object().get(); }
 
-  RasterCacheKeyID caching_key_id() const override {
-    return RasterCacheKeyID(picture_.object()->unique_id(),
-                            RasterCacheKeyType::kPicture);
-  }
 #else
   PictureLayer(const skity::Vec2& offset,
                clay::GPUObject<clay::PictureSkity> picture, bool is_complex,
@@ -52,12 +48,17 @@ class PictureLayer : public Layer {
   }
 
   clay::PictureSkity* picture_skity() const { return picture_.object().get(); }
+#endif  // ENABLE_SKITY
 
   RasterCacheKeyID caching_key_id() const override {
+#if ENABLE_CLAY_INSPECTOR
+    // A parent that caches its children must distinguish a bordered layer
+    // from an unadorned instance using the very same picture recording.
+    if (inspector_border_width_ > 0) return Layer::caching_key_id();
+#endif
     return RasterCacheKeyID(picture_.object()->unique_id(),
                             RasterCacheKeyType::kPicture);
   }
-#endif  // ENABLE_SKITY
 
   bool IsReplacing(DiffContext* context, const Layer* layer) const override;
 
@@ -68,16 +69,23 @@ class PictureLayer : public Layer {
   void Preroll(PrerollContext* frame) override;
 
   void Paint(PaintContext& context) const override;
+#if ENABLE_CLAY_INSPECTOR
+  void SetInspectorBorderWidth(float width) { inspector_border_width_ = width; }
+#endif
 
   const PictureRasterCacheItem* raster_cache_item() const {
     return picture_raster_cache_item_.get();
   }
 
-#ifndef NDEBUG
+#if !defined(NDEBUG) || ENABLE_CLAY_INSPECTOR
   virtual std::string DebugName() const override { return "PictureLayer"; }
 #endif
 
  private:
+#if ENABLE_CLAY_INSPECTOR
+  void PaintInspectorBorder(PaintContext& context) const;
+  float inspector_border_width_ = 0;
+#endif
   std::unique_ptr<PictureRasterCacheItem> picture_raster_cache_item_;
 
   skity::Vec2 offset_;

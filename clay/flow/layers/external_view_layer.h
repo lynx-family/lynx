@@ -20,7 +20,7 @@ class ExternalViewLayer : public ContainerLayer {
   void Preroll(PrerollContext* context) override;
   void Paint(PaintContext& context) const override;
 
-#ifndef NDEBUG
+#if !defined(NDEBUG) || ENABLE_CLAY_INSPECTOR
   std::string DebugName() const override { return "ExternalViewLayer"; }
 #endif
 

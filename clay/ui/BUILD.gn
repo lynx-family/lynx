@@ -112,6 +112,9 @@ source_set("ui") {
   sources += rebase_path(ui_common_sources, "", "common")
   sources += rebase_path(ui_component_sources, "", "component")
   sources += rebase_path(ui_compositing_sources, "", "compositing")
+  if (enable_clay_inspector) {
+    sources += [ "compositing/compositing_pixel_requests.h" ]
+  }
   sources += rebase_path(ui_event_sources, "", "event")
   sources += rebase_path(ui_gesture_sources, "", "gesture")
   sources += rebase_path(ui_lynx_module_sources, "", "lynx_module")

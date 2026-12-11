@@ -118,7 +118,13 @@ void RasterFrameService::RequestRasterFrameForSyncDraw() {
 }
 
 void RasterFrameService::RequestDisplayFrame(int64_t image_id) {
+#if ENABLE_CLAY_INSPECTOR
+  const bool retained = rasterizer_ && rasterizer_->NotifyImageFrameAvailable(
+                                           image_id, needs_raster_);
+  if (!retained) {
+#else
   if (!rasterizer_ || !rasterizer_->CanPresentImage(image_id)) {
+#endif
     RequestRasterFrame();
     return;
   }
@@ -417,6 +423,24 @@ void RasterFrameService::ScheduledActionDraw() {
   if (active_tree_matches_page_) {
     const bool use_display_compositor = rasterizer_->UsesDisplayCompositor();
     // Clear before drawing so animation callbacks can request the next raster.
+#if ENABLE_CLAY_INSPECTOR
+    const bool try_present =
+        use_display_compositor && !std::exchange(needs_raster_, false);
+    const bool presented =
+        try_present && rasterizer_->DrawDisplay(recorder->GetVsyncTargetTime());
+    if (!presented) {
+      const bool success =
+          rasterizer_->Draw(active_layer_tree_, std::move(recorder)) ==
+          RasterStatus::kSuccess;
+      if (!success && use_display_compositor) needs_raster_ = true;
+      rasterizer_->TraceImageDraw(!success ? "Raster failed"
+                                  : try_present
+                                      ? "Raster after unsuccessful present"
+                                      : "Raster requested");
+    } else {
+      rasterizer_->TraceImageDraw("Retained scene presented");
+    }
+#else
     const bool presented =
         use_display_compositor && !std::exchange(needs_raster_, false) &&
         rasterizer_->DrawDisplay(recorder->GetVsyncTargetTime());
@@ -426,6 +450,7 @@ void RasterFrameService::ScheduledActionDraw() {
         use_display_compositor) {
       needs_raster_ = true;
     }
+#endif
   }
   scheduler_->NotifyActiveTreeHasBeenDrawn();
 }

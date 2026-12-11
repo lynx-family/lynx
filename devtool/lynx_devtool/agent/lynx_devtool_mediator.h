@@ -242,6 +242,14 @@ class LynxDevToolMediator
   // -> tasm executor
   DECLARE_DEVTOOL_CDP_METHOD(PageGetResourceContent);
 
+#if ENABLE_CLAY_INSPECTOR
+  void EndCompositingInspection();
+  void SetPaintOverlay(const std::shared_ptr<CDPResponder>& responder,
+                       tasm::PaintOverlay overlay, bool enabled);
+  void QueryCompositing(const std::shared_ptr<CDPResponder>& responder,
+                        tasm::CompositingQuery query, uint64_t layer_id = 0);
+#endif
+
   // UITree domain - > ui executor
   DECLARE_DEVTOOL_CDP_METHOD(UITree_Enable);
   DECLARE_DEVTOOL_CDP_METHOD(UITree_Disable);

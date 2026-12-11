@@ -49,8 +49,10 @@ class ContainerLayer : public Layer {
     children_renderable_state_flags_ = flags;
   }
 
-#ifndef NDEBUG
+#if !defined(NDEBUG) || ENABLE_CLAY_INSPECTOR
   std::string DebugName() const override { return "ContainerLayer"; }
+#endif
+#ifndef NDEBUG
   void DebugDumpTree(int depth) const override;
 #endif
 

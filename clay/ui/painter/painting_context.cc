@@ -293,6 +293,18 @@ void PaintingContext::StopRecordingIfNeeded() {
 
   auto picture = graphics_context_.FinishRecording();
   if (!picture->IsEmpty()) {
+#if ENABLE_CLAY_INSPECTOR
+    auto* renderer = render_object_->GetRenderer();
+    if (renderer && renderer->ShowPaintRects()) {
+#ifdef ENABLE_SKITY
+      auto bounds = picture->picture()->raw()->GetBounds();
+#else
+      auto bounds =
+          ConvertSkRectToSkityRect(picture->picture()->raw()->cullRect());
+#endif
+      renderer->FlashRecordedPicture(container_layer_, bounds);
+    }
+#endif
     current_layer_->set_picture(std::move(picture));
   }
   current_layer_ = nullptr;

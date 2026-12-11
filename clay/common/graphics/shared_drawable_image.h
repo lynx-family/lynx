@@ -63,6 +63,11 @@ class SharedDrawableImage : public clay::DrawableImage {
                      const skity::Rect& bounds,
                      const GrSamplingOptions& sampling, FitMode fit_mode);
 #else
+#if ENABLE_CLAY_INSPECTOR && defined(ENABLE_SKITY_CODEC)
+  // Copy while the sink still holds the read lease. Keeping the wrapper alone
+  // cannot freeze a producer-owned backing across swaps.
+  GrImagePtr CopyInspectorImage(PaintContext& context, const GrImagePtr& image);
+#endif
   // Called from raster thread.
   void DrawSkityImage(std::shared_ptr<skity::Image> skity_image,
                       PaintContext& context, const skity::Rect& bounds,
@@ -80,6 +85,10 @@ class SharedDrawableImage : public clay::DrawableImage {
   skity::Matrix transform_;
 
  private:
+#if ENABLE_CLAY_INSPECTOR && defined(ENABLE_SKITY) && \
+    defined(ENABLE_SKITY_CODEC)
+  std::weak_ptr<skity::Image> inspector_copy_;
+#endif
   [[nodiscard]] bool Update();
 
   fml::RefPtr<SharedImageSink> image_sink_;

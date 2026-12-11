@@ -5,6 +5,7 @@
 #include "clay/common/graphics/shared_drawable_image.h"
 
 #include <algorithm>
+#include <utility>
 
 #include "clay/gfx/shared_image/shared_image_backing.h"
 #include "clay/gfx/shared_image/shared_image_sink_accessor.h"
@@ -95,6 +96,10 @@ void SharedDrawableImage::AdvanceFrameConsumption(bool freeze) {
 
 // Called from raster thread.
 bool SharedDrawableImage::Update() {
+#if ENABLE_CLAY_INSPECTOR && defined(ENABLE_SKITY) && \
+    defined(ENABLE_SKITY_CODEC)
+  inspector_copy_.reset();
+#endif
   fml::RefPtr<SharedImageRepresentation> repr = accessor_->UpdateFront();
   if (!repr) {
     return false;
@@ -181,11 +186,12 @@ void SharedDrawableImage::DrawSkiaImage(sk_sp<SkImage> sk_image,
   }
 }
 #else
-// Called from raster thread.
-void SharedDrawableImage::DrawSkityImage(
-    std::shared_ptr<skity::Image> skity_image, PaintContext& context,
-    const skity::Rect& bounds, const GrSamplingOptions& sampling,
-    FitMode fit_mode) {
+static void DrawSkitySource(const skity::Matrix& source_transform,
+                            const std::shared_ptr<skity::Image>& skity_image,
+                            DrawableImage::PaintContext& context,
+                            const skity::Rect& bounds,
+                            const GrSamplingOptions& sampling,
+                            DrawableImage::FitMode fit_mode) {
   context.canvas->Save();
   context.canvas->Translate(bounds.X(), bounds.Y());
   skity::Rect dst_rect;
@@ -205,7 +211,7 @@ void SharedDrawableImage::DrawSkityImage(
   // SkImage. But Skity doesn't provide this parameter. So flip the y-axis
   // again.
   skity::Matrix transform = skity::Matrix::Translate(0.f, 1.f) *
-                            skity::Matrix::Scale(1.f, -1.f) * transform_;
+                            skity::Matrix::Scale(1.f, -1.f) * source_transform;
 
   skity::Matrix scaled_transform;
   switch (fit_mode) {
@@ -235,6 +241,46 @@ void SharedDrawableImage::DrawSkityImage(
   paint_with_shader.SetShader(shader);
   context.canvas->DrawRect(dst_rect, paint_with_shader);
   context.canvas->Restore();
+}
+
+#if ENABLE_CLAY_INSPECTOR && defined(ENABLE_SKITY_CODEC)
+GrImagePtr SharedDrawableImage::CopyInspectorImage(PaintContext& context,
+                                                   const GrImagePtr& image) {
+  if (auto copy = inspector_copy_.lock()) return copy;
+  if (!image || !context.gr_context || image->Width() > 8192 ||
+      image->Height() > 8192 ||
+      image->Width() * image->Height() > 16 * 1024 * 1024)
+    return nullptr;
+  skity::GPURenderTargetDescriptor desc;
+  desc.width = image->Width();
+  desc.height = image->Height();
+  desc.render_options.color_space = image->GetColorSpace();
+  auto target = context.gr_context->CreateRenderTarget(desc);
+  if (!target) return nullptr;
+  target->GetCanvas()->Clear(Color::kTransparent());
+  target->GetCanvas()->DrawImage(image, 0, 0);
+  auto copy = context.gr_context->MakeSnapshot(std::move(target));
+  inspector_copy_ = copy;
+  return copy;
+}
+#endif
+
+void SharedDrawableImage::DrawSkityImage(std::shared_ptr<skity::Image> image,
+                                         PaintContext& context,
+                                         const skity::Rect& bounds,
+                                         const GrSamplingOptions& sampling,
+                                         FitMode fit) {
+#if ENABLE_CLAY_INSPECTOR && defined(ENABLE_SKITY_CODEC)
+  if (context.record) {
+    if (auto copy = CopyInspectorImage(context, image)) {
+      *context.record = [copy, transform = transform_, bounds, sampling,
+                         fit](PaintContext& dst) {
+        DrawSkitySource(transform, copy, dst, bounds, sampling, fit);
+      };
+    }
+  }
+#endif
+  DrawSkitySource(transform_, image, context, bounds, sampling, fit);
 }
 #endif  // ENABLE_SKITY
 

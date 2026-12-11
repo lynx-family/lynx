@@ -45,16 +45,33 @@ bool DisplayCompositor::Present(
   if (!current || !current->GetResult()) {
     return false;
   }
-  scene_ = compositor_state->GetDisplayScene();
-  frame_size_ = compositor_state->GetFrameSize();
-  root_transform_ = surface_->GetRootTransformation();
-  return Submit(submit_info, std::move(compositor_state), backing,
-                std::move(image));
+  auto scene = compositor_state->GetDisplayScene();
+  const auto size = compositor_state->GetFrameSize();
+  const auto transform = surface_->GetRootTransformation();
+  if (!Submit(scene.get(), submit_info, std::move(compositor_state), backing,
+              std::move(image))) {
+    return false;
+  }
+  // Readers must see the geometry and paint entries of the same submission.
+  scene_ = std::move(scene);
+  frame_size_ = size;
+  root_transform_ = transform;
+  return true;
 }
 
 bool DisplayCompositor::CanPresentImage(int64_t image_id) const {
   return scene_ && scene_->ContainsImage(image_id);
 }
+
+#if ENABLE_CLAY_INSPECTOR
+bool DisplayCompositor::PaintRetainedScene(GrCanvas* canvas) const {
+  if (!scene_ || root_transform_ != surface_->GetRootTransformation()) {
+    return false;
+  }
+  scene_->Paint(canvas, surface_->GetContext());
+  return true;
+}
+#endif
 
 ScreenshotData DisplayCompositor::Screenshot(uint32_t background_color) {
   if (!scene_ || root_transform_ != surface_->GetRootTransformation()) {
@@ -100,19 +117,20 @@ bool DisplayCompositor::Present(const SurfaceFrame::SubmitInfo& submit_info) {
   if (!current || !current->GetResult()) {
     return false;
   }
-  return Submit(submit_info, std::make_unique<CompositorState>(frame_size_));
+  return Submit(scene_.get(), submit_info,
+                std::make_unique<CompositorState>(frame_size_));
 }
 
 bool DisplayCompositor::Submit(
-    const SurfaceFrame::SubmitInfo& submit_info,
+    DisplayScene* scene, const SurfaceFrame::SubmitInfo& submit_info,
     std::unique_ptr<CompositorState> compositor_state,
     const fml::RefPtr<SharedImageBacking>& backing, GrImagePtr image) {
-  if (scene_) {
+  if (scene) {
     SharedImageSurface raster(surface_.get(), 1, false,
                               SharedImageSurface::Storage::kSnapshot);
     bool prepared =
-        scene_->Prepare([&](EmbedderViewSlice& recording,
-                            const skity::Rect& bounds) -> GrImagePtr {
+        scene->Prepare([&](EmbedderViewSlice& recording,
+                           const skity::Rect& bounds) -> GrImagePtr {
           auto frame = raster.AcquireFrame({bounds.Width(), bounds.Height()});
           if (!frame) return nullptr;
           auto* canvas = frame->GetCanvas();
@@ -122,18 +140,15 @@ bool DisplayCompositor::Submit(
           if (!frame->Submit()) return nullptr;
           return raster.image();
         });
-    if (!prepared) {
-      Clear();
-      return false;
-    }
+    if (!prepared) return false;
   }
-  auto frame = surface_->AcquireFrame(frame_size_);
+  auto frame = surface_->AcquireFrame(compositor_state->GetFrameSize());
   if (!frame || !frame->GetCanvas()) {
     return false;
   }
   auto* context = surface_->GetContext();
   fml::RefPtr<SharedImageRepresentation> reader;
-  if (!scene_ && backing) {
+  if (!scene && backing) {
     // The writer has flushed on this same context and raster task runner.
     if (!context) return false;
 #ifndef ENABLE_SKITY
@@ -156,8 +171,8 @@ bool DisplayCompositor::Submit(
   CANVAS_SAVE(canvas);
   // The raster image already includes the root transform. Preserve the output
   // canvas's original matrix for the existing platform-view composition path.
-  if (scene_) {
-    scene_->Paint(canvas, context);
+  if (scene) {
+    scene->Paint(canvas, context);
   } else {
     CANVAS_RESET_MATRIX(canvas);
 #ifndef ENABLE_SKITY

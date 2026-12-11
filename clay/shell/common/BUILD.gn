@@ -130,6 +130,10 @@ source_set("common") {
     ]
   }
 
+  if (enable_clay_inspector && enable_skity && use_skity_codec) {
+    sources += [ "devtool/compositing_scene.cc" ]
+  }
+
   if (enable_screenshot_service) {
     sources += [
       "services/screenshot_encoder.cc",

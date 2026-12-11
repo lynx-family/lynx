@@ -144,6 +144,9 @@ bool ViewContext::CreateView(int id, const std::string& tag_name) {
   FML_DCHECK(id != -1);
 
   if (tag_name == "page") {
+#if ENABLE_CLAY_INSPECTOR
+    page_view_->ResetCompositingRequests();
+#endif
     view_map_[id] = page_view_;
     page_view_->SetID(id);
     return true;

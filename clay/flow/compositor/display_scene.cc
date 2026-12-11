@@ -23,12 +23,37 @@ bool Visit(const Layer& layer, bool& has_image) {
   return true;
 }
 
+#if ENABLE_CLAY_INSPECTOR
+bool VisitForImage(const Layer& layer, int64_t required_image,
+                   bool& has_image) {
+  if (!layer.SupportsDisplayScene()) return false;
+  if (auto* image = layer.as_drawable_image_layer();
+      image && !image->frozen() && image->image_id() == required_image) {
+    has_image = true;
+  }
+  if (auto* container = layer.as_container_layer()) {
+    for (const auto& child : container->layers()) {
+      if (!VisitForImage(*child, required_image, has_image)) return false;
+    }
+  }
+  return true;
+}
+
+#endif
+
 }  // namespace
 
 bool DisplayScene::CanRecord(const Layer& root) {
   bool has_image = false;
   return Visit(root, has_image) && has_image;
 }
+
+#if ENABLE_CLAY_INSPECTOR
+bool DisplayScene::CanRecord(const Layer& root, int64_t required_image) {
+  bool has_image = false;
+  return VisitForImage(root, required_image, has_image) && has_image;
+}
+#endif
 
 DisplayScene::DisplayScene(const skity::Rect& bounds,
                            const skity::Matrix& root_transform)
@@ -76,6 +101,10 @@ void DisplayScene::RecordImage(const DrawableImageLayer& layer,
                                PaintContext& context) {
   Entry entry;
   entry.draw = layer.CaptureDisplayPaint(context, root_transform_);
+#if ENABLE_CLAY_INSPECTOR
+  entry.draw_kind = layer.frozen() ? "Frozen external image" : "External image";
+  entry.external_image_id = layer.image_id();
+#endif
   if (!layer.frozen()) entry.update_image_id = layer.image_id();
   Finish(context);
   entries_.push_back(std::move(entry));
@@ -90,6 +119,9 @@ void DisplayScene::RecordOpacityGroup(const ContainerLayer& layer,
       inverse_root_ * context.state_stack.transform_4x4();
   Finish(context);
   Entry begin_group;
+#if ENABLE_CLAY_INSPECTOR
+  begin_group.draw_kind = "Begin opacity group";
+#endif
   begin_group.draw = [root = root_transform_, state = std::move(state),
                       bounds = layer.child_paint_bounds(),
                       paint](GrCanvas* canvas, GrContext*) {
@@ -135,6 +167,9 @@ void DisplayScene::RecordOpacityGroup(const ContainerLayer& layer,
   Finish(child_context);
 
   Entry end_group;
+#if ENABLE_CLAY_INSPECTOR
+  end_group.draw_kind = "End opacity group";
+#endif
   end_group.draw = [](GrCanvas* canvas, GrContext*) {
     CANVAS_RESTORE(canvas);
     CANVAS_RESTORE(canvas);
@@ -173,6 +208,18 @@ void DisplayScene::Paint(GrCanvas* canvas, GrContext* context) const {
     }
   }
 }
+
+#if ENABLE_CLAY_INSPECTOR
+void DisplayScene::VisitPaintOrder(
+    const std::function<void(const char*, std::optional<int64_t>)>& visitor)
+    const {
+  for (const auto& entry : entries_) {
+    const char* kind = entry.draw_kind;
+    if (!kind) kind = entry.image ? "Rasterized recording" : "Recording";
+    visitor(kind, entry.external_image_id);
+  }
+}
+#endif
 
 bool DisplayScene::ContainsImage(int64_t image_id) const {
   for (const auto& entry : entries_) {

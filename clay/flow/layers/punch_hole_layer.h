@@ -27,7 +27,7 @@ class PunchHoleLayer : public Layer {
 
   const skity::Rect& PunchHoleRect() const { return punch_hole_; }
 
-#ifndef NDEBUG
+#if !defined(NDEBUG) || ENABLE_CLAY_INSPECTOR
   std::string DebugName() const override { return "PunchHoleLayer"; }
 #endif
 

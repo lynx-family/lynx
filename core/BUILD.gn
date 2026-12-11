@@ -22,6 +22,9 @@ config("lynx_public_config") {
     "../third_party",
   ]
 
+  if (enable_clay_inspector) {
+    defines += [ "ENABLE_CLAY_INSPECTOR=1" ]
+  }
   if (enable_clay_fragment) {
     defines += [ "ENABLE_CLAY_FRAGMENT=1" ]
   }

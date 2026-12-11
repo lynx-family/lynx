@@ -33,6 +33,37 @@ void InspectorOverlayAgentNG::CallMethod(
     const std::shared_ptr<CDPResponder>& responder,
     const Json::Value& message) {
   std::string method = message["method"].asString();
+#if ENABLE_CLAY_INSPECTOR
+  if (method == "Overlay.disable") {
+    devtool_mediator_->SetPaintOverlay(responder, tasm::PaintOverlay::kAll,
+                                       false);
+    return;
+  }
+  if (method == "Overlay.setShowDebugBorders") {
+    const auto& params = message["params"];
+    if (!params.isObject() || !params["show"].isBool()) {
+      responder->SendError(CDPErrorCode::InvalidParams, "show must be boolean");
+    } else {
+      devtool_mediator_->SetPaintOverlay(responder,
+                                         tasm::PaintOverlay::kLayerBorders,
+                                         params["show"].asBool());
+    }
+    return;
+  }
+  if (method == "Overlay.setShowPaintRects") {
+    const auto& params = message["params"];
+    if (!params.isObject() || !params["result"].isBool()) {
+      responder->SendError(CDPErrorCode::InvalidParams,
+                           "result must be boolean");
+    } else {
+      devtool_mediator_->SetPaintOverlay(responder,
+                                         tasm::PaintOverlay::kPaintRects,
+                                         params["result"].asBool());
+    }
+    return;
+  }
+#endif
+
   auto iter = functions_map_.find(method);
   if (iter == functions_map_.end()) {
     responder->SendError(CDPErrorCode::MethodNotFound,

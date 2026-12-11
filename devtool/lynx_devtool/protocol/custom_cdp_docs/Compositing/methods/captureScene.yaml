@@ -1,0 +1,29 @@
+summary: Captures a Clay page and its paint planes in a single PNG atlas.
+parameters: []
+returns:
+  - name: pending
+    type: boolean
+    optional: true
+    description: Raster work is pending; poll the same method.
+  - name: snapshot
+    type: object
+    optional: true
+    description: Frame metadata and Flow tree sampled in the same raster task as the pixels.
+  - name: png
+    type: string
+    optional: true
+    description: Base64-encoded PNG atlas.
+  - name: page
+    type: array
+    optional: true
+    description: The page rectangle within the atlas, as x, y, width and height.
+  - name: planes
+    type: array
+    optional: true
+    description: Back-to-front paint planes, their Flow identities, atlas tiles and geometry.
+events: []
+notes:
+  - External image layers use read-only copies from the successful raster or display submission. If a submitted source cannot be replayed, capture returns ServerError without sampling the producer again.
+  - System overlay canvases cannot be captured by Flow replay. A tree containing an ExternalViewLayer returns ServerError rather than an incomplete PNG.
+  - When a backdrop filter or clear needs previously painted pixels outside its plane, split is false, splitReason is destinationDependency, and planes is empty. Display the page tile instead.
+  - Requires pixel capture support on the target. Independent of UITree state.

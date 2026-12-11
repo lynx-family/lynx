@@ -815,6 +815,9 @@ void LynxDevToolMediator::HideHighlight(
 }
 
 void LynxDevToolMediator::Destroy() {
+#if ENABLE_CLAY_INSPECTOR
+  EndCompositingInspection();
+#endif
   if (ui_executor_) {
     ui_executor_->ResetInputHandler();
   }
@@ -976,6 +979,74 @@ void LynxDevToolMediator::GetScreenshot(
                          "Lynx target is unavailable");
   }
 }
+
+#if ENABLE_CLAY_INSPECTOR
+void LynxDevToolMediator::EndCompositingInspection() {
+  RunOnUIThread([ref = painting_context_ref_] {
+    if (auto renderer = ref.lock())
+      renderer->QueryCompositing(tasm::CompositingQuery::kEndInspection, 0);
+  });
+}
+
+void LynxDevToolMediator::SetPaintOverlay(
+    const std::shared_ptr<CDPResponder>& responder, tasm::PaintOverlay overlay,
+    bool enabled) {
+  if (!RunOnUIThread([ref = painting_context_ref_, responder, overlay,
+                      enabled] {
+        auto renderer = ref.lock();
+        if (renderer && renderer->SetPaintOverlay(overlay, enabled)) {
+          responder->SendSuccess();
+        } else {
+          responder->SendError(CDPErrorCode::ServerError,
+                               "Paint overlay is unavailable on this target");
+        }
+      })) {
+    responder->SendError(CDPErrorCode::ServerError, "UI thread unavailable");
+  }
+}
+
+void LynxDevToolMediator::QueryCompositing(
+    const std::shared_ptr<CDPResponder>& responder,
+    tasm::CompositingQuery query, uint64_t layer_id) {
+  if (!RunOnUIThread([ref = painting_context_ref_, self = shared_from_this(),
+                      responder, query, layer_id] {
+        auto renderer = ref.lock();
+        if (!renderer) {
+          responder->SendError(CDPErrorCode::ServerError,
+                               "Compositing target is unavailable");
+          return;
+        }
+        auto data = renderer->QueryCompositing(query, layer_id);
+        if (data.empty()) {
+          responder->SendError(
+              CDPErrorCode::ServerError,
+              "This renderer or SDK does not expose Clay compositing.");
+          return;
+        }
+        // Keep JSON parsing (especially the base64 atlas) off the UI thread.
+        if (!self->RunOnDevToolThread([responder, data = std::move(data)] {
+              Json::Value result;
+              Json::Reader reader;
+              if (!reader.parse(data, result, false) || !result.isObject()) {
+                responder->SendError(CDPErrorCode::InternalError,
+                                     "Invalid Compositing response");
+              } else if (result.isMember("error") &&
+                         result["error"].isString()) {
+                responder->SendError(CDPErrorCode::ServerError,
+                                     result["error"].asString());
+              } else {
+                responder->SendSuccess(std::move(result));
+              }
+            })) {
+          responder->SendError(CDPErrorCode::ServerError,
+                               "Compositing target is unavailable");
+        }
+      })) {
+    responder->SendError(CDPErrorCode::ServerError,
+                         "Compositing target is unavailable");
+  }
+}
+#endif
 
 void LynxDevToolMediator::UITree_Enable(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
@@ -1390,6 +1461,9 @@ void LynxDevToolMediator::LayerTreeEnable(
 
 void LynxDevToolMediator::LayerTreeDisable(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+#if ENABLE_CLAY_INSPECTOR
+  EndCompositingInspection();
+#endif
   RunOnTASMThread([responder, params, executor = element_executor_] {
     executor->LayerTreeDisable(responder, params);
   });

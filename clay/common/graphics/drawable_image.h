@@ -9,6 +9,12 @@
 #define CLAY_COMMON_GRAPHICS_DRAWABLE_IMAGE_H_
 
 #include <map>
+#if ENABLE_CLAY_INSPECTOR && defined(ENABLE_SKITY) && \
+    defined(ENABLE_SKITY_CODEC)
+#include <functional>
+
+#include "base/include/auto_reset.h"
+#endif
 #include <memory>
 
 #include "base/include/closure.h"
@@ -52,6 +58,11 @@ class DrawableImage : public ContextListener {
     clay::GrContext* gr_context = nullptr;
     const clay::GrPaint* sk_paint = nullptr;
     const clay::Paint* clay_paint = nullptr;
+#if ENABLE_CLAY_INSPECTOR && defined(ENABLE_SKITY) && \
+    defined(ENABLE_SKITY_CODEC)
+    using Replay = std::function<void(PaintContext&)>;
+    Replay* record = nullptr;
+#endif
   };
 
   DrawableImage();           // Called from UI or raster thread.
@@ -82,6 +93,22 @@ class DrawableImage : public ContextListener {
 
 class DrawableImageRegistry {
  public:
+#if ENABLE_CLAY_INSPECTOR && defined(ENABLE_SKITY) && \
+    defined(ENABLE_SKITY_CODEC)
+  // Raster-thread transaction: publish recorded sources only after SubmitFrame.
+  struct InspectorFrame {
+    std::map<uint64_t, DrawableImage::PaintContext::Replay> layers;
+    bool replay = false;
+    bool unavailable = false;
+  };
+  auto Inspect(InspectorFrame* frame) {
+    return lynx::base::AutoReset<InspectorFrame*>(&inspector_frame_, frame);
+  }
+  void PaintLayer(uint64_t layer, int64_t image_id,
+                  DrawableImage::PaintContext& ctx, const skity::Rect& bounds,
+                  bool freeze, const GrSamplingOptions& sampling,
+                  DrawableImage::FitMode fit);
+#endif
   DrawableImageRegistry();
 
   // Called from raster thread.
@@ -107,6 +134,10 @@ class DrawableImageRegistry {
   void OnGrContextDestroyed();
 
  private:
+#if ENABLE_CLAY_INSPECTOR && defined(ENABLE_SKITY) && \
+    defined(ENABLE_SKITY_CODEC)
+  InspectorFrame* inspector_frame_ = nullptr;
+#endif
   std::map<int64_t, std::shared_ptr<DrawableImage>> mapping_;
   std::map<uintptr_t, std::weak_ptr<ContextListener>> images_;
 

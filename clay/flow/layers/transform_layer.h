@@ -36,8 +36,10 @@ class TransformLayer : public ContainerLayer {
   skity::Matrix GetMatrix() const;
   lynx::gfx::TransformOperations GetTransform() const;
 
-#ifndef NDEBUG
+#if !defined(NDEBUG) || ENABLE_CLAY_INSPECTOR
   std::string DebugName() const override { return "TransformLayer"; }
+#endif
+#ifndef NDEBUG
   std::string ToString() const override;
 #endif
 

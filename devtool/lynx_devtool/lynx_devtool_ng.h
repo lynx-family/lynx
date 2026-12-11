@@ -22,6 +22,9 @@ class LynxDevToolNG : public lynx::devtool::AbstractDevTool,
   ~LynxDevToolNG() override;
 
   int32_t Attach(const std::string& url) override;
+#if ENABLE_CLAY_INSPECTOR
+  void Detach() override;
+#endif
 
   void SendMessageToDebugPlatform(const std::string& type,
                                   const std::string& message);
