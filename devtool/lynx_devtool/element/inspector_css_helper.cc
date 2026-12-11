@@ -46,7 +46,7 @@ namespace devtool {
   V(Position, "position", "relative", "absolute", "sticky")                   \
   V(FontWeight, "font-weight", "normal", "bold", "100", "200", "300", "400",  \
     "500", "600", "700", "800", "900")                                        \
-  V(WhiteSpace, "white-space", "normal", "nowrap")                            \
+  V(WhiteSpace, "white-space", "normal", "nowrap", "collapse")                \
   V(BorderStyle, "border-style", "solid", "dashed", "dotted", "double",       \
     "groove", "ridge", "inset", "outset", "hidden", "none")                   \
   V(TextAlign, "text-align", "left", "right", "center")                       \

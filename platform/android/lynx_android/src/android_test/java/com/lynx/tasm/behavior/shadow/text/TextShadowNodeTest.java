@@ -14,11 +14,18 @@ import com.lynx.react.bridge.DynamicFromMap;
 import com.lynx.react.bridge.JavaOnlyArray;
 import com.lynx.react.bridge.JavaOnlyMap;
 import com.lynx.tasm.behavior.LayoutNodeManager;
+import com.lynx.tasm.behavior.LynxContext;
 import com.lynx.tasm.behavior.StyleConstants;
+import com.lynx.tasm.behavior.StylesDiffMap;
 import com.lynx.tasm.behavior.shadow.LayoutNode;
 import com.lynx.tasm.behavior.shadow.MeasureMode;
 import com.lynx.tasm.behavior.shadow.MeasureUtils;
+import com.lynx.tasm.behavior.ui.text.AbsInlineImageSpan;
+import com.lynx.tasm.behavior.utils.PropsUpdater;
+import com.lynx.tasm.behavior.utils.UnicodeFontUtils;
 import com.lynx.testing.base.TestingUtils;
+import java.util.ArrayList;
+import java.util.List;
 import org.junit.After;
 import org.junit.Assert;
 import org.junit.Before;
@@ -38,6 +45,180 @@ public class TextShadowNodeTest {
   @After
   public void tearDown() {
     textShadowNode = null;
+  }
+
+  private void setWhiteSpace(BaseTextShadowNode node, Integer whiteSpace) {
+    JavaOnlyMap props = new JavaOnlyMap();
+    props.put("white-space", whiteSpace);
+    PropsUpdater.updateProps(node, new StylesDiffMap(props));
+  }
+
+  private RawTextShadowNode rawText(String text) {
+    RawTextShadowNode node = new RawTextShadowNode();
+    JavaOnlyMap map = new JavaOnlyMap();
+    map.put("text", text);
+    node.setText(new DynamicFromMap(map, "text"));
+    return node;
+  }
+
+  private CharSequence layoutText() {
+    textShadowNode.onLayoutBefore();
+    textShadowNode.measure(mock(LayoutNode.class), 1000.f, MeasureMode.EXACTLY,
+        MeasureUtils.UNDEFINED, MeasureMode.UNDEFINED);
+    return textShadowNode.getTextRenderer().getTextLayout().getText();
+  }
+
+  @Test
+  public void testSpaceCollapseDefaultsToDisabled() {
+    String original = "one  \t\r\ntwo";
+    textShadowNode.addChildAt(rawText(original), 0);
+    Assert.assertEquals(original, layoutText().toString());
+  }
+
+  @Test
+  public void testSpaceCollapseInSimpleTextAndAfterUpdate() {
+    setWhiteSpace(textShadowNode, StyleConstants.WHITESPACE_COLLAPSE);
+    RawTextShadowNode raw = rawText("  one\t \r\n two\f  😀 &nbsp;&nbsp;\u2003\u2003  ");
+    textShadowNode.addChildAt(raw, 0);
+    Assert.assertEquals(" one two 😀 \u00a0\u00a0\u2003\u2003 ", layoutText().toString());
+
+    JavaOnlyMap update = new JavaOnlyMap();
+    update.put("text", "new   text");
+    raw.setText(new DynamicFromMap(update, "text"));
+    Assert.assertEquals("new text", layoutText().toString());
+    setWhiteSpace(textShadowNode, StyleConstants.WHITESPACE_NORMAL);
+    Assert.assertEquals("new   text", layoutText().toString());
+    setWhiteSpace(textShadowNode, StyleConstants.WHITESPACE_COLLAPSE);
+    setWhiteSpace(textShadowNode, null);
+    Assert.assertEquals("new   text", layoutText().toString());
+  }
+
+  @Test
+  public void testSpaceCollapseIsScopedToTextNode() {
+    setWhiteSpace(textShadowNode, StyleConstants.WHITESPACE_COLLAPSE);
+    TextShadowNode sibling = new TextShadowNode();
+    sibling.setContext(textShadowNode.getContext());
+    sibling.addChildAt(rawText("one  two"), 0);
+    SpannableStringBuilder text = new SpannableStringBuilder();
+    sibling.generateStyleSpan(text, new ArrayList<>());
+    Assert.assertEquals("one  two", text.toString());
+  }
+
+  @Test
+  public void testOnlyParagraphControlsSpaceCollapse() {
+    LynxContext context = textShadowNode.getContext();
+    setWhiteSpace(textShadowNode, StyleConstants.WHITESPACE_COLLAPSE);
+    textShadowNode.addChildAt(rawText("one "), 0);
+    InlineTextShadowNode inline = new InlineTextShadowNode();
+    inline.setContext(context);
+    inline.addChildAt(rawText("  raw"), 0);
+    textShadowNode.addChildAt(inline, 1);
+    textShadowNode.addChildAt(rawText(" \t two"), 2);
+
+    setWhiteSpace(inline, StyleConstants.WHITESPACE_NORMAL);
+    Assert.assertEquals("one raw two", layoutText().toString());
+    setWhiteSpace(inline, StyleConstants.WHITESPACE_NOWRAP);
+    Assert.assertEquals("one raw two", layoutText().toString());
+    setWhiteSpace(inline, null);
+    Assert.assertEquals("one raw two", layoutText().toString());
+    setWhiteSpace(textShadowNode, StyleConstants.WHITESPACE_NORMAL);
+    Assert.assertEquals("one   raw \t two", layoutText().toString());
+    setWhiteSpace(inline, StyleConstants.WHITESPACE_COLLAPSE);
+    Assert.assertEquals("one   raw \t two", layoutText().toString());
+    setWhiteSpace(textShadowNode, StyleConstants.WHITESPACE_COLLAPSE);
+    Assert.assertEquals("one raw two", layoutText().toString());
+    setWhiteSpace(textShadowNode, null);
+    Assert.assertEquals("one   raw \t two", layoutText().toString());
+  }
+
+  @Test
+  public void testSpaceCollapseAcrossNestedInlineTextPreservesSpans() {
+    LynxContext context = textShadowNode.getContext();
+    setWhiteSpace(textShadowNode, StyleConstants.WHITESPACE_COLLAPSE);
+    textShadowNode.addChildAt(rawText("one \t"), 0);
+    InlineTextShadowNode whitespace = new InlineTextShadowNode();
+    whitespace.setContext(context);
+    whitespace.addChildAt(rawText("\r\n  "), 0);
+    textShadowNode.addChildAt(whitespace, 1);
+
+    InlineTextShadowNode inline = new InlineTextShadowNode();
+    inline.setContext(context);
+    inline.getTextAttributes().mFontColor = Color.RED;
+    inline.addChildAt(rawText(" \t two"), 0);
+    textShadowNode.addChildAt(inline, 2);
+    Spanned text = (Spanned) layoutText();
+    Assert.assertEquals("one two", text.toString());
+    boolean hasInlineColor = false;
+    for (ForegroundColorSpan span : text.getSpans(0, text.length(), ForegroundColorSpan.class)) {
+      if (span.getForegroundColor() == Color.RED) {
+        hasInlineColor = true;
+        Assert.assertEquals(4, text.getSpanStart(span));
+        Assert.assertEquals(7, text.getSpanEnd(span));
+      }
+    }
+    Assert.assertTrue(hasInlineColor);
+  }
+
+  @Test
+  public void testSpaceCollapseDecodesEntitiesOnceAndPreservesWordBreak() {
+    Assert.assertEquals("a b\u00a0\u00a0&ensp;",
+        UnicodeFontUtils.decodeWithSpaceCollapse(
+            "a&#32; &#9;\nb&nbsp;&nbsp;&amp;ensp;", UnicodeFontUtils.DECODE_DEFAULT, false));
+    Assert.assertEquals("b",
+        UnicodeFontUtils.decodeWithSpaceCollapse(" \t\nb", UnicodeFontUtils.DECODE_DEFAULT, true));
+    Assert.assertEquals("a b",
+        UnicodeFontUtils
+            .decodeWithSpaceCollapse(
+                "a  \t\nb", UnicodeFontUtils.DECODE_INSERT_ZERO_WIDTH_CHAR, false)
+            .replace("\u200b", ""));
+    Assert.assertEquals("a b",
+        UnicodeFontUtils.decodeCSSContentWithSpaceCollapse(
+            "a\\0020 \\0009 b", UnicodeFontUtils.DECODE_DEFAULT, false));
+  }
+
+  @Test
+  public void testSpaceCollapsePreservesInlineImageOffsetsAndSeparateTruncation() {
+    LynxContext context = textShadowNode.getContext();
+    setWhiteSpace(textShadowNode, StyleConstants.WHITESPACE_COLLAPSE);
+    textShadowNode.addChildAt(rawText("one  "), 0);
+    AbsInlineImageSpan imageSpan = mock(AbsInlineImageSpan.class);
+    AbsInlineImageShadowNode image = new AbsInlineImageShadowNode() {
+      @Override
+      public void setSource(String source) {}
+
+      @Override
+      public void setMode(String mode) {}
+
+      @Override
+      public AbsInlineImageSpan generateInlineImageSpan() {
+        return imageSpan;
+      }
+    };
+    image.setContext(context);
+    textShadowNode.addChildAt(image, 1);
+    textShadowNode.addChildAt(rawText(" \t two  "), 2);
+    InlineTruncationShadowNode truncation = new InlineTruncationShadowNode();
+    truncation.setContext(context);
+    truncation.addChildAt(rawText(" \t more"), 0);
+    textShadowNode.addChildAt(truncation, 3);
+
+    SpannableStringBuilder text = new SpannableStringBuilder();
+    List<BaseTextShadowNode.SetSpanOperation> ops = new ArrayList<>();
+    textShadowNode.generateStyleSpan(text, ops);
+    Assert.assertEquals(
+        "one " + TextAttributes.INLINE_IMAGE_PLACEHOLDER + " two ", text.toString());
+    boolean hasImageSpan = false;
+    for (BaseTextShadowNode.SetSpanOperation op : ops) {
+      if (op.what == imageSpan) {
+        hasImageSpan = true;
+        Assert.assertEquals(4, op.start);
+        Assert.assertEquals(5, op.end);
+      }
+    }
+    Assert.assertTrue(hasImageSpan);
+    SpannableStringBuilder tail = new SpannableStringBuilder();
+    truncation.generateStyleSpan(tail, new ArrayList<>());
+    Assert.assertEquals(" more", tail.toString());
   }
 
   @Test

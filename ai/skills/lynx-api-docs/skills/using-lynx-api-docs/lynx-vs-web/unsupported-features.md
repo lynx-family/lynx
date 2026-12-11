@@ -220,7 +220,7 @@ if (viewportWidth >= 768) {
 - ❌ `writing-mode`
 - ❌ `text-orientation`
 - ❌ `unicode-bidi`
-- ❌ `white-space: pre | pre-wrap | pre-line | break-spaces` - Only `normal` and `nowrap` are supported
+- ❌ `white-space: pre | pre-wrap | pre-line | break-spaces` - Use `normal` or `nowrap`, or `collapse` on Android and iOS
 - ❌ `cursor`
 - ❌ `resize`
 - ❌ `scroll-behavior`

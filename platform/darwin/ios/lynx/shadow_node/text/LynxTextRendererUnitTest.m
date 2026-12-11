@@ -7,8 +7,12 @@
 #import <CoreText/CoreText.h>
 #import <Lynx/LynxBaseTextShadowNode.h>
 #import <Lynx/LynxFontFaceManager.h>
+#import <Lynx/LynxInlineTextShadowNode.h>
+#import <Lynx/LynxInlineTruncationShadowNode.h>
+#import <Lynx/LynxPropsProcessor.h>
 #import <Lynx/LynxTextRenderManager.h>
 #import <Lynx/LynxTextRenderer.h>
+#import <Lynx/LynxTextShadowNode.h>
 #import <Lynx/LynxTextUtils.h>
 #import <Lynx/LynxUIContext.h>
 #import <Lynx/LynxUIOwner.h>
@@ -246,6 +250,123 @@
                                      effectiveRange:NULL];
   XCTAssertEqualWithAccuracy(resolvedStrokeWidth.doubleValue, -strokeWidth / childFontSize * 100,
                              0.0001);
+}
+
+- (void)setWhiteSpace:(NSNumber *)value forNode:(LynxBaseTextShadowNode *)node {
+  [LynxPropsProcessor updateProp:value withKey:@"white-space" forShadowNode:node];
+}
+
+- (LynxBaseTextShadowNode *)textNode:(NSString *)text sign:(NSInteger)sign {
+  LynxBaseTextShadowNode *node = [[LynxBaseTextShadowNode alloc] initWithSign:sign tagName:@"text"];
+  node.text = text;
+  [node layoutDidStart];
+  return node;
+}
+
+- (NSAttributedString *)generatedText:(LynxBaseTextShadowNode *)node maxLength:(NSInteger)length {
+  return [node generateAttributedString:nil
+                      withTextMaxLength:length
+                          withDirection:NSWritingDirectionNatural];
+}
+
+- (void)testSpaceCollapseDisabledPreservesWhitespace {
+  NSString *text = @"one  \t\r\ntwo";
+  LynxBaseTextShadowNode *node = [self textNode:text sign:1];
+  XCTAssertEqualObjects([self generatedText:node maxLength:LynxNumberNotSet].string, text);
+}
+
+- (void)testSpaceCollapsePreservesSpecialSpacesAndEmoji {
+  LynxBaseTextShadowNode *node = [self textNode:@"  one\t \r\n two\f  😀 &nbsp;&nbsp;\u2003\u2003  "
+                                           sign:1];
+  [self setWhiteSpace:@(LynxWhiteSpaceCollapse) forNode:node];
+  XCTAssertEqualObjects([self generatedText:node maxLength:LynxNumberNotSet].string,
+                        @" one two 😀 \u00a0\u00a0\u2003\u2003 ");
+  node.text = @"new   text";
+  XCTAssertEqualObjects([self generatedText:node maxLength:LynxNumberNotSet].string, @"new text");
+  [self setWhiteSpace:@(LynxWhiteSpaceNormal) forNode:node];
+  XCTAssertEqualObjects([self generatedText:node maxLength:LynxNumberNotSet].string, @"new   text");
+  [self setWhiteSpace:@(LynxWhiteSpaceCollapse) forNode:node];
+  [self setWhiteSpace:nil forNode:node];
+  XCTAssertEqualObjects([self generatedText:node maxLength:LynxNumberNotSet].string, @"new   text");
+}
+
+- (void)testSpaceCollapseIsScopedToTextNode {
+  LynxBaseTextShadowNode *enabled = [self textNode:@"one  two" sign:1];
+  [self setWhiteSpace:@(LynxWhiteSpaceCollapse) forNode:enabled];
+  LynxBaseTextShadowNode *sibling = [self textNode:@"one  two" sign:2];
+  XCTAssertEqualObjects([self generatedText:enabled maxLength:LynxNumberNotSet].string, @"one two");
+  XCTAssertEqualObjects([self generatedText:sibling maxLength:LynxNumberNotSet].string,
+                        @"one  two");
+}
+
+- (void)testOnlyParagraphControlsSpaceCollapse {
+  LynxTextShadowNode *root = [[LynxTextShadowNode alloc] initWithSign:1 tagName:@"text"];
+  [root layoutDidStart];
+  [self setWhiteSpace:@(LynxWhiteSpaceCollapse) forNode:root];
+  [root insertChild:[self textNode:@"one " sign:2] atIndex:0];
+  LynxInlineTextShadowNode *inlineNode =
+      [[LynxInlineTextShadowNode alloc] initWithSign:3 tagName:@"inline-text"];
+  inlineNode.text = @"  raw";
+  [inlineNode layoutDidStart];
+  [root insertChild:inlineNode atIndex:1];
+  [root insertChild:[self textNode:@" \t two" sign:4] atIndex:2];
+
+  [self setWhiteSpace:@(LynxWhiteSpaceNormal) forNode:inlineNode];
+  XCTAssertEqualObjects([self generatedText:root maxLength:LynxNumberNotSet].string,
+                        @"one raw two");
+  [self setWhiteSpace:@(LynxWhiteSpaceNowrap) forNode:inlineNode];
+  XCTAssertEqualObjects([self generatedText:root maxLength:LynxNumberNotSet].string,
+                        @"one raw two");
+  [self setWhiteSpace:nil forNode:inlineNode];
+  XCTAssertEqualObjects([self generatedText:root maxLength:LynxNumberNotSet].string,
+                        @"one raw two");
+  [self setWhiteSpace:@(LynxWhiteSpaceNormal) forNode:root];
+  XCTAssertEqualObjects([self generatedText:root maxLength:LynxNumberNotSet].string,
+                        @"one   raw \t two");
+  [self setWhiteSpace:@(LynxWhiteSpaceCollapse) forNode:inlineNode];
+  XCTAssertEqualObjects([self generatedText:root maxLength:LynxNumberNotSet].string,
+                        @"one   raw \t two");
+  [self setWhiteSpace:@(LynxWhiteSpaceCollapse) forNode:root];
+  XCTAssertEqualObjects([self generatedText:root maxLength:LynxNumberNotSet].string,
+                        @"one raw two");
+  [self setWhiteSpace:nil forNode:root];
+  XCTAssertEqualObjects([self generatedText:root maxLength:LynxNumberNotSet].string,
+                        @"one   raw \t two");
+}
+
+- (void)testSpaceCollapseAcrossInlineNodesPreservesAttributes {
+  LynxBaseTextShadowNode *root = [self textNode:nil sign:1];
+  [self setWhiteSpace:@(LynxWhiteSpaceCollapse) forNode:root];
+  [root insertChild:[self textNode:@"one \t" sign:2] atIndex:0];
+  [root insertChild:[self textNode:@"\r\n  " sign:3] atIndex:1];
+  LynxBaseTextShadowNode *inlineNode = [self textNode:@" \t two" sign:4];
+  [root insertChild:inlineNode atIndex:2];
+  NSAttributedString *text = [self generatedText:root maxLength:LynxNumberNotSet];
+  XCTAssertEqualObjects(text.string, @"one two");
+  NSRange range;
+  XCTAssertEqualObjects(
+      [text attribute:LynxInlineTextShadowNodeSignKey atIndex:4 effectiveRange:&range], inlineNode);
+  XCTAssertTrue(NSEqualRanges(range, NSMakeRange(4, 3)));
+  // The removed spaces must not consume the text length budget.
+  XCTAssertEqualObjects([self generatedText:root maxLength:7].string, @"one two");
+}
+
+- (void)testSpaceCollapseKeepsInlineAttachmentAndTruncationSeparate {
+  LynxBaseTextShadowNode *root = [self textNode:nil sign:1];
+  [self setWhiteSpace:@(LynxWhiteSpaceCollapse) forNode:root];
+  [root insertChild:[self textNode:@"one  " sign:2] atIndex:0];
+  LynxShadowNode *attachment = [[LynxShadowNode alloc] initWithSign:3 tagName:@"view"];
+  [root insertChild:attachment atIndex:1];
+  LynxInlineTruncationShadowNode *truncation =
+      [[LynxInlineTruncationShadowNode alloc] initWithSign:4 tagName:@"inline-truncation"];
+  truncation.text = @" \t more";
+  [truncation layoutDidStart];
+  [root insertChild:truncation atIndex:2];
+  [root insertChild:[self textNode:@" \t two" sign:5] atIndex:3];
+  NSAttributedString *text = [self generatedText:root maxLength:LynxNumberNotSet];
+  XCTAssertEqualObjects(text.string, @"one \ufffc two");
+  XCTAssertNotNil([text attribute:NSAttachmentAttributeName atIndex:4 effectiveRange:NULL]);
+  XCTAssertEqualObjects(root.textStyle.truncationAttributedStr.string, @" more");
 }
 
 - (LynxTextRenderManager *)measuredTextManager:(NSString *)text {

@@ -4,7 +4,7 @@
   "type": "enum",
   "default_value": "normal",
   "version": "1.0",
-  "desc": "`white-space`CSS property sets how white space inside an element is handled.。.",
+  "desc": "Controls whitespace handling and line wrapping inside text.",
   "author": "tangruiwen",
   "consumption_status": "skip",
   "values": [
@@ -17,8 +17,14 @@
       "value": "nowrap",
       "version": "1.0",
       "desc": ""
+    },
+    {
+      "value": "collapse",
+      "version": "4.6",
+      "desc": "Collapse consecutive ASCII whitespace into one space before layout and allow line wrapping."
     }
   ],
+  "formal_syntax": "normal | nowrap | collapse",
   "is_shorthand": true,
   "compat_data": {
     "white-space": {
@@ -54,6 +60,19 @@
           },
           "web_lynx": {
             "version_added": true
+          }
+        }
+      },
+      "collapse": {
+        "__compat": {
+          "status": {
+            "deprecated": false,
+            "experimental": false
+          },
+          "support": {
+            "android": { "version_added": "4.6" },
+            "ios": { "version_added": "4.6" },
+            "harmony": { "version_added": false }
           }
         }
       }
