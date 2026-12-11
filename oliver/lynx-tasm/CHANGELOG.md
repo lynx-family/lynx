@@ -1,5 +1,8 @@
 # CHANGELOG
 
+# 0.0.55
+* Serialize decoded `main-thread-script.chunks` and lossless `background-thread-script` `bytecode` arrays in TASM decode.
+
 # 0.0.54
 * Report invalid CSS selectors through encoder diagnostics without logging the same error separately.
 
