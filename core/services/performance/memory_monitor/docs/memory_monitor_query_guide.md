@@ -707,7 +707,9 @@ vm_active_page_count = 0
 AND vm_idle_ms >= 600000
 ```
 
-Even that cohort does not alone prove a permanent leak.
+Even that cohort does not alone prove a permanent leak. For the share of all
+Android V8 snapshots and heap observed while idle, see
+[Q9.6](#q96-how-often-is-android-v8-idle-and-how-much-heap-does-it-hold).
 
 Possible explanations for a small mean:
 
@@ -1365,6 +1367,72 @@ in a separate ungrouped query. Keep the same input filter and cohort, but
 include missing output keys (Q9.4) or empty output names (Q9.5). `A/B` is
 the group's estimated share of historical bindings when B is positive. Do not
 use the sum of the displayed Top N groups as B.
+
+### Q9.6 How often is Android V8 idle, and how much heap does it hold?
+
+Idle means **zero bound active pages** at a timer snapshot. `vm_idle_ms` is
+the age of the current uninterrupted idle period: it starts at VM creation
+or when the last page unbinds, and resets on the next binding. Do not sum it
+across snapshots; several snapshots can observe the same idle period.
+
+**Currently idle (any duration)**
+
+Event: `lynxsdk_memory_vm_stat`. Global filters: OS = Android,
+`schema_version=13`, `vm_name="runtime_manager/v8"`, `vm_runtime_type="v8"`.
+Fix the app, app/SDK versions, time range and sampling configuration. No
+grouping or VM-age filter is required.
+
+| Metric | Aggregation | Metric filter |
+| --- | --- | --- |
+| A | `SUM(vm_selection_weight)` | None |
+| B | `SUM(vm_selection_weight)` | `vm_active_page_count=0` |
+| C | `SUM(vm_heap_bytes_weighted)` | None |
+| D | `SUM(vm_heap_bytes_weighted)` | `vm_active_page_count=0` |
+| E | `SUM(vm_heap_selection_weight)` | `vm_active_page_count=0` |
+
+Set `B/A` and `D/C` to percentage, and `D/E/1048576` to a numeric value in MiB:
+
+- `B/A`: share of weighted VM-snapshots with no bound pages, including
+  snapshots where the heap query failed. At regular sampling intervals it
+  approximates the idle share of observed VM time, not a per-VM lifetime ratio.
+- `D/C`: share of measured V8 used-heap bytes across snapshots that came
+  from idle VMs. This is a byte-snapshot share, not Q7.1 heap byte-time.
+- `D/E/1048576`: mean used heap in MiB per measurable idle VM-snapshot.
+  Heap bytes and their weight are emitted together, including for a valid
+  zero-byte heap; `SUM` skips missing fields. No extra heap filter is needed.
+  Use E rather than B because B also counts failed heap reads.
+  If the UI requires an explicit validity filter, use `vm_heap_selection_weight>0`
+  on the heap metrics only; `vm_heap_bytes>0` would exclude valid zeros.
+
+**Continuously idle for at least 10 minutes**
+
+Event: `lynxsdk_memory_vm_stat`. Global filters: OS = Android,
+`schema_version=13`, `vm_name="runtime_manager/v8"`, `vm_runtime_type="v8"`.
+Fix the app, app/SDK versions, time range and sampling configuration. Use no
+grouping. Keep both idle predicates on **B, D and E only** so A and C still
+represent all matching V8 snapshots and all measurable heap, respectively.
+
+| Metric | Aggregation | Metric filter |
+| --- | --- | --- |
+| A | `SUM(vm_selection_weight)` | None |
+| B | `SUM(vm_selection_weight)` | `vm_active_page_count=0 AND vm_idle_ms>=600000` |
+| C | `SUM(vm_heap_bytes_weighted)` | None |
+| D | `SUM(vm_heap_bytes_weighted)` | `vm_active_page_count=0 AND vm_idle_ms>=600000` |
+| E | `SUM(vm_heap_selection_weight)` | `vm_active_page_count=0 AND vm_idle_ms>=600000` |
+
+`B/A` is the share of all weighted VM-snapshots already idle for at least
+10 minutes; `D/C` is their share of all measured used heap. Display both as
+percentages. `D/E/1048576` is the mean measured used heap in MiB for that
+subset. A failed heap read still counts toward A and, if idle long enough, B;
+it contributes neither heap bytes nor heap weight.
+
+With identical cohorts, divide the 10-minute `D/C` by the any-duration `D/C`
+to see what fraction of **idle heap contribution** lies beyond the threshold.
+For either query, a zero denominator makes the ratio undefined. If assessing
+eviction *after use*, apply `vm_total_page_count>=1` globally in both queries
+to exclude never-bound VMs. Zero bindings do not prove the engine has no
+pending work. Used heap is not reclaimable process PSS, and these snapshots
+do not count how often an evicted VM would need to be rebuilt.
 
 ## Q10. Which VMs have high Unknown, Common, or Overflow memory?
 

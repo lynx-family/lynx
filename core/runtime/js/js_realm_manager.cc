@@ -3,6 +3,7 @@
 // LICENSE file in the root directory of this source tree.
 #include "core/runtime/js/js_realm_manager.h"
 
+#include <algorithm>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -10,6 +11,7 @@
 #include <unordered_set>
 
 #include "base/include/fml/memory/js_memory_track_scope.h"
+#include "base/include/fml/memory/weak_ptr.h"
 #include "base/include/fml/message_loop.h"
 #include "base/include/log/logging.h"
 #include "base/include/no_destructor.h"
@@ -17,6 +19,7 @@
 #include "core/base/threading/task_runner_manufactor.h"
 #include "core/base/trace/trace_event_def.h"
 #include "core/renderer/tasm/config.h"
+#include "core/renderer/utils/lynx_env.h"
 #include "core/runtime/js/bindings/global.h"
 #include "core/runtime/js/js_execution_control.h"
 #include "core/runtime/js/js_executor.h"
@@ -45,7 +48,6 @@
 #include "core/runtime/js/jsi/jsc/jsc_api.h"
 #endif  // JS_ENGINE_TYPE == 1
 #if OS_HARMONY
-#include "core/renderer/utils/lynx_env.h"
 #include "core/runtime/common/napi/napi_runtime_proxy_jsvm.h"
 #include "core/runtime/common/napi/napi_runtime_proxy_jsvm_factory.h"
 #include "core/runtime/js/jsi/jsvm/jsvm_api.h"
@@ -72,6 +74,8 @@ namespace lynx {
 namespace runtime {
 
 namespace {
+
+constexpr size_t kV8Slot = static_cast<size_t>(js::JSRuntimeType::v8);
 
 #if JS_ENGINE_TYPE == 1 || JS_ENGINE_TYPE == 2
 
@@ -248,6 +252,71 @@ void RegisterVMForTraceAndMonitor(
 
 }  // namespace
 
+// Owner JS thread only. A shared context counts once, regardless of how many
+// pages use it. External context references extend the same busy interval.
+struct JSRealmManager::IdleV8 : fml::EnableWeakFromThis<IdleV8> {
+  explicit IdleV8(JSRealmManager& manager) : manager(manager) {}
+
+  std::shared_ptr<js::JSIContext> Track(std::shared_ptr<js::JSIContext> ctx) {
+    ++contexts;
+    deadline = fml::TimePoint::Min();
+    auto* ptr = ctx.get();
+    return {ptr, [ctx = std::move(ctx), self = WeakFromThis()](auto*) mutable {
+              ctx.reset();
+              if (self && --self->contexts == 0) {
+                self->idle_since = fml::TimePoint::Now();
+                self->deadline = fml::TimePoint::Max();
+                self->Schedule(base::MEMORY_PRESSURE_LEVEL_NONE);
+              }
+            }};
+  }
+
+  void Schedule(base::MemoryPressureLevel pressure) {
+    if (deadline == fml::TimePoint::Min()) return;
+    int32_t ms = tasm::LynxEnv::GetInstance().GetV8IdleTimeoutMs();
+    if (ms < 0) return;
+    if (pressure == base::MEMORY_PRESSURE_LEVEL_CRITICAL) {
+      ms = 0;
+    } else if (pressure == base::MEMORY_PRESSURE_LEVEL_MODERATE) {
+      ms = std::min(ms, 60000);
+    }
+    const auto target = idle_since + fml::TimeDelta::FromMilliseconds(ms);
+    if (target >= deadline) return;
+    deadline = target;
+    manager.memory_task_runner_->PostTaskForTime(
+        [self = WeakFromThis(), target] {
+          if (!self || self->deadline != target) return;
+          auto& manager = self->manager;
+          if (tasm::LynxEnv::GetInstance().GetV8IdleTimeoutMs() < 0) {
+            self->deadline = fml::TimePoint::Max();
+            return;
+          }
+          // Diagnostics may already have acquired a strong reference. They
+          // release it back on this thread; reuse that VM if it is still alive.
+          // Detach before the last release: dropping a pending interrupt can
+          // call into the embedder and synchronously create another realm.
+          auto vm = std::move(manager.shared_vms_[kV8Slot]);
+          self->released_vm = vm;
+          self->deadline = fml::TimePoint::Min();
+          UnregisterVMInstance(vm.get());
+          LOGI("Releasing V8 VM "
+               << vm.get() << " after "
+               << (fml::TimePoint::Now() - self->idle_since).ToMilliseconds()
+               << " ms idle");
+        },
+        target);
+  }
+
+  JSRealmManager& manager;
+  size_t contexts = 0;
+  fml::TimePoint idle_since;
+  // Min while busy or already released; Max when idle but not scheduled.
+  fml::TimePoint deadline = fml::TimePoint::Min();
+  std::weak_ptr<js::VMInstance> released_vm;
+};
+
+void JSRealmManager::KeepV8ForInspector() { idle_v8_.reset(); }
+
 JSRealmManager* JSRealmManager::Instance() {
   static thread_local JSRealmManager instance_;
   return &instance_;
@@ -261,15 +330,14 @@ JSRealmManager::JSRealmManager()
            }}}) {}
 
 JSRealmManager::~JSRealmManager() {
-  for (const auto& [type, vm] : mVMContainer_) {
-    if (type == runtime::js::JSRuntimeType::v8) {
-      UnregisterVMInstance(vm.get());
-    }
+  idle_v8_.reset();
+  if (const auto& vm = shared_vms_[kV8Slot]) {
+    UnregisterVMInstance(vm.get());
   }
   // Release realms before the inspector delegate.
   shared_realm_map_.clear();
   shared_vm_realm_map_.clear();
-  // Should destroy js_realm_manager_delegate_ before mVMContainer_
+  // Destroy the inspector delegate before the cached VMs.
   js_realm_manager_delegate_.reset();
 }
 
@@ -300,7 +368,7 @@ JSRealmState JSRealmManager::CreateSharedVMRealm(
   auto page_runtime = CreateRuntime(force_use_lightweight_js_engine, true,
                                     create_params, page_options);
   page_runtime->setCreatedType(runtime::js::JSRuntimeCreatedType::context);
-  auto page_context = page_runtime->createContext(vm);
+  auto page_context = CreateContextOnSharedVM(*page_runtime, vm);
 
   RegisterVMForTraceAndMonitor(page_context->getVM(), group_id,
                                page_options.GetInstanceID());
@@ -671,13 +739,14 @@ std::shared_ptr<runtime::js::JSIContext> JSRealmManager::CreateJSIContext(
     const runtime::js::JSRuntimeExternalParams& create_params) {
   std::shared_ptr<runtime::js::JSIContext> js_context;
   bool need_create_vm = false;
-  if (!IsVMSharedAcrossGroups(rt.type())) {
+  const auto type = rt.type();
+  if (!IsVMSharedAcrossGroups(type)) {
     need_create_vm = true;
 #if JS_ENGINE_TYPE == 1 || JS_ENGINE_TYPE == 2
-    auto vm_instance = VMInstancePool::Instance().TakeVMInstance(rt.type());
+    auto vm_instance = VMInstancePool::Instance().TakeVMInstance(type);
     if (!vm_instance) {
       vm_instance = rt.createVM(nullptr);
-    } else if (rt.type() == runtime::js::JSRuntimeType::quickjs) {
+    } else if (type == runtime::js::JSRuntimeType::quickjs) {
       // VM instances in the pool are created in a non-JS thread and need to be
       // bound to the current JS thread in order to track memory usage.
       std::static_pointer_cast<js::QuickjsRuntimeInstance>(vm_instance)
@@ -685,7 +754,7 @@ std::shared_ptr<runtime::js::JSIContext> JSRealmManager::CreateJSIContext(
     }
 
     if (!IsSingleJSContext(create_params.group_id)) {
-      if (rt.type() == runtime::js::JSRuntimeType::quickjs) {
+      if (type == runtime::js::JSRuntimeType::quickjs) {
         std::static_pointer_cast<js::QuickjsRuntimeInstance>(vm_instance)
             ->SetReportingName(create_params.group_id,
                                create_params.monitoring_group_label);
@@ -695,7 +764,7 @@ std::shared_ptr<runtime::js::JSIContext> JSRealmManager::CreateJSIContext(
           vm_instance);
     }
 
-    if (rt.type() == runtime::js::JSRuntimeType::quickjs) {
+    if (type == runtime::js::JSRuntimeType::quickjs) {
       AllocateSlotForTrackableVM(vm_instance,
                                  rt.GetPageOptions().GetInstanceID());
       fml::JSMemoryTrackAsCommon vm_common_memory_scope;
@@ -706,7 +775,7 @@ std::shared_ptr<runtime::js::JSIContext> JSRealmManager::CreateJSIContext(
 #else
     auto vm_instance = rt.createVM(nullptr);
     if (!IsSingleJSContext(create_params.group_id)) {
-      if (rt.type() == runtime::js::JSRuntimeType::quickjs) {
+      if (type == runtime::js::JSRuntimeType::quickjs) {
         std::static_pointer_cast<js::QuickjsRuntimeInstance>(vm_instance)
             ->SetReportingName(create_params.group_id,
                                create_params.monitoring_group_label);
@@ -718,11 +787,21 @@ std::shared_ptr<runtime::js::JSIContext> JSRealmManager::CreateJSIContext(
     return rt.createContext(vm_instance);
 #endif
   } else {
-    need_create_vm = EnsureVM(rt);
-    js_context = rt.createContext(mVMContainer_[rt.type()]);
+    auto& slot = shared_vms_[static_cast<size_t>(type)];
+    need_create_vm = EnsureVM(rt, slot);
+    js_context = CreateContextOnSharedVM(rt, slot);
   }
   InitJSRuntimeCreatedType(need_create_vm, rt);
   return js_context;
+}
+
+std::shared_ptr<js::JSIContext> JSRealmManager::CreateContextOnSharedVM(
+    js::Runtime& rt, const std::shared_ptr<js::VMInstance>& vm) {
+  auto ctx = rt.createContext(vm);
+  if (rt.type() == js::JSRuntimeType::v8 && idle_v8_) {
+    return idle_v8_->Track(std::move(ctx));
+  }
+  return ctx;
 }
 
 void JSRealmManager::InitJSRuntimeCreatedType(bool need_create_vm,
@@ -733,18 +812,33 @@ void JSRealmManager::InitJSRuntimeCreatedType(bool need_create_vm,
   rt.setCreatedType(type);
 }
 
-bool JSRealmManager::EnsureVM(runtime::js::Runtime& rt) {
-  if (mVMContainer_.find(rt.type()) == mVMContainer_.end()) {
-    runtime::js::StartupData* data = nullptr;
-    auto it = mVMContainer_.insert(std::make_pair(rt.type(), rt.createVM(data)))
-                  .first;
+bool JSRealmManager::EnsureVM(js::Runtime& rt,
+                              std::shared_ptr<js::VMInstance>& slot) {
+  if (!slot) {
+    bool recreating_v8 = false;
+    if (rt.type() == js::JSRuntimeType::v8) {
+      if (idle_v8_) {
+        if (auto vm = idle_v8_->released_vm.lock()) {
+          RegisterVMInstance(vm);
+          LOGI("Reusing V8 VM " << vm.get() << " after idle eviction");
+          slot = std::move(vm);
+          return false;
+        }
+        recreating_v8 = true;
+      }
+      idle_v8_ = std::make_unique<IdleV8>(*this);
+    }
+    slot = rt.createVM(nullptr);
     if (rt.type() == runtime::js::JSRuntimeType::v8) {
-      RegisterVMInstance(it->second);
+      RegisterVMInstance(slot);
+      if (recreating_v8) {
+        LOGI("Recreated V8 VM " << slot.get() << " after idle eviction");
+      }
     }
     // This VM is shared across groups. The monitor derives its reporting
     // name from the runtime type and uses the VM object for local identity.
-    tasm::performance::GlobalMemoryMonitor::GetInstance().OnBtsVMCreate(
-        "", "", it->second);
+    tasm::performance::GlobalMemoryMonitor::GetInstance().OnBtsVMCreate("", "",
+                                                                        slot);
     return true;
   }
   return false;
@@ -904,7 +998,8 @@ void JSRealmManager::OnMemoryPressure(base::MemoryPressureLevel level) {
   if (!memory_task_runner_) {
     return;
   }
-  memory_task_runner_->PostTask([this]() {
+  memory_task_runner_->PostTask([this, level]() {
+    if (idle_v8_) idle_v8_->Schedule(level);
     TRACE_EVENT(LYNX_TRACE_CATEGORY, RUN_GC_EVENT);
     std::vector<base::UnsafeWeakPtr<runtime::js::Runtime>> alive;
     std::unordered_set<std::string> seen_groups;

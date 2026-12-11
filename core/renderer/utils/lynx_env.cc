@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cstdbool>
+#include <limits>
 #include <random>
 #include <unordered_map>
 #include <utility>
@@ -406,6 +407,16 @@ std::optional<std::string> LynxEnv::GetLocalEnv(Key key) {
 
 int64_t LynxEnv::GetV8HeapSize() {
   return GetLongEnv(Key::V8_HEAP_SIZE, 0, EnvType::EXTERNAL);
+}
+
+int32_t LynxEnv::GetV8IdleTimeoutMs() {
+  const auto value = GetStringEnv(Key::V8_IDLE_TIMEOUT_MS);
+  int64_t ms;
+  if (value && base::StringToInt(*value, ms) && ms >= 0 &&
+      ms <= std::numeric_limits<int32_t>::max()) {
+    return static_cast<int32_t>(ms);
+  }
+  return -1;
 }
 
 std::optional<std::string> LynxEnv::GetExternalEnv(Key key) {
