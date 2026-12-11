@@ -7,10 +7,13 @@
 #include <algorithm>
 #include <memory>
 
+#include "build/build_config.h"
 #include "clay/lynx_adaptor/painting_context_clay.h"
+#include "clay/ui/component/scroll_component_features.h"
 #include "clay/ui/component/scroll_view.h"
 #include "clay/ui/component/scroll_wrapper.h"
 #include "clay/ui/component/view.h"
+#include "clay/ui/component/view_registry.h"
 #include "clay/ui/event/gesture_event.h"
 #include "clay/ui/gesture_handler/gesture_detector.h"
 #include "clay/ui/rendering/render_scroll.h"
@@ -1112,6 +1115,75 @@ TEST_F_UI(ScrollViewTest, BounceView) {
   }
   EXPECT_GT(max_scroll_offset, 120);
   EXPECT_EQ(scroll_view->GetScrollView()->TotalScrollOffset().x(), 100);
+}
+
+TEST_F_UI(ScrollViewTest, RegistersBuiltinBounceViewOnSupportedPlatforms) {
+  auto* registry = ViewRegistry::GetInstance();
+  EXPECT_EQ(registry->HasView("bounce-view"), kHasBuiltinBounceView);
+  if constexpr (!kHasBuiltinBounceView) {
+    return;
+  }
+  std::unique_ptr<BaseView> bounce_view(
+      registry->CreateView(-1, "bounce-view", page_.get()));
+  ASSERT_NE(bounce_view, nullptr);
+  EXPECT_TRUE(bounce_view->Is<BounceView>());
+  bounce_view->Destroy();
+}
+
+TEST_F_UI(ScrollViewTest, BounceViewsAtBothEdgesAreLaidOut) {
+  auto scroll_view = std::make_unique<ScrollWrapper>(
+      -1, ScrollDirection::kHorizontal, page_.get());
+  scroll_view->SetBound(0, 0, 100, 100);
+  scroll_view->SetAttribute("bounce", Value(true));
+  scroll_view->AddEventCallback(event_attr::kEventScrollToBounce);
+
+  auto content_view = std::make_unique<View>(-1, page_.get());
+  content_view->SetBound(0, 0, 200, 100);
+  scroll_view->AddChild(content_view.get());
+
+  auto leading = std::make_unique<BounceView>(-1, page_.get());
+  leading->SetBound(0, 0, 20, 20);
+  leading->SetAttribute("direction", Value("left"));
+  scroll_view->AddChild(leading.get());
+
+  auto trailing = std::make_unique<BounceView>(-1, page_.get());
+  trailing->SetBound(0, 0, 30, 20);
+  trailing->SetAttribute("direction", Value("right"));
+  scroll_view->AddChild(trailing.get());
+
+  page_->AddChild(scroll_view.get());
+  Layout();
+  EXPECT_EQ(leading->BoundsRelativeTo(nullptr).x(), -20);
+  EXPECT_EQ(trailing->BoundsRelativeTo(nullptr).x(), 200);
+
+  page_->DispatchPointerEvent(
+      {CreatePointer(0, PointerEvent::EventType::kDownEvent, {50, 50})});
+  page_->DispatchPointerEvent(
+      {CreatePointer(0, PointerEvent::EventType::kMoveEvent, {50, 50})});
+  page_->DispatchPointerEvent({CreatePointer(
+      0, PointerEvent::EventType::kMoveEvent, {250, 50}, {200, 0})});
+  EXPECT_CALL(*this, OnCustomEvent(event_attr::kEventScrollToBounce, _))
+      .Times(1);
+  page_->DispatchPointerEvent(
+      {CreatePointer(0, PointerEvent::EventType::kUpEvent, {250, 50})});
+  ::testing::Mock::VerifyAndClearExpectations(this);
+  DoAnimation();
+
+  scroll_view->RemoveChild(trailing.get());
+  leading->SetBound(0, 0, 25, 20);
+  Layout();
+  EXPECT_EQ(leading->BoundsRelativeTo(nullptr).x(), -25);
+
+  scroll_view->SetAttribute("scroll-y", Value(true));
+  content_view->SetBound(0, 0, 100, 200);
+  leading->SetAttribute("direction", Value("top"));
+  leading->SetBound(0, 0, 20, 25);
+  trailing->SetAttribute("direction", Value("bottom"));
+  trailing->SetBound(0, 0, 20, 30);
+  scroll_view->AddChild(trailing.get());
+  Layout();
+  EXPECT_EQ(leading->BoundsRelativeTo(nullptr).y(), -25);
+  EXPECT_EQ(trailing->BoundsRelativeTo(nullptr).y(), 200);
 }
 
 }  // namespace clay

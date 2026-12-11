@@ -498,6 +498,37 @@ TEST_F_UI(NestedScrollableTest, ScrollMode) {
   EXPECT_EQ(outer->scroll_offset_, 0);
 }
 
+TEST_F_UI(NestedScrollableTest, RoundedFlingDeltaDoesNotNotifyScroll) {
+  class TestScrollView : public ScrollView {
+   public:
+    explicit TestScrollView(PageView* page)
+        : ScrollView(-1, ScrollDirection::kVertical, page) {}
+
+    void DidScroll() override {
+      ++scroll_notifications;
+      ScrollView::DidScroll();
+    }
+
+    int scroll_notifications = 0;
+  };
+
+  auto* scroll = new TestScrollView(page_.get());
+  scroll->SetBound(0, 0, 100, 100);
+  page_->AddChild(scroll);
+  auto* content = new View(-1, page_.get());
+  content->SetBound(0, 0, 100, 2200);
+  scroll->AddChild(content, 0);
+  scroll->OnLayoutUpdated();
+
+  ASSERT_TRUE(scroll->DoScroll({0, 1024.f}, false, false).IsOrigin());
+  ASSERT_EQ(scroll->GetScrollOffset().y(), 1024.f);
+  ASSERT_EQ(scroll->scroll_notifications, 1);
+
+  EXPECT_TRUE(scroll->DoScroll({0, 0.00001f}, false, false).IsOrigin());
+  EXPECT_EQ(scroll->GetScrollOffset().y(), 1024.f);
+  EXPECT_EQ(scroll->scroll_notifications, 1);
+}
+
 TEST_F_UI(NestedScrollableTest, DestroyOnDrag) {
   auto outer = new ScrollView(-1, ScrollDirection::kVertical, page_.get());
   outer->SetBound(0, 0, 100, 100);

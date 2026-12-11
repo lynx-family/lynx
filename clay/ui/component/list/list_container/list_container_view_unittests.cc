@@ -74,6 +74,31 @@ TEST_F_UI(ListContainerViewTest, GrowAppliesDeltaToPreviousOffsetHorizontal) {
   EXPECT_FLOAT_EQ(200.f, OffX(list));
 }
 
+TEST_F_UI(ListContainerViewTest, HorizontalRtlReportsListLayoutOffset) {
+  RecordingListDelegate delegate;
+  auto list = MakeList(ScrollDirection::kHorizontal);
+  list->SetDirection(static_cast<int>(DirectionType::kRtl));
+  list->SetDelegate(&delegate);
+  list->UpdateContentOffsetForListContainer(300.f, 0.f, 0.f);
+
+  list->OnScrollUpdate(120.f);
+  ASSERT_FALSE(delegate.offsets.empty());
+  EXPECT_FLOAT_EQ(80.f, delegate.offsets.back().x());
+  EXPECT_FLOAT_EQ(120.f, delegate.originals.back().x());
+}
+
+TEST_F_UI(ListContainerViewTest, HorizontalRtlLayoutKeepsInitialOffset) {
+  auto list = MakeList(ScrollDirection::kHorizontal);
+  list->SetDirection(static_cast<int>(DirectionType::kRtl));
+  list->UpdateContentOffsetForListContainer(500.f, 140.f, 0.f);
+  ASSERT_FLOAT_EQ(260.f, OffX(list));
+
+  list->OnLayoutUpdated();
+  list->Layout();
+
+  EXPECT_FLOAT_EQ(260.f, OffX(list));
+}
+
 // A subsequent growth with a positive anchor delta (e.g. head prepend) must be
 // applied against the freshly-grown max range, not clamped against the stale
 // smaller one.

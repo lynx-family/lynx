@@ -37,6 +37,10 @@ class NestedScrollManager : public DynamicAnimator::AnimationListener {
   void DragUpdate(NestedScrollable* source_scrollable, FloatPoint delta);
   void DragEnd(NestedScrollable* source_scrollable, FloatSize velocity);
 
+  const NestedScrollable* GetInnermostScrollable() const {
+    return scrollable_chain_.empty() ? nullptr
+                                     : scrollable_chain_.front().get();
+  }
   NestedScrollable* FindOuterScrollable(NestedScrollable* scrollable);
 
   void OnScrollableScroll(NestedScrollable* scrollable);

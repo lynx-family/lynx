@@ -33,6 +33,21 @@ class ListContainerUIMethodTest : public UITest {
 
 }  // namespace
 
+TEST_F_UI(ListContainerUIMethodTest, LegacyHorizontalRtlStartsAtRightEdge) {
+  wrapper_->SetAttribute("vertical-orientation", Value(false));
+  wrapper_->SetDirection(static_cast<int>(DirectionType::kRtl));
+  wrapper_->UpdateContentOffsetForListContainer(300.f, 0.f, 0.f);
+
+  auto* list = wrapper_->GetListContainerView();
+  EXPECT_FLOAT_EQ(200.f, list->GetScrollOffset().x());
+  EXPECT_FLOAT_EQ(0.f, list->GetScrollOffset().y());
+
+  // In RTL, the logical anchor moves 40 pixels left while the right edge
+  // moves 150 pixels right.
+  wrapper_->UpdateContentOffsetForListContainer(450.f, 40.f, 0.f);
+  EXPECT_FLOAT_EQ(310.f, list->GetScrollOffset().x());
+}
+
 TEST_F_UI(ListContainerUIMethodTest,
           NativeConsumptionCanResumeDuringTouchDrag) {
   wrapper_->SetBound(0, 0, 100, 100);

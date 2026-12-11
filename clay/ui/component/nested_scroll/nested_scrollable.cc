@@ -306,6 +306,7 @@ void NestedScrollable::HandleEvent(const PointerEvent& event) {
 FloatPoint NestedScrollable::DoScroll(FloatPoint delta, bool by_user_input,
                                       bool ignore_repaint) {
   FloatPoint old_delta = delta;
+  const FloatPoint old_scroll_offset = scroll_offset_;
   auto scroll = GetRenderScroll();
   auto max_scroll_width = scroll->MaxScrollWidth();
   auto max_scroll_height = scroll->MaxScrollHeight();
@@ -343,7 +344,8 @@ FloatPoint NestedScrollable::DoScroll(FloatPoint delta, bool by_user_input,
   }
   scroll_offset_ = scroll->ScrollOffset();
 
-  if (!PointEqual(delta, old_delta)) {
+  // A small fling delta can round back to the current offset.
+  if (scroll_offset_ != old_scroll_offset && !PointEqual(delta, old_delta)) {
     DidScroll();
     if (!ignore_repaint) {
       Invalidate();

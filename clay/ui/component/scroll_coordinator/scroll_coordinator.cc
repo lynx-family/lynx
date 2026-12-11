@@ -33,6 +33,7 @@ LYNX_UI_METHOD_END(ScrollCoordinator);
 bool IsProxyAttribute(KeywordID kw) {
   switch (kw) {
     case KeywordID::kHeaderOverSlot:
+    case KeywordID::kEnableScroll:
     case KeywordID::kScrollEnable:
     case KeywordID::kGranularity:
       return true;

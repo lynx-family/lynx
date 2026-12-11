@@ -51,7 +51,8 @@ invariant without adjusting the visible position twice.
 - `scroll_offset_` (`Scrollable::scroll_offset_`)
   - The Clay logical scroll position. Always clamped by
     `NestedScrollable::DoScroll` to `[0, MaxScroll]` of the current overflow
-    rect. This is the value reported back to the ListElement in `DidScroll`.
+    rect. The ListElement receives this offset in layout coordinates in
+    `DidScroll`.
 - `overscroll_offset_` / `clamped_overscroll_offset_` (`Scrollable`)
   - The raw and rubber-band-compressed displacement beyond an edge. Non-zero
     only while dragging past an edge or during a bounce animation.
@@ -84,11 +85,12 @@ invariant without adjusting the visible position twice.
 
 ### 3.2 Clay logical scroll offset (`scroll_offset_`)
 
-- The platform-side mirror of 3.1.
+- The clamped offset in Clay's render coordinates.
 - `NestedScrollable::DoScroll` (`nested_scrollable.cc:306`) always clamps it to
   the current `MaxScrollWidth/Height`.
-- `ListContainerView::DidScroll` (`list_container_view.cc:826`) reports it back
-  to the ListElement.
+- `ListContainerView::DidScroll` reports it back to the ListElement. For
+  horizontal RTL, the layout offset is `MaxScrollWidth() - scroll_offset_.x()`.
+  The callback's original X coordinate is measured from the left edge.
 
 ### 3.3 RenderScroll paint offset + overscroll
 
@@ -134,8 +136,15 @@ Two steps, order is load-bearing:
    render scroll overflow rect (new max range), then — only if the max
    changed — runs `CorrectScrollOffset`, `StopAnimation`, and
    `ClearOverscrollState`.
-2. `OnScrollUpdate(base_offset + delta)` applies the ListElement delta. The
-   result is clamped again by `DoScroll` against the freshly-updated max range.
+2. `OnScrollUpdate(base_offset + delta)` applies the layout delta in render
+   coordinates. For horizontal RTL, it uses the change in max scroll width
+   minus the layout delta. The difference preserves the right-edge anchor
+   when the content width changes. `DoScroll` clamps to the updated range.
+
+The list keeps this offset through `ScrollView::OnLayout`. The list layout
+has already applied the current range and anchor, so the generic ScrollView
+RTL adjustment would apply the range change twice and overwrite the initial
+index or the current anchor.
 
 `should_block_did_scroll_` is held true across this method so the intermediate
 `DidScroll` calls are not reported to the ListElement as user scrolls.
@@ -175,7 +184,7 @@ SetMaxContent(content_size);
 // OnScrollUpdate() -> DoScroll() clamps to the freshly-updated max range.
 const float base_offset =
     content_is_growing ? logical_before + overscroll_before : logical_before;
-OnScrollUpdate(base_offset + target_content_offset_<axis>);
+OnScrollUpdate(base_offset + scroll_delta);  // In render coordinates.
 ```
 
 The four-quadrant contract (viewport = 100 examples):
@@ -267,6 +276,7 @@ Anti-patterns (must not be used):
 - direction changes resetting both offset axes, clearing overscroll, stopping
   bounce, and synchronizing the component and RenderScroll direction;
 - setting the same direction without disturbing the current pull.
+- retaining the initial horizontal RTL offset through the following layout.
 
 Use explicit logical and paint assertions. A loose `old < new <= max` check alone
 does not distinguish raw drag distance from visible rubber-band displacement.
@@ -274,8 +284,9 @@ does not distinguish raw drag distance from visible rubber-band displacement.
 ## 9. Direction Changes
 
 The list uses `scroll-orientation="vertical" | "horizontal"` to configure both
-its core layout manager and platform scroll container. A layout-only legacy
-attribute is insufficient to select the Clay gesture axis.
+its core layout manager and platform scroll container. The list wrapper maps
+the legacy `vertical-orientation` property to the same Clay scroll orientation.
+The wrapper passes CSS `direction` to the scroll container.
 
 When the direction actually changes, `Scrollable::SetScrollDirection` stops
 animations, clears overscroll, resets logical and paint offsets on both axes,
