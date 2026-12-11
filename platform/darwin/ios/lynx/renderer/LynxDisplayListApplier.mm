@@ -885,9 +885,16 @@ bool UpdateLegacyViewLayoutOffsetIfNeeded(UIView *view, CGPoint offset) {
   y_stack_ = std::stack<float>();
   // Clear previous clip state
   if (_view) {
-    _view.layer.mask = nil;
-    _view.layer.cornerRadius = 0;
-    _view.layer.masksToBounds = NO;
+    CALayer *layer = _view.layer;
+    if (layer.mask != nil) {
+      layer.mask = nil;
+    }
+    if (layer.cornerRadius != 0) {
+      layer.cornerRadius = 0;
+    }
+    if (layer.masksToBounds) {
+      layer.masksToBounds = NO;
+    }
   }
 
   for (UIImageView *imageView in _contentImageViews) {
@@ -938,25 +945,43 @@ bool UpdateLegacyViewLayoutOffsetIfNeeded(UIView *view, CGPoint offset) {
   }
 
   CALayer *hostLayer = _view.layer;
+  CGPoint hostAnchorPoint = hostLayer.anchorPoint;
+  CGRect hostBounds = hostLayer.bounds;
+  CGRect viewportBounds = CGRectMake(0, 0, hostBounds.size.width, hostBounds.size.height);
+  CGPoint hostPosition = hostLayer.position;
+  CATransform3D hostTransform = hostLayer.transform;
   float hostOpacity = hostLayer.opacity;
   BOOL hostHidden = _view.hidden || hostLayer.hidden;
+  NSArray *hostFilters = hostLayer.filters;
 
   [CATransaction begin];
   [CATransaction setDisableActions:YES];
 
   for (CALayer *layer in _hostDecorationLayers) {
-    layer.transform = CATransform3DIdentity;
-    layer.anchorPoint = hostLayer.anchorPoint;
+    if (!CGPointEqualToPoint(layer.anchorPoint, hostAnchorPoint)) {
+      layer.anchorPoint = hostAnchorPoint;
+    }
     // Background and shadow children use viewport coordinates, independent of the scroll offset.
     BOOL usesViewportCoordinates = [layer isKindOfClass:[LynxHostDrawingContainerLayer class]];
-    layer.bounds =
-        usesViewportCoordinates ? (CGRect){CGPointZero, hostLayer.bounds.size} : hostLayer.bounds;
-    layer.position = hostLayer.position;
-    layer.transform = hostLayer.transform;
-
-    layer.opacity = hostOpacity;
-    layer.hidden = hostHidden;
-    layer.filters = hostLayer.filters;
+    CGRect targetBounds = usesViewportCoordinates ? viewportBounds : hostBounds;
+    if (!CGRectEqualToRect(layer.bounds, targetBounds)) {
+      layer.bounds = targetBounds;
+    }
+    if (!CGPointEqualToPoint(layer.position, hostPosition)) {
+      layer.position = hostPosition;
+    }
+    if (!CATransform3DEqualToTransform(layer.transform, hostTransform)) {
+      layer.transform = hostTransform;
+    }
+    if (layer.opacity != hostOpacity) {
+      layer.opacity = hostOpacity;
+    }
+    if (layer.hidden != hostHidden) {
+      layer.hidden = hostHidden;
+    }
+    if (layer.filters != hostFilters && ![layer.filters isEqual:hostFilters]) {
+      layer.filters = hostFilters;
+    }
   }
 
   [CATransaction commit];
