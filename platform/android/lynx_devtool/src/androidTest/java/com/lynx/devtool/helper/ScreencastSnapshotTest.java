@@ -64,7 +64,8 @@ public class ScreencastSnapshotTest {
   }
 
   @Test
-  public void capturesRootViewAtDisplaySizeInFullscreenMode() throws InterruptedException {
+  public void capturesRootViewAtDisplaySizeWhenWindowReadbackIsUnavailable()
+      throws InterruptedException {
     DisplayMetrics metrics = new DisplayMetrics();
     capture(ScreenshotMode.SCREEN_SHOT_MODE_FULL_SCREEN, 64, 64, null, () -> {
       Context context = mInstrumentation.getTargetContext();
@@ -118,7 +119,7 @@ public class ScreencastSnapshotTest {
   public void softwareCaptureCompletesBeforeReturningToMainLoop() {
     mInstrumentation.runOnMainSync(() -> {
       ScreencastSnapshot.capture(makeDrawableView(8, 8), ScreenshotMode.SCREEN_SHOT_MODE_LYNX_VIEW,
-          8, 8, null, (bitmap, width, height) -> mOutput = bitmap);
+          8, 8, null, false, (bitmap, width, height) -> mOutput = bitmap);
       assertNotNull(mOutput);
     });
   }
@@ -152,6 +153,7 @@ public class ScreencastSnapshotTest {
     mInstrumentation.runOnMainSync(
         ()
             -> ScreencastSnapshot.capture(viewFactory.create(), mode, maxWidth, maxHeight, reusable,
+                ScreenshotMode.SCREEN_SHOT_MODE_FULL_SCREEN.equals(mode),
                 (bitmap, sourceWidth, sourceHeight) -> {
                   mOutput = bitmap;
                   mSourceWidth = sourceWidth;
