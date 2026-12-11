@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "clay/flow/animation/scroll_offset_animation.h"
+#include "clay/gfx/style/color_source.h"
 #include "clay/ui/compositing/pending_offset_layer.h"
 #include "clay/ui/compositing/pending_scroll_offset_layer.h"
 
@@ -81,10 +82,56 @@ void RenderScroll::Paint(PaintingContext& context, const FloatPoint& offset) {
       clip_rect.SetHeight(renderer_->GetFrameSize().height() * 2);
       clip_rect.SetY(clip_rect.y() - renderer_->GetFrameSize().height());
     }
-    context.PushClipRect(clip_rect, offset, painter);
+    const auto clip_painter = [&](PaintingContext& ctx, const FloatPoint& pos) {
+      if (auto mask = CreateFadingEdgeMask(clip_rect)) {
+        ctx.PushShaderMask(std::move(mask), clip_rect, BlendMode::kDstIn, pos,
+                           painter);
+      } else {
+        painter(ctx, pos);
+      }
+    };
+    context.PushClipRect(clip_rect, offset, clip_painter);
   } else {
     painter(context, offset);
   }
+}
+
+void RenderScroll::SetFadingEdgeLength(float length) {
+  length = std::max(0.f, length);
+  if (fading_edge_length_ != length) {
+    fading_edge_length_ = length;
+    MarkNeedsPaint();
+  }
+}
+
+std::shared_ptr<ColorSource> RenderScroll::CreateFadingEdgeMask(
+    const FloatRect& rect) const {
+  if (!HasFadingEdge()) {
+    return nullptr;
+  }
+
+  const bool vertical = scroll_direction_ == ScrollDirection::kVertical;
+  const float viewport_length = vertical ? rect.height() : rect.width();
+  const float max_offset = vertical ? MaxScrollHeight() : MaxScrollWidth();
+  if (viewport_length <= 0.f || max_offset <= 0.f) {
+    return nullptr;
+  }
+
+  const float fade_length = std::min(fading_edge_length_, viewport_length / 2);
+  const float offset = vertical ? ScrollTop() : ScrollLeft();
+  const auto edge_opacity = [fade_length](float hidden_length) {
+    return 1.f - std::clamp(hidden_length / fade_length, 0.f, 1.f);
+  };
+  const Color black = Color::kBlack();
+  const Color colors[] = {
+      black.modulateOpacity(edge_opacity(offset)), black, black,
+      black.modulateOpacity(edge_opacity(max_offset - offset))};
+  const float fade_stop = fade_length / viewport_length;
+  const float stops[] = {0.f, fade_stop, 1.f - fade_stop, 1.f};
+  const skity::Vec2 end = vertical ? skity::Vec2{0.f, viewport_length}
+                                   : skity::Vec2{viewport_length, 0.f};
+  return ColorSource::MakeLinear({0.f, 0.f}, end, 4, colors, stops,
+                                 TileMode::kClamp);
 }
 
 bool RenderScroll::ScrollTo(float scroll_x, float scroll_y) {

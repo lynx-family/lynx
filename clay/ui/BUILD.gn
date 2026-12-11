@@ -169,6 +169,7 @@ source_set("ui") {
   public_deps = [
     ":keywords",
     "../../core/gesture:gesture",
+    "../../core/renderer/dom/fiber:platform_types",
     "../fml:fml",
     "../gfx",
     "../net:net",

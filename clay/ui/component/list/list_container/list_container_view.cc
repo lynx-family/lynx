@@ -283,19 +283,28 @@ void ListContainerView::UpdateContentOffsetForListContainer(
   // Snapshot inputs *before* SetMaxContent(): it overwrites max_content_ and
   // clears the overscroll state.
   const bool is_vertical = CanScrollY();
+  const bool is_horizontal_rtl = !is_vertical && IsRtlDirection();
+  const float previous_max_scroll_x = GetRenderScroll()->MaxScrollWidth();
   const bool content_unchanged = content_size == max_content_;
   const bool content_is_growing = content_size > max_content_;
   const float logical_before =
       is_vertical ? scroll_offset_.y() : scroll_offset_.x();
   const float overscroll_before = is_vertical ? ClampedOverscrollOffset().y()
                                               : ClampedOverscrollOffset().x();
-  const float target_delta =
+  const float layout_delta =
       is_vertical ? target_content_offset_y : target_content_offset_x;
 
   SetMaxContent(content_size);
 
+  // Horizontal RTL layout offsets start at the right edge. Keep that anchor
+  // when the scroll range changes, and reverse deltas sent by the list layout.
+  const float scroll_delta = is_horizontal_rtl
+                                 ? GetRenderScroll()->MaxScrollWidth() -
+                                       previous_max_scroll_x - layout_delta
+                                 : layout_delta;
+
   if (content_unchanged && IsUnderOverscroll()) {
-    if (target_delta == 0.f) {
+    if (scroll_delta == 0.f) {
       // DoScroll with a zero delta still copies the render offset into the
       // logical offset. A redundant layout update must preserve the stretch.
       return;
@@ -312,13 +321,13 @@ void ListContainerView::UpdateContentOffsetForListContainer(
   // to the freshly-updated max range, so the base itself need not be clamped.
   const float base_offset =
       content_is_growing ? logical_before + overscroll_before : logical_before;
-  OnScrollUpdate(base_offset + target_delta);
+  OnScrollUpdate(base_offset + scroll_delta);
 
   if (content_is_growing && overscroll_before != 0.f && delegate_) {
     const float max_offset = is_vertical ? GetRenderScroll()->MaxScrollHeight()
                                          : GetRenderScroll()->MaxScrollWidth();
     const float layout_offset =
-        std::clamp(logical_before + target_delta, 0.f, max_offset);
+        std::clamp(logical_before + scroll_delta, 0.f, max_offset);
     const float final_offset =
         is_vertical ? scroll_offset_.y() : scroll_offset_.x();
     if (final_offset != layout_offset) {
@@ -327,8 +336,8 @@ void ListContainerView::UpdateContentOffsetForListContainer(
       // without requiring another gesture. Intermediate resize offsets remain
       // blocked, and the resulting same-size layout cannot echo this
       // correction.
-      delegate_->OnScrollByListContainer(scroll_offset_.x(), scroll_offset_.y(),
-                                         scroll_offset_.x(),
+      delegate_->OnScrollByListContainer(ListLayoutScrollOffsetX(),
+                                         scroll_offset_.y(), scroll_offset_.x(),
                                          scroll_offset_.y());
       UpdateStickyStarts(scroll_offset_.x(), scroll_offset_.y());
       UpdateStickyEnds(scroll_offset_.x(), scroll_offset_.y());
@@ -849,11 +858,20 @@ void ListContainerView::SetScrollState(ListScrollState state) {
       GetCallbackId(), event_attr::kEventScrollStateChange, std::move(args));
 }
 
+float ListContainerView::ListLayoutScrollOffsetX() const {
+  const float scroll_x = scroll_offset_.x();
+  if (CanScrollX() && IsRtlDirection()) {
+    return std::max(GetRenderScroll()->MaxScrollWidth() - scroll_x, 0.f);
+  }
+  return scroll_x;
+}
+
 void ListContainerView::DidScroll() {
   ScrollView::DidScroll();
   if (!should_block_did_scroll_ && delegate_) {
-    delegate_->OnScrollByListContainer(scroll_offset_.x(), scroll_offset_.y(),
-                                       scroll_offset_.x(), scroll_offset_.y());
+    delegate_->OnScrollByListContainer(ListLayoutScrollOffsetX(),
+                                       scroll_offset_.y(), scroll_offset_.x(),
+                                       scroll_offset_.y());
     UpdateStickyStarts(scroll_offset_.x(), scroll_offset_.y());
     UpdateStickyEnds(scroll_offset_.x(), scroll_offset_.y());
   }

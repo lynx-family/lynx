@@ -22,6 +22,7 @@ class ListContainerWrapper
   void SetAttribute(const char* attr_c, const clay::Value& value) override;
   void BeforeSetAttribute(const clay::Value::Map& attributes) override;
   void DidUpdateAttributes() override;
+  void SetDirection(int type) override;
 
   void UpdateContentOffsetForListContainer(float content_size,
                                            float target_content_offset_x,

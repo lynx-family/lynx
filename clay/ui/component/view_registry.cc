@@ -7,10 +7,12 @@
 #include <utility>
 
 #include "base/trace/native/trace_event.h"
+#include "clay/ui/component/bounce_view/bounce_view.h"
 #include "clay/ui/component/builtin_views.h"
 #include "clay/ui/component/extend_views.h"
 #include "clay/ui/component/native_view.h"
 #include "clay/ui/component/page_view.h"
+#include "clay/ui/component/scroll_component_features.h"
 #include "clay/ui/platform/native_view_tags.h"
 #include "clay/ui/shadow/native_view_shadow_node.h"
 #include "clay/ui/shadow/shadow_node.h"
@@ -78,6 +80,9 @@ ViewRegistry* ViewRegistry::GetInstance() {
 ViewRegistry::ViewRegistry() {
   keepBuiltinElements();
   keepExtendElements();
+  if constexpr (kHasBuiltinBounceView) {
+    RegisterView("bounce-view", GetViewFactory<BounceView>());
+  }
 #if (defined(OS_OSX) || defined(OS_IOS))
   for (auto p = __start_clayview; p != __stop_clayview; ++p) {
     this->RegisterView(std::string(p->name), p->view_creator,

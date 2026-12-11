@@ -29,6 +29,9 @@ class RenderScroll : public RenderBox {
   void SetOverscrollEnabled(bool value) { overscroll_enabled_ = value; }
   bool OverscrollEnabled() const { return overscroll_enabled_; }
 
+  void SetFadingEdgeLength(float length);
+  bool HasFadingEdge() const { return fading_edge_length_ > 0.f; }
+
   FloatRect VisibleOverflowRect() const;
   void SetVisibleOverflowRect(const FloatRect& rect);
 
@@ -53,6 +56,10 @@ class RenderScroll : public RenderBox {
   void SetClipChildrenToBounds(bool value) { clip_children_to_bounds_ = value; }
 
  private:
+  std::shared_ptr<ColorSource> CreateFadingEdgeMask(
+      const FloatRect& rect) const;
+
+  float fading_edge_length_ = 0.f;
   // If overscroll is enabled, we can keep scrolling regardless of whether
   // exceeding the overflow rect.
   bool overscroll_enabled_ = false;

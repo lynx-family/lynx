@@ -243,18 +243,29 @@ void ListContainerWrapper::SetAttribute(const char* attr_c,
     // kClayDisablePlatformScrollEvent is handle in BeforeSetAttribute.
     // No need to set this attribute on the view.
     return;
+  }
+  if (kw == KeywordID::kVerticalOrientation) {
+    // The list layout still accepts this legacy property.
+    const bool vertical = attribute_utils::GetBool(value, true);
+    view_->SetAttribute("scroll-orientation",
+                        clay::Value(vertical ? "vertical" : "horizontal"));
   } else if (IsProxyAttribute(kw)) {
     view_->SetAttribute(attr_c, value);
-    if (kw == KeywordID::kScrollX || kw == KeywordID::kScrollY ||
-        kw == KeywordID::kScrollOrientation ||
-        kw == KeywordID::kScrollDirection) {
-      scrollbar_->SetScrollDirection(
-          GetListContainerView()->GetScrollDirection());
-    }
   } else {
     SetScrollbarAttribute(kw, attr_c, value);
+    return;
+  }
+
+  if (kw == KeywordID::kScrollX || kw == KeywordID::kScrollY ||
+      kw == KeywordID::kScrollOrientation ||
+      kw == KeywordID::kScrollDirection ||
+      kw == KeywordID::kVerticalOrientation) {
+    scrollbar_->SetScrollDirection(
+        GetListContainerView()->GetScrollDirection());
   }
 }
+
+void ListContainerWrapper::SetDirection(int type) { view_->SetDirection(type); }
 
 void ListContainerWrapper::BeforeSetAttribute(
     const clay::Value::Map& attributes) {
