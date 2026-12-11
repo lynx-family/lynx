@@ -18,8 +18,7 @@ class ScrollElement : public Element {
   }
 
   fml::RefPtr<Element> CloneElement(bool clone_resolved_props) const override {
-    return fml::AdoptRef<Element>(
-        new ScrollElement(*this, clone_resolved_props));
+    return WithSimpleStyle<ScrollElement>::Clone(*this, clone_resolved_props);
   }
 
   virtual const base::String& GetPlatformNodeTag() const override {

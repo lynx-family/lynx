@@ -27,10 +27,6 @@ namespace css {
 class MediaQueryEvaluator;
 class SupportsEvaluator;
 }  // namespace css
-namespace style {
-class SimpleStyleNode;
-class StyleObject;
-}  // namespace style
 namespace tasm {
 class Element;
 class ElementManager;
@@ -135,33 +131,6 @@ class StyleResolver {
    * The legacy HandlePseudoElement() is left untouched.
    */
   void ResolvePseudoElementsForNewPipeline(CSSFragment* fragment);
-
-  /**
-   * @brief Resolves differences between an old and new list of style objects,
-   *        applying changes to a target node.
-   * @param old_ptr Pointer to the array of old style objects.
-   * @param new_ptr Pointer to the array of new style objects.
-   * @param target The SimpleStyleNode to which style changes are applied.
-   *
-   * This function iterates through both old and new style object lists to
-   * determine which styles were added, removed, or remained unchanged.
-   * It calls helper functions to handle the application or removal of styles
-   * from the target node.
-   */
-  static void ResolveStyleObjects(style::StyleObject** old_ptr,
-                                  style::StyleObject** new_ptr,
-                                  style::SimpleStyleNode* target);
-
-  static void ResolveStyleObjectsBasedOnExistingMap(
-      const tasm::StyleMap& old_dcl_style, style::StyleObject** new_ptr,
-      style::SimpleStyleNode* target);
-
-  static void ResolveStyleObjectsBasedOnExistingMap(
-      const tasm::StyleMap& old_static_style,
-      style::StyleObject** new_static_ptr,
-      const tasm::StyleMap* old_dynamic_style,
-      style::StyleObject* new_dynamic_object, bool static_dirty,
-      bool dynamic_dirty, style::SimpleStyleNode* target);
 
  private:
   enum class PseudoClassType { kFocus, kHover, kActive };

@@ -20,7 +20,7 @@ class ViewElement : public Element {
   ViewElement(ElementManager* manager);
 
   fml::RefPtr<Element> CloneElement(bool clone_resolved_props) const override {
-    return fml::AdoptRef<Element>(new ViewElement(*this, clone_resolved_props));
+    return WithSimpleStyle<ViewElement>::Clone(*this, clone_resolved_props);
   }
 
   bool is_view() const override { return true; }

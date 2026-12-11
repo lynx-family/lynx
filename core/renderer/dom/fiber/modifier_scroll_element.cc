@@ -36,8 +36,8 @@ ModifierScrollElement::ModifierScrollElement(
 
 fml::RefPtr<Element> ModifierScrollElement::CloneElement(
     bool clone_resolved_props) const {
-  return fml::AdoptRef<Element>(
-      new ModifierScrollElement(*this, clone_resolved_props));
+  return WithSimpleStyle<ModifierScrollElement>::Clone(*this,
+                                                       clone_resolved_props);
 }
 
 void ModifierScrollElement::ResetModifierStyles() {

@@ -20,8 +20,7 @@ class ImageElement : public Element {
   ImageElement(ElementManager* manager, const base::String& tag);
 
   fml::RefPtr<Element> CloneElement(bool clone_resolved_props) const override {
-    return fml::AdoptRef<Element>(
-        new ImageElement(*this, clone_resolved_props));
+    return WithSimpleStyle<ImageElement>::Clone(*this, clone_resolved_props);
   }
 
   bool is_image() const override { return true; }

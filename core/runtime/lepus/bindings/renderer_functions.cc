@@ -40,6 +40,7 @@
 #include "core/renderer/dom/fiber/block_element.h"
 #include "core/renderer/dom/fiber/compose_element_handle.h"
 #include "core/renderer/dom/fiber/compose_modifier_applicator.h"
+#include "core/renderer/dom/fiber/element_simple_style.h"
 #include "core/renderer/dom/fiber/element_template_instance.h"
 #include "core/renderer/dom/fiber/element_utils.h"
 #include "core/renderer/dom/fiber/for_element.h"
@@ -3122,7 +3123,8 @@ RENDERER_FUNCTION_CC(FiberCreateIf) {
   auto& manager = GET_TASM_POINTER()->page_proxy()->element_manager();
 
   BASE_STATIC_STRING_DECL(tag, "if");
-  auto element = fml::AdoptRef<IfElement>(new IfElement(manager.get(), tag));
+  auto element = CreateFiberNodeWithStyle<IfElement>(
+      manager->EnableSimpleStyle(), manager.get(), tag);
   element->SetParentComponentUniqueIdForFiber(
       static_cast<int64_t>(arg0->Number()));
 
@@ -3141,7 +3143,8 @@ RENDERER_FUNCTION_CC(FiberCreateFor) {
   auto& manager = GET_TASM_POINTER()->page_proxy()->element_manager();
 
   BASE_STATIC_STRING_DECL(tag, "for");
-  auto element = fml::AdoptRef<ForElement>(new ForElement(manager.get(), tag));
+  auto element = CreateFiberNodeWithStyle<ForElement>(
+      manager->EnableSimpleStyle(), manager.get(), tag);
   element->SetParentComponentUniqueIdForFiber(
       static_cast<int64_t>(arg0->Number()));
 
@@ -3160,8 +3163,8 @@ RENDERER_FUNCTION_CC(FiberCreateBlock) {
   auto& manager = GET_TASM_POINTER()->page_proxy()->element_manager();
 
   BASE_STATIC_STRING_DECL(tag, "block");
-  auto element =
-      fml::AdoptRef<BlockElement>(new BlockElement(manager.get(), tag));
+  auto element = CreateFiberNodeWithStyle<BlockElement>(
+      manager->EnableSimpleStyle(), manager.get(), tag);
   element->SetParentComponentUniqueIdForFiber(
       static_cast<int64_t>(arg0->Number()));
 
@@ -7423,6 +7426,15 @@ RENDERER_FUNCTION_CC(SetStyleObject) {
   CHECK_ARGC_GE(SetStyleObject, 2);
   CONVERT_ARG_AND_CHECK(arg0, 0, RefCounted, SetStyleObject);
   const auto* arg1 = argv + 1;
+  const auto element_ref = arg0->RefCounted();
+  if (!element_ref || element_ref->GetRefType() != lepus::RefType::kElement) {
+    RETURN_UNDEFINED();
+  }
+  auto* element_ptr = static_cast<Element*>(element_ref.get());
+  auto* style = element_ptr->GetSimpleStyle();
+  if (!style) {
+    RETURN_UNDEFINED();
+  }
   std::unique_ptr<style::StyleObject*, style::StyleObjectArrayDeleter>
       style_object_list = nullptr;
 
@@ -7449,18 +7461,11 @@ RENDERER_FUNCTION_CC(SetStyleObject) {
         CreateStyleObjectListFromIdsString(arg1->StringView(), tasm);
   }
 
-  if (const auto element_ref = arg0->RefCounted();
-      element_ref->GetRefType() == lepus::RefType::kElement) {
-    auto* element_ptr = static_cast<Element*>(element_ref.get());
-
-    element_ptr->SetStyleObjects(std::move(style_object_list));
-    TRACE_EVENT(LYNX_TRACE_CATEGORY, "Devtool::ON_NODE_MODIFIED");
-    EXEC_EXPR_FOR_INSPECTOR(GET_TASM_POINTER()
-                                ->page_proxy()
-                                ->element_manager()
-                                ->OnElementNodeSetForInspector(element_ptr););
-  }
-
+  style->SetStyleObjects(std::move(style_object_list));
+  TRACE_EVENT(LYNX_TRACE_CATEGORY, "Devtool::ON_NODE_MODIFIED");
+  EXEC_EXPR_FOR_INSPECTOR(
+      tasm->page_proxy()->element_manager()->OnElementNodeSetForInspector(
+          element_ptr););
   RETURN_UNDEFINED();
 }
 
@@ -7480,8 +7485,12 @@ RENDERER_FUNCTION_CC(SetDynamicStyleObject) {
     RETURN_UNDEFINED();
   }
   auto* element_ptr = static_cast<Element*>(element_ref.get());
+  auto* style = element_ptr->GetSimpleStyle();
+  if (!style) {
+    RETURN_UNDEFINED();
+  }
   auto* tasm = GET_TASM_POINTER();
-  element_ptr->ReplaceDynamicSimpleStyles(
+  style->ReplaceDynamicSimpleStyles(
       CreateDynamicStyleObjectFromValue(*arg1, tasm));
   RETURN_UNDEFINED();
 }
@@ -7498,6 +7507,10 @@ RENDERER_FUNCTION_CC(SetDynamicStyleObjectKV) {
     RETURN_UNDEFINED();
   }
   auto* element_ptr = static_cast<Element*>(element_ref.get());
+  auto* style = element_ptr->GetSimpleStyle();
+  if (!style) {
+    RETURN_UNDEFINED();
+  }
 
   const CSSPropertyID css_id = static_cast<CSSPropertyID>(arg1->Int32());
   if (css_id <= kPropertyStart || css_id >= kPropertyEnd) {
@@ -7519,9 +7532,9 @@ RENDERER_FUNCTION_CC(SetDynamicStyleObjectKV) {
       for (size_t index = 0; index < count; ++index) {
         reset_styles.insert_or_assign(property_ids[index], CSSValue());
       }
-      element_ptr->AddDynamicSimpleStyles(std::move(reset_styles));
+      style->AddDynamicSimpleStyles(std::move(reset_styles));
     } else {
-      element_ptr->AddDynamicSimpleStyleKV(css_id, CSSValue());
+      style->AddDynamicSimpleStyleKV(css_id, CSSValue());
     }
     RETURN_UNDEFINED();
   }
@@ -7542,11 +7555,11 @@ RENDERER_FUNCTION_CC(SetDynamicStyleObjectKV) {
     // Longhand fast path: avoid rebuilding/merging a full map when parsing
     // produced exactly one canonical property.
     if (parsed_styles.size() == 1 && it != parsed_styles.end()) {
-      element_ptr->AddDynamicSimpleStyleKV(css_id, std::move(it->second));
+      style->AddDynamicSimpleStyleKV(css_id, std::move(it->second));
       RETURN_UNDEFINED();
     }
   }
-  element_ptr->AddDynamicSimpleStyles(std::move(parsed_styles));
+  style->AddDynamicSimpleStyles(std::move(parsed_styles));
   RETURN_UNDEFINED();
 }
 

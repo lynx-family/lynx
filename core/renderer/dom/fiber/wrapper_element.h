@@ -23,8 +23,7 @@ class WrapperElement : public Element {
   WrapperElement(ElementManager* manager);
 
   fml::RefPtr<Element> CloneElement(bool clone_resolved_props) const override {
-    return fml::AdoptRef<Element>(
-        new WrapperElement(*this, clone_resolved_props));
+    return WithSimpleStyle<WrapperElement>::Clone(*this, clone_resolved_props);
   }
 
   bool is_wrapper() const override { return true; }

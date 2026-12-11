@@ -33,6 +33,7 @@ class ModifierScrollElement : public ScrollElement {
   fml::RefPtr<Element> CloneElement(bool clone_resolved_props) const override;
 
  private:
+  friend class WithSimpleStyle<ModifierScrollElement>;
   ModifierScrollElement(const ModifierScrollElement& element,
                         bool clone_resolved_props);
   void InstallLayoutFunctions();

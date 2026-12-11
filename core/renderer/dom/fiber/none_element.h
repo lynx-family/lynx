@@ -15,7 +15,7 @@ class NoneElement : public Element {
   NoneElement(ElementManager* manager);
 
   fml::RefPtr<Element> CloneElement(bool clone_resolved_props) const override {
-    return fml::AdoptRef<Element>(new NoneElement(*this, clone_resolved_props));
+    return WithSimpleStyle<NoneElement>::Clone(*this, clone_resolved_props);
   }
 
   bool is_none() const override { return true; }
