@@ -229,6 +229,42 @@ TEST_F_UI(BaseViewTest, BackgroundLoadRequiresListenerAndPreservesDetail) {
   EXPECT_EQ(event_count, 1);
 }
 
+TEST_F_UI(BaseViewTest, CssColorFiltersReplacePreviousFilter) {
+  View view(42, page_.get());
+  auto set_filter = [&view](ClayFilterType type, double amount) {
+    Value::Array filter;
+    filter.emplace_back(static_cast<int32_t>(type));
+    filter.emplace_back(amount);
+    filter.emplace_back(static_cast<int32_t>(ClayPlatformLengthUnit::kNumber));
+    view.SetAttribute("filter", Value(std::move(filter)));
+  };
+  const auto& matrix = view.render_object()->ColorFilterMatrix();
+
+  set_filter(ClayFilterType::kBrightness, 0.0);
+  ASSERT_EQ(matrix.size(), 20u);
+  EXPECT_FLOAT_EQ(matrix[0], 0.0f);
+  EXPECT_FLOAT_EQ(matrix[18], 1.0f);
+
+  set_filter(ClayFilterType::kContrast, 0.0);
+  ASSERT_EQ(matrix.size(), 20u);
+  EXPECT_FLOAT_EQ(matrix[4], 0.5f);
+  EXPECT_FLOAT_EQ(matrix[9], 0.5f);
+  EXPECT_FLOAT_EQ(matrix[14], 0.5f);
+
+  set_filter(ClayFilterType::kSaturate, -1.0);
+  EXPECT_TRUE(matrix.empty());
+
+  set_filter(ClayFilterType::kSaturate, 0.0);
+  ASSERT_EQ(matrix.size(), 20u);
+  EXPECT_FLOAT_EQ(matrix[0], 0.213f);
+  EXPECT_FLOAT_EQ(matrix[1], 0.715f);
+  EXPECT_FLOAT_EQ(matrix[5], matrix[0]);
+  EXPECT_FLOAT_EQ(matrix[6], matrix[1]);
+
+  set_filter(ClayFilterType::kBrightness, 1.0);
+  EXPECT_TRUE(matrix.empty());
+}
+
 TEST_F_UI(BaseViewTest, InsetPercentagesFollowEachAxisAndResize) {
   constexpr auto kPercent = ClayPlatformLengthUnit::kPercentage;
   View view(42, page_.get());
