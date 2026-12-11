@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "core/renderer/css/css_fragment.h"
+#include "core/renderer/css/css_fragment_decorator.h"
 #include "core/renderer/css/ng/style/cascade_layer_map.h"
 
 namespace lynx {
@@ -42,6 +43,11 @@ void CollectLayerTreesFromRuleSet(const RuleSet* rule_set,
   }
 }
 
+bool HasHostRules(const StyleSheetScope::SheetHandle& sheet) {
+  return sheet && sheet->fragment_ &&
+         (sheet->fragment_->GetFeatureFlags() & RuleSet::kHasHostRules);
+}
+
 const fml::RefPtr<tasm::CSSKeyframesToken>* FindKeyframes(
     const StyleSheetScope::SheetList& sheets, const base::String& name) {
   for (auto sheet = sheets.rbegin(); sheet != sheets.rend(); ++sheet) {
@@ -58,19 +64,28 @@ const fml::RefPtr<tasm::CSSKeyframesToken>* FindKeyframes(
 
 }  // namespace
 
-StyleSheetScope::StyleSheetScope(StyleNode* host) : host_(host) {}
+StyleSheetScope::StyleSheetScope(StyleNode* host)
+    : host_(host),
+      fragment_(host ? std::make_unique<tasm::CSSFragmentDecorator>(*this)
+                     : nullptr) {}
 
 StyleSheetScope::~StyleSheetScope() = default;
+
+tasm::CSSFragment* StyleSheetScope::Fragment() const { return fragment_.get(); }
 
 StyleSheetScope::Invalidation StyleSheetScope::Adopt(SheetHandle sheet) {
   Invalidation invalidation;
   invalidation.changed = true;
+  invalidation.host_rules_changed = IsShadowScope() && HasHostRules(sheet);
   std::unique_lock<std::shared_mutex> lock(mutex_);
   if (sheet && sheet->fragment_) {
     feature_flags_.fetch_or(sheet->fragment_->GetFeatureFlags(),
                             std::memory_order_release);
     if (sheet->fragment_->HasTouchPseudoToken()) {
       invalidation.has_touch_pseudo = true;
+    }
+    for (const auto& entry : sheet->fragment_->GetKeyframesRuleMap()) {
+      invalidation.changed_keyframes.insert(entry.first);
     }
   }
   sheets_.push_back(std::move(sheet));
@@ -96,6 +111,39 @@ StyleSheetScope::Invalidation StyleSheetScope::Replace(SheetList sheets) {
   // discarded. Later sheets win for each keyframe name.
   invalidation.retained_previous_sheets = std::move(sheets_);
   sheets_ = std::move(sheets);
+
+  if (IsShadowScope()) {
+    // Ordinary child rules cannot change the host's style. A separate
+    // @layer statement can, however, reorder layered host declarations.
+    const bool host_uses_layers = std::any_of(
+        invalidation.retained_previous_sheets.begin(),
+        invalidation.retained_previous_sheets.end(), [](const auto& sheet) {
+          return HasHostRules(sheet) && sheet->fragment_->HasCascadeLayers();
+        });
+    const auto affects_host = [host_uses_layers](const auto& sheet) {
+      return HasHostRules(sheet) ||
+             (host_uses_layers && sheet && sheet->fragment_ &&
+              sheet->fragment_->HasCascadeLayers());
+    };
+    auto old = invalidation.retained_previous_sheets.begin();
+    auto next = sheets_.begin();
+    for (;;) {
+      old = std::find_if(old, invalidation.retained_previous_sheets.end(),
+                         affects_host);
+      next = std::find_if(next, sheets_.end(), affects_host);
+      if (old == invalidation.retained_previous_sheets.end() ||
+          next == sheets_.end()) {
+        invalidation.host_rules_changed =
+            (old != invalidation.retained_previous_sheets.end() ||
+             next != sheets_.end());
+        break;
+      }
+      if (*old++ != *next++) {
+        invalidation.host_rules_changed = true;
+        break;
+      }
+    }
+  }
 
   for (const auto& sheet : invalidation.retained_previous_sheets) {
     if (sheet && sheet->fragment_) {

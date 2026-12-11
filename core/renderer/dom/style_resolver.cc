@@ -127,8 +127,16 @@ void ReplayInheritedStyleSideEffects(Element* element,
   }
 }
 
-bool HasPseudoRulesInStyleSheets(CSSFragment* fragment) {
-  return fragment && fragment->HasPseudoRules();
+bool HasPseudoRules(CSSFragment* containing, CSSFragment* host_fragment) {
+  return (containing && (containing->enable_css_selector()
+                             ? containing->HasPseudoRules()
+                             : !containing->pseudo_map().empty())) ||
+         (host_fragment && host_fragment->HasPseudoRules());
+}
+
+void AppendMatchedStyle(const StyleMap& styles,
+                        StyleResolver::MatchedVector<const StyleMap*>& maps) {
+  if (!styles.empty()) maps.emplace_back(&styles);
 }
 
 void ApplyComputedStyleValue(Element* element,
@@ -205,8 +213,15 @@ thread_local StyleResolver::MatchedVector<const StyleMap*>
     StyleResolver::matched_style_map;
 thread_local StyleResolver::MatchedVector<const StyleMap*>
     StyleResolver::matched_important_style_map;
+thread_local StyleResolver::MatchedVector<const StyleMap*>
+    StyleResolver::matched_host_important_style_map;
+thread_local size_t StyleResolver::matched_host_normal_count_ = 0;
 thread_local StyleResolver::MatchedVector<const CSSVariableMap*>
     StyleResolver::matched_variable_map;
+thread_local StyleResolver::MatchedVector<const CSSVariableMap*>
+    StyleResolver::matched_important_variables;
+thread_local StyleResolver::MatchedVector<const CSSVariableMap*>
+    StyleResolver::matched_host_important_variables;
 
 Element* StyleResolver::element() const {
 #pragma GCC diagnostic push
@@ -521,6 +536,32 @@ ElementManager* StyleResolver::manager() const {
   return element()->element_manager();
 }
 
+static bool DeclaresAnimationName(const StyleMap& map) {
+  // var() can defer expansion of the animation shorthand until substitution.
+  return map.contains(kPropertyIDAnimationName) ||
+         map.contains(kPropertyIDAnimation);
+}
+
+StyleResolver::HostAnimationNamePriority
+StyleResolver::GetHostAnimationNamePriority() const {
+  const auto declares_name = [](const StyleMap* map) {
+    return DeclaresAnimationName(*map);
+  };
+  if (std::any_of(matched_host_important_style_map.begin(),
+                  matched_host_important_style_map.end(), declares_name)) {
+    return HostAnimationNamePriority::kImportant;
+  }
+  // Normal declarations from the attached tree precede the containing tree.
+  const auto boundary = matched_style_map.begin() + matched_host_normal_count_;
+  if (std::any_of(matched_style_map.begin(), boundary, declares_name) &&
+      std::none_of(boundary, matched_style_map.end(), declares_name) &&
+      std::none_of(matched_important_style_map.begin(),
+                   matched_important_style_map.end(), declares_name)) {
+    return HostAnimationNamePriority::kNormal;
+  }
+  return HostAnimationNamePriority::kNone;
+}
+
 void StyleResolver::ResolveStyle(StyleMap& result, CSSFragment* fragment,
                                  CSSVariableMap* changed_css_vars) {
   TRACE_EVENT(LYNX_TRACE_CATEGORY, CSS_PATCH_RESOLVE_STYLE);
@@ -538,14 +579,11 @@ void StyleResolver::ResolveStyle(StyleMap& result, CSSFragment* fragment,
 
   StyleMap important_result;
 
-  // Find the selectors that the current `Element` can match.
-  if (fragment != nullptr) {
-    if (fragment->enable_css_selector()) {
-      GetCSSStyleNew(element_->data_model(), fragment);
-    } else {
-      GetCSSStyleForFiber(element_, fragment);
-    }
-  }
+  CollectRulesFromScopes(element_->data_model(), fragment,
+                         element_->GetHostRuleFragment());
+  const auto host_priority = element_->HasShadowRoot()
+                                 ? GetHostAnimationNamePriority()
+                                 : HostAnimationNamePriority::kNone;
 
   DidCollectMatchedRules(element_->data_model(), result, important_result,
                          changed_css_vars, element_->CountInlineStyles());
@@ -557,8 +595,29 @@ void StyleResolver::ResolveStyle(StyleMap& result, CSSFragment* fragment,
   // styles. We need to re-resolve CSS variables if they are present in inline
   // styles.
   StyleMap important_inline_styles;
-  if (element_->MergeInlineStyles(result, important_inline_styles)) {
-    HandleCSSVariables(result);
+  bool from_host = host_priority == HostAnimationNamePriority::kImportant;
+  bool has_inline_vars;
+  if (host_priority == HostAnimationNamePriority::kNormal) {
+    // Use the parsed declarations: an invalid inline animation must not
+    // change the tree of an otherwise winning host reference.
+    StyleMap inline_styles;
+    has_inline_vars =
+        element_->MergeInlineStyles(inline_styles, important_inline_styles);
+    from_host = !DeclaresAnimationName(inline_styles) &&
+                !DeclaresAnimationName(important_inline_styles);
+    result.merge(inline_styles);
+  } else {
+    has_inline_vars =
+        element_->MergeInlineStyles(result, important_inline_styles);
+  }
+  if (element_->HasShadowRoot()) {
+    const auto* attributes = element_->PeekCommittedStylesFromAttributes();
+    element_->SetAnimationNameFromHostRule(
+        from_host && (!attributes || !DeclaresAnimationName(*attributes)));
+  }
+  if (has_inline_vars) HandleCSSVariables(result);
+  if (!matched_host_important_style_map.empty() || has_inline_vars) {
+    MergeHostImportantStyles(important_inline_styles);
     HandleCSSVariables(important_inline_styles);
   }
   if (!important_inline_styles.empty()) {
@@ -572,9 +631,7 @@ void StyleResolver::ResolveStyle(StyleMap& result, CSSFragment* fragment,
 void StyleResolver::HandlePseudoElement(CSSFragment* fragment) {
   Element* element_ = element();
   if (!element_->pseudo_elements_.has_value() &&
-      (!fragment ||
-       (fragment->enable_css_selector() ? !HasPseudoRulesInStyleSheets(fragment)
-                                        : fragment->pseudo_map().empty()))) {
+      !HasPseudoRules(fragment, element()->GetHostRuleFragment())) {
     return;
   }
   if (element_->HasTextSelection() && !element_->is_inline_element()) {
@@ -598,9 +655,7 @@ struct PseudoElementDescriptor {
 void StyleResolver::ResolvePseudoElementsForNewPipeline(CSSFragment* fragment) {
   Element* current_element = element();
   if (!current_element->pseudo_elements_.has_value() &&
-      (!fragment ||
-       (fragment->enable_css_selector() ? !HasPseudoRulesInStyleSheets(fragment)
-                                        : fragment->pseudo_map().empty()))) {
+      !HasPseudoRules(fragment, element()->GetHostRuleFragment())) {
     return;
   }
 
@@ -628,13 +683,20 @@ void StyleResolver::ResolvePseudoElement(PseudoState pseudo_state,
                                          const char* pseudo_selector) {
   StyleMap result;
   StyleMap important_result;
-  if (fragment && fragment->enable_css_selector()) {
+  auto* host_fragment = element->GetHostRuleFragment();
+  bool use_ng = fragment && fragment->enable_css_selector();
+  if (use_ng || host_fragment) {
     AttributeHolder attribute_holder;
     attribute_holder.AddPseudoState(pseudo_state);
     attribute_holder.SetPseudoElementOwner(element->data_model());
-    GetCSSStyleNew(&attribute_holder, fragment);
-    DidCollectMatchedRules(element->data_model(), result, important_result);
-  } else if (fragment) {
+    CollectRulesFromScopes(&attribute_holder, use_ng ? fragment : nullptr,
+                           host_fragment);
+    // A pseudo match must not replace the originating element's variable map;
+    // its children (including shadow children) still inherit from that element.
+    DidCollectMatchedRules(&attribute_holder, result, important_result);
+    MergeHostImportantStyles(important_result);
+  }
+  if (fragment && !use_ng) {
     ParsePseudoCSSTokensForFiber(element, fragment, pseudo_selector, result);
     // Note: old pseudo token path doesn't have important_attributes_ yet.
   }
@@ -647,6 +709,20 @@ void StyleResolver::ResolvePseudoElement(PseudoState pseudo_state,
   }
   result.merge(important_result);
   element->PrepareOrUpdatePseudoElement(pseudo_state, result);
+}
+
+template <typename Visitor>
+void StyleResolver::ForEachImportantVariable(const AttributeHolder& holder,
+                                             Visitor&& visitor) {
+  for (const auto* vars : matched_important_variables) {
+    for (const auto& [name, value] : *vars) {
+      visitor(name, value, !holder.IsInlineVariableImportant(name));
+    }
+  }
+  // Inner important declarations outrank even an inline important declaration.
+  for (const auto* vars : matched_host_important_variables) {
+    for (const auto& [name, value] : *vars) visitor(name, value, true);
+  }
 }
 
 void StyleResolver::DidCollectMatchedRules(AttributeHolder* holder,
@@ -687,12 +763,26 @@ void StyleResolver::DidCollectMatchedRules(AttributeHolder* holder,
     // are empty, no difference check is needed.
     if (tls_matched_variable_map.empty() &&
         holder->css_variables_map().empty()) {
+      holder->UpdateVariableOverrides({}, changed_css_vars);
       return;
     }
 
+    base::LinearFlatSet<base::String> overrides;
+    auto cascade = [&](auto&& apply) {
+      for (const auto* vars : tls_matched_variable_map) {
+        for (const auto& [name, value] : *vars) apply(name, value);
+      }
+      ForEachImportantVariable(*holder, [&](const auto& name, const auto& value,
+                                            bool overrides_inline) {
+        apply(name, value);
+        if (overrides_inline) overrides.insert(name);
+      });
+    };
+
     // When CSSInlineVariables is enabled, use bulk update for better
     // performance and proper invalidation handling.
-    if (element()->IsCSSInlineVariablesEnabled()) {
+    if (element()->IsCSSInlineVariablesEnabled() ||
+        element()->needs_style_sheet_variable_diff_) {
       // Merge all matched CSS variables into a single map
       // and let AttributeHolder handle the diff computation.
       size_t reserve_count = 0;
@@ -701,24 +791,23 @@ void StyleResolver::DidCollectMatchedRules(AttributeHolder* holder,
       }
       CSSVariableMap merged_vars;
       merged_vars.reserve(reserve_count);
-      for (auto variable_ptr : tls_matched_variable_map) {
-        for (const auto& [key, value] : *variable_ptr) {
-          merged_vars.insert_or_assign(key, value);
-        }
-      }
+      cascade([&](const auto& key, const auto& value) {
+        merged_vars.insert_or_assign(key, value);
+      });
       holder->UpdateCSSVariable(std::move(merged_vars), changed_css_vars);
     } else {
       // Legacy path: update variables one at a time
       // Note: Removal handling is only properly supported in the new bulk
       // update path with CSSInlineVariablesEnabled(). Legacy mode will be
       // deprecated.
-      for (auto variable_ptr : tls_matched_variable_map) {
-        for (const auto& [key, value] : *variable_ptr) {
-          holder->UpdateCSSVariable(key, value, changed_css_vars);
-        }
-      }
+      cascade([&](const auto& key, const auto& value) {
+        holder->UpdateCSSVariable(key, value, changed_css_vars);
+      });
     }
+    holder->UpdateVariableOverrides(std::move(overrides), changed_css_vars);
     tls_matched_variable_map.clear();
+    matched_important_variables.clear();
+    matched_host_important_variables.clear();
   }
 }
 
@@ -768,27 +857,25 @@ void StyleResolver::HandleCSSVariables(StyleMap& styles) {
   }
 }
 
-void StyleResolver::MergeHigherPriorityCSSStyle(const StyleMap& matched) {
-  if (matched.empty()) {
-    return;
-  }
-  matched_style_map.emplace_back(&matched);
+void StyleResolver::MergeHostImportantStyles(StyleMap& result) {
+  for (auto* map : matched_host_important_style_map) result.merge(*map);
+  matched_host_important_style_map.clear();
 }
 
-void StyleResolver::MergeHigherPriorityImportantCSSStyle(
-    const StyleMap& matched) {
-  if (matched.empty()) {
-    return;
+void StyleResolver::ImportantDeclarations::Append(CSSParseToken& token) {
+  AppendMatchedStyle(token.GetImportantAttributes(), styles);
+  if (const auto* vars = token.GetImportantStyleVariables()) {
+    variables.emplace_back(vars);
   }
-  matched_important_style_map.emplace_back(&matched);
 }
 
-void StyleResolver::MergeToken(CSSParseToken* token) {
+void StyleResolver::MergeToken(CSSParseToken* token,
+                               ImportantDeclarations important) {
   if (!token) {
     return;
   }
-  MergeHigherPriorityCSSStyle(token->GetAttributes());
-  MergeHigherPriorityImportantCSSStyle(token->GetImportantAttributes());
+  AppendMatchedStyle(token->GetAttributes(), matched_style_map);
+  important.Append(*token);
   SetCSSVariableToNode(token->GetStyleVariables());
 }
 
@@ -833,15 +920,20 @@ StyleResolver::MatchedVector<css::MatchedRule> StyleResolver::GetCSSMatchedRule(
       MatchedVector<css::MatchedRule>* matched_rules;
       const css::MediaQueryEvaluator* media_query_evaluator;
       const css::SupportsEvaluator* supports_evaluator;
+      css::StyleNode* scope_host;
     };
-    Ctx ctx{node, &level, &matched_rules, media_query_evaluator,
-            supports_evaluator};
+    Ctx ctx{node,
+            &level,
+            &matched_rules,
+            media_query_evaluator,
+            supports_evaluator,
+            style_sheet->SelectorScopeHost()};
     style_sheet->ForEachRuleSet(
         [](css::RuleSet* rule_set, void* cb_data) {
           auto* c = static_cast<Ctx*>(cb_data);
           rule_set->MatchStyles(c->node, *c->level, *c->matched_rules,
-                                c->media_query_evaluator,
-                                c->supports_evaluator);
+                                c->media_query_evaluator, c->supports_evaluator,
+                                c->scope_host);
         },
         &ctx);
 
@@ -903,7 +995,8 @@ StyleResolver::BuildMediaQueryEvaluator(ElementManager* element_manager,
 }
 
 void StyleResolver::GetCSSStyleNew(AttributeHolder* node,
-                                   CSSFragment* style_sheet) {
+                                   CSSFragment* style_sheet,
+                                   ImportantDeclarations important) {
   const uint8_t flags = GetFeatureFlags(style_sheet);
   std::unique_ptr<css::MediaQueryEvaluator> media_query_evaluator;
   if (flags & css::RuleSet::kHasMediaQuery) {
@@ -925,7 +1018,7 @@ void StyleResolver::GetCSSStyleNew(AttributeHolder* node,
     for (const auto& matched : matched_rules) {
       if (matched.Data()->Rule()->Token() != nullptr) {
         auto* token = matched.Data()->Rule()->Token().get();
-        MergeHigherPriorityCSSStyle(token->GetAttributes());
+        AppendMatchedStyle(token->GetAttributes(), matched_style_map);
         SetCSSVariableToNode(token->GetStyleVariables());
       }
     }
@@ -943,7 +1036,7 @@ void StyleResolver::GetCSSStyleNew(AttributeHolder* node,
       for (auto it = group_begin; it != group_end; ++it) {
         if (it->Data()->Rule()->Token() != nullptr) {
           auto* token = it->Data()->Rule()->Token().get();
-          MergeHigherPriorityImportantCSSStyle(token->GetImportantAttributes());
+          important.Append(*token);
         }
       }
       group_end = group_begin;
@@ -952,7 +1045,7 @@ void StyleResolver::GetCSSStyleNew(AttributeHolder* node,
     for (const auto& matched : matched_rules) {
       if (matched.Data()->Rule()->Token() != nullptr) {
         auto* token = matched.Data()->Rule()->Token().get();
-        MergeToken(token);
+        MergeToken(token, important);
       }
     }
   }
@@ -1379,11 +1472,11 @@ void StyleResolver::ApplyCascadeStylesForFiber(CSSFragment* style_sheet,
   // for descendant selector, we just find the parent class in current
   // component scope!
   if (style_sheet->HasCascadeStyle()) {
-    Element* node_parent = node->parent();
-    while (node_parent) {
+    for (auto* node_parent = node->ParentForCSSSelectors(); node_parent;
+         node_parent = node_parent->ParentForCSSSelectors()) {
       // TTML: all the element in the same scope
       // React:  decided by react runtime
-      if (node->IsInSameCSSScope(node_parent) ||
+      if (node->GetStyleScopeHost() || node->IsInSameCSSScope(node_parent) ||
           node->element_manager()->GetRemoveDescendantSelectorScope()) {
         // class descendant selector
         for (const auto& clazz : node_parent->data_model()->classes()) {
@@ -1415,12 +1508,11 @@ void StyleResolver::ApplyCascadeStylesForFiber(CSSFragment* style_sheet,
           }
         }
       }
-      if (!node->element_manager()->GetRemoveDescendantSelectorScope() &&
-          node_parent->is_component()) {
+      if (node_parent->is_component() && !node->GetStyleScopeHost() &&
+          !node->element_manager()->GetRemoveDescendantSelectorScope()) {
         // descendant selector only works in current component scope!
         break;
       }
-      node_parent = node_parent->parent();
     }
   }
 }
@@ -1784,13 +1876,34 @@ void StyleResolver::CollectMatchedRules(CSSFragment* style_sheet) {
   // fully applied.
   matched_style_map.clear();
   matched_important_style_map.clear();
+  matched_host_important_style_map.clear();
+  matched_important_variables.clear();
+  matched_host_important_variables.clear();
   matched_variable_map.clear();
 
-  if (style_sheet) {
-    if (style_sheet->enable_css_selector()) {
-      GetCSSStyleNew(current_element->data_model(), style_sheet);
+  CollectRulesFromScopes(current_element->data_model(), style_sheet,
+                         current_element->GetHostRuleFragment());
+}
+
+void StyleResolver::CollectRulesFromScopes(AttributeHolder* node,
+                                           CSSFragment* containing,
+                                           CSSFragment* host_fragment) {
+  // Encapsulation order precedes specificity and layers. Host declarations
+  // come first for normal properties, but after even inline !important for
+  // important properties. Each scope sorts its own rules independently.
+  if (host_fragment) {
+    GetCSSStyleNew(
+        node, host_fragment,
+        {matched_host_important_style_map, matched_host_important_variables});
+  }
+  matched_host_normal_count_ = host_fragment ? matched_style_map.size() : 0;
+  if (containing) {
+    if (containing->enable_css_selector()) {
+      GetCSSStyleNew(
+          node, containing,
+          {matched_important_style_map, matched_important_variables});
     } else {
-      GetCSSStyleForFiber(current_element, style_sheet);
+      GetCSSStyleForFiber(element(), containing);
     }
   }
 }
@@ -1849,8 +1962,35 @@ void StyleResolver::CollectStaticStyleInputs(
   CollectInlineSpecifiedStyles(new_style, inputs.inline_styles, false);
   CollectInlineSpecifiedStyles(new_style, inputs.inline_important_styles, true);
   CollectAttributeSpecifiedStyles(new_style, inputs.attribute_styles);
+  if (current_element->HasShadowRoot()) {
+    const auto host_priority = GetHostAnimationNamePriority();
+    current_element->SetAnimationNameFromHostRule(
+        !DeclaresAnimationName(inputs.attribute_styles) &&
+        (host_priority == HostAnimationNamePriority::kImportant ||
+         (host_priority == HostAnimationNamePriority::kNormal &&
+          !DeclaresAnimationName(inputs.inline_styles) &&
+          !DeclaresAnimationName(inputs.inline_important_styles))));
+  }
+  if (!matched_host_important_style_map.empty()) {
+    CollectMatchedSpecifiedStyles(new_style, inputs.inline_important_styles,
+                                  inputs.inline_important_styles.size(),
+                                  matched_host_important_style_map);
+  }
   CollectInlineCustomProperties(new_style);
   CollectHolderCustomProperties(new_style);
+  if (!matched_important_variables.empty() ||
+      !matched_host_important_variables.empty()) {
+    const auto& configs = manager()->GetCSSParserConfigs();
+    ForEachImportantVariable(
+        *current_element->data_model(),
+        [&](const auto& name, const auto& value, bool overrides_inline) {
+          if (overrides_inline) {
+            CSSStringParser parser{
+                value.c_str(), static_cast<uint32_t>(value.length()), configs};
+            new_style.SetCustomProperty(name, parser.ParseVariable());
+          }
+        });
+  }
 }
 
 void StyleResolver::FinalizeCustomProperties(
@@ -2102,7 +2242,8 @@ void StyleResolver::ApplyCascadingAffectingProperties(
   auto* current_element = element();
   const bool has_matched_rules = !matched_style_map.empty() ||
                                  !matched_variable_map.empty() ||
-                                 !matched_important_style_map.empty();
+                                 !matched_important_style_map.empty() ||
+                                 !matched_host_important_style_map.empty();
   const auto& important_inline_styles =
       current_element->GetCurrentRawImportantInlineStyles();
   const bool has_reanalyzable_inputs =
@@ -2134,6 +2275,9 @@ void StyleResolver::ApplyCascadingAffectingProperties(
   if (has_matched_rules) {
     matched_style_map.clear();
     matched_important_style_map.clear();
+    matched_host_important_style_map.clear();
+    matched_important_variables.clear();
+    matched_host_important_variables.clear();
     matched_variable_map.clear();
   }
 }

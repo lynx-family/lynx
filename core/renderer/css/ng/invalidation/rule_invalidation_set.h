@@ -4,6 +4,7 @@
 #ifndef CORE_RENDERER_CSS_NG_INVALIDATION_RULE_INVALIDATION_SET_H_
 #define CORE_RENDERER_CSS_NG_INVALIDATION_RULE_INVALIDATION_SET_H_
 
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -28,6 +29,7 @@ class RuleInvalidationSet {
   void Clear();
 
   void AddSelector(const LynxCSSSelector&);
+  static void AddSubjectFeatures(const LynxCSSSelector&, InvalidationSet&);
 
   void CollectClass(InvalidationLists&, const std::string& class_name) const;
   void CollectId(InvalidationLists&, const std::string& id) const;
@@ -52,8 +54,8 @@ class RuleInvalidationSet {
   const LynxCSSSelector* ExtractCompound(const LynxCSSSelector&,
                                          InvalidationSetFeature&, PositionType);
   void ExtractSelectorList(const LynxCSSSelector&, PositionType);
-  void AddFeatureToInvalidationSet(InvalidationSet&,
-                                   const InvalidationSetFeature&);
+  static void AddFeatureToInvalidationSet(InvalidationSet&,
+                                          const InvalidationSetFeature&);
   void AddSelectorToInvalidationSets(
       const LynxCSSSelector&, InvalidationSetFeature& descendant_feature);
   const LynxCSSSelector* AddCompoundSelectorToInvalidationSets(
@@ -81,6 +83,10 @@ class RuleInvalidationSet {
   InvalidationSetMap class_invalidation_sets_;
   InvalidationSetMap id_invalidation_sets_;
   PseudoTypeInvalidationSetMap pseudo_invalidation_sets_;
+
+  // Created only for sheets containing sibling combinators. Maps use the same
+  // mutation keys as descendant invalidation, but target following siblings.
+  std::unique_ptr<RuleInvalidationSet> sibling_sets_;
 
   friend class RuleInvalidationSetTest;
 };

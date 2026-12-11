@@ -169,7 +169,18 @@ class StyleResolver {
   Element* element() const;
   ElementManager* manager() const;
 
-  void GetCSSStyleNew(AttributeHolder* node, CSSFragment* style_sheet);
+  struct ImportantDeclarations {
+    MatchedVector<const StyleMap*>& styles;
+    MatchedVector<const CSSVariableMap*>& variables;
+    void Append(CSSParseToken& token);
+  };
+  void GetCSSStyleNew(AttributeHolder* node, CSSFragment* style_sheet,
+                      ImportantDeclarations important);
+  void CollectRulesFromScopes(AttributeHolder* node, CSSFragment* containing,
+                              CSSFragment* host_fragment);
+  enum class HostAnimationNamePriority { kNone, kNormal, kImportant };
+  HostAnimationNamePriority GetHostAnimationNamePriority() const;
+  static thread_local size_t matched_host_normal_count_;
 
   void GetCSSStyleForFiber(Element* node, CSSFragment* style_sheet);
 
@@ -178,12 +189,16 @@ class StyleResolver {
                               CSSVariableMap* changed_css_vars = nullptr,
                               size_t base_reserving_size = 0);
 
-  void MergeHigherPriorityCSSStyle(const StyleMap& matched);
-  void MergeHigherPriorityImportantCSSStyle(const StyleMap& matched);
+  static void MergeHostImportantStyles(StyleMap& result);
 
   void SetCSSVariableToNode(const CSSVariableMap& matched);
 
-  void MergeToken(CSSParseToken* token);
+  void MergeToken(CSSParseToken* token, ImportantDeclarations important = {
+                                            matched_important_style_map,
+                                            matched_important_variables});
+  template <typename Visitor>
+  static void ForEachImportantVariable(const AttributeHolder& holder,
+                                       Visitor&& visitor);
 
   void GetCSSByRule(CSSSheet::SheetType type, CSSFragment* style_sheet,
                     AttributeHolder* node, const std::string& rule);
@@ -243,7 +258,13 @@ class StyleResolver {
   static thread_local MatchedVector<const StyleMap*> matched_style_map;
   static thread_local MatchedVector<const StyleMap*>
       matched_important_style_map;
+  static thread_local MatchedVector<const StyleMap*>
+      matched_host_important_style_map;
   static thread_local MatchedVector<const CSSVariableMap*> matched_variable_map;
+  static thread_local MatchedVector<const CSSVariableMap*>
+      matched_important_variables;
+  static thread_local MatchedVector<const CSSVariableMap*>
+      matched_host_important_variables;
 
   struct NewPipelineCollectedStyleInputs {
     StyleMap matched_styles;

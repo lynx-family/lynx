@@ -360,6 +360,12 @@ class Element : public lepus::RefCounted,
   Element* parent() const { return parent_; }
   bool HasShadowRoot() const { return shadow_root_ != nullptr; }
   css::StyleSheetScope* ShadowStyleScope() const { return shadow_root_.get(); }
+  // A host itself matches in its enclosing tree, not its own shadow tree.
+  Element* GetStyleScopeHost() const { return style_scope_host_; }
+  // Ordinary CSS selectors cannot see the host from within its shadow tree.
+  Element* ParentForCSSSelectors() const {
+    return parent_ && !parent_->HasShadowRoot() ? parent_ : nullptr;
+  }
   Element* next_sibling() const { return Sibling(1); }
   Element* previous_sibling() const { return Sibling(-1); }
   virtual Element* Sibling(int offset) const;
@@ -800,7 +806,7 @@ class Element : public lepus::RefCounted,
   // Data model accessor methods
   const ClassList& classes() { return data_model_->classes(); }
 
-  ClassList ReleaseClasses() { return data_model_->ReleaseClasses(); }
+  ClassList ReleaseClasses();
 
   const base::String& GetIdSelector() { return data_model_->idSelector(); }
 
@@ -823,7 +829,7 @@ class Element : public lepus::RefCounted,
 
   void ResetStyleSheet();
   void InvalidateStyleSheet(
-      const base::LinearFlatSet<base::String>& changed_keyframes);
+      const base::LinearFlatSet<base::String>* changed_keyframes);
 
   void ResetSheetRecursively(
       const std::shared_ptr<CSSStyleSheetManager>& manager);
@@ -1010,7 +1016,17 @@ class Element : public lepus::RefCounted,
   virtual void EnqueueLayoutTask(base::MoveOnlyClosure<void> operation);
 
   virtual void HandleDelayTask(base::MoveOnlyClosure<void> operation);
-  void set_parent(Element* parent) { parent_ = parent; }
+  void set_parent(Element* parent) {
+    auto* host =
+        parent ? (parent->HasShadowRoot() ? parent : parent->style_scope_host_)
+               : nullptr;
+    if (unlikely(style_scope_host_ != host) && data_model_) {
+      ChangeStyleScopeForSubtree(parent, host);
+    } else {
+      parent_ = parent;
+    }
+    can_bind_initial_style_scope_ = false;
+  }
   bool EnableTriggerGlobalEvent() const { return trigger_global_event_; }
 
   void PreparePropBundleIfNeed();
@@ -1315,6 +1331,7 @@ class Element : public lepus::RefCounted,
   CSSKeyframesToken* GetCSSKeyframesToken(const base::String& animation_name);
 
   virtual CSSFragment* GetRelatedCSSFragment();
+  CSSFragment* GetHostRuleFragment() const;
 
   virtual void FlushProps();
 
@@ -1797,6 +1814,7 @@ class Element : public lepus::RefCounted,
   bool NeedPropagateInheritedDirtyFlag(bool force_propagate);
 
   void InvalidateChildrenIfNeeded();
+  void InvalidateFollowingSiblingsIfNeeded();
 
   /**
    * Check if the CSS fragment has id selector map.
@@ -1867,7 +1885,7 @@ class Element : public lepus::RefCounted,
                         bool& need_update,
                         bool& force_use_current_parsed_style_map);
   bool ShouldFallbackToSerialForNewStylingPipeline() const;
-  bool HasAdjacentSiblingRulesInStyleSheets();
+  bool HasAdjacentSiblingRulesForChildren();
 
   // For snapshot test
   void DumpStyle(StyleMap& parsed_styles);
@@ -2248,7 +2266,23 @@ class Element : public lepus::RefCounted,
   void RecursivelyMarkCustomPropertiesDirty();
   bool InvalidateChildren(css::InvalidationSet* invalidation_set,
                           bool match_dirty_children = false);
-  void VisitChildren(const base::MoveOnlyClosure<void, Element*>& visitor);
+  bool InvalidateFollowingSiblings(const css::InvalidationSetVector& sets);
+  void VisitStyleInvalidationChildren(
+      const base::MoveOnlyClosure<void, Element*>& visitor);
+  void MarkSelectorStyleDirty(bool recursive);
+  bool InvalidateHostRules(const css::RuleSet::HostMutation& changed);
+  void InvalidateHostClassChange(const ClassList& old_classes,
+                                 const ClassList& new_classes);
+  void InvalidateHostDatasetChange(const base::String* key);
+  void InvalidateMatchedStyle();
+  void SetAnimationNameFromHostRule(bool from_host);
+  Element* GetAnimationNameScopeHost();
+  void InvalidateShadowDescendantKeyframes(
+      Element* changed_scope,
+      const base::LinearFlatSet<base::String>* changed_names);
+  bool InvalidateReferencedKeyframes(
+      Element* changed_scope,
+      const base::LinearFlatSet<base::String>* changed_names);
   void SetFontSizeForAllElement(double cur_node_font_size,
                                 double root_node_font_size);
   void UpdateLengthContextValueForAllElement(const LynxEnvConfig& env_config);
@@ -2364,6 +2398,8 @@ class Element : public lepus::RefCounted,
   // But in Radon Arch, this switch should be get from page_config.
   bool enable_extended_layout_only_opt_{true};
   bool enable_component_layout_only_{true};
+  bool needs_style_sheet_variable_diff_{false};
+  bool can_bind_initial_style_scope_{false};
 
   /**
    StyleResolver has no member variables and its size is 1 byte. Put it here
@@ -2416,9 +2452,22 @@ class Element : public lepus::RefCounted,
 
   // relevant to hierarchy
   Element* parent_{nullptr};
+  Element* style_scope_host_{nullptr};
   std::unique_ptr<css::StyleSheetScope> shadow_root_;
 
   friend class ElementManager;
+  void ChangeStyleScopeForSubtree(Element* parent, Element* host);
+  void SetStyleScopeHost(Element* host);
+  using StyleScopeVisitor = void (*)(Element*, const void*);
+  void VisitStyleScopeDescendants(StyleScopeVisitor visit, const void* context);
+  template <typename Visitor>
+  void ForEachStyleScopeDescendant(const Visitor& visit) {
+    VisitStyleScopeDescendants(
+        [](Element* child, const void* context) {
+          (*static_cast<const Visitor*>(context))(child);
+        },
+        &visit);
+  }
 
   std::unique_ptr<starlight::ComputedCSSStyle> base_css_style_;
   std::unique_ptr<starlight::ComputedCSSStyle> platform_css_style_;
@@ -2586,7 +2635,8 @@ class Element : public lepus::RefCounted,
                                Element* ref_node, int32_t index,
                                bool update_logical_children);
   void DetachNodeFromElementTree(const fml::RefPtr<Element>& child,
-                                 int32_t index, bool update_logical_children);
+                                 int32_t index, bool update_logical_children,
+                                 Element* move_destination = nullptr);
   // Coalesce repeated moves and pending inserts before recording a new move.
   void RemovePendingMountAction(const fml::RefPtr<Element>& child);
   void DetachPendingMoveChildren();

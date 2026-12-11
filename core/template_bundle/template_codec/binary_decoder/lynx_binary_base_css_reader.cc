@@ -564,7 +564,7 @@ bool LynxBinaryBaseCSSReader::DecodeCSSParseToken(CSSParseToken* token) {
 
   if (enable_css_variable_) {
     DCHECK(token->style_variables().empty());
-    ERROR_UNLESS(DecodeCSSStyleVariables(token->style_variables()));
+    ERROR_UNLESS(DecodeCSSStyleVariables(*token));
   }
 
   if (!compile_options_.enable_css_selector_) {
@@ -684,16 +684,14 @@ bool LynxBinaryBaseCSSReader::DecodeCSSAttributes(
   return true;
 }
 
-bool LynxBinaryBaseCSSReader::DecodeCSSStyleVariables(
-    CSSVariableMap& style_variables) {
+bool LynxBinaryBaseCSSReader::DecodeCSSStyleVariables(CSSParseToken& token) {
   DECODE_COMPACT_U32(size);
-  style_variables.reserve(size);
+  token.style_variables().reserve(size);
   for (size_t i = 0; i < size; ++i) {
-    std::string key;
-    ReadStringDirectly(&key);
-    std::string value;
-    ReadStringDirectly(&value);
-    style_variables.insert_or_assign(std::move(key), std::move(value));
+    base::String key, value;
+    ERROR_UNLESS(ReadStringDirectly(key));
+    ERROR_UNLESS(ReadStringDirectly(value));
+    token.ParseStyleVariable(std::move(key), std::move(value));
   }
   return true;
 }
