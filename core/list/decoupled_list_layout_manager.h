@@ -165,8 +165,8 @@ class ListLayoutManager {
 #endif
 
   // Init AnchorInfo and layout all item_holders.
-  void InitLayoutAndAnchor(ListAnchorManager::AnchorInfo& anchor_info,
-                           int finishing_binding_index);
+  virtual void InitLayoutAndAnchor(ListAnchorManager::AnchorInfo& anchor_info,
+                                   int finishing_binding_index);
   // Layout strategies can initialize the physical scroll offset independently
   // of initial-scroll-index.
   virtual bool IsInitialScrollOffset() const {
@@ -177,6 +177,9 @@ class ListLayoutManager {
   // Preserve the default handling of update animations. Circular layouts can
   // opt out of animating position changes caused by data updates.
   virtual bool SupportsUpdateAnimation() const { return true; }
+  // Control threshold and boundary checks at both ends of the list.
+  // Circular layouts have no logical boundaries to report.
+  virtual bool ShouldSendScrollBoundaryEvents() const { return true; }
   void RecycleOffScreenItemHolders();
   void FlushContentSizeAndOffsetToPlatform(
       float content_offset_before_adjustment, bool from_layout);
@@ -200,7 +203,7 @@ class ListLayoutManager {
  private:
   bool UpdateStickyItemsInternal(int& layout_changed_position,
                                  float sticky_offset, int index);
-  void FlushScrollInfoToPlatformIfNeeded();
+  virtual void FlushScrollInfoToPlatformIfNeeded();
   void SetListLayoutInfoToAllItemHolders();
 
  protected:
