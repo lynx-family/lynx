@@ -33,6 +33,11 @@ namespace tasm {
 namespace harmony {
 static constexpr float TEXT_MAX_LAYOUT_WIDTH = INT16_MAX;
 static constexpr const char* kRichType = "richtype";
+static constexpr const char* kAutoFontSize = "-x-auto-font-size";
+static constexpr const char* kAutoFontSizePresetSizes =
+    "-x-auto-font-size-preset-sizes";
+static constexpr const char* kAutoFontSizeLineRanges =
+    "-x-auto-font-size-line-ranges";
 
 TextShadowNode::TextShadowNode(int sign, const std::string& tag)
     : BaseTextShadowNode(sign, tag) {
@@ -411,7 +416,7 @@ void TextShadowNode::OnPropsUpdate(const std::string& name,
     paragraph_style_->SetTextIndent(text_props_->text_indent);
   } else if (base::StringEqual(attr, kRichType)) {
     rich_type_ = value.IsString() ? value.StdString() : std::string();
-  } else if (name == "-x-auto-font-size") {
+  } else if (name == kAutoFontSize) {
     auto_font_size_.reset();
     if (value.IsArray() && value.Array()->size() == 4 &&
         value.Array()->get(0).Bool()) {
@@ -421,6 +426,32 @@ void TextShadowNode::OnPropsUpdate(const std::string& name,
           AutoFontSize{static_cast<float>(sizes->get(1).Number()) * density,
                        static_cast<float>(sizes->get(2).Number()) * density,
                        static_cast<float>(sizes->get(3).Number()) * density};
+    }
+  } else if (name == kAutoFontSizePresetSizes) {
+    auto_font_size_presets_.reset();
+    if (value.IsArray() && value.Array()->size() > 0) {
+      auto& presets = auto_font_size_presets_.emplace();
+      const auto& sizes = value.Array();
+      presets.reserve(sizes->size());
+      for (size_t i = 0; i < sizes->size(); ++i) {
+        presets.push_back(static_cast<float>(sizes->get(i).Number()));
+      }
+    }
+  } else if (name == kAutoFontSizeLineRanges) {
+    auto_font_size_line_ranges_.reset();
+    if (value.IsArray() && value.Array()->size() > 0) {
+      auto& ranges = auto_font_size_line_ranges_.emplace();
+      const auto& rules = value.Array();
+      ranges.reserve(rules->size());
+      for (size_t i = 0; i < rules->size(); ++i) {
+        const auto& rule = rules->get(i);
+        if (rule.IsArray() && rule.Array()->size() == 4) {
+          const auto& range = rule.Array();
+          ranges.push_back({range->get(0).Int32(), range->get(1).Int32(),
+                            static_cast<float>(range->get(2).Number()),
+                            static_cast<float>(range->get(3).Number())});
+        }
+      }
     }
   } else {
     BaseTextShadowNode::OnPropsUpdate(name, value);
@@ -450,9 +481,13 @@ void TextShadowNode::ApplyAutoFontSize(ParagraphBuilderHarmony& builder,
     resized->Layout(layout_max_width);
     return resized;
   };
+  const AutoFontSizeRules rules{
+      auto_font_size_presets_ ? &*auto_font_size_presets_ : nullptr,
+      auto_font_size_line_ranges_ ? &*auto_font_size_line_ranges_ : nullptr,
+      density};
   const auto font_size = ResolveAutoFontSize(
-      *auto_font_size_, static_cast<float>(style_.GetFontSize()), *paragraph,
-      width * density, max_height,
+      *auto_font_size_, rules, static_cast<float>(style_.GetFontSize()),
+      *paragraph, width * density, max_height,
       line_height == static_cast<double>(kLineHeightNormal)
           ? 0.f
           : static_cast<float>(line_height),
