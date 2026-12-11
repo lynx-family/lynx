@@ -112,7 +112,9 @@ void UseTopLeftAnchorAtLayoutOrigin(UIView* view, CGPoint layout_origin) {
   [self ensureLynxDisplayListApplier];
 
   [_applier applyDisplayList:list_];
-  [_applier syncHostDecorationLayers];
+  if (list_ == nullptr) {
+    [_applier syncHostDecorationLayers];
+  }
 }
 
 - (lynx::tasm::DisplayList*)getDisplayList {
@@ -198,6 +200,15 @@ void UseTopLeftAnchorAtLayoutOrigin(UIView* view, CGPoint layout_origin) {
   [self syncHostDecorationLayers];
 }
 
++ (BOOL)updateClipGeometryForHostView:(UIView*)view {
+  LynxRenderer* renderer = ((UIView<LynxRendererHost>*)view).renderer;
+  if (renderer == nil) {
+    return NO;
+  }
+  [renderer syncHostDecorationLayers];
+  return YES;
+}
+
 - (void)syncHostDecorationLayers {
   if (_applier == nil) {
     return;
@@ -207,7 +218,20 @@ void UseTopLeftAnchorAtLayoutOrigin(UIView* view, CGPoint layout_origin) {
 
 #pragma mark - SubtreeProperties
 
+- (void)applySubtreePropertiesFromList:(const lynx::tasm::DisplayList*)list {
+  if (list == nullptr) return;
+  [self applySubtreeProperties:list->GetSubtreePropertiesData()
+                         count:list->GetSubtreePropertiesSize()
+                      fromList:list];
+}
+
 - (void)applySubtreeProperties:(const lynx::tasm::SubtreeProperty*)properties count:(size_t)count {
+  [self applySubtreeProperties:properties count:count fromList:nullptr];
+}
+
+- (void)applySubtreeProperties:(const lynx::tasm::SubtreeProperty*)properties
+                         count:(size_t)count
+                      fromList:(const lynx::tasm::DisplayList*)list {
   if (!_host || count == 0 || properties == nullptr) {
     return;
   }
@@ -224,6 +248,10 @@ void UseTopLeftAnchorAtLayoutOrigin(UIView* view, CGPoint layout_origin) {
       needs_sync = true;
     } else if (prop.type == lynx::tasm::DisplayListSubtreePropertyOpType::kFilter) {
       [self applyFilter:prop.data.filter.type amount:prop.data.filter.amount];
+      needs_sync = true;
+    } else if (prop.type == lynx::tasm::DisplayListSubtreePropertyOpType::kClipPath && list) {
+      [self ensureLynxDisplayListApplier];
+      [_applier applyClipPathProperty:prop fromList:list];
       needs_sync = true;
     }
   }

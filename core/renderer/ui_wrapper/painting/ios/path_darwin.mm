@@ -168,9 +168,11 @@ PathDarwin::~PathDarwin() {
 CGPathRef PathDarwin::GetCGPath() const {
   if (!realized_) {
     const auto source = GetSourceView();
-    path_ = std::holds_alternative<gfx::PathView>(source)
-                ? CreateGeometry(std::get<gfx::PathView>(source))
-                : CreateSvg(std::get<gfx::SvgPathView>(source));
+    if (const auto* geometry = std::get_if<gfx::PathView>(&source)) {
+      path_ = CreateGeometry(*geometry);
+    } else if (const auto* svg = std::get_if<gfx::SvgPathView>(&source)) {
+      path_ = CreateSvg(*svg);
+    }
     realized_ = true;
   }
   return path_;

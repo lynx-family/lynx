@@ -3,8 +3,10 @@
 // LICENSE file in the root directory of this source tree.
 
 #import <Lynx/LynxBackgroundUtils.h>
+#import <Lynx/LynxCSSType.h>
 #import <Lynx/LynxDisplayListApplier+Internal.h>
 #import <Lynx/LynxImageManager.h>
+#import <Lynx/LynxPropsProcessor.h>
 #import <Lynx/LynxRenderer+Internal.h>
 #import <Lynx/LynxRenderer.h>
 #import <Lynx/LynxRendererContext.h>
@@ -13,12 +15,17 @@
 #import <Lynx/LynxServiceTextProtocol.h>
 #import <Lynx/LynxTextLayer.h>
 #import <Lynx/LynxTextRenderManager.h>
+#import <Lynx/LynxUI+Internal.h>
+#import <Lynx/LynxUIScroller.h>
 #import <Lynx/UIView+Lynx.h>
 #import <OCMock/OCMock.h>
 #import <XCTest/XCTest.h>
+#import "../ui/LynxUIUnitTestUtils.h"
 #include "core/public/platform_renderer_type.h"
+#include "core/renderer/ui_wrapper/painting/ios/path_darwin.h"
 #include "core/renderer/ui_wrapper/painting/public/paint_image.h"
 #include "gfx/public/display_list.h"
+#include "gfx/public/path.h"
 
 using namespace lynx::tasm;
 
@@ -37,6 +44,61 @@ using namespace lynx::tasm;
 @end
 
 namespace {
+lynx::tasm::PathDarwinFactory ClipFactory;
+
+void AddOwnerClip(DisplayList &list, fml::RefPtr<lynx::gfx::Path> path,
+                  lynx::gfx::PathFillRule rule = lynx::gfx::PathFillRule::kNonzero, float x = 0,
+                  float y = 0) {
+  SubtreeProperty property{};
+  property.type = DisplayListSubtreePropertyOpType::kClipPath;
+  property.data.clip_path.path_index = path ? list.RetainPath(std::move(path)) : UINT32_MAX;
+  property.data.clip_path.fill_rule = rule;
+  property.data.clip_path.x = x;
+  property.data.clip_path.y = y;
+  list.AddSubtreeProperty(property);
+}
+
+CGPoint ProjectPoint(CGPoint point, CATransform3D transform) {
+  CGFloat w = point.x * transform.m14 + point.y * transform.m24 + transform.m44;
+  return CGPointMake((point.x * transform.m11 + point.y * transform.m21 + transform.m41) / w,
+                     (point.x * transform.m12 + point.y * transform.m22 + transform.m42) / w);
+}
+
+bool ClipMaskContains(CALayer *layer, CGPoint point) {
+  for (CALayer *mask = layer.mask; mask != nil; mask = mask.mask ?: mask.sublayers.firstObject) {
+    CATransform3D local = CATransform3DMakeTranslation(
+        -mask.bounds.origin.x - mask.anchorPoint.x * mask.bounds.size.width,
+        -mask.bounds.origin.y - mask.anchorPoint.y * mask.bounds.size.height, 0);
+    local = CATransform3DConcat(local, mask.transform);
+    local = CATransform3DConcat(local,
+                                CATransform3DMakeTranslation(mask.position.x, mask.position.y, 0));
+    point = ProjectPoint(point, CATransform3DInvert(local));
+    if (!CGRectContainsPoint(mask.bounds, point)) return false;
+    if ([mask isKindOfClass:[CAShapeLayer class]]) {
+      CAShapeLayer *shape = (CAShapeLayer *)mask;
+      if (!CGPathContainsPoint(shape.path, nullptr, point,
+                               [shape.fillRule isEqualToString:kCAFillRuleEvenOdd]))
+        return false;
+    }
+  }
+  return true;
+}
+
+uint8_t LayerPixelAlpha(CALayer *layer, size_t x, size_t y) {
+  constexpr size_t size = 100;
+  uint8_t pixels[size * size * 4]{};
+  CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+  CGContextRef context = CGBitmapContextCreate(pixels, size, size, 8, size * 4, colorSpace,
+                                               kCGImageAlphaPremultipliedLast);
+  CGContextTranslateCTM(context, 0, size);
+  CGContextScaleCTM(context, 1, -1);
+  [layer renderInContext:context];
+  uint8_t alpha = pixels[(y * size + x) * 4 + 3];
+  CGContextRelease(context);
+  CGColorSpaceRelease(colorSpace);
+  return alpha;
+}
+
 constexpr int32_t kViewType = static_cast<int32_t>(PlatformRendererType::kView);
 
 void AppendBegin(DisplayList &list, int32_t id, int32_t type, float x, float y, float w, float h) {
@@ -457,6 +519,70 @@ void AppendClipRect(DisplayList &list, float x, float y, float w, float h, bool 
 
 @implementation LynxDisplayListApplierUnitTest
 
+- (NSArray<NSNumber *> *)redValuesForImage:(UIImage *)image
+                                    points:(NSArray<NSValue *> *)points
+                                      name:(NSString *)name {
+  XCTAttachment *attachment = [XCTAttachment attachmentWithImage:image];
+  attachment.name = name;
+  attachment.lifetime = XCTAttachmentLifetimeKeepAlways;
+  [self addAttachment:attachment];
+  CGImageRef cgImage = image.CGImage;
+  XCTAssertNotEqual(cgImage, nullptr);
+  XCTAssertEqual(CGImageGetBitsPerComponent(cgImage), 8u);
+  XCTAssertEqual(CGImageGetBitsPerPixel(cgImage), 32u);
+  CFDataRef pixels = CGDataProviderCopyData(CGImageGetDataProvider(cgImage));
+  const uint8_t *bytes = CFDataGetBytePtr(pixels);
+  CGImageAlphaInfo alpha = CGImageGetAlphaInfo(cgImage);
+  BOOL alphaFirst = alpha == kCGImageAlphaPremultipliedFirst || alpha == kCGImageAlphaFirst ||
+                    alpha == kCGImageAlphaNoneSkipFirst;
+  BOOL littleEndian =
+      (CGImageGetBitmapInfo(cgImage) & kCGBitmapByteOrderMask) == kCGBitmapByteOrder32Little;
+  NSUInteger redOffset = littleEndian ? (alphaFirst ? 2 : 3) : (alphaFirst ? 1 : 0);
+  NSMutableArray<NSNumber *> *values = [NSMutableArray new];
+  for (NSValue *value in points) {
+    CGPoint point = value.CGPointValue;
+    XCTAssertTrue(CGRectContainsPoint((CGRect){CGPointZero, image.size}, point));
+    NSUInteger x = MAX(0, MIN(CGImageGetWidth(cgImage) - 1, floor(point.x)));
+    NSUInteger y = MAX(0, MIN(CGImageGetHeight(cgImage) - 1, floor(point.y)));
+    [values addObject:@(bytes[y * CGImageGetBytesPerRow(cgImage) + x * 4 + redOffset])];
+  }
+  XCTAttachment *coordinates = [XCTAttachment
+      attachmentWithString:[NSString stringWithFormat:@"Points: %@\nRed "
+                                                      @"values: %@\nBitmap info: %u",
+                                                      points, values,
+                                                      (unsigned)CGImageGetBitmapInfo(cgImage)]];
+  coordinates.name = [name stringByAppendingString:@"-coordinates"];
+  coordinates.lifetime = XCTAttachmentLifetimeKeepAlways;
+  [self addAttachment:coordinates];
+  CFRelease(pixels);
+  return values;
+}
+
+- (NSArray<NSNumber *> *)renderedRedValuesForView:(UIView *)view
+                                           points:(NSArray<NSValue *> *)points
+                                             name:(NSString *)name {
+  UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
+  format.scale = 1;
+  format.opaque = YES;
+  if (@available(iOS 12.0, *)) format.preferredRange = UIGraphicsImageRendererFormatRangeStandard;
+  UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:view.bounds.size
+                                                                             format:format];
+  UIImage *image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+    [UIColor.blackColor setFill];
+    UIRectFill((CGRect){CGPointZero, view.bounds.size});
+    CGContextTranslateCTM(context.CGContext, -view.bounds.origin.x, -view.bounds.origin.y);
+    [view.layer renderInContext:context.CGContext];
+  }];
+  NSMutableArray<NSValue *> *imagePoints = [NSMutableArray new];
+  for (NSValue *point in points) {
+    [imagePoints
+        addObject:[NSValue
+                      valueWithCGPoint:CGPointMake(point.CGPointValue.x - view.bounds.origin.x,
+                                                   point.CGPointValue.y - view.bounds.origin.y)]];
+  }
+  return [self redValuesForImage:image points:imagePoints name:name];
+}
+
 - (void)setUp {
 }
 
@@ -592,7 +718,7 @@ void AppendClipRect(DisplayList &list, float x, float y, float w, float h, bool 
 }
 
 - (void)testInitWithView {
-  id mockView = OCMProtocolMock(@protocol(LynxRendererHost));
+  LynxMockView *mockView = [[LynxMockView alloc] initWithFrame:CGRectMake(0, 0, 100, 100)];
   id mockContext = OCMClassMock([LynxRendererContext class]);
   LynxDisplayListApplier *applier = [[LynxDisplayListApplier alloc] initWithView:mockView
                                                                       andContext:mockContext];
@@ -600,7 +726,7 @@ void AppendClipRect(DisplayList &list, float x, float y, float w, float h, bool 
 }
 
 - (void)testApplyDisplayListWithNullInputs {
-  id mockView = OCMProtocolMock(@protocol(LynxRendererHost));
+  LynxMockView *mockView = [[LynxMockView alloc] initWithFrame:CGRectMake(0, 0, 100, 100)];
   id mockContext = OCMClassMock([LynxRendererContext class]);
   LynxDisplayListApplier *applier = [[LynxDisplayListApplier alloc] initWithView:mockView
                                                                       andContext:mockContext];
@@ -2316,6 +2442,464 @@ void AppendClipRect(DisplayList &list, float x, float y, float w, float h, bool 
   XCTAssertNotEqual(host.subviews.firstObject, first);
   OCMVerify([secondManager setTarget:[OCMArg any]]);
   XCTAssertNil(first.superview);
+}
+
+- (void)testOwnerPathIntersectsOverflowAndEvenOddAndSurvivesListRelease {
+  LynxMockView *host = [[LynxMockView alloc] initWithFrame:CGRectMake(0, 0, 100, 100)];
+  [host createRendererWithSign:1 andContext:nil];
+  host.backgroundColor = UIColor.redColor;
+  DisplayList content;
+  AppendBegin(content, 1, kViewType, 0, 0, 100, 100);
+  AppendClipRect(content, 10, 10, 70, 70);
+  AppendEnd(content);
+  [host.renderer updateDisplayList:&content];
+  CALayer *overflowMask = host.layer.mask;
+  CGPathRef nativePath = nullptr;
+  {
+    DisplayList properties;
+    auto path = lynx::gfx::Path::MakeSvgPathData(
+        lynx::base::String("M0 0H90V90H0Z M30 30H60V60H30Z"), 1, ClipFactory);
+    nativePath = static_cast<const PathDarwin &>(path->GetImpl()).GetCGPath();
+    AddOwnerClip(properties, path, lynx::gfx::PathFillRule::kEvenOdd);
+    [host.renderer applySubtreePropertiesFromList:&properties];
+  }
+  XCTAssertNotNil(host.layer.mask);
+  XCTAssertNotEqual(nativePath, nullptr);
+  XCTAssertTrue(ClipMaskContains(host.layer, CGPointMake(20, 20)));
+  XCTAssertFalse(ClipMaskContains(host.layer, CGPointMake(40, 40)));
+  XCTAssertFalse(ClipMaskContains(host.layer, CGPointMake(85, 20)));
+  XCTAssertGreaterThan(LayerPixelAlpha(host.layer, 20, 20), 200);
+  XCTAssertEqual(LayerPixelAlpha(host.layer, 40, 40), 0);
+  DisplayList clear;
+  AddOwnerClip(clear, nullptr);
+  [host.renderer applySubtreePropertiesFromList:&clear];
+  XCTAssertEqual(host.layer.mask, overflowMask);
+}
+
+- (void)testOwnerPathPropertyUpdateKeepsDecorationContentAndClearsOnReset {
+  UIView *parent = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 100, 100)];
+  LynxMockView *host = [[LynxMockView alloc] initWithFrame:parent.bounds];
+  [parent addSubview:host];
+  [host createRendererWithSign:1 andContext:nil];
+  CAShapeLayer *intrinsic = [CAShapeLayer layer];
+  intrinsic.frame = host.bounds;
+  intrinsic.path = [UIBezierPath bezierPathWithRect:host.bounds].CGPath;
+  host.layer.mask = intrinsic;
+  DisplayList content;
+  AppendBegin(content, 1, kViewType, 0, 0, 100, 100);
+  AppendRecordBox(content, 0, 0, 100, 100);
+  AppendFill(content, 0xffff0000, 0);
+  AppendEnd(content);
+  [host.renderer updateDisplayList:&content];
+  CALayer *decoration = parent.layer.sublayers.firstObject;
+  XCTAssertNotEqual(decoration, host.layer);
+  DisplayList properties;
+  AddOwnerClip(properties, lynx::gfx::Path::MakeRect(20, 30, ClipFactory),
+               lynx::gfx::PathFillRule::kNonzero, 10, 15);
+  [host.renderer applySubtreePropertiesFromList:&properties];
+  XCTAssertEqual(parent.layer.sublayers.firstObject, decoration);
+  XCTAssertTrue(ClipMaskContains(host.layer, CGPointMake(15, 20)));
+  XCTAssertFalse(ClipMaskContains(host.layer, CGPointMake(35, 20)));
+  XCTAssertTrue(ClipMaskContains(decoration, CGPointMake(15, 20)));
+  DisplayList replacement;
+  AddOwnerClip(replacement, lynx::gfx::Path::MakeRect(50, 50, ClipFactory));
+  [host.renderer applySubtreePropertiesFromList:&replacement];
+  XCTAssertEqual(parent.layer.sublayers.firstObject, decoration);
+  XCTAssertTrue(ClipMaskContains(decoration, CGPointMake(35, 20)));
+  DisplayList clear;
+  AddOwnerClip(clear, nullptr);
+  [host.renderer applySubtreePropertiesFromList:&clear];
+  XCTAssertEqual(host.layer.mask, intrinsic);
+  XCTAssertNil(decoration.mask);
+  LynxDisplayListApplier *applier = [host.renderer valueForKey:@"_applier"];
+  [host.renderer applySubtreePropertiesFromList:&properties];
+  [applier reset];
+  XCTAssertEqual(host.layer.mask, intrinsic);
+  [host.renderer applySubtreePropertiesFromList:&properties];
+  CALayer *replacementMask = [CALayer layer];
+  host.layer.mask = replacementMask;
+  [applier reset];
+  XCTAssertEqual(host.layer.mask, replacementMask);
+}
+
+- (void)testMissingOwnerPathPropertyFailsClosed {
+  LynxMockView *host = [[LynxMockView alloc] initWithFrame:CGRectMake(0, 0, 100, 100)];
+  [host createRendererWithSign:1 andContext:nil];
+  DisplayList property;
+  SubtreeProperty missing{};
+  missing.type = DisplayListSubtreePropertyOpType::kClipPath;
+  missing.data.clip_path.path_index = 123;
+  property.AddSubtreeProperty(missing);
+  [host.renderer applySubtreePropertiesFromList:&property];
+  XCTAssertNotNil(host.layer.mask);
+  XCTAssertTrue(CGPathIsEmpty(((CAShapeLayer *)host.layer.mask).path));
+}
+
+- (void)testIntrinsicMaskOffsetCoordinatesSurviveOwnerIntersectionAndRemoval {
+  LynxMockView *host = [[LynxMockView alloc] initWithFrame:CGRectMake(0, 0, 100, 100)];
+  [host createRendererWithSign:1 andContext:nil];
+  host.backgroundColor = UIColor.redColor;
+  CAShapeLayer *intrinsic = [CAShapeLayer layer];
+  intrinsic.frame = CGRectMake(20, 10, 70, 80);
+  intrinsic.bounds = CGRectMake(10, 20, 70, 80);
+  intrinsic.path = [UIBezierPath bezierPathWithRect:CGRectMake(15, 25, 30, 30)].CGPath;
+  host.layer.mask = intrinsic;
+  XCTAssertTrue(ClipMaskContains(host.layer, CGPointMake(29, 25)));
+  XCTAssertFalse(ClipMaskContains(host.layer, CGPointMake(20, 25)));
+  NSArray<NSNumber *> *baseline =
+      [self renderedRedValuesForView:host
+                              points:@[
+                                [NSValue valueWithCGPoint:CGPointMake(29, 25)],
+                                [NSValue valueWithCGPoint:CGPointMake(20, 25)],
+                                [NSValue valueWithCGPoint:CGPointMake(40, 25)]
+                              ]
+                                name:@"intrinsic-offset-baseline"];
+  XCTAssertGreaterThan(baseline[0].unsignedCharValue, 200);
+  XCTAssertEqual(baseline[1].unsignedCharValue, 0);
+  XCTAssertGreaterThan(baseline[2].unsignedCharValue, 200);
+  DisplayList properties;
+  AddOwnerClip(properties, lynx::gfx::Path::MakeRect(35, 40, ClipFactory));
+  [host.renderer applySubtreePropertiesFromList:&properties];
+  XCTAssertTrue(ClipMaskContains(host.layer, CGPointMake(29, 25)));
+  XCTAssertFalse(ClipMaskContains(host.layer, CGPointMake(40, 25)));
+  XCTAssertFalse(ClipMaskContains(host.layer, CGPointMake(20, 25)));
+  NSArray<NSNumber *> *clipped =
+      [self renderedRedValuesForView:host
+                              points:@[
+                                [NSValue valueWithCGPoint:CGPointMake(29, 25)],
+                                [NSValue valueWithCGPoint:CGPointMake(40, 25)]
+                              ]
+                                name:@"intrinsic-offset-intersection"];
+  XCTAssertGreaterThan(clipped[0].unsignedCharValue, 200);
+  XCTAssertEqual(clipped[1].unsignedCharValue, 0);
+  DisplayList removal;
+  AddOwnerClip(removal, nullptr);
+  [host.renderer applySubtreePropertiesFromList:&removal];
+  XCTAssertEqual(host.layer.mask, intrinsic);
+  XCTAssertTrue(ClipMaskContains(host.layer, CGPointMake(40, 25)));
+  NSArray<NSNumber *> *restored =
+      [self renderedRedValuesForView:host
+                              points:@[ [NSValue valueWithCGPoint:CGPointMake(40, 25)] ]
+                                name:@"intrinsic-offset-restoration"];
+  XCTAssertGreaterThan(restored[0].unsignedCharValue, 200);
+}
+
+- (void)testRendererContentUpdateSynchronizesClipMasksOnce {
+  LynxMockView *host = [[LynxMockView alloc] initWithFrame:CGRectMake(0, 0, 100, 100)];
+  [host createRendererWithSign:1 andContext:nil];
+  DisplayList initial;
+  [host.renderer updateDisplayList:&initial];
+  LynxDisplayListApplier *applier = [host.renderer valueForKey:@"applier"];
+  id mock = OCMPartialMock(applier);
+  __block NSUInteger syncCount = 0;
+  OCMStub([mock syncHostDecorationLayers])
+      .andDo(^(NSInvocation *invocation) {
+        syncCount++;
+      })
+      .andForwardToRealObject();
+  DisplayList properties;
+  AddOwnerClip(properties, lynx::gfx::Path::MakeRect(30, 30, ClipFactory));
+  SubtreeProperty opacity{};
+  opacity.type = DisplayListSubtreePropertyOpType::kOpacity;
+  opacity.data.opacity = 0.5f;
+  properties.AddSubtreeProperty(opacity);
+  [host.renderer applySubtreePropertiesFromList:&properties];
+  XCTAssertEqual(syncCount, 1u);
+  DisplayList content;
+  AppendBegin(content, 1, kViewType, 0, 0, 100, 100);
+  AppendEnd(content);
+  for (int update = 0; update < 2; ++update) {
+    syncCount = 0;
+    [host.renderer updateDisplayList:&content];
+    XCTAssertEqual(syncCount, 1u);
+    XCTAssertTrue(ClipMaskContains(host.layer, CGPointMake(10, 10)));
+    XCTAssertFalse(ClipMaskContains(host.layer, CGPointMake(40, 10)));
+  }
+  syncCount = 0;
+  [host.renderer updateDisplayList:nullptr];
+  XCTAssertEqual(syncCount, 1u);
+  XCTAssertTrue(ClipMaskContains(host.layer, CGPointMake(10, 10)));
+  XCTAssertFalse(ClipMaskContains(host.layer, CGPointMake(40, 10)));
+  [mock stopMocking];
+}
+
+- (void)testRealScrollerCallbackPinsRootOverflowMaskWithPathIntersection {
+  for (BOOL rounded : {NO, YES}) {
+    for (BOOL hasPathClip : {NO, YES}) {
+      LynxUIScroller *scroller = [[LynxUIScroller alloc] init];
+      LynxUIMockContext *context = [LynxUIUnitTestUtils initUIMockContextWithUI:scroller];
+      [scroller updateFrame:CGRectMake(0, 0, 100, 100)
+                  withPadding:UIEdgeInsetsZero
+                       border:UIEdgeInsetsZero
+          withLayoutAnimation:NO];
+      [LynxPropsProcessor updateProp:@YES withKey:@"scroll-y" forUI:scroller];
+      [scroller propsDidUpdate];
+      UIView<LynxRendererHost> *view = (UIView<LynxRendererHost> *)scroller.view;
+      view.renderer = [[LynxRenderer alloc] initWithRenderHost:view andSign:1 andContext:nil];
+      DisplayList content;
+      AppendBegin(content, 1, kViewType, 0, 0, 100, 100);
+      const float radii[] = {4, 6, 10, 8, 12, 14, 16, 18};
+      AppendClipRect(content, 2, 3, 96, 94, rounded, radii);
+      AppendEnd(content);
+      [view.renderer updateDisplayList:&content];
+      CAShapeLayer *overflow = (CAShapeLayer *)view.layer.mask;
+      XCTAssertTrue([overflow isKindOfClass:[CAShapeLayer class]]);
+      DisplayList properties;
+      if (hasPathClip) {
+        AddOwnerClip(properties, lynx::gfx::Path::MakeRect(80, 80, ClipFactory));
+        [view.renderer applySubtreePropertiesFromList:&properties];
+      }
+      view.backgroundColor = UIColor.redColor;
+      UIScrollView *scrollView = (UIScrollView *)view;
+      scrollView.contentSize = CGSizeMake(100, 1000);
+      for (CGFloat offset : {40., 120.}) {
+        scrollView.delegate = nil;
+        scrollView.contentOffset = CGPointMake(0, offset);
+        scrollView.delegate = scroller;
+        [scroller scrollViewDidScroll:scrollView];
+        XCTAssertTrue(CGRectEqualToRect(overflow.frame, view.layer.bounds));
+        XCTAssertTrue(ClipMaskContains(view.layer, CGPointMake(20, offset + 20)));
+        XCTAssertFalse(ClipMaskContains(view.layer, CGPointMake(1, offset + 20)));
+        if (hasPathClip) {
+          XCTAssertFalse(ClipMaskContains(view.layer, CGPointMake(90, offset + 20)));
+        }
+      }
+      if (hasPathClip) {
+        DisplayList removal;
+        AddOwnerClip(removal, nullptr);
+        [view.renderer applySubtreePropertiesFromList:&removal];
+      }
+      XCTAssertEqual(view.layer.mask, overflow);
+      XCTAssertTrue(ClipMaskContains(view.layer, CGPointMake(90, 140)));
+      XCTAssertEqual(scroller.context, context.mockUIContext);
+    }
+  }
+}
+
+- (void)testScrollHostExternalIntrinsicMaskKeepsItsGeometry {
+  LynxMockScrollView *view = [[LynxMockScrollView alloc] initWithFrame:CGRectMake(0, 0, 100, 100)];
+  view.renderer = [[LynxRenderer alloc] initWithRenderHost:view andSign:1 andContext:nil];
+  CAShapeLayer *intrinsic = [CAShapeLayer layer];
+  intrinsic.frame = CGRectMake(20, 10, 70, 80);
+  intrinsic.bounds = CGRectMake(10, 20, 70, 80);
+  intrinsic.path = [UIBezierPath bezierPathWithRect:CGRectMake(15, 25, 30, 30)].CGPath;
+  CGRect frame = intrinsic.frame;
+  CGRect bounds = intrinsic.bounds;
+  view.layer.mask = intrinsic;
+  DisplayList properties;
+  AddOwnerClip(properties, lynx::gfx::Path::MakeRect(100, 100, ClipFactory));
+  [view.renderer applySubtreePropertiesFromList:&properties];
+  view.contentSize = CGSizeMake(100, 1000);
+  view.contentOffset = CGPointMake(0, 40);
+  [view.renderer syncHostDecorationLayers];
+  XCTAssertTrue(CGRectEqualToRect(intrinsic.frame, frame));
+  XCTAssertTrue(CGRectEqualToRect(intrinsic.bounds, bounds));
+  DisplayList removal;
+  AddOwnerClip(removal, nullptr);
+  [view.renderer applySubtreePropertiesFromList:&removal];
+  XCTAssertEqual(view.layer.mask, intrinsic);
+  XCTAssertTrue(ClipMaskContains(view.layer, CGPointMake(29, 25)));
+  XCTAssertFalse(ClipMaskContains(view.layer, CGPointMake(20, 25)));
+}
+
+- (void)testRealScrollerCallbackRefreshesProjectiveRendererMasksAndDecorations {
+  LynxUIScroller *scroller = [[LynxUIScroller alloc] init];
+  LynxUIMockContext *context = [LynxUIUnitTestUtils initUIMockContextWithUI:scroller];
+  [scroller updateFrame:CGRectMake(0, 0, 100, 100)
+              withPadding:UIEdgeInsetsZero
+                   border:UIEdgeInsetsZero
+      withLayoutAnimation:NO];
+  [LynxPropsProcessor updateProp:@YES withKey:@"scroll-y" forUI:scroller];
+  [scroller propsDidUpdate];
+  UIView<LynxRendererHost> *view = (UIView<LynxRendererHost> *)scroller.view;
+  view.renderer = [[LynxRenderer alloc] initWithRenderHost:view andSign:2 andContext:nil];
+  UIView *parent = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 200, 100)];
+  [parent addSubview:view];
+  float projective[16] = {1, 0, 0, .002f, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+  [view.renderer applyTransform:projective];
+  DisplayList content;
+  AppendBegin(content, 2, kViewType, 0, 0, 100, 100);
+  AppendRecordBox(content, 0, 0, 100, 100);
+  AppendFill(content, 0xffff0000, 0);
+  AppendEnd(content);
+  [view.renderer updateDisplayList:&content];
+  CALayer *decoration = parent.layer.sublayers.firstObject;
+  XCTAssertNotEqual(decoration, view.layer);
+  DisplayList owner;
+  AddOwnerClip(owner, lynx::gfx::Path::MakeRect(80, 80, ClipFactory));
+  [view.renderer applySubtreePropertiesFromList:&owner];
+  UIScrollView *scrollView = (UIScrollView *)view;
+  scrollView.contentSize = CGSizeMake(100, 1000);
+  for (CGFloat offset : {40., 80.}) {
+    if (offset == 80) {
+      [LynxPropsProcessor updateProp:@[ @(LynxBasicShapeTypePath), @"M40 40H60V60H40Z" ]
+                             withKey:@"clip-path"
+                               forUI:scroller];
+    }
+    scrollView.delegate = nil;
+    scrollView.contentOffset = CGPointMake(0, offset);
+    scrollView.delegate = scroller;
+    [scroller scrollViewDidScroll:scrollView];
+    CGPoint inside = [view.layer convertPoint:CGPointMake(30, 30) fromLayer:parent.layer];
+    CGPoint outside = [view.layer convertPoint:CGPointMake(110, 30) fromLayer:parent.layer];
+    XCTAssertTrue(ClipMaskContains(view.layer, inside));
+    XCTAssertFalse(ClipMaskContains(view.layer, outside));
+    XCTAssertFalse(ClipMaskContains(view.layer, CGPointMake(80.5, view.bounds.origin.y + 20)));
+    XCTAssertTrue(ClipMaskContains(decoration, [decoration convertPoint:CGPointMake(30, 30)
+                                                              fromLayer:parent.layer]));
+    XCTAssertEqual(parent.layer.sublayers.firstObject, decoration);
+  }
+  DisplayList clear;
+  AddOwnerClip(clear, nullptr);
+  [view.renderer applySubtreePropertiesFromList:&clear];
+  [scroller scrollViewDidScroll:scrollView];
+  XCTAssertNil(view.layer.mask);
+  XCTAssertNil(decoration.mask);
+  XCTAssertEqual(scroller.context, context.mockUIContext);
+}
+
+- (void)testRealScrollerCallbackKeepsLegacyExternalMaskAndClipPathBehavior {
+  LynxUIScroller *scroller = [[LynxUIScroller alloc] init];
+  LynxUIMockContext *context = [LynxUIUnitTestUtils initUIMockContextWithUI:scroller];
+  [scroller updateFrame:CGRectMake(0, 0, 100, 100)
+              withPadding:UIEdgeInsetsZero
+                   border:UIEdgeInsetsZero
+      withLayoutAnimation:NO];
+  [LynxPropsProcessor updateProp:@YES withKey:@"scroll-y" forUI:scroller];
+  [scroller propsDidUpdate];
+  UIScrollView *view = (UIScrollView *)scroller.view;
+  view.contentSize = CGSizeMake(100, 1000);
+  CAShapeLayer *external = [CAShapeLayer layer];
+  external.frame = view.bounds;
+  external.path = [UIBezierPath bezierPathWithRect:CGRectMake(10, 10, 80, 80)].CGPath;
+  view.layer.mask = external;
+  view.delegate = nil;
+  view.contentOffset = CGPointMake(0, 40);
+  view.delegate = scroller;
+  [scroller scrollViewDidScroll:view];
+  XCTAssertEqual(view.layer.mask, external);
+  XCTAssertTrue(CGRectEqualToRect(external.frame, view.bounds));
+  [LynxPropsProcessor updateProp:@[ @(LynxBasicShapeTypePath), @"M40 40H60V60H40Z" ]
+                         withKey:@"clip-path"
+                           forUI:scroller];
+  [scroller scrollViewDidScroll:view];
+  XCTAssertNotEqual(view.layer.mask, external);
+  XCTAssertTrue(CGRectEqualToRect(CGPathGetPathBoundingBox(((CAShapeLayer *)view.layer.mask).path),
+                                  CGRectMake(40, 40, 20, 20)));
+  XCTAssertEqual(scroller.context, context.mockUIContext);
+}
+
+- (void)testRealScrollerCallbackPreservesInsetClipPathViewportCoordinates {
+  LynxUIScroller *scroller = [[LynxUIScroller alloc] init];
+  LynxUIMockContext *context = [LynxUIUnitTestUtils initUIMockContextWithUI:scroller];
+  [scroller updateFrame:CGRectMake(0, 0, 100, 100)
+              withPadding:UIEdgeInsetsZero
+                   border:UIEdgeInsetsZero
+      withLayoutAnimation:NO];
+  [LynxPropsProcessor updateProp:@YES withKey:@"scroll-y" forUI:scroller];
+  [scroller propsDidUpdate];
+  UIView<LynxRendererHost> *view = (UIView<LynxRendererHost> *)scroller.view;
+  view.renderer = [[LynxRenderer alloc] initWithRenderHost:view andSign:1 andContext:nil];
+  UIView *parent = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 100, 100)];
+  [parent addSubview:view];
+  DisplayList content;
+  AppendBegin(content, 1, kViewType, 0, 0, 100, 100);
+  AppendRecordBox(content, 0, 0, 100, 100);
+  AppendFill(content, 0xffff0000, 0);
+  AppendClipRect(content, 0, 0, 100, 100);
+  AppendEnd(content);
+  [view.renderer updateDisplayList:&content];
+  CALayer *decoration = parent.layer.sublayers.firstObject;
+  XCTAssertNotEqual(decoration, view.layer);
+  DisplayList owner;
+  AddOwnerClip(owner, lynx::gfx::Path::MakeRect(60, 60, ClipFactory),
+               lynx::gfx::PathFillRule::kNonzero, 20, 20);
+  [view.renderer applySubtreePropertiesFromList:&owner];
+  UIScrollView *scrollView = (UIScrollView *)view;
+  scrollView.contentSize = CGSizeMake(100, 1000);
+  for (CGFloat offset : {40., 120.}) {
+    scrollView.delegate = nil;
+    scrollView.contentOffset = CGPointMake(0, offset);
+    scrollView.delegate = scroller;
+    [scroller scrollViewDidScroll:scrollView];
+    XCTAssertTrue(ClipMaskContains(view.layer, CGPointMake(50, offset + 50)));
+    XCTAssertFalse(ClipMaskContains(view.layer, CGPointMake(10, offset + 50)));
+    XCTAssertFalse(ClipMaskContains(view.layer, CGPointMake(85, offset + 50)));
+    XCTAssertFalse(ClipMaskContains(view.layer, CGPointMake(50, offset + 10)));
+    XCTAssertTrue(ClipMaskContains(decoration, CGPointMake(50, offset + 50)));
+    XCTAssertFalse(ClipMaskContains(decoration, CGPointMake(10, offset + 50)));
+    XCTAssertFalse(ClipMaskContains(decoration, CGPointMake(85, offset + 50)));
+    XCTAssertFalse(ClipMaskContains(decoration, CGPointMake(50, offset + 10)));
+  }
+  DisplayList clear;
+  AddOwnerClip(clear, nullptr);
+  [view.renderer applySubtreePropertiesFromList:&clear];
+  [scroller scrollViewDidScroll:scrollView];
+  XCTAssertNil(view.layer.mask);
+  XCTAssertNil(decoration.mask);
+  XCTAssertEqual(scroller.context, context.mockUIContext);
+}
+
+- (void)testExternalMaskOverflowMaskAndOwnerClipSurviveRedrawAndRemoval {
+  LynxMockView *host = [[LynxMockView alloc] initWithFrame:CGRectMake(0, 0, 100, 100)];
+  [host createRendererWithSign:1 andContext:nil];
+  host.backgroundColor = UIColor.redColor;
+  CAShapeLayer *intrinsic = [CAShapeLayer layer];
+  intrinsic.frame = host.bounds;
+  intrinsic.path = [UIBezierPath bezierPathWithRect:CGRectMake(10, 0, 80, 100)].CGPath;
+  host.layer.mask = intrinsic;
+
+  DisplayList owner;
+  AddOwnerClip(owner, lynx::gfx::Path::MakeRect(70, 100, ClipFactory));
+  [host.renderer applySubtreePropertiesFromList:&owner];
+
+  DisplayList firstOverflow;
+  AppendBegin(firstOverflow, 1, kViewType, 0, 0, 100, 100);
+  AppendClipRect(firstOverflow, 0, 20, 100, 60);
+  AppendEnd(firstOverflow);
+  [host.renderer updateDisplayList:&firstOverflow];
+  XCTAssertTrue(ClipMaskContains(host.layer, CGPointMake(40, 50)));
+  XCTAssertFalse(ClipMaskContains(host.layer, CGPointMake(5, 50)));
+  XCTAssertFalse(ClipMaskContains(host.layer, CGPointMake(80, 50)));
+  XCTAssertFalse(ClipMaskContains(host.layer, CGPointMake(40, 10)));
+  XCTAssertGreaterThan(LayerPixelAlpha(host.layer, 40, 50), 200);
+  XCTAssertEqual(LayerPixelAlpha(host.layer, 5, 50), 0);
+  XCTAssertEqual(LayerPixelAlpha(host.layer, 80, 50), 0);
+  XCTAssertEqual(LayerPixelAlpha(host.layer, 40, 10), 0);
+
+  DisplayList secondOverflow;
+  AppendBegin(secondOverflow, 1, kViewType, 0, 0, 100, 100);
+  AppendClipRect(secondOverflow, 0, 30, 100, 50);
+  AppendEnd(secondOverflow);
+  [host.renderer updateDisplayList:&secondOverflow];
+  XCTAssertTrue(ClipMaskContains(host.layer, CGPointMake(40, 50)));
+  XCTAssertFalse(ClipMaskContains(host.layer, CGPointMake(5, 50)));
+  XCTAssertFalse(ClipMaskContains(host.layer, CGPointMake(80, 50)));
+  XCTAssertFalse(ClipMaskContains(host.layer, CGPointMake(40, 25)));
+
+  DisplayList fullOverflow;
+  AppendBegin(fullOverflow, 1, kViewType, 0, 0, 100, 100);
+  AppendClipRect(fullOverflow, 0, 0, 100, 100);
+  AppendEnd(fullOverflow);
+  [host.renderer updateDisplayList:&fullOverflow];
+  XCTAssertTrue(host.layer.masksToBounds);
+  XCTAssertTrue(ClipMaskContains(host.layer, CGPointMake(40, 10)));
+  XCTAssertFalse(ClipMaskContains(host.layer, CGPointMake(5, 50)));
+  XCTAssertFalse(ClipMaskContains(host.layer, CGPointMake(80, 50)));
+
+  [host.renderer updateDisplayList:&secondOverflow];
+  DisplayList clearOwner;
+  AddOwnerClip(clearOwner, nullptr);
+  [host.renderer applySubtreePropertiesFromList:&clearOwner];
+  XCTAssertTrue(ClipMaskContains(host.layer, CGPointMake(80, 50)));
+  XCTAssertFalse(ClipMaskContains(host.layer, CGPointMake(5, 50)));
+  XCTAssertFalse(ClipMaskContains(host.layer, CGPointMake(40, 25)));
+
+  DisplayList unclipped;
+  AppendBegin(unclipped, 1, kViewType, 0, 0, 100, 100);
+  AppendEnd(unclipped);
+  [host.renderer updateDisplayList:&unclipped];
+  XCTAssertEqual(host.layer.mask, intrinsic);
 }
 
 @end
