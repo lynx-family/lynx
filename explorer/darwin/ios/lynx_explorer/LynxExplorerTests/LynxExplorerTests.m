@@ -124,6 +124,17 @@
 
 @implementation LynxExplorerTests
 
+- (void)testExplorerWindowBelongsToConnectedScene {
+  UIWindow *window = UIApplication.sharedApplication.delegate.window;
+  XCTAssertNotNil(window.windowScene);
+  XCTAssertTrue(
+      [UIApplication.sharedApplication.connectedScenes containsObject:window.windowScene]);
+  id<UIWindowSceneDelegate> delegate = (id<UIWindowSceneDelegate>)window.windowScene.delegate;
+  XCTAssertTrue([delegate conformsToProtocol:@protocol(UIWindowSceneDelegate)]);
+  XCTAssertEqual(delegate.window, window);
+  XCTAssertTrue([window.rootViewController isKindOfClass:UINavigationController.class]);
+}
+
 - (void)testLynxTestModuleKeepsDataAndEventsOnItsOwnPage {
   XCTestExpectation *checked = [self expectationWithDescription:@"page-scoped operations"];
   dispatch_async(dispatch_get_main_queue(), ^{
