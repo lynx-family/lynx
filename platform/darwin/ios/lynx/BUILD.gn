@@ -304,6 +304,8 @@ subspec_target("lynx") {
     "public/ui/LynxTransferListener.h",
     "public/ui/LynxTransferWrapperView.h",
     "public/ui/LynxTransferredView.h",
+    "renderer/LynxClipMask.h",
+    "renderer/LynxClipMask.m",
     "renderer/LynxContainerView.h",
     "renderer/LynxContainerView.mm",
     "renderer/LynxDisplayListApplier+Internal.h",
