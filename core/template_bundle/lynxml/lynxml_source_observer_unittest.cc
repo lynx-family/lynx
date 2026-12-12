@@ -2,8 +2,7 @@
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
-#include "core/template_bundle/lynxml/lynxml_source_observer.h"
-
+#include "core/runtime/lepusng/quick_context.h"
 #include "core/template_bundle/lynx_template_bundle.h"
 #include "third_party/googletest/googletest/include/gtest/gtest.h"
 
@@ -23,18 +22,27 @@ TEST(LynxMLSourceObserverTest, BuildsBundleWithReactNoDiffDSL) {
 }
 
 TEST(LynxMLSourceObserverTest, CollectsSupportedSourceBlocks) {
-  auto result = ParseLynxMLSources(
+  tasm::LynxTemplateBundle bundle;
+  auto error = bundle.FromLynxML(
       "<!doctype lynx><lynx engine-version=5.4.2>"
       "<style>.first { width: 1px; }</style>"
       "<script thread=main>main-one</script>"
       "<script thread=background>background-one</script>"
-      "</lynx>");
+      "</lynx>",
+      "test.lynxml");
 
-  EXPECT_TRUE(result.error.empty()) << result.error;
-  EXPECT_EQ(result.sources.engine_version, "5.4.2");
-  EXPECT_EQ(result.sources.main_thread_script, "main-one");
-  EXPECT_EQ(result.sources.background_thread_script, "background-one");
-  EXPECT_EQ(result.sources.style, ".first { width: 1px; }");
+  ASSERT_TRUE(error.empty()) << error;
+  ASSERT_NE(bundle.GetContextBundle(), nullptr);
+  EXPECT_EQ(
+      static_cast<const lepus::QuickContextBundle&>(*bundle.GetContextBundle())
+          .source(),
+      "main-one");
+  for (const char* document :
+       {"<!doctype lynx><lynx></lynx>",
+        "<!doctype lynx><lynx><script thread=main></script></lynx>"}) {
+    EXPECT_EQ(bundle.FromLynxML(document, "invalid.lynxml"),
+              "mainThreadScript must not be empty");
+  }
 }
 
 TEST(LynxMLSourceObserverTest, RejectsRepeatedSourceBlockTypes) {
@@ -49,8 +57,9 @@ TEST(LynxMLSourceObserverTest, RejectsRepeatedSourceBlockTypes) {
   };
 
   for (const char* source : sources) {
-    auto result = ParseLynxMLSources(source);
-    EXPECT_FALSE(result.error.empty()) << source;
+    tasm::LynxTemplateBundle bundle;
+    auto error = bundle.FromLynxML(source, "test.lynxml");
+    EXPECT_FALSE(error.empty()) << source;
   }
 }
 
@@ -63,8 +72,9 @@ TEST(LynxMLSourceObserverTest, RejectsUnsupportedSourceBlockAttributes) {
   };
 
   for (const char* source : sources) {
-    auto result = ParseLynxMLSources(source);
-    EXPECT_FALSE(result.error.empty()) << source;
+    tasm::LynxTemplateBundle bundle;
+    auto error = bundle.FromLynxML(source, "test.lynxml");
+    EXPECT_FALSE(error.empty()) << source;
   }
 }
 
@@ -77,17 +87,18 @@ TEST(LynxMLSourceObserverTest, RejectsInvalidOrRepeatedThreadAttribute) {
   };
 
   for (const char* source : sources) {
-    auto result = ParseLynxMLSources(source);
-    EXPECT_FALSE(result.error.empty()) << source;
+    tasm::LynxTemplateBundle bundle;
+    auto error = bundle.FromLynxML(source, "test.lynxml");
+    EXPECT_FALSE(error.empty()) << source;
   }
 }
 
 TEST(LynxMLSourceObserverTest, PropagatesParserErrors) {
-  auto result = ParseLynxMLSources("<!doctype lynx><lynx>");
+  tasm::LynxTemplateBundle bundle;
+  auto error = bundle.FromLynxML("<!doctype lynx><lynx>", "test.lynxml");
 
-  EXPECT_FALSE(result.error.empty());
-  EXPECT_NE(result.error.find("missing closing tag '</lynx>'"),
-            std::string::npos);
+  EXPECT_FALSE(error.empty());
+  EXPECT_NE(error.find("missing closing tag '</lynx>'"), std::string::npos);
 }
 
 }  // namespace
