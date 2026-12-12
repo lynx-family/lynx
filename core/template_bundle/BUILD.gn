@@ -18,6 +18,8 @@ lynx_core_source_set("template_bundle") {
   sources = [
     "lynx_template_bundle.cc",
     "lynx_template_bundle.h",
+    "lynxml/lynxml_bundle_observer.cc",
+    "lynxml/lynxml_bundle_observer.h",
   ]
 
   public_deps = [
