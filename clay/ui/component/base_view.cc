@@ -45,6 +45,7 @@
 #include "clay/ui/component/scroll_view.h"
 #include "clay/ui/component/text/base_text_view.h"
 #include "clay/ui/component/text/raw_text_view.h"
+#include "clay/ui/component/text/text_view.h"
 #include "clay/ui/component/text/unicode_util.h"
 #include "clay/ui/component/view_context.h"
 #include "clay/ui/event/event_utils.h"
@@ -368,8 +369,6 @@ void BaseView::AddChild(BaseView* child, int index) {
   }
 }
 
-void BaseView::OnLayoutFinish(BaseView* view) {}
-
 void BaseView::RemoveChild(BaseView* child) {
   std::vector<BaseView*>::iterator iter(
       std::find(children_.begin(), children_.end(), child));
@@ -652,6 +651,10 @@ void BaseView::SetOverflow(int overflow) {
 }
 
 void BaseView::SetBorder(const BordersData& data) {
+  if (auto* target = GetBorderTarget(); target != this) {
+    target->SetBorder(data);
+    return;
+  }
   render_object()->SetBorders(data);
   OnBorderChanged(data);
 }
@@ -681,6 +684,10 @@ void BaseView::SetShadows(std::vector<Shadow>&& shadows) {
 
 void BaseView::SetBorderStyle(std::vector<Side> sides,
                               std::vector<BorderStyleType> styles) {
+  if (auto* target = GetBorderTarget(); target != this) {
+    target->SetBorderStyle(std::move(sides), std::move(styles));
+    return;
+  }
   FML_DCHECK(sides.size() == styles.size());
   auto& border = render_object()->MutableBorder();
   for (size_t i = 0; i < sides.size(); i++) {
@@ -748,6 +755,10 @@ void BaseView::SetBorderWidth(std::vector<Side> sides,
 
 void BaseView::SetBorderColor(std::vector<Side> sides,
                               std::vector<uint32_t> colors) {
+  if (auto* target = GetBorderTarget(); target != this) {
+    target->SetBorderColor(std::move(sides), std::move(colors));
+    return;
+  }
   FML_DCHECK(sides.size() == colors.size());
   auto& border = render_object()->MutableBorder();
   for (size_t i = 0; i < sides.size(); i++) {
@@ -783,6 +794,10 @@ void BaseView::SetBorderRadius(const FloatSize& left_top,
                                const FloatSize& right_top,
                                const FloatSize& right_bottom,
                                const FloatSize& left_bottom) {
+  if (auto* target = GetBorderTarget(); target != this) {
+    target->SetBorderRadius(left_top, right_top, right_bottom, left_bottom);
+    return;
+  }
   auto& border = render_object()->MutableBorder();
   border.radius_x_top_left_length_.SetValue(left_top.width());
   border.radius_y_top_left_length_.SetValue(left_top.height());
@@ -3679,7 +3694,10 @@ void BaseView::takeScreenshot(const LynxModuleValues& args,
 void BaseView::ScrollToFocus() {
   FloatRect focused_view_rect = GetFocusManager()->GetFocusedNodeRect();
   if (!focused_view_rect.IsEmpty()) {
-    ScrollChildViewToVisible(focused_view_rect);
+    if (Is<ScrollView>()) {
+      static_cast<ScrollView*>(this)->ScrollChildViewToVisible(
+          focused_view_rect);
+    }
     if (Parent()) {
       Parent()->ScrollToFocus();
     }
@@ -4181,6 +4199,9 @@ int32_t BaseView::GetSemanticsFlags() const {
 }
 
 std::u16string BaseView::GetAccessibilityLabel() const {
+  if (Is<TextView>()) {
+    return static_cast<const TextView*>(this)->GetAccessibilityLabel();
+  }
   return accessibility_label_.value_or(u"");
 }
 
@@ -4201,6 +4222,13 @@ void BaseView::PrepareSemantics(
   FML_DCHECK(GetSemanticsOwner() &&
              GetSemanticsOwner()->NeedRebuildSemanticsTree());
   FML_DCHECK(Parent());
+  if (Is<ListContainerView>()) {
+    auto ordered_children =
+        static_cast<ListContainerView*>(this)->GetChildrenInSemanticsOrder();
+    PrepareSemanticsWithChildren(ordered_children, parent_node, result,
+                                 ancestor_a11y_elements);
+    return;
+  }
   PrepareSemanticsWithChildren(children_, parent_node, result,
                                ancestor_a11y_elements);
 }

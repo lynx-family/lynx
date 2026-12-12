@@ -172,29 +172,9 @@ void ScrollbarWrapper::SetPaddings(float padding_left, float padding_top,
   view_->SetPaddings(padding_left, padding_top, padding_right, padding_bottom);
 }
 
-void ScrollbarWrapper::SetBorder(const BordersData& data) {
-  view_->SetBorder(data);
-}
-
-void ScrollbarWrapper::SetBorderStyle(std::vector<Side> sides,
-                                      std::vector<BorderStyleType> styles) {
-  view_->SetBorderStyle(std::move(sides), std::move(styles));
-}
 void ScrollbarWrapper::SetBorderWidth(std::vector<Side> sides,
                                       std::vector<float> widths) {
   view_->SetBorderWidth(std::move(sides), std::move(widths));
-}
-
-void ScrollbarWrapper::SetBorderColor(std::vector<Side> sides,
-                                      std::vector<uint32_t> colors) {
-  view_->SetBorderColor(std::move(sides), std::move(colors));
-}
-
-void ScrollbarWrapper::SetBorderRadius(const FloatSize& left_top,
-                                       const FloatSize& right_top,
-                                       const FloatSize& right_bottom,
-                                       const FloatSize& left_bottom) {
-  view_->SetBorderRadius(left_top, right_top, right_bottom, left_bottom);
 }
 
 void ScrollbarWrapper::SetBackground(const BackgroundData& background) {
