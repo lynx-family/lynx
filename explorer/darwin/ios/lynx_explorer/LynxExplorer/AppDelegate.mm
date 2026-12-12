@@ -43,9 +43,10 @@ static void InstallPrimJSWeakNodeApiBridge(void) {
 
 NSString *const HOMEPAGE_URL = @"file://lynx?local://homepage.lynx.bundle?fullscreen=true";
 
-@interface AppDelegate ()
+API_AVAILABLE(ios(13.0))
+@interface LXExplorerSceneDelegate : UIResponder <UIWindowSceneDelegate>
 
-@property(nonatomic, strong) LXRouteCoordinator *routeCoordinator;
+@property(nonatomic, strong) UIWindow *window;
 
 @end
 
@@ -63,48 +64,60 @@ NSString *const HOMEPAGE_URL = @"file://lynx?local://homepage.lynx.bundle?fullsc
   SPKExecuteAllPrepareBootTask();
 #endif
 
-  self.window = [[UIWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
+  [LynxDebugger addOpenCardCallback:^(NSString *url) {
+    [[LXRouteCoordinator currentBridge] openDebugURL:url
+                                            callback:^(__unused id payload){
+                                            }];
+  }];
+
+  if (@available(iOS 13.0, *)) {
+    // UIKit supplies the window scene and any cold launch links at connection time.
+    return YES;
+  }
+  [self connectWindow:[[UIWindow alloc] initWithFrame:[UIScreen mainScreen].bounds]
+        launchOptions:launchOptions];
+  return YES;
+}
+
+- (void)connectWindow:(UIWindow *)window
+        launchOptions:(NSDictionary<UIApplicationLaunchOptionsKey, id> *)launchOptions {
+  // LynxUI also reads the single Explorer window through UIApplicationDelegate.
+  self.window = window;
   self.navigationController = [[UINavigationController alloc] init];
-  [self navigationController].navigationBar.hidden = YES;
   [self.navigationController setNavigationBarHidden:YES];
   self.navigationController.navigationBar.translucent = YES;
   self.window.rootViewController = self.navigationController;
   self.window.backgroundColor = [UIColor whiteColor];
   [self.window makeKeyAndVisible];
 
-  self.routeCoordinator =
+  LXRouteCoordinator *routeCoordinator =
       [LXExplorerRouteComposition makeBridgeWithNavigationController:self.navigationController];
-  [LXRouteCoordinator installBridge:self.routeCoordinator];
-
-  __weak AppDelegate *weakSelf = self;
-  [LynxDebugger addOpenCardCallback:^(NSString *url) {
-    __strong AppDelegate *strongSelf = weakSelf;
-    [strongSelf.routeCoordinator openDebugURL:url
-                                     callback:^(__unused id payload){
-                                     }];
-  }];
+  [LXRouteCoordinator installBridge:routeCoordinator];
 
   NSDictionary<NSString *, NSString *> *environment = NSProcessInfo.processInfo.environment;
   BOOL isRunningTests = environment[@"XCTestConfigurationFilePath"] != nil ||
                         environment[@"XCInjectBundleInto"] != nil;
-  [self.routeCoordinator openStartupWithEnvironment:environment
-                                      launchOptions:launchOptions ?: @{}
-                                        homepageURL:HOMEPAGE_URL
-                                     isRunningTests:isRunningTests
-                                           callback:^(__unused id payload){
-                                           }];
-  return YES;
+  [routeCoordinator openStartupWithEnvironment:environment
+                                 launchOptions:launchOptions ?: @{}
+                                   homepageURL:HOMEPAGE_URL
+                                isRunningTests:isRunningTests
+                                      callback:^(__unused id payload){
+                                      }];
 }
 
 - (BOOL)application:(UIApplication *)app
             openURL:(NSURL *)url
             options:(NSDictionary<UIApplicationOpenURLOptionsKey, id> *)options {
+  return [self openExternalURL:url];
+}
+
+- (BOOL)openExternalURL:(NSURL *)url {
   if (url.scheme.length == 0) {
     return NO;
   }
-  [self.routeCoordinator openExternalURL:url
-                                callback:^(__unused id payload){
-                                }];
+  [[LXRouteCoordinator currentBridge] openExternalURL:url
+                                             callback:^(__unused id payload){
+                                             }];
   return YES;
 }
 
@@ -112,14 +125,65 @@ NSString *const HOMEPAGE_URL = @"file://lynx?local://homepage.lynx.bundle?fullsc
     continueUserActivity:(NSUserActivity *)userActivity
       restorationHandler:
           (void (^)(NSArray<id<UIUserActivityRestoring>> *_Nullable))restorationHandler {
+  return [self continueUserActivity:userActivity];
+}
+
+- (BOOL)continueUserActivity:(NSUserActivity *)userActivity {
   NSURL *webpageURL = userActivity.webpageURL;
   if (webpageURL == nil) {
     return NO;
   }
-  [self.routeCoordinator openUniversalLinkURL:webpageURL
-                                     callback:^(__unused id payload){
-                                     }];
+  [[LXRouteCoordinator currentBridge] openUniversalLinkURL:webpageURL
+                                                  callback:^(__unused id payload){
+                                                  }];
   return YES;
+}
+
+@end
+
+@implementation LXExplorerSceneDelegate
+
+- (void)scene:(UIScene *)scene
+    willConnectToSession:(UISceneSession *)session
+                 options:(UISceneConnectionOptions *)connectionOptions {
+  if (![scene isKindOfClass:UIWindowScene.class]) {
+    return;
+  }
+
+  NSMutableDictionary<UIApplicationLaunchOptionsKey, id> *launchOptions = [NSMutableDictionary new];
+  launchOptions[UIApplicationLaunchOptionsURLKey] = connectionOptions.URLContexts.anyObject.URL;
+  for (NSUserActivity *activity in connectionOptions.userActivities) {
+    if (activity.webpageURL) {
+      launchOptions[UIApplicationLaunchOptionsUserActivityDictionaryKey] = activity;
+      break;
+    }
+  }
+
+  self.window = [[UIWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
+  AppDelegate *appDelegate = (AppDelegate *)UIApplication.sharedApplication.delegate;
+  [appDelegate connectWindow:self.window launchOptions:launchOptions];
+}
+
+- (void)scene:(UIScene *)scene openURLContexts:(NSSet<UIOpenURLContext *> *)URLContexts {
+  AppDelegate *appDelegate = (AppDelegate *)UIApplication.sharedApplication.delegate;
+  for (UIOpenURLContext *context in URLContexts) {
+    [appDelegate openExternalURL:context.URL];
+  }
+}
+
+- (void)scene:(UIScene *)scene continueUserActivity:(NSUserActivity *)userActivity {
+  AppDelegate *appDelegate = (AppDelegate *)UIApplication.sharedApplication.delegate;
+  [appDelegate continueUserActivity:userActivity];
+}
+
+- (void)sceneDidDisconnect:(UIScene *)scene {
+  AppDelegate *appDelegate = (AppDelegate *)UIApplication.sharedApplication.delegate;
+  if (appDelegate.window == self.window) {
+    [LXRouteCoordinator installBridge:nil];
+    appDelegate.navigationController = nil;
+    appDelegate.window = nil;
+  }
+  self.window = nil;
 }
 
 @end
