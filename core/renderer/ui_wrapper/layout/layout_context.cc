@@ -32,6 +32,7 @@
 #include "core/renderer/trace/renderer_trace_event_def.h"
 #include "core/renderer/ui_wrapper/layout/layout_context_data.h"
 #include "core/renderer/ui_wrapper/layout/no_needed_layout_list.h"
+#include "core/renderer/ui_wrapper/layout/harmony/parallel_measure_runner.h"
 #include "core/renderer/utils/lynx_env.h"
 #include "core/runtime/lepus/json_parser.h"
 #include "core/services/feature_count/feature_counter.h"
@@ -73,6 +74,12 @@ LayoutContext::LayoutContext(
           lynx_env_config.PhysicalPixelsPerLayoutUnit())),
       lynx_env_config_(lynx_env_config),
       page_options_(page_options) {
+#if LYNX_STARLIGHT_PARALLEL_MEASURE
+  // Starlight has no dependency on LynxEnv or on the concurrent loop, so it
+  // is told here how to measure children in parallel.
+  RegisterParallelMeasureRunner();
+#endif
+
   // TODO(chennengshi), add test for lynx_shell_builder_unittest, then the
   // condition can be deleted.
   if (platform_impl_) {

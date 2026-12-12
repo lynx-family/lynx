@@ -103,6 +103,7 @@ export enum LynxTrailKey {
   MEMORY_MONITOR_CONFIG = 'memory_monitor_config',
   ENABLE_JS_MODE_STRIP = 'enable_js_mode_strip',
   ENABLE_UNIFIED_GESTURE_HANDLER = 'enable_unified_gesture_handler',
+  ENABLE_STARLIGHT_PARALLEL_MEASURE = 'enable_starlight_parallel_measure',
 }
 
 /**

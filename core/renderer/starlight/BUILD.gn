@@ -38,6 +38,7 @@ starlight_layout_sources = [
   "layout/logic_direction_utils.cc",
   "layout/logic_direction_utils.h",
   "layout/node.h",
+  "layout/parallel_measure.h",
   "layout/position_layout_utils.cc",
   "layout/position_layout_utils.h",
   "layout/property_resolving_utils.cc",
@@ -124,11 +125,17 @@ config("starlight_private_config") {
   if (enable_inspector) {
     defines += [ "EXPORT_SYMBOLS_FOR_DEVTOOL=1" ]
   }
+  if (is_harmony) {
+    defines += [ "LYNX_STARLIGHT_PARALLEL_MEASURE=1" ]
+  }
 }
 
 source_set("starlight") {
   sources = starlight_layout_sources + starlight_style_sources +
             starlight_types_sources
+  if (is_harmony) {
+    sources += [ "layout/parallel_measure.cc" ]
+  }
   if (!is_oliver_ssr) {
     sources += starlight_event_sources
   } else {

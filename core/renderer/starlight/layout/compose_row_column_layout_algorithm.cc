@@ -9,6 +9,7 @@
 
 #include "core/renderer/starlight/layout/layout_object.h"
 #include "core/renderer/starlight/layout/logic_direction_utils.h"
+#include "core/renderer/starlight/layout/parallel_measure.h"
 
 namespace lynx {
 namespace starlight {
@@ -100,17 +101,49 @@ FloatSize ComposeRowColumnLayoutAlgorithm::MeasureChildren() {
 
   // RowColumnMeasurePolicy.measure: nonweighted children consume the remaining
   // maximum in source order. A weighted child is not measured in this pass.
-  for (size_t i = 0; i < children_.size(); ++i) {
-    const float weight = inflow_items_[i]->GetCSSStyle()->GetLinearWeight();
-    if (weight > 0) {
-      total_weight += weight;
-      ++weighted_count;
-    } else {
-      const float remaining = main_max - fixed_space;
-      MeasureChild(i, 0, std::max(0.f, remaining), cross_max);
-      const float size = SizeDimension(children_[i].size, MainAxis());
-      last_spacing = std::min(spacing_, std::max(0.f, remaining - size));
-      fixed_space += size + last_spacing;
+  //
+  // With an unbounded main axis the remaining maximum does not depend on the
+  // children measured before, and spacing follows every child, so without a
+  // weighted child the children can be measured in parallel.
+#if LYNX_STARLIGHT_PARALLEL_MEASURE
+  const auto has_weighted_child = [this] {
+    for (const auto* item : inflow_items_) {
+      if (item->GetCSSStyle()->GetLinearWeight() > 0) {
+        return true;
+      }
+    }
+    return false;
+  };
+  const auto measure_children_in_parallel = [this, main_max, cross_max] {
+    return ParallelMeasure(children_.size(), [this, main_max, cross_max](
+                                                  size_t idx) {
+      MeasureChild(idx, 0, main_max, cross_max);
+    });
+  };
+  const bool measure_in_parallel =
+      IsParallelMeasureAvailable(children_.size()) &&
+      !std::isfinite(main_max) && !has_weighted_child() &&
+      measure_children_in_parallel();
+  if (measure_in_parallel) {
+    for (size_t i = 0; i < children_.size(); ++i) {
+      fixed_space += SizeDimension(children_[i].size, MainAxis()) + spacing_;
+    }
+    last_spacing = spacing_;
+  } else
+#endif
+  {
+    for (size_t i = 0; i < children_.size(); ++i) {
+      const float weight = inflow_items_[i]->GetCSSStyle()->GetLinearWeight();
+      if (weight > 0) {
+        total_weight += weight;
+        ++weighted_count;
+      } else {
+        const float remaining = main_max - fixed_space;
+        MeasureChild(i, 0, std::max(0.f, remaining), cross_max);
+        const float size = SizeDimension(children_[i].size, MainAxis());
+        last_spacing = std::min(spacing_, std::max(0.f, remaining - size));
+        fixed_space += size + last_spacing;
+      }
     }
   }
 

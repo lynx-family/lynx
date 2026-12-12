@@ -15,6 +15,7 @@
 #include "core/renderer/starlight/layout/elastic_layout_utils.h"
 #include "core/renderer/starlight/layout/layout_object.h"
 #include "core/renderer/starlight/layout/logic_direction_utils.h"
+#include "core/renderer/starlight/layout/parallel_measure.h"
 #include "core/renderer/starlight/layout/property_resolving_utils.h"
 
 namespace lynx {
@@ -55,13 +56,37 @@ void LinearLayoutAlgorithm::DetermineItemSize() {
   const size_t item_size = inflow_items_.size();
   InlineFloatArray bases(item_size, 0.f);
 
-  for (size_t idx = 0; idx < item_size; ++idx) {
-    if (base::FloatsLargerOrEqual(
-            0.0f, inflow_items_[idx]->GetCSSStyle()->GetLinearWeight()) ||
-        !weight_enabled ||
-        !IsSLDefiniteMode(container_constraints_[kMainAxis].Mode())) {
+  // Without a weighted child every child is measured by the loop below on its
+  // own, so the children can be measured in parallel instead. A weighted child
+  // is measured again by LayoutWeightedChildren once its siblings are known,
+  // which rules that out.
+#if LYNX_STARLIGHT_PARALLEL_MEASURE
+  const auto has_weighted_child = [this] {
+    for (const auto* item : inflow_items_) {
+      if (item->GetCSSStyle()->GetLinearWeight() > 0) {
+        return true;
+      }
+    }
+    return false;
+  };
+  const auto measure_children_in_parallel = [this, &bases, item_size] {
+    return ParallelMeasure(item_size, [this, &bases](size_t idx) {
       UpdateChildSize(idx);
       bases[idx] = main_size_[idx];
+    });
+  };
+  if (!IsParallelMeasureAvailable(item_size) || has_weighted_child() ||
+      !measure_children_in_parallel())
+#endif
+  {
+    for (size_t idx = 0; idx < item_size; ++idx) {
+      if (base::FloatsLargerOrEqual(
+              0.0f, inflow_items_[idx]->GetCSSStyle()->GetLinearWeight()) ||
+          !weight_enabled ||
+          !IsSLDefiniteMode(container_constraints_[kMainAxis].Mode())) {
+        UpdateChildSize(idx);
+        bases[idx] = main_size_[idx];
+      }
     }
   }
   if (IsSLDefiniteMode(container_constraints_[kMainAxis].Mode()) &&
