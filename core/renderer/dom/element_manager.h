@@ -1010,7 +1010,8 @@ class ElementManager : public LayoutScheduler::LayoutSchedulerImpl {
    */
   static fml::RefPtr<Element> StaticCreateFiberElement(
       ElementBuiltInTagEnum enum_tag,
-      const base::String &raw_tag = base::String());
+      const base::String &raw_tag = base::String(),
+      bool with_simple_style = true);
 
   /**
    * create common Element via tag name

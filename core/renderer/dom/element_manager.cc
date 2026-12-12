@@ -1578,71 +1578,81 @@ fml::RefPtr<Element> ElementManager::CreateFiberElement(
 
 fml::RefPtr<Element> ElementManager::CreateFiberElement(
     ElementBuiltInTagEnum enum_tag, const base::String &raw_tag) {
-  auto result = StaticCreateFiberElement(enum_tag, raw_tag);
+  auto result =
+      StaticCreateFiberElement(enum_tag, raw_tag, EnableSimpleStyle());
   result->AttachToElementManager(this, nullptr, false);
   return result;
 }
 
 fml::RefPtr<Element> ElementManager::StaticCreateFiberElement(
-    ElementBuiltInTagEnum enum_tag, const base::String &raw_tag) {
+    ElementBuiltInTagEnum enum_tag, const base::String &raw_tag,
+    bool with_simple_style) {
   fml::RefPtr<Element> element = nullptr;
   switch (enum_tag) {
     case ELEMENT_VIEW:
-      element = fml::AdoptRef<ViewElement>(new ViewElement(nullptr));
+      element =
+          CreateFiberNodeWithStyle<ViewElement>(with_simple_style, nullptr);
       break;
     case ELEMENT_IMAGE:
-      element = fml::AdoptRef<ImageElement>(
-          new ImageElement(nullptr, BASE_STATIC_STRING(kElementImageTag)));
+      element = CreateFiberNodeWithStyle<ImageElement>(
+          with_simple_style, nullptr, BASE_STATIC_STRING(kElementImageTag));
       break;
     case ELEMENT_INLINE_IMAGE:
-      element = fml::AdoptRef<ImageElement>(
-          new ImageElement(nullptr, BASE_STATIC_STRING(kElementImageTag)));
+      element = CreateFiberNodeWithStyle<ImageElement>(
+          with_simple_style, nullptr, BASE_STATIC_STRING(kElementImageTag));
       break;
     case ELEMENT_TEXT:
-      element = fml::AdoptRef<TextElement>(
-          new TextElement(nullptr, BASE_STATIC_STRING(kElementTextTag)));
+      element = CreateFiberNodeWithStyle<TextElement>(
+          with_simple_style, nullptr, BASE_STATIC_STRING(kElementTextTag));
       break;
     case ELEMENT_X_TEXT:
-      element = fml::AdoptRef<TextElement>(
-          new TextElement(nullptr, BASE_STATIC_STRING(kElementXTextTag)));
+      element = CreateFiberNodeWithStyle<TextElement>(
+          with_simple_style, nullptr, BASE_STATIC_STRING(kElementXTextTag));
       break;
     case ELEMENT_INLINE_TEXT:
-      element = fml::AdoptRef<TextElement>(
-          new TextElement(nullptr, BASE_STATIC_STRING(kElementTextTag)));
+      element = CreateFiberNodeWithStyle<TextElement>(
+          with_simple_style, nullptr, BASE_STATIC_STRING(kElementTextTag));
       break;
     case ELEMENT_X_INLINE_TEXT:
-      element = fml::AdoptRef<TextElement>(
-          new TextElement(nullptr, BASE_STATIC_STRING(kElementXTextTag)));
+      element = CreateFiberNodeWithStyle<TextElement>(
+          with_simple_style, nullptr, BASE_STATIC_STRING(kElementXTextTag));
       break;
     case ELEMENT_RAW_TEXT:
-      element = fml::AdoptRef<RawTextElement>(new RawTextElement(nullptr));
+      element =
+          CreateFiberNodeWithStyle<RawTextElement>(with_simple_style, nullptr);
       break;
     case ELEMENT_SCROLL_VIEW:
-      element = fml::AdoptRef<ScrollElement>(new ScrollElement(
-          nullptr, BASE_STATIC_STRING(kElementScrollViewTag)));
+      element = CreateFiberNodeWithStyle<ScrollElement>(
+          with_simple_style, nullptr,
+          BASE_STATIC_STRING(kElementScrollViewTag));
       break;
     case ELEMENT_X_SCROLL_VIEW:
-      element = fml::AdoptRef<ScrollElement>(new ScrollElement(
-          nullptr, BASE_STATIC_STRING(kElementXScrollViewTag)));
+      element = CreateFiberNodeWithStyle<ScrollElement>(
+          with_simple_style, nullptr,
+          BASE_STATIC_STRING(kElementXScrollViewTag));
       break;
     case ELEMENT_X_NESTED_SCROLL_VIEW:
-      element = fml::AdoptRef<ScrollElement>(new ScrollElement(
-          nullptr, BASE_STATIC_STRING(kElementXNestedScrollViewTag)));
+      element = CreateFiberNodeWithStyle<ScrollElement>(
+          with_simple_style, nullptr,
+          BASE_STATIC_STRING(kElementXNestedScrollViewTag));
       break;
     case ELEMENT_X_SCROLL_VIEW_ORIGIN:
-      element = fml::AdoptRef<ScrollElement>(new ScrollElement(
-          nullptr, BASE_STATIC_STRING(kElementXScrollViewOriginTag)));
+      element = CreateFiberNodeWithStyle<ScrollElement>(
+          with_simple_style, nullptr,
+          BASE_STATIC_STRING(kElementXScrollViewOriginTag));
       break;
     case ELEMENT_LIST:
-      element = fml::AdoptRef<ListElement>(
-          new ListElement(nullptr, BASE_STATIC_STRING(kElementListTag),
-                          lepus::Value(), lepus::Value(), lepus::Value()));
+      element = CreateFiberNodeWithStyle<ListElement>(
+          with_simple_style, nullptr, BASE_STATIC_STRING(kElementListTag),
+          lepus::Value(), lepus::Value(), lepus::Value());
       break;
     case ELEMENT_NONE:
-      element = fml::AdoptRef<NoneElement>(new NoneElement(nullptr));
+      element =
+          CreateFiberNodeWithStyle<NoneElement>(with_simple_style, nullptr);
       break;
     case ELEMENT_WRAPPER:
-      element = fml::AdoptRef<WrapperElement>(new WrapperElement(nullptr));
+      element =
+          CreateFiberNodeWithStyle<WrapperElement>(with_simple_style, nullptr);
       break;
     case ELEMENT_COMPONENT: {
       base::String empty_string;
@@ -1650,10 +1660,10 @@ fml::RefPtr<Element> ElementManager::StaticCreateFiberElement(
       // and path cannot be obtained yet, so default values are assigned
       // initially. Later, during the decoding of the built-in attribute
       // section, these values within the component element will be updated.
-      element = fml::AdoptRef<ComponentElement>(
-          new ComponentElement(nullptr, empty_string, -1,
-                               BASE_STATIC_STRING(tasm::DEFAULT_ENTRY_NAME),
-                               empty_string, empty_string));
+      element = CreateFiberNodeWithStyle<ComponentElement>(
+          with_simple_style, nullptr, empty_string, -1,
+          BASE_STATIC_STRING(tasm::DEFAULT_ENTRY_NAME), empty_string,
+          empty_string);
       break;
     }
     case ELEMENT_PAGE:
@@ -1661,64 +1671,60 @@ fml::RefPtr<Element> ElementManager::StaticCreateFiberElement(
       // cannot be obtained yet, so default values are assigned initially.
       // Later, during the decoding of the built-in attribute section, these
       // values within the page element will be updated.
-      element = fml::AdoptRef<PageElement>(
-          new PageElement(nullptr, base::String(), -1));
+      element = CreateFiberNodeWithStyle<PageElement>(
+          with_simple_style, nullptr, base::String(), -1);
       break;
     default:
-      element = fml::AdoptRef<Element>(new Element(nullptr, raw_tag));
+      element = CreateFiberNodeWithStyle<Element>(with_simple_style, nullptr,
+                                                  raw_tag);
   }
   return element;
 }
 
 fml::RefPtr<Element> ElementManager::CreateFiberNode(const base::String &tag) {
-  auto res = fml::AdoptRef<Element>(new Element(this, tag));
-  return res;
+  return CreateFiberNodeWithStyle<Element>(EnableSimpleStyle(), this, tag);
 }
 
 fml::RefPtr<PageElement> ElementManager::CreateFiberPage(
     const base::String &component_id, int32_t css_id) {
-  return fml::AdoptRef<PageElement>(
-      new PageElement(this, component_id, css_id));
+  return CreateFiberNodeWithStyle<PageElement>(EnableSimpleStyle(), this,
+                                               component_id, css_id);
 }
 
 fml::RefPtr<ComponentElement> ElementManager::CreateFiberComponent(
     const base::String &component_id, int32_t css_id,
     const base::String &entry_name, const base::String &name,
     const base::String &path) {
-  auto res = fml::AdoptRef<ComponentElement>(
-      new ComponentElement(this, component_id, css_id, entry_name, name, path));
-  return res;
+  return CreateFiberNodeWithStyle<ComponentElement>(
+      EnableSimpleStyle(), this, component_id, css_id, entry_name, name, path);
 }
 
 fml::RefPtr<ViewElement> ElementManager::CreateFiberView() {
-  auto res = fml::AdoptRef<ViewElement>(new ViewElement(this));
-  return res;
+  return CreateFiberNodeWithStyle<ViewElement>(EnableSimpleStyle(), this);
 }
 
 fml::RefPtr<ModifierElement> ElementManager::CreateFiberModifierElement() {
-  return fml::AdoptRef<ModifierElement>(new ModifierElement(this));
+  return CreateFiberNodeWithStyle<ModifierElement>(EnableSimpleStyle(), this);
 }
 
 fml::RefPtr<ImageElement> ElementManager::CreateFiberImage(
     const base::String &tag) {
-  auto res = fml::AdoptRef<ImageElement>(new ImageElement(this, tag));
-  return res;
+  return CreateFiberNodeWithStyle<ImageElement>(EnableSimpleStyle(), this, tag);
 }
 
 fml::RefPtr<TextElement> ElementManager::CreateFiberText(
     const base::String &tag) {
-  auto res = fml::AdoptRef<TextElement>(new TextElement(this, tag));
-  return res;
+  return CreateFiberNodeWithStyle<TextElement>(EnableSimpleStyle(), this, tag);
 }
 
 fml::RefPtr<RawTextElement> ElementManager::CreateFiberRawText() {
-  return fml::AdoptRef<RawTextElement>(new RawTextElement(this));
+  return CreateFiberNodeWithStyle<RawTextElement>(EnableSimpleStyle(), this);
 }
 
 fml::RefPtr<ScrollElement> ElementManager::CreateFiberScrollView(
     const base::String &tag) {
-  auto res = fml::AdoptRef<ScrollElement>(new ScrollElement(this, tag));
-  return res;
+  return CreateFiberNodeWithStyle<ScrollElement>(EnableSimpleStyle(), this,
+                                                 tag);
 }
 
 fml::RefPtr<ListElement> ElementManager::CreateFiberList(
@@ -1726,25 +1732,23 @@ fml::RefPtr<ListElement> ElementManager::CreateFiberList(
     const lepus::Value &component_at_index,
     const lepus::Value &enqueue_component,
     const lepus::Value &component_at_indexes) {
-  auto res = fml::AdoptRef<ListElement>(new ListElement(
-      this, tag, component_at_index, enqueue_component, component_at_indexes));
+  auto res = CreateFiberNodeWithStyle<ListElement>(
+      EnableSimpleStyle(), this, tag, component_at_index, enqueue_component,
+      component_at_indexes);
   res->set_tasm(tasm);
   return res;
 }
 
 fml::RefPtr<NoneElement> ElementManager::CreateFiberNoneElement() {
-  auto res = fml::AdoptRef<NoneElement>(new NoneElement(this));
-  return res;
+  return CreateFiberNodeWithStyle<NoneElement>(EnableSimpleStyle(), this);
 }
 
 fml::RefPtr<WrapperElement> ElementManager::CreateFiberWrapperElement() {
-  auto res = fml::AdoptRef<WrapperElement>(new WrapperElement(this));
-  return res;
+  return CreateFiberNodeWithStyle<WrapperElement>(EnableSimpleStyle(), this);
 }
 
 fml::RefPtr<FrameElement> ElementManager::CreateFiberFrame() {
-  auto res = fml::AdoptRef<FrameElement>(new FrameElement(this));
-  return res;
+  return CreateFiberNodeWithStyle<FrameElement>(EnableSimpleStyle(), this);
 }
 
 void ElementManager::TickLayout(

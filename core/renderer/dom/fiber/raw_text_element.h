@@ -15,8 +15,7 @@ class RawTextElement : public Element {
   RawTextElement(ElementManager* manager);
 
   fml::RefPtr<Element> CloneElement(bool clone_resolved_props) const override {
-    return fml::AdoptRef<Element>(
-        new RawTextElement(*this, clone_resolved_props));
+    return WithSimpleStyle<RawTextElement>::Clone(*this, clone_resolved_props);
   }
 
   bool is_raw_text() const override { return true; }

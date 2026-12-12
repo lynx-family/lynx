@@ -47,7 +47,7 @@ class TextElement : public Element {
   ~TextElement() override;
 
   fml::RefPtr<Element> CloneElement(bool clone_resolved_props) const override {
-    return fml::AdoptRef<Element>(new TextElement(*this, clone_resolved_props));
+    return WithSimpleStyle<TextElement>::Clone(*this, clone_resolved_props);
   }
 
   bool is_text() const override { return true; }

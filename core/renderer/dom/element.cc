@@ -34,6 +34,7 @@
 #include "core/renderer/dom/element_manager_delegate.h"
 #include "core/renderer/dom/element_property.h"
 #include "core/renderer/dom/fiber/component_element.h"
+#include "core/renderer/dom/fiber/element_simple_style.h"
 #include "core/renderer/dom/fiber/fiber_node_info.h"
 #include "core/renderer/dom/fiber/list_item_scheduler_adapter.h"
 #include "core/renderer/dom/fiber/platform_layout_function_wrapper.h"
@@ -238,7 +239,6 @@ Element::Element(const Element& element, bool clone_resolved_props)
       has_layout_only_props_(element.has_layout_only_props_),
       can_has_layout_only_children_(element.can_has_layout_only_children_),
       need_process_direction_(element.need_process_direction_),
-      simple_style_direction_(element.simple_style_direction_),
       enable_extended_layout_only_opt_(
           element.enable_extended_layout_only_opt_),
       enable_component_layout_only_(element.enable_component_layout_only_),
@@ -305,12 +305,6 @@ Element::Element(const Element& element, bool clone_resolved_props)
     parsed_styles_map_ = element.parsed_styles_map_;
     updated_inherited_styles_ = element.updated_inherited_styles_;
     layout_styles_ = element.layout_styles_;
-    // clone_resolved_props only carries committed resolved state. The dynamic
-    // source object is treated as a mutation carrier and will be rebuilt lazily
-    // from parsed_dynamic_styles_map_ when a post-clone incremental update
-    // happens.
-    parsed_dynamic_styles_map_ = element.parsed_dynamic_styles_map_;
-
     // FIXME(wujintian): The prop bundle stores the style of incremental
     // updates. If the element flush props has been executed multiple times
     // before cloning the element, then this prop bundle cannot represent all

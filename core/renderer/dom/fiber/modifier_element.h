@@ -30,11 +30,11 @@ class ModifierElement : public Element {
       bool keep_element_id) override;
 
   fml::RefPtr<Element> CloneElement(bool clone_resolved_props) const override {
-    return fml::AdoptRef<Element>(
-        new ModifierElement(*this, clone_resolved_props));
+    return WithSimpleStyle<ModifierElement>::Clone(*this, clone_resolved_props);
   }
 
  private:
+  friend class WithSimpleStyle<ModifierElement>;
   void OnNodeAdded(Element* child) override;
 
   ModifierElement(const ModifierElement& element, bool clone_resolved_props)

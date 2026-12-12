@@ -68,7 +68,7 @@ class ListElement : public Element, public tasm::ListNode {
               const lepus::Value& component_at_indexes);
 
   fml::RefPtr<Element> CloneElement(bool clone_resolved_props) const override {
-    return fml::AdoptRef<Element>(new ListElement(*this, clone_resolved_props));
+    return WithSimpleStyle<ListElement>::Clone(*this, clone_resolved_props);
   }
   void visitor(void* rt, void* func, uint64_t trace_tool) override {
     LEPUSRuntime* runtime = reinterpret_cast<LEPUSRuntime*>(rt);

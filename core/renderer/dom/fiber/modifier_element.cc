@@ -1372,8 +1372,9 @@ ModifierFrames PrepareModifierFrames(const ModifierFramePlan& plan,
       auto& frame = frames[index - 1];
       if (!frame) {
         if (scroll) {
-          frame = fml::AdoptRef<Element>(
-              new ModifierScrollElement(owner->element_manager()));
+          frame = CreateFiberNodeWithStyle<ModifierScrollElement>(
+              owner->element_manager()->EnableSimpleStyle(),
+              owner->element_manager());
           frame->SetParentComponentUniqueIdForFiber(
               owner->GetParentComponentUniqueIdForFiber());
           frame->set_style_sheet_manager(owner->style_sheet_manager());
