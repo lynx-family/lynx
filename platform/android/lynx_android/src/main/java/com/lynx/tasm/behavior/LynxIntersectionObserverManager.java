@@ -6,7 +6,6 @@ package com.lynx.tasm.behavior;
 import com.lynx.react.bridge.JavaOnlyArray;
 import com.lynx.react.bridge.JavaOnlyMap;
 import com.lynx.tasm.EventEmitter;
-import com.lynx.tasm.LynxView;
 import com.lynx.tasm.base.LLog;
 import com.lynx.tasm.base.TraceEvent;
 import com.lynx.tasm.base.trace.TraceEventDef;
@@ -68,8 +67,12 @@ public class LynxIntersectionObserverManager extends LynxObserverManager {
         if (lynxContext == null) {
           return;
         }
-        LynxView lynxView = lynxContext.getLynxView();
-        if (lynxView == null) {
+        // Legacy frames deliver observer events to their root LynxView.
+        UIBody.UIBodyView bodyView = lynxContext.getLynxView();
+        if (bodyView == null) {
+          bodyView = lynxContext.getBodyView();
+        }
+        if (bodyView == null) {
           return;
         }
         JavaOnlyArray params = new JavaOnlyArray();
@@ -78,7 +81,7 @@ public class LynxIntersectionObserverManager extends LynxObserverManager {
         event.putInt("callbackId", callbackId);
         event.putMap("payload", args);
         params.pushMap(event);
-        lynxView.sendGlobalEvent(INTERSECTION_OBSERVER_EVENT_NAME, params);
+        bodyView.sendGlobalEvent(INTERSECTION_OBSERVER_EVENT_NAME, params);
       }
     };
     UIThreadUtils.runOnUiThreadImmediately(runnable);
