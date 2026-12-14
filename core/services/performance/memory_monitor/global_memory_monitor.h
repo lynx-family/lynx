@@ -393,7 +393,7 @@ class GlobalMemoryMonitor {
   int64_t next_residency_at_ms_{0};
   std::unique_ptr<fml::RepeatingTimer> poll_timer_;
   std::unique_ptr<base::NotificationCallback> pressure_callback_;
-  base::NotificationCallback devtool_connected_callback_;
+  base::NotificationCallback force_enable_callback_;
   std::mt19937_64 random_{std::random_device{}()};
   int64_t started_at_ms_{0};
   // Consecutive snapshot endpoint rectangle estimate, not heap * VM lifetime.

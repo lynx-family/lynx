@@ -79,6 +79,11 @@ auto ReportRunner() {
   return report::EventTrackerPlatformImpl::GetReportTaskRunner();
 }
 
+void ForceEnableMemoryMonitor(const std::string&, intptr_t) {
+  MemoryMonitor::ForceEnableForTesting(
+      MemoryMonitor::ForceEnableMode::kPersistent);
+}
+
 bool SameOwner(const std::weak_ptr<runtime::js::VMInstance>& a,
                const std::weak_ptr<runtime::js::VMInstance>& b) {
   return !a.owner_before(b) && !b.owner_before(a);
@@ -188,14 +193,10 @@ GlobalMemoryMonitor& GlobalMemoryMonitor::GetInstance() {
 }
 
 GlobalMemoryMonitor::GlobalMemoryMonitor()
-    : devtool_connected_callback_(
-          LYNX_ON_DEVTOOL_CONNECTED_NOTIFICATION,
-          [](const std::string& tag, intptr_t data) {
-            // Production release enables memory monitoring by sampling.
-            // DevTool keeps local memory data enabled across restarts.
-            MemoryMonitor::ForceEnableForTesting(
-                MemoryMonitor::ForceEnableMode::kPersistent);
-          }) {}
+    : force_enable_callback_(base::NotificationCallback::CallbackList{
+          {LYNX_ON_DEVTOOL_CONNECTED_NOTIFICATION, ForceEnableMemoryMonitor},
+          {LYNX_ON_MEMORY_TRACE_BEGIN_NOTIFICATION,
+           ForceEnableMemoryMonitor}}) {}
 
 const char* GlobalMemoryMonitor::RuntimeName(runtime::js::JSRuntimeType type) {
   switch (type) {
