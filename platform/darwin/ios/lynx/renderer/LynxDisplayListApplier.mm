@@ -14,11 +14,13 @@
 #import <Lynx/LynxTextRenderManager.h>
 #import <Lynx/LynxUIContext.h>
 #import <Lynx/UIView+Lynx.h>
+#import "LynxClipMask.h"
 #import "LynxDisplayListApplier+Internal.h"
 #import "LynxTextraLayer.h"
 
 #include <stack>
 #include "base/include/vector.h"
+#include "core/renderer/ui_wrapper/painting/ios/path_darwin.h"
 #include "gfx/public/display_list_reader.h"
 #include "gfx/public/rounded_rectangle.h"
 
@@ -190,6 +192,26 @@ CAShapeLayer *CreateEvenOddRingShapeLayer(CGRect frame, const RoundedRectangle &
   return layer;
 }
 
+CAShapeLayer *CreateClipShapeForPath(const gfx::Path *path, gfx::PathFillRule fillRule, CGFloat x,
+                                     CGFloat y) {
+  CAShapeLayer *shape = [CAShapeLayer layer];
+  shape.fillRule =
+      fillRule == gfx::PathFillRule::kEvenOdd ? kCAFillRuleEvenOdd : kCAFillRuleNonZero;
+  // The Darwin painting context supplies a fixed PathDarwin factory.
+  CGPathRef nativePath =
+      path ? static_cast<const PathDarwin &>(path->GetImpl()).GetCGPath() : nullptr;
+  if (nativePath && x == 0 && y == 0) {
+    shape.path = nativePath;
+    return shape;
+  }
+  CGAffineTransform translation = CGAffineTransformMakeTranslation(x, y);
+  CGPathRef placed = nativePath ? CGPathCreateCopyByTransformingPath(nativePath, &translation)
+                                : CGPathCreateMutable();
+  shape.path = placed;
+  CGPathRelease(placed);
+  return shape;
+}
+
 struct GradientArrays {
   NSMutableArray<NSNumber *> *colors;
   NSMutableArray<NSNumber *> *stops;
@@ -353,6 +375,9 @@ UIImage *CreateBorderImage(const RoundedRectangle &outBox, UIEdgeInsets borderIn
   __weak UIView<LynxRendererHost> *_view;
   LynxRendererContext *_renderer_context;
   DisplayListReader reader_;
+  CAShapeLayer *_ownerClip;
+  LynxClipMaskTable *_clipMasks;
+  CAShapeLayer *_rootOverflowMask;
 
   std::stack<float> x_stack_;
   float left_offset_;
@@ -399,6 +424,18 @@ UIImage *CreateBorderImage(const RoundedRectangle &outBox, UIEdgeInsets borderIn
     _hostDecorationLayers = [NSMutableArray new];
   }
   return self;
+}
+
+- (void)applyClipPathProperty:(const SubtreeProperty &)property fromList:(const DisplayList *)list {
+  const auto &clip = property.data.clip_path;
+  _ownerClip = clip.path_index == UINT32_MAX
+                   ? nil
+                   : CreateClipShapeForPath(list ? list->GetPath(clip.path_index) : nullptr,
+                                            clip.fill_rule, clip.x, clip.y);
+}
+
+- (void)dealloc {
+  [self reset];
 }
 
 - (BOOL)isTextServiceModeOn {
@@ -804,7 +841,7 @@ UIImage *CreateBorderImage(const RoundedRectangle &outBox, UIEdgeInsets borderIn
         // Leave decorations emitted before this clip (such as outset shadows) outside it.
         _hasDrawnContent = YES;
         // Clear previous clip state to avoid state leakage when multiple kClipRect in same frame
-        _view.layer.mask = nil;
+        _rootOverflowMask = nil;
         _view.layer.cornerRadius = 0;
         _view.layer.masksToBounds = NO;
 
@@ -821,7 +858,7 @@ UIImage *CreateBorderImage(const RoundedRectangle &outBox, UIEdgeInsets borderIn
             _view.layer.cornerRadius = roundedRect.GetRadiusXTopLeft();
             _view.layer.masksToBounds = YES;
           } else {
-            _view.layer.mask = CreateRoundedMaskLayer(_view.bounds, rect, roundedRect);
+            _rootOverflowMask = CreateRoundedMaskLayer(_view.bounds, rect, roundedRect);
           }
         } else if (isFullView) {
           _view.layer.masksToBounds = YES;
@@ -829,7 +866,7 @@ UIImage *CreateBorderImage(const RoundedRectangle &outBox, UIEdgeInsets borderIn
           CAShapeLayer *maskLayer = [CAShapeLayer layer];
           maskLayer.frame = _view.bounds;
           maskLayer.path = [UIBezierPath bezierPathWithRect:rect].CGPath;
-          _view.layer.mask = maskLayer;
+          _rootOverflowMask = maskLayer;
         }
         break;
       }
@@ -946,13 +983,14 @@ UIImage *CreateBorderImage(const RoundedRectangle &outBox, UIEdgeInsets borderIn
     previousImages = [NSMutableSet setWithArray:_contentImageViews];
     [_contentImageViews removeAllObjects];
   }
-  [self reset];
+  [self resetContent];
   _previousContent = previousContent;
   _previousImageViews = previousImages;
 
   reader_ = DisplayListReader(*list);
 
   [self processContentOperations];
+  [self syncHostDecorationLayers];
   [_previousImageViews makeObjectsPerformSelector:@selector(removeFromSuperview)];
   _previousImageViews = nil;
   _previousContent = nil;
@@ -970,6 +1008,12 @@ UIImage *CreateBorderImage(const RoundedRectangle &outBox, UIEdgeInsets borderIn
 }
 
 - (void)reset {
+  [self resetContent];
+  _ownerClip = nil;
+}
+
+- (void)resetContent {
+  LynxClearClipMasks(&_clipMasks);
   _reusableContent = nil;
   _previousContent = nil;
   _previousImageViews = nil;
@@ -985,8 +1029,8 @@ UIImage *CreateBorderImage(const RoundedRectangle &outBox, UIEdgeInsets borderIn
   x_stack_ = std::stack<float>();
   y_stack_ = std::stack<float>();
   // Clear previous clip state
+  _rootOverflowMask = nil;
   if (_view) {
-    _view.layer.mask = nil;
     _view.layer.cornerRadius = 0;
     _view.layer.masksToBounds = NO;
   }
@@ -1026,7 +1070,7 @@ UIImage *CreateBorderImage(const RoundedRectangle &outBox, UIEdgeInsets borderIn
 }
 
 - (void)syncHostDecorationLayers {
-  if (_view == nil || _hostDecorationLayers.count == 0) {
+  if (_view == nil) {
     return;
   }
 
@@ -1036,6 +1080,10 @@ UIImage *CreateBorderImage(const RoundedRectangle &outBox, UIEdgeInsets borderIn
 
   [CATransaction begin];
   [CATransaction setDisableActions:YES];
+
+  if (_rootOverflowMask != nil && [_view isKindOfClass:[UIScrollView class]]) {
+    _rootOverflowMask.frame = hostLayer.bounds;
+  }
 
   for (CALayer *layer in _hostDecorationLayers) {
     layer.transform = CATransform3DIdentity;
@@ -1050,6 +1098,10 @@ UIImage *CreateBorderImage(const RoundedRectangle &outBox, UIEdgeInsets borderIn
     layer.opacity = hostOpacity;
     layer.hidden = hostHidden;
     layer.filters = hostLayer.filters;
+  }
+
+  if (_ownerClip || _rootOverflowMask || _clipMasks) {
+    LynxSyncClipMasks(&_clipMasks, hostLayer, _hostDecorationLayers, _ownerClip, _rootOverflowMask);
   }
   [CATransaction commit];
 }
