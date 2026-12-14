@@ -100,6 +100,8 @@ static constexpr const char* const kPropStickyOffset = "sticky-offset";
 static constexpr const char* const kPropEnableNestedScroll =
     "enable-nested-scroll";
 static constexpr const char* const kPropEnableScroll = "enable-scroll";
+static constexpr const char* const kPropEnableCircularLayout =
+    "enable-circular-layout";
 static constexpr const char* const kPropRadonListPlatformInfo =
     "list-platform-info";
 static constexpr const char* const kPropFiberUpdateListInfo =

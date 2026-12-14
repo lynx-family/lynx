@@ -122,6 +122,18 @@ TEST_LIST_CONTAINER_RESOLVE_PROP(ScrollOrientation) {
   EXPECT_FALSE(list_layout_manager_->list_orientation_helper_->IsVertical());
 }
 
+TEST_LIST_CONTAINER_RESOLVE_PROP(EnableCircularLayout) {
+  // 直接验证布尔属性的默认值，以及解析 true 和 false 后写入的值。
+  EXPECT_FALSE(list_container_impl_->enable_circular_layout_);
+  LIST_CONTAINER_DEFINE_PROP_VALUE(EnableCircularLayout, Bool, true);
+  EXPECT_FALSE(list_container_impl_->ResolveAttribute(*key, *value));
+  EXPECT_TRUE(list_container_impl_->enable_circular_layout_);
+
+  value = value_factory_->CreateBool(false);
+  EXPECT_FALSE(list_container_impl_->ResolveAttribute(*key, *value));
+  EXPECT_FALSE(list_container_impl_->enable_circular_layout_);
+}
+
 TEST_LIST_CONTAINER_RESOLVE_PROP(EnableDynamicSpanCount) {
   EXPECT_TRUE(list_container_impl_->enable_dynamic_span_count_);
   LIST_CONTAINER_DEFINE_PROP_VALUE(EnableDynamicSpanCount, Bool, false);

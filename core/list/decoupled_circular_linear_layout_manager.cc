@@ -18,23 +18,38 @@ namespace list {
 namespace {
 
 /*
- * Start at the midpoint of a fixed physical range to leave room to scroll
- * in both directions. Data indices wrap, but scrolling stops at the physical
- * limits unless the viewport is moved back to the center.
+ * Use a fixed range of 2^20 layout units and start at its midpoint (2^19)
+ * to leave room to scroll in both directions. The initial layout can skip
+ * summing item sizes, and later measurements do not change the range.
+ * Compute cycle offsets from the current item spans only when no previous
+ * frame can anchor the new viewport.
  *
  * For IEEE 754 floats in [0, 2^20), the gap between adjacent values is at
  * most 1/16 of a layout unit. At 2^20, the gap to the next value grows to 1/8.
  * Finer fractional coordinates can still lose precision to rounding.
+ *
+ * Data indices wrap, but scrolling stops at the physical limits. A very long
+ * list may reach a limit before completing one cycle.
+ *
+ * A future implementation could recenter the viewport when its start leaves
+ * the safe range below. Moving the anchor by the same amount and updating
+ * the platform offset would keep the anchor in place on screen.
+ *
+ * 0          262144          524288          786432       1048576
+ * |-------------|---------------|---------------|-------------|
+ *    recenter   |<--------- safe range -------->|   recenter
+ *                               ^
+ *                        recenter target
  */
 constexpr float kInfiniteContentSize = 1 << 20;
-constexpr float kInitialOffset = 1 << 19;
+constexpr float kInitialOffset = kInfiniteContentSize / 2.f;
 
 }  // namespace
 
 /*
  * Start each layout pass with an empty set of reserved holders and no new
  * frames. Changing the main axis also invalidates the previous frames.
- * Initialize a nonempty list with the viewport at the midpoint of the
+ * For a nonempty list, start the initial fill at the midpoint of the
  * physical range to leave room for scrolling in both directions.
  */
 void CircularLinearLayoutManager::OnLayoutBefore(LayoutState& layout_state) {
@@ -51,19 +66,14 @@ void CircularLinearLayoutManager::OnLayoutBefore(LayoutState& layout_state) {
   }
 
   content_size_ = GetTargetContentSize();
-  const int data_count = list_container_->GetDataCount();
-  if (data_count == 0) {
-    // Set scroll_offset_needs_reset_ to true while the list is empty. On
-    // the next pass with data_count > 0, the branch below restores the
-    // offset to kInitialOffset.
+  if (list_container_->GetDataCount() == 0) {
+    // Reset the offset to kInitialOffset on the next layout pass with data.
     scroll_offset_needs_reset_ = true;
   } else if (scroll_offset_needs_reset_) {
     scroll_offset_needs_reset_ = false;
     should_mark_initial_scroll_offset_ = true;
-    content_offset_ = kInitialOffset;
+    SetContentOffset(kInitialOffset);
   }
-
-  ConfigureAllItemHolders(data_count);
 }
 
 // Reset the reserved set and new frames for this scroll. Keep frames_ from
@@ -74,7 +84,7 @@ void CircularLinearLayoutManager::OnScrollBefore() {
   next_frames_.clear();
   // TODO: Update the configuration only when the layout parameters change
   // or the set of holders changes.
-  ConfigureAllItemHolders(list_container_->GetDataCount());
+  SetListLayoutInfoToAllItemHolders();
 }
 
 /*
@@ -193,13 +203,15 @@ bool CircularLinearLayoutManager::InitScrollAnchor(
     UpdateAnchorInfo(anchor_info,
                      GetItemHolderFromFrame(*anchor_frame)->index(),
                      anchor_frame->start);
-  } else if (list_container_->GetDataCount() > 0 &&
-             BuildRelativeOffsetsInCycle()) {
+  } else if (list_container_->GetDataCount() > 0) {
     // Case 2. No previous frame qualifies, e.g., all are offscreen. Use a
     // valid previous frame as a reference, if available, to map the new
     // viewport start to an offset within one cycle. Use the prefix sums to
     // find the anchor index and its physical start in the target cycle.
-    FindAnchorFromOffset(anchor_info);
+    std::vector<float> relative_offsets_in_cycle;
+    if (BuildRelativeOffsetsInCycle(relative_offsets_in_cycle)) {
+      FindAnchorFromOffset(anchor_info, relative_offsets_in_cycle);
+    }
   }
   return anchor_info.valid_;
 }
@@ -250,7 +262,7 @@ void CircularLinearLayoutManager::UpdateLayoutStateToFillEnd(
   state.next_layout_offset_ = anchor_info.start_offset_;
   state.layout_direction_ = LayoutDirection::kLayoutToEnd;
   state.available_ =
-      std::min(kInfiniteContentSize, content_offset_ + main_axis_size()) -
+      std::min(content_size_, content_offset_ + main_axis_size()) -
       anchor_info.start_offset_;
   state.extra_ = 0.f;
 }
@@ -287,7 +299,7 @@ void CircularLinearLayoutManager::LayoutChunk(
     next_layout_offset += main_axis_gap_;
   }
   if (layout_to_end
-          ? base::FloatsLargerOrEqual(next_layout_offset, kInfiniteContentSize)
+          ? base::FloatsLargerOrEqual(next_layout_offset, content_size_)
           : base::FloatsLargerOrEqual(0.f, next_layout_offset)) {
     result.finished_ = true;
     return;
@@ -453,39 +465,23 @@ bool CircularLinearLayoutManager::IsInitialScrollOffset() const {
          ListLayoutManager::IsInitialScrollOffset();
 }
 
-void CircularLinearLayoutManager::ConfigureAllItemHolders(
-    int data_count) const {
-  for (int index = 0; index < data_count; ++index) {
-    if (auto* holder = list_container_->GetItemHolderForIndex(index)) {
-      ConfigureItemHolder(holder);
-    }
-  }
-}
-
-void CircularLinearLayoutManager::ConfigureItemHolder(
-    ItemHolder* holder) const {
-  holder->SetOrientation(orientation_);
-  holder->SetContainerSize(main_axis_size());
-  holder->SetDirection(list_container_->IsRTL() ? Direction::kRTL
-                                                : Direction::kNormal);
-  holder->SetMainAxisGap(main_axis_gap_);
-}
-
 // Accumulate main-axis spans in data index order. Each prefix sum gives the
 // item's start within the cycle. The final entry gives the total cycle span.
-bool CircularLinearLayoutManager::BuildRelativeOffsetsInCycle() {
-  relative_offsets_in_cycle_.assign(1, 0.f);
-  for (int index = 0; index < list_container_->GetDataCount(); ++index) {
+bool CircularLinearLayoutManager::BuildRelativeOffsetsInCycle(
+    std::vector<float>& relative_offsets_in_cycle) const {
+  const int data_count = list_container_->GetDataCount();
+  relative_offsets_in_cycle.reserve(static_cast<size_t>(data_count) + 1);
+  relative_offsets_in_cycle.assign(1, 0.f);
+  for (int index = 0; index < data_count; ++index) {
     ItemHolder* holder = list_container_->GetItemHolderForIndex(index);
     if (!holder) {
       return false;
     }
-    relative_offsets_in_cycle_.push_back(
-        relative_offsets_in_cycle_.back() +
+    relative_offsets_in_cycle.push_back(
+        relative_offsets_in_cycle.back() +
         list_orientation_helper_->GetDecoratedMeasurement(holder));
   }
-  return list_container_->GetDataCount() > 0 &&
-         std::isfinite(relative_offsets_in_cycle_.back());
+  return data_count > 0 && std::isfinite(relative_offsets_in_cycle.back());
 }
 
 /*
@@ -495,7 +491,8 @@ bool CircularLinearLayoutManager::BuildRelativeOffsetsInCycle() {
  * item's start within a cycle, with the final entry giving the cycle span.
  */
 void CircularLinearLayoutManager::FindAnchorFromOffset(
-    ListAnchorManager::AnchorInfo& out_anchor_info) {
+    ListAnchorManager::AnchorInfo& out_anchor_info,
+    const std::vector<float>& relative_offsets_in_cycle) const {
   const Frame* reference_frame = nullptr;
   for (const auto& frame : frames_) {
     if (GetItemHolderFromFrame(frame)) {
@@ -503,7 +500,7 @@ void CircularLinearLayoutManager::FindAnchorFromOffset(
       break;
     }
   }
-  const float cycle_span = relative_offsets_in_cycle_.back();
+  const float cycle_span = relative_offsets_in_cycle.back();
   if (!reference_frame || cycle_span <= 0.f) {
     // Without a reference frame or a positive cycle span, start filling
     // from index 0 at the viewport start plus padding.
@@ -518,7 +515,7 @@ void CircularLinearLayoutManager::FindAnchorFromOffset(
    * To find the start of the reference cycle, subtract the item's offset
    * within the cycle from its previous physical start.
    *
-   * For 3 items spanning 20 units each, relative_offsets_in_cycle_ is
+   * For 3 items spanning 20 units each, relative_offsets_in_cycle is
    * [0, 20, 40, 60]. In the old viewport [120, 160), frames_ contains item 1
    * at [120, 140) and item 2 at [140, 160). Both holders are still valid.
    * The new viewport [175, 215) overlaps neither frame. Use the first valid
@@ -537,7 +534,7 @@ void CircularLinearLayoutManager::FindAnchorFromOffset(
    */
   const float offset_from_reference_cycle_start =
       content_offset_ - reference_frame->start +
-      relative_offsets_in_cycle_[reference_item_index];
+      relative_offsets_in_cycle[reference_item_index];
 
   // The offset of 75 spans one full cycle of 60 plus 15 units. The viewport
   // therefore starts 15 units into the next cycle. The offset 15 falls in
@@ -553,20 +550,20 @@ void CircularLinearLayoutManager::FindAnchorFromOffset(
   // Negative margins can make prefix sums decrease. Scan in data order
   // so that for [0, 100, 20, 120, 220], offset 50 selects item 0 before item 2.
   const auto next_offset_it = std::find_if(
-      relative_offsets_in_cycle_.begin(), relative_offsets_in_cycle_.end(),
+      relative_offsets_in_cycle.begin(), relative_offsets_in_cycle.end(),
       [viewport_offset_in_cycle](float offset) {
         return offset > viewport_offset_in_cycle;
       });
   // N items have N + 1 prefix sums. The final entry marks the end of the
   // cycle, so the last data index is size() - 2.
   const int anchor_index = std::clamp(
-      static_cast<int>(next_offset_it - relative_offsets_in_cycle_.begin()) - 1,
-      0, static_cast<int>(relative_offsets_in_cycle_.size()) - 2);
+      static_cast<int>(next_offset_it - relative_offsets_in_cycle.begin()) - 1,
+      0, static_cast<int>(relative_offsets_in_cycle.size()) - 2);
   // Subtract the offset within the cycle from the viewport offset to get
   // the target cycle's physical start. Then add the anchor's relative start.
   UpdateAnchorInfo(out_anchor_info, anchor_index,
                    content_offset_ - viewport_offset_in_cycle +
-                       relative_offsets_in_cycle_[anchor_index]);
+                       relative_offsets_in_cycle[anchor_index]);
 }
 
 void CircularLinearLayoutManager::ReportDuplicateBinding(

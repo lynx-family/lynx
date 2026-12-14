@@ -102,6 +102,7 @@ list_container_testset_shared_sources = []
 
 if (disable_list_platform_implementation) {
   list_container_testset_shared_sources += [
+    "decoupled_circular_linear_layout_manager_unittest.cc",
     "decoupled_default_list_adapter_unittest.cc",
     "decoupled_list_adapter_unittest.cc",
     "decoupled_list_anchor_manager_unittest.cc",
