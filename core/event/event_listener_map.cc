@@ -76,7 +76,7 @@ bool EventListenerMap::IsEmpty() const {
 bool EventListenerMap::Contains(const std::string& type) const {
   for (const auto& pair : map_) {
     if (pair.first == type) {
-      return !pair.second.empty();
+      return true;
     }
   }
   return false;
@@ -105,14 +105,11 @@ bool EventListenerMap::Add(const std::string& type,
 
 bool EventListenerMap::Remove(const std::string& type,
                               std::shared_ptr<EventListener> listener) {
-  auto entry =
-      std::find_if(map_.begin(), map_.end(),
-                   [&type](const auto& pair) { return pair.first == type; });
-  if (entry == map_.end()) {
+  EventListenerVector* vector = Find(type);
+  if (!vector || vector->empty()) {
     return false;
   }
-  auto& vector = entry->second;
-  auto iter = std::remove_if(vector.begin(), vector.end(),
+  auto iter = std::remove_if(vector->begin(), vector->end(),
                              [ptr = listener.get()](const auto& item) {
                                if (ptr->Matches(item.get())) {
                                  item->set_removed(true);
@@ -120,25 +117,20 @@ bool EventListenerMap::Remove(const std::string& type,
                                }
                                return false;
                              });
-  if (iter == vector.end()) {
+  if (iter == vector->end()) {
     return false;
   }
-  vector.erase(iter, vector.end());
-  if (vector.empty()) {
-    map_.erase(entry);
-  }
+  vector->erase(iter, vector->end());
   return true;
 }
 
 bool EventListenerMap::Remove(const std::string& type) {
-  auto entry =
-      std::find_if(map_.begin(), map_.end(),
-                   [&type](const auto& pair) { return pair.first == type; });
-  if (entry == map_.end()) {
+  EventListenerVector* vector = Find(type);
+  if (!vector || vector->empty()) {
     return false;
   }
-  MarkAllListenersRemoved(entry->second);
-  map_.erase(entry);
+  MarkAllListenersRemoved(*vector);
+  vector->clear_and_shrink();
   return true;
 }
 
