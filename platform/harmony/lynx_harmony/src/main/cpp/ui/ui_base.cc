@@ -96,6 +96,7 @@ constexpr uint32_t kFlagMaskChanged = 1 << 14;
 constexpr uint32_t kFlagRenderGroup = 1 << 15;
 constexpr uint32_t kFlagOffsetChanged = 1 << 16;
 constexpr uint32_t kFlagAccessibilityDescription = 1 << 17;
+constexpr uint32_t kFlagPlatformAccessibilityId = 1 << 18;
 
 // std::sqrt(5.0) is not constexpr in C++17, so we use an approximation
 // to allow this value to be used in compile-time constants.
@@ -211,6 +212,7 @@ std::unordered_map<std::string, UIBase::PropSetter> UIBase::prop_setters_ = {
     {"accessibility-elements-hidden", &UIBase::SetAccessibilityElementsHidden},
     {"accessibility-exclusive-focus", &UIBase::SetAccessibilityExclusiveFocus},
     {"a11y-id", &UIBase::SetAccessibilityId},
+    {"accessibility-id", &UIBase::SetPlatformAccessibilityId},
     {"enable-cross-language-option", &UIBase::SetCrossLanguageOption}};
 
 std::unordered_map<std::string, UIBase::UIMethod> UIBase::ui_method_map_ = {
@@ -1109,10 +1111,37 @@ void UIBase::OnNodeReady() {
     Invalidate();
   }
 
-  if ((dirty_flags_ & kFlagIdChanged) != 0) {
-    std::string id = context_->OwnerId() + id_selector_;
-    ArkUI_AttributeItem item{.string = id.c_str()};
-    NodeManager::Instance().SetAttribute(DrawNode(), NODE_ID, &item);
+  if (dirty_flags_ & (kFlagIdChanged | kFlagPlatformAccessibilityId)) {
+    auto& manager = NodeManager::Instance();
+    std::string id;
+    if (dirty_flags_ & kFlagIdChanged) {
+      id = context_->OwnerId() + id_selector_;
+    }
+    if (platform_accessibility_id_) {
+      auto& override_id = *platform_accessibility_id_;
+      if (dirty_flags_ & kFlagPlatformAccessibilityId) {
+        context_->GetUIOwner()->TrackPlatformAccessibilityId(
+            Sign(), !override_id.value.empty());
+      }
+      if (dirty_flags_ & kFlagIdChanged) {
+        override_id.original = std::move(id);
+      } else if (!override_id.original) {
+        override_id.original =
+            manager.GetAttribute<std::string>(DrawNode(), NODE_ID);
+      }
+      if (override_id.value.empty()) {
+        id = std::move(*override_id.original);
+        platform_accessibility_id_.reset();
+      } else {
+        id = override_id.value;
+      }
+    }
+    if (id.empty()) {
+      manager.ResetAttribute(DrawNode(), NODE_ID);
+    } else {
+      ArkUI_AttributeItem item{.string = id.c_str()};
+      manager.SetAttribute(DrawNode(), NODE_ID, &item);
+    }
   }
 
   if ((dirty_flags_ & kFlagBackgroundColor) != 0) {
@@ -2692,6 +2721,17 @@ void UIBase::InitDrawNode(DrawNodeReason reason) {
     if (!draw_node_) {
       return;
     }
+    // A selector may already be on the content node when a style update
+    // creates the wrapper, even before the first accessibility-id is set.
+    if (platform_accessibility_id_ || !id_selector_.empty()) {
+      auto& manager = NodeManager::Instance();
+      const auto id = manager.GetAttribute<std::string>(Node(), NODE_ID);
+      if (!id.empty()) {
+        ArkUI_AttributeItem item{.string = id.c_str()};
+        manager.ResetAttribute(Node(), NODE_ID);
+        manager.SetAttribute(draw_node_, NODE_ID, &item);
+      }
+    }
     draw_node_created_for_filter_ = for_filter;
     // register draw event
     NodeManager::Instance().AddNodeCustomEventReceiver(
@@ -3835,6 +3875,20 @@ void UIBase::SetAccessibilityDescription(const lepus::Value& value) {
 void UIBase::SetAccessibilityId(const lepus::Value& value) {
   if (value.IsString()) {
     accessibility_id_ = value.StdString();
+  }
+}
+
+void UIBase::SetPlatformAccessibilityId(const lepus::Value& value) {
+  auto id = value.IsString() ? value.StdString() : std::string{};
+  if (!platform_accessibility_id_) {
+    if (id.empty()) {
+      return;
+    }
+    platform_accessibility_id_ = std::make_unique<PlatformAccessibilityId>();
+  }
+  if (platform_accessibility_id_->value != id) {
+    platform_accessibility_id_->value = std::move(id);
+    dirty_flags_ |= kFlagPlatformAccessibilityId;
   }
 }
 

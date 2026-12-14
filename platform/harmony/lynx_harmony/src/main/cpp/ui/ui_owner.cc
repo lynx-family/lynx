@@ -125,6 +125,7 @@ napi_value UIOwner::Init(napi_env env, napi_value exports) {
   napi_property_descriptor properties[] = {
       DECLARE_NAPI_FUNCTION("attachPageRoot", AttachPageRoot),
       DECLARE_NAPI_FUNCTION("getId", GetId),
+      DECLARE_NAPI_FUNCTION("resolveComponentId", ResolveComponentId),
       DECLARE_NAPI_FUNCTION("destroy", Destroy),
       DECLARE_NAPI_FUNCTION("requestLayout", RequestLayout),
       DECLARE_NAPI_FUNCTION("keyboardStatusChanged", KeyboardStatusChanged),
@@ -551,6 +552,7 @@ void UIOwner::DestroyTarget(UIBase* target) {
       pending_invalidation_observers_.clear();
     }
   }
+  platform_accessibility_id_nodes_.erase(target->Sign());
   ui_holder_.erase(target->Sign());
 }
 
@@ -862,6 +864,7 @@ void UIOwner::PrepareForDestroy() {
   if (root_) {
     root_->DestroyForegroundFilter();
   }
+  platform_accessibility_id_nodes_.clear();
   ui_holder_.clear();
   layout_changed_nodes_.clear();
   invalidation_observer_count_ = 0;
@@ -1226,6 +1229,44 @@ napi_value UIOwner::GetId(napi_env env, napi_callback_info info) {
   napi_value id;
   napi_create_string_latin1(env, owner->Id().data(), owner->Id().length(), &id);
   return id;
+}
+
+void UIOwner::TrackPlatformAccessibilityId(int sign, bool has_id) {
+  if (has_id) {
+    platform_accessibility_id_nodes_.insert(sign);
+  } else {
+    platform_accessibility_id_nodes_.erase(sign);
+  }
+}
+
+napi_value UIOwner::ResolveComponentId(napi_env env, napi_callback_info info) {
+  UIOwner* owner = nullptr;
+  napi_value js_this = nullptr;
+  size_t argc = 1;
+  napi_value args[1];
+  napi_get_cb_info(env, info, &argc, args, &js_this, nullptr);
+  napi_unwrap(env, js_this, reinterpret_cast<void**>(&owner));
+  if (!owner || argc != 1) {
+    return nullptr;
+  }
+  const auto selector = base::NapiUtil::ConvertToString(env, args[0]);
+  auto id = owner->Id() + selector;
+  if (!selector.empty()) {
+    for (int sign : owner->platform_accessibility_id_nodes_) {
+      const auto* ui = owner->FindUIBySign(sign);
+      if (ui && ui->DrawNode() && ui->IdSelector() == selector) {
+        auto reported = NodeManager::Instance().GetAttribute<std::string>(
+            ui->DrawNode(), NODE_ID);
+        if (!reported.empty()) {
+          id = std::move(reported);
+        }
+        break;
+      }
+    }
+  }
+  napi_value result;
+  napi_create_string_utf8(env, id.data(), id.size(), &result);
+  return result;
 }
 
 napi_value UIOwner::Destroy(napi_env env, napi_callback_info info) {

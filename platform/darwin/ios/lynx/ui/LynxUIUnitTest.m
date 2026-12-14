@@ -10,6 +10,7 @@
 #import <Lynx/LynxTransitionAnimationManager.h>
 #import <Lynx/LynxUI+Internal.h>
 #import <Lynx/LynxUI+Private.h>
+#import <Lynx/LynxUIContext+Internal.h>
 #import <Lynx/LynxUIContext.h>
 #import <Lynx/LynxUIView.h>
 #import <OCMock/OCMock.h>
@@ -18,8 +19,6 @@
 #include <objc/runtime.h>
 #import "LynxGestureArenaManager.h"
 #import "LynxUI+Gesture.h"
-#import "LynxUI+Private.h"
-#import "LynxUIContext+Internal.h"
 #import "LynxUIUnitTestUtils.h"
 #import "platform/darwin/ios/lynx/animation/LynxUIKitTranslationAnimation+Private.h"
 
@@ -91,6 +90,23 @@ static void ApplyTranslation(LynxUI *ui, LynxAnimationInfo *info,
 - (void)tearDown {
   // Put teardown code here. This method is called after the invocation of each test method in the
   // class.
+}
+
+- (void)testAccessibilityIdAndLegacyAlias {
+  for (NSString *key in @[ @"accessibility-id", @"ios-platform-accessibility-id" ]) {
+    UIView *view = [UIView new];
+    LynxUI *ui = [[LynxUI alloc] initWithView:view];
+    view.accessibilityLabel = @"Log in";
+    for (NSString *identifier in @[ @"login", @"replacement" ]) {
+      [LynxPropsProcessor updateProp:identifier withKey:key forUI:ui];
+      [ui onNodeReadyForUIOwner];
+      XCTAssertEqualObjects(view.accessibilityIdentifier, identifier, @"%@", key);
+    }
+    [LynxPropsProcessor updateProp:nil withKey:key forUI:ui];
+    [ui onNodeReadyForUIOwner];
+    XCTAssertEqual(view.accessibilityIdentifier.length, 0u, @"%@", key);
+    XCTAssertEqualObjects(view.accessibilityLabel, @"Log in", @"%@", key);
+  }
 }
 
 - (void)testIsVisible {

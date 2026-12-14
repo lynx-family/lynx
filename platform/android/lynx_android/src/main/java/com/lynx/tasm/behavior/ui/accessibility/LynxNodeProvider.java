@@ -187,6 +187,9 @@ public class LynxNodeProvider extends AccessibilityNodeProviderCompat {
   protected AccessibilityNodeInfoCompat createNodeForHost() {
     final AccessibilityNodeInfoCompat info = AccessibilityNodeInfoCompat.obtain(mHostView);
     ViewCompat.onInitializeAccessibilityNodeInfo(mHostView, info);
+    if (mHostUI.getPlatformAccessibilityId() != null) {
+      info.setViewIdResourceName(mHostUI.getPlatformAccessibilityId());
+    }
     findAllAccessibilityNode(mHostUI, mVirtualChildren);
     if (info.getChildCount() > 0 && mVirtualChildren.size() > 0) {
       LLog.e(TAG,
@@ -264,6 +267,7 @@ public class LynxNodeProvider extends AccessibilityNodeProviderCompat {
       // Note: currently do not set focusable to the value of node.mUI.isFocusable()
       // info.setFocusable(node.mUI.isFocusable());
       info.setText(label);
+      info.setViewIdResourceName(node.mUI.getPlatformAccessibilityId());
       info.setContentDescription(label);
       info.setClassName(node.mUI.getClass().getName());
       // The old code logic is that if ui set a11y-enable-tap and is clickable, info will add
