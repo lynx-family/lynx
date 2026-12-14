@@ -481,8 +481,12 @@ void LynxEngineProxyImpl::QueryLynxElement(
                                                       std::move(argument));
         break;
       case LynxElementQueryType::kJSONString:
+        result = lepus::Value(tasm::LynxElementQuery::ToJSONString(
+            manager, sign, tasm::LynxElementJSONOptions::Parse(argument)));
+        break;
+      case LynxElementQueryType::kComputedStyles:
         result =
-            lepus::Value(tasm::LynxElementQuery::ToJSONString(manager, sign));
+            tasm::LynxElementQuery::GetComputedStyles(manager, sign, argument);
         break;
       case LynxElementQueryType::kPositionInfo:
         result = tasm::LynxElementQuery::GetPositionInfoValue(manager, sign);
