@@ -5,6 +5,7 @@
 #include <string>
 
 #include "base/include/fml/message_loop.h"
+#include "clay/ui/component/editable/input_ng_view.h"
 #include "clay/ui/component/editable/input_view.h"
 #include "clay/ui/resource/font_collection.h"
 #include "clay/ui/testing/ui_test.h"
@@ -85,6 +86,38 @@ TEST_F_UI(EditableViewTest, InputSelectionUsesUtf16Offsets) {
   EXPECT_EQ(input->GetTextEditingValue().GetText(),
             "A\xF0\x9F\x98\x80"
             "B");
+}
+
+TEST_F_UI(EditableViewTest, InputNGGetValueReturnsTextAndEditingState) {
+  auto* input = new InputNGView(1, page_.get());
+  page_->AddChild(input);
+
+  auto expect_value = [&](const std::string& value, int start, int end,
+                          bool composing) {
+    bool called = false;
+    InvokeUIMethod(input, "getValue", {},
+                   [&](LynxUIMethodResult code, const clay::Value& data) {
+                     called = true;
+                     ASSERT_EQ(code, LynxUIMethodResult::kSuccess);
+                     ASSERT_TRUE(data.IsMap());
+                     const auto& result = data.GetMap();
+                     EXPECT_EQ(result.at("value").GetString(), value);
+                     EXPECT_EQ(result.at("selectionStart").GetInt(), start);
+                     EXPECT_EQ(result.at("selectionEnd").GetInt(), end);
+                     EXPECT_EQ(result.at("isComposing").GetBool(), composing);
+                   });
+    EXPECT_TRUE(called);
+  };
+
+  expect_value("", -1, -1, false);
+  input->SetContent("1234");
+  expect_value("1234", -1, -1, false);
+
+  input->RequestFocus();
+  ASSERT_TRUE(input->IsFocused());
+  input->UpdateEditingState("1234", TextSelection(3, 1, Affinity::kDownstream),
+                            TextRange(1, 3), Affinity::kDownstream);
+  expect_value("1234", 1, 3, true);
 }
 
 TEST_F_UI(EditableViewTest, InputKeyboardFocusAndBlurActions) {
