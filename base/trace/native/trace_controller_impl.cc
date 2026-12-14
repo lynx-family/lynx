@@ -524,6 +524,10 @@ int TraceControllerImpl::StartTracing(
 
   // post trace begin notification after session started, plugins started and
   // is_tracing_started_ flag is set true.
+  if (config->enable_memory_trace) {
+    base::NotificationCallback::Notify(LYNX_ON_MEMORY_TRACE_BEGIN_NOTIFICATION,
+                                       0);
+  }
   base::NotificationCallback::Notify(LYNX_ON_TRACE_BEGIN_NOTIFICATION, 0);
 
   LOGI("Tracing started, session id: " << session.id << " buffer size: "
