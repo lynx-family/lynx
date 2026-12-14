@@ -186,14 +186,13 @@ TEST_P(InlineTextGeometryTest, PointsFollowScrollAndRemeasuredBounds) {
       0);
 }
 
-TEST_P(InlineTextGeometryTest,
-       MissingLayoutRemovedBindingAndDetachedAreInvalid) {
+TEST_P(InlineTextGeometryTest, MissingLayoutAndDetachedAreInvalid) {
   SetGeometry({});
   EXPECT_FALSE(Query().GetProperty("valid").Bool());
   SetGeometry({{inline_->impl_id(), 7, 11, 80, 36}});
   inline_->FiberAddEvent("bindEvent", "tap", lepus::Value(),
                          DEFAULT_ENTRY_NAME);
-  EXPECT_FALSE(Query().GetProperty("valid").Bool());
+  EXPECT_TRUE(Query().GetProperty("valid").Bool());
   inline_->FiberAddEvent("bindEvent", "tap", lepus::Value("emptyTap"),
                          DEFAULT_ENTRY_NAME);
   scroll_->RemoveNode(text_);

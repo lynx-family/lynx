@@ -2407,7 +2407,9 @@ TEST_P(ListElementTemplateInstanceTest,
   ASSERT_TRUE(child->HasEventListener("tap"));
 
   ASSERT_TRUE(item4->ReuseElementsFrom(*item0));
-  EXPECT_FALSE(child->HasEventListener("tap"));
+  const auto* child_listeners = child->GetEventListenerMap()->Find("tap");
+  ASSERT_NE(child_listeners, nullptr);
+  EXPECT_TRUE(child_listeners->empty());
   // The parent keeps both tap listeners with their capture and bubble options.
   const auto* listeners = root->GetEventListenerMap()->Find("tap");
   ASSERT_NE(listeners, nullptr);
