@@ -73,6 +73,16 @@ TEST(CSSSelectorParserTest, SimpleSelector) {
   }
 }
 
+TEST(CSSSelectorParserTest, UniversalSelectorHasZeroSpecificityInsideNot) {
+  CSSParserContext context;
+  CSSTokenizer tokenizer(":not(*)");
+  const auto tokens = tokenizer.TokenizeToEOF();
+  auto selectors = CSSSelectorParser::ParseSelector(tokens, &context);
+  auto list = CSSSelectorParser::AdoptSelectorVector(selectors);
+  ASSERT_TRUE(list.IsValid());
+  EXPECT_EQ(list.First()->Specificity(), 0u);
+}
+
 TEST(CSSSelectorParserTest, ValidANPlusB) {
   ANPlusBTestCase test_cases[] = {
       {"odd", 2, 1},

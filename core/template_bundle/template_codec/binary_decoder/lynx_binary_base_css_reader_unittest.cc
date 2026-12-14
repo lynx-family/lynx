@@ -12,7 +12,9 @@
 
 #include "core/base/json/json_util.h"
 #include "core/renderer/css/css_variable_handler.h"
+#include "core/renderer/dom/style_resolver.h"
 #include "core/renderer/dom/vdom/radon/radon_node.h"
+#include "core/renderer/tasm/testing/mock_attribute_holder.h"
 #include "core/runtime/lepus/binary_input_stream.h"
 #include "core/runtime/lepus/vm_context.h"
 #include "core/template_bundle/template_codec/binary_decoder/template_binary_reader.h"
@@ -94,6 +96,47 @@ TEST_P(NestedTouchPseudoDecodeTest, MarksTouchPseudoFromNotSelector) {
 }
 
 INSTANTIATE_TEST_SUITE_P(CSSSelectorAndCSSRule, NestedTouchPseudoDecodeTest,
+                         ::testing::Bool());
+
+using UniversalSelectorCascadeTest = ::testing::TestWithParam<bool>;
+
+TEST_P(UniversalSelectorCascadeTest, LaterTypeRuleWinsAfterRoundTrip) {
+  CompileOptions options;
+  options.target_sdk_version_ = "3.2";
+  options.enable_css_selector_ = true;
+  options.enable_css_variable_ = false;
+  options.enable_css_rule_ = GetParam();
+  auto rules = base::strToJson(R"json([
+    {"type":"StyleRule","selectorText":{"value":"body *","loc":{"line":1,"column":1}},
+     "style":[{"name":"opacity","value":"0.25","keyLoc":{"line":1,"column":10},
+               "valLoc":{"line":1,"column":19}}],"variables":{}},
+    {"type":"StyleRule","selectorText":{"value":"text","loc":{"line":2,"column":1}},
+     "style":[{"name":"opacity","value":"0.75","keyLoc":{"line":2,"column":8},
+               "valLoc":{"line":2,"column":17}}],"variables":{}}
+  ])json");
+  CSSParser parser(options);
+  auto fragment = parser.ParseExternalFragment(rules, "cascade.ttss");
+  ASSERT_NE(fragment, nullptr);
+  CSSFragmentBinaryWriter writer(options);
+  auto bytes = writer.EncodeCSSFragmentToVector(fragment.get());
+  const auto size = bytes.size();
+  CSSFragmentBinaryReader reader(std::move(bytes), options);
+  SharedCSSFragment decoded;
+  ASSERT_TRUE(reader.DecodeCSSFragment(&decoded, size));
+
+  MockAttributeHolder body("body");
+  MockAttributeHolder text("text");
+  text.SetParent(&body);
+  const auto matched =
+      StyleResolver::GetCSSMatchedRule(&text, &decoded, nullptr, nullptr);
+  ASSERT_EQ(matched.size(), 2u);
+  const auto& styles = matched.back().Data()->Rule()->Token()->GetAttributes();
+  auto opacity = styles.find(kPropertyIDOpacity);
+  ASSERT_NE(opacity, styles.end());
+  EXPECT_EQ(opacity->second.AsNumber(), 0.75);
+}
+
+INSTANTIATE_TEST_SUITE_P(CSSSelectorAndCSSRule, UniversalSelectorCascadeTest,
                          ::testing::Bool());
 
 class LazyElementTemplateTestReader : public TemplateBinaryReader {
