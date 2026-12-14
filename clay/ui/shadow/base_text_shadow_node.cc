@@ -418,6 +418,14 @@ void BaseTextShadowNode::SetFontFamily(const std::string& font_family) {
   CancelPendingFontCallbacks();
   requested_font_family_ = font_family;
   auto font_collection = Isolate::Instance().GetFontCollection();
+#if defined(OS_WIN) && defined(ENABLE_SKITY)
+  if (!font_collection->GetFontCollection()->GetInstalledDefaultFontManager()) {
+    // Resolve the whole CSS list in order once system fonts are available.
+    pending_font_family_ = font_family;
+    return;
+  }
+  pending_font_family_.reset();
+#endif
   std::string_view str_view = font_family;
   std::vector<std::string> font_families;
   lynx::base::SplitString(str_view, ',', font_families);
@@ -451,6 +459,17 @@ void BaseTextShadowNode::SetFontFamily(const std::string& font_family) {
   }
   MarkDirty();
 }
+
+#if defined(OS_WIN) && defined(ENABLE_SKITY)
+bool BaseTextShadowNode::ApplyPendingFontFamily() {
+  if (!pending_font_family_) {
+    return false;
+  }
+  auto family = std::move(*pending_font_family_);
+  SetFontFamily(family);
+  return true;
+}
+#endif
 
 void BaseTextShadowNode::SetTextDecoration(
     const TextDecoration& text_decoration) {

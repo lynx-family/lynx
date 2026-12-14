@@ -55,6 +55,9 @@ class BaseTextShadowNode : public ShadowNode {
   void SetTextColor(const Color& text_color);
   void SetTextBackgroundColor(const Color& color);
   void SetFontFamily(const std::string& font_family);
+#if defined(OS_WIN) && defined(ENABLE_SKITY)
+  bool ApplyPendingFontFamily();
+#endif
   std::optional<TextDecoration> GetTextDecoration() const {
     return text_style_ ? std::nullopt : text_style_->text_decoration;
   }
@@ -121,6 +124,9 @@ class BaseTextShadowNode : public ShadowNode {
  private:
   void CancelPendingFontCallbacks();
   void ResetTextColorAndGradient();
+#if defined(OS_WIN) && defined(ENABLE_SKITY)
+  std::optional<std::string> pending_font_family_;
+#endif
 
   fml::WeakPtrFactory<BaseTextShadowNode> weak_factory_;
   std::string requested_font_family_;

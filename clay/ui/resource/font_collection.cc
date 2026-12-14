@@ -166,7 +166,14 @@ void FontCollection::OnLoadFontEnd(const std::string& font_family) {
 }
 
 bool FontCollection::IfSystemFontFamily(std::string& font_family) {
+#if defined(OS_WIN) && defined(ENABLE_SKITY)
+  auto default_font_manager = collection_->GetInstalledDefaultFontManager();
+  if (!default_font_manager) {
+    return false;
+  }
+#else
   auto default_font_manager = txt::GetDefaultFontManager(0);
+#endif
   auto font_style_set =
       FONT_MANAGER_MATCH_FAMILY(default_font_manager, font_family.c_str());
   return FONT_STYLE_SET_COUNT(font_style_set) != 0;

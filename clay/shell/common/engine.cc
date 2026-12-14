@@ -163,7 +163,7 @@ void Engine::SetupDefaultFontManager() {
       settings_.font_initialization_data);
 }
 
-#if defined(OS_WIN) && !defined(ENABLE_SKITY)
+#if defined(OS_WIN)
 void Engine::OnDefaultFontManagerReady() {
   TRACE_EVENT("clay", "Engine::OnDefaultFontManagerReady");
 

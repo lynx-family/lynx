@@ -379,9 +379,10 @@ void ParagraphTTText::Layout(double width) {
   tttext::TTTextContext context;
   context.SetEnableSystemFontAdjust(false);
 #if defined(ENABLE_SKITY)
-  if (variation_font_manager_ && variation_font_manager_->HasVariations()) {
-    // Dynamic aliases are paragraph-local. Do not let TextLayout's shared
-    // shape cache retain a result resolved through another paragraph manager.
+  // Do not share results shaped with missing system fonts or with
+  // paragraph-local variation aliases.
+  if (!i_font_collection.GetDefaultFontManager() ||
+      (variation_font_manager_ && variation_font_manager_->HasVariations())) {
     context.EnableFeature(tttext::FeatureOption::kDisableShapeCache, true);
   }
 #endif
