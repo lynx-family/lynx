@@ -470,6 +470,12 @@ class SpmPublishHelperTest(unittest.TestCase):
 
         self.assertIn('pod "Lynx/Framework", :path => "/repo/lynx"', podfile)
         self.assertNotIn("UnitTests", podfile)
+        self.assertIn(f"source '{helper.LYNX_SPECS_SOURCE}'", podfile)
+        self.assertIn("source 'https://cdn.cocoapods.org/'", podfile)
+        self.assertLess(
+            podfile.index(helper.LYNX_SPECS_SOURCE),
+            podfile.index("https://cdn.cocoapods.org/"),
+        )
         self.assertIn("platform :ios, '12.0'", podfile)
         self.assertIn(
             "config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '12.0'",
