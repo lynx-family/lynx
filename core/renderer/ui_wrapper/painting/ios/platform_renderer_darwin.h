@@ -64,7 +64,7 @@ class PlatformRendererDarwin : public PlatformRendererImpl {
                                  const fml::RefPtr<PropBundle>& init_data);
   void InitializeRendererForView(UIView<LynxRendererHost>* view, NSDictionary* initial_props = nil);
   CGRect ResolveLayoutFrame(CGRect frame) const;
-  void UpdateUIOwnerLayout(CGRect frame);
+  void UpdateUIOwnerLayout(CGRect frame, bool apply_retained_transform = true);
   bool HasUIOwnerNode(int sign) const;
   void CleanupUIView();
 
