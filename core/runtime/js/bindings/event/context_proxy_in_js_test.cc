@@ -290,8 +290,9 @@ TEST_P(ContextProxyInJSTest, ContextProxyInJSRemoveEventListenerTest) {
                 ->context_proxy_vector_[static_cast<int32_t>(
                     runtime::ContextProxy::Type::kCoreContext)]
                 ->GetEventListenerMap()
-                ->Find("1"),
-            nullptr);
+                ->Find("1")
+                ->size(),
+            0);
 }
 
 TEST_P(ContextProxyInJSTest, ContextProxyInJSOnTriggerEventTest) {
