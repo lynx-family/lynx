@@ -361,7 +361,9 @@ class Element : public lepus::RefCounted,
   bool TakeUIKitBeginFromCurrentState(const base::String& animation_name);
   Element* parent() const { return parent_; }
   bool HasShadowRoot() const { return shadow_root_ != nullptr; }
-  css::StyleSheetScope* ShadowStyleScope() const { return shadow_root_.get(); }
+  css::StyleSheetScope* GetShadowRootStyleScope() const {
+    return shadow_root_.get();
+  }
   // A host itself matches in its enclosing tree, not its own shadow tree.
   Element* GetStyleScopeHost() const { return style_scope_host_; }
   // Ordinary CSS selectors cannot see the host from within its shadow tree.
@@ -809,7 +811,7 @@ class Element : public lepus::RefCounted,
   // Data model accessor methods
   const ClassList& classes() { return data_model_->classes(); }
 
-  ClassList ReleaseClasses() { return data_model_->ReleaseClasses(); }
+  ClassList ReleaseClasses();
 
   const base::String& GetIdSelector() { return data_model_->idSelector(); }
 
@@ -2281,13 +2283,17 @@ class Element : public lepus::RefCounted,
   void VisitStyleInvalidationChildren(
       const base::MoveOnlyClosure<void, Element*>& visitor);
   void MarkSelectorStyleDirty(bool recursive);
+  bool InvalidateStylesForHostMutation(
+      const css::RuleSet::HostMutation& changed);
+  void InvalidateMatchedStyle();
   void SetFontSizeForAllElement(double cur_node_font_size,
                                 double root_node_font_size);
   void UpdateLengthContextValueForAllElement(const LynxEnvConfig& env_config);
   void UpdateDynamicChildrenStyleRecursively(uint32_t style, bool force_update);
   void UpdateDynamicElementStyleRecursively(uint32_t style, bool force_update);
   void UpdateDynamicElementStyleForNewPipeline(uint32_t& style,
-                                               bool& inner_force_update);
+                                               bool& inner_force_update,
+                                               bool media_query_env_changed);
   void EnsureSLNode();
   int GetLayoutInElementPlatformChildIndex(Element* child);
   void UpdateFixedNodeSet();

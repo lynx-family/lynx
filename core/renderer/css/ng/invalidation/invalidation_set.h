@@ -104,6 +104,9 @@ class InvalidationSet {
   bool WholeSubtreeInvalid() const { return whole_subtree_invalid_; }
   void SetInvalidatesSelf() { invalidates_self_ = true; }
   bool InvalidatesSelf() const { return invalidates_self_; }
+  bool MayInvalidateDescendants() const {
+    return WholeSubtreeInvalid() || !IsEmpty();
+  }
 
   bool IsEmpty() const { return HasEmptyBackings(); }
 

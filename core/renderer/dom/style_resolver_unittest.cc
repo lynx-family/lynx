@@ -1807,8 +1807,8 @@ TEST_F(CSSPatchingTest, DidCollectMatchedRules_NullChangedCssVars) {
             "blue");
 }
 
-TEST_F(CSSPatchingTest, HandlePseudoElement_AdoptedStylesheetHasPseudoRules) {
-  // Test that HandlePseudoElement does not bail out early when only adopted
+TEST_F(CSSPatchingTest, ResolvePseudoElements_AdoptedStylesheetHasPseudoRules) {
+  // Test that ResolvePseudoElements does not bail out early when only adopted
   // stylesheets carry pseudo rules and the base fragment has none.
   auto config = std::make_shared<PageConfig>();
   config->SetEnableFiberArch(true);
@@ -1845,7 +1845,7 @@ TEST_F(CSSPatchingTest, HandlePseudoElement_AdoptedStylesheetHasPseudoRules) {
 
   CSSFragmentDecorator decorator(base_fragment.get(), manager.get());
   ASSERT_TRUE(decorator.HasPseudoRules());
-  fiber_element->style_resolver_.HandlePseudoElement(&decorator);
+  fiber_element->style_resolver_.ResolvePseudoElements(&decorator);
 
   ASSERT_TRUE(fiber_element->pseudo_elements_.has_value());
   auto placeholder_it =
@@ -1855,9 +1855,9 @@ TEST_F(CSSPatchingTest, HandlePseudoElement_AdoptedStylesheetHasPseudoRules) {
 }
 
 TEST_F(CSSPatchingTest,
-       HandlePseudoElement_NoPseudoInBaseNorAdopted_EarlyReturn) {
+       ResolvePseudoElements_NoPseudoInBaseNorAdopted_EarlyReturn) {
   // When neither the base fragment nor adopted stylesheets have pseudo rules,
-  // HandlePseudoElement should early-return without issue.
+  // ResolvePseudoElements should early-return without issue.
   auto fiber_element =
       fml::AdoptRef<Element>(new Element(manager.get(), "view"));
   fiber_element->data_model()->set_tag("view");
@@ -1868,7 +1868,7 @@ TEST_F(CSSPatchingTest,
   // No adopted stylesheets at all.
   EXPECT_TRUE(manager->GetAdoptedStyleSheets().empty());
 
-  fiber_element->style_resolver_.HandlePseudoElement(base_fragment.get());
+  fiber_element->style_resolver_.ResolvePseudoElements(base_fragment.get());
   SUCCEED();
 }
 
@@ -2760,7 +2760,7 @@ TEST_F(CSSPatchingTest,
       CSSValue::MakePlainString("red");
   fragment.pseudo_map_.emplace(kCSSSelectorSelection, selection_token);
 
-  element->style_resolver_.ResolvePseudoElementsForNewPipeline(&fragment);
+  element->style_resolver_.ResolvePseudoElements(&fragment);
 
   ASSERT_TRUE(element->pseudo_elements_.has_value());
   auto placeholder_it =
@@ -2810,7 +2810,7 @@ TEST_F(CSSPatchingTest,
   manager->AdoptStyleSheet(wrapper);
 
   CSSFragmentDecorator decorator(&base_fragment, manager.get());
-  element->style_resolver_.ResolvePseudoElementsForNewPipeline(&decorator);
+  element->style_resolver_.ResolvePseudoElements(&decorator);
 
   ASSERT_TRUE(element->pseudo_elements_.has_value());
   auto placeholder_it =
