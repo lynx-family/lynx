@@ -96,57 +96,13 @@ void CheckFinitePoints(void* context, const CGPathElement* element) {
   }
 }
 
-struct SvgConsumer {
-  CGMutablePathRef path;
-  bool valid{true};
-};
-
-void AddSvgArc(void* context, float start_x, float start_y, float radius_x, float radius_y,
-               float angle, bool large, bool sweep, float end_x, float end_y) {
-  auto& consumer = *static_cast<SvgConsumer*>(context);
-  const LBSSvgArcSink sink{
-      consumer.path,
-      [](void* ctx, double x, double y) {
-        CGPathAddLineToPoint(static_cast<CGMutablePathRef>(ctx), nullptr, x, y);
-      },
-      [](void* ctx, double c1x, double c1y, double c2x, double c2y, double x, double y) {
-        CGPathAddCurveToPoint(static_cast<CGMutablePathRef>(ctx), nullptr, c1x, c1y, c2x, c2y, x,
-                              y);
-      }};
-  consumer.valid = consumer.valid && LBSAppendSvgArc(&sink, start_x, start_y, radius_x, radius_y,
-                                                     angle, large, sweep, end_x, end_y);
-}
-
 CGPathRef CreateSvg(const gfx::SvgPathView& view) {
-  SvgConsumer context{CGPathCreateMutable()};
-  if (context.path == nullptr) return nullptr;
-  LBSPathConsumer consumer{};
-  consumer.type = kLBSPathConsumerTypeCoreGraphics;
-  consumer.ctx = &context;
-  consumer.MoveToPoint = [](void* ctx, float x, float y) {
-    CGPathMoveToPoint(static_cast<SvgConsumer*>(ctx)->path, nullptr, x, y);
-  };
-  consumer.LineToPoint = [](void* ctx, float x, float y) {
-    CGPathAddLineToPoint(static_cast<SvgConsumer*>(ctx)->path, nullptr, x, y);
-  };
-  consumer.QuadToPoint = [](void* ctx, float cx, float cy, float x, float y) {
-    CGPathAddQuadCurveToPoint(static_cast<SvgConsumer*>(ctx)->path, nullptr, cx, cy, x, y);
-  };
-  consumer.CubicToPoint = [](void* ctx, float cx1, float cy1, float cx2, float cy2, float x,
-                             float y) {
-    CGPathAddCurveToPoint(static_cast<SvgConsumer*>(ctx)->path, nullptr, cx1, cy1, cx2, cy2, x, y);
-  };
-  consumer.EllipticToPoint = AddSvgArc;
-  consumer.ClosePath = [](void* ctx) { CGPathCloseSubpath(static_cast<SvgConsumer*>(ctx)->path); };
-  LBSParsePathWithConsumer(view.data.c_str(), &consumer);
-  if (consumer.error != 0 || !context.valid) {
-    CGPathRelease(context.path);
-    return nullptr;
-  }
+  CGPathRef raw = LynxCGPathCreateFromSvgData(view.data.c_str(), true);
+  if (raw == nullptr) return nullptr;
   CGAffineTransform scale =
       CGAffineTransformMakeScale(view.source_to_layout_scale, view.source_to_layout_scale);
-  CGPathRef result = CGPathCreateCopyByTransformingPath(context.path, &scale);
-  CGPathRelease(context.path);
+  CGPathRef result = CGPathCreateCopyByTransformingPath(raw, &scale);
+  CGPathRelease(raw);
   if (result != nullptr) {
     bool finite = true;
     CGPathApply(result, &finite, CheckFinitePoints);
@@ -181,3 +137,101 @@ std::unique_ptr<gfx::PathImpl> PathDarwinFactory::Create(gfx::PathSource source)
 }
 
 }  // namespace lynx::tasm
+
+namespace {
+
+struct SvgConsumer {
+  CGMutablePathRef path;
+  bool fail_on_invalid_arc;
+  bool valid{true};
+};
+
+void AddSvgArc(void* context, float start_x, float start_y, float radius_x, float radius_y,
+               float angle, bool large, bool sweep, float end_x, float end_y) {
+  auto& consumer = *static_cast<SvgConsumer*>(context);
+  const LBSSvgArcSink sink{
+      consumer.path,
+      [](void* ctx, double x, double y) {
+        CGPathAddLineToPoint(static_cast<CGMutablePathRef>(ctx), nullptr, x, y);
+      },
+      [](void* ctx, double c1x, double c1y, double c2x, double c2y, double x, double y) {
+        CGPathAddCurveToPoint(static_cast<CGMutablePathRef>(ctx), nullptr, c1x, c1y, c2x, c2y, x,
+                              y);
+      }};
+  const bool ok = LBSAppendSvgArc(&sink, start_x, start_y, radius_x, radius_y, angle, large, sweep,
+                                  end_x, end_y);
+  if (consumer.fail_on_invalid_arc && !ok) {
+    consumer.valid = false;
+  }
+}
+
+}  // namespace
+
+extern "C" void LynxCGPathAddEllipticArc(CGMutablePathRef path, CGPoint origin, CGFloat width,
+                                         CGFloat height, CGFloat start_angle, CGFloat end_angle,
+                                         bool clockwise) {
+  CGFloat x_scale = 1;
+  CGFloat y_scale = 1;
+  CGFloat radius = 0;
+  if (width != 0) {
+    y_scale = height / width;
+    radius = width;
+  } else if (height != 0) {
+    x_scale = width / height;
+    radius = height;
+  }
+
+  CGAffineTransform transform = CGAffineTransformMakeTranslation(origin.x, origin.y);
+  transform = CGAffineTransformScale(transform, x_scale, y_scale);
+  CGPathAddArc(path, &transform, 0, 0, radius, start_angle, end_angle, clockwise);
+}
+
+extern "C" void LynxCGPathAddRoundedRect(CGMutablePathRef path, CGRect bounds,
+                                         const CGSize radii[4]) {
+  const CGFloat min_x = bounds.origin.x;
+  const CGFloat min_y = bounds.origin.y;
+  const CGFloat max_x = min_x + bounds.size.width;
+  const CGFloat max_y = min_y + bounds.size.height;
+  const CGSize tl = radii[0], tr = radii[1], br = radii[2], bl = radii[3];
+  const CGFloat quarter_turn = 1.57079632679489661923;
+
+  CGPathMoveToPoint(path, nullptr, min_x, min_y + tl.height);
+  LynxCGPathAddEllipticArc(path, CGPointMake(min_x + tl.width, min_y + tl.height), tl.width,
+                           tl.height, 2 * quarter_turn, 3 * quarter_turn, false);
+  LynxCGPathAddEllipticArc(path, CGPointMake(max_x - tr.width, min_y + tr.height), tr.width,
+                           tr.height, 3 * quarter_turn, 0, false);
+  LynxCGPathAddEllipticArc(path, CGPointMake(max_x - br.width, max_y - br.height), br.width,
+                           br.height, 0, quarter_turn, false);
+  LynxCGPathAddEllipticArc(path, CGPointMake(min_x + bl.width, max_y - bl.height), bl.width,
+                           bl.height, quarter_turn, 2 * quarter_turn, false);
+  CGPathCloseSubpath(path);
+}
+
+extern "C" CGPathRef LynxCGPathCreateFromSvgData(const char* data, bool fail_on_invalid_arc) {
+  SvgConsumer context{CGPathCreateMutable(), fail_on_invalid_arc};
+  if (context.path == nullptr) return nullptr;
+  LBSPathConsumer consumer{};
+  consumer.type = kLBSPathConsumerTypeCoreGraphics;
+  consumer.ctx = &context;
+  consumer.MoveToPoint = [](void* ctx, float x, float y) {
+    CGPathMoveToPoint(static_cast<SvgConsumer*>(ctx)->path, nullptr, x, y);
+  };
+  consumer.LineToPoint = [](void* ctx, float x, float y) {
+    CGPathAddLineToPoint(static_cast<SvgConsumer*>(ctx)->path, nullptr, x, y);
+  };
+  consumer.QuadToPoint = [](void* ctx, float cx, float cy, float x, float y) {
+    CGPathAddQuadCurveToPoint(static_cast<SvgConsumer*>(ctx)->path, nullptr, cx, cy, x, y);
+  };
+  consumer.CubicToPoint = [](void* ctx, float cx1, float cy1, float cx2, float cy2, float x,
+                             float y) {
+    CGPathAddCurveToPoint(static_cast<SvgConsumer*>(ctx)->path, nullptr, cx1, cy1, cx2, cy2, x, y);
+  };
+  consumer.EllipticToPoint = AddSvgArc;
+  consumer.ClosePath = [](void* ctx) { CGPathCloseSubpath(static_cast<SvgConsumer*>(ctx)->path); };
+  LBSParsePathWithConsumer(data, &consumer);
+  if (consumer.error != 0 || !context.valid) {
+    CGPathRelease(context.path);
+    return nullptr;
+  }
+  return context.path;
+}
