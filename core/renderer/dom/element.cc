@@ -1501,7 +1501,8 @@ void Element::Animate(const lepus::Value& args,
 }
 
 void Element::AnimateV2(const lepus::Value& args,
-                        std::shared_ptr<PipelineOptions>& pipeline_option) {
+                        std::shared_ptr<PipelineOptions>& pipeline_option,
+                        bool allow_uikit) {
   // AnimateV2 only work on NewAnimator.
   if (!enable_new_animator()) {
     return;
@@ -1518,21 +1519,40 @@ void Element::AnimateV2(const lepus::Value& args,
   const auto& op =
       static_cast<runtime::js::JavaScriptElement::AnimationOperation>(
           args.GetProperty(0).Int32());
+  const auto js_name = args.GetProperty(1).String();
+  auto control_name = js_name;
+  bool controls_uikit = false;
+  if (allow_uikit &&
+      op != runtime::js::JavaScriptElement::AnimationOperation::START &&
+      (!imperative_animation_metadata_ ||
+       !imperative_animation_metadata_->ResolveAnimateV2Handle(
+           control_name, controls_uikit))) {
+    return;
+  }
   StyleMap styles;
   auto& parser_configs = element_manager()->GetCSSParserConfigs();
   const bool track_imperative_animations =
       ShouldTrackImperativeAnimationsForNewPipeline();
   const bool had_pending_keyframe_effect_rebuild =
       needs_keyframe_effect_rebuild_;
+  auto remove_animation = [this](const base::String& name) {
+    auto& animations = computed_css_style()->animation_data();
+    auto it =
+        std::find_if(animations.begin(), animations.end(),
+                     [&name](const auto& data) { return data.name == name; });
+    if (it != animations.end()) {
+      animations.erase(it);
+    }
+    has_keyframe_props_changed_ = true;
+  };
   switch (op) {
     case runtime::js::JavaScriptElement::AnimationOperation::START: {
-      if (args.GetLength() != 4) {
+      if (args.GetLength() != 4 || !args.GetProperty(3).IsTable()) {
         LOGE("When start Element::Animate, the para size must be 4");
         return;
       }
       lepus::Value lepus_name;
       base::String animate_name;
-      base::String js_name = args.GetProperty(1).String();
       const auto& table = args.GetProperty(3).Table();
       BASE_STATIC_STRING_DECL(kName, "name");
       auto iter = table->find(kName);
@@ -1544,19 +1564,27 @@ void Element::AnimateV2(const lepus::Value& args,
         animate_name = js_name;
       } else {
         // If the user has set animation_name, it is used.
+        if (!iter->second.IsString()) {
+          return;
+        }
         animate_name = iter->second.String();
       }
 
+      BASE_STATIC_STRING_DECL(kUIKitOption, "-x-ios-uikit");
+      const auto flag = allow_uikit ? table->find(kUIKitOption) : table->end();
+      const bool use_uikit =
+          flag != table->end() && flag->second.IsBool() && flag->second.Bool();
       starlight::CSSStyleUtils::UpdateCSSKeyframes(
           *keyframes_map_, animate_name, args.GetProperty(2), parser_configs);
       lepus_name = lepus::Value(animate_name);
       UnitHandler::Process(kPropertyIDAnimationName, lepus_name, styles,
                            parser_configs);
-      for (auto& [key, value] : *table) {
+      for (const auto& [key, input] : *table) {
         const auto& id = CSSProperty::GetTimingOptionsPropertyID(key);
         if (id == kPropertyEnd) {
           continue;
         }
+        auto value = input;
         if (id == kPropertyIDAnimationIterationCount && value.IsNumber()) {
           if (isinf(value.Number()) == 1) {
             BASE_STATIC_STRING_DECL(kInf, "infinite");
@@ -1567,9 +1595,17 @@ void Element::AnimateV2(const lepus::Value& args,
         }
         UnitHandler::Process(id, value, styles, parser_configs);
       }
-      RecordImperativeAnimationStart(ImperativeAnimationSource::kAnimateV2,
-                                     js_name, animate_name,
-                                     owns_generated_keyframe, styles);
+      // A fresh start must not inherit omitted timing options or a pause.
+      if (use_uikit ||
+          (allow_uikit && ImperativeAnimationUsesUIKit(animate_name))) {
+        remove_animation(animate_name);
+        if (css_keyframe_manager_) {
+          css_keyframe_manager_->RestartUIKitAnimation(animate_name);
+        }
+      }
+      RecordImperativeAnimationStart(
+          ImperativeAnimationSource::kAnimateV2, js_name, animate_name,
+          owns_generated_keyframe, styles, use_uikit);
       break;
     }
     case runtime::js::JavaScriptElement::AnimationOperation::PAUSE: {
@@ -1580,12 +1616,10 @@ void Element::AnimateV2(const lepus::Value& args,
       BASE_STATIC_STRING_DECL(kPaused, "paused");
       UnitHandler::Process(kPropertyIDAnimationPlayState, lepus::Value(kPaused),
                            styles, parser_configs);
-      UnitHandler::Process(kPropertyIDAnimationName,
-                           lepus::Value(args.GetProperty(1).StdString()),
+      UnitHandler::Process(kPropertyIDAnimationName, lepus::Value(control_name),
                            styles, parser_configs);
       UpdateImperativeAnimationPlayState(ImperativeAnimationSource::kAnimateV2,
-                                         args.GetProperty(1).String(), styles,
-                                         true);
+                                         js_name, styles, true);
       break;
     }
     case runtime::js::JavaScriptElement::AnimationOperation::PLAY: {
@@ -1596,17 +1630,18 @@ void Element::AnimateV2(const lepus::Value& args,
       BASE_STATIC_STRING_DECL(kRunning, "running");
       UnitHandler::Process(kPropertyIDAnimationPlayState,
                            lepus::Value(kRunning), styles, parser_configs);
-      UnitHandler::Process(kPropertyIDAnimationName,
-                           lepus::Value(args.GetProperty(1).StdString()),
+      UnitHandler::Process(kPropertyIDAnimationName, lepus::Value(control_name),
                            styles, parser_configs);
       UpdateImperativeAnimationPlayState(ImperativeAnimationSource::kAnimateV2,
-                                         args.GetProperty(1).String(), styles,
-                                         false);
+                                         js_name, styles, false);
       break;
     }
     case runtime::js::JavaScriptElement::AnimationOperation::CANCEL: {
-      CancelImperativeAnimation(ImperativeAnimationSource::kAnimateV2,
-                                args.GetProperty(1).String());
+      CancelImperativeAnimation(ImperativeAnimationSource::kAnimateV2, js_name);
+      if (controls_uikit) {
+        remove_animation(control_name);
+        break;
+      }
       BASE_STATIC_STRING_DECL(kRunning, "running");
       UnitHandler::Process(kPropertyIDAnimationPlayState,
                            lepus::Value(kRunning), styles, parser_configs);
@@ -1621,8 +1656,7 @@ void Element::AnimateV2(const lepus::Value& args,
       break;
     }
     case runtime::js::JavaScriptElement::AnimationOperation::FINISH: {
-      FinishImperativeAnimation(ImperativeAnimationSource::kAnimateV2,
-                                args.GetProperty(1).String());
+      FinishImperativeAnimation(ImperativeAnimationSource::kAnimateV2, js_name);
       break;
     }
     default:

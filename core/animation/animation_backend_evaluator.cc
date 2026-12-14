@@ -45,6 +45,8 @@ bool PropertyAffectsLayout(gfx::AnimationPropertyType property) {
   }
 }
 
+}  // namespace
+
 // Capability checks and platform execution use the same normalized timing.
 // In particular, a diagonal cubic-bezier only requires linear support.
 gfx::TimingFunctionData NormalizeTimingFunction(
@@ -80,6 +82,8 @@ gfx::TimingFunctionData NormalizeTimingFunction(
   }
   return result;
 }
+
+namespace {
 
 bool IsTimingFunctionSupported(
     const gfx::TimingFunctionData& timing,

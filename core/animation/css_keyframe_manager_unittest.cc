@@ -14,6 +14,7 @@
 #include <unordered_set>
 #include <utility>
 
+#include "build/build_config.h"
 #include "core/animation/animation.h"
 #include "core/animation/css_transition_manager.h"
 #include "core/animation/keyframe_effect.h"
@@ -31,6 +32,7 @@
 #include "core/renderer/starlight/types/nlength.h"
 #include "core/renderer/tasm/react/testing/mock_painting_context.h"
 #include "core/renderer/utils/lynx_env.h"
+#include "core/runtime/js/bindings/java_script_element.h"
 #include "core/shell/tasm_operation_queue.h"
 #include "core/shell/testing/mock_tasm_delegate.h"
 #include "core/style/animation_data.h"
@@ -2244,6 +2246,175 @@ class CSSAnimationRoutingTest : public CSSAnimationPreparationTest {
   std::unique_ptr<animation::MockCSSKeyframeManager> animator;
   base::Vector<starlight::AnimationData> data;
 };
+
+class UIKitAnimationTest : public CSSAnimationRoutingTest {
+ public:
+  using Operation = runtime::js::JavaScriptElement::AnimationOperation;
+  void SetUp() override {
+    CSSAnimationRoutingTest::SetUp();
+    manager->supports_platform_animation_routing_ = false;
+    target->enable_new_animator_ = true;
+  }
+  void Start(const char* name, const char* to, const char* easing,
+             bool from_mts, const char* css_name = nullptr) {
+    auto frames = lepus::CArray::Create();
+    for (const auto* transform : {"translateX(0px)", to}) {
+      auto frame = lepus::Dictionary::Create();
+      frame->SetValue("transform", lepus::Value(transform));
+      frames->emplace_back(std::move(frame));
+    }
+    auto options = lepus::Dictionary::Create();
+    options->SetValue("-x-ios-uikit", lepus::Value(true));
+    options->SetValue("duration", lepus::Value(300));
+    options->SetValue("delay", lepus::Value(0));
+    options->SetValue("iterations", lepus::Value(1));
+    options->SetValue("direction", lepus::Value("normal"));
+    options->SetValue("fill", lepus::Value("forwards"));
+    options->SetValue("easing", lepus::Value(easing));
+    if (css_name) {
+      options->SetValue("name", lepus::Value(css_name));
+    }
+    auto request = lepus::CArray::Create();
+    request->emplace_back(static_cast<int>(Operation::START));
+    request->emplace_back(lepus::Value(name));
+    request->emplace_back(std::move(frames));
+    request->emplace_back(std::move(options));
+    auto pipeline = std::make_shared<PipelineOptions>();
+    target->AnimateV2(lepus::Value(std::move(request)), pipeline, from_mts);
+  }
+  void Control(Operation operation, const char* name) {
+    auto request = lepus::CArray::Create();
+    request->emplace_back(static_cast<int>(operation));
+    request->emplace_back(lepus::Value(name));
+    auto pipeline = std::make_shared<PipelineOptions>();
+    target->AnimateV2(lepus::Value(std::move(request)), pipeline, true);
+  }
+};
+
+TEST_F(UIKitAnimationTest, SameNameRestartsWithNewKeyframes) {
+  Start("first", "translateX(20px)", "linear", true, "drag");
+  target->SetDataToNativeKeyframeAnimator();
+  ASSERT_TRUE(target->HasPendingPlatformAnimationCommands());
+  const auto& initial = target->platform_animation_commands_->back();
+  ASSERT_EQ(initial.type, gfx::PlatformAnimationCommandType::kHandoff);
+  const auto first_playback = initial.playback;
+  const auto id = initial.animation_id;
+  const auto count = target->platform_animation_commands_->size();
+  Start("second", "translateX(40px)", "linear", true, "drag");
+  Control(Operation::CANCEL, "first");
+  target->SetDataToNativeKeyframeAnimator();
+  ASSERT_GT(target->platform_animation_commands_->size(), count);
+  const auto& replacement = target->platform_animation_commands_->back();
+  ASSERT_EQ(replacement.name, base::String("drag"));
+  EXPECT_EQ(replacement.type, gfx::PlatformAnimationCommandType::kUpdate);
+  EXPECT_EQ(replacement.animation_id, id);
+  EXPECT_FALSE(replacement.reuse_keyframes);
+  ASSERT_EQ(replacement.properties.size(), 1u);
+  const auto& frames = replacement.properties.front().keyframes;
+  ASSERT_EQ(frames.size(), 2u);
+  const auto& end = static_cast<const gfx::TransformKeyframe&>(*frames.back());
+  const auto& operations = end.ResolvedValue().GetOperations();
+  ASSERT_EQ(operations.size(), 1u);
+  EXPECT_FLOAT_EQ(operations.front().translate.x.value, 40.f);
+  EXPECT_NE(replacement.playback.get(), first_playback.get());
+  const auto playback = replacement.playback;
+  Control(Operation::PAUSE, "second");
+  target->SetDataToNativeKeyframeAnimator();
+  const auto& paused = target->platform_animation_commands_->back();
+  EXPECT_TRUE(paused.reuse_keyframes);
+  EXPECT_EQ(paused.playback.get(), playback.get());
+  EXPECT_EQ(paused.animation_data.play_state,
+            gfx::AnimationPlayStateType::kPaused);
+  Control(Operation::PLAY, "second");
+  target->SetDataToNativeKeyframeAnimator();
+  const auto& resumed = target->platform_animation_commands_->back();
+  EXPECT_EQ(resumed.animation_data.play_state,
+            gfx::AnimationPlayStateType::kRunning);
+  EXPECT_EQ(resumed.playback.get(), playback.get());
+}
+
+TEST_F(UIKitAnimationTest, RestartAfterNativeCancellationUsesFreshHandoff) {
+  Start("first", "translateX(20px)", "linear", true, "drag");
+  target->SetDataToNativeKeyframeAnimator();
+  ASSERT_TRUE(target->HasPendingPlatformAnimationCommands());
+  const auto& initial = target->platform_animation_commands_->back();
+  const auto id = initial.animation_id;
+  ASSERT_TRUE(initial.playback->ClaimEvent(
+      initial.executor, gfx::AnimationPlaybackState::EventState::kCanceled));
+  Start("second", "translateX(40px)", "linear", true, "drag");
+  target->SetDataToNativeKeyframeAnimator();
+  const auto& replacement = target->platform_animation_commands_->back();
+  EXPECT_EQ(replacement.type, gfx::PlatformAnimationCommandType::kHandoff);
+  EXPECT_NE(replacement.animation_id, id);
+}
+
+TEST_F(UIKitAnimationTest, SwitchingFromAutomaticRoutingStartsUIKitPlayback) {
+  manager->supports_platform_animation_routing_ = true;
+  Start("first", "translateX(20px)", "ease-in", false, "drag");
+  target->SetDataToNativeKeyframeAnimator();
+  ASSERT_TRUE(target->HasPendingPlatformAnimationCommands());
+  const auto& initial = target->platform_animation_commands_->back();
+  ASSERT_FALSE(initial.use_uikit);
+  const auto id = initial.animation_id;
+
+  Start("second", "translateX(40px)", "ease-in", true, "drag");
+  target->SetDataToNativeKeyframeAnimator();
+  const auto& command = target->platform_animation_commands_->back();
+  EXPECT_TRUE(command.use_uikit);
+  EXPECT_EQ(command.type, gfx::PlatformAnimationCommandType::kHandoff);
+  EXPECT_NE(command.animation_id, id);
+  EXPECT_EQ(command.animation_data.timing_func.timing_func,
+            gfx::TimingFunctionType::kCubicBezier);
+}
+
+TEST_F(UIKitAnimationTest, LeavesUnsupportedOptionsToUIKit) {
+  Start("slide", "scale(2)", "steps(2, jump-end)", true);
+  target->SetDataToNativeKeyframeAnimator();
+  ASSERT_TRUE(target->HasPendingPlatformAnimationCommands());
+  const auto& command = target->platform_animation_commands_->back();
+  EXPECT_TRUE(command.use_uikit);
+  EXPECT_EQ(command.type, gfx::PlatformAnimationCommandType::kHandoff);
+  EXPECT_EQ(command.animation_data.timing_func.timing_func,
+            gfx::TimingFunctionType::kSteps);
+}
+
+TEST_F(UIKitAnimationTest, PrivateUIKitRequestDoesNotEnableCSSRouting) {
+  Start("bts", "translateX(120px)", "linear", false);
+  EXPECT_TRUE(target->HasImperativeAnimationMetadata("bts"));
+  EXPECT_FALSE(target->ImperativeAnimationUsesUIKit("bts"));
+  const auto ordinary_animations =
+      target->computed_css_style()->animation_data();
+
+  Start("mts-handle", "translateX(120px)", "cubic-bezier(.4,0,.2,1)", true,
+        "mts");
+  ASSERT_TRUE(target->ImperativeAnimationUsesUIKit("mts"));
+
+  auto& opted_effect = data.emplace_back();
+  opted_effect.name = base::String("mts");
+  opted_effect.duration = 300;
+  data[0].name = base::String("ordinary-css-animation");
+  UpdateOpacityKeyframes(target.get(), data[0].name, 0, 1);
+  animator->SyncAnimationDataForNewPipeline(data);
+  ASSERT_EQ(animator->platform_animations_.size(), 1u);
+  EXPECT_TRUE(animator->platform_animations_.front()->use_uikit);
+  EXPECT_TRUE(animator->animations_map_.contains(data[0].name));
+  ASSERT_TRUE(target->HasPendingPlatformAnimationCommands());
+  const auto& command = target->platform_animation_commands_->back();
+  EXPECT_TRUE(command.use_uikit);
+  ASSERT_EQ(command.properties.size(), 1u);
+  EXPECT_EQ(command.properties.front().property,
+            gfx::AnimationPropertyType::kTransform);
+  EXPECT_TRUE(
+      animator->PlatformKeyframeCanAffectProperty(kPropertyIDTransform));
+  ASSERT_TRUE(command.playback->ClaimEvent(
+      command.executor, gfx::AnimationPlaybackState::EventState::kCanceled));
+  EXPECT_FALSE(
+      animator->PlatformKeyframeCanAffectProperty(kPropertyIDTransform));
+  Control(Operation::CANCEL, "mts-handle");
+  EXPECT_FALSE(target->HasImperativeAnimationMetadata("mts"));
+  EXPECT_EQ(target->computed_css_style()->animation_data(),
+            ordinary_animations);
+}
 
 TEST_F(CSSAnimationRoutingTest, RoutesUsingInitiallyBoundAnimationEvents) {
   for (const auto* type : {"bindEvent", "global-bindEvent", "worklet"}) {

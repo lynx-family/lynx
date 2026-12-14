@@ -27,6 +27,7 @@
 #include "base/include/value/array.h"
 #include "base/include/value/base_value.h"
 #include "base/trace/native/trace_event.h"
+#include "build/build_config.h"
 #include "core/animation/animation_trace_event_def.h"
 #include "core/build/gen/lynx_sub_error_code.h"
 #include "core/event/event_dispatcher.h"
@@ -51,6 +52,7 @@
 #include "core/renderer/dom/fiber/modifier_element.h"
 #include "core/renderer/dom/fiber/none_element.h"
 #include "core/renderer/dom/fiber/page_element.h"
+#include "core/renderer/dom/fiber/platform_types.h"
 #include "core/renderer/dom/fiber/raw_text_element.h"
 #include "core/renderer/dom/fiber/scroll_element.h"
 #include "core/renderer/dom/fiber/text_element.h"
@@ -7179,7 +7181,8 @@ RENDERER_FUNCTION_CC(ElementAnimate) {
       context ? context->GetOptions() : std::make_shared<PipelineOptions>();
   const bool had_resolve_request = pipeline_option->resolve_requested;
   const auto previous_target = pipeline_option->target_node;
-  element->AnimateV2(arg1->ToLepusValue(), pipeline_option);
+  element->AnimateV2(arg1->ToLepusValue(), pipeline_option,
+                     /*allow_uikit=*/GetOSType() == OSType::kIOS);
   if (context && had_resolve_request) {
     // OnFinishUpdateProps selects the animated node. Merge only an existing
     // resolve request; otherwise keep the animated node as the first target.

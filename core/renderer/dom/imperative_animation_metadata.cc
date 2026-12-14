@@ -9,7 +9,7 @@ namespace tasm {
 
 void ImperativeAnimationMetadata::RecordStart(
     ImperativeAnimationSource source, const base::String& js_name,
-    const base::String& animation_name) {
+    const base::String& animation_name, bool use_uikit) {
   for (auto iter = records_.begin(); iter != records_.end();) {
     const bool same_identity =
         iter->source == source &&
@@ -25,7 +25,7 @@ void ImperativeAnimationMetadata::RecordStart(
       ++iter;
     }
   }
-  records_.emplace_back(Record{source, js_name, animation_name});
+  records_.emplace_back(Record{source, use_uikit, js_name, animation_name});
 }
 
 void ImperativeAnimationMetadata::Cancel(ImperativeAnimationSource source,
@@ -48,9 +48,25 @@ void ImperativeAnimationMetadata::Finish(ImperativeAnimationSource source,
 void ImperativeAnimationMetadata::Clear() { records_.clear(); }
 
 bool ImperativeAnimationMetadata::HasAnimationName(
-    const base::String& animation_name) const {
+    const base::String& animation_name, bool uikit_only) const {
   for (const auto& record : records_) {
-    if (record.animation_name == animation_name) {
+    if (record.animation_name == animation_name &&
+        (!uikit_only || record.use_uikit)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool ImperativeAnimationMetadata::ResolveAnimateV2Handle(
+    base::String& name, bool& use_uikit) const {
+  for (const auto& record : records_) {
+    if (record.source == ImperativeAnimationSource::kAnimateV2 &&
+        record.js_name == name) {
+      use_uikit = record.use_uikit;
+      if (use_uikit) {
+        name = record.animation_name;
+      }
       return true;
     }
   }
