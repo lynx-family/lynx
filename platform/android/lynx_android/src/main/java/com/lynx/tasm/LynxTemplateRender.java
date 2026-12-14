@@ -641,8 +641,12 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
       LLog.v(TAG,
           "NativeModule:LynxTemplateRender setUpBackgroundThreadModuleFactory mLynxViewGroup: "
               + mLynxViewGroup);
-      mModuleFactory = mLynxViewGroup.getSharedModuleFactory();
-      IContextFinder contextFinder = mModuleFactory.currentContextFinder();
+      LynxModuleFactory sharedModuleFactory = mLynxViewGroup.getSharedModuleFactory();
+      mModuleFactory =
+          mHostEnvironment.createBackgroundThreadFactory(mLynxContext, mModuleExtraData);
+      mModuleFactory.setSharedModuleFactory(
+          sharedModuleFactory, mHostEnvironment.getRuntimeOptions().getPageModuleRegistrations());
+      IContextFinder contextFinder = sharedModuleFactory.currentContextFinder();
       contextFinder.registerContext(
           String.valueOf(mLynxContext.getInstanceId()), new WeakReference<>(mLynxContext));
     } else {
@@ -652,29 +656,29 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
         mModuleFactory =
             mHostEnvironment.createBackgroundThreadFactory(mLynxContext, mModuleExtraData);
       }
-      final LynxViewClient client = mLynxContext.getLynxViewClient();
-      Runnable factoryRunnable = new Runnable() {
-        @Override
-        public void run() {
-          if (client != null) {
-            if (mDestroying || mHasDestroy) {
-              LLog.i("LynxModuleFactory", "lynx invoke onLynxViewAndJSRuntimeDestroy");
-              client.onLynxViewAndJSRuntimeDestroy();
-            }
-          }
-        }
-      };
-      mModuleFactory.setLifecycleListener(new LynxModuleFactory.AbstractLifecycleListener() {
-        @Override
-        public void onDestroy() {
-          UIThreadUtils.runOnUiThread(factoryRunnable);
-        }
-      });
       if (mRuntime != null) {
         mHostEnvironment.prepareReusedBackgroundThreadFactory(
             mModuleFactory, mLynxContext, mModuleExtraData);
       }
     }
+    final LynxViewClient client = mLynxContext.getLynxViewClient();
+    Runnable factoryRunnable = new Runnable() {
+      @Override
+      public void run() {
+        if (client != null) {
+          if (mDestroying || mHasDestroy) {
+            LLog.i("LynxModuleFactory", "lynx invoke onLynxViewAndJSRuntimeDestroy");
+            client.onLynxViewAndJSRuntimeDestroy();
+          }
+        }
+      }
+    };
+    mModuleFactory.setLifecycleListener(new LynxModuleFactory.AbstractLifecycleListener() {
+      @Override
+      public void onDestroy() {
+        UIThreadUtils.runOnUiThread(factoryRunnable);
+      }
+    });
     mNativeFacade.setModuleFactory(mModuleFactory);
   }
 

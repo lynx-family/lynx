@@ -13,7 +13,9 @@ import com.lynx.tasm.resourceprovider.generic.LynxGenericResourceFetcher;
 import com.lynx.tasm.resourceprovider.media.LynxMediaResourceFetcher;
 import com.lynx.tasm.resourceprovider.template.LynxTemplateResourceFetcher;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -35,6 +37,7 @@ public class LynxBackgroundRuntimeOptions {
   private String mBytecodeSourceUrl;
   private @Nullable LynxGroup mLynxGroup;
   private final List<ParamWrapper> mWrappers;
+  private Set<ParamWrapper> mInheritedGroupModuleRegistrations = Collections.emptySet();
   private final Map<String, LynxResourceProvider> mResourceProviders;
   private TemplateData mPresetData;
   private TemplateData mGlobalProps;
@@ -56,6 +59,7 @@ public class LynxBackgroundRuntimeOptions {
     this.mBytecodeSourceUrl = other.mBytecodeSourceUrl;
     this.mLynxGroup = other.mLynxGroup;
     this.mWrappers = new ArrayList<>(other.mWrappers);
+    this.mInheritedGroupModuleRegistrations = other.mInheritedGroupModuleRegistrations;
     this.mResourceProviders = new HashMap<>(other.mResourceProviders);
     this.mPresetData = other.mPresetData;
     this.mGlobalProps = other.mGlobalProps;
@@ -124,6 +128,15 @@ public class LynxBackgroundRuntimeOptions {
 
   public List<ParamWrapper> getWrappers() {
     return mWrappers;
+  }
+
+  Set<ParamWrapper> getPageModuleRegistrations() {
+    if (mWrappers.isEmpty()) {
+      return Collections.emptySet();
+    }
+    Set<ParamWrapper> registrations = new HashSet<>(mWrappers);
+    registrations.removeAll(mInheritedGroupModuleRegistrations);
+    return registrations;
   }
 
   // @Deprecated, use genericResourceFetcher/mediaResourceFetcher/templateResourceFetcher instead
@@ -205,7 +218,10 @@ public class LynxBackgroundRuntimeOptions {
       return;
     }
 
-    mWrappers.addAll(0, other.mWrappers);
+    if (!other.mWrappers.isEmpty()) {
+      mInheritedGroupModuleRegistrations = new HashSet<>(other.mWrappers);
+      mWrappers.addAll(0, other.mWrappers);
+    }
 
     for (Map.Entry<String, LynxResourceProvider> entry : other.mResourceProviders.entrySet()) {
       if (!mResourceProviders.containsKey(entry.getKey())) {

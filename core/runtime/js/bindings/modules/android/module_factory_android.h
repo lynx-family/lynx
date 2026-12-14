@@ -7,6 +7,7 @@
 
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <utility>
 
@@ -31,8 +32,12 @@ class ModuleFactoryAndroid
   bool RetainJniObject();
 
  private:
+  bool RetainOwnJniObject();
+
   base::android::ScopedWeakGlobalJavaRef<jobject> jni_object_;
+  std::mutex retain_mutex_;
   base::android::ScopedGlobalJavaRef<jobject> strong_jni_object_;
+  std::shared_ptr<ModuleFactoryAndroid> shared_module_factory_;
 };
 
 }  // namespace js

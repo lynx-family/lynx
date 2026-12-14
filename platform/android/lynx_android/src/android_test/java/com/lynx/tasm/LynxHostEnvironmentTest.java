@@ -8,6 +8,7 @@ import static org.junit.Assert.*;
 import static org.mockito.Mockito.*;
 
 import android.app.Application;
+import android.app.Instrumentation;
 import android.content.Context;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
@@ -16,10 +17,13 @@ import com.lynx.jsbridge.LynxAccessibilityModule;
 import com.lynx.jsbridge.LynxFetchModule;
 import com.lynx.jsbridge.LynxModule;
 import com.lynx.jsbridge.LynxModuleFactory;
+import com.lynx.jsbridge.LynxModuleWrapper;
 import com.lynx.jsbridge.LynxUIMethodModule;
 import com.lynx.jsbridge.ParamWrapper;
 import com.lynx.tasm.behavior.LynxContext;
 import com.lynx.tasm.core.resource.LynxResourceLoader;
+import com.lynx.tasm.group.ILynxViewGroup;
+import com.lynx.tasm.group.LynxViewGroupBuilder;
 import com.lynx.tasm.provider.LynxProviderRegistry;
 import com.lynx.tasm.provider.LynxResourceProvider;
 import java.lang.reflect.Field;
@@ -106,6 +110,63 @@ public class LynxHostEnvironmentTest {
     } finally {
       main.destroy();
       background.destroy();
+    }
+  }
+
+  public static class TestModule extends LynxModule {
+    public TestModule(Context context) {
+      super(context);
+    }
+  }
+
+  @Test
+  public void groupedPagesPreferOnlyExplicitPageRegistrations() {
+    Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
+    Context context = instrumentation.getTargetContext().getApplicationContext();
+    LynxViewGroupBuilder groupBuilder =
+        new LynxViewGroupBuilder().setContext(context).setEnableSharedModule(true);
+    groupBuilder.registerModule("inherited", TestModule.class);
+    ILynxViewGroup group = groupBuilder.build();
+    group.registerModule("shared", TestModule.class, null);
+    group.registerModule("inherited", TestModule.class, null);
+    group.registerModule(LynxUIMethodModule.NAME, TestModule.class, null);
+    group.registerModule(LynxFetchModule.NAME, TestModule.class, null);
+
+    LynxView[] views = new LynxView[2];
+    try {
+      instrumentation.runOnMainSync(() -> {
+        LynxViewBuilder pageBuilder =
+            new LynxViewBuilder().setLynxViewGroup(group).setEnableJSRuntime(true);
+        pageBuilder.registerModule("shared", TestModule.class);
+        pageBuilder.registerModule(LynxUIMethodModule.NAME, TestModule.class);
+        pageBuilder.registerModule(LynxFetchModule.NAME, TestModule.class);
+        views[0] = pageBuilder.build(context);
+        views[1] =
+            new LynxViewBuilder().setLynxViewGroup(group).setEnableJSRuntime(true).build(context);
+      });
+
+      LynxModuleFactory groupFactory = group.getSharedModuleFactory();
+      LynxModuleFactory first = views[0].mLynxTemplateRender.mModuleFactory;
+      LynxModuleFactory second = views[1].mLynxTemplateRender.mModuleFactory;
+      LynxModuleWrapper pageModule = first.getModule("shared");
+      assertNotNull(pageModule);
+      assertNotSame(groupFactory.getModule("shared"), pageModule);
+      assertSame(groupFactory.getModule("shared"), second.getModule("shared"));
+      for (String name :
+          new String[] {"inherited", LynxUIMethodModule.NAME, LynxFetchModule.NAME}) {
+        LynxModuleWrapper sharedModule = groupFactory.getModule(name);
+        assertNotNull(sharedModule);
+        assertSame(sharedModule, first.getModule(name));
+      }
+    } finally {
+      instrumentation.runOnMainSync(() -> {
+        for (LynxView view : views) {
+          if (view != null) {
+            view.destroy();
+          }
+        }
+        group.release();
+      });
     }
   }
 
