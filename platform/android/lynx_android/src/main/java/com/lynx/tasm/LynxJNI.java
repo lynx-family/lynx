@@ -148,6 +148,8 @@ final class LynxJNI {
   static native void nativeSendGlobalEventToLepus(
       long ptr, long lifecycle, String name, ByteBuffer buffer, int length);
 
+  static native boolean nativeMayHaveMTSGlobalEventListener(long ptr, long lifecycle, String name);
+
   static native void nativeSendGlobalEventToMTS(
       long ptr, long lifecycle, String name, ByteBuffer buffer, int length);
 

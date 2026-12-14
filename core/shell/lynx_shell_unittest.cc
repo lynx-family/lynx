@@ -666,12 +666,9 @@ TEST_F(LynxShellTest, GlobalEventToMTSRequiresMatchingNamedListener) {
       proxy->SetListenerBeforePublishEvent(
           std::make_unique<event::ClosureEventListener>(
               [&](lepus::Value) { ++dispatched_events; }));
-      for (const auto& name :
-           {"other-event", runtime::kMessageEventTypeGlobalEvent}) {
-        proxy->AddEventListener(name,
-                                std::make_shared<event::ClosureEventListener>(
-                                    [&](lepus::Value) { ++unrelated_events; }));
-      }
+      proxy->AddEventListener("other-event",
+                              std::make_shared<event::ClosureEventListener>(
+                                  [&](lepus::Value) { ++unrelated_events; }));
     });
 
     auto send_event = [&]() {
@@ -725,9 +722,56 @@ TEST_F(LynxShellTest, GlobalEventToMTSRequiresMatchingNamedListener) {
           runtime::ContextProxy::Type::kNative);
       proxy->SetListenerBeforePublishEvent(nullptr);
       proxy->RemoveEventListeners("other-event");
-      proxy->RemoveEventListeners(runtime::kMessageEventTypeGlobalEvent);
     });
   }
+}
+
+TEST_F(LynxShellTest, MTSGlobalEventBuildsParamsOnlyForMatchingListener) {
+  int params_built = 0;
+  int events_received = 0;
+  const std::string name = "named-event";
+  auto send_event = [&] {
+    shell_->SendGlobalEventToMTS(name, [&] {
+      ++params_built;
+      return lepus::Value(lepus::CArray::Create());
+    });
+    shell_->engine_actor_->ActSync([](auto&) {});
+  };
+
+  // The caller cannot skip an event while engine tasks are still pending.
+  EXPECT_TRUE(shell_->MayHaveMTSGlobalEventListener(name));
+  shell_->engine_actor_->ActSync([&](auto&) {
+    EXPECT_FALSE(shell_->MayHaveMTSGlobalEventListener(name));
+  });
+  send_event();
+  EXPECT_EQ(params_built, 0);
+
+  shell_->engine_actor_->Act([&](auto& engine) {
+    auto* proxy = engine->GetTasm()->GetContextProxy(
+        runtime::ContextProxy::Type::kNative);
+    proxy->AddEventListener(
+        name,
+        std::make_shared<event::ClosureEventListener>([&](lepus::Value args) {
+          EXPECT_TRUE(MockRunnerManufactor::InOnTASMThread());
+          EXPECT_EQ(args.GetProperty(0), lepus::Value(name));
+          EXPECT_TRUE(args.GetProperty(1).IsArray());
+          ++events_received;
+        }));
+    EXPECT_TRUE(shell_->MayHaveMTSGlobalEventListener(name));
+  });
+  send_event();
+  EXPECT_EQ(params_built, 1);
+  EXPECT_EQ(events_received, 1);
+
+  shell_->engine_actor_->Act([&](auto& engine) {
+    engine->GetTasm()
+        ->GetContextProxy(runtime::ContextProxy::Type::kNative)
+        ->RemoveEventListeners(name);
+    EXPECT_FALSE(shell_->MayHaveMTSGlobalEventListener(name));
+  });
+  send_event();
+  EXPECT_EQ(params_built, 1);
+  EXPECT_EQ(events_received, 1);
 }
 
 TEST_F(LynxShellTest, BTSGlobalEventKeepsJSDeliveryWithoutForwardingToMTS) {

@@ -16,7 +16,6 @@
 #include "core/renderer/dom/vdom/radon/radon_dispatch_option.h"
 #include "core/renderer/events/closure_event_listener.h"
 #include "core/renderer/tasm/react/testing/mock_painting_context.h"
-#include "core/runtime/js/runtime_constant.h"
 #include "core/shell/testing/mock_tasm_delegate.h"
 #include "third_party/googletest/googletest/include/gtest/gtest.h"
 
@@ -383,12 +382,14 @@ TEST_F(TouchEventHandlerTest, SendGlobalEventToCoreContext) {
   int32_t event_count = 0;
   lepus::Value received_args;
   native_context_proxy->AddEventListener(
-      runtime::kMessageEventTypeGlobalEvent,
-      std::make_shared<event::ClosureEventListener>(
-          [&event_count, &received_args](lepus::Value args) {
-            ++event_count;
-            received_args = lepus_value::ShallowCopy(args);
-          }));
+      "wheel", std::make_shared<event::ClosureEventListener>(
+                   [&event_count, &received_args](lepus::Value args) {
+                     ++event_count;
+                     received_args = lepus_value::ShallowCopy(args);
+                   }));
+  native_context_proxy->AddEventListener(
+      "touchmove", std::make_shared<event::ClosureEventListener>(
+                       [](lepus::Value) { ADD_FAILURE(); }));
 
   for (bool enabled : {false, true}) {
     SCOPED_TRACE(enabled);

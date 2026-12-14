@@ -247,8 +247,13 @@ class LynxShell {
   void SendGlobalEventToLepus(const std::string& name,
                               const lepus_value& params);
 
+  // A foreign thread must defer the listener check to the engine task.
+  bool MayHaveMTSGlobalEventListener(const std::string& name) const;
+
   // params is the listener argument array supplied by the host.
   void SendGlobalEventToMTS(const std::string& name, const lepus_value& params);
+  void SendGlobalEventToMTS(const std::string& name,
+                            base::MoveOnlyClosure<lepus_value> make_params);
 
   void SendSsrGlobalEvent(const std::string& name, const lepus_value& params);
 

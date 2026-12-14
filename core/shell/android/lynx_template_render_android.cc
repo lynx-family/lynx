@@ -1169,17 +1169,34 @@ void SendSsrGlobalEvent(JNIEnv* env, jclass jcaller, jlong ptr, jlong lifecycle,
   TryFreeLifecycle(lifecycle_ptr);
 }
 
+jboolean MayHaveMTSGlobalEventListener(JNIEnv* env, jclass jcaller, jlong ptr,
+                                       jlong lifecycle, jstring name) {
+  AtomicLifecycle* lifecycle_ptr =
+      reinterpret_cast<AtomicLifecycle*>(lifecycle);
+  if (!TryLockLifecycle(lifecycle_ptr)) {
+    return false;
+  }
+  const bool may_have_listener =
+      reinterpret_cast<LynxShell*>(ptr)->MayHaveMTSGlobalEventListener(
+          JNIConvertHelper::ConvertToString(env, name));
+  TryFreeLifecycle(lifecycle_ptr);
+  return may_have_listener;
+}
+
 void SendGlobalEventToMTS(JNIEnv* env, jclass jcaller, jlong ptr,
                           jlong lifecycle, jstring name, jobject buffer,
                           jint length) {
-  std::string event_name = JNIConvertHelper::ConvertToString(env, name);
-  Value params = ConvertJavaData(env, buffer, length);
   AtomicLifecycle* lifecycle_ptr =
       reinterpret_cast<AtomicLifecycle*>(lifecycle);
   if (!TryLockLifecycle(lifecycle_ptr)) {
     return;
   }
-  reinterpret_cast<LynxShell*>(ptr)->SendGlobalEventToMTS(event_name, params);
+  // Keep the encoded snapshot alive until the engine checks for a listener.
+  reinterpret_cast<LynxShell*>(ptr)->SendGlobalEventToMTS(
+      JNIConvertHelper::ConvertToString(env, name),
+      [buffer = ScopedGlobalJavaRef<jobject>(env, buffer), length]() {
+        return ConvertJavaData(AttachCurrentThread(), buffer.Get(), length);
+      });
   TryFreeLifecycle(lifecycle_ptr);
 }
 

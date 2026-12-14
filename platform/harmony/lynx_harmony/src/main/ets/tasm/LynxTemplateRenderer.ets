@@ -181,12 +181,12 @@ export class LynxTemplateRenderer extends lynx.LynxTemplateRenderer {
     if (this.hasDestroyed) {
       return;
     }
-    // Keep the direct MTS route exclusive with the legacy event bus in LynxView.
-    if (!this.shouldSendEventToMainThread()) {
-      this.sendGlobalEventToMTS(name, params);
-    }
     if (this.enableJSRuntime) {
       this.callJSFunction('GlobalEventEmitter', 'emit', [name, params]);
+    }
+    // Submit BTS before preparing the direct MTS event.
+    if (!this.hasDestroyed && !this.shouldSendEventToMainThread()) {
+      this.sendGlobalEventToMTS(name, params);
     }
   }
 

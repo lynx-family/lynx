@@ -1500,11 +1500,6 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
 }
 
 - (void)sendGlobalEvent:(nonnull NSString*)name withParams:(nullable NSArray*)params {
-  // Keep the direct MTS route exclusive with the legacy event bus in LynxView.
-  if (![self shouldSendEventToMainThread]) {
-    self->shell_->SendGlobalEventToMTS([(name ?: @"") UTF8String],
-                                       LynxConvertToLepusValue(params ?: @[]));
-  }
   // When SSR hydrate status is pending beginning or failed, a global event will be sent to SSR
   // runtime to be consumed. But this global event will also be cached so that when runtimeReady it
   // behaves as normal global event.
@@ -1523,6 +1518,15 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
       [_context sendGlobalEvent:name withParams:finalParams];
     } else {
       _LogE(@"TemplateRender %p sendGlobalEvent %@ error, can't get LynxContext", self, name);
+    }
+  }
+
+  // Submit SSR and BTS before preparing the direct MTS event.
+  // LynxView handles the legacy event bus separately.
+  if (shell_ && !shell_->IsDestroyed() && ![self shouldSendEventToMainThread]) {
+    const std::string eventName([(name ?: @"") UTF8String]);
+    if (shell_->MayHaveMTSGlobalEventListener(eventName)) {
+      shell_->SendGlobalEventToMTS(eventName, LynxConvertToLepusValue(params ?: @[]));
     }
   }
 

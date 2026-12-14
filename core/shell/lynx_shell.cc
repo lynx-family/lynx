@@ -49,6 +49,33 @@ namespace shell {
 
 namespace {
 
+tasm::ContextProxyInLepus* FindMTSGlobalEventTarget(LynxEngine* engine,
+                                                    const std::string& name) {
+  auto* tasm = engine ? engine->GetTasm() : nullptr;
+  auto* proxy =
+      tasm ? tasm->GetContextProxy(runtime::ContextProxy::Type::kNative)
+           : nullptr;
+  return proxy && proxy->HasEventListener(name) ? proxy : nullptr;
+}
+
+template <typename MakeParams>
+void DispatchGlobalEventToMTS(LynxActor<LynxEngine>& actor,
+                              const std::string& name, MakeParams make_params) {
+  actor.Act([name, make_params = std::move(make_params)](auto& engine) mutable {
+    auto* target = FindMTSGlobalEventTarget(engine.get(), name);
+    if (!target) {
+      return;
+    }
+    auto args = lepus::CArray::Create();
+    args->emplace_back(name);
+    args->emplace_back(make_params());
+    target->DispatchEvent(fml::MakeRefCounted<runtime::MessageEvent>(
+        name, runtime::ContextProxy::Type::kNative,
+        runtime::ContextProxy::Type::kCoreContext,
+        std::make_unique<pub::ValueImplLepus>(lepus_value(std::move(args)))));
+  });
+}
+
 bool DoAsyncHydration(base::ThreadStrategyForRendering strategy,
                       const ShellOption& option) {
   return !base::IsEngineAsync(strategy) &&
@@ -1572,27 +1599,23 @@ void LynxShell::SendSsrGlobalEvent(const std::string& name,
   });
 }
 
+bool LynxShell::MayHaveMTSGlobalEventListener(const std::string& name) const {
+  if (!engine_actor_->CanRunNow()) {
+    return true;
+  }
+  return FindMTSGlobalEventTarget(engine_actor_->Impl(), name) != nullptr;
+}
+
 void LynxShell::SendGlobalEventToMTS(const std::string& name,
                                      const lepus_value& params) {
-  engine_actor_->Act([name, params](auto& engine) {
-    auto* tasm = engine->GetTasm();
-    auto* native_context_proxy =
-        tasm ? tasm->GetContextProxy(runtime::ContextProxy::Type::kNative)
-             : nullptr;
-    if (native_context_proxy == nullptr ||
-        !native_context_proxy->HasEventListener(name)) {
-      return;
-    }
-    auto args = lepus::CArray::Create();
-    args->emplace_back(name);
-    args->emplace_back(lepus_value::ShallowCopy(params));
-    native_context_proxy->DispatchEvent(
-        fml::MakeRefCounted<runtime::MessageEvent>(
-            name, runtime::ContextProxy::Type::kNative,
-            runtime::ContextProxy::Type::kCoreContext,
-            std::make_unique<pub::ValueImplLepus>(
-                lepus_value(std::move(args)))));
+  DispatchGlobalEventToMTS(*engine_actor_, name, [params]() {
+    return lepus_value::ShallowCopy(params);
   });
+}
+
+void LynxShell::SendGlobalEventToMTS(
+    const std::string& name, base::MoveOnlyClosure<lepus_value> make_params) {
+  DispatchGlobalEventToMTS(*engine_actor_, name, std::move(make_params));
 }
 
 void LynxShell::SendGlobalEventToLepus(const std::string& name,
