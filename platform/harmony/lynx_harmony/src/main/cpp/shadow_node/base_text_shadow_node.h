@@ -23,6 +23,8 @@ namespace harmony {
 class ParagraphBuilderHarmony;
 class BackgroundGradientLayer;
 
+class FontFaceManager;
+
 class BaseTextShadowNode : public ShadowNode, public ParagraphContent {
  public:
   BaseTextShadowNode(int sign, const std::string& tag);
@@ -90,6 +92,8 @@ class BaseTextShadowNode : public ShadowNode, public ParagraphContent {
   }
 
   std::vector<std::string>& GetRawFontFamilies() { return raw_font_families_; }
+  /** Whether this text or any nested text uses a font face from |manager|. */
+  bool HasCustomFont(const FontFaceManager& manager) const;
 
   void SetCustomFontFamiliesToStyle();
   void UpdateInheritedTextStyle(

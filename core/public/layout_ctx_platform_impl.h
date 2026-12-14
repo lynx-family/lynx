@@ -50,6 +50,14 @@ class LayoutCtxPlatformImpl {
   virtual void DestroyLayoutNodes(const std::unordered_set<int>& ids) = 0;
   virtual void ScheduleLayout() = 0;
   virtual void OnLayoutBefore(int id) = 0;
+  /** Called when a layout starts, before text is prepared for measuring. */
+  virtual void OnTextPreMeasureLayoutBegin() {}
+  /**
+   * Lets text be prepared on background threads before the layout thread
+   * measures it. Called for every node of the layout with |layout_finished|
+   * false before measuring starts, and again with true after measuring.
+   */
+  virtual void OnTextPreMeasure(int32_t id, bool layout_finished) {}
   virtual void OnLayout(int id, float left, float top, float width,
                         float height, const std::array<float, 4>& paddings,
                         const std::array<float, 4>& borders) = 0;

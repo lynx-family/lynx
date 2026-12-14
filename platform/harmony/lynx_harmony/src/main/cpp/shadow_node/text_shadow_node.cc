@@ -4,6 +4,10 @@
 
 #include "platform/harmony/lynx_harmony/src/main/cpp/shadow_node/text_shadow_node.h"
 
+#include "platform/harmony/lynx_harmony/src/main/cpp/shadow_node/text_pre_measure.h"
+
+#include "core/renderer/utils/lynx_env.h"
+
 #include <cmath>
 #include <limits>
 #include <memory>
@@ -59,6 +63,9 @@ LayoutResult TextShadowNode::Measure(float width, MeasureMode width_mode,
   MeasureChildrenNode(width, width_mode, height, height_mode, final_measure);
   paragraph_builder_ = std::make_unique<ParagraphBuilderHarmony>(
       paragraph_style_.get(), font_collection_.get());
+  if (pre_measure_) {
+    paragraph_builder_ = std::move(pre_measure_->builder);
+  }
   origin_char_count_ = ellipsis_count_ = 0;
   inline_truncation_shadow_node_ = FindInlineTruncationNode();
   if (inline_truncation_shadow_node_ == nullptr &&
@@ -336,6 +343,79 @@ void TextShadowNode::OnAppendToParagraph(ParagraphBuilderHarmony& builder,
   BaseTextShadowNode::OnAppendToParagraph(builder, width, height);
 }
 
+void TextShadowNode::OnTextPreMeasure(bool layout_finished) {
+  if (layout_finished) {
+    // Nothing measured this text in the layout that prepared it. The build
+    // may be out of date by the next layout, so drop it.
+    pre_measure_.reset();
+    return;
+  }
+  PreparePreMeasure();
+}
+
+bool TextShadowNode::UsesCustomFont() {
+  // A font face is registered with the font collection that loads it. The
+  // collections of the pre-measure threads only know system fonts, so text
+  // that uses a custom font keeps measuring on the layout thread.
+  const auto font_face_manager = owner_->GetFontFaceManager();
+  return font_face_manager && HasCustomFont(*font_face_manager);
+}
+
+bool TextShadowNode::CanPreMeasure() {
+  if (pre_measure_ || !text_props_.has_value() || auto_font_size_ ||
+      paragraph_style_->GetTextIndent()) {
+    return false;
+  }
+  // The first layout of a node that uses a custom font has to see that font.
+  return !UsesCustomFont();
+}
+
+void TextShadowNode::PreparePreMeasure() {
+  if (!CanPreMeasure()) {
+    return;
+  }
+  auto& pre_measure = TextPreMeasure::Instance();
+  size_t font_collection_index = 0;
+  if (!pre_measure.NextFontCollection(font_collection_index)) {
+    return;
+  }
+  auto font_collection = pre_measure.FontCollection(font_collection_index);
+  HandleWhiteSpace();
+  auto state = std::make_shared<PreMeasureState>();
+  state->builder = std::make_unique<ParagraphBuilderHarmony>(
+      paragraph_style_.get(), font_collection.get());
+  state->builder->Reset();
+  state->builder->SetRichType(rich_type_);
+  AppendToParagraph(*state->builder, 0, 0);
+  // The width only matters for a relative text indent, which is excluded
+  // above.
+  state->paragraph = state->builder->CreateParagraph(font_collection, 0);
+  if (!state->paragraph || state->paragraph->GetRawStruct() == nullptr) {
+    return;
+  }
+  auto* raw_state = state.get();
+  pre_measure.Post([state, raw_state] {
+    // Laying out once shapes the text. The layout thread lays the same
+    // paragraph out again at the width it needs, which only breaks lines.
+    state->paragraph->Layout(TEXT_MAX_LAYOUT_WIDTH);
+    std::lock_guard<std::mutex> lock(raw_state->mutex);
+    raw_state->done = true;
+    raw_state->cv.notify_all();
+  });
+  pre_measure_ = std::move(state);
+}
+
+fml::RefPtr<ParagraphHarmony> TextShadowNode::TakePreMeasuredParagraph(
+    PreMeasureState& state) {
+  std::unique_lock<std::mutex> lock(state.mutex);
+  // A worker that never reports back must not block the layout.
+  if (!state.cv.wait_for(lock, std::chrono::seconds(2),
+                         [&state] { return state.done; })) {
+    return nullptr;
+  }
+  return state.paragraph;
+}
+
 void TextShadowNode::OnLayoutBefore() {
   ShadowNode::OnLayoutBefore();
   UpdateWordBreakType(word_break_);
@@ -370,6 +450,9 @@ fml::RefPtr<fml::RefCountedThreadSafeStorage> TextShadowNode::getExtraBundle() {
 
 void TextShadowNode::OnPropsUpdate(const std::string& name,
                                    const lepus::Value& value) {
+  if (LynxEnv::GetInstance().EnableTextPreMeasure()) {
+    TextPreMeasure::Instance().WarmUp();
+  }
   char const* attr = name.c_str();
   PrepareTextProps();
   if (base::StringEqual(attr, kTextMaxLine)) {
@@ -473,10 +556,17 @@ fml::RefPtr<ParagraphHarmony> TextShadowNode::LayoutNode(
     bool final_measure) {
   // TODO(zhouzhuangzhuang):temporarily remove the text cache because the cache
   // operation takes too much time.
-  builder->Reset();
-  builder->SetRichType(rich_type_);
-  shadow_node->AppendToParagraph(*builder, 0, 0);
-  auto paragraph = builder->CreateParagraph(font_collection_, width);
+  fml::RefPtr<ParagraphHarmony> paragraph;
+  if (shadow_node == this && pre_measure_) {
+    paragraph = TakePreMeasuredParagraph(*pre_measure_);
+    pre_measure_.reset();
+  }
+  if (!paragraph) {
+    builder->Reset();
+    builder->SetRichType(rich_type_);
+    shadow_node->AppendToParagraph(*builder, 0, 0);
+    paragraph = builder->CreateParagraph(font_collection_, width);
+  }
   if (origin_char_count_ == 0) {
     origin_char_count_ = builder->GetCharCount();
   }

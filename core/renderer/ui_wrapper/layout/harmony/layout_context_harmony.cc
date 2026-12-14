@@ -3,6 +3,8 @@
 // LICENSE file in the root directory of this source tree.
 #include "core/renderer/ui_wrapper/layout/harmony/layout_context_harmony.h"
 
+#include "platform/harmony/lynx_harmony/src/main/cpp/shadow_node/text_pre_measure.h"
+
 #include <utility>
 
 #include "core/renderer/ui_wrapper/common/harmony/platform_extra_bundle_harmony.h"
@@ -40,6 +42,14 @@ void LayoutContextHarmony::UpdateLayoutNode(int id, PropBundle* painting_data) {
 
 void LayoutContextHarmony::OnLayoutBefore(int id) {
   node_owner_->OnLayoutBefore(id);
+}
+
+void LayoutContextHarmony::OnTextPreMeasureLayoutBegin() {
+  harmony::TextPreMeasure::Instance().BeginLayout();
+}
+
+void LayoutContextHarmony::OnTextPreMeasure(int id, bool layout_finished) {
+  node_owner_->OnTextPreMeasure(id, layout_finished);
 }
 
 void LayoutContextHarmony::OnLayout(int id, float left, float top, float width,

@@ -175,6 +175,14 @@ void ShadowNodeOwner::OnLayoutBefore(int id) {
   it->second->OnLayoutBefore();
 }
 
+void ShadowNodeOwner::OnTextPreMeasure(int id, bool layout_finished) {
+  auto it = node_holder_.find(id);
+  if (it == node_holder_.end()) {
+    return;
+  }
+  it->second->OnTextPreMeasure(layout_finished);
+}
+
 void ShadowNodeOwner::OnLayout(int id, float left, float top, float width,
                                float height) {
   auto it = node_holder_.find(id);

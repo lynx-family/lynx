@@ -5,6 +5,8 @@
 #ifndef PLATFORM_HARMONY_LYNX_HARMONY_SRC_MAIN_CPP_SHADOW_NODE_TEXT_SHADOW_NODE_H_
 #define PLATFORM_HARMONY_LYNX_HARMONY_SRC_MAIN_CPP_SHADOW_NODE_TEXT_SHADOW_NODE_H_
 
+#include <condition_variable>
+#include <mutex>
 #include <memory>
 #include <optional>
 #include <string>
@@ -33,6 +35,7 @@ class TextShadowNode final : public BaseTextShadowNode,
   }
 
   void OnLayoutBefore() override;
+  void OnTextPreMeasure(bool layout_finished) override;
   void UpdateLayout(float left, float top, float width, float height) override;
   ~TextShadowNode() override;
   void OnContextReady() override;
@@ -48,6 +51,29 @@ class TextShadowNode final : public BaseTextShadowNode,
                      const lepus::Value& value) override;
 
  private:
+  /**
+   * A paragraph built on the layout thread whose first layout runs on a
+   * thread of TextPreMeasurePool. The worker only refers to this object, so a
+   * node may be destroyed while its paragraph is still being laid out.
+   */
+  struct PreMeasureState {
+    std::unique_ptr<ParagraphBuilderHarmony> builder;
+    fml::RefPtr<ParagraphHarmony> paragraph;
+    std::mutex mutex;
+    std::condition_variable cv;
+    bool done{false};
+  };
+
+  /** Builds the paragraph and hands its first layout to a worker thread. */
+  void PreparePreMeasure();
+  /** Waits for the first layout and returns its paragraph, or null. */
+  fml::RefPtr<ParagraphHarmony> TakePreMeasuredParagraph(
+      PreMeasureState& state);
+  bool CanPreMeasure();
+  bool UsesCustomFont();
+
+  std::shared_ptr<PreMeasureState> pre_measure_;
+
   void HandleWhiteSpace();
   fml::RefPtr<ParagraphHarmony> HandleTextOverflowAndTruncation(
       fml::RefPtr<ParagraphHarmony> paragraph, float width,

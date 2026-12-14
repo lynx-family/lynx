@@ -810,11 +810,40 @@ void LayoutContext::Layout(const std::shared_ptr<PipelineOptions>& options) {
     TRACE_EVENT(LYNX_TRACE_CATEGORY, LAYOUT_CONTEXT_DISPATCH_BEFORE_RECURSIVE);
     DispatchLayoutBeforeRecursively(root_);
   }
+#if defined(OS_HARMONY)
+  if (LynxEnv::GetInstance().EnableTextPreMeasure()) {
+    platform_impl_->OnTextPreMeasureLayoutBegin();
+    std::function<void(LayoutNode*)> prepare = [&](LayoutNode* node) {
+      if (ShouldSkipLayoutRecursively(node)) {
+        return;
+      }
+      platform_impl_->OnTextPreMeasure(node->id(), false);
+      for (auto& child : node->children()) {
+        prepare(child);
+      }
+    };
+    prepare(root_);
+  }
+#endif
   // CalculateLayout
   LOGV(log_context_ << " [Layout] Computing layout" << view_port_info_str);
   {
     TRACE_EVENT(LYNX_TRACE_CATEGORY_VITALS, LAYOUT_CONTEXT_CALCULATE_LAYOUT);
     root_->CalculateLayout(GetFixedNodeSet());
+#if defined(OS_HARMONY)
+  if (LynxEnv::GetInstance().EnableTextPreMeasure()) {
+    std::function<void(LayoutNode*)> discard = [&](LayoutNode* node) {
+      if (ShouldSkipLayoutRecursively(node)) {
+        return;
+      }
+      platform_impl_->OnTextPreMeasure(node->id(), true);
+      for (auto& child : node->children()) {
+        discard(child);
+      }
+    };
+    discard(root_);
+  }
+#endif
   }
   LOGV(log_context_ << " [Layout] Updating layout result"
                     << view_port_info_str);
