@@ -185,6 +185,11 @@ Microsoft::WRL::ComPtr<ID3D11Device> HeadlessAngleSurfaceManager::GetDevice() {
   return result;
 }
 
+bool HeadlessAngleSurfaceManager::WaitForStopRequest(uint32_t timeout_ms) {
+  return !stop_event_.WaitWithTimeout(
+      fml::TimeDelta::FromMilliseconds(timeout_ms));
+}
+
 bool HeadlessAngleSurfaceManager::TryInitializeD3D11Device() {
   d3d11_ = fml::NativeLibrary::Create("d3d11.dll");
 
@@ -197,6 +202,9 @@ bool HeadlessAngleSurfaceManager::TryInitializeD3D11Device() {
   std::optional<PFN_D3D11_CREATE_DEVICE> D3D11CreateDevice =
       d3d11_->ResolveFunction<PFN_D3D11_CREATE_DEVICE>("D3D11CreateDevice");
   auto create_device = [&]() {
+    if (IsStopping()) {
+      return E_ABORT;
+    }
     resolved_device_.Reset();
     return CreateSafeD3D11Device(D3D11CreateDevice, &resolved_device_, nullptr);
   };
@@ -211,7 +219,9 @@ bool HeadlessAngleSurfaceManager::TryInitializeD3D11Device() {
         << (retry + 1) << "/" << kDefaultD3D11DeviceRetryDelaysMs.size()
         << " after " << kDefaultD3D11DeviceRetryDelaysMs[retry]
         << "ms, hr:" << hr;
-    ::Sleep(kDefaultD3D11DeviceRetryDelaysMs[retry]);
+    if (WaitForStopRequest(kDefaultD3D11DeviceRetryDelaysMs[retry])) {
+      return false;
+    }
     hr = create_device();
   }
 
@@ -223,6 +233,10 @@ bool HeadlessAngleSurfaceManager::TryInitializeD3D11Device() {
     return false;
   }
 
+  // A close request can arrive inside the driver during device creation.
+  if (IsStopping()) {
+    return false;
+  }
   egl_device_ = eglCreateDeviceANGLE(EGL_D3D11_DEVICE_ANGLE,
                                      resolved_device_.Get(), nullptr);
   if (!egl_device_) {
@@ -241,6 +255,9 @@ bool HeadlessAngleSurfaceManager::EnsureInitialized() {
   if (initialize_attempted_) {
     return initialize_succeeded_;
   }
+  if (IsStopping()) {
+    return false;
+  }
 
   initialize_attempted_ = true;
   initialize_succeeded_ = Initialize();
@@ -256,6 +273,9 @@ bool HeadlessAngleSurfaceManager::Initialize() {
       << "HeadlessAngleSurfaceManager::Initialize, TryInitializeD3D11Device.";
   TryInitializeD3D11Device();
 #endif
+  if (IsStopping()) {
+    return false;
+  }
 
   // TODO(dnfield): Enable MSAA here, see similar code in android_context_gl.cc
   // Will need to plumb in argument from project bundle for sampling rate.
@@ -349,16 +369,21 @@ bool HeadlessAngleSurfaceManager::Initialize() {
        !initialized && attempt <= kDefaultAngleInitRetryDelaysMs.size();
        ++attempt) {
     if (attempt > 0) {
-      const DWORD retry_delay = kDefaultAngleInitRetryDelaysMs[attempt - 1];
+      const DWORD retry_delay_ms = kDefaultAngleInitRetryDelaysMs[attempt - 1];
       FML_LOG(INFO)
           << "HeadlessAngleSurfaceManager::Initialize, retrying ANGLE display "
              "configs, retry "
           << attempt << "/" << kDefaultAngleInitRetryDelaysMs.size()
-          << " after " << retry_delay << "ms.";
-      ::Sleep(retry_delay);
+          << " after " << retry_delay_ms << "ms.";
+      if (WaitForStopRequest(retry_delay_ms)) {
+        return false;
+      }
     }
 
     for (auto config : display_attributes_configs) {
+      if (IsStopping()) {
+        return false;
+      }
       bool should_log = (attempt == kDefaultAngleInitRetryDelaysMs.size() &&
                          config == display_attributes_configs.back());
       if (InitializeEGL(egl_get_platform_display_EXT, config, should_log)) {
@@ -368,6 +393,9 @@ bool HeadlessAngleSurfaceManager::Initialize() {
     }
   }
 
+  if (!initialized || IsStopping()) {
+    return false;
+  }
   EGLint numConfigs = 0;
   if ((eglChooseConfig(egl_display_, config_attributes, &egl_config_, 1,
                        &numConfigs) == EGL_FALSE) ||
@@ -376,6 +404,9 @@ bool HeadlessAngleSurfaceManager::Initialize() {
     return false;
   }
 
+  if (IsStopping()) {
+    return false;
+  }
   egl_context_ = eglCreateContext(egl_display_, egl_config_, EGL_NO_CONTEXT,
                                   display_context_attributes);
   if (egl_context_ == EGL_NO_CONTEXT) {
@@ -391,6 +422,9 @@ bool HeadlessAngleSurfaceManager::Initialize() {
   // depth/stencil attachment.
   const EGLint attribs[] = {EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE};
 
+  if (IsStopping()) {
+    return false;
+  }
   egl_surface_ = eglCreatePbufferSurface(egl_display_, egl_config_, attribs);
 
   if (egl_surface_ == EGL_NO_SURFACE) {
@@ -490,6 +524,11 @@ bool HeadlessAngleSurfaceManager::InitializeEGL(
     return false;
   }
 
+  if (IsStopping()) {
+    // No matching eglInitialize was issued for this handle.
+    egl_display_ = EGL_NO_DISPLAY;
+    return false;
+  }
   if (eglInitialize(egl_display_, nullptr, nullptr) == EGL_FALSE) {
     if (should_log) {
       LogEglError("Failed to initialize EGL via ANGLE");
@@ -517,6 +556,11 @@ ClayHeadlessRendererAngle::GetGLProcResolver() const {
 
 GLFBOInfo ClayHeadlessRendererAngle::GLContextFBO(
     GLFrameInfo frame_info) const {
+  // Acquiring a back buffer can initialize the process-wide D3D device.
+  // A closing view no longer needs a target; other views still may.
+  if (surface_manager_->IsStopping()) {
+    return {.fbo_id = -1, .existing_damage = std::nullopt};
+  }
   GLFBOInfo info = ClayHeadlessRendererSharedImageGL::GLContextFBO(frame_info);
   info.has_depth_stencil_attachment =
       info.fbo_id >= 0 && has_depth_stencil_attachment_;

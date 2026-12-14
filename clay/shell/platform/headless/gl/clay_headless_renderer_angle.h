@@ -13,10 +13,12 @@
 #include <d3d11.h>
 #include <wrl/client.h>
 
+#include <atomic>
 #include <cstdint>
 #include <memory>
 
 #include "base/include/fml/macros.h"
+#include "base/include/fml/synchronization/waitable_event.h"
 #include "clay/fml/native_library.h"
 #include "clay/shell/platform/headless/gl/clay_headless_renderer_gl.h"
 
@@ -32,6 +34,14 @@ class HeadlessAngleSurfaceManager {
 
   bool ClearContext();
 
+  // May be requested by the platform thread while raster owns the EGL state.
+  void StopInitialization() {
+    stopping_.store(true, std::memory_order_relaxed);
+    stop_event_.Signal();
+  }
+
+  bool IsStopping() const { return stopping_.load(std::memory_order_relaxed); }
+
   // The current D3D device.
   Microsoft::WRL::ComPtr<ID3D11Device> GetDevice();
 
@@ -43,6 +53,8 @@ class HeadlessAngleSurfaceManager {
   HeadlessAngleSurfaceManager();
 
   bool TryInitializeD3D11Device();
+  // Returns true if shutdown was requested, false if the retry delay expired.
+  bool WaitForStopRequest(uint32_t timeout_ms);
   bool EnsureInitialized();
   bool Initialize();
   void CleanUp();
@@ -63,6 +75,8 @@ class HeadlessAngleSurfaceManager {
   EGLSurface egl_surface_ = EGL_NO_SURFACE;
 
   bool initialize_attempted_ = false;
+  fml::ManualResetWaitableEvent stop_event_;
+  std::atomic_bool stopping_{false};
 
   bool initialize_succeeded_ = false;
 
@@ -86,6 +100,7 @@ class ClayHeadlessRendererAngle final
 
   bool MakeCurrent() override;
   bool ClearCurrent() override;
+  void StopInitialization() override { surface_manager_->StopInitialization(); }
 
  protected:
   int64_t FBO(const ClayFrameInfo& frame_info) override;
