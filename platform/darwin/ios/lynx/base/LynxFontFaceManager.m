@@ -7,6 +7,7 @@
 #import <CoreText/CTFontManager.h>
 #import <Lynx/LUIBodyView.h>
 #import <Lynx/LynxContext.h>
+#import <Lynx/LynxEnv+Internal.h>
 #import <Lynx/LynxEnv.h>
 #import <Lynx/LynxFontFaceManager.h>
 #import <Lynx/LynxLog.h>
@@ -17,7 +18,11 @@
 #import <Lynx/LynxTraceEvent.h>
 #import <Lynx/LynxTraceEventWrapper.h>
 #import <Lynx/LynxView+Internal.h>
+#import "LynxFontCascade.h"
 #import "LynxTraceEventDef.h"
+
+// CoreText preserves custom attributes on cascade entries when a UIFont is resized or rebuilt.
+static NSString *const kLynxExplicitFallbackCount = @"LynxExplicitFallbackCount";
 
 typedef struct _LynxInnerFontInfo {
   BOOL isSystemFont, isBold, isItalic, isFontWeightBoldMatched, isItalicMatched;
@@ -979,89 +984,56 @@ static NSUInteger const kLynxCascadeFontCacheCountLimit = 128;
   return font;
 }
 
-- (UIFont *)generateFontWithSize:(CGFloat)fontSize
-                          weight:(CGFloat)fontWeight
-                           style:(LynxFontStyleType)fontStyle
-                  fontFamilyName:(NSString *)fontFamilyName
-                 fontFaceContext:(LynxFontFaceContext *)fontFaceContext
-                fontFaceObserver:(id<LynxFontFaceObserver>)observer {
-  return [self generateFontWithSize:fontSize
-                             weight:fontWeight
-                              style:fontStyle
-                     fontFamilyName:fontFamilyName
-                    fontFaceContext:fontFaceContext
-                   fontFaceObserver:observer
-                    didRequestAsync:nil];
-}
-
-- (UIFont *)generateFontWithSize:(CGFloat)fontSize
-                          weight:(CGFloat)fontWeight
-                           style:(LynxFontStyleType)fontStyle
-                  fontFamilyName:(NSString *)fontFamilyName
-                 fontFaceContext:(LynxFontFaceContext *)fontFaceContext
-                fontFaceObserver:(id<LynxFontFaceObserver>)observer
-                 didRequestAsync:(BOOL *)didRequestAsync {
-  static NSString *defaultFontFamilyName;
-  static NSCache *systemFontCache;
+- (UIFont *)fontWithCascade:(NSArray<UIFont *> *)fonts {
+  static NSCache<NSArray<UIFont *> *, UIFont *> *cascadeFontCache;
   static dispatch_once_t onceToken;
   dispatch_once(&onceToken, ^{
-    defaultFontFamilyName = [UIFont systemFontOfSize:14].familyName;
-    systemFontCache = [NSCache new];
+    cascadeFontCache = [NSCache new];
+    cascadeFontCache.countLimit = kLynxCascadeFontCacheCountLimit;
   });
+  UIFont *cachedFont = [cascadeFontCache objectForKey:fonts];
+  if (cachedFont != nil) return cachedFont;
 
-  LynxInnerFontInfo info;
-  UIFont *font = nil;
-  NSArray *fontFamilyNameArray = [fontFamilyName componentsSeparatedByString:@","];
-  info.isBold = fontWeight > UIFontWeightMedium;
-  info.isItalic = fontStyle != LynxFontStyleNormal;
-  if (![fontFamilyNameArray count]) {
-    info.isSystemFont = YES;
-    info.isFontWeightBoldMatched = info.isItalicMatched = NO;
-  } else {
-    NSMutableCharacterSet *trimmingSet = [[NSCharacterSet whitespaceCharacterSet] mutableCopy];
-    [trimmingSet addCharactersInString:@"\"'"];
-    for (NSString *itName in fontFamilyNameArray) {
-      NSString *curFontFamilyName = [itName stringByTrimmingCharactersInSet:trimmingSet];
-      info.isSystemFont = [curFontFamilyName isEqualToString:defaultFontFamilyName];
-      info.isFontWeightBoldMatched = info.isItalicMatched = NO;
-      font = [self generateUIFontWithSize:fontSize
-                                   weight:fontWeight
-                                    style:fontStyle
-                           fontFamilyName:curFontFamilyName
-                          fontFaceContext:fontFaceContext
-                         fontFaceObserver:observer
-                          didRequestAsync:didRequestAsync
-                                 fontInfo:&info];
-      if (font != nil) break;
-    }
+  UIFont *font = fonts.firstObject;
+  NSMutableArray<UIFontDescriptor *> *cascadeList =
+      [NSMutableArray arrayWithCapacity:fonts.count - 1];
+  CGAffineTransform primaryMatrix = CTFontGetMatrix((__bridge CTFontRef)font);
+  BOOL hasMixedMatrices = NO;
+  for (NSUInteger i = 1; i < fonts.count; ++i) {
+    UIFont *fallbackFont = fonts[i];
+    [cascadeList addObject:fallbackFont.fontDescriptor];
+    hasMixedMatrices =
+        hasMixedMatrices || !CGAffineTransformEqualToTransform(
+                                primaryMatrix, CTFontGetMatrix((__bridge CTFontRef)fallbackFont));
   }
-
-  // If font family is default font or font still not find with given name, we should generate a
-  // system font
-  if (font == nil) {
-    // System font
-    NSString *cacheKey = [[NSString alloc] initWithFormat:@"%.1f/%.2f", fontSize, fontWeight];
-    font = [systemFontCache objectForKey:cacheKey];
-    if (!font) {
-      if (@available(iOS 8.2, *)) {
-        font = [UIFont systemFontOfSize:fontSize weight:fontWeight];
-      } else if (fontWeight >= UIFontWeightBold) {
-        font = [UIFont boldSystemFontOfSize:fontSize];
-      } else if (fontWeight >= UIFontWeightMedium) {
-        font = [UIFont fontWithName:@"HelveticaNeue-Medium" size:fontSize];
-      } else if (fontWeight <= UIFontWeightLight) {
-        font = [UIFont fontWithName:@"HelveticaNeue-Light" size:fontSize];
-      } else {
-        font = [UIFont systemFontOfSize:fontSize];
-      }
-
-      [systemFontCache setObject:font forKey:cacheKey];
+  // Only the CSS prefix belongs to this list. The inherited tail keeps its own settings.
+  NSMutableDictionary *metadata =
+      [NSMutableDictionary dictionaryWithObject:@(cascadeList.count)
+                                         forKey:kLynxExplicitFallbackCount];
+  if (hasMixedMatrices) {
+    NSMutableDictionary *matrices = [NSMutableDictionary dictionary];
+    // For aliases of the same face the first CSS candidate takes precedence.
+    for (NSUInteger i = fonts.count - 1; i > 0; --i) {
+      UIFont *candidate = fonts[i];
+      matrices[candidate.fontName] =
+          [NSValue valueWithCGAffineTransform:CTFontGetMatrix((__bridge CTFontRef)candidate)];
     }
-
-    // System font have api to handle bold
-    info.isFontWeightBoldMatched = YES;
+    metadata[LYNX_FALLBACK_FONT_MATRICES_KEY] = matrices;
   }
+  cascadeList[0] = [cascadeList[0] fontDescriptorByAddingAttributes:metadata];
+  // CSS candidates take precedence over any cascade supplied with the primary font.
+  NSArray *existingCascade = [font.fontDescriptor
+      objectForKey:(__bridge UIFontDescriptorAttributeName)kCTFontCascadeListAttribute];
+  if (existingCascade != nil) [cascadeList addObjectsFromArray:existingCascade];
+  UIFontDescriptor *descriptor = [font.fontDescriptor fontDescriptorByAddingAttributes:@{
+    (__bridge UIFontDescriptorAttributeName)kCTFontCascadeListAttribute : cascadeList
+  }];
+  UIFont *result = [UIFont fontWithDescriptor:descriptor size:font.pointSize];
+  [cascadeFontCache setObject:result forKey:fonts];
+  return result;
+}
 
+- (UIFont *)fontByApplyingTraits:(LynxInnerFontInfo)info toFont:(UIFont *)font {
   // Make sure italic and bold are applied to font
   BOOL forceApplyBold = !info.isFontWeightBoldMatched && info.isBold;
   BOOL forceApplyItalic = !info.isItalicMatched && info.isItalic;
@@ -1089,7 +1061,106 @@ static NSUInteger const kLynxCascadeFontCacheCountLimit = 128;
       [attributes setObject:font.fontName forKey:UIFontDescriptorNameAttribute];
     }
     fontDescriptor = [fontDescriptor fontDescriptorByAddingAttributes:attributes];
-    font = [UIFont fontWithDescriptor:fontDescriptor size:fontSize];
+    font = [UIFont fontWithDescriptor:fontDescriptor size:font.pointSize];
+  }
+
+  return font;
+}
+
+- (UIFont *)generateFontWithSize:(CGFloat)fontSize
+                          weight:(CGFloat)fontWeight
+                           style:(LynxFontStyleType)fontStyle
+                  fontFamilyName:(NSString *)fontFamilyName
+                 fontFaceContext:(LynxFontFaceContext *)fontFaceContext
+                fontFaceObserver:(id<LynxFontFaceObserver>)observer {
+  return [self generateFontWithSize:fontSize
+                             weight:fontWeight
+                              style:fontStyle
+                     fontFamilyName:fontFamilyName
+                    fontFaceContext:fontFaceContext
+                   fontFaceObserver:observer
+                    didRequestAsync:nil];
+}
+
+- (UIFont *)generateFontWithSize:(CGFloat)fontSize
+                          weight:(CGFloat)fontWeight
+                           style:(LynxFontStyleType)fontStyle
+                  fontFamilyName:(NSString *)fontFamilyName
+                 fontFaceContext:(LynxFontFaceContext *)fontFaceContext
+                fontFaceObserver:(id<LynxFontFaceObserver>)observer
+                 didRequestAsync:(BOOL *)didRequestAsync {
+  static NSString *defaultFontFamilyName;
+  static NSCharacterSet *familyTrimmingSet;
+  static NSCache *systemFontCache;
+  static dispatch_once_t onceToken;
+  dispatch_once(&onceToken, ^{
+    defaultFontFamilyName = [UIFont systemFontOfSize:14].familyName;
+    NSMutableCharacterSet *trimmingSet = [[NSCharacterSet whitespaceCharacterSet] mutableCopy];
+    [trimmingSet addCharactersInString:@"\"'"];
+    familyTrimmingSet = trimmingSet;
+    systemFontCache = [NSCache new];
+  });
+
+  BOOL enableFontFamilyCascade = fontFaceContext.enableTextFontFamilyCascade &&
+                                 [LynxEnv.sharedInstance enableTextFontFamilyCascade];
+  NSArray<NSString *> *families = [fontFamilyName componentsSeparatedByString:@","];
+  LynxInnerFontInfo info = {.isSystemFont = families.count == 0,
+                            .isBold = fontWeight > UIFontWeightMedium,
+                            .isItalic = fontStyle != LynxFontStyleNormal};
+  UIFont *font = nil;
+  NSMutableArray<UIFont *> *fonts = nil;
+  for (NSString *family in families) {
+    NSString *name = [family stringByTrimmingCharactersInSet:familyTrimmingSet];
+    if (!name.length) continue;
+    LynxInnerFontInfo candidateInfo = info;
+    candidateInfo.isSystemFont = [name isEqualToString:defaultFontFamilyName];
+    UIFont *candidate = [self generateUIFontWithSize:fontSize
+                                              weight:fontWeight
+                                               style:fontStyle
+                                      fontFamilyName:name
+                                     fontFaceContext:fontFaceContext
+                                    fontFaceObserver:observer
+                                     didRequestAsync:didRequestAsync
+                                            fontInfo:&candidateInfo];
+    if (!candidate) continue;
+    candidate = [self fontByApplyingTraits:candidateInfo toFont:candidate];
+    if (!font) {
+      font = candidate;
+      info.isSystemFont = candidateInfo.isSystemFont;
+      if (!enableFontFamilyCascade) break;
+    } else {
+      if (!fonts) fonts = [NSMutableArray arrayWithObject:font];
+      [fonts addObject:candidate];
+    }
+  }
+
+  // If font family is default font or font still not find with given name, we should generate a
+  // system font
+  if (font == nil) {
+    // System font
+    NSString *cacheKey = [[NSString alloc] initWithFormat:@"%.1f/%.2f", fontSize, fontWeight];
+    font = [systemFontCache objectForKey:cacheKey];
+    if (!font) {
+      if (@available(iOS 8.2, *)) {
+        font = [UIFont systemFontOfSize:fontSize weight:fontWeight];
+      } else if (fontWeight >= UIFontWeightBold) {
+        font = [UIFont boldSystemFontOfSize:fontSize];
+      } else if (fontWeight >= UIFontWeightMedium) {
+        font = [UIFont fontWithName:@"HelveticaNeue-Medium" size:fontSize];
+      } else if (fontWeight <= UIFontWeightLight) {
+        font = [UIFont fontWithName:@"HelveticaNeue-Light" size:fontSize];
+      } else {
+        font = [UIFont systemFontOfSize:fontSize];
+      }
+
+      [systemFontCache setObject:font forKey:cacheKey];
+    }
+
+    // System font have api to handle bold
+    info.isFontWeightBoldMatched = YES;
+    font = [self fontByApplyingTraits:info toFont:font];
+  } else if (fonts) {
+    font = [self fontWithCascade:fonts];
   }
 
   if (!info.isSystemFont && [LynxEnv.sharedInstance enableTextFontCascadeOpt]) {
@@ -1149,6 +1220,18 @@ static NSUInteger const kLynxCascadeFontCacheCountLimit = 128;
         [self getFontVariationAttribute:fontVariationSettings
                       fontOpticalSizing:fontOpticalSizing
                                fontSize:baseFont.pointSize];
+  }
+
+  NSString *cascadeKey = (__bridge NSString *)kCTFontCascadeListAttribute;
+  NSArray<UIFontDescriptor *> *cascade = [baseFont.fontDescriptor objectForKey:cascadeKey];
+  NSUInteger count =
+      [[cascade.firstObject objectForKey:kLynxExplicitFallbackCount] unsignedIntegerValue];
+  if (count && count <= cascade.count) {
+    NSMutableArray *styled = [cascade mutableCopy];
+    for (NSUInteger i = 0; i < count; ++i) {
+      styled[i] = [cascade[i] fontDescriptorByAddingAttributes:fontAttributes];
+    }
+    fontAttributes[cascadeKey] = styled;
   }
 
   // Keep the original system font descriptor, traits and fallback cascade.
