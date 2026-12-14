@@ -1382,6 +1382,17 @@ void BaseView::SetFilter(const clay::Value::Array& array) {
         }
         break;
       }
+      case ClayFilterType::kBrightness:
+        render_object()->AppendBrightness(std::max(0.f, amount));
+        break;
+      case ClayFilterType::kContrast:
+        render_object()->AppendContrast(std::max(0.f, amount));
+        break;
+      case ClayFilterType::kSaturate:
+        if (amount >= 0.f) {
+          render_object()->AppendSaturate(amount);
+        }
+        break;
       case ClayFilterType::kNone: {
         break;
       }
