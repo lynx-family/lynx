@@ -127,8 +127,11 @@ void ReplayInheritedStyleSideEffects(Element* element,
   }
 }
 
-bool HasPseudoRulesInStyleSheets(CSSFragment* fragment) {
-  return fragment && fragment->HasPseudoRules();
+bool HasPseudoRules(CSSFragment* containing, CSSFragment* host_fragment) {
+  if (host_fragment && host_fragment->HasPseudoRules()) return true;
+  if (!containing) return false;
+  return containing->enable_css_selector() ? containing->HasPseudoRules()
+                                           : !containing->pseudo_map().empty();
 }
 
 void ApplyComputedStyleValue(Element* element,
@@ -205,6 +208,8 @@ thread_local StyleResolver::MatchedVector<const StyleMap*>
     StyleResolver::matched_style_map;
 thread_local StyleResolver::MatchedVector<const StyleMap*>
     StyleResolver::matched_important_style_map;
+thread_local StyleResolver::MatchedVector<const StyleMap*>
+    StyleResolver::matched_host_important_style_map;
 thread_local StyleResolver::MatchedVector<const CSSVariableMap*>
     StyleResolver::matched_variable_map;
 
@@ -538,14 +543,8 @@ void StyleResolver::ResolveStyle(StyleMap& result, CSSFragment* fragment,
 
   StyleMap important_result;
 
-  // Find the selectors that the current `Element` can match.
-  if (fragment != nullptr) {
-    if (fragment->enable_css_selector()) {
-      GetCSSStyleNew(element_->data_model(), fragment);
-    } else {
-      GetCSSStyleForFiber(element_, fragment);
-    }
-  }
+  CollectRulesFromScopes(element_->data_model(), fragment,
+                         element_->GetHostRuleFragment());
 
   DidCollectMatchedRules(element_->data_model(), result, important_result,
                          changed_css_vars, element_->CountInlineStyles());
@@ -557,10 +556,14 @@ void StyleResolver::ResolveStyle(StyleMap& result, CSSFragment* fragment,
   // styles. We need to re-resolve CSS variables if they are present in inline
   // styles.
   StyleMap important_inline_styles;
-  if (element_->MergeInlineStyles(result, important_inline_styles)) {
-    HandleCSSVariables(result);
-    HandleCSSVariables(important_inline_styles);
+  bool handle_inline_vars =
+      element_->MergeInlineStyles(result, important_inline_styles);
+  if (handle_inline_vars) HandleCSSVariables(result);
+  if (!matched_host_important_style_map.empty()) {
+    MergeHostImportantStyles(important_inline_styles);
+    handle_inline_vars = true;
   }
+  if (handle_inline_vars) HandleCSSVariables(important_inline_styles);
   if (!important_inline_styles.empty()) {
     important_result.merge(important_inline_styles);
   }
@@ -572,9 +575,7 @@ void StyleResolver::ResolveStyle(StyleMap& result, CSSFragment* fragment,
 void StyleResolver::HandlePseudoElement(CSSFragment* fragment) {
   Element* element_ = element();
   if (!element_->pseudo_elements_.has_value() &&
-      (!fragment ||
-       (fragment->enable_css_selector() ? !HasPseudoRulesInStyleSheets(fragment)
-                                        : fragment->pseudo_map().empty()))) {
+      !HasPseudoRules(fragment, element()->GetHostRuleFragment())) {
     return;
   }
   if (element_->HasTextSelection() && !element_->is_inline_element()) {
@@ -598,9 +599,7 @@ struct PseudoElementDescriptor {
 void StyleResolver::ResolvePseudoElementsForNewPipeline(CSSFragment* fragment) {
   Element* current_element = element();
   if (!current_element->pseudo_elements_.has_value() &&
-      (!fragment ||
-       (fragment->enable_css_selector() ? !HasPseudoRulesInStyleSheets(fragment)
-                                        : fragment->pseudo_map().empty()))) {
+      !HasPseudoRules(fragment, element()->GetHostRuleFragment())) {
     return;
   }
 
@@ -628,15 +627,20 @@ void StyleResolver::ResolvePseudoElement(PseudoState pseudo_state,
                                          const char* pseudo_selector) {
   StyleMap result;
   StyleMap important_result;
-  if (fragment && fragment->enable_css_selector()) {
+  auto* host_fragment = element->GetHostRuleFragment();
+  bool use_ng = fragment && fragment->enable_css_selector();
+  if (use_ng || host_fragment) {
     AttributeHolder attribute_holder;
     attribute_holder.AddPseudoState(pseudo_state);
     attribute_holder.SetPseudoElementOwner(element->data_model());
-    GetCSSStyleNew(&attribute_holder, fragment);
+    CollectRulesFromScopes(&attribute_holder, use_ng ? fragment : nullptr,
+                           host_fragment);
     // A pseudo match must not replace the originating element's variable map;
     // its children (including shadow children) still inherit from that element.
     DidCollectMatchedRules(&attribute_holder, result, important_result);
-  } else if (fragment) {
+    MergeHostImportantStyles(important_result);
+  }
+  if (fragment && !use_ng) {
     ParsePseudoCSSTokensForFiber(element, fragment, pseudo_selector, result);
     // Note: old pseudo token path doesn't have important_attributes_ yet.
   }
@@ -786,6 +790,11 @@ void StyleResolver::MergeHigherPriorityImportantCSSStyle(
   matched_important_style_map.emplace_back(&matched);
 }
 
+void StyleResolver::MergeHostImportantStyles(StyleMap& result) {
+  for (auto* map : matched_host_important_style_map) result.merge(*map);
+  matched_host_important_style_map.clear();
+}
+
 void StyleResolver::MergeToken(CSSParseToken* token) {
   if (!token) {
     return;
@@ -836,15 +845,20 @@ StyleResolver::MatchedVector<css::MatchedRule> StyleResolver::GetCSSMatchedRule(
       MatchedVector<css::MatchedRule>* matched_rules;
       const css::MediaQueryEvaluator* media_query_evaluator;
       const css::SupportsEvaluator* supports_evaluator;
+      css::StyleNode* scope_host;
     };
-    Ctx ctx{node, &level, &matched_rules, media_query_evaluator,
-            supports_evaluator};
+    Ctx ctx{node,
+            &level,
+            &matched_rules,
+            media_query_evaluator,
+            supports_evaluator,
+            style_sheet->SelectorScopeHost()};
     style_sheet->ForEachRuleSet(
         [](css::RuleSet* rule_set, void* cb_data) {
           auto* c = static_cast<Ctx*>(cb_data);
           rule_set->MatchStyles(c->node, *c->level, *c->matched_rules,
-                                c->media_query_evaluator,
-                                c->supports_evaluator);
+                                c->media_query_evaluator, c->supports_evaluator,
+                                c->scope_host);
         },
         &ctx);
 
@@ -1786,13 +1800,31 @@ void StyleResolver::CollectMatchedRules(CSSFragment* style_sheet) {
   // fully applied.
   matched_style_map.clear();
   matched_important_style_map.clear();
+  matched_host_important_style_map.clear();
   matched_variable_map.clear();
 
-  if (style_sheet) {
-    if (style_sheet->enable_css_selector()) {
-      GetCSSStyleNew(current_element->data_model(), style_sheet);
+  CollectRulesFromScopes(current_element->data_model(), style_sheet,
+                         current_element->GetHostRuleFragment());
+}
+
+void StyleResolver::CollectRulesFromScopes(AttributeHolder* node,
+                                           CSSFragment* containing,
+                                           CSSFragment* host_fragment) {
+  // Encapsulation order precedes specificity and layers. Host declarations
+  // come first for normal properties, but after even inline !important for
+  // important properties. Each scope sorts its own rules independently.
+  if (host_fragment) {
+    GetCSSStyleNew(node, host_fragment);
+    for (auto* map : matched_important_style_map) {
+      matched_host_important_style_map.push_back(map);
+    }
+    matched_important_style_map.clear();
+  }
+  if (containing) {
+    if (containing->enable_css_selector()) {
+      GetCSSStyleNew(node, containing);
     } else {
-      GetCSSStyleForFiber(current_element, style_sheet);
+      GetCSSStyleForFiber(element(), containing);
     }
   }
 }
@@ -1937,34 +1969,36 @@ void StyleResolver::CollectInlineSpecifiedStyles(
   const auto& raw_inline_styles =
       important ? current_element->GetCurrentRawImportantInlineStyles()
                 : current_element->GetCurrentRawInlineStyles();
-  if (!raw_inline_styles || raw_inline_styles->empty()) {
-    return;
-  }
-
-  const auto& configs = manager()->GetCSSParserConfigs();
-  const bool css_inline_enabled =
-      current_element->IsCSSInlineVariablesEnabled();
-  StyleMap inline_parsed_styles;
-  inline_parsed_styles.reserve(raw_inline_styles->size());
-  for (const auto& [key, value] : *raw_inline_styles) {
-    if (css_inline_enabled) {
-      base::String style_str = value.String();
-      CSSStringParser parser{style_str.c_str(),
-                             static_cast<uint32_t>(style_str.length()),
-                             configs};
-      CSSValue css_value = parser.ParseVariable();
-      if (parser.HasMetVarToken()) {
-        inline_parsed_styles.insert_or_assign(key, std::move(css_value));
-        continue;
+  if (raw_inline_styles && !raw_inline_styles->empty()) {
+    const auto& configs = manager()->GetCSSParserConfigs();
+    const bool css_inline_enabled =
+        current_element->IsCSSInlineVariablesEnabled();
+    StyleMap inline_parsed_styles;
+    inline_parsed_styles.reserve(raw_inline_styles->size());
+    for (const auto& [key, value] : *raw_inline_styles) {
+      if (css_inline_enabled) {
+        base::String style_str = value.String();
+        CSSStringParser parser{style_str.c_str(),
+                               static_cast<uint32_t>(style_str.length()),
+                               configs};
+        CSSValue css_value = parser.ParseVariable();
+        if (parser.HasMetVarToken()) {
+          inline_parsed_styles.insert_or_assign(key, std::move(css_value));
+          continue;
+        }
       }
+
+      UnitHandler::Process(key, value, inline_parsed_styles, configs);
     }
 
-    UnitHandler::Process(key, value, inline_parsed_styles, configs);
+    for (const auto& [key, value] : inline_parsed_styles) {
+      InsertStyleWithLogicalPropertyResolved(current_element, new_style, key,
+                                             value, result);
+    }
   }
-
-  for (const auto& [key, value] : inline_parsed_styles) {
-    InsertStyleWithLogicalPropertyResolved(current_element, new_style, key,
-                                           value, result);
+  if (important && !matched_host_important_style_map.empty()) {
+    CollectMatchedSpecifiedStyles(new_style, result, result.size(),
+                                  matched_host_important_style_map);
   }
 }
 
@@ -2104,7 +2138,8 @@ void StyleResolver::ApplyCascadingAffectingProperties(
   auto* current_element = element();
   const bool has_matched_rules = !matched_style_map.empty() ||
                                  !matched_variable_map.empty() ||
-                                 !matched_important_style_map.empty();
+                                 !matched_important_style_map.empty() ||
+                                 !matched_host_important_style_map.empty();
   const auto& important_inline_styles =
       current_element->GetCurrentRawImportantInlineStyles();
   const bool has_reanalyzable_inputs =
@@ -2136,6 +2171,7 @@ void StyleResolver::ApplyCascadingAffectingProperties(
   if (has_matched_rules) {
     matched_style_map.clear();
     matched_important_style_map.clear();
+    matched_host_important_style_map.clear();
     matched_variable_map.clear();
   }
 }
