@@ -824,7 +824,11 @@ TEST_F(DevToolMediatorTest, BoxModelDomCommandsRunOnTASMThreadCase) {
   devtool_mediator_->GetDocumentWithBoxModel(message_sender_, message);
   devtool_mediator_->DOM_GetBoxModel(message_sender_, message);
   devtool_mediator_->GetComputedStyleForNode(message_sender_, message);
-  tasm_thread_->Join();
+  // The commands themselves run on the TASM thread, but box-model responses
+  // are delivered on the devtool thread. Drain both runners before reading the
+  // shared MockReceiver, otherwise the read can race the pending response.
+  FlushTasmTasks();
+  FlushDevToolTasks();
 
   Json::Value res;
   Json::Reader reader;
