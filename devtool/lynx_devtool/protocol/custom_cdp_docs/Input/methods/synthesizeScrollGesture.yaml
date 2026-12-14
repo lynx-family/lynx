@@ -2,10 +2,10 @@ summary: Synthesizes a single-pointer touch scroll in the native window containi
 parameters:
   - name: x
     type: number
-    description: Finite horizontal logical coordinate of the starting point relative to the left edge of the native window.
+    description: Finite horizontal coordinate of the starting point in the same space as Input.emulateTouchFromMouseEvent.
   - name: y
     type: number
-    description: Finite vertical logical coordinate of the starting point relative to the top edge of the native window.
+    description: Finite vertical coordinate of the starting point in the same space as Input.emulateTouchFromMouseEvent.
   - name: xDistance
     type: number
     optional: true
@@ -20,12 +20,12 @@ parameters:
     type: number
     optional: true
     default: 0
-    description: Additional reverse horizontal displacement after the main movement. The final finger coordinate is x plus xDistance minus xOverscroll.
+    description: Additional reverse horizontal displacement after the main movement. The final finger coordinate is the converted start x plus xDistance minus xOverscroll.
   - name: yOverscroll
     type: number
     optional: true
     default: 0
-    description: Additional reverse vertical displacement after the main movement. The final finger coordinate is y plus yDistance minus yOverscroll.
+    description: Additional reverse vertical displacement after the main movement. The final finger coordinate is the converted start y plus yDistance minus yOverscroll.
   - name: preventFling
     type: boolean
     optional: true
@@ -63,7 +63,7 @@ parameters:
 returns: []
 events: []
 notes:
-  - Coordinates are window-local logical coordinates, consistent with Lynx tap and pinch synthesis. Android converts them to native pixels using the window density before dispatching MotionEvents through the window root.
+  - Lynx interprets the starting point using the same mode, origin, and units as Input.emulateTouchFromMouseEvent, as with tap and pinch. The conversion does not change the distances, overscroll, or speed, which remain in logical units.
   - The target must advertise touch support and at least one touch point. Requesting mouse or resolving default to a non-touch source returns a CDP server error.
   - The LynxView must be attached to a valid native window and the entire pointer path must remain inside that window. A native overlay may receive the events.
   - Distances must be finite numbers. Both axes move together at the requested path speed, followed by the reverse overscroll segment while the finger remains down.

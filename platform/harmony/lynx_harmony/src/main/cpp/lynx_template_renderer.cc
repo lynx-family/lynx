@@ -55,6 +55,7 @@
 #include "platform/harmony/lynx_harmony/src/main/cpp/lynx_white_board_harmony.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/text/emoji_resource_manager.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/ui_new_image.h"
+#include "platform/harmony/lynx_harmony/src/main/cpp/ui/ui_root.h"
 #include "platform/harmony/lynx_jsvm_initializer/src/main/cpp/jsvm_initializer.h"
 
 #if ENABLE_TESTBENCH_REPLAY
@@ -2760,6 +2761,39 @@ std::string LynxTemplateRenderer::GetActualScreenshotMode() {
   }
   return static_cast<tasm::harmony::UIDelegateHarmony*>(ui_delegate_)
       ->GetActualScreenshotMode();
+}
+
+bool LynxTemplateRenderer::ConvertLegacyTouchPoint(double& x, double& y) {
+  if (!ui_delegate_) {
+    return false;
+  }
+  if (!is_host_renderer_) {
+    // Custom renderers do not use the ArkUI legacy touch path.
+    return true;
+  }
+  // Legacy Harmony touch takes physical pixels. The synthetic window target
+  // uses logical coordinates with the display density supplied by LynxEnv.
+  const double density = GetScreenScaleFactor();
+  if (!std::isfinite(density) || density <= 0.) {
+    return false;
+  }
+  if (GetActualScreenshotMode() != "fullscreen") {
+    auto context = GetHarmonyLynxContext();
+    auto* root = context ? context->Root() : nullptr;
+    float offset[2];
+    if (!root || !root->IsAttachedToViewTree() ||
+        !root->GetOffsetToWindow(offset)) {
+      return false;
+    }
+    // GetOffsetToWindow() is in layout units. Add its physical pixel offset
+    // before normalizing x/y to the synthetic target's logical units.
+    const double layout_density = context->ScaledDensity();
+    x += offset[0] * layout_density;
+    y += offset[1] * layout_density;
+  }
+  x /= density;
+  y /= density;
+  return true;
 }
 
 std::vector<float> LynxTemplateRenderer::GetRectToWindow() {

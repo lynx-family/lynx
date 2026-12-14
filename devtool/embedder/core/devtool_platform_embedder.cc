@@ -75,6 +75,11 @@ class DevtoolPlatformImpl : public lynx::devtool::DevToolPlatformFacade {
     return embedder->EmulateTouch(input);
   }
 
+  bool ConvertLegacyTouchPoint(double& x, double& y) override {
+    auto embedder = weak_embedder_.lock();
+    return embedder && embedder->ConvertLegacyTouchPoint(x, y);
+  }
+
   void EmulateMouse(std::shared_ptr<lynx::devtool::MouseEvent> input) override {
     auto embedder = weak_embedder_.lock();
     CHECK_NULL_AND_LOG_RETURN(embedder, "embedder is null");
@@ -379,6 +384,10 @@ bool DevtoolPlatformEmbedder::EmulateTouch(
                        input->delta_x_, input->delta_y_, input->modifiers_,
                        input->click_count_);
   return true;
+}
+
+bool DevtoolPlatformEmbedder::ConvertLegacyTouchPoint(double& x, double& y) {
+  return proxy_ && proxy_->ConvertLegacyTouchPoint(x, y);
 }
 
 void DevtoolPlatformEmbedder::EmulateMouse(

@@ -62,6 +62,31 @@ public class PointerEventDispatcher {
     mLynxView.clear();
   }
 
+  /** Maps a point from legacy touch coordinates to window-root logical coordinates. */
+  public double[] convertLegacyTouchPoint(
+      double x, double y, float inputDensity, boolean fullscreen) {
+    LynxView lynxView = mLynxView.get();
+    WindowTarget target = lynxView == null ? null : resolveWindowTarget(lynxView);
+    if (target == null || !isFinite(inputDensity) || inputDensity <= 0.f) {
+      return null;
+    }
+    float targetDensity = resolveDensity(lynxView);
+    if (!isFinite(targetDensity)) {
+      return null;
+    }
+
+    int[] rootLocation = new int[2];
+    target.root.getLocationOnScreen(rootLocation);
+    int[] viewLocation = new int[2];
+    if (!fullscreen) {
+      lynxView.getLocationOnScreen(viewLocation);
+    }
+    // Legacy touch uses screen coordinates in fullscreen and LynxView-local
+    // coordinates otherwise. Injection always goes through the window root.
+    return new double[] {(x * inputDensity + viewLocation[0] - rootLocation[0]) / targetDensity,
+        (y * inputDensity + viewLocation[1] - rootLocation[1]) / targetDensity};
+  }
+
   // Scroll injection is reserved for future support. DevToolPlatformAndroidDelegate still accepts
   // deltaX/deltaY from native, but this dispatcher only forwards touch pointer sequences for now.
   public boolean injectPointerEvent(int type, int[] pointerIds, float[] xs, float[] ys,
