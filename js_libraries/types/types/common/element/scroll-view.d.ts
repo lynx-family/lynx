@@ -252,12 +252,17 @@ export interface ScrollViewScrollToMethod extends BaseMethod {
  * @iOS 2.18
  * @Harmony 3.5
  * @Web
+ * @ClayAndroid 4.4
+ * @ClayIOS 4.4
+ * @ClayMacOS 4.4
+ * @ClayWindows 4.4
+ * @ClayHarmony 4.4
  */
 export interface ScrollViewScrollByMethod extends BaseMethod {
   method: 'scrollBy';
   params: {
     /**
-     * Offset to scroll
+     * Offset to scroll, in PX
      */
     offset?: number;
   };
