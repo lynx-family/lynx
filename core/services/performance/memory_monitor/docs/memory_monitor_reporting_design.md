@@ -217,9 +217,11 @@ Missed periodic deadlines are skipped, not replayed after suspension. Monitoring
 that starts after process launch cannot reconstruct earlier samples. Crashes or
 forced termination may prevent a final event.
 
-Connecting DevTool, or starting a Perfetto trace with memory tracing enabled,
-forces collection for the current process and writes a marker in the application's
-data directory. This directory comes from LynxBase and does not require Trace:
+`GlobalMemoryMonitor` subscribes to DevTool connections and memory-trace starts
+when constructed. Receiving either notification forces collection for the
+current process and writes a marker in the application's data directory.
+Notifications sent before registration are not replayed.
+This directory comes from LynxBase and does not require Trace:
 Android and Harmony use `filesDir`, and iOS uses Documents. Desktop platforms
 create a `lynx` subdirectory in the current user's application data directory:
 Application Support on macOS, Local AppData on Windows, and `XDG_DATA_HOME`
@@ -711,8 +713,9 @@ represented by Unknown bytes.
 With Perfetto tracing enabled, `TraceConfig::enable_memory_trace` includes
 automatic QuickJS page-slot snapshots and forced GC by default. Automatic
 snapshots require an enabled `MemoryMonitor`, slot tracking, and engine slot
-snapshot support. DevTool connection force-enables `MemoryMonitor`; starting
-Trace does not enable monitoring or slot tracking by itself. The VM lazily
+snapshot support. Connecting DevTool or starting a memory trace force-enables
+`MemoryMonitor`. An ordinary trace does not. VMs created without slot tracking
+cannot gain it retroactively. The VM lazily
 creates a dedicated snapshot context on its owner thread, reuses it across
 capture batches, and releases it before freeing the runtime. Its allocations
 are charged to the Common slot. Capture does not require a surviving page
