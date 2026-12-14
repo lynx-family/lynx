@@ -21,7 +21,7 @@
 #import "LynxUI+Private.h"
 #import "LynxUIContext+Internal.h"
 #import "LynxUIUnitTestUtils.h"
-#import "platform/darwin/ios/lynx/animation/LynxUIKitTranslationAnimation+Private.h"
+#import "platform/darwin/ios/lynx/animation/LynxUIKitAnimation+Private.h"
 
 @implementation LynxUI (Test)
 - (UIView *)createView {
