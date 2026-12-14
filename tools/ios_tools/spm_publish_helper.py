@@ -32,6 +32,7 @@ IOS_DEPLOYMENT_TARGET = "12.0"
 MANIFEST_SCHEMA_VERSION = 1
 PACKAGE_SUPPORT_TARGET = "LynxPackageSupport"
 RESOLVED_SPECS_FILE = "ResolvedPodspecs.json"
+LYNX_SPECS_SOURCE = "https://github.com/lynx-family/Specs.git"
 VERSION_PATTERN = re.compile(
     r"^[0-9]+\.[0-9]+\.[0-9]+(?:-(?:alpha|rc)\.[0-9]+)?$"
 )
@@ -289,6 +290,7 @@ def create_host_project(work_dir):
 def create_podfile(work_dir, repo_root, component_specs):
     lines = [
         "require 'json'",
+        f"source '{LYNX_SPECS_SOURCE}'",
         "source 'https://cdn.cocoapods.org/'",
         f"platform :ios, '{IOS_DEPLOYMENT_TARGET}'",
         "use_frameworks! :linkage => :static",
