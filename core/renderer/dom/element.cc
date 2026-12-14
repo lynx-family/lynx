@@ -3076,8 +3076,7 @@ void Element::HandleGlobalEvent(fml::RefPtr<event::Event> event) {
       auto* native_context_proxy =
           delegate->GetContextProxy(runtime::ContextProxy::Type::kNative);
       if (native_context_proxy != nullptr &&
-          native_context_proxy->HasEventListener(
-              runtime::kMessageEventTypeGlobalEvent)) {
+          native_context_proxy->HasEventListener(event->type())) {
         auto native_context_args = lepus::CArray::Create();
         native_context_args->emplace_back(event->type());
         auto native_context_params = lepus::CArray::Create();
@@ -3085,8 +3084,7 @@ void Element::HandleGlobalEvent(fml::RefPtr<event::Event> event) {
             lepus_value::ShallowCopy(event->detail()));
         native_context_args->emplace_back(std::move(native_context_params));
         auto native_context_event = fml::MakeRefCounted<runtime::MessageEvent>(
-            runtime::kMessageEventTypeGlobalEvent,
-            runtime::ContextProxy::Type::kNative,
+            event->type(), runtime::ContextProxy::Type::kNative,
             runtime::ContextProxy::Type::kCoreContext,
             std::make_unique<pub::ValueImplLepus>(
                 lepus::Value(std::move(native_context_args))));

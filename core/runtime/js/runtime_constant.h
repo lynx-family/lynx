@@ -78,7 +78,6 @@ constexpr const char kMessageEventUnSubscribeSessionStorage[] =
 constexpr const char kMessageEventTypeOnBTSConsoleEvent[] =
     "__OnBTSConsoleEvent";
 constexpr const char kMessageEventTypeDestroyLifetime[] = "__DestroyLifetime";
-constexpr const char kMessageEventTypeGlobalEvent[] = "__GlobalEvent";
 constexpr const char kMessageEventTypeRenderPage[] = "__RenderPage";
 constexpr const char kMessageEventTypeUpdatePage[] = "__UpdatePage";
 constexpr const char kMessageEventTypeUpdateGlobalProps[] =

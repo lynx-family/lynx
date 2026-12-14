@@ -2872,15 +2872,6 @@ export enum MemoryPressureLevel {
 
 interface LynxMessageEvents {
   // from native context
-  __GlobalEvent: {
-    data: [
-      // name
-      string,
-      // params
-      any,
-    ];
-    origin: 'NATIVE';
-  };
   __DestroyLifetime: {
     data: [
       // appGUID

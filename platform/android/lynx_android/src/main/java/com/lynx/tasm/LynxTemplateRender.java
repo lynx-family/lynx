@@ -1321,24 +1321,21 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
   }
 
   public void sendGlobalEvent(String name, JavaOnlyArray params) {
-    // Keep the direct MTS route exclusive with the legacy event bus in LynxView.
-    if (!shouldSendEventToMainThread() && checkIfEnvPrepared() && mNativePtr != 0) {
-      ByteBuffer buffer = LepusBuffer.INSTANCE.encodeMessage(params);
-      nativeSendGlobalEventToMTS(
-          mNativePtr, mNativeLifecycle, name, buffer, buffer == null ? 0 : buffer.position());
-    }
+    boolean canSendNativeEvent = checkIfEnvPrepared() && mNativePtr != 0;
+    boolean sendToSSR = mSSRHelper != null && mSSRHelper.shouldSendEventToSSR();
+    ByteBuffer ssrBuffer = null;
     // When SSR hydrate status is pending、beginning or failed, a global event will
     // be sent to SSR
     // runtime to be consumed. But this global event will also be cached so that
     // when runtimeReady
     // it behaves as normal global event.
     JavaOnlyArray finalParams = params;
-    if (mSSRHelper != null && mSSRHelper.shouldSendEventToSSR()) {
+    if (sendToSSR) {
       // Send global event to SSR
-      if (checkIfEnvPrepared() && mNativePtr != 0) {
-        ByteBuffer buffer = LepusBuffer.INSTANCE.encodeMessage(params);
-        nativeSendSsrGlobalEvent(
-            mNativePtr, mNativeLifecycle, name, buffer, buffer == null ? 0 : buffer.position());
+      if (canSendNativeEvent) {
+        ssrBuffer = LepusBuffer.INSTANCE.encodeMessage(params);
+        nativeSendSsrGlobalEvent(mNativePtr, mNativeLifecycle, name, ssrBuffer,
+            ssrBuffer == null ? 0 : ssrBuffer.position());
       }
       // process params
       finalParams = mSSRHelper.processEventParams(params);
@@ -1352,6 +1349,16 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
         LLog.e(TAG, "sendGlobalEvent error, can't get GlobalEventEmitter in " + this.toString());
       }
     }
+
+    // Submit the BTS event before doing any work for the direct MTS route.
+    if (canSendNativeEvent && mNativePtr != 0 && !shouldSendEventToMainThread()
+        && nativeMayHaveMTSGlobalEventListener(mNativePtr, mNativeLifecycle, name)) {
+      // SSR already encoded the original parameters before adding its cache flag.
+      ByteBuffer buffer = sendToSSR ? ssrBuffer : LepusBuffer.INSTANCE.encodeMessage(params);
+      nativeSendGlobalEventToMTS(
+          mNativePtr, mNativeLifecycle, name, buffer, buffer == null ? 0 : buffer.position());
+    }
+
     context = mLynxContext;
     if (context != null && context.isEmbeddedModeOn()) {
       JavaOnlyMap args = new JavaOnlyMap();

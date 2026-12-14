@@ -1980,16 +1980,18 @@ napi_value LynxTemplateRenderer::SendGlobalEventToMTS(napi_env env,
   napi_value args[2] = {nullptr};
   napi_get_cb_info(env, info, &argc, args, &js_this, nullptr);
 
-  std::string name = base::NapiUtil::ConvertToShortString(env, args[0]);
-  auto params = base::NapiConvertHelper::ConvertToLepusValue(env, args[1]);
-
   LynxTemplateRenderer* obj = nullptr;
   napi_status status =
       napi_unwrap(env, js_this, reinterpret_cast<void**>(&obj));
   if (!CheckNapiUnwrapObject(status, obj, "SendGlobalEventToMTS failed")) {
     return nullptr;
   }
-  obj->shell_->SendGlobalEventToMTS(name, params);
+
+  std::string name = base::NapiUtil::ConvertToShortString(env, args[0]);
+  if (obj->shell_->MayHaveMTSGlobalEventListener(name)) {
+    obj->shell_->SendGlobalEventToMTS(
+        name, base::NapiConvertHelper::ConvertToLepusValue(env, args[1]));
+  }
   return nullptr;
 }
 
