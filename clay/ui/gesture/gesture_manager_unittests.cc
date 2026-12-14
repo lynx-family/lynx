@@ -102,6 +102,19 @@ class MultiRecognizerHitTestTarget : public MockHitTestTargetBase {
   std::list<std::unique_ptr<GestureRecognizer>> recognizers_;
 };
 
+class ConsumeSlideHitTestTarget : public MockHitTestTargetBase {
+ public:
+  explicit ConsumeSlideHitTestTarget(SlideDirection direction)
+      : direction_(direction) {}
+
+  SlideDirection GetConsumeSlideEventDirection() const override {
+    return direction_;
+  }
+
+ private:
+  SlideDirection direction_;
+};
+
 class TestArenaMember : public ArenaMember {
  public:
   fml::WeakPtr<ArenaMember> GetWeakPtr() { return weak_factory_.GetWeakPtr(); }
@@ -202,7 +215,9 @@ class ResponsiveTarget : public MockHitTestTargetBase {
  public:
   bool HasTapEvent() const override { return tap; }
   bool HasLongPressEvent() const override { return long_press; }
-  bool HasConsumeSlideEventAngles() const override { return slide; }
+  SlideDirection GetConsumeSlideEventDirection() const override {
+    return slide_direction;
+  }
   ScrollableDirection GetScrollableDirection() const override {
     return direction;
   }
@@ -210,7 +225,7 @@ class ResponsiveTarget : public MockHitTestTargetBase {
   ScrollableDirection direction = ScrollableDirection::kNone;
   bool tap = false;
   bool long_press = false;
-  bool slide = false;
+  SlideDirection slide_direction = SlideDirection::kNone;
 };
 
 TEST_F(GestureManagerTest, MoveUpdatesDirectionButRefreshRechecksStaticFlags) {
@@ -218,7 +233,7 @@ TEST_F(GestureManagerTest, MoveUpdatesDirectionButRefreshRechecksStaticFlags) {
   child.tap = true;
   child.direction = ScrollableDirection::kUpwards;
   parent.long_press = true;
-  parent.slide = true;
+  parent.slide_direction = SlideDirection::kLeft;
   parent.SetInterceptGesture(true);
   parent.direction = ScrollableDirection::kLeftwards;
   AddHitTestTarget(&child);
@@ -226,27 +241,30 @@ TEST_F(GestureManagerTest, MoveUpdatesDirectionButRefreshRechecksStaticFlags) {
   auto events = CreatePointer(ID(), PointerEvent::EventType::kDownEvent);
   gesture_manager()->HandlePointerEvents(root(), events);
   const auto& flags = gesture_manager()->GetHitTestResponsiveResult();
-  EXPECT_EQ(flags.scrollable_direction,
+  EXPECT_EQ(static_cast<ScrollableDirection>(flags.scrollable_direction),
             ScrollableDirection::kUpwards | ScrollableDirection::kLeftwards);
   EXPECT_TRUE(flags.tappable);
   EXPECT_TRUE(flags.should_block_native_event);
   EXPECT_TRUE(flags.has_longpress_event);
   EXPECT_TRUE(flags.has_consume_slide_event);
 
-  child.tap = parent.long_press = parent.slide = false;
+  child.tap = parent.long_press = false;
+  parent.slide_direction = SlideDirection::kNone;
   parent.SetInterceptGesture(false);
   child.direction = ScrollableDirection::kNone;
   parent.direction = ScrollableDirection::kRightwards;
   MovePointer(events.front(), {1, 0}, kFastMoveTime);
   gesture_manager()->HandlePointerEvents(root(), events);
-  EXPECT_EQ(flags.scrollable_direction, ScrollableDirection::kRightwards);
+  EXPECT_EQ(static_cast<ScrollableDirection>(flags.scrollable_direction),
+            ScrollableDirection::kRightwards);
   EXPECT_TRUE(flags.tappable);
   EXPECT_TRUE(flags.should_block_native_event);
   EXPECT_TRUE(flags.has_longpress_event);
   EXPECT_TRUE(flags.has_consume_slide_event);
 
   gesture_manager()->RefreshHitTestTargetResponsive();
-  EXPECT_EQ(flags.scrollable_direction, ScrollableDirection::kRightwards);
+  EXPECT_EQ(static_cast<ScrollableDirection>(flags.scrollable_direction),
+            ScrollableDirection::kRightwards);
   EXPECT_FALSE(flags.tappable);
   EXPECT_FALSE(flags.should_block_native_event);
   EXPECT_FALSE(flags.has_longpress_event);
@@ -505,6 +523,22 @@ TEST_F(GestureManagerTest, PointerDownAfterHitTestListenerRunsForRecognizer) {
 
   EXPECT_EQ(pointer_down_after_hit_test_count, 1);
   EXPECT_EQ(last_hit_test_size, 1u);
+}
+
+TEST_F(GestureManagerTest, AggregatesConsumeSlideEventDirections) {
+  auto horizontal_target =
+      std::make_unique<ConsumeSlideHitTestTarget>(SlideDirection::kHorizontal);
+  auto vertical_target =
+      std::make_unique<ConsumeSlideHitTestTarget>(SlideDirection::kVertical);
+  AddHitTestTarget(horizontal_target.get());
+  AddHitTestTarget(vertical_target.get());
+
+  auto pointers = CreatePointer(ID(), PointerEvent::EventType::kDownEvent);
+  gesture_manager()->HandlePointerEvents(root(), pointers);
+
+  const auto& result = gesture_manager()->GetHitTestResponsiveResult();
+  EXPECT_TRUE(result.has_consume_slide_event);
+  EXPECT_EQ(result.GetConsumeSlideEventDirection(), SlideDirection::kAll);
 }
 
 enum LongPressStatus : uint32_t {
