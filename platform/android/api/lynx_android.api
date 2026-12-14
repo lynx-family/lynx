@@ -4542,6 +4542,8 @@ public class abstract com::lynx::tasm::behavior::ui::LynxBaseUI : com.lynx.tasm.
   public void com.lynx.tasm.behavior.ui.LynxBaseUI.fetchAccessibilityTargets(ReadableMap params, Callback callback);
   public void com.lynx.tasm.behavior.ui.LynxBaseUI.innerText(ReadableMap params, Callback callback);
   public String com.lynx.tasm.behavior.ui.LynxBaseUI.getAccessibilityId();
+  public String com.lynx.tasm.behavior.ui.LynxBaseUI.getPlatformAccessibilityId();
+  public void com.lynx.tasm.behavior.ui.LynxBaseUI.setPlatformAccessibilityId(@Nullable String value);
   public String com.lynx.tasm.behavior.ui.LynxBaseUI.getAccessibilityStatus();
   public ArrayList< String > com.lynx.tasm.behavior.ui.LynxBaseUI.getAccessibilityActions();
   public ArrayList< String > com.lynx.tasm.behavior.ui.LynxBaseUI.getAccessibilityElementsA11y();
@@ -9696,6 +9698,7 @@ public class com::lynx::tasm::behavior::PropsConstants :  {
   public final String com.lynx.tasm.behavior.PropsConstants.ACCESSIBILITY_ENABLE_TAP ACCESSIBILITY_ENABLE_TAP;
   public final String com.lynx.tasm.behavior.PropsConstants.ACCESSIBILITY_ELEMENTS ACCESSIBILITY_ELEMENTS;
   public final String com.lynx.tasm.behavior.PropsConstants.ACCESSIBILITY_ID ACCESSIBILITY_ID;
+  public final String com.lynx.tasm.behavior.PropsConstants.PLATFORM_ACCESSIBILITY_ID PLATFORM_ACCESSIBILITY_ID;
   public final String com.lynx.tasm.behavior.PropsConstants.ACCESSIBILITY_ELEMENTS_A11Y ACCESSIBILITY_ELEMENTS_A11Y;
   public final String com.lynx.tasm.behavior.PropsConstants.ACCESSIBILITY_EXCLUSIVE_FOCUS ACCESSIBILITY_EXCLUSIVE_FOCUS;
   public final String com.lynx.tasm.behavior.PropsConstants.ACCESSIBILITY_ELEMENTS_HIDDEN ACCESSIBILITY_ELEMENTS_HIDDEN;

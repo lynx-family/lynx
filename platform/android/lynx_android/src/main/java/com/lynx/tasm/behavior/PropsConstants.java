@@ -118,6 +118,7 @@ public class PropsConstants {
   public static final String ACCESSIBILITY_ENABLE_TAP = "accessibility-enable-tap";
   public static final String ACCESSIBILITY_ELEMENTS = "accessibility-elements";
   public static final String ACCESSIBILITY_ID = "a11y-id";
+  public static final String PLATFORM_ACCESSIBILITY_ID = "accessibility-id";
   public static final String ACCESSIBILITY_ELEMENTS_A11Y = "accessibility-elements-a11y";
   public static final String ACCESSIBILITY_EXCLUSIVE_FOCUS = "accessibility-exclusive-focus";
   public static final String ACCESSIBILITY_ELEMENTS_HIDDEN = "accessibility-elements-hidden";

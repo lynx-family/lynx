@@ -25,11 +25,13 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.view.accessibility.AccessibilityEvent;
 import androidx.annotation.CallSuper;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.RestrictTo;
 import androidx.core.view.ViewCompat;
+import androidx.core.view.ViewParentCompat;
 import com.lynx.react.bridge.Callback;
 import com.lynx.react.bridge.Dynamic;
 import com.lynx.react.bridge.JavaOnlyMap;
@@ -378,6 +380,8 @@ public abstract class LynxBaseUI
   // default enable accessibility for each lynx node, sometimes front-end will disable it
   private String mAccessibilityLabel = "";
   private String mAccessibilityId = "";
+  private String mPlatformAccessibilityId;
+  private boolean mPlatformAccessibilityIdChanged;
   protected int mAccessibilityElementStatus = ACCESSIBILITY_ELEMENT_DEFAULT;
   protected boolean mAccessibilityEnableTap = false;
   protected boolean mAccessibilityKeepFocused = false;
@@ -930,6 +934,17 @@ public abstract class LynxBaseUI
     LynxAccessibilityWrapper wrapper = mContext.getLynxAccessibilityWrapper();
     if (wrapper != null) {
       wrapper.handleMutationStyleUpdate(this, props);
+    }
+    // Initial props may be parsed on a worker. Bind the final host and notify
+    // the attached hierarchy only during the UI-thread part of the update.
+    updatePlatformAccessibilityIdHost();
+    if (mPlatformAccessibilityIdChanged) {
+      mPlatformAccessibilityIdChanged = false;
+      View host = mContext.getUIBodyView();
+      if (host != null && host.getParent() != null) {
+        ViewParentCompat.notifySubtreeAccessibilityStateChanged(
+            host.getParent(), host, host, AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE);
+      }
     }
     if (props != null && !props.isEmpty()) {
       if (props.hasKey(PropsConstants.BACKGROUND_IMAGE) && mLynxBackground != null) {
@@ -2313,6 +2328,22 @@ public abstract class LynxBaseUI
 
   public String getAccessibilityId() {
     return mAccessibilityId;
+  }
+
+  void updatePlatformAccessibilityIdHost() {}
+
+  @Nullable
+  public String getPlatformAccessibilityId() {
+    return mPlatformAccessibilityId;
+  }
+
+  @LynxProp(name = PropsConstants.PLATFORM_ACCESSIBILITY_ID)
+  public void setPlatformAccessibilityId(@Nullable String value) {
+    String id = TextUtils.isEmpty(value) ? null : value;
+    if (!TextUtils.equals(mPlatformAccessibilityId, id)) {
+      mPlatformAccessibilityId = id;
+      mPlatformAccessibilityIdChanged = true;
+    }
   }
 
   public String getAccessibilityStatus() {

@@ -4,6 +4,10 @@
 
 - Add the `harmony-use-foreground-filter` boolean attribute for isolating CSS filters from the backdrop on HarmonyOS API 21 and later.
 
+## 4.6.7
+
+- Add `accessibility-id` to locate elements by a stable identifier in Android, iOS, and Harmony UI tests. The existing `ios-platform-accessibility-id` remains supported on iOS.
+
 ## 4.6.6
 
 - Remove the legacy `__GlobalEvent` message type. Main-thread listeners now subscribe by the actual global event name.

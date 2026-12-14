@@ -590,6 +590,7 @@ class LYNX_EXPORT UIBase : public std::enable_shared_from_this<UIBase>,
   void SetAccessibilityElementsHidden(const lepus::Value& value);
   void SetAccessibilityExclusiveFocus(const lepus::Value& value);
   void SetAccessibilityId(const lepus::Value& value);
+  void SetPlatformAccessibilityId(const lepus::Value& value);
   void SetCrossLanguageOption(const lepus::Value& value);
   static bool SetCrossLanguageAttributeAccess(ArkUI_NodeHandle node,
                                               bool enabled);
@@ -619,6 +620,11 @@ class LYNX_EXPORT UIBase : public std::enable_shared_from_this<UIBase>,
   uint32_t dirty_flags_{0};
   float requested_filter_amount_{0.f};
   std::string id_selector_;
+  struct PlatformAccessibilityId {
+    std::string value;
+    std::optional<std::string> original;
+  };
+  std::unique_ptr<PlatformAccessibilityId> platform_accessibility_id_;
   std::string react_ref_id_;
   bool is_component_{false};
   enum class FilterPresence : uint8_t { kRemoved, kNone, kValue };

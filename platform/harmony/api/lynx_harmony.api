@@ -1105,6 +1105,7 @@ export class UIOwner {
   constructor(ref: Object, create: Function, uiContext: UIContext, createNodeContent: Function, startFluencyTrace: Function, stopFluencyTrace: Function, getNodeType: (string) => number, postDrawEndTimingFrameCallback: Function, onAvoidKeyboardCallback: Function, onResourceLoaded: Function, createFrameHost: (nativeFrame: UIFrame, sign: number) => Object);
   attachPageRoot(content: NativeContent): void;
   getId(): string;
+  resolveComponentId(selector: string): string;
   destroy(id: string): void;
   requestLayout(): void;
   keyboardStatusChanged(height: number): void;

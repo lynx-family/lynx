@@ -303,6 +303,8 @@ export class UIOwner {
 
   getId(): string;
 
+  resolveComponentId(selector: string): string;
+
   destroy(id: string): void;
 
   requestLayout(): void;
