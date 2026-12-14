@@ -5,6 +5,7 @@
 #include "core/renderer/ui_wrapper/painting/ios/platform_animation_darwin.h"
 
 #import <Lynx/LynxAnimationInfo.h>
+#import <Lynx/LynxConverter+Transform.h>
 #import <Lynx/LynxKeyframeAnimator.h>
 #import <Lynx/LynxLog.h>
 #import <Lynx/LynxPlatformAnimation.h>
@@ -18,7 +19,7 @@
 #include <cmath>
 
 #include "gfx/animation/animation_timing.h"
-#import "platform/darwin/ios/lynx/animation/LynxUIKitTranslationAnimation+Private.h"
+#import "platform/darwin/ios/lynx/animation/LynxUIKitAnimation+Private.h"
 
 namespace lynx::tasm {
 namespace {
@@ -278,7 +279,7 @@ bool AnimatesTransform(CAAnimation* animation) {
   return false;
 }
 
-bool HasUIKitTranslationKeyframes(const gfx::PlatformAnimationCommand& command) {
+bool HasUIKitTransformKeyframes(LynxUI* ui, const gfx::PlatformAnimationCommand& command) {
   if (command.properties.empty()) {
     return command.type == gfx::PlatformAnimationCommandType::kUpdate && command.reuse_keyframes;
   }
@@ -288,6 +289,8 @@ bool HasUIKitTranslationKeyframes(const gfx::PlatformAnimationCommand& command) 
       property.keyframes.size() != 2) {
     return false;
   }
+  bool has_rotation = false;
+  bool has_non_uniform_scale = false;
   for (size_t index = 0; index < 2; ++index) {
     const auto& keyframe = property.keyframes[index];
     if (!keyframe || keyframe->IsEmpty() ||
@@ -299,11 +302,31 @@ bool HasUIKitTranslationKeyframes(const gfx::PlatformAnimationCommand& command) 
     if (!transform.HasResolvedValue()) {
       return false;
     }
+    bool rotated = false;
+    bool scaled = false;
     for (const auto& operation : transform.ResolvedValue().GetOperations()) {
       if (operation.type == gfx::TransformOperation::kIdentity) {
         continue;
       }
-      if (operation.type != gfx::TransformOperation::kTranslate ||
+      if (operation.type == gfx::TransformOperation::kScale) {
+        const auto& scale = operation.scale;
+        if (scaled || !std::isfinite(scale.x) || !std::isfinite(scale.y) || scale.x < 0 ||
+            scale.y < 0) {
+          return false;
+        }
+        scaled = true;
+        has_non_uniform_scale |= scale.x != scale.y;
+        continue;
+      }
+      if (operation.type == gfx::TransformOperation::kRotateZ) {
+        if (rotated || !std::isfinite(operation.rotate.degree)) {
+          return false;
+        }
+        rotated = true;
+        has_rotation = true;
+        continue;
+      }
+      if (rotated || scaled || operation.type != gfx::TransformOperation::kTranslate ||
           operation.translate.x.unit != gfx::LengthUnit::kNumber ||
           operation.translate.y.unit != gfx::LengthUnit::kNumber ||
           !std::isfinite(operation.translate.x.value) ||
@@ -312,10 +335,14 @@ bool HasUIKitTranslationKeyframes(const gfx::PlatformAnimationCommand& command) 
       }
     }
   }
-  return true;
+  // UIKit can introduce shear between non-uniformly scaled rotations.
+  // A legacy off-center pivot also requires a curved translation path.
+  return !has_rotation || (!has_non_uniform_scale &&
+                           (ui.enableNewTransformOrigin ||
+                            [LynxConverter isDefaultTransformOrigin:ui.transformOriginRaw]));
 }
 
-bool SupportsUIKitTranslationTiming(const gfx::TimingFunctionData& timing) {
+bool SupportsUIKitTiming(const gfx::TimingFunctionData& timing) {
   const auto is_unit_coordinate = [](float value) { return value >= 0 && value <= 1; };
   return timing.timing_func == gfx::TimingFunctionType::kLinear ||
          (timing.timing_func == gfx::TimingFunctionType::kCubicBezier &&
@@ -323,22 +350,22 @@ bool SupportsUIKitTranslationTiming(const gfx::TimingFunctionData& timing) {
           is_unit_coordinate(timing.x2) && is_unit_coordinate(timing.y2));
 }
 
-bool CanApplyUIKitTranslation(LynxUI* ui, const gfx::PlatformAnimationCommand& command) {
+bool CanApplyUIKitTransform(LynxUI* ui, const gfx::PlatformAnimationCommand& command) {
   const auto& timing = command.animation_data;
-  if (!ui || !command.playback || !HasUIKitTranslationKeyframes(command) || timing.duration <= 0 ||
-      timing.delay != 0 || timing.iteration_count != 1 ||
+  if (!ui || !command.playback || !HasUIKitTransformKeyframes(ui, command) ||
+      timing.duration <= 0 || timing.delay != 0 || timing.iteration_count != 1 ||
       timing.direction != gfx::AnimationDirectionType::kNormal ||
       (timing.fill_mode != gfx::AnimationFillModeType::kNone &&
        timing.fill_mode != gfx::AnimationFillModeType::kForwards) ||
-      !SupportsUIKitTranslationTiming(timing.timing_func) ||
-      [LynxKeyframeAnimator UIKitTranslationRejectionReasonForUI:ui]) {
+      !SupportsUIKitTiming(timing.timing_func) ||
+      [LynxKeyframeAnimator UIKitTransformRejectionReasonForUI:ui]) {
     return false;
   }
   LynxKeyframeManager* manager = ui.animationManager;
   if (command.type == gfx::PlatformAnimationCommandType::kUpdate) {
-    return [manager canApplyUIKitTranslation:command.animation_id isUpdate:YES];
+    return [manager canApplyUIKitTransform:command.animation_id isUpdate:YES];
   }
-  if (manager && ![manager canApplyUIKitTranslation:command.animation_id isUpdate:NO]) {
+  if (manager && ![manager canApplyUIKitTransform:command.animation_id isUpdate:NO]) {
     return false;
   }
   CALayer* layer = ui.view.layer;
@@ -350,10 +377,10 @@ bool CanApplyUIKitTranslation(LynxUI* ui, const gfx::PlatformAnimationCommand& c
   return true;
 }
 
-void RejectUIKitTranslation(LynxUI* ui, const gfx::PlatformAnimationCommand& command) {
-  LLogWarn(@"UIKit translation '%s' rejected: invalid animation or unavailable transform",
+void RejectUIKitAnimation(LynxUI* ui, const gfx::PlatformAnimationCommand& command) {
+  LLogWarn(@"UIKit transform '%s' rejected: invalid animation or unavailable transform",
            command.name.c_str());
-  [ui.animationManager cancelUIKitTranslation:command.animation_id];
+  [ui.animationManager cancelUIKitAnimation:command.animation_id];
   if (ClaimKeyframeCancelEvent(command) && ui) {
     // The logical effect can already have started before a native animator is installed.
     gfx::AnimationTimingInput timing;
@@ -496,12 +523,12 @@ void ApplyPlatformAnimationCommands(
     if (command.use_uikit) {
       if ((command.playback &&
            command.playback->event_state() == gfx::AnimationPlaybackState::EventState::kCanceled) ||
-          [ui.animationManager isStaleUIKitTranslation:command.animation_id
-                                            generation:command.generation]) {
+          [ui.animationManager isStaleUIKitAnimation:command.animation_id
+                                          generation:command.generation]) {
         continue;
       }
-      if (!CanApplyUIKitTranslation(ui, command)) {
-        RejectUIKitTranslation(ui, command);
+      if (!CanApplyUIKitTransform(ui, command)) {
+        RejectUIKitAnimation(ui, command);
         continue;
       }
     }
@@ -511,7 +538,7 @@ void ApplyPlatformAnimationCommands(
     LynxAnimationInfo* info = MakeAnimationInfo(command);
     if (info == nil || (command.properties.empty() && !command.reuse_keyframes)) {
       if (command.use_uikit) {
-        RejectUIKitTranslation(ui, command);
+        RejectUIKitAnimation(ui, command);
       }
       continue;
     }

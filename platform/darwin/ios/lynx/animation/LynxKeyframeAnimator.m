@@ -17,7 +17,7 @@
 #import <Lynx/LynxUIContext+Internal.h>
 #import <mach/mach_time.h>
 #import "LynxAnimationUtils+Private.h"
-#import "LynxUIKitTranslationAnimation+Private.h"
+#import "LynxUIKitAnimation+Private.h"
 
 static const CFTimeInterval kTimeNotInit = 0;
 static const double kAnimationIterationCountInfinite = 1E9;
@@ -69,10 +69,29 @@ static void GetTimingSlice(double first, double second, double begin, double end
   *slicedSecond = MAX(0, MIN(1, 1 - scale * CubicDerivativeThird(first, second, end)));
 }
 
-static BOOL IsFinitePlanarTranslation(CATransform3D transform) {
-  return isfinite(transform.m41) && isfinite(transform.m42) &&
-         CATransform3DEqualToTransform(
-             transform, CATransform3DMakeTranslation(transform.m41, transform.m42, 0));
+static BOOL IsFiniteAffineTransform(CATransform3D transform) {
+  return CATransform3DIsAffine(transform) && isfinite(transform.m11) && isfinite(transform.m12) &&
+         isfinite(transform.m21) && isfinite(transform.m22) && isfinite(transform.m41) &&
+         isfinite(transform.m42);
+}
+
+typedef struct {
+  CGFloat x, y, rotation, scaleX, scaleY;
+} UIKitTransform;
+
+static UIKitTransform TransformComponents(CATransform3D matrix, NSNumber* rotation) {
+  return (UIKitTransform){matrix.m41, matrix.m42,
+                          rotation ? rotation.doubleValue : atan2(matrix.m12, matrix.m11),
+                          hypot(matrix.m11, matrix.m12), hypot(matrix.m21, matrix.m22)};
+}
+
+static CGAffineTransform TransformAt(UIKitTransform from, UIKitTransform to, CGFloat value) {
+  CGAffineTransform transform = CGAffineTransformMakeTranslation(from.x + (to.x - from.x) * value,
+                                                                 from.y + (to.y - from.y) * value);
+  transform =
+      CGAffineTransformRotate(transform, from.rotation + (to.rotation - from.rotation) * value);
+  return CGAffineTransformScale(transform, from.scaleX + (to.scaleX - from.scaleX) * value,
+                                from.scaleY + (to.scaleY - from.scaleY) * value);
 }
 
 static BOOL HasTransformTransition(CALayer* layer) {
@@ -160,11 +179,11 @@ void LynxSendKeyframeCancelEvent(LynxUI* ui, NSString* name, NSTimeInterval elap
 - (void)sendEndEvent:(LynxAnimationInfo*)info finished:(BOOL)finished;
 - (void)apply:(LynxAnimationInfo*)info forceReapply:(BOOL)forceReapply;
 - (void)applyInstantAnimation:(LynxAnimationInfo*)info;
-- (void)stopUIKitTranslation __attribute__((objc_direct));
-- (void)scheduleUIKitTranslation __attribute__((objc_direct));
-- (void)applyUIKitTranslation __attribute__((objc_direct));
-- (BOOL)canContinueUIKitTranslation __attribute__((objc_direct));
-- (BOOL)isCurrentUIKitTranslation:(uint64_t)revision __attribute__((objc_direct));
+- (void)stopUIKitAnimation __attribute__((objc_direct));
+- (void)scheduleUIKitAnimation __attribute__((objc_direct));
+- (void)applyUIKitAnimation __attribute__((objc_direct));
+- (BOOL)canContinueUIKitTransform __attribute__((objc_direct));
+- (BOOL)isCurrentUIKitAnimation:(uint64_t)revision __attribute__((objc_direct));
 - (void)completeAnimation:(BOOL)finished __attribute__((objc_direct));
 + (nullable LynxKeyframeParsedData*)buildParsedTransformKeyframes:
                                         (NSArray<NSArray<LynxTransformRaw*>*>*)keyframes
@@ -185,10 +204,10 @@ void LynxSendKeyframeCancelEvent(LynxUI* ui, NSString* name, NSTimeInterval elap
   // Invalidates pending callbacks from instant and UIKit animations that may
   // still arrive after the same animator is stopped and restarted.
   uint64_t _instantAnimationRevision;
-  UIViewPropertyAnimator* _uikitTranslationAnimator;
-  NSTimer* _uikitTranslationTimer;
-  __weak UIView* _uikitTranslationView;
-  CGPoint _uikitTranslationPosition;
+  UIViewPropertyAnimator* _uikitAnimator;
+  NSTimer* _uikitAnimationTimer;
+  __weak UIView* _uikitAnimationView;
+  CGAffineTransform _uikitTransform;
 }
 
 static NSString* const kTransformStr = @"transform";
@@ -335,7 +354,7 @@ static const CATransform3D kEmptyCATransform3D = {0};
 }
 
 - (void)dealloc {
-  [self stopUIKitTranslation];
+  [self stopUIKitAnimation];
   [self stopObservingAnimation];
   if (_displayLink) {
     [_displayLink invalidate];
@@ -343,7 +362,7 @@ static const CATransform3D kEmptyCATransform3D = {0};
   }
 }
 
-+ (NSString*)UIKitTranslationRejectionReasonForUI:(LynxUI*)ui {
++ (NSString*)UIKitTransformRejectionReasonForUI:(LynxUI*)ui {
   UIView* view = ui.view;
   if (!view.window || !UIView.areAnimationsEnabled) {
     return @"the native view is off-window or UIKit animations are disabled";
@@ -353,7 +372,7 @@ static const CATransform3D kEmptyCATransform3D = {0};
       background.animationOptions != 0 || [LynxTransformRaw hasPercent:ui.transformRaw]) {
     return @"the native view requires separate transform or background layers";
   }
-  if (!IsFinitePlanarTranslation(view.layer.transform) ||
+  if (!IsFiniteAffineTransform(view.layer.transform) ||
       fabs([view.layer convertTime:1 fromLayer:nil] - [view.layer convertTime:0 fromLayer:nil] -
            1) > 1e-6) {
     return @"the native layer has a non-planar transform or a custom animation clock";
@@ -361,15 +380,15 @@ static const CATransform3D kEmptyCATransform3D = {0};
   return nil;
 }
 
-- (void)stopUIKitTranslation {
+- (void)stopUIKitAnimation {
   ++_instantAnimationRevision;
-  [_uikitTranslationTimer invalidate];
-  _uikitTranslationTimer = nil;
-  UIViewPropertyAnimator* animator = _uikitTranslationAnimator;
-  _uikitTranslationAnimator = nil;
+  [_uikitAnimationTimer invalidate];
+  _uikitAnimationTimer = nil;
+  UIViewPropertyAnimator* animator = _uikitAnimator;
+  _uikitAnimator = nil;
   if (animator.state == UIViewAnimatingStateActive) {
     // UIKit stop can commit the presentation value over the model transform.
-    CALayer* layer = _uikitTranslationView.layer;
+    CALayer* layer = _uikitAnimationView.layer;
     const CATransform3D modelTransform = layer ? layer.transform : CATransform3DIdentity;
     [animator stopAnimation:YES];
     if (layer) {
@@ -378,8 +397,8 @@ static const CATransform3D kEmptyCATransform3D = {0};
   }
 }
 
-- (void)cancelUIKitTranslation {
-  if (![self hasUIKitTranslation]) {
+- (void)cancelUIKitAnimation {
+  if (![self hasUIKitAnimation]) {
     return;
   }
   const BOOL restoreStyle = [self ownsUIKitTransform];
@@ -404,61 +423,62 @@ static const CATransform3D kEmptyCATransform3D = {0};
          _keyframeParsedData.keyframeValues[kTransformStr] != nil;
 }
 
-- (BOOL)hasUIKitTranslation {
+- (BOOL)hasUIKitAnimation {
   return _platformPlayback.useUIKit && _state != LynxKFAnimatorStateDestroy;
 }
 
 - (BOOL)ownsUIKitTransform {
-  UIView* view = _uikitTranslationView;
+  UIView* view = _uikitAnimationView;
   return view && view == _ui.view &&
-         CATransform3DEqualToTransform(
-             view.layer.transform, CATransform3DMakeTranslation(_uikitTranslationPosition.x,
-                                                                _uikitTranslationPosition.y, 0)) &&
+         CATransform3DEqualToTransform(view.layer.transform,
+                                       CATransform3DMakeAffineTransform(_uikitTransform)) &&
          !HasTransformTransition(view.layer);
 }
 
-- (BOOL)canContinueUIKitTranslation {
+- (BOOL)canContinueUIKitTransform {
   return
-      [self ownsUIKitTransform] && ![LynxKeyframeAnimator UIKitTranslationRejectionReasonForUI:_ui];
+      [self ownsUIKitTransform] && ![LynxKeyframeAnimator UIKitTransformRejectionReasonForUI:_ui];
 }
 
-- (BOOL)isCurrentUIKitTranslation:(uint64_t)revision {
+- (BOOL)isCurrentUIKitAnimation:(uint64_t)revision {
   return _instantAnimationRevision == revision && _state == LynxKFAnimatorStateRunning &&
          _platformPlayback.useUIKit && _platformPlayback.isCurrentExecutor();
 }
 
-- (void)scheduleUIKitTranslation {
+- (void)scheduleUIKitAnimation {
   const uint64_t revision = ++_instantAnimationRevision;
   __weak LynxKeyframeAnimator* weakSelf = self;
   dispatch_async(dispatch_get_main_queue(), ^{
     LynxKeyframeAnimator* strongSelf = weakSelf;
-    if ([strongSelf isCurrentUIKitTranslation:revision]) {
-      [strongSelf applyUIKitTranslation];
+    if ([strongSelf isCurrentUIKitAnimation:revision]) {
+      [strongSelf applyUIKitAnimation];
     }
   });
 }
 
-- (void)applyUIKitTranslation {
+- (void)applyUIKitAnimation {
   LynxUI* ui = _ui;
-  NSString* rejection = [LynxKeyframeAnimator UIKitTranslationRejectionReasonForUI:ui];
+  NSString* rejection = [LynxKeyframeAnimator UIKitTransformRejectionReasonForUI:ui];
   if (rejection) {
-    LLogWarn(@"UIKit translation animation '%@' stopped: %@", _info.name, rejection);
-    [self cancelUIKitTranslation];
+    LLogWarn(@"UIKit transform animation '%@' stopped: %@", _info.name, rejection);
+    [self cancelUIKitAnimation];
     return;
   }
-  if (_uikitTranslationView ? ![self ownsUIKitTransform] : HasTransformTransition(ui.view.layer)) {
-    [self cancelUIKitTranslation];
+  if (_uikitAnimationView ? ![self ownsUIKitTransform] : HasTransformTransition(ui.view.layer)) {
+    [self cancelUIKitAnimation];
     return;
   }
   const BOOL paused = _state == LynxKFAnimatorStatePaused;
   if (paused) {
     // The main thread may receive the pause after the logical clock has frozen.
-    [self stopUIKitTranslation];
+    [self stopUIKitAnimation];
   }
   NSArray<NSValue*>* values = _keyframeParsedData.keyframeValues[kTransformStr];
-  CATransform3D from = values.firstObject.CATransform3DValue;
-  CATransform3D to = values.lastObject.CATransform3DValue;
-  CGPoint delta = CGPointMake(to.m41 - from.m41, to.m42 - from.m42);
+  UIKitTransform from =
+      TransformComponents(values.firstObject.CATransform3DValue,
+                          _keyframeParsedData.beginStyles[kTransformRotationZStr]);
+  UIKitTransform to = TransformComponents(values.lastObject.CATransform3DValue,
+                                          _keyframeParsedData.endStyles[kTransformRotationZStr]);
   float first[2] = {0, 0};
   float second[2] = {1, 1};
   CAMediaTimingFunction* timingFunction = _info.timingFunction;
@@ -471,21 +491,20 @@ static const CATransform3D kEmptyCATransform3D = {0};
       progress == 0 || progress == 1 ? progress : CubicParameter(first[0], second[0], progress);
   const double value = CubicValue(first[1], second[1], parameter);
   UIView* view = ui.view;
-  _uikitTranslationView = view;
-  _uikitTranslationPosition = CGPointMake(from.m41 + delta.x * value, from.m42 + delta.y * value);
-  SetUnanimatedTransform(view.layer, CATransform3DMakeTranslation(_uikitTranslationPosition.x,
-                                                                  _uikitTranslationPosition.y, 0));
+  _uikitAnimationView = view;
+  _uikitTransform = TransformAt(from, to, value);
+  SetUnanimatedTransform(view.layer, CATransform3DMakeAffineTransform(_uikitTransform));
   if (paused) {
     return;
   }
 
   const uint64_t revision = _instantAnimationRevision;
   [self sendStartEvent:_info];
-  if (![self isCurrentUIKitTranslation:revision]) {
+  if (![self isCurrentUIKitAnimation:revision]) {
     return;
   }
-  if (![self canContinueUIKitTranslation]) {
-    [self cancelUIKitTranslation];
+  if (![self canContinueUIKitTransform]) {
+    [self cancelUIKitAnimation];
     return;
   }
   if (progress == 1) {
@@ -494,25 +513,28 @@ static const CATransform3D kEmptyCATransform3D = {0};
   }
   // Each half of a crossed cubic has ordered controls. Splitting also
   // permits an exact timing slice if execution starts partway through it.
-  const BOOL moving = !CGPointEqualToPoint(delta, CGPointZero);
-  const BOOL hasNextSegment =
-      moving && parameter < 0.5 && (first[0] > second[0] || first[1] > second[1]);
-  const double end = hasNextSegment ? 0.5 : 1;
+  double end = parameter < 0.5 && (first[0] > second[0] || first[1] > second[1]) ? 0.5 : 1;
+  // Split long rotations because UIKit takes the shortest arc.
+  const double rotation = fabs(to.rotation - from.rotation);
+  if (rotation * (CubicValue(first[1], second[1], end) - value) >= M_PI) {
+    end = CubicParameter(first[1], second[1], value + M_PI_2 / rotation);
+  }
+  const BOOL hasNextSegment = end < 1;
   const double endProgress = CubicValue(first[0], second[0], end);
   const double endValue = CubicValue(first[1], second[1], end);
   const NSTimeInterval duration = MAX(0, (endProgress - progress) * totalDuration);
   __weak LynxKeyframeAnimator* weakSelf = self;
   void (^completion)(UIViewAnimatingPosition) = ^(UIViewAnimatingPosition position) {
     LynxKeyframeAnimator* strongSelf = weakSelf;
-    if (!strongSelf || ![strongSelf isCurrentUIKitTranslation:revision]) {
+    if (!strongSelf || ![strongSelf isCurrentUIKitAnimation:revision]) {
       return;
     }
-    strongSelf->_uikitTranslationAnimator = nil;
-    strongSelf->_uikitTranslationTimer = nil;
-    if (![strongSelf canContinueUIKitTranslation]) {
-      [strongSelf cancelUIKitTranslation];
+    strongSelf->_uikitAnimator = nil;
+    strongSelf->_uikitAnimationTimer = nil;
+    if (![strongSelf canContinueUIKitTransform]) {
+      [strongSelf cancelUIKitAnimation];
     } else if (hasNextSegment && position == UIViewAnimatingPositionEnd) {
-      [strongSelf scheduleUIKitTranslation];
+      [strongSelf scheduleUIKitAnimation];
     } else {
       if (position != UIViewAnimatingPositionEnd) {
         [strongSelf restoreLayerStyles:strongSelf->_propertyOriginValue];
@@ -520,31 +542,29 @@ static const CATransform3D kEmptyCATransform3D = {0};
       [strongSelf completeAnimation:position == UIViewAnimatingPositionEnd];
     }
   };
-  if (!moving) {
+  CGAffineTransform target = TransformAt(from, to, endValue);
+  if (CGAffineTransformEqualToTransform(_uikitTransform, target)) {
     // UIKit may complete a no-op immediately, but the logical effect remains active.
-    _uikitTranslationTimer = [NSTimer timerWithTimeInterval:duration
-                                                    repeats:NO
-                                                      block:^(NSTimer* timer) {
-                                                        completion(UIViewAnimatingPositionEnd);
-                                                      }];
-    [[NSRunLoop mainRunLoop] addTimer:_uikitTranslationTimer forMode:NSRunLoopCommonModes];
+    _uikitAnimationTimer = [NSTimer timerWithTimeInterval:duration
+                                                  repeats:NO
+                                                    block:^(NSTimer* timer) {
+                                                      completion(UIViewAnimatingPositionEnd);
+                                                    }];
+    [[NSRunLoop mainRunLoop] addTimer:_uikitAnimationTimer forMode:NSRunLoopCommonModes];
     return;
   }
   double x1, x2, y1, y2;
   GetTimingSlice(first[0], second[0], parameter, end, endProgress - progress, &x1, &x2);
   GetTimingSlice(first[1], second[1], parameter, end, endValue - value, &y1, &y2);
-  CGPoint target = hasNextSegment
-                       ? CGPointMake(from.m41 + delta.x * endValue, from.m42 + delta.y * endValue)
-                       : CGPointMake(to.m41, to.m42);
-  _uikitTranslationPosition = target;
-  UIViewPropertyAnimator* animator = [[UIViewPropertyAnimator alloc]
-      initWithDuration:duration
-         controlPoint1:CGPointMake(x1, y1)
-         controlPoint2:CGPointMake(x2, y2)
-            animations:^{
-              view.transform = CGAffineTransformMakeTranslation(target.x, target.y);
-            }];
-  _uikitTranslationAnimator = animator;
+  _uikitTransform = target;
+  UIViewPropertyAnimator* animator =
+      [[UIViewPropertyAnimator alloc] initWithDuration:duration
+                                         controlPoint1:CGPointMake(x1, y1)
+                                         controlPoint2:CGPointMake(x2, y2)
+                                            animations:^{
+                                              view.transform = target;
+                                            }];
+  _uikitAnimator = animator;
   [animator addCompletion:completion];
   [animator startAnimation];
 }
@@ -627,7 +647,7 @@ static const CATransform3D kEmptyCATransform3D = {0};
   _state = LynxKFAnimatorStateDestroy;
   [self stopObservingAnimation];
   [self removeAllAnimationFromLayer:_info];
-  _uikitTranslationView = nil;
+  _uikitAnimationView = nil;
   _internalAnimators = nil;
   // The next executor supplies the sampled style in this UI update. Restoring
   // the old base style here would overwrite it, especially after a pause.
@@ -635,7 +655,7 @@ static const CATransform3D kEmptyCATransform3D = {0};
 
 - (void)destroy {
   if (_platformPlayback.useUIKit) {
-    [self cancelUIKitTranslation];
+    [self cancelUIKitAnimation];
     return;
   }
   ++_instantAnimationRevision;
@@ -663,7 +683,7 @@ static const CATransform3D kEmptyCATransform3D = {0};
 // notify animator BGlayer have been added.
 - (void)notifyBGLayerAdded {
   if (_platformPlayback.useUIKit) {
-    [self cancelUIKitTranslation];
+    [self cancelUIKitAnimation];
     return;
   }
   if (_state == LynxKFAnimatorStateRunning || _state == LynxKFAnimatorStatePaused) {
@@ -776,11 +796,11 @@ static const CATransform3D kEmptyCATransform3D = {0};
     [self sendEndEvent:_info finished:finished];
   }
   // An imperative event can synchronously replace or cancel playback.
-  if (wasUIKit && ![self isCurrentUIKitTranslation:revision]) {
+  if (wasUIKit && ![self isCurrentUIKitAnimation:revision]) {
     return;
   }
-  if (wasUIKit && finished && ![self canContinueUIKitTranslation]) {
-    [self cancelUIKitTranslation];
+  if (wasUIKit && finished && ![self canContinueUIKitTransform]) {
+    [self cancelUIKitAnimation];
     return;
   }
   if (finished) {
@@ -1000,7 +1020,7 @@ static const CATransform3D kEmptyCATransform3D = {0};
   _state = LynxKFAnimatorStatePaused;
   if (_platformPlayback.useUIKit) {
     _info = info;
-    [self applyUIKitTranslation];
+    [self applyUIKitAnimation];
     return;
   }
   if (_typedKeyframesProvider != nil && (info.duration <= 0 || info.iterationCount <= 0)) {
@@ -1040,7 +1060,7 @@ static const CATransform3D kEmptyCATransform3D = {0};
   if (_platformPlayback.useUIKit) {
     _info = info;
     _state = LynxKFAnimatorStateRunning;
-    [self scheduleUIKitTranslation];
+    [self scheduleUIKitAnimation];
     return;
   }
   if (_typedKeyframesProvider != nil && (info.duration <= 0 || info.iterationCount <= 0)) {
@@ -1100,9 +1120,9 @@ static const CATransform3D kEmptyCATransform3D = {0};
   }
   ++_instantAnimationRevision;
   _state = LynxKFAnimatorStateCanceled;
-  if (_platformPlayback.useUIKit || _uikitTranslationAnimator || _uikitTranslationTimer) {
-    [self stopUIKitTranslation];
-    _uikitTranslationView = nil;
+  if (_platformPlayback.useUIKit || _uikitAnimator || _uikitAnimationTimer) {
+    [self stopUIKitAnimation];
+    _uikitAnimationView = nil;
     if (restoreUIKitStyle) {
       [self restoreLayerStyles:_propertyOriginValue];
     }
@@ -1130,7 +1150,10 @@ static const CATransform3D kEmptyCATransform3D = {0};
   const BOOL removeFill = [LynxAnimationInfo isFillModeRemoved:_info];
   [self restoreLayerStyles:removeFill ? _propertyOriginValue : [self getForwardsFillStyles]];
   if (removeFill) {
-    _uikitTranslationView = nil;
+    _uikitAnimationView = nil;
+  } else if (_uikitAnimationView) {
+    // The fill uses the original CSS values, which can differ by rounding.
+    _uikitTransform = _uikitAnimationView.transform;
   }
   _state = LynxKFAnimatorStateIdle;
   [self stopObservingAnimation];
@@ -1513,11 +1536,11 @@ static void AppendRotationKeyframe(LynxKeyframeParsedData* parsedData, NSString*
     _info = info;
     [self run];
     if ([self isAnimationExpired:info]) {
-      [self applyUIKitTranslation];
+      [self applyUIKitAnimation];
     } else if (info.playState == LynxAnimationPlayStatePaused) {
       [self pause:info];
     } else {
-      [self scheduleUIKitTranslation];
+      [self scheduleUIKitAnimation];
     }
     return;
   }
@@ -1683,7 +1706,7 @@ static void AppendRotationKeyframe(LynxKeyframeParsedData* parsedData, NSString*
     return;
   }
   if ([key isEqualToString:kTransformStr]) {
-    [_ui.animationManager cancelUIKitTranslations];
+    [_ui.animationManager cancelUIKitTransforms];
   }
   // If two keyframes which have same property be applyed to a layer, we should give them a unique
   // key in layer. Otherwise they will be overwritten.
@@ -1724,8 +1747,8 @@ static void AppendRotationKeyframe(LynxKeyframeParsedData* parsedData, NSString*
 }
 
 - (void)removeAllAnimationFromLayer:(LynxAnimationInfo*)info {
-  if (_platformPlayback.useUIKit || _uikitTranslationAnimator || _uikitTranslationTimer) {
-    [self stopUIKitTranslation];
+  if (_platformPlayback.useUIKit || _uikitAnimator || _uikitAnimationTimer) {
+    [self stopUIKitAnimation];
   }
   if (info == nil) {
     return;
