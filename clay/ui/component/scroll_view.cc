@@ -120,7 +120,7 @@ ScrollView::~ScrollView() {}
 
 void ScrollView::AddChild(BaseView* child, int index) {
   if (child->Is<BounceView>()) {
-    bounce_view_ = static_cast<BounceView*>(child);
+    bounce_views_.push_back(static_cast<BounceView*>(child));
     MarkNeedsLayout();
   }
   BaseView::AddChild(child, index);
@@ -140,7 +140,10 @@ void ScrollView::AddChild(BaseView* child, int index) {
 
 void ScrollView::RemoveChild(BaseView* child) {
   if (child->Is<BounceView>()) {
-    bounce_view_ = nullptr;
+    auto* bounce_view = static_cast<BounceView*>(child);
+    bounce_views_.erase(
+        std::remove(bounce_views_.begin(), bounce_views_.end(), bounce_view),
+        bounce_views_.end());
     MarkNeedsLayout();
   }
   BaseView::RemoveChild(child);
@@ -174,24 +177,21 @@ void ScrollView::OnLayout(LayoutContext* context) {
     SetScrollToIndex(pending_scroll_index_);
     pending_scroll_index_ = -1;
   }
-  if (!bounce_view_) {
-    return;
-  }
-  auto bounce_direction = bounce_view_->GetDirection();
-  if (bounce_direction == Direction::kTop) {
-    bounce_view_->SetY(Top() - bounce_view_->Height() -
-                       bounce_view_->MarginBottom());
-  } else if (bounce_direction == Direction::kLeft) {
-    bounce_view_->SetX(Left() - bounce_view_->Width() -
-                       bounce_view_->MarginRight());
-  } else if (bounce_direction == Direction::kBottom) {
-    auto render_box = static_cast<RenderBox*>(render_object());
-    auto height = render_box->OverflowRect().MaxY();
-    bounce_view_->SetY(height + bounce_view_->MarginTop());
-  } else if (bounce_direction == Direction::kRight) {
-    auto render_box = static_cast<RenderBox*>(render_object());
-    auto width = render_box->OverflowRect().MaxX();
-    bounce_view_->SetX(width + bounce_view_->MarginLeft());
+  for (auto* bounce_view : bounce_views_) {
+    const auto direction = bounce_view->GetDirection();
+    if (direction == Direction::kTop) {
+      bounce_view->SetY(Top() - bounce_view->Height() -
+                        bounce_view->MarginBottom());
+    } else if (direction == Direction::kLeft) {
+      bounce_view->SetX(Left() - bounce_view->Width() -
+                        bounce_view->MarginRight());
+    } else if (direction == Direction::kBottom) {
+      const float bottom = GetRenderScroll()->OverflowRect().MaxY();
+      bounce_view->SetY(bottom + bounce_view->MarginTop());
+    } else if (direction == Direction::kRight) {
+      const float right = GetRenderScroll()->OverflowRect().MaxX();
+      bounce_view->SetX(right + bounce_view->MarginLeft());
+    }
   }
 }
 
@@ -649,25 +649,27 @@ void ScrollView::ScrollTo(bool smooth, float offset, int index) {
 }
 
 void ScrollView::OnBounceStart(float start_offset) {
-  bool trigger_event = false;
-  if (start_offset < 0) {
-    trigger_event =
-        bounce_view_ && (bounce_view_->GetDirection() == Direction::kLeft ||
-                         bounce_view_->GetDirection() == Direction::kTop);
-  } else if (start_offset > 0) {
-    trigger_event =
-        bounce_view_ && (bounce_view_->GetDirection() == Direction::kRight ||
-                         bounce_view_->GetDirection() == Direction::kBottom);
+  if (start_offset == 0.0f || !HasEvent(event_attr::kEventScrollToBounce)) {
+    return;
   }
-  if (trigger_event) {
-    auto bounce_threshold = scroll_direction_ == ScrollDirection::kVertical
-                                ? bounce_view_->ContentHeight()
-                                : bounce_view_->ContentWidth();
-    if (HasEvent(event_attr::kEventScrollToBounce) &&
-        std::abs(start_offset) > bounce_threshold * 0.8 && trigger_event) {
+  for (auto it = bounce_views_.rbegin(); it != bounce_views_.rend(); ++it) {
+    auto* bounce_view = *it;
+    const auto direction = bounce_view->GetDirection();
+    const bool matches_edge =
+        start_offset < 0
+            ? direction == Direction::kLeft || direction == Direction::kTop
+            : direction == Direction::kRight || direction == Direction::kBottom;
+    if (!matches_edge) {
+      continue;
+    }
+    const float bounce_extent = scroll_direction_ == ScrollDirection::kVertical
+                                    ? bounce_view->ContentHeight()
+                                    : bounce_view->ContentWidth();
+    if (std::abs(start_offset) > bounce_extent * 0.8f) {
       page_view()->SendEvent(callback_id_, event_attr::kEventScrollToBounce,
                              {});
     }
+    return;
   }
 }
 

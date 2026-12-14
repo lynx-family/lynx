@@ -6,6 +6,8 @@
 #include <utility>
 
 #include "clay/ui/component/image_view.h"
+#include "clay/ui/component/nested_scroll/nested_scroll_manager.h"
+#include "clay/ui/component/scroll_component_features.h"
 #include "clay/ui/component/scroll_coordinator/scroll_coordinator.h"
 #include "clay/ui/component/scroll_coordinator/scroll_coordinator_slot_drag.h"
 #include "clay/ui/component/scroll_view.h"
@@ -129,6 +131,17 @@ TEST_F_UI(ScrollCoordinatorTest, Layout) {
   EXPECT_EQ(scroll_view_->AbsoluteLocationWithScroll().y(), 200);
 }
 
+TEST_F_UI(ScrollCoordinatorTest, EnableScrollControlsCoordinatorInteraction) {
+  auto* coordinator_view = scroll_coordinator_->GetScrollView();
+  EXPECT_TRUE(coordinator_view->IsScrollEnabled());
+
+  scroll_coordinator_->SetAttribute("enable-scroll", Value(false));
+  EXPECT_FALSE(coordinator_view->IsScrollEnabled());
+
+  scroll_coordinator_->SetAttribute("scroll-enable", Value(true));
+  EXPECT_TRUE(coordinator_view->IsScrollEnabled());
+}
+
 TEST_F_UI(ScrollCoordinatorTest,
           GestureStateTracksHeaderScrollAndReturnToStart) {
   EXPECT_FLOAT_EQ(scroll_coordinator_->ScrollY(), 0);
@@ -231,6 +244,54 @@ TEST_F_UI(ScrollCoordinatorTest, DragOnHeader) {
   // For now, we cannot pass the drag to the scroll view when dragging on the
   // header.
   EXPECT_EQ(scroll_coordinator_->GetScrollView()->GetScrollOffset().y(), 150);
+}
+
+TEST_F_UI(ScrollCoordinatorTest, HeaderChildScrollsFirstWhenOptedIn) {
+  auto* header_scroll =
+      new ScrollView(12, ScrollDirection::kVertical, page_.get());
+  auto* header_content = new ImageView(13, page_.get());
+  header_->AddChild(header_scroll);
+  header_scroll->AddChild(header_content, 0);
+  header_scroll->SetBound(0, 0, 300, 100);
+  header_content->SetBound(0, 0, 300, 200);
+  header_scroll->SetEnableNestedScroll(true);
+  Layout();
+
+  auto* coordinator = scroll_coordinator_->GetScrollView();
+  auto* manager = page_->nested_scroll_manager();
+  manager->DragStart(header_scroll);
+  manager->DragUpdate(header_scroll, {0, 40});
+  manager->DragEnd(header_scroll, {});
+  EXPECT_FLOAT_EQ(coordinator->GetScrollOffset().y(), 40.f);
+  EXPECT_FLOAT_EQ(header_scroll->GetScrollOffset().y(), 0.f);
+
+  coordinator->OnScrollUpdate(0);
+  header_->SetAttribute("experimental-consume-gesture", Value(true));
+  EXPECT_EQ(header_->ConsumesGesture(), kSupportsHeaderConsumeGesture);
+  header_->SetConsumesGesture(true);
+  manager->DragStart(header_scroll);
+  manager->DragUpdate(header_scroll, {0, 40});
+  EXPECT_FLOAT_EQ(coordinator->GetScrollOffset().y(), 0.f);
+  EXPECT_FLOAT_EQ(header_scroll->GetScrollOffset().y(), 40.f);
+
+  manager->DragUpdate(header_scroll, {0, 80});
+  EXPECT_FLOAT_EQ(coordinator->GetScrollOffset().y(), 20.f);
+  EXPECT_FLOAT_EQ(header_scroll->GetScrollOffset().y(), 100.f);
+
+  manager->DragUpdate(header_scroll, {0, -25});
+  EXPECT_FLOAT_EQ(coordinator->GetScrollOffset().y(), 20.f);
+  EXPECT_FLOAT_EQ(header_scroll->GetScrollOffset().y(), 75.f);
+
+  manager->DragUpdate(header_scroll, {0, -95});
+  manager->DragEnd(header_scroll, {});
+  EXPECT_FLOAT_EQ(coordinator->GetScrollOffset().y(), 0.f);
+  EXPECT_FLOAT_EQ(header_scroll->GetScrollOffset().y(), 0.f);
+
+  manager->DragStart(scroll_view_.get());
+  manager->DragUpdate(scroll_view_.get(), {0, 40});
+  manager->DragEnd(scroll_view_.get(), {});
+  EXPECT_FLOAT_EQ(coordinator->GetScrollOffset().y(), 40.f);
+  EXPECT_FLOAT_EQ(scroll_view_->GetScrollOffset().y(), 0.f);
 }
 
 TEST_F_UI(ScrollCoordinatorTest, DragOnContent) {

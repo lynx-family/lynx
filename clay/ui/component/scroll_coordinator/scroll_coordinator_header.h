@@ -17,6 +17,10 @@ class ScrollCoordinatorHeader
   ScrollCoordinatorHeader(int id, PageView* page_view);
   ~ScrollCoordinatorHeader() override;
 
+  void SetAttribute(const char* attr, const clay::Value& value) override;
+  void SetConsumesGesture(bool consumes) { consumes_gesture_ = consumes; }
+  bool ConsumesGesture() const { return consumes_gesture_; }
+
   void OnContentSizeChanged(const FloatRect& old_rect,
                             const FloatRect& new_rect) override;
 
@@ -26,6 +30,7 @@ class ScrollCoordinatorHeader
 
  private:
   ScrollHeightCallback scroll_height_call_back_;
+  bool consumes_gesture_ = false;
 };
 
 }  // namespace clay

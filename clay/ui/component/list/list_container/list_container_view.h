@@ -94,7 +94,10 @@ class ListContainerView : public WithTypeInfo<ListContainerView, ScrollView>,
 
   std::vector<VisibleItemInfo> CollectVisibleItems();
 
+  // List content updates already preserve the RTL layout offset.
+  void UpdateScrollOffsetForRTL() override {}
   void DidScroll() override;
+  float ListLayoutScrollOffsetX() const;
   void DidUpdateAttributes() override;
 
   void OnLayoutFinish(BaseView* view) override;

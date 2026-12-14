@@ -75,6 +75,7 @@ ui_component_sources = [
   "page_view.h",
   "rubberband_distance.cc",
   "rubberband_distance.h",
+  "scroll_component_features.h",
   "scroll_view.cc",
   "scroll_view.h",
   "scroll_wrapper.cc",

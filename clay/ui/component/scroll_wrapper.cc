@@ -8,6 +8,7 @@
 
 #include <cmath>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -153,6 +154,15 @@ void ScrollWrapper::getScrollInfo(const LynxModuleValues& args,
 }
 
 void ScrollWrapper::SetAttribute(const char* attr_c, const clay::Value& value) {
+  if (std::string_view(attr_c) == "fading-edge-length") {
+    attribute_utils::Length length;
+    const float pixels =
+        attribute_utils::TryGetLength(value, length)
+            ? attribute_utils::ToPxWithDisplayMetrics(length, page_view())
+            : 0.f;
+    GetScrollView()->GetRenderScroll()->SetFadingEdgeLength(pixels);
+    return;
+  }
   auto kw = GetKeywordID(attr_c);
   if (IsProxyAttribute(kw)) {
     view_->SetAttribute(attr_c, value);

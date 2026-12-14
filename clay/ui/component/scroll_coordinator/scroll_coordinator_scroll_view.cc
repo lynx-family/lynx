@@ -13,6 +13,7 @@
 #include "clay/ui/component/component_constants.h"
 #include "clay/ui/component/css_property.h"
 #include "clay/ui/component/keywords.h"
+#include "clay/ui/component/nested_scroll/nested_scroll_manager.h"
 #include "clay/ui/component/page_view.h"
 #include "clay/ui/component/scroll_coordinator/scroll_coordinator_header.h"
 #include "clay/ui/component/scroll_coordinator/scroll_coordinator_slot.h"
@@ -46,7 +47,7 @@ void ScrollCoordinatorScrollView::SetAttribute(const char* attr_c,
   auto kw = GetKeywordID(attr_c);
   if (kw == KeywordID::kGranularity) {
     granularity_ = attribute_utils::GetNum(value);
-  } else if (kw == KeywordID::kScrollEnable) {
+  } else if (kw == KeywordID::kEnableScroll || kw == KeywordID::kScrollEnable) {
     auto scroll_enabled = attribute_utils::GetBool(value, true);
     SetScrollEnabled(scroll_enabled);
   } else if (kw == KeywordID::kHeaderOverSlot) {
@@ -167,8 +168,20 @@ void ScrollCoordinatorScrollView::SyncState() {
 }
 
 bool ScrollCoordinatorScrollView::CaptureScroll(FloatPoint delta) {
-  bool is_forward = delta.y() > 0;
-  return is_forward;
+  if (delta.y() <= 0) {
+    return false;
+  }
+  if (header_ && header_->ConsumesGesture()) {
+    // Let the header's nested scroller consume the drag before the fold view.
+    for (const BaseView* view =
+             nested_scroll_manager()->GetInnermostScrollable();
+         view && view != this; view = view->Parent()) {
+      if (view == header_) {
+        return false;
+      }
+    }
+  }
+  return true;
 }
 
 void ScrollCoordinatorScrollView::OnChildSizeChanged(BaseView* child) {
