@@ -8,6 +8,9 @@
 
 #include "clay/ui/component/page_view.h"
 #include "clay/ui/component/view_context.h"
+#if defined(OS_WIN) && defined(ENABLE_SKITY)
+#include "clay/ui/shadow/base_text_shadow_node.h"
+#endif
 #include "clay/ui/shadow/shadow_node.h"
 
 namespace clay {
@@ -60,11 +63,18 @@ void ShadowNodeOwner::MarkDirty(ShadowNode* node) const {
   }
 }
 
-#if defined(OS_WIN) && !defined(ENABLE_SKITY)
+#if defined(OS_WIN)
 bool ShadowNodeOwner::InvalidateLaidOutTextNodes() {
   bool invalidated = false;
   for (const auto& entry : shadow_node_map_) {
     auto* node = entry.second;
+#if defined(ENABLE_SKITY)
+    if (node && node->IsBaseTextShadowNode() &&
+        static_cast<BaseTextShadowNode*>(node)->ApplyPendingFontFamily()) {
+      invalidated = true;
+      continue;
+    }
+#endif
     // A dirty node has not produced a reusable layout result yet and will
     // naturally use the newly installed font manager on its first layout.
     if (node &&

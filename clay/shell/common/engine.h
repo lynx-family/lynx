@@ -128,7 +128,7 @@ class Engine : public clay::RenderDelegate, public clay::Recyclable {
 
   void SetViewportMetrics(const ViewportMetrics& metrics);
   void SetupDefaultFontManager();
-#if defined(OS_WIN) && !defined(ENABLE_SKITY)
+#if defined(OS_WIN)
   void OnDefaultFontManagerReady();
 #endif
   bool DispatchPointerEvent(std::vector<clay::PointerEvent> events);

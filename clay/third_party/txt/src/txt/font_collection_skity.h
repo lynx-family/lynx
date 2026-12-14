@@ -39,6 +39,9 @@ class FontCollection : public std::enable_shared_from_this<FontCollection> {
 
   void SetupDefaultFontManager(uint32_t font_initialization_data);
   void SetDefaultFontManager(std::shared_ptr<skity::FontManager> font_manager);
+  std::shared_ptr<skity::FontManager> GetInstalledDefaultFontManager() const {
+    return std::atomic_load(&default_font_manager_);
+  }
   void SetAssetFontManager(std::shared_ptr<skity::FontManager> font_manager);
   // void SetTestFontManager(sk_sp<SkFontMgr> font_manager);
 
