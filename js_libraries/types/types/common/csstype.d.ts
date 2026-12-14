@@ -15,7 +15,7 @@ export type CSSProperties = Modify<
     XBoxPropagateMinConstraints?: 'true' | 'false';
     XBoxMatchParentSize?: 'true' | 'false';
     overflow?: 'hidden' | 'visible' | (string & {});
-    whiteSpace?: 'normal' | 'nowrap';
+    whiteSpace?: 'normal' | 'nowrap' | 'collapse';
     textAlign?: 'left' | 'center' | 'right' | 'start' | 'end';
     textOverflow?: 'clip' | 'ellipsis';
     fontWeight?: 'normal' | 'bold' | '100' | '200' | '300' | '400' | '500' | '600' | '700' | '800' | '900';

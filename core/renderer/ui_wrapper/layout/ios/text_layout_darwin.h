@@ -60,12 +60,13 @@ class TextLayoutDarwin : public TextLayoutImpl {
   void GenerateAttributedString(NSMutableAttributedString* attributedString, Element* element,
                                 NSDictionary<NSAttributedStringKey, id>* baseAttributes,
                                 NSMutableSet* inlineElementSigns, Boolean* hasViewOrImage,
-                                NSAttributedString* __strong* truncationString,
-                                EventRanges& ranges);
+                                NSAttributedString* __strong* truncationString, EventRanges& ranges,
+                                bool* previous_space);
   void ProcessChildAttribute(NSMutableAttributedString* attributedString, Element* element,
                              NSDictionary<NSAttributedStringKey, id>* baseAttributes,
                              NSMutableSet* inlineElementSigns, Boolean* hasViewOrImage,
-                             NSAttributedString* __strong* truncationString, EventRanges& ranges);
+                             NSAttributedString* __strong* truncationString, EventRanges& ranges,
+                             bool* previous_space);
   void MeasureChildrenRecursively(Element* element, const starlight::Constraints& constraints,
                                   bool final_measure, NSMutableDictionary* layoutResultDic);
 

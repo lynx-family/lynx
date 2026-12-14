@@ -7,6 +7,39 @@ public class UnicodeFontUtils {
   public static final int DECODE_DEFAULT = 0;
   public static final int DECODE_INSERT_ZERO_WIDTH_CHAR = 1;
   public static final int DECODE_CJK_INSERT_WORD_JOINER = 2;
+
+  public static String decodeWithSpaceCollapse(
+      String text, int decodeProperty, boolean previousSpace) {
+    return collapseSpace(decode(text, DECODE_DEFAULT), decodeProperty, previousSpace);
+  }
+
+  public static String decodeCSSContentWithSpaceCollapse(
+      String text, int decodeProperty, boolean previousSpace) {
+    return collapseSpace(decodeCSSContent(text, DECODE_DEFAULT), decodeProperty, previousSpace);
+  }
+
+  private static String collapseSpace(String text, int decodeProperty, boolean previousSpace) {
+    if (text == null) {
+      return null;
+    }
+    StringBuilder result = new StringBuilder(text.length());
+    InsertCharContext insert = decodeProperty == DECODE_DEFAULT ? null : new InsertCharContext();
+    for (int i = 0; i < text.length(); i++) {
+      char character = text.charAt(i);
+      boolean space = character == ' ' || character == '\t' || character == '\n'
+          || character == '\r' || character == '\f';
+      if (space && previousSpace) {
+        continue;
+      }
+      result.append(space ? ' ' : character);
+      previousSpace = space;
+      if (insert != null) {
+        insert.InsertExtraChar(result, decodeProperty);
+      }
+    }
+    return result.toString();
+  }
+
   /**
    * DECODE_INSERT_ZERO_WIDTH_CHAR: insert u+200b after all character.
    * DECODE_CJK_INSERT_WORD_JOINER: insert u+2060 between cjk character.

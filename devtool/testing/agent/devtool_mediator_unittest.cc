@@ -819,18 +819,29 @@ TEST_F(DevToolMediatorTest, GetLayoutTreeHandlesMissingUIStateCase) {
 
 TEST_F(DevToolMediatorTest, BoxModelDomCommandsRunOnTASMThreadCase) {
   Json::Value message(Json::ValueType::objectValue);
-  message["id"] = 51;
+  message["id"] = 50;
   message["params"]["nodeId"] = 0;
   devtool_mediator_->GetDocumentWithBoxModel(message_sender_, message);
+
+  message["id"] = 51;
   devtool_mediator_->DOM_GetBoxModel(message_sender_, message);
-  devtool_mediator_->GetComputedStyleForNode(message_sender_, message);
-  tasm_thread_->Join();
+  // TASM posts the box model reply to DevTool. Wait for it before the
+  // computed style reply writes to the same mock receiver on TASM.
+  FlushTasmTasks();
+  FlushDevToolTasks();
 
   Json::Value res;
   Json::Reader reader;
   ASSERT_TRUE(reader.parse(
       devtool::MockReceiver::GetInstance().received_message_.second, res));
   EXPECT_EQ(res["id"], 51);
+
+  message["id"] = 52;
+  devtool_mediator_->GetComputedStyleForNode(message_sender_, message);
+  FlushTasmTasks();
+  ASSERT_TRUE(reader.parse(
+      devtool::MockReceiver::GetInstance().received_message_.second, res));
+  EXPECT_EQ(res["id"], 52);
 }
 
 TEST_F(DevToolMediatorTest, LayerTreeCommandsRunOnTASMThreadCase) {

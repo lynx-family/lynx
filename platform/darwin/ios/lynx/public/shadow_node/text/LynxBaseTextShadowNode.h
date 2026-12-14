@@ -25,6 +25,7 @@ extern NSAttributedStringKey const LynxVerticalAlignKey;
 @interface LynxBaseTextShadowNode : LynxShadowNode
 
 @property(nonatomic, strong) LynxTextStyle* textStyle;
+@property(nonatomic, readonly) LynxWhiteSpaceType whiteSpace;
 @property(nonatomic, readonly) BOOL hasNonVirtualOffspring;
 // TODO(zhixuan): Currently the flag below is always false, will link the flag with page config.
 @property(nonatomic, readonly) BOOL enableTextRefactor;

@@ -10,6 +10,34 @@
 
 namespace lynx::base {
 
+std::string UnicodeDecodeUtils::DecodeWithSpaceCollapse(
+    std::string_view input_string, UnicodeDecodeProperty property,
+    bool& previous_space) {
+  auto decoded = Decode(input_string);
+  size_t length = 0;
+  for (char character : decoded) {
+    bool space = IsCollapsibleSpace(static_cast<unsigned char>(character));
+    if (space && previous_space) {
+      continue;
+    }
+    decoded[length++] = space ? ' ' : character;
+    previous_space = space;
+  }
+  decoded.resize(length);
+  if (property == UnicodeDecodeProperty::kDefault) {
+    return decoded;
+  }
+  std::string output;
+  output.reserve(length);
+  for (size_t i = 0; i < length; ++i) {
+    output.push_back(decoded[i]);
+    if (i + 1 < length && IsCharStartByte(decoded[i + 1])) {
+      ProcessInsertChar(&output, property);
+    }
+  }
+  return output;
+}
+
 std::string UnicodeDecodeUtils::Decode(const std::string_view input_string,
                                        const UnicodeDecodeProperty property) {
   std::string output;

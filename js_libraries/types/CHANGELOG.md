@@ -4,6 +4,10 @@
 
 - Add the `harmony-use-foreground-filter` boolean attribute for isolating CSS filters from the backdrop on HarmonyOS API 21 and later.
 
+## 4.6.4
+
+- Allow `whiteSpace: 'collapse'` on `<text>` to collapse consecutive ASCII whitespace on Android and iOS.
+
 ## 4.6.3
 
 - Add independent `enable-horizontal-scroll-bar` and `enable-vertical-scroll-bar` props to `<webview>` for Android, iOS, and Harmony. Both default to `false`.

@@ -101,10 +101,27 @@ This guide covers the common `<text>` element usage for text rendering and inlin
 | `text-indent` | First-line indentation |
 | `text-align` | Horizontal alignment |
 | `text-decoration` | Underline or line-through decoration |
-| `white-space` | Line wrapping behavior |
+| `white-space` | Line wrapping and whitespace handling |
 | `text-overflow` | Overflow display behavior |
 | `vertical-align` | Inline vertical alignment |
 | `text-shadow` | Text shadow |
+
+### Whitespace collapse
+
+On Android and iOS, set `white-space: collapse` on the outermost `<text>` to merge consecutive spaces, tabs,
+carriage returns, line feeds, and form feeds into one space and allow line wrapping.
+
+```tsx
+<text style={{ whiteSpace: 'collapse' }}>
+  {'one  \t'}
+  <text style={{ whiteSpace: 'normal' }}>{'\n two'}</text>
+</text>
+```
+
+The example renders `one two`. The outermost text controls whitespace for the whole paragraph,
+including nested text with its own `white-space` declaration. Non-breaking spaces and other
+Unicode spaces are preserved.
+Inline attachments separate runs, and truncation text starts a separate run.
 
 ## Advanced Styling
 

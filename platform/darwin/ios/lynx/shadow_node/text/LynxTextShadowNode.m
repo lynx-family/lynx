@@ -318,7 +318,6 @@
 
 @property(readwrite, nonatomic, assign) LynxTextOverflowType textOverflow;
 @property(readwrite, nonatomic, assign) LynxOverflow overflow;
-@property(readwrite, nonatomic, assign) LynxWhiteSpaceType whiteSpace;
 @property(readwrite, nonatomic, assign) NSInteger maxLineNum;
 @property(readwrite, nonatomic, assign) NSInteger maxTextLength;
 @property(readwrite, nonatomic, assign) LynxVerticalAlign textVerticalAlign;
@@ -1276,16 +1275,6 @@ LYNX_PROP_SETTER("text-maxlength", setTextMaxLength, NSInteger) {
     } else {
       self.maxTextLength = LynxNumberNotSet;
     }
-    [self setNeedsLayout];
-  }
-}
-
-LYNX_PROP_SETTER("white-space", setWhiteSpace, LynxWhiteSpaceType) {
-  if (requestReset) {
-    value = LynxWhiteSpaceNormal;
-  }
-  if (self.whiteSpace != value) {
-    self.whiteSpace = value;
     [self setNeedsLayout];
   }
 }

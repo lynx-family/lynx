@@ -143,10 +143,21 @@ public class BaseTextShadowNode extends ShadowNode {
     return mEnableTextBoringLayout;
   }
 
+  private boolean isTextSpaceCollapseEnabled() {
+    if (isParagraph()) {
+      return mTextAttributes.mWhiteSpace == StyleConstants.WHITESPACE_COLLAPSE;
+    }
+    ShadowNode parent = getParent();
+    return parent instanceof BaseTextShadowNode
+        && ((BaseTextShadowNode) parent).isTextSpaceCollapseEnabled();
+  }
+
   @LynxProp(name = PropsConstants.WHITE_SPACE, defaultInt = StyleConstants.WHITESPACE_NORMAL)
   public void setWhiteSpace(int whiteSpace) {
-    mTextAttributes.mWhiteSpace = whiteSpace;
-    markDirty();
+    if (isParagraph() && mTextAttributes.mWhiteSpace != whiteSpace) {
+      mTextAttributes.mWhiteSpace = whiteSpace;
+      markDirty();
+    }
   }
 
   @LynxProp(name = PropsConstants.INCLUDE_FONT_PADDING)
@@ -636,27 +647,39 @@ public class BaseTextShadowNode extends ShadowNode {
     }
   }
 
-  private CharSequence getDecodedCharSequence(String text, boolean isPseudo) {
+  private CharSequence getDecodedCharSequence(
+      String text, boolean isPseudo, boolean previousSpace) {
+    if (isTextSpaceCollapseEnabled()) {
+      return isPseudo ? UnicodeFontUtils.decodeCSSContentWithSpaceCollapse(
+                 text, wordBreakStyleToDecodeProperty(mWordBreakStyle), previousSpace)
+                      : UnicodeFontUtils.decodeWithSpaceCollapse(
+                          text, wordBreakStyleToDecodeProperty(mWordBreakStyle), previousSpace);
+    }
     return isPseudo
         ? UnicodeFontUtils.decodeCSSContent(text, wordBreakStyleToDecodeProperty(mWordBreakStyle))
         : UnicodeFontUtils.decode(text, wordBreakStyleToDecodeProperty(mWordBreakStyle));
   }
 
   protected CharSequence getCharSequence(String text, boolean isPseudo) {
+    return getCharSequence(text, isPseudo, false);
+  }
+
+  private CharSequence getCharSequence(String text, boolean isPseudo, boolean previousSpace) {
     if (!mEnableEmojiCompat || !sSupportEmojiCompat) {
-      return getDecodedCharSequence(text, isPseudo);
+      return getDecodedCharSequence(text, isPseudo, previousSpace);
     }
     try {
       return (CharSequence) sEmojiProcess.invoke(
-          sEmojiCompatInst, getDecodedCharSequence(text, isPseudo));
+          sEmojiCompatInst, getDecodedCharSequence(text, isPseudo, previousSpace));
     } catch (Exception e) {
       LLog.w(TAG, "process emoji: " + e);
-      return getDecodedCharSequence(text, isPseudo);
+      return getDecodedCharSequence(text, isPseudo, previousSpace);
     }
   }
 
   protected void appendText(SpannableStringBuilder sb, String text, boolean isPseudo) {
-    sb.append(getCharSequence(text, isPseudo));
+    sb.append(
+        getCharSequence(text, isPseudo, sb.length() > 0 && sb.charAt(sb.length() - 1) == ' '));
   }
 
   // set text stroke
