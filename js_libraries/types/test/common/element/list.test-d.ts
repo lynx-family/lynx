@@ -58,6 +58,15 @@ describe('ListItemProps type test', () => {
     });
   });
 
+  it('check enable-circular-layout', () => {
+    assertType<ListProps>({ 'enable-circular-layout': true });
+    assertType<ListProps>({ 'enable-circular-layout': false });
+    assertType<ListProps>({
+      // @ts-expect-error the circular layout flag requires a boolean
+      'enable-circular-layout': 'true',
+    });
+  });
+
   it('check experimental-optimize-waterfall-scroll-fill', () => {
     assertType<ListProps>({ 'experimental-optimize-waterfall-scroll-fill': false });
     assertType<ListProps>({

@@ -178,6 +178,7 @@ class ListLayoutManager {
     // initial-scroll-index is still pending.
     return list_anchor_manager_->IsValidInitialScrollIndex();
   }
+  virtual bool IsCircularLayout() const { return false; }
   // Preserve the default handling of update animations. Circular layouts can
   // opt out of animating position changes caused by data updates.
   virtual bool SupportsUpdateAnimation() const { return true; }
@@ -201,6 +202,7 @@ class ListLayoutManager {
     return preload_buffer_count_ > 0 && !enable_preload_section_;
   }
   void OnPrepareForLayoutChildren();
+  void SetListLayoutInfoToAllItemHolders();
   void HandleLayoutOrScrollResult(bool is_layout);
   void RecycleRemovedItemHolders();
 
@@ -208,7 +210,6 @@ class ListLayoutManager {
   bool UpdateStickyItemsInternal(int& layout_changed_position,
                                  float sticky_offset, int index);
   virtual void FlushScrollInfoToPlatformIfNeeded();
-  void SetListLayoutInfoToAllItemHolders();
 
  protected:
   bool is_non_smooth_scroll_{false};

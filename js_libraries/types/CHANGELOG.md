@@ -4,6 +4,10 @@
 
 - Add the `harmony-use-foreground-filter` boolean attribute for isolating CSS filters from the backdrop on HarmonyOS API 21 and later.
 
+## 4.7.0
+
+- Add the optional `enable-circular-layout` boolean to `<list>`. It defaults to `false` and lets single-column C++ lists wrap item indices in both directions when sticky positioning is disabled and all items are recyclable.
+
 ## 4.6.7
 
 - Add `accessibility-id` to locate elements by a stable identifier in Android, iOS, and Harmony UI tests. The existing `ios-platform-accessibility-id` remains supported on iOS.

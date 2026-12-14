@@ -624,6 +624,23 @@ export interface ListProps extends StandardProps, ScrollbarProps {
   'list-type'?: 'single' | 'flow' | 'waterfall';
 
   /**
+   * Wraps item indices in both scroll directions within a fixed scroll range.
+   * Requires a C++ list with `list-type="single"`, `sticky={false}`, and
+   * all items recyclable.
+   * Otherwise the list keeps its regular layout.
+   *
+   * Provide enough distinct items to cover the viewport and both preload
+   * buffers. Each item can occupy only one position at a time.
+   * Circular lists skip `scrolltoupper` and `scrolltolower` events.
+   * Use `smooth: false` with `scrollToPosition` in this mode.
+   * @Android 4.7
+   * @iOS 4.7
+   * @Harmony 4.7
+   * @defaultValue false
+   */
+  'enable-circular-layout'?: boolean;
+
+  /**
    * Uses the target viewport to select which items to bind during a C++
    * waterfall list scroll.
    * @Android 4.6

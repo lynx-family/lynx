@@ -183,6 +183,10 @@ class ListAdapter : public AdapterHelper::Delegate {
 
   bool HasFullSpanItems() { return !adapter_helper_->full_spans().empty(); }
 
+  bool HasUnrecyclableItems() const {
+    return adapter_helper_ && !adapter_helper_->unrecyclable().empty();
+  }
+
   const std::vector<int32_t>& GetStickyTops() const {
     return adapter_helper_->sticky_tops();
   }
