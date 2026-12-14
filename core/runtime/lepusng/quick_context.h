@@ -263,8 +263,6 @@ class QuickContext : private LEPUSRuntimeData,
  private:
   static LEPUSLepusRefCallbacks GetLepusRefCall();
 
-  bool DeSerializeSource(const std::string& source, bool reuse_context,
-                         Value* ret, const char* file_name);
   bool ExecuteBinaryInternal(Value* ret);
 
   LEPUSValue GetProperty(const std::string& name, LEPUSValue this_obj);
@@ -312,11 +310,17 @@ class QuickContextBundle final : public runtime::ContextBundle {
 
   std::vector<uint8_t>& lepus_code() { return lepusng_code_; }
   uint64_t& lepusng_code_len() { return lepusng_code_len_; }
-  void SetSource(std::string source) { source_ = std::move(source); }
+  void SetSource(std::string source, std::string file_name = {}) {
+    source_ = std::move(source);
+    source_file_name_ =
+        file_name.empty() ? "file:///main-thread.js" : std::move(file_name);
+  }
+  const std::string& source_file_name() const { return source_file_name_; }
   const std::string& source() const { return source_; }
 
  private:
   std::string source_{};
+  std::string source_file_name_;
   std::vector<uint8_t> lepusng_code_{};
   uint64_t lepusng_code_len_{0};
   friend class QuickContextDecoder;
