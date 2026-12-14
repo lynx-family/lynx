@@ -238,6 +238,9 @@ public class LynxBackgroundRuntime {
   @AnyThread
   public void callFunction(String module, String method, JavaOnlyArray arguments) {
     LLog.i(TAG, "LynxContext callFunction, module: " + module + ", method: " + method);
+    if (mJSProxy == null) {
+      return;
+    }
     mJSProxy.callFunction(module, method, arguments);
   }
 
