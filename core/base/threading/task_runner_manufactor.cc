@@ -13,6 +13,7 @@
 // TODO(zhengsenyao): move it to tasm source_set
 #include "base/include/compiler_specific.h"
 #include "base/include/fml/concurrent_message_loop.h"
+#include "base/include/fml/concurrent_message_loop_backend.h"
 #include "base/include/fml/message_loop.h"
 #include "base/include/log/logging.h"
 #include "base/include/no_destructor.h"
@@ -207,6 +208,18 @@ static size_t GetConcurrentLoopHighPriorityWorkerCount() {
   }
 #endif
   return std::clamp(count, min_count, max_count);
+}
+
+// The backend of a concurrent loop is chosen when the loop is created, so the
+// switch has to be read before the first process level concurrent loop is
+// created. Later changes to the switch do not take effect.
+void SelectConcurrentLoopBackend() {
+  static const bool selected = []() {
+    fml::SetSystemBackendEnabled(
+        tasm::LynxEnv::GetInstance().EnableSystemConcurrentLoopBackend());
+    return true;
+  }();
+  (void)selected;
 }
 
 }  // namespace
@@ -470,6 +483,7 @@ bool TaskRunnerManufactor::IsOnConcurrentLoopWorker(ConcurrentTaskType type) {
 
 fml::ConcurrentMessageLoop& TaskRunnerManufactor::GetConcurrentLoop(
     ConcurrentTaskType type) {
+  SelectConcurrentLoopBackend();
   switch (type) {
     case ConcurrentTaskType::HIGH_PRIORITY: {
       static base::NoDestructor<fml::ConcurrentMessageLoop> high_priority_loop(

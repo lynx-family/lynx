@@ -1,0 +1,7 @@
+# Copyright 2026 The Lynx Authors. All rights reserved.
+# Licensed under the Apache License Version 2.0 that can be found in the
+# LICENSE file in the root directory of this source tree.
+
+# Headers of @ppd/ffrt, installed by ohpm from the oh-package.json5 next to
+# this file. libffrt.z.so is provided by the system.
+ffrt_include_dir = rebase_path("oh_modules/@ppd/ffrt/include")
