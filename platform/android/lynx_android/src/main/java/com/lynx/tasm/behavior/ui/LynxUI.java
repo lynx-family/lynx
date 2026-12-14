@@ -100,6 +100,7 @@ import java.util.concurrent.Callable;
 public abstract class LynxUI<T extends View> extends LynxBaseUI implements IProcessViewInfoHook {
   private static final String TAG = "LynxUI";
   protected T mView;
+  private View mPlatformAccessibilityIdHost;
   protected ViewInfo mViewInfo;
   protected OnceTask<T> mOnceTask;
 
@@ -278,6 +279,7 @@ public abstract class LynxUI<T extends View> extends LynxBaseUI implements IProc
 
   @Override
   protected void detachWithViewInfo(ViewInfo parentViewInfo) {
+    clearPlatformAccessibilityIdHost();
     registerViewAccordingToNodeIndex();
 
     super.detachWithViewInfo(mViewInfo != null ? mViewInfo : parentViewInfo);
@@ -382,6 +384,7 @@ public abstract class LynxUI<T extends View> extends LynxBaseUI implements IProc
   }
 
   protected void didEnsureCreateView() {
+    updatePlatformAccessibilityIdHost();
     // Reset the properties on View to current properties on UI while creating a new View.
     if (mClipPath != null) {
       mView.setWillNotDraw(false);
@@ -1564,7 +1567,32 @@ public abstract class LynxUI<T extends View> extends LynxBaseUI implements IProc
   protected void initAccessibilityDelegate() {}
 
   @Override
+  void updatePlatformAccessibilityIdHost() {
+    String id = getPlatformAccessibilityId();
+    if (id == null || mView == null) {
+      clearPlatformAccessibilityIdHost();
+      return;
+    }
+    View host = this instanceof UIGroup ? ((UIGroup<?>) this).getAccessibilityHostView() : mView;
+    if (host != mPlatformAccessibilityIdHost) {
+      clearPlatformAccessibilityIdHost();
+      mPlatformAccessibilityIdHost = host;
+    }
+    if (host != null) {
+      PlatformAccessibilityIdDelegate.setId(host, id);
+    }
+  }
+
+  private void clearPlatformAccessibilityIdHost() {
+    if (mPlatformAccessibilityIdHost != null) {
+      PlatformAccessibilityIdDelegate.setId(mPlatformAccessibilityIdHost, null);
+      mPlatformAccessibilityIdHost = null;
+    }
+  }
+
+  @Override
   public void destroy() {
+    clearPlatformAccessibilityIdHost();
     super.destroy();
     if (mTransitionAnimator != null) {
       mTransitionAnimator.onDestroy();

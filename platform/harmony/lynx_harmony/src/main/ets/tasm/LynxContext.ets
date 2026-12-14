@@ -23,7 +23,7 @@ import {
   LynxViewClient,
   TemplateBundle
 } from '../Index';
-import { componentUtils, componentSnapshot, window } from '@kit.ArkUI';
+import { componentSnapshot, window } from '@kit.ArkUI';
 import { image } from '@kit.ImageKit';
 import { IContext } from './IContext';
 import { LynxExtensionModule } from '../extension/LynxExtensionModule';
@@ -474,7 +474,10 @@ export class LynxContext implements IContext {
   }
 
   public getRectangleById(id: string) {
-    return componentUtils.getRectangleById(this.uiOwner?.getId() + id);
+    if (!this.uiOwner) {
+      throw new Error('Lynx UIOwner not available');
+    }
+    return this.uiOwner.uiContext.getComponentUtils().getRectangleById(this.uiOwner.native.resolveComponentId(id));
   }
 
   public getComponentSnapshot(id: string,
@@ -487,7 +490,7 @@ export class LynxContext implements IContext {
       return Promise.reject(new Error('Lynx UIOwner not available'));
     }
     const snapshot = this.uiOwner.uiContext.getComponentSnapshot();
-    return snapshot.get(this.uiOwner.getId() + id, options);
+    return snapshot.get(this.uiOwner.native.resolveComponentId(id), options);
   }
 
   public getComponentSnapshotSync(id: string,
@@ -496,7 +499,7 @@ export class LynxContext implements IContext {
       return;
     }
     const snapshot = this.uiOwner.uiContext.getComponentSnapshot();
-    return snapshot.getSync(this.uiOwner.getId() + id, options);
+    return snapshot.getSync(this.uiOwner.native.resolveComponentId(id), options);
   }
 
   public canConsumeTouchEvent(x: number, y: number): boolean {
