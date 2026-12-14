@@ -170,6 +170,8 @@ class StyleResolver {
   ElementManager* manager() const;
 
   void GetCSSStyleNew(AttributeHolder* node, CSSFragment* style_sheet);
+  void CollectRulesFromScopes(AttributeHolder* node, CSSFragment* containing,
+                              CSSFragment* host_fragment);
 
   void GetCSSStyleForFiber(Element* node, CSSFragment* style_sheet);
 
@@ -180,6 +182,8 @@ class StyleResolver {
 
   void MergeHigherPriorityCSSStyle(const StyleMap& matched);
   void MergeHigherPriorityImportantCSSStyle(const StyleMap& matched);
+
+  static void MergeHostImportantStyles(StyleMap& result);
 
   void SetCSSVariableToNode(const CSSVariableMap& matched);
 
@@ -243,6 +247,8 @@ class StyleResolver {
   static thread_local MatchedVector<const StyleMap*> matched_style_map;
   static thread_local MatchedVector<const StyleMap*>
       matched_important_style_map;
+  static thread_local MatchedVector<const StyleMap*>
+      matched_host_important_style_map;
   static thread_local MatchedVector<const CSSVariableMap*> matched_variable_map;
 
   struct NewPipelineCollectedStyleInputs {

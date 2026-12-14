@@ -1183,6 +1183,13 @@ const Element::InheritedProperty Element::GetParentInheritedProperty() {
   return real_parent->GetInheritedProperty();
 }
 
+CSSFragment *Element::GetHostRuleFragment() const {
+  if (!shadow_root_) return nullptr;
+  auto *fragment = shadow_root_->Fragment();
+  return fragment->GetFeatureFlags() & css::RuleSet::kHasHostRules ? fragment
+                                                                   : nullptr;
+}
+
 CSSFragment *Element::GetRelatedCSSFragment() {
   // The host itself belongs to the enclosing tree. Inside it, even an empty
   // shadow fragment replaces the document and component rule sets.
@@ -5004,11 +5011,15 @@ bool Element::InvalidatePseudoStatus(
               [this](lynx::perfetto::EventContext ctx) {
                 UpdateTraceDebugInfo(ctx.event());
               });
+  const auto changed =
+      (prev_status ^ current_status) | (previous_state ^ current_status);
+  bool host_invalidated =
+      InvalidateHostRules(css::RuleSet::HostMutation(changed));
   auto *css_fragment = GetRelatedCSSFragment();
   if (css_fragment && css_fragment->enable_css_selector()) {
     // If disable the invalidation do nothing
     if (!css_fragment->enable_css_invalidation()) {
-      return false;
+      return host_invalidated;
     }
     css::InvalidationLists invalidation_lists;
     CSSFragment::CollectPseudoChangedInvalidation(
@@ -5042,12 +5053,12 @@ bool Element::InvalidatePseudoStatus(
       }
       needs_resolve |= InvalidateChildren(invalidation_set, true);
     }
-    return needs_resolve;
+    return needs_resolve || host_invalidated;
   }
 
   if (!css_fragment || css_fragment->pseudo_map().empty()) {
     // no need do any pseudo changing logic if no any touch pseudo token
-    return false;
+    return host_invalidated;
   }
 
   bool cascade_pseudo_enabled = element_manager_->GetEnableCascadePseudo();
@@ -5302,14 +5313,18 @@ void Element::UpdateDynamicElementStyleForNewPipeline(
       DynamicCSSStylesManager::kUpdateRem | DynamicCSSStylesManager::kUpdateEm |
       DynamicCSSStylesManager::kUpdateColorScheme;
   bool media_query_env_changed = false;
-  if ((is_component() || GetStyleScopeHost()) &&
-      ((style & kMediaQueryEnvMask) != 0 || (dirty_ & kDirtyFontSize))) {
-    media_query_env_changed =
-        StyleResolver::FragmentsHasMediaQueries(GetRelatedCSSFragment());
-    // Shadow elements each check their own sheet during the traversal.
-    if (media_query_env_changed && !GetStyleScopeHost()) {
-      inner_force_update = true;
+  if ((style & kMediaQueryEnvMask) != 0 || (dirty_ & kDirtyFontSize)) {
+    auto *scope_host = GetStyleScopeHost();
+    if (is_component() || scope_host) {
+      media_query_env_changed =
+          StyleResolver::FragmentsHasMediaQueries(GetRelatedCSSFragment());
+      // Shadow elements each check their own sheet during the traversal.
+      if (media_query_env_changed && !scope_host) {
+        inner_force_update = true;
+      }
     }
+    media_query_env_changed |=
+        StyleResolver::FragmentsHasMediaQueries(GetHostRuleFragment());
   }
 
   if ((dynamic_style_flags_ > 0 || inner_force_update ||
@@ -5410,11 +5425,13 @@ void Element::UpdateDynamicElementStyleRecursively(uint32_t style,
       DynamicCSSStylesManager::kUpdateScreenMetrics |
       DynamicCSSStylesManager::kUpdateRem | DynamicCSSStylesManager::kUpdateEm |
       DynamicCSSStylesManager::kUpdateColorScheme;
-  if ((is_component() || GetStyleScopeHost()) &&
-      ((style & kMediaQueryEnvMask) != 0 || (dirty_ & kDirtyFontSize))) {
-    auto *fragment = GetRelatedCSSFragment();
-    if (StyleResolver::FragmentsHasMediaQueries(fragment)) {
-      MarkSelectorStyleDirty(!GetStyleScopeHost());
+  if ((style & kMediaQueryEnvMask) != 0 || (dirty_ & kDirtyFontSize)) {
+    auto *scope_host = GetStyleScopeHost();
+    if ((is_component() || scope_host) &&
+        StyleResolver::FragmentsHasMediaQueries(GetRelatedCSSFragment())) {
+      MarkSelectorStyleDirty(!scope_host);
+    } else if (StyleResolver::FragmentsHasMediaQueries(GetHostRuleFragment())) {
+      MarkStyleDirty();
     }
   }
 

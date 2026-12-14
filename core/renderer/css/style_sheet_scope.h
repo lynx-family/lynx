@@ -44,6 +44,7 @@ class StyleSheetScope {
   struct Invalidation {
     bool changed{false};
     bool has_touch_pseudo{false};
+    bool host_rules_changed{false};
     base::LinearFlatSet<base::String> changed_keyframes;
     // Keeps replaced stylesheet wrappers alive until callers finish discarding
     // any borrowed invalidation pointers from the previous sheet set.
