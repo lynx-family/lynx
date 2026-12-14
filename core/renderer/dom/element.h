@@ -51,8 +51,6 @@
 #include "core/renderer/dom/style_resolver.h"
 #include "core/renderer/events/events.h"
 #include "core/renderer/events/gesture.h"
-#include "core/renderer/simple_styling/simple_style_node.h"
-#include "core/renderer/simple_styling/style_object.h"
 #include "core/renderer/starlight/types/layout_measurefunc.h"
 #include "core/renderer/starlight/types/layout_result.h"
 #include "core/renderer/ui_wrapper/layout/layout_node.h"
@@ -74,6 +72,7 @@ class MessageEvent;
 
 namespace tasm {
 
+class ElementSimpleStyle;
 class AttributeHolder;
 class ElementManager;
 class ElementContainer;
@@ -175,8 +174,7 @@ class InspectorAttribute {
 class Element : public lepus::RefCounted,
                 public fml::EnableWeakFromThis<Element>,
                 public event::EventTarget,
-                public SelectorItem,
-                public style::SimpleStyleNode {
+                public SelectorItem {
  public:
   Element(ElementManager* manager, const base::String& tag);
   Element(ElementManager* manager, const base::String& tag, int32_t css_id);
@@ -435,25 +433,8 @@ class Element : public lepus::RefCounted,
 
   virtual void SetStyleInternal(CSSPropertyID id, const tasm::CSSValue& value);
 
-  void SetStyleObjects(
-      std::unique_ptr<style::StyleObject*, style::StyleObjectArrayDeleter>
-          object_list) override;
-
-  void UpdateSimpleStyles(const tasm::StyleMap& style_map) override final;
-  void UpdateSimpleStyles(tasm::StyleMap&& style_map) override final;
-  void UpdateStaticAndDynamicSimpleStyles(
-      tasm::StyleMap&& style_map,
-      tasm::StyleMap&& dynamic_style_map) override final;
-  void UpdateDynamicSimpleStyles(tasm::StyleMap&& style_map) override final;
-  void ResetSimpleStyle(const tasm::CSSPropertyID id,
-                        const tasm::CSSValue& value) override final;
-  void ResetSimpleStyle(const tasm::CSSPropertyID id) override final;
-
-  void ReplaceDynamicSimpleStyles(
-      style::DynamicStyleObjectRef new_style_object);
-  void AddDynamicSimpleStyles(tasm::StyleMap&& new_styles);
-  void RemoveDynamicSimpleStyleKV(tasm::CSSPropertyID id);
-  void AddDynamicSimpleStyleKV(tasm::CSSPropertyID id, tasm::CSSValue&& value);
+  ElementSimpleStyle& EnsureSimpleStyle();
+  ElementSimpleStyle* GetSimpleStyle() { return simple_style_.get(); }
 
   LYNX_EXPORT_FOR_DEVTOOL virtual void ResetStyle(
       const base::Vector<CSSPropertyID>& style_names);
@@ -1938,19 +1919,7 @@ class Element : public lepus::RefCounted,
   const tasm::CSSValue& ResolveCurrentStyleValue(
       const CSSPropertyID& key, const tasm::CSSValue& default_value);
 
-  void ApplySimpleStyleWithoutTail(const tasm::CSSPropertyID id,
-                                   const tasm::CSSValue& value);
-  void RecordSimpleStyleDirection(const tasm::CSSValue& value);
-  void CommitSimpleStyleDirection();
-  void ApplySimpleStylesWithoutTail(const tasm::StyleMap& style_map);
-  void ApplyDynamicSimpleStylesWithoutTail(
-      const tasm::StyleMap& dynamic_style_map,
-      const tasm::StyleMap& base_style_map);
-  void MarkSimpleStyleDirty(uint32_t dirty_bits);
-
   void HandleKeyframePropsChange();
-  void FinalizeSimpleStyleUpdate();
-  void ResolveSimpleStyles();
   void DoFullCSSResolving();
   bool RefreshStyle(StyleMap& parsed_styles,
                     base::Vector<CSSPropertyID>& reset_ids,
@@ -2374,7 +2343,6 @@ class Element : public lepus::RefCounted,
   // Should be set to true if related platform node need process direction to
   // work properly in RTL mode
   bool need_process_direction_{false};
-  std::optional<starlight::DirectionType> simple_style_direction_;
   bool custom_layer_transform_updated_{false};
 
   // enable_component_layout_only_ & enable_extended_layout_only_opt_
@@ -2389,6 +2357,7 @@ class Element : public lepus::RefCounted,
    StyleResolver has no member variables and its size is 1 byte. Put it here
    along with booleans to minimize size of Element.
    */
+  friend class ElementSimpleStyle;
   friend class StyleResolver;
   StyleResolver style_resolver_;
 
@@ -2551,7 +2520,6 @@ class Element : public lepus::RefCounted,
   bool is_async_flush_root_{false};
   base::String full_raw_inline_style_;
   StyleMap parsed_styles_map_;
-  base::auto_create_optional<StyleMap> parsed_dynamic_styles_map_;
   base::auto_create_optional<StyleMap> styles_from_attributes_;
   base::auto_create_optional<RawLepusStyleMap> current_raw_inline_styles_;
   base::auto_create_optional<CSSVariableMap>
@@ -2596,11 +2564,7 @@ class Element : public lepus::RefCounted,
 
   std::unique_ptr<ListItemSchedulerAdapter> scheduler_adapter_;
 
-  std::unique_ptr<style::StyleObject*, style::StyleObjectArrayDeleter>
-      style_objects_{nullptr};
-  std::unique_ptr<style::StyleObject*, style::StyleObjectArrayDeleter>
-      last_style_objects_{nullptr};
-  style::DynamicStyleObjectRef dynamic_simple_object_{nullptr};
+  std::unique_ptr<ElementSimpleStyle> simple_style_;
 
   std::unique_ptr<SLNode> sl_node_{nullptr};
   std::unique_ptr<starlight::CustomLayoutFunctions> custom_layout_functions_;

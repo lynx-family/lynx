@@ -50,6 +50,7 @@
 #include "core/renderer/dom/fiber/component_element.h"
 #include "core/renderer/dom/fiber/compose_element_handle.h"
 #include "core/renderer/dom/fiber/custom_layout.h"
+#include "core/renderer/dom/fiber/element_simple_style.h"
 #include "core/renderer/dom/fiber/for_element.h"
 #include "core/renderer/dom/fiber/if_element.h"
 #include "core/renderer/dom/fiber/image_element.h"
@@ -2731,6 +2732,60 @@ TEST_P(FiberElementTest, TestSetOverflow) {
   EXPECT_TRUE(page->computed_css_style()->IsOverflowY());
 }
 
+TEST_P(FiberElementTest, SimpleStyleIsAllocatedOnlyWhenNeeded) {
+  manager->SetEnableSimpleStyle(true);
+  auto page = manager->CreateFiberPage("0", 0);
+  manager->SetFiberPageElement(page);
+  auto view = manager->CreateFiberView();
+  auto tagged = manager->CreateFiberElement("view");
+  auto detached = ElementManager::StaticCreateFiberElement(ELEMENT_VIEW);
+  EXPECT_EQ(nullptr, detached->GetSimpleStyle());
+  detached->AttachToElementManager(manager, nullptr, false);
+  page->InsertNode(view);
+  page->InsertNode(tagged);
+  page->InsertNode(detached);
+  page->FlushActionsAsRoot();
+  EXPECT_EQ(nullptr, page->GetSimpleStyle());
+  EXPECT_EQ(nullptr, view->GetSimpleStyle());
+  EXPECT_EQ(nullptr, tagged->GetSimpleStyle());
+  EXPECT_EQ(nullptr, detached->GetSimpleStyle());
+  EXPECT_EQ(nullptr, view->CloneElement(true)->GetSimpleStyle());
+
+  auto& style = view->EnsureSimpleStyle();
+  style.SetStyleObjects(MakeSimpleStyleObjectList(
+      kPropertyIDOpacity, CSSValue(0.5, CSSValuePattern::NUMBER)));
+  EXPECT_EQ(&style, &view->EnsureSimpleStyle());
+  auto clone = view->CloneElement(false);
+  ASSERT_NE(nullptr, clone->GetSimpleStyle());
+  EXPECT_NE(&style, clone->GetSimpleStyle());
+  clone->AttachToElementManager(manager, nullptr, false);
+  page->InsertNode(clone);
+  page->FlushActionsAsRoot();
+  EXPECT_FALSE(clone->dirty() & Element::kDirtyStyleObjects);
+}
+
+TEST_P(FiberElementTest, NonViewCloneResolvesWithItsAttachedPage) {
+  manager->SetEnableSimpleStyle(false);
+  auto source = manager->CreateFiberText("text");
+  auto clone = source->CloneElement(false);
+  manager->SetEnableSimpleStyle(true);
+  auto page = manager->CreateFiberPage("0", 0);
+  manager->SetFiberPageElement(page);
+  clone->AttachToElementManager(manager, nullptr, false);
+  auto image = manager->CreateFiberImage("image");
+  page->InsertNode(clone);
+  page->InsertNode(image);
+  EXPECT_FALSE(clone->GetSimpleStyle());
+  clone->EnsureSimpleStyle().SetStyleObjects(MakeSimpleStyleObjectList(
+      kPropertyIDFontSize, CSSValue(37, CSSValuePattern::PX)));
+  page->FlushActionsAsRoot();
+  EXPECT_TRUE(clone->is_text());
+  EXPECT_FLOAT_EQ(37, clone->GetFontSize());
+  EXPECT_FALSE(clone->dirty() & Element::kDirtyStyleObjects);
+  EXPECT_FALSE(source->GetSimpleStyle());
+  EXPECT_FALSE(image->GetSimpleStyle());
+}
+
 TEST_P(FiberElementTest, ReapplyingEquivalentSimpleStylesDoesNotForceUpdate) {
   manager->SetEnableSimpleStyle(true);
   manager->config_->SetEnablePropertyBasedSimpleStyle(true);
@@ -2752,14 +2807,14 @@ TEST_P(FiberElementTest, ReapplyingEquivalentSimpleStylesDoesNotForceUpdate) {
                       tasm_mediator.captured_ids_.end(), view->impl_id());
   };
 
-  view->SetStyleObjects(
+  view->EnsureSimpleStyle().SetStyleObjects(
       MakeSimpleStyleObjectList(CSSPropertyID::kPropertyIDOpacity,
                                 CSSValue(0.5, CSSValuePattern::NUMBER)));
   flush();
   manager->need_layout_ = false;
   const auto bundle_count = captured_bundle_count();
 
-  view->SetStyleObjects(
+  view->EnsureSimpleStyle().SetStyleObjects(
       MakeSimpleStyleObjectList(CSSPropertyID::kPropertyIDOpacity,
                                 CSSValue(0.5, CSSValuePattern::NUMBER)));
   flush();
@@ -2767,7 +2822,7 @@ TEST_P(FiberElementTest, ReapplyingEquivalentSimpleStylesDoesNotForceUpdate) {
   EXPECT_FALSE(manager->need_layout_);
   EXPECT_EQ(captured_bundle_count(), bundle_count);
 
-  view->SetStyleObjects(
+  view->EnsureSimpleStyle().SetStyleObjects(
       MakeSimpleStyleObjectList(CSSPropertyID::kPropertyIDOpacity,
                                 CSSValue(0.7, CSSValuePattern::NUMBER)));
   flush();
@@ -2791,14 +2846,14 @@ TEST_P(FiberElementTest, EquivalentSimpleStylesKeepLegacyForceUpdateByDefault) {
   auto view = manager->CreateFiberView();
   page->InsertNode(view);
 
-  view->SetStyleObjects(
+  view->EnsureSimpleStyle().SetStyleObjects(
       MakeSimpleStyleObjectList(CSSPropertyID::kPropertyIDOpacity,
                                 CSSValue(0.5, CSSValuePattern::NUMBER)));
   page->FlushActionsAsRoot();
   platform_impl_->Flush();
   manager->need_layout_ = false;
 
-  view->SetStyleObjects(
+  view->EnsureSimpleStyle().SetStyleObjects(
       MakeSimpleStyleObjectList(CSSPropertyID::kPropertyIDOpacity,
                                 CSSValue(0.5, CSSValuePattern::NUMBER)));
   page->FlushActionsAsRoot();
@@ -2820,13 +2875,13 @@ TEST_P(FiberElementTest,
   auto view = manager->CreateFiberView();
   page->InsertNode(view);
 
-  view->SetStyleObjects(MakeSimpleStyleObjectList(
+  view->EnsureSimpleStyle().SetStyleObjects(MakeSimpleStyleObjectList(
       CSSPropertyID::kPropertyIDFontSize, CSSValue(20, CSSValuePattern::PX)));
   page->FlushActionsAsRoot();
   platform_impl_->Flush();
   manager->need_layout_ = false;
 
-  view->SetStyleObjects(MakeSimpleStyleObjectList(
+  view->EnsureSimpleStyle().SetStyleObjects(MakeSimpleStyleObjectList(
       CSSPropertyID::kPropertyIDFontSize, CSSValue(24, CSSValuePattern::PX)));
   page->FlushActionsAsRoot();
   platform_impl_->Flush();
@@ -2883,7 +2938,7 @@ TEST_P(FiberElementTest, SimpleStyleDirectionRemapsAndResetsOffsets) {
     auto parent_styles = style::CreateStyleObjectArray(2);
     parent_styles.get()[0] = parent_style;
     parent_styles.get()[1] = nullptr;
-    parent->SetStyleObjects(std::move(parent_styles));
+    parent->EnsureSimpleStyle().SetStyleObjects(std::move(parent_styles));
     auto child = manager->CreateFiberView();
     parent->InsertNode(child);
     page->InsertNode(parent);
@@ -2900,23 +2955,24 @@ TEST_P(FiberElementTest, SimpleStyleDirectionRemapsAndResetsOffsets) {
           child->slnode()->GetBorderBoundLeftFromParentPaddingBound(),
           expected);
     };
-    child->SetStyleObjects(make_styles("lynx-rtl", "50%"));
+    child->EnsureSimpleStyle().SetStyleObjects(make_styles("lynx-rtl", "50%"));
     expect_left(60);
     EXPECT_FALSE(child->pending_updated_direction_related_styles_.has_value());
-    child->SetStyleObjects(make_styles("ltr", "25%"));
+    child->EnsureSimpleStyle().SetStyleObjects(make_styles("ltr", "25%"));
     expect_left(50);
     EXPECT_FALSE(child->pending_updated_direction_related_styles_.has_value());
     if (property_based) {
-      child->AddDynamicSimpleStyleKV(
+      child->EnsureSimpleStyle().AddDynamicSimpleStyleKV(
           kPropertyIDDirection, CSSValue(starlight::DirectionType::kLynxRtl));
       expect_left(110);
-      child->ReplaceDynamicSimpleStyles(nullptr);
+      child->EnsureSimpleStyle().ReplaceDynamicSimpleStyles(nullptr);
       expect_left(50);
       for (bool left_first : {false, true}) {
         SCOPED_TRACE(left_first);
-        child->SetStyleObjects(make_styles("lynx-rtl", "50%", left_first));
+        child->EnsureSimpleStyle().SetStyleObjects(
+            make_styles("lynx-rtl", "50%", left_first));
         expect_left(60);
-        child->SetStyleObjects(make_styles("ltr", nullptr));
+        child->EnsureSimpleStyle().SetStyleObjects(make_styles("ltr", nullptr));
         expect_left(0);
         EXPECT_FALSE(
             child->pending_updated_direction_related_styles_.has_value());
@@ -2929,10 +2985,10 @@ TEST_P(FiberElementTest, SimpleStyleDirectionRemapsAndResetsOffsets) {
               id, lepus::Value(id == kPropertyIDLeft ? "50%" : "lynx-rtl"),
               offsets, CSSParserConfigs()));
         }
-        child->ReplaceDynamicSimpleStyles(
+        child->EnsureSimpleStyle().ReplaceDynamicSimpleStyles(
             style::CreateDynamicStyleObjectRef(std::move(offsets)));
         expect_left(60);
-        child->ReplaceDynamicSimpleStyles(nullptr);
+        child->EnsureSimpleStyle().ReplaceDynamicSimpleStyles(nullptr);
         expect_left(0);
         EXPECT_FALSE(
             child->pending_updated_direction_related_styles_.has_value());
@@ -2946,7 +3002,7 @@ TEST_P(FiberElementTest, SimpleStyleDirectionRemapsAndResetsOffsets) {
       carrier->AddRef();
       bound_styles.get()[0] = carrier.get();
       bound_styles.get()[1] = nullptr;
-      child->SetStyleObjects(std::move(bound_styles));
+      child->EnsureSimpleStyle().SetStyleObjects(std::move(bound_styles));
       expect_left(60);
       carrier->UpdateStyleMap(StyleMap{
           {kPropertyIDDirection, CSSValue(starlight::DirectionType::kLtr)}});
@@ -2973,45 +3029,47 @@ TEST_P(FiberElementTest, SimpleStyleDirectionRemapsAndResetsOffsets) {
       EXPECT_FLOAT_EQ(style->GetRight().GetRawValue(), right);
     };
     for (const char* direction : {"ltr", "lynx-rtl", "ltr"}) {
-      child->SetStyleObjects(
+      child->EnsureSimpleStyle().SetStyleObjects(
           make_styles(direction, "10px", false, kPropertyIDLeft, "20px"));
       const bool rtl = std::strcmp(direction, "lynx-rtl") == 0;
       expect_edges(rtl ? 20 : 10, rtl ? 10 : 20);
     }
     if (property_based) {
-      child->ReplaceDynamicSimpleStyles(style::CreateDynamicStyleObjectRef(
-          StyleMap{{kPropertyIDDirection,
-                    CSSValue(starlight::DirectionType::kLynxRtl)},
-                   {kPropertyIDLeft, CSSValue(30, CSSValuePattern::PX)}}));
+      child->EnsureSimpleStyle().ReplaceDynamicSimpleStyles(
+          style::CreateDynamicStyleObjectRef(
+              StyleMap{{kPropertyIDDirection,
+                        CSSValue(starlight::DirectionType::kLynxRtl)},
+                       {kPropertyIDLeft, CSSValue(30, CSSValuePattern::PX)}}));
       expect_edges(20, 30);
-      child->AddDynamicSimpleStyleKV(kPropertyIDLeft, CSSValue());
+      child->EnsureSimpleStyle().AddDynamicSimpleStyleKV(kPropertyIDLeft,
+                                                         CSSValue());
       expect_edges(20, 10);
-      child->ReplaceDynamicSimpleStyles(nullptr);
+      child->EnsureSimpleStyle().ReplaceDynamicSimpleStyles(nullptr);
       expect_edges(10, 20);
     }
-    child->SetStyleObjects(make_styles("ltr", nullptr));
+    child->EnsureSimpleStyle().SetStyleObjects(make_styles("ltr", nullptr));
     expect_left(0);
     EXPECT_EQ(child->computed_css_style()->GetDirection(),
               starlight::DirectionType::kLtr);
-    EXPECT_TRUE(child->simple_style_direction_.has_value());
+    EXPECT_TRUE(child->GetSimpleStyle()->simple_style_direction_.has_value());
     EXPECT_FALSE(child->pending_updated_direction_related_styles_.has_value());
 
     // Use a fresh root for the initially direction-less node.
     page = manager->CreateFiberPage("0", 0);
     manager->SetFiberPageElement(page);
     parent = manager->CreateFiberView();
-    parent->SetStyleObjects(MakeSimpleStyleObjectList(
+    parent->EnsureSimpleStyle().SetStyleObjects(MakeSimpleStyleObjectList(
         kPropertyIDWidth, CSSValue(200, CSSValuePattern::PX)));
     page->InsertNode(parent);
     child = manager->CreateFiberView();
     parent->InsertNode(child);
-    child->SetStyleObjects(make_styles(nullptr, "50%"));
+    child->EnsureSimpleStyle().SetStyleObjects(make_styles(nullptr, "50%"));
     expect_left(100);
-    child->SetStyleObjects(make_styles("lynx-rtl", "25%"));
+    child->EnsureSimpleStyle().SetStyleObjects(make_styles("lynx-rtl", "25%"));
     expect_left(50);
     EXPECT_EQ(child->computed_css_style()->GetDirection(),
               starlight::DirectionType::kNormal);
-    EXPECT_FALSE(child->simple_style_direction_.has_value());
+    EXPECT_FALSE(child->GetSimpleStyle()->simple_style_direction_.has_value());
 
     // A declared direction maps logical edges in either consumption order.
     for (const auto& [direction, expected] :
@@ -3023,13 +3081,13 @@ TEST_P(FiberElementTest, SimpleStyleDirectionRemapsAndResetsOffsets) {
         page = manager->CreateFiberPage("0", 0);
         manager->SetFiberPageElement(page);
         parent = manager->CreateFiberView();
-        parent->SetStyleObjects(MakeSimpleStyleObjectList(
+        parent->EnsureSimpleStyle().SetStyleObjects(MakeSimpleStyleObjectList(
             kPropertyIDWidth, CSSValue(200, CSSValuePattern::PX)));
         page->InsertNode(parent);
         child = manager->CreateFiberView();
         parent->InsertNode(child);
-        child->SetStyleObjects(make_styles(direction, "50%", left_first,
-                                           kPropertyIDInsetInlineStart));
+        child->EnsureSimpleStyle().SetStyleObjects(make_styles(
+            direction, "50%", left_first, kPropertyIDInsetInlineStart));
         expect_left(expected);
       }
     }
@@ -3079,18 +3137,18 @@ TEST_P(FiberElementTest, DynamicSimpleStyleLayer_KVOrderingAndNilRestoresBase) {
     return platform_impl_->node_map_.at(view->impl_id())->props_;
   };
 
-  view->SetStyleObjects(make_style_object_list(1, 0.5));
+  view->EnsureSimpleStyle().SetStyleObjects(make_style_object_list(1, 0.5));
   flush();
   EXPECT_EQ(props()[z_index_key].Number(), 1);
   EXPECT_EQ(props()[opacity_key].Number(), 0.5);
 
   // KV before replace should be overwritten by the later full-replace object.
-  view->AddDynamicSimpleStyleKV(CSSPropertyID::kPropertyIDZIndex,
-                                CSSValue(8, CSSValuePattern::NUMBER));
+  view->EnsureSimpleStyle().AddDynamicSimpleStyleKV(
+      CSSPropertyID::kPropertyIDZIndex, CSSValue(8, CSSValuePattern::NUMBER));
   StyleMap dynamic_styles;
   dynamic_styles.insert_or_assign(CSSPropertyID::kPropertyIDOpacity,
                                   CSSValue(0.7, CSSValuePattern::NUMBER));
-  view->ReplaceDynamicSimpleStyles(
+  view->EnsureSimpleStyle().ReplaceDynamicSimpleStyles(
       MakeDynamicStyleObjectRef(std::move(dynamic_styles)));
   flush();
   EXPECT_EQ(props()[z_index_key].Number(), 1);
@@ -3100,15 +3158,16 @@ TEST_P(FiberElementTest, DynamicSimpleStyleLayer_KVOrderingAndNilRestoresBase) {
   dynamic_styles.clear();
   dynamic_styles.insert_or_assign(CSSPropertyID::kPropertyIDOpacity,
                                   CSSValue(0.8, CSSValuePattern::NUMBER));
-  view->ReplaceDynamicSimpleStyles(
+  view->EnsureSimpleStyle().ReplaceDynamicSimpleStyles(
       MakeDynamicStyleObjectRef(std::move(dynamic_styles)));
-  view->AddDynamicSimpleStyleKV(CSSPropertyID::kPropertyIDZIndex,
-                                CSSValue(2, CSSValuePattern::NUMBER));
+  view->EnsureSimpleStyle().AddDynamicSimpleStyleKV(
+      CSSPropertyID::kPropertyIDZIndex, CSSValue(2, CSSValuePattern::NUMBER));
   flush();
   EXPECT_EQ(props()[z_index_key].Number(), 2);
   EXPECT_NEAR(props()[opacity_key].Number(), 0.8, 1e-6);
 
-  view->AddDynamicSimpleStyleKV(CSSPropertyID::kPropertyIDZIndex, CSSValue());
+  view->EnsureSimpleStyle().AddDynamicSimpleStyleKV(
+      CSSPropertyID::kPropertyIDZIndex, CSSValue());
   flush();
   EXPECT_EQ(props()[z_index_key].Number(), 1);
   EXPECT_NEAR(props()[opacity_key].Number(), 0.8, 1e-6);
@@ -3131,23 +3190,25 @@ TEST_P(FiberElementTest,
     platform_impl_->Flush();
   };
 
-  view->AddDynamicSimpleStyleKV(CSSPropertyID::kPropertyIDZIndex,
-                                CSSValue(2, CSSValuePattern::NUMBER));
+  view->EnsureSimpleStyle().AddDynamicSimpleStyleKV(
+      CSSPropertyID::kPropertyIDZIndex, CSSValue(2, CSSValuePattern::NUMBER));
   flush();
 
-  ASSERT_TRUE(view->parsed_dynamic_styles_map_.has_value());
-  ASSERT_FALSE(view->parsed_dynamic_styles_map_->empty());
+  ASSERT_TRUE(view->GetSimpleStyle()->parsed_dynamic_styles_map_.has_value());
+  ASSERT_FALSE(view->GetSimpleStyle()->parsed_dynamic_styles_map_->empty());
 
   auto cloned = view->CloneElement(true);
   ASSERT_TRUE(cloned);
-  EXPECT_FALSE(cloned->dynamic_simple_object_);
-  ASSERT_TRUE(cloned->parsed_dynamic_styles_map_.has_value());
-  EXPECT_EQ(cloned->parsed_dynamic_styles_map_->size(), 1u);
+  EXPECT_FALSE(cloned->GetSimpleStyle()->dynamic_simple_object_);
+  ASSERT_TRUE(cloned->GetSimpleStyle()->parsed_dynamic_styles_map_.has_value());
+  EXPECT_EQ(cloned->GetSimpleStyle()->parsed_dynamic_styles_map_->size(), 1u);
 
-  cloned->AddDynamicSimpleStyleKV(CSSPropertyID::kPropertyIDOpacity,
-                                  CSSValue(0.5, CSSValuePattern::NUMBER));
-  ASSERT_TRUE(cloned->dynamic_simple_object_);
-  const auto& cloned_dynamic = cloned->dynamic_simple_object_->Properties();
+  cloned->EnsureSimpleStyle().AddDynamicSimpleStyleKV(
+      CSSPropertyID::kPropertyIDOpacity,
+      CSSValue(0.5, CSSValuePattern::NUMBER));
+  ASSERT_TRUE(cloned->GetSimpleStyle()->dynamic_simple_object_);
+  const auto& cloned_dynamic =
+      cloned->GetSimpleStyle()->dynamic_simple_object_->Properties();
   auto z_index_it = cloned_dynamic.find(CSSPropertyID::kPropertyIDZIndex);
   ASSERT_TRUE(z_index_it != cloned_dynamic.end());
   EXPECT_EQ(z_index_it->second.GetNumber(), 2);
@@ -3212,15 +3273,15 @@ TEST_P(
   };
 
   auto expect_dynamic_style = [&](CSSPropertyID id, bool is_empty) {
-    ASSERT_TRUE(view->parsed_dynamic_styles_map_.has_value());
-    auto it = view->parsed_dynamic_styles_map_->find(id);
-    ASSERT_TRUE(it != view->parsed_dynamic_styles_map_->end())
+    ASSERT_TRUE(view->GetSimpleStyle()->parsed_dynamic_styles_map_.has_value());
+    auto it = view->GetSimpleStyle()->parsed_dynamic_styles_map_->find(id);
+    ASSERT_TRUE(it != view->GetSimpleStyle()->parsed_dynamic_styles_map_->end())
         << "missing dynamic style id: " << static_cast<int>(id);
     EXPECT_EQ(it->second.IsEmpty(), is_empty)
         << "unexpected empty state for id: " << static_cast<int>(id);
   };
 
-  view->SetStyleObjects(make_style_object_list(1, 0.5));
+  view->EnsureSimpleStyle().SetStyleObjects(make_style_object_list(1, 0.5));
   flush();
 
   const std::string z_index_id =
@@ -3279,23 +3340,25 @@ TEST_P(
 
     EXPECT_EQ(props()[z_index_key].Number(), 4);
     EXPECT_NEAR(props()[opacity_key].Number(), 0.5, 1e-6);
-    ASSERT_TRUE(view->parsed_dynamic_styles_map_.has_value());
-    EXPECT_EQ(view->parsed_dynamic_styles_map_->size(), 6u);
-    EXPECT_FALSE(view->parsed_dynamic_styles_map_->contains(
+    ASSERT_TRUE(view->GetSimpleStyle()->parsed_dynamic_styles_map_.has_value());
+    EXPECT_EQ(view->GetSimpleStyle()->parsed_dynamic_styles_map_->size(), 6u);
+    EXPECT_FALSE(view->GetSimpleStyle()->parsed_dynamic_styles_map_->contains(
         CSSPropertyID::kPropertyIDOpacity));
-    auto font_family_it = view->parsed_dynamic_styles_map_->find(
-        CSSPropertyID::kPropertyIDFontFamily);
-    ASSERT_TRUE(font_family_it != view->parsed_dynamic_styles_map_->end());
+    auto font_family_it =
+        view->GetSimpleStyle()->parsed_dynamic_styles_map_->find(
+            CSSPropertyID::kPropertyIDFontFamily);
+    ASSERT_TRUE(font_family_it !=
+                view->GetSimpleStyle()->parsed_dynamic_styles_map_->end());
     EXPECT_TRUE(font_family_it->second.IsString());
     EXPECT_EQ(font_family_it->second.AsString().str(), "test-font");
     expect_dynamic_style(CSSPropertyID::kPropertyIDZIndex, false);
-    EXPECT_TRUE(view->parsed_dynamic_styles_map_->contains(
+    EXPECT_TRUE(view->GetSimpleStyle()->parsed_dynamic_styles_map_->contains(
         CSSPropertyID::kPropertyIDMarginTop));
-    EXPECT_TRUE(view->parsed_dynamic_styles_map_->contains(
+    EXPECT_TRUE(view->GetSimpleStyle()->parsed_dynamic_styles_map_->contains(
         CSSPropertyID::kPropertyIDMarginRight));
-    EXPECT_TRUE(view->parsed_dynamic_styles_map_->contains(
+    EXPECT_TRUE(view->GetSimpleStyle()->parsed_dynamic_styles_map_->contains(
         CSSPropertyID::kPropertyIDMarginBottom));
-    EXPECT_TRUE(view->parsed_dynamic_styles_map_->contains(
+    EXPECT_TRUE(view->GetSimpleStyle()->parsed_dynamic_styles_map_->contains(
         CSSPropertyID::kPropertyIDMarginLeft));
   }
 
@@ -3307,7 +3370,8 @@ TEST_P(
 
     EXPECT_EQ(props()[z_index_key].Number(), 1);
     EXPECT_NEAR(props()[opacity_key].Number(), 0.5, 1e-6);
-    EXPECT_FALSE(view->parsed_dynamic_styles_map_.has_value());
+    EXPECT_FALSE(
+        view->GetSimpleStyle()->parsed_dynamic_styles_map_.has_value());
   }
 }
 
@@ -3380,24 +3444,24 @@ TEST_P(FiberElementTest, DynamicSimpleStyleLayer_BehaviorMatrix) {
       style_map.insert_or_assign(CSSPropertyID::kPropertyIDOpacity,
                                  CSSValue(op, CSSValuePattern::NUMBER));
     }
-    view->ReplaceDynamicSimpleStyles(
+    view->EnsureSimpleStyle().ReplaceDynamicSimpleStyles(
         MakeDynamicStyleObjectRef(std::move(style_map)));
   };
 
   // A) only static: set -> update -> clear.
   {
     SCOPED_TRACE("A_only_static_set_update_clear");
-    view->SetStyleObjects(make_style_object_list(1, 0.5));
+    view->EnsureSimpleStyle().SetStyleObjects(make_style_object_list(1, 0.5));
     flush();
     expect_number(z_index_key, 1);
     expect_number(opacity_key, 0.5);
 
-    view->SetStyleObjects(make_style_object_list(3, 0.6));
+    view->EnsureSimpleStyle().SetStyleObjects(make_style_object_list(3, 0.6));
     flush();
     expect_number(z_index_key, 3);
     expect_number(opacity_key, 0.6);
 
-    view->SetStyleObjects(nullptr);
+    view->EnsureSimpleStyle().SetStyleObjects(nullptr);
     flush();
     expect_default(z_index_key);
     expect_default(opacity_key);
@@ -3418,7 +3482,7 @@ TEST_P(FiberElementTest, DynamicSimpleStyleLayer_BehaviorMatrix) {
     expect_default(opacity_key);
 
     // Clear => all default.
-    view->ReplaceDynamicSimpleStyles(nullptr);
+    view->EnsureSimpleStyle().ReplaceDynamicSimpleStyles(nullptr);
     flush();
     expect_default(z_index_key);
     expect_default(opacity_key);
@@ -3428,7 +3492,7 @@ TEST_P(FiberElementTest, DynamicSimpleStyleLayer_BehaviorMatrix) {
   //    static update won't override dynamic; clear dynamic restores base.
   {
     SCOPED_TRACE("C_static_and_dynamic_override_update_restore");
-    view->SetStyleObjects(make_style_object_list(1, 0.5));
+    view->EnsureSimpleStyle().SetStyleObjects(make_style_object_list(1, 0.5));
     set_dynamic_map(true, 2, true, 0.7);
     flush();
     expect_number(z_index_key, 2);
@@ -3441,21 +3505,21 @@ TEST_P(FiberElementTest, DynamicSimpleStyleLayer_BehaviorMatrix) {
     expect_number(opacity_key, 0.5);
 
     // Static update => z-index still dynamic; opacity follows new base.
-    view->SetStyleObjects(make_style_object_list(4, 0.6));
+    view->EnsureSimpleStyle().SetStyleObjects(make_style_object_list(4, 0.6));
     flush();
     expect_number(z_index_key, 3);
     expect_number(opacity_key, 0.6);
 
     // Update static and dynamic in the same flush: dynamic wins for overlap.
-    view->SetStyleObjects(make_style_object_list(6, 0.9));
-    view->AddDynamicSimpleStyleKV(CSSPropertyID::kPropertyIDZIndex,
-                                  CSSValue(7, CSSValuePattern::NUMBER));
+    view->EnsureSimpleStyle().SetStyleObjects(make_style_object_list(6, 0.9));
+    view->EnsureSimpleStyle().AddDynamicSimpleStyleKV(
+        CSSPropertyID::kPropertyIDZIndex, CSSValue(7, CSSValuePattern::NUMBER));
     flush();
     expect_number(z_index_key, 7);
     expect_number(opacity_key, 0.9);
 
     // Clear dynamic => restore base.
-    view->ReplaceDynamicSimpleStyles(nullptr);
+    view->EnsureSimpleStyle().ReplaceDynamicSimpleStyles(nullptr);
     flush();
     expect_number(z_index_key, 6);
     expect_number(opacity_key, 0.9);
@@ -3464,21 +3528,22 @@ TEST_P(FiberElementTest, DynamicSimpleStyleLayer_BehaviorMatrix) {
   // D) static removed then dynamic cleared should not restore stale base.
   {
     SCOPED_TRACE("D_static_removed_then_dynamic_clear_no_stale_restore");
-    view->SetStyleObjects(make_style_object_list(10, 0.4));
+    view->EnsureSimpleStyle().SetStyleObjects(make_style_object_list(10, 0.4));
     flush();
     expect_number(z_index_key, 10);
 
-    view->SetStyleObjects(nullptr);
+    view->EnsureSimpleStyle().SetStyleObjects(nullptr);
     flush();
     expect_default(z_index_key);
     expect_default(opacity_key);
 
-    view->AddDynamicSimpleStyleKV(CSSPropertyID::kPropertyIDZIndex,
-                                  CSSValue(11, CSSValuePattern::NUMBER));
+    view->EnsureSimpleStyle().AddDynamicSimpleStyleKV(
+        CSSPropertyID::kPropertyIDZIndex,
+        CSSValue(11, CSSValuePattern::NUMBER));
     flush();
     expect_number(z_index_key, 11);
 
-    view->ReplaceDynamicSimpleStyles(nullptr);
+    view->EnsureSimpleStyle().ReplaceDynamicSimpleStyles(nullptr);
     flush();
     expect_default(z_index_key);
     expect_default(opacity_key);
@@ -3613,16 +3678,16 @@ TEST_P(
   };
 
   auto expect_dynamic_style = [&](CSSPropertyID id, bool is_empty) {
-    ASSERT_TRUE(view->parsed_dynamic_styles_map_.has_value());
-    auto it = view->parsed_dynamic_styles_map_->find(id);
-    ASSERT_TRUE(it != view->parsed_dynamic_styles_map_->end())
+    ASSERT_TRUE(view->GetSimpleStyle()->parsed_dynamic_styles_map_.has_value());
+    auto it = view->GetSimpleStyle()->parsed_dynamic_styles_map_->find(id);
+    ASSERT_TRUE(it != view->GetSimpleStyle()->parsed_dynamic_styles_map_->end())
         << "missing dynamic style id: " << static_cast<int>(id);
     EXPECT_EQ(it->second.IsEmpty(), is_empty)
         << "unexpected empty state for id: " << static_cast<int>(id);
   };
   {
-    view->AddDynamicSimpleStyleKV(CSSPropertyID::kPropertyIDZIndex,
-                                  CSSValue(9, CSSValuePattern::NUMBER));
+    view->EnsureSimpleStyle().AddDynamicSimpleStyleKV(
+        CSSPropertyID::kPropertyIDZIndex, CSSValue(9, CSSValuePattern::NUMBER));
     lepus::Value argv[] = {
         lepus::Value(view),
         lepus::Value(static_cast<int32_t>(CSSPropertyID::kPropertyIDMargin)),
@@ -3682,13 +3747,14 @@ TEST_P(FiberElementTest,
                 platform_impl_->node_map_.end());
   };
 
-  view->AddDynamicSimpleStyleKV(CSSPropertyID::kPropertyIDOpacity,
-                                CSSValue(0.8, CSSValuePattern::NUMBER));
+  view->EnsureSimpleStyle().AddDynamicSimpleStyleKV(
+      CSSPropertyID::kPropertyIDOpacity,
+      CSSValue(0.8, CSSValuePattern::NUMBER));
   flush();
 
-  ASSERT_TRUE(view->parsed_dynamic_styles_map_.has_value());
-  EXPECT_EQ(view->parsed_dynamic_styles_map_->size(), 1u);
-  EXPECT_TRUE(view->parsed_dynamic_styles_map_->contains(
+  ASSERT_TRUE(view->GetSimpleStyle()->parsed_dynamic_styles_map_.has_value());
+  EXPECT_EQ(view->GetSimpleStyle()->parsed_dynamic_styles_map_->size(), 1u);
+  EXPECT_TRUE(view->GetSimpleStyle()->parsed_dynamic_styles_map_->contains(
       CSSPropertyID::kPropertyIDOpacity));
 
   auto js_null = MK_JS_LEPUS_VALUE(mts_ctx->context(), LEPUS_NULL);
@@ -3700,11 +3766,11 @@ TEST_P(FiberElementTest,
       mts_ctx, argv, static_cast<int>(std::size(argv)));
   flush();
 
-  ASSERT_TRUE(view->parsed_dynamic_styles_map_.has_value());
-  EXPECT_EQ(view->parsed_dynamic_styles_map_->size(), 1u);
-  auto it =
-      view->parsed_dynamic_styles_map_->find(CSSPropertyID::kPropertyIDOpacity);
-  ASSERT_TRUE(it != view->parsed_dynamic_styles_map_->end());
+  ASSERT_TRUE(view->GetSimpleStyle()->parsed_dynamic_styles_map_.has_value());
+  EXPECT_EQ(view->GetSimpleStyle()->parsed_dynamic_styles_map_->size(), 1u);
+  auto it = view->GetSimpleStyle()->parsed_dynamic_styles_map_->find(
+      CSSPropertyID::kPropertyIDOpacity);
+  ASSERT_TRUE(it != view->GetSimpleStyle()->parsed_dynamic_styles_map_->end());
   EXPECT_DOUBLE_EQ(it->second.GetNumber(), 0.8);
 }
 
@@ -3720,31 +3786,35 @@ TEST_P(FiberElementTest,
   auto view = manager->CreateFiberView();
   page->InsertNode(view);
 
-  view->AddDynamicSimpleStyleKV(CSSPropertyID::kPropertyIDZIndex,
-                                CSSValue(2, CSSValuePattern::NUMBER));
+  view->EnsureSimpleStyle().AddDynamicSimpleStyleKV(
+      CSSPropertyID::kPropertyIDZIndex, CSSValue(2, CSSValuePattern::NUMBER));
   page->FlushActionsAsRoot();
   platform_impl_->Flush();
 
-  ASSERT_TRUE(view->parsed_dynamic_styles_map_.has_value());
-  auto it =
-      view->parsed_dynamic_styles_map_->find(CSSPropertyID::kPropertyIDZIndex);
-  ASSERT_TRUE(it != view->parsed_dynamic_styles_map_->end());
+  ASSERT_TRUE(view->GetSimpleStyle()->parsed_dynamic_styles_map_.has_value());
+  auto it = view->GetSimpleStyle()->parsed_dynamic_styles_map_->find(
+      CSSPropertyID::kPropertyIDZIndex);
+  ASSERT_TRUE(it != view->GetSimpleStyle()->parsed_dynamic_styles_map_->end());
   EXPECT_FALSE(it->second.IsEmpty());
 
-  view->AddDynamicSimpleStyleKV(CSSPropertyID::kPropertyIDOpacity,
-                                CSSValue(0.8, CSSValuePattern::NUMBER));
+  view->EnsureSimpleStyle().AddDynamicSimpleStyleKV(
+      CSSPropertyID::kPropertyIDOpacity,
+      CSSValue(0.8, CSSValuePattern::NUMBER));
 
-  view->AddDynamicSimpleStyleKV(CSSPropertyID::kPropertyIDZIndex, CSSValue());
+  view->EnsureSimpleStyle().AddDynamicSimpleStyleKV(
+      CSSPropertyID::kPropertyIDZIndex, CSSValue());
   page->FlushActionsAsRoot();
   platform_impl_->Flush();
 
-  ASSERT_TRUE(view->parsed_dynamic_styles_map_.has_value());
-  it = view->parsed_dynamic_styles_map_->find(CSSPropertyID::kPropertyIDZIndex);
-  ASSERT_TRUE(it != view->parsed_dynamic_styles_map_->end());
+  ASSERT_TRUE(view->GetSimpleStyle()->parsed_dynamic_styles_map_.has_value());
+  it = view->GetSimpleStyle()->parsed_dynamic_styles_map_->find(
+      CSSPropertyID::kPropertyIDZIndex);
+  ASSERT_TRUE(it != view->GetSimpleStyle()->parsed_dynamic_styles_map_->end());
   EXPECT_TRUE(it->second.IsEmpty());
-  auto opacity_it =
-      view->parsed_dynamic_styles_map_->find(CSSPropertyID::kPropertyIDOpacity);
-  ASSERT_TRUE(opacity_it != view->parsed_dynamic_styles_map_->end());
+  auto opacity_it = view->GetSimpleStyle()->parsed_dynamic_styles_map_->find(
+      CSSPropertyID::kPropertyIDOpacity);
+  ASSERT_TRUE(opacity_it !=
+              view->GetSimpleStyle()->parsed_dynamic_styles_map_->end());
   EXPECT_FALSE(opacity_it->second.IsEmpty());
 }
 
@@ -13707,11 +13777,11 @@ TEST_P(FiberElementTest,
   style_objects.get()[0] = style_object;
   style_objects.get()[1] = nullptr;
 
-  element->SetStyleObjects(std::move(style_objects));
+  element->EnsureSimpleStyle().SetStyleObjects(std::move(style_objects));
   page->FlushActionsAsRoot();
   EXPECT_FALSE(element->has_keyframe_props_changed_);
 
-  element->SetStyleObjects(nullptr);
+  element->EnsureSimpleStyle().SetStyleObjects(nullptr);
   page->FlushActionsAsRoot();
   EXPECT_FALSE(element->has_keyframe_props_changed_);
 }

@@ -21,6 +21,8 @@ fiber_shared_sources = [
   "compose_modifier_applicator.h",
   "custom_layout.cc",
   "custom_layout.h",
+  "element_simple_style.cc",
+  "element_simple_style.h",
   "element_template_instance.cc",
   "element_template_instance.h",
   "element_utils.cc",
