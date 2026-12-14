@@ -53,12 +53,12 @@ size_t FontCollection::GetFontManagersCount() const {
 
 void FontCollection::SetupDefaultFontManager(
     uint32_t font_initialization_data) {
-  default_font_manager_ = GetDefaultFontManager(font_initialization_data);
+  SetDefaultFontManager(GetDefaultFontManager(font_initialization_data));
 }
 
 void FontCollection::SetDefaultFontManager(
     std::shared_ptr<skity::FontManager> font_manager) {
-  default_font_manager_ = std::move(font_manager);
+  std::atomic_store(&default_font_manager_, std::move(font_manager));
 }
 
 void FontCollection::SetAssetFontManager(
@@ -70,8 +70,8 @@ void FontCollection::SetAssetFontManager(
 std::vector<std::shared_ptr<skity::FontManager>>
 FontCollection::GetFontManagerOrder() const {
   std::vector<std::shared_ptr<skity::FontManager>> order;
-  if (default_font_manager_) {
-    order.push_back(default_font_manager_);
+  if (auto manager = GetInstalledDefaultFontManager()) {
+    order.push_back(std::move(manager));
   }
   if (asset_font_manager_) {
     order.push_back(asset_font_manager_);
@@ -89,14 +89,17 @@ tttext::FontmgrCollection FontCollection::GetIFontCollection(
     const std::shared_ptr<DynamicFontManager>& dynamic_font_manager) {
   tttext::FontmgrCollection collection(nullptr);
 
-  assert(default_font_manager_ != nullptr);
-  if (default_font_manager_ != nullptr) {
+  auto manager = GetInstalledDefaultFontManager();
+#if !defined(OS_WIN)
+  assert(manager != nullptr);
+#endif
+  if (manager) {
 #if OS_IOS
     collection.SetDefaultFontManager(
         std::make_shared<tttext::SkityFontManagerCoreText>());
 #else
     collection.SetDefaultFontManager(
-        std::make_shared<tttext::SkityFontManager>());
+        std::make_shared<tttext::SkityFontManager>(std::move(manager)));
 #endif
   }
   if (asset_font_manager_ != nullptr) {
@@ -134,6 +137,7 @@ FontCollection::VariationFontFamilies FontCollection::GetVariationFontFamilies(
     return result;
   }
 
+  auto default_manager = GetInstalledDefaultFontManager();
   const auto match_typeface = [&](const std::string& family) {
     const auto match = [&](const std::shared_ptr<skity::FontManager>& manager) {
       if (!manager) {
@@ -146,7 +150,7 @@ FontCollection::VariationFontFamilies FontCollection::GetVariationFontFamilies(
     };
 
     auto typeface = match(asset_font_manager_);
-    return typeface ? typeface : match(default_font_manager_);
+    return typeface ? typeface : match(default_manager);
   };
 
   const auto register_variation =
@@ -166,9 +170,9 @@ FontCollection::VariationFontFamilies FontCollection::GetVariationFontFamilies(
   };
 
   if (font_families.empty()) {
-    if (default_font_manager_) {
-      auto variation = register_variation(
-          default_font_manager_->GetDefaultTypeface(font_style));
+    if (default_manager) {
+      auto variation =
+          register_variation(default_manager->GetDefaultTypeface(font_style));
       set_primary_style(variation);
       if (variation) {
         result.font_families.emplace_back(variation->family_name);

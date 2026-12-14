@@ -487,7 +487,7 @@ void ViewContext::SetShadowNodeAttribute(int id, const char* attr,
 
 void ViewContext::ScheduleLayout() { shadow_node_owner_->ScheduleLayout(); }
 
-#if defined(OS_WIN) && !defined(ENABLE_SKITY)
+#if defined(OS_WIN)
 bool ViewContext::InvalidateLaidOutTextNodes() {
   return shadow_node_owner_->InvalidateLaidOutTextNodes();
 }
