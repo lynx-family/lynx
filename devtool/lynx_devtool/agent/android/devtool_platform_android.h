@@ -45,6 +45,7 @@ class DevToolPlatformAndroid : public DevToolPlatformFacade {
   int SetUIStyle(int id, std::string name, std::string content) override;
 
   bool EmulateTouch(std::shared_ptr<lynx::devtool::MouseEvent> input) override;
+  bool ConvertLegacyTouchPoint(double& x, double& y) override;
   void Focus(int node_id) override;
   void InsertText(const std::string& text) override;
 

@@ -5,6 +5,7 @@
 #include "devtool/lynx_devtool/agent/input_request_handler.h"
 
 #include <cmath>
+#include <limits>
 #include <string>
 #include <utility>
 
@@ -30,6 +31,33 @@ constexpr int64_t kMaxSyntheticTapSequenceDurationMs = 10000;
 constexpr int kDefaultPinchRelativeSpeed = 800;
 constexpr int kRequiredPinchTouchPoints = 2;
 constexpr double kMaxSyntheticScrollDurationUs = 10000000;
+
+bool ConvertGesturePoint(DevToolPlatformFacade& platform_facade,
+                         const std::shared_ptr<CDPResponder>& responder,
+                         float& x, float& y) {
+  double target_x = x;
+  double target_y = y;
+  constexpr double kMaxCoordinate = std::numeric_limits<float>::max();
+  if (!platform_facade.ConvertLegacyTouchPoint(target_x, target_y) ||
+      !std::isfinite(target_x) || std::abs(target_x) > kMaxCoordinate ||
+      !std::isfinite(target_y) || std::abs(target_y) > kMaxCoordinate) {
+    responder->SendError(CDPErrorCode::ServerError,
+                         "Could not convert legacy touch coordinates");
+    return false;
+  }
+  x = static_cast<float>(target_x);
+  y = static_cast<float>(target_y);
+  return true;
+}
+
+bool HasFiniteScrollPath(
+    const input::SyntheticTouchScrollGestureParams& gesture) {
+  const float end_x = gesture.x + gesture.x_distance;
+  const float end_y = gesture.y + gesture.y_distance;
+  return std::isfinite(end_x) && std::isfinite(end_y) &&
+         std::isfinite(end_x - gesture.x_overscroll) &&
+         std::isfinite(end_y - gesture.y_overscroll);
+}
 
 std::string ButtonFromButtons(int buttons) {
   if ((buttons & 1) != 0) {
@@ -357,11 +385,7 @@ bool IsValidScrollGesture(
     error_message = "Invalid params: scroll sequence duration exceeds 10000 ms";
     return false;
   }
-  const float end_x = gesture.x + gesture.x_distance;
-  const float end_y = gesture.y + gesture.y_distance;
-  if (!std::isfinite(end_x) || !std::isfinite(end_y) ||
-      !std::isfinite(end_x - gesture.x_overscroll) ||
-      !std::isfinite(end_y - gesture.y_overscroll)) {
+  if (!HasFiniteScrollPath(gesture)) {
     error_message = "Invalid params: scroll coordinates overflow";
     return false;
   }
@@ -609,6 +633,10 @@ void InputRequestHandler::SynthesizeTapGesture(
     return;
   }
 
+  if (!ConvertGesturePoint(*devtool_platform_facade_, responder, gesture.x,
+                           gesture.y)) {
+    return;
+  }
   EnsureSyntheticGestureController(task_runner);
   auto response =
       std::make_shared<TapGestureResponse>(responder, gesture.tap_count);
@@ -642,6 +670,12 @@ void InputRequestHandler::SynthesizePinchGesture(
     return;
   }
 
+  // A pinch with no span change does not need a native point.
+  if (gesture.scale_factor != 1.f &&
+      !ConvertGesturePoint(*devtool_platform_facade_, responder, gesture.x,
+                           gesture.y)) {
+    return;
+  }
   EnsureSyntheticGestureController(task_runner);
   // Mouse pinch support should route to a separate ctrl-modified scroll
   // gesture here once the corresponding target capability is available.
@@ -675,6 +709,19 @@ void InputRequestHandler::SynthesizeScrollGesture(
     responder->SendError(CDPErrorCode::ServerError,
                          "Input UI task runner is unavailable");
     return;
+  }
+  // The no-displacement gesture completes without injecting any events.
+  if (gesture.x_distance != 0.f || gesture.y_distance != 0.f ||
+      gesture.x_overscroll != 0.f || gesture.y_overscroll != 0.f) {
+    if (!ConvertGesturePoint(*devtool_platform_facade_, responder, gesture.x,
+                             gesture.y)) {
+      return;
+    }
+    if (!HasFiniteScrollPath(gesture)) {
+      responder->SendError(CDPErrorCode::InvalidParams,
+                           "Invalid params: scroll coordinates overflow");
+      return;
+    }
   }
   EnsureSyntheticGestureController(task_runner);
   synthetic_gesture_controller_->QueueSyntheticGesture(

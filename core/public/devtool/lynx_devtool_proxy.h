@@ -61,6 +61,9 @@ class LynxDevToolProxy {
   virtual void DispatchMessageEvent(const VMEvent& message) = 0;
   virtual bool SetScreenshotMode(const std::string&) { return false; }
   virtual std::string GetActualScreenshotMode() { return "lynxview"; }
+  // Maps legacy DevTool touch coordinates to the synthetic input target on the
+  // UI thread. Desktop Clay already uses the same coordinates for both paths.
+  virtual bool ConvertLegacyTouchPoint(double& x, double& y) { return true; }
 };
 }  // namespace devtool
 }  // namespace lynx
