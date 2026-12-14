@@ -174,7 +174,9 @@ class ListContainerImpl : public ContainerDelegate {
  private:
   bool synchronous_scroll_active_ = false;
 
-  void UpdateListLayoutManager(LayoutType layout_type);
+  void UpdateListLayoutManager(LayoutType layout_type,
+                               bool use_circular_layout = false);
+  void ResolveCircularLayout();
   int ClampScrollTargetIndex(int index) const;
   ListScrollState PublishComposeScrollState();
   void ProjectComposeStickyHeader();
@@ -185,6 +187,8 @@ class ListContainerImpl : public ContainerDelegate {
  private:
   bool enable_dynamic_span_count_{true};
   bool optimize_waterfall_scroll_fill_{false};
+  bool enable_circular_layout_{false};
+  bool circular_layout_active_{false};
   bool enable_insert_platform_view_operation_{false};
   bool span_count_changed_{false};
   bool batch_adapter_initialized_{false};

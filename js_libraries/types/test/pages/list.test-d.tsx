@@ -44,6 +44,10 @@ const handleListAnimationUpdate = (event: ListAnimationUpdateEvent) => {
   }}
 />;
 
+<list list-type="single" enable-circular-layout={true} />;
+// @ts-expect-error the circular layout flag requires a boolean
+<list list-type="single" enable-circular-layout="true" />;
+
 <list list-type="waterfall" experimental-optimize-waterfall-scroll-fill={true} />;
 // @ts-expect-error the scroll fill flag requires a boolean
 <list list-type="waterfall" experimental-optimize-waterfall-scroll-fill="true" />;

@@ -14,6 +14,7 @@
 #include "core/build/gen/lynx_sub_error_code.h"
 #include "core/list/animation/animation_manager_default.h"
 #include "core/list/decoupled_batch_list_adapter.h"
+#include "core/list/decoupled_circular_linear_layout_manager.h"
 #include "core/list/decoupled_default_list_adapter.h"
 #include "core/list/decoupled_grid_layout_manager.h"
 #include "core/list/decoupled_linear_layout_manager.h"
@@ -474,7 +475,8 @@ void ListContainerImpl::StopInterceptListElementUpdated() {
   intercept_depth_--;
 }
 
-void ListContainerImpl::UpdateListLayoutManager(LayoutType layout_type) {
+void ListContainerImpl::UpdateListLayoutManager(LayoutType layout_type,
+                                                bool use_circular_layout) {
   int span_count = list_layout_manager_->span_count();
   Orientation orientation = list_layout_manager_->orientation();
   float main_axis_gap = list_layout_manager_->main_axis_gap();
@@ -484,14 +486,26 @@ void ListContainerImpl::UpdateListLayoutManager(LayoutType layout_type) {
   // Store the previous content_offset_ or the delta calculation may be
   // incorrect
   float content_offset = list_layout_manager_->content_offset();
+  // Preserve any pending initial scroll index when entering or leaving
+  // circular layout.
+  const int initial_scroll_index =
+      circular_layout_active_ != use_circular_layout
+          ? list_layout_manager_->initial_scroll_index()
+          : kInvalidIndex;
   bool enable_preload_section = list_layout_manager_->enable_preload_section();
   if (layout_type == LayoutType::kSingle) {
-    list_layout_manager_ = std::make_unique<LinearLayoutManager>(this);
+    if (use_circular_layout) {
+      list_layout_manager_ =
+          std::make_unique<CircularLinearLayoutManager>(this);
+    } else {
+      list_layout_manager_ = std::make_unique<LinearLayoutManager>(this);
+    }
   } else if (layout_type == LayoutType::kFlow) {
     list_layout_manager_ = std::make_unique<GridLayoutManager>(this);
   } else if (layout_type == LayoutType::kWaterFall) {
     list_layout_manager_ = std::make_unique<StaggeredGridLayoutManager>(this);
   }
+  circular_layout_active_ = use_circular_layout;
   list_layout_manager_->InitLayoutManager(list_children_helper_.get(),
                                           orientation);
   list_layout_manager_->SetSpanCount(span_count);
@@ -500,6 +514,9 @@ void ListContainerImpl::UpdateListLayoutManager(LayoutType layout_type) {
   list_layout_manager_->ResetContentOffsetAndContentSize(content_offset,
                                                          content_size);
   list_layout_manager_->SetPreloadBufferCount(preload_buffer_count);
+  if (initial_scroll_index != kInvalidIndex) {
+    list_layout_manager_->SetInitialScrollIndex(initial_scroll_index);
+  }
   list_layout_manager_->SetEnablePreloadSection(enable_preload_section);
   list_adapter_->OnDataSetChanged();
   need_recycle_all_item_holders_before_layout_ = true;
@@ -557,6 +574,12 @@ bool ListContainerImpl::ResolveAttribute(const pub::Value& key,
         list_layout_manager_->orientation() != orientation;
     list_layout_manager_->SetOrientation(orientation);
     list_layout_manager_->CreateOrUpdateListAnchorManager();
+  } else if (key_str == kPropEnableCircularLayout && value.IsBool()) {
+    // Defer the layout choice until PropsUpdateFinish. The list type,
+    // sticky setting and item data may still change in this update.
+    should_mark_layout_dirty = enable_circular_layout_ != value.Bool();
+    enable_circular_layout_ = value.Bool();
+    should_set_props = false;
   } else if (key_str == kPropEnableDynamicSpanCount && value.IsBool()) {
     // enable-dynamic-span-count
     enable_dynamic_span_count_ = value.Bool();
@@ -913,6 +936,8 @@ void ListContainerImpl::PropsUpdateFinish() {
   list_event_manager_->RecordDiffResultIfNeeded();
   list_event_manager_->SendDiffDebugEventIfNeeded();
 
+  ResolveCircularLayout();
+
   // Handle experimental-batch-render-strategy attr.
   // Note: need to move from DefaultListAdapter to BatchListAdapter before
   // invoke UpdateItemHolderToLatest().
@@ -1234,6 +1259,22 @@ void ListContainerImpl::ResolveListAxisGap(tasm::CSSPropertyID id, float gap) {
     animation_manager_->CancelAnimationTransaction(
         AnimationCancelReason::kLayoutInvalidated);
   }
+}
+
+void ListContainerImpl::ResolveCircularLayout() {
+  const bool use_circular_layout =
+      enable_circular_layout_ && layout_type_ == LayoutType::kSingle &&
+      !sticky_enabled_ && !list_adapter_->HasUnrecyclableItems();
+  if (use_circular_layout == circular_layout_active_) {
+    return;
+  }
+  if (use_new_update_animation()) {
+    animation_manager_->CancelAnimationTransaction(
+        AnimationCancelReason::kLayoutInvalidated);
+  }
+  UpdateListLayoutManager(layout_type_, use_circular_layout);
+  need_update_item_holders_ = true;
+  list_delegate_->MarkListElementLayoutDirty();
 }
 
 }  // namespace list

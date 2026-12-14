@@ -21,6 +21,7 @@ namespace list {
 
 class CircularLinearLayoutManagerTest : public ::testing::Test {
  protected:
+  static constexpr float kContentSize = 1048576.f;
   static constexpr float kInitialOffset = 524288.f;
 
   void SetUp() override {
@@ -29,12 +30,13 @@ class CircularLinearLayoutManagerTest : public ::testing::Test {
     mock_list_element_->layouts_unit_per_px_ = 1.f;
     list_container_impl_ = std::make_unique<ListContainerImpl>(
         mock_list_element_.get(), value_factory_);
-    list_container_impl_->list_layout_manager_ =
-        std::make_unique<CircularLinearLayoutManager>(
-            list_container_impl_.get());
-    list_container_impl_->list_layout_manager()->InitLayoutManager(
-        list_container_impl_->list_children_helper(), Orientation::kVertical);
     list_adapter_ = list_container_impl_->list_adapter();
+  }
+
+  void SetCircularLayoutEnabled(bool enabled) {
+    auto key = value_factory_->CreateString("enable-circular-layout");
+    auto value = value_factory_->CreateBool(enabled);
+    EXPECT_FALSE(list_container_impl_->ResolveAttribute(*key, *value));
   }
 
   void ApplyFiberDataSource(const testing::FiberDataSource& data_source) {
@@ -75,12 +77,20 @@ class CircularLinearLayoutManagerTest : public ::testing::Test {
 
   void InitAnchorTestLayout() {
     mock_list_element_->height_ = 150.f;
+    SetCircularLayoutEnabled(true);
     ApplyFiberDataSource({
         .insert_action_ = {.insert_ops_ = {{0, "A", 100},
                                            {1, "B", 120},
                                            {2, "C", 80}}},
     });
     Layout();
+  }
+
+  bool FindScrollAnchorAt(float offset, ListAnchorManager::AnchorInfo& anchor) {
+    auto* manager = GetCircularLayoutManager();
+    manager->SetContentOffset(offset);
+    manager->OnScrollBefore();
+    return manager->InitScrollAnchor(anchor);
   }
 
   void ExpectFrame(size_t frame_index, int item_index, float start, float end) {
@@ -98,6 +108,253 @@ class CircularLinearLayoutManagerTest : public ::testing::Test {
   std::shared_ptr<pub::PubValueFactoryDefault> value_factory_;
   ListAdapter* list_adapter_{nullptr};
 };
+
+// Only finite layout checks for scroll boundary events.
+// Finite   -- parse true  --> finite   -- PropsUpdateFinish --> circular
+// Circular -- parse false --> circular -- PropsUpdateFinish --> finite
+TEST_F(CircularLinearLayoutManagerTest,
+       SwitchesCircularLayoutAfterPropsUpdate) {
+  EXPECT_FALSE(list_container_impl_->circular_layout_active_);
+  EXPECT_FALSE(list_container_impl_->list_layout_manager()->IsCircularLayout());
+  EXPECT_TRUE(list_container_impl_->list_layout_manager()
+                  ->ShouldSendScrollBoundaryEvents());
+
+  SetCircularLayoutEnabled(true);
+  EXPECT_FALSE(list_container_impl_->circular_layout_active_);
+  list_container_impl_->PropsUpdateFinish();
+  ASSERT_TRUE(list_container_impl_->circular_layout_active_);
+  EXPECT_TRUE(list_container_impl_->list_layout_manager()->IsCircularLayout());
+  EXPECT_FALSE(list_container_impl_->list_layout_manager()
+                   ->ShouldSendScrollBoundaryEvents());
+
+  SetCircularLayoutEnabled(false);
+  list_container_impl_->PropsUpdateFinish();
+  EXPECT_FALSE(list_container_impl_->circular_layout_active_);
+  EXPECT_FALSE(list_container_impl_->list_layout_manager()->IsCircularLayout());
+  EXPECT_TRUE(list_container_impl_->list_layout_manager()
+                  ->ShouldSendScrollBoundaryEvents());
+}
+
+// Keep enable-circular-layout set while changing list-type and sticky.
+// flow               -> finite     single + sticky -> finite
+// single, no sticky  -> circular   waterfall       -> finite
+TEST_F(CircularLinearLayoutManagerTest,
+       CircularLayoutRequiresSingleWithoutSticky) {
+  SetCircularLayoutEnabled(true);
+  auto list_type = value_factory_->CreateString(kPropListType);
+  auto sticky = value_factory_->CreateString(kPropSticky);
+  list_container_impl_->ResolveAttribute(
+      *list_type, *value_factory_->CreateString(kPropValueListTypeFlow));
+  list_container_impl_->PropsUpdateFinish();
+  EXPECT_FALSE(list_container_impl_->circular_layout_active_);
+
+  list_container_impl_->ResolveAttribute(
+      *list_type, *value_factory_->CreateString(kPropValueListTypeSingle));
+  list_container_impl_->ResolveAttribute(*sticky,
+                                         *value_factory_->CreateBool(true));
+  list_container_impl_->PropsUpdateFinish();
+  EXPECT_FALSE(list_container_impl_->circular_layout_active_);
+
+  list_container_impl_->ResolveAttribute(*sticky,
+                                         *value_factory_->CreateBool(false));
+  list_container_impl_->PropsUpdateFinish();
+  ASSERT_TRUE(list_container_impl_->circular_layout_active_);
+
+  list_container_impl_->ResolveAttribute(
+      *list_type, *value_factory_->CreateString(kPropValueListTypeWaterFall));
+  list_container_impl_->PropsUpdateFinish();
+  EXPECT_FALSE(list_container_impl_->circular_layout_active_);
+}
+
+// Inserting a non-recyclable item forces a fallback even with the flag on.
+// [A recyclable]                     -> circular
+// [A recyclable][B non-recyclable]   -> finite
+TEST_F(CircularLinearLayoutManagerTest,
+       LeavesCircularLayoutWhenAddingUnrecyclableItem) {
+  SetCircularLayoutEnabled(true);
+  ApplyFiberDataSource({.insert_action_ = {.insert_ops_ = {{0, "A"}}}});
+  ASSERT_TRUE(list_container_impl_->circular_layout_active_);
+
+  ApplyFiberDataSource({
+      .insert_action_ = {.insert_ops_ = {{.position_ = 1,
+                                          .item_key_ = "B",
+                                          .recyclable_ = false}}},
+  });
+  ASSERT_EQ(list_container_impl_->GetDataCount(), 2);
+  EXPECT_FALSE(list_adapter_->IsRecyclableAtIndex(1));
+  EXPECT_FALSE(list_container_impl_->circular_layout_active_);
+}
+
+// When switching back to finite layout, clear the gap before A on its
+// reused holder and keep the gap between A and B.
+//
+// Circular  ... [ B ]--10--[ A ]--10--[ B ] ...
+// Finite                   [ A ]--10--[ B ]
+// y                        0   100    110 210
+TEST_F(CircularLinearLayoutManagerTest,
+       ClearsFirstItemGapWhenLeavingCircularLayout) {
+  mock_list_element_->height_ = 150.f;
+  list_container_impl_->ResolveListAxisGap(
+      tasm::CSSPropertyID::kPropertyIDListMainAxisGap, 10.f);
+  SetCircularLayoutEnabled(true);
+  ApplyFiberDataSource(
+      {.insert_action_ = {.insert_ops_ = {{0, "A", 100}, {1, "B", 100}}}});
+  Layout();
+  ASSERT_TRUE(list_container_impl_->list_layout_manager()->IsCircularLayout());
+  auto* first = list_adapter_->GetItemHolderForIndex(0);
+  ASSERT_NE(first, nullptr);
+  ASSERT_FLOAT_EQ(first->main_axis_gap(), 10.f);
+
+  // Keep the data and list-main-axis-gap unchanged.
+  SetCircularLayoutEnabled(false);
+  list_container_impl_->PropsUpdateFinish();
+  Layout();
+  ASSERT_FALSE(list_container_impl_->list_layout_manager()->IsCircularLayout());
+  ASSERT_EQ(list_adapter_->GetItemHolderForIndex(0), first);
+  EXPECT_FLOAT_EQ(first->main_axis_gap(), 0.f);
+  EXPECT_FLOAT_EQ(first->top(), 0.f);
+  auto* second = list_adapter_->GetItemHolderForIndex(1);
+  ASSERT_NE(second, nullptr);
+  EXPECT_FLOAT_EQ(second->main_axis_gap(), 10.f);
+  EXPECT_FLOAT_EQ(second->top(), 110.f);
+}
+
+// Start at the midpoint with initial-scroll-index set to 2, then wrap to 0.
+//
+// Offset      Frames relative to the midpoint
+//       0     +-------+     Viewport and item 2 start here
+//             |   2   |     Height 80 plus a trailing gap of 10
+//      90     +-------+     Wrap to item 0
+//             |   0   |
+//     150     |.......|.... Viewport end
+//     200     +-------+
+TEST_F(CircularLinearLayoutManagerTest,
+       InitializesCircularRangeAndWrapsFromInitialIndex) {
+  // Including gaps, one cycle spans 110 + 130 + 90 = 330.
+  mock_list_element_->height_ = 150.f;
+  mock_list_element_->layouts_unit_per_px_ = 1.f;
+  list_container_impl_->ResolveListAxisGap(
+      tasm::CSSPropertyID::kPropertyIDListMainAxisGap, 10.f);
+  LIST_CONTAINER_DEFINE_PROP_VALUE(InitialScrollIndex, Number, 2);
+  EXPECT_FALSE(list_container_impl_->ResolveAttribute(*key, *value));
+  SetCircularLayoutEnabled(true);
+  ApplyFiberDataSource({
+      .insert_action_ = {.insert_ops_ = {{0, "A", 100},
+                                         {1, "B", 120},
+                                         {2, "C", 80}}},
+  });
+  ASSERT_TRUE(list_container_impl_->circular_layout_active_);
+
+  // Item 2 leaves 60 units of the viewport for item 0.
+  ::testing::InSequence sequence;
+  EXPECT_CALL(*mock_list_element_,
+              ComponentAtIndex(2, ::testing::_, ::testing::_));
+  EXPECT_CALL(*mock_list_element_,
+              ComponentAtIndex(0, ::testing::_, ::testing::_));
+  list_container_impl_->OnLayoutChildren(
+      std::make_shared<tasm::PipelineOptions>());
+
+  auto* layout_manager = list_container_impl_->list_layout_manager();
+  EXPECT_FLOAT_EQ(layout_manager->content_size(), kContentSize);
+  EXPECT_FLOAT_EQ(layout_manager->content_offset(), kInitialOffset);
+  auto* anchor = list_adapter_->GetItemHolderForIndex(2);
+  auto* wrapped_item = list_adapter_->GetItemHolderForIndex(0);
+  ASSERT_NE(anchor, nullptr);
+  ASSERT_NE(wrapped_item, nullptr);
+  EXPECT_FLOAT_EQ(anchor->top(), kInitialOffset);
+  EXPECT_FLOAT_EQ(wrapped_item->top(), kInitialOffset + 90.f);
+}
+
+// Changing estimates preserves the physical range. Clearing the list resets
+// the offset to zero. Adding items again restores the midpoint.
+// Estimates   [80][120] -> [160][120] -> [60][120] -> [] -> [50][70]
+// Offset        524288       524288        524288      0     524288
+TEST_F(CircularLinearLayoutManagerTest, KeepsCircularRangeUntilDataIsCleared) {
+  mock_list_element_->height_ = 80.f;
+  SetCircularLayoutEnabled(true);
+  ApplyFiberDataSource(
+      {.insert_action_ = {.insert_ops_ = {{0, "A", 80}, {1, "B", 120}}}});
+  ASSERT_TRUE(list_container_impl_->circular_layout_active_);
+  auto* layout_manager = list_container_impl_->list_layout_manager();
+  Layout();
+  EXPECT_FLOAT_EQ(layout_manager->content_size(), kContentSize);
+  EXPECT_FLOAT_EQ(layout_manager->content_offset(), kInitialOffset);
+
+  auto* item_holder = list_adapter_->GetItemHolderForIndex(0);
+  ASSERT_NE(item_holder, nullptr);
+  item_holder->SetEstimatedSize(160.f);
+  Layout();
+  EXPECT_FLOAT_EQ(layout_manager->content_size(), kContentSize);
+  EXPECT_FLOAT_EQ(layout_manager->content_offset(), kInitialOffset);
+
+  // Shrinking the estimate should also preserve the range.
+  item_holder->SetEstimatedSize(60.f);
+  Layout();
+  EXPECT_FLOAT_EQ(layout_manager->content_size(), kContentSize);
+  EXPECT_FLOAT_EQ(layout_manager->content_offset(), kInitialOffset);
+
+  // Clearing the data should drop all previous frames before the next layout.
+  ApplyFiberDataSource({.remove_action_ = {.remove_ops_ = {0, 1}}});
+  ASSERT_EQ(list_container_impl_->GetDataCount(), 0);
+  EXPECT_TRUE(GetCircularLayoutManager()->frames_.empty());
+  // With no padding, the empty list has zero content size and offset after
+  // layout.
+  Layout();
+  EXPECT_FLOAT_EQ(layout_manager->content_size(), 0.f);
+  EXPECT_FLOAT_EQ(layout_manager->content_offset(), 0.f);
+
+  ApplyFiberDataSource(
+      {.insert_action_ = {.insert_ops_ = {{0, "C", 50}, {1, "D", 70}}}});
+  Layout();
+  EXPECT_FLOAT_EQ(layout_manager->content_size(), kContentSize);
+  EXPECT_FLOAT_EQ(layout_manager->content_offset(), kInitialOffset);
+}
+
+// Skipping four cycles and items A, B and C puts D's estimated start at
+// 4 * 500 + 300 = 2300 units past the midpoint. D measures 100 instead of
+// 200. After scrolling back to C, scrolling forward should return to D.
+//
+// From midpoint   2200      2300      2400      2500
+// After measuring D          |--- D ---|--- A ---|
+// Back to C        |--- C ---|--- D ---|
+// Forward to D               |--- D ---|--- A ---|
+TEST_F(CircularLinearLayoutManagerTest, CanScrollBackToEndAfterItemShrinks) {
+  mock_list_element_->height_ = 200.f;
+  SetCircularLayoutEnabled(true);
+  ApplyFiberDataSource({
+      .insert_action_ = {.insert_ops_ = {{0, "A", 100},
+                                         {1, "B", 100},
+                                         {2, "C", 100},
+                                         {3, "D", 200}}},
+  });
+  Layout();
+  ASSERT_TRUE(list_container_impl_->list_layout_manager()->IsCircularLayout());
+  auto* manager = GetCircularLayoutManager();
+  ASSERT_FLOAT_EQ(manager->content_size(), kContentSize);
+
+  // A from the next cycle fills the remaining 100 units.
+  constexpr float kItemDStart = kInitialOffset + 2300.f;
+  constexpr float kItemCStart = kItemDStart - 100.f;
+  BindSynchronouslyWithHeight(3, 100.f);
+  list_container_impl_->ScrollByPlatformContainer(0.f, kItemDStart, 0.f,
+                                                  kItemDStart);
+  EXPECT_FLOAT_EQ(manager->content_size(), kContentSize);
+  EXPECT_FLOAT_EQ(manager->content_offset(), kItemDStart);
+  ExpectFrame(0, 3, kItemDStart, kItemDStart + 100.f);
+  ExpectFrame(1, 0, kItemDStart + 100.f, kItemDStart + 200.f);
+
+  list_container_impl_->ScrollByPlatformContainer(0.f, kItemCStart, 0.f,
+                                                  kItemCStart);
+  ASSERT_FLOAT_EQ(manager->content_offset(), kItemCStart);
+  ASSERT_FLOAT_EQ(manager->content_size(), kContentSize);
+  ExpectFrame(0, 2, kItemCStart, kItemDStart);
+
+  list_container_impl_->ScrollByPlatformContainer(0.f, kItemDStart, 0.f,
+                                                  kItemDStart);
+  EXPECT_FLOAT_EQ(manager->content_offset(), kItemDStart);
+  ExpectFrame(0, 3, kItemDStart, kItemDStart + 100.f);
+  ExpectFrame(1, 0, kItemDStart + 100.f, kItemDStart + 200.f);
+}
 
 /**
  * Jump past the initial viewport. Even if synchronous measurement puts the
@@ -164,6 +421,7 @@ class CircularLinearLayoutManagerTest : public ::testing::Test {
 TEST_F(CircularLinearLayoutManagerTest,
        FillsViewportWhenJumpAnchorShrinksOutOfView) {
   mock_list_element_->height_ = 200.f;
+  SetCircularLayoutEnabled(true);
   ApplyFiberDataSource({
       .insert_action_ =
           {.insert_ops_ = {{0, "A"}, {1, "B"}, {2, "C"}, {3, "D"}, {4, "E"}}},
@@ -176,6 +434,7 @@ TEST_F(CircularLinearLayoutManagerTest,
   // Only A through D fit in the initial viewport. E still uses the viewport
   // height as its estimate.
   Layout();
+  ASSERT_TRUE(list_container_impl_->list_layout_manager()->IsCircularLayout());
   auto* manager = GetCircularLayoutManager();
   ASSERT_EQ(manager->frames_.size(), 4u);
   auto* item_e = list_adapter_->GetItemHolderForIndex(4);
@@ -227,6 +486,7 @@ TEST_F(CircularLinearLayoutManagerTest,
 TEST_F(CircularLinearLayoutManagerTest,
        KeepsJumpAnchorPositionWhenPartiallyVisible) {
   mock_list_element_->height_ = 200.f;
+  SetCircularLayoutEnabled(true);
   ApplyFiberDataSource({
       .insert_action_ =
           {.insert_ops_ = {{0, "A"}, {1, "B"}, {2, "C"}, {3, "D"}, {4, "E"}}},
@@ -236,6 +496,7 @@ TEST_F(CircularLinearLayoutManagerTest,
   }
   BindSynchronouslyWithHeight(4, 195.f);
   Layout();
+  ASSERT_TRUE(list_container_impl_->list_layout_manager()->IsCircularLayout());
 
   constexpr float kTarget = kInitialOffset + 390.f;
   list_container_impl_->ScrollByPlatformContainer(0.f, kTarget, 0.f, kTarget);
@@ -269,12 +530,14 @@ TEST_F(CircularLinearLayoutManagerTest,
 TEST_F(CircularLinearLayoutManagerTest,
        SkipsBindingNextItemWhenJumpAnchorEndsAtViewportStart) {
   mock_list_element_->height_ = 100.f;
+  SetCircularLayoutEnabled(true);
   ApplyFiberDataSource({
       .insert_action_ = {.insert_ops_ = {{0, "A"}, {1, "B", 200}, {2, "C"}}},
   });
   BindSynchronouslyWithHeight(0, 100.f);
   BindSynchronouslyWithHeight(1, 100.f);
   Layout();
+  ASSERT_TRUE(list_container_impl_->list_layout_manager()->IsCircularLayout());
 
   constexpr float kTarget = kInitialOffset + 200.f;
   EXPECT_CALL(*mock_list_element_,
@@ -289,6 +552,93 @@ TEST_F(CircularLinearLayoutManagerTest,
   EXPECT_FLOAT_EQ(manager->content_offset(), kTarget);
   ASSERT_EQ(manager->frames_.size(), 1u);
   ExpectFrame(0, 1, kTarget, kTarget + 100.f);
+}
+
+// Scroll vertically to B, then switch to horizontal layout and start again
+// at the midpoint. B has no measured width, so its holder must use the new
+// orientation to return the estimated width of 200.
+//
+// From midpoint    A           B
+// y          0 |--- 100 ---|--- 120 ---| 220    Viewport starts at 100
+// x          0 |--- 150 ---|--- 200 ---| 350    Viewport starts at 0
+TEST_F(CircularLinearLayoutManagerTest,
+       ResetsOffsetToMidpointAfterOrientationChange) {
+  mock_list_element_->height_ = 100.f;
+  mock_list_element_->width_ = 180.f;
+  SetCircularLayoutEnabled(true);
+  ApplyFiberDataSource(
+      {.insert_action_ = {.insert_ops_ = {{0, "A"}, {1, "B", 200}}}});
+  auto* first = list_adapter_->GetItemHolderForIndex(0);
+  auto* second = list_adapter_->GetItemHolderForIndex(1);
+  ASSERT_NE(first, nullptr);
+  ASSERT_NE(second, nullptr);
+  first->height_ = 100.f;
+  first->width_ = 150.f;
+  second->height_ = 120.f;
+  Layout();
+  ASSERT_TRUE(list_container_impl_->list_layout_manager()->IsCircularLayout());
+  ASSERT_FLOAT_EQ(GetCircularLayoutManager()->content_size(), kContentSize);
+  ExpectFrame(0, 0, kInitialOffset, kInitialOffset + 100.f);
+  constexpr float kItemBStart = kInitialOffset + 100.f;
+  list_container_impl_->ScrollByPlatformContainer(0.f, kItemBStart, 0.f,
+                                                  kItemBStart);
+  ASSERT_FLOAT_EQ(GetCircularLayoutManager()->content_offset(), kItemBStart);
+
+  LIST_CONTAINER_DEFINE_PROP_VALUE(ScrollOrientation, String,
+                                   kPropValueScrollOrientationHorizontal);
+  list_container_impl_->ResolveAttribute(*key, *value);
+  list_container_impl_->PropsUpdateFinish();
+  Layout();
+
+  // A covers only 150 of the 180 units, so B must also be laid out.
+  ASSERT_TRUE(list_container_impl_->list_layout_manager()->IsCircularLayout());
+  auto* manager = GetCircularLayoutManager();
+  EXPECT_FLOAT_EQ(manager->content_size(), kContentSize);
+  EXPECT_FLOAT_EQ(manager->content_offset(), kInitialOffset);
+  ASSERT_EQ(manager->frames_.size(), 2u);
+  ExpectFrame(0, 0, kInitialOffset, kInitialOffset + 150.f);
+  ExpectFrame(1, 1, kInitialOffset + 150.f, kInitialOffset + 350.f);
+}
+
+// A list with one zero-height item still starts at the midpoint.
+// Physical range   0 --------- 524288 (initial offset) --------- 1048576
+TEST_F(CircularLinearLayoutManagerTest, UsesFixedRangeForZeroHeightItem) {
+  mock_list_element_->height_ = 300.f;
+  SetCircularLayoutEnabled(true);
+  ApplyFiberDataSource({.insert_action_ = {.insert_ops_ = {{0, "A"}}}});
+  ASSERT_TRUE(list_container_impl_->circular_layout_active_);
+  auto* item_holder = list_adapter_->GetItemHolderForIndex(0);
+  ASSERT_NE(item_holder, nullptr);
+  item_holder->height_ = 0.f;
+
+  auto* layout_manager = list_container_impl_->list_layout_manager();
+  list_container_impl_->OnLayoutChildren(
+      std::make_shared<tasm::PipelineOptions>());
+  EXPECT_FLOAT_EQ(layout_manager->content_size(), kContentSize);
+  EXPECT_FLOAT_EQ(layout_manager->content_offset(), kInitialOffset);
+}
+
+// Both previous frames intersect the new viewport. Neither item has finished
+// binding, so prefer item 1, whose start is still visible.
+//
+// Offset      Previous frames relative to the midpoint
+//       0     +--------+     Item 0 starts outside the new viewport
+//             |   0    |
+//      50     |........|.... New viewport start
+//     100     +--------+     Item 1 starts 50 units into the viewport
+//             |   1    |
+//     200     |........|.... New viewport end
+//     220     +--------+
+TEST_F(CircularLinearLayoutManagerTest, ReusesFrameStartingInsideNewViewport) {
+  InitAnchorTestLayout();
+  ASSERT_TRUE(list_container_impl_->circular_layout_active_);
+
+  ListAnchorManager::AnchorInfo anchor;
+  ASSERT_TRUE(FindScrollAnchorAt(kInitialOffset + 50.f, anchor));
+  EXPECT_EQ(anchor.item_holder_, list_adapter_->GetItemHolderForIndex(1));
+  EXPECT_EQ(anchor.index_, 1);
+  EXPECT_FLOAT_EQ(anchor.start_offset_, kInitialOffset + 100.f);
+  EXPECT_FLOAT_EQ(anchor.start_alignment_delta_, 50.f);
 }
 
 /**
@@ -312,6 +662,7 @@ TEST_F(CircularLinearLayoutManagerTest,
 TEST_F(CircularLinearLayoutManagerTest,
        DropsRemovedFramesBeforeScrollingWithoutRelayout) {
   InitAnchorTestLayout();
+  ASSERT_TRUE(list_container_impl_->circular_layout_active_);
   auto* manager = GetCircularLayoutManager();
   ASSERT_EQ(manager->frames_.size(), 2u);
 
@@ -341,6 +692,7 @@ TEST_F(CircularLinearLayoutManagerTest,
  */
 TEST_F(CircularLinearLayoutManagerTest, KeepsFrameOrderWhenItemIsReinserted) {
   InitAnchorTestLayout();
+  ASSERT_TRUE(list_container_impl_->circular_layout_active_);
   auto* item_a = list_adapter_->GetItemHolderForIndex(0);
   ApplyFiberDataSource({
       .insert_action_ = {.insert_ops_ = {{2, "A", 100}}},
@@ -353,6 +705,181 @@ TEST_F(CircularLinearLayoutManagerTest, KeepsFrameOrderWhenItemIsReinserted) {
   ASSERT_EQ(GetCircularLayoutManager()->frames_.size(), 2u);
   ExpectFrame(0, 2, kInitialOffset, kInitialOffset + 100.f);
   ExpectFrame(1, 0, kInitialOffset + 100.f, kInitialOffset + 220.f);
+}
+
+// Jump 450 units past the midpoint, beyond both previous frames. The offset
+// within the next cycle is 450 - 300 = 150, inside item 1's span [100, 220).
+// Its start is 300 + 100 = 400 units past the midpoint.
+//
+// Offset      Frames relative to the midpoint
+//       0     +--- 0 --+     Start of the reference cycle
+//     100     +--- 1 --+     Previous frame for item 1
+//     220     +--------+     End of the previous frames
+//       ...
+//     400     +--- 1 --+     Anchor start in the next cycle
+//     450     |........|.... New viewport start
+//     520     +--------+
+TEST_F(CircularLinearLayoutManagerTest, FindsAnchorAfterForwardJump) {
+  InitAnchorTestLayout();
+  ASSERT_TRUE(list_container_impl_->circular_layout_active_);
+  ASSERT_EQ(GetCircularLayoutManager()->frames_.size(), 2u);
+
+  ListAnchorManager::AnchorInfo anchor;
+  ASSERT_TRUE(FindScrollAnchorAt(kInitialOffset + 450.f, anchor));
+  EXPECT_EQ(anchor.index_, 1);
+  EXPECT_FLOAT_EQ(anchor.start_offset_, kInitialOffset + 400.f);
+  EXPECT_FLOAT_EQ(anchor.start_alignment_delta_, -50.f);
+}
+
+// Change the gap from 0 to 10 and jump 420 units before the next layout.
+// Using item 0's previous start as the reference, the next cycle starts at
+// 300 + 3 * 10 = 330. The viewport now starts in item 0's span [330, 440).
+//
+// Offset     gap = 0      gap = 10
+//    300     +--- 0 ---+
+//    330     |         |  +--- 0 ---+
+//    400     +--- 1 ---+  |         |
+//    420     |.........|..|.........|  New viewport start
+//    440     |         |  +--- 1 ---+
+TEST_F(CircularLinearLayoutManagerTest,
+       RebuildsScrollAnchorWithUpdatedMainAxisGap) {
+  InitAnchorTestLayout();
+  ASSERT_TRUE(list_container_impl_->list_layout_manager()->IsCircularLayout());
+  list_container_impl_->ResolveListAxisGap(
+      tasm::CSSPropertyID::kPropertyIDListMainAxisGap, 10.f);
+
+  // With the old gap, 420 would fall in item 1's span [400, 520).
+  ListAnchorManager::AnchorInfo anchor;
+  ASSERT_TRUE(FindScrollAnchorAt(kInitialOffset + 420.f, anchor));
+  EXPECT_EQ(anchor.index_, 0);
+  EXPECT_FLOAT_EQ(anchor.start_offset_, kInitialOffset + 330.f);
+  EXPECT_FLOAT_EQ(anchor.start_alignment_delta_, -90.f);
+}
+
+// The new viewport [-350, -200) precedes both previous frames. Since
+// fmod(-350, 300) is -50, adding one cycle gives 250, inside item 2's
+// span [220, 300).
+//
+// Offset      Frames relative to the midpoint
+//    -380     +--- 2 --+     Anchor start in the target cycle
+//    -350     |........|.... New viewport start
+//    -300     +--- 0 --+     Start of the next cycle
+//    -200     +--- 1 --+.... New viewport end
+//       ...
+//       0     +--- 0 --+     Start of the reference cycle
+TEST_F(CircularLinearLayoutManagerTest, FindsAnchorAfterBackwardJump) {
+  InitAnchorTestLayout();
+  ASSERT_TRUE(list_container_impl_->circular_layout_active_);
+
+  ListAnchorManager::AnchorInfo anchor;
+  ASSERT_TRUE(FindScrollAnchorAt(kInitialOffset - 350.f, anchor));
+  EXPECT_EQ(anchor.index_, 2);
+  EXPECT_FLOAT_EQ(anchor.start_offset_, kInitialOffset - 380.f);
+  EXPECT_FLOAT_EQ(anchor.start_alignment_delta_, -30.f);
+}
+
+// Only A is visible. Preloading B measures its height as 200 instead of
+// the estimated 100. B's frame should grow while the physical range and
+// viewport offset stay fixed.
+//
+// From midpoint  -100        0        100                 300
+//                  |--- C ---|--- A ---|-------- B --------|
+//                   Preloaded  Visible       Preloaded
+TEST_F(CircularLinearLayoutManagerTest,
+       KeepsCircularRangeWhenPreloadMeasuresItem) {
+  mock_list_element_->height_ = 100.f;
+  LIST_CONTAINER_DEFINE_PROP_VALUE(PreloadBufferCount, Number, 1);
+  list_container_impl_->ResolveAttribute(*key, *value);
+  SetCircularLayoutEnabled(true);
+  ApplyFiberDataSource({
+      .insert_action_ = {.insert_ops_ = {{0, "A", 100},
+                                         {1, "B", 100},
+                                         {2, "C", 100}}},
+  });
+  BindSynchronouslyWithHeight(1, 200.f);
+  Layout();
+
+  ASSERT_TRUE(list_container_impl_->list_layout_manager()->IsCircularLayout());
+  auto* manager = GetCircularLayoutManager();
+  ExpectFrame(2, 1, kInitialOffset + 100.f, kInitialOffset + 300.f);
+  EXPECT_FLOAT_EQ(manager->content_size(), kContentSize);
+  EXPECT_FLOAT_EQ(manager->content_offset(), kInitialOffset);
+}
+
+// With five items of height 100, a viewport of height 180 shows items 4
+// and 0. Preload one item on each side, store the frames in physical order
+// and keep the preloaded holders from being recycled.
+//
+// Offset      Frames relative to the midpoint
+//    -100     +--- 3 --+     Preloaded before the viewport
+//       0     +--- 4 --+.... Viewport start
+//     100     +--- 0 --+     Wrap to item 0
+//     180     |........|.... Viewport end
+//     200     +--- 1 --+     Preloaded after the viewport
+//     300     +--------+
+TEST_F(CircularLinearLayoutManagerTest, PreloadsBothSidesOfWrappedViewport) {
+  mock_list_element_->height_ = 180.f;
+  LIST_CONTAINER_DEFINE_PROP_VALUE(InitialScrollIndex, Number, 4);
+  EXPECT_FALSE(list_container_impl_->ResolveAttribute(*key, *value));
+  auto preload = value_factory_->CreateString(kPropPreloadBufferCount);
+  list_container_impl_->ResolveAttribute(*preload,
+                                         *value_factory_->CreateNumber(1));
+  SetCircularLayoutEnabled(true);
+  ApplyFiberDataSource({
+      .insert_action_ = {.insert_ops_ = {{0, "A", 100},
+                                         {1, "B", 100},
+                                         {2, "C", 100},
+                                         {3, "D", 100},
+                                         {4, "E", 100}}},
+  });
+  ASSERT_TRUE(list_container_impl_->circular_layout_active_);
+  Layout();
+
+  auto* manager = GetCircularLayoutManager();
+  ASSERT_EQ(manager->frames_.size(), 4u);
+  ExpectFrame(0, 3, kInitialOffset - 100.f, kInitialOffset);
+  ExpectFrame(1, 4, kInitialOffset, kInitialOffset + 100.f);
+  ExpectFrame(2, 0, kInitialOffset + 100.f, kInitialOffset + 200.f);
+  ExpectFrame(3, 1, kInitialOffset + 200.f, kInitialOffset + 300.f);
+  const auto& preload_children =
+      list_container_impl_->list_children_helper()->in_preload_children();
+  EXPECT_EQ(preload_children.count(list_adapter_->GetItemHolderForIndex(3)),
+            1u);
+  EXPECT_EQ(preload_children.count(list_adapter_->GetItemHolderForIndex(1)),
+            1u);
+  EXPECT_FALSE(manager->ShouldRecycleItemHolder(
+      list_adapter_->GetItemHolderForIndex(3)));
+  EXPECT_TRUE(manager->ShouldRecycleItemHolder(
+      list_adapter_->GetItemHolderForIndex(2)));
+}
+
+// Both indices are valid after wrapping. At either physical edge of
+// [0, 1048576), filling must stop without creating a frame.
+//
+// Item 2 <--- | 0 ------------------------- 1048576 | ---> Item 0
+//          Frame end                            Frame start
+TEST_F(CircularLinearLayoutManagerTest, StopsFillingAtBothPhysicalEdges) {
+  InitAnchorTestLayout();
+  ASSERT_TRUE(list_container_impl_->circular_layout_active_);
+  auto* manager = GetCircularLayoutManager();
+  ASSERT_FLOAT_EQ(manager->content_size(), kContentSize);
+  manager->OnScrollBefore();
+
+  CircularLinearLayoutManager::LayoutState state;
+  CircularLinearLayoutManager::LayoutChunkResult result;
+  state.next_bind_index_ = 0;
+  state.next_layout_offset_ = manager->content_size();
+  state.layout_direction_ = LayoutDirection::kLayoutToEnd;
+  manager->LayoutChunk(result, state);
+  EXPECT_TRUE(result.finished_);
+
+  result.Reset();
+  state.next_bind_index_ = 2;
+  state.next_layout_offset_ = 0.f;
+  state.layout_direction_ = LayoutDirection::kLayoutToStart;
+  manager->LayoutChunk(result, state);
+  EXPECT_TRUE(result.finished_);
+  EXPECT_TRUE(manager->next_frames_.empty());
 }
 
 }  // namespace list

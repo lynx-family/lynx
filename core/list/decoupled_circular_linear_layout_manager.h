@@ -73,6 +73,8 @@ class CircularLinearLayoutManager : public LinearLayoutManager {
 
   bool IsInitialScrollOffset() const override;
 
+  bool IsCircularLayout() const override { return true; }
+
   // TODO: Support smooth scrolling in circular layouts. Choose the target
   // cycle in ScrollToPosition() and track it as indices wrap. A holder's
   // position may be unset or belong to a different cycle.
@@ -97,14 +99,14 @@ class CircularLinearLayoutManager : public LinearLayoutManager {
     return frame.holder ? frame.holder.get() : nullptr;
   }
 
-  void ConfigureAllItemHolders(int data_count) const;
-  void ConfigureItemHolder(ItemHolder* holder) const;
-
   void InitScrollAnchorFromOffset(ListAnchorManager::AnchorInfo& anchor_info);
 
-  bool BuildRelativeOffsetsInCycle();
+  bool BuildRelativeOffsetsInCycle(
+      std::vector<float>& relative_offsets_in_cycle) const;
 
-  void FindAnchorFromOffset(ListAnchorManager::AnchorInfo& out_anchor_info);
+  void FindAnchorFromOffset(
+      ListAnchorManager::AnchorInfo& out_anchor_info,
+      const std::vector<float>& relative_offsets_in_cycle) const;
 
   void UpdateAnchorInfo(ListAnchorManager::AnchorInfo& anchor_info, int index,
                         float start_offset) const;
@@ -115,9 +117,6 @@ class CircularLinearLayoutManager : public LinearLayoutManager {
   bool scroll_offset_needs_reset_{true};
   bool should_mark_initial_scroll_offset_{false};
   bool binding_conflict_reported_{false};
-  // Each item's offset relative to the cycle start; the final entry is the
-  // total cycle span.
-  std::vector<float> relative_offsets_in_cycle_;
   // Frames from the previous pass, sorted by physical start position.
   // The data indices can wrap around, e.g., N - 1, 0, 1.
   std::vector<Frame> frames_;

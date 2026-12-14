@@ -145,11 +145,19 @@ void ListLayoutManager::SetListLayoutInfoToAllItemHolders() {
         "ListLayoutManager::SetListLayoutInfoToAllItemHolders: invalid list "
         "container's size.");
   }
-  list_children_helper_->ForEachChild([container_size,
-                                       is_rtl = list_container_->IsRTL()](
+  const bool is_rtl = list_container_->IsRTL();
+  const bool is_circular_layout = IsCircularLayout();
+  list_children_helper_->ForEachChild([this, container_size, is_rtl,
+                                       is_circular_layout](
                                           ItemHolder* item_holder) {
     item_holder->SetContainerSize(container_size);
     item_holder->SetDirection(is_rtl ? Direction::kRTL : Direction::kNormal);
+    if (is_circular_layout) {
+      // Use the current orientation and gap when measuring a cycle.
+      // Item 0 also needs a gap because it follows the previous cycle.
+      item_holder->SetOrientation(orientation_);
+      item_holder->SetMainAxisGap(main_axis_gap_);
+    }
     return false;
   });
 }

@@ -742,6 +742,8 @@ void LinearLayoutManager::LayoutInvalidItemHolder(int first_invalid_index) {
           if (item_holder->index() > 0) {
             item_holder->SetMainAxisGap(main_axis_gap_);
           } else {
+            // A reused holder may still carry the gap between cycles.
+            item_holder->SetMainAxisGap(0.f);
             offset += list_orientation_helper_->GetStartAfterPadding();
           }
           offset += item_holder->main_axis_gap();
