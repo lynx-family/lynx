@@ -15,6 +15,7 @@
 #include "clay/ui/component/native_view.h"
 #include "clay/ui/component/page_view.h"
 #include "clay/ui/event/gesture_event.h"
+#include "clay/ui/event/key_event.h"
 
 #if OS_WIN
 #include <Windows.h>
@@ -154,6 +155,12 @@ class NativeViewPluginEmbedder : public NativeViewPlugin {
                               kVK_RightCommand)) {
       motion_event.metaKey = true;
     }
+#elif OS_HARMONY
+    const uint32_t key_modifiers = GetKeyModifierState();
+    motion_event.altKey = (key_modifiers & kKeyModifierAlt) != 0;
+    motion_event.ctrlKey = (key_modifiers & kKeyModifierControl) != 0;
+    motion_event.shiftKey = (key_modifiers & kKeyModifierShift) != 0;
+    motion_event.metaKey = (key_modifiers & kKeyModifierMeta) != 0;
 #endif
     if (native_platform_view_->HandleMotionEvent(&motion_event)) {
       return;

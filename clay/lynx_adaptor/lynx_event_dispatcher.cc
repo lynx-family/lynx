@@ -11,6 +11,7 @@
 #include "clay/lynx_adaptor/base_def.h"
 #include "clay/lynx_adaptor/clay_value.h"
 #include "clay/public/value.h"
+#include "clay/ui/event/key_event.h"
 
 #if OS_WIN
 #include <Windows.h>
@@ -210,6 +211,12 @@ void AddKeyModifierProperties(clay::Value::Map& dict) {
                             kVK_RightCommand)) {
     metaKey = true;
   }
+#elif OS_HARMONY
+  const uint32_t modifiers = clay::GetKeyModifierState();
+  altKey = (modifiers & clay::kKeyModifierAlt) != 0;
+  ctrlKey = (modifiers & clay::kKeyModifierControl) != 0;
+  shiftKey = (modifiers & clay::kKeyModifierShift) != 0;
+  metaKey = (modifiers & clay::kKeyModifierMeta) != 0;
 #endif
   dict["altKey"] = clay::Value(altKey);
   dict["shiftKey"] = clay::Value(shiftKey);

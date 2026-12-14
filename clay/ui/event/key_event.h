@@ -61,5 +61,21 @@ class KeyEvent {
   std::string character_;
 };
 
+// Modifier keys currently held down, as seen by the key events Clay receives.
+// Platforms that cannot query the OS keyboard state synchronously (e.g.
+// HarmonyOS) use this to fill ctrlKey/shiftKey/altKey/metaKey on JS events.
+enum KeyModifierFlags : uint32_t {
+  kKeyModifierNone = 0,
+  kKeyModifierShift = 1 << 0,
+  kKeyModifierControl = 1 << 1,
+  kKeyModifierAlt = 1 << 2,
+  kKeyModifierMeta = 1 << 3,
+};
+
+// Updates the tracked modifier state from a key down/up/repeat event.
+void UpdateKeyModifierState(const KeyEvent& event);
+// Returns a bitmask of KeyModifierFlags.
+uint32_t GetKeyModifierState();
+
 }  // namespace clay
 #endif  // CLAY_UI_EVENT_KEY_EVENT_H_
