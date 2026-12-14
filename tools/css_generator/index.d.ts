@@ -1068,11 +1068,13 @@ export interface Properties {
    */
   marginBottom?: 'auto' | (string & {}) | 0 | undefined;
   /**
-   * `white-space`CSS property sets how white space inside an element is handled.。.
+   * Controls whitespace handling and line wrapping inside text.
+   *
+   * **Syntax**: `normal | nowrap | collapse`
    *
    * @see https://lynxjs.org/api/css/properties/white-space
    */
-  whiteSpace?: (number & {}) | (string & {}) | undefined;
+  whiteSpace?: 'collapse' | 'normal' | 'nowrap' | undefined;
   /**
    * The `letter-spacing` CSS property sets the horizontal spacing behavior between text characters.
    *

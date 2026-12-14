@@ -47,6 +47,8 @@ NSAttributedStringKey const LynxVerticalAlignKey = @"LynxVerticalAlignKey";
 @implementation LynxBaseTextShadowNode {
   BOOL _styleDirty;
   NSDictionary<NSAttributedStringKey, id>* _attributes;
+  // Shared only during recursive attributed-string generation for one paragraph.
+  BOOL* _spaceCollapseState;
 }
 
 - (instancetype)initWithSign:(NSInteger)sign tagName:(NSString*)tagName {
@@ -139,14 +141,20 @@ NSAttributedStringKey const LynxVerticalAlignKey = @"LynxVerticalAlignKey";
 
   NSMutableAttributedString* attributedString = [[NSMutableAttributedString alloc] init];
   [attributedString beginEditing];
+  BOOL previousSpace = NO;
+  BOOL* spaceCollapseState = _spaceCollapseState;
+  if (baseTextAttribute == nil && self.whiteSpace == LynxWhiteSpaceCollapse) {
+    spaceCollapseState = &previousSpace;
+  }
 
   if (self.children.count == 0 && self.text) {
     [self handleRawTextValue:self.text
-        withAttributedString:attributedString
-           withTextMaxLength:&textMaxLength
-           withTextAttribute:textAttributes
-              withIsRootText:baseTextAttribute == nil
-               withDirection:direction];
+          withAttributedString:attributedString
+             withTextMaxLength:&textMaxLength
+             withTextAttribute:textAttributes
+                withIsRootText:baseTextAttribute == nil
+        withSpaceCollapseState:spaceCollapseState
+                 withDirection:direction];
   }
 
   for (LynxShadowNode* child in self.children) {
@@ -154,14 +162,21 @@ NSAttributedStringKey const LynxVerticalAlignKey = @"LynxVerticalAlignKey";
       LynxRawTextShadowNode* rawText = (LynxRawTextShadowNode*)child;
       if (rawText.text) {
         [self handleRawTextValue:rawText.text
-            withAttributedString:attributedString
-               withTextMaxLength:&textMaxLength
-               withTextAttribute:textAttributes
-                  withIsRootText:baseTextAttribute == nil
-                   withDirection:direction];
+              withAttributedString:attributedString
+                 withTextMaxLength:&textMaxLength
+                 withTextAttribute:textAttributes
+                    withIsRootText:baseTextAttribute == nil
+            withSpaceCollapseState:spaceCollapseState
+                     withDirection:direction];
       }
     } else if ([child isKindOfClass:[LynxBaseTextShadowNode class]]) {
       LynxBaseTextShadowNode* baseText = (LynxBaseTextShadowNode*)child;
+      // Truncation text belongs to a separate string and has its own collapse state.
+      BOOL tokenPreviousSpace = NO;
+      baseText->_spaceCollapseState =
+          spaceCollapseState && [child isKindOfClass:[LynxInlineTruncationShadowNode class]]
+              ? &tokenPreviousSpace
+              : spaceCollapseState;
       NSAttributedString* baseTextAttributedString = nil;
       if (textMaxLength == LynxNumberNotSet) {
         baseTextAttributedString = [baseText generateAttributedString:textAttributes
@@ -177,6 +192,7 @@ NSAttributedStringKey const LynxVerticalAlignKey = @"LynxVerticalAlignKey";
                               : textMaxLength - baseTextAttributedString.length;
         }
       }
+      baseText->_spaceCollapseState = NULL;
       if (baseTextAttributedString != nil) {
         if ([child isKindOfClass:[LynxInlineTruncationShadowNode class]]) {
           self.textStyle.truncationAttributedStr = baseTextAttributedString;
@@ -239,6 +255,9 @@ NSAttributedStringKey const LynxVerticalAlignKey = @"LynxVerticalAlignKey";
       [inlineElementAttributedString endEditing];
 
       [attributedString appendAttributedString:inlineElementAttributedString];
+      if (spaceCollapseState) {
+        *spaceCollapseState = NO;
+      }
       _hasNonVirtualOffspring = YES;
     }
   }
@@ -253,15 +272,33 @@ NSAttributedStringKey const LynxVerticalAlignKey = @"LynxVerticalAlignKey";
          withTextMaxLength:(NSInteger*)textMaxLength
          withTextAttribute:(nullable NSDictionary<NSAttributedStringKey, id>*)textAttributes
             withIsRootText:(Boolean)isRootText
+    withSpaceCollapseState:(BOOL*)spaceCollapseState
              withDirection:(NSWritingDirection)direction {
   NSInteger preLength = attributedString.length;
   NSString* newText = nil;
   if ([text rangeOfString:@"&"].location != NSNotFound) {
     newText = [text stringByUnescapingFromHtml];
   }
+  NSString* decodedText = newText != nil ? newText : text;
+  if (spaceCollapseState) {
+    NSMutableData* buffer = [NSMutableData dataWithLength:decodedText.length * sizeof(unichar)];
+    unichar* characters = buffer.mutableBytes;
+    [decodedText getCharacters:characters range:NSMakeRange(0, decodedText.length)];
+    NSUInteger length = 0;
+    for (NSUInteger i = 0; i < decodedText.length; i++) {
+      unichar character = characters[i];
+      BOOL space = character == ' ' || character == '\t' || character == '\n' ||
+                   character == '\r' || character == '\f';
+      if (space && *spaceCollapseState) {
+        continue;
+      }
+      characters[length++] = space ? ' ' : character;
+      *spaceCollapseState = space;
+    }
+    decodedText = [NSString stringWithCharacters:characters length:length];
+  }
   NSAttributedString* rawTextAttributedString =
-      [[NSAttributedString alloc] initWithString:(newText != nil ? newText : text)
-                                      attributes:textAttributes];
+      [[NSAttributedString alloc] initWithString:decodedText attributes:textAttributes];
   if (*textMaxLength == LynxNumberNotSet) {
     [attributedString appendAttributedString:rawTextAttributedString];
   } else if (*textMaxLength > 0) {
@@ -615,6 +652,14 @@ LYNX_PROP_SETTER("text-stroke-color", setTextStrokeColor, UIColor*) {
   }
   if (_textStyle.textStrokeWidth != NAN) {
     [self markStyleDirty];
+    [self setNeedsLayout];
+  }
+}
+
+LYNX_PROP_SETTER("white-space", setWhiteSpace, LynxWhiteSpaceType) {
+  LynxWhiteSpaceType whiteSpace = requestReset ? LynxWhiteSpaceNormal : value;
+  if (!self.isVirtual && _whiteSpace != whiteSpace) {
+    _whiteSpace = whiteSpace;
     [self setNeedsLayout];
   }
 }

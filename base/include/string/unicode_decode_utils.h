@@ -24,6 +24,17 @@ class UnicodeDecodeUtils {
       std::string_view input_string,
       UnicodeDecodeProperty property = UnicodeDecodeProperty::kDefault);
 
+  // Decode entities and collapse ASCII whitespace before inserting word-break
+  // characters. Carry previous_space across text runs in the same paragraph.
+  BASE_EXPORT static std::string DecodeWithSpaceCollapse(
+      std::string_view input_string, UnicodeDecodeProperty property,
+      bool& previous_space);
+
+  static bool IsCollapsibleSpace(uint32_t character) {
+    return character == ' ' || character == '\t' || character == '\n' ||
+           character == '\r' || character == '\f';
+  }
+
  private:
   // buffer size >= 5, return length
   static int ConvertUnicode(uint32_t unicode, char* buffer);

@@ -67,9 +67,12 @@ NSArray<NSArray<NSNumber*>*>* AutoFontSizeLineRangesToNSArray(
   return result;
 }
 
-NSString* DecodeTextContentToNSString(const base::String& text) {
-  std::string decoded_text =
-      base::UnicodeDecodeUtils::Decode(std::string_view(text.c_str(), text.length()));
+NSString* DecodeTextContentToNSString(const base::String& text, bool* previous_space) {
+  const std::string_view input(text.c_str(), text.length());
+  const auto decoded_text = previous_space
+                                ? base::UnicodeDecodeUtils::DecodeWithSpaceCollapse(
+                                      input, base::UnicodeDecodeProperty::kDefault, *previous_space)
+                                : base::UnicodeDecodeUtils::Decode(input);
   return [NSString stringWithUTF8String:decoded_text.c_str()];
 }
 
@@ -251,9 +254,12 @@ void TextLayoutDarwin::DispatchLayoutBefore(Element* element) {
   }
   Boolean hasViewOrImage = NO;
   EventRanges ranges;
+  bool previous_space = false;
   [attributedString beginEditing];
-  GenerateAttributedString(attributedString, element, baseAttributes, inlineElementSigns,
-                           &hasViewOrImage, &truncationString, ranges);
+  GenerateAttributedString(
+      attributedString, element, baseAttributes, inlineElementSigns, &hasViewOrImage,
+      &truncationString, ranges,
+      textBundle.whiteSpace == LynxWhiteSpaceCollapse ? &previous_space : nullptr);
   // Apply NSParagraphStyle to entire attributed string to prevent line-height from not working.
   NSParagraphStyle* paragraphStyle = [textStyle genParagraphStyle];
   if (paragraphStyle != nil && attributedString.length > 0) {
@@ -352,7 +358,8 @@ void TextLayoutDarwin::HandleParagraphStyle(TextElement* text_element, LynxTextS
 void TextLayoutDarwin::GenerateAttributedString(
     NSMutableAttributedString* attributedString, Element* element,
     NSDictionary<NSAttributedStringKey, id>* baseAttributes, NSMutableSet* inlineElementSigns,
-    Boolean* hasViewOrImage, NSAttributedString* __strong* truncationString, EventRanges& ranges) {
+    Boolean* hasViewOrImage, NSAttributedString* __strong* truncationString, EventRanges& ranges,
+    bool* previous_space) {
   const NSUInteger start = attributedString.length;
   const bool clickable = element->is_inline_element() && element->HasEventListener("tap");
   const bool collect_range = clickable && element->EnableFragmentLayerRender();
@@ -368,7 +375,7 @@ void TextLayoutDarwin::GenerateAttributedString(
     TextElement* text_element = static_cast<TextElement*>(element);
     auto element_content = text_element->content();
     if (!element_content.empty()) {
-      NSString* content = DecodeTextContentToNSString(element_content);
+      NSString* content = DecodeTextContentToNSString(element_content, previous_space);
       NSAttributedString* str = [[NSAttributedString alloc] initWithString:content
                                                                 attributes:baseAttributes];
       [attributedString appendAttributedString:str];
@@ -376,7 +383,7 @@ void TextLayoutDarwin::GenerateAttributedString(
   }
   for (auto* child = element->first_render_child(); child; child = child->next_render_sibling()) {
     ProcessChildAttribute(attributedString, child, baseAttributes, inlineElementSigns,
-                          hasViewOrImage, truncationString, ranges);
+                          hasViewOrImage, truncationString, ranges, previous_space);
   }
   if (collect_range) {
     // Post-order gives nested targets priority at the same glyph.
@@ -396,7 +403,8 @@ void TextLayoutDarwin::GenerateAttributedString(
 void TextLayoutDarwin::ProcessChildAttribute(
     NSMutableAttributedString* attributedString, Element* child,
     NSDictionary<NSAttributedStringKey, id>* baseAttributes, NSMutableSet* inlineElementSigns,
-    Boolean* hasViewOrImage, NSAttributedString* __strong* truncationString, EventRanges& ranges) {
+    Boolean* hasViewOrImage, NSAttributedString* __strong* truncationString, EventRanges& ranges,
+    bool* previous_space) {
   if (IsInlineTruncation(child)) {
     if (truncationString == nullptr) return;
     NSMutableAttributedString* token = [[NSMutableAttributedString alloc] init];
@@ -416,17 +424,18 @@ void TextLayoutDarwin::ProcessChildAttribute(
         addEntriesFromDictionary:[tokenStyle toAttributesWithFontFaceContext:_fontFaceContext
                                                         withFontFaceObserver:nil]];
     ranges.token.clear();
+    bool token_previous_space = false;
     GenerateAttributedString(token, child, attributes, inlineElementSigns, hasViewOrImage, nullptr,
-                             ranges);
+                             ranges, previous_space ? &token_previous_space : nullptr);
     *truncationString = [token copy];
   } else if (child->is_raw_text()) {
     RawTextElement* rawText = static_cast<RawTextElement*>(child);
-    NSString* content = DecodeTextContentToNSString(rawText->content());
+    NSString* content = DecodeTextContentToNSString(rawText->content(), previous_space);
     NSAttributedString* str = [[NSAttributedString alloc] initWithString:content
                                                               attributes:baseAttributes];
     [attributedString appendAttributedString:str];
   } else if (child->GetTag().IsEqual(RawTextElement::kRawTextTag)) {
-    NSString* content = DecodeTextContentToNSString(GetRawTextContent(child));
+    NSString* content = DecodeTextContentToNSString(GetRawTextContent(child), previous_space);
     NSAttributedString* str = [[NSAttributedString alloc] initWithString:content
                                                               attributes:baseAttributes];
     [attributedString appendAttributedString:str];
@@ -443,7 +452,7 @@ void TextLayoutDarwin::ProcessChildAttribute(
     [textAttributes addEntriesFromDictionary:attributes];
 
     GenerateAttributedString(attributedString, textElement, textAttributes, inlineElementSigns,
-                             hasViewOrImage, truncationString, ranges);
+                             hasViewOrImage, truncationString, ranges, previous_space);
   } else if (child->is_image() || child->is_view()) {
     *hasViewOrImage = YES;
     LynxTextAttachment* textAttachment = [[LynxTextAttachment alloc] init];
@@ -466,11 +475,12 @@ void TextLayoutDarwin::ProcessChildAttribute(
                 range:NSMakeRange(0, inlineElementAttributedString.length)];
 
     [attributedString appendAttributedString:inlineElementAttributedString];
+    if (previous_space) *previous_space = false;
   } else if (child->is_wrapper()) {
     for (auto* wrap_child = child->first_render_child(); wrap_child;
          wrap_child = wrap_child->next_render_sibling()) {
       ProcessChildAttribute(attributedString, wrap_child, baseAttributes, inlineElementSigns,
-                            hasViewOrImage, truncationString, ranges);
+                            hasViewOrImage, truncationString, ranges, previous_space);
     }
   }
 }

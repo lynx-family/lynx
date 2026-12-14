@@ -81,6 +81,8 @@ static bool ToWhiteSpaceType(std::string_view str, int& result) {
     type = WhiteSpaceType::kNormal;
   } else if (str == "nowrap") {
     type = WhiteSpaceType::kNowrap;
+  } else if (str == "collapse") {
+    type = WhiteSpaceType::kCollapse;
   } else {
     return false;
   }
