@@ -10,6 +10,9 @@ static constexpr const char* const LYNX_TRACE_CATEGORY = "lynx";
 static constexpr const char* const LYNX_ON_TRACE_BEGIN_NOTIFICATION =
     "lynx_on_trace_begin";
 
+static constexpr const char* const LYNX_ON_MEMORY_TRACE_BEGIN_NOTIFICATION =
+    "lynx_on_memory_trace_begin";
+
 static constexpr const char* const LYNX_ON_DEVTOOL_CONNECTED_NOTIFICATION =
     "lynx_on_devtool_connected";
 
