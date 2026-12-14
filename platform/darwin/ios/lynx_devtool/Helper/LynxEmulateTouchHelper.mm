@@ -15,7 +15,7 @@
   return self;
 }
 
-- (void)emulateTouch:(nonnull NSString*)type
+- (BOOL)emulateTouch:(nonnull NSString*)type
          coordinateX:(int)x
          coordinateY:(int)y
               button:(nonnull NSString*)button
@@ -24,7 +24,8 @@
            modifiers:(int)modifiers
           clickCount:(int)click_count
       screenshotMode:(NSString*)screenshotMode {
-  // TODO(zhengyuwei): Support simulating clicks based on coordinate on iOS
+  // UIKit has no public API for injecting synthetic touch events.
+  return NO;
 }
 
 - (void)attachLynxView:(nonnull LynxView*)lynxView {
