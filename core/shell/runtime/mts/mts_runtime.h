@@ -140,7 +140,7 @@ class MTSRuntime : private MTSContextHolder,
   bool Execute(const ContextBundle* bundle);
 
   // only for main bundle
-  bool TryExecute();
+  bool TryExecute(const ContextBundle* bundle);
 
   bool HasPreExecuteSuccess();
   void ResetPreExecuteSuccess();

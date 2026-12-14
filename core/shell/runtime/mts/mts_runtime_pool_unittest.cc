@@ -169,6 +169,83 @@ TEST(MTSRuntimePoolTest, PoolCreationDoesNotEnablePool) {
   EXPECT_FALSE(bundle.mts_runtime_pool_->enable_auto_generate_);
 }
 
+TEST(MTSRuntimePoolTest, PreExecutesSourceBundleOnce) {
+  auto bundle = std::make_shared<lepus::QuickContextBundle>();
+  bundle->SetSource("globalThis.runs = (globalThis.runs || 0) + 1;");
+  tasm::CompileOptions compile_options;
+  tasm::PageConfig page_config;
+  page_config.SetEnableMTSPreExecute(true);
+  auto pool = MTSRuntimePool::Create(runtime::ContextType::LepusNGContextType,
+                                     "app/entry", false, bundle,
+                                     compile_options, &page_config);
+  pool->SetEnableAutoGenerate(false);
+  pool->FillPoolSync(1);
+  auto runtime = pool->TakeMTSRuntimeSafely();
+  ASSERT_NE(runtime, nullptr);
+  ASSERT_TRUE(runtime->HasPreExecuteSuccess());
+  EXPECT_EQ(runtime->GetGlobalData("runs").Number(), 1);
+  ASSERT_TRUE(runtime->Execute(bundle.get()));
+  EXPECT_EQ(runtime->GetGlobalData("runs").Number(), 1);
+}
+
+TEST(MTSRuntimePoolTest, LepusNGPreExecutionRespectsStrictMode) {
+  constexpr char kScript[] =
+      "globalThis.caughtTypeError = false;"
+      "try { (null).foo; } catch (e) {"
+      "  globalThis.caughtTypeError = e instanceof TypeError;"
+      "}";
+  auto source_bundle = std::make_shared<lepus::QuickContextBundle>();
+  source_bundle->SetSource(kScript);
+  auto bytecode_bundle = std::make_shared<lepus::QuickContextBundle>();
+  bytecode_bundle->lepus_code() = GenerateBytecode(kScript);
+  ASSERT_FALSE(bytecode_bundle->lepus_code().empty());
+  bytecode_bundle->lepusng_code_len() = bytecode_bundle->lepus_code().size();
+
+  tasm::CompileOptions options;
+  for (const auto& bundle : {source_bundle, bytecode_bundle}) {
+    for (bool strict : {false, true}) {
+      for (bool pre_execute : {false, true}) {
+        SCOPED_TRACE(::testing::Message()
+                     << (bundle == source_bundle ? "source" : "bytecode")
+                     << ", strict=" << strict
+                     << ", pre_execute=" << pre_execute);
+        auto config = std::make_shared<tasm::PageConfig>();
+        config->SetEnableLepusStrictCheck(strict);
+        config->SetEnableMTSPreExecute(pre_execute);
+        auto pool = MTSRuntimePool::Create(
+            runtime::ContextType::LepusNGContextType, "app/entry", false,
+            bundle, options, config.get());
+        pool->SetEnableAutoGenerate(false);
+        pool->FillPoolSync(1);
+        auto vm = pool->TakeMTSRuntimeSafely();
+        ASSERT_NE(vm, nullptr);
+        ASSERT_EQ(vm->HasPreExecuteSuccess(), pre_execute);
+        vm->ApplyConfig(config, options);
+        ASSERT_TRUE(vm->Execute(bundle.get()));
+        const auto caught = vm->GetGlobalData("caughtTypeError");
+        ASSERT_TRUE(caught.IsBool());
+        EXPECT_EQ(caught.Bool(), strict);
+      }
+    }
+  }
+}
+
+TEST(MTSRuntimePoolTest, DiscardsRuntimeAfterFailedPreExecution) {
+  auto bundle = std::make_shared<lepus::QuickContextBundle>();
+  bundle->SetSource(
+      "globalThis.runs = (globalThis.runs || 0) + 1;"
+      "if (globalThis.runs === 1) throw new Error('first');");
+  tasm::CompileOptions options;
+  tasm::PageConfig config;
+  config.SetEnableMTSPreExecute(true);
+  auto pool =
+      MTSRuntimePool::Create(runtime::ContextType::LepusNGContextType,
+                             "app/entry", false, bundle, options, &config);
+  pool->SetEnableAutoGenerate(false);
+  pool->FillPoolSync(1);
+  EXPECT_EQ(pool->TakeMTSRuntimeSafely(), nullptr);
+}
+
 TEST(MTSRuntimePoolTest, PreloadWaitsForFillAndLoadsCurrentRuntimes) {
   tasm::performance::MemoryMonitor::ForceEnableForTesting(
       tasm::performance::MemoryMonitor::ForceEnableMode::kCurrentProcess);

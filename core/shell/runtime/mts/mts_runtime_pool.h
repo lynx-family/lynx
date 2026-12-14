@@ -99,6 +99,8 @@ class MTSRuntimePool : public std::enable_shared_from_this<MTSRuntimePool> {
             page_configs ? page_configs->GetEnableSignalAPIBoolValue() : false),
         enable_mts_pre_execute_(
             page_configs ? page_configs->GetEnableMTSPreExecute() : false),
+        enable_lepus_strict_check_(page_configs &&
+                                   page_configs->GetEnableLepusStrictCheck()),
         enable_element_api_new_registration_(
             page_configs ? page_configs->GetEnableElementApiNewRegistration()
                          : false),
@@ -122,6 +124,7 @@ class MTSRuntimePool : public std::enable_shared_from_this<MTSRuntimePool> {
   const bool disable_tracing_gc_{false};
   const bool enable_signal_api_{false};
   const bool enable_mts_pre_execute_{false};
+  const bool enable_lepus_strict_check_{false};
   const bool enable_element_api_new_registration_{false};
 
   std::string template_url_;
