@@ -84,6 +84,260 @@ bool UpdateLegacyViewLayoutOffsetIfNeeded(UIView *view, CGPoint offset) {
   return true;
 }
 
+UIColor *ColorFromARGB(uint32_t argb) {
+  return [UIColor colorWithRed:((argb >> 16) & 0xFF) / 255.0
+                         green:((argb >> 8) & 0xFF) / 255.0
+                          blue:(argb & 0xFF) / 255.0
+                         alpha:((argb >> 24) & 0xFF) / 255.0];
+}
+
+LynxBorderStyle BorderStyleFromInt(int32_t style) {
+  static constexpr LynxBorderStyle kStyles[] = {
+      LynxBorderStyleSolid,  LynxBorderStyleDashed, LynxBorderStyleDotted, LynxBorderStyleDouble,
+      LynxBorderStyleGroove, LynxBorderStyleRidge,  LynxBorderStyleInset,  LynxBorderStyleOutset,
+      LynxBorderStyleHidden, LynxBorderStyleNone,
+  };
+  return (style >= 0 && style < 10) ? kStyles[style] : LynxBorderStyleNone;
+}
+
+RoundedRectangle MakeRoundedRectangle(float x, float y, float w, float h, bool has_radii,
+                                      const float *radii) {
+  RoundedRectangle rect;
+  rect.SetX(x);
+  rect.SetY(y);
+  rect.SetWidth(w);
+  rect.SetHeight(h);
+  if (has_radii) {
+    rect.SetRadiusXTopLeft(radii[0]);
+    rect.SetRadiusYTopLeft(radii[1]);
+    rect.SetRadiusXTopRight(radii[2]);
+    rect.SetRadiusYTopRight(radii[3]);
+    rect.SetRadiusXBottomRight(radii[4]);
+    rect.SetRadiusYBottomRight(radii[5]);
+    rect.SetRadiusXBottomLeft(radii[6]);
+    rect.SetRadiusYBottomLeft(radii[7]);
+  }
+  return rect;
+}
+
+LynxBorderRadii BorderRadiiWithRoundedRectangle(const RoundedRectangle &rect) {
+  LynxBorderRadii radii;
+  radii.topLeftX = {rect.GetRadiusXTopLeft(), LynxBorderValueUnitDefault};
+  radii.topLeftY = {rect.GetRadiusYTopLeft(), LynxBorderValueUnitDefault};
+  radii.topRightX = {rect.GetRadiusXTopRight(), LynxBorderValueUnitDefault};
+  radii.topRightY = {rect.GetRadiusYTopRight(), LynxBorderValueUnitDefault};
+  radii.bottomRightX = {rect.GetRadiusXBottomRight(), LynxBorderValueUnitDefault};
+  radii.bottomRightY = {rect.GetRadiusYBottomRight(), LynxBorderValueUnitDefault};
+  radii.bottomLeftX = {rect.GetRadiusXBottomLeft(), LynxBorderValueUnitDefault};
+  radii.bottomLeftY = {rect.GetRadiusYBottomLeft(), LynxBorderValueUnitDefault};
+  return radii;
+}
+
+CGRect OffsetBoxRect(const RoundedRectangle &rect, CGFloat left_offset, CGFloat top_offset) {
+  return CGRectMake(static_cast<CGFloat>(rect.GetX()) + left_offset,
+                    static_cast<CGFloat>(rect.GetY()) + top_offset, rect.GetWidth(),
+                    rect.GetHeight());
+}
+
+CAShapeLayer *CreateRoundedMaskLayer(CGRect maskFrame, CGRect rect, const RoundedRectangle &box) {
+  CAShapeLayer *maskLayer = [CAShapeLayer layer];
+  maskLayer.frame = maskFrame;
+  CGPathRef path =
+      [LynxBackgroundUtils createBezierPathWithRoundedRect:rect
+                                               borderRadii:BorderRadiiWithRoundedRectangle(box)];
+  maskLayer.path = path;
+  CGPathRelease(path);
+  return maskLayer;
+}
+
+void ApplyRoundedRectToLayer(const RoundedRectangle &box, CALayer *layer) {
+  layer.mask = nil;
+  layer.cornerRadius = 0;
+  layer.masksToBounds = NO;
+  if (!box.HasRadius()) {
+    return;
+  }
+  if (box.IsUniformRadius()) {
+    layer.cornerRadius = box.GetRadiusXTopLeft();
+    layer.masksToBounds = YES;
+    return;
+  }
+  layer.mask =
+      CreateRoundedMaskLayer(layer.bounds, CGRectMake(0, 0, box.GetWidth(), box.GetHeight()), box);
+}
+
+CAShapeLayer *CreateEvenOddRingShapeLayer(CGRect frame, const RoundedRectangle &outer,
+                                          const RoundedRectangle &inner) {
+  CGRect outerRect = CGRectMake(0, 0, outer.GetWidth(), outer.GetHeight());
+  CGRect innerRect = CGRectMake(inner.GetX() - outer.GetX(), inner.GetY() - outer.GetY(),
+                                inner.GetWidth(), inner.GetHeight());
+  CGPathRef outerPath =
+      [LynxBackgroundUtils createBezierPathWithRoundedRect:outerRect
+                                               borderRadii:BorderRadiiWithRoundedRectangle(outer)];
+  CGPathRef innerPath =
+      [LynxBackgroundUtils createBezierPathWithRoundedRect:innerRect
+                                               borderRadii:BorderRadiiWithRoundedRectangle(inner)];
+  CGMutablePathRef path = CGPathCreateMutable();
+  CGPathAddPath(path, nullptr, outerPath);
+  CGPathAddPath(path, nullptr, innerPath);
+  CAShapeLayer *layer = [CAShapeLayer layer];
+  layer.frame = frame;
+  layer.fillRule = kCAFillRuleEvenOdd;
+  layer.path = path;
+  CGPathRelease(path);
+  CGPathRelease(innerPath);
+  CGPathRelease(outerPath);
+  return layer;
+}
+
+struct GradientArrays {
+  NSMutableArray<NSNumber *> *colors;
+  NSMutableArray<NSNumber *> *stops;
+};
+
+GradientArrays ReadGradientArrays(const DisplayListReader &reader, const DisplayListItem &item,
+                                  uint32_t colorCount, uint32_t stopCount) {
+  NSMutableArray<NSNumber *> *colors = [NSMutableArray arrayWithCapacity:colorCount];
+  const uint32_t *colorData = reader.Colors(item);
+  for (uint32_t i = 0; i < colorCount; ++i) {
+    [colors addObject:@(colorData[i])];
+  }
+  NSMutableArray<NSNumber *> *stops = [NSMutableArray arrayWithCapacity:stopCount];
+  const float *stopData = reader.Stops(item);
+  for (uint32_t i = 0; i < stopCount; ++i) {
+    [stops addObject:@(stopData[i] * 100.0f)];
+  }
+  return {colors, stops};
+}
+
+CALayer *CreateGradientLayer(LynxBackgroundGradientDrawable *drawable,
+                             const RoundedRectangle &originBox, const RoundedRectangle &clipBox,
+                             CGRect clipRect, int32_t repeatX, int32_t repeatY, CGFloat leftOffset,
+                             CGFloat topOffset) {
+  if (drawable == nil || CGRectIsEmpty(clipRect)) {
+    return nil;
+  }
+  CGRect localBorderRect = CGRectMake(0, 0, clipRect.size.width, clipRect.size.height);
+  CGRect originRect = OffsetBoxRect(originBox, leftOffset, topOffset);
+  CGRect localPaintRect =
+      CGRectOffset(originRect, -CGRectGetMinX(clipRect), -CGRectGetMinY(clipRect));
+  drawable.repeatX = static_cast<LynxBackgroundRepeatType>(repeatX);
+  drawable.repeatY = static_cast<LynxBackgroundRepeatType>(repeatY);
+  [drawable prepareGradientWithBorderBox:localBorderRect
+                             andPaintBox:localPaintRect
+                             andClipRect:localBorderRect];
+  CALayer *layer = drawable.verticalRepeatLayer;
+  if (layer == nil) {
+    return nil;
+  }
+  layer.frame = clipRect;
+  if (clipBox.HasRadius()) {
+    RoundedRectangle localClipBox = clipBox;
+    localClipBox.SetX(0);
+    localClipBox.SetY(0);
+    ApplyRoundedRectToLayer(localClipBox, layer);
+  }
+  return layer;
+}
+
+CALayer *CreateBoxShadowLayer(const RoundedRectangle &shadowBox, const RoundedRectangle &clipBox,
+                              uint32_t color, float blurRadius, BOOL inset, CGFloat leftOffset,
+                              CGFloat topOffset, CGSize hostSize) {
+  const BOOL emptyHole = shadowBox.GetWidth() <= 0.f || shadowBox.GetHeight() <= 0.f;
+  if (clipBox.GetWidth() <= 0.f || clipBox.GetHeight() <= 0.f || (!inset && emptyHole)) {
+    return nil;
+  }
+
+  // Keep the drawing in a child layer: host decoration synchronization changes the container
+  // bounds.
+  CALayer *container = [LynxHostDrawingContainerLayer layer];
+  container.frame = (CGRect){CGPointZero, hostSize};
+  CGRect clipRect = CGRectMake(0, 0, clipBox.GetWidth(), clipBox.GetHeight());
+  CGPathRef clipPath = [LynxBackgroundUtils
+      createBezierPathWithRoundedRect:clipRect
+                          borderRadii:BorderRadiiWithRoundedRectangle(clipBox)];
+  UIColor *shadowColor = ColorFromARGB(color);
+  if (inset && emptyHole) {
+    // No hole remains. Fill the padding box without blurring its clipping edge.
+    CAShapeLayer *fill = [CAShapeLayer layer];
+    fill.frame = OffsetBoxRect(clipBox, leftOffset, topOffset);
+    fill.path = clipPath;
+    fill.fillColor = shadowColor.CGColor;
+    [container addSublayer:fill];
+    CGPathRelease(clipPath);
+    return container;
+  }
+
+  CGRect shadowRect =
+      CGRectMake(shadowBox.GetX() - clipBox.GetX(), shadowBox.GetY() - clipBox.GetY(),
+                 shadowBox.GetWidth(), shadowBox.GetHeight());
+  CGPathRef shadowPath = [LynxBackgroundUtils
+      createBezierPathWithRoundedRect:shadowRect
+                          borderRadii:BorderRadiiWithRoundedRectangle(shadowBox)];
+  // Extend the inverse path beyond both boxes so its outer edge cannot affect the visible blur.
+  CGFloat extent = MAX(blurRadius, 0.f) * 3.f + 1.f;
+  CGRect outerRect = CGRectInset(CGRectUnion(clipRect, shadowRect), -extent, -extent);
+  UIBezierPath *path = [UIBezierPath bezierPathWithCGPath:shadowPath];
+  if (inset) {
+    path = [path bezierPathByReversingPath];
+    [path appendPath:[UIBezierPath bezierPathWithRect:outerRect]];
+  }
+  CALayer *layer = [CALayer layer];
+  layer.frame = OffsetBoxRect(clipBox, leftOffset, topOffset);
+  layer.shadowPath = path.CGPath;
+  layer.shadowColor = shadowColor.CGColor;
+  layer.shadowOpacity = 1.f;
+  layer.shadowOffset = CGSizeZero;  // The recorded shadow box already includes the CSS offset.
+  layer.shadowRadius = MAX(blurRadius, 0.f) * 0.5f;
+
+  CAShapeLayer *mask = [CAShapeLayer layer];
+  // The outset mask must extend outside the layer's bounds.
+  mask.frame = inset ? clipRect : outerRect;
+  CGMutablePathRef maskPath = CGPathCreateMutable();
+  CGAffineTransform translation =
+      CGAffineTransformMakeTranslation(-mask.frame.origin.x, -mask.frame.origin.y);
+  CGPathAddPath(maskPath, &translation, clipPath);
+  if (!inset) {
+    CGPathAddRect(maskPath, &translation, outerRect);
+    mask.fillRule = kCAFillRuleEvenOdd;
+  }
+  mask.path = maskPath;
+  layer.mask = mask;
+  [container addSublayer:layer];
+  CGPathRelease(maskPath);
+  CGPathRelease(shadowPath);
+  CGPathRelease(clipPath);
+  return container;
+}
+
+UIImage *CreateBorderImage(const RoundedRectangle &outBox, UIEdgeInsets borderInsets,
+                           const uint32_t colors[4], const int32_t styles[4]) {
+  if (borderInsets.top == 0 && borderInsets.left == 0 && borderInsets.bottom == 0 &&
+      borderInsets.right == 0) {
+    return nil;
+  }
+  // Retain UIColor instances until LynxGetBorderLayerImage finishes using their CGColors.
+  UIColor *topColor = ColorFromARGB(colors[0]);
+  UIColor *rightColor = ColorFromARGB(colors[1]);
+  UIColor *bottomColor = ColorFromARGB(colors[2]);
+  UIColor *leftColor = ColorFromARGB(colors[3]);
+  LynxBorderColors borderColors = {
+      .top = topColor.CGColor,
+      .left = leftColor.CGColor,
+      .bottom = bottomColor.CGColor,
+      .right = rightColor.CGColor,
+  };
+  LynxBorderStyles borderStyles = {
+      .top = BorderStyleFromInt(styles[0]),
+      .left = BorderStyleFromInt(styles[3]),
+      .bottom = BorderStyleFromInt(styles[2]),
+      .right = BorderStyleFromInt(styles[1]),
+  };
+  return LynxGetBorderLayerImage(borderStyles, CGSizeMake(outBox.GetWidth(), outBox.GetHeight()),
+                                 BorderRadiiWithRoundedRectangle(outBox), borderInsets,
+                                 borderColors, NO);
+}
+
 }  // namespace
 
 @interface LynxDisplayListApplier ()
@@ -92,30 +346,6 @@ bool UpdateLegacyViewLayoutOffsetIfNeeded(UIView *view, CGPoint offset) {
 - (void)positionImageLayer:(CALayer *)layer reused:(BOOL)reused;
 - (void)insertLayer:(CALayer *)layer forOp:(DisplayListOpType)op;
 - (BOOL)shouldInsertAsHostDecorationForOp:(DisplayListOpType)op;
-- (void)applyRoundedRect:(const RoundedRectangle &)box toLayer:(CALayer *)layer;
-- (CGRect)rectForRoundedRectangle:(const RoundedRectangle &)rect applyingOffsets:(BOOL)applyOffsets;
-- (CALayer *)createBoxShadowLayerWithShadowBox:(const RoundedRectangle &)shadowBox
-                                       clipBox:(const RoundedRectangle &)clipBox
-                                         color:(uint32_t)color
-                                    blurRadius:(float)blurRadius
-                                         inset:(BOOL)inset;
-- (CALayer *)createLinearGradientLayerWithAngle:(float)angle
-                                         colors:(NSArray<NSNumber *> *)colors
-                                          stops:(NSArray<NSNumber *> *)stops
-                                      originBox:(const RoundedRectangle &)originBox
-                                        clipBox:(const RoundedRectangle &)clipBox
-                                        repeatX:(int32_t)repeatX
-                                        repeatY:(int32_t)repeatY;
-- (CALayer *)layerForGradientDrawable:(LynxBackgroundGradientDrawable *)drawable
-                            originBox:(const RoundedRectangle &)originBox
-                              clipBox:(const RoundedRectangle &)clipBox
-                              repeatX:(int32_t)repeatX
-                              repeatY:(int32_t)repeatY;
-- (LynxBorderRadii)borderRadiiWithRoundedRectangle:(const RoundedRectangle &)rect;
-- (void)applyRoundedMaskToLayer:(CALayer *)layer
-                      maskFrame:(CGRect)maskFrame
-                           rect:(CGRect)rect
-                    borderRadii:(LynxBorderRadii)radii;
 
 @end
 
@@ -228,19 +458,12 @@ bool UpdateLegacyViewLayoutOffsetIfNeeded(UIView *view, CGPoint offset) {
         break;
       }
       case DisplayListOpType::kFill: {
-        auto argb = item.payload.fill.color;
         auto clip_index = item.payload.fill.clip_index;
-
-        CGFloat a = ((argb >> 24) & 0xFF) / 255.0;
-        CGFloat r = ((argb >> 16) & 0xFF) / 255.0;
-        CGFloat g = ((argb >> 8) & 0xFF) / 255.0;
-        CGFloat b = (argb & 0xFF) / 255.0;
-
         CALayer *layer = [[CALayer alloc] init];
-        layer.backgroundColor = [[UIColor alloc] initWithRed:r green:g blue:b alpha:a].CGColor;
+        layer.backgroundColor = ColorFromARGB(item.payload.fill.color).CGColor;
         [self applyRectToLayer:layer withBoxIndex:clip_index];
         if (clip_index >= 0 && static_cast<size_t>(clip_index) < box_array_.size()) {
-          [self applyRoundedRect:box_array_[clip_index] toLayer:layer];
+          ApplyRoundedRectToLayer(box_array_[clip_index], layer);
         }
         [self insertLayer:layer forOp:op];
         break;
@@ -344,7 +567,7 @@ bool UpdateLegacyViewLayoutOffsetIfNeeded(UIView *view, CGPoint offset) {
         }
         CALayer *imageLayer = imageView.layer;
         if (!reused || (box.HasRadius() && !box.IsUniformRadius())) {
-          [self applyRoundedRect:box toLayer:imageLayer];
+          ApplyRoundedRectToLayer(box, imageLayer);
           if (!box.HasRadius()) imageView.clipsToBounds = YES;
         } else {
           CGFloat radius = box.HasRadius() ? box.GetRadiusXTopLeft() : 0;
@@ -389,7 +612,7 @@ bool UpdateLegacyViewLayoutOffsetIfNeeded(UIView *view, CGPoint offset) {
         LynxImageManager *imageManager = [self imageManagerForID:background.image_id];
         const auto &tilingBox = box_array_[background.tiling_index];
         const auto &clipBox = box_array_[background.clip_index];
-        CGRect clipRect = [self rectForRoundedRectangle:clipBox applyingOffsets:YES];
+        CGRect clipRect = OffsetBoxRect(clipBox, left_offset_, top_offset_);
         if (imageManager == nil || CGRectIsEmpty(clipRect) || tilingBox.GetWidth() <= 0 ||
             tilingBox.GetHeight() <= 0) {
           break;
@@ -492,7 +715,7 @@ bool UpdateLegacyViewLayoutOffsetIfNeeded(UIView *view, CGPoint offset) {
         [horizontal addSublayer:imageLayer];
         [vertical addSublayer:horizontal];
         if (clipBox.HasRadius()) {
-          [self applyRoundedRect:clipBox toLayer:vertical];
+          ApplyRoundedRectToLayer(clipBox, vertical);
         }
         vertical.masksToBounds = YES;
         [self insertLayer:vertical forOp:op];
@@ -547,7 +770,7 @@ bool UpdateLegacyViewLayoutOffsetIfNeeded(UIView *view, CGPoint offset) {
           CALayer *borderLayer = [CALayer layer];
           borderLayer.frame = borderFrame;
           borderLayer.borderWidth = topInset;
-          borderLayer.borderColor = [self colorFromARGB:item.payload.border.colors[0]].CGColor;
+          borderLayer.borderColor = ColorFromARGB(item.payload.border.colors[0]).CGColor;
           if (outBox.HasRadius()) {
             borderLayer.cornerRadius = outBox.GetRadiusXTopLeft();
           }
@@ -556,52 +779,15 @@ bool UpdateLegacyViewLayoutOffsetIfNeeded(UIView *view, CGPoint offset) {
         }
 
         if (hasUniformColor && isSolid) {
-          CGPathRef outerPath = [LynxBackgroundUtils
-              createBezierPathWithRoundedRect:CGRectMake(0.0f, 0.0f, outBox.GetWidth(),
-                                                         outBox.GetHeight())
-                                  borderRadii:[self borderRadiiWithRoundedRectangle:outBox]];
-          CGPathRef innerPath = [LynxBackgroundUtils
-              createBezierPathWithRoundedRect:CGRectMake(innerBox.GetX() - outBox.GetX(),
-                                                         innerBox.GetY() - outBox.GetY(),
-                                                         innerBox.GetWidth(), innerBox.GetHeight())
-                                  borderRadii:[self borderRadiiWithRoundedRectangle:innerBox]];
-          CGMutablePathRef borderPath = CGPathCreateMutable();
-          CGPathAddPath(borderPath, nullptr, outerPath);
-          CGPathAddPath(borderPath, nullptr, innerPath);
-
-          CAShapeLayer *borderLayer = [CAShapeLayer layer];
-          borderLayer.frame = borderFrame;
-          borderLayer.fillRule = kCAFillRuleEvenOdd;
-          borderLayer.fillColor = [self colorFromARGB:item.payload.border.colors[0]].CGColor;
-          borderLayer.path = borderPath;
+          CAShapeLayer *borderLayer = CreateEvenOddRingShapeLayer(borderFrame, outBox, innerBox);
+          borderLayer.fillColor = ColorFromARGB(item.payload.border.colors[0]).CGColor;
           [self insertLayer:borderLayer forOp:op];
-
-          CGPathRelease(borderPath);
-          CGPathRelease(innerPath);
-          CGPathRelease(outerPath);
           break;
         }
 
-        // 4 colors: Top, Right, Bottom, Left (ARGB int)
-        UIColor *topColor = [self colorFromARGB:item.payload.border.colors[0]];
-        UIColor *rightColor = [self colorFromARGB:item.payload.border.colors[1]];
-        UIColor *bottomColor = [self colorFromARGB:item.payload.border.colors[2]];
-        UIColor *leftColor = [self colorFromARGB:item.payload.border.colors[3]];
-
-        // 4 styles: Top, Right, Bottom, Left.
-        int topStyle = item.payload.border.styles[0];
-        int rightStyle = item.payload.border.styles[1];
-        int bottomStyle = item.payload.border.styles[2];
-        int leftStyle = item.payload.border.styles[3];
-
-        // Create border image
-        UIImage *borderImage =
-            [self createBorderImageWithOutBox:outBox
-                                        inner:innerBox
-                                       colors:@[ topColor, rightColor, bottomColor, leftColor ]
-                                       styles:@[
-                                         @(topStyle), @(rightStyle), @(bottomStyle), @(leftStyle)
-                                       ]];
+        UIImage *borderImage = CreateBorderImage(
+            outBox, UIEdgeInsetsMake(topInset, leftInset, bottomInset, rightInset),
+            item.payload.border.colors, item.payload.border.styles);
 
         if (borderImage) {
           CALayer *borderLayer = [CALayer layer];
@@ -622,134 +808,61 @@ bool UpdateLegacyViewLayoutOffsetIfNeeded(UIView *view, CGPoint offset) {
         _view.layer.cornerRadius = 0;
         _view.layer.masksToBounds = NO;
 
-        RoundedRectangle roundedRect;
-        roundedRect.SetX(item.payload.clip_rect.x + left_offset_);
-        roundedRect.SetY(item.payload.clip_rect.y + top_offset_);
-        roundedRect.SetWidth(item.payload.clip_rect.w);
-        roundedRect.SetHeight(item.payload.clip_rect.h);
-
+        RoundedRectangle roundedRect = MakeRoundedRectangle(
+            item.payload.clip_rect.x + left_offset_, item.payload.clip_rect.y + top_offset_,
+            item.payload.clip_rect.w, item.payload.clip_rect.h, item.payload.clip_rect.has_radii,
+            item.payload.clip_rect.radii);
         CGRect rect = CGRectMake(roundedRect.GetX(), roundedRect.GetY(), roundedRect.GetWidth(),
                                  roundedRect.GetHeight());
+        BOOL isFullView = CGRectEqualToRect(rect, _view.bounds);
 
         if (item.payload.clip_rect.has_radii) {
-          roundedRect.SetRadiusXTopLeft(item.payload.clip_rect.radii[0]);
-          roundedRect.SetRadiusYTopLeft(item.payload.clip_rect.radii[1]);
-          roundedRect.SetRadiusXTopRight(item.payload.clip_rect.radii[2]);
-          roundedRect.SetRadiusYTopRight(item.payload.clip_rect.radii[3]);
-          roundedRect.SetRadiusXBottomRight(item.payload.clip_rect.radii[4]);
-          roundedRect.SetRadiusYBottomRight(item.payload.clip_rect.radii[5]);
-          roundedRect.SetRadiusXBottomLeft(item.payload.clip_rect.radii[6]);
-          roundedRect.SetRadiusYBottomLeft(item.payload.clip_rect.radii[7]);
-
-          CGRect viewBounds = _view.bounds;
-          BOOL isFullView = CGRectEqualToRect(rect, viewBounds);
-
           if (isFullView && roundedRect.IsUniformRadius()) {
             _view.layer.cornerRadius = roundedRect.GetRadiusXTopLeft();
             _view.layer.masksToBounds = YES;
           } else {
-            LynxBorderRadii radii = [self borderRadiiWithRoundedRectangle:roundedRect];
-            [self applyRoundedMaskToLayer:_view.layer
-                                maskFrame:_view.bounds
-                                     rect:rect
-                              borderRadii:radii];
+            _view.layer.mask = CreateRoundedMaskLayer(_view.bounds, rect, roundedRect);
           }
+        } else if (isFullView) {
+          _view.layer.masksToBounds = YES;
         } else {
-          if (CGRectEqualToRect(rect, _view.bounds)) {
-            _view.layer.masksToBounds = YES;
-          } else {
-            CAShapeLayer *maskLayer = [CAShapeLayer layer];
-            maskLayer.frame = _view.bounds;
-            maskLayer.path = [UIBezierPath bezierPathWithRect:rect].CGPath;
-            _view.layer.mask = maskLayer;
-          }
+          CAShapeLayer *maskLayer = [CAShapeLayer layer];
+          maskLayer.frame = _view.bounds;
+          maskLayer.path = [UIBezierPath bezierPathWithRect:rect].CGPath;
+          _view.layer.mask = maskLayer;
         }
         break;
       }
       case DisplayListOpType::kRecordBox: {
-        RoundedRectangle rect;
-
-        rect.SetX(item.payload.record_box.x);
-        rect.SetY(item.payload.record_box.y);
-        rect.SetWidth(item.payload.record_box.w);
-        rect.SetHeight(item.payload.record_box.h);
-
-        if (item.payload.record_box.has_radii) {
-          rect.SetRadiusXTopLeft(item.payload.record_box.radii[0]);
-          rect.SetRadiusYTopLeft(item.payload.record_box.radii[1]);
-          rect.SetRadiusXTopRight(item.payload.record_box.radii[2]);
-          rect.SetRadiusYTopRight(item.payload.record_box.radii[3]);
-          rect.SetRadiusXBottomRight(item.payload.record_box.radii[4]);
-          rect.SetRadiusYBottomRight(item.payload.record_box.radii[5]);
-          rect.SetRadiusXBottomLeft(item.payload.record_box.radii[6]);
-          rect.SetRadiusYBottomLeft(item.payload.record_box.radii[7]);
-        }
-
-        box_array_.emplace_back(std::move(rect));
+        box_array_.emplace_back(
+            MakeRoundedRectangle(item.payload.record_box.x, item.payload.record_box.y,
+                                 item.payload.record_box.w, item.payload.record_box.h,
+                                 item.payload.record_box.has_radii, item.payload.record_box.radii));
         break;
       }
       case DisplayListOpType::kLinearGradient: {
-        const int32_t innerPlusOne = item.payload.linear_gradient.inner_clip_index_plus_one;
-        int32_t color_count = item.payload.linear_gradient.color_count;
-        int32_t stop_count = item.payload.linear_gradient.stop_count;
-
-        if (color_count < 0) {
+        const auto &g = item.payload.linear_gradient;
+        if (g.color_count > static_cast<uint32_t>(INT32_MAX) || g.tiling_index < 0 ||
+            static_cast<size_t>(g.tiling_index) >= box_array_.size() || g.clip_index < 0 ||
+            static_cast<size_t>(g.clip_index) >= box_array_.size()) {
           break;
         }
-
-        NSMutableArray<NSNumber *> *colors = [NSMutableArray arrayWithCapacity:color_count];
-        const uint32_t *color_data = reader_.Colors(item);
-        for (int32_t i = 0; i < color_count; ++i) {
-          [colors addObject:@(color_data[i])];
-        }
-
-        int32_t origin_index = item.payload.linear_gradient.tiling_index;
-        int32_t clip_index = item.payload.linear_gradient.clip_index;
-        int32_t repeat_x = item.payload.linear_gradient.repeat_x;
-        int32_t repeat_y = item.payload.linear_gradient.repeat_y;
-
-        if (origin_index < 0 || static_cast<size_t>(origin_index) >= box_array_.size() ||
-            clip_index < 0 || static_cast<size_t>(clip_index) >= box_array_.size()) {
+        const auto &clipBox = box_array_[g.clip_index];
+        CGRect clipRect = OffsetBoxRect(clipBox, left_offset_, top_offset_);
+        if (CGRectIsEmpty(clipRect)) {
           break;
         }
-
-        float angle = item.payload.linear_gradient.angle;
-        NSMutableArray<NSNumber *> *stops = [NSMutableArray arrayWithCapacity:stop_count];
-        const float *stop_data = reader_.Stops(item);
-        for (int32_t i = 0; i < stop_count; ++i) {
-          [stops addObject:@(stop_data[i] * 100.0f)];
-        }
-
-        CALayer *gradientLayer = [self createLinearGradientLayerWithAngle:angle
-                                                                   colors:colors
-                                                                    stops:stops
-                                                                originBox:box_array_[origin_index]
-                                                                  clipBox:box_array_[clip_index]
-                                                                  repeatX:repeat_x
-                                                                  repeatY:repeat_y];
-        if (gradientLayer != nil && innerPlusOne > 0) {
-          const auto &outer = box_array_[clip_index];
-          const auto &inner = box_array_[innerPlusOne - 1];
-          CGRect outerRect = CGRectMake(0, 0, outer.GetWidth(), outer.GetHeight());
-          CGRect innerRect = CGRectMake(inner.GetX() - outer.GetX(), inner.GetY() - outer.GetY(),
-                                        inner.GetWidth(), inner.GetHeight());
-          CGPathRef outerPath = [LynxBackgroundUtils
-              createBezierPathWithRoundedRect:outerRect
-                                  borderRadii:[self borderRadiiWithRoundedRectangle:outer]];
-          CGPathRef innerPath = [LynxBackgroundUtils
-              createBezierPathWithRoundedRect:innerRect
-                                  borderRadii:[self borderRadiiWithRoundedRectangle:inner]];
-          CGMutablePathRef path = CGPathCreateMutable();
-          CGPathAddPath(path, nullptr, outerPath);
-          CGPathAddPath(path, nullptr, innerPath);
-          CAShapeLayer *mask = [CAShapeLayer layer];
-          mask.frame = outerRect;
-          mask.fillRule = kCAFillRuleEvenOdd;
-          mask.path = path;
-          gradientLayer.mask = mask;
-          CGPathRelease(path);
-          CGPathRelease(innerPath);
-          CGPathRelease(outerPath);
+        GradientArrays arrays = ReadGradientArrays(reader_, item, g.color_count, g.stop_count);
+        LynxBackgroundLinearGradientDrawable *drawable =
+            [[LynxBackgroundLinearGradientDrawable alloc]
+                initWithArray:@[ @(g.angle), arrays.colors, arrays.stops ]];
+        CALayer *gradientLayer =
+            CreateGradientLayer(drawable, box_array_[g.tiling_index], clipBox, clipRect, g.repeat_x,
+                                g.repeat_y, left_offset_, top_offset_);
+        if (gradientLayer != nil && g.inner_clip_index_plus_one > 0) {
+          const auto &inner = box_array_[g.inner_clip_index_plus_one - 1];
+          gradientLayer.mask = CreateEvenOddRingShapeLayer(
+              CGRectMake(0, 0, clipBox.GetWidth(), clipBox.GetHeight()), clipBox, inner);
         }
         if (gradientLayer != nil) {
           [self insertLayer:gradientLayer forOp:op];
@@ -760,25 +873,16 @@ bool UpdateLegacyViewLayoutOffsetIfNeeded(UIView *view, CGPoint offset) {
       case DisplayListOpType::kRadialGradient: {
         bool conic = op == DisplayListOpType::kConicGradient;
         const auto &g = conic ? item.payload.conic_gradient : item.payload.radial_gradient;
-        int32_t colorCount = g.color_count;
-        int32_t stopCount = g.stop_count;
-        NSMutableArray<NSNumber *> *colors = [NSMutableArray arrayWithCapacity:colorCount];
-        const uint32_t *colorData = reader_.Colors(item);
-        for (int32_t i = 0; i < colorCount; ++i) {
-          [colors addObject:@(colorData[i])];
-        }
-        NSMutableArray<NSNumber *> *stops = [NSMutableArray arrayWithCapacity:stopCount];
-        const float *stopData = reader_.Stops(item);
-        for (int32_t i = 0; i < stopCount; ++i) {
-          [stops addObject:@(stopData[i] * 100.0f)];
-        }
-
-        int32_t originIndex = g.tiling_index;
-        int32_t clipIndex = g.clip_index;
-        if (originIndex < 0 || static_cast<size_t>(originIndex) >= box_array_.size() ||
-            clipIndex < 0 || static_cast<size_t>(clipIndex) >= box_array_.size()) {
+        if (g.tiling_index < 0 || static_cast<size_t>(g.tiling_index) >= box_array_.size() ||
+            g.clip_index < 0 || static_cast<size_t>(g.clip_index) >= box_array_.size()) {
           break;
         }
+        const auto &clipBox = box_array_[g.clip_index];
+        CGRect clipRect = OffsetBoxRect(clipBox, left_offset_, top_offset_);
+        if (CGRectIsEmpty(clipRect)) {
+          break;
+        }
+        GradientArrays arrays = ReadGradientArrays(reader_, item, g.color_count, g.stop_count);
         LynxBackgroundGradientDrawable *drawable;
         if (conic) {
           NSArray *center = @[
@@ -786,7 +890,7 @@ bool UpdateLegacyViewLayoutOffsetIfNeeded(UIView *view, CGPoint offset) {
             @(LynxPlatformLengthUnitNumber)
           ];
           drawable = [[LynxBackgroundConicGradientDrawable alloc]
-              initWithArray:@[ @(g.angle), center, colors, stops ]];
+              initWithArray:@[ @(g.angle), center, arrays.colors, arrays.stops ]];
         } else {
           NSArray *shape = @[
             @(LynxRadialGradientShapeEllipse), @(LynxRadialGradientSizeLength),
@@ -795,13 +899,11 @@ bool UpdateLegacyViewLayoutOffsetIfNeeded(UIView *view, CGPoint offset) {
             @(LynxPlatformLengthUnitNumber)
           ];
           drawable = [[LynxBackgroundRadialGradientDrawable alloc]
-              initWithArray:@[ shape, colors, stops ]];
+              initWithArray:@[ shape, arrays.colors, arrays.stops ]];
         }
-        CALayer *gradientLayer = [self layerForGradientDrawable:drawable
-                                                      originBox:box_array_[originIndex]
-                                                        clipBox:box_array_[clipIndex]
-                                                        repeatX:g.repeat_x
-                                                        repeatY:g.repeat_y];
+        CALayer *gradientLayer =
+            CreateGradientLayer(drawable, box_array_[g.tiling_index], clipBox, clipRect, g.repeat_x,
+                                g.repeat_y, left_offset_, top_offset_);
         if (gradientLayer != nil) {
           [self insertLayer:gradientLayer forOp:op];
         }
@@ -814,11 +916,10 @@ bool UpdateLegacyViewLayoutOffsetIfNeeded(UIView *view, CGPoint offset) {
             static_cast<size_t>(shadow.clip_box_index) >= box_array_.size()) {
           break;
         }
-        CALayer *layer = [self createBoxShadowLayerWithShadowBox:box_array_[shadow.shadow_box_index]
-                                                         clipBox:box_array_[shadow.clip_box_index]
-                                                           color:shadow.color
-                                                      blurRadius:shadow.blur_radius
-                                                           inset:shadow.clip_mode == 1];
+        CALayer *layer = CreateBoxShadowLayer(box_array_[shadow.shadow_box_index],
+                                              box_array_[shadow.clip_box_index], shadow.color,
+                                              shadow.blur_radius, shadow.clip_mode == 1,
+                                              left_offset_, top_offset_, _view.bounds.size);
         if (layer != nil) {
           [self insertLayer:layer forOp:op];
         }
@@ -890,27 +991,19 @@ bool UpdateLegacyViewLayoutOffsetIfNeeded(UIView *view, CGPoint offset) {
     _view.layer.masksToBounds = NO;
   }
 
-  for (UIImageView *imageView in _contentImageViews) {
-    [imageView removeFromSuperview];
-  }
+  [_contentImageViews makeObjectsPerformSelector:@selector(removeFromSuperview)];
   [_contentImageViews removeAllObjects];
 
-  for (CALayer *layer in _contentLayers) {
-    [layer removeFromSuperlayer];
-  }
+  [_contentLayers makeObjectsPerformSelector:@selector(removeFromSuperlayer)];
   [_contentLayers removeAllObjects];
 
-  for (CALayer *layer in _hostDecorationLayers) {
-    [layer removeFromSuperlayer];
-  }
+  [_hostDecorationLayers makeObjectsPerformSelector:@selector(removeFromSuperlayer)];
   [_hostDecorationLayers removeAllObjects];
 }
 
 - (void)detachHostDecorationLayers {
   _hostDecorationRefLayer = nil;
-  for (CALayer *layer in _hostDecorationLayers) {
-    [layer removeFromSuperlayer];
-  }
+  [_hostDecorationLayers makeObjectsPerformSelector:@selector(removeFromSuperlayer)];
 }
 
 - (void)reattachHostDecorationLayers {
@@ -958,14 +1051,11 @@ bool UpdateLegacyViewLayoutOffsetIfNeeded(UIView *view, CGPoint offset) {
     layer.hidden = hostHidden;
     layer.filters = hostLayer.filters;
   }
-
   [CATransaction commit];
 }
 
 - (void)onRebuildSubRenderers {
-  for (UIImageView *imageView in _contentImageViews) {
-    [imageView removeFromSuperview];
-  }
+  [_contentImageViews makeObjectsPerformSelector:@selector(removeFromSuperview)];
   [_contentImageViews removeAllObjects];
 }
 
@@ -973,225 +1063,7 @@ bool UpdateLegacyViewLayoutOffsetIfNeeded(UIView *view, CGPoint offset) {
   if (index < 0 || static_cast<size_t>(index) >= box_array_.size()) {
     return;
   }
-  auto &box = box_array_[index];
-  CGRect rect = CGRectMake(box.GetX(), box.GetY(), box.GetWidth(), box.GetHeight());
-  rect.origin.x += left_offset_;
-  rect.origin.y += top_offset_;
-  [layer setFrame:rect];
-}
-
-- (CGRect)rectForRoundedRectangle:(const RoundedRectangle &)rect
-                  applyingOffsets:(BOOL)applyOffsets {
-  CGRect boxRect = CGRectMake(rect.GetX(), rect.GetY(), rect.GetWidth(), rect.GetHeight());
-  if (applyOffsets) {
-    boxRect.origin.x += left_offset_;
-    boxRect.origin.y += top_offset_;
-  }
-  return boxRect;
-}
-
-- (CALayer *)createBoxShadowLayerWithShadowBox:(const RoundedRectangle &)shadowBox
-                                       clipBox:(const RoundedRectangle &)clipBox
-                                         color:(uint32_t)color
-                                    blurRadius:(float)blurRadius
-                                         inset:(BOOL)inset {
-  const BOOL emptyHole = shadowBox.GetWidth() <= 0.f || shadowBox.GetHeight() <= 0.f;
-  if (clipBox.GetWidth() <= 0.f || clipBox.GetHeight() <= 0.f || (!inset && emptyHole)) {
-    return nil;
-  }
-
-  // Keep the drawing in a child layer: host decoration synchronization changes the container
-  // bounds.
-  CALayer *container = [LynxHostDrawingContainerLayer layer];
-  container.frame = (CGRect){CGPointZero, _view.bounds.size};
-  CGRect clipRect = CGRectMake(0, 0, clipBox.GetWidth(), clipBox.GetHeight());
-  CGPathRef clipPath = [LynxBackgroundUtils
-      createBezierPathWithRoundedRect:clipRect
-                          borderRadii:[self borderRadiiWithRoundedRectangle:clipBox]];
-  UIColor *shadowColor = [self colorFromARGB:color];
-  if (inset && emptyHole) {
-    // No hole remains. Fill the padding box without blurring its clipping edge.
-    CAShapeLayer *fill = [CAShapeLayer layer];
-    fill.frame = [self rectForRoundedRectangle:clipBox applyingOffsets:YES];
-    fill.path = clipPath;
-    fill.fillColor = shadowColor.CGColor;
-    [container addSublayer:fill];
-    CGPathRelease(clipPath);
-    return container;
-  }
-
-  CGRect shadowRect =
-      CGRectMake(shadowBox.GetX() - clipBox.GetX(), shadowBox.GetY() - clipBox.GetY(),
-                 shadowBox.GetWidth(), shadowBox.GetHeight());
-  CGPathRef shadowPath = [LynxBackgroundUtils
-      createBezierPathWithRoundedRect:shadowRect
-                          borderRadii:[self borderRadiiWithRoundedRectangle:shadowBox]];
-  // Extend the inverse path beyond both boxes so its outer edge cannot affect the visible blur.
-  CGFloat extent = MAX(blurRadius, 0.f) * 3.f + 1.f;
-  CGRect outerRect = CGRectInset(CGRectUnion(clipRect, shadowRect), -extent, -extent);
-  UIBezierPath *path = [UIBezierPath bezierPathWithCGPath:shadowPath];
-  if (inset) {
-    path = [path bezierPathByReversingPath];
-    [path appendPath:[UIBezierPath bezierPathWithRect:outerRect]];
-  }
-  CALayer *layer = [CALayer layer];
-  layer.frame = [self rectForRoundedRectangle:clipBox applyingOffsets:YES];
-  layer.shadowPath = path.CGPath;
-  layer.shadowColor = shadowColor.CGColor;
-  layer.shadowOpacity = 1.f;
-  layer.shadowOffset = CGSizeZero;  // The recorded shadow box already includes the CSS offset.
-  layer.shadowRadius = MAX(blurRadius, 0.f) * 0.5f;
-
-  CAShapeLayer *mask = [CAShapeLayer layer];
-  // The outset mask must extend outside the layer's bounds.
-  mask.frame = inset ? clipRect : outerRect;
-  CGMutablePathRef maskPath = CGPathCreateMutable();
-  CGAffineTransform translation =
-      CGAffineTransformMakeTranslation(-mask.frame.origin.x, -mask.frame.origin.y);
-  CGPathAddPath(maskPath, &translation, clipPath);
-  if (!inset) {
-    CGPathAddRect(maskPath, &translation, outerRect);
-    mask.fillRule = kCAFillRuleEvenOdd;
-  }
-  mask.path = maskPath;
-  layer.mask = mask;
-  [container addSublayer:layer];
-  CGPathRelease(maskPath);
-  CGPathRelease(shadowPath);
-  CGPathRelease(clipPath);
-  return container;
-}
-
-- (CALayer *)createLinearGradientLayerWithAngle:(float)angle
-                                         colors:(NSArray<NSNumber *> *)colors
-                                          stops:(NSArray<NSNumber *> *)stops
-                                      originBox:(const RoundedRectangle &)originBox
-                                        clipBox:(const RoundedRectangle &)clipBox
-                                        repeatX:(int32_t)repeatX
-                                        repeatY:(int32_t)repeatY {
-  CGRect clipRect = [self rectForRoundedRectangle:clipBox applyingOffsets:YES];
-  if (CGRectIsEmpty(clipRect)) {
-    return nil;
-  }
-
-  CGRect localBorderRect = CGRectMake(0, 0, clipRect.size.width, clipRect.size.height);
-  CGRect originRect = [self rectForRoundedRectangle:originBox applyingOffsets:YES];
-  CGRect localPaintRect =
-      CGRectOffset(originRect, -CGRectGetMinX(clipRect), -CGRectGetMinY(clipRect));
-
-  LynxBackgroundLinearGradientDrawable *drawable =
-      [[LynxBackgroundLinearGradientDrawable alloc] initWithArray:@[ @(angle), colors, stops ]];
-  if (drawable == nil) {
-    return nil;
-  }
-
-  drawable.repeatX = static_cast<LynxBackgroundRepeatType>(repeatX);
-  drawable.repeatY = static_cast<LynxBackgroundRepeatType>(repeatY);
-  [drawable prepareGradientWithBorderBox:localBorderRect
-                             andPaintBox:localPaintRect
-                             andClipRect:localBorderRect];
-
-  CALayer *layer = drawable.verticalRepeatLayer;
-  if (layer == nil) {
-    return nil;
-  }
-
-  layer.frame = clipRect;
-
-  if (clipBox.HasRadius()) {
-    RoundedRectangle localClipBox = clipBox;
-    localClipBox.SetX(0);
-    localClipBox.SetY(0);
-    [self applyRoundedRect:localClipBox toLayer:layer];
-  }
-  return layer;
-}
-
-- (CALayer *)layerForGradientDrawable:(LynxBackgroundGradientDrawable *)drawable
-                            originBox:(const RoundedRectangle &)originBox
-                              clipBox:(const RoundedRectangle &)clipBox
-                              repeatX:(int32_t)repeatX
-                              repeatY:(int32_t)repeatY {
-  CGRect clipRect = [self rectForRoundedRectangle:clipBox applyingOffsets:YES];
-  if (CGRectIsEmpty(clipRect)) {
-    return nil;
-  }
-
-  CGRect localBorderRect = CGRectMake(0, 0, clipRect.size.width, clipRect.size.height);
-  CGRect originRect = [self rectForRoundedRectangle:originBox applyingOffsets:YES];
-  CGRect localPaintRect =
-      CGRectOffset(originRect, -CGRectGetMinX(clipRect), -CGRectGetMinY(clipRect));
-  drawable.repeatX = static_cast<LynxBackgroundRepeatType>(repeatX);
-  drawable.repeatY = static_cast<LynxBackgroundRepeatType>(repeatY);
-  [drawable prepareGradientWithBorderBox:localBorderRect
-                             andPaintBox:localPaintRect
-                             andClipRect:localBorderRect];
-
-  CALayer *layer = drawable.verticalRepeatLayer;
-  if (layer == nil) {
-    return nil;
-  }
-  layer.frame = clipRect;
-  if (clipBox.HasRadius()) {
-    RoundedRectangle localClipBox = clipBox;
-    localClipBox.SetX(0);
-    localClipBox.SetY(0);
-    [self applyRoundedRect:localClipBox toLayer:layer];
-  }
-  return layer;
-}
-
-- (void)applyRoundedRect:(const RoundedRectangle &)box toLayer:(CALayer *)layer {
-  layer.mask = nil;
-  layer.cornerRadius = 0;
-  layer.masksToBounds = NO;
-
-  if (!box.HasRadius()) {
-    return;
-  }
-
-  if (box.IsUniformRadius()) {
-    layer.cornerRadius = box.GetRadiusXTopLeft();
-    layer.masksToBounds = YES;
-    return;
-  }
-
-  LynxBorderRadii radii = [self borderRadiiWithRoundedRectangle:box];
-  CGRect localRect = CGRectMake(0, 0, box.GetWidth(), box.GetHeight());
-  [self applyRoundedMaskToLayer:layer maskFrame:layer.bounds rect:localRect borderRadii:radii];
-}
-
-- (LynxBorderRadii)borderRadiiWithRoundedRectangle:(const RoundedRectangle &)rect {
-  LynxBorderRadii radii;
-  radii.topLeftX.val = rect.GetRadiusXTopLeft();
-  radii.topLeftX.unit = LynxBorderValueUnitDefault;
-  radii.topLeftY.val = rect.GetRadiusYTopLeft();
-  radii.topLeftY.unit = LynxBorderValueUnitDefault;
-  radii.topRightX.val = rect.GetRadiusXTopRight();
-  radii.topRightX.unit = LynxBorderValueUnitDefault;
-  radii.topRightY.val = rect.GetRadiusYTopRight();
-  radii.topRightY.unit = LynxBorderValueUnitDefault;
-  radii.bottomRightX.val = rect.GetRadiusXBottomRight();
-  radii.bottomRightX.unit = LynxBorderValueUnitDefault;
-  radii.bottomRightY.val = rect.GetRadiusYBottomRight();
-  radii.bottomRightY.unit = LynxBorderValueUnitDefault;
-  radii.bottomLeftX.val = rect.GetRadiusXBottomLeft();
-  radii.bottomLeftX.unit = LynxBorderValueUnitDefault;
-  radii.bottomLeftY.val = rect.GetRadiusYBottomLeft();
-  radii.bottomLeftY.unit = LynxBorderValueUnitDefault;
-  return radii;
-}
-
-- (void)applyRoundedMaskToLayer:(CALayer *)layer
-                      maskFrame:(CGRect)maskFrame
-                           rect:(CGRect)rect
-                    borderRadii:(LynxBorderRadii)radii {
-  CAShapeLayer *maskLayer = [CAShapeLayer layer];
-  maskLayer.frame = maskFrame;
-  CGPathRef path = [LynxBackgroundUtils createBezierPathWithRoundedRect:rect borderRadii:radii];
-  maskLayer.path = path;
-  CGPathRelease(path);
-  layer.mask = maskLayer;
+  [layer setFrame:OffsetBoxRect(box_array_[index], left_offset_, top_offset_)];
 }
 
 - (void)positionImageLayer:(CALayer *)layer reused:(BOOL)reused {
@@ -1300,92 +1172,6 @@ bool UpdateLegacyViewLayoutOffsetIfNeeded(UIView *view, CGPoint offset) {
 
 - (LynxImageManager *)imageManagerForID:(int32_t)imageManagerID {
   return [_renderer_context imageManagerForID:imageManagerID];
-}
-
-#pragma mark - Border Helpers
-
-- (UIColor *)colorFromARGB:(int)argb {
-  CGFloat a = ((argb >> 24) & 0xFF) / 255.0;
-  CGFloat r = ((argb >> 16) & 0xFF) / 255.0;
-  CGFloat g = ((argb >> 8) & 0xFF) / 255.0;
-  CGFloat b = (argb & 0xFF) / 255.0;
-  return [UIColor colorWithRed:r green:g blue:b alpha:a];
-}
-
-- (LynxBorderStyle)lynxBorderStyleFromInt:(int)style {
-  switch (style) {
-    case 0:
-      return LynxBorderStyleSolid;
-    case 1:
-      return LynxBorderStyleDashed;
-    case 2:
-      return LynxBorderStyleDotted;
-    case 3:
-      return LynxBorderStyleDouble;
-    case 4:
-      return LynxBorderStyleGroove;
-    case 5:
-      return LynxBorderStyleRidge;
-    case 6:
-      return LynxBorderStyleInset;
-    case 7:
-      return LynxBorderStyleOutset;
-    case 8:
-      return LynxBorderStyleHidden;
-    case 9:
-      return LynxBorderStyleNone;
-    default:
-      return LynxBorderStyleNone;
-  }
-}
-
-- (UIImage *)createBorderImageWithOutBox:(const RoundedRectangle &)outBox
-                                   inner:(const RoundedRectangle &)innerBox
-                                  colors:(NSArray<UIColor *> *)colors
-                                  styles:(NSArray<NSNumber *> *)styles {
-  // Validate output box dimensions
-  const CGFloat width = outBox.GetWidth();
-  const CGFloat height = outBox.GetHeight();
-  if (width <= 0 || height <= 0) {
-    return nil;
-  }
-  CGSize size = CGSizeMake(width, height);
-
-  // Calculate border insets with non-negative constraint: {top, left, bottom, right}
-  const CGFloat topInset = MAX(0.0f, innerBox.GetY() - outBox.GetY());
-  const CGFloat leftInset = MAX(0.0f, innerBox.GetX() - outBox.GetX());
-  const CGFloat bottomInset =
-      MAX(0.0f, outBox.GetY() + outBox.GetHeight() - innerBox.GetY() - innerBox.GetHeight());
-  const CGFloat rightInset =
-      MAX(0.0f, outBox.GetX() + outBox.GetWidth() - innerBox.GetX() - innerBox.GetWidth());
-
-  UIEdgeInsets borderInsets = UIEdgeInsetsMake(topInset, leftInset, bottomInset, rightInset);
-
-  // Check if there's any valid border width
-  if (borderInsets.top == 0 && borderInsets.left == 0 && borderInsets.bottom == 0 &&
-      borderInsets.right == 0) {
-    return nil;
-  }
-
-  // Convert to LynxBorderColors (order: top, left, bottom, right)
-  LynxBorderColors borderColors;
-  borderColors.top = colors[0].CGColor;
-  borderColors.left = colors[3].CGColor;
-  borderColors.bottom = colors[2].CGColor;
-  borderColors.right = colors[1].CGColor;
-
-  // Convert to LynxBorderStyles (order: top, left, bottom, right)
-  LynxBorderStyles borderStyles;
-  borderStyles.top = [self lynxBorderStyleFromInt:styles[0].intValue];
-  borderStyles.left = [self lynxBorderStyleFromInt:styles[3].intValue];
-  borderStyles.bottom = [self lynxBorderStyleFromInt:styles[2].intValue];
-  borderStyles.right = [self lynxBorderStyleFromInt:styles[1].intValue];
-
-  // Get corner radii
-  LynxBorderRadii cornerRadii = [self borderRadiiWithRoundedRectangle:outBox];
-
-  // Generate border image using existing utility
-  return LynxGetBorderLayerImage(borderStyles, size, cornerRadii, borderInsets, borderColors, NO);
 }
 
 @end
