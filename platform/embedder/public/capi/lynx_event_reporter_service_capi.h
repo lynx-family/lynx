@@ -4,6 +4,7 @@
 #ifndef PLATFORM_EMBEDDER_PUBLIC_CAPI_LYNX_EVENT_REPORTER_SERVICE_CAPI_H_
 #define PLATFORM_EMBEDDER_PUBLIC_CAPI_LYNX_EVENT_REPORTER_SERVICE_CAPI_H_
 
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
 
@@ -52,7 +53,8 @@ LYNX_CAPI_EXPORT void lynx_event_reporter_service_release(
     lynx_event_reporter_service_t*);
 
 // Call the event reporter handler associated with the event reporter service.
-LYNX_CAPI_EXPORT void lynx_event_reporter_service_on_event(
+// Returns true when a normal event handler is bound and invoked.
+LYNX_CAPI_EXPORT bool lynx_event_reporter_service_on_event(
     lynx_event_reporter_service_t* event_report_service, const char* event_name,
     const lynx_value& params);
 
