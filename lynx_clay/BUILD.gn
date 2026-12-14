@@ -2,6 +2,9 @@
 # Licensed under the Apache License Version 2.0 that can be found in the
 # LICENSE file in the root directory of this source tree.
 
+import("../core/Lynx.gni")
+import("../testing/test.gni")
+
 source_set("lynx_clay") {
   public = [ "recorded_layer_bridge.h" ]
   sources = public + [ "recorded_layer_bridge.cc" ]
@@ -27,5 +30,33 @@ if (is_win || is_linux) {
         "-Wl,--undefined=" + bridge_entry,
       ]
     }
+  }
+}
+
+# Core-side adapter. The split mobile bridge must not pull Core painting
+# objects into the Clay library. The host supplies Clay through public APIs.
+lynx_core_source_set("native_painting") {
+  sources = [
+    "native_painting_context_clay.cc",
+    "native_painting_context_clay.h",
+  ]
+  public_deps = [
+    "../core/public",
+    "../core/renderer/ui_wrapper/painting",
+  ]
+}
+
+if (enable_unittests) {
+  unittest_set("native_painting_clay_testset") {
+    sources = [ "native_painting_context_clay_unittest.cc" ]
+    deps = [
+      ":native_painting",
+      "../core/renderer/dom",
+      "../core/shell",
+    ]
+  }
+
+  unittest_exec("native_painting_clay_unittest_exec") {
+    deps = [ ":native_painting_clay_testset" ]
   }
 }
