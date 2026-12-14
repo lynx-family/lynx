@@ -208,7 +208,9 @@ NSComparisonResult CompareNativeOrder(UIView* a, UIView* b) {
   [self ensureLynxDisplayListApplier];
 
   [_applier applyDisplayList:list_];
-  [_applier syncHostDecorationLayers];
+  if (list_ == nullptr) {
+    [_applier syncHostDecorationLayers];
+  }
 }
 
 - (lynx::tasm::DisplayList*)getDisplayList {
@@ -303,8 +305,10 @@ NSComparisonResult CompareNativeOrder(UIView* a, UIView* b) {
 
 #pragma mark - SubtreeProperties
 
-- (void)applySubtreeProperties:(const lynx::tasm::SubtreeProperty*)properties count:(size_t)count {
-  if (!_host || count == 0 || properties == nullptr) {
+static void ApplySubtreeProperties(LynxRenderer* renderer,
+                                   const lynx::tasm::SubtreeProperty* properties, size_t count,
+                                   const lynx::tasm::DisplayList* list) {
+  if (!renderer->_host || count == 0 || properties == nullptr) {
     return;
   }
 
@@ -313,20 +317,34 @@ NSComparisonResult CompareNativeOrder(UIView* a, UIView* b) {
     const auto& prop = properties[i];
 
     if (prop.type == lynx::tasm::DisplayListSubtreePropertyOpType::kTransform) {
-      [self applyTransform:prop.data.transform];
+      [renderer applyTransform:prop.data.transform];
       needs_sync = true;
     } else if (prop.type == lynx::tasm::DisplayListSubtreePropertyOpType::kOpacity) {
-      [self applyOpacity:prop.data.opacity];
+      [renderer applyOpacity:prop.data.opacity];
       needs_sync = true;
     } else if (prop.type == lynx::tasm::DisplayListSubtreePropertyOpType::kFilter) {
-      [self applyFilter:prop.data.filter.type amount:prop.data.filter.amount];
+      [renderer applyFilter:prop.data.filter.type amount:prop.data.filter.amount];
+      needs_sync = true;
+    } else if (prop.type == lynx::tasm::DisplayListSubtreePropertyOpType::kClipPath && list) {
+      [renderer ensureLynxDisplayListApplier];
+      [renderer->_applier applyClipPathProperty:prop fromList:list];
       needs_sync = true;
     }
   }
 
   if (needs_sync) {
-    [self syncHostDecorationLayers];
+    [renderer syncHostDecorationLayers];
   }
+}
+
+- (void)applySubtreePropertiesFromList:(const lynx::tasm::DisplayList*)list {
+  if (list == nullptr) return;
+  ApplySubtreeProperties(self, list->GetSubtreePropertiesData(), list->GetSubtreePropertiesSize(),
+                         list);
+}
+
+- (void)applySubtreeProperties:(const lynx::tasm::SubtreeProperty*)properties count:(size_t)count {
+  ApplySubtreeProperties(self, properties, count, nullptr);
 }
 
 /**
