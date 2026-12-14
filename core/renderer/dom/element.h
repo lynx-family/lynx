@@ -2282,6 +2282,14 @@ class Element : public lepus::RefCounted,
   void MarkSelectorStyleDirty(bool recursive);
   bool InvalidateHostRules(const css::RuleSet::HostMutation& changed);
   void InvalidateMatchedStyle();
+  void SetAnimationNameFromHostRule(bool from_host);
+  Element* GetAnimationNameScopeHost();
+  void InvalidateShadowDescendantKeyframes(
+      Element* changed_scope,
+      const base::LinearFlatSet<base::String>* changed_names);
+  bool InvalidateReferencedKeyframes(
+      Element* changed_scope,
+      const base::LinearFlatSet<base::String>* changed_names);
   void SetFontSizeForAllElement(double cur_node_font_size,
                                 double root_node_font_size);
   void UpdateLengthContextValueForAllElement(const LynxEnvConfig& env_config);

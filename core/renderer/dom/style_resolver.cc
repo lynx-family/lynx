@@ -210,6 +210,7 @@ thread_local StyleResolver::MatchedVector<const StyleMap*>
     StyleResolver::matched_important_style_map;
 thread_local StyleResolver::MatchedVector<const StyleMap*>
     StyleResolver::matched_host_important_style_map;
+thread_local size_t StyleResolver::matched_host_normal_count_ = 0;
 thread_local StyleResolver::MatchedVector<const CSSVariableMap*>
     StyleResolver::matched_variable_map;
 
@@ -526,6 +527,32 @@ ElementManager* StyleResolver::manager() const {
   return element()->element_manager();
 }
 
+static bool DeclaresAnimationName(const StyleMap& map) {
+  // var() can defer expansion of the animation shorthand until substitution.
+  return map.contains(kPropertyIDAnimationName) ||
+         map.contains(kPropertyIDAnimation);
+}
+
+StyleResolver::HostAnimationNamePriority
+StyleResolver::GetHostAnimationNamePriority() const {
+  const auto declares_name = [](const StyleMap* map) {
+    return DeclaresAnimationName(*map);
+  };
+  if (std::any_of(matched_host_important_style_map.begin(),
+                  matched_host_important_style_map.end(), declares_name)) {
+    return HostAnimationNamePriority::kImportant;
+  }
+  // Normal declarations from the attached tree precede the containing tree.
+  const auto boundary = matched_style_map.begin() + matched_host_normal_count_;
+  if (std::any_of(matched_style_map.begin(), boundary, declares_name) &&
+      std::none_of(boundary, matched_style_map.end(), declares_name) &&
+      std::none_of(matched_important_style_map.begin(),
+                   matched_important_style_map.end(), declares_name)) {
+    return HostAnimationNamePriority::kNormal;
+  }
+  return HostAnimationNamePriority::kNone;
+}
+
 void StyleResolver::ResolveStyle(StyleMap& result, CSSFragment* fragment,
                                  CSSVariableMap* changed_css_vars) {
   TRACE_EVENT(LYNX_TRACE_CATEGORY, CSS_PATCH_RESOLVE_STYLE);
@@ -545,6 +572,9 @@ void StyleResolver::ResolveStyle(StyleMap& result, CSSFragment* fragment,
 
   CollectRulesFromScopes(element_->data_model(), fragment,
                          element_->GetHostRuleFragment());
+  const auto host_priority = element_->HasShadowRoot()
+                                 ? GetHostAnimationNamePriority()
+                                 : HostAnimationNamePriority::kNone;
 
   DidCollectMatchedRules(element_->data_model(), result, important_result,
                          changed_css_vars, element_->CountInlineStyles());
@@ -556,8 +586,26 @@ void StyleResolver::ResolveStyle(StyleMap& result, CSSFragment* fragment,
   // styles. We need to re-resolve CSS variables if they are present in inline
   // styles.
   StyleMap important_inline_styles;
-  bool handle_inline_vars =
-      element_->MergeInlineStyles(result, important_inline_styles);
+  bool from_host = host_priority == HostAnimationNamePriority::kImportant;
+  bool handle_inline_vars;
+  if (host_priority == HostAnimationNamePriority::kNormal) {
+    // Use the parsed declarations: an invalid inline animation must not
+    // change the tree of an otherwise winning host reference.
+    StyleMap inline_styles;
+    handle_inline_vars =
+        element_->MergeInlineStyles(inline_styles, important_inline_styles);
+    from_host = !DeclaresAnimationName(inline_styles) &&
+                !DeclaresAnimationName(important_inline_styles);
+    result.merge(inline_styles);
+  } else {
+    handle_inline_vars =
+        element_->MergeInlineStyles(result, important_inline_styles);
+  }
+  if (element_->HasShadowRoot()) {
+    const auto* attributes = element_->PeekCommittedStylesFromAttributes();
+    element_->SetAnimationNameFromHostRule(
+        from_host && (!attributes || !DeclaresAnimationName(*attributes)));
+  }
   if (handle_inline_vars) HandleCSSVariables(result);
   if (!matched_host_important_style_map.empty()) {
     MergeHostImportantStyles(important_inline_styles);
@@ -1820,6 +1868,7 @@ void StyleResolver::CollectRulesFromScopes(AttributeHolder* node,
     }
     matched_important_style_map.clear();
   }
+  matched_host_normal_count_ = host_fragment ? matched_style_map.size() : 0;
   if (containing) {
     if (containing->enable_css_selector()) {
       GetCSSStyleNew(node, containing);
@@ -1883,6 +1932,15 @@ void StyleResolver::CollectStaticStyleInputs(
   CollectInlineSpecifiedStyles(new_style, inputs.inline_styles, false);
   CollectInlineSpecifiedStyles(new_style, inputs.inline_important_styles, true);
   CollectAttributeSpecifiedStyles(new_style, inputs.attribute_styles);
+  if (current_element->HasShadowRoot()) {
+    const auto host_priority = GetHostAnimationNamePriority();
+    current_element->SetAnimationNameFromHostRule(
+        !DeclaresAnimationName(inputs.attribute_styles) &&
+        (host_priority == HostAnimationNamePriority::kImportant ||
+         (host_priority == HostAnimationNamePriority::kNormal &&
+          !DeclaresAnimationName(inputs.inline_styles) &&
+          !DeclaresAnimationName(inputs.inline_important_styles))));
+  }
   CollectInlineCustomProperties(new_style);
   CollectHolderCustomProperties(new_style);
 }

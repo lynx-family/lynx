@@ -350,9 +350,15 @@ void ElementManager::InvalidateStyleSheetScope(
     Element *host, const base::LinearFlatSet<base::String> &changed_keyframes,
     bool host_rules_changed) {
   if (host) {
+    if (host->InvalidateReferencedKeyframes(host, &changed_keyframes)) {
+      host->MarkStyleDirty();
+    }
     if (host_rules_changed) host->InvalidateMatchedStyle();
     host->ForEachStyleScopeDescendant([&](Element *element) {
       element->InvalidateStyleSheet(&changed_keyframes);
+      if (element->HasShadowRoot() && !changed_keyframes.empty()) {
+        element->InvalidateShadowDescendantKeyframes(host, &changed_keyframes);
+      }
     });
     return;
   }
@@ -361,6 +367,10 @@ void ElementManager::InvalidateStyleSheetScope(
   for (const auto &entry : node_manager_->GetNodes()) {
     if (!entry.second->GetStyleScopeHost()) {
       entry.second->InvalidateStyleSheet(&changed_keyframes);
+    } else if (!changed_keyframes.empty() &&
+               entry.second->InvalidateReferencedKeyframes(
+                   nullptr, &changed_keyframes)) {
+      entry.second->MarkStyleDirty();
     }
   }
 }

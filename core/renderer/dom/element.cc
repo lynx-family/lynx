@@ -2893,6 +2893,18 @@ CSSKeyframesToken* Element::GetSimpleStyleKeyframesToken(
   return nullptr;
 }
 
+Element* Element::GetAnimationNameScopeHost() {
+  return shadow_root_ && shadow_root_->animation_name_from_host_rule()
+             ? this
+             : GetStyleScopeHost();
+}
+
+void Element::SetAnimationNameFromHostRule(bool from_host) {
+  if (shadow_root_->animation_name_from_host_rule() == from_host) return;
+  shadow_root_->set_animation_name_from_host_rule(from_host);
+  InvalidateReferencedKeyframes(GetAnimationNameScopeHost(), nullptr);
+}
+
 CSSKeyframesToken* Element::GetCSSKeyframesToken(
     const base::String& animation_name) {
   if (ShouldTrackImperativeAnimationsForNewPipeline() &&
@@ -2904,16 +2916,23 @@ CSSKeyframesToken* Element::GetCSSKeyframesToken(
     }
   }
 
-  auto* manager = element_manager();
-  if (manager && manager->EnableSimpleStyle() && !GetStyleScopeHost()) {
+  // @keyframes names are tree-scoped references. Only fall back outwards
+  // when the declaration's tree has no definition (CSS Shadow §4.2).
+  Element* outermost = this;
+  for (auto* scope = GetAnimationNameScopeHost(); scope;
+       scope = scope->GetStyleScopeHost()) {
+    if (auto* token = scope->ShadowStyleScope()->Fragment()->GetKeyframesRule(
+            animation_name)) {
+      return token;
+    }
+    outermost = scope;
+  }
+  if (element_manager_ && element_manager_->EnableSimpleStyle()) {
     return GetSimpleStyleKeyframesToken(animation_name);
   }
-
-  tasm::CSSFragment* style_sheet = GetRelatedCSSFragment();
-  if (style_sheet) {
-    return style_sheet->GetKeyframesRule(animation_name);
-  }
-  return nullptr;
+  auto* document_sheet = outermost->GetRelatedCSSFragment();
+  return document_sheet ? document_sheet->GetKeyframesRule(animation_name)
+                        : nullptr;
 }
 
 void Element::ResolveAndFlushKeyframes() {
@@ -2932,6 +2951,16 @@ void Element::ResolveAndFlushKeyframes() {
     return;
   }
 
+  if (GetAnimationNameScopeHost()) {
+    CSSKeyframesTokenMap resolved;
+    for (const auto& data : animation_data) {
+      if (auto* token = GetCSSKeyframesToken(data.name)) {
+        resolved.emplace(data.name, fml::Ref(token));
+      }
+    }
+    SetKeyframesByNames(lepus::Value(animation_names), resolved, true);
+    return;
+  }
   CSSFragment* css_fragment = GetRelatedCSSFragment();
   if (css_fragment) {
     struct Ctx {
@@ -3747,6 +3776,7 @@ void Element::SetStyleScopeHost(Element* host) {
   style_scope_host_ = host;
   // All currently referenced keyframes may have a different definition.
   InvalidateStyleSheet(nullptr);
+  if (HasShadowRoot()) InvalidateShadowDescendantKeyframes(host, nullptr);
 }
 
 void Element::InvalidateMatchedStyle() {
@@ -3770,18 +3800,51 @@ void Element::InvalidateStyleSheet(
   invalidation_lists_.descendants.clear_and_shrink();
   ResetStyleSheet();
   InvalidateMatchedStyle();
+  InvalidateReferencedKeyframes(GetStyleScopeHost(), changed_keyframes);
+}
+
+void Element::InvalidateShadowDescendantKeyframes(
+    Element* changed_scope,
+    const base::LinearFlatSet<base::String>* changed_names) {
+  ForEachStyleScopeDescendant([&](Element* child) {
+    if (child->InvalidateReferencedKeyframes(changed_scope, changed_names)) {
+      child->MarkStyleDirty();
+    }
+    if (child->HasShadowRoot()) {
+      child->InvalidateShadowDescendantKeyframes(changed_scope, changed_names);
+    }
+  });
+}
+
+bool Element::InvalidateReferencedKeyframes(
+    Element* changed_scope,
+    const base::LinearFlatSet<base::String>* changed_keyframes) {
   // C++ consumes keyframes before routing playback to a backend. Keep
   // stylesheet invalidation on this builder path as backends evolve;
   // legacy platform animators resolve and cache keyframes independently.
-  if (!css_keyframe_manager_ || !use_cpp_animation_builder()) {
-    return;
+  if ((changed_keyframes && changed_keyframes->empty()) ||
+      !css_keyframe_manager_ || !use_cpp_animation_builder()) {
+    return false;
   }
+  bool invalidated = false;
   for (const auto& data : computed_css_style()->animation_data()) {
-    if (!changed_keyframes || changed_keyframes->count(data.name)) {
+    if (changed_keyframes && !changed_keyframes->count(data.name)) continue;
+    // A nearer definition hides edits farther out; unrelated shadow trees
+    // cannot be reached at all. Never disturb an imperative animation.
+    if (keyframes_map_ && keyframes_map_->count(data.name)) continue;
+    auto* scope = GetAnimationNameScopeHost();
+    while (
+        scope && scope != changed_scope &&
+        !scope->ShadowStyleScope()->Fragment()->GetKeyframesRule(data.name)) {
+      scope = scope->GetStyleScopeHost();
+    }
+    if (scope == changed_scope) {
       has_keyframe_props_changed_ = true;
       css_keyframe_manager_->InvalidateKeyframes(data.name);
+      invalidated = true;
     }
   }
+  return invalidated;
 }
 
 void Element::ResetSheetRecursively(
@@ -3966,6 +4029,8 @@ void Element::SetParsedStyles(const ParsedStyles& parsed_styles,
     only_selector_extreme_parsed_styles_ = only_selector_prop.Bool();
   }
 
+  // Template-provided declarations belong to the containing tree.
+  if (HasShadowRoot()) SetAnimationNameFromHostRule(false);
   has_extreme_parsed_styles_ = true;
   *extreme_parsed_styles_ = parsed_styles.first;
   data_model()->set_css_variables_map(parsed_styles.second);
@@ -3975,6 +4040,8 @@ void Element::SetParsedStyles(const ParsedStyles& parsed_styles,
 void Element::SetParsedStyles(StyleMap&& parsed_styles,
                               CSSVariableMap&& css_var) {
   TRACE_EVENT(LYNX_TRACE_CATEGORY, ELEMENT_SET_PARSED_STYLES);
+  // Template-provided declarations belong to the containing tree.
+  if (HasShadowRoot()) SetAnimationNameFromHostRule(false);
   has_extreme_parsed_styles_ = true;
   only_selector_extreme_parsed_styles_ = false;
   *extreme_parsed_styles_ = std::move(parsed_styles);

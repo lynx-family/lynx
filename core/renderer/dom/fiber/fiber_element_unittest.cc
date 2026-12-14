@@ -1929,6 +1929,61 @@ TEST_P(ShadowStyleScopeTest, RemovingLastHostRuleResetsInheritedVariable) {
   }
 }
 
+TEST_P(ShadowStyleScopeTest, HostAnimationUsesWinningDeclarationScope) {
+  for (bool new_styling : {false, true}) {
+    SCOPED_TRACE(new_styling);
+    StartPage(new_styling);
+    auto host = AddView(page.get(), "host", "card");
+    auto child = AddView(host.get(), "child", "child");
+    ASSERT_TRUE(Eval("__AttachShadowRoot(host)").Bool());
+    ASSERT_TRUE(Eval(R"JS(__ReplaceStyleSheets([`
+      @keyframes shared { from { opacity: 0.2; } to { opacity: 0.3; } }
+    `]))JS")
+                    .Bool());
+    ASSERT_TRUE(Eval(R"JS(__ReplaceStyleSheets(host, [`
+      @keyframes shared { from { opacity: 0.7; } to { opacity: 0.9; } }
+      :host, .child { animation-name: shared; }
+    `]))JS")
+                    .Bool());
+    const auto document_sheets = manager->GetAdoptedStyleSheets();
+    const auto shadow_sheets = manager->GetAdoptedStyleSheets(host.get());
+    ASSERT_EQ(document_sheets.size(), 1u);
+    ASSERT_EQ(shadow_sheets.size(), 1u);
+    auto* document_token =
+        document_sheets.front()->fragment_->GetKeyframesRule("shared");
+    auto* shadow_token =
+        shadow_sheets.front()->fragment_->GetKeyframesRule("shared");
+    ASSERT_NE(document_token, nullptr);
+    ASSERT_NE(shadow_token, nullptr);
+    ASSERT_NE(document_token, shadow_token);
+    const auto expect_keyframes = [&](const char* phase,
+                                      CSSKeyframesToken* expected) {
+      SCOPED_TRACE(phase);
+      page->FlushActionsAsRoot();
+      const auto& animations = host->computed_css_style()->animation_data();
+      ASSERT_EQ(animations.size(), 1u);
+      EXPECT_EQ(animations.front().name, "shared");
+      EXPECT_EQ(host->GetCSSKeyframesToken("shared"), expected);
+      EXPECT_EQ(child->GetCSSKeyframesToken("shared"), shadow_token);
+    };
+    expect_keyframes("shadow declaration", shadow_token);
+
+    runtime_->SetGlobalData("documentKeyframes",
+                            lepus::Value(document_sheets.front()));
+    ASSERT_TRUE(Eval("__ReplaceStyleSheets([documentKeyframes, "
+                     "'.card { animation-name: shared; }'])")
+                    .Bool());
+    expect_keyframes("document declaration", document_token);
+
+    const auto sheets_with_override = manager->GetAdoptedStyleSheets();
+    ASSERT_EQ(sheets_with_override.size(), 2u);
+    runtime_->SetGlobalData("documentOverride",
+                            lepus::Value(sheets_with_override.back()));
+    ASSERT_TRUE(Eval("__RemoveStyleSheet(documentOverride)").Bool());
+    expect_keyframes("shadow declaration restored", shadow_token);
+  }
+}
+
 INSTANTIATE_TEST_SUITE_P(FiberElementTestModule, ShadowStyleScopeTest,
                          ::testing::ValuesIn(fiber_element_generation_params));
 

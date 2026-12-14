@@ -63,6 +63,15 @@ class StyleSheetScope {
   // Document elements retain their existing component-specific decorators.
   tasm::CSSFragment* Fragment() const;
 
+  // Tree-scoped animation-name references carry the winning declaration's
+  // tree, even when its textual value is unchanged after a restyle.
+  bool animation_name_from_host_rule() const {
+    return animation_name_from_host_rule_;
+  }
+  void set_animation_name_from_host_rule(bool from_host) {
+    animation_name_from_host_rule_ = from_host;
+  }
+
   Invalidation Adopt(SheetHandle sheet);
   Invalidation Replace(SheetList sheets);
   void Clear();
@@ -111,6 +120,7 @@ class StyleSheetScope {
  private:
   StyleNode* host_{nullptr};
   std::unique_ptr<tasm::CSSFragmentDecorator> fragment_;
+  bool animation_name_from_host_rule_{false};
   mutable std::shared_mutex mutex_;
   SheetList sheets_;
   std::atomic<uint8_t> feature_flags_{RuleSet::kNoFeatures};

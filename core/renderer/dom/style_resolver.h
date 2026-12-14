@@ -172,6 +172,9 @@ class StyleResolver {
   void GetCSSStyleNew(AttributeHolder* node, CSSFragment* style_sheet);
   void CollectRulesFromScopes(AttributeHolder* node, CSSFragment* containing,
                               CSSFragment* host_fragment);
+  enum class HostAnimationNamePriority { kNone, kNormal, kImportant };
+  HostAnimationNamePriority GetHostAnimationNamePriority() const;
+  static thread_local size_t matched_host_normal_count_;
 
   void GetCSSStyleForFiber(Element* node, CSSFragment* style_sheet);
 
