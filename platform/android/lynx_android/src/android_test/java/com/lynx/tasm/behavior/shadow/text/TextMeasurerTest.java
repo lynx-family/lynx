@@ -104,6 +104,36 @@ public class TextMeasurerTest {
   }
 
   @Test
+  public void fontFeatureProtocolDecodesSettingsAndClearsOnReplacement() {
+    mMeasurer.dispatchLayoutBefore(
+        SIGN, textProps(29, 2, "tnum", 1, "pnum", 0, 3, 30.0, 2, "1996"));
+    AttributedTextBundle bundle = (AttributedTextBundle) mAttributedTextBundles.get(SIGN);
+    assertEquals("'tnum' 1,'pnum' 0", bundle.getTextAttributes().getFontFeatureSettings());
+
+    mMeasurer.dispatchLayoutBefore(SIGN, textProps(29, 0, 3, 30.0, 2, "1996"));
+    bundle = (AttributedTextBundle) mAttributedTextBundles.get(SIGN);
+    assertEquals("", bundle.getTextAttributes().getFontFeatureSettings());
+  }
+
+  @Test
+  @SdkSuppress(minSdkVersion = 28)
+  public void normalWeightInlineFontFeaturesApplyToMeasurement() {
+    mMeasurer.dispatchLayoutBefore(
+        SIGN, textProps(0, 0, 3, 30.0, 29, 1, "pnum", 1, 1, 4, 3, 30.0, 2, "1996"));
+    AttributedTextBundle bundle = (AttributedTextBundle) mAttributedTextBundles.get(SIGN);
+    Spanned span = (Spanned) bundle.getSpan();
+    TextPaint paint = new TextPaint();
+    paint.setTypeface(Typeface.DEFAULT);
+    paint.setTextSize(30);
+    TextPaint expected = new TextPaint(paint);
+    expected.setFontFeatureSettings("'pnum' 1");
+    for (MetricAffectingSpan style : span.getSpans(0, span.length(), MetricAffectingSpan.class)) {
+      style.updateMeasureState(paint);
+    }
+    assertEquals(expected.measureText("1996"), paint.measureText("1996"), 0.01f);
+  }
+
+  @Test
   @SdkSuppress(minSdkVersion = 26)
   public void normalWeightInlineFontVariationsApplyAndReset() {
     mMeasurer.dispatchLayoutBefore(
