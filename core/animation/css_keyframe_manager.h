@@ -98,6 +98,7 @@ class CSSKeyframeManager : public AnimationDelegate {
   void InvalidateKeyframes(const base::String& name) {
     invalidated_keyframes_.insert(name);
   }
+  void RestartUIKitAnimation(const base::String& name);
   bool InvalidatePlatformKeyframesForIterationEvents();
 
   void SyncAnimationDataForNewPipeline(
@@ -227,6 +228,8 @@ class CSSKeyframeManager : public AnimationDelegate {
     // Empty after submission; later commands reuse the platform keyframes.
     base::Vector<gfx::PlatformAnimationProperty> properties;
     bool handed_off{false};
+    bool use_uikit{false};
+    bool restart{false};
     // Only properties with implicit endpoints depend on these base values.
     tasm::StyleMap underlying_endpoint_values;
     std::shared_ptr<Animation> animation;
@@ -299,6 +302,7 @@ class CSSKeyframeManager : public AnimationDelegate {
     tasm::CSSIDBitset property_ids;
     AnimationBackendResult backend;
     bool has_custom_property_keyframes{false};
+    bool use_uikit{false};
   };
 
   AnimationBuildResult BuildPreparedAnimation(

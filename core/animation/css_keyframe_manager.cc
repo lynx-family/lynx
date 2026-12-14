@@ -388,6 +388,13 @@ CSSKeyframeManager::FindPlatformAnimation(const base::String& name) {
   return nullptr;
 }
 
+void CSSKeyframeManager::RestartUIKitAnimation(const base::String& name) {
+  InvalidateKeyframes(name);
+  if (auto* slot = FindPlatformAnimation(name); slot && (*slot)->use_uikit) {
+    (*slot)->restart = true;
+  }
+}
+
 bool CSSKeyframeManager::PlatformKeyframeCanAffectProperty(
     tasm::CSSPropertyID property) const {
   for (const auto& state : platform_animations_) {
@@ -395,6 +402,12 @@ bool CSSKeyframeManager::PlatformKeyframeCanAffectProperty(
       continue;
     }
     const auto& animation = *state->animation;
+    if (kHasPlatformAnimationBackend && state->use_uikit &&
+        animation.playback() &&
+        animation.playback()->event_state() ==
+            gfx::AnimationPlaybackState::EventState::kCanceled) {
+      continue;
+    }
     const auto data = ToGfxAnimationData(*animation.animation_data());
     if (data.fill_mode == gfx::AnimationFillModeType::kForwards ||
         data.fill_mode == gfx::AnimationFillModeType::kBoth) {
@@ -482,6 +495,7 @@ CSSKeyframeManager::QueuePlatformAnimationCommands(
   command.animation_id = animation.animation_id;
   command.generation = animation.generation;
   command.kind = GetAnimationKind();
+  command.use_uikit = animation.use_uikit;
   command.name = animation.animation->name();
   command.playback = animation.animation->playback();
   command.executor = animation.animation->executor();
@@ -572,7 +586,11 @@ void CSSKeyframeManager::SetAnimationDataAndPlayInternal(
   };
   base::InlineVector<PreparedSlot, 4> prepared;
   if (kHasPlatformAnimationBackend &&
-      element_->supports_platform_animation_routing()) {
+      (element_->supports_platform_animation_routing() ||
+       std::any_of(animation_data_.begin(), animation_data_.end(),
+                   [this](const auto& data) {
+                     return element_->ImperativeAnimationUsesUIKit(data.name);
+                   }))) {
     // Reserve one slot per declaration before any slot owns a result.
     prepared.reserve(animation_data_.size());
     tasm::CSSIDBitset core_properties;
@@ -696,9 +714,19 @@ void CSSKeyframeManager::SetAnimationDataAndPlayInternal(
     if (data.duration < 0) {
       data.duration = 0;
     }
+    const bool use_uikit =
+        !prepared.empty() && prepared[index].value->use_uikit;
     PlatformAnimationPtr* platform = nullptr;
     if (kHasPlatformAnimationBackend) {
       platform = FindPlatformAnimation(data.name);
+      // Switching executors or restarting a canceled animator needs a new ID.
+      if (platform &&
+          ((*platform)->use_uikit != use_uikit ||
+           ((*platform)->restart &&
+            (*platform)->animation->playback()->event_state() ==
+                gfx::AnimationPlaybackState::EventState::kCanceled))) {
+        platform = nullptr;
+      }
       // Transfer playback to the last declaration, which Core retains.
       if (platform &&
           std::any_of(
@@ -742,7 +770,12 @@ void CSSKeyframeManager::SetAnimationDataAndPlayInternal(
       } else {
         remove_new_animator_animation(previous);
       }
-      activate_build_result(data, std::move(rebuilt), previous);
+      // A new animate() call can update the same native view, but must not
+      // inherit the previous handle's clock or claimed lifecycle events.
+      const bool restart =
+          use_uikit && (!existing_platform || existing_platform->restart);
+      activate_build_result(data, std::move(rebuilt),
+                            restart ? nullptr : previous);
     } else {
       const auto& custom_property_keyframes =
           GetKeyframesCustomPropertyMap(data.name);
@@ -1224,9 +1257,20 @@ CSSKeyframeManager::PreparedAnimation::PreparedAnimation(
     CSSKeyframeManager& manager, starlight::AnimationData& data,
     const tasm::CustomPropertiesMap* base_custom_properties,
     const tasm::StyleMap* base_resolved_styles, bool allow_platform)
-    : properties(manager.ParseKeyframes(data.name, base_custom_properties)) {
+    : properties(manager.ParseKeyframes(data.name, base_custom_properties)),
+      use_uikit(kHasPlatformAnimationBackend &&
+                manager.GetAnimationKind() == gfx::AnimationKind::kKeyframe &&
+                manager.element_ != nullptr &&
+                manager.element_->ImperativeAnimationUsesUIKit(data.name)) {
   auto& parsed_properties = properties;
   const auto animation_timing = ToGfxTimingFunctionData(data.timing_func);
+  if (use_uikit) {
+    // Explicit UIKit requests bypass automatic CSS routing.
+    backend.can_run = allow_platform;
+    backend.platform_timing = NormalizeTimingFunction(
+        gfx::CreateTimingFunction(animation_timing).get());
+    return;
+  }
   for (auto& [type, property] : parsed_properties) {
     property_ids.Set(property.css_id);
     property.underlying_value = manager.ResolveUnderlyingValue(
@@ -1275,6 +1319,10 @@ CSSKeyframeManager::BuildPreparedAnimation(
     starlight::AnimationData& data, PreparedAnimation&& prepared,
     std::optional<Animation::Origin> origin) {
   auto& parsed_properties = prepared.properties;
+  if (kHasPlatformAnimationBackend && prepared.use_uikit &&
+      !prepared.backend.CanRun()) {
+    return {};
+  }
   // Parsing keeps only supported curves. Custom-property-only animations
   // still need a C++ effect even without property models.
   if (parsed_properties.empty() && !prepared.has_custom_property_keyframes) {
@@ -1297,7 +1345,11 @@ CSSKeyframeManager::BuildPreparedAnimation(
         CreatePlatformAnimationState(parsed_properties, std::move(animation));
     platform->platform_timing = prepared.backend.platform_timing;
     platform->transition_rotation = prepared.backend.transition_rotation;
+    platform->use_uikit = prepared.use_uikit;
     return {nullptr, std::move(platform)};
+  }
+  if (kHasPlatformAnimationBackend && prepared.use_uikit) {
+    return {};
   }
   auto effect = KeyframeEffect::Create();
   effect->BindAnimationDelegate(this);

@@ -54,6 +54,9 @@ struct AnimationBackendRequest {
   gfx::AnimationEventCapabilityMask required_events{0};
 };
 
+gfx::TimingFunctionData NormalizeTimingFunction(
+    const gfx::TimingFunction* timing);
+
 AnimationBackendResult EvaluateAnimationBackend(
     const AnimationBackendRequest& request,
     const gfx::AnimationBackendCapabilities& capabilities);
