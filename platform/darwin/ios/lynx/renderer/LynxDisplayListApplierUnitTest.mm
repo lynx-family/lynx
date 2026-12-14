@@ -46,6 +46,18 @@ using namespace lynx::tasm;
 namespace {
 lynx::tasm::PathDarwinFactory ClipFactory;
 
+void AppendPathClip(DisplayList &list, fml::RefPtr<lynx::gfx::Path> path,
+                    lynx::gfx::PathFillRule rule = lynx::gfx::PathFillRule::kNonzero, float x = 0,
+                    float y = 0) {
+  DisplayListItem item{};
+  item.type = DisplayListOpType::kClipPath;
+  item.payload.clip_path.path_index = list.RetainPath(std::move(path));
+  item.payload.clip_path.fill_rule = rule;
+  item.payload.clip_path.x = x;
+  item.payload.clip_path.y = y;
+  list.AppendItem(item);
+}
+
 void AddOwnerClip(DisplayList &list, fml::RefPtr<lynx::gfx::Path> path,
                   lynx::gfx::PathFillRule rule = lynx::gfx::PathFillRule::kNonzero, float x = 0,
                   float y = 0) {
@@ -2535,6 +2547,194 @@ void AppendClipRect(DisplayList &list, float x, float y, float w, float h, bool 
   XCTAssertTrue(CGPathIsEmpty(((CAShapeLayer *)host.layer.mask).path));
 }
 
+- (void)testNestedPathScopesIntersectAndRestoreLegacyViewsAndOrder {
+  LynxMockView *host = [[LynxMockView alloc] initWithFrame:CGRectMake(0, 0, 100, 100)];
+  UIView *parent = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 200, 100)];
+  [parent addSubview:host];
+  [host createRendererWithSign:1 andContext:nil];
+  LynxMockView *first = [[LynxMockView alloc] initWithFrame:host.bounds];
+  LynxMockView *second = [[LynxMockView alloc] initWithFrame:host.bounds];
+  first.lynxSign = @2;
+  second.lynxSign = @3;
+  [host addSubview:first];
+  [host addSubview:second];
+  CAShapeLayer *intrinsic = [CAShapeLayer layer];
+  intrinsic.frame = first.bounds;
+  intrinsic.path = [UIBezierPath bezierPathWithRect:CGRectMake(0, 0, 100, 100)].CGPath;
+  first.layer.mask = intrinsic;
+  DisplayList list;
+  AppendBegin(list, 1, kViewType, 0, 0, 100, 100);
+  AppendBegin(list, 4, kViewType, 10, 20, 80, 70);
+  AppendPathClip(list, lynx::gfx::Path::MakeRect(60, 50, ClipFactory));
+  AppendBegin(list, 5, kViewType, 5, 5, 40, 40);
+  AppendClipRect(list, 0, 0, 30, 30);
+  AppendDrawView(list, 2);
+  AppendEnd(list);
+  AppendDrawView(list, 3);
+  AppendEnd(list);
+  AppendRecordBox(list, 0, 0, 100, 100);
+  AppendFill(list, 0xff0000ff, 0);
+  AppendEnd(list);
+  [host.renderer updateDisplayList:&list];
+  UIView *inner = first.superview;
+  UIView *outer = second.superview;
+  XCTAssertEqual(inner.superview, outer);
+  XCTAssertEqual(outer.superview, host);
+  XCTAssertEqual(first.layer.mask, intrinsic);
+  XCTAssertNil(second.layer.mask);
+  XCTAssertEqualObjects(outer.layer.sublayers, (@[ inner.layer, second.layer ]));
+  XCTAssertEqualObjects(parent.layer.sublayers, (@[ host.layer ]));
+  XCTAssertEqual(host.layer.sublayers.count, 2u);
+  XCTAssertEqual(host.layer.sublayers.firstObject, outer.layer);
+  first.backgroundColor = UIColor.redColor;
+  second.backgroundColor = UIColor.greenColor;
+  host.layer.sublayers.lastObject.hidden = YES;
+  second.hidden = YES;
+  XCTAssertGreaterThan(LayerPixelAlpha(host.layer, 20, 30), 240);
+  XCTAssertEqual(LayerPixelAlpha(host.layer, 50, 30), 0);
+  second.hidden = NO;
+  XCTAssertGreaterThan(LayerPixelAlpha(host.layer, 50, 30), 240);
+  XCTAssertEqual(LayerPixelAlpha(host.layer, 80, 30), 0);
+  CALayer *unscopedFill = host.layer.sublayers.lastObject;
+  XCTAssertTrue(CGColorEqualToColor(unscopedFill.backgroundColor, UIColor.blueColor.CGColor));
+  XCTAssertNil(unscopedFill.mask);
+  DisplayList unclipped;
+  AppendBegin(unclipped, 1, kViewType, 0, 0, 100, 100);
+  AppendDrawView(unclipped, 2);
+  AppendDrawView(unclipped, 3);
+  AppendEnd(unclipped);
+  [host.renderer updateDisplayList:&unclipped];
+  XCTAssertEqual(first.layer.mask, intrinsic);
+  XCTAssertNil(second.layer.mask);
+  XCTAssertEqualObjects(host.subviews, (@[ first, second ]));
+}
+
+- (void)testMalformedScopedPathClipFailsClosedForLegacyViews {
+  LynxMockView *host = [[LynxMockView alloc] initWithFrame:CGRectMake(0, 0, 100, 100)];
+  [host createRendererWithSign:1 andContext:nil];
+  LynxMockView *child = [[LynxMockView alloc] initWithFrame:host.bounds];
+  child.lynxSign = @2;
+  [host addSubview:child];
+  DisplayList list;
+  AppendBegin(list, 1, kViewType, 0, 0, 100, 100);
+  AppendPathClip(list, lynx::gfx::Path::MakeSvgPathData(lynx::base::String("M0 0H100V100H0Z L"), 1,
+                                                        ClipFactory));
+  AppendDrawView(list, 2);
+  AppendEnd(list);
+  [host.renderer updateDisplayList:&list];
+  XCTAssertNil(child.layer.mask);
+  CAShapeLayer *mask = (CAShapeLayer *)child.superview.layer.mask;
+  XCTAssertNotNil(mask);
+  XCTAssertTrue(CGPathIsEmpty(mask.path));
+}
+
+- (void)testScopedPathPreservesRoundedImageMaskAndReuseAcrossRemoval {
+  LynxMockView *host = [[LynxMockView alloc] initWithFrame:CGRectMake(0, 0, 100, 100)];
+  id manager = OCMClassMock([LynxImageManager class]);
+  id context = OCMClassMock([LynxRendererContext class]);
+  OCMStub([context imageManagerForID:1]).andReturn(manager);
+  LynxDisplayListApplier *applier = [[LynxDisplayListApplier alloc] initWithView:host
+                                                                      andContext:context];
+  float radii[] = {8, 4, 2, 6, 3, 7, 9, 1};
+  DisplayList clipped;
+  AppendBegin(clipped, 1, kViewType, 0, 0, 100, 100);
+  AppendPathClip(clipped, lynx::gfx::Path::MakeRect(20, 30, ClipFactory));
+  AppendRecordBox(clipped, 0, 0, 50, 50, true, radii);
+  AppendImage(clipped, 1, 0);
+  AppendEnd(clipped);
+  [applier applyDisplayList:&clipped];
+  UIView *scope = host.subviews.firstObject;
+  UIImageView *image = (UIImageView *)scope.subviews.firstObject;
+  XCTAssertTrue([image isKindOfClass:[UIImageView class]]);
+  XCTAssertTrue([image.layer.mask isKindOfClass:[CAShapeLayer class]]);
+  image.backgroundColor = UIColor.redColor;
+  XCTAssertGreaterThan(LayerPixelAlpha(host.layer, 10, 10), 240);
+  XCTAssertEqual(LayerPixelAlpha(host.layer, 35, 10), 0);
+  DisplayList unscoped;
+  AppendBegin(unscoped, 1, kViewType, 0, 0, 100, 100);
+  AppendRecordBox(unscoped, 0, 0, 50, 50, true, radii);
+  AppendImage(unscoped, 1, 0);
+  AppendEnd(unscoped);
+  [applier applyDisplayList:&unscoped];
+  XCTAssertEqual(host.subviews.firstObject, image);
+  XCTAssertTrue([image.layer.mask isKindOfClass:[CAShapeLayer class]]);
+  XCTAssertNil(image.layer.mask.mask);
+  XCTAssertTrue(ClipMaskContains(image.layer, CGPointMake(35, 10)));
+  [applier reset];
+  XCTAssertNil(image.superview);
+}
+
+- (void)testOwnerClipSurvivesContentReplacementWithoutInstallingChildClip {
+  LynxMockView *host = [[LynxMockView alloc] initWithFrame:CGRectMake(0, 0, 100, 100)];
+  LynxMockView *child = [[LynxMockView alloc] initWithFrame:host.bounds];
+  [child createRendererWithSign:2 andContext:nil];
+  [host addSubview:child];
+  CAShapeLayer *intrinsic = [CAShapeLayer layer];
+  intrinsic.frame = host.bounds;
+  intrinsic.path = [UIBezierPath bezierPathWithRect:host.bounds].CGPath;
+  host.layer.mask = intrinsic;
+  DisplayList content;
+  AppendBegin(content, 1, kViewType, 0, 0, 100, 100);
+  AppendDrawView(content, 2);
+  AppendEnd(content);
+  {
+    LynxDisplayListApplier *applier = [[LynxDisplayListApplier alloc] initWithView:host
+                                                                        andContext:nil];
+    DisplayList properties;
+    AddOwnerClip(properties, lynx::gfx::Path::MakeRect(30, 40, ClipFactory));
+    [applier applyClipPathProperty:properties.GetSubtreePropertiesData()[0] fromList:&properties];
+    [applier applyDisplayList:&content];
+    XCTAssertTrue(ClipMaskContains(host.layer, CGPointMake(10, 10)));
+    XCTAssertFalse(ClipMaskContains(host.layer, CGPointMake(50, 10)));
+    DisplayList scoped;
+    AppendBegin(scoped, 1, kViewType, 0, 0, 100, 100);
+    AppendPathClip(scoped, lynx::gfx::Path::MakeRect(10, 10, ClipFactory));
+    AppendDrawView(scoped, 2);
+    AppendEnd(scoped);
+    [applier applyDisplayList:&scoped];
+    XCTAssertFalse(ClipMaskContains(host.layer, CGPointMake(50, 10)));
+    XCTAssertNil(child.layer.mask);
+  }
+  XCTAssertNil(child.layer.mask);
+  XCTAssertEqual(host.layer.mask, intrinsic);
+  XCTAssertEqual(child.superview, host);
+}
+
+- (void)testMovingRendererChildBetweenScopedHostsKeepsItsMask {
+  LynxMockView *firstHost = [[LynxMockView alloc] initWithFrame:CGRectMake(0, 0, 100, 100)];
+  LynxMockView *secondHost = [[LynxMockView alloc] initWithFrame:firstHost.bounds];
+  LynxMockView *child = [[LynxMockView alloc] initWithFrame:firstHost.bounds];
+  [child createRendererWithSign:2 andContext:nil];
+  [firstHost addSubview:child];
+  LynxDisplayListApplier *first = [[LynxDisplayListApplier alloc] initWithView:firstHost
+                                                                    andContext:nil];
+  LynxDisplayListApplier *second = [[LynxDisplayListApplier alloc] initWithView:secondHost
+                                                                     andContext:nil];
+  DisplayList firstList;
+  AppendBegin(firstList, 1, kViewType, 0, 0, 100, 100);
+  AppendPathClip(firstList, lynx::gfx::Path::MakeRect(10, 10, ClipFactory));
+  AppendDrawView(firstList, 2);
+  AppendEnd(firstList);
+  CALayer *intrinsic = [CALayer layer];
+  child.layer.mask = intrinsic;
+  [first applyDisplayList:&firstList];
+  XCTAssertEqual(child.layer.mask, intrinsic);
+  [child.renderer detachHostDecorationLayers];
+  XCTAssertEqual(child.layer.mask, intrinsic);
+  [secondHost addSubview:child];
+  DisplayList secondList;
+  AppendBegin(secondList, 3, kViewType, 0, 0, 100, 100);
+  AppendPathClip(secondList, lynx::gfx::Path::MakeRect(50, 50, ClipFactory));
+  AppendDrawView(secondList, 2);
+  AppendEnd(secondList);
+  [second applyDisplayList:&secondList];
+  XCTAssertEqual(child.layer.mask, intrinsic);
+  [first reset];
+  XCTAssertEqual(child.layer.mask, intrinsic);
+  [second reset];
+  XCTAssertEqual(child.layer.mask, intrinsic);
+}
+
 - (void)testIntrinsicMaskOffsetCoordinatesSurviveOwnerIntersectionAndRemoval {
   LynxMockView *host = [[LynxMockView alloc] initWithFrame:CGRectMake(0, 0, 100, 100)];
   [host createRendererWithSign:1 andContext:nil];
@@ -2582,6 +2782,78 @@ void AppendClipRect(DisplayList &list, float x, float y, float w, float h, bool 
                               points:@[ [NSValue valueWithCGPoint:CGPointMake(40, 25)] ]
                                 name:@"intrinsic-offset-restoration"];
   XCTAssertGreaterThan(restored[0].unsignedCharValue, 200);
+}
+
+- (void)testPathClipKeepsFollowingFillInsideHostAndEarlierShadowOutside {
+  UIView *parent = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 200, 200)];
+  LynxMockView *host = [[LynxMockView alloc] initWithFrame:CGRectMake(20, 30, 100, 80)];
+  [host createRendererWithSign:1 andContext:nil];
+  [parent addSubview:host];
+  DisplayList content;
+  AppendBegin(content, 1, kViewType, 0, 0, 100, 80);
+  AppendRecordBox(content, 0, 0, 100, 80);
+  AppendBoxShadow(content, 0, 0, false);
+  AppendPathClip(content, lynx::gfx::Path::MakeRect(40, 40, ClipFactory));
+  AppendFill(content, 0xffff0000, 0);
+  AppendFill(content, 0xffff0000, 0);
+  AppendEnd(content);
+  [host.renderer updateDisplayList:&content];
+  XCTAssertEqual(parent.layer.sublayers.count, 2u);
+  XCTAssertEqual(parent.layer.sublayers.lastObject, host.layer);
+  XCTAssertNil(parent.layer.sublayers.firstObject.mask);
+  XCTAssertEqual(host.layer.sublayers.count, 1u);
+  CALayer *scope = host.layer.sublayers.firstObject;
+  XCTAssertEqual(scope.sublayers.count, 2u);
+  for (CALayer *fill in scope.sublayers) {
+    XCTAssertNil(fill.mask);
+    XCTAssertTrue(CGColorEqualToColor(fill.backgroundColor, UIColor.redColor.CGColor));
+  }
+  XCTAssertGreaterThan(LayerPixelAlpha(host.layer, 20, 20), 240);
+  XCTAssertEqual(LayerPixelAlpha(host.layer, 60, 20), 0);
+}
+
+- (void)testScopedParentRedrawDoesNotSynchronizeChildClips {
+  LynxMockView *host = [[LynxMockView alloc] initWithFrame:CGRectMake(0, 0, 100, 100)];
+  [host createRendererWithSign:1 andContext:nil];
+  for (BOOL hasOwnerClip : {NO, YES}) {
+    LynxMockView *child = [[LynxMockView alloc] initWithFrame:CGRectMake(0, 0, 80, 80)];
+    [child createRendererWithSign:2 andContext:nil];
+    [host addSubview:child];
+    [child.renderer updateLayoutOffsetIfNeeded:CGPointZero];
+    DisplayList properties;
+    if (hasOwnerClip) {
+      AddOwnerClip(properties, lynx::gfx::Path::MakeRect(20, 20, ClipFactory));
+      [child.renderer applySubtreePropertiesFromList:&properties];
+    }
+    CALayer *mask = child.layer.mask;
+    DisplayList content;
+    AppendBegin(content, 1, kViewType, 0, 0, 100, 100);
+    AppendPathClip(content, lynx::gfx::Path::MakeRect(10, 10, ClipFactory));
+    AppendRecordBox(content, 0, 0, 100, 100);
+    AppendFill(content, 0xffff0000, 0);
+    AppendDrawView(content, 2);
+    AppendFill(content, 0xff0000ff, 0);
+    AppendEnd(content);
+    [host.renderer updateDisplayList:&content];
+    [host.renderer updateDisplayList:&content];
+    XCTAssertEqual(child.superview, host);
+    NSArray<CALayer *> *layers = host.layer.sublayers;
+    XCTAssertEqual(layers.count, 3u);
+    XCTAssertEqual(layers[1], child.layer);
+    XCTAssertTrue(CGColorEqualToColor(layers[0].sublayers.firstObject.backgroundColor,
+                                      UIColor.redColor.CGColor));
+    XCTAssertTrue(CGColorEqualToColor(layers[2].sublayers.firstObject.backgroundColor,
+                                      UIColor.blueColor.CGColor));
+    XCTAssertEqual(child.layer.mask, mask);
+    if (hasOwnerClip) {
+      XCTAssertTrue(ClipMaskContains(child.layer, CGPointMake(10, 10)));
+      XCTAssertFalse(ClipMaskContains(child.layer, CGPointMake(30, 10)));
+    } else {
+      XCTAssertNil([child.renderer valueForKey:@"applier"]);
+    }
+    [host.renderer updateDisplayList:nullptr];
+    [child removeFromSuperview];
+  }
 }
 
 - (void)testRendererContentUpdateSynchronizesClipMasksOnce {
@@ -2900,6 +3172,72 @@ void AppendClipRect(DisplayList &list, float x, float y, float w, float h, bool 
   AppendEnd(unclipped);
   [host.renderer updateDisplayList:&unclipped];
   XCTAssertEqual(host.layer.mask, intrinsic);
+}
+
+- (void)testActualUIKitChildrenKeepTheirOwnMasksAcrossContentReplacement {
+  for (BOOL useScroller : {NO, YES}) {
+    LynxMockView *host = [[LynxMockView alloc] initWithFrame:CGRectMake(0, 0, 100, 100)];
+    [host createRendererWithSign:1 andContext:nil];
+    LynxUIMockContext *context = nil;
+    UIView *child = nil;
+    if (useScroller) {
+      LynxUIScroller *scroller = [[LynxUIScroller alloc] init];
+      context = [LynxUIUnitTestUtils initUIMockContextWithUI:scroller];
+      [scroller updateFrame:CGRectMake(0, 0, 100, 100)
+                  withPadding:UIEdgeInsetsZero
+                       border:UIEdgeInsetsZero
+          withLayoutAnimation:NO];
+      child = scroller.view;
+    } else {
+      child = [[UIView alloc] initWithFrame:host.bounds];
+    }
+    UIView<LynxRendererHost> *rendererHost = (UIView<LynxRendererHost> *)child;
+    rendererHost.renderer = [[LynxRenderer alloc] initWithRenderHost:rendererHost
+                                                             andSign:2
+                                                          andContext:nil];
+    [host addSubview:child];
+    DisplayList childContent;
+    AppendBegin(childContent, 2, kViewType, 0, 0, 100, 100);
+    AppendRecordBox(childContent, 0, 0, 100, 100);
+    AppendFill(childContent, 0xffff0000, 0);
+    AppendEnd(childContent);
+    [rendererHost.renderer updateDisplayList:&childContent];
+    CALayer *oldDecoration = host.layer.sublayers.firstObject;
+    DisplayList parentContent;
+    AppendBegin(parentContent, 1, kViewType, 0, 0, 100, 100);
+    AppendBegin(parentContent, 3, kViewType, 10, 20, 40, 40);
+    AppendPathClip(parentContent, lynx::gfx::Path::MakeRect(40, 40, ClipFactory));
+    AppendDrawView(parentContent, 2);
+    AppendEnd(parentContent);
+    AppendEnd(parentContent);
+    [host.renderer updateDisplayList:&parentContent];
+    XCTAssertNil(child.layer.mask);
+    XCTAssertNil(oldDecoration.mask);
+    XCTAssertTrue(ClipMaskContains(child.layer, CGPointMake(20, 30)));
+    XCTAssertTrue(ClipMaskContains(child.layer, CGPointMake(70, 30)));
+    DisplayList replacement;
+    AppendBegin(replacement, 2, kViewType, 0, 0, 100, 100);
+    AppendRecordBox(replacement, 0, 0, 90, 100);
+    AppendFill(replacement, 0xffff0000, 0);
+    AppendEnd(replacement);
+    [rendererHost.renderer updateDisplayList:&replacement];
+    CALayer *decoration = host.layer.sublayers.firstObject;
+    XCTAssertNotEqual(decoration, oldDecoration);
+    XCTAssertNil(oldDecoration.superlayer);
+    XCTAssertNil(decoration.mask);
+    XCTAssertTrue(ClipMaskContains(child.layer, CGPointMake(20, 30)));
+    XCTAssertTrue(ClipMaskContains(decoration, CGPointMake(70, 30)));
+    DisplayList unscoped;
+    AppendBegin(unscoped, 1, kViewType, 0, 0, 100, 100);
+    AppendDrawView(unscoped, 2);
+    AppendEnd(unscoped);
+    [host.renderer updateDisplayList:&unscoped];
+    XCTAssertNil(child.layer.mask);
+    XCTAssertNil(decoration.mask);
+    XCTAssertEqual(host.layer.sublayers.firstObject, decoration);
+    XCTAssertEqual(child.superview, host);
+    if (context != nil) XCTAssertEqual(context.mockUI.view, child);
+  }
 }
 
 @end
