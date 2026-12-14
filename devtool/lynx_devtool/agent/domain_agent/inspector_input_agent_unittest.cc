@@ -82,6 +82,20 @@ class InputAgentPlatformFacadeMock
     bool auto_repeat;
   };
 
+  bool ConvertLegacyTouchPoint(double& x, double& y) override {
+    ++point_conversion_count_;
+    x = x * point_scale_ + point_offset_x_;
+    y = y * point_scale_ + point_offset_y_;
+    return point_conversion_available_;
+  }
+
+  // Set before dispatch, read after the CDP response.
+  double point_scale_ = 1.;
+  double point_offset_x_ = 0.;
+  double point_offset_y_ = 0.;
+  bool point_conversion_available_ = true;
+  int point_conversion_count_ = 0;
+
   void EmulateMouse(std::shared_ptr<MouseEvent> input) override {
     std::lock_guard<std::mutex> lock(mutex_);
     mouse_events_.push_back(*input);
@@ -530,6 +544,48 @@ TEST_F(InspectorInputAgentTest, SynthesizeTapGestureUsesDefaultTouchSource) {
   EXPECT_EQ(LastResponse()["id"].asInt64(), 8);
 }
 
+TEST_F(InspectorInputAgentTest, SynthesizeTapConvertsNegativePointOnce) {
+  platform_facade_->point_scale_ = .5;
+  platform_facade_->point_offset_x_ = 30.;
+  platform_facade_->point_offset_y_ = 50.;
+  auto message = BuildTapMessage(53, -10, -20);
+  message["params"]["tapCount"] = 2;
+  Dispatch(message);
+
+  ASSERT_TRUE(message_sender_->WaitForMessageCount(1));
+  EXPECT_TRUE(LastResponse()["result"].isObject());
+  EXPECT_EQ(platform_facade_->point_conversion_count_, 1);
+  const auto events = platform_facade_->mock_input_event_target_->Events();
+  ASSERT_EQ(events.size(), 4u);
+  for (const auto& event : events) {
+    ASSERT_EQ(event.pointers.size(), 1u);
+    EXPECT_FLOAT_EQ(event.pointers[0].x, 25.f);
+    EXPECT_FLOAT_EQ(event.pointers[0].y, 40.f);
+  }
+}
+
+TEST_F(InspectorInputAgentTest, SynthesizeTapRejectsUnavailableConversion) {
+  platform_facade_->point_conversion_available_ = false;
+  Dispatch(BuildTapMessage(54));
+
+  ASSERT_TRUE(message_sender_->WaitForMessageCount(1));
+  EXPECT_EQ(LastResponse()["error"]["message"].asString(),
+            "Could not convert legacy touch coordinates");
+  EXPECT_EQ(LastResponse()["error"]["code"].asInt(),
+            static_cast<int>(CDPErrorCode::ServerError));
+  EXPECT_TRUE(platform_facade_->mock_input_event_target_->Events().empty());
+}
+
+TEST_F(InspectorInputAgentTest, SynthesizeTapRejectsUnrepresentableConversion) {
+  platform_facade_->point_scale_ = std::numeric_limits<float>::max();
+  Dispatch(BuildTapMessage(55));
+
+  ASSERT_TRUE(message_sender_->WaitForMessageCount(1));
+  EXPECT_EQ(LastResponse()["error"]["code"].asInt(),
+            static_cast<int>(CDPErrorCode::ServerError));
+  EXPECT_TRUE(platform_facade_->mock_input_event_target_->Events().empty());
+}
+
 TEST_F(InspectorInputAgentTest, SynthesizeTapGestureUsesDefaultDuration) {
   Json::Value message = BuildTapMessage(9);
   message["params"].removeMember("duration");
@@ -691,6 +747,7 @@ TEST_F(InspectorInputAgentTest, SynthesizeTapGestureRejectsMissingParams) {
 }
 
 TEST_F(InspectorInputAgentTest, SynthesizeTapGestureAllowsZeroTapCount) {
+  platform_facade_->point_conversion_available_ = false;
   Json::Value message = BuildTapMessage(26);
   message["params"]["tapCount"] = 0;
 
@@ -793,6 +850,27 @@ TEST_F(InspectorInputAgentTest, SynthesizePinchGestureEmitsTwoPointerSequence) {
   EXPECT_TRUE(LastResponse()["result"].isObject());
 }
 
+TEST_F(InspectorInputAgentTest, SynthesizePinchConvertsOnlyTheCenter) {
+  EnableTwoTouchPoints();
+  platform_facade_->point_scale_ = .5;
+  platform_facade_->point_offset_x_ = 100.;
+  platform_facade_->point_offset_y_ = 40.;
+  auto message = BuildPinchMessage(56, -20, 60);
+  message["params"]["relativeSpeed"] = 100000;
+  Dispatch(message);
+
+  ASSERT_TRUE(message_sender_->WaitForMessageCount(1));
+  EXPECT_TRUE(LastResponse()["result"].isObject());
+  EXPECT_EQ(platform_facade_->point_conversion_count_, 1);
+  const auto events = platform_facade_->mock_input_event_target_->Events();
+  ASSERT_GE(events.size(), 5u);
+  ASSERT_EQ(events[1].pointers.size(), 2u);
+  EXPECT_FLOAT_EQ(events[1].pointers[0].x, 40.f);
+  EXPECT_FLOAT_EQ(events[1].pointers[1].x, 140.f);
+  EXPECT_FLOAT_EQ(events[1].pointers[0].y, 70.f);
+  EXPECT_FLOAT_EQ(events[1].pointers[1].y, 70.f);
+}
+
 TEST_F(InspectorInputAgentTest,
        SynthesizePinchGestureUsesDefaultRelativeSpeed) {
   EnableTwoTouchPoints();
@@ -821,6 +899,7 @@ TEST_F(InspectorInputAgentTest,
 
 TEST_F(InspectorInputAgentTest, SynthesizePinchGestureAllowsScaleOne) {
   EnableTwoTouchPoints();
+  platform_facade_->point_conversion_available_ = false;
   Dispatch(BuildPinchMessage(43, 10, 20, 1));
 
   ASSERT_TRUE(message_sender_->WaitForMessageCount(1));
@@ -902,6 +981,27 @@ TEST_F(InspectorInputAgentTest, SynthesizeScrollGestureUsesTouchDefaults) {
   EXPECT_EQ(LastResponse()["id"].asInt64(), 50);
 }
 
+TEST_F(InspectorInputAgentTest, SynthesizeScrollConvertsOnlyTheStartPoint) {
+  platform_facade_->point_scale_ = .5;
+  platform_facade_->point_offset_x_ = 20.;
+  platform_facade_->point_offset_y_ = 100.;
+  auto message = BuildScrollMessage(57);
+  message["params"]["xOverscroll"] = -10;
+  message["params"]["speed"] = 100000;
+  message["params"]["preventFling"] = false;
+  Dispatch(message);
+
+  ASSERT_TRUE(message_sender_->WaitForMessageCount(1));
+  EXPECT_TRUE(LastResponse()["result"].isObject());
+  EXPECT_EQ(platform_facade_->point_conversion_count_, 1);
+  const auto events = platform_facade_->mock_input_event_target_->Events();
+  ASSERT_GE(events.size(), 4u);
+  EXPECT_FLOAT_EQ(events.front().pointers[0].x, 70.f);
+  EXPECT_FLOAT_EQ(events.front().pointers[0].y, 200.f);
+  EXPECT_FLOAT_EQ(events.back().pointers[0].x, 80.f);
+  EXPECT_FLOAT_EQ(events.back().pointers[0].y, 120.f);
+}
+
 TEST_F(InspectorInputAgentTest, SynthesizeScrollGestureHonorsOptionsAndRepeat) {
   auto message = BuildScrollMessage(51);
   message["params"]["gestureSourceType"] = "touch";
@@ -929,6 +1029,7 @@ TEST_F(InspectorInputAgentTest, SynthesizeScrollGestureHonorsOptionsAndRepeat) {
 }
 
 TEST_F(InspectorInputAgentTest, SynthesizeScrollGestureAllowsNoDisplacement) {
+  platform_facade_->point_conversion_available_ = false;
   auto message = BuildScrollMessage(52);
   message["params"].removeMember("yDistance");
   Dispatch(message);

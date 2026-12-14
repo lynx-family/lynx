@@ -3,10 +3,13 @@
 // LICENSE file in the root directory of this source tree.
 package com.lynx.devtool.helper;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -46,6 +49,31 @@ public class PointerEventDispatcherTest {
     configureWindow(mLynxView, mWindowRoot, windowToken);
     mEvents = mWindowRoot.getCapturedEvents();
     mDispatcher = new PointerEventDispatcher(mLynxView);
+  }
+
+  @Test
+  public void convertsLegacyTouchPointsToTheWindowRoot() {
+    mWindowRoot.setScreenLocation(80, 200);
+    doAnswer(invocation -> {
+      int[] location = invocation.getArgument(0);
+      location[0] = 130;
+      location[1] = 280;
+      return null;
+    })
+        .when(mLynxView)
+        .getLocationOnScreen(any(int[].class));
+
+    // With density 2, these are the same point in the two legacy modes.
+    assertArrayEquals(
+        new double[] {35, 35}, mDispatcher.convertLegacyTouchPoint(10, -5, DENSITY, false), 0.);
+    assertArrayEquals(
+        new double[] {35, 35}, mDispatcher.convertLegacyTouchPoint(75, 135, DENSITY, true), 0.);
+  }
+
+  @Test
+  public void refusesLegacyTouchConversionWithoutAWindow() {
+    when(mLynxView.getWindowToken()).thenReturn(null);
+    assertNull(mDispatcher.convertLegacyTouchPoint(10, 20, DENSITY, false));
   }
 
   @Test
@@ -219,6 +247,8 @@ public class PointerEventDispatcherTest {
     private final IBinder mWindowToken;
     private final List<CapturedEvent> mEvents = new ArrayList<>();
     private boolean mDispatchResult = true;
+    private int mScreenX;
+    private int mScreenY;
 
     CapturingRootView(Context context, IBinder windowToken) {
       super(context);
@@ -228,6 +258,17 @@ public class PointerEventDispatcherTest {
     @Override
     public IBinder getWindowToken() {
       return mWindowToken;
+    }
+
+    @Override
+    public void getLocationOnScreen(int[] location) {
+      location[0] = mScreenX;
+      location[1] = mScreenY;
+    }
+
+    void setScreenLocation(int x, int y) {
+      mScreenX = x;
+      mScreenY = y;
     }
 
     @Override
