@@ -329,11 +329,9 @@ class DevToolPlatformDarwin : public DevToolPlatformFacade {
     return "";
   }
 
-  void EmulateTouch(std::shared_ptr<lynx::devtool::MouseEvent> input) override {
+  bool EmulateTouch(std::shared_ptr<lynx::devtool::MouseEvent> input) override {
     __strong typeof(_darwin) darwin = _darwin;
-    if (darwin != nil) {
-      [darwin emulateTouch:input];
-    }
+    return [darwin emulateTouch:input];
   }
 
   void InsertText(const std::string& text) override {
@@ -713,20 +711,20 @@ class DevToolPlatformDarwin : public DevToolPlatformFacade {
   return [NSString stringWithUTF8String:url.c_str()];
 }
 
-- (void)emulateTouch:(std::shared_ptr<lynx::devtool::MouseEvent>)input {
+- (BOOL)emulateTouch:(std::shared_ptr<lynx::devtool::MouseEvent>)input {
   NSString* type = [NSString stringWithCString:input->type_.c_str()
                                       encoding:[NSString defaultCStringEncoding]];
   NSString* button = [NSString stringWithCString:input->button_.c_str()
                                         encoding:[NSString defaultCStringEncoding]];
 
-  [self emulateTouch:type
-         coordinateX:input->x_
-         coordinateY:input->y_
-              button:button
-              deltaX:input->delta_x_
-              deltaY:input->delta_y_
-           modifiers:input->modifiers_
-          clickCount:input->click_count_];
+  return [self emulateTouch:type
+                coordinateX:input->x_
+                coordinateY:input->y_
+                     button:button
+                     deltaX:input->delta_x_
+                     deltaY:input->delta_y_
+                  modifiers:input->modifiers_
+                 clickCount:input->click_count_];
 }
 
 - (void)insertText:(nullable NSString*)text {
@@ -787,7 +785,7 @@ class DevToolPlatformDarwin : public DevToolPlatformFacade {
   return nil;
 }
 
-- (void)emulateTouch:(nonnull NSString*)type
+- (BOOL)emulateTouch:(nonnull NSString*)type
          coordinateX:(int)x
          coordinateY:(int)y
               button:(nonnull NSString*)button
@@ -799,16 +797,17 @@ class DevToolPlatformDarwin : public DevToolPlatformFacade {
     std::string mode = lynx::devtool::DevToolStatus::GetInstance().GetStatus(
         lynx::devtool::DevToolStatus::kDevToolStatusKeyScreenShotMode,
         lynx::devtool::DevToolStatus::SCREENSHOT_MODE_FULLSCREEN);
-    [_touchHelper emulateTouch:type
-                   coordinateX:x
-                   coordinateY:y
-                        button:button
-                        deltaX:dx
-                        deltaY:dy
-                     modifiers:modifiers
-                    clickCount:clickCount
-                screenshotMode:[NSString stringWithCString:mode.c_str()]];
+    return [_touchHelper emulateTouch:type
+                          coordinateX:x
+                          coordinateY:y
+                               button:button
+                               deltaX:dx
+                               deltaY:dy
+                            modifiers:modifiers
+                           clickCount:clickCount
+                       screenshotMode:[NSString stringWithCString:mode.c_str()]];
   }
+  return NO;
 }
 
 - (void)reloadLynxView:(BOOL)ignoreCache

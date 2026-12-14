@@ -19,7 +19,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (nonnull instancetype)initWithLynxView:(LynxView *)view;
 
-- (void)emulateTouch:(nonnull NSString *)type
+- (BOOL)emulateTouch:(nonnull NSString *)type
          coordinateX:(int)x
          coordinateY:(int)y
               button:(nonnull NSString *)button

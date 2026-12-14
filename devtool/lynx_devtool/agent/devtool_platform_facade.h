@@ -116,7 +116,9 @@ class DevToolPlatformFacade
   }
   virtual void GetLynxScreenShot() = 0;
 
-  virtual void EmulateTouch(std::shared_ptr<lynx::devtool::MouseEvent>) = 0;
+  // Returns false if touch emulation is unsupported or the target is
+  // unavailable. A true return does not guarantee event delivery.
+  virtual bool EmulateTouch(std::shared_ptr<lynx::devtool::MouseEvent>) = 0;
   virtual void EmulateMouse(std::shared_ptr<lynx::devtool::MouseEvent> input) {}
   virtual void InsertText(const std::string& text) {}
   // Returns false when the platform does not implement synthetic key input.
