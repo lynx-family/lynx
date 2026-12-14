@@ -86,9 +86,13 @@ public class LynxScaleTypeDrawable extends Drawable {
       if (!TextUtils.isEmpty(mCapInsets)) {
         Bitmap bitmap = mCurrentDelegate.getBitmap();
         if (bitmap != null) {
-          NinePatchHelper.drawNinePatch(getBounds().width(), getBounds().height(),
-              bitmap.getWidth(), bitmap.getHeight(), mScaleType, mCapInsets, mCapInsetsScale,
-              canvas, mCurrentDelegate.getBitmap(), mAlpha);
+          Rect bounds = getBounds();
+          int saveCount = canvas.save();
+          canvas.clipRect(bounds);
+          canvas.translate(bounds.left, bounds.top);
+          NinePatchHelper.drawNinePatch(bounds.width(), bounds.height(), bitmap.getWidth(),
+              bitmap.getHeight(), mScaleType, mCapInsets, mCapInsetsScale, canvas, bitmap, mAlpha);
+          canvas.restoreToCount(saveCount);
           return;
         }
       }
