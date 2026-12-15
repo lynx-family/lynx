@@ -7,6 +7,7 @@
   "author": "liting.src",
   "consumption_status": "skip",
   "desc": "The `border-start-start-radius` CSS property defines a logical border radius on an element, which notes the size of the circle radius or the semi-major and semi-minor axes of the ellipse.",
+  "formal_syntax": "<length-percentage [0,∞]>{1,2}",
   "is_shorthand": false,
   "compat_data": {
     "border-start-start-radius": {

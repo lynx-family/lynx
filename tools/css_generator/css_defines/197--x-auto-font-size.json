@@ -7,6 +7,7 @@
   "author": "zhouzhuangzhuang",
   "consumption_status": "skip",
   "desc": "The `-x-auto-font-size` property sets whether to enable text adaptive font size adjustment, minimum text font size, maximum text font size, and font size adjustment granularity value.",
+  "formal_syntax": "[ true | false ] <length-percentage>{0,3}",
   "is_shorthand": false,
   "compat_data": {
     "-x-auto-font-size": {

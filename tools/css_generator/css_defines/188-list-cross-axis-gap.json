@@ -7,5 +7,6 @@
   "author": "huangsu, yangqingchuan",
   "consumption_status": "layout-wanted",
   "desc": "",
+  "formal_syntax": "<length>",
   "is_shorthand": false
 }

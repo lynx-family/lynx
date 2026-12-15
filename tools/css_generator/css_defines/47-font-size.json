@@ -7,6 +7,7 @@
   "author": "tangruiwen",
   "consumption_status": "skip",
   "desc": "`font-size` CSS property sets the size of the font.",
+  "formal_syntax": "<length-percentage [0,∞]>",
   "is_shorthand": false,
   "compat_data": {
     "font-size": {

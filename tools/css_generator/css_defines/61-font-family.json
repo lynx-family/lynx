@@ -7,6 +7,7 @@
   "author": "zhangqinghua",
   "consumption_status": "skip",
   "desc": "The `font-family` CSS property specifies a prioritized list of one or more font family names and/or generic family names for the selected element.",
+  "formal_syntax": "[ <string> | <custom-ident> ]#",
   "is_shorthand": false,
   "compat_data": {
     "font-family": {

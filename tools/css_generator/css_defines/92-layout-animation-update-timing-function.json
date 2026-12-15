@@ -17,6 +17,7 @@
     "cubic-bezier"
   ],
   "desc": "",
+  "formal_syntax": "<easing-function>",
   "is_shorthand": false,
   "compat_data": {
     "layout-animation-update-timing-function": {

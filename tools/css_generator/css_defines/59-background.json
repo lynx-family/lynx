@@ -7,6 +7,7 @@
   "version": "1.0",
   "consumption_status": "skip",
   "desc": "The `background` shorthand CSS property sets all background style properties at once, such as `background-clip`,`background-color`,`background-image`,`background-origin`,`background-position`,`background-repeat`,`background-size`.",
+  "formal_syntax": "[ <bg-layer> , ]* <final-bg-layer>",
   "is_shorthand": true,
   "compat_data": {
     "background": {

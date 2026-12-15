@@ -7,5 +7,6 @@
   "author": "zhangmin",
   "consumption_status": "skip",
   "desc": "",
+  "formal_syntax": "true | false",
   "is_shorthand": false
 }

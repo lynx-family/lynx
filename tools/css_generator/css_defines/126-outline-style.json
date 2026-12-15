@@ -19,5 +19,6 @@
     "none"
   ],
   "desc": "",
+  "formal_syntax": "<line-style>",
   "is_shorthand": false
 }

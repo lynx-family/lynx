@@ -7,5 +7,6 @@
   "author": "xiamengfei",
   "consumption_status": "skip",
   "desc": "",
+  "formal_syntax": "[ <string> | <custom-ident> ]#",
   "is_shorthand": false
 }

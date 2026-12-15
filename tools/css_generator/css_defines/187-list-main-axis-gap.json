@@ -10,5 +10,6 @@
     "grayscale"
   ],
   "desc": "",
+  "formal_syntax": "<length>",
   "is_shorthand": false
 }

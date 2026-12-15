@@ -7,6 +7,7 @@
   "author": "tangruiwen",
   "consumption_status": "skip",
   "desc": "The `background-size` CSS property sets the size of the element's background image.",
+  "formal_syntax": "<bg-size>#",
   "is_shorthand": false,
   "compat_data": {
     "background-size": {

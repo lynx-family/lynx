@@ -29,6 +29,7 @@
       "desc": ""
     }
   ],
+  "formal_syntax": "hidden | visible | none | collapse",
   "is_shorthand": false,
   "compat_data": {
     "visibility": {

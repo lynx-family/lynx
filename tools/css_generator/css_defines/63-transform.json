@@ -539,5 +539,6 @@
       }
     }
   },
+  "formal_syntax": "none | <transform-function>+",
   "is_shorthand": false
 }

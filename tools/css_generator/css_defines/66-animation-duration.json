@@ -7,6 +7,7 @@
   "author": "liyanbo, linxiaosong",
   "consumption_status": "skip",
   "desc": "`animation-duration` property specifies the length of time that an animation should take to complete one cycle.",
+  "formal_syntax": "<time [0s,∞]>#",
   "is_shorthand": false,
   "compat_data": {
     "animation-duration": {

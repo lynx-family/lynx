@@ -7,6 +7,7 @@
   "version": "2.4",
   "author": "baiqiang",
   "desc": "The text-indent attribute can define the indentation before the first line of text content of a text.",
+  "formal_syntax": "<length-percentage>",
   "is_shorthand": false,
   "compat_data": {
     "text-indent": {

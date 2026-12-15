@@ -24,6 +24,7 @@
       "desc": ""
     }
   ],
+  "formal_syntax": "auto | sRGB | linearRGB",
   "is_shorthand": false,
   "compat_data": {
     "-x-animation-color-interpolation": {

@@ -19,6 +19,7 @@
       "desc": ""
     }
   ],
+  "formal_syntax": "clip | ellipsis",
   "is_shorthand": false,
   "compat_data": {
     "text-overflow": {

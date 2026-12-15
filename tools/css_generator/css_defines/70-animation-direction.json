@@ -29,6 +29,7 @@
       "desc": ""
     }
   ],
+  "formal_syntax": "<single-animation-direction>#",
   "is_shorthand": false,
   "compat_data": {
     "animation-direction": {

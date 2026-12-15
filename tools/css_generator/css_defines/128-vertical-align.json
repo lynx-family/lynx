@@ -17,6 +17,7 @@
     "text-bottom"
   ],
   "desc": "The vertical-align property sets vertical alignment of inline element.",
+  "formal_syntax": "baseline | sub | super | top | text-top | middle | center | bottom | text-bottom | <length-percentage>",
   "is_shorthand": false,
   "compat_data": {
     "vertical-align": {

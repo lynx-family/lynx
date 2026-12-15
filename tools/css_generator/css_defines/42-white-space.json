@@ -19,6 +19,7 @@
       "desc": ""
     }
   ],
+  "formal_syntax": "normal | nowrap",
   "is_shorthand": true,
   "compat_data": {
     "white-space": {

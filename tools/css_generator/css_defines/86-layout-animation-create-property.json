@@ -13,6 +13,7 @@
     "scaleXY"
   ],
   "desc": "",
+  "formal_syntax": "opacity | scaleX | scaleY | scaleXY",
   "is_shorthand": false,
   "compat_data": {
     "layout-animation-create-property": {
