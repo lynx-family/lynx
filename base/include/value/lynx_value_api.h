@@ -62,12 +62,9 @@ LYNX_VALUE_EXPORT lynx_api_status lynx_value_create_int64(lynx_api_env env,
 LYNX_VALUE_EXPORT lynx_api_status lynx_value_create_uint64(lynx_api_env env,
                                                            uint64_t value,
                                                            lynx_value* result);
-// This API creates a string value from a UTF8-encoded C string. The native
-// string is copied.
-// This API allocates memory on the heap to store the string. After use,
-// lynx_value_remove_reference must be called to free this portion of
-// memory, otherwise it will result in a memory leak.
-// Returns lynx_api_ok if the API succeeded.
+// Copies the specified number of UTF-8 bytes, including embedded NUL bytes.
+// With length zero, reads a NUL-terminated string (NULL means empty).
+// Release the result with lynx_value_remove_reference.
 LYNX_VALUE_EXPORT lynx_api_status lynx_value_create_string_utf8(
     lynx_api_env env, const char* str, size_t length, lynx_value* result);
 // This API creates a map container.

@@ -536,6 +536,44 @@ static inline void TestIterateLynxValue(
                            reinterpret_cast<void*>(pfunc), nullptr);
 }
 
+TEST_F(BaseValueTest, LynxValueStringByteLength) {
+  auto check_string = [](const char* input, size_t length,
+                         const std::string& expected) {
+    lynx_value value;
+    ASSERT_EQ(lynx_api_ok,
+              lynx_value_create_string_utf8(nullptr, input, length, &value));
+    size_t size = 0;
+    EXPECT_EQ(lynx_api_ok,
+              lynx_value_get_string_utf8(nullptr, value, nullptr, 0, &size));
+    EXPECT_EQ(expected.size(), size);
+    std::string buffer(expected.size() + 1, 'x');
+    EXPECT_EQ(lynx_api_ok,
+              lynx_value_get_string_utf8(nullptr, value, &buffer[0],
+                                         buffer.size(), &size));
+    EXPECT_EQ(expected.size(), size);
+    EXPECT_EQ(expected, buffer.substr(0, size));
+    EXPECT_EQ('\0', buffer.back());
+    EXPECT_EQ(lynx_api_ok,
+              lynx_value_remove_reference(nullptr, value, nullptr));
+  };
+
+  const char bytes[] = {'A', '\0', 'B'};
+  check_string(bytes, sizeof(bytes), std::string("A\0B", 3));
+  check_string("prefix", 3, "pre");
+  check_string("\xe4\xb8\xad\0Z", 5, std::string("\xe4\xb8\xad\0Z", 5));
+  check_string("legacy", 0, "legacy");
+  check_string("", 0, "");
+  check_string(nullptr, 0, "");
+}
+
+TEST_F(BaseValueTest, LynxValueStringRejectsNullInputWithNonzeroLength) {
+  lynx_value value{};
+  value.type = lynx_value_undefined;
+  EXPECT_EQ(lynx_api_invalid_arg,
+            lynx_value_create_string_utf8(nullptr, nullptr, 1, &value));
+  EXPECT_EQ(lynx_value_undefined, value.type);
+}
+
 TEST_F(BaseValueTest, LynxValueAPI) {
   lynx_api_env env = nullptr;
   lynx_value string_value;
