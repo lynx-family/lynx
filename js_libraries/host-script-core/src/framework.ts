@@ -72,6 +72,7 @@ interface PendingCallbackState {
   handlerId: number;
   lastHandlerId: number;
   event: Record<string, unknown>;
+  mergedPatch: Record<string, unknown>;
   viewId: string;
   viewUrl: string;
   promiseId: number;
@@ -463,12 +464,21 @@ export function bootstrapFramework(
     return false;
   };
 
+  const toProceed = (
+    patch: Record<string, unknown>
+  ): DispatchOutcome | undefined =>
+    intrinsics.ObjectKeys(patch).length
+      ? { status: DispatchStatus.Proceed, payload: patch }
+      : undefined;
+
   const evaluateDecision = (
     returned: unknown,
     kind: number,
-    original: Record<string, unknown>,
+    target: Record<string, unknown>,
+    mergedPatch: Record<string, unknown>,
     entry: FrameworkHandlerEntry,
-    fullEvent: Record<string, unknown>
+    fullEvent: Record<string, unknown>,
+    origSource?: unknown
   ):
     | { type: 'next' }
     | { type: 'outcome'; outcome: DispatchOutcome | undefined } => {
@@ -480,21 +490,18 @@ export function bootstrapFramework(
       return { type: 'outcome', outcome: { status: DispatchStatus.Failed } };
     }
     const payload = returned.payload;
-    if (action === 'next') {
-      if (
-        supportsNext(kind) &&
-        intrinsics.isPlainObject(payload) &&
-        intrinsics.ObjectKeys(payload).length === 0
-      ) {
-        return { type: 'next' };
-      }
-      return { type: 'outcome', outcome: { status: DispatchStatus.Failed } };
+    if (action === 'proceed' || (action === 'next' && supportsNext(kind))) {
+      if (!validator.applyPatch(kind, payload, target, mergedPatch, origSource))
+        return { type: 'outcome', outcome: { status: DispatchStatus.Failed } };
+      return action === 'next'
+        ? { type: 'next' }
+        : { type: 'outcome', outcome: toProceed(mergedPatch) };
     }
     if (action === 'mock') {
       if (kind === InterceptKind.JsbCall) {
         const parsed = validator.validCallMock<number>(
           payload,
-          original,
+          target,
           extractPromiseId
         );
         if (!parsed) {
@@ -565,25 +572,13 @@ export function bootstrapFramework(
       }
       return { type: 'outcome', outcome: { status: DispatchStatus.Failed } };
     }
-    if (action === 'proceed') {
-      const cleaned = validator.validPatch(kind, payload, original);
-      if (!cleaned) {
-        return { type: 'outcome', outcome: { status: DispatchStatus.Failed } };
-      }
-      if (intrinsics.ObjectKeys(cleaned).length === 0) {
-        return { type: 'outcome', outcome: undefined };
-      }
-      return {
-        type: 'outcome',
-        outcome: { status: DispatchStatus.Proceed, payload: cleaned },
-      };
-    }
     return { type: 'outcome', outcome: { status: DispatchStatus.Failed } };
   };
 
   const dispatchChain = (
     kind: number,
     event: Record<string, unknown>,
+    mergedPatch: Record<string, unknown>,
     viewId: string,
     viewUrl: string,
     afterHandlerId: number,
@@ -593,20 +588,24 @@ export function bootstrapFramework(
     const tool = tools.get(activeToolId);
     if (!tool || !tool.alive || tool.staged) return undefined;
     const list = tool.handlersByKind[kind];
-    if (!list || list.length === 0) return undefined;
+    if (!list || list.length === 0) return toProceed(mergedPatch);
     const snapshotList = intrinsics.ArraySlice(list);
     const windowEnd =
       lastHandlerId === 0
         ? snapshotList[snapshotList.length - 1].id
         : lastHandlerId;
-    const original = (hasRequest(kind) ? event.request : event) as Record<
+    const target = (hasRequest(kind) ? event.request : event) as Record<
       string,
       unknown
     >;
+    const origSource =
+      kind === InterceptKind.ViewLoadTemplate ? target.source : undefined;
 
     for (let i = 0; i < snapshotList.length; i++) {
       const entry = snapshotList[i];
-      if (!active || !tool.alive || tool.toolId !== activeToolId) break;
+      if (!active || !tool.alive || tool.toolId !== activeToolId) {
+        return undefined;
+      }
       if (entry.id > windowEnd) break;
       if (!entry.active || entry.id <= afterHandlerId) continue;
 
@@ -615,7 +614,11 @@ export function bootstrapFramework(
         kind,
         event,
         viewId,
-        viewUrl,
+        viewUrl:
+          kind === InterceptKind.ViewLoadTemplate &&
+          typeof target.url === 'string'
+            ? target.url
+            : viewUrl,
       });
       if (!reply.ok) {
         if (reply.detached) return undefined;
@@ -642,6 +645,7 @@ export function bootstrapFramework(
           handlerId: entry.id,
           lastHandlerId: windowEnd,
           event,
+          mergedPatch,
           viewId,
           viewUrl,
           promiseId: returned.__hsrAsyncCallback,
@@ -661,14 +665,16 @@ export function bootstrapFramework(
       const evaluated = evaluateDecision(
         returned,
         kind,
-        original,
+        target,
+        mergedPatch,
         entry,
-        event
+        event,
+        origSource
       );
       if (evaluated.type === 'next') continue;
       return evaluated.outcome;
     }
-    return undefined;
+    return toProceed(mergedPatch);
   };
 
   const notifyToolCreated = (tool: ToolRecord, viewId: string): void => {
@@ -812,7 +818,7 @@ export function bootstrapFramework(
     }
     dispatching = true;
     try {
-      return dispatchChain(kind, event, viewId, viewUrl, 0, 0);
+      return dispatchChain(kind, event, {}, viewId, viewUrl, 0, 0);
     } finally {
       dispatching = false;
     }
@@ -1220,6 +1226,7 @@ export function bootstrapFramework(
           value,
           InterceptKind.JsbCallback,
           state.event,
+          state.mergedPatch,
           dummyEntry,
           state.event
         );
@@ -1247,6 +1254,7 @@ export function bootstrapFramework(
             resumed = dispatchChain(
               InterceptKind.JsbCallback,
               state.event,
+              state.mergedPatch,
               state.viewId,
               state.viewUrl,
               state.handlerId,
