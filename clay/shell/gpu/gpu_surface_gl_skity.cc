@@ -141,6 +141,7 @@ skity::Matrix GPUSurfaceGLSkity::GetRootTransformation() const {
 // |Surface|
 std::unique_ptr<SurfaceFrame> GPUSurfaceGLSkity::AcquireFrame(
     const skity::Vec2& size) {
+  pending_release_fence_ = false;
   if (!IsValid()) {
     FML_LOG(ERROR) << "OpenGL surface was invalid.";
     return nullptr;
@@ -260,6 +261,8 @@ std::shared_ptr<skity::GPUSurface> GPUSurfaceGLSkity::AcquireRenderSurface(
                             static_cast<uint32_t>(size.y)};
   const GLFBOInfo fbo_info = delegate_->GLContextFBO(frame_info);
   if (fbo_info.fbo_id < 0) {
+    pending_release_fence_ = fbo_info.pending_release_fence;
+    if (pending_release_fence_) return nullptr;
     FML_LOG(ERROR) << "Invalid FBO id: " << fbo_info.fbo_id;
     return nullptr;
   }

@@ -2,6 +2,8 @@
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
+#include <unistd.h>
+
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
@@ -12,19 +14,13 @@
 #include "clay/gfx/shared_image/shared_image_backing.h"
 #include "clay/gfx/shared_image/shared_image_sink.h"
 #include "clay/gfx/shared_image/shared_image_sink_accessor.h"
-class TestBacking final : public clay::SharedImageBacking {
+#include "clay/gfx/shared_image/tests/managed_slot_tests.h"
+
+class TestBacking final : public clay::testing::SlotBacking {
  public:
-  TestBacking() : SharedImageBacking(PixelFormat::kNative8888, {1, 1}) {}
-  BackingType GetType() const override { return BackingType::kMocking; }
-  clay::GraphicsMemoryHandle GetGFXHandle() const override { return nullptr; }
-  fml::RefPtr<clay::SharedImageRepresentation> CreateRepresentation(
-      const ClaySharedImageRepresentationConfig*) override {
-    return nullptr;
-  }
-  fml::RefPtr<clay::SkityImageRepresentation> CreateSkityRepresentation(clay::GrContext*) override {
-    return nullptr;
-  }
+  TestBacking() : clay::testing::SlotBacking({1, 1}, nullptr, PixelFormat::kNative8888) {}
 };
+
 class FailedFence final : public clay::FenceSync {
  public:
   bool ClientWait() override { return false; }
@@ -171,14 +167,35 @@ void TestFailedWriteRelease(bool destroy_accessor) {
   CheckReturnedFailure(returned.get(), identity);
 }
 
+auto MetalFactory(id<MTLDevice> device, id<MTLCommandQueue> queue) {
+  return [device, queue](auto backing) {
+    return fml::MakeRefCounted<clay::MTLImageRepresentation>(device, queue, backing);
+  };
+}
+
+void TestQueueReplacement() {
+  auto sink = MakeSink(clay::SharedImageSink::kSingleBuffer);
+  id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+  id<MTLCommandQueue> queue = [device newCommandQueue];
+  clay::SharedImageSinkAccessor writer(sink, MetalFactory(device, queue));
+  auto [before, age] = writer.AcquireBack({1, 1});
+  FENCE_CHECK(before);
+  clay::FenceSync::MarkMetalQueueLost((__bridge void*)queue);
+  FENCE_CHECK(!writer.SwapBack() && !sink->UpdateFront(nullptr));
+  auto [failed, unused, status] = writer.TryAcquireBack({1, 1});
+  FENCE_CHECK(!failed && status == clay::SharedImageSink::AcquireBackStatus::kFenceFailed);
+  clay::SharedImageSinkAccessor next(sink, MetalFactory(device, [device newCommandQueue]));
+  auto [after, new_age] = next.AcquireBack({1, 1});
+  FENCE_CHECK(after && after->GetBacking() != before->GetBacking() && new_age == 0);
+  FENCE_CHECK(next.SwapBack() && sink->UpdateFront(nullptr));
+  std::puts("PASS lost Metal queue cannot publish, fresh queue resumes on fresh storage");
+}
+
 void TestSuccessfulHandoff() {
   id<MTLDevice> device = MTLCreateSystemDefaultDevice();
   id<MTLCommandQueue> queue = [device newCommandQueue];
   FENCE_CHECK(device && queue);
-  auto factory = [device, queue](fml::RefPtr<clay::SharedImageBacking> backing)
-      -> fml::RefPtr<clay::SharedImageRepresentation> {
-    return fml::MakeRefCounted<clay::MTLImageRepresentation>(device, queue, backing);
-  };
+  auto factory = MetalFactory(device, queue);
   auto sink = MakeSink(clay::SharedImageSink::kSingleBuffer);
   clay::SharedImageSinkAccessor writer(sink, factory);
   clay::SharedImageSinkAccessor reader(sink, factory);
@@ -198,6 +215,66 @@ void TestSuccessfulHandoff() {
     FENCE_CHECK(fence && fence->ClientWait());
     returned->SetFenceSync(std::move(fence));
   }
+}
+
+auto PublishFirstFrame(const fml::RefPtr<clay::SharedImageSinkManaged>& sink) {
+  auto [backing, age] = sink->AcquireBack({1, 1});
+  FENCE_CHECK(backing);
+  clay::testing::SlotProbe{sink.get()}.Publish();
+  return backing;
+}
+
+void TestReverseHandoff(bool advance) {
+  auto sink = MakeSink(advance ? clay::SharedImageSink::kDoubleBuffer
+                               : clay::SharedImageSink::kSingleBuffer);
+  clay::testing::SlotProbe probe{sink.get(), {1, 1}};
+  auto first = PublishFirstFrame(sink);
+  if (advance) {
+    auto [second, second_age] = sink->AcquireBack({1, 1});
+    FENCE_CHECK(second && second != first && sink->SwapBack(nullptr));
+  }
+
+  id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+  id<MTLCommandQueue> reader = [device newCommandQueue], writer = [device newCommandQueue];
+  id<MTLSharedEvent> gate = [device newSharedEvent], event = [device newSharedEvent];
+  id<MTLCommandBuffer> reads = [reader commandBuffer];
+  [reads encodeWaitForEvent:gate value:1];
+  [reads encodeSignalEvent:event value:9];
+  [reads commit];
+  ClayFenceSyncImportInfo input{sizeof(input), kClayFenceSyncImportMetalSharedEvent};
+  input.metal_shared_event = (__bridge void*)event;
+  input.metal_command_buffer = advance ? (__bridge void*)reads : nullptr;
+  input.metal_event_value = 9;
+  ClayFenceSyncRef fence = nullptr;
+  FENCE_CHECK(ClayFenceSyncImport(&input, &fence) == kClayFenceSyncSuccess);
+  if (advance) {
+    FENCE_CHECK(ClaySharedImageSinkUpdateFront(probe.ref(), fence, nullptr));
+  } else {
+    ClaySharedImageSinkReleaseFront(probe.ref(), fence);
+  }
+  FENCE_CHECK(!ClaySharedImageSinkTryAcquireBack(probe.ref(), &probe.size, nullptr, nullptr));
+  if (advance) {
+    id<MTLCommandBuffer> writes = [writer commandBuffer];
+    ClayFenceSyncWaitContext context{sizeof(context), kClayFenceSyncWaitMetalCommandBuffer,
+                                     (__bridge void*)writes};
+    FENCE_CHECK(probe.Acquire(nullptr, &context) == kClaySharedImageAcquireOrdered);
+    FENCE_CHECK(probe.image == reinterpret_cast<ClaySharedImageRef>(first.get()));
+    [writes commit];
+    FENCE_CHECK(event.signaledValue == 0 && writes.status != MTLCommandBufferStatusCompleted);
+    gate.signaledValue = 1;
+    [writes waitUntilCompleted];
+    FENCE_CHECK(writes.status == MTLCommandBufferStatusCompleted && event.signaledValue == 9);
+  } else {
+    clay::SharedImageSinkAccessor accessor(sink, MetalFactory(device, writer));
+    auto [repr, back_age] = accessor.AcquireBack({1, 1});
+    FENCE_CHECK(repr && repr->GetBacking() == first.get());
+    FENCE_CHECK(repr->EndWrite() && event.signaledValue == 0);
+    auto done = repr->ProduceFence();
+    FENCE_CHECK(done && done->Poll() == clay::FenceSync::PollResult::kPending);
+    gate.signaledValue = 1;
+    FENCE_CHECK(done->ClientWait() && event.signaledValue == 9);
+  }
+  std::puts("PASS reverse Metal handoff through managed sink");
 }
 
 void TestDetachedSwapBack(bool recreate_accessor) {
@@ -246,6 +323,103 @@ void TestDetachedSwapBack(bool recreate_accessor) {
   CheckReturnedFailure(backing.get(), identity);
   std::puts(
       "PASS detached swap: rejection, null retry, accessor retention/recreation and reattach");
+}
+
+void TestExternalWaitRetry() {
+  int attempts = 0;
+  auto sink = MakeSink(clay::SharedImageSink::kSingleBuffer);
+  auto ref = reinterpret_cast<ClaySharedImageSinkRef>(sink.get());
+  auto backing = PublishFirstFrame(sink);
+  auto fence = ClayCreateExternalFenceSyncWithStatus(
+      [](void* data, uint64_t timeout) {
+        FENCE_CHECK(timeout == 0);
+        return ++*static_cast<int*>(data) == 2 ? kClayFenceSyncSignaled : kClayFenceSyncPending;
+      },
+      nullptr, &attempts);
+  ClaySharedImageSinkReleaseFront(ref, fence);
+  const ClaySize size{1, 1};
+  ClaySharedImageRef output = nullptr;
+  FENCE_CHECK(!ClaySharedImageSinkTryAcquireBack(ref, &size, &output, nullptr));
+  FENCE_CHECK(!output && attempts == 1);
+  FENCE_CHECK(ClaySharedImageSinkTryAcquireBack(ref, &size, &output, nullptr));
+  FENCE_CHECK(output == reinterpret_cast<ClaySharedImageRef>(backing.get()) && attempts == 2);
+  std::puts("PASS pending external wait preserves the slot for retry");
+}
+
+void TestRetireFailedSlot(bool use_accessor) {
+  int calls = 0;
+  auto sink = MakeSink(clay::SharedImageSink::kSingleBuffer);
+  clay::testing::SlotProbe probe{sink.get(), {1, 1}};
+  auto backing = PublishFirstFrame(sink);
+  auto fence = ClayCreateExternalFenceSyncWithStatus(
+      [](void* data, uint64_t timeout) {
+        FENCE_CHECK(!timeout);
+        ++*static_cast<int*>(data);
+        return kClayFenceSyncFailed;
+      },
+      nullptr, &calls);
+  ClaySharedImageSinkReleaseFront(probe.ref(), fence);
+  sink->ClearBackFences();
+  uint32_t output_age = 42;
+  if (use_accessor) {
+    clay::SharedImageSinkAccessor writer(sink, MakeRepresentation);
+    auto [repr, writer_age, status] = writer.TryAcquireBack({1, 1});
+    FENCE_CHECK(!repr && status == clay::SharedImageSink::AcquireBackStatus::kFenceFailed);
+    FENCE_CHECK(!writer.SwapBack());
+  } else {
+    FENCE_CHECK(probe.Acquire(&output_age) == kClaySharedImageAcquireFailed);
+  }
+  FENCE_CHECK(!probe.image && output_age == 42 && calls == 1);
+  FENCE_CHECK(!sink->SwapBack(nullptr));
+  FENCE_CHECK(probe.Acquire(&output_age) == kClaySharedImageAcquireReady);
+  FENCE_CHECK(probe.image && probe.image != reinterpret_cast<ClaySharedImageRef>(backing.get()));
+  FENCE_CHECK(output_age == 0 && calls == 1);
+  std::puts("PASS permanent failure retires storage and resets buffer age");
+}
+
+void TestRetirementLimits() {
+  bool can_allocate = true;
+  auto sink = fml::MakeRefCounted<clay::SharedImageSinkManaged>(
+      clay::SharedImageSink::kSingleBuffer,
+      [&](skity::Vec2, auto) -> fml::RefPtr<clay::SharedImageBacking> {
+        if (!can_allocate) return nullptr;
+        return fml::MakeRefCounted<TestBacking>();
+      });
+  clay::testing::SlotProbe probe{sink.get(), {1, 1}};
+  FENCE_CHECK(probe.Acquire() == kClaySharedImageAcquireDetached);
+  sink->SetFrameAvailableCallback([] {});
+  FENCE_CHECK(probe.Acquire() == kClaySharedImageAcquireReady);
+  for (int i = 0; i < 5; ++i) {
+    auto previous = probe.image;
+    probe.FailRead();
+    FENCE_CHECK(probe.Acquire() == kClaySharedImageAcquireFailed);
+    can_allocate = false;
+    FENCE_CHECK(probe.Acquire() == kClaySharedImageAcquireFailed && previous == probe.image);
+    can_allocate = true;
+    if (i < 4) {
+      FENCE_CHECK(probe.Acquire() == kClaySharedImageAcquireReady && previous != probe.image);
+    } else {
+      FENCE_CHECK(probe.Acquire() == kClaySharedImageAcquireFailed && previous == probe.image);
+    }
+  }
+  std::puts("PASS detached sink, failed allocation retry and bounded retirement");
+}
+
+void TestSkipPendingSlot() {
+  auto sink = MakeSink(clay::SharedImageSink::kDoubleBuffer);
+  clay::testing::SlotProbe probe{sink.get(), {1, 1}};
+  auto [a, age_a] = sink->AcquireBack({1, 1});
+  FENCE_CHECK(a && sink->SwapBack(nullptr));
+  auto [b, age_b] = sink->AcquireBack({1, 1});
+  FENCE_CHECK(b && sink->SwapBack(nullptr));
+  FENCE_CHECK(ClaySharedImageSinkUpdateFront(probe.ref(), nullptr, nullptr));
+  auto pending = ClayCreateExternalFenceSyncWithStatus(
+      [](void*, uint64_t) { return kClayFenceSyncPending; }, nullptr, nullptr);
+  FENCE_CHECK(ClaySharedImageSinkUpdateFront(probe.ref(), pending, nullptr));
+  ClaySharedImageSinkReleaseFront(probe.ref(), nullptr);
+  FENCE_CHECK(probe.Acquire() == kClaySharedImageAcquireReady);
+  FENCE_CHECK(probe.image == reinterpret_cast<ClaySharedImageRef>(b.get()) && a->HasReverseFence());
+  std::puts("PASS double buffering skips pending storage");
 }
 
 void TestRawAcquisitionFailure() {
@@ -305,7 +479,15 @@ void TestFrontRepresentationFailure(clay::SharedImageSink::UpdateFrontMode mode)
 }
 
 int main() {
+  alarm(30);
+  clay::testing::TestUnmanagedAcquisition();
+  clay::testing::TestManagedSlots();
   @autoreleasepool {
+    TestExternalWaitRetry();
+    TestRetireFailedSlot(false);
+    TestRetireFailedSlot(true);
+    TestSkipPendingSlot();
+    TestRetirementLimits();
     TestRawAcquisitionFailure();
     TestFrontRepresentationFailure(clay::SharedImageSink::UpdateFrontMode::kLatest);
     TestFrontRepresentationFailure(clay::SharedImageSink::UpdateFrontMode::kSequence);
@@ -315,7 +497,10 @@ int main() {
     TestFailedReadAdvance();
     TestFailedWriteRelease(false);
     TestFailedWriteRelease(true);
+    TestQueueReplacement();
     TestSuccessfulHandoff();
+    TestReverseHandoff(false);
+    TestReverseHandoff(true);
     TestDetachedSwapBack(false);
     TestDetachedSwapBack(true);
     std::puts("PASS actual Metal accessor: failed read/write returns slots, "

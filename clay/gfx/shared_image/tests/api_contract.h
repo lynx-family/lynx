@@ -112,6 +112,33 @@ static inline bool testFencePublicContract() {
                  kClayFenceSyncUnsupported);
   ClayDestroyFenceSync(external);
   FENCE_EXPECT(callbacks == 0);
+  auto cleanup = [](void* value) { ++*static_cast<int*>(value); };
+  FENCE_EXPECT(
+      !ClayCreateExternalFenceSyncWithStatus(nullptr, cleanup, &callbacks));
+  external = ClayCreateExternalFenceSyncWithStatus(
+      [](void* value, uint64_t timeout) {
+        if (timeout != UINT64_MAX) return kClayFenceSyncFailed;
+        return ++*static_cast<int*>(value) == 2 ? kClayFenceSyncSignaled
+                                                : kClayFenceSyncPending;
+      },
+      cleanup, &callbacks);
+  FENCE_EXPECT(external && !testFenceServerWait(external));
+  FENCE_EXPECT(testFencePoll(external) == kClayFenceSyncUnsupported);
+  FENCE_EXPECT(callbacks == 0 && !ClayFenceSyncClientWait(external));
+  FENCE_EXPECT(ClayFenceSyncClientWait(external));
+  ClayDestroyFenceSync(external);
+  FENCE_EXPECT(callbacks == 3);
+  ClayFenceSyncImportInfo input{};
+  input.struct_size = sizeof(size_t) - 1;
+  ClayFenceSyncRef result = reinterpret_cast<ClayFenceSyncRef>(1);
+  FENCE_EXPECT(ClayFenceSyncImport(&input, &result) == kClayFenceSyncFailed);
+  FENCE_EXPECT(!result);
+  input.struct_size = sizeof(input);
+  input.type = static_cast<ClayFenceSyncImportType>(0x7fff);
+  FENCE_EXPECT(ClayFenceSyncImport(&input, &result) ==
+               kClayFenceSyncUnsupported);
+  FENCE_EXPECT(!result);
+  FENCE_EXPECT(ClayFenceSyncImport(&input, nullptr) == kClayFenceSyncFailed);
 #undef FENCE_EXPECT
   return true;
 }

@@ -4,10 +4,11 @@
 
 #include "clay/gfx/shared_image/shared_image_sink_accessor.h"
 
+#include <algorithm>
+#include <chrono>
 #include <memory>
 #include <utility>
 
-#include "clay/fml/logging.h"
 #include "clay/gfx/shared_image/fence_sync.h"
 #include "clay/gfx/shared_image/shared_image_backing.h"
 #include "clay/gfx/shared_image/shared_image_representation.h"
@@ -19,6 +20,14 @@ SharedImageSinkAccessor::SharedImageSinkAccessor(
     fml::RefPtr<SharedImageSink> sink,
     const RepresentationFactory& repr_factory)
     : sink_(std::move(sink)), repr_factory_(repr_factory) {}
+
+// Standard backings need only a copy of the configuration. Avoid allocating
+// and cloning a type-erased factory for each platform call site.
+SharedImageSinkAccessor::SharedImageSinkAccessor(
+    fml::RefPtr<SharedImageSink> sink,
+    const ClaySharedImageRepresentationConfig& config)
+    : sink_(std::move(sink)),
+      config_(std::make_unique<ClaySharedImageRepresentationConfig>(config)) {}
 
 SharedImageSinkAccessor::~SharedImageSinkAccessor() {
   repr_texture_manager_ = nullptr;
@@ -42,23 +51,22 @@ fml::RefPtr<SharedImageRepresentation> SharedImageSinkAccessor::UpdateFront() {
   }
 }
 
-fml::RefPtr<SharedImageRepresentation>
-SharedImageSinkAccessor::UpdateFrontSequence() {
+std::unique_ptr<FenceSync> SharedImageSinkAccessor::FinishRead() {
   std::unique_ptr<FenceSync> front_fence;
   if (front_repr_) {
     if (!front_repr_->EndRead()) {
-      FML_LOG(ERROR) << "Failed to end read";
+      LogSharedImageError("Failed to end read");
     }
     // Return the slot even after failed access, preserving its failure fence.
     front_fence = front_repr_->ProduceFence();
     front_repr_ = nullptr;
   }
-  fml::RefPtr<SharedImageBacking> backing =
-      sink_->UpdateFront(std::move(front_fence));
-  if (!backing) {
-    return nullptr;
-  }
-  front_repr_ = GetRepresentation(backing.get());
+  return front_fence;
+}
+
+fml::RefPtr<SharedImageRepresentation> SharedImageSinkAccessor::BindFront(
+    SharedImageBacking* backing) {
+  front_repr_ = GetRepresentation(backing);
   if (!front_repr_) {
     // No read was started. Return the slot with its original dependency so
     // allocation failure cannot strand a single-buffer producer or lose sync.
@@ -67,6 +75,12 @@ SharedImageSinkAccessor::UpdateFrontSequence() {
   }
   front_repr_->ConsumeFence(backing->GetFenceSync());
   return front_repr_;
+}
+
+fml::RefPtr<SharedImageRepresentation>
+SharedImageSinkAccessor::UpdateFrontSequence() {
+  auto backing = sink_->UpdateFront(FinishRead());
+  return backing ? BindFront(backing.get()) : nullptr;
 }
 
 fml::RefPtr<SharedImageRepresentation>
@@ -90,73 +104,114 @@ SharedImageSinkAccessor::UpdateFrontToLatest() {
     return front_repr_;
   }
   if (front_repr_ && !front_repr_->EndRead()) {
-    FML_LOG(ERROR) << "Failed to end read";
+    LogSharedImageError("Failed to end read");
   }
-  front_repr_ = GetRepresentation(backing.get());
-  if (!front_repr_) {
-    // No read was started. Return the slot with its original dependency so
-    // allocation failure cannot strand a single-buffer producer or lose sync.
-    sink_->ReleaseFront(backing->GetFenceSync());
-    return nullptr;
-  }
-  front_repr_->ConsumeFence(backing->GetFenceSync());
-  return front_repr_;
+  return BindFront(backing.get());
 }
 
 void SharedImageSinkAccessor::ReleaseFront() {
-  std::unique_ptr<FenceSync> front_fence;
-  if (front_repr_) {
-    if (!front_repr_->EndRead()) {
-      FML_LOG(ERROR) << "Failed to end read";
-    }
-    front_fence = front_repr_->ProduceFence();
-    front_repr_ = nullptr;
-  }
-  sink_->ReleaseFront(std::move(front_fence));
+  sink_->ReleaseFront(FinishRead());
 }
 
 std::tuple<fml::RefPtr<SharedImageRepresentation>, uint32_t>
-SharedImageSinkAccessor::AcquireBack(const skity::Vec2& size) {
-  auto [backing, buffer_age] = sink_->AcquireBack(size);
-  if (!backing) {
-    return std::make_tuple(nullptr, 0);
-  }
-  back_repr_ = GetRepresentation(backing.get());
-  if (!back_repr_) {
-    return std::make_tuple(nullptr, 0);
-  }
-  back_repr_->ConsumeFence(backing->GetFenceSync());
-  return std::make_tuple(back_repr_, buffer_age);
+SharedImageSinkAccessor::AcquireBack(
+    const skity::Vec2& size, SharedImageSink::AcquireBackStatus* out_status) {
+  auto [repr, age, status] = AcquireForWrite(size, AcquireMode::kBlocking);
+  if (out_status) *out_status = status;
+  return {repr, age};
 }
 
 std::tuple<fml::RefPtr<SharedImageRepresentation>, uint32_t>
 SharedImageSinkAccessor::AcquireBackForced(
     const skity::Vec2& size, SharedImageSink::AcquireBackStatus* status) {
-  auto [backing, buffer_age] = sink_->AcquireBackForced(size, {}, status);
-  if (!backing) {
-    return std::make_tuple(nullptr, 0);
-  }
-  back_repr_ = GetRepresentation(backing.get());
-  if (!back_repr_) {
-    return std::make_tuple(nullptr, 0);
-  }
-  back_repr_->ConsumeFence(backing->GetFenceSync());
-  return std::make_tuple(back_repr_, buffer_age);
+  auto [repr, age, result] = AcquireForWrite(size, AcquireMode::kForced);
+  if (status) *status = result;
+  return {repr, age};
 }
 
 std::tuple<fml::RefPtr<SharedImageRepresentation>, uint32_t,
            SharedImageSink::AcquireBackStatus>
 SharedImageSinkAccessor::TryAcquireBack(const skity::Vec2& size) {
-  auto [backing, buffer_age, status] = sink_->TryAcquireBack(size);
-  if (!backing) {
-    return std::make_tuple(nullptr, 0, status);
+  return AcquireForWrite(size, AcquireMode::kTry);
+}
+
+std::tuple<fml::RefPtr<SharedImageRepresentation>, uint32_t,
+           SharedImageSink::AcquireBackStatus>
+SharedImageSinkAccessor::AcquireForWrite(const skity::Vec2& size,
+                                         AcquireMode mode) {
+  using Status = SharedImageSink::AcquireBackStatus;
+  using Poll = FenceSync::PollResult;
+  using Clock = std::chrono::steady_clock;
+  const auto deadline = mode == AcquireMode::kBlocking
+                            ? Clock::now() + std::chrono::milliseconds(500)
+                            : Clock::time_point{};
+  const auto attempts = std::max(1u, sink_->Capacity());
+  for (uint32_t i = 0; i < attempts; ++i) {
+    auto [backing, age, status] = sink_->AcquireInternal(size, {}, mode);
+    if (!backing) return {nullptr, 0, status};
+    // A consumer can keep sampling the old front across multiple frames.
+    // Poll its lease before creating or evicting any GPU representation.
+    auto fence = backing->GetFenceSync();
+    const bool reverse = fence && fence->IsReverse() && sink_->IsManaged();
+    const bool external =
+        reverse && fence->GetType() == FenceSync::Type::kClientWaitOnly;
+    const bool native = reverse && !external;
+    auto state = Poll::kSignaled;
+    if (external) {
+      using std::chrono::nanoseconds;
+      auto remaining = Clock::duration::zero();
+      if (mode == AcquireMode::kBlocking) {
+        remaining = std::max(remaining, deadline - Clock::now());
+      }
+      state = fence->CheckAccess(
+          std::chrono::duration_cast<nanoseconds>(remaining).count());
+      if (state == Poll::kSignaled && sink_->IsAttached()) fence.reset();
+    }
+    fml::RefPtr<SharedImageRepresentation> repr;
+    if (!external || !fence) {
+      repr = GetRepresentation(backing.get());
+      if (!repr || repr->IsContextLost()) {
+        if (fence) backing->SetFenceSync(std::move(fence));
+        sink_->DeferBack(backing.get(), false);
+        return {nullptr, 0, repr ? Status::kFenceFailed : Status::kUnkown};
+      }
+      if (native) state = fence->CheckAccess(0);
+      if (!native || (sink_->IsAttached() && state != Poll::kFailed)) {
+        repr->ConsumeFence(std::move(fence));
+      }
+    }
+    if (fence) backing->SetFenceSync(std::move(fence));
+    if (!repr || (native && backing->HasReverseFence())) {
+      // A native wait that failed to submit restores its dependency. Evict
+      // only that representation. A pending lease never touches the cache.
+      if (repr) {
+        auto prev = image_repr_cache_.before_begin();
+        for (const auto& entry : image_repr_cache_) {
+          if (entry == repr) {
+            image_repr_cache_.erase_after(prev);
+            break;
+          }
+          ++prev;
+        }
+        back_repr_ = nullptr;
+      }
+      const bool failed = state == Poll::kFailed;
+      const bool another = sink_->DeferBack(backing.get(), failed, i + 1);
+      if (!sink_->IsAttached()) return {nullptr, 0, Status::kDetached};
+      if (failed || (repr && repr->IsContextLost())) {
+        return {nullptr, 0, Status::kFenceFailed};
+      }
+      if (!another) break;
+      continue;
+    }
+    if (repr->IsContextLost()) {
+      sink_->DeferBack(backing.get(), true);
+      return {nullptr, 0, Status::kFenceFailed};
+    }
+    back_repr_ = std::move(repr);
+    return {back_repr_, age, Status::kSuccess};
   }
-  back_repr_ = GetRepresentation(backing.get());
-  if (!back_repr_) {
-    return std::make_tuple(nullptr, 0, status);
-  }
-  back_repr_->ConsumeFence(backing->GetFenceSync());
-  return std::make_tuple(back_repr_, buffer_age, status);
+  return {nullptr, 0, Status::kFencePending};
 }
 
 bool SharedImageSinkAccessor::SwapBack() {
@@ -164,11 +219,18 @@ bool SharedImageSinkAccessor::SwapBack() {
     return false;
   }
   const bool write_succeeded = back_repr_->EndWrite();
+  auto fence = back_repr_->ProduceFence();
+  if (back_repr_->IsContextLost() && sink_->IsManaged()) {
+    if (fence) back_repr_->GetBacking()->SetFenceSync(std::move(fence));
+    sink_->DeferBack(back_repr_->GetBacking(), true);
+    back_repr_ = nullptr;
+    return false;
+  }
   if (!write_succeeded) {
-    FML_LOG(ERROR) << "Failed to end write";
+    LogSharedImageError("Failed to end write");
   }
   // Return the slot even after failed access, passing on the failed dependency.
-  const bool swapped = sink_->SwapBack(back_repr_->ProduceFence());
+  const bool swapped = sink_->SwapBack(std::move(fence));
   if (swapped) {
     back_repr_ = nullptr;
   }
@@ -179,16 +241,23 @@ bool SharedImageSinkAccessor::SwapBack() {
 
 fml::RefPtr<SharedImageRepresentation>
 SharedImageSinkAccessor::GetRepresentation(SharedImageBacking* backing) {
-  for (auto& [cached_backing, cached_repr] : image_repr_cache_) {
-    if (cached_backing == backing) {
-      return cached_repr;
-    }
+  // New entries go at the head. Track the predecessor of the oldest
+  // entry during lookup so eviction needs no second traversal.
+  auto prev = image_repr_cache_.before_begin();
+  auto oldest_prev = prev;
+  size_t count = 0;
+  for (auto it = image_repr_cache_.begin(); it != image_repr_cache_.end();
+       ++it) {
+    if ((*it)->GetBacking() == backing) return *it;
+    oldest_prev = prev;
+    prev = it;
+    ++count;
   }
-  if (image_repr_cache_.size() >= sink_->Capacity() && sink_->Capacity() > 0) {
-    image_repr_cache_.pop_front();
-  }
+  const auto capacity = sink_->Capacity();
+  if (capacity && count >= capacity) image_repr_cache_.erase_after(oldest_prev);
   fml::RefPtr<SharedImageRepresentation> repr =
-      repr_factory_(fml::Ref(backing));
+      config_ ? backing->CreateRepresentation(config_.get())
+              : repr_factory_(fml::Ref(backing));
   if (!repr) {
     return nullptr;
   }
@@ -199,7 +268,7 @@ SharedImageSinkAccessor::GetRepresentation(SharedImageBacking* backing) {
   repr->SetTextureManager(repr_texture_manager_);
 
   if (sink_->Capacity() > 0) {
-    image_repr_cache_.emplace_back(backing, repr);
+    image_repr_cache_.push_front(repr);
   }
   return repr;
 }
