@@ -39,6 +39,7 @@ import com.lynx.tasm.behavior.StylesDiffMap;
 import com.lynx.tasm.behavior.ui.LynxBaseUI;
 import com.lynx.tasm.behavior.ui.LynxUI;
 import com.lynx.tasm.behavior.ui.UIShadowProxy;
+import com.lynx.tasm.behavior.ui.utils.Transform2D;
 import com.lynx.tasm.behavior.ui.utils.TransformProps;
 import com.lynx.tasm.behavior.ui.utils.TransformRaw;
 import com.lynx.tasm.event.LynxCustomEvent;
@@ -54,6 +55,7 @@ public class TransitionAnimationManager {
   private int mLatestWidth = 0;
   private int mLatestHeight = 0;
 
+  private Transform2D mCurrentTransform;
   private boolean mHasVisibilityTransition;
   private boolean mHasAlphaTransition;
   private final LynxBaseUI mDelegateUI;
@@ -239,6 +241,39 @@ public class TransitionAnimationManager {
         }
         final LynxUI lynxUI = (LynxUI) transitionUI;
         List<TransformRaw> rawTransforms = (List<TransformRaw>) value;
+        ValueAnimator animator = new ValueAnimator();
+        animator.setDuration(info.getDuration());
+        animator.setInterpolator(InterpolatorFactory.getInterpolator(info));
+        animator.setStartDelay(info.getDelay());
+        animator.addListener(new TransitionListener(lynxUI, property) {
+          @Override
+          public void onAnimationEnd(Animator animation) {
+            super.onAnimationEnd(animation);
+            mRunningAnimators.remove(property);
+            mCurrentTransform = null;
+          }
+        });
+        if (lynxUI.getBackgroundManager().isTransformOrderEnabled()) {
+          // Each animator owns its result, so a replacement can keep the last sample.
+          Transform2D from = mCurrentTransform != null
+              ? mCurrentTransform
+              : Transform2D.read(
+                  lynxUI.getAppliedTransform(), lynxUI.getLastSize().x, lynxUI.getLastSize().y);
+          Transform2D to =
+              Transform2D.read(rawTransforms, lynxUI.getLatestWidth(), lynxUI.getLatestHeight());
+          if (from != null && to != null) {
+            animator.setObjectValues(from, to);
+            animator.setEvaluator(new Transform2D.Evaluator());
+            animator.addUpdateListener(animation -> {
+              mCurrentTransform = (Transform2D) animation.getAnimatedValue();
+              lynxUI.getBackgroundManager().applyAnimatedTransform(mCurrentTransform);
+              if (lynxUI.getParent() instanceof UIShadowProxy)
+                ((UIShadowProxy) lynxUI.getParent()).notifyAnimating();
+            });
+            mIdleAnimators.put(property, animator);
+            break;
+          }
+        }
         final TransformProps transformProps = TransformProps.processTransform(rawTransforms,
             lynxUI.getLynxContext().getUIBody().getFontSize(), lynxUI.getFontSize(),
             lynxUI.getLynxContext().getUIBody().getLatestWidth(),
@@ -263,15 +298,11 @@ public class TransitionAnimationManager {
         final float rawScaleX = lynxUI.getView().getScaleX();
         final float rawScaleY = lynxUI.getView().getScaleY();
 
-        ValueAnimator animator = ValueAnimator.ofInt(0);
-        mIdleAnimators.put(AnimationConstant.PROP_TRANSFORM, animator);
-        animator.setDuration(info.getDuration());
-        animator.setInterpolator(InterpolatorFactory.getInterpolator(info));
-        animator.setStartDelay(info.getDelay());
-        animator.addListener(new TransitionListener(lynxUI, property) {
+        animator.setIntValues(0);
+        mIdleAnimators.put(property, animator);
+        animator.addListener(new AnimatorListenerAdapter() {
           @Override
           public void onAnimationEnd(Animator animation) {
-            super.onAnimationEnd(animation);
             lynxUI.getView().setTranslationX(transformProps.getTranslationX());
             lynxUI.getView().setTranslationY(transformProps.getTranslationY());
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
@@ -285,7 +316,6 @@ public class TransitionAnimationManager {
             lynxUI.getView().setRotationY(transformProps.getRotationY());
             lynxUI.getView().setScaleX(transformProps.getScaleX());
             lynxUI.getView().setScaleY(transformProps.getScaleY());
-            mRunningAnimators.remove(AnimationConstant.PROP_TRANSFORM);
           }
         });
         animator.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {

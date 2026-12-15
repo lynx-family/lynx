@@ -126,6 +126,15 @@ public abstract class LynxUI<T extends View> extends LynxBaseUI implements IProc
 
   protected float mAlpha = 1.0f;
 
+  private List<TransformRaw> mAppliedTransform;
+
+  /** @cond */
+  public List<TransformRaw> getAppliedTransform() {
+    return mAppliedTransform;
+  }
+  // cspell:ignore endcond
+  /** @endcond */
+
   private boolean shouldDoTransformTransition() {
     return !mIsFirstAnimatedReady && hasTransformChanged && null != mTransitionAnimator
         && mTransitionAnimator.containTransition(AnimationConstant.PROP_TRANSFORM);
@@ -617,6 +626,11 @@ public abstract class LynxUI<T extends View> extends LynxBaseUI implements IProc
     if (mView == null || mView.getMatrix() == null) {
       return super.getTransformMatrix();
     }
+    if (getSkewX() != 0 && getSkewY() == 0) {
+      Matrix matrix = new Matrix(mView.getMatrix());
+      matrix.preSkew(getSkewX(), 0, mView.getPivotX(), mView.getPivotY());
+      return matrix;
+    }
     return mView.getMatrix();
   }
 
@@ -997,6 +1011,7 @@ public abstract class LynxUI<T extends View> extends LynxBaseUI implements IProc
           mOffsetHasChanged = true;
         }
       }
+      mAppliedTransform = mTransformRaw;
     }
     if (mOffsetHasChanged) {
       if (mOffsetPath != null) {

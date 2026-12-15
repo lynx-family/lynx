@@ -196,6 +196,10 @@ public class TransformProps {
     this.mTransformOriginY = transformOriginY;
   }
   float GetRawLengthValue(TransformRaw transform, int index, float parentSize) {
+    return resolveLength(transform, index, parentSize);
+  }
+
+  static float resolveLength(TransformRaw transform, int index, float parentSize) {
     float result = 0;
     if (index == 0) {
       result = transform.getPlatformLengthP0().getValue(parentSize);
@@ -296,6 +300,17 @@ public class TransformProps {
       float rootFontSize, float curFontSize, int rootWidth, int rootHeight, int width, int height) {
     TransformProps transformProps = new TransformProps();
     if (transforms == null || transforms.isEmpty()) {
+      return transformProps;
+    }
+    Transform2D frame = Transform2D.read(transforms, width, height);
+    if (frame != null) {
+      Transform2D value = new Transform2D.Evaluator().evaluate(0, frame, frame);
+      transformProps.setTranslationX(value.tx);
+      transformProps.setTranslationY(value.ty);
+      transformProps.setRotation(value.rotation);
+      transformProps.setScaleX(value.scaleX);
+      transformProps.setScaleY(value.scaleY);
+      transformProps.mTransformPropsMap.put(PropsConstants.SKEW_X, value.skewX);
       return transformProps;
     }
     Matrix4f transformMatrix3D = new Matrix4f();

@@ -26,6 +26,7 @@ import android.animation.ObjectAnimator;
 import android.animation.PropertyValuesHolder;
 import android.animation.ValueAnimator;
 import android.os.Build;
+import android.util.Property;
 import android.view.View;
 import androidx.annotation.Nullable;
 import com.lynx.react.bridge.ReadableMap;
@@ -38,6 +39,7 @@ import com.lynx.tasm.behavior.ui.LynxUI;
 import com.lynx.tasm.behavior.ui.UIShadowProxy;
 import com.lynx.tasm.behavior.ui.utils.BackgroundDrawable;
 import com.lynx.tasm.behavior.ui.utils.BackgroundManager;
+import com.lynx.tasm.behavior.ui.utils.Transform2D;
 import com.lynx.tasm.behavior.ui.utils.TransformOrigin;
 import com.lynx.tasm.behavior.ui.utils.TransformProps;
 import com.lynx.tasm.behavior.ui.utils.TransformRaw;
@@ -89,6 +91,7 @@ public class LynxKeyframeAnimator {
 
   private class KeyframeParsedData {
     public ArrayList<Keyframe> mOpaKfList = new ArrayList<>();
+    PropertyValuesHolder mTransformHolder;
     public ArrayList<Keyframe> mTranXKfList = new ArrayList<>();
     public ArrayList<Keyframe> mTranYKfList = new ArrayList<>();
     public ArrayList<Keyframe> mTranZKfList = new ArrayList<>();
@@ -580,6 +583,7 @@ public class LynxKeyframeAnimator {
     }
     KeyframeParsedData keyframeParsedData = new KeyframeParsedData();
 
+    ArrayList<Keyframe> rawFrames = new ArrayList<>();
     ReadableMapKeySetIterator it = keyframesMap.keySetIterator();
     while (it.hasNextKey()) {
       String timeStr = it.nextKey();
@@ -603,6 +607,29 @@ public class LynxKeyframeAnimator {
           saveViewOriginValue(sTransformStr, ui.getTransformRaws());
           List<TransformRaw> transforms =
               TransformRaw.toTransformRaw(currentStyle.getArray(styleName));
+          keyframeParsedData.mHasTransform = true;
+          keyframeParsedData.mHasPercentageTransform |= TransformRaw.hasPercent(transforms);
+          rawFrames.add(Keyframe.ofObject(currentMoment, transforms));
+        } else if (styleName.equals("background-color")) {
+          if (getBackgroundDrawable() == null) {
+            saveViewOriginValue(sBackgroundColorStr, ui.getBackgroundColor());
+          } else {
+            saveViewOriginValue(sColorStr, ui.getBackgroundColor());
+          }
+          calStartEnd(currentMoment, LynxAnimationPropertyType.BG_COLOR, keyframeParsedData);
+          int styleValue = currentStyle.getInt(styleName);
+          keyframeParsedData.mBColorKfList.add(Keyframe.ofInt(currentMoment, styleValue));
+        }
+      }
+    }
+
+    if (!rawFrames.isEmpty()) {
+      keyframeParsedData.mTransformHolder = transformHolder(ui, rawFrames, keyframeParsedData);
+      if (keyframeParsedData.mTransformHolder == null) {
+        // Preserve the existing property tracks for 3D and unordered transforms.
+        for (Keyframe frame : rawFrames) {
+          float currentMoment = frame.getFraction();
+          List<TransformRaw> transforms = (List<TransformRaw>) frame.getValue();
           final TransformProps transformProps = TransformProps.processTransform(transforms,
               ui.getLynxContext().getUIBody().getFontSize(), ui.getFontSize(),
               ui.getLynxContext().getUIBody().getLatestWidth(),
@@ -611,11 +638,6 @@ public class LynxKeyframeAnimator {
           if (transformProps == null) {
             return false;
           }
-          keyframeParsedData.mHasTransform = true;
-          if (TransformRaw.hasPercent(transforms)) {
-            keyframeParsedData.mHasPercentageTransform = true;
-          }
-
           calStartEnd(currentMoment, LynxAnimationPropertyType.TRANSLATE_X, keyframeParsedData);
           keyframeParsedData.mTranXKfList.add(
               Keyframe.ofFloat(currentMoment, transformProps.getTranslationX()));
@@ -650,20 +672,9 @@ public class LynxKeyframeAnimator {
           calStartEnd(currentMoment, LynxAnimationPropertyType.SCALE_Y, keyframeParsedData);
           keyframeParsedData.mScaYKfList.add(
               Keyframe.ofFloat(currentMoment, transformProps.getScaleY()));
-
-        } else if (styleName.equals("background-color")) {
-          if (getBackgroundDrawable() == null) {
-            saveViewOriginValue(sBackgroundColorStr, ui.getBackgroundColor());
-          } else {
-            saveViewOriginValue(sColorStr, ui.getBackgroundColor());
-          }
-          calStartEnd(currentMoment, LynxAnimationPropertyType.BG_COLOR, keyframeParsedData);
-          int styleValue = currentStyle.getInt(styleName);
-          keyframeParsedData.mBColorKfList.add(Keyframe.ofInt(currentMoment, styleValue));
         }
       }
     }
-
     int arraySize = 1;
     if (getBackgroundDrawable() != null) {
       arraySize = 2;
@@ -680,6 +691,52 @@ public class LynxKeyframeAnimator {
     }
     mKeyframeParsedData = keyframeParsedData;
     return true;
+  }
+
+  private PropertyValuesHolder transformHolder(
+      LynxUI ui, ArrayList<Keyframe> rawFrames, KeyframeParsedData data) {
+    if (!ui.getBackgroundManager().isTransformOrderEnabled())
+      return null;
+    int width = ui.getLatestWidth(), height = ui.getLatestHeight();
+    ArrayList<Keyframe> frames = new ArrayList<>();
+    for (Keyframe frame : rawFrames) {
+      Transform2D value = Transform2D.read((List<TransformRaw>) frame.getValue(), width, height);
+      if (value == null)
+        return null;
+      frames.add(Keyframe.ofObject(frame.getFraction(), value));
+    }
+    Collections.sort(frames, (a, b) -> Float.compare(a.getFraction(), b.getFraction()));
+    boolean start = frames.get(0).getFraction() > 0;
+    boolean end = frames.get(frames.size() - 1).getFraction() < 1;
+    if (start || end) {
+      List<TransformRaw> raw = ui.getTransformRaws();
+      Transform2D origin = Transform2D.read(raw, width, height);
+      if (origin == null)
+        return null;
+      data.mHasPercentageTransform |= TransformRaw.hasPercent(raw);
+      if (start)
+        frames.add(0, Keyframe.ofObject(0, origin));
+      if (end)
+        frames.add(Keyframe.ofObject(1, origin));
+    }
+    Transform2D first = (Transform2D) frames.get(0).getValue();
+    Property<View, Transform2D> transform =
+        new Property<View, Transform2D>(Transform2D.class, "transform") {
+          @Override
+          public Transform2D get(View view) {
+            return first;
+          }
+          @Override
+          public void set(View view, Transform2D value) {
+            LynxUI target = getUI();
+            if (target != null)
+              target.getBackgroundManager().applyAnimatedTransform(value);
+          }
+        };
+    PropertyValuesHolder holder =
+        PropertyValuesHolder.ofKeyframe(transform, frames.toArray(new Keyframe[0]));
+    holder.setEvaluator(new Transform2D.Evaluator());
+    return holder;
   }
 
   private PropertyValuesHolder[] calKfHolder(
@@ -711,6 +768,9 @@ public class LynxKeyframeAnimator {
       holderList.add(holder);
     }
 
+    if (index == 0 && keyframeParsedData.mTransformHolder != null) {
+      holderList.add(keyframeParsedData.mTransformHolder);
+    }
     if (keyframeParsedData.mTranXKfList.size() != 0 && index == 0) {
       if (!keyframeParsedData.mHasStartKeyframe.contains(LynxAnimationPropertyType.TRANSLATE_X)) {
         keyframeParsedData.mTranXKfList.add(Keyframe.ofFloat(0, view.getTranslationX()));
