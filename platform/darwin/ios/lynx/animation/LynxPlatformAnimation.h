@@ -9,6 +9,24 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+/** @cond */
+@interface LynxKeyframeParsedData ()
+@property(nonatomic, strong, nullable, direct) CAAnimationGroup* orderedTransform;
+@property(nonatomic, direct) CGSize transformSize;
+- (void)mergeKeyframes:(LynxKeyframeParsedData*)data __attribute__((objc_direct));
+@end
+
+@interface LynxKeyframeAnimator ()
++ (nullable LynxKeyframeParsedData*)buildParsedTransformKeyframes:
+                                        (NSArray<NSArray<LynxTransformRaw*>*>*)keyframes
+                                                            times:(NSArray<NSNumber*>*)times
+                                                               ui:(LynxUI*)ui
+                                                       caDuration:(double)duration
+                                                          reverse:(BOOL)reverse;
+@end
+// cspell:ignore endcond
+/** @endcond */
+
 // Internal typed construction; raw CSS arrays continue to use initWithArray:.
 @interface LynxTransformRaw (PlatformAnimation)
 - (instancetype)initWithTranslationX:(LynxPlatformLength*)x

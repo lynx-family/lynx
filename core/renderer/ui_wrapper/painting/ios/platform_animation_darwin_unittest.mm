@@ -349,14 +349,84 @@ id HasElapsedTime(NSTimeInterval elapsedTime) {
   }
 }
 
+- (CAKeyframeAnimation*)translationTrack {
+  CAAnimationGroup* group = (CAAnimationGroup*)[self animationForKeyPath:@"transform"];
+  CAKeyframeAnimation* track = (CAKeyframeAnimation*)group.animations.lastObject;
+  XCTAssertEqualObjects(track.valueFunction.name, kCAValueFunctionTranslate);
+  return track;
+}
+
+- (void)testLegacyTransformBuilderReturnsMatrixKeyframes {
+  LynxTransformRaw* scale = [LynxTransformRaw new];
+  scale.type = LynxTransformTypeScaleX;
+  scale.p0 = 2;
+  LynxKeyframeParsedData* data =
+      [LynxKeyframeAnimator buildParsedTransformKeyframes:@[ @[], @[ scale ] ]
+                                                    times:@[ @0, @1 ]
+                                                       ui:self.ui];
+  XCTAssertEqual([data.keyframeValues[@"transform"].lastObject CATransform3DValue].m11, 2);
+}
+
+- (void)testLegacyRotationUsesImplicitStart {
+  __attribute__((objc_precise_lifetime)) id context = OCMClassMock([LynxUIContext class]);
+  self.ui.context = context;
+  LynxKeyframes* keys = [LynxKeyframes new];
+  OCMStub([context keyframesDict]).andReturn(@{kAnimationName : keys});
+  LynxAnimationInfo* info = [[LynxAnimationInfo alloc] initWithName:kAnimationName];
+  info.duration = 2;
+  info.iterationCount = 1;
+  info.fillMode = kCAFillModeRemoved;
+  info.playState = LynxAnimationPlayStateRunning;
+  keys.styles =
+      @{@"1" : @{@"transform" : @[ @[ @(LynxTransformTypeRotateZ), @720, @0, @0, @0, @0, @0 ] ]}};
+  LynxKeyframeAnimator* animator = [[LynxKeyframeAnimator alloc] initWithUI:self.ui];
+  [animator apply:info];
+  CAAnimationGroup* group = (CAAnimationGroup*)[self animationForKeyPath:@"transform"];
+  CAKeyframeAnimation* rotation = (CAKeyframeAnimation*)group.animations.firstObject;
+  XCTAssertEqualObjects(rotation.keyTimes, (@[ @0, @1 ]));
+  XCTAssertEqualWithAccuracy([rotation.values.lastObject doubleValue], 4 * M_PI, 0.001);
+  [animator destroy];
+}
+
+- (void)testOrderedTracksFallBackOnlyForMismatchedIntervalAndFinishOnce {
+  gfx::TransformOperations middle, to;
+  middle.AppendRotate(gfx::TransformOperation::kRotateZ, 360);
+  middle.AppendTranslate({100.f}, {}, {});
+  to.AppendRotate(gfx::TransformOperation::kRotateZ, 720);
+  to.AppendScale(2, 2);
+  auto command = TransformCommand({}, to);
+  auto& frames = command.properties.front().keyframes;
+  auto key = gfx::TransformKeyframe::Create(lynx::fml::TimeDelta::FromMilliseconds(250));
+  key->SetResolvedValue(middle);
+  frames.insert(frames.end() - 1, std::move(key));
+  Apply(self.ui, std::move(command));
+  CAAnimationGroup* group = (id)[self animationForKeyPath:@"transform"];
+  XCTAssertEqual(group.animations.count, 4u);
+  CAKeyframeAnimation* rotation = (id)group.animations.firstObject;
+  CAKeyframeAnimation* translation = (id)group.animations[1];
+  CAKeyframeAnimation* matrix = (id)group.animations.lastObject;
+  XCTAssertEqualObjects(rotation.valueFunction.name, kCAValueFunctionRotateZ);
+  XCTAssertEqual(rotation.duration, group.duration * 0.25);
+  XCTAssertEqualObjects(translation.valueFunction.name, kCAValueFunctionTranslate);
+  XCTAssertTrue(translation.additive);
+  XCTAssertNil(matrix.valueFunction);
+  XCTAssertTrue(matrix.additive);
+  XCTAssertEqual(matrix.beginTime, group.duration * 0.25);
+  [group.delegate animationDidStart:group];
+  [group.delegate animationDidStop:group finished:YES];
+  XCTAssertNil([self animationForKeyPath:@"transform"]);
+  OCMVerify(times(1), [self.events sendAnimationEvent:self.ui
+                                            eventName:@"animationend"
+                                          eventParams:[OCMArg any]]);
+}
+
 - (void)testResizeRebuildsPercentageTransforms {
   gfx::TransformOperations operations;
   operations.AppendTranslate({25.f, gfx::LengthUnit::kPercent}, {0.f, gfx::LengthUnit::kNumber},
                              {0.f, gfx::LengthUnit::kNumber});
   Apply(self.ui, TransformCommand({}, operations));
-  CATransform3D transform =
-      [[self animationForKeyPath:@"transform"].values.lastObject CATransform3DValue];
-  XCTAssertEqualWithAccuracy(transform.m41, 25, 0.001);
+
+  XCTAssertEqualWithAccuracy([[self translationTrack].values.lastObject[0] doubleValue], 25, 0.001);
 
   self.ui.updatedFrame = CGRectMake(0, 0, 200, 100);
   auto update = TransformCommand({}, operations);
@@ -365,13 +435,11 @@ id HasElapsedTime(NSTimeInterval elapsedTime) {
   update.reuse_keyframes = true;
   update.properties.clear();
   Apply(self.ui, std::move(update));
-  transform = [[self animationForKeyPath:@"transform"].values.lastObject CATransform3DValue];
-  XCTAssertEqualWithAccuracy(transform.m41, 50, 0.001);
+  XCTAssertEqualWithAccuracy([[self translationTrack].values.lastObject[0] doubleValue], 50, 0.001);
 
   self.ui.updatedFrame = CGRectMake(0, 0, 300, 100);
   [self.ui.animationManager notifyAnimationUpdated];
-  transform = [[self animationForKeyPath:@"transform"].values.lastObject CATransform3DValue];
-  XCTAssertEqualWithAccuracy(transform.m41, 75, 0.001);
+  XCTAssertEqualWithAccuracy([[self translationTrack].values.lastObject[0] doubleValue], 75, 0.001);
 }
 
 - (void)testUIKitTranslationCommandValidatesAndRunsOnNativeView {
@@ -571,6 +639,29 @@ id HasElapsedTime(NSTimeInterval elapsedTime) {
       0.001);
   XCTAssertEqualWithAccuracy([[self animationForKeyPath:@"opacity"].values.lastObject doubleValue],
                              0.8, 0.001);
+}
+
+- (void)testRoutedScaleBeforeTranslationSurvivesResize {
+  gfx::TransformOperations from, to;
+  from.AppendScale(2, 2);
+  from.AppendTranslate({50.f, gfx::LengthUnit::kPercent}, {}, {});
+  to.AppendScale(4, 4);
+  to.AppendTranslate({25.f, gfx::LengthUnit::kPercent}, {}, {});
+  [self.ui onNodeReadyForUIOwner];
+  self.ui.updatedFrame = CGRectMake(0, 0, 200, 100);
+  ApplyTransformTransition(self.ui, from, to);
+  for (int width : {200, 300}) {
+    self.ui.updatedFrame = CGRectMake(0, 0, width, 100);
+    [self.ui onNodeReadyForUIOwner];
+    CAAnimationGroup* group = (id)[self.ui.view.layer animationForKey:@"transition-transform"];
+    CAKeyframeAnimation* scale = (id)group.animations.firstObject;
+    XCTAssertEqualObjects(scale.valueFunction.name, kCAValueFunctionScale);
+    XCTAssertEqualObjects(scale.values.firstObject, (@[ @2, @2, @1 ]));
+    CAKeyframeAnimation* track = (id)group.animations.lastObject;
+    XCTAssertEqualObjects(track.valueFunction.name, kCAValueFunctionTranslate);
+    XCTAssertEqualObjects(track.values.firstObject[0], width == 200 ? @50 : @150);
+    XCTAssertEqualObjects(track.values.lastObject[0], width == 200 ? @50 : @75);
+  }
 }
 
 - (void)testTransformTransitionRetargetsAndPreservesModelStyle {

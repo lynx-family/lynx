@@ -4,7 +4,14 @@
 
 #import <QuartzCore/QuartzCore.h>
 
+@class LynxTransformRaw, LynxUI;
+
 /** @cond */
+CF_EXTERN_C_BEGIN
+__attribute__((visibility("hidden"))) CAAnimationGroup* _Nullable LynxTransformAnimation(
+    NSArray<NSArray<LynxTransformRaw*>*>* _Nonnull frames, NSArray<NSNumber*>* _Nullable times,
+    LynxUI* _Nonnull ui, double duration, CGRect startFrame, CALayer* _Nullable presentation);
+CF_EXTERN_C_END
 __attribute__((visibility("hidden"))) void LynxApplyHighFrameRateHint(
     CAAnimation* _Nullable animation, BOOL enabled);
 // cspell:ignore endcond

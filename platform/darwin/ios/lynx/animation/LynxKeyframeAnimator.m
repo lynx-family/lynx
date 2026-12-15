@@ -153,6 +153,15 @@ void LynxSendKeyframeCancelEvent(LynxUI* ui, NSString* name, NSTimeInterval elap
 
 #pragma mark - LynxKeyframeParsedData
 @implementation LynxKeyframeParsedData
+- (void)mergeKeyframes:(LynxKeyframeParsedData*)data {
+  [_keyframeValues addEntriesFromDictionary:data->_keyframeValues];
+  [_keyframeTimes addEntriesFromDictionary:data->_keyframeTimes];
+  [_beginStyles addEntriesFromDictionary:data->_beginStyles];
+  [_endStyles addEntriesFromDictionary:data->_endStyles];
+  if (data->_orderedTransform) _orderedTransform = data->_orderedTransform;
+  _isPercentTransform |= data->_isPercentTransform;
+}
+
 - (instancetype)init {
   _keyframeValues = [[NSMutableDictionary alloc] init];
   _keyframeTimes = [[NSMutableDictionary alloc] init];
@@ -195,7 +204,7 @@ void LynxSendKeyframeCancelEvent(LynxUI* ui, NSString* name, NSTimeInterval elap
   LynxKeyframeParsedData* _keyframeParsedData;
   CFTimeInterval _keyframeStartTime;
   NSTimeInterval _elapsedTimeAtCancel;
-  NSMutableDictionary<NSString*, CAKeyframeAnimation*>* _internalAnimators;
+  NSMutableDictionary<NSString*, CAAnimation*>* _internalAnimators;
   PauseTimeHelper* _pauseTimeHelper;
   LynxAnimationDelegate* _delegate;
   CADisplayLink* _displayLink;
@@ -332,7 +341,8 @@ static const CATransform3D kEmptyCATransform3D = {0};
     // timing object because CAMediaTimingFunction compares by identity.
     info.timingFunction = _info.timingFunction;
   }
-  BOOL sameValues = [_keyframeParsedData.keyframeValues isEqual:parsedKeyframes.keyframeValues] &&
+  BOOL sameValues = _keyframeParsedData.orderedTransform == parsedKeyframes.orderedTransform &&
+                    [_keyframeParsedData.keyframeValues isEqual:parsedKeyframes.keyframeValues] &&
                     [_keyframeParsedData.keyframeTimes isEqual:parsedKeyframes.keyframeTimes];
   _typedKeyframesProvider = [provider copy];
   _platformAnimationGeneration = generation;
@@ -341,7 +351,7 @@ static const CATransform3D kEmptyCATransform3D = {0};
   [currentStyles addEntriesFromDictionary:_propertyOriginValue ?: @{}];
   _propertyOriginValue = currentStyles;
   // Resume reuses the existing CAAnimation objects, so refresh their tokens.
-  for (CAKeyframeAnimation* animation in _internalAnimators.allValues) {
+  for (CAAnimation* animation in _internalAnimators.allValues) {
     [animation setValue:@(generation) forKey:kPlatformAnimationGenerationKey];
   }
   // An initial pause is deferred until the next runloop. If a running update
@@ -676,7 +686,10 @@ static const CATransform3D kEmptyCATransform3D = {0};
 }
 
 - (BOOL)shouldReInitTransform {
-  return !_platformPlayback.useUIKit && [self isPercentTransform] && [_ui didSizeChanged];
+  return !_platformPlayback.useUIKit && [self isPercentTransform] &&
+         (_typedKeyframesProvider
+              ? !CGSizeEqualToSize(_keyframeParsedData.transformSize, _ui.updatedFrame.size)
+              : [_ui didSizeChanged]);
 }
 
 // Background layer and border layer may not have been created when keyframe start. So need to
@@ -754,11 +767,8 @@ static const CATransform3D kEmptyCATransform3D = {0};
   _delegate = [LynxAnimationDelegate
       initWithDidStart:nil
                didStop:^(CAAnimation* anim, BOOL finished) {
-                 if ([anim isKindOfClass:[CAKeyframeAnimation class]]) {
-                   __strong LynxKeyframeAnimator* strongSelf = weakSelf;
-                   if (!strongSelf) {
-                     return;
-                   }
+                 __strong LynxKeyframeAnimator* strongSelf = weakSelf;
+                 if (strongSelf) {
                    if (strongSelf.platformPlayback != nil &&
                        (!strongSelf.platformPlayback.isCurrentExecutor() ||
                         strongSelf.state != LynxKFAnimatorStateRunning)) {
@@ -1032,7 +1042,7 @@ static const CATransform3D kEmptyCATransform3D = {0};
     // Freeze at logical time, including a pause transferred from New Animator.
     // No presentation-layer snapshot from the previous executor is required.
     for (NSString* key in _internalAnimators) {
-      CAKeyframeAnimation* animator = _internalAnimators[key];
+      CAAnimation* animator = _internalAnimators[key];
       animator.speed = 0;
       animator.beginTime = 0;
       animator.timeOffset = _platformPlayback.currentTime() - info.delay;
@@ -1088,7 +1098,7 @@ static const CATransform3D kEmptyCATransform3D = {0};
 
   LynxAnimationDelegate* delegate = [_delegate copy];
   for (NSString* key in sortedKeys) {
-    CAKeyframeAnimation* animator = _internalAnimators[key];
+    CAAnimation* animator = _internalAnimators[key];
     if (animator == nil) {
       continue;
     }
@@ -1221,17 +1231,10 @@ static void AppendRotationKeyframe(LynxKeyframeParsedData* parsedData, NSString*
   }
 }
 
-+ (nullable LynxKeyframeParsedData*)buildParsedTransformKeyframes:
-                                        (NSArray<NSArray<LynxTransformRaw*>*>*)keyframes
-                                                            times:(NSArray<NSNumber*>*)times
-                                                               ui:(LynxUI*)ui {
-  if (keyframes.count < 2 || keyframes.count != times.count || ui == nil) {
-    return nil;
-  }
-
-  LynxKeyframeParsedData* parsedData = [[LynxKeyframeParsedData alloc] init];
+static void BuildMatrixKeyframes(LynxKeyframeParsedData* parsedData,
+                                 NSArray<NSArray<LynxTransformRaw*>*>* keyframes,
+                                 NSArray<NSNumber*>* times, LynxUI* ui) {
   NSMutableArray* transformValues = [[NSMutableArray alloc] init];
-  NSMutableArray<NSNumber*>* transformTimes = [[NSMutableArray alloc] init];
 
   BOOL performRotateZInMatrix = YES;
   CGFloat lastRotateZ = 0;
@@ -1273,7 +1276,6 @@ static void AppendRotationKeyframe(LynxKeyframeParsedData* parsedData, NSString*
     CATransform3D matrix =
         performRotateZInMatrix ? transformWithoutRotateXY : transformWithoutRotate;
     [transformValues addObject:[NSValue valueWithCATransform3D:matrix]];
-    [transformTimes addObject:time];
     if (time.doubleValue == 0.0) {
       parsedData.beginStyles[kTransformStr] =
           transformRaw.count > 0 ? transformRaw : [NSValue valueWithCATransform3D:matrix];
@@ -1296,7 +1298,42 @@ static void AppendRotationKeyframe(LynxKeyframeParsedData* parsedData, NSString*
   }
 
   parsedData.keyframeValues[kTransformStr] = transformValues;
-  parsedData.keyframeTimes[kTransformStr] = transformTimes;
+  parsedData.keyframeTimes[kTransformStr] = [times mutableCopy];
+}
+
++ (nullable LynxKeyframeParsedData*)buildParsedTransformKeyframes:
+                                        (NSArray<NSArray<LynxTransformRaw*>*>*)keyframes
+                                                            times:(NSArray<NSNumber*>*)times
+                                                               ui:(LynxUI*)ui {
+  if (keyframes.count < 2 || keyframes.count != times.count || ui == nil) {
+    return nil;
+  }
+  return [self buildParsedTransformKeyframes:keyframes times:times ui:ui caDuration:0 reverse:NO];
+}
+
++ (nullable LynxKeyframeParsedData*)buildParsedTransformKeyframes:
+                                        (NSArray<NSArray<LynxTransformRaw*>*>*)keyframes
+                                                            times:(NSArray<NSNumber*>*)times
+                                                               ui:(LynxUI*)ui
+                                                       caDuration:(double)duration
+                                                          reverse:(BOOL)reverse {
+  LynxKeyframeParsedData* parsedData = [[LynxKeyframeParsedData alloc] init];
+  if (duration > 0 && times.firstObject.doubleValue == 0 && times.lastObject.doubleValue == 1) {
+    parsedData.orderedTransform =
+        LynxTransformAnimation(keyframes, times, ui, duration, ui.updatedFrame, nil);
+  }
+  if (parsedData.orderedTransform) {
+    parsedData.keyframeValues[kTransformStr] = [keyframes mutableCopy];
+    parsedData.beginStyles[kTransformStr] = keyframes.firstObject;
+    parsedData.endStyles[kTransformStr] = keyframes.lastObject;
+  } else {
+    BuildMatrixKeyframes(parsedData, keyframes, times, ui);
+  }
+  if (reverse) {
+    NSMutableDictionary* begin = parsedData.beginStyles;
+    parsedData.beginStyles = parsedData.endStyles;
+    parsedData.endStyles = begin;
+  }
   for (NSArray<LynxTransformRaw*>* transformRaw in keyframes) {
     if ([LynxTransformRaw hasPercent:transformRaw]) {
       parsedData.isPercentTransform = YES;
@@ -1315,44 +1352,6 @@ static void AppendRotationKeyframe(LynxKeyframeParsedData* parsedData, NSString*
   }
 }
 
-// TODO: ugly code, will remove in release/2.2
-- (BOOL)shouldPerformRotateZInMatrix:(LynxAnimationInfo*)info {
-  LynxKeyframes* keyframes = [_ui.context.keyframesDict objectForKey:info.name];
-  NSArray<NSString*>* moments = [keyframes.styles allKeys];
-  moments = [moments sortedArrayUsingComparator:^(NSString* number1, NSString* number2) {
-    return [number1 floatValue] > [number2 floatValue] ? NSOrderedDescending : NSOrderedAscending;
-  }];
-  NSEnumerator* momentsEnumerator = [LynxAnimationInfo isDirectionReverse:info]
-                                        ? [moments reverseObjectEnumerator]
-                                        : [moments objectEnumerator];
-  NSNumber* currentMoment = nil;
-  NSString* currentMomentStr = nil;
-  __block CGFloat lastRotateZRad = 0;
-  __block CGFloat newRotateZRad = 0;
-  while (currentMomentStr = [momentsEnumerator nextObject]) {
-    NSDictionary* currentStyle = [keyframes.styles objectForKey:currentMomentStr];
-    currentMoment = [NSNumber numberWithFloat:[currentMomentStr floatValue]];
-
-    // calc reverse currentMoment if direction is reversed
-    if ([LynxAnimationInfo isDirectionReverse:info]) {
-      currentMoment = [NSNumber numberWithFloat:1.0f - [currentMoment floatValue]];
-    }
-
-    [currentStyle enumerateKeysAndObjectsUsingBlock:^(id key, id obj, BOOL* stop) {
-      if ([key isEqualToString:kTransformStr]) {
-        NSArray<LynxTransformRaw*>* transformRawArr = [LynxTransformRaw toTransformRaw:obj];
-        newRotateZRad = [LynxTransformRaw getRotateZRad:transformRawArr];
-        *stop = YES;
-      }
-    }];
-    if (newRotateZRad - lastRotateZRad >= M_PI) {
-      return NO;
-    }
-    lastRotateZRad = newRotateZRad;
-  }
-  return YES;
-}
-
 - (void)parseKeyframes:(LynxAnimationInfo*)info {
   _keyframeParsedData = [[LynxKeyframeParsedData alloc] init];
   LynxKeyframes* keyframes = [_ui.context.keyframesDict objectForKey:info.name];
@@ -1364,20 +1363,6 @@ static void AppendRotationKeyframe(LynxKeyframeParsedData* parsedData, NSString*
                                         ? [moments reverseObjectEnumerator]
                                         : [moments objectEnumerator];
 
-  // rotation is different, previous status needs recording.
-  __block char rotationType = LynxTransformRotationNone;
-  __block CGFloat currentRotationX = 0;
-  __block CGFloat currentRotationY = 0;
-  __block CGFloat currentRotationZ = 0;
-  __block CGFloat previousRotationXValue = 0;
-  __block CGFloat previousRotationYValue = 0;
-  __block CGFloat previousRotationZValue = 0;
-  __block NSNumber* previousRotationXKeyTimes = nil;
-  __block NSNumber* previousRotationYKeyTimes = nil;
-  __block NSNumber* previousRotationZKeyTimes = nil;
-
-  BOOL performRotateZInMatrix = [self shouldPerformRotateZInMatrix:info];
-
   NSNumber* currentMoment = nil;
   NSString* currentMomentStr = nil;
   while (currentMomentStr = [momentsEnumerator nextObject]) {
@@ -1391,46 +1376,10 @@ static void AppendRotationKeyframe(LynxKeyframeParsedData* parsedData, NSString*
 
     [currentStyle enumerateKeysAndObjectsUsingBlock:^(id key, id obj, BOOL* stop) {
       if ([key isEqualToString:kTransformStr]) {
-        NSArray<LynxTransformRaw*>* transformRawArr = [LynxTransformRaw toTransformRaw:obj];
-        if (transformRawArr != nil && [LynxTransformRaw hasPercent:transformRawArr]) {
-          _keyframeParsedData.isPercentTransform = YES;
-        }
-        CATransform3D transformWithoutRotate = CATransform3DIdentity;
-        CATransform3D transformWithoutRotateXY = CATransform3DIdentity;
-        [LynxConverter toCATransform3D:transformRawArr
-                                    ui:_ui
-                              newFrame:_ui.updatedFrame
-                transformWithoutRotate:&transformWithoutRotate
-              transformWithoutRotateXY:&transformWithoutRotateXY
-                          rotationType:&rotationType
-                             rotationX:&currentRotationX
-                             rotationY:&currentRotationY
-                             rotationZ:&currentRotationZ];
-
-        CATransform3D newTransformMatrix =
-            performRotateZInMatrix ? transformWithoutRotateXY : transformWithoutRotate;
-
         [self prepareKFValuesAndTimesContainer:kTransformStr];
-        [_keyframeParsedData.keyframeValues[kTransformStr]
-            addObject:[NSValue valueWithCATransform3D:newTransformMatrix]];
-        [_keyframeParsedData.keyframeTimes[kTransformStr] addObject:currentMoment];
-        if ([currentMoment floatValue] == 0.0f) {
-          _keyframeParsedData.beginStyles[kTransformStr] = transformRawArr;
-        } else if ([currentMoment floatValue] == 1.0f) {
-          _keyframeParsedData.endStyles[kTransformStr] = transformRawArr;
-        }
-
-        AppendRotationKeyframe(_keyframeParsedData, kTransformRotationXStr, currentMoment,
-                               rotationType & LynxTransformRotationX, currentRotationX,
-                               &previousRotationXValue, &previousRotationXKeyTimes);
-        AppendRotationKeyframe(_keyframeParsedData, kTransformRotationYStr, currentMoment,
-                               rotationType & LynxTransformRotationY, currentRotationY,
-                               &previousRotationYValue, &previousRotationYKeyTimes);
-        if (!performRotateZInMatrix) {
-          AppendRotationKeyframe(_keyframeParsedData, kTransformRotationZStr, currentMoment,
-                                 rotationType & LynxTransformRotationZ, currentRotationZ,
-                                 &previousRotationZValue, &previousRotationZKeyTimes);
-        }
+        [_keyframeParsedData.keyframeValues[key]
+            addObject:[LynxTransformRaw toTransformRaw:obj] ?: @[]];
+        [_keyframeParsedData.keyframeTimes[key] addObject:currentMoment];
       } else if ([key isEqualToString:kOpacityStr]) {
         [self prepareKFValuesAndTimesContainer:kOpacityStr];
         NSNumber* opacity = [NSNumber numberWithFloat:[LynxConverter toCGFloat:obj]];
@@ -1461,6 +1410,30 @@ static void AppendRotationKeyframe(LynxKeyframeParsedData* parsedData, NSString*
   // value.
   if (_propertyOriginValue == nil) {
     _propertyOriginValue = [self recordLayerStyles];
+  }
+
+  NSMutableArray* frames = _keyframeParsedData.keyframeValues[kTransformStr];
+  if (frames) {
+    NSMutableArray<NSNumber*>* times = _keyframeParsedData.keyframeTimes[kTransformStr];
+    id origin = _propertyOriginValue[kTransformStr];
+    BOOL raw = [origin isKindOfClass:NSArray.class];
+    if (raw || CATransform3DIsIdentity([origin CATransform3DValue])) {
+      if (times.firstObject.doubleValue != 0) {
+        [frames insertObject:raw ? origin : @[] atIndex:0];
+        [times insertObject:@0 atIndex:0];
+      }
+      if (times.lastObject.doubleValue != 1) {
+        [frames addObject:raw ? origin : @[]];
+        [times addObject:@1];
+      }
+    }
+    LynxKeyframeParsedData* data = [LynxKeyframeAnimator
+        buildParsedTransformKeyframes:frames
+                                times:times
+                                   ui:_ui
+                           caDuration:info.duration
+                              reverse:[LynxAnimationInfo isDirectionReverse:info]];
+    [_keyframeParsedData mergeKeyframes:data];
   }
 
   NSArray<NSString*>* keys = [_keyframeParsedData.keyframeTimes allKeys];
@@ -1506,7 +1479,9 @@ static void AppendRotationKeyframe(LynxKeyframeParsedData* parsedData, NSString*
     _internalAnimators = nil;
   }
 
-  if (_keyframeParsedData == nil || [self shouldReInitTransform]) {
+  if (_keyframeParsedData == nil || [self shouldReInitTransform] ||
+      (!_typedKeyframesProvider && _keyframeParsedData.orderedTransform &&
+       (_info.duration != info.duration || _info.direction != info.direction))) {
     if (_typedKeyframesProvider != nil) {
       _keyframeParsedData = _typedKeyframesProvider(_ui);
       if (_keyframeParsedData == nil) {
@@ -1557,7 +1532,15 @@ static void AppendRotationKeyframe(LynxKeyframeParsedData* parsedData, NSString*
 
   LynxAnimationDelegate* delegate = [_delegate copy];
   for (NSString* key in sortedKeys) {
-    CAKeyframeAnimation* animator = [CAKeyframeAnimation animationWithKeyPath:key];
+    CAAnimation* animator = [key isEqualToString:kTransformStr]
+                                ? [_keyframeParsedData.orderedTransform mutableCopy]
+                                : nil;
+    if (!animator) {
+      CAKeyframeAnimation* track = [CAKeyframeAnimation animationWithKeyPath:key];
+      track.values = _keyframeParsedData.keyframeValues[key];
+      track.keyTimes = _keyframeParsedData.keyframeTimes[key];
+      animator = track;
+    }
     animator.duration = info.duration;
     animator.timingFunction = info.timingFunction;
     animator.repeatCount =
@@ -1579,8 +1562,6 @@ static void AppendRotationKeyframe(LynxKeyframeParsedData* parsedData, NSString*
       animator.delegate = delegate;
       delegate = nil;
     }
-    animator.values = _keyframeParsedData.keyframeValues[key];
-    animator.keyTimes = _keyframeParsedData.keyframeTimes[key];
     LynxApplyHighFrameRateHint(animator, _ui.context.prefersHighFrameRateForPlatformAnimations);
     if (_platformAnimationGeneration != 0) {
       [animator setValue:@(_platformAnimationGeneration) forKey:kPlatformAnimationGenerationKey];
@@ -1698,9 +1679,7 @@ static void AppendRotationKeyframe(LynxKeyframeParsedData* parsedData, NSString*
                  });
 }
 
-- (void)addAnimationToLayer:(NSString*)key
-                       name:(NSString*)name
-                   animator:(CAKeyframeAnimation*)animator {
+- (void)addAnimationToLayer:(NSString*)key name:(NSString*)name animator:(CAAnimation*)animator {
   if ([key isEqualToString:kOpacityStr]) {
     [self addOpacityAnimationToLayer:key name:name animator:animator];
     return;
@@ -1717,7 +1696,7 @@ static void AppendRotationKeyframe(LynxKeyframeParsedData* parsedData, NSString*
   // backgroundColor animation not need to be added to borderLayer and backgroundLayer. Otherwise
   // color animation will overflow out of border radius when the border radius is
   // complex(background's context is image).
-  CAKeyframeAnimation* bgAnimator = [animator mutableCopy];
+  CAAnimation* bgAnimator = [animator mutableCopy];
   if (![key isEqualToString:kBackgroundColorStr]) {
     // Animator in backgroundLayer and borderLayer do not need delegate.
     bgAnimator.delegate = nil;
@@ -1732,7 +1711,7 @@ static void AppendRotationKeyframe(LynxKeyframeParsedData* parsedData, NSString*
 
 - (void)addOpacityAnimationToLayer:(NSString*)key
                               name:(NSString*)name
-                          animator:(CAKeyframeAnimation*)animator {
+                          animator:(CAAnimation*)animator {
   NSString* animationUniqueKey = [key stringByAppendingString:name];
   if (_ui.backgroundManager.opacityView) {
     // overlap rendering
@@ -1740,7 +1719,7 @@ static void AppendRotationKeyframe(LynxKeyframeParsedData* parsedData, NSString*
   } else {
     // add animation for each layer
     [_ui.view.layer addAnimation:animator forKey:animationUniqueKey];
-    CAKeyframeAnimation* bgAnimator = [animator mutableCopy];
+    CAAnimation* bgAnimator = [animator mutableCopy];
     bgAnimator.delegate = nil;
     [_ui.backgroundManager addAnimation:bgAnimator forKey:animationUniqueKey];
   }

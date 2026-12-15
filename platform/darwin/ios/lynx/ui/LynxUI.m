@@ -98,6 +98,7 @@ static int64_t LynxSaturatedAddMemoryUsageBytes(int64_t lhs, int64_t rhs) {
 
 @interface LynxUILastInfo : NSObject
 @property(nonatomic, nonnull, strong) LynxAnimationTransformRotation* lastTransformRotation;
+@property(nonatomic, copy) NSArray<LynxTransformRaw*>* lastTransformList;
 @property(nonatomic) CATransform3D lastTransformWithoutRotate;
 @property(nonatomic) CATransform3D lastTransformWithoutRotateXY;
 @property(nonatomic, readwrite) CATransform3D offsetEffectTransform;
@@ -134,7 +135,6 @@ static int64_t LynxSaturatedAddMemoryUsageBytes(int64_t lhs, int64_t rhs) {
 @property(nonatomic, strong, nullable) LynxTransitionAnimationManager* transitionAnimationManager;
 // layout animation
 @property(nonatomic, strong, nullable) LynxLayoutAnimationManager* layoutAnimationManager;
-@property(nonatomic, assign) CGRect lastUpdatedFrame;
 @property(nonatomic, assign) BOOL didTransformChanged;
 @property(nonatomic, assign) BOOL didPerspectiveChanged;
 @property(nonatomic, strong) Class accessibilityAttachedCellClass;
@@ -2003,6 +2003,12 @@ LYNX_PROP_DEFINE("async-display", setAsyncDisplay, BOOL) {
 - (void)applyTransform {
   LYNX_ASSERT_ON_MAIN_THREAD;
   [self prepareLastInfo];
+  BOOL canTransition =
+      _didTransformChanged && !_isFirstAnimatedReady && _transitionAnimationManager;
+  CAAnimationGroup* ordered =
+      canTransition ? [_transitionAnimationManager orderedTransformFrom:_lastInfo.lastTransformList]
+                    : nil;
+  _lastInfo.lastTransformList = _transformRaw;
   if (!_didPerspectiveChanged || [self shouldReDoTransform]) {
     [_transitionAnimationManager removeLegacyTransformTransition];
   }
@@ -2037,15 +2043,16 @@ LYNX_PROP_DEFINE("async-display", setAsyncDisplay, BOOL) {
   newTransformRotation.rotationY = currentRotationY;
   newTransformRotation.rotationZ = currentRotationZ;
 
-  if (_didTransformChanged && !_isFirstAnimatedReady && _transitionAnimationManager &&
-      ([_transitionAnimationManager isTransitionTransform:_view.layer.transform
+  if (canTransition &&
+      (ordered ||
+       [_transitionAnimationManager isTransitionTransform:_view.layer.transform
                                              newTransform:transform3D] ||
        [_transitionAnimationManager isTransitionTransformRotation:oldTransformRotation
                                              newTransformRotation:newTransformRotation])) {
     [_animationManager cancelUIKitTransforms];
     __weak LynxUI* weakSelf = self;
     [_transitionAnimationManager
-        performTransitionAnimationsWithTransform:transform3D
+        performTransitionAnimationsWithAnimation:ordered
                           transformWithoutRotate:transformWithoutRotate
                         transformWithoutRotateXY:transformWithoutRotateXY
                                         rotation:newTransformRotation

@@ -142,6 +142,13 @@ static CATransform3D convertSingleTransform(LynxTransformRaw* value, char* rotat
   return transform;
 }
 
+// Resolve an operation against this endpoint's exact size, including zero.
++ (CATransform3D)transformOperation:(LynxTransformRaw*)op frame:(CGRect)frame {
+  char axes = 0;
+  CGFloat x, y, z;
+  return convertSingleTransform(op, &axes, &x, &y, &z, nil, frame);
+}
+
 + (CATransform3D)toCATransform3D:(NSArray<LynxTransformRaw*>*)value
                     rotationType:(char*)rotationType
                        rotationX:(CGFloat*)rotationX

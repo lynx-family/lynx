@@ -155,7 +155,8 @@ id GetTypedKeyframeValue(const gfx::Keyframe* frame, bool transform) {
 }
 
 LynxKeyframeParsedData* MakeTypedKeyframes(const gfx::PlatformAnimationProperty& property,
-                                           const gfx::AnimationData& animation_data, LynxUI* ui) {
+                                           const gfx::AnimationData& animation_data, LynxUI* ui,
+                                           bool use_uikit) {
   const bool transform = property.property == gfx::AnimationPropertyType::kTransform;
   if ((!transform && property.property != gfx::AnimationPropertyType::kOpacity) ||
       property.keyframes.size() < 2 || (transform && ui == nil)) {
@@ -184,26 +185,17 @@ LynxKeyframeParsedData* MakeTypedKeyframes(const gfx::PlatformAnimationProperty&
     [times addObject:@(reverse ? 1.0 - keyframe->Offset() : keyframe->Offset())];
   }
   if (transform) {
-    parsed = [LynxKeyframeAnimator buildParsedTransformKeyframes:values times:times ui:ui];
-    if (reverse) {
-      // Playback values are reversed, but fill styles use the original CSS endpoints.
-      NSMutableDictionary* beginStyles = parsed.beginStyles;
-      parsed.beginStyles = parsed.endStyles;
-      parsed.endStyles = beginStyles;
-    }
+    parsed = [LynxKeyframeAnimator
+        buildParsedTransformKeyframes:values
+                                times:times
+                                   ui:ui
+                           caDuration:use_uikit ? 0 : animation_data.duration / 1000.0
+                              reverse:reverse];
   } else {
     parsed.keyframeValues[@"opacity"] = values;
     parsed.keyframeTimes[@"opacity"] = times;
   }
   return parsed;
-}
-
-void MergeParsedKeyframes(LynxKeyframeParsedData* target, LynxKeyframeParsedData* source) {
-  [target.keyframeValues addEntriesFromDictionary:source.keyframeValues];
-  [target.keyframeTimes addEntriesFromDictionary:source.keyframeTimes];
-  [target.beginStyles addEntriesFromDictionary:source.beginStyles];
-  [target.endStyles addEntriesFromDictionary:source.endStyles];
-  target.isPercentTransform |= source.isPercentTransform;
 }
 
 struct RetainedPlatformAnimationCommand {
@@ -551,17 +543,18 @@ void ApplyPlatformAnimationCommands(
       provider = ^LynxKeyframeParsedData*(LynxUI* target) {
         LynxKeyframeParsedData* parsed_data = nil;
         for (const auto& property : retained_command->properties) {
-          LynxKeyframeParsedData* property_data =
-              MakeTypedKeyframes(property, retained_command->animation_data, target);
+          LynxKeyframeParsedData* property_data = MakeTypedKeyframes(
+              property, retained_command->animation_data, target, retained_command->use_uikit);
           if (property_data == nil) {
             return nil;
           }
           if (parsed_data == nil) {
             parsed_data = property_data;
           } else {
-            MergeParsedKeyframes(parsed_data, property_data);
+            [parsed_data mergeKeyframes:property_data];
           }
         }
+        parsed_data.transformSize = target.updatedFrame.size;
         return parsed_data;
       };
     }

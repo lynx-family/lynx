@@ -17,6 +17,13 @@ typedef struct {
 } LynxTransitionTimingSnapshot;
 
 @interface LynxTransitionAnimationManager ()
+- (nullable CAAnimationGroup*)orderedTransformFrom:(nullable NSArray*)from;
+- (void)performTransitionAnimationsWithAnimation:(nullable CAAnimationGroup*)ordered
+                          transformWithoutRotate:(CATransform3D)newTransformWithoutRotate
+                        transformWithoutRotateXY:(CATransform3D)newTransformWithoutRotateXY
+                                        rotation:(LynxAnimationTransformRotation*)newRotation
+                                        callback:(CompletionBlock)block
+    __attribute__((objc_direct));
 - (void)removeLegacyTransformTransition;
 - (nullable id)stopPlatformTransition:(uint64_t)animationID
                            generation:(uint32_t)generation

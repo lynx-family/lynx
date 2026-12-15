@@ -201,6 +201,7 @@ subspec_target("lynx") {
     "animation/LynxKeyframes.m",
     "animation/LynxLayoutAnimationManager.m",
     "animation/LynxPlatformAnimation.h",
+    "animation/LynxTransformAnimation.m",
     "animation/LynxTransitionAnimationManager+Private.h",
     "animation/LynxTransitionAnimationManager.m",
     "animation/LynxUIKitAnimation+Private.h",

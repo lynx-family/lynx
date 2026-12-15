@@ -49,6 +49,7 @@ typedef void (^LynxPropsDidUpdateBlockReadyBlock)(LynxUI*);
 
 /** @cond */
 @property(nonatomic, assign) BOOL hasRoutedTransformTransition;
+@property(nonatomic, assign) CGRect lastUpdatedFrame;
 - (nullable LynxTransitionAnimationManager*)transitionManagerCreatingIfNeeded:(BOOL)createIfNeeded
     __attribute__((objc_direct));
 /** @endcond */
