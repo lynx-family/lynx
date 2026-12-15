@@ -171,6 +171,7 @@ class ClayPlatformViewMacDelegate : public clay::PlatformViewEmbedderDelegate {
   ClayPlatformViewMacDelegate _platformViewDelegate;
 
   ClayPointerEvent _lastScrollEvent;
+  uint64_t _scrollGeneration;  // Invalidates queued scrolls when the native engine shuts down.
 }
 
 - (instancetype)initWithName:(NSString*)labelPrefix {
@@ -537,6 +538,9 @@ class ClayPlatformViewMacDelegate : public clay::PlatformViewEmbedderDelegate {
 }
 
 - (void)sendPointerEvent:(const ClayPointerEvent&)event {
+  if (!_engine) {
+    return;
+  }
   if (event.signal_kind == kClayPointerSignalKindScroll) {
     [self sendScrollEvent:event];
     return;
@@ -552,13 +556,15 @@ class ClayPlatformViewMacDelegate : public clay::PlatformViewEmbedderDelegate {
   }
   _lastScrollEvent = event;
 
+  const uint64_t generation = _scrollGeneration;
   const int kVSyncInterval = 16 * 1000 * 1000;  // 16ms
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, kVSyncInterval), dispatch_get_main_queue(), ^{
-    if (_lastScrollEvent.signal_kind == kClayPointerSignalKindNone) {
+    if (!_engine || generation != _scrollGeneration) {
       return;
     }
-    _engine->SendPointerEvent(&_lastScrollEvent, 1);
+    const ClayPointerEvent pending = _lastScrollEvent;
     _lastScrollEvent.signal_kind = kClayPointerSignalKindNone;
+    _engine->SendPointerEvent(&pending, 1);
   });
 }
 
@@ -596,6 +602,9 @@ class ClayPlatformViewMacDelegate : public clay::PlatformViewEmbedderDelegate {
   }
   _engine->NotifyDestroyed();
   _engine->CollectShell();
+
+  ++_scrollGeneration;
+  _lastScrollEvent.signal_kind = kClayPointerSignalKindNone;
 
   // Balancing release for the retain in the task runner dispatch table.
   CFRelease((CFTypeRef)self);
