@@ -247,6 +247,24 @@ void BaseTextShadowNode::OnAppendToParagraph(ParagraphBuilderHarmony& builder,
   }
 }
 
+bool BaseTextShadowNode::HasCustomFont(const FontFaceManager& manager) const {
+  std::vector<FontFace::FontSrcData> font_src_data;
+  for (const auto& family : raw_font_families_) {
+    if (manager.TryGetFontSrcData(family, font_src_data)) {
+      return true;
+    }
+  }
+  for (const auto& child : GetChildren()) {
+    if (auto* text_child = child->AsParagraphContent()) {
+      if (static_cast<const BaseTextShadowNode*>(text_child)
+              ->HasCustomFont(manager)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 void BaseTextShadowNode::LoadFontFamilyIfNeeded(
     const std::vector<std::string>& raw_font_families,
     FontCollectionHarmony* font_collection) const {

@@ -34,6 +34,8 @@ class LayoutContextHarmony final : public LayoutCtxPlatformImpl {
   void RemoveLayoutNode(int parent, int child, int index) override;
   void UpdateLayoutNode(int id, PropBundle* painting_data) override;
   void OnLayoutBefore(int tag) override;
+  void OnTextPreMeasureLayoutBegin() override;
+  void OnTextPreMeasure(int id, bool layout_finished) override;
   void OnLayout(int tag, float left, float top, float width, float height,
                 const std::array<float, 4>& paddings,
                 const std::array<float, 4>& borders) override;

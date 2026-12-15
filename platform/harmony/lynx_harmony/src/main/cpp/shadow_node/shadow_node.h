@@ -59,6 +59,7 @@ class LYNX_EXPORT ShadowNode : public fml::RefCountedThreadSafeStorage {
       : sign_(sign), tag_(tag) {}
   ~ShadowNode() override = default;
   virtual void OnLayoutBefore();
+  virtual void OnTextPreMeasure(bool layout_finished) {}
   virtual void UpdateLayout(float left, float top, float width, float height);
   virtual void UpdateProps(PropBundleHarmony* props);
   virtual void AddChild(ShadowNode* child, int index);

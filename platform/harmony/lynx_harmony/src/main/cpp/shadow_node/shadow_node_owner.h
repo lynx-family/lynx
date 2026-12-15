@@ -70,6 +70,7 @@ class ShadowNodeOwner : public std::enable_shared_from_this<ShadowNodeOwner> {
   void RemoveLayoutNode(int parent, int child, int index);
   void UpdateLayoutNode(int id, PropBundleHarmony* painting_data);
   void OnLayoutBefore(int id);
+  void OnTextPreMeasure(int id, bool layout_finished);
   LayoutResult MeasureNode(int id, float width, int32_t width_mode,
                            float height, int32_t height_mode,
                            bool final_measure);
