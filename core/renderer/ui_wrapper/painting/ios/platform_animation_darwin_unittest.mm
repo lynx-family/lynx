@@ -349,6 +349,24 @@ id HasElapsedTime(NSTimeInterval elapsedTime) {
   }
 }
 
+- (void)testScaleBeforeTranslationKeepsLocalOffsets {
+  gfx::TransformOperations from, to;
+  from.AppendScale(2.f, 2.f);
+  from.AppendTranslate({50.f, gfx::LengthUnit::kNumber}, {}, {});
+  to.AppendScale(4.f, 4.f);
+  to.AppendTranslate({25.f, gfx::LengthUnit::kNumber}, {}, {});
+  Apply(self.ui, TransformCommand(from, to));
+  CAAnimationGroup* group = (CAAnimationGroup*)[self animationForKeyPath:@"transform"];
+  XCTAssertTrue([group isKindOfClass:CAAnimationGroup.class]);
+  CAKeyframeAnimation* scale = (CAKeyframeAnimation*)group.animations.firstObject;
+  CAKeyframeAnimation* translation = (CAKeyframeAnimation*)group.animations.lastObject;
+  XCTAssertTrue(translation.additive);
+  XCTAssertEqualObjects(scale.keyTimes, translation.keyTimes);
+  XCTAssertEqual([scale.values.firstObject CATransform3DValue].m41, 0);
+  XCTAssertEqual([translation.values.firstObject CATransform3DValue].m41, 50);
+  XCTAssertEqual([translation.values.lastObject CATransform3DValue].m41, 25);
+}
+
 - (void)testResizeRebuildsPercentageTransforms {
   gfx::TransformOperations operations;
   operations.AppendTranslate({25.f, gfx::LengthUnit::kPercent}, {0.f, gfx::LengthUnit::kNumber},

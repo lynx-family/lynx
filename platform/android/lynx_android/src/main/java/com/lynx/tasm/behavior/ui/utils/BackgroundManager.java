@@ -138,6 +138,13 @@ public class BackgroundManager extends LynxBackground {
     ui.setSkewY(mTransformProps.getSkewY());
     ui.getView().invalidate();
   }
+  /** @cond */
+  public boolean isTransformOrderEnabled() {
+    return mEnableTransformOrder;
+  }
+  // cspell:ignore endcond
+  /** @endcond */
+
   public void setTransform(@Nullable List<TransformRaw> styleProperty) {
     LynxUI ui = mUI.get();
     if (ui == null) {

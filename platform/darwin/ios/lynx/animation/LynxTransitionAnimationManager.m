@@ -48,6 +48,7 @@ typedef struct {
   uint32_t installRevision;
   uint8_t rotationAxes;
   BOOL sizeDependent;
+  BOOL scaleThenTranslate;
 } LynxTransitionTransformState;
 
 @interface LynxRoutedTransition : NSObject <CAAnimationDelegate> {
@@ -200,7 +201,20 @@ static void DecomposePresentationTransform(CATransform3D transform, LynxRoutedTr
 static CAAnimationGroup* CreateTransformTransition(const LynxTransitionTransform* from,
                                                    const LynxTransitionTransform* to,
                                                    LynxAnimationInfo* config,
-                                                   BOOL preserveFixedRotation) {
+                                                   BOOL preserveFixedRotation,
+                                                   BOOL scaleThenTranslate) {
+  if (scaleThenTranslate) {
+    CAAnimationGroup* group = LynxScaleTranslationGroup(
+        @[
+          [NSValue valueWithCATransform3D:from->withoutRotate],
+          [NSValue valueWithCATransform3D:to->withoutRotate]
+        ],
+        nil, nil, config.duration);
+    if (group) {
+      group.timingFunction = config.timingFunction;
+      return group;
+    }
+  }
   const BOOL rotateZInMatrix = fabs(to->rotation[2] - from->rotation[2]) < M_PI;
   const CATransform3D* fromMatrix = rotateZInMatrix ? &from->withoutRotateXY : &from->withoutRotate;
   const CATransform3D* toMatrix = rotateZInMatrix ? &to->withoutRotateXY : &to->withoutRotate;
@@ -246,7 +260,8 @@ static CAAnimationGroup* CreateRoutedTransformTransition(LynxUI* ui,
     }
   }
   transition->_transform.size = ui.updatedFrame.size;
-  return CreateTransformTransition(&start, &end, transition->_animationInfo, YES);
+  return CreateTransformTransition(&start, &end, transition->_animationInfo, YES,
+                                   transition->_transform.scaleThenTranslate);
 }
 
 @interface LynxTransitionAnimationManager () {
@@ -527,6 +542,11 @@ static BOOL IsCurrentRoutedInstallation(LynxRoutedTransition* transition, CAAnim
     transition->_transform.sizeDependent =
         [LynxTransformRaw hasPercent:to] ||
         ([from isKindOfClass:[NSArray class]] && [LynxTransformRaw hasPercent:from]);
+    transition->_transform.scaleThenTranslate =
+        LynxIsScaleThenTranslate(to, ui) &&
+        ([from isKindOfClass:[NSArray class]]
+             ? LynxIsScaleThenTranslate(from, ui)
+             : previous && previous->_transform.scaleThenTranslate);
     animation = CreateRoutedTransformTransition(ui, transition, previous, sampled);
   }
   _routedTransitions[slot] = transition;
@@ -1102,7 +1122,10 @@ static BOOL IsCurrentRoutedInstallation(LynxRoutedTransition* transition, CAAnim
       newTransformWithoutRotate,
       newTransformWithoutRotateXY,
       {newRotation.rotationX, newRotation.rotationY, newRotation.rotationZ}};
-  [self enqueueTransitionAnimation:CreateTransformTransition(&from, &to, config, NO)
+  BOOL scaleThenTranslate =
+      ui.previousScaleThenTranslate && LynxIsScaleThenTranslate(ui.transformRaw, ui);
+  [self enqueueTransitionAnimation:CreateTransformTransition(&from, &to, config, NO,
+                                                             scaleThenTranslate)
                         withConfig:config];
 }
 
@@ -1144,20 +1167,26 @@ static void RefreshPlatformTransform(LynxUI* ui, LynxRoutedTransition* transitio
     return;
   }
   animation = [animation copy];
-  NSMutableArray<CAAnimation*>* tracks = [animation.animations mutableCopy];
-  CABasicAnimation* matrix = [tracks.firstObject copy];
-  CABasicAnimation* lastTrack = (CABasicAnimation*)tracks.lastObject;
-  const BOOL hasZTrack = [lastTrack.keyPath isEqualToString:kRotationPaths[2]];
-  // A retarget's sampled start is already in pixels. Keep it and the installed rotation tracks.
-  if ([transition->_startValue isKindOfClass:[NSArray class]] &&
-      [LynxTransformRaw hasPercent:transition->_startValue]) {
-    matrix.fromValue = ResolveResizedTransform(transition->_startValue, ui, hasZTrack);
+  if (transition->_transform.scaleThenTranslate) {
+    CAAnimationGroup* resized = CreateRoutedTransformTransition(ui, transition, nil, NO);
+    animation.animations = resized.animations;
+    animation.timingFunction = resized.timingFunction;
+  } else {
+    NSMutableArray<CAAnimation*>* tracks = [animation.animations mutableCopy];
+    CABasicAnimation* matrix = [tracks.firstObject copy];
+    CABasicAnimation* lastTrack = (CABasicAnimation*)tracks.lastObject;
+    const BOOL hasZTrack = [lastTrack.keyPath isEqualToString:kRotationPaths[2]];
+    // A retarget's sampled start is already in pixels. Keep it and the installed rotation tracks.
+    if ([transition->_startValue isKindOfClass:[NSArray class]] &&
+        [LynxTransformRaw hasPercent:transition->_startValue]) {
+      matrix.fromValue = ResolveResizedTransform(transition->_startValue, ui, hasZTrack);
+    }
+    if ([LynxTransformRaw hasPercent:transition->_targetValue]) {
+      matrix.toValue = ResolveResizedTransform(transition->_targetValue, ui, hasZTrack);
+    }
+    tracks[0] = matrix;
+    animation.animations = tracks;
   }
-  if ([LynxTransformRaw hasPercent:transition->_targetValue]) {
-    matrix.toValue = ResolveResizedTransform(transition->_targetValue, ui, hasZTrack);
-  }
-  tracks[0] = matrix;
-  animation.animations = tracks;
   transition->_transform.size = ui.updatedFrame.size;
   [animation setValue:@(++transition->_transform.installRevision)
                forKey:kTransitionInstallRevision];

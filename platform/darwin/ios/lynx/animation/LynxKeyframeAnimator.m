@@ -317,6 +317,8 @@ static const CATransform3D kEmptyCATransform3D = {0};
                     [_keyframeParsedData.keyframeTimes isEqual:parsedKeyframes.keyframeTimes];
   _typedKeyframesProvider = [provider copy];
   _platformAnimationGeneration = generation;
+  // Equal endpoint matrices can still require different animation tracks.
+  sameValues &= _keyframeParsedData.scaleThenTranslate == parsedKeyframes.scaleThenTranslate;
   _keyframeParsedData = parsedKeyframes;
   NSMutableDictionary* currentStyles = [self recordLayerStyles];
   [currentStyles addEntriesFromDictionary:_propertyOriginValue ?: @{}];
@@ -734,7 +736,8 @@ static const CATransform3D kEmptyCATransform3D = {0};
   _delegate = [LynxAnimationDelegate
       initWithDidStart:nil
                didStop:^(CAAnimation* anim, BOOL finished) {
-                 if ([anim isKindOfClass:[CAKeyframeAnimation class]]) {
+                 if ([anim isKindOfClass:[CAKeyframeAnimation class]] ||
+                     [anim isKindOfClass:[CAAnimationGroup class]]) {
                    __strong LynxKeyframeAnimator* strongSelf = weakSelf;
                    if (!strongSelf) {
                      return;
@@ -1207,6 +1210,7 @@ static void AppendRotationKeyframe(LynxKeyframeParsedData* parsedData, NSString*
   }
 
   LynxKeyframeParsedData* parsedData = [[LynxKeyframeParsedData alloc] init];
+  parsedData.scaleThenTranslate = YES;
   NSMutableArray* transformValues = [[NSMutableArray alloc] init];
   NSMutableArray<NSNumber*>* transformTimes = [[NSMutableArray alloc] init];
 
@@ -1230,6 +1234,7 @@ static void AppendRotationKeyframe(LynxKeyframeParsedData* parsedData, NSString*
 
   for (NSUInteger index = 0; index < keyframes.count; ++index) {
     NSArray<LynxTransformRaw*>* transformRaw = keyframes[index];
+    parsedData.scaleThenTranslate &= LynxIsScaleThenTranslate(transformRaw, ui);
     NSNumber* time = times[index];
     char rotationType = LynxTransformRotationNone;
     CGFloat rotationX = 0;
@@ -1332,6 +1337,7 @@ static void AppendRotationKeyframe(LynxKeyframeParsedData* parsedData, NSString*
 
 - (void)parseKeyframes:(LynxAnimationInfo*)info {
   _keyframeParsedData = [[LynxKeyframeParsedData alloc] init];
+  _keyframeParsedData.scaleThenTranslate = YES;
   LynxKeyframes* keyframes = [_ui.context.keyframesDict objectForKey:info.name];
   NSArray<NSString*>* moments = [keyframes.styles allKeys];
   moments = [moments sortedArrayUsingComparator:^(NSString* number1, NSString* number2) {
@@ -1369,6 +1375,7 @@ static void AppendRotationKeyframe(LynxKeyframeParsedData* parsedData, NSString*
     [currentStyle enumerateKeysAndObjectsUsingBlock:^(id key, id obj, BOOL* stop) {
       if ([key isEqualToString:kTransformStr]) {
         NSArray<LynxTransformRaw*>* transformRawArr = [LynxTransformRaw toTransformRaw:obj];
+        _keyframeParsedData.scaleThenTranslate &= LynxIsScaleThenTranslate(transformRawArr, _ui);
         if (transformRawArr != nil && [LynxTransformRaw hasPercent:transformRawArr]) {
           _keyframeParsedData.isPercentTransform = YES;
         }
@@ -1447,6 +1454,13 @@ static void AppendRotationKeyframe(LynxKeyframeParsedData* parsedData, NSString*
       continue;
     }
     id origin_value = _propertyOriginValue[key];
+    if ([key isEqualToString:kTransformStr] &&
+        (!_keyframeParsedData.beginStyles[key] || !_keyframeParsedData.endStyles[key])) {
+      _keyframeParsedData.scaleThenTranslate &=
+          [origin_value isKindOfClass:[NSArray class]]
+              ? LynxIsScaleThenTranslate(origin_value, _ui)
+              : CATransform3DIsIdentity([origin_value CATransform3DValue]);
+    }
     if ([key isEqualToString:kTransformStr] &&
         [origin_value isKindOfClass:[NSArray<LynxTransformRaw*> class]]) {
       origin_value = [NSValue valueWithCATransform3D:[LynxConverter toCATransform3D:origin_value
@@ -1689,12 +1703,33 @@ static void AppendRotationKeyframe(LynxKeyframeParsedData* parsedData, NSString*
   // key in layer. Otherwise they will be overwritten.
   NSString* animationUniqueKey = [key stringByAppendingString:name];
 
-  [_ui.view.layer addAnimation:animator forKey:animationUniqueKey];
+  CAAnimation* installed = animator;
+  if ([key isEqualToString:kTransformStr] && _keyframeParsedData.scaleThenTranslate) {
+    CAAnimationGroup* group = LynxScaleTranslationGroup(
+        animator.values, animator.keyTimes, animator.timingFunctions, animator.duration);
+    if (group) {
+      group.duration = animator.duration;
+      group.beginTime = animator.beginTime;
+      group.timeOffset = animator.timeOffset;
+      group.speed = animator.speed;
+      group.repeatCount = animator.repeatCount;
+      group.autoreverses = animator.autoreverses;
+      group.timingFunction = animator.timingFunction;
+      group.fillMode = animator.fillMode;
+      group.removedOnCompletion = animator.removedOnCompletion;
+      group.delegate = animator.delegate;
+      [group setValue:[animator valueForKey:kPlatformAnimationGenerationKey]
+               forKey:kPlatformAnimationGenerationKey];
+      LynxApplyHighFrameRateHint(group, _ui.context.prefersHighFrameRateForPlatformAnimations);
+      installed = group;
+    }
+  }
+  [_ui.view.layer addAnimation:installed forKey:animationUniqueKey];
 
   // backgroundColor animation not need to be added to borderLayer and backgroundLayer. Otherwise
   // color animation will overflow out of border radius when the border radius is
   // complex(background's context is image).
-  CAKeyframeAnimation* bgAnimator = [animator mutableCopy];
+  CAAnimation* bgAnimator = [installed mutableCopy];
   if (![key isEqualToString:kBackgroundColorStr]) {
     // Animator in backgroundLayer and borderLayer do not need delegate.
     bgAnimator.delegate = nil;

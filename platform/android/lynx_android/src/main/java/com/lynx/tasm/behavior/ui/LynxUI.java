@@ -79,6 +79,7 @@ import com.lynx.tasm.behavior.ui.shapes.BasicShape;
 import com.lynx.tasm.behavior.ui.shapes.LynxOffsetCalculator;
 import com.lynx.tasm.behavior.ui.text.AndroidText;
 import com.lynx.tasm.behavior.ui.utils.BackgroundManager;
+import com.lynx.tasm.behavior.ui.utils.TransformProps;
 import com.lynx.tasm.behavior.ui.utils.TransformRaw;
 import com.lynx.tasm.behavior.ui.utils.ViewHelper;
 import com.lynx.tasm.behavior.ui.view.AndroidView;
@@ -603,8 +604,18 @@ public abstract class LynxUI<T extends View> extends LynxBaseUI implements IProc
     mKeyframeManager.setAnimation(animation);
   }
 
+  /** @cond */
+  private boolean mPreviousScaleFirst;
+
+  public boolean wasScaleFirst() {
+    return mPreviousScaleFirst;
+  }
+  // cspell:ignore endcond
+  /** @endcond */
+
   @LynxProp(name = PropsConstants.TRANSFORM)
   public void setTransform(@Nullable ReadableArray transform) {
+    mPreviousScaleFirst = TransformProps.isScaleThenTranslate(mTransformRaw);
     mHasTranslateDiff = hasTranslateDiff(transform);
     super.setTransform(transform);
     if (getKeyframeManager() != null) {

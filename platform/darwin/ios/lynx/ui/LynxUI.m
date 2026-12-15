@@ -66,6 +66,7 @@
 #import "LynxUIOwner+Private.h"
 #import "LynxUnifiedGestureArena.h"
 #import "list/container/LynxUIListContainer+Internal.h"
+#import "platform/darwin/ios/lynx/animation/LynxAnimationUtils+Private.h"
 #import "platform/darwin/ios/lynx/animation/LynxUIKitTranslationAnimation+Private.h"
 
 @interface LynxEventSpec (ResponseChainEvent)
@@ -1905,6 +1906,7 @@ LYNX_PROP_DEFINE("transform", setTransform, NSArray*) {
   }
   _didTransformChanged = YES;
   _hasTranslateDiff = [self hasTranslateDiff:value];
+  _previousScaleThenTranslate = LynxIsScaleThenTranslate(_transformRaw, self);
   _transformRaw = [LynxTransformRaw toTransformRaw:value];
 
   if (nil != _animationManager) {

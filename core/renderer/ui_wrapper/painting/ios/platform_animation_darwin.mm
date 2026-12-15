@@ -203,6 +203,7 @@ void MergeParsedKeyframes(LynxKeyframeParsedData* target, LynxKeyframeParsedData
   [target.beginStyles addEntriesFromDictionary:source.beginStyles];
   [target.endStyles addEntriesFromDictionary:source.endStyles];
   target.isPercentTransform |= source.isPercentTransform;
+  target.scaleThenTranslate |= source.scaleThenTranslate;
 }
 
 struct RetainedPlatformAnimationCommand {

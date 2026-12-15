@@ -5,9 +5,73 @@
 #import <Lynx/LynxAnimationInfo.h>
 #import <Lynx/LynxAnimationUtils.h>
 
+#import <Lynx/LynxCSSType.h>
+#import <Lynx/LynxConverter+Transform.h>
 #import <Lynx/LynxEnv.h>
 #import <LynxEnv+Internal.h>
 #import "LynxAnimationUtils+Private.h"
+
+BOOL LynxIsScaleThenTranslate(NSArray<LynxTransformRaw*>* raw, LynxUI* ui) {
+  if (raw.count == 0) {
+    return YES;
+  }
+  int first = raw.firstObject.type;
+  if (first != LynxTransformTypeScale && first != LynxTransformTypeScaleX &&
+      first != LynxTransformTypeScaleY) {
+    return NO;
+  }
+  if (ui.perspective || (!ui.enableNewTransformOrigin &&
+                         ![LynxConverter isDefaultTransformOrigin:ui.transformOriginRaw])) {
+    return NO;
+  }
+  int second = raw.lastObject.type;
+  return raw.count == 1 ||
+         (raw.count == 2 &&
+          (second == LynxTransformTypeTranslate || second == LynxTransformTypeTranslateX ||
+           second == LynxTransformTypeTranslateY || second == LynxTransformTypeTranslate3d));
+}
+
+// A single matrix track interpolates the products at the endpoints. Let CA interpolate
+// each operand first, then concatenate the local translation onto the animated scale.
+CAAnimationGroup* LynxScaleTranslationGroup(NSArray<NSValue*>* values, NSArray<NSNumber*>* times,
+                                            NSArray<CAMediaTimingFunction*>* functions,
+                                            CFTimeInterval duration) {
+  BOOL needsProduct = NO;
+  CATransform3D previous = CATransform3DIdentity;
+  for (NSUInteger i = 0; i < values.count; ++i) {
+    CATransform3D m = values[i].CATransform3DValue;
+    if (m.m11 <= 0 || m.m22 <= 0 || !CATransform3DIsAffine(m) || m.m12 || m.m21) {
+      return nil;
+    }
+    if (i > 0) {
+      needsProduct |= (m.m11 != previous.m11 && m.m41 / m.m11 != previous.m41 / previous.m11) ||
+                      (m.m22 != previous.m22 && m.m42 / m.m22 != previous.m42 / previous.m22);
+    }
+    previous = m;
+  }
+  if (!needsProduct) {
+    return nil;
+  }
+  NSMutableArray* scales = [NSMutableArray arrayWithCapacity:values.count];
+  NSMutableArray* translations = [NSMutableArray arrayWithCapacity:values.count];
+  for (NSValue* value in values) {
+    CATransform3D m = value.CATransform3DValue;
+    [scales addObject:[NSValue valueWithCATransform3D:CATransform3DMakeScale(m.m11, m.m22, 1)]];
+    [translations addObject:[NSValue valueWithCATransform3D:CATransform3DMakeTranslation(
+                                                                m.m41 / m.m11, m.m42 / m.m22, 0)]];
+  }
+  CAKeyframeAnimation* scale = [CAKeyframeAnimation animationWithKeyPath:@"transform"];
+  scale.duration = duration;
+  scale.keyTimes = times;
+  scale.timingFunctions = functions;
+  CAKeyframeAnimation* translation = [scale copy];
+  scale.values = scales;
+  translation.values = translations;
+  translation.additive = YES;
+  CAAnimationGroup* group = [CAAnimationGroup animation];
+  group.animations = @[ scale, translation ];
+  return group;
+}
 
 void LynxApplyHighFrameRateHint(CAAnimation* animation, BOOL enabled) {
   if (!enabled) {

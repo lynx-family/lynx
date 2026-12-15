@@ -216,6 +216,27 @@ public class TransformProps {
     return result;
   }
 
+  /** @cond */
+  // A missing suffix is padded with identity when blending matching transform lists.
+  public static boolean isScaleThenTranslate(List<TransformRaw> transforms) {
+    if (transforms == null || transforms.isEmpty()) {
+      return true;
+    }
+    int first = transforms.get(0).getTransformType();
+    if (first != TRANSFORM_SCALE && first != TRANSFORM_SCALE_X && first != TRANSFORM_SCALE_Y) {
+      return false;
+    }
+    if (transforms.size() == 1) {
+      return true;
+    }
+    int second = transforms.get(1).getTransformType();
+    return transforms.size() == 2
+        && (second == TRANSFORM_TRANSLATE || second == TRANSFORM_TRANSLATE_X
+            || second == TRANSFORM_TRANSLATE_Y || second == TRANSFORM_TRANSLATE_3d);
+  }
+  // cspell:ignore endcond
+  /** @endcond */
+
   public static TransformProps processTransform(List<TransformRaw> transforms, float rootFontSize,
       float curFontSize, int rootWidth, int rootHeight, int width, int height) {
     TransformProps transformProps = new TransformProps();

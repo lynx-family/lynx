@@ -26,12 +26,14 @@ import android.animation.ObjectAnimator;
 import android.animation.PropertyValuesHolder;
 import android.animation.ValueAnimator;
 import android.os.Build;
+import android.util.Property;
 import android.view.View;
 import androidx.annotation.Nullable;
 import com.lynx.react.bridge.ReadableMap;
 import com.lynx.react.bridge.ReadableMapKeySetIterator;
 import com.lynx.tasm.animation.AnimationInfo;
 import com.lynx.tasm.animation.InterpolatorFactory;
+import com.lynx.tasm.animation.TransformTranslation;
 import com.lynx.tasm.base.LLog;
 import com.lynx.tasm.behavior.StyleConstants;
 import com.lynx.tasm.behavior.ui.LynxUI;
@@ -75,8 +77,19 @@ public class LynxKeyframeAnimator {
   public static final String sTransformStr = "Transform";
   public static final String sBackgroundColorStr = "BackgroundColor";
 
-  private static final String sTranslationXStr = "TranslationX";
-  private static final String sTranslationYStr = "TranslationY";
+  private static final Property<View, TransformTranslation> TRANSLATION =
+      new Property<View, TransformTranslation>(TransformTranslation.class, "translation") {
+        @Override
+        public TransformTranslation get(View view) {
+          return TransformTranslation.fromView(view, false);
+        }
+
+        @Override
+        public void set(View view, TransformTranslation value) {
+          view.setTranslationX(value.x);
+          view.setTranslationY(value.y);
+        }
+      };
   private static final String sTranslationZStr = "TranslationZ";
   private static final String sRotationZStr = "Rotation";
   private static final String sRotationXStr = "RotationX";
@@ -89,8 +102,7 @@ public class LynxKeyframeAnimator {
 
   private class KeyframeParsedData {
     public ArrayList<Keyframe> mOpaKfList = new ArrayList<>();
-    public ArrayList<Keyframe> mTranXKfList = new ArrayList<>();
-    public ArrayList<Keyframe> mTranYKfList = new ArrayList<>();
+    public ArrayList<Keyframe> mTranslationFrames = new ArrayList<>();
     public ArrayList<Keyframe> mTranZKfList = new ArrayList<>();
     public ArrayList<Keyframe> mRotZKfList = new ArrayList<>();
     public ArrayList<Keyframe> mRotXKfList = new ArrayList<>();
@@ -523,6 +535,13 @@ public class LynxKeyframeAnimator {
     return mView.get();
   }
 
+  static PropertyValuesHolder translationHolder(ArrayList<Keyframe> frames) {
+    PropertyValuesHolder holder =
+        PropertyValuesHolder.ofKeyframe(TRANSLATION, frames.toArray(new Keyframe[0]));
+    holder.setEvaluator(new TransformTranslation());
+    return holder;
+  }
+
   private PropertyValuesHolder calHolder(ArrayList<Keyframe> list, String string) {
     Keyframe[] array = new Keyframe[list.size()];
     array = list.toArray(array);
@@ -617,12 +636,9 @@ public class LynxKeyframeAnimator {
           }
 
           calStartEnd(currentMoment, LynxAnimationPropertyType.TRANSLATE_X, keyframeParsedData);
-          keyframeParsedData.mTranXKfList.add(
-              Keyframe.ofFloat(currentMoment, transformProps.getTranslationX()));
-
           calStartEnd(currentMoment, LynxAnimationPropertyType.TRANSLATE_Y, keyframeParsedData);
-          keyframeParsedData.mTranYKfList.add(
-              Keyframe.ofFloat(currentMoment, transformProps.getTranslationY()));
+          keyframeParsedData.mTranslationFrames.add(Keyframe.ofObject(
+              currentMoment, TransformTranslation.fromProps(ui, transforms, transformProps)));
 
           if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
             ui.getView().setOutlineProvider(null); // disable shadow
@@ -711,28 +727,18 @@ public class LynxKeyframeAnimator {
       holderList.add(holder);
     }
 
-    if (keyframeParsedData.mTranXKfList.size() != 0 && index == 0) {
+    ArrayList<Keyframe> translations = keyframeParsedData.mTranslationFrames;
+    if (!translations.isEmpty() && index == 0) {
+      boolean scaleFirst = ui.getBackgroundManager().isTransformOrderEnabled()
+          && TransformProps.isScaleThenTranslate(ui.getTransformRaws());
       if (!keyframeParsedData.mHasStartKeyframe.contains(LynxAnimationPropertyType.TRANSLATE_X)) {
-        keyframeParsedData.mTranXKfList.add(Keyframe.ofFloat(0, view.getTranslationX()));
+        translations.add(Keyframe.ofObject(0, TransformTranslation.fromView(view, scaleFirst)));
       }
       if (!keyframeParsedData.mHasEndKeyframe.contains(LynxAnimationPropertyType.TRANSLATE_X)) {
-        keyframeParsedData.mTranXKfList.add(Keyframe.ofFloat(1, view.getTranslationX()));
+        translations.add(Keyframe.ofObject(1, TransformTranslation.fromView(view, scaleFirst)));
       }
-      Collections.sort(keyframeParsedData.mTranXKfList, comparator);
-      holder = calHolder(keyframeParsedData.mTranXKfList, sTranslationXStr);
-      holderList.add(holder);
-    }
-
-    if (keyframeParsedData.mTranYKfList.size() != 0 && index == 0) {
-      if (!keyframeParsedData.mHasStartKeyframe.contains(LynxAnimationPropertyType.TRANSLATE_Y)) {
-        keyframeParsedData.mTranYKfList.add(Keyframe.ofFloat(0, view.getTranslationY()));
-      }
-      if (!keyframeParsedData.mHasEndKeyframe.contains(LynxAnimationPropertyType.TRANSLATE_Y)) {
-        keyframeParsedData.mTranYKfList.add(Keyframe.ofFloat(1, view.getTranslationY()));
-      }
-      Collections.sort(keyframeParsedData.mTranYKfList, comparator);
-      holder = calHolder(keyframeParsedData.mTranYKfList, sTranslationYStr);
-      holderList.add(holder);
+      Collections.sort(translations, comparator);
+      holderList.add(translationHolder(translations));
     }
 
     if (keyframeParsedData.mTranZKfList.size() != 0 && index == 0) {

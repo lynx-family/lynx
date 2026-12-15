@@ -9,6 +9,13 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+/** @cond */
+@interface LynxKeyframeParsedData ()
+@property(nonatomic, direct) BOOL scaleThenTranslate;
+@end
+// cspell:ignore endcond
+/** @endcond */
+
 // Internal typed construction; raw CSS arrays continue to use initWithArray:.
 @interface LynxTransformRaw (PlatformAnimation)
 - (instancetype)initWithTranslationX:(LynxPlatformLength*)x

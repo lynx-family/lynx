@@ -34,6 +34,7 @@ import com.lynx.tasm.animation.AnimationConstant;
 import com.lynx.tasm.animation.AnimationInfo;
 import com.lynx.tasm.animation.InterpolatorFactory;
 import com.lynx.tasm.animation.PropertyFactory;
+import com.lynx.tasm.animation.TransformTranslation;
 import com.lynx.tasm.behavior.PropertyIDConstants;
 import com.lynx.tasm.behavior.StylesDiffMap;
 import com.lynx.tasm.behavior.ui.LynxBaseUI;
@@ -248,8 +249,11 @@ public class TransitionAnimationManager {
           break;
         }
 
-        final float rawTranslateX = lynxUI.getTranslationX();
-        final float rawTranslateY = lynxUI.getTranslationY();
+        final TransformTranslation start = TransformTranslation.fromView(lynxUI.getView(),
+            lynxUI.getBackgroundManager().isTransformOrderEnabled() && lynxUI.wasScaleFirst());
+        final TransformTranslation end =
+            TransformTranslation.fromProps(lynxUI, rawTransforms, transformProps);
+        final TransformTranslation translation = new TransformTranslation();
         float translateZ = 0.0f;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
           translateZ = lynxUI.getView().getTranslationZ();
@@ -272,8 +276,8 @@ public class TransitionAnimationManager {
           @Override
           public void onAnimationEnd(Animator animation) {
             super.onAnimationEnd(animation);
-            lynxUI.getView().setTranslationX(transformProps.getTranslationX());
-            lynxUI.getView().setTranslationY(transformProps.getTranslationY());
+            lynxUI.getView().setTranslationX(end.x);
+            lynxUI.getView().setTranslationY(end.y);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
               lynxUI.getView().setTranslationZ(transformProps.getTranslationZ());
             }
@@ -292,13 +296,9 @@ public class TransitionAnimationManager {
           @Override
           public void onAnimationUpdate(ValueAnimator animation) {
             float fraction = animation.getAnimatedFraction();
-            // TODO: use matrix to apply correct value
-            float newTransX =
-                rawTranslateX + fraction * (transformProps.getTranslationX() - rawTranslateX);
-            lynxUI.getView().setTranslationX(newTransX);
-            float newTransY =
-                rawTranslateY + fraction * (transformProps.getTranslationY() - rawTranslateY);
-            lynxUI.getView().setTranslationY(newTransY);
+            translation.evaluate(fraction, start, end);
+            lynxUI.getView().setTranslationX(translation.x);
+            lynxUI.getView().setTranslationY(translation.y);
             float newTransZ =
                 rawTranslateZ + fraction * (transformProps.getTranslationZ() - rawTranslateZ);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
