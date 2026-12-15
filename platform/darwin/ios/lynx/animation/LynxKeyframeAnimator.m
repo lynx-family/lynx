@@ -98,10 +98,20 @@ static BOOL HasTransformTransition(CALayer* layer) {
   return [layer animationForKey:[LynxConverter toLynxPropName:TRANSITION_TRANSFORM]] != nil;
 }
 
-static void SetUnanimatedTransform(CALayer* layer, CATransform3D transform) {
+static BOOL HasOpacityTransition(CALayer* layer) {
+  return [layer animationForKey:[LynxConverter toLynxPropName:OPACITY]] != nil;
+}
+
+static void SetUnanimatedValues(CALayer* layer, NSDictionary* values, CATransform3D transform,
+                                float opacity) {
   [CATransaction begin];
   [CATransaction setDisableActions:YES];
-  layer.transform = transform;
+  if (values[@"transform"]) {
+    layer.transform = transform;
+  }
+  if (values[@"opacity"]) {
+    layer.opacity = opacity;
+  }
   [CATransaction commit];
 }
 
@@ -182,7 +192,6 @@ void LynxSendKeyframeCancelEvent(LynxUI* ui, NSString* name, NSTimeInterval elap
 - (void)stopUIKitAnimation __attribute__((objc_direct));
 - (void)scheduleUIKitAnimation __attribute__((objc_direct));
 - (void)applyUIKitAnimation __attribute__((objc_direct));
-- (BOOL)canContinueUIKitTransform __attribute__((objc_direct));
 - (BOOL)isCurrentUIKitAnimation:(uint64_t)revision __attribute__((objc_direct));
 - (void)completeAnimation:(BOOL)finished __attribute__((objc_direct));
 + (nullable LynxKeyframeParsedData*)buildParsedTransformKeyframes:
@@ -208,6 +217,8 @@ void LynxSendKeyframeCancelEvent(LynxUI* ui, NSString* name, NSTimeInterval elap
   NSTimer* _uikitAnimationTimer;
   __weak UIView* _uikitAnimationView;
   CGAffineTransform _uikitTransform;
+  float _uikitOpacity;
+  BOOL _uikitCovered;
 }
 
 static NSString* const kTransformStr = @"transform";
@@ -256,6 +267,10 @@ static const CATransform3D kEmptyCATransform3D = {0};
 }
 
 - (void)reapply {
+  if (_platformPlayback.useUIKit && _state == LynxKFAnimatorStateCanceled) {
+    _uikitCovered = NO;
+    [[_ui.animationManager activeAnimationForKey:[self uikitKey]] setUIKitCovered:YES];
+  }
   [self apply:_info];
 }
 
@@ -337,6 +352,11 @@ static const CATransform3D kEmptyCATransform3D = {0};
   _typedKeyframesProvider = [provider copy];
   _platformAnimationGeneration = generation;
   _keyframeParsedData = parsedKeyframes;
+  if (_platformPlayback.useUIKit && !_info) {
+    LynxKeyframeAnimator* previous = [_ui.animationManager activeAnimationForKey:[self uikitKey]];
+    _propertyOriginValue = previous.propertyOriginValue;
+    [previous setUIKitCovered:YES];
+  }
   NSMutableDictionary* currentStyles = [self recordLayerStyles];
   [currentStyles addEntriesFromDictionary:_propertyOriginValue ?: @{}];
   _propertyOriginValue = currentStyles;
@@ -362,17 +382,18 @@ static const CATransform3D kEmptyCATransform3D = {0};
   }
 }
 
-+ (NSString*)UIKitTransformRejectionReasonForUI:(LynxUI*)ui {
++ (NSString*)UIKitRejectionReasonForUI:(LynxUI*)ui transform:(BOOL)transform {
   UIView* view = ui.view;
   if (!view.window || !UIView.areAnimationsEnabled) {
     return @"the native view is off-window or UIKit animations are disabled";
   }
   LynxBackgroundManager* background = ui.backgroundManager;
-  if (ui.offsetPath || ui.sticky.count || view.layer.mask || background.opacityView ||
-      background.animationOptions != 0 || [LynxTransformRaw hasPercent:ui.transformRaw]) {
+  if (background.opacityView || background.animationOptions != 0 ||
+      (transform && (ui.offsetPath || ui.sticky.count || view.layer.mask ||
+                     [LynxTransformRaw hasPercent:ui.transformRaw]))) {
     return @"the native view requires separate transform or background layers";
   }
-  if (!IsFiniteAffineTransform(view.layer.transform) ||
+  if ((transform && !IsFiniteAffineTransform(view.layer.transform)) ||
       fabs([view.layer convertTime:1 fromLayer:nil] - [view.layer convertTime:0 fromLayer:nil] -
            1) > 1e-6) {
     return @"the native layer has a non-planar transform or a custom animation clock";
@@ -390,9 +411,10 @@ static const CATransform3D kEmptyCATransform3D = {0};
     // UIKit stop can commit the presentation value over the model transform.
     CALayer* layer = _uikitAnimationView.layer;
     const CATransform3D modelTransform = layer ? layer.transform : CATransform3DIdentity;
+    const float modelOpacity = layer.opacity;
     [animator stopAnimation:YES];
     if (layer) {
-      SetUnanimatedTransform(layer, modelTransform);
+      SetUnanimatedValues(layer, _keyframeParsedData.keyframeValues, modelTransform, modelOpacity);
     }
   }
 }
@@ -401,7 +423,7 @@ static const CATransform3D kEmptyCATransform3D = {0};
   if (![self hasUIKitAnimation]) {
     return;
   }
-  const BOOL restoreStyle = [self ownsUIKitTransform];
+  NSDictionary* styles = [self ownedUIKitStyles];
   const BOOL wasActive = _state == LynxKFAnimatorStateRunning ||
                          _state == LynxKFAnimatorStatePaused ||
                          _state == LynxKFAnimatorStateCanceled;
@@ -410,21 +432,55 @@ static const CATransform3D kEmptyCATransform3D = {0};
   LynxPlatformAnimationPlayback* playback = _platformPlayback;
   const NSTimeInterval elapsed = wasActive ? [self activeElapsedTime:info] : 0;
   [self detachPlatformAnimation];
-  if (restoreStyle) {
-    [self restoreLayerStyles:_propertyOriginValue];
+  [self restoreLayerStyles:styles];
+  if (!_uikitCovered) {
+    [[ui.animationManager activeAnimationForKey:[self uikitKey]] setUIKitCovered:NO];
   }
   if (wasActive && playback.claimEvent((NSString*)kAnimationEventCancel)) {
     LynxSendKeyframeCancelEvent(ui, info.name, elapsed);
   }
 }
 
-- (BOOL)hasActiveTransformKeyframes {
-  return (_state == LynxKFAnimatorStateRunning || _state == LynxKFAnimatorStatePaused) &&
-         _keyframeParsedData.keyframeValues[kTransformStr] != nil;
+- (BOOL)hasKeyframesForKey:(NSString*)key {
+  return _keyframeParsedData.keyframeValues[key] != nil;
 }
 
 - (BOOL)hasUIKitAnimation {
   return _platformPlayback.useUIKit && _state != LynxKFAnimatorStateDestroy;
+}
+
+- (NSString*)uikitKey __attribute__((objc_direct)) {
+  return [self hasKeyframesForKey:kTransformStr] ? kTransformStr : kOpacityStr;
+}
+
+- (BOOL)hasUIKitFill __attribute__((objc_direct)) {
+  return _platformPlayback.useUIKit && _state == LynxKFAnimatorStateIdle && _info &&
+         ![LynxAnimationInfo isFillModeRemoved:_info];
+}
+
+- (BOOL)hasEffectForKey:(NSString*)key {
+  return (_state == LynxKFAnimatorStateRunning || _state == LynxKFAnimatorStatePaused ||
+          [self hasUIKitFill]) &&
+         [self hasKeyframesForKey:key];
+}
+
+- (void)setUIKitCovered:(BOOL)covered {
+  if (_uikitCovered == covered) {
+    return;
+  }
+  [self stopUIKitAnimation];
+  _uikitCovered = covered;
+  _uikitAnimationView = nil;
+  if (covered) {
+    if ([self isRunning]) {
+      [self scheduleUIKitAnimation];
+    }
+  } else if ([self hasUIKitFill]) {
+    _uikitAnimationView = _ui.view;
+    [self applyFinalStyles];
+  } else {
+    [self applyUIKitAnimation];
+  }
 }
 
 - (BOOL)ownsUIKitTransform {
@@ -435,9 +491,31 @@ static const CATransform3D kEmptyCATransform3D = {0};
          !HasTransformTransition(view.layer);
 }
 
-- (BOOL)canContinueUIKitTransform {
-  return
-      [self ownsUIKitTransform] && ![LynxKeyframeAnimator UIKitTransformRejectionReasonForUI:_ui];
+- (BOOL)ownsUIKitOpacity __attribute__((objc_direct)) {
+  UIView* view = _uikitAnimationView;
+  return view && view == _ui.view && view.layer.opacity == _uikitOpacity &&
+         !HasOpacityTransition(view.layer);
+}
+
+- (NSDictionary*)ownedUIKitStyles __attribute__((objc_direct)) {
+  BOOL transform = [self hasKeyframesForKey:kTransformStr] && [self ownsUIKitTransform];
+  BOOL opacity = [self hasKeyframesForKey:kOpacityStr] && [self ownsUIKitOpacity];
+  if (!transform && !opacity) {
+    return nil;
+  }
+  if ((transform && opacity) || _propertyOriginValue.count == 1) {
+    return _propertyOriginValue;
+  }
+  NSString* key = transform ? kTransformStr : kOpacityStr;
+  return @{key : _propertyOriginValue[key]};
+}
+
+- (BOOL)canContinueUIKitAnimation __attribute__((objc_direct)) {
+  const BOOL transform = [self hasKeyframesForKey:kTransformStr];
+  return _uikitCovered || ((!transform || [self ownsUIKitTransform]) &&
+                           (![self hasKeyframesForKey:kOpacityStr] || [self ownsUIKitOpacity]) &&
+                           ![LynxKeyframeAnimator UIKitRejectionReasonForUI:_ui
+                                                                  transform:transform]);
 }
 
 - (BOOL)isCurrentUIKitAnimation:(uint64_t)revision {
@@ -458,13 +536,23 @@ static const CATransform3D kEmptyCATransform3D = {0};
 
 - (void)applyUIKitAnimation {
   LynxUI* ui = _ui;
-  NSString* rejection = [LynxKeyframeAnimator UIKitTransformRejectionReasonForUI:ui];
+  // Covered animations keep their logical clock and finish timer without writing the view.
+  NSDictionary* frames = _uikitCovered ? nil : _keyframeParsedData.keyframeValues;
+  NSArray<NSValue*>* values = frames[kTransformStr];
+  NSArray<NSNumber*>* opacities = frames[kOpacityStr];
+  const BOOL animateTransform = values != nil;
+  const BOOL animateOpacity = opacities != nil;
+  NSString* rejection = [LynxKeyframeAnimator UIKitRejectionReasonForUI:ui
+                                                              transform:animateTransform];
   if (rejection) {
-    LLogWarn(@"UIKit transform animation '%@' stopped: %@", _info.name, rejection);
+    LLogWarn(@"UIKit animation '%@' stopped: %@", _info.name, rejection);
     [self cancelUIKitAnimation];
     return;
   }
-  if (_uikitAnimationView ? ![self ownsUIKitTransform] : HasTransformTransition(ui.view.layer)) {
+  if ((animateTransform && (_uikitAnimationView ? ![self ownsUIKitTransform]
+                                                : HasTransformTransition(ui.view.layer))) ||
+      (animateOpacity &&
+       (_uikitAnimationView ? ![self ownsUIKitOpacity] : HasOpacityTransition(ui.view.layer)))) {
     [self cancelUIKitAnimation];
     return;
   }
@@ -473,15 +561,18 @@ static const CATransform3D kEmptyCATransform3D = {0};
     // The main thread may receive the pause after the logical clock has frozen.
     [self stopUIKitAnimation];
   }
-  NSArray<NSValue*>* values = _keyframeParsedData.keyframeValues[kTransformStr];
-  UIKitTransform from =
-      TransformComponents(values.firstObject.CATransform3DValue,
-                          _keyframeParsedData.beginStyles[kTransformRotationZStr]);
-  UIKitTransform to = TransformComponents(values.lastObject.CATransform3DValue,
-                                          _keyframeParsedData.endStyles[kTransformRotationZStr]);
+  UIKitTransform from = {0}, to = {0};
+  if (animateTransform) {
+    from = TransformComponents(values.firstObject.CATransform3DValue,
+                               _keyframeParsedData.beginStyles[kTransformRotationZStr]);
+    to = TransformComponents(values.lastObject.CATransform3DValue,
+                             _keyframeParsedData.endStyles[kTransformRotationZStr]);
+  }
+  const double opacity = opacities.firstObject.doubleValue;
+  const double delta = opacities.lastObject.doubleValue - opacity;
   float first[2] = {0, 0};
   float second[2] = {1, 1};
-  CAMediaTimingFunction* timingFunction = _info.timingFunction;
+  CAMediaTimingFunction* timingFunction = _uikitCovered ? nil : _info.timingFunction;
   [timingFunction getControlPointAtIndex:1 values:first];
   [timingFunction getControlPointAtIndex:2 values:second];
   const NSTimeInterval totalDuration = _info.duration;
@@ -491,9 +582,13 @@ static const CATransform3D kEmptyCATransform3D = {0};
       progress == 0 || progress == 1 ? progress : CubicParameter(first[0], second[0], progress);
   const double value = CubicValue(first[1], second[1], parameter);
   UIView* view = ui.view;
-  _uikitAnimationView = view;
-  _uikitTransform = TransformAt(from, to, value);
-  SetUnanimatedTransform(view.layer, CATransform3DMakeAffineTransform(_uikitTransform));
+  _uikitAnimationView = _uikitCovered ? nil : view;
+  _uikitTransform = animateTransform ? TransformAt(from, to, value) : CGAffineTransformIdentity;
+  _uikitOpacity = opacity + delta * value;
+  if (frames) {
+    SetUnanimatedValues(view.layer, frames, CATransform3DMakeAffineTransform(_uikitTransform),
+                        _uikitOpacity);
+  }
   if (paused) {
     return;
   }
@@ -503,7 +598,7 @@ static const CATransform3D kEmptyCATransform3D = {0};
   if (![self isCurrentUIKitAnimation:revision]) {
     return;
   }
-  if (![self canContinueUIKitTransform]) {
+  if (![self canContinueUIKitAnimation]) {
     [self cancelUIKitAnimation];
     return;
   }
@@ -531,7 +626,7 @@ static const CATransform3D kEmptyCATransform3D = {0};
     }
     strongSelf->_uikitAnimator = nil;
     strongSelf->_uikitAnimationTimer = nil;
-    if (![strongSelf canContinueUIKitTransform]) {
+    if (![strongSelf canContinueUIKitAnimation]) {
       [strongSelf cancelUIKitAnimation];
     } else if (hasNextSegment && position == UIViewAnimatingPositionEnd) {
       [strongSelf scheduleUIKitAnimation];
@@ -542,8 +637,11 @@ static const CATransform3D kEmptyCATransform3D = {0};
       [strongSelf completeAnimation:position == UIViewAnimatingPositionEnd];
     }
   };
-  CGAffineTransform target = TransformAt(from, to, endValue);
-  if (CGAffineTransformEqualToTransform(_uikitTransform, target)) {
+  CGAffineTransform target =
+      animateTransform ? TransformAt(from, to, endValue) : CGAffineTransformIdentity;
+  const float targetOpacity = opacity + delta * endValue;
+  if (CGAffineTransformEqualToTransform(_uikitTransform, target) &&
+      _uikitOpacity == targetOpacity) {
     // UIKit may complete a no-op immediately, but the logical effect remains active.
     _uikitAnimationTimer = [NSTimer timerWithTimeInterval:duration
                                                   repeats:NO
@@ -557,12 +655,18 @@ static const CATransform3D kEmptyCATransform3D = {0};
   GetTimingSlice(first[0], second[0], parameter, end, endProgress - progress, &x1, &x2);
   GetTimingSlice(first[1], second[1], parameter, end, endValue - value, &y1, &y2);
   _uikitTransform = target;
+  _uikitOpacity = targetOpacity;
   UIViewPropertyAnimator* animator =
       [[UIViewPropertyAnimator alloc] initWithDuration:duration
                                          controlPoint1:CGPointMake(x1, y1)
                                          controlPoint2:CGPointMake(x2, y2)
                                             animations:^{
-                                              view.transform = target;
+                                              if (animateTransform) {
+                                                view.transform = target;
+                                              }
+                                              if (animateOpacity) {
+                                                view.alpha = targetOpacity;
+                                              }
                                             }];
   _uikitAnimator = animator;
   [animator addCompletion:completion];
@@ -799,7 +903,7 @@ static const CATransform3D kEmptyCATransform3D = {0};
   if (wasUIKit && ![self isCurrentUIKitAnimation:revision]) {
     return;
   }
-  if (wasUIKit && finished && ![self canContinueUIKitTransform]) {
+  if (wasUIKit && finished && ![self canContinueUIKitAnimation]) {
     [self cancelUIKitAnimation];
     return;
   }
@@ -976,7 +1080,7 @@ static const CATransform3D kEmptyCATransform3D = {0};
   }
   NSArray<NSString*>* keys = [_keyframeParsedData.keyframeValues allKeys];
   for (NSString* key in keys) {
-    if (![styles objectForKey:key] && [[styles objectForKey:key] isEqual:[NSNull null]]) {
+    if (!styles[key] || [styles[key] isEqual:[NSNull null]]) {
       continue;
     }
     if ([key isEqualToString:kTransformStr]) {
@@ -1110,9 +1214,8 @@ static const CATransform3D kEmptyCATransform3D = {0};
 
 - (void)cancel {
   // A reset also clears a completed UIKit fill before the view can be reused.
-  const BOOL restoreUIKitStyle = _platformPlayback.useUIKit && [self ownsUIKitTransform];
   if (_state != LynxKFAnimatorStateRunning && _state != LynxKFAnimatorStatePaused &&
-      !restoreUIKitStyle) {
+      ![self hasUIKitFill]) {
     return;
   }
   if (_platformPlayback == nil) {
@@ -1121,11 +1224,10 @@ static const CATransform3D kEmptyCATransform3D = {0};
   ++_instantAnimationRevision;
   _state = LynxKFAnimatorStateCanceled;
   if (_platformPlayback.useUIKit || _uikitAnimator || _uikitAnimationTimer) {
+    NSDictionary* styles = [self ownedUIKitStyles];
     [self stopUIKitAnimation];
     _uikitAnimationView = nil;
-    if (restoreUIKitStyle) {
-      [self restoreLayerStyles:_propertyOriginValue];
-    }
+    [self restoreLayerStyles:styles];
   }
   [self stopObservingAnimation];
 }
@@ -1146,7 +1248,17 @@ static const CATransform3D kEmptyCATransform3D = {0};
            @"_state must be running");
   [self removeAllAnimationFromLayer:_info];
   _internalAnimators = nil;
-  // Restore layer's styles
+  if (!_uikitCovered) {
+    [self applyFinalStyles];
+  }
+  _state = LynxKFAnimatorStateIdle;
+  [self stopObservingAnimation];
+  if (_platformPlayback.useUIKit && !_uikitCovered && ![self hasUIKitFill]) {
+    [[_ui.animationManager activeAnimationForKey:[self uikitKey]] setUIKitCovered:NO];
+  }
+}
+
+- (void)applyFinalStyles __attribute__((objc_direct)) {
   const BOOL removeFill = [LynxAnimationInfo isFillModeRemoved:_info];
   [self restoreLayerStyles:removeFill ? _propertyOriginValue : [self getForwardsFillStyles]];
   if (removeFill) {
@@ -1154,9 +1266,8 @@ static const CATransform3D kEmptyCATransform3D = {0};
   } else if (_uikitAnimationView) {
     // The fill uses the original CSS values, which can differ by rounding.
     _uikitTransform = _uikitAnimationView.transform;
+    _uikitOpacity = _uikitAnimationView.layer.opacity;
   }
-  _state = LynxKFAnimatorStateIdle;
-  [self stopObservingAnimation];
 }
 
 // adding rotation keyframes algorithm:
@@ -1701,12 +1812,10 @@ static void AppendRotationKeyframe(LynxKeyframeParsedData* parsedData, NSString*
 - (void)addAnimationToLayer:(NSString*)key
                        name:(NSString*)name
                    animator:(CAKeyframeAnimation*)animator {
+  [_ui.animationManager cancelUIKitAnimationForKey:key];
   if ([key isEqualToString:kOpacityStr]) {
     [self addOpacityAnimationToLayer:key name:name animator:animator];
     return;
-  }
-  if ([key isEqualToString:kTransformStr]) {
-    [_ui.animationManager cancelUIKitTransforms];
   }
   // If two keyframes which have same property be applyed to a layer, we should give them a unique
   // key in layer. Otherwise they will be overwritten.

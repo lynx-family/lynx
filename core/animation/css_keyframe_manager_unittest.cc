@@ -2256,11 +2256,13 @@ class UIKitAnimationTest : public CSSAnimationRoutingTest {
     target->enable_new_animator_ = true;
   }
   void Start(const char* name, const char* to, const char* easing,
-             bool from_mts, const char* css_name = nullptr) {
+             bool from_mts, const char* css_name = nullptr,
+             const char* property = "transform",
+             const char* from = "translateX(0px)") {
     auto frames = lepus::CArray::Create();
-    for (const auto* transform : {"translateX(0px)", to}) {
+    for (const auto* value : {from, to}) {
       auto frame = lepus::Dictionary::Create();
-      frame->SetValue("transform", lepus::Value(transform));
+      frame->SetValue(property, lepus::Value(value));
       frames->emplace_back(std::move(frame));
     }
     auto options = lepus::Dictionary::Create();
@@ -2291,6 +2293,24 @@ class UIKitAnimationTest : public CSSAnimationRoutingTest {
   }
 };
 
+TEST_F(UIKitAnimationTest, CancelOnlyReplaysUncoveredProperties) {
+  manager->enable_new_styling_pipeline_ = true;
+  Start("A", "0.4", "linear", true, nullptr, "opacity", "1");
+  Start("B", "0.8", "linear", true, nullptr, "opacity", "1");
+  target->SetDataToNativeKeyframeAnimator();
+  auto cancelReplaysOpacity = [&](const char* name) {
+    Control(Operation::CANCEL, name);
+    target->SetDataToNativeKeyframeAnimator();
+    CSSIDBitset replayed;
+    bool need_update = false;
+    target->FlushImperativeAnimationCleanupForNewPipeline(
+        *target->computed_css_style(), need_update, &replayed);
+    return replayed.Has(kPropertyIDOpacity);
+  };
+  EXPECT_FALSE(cancelReplaysOpacity("B"));
+  EXPECT_TRUE(cancelReplaysOpacity("A"));
+}
+
 TEST_F(UIKitAnimationTest, SameNameRestartsWithNewKeyframes) {
   Start("first", "translateX(20px)", "linear", true, "drag");
   target->SetDataToNativeKeyframeAnimator();
@@ -2306,7 +2326,11 @@ TEST_F(UIKitAnimationTest, SameNameRestartsWithNewKeyframes) {
   ASSERT_GT(target->platform_animation_commands_->size(), count);
   const auto& replacement = target->platform_animation_commands_->back();
   ASSERT_EQ(replacement.name, base::String("drag"));
-  EXPECT_EQ(replacement.type, gfx::PlatformAnimationCommandType::kUpdate);
+  const auto& cancel = (*target->platform_animation_commands_)[count];
+  EXPECT_EQ(cancel.type, gfx::PlatformAnimationCommandType::kCancel);
+  EXPECT_EQ(cancel.animation_id, id);
+  EXPECT_GT(replacement.generation, cancel.generation);
+  EXPECT_EQ(replacement.type, gfx::PlatformAnimationCommandType::kHandoff);
   EXPECT_EQ(replacement.animation_id, id);
   EXPECT_FALSE(replacement.reuse_keyframes);
   ASSERT_EQ(replacement.properties.size(), 1u);
@@ -2345,7 +2369,7 @@ TEST_F(UIKitAnimationTest, RestartAfterNativeCancellationUsesFreshHandoff) {
   target->SetDataToNativeKeyframeAnimator();
   const auto& replacement = target->platform_animation_commands_->back();
   EXPECT_EQ(replacement.type, gfx::PlatformAnimationCommandType::kHandoff);
-  EXPECT_NE(replacement.animation_id, id);
+  EXPECT_EQ(replacement.animation_id, id);
 }
 
 TEST_F(UIKitAnimationTest, SwitchingFromAutomaticRoutingStartsUIKitPlayback) {

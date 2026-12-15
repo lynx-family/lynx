@@ -264,14 +264,15 @@ LynxPlatformAnimationPlayback* MakePlatformPlayback(
   return platformPlayback;
 }
 
-bool AnimatesTransform(CAAnimation* animation) {
+bool AnimatesProperty(CAAnimation* animation, NSString* property) {
   if ([animation isKindOfClass:[CAPropertyAnimation class]]) {
     NSString* key = ((CAPropertyAnimation*)animation).keyPath;
-    return [key isEqualToString:@"transform"] || [key hasPrefix:@"transform."];
+    return [key isEqualToString:property] ||
+           ([property isEqualToString:@"transform"] && [key hasPrefix:@"transform."]);
   }
   if ([animation isKindOfClass:[CAAnimationGroup class]]) {
     for (CAAnimation* child in ((CAAnimationGroup*)animation).animations) {
-      if (AnimatesTransform(child)) {
+      if (AnimatesProperty(child, property)) {
         return true;
       }
     }
@@ -279,24 +280,26 @@ bool AnimatesTransform(CAAnimation* animation) {
   return false;
 }
 
-bool HasUIKitTransformKeyframes(LynxUI* ui, const gfx::PlatformAnimationCommand& command) {
-  if (command.properties.empty()) {
-    return command.type == gfx::PlatformAnimationCommandType::kUpdate && command.reuse_keyframes;
-  }
-  const auto& property = command.properties.front();
-  if (command.properties.size() != 1 ||
-      property.property != gfx::AnimationPropertyType::kTransform ||
-      property.keyframes.size() != 2) {
+bool HasUIKitKeyframes(LynxUI* ui, const gfx::PlatformAnimationProperty& property) {
+  if (property.keyframes.size() != 2) {
     return false;
   }
+  const bool opacity = property.property == gfx::AnimationPropertyType::kOpacity;
+  const auto type = opacity ? gfx::KeyframeValueType::kFloat : gfx::KeyframeValueType::kTransform;
   bool has_rotation = false;
   bool has_non_uniform_scale = false;
   for (size_t index = 0; index < 2; ++index) {
     const auto& keyframe = property.keyframes[index];
-    if (!keyframe || keyframe->IsEmpty() ||
-        keyframe->ValueType() != gfx::KeyframeValueType::kTransform ||
+    if (!keyframe || keyframe->IsEmpty() || keyframe->ValueType() != type ||
         keyframe->Offset() != static_cast<double>(index)) {
       return false;
+    }
+    if (opacity) {
+      const float value = static_cast<const gfx::FloatKeyframe&>(*keyframe).Value();
+      if (!(value >= 0 && value <= 1)) {
+        return false;
+      }
+      continue;
     }
     const auto& transform = static_cast<const gfx::TransformKeyframe&>(*keyframe);
     if (!transform.HasResolvedValue()) {
@@ -350,35 +353,52 @@ bool SupportsUIKitTiming(const gfx::TimingFunctionData& timing) {
           is_unit_coordinate(timing.x2) && is_unit_coordinate(timing.y2));
 }
 
-bool CanApplyUIKitTransform(LynxUI* ui, const gfx::PlatformAnimationCommand& command) {
+bool CanApplyUIKitAnimation(LynxUI* ui, const gfx::PlatformAnimationCommand& command) {
   const auto& timing = command.animation_data;
-  if (!ui || !command.playback || !HasUIKitTransformKeyframes(ui, command) ||
+  const bool update = command.type == gfx::PlatformAnimationCommandType::kUpdate;
+  if (!ui || !command.playback || !SupportsUIKitTiming(timing.timing_func) ||
       timing.duration <= 0 || timing.delay != 0 || timing.iteration_count != 1 ||
       timing.direction != gfx::AnimationDirectionType::kNormal ||
       (timing.fill_mode != gfx::AnimationFillModeType::kNone &&
        timing.fill_mode != gfx::AnimationFillModeType::kForwards) ||
-      !SupportsUIKitTiming(timing.timing_func) ||
-      [LynxKeyframeAnimator UIKitTransformRejectionReasonForUI:ui]) {
+      (update && ![ui.animationManager canUpdateUIKitAnimation:command.animation_id])) {
     return false;
   }
-  LynxKeyframeManager* manager = ui.animationManager;
-  if (command.type == gfx::PlatformAnimationCommandType::kUpdate) {
-    return [manager canApplyUIKitTransform:command.animation_id isUpdate:YES];
+  if (command.properties.empty()) {
+    return update && command.reuse_keyframes;
   }
-  if (manager && ![manager canApplyUIKitTransform:command.animation_id isUpdate:NO]) {
-    return false;
-  }
-  CALayer* layer = ui.view.layer;
-  for (NSString* key in layer.animationKeys) {
-    if (AnimatesTransform([layer animationForKey:key])) {
+  bool has_transform = false;
+  for (const auto& property : command.properties) {
+    const bool transform = property.property == gfx::AnimationPropertyType::kTransform;
+    if ((!transform && property.property != gfx::AnimationPropertyType::kOpacity) ||
+        !HasUIKitKeyframes(ui, property)) {
       return false;
     }
+    has_transform |= transform;
+    if (update) {
+      continue;
+    }
+    NSString* key = transform ? @"transform" : @"opacity";
+    LynxKeyframeAnimator* previous = [ui.animationManager activeAnimationForKey:key];
+    if (previous) {
+      if (![previous hasUIKitAnimation] || command.properties.size() != 1 ||
+          [previous hasKeyframesForKey:transform ? @"opacity" : @"transform"]) {
+        return false;
+      }
+      continue;
+    }
+    CALayer* layer = ui.view.layer;
+    for (NSString* name in layer.animationKeys) {
+      if (AnimatesProperty([layer animationForKey:name], key)) {
+        return false;
+      }
+    }
   }
-  return true;
+  return ![LynxKeyframeAnimator UIKitRejectionReasonForUI:ui transform:has_transform];
 }
 
 void RejectUIKitAnimation(LynxUI* ui, const gfx::PlatformAnimationCommand& command) {
-  LLogWarn(@"UIKit transform '%s' rejected: invalid animation or unavailable transform",
+  LLogWarn(@"UIKit animation '%s' rejected: invalid animation or unavailable property",
            command.name.c_str());
   [ui.animationManager cancelUIKitAnimation:command.animation_id];
   if (ClaimKeyframeCancelEvent(command) && ui) {
@@ -527,7 +547,7 @@ void ApplyPlatformAnimationCommands(
                                           generation:command.generation]) {
         continue;
       }
-      if (!CanApplyUIKitTransform(ui, command)) {
+      if (!CanApplyUIKitAnimation(ui, command)) {
         RejectUIKitAnimation(ui, command);
         continue;
       }

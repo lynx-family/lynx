@@ -129,7 +129,11 @@ CSSIDBitset Element::TakePendingImperativeAnimationCleanupProperties() {
   if (!ShouldTrackImperativeAnimationsForNewPipeline()) {
     return CSSIDBitset();
   }
-  return imperative_animation_state_.TakePendingCleanupProperties();
+  auto pending = imperative_animation_state_.TakePendingCleanupProperties();
+  if (css_keyframe_manager_) {
+    css_keyframe_manager_->FilterCleanupProperties(pending);
+  }
+  return pending;
 }
 
 bool Element::HasPendingImperativeAnimationCleanupProperties() const {

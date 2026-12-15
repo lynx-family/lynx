@@ -397,8 +397,23 @@ void CSSKeyframeManager::RestartUIKitAnimation(const base::String& name) {
 
 bool CSSKeyframeManager::PlatformKeyframeCanAffectProperty(
     tasm::CSSPropertyID property) const {
+  return HasPlatformEffect(property, /*uikit_only=*/false);
+}
+
+void CSSKeyframeManager::FilterCleanupProperties(
+    tasm::CSSIDBitset& properties) const {
+  for (auto id : properties) {
+    if (HasPlatformEffect(id, /*uikit_only=*/true)) {
+      properties.Reset(id);
+    }
+  }
+}
+
+bool CSSKeyframeManager::HasPlatformEffect(tasm::CSSPropertyID property,
+                                           bool uikit_only) const {
   for (const auto& state : platform_animations_) {
-    if (!state || !state->animation->GetRawStyleSet().count(property)) {
+    if (!state || (uikit_only && !state->use_uikit) ||
+        !state->animation->GetRawStyleSet().count(property)) {
       continue;
     }
     const auto& animation = *state->animation;
@@ -719,12 +734,7 @@ void CSSKeyframeManager::SetAnimationDataAndPlayInternal(
     PlatformAnimationPtr* platform = nullptr;
     if (kHasPlatformAnimationBackend) {
       platform = FindPlatformAnimation(data.name);
-      // Switching executors or restarting a canceled animator needs a new ID.
-      if (platform &&
-          ((*platform)->use_uikit != use_uikit ||
-           ((*platform)->restart &&
-            (*platform)->animation->playback()->event_state() ==
-                gfx::AnimationPlaybackState::EventState::kCanceled))) {
+      if (platform && (*platform)->use_uikit != use_uikit) {
         platform = nullptr;
       }
       // Transfer playback to the last declaration, which Core retains.
@@ -757,6 +767,12 @@ void CSSKeyframeManager::SetAnimationDataAndPlayInternal(
                            : build_animation(index, previous->GetOrigin());
       if (existing_platform && rebuilt.platform_animation) {
         rebuilt.platform_animation->RetainIdentityFrom(*existing_platform);
+        if (existing_platform->restart) {
+          QueuePlatformAnimationCommands(
+              *existing_platform, gfx::PlatformAnimationCommandType::kCancel);
+          ++rebuilt.platform_animation->generation;
+          rebuilt.platform_animation->handed_off = false;
+        }
       } else if (rebuilt.new_animator_animation || rebuilt.platform_animation ||
                  existing_platform) {
         clear_replaced_effect(previous);
