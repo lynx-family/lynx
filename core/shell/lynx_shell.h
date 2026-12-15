@@ -296,6 +296,8 @@ class LynxShell {
 
   void OnEnterBackground();
 
+  void SetViewVisibilityForVsync(bool visible);
+
   // Pause or resume timers, requestAnimationFrame and animation vsync of both
   // the main thread and the background thread, without triggering lifecycle
   // events.

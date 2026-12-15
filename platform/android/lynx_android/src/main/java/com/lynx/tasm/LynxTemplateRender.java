@@ -325,6 +325,7 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
 
   private volatile NativeFacade mNativeFacade;
   private long mNativePtr = 0;
+  @Nullable private Boolean mViewVisibleForVsync;
   private volatile LynxLogContext mLogContext = LynxLogContext.UNAVAILABLE;
 
   private int mEmbeddedMode;
@@ -1096,6 +1097,7 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
       mNativeLifecycle = nativeLifecycleCreate();
       mCleanupReference = new CleanupReference(this, new CleanupOnUiThread(mNativeLifecycle), true);
     }
+    syncViewVisibilityForVsync();
     mLynxContext.setListNodeInfoFetcher(new ListNodeInfoFetcher(this));
     mLynxContext.setEnableVSyncAligned(enableVSyncAligned);
     if (mDevTool != null) {
@@ -3209,6 +3211,21 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
     }
   }
 
+  void setViewVisibilityForVsync(boolean visible) {
+    if (mViewVisibleForVsync != null && mViewVisibleForVsync == visible) {
+      return;
+    }
+    mViewVisibleForVsync = visible;
+    syncViewVisibilityForVsync();
+  }
+
+  // A new or reused engine may be bound without another visibility callback.
+  private void syncViewVisibilityForVsync() {
+    if (mNativePtr != 0 && mViewVisibleForVsync != null) {
+      nativeSetViewVisibilityForVsync(mNativePtr, mNativeLifecycle, mViewVisibleForVsync);
+    }
+  }
+
   public void onAttachedToWindow() {
     if (mEnableReuseEngine && mLynxEngineRef != null
         && mThreadStrategyForRendering == ThreadStrategyForRendering.MOST_ON_TASM) {
@@ -4798,6 +4815,7 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
   public void nativeReattachLynxEngineWrapper(
       long ptr, long lifecycle, long enginePtr, long proxyPtr) {
     LynxJNI.nativeReattachLynxEngineWrapper(ptr, lifecycle, enginePtr, proxyPtr);
+    syncViewVisibilityForVsync();
   }
 
   public void nativeDetachLynxEngineWrapper(long ptr, long lifecycle) {

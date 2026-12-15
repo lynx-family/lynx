@@ -1756,8 +1756,18 @@ void TemplateAssembler::SetPaused(bool paused) {
   SetElementVsyncPaused(paused);
 }
 
+void TemplateAssembler::SetViewVisibilityForVsync(bool visible) {
+  view_visible_for_vsync_ = visible;
+  SetElementVsyncPaused(!visible);
+}
+
 void TemplateAssembler::SetElementVsyncPaused(bool paused) {
   if (auto& element_manager = page_proxy()->element_manager()) {
+    // A visible view can be behind a transparent page. Explicit pause still
+    // wins, and resuming the runtime must not wake a hidden view.
+    if (view_visible_for_vsync_.has_value()) {
+      paused = paused_ || !*view_visible_for_vsync_;
+    }
     element_manager->SetElementVsyncPaused(paused);
   }
 }

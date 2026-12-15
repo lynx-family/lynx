@@ -69,6 +69,8 @@ final class LynxJNI {
 
   static native void nativeOnEnterBackground(long ptr, long lifecycle);
 
+  static native void nativeSetViewVisibilityForVsync(long ptr, long lifecycle, boolean visible);
+
   static native void nativePause(long ptr, long lifecycle);
 
   static native void nativeResume(long ptr, long lifecycle);

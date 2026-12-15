@@ -12,6 +12,7 @@ import static com.lynx.tasm.performance.timing.TimingConstants.HOST_PLATFORM_MEA
 
 import android.content.Context;
 import android.graphics.Canvas;
+import android.os.Build;
 import android.os.Looper;
 import android.text.TextUtils;
 import android.util.AttributeSet;
@@ -25,6 +26,7 @@ import androidx.annotation.AnyThread;
 import androidx.annotation.Keep;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.annotation.RequiresApi;
 import androidx.annotation.RestrictTo;
 import androidx.annotation.UiThread;
 import com.lynx.devtoolwrapper.LogBoxLogLevel;
@@ -179,6 +181,9 @@ public class LynxView extends UIBodyView implements ILynxSecurityTarget {
     }
 
     initLynxTemplateRender(context, builder);
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isAttachedToWindow()) {
+      syncAttachedVisibilityForVsync();
+    }
     mDisableDrawChildHook = mLynxUIRender.disableBindDrawChildHook();
     if (!mReportedCreation) {
       mReportedCreation = true;
@@ -1819,11 +1824,28 @@ public class LynxView extends UIBodyView implements ILynxSecurityTarget {
     super.onAttachedToWindow();
     LLog.i("Lynx", "onAttachedToWindow:" + hashCode());
     if (mLynxTemplateRender != null) {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+        syncAttachedVisibilityForVsync();
+      }
       // ui owner attach here
       mLynxTemplateRender.onAttachedToWindow();
     }
 
     onTraceEventEnd(TraceEventDef.LYNX_VIEW_ON_ATTACH_TO_WINDOW);
+  }
+
+  // An initially hidden view may not receive onVisibilityAggregated at attach.
+  private void syncAttachedVisibilityForVsync() {
+    mLynxTemplateRender.setViewVisibilityForVsync(isShown() && getWindowVisibility() == VISIBLE);
+  }
+
+  @RequiresApi(Build.VERSION_CODES.N)
+  @Override
+  public void onVisibilityAggregated(boolean isVisible) {
+    super.onVisibilityAggregated(isVisible);
+    if (mLynxTemplateRender != null) {
+      mLynxTemplateRender.setViewVisibilityForVsync(isVisible);
+    }
   }
 
   @Keep
@@ -1833,6 +1855,9 @@ public class LynxView extends UIBodyView implements ILynxSecurityTarget {
 
     LLog.i("Lynx", "onDetachedFromWindow:" + hashCode());
     if (mLynxTemplateRender != null) {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+        mLynxTemplateRender.setViewVisibilityForVsync(false);
+      }
       // ui owner detach here
       mLynxTemplateRender.onDetachedFromWindow();
     }
