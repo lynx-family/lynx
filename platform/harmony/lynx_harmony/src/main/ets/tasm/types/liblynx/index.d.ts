@@ -404,9 +404,9 @@ export class TraceControllerHarmony {
 export class TemplateBundle {
   constructor();
 
-  nativeParseTemplate(template: ArrayBuffer): string | undefined;
+  nativeParseTemplate(template: ArrayBuffer, predecodeExternalStyleSheets: boolean): string | undefined;
 
-  nativeAsyncParseTemplate(template: ArrayBuffer): Promise<string> | undefined;
+  nativeAsyncParseTemplate(template: ArrayBuffer, predecodeExternalStyleSheets: boolean): Promise<string> | undefined;
 
   nativeIsValid(): boolean;
 

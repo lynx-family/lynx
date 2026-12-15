@@ -65,7 +65,8 @@ export class TemplateBundle extends lynx.TemplateBundle {
       return bundle;
     }
 
-    let errMsg: string | undefined = bundle.nativeParseTemplate(template);
+    let errMsg: string | undefined = bundle.nativeParseTemplate(template,
+      option.getPredecodeExternalStyleSheets());
     if (errMsg === undefined) {
       errMsg = 'native parse template failed';
     }
@@ -106,7 +107,8 @@ export class TemplateBundle extends lynx.TemplateBundle {
       return bundle;
     }
 
-    let errMsg: string | undefined = await bundle.nativeAsyncParseTemplate(template);
+    let errMsg: string | undefined = await bundle.nativeAsyncParseTemplate(template,
+      option.getPredecodeExternalStyleSheets());
     if (errMsg === undefined) {
       errMsg = "native parse template bundle failed";
     }
