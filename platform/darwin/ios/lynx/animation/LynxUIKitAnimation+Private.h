@@ -15,21 +15,24 @@ FOUNDATION_EXPORT void LynxSendKeyframeCancelEvent(LynxUI* _Nullable ui, NSStrin
 @end
 
 @interface LynxKeyframeAnimator ()
-+ (nullable NSString*)UIKitTransformRejectionReasonForUI:(LynxUI*)ui __attribute__((objc_direct));
-- (BOOL)hasActiveTransformKeyframes __attribute__((objc_direct));
++ (nullable NSString*)UIKitRejectionReasonForUI:(LynxUI*)ui
+                                      transform:(BOOL)transform __attribute__((objc_direct));
+- (BOOL)hasKeyframesForKey:(NSString*)key __attribute__((objc_direct));
 - (BOOL)hasUIKitAnimation __attribute__((objc_direct));
+- (BOOL)hasEffectForKey:(NSString*)key __attribute__((objc_direct));
+- (void)setUIKitCovered:(BOOL)covered __attribute__((objc_direct));
 - (BOOL)ownsUIKitTransform __attribute__((objc_direct));
 - (void)cancelUIKitAnimation __attribute__((objc_direct));
 @end
 
 @interface LynxKeyframeManager ()
-- (BOOL)canApplyUIKitTransform:(uint64_t)animationID
-                      isUpdate:(BOOL)isUpdate __attribute__((objc_direct));
+- (nullable LynxKeyframeAnimator*)activeAnimationForKey:(NSString*)key __attribute__((objc_direct));
+- (BOOL)canUpdateUIKitAnimation:(uint64_t)animationID __attribute__((objc_direct));
 - (BOOL)isStaleUIKitAnimation:(uint64_t)animationID
                    generation:(uint32_t)generation __attribute__((objc_direct));
 - (BOOL)hasAppliedUIKitTransform __attribute__((objc_direct));
 - (void)cancelUIKitAnimation:(uint64_t)animationID __attribute__((objc_direct));
-- (void)cancelUIKitTransforms __attribute__((objc_direct));
+- (void)cancelUIKitAnimationForKey:(nullable NSString*)key __attribute__((objc_direct));
 @end
 // cspell:ignore endcond
 /** @endcond */

@@ -476,7 +476,7 @@ id HasElapsedTime(NSTimeInterval elapsedTime) {
   };
   gfx::TransformOperations tilt;
   tilt.AppendRotate(gfx::TransformOperation::kRotateX, 45.f);
-  XCTAssertTrue(start(OpacityCommand())->event_state() == EventState::kCanceled);
+  XCTAssertTrue(start(OpacityCommand(1, 10000, 1, -0.1f))->event_state() == EventState::kCanceled);
   XCTAssertTrue(start(TransformCommand({}, tilt))->event_state() == EventState::kCanceled);
   gfx::TransformOperations scale;
   scale.AppendScale(2.f, 1.f);
@@ -536,18 +536,97 @@ id HasElapsedTime(NSTimeInterval elapsedTime) {
   XCTAssertTrue(filledPlayback->event_state() == EventState::kFinished);
   XCTAssertEqualWithAccuracy(view.transform.a, 2, 0.001);
   XCTAssertEqualWithAccuracy(view.transform.d, 1, 0.001);
+  auto remove = [&](uint64_t id) {
+    auto command = OpacityCommand(3);
+    command.animation_id = id;
+    command.type = gfx::PlatformAnimationCommandType::kCancel;
+    Apply(self.ui, std::move(command));
+  };
   auto overlap = TransformCommand({}, end);
   overlap.animation_id = 3;
   overlap.animation_data.fill_mode = gfx::AnimationFillModeType::kNone;
-  XCTAssertTrue(start(std::move(overlap))->event_state() == EventState::kCanceled);
-  XCTAssertEqualWithAccuracy(view.transform.tx, 120, 0.001);
-
-  auto removeFill = TransformCommand({}, end);
-  removeFill.animation_id = 2;
-  removeFill.type = gfx::PlatformAnimationCommandType::kCancel;
-  Apply(self.ui, std::move(removeFill));
+  XCTAssertTrue(start(std::move(overlap), 11)->event_state() == EventState::kFinished);
+  XCTAssertEqualWithAccuracy(view.transform.a, 2, 0.001);
+  remove(2);
   XCTAssertEqualWithAccuracy(view.transform.tx, 12, 0.001);
   XCTAssertEqualWithAccuracy(view.transform.ty, 4, 0.001);
+
+  auto move = TransformCommand({}, end);
+  move.animation_id = 5;
+  auto moving = start(std::move(move));
+  auto fade = OpacityCommand();
+  fade.animation_id = 6;
+  auto fading = start(std::move(fade));
+  [self drainMainQueue];
+  XCTAssertEqualWithAccuracy(view.alpha, 0.8, 0.001);
+  remove(6);
+  XCTAssertTrue(fading->event_state() == EventState::kCanceled);
+  XCTAssertEqualWithAccuracy(view.alpha, 1, 0.001);
+  XCTAssertTrue(moving->event_state() == EventState::kStarted);
+  XCTAssertEqualWithAccuracy(view.transform.tx, 120, 0.001);
+  remove(5);
+  XCTAssertEqualWithAccuracy(view.transform.tx, 12, 0.001);
+
+  auto earlier = OpacityCommand();
+  earlier.animation_id = 7;
+  auto first = start(std::move(earlier));
+  auto later = OpacityCommand(1, 10000, 1, 0.9f, 0.1f);
+  later.animation_id = 8;
+  auto second = start(std::move(later));
+  [self drainMainQueue];
+  XCTAssertTrue(first->event_state() == EventState::kStarted);
+  XCTAssertTrue(second->event_state() == EventState::kStarted);
+  first->SetPaused(true);
+  first->SetCurrentTime(lynx::fml::TimeDelta::FromSeconds(6));
+  auto pause = OpacityCommand(2);
+  pause.animation_id = 7;
+  pause.use_uikit = true;
+  pause.animation_data.play_state = gfx::AnimationPlayStateType::kPaused;
+  pause.reuse_keyframes = true;
+  pause.properties.clear();
+  pause.playback = first;
+  pause.executor = first->ChangeExecutor();
+  Apply(self.ui, std::move(pause));
+  XCTAssertEqualWithAccuracy(view.alpha, 0.1, 0.001);
+  remove(8);
+  XCTAssertEqualWithAccuracy(view.alpha, 0.56, 0.001);
+  remove(7);
+  XCTAssertEqualWithAccuracy(view.alpha, 1, 0.001);
+
+  auto filled = OpacityCommand(1, 10000, 1, 0.2f, 0.4f);
+  filled.animation_id = 9;
+  start(std::move(filled), 11);
+  auto newer = OpacityCommand();
+  newer.animation_id = 12;
+  start(std::move(newer), 11);
+  XCTAssertEqualWithAccuracy(view.alpha, 0.8, 0.001);
+  remove(12);
+  XCTAssertEqualWithAccuracy(view.alpha, 0.4, 0.001);
+
+  auto covering = OpacityCommand();
+  covering.animation_id = 10;
+  start(std::move(covering));
+  [self drainMainQueue];
+  [self.ui.animationManager resetAnimation];
+  remove(10);
+  XCTAssertEqualWithAccuracy(view.alpha, 1, 0.001);
+  [self.ui.animationManager restartAnimation];
+  XCTAssertEqualWithAccuracy(view.alpha, 0.4, 0.001);
+  remove(9);
+  XCTAssertEqualWithAccuracy(view.alpha, 1, 0.001);
+
+  auto combined = TransformCommand({}, end);
+  combined.animation_id = 11;
+  combined.animation_data.fill_mode = gfx::AnimationFillModeType::kNone;
+  combined.properties.push_back(std::move(OpacityCommand().properties.front()));
+  start(std::move(combined));
+  [self drainMainQueue];
+  XCTAssertEqualWithAccuracy(view.alpha, 0.8, 0.001);
+  view.transform = CGAffineTransformMakeTranslation(60, 0);
+  remove(11);
+  XCTAssertEqualWithAccuracy(view.transform.tx, 60, 0.001);
+  XCTAssertEqualWithAccuracy(view.alpha, 1, 0.001);
+  view.transform = CGAffineTransformMakeTranslation(12, 4);
 
   auto pending = TransformCommand({}, end);
   pending.animation_id = 4;
@@ -560,7 +639,7 @@ id HasElapsedTime(NSTimeInterval elapsedTime) {
   window.hidden = YES;
 }
 
-- (void)testUIKitScaleAndRotationResumeFromTheLogicalClock {
+- (void)testUIKitTransformAndOpacityResumeFromTheLogicalClock {
   UIWindow* window = [[UIWindow alloc] initWithFrame:CGRectMake(0, 0, 100, 100)];
   window.hidden = NO;
   UIView* view = [[UIView alloc] initWithFrame:window.bounds];
@@ -578,6 +657,8 @@ id HasElapsedTime(NSTimeInterval elapsedTime) {
   const auto executor = playback->ChangeExecutor();
   auto apply = [&](uint32_t generation, bool paused) {
     auto command = TransformCommand({}, end);
+    auto fade = OpacityCommand();
+    command.properties.push_back(std::move(fade.properties.front()));
     command.use_uikit = true;
     command.generation = generation;
     command.playback = playback;
@@ -592,6 +673,7 @@ id HasElapsedTime(NSTimeInterval elapsedTime) {
     Apply(self.ui, std::move(command));
   };
   apply(1, true);
+  XCTAssertEqualWithAccuracy(view.alpha, 0.35, 0.001);
   XCTAssertEqualWithAccuracy(view.transform.tx, 20, 0.001);
   XCTAssertEqualWithAccuracy(view.transform.b, -1.5, 0.001);
   XCTAssertEqualWithAccuracy(view.transform.c, 1.5, 0.001);
@@ -601,9 +683,11 @@ id HasElapsedTime(NSTimeInterval elapsedTime) {
   [self drainMainQueue];
   XCTAssertTrue(playback->event_state() == EventState::kStarted);
   XCTAssertLessThan(view.transform.a, 0);
+  XCTAssertEqualWithAccuracy(view.alpha, 0.5, 0.01);
   playback->SetPaused(true);
   playback->SetCurrentTime(lynx::fml::TimeDelta::FromSeconds(5));
   apply(3, true);
+  XCTAssertEqualWithAccuracy(view.alpha, 0.5, 0.001);
   XCTAssertEqualWithAccuracy(view.transform.a, -2, 0.001);
   XCTAssertEqualWithAccuracy(view.transform.d, -2, 0.001);
 
@@ -612,6 +696,7 @@ id HasElapsedTime(NSTimeInterval elapsedTime) {
   cancel.generation = 4;
   Apply(self.ui, std::move(cancel));
   XCTAssertTrue(playback->event_state() == EventState::kCanceled);
+  XCTAssertEqualWithAccuracy(view.alpha, 1, 0.001);
   XCTAssertTrue(
       CGAffineTransformEqualToTransform(view.transform, CGAffineTransformMakeScale(0.75, 0.75)));
   window.hidden = YES;

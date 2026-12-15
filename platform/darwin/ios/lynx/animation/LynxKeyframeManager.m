@@ -20,7 +20,6 @@
   NSMutableDictionary<NSNumber*, LynxKeyframeAnimator*>* _platformAnimators;
   NSMutableDictionary<NSNumber*, NSNumber*>* _platformGenerations;
   NSMutableArray<NSNumber*>* _platformAnimationOrder;
-  __weak LynxKeyframeAnimator* _uikitTransformOwner;
 }
 
 - (instancetype)initWithUI:(LynxUI*)ui {
@@ -60,31 +59,37 @@
   }];
 }
 
-- (BOOL)canApplyUIKitTransform:(uint64_t)animationID isUpdate:(BOOL)isUpdate {
-  if (isUpdate) {
-    LynxKeyframeAnimator* owner = _platformAnimators[@(animationID)];
-    return [owner hasUIKitAnimation];
-  }
+- (BOOL)canUpdateUIKitAnimation:(uint64_t)animationID {
+  return [_platformAnimators[@(animationID)] hasUIKitAnimation];
+}
+
+- (LynxKeyframeAnimator*)activeAnimationForKey:(NSString*)key {
   for (LynxKeyframeAnimator* animator in _animators.allValues) {
-    if ([animator hasActiveTransformKeyframes]) {
-      return NO;
+    if ([animator hasEffectForKey:key]) {
+      return animator;
     }
   }
-  for (LynxKeyframeAnimator* animator in _platformAnimators.allValues) {
-    if ([animator hasActiveTransformKeyframes]) {
-      return NO;
+  for (NSNumber* animationID in _platformAnimationOrder.reverseObjectEnumerator) {
+    LynxKeyframeAnimator* animator = _platformAnimators[animationID];
+    if ([animator hasEffectForKey:key]) {
+      return animator;
     }
   }
-  // A completed forwards fill still owns the transform.
-  return ![self hasAppliedUIKitTransform];
+  return nil;
 }
 
 - (BOOL)hasAppliedUIKitTransform {
-  return [_uikitTransformOwner ownsUIKitTransform];
+  return _platformAnimationOrder.count &&
+         [[self activeAnimationForKey:LynxKeyframeAnimator.kTransformStr] ownsUIKitTransform];
 }
 
-- (void)cancelUIKitTransforms {
-  [_uikitTransformOwner cancelUIKitAnimation];
+- (void)cancelUIKitAnimationForKey:(NSString*)key {
+  for (NSNumber* animationID in [_platformAnimationOrder copy]) {
+    LynxKeyframeAnimator* animator = _platformAnimators[animationID];
+    if (!key || [animator hasKeyframesForKey:key]) {
+      [animator cancelUIKitAnimation];
+    }
+  }
 }
 
 - (BOOL)isStaleUIKitAnimation:(uint64_t)animationID generation:(uint32_t)generation {
@@ -117,9 +122,6 @@
 
   LynxKeyframeAnimator* animator = _platformAnimators[key];
   if (cancel || detach) {
-    if (_uikitTransformOwner == animator) {
-      _uikitTransformOwner = nil;
-    }
     if (detach) {
       [animator detachPlatformAnimation];
     } else {
@@ -138,14 +140,11 @@
     animator.autoResumeAnimation = _autoResumeAnimation;
     _platformAnimators[key] = animator;
   }
-  if (playback.useUIKit && _uikitTransformOwner != animator) {
-    // Once another effect owns the transform, removing the old fill must not restore it.
-    [_uikitTransformOwner detachPlatformAnimation];
-    _uikitTransformOwner = animator;
-  }
   _platformGenerations[key] = @(generation);
-  [_platformAnimationOrder removeObject:key];
-  [_platformAnimationOrder addObject:key];
+  if (!playback.useUIKit || !animator.platformPlayback.useUIKit) {
+    [_platformAnimationOrder removeObject:key];
+    [_platformAnimationOrder addObject:key];
+  }
   animator.platformPlayback = playback;
   [animator applyAnimationInfo:info
              keyframesProvider:provider
@@ -225,7 +224,6 @@
   _platformAnimators = nil;
   _platformGenerations = nil;
   _platformAnimationOrder = nil;
-  _uikitTransformOwner = nil;
 }
 
 // Only use for list to reset cell keyframe animation when it prepare for reusing cell.

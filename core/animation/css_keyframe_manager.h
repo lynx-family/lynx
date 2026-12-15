@@ -126,6 +126,7 @@ class CSSKeyframeManager : public AnimationDelegate {
 
   bool NeedsFutureTickForNewPipeline() const;
   bool PlatformKeyframeCanAffectProperty(tasm::CSSPropertyID property) const;
+  void FilterCleanupProperties(tasm::CSSIDBitset& properties) const;
   bool CoreKeyframeInEffect(tasm::CSSPropertyID property) const;
 
   virtual void TickAllAnimation(fml::TimePoint& time);
@@ -323,6 +324,7 @@ class CSSKeyframeManager : public AnimationDelegate {
       tasm::CSSPropertyID id, const tasm::StyleMap* base_resolved_styles,
       gfx::AnimationPropertyType type =
           gfx::AnimationPropertyType::kNone) const;
+  bool HasPlatformEffect(tasm::CSSPropertyID property, bool uikit_only) const;
   AnimationBackendResult EvaluatePlatformSupport(
       ParsedPropertyMap& properties, bool can_refresh_underlying_values);
   PlatformAnimationPtr CreatePlatformAnimationState(

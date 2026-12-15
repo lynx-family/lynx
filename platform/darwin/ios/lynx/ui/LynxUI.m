@@ -312,7 +312,7 @@ static int64_t LynxSaturatedAddMemoryUsageBytes(int64_t lhs, int64_t rhs) {
 
 - (void)setView:(UIView*)view {
   if (_view != view) {
-    [_animationManager cancelUIKitTransforms];
+    [_animationManager cancelUIKitAnimationForKey:nil];
   }
   _view = view;
   _view.lynxSign = [NSNumber numberWithInteger:self.sign];
@@ -563,7 +563,7 @@ static int64_t LynxSaturatedAddMemoryUsageBytes(int64_t lhs, int64_t rhs) {
 
 - (void)onNodeRemoved {
   [super onNodeRemoved];
-  [_animationManager cancelUIKitTransforms];
+  [_animationManager cancelUIKitAnimationForKey:nil];
   if (self.context.enableNewSticky) {
     [self removeSelfFromStickyScrollerIfNeeded];
     [self.backgroundManager setPostTranslate:CGPointZero];
@@ -2042,7 +2042,7 @@ LYNX_PROP_DEFINE("async-display", setAsyncDisplay, BOOL) {
                                              newTransform:transform3D] ||
        [_transitionAnimationManager isTransitionTransformRotation:oldTransformRotation
                                              newTransformRotation:newTransformRotation])) {
-    [_animationManager cancelUIKitTransforms];
+    [_animationManager cancelUIKitAnimationForKey:LynxKeyframeAnimator.kTransformStr];
     __weak LynxUI* weakSelf = self;
     [_transitionAnimationManager
         performTransitionAnimationsWithTransform:transform3D
@@ -2064,7 +2064,7 @@ LYNX_PROP_DEFINE("async-display", setAsyncDisplay, BOOL) {
     if (!CATransform3DEqualToTransform(_view.layer.transform, transform3D) ||
         ![_lastInfo.lastTransformRotation isEqualToTransformRotation:newTransformRotation]) {
       if (hasUIKitTransform) {
-        [_animationManager cancelUIKitTransforms];
+        [_animationManager cancelUIKitAnimationForKey:LynxKeyframeAnimator.kTransformStr];
       }
       // Transform will be apply on background manager
       _view.layer.transform = transform3D;
@@ -2324,6 +2324,7 @@ LYNX_PROP_DEFINE("opacity", setOpacity, CGFloat) {
 
   [self.nodeReadyBlockArray addObject:^(LynxUI* ui) {
     if (nil != ui.animationManager) {
+      [ui.animationManager cancelUIKitAnimationForKey:LynxKeyframeAnimator.kOpacityStr];
       [ui.animationManager notifyPropertyUpdated:[LynxKeyframeAnimator kOpacityStr]
                                            value:[NSNumber numberWithFloat:value]];
     }
@@ -4815,7 +4816,7 @@ LYNX_PROP_DEFINE("hit-slop", setHitSlop, NSObject*) {
     return NO;
   }
   if (_offsetPath || _lastInfo.hasOffsetEffect) {
-    [_animationManager cancelUIKitTransforms];
+    [_animationManager cancelUIKitAnimationForKey:LynxKeyframeAnimator.kTransformStr];
   }
   [self prepareLastInfo];
   CATransform3D baseTransform = self.view.layer.transform;
@@ -4885,7 +4886,7 @@ LYNX_PROP_DEFINE("hit-slop", setHitSlop, NSObject*) {
 }
 
 - (void)detachView {
-  [_animationManager cancelUIKitTransforms];
+  [_animationManager cancelUIKitAnimationForKey:nil];
   _view = nil;
 }
 
