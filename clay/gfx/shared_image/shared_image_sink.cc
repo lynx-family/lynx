@@ -10,16 +10,32 @@
 #include "clay/fml/logging.h"
 #include "clay/gfx/shared_image/fence_sync.h"
 #include "clay/gfx/shared_image/shared_image_backing.h"
+#include "clay/gfx/shared_image/shared_image_representation.h"
 
 namespace clay {
 
-SharedImageSink::SharedImageSink(UpdateFrontMode update_front_mode)
-    : update_front_mode_(update_front_mode) {}
+bool SharedImageSink::CheckBackForCpuAccess(SharedImageBacking* backing) {
+  auto fence = backing->GetFenceSync();
+  if (!fence) return true;
+  using Poll = FenceSync::PollResult;
+  const auto result =
+      fence->IsReverse()
+          ? fence->CheckAccess(0)
+          : (fence->ClientWait() ? Poll::kSignaled : Poll::kFailed);
+  if (result == Poll::kSignaled) return true;
+  backing->SetFenceSync(std::move(fence));
+  DeferBack(backing, result == Poll::kFailed);
+  return false;
+}
+
+SharedImageSink::SharedImageSink(UpdateFrontMode update_front_mode,
+                                 bool managed)
+    : update_front_mode_(update_front_mode), managed_(managed) {}
 
 SharedImageSinkManaged::SharedImageSinkManaged(
     BufferMode buffer_mode, const SharedImageFactory& shared_image_factory,
     UpdateFrontMode update_front_mode)
-    : SharedImageSink(update_front_mode),
+    : SharedImageSink(update_front_mode, true),
       capacity_(buffer_mode),
       shared_image_factory_(std::move(shared_image_factory)) {}
 
@@ -37,13 +53,44 @@ bool SharedImageSinkManaged::UpdateSharedImageFactory(
   return true;
 }
 
-bool SharedImageSinkManaged::ReplaceBacking(
+bool SharedImageSinkManaged::IsAttached() const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return !!frame_available_callback_;
+}
+
+bool SharedImageSinkManaged::DeferBack(SharedImageBacking* backing, bool failed,
+                                       uint32_t pending_count) {
+  std::unique_lock<std::mutex> lock(mutex_);
+  if (back_backings_.empty()) return false;
+  auto& slot = back_backings_.front();
+  if (!slot.is_current || slot.shared_image.get() != backing) return false;
+  slot.is_current = false;
+  slot.failed |= failed;
+  if (!failed && pending_count >= back_backings_.size() &&
+      frame_available_callback_ && !slot.external &&
+      back_backings_.size() + front_backings_.size() < capacity_) {
+    SharedImageSlot fresh;
+    if (ReplaceBacking(fresh, backing->GetSize(), {}, lock) !=
+        AcquireBackStatus::kSuccess) {
+      return false;
+    }
+    back_backings_.push_front(std::move(fresh));
+    return true;
+  }
+  if (back_backings_.size() < 2) return false;
+  back_backings_.splice(back_backings_.end(), back_backings_,
+                        back_backings_.begin());
+  return true;
+}
+
+SharedImageSink::AcquireBackStatus SharedImageSinkManaged::ReplaceBacking(
     SharedImageSlot& slot, skity::Vec2 size,
     std::optional<GraphicsMemoryHandle> gfx_handle,
     std::unique_lock<std::mutex>& lock) {
-  auto replacement = shared_image_factory_(size, gfx_handle);
-  if (!replacement) return false;
-  if (slot.shared_image && slot.generation != generation_) {
+  using Poll = FenceSync::PollResult;
+  if (slot.shared_image && !slot.failed &&
+      (slot.generation != generation_ ||
+       slot.shared_image->HasReverseFence())) {
     auto fence = slot.shared_image->GetFenceSync();
     if (fence) {
       // Reserve the slot while waiting outside the queue lock. A single-buffer
@@ -51,18 +98,70 @@ bool SharedImageSinkManaged::ReplaceBacking(
       bool was_current = slot.is_current;
       slot.is_current = true;
       lock.unlock();
-      bool ready = fence->ClientWait();
+      const auto state =
+          fence->IsReverse()
+              ? fence->CheckAccess(0)
+              : (fence->ClientWait() ? Poll::kSignaled : Poll::kPending);
+      if (state == Poll::kSignaled) fence.reset();
       lock.lock();
       slot.is_current = was_current;
-      if (!ready) {
+      if (fence) {
         slot.shared_image->SetFenceSync(std::move(fence));
-        return false;
+        if (state != Poll::kFailed) return AcquireBackStatus::kFencePending;
+        slot.failed = true;
       }
     }
   }
+
+  size_t bytes = 0;
+  const bool quarantine =
+      slot.failed && !slot.shared_image->CanDiscardAfterFailure();
+  if (slot.failed && (slot.external || gfx_handle.value_or(nullptr))) {
+    return AcquireBackStatus::kFenceFailed;
+  }
+  if (quarantine) {
+    // A wrapper around the same external allocation is not a replacement.
+    // Bound both the number and the estimated RGBA bytes held in quarantine.
+    constexpr size_t kMaxBytes = 64 * 1024 * 1024;
+    const auto old_size = slot.shared_image->GetSize();
+    const double estimate = 4.0 * old_size.x * old_size.y;
+    if (retired_count_ == retired_.size() ||
+        !(estimate >= 0 && estimate <= kMaxBytes - retired_bytes_)) {
+      return AcquireBackStatus::kFenceFailed;
+    }
+    bytes = static_cast<size_t>(estimate);
+  }
+  auto replacement = shared_image_factory_(size, gfx_handle);
+  if (!replacement) return AcquireBackStatus::kUnkown;
+  // Factories may create a new wrapper for an existing allocation. Keep
+  // every quarantined handle and other live slots out of the write path.
+  auto aliases = [&](const auto& other) {
+    if (replacement == other) return true;
+    auto handle = other->GetGFXHandle();
+    return handle && handle == replacement->GetGFXHandle();
+  };
+  for (const auto& retired : retired_) {
+    if (!retired) break;
+    if (aliases(retired)) return AcquireBackStatus::kFenceFailed;
+  }
+  for (const auto& other : back_backings_) {
+    if ((&other != &slot || slot.failed) && aliases(other.shared_image)) {
+      return AcquireBackStatus::kFenceFailed;
+    }
+  }
+  for (const auto& other : front_backings_) {
+    if (aliases(other.shared_image)) return AcquireBackStatus::kFenceFailed;
+  }
+  if (quarantine) {
+    retired_bytes_ += bytes;
+    FML_LOG(WARNING) << "Retiring failed shared image, retained bytes: "
+                     << retired_bytes_;
+    retired_[retired_count_++] = std::move(slot.shared_image);
+  }
   slot = SharedImageSlot{.shared_image = std::move(replacement),
-                         .generation = generation_};
-  return true;
+                         .generation = generation_,
+                         .external = gfx_handle.value_or(nullptr) != nullptr};
+  return AcquireBackStatus::kSuccess;
 }
 
 void SharedImageSinkManaged::UpdateBufferMode(BufferMode mode) {
@@ -79,10 +178,18 @@ void SharedImageSinkManaged::SetFrameAvailableCallback(
 }
 
 void SharedImageSinkManaged::ClearBackFences() {
+  // Release callbacks must run after the lock is dropped. The number of
+  // backings is known under the lock, including on-demand buffers.
+  using Fence = std::unique_ptr<FenceSync>;
+  std::unique_ptr<Fence[]> discarded;
   std::lock_guard<std::mutex> l(mutex_);
-
-  for (auto& backing : back_backings_) {
-    std::unique_ptr<FenceSync> fence = backing.shared_image->GetFenceSync();
+  if (back_backings_.empty()) return;
+  discarded = std::make_unique<Fence[]>(back_backings_.size());
+  size_t n = 0;
+  for (auto& slot : back_backings_) {
+    if (!slot.failed && !slot.shared_image->HasReverseFence()) {
+      discarded[n++] = slot.shared_image->GetFenceSync();
+    }
   }
 }
 
@@ -99,15 +206,20 @@ fml::RefPtr<SharedImageBacking> SharedImageSinkManaged::UpdateFront(
         // Wait for back releasing
         if (!front_cond_.wait_for(l, timeout_,
                                   [&] { return !front_backings_.empty(); })) {
-          FML_LOG(ERROR) << "timeout to wait front available";
+          LogSharedImageError("timeout to wait front available");
           return nullptr;
         }
       } else {
+        // Never expose an unresolved release dependency as a fresh front.
+        if (back_backings_.front().failed ||
+            back_backings_.front().shared_image->HasReverseFence()) {
+          return nullptr;
+        }
         // Steal the backing directly
         front_backings_.swap(back_backings_);
       }
     } else {
-      FML_LOG(ERROR) << "no pending front available";
+      LogSharedImageError("no pending front available");
       return nullptr;
     }
   }
@@ -145,228 +257,129 @@ void SharedImageSinkManaged::ReleaseFront(
 }
 
 std::tuple<fml::RefPtr<SharedImageBacking>, uint32_t>
-SharedImageSinkManaged::AcquireBack(
-    skity::Vec2 size, std::optional<GraphicsMemoryHandle> gfx_handle) {
-  std::unique_lock<std::mutex> l(mutex_);
-
-  if (capacity_ == BufferMode::kNoBuffer) {
-    // When capacity equals to ZERO, always create a new back backing.
-    SharedImageSlot slot = {
-        .shared_image = shared_image_factory_(size, gfx_handle),
-        .generation = generation_};
-    if (!slot.shared_image) return std::make_tuple(nullptr, 0);
-    if (back_backings_.empty()) {
-      back_backings_.emplace_back(slot);
-    } else {
-      back_backings_.front() = slot;
-    }
-  } else if (capacity_ == BufferMode::kMultiBuffer) {
-    if (back_backings_.empty()) {
-      SharedImageSlot slot = {
-          .shared_image = shared_image_factory_(size, gfx_handle),
-          .generation = generation_};
-      if (!slot.shared_image) return std::make_tuple(nullptr, 0);
-      back_backings_.emplace_back(slot);
-    } else {
-      if (!frame_available_callback_) {
-        return std::make_tuple(nullptr, 0);
-      }
-      if (back_backings_.front().generation != generation_ ||
-          back_backings_.front().shared_image->GetSize() != size ||
-          (gfx_handle.has_value() && gfx_handle.value())) {
-        // maybe resized, discard it
-        if (!ReplaceBacking(back_backings_.front(), size, gfx_handle, l)) {
-          return std::make_tuple(nullptr, 0);
-        }
-      }
-    }
-  } else {
-    if (back_backings_.empty() && used_ < capacity_) {
-      SharedImageSlot slot = {
-          .shared_image = shared_image_factory_(size, gfx_handle),
-          .generation = generation_};
-      if (!slot.shared_image) return std::make_tuple(nullptr, 0);
-      back_backings_.emplace_back(slot);
-      used_++;
-    } else {
-      if (!backings_cond_.wait_for(l, timeout_, [&] {
-            return !back_backings_.empty() || !frame_available_callback_;
-          })) {
-        FML_LOG(ERROR) << "timeout to wait back available";
-        return std::make_tuple(nullptr, 0);
-      }
-      // No `frame_available_callback_` means the sink front is detached,
-      // return null directly to prevent deadlock.
-      if (!frame_available_callback_) {
-        return std::make_tuple(nullptr, 0);
-      }
-
-      if (back_backings_.front().generation != generation_ ||
-          back_backings_.front().shared_image->GetSize() != size ||
-          (gfx_handle.has_value() && gfx_handle.value())) {
-        // maybe resized, discard it
-        if (!ReplaceBacking(back_backings_.front(), size, gfx_handle, l)) {
-          return std::make_tuple(nullptr, 0);
-        }
-      }
-    }
-  }
-
-  auto& curr_backing = back_backings_.front();
-  curr_backing.is_current = true;
-
-  uint32_t buffer_age = 0;
-
-  if (curr_backing.swap_id) {
-    buffer_age = swap_counter_ - curr_backing.swap_id.value();
-  }
-  return std::make_tuple(curr_backing.shared_image, buffer_age);
-}
-
-std::tuple<fml::RefPtr<SharedImageBacking>, uint32_t,
-           SharedImageSink::AcquireBackStatus>
-SharedImageSinkManaged::TryAcquireBack(
-    skity::Vec2 size, std::optional<GraphicsMemoryHandle> gfx_handle) {
-  std::unique_lock<std::mutex> l(mutex_);
-
-  if (capacity_ == BufferMode::kNoBuffer) {
-    // When capacity equals to ZERO, always create a new back backing.
-    SharedImageSlot slot = {
-        .shared_image = shared_image_factory_(size, gfx_handle),
-        .generation = generation_};
-    if (!slot.shared_image)
-      return std::make_tuple(nullptr, 0, AcquireBackStatus::kUnkown);
-    if (back_backings_.empty()) {
-      back_backings_.emplace_back(slot);
-    } else {
-      back_backings_.front() = slot;
-    }
-  } else {
-    if (back_backings_.empty()) {
-      if (used_ < capacity_) {
-        SharedImageSlot slot = {
-            .shared_image = shared_image_factory_(size, gfx_handle),
-            .generation = generation_};
-        if (!slot.shared_image)
-          return std::make_tuple(nullptr, 0, AcquireBackStatus::kUnkown);
-        back_backings_.emplace_back(slot);
-        used_++;
-      } else {
-        auto status = frame_available_callback_
-                          ? AcquireBackStatus::kFullAttach
-                          : AcquireBackStatus::kFullDetach;
-        return std::make_tuple(nullptr, 0, status);
-      }
-    } else {
-      if (back_backings_.front().generation != generation_ ||
-          back_backings_.front().shared_image->GetSize() != size ||
-          (gfx_handle.has_value() && gfx_handle.value())) {
-        // maybe resized, discard it
-        if (!ReplaceBacking(back_backings_.front(), size, gfx_handle, l)) {
-          return std::make_tuple(nullptr, 0, AcquireBackStatus::kUnkown);
-        }
-      }
-    }
-  }
-
-  auto& curr_backing = back_backings_.front();
-  curr_backing.is_current = true;
-
-  uint32_t buffer_age = 0;
-
-  if (curr_backing.swap_id) {
-    buffer_age = swap_counter_ - curr_backing.swap_id.value();
-  }
-  return std::make_tuple(curr_backing.shared_image, buffer_age,
-                         AcquireBackStatus::kSuccess);
+SharedImageSink::AcquireBack(skity::Vec2 size,
+                             std::optional<GraphicsMemoryHandle> gfx_handle,
+                             AcquireBackStatus* out_status) {
+  auto [image, age, status] =
+      AcquireInternal(size, gfx_handle, AcquireMode::kBlocking);
+  if (out_status) *out_status = status;
+  return {std::move(image), age};
 }
 
 std::tuple<fml::RefPtr<SharedImageBacking>, uint32_t>
-SharedImageSinkManaged::AcquireBackForced(
+SharedImageSink::AcquireBackForced(
     skity::Vec2 size, std::optional<GraphicsMemoryHandle> gfx_handle,
     AcquireBackStatus* status) {
-  std::unique_lock<std::mutex> l(mutex_);
-  if (status) {
-    *status = AcquireBackStatus::kUnkown;
-  }
+  auto [image, age, result] =
+      AcquireInternal(size, gfx_handle, AcquireMode::kForced);
+  if (status) *status = result;
+  return {std::move(image), age};
+}
 
-  if (capacity_ == BufferMode::kNoBuffer) {
-    // When capacity equals to ZERO, always create a new back backing.
-    SharedImageSlot slot = {
-        .shared_image = shared_image_factory_(size, gfx_handle),
-        .generation = generation_};
-    if (!slot.shared_image) return std::make_tuple(nullptr, 0);
-    if (back_backings_.empty()) {
-      back_backings_.emplace_back(slot);
-    } else {
-      back_backings_.front() = slot;
-    }
-  } else {
-    if (back_backings_.empty() && used_ < capacity_) {
-      SharedImageSlot slot = {
-          .shared_image = shared_image_factory_(size, gfx_handle),
-          .generation = generation_};
-      if (!slot.shared_image) return std::make_tuple(nullptr, 0);
-      back_backings_.emplace_back(slot);
-      used_++;
-    } else {
-      // No `frame_available_callback_` means the sink front is detached,
-      // return null directly to prevent deadlock.
-      if (!frame_available_callback_) {
-        if (status) {
-          *status = AcquireBackStatus::kDetached;
-        }
-        return std::make_tuple(nullptr, 0);
-      }
-
-      if (back_backings_.empty()) {
-        if (front_backings_.size() == 0 ||
-            (front_backings_.size() == 1 &&
-             front_backings_.front().is_current)) {
-          if (status) {
-            *status = AcquireBackStatus::kFullAttach;
-          }
-          return std::make_tuple(nullptr, 0);
-        }
-        FML_DCHECK(!front_backings_.back().is_current);
-        // Steal the unconsumed front backing directly
-        back_backings_.splice(back_backings_.begin(), front_backings_,
-                              --front_backings_.end());
-      }
-
-      if (!back_backings_.front().shared_image ||
-          back_backings_.front().generation != generation_ ||
-          back_backings_.front().shared_image->GetSize() != size ||
-          (gfx_handle.has_value() && gfx_handle.value())) {
-        // maybe resized, discard it
-        if (!ReplaceBacking(back_backings_.front(), size, gfx_handle, l)) {
-          return std::make_tuple(nullptr, 0);
-        }
-      }
+SharedImageSink::AcquireResult SharedImageSinkManaged::AcquireInternal(
+    skity::Vec2 size, std::optional<GraphicsMemoryHandle> gfx_handle,
+    AcquireMode mode) {
+  using Status = AcquireBackStatus;
+  // Destroy drained objects after unlocking, including any release hooks.
+  decltype(retired_) drained;
+  std::unique_lock<std::mutex> lock(mutex_);
+  // Only pay for native status queries on the failure path. A terminal
+  // callback error alone is never a proof that the GPU stopped reading.
+  if (retired_count_ && !back_backings_.empty() &&
+      back_backings_.front().failed) {
+    // Scan backwards so a moved tail entry has already been checked.
+    for (size_t i = retired_count_; i > 0; --i) {
+      auto& backing = retired_[i - 1];
+      if (!backing->CanDiscardAfterFailure()) continue;
+      const auto size = backing->GetSize();
+      retired_bytes_ -= static_cast<size_t>(4.0 * size.x * size.y);
+      drained[i - 1] = std::move(backing);
+      --retired_count_;
+      if (i - 1 != retired_count_)
+        backing = std::move(retired_[retired_count_]);
     }
   }
-
-  auto& curr_backing = back_backings_.front();
-  if (!curr_backing.shared_image) {
-    return std::make_tuple(nullptr, 0);
+  // Blocking multi-buffer producers historically allocate on demand.
+  const bool unbounded =
+      mode == AcquireMode::kBlocking && capacity_ == kMultiBuffer;
+  const bool fresh = capacity_ == kNoBuffer;
+  if (!fresh && !unbounded && back_backings_.empty() &&
+      front_backings_.size() >= capacity_) {
+    if (mode == AcquireMode::kTry) {
+      return {nullptr, 0,
+              frame_available_callback_ ? Status::kFullAttach
+                                        : Status::kFullDetach};
+    }
+    if (mode == AcquireMode::kForced) {
+      if (!frame_available_callback_) return {nullptr, 0, Status::kDetached};
+      if (front_backings_.back().is_current)
+        return {nullptr, 0, Status::kFullAttach};
+      back_backings_.splice(back_backings_.begin(), front_backings_,
+                            --front_backings_.end());
+    } else if (!backings_cond_.wait_for(lock, timeout_, [&] {
+                 return !back_backings_.empty() || !frame_available_callback_;
+               })) {
+      return {nullptr, 0, Status::kFullAttach};
+    }
   }
-  curr_backing.is_current = true;
-
-  uint32_t buffer_age = 0;
-
-  if (curr_backing.swap_id) {
-    buffer_age = swap_counter_ - curr_backing.swap_id.value();
+  if (!fresh && mode != AcquireMode::kTry && !frame_available_callback_ &&
+      (!back_backings_.empty() || front_backings_.size() >= capacity_)) {
+    return {nullptr, 0, Status::kDetached};
   }
-  if (status) {
-    *status = AcquireBackStatus::kSuccess;
+
+  // Scan each available slot once. A pending resize must preserve the
+  // dependency and must not prevent a different buffer from being used.
+  size_t remaining = fresh ? 0 : back_backings_.size();
+  bool blocked_by_failure = false;
+  while (remaining > 0) {
+    --remaining;
+    auto& slot = back_backings_.front();
+    if (slot.failed || slot.generation != generation_ ||
+        slot.shared_image->GetSize() != size || gfx_handle.value_or(nullptr)) {
+      auto status = ReplaceBacking(slot, size, gfx_handle, lock);
+      // Reverse dependencies are polled rather than blocked on, so a pending
+      // reverse fence may be skipped once to use another slot. Legacy fences
+      // keep their blocking ClientWait contract: an unresolved dependency fails
+      // this acquisition and must not be rotated or replaced with a new buffer.
+      const bool reverse_pending = status == Status::kFencePending &&
+                                   slot.shared_image->HasReverseFence();
+      // A full quarantine must not starve another usable slot. Keep the
+      // failed allocation pinned and rotate it at most once per acquisition.
+      if ((reverse_pending ||
+           (status == Status::kFenceFailed && slot.failed && !slot.external)) &&
+          !gfx_handle.value_or(nullptr)) {
+        blocked_by_failure |= status == Status::kFenceFailed;
+        back_backings_.splice(back_backings_.end(), back_backings_,
+                              back_backings_.begin());
+        continue;
+      }
+      if (status != Status::kSuccess) return {nullptr, 0, status};
+    }
+    slot.is_current = true;
+    uint32_t age = slot.swap_id ? swap_counter_ - *slot.swap_id : 0;
+    return {slot.shared_image, age, Status::kSuccess};
   }
-  return std::make_tuple(curr_backing.shared_image, buffer_age);
+
+  // Even an on-demand producer must not grow without bound while old
+  // allocations are pinned by pending resize dependencies.
+  if (!fresh && !back_backings_.empty() &&
+      back_backings_.size() + front_backings_.size() >= capacity_) {
+    return {nullptr, 0,
+            blocked_by_failure ? Status::kFenceFailed : Status::kFencePending};
+  }
+  SharedImageSlot slot;
+  auto status = ReplaceBacking(slot, size, gfx_handle, lock);
+  if (status != Status::kSuccess) return {nullptr, 0, status};
+  slot.is_current = true;
+  if (fresh && !back_backings_.empty()) back_backings_.pop_front();
+  back_backings_.push_front(std::move(slot));
+  return {back_backings_.front().shared_image, 0, Status::kSuccess};
 }
 
 bool SharedImageSinkManaged::SwapBack(std::unique_ptr<FenceSync> fence_sync) {
   std::lock_guard<std::mutex> l(mutex_);
   if (back_backings_.empty() || !back_backings_.front().is_current) {
-    FML_LOG(ERROR) << "no current backing to swap";
+    LogSharedImageError("no current backing to swap");
     return false;
   }
 
@@ -395,7 +408,7 @@ bool SharedImageSinkManaged::SwapBack(std::unique_ptr<FenceSync> fence_sync) {
 #endif
 
   front_backings_.splice(front_backings_.end(), back_backings_,
-                         back_backings_.begin(), ++back_backings_.begin());
+                         back_backings_.begin());
   if (capacity_ == 1) {
     // Single Buffer Synchronous Mode, we need to notify the front
     front_cond_.notify_one();
@@ -409,7 +422,7 @@ bool SharedImageSinkManaged::SwapBack(std::unique_ptr<FenceSync> fence_sync) {
 }
 
 void SharedImageSinkManaged::InternalReleaseCurrentFront(
-    std::unique_ptr<FenceSync> fence_sync) {
+    std::unique_ptr<FenceSync>&& fence_sync) {
   if (front_backings_.empty() || !front_backings_.front().is_current) {
     return;
   }
@@ -423,7 +436,7 @@ void SharedImageSinkManaged::InternalReleaseCurrentFront(
     curr_front.is_current = false;
     curr_front.shared_image->SetFenceSync(std::move(fence_sync));
     back_backings_.splice(back_backings_.end(), front_backings_,
-                          front_backings_.begin(), ++front_backings_.begin());
+                          front_backings_.begin());
   }
   backings_cond_.notify_one();
 }
@@ -431,7 +444,7 @@ void SharedImageSinkManaged::InternalReleaseCurrentFront(
 SharedImageSinkUnmanaged::SharedImageSinkUnmanaged(
     fml::RefPtr<SharedImageBackingUnmanaged> buffer_unmanaged,
     UpdateFrontMode update_front_mode)
-    : SharedImageSink(update_front_mode),
+    : SharedImageSink(update_front_mode, false),
       buffer_unmanaged_(std::move(buffer_unmanaged)) {}
 
 SharedImageSinkUnmanaged::~SharedImageSinkUnmanaged() = default;
@@ -443,14 +456,10 @@ void SharedImageSinkUnmanaged::SetFrameAvailableCallback(
 
 fml::RefPtr<SharedImageBacking> SharedImageSinkUnmanaged::UpdateFront(
     std::unique_ptr<FenceSync> produced_fence_sync) {
-  if (produced_fence_sync) {
-    if (!buffer_unmanaged_->AcceptFence(std::move(produced_fence_sync))) {
-      FML_LOG(WARNING) << "Unmanaged shared image sink does not support fence";
-    }
-  }
+  AcceptFence(std::move(produced_fence_sync));
   if (!buffer_unmanaged_->UpdateFront()) {
     if (!buffer_unmanaged_->RequiresReadCompletionBeforeUpdate()) {
-      FML_LOG(ERROR) << "Failed to UpdateFront";
+      LogSharedImageError("Failed to UpdateFront");
     }
     return nullptr;
   }
@@ -464,58 +473,39 @@ fml::RefPtr<SharedImageBacking> SharedImageSinkUnmanaged::UpdateFrontToLatest(
 
 void SharedImageSinkUnmanaged::ReleaseFront(
     std::unique_ptr<FenceSync> produced_fence_sync) {
-  if (produced_fence_sync) {
-    if (!buffer_unmanaged_->AcceptFence(std::move(produced_fence_sync))) {
-      FML_LOG(WARNING) << "Unmanaged shared image sink does not support fence";
-    }
-  }
+  AcceptFence(std::move(produced_fence_sync));
   buffer_unmanaged_->ReleaseFront();
 }
 
-std::tuple<fml::RefPtr<SharedImageBacking>, uint32_t>
-SharedImageSinkUnmanaged::AcquireBack(
-    skity::Vec2 size, std::optional<GraphicsMemoryHandle> gfx_handle) {
-  if (gfx_handle.has_value() && gfx_handle.value()) {
-    FML_LOG(ERROR) << "SharedImageSinkUnmanaged::AcquireBack can not "
-                      "retain gfx_handle";
+SharedImageSink::AcquireResult SharedImageSinkUnmanaged::AcquireInternal(
+    skity::Vec2 size, std::optional<GraphicsMemoryHandle> gfx_handle,
+    AcquireMode mode) {
+  if (gfx_handle.value_or(nullptr)) {
+    LogSharedImageError("Unmanaged sink cannot retain gfx_handle");
   }
-  if (size.x > 0 & size.y > 0 && !buffer_unmanaged_->SetSize(size)) {
-    FML_LOG(ERROR)
-        << "SharedImageSinkUnmanaged::AcquireBack can not "
-           "AcquireBack by size. Please set the internal buffer's size";
+  if (size.x > 0 && size.y > 0 && !buffer_unmanaged_->SetSize(size)) {
+    LogSharedImageError("Unmanaged sink requires an internal buffer size");
   }
-  return std::make_tuple(buffer_unmanaged_, buffer_unmanaged_->AcquireBack());
+  // Only blocking acquisition reports success for unmanaged buffers.
+  return {buffer_unmanaged_, buffer_unmanaged_->AcquireBack(),
+          mode == AcquireMode::kBlocking ? AcquireBackStatus::kSuccess
+                                         : AcquireBackStatus::kUnkown};
 }
 
-bool SharedImageSinkUnmanaged::SwapBack(std::unique_ptr<FenceSync> fence_sync) {
+void SharedImageSinkUnmanaged::AcceptFence(
+    std::unique_ptr<FenceSync> fence_sync) {
   if (fence_sync && !buffer_unmanaged_->AcceptFence(std::move(fence_sync))) {
     FML_LOG(WARNING) << "Unmanaged shared image sink does not support fence";
   }
+}
+
+bool SharedImageSinkUnmanaged::SwapBack(std::unique_ptr<FenceSync> fence_sync) {
+  AcceptFence(std::move(fence_sync));
   return buffer_unmanaged_->SwapBack();
 }
 
 uint32_t SharedImageSinkUnmanaged::Capacity() const {
   return buffer_unmanaged_->Capacity();
-}
-
-std::tuple<fml::RefPtr<SharedImageBacking>, uint32_t,
-           SharedImageSink::AcquireBackStatus>
-SharedImageSinkUnmanaged::TryAcquireBack(
-    skity::Vec2 size, std::optional<GraphicsMemoryHandle> gfx_handle) {
-  auto acquire_result = AcquireBack(size, gfx_handle);
-  auto status = std::make_tuple(AcquireBackStatus::kUnkown);
-  auto res = std::tuple_cat(acquire_result, status);
-  return res;
-}
-
-std::tuple<fml::RefPtr<SharedImageBacking>, uint32_t>
-SharedImageSinkUnmanaged::AcquireBackForced(
-    skity::Vec2 size, std::optional<GraphicsMemoryHandle> gfx_handle,
-    AcquireBackStatus* status) {
-  if (status) {
-    *status = AcquireBackStatus::kUnkown;
-  }
-  return AcquireBack(size, gfx_handle);
 }
 
 }  // namespace clay

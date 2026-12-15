@@ -31,6 +31,10 @@ behavior is real. Separate processes check optional FD procedure absence,
 initial probing without a current display, per-display capability changes,
 extension token boundaries, pending/signaled/errors, independent FD ownership,
 invalid context and preservation of failed proofs across representation reuse.
+Import rejects a readable pipe without consuming it. Device tests import a real
+sync FD without a current context, export a duplicate and transfer the original
+via `ReleaseFront`. EGL can enqueue writes while CPU access remains pending.
+Clay must close the transferred FD.
 Real EGL accessors and managed sinks also exercise failed read/write slot
 returns, sequential advancement, destructor cleanup, and preservation of the
 original failure fence across accessor recreation.
@@ -80,6 +84,12 @@ Metal tests use two real GPU queues, a controlled producer dependency, and a
 status and reference-count inputs use small Objective-C test objects. Nil,
 error and uncommitted producer buffers fail without CPU waiting. Exported
 handles must outlive the original fence and balance exactly one release.
+Metal tests submit writes before the gate opens. `ReleaseFront` takes an event.
+`UpdateFront` also takes its committed signal buffer. Earlier same-queue waits
+fail while known cross-queue waits succeed.
+Android Vulkan and Apple tests cover unmanaged acquisition, growth past pending
+slots, resize with all slots pending, retry after signaling, retired handle
+rejection across wrappers and zero age on replacement.
 Representation tests also exercise real accessors and managed sinks: failed
 reads/writes return slots while preserving the original fence, sequential reads
 advance, and explicit release and destruction both clean up. Successful
@@ -88,6 +98,12 @@ and leave outputs unchanged across retries; sequence/latest tests return the
 slot and preserve its dependency when representation creation fails. Symbol tests anchor only a base
 API and check optional discovery after Apple dead stripping. GPU readback waits
 occur only in tests.
+
+| [Reverse fence recovery](../../../docs/clay_reverse_fence_design.md) | Expected behavior |
+|---|---|
+| Metal | The observer survives fence destruction. Errors or missed targets isolate the producer queue without advancing the event. Failure before swap blocks publication. A new queue and accessor resume on fresh storage. |
+| Slots | Count and byte limits bound allocation. Tests verify healthy peer selection, single-slot exhaustion and recovery after independent proof of GPU termination. |
+| EGL | Unsupported waits, transient errors and context loss preserve the dependency for retry with a usable context. Only nonzero timeouts count as CPU waits. |
 
 Detached swap tests remove the frame callback and check rejection retains the
 original fence and current slot, null-fence retries preserve that dependency,

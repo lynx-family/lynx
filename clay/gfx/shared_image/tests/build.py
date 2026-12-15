@@ -89,7 +89,10 @@ blocking = compile_gn('blocking', 'clay/gfx/shared_image/shared_image.shared_ima
                       here / 'blocking_fence_tests.cc')
 if is_android:
     fence_target = 'clay/gfx/shared_image/shared_image.android_egl_image_representation.o'
+    unique_fd = compile_gn('unique_fd', fence_target, source_root / 'base/src/fml/unique_fd.cc')
     fence = compile_gn('fence', fence_target)
+    native_fence = compile_gn('native_fence', fence_target,
+                              source_root / 'clay/gfx/shared_image/android_native_fence_sync.cc')
     tests = compile_gn('tests', fence_target, here / 'egl_tests.cc')
     backend = 'skity' if '-DENABLE_SKITY' in receipt['commands'][0] else 'skia'
     fixture = compile_gn('backend_fixture', fence_target, here / ('egl_' + backend + '_fixture.cc'))
@@ -100,23 +103,27 @@ if is_android:
     run([compiler, '--target=aarch64-linux-android26', '-Wl,--gc-sections', '-static-libstdc++',
          blocking, representation, backing, *logs, '-llog', '-ldl', '-o', str(out / 'blocking-tests')])
     run([compiler, '--target=aarch64-linux-android26', '-Wl,--gc-sections', '-static-libstdc++',
-         tests, fixture, fence, api, representation, backing, accessor, sink, *logs, *binders,
+         tests, fixture, fence, native_fence, unique_fd, api, representation, backing, accessor, sink, *logs, *binders,
          '-lEGL', '-lGLESv2', '-landroid', '-llog', '-ldl', '-o', str(out / 'egl-tests')])
     vk_fence = compile_gn('vk_fence', 'clay/gfx/shared_image/shared_image.vulkan_image_hardwarebuffer_representation.o')
     vk_helper = compile_gn('vk_fence_helper', 'clay/gfx/vulkan/gfx.vulkan_fence_helper.o')
     vk_pool = compile_gn('vk_pool', 'clay/gfx/vulkan/gfx.vulkan_command_pool_helper.o')
-    unique_fd = compile_gn('unique_fd', fence_target, source_root / 'base/src/fml/unique_fd.cc')
     vk_tests = compile_gn('vk_tests', fence_target, here / 'vulkan_tests.cc')
     vk_image = compile_gn('vk_image', fence_target, source_root / 'clay/gfx/vulkan/vulkan_image.cc')
     run([compiler, '--target=aarch64-linux-android26', '-Wl,--gc-sections', '-static-libstdc++',
-         vk_tests, vk_image, vk_fence, vk_helper, vk_pool, unique_fd, fence, api, representation, backing, *logs,
+         vk_tests, vk_image, vk_fence, vk_helper, vk_pool, unique_fd, fence, native_fence, api, representation, backing, *logs,
          '-lEGL', '-lGLESv2', '-landroid', '-llog', '-ldl', '-o', str(out / 'vulkan-tests')])
     vk_driver = compile_gn('vk_driver', 'clay/gfx/vulkan/gfx.vulkan_helper.o')
-    native_loader = compile_gn('native_loader', fence_target,
-                              source_root / 'clay/fml/platform/posix/native_library_posix.cc')
+    # Use the Android loader selected by GN, which may live outside clay/.
+    loader_commands = subprocess.check_output(
+        ninja + ['-C', str(gn), '-t', 'commands',
+                 'obj/' + prefix + 'clay/fml/native_library_util.stamp'], cwd=root, text=True)
+    loader = next(shlex.split(line) for line in loader_commands.splitlines()
+                  if ' -c ' in line and 'native_library_posix.cc' in line)
+    native_loader = compile_gn('native_loader', fence_target, gn / loader[loader.index('-c') + 1])
     vk_device_tests = compile_gn('vk_device_tests', fence_target, here / 'vulkan_device_tests.cc')
     run([compiler, '--target=aarch64-linux-android26', '-Wl,--gc-sections', '-static-libstdc++',
-         vk_device_tests, vk_fence, vk_helper, vk_driver, native_loader, unique_fd, fence, api, *logs,
+         vk_device_tests, vk_fence, vk_helper, vk_driver, native_loader, unique_fd, fence, native_fence, api, representation, backing, accessor, sink, *logs,
          '-lvulkan', '-lEGL', '-lGLESv2', '-landroid', '-llog', '-ldl',
          '-o', str(out / 'vulkan-device-tests')])
 else:
@@ -127,8 +134,8 @@ else:
         run(common + ['-c', str(source), '-o', str(out / (name + '.o'))])
     link = [compiler, '-isysroot', sdk, *target, '-Wl,-dead_strip', '-framework', 'Foundation', '-framework', 'Metal']
     run(link + [blocking, representation, backing, *logs, '-o', str(out / 'blocking-tests')])
-    run(link + [str(out / 'tests.o'), str(out / 'fence.o'), api, '-o', str(out / 'metal-tests')])
-    run(link + [str(out / 'symbols.o'), api, '-o', str(out / 'optional-exports')])
+    run(link + [str(out / 'tests.o'), str(out / 'fence.o'), api, backing, *logs, '-o', str(out / 'metal-tests')])
+    run(link + [str(out / 'symbols.o'), str(out / 'fence.o'), api, backing, *logs, '-o', str(out / 'optional-exports')])
     if args.platform == 'macosx':
         path = 'clay/gfx/shared_image/shared_image.mtl_image_representation.o'
         image = compile_gn('image', path)
@@ -169,7 +176,7 @@ else:
                   for name in ['gl_api_common', 'scoped_texture_binder', 'scoped_framebuffer_binder']]
     run(link + ['-framework', 'CoreVideo', '-framework', 'IOSurface', '-framework',
                 'OpenGL' if args.platform == 'macosx' else 'OpenGLES', gl_tests, gl_image,
-                representation, backing, api, *gl_binders, *logs, '-o', str(out / 'gl-tests')])
+                representation, backing, api, str(out / 'fence.o'), *gl_binders, *logs, '-o', str(out / 'gl-tests')])
 for command in receipt['commands']:
     if '-c' in command:
         source = (gn / command[command.index('-c') + 1]).resolve()
@@ -177,6 +184,7 @@ for command in receipt['commands']:
 for source in [here / 'api_contract.h', source_root / 'clay/public/clay.h', source_root / 'clay/gfx/shared_image/fence_sync.h',
                source_root / 'clay/gfx/shared_image/apple_gl_fence_sync.h',
                source_root / 'clay/gfx/shared_image/android_egl_image_representation.h',
+               source_root / 'clay/gfx/shared_image/android_native_fence_sync.h',
                source_root / 'clay/gfx/shared_image/vulkan_image_hardwarebuffer_representation.h',
                source_root / 'clay/gfx/vulkan/vulkan_fence_helper.h',
                source_root / 'clay/gfx/shared_image/mtl_fence_sync.h', source_root / 'clay/gfx/shared_image/mtl_image_representation.h']:
