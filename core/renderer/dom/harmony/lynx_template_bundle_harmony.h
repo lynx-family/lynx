@@ -42,7 +42,8 @@ class LynxTemplateBundleHarmony {
                                      const tasm::LynxTemplateBundle& bundle);
 
   napi_value AsyncParseTemplate(napi_env env,
-                                std::vector<uint8_t>& template_buffer);
+                                std::vector<uint8_t>& template_buffer,
+                                bool predecode_external_style_sheets);
   napi_value GetExtraInfo(napi_env env);
   napi_value GetContainsElementTree(napi_env env);
   napi_value GetCustomSection(napi_env env, const std::string& key);
