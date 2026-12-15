@@ -644,6 +644,16 @@ void OnEnterBackground(JNIEnv* env, jclass jcaller, jlong ptr,
   TryFreeLifecycle(lifecycle_ptr);
 }
 
+void SetViewVisibilityForVsync(JNIEnv* env, jclass jcaller, jlong ptr,
+                               jlong lifecycle, jboolean visible) {
+  auto* lifecycle_ptr = reinterpret_cast<AtomicLifecycle*>(lifecycle);
+  if (!TryLockLifecycle(lifecycle_ptr)) {
+    return;
+  }
+  reinterpret_cast<LynxShell*>(ptr)->SetViewVisibilityForVsync(visible);
+  TryFreeLifecycle(lifecycle_ptr);
+}
+
 void Pause(JNIEnv* env, jclass jcaller, jlong ptr, jlong lifecycle) {
   AtomicLifecycle* lifecycle_ptr =
       reinterpret_cast<AtomicLifecycle*>(lifecycle);

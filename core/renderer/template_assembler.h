@@ -9,6 +9,7 @@
 #include <chrono>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <string>
 #include <tuple>
@@ -345,6 +346,7 @@ class TemplateAssembler final : public TemplateEntryHolder,
   // animation VSync.
   void SetPaused(bool paused);
   void SetElementVsyncPaused(bool paused);
+  void SetViewVisibilityForVsync(bool visible);
   bool IsPaused() override { return paused_; }
   void RequestVsync(
       uintptr_t id,
@@ -1130,6 +1132,8 @@ class TemplateAssembler final : public TemplateEntryHolder,
   base::Vector<base::closure> deferred_tasks_;
 
   bool paused_{false};
+  // When supplied, platform visibility takes precedence over page lifecycle.
+  std::optional<bool> view_visible_for_vsync_;
 
   base::OnceTaskRefptr<void> execute_on_layout_ready_hooks_{nullptr};
 

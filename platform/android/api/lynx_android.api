@@ -8000,6 +8000,7 @@ public class com::lynx::tasm::LynxView : com.lynx.tasm.behavior.ui.UIBody.UIBody
   public boolean com.lynx.tasm.LynxView.onInterceptTouchEvent(MotionEvent ev);
   public boolean com.lynx.tasm.LynxView.onTouchEvent(MotionEvent ev);
   public TemplateData com.lynx.tasm.LynxView.getTemplateData();
+  public void com.lynx.tasm.LynxView.onVisibilityAggregated(boolean isVisible);
   public View com.lynx.tasm.LynxView.findViewByName(String name);
   public LynxBaseUI com.lynx.tasm.LynxView.findUIByName(String name);
   public View com.lynx.tasm.LynxView.findViewByIdSelector(String id);

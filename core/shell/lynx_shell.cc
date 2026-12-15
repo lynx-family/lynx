@@ -1726,6 +1726,17 @@ void LynxShell::EnqueueListNode(int32_t tag, uint32_t component_tag) {
   });
 }
 
+void LynxShell::SetViewVisibilityForVsync(bool visible) {
+  if (IsDestroyed() || !engine_actor_) {
+    return;
+  }
+  engine_actor_->Act([visible](auto& engine) {
+    if (auto* tasm = engine->GetTasm()) {
+      tasm->SetViewVisibilityForVsync(visible);
+    }
+  });
+}
+
 void LynxShell::SetElementVsyncPaused(bool paused) {
   if (IsDestroyed() || !engine_actor_) {
     return;

@@ -497,6 +497,44 @@ TEST_F(LynxShellTest, LifecycleControlsElementVsyncOnEngineThread) {
   EXPECT_FALSE(is_paused());
 }
 
+TEST_F(LynxShellTest,
+       ViewVisibilityControlsElementVsyncIndependentlyOfLifecycle) {
+  auto is_paused = [this]() {
+    return shell_->engine_actor_->ActSync([](auto& engine) {
+      auto* manager = engine->GetTasm()->page_proxy()->element_manager().get();
+      return manager->IsElementVsyncPaused();
+    });
+  };
+  // The setting is off by default, even when the view is hidden.
+  shell_->SetViewVisibilityForVsync(false);
+  EXPECT_FALSE(is_paused());
+  shell_->engine_actor_->ActSync([](auto& engine) {
+    auto* manager = engine->GetTasm()->page_proxy()->element_manager().get();
+    manager->enable_pause_element_vsync_in_background_ = true;
+  });
+
+  shell_->SetViewVisibilityForVsync(true);
+  shell_->OnEnterBackground();
+  EXPECT_EQ(shell_->app_state_, LynxShell::AppState::kBackground);
+  EXPECT_FALSE(is_paused());
+  shell_->SetViewVisibilityForVsync(false);
+  EXPECT_TRUE(is_paused());
+  shell_->OnEnterForeground();
+  EXPECT_TRUE(is_paused());
+
+  shell_->Pause();
+  shell_->SetViewVisibilityForVsync(true);
+  EXPECT_TRUE(is_paused());
+  shell_->Resume();
+  EXPECT_FALSE(is_paused());
+  shell_->Pause();
+  shell_->SetViewVisibilityForVsync(false);
+  shell_->Resume();
+  EXPECT_TRUE(is_paused());
+  shell_->SetViewVisibilityForVsync(true);
+  EXPECT_FALSE(is_paused());
+}
+
 TEST_F(LynxShellTest, ElementVsyncUsesUnifiedPauseState) {
   shell_->engine_actor_->ActSync([](auto& engine) {
     auto* manager = engine->GetTasm()->page_proxy()->element_manager().get();
