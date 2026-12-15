@@ -12,6 +12,8 @@
 #include "clay/gfx/shared_image/eagl_image_representation.h"
 #include "clay/gfx/shared_image/fence_sync.h"
 
+#pragma push_macro("CHECK")
+#undef CHECK
 #define CHECK(x)                                          \
   do {                                                    \
     if (!(x)) {                                           \
@@ -107,6 +109,8 @@ void Run(EAGLRenderingAPI api) {
               "context-free wait/poll/destruction, missing context");
   }
 }
+
+#pragma pop_macro("CHECK")
 
 int main() {
   Run(kEAGLRenderingAPIOpenGLES2);

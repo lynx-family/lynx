@@ -3,6 +3,7 @@
 // LICENSE file in the root directory of this source tree.
 
 #include <GLES2/gl2.h>
+#include <fcntl.h>
 #include <poll.h>
 #include <unistd.h>
 
@@ -11,7 +12,9 @@
 #include <vector>
 
 #include "clay/gfx/shared_image/android_egl_image_representation.h"
+#include "clay/gfx/shared_image/shared_image_sink.h"
 #include "clay/gfx/shared_image/tests/api_contract.h"
+#include "clay/gfx/shared_image/tests/managed_slot_tests.h"
 #include "clay/gfx/shared_image/vulkan_image_hardwarebuffer_representation.h"
 #include "clay/gfx/vulkan/vulkan_helper.h"
 
@@ -30,6 +33,8 @@ extern "C" void* faker_dlsym(void*, const char*) { std::abort(); }
 extern "C" int faker_dlclose(void*) { std::abort(); }
 
 int main() {
+  clay::testing::TestUnmanagedAcquisition();
+  clay::testing::TestManagedSlots();
   alarm(30);
   EGLDisplay display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
   CHECK_FENCE(eglInitialize(display, nullptr, nullptr));
@@ -211,9 +216,39 @@ int main() {
   CHECK_FENCE(fd >= 0 && second >= 0 && fd != second);
   pollfd exported{fd, POLLIN, 0};
   CHECK_FENCE(poll(&exported, 1, 0) == 0);
-  close(second);
-  CHECK_FENCE(testFenceServerWait(ref));
-  CHECK_FENCE(testFenceServerWait(ref));
+  ClayFenceSyncImportInfo input{sizeof(input), kClayFenceSyncImportNativeFD};
+  input.native_fence_fd = second;
+  ClayFenceSyncRef imported = nullptr;
+  CHECK_FENCE(
+      eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT));
+  CHECK_FENCE(ClayFenceSyncImport(&input, &imported) == kClayFenceSyncSuccess);
+  CHECK_FENCE(!testFenceServerWait(imported));
+  int copy = -1;
+  CHECK_FENCE(testFenceExportFD(imported, &copy) == kClayFenceSyncSuccess);
+  CHECK_FENCE(copy != second && close(copy) == 0);
+  CHECK_FENCE(eglMakeCurrent(display, surface, surface, context));
+  CHECK_FENCE(testFencePoll(imported) == kClayFenceSyncPending);
+  auto sink = fml::MakeRefCounted<clay::SharedImageSinkManaged>(
+      clay::SharedImageSink::kSingleBuffer, [](skity::Vec2, auto) {
+        return fml::MakeRefCounted<clay::testing::SlotBacking>(
+            skity::Vec2{4, 4}, nullptr);
+      });
+  sink->SetFrameAvailableCallback([] {});
+  clay::testing::SlotProbe probe{sink.get()};
+  auto [original, age] = sink->AcquireBack({4, 4});
+  CHECK_FENCE(original);
+  probe.Publish();
+  ClaySharedImageSinkReleaseFront(probe.ref(), imported);
+  uint32_t image_age = 42;
+  CHECK_FENCE(probe.Acquire(&image_age) == kClaySharedImageAcquirePending);
+  CHECK_FENCE(!probe.image && image_age == 42);
+  ClayFenceSyncWaitContext wait{sizeof(wait), kClayFenceSyncWaitCurrentGL,
+                                nullptr};
+  CHECK_FENCE(probe.Acquire(&image_age, &wait) ==
+              kClaySharedImageAcquireOrdered);
+  CHECK_FENCE(probe.image ==
+              reinterpret_cast<ClaySharedImageRef>(original.get()));
+  CHECK_FENCE(fcntl(second, F_GETFD) == -1);
   EGLSyncKHR consumer_done = create_sync(display, EGL_SYNC_FENCE_KHR, nullptr);
   CHECK_FENCE(consumer_done != EGL_NO_SYNC_KHR);
   glFlush();
@@ -221,12 +256,19 @@ int main() {
               EGL_TIMEOUT_EXPIRED_KHR);
   CHECK_FENCE(testFencePoll(ref) == kClayFenceSyncPending);
 
+  CHECK_FENCE(testFenceServerWait(ref));
+  CHECK_FENCE(testFenceServerWait(ref));
   CHECK_FENCE(vkSetEvent(device, gate) == VK_SUCCESS);
   CHECK_FENCE(poll(&exported, 1, 5000) == 1);
   CHECK_FENCE((exported.revents & POLLIN) && !(exported.revents & POLLERR));
   CHECK_FENCE(vkWaitForFences(device, 1, &native_fence, VK_TRUE, 5000000000) ==
               VK_SUCCESS);
   CHECK_FENCE(testFencePoll(ref) == kClayFenceSyncSignaled);
+  input.native_fence_fd = dup(fd);
+  CHECK_FENCE(ClayFenceSyncImport(&input, &imported) == kClayFenceSyncSuccess);
+  CHECK_FENCE(testFencePoll(imported) == kClayFenceSyncSignaled);
+  CHECK_FENCE(ClayFenceSyncClientWait(imported));
+  ClayDestroyFenceSync(imported);
   CHECK_FENCE(client_wait(display, consumer_done, 0, 5000000000) ==
               EGL_CONDITION_SATISFIED_KHR);
   void* mapped = nullptr;

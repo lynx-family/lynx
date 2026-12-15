@@ -13,7 +13,9 @@ int main() {
   // address or called directly, so dead stripping is tested independently.
   if (!ClayFenceSyncClientWait(nullptr)) return 1;
   for (const char* name :
-       {"ClayFenceSyncServerWait", "ClayFenceSyncExport", "ClayFenceSyncPoll"})
+       {"ClayFenceSyncServerWait", "ClayFenceSyncExport", "ClayFenceSyncPoll",
+        "ClayFenceSyncImport", "ClayCreateExternalFenceSyncWithStatus",
+        "ClaySharedImageSinkTryAcquireBackWithWait"})
     if (!dlsym(RTLD_DEFAULT, name)) {
       std::fprintf(stderr, "Missing retained export: %s\n", name);
       return 1;

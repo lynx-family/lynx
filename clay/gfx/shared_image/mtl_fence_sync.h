@@ -40,7 +40,10 @@ class API_AVAILABLE(macos(10.14), ios(12.0),
 
   bool ClientWait() override;
   PollResult Poll() override;
+  bool CanDiscardAfterFailure() const override;
   bool EncodeMetalWait(void* command_buffer) override;
+  bool IsOrderedOnMetalQueue(void* queue) override;
+  void ObserveMetalSignal(void* queue);
   NativeExportResult CopyMetalSharedEvent(
       void** handle, uint64_t* value, NativeHandleRelease* release) override;
 

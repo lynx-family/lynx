@@ -441,6 +441,10 @@ RasterStatus Rasterizer::DrawToSurfaceUnsafe(
     }
   }
   if (frame == nullptr) {
+    // Retry the active tree on the next frame signal, even for static content.
+    if (draw_surface->HasPendingReleaseFence() && raster_frame_service_) {
+      raster_frame_service_->RequestRasterFrame();
+    }
     return RasterStatus::kFailed;
   }
   if (frame->framebuffer_info().color_space_changed) {
@@ -578,6 +582,13 @@ RasterStatus Rasterizer::DrawToSurfaceUnsafe(
             !display_compositor_->Present(
                 raster_surface->backing(), submit_info,
                 std::move(compositor_state), raster_surface->image())) {
+          // The display compositor can acquire the output FBO after the
+          // offscreen raster has already succeeded.
+          if (rasterized &&
+              display_compositor_->surface()->HasPendingReleaseFence() &&
+              raster_frame_service_) {
+            raster_frame_service_->RequestRasterFrame();
+          }
           compositor_context_->raster_cache().EndFrame();
           return RasterStatus::kFailed;
         }
