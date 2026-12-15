@@ -3,6 +3,8 @@
 // LICENSE file in the root directory of this source tree.
 
 #include <algorithm>
+#include <limits>
+#include <string>
 
 #include "base/include/value/array.h"
 #include "base/include/value/base_string.h"
@@ -60,8 +62,14 @@ lynx_api_status lynx_value_create_uint64(lynx_api_env env, uint64_t value,
 lynx_api_status lynx_value_create_string_utf8(lynx_api_env env, const char* str,
                                               size_t length,
                                               lynx_value* result) {
-  *result = {.val_ptr = reinterpret_cast<lynx_value_ptr>(
-                 lynx::base::RefCountedStringImpl::Unsafe::RawCreate(str)),
+  if ((!str && length != 0) || length > std::numeric_limits<uint32_t>::max()) {
+    return lynx_api_invalid_arg;
+  }
+  using Factory = lynx::base::RefCountedStringImpl::Unsafe;
+  auto* string_impl = length == 0
+                          ? Factory::RawCreate(str)
+                          : Factory::RawCreate(std::string(str, length));
+  *result = {.val_ptr = reinterpret_cast<lynx_value_ptr>(string_impl),
              .type = lynx_value_string};
   return lynx_api_ok;
 }
