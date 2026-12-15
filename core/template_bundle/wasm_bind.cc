@@ -4,6 +4,8 @@
 
 #include <emscripten/bind.h>
 
+#include <vector>
+
 #include "core/template_bundle/template_codec/binary_encoder/encoder.h"
 #include "core/template_bundle/template_codec/public/tasm_codec.h"
 
@@ -16,6 +18,11 @@ void quickjsCheck(const char* source) {
 }
 
 namespace {
+
+emscripten::val BufferView(const std::vector<uint8_t>& bytes) {
+  return emscripten::val(
+      emscripten::typed_memory_view(bytes.size(), bytes.data()));
+}
 
 lynx::tasm::codec::DecodeResult DecodeForWasm(uintptr_t binary_ptr,
                                               size_t length) {
@@ -32,7 +39,8 @@ lynx::tasm::codec::DecodeResult DecodeForWasm(uintptr_t binary_ptr,
 }  // namespace
 
 EMSCRIPTEN_BINDINGS(encode) {
-  emscripten::register_vector<uint8_t>("VectorUInt8");
+  emscripten::register_vector<uint8_t>("VectorUInt8")
+      .function("view", &BufferView);
   emscripten::value_object<lynx::tasm::codec::EncodeResult>("EncodeResult")
       .field("status", &lynx::tasm::codec::EncodeResult::status)
       .field("error_msg", &lynx::tasm::codec::EncodeResult::error_msg)

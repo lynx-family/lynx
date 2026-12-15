@@ -77,11 +77,8 @@ async function encode_wasm(options, enableTrace = false) {
       section_size: res.section_size,
       trace: res.trace,
     };
-    const uint8array = new Uint8Array(bufferHandle.size());
-    for (let i = 0; i < bufferHandle.size(); i++) {
-      uint8array[i] = bufferHandle.get(i);
-    }
-    out.buffer = Buffer.from(uint8array);
+    // Copy the borrowed WASM view before releasing the vector in finally.
+    out.buffer = Buffer.from(bufferHandle.view());
     if(options.onTemplateDebugGenerated){
       const url = await options.onTemplateDebugGenerated(res.template_debug, options.templateDebugUrl);
       const template_url_ptr = m.allocateUTF8(url);

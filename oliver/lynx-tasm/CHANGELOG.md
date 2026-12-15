@@ -1,5 +1,8 @@
 # CHANGELOG
 
+# 0.0.56
+* Reduce peak memory usage when generating LepusNG debug information and speed up WASM encoding by copying the output buffer in bulk.
+
 # 0.0.55
 * Recompiling with this version gives the CSS universal selector (`*`) zero specificity. For example, `body *` and `text` now have equal specificity: when both match in the same layer at the same importance, the later declaration wins. Previously compiled bundles are unchanged.
 

@@ -101,6 +101,7 @@ rapidjson::Value QuickjsDebugInfoBuilder::BuildJsDebugInfo(
   uint32_t size = 0;
   auto* function_list = GetDebuggerAllFunction(ctx, top_level_function, &size);
   if (function_list) {
+    function_info.Reserve(size, allocator);
     for (uint32_t i = 0; i < size; ++i) {
       auto* bytecode = function_list[i];
       if (bytecode) {
@@ -205,7 +206,9 @@ rapidjson::Value QuickjsDebugInfoBuilder::BuildFunctionInfo(
   // pc2line_buf, maybe unused.
   rapidjson::Value pc2line_buf{rapidjson::kArrayType};
   const auto* pc2line_buffer = GetFunctionDebugPC2LineBuf(ctx, bytecode);
-  if (pc2line_buffer) {
+  if (pc2line_buffer && pc2line_len > 0) {
+    pc2line_buf.Reserve(static_cast<rapidjson::SizeType>(pc2line_len),
+                        allocator);
     for (int32_t i = 0; i < pc2line_len; ++i) {
       pc2line_buf.PushBack(pc2line_buffer[i], allocator);
     }
@@ -318,11 +321,13 @@ rapidjson::Value QuickjsDebugInfoBuilder::GetFunctionLineAndColInfo(
   rapidjson::Value line_col{rapidjson::kArrayType};
   size_t size = 0;
   int64_t* line_col_info = GetFunctionLineNums(ctx, bytecode, &size);
+  line_col.Reserve(static_cast<rapidjson::SizeType>(size), allocator);
   for (size_t i = 0; i < size; ++i) {
     int32_t line = -1;
     int64_t column = -1;
     ComputeLineCol(line_col_info[i], &line, &column);
     rapidjson::Value line_col_each(rapidjson::kObjectType);
+    line_col_each.MemberReserve(2, allocator);
     line_col_each.AddMember(rapidjson::StringRef(DebugInfoKey(
                                 kKeyLine, kKeyLineCompact, compact_debug_info)),
                             line + 1, allocator);
