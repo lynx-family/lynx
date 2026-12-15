@@ -37,11 +37,6 @@ static CGSize LynxSVGDeviceSize(UIView *host, CGSize hostSize) {
   return CGSizeMake(hostSize.width * scale, hostSize.height * scale);
 }
 
-static void LynxSVGSetHostImage(UIView *host, UIImage *image) {
-  host.layer.contents = (__bridge id)image.CGImage;
-  host.layer.contentsScale = host.traitCollection.displayScale;
-}
-
 static dispatch_queue_t LynxSVGRenderQueue(void) {
   static dispatch_queue_t queue = nil;
   static dispatch_once_t onceToken;
@@ -146,19 +141,24 @@ static dispatch_queue_t LynxSVGRenderQueue(void) {
   [self renderCurrentState:generation];
 }
 
+- (void)applyHostImage:(UIImage *)image {
+  UIView *host = self.rendererHost;
+  host.layer.contents = (__bridge id)image.CGImage;
+  host.layer.contentsScale = host.traitCollection.displayScale;
+}
+
 - (void)renderCurrentState:(NSUInteger)generation {
   CGSize deviceSize = LynxSVGDeviceSize(self.rendererHost, _lastHostSize);
-  UIView *host = self.rendererHost;
 
   if (deviceSize.width <= 0 || deviceSize.height <= 0) {
-    LynxSVGSetHostImage(host, nil);
+    [self applyHostImage:nil];
     return;
   }
 
   NSString *src = [_src copy];
   if (src != nil) {
     if (src.length == 0) {
-      LynxSVGSetHostImage(host, nil);
+      [self applyHostImage:nil];
       return;
     }
     NSString *urlString = [src hasPrefix:@"./"] ? [src substringFromIndex:2] : src;
@@ -190,7 +190,7 @@ static dispatch_queue_t LynxSVGRenderQueue(void) {
 
   NSString *content = [_content copy];
   if (content.length == 0) {
-    LynxSVGSetHostImage(host, nil);
+    [self applyHostImage:nil];
     return;
   }
   NSData *svgData = [[content stringByReplacingOccurrencesOfString:@"&quot;" withString:@"\""]
@@ -227,7 +227,7 @@ static dispatch_queue_t LynxSVGRenderQueue(void) {
           image == nil) {
         return;
       }
-      LynxSVGSetHostImage([innerStrongSelf rendererHost], image);
+      [innerStrongSelf applyHostImage:image];
       NSDictionary *params = @{
         @"height" : @(image.size.height),
         @"width" : @(image.size.width),
