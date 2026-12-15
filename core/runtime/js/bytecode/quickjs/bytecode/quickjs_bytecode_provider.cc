@@ -40,7 +40,12 @@ std::pair<bool, std::string> QuickjsBytecodeProvider::ValidateBytecode(
   }
   auto *header_v1 =
       reinterpret_cast<const Bytecode::HeaderV1 *>(buffer->data());
-  if (header_v1->bytecode_offset + header_v1->bytecode_size != buffer->size()) {
+  // Use 64-bit arithmetic to avoid uint32_t wrap-around when adding
+  // offset and size from an untrusted header.
+  const uint64_t end = static_cast<uint64_t>(header_v1->bytecode_offset) +
+                       static_cast<uint64_t>(header_v1->bytecode_size);
+  if (end != buffer->size() ||
+      header_v1->bytecode_offset < Bytecode::HeaderV1::MIN_SIZE) {
     return {false, "Size mismatch"};
   }
   return {true, {}};
