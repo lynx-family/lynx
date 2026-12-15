@@ -1907,6 +1907,15 @@ class Element : public lepus::RefCounted,
   void AddJSEventListener(const std::string& event_name,
                           const event::EventListener::Options& event_options,
                           const std::string& handler_name);
+  void AddLepusEventListener(const std::string& event_name,
+                             const event::EventListener::Options& event_options,
+                             const lepus::Value& callback_value,
+                             const lepus::Value& script_value);
+  void AddWorkletEventListener(
+      const std::string& event_name,
+      const event::EventListener::Options& event_options,
+      const lepus::Value& worklet_value, const std::string& context_name,
+      runtime::MTSRuntime* lepus_context);
   void AddPiperEventListener(
       const std::string& event_name,
       const event::EventListener::Options& event_options,
