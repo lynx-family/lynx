@@ -115,10 +115,11 @@ void EraseValue(std::vector<T> &values, const T &value) {
   values.erase(std::remove(values.begin(), values.end(), value), values.end());
 }
 
+void RecordRefactoredEventForReplay(
+    [[maybe_unused]] const char *prefix,
+    [[maybe_unused]] event::Event *dispatched_event,
+    [[maybe_unused]] const lepus::Value &info) {
 #if ENABLE_TESTBENCH_REPLAY
-void RecordRefactoredEventForReplay(const char *prefix,
-                                    event::Event *dispatched_event,
-                                    const lepus::Value &info) {
   if (dispatched_event == nullptr) {
     return;
   }
@@ -146,8 +147,8 @@ void RecordRefactoredEventForReplay(const char *prefix,
   replay::ReplayController::SendFileByAgent(
       std::string(prefix) + event_type,
       replay::ReplayController::ConvertEventInfo(info));
-}
 #endif
+}
 
 void MergeAnimationSampleForNewPipeline(
     animation::AnimationSampleForNewPipeline &target,
@@ -709,45 +710,7 @@ void Element::FiberAddEvent(const base::String &type, const base::String &name,
     if (should_sync_listener) {
       remove_event_listener(event::ClosureEventListener::ClosureType::kCore);
 #if ENABLE_LEPUSNG_WORKLET
-      auto callback_value = callback;
-      auto script_value = lepus_script;
-      AddEventListener(
-          event_name,
-          std::make_unique<event::ClosureEventListener>(
-              [element = this, callback_value,
-               script_value](lepus::Value args) {
-                const auto &args_array = args.Array();
-                if (!args.IsArray() || args_array->size() != 3) {
-                  return;
-                }
-                const auto &event_info = args_array->get(0);
-                const auto &event_detail = args_array->get(1);
-                auto event = fml::static_ref_ptr_cast<event::Event>(
-                    args_array->get(2).RefCounted());
-                const auto &event_info_array = event_info.Array();
-                if (!event_info.IsArray() || event_info_array->size() != 3) {
-                  return;
-                }
-                const auto &component_id = event_info_array->get(0).StdString();
-                const auto &entry_name = event_info_array->get(1).StdString();
-                int32_t element_id = event_info_array->get(2).Int32();
-                auto *manager = element->element_manager();
-                if (manager == nullptr) {
-                  return;
-                }
-
-                auto current_option = std::make_shared<PipelineOptions>();
-                EventResult result =
-                    manager->FireElementWorkletAndRequestResolve(
-                        component_id, entry_name, callback_value, script_value,
-                        event_detail, element_id, current_option);
-                ApplyEventResult(event, result);
-#if ENABLE_TESTBENCH_REPLAY
-                RecordRefactoredEventForReplay("Lepus", event.get(),
-                                               event_detail);
-#endif
-              },
-              event_options, event::ClosureEventListener::ClosureType::kCore));
+      AddLepusEventListener(event_name, event_options, callback, lepus_script);
 #endif  // ENABLE_LEPUSNG_WORKLET
     }
     return;
@@ -769,64 +732,9 @@ void Element::FiberAddEvent(const base::String &type, const base::String &name,
       SetWorkletEventHandler(name, type, value, context_name);
     }
     if (should_sync_listener) {
-      auto worklet_value = value;
       remove_event_listener(event::ClosureEventListener::ClosureType::kCore);
-      if (worklet_value.IsEmpty()) {
-        return;
-      }
-      AddEventListener(
-          event_name,
-          std::make_unique<event::ClosureEventListener>(
-              [element = this, context_name, lepus_context,
-               worklet_value](lepus::Value args) {
-                auto *manager = element->element_manager();
-                if (manager == nullptr) {
-                  return;
-                }
-                auto *context = lepus_context != nullptr
-                                    ? lepus_context
-                                    : manager->GetEntryRuntime(context_name);
-                if (context == nullptr) {
-                  return;
-                }
-                const auto &args_array = args.Array();
-                if (!args.IsArray() || args_array->size() != 3) {
-                  return;
-                }
-                const auto &event_detail = args_array->get(1);
-                auto event = fml::static_ref_ptr_cast<event::Event>(
-                    args_array->get(2).RefCounted());
-
-                BASE_STATIC_STRING_DECL(kEntryFunction, "runWorklet");
-                BASE_STATIC_STRING_DECL(kRunWorkletSource, "source");
-
-                const auto worklet_function_value =
-                    context->GetGlobalData(kEntryFunction);
-                auto param_array = lepus::CArray::Create();
-                param_array->push_back(event_detail);
-
-                auto options = lepus::Dictionary::Create();
-                options.get()->SetValue(
-                    kRunWorkletSource,
-                    static_cast<int>(tasm::RunWorkletType::kEvents));
-
-                EventResult result = EventResult::kDefault;
-                auto call_result_value =
-                    context->CallClosure(worklet_function_value, worklet_value,
-                                         lepus::Value(std::move(param_array)),
-                                         lepus::Value(std::move(options)));
-                BASE_STATIC_STRING_DECL(kEventResult, "eventReturnResult");
-                if (call_result_value.IsObject()) {
-                  result = static_cast<EventResult>(
-                      call_result_value.GetProperty(kEventResult).Number());
-                }
-                ApplyEventResult(event, result);
-#if ENABLE_TESTBENCH_REPLAY
-                RecordRefactoredEventForReplay("Lepus", event.get(),
-                                               event_detail);
-#endif
-              },
-              event_options, event::ClosureEventListener::ClosureType::kCore));
+      AddWorkletEventListener(event_name, event_options, value, context_name,
+                              lepus_context);
     }
     return;
   }
@@ -948,6 +856,105 @@ void Element::AddJSEventListener(
 #endif
           },
           event_options, event::ClosureEventListener::ClosureType::kJS));
+}
+
+void Element::AddLepusEventListener(
+    const std::string &event_name,
+    const event::EventListener::Options &event_options,
+    const lepus::Value &callback_value, const lepus::Value &script_value) {
+  AddEventListener(
+      event_name,
+      std::make_unique<event::ClosureEventListener>(
+          [element = this, callback_value, script_value](lepus::Value args) {
+            const auto &args_array = args.Array();
+            if (!args.IsArray() || args_array->size() != 3) {
+              return;
+            }
+            const auto &event_info = args_array->get(0);
+            const auto &event_detail = args_array->get(1);
+            auto event = fml::static_ref_ptr_cast<event::Event>(
+                args_array->get(2).RefCounted());
+            const auto &event_info_array = event_info.Array();
+            if (!event_info.IsArray() || event_info_array->size() != 3) {
+              return;
+            }
+            const auto &component_id = event_info_array->get(0).StdString();
+            const auto &entry_name = event_info_array->get(1).StdString();
+            int32_t element_id = event_info_array->get(2).Int32();
+            auto *manager = element->element_manager();
+            if (manager == nullptr) {
+              return;
+            }
+
+            auto current_option = std::make_shared<PipelineOptions>();
+            EventResult result = manager->FireElementWorkletAndRequestResolve(
+                component_id, entry_name, callback_value, script_value,
+                event_detail, element_id, current_option);
+            ApplyEventResult(event, result);
+            RecordRefactoredEventForReplay("Lepus", event.get(), event_detail);
+          },
+          event_options, event::ClosureEventListener::ClosureType::kCore));
+}
+
+void Element::AddWorkletEventListener(
+    const std::string &event_name,
+    const event::EventListener::Options &event_options,
+    const lepus::Value &worklet_value, const std::string &context_name,
+    runtime::MTSRuntime *lepus_context) {
+  if (worklet_value.IsEmpty()) {
+    return;
+  }
+
+  AddEventListener(
+      event_name,
+      std::make_unique<event::ClosureEventListener>(
+          [element = this, context_name, lepus_context,
+           worklet_value](lepus::Value args) {
+            auto *manager = element->element_manager();
+            if (manager == nullptr) {
+              return;
+            }
+            auto *context = lepus_context != nullptr
+                                ? lepus_context
+                                : manager->GetEntryRuntime(context_name);
+            if (context == nullptr) {
+              return;
+            }
+            const auto &args_array = args.Array();
+            if (!args.IsArray() || args_array->size() != 3) {
+              return;
+            }
+            const auto &event_detail = args_array->get(1);
+            auto event = fml::static_ref_ptr_cast<event::Event>(
+                args_array->get(2).RefCounted());
+
+            BASE_STATIC_STRING_DECL(kEntryFunction, "runWorklet");
+            BASE_STATIC_STRING_DECL(kRunWorkletSource, "source");
+
+            const auto worklet_function_value =
+                context->GetGlobalData(kEntryFunction);
+            auto param_array = lepus::CArray::Create();
+            param_array->push_back(event_detail);
+
+            auto options = lepus::Dictionary::Create();
+            options.get()->SetValue(
+                kRunWorkletSource,
+                static_cast<int>(tasm::RunWorkletType::kEvents));
+
+            EventResult result = EventResult::kDefault;
+            auto call_result_value =
+                context->CallClosure(worklet_function_value, worklet_value,
+                                     lepus::Value(std::move(param_array)),
+                                     lepus::Value(std::move(options)));
+            BASE_STATIC_STRING_DECL(kEventResult, "eventReturnResult");
+            if (call_result_value.IsObject()) {
+              result = static_cast<EventResult>(
+                  call_result_value.GetProperty(kEventResult).Number());
+            }
+            ApplyEventResult(event, result);
+            RecordRefactoredEventForReplay("Lepus", event.get(), event_detail);
+          },
+          event_options, event::ClosureEventListener::ClosureType::kCore));
 }
 
 void Element::FiberAddPiperEvent(
