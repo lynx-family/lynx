@@ -372,8 +372,10 @@ void ListLayoutManager::SendScrollEvents(float scroll_delta,
                                          EventSource event_source) {
   list_container_->list_event_manager()->SendScrollEvent(scroll_delta,
                                                          event_source);
-  list_container_->list_event_manager()->DetectScrollToThresholdAndSend(
-      scroll_delta, original_offset, event_source);
+  if (ShouldSendScrollBoundaryEvents()) {
+    list_container_->list_event_manager()->DetectScrollToThresholdAndSend(
+        scroll_delta, original_offset, event_source);
+  }
 }
 
 // Render sticky nodes if needed.
