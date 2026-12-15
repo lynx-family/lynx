@@ -43,6 +43,7 @@ apply from: file("./package.gradle")
 ext.pythonEnvScriptPath = "../../tools/env.sh"
 apply from: file("../../tools/android_tools/gradle/python_env.gradle")
 apply from: file("../../tools/android_tools/gradle/ndk.gradle")
+apply from: file("../../tools/android_tools/gradle/serval_markdown.gradle")
 
 allprojects {
     repositories {

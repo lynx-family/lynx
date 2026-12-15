@@ -12,8 +12,9 @@
 #include <unordered_map>
 #include <vector>
 
+#include <textra/textra_font.h>
+#include <textra/textra_style.h>
 #include "base/include/fml/macros.h"
-#include "clay/third_party/txt/src/tttext/tttext_headers.h"
 #include "clay/third_party/txt/src/txt/asset_font_manager_skity.h"
 #include "clay/third_party/txt/src/txt/text_style.h"
 #include "third_party/googletest/googletest/include/gtest/gtest_prod.h"  // nogncheck
@@ -49,8 +50,17 @@ class FontCollection : public std::enable_shared_from_this<FontCollection> {
   // Remove all entries in the font family cache.
   void ClearFontFamilyCache();
 
-  // Construct a Skia text layout FontCollection based on this collection.
-  tttext::FontmgrCollection GetIFontCollection(
+  struct TTFontCollection {
+    std::shared_ptr<skity::FontManager> default_manager;
+    std::shared_ptr<skity::FontManager> asset_manager;
+    std::shared_ptr<DynamicFontManager> dynamic_manager;
+  };
+
+  TTFontCollection GetIFontCollection(
+      const std::shared_ptr<DynamicFontManager>& dynamic_font_manager) const;
+
+  std::optional<textra_font_metrics_t> GetFontInfo(
+      const textra_style_t* style,
       const std::shared_ptr<DynamicFontManager>& dynamic_font_manager);
 
   VariationFontFamilies GetVariationFontFamilies(

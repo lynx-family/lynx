@@ -44,6 +44,8 @@ ui_shadow_sources = [
 
 if (enable_skity && is_ios) {
   ui_shadow_sources += [ "icu_substitute.cc" ]
+} else if (enable_skity && is_android) {
+  ui_shadow_sources += [ "icu_textra.cc" ]
 } else {
   ui_shadow_sources += [ "icu_no_substitute.cc" ]
 }

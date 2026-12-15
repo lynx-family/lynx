@@ -12,6 +12,7 @@ import re
 import string
 import subprocess
 import sys
+import tempfile
 from importlib import reload
 
 import css_parser_gn_generator
@@ -74,8 +75,8 @@ def check_and_get_defines():
     # with open(os.path.join('./', 'mid.json'), 'w', encoding='utf-8') as f:
     #     json.dump(mid_json, f, ensure_ascii=False, indent=4)
 
-    with open(os.path.join("./", "property_index.json"), "r", encoding="utf-8") as f:
-        property_index = json.load(f)
+    index_path = Path("property_index.json")
+    property_index = json.loads(index_path.read_text(encoding="utf-8"))
 
     count = property_index[0]["count"]
 
@@ -101,9 +102,15 @@ def check_and_get_defines():
             raise ValueError(f"Check failed: Duplicate name value '{name}'. ")
         name_set.add(name)
 
-    # Overwrite property_index.json when all check passed
-    with open(os.path.join("./", "property_index.json"), "w", encoding="utf-8") as f:
-        json.dump(mid_json, f, ensure_ascii=False, indent=4)
+    if mid_json != property_index:
+        # GN can read the index from another target while the parser is generated.
+        with tempfile.TemporaryDirectory(dir=index_path.parent) as temp_dir:
+            temp_index = Path(temp_dir) / index_path.name
+            temp_index.write_text(
+                json.dumps(mid_json, ensure_ascii=False, indent=4), encoding="utf-8"
+            )
+            temp_index.chmod(index_path.stat().st_mode & 0o777)
+            temp_index.replace(index_path)
 
     # Return combined_data
     combined_data = []

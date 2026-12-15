@@ -2,25 +2,25 @@
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
+#include <memory>
+#include <type_traits>
+
 #include "clay/third_party/txt/src/tttext/paragraph_tt_text.h"
 
-#include <textra/layout_drawer.h>
-#include <textra/layout_region.h>
-#include <textra/platform_helper.h>
-#include <textra/text_layout.h>
-#include <textra/text_line.h>
 #include <algorithm>
 #include <cmath>
 #include <limits>
 #include <optional>
+
 #include "base/include/string/string_utils.h"
 #include "clay/third_party/txt/src/txt/placeholder_run.h"
 #ifdef ENABLE_SKITY
 #include "clay/third_party/txt/src/txt/font_collection_skity.h"
+#include "clay/third_party/txt/src/txt/textra_skity_canvas.h"
+#include "clay/third_party/txt/src/txt/textra_skity_font_source.h"
 #else
+#include "clay/third_party/txt/src/tttext/textra_skia_font_source.h"
 #include "clay/third_party/txt/src/txt/font_collection_skia.h"
-#include "third_party/textlayout/textra/public/textra/platform/skia/skia_canvas_helper.h"
-#include "third_party/textlayout/textra/public/textra/run_delegate.h"
 #endif
 
 namespace txt {
@@ -28,220 +28,183 @@ namespace txt {
 #ifdef ENABLE_SKITY
 namespace {
 
-// TTText paints directly to skity::Canvas, so notify GraphicsCanvas after the
-// main text blob is drawn. This keeps the text paint discoverable by Clay's
-// raster color animation without changing TTText's rendering behavior.
-class ClaySkityCanvasHelper final : public tttext::SkityCanvasHelper {
+class ClaySkityCanvas final : public textra::skity_cpp::SkityCanvas {
  public:
-  explicit ClaySkityCanvasHelper(clay::GraphicsCanvas* canvas,
-                                 bool paint_as_mask)
-      : tttext::SkityCanvasHelper(canvas->GetGrCanvas()),
-        canvas_(canvas),
-        paint_as_mask_(paint_as_mask) {}
+  ClaySkityCanvas(clay::GraphicsCanvas* canvas, bool mask)
+      : SkityCanvas(canvas->GetGrCanvas(), false, mask), canvas_(canvas) {}
 
-  void DrawGlyphs(const tttext::ITypefaceHelper* font,
-                  uint32_t glyph_count,
-                  const uint16_t* glyphs,
-                  const char* text,
-                  uint32_t text_bytes,
-                  float ox,
-                  float oy,
-                  float* pos_x,
-                  float* pos_y,
-                  tttext::Painter* painter) override {
-    if (glyph_count == 0) {
-      return;
-    }
-
-    if (!paint_as_mask_) {
-      tttext::SkityCanvasHelper::DrawGlyphs(font, glyph_count, glyphs, text,
-                                            text_bytes, ox, oy, pos_x, pos_y,
-                                            painter);
-      canvas_->OnDrawDynamicTextBlob();
-      return;
-    }
-
-    auto* skity_painter = static_cast<tttext::SkityPainter*>(painter);
-    // A foreground painter bypasses Painter's fill color in SkityCanvasHelper.
-    // Detach it while drawing the mask so every glyph is opaque white.
-    auto platform_painter = std::move(skity_painter->platform_painter_);
-    const auto fill_color = painter->GetFillColor();
-    const auto stroke_color = painter->GetStrokeColor();
-    const auto shadows = painter->GetShadowList();
-    painter->SetFillColor(tttext::TTColor::WHITE);
-    painter->SetStrokeColor(tttext::TTColor::UNDEFINED);
-    painter->SetShadowList({});
-    tttext::SkityCanvasHelper::DrawGlyphs(font, glyph_count, glyphs, text,
-                                          text_bytes, ox, oy, pos_x, pos_y,
-                                          painter);
-    painter->SetFillColor(fill_color);
-    painter->SetStrokeColor(stroke_color);
-    painter->SetShadowList(shadows);
-    skity_painter->platform_painter_ = std::move(platform_painter);
-    canvas_->OnDrawDynamicTextBlob();
+  textra_canvas_options_t Options() {
+    static const auto callbacks = [] {
+      auto api = Callbacks();
+      api.draw_glyphs = [](void* object, const textra_font_t* font,
+                           uint32_t count, const uint16_t* glyphs,
+                           textra_write_direction_t direction, float x, float y,
+                           const float* px, const float* py,
+                           const textra_paint_t* paint) {
+        auto& self =
+            *static_cast<ClaySkityCanvas*>(static_cast<SkityCanvas*>(object));
+        const auto status = Callbacks().draw_glyphs(
+            object, font, count, glyphs, direction, x, y, px, py, paint);
+        if (count)
+          self.canvas_->OnDrawDynamicTextBlob();
+        return status;
+      };
+      return api;
+    }();
+    return SkityCanvas::Options(&callbacks);
   }
 
  private:
   clay::GraphicsCanvas* canvas_;
-  bool paint_as_mask_;
 };
-
-void DrawParagraph(clay::GraphicsCanvas* canvas,
-                   tttext::LayoutRegion* region,
-                   double x,
-                   double y,
-                   bool paint_as_mask) {
-  canvas->Save();
-  canvas->Translate(x, y);
-  ClaySkityCanvasHelper helper(canvas, paint_as_mask);
-  tttext::LayoutDrawer drawer(&helper);
-  drawer.DrawLayoutPage(region);
-  canvas->Restore();
-}
 
 }  // namespace
 #endif
 
-class TTShapeRun : public tttext::RunDelegate {
- public:
-  TTShapeRun(const PlaceholderRun& span,
-             const tttext::Style& style,
-             const std::optional<tttext::FontInfo>& font_info) {
-    FML_DCHECK(span.baseline == TextBaseline::kAlphabetic);
-    const float height = static_cast<float>(span.height);
-    switch (span.alignment) {
-      case PlaceholderAlignment::kBaseline: {
-        const float baseline = static_cast<float>(span.baseline_offset);
-        ascent_ = -baseline;
-        descent_ = height - baseline;
-        break;
-      }
-      case PlaceholderAlignment::kAboveBaseline:
-        // The placeholder bottom edge rests on the baseline, so the whole
-        // placeholder sits above the baseline.
-        ascent_ = -height;
-        descent_ = 0.f;
-        break;
-      case PlaceholderAlignment::kBelowBaseline:
-        // The placeholder top edge rests on the baseline, so the whole
-        // placeholder hangs below the baseline.
-        ascent_ = 0.f;
-        descent_ = height;
-        break;
-      case PlaceholderAlignment::kTop: {
-        float text_size = style.GetTextSize();
-        if (text_size <= 0) {
-          text_size = height;
-        }
-        const float font_ascent =
-            font_info.has_value() ? font_info->GetAscent() : -text_size * 0.75f;
-        ascent_ = font_ascent;
-        descent_ = height + font_ascent;
-        break;
-      }
-      case PlaceholderAlignment::kBottom: {
-        float text_size = style.GetTextSize();
-        if (text_size <= 0) {
-          text_size = height;
-        }
-        const float font_descent =
-            font_info.has_value() ? font_info->GetDescent() : text_size * 0.25f;
-        ascent_ = font_descent - height;
-        descent_ = font_descent;
-        break;
-      }
-      case PlaceholderAlignment::kMiddle: {
-        float text_size = style.GetTextSize();
-        if (text_size <= 0) {
-          text_size = static_cast<float>(span.height);
-        }
-        const float text_ascent =
-            font_info.has_value() ? -font_info->GetAscent() : text_size * 0.75f;
-        const float text_descent = font_info.has_value()
-                                       ? font_info->GetDescent()
-                                       : text_size - text_ascent;
-        const float middle = (text_ascent - text_descent) / 2.f;
-        ascent_ =
-            -std::max(0.f, middle + static_cast<float>(span.height) / 2.f);
-        descent_ =
-            std::max(0.f, -middle + static_cast<float>(span.height) / 2.f);
-        break;
-      }
-    }
-    advance_ = span.width;
-  }
-  float GetAscent() const override { return ascent_; }
-  float GetDescent() const override { return descent_; }
-  float GetAdvance() const override { return advance_; }
-
- private:
-  float ascent_;
-  float descent_;
-  float advance_;
-};
-
-namespace {
-
 #ifdef ENABLE_SKITY
-std::optional<tttext::FontInfo> ResolveFontInfo(
-    const std::shared_ptr<FontCollection>& font_collection,
-    const tttext::Style& style,
-    const std::shared_ptr<DynamicFontManager>& variation_font_manager) {
-#else
-std::optional<tttext::FontInfo> ResolveFontInfo(
-    const std::shared_ptr<FontCollection>& font_collection,
-    const tttext::Style& style) {
-#endif
-  if (font_collection == nullptr || style.GetTextSize() <= 0) {
-    return std::nullopt;
-  }
-#ifdef ENABLE_SKITY
-  auto tt_font_collection =
-      font_collection->GetIFontCollection(variation_font_manager);
-  auto* tt_font_collection_ptr = &tt_font_collection;
-#else
-  auto tt_font_collection = font_collection->CreateTTFontCollection();
-  auto* tt_font_collection_ptr = tt_font_collection.get();
-#endif
-  if (tt_font_collection_ptr == nullptr) {
-    return std::nullopt;
-  }
-  auto typefaces =
-      tt_font_collection_ptr->findTypefaces(style.GetFontDescriptor());
-  if (typefaces.empty() || typefaces.front() == nullptr) {
-    return std::nullopt;
-  }
-  return typefaces.front()->GetFontInfo(style.GetTextSize());
+std::shared_ptr<textra_text_layout_t> ParagraphTTText::CreateTextLayout() {
+  const auto fonts =
+      font_collection_->GetIFontCollection(variation_font_manager_);
+  constexpr auto policy = textra::skity_cpp::SkityFamilyPolicy::kLegacy;
+  textra::skity_cpp::SkityFontSource system(fonts.default_manager, policy);
+  textra::skity_cpp::SkityFontSource asset(fonts.asset_manager, policy);
+  textra::skity_cpp::SkityFontSource dynamic(fonts.dynamic_manager, policy);
+
+  textra_text_layout_options_t options{};
+  options.struct_size = sizeof(options);
+  options.backend =
+      textra_get_self_rendering_backend(TEXTRA_RENDERING_BACKEND_SKITY);
+  options.default_font_manager = system.Get();
+  options.asset_font_manager = asset.Get();
+  options.dynamic_font_manager = dynamic.Get();
+
+  textra_text_layout_t* layout = nullptr;
+  if (!options.default_font_manager ||
+      (fonts.asset_manager && !options.asset_font_manager) ||
+      (fonts.dynamic_manager && !options.dynamic_font_manager) ||
+      !CheckTTText(textra_text_layout_create(&options, &layout)))
+    return {};
+  system.Adopt();
+  asset.Adopt();
+  dynamic.Adopt();
+  return {layout, textra_text_layout_destroy};
 }
 
-}  // namespace
-
-#ifdef ENABLE_SKITY
+bool ParagraphTTText::HasFontVariations() const {
+  return variation_font_manager_ && variation_font_manager_->HasVariations();
+}
 ParagraphTTText::ParagraphTTText(
     std::shared_ptr<FontCollection> font_collection,
-    const tttext::ParagraphStyle& paragraph_style,
+    const textra_paragraph_style_t* paragraph_style,
     std::shared_ptr<DynamicFontManager> variation_font_manager)
-    : font_collection_(font_collection),
+    : font_collection_(std::move(font_collection)),
       variation_font_manager_(std::move(variation_font_manager))
 #else
+std::shared_ptr<textra_text_layout_t> ParagraphTTText::CreateTextLayout() {
+  auto fonts = font_collection_->CreateTTFontCollection();
+  SkiaFontSource system(fonts->default_manager.get());
+  SkiaFontSource asset(fonts->asset_manager.get());
+  SkiaFontSource dynamic(fonts->dynamic_manager.get());
+  SkiaFontSource test(fonts->test_manager.get());
+
+  textra_text_layout_options_t options{};
+  options.struct_size = sizeof(options);
+  options.backend = TEXTRA_RENDERING_BACKEND_SKIA;
+  options.default_font_manager = system.Get();
+  options.asset_font_manager = asset.Get();
+  options.dynamic_font_manager = dynamic.Get();
+  options.test_font_manager = test.Get();
+  options.disable_font_fallback = !fonts->enable_fallback;
+  if (!options.default_font_manager ||
+      (fonts->asset_manager && !options.asset_font_manager) ||
+      (fonts->dynamic_manager && !options.dynamic_font_manager) ||
+      (fonts->test_manager && !options.test_font_manager))
+    return {};
+
+  textra_text_layout_t* layout = nullptr;
+  if (!CheckTTText(textra_text_layout_create(&options, &layout)))
+    return {};
+  system.Adopt();
+  asset.Adopt();
+  dynamic.Adopt();
+  test.Adopt();
+  return {layout, textra_text_layout_destroy};
+}
+bool ParagraphTTText::HasFontVariations() const {
+  return false;
+}
 ParagraphTTText::ParagraphTTText(
     std::shared_ptr<FontCollection> font_collection,
-    const tttext::ParagraphStyle& paragraph_style)
-    : font_collection_(font_collection)
+    const textra_paragraph_style_t* paragraph_style)
+    : font_collection_(std::move(font_collection))
 #endif
 {
-  paragraph_ = tttext::Paragraph::Create();
-  paragraph_->SetParagraphStyle(&paragraph_style);
+  if (paragraph_style) {
+    {
+      textra_paragraph_style_t* raw_paragraph_style = nullptr;
+      if (!CheckTTText(textra_paragraph_style_clone(paragraph_style,
+                                                    &raw_paragraph_style)))
+        return;
+      paragraph_style_.reset(raw_paragraph_style);
+    }
+  } else if (!CheckTTText([&] {
+               textra_paragraph_style_t* raw_paragraph_style = nullptr;
+               auto status =
+                   textra_paragraph_style_create(&raw_paragraph_style);
+               if (status == TEXTRA_STATUS_OK)
+                 paragraph_style_.reset(raw_paragraph_style);
+               return status;
+             }()))
+    return;
+  textra_paragraph_options_t options{};
+  options.struct_size = sizeof(options);
+  {
+    textra_paragraph_t* raw_paragraph = nullptr;
+    if (!CheckTTText(textra_paragraph_create(&options, &raw_paragraph)))
+      return;
+    paragraph_.reset(raw_paragraph);
+  }
+  CheckTTText(textra_paragraph_set_paragraph_style(paragraph_.get(),
+                                                   paragraph_style_.get()));
 }
+
+textra_layout_region_metrics_t ParagraphTTText::RegionMetrics() const {
+  textra_layout_region_metrics_t metrics{};
+  metrics.struct_size = sizeof(metrics);
+  if (region_)
+    CheckTTText(textra_layout_region_get_metrics(region_.get(), &metrics));
+  return metrics;
+}
+
+uint32_t ParagraphTTText::CharacterCount() const {
+  uint32_t count = 0;
+  if (paragraph_)
+    CheckTTText(textra_paragraph_get_char_count(paragraph_.get(), &count));
+  return count;
+}
+
+std::string ParagraphTTText::ContentString(uint32_t start,
+                                           uint32_t length) const {
+  const auto count = CharacterCount();
+  if (start >= count || !length)
+    return {};
+  textra_text_range_t range{start, start + std::min(length, count - start)};
+  uint32_t bytes = 0;
+  if (!CheckTTText(textra_paragraph_copy_text(paragraph_.get(), &range, nullptr,
+                                              0, &bytes)))
+    return {};
+  std::string text(bytes, '\0');
+  if (!CheckTTText(textra_paragraph_copy_text(paragraph_.get(), &range,
+                                              text.data(), bytes, &bytes)))
+    return {};
+  return text;
+}
+
 double ParagraphTTText::GetMaxWidth() {
-  if (region_ == nullptr)
-    return 0;
-  return region_->GetLayoutedWidth();
+  return RegionMetrics().width;
 }
 double ParagraphTTText::GetHeight() {
-  if (region_ == nullptr)
-    return 0;
-  return region_->GetLayoutedHeight();
+  return RegionMetrics().height;
 }
 double ParagraphTTText::GetLongestLine() {
   return GetMaxWidth();
@@ -253,182 +216,228 @@ double ParagraphTTText::GetMaxIntrinsicWidth() {
   return GetMaxWidth();
 }
 double ParagraphTTText::GetAlphabeticBaseline() {
-  if (region_ == nullptr || region_->GetLineCount() == 0) {
-    return 0;
-  }
-  return region_->GetLine(0)->GetLineBaseLine();
+  textra_text_line_metrics_t line{};
+  return textra_text_line_get_metrics(region_.get(), 0, &line) ==
+                 TEXTRA_STATUS_OK
+             ? line.baseline
+             : 0;
 }
 double ParagraphTTText::GetIdeographicBaseline() {
-  if (region_ == nullptr || region_->GetLineCount() == 0) {
-    return 0;
-  }
-  return region_->GetLine(0)->GetLineBottom();
+  textra_text_line_metrics_t line{};
+  return textra_text_line_get_metrics(region_.get(), 0, &line) ==
+                 TEXTRA_STATUS_OK
+             ? line.bounds.bottom
+             : 0;
 }
 std::vector<LineMetrics>& ParagraphTTText::GetLineMetrics() {
   return line_metrics_;
 }
-
 bool ParagraphTTText::DidExceedMaxLines() {
-  if (region_ == nullptr) {
-    return false;
-  }
-  return region_->DidExceedMaxLines();
+  return RegionMetrics().exceeded_max_lines;
 }
 
 const char* ParagraphTTText::GetSingleLineGeometryRejectionReason(
     double width) const {
-  if (paragraph_ == nullptr || region_ == nullptr) {
+  if (!paragraph_ || !region_)
     return "no_layout";
-  }
-  if (!std::isfinite(width) || width <= 0.0) {
+  if (!std::isfinite(width) || width <= 0)
     return "invalid_target_width";
-  }
-
-  // Read the absolute alignment from the paragraph that was actually built.
-  // This avoids treating start + RTL as left alignment.
-  if (paragraph_->GetParagraphStyle().GetHorizontalAlign() !=
-      tttext::ParagraphHorizontalAlignment::kLeft) {
+  textra_horizontal_alignment_t alignment{};
+  if (!CheckTTText(textra_paragraph_style_get_horizontal_alignment(
+          paragraph_style_.get(), &alignment)) ||
+      alignment != TEXTRA_HORIZONTAL_ALIGNMENT_LEFT)
     return "non_left_alignment";
-  }
-  if (paragraph_->GetResolvedWriteDirection() != tttext::WriteDirection::kLTR) {
+  if (GetResolvedWriteDirection() != TEXTRA_WRITE_DIRECTION_LTR)
     return "non_ltr_direction";
-  }
-
-  // This covers inline views/images and the placeholder used for text-indent.
-  if (!placeholder_pos_.empty()) {
+  if (!placeholder_pos_.empty())
     return "has_placeholder";
-  }
-  if (region_->GetLineCount() != 1) {
+  const auto metrics = RegionMetrics();
+  if (metrics.line_count != 1)
     return "not_single_line";
-  }
-  if (region_->DidExceedMaxLines()) {
+  if (metrics.exceeded_max_lines)
     return "exceeded_max_lines";
-  }
-
-  const auto text_size = paragraph_->GetCharCount();
-  const auto* line = region_->GetLine(0);
-  if (text_size == 0 || line == nullptr || !line->IsLayouted() ||
-      line->IsEmpty()) {
+  const auto count = CharacterCount();
+  textra_text_range_t line{};
+  if (!count ||
+      textra_text_line_get_char_range(region_.get(), 0, &line) !=
+          TEXTRA_STATUS_OK ||
+      line.start == line.end)
     return "empty_or_unlayouted_line";
-  }
-  if (line->GetStartCharPos() != 0 || line->GetEndCharPos() != text_size) {
+  if (line.start != 0 || line.end != count)
     return "incomplete_line";
-  }
-
-  // TTText trims line-tail spaces after line breaking. A width derived from
-  // that trimmed line can be too narrow when the paragraph is laid out again.
-  // The index/count are code points; the returned string is UTF-8 bytes.
-  const auto last_code_point_utf8 =
-      paragraph_->GetContentString(text_size - 1, 1);
-  if (last_code_point_utf8.empty()) {
+  const auto last = ContentString(count - 1, 1);
+  if (last.empty())
     return "missing_last_character";
-  }
-  // Line-tail trimming removes space, CR, LF, tab and U+3000. Also exclude
-  // the remaining ASCII controls, DEL, NEL, line and paragraph separators.
-  if ((last_code_point_utf8.size() == 1 &&
-       (static_cast<unsigned char>(last_code_point_utf8[0]) <= 0x20u ||
-        last_code_point_utf8[0] == '\x7F')) ||
-      last_code_point_utf8 == "\xE3\x80\x80" ||
-      last_code_point_utf8 == "\xC2\x85" ||
-      last_code_point_utf8 == "\xE2\x80\xA8" ||
-      last_code_point_utf8 == "\xE2\x80\xA9") {
+  if ((last.size() == 1 &&
+       (static_cast<unsigned char>(last[0]) <= 0x20u || last[0] == '\x7f')) ||
+      last == "\xe3\x80\x80" || last == "\xc2\x85" || last == "\xe2\x80\xa8" ||
+      last == "\xe2\x80\xa9")
     return "trailing_space_or_control";
-  }
-
-  const auto layouted_width = region_->GetLayoutedWidth();
-  if (!std::isfinite(layouted_width) || layouted_width <= 0.0 ||
-      width < layouted_width) {
+  if (!std::isfinite(metrics.width) || metrics.width <= 0 ||
+      width < metrics.width)
     return "target_too_narrow";
-  }
-
   return nullptr;
 }
 
 void ParagraphTTText::Layout(double width) {
-#if defined(ENABLE_SKITY)
-  auto i_font_collection =
-      font_collection_->GetIFontCollection(variation_font_manager_);
-  tttext::TextLayout layout(&i_font_collection,
-                            tttext::PlatformHelper::GetSelfRenderingBackend(
-                                tttext::RenderingBackend::kSkity));
-#else
-  auto i_font_collection = font_collection_->CreateTTFontCollection();
-  tttext::TextLayout layout(i_font_collection.get(),
-                            tttext::RenderingBackend::kSkia);
-#endif
-  auto& paragraph_style = paragraph_->GetParagraphStyle();
-  auto halign = paragraph_style.GetHorizontalAlign();
+  region_.reset();
+  line_metrics_.clear();
+  if (!paragraph_ || !font_collection_)
+    return;
   if (std::isnan(width)) {
     FML_DCHECK(false) << "The TTText layout width must not be NaN.";
     width = 0;
   }
-  const bool is_unbounded =
+  const bool unbounded =
       std::isinf(width) ||
       width >= static_cast<double>(std::numeric_limits<float>::max());
-  if (is_unbounded) {
-    paragraph_style.SetHorizontalAlign(
-        tttext::ParagraphHorizontalAlignment::kLeft);
+  std::unique_ptr<
+      textra_paragraph_style_t,
+      std::integral_constant<decltype(&textra_paragraph_style_destroy),
+                             &textra_paragraph_style_destroy>>
+      style;
+  {
+    textra_paragraph_style_t* raw_style = nullptr;
+    if (!CheckTTText(
+            textra_paragraph_style_clone(paragraph_style_.get(), &raw_style)))
+      return;
+    style.reset(raw_style);
   }
-  auto layout_halign = paragraph_style.GetHorizontalAlign();
-  auto width_mode = layout_halign == tttext::ParagraphHorizontalAlignment::kLeft
-                        ? tttext::LayoutMode::kAtMost
-                        : tttext::LayoutMode::kDefinite;
-  region_ = std::make_unique<tttext::LayoutRegion>(
-      width, std::numeric_limits<float>::max(), width_mode,
-      tttext::LayoutMode::kAtMost);
-  tttext::TTTextContext context;
-  context.SetEnableSystemFontAdjust(false);
-#if defined(ENABLE_SKITY)
-  if (variation_font_manager_ && variation_font_manager_->HasVariations()) {
-    // Dynamic aliases are paragraph-local. Do not let TextLayout's shared
-    // shape cache retain a result resolved through another paragraph manager.
-    context.EnableFeature(tttext::FeatureOption::kDisableShapeCache, true);
+  textra_horizontal_alignment_t alignment{};
+  if (!CheckTTText(textra_paragraph_style_get_horizontal_alignment(style.get(),
+                                                                   &alignment)))
+    return;
+  if (unbounded) {
+    alignment = TEXTRA_HORIZONTAL_ALIGNMENT_LEFT;
+    if (!CheckTTText(textra_paragraph_style_set_horizontal_alignment(
+            style.get(), alignment)))
+      return;
   }
-#endif
-  if (need_trim_space_) {
-    context.EnableFeature(ttoffice::tttext::FeatureOption::kTrimLineTailSpace,
-                          false);
+  // Keep configured style separate: restoring it after layout would invalidate
+  // the C API result. Each layout uses a fresh configuration snapshot.
+  if (!CheckTTText(
+          textra_paragraph_set_paragraph_style(paragraph_.get(), style.get())))
+    return;
+  textra_layout_region_options_t options{};
+  options.struct_size = sizeof(options);
+  options.width =
+      unbounded
+          ? TEXTRA_LAYOUT_MAX_EXTENT
+          : static_cast<float>(std::clamp(
+                width, 0.0, static_cast<double>(TEXTRA_LAYOUT_MAX_EXTENT)));
+  options.height = TEXTRA_LAYOUT_MAX_EXTENT;
+  options.width_mode = alignment == TEXTRA_HORIZONTAL_ALIGNMENT_LEFT
+                           ? TEXTRA_LAYOUT_MODE_AT_MOST
+                           : TEXTRA_LAYOUT_MODE_DEFINITE;
+  options.height_mode = TEXTRA_LAYOUT_MODE_AT_MOST;
+  std::unique_ptr<
+      textra_layout_region_t,
+      std::integral_constant<decltype(&textra_layout_region_destroy),
+                             &textra_layout_region_destroy>>
+      region;
+  std::unique_ptr<textra_text_context_t,
+                  std::integral_constant<decltype(&textra_text_context_destroy),
+                                         &textra_text_context_destroy>>
+      context;
+  {
+    textra_layout_region_t* raw_region = nullptr;
+    if (!CheckTTText(textra_layout_region_create(&options, &raw_region)))
+      return;
+    region.reset(raw_region);
   }
-  tttext::LayoutResult result =
-      layout.Layout(paragraph_.get(), region_.get(), context);
-  if (is_unbounded) {
-    paragraph_style.SetHorizontalAlign(halign);
+  {
+    textra_text_context_t* raw_context = nullptr;
+    if (!CheckTTText(textra_text_context_create(&raw_context)))
+      return;
+    context.reset(raw_context);
   }
-  if (result != tttext::LayoutResult::kNormal &&
-      result != tttext::LayoutResult::kBreakPage) {
-    FML_DCHECK(false) << "TTText layout result is not normal!";
+  if (!CheckTTText(textra_text_context_set_feature(
+          context.get(), TEXTRA_FEATURE_SYSTEM_FONT_ADJUST, false)))
+    return;
+  if (HasFontVariations()) {
+    if (!CheckTTText(textra_text_context_set_feature(
+            context.get(), TEXTRA_FEATURE_DISABLE_SHAPE_CACHE, true)))
+      return;
   }
-  line_metrics_.resize(region_->GetLineCount());
+  if (need_trim_space_ &&
+      !CheckTTText(textra_text_context_set_feature(
+          context.get(), TEXTRA_FEATURE_TRIM_LINE_TAIL_SPACE, false)))
+    return;
+  auto engine = CreateTextLayout();
+  if (!engine)
+    return;
+  // A paragraph may be laid out again after its font managers change.
+  // Keep the prior engine alive through the C API call.
+  textra_layout_flow_t flow{};
+  const auto status = textra_text_layout_layout(
+      engine.get(), paragraph_.get(), region.get(), context.get(), &flow);
+  text_layout_ = std::move(engine);
+  if (!CheckTTText(status))
+    return;
 
-  for (uint32_t k = 0; k < region_->GetLineCount(); k++) {
-    auto* text_line = region_->GetLine(k);
-    auto& metrics = line_metrics_[k];
-    metrics.baseline = text_line->GetLineBaseLine();
-    metrics.ascent = metrics.baseline - text_line->GetLineTop();
-    metrics.descent = text_line->GetLineBottom() - metrics.baseline;
-    float rect_ltwh[4];
-    text_line->GetBoundingRectForLine(rect_ltwh);
-    metrics.width = rect_ltwh[2];
-    metrics.height = text_line->GetLineBottom();
-    metrics.line_number = k;
-    metrics.start_index = text_line->GetStartCharPos();
-    metrics.end_index = text_line->GetEndCharPos();
-    metrics.start_index = index_mapper_.ToUTF16Position(metrics.start_index);
-    metrics.end_index = index_mapper_.ToUTF16Position(metrics.end_index);
-    metrics.hard_break =
-        paragraph_->GetContentString(text_line->GetEndCharPos(), 1) == "\n";
+  FML_DCHECK(flow == TEXTRA_LAYOUT_FLOW_NORMAL ||
+             flow == TEXTRA_LAYOUT_FLOW_BREAK_REGION);
+  region_ = std::move(region);
+  const auto count = RegionMetrics().line_count;
+  line_metrics_.resize(count);
+  for (uint32_t index = 0; index < count; ++index) {
+    textra_text_line_metrics_t line{};
+    textra_text_range_t chars{};
+    textra_rect_t bounds{};
+    if (textra_text_line_get_metrics(region_.get(), index, &line) !=
+            TEXTRA_STATUS_OK ||
+        textra_text_line_get_char_range(region_.get(), index, &chars) !=
+            TEXTRA_STATUS_OK ||
+        !CheckTTText(textra_text_line_get_bounds(region_.get(), index, nullptr,
+                                                 false, &bounds)))
+      continue;
+    auto& result = line_metrics_[index];
+    result.baseline = line.baseline;
+    result.ascent = line.baseline - line.bounds.top;
+    result.descent = line.bounds.bottom - line.baseline;
+    result.width = bounds.right - bounds.left;
+    result.height = line.bounds.bottom;
+    result.line_number = index;
+    result.start_index = index_mapper_.ToUTF16Position(chars.start);
+    result.end_index = index_mapper_.ToUTF16Position(chars.end);
+    result.hard_break = ContentString(chars.end, 1) == "\n";
   }
+}
+
+void ParagraphTTText::Draw(const textra_canvas_options_t& canvas) {
+  if (!region_)
+    return;
+  textra_layout_drawer_options_t options{};
+  options.struct_size = sizeof(options);
+  options.canvas = &canvas;
+  std::unique_ptr<
+      textra_layout_drawer_t,
+      std::integral_constant<decltype(&textra_layout_drawer_destroy),
+                             &textra_layout_drawer_destroy>>
+      drawer;
+  {
+    textra_layout_drawer_t* raw_drawer = nullptr;
+    if (!CheckTTText(textra_layout_drawer_create(&options, &raw_drawer)))
+      return;
+    drawer.reset(raw_drawer);
+  }
+  CheckTTText(textra_layout_drawer_draw_region(drawer.get(), region_.get()));
 }
 
 void ParagraphTTText::Paint(SkCanvas* canvas, double x, double y) {
 #ifdef ENABLE_SKITY
   FML_DCHECK(false);
 #else
+  if (!canvas)
+    return;
   canvas->save();
   canvas->translate(x, y);
-  SkiaCanvasHelper helper(canvas);
-  tttext::LayoutDrawer drawer(&helper);
-  drawer.DrawLayoutPage(region_.get());
+  textra_canvas_options_t options{};
+  options.struct_size = sizeof(options);
+  options.backend = TEXTRA_RENDERING_BACKEND_SKIA;
+  options.native_canvas = canvas;
+  if (CheckTTText(textra_skia_canvas_callbacks_initialize(&options)))
+    Draw(options);
   canvas->restore();
 #endif
 }
@@ -437,25 +446,49 @@ void ParagraphTTText::PaintMask(SkCanvas* canvas, double x, double y) {
 #ifdef ENABLE_SKITY
   FML_DCHECK(false);
 #else
-  paragraph_->SaveStyle();
-  tttext::Style mask_style;
-  mask_style.SetForegroundColor(tttext::TTColor(0xFFFFFFFF));
-  mask_style.SetForegroundPainter(nullptr);
-  paragraph_->ApplyStyleInRange(mask_style, 0, paragraph_->GetCharCount());
-  Paint(canvas, x, y);
-  paragraph_->RestoreStyle();
+  std::unique_ptr<textra_style_t,
+                  std::integral_constant<decltype(&textra_style_destroy),
+                                         &textra_style_destroy>>
+      style;
+  textra_text_range_t range{0, CharacterCount()};
+  {
+    textra_style_t* raw_style = nullptr;
+    if (!CheckTTText(textra_style_create(&raw_style)))
+      return;
+    style.reset(raw_style);
+  }
+  if (!CheckTTText(
+          textra_style_set_foreground_color(style.get(), 0xffffffff)) ||
+      !CheckTTText(textra_style_set_foreground_paint(style.get(), nullptr)) ||
+      !CheckTTText(textra_paragraph_save_style(paragraph_.get())))
+    return;
+  if (CheckTTText(
+          textra_paragraph_apply_style(paragraph_.get(), style.get(), &range)))
+    Paint(canvas, x, y);
+  CheckTTText(textra_paragraph_restore_style(paragraph_.get()));
 #endif
 }
 
 #ifdef ENABLE_SKITY
 void ParagraphTTText::Paint(clay::GraphicsCanvas* canvas, double x, double y) {
-  DrawParagraph(canvas, region_.get(), x, y, false);
+  if (!canvas)
+    return;
+  canvas->Save();
+  canvas->Translate(x, y);
+  ClaySkityCanvas context(canvas, false);
+  Draw(context.Options());
+  canvas->Restore();
 }
-
 void ParagraphTTText::PaintMask(clay::GraphicsCanvas* canvas,
                                 double x,
                                 double y) {
-  DrawParagraph(canvas, region_.get(), x, y, true);
+  if (!canvas)
+    return;
+  canvas->Save();
+  canvas->Translate(x, y);
+  ClaySkityCanvas context(canvas, true);
+  Draw(context.Options());
+  canvas->Restore();
 }
 #endif
 
@@ -476,64 +509,56 @@ std::vector<Paragraph::TextBox> ParagraphTTText::GetRectsForRange(
 #endif
   // Use logical bounds for RTL paragraphs until range boxes carry run
   // direction. The ink bounds do not preserve the hit and truncation edges.
-  const bool tight =
-      has_tight_range_bounds && rect_height_style == RectHeightStyle::kTight &&
-      rect_width_style == RectWidthStyle::kTight &&
-      GetResolvedWriteDirection() == tttext::WriteDirection::kLTR;
-  for (uint32_t k = 0; k < region_->GetLineCount(); k++) {
-    auto* text_line = region_->GetLine(k);
-    size_t start_index = text_line->GetStartCharPos();
-    size_t end_index = text_line->GetEndCharPos();
-
-    // Check to see if we are finished.
-    if (start_index >= end)
+  const bool tight = has_tight_range_bounds &&
+                     rect_height_style == RectHeightStyle::kTight &&
+                     rect_width_style == RectWidthStyle::kTight &&
+                     GetResolvedWriteDirection() == TEXTRA_WRITE_DIRECTION_LTR;
+  for (uint32_t index = 0; index < RegionMetrics().line_count; ++index) {
+    textra_text_range_t line{};
+    if (textra_text_line_get_char_range(region_.get(), index, &line) !=
+            TEXTRA_STATUS_OK ||
+        line.start >= end)
       break;
-
-    if (end_index <= start)
+    if (line.end <= start)
       continue;
-
-    const size_t range_start = std::max(start, start_index);
-    const size_t range_end = std::min(end, end_index);
-    float rect[4] = {0};
-    if (tight) {
-      // Returns [left, ascent, right, descent], with ascent/descent relative
-      // to the line baseline. Convert to paragraph-absolute LTRB using the
-      // line baseline: top = baseline + ascent, bottom = baseline + descent.
-      text_line->GetTightBoundingRectByCharRange(rect, range_start, range_end);
-      const float baseline = text_line->GetLineBaseLine();
+    textra_text_range_t range{
+        static_cast<uint32_t>(std::max<size_t>(start, line.start)),
+        static_cast<uint32_t>(std::min<size_t>(end, line.end))};
+    textra_rect_t rect{};
+    // The C API normalizes both normal and tight bounds to region LTRB.
+    if (CheckTTText(textra_text_line_get_bounds(region_.get(), index, &range,
+                                                tight, &rect))) {
       result.emplace_back(
-          TextBox(skity::Rect::MakeLTRB(rect[0], baseline + rect[1], rect[2],
-                                        baseline + rect[3]),
-                  TextDirection::ltr));
-    } else {
-      // Normal bounds are already returned as line-absolute LTWH.
-      text_line->GetBoundingRectByCharRange(rect, range_start, range_end);
-      result.emplace_back(
-          TextBox(skity::Rect::MakeXYWH(rect[0], rect[1], rect[2], rect[3]),
-                  TextDirection::ltr));
+          skity::Rect::MakeLTRB(rect.left, rect.top, rect.right, rect.bottom),
+          TextDirection::ltr);
     }
   }
   return result;
 }
 std::vector<Paragraph::TextBox> ParagraphTTText::GetRectsForPlaceholders() {
   std::vector<TextBox> result;
-  if (placeholder_pos_.empty()) {
+  if (placeholder_pos_.empty())
     return result;
-  }
-  for (uint32_t k = 0; k < region_->GetLineCount(); k++) {
-    auto* text_line = region_->GetLine(k);
-    size_t start_index = text_line->GetStartCharPos();
-    size_t end_index = text_line->GetEndCharPos();
-    // AddPlaceholder records positions in logical character order.
+  for (uint32_t index = 0; index < RegionMetrics().line_count; ++index) {
+    textra_text_range_t line{};
+    if (textra_text_line_get_char_range(region_.get(), index, &line) !=
+        TEXTRA_STATUS_OK)
+      continue;
+    // Placeholder positions are recorded in logical character order.
     auto pos = std::lower_bound(placeholder_pos_.begin(),
-                                placeholder_pos_.end(), start_index);
-    for (; pos != placeholder_pos_.end() && *pos < end_index; ++pos) {
-      float rect[4] = {0};
-      text_line->GetCharBoundingRect(rect, *pos);
-      if (rect[2] != 0 && rect[3] != 0) {
+                                placeholder_pos_.end(), line.start);
+    for (; pos != placeholder_pos_.end() && *pos < line.end; ++pos) {
+      const auto position = *pos;
+      const auto placeholder = pos - placeholder_pos_.begin();
+      textra_text_range_t range{static_cast<uint32_t>(position),
+                                static_cast<uint32_t>(position + 1)};
+      textra_rect_t rect{};
+      if (CheckTTText(textra_text_line_get_bounds(region_.get(), index, &range,
+                                                  false, &rect)) &&
+          rect.right != rect.left && rect.bottom != rect.top) {
         result.emplace_back(
-            skity::Rect::MakeXYWH(rect[0], rect[1], rect[2], rect[3]),
-            TextDirection::ltr, pos - placeholder_pos_.begin());
+            skity::Rect::MakeLTRB(rect.left, rect.top, rect.right, rect.bottom),
+            TextDirection::ltr, placeholder);
       }
     }
   }
@@ -542,127 +567,242 @@ std::vector<Paragraph::TextBox> ParagraphTTText::GetRectsForPlaceholders() {
 Paragraph::PositionWithAffinity ParagraphTTText::GetGlyphPositionAtCoordinate(
     double dx,
     double dy) {
-  ttoffice::tttext::CharPos result = 0;
-  for (uint32_t k = 0; k < region_->GetLineCount(); k++) {
-    auto* text_line = region_->GetLine(k);
-    float rect[4] = {0};
-    text_line->GetBoundingRectForLine(rect);
-    if (k == region_->GetLineCount() - 1 && dy > rect[1] + rect[3]) {
-      dy = rect[1] + rect[3];
-    }
-    if (rect[2] != 0 && rect[3] != 0 && dy <= rect[1] + rect[3]) {
-      if ((k != 0 && dy < rect[1])) {
+  uint32_t result = 0;
+  const auto count = RegionMetrics().line_count;
+  for (uint32_t index = 0; index < count; ++index) {
+    textra_text_range_t line{};
+    textra_rect_t rect{};
+    if (textra_text_line_get_char_range(region_.get(), index, &line) !=
+            TEXTRA_STATUS_OK ||
+        !CheckTTText(textra_text_line_get_bounds(region_.get(), index, nullptr,
+                                                 false, &rect)))
+      continue;
+    if (index == count - 1 && dy > rect.bottom)
+      dy = rect.bottom;
+    if (rect.right != rect.left && rect.bottom != rect.top &&
+        dy <= rect.bottom) {
+      if (index != 0 && dy < rect.top)
         break;
-      }
-      auto char_pos = text_line->GetCharPosByCoordinateX(dx);
-      if (char_pos > 0) {
-        auto end_char = paragraph_->GetContentString(char_pos - 1, 1);
-        if (end_char == "\n") {
-          char_pos -= 1;
-        }
-      }
-      result += char_pos;
+      if (!CheckTTText(
+              textra_text_line_hit_test(region_.get(), index, dx, &result)))
+        break;
+      // The hit is paragraph-relative. A preceding newline belongs to the
+      // previous line when the hit is at this line's first character.
+      if (result > line.start && ContentString(result - 1, 1) == "\n")
+        --result;
       break;
-    } else {
-      result += text_line->GetCharCount();
     }
+    result = line.end;
   }
-  result = index_mapper_.ToUTF16Position(result);
-  return Paragraph::PositionWithAffinity(result, Paragraph::DOWNSTREAM);
+  return {index_mapper_.ToUTF16Position(result), Paragraph::DOWNSTREAM};
 }
 Paragraph::Range<size_t> ParagraphTTText::GetWordBoundary(size_t offset) {
-  if (region_ == nullptr)
-    return Range<size_t>(0, 0);
-  if (index_mapper_.GetUTF16Size() == 0)
-    return Range<size_t>(0, 0);
-  offset = index_mapper_.ToTTTextPosition(offset);
-  auto word = paragraph_->GetWordBoundary(offset);
-  word.first = index_mapper_.ToUTF16Position(word.first);
-  word.second = index_mapper_.ToUTF16Position(word.second);
-  return Paragraph::Range<size_t>(word.first, word.second);
+  if (!region_ || !index_mapper_.GetUTF16Size())
+    return {0, 0};
+  textra_text_range_t range{};
+  if (textra_paragraph_get_word_boundary(paragraph_.get(),
+                                         index_mapper_.ToTTTextPosition(offset),
+                                         &range) != TEXTRA_STATUS_OK)
+    return {0, 0};
+  return {index_mapper_.ToUTF16Position(range.start),
+          index_mapper_.ToUTF16Position(range.end)};
 }
-
 Paragraph::Range<size_t> ParagraphTTText::GetGraphemeBoundary(
     size_t offset) const {
-  auto grapheme =
-      paragraph_->GetGraphemeBoundary(index_mapper_.ToTTTextPosition(offset));
-  return Paragraph::Range<size_t>(
-      index_mapper_.ToUTF16Position(grapheme.first),
-      index_mapper_.ToUTF16Position(grapheme.second));
-}
-
-void ParagraphTTText::UpdateForegroundPaint(size_t text_size,
-#ifdef ENABLE_SKITY
-                                            const skity::Paint& paint) {
-  auto& foreground = tt_painter_.platform_painter_;
-#else
-                                            const SkPaint& paint) {
-  auto& foreground = tt_painter_.sk_paint_;
-#endif
-  if (foreground) {
-    *foreground = paint;
-  } else {
-    foreground = std::make_unique<clay::GrPaint>(paint);
-  }
-  tttext::Style style;
-  style.SetForegroundPainter(&tt_painter_);
-  text_size = index_mapper_.ToTTTextRangeEnd(text_size);
-  paragraph_->ApplyStyleInRange(style, 0, text_size);
+  textra_text_range_t range{};
+  if (textra_paragraph_get_grapheme_boundary(
+          paragraph_.get(), index_mapper_.ToTTTextPosition(offset), &range) !=
+      TEXTRA_STATUS_OK)
+    return {0, 0};
+  return {index_mapper_.ToUTF16Position(range.start),
+          index_mapper_.ToUTF16Position(range.end)};
 }
 
 #ifdef ENABLE_SKITY
 void ParagraphTTText::UpdateForegroundPaint(size_t start,
                                             size_t end,
                                             const skity::Paint& paint) {
-  // Make sure start and end are valid positions.
-  tttext::Style style;
-  auto skity_painter = std::make_unique<tttext::SkityPainter>();
-  tttext::SkityPainter* tt_painter = skity_painter.get();
-  tt_painters_.push_back(std::move(skity_painter));
-  tt_painter->platform_painter_ = std::make_unique<skity::Paint>(paint);
-  style.SetForegroundPainter(tt_painter);
-  start = index_mapper_.ToTTTextPosition(start);
-  end = index_mapper_.ToTTTextRangeEnd(end);
-  paragraph_->ApplyStyleInRange(style, start, end - start);
+  std::unique_ptr<textra_style_t,
+                  std::integral_constant<decltype(&textra_style_destroy),
+                                         &textra_style_destroy>>
+      style;
+  textra_text_range_t range{
+      static_cast<uint32_t>(index_mapper_.ToTTTextPosition(start)),
+      static_cast<uint32_t>(index_mapper_.ToTTTextRangeEnd(end))};
+  {
+    textra_style_t* raw_style = nullptr;
+    if (!CheckTTText(textra_style_create(&raw_style)))
+      return;
+    style.reset(raw_style);
+  }
+  HostPaint host;
+  if (!CreateForegroundPaint(paint, host) ||
+      !CheckTTText(textra_style_set_foreground_paint(style.get(), host.get())))
+    return;
+  CheckTTText(
+      textra_paragraph_apply_style(paragraph_.get(), style.get(), &range));
 }
 #endif
 
-void ParagraphTTText::AddPlaceholder(tttext::Style& style,
+bool ParagraphTTText::CreateForegroundPaint(const ForegroundPaint& paint,
+                                            HostPaint& owner,
+                                            ForegroundPaint** native) {
+  auto object = std::make_unique<ForegroundPaint>(paint);
+  textra_host_paint_options_t options{};
+  options.struct_size = sizeof(options);
+  options.paint = object.get();
+  options.destroy = [](void*, void* value) {
+    delete static_cast<ForegroundPaint*>(value);
+  };
+  textra_host_paint_t* raw = nullptr;
+  if (!CheckTTText(textra_host_paint_create(&options, &raw)))
+    return false;
+  owner.reset(raw);
+  auto* owned_object = object.release();
+  if (native)
+    *native = owned_object;
+  return true;
+}
+
+void ParagraphTTText::UpdateForegroundPaint(size_t text_size,
+                                            const ForegroundPaint& paint) {
+  if (!foreground_paint_) {
+    if (!CreateForegroundPaint(paint, foreground_paint_, &foreground_object_))
+      return;
+  } else {
+    // Keep the host object stable while updating an already laid out paragraph.
+    *foreground_object_ = paint;
+  }
+  std::unique_ptr<textra_style_t,
+                  std::integral_constant<decltype(&textra_style_destroy),
+                                         &textra_style_destroy>>
+      style;
+  textra_text_range_t range{
+      0, static_cast<uint32_t>(index_mapper_.ToTTTextRangeEnd(text_size))};
+  {
+    textra_style_t* raw_style = nullptr;
+    if (!CheckTTText(textra_style_create(&raw_style)))
+      return;
+    style.reset(raw_style);
+  }
+  if (!CheckTTText(textra_style_set_foreground_paint(style.get(),
+                                                     foreground_paint_.get())))
+    return;
+  CheckTTText(
+      textra_paragraph_apply_style(paragraph_.get(), style.get(), &range));
+}
+
+void ParagraphTTText::AddPlaceholder(const textra_style_t* style,
                                      PlaceholderRun& span,
                                      bool is_float) {
+  FML_DCHECK(span.baseline == TextBaseline::kAlphabetic);
+  auto metrics = std::make_unique<textra_run_metrics_t>();
+  metrics->struct_size = sizeof(*metrics);
+  const float height = static_cast<float>(span.height);
+  float text_size = 0;
+  CheckTTText(textra_style_get_text_size(style, &text_size));
+  if (text_size <= 0)
+    text_size = height;
+  std::optional<textra_font_metrics_t> font_info;
+  if (font_collection_ && (span.alignment == PlaceholderAlignment::kTop ||
+                           span.alignment == PlaceholderAlignment::kBottom ||
+                           span.alignment == PlaceholderAlignment::kMiddle)) {
 #ifdef ENABLE_SKITY
-  auto font_info =
-      ResolveFontInfo(font_collection_, style, variation_font_manager_);
+    font_info = font_collection_->GetFontInfo(style, variation_font_manager_);
 #else
-  auto font_info = ResolveFontInfo(font_collection_, style);
+    font_info = font_collection_->GetFontInfo(style);
 #endif
-  auto delegate = std::make_unique<TTShapeRun>(span, style, font_info);
-  placeholder_pos_.push_back(paragraph_->GetCharCount());
-  index_mapper_.AppendText(u"\uFFFC");
-  paragraph_->AddShapeRun(&style, std::move(delegate), is_float);
+  }
+  const float font_ascent = font_info ? font_info->ascent : -text_size * 0.75f;
+  const float font_descent = font_info ? font_info->descent : text_size * 0.25f;
+  switch (span.alignment) {
+    case PlaceholderAlignment::kBaseline:
+      metrics->ascent = -span.baseline_offset;
+      metrics->descent = height - span.baseline_offset;
+      break;
+    case PlaceholderAlignment::kAboveBaseline:
+      metrics->ascent = -height;
+      metrics->descent = 0;
+      break;
+    case PlaceholderAlignment::kBelowBaseline:
+      metrics->ascent = 0;
+      metrics->descent = height;
+      break;
+    case PlaceholderAlignment::kTop:
+      metrics->ascent = font_ascent;
+      metrics->descent = height + font_ascent;
+      break;
+    case PlaceholderAlignment::kBottom:
+      metrics->ascent = font_descent - height;
+      metrics->descent = font_descent;
+      break;
+    case PlaceholderAlignment::kMiddle: {
+      const float text_descent =
+          font_info ? font_descent : text_size + font_ascent;
+      const float middle = (-font_ascent - text_descent) / 2;
+      metrics->ascent = -std::max(0.f, middle + height / 2);
+      metrics->descent = std::max(0.f, -middle + height / 2);
+      break;
+    }
+  }
+  metrics->advance = span.width;
+  textra_run_callbacks_t callbacks{};
+  callbacks.struct_size = sizeof(callbacks);
+  callbacks.version = TEXTRA_ABI_VERSION;
+  callbacks.measure = [](void* value, textra_run_metrics_t* result) {
+    *result = *static_cast<textra_run_metrics_t*>(value);
+    return TEXTRA_STATUS_OK;
+  };
+  callbacks.draw = [](void*, textra_canvas_t*, float, float) {
+    return TEXTRA_STATUS_OK;
+  };
+  callbacks.destroy = [](void* value) {
+    delete static_cast<textra_run_metrics_t*>(value);
+  };
+  std::unique_ptr<textra_run_delegate_t,
+                  std::integral_constant<decltype(&textra_run_delegate_destroy),
+                                         &textra_run_delegate_destroy>>
+      delegate;
+  {
+    textra_run_delegate_t* raw_delegate = nullptr;
+    if (!CheckTTText(textra_run_delegate_create(&callbacks, metrics.get(),
+                                                &raw_delegate)))
+      return;
+    delegate.reset(raw_delegate);
+  }
+  metrics.release();
+  const auto position = CharacterCount();
+  region_.reset();
+  line_metrics_.clear();
+  if (!CheckTTText(textra_paragraph_add_shape_run(paragraph_.get(), style,
+                                                  delegate.get(), is_float)))
+    return;
+  placeholder_pos_.push_back(position);
+  index_mapper_.AppendText(u"\ufffc");
 }
-
-void ParagraphTTText::AddTextRun(tttext::Style& style,
+void ParagraphTTText::AddTextRun(const textra_style_t* style,
                                  const std::u16string& content) {
-  const std::u16string_view supported_content(content.c_str());
-  index_mapper_.AppendText(supported_content);
-  const std::string utf8_content = lynx::base::U16StringToU8(supported_content);
-  paragraph_->AddTextRun(&style, utf8_content.data(),
-                         static_cast<uint32_t>(utf8_content.size()));
+  AddTextRun(style,
+             lynx::base::U16StringToU8(std::u16string_view(content.c_str())));
 }
-void ParagraphTTText::AddTextRun(tttext::Style& style,
+void ParagraphTTText::AddTextRun(const textra_style_t* style,
                                  const std::string& content) {
-  // Textra also validates a C string, so the prefix must be NUL-terminated.
-  const std::string_view supported_content(content.c_str());
-  index_mapper_.AppendText(lynx::base::U8StringToU16(supported_content));
-  paragraph_->AddTextRun(&style, supported_content.data(),
-                         static_cast<uint32_t>(supported_content.size()));
+  const std::string_view supported(content.c_str());
+  region_.reset();
+  line_metrics_.clear();
+  if (!CheckTTText(textra_paragraph_add_text_run(
+          paragraph_.get(), style, supported.data(), supported.size())))
+    return;
+  index_mapper_.AppendText(lynx::base::U8StringToU16(supported));
 }
 uint32_t ParagraphTTText::GetTextSize() const {
-  return static_cast<uint32_t>(index_mapper_.GetUTF16Size());
+  return index_mapper_.GetUTF16Size();
 }
-tttext::WriteDirection ParagraphTTText::GetResolvedWriteDirection() const {
-  return paragraph_->GetResolvedWriteDirection();
+textra_write_direction_t ParagraphTTText::GetResolvedWriteDirection() const {
+  textra_write_direction_t direction = TEXTRA_WRITE_DIRECTION_AUTO;
+  if (paragraph_)
+    textra_paragraph_get_resolved_direction(paragraph_.get(), &direction);
+  return direction;
 }
 
 }  // namespace txt
