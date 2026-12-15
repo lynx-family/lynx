@@ -1965,6 +1965,9 @@ void Fragment::InsertElementContainerAccordingToElement(Element* child,
     return;
   }
 
+  if (auto* context = painting_context()->impl()->CastToNativeCtx()) {
+    context->OnFragmentInserted(*child);
+  }
   auto* child_fragment = child->fragment_impl();
   if (child_fragment->was_position_fixed()) {
     // If the child is fixed, insert it to the root fragment.
@@ -2010,6 +2013,9 @@ void Fragment::RemoveElementContainerAccordingToElement(Element* child,
     return;
   }
 
+  if (auto* context = painting_context()->impl()->CastToNativeCtx()) {
+    context->OnFragmentRemoved(*child);
+  }
   child->fragment_impl()->RemoveSelf();
 
   // Remove the child's descendants with fixed or z-index !=0 from current
