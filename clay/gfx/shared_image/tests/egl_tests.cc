@@ -39,17 +39,23 @@ const char* extensions = "EGL_KHR_fence_sync EGL_KHR_wait_sync";
 bool native_proc = false, create_fails = false;
 const char* egl_version = "1.4";
 bool core_wait_proc = true;
+EGLint submit_error = EGL_SUCCESS;
 EGLint poll_result = EGL_TIMEOUT_EXPIRED_KHR;
 GLenum finish_error = GL_NO_ERROR;
 std::deque<GLenum> gl_errors;
 GLenum persistent_error = GL_NO_ERROR;
+int blocking_waits = 0;
 int finishes = 0, client_waits = 0, gpu_waits = 0, creates = 0;
 EGLDisplay last_display = EGL_NO_DISPLAY;
 EGLenum last_type = 0;
 std::mutex wait_mutex;
 std::condition_variable wait_cv;
 bool block_wait = false, wait_entered = false, release_wait = false;
-EGLSyncKHR Create(EGLDisplay display, EGLenum type, const EGLint*) {
+EGLSyncKHR Create(EGLDisplay display, EGLenum type, const EGLint* attributes) {
+  if (attributes && attributes[0] == EGL_SYNC_NATIVE_FENCE_FD_ANDROID) {
+    FENCE_CHECK(type == EGL_SYNC_NATIVE_FENCE_ANDROID);
+    FENCE_CHECK(close(attributes[1]) == 0);
+  }
   ++creates;
   last_display = display;
   last_type = type;
@@ -68,6 +74,7 @@ EGLint ClientWait(EGLDisplay display, EGLSyncKHR, EGLint flags,
     wait_cv.wait(lock, [] { return release_wait; });
     return EGL_CONDITION_SATISFIED_KHR;
   }
+  if (timeout) ++blocking_waits;
   ++client_waits;
   last_display = display;
   FENCE_CHECK(flags == 0 && (timeout == 0 || timeout == EGL_FOREVER_KHR));
@@ -76,7 +83,7 @@ EGLint ClientWait(EGLDisplay display, EGLSyncKHR, EGLint flags,
 EGLBoolean Wait(EGLDisplay display, EGLSyncKHR, EGLint) {
   ++gpu_waits;
   last_display = display;
-  return EGL_TRUE;
+  return submit_error == EGL_SUCCESS ? EGL_TRUE : EGL_FALSE;
 }
 EGLint Dup(EGLDisplay display, EGLSyncKHR) {
   last_display = display;
@@ -258,6 +265,32 @@ void CheckReturnedFailure(clay::SharedImageBacking* backing,
   backing->SetFenceSync(std::move(fence));
 }
 
+void TestLostContext() {
+  auto sink = MakeSink(clay::SharedImageSink::kSingleBuffer);
+  auto [back, age] = sink->AcquireBack({1, 1});
+  FENCE_CHECK(back && sink->SwapBack(nullptr) && sink->UpdateFront(nullptr));
+  auto fence = std::make_unique<clay::AndroidEGLFenceSync>(
+      clay::AndroidEGLFenceSync::CreationMode::kNonblocking);
+  fence->MarkReverse();
+  auto* identity = fence.get();
+  sink->ReleaseFront(std::move(fence));
+  const int waits = blocking_waits;
+  poll_result = EGL_TIMEOUT_EXPIRED_KHR;
+  submit_error = EGL_CONTEXT_LOST;
+  clay::SharedImageSinkAccessor writer(sink, MakeRepresentation);
+  auto [failed, unused, status] = writer.TryAcquireBack({1, 1});
+  FENCE_CHECK(!failed &&
+              status == clay::SharedImageSink::AcquireBackStatus::kFenceFailed);
+  auto retained = back->GetFenceSync();
+  FENCE_CHECK(retained.get() == identity && !writer.SwapBack());
+  back->SetFenceSync(std::move(retained));
+  submit_error = EGL_SUCCESS;
+  auto [restored, restored_age] = writer.AcquireBack({1, 1});
+  FENCE_CHECK(restored && restored->GetBacking() == back.get());
+  FENCE_CHECK(blocking_waits == waits && writer.SwapBack());
+  std::puts("PASS lost EGL context retains the original proof for retry");
+}
+
 void TestFailedReadRelease(bool destroy_accessor) {
   auto sink = MakeSink(clay::SharedImageSink::kSingleBuffer);
   auto [back, age] = sink->AcquireBack({1, 1});
@@ -357,7 +390,7 @@ extern "C" EGLContext eglGetCurrentContext() { return current_context; }
 extern "C" const char* eglQueryString(EGLDisplay display, EGLint name) {
   return display ? (name == EGL_VERSION ? egl_version : extensions) : nullptr;
 }
-extern "C" EGLint eglGetError() { return EGL_SUCCESS; }
+extern "C" EGLint eglGetError() { return submit_error; }
 extern "C" void glFinish() {
   ++finishes;
   if (finish_error != GL_NO_ERROR) gl_errors.push_back(finish_error);
@@ -445,10 +478,19 @@ int main(int argc, char**) {
     FENCE_CHECK(!testFenceServerWait(Ref(&fence)));
     egl_version = "1.5";
     FENCE_CHECK(testFenceServerWait(Ref(&fence)) && gpu_waits == gpu + 1);
+    using Result = clay::FenceSync::WaitResult;
+    submit_error = EGL_BAD_ALLOC;
+    FENCE_CHECK(fence.EnqueueWaitResult() == Result::kFailed);
+    submit_error = EGL_CONTEXT_LOST;
+    FENCE_CHECK(fence.EnqueueWaitResult() == Result::kContextLost);
+    FENCE_CHECK(!testFenceServerWait(Ref(&fence)));
+    submit_error = EGL_SUCCESS;
+    FENCE_CHECK(fence.EnqueueWaitResult() == Result::kSuccess);
     core_wait_proc = false;
     FENCE_CHECK(!testFenceServerWait(Ref(&fence)));
     FENCE_CHECK(client_waits == waits && finishes == finished);
     core_wait_proc = true;
+    TestLostContext();
     egl_version = "1.4";
   }
   extensions =
@@ -470,7 +512,12 @@ int main(int argc, char**) {
     FENCE_CHECK(first >= 0 && second >= 0 && first != second);
     close(first);
     FENCE_CHECK(fcntl(second, F_GETFD) >= 0);
-    close(second);
+    ClayFenceSyncImportInfo input{sizeof(input), kClayFenceSyncImportNativeFD};
+    input.native_fence_fd = second;
+    ClayFenceSyncRef imported = nullptr;
+    // The fixture exports a pipe. A readable non-sync FD is never a proof.
+    FENCE_CHECK(ClayFenceSyncImport(&input, &imported) == kClayFenceSyncFailed);
+    FENCE_CHECK(!imported && close(second) == 0);
   }
   extensions = "EGL_KHR_fence_sync_extra EGL_KHR_wait_sync";
   FENCE_CHECK(!clay::AndroidEGLFenceSync::CheckEGLFenceSupported());

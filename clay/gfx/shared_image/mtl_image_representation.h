@@ -48,6 +48,7 @@ class API_AVAILABLE(macos(10.6), ios(11.0),
   bool EndRead() override;
   bool BeginWrite(ClaySharedImageWriteResult* out) override;
   bool EndWrite() override;
+  bool IsContextLost() const override;
 
   void ConsumeFence(std::unique_ptr<FenceSync> fence_sync) override;
   std::unique_ptr<FenceSync> ProduceFence() override;

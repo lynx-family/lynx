@@ -4,6 +4,9 @@
 
 #include "clay/public/clay.h"
 
+#include <algorithm>
+#include <atomic>
+#include <cstddef>
 #include <cstdlib>
 #include <cstring>
 #include <future>
@@ -18,6 +21,9 @@
 #include "clay/gfx/graphics_isolate.h"
 #include "clay/gfx/image/image_descriptor.h"
 #include "clay/gfx/rendering_backend.h"
+#if OS_ANDROID
+#include "clay/gfx/shared_image/android_native_fence_sync.h"
+#endif
 #include "clay/gfx/shared_image/fence_sync.h"
 #include "clay/gfx/shared_image/shared_image_backing.h"
 #include "clay/gfx/shared_image/shared_image_sink.h"
@@ -95,6 +101,14 @@ class ExternalFenceSync final : public FenceSync {
         delete_callback_(delete_callback),
         user_data_(user_data) {}
 
+  ExternalFenceSync(ClayFenceWaitCallback wait_callback,
+                    ClayVoidCallback delete_callback, void* user_data)
+      : result_callback_(wait_callback),
+        delete_callback_(delete_callback),
+        user_data_(user_data) {
+    MarkReverse();
+  }
+
   ~ExternalFenceSync() override {
     if (delete_callback_) {
       delete_callback_(user_data_);
@@ -102,6 +116,9 @@ class ExternalFenceSync final : public FenceSync {
   }
 
   bool ClientWait() override {
+    if (result_callback_) {
+      return CheckAccess(UINT64_MAX) == PollResult::kSignaled;
+    }
     if (wait_callback_) {
       wait_callback_(user_data_);
       return true;
@@ -109,12 +126,28 @@ class ExternalFenceSync final : public FenceSync {
     return false;
   }
 
+  PollResult CheckAccess(uint64_t timeout_ns) override {
+    if (!result_callback_) return PollResult::kUnsupported;
+    const auto state = terminal_.load();
+    if (state != PollResult::kPending) return state;
+    switch (result_callback_(user_data_, timeout_ns)) {
+      case kClayFenceSyncSignaled:
+        return terminal_ = PollResult::kSignaled;
+      case kClayFenceSyncPending:
+        return PollResult::kPending;
+      default:
+        return terminal_ = PollResult::kFailed;
+    }
+  }
+
   Type GetType() const override {
     return clay::FenceSync::Type::kClientWaitOnly;
   }
 
  private:
-  ClayVoidCallback wait_callback_;
+  ClayVoidCallback wait_callback_ = nullptr;
+  std::atomic<PollResult> terminal_{PollResult::kPending};
+  ClayFenceWaitCallback result_callback_ = nullptr;
   ClayVoidCallback delete_callback_;
   void* user_data_;
 };
@@ -523,6 +556,7 @@ ClayFenceSyncServerWait(ClayFenceSyncRef fence_sync,
     switch (fence->EnqueueWaitResult()) {
       case FenceSync::WaitResult::kSuccess:
         return kClayFenceSyncSuccess;
+      case FenceSync::WaitResult::kContextLost:
       case FenceSync::WaitResult::kFailed:
         return kClayFenceSyncFailed;
       case FenceSync::WaitResult::kUnsupported:
@@ -579,7 +613,61 @@ ClayFenceSyncExport(ClayFenceSyncRef fence_sync, ClayFenceSyncExportType type,
   return kClayFenceSyncFailed;
 }
 
-#undef CLAY_KEEP_OPTIONAL_FENCE
+CLAY_EXTERN_C CLAY_KEEP_OPTIONAL_FENCE ClayFenceSyncRef
+ClayCreateExternalFenceSyncWithStatus(ClayFenceWaitCallback wait_callback,
+                                      ClayVoidCallback delete_callback,
+                                      void* user_data) {
+  if (!wait_callback) return nullptr;
+  return reinterpret_cast<ClayFenceSyncRef>(
+      new ExternalFenceSync(wait_callback, delete_callback, user_data));
+}
+
+CLAY_EXTERN_C CLAY_KEEP_OPTIONAL_FENCE ClayFenceSyncResult ClayFenceSyncImport(
+    const ClayFenceSyncImportInfo* input, ClayFenceSyncRef* out) {
+  if (!out) return kClayFenceSyncFailed;
+  *out = nullptr;
+  using Info = ClayFenceSyncImportInfo;
+  const size_t size = input ? input->struct_size : 0;
+  if (size < offsetof(Info, type) + sizeof(input->type)) {
+    return kClayFenceSyncFailed;
+  }
+  std::unique_ptr<FenceSync> fence;
+  switch (input->type) {
+#if OS_ANDROID
+    case kClayFenceSyncImportNativeFD:
+      if (size <
+          offsetof(Info, native_fence_fd) + sizeof(input->native_fence_fd)) {
+        return kClayFenceSyncFailed;
+      }
+      fence = AndroidNativeFenceSync::Import(input->native_fence_fd);
+      break;
+#endif
+#if OS_MACOSX || OS_IOS
+    case kClayFenceSyncImportMetalSharedEvent: {
+      if (size < offsetof(Info, metal_event_value) +
+                     sizeof(input->metal_event_value) ||
+          !input->metal_shared_event) {
+        return kClayFenceSyncFailed;
+      }
+      void* commands =
+          size >= sizeof(*input) ? input->metal_command_buffer : nullptr;
+      if (__builtin_available(macOS 10.14, iOS 12.0, tvOS 12.0, *)) {
+        fence = FenceSync::ImportMetalEvent(commands, input->metal_shared_event,
+                                            input->metal_event_value);
+      } else {
+        return kClayFenceSyncUnsupported;
+      }
+      break;
+    }
+#endif
+    default:
+      return UnsupportedFenceOperation("ClayFenceSyncImport");
+  }
+  if (!fence) return kClayFenceSyncFailed;
+  fence->MarkReverse();
+  *out = reinterpret_cast<ClayFenceSyncRef>(fence.release());
+  return kClayFenceSyncSuccess;
+}
 
 CLAY_EXTERN_C void ClayDestroyFenceSync(ClayFenceSyncRef fence_sync) {
   delete reinterpret_cast<FenceSync*>(fence_sync);
@@ -768,34 +856,116 @@ CLAY_EXTERN_C bool ClaySharedImageSinkAcquireBack(
   return true;
 }
 
+namespace {
+ClaySharedImageAcquireResult TryAcquireForAccess(
+    ClaySharedImageSinkRef sink_ref, const ClaySize* size,
+    const ClayFenceSyncWaitContext* context, ClaySharedImageRef* out,
+    uint32_t* out_buffer_age, ClaySharedImageNativeHandle handle, bool legacy) {
+  if (!sink_ref || !size || (!legacy && !out)) {
+    return kClaySharedImageAcquireFailed;
+  }
+  auto* sink = reinterpret_cast<SharedImageSink*>(sink_ref);
+  if (!legacy) {
+    if (!sink->IsManaged()) return kClaySharedImageAcquireUnsupported;
+    if (!sink->IsAttached()) return kClaySharedImageAcquireDetached;
+    if (context) {
+      auto valid = ClayFenceSyncServerWait(nullptr, context);
+      if (valid == kClayFenceSyncUnsupported)
+        return kClaySharedImageAcquireUnsupported;
+      if (valid != kClayFenceSyncSignaled) return kClaySharedImageAcquireFailed;
+    }
+  }
+
+  std::optional<GraphicsMemoryHandle> gfx_handle;
+  if (handle) gfx_handle = handle;
+  const auto attempts = std::max(1u, sink->Capacity());
+  for (uint32_t i = 0; i < attempts; ++i) {
+    auto [backing, age, status] = sink->TryAcquireBack(
+        skity::Vec2(size->width, size->height), gfx_handle);
+    if (!backing) {
+      switch (status) {
+        case SharedImageSink::AcquireBackStatus::kFencePending:
+          return kClaySharedImageAcquirePending;
+        case SharedImageSink::AcquireBackStatus::kFullAttach:
+          return kClaySharedImageAcquireBusy;
+        case SharedImageSink::AcquireBackStatus::kFullDetach:
+        case SharedImageSink::AcquireBackStatus::kDetached:
+          return kClaySharedImageAcquireDetached;
+        default:
+          return kClaySharedImageAcquireFailed;
+      }
+    }
+    auto fence = backing->GetFenceSync();
+    auto result = kClaySharedImageAcquireReady;
+    if (fence && legacy && !fence->IsReverse()) {
+      if (!fence->ClientWait()) {
+        backing->SetFenceSync(std::move(fence));
+        return kClaySharedImageAcquireFailed;
+      }
+    } else if (fence) {
+      const auto state = fence->CheckAccess(0);
+      const bool failed = state == FenceSync::PollResult::kFailed;
+      if (state != FenceSync::PollResult::kSignaled) {
+        result = failed ? kClaySharedImageAcquireFailed
+                        : kClaySharedImageAcquirePending;
+        if (context && !failed &&
+            fence->GetType() != FenceSync::Type::kClientWaitOnly) {
+          const auto wait = ClayFenceSyncServerWait(
+              reinterpret_cast<ClayFenceSyncRef>(fence.get()), context);
+          if (wait == kClayFenceSyncSuccess) {
+            result = kClaySharedImageAcquireOrdered;
+          } else if (wait == kClayFenceSyncUnsupported) {
+            result = kClaySharedImageAcquireUnsupported;
+          } else {
+            // Context/encoding errors do not prove the dependency is lost.
+            result = kClaySharedImageAcquireFailed;
+          }
+        } else if (state == FenceSync::PollResult::kUnsupported) {
+          result = kClaySharedImageAcquireUnsupported;
+        }
+        if (result != kClaySharedImageAcquireOrdered) {
+          backing->SetFenceSync(std::move(fence));
+          const bool retry = !handle &&
+                             result == kClaySharedImageAcquirePending &&
+                             i + 1 < attempts;
+          if (sink->DeferBack(backing.get(), failed, retry ? i + 1 : 0) &&
+              retry) {
+            continue;
+          }
+          return result;
+        }
+      }
+    }
+    if (!legacy && !sink->IsAttached()) {
+      backing->SetFenceSync(std::move(fence));
+      sink->DeferBack(backing.get(), false);
+      return kClaySharedImageAcquireDetached;
+    }
+    if (out) *out = reinterpret_cast<ClaySharedImageRef>(backing.get());
+    if (out_buffer_age) *out_buffer_age = age;
+    return result;
+  }
+  return kClaySharedImageAcquirePending;
+}
+}  // namespace
+
+CLAY_EXTERN_C CLAY_KEEP_OPTIONAL_FENCE ClaySharedImageAcquireResult
+ClaySharedImageSinkTryAcquireBackWithWait(
+    ClaySharedImageSinkRef sink_ref, const ClaySize* size,
+    const ClayFenceSyncWaitContext* context, ClaySharedImageRef* out,
+    uint32_t* out_buffer_age, ClaySharedImageNativeHandle handle) {
+  return TryAcquireForAccess(sink_ref, size, context, out, out_buffer_age,
+                             handle, false);
+}
+
+#undef CLAY_KEEP_OPTIONAL_FENCE
+
 CLAY_EXTERN_C bool ClaySharedImageSinkTryAcquireBack(
     ClaySharedImageSinkRef sink_ref, const ClaySize* size,
     ClaySharedImageRef* out, uint32_t* out_buffer_age,
     ClaySharedImageNativeHandle handle) {
-  SharedImageSink* sink = reinterpret_cast<SharedImageSink*>(sink_ref);
-  std::optional<GraphicsMemoryHandle> gfx_handle;
-  if (handle) {
-    gfx_handle = handle;
-  }
-  auto [backing, buffer_age, status] =
-      sink->TryAcquireBack(skity::Vec2(size->width, size->height), gfx_handle);
-  if (!backing) {
-    return false;
-  }
-  auto fenceSync = backing->GetFenceSync();
-  if (fenceSync && !fenceSync->ClientWait()) {
-    // Keep the back slot and its dependency available for retry. Publishing
-    // the image here would let callers overwrite storage still in GPU use.
-    backing->SetFenceSync(std::move(fenceSync));
-    return false;
-  }
-  if (out) {
-    *out = reinterpret_cast<ClaySharedImageRef>(backing.get());
-  }
-  if (out_buffer_age) {
-    *out_buffer_age = buffer_age;
-  }
-  return true;
+  return TryAcquireForAccess(sink_ref, size, nullptr, out, out_buffer_age,
+                             handle, true) == kClaySharedImageAcquireReady;
 }
 
 CLAY_EXTERN_C bool ClaySharedImageSinkSwapBack(
@@ -811,12 +981,7 @@ CLAY_EXTERN_C ClaySharedImageSinkAccessorRef ClayCreateSharedImageSinkAccessor(
     const ClaySharedImageRepresentationConfig* config) {
   SharedImageSink* sink = reinterpret_cast<SharedImageSink*>(sink_ref);
   return reinterpret_cast<ClaySharedImageSinkAccessorRef>(
-      new SharedImageSinkAccessor(
-          fml::Ref(sink),
-          [config = *config](fml::RefPtr<SharedImageBacking> backing)
-              -> fml::RefPtr<SharedImageRepresentation> {
-            return backing->CreateRepresentation(&config);
-          }));
+      new SharedImageSinkAccessor(fml::Ref(sink), *config));
 }
 
 CLAY_EXTERN_C void ClayDestroySharedImageSinkAccessor(
