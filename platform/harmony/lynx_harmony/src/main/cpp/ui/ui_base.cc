@@ -122,6 +122,7 @@ float DecodeAutoOffsetRotateAngle(float rotate) {
              ? kOffsetRotateAutoWithAngleBase - rotate
              : 0.f;
 }
+
 }  // namespace
 
 std::unordered_map<std::string, UIBase::PropSetter> UIBase::prop_setters_ = {
@@ -555,7 +556,13 @@ void UIBase::FrameDidChanged() {
   }
   UpdateDrawNodeFrame();
   ApplyFragmentLayerOwnerClip();
-  if (renderer_) renderer_->UpdateRenderNodeOrder();
+  if (renderer_) {
+    if (const auto* projection = renderer_->GetScrollProjection();
+        kSupportsWebPositioning && projection) {
+      ApplyFragmentLayerScrollProjection(projection);
+    }
+    renderer_->UpdateRenderNodeOrder();
+  }
 }
 
 void UIBase::DestroyForegroundFilter() {
@@ -1546,6 +1553,10 @@ void UIBase::AttachFragmentLayerRenderer(
 void UIBase::DetachFragmentLayerRenderer() {
   fragment_owner_path_ = nullptr;
   ApplyFragmentLayerOwnerClip();
+  if (kSupportsWebPositioning && renderer_ &&
+      renderer_->GetScrollProjection()) {
+    ApplyFragmentLayerScrollProjection(nullptr);
+  }
   renderer_.reset();
   platform_renderer_.reset();
   if (!fragment_content_clip_path_.empty()) {

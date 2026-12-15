@@ -102,6 +102,10 @@ void NodeManager::RequestLayout(ArkUI_NodeHandle node) {
   native_node_api_->markDirty(node, NODE_NEED_LAYOUT);
 }
 
+void NodeManager::RequestMeasure(ArkUI_NodeHandle node) {
+  native_node_api_->markDirty(node, NODE_NEED_MEASURE);
+}
+
 void NodeManager::Invalidate(ArkUI_NodeHandle node) {
   native_node_api_->markDirty(node, NODE_NEED_RENDER);
 }

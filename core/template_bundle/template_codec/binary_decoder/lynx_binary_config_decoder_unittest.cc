@@ -125,6 +125,18 @@ TEST_F(LynxBinaryConfigDecoderTest, ReadEnableAsyncResolveSubtree) {
               TernaryBool::TRUE_VALUE);
 }
 
+TEST_F(LynxBinaryConfigDecoderTest, WebPositioningRequiresExplicitOptIn) {
+  EXPECT_FALSE(page_config_->GetEnableWebPositioning());
+  ASSERT_TRUE(config_decoder_->DecodePageConfig(
+      R"({"enableWebPositioning":true})", page_config_));
+  EXPECT_TRUE(page_config_->GetLayoutConfigs().enable_web_positioning_);
+  EXPECT_TRUE(page_config_->GetCSSParserConfigs().enable_web_positioning);
+  ASSERT_TRUE(config_decoder_->DecodePageConfig(
+      R"({"enableWebPositioning":false})", page_config_));
+  EXPECT_FALSE(page_config_->GetLayoutConfigs().enable_web_positioning_);
+  EXPECT_FALSE(page_config_->GetCSSParserConfigs().enable_web_positioning);
+}
+
 TEST_F(LynxBinaryConfigDecoderTest, ReadEnableParseIntFlex) {
   EXPECT_FALSE(page_config_->GetEnableParseIntFlex());
   EXPECT_FALSE(page_config_->GetCSSParserConfigs().enable_parse_int_flex);

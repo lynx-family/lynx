@@ -286,6 +286,18 @@ class ComputedCSSStyle {
 
   bool HasTransform() const { return transform_raw_.has_value(); }
 
+  // Layout and stacking must agree even when a computed 'none' still has
+  // allocated transform, filter or perspective data.
+  bool HasContainingBlockEffect() const {
+    if (transform_raw_) {
+      for (const auto& op : *transform_raw_) {
+        if (op.type != TransformType::kNone) return true;
+      }
+    }
+    return (filter_ && filter_->type != FilterType::kNone) ||
+           (perspective_data_ && !perspective_data_->length_.IsAuto());
+  }
+
   bool HasTransformOrigin() const { return transform_origin_.has_value(); }
 
   bool TransformChanged() const {
@@ -400,11 +412,13 @@ class ComputedCSSStyle {
 
   bool IsOverflowXY() const { return origin_overflow_ == OVERFLOW_XY; }
 
-  bool IsOverflowX() const { return origin_overflow_ & OVERFLOW_X; }
+  bool IsOverflowX() const { return OverflowVisibilityMask() & OVERFLOW_X; }
 
-  bool IsOverflowY() const { return origin_overflow_ & OVERFLOW_Y; }
+  bool IsOverflowY() const { return OverflowVisibilityMask() & OVERFLOW_Y; }
 
-  bool IsOverflowHidden() const { return origin_overflow_ == OVERFLOW_HIDDEN; }
+  bool IsOverflowHidden() const {
+    return OverflowVisibilityMask() == OVERFLOW_HIDDEN;
+  }
 
   base::flex_optional<TextAttributes>& GetTextAttributes() {
     return text_attributes_;
@@ -674,6 +688,15 @@ class ComputedCSSStyle {
   // is retained. This can be optimized later by treating `overflow` as a
   // shorthand property.
   int32_t origin_overflow_{0};
+
+  int32_t OverflowVisibilityMask() const {
+    // CSS Overflow 3: visible computes to auto if the other axis clips.
+    // Retain the specified mask so changing that axis back restores both.
+    if (layout_computed_style_.UsesWebPositioning() && !IsOverflowXY()) {
+      return OVERFLOW_HIDDEN;
+    }
+    return origin_overflow_;
+  }
 
   OverflowType overflow_{DefaultComputedStyle::DEFAULT_OVERFLOW};
   OverflowType overflow_x_{DefaultComputedStyle::DEFAULT_OVERFLOW};

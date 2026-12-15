@@ -69,7 +69,6 @@ Use explicit classes for attribute-driven styles. The separate DOM element-query
 - ❌ `display: table*` - All table-related values
 - ❌ `display: list-item`
 - ❌ `display: run-in`
-- ❌ `display: contents`
 
 ### Float and Clear
 
@@ -80,10 +79,6 @@ Use explicit classes for attribute-driven styles. The separate DOM element-query
 - ❌ `clear: right`
 - ❌ `clear: both`
 - ❌ `clear: none`
-
-### Positioning
-
-- ❌ `position: static` - The default is `relative`
 
 ### Length Values
 

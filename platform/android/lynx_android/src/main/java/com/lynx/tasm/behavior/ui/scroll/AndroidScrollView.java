@@ -20,8 +20,10 @@ import android.widget.LinearLayout;
 import android.widget.OverScroller;
 import android.widget.ScrollView;
 import androidx.annotation.Nullable;
+import androidx.annotation.RestrictTo;
 import androidx.core.math.MathUtils;
 import androidx.core.view.ViewCompat;
+import com.lynx.BuildConfig;
 import com.lynx.react.bridge.ReadableMap;
 import com.lynx.tasm.base.LLog;
 import com.lynx.tasm.behavior.render.IRendererHost;
@@ -69,6 +71,12 @@ public class AndroidScrollView
   private ArrayList<OnScrollListener> mOnScrollListenerList;
   private IDrawChildHook mDrawChildHook;
   private Renderer mRenderer;
+  int mRendererContentWidth;
+  int mRendererContentHeight;
+
+  boolean mWebPositioning;
+  private boolean mSplitScrollClip;
+
   private Runnable mScrollerEndDetectionTask;
   private int initialPositionY = 0;
   private int initialPositionX = 0;
@@ -323,6 +331,36 @@ public class AndroidScrollView
     return new Renderer(platformRendererContext, sign);
   }
 
+  @RestrictTo(RestrictTo.Scope.LIBRARY)
+  public void setRendererContentSize(int width, int height, boolean splitClip) {
+    if (!BuildConfig.enable_web_positioning) {
+      return;
+    }
+    if (!mWebPositioning && mLinearLayout != null) {
+      // Clip at the viewport, never to each child's own frame. A nested
+      // scroll view can paint a descendant outside its local scrollport.
+      mLinearLayout.setClipChildren(false);
+    }
+    mWebPositioning = true;
+    mRendererContentWidth = width;
+    mRendererContentHeight = height;
+    if (mSplitScrollClip != splitClip) {
+      mSplitScrollClip = splitClip;
+      // A fixed child may paint beyond the viewport. The other child layers
+      // carry their own viewport clip in this case.
+      setClipChildren(!splitClip);
+      setClipToPadding(!splitClip);
+      if (mHorizontalScrollView != null) {
+        mHorizontalScrollView.setClipChildren(!splitClip);
+        mHorizontalScrollView.setClipToPadding(!splitClip);
+      }
+      if (mLinearLayout != null) {
+        mLinearLayout.setClipToPadding(!splitClip);
+      }
+      invalidate();
+    }
+  }
+
   @Override
   public void setRenderer(Renderer renderer) {
     mRenderer = renderer;
@@ -355,6 +393,9 @@ public class AndroidScrollView
 
     if (mRenderer != null) {
       mRenderer.onLayout(changed, l, t, r, b);
+    }
+    if (BuildConfig.enable_web_positioning && mWebPositioning && mUIScrollView != null) {
+      mUIScrollView.consumePendingScrollOffsetIfReady();
     }
 
     if (!isHorizontal) {
@@ -639,26 +680,29 @@ public class AndroidScrollView
 
   @Override
   protected void dispatchDraw(final Canvas canvas) {
-    if (mEnableNewOverflow && mScrollContainerDrawHelper != null) {
-      // AndroidScrollView (outer)
-      // └─ CustomHorizontalScrollView (inner; handles horizontal scrolling)
-      //    └─ LinearLayout (content)
-      //
-      // In vertical scrolling, AndroidScrollView uses UIScrollView's viewport height, whereas
-      // CustomHorizontalScrollView and LinearLayout use the content height. In horizontal
-      // scrolling, AndroidScrollView and CustomHorizontalScrollView use the scroll-view's
-      // viewport width, whereas LinearLayout uses the content width.
-      //
-      // The clip path is built on the Canvas received by the outer AndroidScrollView's
-      // dispatchDraw(). This Canvas uses AndroidScrollView's content coordinate system, so
-      // getClipPath(this) reads the outer view's getScrollX()/getScrollY() as the coordinate
-      // offsets. During horizontal scrolling, getRealScrollX() belongs to the inner
-      // CustomHorizontalScrollView, which applies this offset while drawing LinearLayout. Using
-      // it to build clipPath here would additionally shift the outer clipping region.
-      Path clipPath = mScrollContainerDrawHelper.getClipPath(this);
+    if ((!BuildConfig.enable_web_positioning || !mSplitScrollClip) && mEnableNewOverflow
+        && mScrollContainerDrawHelper != null) {
+      // This canvas is in the outer view's content coordinates. Horizontal
+      // scrolling happens in the inner HorizontalScrollView, so applying
+      // getRealScrollX() here would move the viewport a second time.
       int count = canvas.save();
-      if (clipPath != null) {
-        canvas.clipPath(clipPath);
+      if (BuildConfig.enable_web_positioning && mWebPositioning
+          && !(getBackground() instanceof BackgroundDrawable)) {
+        // The display list clips the padding box. Apply the native viewport
+        // in content coordinates without constructing a Path on every scroll.
+        int x = getScrollX();
+        int y = getScrollY();
+        if (mUiBound == null) {
+          canvas.clipRect(x, y, x + getWidth(), y + getHeight());
+        } else {
+          canvas.clipRect(
+              x + mUiBound.left, y + mUiBound.top, x + mUiBound.right, y + mUiBound.bottom);
+        }
+      } else {
+        Path clipPath = mScrollContainerDrawHelper.getClipPath(this);
+        if (clipPath != null) {
+          canvas.clipPath(clipPath);
+        }
       }
       super.dispatchDraw(canvas);
       if (mRenderer != null) {
@@ -718,6 +762,9 @@ public class AndroidScrollView
   }
 
   public void applyOverflowClipState(int overflow, boolean enableOverflowHiddenPaddingVisible) {
+    if (BuildConfig.enable_web_positioning && mSplitScrollClip) {
+      return;
+    }
     if (!enableOverflowHiddenPaddingVisible) {
       applyLegacyOverflowClipState(overflow);
       return;
@@ -1523,6 +1570,10 @@ public class AndroidScrollView
   }
 
   private void triggerOnScrollChanged(int l, int t, int oldl, int oldt) {
+    if (BuildConfig.enable_web_positioning && mRenderer != null && mWebPositioning) {
+      // Horizontal scrolling is owned by the inner HorizontalScrollView.
+      mRenderer.publishScrollOffset(getRealScrollX(), getRealScrollY());
+    }
     if (mOnScrollListenerList != null) {
       for (OnScrollListener listener : mOnScrollListenerList) {
         if (listener != null) {

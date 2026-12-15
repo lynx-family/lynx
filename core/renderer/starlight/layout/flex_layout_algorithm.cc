@@ -157,14 +157,35 @@ float FlexLayoutAlgorithm::ChildCalculateFlexBasis(int32_t idx) {
 // atmost
 float FlexLayoutAlgorithm::CalculateFlexContainerMainSize(
     float total_hypothetical_main_size) {
+  const bool fit_auto_width =
+      IsHorizontal() &&
+      IsSLAtMostMode(container_constraints_[kMainAxis].Mode()) &&
+      container_->UsesPositionedFitContentWidth();
   if (IsSLDefiniteMode(container_constraints_[kMainAxis].Mode())) {
     // TODO(zhangmin): After Clamping is unified and is done before this step,
     // use return here.
     // return;
     total_hypothetical_main_size = container_constraints_[kMainAxis].Size();
   } else if (IsSLAtMostMode(container_constraints_[kMainAxis].Mode())) {
-    total_hypothetical_main_size = std::min(
-        total_hypothetical_main_size, container_constraints_[kMainAxis].Size());
+    float available = container_constraints_[kMainAxis].Size();
+    if (fit_auto_width && total_hypothetical_main_size > available) {
+      // An inflexible item is a lower bound for its line. With no line
+      // breaks the inflexible items and gaps must fit together.
+      const bool nowrap =
+          container_style_->GetFlexWrap() == FlexWrapType::kNowrap;
+      float min_content = 0.f;
+      for (size_t i = 0; i < inflow_items_.size(); ++i) {
+        if (nowrap && i) min_content += flex_info_.main_gap_size_;
+        if (inflow_items_[i]->GetCSSStyle()->GetFlexShrink() != 0) continue;
+        const float outer =
+            GetOuterHypotheticalMainSize(static_cast<int32_t>(i));
+        min_content =
+            nowrap ? min_content + outer : std::max(min_content, outer);
+      }
+      available = std::max(available, min_content);
+    }
+    total_hypothetical_main_size =
+        std::min(total_hypothetical_main_size, available);
   }
 
   // Apply min-max size to content box
@@ -255,10 +276,11 @@ float FlexLayoutAlgorithm::CalculateFlexContainerMainSize(
             (sum_flex_base_size - flex_info_.main_gap_size_),
         true);
   }
-  // Container main size will shrink to max flex line size if container main
-  // axis mode is atmost
+  // A fit-content absolute width is constrained before line breaking.
+  // Shrinking it to the longest resulting line would discard that width.
   if (IsSLAtMostMode(container_constraints_[kMainAxis].Mode()) &&
-      !container_->GetLayoutConfigs().IsFlexWrapQuirksMode()) {
+      !container_->GetLayoutConfigs().IsFlexWrapQuirksMode() &&
+      !fit_auto_width) {
     return max_flex_line_size;
   } else
     return total_hypothetical_main_size;
@@ -773,6 +795,30 @@ void FlexLayoutAlgorithm::DetermineContainerCrossSize() {
   return;
 }
 
+void FlexLayoutAlgorithm::AlignStaticPositionItem(
+    const StaticPositionItem& entry) {
+  auto* item = entry.item;
+  const auto* style = item->GetCSSStyle();
+  const auto position = GetAbsoluteOrFixedItemInitialPosition(item);
+  MeasureAtStaticPosition(entry, BoundType::kContent, position[kHorizontal]);
+  // The cross-axis edges of the static-position rectangle of an
+  // absolutely-positioned child of a flex container are the content edges of
+  // the flex container. The main-axis edges of the static-position rectangle
+  // are where the margin edges of the child would be positioned if it were
+  // the sole flex item in the flex container, assuming both the child and the
+  // flex container were fixed-size boxes of their used size.
+  if (style->GetLeft().IsAuto() && style->GetRight().IsAuto()) {
+    position_utils::ResolveAndSetStartOffsetForAbsoluteAndFixed(
+        item, container_, BoundType::kContent, position, container_constraints_,
+        kHorizontal, HorizontalFront());
+  }
+  if (style->GetTop().IsAuto() && style->GetBottom().IsAuto()) {
+    position_utils::ResolveAndSetStartOffsetForAbsoluteAndFixed(
+        item, container_, BoundType::kContent, position, container_constraints_,
+        kVertical, VerticalFront());
+  }
+}
+
 BoxPositions FlexLayoutAlgorithm::GetAbsoluteOrFixedItemInitialPosition(
     LayoutObject* absolute_or_fixed_item) {
   BoxPositions item_position;
@@ -838,6 +884,9 @@ Position FlexLayoutAlgorithm::GetAbsoluteOrFixedItemMainAxisPosition(
     case JustifyContentType::kCenter:
     case JustifyContentType::kSpaceAround:
     case JustifyContentType::kSpaceEvenly:
+      // TODO: Handle the safe-center fallback for space-around and space-evenly
+      // when the child's margin box overflows the container's main axis,
+      // without changing ordinary center alignment.
       main_axis_position = Position::kCenter;
       break;
   }

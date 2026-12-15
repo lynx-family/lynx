@@ -51,6 +51,7 @@ class PlatformRendererDarwin : public PlatformRendererImpl {
   void OnRemoveFromParent(bool should_update_ui_owner) override;
   void OnUpdateSubtreeProperties(const DisplayList& subtree_properties) override;
   void OnUpdateLayoutMetrics() override;
+  void OnApplyScrollProjection(const ScrollProjection& projection) override;
   void UpdatePlatformExtraBundle(id platform_extra_bundle);
 
   void InitializeUIView();

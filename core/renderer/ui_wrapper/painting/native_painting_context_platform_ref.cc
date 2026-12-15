@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "base/include/fml/time/time_delta.h"
+#include "base/include/vector.h"
 #include "base/trace/native/trace_event.h"
 #include "core/base/threading/task_runner_manufactor.h"
 #include "core/event/custom_event.h"
@@ -87,7 +88,13 @@ void NativePaintingCtxPlatformRef::UpdateDisplayList(
     RebuildSubLayers(layer, display_list.SubLayers());
   }
 
-  layer->UpdateDisplayList(std::move(display_list));
+  if constexpr (kSupportsWebPositioning) {
+    UpdateProjectedDisplayList(
+        *static_cast<PlatformRendererImpl *>(layer.get()),
+        std::move(display_list));
+  } else {
+    layer->UpdateDisplayList(std::move(display_list));
+  }
   RequestPositionChangeCheck();
 }
 

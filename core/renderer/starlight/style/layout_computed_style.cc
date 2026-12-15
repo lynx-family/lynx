@@ -19,6 +19,8 @@ LayoutComputedStyle::LayoutComputedStyle(
 }
 
 LayoutComputedStyle::LayoutComputedStyle(const LayoutComputedStyle& o) {
+  initial_position_ = o.initial_position_;
+  position_ = initial_position_;
   box_data_ = o.box_data_;
   flex_data_ = o.flex_data_;
   grid_data_ = o.grid_data_;
@@ -56,6 +58,7 @@ void LayoutComputedStyle::CopyFrom(const LayoutComputedStyle& o) {
 
   box_sizing_ = o.box_sizing_;
   display_ = o.display_;
+  initial_position_ = o.initial_position_;
   position_ = o.position_;
   direction_ = o.direction_;
   x_box_propagate_min_constraints_ = o.x_box_propagate_min_constraints_;
@@ -65,13 +68,17 @@ void LayoutComputedStyle::CopyFrom(const LayoutComputedStyle& o) {
 
 void LayoutComputedStyle::Reset() {
   box_data_.Access()->Reset();
+  if (UsesWebPositioning()) {
+    auto* box = box_data_.Access();
+    box->min_width_ = box->min_height_ = InitialMinSize();
+  }
   flex_data_.Access()->Reset();
   grid_data_.Access()->Reset();
   linear_data_.Access()->Reset();
   relative_data_.Access()->Reset();
   surround_data_.Reset();
 
-  position_ = DefaultLayoutStyle::SL_DEFAULT_POSITION;
+  position_ = initial_position_;
   display_ = DefaultLayoutStyle::SL_DEFAULT_DISPLAY;
   direction_ = DefaultLayoutStyle::SL_DEFAULT_DIRECTION;
   box_sizing_ = DefaultLayoutStyle::SL_DEFAULT_BOX_SIZING;
@@ -80,6 +87,13 @@ void LayoutComputedStyle::Reset() {
   x_box_match_parent_size_ =
       DefaultLayoutStyle::SL_DEFAULT_X_BOX_MATCH_PARENT_SIZE;
 }
+
+namespace {
+DisplayType BlockDisplay(const LayoutConfigs& configs) {
+  return configs.css_align_with_legacy_w3c_ ? DisplayType::kLinear
+                                            : DisplayType::kFlex;
+}
+}  // namespace
 
 DisplayType LayoutComputedStyle::GetDisplay(
     const LayoutConfigs& configs, const AttributesMap& attributes) const {
@@ -101,17 +115,26 @@ DisplayType LayoutComputedStyle::GetDisplay(
     if (!configs.css_align_with_legacy_w3c_) {
       LOGW("Unexpected display type:" << (int)display_
                                       << "!! Fall back to default display.");
-      return DisplayType::kFlex;
-    } else {
-      return DisplayType::kLinear;
     }
+    return BlockDisplay(configs);
   }
   return display_;
 }
 
+DisplayType LayoutComputedStyle::GetContainerDisplay(
+    const LayoutConfigs& configs, const AttributesMap& attributes) const {
+  const auto display = GetDisplay(configs, attributes);
+  if (display != DisplayType::kContents) {
+    return display;
+  }
+  // CSS Display §2.8: contents computes to block on the root. Match our
+  // block fallback without changing the authored style on reparenting.
+  return BlockDisplay(configs);
+}
+
 bool LayoutComputedStyle::DirectionIsReverse(const LayoutConfigs& configs,
                                              AttributesMap& attributes) const {
-  auto display = GetDisplay(configs, attributes);
+  auto display = GetContainerDisplay(configs, attributes);
   if (display == DisplayType::kFlex) {
     return flex_data_->flex_direction_ == FlexDirectionType::kColumnReverse ||
            flex_data_->flex_direction_ == FlexDirectionType::kRowReverse;
@@ -130,7 +153,7 @@ bool LayoutComputedStyle::DirectionIsReverse(const LayoutConfigs& configs,
 
 bool LayoutComputedStyle::IsFlexRow(const LayoutConfigs& configs,
                                     const AttributesMap& attributes) const {
-  if (GetDisplay(configs, attributes) == DisplayType::kFlex) {
+  if (GetContainerDisplay(configs, attributes) == DisplayType::kFlex) {
     return flex_data_->flex_direction_ == FlexDirectionType::kRow ||
            flex_data_->flex_direction_ == FlexDirectionType::kRowReverse;
   }
@@ -139,7 +162,7 @@ bool LayoutComputedStyle::IsFlexRow(const LayoutConfigs& configs,
 
 bool LayoutComputedStyle::IsRow(const LayoutConfigs& configs,
                                 const AttributesMap& attributes) const {
-  auto display = GetDisplay(configs, attributes);
+  auto display = GetContainerDisplay(configs, attributes);
   if (display == DisplayType::kFlex) {
     return flex_data_->flex_direction_ == FlexDirectionType::kRow ||
            flex_data_->flex_direction_ == FlexDirectionType::kRowReverse;

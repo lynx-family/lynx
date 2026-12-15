@@ -8,6 +8,7 @@
 #include <string>
 
 #include "base/include/version_util.h"
+#include "core/renderer/web_positioning.h"
 
 namespace lynx {
 
@@ -30,6 +31,11 @@ constexpr base::Version kNegativePaddingFixedVersion(4, 0);
 namespace starlight {
 
 struct LayoutConfigs {
+  // The decoder retains the requested value even in legacy-only builds.
+  bool UsesWebPositioning() const {
+    return kSupportsWebPositioning && enable_web_positioning_;
+  }
+
   void SetQuirksMode(const base::Version& version) {
     quirks_mode_ = version;
     is_full_quirks_mode_ = !IsVersionHigherOrEqual(kQuirksModeDisableVersion);
@@ -74,6 +80,9 @@ struct LayoutConfigs {
   }
   bool GetIsTargetSdkVerionHigherThan213() const {
     return is_target_sdk_verion_higher_than_2_13_;
+  }
+  bool IsPositioningQuirksMode() const {
+    return !UsesWebPositioning() && IsFullQuirksMode();
   }
   bool IsFullQuirksMode() const { return is_full_quirks_mode_; }
   bool IsVersionHigherOrEqual(const base::Version& version) const {
@@ -130,7 +139,8 @@ struct LayoutConfigs {
   // Concerning above case, aligned with Web when
   // is_absolute_and_fixed_box_info_fixed_quirks_mode_ is false.
   bool IsAbsoluteAndFixedBoxInfoQuirksMode() const {
-    return is_absolute_and_fixed_box_info_fixed_quirks_mode_;
+    return !UsesWebPositioning() &&
+           is_absolute_and_fixed_box_info_fixed_quirks_mode_;
   }
   // Grid: When is_grid_new_quirks_mode_ is set to false, Lynx supports
   // minmax(), fit-content, and max-content. Furthermore, the Grid Sizing
@@ -140,7 +150,8 @@ struct LayoutConfigs {
   // be measured. Fix this issue when
   // is_fixed_node_with_display_none_quirks_mode_ is false.
   bool IsFixedNodeWithDisplayNoneQuirksMode() const {
-    return is_fixed_node_with_display_none_quirks_mode_;
+    return !UsesWebPositioning() &&
+           is_fixed_node_with_display_none_quirks_mode_;
   }
   // LinearLayout: When
   // is_linear_layout_cross_axis_margin_auto_fixed_quirks_mode_ is set to false,
@@ -164,6 +175,7 @@ struct LayoutConfigs {
   std::string target_sdk_version_ = "1.0";
   bool font_scale_sp_only_ = false;
   bool default_display_linear_ = false;
+  bool enable_web_positioning_ = false;
   bool enable_fixed_new_ = false;
   bool enable_unify_fixed_behavior_ = false;
 

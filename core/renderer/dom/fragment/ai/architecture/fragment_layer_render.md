@@ -290,6 +290,59 @@ The JNI bridge validates the Java-provided item stride against
 The C++ Android renderer reads the first typed `kBegin` item to update the
 platform renderer frame.
 
+### 5.3 Optional Web positioning
+
+The GN argument `enable_web_positioning` selects the renderer implementation.
+SDK builds default to `false`. Native unit test builds default to `true` and
+accept an explicit override to exercise the smaller build.
+
+| Build entry point | Include Web positioning |
+| --- | --- |
+| GN | `enable_web_positioning = true` |
+| Android Gradle | `-Penable_web_positioning=true` |
+| iOS podspec generator | `--enable-web-positioning true` |
+| HarmonyOS Explorer build script | `--enable_web_positioning` |
+
+To change the SDK default, set `web_positioning_default` in
+`renderer_defaults.gni` at the Lynx root. GN and Android Gradle share this
+value. Gradle passes the same setting to native code and the Java compiler.
+Android instrumentation builds default to enabled. Explicit build arguments
+take precedence over both defaults.
+
+The template codec always preserves `enableWebPositioning`. The renderer
+checks `LayoutConfigs::UsesWebPositioning()` before applying the template
+request. With either switch off, the initial position remains relative and
+fixed layers paint at the page level. With both on, the initial position
+is static. Layout resolves offsets against the containing block, while the
+stacking context determines paint order. When a layer crosses a scroll
+boundary, the display list carries its scroll ancestors and clips so that
+drawing and hit testing follow the same viewport.
+
+### 5.4 Cross-scroll clipping
+
+The display list records scroll parents from the inner viewport to the
+outermost one. Each platform-thread binding keeps the viewport sizes and
+corner radii separate from the origins in layer coordinates. A scroll tick
+visits only the bound layers, updates the origins and intersects the bounding
+rectangles. It preserves the paint order, containing block and native parent.
+A rectangular chain needs no rounded geometry.
+
+On Android the JNI buffer starts with one (x, y) pair per rounded viewport.
+Geometry updates append width, height and four clockwise (rx, ry) pairs per
+viewport, starting at the top left. A recreated host can request the full
+geometry before applying its first offset. Adjacent layers can share the
+same local paths while keeping independent origins. The renderer clips in
+the viewport space before applying the layer transform. Only corners that
+can overlap the visible bounds require paths. Hit testing checks each
+original elliptical edge. A very wide border can leave less space than the
+opposite radius. Fitting the path to the padding box for drawing must not
+enlarge the input region.
+
+The iOS and HarmonyOS adapters need one mask. They request the convex
+contour on demand and reuse it while the clip chain translates as a unit.
+Hit testing also checks that mask when present. Production Android builds omit
+the contour builder.
+
 ## 6. Update and Lifetime Rules
 
 - A built `DisplayList` is move-only.
@@ -312,6 +365,9 @@ Relevant coverage includes:
   the production C++ `DisplayListBuilder` through a test-only JNI wrapper.
 - Android native-to-Java ABI tests that compare C++ generated items with Java
   field offsets.
+- Run `dom_unittest_exec` with `enable_web_positioning` set to both values.
+  `FragmentPositionTest.TemplateOptInRequiresRuntimeSupport` exercises
+  the same template request in both builds.
 
 When adding an operation:
 

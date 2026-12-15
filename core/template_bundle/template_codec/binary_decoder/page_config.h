@@ -142,6 +142,17 @@ class PageConfig final : public LynxConfig {
   bool GetEnableLocalAsset() const { return false; }
   void SetEnableLocalAsset(bool val) {}
 
+  // These page options are not serialized into the template header. Apply
+  // them to both the main template and stylesheets loaded at runtime.
+  void ApplyCSSOptions(CompileOptions& options) const {
+    options.enable_parse_int_flex_ = GetEnableParseIntFlex();
+    options.enable_flex_basis_zero_percent_ = GetEnableFlexBasisZeroPercent();
+    options.enable_grid_placement_shorthands_ =
+        GetEnableGridPlacementShorthands();
+    options.enable_web_positioning_ = GetEnableWebPositioning();
+    options.enable_css_rule_ = GetEnableCSSRule();
+  }
+
   inline const CSSParserConfigs& GetCSSParserConfigs() {
     return css_parser_configs_;
   }

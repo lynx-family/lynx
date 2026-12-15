@@ -9,6 +9,13 @@
 namespace lynx {
 namespace tasm {
 
+void ScrollElement::OnLayoutObjectCreated() {
+  Element::OnLayoutObjectCreated();
+  if (slnode()->GetLayoutConfigs().UsesWebPositioning()) {
+    slnode()->SetScrollClipId(impl_id());
+  }
+}
+
 void ScrollElement::OnNodeAdded(Element* child) {
   Element::OnNodeAdded(child);
 

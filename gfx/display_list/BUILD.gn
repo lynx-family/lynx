@@ -13,6 +13,9 @@ lynx_core_source_set("display_list") {
     "display_list.cc",
     "display_list_reader.cc",
   ]
+  if (enable_web_positioning) {
+    sources += [ "display_list_scroll.cc" ]
+  }
   public_deps = [
     "..:gfx",
     "../../core/renderer/ui_wrapper/painting/public:images",

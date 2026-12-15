@@ -328,6 +328,38 @@
   XCTAssertEqual(transform.m43, 0.0f);    // translateZ
 }
 
+#if LYNX_ENABLE_WEB_POSITIONING
+- (void)testProjectedHitUsesTheLogicalScrollerOnlyInsideItsViewport {
+  using namespace lynx::tasm;
+  PlatformRendererContextDarwin context(nil);
+  auto source =
+      fml::MakeRefCounted<PlatformRendererDarwin>(&context, 21, PlatformRendererType::kView);
+  auto layer =
+      fml::MakeRefCounted<PlatformRendererDarwin>(&context, 24, PlatformRendererType::kView);
+  UIView* root = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 120, 120)];
+  UIView* scroller = source->GetUIView();
+  UIView* projected = layer->GetUIView();
+  scroller.frame = CGRectMake(0, 0, 80, 60);
+  projected.frame = CGRectMake(0, 0, 80, 100);
+  [root addSubview:scroller];
+  [root addSubview:projected];
+  CGPoint inside = CGPointMake(10, 10);
+  XCTAssertEqual([root hitTest:inside withEvent:nil], projected);
+  layer->AddScrollParent({21, ScrollParent::Mode::kFollow, 0, 0, 80, 60}, *source);
+  layer->ApplyScrollProjection();
+  XCTAssertEqual([root hitTest:inside withEvent:nil], scroller);
+  XCTAssertEqual([root hitTest:CGPointMake(10, 75) withEvent:nil], root);
+
+  UIButton* control = [[UIButton alloc] initWithFrame:CGRectMake(0, 0, 32, 32)];
+  [projected addSubview:control];
+  XCTAssertEqual([root hitTest:inside withEvent:nil], control);
+  [control removeFromSuperview];
+  layer->ClearScrollParents();
+  layer->ApplyScrollProjection();
+  XCTAssertEqual([root hitTest:inside withEvent:nil], projected);
+}
+#endif  // LYNX_ENABLE_WEB_POSITIONING
+
 - (void)testPlatformRendererDarwinInsertsChildRelativeToNativeSibling {
   lynx::tasm::PlatformRendererContextDarwin context(nil);
   auto parent = fml::MakeRefCounted<lynx::tasm::PlatformRendererDarwin>(

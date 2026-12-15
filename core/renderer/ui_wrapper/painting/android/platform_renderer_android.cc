@@ -42,12 +42,9 @@ PlatformRendererAndroid::PlatformRendererAndroid(
     const base::String& tag_name, const fml::RefPtr<PropBundle>& init_data,
     const PlatformRendererInitConfig& init_config,
     PlatformRendererContext::PreparationScheduler::TaskRef preparation)
-    : PlatformRendererImpl(id, type, tag_name),
+    : PlatformRendererImpl(id, type, tag_name, init_config),
       context_(context),
       preparation_(std::move(preparation)) {
-  SetDirectChildOfCompatibleComponent(
-      init_config.is_direct_child_of_compatible_component);
-  SetFragmentParentId(init_config.fragment_parent_id);
   if (ShouldCreatePlatformExtendedRenderer(init_config)) {
     is_platform_extended_renderer_ = true;
   }
@@ -78,6 +75,14 @@ void PlatformRendererAndroid::EnsureAndroidViewCreated() {
   }
 }
 
+void PlatformRendererAndroid::OnApplyScrollProjection(
+    const ScrollProjection& projection) {
+  if constexpr (!kSupportsWebPositioning) return;
+  if (context_ && !context_->IsDestroyed()) {
+    context_->ApplyScrollProjection(GetId(), projection);
+  }
+}
+
 void PlatformRendererAndroid::OnUpdateDisplayList(DisplayList display_list) {
   if (!context_ || context_->IsDestroyed()) {
     return;
@@ -89,6 +94,12 @@ void PlatformRendererAndroid::OnUpdateDisplayList(DisplayList display_list) {
         display_list_.GetContentItemsData());
     if (items != nullptr && items->type == DisplayListOpType::kBegin &&
         context_ != nullptr) {
+      const auto& begin = items->payload.begin;
+      if (kSupportsWebPositioning && begin.is_scroll_container) {
+        context_->UpdateScrollContentSize(GetId(), begin.scroll_content_width,
+                                          begin.scroll_content_height,
+                                          begin.split_scroll_clip);
+      }
       const float frame[4] = {items->payload.begin.x, items->payload.begin.y,
                               items->payload.begin.w, items->payload.begin.h};
       context_->UpdatePlatformRendererFrame(

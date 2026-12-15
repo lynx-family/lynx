@@ -5,6 +5,7 @@
 package com.lynx.tasm.behavior.ui.scroll;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -16,9 +17,11 @@ import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Rect;
 import android.view.View;
 import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+import com.lynx.BuildConfig;
 import com.lynx.tasm.behavior.StyleConstants;
 import com.lynx.tasm.behavior.render.IRendererHost;
 import com.lynx.tasm.behavior.render.PlatformRendererContext;
@@ -27,6 +30,7 @@ import com.lynx.tasm.behavior.ui.utils.BackgroundDrawable;
 import com.lynx.tasm.behavior.ui.utils.BorderRadius;
 import com.lynx.tasm.behavior.ui.utils.PlatformLength;
 import com.lynx.testing.base.TestingUtils;
+import org.junit.Assume;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
@@ -75,6 +79,17 @@ public class AndroidScrollViewFragmentLayerTest {
   }
 
   @Test
+  public void webScrollClipsTheViewportWithoutClippingEachChildToItsFrame() {
+    Assume.assumeTrue(BuildConfig.enable_web_positioning);
+    TestAndroidScrollView port =
+        new TestAndroidScrollView(ApplicationProvider.getApplicationContext());
+    for (boolean split : new boolean[] {false, true, false}) {
+      port.setRendererContentSize(VIEWPORT_SIZE, VIEWPORT_SIZE * 2, split);
+      assertFalse(port.getLinearLayout().getClipChildren());
+    }
+  }
+
+  @Test
   public void layoutIgnoresRendererHostWithoutRenderer() {
     Context context = ApplicationProvider.getApplicationContext();
     TestAndroidScrollView scrollView = new TestAndroidScrollView(context);
@@ -103,6 +118,38 @@ public class AndroidScrollViewFragmentLayerTest {
     }
     scrollView.setBackground(background);
 
+    Bitmap bitmap = drawRendererContent(scrollView);
+    assertEquals("FLR content inside the rounded viewport should be visible", Color.RED,
+        bitmap.getPixel(VIEWPORT_SIZE / 2, VIEWPORT_SIZE / 2));
+    assertEquals("FLR content should be clipped at rounded corners", Color.TRANSPARENT,
+        bitmap.getPixel(0, 0));
+    assertEquals("FLR content should not overflow the horizontal scroll viewport",
+        Color.TRANSPARENT, bitmap.getPixel(VIEWPORT_SIZE + 10, VIEWPORT_SIZE / 2));
+    bitmap.recycle();
+  }
+
+  @Test
+  public void rectangularViewportStaysAtThePaddingEdgeDuringVerticalScroll() {
+    Assume.assumeTrue(BuildConfig.enable_web_positioning);
+    TestAndroidScrollView port =
+        new TestAndroidScrollView(ApplicationProvider.getApplicationContext());
+    port.setRendererContentSize(VIEWPORT_SIZE, VIEWPORT_SIZE * 2, false);
+    port.layout(0, 0, VIEWPORT_SIZE, VIEWPORT_SIZE);
+    port.getHScrollView().layout(0, 0, VIEWPORT_SIZE, VIEWPORT_SIZE * 2);
+    port.scrollTo(0, 20);
+    assertEquals(20, port.getScrollY());
+    port.setClipBounds(new Rect(4, 2, 96, 60));
+
+    Bitmap bitmap = drawRendererContent(port);
+    assertEquals(Color.TRANSPARENT, bitmap.getPixel(4, 21));
+    assertEquals(Color.RED, bitmap.getPixel(4, 22));
+    assertEquals(Color.RED, bitmap.getPixel(95, 79));
+    assertEquals(Color.TRANSPARENT, bitmap.getPixel(96, 79));
+    assertEquals(Color.TRANSPARENT, bitmap.getPixel(95, 80));
+    bitmap.recycle();
+  }
+
+  private Bitmap drawRendererContent(TestAndroidScrollView scrollView) {
     Renderer renderer = mock(Renderer.class);
     doCallRealMethod().when(renderer).afterDispatchDraw(any(Canvas.class), anyInt());
     doAnswer(invocation -> {
@@ -122,13 +169,7 @@ public class AndroidScrollViewFragmentLayerTest {
 
     assertEquals("The viewport clip should be restored after drawing", saveCount,
         bitmapCanvas.getSaveCount());
-    assertEquals("FLR content inside the rounded viewport should be visible", Color.RED,
-        bitmap.getPixel(VIEWPORT_SIZE / 2, VIEWPORT_SIZE / 2));
-    assertEquals("FLR content should be clipped at rounded corners", Color.TRANSPARENT,
-        bitmap.getPixel(0, 0));
-    assertEquals("FLR content should not overflow the horizontal scroll viewport",
-        Color.TRANSPARENT, bitmap.getPixel(VIEWPORT_SIZE + 10, VIEWPORT_SIZE / 2));
-    bitmap.recycle();
+    return bitmap;
   }
 
   private static BorderRadius.Corner createBorderRadiusCorner(float radius) {

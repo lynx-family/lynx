@@ -8229,6 +8229,172 @@ TEST_P(FiberElementTest, ConvertPointAppliesPlatformStickyTranslation) {
   EXPECT_FLOAT_EQ(reset->Y(), 175.f);
 }
 
+TEST_P(FiberElementTest,
+       LayoutInElementTransformChangesAbsoluteContainingBlock) {
+  manager->page_options_.SetEmbeddedMode(EmbeddedMode::LAYOUT_IN_ELEMENT);
+  manager->layout_configs_.SetQuirksMode(base::Version(4, 0));
+  auto page = manager->CreateFiberPage("page", 11);
+  auto parent = manager->CreateFiberView();
+  parent->SetStyle(kPropertyIDPosition, lepus::Value("static"));
+  parent->SetStyle(kPropertyIDLeft, lepus::Value("30px"));
+  parent->SetStyle(kPropertyIDWidth, lepus::Value("200px"));
+  parent->SetStyle(kPropertyIDHeight, lepus::Value("120px"));
+  auto child = manager->CreateFiberView();
+  child->SetStyle(kPropertyIDPosition, lepus::Value("absolute"));
+  child->SetStyle(kPropertyIDLeft, lepus::Value("10%"));
+  child->SetStyle(kPropertyIDTop, lepus::Value("0px"));
+  child->SetStyle(kPropertyIDWidth, lepus::Value("50%"));
+  child->SetStyle(kPropertyIDHeight, lepus::Value("10px"));
+  page->InsertNode(parent);
+  parent->InsertNode(child);
+  page->FlushActionsAsRoot();
+  manager->UpdateViewport(400, SLMeasureModeDefinite, 300,
+                          SLMeasureModeDefinite, false);
+  auto layout = [&]() {
+    page->FlushActionsAsRoot();
+    page->Layout(std::make_shared<PipelineOptions>());
+    EXPECT_TRUE(parent->slnode()->IsStatic());
+    EXPECT_FLOAT_EQ(parent->left(), 0.f);
+  };
+  layout();
+  EXPECT_EQ(child->slnode()->ContainingBlockEstablisher(), page->slnode());
+  EXPECT_FLOAT_EQ(child->left(), 40.f);
+  EXPECT_FLOAT_EQ(child->width(), 200.f);
+
+  // An identity transform still establishes a containing block.
+  parent->SetStyle(kPropertyIDTransform, lepus::Value("translateX(0px)"));
+  layout();
+  EXPECT_EQ(child->slnode()->ContainingBlockEstablisher(), parent->slnode());
+  EXPECT_FLOAT_EQ(child->left(), 20.f);
+  EXPECT_FLOAT_EQ(child->width(), 100.f);
+
+  parent->SetStyle(kPropertyIDTransform, lepus::Value("none"));
+  layout();
+  EXPECT_EQ(child->slnode()->ContainingBlockEstablisher(), page->slnode());
+  EXPECT_FLOAT_EQ(child->left(), 40.f);
+  EXPECT_FLOAT_EQ(child->width(), 200.f);
+}
+
+TEST_P(FiberElementTest, LayoutInElementAnimatedTransformContainingBlock) {
+  manager->page_options_.SetEmbeddedMode(EmbeddedMode::LAYOUT_IN_ELEMENT);
+  manager->layout_configs_.SetQuirksMode(base::Version(4, 0));
+  auto page = manager->CreateFiberPage("page", 11);
+  auto parent = manager->CreateFiberView();
+  parent->SetStyle(kPropertyIDPosition, lepus::Value("static"));
+  parent->SetStyle(kPropertyIDBackgroundColor, lepus::Value("red"));
+  auto child = manager->CreateFiberView();
+  child->SetStyle(kPropertyIDPosition, lepus::Value("absolute"));
+  page->InsertNode(parent);
+  parent->InsertNode(child);
+  page->FlushActionsAsRoot();
+  page->Layout(std::make_shared<PipelineOptions>());
+  ASSERT_TRUE(parent->HasPaintingNode());
+  EXPECT_EQ(child->slnode()->ContainingBlockEstablisher(), page->slnode());
+
+  auto sample = [&](const char* transform, bool needs_layout) {
+    SCOPED_TRACE(transform);
+    manager->need_layout_ = false;
+    parent->final_animator_map_->emplace_or_assign(
+        kPropertyIDTransform,
+        parseTransformStringValue(lepus::Value(transform), CSSParserConfigs{}));
+    EXPECT_EQ(std::get<0>(parent->FlushAnimatedStyle()), needs_layout);
+    EXPECT_EQ(manager->need_layout_, needs_layout);
+    EXPECT_EQ(parent->slnode()->IsDirty(), needs_layout);
+    if (needs_layout) {
+      page->Layout(std::make_shared<PipelineOptions>());
+    }
+  };
+  sample("scale(1)", true);
+  EXPECT_EQ(child->slnode()->ContainingBlockEstablisher(), parent->slnode());
+  sample("scale(2)", false);
+  sample("none", true);
+  EXPECT_EQ(child->slnode()->ContainingBlockEstablisher(), page->slnode());
+}
+
+TEST_P(FiberElementTest,
+       AnimatedTransformWithoutLayoutInElementStaysRenderOnly) {
+  manager->page_options_.SetEmbeddedMode(EmbeddedMode::UNSET);
+  auto page = manager->CreateFiberPage("page", 11);
+  auto parent = manager->CreateFiberView();
+  parent->SetStyle(kPropertyIDPosition, lepus::Value("static"));
+  parent->SetStyle(kPropertyIDBackgroundColor, lepus::Value("red"));
+  page->InsertNode(parent);
+  page->FlushActionsAsRoot();
+  ASSERT_TRUE(parent->HasPaintingNode());
+  manager->need_layout_ = false;
+  parent->final_animator_map_->emplace_or_assign(
+      kPropertyIDTransform,
+      parseTransformStringValue(lepus::Value("scale(1)"), CSSParserConfigs{}));
+  EXPECT_FALSE(std::get<0>(parent->FlushAnimatedStyle()));
+  EXPECT_FALSE(manager->need_layout_);
+  EXPECT_EQ(parent->slnode(), nullptr);
+}
+
+TEST_P(FiberElementTest, LayoutInElementAbsoluteContainingBlockEffects) {
+  manager->page_options_.SetEmbeddedMode(EmbeddedMode::LAYOUT_IN_ELEMENT);
+  manager->enable_new_styling_pipeline_ = true;
+  manager->config_->SetEnableFixedNew(true);
+  manager->layout_configs_.enable_fixed_new_ = true;
+  manager->layout_configs_.SetQuirksMode(base::Version(4, 0));
+  auto page = manager->CreateFiberPage("page", 11);
+  auto parent = manager->CreateFiberView();
+  parent->SetStyle(kPropertyIDPosition, lepus::Value("static"));
+  parent->SetStyle(kPropertyIDWidth, lepus::Value("200px"));
+  parent->SetStyle(kPropertyIDHeight, lepus::Value("120px"));
+  parent->SetStyle(kPropertyIDFilter, lepus::Value("blur(2px)"));
+  auto inner = manager->CreateFiberView();
+  inner->SetStyle(kPropertyIDPosition, lepus::Value("static"));
+  inner->SetStyle(kPropertyIDWidth, lepus::Value("80px"));
+  auto child = manager->CreateFiberView();
+  child->SetStyle(kPropertyIDPosition, lepus::Value("absolute"));
+  child->SetStyle(kPropertyIDLeft, lepus::Value("0px"));
+  child->SetStyle(kPropertyIDTop, lepus::Value("0px"));
+  child->SetStyle(kPropertyIDWidth, lepus::Value("50%"));
+  child->SetStyle(kPropertyIDHeight, lepus::Value("10px"));
+  auto fixed = manager->CreateFiberView();
+  fixed->SetStyle(kPropertyIDPosition, lepus::Value("fixed"));
+  fixed->SetStyle(kPropertyIDRight, lepus::Value("10px"));
+  fixed->SetStyle(kPropertyIDWidth, lepus::Value("40px"));
+  fixed->SetStyle(kPropertyIDHeight, lepus::Value("10px"));
+  page->InsertNode(parent);
+  parent->InsertNode(inner);
+  inner->InsertNode(child);
+  inner->InsertNode(fixed);
+  page->FlushActionsAsRoot();
+  manager->UpdateViewport(400, SLMeasureModeDefinite, 300,
+                          SLMeasureModeDefinite, false);
+  auto check_layout = [&](starlight::LayoutObject* owner, float width) {
+    page->FlushActionsAsRoot();
+    page->Layout(std::make_shared<PipelineOptions>());
+    EXPECT_EQ(child->slnode()->ContainingBlockEstablisher(), owner);
+    EXPECT_FLOAT_EQ(child->width(), width);
+    EXPECT_EQ(fixed->slnode()->ContainingBlockEstablisher(), page->slnode());
+    EXPECT_FLOAT_EQ(fixed->left(), 350.f);
+  };
+  check_layout(parent->slnode(), 100.f);
+  inner->SetStyle(kPropertyIDTransform, lepus::Value("scale(1)"));
+  check_layout(inner->slnode(), 40.f);
+  inner->SetStyle(kPropertyIDTransform, lepus::Value("none"));
+  check_layout(parent->slnode(), 100.f);
+  parent->SetStyle(kPropertyIDFilter, lepus::Value("none"));
+  check_layout(page->slnode(), 200.f);
+  parent->SetStyle(kPropertyIDPerspective, lepus::Value("500px"));
+  check_layout(parent->slnode(), 100.f);
+  parent->SetStyle(kPropertyIDDisplay, lepus::Value("contents"));
+  check_layout(page->slnode(), 200.f);
+  parent->SetStyle(kPropertyIDDisplay, lepus::Value("flex"));
+  check_layout(parent->slnode(), 100.f);
+  parent->SetStyle(kPropertyIDPerspective, lepus::Value("none"));
+  check_layout(page->slnode(), 200.f);
+  parent->SetStyle(kPropertyIDPerspective, lepus::Value("500px"));
+  parent->SetStyle(kPropertyIDTransform, lepus::Value("scale(1)"));
+  check_layout(parent->slnode(), 100.f);
+  parent->SetStyle(kPropertyIDPerspective, lepus::Value());
+  check_layout(parent->slnode(), 100.f);
+  parent->SetStyle(kPropertyIDTransform, lepus::Value());
+  check_layout(page->slnode(), 200.f);
+}
+
 TEST_P(FiberElementTest, LayoutInElementFixedUsesPageBounds) {
   manager->page_options_.SetEmbeddedMode(EmbeddedMode::LAYOUT_IN_ELEMENT);
   manager->config_->SetEnableFixedNew(true);

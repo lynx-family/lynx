@@ -35,6 +35,7 @@ class ScrollElement : public Element {
   const StyleMap* PeekCommittedStylesFromAttributes() const override;
 
  protected:
+  void OnLayoutObjectCreated() override;
   void OnNodeAdded(Element* child) override;
   void ResetAttribute(const base::String& key) override;
   void CacheCommittedStyleFromAttributes(CSSPropertyID id,

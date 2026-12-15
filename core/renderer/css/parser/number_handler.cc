@@ -21,6 +21,12 @@ bool HandleInternal(CSSPropertyID key, const lepus::Value& input,
     num = input.Number();
   } else if (input.IsString()) {
     const auto& str = input.StdString();
+    if (key == kPropertyIDZIndex && configs.enable_web_positioning &&
+        str == "auto") {
+      // Keep the declaration through the cascade so it can override a number.
+      output.emplace_or_assign(key, input, CSSValuePattern::STRING);
+      return true;
+    }
     if (str == "infinite") {
       num = 10E8;
     } else {

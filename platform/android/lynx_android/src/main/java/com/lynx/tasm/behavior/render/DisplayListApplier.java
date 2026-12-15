@@ -22,6 +22,7 @@ import android.text.Layout;
 import android.text.Spanned;
 import android.view.View;
 import androidx.annotation.NonNull;
+import com.lynx.BuildConfig;
 import com.lynx.tasm.base.LLog;
 import com.lynx.tasm.behavior.StyleConstants;
 import com.lynx.tasm.behavior.shadow.text.TextMeasurer;
@@ -72,6 +73,7 @@ public class DisplayListApplier implements Drawable.Callback {
   static final int BEGIN_Y_OFFSET = 16;
   static final int BEGIN_W_OFFSET = 20;
   static final int BEGIN_H_OFFSET = 24;
+  static final int BEGIN_SPLIT_SCROLL_CLIP_OFFSET = 47;
   static final int FILL_COLOR_OFFSET = 4;
   static final int FILL_CLIP_INDEX_OFFSET = 8;
   static final int DRAW_VIEW_ID_OFFSET = 4;
@@ -157,6 +159,11 @@ public class DisplayListApplier implements Drawable.Callback {
   private int mItemIndex;
   private int mFragmentDepth;
   private RectF mRootShadowBounds;
+  private ScrollClip mDecorationScrollClip;
+
+  void setDecorationScrollClip(ScrollClip clip) {
+    mDecorationScrollClip = clip;
+  }
 
   private WeakReference<IRendererHost> mHostLayer;
 
@@ -193,6 +200,12 @@ public class DisplayListApplier implements Drawable.Callback {
     if (remainingSaveCount != 0) {
       canvas.restoreToCount(remainingSaveCount);
     }
+  }
+
+  boolean rootSplitsScrollClip() {
+    return BuildConfig.enable_web_positioning && mItemsBuffer != null
+        && mItemsBuffer.capacity() >= DISPLAY_LIST_ITEM_SIZE && getIntAt(TYPE_OFFSET) == OP_BEGIN
+        && mItemsBuffer.get(BEGIN_SPLIT_SCROLL_CLIP_OFFSET) != 0;
   }
 
   void includeRootShadowBounds(RectF bounds) {
@@ -609,6 +622,7 @@ public class DisplayListApplier implements Drawable.Callback {
 
     int currentItemIndex = mItemIndex;
     int viewportFragmentDepth = mFragmentDepth;
+    int decorationSaveCount = 0;
 
     while (currentItemIndex < itemsCount) {
       int itemByteOffset = currentItemIndex * DISPLAY_LIST_ITEM_SIZE;
@@ -621,11 +635,22 @@ public class DisplayListApplier implements Drawable.Callback {
           float y = isRoot ? .0f : getFloatAt(itemByteOffset + BEGIN_Y_OFFSET);
           canvas.save();
           canvas.translate(x, y);
+          if (BuildConfig.enable_web_positioning && isRoot && mDecorationScrollClip != null) {
+            // In a split context every child has its own scroll binding.
+            // Clip the host decorations up to the first native child.
+            decorationSaveCount = canvas.save();
+            mDecorationScrollClip.clipCanvas(canvas, getHostLayer());
+          }
           mFragmentDepth++;
           break;
         }
 
         case OP_END: {
+          if (BuildConfig.enable_web_positioning && decorationSaveCount != 0
+              && mFragmentDepth == 1) {
+            canvas.restoreToCount(decorationSaveCount);
+            decorationSaveCount = 0;
+          }
           if (viewportSaveCount != 0 && mFragmentDepth == viewportFragmentDepth) {
             // The host saved its viewport inside this fragment. Restore that
             // clip before End restores the fragment's own Canvas state.
@@ -660,6 +685,10 @@ public class DisplayListApplier implements Drawable.Callback {
         }
 
         case OP_DRAW_VIEW: {
+          if (BuildConfig.enable_web_positioning && decorationSaveCount != 0) {
+            canvas.restoreToCount(decorationSaveCount);
+            decorationSaveCount = 0;
+          }
           if (stopInDrawView) {
             mItemIndex = currentItemIndex + 1;
             return viewportSaveCount;

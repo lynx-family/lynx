@@ -22,6 +22,8 @@ config("lynx_public_config") {
     "../third_party",
   ]
 
+  defines += web_positioning_defines
+
   if (!lynx_export_symbols) {
     defines += [ "LYNX_NO_EXPORT" ]
   }

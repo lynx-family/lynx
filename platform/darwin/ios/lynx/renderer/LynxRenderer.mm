@@ -12,6 +12,7 @@
 #import <UIKit/UIView.h>
 
 #import "LynxFilterUtil.h"
+#include "core/renderer/ui_wrapper/painting/ios/platform_renderer_darwin.h"
 
 namespace {
 
@@ -35,6 +36,7 @@ void UseTopLeftAnchorAtLayoutOrigin(UIView* view, CGPoint layout_origin) {
   lynx::tasm::DisplayList* list_;
 
   CGRect layout_frame_;
+  CGPoint scroll_offset_;
   int32_t sign_;
   lynx::fml::WeakPtr<lynx::tasm::PlatformRenderer> platform_renderer_;
 }
@@ -62,10 +64,44 @@ void UseTopLeftAnchorAtLayoutOrigin(UIView* view, CGPoint layout_origin) {
   }
 }
 
+- (BOOL)hasScrollProjection {
+  if constexpr (!lynx::kSupportsWebPositioning) return NO;
+  if (!CGPointEqualToPoint(scroll_offset_, CGPointZero)) return YES;
+  // Even at offset zero, a later scroll needs the current layout origin.
+  auto* renderer = platform_renderer_.get();
+  return renderer && renderer->GetPlatformState()->scroll_projection;
+}
+
+- (UIView*)projectedScrollView {
+  if constexpr (!lynx::kSupportsWebPositioning) return nil;
+  using lynx::tasm::PlatformRendererDarwin;
+  auto* renderer = static_cast<PlatformRendererDarwin*>(platform_renderer_.get());
+  if (!renderer || !renderer->GetPlatformState()->scroll_projection) return nil;
+  auto* source = static_cast<PlatformRendererDarwin*>(renderer->GetProjectedScrollParent());
+  return source ? source->GetUIView() : nil;
+}
+
 - (void)publishScrollOffset:(CGPoint)offset {
+  if (lynx::kSupportsWebPositioning && _usesWebPositioning && _host.layer.mask) {
+    [_applier updateScrollClipOrigin:offset];
+  }
   if (auto* renderer = platform_renderer_.get()) {
     renderer->UpdateScrollOffset(offset.x, offset.y);
   }
+}
+
+- (void)applyScrollProjection:(const lynx::tasm::ScrollProjection&)projection {
+  if constexpr (!lynx::kSupportsWebPositioning) return;
+  CALayer* layer = _host.layer;
+  if (layer == nil) return;
+  scroll_offset_ = CGPointMake(projection.offset[0], projection.offset[1]);
+  // Keep the layout frame and CSS transform independent of scrolling. A
+  // parent DrawView can republish the unscrolled origin at any time.
+  CGPoint origin = layout_frame_.origin;
+  layer.position =
+      CGPointMake(origin.x + scroll_offset_.x + layer.anchorPoint.x * layer.bounds.size.width,
+                  origin.y + scroll_offset_.y + layer.anchorPoint.y * layer.bounds.size.height);
+  [_applier updateScrollClip:projection];
 }
 
 - (void)publishStickyOffset:(CGPoint)offset {
@@ -172,6 +208,10 @@ void UseTopLeftAnchorAtLayoutOrigin(UIView* view, CGPoint layout_origin) {
 
   CALayer* layer = _host.layer;
   layout_frame_.origin = offset;
+  if constexpr (lynx::kSupportsWebPositioning) {
+    offset.x += scroll_offset_.x;
+    offset.y += scroll_offset_.y;
+  }
   CGRect layoutFrame;
   if (CATransform3DIsIdentity(layer.transform)) {
     layoutFrame = _host.frame;
@@ -194,6 +234,7 @@ void UseTopLeftAnchorAtLayoutOrigin(UIView* view, CGPoint layout_origin) {
     layer.position = offset;
   }
 
+  layoutFrame.origin = layout_frame_.origin;
   [self updateRendererLayoutFrame:layoutFrame];
   [self syncHostDecorationLayers];
 }
@@ -282,6 +323,10 @@ void UseTopLeftAnchorAtLayoutOrigin(UIView* view, CGPoint layout_origin) {
   transform.m43 = m[14];  // m23 (translate Z)
   transform.m44 = m[15];  // m33
 
+  CGRect frame = layout_frame_;
+  if constexpr (lynx::kSupportsWebPositioning) {
+    frame = CGRectOffset(frame, scroll_offset_.x, scroll_offset_.y);
+  }
   CALayer* layer = _host.layer;
   if (CATransform3DIsIdentity(transform)) {
     // Restore ordinary UIKit geometry when a transform is removed. Keeping
@@ -289,13 +334,13 @@ void UseTopLeftAnchorAtLayoutOrigin(UIView* view, CGPoint layout_origin) {
     // page by half of its size.
     layer.transform = transform;
     layer.anchorPoint = CGPointMake(0.5f, 0.5f);
-    [_host setFrame:layout_frame_];
+    [_host setFrame:frame];
     return;
   }
 
   // FLR matrices already contain transform-origin. Restore the last renderer
   // layout origin instead of deriving it from transformed UIView geometry.
-  UseTopLeftAnchorAtLayoutOrigin(_host, layout_frame_.origin);
+  UseTopLeftAnchorAtLayoutOrigin(_host, frame.origin);
   layer.transform = transform;
 }
 

@@ -795,7 +795,10 @@ class ElementManager : public LayoutScheduler::LayoutSchedulerImpl {
   }
 
   virtual bool IsDomTreeEnabled() { return dom_tree_enabled_; }
-  bool GetEnableZIndex() { return config_ && config_->GetEnableZIndex(); }
+  bool GetEnableZIndex() {
+    return layout_configs_.UsesWebPositioning() ||
+           (config_ && config_->GetEnableZIndex());
+  }
   bool EnablePropertyBasedSimpleStyle() const {
     return enable_property_based_simple_style_;
   }
@@ -869,7 +872,8 @@ class ElementManager : public LayoutScheduler::LayoutSchedulerImpl {
   }
 
   bool GetEnableFixedNew() const {
-    return config_ && config_->GetEnableFixedNew();
+    return layout_configs_.UsesWebPositioning() ||
+           (config_ && config_->GetEnableFixedNew());
   }
 
   bool GetEnableUnifyFixedBehavior() {

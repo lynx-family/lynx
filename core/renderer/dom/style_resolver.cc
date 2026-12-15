@@ -1735,6 +1735,8 @@ void StyleResolver::InitializeStyleShell(
   TRACE_EVENT(LYNX_TRACE_CATEGORY, STYLE_RESOLVER_INITIALIZE_STYLE_SHELL);
   auto* element_manager = manager();
   const auto& env_config = element_manager->GetLynxEnvConfig();
+  shell_style.GetLayoutComputedStyle()->InitializePosition(
+      element_manager->GetLayoutConfigs());
   shell_style.SetEnableZIndex(element_manager->GetEnableZIndex());
   shell_style.SetScreenWidth(env_config.ScreenWidth());
   shell_style.SetViewportHeight(env_config.ViewportHeight());
