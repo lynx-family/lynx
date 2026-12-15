@@ -570,7 +570,7 @@ jobs:
 
   ios-sdk-publish:
     timeout-minutes: 60
-    runs-on: macos-14
+    runs-on: macos-15
     needs: get-version
     env:
       REPO_LYNX_ARTIFACTS_S3_AK: ${{ secrets.REPO_LYNX_ARTIFACTS_S3_AK }}
