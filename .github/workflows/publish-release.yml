@@ -592,8 +592,6 @@ jobs:
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.13'
-      - name: Install Ruby runtime dependencies
-        run: brew install openssl@3 readline libyaml gmp
       - name: Set up Ruby
         uses: ruby/setup-ruby@95ef2b042f9d7a56d8268cba8559e2842e2ad01b # v1
         with:
@@ -602,11 +600,6 @@ jobs:
         uses: ./lynx/.github/actions/common-deps
         with:
           cache-backend: github
-      - name: Install CocoaPods dependencies
-        working-directory: lynx
-        run: |-
-          bundle config set path .bundle
-          SDKROOT="$(xcrun --sdk macosx --show-sdk-path)" bundle install
       - name: Create Specs repo GitHub App token
         id: specs_app_token
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3
