@@ -277,10 +277,20 @@ export interface StandardProps extends LynxEventProps {
   'accessibility-exclusive-focus'?: boolean;
 
   /**
-   * Used to specify the accessibility identifier of a UIView in iOS, which is only required when accessing the platform accessibility framework.
+   * iOS-only alias for `accessibility-id`. Sets `UIView.accessibilityIdentifier`.
    * @iOS 2.14
    */
   'ios-platform-accessibility-id'?: string;
+
+  /**
+   * Identifies an element in native UI tests without changing its spoken label or accessibility order.
+   * Sets the accessibility node's resource-id on Android, `UIView.accessibilityIdentifier` on iOS,
+   * and the ArkUI component ID used by `ON.id()` on Harmony. Use an ID unique within the window.
+   * @Android 4.6
+   * @iOS 4.6
+   * @Harmony 4.6
+   */
+  'accessibility-id'?: string;
 
   /**
    * Direction used to start pan gesture interception. 0 means horizontal, and 1 means vertical.

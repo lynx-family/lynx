@@ -24,6 +24,7 @@ import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityNodeProvider;
 import androidx.annotation.NonNull;
 import androidx.core.view.ViewCompat;
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat;
 import com.lynx.tasm.base.LLog;
 import com.lynx.tasm.behavior.LynxUIOwner;
 import com.lynx.tasm.behavior.event.EventTarget;
@@ -77,6 +78,10 @@ public class LynxAccessibilityNodeProvider extends AccessibilityNodeProvider {
       info = AccessibilityNodeInfo.obtain(mHostView);
       findAllAccessibilityNodeOfLynx();
       mHostView.onInitializeAccessibilityNodeInfo(info);
+      if (mHost.getPlatformAccessibilityId() != null) {
+        AccessibilityNodeInfoCompat.wrap(info).setViewIdResourceName(
+            mHost.getPlatformAccessibilityId());
+      }
       for (int i = 0; i < mChildren.size(); i++) {
         info.addChild(mHostView, i);
       }
@@ -100,6 +105,10 @@ public class LynxAccessibilityNodeProvider extends AccessibilityNodeProvider {
         String label = getAccessibilityLabelWithChild(lynxNode.mUI);
         info.setContentDescription(label);
         info.setText(label);
+        String id = lynxNode.mUI.getPlatformAccessibilityId();
+        if (id != null || mHost.getPlatformAccessibilityId() != null) {
+          AccessibilityNodeInfoCompat.wrap(info).setViewIdResourceName(id);
+        }
         info.setScrollable(lynxNode.mUI.isScrollable());
         info.setLongClickable(lynxNode.mUI.isLongClickable());
         info.setFocusable(lynxNode.mUI.isFocusable());

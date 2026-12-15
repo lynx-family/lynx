@@ -1833,6 +1833,7 @@ LYNX_PROPS_GROUP_DECLARE(
     LYNX_PROP_DECLARE("name", setName, NSString*),
     LYNX_PROP_DECLARE("idSelector", setIdSelector, NSString*),
     LYNX_PROP_DECLARE("accessibility-label", setAccessibilityLabel, NSString*),
+    LYNX_PROP_DECLARE("accessibility-id", setPlatformAccessibilityId, NSString*),
     LYNX_PROP_DECLARE("accessibility-traits", setAccessibilityTraits, NSString*),
     LYNX_PROP_DECLARE("accessibility-element", setAccessibilityElement, BOOL),
     LYNX_PROP_DECLARE("accessibility-value", setAccessibilityValue, NSString*),

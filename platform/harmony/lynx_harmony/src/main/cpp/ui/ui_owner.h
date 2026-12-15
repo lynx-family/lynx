@@ -101,6 +101,7 @@ class UIOwner {
   int32_t GetTagInfo(const std::string& tag) const;
   UIBase* FindUIBySign(int sign) const;
   UIBase* FindUIByIdSelector(const std::string& id_selector) const;
+  void TrackPlatformAccessibilityId(int sign, bool has_id);
   UIBase* FindLynxUIByComponentId(const std::string& component_id);
   // SelectQuery
   void InvokeUIMethod(int32_t id, const std::string& method,
@@ -285,6 +286,7 @@ class UIOwner {
   static napi_value Constructor(napi_env env, napi_callback_info info);
   static napi_value AttachPageRoot(napi_env env, napi_callback_info info);
   static napi_value GetId(napi_env, napi_callback_info info);
+  static napi_value ResolveComponentId(napi_env, napi_callback_info info);
   static napi_value Destroy(napi_env, napi_callback_info info);
   static napi_value RequestLayout(napi_env env, napi_callback_info info);
   static napi_value CanConsumeTouchEvent(napi_env env, napi_callback_info info);
@@ -323,6 +325,7 @@ class UIOwner {
   int GetJSNodeType(int sign, const std::string& tag) const;
   static constexpr int32_t kInvalidKeyboardAvoidingSign = -2;
   std::unordered_map<int32_t, std::shared_ptr<UIBase>> ui_holder_;
+  std::unordered_set<int32_t> platform_accessibility_id_nodes_;
   std::unordered_set<int32_t> accessibility_exclusive_;
   std::unordered_map<std::string, int32_t> component_map_;
   std::unordered_map<int32_t, std::weak_ptr<UIBase>> layout_changed_nodes_;

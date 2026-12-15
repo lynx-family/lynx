@@ -105,6 +105,9 @@ let a;
   <view ios-platform-accessibility-id="test-id" />;
   assertType<string | undefined>(a as IntrinsicElements['view']['ios-platform-accessibility-id']);
 
+  <view id="submit" accessibility-id="log-in-button" accessibility-label="Log in" />;
+  expectTypeOf<IntrinsicElements['view']['accessibility-id']>().toEqualTypeOf<string | undefined>();
+
   // Pan intercept props
   <view pan-intercept-direction={0} />;
   <view pan-intercept-direction={1} />;
