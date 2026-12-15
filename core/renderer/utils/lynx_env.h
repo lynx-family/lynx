@@ -163,6 +163,7 @@ class LYNX_EXPORT_FOR_DEVTOOL LynxEnv {
     ENABLE_ANIMATION_ROUTING,
     ENABLE_PAUSE_ELEMENT_VSYNC_IN_BACKGROUND,
     ENABLE_UNIFIED_GESTURE_HANDLER,
+    ENABLE_STARLIGHT_PARALLEL_MEASURE,
     // Please add new enum values above
     END_MARK,  // Keep this as the last enum value, and do not use
   };
@@ -345,6 +346,8 @@ class LYNX_EXPORT_FOR_DEVTOOL LynxEnv {
             {Key::ENABLE_FIBER_UPDATE_METADATA, "enable_fiber_update_metadata"},
             {Key::ENABLE_UNIFIED_GESTURE_HANDLER,
              "enable_unified_gesture_handler"},
+            {Key::ENABLE_STARLIGHT_PARALLEL_MEASURE,
+             "enable_starlight_parallel_measure"},
             // NOLINT(harmony-trail-key): Android-only configuration.
             {Key::JS_COVERAGE_PAGE_SAMPLING_BASIS_POINTS,
              "js_coverage_page_sampling_basis_points"},
@@ -499,6 +502,7 @@ class LYNX_EXPORT_FOR_DEVTOOL LynxEnv {
   bool EnableListNewArchitecture();
   bool EnableQuickJsThreadChecker();
   bool EnableLevelOrderTraversing();
+  bool EnableStarlightParallelMeasure();
   bool EnableHarmonyDrawBehind();
   bool EnableHarmonyNewImage();
   bool EnableImageLoadSVG();

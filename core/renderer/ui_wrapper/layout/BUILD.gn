@@ -36,6 +36,8 @@ if (!enable_unittests) {
     ui_wrapper_layout_shared_sources += [
       "harmony/layout_context_harmony.cc",
       "harmony/layout_context_harmony.h",
+      "harmony/parallel_measure_runner.cc",
+      "harmony/parallel_measure_runner.h",
       "harmony/text_layout_harmony.cc",
       "harmony/text_layout_harmony.h",
       "harmony/text_measurer_harmony.cc",
@@ -53,11 +55,16 @@ if (!enable_unittests) {
 
 lynx_core_source_set("layout") {
   sources = ui_wrapper_layout_shared_sources
+  if (is_harmony) {
+    defines = [ "LYNX_STARLIGHT_PARALLEL_MEASURE=1" ]
+  }
 
   deps = [
+    "../../../base",
     "../../../public",
     "../../../value_wrapper:value_wrapper",
     "../../starlight:starlight",
+    "../../utils:renderer_utils",
     "../common:common",
   ]
 }
