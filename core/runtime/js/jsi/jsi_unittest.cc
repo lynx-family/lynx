@@ -401,7 +401,7 @@ TEST_P(JSITest, HostObjectTest) {
   // EXPECT_TRUE(cho.getHostObject<ConstantHostObject>(rt).get() != nullptr);
 
   struct SameRuntimeHostObject : HostObject {
-    explicit SameRuntimeHostObject(Runtime& rt) : rt_(rt){};
+    explicit SameRuntimeHostObject(Runtime& rt) : rt_(rt) {};
 
     Value get(Runtime* rt, const PropNameID& sym) override {
       EXPECT_EQ(rt, &rt_);
@@ -779,6 +779,80 @@ TEST_P(JSITest, ArrayTest) {
         static_cast<int>(
             proxy_arr.getValueAtIndex(rt, static_cast<size_t>(i))->getNumber()),
         i);
+  }
+}
+
+// Regression test: Array::size() must validate the value returned by a
+// user-defined "length" getter (via Proxy or Object.defineProperty).
+// Before the fix, QuickJS used LEPUS_VALUE_GET_INT (a raw bit reinterpret
+// cast) and JSC used static_cast<size_t>(double), both of which produce
+// garbage or undefined behavior for non-integer / negative / NaN / huge
+// values. The fix makes size() return std::nullopt for invalid lengths.
+//
+// Note: V8's IsArray() returns true for Proxy objects, so V8's size()
+// takes the ary->Length() fast path and never invokes the getter. On V8
+// the proxy cases below therefore return the target's length (3), which
+// is also a safe behavior. The test accepts either nullopt (getter was
+// invoked and rejected) or a small valid length (getter was bypassed).
+TEST_P(JSITest, ArraySizeWithMaliciousLengthGetter) {
+  auto make_proxy_with_length = [this](const char* length_expr) {
+    return function(std::string("function () {"
+                                "  var handler = {"
+                                "    get(target, property) {"
+                                "      if (property === 'length') return " +
+                                std::string(length_expr) +
+                                ";"
+                                "      return target[property];"
+                                "    }"
+                                "  };"
+                                "  return new Proxy([1, 2, 3], handler);"
+                                "}"))
+        .call(rt);
+  };
+
+  auto check_malicious_length =
+      [this, &make_proxy_with_length](const char* length_expr) {
+        auto proxy_value = make_proxy_with_length(length_expr);
+        ASSERT_TRUE(proxy_value->isObject());
+        auto proxy_obj = proxy_value->getObject(rt);
+        ASSERT_TRUE(proxy_obj.isArray(rt));
+        auto proxy_arr = proxy_obj.getArray(rt);
+        auto size = proxy_arr.size(rt);
+        if (size.has_value()) {
+          // V8 bypasses the getter for Proxy arrays and returns the target's
+          // length. Any other runtime that invokes the getter must have
+          // rejected the malicious value; a returned value here means the
+          // runtime did not invoke the getter.
+          EXPECT_EQ(size.value(), 3u);
+        }
+        // else: getter was invoked and correctly rejected with nullopt.
+      };
+
+  // Negative length: must not be reinterpreted as a huge size_t.
+  check_malicious_length("-1");
+
+  // Non-integer (double) length.
+  check_malicious_length("1.5");
+
+  // NaN length.
+  check_malicious_length("NaN");
+
+  // Length exceeding uint32_t range.
+  check_malicious_length("4294967296");  // 2^32
+
+  // Non-numeric length (string).
+  check_malicious_length("'not a number'");
+
+  // Sanity check: a valid length returned from a getter still works.
+  {
+    auto proxy_value = make_proxy_with_length("3");
+    ASSERT_TRUE(proxy_value->isObject());
+    auto proxy_obj = proxy_value->getObject(rt);
+    ASSERT_TRUE(proxy_obj.isArray(rt));
+    auto proxy_arr = proxy_obj.getArray(rt);
+    auto size = proxy_arr.size(rt);
+    ASSERT_TRUE(size.has_value());
+    EXPECT_EQ(size.value(), 3u);
   }
 }
 

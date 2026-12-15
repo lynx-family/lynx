@@ -4,6 +4,7 @@
 
 #include "core/runtime/js/jsi/quickjs/quickjs_runtime.h"
 
+#include <cmath>
 #include <cstdint>
 #include <limits>
 #include <random>
@@ -793,8 +794,23 @@ std::optional<size_t> QuickjsRuntime::size(const Array &array) {
   LEPUSValue arr = QuickjsHelper::objectRef(array);
   LEPUSValue jsLength =
       LEPUS_GetPropertyStr(context_->getContext(), arr, "length");
-  size_t l = LEPUS_VALUE_GET_INT(jsLength);
-  return l;
+  // The "length" property may be produced by a getter (Proxy or
+  // Object.defineProperty) and is not guaranteed to be a non-negative
+  // integer. LEPUS_VALUE_GET_INT is a raw bit reinterpret cast, so
+  // reading it without checking the tag would yield garbage for
+  // doubles / NaN / negatives, which then becomes a huge size_t.
+  if (!LEPUS_IsNumber(jsLength)) {
+    return std::nullopt;
+  }
+  // Use ToFloat64 + floor to reject non-integer doubles like 1.5, which
+  // LEPUS_ToInt64 would silently truncate to 1.
+  double dlen = 0;
+  if (LEPUS_ToFloat64(context_->getContext(), &dlen, jsLength) != 0 ||
+      !std::isfinite(dlen) || dlen < 0 ||
+      dlen > static_cast<double>(UINT32_MAX) || std::floor(dlen) != dlen) {
+    return std::nullopt;
+  }
+  return static_cast<size_t>(dlen);
 }
 
 size_t QuickjsRuntime::size(const ArrayBuffer &buffer) {
