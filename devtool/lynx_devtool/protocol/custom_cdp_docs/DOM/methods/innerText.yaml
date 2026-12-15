@@ -10,19 +10,22 @@ returns:
   - name: rawTextValues
     type: array
     description: Raw text child entries collected from the requested text node. Empty when the node is missing, detached, not a text element, or has no raw-text children with text attributes.
-  - name: 'rawTextValues[].nodeId'
-    type: integer
-    description: DevTool node id of the raw-text child.
-  - name: 'rawTextValues[].text'
-    type: string
-    description: Text attribute value from the raw-text child.
+    items:
+      type: object
+      properties:
+        - name: nodeId
+          type: integer
+          description: DevTool node id of the raw-text child.
+        - name: text
+          type: string
+          description: Text attribute value from the raw-text child.
 events: []
 notes:
   - Dispatches through LynxDevToolMediator to InspectorTasmExecutor on the TASM thread.
   - The handler only scans attached elements whose localName is text.
   - For matching text elements, the handler walks direct raw-text children and reads their text attributes.
   - The method does not concatenate text; callers receive one rawTextValues item per raw-text child that contributes text.
-  - If the mediator has no TASM task runner, the current handler does not send an explicit CDP response.
+  - If the mediator has no TASM task runner, the handler returns ServerError.
 examples:
   - title: Read raw text children
     request:

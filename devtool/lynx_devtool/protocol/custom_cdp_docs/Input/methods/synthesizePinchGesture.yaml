@@ -14,6 +14,7 @@ parameters:
     optional: true
     default: 800
     minimum: 1
+    maximum: 2147483647
     description: Rate in logical pixels per second at which the distance between the two pointers changes.
   - name: gestureSourceType
     type: string

@@ -1,0 +1,29 @@
+summary: Reports repaint of the root Lynx layer.
+parameters:
+  - name: layerId
+    ref: LayerTree.LayerId
+  - name: clip
+    type: object
+    properties:
+      - name: x
+        optional: true
+        type:
+          - number
+          - 'null'
+      - name: y
+        optional: true
+        type:
+          - number
+          - 'null'
+      - name: width
+        optional: true
+        type:
+          - number
+          - 'null'
+      - name: height
+        optional: true
+        type:
+          - number
+          - 'null'
+notes:
+  - The clip is empty before the root exists. Coordinates can be null until a platform box model is available.

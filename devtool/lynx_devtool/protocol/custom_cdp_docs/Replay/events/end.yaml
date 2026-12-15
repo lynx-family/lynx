@@ -1,0 +1,4 @@
+summary: Emitted when Replay.end occurs.
+parameters:
+  - name: stream
+    type: string

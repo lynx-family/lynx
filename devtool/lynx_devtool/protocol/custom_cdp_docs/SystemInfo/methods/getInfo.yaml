@@ -1,0 +1,8 @@
+summary: Returns the device model and platform exposed by Lynx.
+returns:
+  - name: modelName
+    type: string
+  - name: platform
+    type: string
+notes:
+  - Lynx returns modelName and platform instead of upstream GPU and command-line information.

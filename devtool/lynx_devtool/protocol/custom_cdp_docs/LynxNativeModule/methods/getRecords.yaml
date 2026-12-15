@@ -4,9 +4,13 @@ returns:
   - name: records
     type: array
     description: Captured records in sequence order, including invocation, callback, and global event records.
+    items:
+      type: object
   - name: latestSequence
     type: number
-    description: Sequence number assigned to the most recently captured record, or zero when history is empty.
+    description:
+      Sequence number assigned to the most recently captured record, or zero when history is
+      empty.
 events: []
 notes:
   - History retains at most 200 records and 4 MiB of serialized record data.

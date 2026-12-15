@@ -21,7 +21,7 @@ returns:
     optional: true
     description: Debug metadata URL of the template bundle that owns the element node. Empty when the owning bundle does not expose debug metadata.
   - name: lazyBundleUrl
-    type: string|null
+    type: [string, 'null']
     optional: true
     description: Lazy bundle URL when the node belongs to a lazy bundle. The field is null for nodes from the main template.
 events: []
@@ -29,7 +29,7 @@ notes:
   - Dispatches through LynxDevToolMediator to InspectorTasmExecutor on the TASM thread.
   - Runtime-generated wrapper nodes can be identified by tag set to wrapper.
   - The response result is an empty object when no element is found for params.nodeId.
-  - If the mediator has no TASM task runner, the current handler does not send an explicit CDP response.
+  - If the mediator has no TASM task runner, the handler returns ServerError.
 examples:
   - title: Read source info for an element node
     request:

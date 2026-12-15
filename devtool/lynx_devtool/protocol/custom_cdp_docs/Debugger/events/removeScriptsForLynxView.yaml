@@ -1,0 +1,5 @@
+summary: Emitted when Debugger.removeScriptsForLynxView occurs.
+parameters:
+  - name: viewId
+    type: integer
+route: engine

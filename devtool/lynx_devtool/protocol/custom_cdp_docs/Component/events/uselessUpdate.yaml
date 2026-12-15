@@ -1,0 +1,5 @@
+summary: Emitted when Component.uselessUpdate occurs.
+parameters: []
+notes:
+  - 'The payload is an open object: native layout updates include componentName and
+    properties; request echoes preserve their supplied fields.'

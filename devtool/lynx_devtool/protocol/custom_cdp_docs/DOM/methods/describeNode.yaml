@@ -1,0 +1,49 @@
+summary: Describes a node, optionally compressed.
+parameters:
+  - name: nodeId
+    type: integer
+    optional: true
+  - name: backendNodeId
+    type: integer
+    optional: true
+  - name: objectId
+    type: string
+    optional: true
+    description: Accepted for compatibility; Lynx resolves nodes by nodeId or backendNodeId only.
+  - name: depth
+    type: integer
+    optional: true
+    default: 1
+    minimum: -2147483648
+    maximum: 2147483647
+  - name: pierce
+    type: boolean
+    optional: true
+returns:
+  - name: node
+    type:
+      - object
+      - string
+    description: The node, or its compressed base64 form when compress is true.
+  - name: compress
+    type: boolean
+    description: Lynx extension. Whether node holds compressed data.
+events: []
+notes:
+  - A node that cannot be found is reported as a server error.
+examples:
+  - title: Describe a node
+    request:
+      id: 1
+      method: DOM.describeNode
+      params:
+        nodeId: 2
+    response:
+      id: 1
+      result:
+        compress: false
+        node:
+          nodeId: 2
+          nodeName: view
+          localName: view
+          nodeType: 1

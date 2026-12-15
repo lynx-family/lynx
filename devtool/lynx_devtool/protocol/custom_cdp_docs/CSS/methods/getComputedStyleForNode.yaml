@@ -1,0 +1,12 @@
+summary: Returns resolved computed styles for a Lynx node.
+parameters:
+  - name: nodeId
+    ref: DOM.NodeId
+returns:
+  - name: computedStyle
+    type: array
+    items:
+      ref: CSS.CSSComputedStyleProperty
+notes:
+  - Lynx does not return the Blink-specific extraFields object required by newer upstream
+    revisions.

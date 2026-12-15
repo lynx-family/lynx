@@ -1,0 +1,2 @@
+summary: Emitted when VM.snapshotCaptured occurs.
+parameters: []

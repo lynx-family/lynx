@@ -1,0 +1,8 @@
+summary: Emitted when Lynx.onVMEvent occurs.
+parameters:
+  - name: event
+    type: string
+  - name: vmType
+    type: string
+  - name: data
+    type: string

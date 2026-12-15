@@ -4,9 +4,9 @@ parameters:
     type: array
     optional: true
     description: Selector strings to add to the current CSS rule usage set while CSS rule usage tracking is active.
-  - name: 'selector[]'
-    type: string
-    description: Selector text. The native handler stores the string as-is and later searches for it in the generated stylesheet text.
+    items:
+      type: string
+      description: Selector text. The native handler stores the string as-is and later searches for it in the generated stylesheet text.
 returns: []
 events: []
 notes:

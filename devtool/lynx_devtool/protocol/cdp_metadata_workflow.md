@@ -148,7 +148,7 @@ These are intentional current boundaries rather than task records.
 - Runtime-backed CDP inventory is limited to the PrimJS method map.
   - JavaScriptCore is omitted because Lynx does not support CDP in JSC.
   - V8 is represented only by `externalReferences.v8`; do not emit V8 per-method entries.
-  - Do not add per-engine availability metadata. Keep method rows as `name`, `origin`, and `source`.
+  - Do not add per-engine availability metadata.
 - Structured lifecycle metadata is outside the generated schema.
   - Do not emit `lifecycle` in `cdp_manifest.generated.yaml`.
   - Document compatibility, deprecation, experimental status, and behavior differences as prose in `custom_cdp_docs/`.
@@ -178,6 +178,10 @@ Generated metadata enum fields are closed sets. The generator and `--check` mode
 
 - `origin`: `standard`, `lynx-extension`
 - `scope`: `global`, `instance`, `global-and-instance`
+- `route`: `native`, `engine`
+
+The domain route is a default for methods and events. A method entry can
+override it. Match commands by full name.
 
 ## Classification Rules
 
@@ -196,7 +200,7 @@ If event scanning is added later, use the same origin values and keep entry type
 ## Generated Metadata Shape
 
 ```yaml
-version: 2
+version: 3
 generatedFrom:
   chromeDevToolsProtocol: cdp_upstream/protocol.json
 upstreamRoot: https://chromedevtools.github.io/devtools-protocol/tot
@@ -208,6 +212,7 @@ domains:
   - name: DOM
     origin: standard
     scope: instance
+    route: native
     methods:
       - name: getDocument
         origin: standard
@@ -220,6 +225,7 @@ domains:
   - name: Recording
     origin: lynx-extension
     scope: instance
+    route: native
     methods:
       - name: start
         origin: lynx-extension
@@ -228,6 +234,7 @@ domains:
   - name: Runtime
     origin: standard
     scope: instance
+    route: engine
     methods:
       - name: evaluate
         origin: standard
