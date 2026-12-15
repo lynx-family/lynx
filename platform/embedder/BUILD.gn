@@ -416,6 +416,10 @@ if (enable_unittests && !enable_embedder_lite) {
       "lynx_vsync_monitor_unittests.cc",
     ]
 
+    if (is_harmony) {
+      sources += [ "lynx_view_host_window_id_unittests.cc" ]
+    }
+
     # The test host uses a desktop FML message loop for view initialization.
     if (is_mac || is_win || is_linux) {
       sources += [ "lynx_view_unittests.cc" ]

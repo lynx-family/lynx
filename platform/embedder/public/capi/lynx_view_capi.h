@@ -62,6 +62,12 @@ LYNX_CAPI_EXPORT bool lynx_view_get_devtool_target(
 LYNX_CAPI_EXPORT const char* lynx_view_get_webview2_fixed_runtime_path(
     lynx_view_t*);
 
+#if defined(OS_HARMONY) || defined(__OHOS_FAMILY__)
+// Gets the opaque Harmony host window ID configured when the view was created.
+// Returns zero for a null view or when no host window identity was supplied.
+LYNX_CAPI_EXPORT int64_t lynx_view_get_host_window_id(lynx_view_t*);
+#endif
+
 // Using LynxLoadMeta to render LynxView, it is the main entrance for the client
 // to load Lynx templates.
 // Loading retains the bundle and data; the caller still owns their handles.

@@ -111,6 +111,19 @@ class LynxView {
       return *this;
     }
 
+#if defined(OS_HARMONY) || defined(__OHOS_FAMILY__)
+    /**
+     * @apidoc
+     * @brief Sets the opaque Harmony host window ID for new views.
+     * @param host_window_id Host window identity, or zero if unspecified.
+     * @return This builder. Existing views retain their original identity.
+     */
+    Builder& SetHostWindowId(int64_t host_window_id) {
+      lynx_view_builder_set_host_window_id(builder_, host_window_id);
+      return *this;
+    }
+#endif
+
     Builder& SetLynxGroup(std::shared_ptr<LynxGroup> group) {
       group_ = std::move(group);
       lynx_view_builder_set_lynx_group(builder_, group_->Impl());
@@ -442,6 +455,17 @@ class LynxView {
     target->url = native_target.url ? native_target.url : "";
     return true;
   }
+
+#if defined(OS_HARMONY) || defined(__OHOS_FAMILY__)
+  /**
+   * @apidoc
+   * @brief Gets the opaque Harmony host window ID configured at creation.
+   * @return The host window identity, or zero if unspecified.
+   */
+  int64_t GetHostWindowId() const {
+    return lynx_view_get_host_window_id(lynx_view_);
+  }
+#endif
 
   lynx_view_t* Impl() { return lynx_view_; }
 
