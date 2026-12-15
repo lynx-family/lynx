@@ -288,7 +288,19 @@ static Class<LynxScrollViewUIDelegate> kUIDelegate = nil;
 }
 
 - (void)propsDidUpdate {
+#if LYNX_ENABLE_WEB_POSITIONING
+  // A scroll-top/left update refreshes the legacy background, which can
+  // replace a display-list transform even when the CSS has not changed.
+  CALayer *layer =
+      [(id<LynxRendererHost>)self.view renderer].usesWebPositioning ? self.view.layer : nil;
+  CATransform3D transform = layer ? layer.transform : CATransform3DIdentity;
   [super propsDidUpdate];
+  if (layer && !CATransform3DEqualToTransform(transform, layer.transform)) {
+    layer.transform = transform;
+  }
+#else
+  [super propsDidUpdate];
+#endif
   self.view.name = self.name;
 }
 
@@ -321,8 +333,26 @@ static Class<LynxScrollViewUIDelegate> kUIDelegate = nil;
   [self resetContentOffset];
 }
 
+#if LYNX_ENABLE_WEB_POSITIONING
+- (bool)updateLayerMaskOnFrameChanged {
+  bool updated = [super updateLayerMaskOnFrameChanged];
+  // A split clip applies to individual descendants. Keep the renderer's
+  // viewport masks in sync without clipping the entire host to its bounds.
+  if ([(id<LynxRendererHost>)self.view renderer].splitScrollClip) {
+    self.view.clipsToBounds = NO;
+    return true;
+  }
+  return updated;
+}
+#endif  // LYNX_ENABLE_WEB_POSITIONING
+
 - (void)onNodeReady {
   [super onNodeReady];
+#if LYNX_ENABLE_WEB_POSITIONING
+  if ([(id<LynxRendererHost>)self.view renderer].splitScrollClip) {
+    self.view.clipsToBounds = NO;
+  }
+#endif  // LYNX_ENABLE_WEB_POSITIONING
 
   if (_scrollReadyBlockMap) {
     NSDictionary<NSString *, ScrollReadyBlock> *blockSlots = [_scrollReadyBlockMap copy];
@@ -372,7 +402,22 @@ static Class<LynxScrollViewUIDelegate> kUIDelegate = nil;
   ((LynxScrollView *)self.view).isRTL = rtl;
 }
 
-- (void)updateContentSize {
+- (CGSize)calculateScrollContentSize {
+#if LYNX_ENABLE_WEB_POSITIONING
+  // A positioned child can be painted by another stacking context.
+  LynxRenderer *renderer = [(id<LynxRendererHost>)self.view renderer];
+  if (renderer.usesWebPositioning) {
+    CGSize projectedSize = renderer.scrollContentSize;
+    // Native children can include viewport-fixed layers and omit projected
+    // content. Only the layout range determines the scrollable axis.
+    return _enableScrollY
+               ? CGSizeMake(self.frame.size.width - self.padding.left - self.padding.right,
+                            projectedSize.height + self.padding.bottom)
+               : CGSizeMake(projectedSize.width + self.padding.right,
+                            self.frame.size.height - self.padding.bottom - self.padding.top);
+  }
+#endif
+
   float contentWidth = 0;
   float contentHeight = 0;
   if (!_enableScrollY) {
@@ -395,11 +440,15 @@ static Class<LynxScrollViewUIDelegate> kUIDelegate = nil;
     contentWidth = self.frame.size.width - self.padding.left - self.padding.right;
   }
 
-  if ([self view].contentSize.width != contentWidth ||
-      [self view].contentSize.height != contentHeight) {
+  return CGSizeMake(contentWidth, contentHeight);
+}
+
+- (void)updateContentSize {
+  CGSize contentSize = [self calculateScrollContentSize];
+  if (!CGSizeEqualToSize(self.view.contentSize, contentSize)) {
     CGFloat prevXOffset =
         self.view.contentSize.width - self.view.contentOffset.x - self.view.frame.size.width;
-    [self view].contentSize = CGSizeMake(contentWidth, contentHeight);
+    self.view.contentSize = contentSize;
     [self adjustContentOffsetForRTL:MAX(prevXOffset, -self.view.contentInset.right)];
     [self contentSizeDidChanged];
     _stickyDirty = YES;

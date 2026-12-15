@@ -33,6 +33,8 @@ class PlatformRendererAndroid;
 class PaintImage;
 class NativePaintingCtxPlatformRef;
 
+struct ScrollProjection;
+
 class PlatformRendererContext {
  public:
   using PreparationScheduler =
@@ -69,6 +71,11 @@ class PlatformRendererContext {
                               bool should_update_ui_owner);
 
   void DestroyPlatformRenderer(int32_t target);
+
+  void ApplyScrollProjection(int32_t target,
+                             const ScrollProjection& projection);
+  void UpdateScrollContentSize(int32_t target, float width, float height,
+                               bool split_clip);
 
   void UpdatePlatformRendererFrame(int32_t target, bool need_clip,
                                    const float frame[4],
@@ -167,6 +174,11 @@ class PlatformRendererContext {
   size_t pending_preparation_count_{0};
   std::mutex preparation_mutex_;
   base::android::ScopedWeakGlobalJavaRef<jobject> java_ref_;
+#if LYNX_ENABLE_WEB_POSITIONING
+  // Reused on the UI thread. Java copies clip origins and retains the paths
+  // before the next renderer consumes this buffer.
+  base::android::ScopedGlobalJavaRef<jfloatArray> scroll_clips_;
+#endif  // LYNX_ENABLE_WEB_POSITIONING
   base::InlineOrderedFlatMap<int32_t, PlatformRendererAndroid*, 64>
       renderer_registry_;
   std::unordered_map<int32_t,

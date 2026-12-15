@@ -27,10 +27,6 @@ BaseElementContainer::BaseElementContainer(Element* element)
 
 BaseElementContainer::~BaseElementContainer() {}
 
-Element* BaseElementContainer::element() const { return element_; }
-ElementManager* BaseElementContainer::element_manager() const {
-  return manager_;
-}
 PaintingContext* BaseElementContainer::painting_context() const {
   return element_manager()->painting_context();
 }

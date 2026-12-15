@@ -930,19 +930,8 @@ RENDERER_FUNCTION_CC(LoadStyleSheet) {
   if (!fragment) {
     auto decode_options = bundle_options;
     const auto& page_config = bundle->GetPageConfig();
-    // These fields are derived from page config at compile/decode time and are
-    // not serialized into the template header. See
-    // LynxBinaryConfigDecoder::UpdateCSSConfigs().
-    // TODO: Unify this with UpdateCSSConfigs() to avoid config drift between
-    // normal template decoding and runtime stylesheet loading.
     if (page_config) {
-      decode_options.enable_parse_int_flex_ =
-          page_config->GetEnableParseIntFlex();
-      decode_options.enable_flex_basis_zero_percent_ =
-          page_config->GetEnableFlexBasisZeroPercent();
-      decode_options.enable_grid_placement_shorthands_ =
-          page_config->GetEnableGridPlacementShorthands();
-      decode_options.enable_css_rule_ = page_config->GetEnableCSSRule();
+      page_config->ApplyCSSOptions(decode_options);
     }
 
     fragment = LynxBinaryBaseCSSReader::DecodeCustomSectionStyleSheet(

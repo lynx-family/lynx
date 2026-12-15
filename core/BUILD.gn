@@ -25,6 +25,9 @@ config("lynx_public_config") {
   if (enable_clay_fragment) {
     defines += [ "ENABLE_CLAY_FRAGMENT=1" ]
   }
+
+  defines += web_positioning_defines
+
   if (!lynx_export_symbols) {
     defines += [ "LYNX_NO_EXPORT" ]
   }

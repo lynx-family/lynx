@@ -21,6 +21,7 @@
 #include "core/base/harmony/harmony_function_loader.h"
 #include "core/renderer/dom/fragment/event/platform_event_target_helper.h"
 #include "core/renderer/ui_wrapper/painting/native_painting_context_platform_ref.h"
+#include "core/renderer/ui_wrapper/painting/platform_renderer_impl.h"
 #include "core/renderer/utils/devtool_lifecycle.h"
 #include "core/runtime/common/lynx_console_helper.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/event/event_emitter.h"
@@ -2261,32 +2262,55 @@ void EventDispatcher::UpdateNativeInteractionEnabledForTree(UIBase* root) {
     return;
   }
 
-  TraverseAndUpdateHitTestBehavior(root, false);
+  TraverseAndUpdateHitTestBehavior(root, false, ProjectedScrollTarget(root));
 }
 
-void EventDispatcher::TraverseAndUpdateHitTestBehavior(
-    UIBase* node, bool has_disabled_ancestor) {
-  if (!node || !node->Node()) {
-    return;
+UIBase* EventDispatcher::ProjectedScrollTarget(UIBase* root) const {
+  if (!kSupportsWebPositioning || !platform_touch_active_) return nullptr;
+  auto context = ui_owner_->Context()->GetNativePaintingContext();
+  if (!context || context->IsRawInputEnabled()) return nullptr;
+  const auto target = context->GetPlatformEventTargetInfo();
+  auto* host = ui_owner_->FindUIBySign(target[1]);
+  for (; host && host != root; host = host->Parent()) {
+    auto* renderer =
+        static_cast<PlatformRendererImpl*>(host->GetPlatformRenderer());
+    if (!renderer || !host->NativeInteractionEnabled()) break;
+    const auto type = renderer->GetPlatformRendererType();
+    if (type != PlatformRendererType::kView &&
+        type != PlatformRendererType::kImage &&
+        type != PlatformRendererType::kText)
+      break;
+    if (auto* source = renderer->GetProjectedScrollParent()) {
+      auto* scroll = ui_owner_->FindUIBySign(source->GetId());
+      // A recycled sign or an overlay in another tree must not redirect a pan.
+      if (!scroll || scroll->GetPlatformRenderer() != source) break;
+      for (auto* ancestor = scroll; ancestor; ancestor = ancestor->Parent()) {
+        if (ancestor == root) return scroll;
+      }
+      break;
+    }
   }
+  return nullptr;
+}
 
-  bool current_native_interaction_enabled = node->NativeInteractionEnabled();
-  bool should_disable =
-      has_disabled_ancestor || !current_native_interaction_enabled;
+bool EventDispatcher::TraverseAndUpdateHitTestBehavior(
+    UIBase* node, bool has_disabled_ancestor, UIBase* scroll_target) {
+  if (!node || !node->Node()) return false;
+  const bool disabled =
+      has_disabled_ancestor || !node->NativeInteractionEnabled();
 
-  if (should_disable) {
-    NodeManager::Instance().SetAttributeWithNumberValue(
-        node->DrawNode(), NODE_HIT_TEST_BEHAVIOR,
-        static_cast<int32_t>(ARKUI_HIT_TEST_MODE_NONE));
-  } else {
-    NodeManager::Instance().SetAttributeWithNumberValue(
-        node->DrawNode(), NODE_HIT_TEST_BEHAVIOR,
-        static_cast<int32_t>(ARKUI_HIT_TEST_MODE_DEFAULT));
+  // The logical hit test already selected the topmost Lynx target. For a
+  // projected host, only its scroller and native ancestors should arbitrate
+  // this pan. The next down recomputes the path, including ordinary siblings.
+  bool on_path = !scroll_target || node == scroll_target;
+  for (UIBase* child : node->ChildrenRef()) {
+    on_path |= TraverseAndUpdateHitTestBehavior(child, disabled, scroll_target);
   }
-
-  for (UIBase* child : node->Children()) {
-    TraverseAndUpdateHitTestBehavior(child, should_disable);
-  }
+  NodeManager::Instance().SetAttributeWithNumberValue(
+      node->DrawNode(), NODE_HIT_TEST_BEHAVIOR,
+      static_cast<int32_t>(disabled || !on_path ? ARKUI_HIT_TEST_MODE_NONE
+                                                : ARKUI_HIT_TEST_MODE_DEFAULT));
+  return on_path;
 }
 
 bool EventDispatcher::IsHighlightTouchEnabled() const {

@@ -34,10 +34,8 @@ PlatformRendererHarmony::PlatformRendererHarmony(
     PlatformRendererType type, const base::String& tag_name,
     const fml::RefPtr<PropBundle>& init_data,
     const PlatformRendererInitConfig& init_config)
-    : PlatformRendererImpl(id, type, tag_name), context_(std::move(context)) {
-  SetDirectChildOfCompatibleComponent(
-      init_config.is_direct_child_of_compatible_component);
-  SetFragmentParentId(init_config.fragment_parent_id);
+    : PlatformRendererImpl(id, type, tag_name, init_config),
+      context_(std::move(context)) {
   is_platform_extended_renderer_ =
       ShouldCreatePlatformExtendedRenderer(init_config);
   InitializePlatformRenderer(init_data);
@@ -125,6 +123,16 @@ void PlatformRendererHarmony::OnUpdateLayoutMetrics() {
                          layout_frame_[2], layout_frame_[3],
                          GetLayoutPaddings(), GetLayoutMargins(), nullptr, 0.f,
                          0);
+}
+
+void PlatformRendererHarmony::OnApplyScrollProjection(
+    const ScrollProjection& projection) {
+  if constexpr (!kSupportsWebPositioning) return;
+  if (auto host = host_.lock()) {
+    if (projection.rounded) FlattenScrollClip();
+    host->ApplyFragmentLayerScrollProjection(HasScrollParents() ? &projection
+                                                                : nullptr);
+  }
 }
 
 void PlatformRendererHarmony::OnUpdateDisplayList(DisplayList display_list) {

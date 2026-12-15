@@ -17,6 +17,7 @@
 #include "core/renderer/ui_wrapper/painting/platform_renderer.h"
 #include "core/renderer/utils/value_utils.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/lynx_context.h"
+#include "platform/harmony/lynx_harmony/src/main/cpp/renderer/lynx_renderer.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/base/node_manager.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/ui_bounce.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/utils/lynx_ui_screenshot_helper.h"
@@ -202,6 +203,20 @@ void UIScroll::OnMeasure(ArkUI_LayoutConstraint* layout_constraint) {
   TRACE_EVENT(LYNX_TRACE_CATEGORY, UI_SCROLL_ON_MEASURE);
   float content_width = width_;
   float content_height = height_;
+  const auto* container = kSupportsWebPositioning && renderer_
+                              ? renderer_->ScrollContainer()
+                              : nullptr;
+  if (container) {
+    // Native children can escape this scroller or paint in another context.
+    const auto& frame = container->payload.begin;
+    if (IsHorizontal()) {
+      content_width =
+          std::max(width_, frame.scroll_content_width + padding_right_);
+    } else {
+      content_height =
+          std::max(height_, frame.scroll_content_height + padding_bottom_);
+    }
+  }
   // set the layout_constraint for the container view.
   ArkUI_LayoutConstraint* constraint = OH_ArkUI_LayoutConstraint_Create();
   if (!constraint) {
@@ -239,7 +254,7 @@ void UIScroll::OnMeasure(ArkUI_LayoutConstraint* layout_constraint) {
         (child->Tag() == "bounce-view" || child->Tag() == "x-bounce-view")) {
       continue;
     }
-    if (measure_child(child, "content")) {
+    if (measure_child(child, "content") && !container) {
       if (IsHorizontal()) {
         content_width =
             std::max(content_width, child->width_ + child->left_ +
@@ -326,6 +341,11 @@ void UIScroll::OnNodeReload() {
 void UIScroll::ScrollToOffset(const float scroll_offset) {
   if (layout_changed_) {
     pending_scroll_offset_ = scroll_offset;
+    if (kSupportsWebPositioning && renderer_ && renderer_->ScrollContainer()) {
+      // Reparenting can change the display list without resizing any native
+      // child. ArkUI may skip measurement, leaving the request pending.
+      NodeManager::Instance().RequestMeasure(container_layout_);
+    }
     return;
   }
   ScrollToAsyncIfNeeded(scroll_offset);

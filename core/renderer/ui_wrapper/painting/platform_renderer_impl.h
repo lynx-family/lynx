@@ -6,6 +6,7 @@
 #define CORE_RENDERER_UI_WRAPPER_PAINTING_PLATFORM_RENDERER_IMPL_H_
 
 #include <cstddef>
+#include <memory>
 
 #include "base/include/fml/memory/ref_ptr.h"
 #include "base/include/vector.h"
@@ -29,7 +30,8 @@ class PlatformRendererImpl : public PlatformRenderer {
 
  public:
   explicit PlatformRendererImpl(int id, PlatformRendererType type,
-                                const base::String& tag);
+                                const base::String& tag,
+                                const PlatformRendererInitConfig& config = {});
 
   ~PlatformRendererImpl() override;
 
@@ -51,6 +53,22 @@ class PlatformRendererImpl : public PlatformRenderer {
   const float* GetLayoutPaddings() const { return layout_paddings_; }
   const float* GetLayoutMargins() const { return layout_margins_; }
   const float* GetLayoutBorders() const { return layout_borders_; }
+
+  // Bind only the scroll containers that are missing from or extraneous to
+  // the physical parent chain. The display list owns no native pointers.
+  bool HasScrollParents() const;
+#if LYNX_ENABLE_WEB_POSITIONING
+  const ScrollProjection* GetScrollProjection() const override;
+#endif
+  // The innermost missing native ancestor that should receive a pan.
+  PlatformRendererImpl* GetProjectedScrollParent() const;
+  void SetScrollParents(const ScrollParent* parents,
+                        PlatformRendererImpl* const* sources, size_t count,
+                        bool clip_self_only);
+  void ClearScrollParents();
+  void AddScrollParent(const ScrollParent& parent, PlatformRendererImpl& source,
+                       bool clip_self_only = false);
+  void ApplyScrollProjection();
 
   void RemoveFromParent() override;
   void AddChild(fml::RefPtr<PlatformRenderer> child, int index = -1) override;
@@ -112,6 +130,15 @@ class PlatformRendererImpl : public PlatformRenderer {
   // remove this hook: frame synchronization will happen through the DisplayList
   // instead of this early callback.
   virtual void OnUpdateLayoutMetrics() {}
+  virtual void OnApplyScrollProjection(const ScrollProjection& projection) {}
+  // For native masks that accept only one contour.
+  void FlattenScrollClip();
+
+#if LYNX_ENABLE_WEB_POSITIONING
+  void OnScrollOffsetChanged() override;
+  struct ScrollBindings;
+  std::unique_ptr<ScrollBindings> scroll_bindings_;
+#endif
 
   // Get the parent renderer
   PlatformRendererImpl* GetParent() const { return parent_; }

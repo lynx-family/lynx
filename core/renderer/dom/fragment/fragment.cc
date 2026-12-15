@@ -11,6 +11,7 @@
 #include <utility>
 
 #include "base/include/closure.h"
+#include "base/include/compiler_specific.h"
 #include "base/include/debug/lynx_assert.h"
 #include "core/renderer/css/computed_css_style.h"
 #include "core/renderer/css/css_style_utils.h"
@@ -22,6 +23,7 @@
 #include "core/renderer/dom/fragment/event/platform_event_bundle.h"
 #include "core/renderer/dom/fragment/fragment_behavior.h"
 #include "core/renderer/starlight/style/css_type.h"
+#include "core/renderer/starlight/types/nlength.h"
 #include "core/renderer/ui_wrapper/painting/native_painting_context.h"
 #include "core/renderer/ui_wrapper/painting/platform_renderer_impl.h"
 #include "gfx/geometry/matrix44.h"
@@ -37,6 +39,7 @@ bool IsVisible(Element* element) {
   return style == nullptr ||
          style->GetVisibilityData() == starlight::VisibilityType::kVisible;
 }
+
 }  // namespace
 
 // Init value for the draw node capacity.
@@ -60,7 +63,8 @@ bool Fragment::ShouldSyncLayoutOnlyToEventTarget() const {
          element()->IsLayoutOnly();
 }
 
-bool Fragment::CreateLayerIfNeeded(const fml::RefPtr<PropBundle>& init_data) {
+bool Fragment::CreateLayerIfNeeded(const fml::RefPtr<PropBundle>& init_data,
+                                   bool needs_scroll_layer) {
   if (element()->is_wrapper() || has_platform_renderer_) {
     // If the fragment has a platform renderer, it means that the fragment
     // is already layerized.
@@ -76,7 +80,8 @@ bool Fragment::CreateLayerIfNeeded(const fml::RefPtr<PropBundle>& init_data) {
        !element()->is_direct_child_of_compatible_component() &&
        (element()->is_text() || element()->is_image() || element()->is_view() ||
         element()->is_component())) &&
-      element()->TendToFlatten() && !custom_draw_requires_layer &&
+      !needs_scroll_layer && element()->TendToFlatten() &&
+      !custom_draw_requires_layer &&
       !element()->computed_css_style()->GetClipPath();
   if (can_flatten_without_platform_renderer &&
       !element_manager()->GetPageOptions().IsAccessibilityEnabled()) {
@@ -108,6 +113,9 @@ bool Fragment::CreateLayerIfNeeded(const fml::RefPtr<PropBundle>& init_data) {
   init_config.is_direct_child_of_compatible_component =
       element()->is_direct_child_of_compatible_component();
 
+  if (const auto* info = GetScrollInfo()) {
+    init_config.scroll_offset = info->scroll_offset;
+  }
   behavior_->CreatePlatformRenderer(init_data, init_config);
   has_platform_renderer_ = true;
   InvalidateClipPath();
@@ -235,13 +243,23 @@ void Fragment::ClearNeedRestacking() {
   }
 }
 
+bool Fragment::UsesWebPositioning() const {
+  return element_manager()->GetLayoutConfigs().UsesWebPositioning();
+}
+
 void Fragment::MarkNeedRestackingIfNeeded() {
   if (element() == nullptr) {
     return;
   }
-  if (element()->is_fixed() != was_position_fixed() ||
-      element()->ZIndex() != old_z_index() ||
-      element()->IsStackingContextNode() != was_stacking_context()) {
+  const auto next = CaptureDesiredStackingState(/*handle_fixed=*/true);
+  if (kSupportsWebPositioning && UsesWebPositioning()) {
+    UpdateScrollClip(next.contents);
+  }
+  if (placement_ != next.placement || old_z_index() != next.z_index ||
+      order_ != next.order ||
+      was_stacking_context() != next.is_stacking_context ||
+      display_contents_ != next.contents ||
+      flex_or_grid_ != next.flex_or_grid || is_absolute_ != next.absolute) {
     MarkNeedRestacking();
   } else {
     ClearNeedRestacking();
@@ -280,150 +298,152 @@ void Fragment::ApplyPlacementZIndex() {
                          /*use_committed_ancestors=*/true);
 }
 
-Fragment::StackingPlacement Fragment::ComputeStackingPlacement(
-    bool fixed, int32_t z_index) {
-  if (fixed) {
-    return StackingPlacement::kFixedHoisted;
-  }
-  return z_index != 0 ? StackingPlacement::kZHoisted
-                      : StackingPlacement::kNormalFlow;
-}
-
 Fragment::StackingState Fragment::CaptureCommittedStackingState() const {
-  const bool fixed = was_position_fixed();
-  const int32_t z_index = old_z_index();
-  return {ComputeStackingPlacement(fixed, z_index), z_index, fixed,
-          was_stacking_context()};
+  return {placement_,        old_z_index(), order_,      was_stacking_context(),
+          display_contents_, flex_or_grid_, is_absolute_};
 }
 
 Fragment::StackingState Fragment::CaptureDesiredStackingState(
     bool handle_fixed) const {
-  const bool fixed =
-      handle_fixed ? element()->is_fixed() : was_position_fixed();
-  const int32_t z_index = element()->ZIndex();
-  return {ComputeStackingPlacement(fixed, z_index), z_index, fixed,
-          element()->IsStackingContextNode()};
+  auto* node = element();
+  auto* style = node->computed_css_style();
+  const bool fixed = handle_fixed ? node->is_fixed() : was_position_fixed();
+  const bool absolute =
+      style->GetPosition() == starlight::PositionType::kAbsolute;
+  if constexpr (kSupportsWebPositioning) {
+    if (UsesWebPositioning()) {
+      return CaptureWebStackingState(fixed, absolute);
+    }
+  }
+  if (style->GetLayoutComputedStyle()->display_ ==
+          starlight::DisplayType::kContents &&
+      node != element_manager()->root() && !node->IsComposeLayout()) {
+    return {StackingPlacement::kInFlow, 0, 0, false, true, false, false};
+  }
+  // The default Lynx path does not need box-parent or flex-item resolution.
+  const int32_t z = style->GetZIndex() == 0 ? 0 : node->ZIndex();
+  auto placement = fixed ? StackingPlacement::kFixedHoisted
+                   : z   ? StackingPlacement::kStacked
+                         : StackingPlacement::kInFlow;
+  return {placement, z,     0,       node->IsStackingContextNode(),
+          false,     false, absolute};
+}
+
+void Fragment::CommitStackingState(const StackingState& state) {
+  placement_ = state.placement;
+  set_was_position_fixed(placement_ == StackingPlacement::kFixedHoisted);
+  set_old_z_index(state.z_index);
+  set_was_stacking_context(state.is_stacking_context);
+  order_ = state.order;
+  display_contents_ = state.contents;
+  flex_or_grid_ = state.flex_or_grid;
+  is_absolute_ = state.absolute;
+}
+
+Fragment* Fragment::PaintParents::For(StackingPlacement placement) const {
+  switch (placement) {
+    case StackingPlacement::kInFlow:
+      return box;
+    case StackingPlacement::kStacked:
+      return context;
+    case StackingPlacement::kFixedHoisted:
+      return fixed;
+  }
+}
+
+void Fragment::PaintParents::Enter(Fragment* fragment,
+                                   const StackingState& state) {
+  if (state.contents) {
+    return;
+  }
+  box = fragment;
+  if (state.is_stacking_context) {
+    context = fragment;
+    if (fragment->UsesWebPositioning()) {
+      fixed = fragment;
+    }
+  }
 }
 
 Fragment* Fragment::ResolveTargetParent(StackingPlacement placement,
                                         bool use_committed_ancestors) const {
-  switch (placement) {
-    case StackingPlacement::kFixedHoisted:
-      return element_manager()->root()->fragment_impl();
-    case StackingPlacement::kZHoisted:
-      // Start from the Element parent: the current element becomes a stacking
-      // context as soon as z-index changes and must never select itself.
-      return ResolveEnclosingStackingContextParent(use_committed_ancestors);
-    case StackingPlacement::kNormalFlow:
-      return element()->parent() != nullptr
-                 ? element()->parent()->fragment_impl()
-                 : nullptr;
+  auto* page = element_manager()->root();
+  if (placement == StackingPlacement::kFixedHoisted && !UsesWebPositioning()) {
+    return page->fragment_impl();
   }
+  // During a partial flush the DOM parent can already be attached while its
+  // render link is still missing. Legacy z-index resolves against the DOM.
+  const bool use_dom_parent =
+      placement == StackingPlacement::kStacked && !UsesWebPositioning();
+  auto parent_of = [use_dom_parent](Element* node) {
+    return use_dom_parent ? node->parent() : node->render_parent();
+  };
+  for (auto* ancestor = parent_of(element()); ancestor != nullptr;
+       ancestor = parent_of(ancestor)) {
+    auto* fragment = ancestor->fragment_impl();
+    if (!fragment) {
+      continue;
+    }
+    if (ancestor == page) {
+      return fragment;
+    }
+    const auto state = use_committed_ancestors
+                           ? fragment->CaptureCommittedStackingState()
+                           : fragment->CaptureDesiredStackingState(true);
+    PaintParents parents;
+    parents.Enter(fragment, state);
+    if (auto* target = parents.For(placement)) {
+      return target;
+    }
+    // A committed positioned box with auto z-index already points at the
+    // enclosing context. Reuse it for long chains of positioned descendants.
+    if (use_committed_ancestors &&
+        state.placement == StackingPlacement::kStacked &&
+        fragment->fragment_parent()) {
+      return fragment->fragment_parent();
+    }
+  }
+  return nullptr;
+}
+
+Fragment::PaintParents Fragment::ResolvePaintParents(
+    bool use_committed_ancestors) {
+  PaintParents parents;
+  parents.Enter(this, CaptureCommittedStackingState());
+  if (!parents.box) {
+    parents.box = ResolveTargetParent(StackingPlacement::kInFlow,
+                                      use_committed_ancestors);
+  }
+  if (!parents.context) {
+    parents.context = ResolveTargetParent(StackingPlacement::kStacked,
+                                          use_committed_ancestors);
+  }
+  parents.fixed = UsesWebPositioning()
+                      ? parents.context
+                      : element_manager()->root()->fragment_impl();
+  return parents;
 }
 
 Fragment* Fragment::FindNormalFlowAnchor(Fragment* target_parent) const {
-  Element* ref = element()->next_render_sibling();
-  while (ref != nullptr &&
-         (ref->fragment_impl() == nullptr ||
-          !ref->fragment_impl()->IsReliableSibling() ||
-          ref->fragment_impl()->fragment_parent() != target_parent)) {
+  auto* ref = element()->next_render_sibling();
+  while (ref != nullptr) {
+    auto* fragment = ref->fragment_impl();
+    if (fragment && fragment->IsReliableSibling() &&
+        fragment->fragment_parent() == target_parent) {
+      return fragment;
+    }
     ref = ref->next_render_sibling();
   }
-  return ref != nullptr ? ref->fragment_impl() : nullptr;
+  return nullptr;
 }
 
-void Fragment::SyncLogicalParentHoistSets(const StackingState& next) {
-  Fragment* fragment_from_element_parent =
-      element()->parent() != nullptr ? element()->parent()->fragment_impl()
-                                     : nullptr;
-  if (fragment_from_element_parent != nullptr) {
-    if (next.placement == StackingPlacement::kZHoisted) {
-      fragment_from_element_parent->z_children_.insert(this);
-    } else {
-      fragment_from_element_parent->z_children_.erase(this);
-    }
-    if (!next.fixed) {
-      fragment_from_element_parent->fixed_children_.erase(this);
-    } else {
-      fragment_from_element_parent->fixed_children_.insert(this);
-    }
-  }
-  set_fragment_from_element_parent(next.placement !=
-                                           StackingPlacement::kNormalFlow
-                                       ? fragment_from_element_parent
-                                       : nullptr);
-}
-
-bool Fragment::ReconcileSelfPlacement(const StackingState& prev,
-                                      const StackingState& next,
-                                      bool use_committed_ancestors) {
-  Fragment* target_parent =
-      ResolveTargetParent(next.placement, use_committed_ancestors);
-  if (target_parent == nullptr) {
-    LOGE("Fragment style change has no valid stacking parent: " << id());
-    return false;
-  }
-
-  set_was_position_fixed(next.fixed);
-  set_old_z_index(next.z_index);
-
-  // Only a node returning to normal flow needs a render sibling. Hoisted
-  // z/fixed nodes are appended to their stacking parent and sorted there.
-  const bool returning_to_normal_flow =
-      next.placement == StackingPlacement::kNormalFlow;
-  Fragment* ref_fragment =
-      returning_to_normal_flow ? FindNormalFlowAnchor(target_parent) : nullptr;
-  if (target_parent != fragment_parent()) {
-    ReparentStackingNode(target_parent, ref_fragment);
-  } else {
-    // Returning to normal flow within the same stacking parent (e.g. a
-    // stacking-context Element parent) must restore normal-flow sibling order
-    // before sorting runs, because Group 1 preserves vector order.
-    if (returning_to_normal_flow && fragment_parent() != nullptr) {
-      fragment_parent()->RemoveChild(this);
-      target_parent->AddChildBefore(this, ref_fragment);
-    }
-    // A z-index/fixed value can change its sort group without changing its
-    // stacking parent.
-    if (prev.z_index != next.z_index) {
-      target_parent->MarkDirtyState(kNeedSortZChild);
-    }
-    if (prev.fixed != next.fixed) {
-      target_parent->MarkDirtyState(kNeedSortFixedChild);
-    }
-  }
-
-  SyncLogicalParentHoistSets(next);
-  return true;
-}
-
-Fragment* Fragment::ReconcileStackingDescendants(bool current_stacking_context,
-                                                 bool use_committed_ancestors) {
-  set_was_stacking_context(current_stacking_context);
-  Fragment* descendants_target =
-      current_stacking_context
-          ? this
-          : ResolveEnclosingStackingContextParent(use_committed_ancestors);
-  MoveDirectStackingChildren(descendants_target, this);
-  return descendants_target;
-}
-
-void Fragment::MarkDrawingOffsetsDirtyIfNeeded(Fragment* previous_parent,
-                                               const StackingState& prev,
-                                               const StackingState& next,
-                                               Fragment* descendants_target) {
-  // Defer legacy coordinate refreshes to dirty stacking context flush so
-  // multiple sibling updates share one walk. Other style updates and
-  // z-index-only sorting do not mark a refresh.
-  if (fragment_parent() != nullptr &&
-      (previous_parent != fragment_parent() || prev.fixed != next.fixed ||
-       prev.is_stacking_context != next.is_stacking_context)) {
-    fragment_parent()->MarkDirtyState(kNeedRefreshDrawingOffsets);
-  }
-  if (descendants_target != nullptr &&
-      descendants_target != fragment_parent()) {
-    descendants_target->MarkDirtyState(kNeedRefreshDrawingOffsets);
-  }
+void Fragment::UpdateLogicalParent(Fragment* logical_parent,
+                                   Fragment* target_parent) {
+  fragment_from_element_parent_ = logical_parent != target_parent ||
+                                          old_z_index() != 0 ||
+                                          was_position_fixed()
+                                      ? logical_parent
+                                      : nullptr;
 }
 
 void Fragment::ReconcileStackingState(bool handle_fixed,
@@ -431,103 +451,81 @@ void Fragment::ReconcileStackingState(bool handle_fixed,
   if (!IsAttachedToPage()) {
     return;
   }
+  const auto prev = CaptureCommittedStackingState();
+  const auto next = CaptureDesiredStackingState(handle_fixed);
+  placement_z_index_pending_ = false;
+  CommitStackingState(next);
 
+  const bool placement_changed =
+      prev.placement != next.placement || prev.contents != next.contents;
   auto* previous_parent = fragment_parent();
-  const StackingState prev = CaptureCommittedStackingState();
-  const StackingState next = CaptureDesiredStackingState(handle_fixed);
-
-  if (prev.fixed != next.fixed || prev.z_index != next.z_index) {
-    if (!ReconcileSelfPlacement(prev, next, use_committed_ancestors)) {
+  if (placement_changed && previous_parent) {
+    auto* target = ResolveTargetParent(next.placement, use_committed_ancestors);
+    if (!target) {
+      CommitStackingState(prev);
       return;
     }
+    auto* logical = element()->render_parent()->fragment_impl();
+    UpdateLogicalParent(logical, target);
+    // Legacy sorting preserves the order of in-flow children. Only the
+    // Web sorter can recover tree order during a deferred restack.
+    if ((!kSupportsWebPositioning || use_committed_ancestors) &&
+        !fragment_from_element_parent_ &&
+        (prev.z_index != 0 ||
+         prev.placement == StackingPlacement::kFixedHoisted)) {
+      target->AddChildBefore(this, FindNormalFlowAnchor(target));
+    } else if (target != previous_parent) {
+      ReparentStackingNode(target);
+    }
+    if (target != previous_parent || prev.contents != next.contents ||
+        prev.placement == StackingPlacement::kFixedHoisted ||
+        next.placement == StackingPlacement::kFixedHoisted) {
+      target->MarkDirtyState(kNeedRefreshDrawingOffsets);
+    }
+  }
+  if (kSupportsWebPositioning && fragment_parent() &&
+      prev.order != next.order) {
+    // Descendants projected out of this subtree inherit its new tree order.
+    for (auto* owner = fragment_parent()->fragment_parent(); owner;
+         owner = owner->fragment_parent()) {
+      if (owner->has_z_child() || owner->has_fixed_child()) {
+        owner->MarkDirtyState(kNeedSortZChild);
+      }
+    }
+  }
+  if (fragment_parent() && (placement_changed || prev.z_index != next.z_index ||
+                            prev.order != next.order)) {
+    fragment_parent()->MarkDirtyState(kNeedSortZChild);
   }
 
-  placement_z_index_pending_ = false;
-
-  Fragment* descendants_target = nullptr;
-  if (prev.is_stacking_context != next.is_stacking_context) {
-    descendants_target = ReconcileStackingDescendants(next.is_stacking_context,
-                                                      use_committed_ancestors);
+  if (element()->first_render_child() &&
+      (prev.is_stacking_context != next.is_stacking_context ||
+       prev.contents != next.contents ||
+       prev.flex_or_grid != next.flex_or_grid)) {
+    UpdateDescendantParents(ResolvePaintParents(use_committed_ancestors),
+                            SubtreeUpdate::kRestack);
   }
-
-  MarkDrawingOffsetsDirtyIfNeeded(previous_parent, prev, next,
-                                  descendants_target);
 }
 
 void Fragment::UpdateZIndexList() {
-  const bool need_sort = NeedSortZChild() || NeedSortFixedChild();
-  const bool need_refresh_offsets = NeedRefreshDrawingOffsets();
-  if (!need_sort && !need_refresh_offsets) {
-    return;
-  }
-
-  if (need_sort) {
-    // Sorts the children based on their stacking context.
-    // The sorting order is as follows:
-    // 1. Nodes with a negative z-index, sorted by z-index.
-    // 2. Nodes with a z-index of 0 that are not fixed, maintaining their
-    //    relative order.
-    // 3. Nodes with a z-index of 0 that are fixed, sorted by
-    //    CompareElementOrder.
-    // 4. Nodes with a positive z-index, sorted by z-index.
-    // If the order of children changes after sorting, NeedRedraw is marked.
-    auto get_group = [](const Fragment* fragment) {
-      int z_index = fragment->old_z_index();
-      if (z_index < 0) {
-        return 0;  // Group 0: negative z-index
-      }
-      if (z_index > 0) {
-        return 3;  // Group 3: positive z-index
-      }
-      // z-index is 0
-      if (fragment->was_position_fixed()) {
-        return 2;  // Group 2: fixed
-      }
-      return 1;  // Group 1: not fixed
-    };
-
-    auto comparator = [&](const Fragment* a, const Fragment* b) {
-      int group_a = get_group(a);
-      int group_b = get_group(b);
-
-      if (group_a != group_b) {
-        return group_a < group_b;
-      }
-
-      // Same group, sort within the group
-      switch (group_a) {
-        case 0:  // negative z-index
-        case 3:  // positive z-index
-          if (a->old_z_index() != b->old_z_index()) {
-            return a->old_z_index() < b->old_z_index();
-          }
-          return BaseElementContainer::CompareElementOrder(a->element(),
-                                                           b->element()) < 0;
-        case 2:  // fixed, z-index 0
-          return BaseElementContainer::CompareElementOrder(a->element(),
-                                                           b->element()) < 0;
-        case 1:  // not fixed, z-index 0
-        default:
-          return false;
-      }
-    };
-
-    std::stable_sort(children_.begin(), children_.end(), comparator);
-    InvalidateForRedraw();
-
+  if (NeedSortZChild() || NeedSortFixedChild()) {
+    SortChildren();
     ResetDirtyState(kNeedSortZChild);
     ResetDirtyState(kNeedSortFixedChild);
   }
-
-  RefreshDrawingOffsetsRecursively();
-  ResetDirtyState(kNeedRefreshDrawingOffsets);
+  if (NeedRefreshDrawingOffsets()) {
+    RefreshDrawingOffsetsRecursively();
+    ResetDirtyState(kNeedRefreshDrawingOffsets);
+  }
 }
 
 void Fragment::CreatePaintingNode(
     bool is_flatten, const fml::RefPtr<PropBundle>& painting_data) {
-  set_old_z_index(element()->ZIndex());
-  set_was_stacking_context(element()->IsStackingContextNode());
-  set_was_position_fixed(element()->is_fixed());
+  CommitStackingState(CaptureDesiredStackingState(/*handle_fixed=*/true));
+  if (kSupportsWebPositioning && element()->is_scroll_view() &&
+      UsesWebPositioning() && !element()->IsComposeLayout()) {
+    InitializeScrollInfo();
+  }
   InvalidateForRedraw();
   element()->SetupFragmentBehavior(this);
   CreateLayerIfNeeded(painting_data);
@@ -544,6 +542,7 @@ void Fragment::UpdatePaintingNode(
   }
   if (CreateLayerIfNeeded(painting_data)) {
     if (parent()) {
+      MarkDirtyState(kNeedRefreshDrawingOffsets);
       parent()->InvalidateForRedraw();
     }
     InvalidateForRedraw();
@@ -562,15 +561,18 @@ void Fragment::OnNodeReady() {
 
 void Fragment::InvalidateLayerPropertiesIfSizeChanged(
     const LayoutResultForRendering& layout_result_for_rendering) {
-  if (!HasCustomLayerProperties()) {
-    return;
-  }
-
   const auto& old_size = layout_info_.layout_result.size_;
   const auto& new_size = layout_result_for_rendering.size_;
-  if (old_size.width_ != new_size.width_ ||
-      old_size.height_ != new_size.height_) {
-    // Layer hooks receive the actual size and may use it for their matrix.
+  if (old_size.width_ == new_size.width_ &&
+      old_size.height_ == new_size.height_) {
+    return;
+  }
+  // Percent translations and transform-origin use the current border box.
+  // Paint, hit testing and scrollable overflow must resolve the same matrix.
+  if (UsesWebPositioning() && element()->computed_css_style()->HasTransform()) {
+    element()->computed_css_style()->MarkChanged(kPropertyIDTransform);
+    InvalidateForSubtreeProperty();
+  } else if (HasCustomLayerProperties()) {
     InvalidateForSubtreeProperty();
   }
 }
@@ -1389,49 +1391,36 @@ void Fragment::DrawBoxShadow(DisplayListBuilder& display_list_builder) {
   }
 }
 
+// Use the same border box, origin and transform list for painting and
+// scrollable overflow. The latter can be resolved before a layer is drawn.
+gfx::Matrix44 Fragment::ResolveTransform(starlight::ComputedCSSStyle* style,
+                                         float width, float height) {
+  gfx::Matrix44 matrix;
+  if (!style->HasTransform()) return matrix;
+  const auto operations = transforms::ConvertToGfxTransformOperations(
+      *style->GetTransformData(), width, height);
+  float x = 0.5f * width;
+  float y = 0.5f * height;
+  if (style->HasTransformOrigin()) {
+    const auto& origin = *style->GetTransformOriginData();
+    x = starlight::NLengthToLayoutUnit(origin.x, starlight::LayoutUnit(width))
+            .ToFloat();
+    y = starlight::NLengthToLayoutUnit(origin.y, starlight::LayoutUnit(height))
+            .ToFloat();
+  }
+  matrix.preTranslate(x, y, 0);
+  matrix.preConcat(operations.ApplyRemaining(0, width, height));
+  matrix.preTranslate(-x, -y, 0);
+  return matrix;
+}
+
 void Fragment::DrawTransform(DisplayListBuilder& display_list_builder) {
-  if (!element()->computed_css_style()->TransformChanged() &&
-      !HasCustomLayerProperties()) {
-    return;
+  auto* style = element()->computed_css_style();
+  if (style->TransformChanged() || HasCustomLayerProperties()) {
+    const auto& size = layout_info_.layout_result.size_;
+    display_list_builder.Transform(
+        ResolveTransform(style, size.width_, size.height_));
   }
-
-  gfx::Matrix44 final_matrix;
-  if (!element()->computed_css_style()->HasTransform()) {
-    display_list_builder.Transform(final_matrix);
-    // Transform is reset to identity matrix.
-    return;
-  }
-
-  gfx::TransformOperations transform_ops =
-      transforms::ConvertToGfxTransformOperations(
-          *element()->computed_css_style()->GetTransformData(),
-          layout_info_.layout_result.size_.width_,
-          layout_info_.layout_result.size_.height_);
-  gfx::Matrix44 matrix =
-      transform_ops.ApplyRemaining(0, layout_info_.layout_result.size_.width_,
-                                   layout_info_.layout_result.size_.height_);
-
-  float origin_x = 0.5f * layout_info_.layout_result.size_.width_;
-  float origin_y = 0.5f * layout_info_.layout_result.size_.height_;
-  if (element()->computed_css_style()->HasTransformOrigin()) {
-    const auto& origin_data =
-        *element()->computed_css_style()->GetTransformOriginData();
-    origin_x =
-        starlight::NLengthToLayoutUnit(
-            origin_data.x,
-            starlight::LayoutUnit(layout_info_.layout_result.size_.width_))
-            .ToFloat();
-    origin_y =
-        starlight::NLengthToLayoutUnit(
-            origin_data.y,
-            starlight::LayoutUnit(layout_info_.layout_result.size_.height_))
-            .ToFloat();
-  }
-
-  final_matrix.preTranslate(origin_x, origin_y, 0.0f);
-  final_matrix.preConcat(matrix);
-  final_matrix.preTranslate(-origin_x, -origin_y, 0.0f);
-  display_list_builder.Transform(final_matrix);
 }
 
 void Fragment::SetListItemAnimationOpacity(float factor) {
@@ -1531,10 +1520,7 @@ void Fragment::DrawClip(DisplayListBuilder& display_list_builder) {
   display_list_builder.ClipRect(rect);
 }
 
-// A non-null fragment_parent() indicates that the fragment has been added to
-// the fragment tree. A null fragment_from_element_parent() suggests that the
-// fragment is neither fixed nor has a z-index other than 0. Together, these
-// conditions imply that the fragment is a reliable sibling.
+// Only a direct, non-projected child can anchor an insertion in normal flow.
 bool Fragment::IsReliableSibling() const {
   return fragment_parent() != nullptr &&
          fragment_from_element_parent() == nullptr;
@@ -1764,6 +1750,12 @@ void Fragment::OnDraw(DisplayListBuilder& display_list_builder) {
     return;
   }
 
+  if (const auto* info = GetScrollInfo();
+      kSupportsWebPositioning && info && info->range_dirty) {
+    UpdateScrollContentSize();
+    FlushPendingNodeReadyIfNeeded();
+  }
+
   // Only a fragment backed by a platform layer can skip full draw when its
   // contents haven't changed and only update subtree properties (transform,
   // opacity, filter, clip-path) instead. Fragments without a platform renderer
@@ -1810,15 +1802,24 @@ void Fragment::DrawFull(DisplayListBuilder& display_list_builder) {
   box_recorder_.Reset();
   custom_outset_shadow_drawn_ = false;
   const auto* computed_style = element()->computed_css_style();
-  display_list_builder.Begin(
-      id(),
-      behavior_ == nullptr ? PlatformRendererType::kUnknown
-                           : behavior_->GetType(),
-      drawing_offset_[0], drawing_offset_[1],
-      layout_info_.layout_result.size_.width_,
-      layout_info_.layout_result.size_.height_, computed_style->IsOverflowX(),
-      computed_style->IsOverflowY(), ShouldSyncLayoutOnlyToEventTarget());
+  const bool split_clip = SplitsScrollClip();
+  display_list_builder.Begin(id(),
+                             behavior_ == nullptr
+                                 ? PlatformRendererType::kUnknown
+                                 : behavior_->GetType(),
+                             drawing_offset_[0], drawing_offset_[1],
+                             layout_info_.layout_result.size_.width_,
+                             layout_info_.layout_result.size_.height_,
+                             computed_style->IsOverflowX() || split_clip,
+                             computed_style->IsOverflowY() || split_clip,
+                             ShouldSyncLayoutOnlyToEventTarget());
 
+  if (const auto* info = GetScrollInfo();
+      kSupportsWebPositioning && has_platform_renderer_ && info) {
+    display_list_builder.SetRootScrollInfo(
+        info->parents.data(), info->parents.size(), info->width, info->height,
+        info->scroll_offset != nullptr, info->split);
+  }
   if (!has_platform_renderer_) {
     DrawCSSClipPath(display_list_builder);
   }
@@ -1826,7 +1827,7 @@ void Fragment::DrawFull(DisplayListBuilder& display_list_builder) {
   DrawBackground(display_list_builder);
   DrawBoxShadow(display_list_builder);
   DrawBorder(display_list_builder);
-  DrawClip(display_list_builder);
+  if (!split_clip) DrawClip(display_list_builder);
   if (behavior_) {
     behavior_->OnDraw(display_list_builder);
   }
@@ -1906,7 +1907,7 @@ void Fragment::Draw() {
   if (!element()->display_none() && IsVisible(element())) {
     OnDraw(builder);
 
-    CheckRootIfNeedClipBounds(builder);
+    if (!SplitsScrollClip()) CheckRootIfNeedClipBounds(builder);
   } else {
     // Hidden subtrees still emit a display list containing only this node's
     // Begin/End so the platform layer receives an update and clears any stale
@@ -1937,6 +1938,12 @@ void Fragment::Draw() {
 }
 
 void Fragment::Draw(DisplayListBuilder& display_list_builder) {
+  if (display_contents_) {
+    // The children participate directly in the enclosing box's paint order.
+    SyncEventBundle();
+    ClearPaintDirtyState();
+    return;
+  }
   if (has_platform_renderer_) {
     // A platform child is not drawn through the parent's nested Begin stack.
     // Pass its final local offset so DrawView can update the native child
@@ -1955,66 +1962,59 @@ bool Fragment::HasUIPrimitive() const { return has_platform_renderer_; }
 
 void Fragment::InsertElementContainerAccordingToElement(Element* child,
                                                         Element* ref) {
-  if (child == nullptr || child->fragment_impl() == nullptr) {
+  if (!child || !child->fragment_impl()) {
     return;
   }
 
   if (auto* context = painting_context()->impl()->CastToNativeCtx()) {
     context->OnFragmentInserted(*child);
   }
-  auto* child_fragment = child->fragment_impl();
-  if (child_fragment->was_position_fixed()) {
-    // If the child is fixed, insert it to the root fragment.
-    fixed_children_.insert(child_fragment);
-    child_fragment->set_fragment_from_element_parent(this);
-
-    element_manager()->root()->fragment_impl()->AddChildBefore(child_fragment,
-                                                               nullptr);
-  } else if (child_fragment->old_z_index() != 0) {
-    // If the child is not fixed, insert it to the enclosing stacking context
-    // node.
-    z_children_.insert(child_fragment);
-    child_fragment->set_fragment_from_element_parent(this);
-
-    auto* parent_stacking_context = ResolveEnclosingStackingContext(
-        element(), /*use_committed_state=*/true);
-    if (parent_stacking_context == nullptr) {
-      parent_stacking_context = this;
-    }
-    parent_stacking_context->AddChildBefore(child_fragment, nullptr);
-  } else {
-    // If the child is not fixed and z-index is 0, insert it to the first
-    // reliable sibling.
-    while (ref != nullptr && !ref->fragment_impl()->IsReliableSibling()) {
-      ref = ref->next_render_sibling();
-    }
-    AddChildBefore(child_fragment, ref ? ref->fragment_impl() : nullptr);
+  auto* fragment = child->fragment_impl();
+  // Parent style changes are deferred until the patch is flushed. Attach
+  // against committed boundaries so removal before that flush is symmetric.
+  PaintParents local;
+  local.Enter(this, CaptureCommittedStackingState());
+  auto* target = local.For(fragment->placement_);
+  if (!target) {
+    target = fragment->ResolveTargetParent(fragment->placement_, true);
   }
-
-  // Reinsert the child's descendants with fixed or z-index != 0 to the correct
-  // parent and restore any pending restacking cleared while detached.
-  child_fragment->ReinsertDescendantsToCorrectParent();
-  if (child_fragment->placement_z_index_pending_ &&
-      child->is_fixed() == child_fragment->was_position_fixed()) {
-    child_fragment->ApplyPlacementZIndex();
+  if (!target) {
+    target = this;
   }
-  child_fragment->MarkNeedRestackingIfNeeded();
+  fragment->UpdateLogicalParent(this, target);
+  Fragment* anchor = nullptr;
+  if (ref && !fragment->fragment_from_element_parent()) {
+    anchor = fragment->FindNormalFlowAnchor(this);
+  }
+  target->AddChildBefore(fragment, anchor);
+  fragment->SetPageTreeAttachment(true);
+
+  if (child->first_render_child()) {
+    fragment->UpdateDescendantParents(fragment->ResolvePaintParents(true),
+                                      SubtreeUpdate::kAttach);
+  }
+  if (fragment->placement_z_index_pending_ &&
+      child->is_fixed() == fragment->was_position_fixed()) {
+    fragment->ApplyPlacementZIndex();
+  }
+  fragment->MarkNeedRestackingIfNeeded();
 }
 
 void Fragment::RemoveElementContainerAccordingToElement(Element* child,
                                                         bool destroy) {
-  if (child == nullptr || child->fragment_impl() == nullptr) {
+  if (!child || !child->fragment_impl()) {
     return;
   }
 
   if (auto* context = painting_context()->impl()->CastToNativeCtx()) {
     context->OnFragmentRemoved(*child);
   }
-  child->fragment_impl()->RemoveSelf();
-
-  // Remove the child's descendants with fixed or z-index !=0 from current
-  // parent.
-  child->fragment_impl()->RemoveDescendantsFromCurrentParent();
+  auto* fragment = child->fragment_impl();
+  fragment->RemoveSelf();
+  fragment->SetPageTreeAttachment(false);
+  PaintParents parents;
+  parents.Enter(fragment, fragment->CaptureCommittedStackingState());
+  fragment->UpdateDescendantParents(parents, SubtreeUpdate::kDetach);
 }
 
 void Fragment::AddChildBefore(Fragment* child, Fragment* sibling) {
@@ -2029,12 +2029,15 @@ void Fragment::AddChildBefore(Fragment* child, Fragment* sibling) {
   InvalidateForRedraw();
 
   if (child->was_position_fixed()) {
-    // Mark need resort children.
     MarkDirtyState(kNeedSortFixedChild);
   }
-
-  if (child->old_z_index() != 0) {
-    // Mark need resort children.
+  // Homogeneous in-flow lists, like default relative lists, are already
+  // inserted in tree order. Only mixed paint phases need sorting.
+  const bool mixed_phases =
+      !children_.empty() && children_.front()->placement_ != child->placement_;
+  if (child->old_z_index() != 0 || child->order_ != 0 || mixed_phases ||
+      child->fragment_from_element_parent() || has_z_child() ||
+      has_fixed_child()) {
     MarkDirtyState(kNeedSortZChild);
   }
 
@@ -2055,15 +2058,7 @@ void Fragment::AddChildBefore(Fragment* child, Fragment* sibling) {
 }
 
 void Fragment::RemoveSelf() {
-  // If the fragment_from_element_parent_ is not null, it means the
-  // fragment is fixed or z-index != 0. Remove it from
-  // fragment_from_element_parent_'s corresponding set.
-  if (fragment_from_element_parent() != nullptr) {
-    fragment_from_element_parent()->z_children_.erase(this);
-    fragment_from_element_parent()->fixed_children_.erase(this);
-    set_fragment_from_element_parent(nullptr);
-  }
-
+  set_fragment_from_element_parent(nullptr);
   if (fragment_parent() == nullptr) {
     LOGI("Skip Fragment RemoveSelf: parent is nullptr");
     return;
@@ -2088,8 +2083,7 @@ void Fragment::RemoveChild(Fragment* child) {
   }
 }
 
-void Fragment::ReparentStackingNode(Fragment* target_parent,
-                                    Fragment* sibling) {
+void Fragment::ReparentStackingNode(Fragment* target_parent) {
   if (target_parent == nullptr) {
     LOGE("Fragment reparent rejected because target parent is null: " << id());
     return;
@@ -2101,13 +2095,18 @@ void Fragment::ReparentStackingNode(Fragment* target_parent,
     return;
   }
 
-  if (fragment_parent() != nullptr) {
-    fragment_parent()->RemoveChild(this);
-  }
-  target_parent->AddChildBefore(this, sibling);
+  target_parent->AddChildBefore(this, nullptr);
 }
 
 void Fragment::SetPageTreeAttachment(bool attached) {
+  auto* manager = element_manager();
+  if (!manager->NeedsOverlayAttachmentUpdates()) {
+    return;
+  }
+  // The paint parent of a hoisted node may be outside the inserted subtree.
+  auto* parent = fragment_parent();
+  attached = attached && parent &&
+             (parent->in_page_tree_ || parent->element() == manager->root());
   in_page_tree_ = attached;
   if (last_overlay_attachment_ != attached && !overlay_attachment_pending_ &&
       element()->IsOverlay()) {
@@ -2129,129 +2128,93 @@ void Fragment::FlushOverlayAttachment(NativePaintingContext& context) {
   context.UpdateOverlayAttachment(id(), attached);
 }
 
-void Fragment::ReinsertDescendantsToCorrectParent() {
-  base::MoveOnlyClosure<void, Fragment*, bool> f =
-      [&f, this, manager = element_manager()](Fragment* current,
-                                              bool need_handle_z) {
-        if (manager->NeedsOverlayAttachmentUpdates()) {
-          // Visit parents first. Hoisted children inherit from their actual
-          // fragment parent, which can already be attached to the page.
-          auto* parent = current->fragment_parent();
-          current->SetPageTreeAttachment(
-              parent &&
-              (parent->in_page_tree_ || parent->element() == manager->root()));
-        }
-        // Reparenting detached descendants can append children to this
-        // fragment. The hoist loops visit those descendants separately.
-        const size_t child_count = current->children_.size();
-        if (!current->fixed_children_.empty()) {
-          for (auto* fixed_child : current->fixed_children_) {
-            if (fixed_child->fragment_parent() == nullptr) {
-              fixed_child->ReparentStackingNode(
-                  manager->root()->fragment_impl(), nullptr);
-              // Recursively reinsert the fixed child's descendants. but do not
-              // handle z-index since fixed child must be stacking context node.
-              f(fixed_child, false);
-            }
-          }
-        }
-
-        // If this is not stacking context node and root is not stacking context
-        // node,
-        // then we need insert z-children.
-        bool need_handle_z_children =
-            !current->was_stacking_context() && need_handle_z;
-        if (need_handle_z_children) {
-          for (auto* z_child : current->z_children_) {
-            if (z_child->fragment_parent() == nullptr) {
-              z_child->ReparentStackingNode(
-                  z_child->ResolveEnclosingStackingContextParent(
-                      /*use_committed_state=*/true),
-                  nullptr);
-              // Recursively reinsert the z-child's descendants. but do not
-              // handle z-index since z-child must be stacking context node.
-              f(z_child, false);
-            }
-          }
-        }
-
-        for (size_t i = 0; i < child_count; ++i) {
-          f(current->children_[i], need_handle_z_children);
-        }
-
-        if (current != this) {
-          current->MarkNeedRestackingIfNeeded();
-        }
-      };
-
-  f(this, !was_stacking_context());
+void Fragment::UpdateDescendantParents(PaintParents parents,
+                                       SubtreeUpdate update) {
+  FormerParents former_parents;
+  UpdateDescendantParentsRecursively(parents, update, former_parents);
+  // Many projected siblings can move at once. Compact each old list once
+  // instead of searching and shifting its tail for every transferred child.
+  for (auto* owner : former_parents) {
+    auto& list = owner->children_;
+    list.erase(std::remove_if(list.begin(), list.end(),
+                              [owner](const Fragment* item) {
+                                return item->fragment_parent() != owner;
+                              }),
+               list.end());
+    owner->pending_child_removal_ = false;
+    owner->InvalidateForRedraw();
+  }
 }
 
-void Fragment::RemoveDescendantsFromCurrentParent() {
-  const bool track_overlays =
-      element_manager()->NeedsOverlayAttachmentUpdates();
-  base::MoveOnlyClosure<void, Fragment*, bool> f = [&](Fragment* current,
-                                                       bool handle_z_child) {
-    if (track_overlays) {
-      current->SetPageTreeAttachment(false);
-    }
-    if (!current->fixed_children_.empty()) {
-      for (auto* fixed_child : current->fixed_children_) {
-        if (fixed_child->fragment_parent() != nullptr) {
-          fixed_child->fragment_parent()->RemoveChild(fixed_child);
-          // Recursively remove the fixed child's descendants. but do not
-          // handle z-index since fixed child must be stacking context node.
-          f(fixed_child, false);
-        }
-      }
-    }
-
-    // If this is not stacking context node and root is not stacking context
-    // node,
-    // then we need remove z-children.
-    bool need_handle_z_children =
-        !current->was_stacking_context() && handle_z_child;
-    if (need_handle_z_children) {
-      for (auto* z_child : current->z_children_) {
-        if (z_child->fragment_parent() != nullptr) {
-          z_child->fragment_parent()->RemoveChild(z_child);
-          // Recursively remove the z-child's descendants. but do not
-          // handle z-index since z-child must be stacking context node.
-          f(z_child, false);
-        }
-      }
-    }
-
-    for (auto* child : current->children_) {
-      f(child, need_handle_z_children);
-    }
-  };
-
-  f(this, !was_stacking_context());
-}
-
-void Fragment::MoveDirectStackingChildren(Fragment* parent, Fragment* root) {
-  if (parent == nullptr || root == nullptr) {
-    return;
-  }
-
-  // Reparenting a nested z child can erase it from an ancestor's children_.
-  // Traverse snapshots so mutations never invalidate the active iteration.
-  const auto children_snapshot = root->children_;
-  // Reparenting does not change the logical parent's z_children_ set, so it is
-  // safe and cheaper to iterate that set directly.
-  for (auto* z_child : root->z_children_) {
-    z_child->ReparentStackingNode(parent, nullptr);
-  }
-
-  for (auto* child : children_snapshot) {
-    // Hoisted nodes are already represented by a z/fixed set, and an existing
-    // stacking context owns its descendants independently.
-    if (child->fragment_from_element_parent() != nullptr ||
-        child->was_stacking_context()) {
+void Fragment::UpdateDescendantParentsRecursively(
+    PaintParents parents, SubtreeUpdate update, FormerParents& former_parents) {
+  // Render links remain stable while paint children move. Only follow
+  // those links until the old paint lists have been compacted.
+  for (auto* node = element()->first_render_child(); node;
+       node = node->next_render_sibling()) {
+    auto* child = node->fragment_impl();
+    if (!child) {
       continue;
     }
-    MoveDirectStackingChildren(parent, child);
+    const auto prev = child->CaptureCommittedStackingState();
+    auto state = prev;
+    if (kSupportsWebPositioning && update == SubtreeUpdate::kRestack) {
+      auto* style = node->computed_css_style();
+      // The box parent's display can change z-index eligibility and order
+      // without a style mutation on the item itself.
+      if ((style->GetPosition() == starlight::PositionType::kStatic &&
+           style->HasZIndex()) ||
+          style->GetLayoutComputedStyle()->GetOrder()) {
+        state = child->CaptureDesiredStackingState(true);
+        child->CommitStackingState(state);
+      }
+    }
+
+    auto* target = parents.For(state.placement);
+    auto* old_parent = child->fragment_parent();
+    // During detach only a missing boundary was outside the subtree.
+    // Preserve every internal paint link, including nested contexts.
+    const bool unlink = update == SubtreeUpdate::kDetach
+                            ? !target
+                            : target && target != old_parent;
+    if (unlink && old_parent) {
+      if (!old_parent->pending_child_removal_) {
+        old_parent->pending_child_removal_ = true;
+        former_parents.push_back(old_parent);
+      }
+      child->set_parent(nullptr);
+    }
+    if (update != SubtreeUpdate::kDetach && target) {
+      child->UpdateLogicalParent(this, target);
+      if (target != old_parent) {
+        child->ReparentStackingNode(target);
+        target->MarkDirtyState(kNeedSortZChild);
+        target->MarkDirtyState(kNeedRefreshDrawingOffsets);
+      } else if (state.placement != prev.placement ||
+                 state.z_index != prev.z_index || state.order != prev.order) {
+        target->MarkDirtyState(kNeedSortZChild);
+      }
+      // A change of formatting context can change an item's effective order
+      // without an update to the item. Its projected descendants also move.
+      if (prev.order != state.order && parents.context &&
+          parents.context != target) {
+        parents.context->MarkDirtyState(kNeedSortZChild);
+      }
+    }
+    if (update != SubtreeUpdate::kRestack) {
+      child->SetPageTreeAttachment(update == SubtreeUpdate::kAttach);
+    }
+    if (update == SubtreeUpdate::kAttach) {
+      child->MarkNeedRestackingIfNeeded();
+    }
+    if (!node->first_render_child() ||
+        (update == SubtreeUpdate::kRestack && prev.is_stacking_context &&
+         state.is_stacking_context)) {
+      continue;
+    }
+    auto next = parents;
+    next.Enter(child, state);
+    child->UpdateDescendantParentsRecursively(next, update, former_parents);
   }
 }
 
@@ -2272,35 +2235,6 @@ void Fragment::InvalidateForRedraw() {
   }
 }
 
-Fragment* Fragment::ResolveEnclosingStackingContext(
-    Element* start, bool use_committed_state) const {
-  auto* manager = element_manager();
-  const Element* root = manager != nullptr ? manager->root() : nullptr;
-  for (Element* ancestor = start; ancestor != nullptr;
-       ancestor = ancestor->parent()) {
-    auto* ancestor_fragment = ancestor->fragment_impl();
-    if (ancestor_fragment == nullptr) {
-      continue;
-    }
-    const bool is_stacking_context =
-        use_committed_state
-            ? (ancestor == root || ancestor_fragment->was_stacking_context())
-            : ancestor->IsStackingContextNode();
-    if (is_stacking_context) {
-      return ancestor_fragment;
-    }
-  }
-  LOGE("No stacking context ancestor found for fragment " << id());
-  return nullptr;
-}
-
-Fragment* Fragment::ResolveEnclosingStackingContextParent(
-    bool use_committed_state) const {
-  return ResolveEnclosingStackingContext(
-      element() != nullptr ? element()->parent() : nullptr,
-      use_committed_state);
-}
-
 void Fragment::UpdateLayout(float left, float top, bool transition_view) {
   const bool position_changed =
       layout_info_.layout_result.offset_.X() != left ||
@@ -2311,7 +2245,13 @@ void Fragment::UpdateLayout(float left, float top, bool transition_view) {
       behavior_->GetType() == PlatformRendererType::kListItem) {
     MarkNodeReadyIfNeeded();
   }
-  platform_layer_count_ = UpdateRenderOffsetRecursively(0, 0, this);
+  if (kSupportsWebPositioning && UsesWebPositioning()) {
+    UpdatedScrollRanges updated;
+    platform_layer_count_ = UpdateRenderOffsetRecursively(0, 0, this, &updated);
+    for (auto* scroll : updated) scroll->range_updated = false;
+  } else {
+    platform_layer_count_ = UpdateRenderOffsetRecursively(0, 0, this, nullptr);
+  }
 }
 
 void Fragment::UpdateLayoutWithoutChange() {
@@ -2385,14 +2325,16 @@ void Fragment::UpdateBorderRadiusAccordingToLayoutInfo() {
 }
 
 size_t Fragment::UpdateRenderOffsetRecursively(float left, float top,
-                                               Fragment* root) {
+                                               Fragment* root,
+                                               UpdatedScrollRanges* updated) {
+  UpdateDrawingOffset(updated);
   size_t platform_layer_count = has_platform_renderer_ ? 1 : 0;
-  UpdateDrawingOffset();
   float child_offset_x = left + drawing_offset_[0];
   float child_offset_y = top + drawing_offset_[1];
   if (has_platform_renderer_) {
     if (render_offset_[0] != left || render_offset_[1] != top) {
       MarkNodeReadyIfNeeded();
+      InvalidateForRedraw();
     }
     render_offset_[0] = left;
     render_offset_[1] = top;
@@ -2404,8 +2346,8 @@ size_t Fragment::UpdateRenderOffsetRecursively(float left, float top,
 
     if (ShouldSyncNativePlatformRenderer()) {
       painting_context()->UpdateLayout(
-          id(), layout_info_.layout_result.offset_.X(),
-          layout_info_.layout_result.offset_.Y(),
+          id(), drawing_offset_[0] + render_offset_[0],
+          drawing_offset_[1] + render_offset_[1],
           layout_info_.layout_result.size_.width_,
           layout_info_.layout_result.size_.height_,
           layout_info_.layout_result.padding_.data(),
@@ -2424,29 +2366,61 @@ size_t Fragment::UpdateRenderOffsetRecursively(float left, float top,
 
   for (auto* child : children_) {
     platform_layer_count += child->UpdateRenderOffsetRecursively(
-        child_offset_x, child_offset_y, has_platform_renderer_ ? this : root);
+        child_offset_x, child_offset_y, has_platform_renderer_ ? this : root,
+        updated);
   }
   return platform_layer_count;
 }
 
-void Fragment::UpdateDrawingOffset() {
-  float offset_x = layout_info_.layout_result.offset_.X();
-  float offset_y = layout_info_.layout_result.offset_.Y();
-  auto* target_parent = fragment_parent();
-  if (!was_position_fixed() && fragment_from_element_parent() != nullptr &&
-      target_parent != nullptr &&
-      fragment_from_element_parent() != target_parent) {
-    auto* parent = element()->render_parent();
-    while (parent != nullptr && parent != target_parent->element()) {
-      offset_x += parent->left();
-      offset_y += parent->top();
-      parent = parent->parent();
+// This runs for every box in both offset traversals. Keep the same-parent
+// path in the caller and leave scroll-chain reconciliation out of line.
+ALWAYS_INLINE inline void Fragment::UpdateDrawingOffset(
+    UpdatedScrollRanges* updated) {
+  const auto& offset = layout_info_.layout_result.offset_;
+  float x = offset.X();
+  float y = offset.Y();
+  auto* target = fragment_parent();
+  // Same-parent in-flow boxes inherit the native scroll chain. Only a
+  // projected child or an out-of-flow box can cross a scroll boundary.
+  const bool resolve = is_absolute_ || fragment_from_element_parent_;
+  if (kSupportsWebPositioning && UsesWebPositioning() &&
+      (resolve || GetScrollInfo() || (target && target->SplitsScrollClip()) ||
+       (was_stacking_context() &&
+        (element()->is_sticky() || (!children_.empty() && element()->slnode() &&
+                                    element()->slnode()->IsScrollClip()))))) {
+    UpdateScrollGeometry(target, updated);
+  }
+  if (resolve && target && (!was_position_fixed() || UsesWebPositioning())) {
+    // Most boxes already use their paint parent's border coordinates. A
+    // static stacking context may sit *inside* the containing block, while
+    // a nonzero z-index can move the box *outside* it. Subtracting the
+    // rounded origins handles both directions and skips nested static boxes.
+    const auto* box = element()->slnode();
+    const auto* parent_box = target->element()->slnode();
+    if (box && parent_box && box->ContainingBlockEstablisher() &&
+        !box->IsComposeLayout()) {
+      const auto local = box->RoundedOffsetFrom(*parent_box);
+      x = local.X();
+      y = local.Y();
+    } else if (fragment_from_element_parent_ &&
+               fragment_from_element_parent_ != target) {
+      // Compose and externally supplied frames are parent-local.
+      for (auto* parent = element()->render_parent();
+           parent && parent != target->element();
+           parent = parent->render_parent()) {
+        x += parent->left();
+        y += parent->top();
+      }
     }
   }
-  if (drawing_offset_[0] != offset_x || drawing_offset_[1] != offset_y) {
-    drawing_offset_[0] = offset_x;
-    drawing_offset_[1] = offset_y;
+  if (drawing_offset_[0] != x || drawing_offset_[1] != y) {
+    drawing_offset_[0] = x;
+    drawing_offset_[1] = y;
     InvalidateForRedraw();
+    if (has_platform_renderer_ && target) {
+      // The child records its own Begin, but DrawView lives on the parent.
+      target->InvalidateForRedraw();
+    }
   }
 }
 
@@ -2507,7 +2481,9 @@ void Fragment::DispatchUpdateDisplayList() {
     return;
   }
   for (auto* child : children_) {
-    if (child->has_platform_renderer_) {
+    if (child->display_contents_) {
+      child->SyncEventBundle();
+    } else if (child->has_platform_renderer_) {
       child->Draw();
     } else {
       child->DispatchUpdateDisplayList();

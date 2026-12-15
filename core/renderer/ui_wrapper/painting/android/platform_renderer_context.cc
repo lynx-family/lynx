@@ -453,6 +453,65 @@ void PlatformRendererContext::UnregisterPlatformRenderer(int32_t id) {
   renderer_registry_.erase(id);
 }
 
+#if LYNX_ENABLE_WEB_POSITIONING
+void PlatformRendererContext::ApplyScrollProjection(
+    int32_t target, const ScrollProjection& projection) {
+  base::android::ScopedLocalJavaRef<jobject> local_ref(java_ref_);
+  if (local_ref.IsNull() || destroyed_) return;
+  const auto& clip = projection.clip;
+  auto* env = base::android::AttachCurrentThread();
+  const auto* rounded = projection.rounded;
+  const jsize count = rounded ? static_cast<jsize>(rounded->shapes.size()) : 0;
+  // Pack all origins first. A scroll tick transfers two floats per clip,
+  // without copying any radii or rebuilding paths on the Java side.
+  static_assert(sizeof(ScrollProjection::Point) == 2 * sizeof(jfloat));
+  static_assert(sizeof(gfx::RoundedClip) == 10 * sizeof(jfloat));
+  if (count) {
+    const jsize capacity = count * 12;
+    if (scroll_clips_.IsNull() ||
+        env->GetArrayLength(scroll_clips_.Get()) < capacity) {
+      base::android::ScopedLocalJavaRef<jfloatArray> buffer(
+          env, env->NewFloatArray(capacity));
+      if (buffer.IsNull()) return;
+      scroll_clips_.Reset(env, buffer);
+    }
+    env->SetFloatArrayRegion(scroll_clips_.Get(), 0, count * 2,
+                             rounded->origins.front().data());
+  }
+  auto apply = [&](bool shapes) {
+    if (shapes) {
+      env->SetFloatArrayRegion(scroll_clips_.Get(), count * 2, count * 10,
+                               &rounded->shapes.front().width);
+    }
+    return Java_PlatformRendererContext_applyScrollProjection(
+        env, local_ref.Get(), target, static_cast<jint>(projection.offset[0]),
+        static_cast<jint>(projection.offset[1]), clip.has_value(),
+        projection.clip_self_only, clip ? static_cast<jint>((*clip)[0]) : 0,
+        clip ? static_cast<jint>((*clip)[1]) : 0,
+        clip ? static_cast<jint>((*clip)[2]) : 0,
+        clip ? static_cast<jint>((*clip)[3]) : 0,
+        count ? scroll_clips_.Get() : nullptr, count, shapes);
+  };
+  if (!apply(projection.shapes_changed) && count &&
+      !projection.shapes_changed) {
+    // A recreated host can receive a scroll before its next display list.
+    apply(true);
+  }
+}
+
+void PlatformRendererContext::UpdateScrollContentSize(int32_t target,
+                                                      float width, float height,
+                                                      bool split_clip) {
+  base::android::ScopedLocalJavaRef<jobject> local_ref(java_ref_);
+  if (local_ref.IsNull() || destroyed_) return;
+  EnsureAndroidViewCreated(target);
+  if (destroyed_) return;
+  Java_PlatformRendererContext_updateScrollContentSize(
+      base::android::AttachCurrentThread(), local_ref.Get(), target,
+      static_cast<jint>(width), static_cast<jint>(height), split_clip);
+}
+#endif  // LYNX_ENABLE_WEB_POSITIONING
+
 void PlatformRendererContext::UpdatePlatformRendererFrame(
     int32_t target, bool need_clip, const float* frame,
     const float* render_offset, const float* paddings, const float* margins,

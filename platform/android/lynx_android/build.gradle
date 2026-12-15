@@ -8,6 +8,14 @@ import org.json.simple.JSONObject
 
 ext.ABI_FILTERS = ['armeabi-v7a', 'armeabi', 'arm64-v8a', 'x86']
 def js_engine_type = "quickjs"
+// Resolve the shared GN default once for both JNI and Java drawing.
+def rendererDefaults = new Properties()
+file("../../../renderer_defaults.gni").withInputStream { rendererDefaults.load(it) }
+def webPositioningOverride = project.findProperty("enable_web_positioning")
+def enableWebPositioning = webPositioningOverride != null
+        ? webPositioningOverride.toString().toBoolean()
+        : (enable_lynx_android_test.toBoolean() || rendererDefaults.web_positioning_default.toBoolean())
+
 android {
     publishNonDefault true
     compileSdkVersion rootProject.ext.compileSdkVersion
@@ -27,6 +35,7 @@ android {
         buildConfigField("Boolean","enable_lite_production", enable_lite_production)
         buildConfigField("Boolean","enable_lite",enable_lite)
         buildConfigField("Boolean","enable_packrel",enable_packrel)
+        buildConfigField("boolean", "enable_web_positioning", enableWebPositioning.toString())
         buildConfigField("Boolean","enable_lepusng_worklet",enable_lepusng_worklet)
         buildConfigField("Boolean","enable_napi_binding",enable_napi_binding)
 
@@ -284,6 +293,7 @@ task configGnCompileParas {
             // enable 16 kb by default
             gnBuildArgs_list.put("enable_16kb_align", "true")
             gnBuildArgs_list.put("enable_packrel", "\"$enable_packrel\"")
+            gnBuildArgs_list.put("enable_web_positioning", enableWebPositioning.toString())
             gnBuildArgs_list.put("enable_lepusng_worklet", "\"$enable_lepusng_worklet\"")
             gnBuildArgs_list.put("enable_napi_binding", "\"$enable_napi_binding\"")
             if (buildType == "release") {

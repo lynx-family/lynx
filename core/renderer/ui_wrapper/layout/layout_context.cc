@@ -470,7 +470,8 @@ LayoutNode* LayoutContext::CreateLayoutNode(int32_t id,
   if (tag.str() == kListNodeTag) {
     layout_node->slnode()->MarkList();
   }
-  if ((layout_configs_.enable_fixed_new_ ||
+  if ((layout_configs_.UsesWebPositioning() ||
+       layout_configs_.enable_fixed_new_ ||
        layout_configs_.enable_unify_fixed_behavior_) &&
       root_) {
     layout_node->slnode()->SetRoot(root_->slnode());
@@ -487,6 +488,11 @@ void LayoutContext::InsertLayoutNode(int32_t parent_id, int32_t child_id,
   auto parent = FindNodeById(parent_id);
   auto child = FindNodeById(child_id);
   parent->InsertNode(child, index);
+  // Removal unregisters a fixed node without changing its computed position.
+  // Reinsertion need not trigger another style update.
+  if (child->slnode()->IsNewFixed()) {
+    UpdateFixedNodeSet(child, true);
+  }
   if (!parent->is_common() &&
       (!child->is_common() || child->is_inline_view())) {
     platform_impl_->InsertLayoutNode(parent->id(), child->id(), index);
@@ -539,6 +545,11 @@ void LayoutContext::RemoveLayoutNode(int32_t parent_id, int32_t child_id) {
 void LayoutContext::DestroyLayoutNode(int32_t id) {
   auto node = FindNodeById(id);
   if (node != nullptr) {
+    // Style updates can register fixed nodes before they have a parent, so
+    // destruction must unregister them independently of parent removal.
+    if (node->slnode()->IsNewFixed()) {
+      UpdateFixedNodeSet(node, false);
+    }
     UnlinkNodeFromChildren(node);
     UnlinkNodeFromParent(node);
     bool has_platform_shadownode = !node->is_common() || node->is_inline_view();
@@ -1256,8 +1267,13 @@ void LayoutContext::GetLayoutInfoRecursively(
 
   layout_info[LayoutInfo::kWidth] = layout_result.size_.width_;
   layout_info[LayoutInfo::kHeight] = layout_result.size_.height_;
-  layout_info[LayoutInfo::kLeft] = layout_result.offset_.Y();
-  layout_info[LayoutInfo::kTop] = layout_result.offset_.X();
+  const auto* box = node->slnode();
+  const auto* parent = box->ParentLayoutObject();
+  // Subtree frames are always relative to the structural parent.
+  const auto offset =
+      parent ? box->RoundedOffsetFrom(*parent) : layout_result.offset_;
+  layout_info[LayoutInfo::kLeft] = offset.X();
+  layout_info[LayoutInfo::kTop] = offset.Y();
 
   layout_info[LayoutInfo::kPaddingLeft] =
       layout_result.padding_[starlight::kLeft];

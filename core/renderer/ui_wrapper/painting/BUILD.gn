@@ -5,22 +5,35 @@
 import("../../../../testing/test.gni")
 import("../../../Lynx.gni")
 
-# ui_wrapper_painting_shared_sources
-ui_wrapper_painting_shared_sources = [
-  "catalyzer.cc",
-  "catalyzer.h",
-  "create_view_scheduler.h",
-  "native_painting_context.cc",
-  "native_painting_context.h",
-  "native_painting_context_platform_ref.cc",
-  "native_painting_context_platform_ref.h",
-  "painting_context.cc",
-  "painting_context.h",
+platform_renderer_sources = [
   "platform_renderer.h",
   "platform_renderer_impl.cc",
   "platform_renderer_impl.h",
-  "public/paint_image.h",
 ]
+if (enable_web_positioning) {
+  platform_renderer_sources += [
+    "platform_renderer_scroll.cc",
+    "platform_renderer_scroll.h",
+  ]
+  if (is_ios || is_harmony || enable_unittests) {
+    platform_renderer_sources += [ "platform_renderer_scroll_path.cc" ]
+  }
+}
+
+# ui_wrapper_painting_shared_sources
+ui_wrapper_painting_shared_sources =
+    [
+      "catalyzer.cc",
+      "catalyzer.h",
+      "create_view_scheduler.h",
+      "native_painting_context.cc",
+      "native_painting_context.h",
+      "native_painting_context_platform_ref.cc",
+      "native_painting_context_platform_ref.h",
+      "painting_context.cc",
+      "painting_context.h",
+      "public/paint_image.h",
+    ] + platform_renderer_sources
 
 ui_wrapper_painting_shared_deps = [
   "../../../../gfx:gfx",
@@ -31,6 +44,10 @@ ui_wrapper_painting_shared_deps = [
   "../common",
   "public:images_public_headers",
 ]
+
+if (enable_web_positioning) {
+  ui_wrapper_painting_shared_sources += [ "native_painting_context_scroll.cc" ]
+}
 
 if (!enable_unittests) {
   if (is_android) {
@@ -110,12 +127,7 @@ lynx_core_source_set("painting") {
 
 unittest_set("platform_renderer_testset") {
   testonly = true
-  sources = [
-    "platform_renderer.h",
-    "platform_renderer_impl.cc",
-    "platform_renderer_impl.h",
-    "platform_renderer_impl_unittest.cc",
-  ]
+  sources = platform_renderer_sources + [ "platform_renderer_impl_unittest.cc" ]
   public_deps = [
     "../../../../base/src:base_values",
     "../../../../base/src:base_values_extended",

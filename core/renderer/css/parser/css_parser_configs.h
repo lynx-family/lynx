@@ -43,6 +43,7 @@ struct CSSParserConfigs {
         compile_options.enable_flex_basis_zero_percent_;
     config.enable_grid_placement_shorthands =
         compile_options.enable_grid_placement_shorthands_;
+    config.enable_web_positioning = compile_options.enable_web_positioning_;
     return config;
   }
   // default is disable.
@@ -56,6 +57,7 @@ struct CSSParserConfigs {
   bool enable_flex_basis_zero_percent = false;
   bool enable_new_time_handler = false;
   bool enable_grid_placement_shorthands = false;
+  bool enable_web_positioning = false;
 };
 
 }  // namespace tasm

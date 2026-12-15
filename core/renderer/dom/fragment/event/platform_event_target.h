@@ -324,6 +324,11 @@ class PlatformEventTarget
     platform_renderer_type_ = type;
   }
   void SetRendererHostSign(int32_t sign) { renderer_host_sign_ = sign; }
+  void SetScrollContentClip(float x, float y, float width, float height) {
+    if (x != 0 || y != 0 || width != width_ || height != height_) {
+      *scroll_content_clip_ = {x, y, x + width, y + height};
+    }
+  }
   void SetOverflow(bool overflow_x, bool overflow_y) {
     overflow_x_ = overflow_x;
     overflow_y_ = overflow_y;
@@ -392,6 +397,7 @@ class PlatformEventTarget
       const fml::RefPtr<PlatformEventTarget>& target, float out_rect[4],
       float root_view_origin_on_screen[2]) const;
 
+  const PlatformRenderer* PublishedRenderer() const;
   const PlatformRendererState* PublishedPlatformState() const;
   float PlatformPosition(int axis, float layout_position) const;
   float PlatformScrollOffset(int axis) const;
@@ -407,6 +413,7 @@ class PlatformEventTarget
   float width_{0.f};
   float height_{0.f};
   PlatformRendererType platform_renderer_type_{PlatformRendererType::kUnknown};
+  base::auto_create_optional<std::array<float, 4>> scroll_content_clip_;
   bool overflow_x_{false};
   bool overflow_y_{false};
   bool is_layout_only_{false};

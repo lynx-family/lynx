@@ -30,6 +30,7 @@ lynx_core_source_set("fragment") {
     "fragment.h",
     "fragment_behavior.cc",
     "fragment_behavior.h",
+    "fragment_sort.h",
     "image_fragment_behavior.cc",
     "image_fragment_behavior.h",
     "list_fragment_behavior.cc",
@@ -45,6 +46,16 @@ lynx_core_source_set("fragment") {
     "view_fragment_behavior.cc",
     "view_fragment_behavior.h",
   ]
+  deps = [ "..:dom_headers" ]
+  if (enable_web_positioning) {
+    deps += [ "../fiber" ]
+    sources += [
+      "fragment_scroll.cc",
+      "fragment_web_stacking.cc",
+    ]
+  } else {
+    sources += [ "fragment_legacy_stacking.cc" ]
+  }
   public_deps = [
     ":display_list",
     "../../../../gfx:gfx",

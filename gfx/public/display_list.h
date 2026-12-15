@@ -5,6 +5,8 @@
 #ifndef GFX_PUBLIC_DISPLAY_LIST_H_
 #define GFX_PUBLIC_DISPLAY_LIST_H_
 
+#include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -139,6 +141,106 @@ static_assert(
     std::is_trivially_copyable<SubtreeProperty>::value,
     "SubtreeProperty must be trivially copyable for DirectByteBuffer");
 
+// Only independent movement or clipping needs extra display list data.
+// The common case is one viewport. A sticky box adds one range per axis
+// with a non-auto inset. Only rounded clips append a pair of radius
+// records. All payloads fit in the same 24-byte record.
+struct ScrollParent {
+  enum class Mode : int32_t {
+    kFollow,        // The paint parent does not scroll with this viewport.
+    kCompensate,    // The paint parent scrolls but this layer must stay put.
+    kClipOnly,      // Only some children inherit the native clip.
+    kOverflowClip,  // A non-scrolling ancestor. May have no native layer.
+    kStickyX,
+    kStickyY,
+    kCancelStickyX,
+    kCancelStickyY,
+    kRadiiX,  // Follow a viewport, in top-left through bottom-left order.
+    kRadiiY,
+    kAncestorStickyX,  // Movement already inherited from the paint parent.
+    kAncestorStickyY,
+  };
+
+  struct Viewport {
+    float x, y, width, height;
+  };
+  struct StickyRange {
+    // Scroll offsets where the start/end edges touch the sticky view
+    // rectangle, and the translations allowed by the containing block.
+    float start, end, min_shift, max_shift;
+
+    float Shift(float position) const {
+      return std::clamp(position - std::clamp(position, end, start), min_shift,
+                        max_shift);
+    }
+  };
+
+  int32_t id;
+  Mode mode;
+  union {
+    Viewport viewport;
+    StickyRange sticky;
+    std::array<float, 4> radii;
+  };
+
+  ScrollParent() = default;
+  ScrollParent(int32_t id, Mode mode, float x, float y, float w, float h)
+      : id(id), mode(mode), viewport{x, y, w, h} {}
+  ScrollParent(int32_t id, Mode mode, StickyRange range)
+      : id(id), mode(mode), sticky(range) {}
+
+  static ScrollParent Radii(int32_t id, Mode mode,
+                            std::array<float, 4> values) {
+    ScrollParent item;
+    item.id = id;
+    item.mode = mode;
+    item.radii = values;
+    return item;
+  }
+
+  bool IsSticky() const {
+    return (mode >= Mode::kStickyX && mode <= Mode::kCancelStickyY) ||
+           mode == Mode::kAncestorStickyX || mode == Mode::kAncestorStickyY;
+  }
+  int StickyAxis() const {
+    return mode == Mode::kStickyX || mode == Mode::kCancelStickyX ||
+                   mode == Mode::kAncestorStickyX
+               ? 0
+               : 1;
+  }
+  bool IsRadii() const {
+    return mode == Mode::kRadiiX || mode == Mode::kRadiiY;
+  }
+  bool HasClip() const {
+    return mode <= Mode::kOverflowClip && mode != Mode::kCompensate;
+  }
+  // A stationary scrollport (including the page) has no scroll source.
+  // Complement its id to keep nested stationary scrollports distinct.
+  bool NeedsSource() const {
+    return mode != Mode::kOverflowClip && !IsRadii() && id >= 0;
+  }
+
+  bool operator==(const ScrollParent& other) const {
+    if (id != other.id || mode != other.mode) return false;
+    if (IsRadii()) return radii == other.radii;
+    if (IsSticky()) {
+      return sticky.start == other.sticky.start &&
+             sticky.end == other.sticky.end &&
+             sticky.min_shift == other.sticky.min_shift &&
+             sticky.max_shift == other.sticky.max_shift;
+    }
+    return viewport.x == other.viewport.x && viewport.y == other.viewport.y &&
+           viewport.width == other.viewport.width &&
+           viewport.height == other.viewport.height;
+  }
+};
+static_assert(sizeof(ScrollParent) == 24);
+static_assert(std::is_trivially_copyable<ScrollParent>::value);
+
+// A local split clips each child to the scrollport's padding edge. Keep
+// the outer viewport on the host unless a descendant also escapes it.
+enum class ScrollClipSplit : uint8_t { kNone, kAll, kLocal };
+
 typedef struct DisplayListItem {
   DisplayListOpType type;  // 4 bytes, offset 0
   union Payload {
@@ -152,6 +254,12 @@ typedef struct DisplayListItem {
       int32_t overflow_x;
       int32_t overflow_y;
       int32_t is_layout_only;
+      uint32_t scroll_parent_offset;
+      uint16_t scroll_parent_count;
+      uint8_t is_scroll_container;
+      uint8_t split_scroll_clip;
+      float scroll_content_width;
+      float scroll_content_height;
     } begin;
     struct {
       uint32_t color;
@@ -271,6 +379,17 @@ static_assert(offsetof(DisplayListItem, payload.begin.h) == 24);
 static_assert(offsetof(DisplayListItem, payload.begin.overflow_x) == 28);
 static_assert(offsetof(DisplayListItem, payload.begin.overflow_y) == 32);
 static_assert(offsetof(DisplayListItem, payload.begin.is_layout_only) == 36);
+static_assert(offsetof(DisplayListItem, payload.begin.scroll_parent_offset) ==
+              40);
+static_assert(offsetof(DisplayListItem, payload.begin.scroll_parent_count) ==
+              44);
+static_assert(offsetof(DisplayListItem, payload.begin.is_scroll_container) ==
+              46);
+static_assert(offsetof(DisplayListItem, payload.begin.split_scroll_clip) == 47);
+static_assert(offsetof(DisplayListItem, payload.begin.scroll_content_width) ==
+              48);
+static_assert(offsetof(DisplayListItem, payload.begin.scroll_content_height) ==
+              52);
 static_assert(offsetof(DisplayListItem, payload.fill.color) == 4);
 static_assert(offsetof(DisplayListItem, payload.fill.clip_index) == 8);
 static_assert(offsetof(DisplayListItem, payload.draw_view.view_id) == 4);
@@ -474,6 +593,11 @@ class DisplayList {
   }
 
   void AppendItem(const DisplayListItem& item);
+  void SetRootScrollInfo(const ScrollParent* parents, size_t count, float width,
+                         float height, bool is_scroll_container,
+                         ScrollClipSplit split);
+  const ScrollParent* GetScrollParents(size_t& count,
+                                       bool* clip_self_only = nullptr) const;
   // Append validated decoder-owned drawing content or its immutable cached
   // copy. Source is distinct from this list and has no owner properties or
   // resources; box_index_base is the destination builder's nonnegative box

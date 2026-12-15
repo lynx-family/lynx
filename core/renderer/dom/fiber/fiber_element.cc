@@ -1480,12 +1480,15 @@ void Element::InsertNodeBeforeInternal(const fml::RefPtr<Element> &child,
 
 void Element::EnsureExplicitChildActionsForInsertion(
     const fml::RefPtr<Element> &child) {
-  // TODO: Handle all insertion cases, including deferred fixed-state changes,
-  // so this Compose-only restriction can be removed.
-  if (!child->IsComposeLayout()) {
+  if (has_to_store_insert_remove_actions_ || !child->render_parent()) {
     return;
   }
-  if (has_to_store_insert_remove_actions_ || !child->render_parent()) {
+  // Web positioning keeps fixed children in the render tree. A pending
+  // fixed-state change affects their paint parent only, so they can use the
+  // same explicit remount as ordinary children.
+  if (!child->IsComposeLayout() &&
+      (!element_manager() ||
+       !element_manager()->GetLayoutConfigs().UsesWebPositioning())) {
     return;
   }
   // The empty-parent fast path only mounts children without a render parent.
@@ -3408,6 +3411,12 @@ void Element::PrepareAndGenerateChildrenActions() {
         case Action::kRemoveChildAct: {
           auto *param_child = param.child_.get();
           if (!param.is_fixed_ || IsFixedNewOrUnifiedEnabled()) {
+            // A destination earlier in tree order may already have detached
+            // this child and mounted it under its new render parent.
+            if (param_child->render_parent() != this && element_manager() &&
+                element_manager()->GetLayoutConfigs().UsesWebPositioning()) {
+              break;
+            }
             HandleRemoveChildAction(param_child);
           } else {
             RemoveFixedElement(param_child);
@@ -4445,9 +4454,22 @@ void Element::SetComposeLayoutModifiers(
   MarkLayoutDirty();
 }
 
+bool Element::UpdateAbsoluteContainingBlockEffect() {
+  if (!sl_node_ || IsComposeLayout()) {
+    return false;
+  }
+  const bool has_effect = computed_css_style()->HasContainingBlockEffect();
+  if (!sl_node_->SetHasAbsoluteContainingBlockEffect(has_effect)) {
+    return false;
+  }
+  RequestLayout();
+  return true;
+}
+
 void Element::UpdateLayoutNodeByBundle() {
   if (EnableLayoutInElementMode()) {
     EnsureSLNode();
+    UpdateAbsoluteContainingBlockEffect();
     // Modifier layout is resolved by Compose measurement, which is only
     // available when layout runs in Element mode.
     sl_node_->SetComposeLayoutModifiers(layout_modifiers_);

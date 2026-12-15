@@ -7,6 +7,7 @@ gfx_geometry_headers = [
   "geometry/length.h",
   "geometry/matrix44.h",
   "geometry/quaternion.h",
+  "geometry/rounded_clip.h",
   "geometry/transform_operation.h",
   "geometry/transform_operations.h",
 ]

@@ -16,24 +16,22 @@
 namespace lynx {
 namespace tasm {
 
+const PlatformRenderer* PlatformEventTarget::PublishedRenderer() const {
+  return IsRoot() || Sign() != RendererHostSign() ? nullptr
+                                                  : platform_renderer_.get();
+}
+
 const PlatformRendererState* PlatformEventTarget::PublishedPlatformState()
     const {
-  if (IsRoot() || Sign() != RendererHostSign()) {
-    return nullptr;
-  }
-  auto* renderer = platform_renderer_.get();
+  const auto* renderer = PublishedRenderer();
   return renderer ? renderer->GetPlatformState() : nullptr;
 }
 
 float PlatformEventTarget::PlatformPosition(int axis,
                                             float layout_position) const {
-  const auto* state = PublishedPlatformState();
-  if (!state) {
-    return layout_position;
-  }
-  return (state->layout_position ? (*state->layout_position)[axis]
-                                 : layout_position) +
-         state->sticky_offset[axis];
+  const auto* renderer = PublishedRenderer();
+  return renderer ? renderer->GetPlatformPosition(axis, layout_position)
+                  : layout_position;
 }
 
 std::optional<int32_t> PlatformEventTarget::SiblingOrder() const {
@@ -99,6 +97,13 @@ PlatformEventTarget::HitTestResult PlatformEventTarget::HitTestInternal(
     float point[2], HitTestMode mode, bool visit_children) {
   const bool event_targets_only = mode == HitTestMode::kRegisteredTargets;
   HitTestResult result;
+  // A shared viewport clips the children, but the border itself still belongs
+  // to the scroll view. Test before mapping into scrolled content coordinates.
+  if (kSupportsWebPositioning && visit_children && scroll_content_clip_) {
+    const auto& clip = *scroll_content_clip_;
+    visit_children = point[0] >= clip[0] && point[1] >= clip[1] &&
+                     point[0] < clip[2] && point[1] < clip[3];
+  }
   if (visit_children) {
     const auto* children = &ChildrenTargets();
     ChildrenTargetVec ordered_children;
@@ -130,13 +135,28 @@ PlatformEventTarget::HitTestResult PlatformEventTarget::HitTestInternal(
               local, fml::RefPtr<PlatformEventTarget>(this), point)) {
         continue;
       }
+      bool clipped = false;
+      const auto* renderer = (*child)->PublishedRenderer();
+      if (const auto* projection = kSupportsWebPositioning && renderer
+                                       ? renderer->GetScrollProjection()
+                                       : nullptr;
+          projection && projection->clip) {
+        // GetPointInTarget already undid the child's CSS transform. The
+        // scroll viewport clips in its parent's (untransformed) space.
+        float viewport[2] = {local[0], local[1]};
+        if (const auto* transform = (*child)->Transform()) {
+          transform->mapPoint(viewport, local);
+        }
+        clipped = !projection->Contains(viewport[0], viewport[1]);
+        if (clipped && !projection->clip_self_only) continue;
+      }
       const bool inside = (*child)->ContainsPoint(local, mode);
       if (!inside && (!event_targets_only ||
                       !std::isfinite((*child)->DistanceToTouchTarget(local)))) {
         continue;
       }
       auto hit = (*child)->HitTestInternal(local, mode, inside);
-      if (hit.targets.empty()) {
+      if (hit.targets.empty() || (clipped && hit.targets.front() == *child)) {
         continue;
       }
       if (result.targets.empty() || (hit.direct && !result.direct) ||

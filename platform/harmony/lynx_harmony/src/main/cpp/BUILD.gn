@@ -286,6 +286,10 @@ lynx_core_source_set("cpp") {
     "ui/utils/ui_sticky_scroller.h",
   ]
 
+  if (enable_web_positioning) {
+    sources += [ "ui/ui_scroll_projection.cc" ]
+  }
+
   deps = [
     ":static_task_napi_bridge",
     "../../../../../../core/gesture:gesture",

@@ -2751,6 +2751,12 @@ std::tuple<bool, bool> Element::FlushAnimatedStyle() {
       has_pending_bundle |= WriteRenderStyleToBundle(style.first, style.second);
     }
   }
+  // Render-only transform samples bypass UpdateLayoutNodeByBundle. Only the
+  // transition into or out of an absolute containing block needs layout.
+  if (!should_do_full_flush && EnableLayoutInElementMode() &&
+      final_animator_map_->contains(kPropertyIDTransform)) {
+    should_do_full_flush = UpdateAbsoluteContainingBlockEffect();
+  }
   if (legacy_transition &&
       final_animator_map_->contains(kPropertyIDTransformOrigin)) {
     css_transition_manager_->UpdateLegacyPlatformTransformContext();

@@ -27,6 +27,7 @@ import androidx.core.math.MathUtils;
 import androidx.core.view.AccessibilityDelegateCompat;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat;
+import com.lynx.BuildConfig;
 import com.lynx.react.bridge.Callback;
 import com.lynx.react.bridge.JavaOnlyMap;
 import com.lynx.react.bridge.ReadableMap;
@@ -390,16 +391,25 @@ public class UIScrollView extends AbsLynxUIScroll<AndroidScrollView> implements 
   @Override
   public void measure() {
     boolean isHorizontal = mView.getOrientation() == AndroidScrollView.HORIZONTAL;
+    // The layout range includes children projected into another stacking context.
     int contentWidth = getWidth();
     int contentHeight = getHeight();
-    for (int i = 0; i < getChildCount(); ++i) {
-      LynxBaseUI child = getChildAt(i);
+    if (BuildConfig.enable_web_positioning && mView.mWebPositioning) {
       if (isHorizontal) {
-        contentWidth = Math.max(contentWidth,
-            child.getWidth() + child.getLeft() + child.getMarginRight() + mPaddingRight);
+        contentWidth = Math.max(contentWidth, mView.mRendererContentWidth + mPaddingRight);
       } else {
-        contentHeight = Math.max(contentHeight,
-            child.getHeight() + child.getTop() + child.getMarginBottom() + mPaddingBottom);
+        contentHeight = Math.max(contentHeight, mView.mRendererContentHeight + mPaddingBottom);
+      }
+    } else {
+      for (int i = 0; i < getChildCount(); ++i) {
+        LynxBaseUI child = getChildAt(i);
+        if (isHorizontal) {
+          contentWidth = Math.max(contentWidth,
+              child.getWidth() + child.getLeft() + child.getMarginRight() + mPaddingRight);
+        } else {
+          contentHeight = Math.max(contentHeight,
+              child.getHeight() + child.getTop() + child.getMarginBottom() + mPaddingBottom);
+        }
       }
     }
     if (mView.getContentWidth() != contentWidth || mView.getContentHeight() != contentHeight) {
@@ -437,7 +447,22 @@ public class UIScrollView extends AbsLynxUIScroll<AndroidScrollView> implements 
     consumePendingScrollOffsetIfReady();
   }
 
-  private void consumePendingScrollOffsetIfReady() {
+  // Projected content can have a layout size before the native scroll range exists.
+  private void applyProjectedScrollOffset(int offset) {
+    if (!BuildConfig.enable_web_positioning) {
+      return;
+    }
+    mPendingScrollOffset = offset;
+    if (offset > getScrollRange()) {
+      // A prop update can precede a larger display list in the same frame.
+      // Clamp against the new range only after native layout has run.
+      mView.requestLayout();
+      return;
+    }
+    consumePendingScrollOffsetIfReady();
+  }
+
+  void consumePendingScrollOffsetIfReady() {
     if (mPendingScrollOffset < 0) {
       return;
     }
@@ -446,12 +471,14 @@ public class UIScrollView extends AbsLynxUIScroll<AndroidScrollView> implements 
     int nativeViewportSize = mEnableScrollY ? mView.getHeight() : mView.getHScrollView().getWidth();
     int nativeContentSize =
         mEnableScrollY ? mView.getLinearLayout().getHeight() : mView.getLinearLayout().getWidth();
-    if (viewportSize <= 0 || nativeViewportSize <= 0
-        || mPendingScrollOffset > contentSize - viewportSize
-        || mPendingScrollOffset > nativeContentSize - nativeViewportSize) {
+    int range = contentSize - viewportSize;
+    int target = BuildConfig.enable_web_positioning && mView.mWebPositioning
+        ? Math.min(mPendingScrollOffset, range)
+        : mPendingScrollOffset;
+    if (viewportSize <= 0 || nativeViewportSize <= 0 || target < 0 || target > range
+        || target > nativeContentSize - nativeViewportSize) {
       return;
     }
-    int target = mPendingScrollOffset;
     // Clear before dispatching scroll events so a newer request is not cleared on return.
     mPendingScrollOffset = NO_PENDING_SCROLL_OFFSET;
     mView.setScrollTo(mEnableScrollY ? mView.getRealScrollX() : target,
@@ -539,7 +566,10 @@ public class UIScrollView extends AbsLynxUIScroll<AndroidScrollView> implements 
   protected void setScrollTopInner(int value, boolean needConvertToPx, boolean isInitial) {
     int originScrollX = getView().getRealScrollX();
     int yOffset = needConvertToPx ? (int) PixelUtils.dipToPx(value) : value;
-    if (!isInitial && yOffset + getHeight() <= getView().getContentHeight()) {
+    if (BuildConfig.enable_web_positioning && !isInitial && mView.mWebPositioning && mEnableScrollY
+        && yOffset >= 0) {
+      applyProjectedScrollOffset(yOffset);
+    } else if (!isInitial && yOffset + getHeight() <= getView().getContentHeight()) {
       getView().setScrollTo(originScrollX, yOffset, false);
       mPendingScrollOffset = NO_PENDING_SCROLL_OFFSET;
     } else {
@@ -559,7 +589,10 @@ public class UIScrollView extends AbsLynxUIScroll<AndroidScrollView> implements 
   protected void setScrollLeftInner(int value, boolean needConvertToPx, boolean isInitial) {
     int originScrollY = getView().getRealScrollY();
     int xOffset = needConvertToPx ? (int) PixelUtils.dipToPx(value) : value;
-    if (!isInitial && xOffset + getWidth() <= getView().getContentWidth()) {
+    if (BuildConfig.enable_web_positioning && !isInitial && mView.mWebPositioning && !mEnableScrollY
+        && xOffset >= 0) {
+      applyProjectedScrollOffset(xOffset);
+    } else if (!isInitial && xOffset + getWidth() <= getView().getContentWidth()) {
       getView().setScrollTo(xOffset, originScrollY, false);
       mPendingScrollOffset = NO_PENDING_SCROLL_OFFSET;
     } else {

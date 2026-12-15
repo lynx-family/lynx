@@ -253,6 +253,7 @@ public class com::lynx::tasm::behavior::ui::scroll::AndroidScrollView : com.lynx
   public void com.lynx.tasm.behavior.ui.scroll.AndroidScrollView.interceptGesture(boolean interceptGesture);
   public com.lynx.tasm.behavior.ui.scroll.AndroidScrollView.AndroidScrollView(Context context, UIScrollView uiScrollView);
   public Renderer com.lynx.tasm.behavior.ui.scroll.AndroidScrollView.createRenderer(PlatformRendererContext platformRendererContext, int sign);
+  public void com.lynx.tasm.behavior.ui.scroll.AndroidScrollView.setRendererContentSize(int width, int height, boolean splitClip);
   public void com.lynx.tasm.behavior.ui.scroll.AndroidScrollView.setRenderer(Renderer renderer);
   public Renderer com.lynx.tasm.behavior.ui.scroll.AndroidScrollView.getRenderer();
   public View com.lynx.tasm.behavior.ui.scroll.AndroidScrollView.getView();

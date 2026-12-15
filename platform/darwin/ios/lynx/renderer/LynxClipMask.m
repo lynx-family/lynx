@@ -62,11 +62,9 @@ void LynxSyncClipMasks(LynxClipMaskTable *__strong *table, CALayer *host,
 
 void LynxClearClipMasks(LynxClipMaskTable *__strong *table) {
   for (CALayer *layer in *table) {
-    id entry = [*table objectForKey:layer];
-    BOOL hasOriginal = [entry isKindOfClass:[NSArray class]];
-    CALayer *installed = hasOriginal ? entry[0] : entry;
-    if (layer.mask != installed) continue;
-    CALayer *original = hasOriginal ? entry[1] : nil;
+    CALayer *installed = layer.mask;
+    CALayer *original = LynxBaseClipMask(*table, layer);
+    if (installed == original) continue;
     for (CALayer *node = installed; node != nil && node != original;) {
       CALayer *next = node.mask ?: node.sublayers.firstObject;
       if (node.mask != nil) node.mask = nil;

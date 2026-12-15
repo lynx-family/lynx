@@ -52,6 +52,13 @@ class DisplayListBuilder {
   // End the current fragment
   DisplayListBuilder& End();
 
+  void SetRootScrollInfo(const ScrollParent* parents, size_t count, float width,
+                         float height, bool is_scroll_container,
+                         ScrollClipSplit split) {
+    display_list_.SetRootScrollInfo(parents, count, width, height,
+                                    is_scroll_container, split);
+  }
+
   // Fill with color
   DisplayListBuilder& Fill(uint32_t color, int32_t clip_index = -1);
 

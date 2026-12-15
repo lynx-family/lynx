@@ -16,6 +16,7 @@ Quick reference for the most commonly used Lynx CSS and layout system features.
 | Value      | Description                       | Version |
 | ---------- | --------------------------------- | ------- |
 | `none`     | Hide element                      | 1.0     |
+| `contents` | Children participate directly in parent layout | —       |
 | `flex`     | Flexbox layout                    | 1.0     |
 | `grid`     | Grid layout                       | 1.0     |
 | `linear`   | Linear layout (default)           | 1.0     |
@@ -105,13 +106,11 @@ relative-center: none | vertical | horizontal | both
 ### Positioning
 
 ```css
-position: relative | absolute | fixed | sticky
+position: static | relative | absolute | fixed | sticky
 top, right, bottom, left
 inset-inline-start, inset-inline-end /* RTL support */
 z-index
 ```
-
-> **⚠️ z-index Note**: In scrollable containers such as `scroll-view` and `scroll-coordinator`, child elements with `z-index` may not follow scrolling. **Solution**: Add `z-index: 0` to the parent container to establish the same stacking context.
 
 ### Visual
 
@@ -141,7 +140,6 @@ For CSS generation and the complete constraints behind these shortcuts, start wi
 | `display: inline`         | ❌ Not supported                 | Use `<text>` component                               |
 | `display: inline-block`   | ❌ Not supported                 | Use Flex/Grid                                        |
 | `float`                   | ❌ Not supported                 | Use Flex/Grid                                        |
-| `position: static`        | ❌ Not supported                 | Use `position: relative`                             |
 | `box-sizing: content-box` | ✅ Supported | Lynx initially uses `auto`, normally with `border-box` sizing; set the value explicitly to avoid compatibility-dependent behavior |
 | `min-content`             | ❌ Unsupported for width/height  | `flex-basis: min-content` degrades to `0px`          |
 | `max-content`             | ✅ Supported                     | Available                                            |

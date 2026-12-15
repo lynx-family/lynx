@@ -3,9 +3,15 @@
 // LICENSE file in the root directory of this source tree.
 
 #import <Lynx/LynxRenderer.h>
+#import <QuartzCore/QuartzCore.h>
 #ifdef __cplusplus
 #include "core/renderer/ui_wrapper/painting/platform_renderer.h"
 #include "gfx/public/display_list.h"
+
+namespace lynx::tasm {
+void UpdateScrollClipOrigin(CALayer *mask, CGPoint origin);
+void UpdateScrollClip(CALayer *layer, CGRect clip, const ScrollProjection::Outline *outline);
+}  // namespace lynx::tasm
 #endif
 
 @interface LynxRenderer ()
@@ -14,6 +20,7 @@
 - (void)setPlatformRenderer:(const lynx::fml::WeakPtr<lynx::tasm::PlatformRenderer> &)renderer;
 
 - (void)updateDisplayList:(lynx::tasm::DisplayList *)list;
+- (void)applyScrollProjection:(const lynx::tasm::ScrollProjection &)projection;
 
 - (lynx::tasm::DisplayList *)getDisplayList;
 #endif
@@ -21,8 +28,13 @@
 // Publish direct renderer children after their native container lays out or scrolls.
 - (void)publishNativeChildGeometryForPages:(BOOL)pages includeOrder:(BOOL)includeOrder;
 
+@property(nonatomic, assign) CGSize scrollContentSize;
+@property(nonatomic, assign) BOOL usesWebPositioning;
+@property(nonatomic, assign) BOOL splitScrollClip;
+
 - (void)publishLayoutPosition:(CGPoint)position;
 - (void)publishScrollOffset:(CGPoint)offset;
+- (UIView *)projectedScrollView;
 - (void)publishStickyOffset:(CGPoint)offset;
 - (void)publishIsOnTree:(BOOL)isOnTree;
 - (void)publishSiblingOrder:(int32_t)order;

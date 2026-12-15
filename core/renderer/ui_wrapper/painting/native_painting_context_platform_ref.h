@@ -40,6 +40,8 @@ class Event;
 
 namespace tasm {
 
+class PlatformRendererImpl;
+
 class PlatformEventTargetExposure;
 
 class NativePaintingCtxPlatformRef
@@ -218,6 +220,8 @@ class NativePaintingCtxPlatformRef
       base::MoveOnlyClosure<void, int32_t, const pub::Value &> callback);
   virtual void DestroyImageOnPlatformThread(int32_t image_key) {}
 
+  void UpdateProjectedDisplayList(PlatformRendererImpl &target,
+                                  DisplayList &&display_list);
   void RebuildSubLayers(const fml::RefPtr<PlatformRenderer> &renderer,
                         const base::InlineVector<int, 16> &new_children);
   bool EnsureEventTargetTreeForTarget(int32_t target_id);
