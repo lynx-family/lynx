@@ -1511,6 +1511,8 @@ export class TemplateBundle extends lynx.TemplateBundle {
 
 export class TemplateBundleOption {
   constructor(contextPoolSize: number, enableContextAutoRefill: boolean);
+  public setPredecodeExternalStyleSheets(enable: boolean): void;
+  public getPredecodeExternalStyleSheets(): boolean;
   public getContextPoolSize(): number;
   public getEnableContextAutoRefill(): boolean;
 }

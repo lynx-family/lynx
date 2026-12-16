@@ -39,6 +39,22 @@ class LynxBinaryBaseCSSReader : public lepus::BaseBinaryReader,
                           tasm::StringListVec string_list)
       : lepus::BaseBinaryReader(std::move(stream), std::move(string_list)) {}
 
+  // External stylesheets carry their own strings and no template header.
+  LynxBinaryBaseCSSReader(std::unique_ptr<lepus::InputStream> stream,
+                          const CompileOptions& options,
+                          bool enable_inline_css_variable)
+      : LynxBinaryBaseCSSReader(std::move(stream)) {
+    compile_options_ = options;
+    enable_css_font_face_extension_ = Config::IsHigherOrEqual(
+        compile_options_.target_sdk_version_, FEATURE_CSS_FONT_FACE_EXTENSION);
+    enable_css_variable_ = EnableCssVariable(compile_options_);
+    enable_css_variable_multi_default_value_ =
+        EnableCssVariableMultiDefaultValue(compile_options_);
+    enable_css_parser_ = EnableCssParser(compile_options_);
+    enable_css_inline_variables_ = enable_inline_css_variable;
+    decode_string_directly_ = true;
+  }
+
   ~LynxBinaryBaseCSSReader() override = default;
 
   LynxBinaryBaseCSSReader(const LynxBinaryBaseCSSReader&) = delete;
@@ -51,6 +67,10 @@ class LynxBinaryBaseCSSReader : public lepus::BaseBinaryReader,
   static bool EnableCssParser(const CompileOptions& options);
   static bool EnableCssVariableMultiDefaultValue(const CompileOptions& options);
 
+  bool DecodeCSSFragment(SharedCSSFragment* fragment, size_t descriptor_end);
+  bool HasInlineVariableReferences() const {
+    return has_inline_variable_references_;
+  }
   bool DecodeStyleObject(StyleMap& attr, const CSSRange& range) override;
 
   bool DecodeUtf8Str(base::String& result) override;
@@ -60,7 +80,6 @@ class LynxBinaryBaseCSSReader : public lepus::BaseBinaryReader,
  protected:
   // Utils for decode css.
   bool DecodeCSSRoute(CSSRoute& css_router);
-  bool DecodeCSSFragment(SharedCSSFragment* fragment, size_t descriptor_end);
   bool DecodeCSSParseToken(CSSParseToken*);
   bool DecodeCSSKeyframesToken(CSSKeyframesToken*);
   bool DecodeCSSSheet(CSSSheet* parent, CSSSheet* sheet);
@@ -125,6 +144,7 @@ class LynxBinaryBaseCSSReader : public lepus::BaseBinaryReader,
   std::string absetting_disable_css_lazy_decode_;
   bool enable_pre_process_attributes_{false};
   bool enable_css_inline_variables_{false};
+  bool has_inline_variable_references_{false};
   bool decode_string_directly_{false};
 };
 

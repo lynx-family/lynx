@@ -52,6 +52,70 @@ class CSSFragmentBinaryReader : public LynxBinaryBaseCSSReader {
   using LynxBinaryBaseCSSReader::DecodeCSSFragment;
 };
 
+class ExternalStyleSheetReader : public LynxBinaryReader {
+ public:
+  ExternalStyleSheetReader(const std::vector<uint8_t>& data,
+                           const CompileOptions& options)
+      : LynxBinaryReader(std::make_unique<lepus::ByteArrayInputStream>(data)) {
+    compile_options_ = options;
+    page_configs_ = std::make_shared<PageConfig>();
+    SetPredecodeExternalStyleSheets(true);
+  }
+
+  using LynxBinaryReader::DecodeCustomSectionsByRoute;
+  using LynxBinaryReader::DidDecodeTemplate;
+};
+
+TEST(ExternalStyleSheetTest, ChecksInlineModePerSheetAcrossBundleCopies) {
+  CompileOptions options;
+  options.target_sdk_version_ = "3.2";
+  options.enable_css_selector_ = true;
+  options.enable_css_variable_ = true;
+  CSSFragmentBinaryWriter writer(options);
+  CustomSectionRoute route{};
+  auto add_sheet = [&](const char* key, const char* json) {
+    auto rules = base::strToJson(json);
+    CSSParser parser(options);
+    auto fragment = parser.ParseExternalFragment(rules, key);
+    ASSERT_NE(fragment, nullptr);
+    auto bytes = writer.EncodeCSSFragmentToVector(fragment.get());
+    ASSERT_FALSE(bytes.empty());
+    auto start = static_cast<uint32_t>(writer.Offset());
+    writer.WriteU8(lepus::Value_ByteArray);
+    writer.WriteCompactU64(bytes.size());
+    writer.WriteData(bytes.data(), bytes.size(), key);
+    auto header = lepus::Value(lepus::Dictionary::Create());
+    header.SetProperty(
+        "encoding",
+        lepus::Value(static_cast<int>(CustomSectionEncodingType::CSS)));
+    route.custom_section_headers.emplace(
+        key, CustomSectionHeader(
+                 header, {start, static_cast<uint32_t>(writer.Offset())}));
+  };
+  add_sheet("plain",
+            R"json([{"type":"StyleRule","selectorText":{"value":".card"},
+    "style":[{"name":"opacity","value":"0.5"}],"variables":{}}])json");
+  add_sheet("theme",
+            R"json([{"type":"StyleRule","selectorText":{"value":".card"},
+    "style":[{"name":"color","type":"css_var","value":"{{--color}}","defaultValue":"red"},
+             {"name":"opacity","value":"0.5"}],"variables":{"--color":"blue"}}])json");
+  ExternalStyleSheetReader reader(writer.byte_array(), options);
+  ASSERT_TRUE(reader.DecodeCustomSectionsByRoute(route));
+  ASSERT_TRUE(reader.DidDecodeTemplate());
+  auto bundle = reader.GetTemplateBundle();
+  auto copy = bundle;
+  auto plain = bundle.GetCustomSection("plain");
+  auto theme = bundle.GetCustomSection("theme");
+  ASSERT_TRUE(bundle.HasPreparedStyleSheets());
+  EXPECT_FALSE(bundle.TakePreparedStyleSheet("theme", theme, false));
+  EXPECT_TRUE(bundle.TakePreparedStyleSheet("plain", plain, false));
+  EXPECT_FALSE(copy.TakePreparedStyleSheet("plain", plain, true));
+  EXPECT_TRUE(copy.HasPreparedStyleSheets());
+  EXPECT_TRUE(copy.TakePreparedStyleSheet("theme", theme, true));
+  EXPECT_FALSE(copy.HasPreparedStyleSheets());
+  EXPECT_FALSE(bundle.HasPreparedStyleSheets());
+}
+
 class NestedTouchPseudoDecodeTest : public ::testing::TestWithParam<bool> {};
 
 TEST_P(NestedTouchPseudoDecodeTest, MarksTouchPseudoFromNotSelector) {

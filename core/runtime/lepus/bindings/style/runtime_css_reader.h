@@ -18,17 +18,8 @@ class RuntimeCSSReader : public LynxBinaryBaseCSSReader {
   RuntimeCSSReader(std::unique_ptr<lepus::InputStream> stream,
                    const CompileOptions& options,
                    bool enable_inline_css_variable)
-      : LynxBinaryBaseCSSReader(std::move(stream)) {
-    compile_options_ = options;
-    enable_css_font_face_extension_ = Config::IsHigherOrEqual(
-        compile_options_.target_sdk_version_, FEATURE_CSS_FONT_FACE_EXTENSION);
-    enable_css_variable_ = EnableCssVariable(compile_options_);
-    enable_css_variable_multi_default_value_ =
-        EnableCssVariableMultiDefaultValue(compile_options_);
-    enable_css_parser_ = EnableCssParser(compile_options_);
-    enable_css_inline_variables_ = enable_inline_css_variable;
-    decode_string_directly_ = true;
-  }
+      : LynxBinaryBaseCSSReader(std::move(stream), options,
+                                enable_inline_css_variable) {}
 
   using LynxBinaryBaseCSSReader::DecodeCSSFragment;
 };
