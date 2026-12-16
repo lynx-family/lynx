@@ -8,6 +8,7 @@
 #include <type_traits>
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -57,6 +58,8 @@ class ParagraphTTText : public Paragraph {
   double GetIdeographicBaseline() override;
 
   std::vector<LineMetrics>& GetLineMetrics() override;
+
+  bool GetFontRunMetrics(FontRunMetrics& metrics) override;
 
   bool DidExceedMaxLines() override;
 
@@ -127,6 +130,9 @@ class ParagraphTTText : public Paragraph {
       ParagraphTTTextTest_NormalAndTightRectsShareParagraphCoordinates_Test;
 
   bool AppendUtf8Run(const textra_style_t* style, std::string_view text);
+  std::optional<textra_font_metrics_t> ResolveFontInfo(
+      const textra_style_t* style,
+      FontRunMetrics* run_metrics = nullptr) const;
 
   std::shared_ptr<FontCollection> font_collection_;
 #ifdef ENABLE_SKITY
