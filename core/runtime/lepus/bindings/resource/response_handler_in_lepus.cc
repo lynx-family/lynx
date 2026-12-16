@@ -50,16 +50,17 @@ ResponseHandlerInLepus::GetResponseHandlerFromLepusValue(
 
 void ResponseHandlerInLepus::AddResourceListener(
     base::MoveOnlyClosure<void, tasm::BundleResourceInfo> closure) {
-  promise_->AddCallback([delegate = &delegate_, closure = std::move(closure)](
-                            tasm::BundleResourceInfo bundle_info) mutable {
-    // it's safe here because callback won't be invoked if engine destroyed
-    // it's guaranteed by LazyBundleLoader.
-    delegate->InvokeResponsePromiseCallback(
-        [bundle_info = std::move(bundle_info),
-         closure = std::move(closure)]() mutable {
-          closure(std::move(bundle_info));
+  // Resolve the delegate on MTS. Resource completion may outlive it.
+  if (auto dispatch = delegate_.GetResponseDispatcher()) {
+    promise_->AddCallback(
+        [dispatch = std::move(dispatch),
+         closure = std::move(closure)](tasm::BundleResourceInfo info) mutable {
+          dispatch(
+              [info = std::move(info), closure = std::move(closure)]() mutable {
+                closure(std::move(info));
+              });
         });
-  });
+  }
 }
 
 }  // namespace tasm
