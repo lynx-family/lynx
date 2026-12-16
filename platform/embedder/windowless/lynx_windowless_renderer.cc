@@ -72,23 +72,24 @@ LYNX_EXTERN_C void lynx_windowless_renderer_bind_on_invalidate(
 }
 
 LYNX_EXTERN_C bool lynx_windowless_renderer_prepare_frame(
-    lynx_windowless_renderer_t* renderer) {
+    lynx_windowless_renderer_t* renderer, int64_t frame_time_ns) {
   auto* impl =
       reinterpret_cast<lynx::embedder::LynxWindowlessRenderer*>(renderer);
-  if (!impl || !impl->CanDriveFrame()) {
+  if (frame_time_ns < 0 || !impl || !impl->CanDriveFrame()) {
     return false;
   }
-  return impl->headless_engine->PrepareFrame();
+  return impl->headless_engine->PrepareFrame(frame_time_ns);
 }
 
 LYNX_EXTERN_C void lynx_windowless_renderer_demand_draw_hw(
-    lynx_windowless_renderer_t* renderer,
+    lynx_windowless_renderer_t* renderer, int64_t frame_time_ns,
     lynx_windowless_draw_callback callback, void* user_data) {
   // A null callback is a caller contract violation.
   if (!callback) return;
   auto* impl =
       reinterpret_cast<lynx::embedder::LynxWindowlessRenderer*>(renderer);
-  if (!impl || impl->type != kRendererTypeGLDirect || !impl->CanDriveFrame()) {
+  if (frame_time_ns < 0 || !impl || impl->type != kRendererTypeGLDirect ||
+      !impl->CanDriveFrame()) {
     callback(user_data, kLynxWindowlessDrawRejected, nullptr);
     return;
   }
@@ -100,10 +101,12 @@ LYNX_EXTERN_C void lynx_windowless_renderer_demand_draw_hw(
   // until the draw completion exits, even if UI cancels the request.
   auto retained =
       lynx::fml::RefPtr<lynx::embedder::LynxWindowlessRenderer>(impl);
-  impl->headless_engine->DemandDrawHw([request, retained](bool drawn) {
-    // Successful draws retain the context made current by the Raster path.
-    request->CompleteDraw(drawn);
-  });
+  impl->headless_engine->DemandDrawHw(
+      [request, retained](bool drawn) {
+        // Successful draws retain the context made current by the Raster path.
+        request->CompleteDraw(drawn);
+      },
+      frame_time_ns);
 }
 
 LYNX_EXTERN_C void lynx_windowless_renderer_bind_on_gl_make_current(

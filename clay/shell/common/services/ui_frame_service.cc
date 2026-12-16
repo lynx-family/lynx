@@ -75,26 +75,23 @@ void UIFrameService::OnFirstMeaningfulLayout() {
   }
 }
 
-bool UIFrameService::PrepareFrame() {
+bool UIFrameService::PrepareFrame(std::optional<int64_t> frame_time_ns) {
   if (!using_sync_compositor_ || !engine_ || !engine_->GetPageView() ||
       !engine_->GetPageView()->HasMeaningfulLayout()) {
     return false;
   }
   if (frame_requested_) {
-    BeginFrame();
+    BeginFrame(frame_time_ns);
   }
   return !engine_->HasPendingLayout() &&
          !engine_->GetPageView()->HasPendingFrameChanges();
 }
 
-void UIFrameService::DemandDrawHw(std::function<void(bool)> completion) {
-  std::unique_ptr<FrameTimingsRecorder> recorder =
-      std::make_unique<FrameTimingsRecorder>();
-  const fml::TimePoint placeholder_time = fml::TimePoint::Now();
-  recorder->RecordVsync(placeholder_time, placeholder_time);
+void UIFrameService::DemandDrawHw(std::function<void(bool)> completion,
+                                  std::optional<int64_t> frame_time_ns) {
   // Build and push the layer tree synchronously on UI before queuing the
   // scheduler draw on Raster.
-  BeginFrame(std::move(recorder));
+  BeginFrame(frame_time_ns);
 
   raster_frame_service_->puppet_.Act(
       [completion = std::move(completion)](auto& impl) mutable {
@@ -103,10 +100,12 @@ void UIFrameService::DemandDrawHw(std::function<void(bool)> completion) {
       });
 }
 
-void UIFrameService::BeginFrame() {
+void UIFrameService::BeginFrame(std::optional<int64_t> frame_time_ns) {
   auto recorder = std::make_unique<FrameTimingsRecorder>();
-  const auto now = fml::TimePoint::Now();
-  recorder->RecordVsync(now, now);
+  const auto frame_time = frame_time_ns
+                              ? fml::TimePoint::FromTicks(*frame_time_ns)
+                              : fml::TimePoint::Now();
+  recorder->RecordVsync(frame_time, frame_time);
   BeginFrame(std::move(recorder));
 }
 
