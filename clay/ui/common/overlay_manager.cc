@@ -308,7 +308,12 @@ void OverlayManager::RequestCloseOverlay(std::string_view overlay_id) {
 
   OverlayView* overlay = GetOverlay(overlay_id);
   FML_DCHECK(overlay);
+  // The legacy callback can synchronously destroy the overlay.
+  const auto weak_overlay = overlay->GetWeakPtr();
   SendOverlayEvent(overlay, "onRequestClose");
+  if (weak_overlay && !overlay->IsSystemOverlay()) {
+    SendOverlayEvent(overlay, event_attr::kEventRequestClose);
+  }
 }
 
 void OverlayManager::SendOverlayEvent(OverlayView* overlay,
