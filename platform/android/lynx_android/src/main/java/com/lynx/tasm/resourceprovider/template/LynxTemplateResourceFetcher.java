@@ -18,7 +18,9 @@ public abstract class LynxTemplateResourceFetcher {
   /**
    * @apidoc
    * @brief `LynxEngine` internally calls this method to obtain the contents of Bundle
-   * and Lazy Bundle. The returned result type can contain `byte[]` or `TemplateBundle`.
+   * and Lazy Bundle. Results can contain bytes, a ByteBuffer, a TemplateBundle, or a
+   * LynxResourceHandle. Resource handles are supported for templates only; lazy bundles must
+   * return bytes, a ByteBuffer, or a pre-parsed TemplateBundle.
    *
    * @param request Request for the requiring content file.
    * @param callback Response with the requiring content file: byteArray or TemplateBundle

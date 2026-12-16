@@ -12,6 +12,7 @@ import com.lynx.devtoolwrapper.LynxDevToolPool;
 import com.lynx.jsbridge.LynxBytecodeCallback;
 import com.lynx.react.bridge.ReadableMap;
 import com.lynx.tasm.base.CalledByNative;
+import com.lynx.tasm.base.CalledByNativeUnchecked;
 import com.lynx.tasm.base.CleanupReference;
 import com.lynx.tasm.base.LLog;
 import com.lynx.tasm.base.TraceEvent;
@@ -22,6 +23,7 @@ import com.lynx.tasm.service.security.ILynxSecurityService;
 import com.lynx.tasm.service.security.ILynxSecurityTarget;
 import com.lynx.tasm.service.security.SecurityResult;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -122,6 +124,74 @@ public final class TemplateBundle implements ILynxSecurityTarget {
           target, template, buffer, url, ILynxSecurityService.LynxTasmType.TYPE_TEMPLATE);
     }
     return SecurityResult.onSuccess();
+  }
+
+  @CalledByNativeUnchecked
+  private static void setParseError(Object[] options, byte[] error) {
+    options[0] = new String(error, StandardCharsets.UTF_8);
+  }
+
+  /**
+   * @apidoc
+   * @brief Synchronously parses a template from a reusable immutable resource snapshot.
+   * @param handle The template source. Loading does not invalidate the handle.
+   * @return The parsed bundle, or null when handle is null. Read, verification and decode failures
+   *     return an invalid bundle with an error message.
+   */
+  public static TemplateBundle fromResourceHandle(@Nullable LynxResourceHandle handle) {
+    return fromResourceHandle(handle, null);
+  }
+
+  /**
+   * @apidoc
+   * @brief Synchronously parses a resource snapshot with the supplied bundle options.
+   * @param handle The reusable template source.
+   * @param option Bundle options. The URL defaults to the handle's file path.
+   * @return The parsed bundle, null for a null handle, or an invalid bundle on failure.
+   */
+  public static TemplateBundle fromResourceHandle(
+      @Nullable LynxResourceHandle handle, @Nullable TemplateBundleOption option) {
+    if (handle == null) {
+      return null;
+    }
+    TemplateBundle result = new TemplateBundle();
+    String url = option != null && option.getUrl() != null ? option.getUrl() : handle.getFilePath();
+    if (!checkIfEnvPrepared()) {
+      result.initialize(0, 0, url, "Lynx Env is not prepared", null);
+      return result;
+    }
+    TraceEvent.beginSection(TraceEventDef.TEMPLATE_BUNDLE_FROM_TEMPLATE);
+    LynxDevToolPool devToolPool = null;
+    try {
+      if (LynxEnv.inst().isLynxDebugEnabled()) {
+        devToolPool = new LynxDevToolPool(url, option != null && option.getDebuggable());
+      }
+      // Error message, PageConfig and size all describe the same acquired snapshot.
+      int[] size = new int[1];
+      Object[] options = new Object[] {null, null, size};
+      // Capture the selected service once. A previously loaded native library must not override
+      // a subsequently selected custom service.
+      ILynxSecurityService service =
+          LynxServiceCenter.inst().getService(ILynxSecurityService.class);
+      // With no Java service, the native parser independently consults the typed registry.
+      boolean nativeVerification = service != null && service.initializeNativeVerification();
+      long ptr = nativeParseTemplateFromResourceHandle(handle, url, options,
+          option != null && option.getSkipCSS(),
+          devToolPool != null ? devToolPool.getNativePtr() : 0, result, service, nativeVerification,
+          url.getBytes(StandardCharsets.UTF_8));
+      result.initialize(ptr, size[0], url, (String) options[0], (ReadableMap) options[1]);
+      if (result.isValid()) {
+        result.mCleanupTask.setDevToolPool(devToolPool);
+        devToolPool = null;
+      }
+      result.initWithOption(option);
+      return result;
+    } finally {
+      if (devToolPool != null) {
+        devToolPool.destroy();
+      }
+      TraceEvent.endSection(TraceEventDef.TEMPLATE_BUNDLE_FROM_TEMPLATE);
+    }
   }
 
   private static TemplateBundle internalBuildTemplate(TemplateBundle bundle, byte[] template,
@@ -484,6 +554,9 @@ public final class TemplateBundle implements ILynxSecurityTarget {
   private static native boolean nativePreload(
       long bundle, String url, byte[] bytecode, PlatformCallBack callback);
 
+  private static native long nativeParseTemplateFromResourceHandle(LynxResourceHandle handle,
+      String url, Object[] options, boolean skipCSS, long devToolPool, ILynxSecurityTarget target,
+      ILynxSecurityService service, boolean nativeVerification, byte[] urlBytes);
   private static native long nativeParseTemplateFromByteArray(
       byte[] temp, String url, Object[] options, boolean skipCSS, long devToolPoolPtr);
   private static native long nativeParseTemplateFromByteBuffer(

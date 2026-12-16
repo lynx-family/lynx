@@ -8,4 +8,9 @@ service_api_public = rebase_path([
                                    "services/trail/trail_setting_key.h",
                                  ])
 
+if (is_android) {
+  service_api_public +=
+      rebase_path([ "services/security/security_service_android.h" ])
+}
+
 service_api_sources = rebase_path([ "service_api.cc" ]) + service_api_public

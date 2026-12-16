@@ -7,6 +7,7 @@ package com.lynx.tasm.core.resource;
 import static com.lynx.tasm.resourceprovider.LynxResourceRequest.LynxResourceType.LynxResourceTypeTemplate;
 import static com.lynx.tasm.resourceprovider.LynxResourceResponse.ResponseState.SUCCESS;
 
+import com.lynx.tasm.LynxResourceHandle;
 import com.lynx.tasm.TemplateBundle;
 import com.lynx.tasm.resourceprovider.LynxResourceCallback;
 import com.lynx.tasm.resourceprovider.LynxResourceRequest;
@@ -45,15 +46,17 @@ class TemplateLoaderHelper {
             byte[] binary = null;
             ByteBuffer buffer = null;
             TemplateBundle bundle = null;
-            // Priority: bundle > buffer > binary;
+            LynxResourceHandle handle = null;
+            // Priority: bundle > handle > buffer > binary.
             if (data != null) {
               binary = data.getTemplateBinary();
               buffer = data.getTemplateBuffer();
               bundle = data.getTemplateBundle();
+              handle = data.getResourceHandle();
             }
             String errorMsg = response.getError() != null ? response.getError().getMessage() : null;
             callback.onTemplateLoaded(
-                response.getState() == SUCCESS, binary, bundle, buffer, errorMsg);
+                response.getState() == SUCCESS, binary, bundle, buffer, handle, errorMsg);
           }
         });
   }

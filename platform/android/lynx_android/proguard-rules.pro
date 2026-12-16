@@ -52,6 +52,9 @@
 -keepclasseswithmembers class * {
     @com.lynx.tasm.base.CalledByNative <methods>;
 }
+-keepclasseswithmembers,includedescriptorclasses class * {
+    @com.lynx.tasm.base.CalledByNativeUnchecked <methods>;
+}
 
 # For custom modules, class names and methods annotated as LynxMethod need to be retained.
 -keepclasseswithmembers class * {
