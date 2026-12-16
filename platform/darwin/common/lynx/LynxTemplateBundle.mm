@@ -78,6 +78,40 @@
   return [self initWithTemplate:tem url:nil debuggable:NO];
 }
 
++ (nullable instancetype)fromLynxML:(nullable NSData*)source
+                             option:(nonnull LynxTemplateBundleOption*)option {
+  if (!source) {
+    return nil;
+  }
+  LynxTemplateBundle* result = [[self alloc] init];
+  result->_url = [option.url copy];
+  if (source.length == 0 || result.url.length == 0) {
+    result->_error = @"LynxML source and resource URL are required";
+    return result;
+  }
+
+  LynxEnv* env = [LynxEnv sharedInstance];
+  auto bundle = std::make_shared<lynx::tasm::LynxTemplateBundle>();
+  auto error = bundle->FromLynxMLWithPrecompile(
+      std::string(static_cast<const char*>(source.bytes), source.length),
+      lynx::base::SafeStringConvert(result.url.UTF8String));
+  if (!error.empty()) {
+    result->_error = [[NSString alloc] initWithBytes:error.data()
+                                              length:error.size()
+                                            encoding:NSUTF8StringEncoding]
+                         ?: @"LynxML preparation failed";
+    return result;
+  }
+
+  if (env.lynxDebugEnabled) {
+    result->_devtool_pool = [[LynxDevToolPool alloc] initWithURL:result.url
+                                                      debuggable:option.debuggable];
+    [result->_devtool_pool onTemplateBundleCreated:reinterpret_cast<intptr_t>(bundle.get())];
+  }
+  result->template_bundle_ = std::move(bundle);
+  return result;
+}
+
 + (instancetype _Nullable)_swiftTemplateBundleWithTemplate:(NSData*)tem {
   return [[self alloc] initWithTemplate:tem];
 }

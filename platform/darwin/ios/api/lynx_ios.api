@@ -3919,6 +3919,7 @@ public class LynxTemplateBundle : NSObject, <LynxSecurityTarget> {
   public nullable instancetype LynxTemplateBundle()::initWithResourceHandle:option:securityTarget:(nullable LynxResourceHandle *handle, [option] nullable LynxTemplateBundleOption *option, [securityTarget] nullable id< LynxSecurityTarget > target);
   public instancetype _Nullable LynxTemplateBundle::_swiftTemplateBundleWithTemplate:(init(template:) NS_SWIFT_NAME);
   public instancetype _Nullable LynxTemplateBundle::_swiftTemplateBundleWithTemplate:option:(nonnull NSData *tem,[option] init(template:option:) NS_SWIFT_NAME);
+  public nullable instancetype LynxTemplateBundle::fromLynxML:option:(nullable NSData *source,[option] nonnull LynxTemplateBundleOption *option);
 }
 
 public class LynxTemplateBundleOption : NSObject {
