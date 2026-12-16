@@ -376,9 +376,8 @@ std::pair<std::vector<uint8_t>, std::string> GenerateEncodeResult(
 
 lynx::tasm::EncodeResult EncodeInner(const std::string& options_str,
                                      EncodeTracer* trace) {
-  // To ensure the stability of the compiled output in concurrent scenarios,
-  // reset before each compilation. TODO: Address instability in multithreading
-  // scenarios
+  // Reset before each compilation so the output is stable. The generator is
+  // thread_local, so concurrent encodes on different threads do not interfere.
   sComponentInstanceIdGenerator = 0;
 
   // Parse input str to json object

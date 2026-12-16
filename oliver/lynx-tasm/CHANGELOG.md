@@ -1,5 +1,9 @@
 # CHANGELOG
 
+# 0.0.57
+* Add `encodeAsync`, which encodes on the native thread pool and returns a Promise, so multiple entries can be encoded concurrently without worker threads.
+* Make template id generators thread-local so concurrent encodes in one process no longer race.
+
 # 0.0.56
 * Reduce peak memory usage when generating LepusNG debug information and speed up WASM encoding by copying the output buffer in bulk.
 

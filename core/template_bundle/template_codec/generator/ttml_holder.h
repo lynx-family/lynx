@@ -39,13 +39,14 @@ extern const char *kTTSSResourceSuffix;
 extern const char *defaultSlotName;
 extern const char *kFallbackName;
 // TODO use a better way
-extern int sPageIdGenerator;
-extern int sComponentIdGenerator;
-extern int sComponentInstanceIdGenerator;
-extern int sFragmentIdGenerator;
-extern int sTemplateIdGenerator;
-extern int sElementIdGenerator;
-extern int sDynamicIdGenerator;
+// thread_local so concurrent encodes on different threads do not race.
+extern thread_local int sPageIdGenerator;
+extern thread_local int sComponentIdGenerator;
+extern thread_local int sComponentInstanceIdGenerator;
+extern thread_local int sFragmentIdGenerator;
+extern thread_local int sTemplateIdGenerator;
+extern thread_local int sElementIdGenerator;
+extern thread_local int sDynamicIdGenerator;
 
 typedef std::map<std::string, std::unique_ptr<Component>> ComponentMap;
 typedef std::map<std::string, std::shared_ptr<Fragment>> FragmentMap;
