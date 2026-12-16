@@ -197,18 +197,43 @@ TEST(CSSStringParser, parse_cursor) {
 
 TEST(CSSStringParser, test_lerp_color) {
   uint32_t start = CSSColor(150, 150, 150, 1).Cast();
-  uint32_t end = CSSColor(0, 0, 0, 0).Cast();
-  uint32_t mix = CSSStringParser::LerpColor(start, end, 0.f, 1.5f, 1.f);
+  uint32_t end_transparent = CSSColor(0, 0, 0, 0).Cast();
+  // W3C premultiplied sRGBA interpolation preserves RGB when interpolating
+  // toward transparent (alpha == 0).
+  uint32_t mix =
+      CSSStringParser::LerpColor(start, end_transparent, 0.f, 1.5f, 1.f);
+  EXPECT_EQ(mix >> 16 & 0xFF, 150);
+  EXPECT_EQ(mix >> 8 & 0xFF, 150);
+  EXPECT_EQ(mix & 0xFF, 150);
+  EXPECT_EQ(mix >> 24 & 0xFF, 85);
+
+  mix = CSSStringParser::LerpColor(start, end_transparent, 0.8f, 1.2f, 1.f);
+  EXPECT_EQ(mix >> 16 & 0xFF, 150);
+  EXPECT_EQ(mix >> 8 & 0xFF, 150);
+  EXPECT_EQ(mix & 0xFF, 150);
+  EXPECT_EQ(mix >> 24 & 0xFF, 128);
+
+  // Opaque-to-opaque interpolation blends RGB linearly.
+  uint32_t end_opaque = CSSColor(0, 0, 0, 1).Cast();
+  mix = CSSStringParser::LerpColor(start, end_opaque, 0.f, 1.5f, 1.f);
   EXPECT_EQ(mix >> 16 & 0xFF, 50);
   EXPECT_EQ(mix >> 8 & 0xFF, 50);
   EXPECT_EQ(mix & 0xFF, 50);
-  EXPECT_EQ(mix >> 24 & 0xFF, 85);
+  EXPECT_EQ(mix >> 24 & 0xFF, 255);
 
-  mix = CSSStringParser::LerpColor(start, end, 0.8f, 1.2f, 1.f);
+  mix = CSSStringParser::LerpColor(start, end_opaque, 0.8f, 1.2f, 1.f);
   EXPECT_EQ(mix >> 16 & 0xFF, 75);
   EXPECT_EQ(mix >> 8 & 0xFF, 75);
   EXPECT_EQ(mix & 0xFF, 75);
-  EXPECT_EQ(mix >> 24 & 0xFF, 128);
+  EXPECT_EQ(mix >> 24 & 0xFF, 255);
+
+  // Equal non-opaque alpha stops preserve exact rounding (127.5 -> 128).
+  mix = CSSStringParser::LerpColor(0x80F40000u, 0x800100FFu, -50.f, 50.f, 0.f);
+  EXPECT_EQ(mix, 0x807B0080u);
+
+  // Unequal non-zero alpha stops weight RGB by alpha in premultiplied space.
+  mix = CSSStringParser::LerpColor(0x80FF0000u, 0x400000FFu, 0.f, 100.f, 50.f);
+  EXPECT_EQ(mix, 0x60AA0055u);
 }
 
 TEST(CSSStringParse, font_face_src) {

@@ -448,6 +448,21 @@ TEST(BackgroundImageHandler, parse_linear_gradient_option_start) {
                          {0.f, 10.f, 100.f}, 3);
 }
 
+TEST(BackgroundImageHandler, parse_linear_gradient_clamp_transparent_premul) {
+  // W3C premultiplied interpolation: midpoint between red (0xFFFF0000) and
+  // transparent (0x00000000) must preserve red RGB (0x80FF0000), not darken to
+  // 0x80800000.
+  EXPECT_EQ(
+      CSSStringParser::LerpColor(0xFFFF0000u, 0x00000000u, -50.f, 50.f, 0.f),
+      0x80FF0000u);
+  EXPECT_EQ(
+      CSSStringParser::LerpColor(0x00000000u, 0xFF0000FFu, 50.f, 150.f, 100.f),
+      0x800000FFu);
+  EXPECT_EQ(
+      CSSStringParser::LerpColor(0x00000000u, 0x00000000u, 0.f, 100.f, 50.f),
+      0x00000000u);
+}
+
 TEST(BackgroundImageHandler, linear_gradient_angle_valid_value) {
   typedef struct LinearGradientAngleKV {
     const char* key;

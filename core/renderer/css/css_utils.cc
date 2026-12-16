@@ -3,6 +3,7 @@
 // LICENSE file in the root directory of this source tree.
 #include "core/renderer/css/css_utils.h"
 
+#include <algorithm>
 #include <cmath>
 
 #include "base/include/string/string_utils.h"
@@ -105,6 +106,41 @@ vec2 GetRadialGradientRadius(RadialGradientShapeType shape,
       break;
   }
   return radius;
+}
+
+bool NormalizeGradientTransparentStops(const uint32_t* colors,
+                                       const float* positions, size_t count,
+                                       base::Vector<uint32_t>& out_colors,
+                                       base::Vector<float>& out_positions) {
+  if (colors == nullptr || count < 2) {
+    return false;
+  }
+
+  bool has_transparent = false;
+  for (size_t i = 0; i < count; ++i) {
+    if ((colors[i] & 0xFF000000u) == 0u) {
+      has_transparent = true;
+      break;
+    }
+  }
+  if (!has_transparent) {
+    return false;
+  }
+
+  out_colors.resize<false>(count * 2);
+  out_positions.resize<false>(count * 2);
+  bool has_positions = false;
+  const size_t out_count = LynxNormalizeGradientTransparentStops(
+      colors, positions, count, out_colors.data(), out_positions.data(),
+      &has_positions);
+  if (out_count == 0) {
+    out_colors.clear();
+    out_positions.clear();
+    return false;
+  }
+  out_colors.resize<false>(out_count);
+  out_positions.resize<false>(has_positions ? out_count : 0);
+  return true;
 }
 
 bool ParseStyleDeclarationList(const char* content, uint32_t content_length,
@@ -316,3 +352,97 @@ bool StripImportant(const char* value, uint32_t value_length,
 
 }  // namespace tasm
 }  // namespace lynx
+
+extern "C" size_t LynxNormalizeGradientTransparentStops(
+    const uint32_t* colors, const float* positions, size_t count,
+    uint32_t* out_colors, float* out_positions, bool* out_has_positions) {
+  if (colors == nullptr || out_colors == nullptr || count < 2) {
+    return 0;
+  }
+
+  constexpr uint32_t kAlphaMask = 0xFF000000u;
+  constexpr uint32_t kRgbMask = 0x00FFFFFFu;
+
+  bool has_transparent = false;
+  for (size_t i = 0; i < count; ++i) {
+    if ((colors[i] & kAlphaMask) == 0u) {
+      has_transparent = true;
+      break;
+    }
+  }
+  if (!has_transparent) {
+    return 0;
+  }
+
+  auto raw_pos = [positions, count](size_t idx) -> float {
+    if (positions != nullptr) {
+      return positions[idx];
+    }
+    return idx == count - 1
+               ? 1.0f
+               : static_cast<float>(idx) / static_cast<float>(count - 1);
+  };
+
+  size_t out_count = 0;
+  bool modified = false;
+  bool did_split = false;
+  float prev_pos = 0.0f;
+
+  for (size_t i = 0; i < count; ++i) {
+    const uint32_t color = colors[i];
+    float pos = raw_pos(i);
+    if (i > 0 && pos < prev_pos) {
+      pos = prev_pos;
+    }
+
+    uint32_t out_color = color;
+    if ((color & kAlphaMask) == 0u) {
+      const bool has_left = i > 0 && (colors[i - 1] & kAlphaMask) != 0u;
+      const bool has_right =
+          i + 1 < count && (colors[i + 1] & kAlphaMask) != 0u;
+      const uint32_t left_rgb = has_left ? (colors[i - 1] & kRgbMask) : 0u;
+      const uint32_t right_rgb = has_right ? (colors[i + 1] & kRgbMask) : 0u;
+
+      if (has_left && has_right) {
+        const bool left_active = pos > prev_pos;
+        const bool right_active = raw_pos(i + 1) > pos;
+        if (left_active && right_active && left_rgb != right_rgb) {
+          out_colors[out_count] = left_rgb;
+          if (out_positions != nullptr) {
+            out_positions[out_count] = pos;
+          }
+          ++out_count;
+          out_color = right_rgb;
+          modified = true;
+          did_split = true;
+        } else if (left_active) {
+          out_color = left_rgb;
+        } else if (right_active) {
+          out_color = right_rgb;
+        }
+      } else if (has_left) {
+        out_color = left_rgb;
+      } else if (has_right) {
+        out_color = right_rgb;
+      }
+      if (out_color != color) {
+        modified = true;
+      }
+    }
+
+    out_colors[out_count] = out_color;
+    if (out_positions != nullptr) {
+      out_positions[out_count] = pos;
+    }
+    ++out_count;
+    prev_pos = pos;
+  }
+
+  if (!modified) {
+    return 0;
+  }
+  if (out_has_positions != nullptr) {
+    *out_has_positions = (positions != nullptr) || did_split;
+  }
+  return out_count;
+}
