@@ -133,7 +133,10 @@ fml::RefPtr<ParagraphHarmony> TextShadowNode::HandleTextOverflowAndTruncation(
           std::ceil(layout_max_height + line_height_float_error));
     }
   }
-  if (!IsTextOverflow(paragraph.get(), layout_max_height)) {
+  float layout_max_width = width_mode == MeasureMode::Indefinite
+                               ? TEXT_MAX_LAYOUT_WIDTH
+                               : width * ScaleDensity();
+  if (!IsTextOverflow(paragraph.get(), layout_max_width, layout_max_height)) {
     // not overflow
     return paragraph;
   }
@@ -145,9 +148,6 @@ fml::RefPtr<ParagraphHarmony> TextShadowNode::HandleTextOverflowAndTruncation(
     // ellipsis has been added.
     return paragraph;
   }
-  float layout_max_width = width_mode == MeasureMode::Indefinite
-                               ? TEXT_MAX_LAYOUT_WIDTH
-                               : width * ScaleDensity();
   bool need_truncation = true;
   fml::RefPtr<ParagraphHarmony> truncation_paragraph = nullptr;
   if (inline_truncation_shadow_node_ == nullptr) {
@@ -235,10 +235,16 @@ InlineTruncationShadowNode* TextShadowNode::FindInlineTruncationNode() {
   return nullptr;
 }
 
+bool TextShadowNode::IsNowrapClip() const {
+  return paragraph_style_->GetWhiteSpace() ==
+             starlight::WhiteSpaceType::kNowrap &&
+         (!text_props_.has_value() ||
+          text_props_->text_overflow == starlight::TextOverflowType::kClip);
+}
+
 float TextShadowNode::ConstructTextWidthConstraint(MeasureMode width_mode,
                                                    float width) {
-  if (paragraph_style_->GetWhiteSpace() == starlight::WhiteSpaceType::kNowrap &&
-      text_props_->text_overflow == starlight::TextOverflowType::kClip) {
+  if (IsNowrapClip()) {
     return TEXT_MAX_LAYOUT_WIDTH;
   }
 
@@ -584,7 +590,7 @@ LayoutResult TextShadowNode::GetLayoutResult(ParagraphHarmony* paragraph,
   if (height_mode == MeasureMode::Definite) {
     result.height_ = height;
   }
-  if (width_mode == MeasureMode::AtMost &&
+  if (width_mode == MeasureMode::AtMost && !IsNowrapClip() &&
       base::FloatsLarger(result.width_, width)) {
     result.width_ = width;
   }
@@ -661,11 +667,11 @@ void TextShadowNode::DispatchLayoutEvent() {
 }
 
 bool TextShadowNode::IsTextOverflow(ParagraphHarmony* paragraph,
+                                    float layout_max_width,
                                     float layout_max_height) {
   return paragraph->DidExceedMaxLines() ||
          base::FloatsLarger(paragraph->GetHeight(), layout_max_height) ||
-         base::FloatsLarger(paragraph->GetLongestLine() / ScaleDensity(),
-                            paragraph->GetMeasuredWidth());
+         base::FloatsLarger(paragraph->GetLongestLine(), layout_max_width);
 }
 
 }  // namespace harmony
