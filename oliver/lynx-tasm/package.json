@@ -1,6 +1,6 @@
 {
   "name": "@lynx-js/tasm",
-  "version": "0.0.56",
+  "version": "0.0.57",
   "description": "",
   "main": "index.js",
   "bin": {

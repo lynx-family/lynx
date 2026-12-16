@@ -50,7 +50,7 @@ std::string TemplateParser::AddAttributes(std::string &source, std::string key,
                                           std::string value) {
   std::stringstream ss;
 
-  static LepusGenRuleMap rule = {{"key", ""}, {"value", ""}};
+  LepusGenRuleMap rule = {{"key", ""}, {"value", ""}};
   static std::string source2 = "_SetAttributeTo($child, \"{key}\", {value});";
   rule["key"] = key;
   rule["value"] = GenStatement(value);
@@ -157,9 +157,8 @@ std::string TemplateParser::GenDependentComponentInfoMapDefinition(
     for (auto it = dependent_dynamic_components.begin();
          it != dependent_dynamic_components.end(); ++it) {
       LepusGenRuleMap rule = {{"name", it->first}, {"path", it->second}};
-      static std::string source;
       // clang-format off
-      source = "_UpdateComponentInfo($parent, \"{name}\", [-1, -1, \"{path}\"], \"{path}\");";
+      static const std::string source = "_UpdateComponentInfo($parent, \"{name}\", [-1, -1, \"{path}\"], \"{path}\");";
       // clang-format on
       add_components << FormatStringWithRule(source, rule);
     }
@@ -173,16 +172,14 @@ std::string TemplateParser::GenDependentComponentInfoMapDefinition(
 
     LepusGenRuleMap rule = {
         {"name", it->first}, {"id", id.str()}, {"path", comp->path()}};
-    static std::string source;
     // clang-format off
-    if (!is_below_version_1_1) {
-      source =
+    static const std::string kUpdateComponentInfo =
         "_UpdateComponentInfo($parent, \"{name}\", [{id}, $renderComponent{id}, \"{path}\"], \"{path}\");";
-    } else {
-      source =
+    static const std::string kSetComponentInfo =
         "_SetValueToMap($componentInfoMap, \"{name}\", [{id}, $renderComponent{id}]);";
-    }
     // clang-format on
+    const std::string &source =
+        is_below_version_1_1 ? kSetComponentInfo : kUpdateComponentInfo;
     add_components << FormatStringWithRule(source, rule);
   }
   if (!is_below_version_1_1) {
@@ -614,7 +611,7 @@ std::string TemplateParser::GenElementNode(const rapidjson::Value &element,
   // Block element is a element that do not exist in the dom structure.
   if (!is_block_element) {
     // clang-format off
-    static LepusGenRuleMap create_rule = {
+    LepusGenRuleMap create_rule = {
         {"tagName", ""},
     };
     static std::string create_source =
@@ -652,7 +649,7 @@ std::string TemplateParser::GenElementNode(const rapidjson::Value &element,
     }
 
     // clang-format off
-    static LepusGenRuleMap children_rule = {
+    LepusGenRuleMap children_rule = {
         {"childrenContent", ""},
     };
     static std::string children_source =
@@ -704,7 +701,7 @@ std::string TemplateParser::GenClasses(const rapidjson::Value &classes_obj) {
     static std::string source1 = "_SetClassTo($child, {class});";
     static std::string source2 = "_SetStaticClassTo($child, {class});";
 
-    static LepusGenRuleMap rule = {
+    LepusGenRuleMap rule = {
         {"class", ""},
     };
     // Split by space
@@ -800,12 +797,12 @@ std::string TemplateParser::GenStyles(const rapidjson::Value &styles_obj) {
       "_SetStaticStyleToByFiber($child, {key}, {pattern}, {value});";
   // clang-format on
 
-  static LepusGenRuleMap rule = {
+  LepusGenRuleMap rule = {
       {"key", ""},
       {"value", ""},
   };
 
-  static LepusGenRuleMap static_style_rule_fiber = {
+  LepusGenRuleMap static_style_rule_fiber = {
       {"key", ""},
       {"pattern", ""},
       {"value", ""},
@@ -883,7 +880,7 @@ std::string TemplateParser::GenId(const rapidjson::Value &id_obj) {
   const rapidjson::Value &id = VALUE(id_obj);
   if (id.IsString() && IsAvailableString(id)) {
     // clang-format off
-    static LepusGenRuleMap rule = {
+    LepusGenRuleMap rule = {
         {"id", ""},
     };
     static std::string source =
@@ -902,7 +899,7 @@ std::string TemplateParser::GenAttributes(const rapidjson::Value &attrs) {
   std::stringstream ss;
   if (attrs.IsObject()) {
     // clang-format off
-    static LepusGenRuleMap rule = {
+    LepusGenRuleMap rule = {
         {"key", ""},
         {"value", ""}
     };
@@ -939,7 +936,7 @@ std::string TemplateParser::GenDataSet(const rapidjson::Value &attrs) {
   std::stringstream ss;
   if (attrs.IsObject()) {
     // clang-format off
-    static LepusGenRuleMap rule = {
+    LepusGenRuleMap rule = {
         {"key", ""},
         {"value", ""}
     };
@@ -958,7 +955,6 @@ std::string TemplateParser::GenDataSet(const rapidjson::Value &attrs) {
 
     if (generator_options_.enable_dataset_attrs_ &&
         attrs.MemberBegin() != attrs.MemberEnd()) {
-      static size_t sDataSetIdGenerator = 0;
       std::string source_dataset =
           "{"
           "let $dataSet{id} = {};"
@@ -975,15 +971,15 @@ std::string TemplateParser::GenDataSet(const rapidjson::Value &attrs) {
         LepusGenRuleMap val_rule = {
             {"key", it->name.GetString()},
             {"value", GenStatement(value)},
-            {"id", std::to_string(sDataSetIdGenerator)}};
+            {"id", std::to_string(dataset_id_generator_)}};
         val_ss << FormatStringWithRule(val_source, val_rule);
       }
       LepusGenRuleMap rule_data_set = {
-          {"id", std::to_string(sDataSetIdGenerator)},
+          {"id", std::to_string(dataset_id_generator_)},
           {"val_code", val_ss.str()},
       };
       ss << FormatStringWithRule(source_dataset, rule_data_set);
-      sDataSetIdGenerator++;
+      dataset_id_generator_++;
     }
   }
   return ss.str();
@@ -994,7 +990,7 @@ std::string TemplateParser::GenEvents(const rapidjson::Value &events) {
 
   if (events.IsArray()) {
     // clang-format off
-    static LepusGenRuleMap rule = {
+    LepusGenRuleMap rule = {
         {"type", ""},
         {"name", ""},
         {"value", ""}
@@ -1035,7 +1031,7 @@ std::string TemplateParser::GenGestures(const rapidjson::Value &gesture) {
   std::stringstream ss;
 
   if (gesture.IsObject()) {
-    static LepusGenRuleMap rule = {{"value", ""}, {"gesture", ""}};
+    LepusGenRuleMap rule = {{"value", ""}, {"gesture", ""}};
 
     static std::string kSourceGesture = "__processGesture($child, {value});";
     auto &value = VALUE(gesture["value"]);
@@ -1152,7 +1148,7 @@ std::string TemplateParser::GenChildrenInComponentElement(
 std::string TemplateParser::GenRawText(const rapidjson::Value &value) {
   DCHECK(value.IsString());
   // clang-format off
-  static LepusGenRuleMap rule = {
+  LepusGenRuleMap rule = {
       {"value", ""},
   };
   // Static attribute

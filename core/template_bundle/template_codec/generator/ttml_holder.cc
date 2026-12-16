@@ -12,13 +12,13 @@ const char *kTTSSResourceSuffix = ".ttss";
 const char *defaultSlotName = "#default#";
 const char *kFallbackName = "#fallback#";
 // TODO use a better way
-int sPageIdGenerator = 0;
-int sComponentIdGenerator = 0;
-int sComponentInstanceIdGenerator = 0;
-int sFragmentIdGenerator = 0;
-int sTemplateIdGenerator = 0;
-int sElementIdGenerator = 0;
-int sDynamicIdGenerator = 0;
+thread_local int sPageIdGenerator = 0;
+thread_local int sComponentIdGenerator = 0;
+thread_local int sComponentInstanceIdGenerator = 0;
+thread_local int sFragmentIdGenerator = 0;
+thread_local int sTemplateIdGenerator = 0;
+thread_local int sElementIdGenerator = 0;
+thread_local int sDynamicIdGenerator = 0;
 
 }  // namespace tasm
 }  // namespace lynx

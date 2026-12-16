@@ -5,6 +5,12 @@
 /* eslint-disable */
 export function encode(code: any, enableTrace?: boolean): EncodeResult;
 export function encode_napi(code: any, enableTrace?: boolean): EncodeResult;
+/**
+ * Encode on a native thread pool. Concurrent calls run in parallel without
+ * worker threads. Parallelism is bounded by the libuv thread pool
+ * (UV_THREADPOOL_SIZE, default 4).
+ */
+export function encodeAsync(code: any, enableTrace?: boolean): Promise<EncodeResult>;
 export function encode_wasm(code: any, enableTrace?: boolean): Promise<EncodeResult>;
 export function lepusCheck(
   code: string,

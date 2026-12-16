@@ -116,6 +116,8 @@ class TemplateParser : public SourceGenerator {
   std::unordered_set<std::string> opening_files_;
   std::unordered_set<std::string> including_chain_;
   bool need_handle_fallback_{false};
+  // Per-encode counter for dataset variable names in generated Lepus code.
+  size_t dataset_id_generator_{0};
 
   // `document` needs to have the same lifetime as the `TemplateParser` itself
   // because JSON values allocated during parsing have their allocation roots

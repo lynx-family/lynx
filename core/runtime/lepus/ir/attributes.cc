@@ -101,7 +101,9 @@ Attribute::Attribute(ValueKind kind, IRContext* ir_ctx,
                       "Attr called with mismatched AttrEntryKind");        \
       throw ::lynx::lepus::CompileException(msg.c_str());                  \
     }                                                                      \
-    static OwningFoldingSet<NAME##Attr, AttrDeleter> attrs;                \
+    /* One table per thread: concurrent encodes compile on different    */ \
+    /* threads, and a compilation never shares attributes across them.  */ \
+    static thread_local OwningFoldingSet<NAME##Attr, AttrDeleter> attrs;   \
     return attrs.GetOrEmplaceWithNew(value).first;                         \
   }
 
