@@ -91,6 +91,7 @@ import com.lynx.tasm.service.ILynxTrailService;
 import com.lynx.tasm.service.ILynxTrailServiceExtension;
 import com.lynx.tasm.service.LynxServiceCenter;
 import com.lynx.tasm.service.security.ILynxSecurityService;
+import com.lynx.tasm.service.security.ILynxSecurityTarget;
 import com.lynx.tasm.service.security.SecurityResult;
 import com.lynx.tasm.theme.LynxTheme;
 import com.lynx.tasm.utils.*;
@@ -1469,6 +1470,8 @@ public class LynxTemplateRender
             TemplateBundle templateBundle = response.getData().getTemplateBundle();
             if (templateBundle != null && templateBundle.isValid()) {
               callback.onSuccess(templateBundle);
+            } else if (response.getData().getResourceHandle() != null) {
+              callback.onSuccess(response.getData().getResourceHandle());
             } else if (response.getData().getTemplateBuffer() != null) {
               callback.onSuccess(response.getData().getTemplateBuffer());
             } else {
@@ -1659,60 +1662,86 @@ public class LynxTemplateRender
    */
   @AnyThread
   public void loadTemplate(final LynxLoadMeta metaData) {
+    loadTemplate(metaData, null, false);
+  }
+
+  private void loadTemplate(final LynxLoadMeta metaData,
+      @Nullable final LynxResourceHandle retainedHandle, final boolean ownsRetainedHandle) {
     if (mHasDestroy) {
+      if (ownsRetainedHandle && retainedHandle != null) {
+        retainedHandle.invalidate();
+      }
       return;
     }
     String eventName = "LynxTemplateRender.loadTemplateWithMeta";
     onTraceEventBegin(eventName);
     if ((!mAsyncRender || reload) && !UIThreadUtils.isOnUiThread()) {
+      // Acquire independent ownership only before an asynchronous thread handoff.
+      final LynxResourceHandle asyncHandle = ownsRetainedHandle
+          ? retainedHandle
+          : (!metaData.isBundleValid() && metaData.resourceHandle != null
+                  ? metaData.resourceHandle.retain()
+                  : null);
       UIThreadUtils.runOnUiThread(new Runnable() {
         @Override
         public void run() {
-          loadTemplate(metaData);
+          loadTemplate(metaData, asyncHandle, asyncHandle != null);
         }
       });
       onTraceEventEnd(eventName);
       return;
     }
 
-    // Static-page direct data has no standard-data fallback, so a failed preparation must stop
-    // this load.
-    boolean isLoadPreparationSuccessful = prepareStaticPageLoad(metaData);
-    if (!isLoadPreparationSuccessful) {
-      onTraceEventEnd(eventName);
-      return;
-    }
-
-    if (metaData.getLoadMode() == LynxLoadMode.PRE_PAINTING) {
-      if (mBodyView != null) {
-        mBodyView.setShouldInterceptRequestLayout(true);
+    LynxResourceHandle activeHandle = ownsRetainedHandle
+        ? retainedHandle
+        : (!metaData.isBundleValid() ? metaData.resourceHandle : null);
+    try {
+      if (activeHandle != null && metaData.getLoadMode() == LynxLoadMode.RENDER_SSR) {
+        onErrorOccurred(LynxSubErrorCode.E_APP_BUNDLE_LOAD_BAD_RESPONSE,
+            "Resource handles contain templates, not SSR data");
+        return;
       }
-      mLynxContext.setInPreLoad(true);
-    }
+      // Static-page direct data has no standard-data fallback, so a failed preparation must stop
+      // this load.
+      boolean isLoadPreparationSuccessful = prepareStaticPageLoad(metaData);
+      if (!isLoadPreparationSuccessful) {
+        return;
+      }
 
-    if (metaData.getLoadMode() == LynxLoadMode.RENDER_SSR) {
-      renderSSRWithMetaData(metaData);
+      if (metaData.getLoadMode() == LynxLoadMode.PRE_PAINTING) {
+        if (mBodyView != null) {
+          mBodyView.setShouldInterceptRequestLayout(true);
+        }
+        mLynxContext.setInPreLoad(true);
+      }
+
+      if (metaData.getLoadMode() == LynxLoadMode.RENDER_SSR) {
+        renderSSRWithMetaData(metaData);
+        return;
+      }
+
+      if (mSSRHelper != null && mSSRHelper.isHydratePending()
+          && metaData.getLoadMode() == LynxLoadMode.HYDRATE_SSR) {
+        mSSRHelper.onHydrateStart();
+      }
+
+      TimingOption timingOption = TimingOption.createTimingOption(TimingConstants.LOAD_BUNDLE,
+          TimingConstants.LOAD_BUNDLE_START, mPerformanceController.isEmbeddedMode());
+      if (mPerformanceController.isEmbeddedMode()) {
+        mPerformanceController.markTiming(TimingConstants.LOAD_BUNDLE_START, null);
+      }
+      setUrl(metaData.getUrl());
+      renderWithLoadMeta(metaData, timingOption, activeHandle);
+      LLog.i(TAG, formatLynxMessage("renderTemplate"));
+      if (mStaticPageHost == null && metaData.initialData != null) {
+        postRenderOrUpdateData(metaData.initialData);
+      }
+    } finally {
+      if (ownsRetainedHandle && retainedHandle != null) {
+        retainedHandle.invalidate();
+      }
       onTraceEventEnd(eventName);
-      return;
     }
-
-    if (mSSRHelper != null && mSSRHelper.isHydratePending()
-        && metaData.getLoadMode() == LynxLoadMode.HYDRATE_SSR) {
-      mSSRHelper.onHydrateStart();
-    }
-
-    TimingOption timingOption = TimingOption.createTimingOption(TimingConstants.LOAD_BUNDLE,
-        TimingConstants.LOAD_BUNDLE_START, mPerformanceController.isEmbeddedMode());
-    if (mPerformanceController.isEmbeddedMode()) {
-      mPerformanceController.markTiming(TimingConstants.LOAD_BUNDLE_START, null);
-    }
-    setUrl(metaData.getUrl());
-    renderWithLoadMeta(metaData, timingOption);
-    LLog.i(TAG, formatLynxMessage("renderTemplate"));
-    if (mStaticPageHost == null && metaData.initialData != null) {
-      postRenderOrUpdateData(metaData.initialData);
-    }
-    onTraceEventEnd(eventName);
   }
 
   @AnyThread
@@ -1842,7 +1871,8 @@ public class LynxTemplateRender
     loadLynxMLInternal(source, initialData, url, new TASMCallback(), timingOption);
   }
 
-  private void renderWithLoadMeta(final LynxLoadMeta metaData, TimingOption timingOption) {
+  private void renderWithLoadMeta(final LynxLoadMeta metaData, TimingOption timingOption,
+      @Nullable LynxResourceHandle retainedHandle) {
     LynxLoadMode loadMode = metaData.loadMode;
     boolean isPrePainting =
         LynxLoadMode.PRE_PAINTING == loadMode || LynxLoadMode.PRE_PAINTING_DRAW == loadMode;
@@ -1870,12 +1900,17 @@ public class LynxTemplateRender
           getLynxView().getCurrentHeightMeasureSpec(), false);
     }
 
-    if (metaData.isBundleValid() || (mTemplateBundle != null && mTemplateBundle.isValid())) {
+    TemplateBundle selectedBundle = metaData.isBundleValid() ? metaData.bundle : null;
+    if (selectedBundle == null && retainedHandle == null && metaData.resourceHandle == null
+        && mTemplateBundle != null && mTemplateBundle.isValid()) {
+      selectedBundle = mTemplateBundle;
+    }
+    if (selectedBundle != null) {
       if (mEnableReuseEngine) {
         mEmbeddedPipelineCounter.incrementAndGet();
       }
 
-      TemplateBundle bundle = metaData.isBundleValid() ? metaData.bundle : mTemplateBundle;
+      TemplateBundle bundle = selectedBundle;
       if (mDevTool != null) {
         mDevTool.onLoadFromBundle(bundle, metaData.initialData, metaData.url);
       }
@@ -1888,6 +1923,27 @@ public class LynxTemplateRender
               + " enableDumpElementTree: " + enableDumpElementTree);
       loadTemplateBundle(bundle, metaData.url, metaData.initialData, isPrePainting,
           metaData.loadOptions, new TASMCallback(), timingOption);
+    } else if (retainedHandle != null) {
+      if (mEnableReuseEngine) {
+        mEmbeddedPipelineCounter.incrementAndGet();
+      }
+      String effectiveUrl = metaData.url != null ? metaData.url : retainedHandle.getFilePath();
+      if (mDevTool != null) {
+        byte[] devToolBytes = retainedHandle.readAllBytes();
+        if (devToolBytes != null) {
+          mDevTool.onLoadFromLocalFile(devToolBytes, metaData.initialData, effectiveUrl);
+        }
+      }
+      this.prepareLynxEngineIfNeeded();
+      this.initLynxEngineWithLoadMeta(metaData);
+      boolean enableRecycleTemplateBundle = metaData.enableRecycleTemplateBundle();
+      LLog.i(TAG,
+          "LoadMeta with ResourceHandle, pre-painting: " + isPrePainting
+              + " ,pre-painting with draw:" + (LynxLoadMode.PRE_PAINTING_DRAW == loadMode)
+              + " enableRecycleTemplateBundle: " + enableRecycleTemplateBundle);
+      nativeLoadTemplate(effectiveUrl != null ? effectiveUrl : "", null, null, retainedHandle,
+          isPrePainting, enableRecycleTemplateBundle, metaData.initialData, metaData.loadOptions,
+          timingOption, new TASMCallback());
     } else if (metaData.isByteBufferValid()) {
       if (mEnableReuseEngine) {
         mEmbeddedPipelineCounter.incrementAndGet();
@@ -2964,10 +3020,39 @@ public class LynxTemplateRender
               mPerformanceController.markTiming(TimingConstants.LOAD_BUNDLE_START, null);
             }
             metaData.binaryData = template;
-            renderWithLoadMeta(metaData, timingOption);
+            renderWithLoadMeta(metaData, timingOption, null);
           }
         }
       });
+    }
+
+    private LynxLoadMeta getOrCreateLoadMeta(boolean setUrl) {
+      if (metaData != null) {
+        return metaData;
+      }
+      TemplateData templateData;
+      if (mTemplateData != null) {
+        templateData = mTemplateData;
+      } else if (mData != null) {
+        templateData = TemplateData.fromMap(mData);
+      } else {
+        templateData = TemplateData.fromString(mJsonData == null ? "" : mJsonData);
+      }
+      LynxLoadMeta.Builder builder = new LynxLoadMeta.Builder();
+      if (setUrl) {
+        builder.setUrl(mUrl);
+      }
+      builder.setInitialData(templateData);
+      return builder.build();
+    }
+
+    private TimingOption createLoadTimingOption() {
+      TimingOption timingOption = TimingOption.createTimingOption(TimingConstants.LOAD_BUNDLE,
+          TimingConstants.LOAD_BUNDLE_START, mPerformanceController.isEmbeddedMode());
+      if (mPerformanceController.isEmbeddedMode()) {
+        mPerformanceController.markTiming(TimingConstants.LOAD_BUNDLE_START, null);
+      }
+      return timingOption;
     }
 
     public void onSuccess(@NonNull ByteBuffer buffer) {
@@ -2975,33 +3060,25 @@ public class LynxTemplateRender
         onFailed("ByteBuffer is null!");
         return;
       }
-
       if (mDevTool != null) {
         mDevTool.attachToDebugBridge(mUrl);
       }
-
       // TODO(nihao.royal): support devtool.
       mPerformanceController.markTiming(TimingHandler.PREPARE_TEMPLATE_END, null);
-      LynxLoadMeta meta = metaData;
-      if (meta == null) {
-        TemplateData templateData;
-        if (mTemplateData != null) {
-          templateData = mTemplateData;
-        } else if (mData != null) {
-          templateData = TemplateData.fromMap(mData);
-        } else {
-          templateData = TemplateData.fromString(mJsonData == null ? "" : mJsonData);
-        }
-        meta = new LynxLoadMeta.Builder().build();
-        meta.initialData = templateData;
-      }
-      TimingOption timingOption = TimingOption.createTimingOption(TimingConstants.LOAD_BUNDLE,
-          TimingConstants.LOAD_BUNDLE_START, mPerformanceController.isEmbeddedMode());
-      if (mPerformanceController.isEmbeddedMode()) {
-        mPerformanceController.markTiming(TimingConstants.LOAD_BUNDLE_START, null);
-      }
+      LynxLoadMeta meta = getOrCreateLoadMeta(false);
       meta.byteBuffer = buffer;
-      renderWithLoadMeta(meta, timingOption);
+      renderWithLoadMeta(meta, createLoadTimingOption(), null);
+    }
+
+    public void onSuccess(@NonNull LynxResourceHandle handle) {
+      if (mHasDestroy) {
+        return;
+      }
+      if (mDevTool != null) {
+        mDevTool.attachToDebugBridge(mUrl);
+      }
+      mPerformanceController.markTiming(TimingHandler.PREPARE_TEMPLATE_END, null);
+      renderWithLoadMeta(getOrCreateLoadMeta(true), createLoadTimingOption(), handle);
     }
 
     /**
@@ -3039,7 +3116,7 @@ public class LynxTemplateRender
           mPerformanceController.markTiming(TimingConstants.LOAD_BUNDLE_START, null);
         }
         metaData.bundle = templateBundle;
-        renderWithLoadMeta(metaData, timingOption);
+        renderWithLoadMeta(metaData, timingOption, null);
       }
     }
 
@@ -3965,8 +4042,8 @@ public class LynxTemplateRender
       return;
     }
 
-    nativeLoadTemplate(url, null, buffer, isPrePainting, enableRecycleTemplateBundle, initData,
-        options, timingOption, callback);
+    nativeLoadTemplate(url, null, buffer, null, isPrePainting, enableRecycleTemplateBundle,
+        initData, options, timingOption, callback);
   }
 
   private void loadTemplate(byte[] template, TemplateData initData, String url,
@@ -3977,8 +4054,8 @@ public class LynxTemplateRender
       return;
     }
 
-    nativeLoadTemplate(url, template, null, isPrePainting, enableRecycleTemplateBundle, initData, 0,
-        timingOption, callback);
+    nativeLoadTemplate(url, template, null, null, isPrePainting, enableRecycleTemplateBundle,
+        initData, 0, timingOption, callback);
   }
 
   private void loadLynxMLInternal(String source, TemplateData initData, String url,
@@ -4094,8 +4171,9 @@ public class LynxTemplateRender
   }
 
   private void nativeLoadTemplate(String url, byte[] template, ByteBuffer buffer,
-      boolean isPrePainting, boolean enableRecycleTemplateBundle, TemplateData templateData,
-      int option, TimingOption timingOption, NativeFacade.Callback callback) {
+      @Nullable LynxResourceHandle handle, boolean isPrePainting,
+      boolean enableRecycleTemplateBundle, TemplateData templateData, int option,
+      TimingOption timingOption, NativeFacade.Callback callback) {
     NativeFacade facade = mNativeFacade;
     long nativePtr = mNativePtr;
     long nativeLifecycle = mNativeLifecycle;
@@ -4106,7 +4184,7 @@ public class LynxTemplateRender
 
     ILynxSecurityService securityService =
         LynxServiceCenter.inst().getService(ILynxSecurityService.class);
-    if (securityService != null) {
+    if (handle == null && securityService != null) {
       // Do Security Check;
       timingOption.markTiming(TimingConstants.VERIFY_TASM_START);
       SecurityResult result = securityService.verifyTASM(
@@ -4134,6 +4212,37 @@ public class LynxTemplateRender
       processorName = templateData.processorName();
       readOnly = templateData.isReadOnly();
       templateData.markConsumed();
+    }
+
+    if (handle != null) {
+      int[] resultMeta = new int[2];
+      byte[] errorBytes;
+      try {
+        boolean nativeVerification =
+            securityService != null && securityService.initializeNativeVerification();
+        errorBytes = nativeLoadTemplateResourceHandleByPreParsedData(nativePtr, nativeLifecycle,
+            url, handle, isPrePainting, enableRecycleTemplateBundle, templateDataNativePtr,
+            readOnly, processorName, templateData, option, timingOption.toJavaOnlyMap(),
+            getLynxView(), securityService, nativeVerification,
+            url.getBytes(StandardCharsets.UTF_8), resultMeta);
+      } catch (RuntimeException | LinkageError error) {
+        onErrorOccurred(LynxSubErrorCode.E_APP_BUNDLE_LOAD_BAD_RESPONSE, error.toString());
+        return;
+      }
+      if (errorBytes != null) {
+        String errorMessage = new String(errorBytes, StandardCharsets.UTF_8);
+        if (resultMeta[1] == LynxSubErrorCode.E_APP_BUNDLE_VERIFY_INVALID_SIGNATURE) {
+          facade.reportError(
+              new LynxError(LynxSubErrorCode.E_APP_BUNDLE_VERIFY_INVALID_SIGNATURE, errorMessage));
+        } else {
+          onErrorOccurred(LynxSubErrorCode.E_APP_BUNDLE_LOAD_BAD_RESPONSE, errorMessage);
+        }
+        return;
+      }
+      if (resultMeta[0] > 0) {
+        facade.setSize(resultMeta[0]);
+      }
+      return;
     }
 
     // SecurityService is null, or Verified;
@@ -4832,6 +4941,12 @@ public class LynxTemplateRender
       String url, ByteBuffer temp, boolean isPrePainting, boolean enableRecycleTemplateBundle,
       long data, boolean readOnly, String processorName, TemplateData templateData, int options,
       ReadableMap timingOption);
+
+  private static native byte[] nativeLoadTemplateResourceHandleByPreParsedData(long ptr,
+      long lifecycle, String url, LynxResourceHandle handle, boolean isPrePainting,
+      boolean enableRecycleTemplateBundle, long data, boolean readOnly, String processorName,
+      TemplateData templateData, int options, ReadableMap timingOption, ILynxSecurityTarget target,
+      ILynxSecurityService service, boolean nativeVerification, byte[] urlBytes, int[] resultMeta);
 
   private static native void nativePreloadLazyBundles(long ptr, long lifecycle, String[] urls);
 

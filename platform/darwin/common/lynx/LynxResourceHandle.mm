@@ -70,4 +70,43 @@ lynx::pub::LynxResourceHandle::CreateResult CreateFileResourceHandle(NSString* f
   return std::atomic_load(&_resourceHandle);
 }
 
+- (std::shared_ptr<const std::vector<uint8_t>>)snapshotWithErrorMessage:
+    (NSString* _Nullable* _Nullable)errorMessage {
+  auto setError = [&](NSString* message) {
+    if (errorMessage != nullptr) {
+      *errorMessage = message;
+    }
+  };
+  auto handle = [self rawResourceHandle];
+  if (handle == nullptr) {
+    setError([NSString
+        stringWithFormat:@"Cannot read from an invalidated resource handle: %@", _filePath]);
+    return nullptr;
+  }
+  auto result = handle->GetData();
+  if (!result.has_value() || result.value() == nullptr) {
+    setError([NSString stringWithFormat:@"Failed to read resource: %@", _filePath]);
+    return nullptr;
+  }
+  if (result.value()->empty()) {
+    setError(@"Cannot read from an empty resource");
+    return nullptr;
+  }
+  return std::move(result.value());
+}
+
++ (nullable NSData*)dataWithSnapshot:(std::shared_ptr<const std::vector<uint8_t>>)snapshot {
+  if (!snapshot) {
+    return nil;
+  }
+  if (snapshot->empty()) {
+    return [NSData data];
+  }
+  return [[NSData alloc] initWithBytesNoCopy:const_cast<uint8_t*>(snapshot->data())
+                                      length:snapshot->size()
+                                 deallocator:^(__unused void* bytes, __unused NSUInteger length) {
+                                   (void)snapshot;
+                                 }];
+}
+
 @end

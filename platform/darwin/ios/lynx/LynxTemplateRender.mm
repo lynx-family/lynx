@@ -123,39 +123,6 @@
 
 namespace {
 
-std::shared_ptr<const std::vector<uint8_t>> ExtractResourceHandleSnapshot(
-    LynxResourceHandle* handle, NSString* _Nullable* errorMessage) {
-  auto setError = [&](NSString* message) {
-    if (errorMessage != nullptr) {
-      *errorMessage = message;
-    }
-  };
-  auto resource = [handle rawResourceHandle];
-  if (resource == nullptr) {
-    setError([NSString
-        stringWithFormat:@"Cannot read from an invalidated resource handle: %@", handle.filePath]);
-    return nullptr;
-  }
-  auto result = resource->GetData();
-  if (!result.has_value() || result.value() == nullptr) {
-    setError([NSString stringWithFormat:@"Failed to read resource: %@", handle.filePath]);
-    return nullptr;
-  }
-  if (result.value()->empty()) {
-    setError(@"Cannot read from an empty resource");
-    return nullptr;
-  }
-  return std::move(result.value());
-}
-
-NSData* WrapSnapshotAsNSData(std::shared_ptr<const std::vector<uint8_t>> snapshot) {
-  return [[NSData alloc] initWithBytesNoCopy:const_cast<uint8_t*>(snapshot->data())
-                                      length:snapshot->size()
-                                 deallocator:^(__unused void* bytes, __unused NSUInteger length) {
-                                   (void)snapshot;
-                                 }];
-}
-
 LynxVerificationResult* VerifyTemplateBytes(
     lynx::service::security_service::LynxSecurityService* nativeService,
     id<LynxServiceSecurityProtocol> protocolService,
@@ -178,7 +145,7 @@ LynxVerificationResult* VerifyTemplateBytes(
     }
     return result;
   }
-  NSData* dataToVerify = snapshot ? WrapSnapshotAsNSData(snapshot) : binaryData;
+  NSData* dataToVerify = snapshot ? [LynxResourceHandle dataWithSnapshot:snapshot] : binaryData;
   return [protocolService verifyTASM:dataToVerify target:target url:url type:LynxTASMTypeTemplate];
 }
 
@@ -748,10 +715,9 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
                  [strongSelf->_devTool attachDebugBridge:url];
                  [strongSelf internalLoadTemplateBundle:bundle withURL:url initData:data];
                } else if (templateRes.resourceHandle) {
-                 [strongSelf internalLoadTemplateWithUrl:url
-                                                initData:data
-                                              binaryData:nil
-                                          resourceHandle:templateRes.resourceHandle];
+                 [strongSelf internalLoadTemplateWithResourceHandle:templateRes.resourceHandle
+                                                            withUrl:url
+                                                           initData:data];
                } else if (templateRes.data) {
                  [strongSelf.devTool onTemplateLoadSuccess:templateRes.data];
                  // TODO(zhoumingsong.smile) move attachToDebugBridge to dispatchViewDidStartLoading
@@ -913,14 +879,14 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
         std::shared_ptr<const std::vector<uint8_t>> snapshot;
         if (resourceHandle != nil) {
           NSString* handleErrorMsg = nil;
-          snapshot = ExtractResourceHandleSnapshot(resourceHandle, &handleErrorMsg);
+          snapshot = [resourceHandle snapshotWithErrorMessage:&handleErrorMsg];
           if (!snapshot) {
             [self onErrorOccurred:[LynxError lynxErrorWithCode:ECLynxAppBundleLoadBadBundle
                                                        message:handleErrorMsg]];
             return;
           }
           if (self.devTool != nil) {
-            [self.devTool onTemplateLoadSuccess:WrapSnapshotAsNSData(snapshot)];
+            [self.devTool onTemplateLoadSuccess:[LynxResourceHandle dataWithSnapshot:snapshot]];
           }
         }
 
@@ -960,6 +926,12 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
 
 - (void)internalLoadTemplate:(NSData*)tem withUrl:(NSString*)url initData:(LynxTemplateData*)data {
   [self internalLoadTemplateWithUrl:url initData:data binaryData:tem resourceHandle:nil];
+}
+
+- (void)internalLoadTemplateWithResourceHandle:(LynxResourceHandle*)resourceHandle
+                                       withUrl:(NSString*)url
+                                      initData:(LynxTemplateData*)data {
+  [self internalLoadTemplateWithUrl:url initData:data binaryData:nil resourceHandle:resourceHandle];
 }
 
 - (void)internalLoadLynxML:(NSString*)source

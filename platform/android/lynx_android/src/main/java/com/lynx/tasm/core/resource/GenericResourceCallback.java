@@ -4,6 +4,7 @@
 
 package com.lynx.tasm.core.resource;
 
+import com.lynx.tasm.LynxResourceHandle;
 import com.lynx.tasm.LynxSubErrorCode;
 import com.lynx.tasm.base.LLog;
 
@@ -20,8 +21,16 @@ class GenericResourceCallback extends GuardedResourceCallback {
 
   public void onResourceLoaded(boolean success, byte[] data, String errorMsg) {
     if (!EnsureInvokedOnce()) {
+      LLog.e(LynxResourceLoader.TAG,
+          "[ResourceHandle] External bytecode failure_stage=bytes_fetch_callback, failure_reason=duplicate_callback");
       // Ensure responseHandler should be invoked just once.
       return;
+    }
+    boolean callbackSucceeded = success && data != null && data.length > 0;
+    if (!callbackSucceeded) {
+      LLog.e(LynxResourceLoader.TAG,
+          "[ResourceHandle] External bytecode failure_stage=bytes_fetch_callback, failure_reason="
+              + (success ? "empty_resource" : "fetch_failed"));
     }
     int errCode = LynxResourceLoader.RESOURCE_LOADER_SUCCESS;
     if (success) {
@@ -38,5 +47,26 @@ class GenericResourceCallback extends GuardedResourceCallback {
       LynxResourceLoader.InvokeNativeCallbackWithBytes(
           mResponseHandler, null, errCode, errorMsg + ": " + errorMsg);
     }
+  }
+
+  public void onResourceHandleLoaded(
+      boolean success, LynxResourceHandle resourceHandle, String errorMsg) {
+    if (!EnsureInvokedOnce()) {
+      LLog.e(LynxResourceLoader.TAG,
+          "[ResourceHandle] External bytecode failure_stage=handle_fetch_callback, failure_reason=duplicate_callback");
+      return;
+    }
+    if (success && resourceHandle != null) {
+      LynxResourceLoader.InvokeNativeCallbackWithHandle(
+          mResponseHandler, resourceHandle, LynxResourceLoader.RESOURCE_LOADER_SUCCESS, errorMsg);
+      return;
+    }
+
+    String failureReason = success ? "null_handle" : "fetch_failed";
+    LLog.e(LynxResourceLoader.TAG,
+        "[ResourceHandle] External bytecode failure_stage=handle_fetch_callback, failure_reason="
+            + failureReason);
+    LynxResourceLoader.InvokeNativeCallbackWithBytes(mResponseHandler, null,
+        LynxSubErrorCode.E_RESOURCE_EXTERNAL_RESOURCE_REQUEST_FAILED, errorMsg);
   }
 }
