@@ -45,12 +45,20 @@ LynxTemplateBundleHarmony* WrapBundleToNapi(napi_env env,
   return bundle;
 }
 
+bool ShouldPredecodeExternalStyleSheets(napi_env env, size_t argc,
+                                        const napi_value* args) {
+  bool enabled = false;
+  return argc > 1 && napi_get_value_bool(env, args[1], &enabled) == napi_ok &&
+         enabled;
+}
+
 }  // namespace
 
 struct AsyncParseTemplateContext {
   fml::WeakPtr<LynxTemplateBundleHarmony> weak_bundle;
   std::string error_msg{};
   bool decode_success = false;
+  bool predecode_external_style_sheets = false;
   tasm::LynxTemplateBundle bundle_result;
   napi_async_work async_work = nullptr;
   napi_deferred deferred = nullptr;
@@ -152,8 +160,8 @@ napi_value LynxTemplateBundleHarmony::GetIsValid(napi_env env,
 
 napi_value LynxTemplateBundleHarmony::ParseTemplate(napi_env env,
                                                     napi_callback_info info) {
-  size_t argc = 1;
-  napi_value args[argc];
+  size_t argc = 2;
+  napi_value args[2] = {};
   napi_value js_this = nullptr;
   napi_status status =
       napi_get_cb_info(env, info, &argc, args, &js_this, nullptr);
@@ -178,8 +186,9 @@ napi_value LynxTemplateBundleHarmony::ParseTemplate(napi_env env,
 
   napi_value error_value = nullptr;
   lynx::tasm::LynxTemplateBundle template_bundle;
-  std::string error =
-      template_bundle.FromBinaryGreedy(std::move(template_buffer), "");
+  std::string error = template_bundle.FromBinaryGreedy(
+      std::move(template_buffer), "", false, std::nullopt,
+      ShouldPredecodeExternalStyleSheets(env, argc, args));
   if (!error.empty()) {
     status = napi_create_string_utf8(env, error.c_str(), error.length(),
                                      &error_value);
@@ -195,8 +204,8 @@ napi_value LynxTemplateBundleHarmony::ParseTemplate(napi_env env,
 
 napi_value LynxTemplateBundleHarmony::AsyncParseTemplate(
     napi_env env, napi_callback_info info) {
-  size_t argc = 1;
-  napi_value args[argc];
+  size_t argc = 2;
+  napi_value args[2] = {};
   napi_value js_this = nullptr;
   napi_status status =
       napi_get_cb_info(env, info, &argc, args, &js_this, nullptr);
@@ -219,11 +228,14 @@ napi_value LynxTemplateBundleHarmony::AsyncParseTemplate(
     return nullptr;
   }
 
-  return bundle->AsyncParseTemplate(env, template_buffer);
+  return bundle->AsyncParseTemplate(
+      env, template_buffer,
+      ShouldPredecodeExternalStyleSheets(env, argc, args));
 }
 
 napi_value LynxTemplateBundleHarmony::AsyncParseTemplate(
-    napi_env env, std::vector<uint8_t>& template_buffer) {
+    napi_env env, std::vector<uint8_t>& template_buffer,
+    bool predecode_external_style_sheets) {
   napi_deferred deferred = nullptr;
   napi_value promise = nullptr;
   auto status = napi_create_promise(env, &deferred, &promise);
@@ -240,6 +252,7 @@ napi_value LynxTemplateBundleHarmony::AsyncParseTemplate(
   context->deferred = deferred;
   context->weak_bundle = weak_factory_.GetWeakPtr();
   context->template_buffer = std::move(template_buffer);
+  context->predecode_external_style_sheets = predecode_external_style_sheets;
 
   auto excute_task = [](napi_env env, void* data) {
     AsyncParseTemplateContext* context =
@@ -247,7 +260,8 @@ napi_value LynxTemplateBundleHarmony::AsyncParseTemplate(
     if (context) {
       lynx::tasm::LynxTemplateBundle template_bundle;
       context->error_msg = template_bundle.FromBinaryGreedy(
-          std::move(context->template_buffer), "");
+          std::move(context->template_buffer), "", false, std::nullopt,
+          context->predecode_external_style_sheets);
       context->decode_success = context->error_msg.empty();
       if (context->decode_success) {
         template_bundle.EnsureMTSRuntimePool();
