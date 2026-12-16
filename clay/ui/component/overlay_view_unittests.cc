@@ -3,6 +3,8 @@
 // LICENSE file in the root directory of this source tree.
 
 #include <memory>
+#include <utility>
+#include <vector>
 
 #include "base/include/fml/thread.h"
 #include "clay/ui/common/overlay_manager.h"
@@ -513,6 +515,66 @@ TEST_F_UI(OverlayViewEventThroughTest,
       page_->GetTopViewToAcceptEvent(FloatPoint(50, 50), &relative_position),
       page_.get());
   EXPECT_EQ(relative_position, FloatPoint(50, 50));
+}
+
+TEST_F_UI(OverlayViewEventThroughTest,
+          BlockNativeEventAreasUseOverlayCoordinatesPerPointer) {
+  auto overlay =
+      std::make_unique<OffsetOverlayView>(1, page_.get(), Point(20, 30), false);
+  auto child = std::make_unique<View>(2, page_.get());
+  page_->AddChild(overlay.get());
+  overlay->AddChild(child.get());
+  overlay->SetBound(0, 0, 200, 160);
+  child->SetBound(25, 15, 100, 120);
+  Value::Array region;
+  for (const char* size : {"10px", "20px", "30%", "25%"}) {
+    region.emplace_back(size);
+  }
+  Value::Array areas;
+  areas.emplace_back(std::move(region));
+  overlay->SetAttribute("block-native-event-areas", Value(std::move(areas)));
+  Layout();
+
+  using EventType = PointerEvent::EventType;
+  auto* manager = page_->gesture_manager();
+  const auto& flags = manager->GetHitTestResponsiveResult();
+  auto dispatch = [&](int pointer_id, EventType type, FloatPoint position) {
+    std::vector<PointerEvent> events{CreatePointer(pointer_id, type, position)};
+    manager->HandlePointerEvents(page_.get(), events);
+  };
+  const FloatPoint inside(70, 60);
+  const FloatPoint on_right_edge(90, 60);
+  // By default, only the child stays on the hit path.
+  dispatch(0, EventType::kDownEvent, inside);
+  EXPECT_FALSE(flags.should_block_native_event);
+  dispatch(0, EventType::kUpEvent, inside);
+
+  overlay->SetPassEventsThrough(false);
+  dispatch(1, EventType::kDownEvent, inside);
+  EXPECT_TRUE(flags.should_block_native_event);
+  dispatch(1, EventType::kMoveEvent, on_right_edge);
+  dispatch(2, EventType::kDownEvent, on_right_edge);
+  EXPECT_TRUE(flags.should_block_native_event);
+  manager->RefreshHitTestTargetResponsive();
+  EXPECT_TRUE(flags.should_block_native_event);
+  dispatch(1, EventType::kCancel, on_right_edge);
+  EXPECT_FALSE(flags.should_block_native_event);
+  dispatch(2, EventType::kUpEvent, on_right_edge);
+
+  overlay->SetAttribute("block-native-event", Value(true));
+  dispatch(3, EventType::kDownEvent, on_right_edge);
+  EXPECT_TRUE(flags.should_block_native_event);
+  dispatch(3, EventType::kUpEvent, on_right_edge);
+  overlay->SetAttribute("block-native-event", Value(false));
+
+  dispatch(0, EventType::kSignalEvent, inside);
+  manager->RefreshHitTestTargetResponsive();
+  EXPECT_FALSE(flags.should_block_native_event);
+
+  overlay->SetAttribute("block-native-event-areas", Value{});
+  dispatch(4, EventType::kDownEvent, inside);
+  EXPECT_FALSE(flags.should_block_native_event);
+  dispatch(4, EventType::kUpEvent, inside);
 }
 
 }  // namespace clay
