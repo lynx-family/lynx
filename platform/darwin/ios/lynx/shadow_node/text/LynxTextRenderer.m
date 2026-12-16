@@ -174,12 +174,14 @@ static BOOL layoutManagerIsTruncated(NSLayoutManager *layoutManager) {
                     }];
   _maxFontSize = fontSize;
 
+  NSUInteger optimizedLineLimit = 0;
   if (_layoutSpec.enableTextNonContiguousLayout) {
     _layoutManager.allowsNonContiguousLayout = YES;
     if (_layoutSpec.maxTextLength != LynxNumberNotSet) {
       [_layoutManager ensureLayoutForGlyphRange:NSMakeRange(0, _layoutSpec.maxTextLength)];
     } else {
       if ([LynxEnv.sharedInstance enableTextContainerOpt]) {
+        optimizedLineLimit = _textContainer.maximumNumberOfLines;
         LLogInfo(@"LynxTextRender enableTextContainerOpt textLength:%lu, w:%f, "
                  @"h:%f,maxLineNum:%ld,lineHeight:%f,direction:%ld,fontWeight:%f,fontStyle:%ld,"
                  @"fontFamily:%@,letterSpacing:%f",
@@ -254,6 +256,20 @@ static BOOL layoutManagerIsTruncated(NSLayoutManager *layoutManager) {
   }
   if (_layoutSpec.enableTailColorConvert) {
     [self overrideTruncatedAttrIfNeed];
+  }
+
+  // TextKit can include an extra line after a trailing break. Keep it only if the
+  // visible lines have not already reached the limit.
+  if (optimizedLineLimit > 0) {
+    CGRect extra = _layoutManager.extraLineFragmentUsedRect;
+    if (extra.size.height > 0 && extra.origin.y > 0) {
+      CGFloat lastLineBottom = 0;
+      NSInteger lines = [self countVisibleLinesWithLastGlyphRange:NULL
+                                                   lastLineBottom:&lastLineBottom];
+      if ((NSUInteger)lines >= optimizedLineLimit) {
+        _calculatedSize.height = MIN(_calculatedSize.height, lastLineBottom);
+      }
+    }
   }
   _textSize = CGSizeMake(_calculatedSize.width, _calculatedSize.height);
   // recalucate height according to mode in case of overflow
@@ -621,10 +637,11 @@ static BOOL layoutManagerIsTruncated(NSLayoutManager *layoutManager) {
 }
 
 - (NSInteger)numberOfVisibleLines {
-  return [self countVisibleLinesWithLastGlyphRange:NULL];
+  return [self countVisibleLinesWithLastGlyphRange:NULL lastLineBottom:NULL];
 }
 
-- (NSInteger)countVisibleLinesWithLastGlyphRange:(NSRange *_Nullable)lastLine {
+- (NSInteger)countVisibleLinesWithLastGlyphRange:(NSRange *_Nullable)lastLine
+                                  lastLineBottom:(CGFloat *_Nullable)lastLineBottom {
   BOOL heightIsLimited = _layoutSpec.heightMode != LynxMeasureModeIndefinite;
   __block NSInteger count = 0;
   __block CGFloat height = 0;
@@ -641,6 +658,9 @@ static BOOL layoutManagerIsTruncated(NSLayoutManager *layoutManager) {
                                                ++count;
                                                if (lastLine) {
                                                  *lastLine = glyphs;
+                                               }
+                                               if (lastLineBottom) {
+                                                 *lastLineBottom = CGRectGetMaxY(usedRect);
                                                }
                                              }
                                            }];
@@ -670,7 +690,7 @@ static BOOL layoutManagerIsTruncated(NSLayoutManager *layoutManager) {
   }
 
   NSRange lastLineGlyphs;
-  if ([self countVisibleLinesWithLastGlyphRange:&lastLineGlyphs] > 0 &&
+  if ([self countVisibleLinesWithLastGlyphRange:&lastLineGlyphs lastLineBottom:NULL] > 0 &&
       [self truncateLineIfNeeded:lastLineGlyphs]) {
     return;
   }
