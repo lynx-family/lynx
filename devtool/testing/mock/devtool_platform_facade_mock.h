@@ -113,7 +113,8 @@ class DevToolPlatformFacadeMock : public lynx::devtool::DevToolPlatformFacade {
   void StopScreenCast() override;
   void OnAckReceived() override;
   void GetLynxScreenShot() override;
-  void EmulateTouch(std::shared_ptr<lynx::devtool::MouseEvent> input) override {
+  bool EmulateTouch(std::shared_ptr<lynx::devtool::MouseEvent> input) override {
+    return true;
   }
   void InsertText(const std::string& text) override { inserted_text_ = text; }
 

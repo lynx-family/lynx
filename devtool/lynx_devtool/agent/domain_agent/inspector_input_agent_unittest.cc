@@ -129,6 +129,21 @@ class InspectorInputAgentTest : public ::testing::Test {
     GetUIThread().GetTaskRunner()->PostSyncTask([]() {});
   }
 
+  Json::Value BuildTouchMessage(int64_t id) {
+    Json::Value message(Json::objectValue);
+    message["id"] = id;
+    message["method"] = "Input.emulateTouchFromMouseEvent";
+    message["params"]["button"] = "left";
+    message["params"]["clickCount"] = 1;
+    message["params"]["deltaX"] = 0;
+    message["params"]["deltaY"] = 0;
+    message["params"]["modifiers"] = 0;
+    message["params"]["type"] = "mousePressed";
+    message["params"]["x"] = 10;
+    message["params"]["y"] = 20;
+    return message;
+  }
+
   Json::Value BuildTapMessage(int64_t id, double x = 10, double y = 20) {
     Json::Value message(Json::ValueType::objectValue);
     message["id"] = id;
@@ -248,22 +263,28 @@ TEST_F(InspectorInputAgentTest, DispatchMouseWheelUsesDispatchDirection) {
 }
 
 TEST_F(InspectorInputAgentTest, EmulateTouchFromMouseEventReturnsSuccess) {
-  Json::Value message(Json::ValueType::objectValue);
-  message["id"] = 36;
-  message["method"] = "Input.emulateTouchFromMouseEvent";
-  message["params"]["button"] = "left";
-  message["params"]["clickCount"] = 1;
-  message["params"]["deltaX"] = 0;
-  message["params"]["deltaY"] = 0;
-  message["params"]["modifiers"] = 0;
-  message["params"]["type"] = "mousePressed";
-  message["params"]["x"] = 10;
-  message["params"]["y"] = 20;
-
-  Dispatch(message);
+  Dispatch(BuildTouchMessage(36));
 
   ASSERT_TRUE(message_sender_->WaitForMessageCount(1));
   EXPECT_TRUE(LastResponse()["result"].isObject());
+}
+
+TEST_F(InspectorInputAgentTest,
+       EmulateTouchFromMouseEventUnsupportedReturnsError) {
+  struct UnsupportedTouchFacade : lynx::testing::DevToolPlatformFacadeMock {
+    bool EmulateTouch(std::shared_ptr<MouseEvent>) override { return false; }
+  };
+  SetDevToolPlatformFacade(std::make_shared<UnsupportedTouchFacade>());
+  Dispatch(BuildTouchMessage(162));
+
+  ASSERT_TRUE(message_sender_->WaitForMessageCount(1));
+  const auto response = LastResponse();
+  EXPECT_EQ(response["id"].asInt64(), 162);
+  EXPECT_FALSE(response.isMember("result"));
+  EXPECT_EQ(response["error"]["code"].asInt(),
+            static_cast<int>(CDPErrorCode::ServerError));
+  EXPECT_EQ(response["error"]["message"].asString(),
+            "Touch emulation is unavailable for this target");
 }
 
 TEST_F(InspectorInputAgentTest, UnknownMethodReturnsMethodNotFound) {

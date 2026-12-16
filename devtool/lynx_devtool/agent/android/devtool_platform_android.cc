@@ -220,12 +220,13 @@ void DevToolPlatformAndroid::SetDevToolSwitch(const std::string& key,
   // Deprecated since 3.8
 }
 
-void DevToolPlatformAndroid::EmulateTouch(
+bool DevToolPlatformAndroid::EmulateTouch(
     std::shared_ptr<lynx::devtool::MouseEvent> input) {
   JNIEnv* env = lynx::base::android::AttachCurrentThread();
   lynx::base::android::ScopedLocalJavaRef<jobject> ref(weak_android_delegate_);
   if (ref.IsNull()) {
-    return;
+    LOGW("Touch emulation ignored because the Android delegate is unavailable");
+    return false;
   }
   int x = input->x_;
   int y = input->y_;
@@ -238,7 +239,7 @@ void DevToolPlatformAndroid::EmulateTouch(
       lynx::base::android::JNIConvertHelper::ConvertToJNIStringUTF(
           env, input->button_);
 
-  Java_DevToolPlatformAndroidDelegate_emulateTouch(
+  return Java_DevToolPlatformAndroidDelegate_emulateTouch(
       env, ref.Get(), type.Get(), x, y, deltaX, deltaY, button.Get());
 }
 
