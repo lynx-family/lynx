@@ -100,4 +100,92 @@
   XCTAssertNil(array);
 }
 
+- (void)assertColor:(UIColor*)color
+                  r:(CGFloat)expectedR
+                  g:(CGFloat)expectedG
+                  b:(CGFloat)expectedB
+                  a:(CGFloat)expectedA {
+  CGFloat r = 0, g = 0, b = 0, a = 0;
+  XCTAssertTrue([color getRed:&r green:&g blue:&b alpha:&a]);
+  XCTAssertEqualWithAccuracy(r, expectedR, 1e-3);
+  XCTAssertEqualWithAccuracy(g, expectedG, 1e-3);
+  XCTAssertEqualWithAccuracy(b, expectedB, 1e-3);
+  XCTAssertEqualWithAccuracy(a, expectedA, 1e-3);
+}
+
+- (void)testGradientPreservesUnmodifiedColorsAndClampsDescendingStops {
+  LynxGradient* gradient =
+      [[LynxGradient alloc] initWithColors:@[ @0x804080c0, @0xff00ff00, @0xff0000ff ]
+                                     stops:@[ @30, @20, @100 ]];
+  XCTAssertEqual(gradient.colors.count, 3u);
+  [self assertColor:gradient.colors[0] r:64 / 255.0 g:128 / 255.0 b:192 / 255.0 a:128 / 255.0];
+  XCTAssertEqual(gradient.positionCount, 3u);
+  XCTAssertEqual(gradient.positions[0], (CGFloat)0.3);
+  XCTAssertEqual(gradient.positions[1], gradient.positions[0]);
+  XCTAssertEqual(gradient.positions[2], (CGFloat)1.0);
+}
+
+- (void)testGradientTransparentStopAtHardEdge {
+  LynxGradient* gradient =
+      [[LynxGradient alloc] initWithColors:@[ @0xffff0000, @0x00000000, @0xff0000ff ]
+                                     stops:@[ @25, @25, @100 ]];
+  XCTAssertEqual(gradient.colors.count, 3u);
+  [self assertColor:gradient.colors[1] r:0.0 g:0.0 b:1.0 a:0.0];
+  XCTAssertEqual(gradient.positionCount, 3u);
+  XCTAssertEqual(gradient.positions[0], gradient.positions[1]);
+  XCTAssertEqual(gradient.positions[1], (CGFloat)0.25);
+}
+
+- (void)testGradientTransparentStopNormalization {
+  // linear-gradient(red, transparent) -> transparent inherits red RGB
+  LynxGradient* redToTransparent =
+      [[LynxGradient alloc] initWithColors:@[ @0xffff0000, @0x00000000 ] stops:@[]];
+  XCTAssertEqual(redToTransparent.colors.count, 2u);
+  XCTAssertEqual(redToTransparent.positionCount, 0u);
+  XCTAssertTrue(redToTransparent.positions == nil);
+  [self assertColor:redToTransparent.colors[0] r:1.0 g:0.0 b:0.0 a:1.0];
+  [self assertColor:redToTransparent.colors[1] r:1.0 g:0.0 b:0.0 a:0.0];
+
+  // linear-gradient(transparent, blue) -> transparent inherits blue RGB
+  LynxGradient* transparentToBlue =
+      [[LynxGradient alloc] initWithColors:@[ @0x00000000, @0xff0000ff ] stops:@[]];
+  XCTAssertEqual(transparentToBlue.colors.count, 2u);
+  XCTAssertEqual(transparentToBlue.positionCount, 0u);
+  [self assertColor:transparentToBlue.colors[0] r:0.0 g:0.0 b:1.0 a:0.0];
+  [self assertColor:transparentToBlue.colors[1] r:0.0 g:0.0 b:1.0 a:1.0];
+
+  // linear-gradient(red, transparent, blue) -> split middle transparent stop
+  LynxGradient* redTransparentBlue =
+      [[LynxGradient alloc] initWithColors:@[ @0xffff0000, @0x00000000, @0xff0000ff ] stops:@[]];
+  XCTAssertEqual(redTransparentBlue.colors.count, 4u);
+  XCTAssertEqual(redTransparentBlue.positionCount, 4u);
+  XCTAssertTrue(redTransparentBlue.positions != nil);
+  [self assertColor:redTransparentBlue.colors[0] r:1.0 g:0.0 b:0.0 a:1.0];
+  [self assertColor:redTransparentBlue.colors[1] r:1.0 g:0.0 b:0.0 a:0.0];
+  [self assertColor:redTransparentBlue.colors[2] r:0.0 g:0.0 b:1.0 a:0.0];
+  [self assertColor:redTransparentBlue.colors[3] r:0.0 g:0.0 b:1.0 a:1.0];
+  XCTAssertEqualWithAccuracy(redTransparentBlue.positions[0], 0.0, 1e-5);
+  XCTAssertEqualWithAccuracy(redTransparentBlue.positions[1], 0.5, 1e-5);
+  XCTAssertEqualWithAccuracy(redTransparentBlue.positions[2], 0.5, 1e-5);
+  XCTAssertEqualWithAccuracy(redTransparentBlue.positions[3], 1.0, 1e-5);
+
+  // linear-gradient(red, transparent, red) -> same RGB neighbors, no split
+  LynxGradient* redTransparentRed =
+      [[LynxGradient alloc] initWithColors:@[ @0xffff0000, @0x00000000, @0xffff0000 ] stops:@[]];
+  XCTAssertEqual(redTransparentRed.colors.count, 3u);
+  XCTAssertEqual(redTransparentRed.positionCount, 0u);
+  [self assertColor:redTransparentRed.colors[1] r:1.0 g:0.0 b:0.0 a:0.0];
+
+  // Consecutive transparent stops with explicit positions
+  LynxGradient* consecutive =
+      [[LynxGradient alloc] initWithColors:@[ @0xffff0000, @0x00000000, @0x00000000, @0xff0000ff ]
+                                     stops:@[ @0, @30, @70, @100 ]];
+  XCTAssertEqual(consecutive.colors.count, 4u);
+  XCTAssertEqual(consecutive.positionCount, 4u);
+  [self assertColor:consecutive.colors[1] r:1.0 g:0.0 b:0.0 a:0.0];
+  [self assertColor:consecutive.colors[2] r:0.0 g:0.0 b:1.0 a:0.0];
+  XCTAssertEqualWithAccuracy(consecutive.positions[1], 0.3, 1e-5);
+  XCTAssertEqualWithAccuracy(consecutive.positions[2], 0.7, 1e-5);
+}
+
 @end
