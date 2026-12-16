@@ -1,0 +1,4 @@
+summary: Emitted when LynxNativeModule.recordAdded occurs.
+parameters:
+  - name: record
+    type: object

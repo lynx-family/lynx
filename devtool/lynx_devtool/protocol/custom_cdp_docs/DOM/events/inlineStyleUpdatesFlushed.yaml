@@ -1,0 +1,24 @@
+summary: Emitted when DOM.inlineStyleUpdatesFlushed occurs.
+parameters:
+  - name: timestamp
+    type: number
+  - name: nodeUpdates
+    type: array
+    items:
+      type: object
+      properties:
+        - name: backendNodeId
+          type: integer
+        - name: properties
+          type: array
+          items:
+            type: object
+            properties:
+              - name: name
+                type: string
+              - name: value
+                type: string
+                optional: true
+              - name: removed
+                type: boolean
+                optional: true

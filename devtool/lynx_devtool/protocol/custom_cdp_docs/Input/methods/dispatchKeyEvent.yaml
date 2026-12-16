@@ -26,6 +26,8 @@ parameters:
     description: Dispatches a repeated key-down event when true. Ignored for keyUp, which always dispatches a key-up event without repeat.
   - name: commands
     type: array
+    items:
+      type: string
     optional: true
     description: Array of strings. Omission or an empty array is accepted; a non-empty array returns a CDP server error.
 returns: []

@@ -1,0 +1,12 @@
+summary: Delivers a screencast image and its capture metadata.
+parameters:
+  - name: data
+    type: string
+  - name: metadata
+    ref: Page.ScreencastFrameMetadata
+  - name: frameId
+    type: integer
+    optional: true
+    description: Present for numbered frames. Echo it in Page.screencastFrameAck.
+notes:
+  - Lynx frames omit the upstream sessionId. Legacy frames also omit frameId.

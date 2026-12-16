@@ -20,7 +20,7 @@ notes:
   - Returns a CDP error with code -32000 and message Failed to set shared data! when the WhiteBoard instance is unavailable.
   - The shared-data store emits WhiteBoard.onSharedDataAdded for a new key and WhiteBoard.onSharedDataUpdated for an existing key.
   - The add event params contain key and value. The update event params contain key and newValue.
-  - If no WhiteBoard inspector delegate is attached, the current handler does not send an explicit CDP response.
+  - If no WhiteBoard inspector delegate is attached, the handler returns ServerError.
 examples:
   - title: Set a string value
     request:

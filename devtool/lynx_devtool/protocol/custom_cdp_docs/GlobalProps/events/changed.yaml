@@ -1,0 +1,13 @@
+summary: Emitted when GlobalProps.changed occurs.
+parameters:
+  - name: timestamp
+    type: integer
+  - name: changes
+    type: array
+    items:
+      type: object
+      properties:
+        - name: operation
+          type: string
+          enum:
+            - replace

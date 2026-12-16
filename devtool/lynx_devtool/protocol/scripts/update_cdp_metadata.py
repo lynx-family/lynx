@@ -42,6 +42,7 @@ from load_cdp_contract import (
     Manifest,
     Paths,
     Upstream,
+    build_contract,
     load_manifest,
     load_yaml_module,
 )
@@ -452,10 +453,15 @@ def collect_findings(paths: Paths) -> Tuple[List[checks.Finding], bool]:
     # Check the docs against the manifest the code implies, so that a stale
     # manifest is reported once instead of again as missing docs.
     manifest = _manifest_from_text(expected)
+    contract = build_contract(paths, manifest)
 
     stale = checks.check_manifest(paths, expected)
     findings: List[checks.Finding] = list(stale)
     findings += checks.check_docs(paths, manifest)
+    findings += checks.check_yaml_format(paths)
+    findings += checks.check_contract(contract)
+    findings += checks.check_examples(contract, paths)
+    findings += checks.check_non_object_results(contract)
     return findings, bool(stale)
 
 

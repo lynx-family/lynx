@@ -11,6 +11,7 @@ parameters:
     optional: true
     default: 50
     minimum: 0
+    maximum: 2147483647
     description: Minimum time in milliseconds between the pointer-down and pointer-up events of each tap.
   - name: tapCount
     type: integer
