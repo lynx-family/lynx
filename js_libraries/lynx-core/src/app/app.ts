@@ -879,29 +879,9 @@ export abstract class BaseApp<
     }
 
     if (useModuleWrapper) {
-      const module = { exports: {} };
-      let that = this;
-      const inRequireCopy = inRequire.call(that, url);
-      const args = [
-        inRequireCopy,
-        module,
-        module.exports,
-        that.setTimeout,
-        that.setInterval,
-        that.clearInterval,
-        that.clearTimeout,
-        that.NativeModules,
-        that.sharedConsole,
-        that.nativeAppId,
-        LynxJSBI,
-        that.lynx,
-        that.requestAnimationFrame,
-        that.cancelAnimationFrame,
-        that.lynx.fetch,
-      ];
-      (exports as Function).apply(module.exports, args);
+      const result = this.executeModule<T>(exports as Function, url);
       this.addLoadScriptCache(cacheKey, exports as Function);
-      return module.exports as T;
+      return result;
     } else {
       return this._$executeInit<T>(exports as BundleInitReturnObj, {
         path: url,
@@ -910,6 +890,30 @@ export abstract class BaseApp<
         cacheKey: cacheKey,
       });
     }
+  }
+
+  /** @internal Executes a module factory with the current app bindings. */
+  executeModule<T>(factory: Function, url: string): T {
+    const module = { exports: {} };
+    const args = [
+      inRequire.call(this, url),
+      module,
+      module.exports,
+      this.setTimeout,
+      this.setInterval,
+      this.clearInterval,
+      this.clearTimeout,
+      this.NativeModules,
+      this.sharedConsole,
+      this.nativeAppId,
+      LynxJSBI,
+      this.lynx,
+      this.requestAnimationFrame,
+      this.cancelAnimationFrame,
+      this.lynx.fetch,
+    ];
+    factory.apply(module.exports, args);
+    return module.exports as T;
   }
 
   /**

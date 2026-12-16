@@ -379,6 +379,16 @@ class AppTest : public JSITestBase {
     app->SetJsAppObj(Object::createFromHostObject(*runtime, mock_js_app_));
   }
 
+  void LoadJsBundle(JsBundle bundle) {
+    tasm::TasmRuntimeBundle card;
+    card.js_bundle = std::move(bundle);
+    ASSERT_TRUE(eval("globalThis.loadCard = () => true;").has_value());
+    app->LoadApp(std::move(card), lepus::Value(),
+                 tasm::PackageInstanceDSL::REACT_NODIFF,
+                 tasm::PackageInstanceBundleModuleMode::RETURN_BY_FUNCTION_MODE,
+                 "loaded.lynxml", 0);
+  }
+
   void TearDown() override {
     if (app) {
       app->Destroy();
@@ -482,6 +492,17 @@ runStackProbe();
   // Invoke the callback again after module initialization has returned.
   ASSERT_TRUE(eval("capturedStack = ''; runStackProbe();").has_value());
   check_stack();
+}
+
+TEST_P(AppTest, NamedScriptsRunOnlyOnDemand) {
+  JsBundle bundle;
+  bundle.AddJsContent("/lazy.js", JsContent("globalThis.lazyRan = true;",
+                                            JsContent::Type::SOURCE));
+  LoadJsBundle(std::move(bundle));
+  EXPECT_TRUE(eval("globalThis.lazyRan === undefined")->getBool());
+  auto result = app->LoadScript(tasm::DEFAULT_ENTRY_NAME, "lazy.js", 0);
+  ASSERT_TRUE(result.has_value());
+  EXPECT_TRUE(eval("globalThis.lazyRan === true")->getBool());
 }
 
 TEST_P(AppTest, GetMemoryUsageReturnsQueryStatus) {
