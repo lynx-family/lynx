@@ -54,10 +54,12 @@ jlong ParseTemplateInternal(JNIEnv* env, jclass jcaller,
                             std::vector<uint8_t>&& binary,
                             const std::string& template_url,
                             jobjectArray options, jboolean skip_css,
+                            jboolean predecode_external_style_sheets,
                             jlong devToolPoolPtr) {
   lynx::tasm::LynxTemplateBundle bundle;
   std::string error =
-      bundle.FromBinaryGreedy(std::move(binary), template_url, skip_css);
+      bundle.FromBinaryGreedy(std::move(binary), template_url, skip_css,
+                              std::nullopt, predecode_external_style_sheets);
   if (error.empty()) {
     // decode success.
     auto* native_bundle = new lynx::tasm::LynxTemplateBundle(std::move(bundle));
@@ -87,18 +89,21 @@ jlong ParseTemplateInternal(JNIEnv* env, jclass jcaller,
 jlong ParseTemplateFromByteArray(JNIEnv* env, jclass jcaller,
                                  jbyteArray j_binary, jstring j_url,
                                  jobjectArray options, jboolean skip_css,
+                                 jboolean predecode_external_style_sheets,
                                  jlong devToolPoolPtr) {
   auto binary =
       lynx::base::android::JNIConvertHelper::ConvertJavaBinary(env, j_binary);
   auto template_url =
       lynx::base::android::JNIConvertHelper::ConvertToString(env, j_url);
   return ParseTemplateInternal(env, jcaller, std::move(binary), template_url,
-                               options, skip_css, devToolPoolPtr);
+                               options, skip_css,
+                               predecode_external_style_sheets, devToolPoolPtr);
 }
 
 jlong ParseTemplateFromByteBuffer(JNIEnv* env, jclass jcaller,
                                   jobject bufferPtr, jstring j_url,
                                   jobjectArray options, jboolean skip_css,
+                                  jboolean predecode_external_style_sheets,
                                   jlong devToolPoolPtr) {
   auto* buffer_ptr =
       static_cast<uint8_t*>(env->GetDirectBufferAddress(bufferPtr));
@@ -117,7 +122,8 @@ jlong ParseTemplateFromByteBuffer(JNIEnv* env, jclass jcaller,
   auto template_url =
       lynx::base::android::JNIConvertHelper::ConvertToString(env, j_url);
   return ParseTemplateInternal(env, jcaller, std::move(buffer), template_url,
-                               options, skip_css, devToolPoolPtr);
+                               options, skip_css,
+                               predecode_external_style_sheets, devToolPoolPtr);
 }
 
 jobject GetExtraInfo(JNIEnv* env, jclass jcaller, jlong ptr) {

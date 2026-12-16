@@ -45,4 +45,12 @@
  */
 @property(nonatomic, assign) BOOL skipCSS;
 
+/**
+ * Predecode external stylesheets when building the bundle. Defaults to NO.
+ * Use for background preparation when the consuming page enables inline CSS
+ * variables. A mode mismatch requires another decode on first use.
+ * This does not affect regular CSS. skipCSS takes precedence.
+ */
+@property(nonatomic, assign) BOOL predecodeExternalStyleSheets;
+
 @end

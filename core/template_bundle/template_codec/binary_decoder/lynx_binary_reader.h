@@ -31,9 +31,12 @@ class LynxBinaryReader : public LynxBinaryBaseTemplateReader {
   LynxBinaryReader(LynxBinaryReader&&) = default;
   LynxBinaryReader& operator=(LynxBinaryReader&&) = default;
 
-  static LynxBinaryReader CreateLynxBinaryReader(std::vector<uint8_t> binary);
   static LynxBinaryReader CreateLynxBinaryReader(
-      std::shared_ptr<const std::vector<uint8_t>> binary);
+      std::vector<uint8_t> binary,
+      bool predecode_external_style_sheets = false);
+  static LynxBinaryReader CreateLynxBinaryReader(
+      std::shared_ptr<const std::vector<uint8_t>> binary,
+      bool predecode_external_style_sheets = false);
 
   LynxTemplateBundle GetTemplateBundle();
   tasm::StringListVec& GetStringList() override;
@@ -96,6 +99,7 @@ class LynxBinaryReader : public LynxBinaryBaseTemplateReader {
   void RecordBinary();
 
   LynxTemplateBundle template_bundle_;
+  bool predecode_external_style_sheets_{false};
   bool skip_css_decode_{false};
 };
 }  // namespace tasm

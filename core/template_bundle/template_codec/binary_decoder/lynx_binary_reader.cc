@@ -85,6 +85,11 @@ bool LynxBinaryReader::DidDecodeTemplate() {
   tb.dynamic_component_moulds_ = std::move(dynamic_component_moulds_);
   tb.dynamic_component_declarations_ =
       std::move(dynamic_component_declarations_);
+
+  // Decode after page config is ready and before Decode() records its end time.
+  if (predecode_external_style_sheets_ && tb.runtime_style_sheets_) {
+    tb.PredecodeRuntimeStyleSheets();
+  }
   return true;
 }
 
@@ -355,6 +360,15 @@ bool LynxBinaryReader::DecodeCustomSectionsByRoute(
       tb.context_bundle_->OnCustomSectionDecoded(key, content);
     }
     tb.AddCustomSection(key, content);
+    if (predecode_external_style_sheets_ && !skip_css_decode_ &&
+        encoding_type == CustomSectionEncodingType::CSS &&
+        content.IsByteArray()) {
+      if (!tb.runtime_style_sheets_) {
+        tb.runtime_style_sheets_ =
+            std::make_shared<LynxTemplateBundle::RuntimeStyleSheets>();
+      }
+      (*tb.runtime_style_sheets_)[key].source = content;
+    }
   }
   return true;
 }
@@ -386,16 +400,19 @@ void LynxBinaryReader::RecordBinary() {
 }
 
 LynxBinaryReader LynxBinaryReader::CreateLynxBinaryReader(
-    std::vector<uint8_t> binary) {
+    std::vector<uint8_t> binary, bool predecode_external_style_sheets) {
   return CreateLynxBinaryReader(
-      std::make_shared<const std::vector<uint8_t>>(std::move(binary)));
+      std::make_shared<const std::vector<uint8_t>>(std::move(binary)),
+      predecode_external_style_sheets);
 }
 
 LynxBinaryReader LynxBinaryReader::CreateLynxBinaryReader(
-    std::shared_ptr<const std::vector<uint8_t>> binary) {
+    std::shared_ptr<const std::vector<uint8_t>> binary,
+    bool predecode_external_style_sheets) {
   auto input_stream =
       std::make_unique<lynx::lepus::ByteArrayInputStream>(std::move(binary));
   auto reader = LynxBinaryReader{std::move(input_stream)};
+  reader.predecode_external_style_sheets_ = predecode_external_style_sheets;
   if (tasm::LynxEnv::GetInstance().IsDevToolEnabled()) {
     // record the original binary for debug if devtool is enabled
     reader.RecordBinary();
