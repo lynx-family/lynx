@@ -15,7 +15,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, List, Optional
 
 
 GITHUB_RAW_ROOT = "https://raw.githubusercontent.com/ChromeDevTools/devtools-protocol"
@@ -34,8 +34,9 @@ class UpstreamError(Exception):
     pass
 
 
-def main() -> int:
+def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(
+        prog="update_cdp_upstream.py",
         description="Update or check the vendored Chrome DevTools Protocol schema."
     )
     mode = parser.add_mutually_exclusive_group(required=True)
@@ -62,7 +63,7 @@ def main() -> int:
         default=30.0,
         help="URL fetch timeout in seconds. Defaults to 30.",
     )
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     try:
         validate_args(parser, args)
@@ -99,13 +100,9 @@ def validate_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> 
 
 
 def get_paths() -> Paths:
-    script_path = Path(__file__).resolve()
-    protocol_dir = script_path.parents[1]
-    lynx_devtool_dir = protocol_dir.parent
-    devtool_dir = lynx_devtool_dir.parent
-    source_root = devtool_dir.parent
+    protocol_dir = Path(__file__).resolve().parents[1]
     return Paths(
-        source_root=source_root,
+        source_root=protocol_dir.parents[2],
         protocol_dir=protocol_dir,
         upstream_schema=protocol_dir / "cdp_upstream" / "protocol.json",
     )
@@ -150,7 +147,7 @@ def normalize_existing_protocol(schema_path: Path) -> str:
     if not schema_path.exists():
         raise UpstreamError(
             f"missing vendored CDP schema: {schema_path}\n"
-            "Run update_cdp_upstream.py --write with --revision or local protocol files."
+            "Run `cdp_contract.py upstream write` with --revision or local protocol files."
         )
     try:
         schema = json.loads(schema_path.read_text(encoding="utf-8"))
@@ -253,9 +250,8 @@ def check_protocol(paths: Paths, expected: str) -> int:
 def print_update_command() -> None:
     print("Run:", file=sys.stderr)
     print(
-        "  tools/env.sh python3 "
-        "devtool/lynx_devtool/protocol/scripts/update_cdp_upstream.py "
-        "--write --revision <devtools-protocol-commit>",
+        "  tools/env.sh python3 devtool/lynx_devtool/protocol/scripts/cdp_contract.py "
+        "upstream write --revision <devtools-protocol-commit>",
         file=sys.stderr,
     )
 
