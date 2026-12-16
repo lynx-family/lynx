@@ -3,35 +3,51 @@
 # Licensed under the Apache License Version 2.0 that can be found in the
 # LICENSE file in the root directory of this source tree.
 
-"""Update or check generated Lynx DevTool CDP metadata."""
+"""Checks or updates Lynx DevTool CDP metadata.
+
+    update_cdp_metadata.py --check   run every check item
+    update_cdp_metadata.py --write   rewrite the manifest
+
+The usual entry point is `cdp_contract.py check` / `cdp_contract.py write`.
+
+The manifest is committed because `since` cannot be derived from code. Like a
+lockfile it is maintained by the tool, not edited by hand, and its changes are
+reviewed together with the code. Its inventory:
+
+- Natively handled methods: every method a domain agent registers.
+- Engine methods: exact entries in the PrimJS method map. Native methods in
+  the same domain override the domain default.
+
+Domain agents are scanned lexically: sources are split into tokens with
+comments removed and string literals kept as single tokens, so that a
+registration inside a comment is not counted. Macros are not expanded: a
+registration produced indirectly is not recognized.
+"""
 
 from __future__ import annotations
 
 import argparse
-import difflib
 import json
+import os
 import re
 import sys
-from dataclasses import dataclass
+import tempfile
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Iterable, Optional
+from typing import Dict, Iterable, List, Optional, Tuple
 
-
+import check_cdp_contract as checks
+from load_cdp_contract import (
+    ContractError,
+    Manifest,
+    Paths,
+    Upstream,
+    load_manifest,
+    load_yaml_module,
+)
 UPSTREAM_ROOT = "https://chromedevtools.github.io/devtools-protocol/tot"
 V8_CDP_ROOT = "https://chromedevtools.github.io/devtools-protocol/1-3"
-FORWARDED_JS_ENGINE_DOMAINS = frozenset(
-    {"Debugger", "Runtime", "HeapProfiler", "Profiler"}
-)
 METHOD_NAME_PATTERN = r"[A-Za-z][A-Za-z0-9]*\.[A-Za-z][A-Za-z0-9_]*"
-METHOD_RE = re.compile(
-    rf'functions_map_\["({METHOD_NAME_PATTERN})"\]'
-)
-CALL_METHOD_FUNCTION_RE = re.compile(
-    r"\bvoid\s+[A-Za-z_]\w*::CallMethod\s*\([^)]*\)\s*\{"
-)
-DIRECT_METHOD_RE = re.compile(
-    rf'\bif\s*\(\s*method\s*==\s*"({METHOD_NAME_PATTERN})"\s*\)'
-)
 PRIMJS_FUNCTION_RE = re.compile(
     r"const\s+debug_function_type\s*&\s*GetDebugFunctionMap\s*\(\)\s*\{",
     re.MULTILINE,
@@ -51,324 +67,266 @@ REGISTER_AGENT_RE = re.compile(
 
 
 @dataclass(frozen=True)
-class Paths:
-    source_root: Path
-    protocol_dir: Path
-    upstream_schema: Path
-    manifest: Path
-    custom_docs_dir: Path
-    domain_agent_dir: Path
-    registration_source: Path
-    primjs_protocols_source: Path
-    lynx_config_source: Path
-
-
-@dataclass(frozen=True)
-class LocalMethod:
+class InventoryMethod:
     domain: str
     method: str
     source: str
+    route: str
+
+
+def scan_current_lynx_version(paths: Paths) -> str:
+    source = paths.lynx_config_source
+    if not source.exists():
+        raise ContractError(f"missing Lynx version source: {source}")
+    found = LYNX_VERSION_RE.search(source.read_text(encoding="utf-8"))
+    if not found:
+        raise ContractError(f"cannot find LYNX_VERSION in {paths.relative(source)}; expected tasm::V_<major>_<minor>")
+    return f"{int(found.group(1))}.{int(found.group(2))}"
+
+
+# Tokenizer
 
 
 @dataclass(frozen=True)
-class ExistingManifest:
-    domains: set[str]
-    methods: set[tuple[str, str]]
-    events: set[tuple[str, str]]
-    method_since: dict[tuple[str, str], str]
-    event_since: dict[tuple[str, str], str]
+class Token:
+    kind: str  # 'id', 'str', 'num', 'punct'
+    text: str
+    line: int
 
 
-class MetadataError(Exception):
-    pass
+_PUNCT2 = ("::", "->", "==", "!=", "<=", ">=", "&&", "||", "++", "--", "<<", ">>")
+_RAW_STRING_RE = re.compile(r'(?:u8|u|U|L)?R"([^ ()\\\t\n]{0,16})\(')
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(
-        description="Update or check generated Lynx DevTool CDP metadata."
-    )
-    mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--write", action="store_true", help="rewrite generated metadata")
-    mode.add_argument("--check", action="store_true", help="check generated metadata")
-    args = parser.parse_args()
-
-    paths = get_paths()
-    try:
-        upstream_methods = load_upstream_methods(paths.upstream_schema)
-        local_methods = scan_local_methods(paths)
-        scopes = scan_domain_scopes(paths.registration_source)
-        existing_manifest = load_existing_manifest(paths.manifest)
-        current_lynx_version = scan_current_lynx_version(paths.lynx_config_source)
-        manifest_text = build_manifest(
-            paths,
-            local_methods,
-            scopes,
-            upstream_methods,
-            existing_manifest,
-            current_lynx_version,
-        )
-
-        if args.write:
-            paths.manifest.write_text(manifest_text, encoding="utf-8")
-            missing_docs = find_missing_custom_docs(
-                paths, local_methods, upstream_methods, check_existing_manifest=False
-            )
-            print(f"Updated {repo_relative_path(paths, paths.manifest)}")
-            if missing_docs:
-                print()
-                print("Missing custom CDP docs:")
-                for doc_path in missing_docs:
-                    print(f"  {doc_path}")
-            return 0
-
-        return check_manifest(paths, manifest_text, local_methods, upstream_methods)
-    except MetadataError as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return 1
-
-
-def get_paths() -> Paths:
-    script_path = Path(__file__).resolve()
-    protocol_dir = script_path.parents[1]
-    lynx_devtool_dir = protocol_dir.parent
-    devtool_dir = lynx_devtool_dir.parent
-    source_root = devtool_dir.parent
-    return Paths(
-        source_root=source_root,
-        protocol_dir=protocol_dir,
-        upstream_schema=protocol_dir / "cdp_upstream" / "protocol.json",
-        manifest=protocol_dir / "cdp_manifest.generated.yaml",
-        custom_docs_dir=protocol_dir / "custom_cdp_docs",
-        domain_agent_dir=lynx_devtool_dir / "agent" / "domain_agent",
-        registration_source=lynx_devtool_dir / "lynx_devtool_ng.cc",
-        primjs_protocols_source=source_root
-        / "third_party"
-        / "quickjs"
-        / "src"
-        / "src"
-        / "inspector"
-        / "protocols.cc",
-        lynx_config_source=source_root / "core" / "renderer" / "tasm" / "config.h",
-    )
-
-
-def load_upstream_methods(schema_path: Path) -> dict[str, set[str]]:
-    if not schema_path.exists():
-        raise MetadataError(
-            f"missing vendored CDP schema: {schema_path}\n"
-            "Add devtool/lynx_devtool/protocol/cdp_upstream/protocol.json first."
-        )
-    try:
-        schema = json.loads(schema_path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
-        raise MetadataError(f"invalid JSON in {schema_path}: {exc}") from exc
-
-    domains = schema.get("domains")
-    if not isinstance(domains, list):
-        raise MetadataError(f"{schema_path} must contain a top-level domains array")
-
-    upstream: dict[str, set[str]] = {}
-    for domain_entry in domains:
-        if not isinstance(domain_entry, dict):
+def tokenize(text: str) -> List[Token]:
+    tokens: List[Token] = []
+    i, n, line = 0, len(text), 1
+    while i < n:
+        c = text[i]
+        if c == "\n":
+            line += 1
+            i += 1
             continue
-        domain = domain_entry.get("domain")
-        if not isinstance(domain, str):
+        if c in " \t\r\f\v\\":
+            i += 1
             continue
-        commands = domain_entry.get("commands", [])
-        if not isinstance(commands, list):
-            commands = []
-        methods = {
-            command["name"]
-            for command in commands
-            if isinstance(command, dict) and isinstance(command.get("name"), str)
-        }
-        upstream[domain] = methods
-    return upstream
-
-
-def load_existing_manifest(manifest_path: Path) -> ExistingManifest:
-    """Read prior generated metadata so new writes can preserve `since` history."""
-
-    domains: set[str] = set()
-    methods: set[tuple[str, str]] = set()
-    events: set[tuple[str, str]] = set()
-    method_since: dict[tuple[str, str], str] = {}
-    event_since: dict[tuple[str, str], str] = {}
-
-    if not manifest_path.exists():
-        return ExistingManifest(
-            domains=domains,
-            methods=methods,
-            events=events,
-            method_since=method_since,
-            event_since=event_since,
-        )
-
-    current_domain: Optional[str] = None
-    current_section: Optional[str] = None
-    current_entry: Optional[tuple[str, str]] = None
-
-    for line in manifest_path.read_text(encoding="utf-8").splitlines():
-        domain_match = re.fullmatch(r"  - name: (.+)", line)
-        if domain_match:
-            current_domain = parse_yaml_scalar(domain_match.group(1))
-            domains.add(current_domain)
-            current_section = None
-            current_entry = None
+        if text.startswith("//", i):
+            end = text.find("\n", i)
+            i = n if end < 0 else end
             continue
-
-        if current_domain is None:
+        if text.startswith("/*", i):
+            end = text.find("*/", i + 2)
+            end = n if end < 0 else end + 2
+            line += text.count("\n", i, end)
+            i = end
             continue
-
-        section_match = re.fullmatch(r"    (methods|events):", line)
-        if section_match:
-            current_section = section_match.group(1)
-            current_entry = None
+        if c == "#" and _at_line_start(text, i):
+            # Skip preprocessor directives, including continued lines.
+            end = i
+            while True:
+                end = text.find("\n", end)
+                if end < 0:
+                    end = n
+                    break
+                if text[end - 1] == "\\":
+                    end += 1
+                    continue
+                break
+            line += text.count("\n", i, end)
+            i = end
             continue
-
-        entry_match = re.fullmatch(r"      - name: (.+)", line)
-        if entry_match and current_section:
-            current_entry = (
-                current_domain,
-                parse_yaml_scalar(entry_match.group(1)),
-            )
-            if current_section == "methods":
-                methods.add(current_entry)
-            else:
-                events.add(current_entry)
+        raw = _RAW_STRING_RE.match(text, i)
+        if raw:
+            delimiter = ")" + raw.group(1) + '"'
+            end = text.find(delimiter, raw.end())
+            end = n if end < 0 else end + len(delimiter)
+            tokens.append(Token("str", text[raw.end() : end - len(delimiter)], line))
+            line += text.count("\n", i, end)
+            i = end
             continue
+        if c == '"':
+            j = i + 1
+            chars = []
+            while j < n and text[j] != '"':
+                if text[j] == "\\" and j + 1 < n:
+                    chars.append(text[j : j + 2])
+                    j += 2
+                    continue
+                if text[j] == "\n":
+                    break
+                chars.append(text[j])
+                j += 1
+            tokens.append(Token("str", "".join(chars), line))
+            i = j + 1
+            continue
+        if c == "'":
+            j = i + 1
+            while j < n and text[j] != "'":
+                j += 2 if text[j] == "\\" else 1
+            tokens.append(Token("num", text[i : j + 1], line))
+            i = j + 1
+            continue
+        if c.isalpha() or c == "_":
+            j = i + 1
+            while j < n and (text[j].isalnum() or text[j] == "_"):
+                j += 1
+            tokens.append(Token("id", text[i:j], line))
+            i = j
+            continue
+        if c.isdigit():
+            j = i + 1
+            while j < n and (text[j].isalnum() or text[j] in "._'"):
+                j += 1
+            tokens.append(Token("num", text[i:j], line))
+            i = j
+            continue
+        matched = next((p for p in _PUNCT2 if text.startswith(p, i)), c)
+        tokens.append(Token("punct", matched, line))
+        i += len(matched)
+    return tokens
 
-        entry_since_match = re.fullmatch(r"        since: (.+)", line)
-        if entry_since_match and current_section and current_entry:
-            since = parse_yaml_scalar(entry_since_match.group(1))
-            if current_section == "methods":
-                method_since[current_entry] = since
-            else:
-                event_since[current_entry] = since
 
-    return ExistingManifest(
-        domains=domains,
-        methods=methods,
-        events=events,
-        method_since=method_since,
-        event_since=event_since,
-    )
+def _at_line_start(text: str, index: int) -> bool:
+    j = index - 1
+    while j >= 0 and text[j] in " \t":
+        j -= 1
+    return j < 0 or text[j] == "\n"
 
 
-def scan_current_lynx_version(source_file: Path) -> str:
-    """Return LYNX_VERSION from config.h as the manifest version string."""
+def match(tokens: List[Token], index: int, pattern: Iterable[str]) -> bool:
+    """Return whether the token texts at `index` equal `pattern`. '<str>'
+    matches any string literal."""
 
-    if not source_file.exists():
-        raise MetadataError(f"missing Lynx version source: {source_file}")
+    for offset, expected in enumerate(pattern):
+        position = index + offset
+        if position >= len(tokens):
+            return False
+        token = tokens[position]
+        if expected == "<str>":
+            if token.kind != "str":
+                return False
+        elif token.kind == "str" or token.text != expected:
+            return False
+    return True
 
-    text = source_file.read_text(encoding="utf-8")
-    match = LYNX_VERSION_RE.search(text)
-    if not match:
-        raise MetadataError(
-            f"cannot find LYNX_VERSION in {source_file}; expected tasm::V_<major>_<minor>"
-        )
-    return f"{int(match.group(1))}.{int(match.group(2))}"
+
+# Scan results
 
 
-def scan_local_methods(paths: Paths) -> list[LocalMethod]:
+@dataclass
+class Site:
+    path: str
+    line: int
+
+
+@dataclass
+class ScanResult:
+    # 'Domain.method' -> registration sites
+    methods: Dict[str, List[Site]] = field(default_factory=dict)
+    # Domain -> 'global' / 'instance' / 'global-and-instance'
+    scopes: Dict[str, str] = field(default_factory=dict)
+    # PrimJS method map
+    primjs_methods: List[str] = field(default_factory=list)
+    primjs_source: str = ""
+
+
+_METHOD_NAME_RE = re.compile(r"[A-Z][A-Za-z0-9]*\.[a-z][A-Za-z0-9]*")
+
+
+def _scan_registrations(tokens: List[Token], rel: str, result: ScanResult) -> None:
+    """Record functions_map_["Domain.method"] = ... and method == "Domain.method"
+    in a domain agent."""
+
+    for i in range(len(tokens)):
+        name = None
+        if match(tokens, i, ("functions_map_", "[", "<str>", "]", "=")):
+            name = tokens[i + 2].text
+        elif match(tokens, i, ("method", "==", "<str>")):
+            name = tokens[i + 2].text
+        if name and _METHOD_NAME_RE.fullmatch(name):
+            result.methods.setdefault(name, []).append(Site(rel, tokens[i].line))
+
+
+def domain_agent_sources(paths: Paths) -> List[Path]:
     if not paths.domain_agent_dir.exists():
-        raise MetadataError(f"missing domain agent directory: {paths.domain_agent_dir}")
-
-    methods: dict[tuple[str, str], LocalMethod] = {}
-    for source_file in sorted(paths.domain_agent_dir.glob("*.cc")):
-        if source_file.name.endswith("_unittest.cc"):
-            continue
-        text = source_file.read_text(encoding="utf-8")
-        declared_methods = METHOD_RE.findall(text)
-        for match in CALL_METHOD_FUNCTION_RE.finditer(text):
-            body = extract_braced_block(text, match.end() - 1)
-            declared_methods.extend(DIRECT_METHOD_RE.findall(body))
-        for full_method in declared_methods:
-            domain, method = full_method.split(".", 1)
-            if domain in FORWARDED_JS_ENGINE_DOMAINS:
-                continue
-            key = (domain, method)
-            source = repo_relative_path(paths, source_file)
-            add_local_method(methods, domain, method, source, full_method)
-
-    scan_primjs_methods(paths, methods)
-
-    return [methods[key] for key in sorted(methods)]
+        raise ContractError(f"missing domain agent directory: {paths.domain_agent_dir}")
+    return [
+        path
+        for path in sorted(paths.domain_agent_dir.glob("*.cc"))
+        if not path.name.endswith("_unittest.cc")
+    ]
 
 
-def scan_primjs_methods(
-    paths: Paths, methods: dict[tuple[str, str], LocalMethod]
-) -> None:
-    source_file = paths.primjs_protocols_source
-    if not source_file.exists():
-        raise MetadataError(f"missing PrimJS CDP method map: {source_file}")
-
-    text = source_file.read_text(encoding="utf-8")
-    match = PRIMJS_FUNCTION_RE.search(text)
-    if not match:
-        raise MetadataError(
-            f"cannot find GetDebugFunctionMap() in {repo_relative_path(paths, source_file)}"
+def scan_primjs_methods(paths: Paths) -> List[str]:
+    source = paths.primjs_protocols_source
+    if not source.exists():
+        raise ContractError(
+            f"missing PrimJS CDP method map: {source}\n"
+            "Sync dependencies so third_party/quickjs is populated."
         )
-
-    body = extract_braced_block(text, match.end() - 1)
-    source = repo_relative_path(paths, source_file)
-    found = False
-    for full_method in PRIMJS_METHOD_RE.findall(body):
-        domain, method = full_method.split(".", 1)
-        add_local_method(methods, domain, method, source, full_method)
-        found = True
-
+    text = source.read_text(encoding="utf-8")
+    found = PRIMJS_FUNCTION_RE.search(text)
     if not found:
-        raise MetadataError(
-            f"no CDP methods found in {repo_relative_path(paths, source_file)}"
-        )
+        raise ContractError(f"cannot find GetDebugFunctionMap() in {paths.relative(source)}")
+    methods = PRIMJS_METHOD_RE.findall(extract_braced_block(text, found.end() - 1))
+    if not methods:
+        raise ContractError(f"no CDP methods found in {paths.relative(source)}")
+    return sorted(set(methods))
 
 
-def add_local_method(
-    methods: dict[tuple[str, str], LocalMethod],
-    domain: str,
-    method: str,
-    source: str,
-    full_method: str,
-) -> None:
-    key = (domain, method)
-    existing = methods.get(key)
-    if existing and existing.source != source:
-        raise MetadataError(
-            f"duplicate method declaration for {full_method}: "
-            f"{existing.source} and {source}"
-        )
-    methods[key] = LocalMethod(domain=domain, method=method, source=source)
+def scan(paths: Paths) -> ScanResult:
+    result = ScanResult()
+    for path in domain_agent_sources(paths):
+        tokens = tokenize(path.read_text(encoding="utf-8", errors="replace"))
+        _scan_registrations(tokens, paths.relative(path), result)
+    result.scopes = scan_domain_scopes(paths.registration_source)
+    result.primjs_methods = scan_primjs_methods(paths)
+    result.primjs_source = paths.relative(paths.primjs_protocols_source)
+    return result
 
 
-def scan_domain_scopes(source_file: Path) -> dict[str, str]:
+def inventory(scan: ScanResult) -> Tuple[List[InventoryMethod], List[str]]:
+    """Return the method inventory and problems.
+
+    Every method a domain agent registers is listed, documented or not;
+    find_missing_custom_docs reports a Lynx extension without YAML.
+    """
+
+    problems: List[str] = []
+    methods: Dict[str, InventoryMethod] = {}
+    for name in scan.primjs_methods:
+        domain, method = name.split(".", 1)
+        methods[name] = InventoryMethod(domain, method, scan.primjs_source, "engine")
+    for name, sites in sorted(scan.methods.items()):
+        domain, method = name.split(".", 1)
+        # Legacy agents can run local hooks before forwarding a command.
+        if name in methods:
+            continue
+        sources = sorted({site.path for site in sites})
+        methods[name] = InventoryMethod(domain, method, sources[0], "native")
+    return [methods[key] for key in sorted(methods)], problems
+
+
+def scan_domain_scopes(source_file: Path) -> Dict[str, str]:
     if not source_file.exists():
-        raise MetadataError(f"missing domain registration source: {source_file}")
+        raise ContractError(f"missing domain registration source: {source_file}")
     text = source_file.read_text(encoding="utf-8")
-
-    domain_scopes: dict[str, set[str]] = {}
-    for match in REGISTER_FUNCTION_RE.finditer(text):
-        scope = "global" if match.group(1) == "Global" else "instance"
-        body = extract_braced_block(text, match.end() - 1)
+    domain_scopes: Dict[str, set] = {}
+    for found in REGISTER_FUNCTION_RE.finditer(text):
+        scope = "global" if found.group(1) == "Global" else "instance"
+        body = extract_braced_block(text, found.end() - 1)
         for domain in REGISTER_AGENT_RE.findall(body):
             domain_scopes.setdefault(domain, set()).add(scope)
-
-    scopes: dict[str, str] = {}
+    scopes: Dict[str, str] = {}
     for domain, found_scopes in domain_scopes.items():
-        if found_scopes == {"global"}:
-            scopes[domain] = "global"
-        elif found_scopes == {"instance"}:
-            scopes[domain] = "instance"
-        elif found_scopes == {"global", "instance"}:
+        if found_scopes == {"global", "instance"}:
             scopes[domain] = "global-and-instance"
         else:
-            raise MetadataError(f"unexpected scope set for {domain}: {found_scopes}")
+            (scopes[domain],) = tuple(found_scopes)
     return scopes
 
 
 def extract_braced_block(text: str, open_brace_index: int) -> str:
-    if text[open_brace_index] != "{":
-        raise MetadataError("internal parser error: expected opening brace")
     depth = 0
     for index in range(open_brace_index, len(text)):
         char = text[index]
@@ -378,113 +336,7 @@ def extract_braced_block(text: str, open_brace_index: int) -> str:
             depth -= 1
             if depth == 0:
                 return text[open_brace_index + 1 : index]
-    raise MetadataError("unterminated function body while scanning domain registration")
-
-
-def build_manifest(
-    paths: Paths,
-    local_methods: list[LocalMethod],
-    scopes: dict[str, str],
-    upstream_methods: dict[str, set[str]],
-    existing_manifest: ExistingManifest,
-    current_lynx_version: str,
-) -> str:
-    domains: dict[str, list[LocalMethod]] = {}
-    for method in local_methods:
-        domains.setdefault(method.domain, []).append(method)
-
-    missing_scope = sorted(domain for domain in domains if domain not in scopes)
-    if missing_scope:
-        raise MetadataError(
-            "methods found for unregistered domains: " + ", ".join(missing_scope)
-        )
-
-    lines = [
-        "# Copyright 2026 The Lynx Authors. All rights reserved.",
-        "# Licensed under the Apache License Version 2.0 that can be found in the",
-        "# LICENSE file in the root directory of this source tree.",
-        "#",
-        "# Generated by devtool/lynx_devtool/protocol/scripts/update_cdp_metadata.py.",
-        "# Do not edit by hand.",
-        "",
-        "version: 2",
-        "generatedFrom:",
-        "  chromeDevToolsProtocol: cdp_upstream/protocol.json",
-        f"upstreamRoot: {yaml_scalar(UPSTREAM_ROOT)}",
-        "externalReferences:",
-        "  v8:",
-        "    displayName: V8",
-        f"    cdpRoot: {yaml_scalar(V8_CDP_ROOT)}",
-        "domains:",
-    ]
-
-    for domain in sorted(domains):
-        domain_origin = "standard" if domain in upstream_methods else "lynx-extension"
-        lines.extend(
-            [
-                f"  - name: {yaml_scalar(domain)}",
-                f"    origin: {domain_origin}",
-            ]
-        )
-        lines.extend(
-            [
-                f"    scope: {scopes[domain]}",
-                "    methods:",
-            ]
-        )
-        for method in sorted(domains[domain], key=lambda item: item.method):
-            method_origin = classify_method(method, upstream_methods)
-            method_since = entry_since(
-                key=(method.domain, method.method),
-                existing_entries=existing_manifest.methods,
-                existing_since=existing_manifest.method_since,
-                current_lynx_version=current_lynx_version,
-            )
-            lines.extend(
-                [
-                    f"      - name: {yaml_scalar(method.method)}",
-                    f"        origin: {method_origin}",
-                    f"        since: {yaml_quoted_string(method_since)}",
-                ]
-            )
-            lines.append(f"        source: {yaml_scalar(method.source)}")
-    lines.append("")
-    return "\n".join(lines)
-
-
-def entry_since(
-    key,
-    existing_entries,
-    existing_since,
-    current_lynx_version: str,
-) -> str:
-    """Preserve known history, and assign current Lynx version to new entries."""
-
-    if key in existing_since:
-        return existing_since[key]
-    if key not in existing_entries:
-        return current_lynx_version
-    raise MetadataError(
-        f"existing manifest entry {format_manifest_entry_key(key)} "
-        "is missing mandatory `since`"
-    )
-
-
-def format_manifest_entry_key(key) -> str:
-    if isinstance(key, tuple):
-        return ".".join(key)
-    return key
-
-
-def classify_method(
-    method: LocalMethod, upstream_methods: dict[str, set[str]]
-) -> str:
-    upstream_domain_methods = upstream_methods.get(method.domain)
-    if upstream_domain_methods is None:
-        return "lynx-extension"
-    if method.method in upstream_domain_methods:
-        return "standard"
-    return "lynx-extension"
+    raise ContractError("unterminated function body while scanning domain registration")
 
 
 def yaml_scalar(value: str) -> str:
@@ -497,118 +349,181 @@ def yaml_quoted_string(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
 
 
-def parse_yaml_scalar(value: str) -> str:
-    value = value.strip()
-    if len(value) >= 2 and value[0] == value[-1] == '"':
-        try:
-            loaded = json.loads(value)
-        except json.JSONDecodeError as exc:
-            raise MetadataError(
-                f"invalid generated YAML string scalar: {value}"
-            ) from exc
-        if not isinstance(loaded, str):
-            raise MetadataError(f"expected generated YAML string scalar: {value}")
-        return loaded
-    if len(value) >= 2 and value[0] == value[-1] == "'":
-        return value[1:-1].replace("''", "'")
-    return value
+def build_manifest_text(
+    methods: List[InventoryMethod],
+    scopes: Dict[str, str],
+    upstream: Upstream,
+    existing: Manifest,
+    current_version: str,
+) -> str:
+    domains: Dict[str, List[InventoryMethod]] = {}
+    for method in methods:
+        domains.setdefault(method.domain, []).append(method)
+
+    missing_scope = sorted(domain for domain in domains if domain not in scopes)
+    if missing_scope:
+        raise ContractError("methods found for unregistered domains: " + ", ".join(missing_scope))
+
+    existing_since: Dict[Tuple[str, str], str] = {}
+    for domain in existing.domains:
+        for method in domain.methods:
+            if not method.since:
+                raise ContractError(
+                    f"existing manifest entry {domain.name}.{method.name} is missing mandatory `since`"
+                )
+            existing_since[(domain.name, method.name)] = method.since
+
+    upstream_methods = upstream.method_names()
+    lines = [
+        "# Copyright 2026 The Lynx Authors. All rights reserved.",
+        "# Licensed under the Apache License Version 2.0 that can be found in the",
+        "# LICENSE file in the root directory of this source tree.",
+        "#",
+        "# Generated by devtool/lynx_devtool/protocol/scripts/cdp_contract.py write.",
+        "# Do not edit by hand.",
+        "",
+        "version: 3",
+        "generatedFrom:",
+        "  chromeDevToolsProtocol: cdp_upstream/protocol.json",
+        f"upstreamRoot: {yaml_scalar(UPSTREAM_ROOT)}",
+        "externalReferences:",
+        "  v8:",
+        "    displayName: V8",
+        f"    cdpRoot: {yaml_scalar(V8_CDP_ROOT)}",
+        "domains:",
+    ]
+    for domain in sorted(domains):
+        entries = domains[domain]
+        route = "engine" if any(m.route == "engine" for m in entries) else "native"
+        lines.extend(
+            [
+                f"  - name: {yaml_scalar(domain)}",
+                f"    origin: {'standard' if domain in upstream_methods else 'lynx-extension'}",
+                f"    scope: {scopes[domain]}",
+                f"    route: {route}",
+                "    methods:",
+            ]
+        )
+        for method in sorted(entries, key=lambda item: item.method):
+            standard = method.method in upstream_methods.get(domain, set())
+            since = existing_since.get((domain, method.method), current_version)
+            lines.extend(
+                [
+                    f"      - name: {yaml_scalar(method.method)}",
+                    f"        origin: {'standard' if standard else 'lynx-extension'}",
+                    f"        since: {yaml_quoted_string(since)}",
+                    f"        source: {yaml_scalar(method.source)}",
+                ]
+            )
+            if method.route != route:
+                lines.append(f"        route: {method.route}")
+    lines.append("")
+    return "\n".join(lines)
 
 
-def check_manifest(
-    paths: Paths,
-    expected: str,
-    local_methods: list[LocalMethod],
-    upstream_methods: dict[str, set[str]],
-) -> int:
-    if not paths.manifest.exists():
-        print("DevTool CDP metadata is missing.", file=sys.stderr)
-        print_update_command()
+def expected_manifest(paths: Paths, scan: ScanResult) -> Tuple[str, List[str]]:
+    """Return the manifest text the scanned code implies, and problems."""
+    upstream = Upstream(paths.upstream_schema)
+    methods, problems = inventory(scan)
+    text = build_manifest_text(
+        methods,
+        scan.scopes,
+        upstream,
+        load_manifest(paths.manifest),
+        scan_current_lynx_version(paths),
+    )
+    return text, problems
+
+
+# Command line
+
+
+UPDATE_COMMAND = (
+    "  tools/env.sh python3 devtool/lynx_devtool/protocol/scripts/cdp_contract.py write"
+)
+
+
+def _manifest_from_text(text: str) -> Manifest:
+    with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False, encoding="utf-8") as handle:
+        handle.write(text)
+        name = handle.name
+    try:
+        return load_manifest(Path(name))
+    finally:
+        os.unlink(name)
+
+
+def collect_findings(paths: Paths) -> Tuple[List[checks.Finding], bool]:
+    """Return the findings, and whether the manifest needs to be rewritten."""
+
+    expected, inventory_problems = expected_manifest(paths, scan(paths))
+    # Check the docs against the manifest the code implies, so that a stale
+    # manifest is reported once instead of again as missing docs.
+    manifest = _manifest_from_text(expected)
+
+    stale = checks.check_manifest(paths, expected)
+    findings: List[checks.Finding] = list(stale)
+    findings += [checks.Finding("error", problem) for problem in inventory_problems]
+    findings += checks.check_docs(paths, manifest)
+    return findings, bool(stale)
+
+
+def _plural(n: int, word: str) -> str:
+    return f"{n} {word}" + ("" if n == 1 else "s")
+
+
+def command_check(paths: Paths) -> int:
+    findings, stale = collect_findings(paths)
+    for finding in findings:
+        print(f"{finding.severity}: {finding.message}", file=sys.stderr)
+
+    errors = sum(f.severity == "error" for f in findings)
+    warnings = sum(f.severity == "warning" for f in findings)
+    print(f"check: {'failed' if errors else 'passed'}; "
+          f"{_plural(errors, 'error')}, {_plural(warnings, 'warning')}")
+    if stale:
+        print("update the manifest with:")
+        print(UPDATE_COMMAND)
+    return 1 if errors else 0
+
+
+def command_write(paths: Paths) -> int:
+    expected, problems = expected_manifest(paths, scan(paths))
+    if problems:
+        for problem in problems:
+            print(f"error: {problem}", file=sys.stderr)
         return 1
+    target = paths.relative(paths.manifest)
+    if paths.manifest.exists() and paths.manifest.read_text(encoding="utf-8") == expected:
+        print(f"{target} is up to date")
+    else:
+        paths.manifest.write_text(expected, encoding="utf-8")
+        print(f"updated {target}")
+    missing = checks.check_docs(paths, load_manifest(paths.manifest))
+    for finding in missing:
+        print(f"{finding.severity}: {finding.message}", file=sys.stderr)
+    return 0
 
-    actual = paths.manifest.read_text(encoding="utf-8")
-    failed = False
-    if actual != expected:
-        print("DevTool CDP metadata is stale.", file=sys.stderr)
-        print_update_command()
-        print(file=sys.stderr)
-        for line in difflib.unified_diff(
-            actual.splitlines(),
-            expected.splitlines(),
-            fromfile=repo_relative_path(paths, paths.manifest),
-            tofile=f"{repo_relative_path(paths, paths.manifest)} (expected)",
-            lineterm="",
-        ):
-            print(line, file=sys.stderr)
-        failed = True
 
-    missing_docs = find_missing_custom_docs(
-        paths, local_methods, upstream_methods, check_existing_manifest=True
+def main(argv: Optional[List[str]] = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="update_cdp_metadata.py",
+        description="Check or update Lynx DevTool CDP metadata.",
     )
-    if missing_docs:
-        if failed:
-            print(file=sys.stderr)
-        print("DevTool CDP custom docs are missing.", file=sys.stderr)
-        for doc_path in missing_docs:
-            print(f"  {doc_path}", file=sys.stderr)
-        failed = True
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--write", action="store_true", help="rewrite the manifest")
+    mode.add_argument("--check", action="store_true", help="run every check item")
+    args = parser.parse_args(argv)
 
-    return 1 if failed else 0
-
-
-def find_missing_custom_docs(
-    paths: Paths,
-    local_methods: list[LocalMethod],
-    upstream_methods: dict[str, set[str]],
-    check_existing_manifest: bool,
-) -> list[str]:
-    missing_docs: list[str] = []
-    for method in local_methods:
-        if classify_method(method, upstream_methods) == "standard":
-            continue
-        doc_file = (
-            paths.custom_docs_dir / method.domain / "methods" / f"{method.method}.yaml"
-        )
-        if not doc_file.exists():
-            missing_docs.append(repo_relative_path(paths, doc_file))
-
-    if not check_existing_manifest:
-        return missing_docs
-
-    stale_docs = find_docs_without_methods(paths, local_methods)
-    if stale_docs:
-        raise MetadataError(
-            "custom CDP docs without matching metadata method:\n  "
-            + "\n  ".join(stale_docs)
-        )
-    return missing_docs
-
-
-def find_docs_without_methods(
-    paths: Paths, local_methods: Iterable[LocalMethod]
-) -> list[str]:
-    if not paths.custom_docs_dir.exists():
-        return []
-    known_methods = {(method.domain, method.method) for method in local_methods}
-    stale_docs: list[str] = []
-    for doc_file in sorted(paths.custom_docs_dir.glob("*/methods/*.yaml")):
-        domain = doc_file.parents[1].name
-        method = doc_file.stem
-        if (domain, method) not in known_methods:
-            stale_docs.append(repo_relative_path(paths, doc_file))
-    return stale_docs
-
-
-def print_update_command() -> None:
-    print("Run:", file=sys.stderr)
-    print(
-        "  tools/env.sh python3 "
-        "devtool/lynx_devtool/protocol/scripts/update_cdp_metadata.py --write",
-        file=sys.stderr,
-    )
-
-
-def repo_relative_path(paths: Paths, path: Path) -> str:
-    return path.resolve().relative_to(paths.source_root).as_posix()
+    paths = Paths.default()
+    try:
+        load_yaml_module()
+        if args.write:
+            return command_write(paths)
+        return command_check(paths)
+    except ContractError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":
