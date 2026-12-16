@@ -374,9 +374,7 @@ class HostScriptModuleInterceptorTest : public ::testing::Test {
     provider->dispatch = [callbacks, return_value](Kind kind,
                                                    const lepus::Value&) {
       InterceptResult decision;
-      if (kind == Kind::kResult) return Patch("value", lepus::Value(99));
-      if (kind == Kind::kCallback)
-        return Patch("args", Array(lepus::Value(88)));
+      if (kind != Kind::kCall) return decision;
       decision.mock = lepus::Value(lepus::Dictionary::Create());
       if (return_value) decision.mock.SetProperty("returnValue", *return_value);
       auto deliveries = lepus::CArray::Create();
@@ -759,7 +757,8 @@ TEST_F(HostScriptModuleInterceptorTest,
   EXPECT_EQ(observer->data->callbacks[1].second.GetProperty(0).Number(), 10);
 }
 
-TEST_F(HostScriptModuleInterceptorTest, MockSkipsResultAndCallbackStages) {
+TEST_F(HostScriptModuleInterceptorTest,
+       MockFlowsThroughResultAndCallbackStagesWithMockedFlag) {
   MockCall({MockCallback(0, Array(lepus::Value(11)))}, lepus::Value(7));
   std::vector<double> values;
   Value args[] = {Callback(values)};
@@ -772,10 +771,44 @@ TEST_F(HostScriptModuleInterceptorTest, MockSkipsResultAndCallbackStages) {
   EXPECT_EQ(values, (std::vector<double>{11}));
   ASSERT_EQ(observer->data->callbacks.size(), 1u);
   EXPECT_EQ(observer->data->callbacks[0].second.GetProperty(0).Number(), 11);
-  ASSERT_EQ(provider->events.size(), 1u);
+  ASSERT_EQ(provider->events.size(), 3u);
   EXPECT_EQ(provider->events[0].first, Kind::kCall);
+  EXPECT_FALSE(provider->events[0].second.Contains("mocked"));
+  EXPECT_EQ(provider->events[1].first, Kind::kResult);
+  EXPECT_TRUE(provider->events[1].second.GetProperty("mocked").Bool());
+  EXPECT_EQ(provider->events[1].second.GetProperty("value").Number(), 7);
+  EXPECT_EQ(provider->events[1].second.GetProperty("invocationId"),
+            provider->events[0].second.GetProperty("invocationId"));
+  EXPECT_EQ(provider->events[2].first, Kind::kCallback);
+  EXPECT_TRUE(provider->events[2].second.GetProperty("mocked").Bool());
+  EXPECT_EQ(provider->events[2].second.GetProperty("argumentIndex").Number(),
+            0);
+  EXPECT_EQ(
+      provider->events[2].second.GetProperty("args").GetProperty(0).Number(),
+      11);
+  EXPECT_EQ(provider->events[2].second.GetProperty("invocationId"),
+            provider->events[0].second.GetProperty("invocationId"));
   EXPECT_TRUE(delegate->functions.empty());
   EXPECT_TRUE(delegate->releases.empty());
+
+  // Downstream result/callback stages may also rewrite mocked values if needed.
+  provider->dispatch = [](Kind kind, const lepus::Value&) {
+    if (kind == Kind::kResult) return Patch("value", lepus::Value(99));
+    if (kind == Kind::kCallback) return Patch("args", Array(lepus::Value(88)));
+    InterceptResult decision;
+    decision.mock = lepus::Value(lepus::Dictionary::Create());
+    decision.mock.SetProperty("returnValue", lepus::Value(7));
+    decision.mock.SetProperty("callbacks",
+                              Array(MockCallback(0, Array(lepus::Value(11)))));
+    return decision;
+  };
+  values.clear();
+  Value args2[] = {Callback(values)};
+  auto rewritten = Call(args2, 1);
+  ASSERT_TRUE(rewritten.has_value());
+  EXPECT_EQ(rewritten->getNumber(), 99);
+  delegate->Drain();
+  EXPECT_EQ(values, (std::vector<double>{88}));
 }
 
 TEST_F(HostScriptModuleInterceptorTest, MockDeliversEachArgumentAtMostOnce) {
@@ -818,10 +851,13 @@ TEST_F(HostScriptModuleInterceptorTest, MockRecordsNullButNotMissingReturn) {
   EXPECT_TRUE(with_return->isNull());
   ASSERT_TRUE(observer->data->result);
   EXPECT_TRUE(observer->data->result->IsNil());
-  ASSERT_EQ(provider->events.size(), 2u);
-  for (const auto& event : provider->events) {
-    EXPECT_EQ(event.first, Kind::kCall);
-  }
+  ASSERT_EQ(provider->events.size(), 4u);
+  EXPECT_EQ(provider->events[0].first, Kind::kCall);
+  EXPECT_EQ(provider->events[1].first, Kind::kResult);
+  EXPECT_TRUE(provider->events[1].second.GetProperty("mocked").Bool());
+  EXPECT_EQ(provider->events[2].first, Kind::kCall);
+  EXPECT_EQ(provider->events[3].first, Kind::kResult);
+  EXPECT_TRUE(provider->events[3].second.GetProperty("mocked").Bool());
 }
 
 TEST_F(HostScriptModuleInterceptorTest, MockWithoutRecordingObserver) {
@@ -897,13 +933,21 @@ TEST_F(HostScriptModuleInterceptorTest, MockCallbackReentersIndependently) {
   EXPECT_FALSE(invoked);
   delegate->Drain();
   EXPECT_TRUE(invoked);
-  ASSERT_EQ(provider->events.size(), 3u);
-  EXPECT_EQ(provider->events[1].second.GetProperty("method").StdString(),
+  ASSERT_EQ(provider->events.size(), 5u);
+  EXPECT_EQ(provider->events[0].first, Kind::kCall);
+  EXPECT_EQ(provider->events[1].first, Kind::kResult);
+  EXPECT_TRUE(provider->events[1].second.GetProperty("mocked").Bool());
+  EXPECT_EQ(provider->events[2].first, Kind::kCallback);
+  EXPECT_TRUE(provider->events[2].second.GetProperty("mocked").Bool());
+  EXPECT_EQ(provider->events[3].first, Kind::kCall);
+  EXPECT_EQ(provider->events[3].second.GetProperty("method").StdString(),
             "nested");
-  EXPECT_EQ(provider->events[2].first, Kind::kResult);
-  EXPECT_EQ(provider->events[2].second.GetProperty("invocationId"),
-            provider->events[1].second.GetProperty("invocationId"));
-  EXPECT_NE(provider->events[1].second.GetProperty("invocationId"),
+  EXPECT_FALSE(provider->events[3].second.Contains("mocked"));
+  EXPECT_EQ(provider->events[4].first, Kind::kResult);
+  EXPECT_FALSE(provider->events[4].second.Contains("mocked"));
+  EXPECT_EQ(provider->events[4].second.GetProperty("invocationId"),
+            provider->events[3].second.GetProperty("invocationId"));
+  EXPECT_NE(provider->events[3].second.GetProperty("invocationId"),
             provider->events[0].second.GetProperty("invocationId"));
   EXPECT_TRUE(delegate->functions.empty());
 }
