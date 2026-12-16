@@ -20,6 +20,8 @@
 #include "core/renderer/tasm/testing/event_tracker_mock.h"
 #include "core/renderer/ui_wrapper/painting/empty/painting_context_implementation.h"
 #include "core/renderer/utils/lynx_env.h"
+#include "core/runtime/lepus/bindings/resource/response_handler_in_lepus.h"
+#include "core/runtime/lepus/tasks/lepus_callback_manager.h"
 #include "core/services/event_report/event_tracker.h"
 #include "core/services/event_report/event_tracker_platform_impl.h"
 #include "core/services/performance/memory_monitor/memory_monitor.h"
@@ -339,6 +341,90 @@ TEST_F(LynxShellTest, AudioDownstreamCAPIIgnoresExpiredDelegate) {
     lynx_view_set_audio_downstream_callback(
         shell_.get(), nullptr, nullptr, kLynxAudioDownstreamModeKeepPlayback);
   });
+}
+
+TEST_F(LynxShellTest, FetchBundleCompletesAfterEngineDestruction) {
+  auto promise =
+      std::make_shared<runtime::ResponsePromise<tasm::BundleResourceInfo>>();
+  auto actor = shell_->engine_actor_;
+  actor->ActSync([&](auto& engine) {
+    auto handler = fml::MakeRefCounted<tasm::ResponseHandlerInLepus>(
+        engine->GetTasm()->GetDelegate(), "url", promise);
+    handler->AddResourceListener([](tasm::BundleResourceInfo) { FAIL(); });
+  });
+  shell_->Destroy();
+  actor->GetRunner()->PostSyncTask([&] { EXPECT_EQ(actor->Impl(), nullptr); });
+  promise->SetValue({"url", tasm::LYNX_BUNDLE_RESOURCE_INFO_REQUEST_FAILED});
+  actor->GetRunner()->PostSyncTask([] {});
+  auto result = promise->Wait(0);
+  ASSERT_TRUE(result);
+  EXPECT_EQ(result->code, tasm::LYNX_BUNDLE_RESOURCE_INFO_REQUEST_FAILED);
+}
+
+TEST_F(LynxShellTest, FetchBundleCompletesAfterLepusNGTeardown) {
+  auto actor = shell_->engine_actor_;
+  for (bool disable_tracing_gc : {false, true}) {
+    auto promise =
+        std::make_shared<runtime::ResponsePromise<tasm::BundleResourceInfo>>();
+    std::weak_ptr<tasm::LepusCallbackManager> manager;
+    actor->ActSync([&](auto& engine) {
+      auto vm = runtime::MTSRuntime::CreateContext(runtime::LepusNGContextType,
+                                                   disable_tracing_gc);
+      vm->SetDelegate(engine->GetTasm());
+      auto handler = fml::MakeRefCounted<tasm::ResponseHandlerInLepus>(
+          engine->GetTasm()->GetDelegate(), "url", promise);
+      vm->SetGlobalData(
+          "response",
+          tasm::ResponseHandlerInLepus::GetBindingObject(vm.get(), handler));
+      constexpr char script[] =
+          "response.then(function(info) { return info.code; });";
+      lepus::Value result;
+      ASSERT_TRUE(vm->EvalBuf(script, sizeof(script) - 1, result, "test.js"));
+      manager = vm->GetCallbackManager();
+      EXPECT_EQ(vm->GetCallbackManager()->task_map_.size(), 1u);
+    });
+    // Keep the engine alive so late delivery exercises the expired VM guard.
+    ASSERT_TRUE(manager.expired());
+    std::thread resource([promise] {
+      promise->SetValue(
+          {"url", tasm::LYNX_BUNDLE_RESOURCE_INFO_REQUEST_FAILED});
+    });
+    resource.join();
+    actor->ActSync([](auto&) {});
+    auto result = promise->Wait(0);
+    ASSERT_TRUE(result);
+    EXPECT_EQ(result->code, tasm::LYNX_BUNDLE_RESOURCE_INFO_REQUEST_FAILED);
+  }
+}
+
+TEST_F(LynxShellTest, FetchBundleRunsOnEngineActorInOrder) {
+  auto actor = shell_->engine_actor_;
+  auto promise =
+      std::make_shared<runtime::ResponsePromise<tasm::BundleResourceInfo>>();
+  std::vector<int> calls;
+  std::thread resource;
+  actor->ActSync([&](auto& engine) {
+    auto handler = fml::MakeRefCounted<tasm::ResponseHandlerInLepus>(
+        engine->GetTasm()->GetDelegate(), "url", promise);
+    for (int i = 0; i < 2; ++i) {
+      handler->AddResourceListener([&, i](tasm::BundleResourceInfo info) {
+        EXPECT_TRUE(actor->CanRunNow());
+        EXPECT_EQ(info.code, tasm::LYNX_BUNDLE_RESOURCE_INFO_REQUEST_FAILED);
+        calls.push_back(i);
+      });
+    }
+    resource = std::thread([promise] {
+      promise->SetValue(
+          {"url", tasm::LYNX_BUNDLE_RESOURCE_INFO_REQUEST_FAILED});
+    });
+    // Wait must finish without running the queued listeners on this thread.
+    EXPECT_EQ(handler->WaitAndGetResource(1).code,
+              tasm::LYNX_BUNDLE_RESOURCE_INFO_REQUEST_FAILED);
+    EXPECT_TRUE(calls.empty());
+  });
+  resource.join();
+  actor->ActSync([](auto&) {});
+  EXPECT_EQ(calls, (std::vector<int>{0, 1}));
 }
 
 TEST_F(LynxShellTest, ReattachRebindsWhiteBoardEngineActor) {

@@ -827,9 +827,13 @@ void TasmMediator::OnTemplateBundleReady(tasm::LynxTemplateBundle bundle) {
   });
 }
 
-void TasmMediator::InvokeResponsePromiseCallback(base::closure closure) {
-  engine_actor_->Act(
-      [closure = std::move(closure)](auto& engine) mutable { closure(); });
+TasmMediator::ResponseDispatcher TasmMediator::GetResponseDispatcher() {
+  return [weak_actor = std::weak_ptr<LynxActor<LynxEngine>>(engine_actor_)](
+             base::closure closure) {
+    if (auto actor = weak_actor.lock()) {
+      actor->Act([closure = std::move(closure)](auto&) { closure(); });
+    }
+  };
 }
 
 void TasmMediator::RecycleTemplateBundle(
