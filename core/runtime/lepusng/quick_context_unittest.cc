@@ -27,7 +27,7 @@ void ExpectIntResult(QuickContext* context, const std::string& function_name,
 
 TEST(QuickContextSourceBundleTest, DeserializesAndExecutesSource) {
   QuickContextBundle bundle;
-  bundle.SetSource("function sourceResult() { return 42; }");
+  bundle.AddSource("function sourceResult() { return 42; }");
 
   EXPECT_EQ(bundle.source_file_name(), "file:///main-thread.js");
   QuickContext context;
@@ -35,6 +35,19 @@ TEST(QuickContextSourceBundleTest, DeserializesAndExecutesSource) {
   EXPECT_TRUE(LEPUS_IsUndefined(context.GetTopLevelFunction()));
   ASSERT_TRUE(context.ExecuteBinaryWithBundle(&bundle, nullptr));
   ExpectIntResult(&context, "sourceResult", 42);
+}
+
+TEST(QuickContextSourceBundleTest, ExecutesSeparateBlocksInOrder) {
+  QuickContextBundle bundle;
+  bundle.AddSource("let count = 4; // trailing comment");
+  bundle.AddSource("count *= 10;");
+  bundle.AddSource("function result() { return count + 2; } result();");
+  QuickContext context;
+  ASSERT_TRUE(context.DeSerialize(bundle, false, nullptr, nullptr));
+  Value result;
+  ASSERT_TRUE(context.ExecuteBinaryWithBundle(&bundle, &result));
+  EXPECT_EQ(result.Number(), 42);
+  ExpectIntResult(&context, "result", 42);
 }
 
 TEST(QuickContextSourceBundleTest, ReleasesUnusedEntryResultInRCMode) {
@@ -45,7 +58,8 @@ TEST(QuickContextSourceBundleTest, ReleasesUnusedEntryResultInRCMode) {
   auto* header = static_cast<LEPUSRefCountHeader*>(LEPUS_VALUE_GET_PTR(global));
   const int before = header->ref_count;
   QuickContextBundle bundle;
-  bundle.SetSource("globalThis");
+  bundle.AddSource("globalThis");
+  bundle.AddSource("globalThis");
   EXPECT_TRUE(context.ExecuteBinaryWithBundle(&bundle, nullptr));
   EXPECT_EQ(header->ref_count, before);
   LEPUS_FreeValue(js, global);
@@ -53,7 +67,7 @@ TEST(QuickContextSourceBundleTest, ReleasesUnusedEntryResultInRCMode) {
 
 TEST(QuickContextSourceBundleTest, DeserializesSourceIntoReusedContext) {
   QuickContextBundle initial_bundle;
-  initial_bundle.SetSource("function initialResult() { return 1; }");
+  initial_bundle.AddSource("function initialResult() { return 1; }");
 
   QuickContext context;
   ASSERT_TRUE(
@@ -61,7 +75,8 @@ TEST(QuickContextSourceBundleTest, DeserializesSourceIntoReusedContext) {
   ASSERT_TRUE(context.ExecuteBinaryWithBundle(&initial_bundle, nullptr));
 
   QuickContextBundle reused_bundle;
-  reused_bundle.SetSource("function reusedResult() { return 2; }");
+  reused_bundle.AddSource("let next = initialResult() + 1;");
+  reused_bundle.AddSource("function reusedResult() { return next; }");
   Value eval_result;
   ASSERT_TRUE(context.DeSerialize(reused_bundle, true, &eval_result,
                                   "dynamic-component.js"));
@@ -72,12 +87,16 @@ TEST(QuickContextSourceBundleTest, DeserializesSourceIntoReusedContext) {
 
 TEST(QuickContextSourceBundleTest, RejectsInvalidSourceAtExecution) {
   QuickContextBundle bundle;
-  bundle.SetSource("\n\nfunction invalid(", "invalid.js");
+  bundle.AddSource("let count = 1; function result() { return count; }",
+                   "invalid.js");
+  bundle.AddSource("\n\nfunction invalid(");
+  bundle.AddSource("count = 2;");
 
   EXPECT_EQ(bundle.source_file_name(), "invalid.js");
   QuickContext context;
   ASSERT_TRUE(context.DeSerialize(bundle, false, nullptr, nullptr));
   EXPECT_FALSE(context.ExecuteBinaryWithBundle(&bundle, nullptr));
+  ExpectIntResult(&context, "result", 1);
 }
 
 TEST(QuickContextSourceBundleTest, KeepsBytecodeDeserializationWorking) {
@@ -102,7 +121,7 @@ TEST(QuickContextSourceBundleTest, KeepsBytecodeDeserializationWorking) {
 
   QuickContext context;
   QuickContextBundle source_bundle;
-  source_bundle.SetSource("function sourceResult() { return 42; }");
+  source_bundle.AddSource("function sourceResult() { return 42; }");
   ASSERT_TRUE(context.DeSerialize(source_bundle, false, nullptr, "entry.js"));
   ASSERT_TRUE(context.DeSerialize(bundle, false, nullptr, "bytecode.lepus"));
   ASSERT_TRUE(context.Execute());

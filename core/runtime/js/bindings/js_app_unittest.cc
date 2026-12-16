@@ -379,14 +379,35 @@ class AppTest : public JSITestBase {
     app->SetJsAppObj(Object::createFromHostObject(*runtime, mock_js_app_));
   }
 
-  void LoadJsBundle(JsBundle bundle) {
+  void LoadJsBundle(JsBundle bundle, const char* load_card = "() => true") {
     tasm::TasmRuntimeBundle card;
     card.js_bundle = std::move(bundle);
-    ASSERT_TRUE(eval("globalThis.loadCard = () => true;").has_value());
+    rt.global().setProperty(rt, "loadCard", function(load_card));
     app->LoadApp(std::move(card), lepus::Value(),
                  tasm::PackageInstanceDSL::REACT_NODIFF,
                  tasm::PackageInstanceBundleModuleMode::RETURN_BY_FUNCTION_MODE,
                  "loaded.lynxml", 0);
+  }
+
+  void LoadInlineJsBundle(JsBundle bundle) {
+    LoadJsBundle(std::move(bundle), R"js(function loadCard(nativeApp) {
+      nativeApp.setCard({
+        lynx: {},
+        executeModule(factory, path) {
+          globalThis.modulePath = path;
+          const args = [];
+          args[11] = this.lynx;
+          factory(...args);
+        },
+        updateCardData(data) {
+          if (this.lynx.onUpdateData) {
+            this.lynx.onUpdateData(data);
+          }
+        },
+        onAppReload() { loadCard(nativeApp); }
+      });
+      return true;
+    })js");
   }
 
   void TearDown() override {
@@ -424,13 +445,12 @@ class AppTest : public JSITestBase {
 
 TEST_P(AppTest, CreateAppTest) { EXPECT_TRUE(app); }
 
-TEST_P(AppTest, LynxMLBackgroundErrorPositions) {
+TEST_P(AppTest, InlineModuleErrorPositions) {
   if (rt.type() != JSRuntimeType::quickjs) {
-    GTEST_SKIP() << "Negative source offsets are enabled for PrimJS only.";
+    GTEST_SKIP() << "Stack formatting assertions cover PrimJS only.";
   }
-  const char* xml = R"xml(<!doctype lynx>
-<lynx engine-version="4.2">
-<script thread="main">var main = 1;</script>
+  const char* xml = R"xml(<!doctype lynx><lynx>
+<script thread="main">void 0;</script>
 <script thread="background">
 function btsLeaf() {
   throw new Error("PROBE_BTS_RUNTIME");
@@ -448,15 +468,7 @@ globalThis.runStackProbe = function() {
   }
 };
 runStackProbe();
-</script>
-</lynx>)xml";
-  tasm::LynxTemplateBundle bundle;
-  ASSERT_TRUE(bundle.FromLynxML(xml, "stack-probe.lynxml").empty());
-  tasm::TasmRuntimeBundle card;
-  card.js_bundle = bundle.GetJsBundle();
-  app->LoadApp(std::move(card), lepus::Value(), tasm::PackageInstanceDSL::TT,
-               tasm::PackageInstanceBundleModuleMode::EVAL_REQUIRE_MODE,
-               "stack-probe.lynxml", 0);
+</script></lynx>)xml";
   rt.global().setProperty(
       rt, "nativeApp",
       Object::createFromHostObject(
@@ -472,26 +484,84 @@ runStackProbe();
         EXPECT_THAT(error.error_message_, ::testing::HasSubstr("\"colno\":39"));
         RecordProperty("reported_error", error.error_message_);
       });
-  auto result = app->LoadScript(tasm::DEFAULT_ENTRY_NAME, kAppServiceJSName, 0);
-  ASSERT_TRUE(result.has_value());
-  rt.global().setProperty(rt, "wrappedModule", std::move(*result));
-  ASSERT_TRUE(eval("wrappedModule.init({tt: {"
-                   "define: function(name, body) { this.body = body; },"
-                   "require: function() { this.body(); }"
-                   "}});")
-                  .has_value());
+  tasm::LynxTemplateBundle bundle;
+  ASSERT_TRUE(bundle.FromLynxML(xml, "prebuilt.lynxml").empty());
+  LoadInlineJsBundle(bundle.GetJsBundle());
   auto check_stack = [&]() {
     auto stack = eval("capturedStack")->getString(rt).utf8(rt);
-    EXPECT_THAT(stack, ::testing::HasSubstr("btsLeaf (/app-service.js:3:39)"));
-    EXPECT_THAT(stack,
-                ::testing::HasSubstr("btsMiddle (/app-service.js:6:12)"));
-    EXPECT_THAT(stack, ::testing::HasSubstr("btsOuter (/app-service.js:9:14)"));
+    EXPECT_THAT(stack, ::testing::HasSubstr("btsLeaf (loaded.lynxml:3:39)"));
+    EXPECT_THAT(stack, ::testing::HasSubstr("btsMiddle (loaded.lynxml:6:12)"));
+    EXPECT_THAT(stack, ::testing::HasSubstr("btsOuter (loaded.lynxml:9:14)"));
     RecordProperty("raw_stack", stack);
   };
   check_stack();
   // Invoke the callback again after module initialization has returned.
   ASSERT_TRUE(eval("capturedStack = ''; runStackProbe();").has_value());
   check_stack();
+}
+
+TEST_P(AppTest, InlineModulesHaveSeparateScopes) {
+  JsBundle bundle;
+  bundle.AddInlineScript("const n = 40; lynx.count = n; // comment");
+  bundle.AddInlineScript("const n = 2; globalThis.answer = lynx.count + n;");
+  LoadInlineJsBundle(std::move(bundle));
+  auto answer = eval("globalThis.answer");
+  ASSERT_TRUE(answer.has_value());
+  EXPECT_EQ(answer->getNumber(), 42);
+  EXPECT_TRUE(eval("typeof n === 'undefined' && typeof lynx === 'undefined'")
+                  ->getBool());
+}
+
+TEST_P(AppTest, InlineModulesRegisterBeforeUpdatesOnLoadAndReload) {
+  auto queue_update = [&](int value) {
+    std::vector<shell::CacheDataOp> updates;
+    updates.emplace_back(tasm::TemplateData(lepus::Value(value), false, ""));
+    delegate_.SetCacheDataOP(std::move(updates));
+  };
+  JsBundle bundle;
+  bundle.AddInlineScript(
+      "globalThis.events = (globalThis.events || '') + 'A';");
+  bundle.AddInlineScript(
+      "events += 'B'; lynx.onUpdateData = n => events += n;");
+  queue_update(1);
+  LoadInlineJsBundle(std::move(bundle));
+  queue_update(2);
+  app->NotifyUpdatePageData(0);
+  EXPECT_TRUE(eval("events === 'AB12'")->getBool());
+  queue_update(3);
+  app->OnAppReload(tasm::TemplateData());
+  EXPECT_TRUE(eval("events === 'AB12AB3'")->getBool());
+}
+
+TEST_P(AppTest, ExecutesEachInlineModuleAtTheSameUrl) {
+  struct CacheProbe : MockExceptionHandler {
+    MOCK_METHOD(std::shared_ptr<Buffer>, GetBytecode, (const std::string&),
+                (override));
+  };
+  auto probe = std::make_shared<CacheProbe>();
+  rt.SetRuntimeDelegate(probe);
+  rt.SetEnableUserBytecode(true);
+  EXPECT_CALL(*probe, GetBytecode(::testing::_)).Times(0);
+  JsBundle bundle;
+  const char* source = "globalThis.count = (globalThis.count || 0) + 1;";
+  bundle.AddInlineScript(source);
+  bundle.AddInlineScript(source);
+  bundle.AddInlineScript("globalThis.count += 40;");
+  LoadInlineJsBundle(std::move(bundle));
+  auto count = eval("globalThis.count");
+  ASSERT_TRUE(count.has_value());
+  EXPECT_EQ(count->getNumber(), 42);
+  EXPECT_TRUE(rt.GetEnableUserBytecode());
+  EXPECT_TRUE(eval("modulePath === 'app-service.js'")->getBool());
+}
+
+TEST_P(AppTest, InlineModuleSyntaxErrorDoesNotBlockNextModule) {
+  JsBundle bundle;
+  bundle.AddInlineScript("const broken = ;");
+  bundle.AddInlineScript("globalThis.nextRan = true;");
+  EXPECT_CALL(*exception_handler_, OnJSIException(::testing::_)).Times(1);
+  LoadInlineJsBundle(std::move(bundle));
+  EXPECT_TRUE(eval("globalThis.nextRan === true")->getBool());
 }
 
 TEST_P(AppTest, NamedScriptsRunOnlyOnDemand) {

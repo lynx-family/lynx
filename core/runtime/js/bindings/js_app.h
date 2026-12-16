@@ -317,6 +317,8 @@ class App {
   int64_t GetRecordId() const { return record_id_; }
 
  private:
+  void ExecuteInlineScripts(Runtime& rt);
+
   App(int64_t rt_id, base::UnsafeWeakPtr<Runtime> rt,
       runtime::TemplateDelegate* delegate,
       std::shared_ptr<JSRuntimeDelegate> runtime_delegate,

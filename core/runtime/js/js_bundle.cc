@@ -60,6 +60,15 @@ int AddModuleWrapForJsContent(std::string &js_content) {
       std::count(kPrefix, kPrefix + sizeof(kPrefix) - 1, '\n'));
 }
 
+void JsBundle::AddInlineScript(std::string source) {
+  if (source.empty()) {
+    return;
+  }
+  const int offset = AddModuleWrapForJsContent(source);
+  inline_scripts_.emplace_back(std::move(source), JsContent::Type::SOURCE,
+                               offset);
+}
+
 void JsBundle::AddJsContent(const std::string &path, JsContent content) {
   js_files_.emplace(path, std::move(content));
 }

@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "core/renderer/tasm/config.h"
+#include "core/runtime/js/js_bundle.h"
 #include "core/runtime/js/runtime_constant.h"
 #include "core/runtime/lepusng/quick_context.h"
 #include "core/template_bundle/lynx_template_bundle.h"
@@ -24,9 +25,6 @@ constexpr char kThreadAttributeName[] = "thread";
 constexpr char kMainThreadValue[] = "main";
 constexpr char kBackgroundThreadValue[] = "background";
 constexpr char kStyleBlockDescription[] = "<style>";
-constexpr char kMainThreadScriptBlockDescription[] = "<script thread=\"main\">";
-constexpr char kBackgroundThreadScriptBlockDescription[] =
-    "<script thread=\"background\">";
 
 std::string RepeatedBlockError(const char* description) {
   return "unsupported LynxML feature: multiple '" + std::string(description) +
@@ -83,6 +81,7 @@ void LynxMLBundleObserver::OnDocumentStart(
   bundle_.page_configs_->SetDSL(PackageInstanceDSL::REACT_NODIFF);
   bundle_.page_configs_->SetBundleModuleMode(
       PackageInstanceBundleModuleMode::RETURN_BY_FUNCTION_MODE);
+  main_context_ = std::make_shared<lepus::QuickContextBundle>();
 }
 
 void LynxMLBundleObserver::OnSourceBlock(lynxml::SourceBlock block) {
@@ -104,9 +103,9 @@ void LynxMLBundleObserver::OnSourceBlock(lynxml::SourceBlock block) {
     thread = attr.value;
   }
   if (thread == kMainThreadValue) {
-    AddMainScript(std::move(block.source));
+    main_context_->AddSource(std::move(block.source));
   } else if (thread == kBackgroundThreadValue) {
-    AddBackgroundScript(std::move(block.source));
+    background_scripts_.push_back(std::move(block.source));
   } else if (thread.empty()) {
     error_ =
         "invalid LynxML: '<script>' requires a 'thread' attribute with value "
@@ -116,34 +115,6 @@ void LynxMLBundleObserver::OnSourceBlock(lynxml::SourceBlock block) {
         "invalid LynxML: '<script>' attribute 'thread' must be 'main' or "
         "'background'";
   }
-}
-
-void LynxMLBundleObserver::AddMainScript(std::string source) {
-  if (has_main_) {
-    error_ = RepeatedBlockError(kMainThreadScriptBlockDescription);
-    return;
-  }
-  has_main_ = true;
-  if (source.empty()) {
-    bundle_.context_bundle_.reset();
-    return;
-  }
-  auto context = std::make_shared<lepus::QuickContextBundle>();
-  context->SetSource(std::move(source));
-  bundle_.context_bundle_ = std::move(context);
-}
-
-void LynxMLBundleObserver::AddBackgroundScript(std::string source) {
-  if (has_background_) {
-    error_ = RepeatedBlockError(kBackgroundThreadScriptBlockDescription);
-    return;
-  }
-  has_background_ = true;
-  int offset = runtime::js::AddAppServiceWrapForJsContent(source);
-  bundle_.js_bundle_.AddJsContent(
-      runtime::kAppServiceJSName,
-      runtime::js::JsContent(std::move(source),
-                             runtime::js::JsContent::Type::SOURCE, offset));
 }
 
 void LynxMLBundleObserver::AddStyle(const lynxml::SourceBlock& block) {
@@ -174,7 +145,7 @@ void LynxMLBundleObserver::OnDocumentEnd() {
   if (!error_.empty()) {
     return;
   }
-  if (!has_main_ || !bundle_.context_bundle_) {
+  if (main_context_->sources().empty()) {
     error_ = "mainThreadScript must not be empty";
     return;
   }
@@ -182,8 +153,17 @@ void LynxMLBundleObserver::OnDocumentEnd() {
     // ReplaceStyleSheets needs a base fragment even when the page has no CSS.
     AddStyleFragment("");
   }
-  if (!has_background_) {
-    AddBackgroundScript({});
+  bundle_.context_bundle_ = std::move(main_context_);
+
+  // Initialize the App before executing the inline modules.
+  std::string bootstrap;
+  const int offset = runtime::js::AddAppServiceWrapForJsContent(bootstrap);
+  bundle_.js_bundle_.AddJsContent(
+      runtime::kAppServiceJSName,
+      runtime::js::JsContent(std::move(bootstrap),
+                             runtime::js::JsContent::Type::SOURCE, offset));
+  for (auto& source : background_scripts_) {
+    bundle_.js_bundle_.AddInlineScript(std::move(source));
   }
 }
 

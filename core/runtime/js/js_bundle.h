@@ -11,6 +11,7 @@
 #include <string>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 #include "core/runtime/js/jsi/jsi.h"
 
@@ -67,6 +68,11 @@ class JsContent {
 
 class JsBundle {
  public:
+  void AddInlineScript(std::string source);
+  const std::vector<JsContent> &GetInlineScripts() const {
+    return inline_scripts_;
+  }
+
   void AddJsContent(const std::string &path, JsContent content);
 
   std::optional<std::reference_wrapper<const JsContent>> GetJsContent(
@@ -75,6 +81,9 @@ class JsBundle {
   const std::unordered_map<std::string, JsContent> &GetAllJsFiles() const;
 
  private:
+  // Wrapped inline modules in declaration order, separate from named files.
+  std::vector<JsContent> inline_scripts_;
+
   // A js bundle can contain both sources and bytecodes.
   std::unordered_map<std::string, JsContent> js_files_;
 };
