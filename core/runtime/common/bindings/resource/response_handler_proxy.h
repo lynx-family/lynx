@@ -11,6 +11,7 @@
 #include <string>
 #include <utility>
 
+#include "base/include/closure.h"
 #include "core/resource/lazy_bundle/bundle_resource_info.h"
 #include "core/runtime/common/bindings/resource/response_promise.h"
 
@@ -21,9 +22,18 @@ class ResponseHandlerProxy {
  public:
   class Delegate {
    public:
+    using ResponseDispatcher = base::MoveOnlyClosure<void, base::closure>;
+
     Delegate() = default;
     virtual ~Delegate() = default;
-    virtual void InvokeResponsePromiseCallback(base::closure closure) = 0;
+    virtual void InvokeResponsePromiseCallback(base::closure closure) {
+      if (auto dispatch = GetResponseDispatcher()) {
+        dispatch(std::move(closure));
+      }
+    }
+
+    // Lepus listeners may outlive the delegate. Do not capture it here.
+    virtual ResponseDispatcher GetResponseDispatcher() { return {}; }
   };
 
   ResponseHandlerProxy(
