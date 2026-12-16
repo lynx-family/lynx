@@ -646,7 +646,7 @@ std::optional<LayoutResult> TextMeasurerHarmony::MeasureInternal(
   }
   if (IsSLDefiniteMode(measure_width_mode)) {
     result.width_ = width;
-  } else if (IsSLAtMostMode(measure_width_mode)) {
+  } else if (IsSLAtMostMode(measure_width_mode) && !nowrap_clip) {
     result.width_ = std::min(result.width_, width);
   }
   if (IsSLDefiniteMode(measure_height_mode)) {
