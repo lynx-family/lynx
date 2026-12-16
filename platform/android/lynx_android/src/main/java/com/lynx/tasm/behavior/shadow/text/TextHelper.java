@@ -970,8 +970,9 @@ public class TextHelper {
       return false;
     }
 
-    // On Honor devices running Android 15, setFontVariationSettings may crash in Minikin.
-    return Build.VERSION.SDK_INT != 35 || !DeviceUtils.isHonor();
+    // Font variations can crash Minikin during text measurement on Honor devices.
+    // TODO: Re-enable them after verifying Honor's fix on affected system builds.
+    return !DeviceUtils.isHonor();
   }
 
   private static int getStyleWeight(int weight) {
