@@ -21,6 +21,16 @@ public interface ILynxSecurityService extends IServiceProvider {
   enum LynxTasmType { TYPE_TEMPLATE, TYPE_DYNAMIC_COMPONENT }
 
   /**
+   * Initializes native snapshot verification, if supported by this service. Returning false means
+   * unsupported (legacy/custom service) and selects the Java-owned buffer fallback. A service that
+   * supports native verification must throw on initialization failure, never return false and
+   * silently select the fallback.
+   */
+  default boolean initializeNativeVerification() {
+    return false;
+  }
+
+  /**
    * use specified verify logic to check the template consistency.
    *
    * @param template: the input tasm binary.
