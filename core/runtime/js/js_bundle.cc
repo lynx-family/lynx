@@ -41,6 +41,25 @@ int AddAppServiceWrapForJsContent(std::string &js_content) {
       std::count(kPrefix, kPrefix + sizeof(kPrefix) - 1, '\n'));
 }
 
+int AddModuleWrapForJsContent(std::string &js_content) {
+  static constexpr char kPrefix[] =
+      "(function(require, module, exports, setTimeout, setInterval, "
+      "clearInterval, clearTimeout, NativeModules, console, "
+      "nativeAppId, LynxJSBI, lynx, requestAnimationFrame, "
+      "cancelAnimationFrame, fetch, window, document, "
+      "frames, self, location, navigator, localStorage, history, Caches, "
+      "screen, alert, confirm, prompt, XMLHttpRequest, WebSocket, "
+      "webkit, Reporter, print, global){\n";
+
+  static constexpr char kSuffix[] = "\n});";
+
+  js_content.reserve(js_content.size() + sizeof(kPrefix) + sizeof(kSuffix));
+  js_content.insert(0, kPrefix);
+  js_content.append(kSuffix);
+  return -static_cast<int>(
+      std::count(kPrefix, kPrefix + sizeof(kPrefix) - 1, '\n'));
+}
+
 void JsBundle::AddJsContent(const std::string &path, JsContent content) {
   js_files_.emplace(path, std::move(content));
 }

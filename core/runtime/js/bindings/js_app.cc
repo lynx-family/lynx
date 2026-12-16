@@ -110,21 +110,16 @@ Value BuildMemoryUsageResult(
 // default resource loader timeout is 5 seconds.
 constexpr long DEFAULT_RESOURCE_TIMEOUT = 5;
 
-void AddModuleWrapForJsContent(std::string& js_content) {
-  static constexpr char PREFIX[] =
-      "(function(require, module, exports, setTimeout, setInterval, "
-      "clearInterval, clearTimeout, NativeModules, console, "
-      "nativeAppId, LynxJSBI, lynx, requestAnimationFrame, "
-      "cancelAnimationFrame, fetch, window, document, "
-      "frames, self, location, navigator, localStorage, history, Caches, "
-      "screen, alert, confirm, prompt, XMLHttpRequest, WebSocket, "
-      "webkit, Reporter, print, global){\n";
-
-  static constexpr char SUFFIX[] = "\n});";
-
-  js_content.reserve(js_content.size() + sizeof(PREFIX) + sizeof(SUFFIX));
-  js_content.insert(0, PREFIX);
-  js_content.append(SUFFIX);
+base::expected<Value, JSINativeException> EvaluateJsContent(
+    Runtime& rt, const std::string& url, const JsContent& content) {
+  TRACE_EVENT(LYNX_TRACE_CATEGORY, APP_PREPARE_ANB_EVAL_SCRIPT, "isSourceCode",
+              content.IsSourceCode(), "isByteCode", content.IsByteCode(),
+              "size", content.GetBuffer()->size());
+  // PrimJS supports negative compilation offsets for generated wrappers.
+  const int offset =
+      rt.type() == JSRuntimeType::quickjs ? content.GetSourceLineOffset() : 0;
+  auto prepared = rt.prepareJavaScript(content.GetBuffer(), url, offset);
+  return rt.evaluatePreparedJavaScript(*prepared);
 }
 
 }  // namespace
@@ -3033,25 +3028,11 @@ base::expected<Value, JSINativeException> App::LoadScript(
     if (!entry_name.empty() && entry_name != tasm::DEFAULT_ENTRY_NAME) {
       source_url = GenerateDynamicComponentSourceUrl(entry_name, source_url);
     }
-    bool is_app_service_js = runtime::IsAppServiceJS(source_url);
-
-    {
-      TRACE_EVENT(LYNX_TRACE_CATEGORY, APP_PREPARE_ANB_EVAL_SCRIPT,
-                  "isSourceCode", content.IsSourceCode(), "isByteCode",
-                  content.IsByteCode(), "size", content.GetBuffer()->size());
-
-      // PrimJS supports negative compilation offsets for generated wrappers.
-      const int source_line_offset = rt->type() == JSRuntimeType::quickjs
-                                         ? content.GetSourceLineOffset()
-                                         : 0;
-      auto prep = rt->prepareJavaScript(std::move(content).GetBuffer(),
-                                        source_url, source_line_offset);
-      auto ret = rt->evaluatePreparedJavaScript(*prep);
-      if (is_app_service_js) {
-        state_ = ret.has_value() ? State::kAppLoaded : State::kAppLoadFailed;
-      }
-      return ret;
+    auto ret = EvaluateJsContent(*rt, source_url, content);
+    if (runtime::IsAppServiceJS(source_url)) {
+      state_ = ret.has_value() ? State::kAppLoaded : State::kAppLoadFailed;
     }
+    return ret;
   }
   return Value::undefined();
 }
@@ -3850,9 +3831,8 @@ base::expected<Value, JSINativeException> App::LoadCustomSectionScript(
     if (use_module_wrapper) {
       AddModuleWrapForJsContent(source_code);
     }
-    const auto buffer = std::make_shared<StringBuffer>(std::move(source_code));
-    auto prep = rt->prepareJavaScript(buffer, key);
-    return rt->evaluatePreparedJavaScript(*prep);
+    return EvaluateJsContent(
+        *rt, key, JsContent(std::move(source_code), JsContent::Type::SOURCE));
   }
 }
 

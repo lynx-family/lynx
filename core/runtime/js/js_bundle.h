@@ -23,6 +23,9 @@ namespace js {
 // path. Returns the line offset that maps wrapped code back to the source.
 int AddAppServiceWrapForJsContent(std::string &js_content);
 
+// Wraps a module factory and returns the line offset of its original source.
+int AddModuleWrapForJsContent(std::string &js_content);
+
 // A `JsContent` represents content of a js file, either source code or
 // bytecode.
 class JsContent {
