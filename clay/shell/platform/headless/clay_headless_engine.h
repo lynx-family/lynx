@@ -6,9 +6,11 @@
 #define CLAY_SHELL_PLATFORM_HEADLESS_CLAY_HEADLESS_ENGINE_H_
 
 #include <chrono>
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 
 #include "base/include/fml/macros.h"
 #include "build/build_config.h"
@@ -53,10 +55,11 @@ class ClayHeadlessEngine : public clay::PlatformViewEmbedderDelegate {
   void NotifyLocaleChange();
   void RequestPaint();
   // Prepare UI without drawing on Raster.
-  bool PrepareFrame();
+  bool PrepareFrame(std::optional<int64_t> frame_time_ns = std::nullopt);
   // Complete after the Raster draw returns, or inline if drawing is unavailable
   // or UI preparation cannot produce a layer tree.
-  void DemandDrawHw(std::function<void(bool)> completion);
+  void DemandDrawHw(std::function<void(bool)> completion,
+                    std::optional<int64_t> frame_time_ns = std::nullopt);
 
   void SetVisible(bool enable);
   void SetFontFaceCache(const char* font_family, const char* local_path);

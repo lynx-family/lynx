@@ -30,7 +30,7 @@ void SyncCompositorService::OnFirstMeaningfulLayout() {
   shell_->OnPostInvalidate(false);
 }
 
-bool SyncCompositorService::PrepareFrame() {
+bool SyncCompositorService::PrepareFrame(std::optional<int64_t> frame_time_ns) {
   has_invalidated_ = false;
   clay::Puppet<clay::Owner::kPlatform, UIFrameService> ui_frame_service =
       shell_->GetServiceManager()->GetService<UIFrameService>();
@@ -38,13 +38,15 @@ bool SyncCompositorService::PrepareFrame() {
       is_owner_same_thread<Owner::kPlatform, UIFrameService::kOwner>::value,
       "PrepareFrame requires synchronous UI preparation");
   bool prepared = false;
-  ui_frame_service.Act(
-      [&prepared](auto& impl) { prepared = impl.PrepareFrame(); });
+  ui_frame_service.Act([&prepared, frame_time_ns](auto& impl) {
+    prepared = impl.PrepareFrame(frame_time_ns);
+  });
   return prepared;
 }
 
 void SyncCompositorService::DemandDrawHw(bool force_draw,
-                                         std::function<void(bool)> completion) {
+                                         std::function<void(bool)> completion,
+                                         std::optional<int64_t> frame_time_ns) {
   has_invalidated_ = false;
   if (!first_meaningful_layout_) {
     // No layer tree can be produced yet.
@@ -70,8 +72,8 @@ void SyncCompositorService::DemandDrawHw(bool force_draw,
     completion = [promise](bool result) { promise->set_value(result); };
   }
   ui_frame_service.Act(
-      [completion = std::move(completion)](auto& impl) mutable {
-        impl.DemandDrawHw(std::move(completion));
+      [frame_time_ns, completion = std::move(completion)](auto& impl) mutable {
+        impl.DemandDrawHw(std::move(completion), frame_time_ns);
       });
 }
 

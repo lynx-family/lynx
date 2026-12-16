@@ -256,9 +256,10 @@ class LynxWindowlessRenderer
   // Call on the host/UI thread. Returns false if synchronous composition is
   // disabled, the renderer is not ready, or UI preparation remains incomplete.
   // Call with no draw in progress.
-  bool PrepareFrame() {
-    return windowless_renderer_ &&
-           lynx_windowless_renderer_prepare_frame(windowless_renderer_);
+  // Explicit monotonic nanosecond timestamp; see the C API for its contract.
+  bool PrepareFrame(int64_t frame_time_ns) {
+    return windowless_renderer_ && lynx_windowless_renderer_prepare_frame(
+                                       windowless_renderer_, frame_time_ns);
   }
 
   // Call after loading the template or bundle, on the host/UI thread in
@@ -268,9 +269,10 @@ class LynxWindowlessRenderer
   // unsupported. Rejected requests also invoke the callback once.
   // See lynx_windowless_renderer_demand_draw_hw for callback threading and
   // frame lifetime requirements.
-  void DemandDrawHw(lynx_windowless_draw_callback callback, void* user_data) {
-    lynx_windowless_renderer_demand_draw_hw(windowless_renderer_, callback,
-                                            user_data);
+  void DemandDrawHw(int64_t frame_time_ns,
+                    lynx_windowless_draw_callback callback, void* user_data) {
+    lynx_windowless_renderer_demand_draw_hw(windowless_renderer_, frame_time_ns,
+                                            callback, user_data);
   }
 
   virtual ~LynxWindowlessRenderer() {
@@ -347,7 +349,7 @@ class LynxWindowlessRenderer
 
   // Notifies the host of new frame work in synchronous composition, on the
   // host/platform thread.
-  // Defer PrepareFrame() and DemandDrawHw() to a later host-loop iteration.
+  // Defer PrepareFrame and DemandDrawHw to a later host-loop iteration.
   virtual void OnInvalidate() {}
 
   /* ----- Callbacks for platform function ----- */

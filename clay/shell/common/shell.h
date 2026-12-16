@@ -8,6 +8,7 @@
 #ifndef CLAY_SHELL_COMMON_SHELL_H_
 #define CLAY_SHELL_COMMON_SHELL_H_
 
+#include <cstdint>
 #include <deque>
 #include <functional>
 #include <memory>
@@ -347,7 +348,8 @@ class Shell final : public PlatformView::Delegate,
                                              skity::Vec2 picture_size) override;
 
   void OnDrawHardware(bool force_draw,
-                      std::function<void(bool)> completion = nullptr);
+                      std::function<void(bool)> completion = nullptr,
+                      std::optional<int64_t> frame_time_ns = std::nullopt);
 
   void SetClipboardData(const std::u16string& data) override {
     platform_view_->SetClipboardData(data);
