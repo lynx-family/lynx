@@ -105,6 +105,8 @@ class RecorderDirectoryTest : public ::testing::Test {
     wait(ark_.thread_);
     ark_.ResetForTesting();
     previous_directory_ = base::GetApplicationDataDirectory();
+    previous_path_ = ark_.file_path_;
+    ark_.SetRecorderPath("");
     directory_ =
         (std::filesystem::temp_directory_path() /
          std::filesystem::u8path(u8"lynx recorder \u5e94\u7528 \U0001f680"))
@@ -117,14 +119,29 @@ class RecorderDirectoryTest : public ::testing::Test {
   void TearDown() override {
     wait(ark_.thread_);
     ark_.ResetForTesting();
-    ark_.SetRecorderPath(previous_directory_);
+    ark_.SetRecorderPath(previous_path_);
     base::SetApplicationDataDirectory(previous_directory_);
     std::filesystem::remove_all(std::filesystem::u8path(directory_));
+  }
+
+  std::vector<std::string> FinishRecording(
+      const std::vector<int64_t>& expected_sessions) {
+    std::vector<std::string> files;
+    std::vector<int64_t> sessions;
+    ark_.EndRecord(
+        [&](std::vector<std::string>& paths, std::vector<int64_t>& ids) {
+          files = paths;
+          sessions = ids;
+        });
+    wait(ark_.thread_);
+    EXPECT_EQ(sessions, expected_sessions);
+    return files;
   }
 
   TestBenchBaseRecorder& ark_ = TestBenchBaseRecorder::GetInstance();
   std::string directory_;
   std::string previous_directory_;
+  std::string previous_path_;
 };
 
 }  // namespace
@@ -1207,11 +1224,139 @@ TEST_F(RecorderDirectoryTest, DefaultDirectoryCreationFailureCanRetry) {
   EXPECT_FALSE(ZlibDecompress(DecodeBase64(ReadFileContent(output))).empty());
 }
 
+TEST_F(RecorderDirectoryTest, ExportsBothFormatsWithoutViewConfig) {
+  constexpr int64_t record_id = 62526;
+  ark_.StartRecord(ArtifactFormat::kBoth);
+  wait(ark_.thread_);
+  EXPECT_EQ(ark_.file_path_, directory_ + "/testbench/");
+  rapidjson::Document params;
+  params.Parse(
+      R"({"url":"https://example.com/page.lynx.bundle","source":"dGVtcGxhdGUtYmluYXJ5"})");
+  ark_.RecordAction(kFuncLoadTemplate, params, record_id);
+  const auto files = FinishRecording({-1, -1});
+
+  const auto prefix = directory_ + "/testbench/62526";
+  ASSERT_EQ(files,
+            (std::vector<std::string>{prefix + ".json", prefix + ".zip"}));
+  rapidjson::Document recorded;
+  recorded.Parse(
+      ZlibDecompress(DecodeBase64(ReadFileContent(files[0]))).c_str());
+  ASSERT_FALSE(recorded.HasParseError());
+  ASSERT_EQ(recorded[kActionList].Size(), 1u);
+  EXPECT_STREQ(recorded[kActionList][0][kFunctionName].GetString(),
+               kFuncLoadTemplate);
+  const auto& config = recorded[kConfig];
+  ASSERT_TRUE(config.IsObject());
+  EXPECT_FALSE(config.HasMember("screenWidth"));
+  EXPECT_FALSE(config.HasMember("screenHeight"));
+  EXPECT_EQ(
+      JsonToCompactString(config),
+      R"({"missingMetadata":["sessionId","screenWidth","screenHeight"]})");
+  std::map<std::string, std::string> entries;
+  ASSERT_TRUE(ReadZipEntries(files[1], &entries));
+  EXPECT_EQ(entries["assets/template/template.bin"], "template-binary");
+  EXPECT_EQ(entries["config.json"], JsonToCompactString(config));
+  EXPECT_TRUE(ark_.replay_config_map_.empty());
+  EXPECT_TRUE(ark_.session_ids_.empty());
+}
+
+TEST_F(RecorderDirectoryTest, RetriesUnavailableDirectoryAtExport) {
+  constexpr int64_t record_id = 62527;
+  const auto child = std::filesystem::u8path(directory_ + "/testbench");
+  std::ofstream(child) << "occupied";
+  ark_.StartRecord();
+  rapidjson::Document params(rapidjson::kObjectType);
+  ark_.RecordAction("TestFunction", params, record_id);
+  wait(ark_.thread_);
+  EXPECT_TRUE(ark_.file_path_.empty());
+  std::filesystem::remove(child);
+
+  const auto files = FinishRecording({-1});
+  ASSERT_EQ(files,
+            (std::vector<std::string>{directory_ + "/testbench/62527.json"}));
+  EXPECT_FALSE(ZlibDecompress(DecodeBase64(ReadFileContent(files[0]))).empty());
+}
+
+TEST_F(RecorderDirectoryTest, RefreshingViewMetricsPreservesPreloadActions) {
+  constexpr int64_t record_id = 62530;
+  constexpr int64_t session_id = 44;
+  ark_.StartRecord();
+  ark_.InitConfig("", session_id, 1080, 2277, record_id);
+  rapidjson::Document params(rapidjson::kObjectType);
+  ark_.RecordAction(kFuncLoadTemplate, params, record_id);
+  // Attaching the view updates the metrics for the same preloaded engine.
+  ark_.InitConfig("", session_id, 720, 1280, record_id);
+  const auto files = FinishRecording({session_id});
+
+  ASSERT_EQ(files.size(), 1u);
+  rapidjson::Document recorded;
+  recorded.Parse(
+      ZlibDecompress(DecodeBase64(ReadFileContent(files[0]))).c_str());
+  ASSERT_FALSE(recorded.HasParseError());
+  ASSERT_EQ(recorded[kActionList].Size(), 1u);
+  EXPECT_STREQ(recorded[kActionList][0][kFunctionName].GetString(),
+               kFuncLoadTemplate);
+  const auto& config = recorded[kConfig];
+  EXPECT_FLOAT_EQ(config["screenWidth"].GetFloat(), 720);
+  EXPECT_FLOAT_EQ(config["screenHeight"].GetFloat(), 1280);
+  EXPECT_FALSE(config.HasMember("missingMetadata"));
+}
+
+TEST_F(RecorderDirectoryTest, MissingMetadataIsScopedToEachExport) {
+  constexpr int64_t record_id = 62528;
+  ark_.SetScreenSize(record_id, 390, 844);
+  for (int attempt = 0; attempt < 2; ++attempt) {
+    if (attempt == 1) {
+      ark_.InitConfig("", 42, 390, 844, record_id);
+    }
+    ark_.StartRecord();
+    const auto files = FinishRecording({attempt == 0 ? -1 : 42});
+    ASSERT_EQ(files.size(), 1u);
+    rapidjson::Document recorded;
+    recorded.Parse(
+        ZlibDecompress(DecodeBase64(ReadFileContent(files[0]))).c_str());
+    ASSERT_FALSE(recorded.HasParseError());
+    const auto& config = recorded[kConfig];
+    ASSERT_TRUE(config.IsObject());
+    EXPECT_FLOAT_EQ(config["screenWidth"].GetFloat(), 390);
+    EXPECT_FLOAT_EQ(config["screenHeight"].GetFloat(), 844);
+    if (attempt == 0) {
+      ASSERT_TRUE(config.HasMember("missingMetadata"));
+      EXPECT_EQ(JsonToCompactString(config["missingMetadata"]),
+                R"(["sessionId"])");
+    } else {
+      EXPECT_FALSE(config.HasMember("missingMetadata"));
+    }
+    EXPECT_FALSE(
+        ark_.replay_config_map_.at(record_id).HasMember("missingMetadata"));
+  }
+}
+
+TEST_F(RecorderDirectoryTest, PreservesValidFieldsWithIncompleteScreenSize) {
+  constexpr int64_t record_id = 62529;
+  ark_.InitConfig("", 43, 0, 844, record_id);
+  ark_.StartRecord();
+  const auto files = FinishRecording({43});
+  ASSERT_EQ(files.size(), 1u);
+  rapidjson::Document recorded;
+  recorded.Parse(
+      ZlibDecompress(DecodeBase64(ReadFileContent(files[0]))).c_str());
+  ASSERT_FALSE(recorded.HasParseError());
+  const auto& config = recorded[kConfig];
+  ASSERT_TRUE(config.IsObject());
+  EXPECT_FALSE(config.HasMember("screenWidth"));
+  EXPECT_FLOAT_EQ(config["screenHeight"].GetFloat(), 844);
+  ASSERT_TRUE(config.HasMember("missingMetadata"));
+  EXPECT_EQ(JsonToCompactString(config["missingMetadata"]),
+            R"(["screenWidth"])");
+}
+
 TEST_F(RecorderDirectoryTest, EmptyDirectorySkipsRelativeArtifacts) {
   constexpr int64_t record_id = 62522;
   ASSERT_FALSE(std::filesystem::exists("62522.json"));
   ASSERT_FALSE(std::filesystem::exists("62522.zip"));
-  ark_.SetRecorderPath("");
+  // Neither start nor export can resolve a default under a missing root.
+  base::SetApplicationDataDirectory(directory_ + "/missing");
   ark_.StartRecord(ArtifactFormat::kBoth);
   rapidjson::Document params;
   params.Parse(

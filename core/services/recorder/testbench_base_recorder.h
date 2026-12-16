@@ -98,6 +98,8 @@ class TestBenchBaseRecorder {
   TestBenchBaseRecorder(const TestBenchBaseRecorder&) = delete;
   TestBenchBaseRecorder& operator=(const TestBenchBaseRecorder&) = delete;
 
+  void EnsureRecorderPath();
+  rapidjson::Value BuildExportConfig(int64_t record_id, int64_t session_id);
   int64_t RecordTime(rapidjson::Value& val);
   rapidjson::Value& GetRecordedFileField(int64_t record_id,
                                          const std::string& filed_name);

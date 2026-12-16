@@ -5,7 +5,6 @@ package com.lynx.devtool;
 
 import android.content.Context;
 import android.content.pm.ApplicationInfo;
-import android.content.res.Resources;
 import android.text.TextUtils;
 import android.util.DisplayMetrics;
 import android.view.InputEvent;
@@ -116,6 +115,10 @@ public class LynxInspectorOwner implements LynxBaseInspectorOwnerNG, LynxBaseIns
   @Override
   public void attach(LynxView lynxView) {
     mLynxView = new WeakReference<>(lynxView);
+    // Replace the application metrics used during preload with the view's window metrics.
+    if (lynxView != null && mRecordID != 0 && getSessionID() > 0) {
+      initRecord();
+    }
     if (mDevMenu != null) {
       mDevMenu.attach(lynxView);
     }
@@ -206,15 +209,14 @@ public class LynxInspectorOwner implements LynxBaseInspectorOwnerNG, LynxBaseIns
 
   private void initRecord() {
     LynxView lynxView = getLynxView();
-    if (lynxView == null || lynxView.getLynxContext() == null) {
+    // A preloaded engine can start and finish recording before a view is attached.
+    Context context = lynxView != null ? lynxView.getContext() : LynxEnv.inst().getAppContext();
+    if (context == null) {
       return;
     }
-    Resources resources = lynxView.getContext().getResources();
-    DisplayMetrics dm = resources.getDisplayMetrics();
-    float screenWidth = dm.widthPixels;
-    float screenHeight = dm.heightPixels;
+    DisplayMetrics dm = context.getResources().getDisplayMetrics();
     nativeInitRecorderConfig(
-        "", mLynxDevToolNG.getSessionId(), screenWidth, screenHeight, mRecordID);
+        "", mLynxDevToolNG.getSessionId(), dm.widthPixels, dm.heightPixels, mRecordID);
   }
 
   private void sendConsoleMessage(String text, int level, long timestamp) {
