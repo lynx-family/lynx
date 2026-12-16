@@ -10,5 +10,8 @@
 
 - (instancetype)initWithTextID:(int32_t)textID
                rendererContext:(LynxRendererContext *)rendererContext;
+- (instancetype)initWithTextID:(int32_t)textID
+               rendererContext:(LynxRendererContext *)rendererContext
+                         scale:(CGFloat)scale;
 
 @end

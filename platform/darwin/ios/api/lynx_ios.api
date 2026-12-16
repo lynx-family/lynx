@@ -355,6 +355,7 @@ public class LynxBackgroundInfo : NSObject {
   public CGRect LynxBackgroundInfo::getContentRect:(CGRect paddingRect);
   public UIEdgeInsets LynxBackgroundInfo::getPaddingInsets();
   public UIImage * LynxBackgroundInfo::getBorderLayerImageWithSize:(CGSize viewSize);
+  public UIImage * LynxBackgroundInfo::getBorderLayerImageWithSize:scale:(CGSize viewSize,[scale] CGFloat scale);
   public CGPathRef LynxBackgroundInfo::getBorderLayerPathWithSize:(CGSize viewSize);
   public BOOL LynxBackgroundInfo::updateOutlineWidth:(CGFloat outlineWidth);
   public BOOL LynxBackgroundInfo::updateOutlineColor:(UIColor *outlineColor);
@@ -539,6 +540,7 @@ public class LynxBackgroundSubBackgroundLayer : LynxBackgroundSubLayer {
   public LynxBackgroundClipType LynxBackgroundSubBackgroundLayer::backgroundColorClip backgroundColorClip;
   public UIEdgeInsets LynxBackgroundSubBackgroundLayer::paddingWidth paddingWidth;
   public CGRect LynxBackgroundSubBackgroundLayer::shadowsBounds shadowsBounds;
+  public CGFloat LynxBackgroundSubBackgroundLayer::screenScale screenScale;
   public void LynxBackgroundSubBackgroundLayer::markDirtyWithSize:radii:borderInsets:backgroundColor:drawToEdge:capInsets:isGradientOnly:isPixelated:(CGSize viewSize,[radii] LynxBorderRadii cornerRadii,[borderInsets] UIEdgeInsets borderInsets,[backgroundColor] UIColor *backgroundColor,[drawToEdge] BOOL drawToEdge,[capInsets] UIEdgeInsets insets,[isGradientOnly] BOOL isGradientOnly,[isPixelated] BOOL isPixelated);
   public void LynxBackgroundSubBackgroundLayer::setAnimatedPropsWithImage:(UIImage *image);
   public void LynxBackgroundSubBackgroundLayer::detachAllGradientLayers();
@@ -564,10 +566,14 @@ public class LynxBackgroundUtils : NSObject {
   public CGRect LynxBackgroundUtils::LynxGetRectWithEdgeInsets(CGRect bounds, UIEdgeInsets border);
   public BOOL LynxBackgroundUtils::LynxBorderInsetsNotLargeThan(UIEdgeInsets borderInsets, float val);
   public bool LynxBackgroundUtils::LynxUpdateOutlineLayer(CALayer *layer, CGSize viewSize, LynxBorderStyle style, UIColor *color, float width);
+  public bool LynxBackgroundUtils::LynxUpdateOutlineLayerWithScale:(CALayer *layer, CGSize viewSize, LynxBorderStyle style, UIColor *color, float width, CGFloat scale);
   public void LynxBackgroundUtils::LynxUpdateLayerWithImage(CALayer *layer, UIImage *image);
   public UIImage * LynxBackgroundUtils::LynxGetBorderLayerImage(LynxBorderStyles borderStyles, CGSize viewSize, LynxBorderRadii cornerRadii, UIEdgeInsets borderInsets, LynxBorderColors borderColors, BOOL drawToEdge);
+  public UIImage * LynxBackgroundUtils::LynxGetBorderLayerImageWithScale(LynxBorderStyles borderStyles, CGSize viewSize, LynxBorderRadii cornerRadii, UIEdgeInsets borderInsets, LynxBorderColors borderColors, BOOL drawToEdge, CGFloat scale);
   public UIImage * LynxBackgroundUtils::LynxGetBackgroundImage(CGSize viewSize, LynxBorderRadii cornerRadii, UIEdgeInsets borderInsets, CGColorRef backgroundColor, BOOL drawToEdge, NSArray *bgImageInfoArr, BOOL pixelated);
+  public UIImage * LynxBackgroundUtils::LynxGetBackgroundImageWithScale(CGSize viewSize, LynxBorderRadii cornerRadii, UIEdgeInsets borderInsets, CGColorRef backgroundColor, BOOL drawToEdge, NSArray *bgImageInfoArr, BOOL pixelated, CGFloat scale);
   public UIImage * LynxBackgroundUtils::LynxGetBackgroundImageWithClip(CGSize viewSize, LynxBorderRadii cornerRadii, UIEdgeInsets borderInsets, CGColorRef backgroundColor, BOOL drawToEdge, NSArray *bgImageInfoArr, LynxBackgroundClipType clip, UIEdgeInsets paddingInsets, BOOL pixelated);
+  public UIImage * LynxBackgroundUtils::LynxGetBackgroundImageWithClipAndScale(CGSize viewSize, LynxBorderRadii cornerRadii, UIEdgeInsets borderInsets, CGColorRef backgroundColor, BOOL drawToEdge, NSArray *bgImageInfoArr, LynxBackgroundClipType clip, UIEdgeInsets paddingInsets, BOOL pixelated, CGFloat scale);
   public CGPathRef LynxBackgroundUtils::LynxCreateBorderCenterPath(CGSize viewSize, LynxBorderRadii cornerRadius, UIEdgeInsets borderWidth);
   public CGPathRef LynxBackgroundUtils::LynxCreateBorderAreaPath(CGSize viewSize, LynxBorderRadii cornerRadius, UIEdgeInsets borderWidth);
   public void LynxBackgroundUtils::LynxUpdateBorderLayerWithPath(CAShapeLayer *borderLayer, CGPathRef path, LynxBackgroundInfo *info);
@@ -4240,6 +4246,7 @@ public class LynxTextInfoModule : NSObject, <LynxContextModule> {
 
 public class LynxTextLayer : CALayer, <CALayerDelegate> {
   public instancetype LynxTextLayer::initWithLynxTextRenderer:(LynxTextRenderer *textRenderer);
+  public instancetype LynxTextLayer::initWithLynxTextRenderer:scale:(LynxTextRenderer *textRenderer,[scale] CGFloat scale);
 }
 
 public class LynxTextLayoutManager : NSLayoutManager {
@@ -4255,10 +4262,12 @@ public class LynxTextOverflowLayer : CALayer {
   public LynxTextView* LynxTextOverflowLayer::view view;
   public instancetype LynxTextOverflowLayer::init();
   public instancetype LynxTextOverflowLayer::initWithView:(nullable LynxTextView *view);
+  public instancetype LynxTextOverflowLayer::initWithView:scale:(nullable LynxTextView *view,[scale] CGFloat scale);
 }
 
 public class LynxTextraLayer : CALayer, <CALayerDelegate> {
   public instancetype LynxTextraLayer::initWithTextID:rendererContext:(int32_t textID,[rendererContext] LynxRendererContext *rendererContext);
+  public instancetype LynxTextraLayer::initWithTextID:rendererContext:scale:(int32_t textID,[rendererContext] LynxRendererContext *rendererContext,[scale] CGFloat scale);
 }
 
 public class LynxTextRenderer : NSObject {

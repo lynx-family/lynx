@@ -9,6 +9,8 @@
 #import <Lynx/LynxUI+Internal.h>
 #import <Lynx/LynxWeakProxy.h>
 
+#import "../../utils/LynxScreenScaleUtils.h"
+
 @interface LynxBackgroundSubBackgroundLayer () {
   bool _needCalculateInterval;
   double _singleFrameDuration;
@@ -187,16 +189,18 @@ dispatch_block_t mDispatchTask = NULL;
   // deep copy thread safe.
   NSArray* imageArrayInfo = [[NSArray alloc] initWithArray:self.imageArray];
   UIColor* backgroundColorCopy = [_layerBackgroundColor copy];
+  const CGSize viewSize = _viewSize;
+  const LynxBorderRadii cornerRadii = _cornerRadii;
+  const UIEdgeInsets borderInsets = _borderInsets;
+  const LynxBackgroundClipType backgroundColorClip = _backgroundColorClip;
+  const UIEdgeInsets paddingWidth = _paddingWidth;
+  const BOOL isPixelated = _isPixelated;
+  const CGFloat scale = LynxValidatedScreenScale(_screenScale);
 
   lynx_async_get_background_image_block_t displayBlock = ^{
-    __strong LynxBackgroundSubBackgroundLayer* strongSelf = weakSelf;
-    if (strongSelf) {
-      return LynxGetBackgroundImageWithClip(
-          strongSelf->_viewSize, strongSelf->_cornerRadii, strongSelf->_borderInsets,
-          [backgroundColorCopy CGColor], NO, imageArrayInfo, strongSelf -> _backgroundColorClip,
-          strongSelf -> _paddingWidth, strongSelf -> _isPixelated);
-    }
-    return (UIImage*)nil;
+    return LynxGetBackgroundImageWithClipAndScale(
+        viewSize, cornerRadii, borderInsets, [backgroundColorCopy CGColor], NO, imageArrayInfo,
+        backgroundColorClip, paddingWidth, isPixelated, scale);
   };
 
   lynx_async_display_completion_block_t completionBlock = ^(UIImage* frame) {
@@ -308,6 +312,13 @@ dispatch_block_t mDispatchTask = NULL;
   // Deep copy thread safe.
   NSArray* imageArrayInfo = [[NSArray alloc] initWithArray:self.imageArray];
   UIColor* backgroundColorCopy = [_layerBackgroundColor copy];
+  const CGSize viewSize = _viewSize;
+  const LynxBorderRadii cornerRadii = _cornerRadii;
+  const UIEdgeInsets borderInsets = _borderInsets;
+  const LynxBackgroundClipType backgroundColorClip = _backgroundColorClip;
+  const UIEdgeInsets paddingWidth = _paddingWidth;
+  const BOOL isPixelated = _isPixelated;
+  const CGFloat scale = LynxValidatedScreenScale(_screenScale);
 
   return dispatch_block_create(DISPATCH_BLOCK_ASSIGN_CURRENT, ^{
     __strong LynxBackgroundSubBackgroundLayer* strongSelf = weakSelf;
@@ -317,10 +328,9 @@ dispatch_block_t mDispatchTask = NULL;
       // next frame.
       for (NSInteger i = 0; i < count; ++i) {
         @autoreleasepool {
-          UIImage* frame = LynxGetBackgroundImageWithClip(
-              strongSelf->_viewSize, strongSelf->_cornerRadii, strongSelf->_borderInsets,
-              [backgroundColorCopy CGColor], NO, imageArrayInfo, strongSelf -> _backgroundColorClip,
-              strongSelf -> _paddingWidth, strongSelf -> _isPixelated);
+          UIImage* frame = LynxGetBackgroundImageWithClipAndScale(
+              viewSize, cornerRadii, borderInsets, [backgroundColorCopy CGColor], NO,
+              imageArrayInfo, backgroundColorClip, paddingWidth, isPixelated, scale);
           if (frame) {
             // prevent add nil exception
             @synchronized(strongSelf.frameQueue) {

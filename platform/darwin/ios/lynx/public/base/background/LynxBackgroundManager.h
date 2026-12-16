@@ -57,6 +57,7 @@ typedef NS_ENUM(uint8_t, LynxBgShapeLayerProp) {
 @property(nonatomic) LynxBackgroundClipType backgroundColorClip;
 @property(nonatomic, assign) UIEdgeInsets paddingWidth;
 @property(nonatomic, assign) CGRect shadowsBounds;
+@property(nonatomic, assign) CGFloat screenScale;
 
 - (void)markDirtyWithSize:(CGSize)viewSize
                     radii:(LynxBorderRadii)cornerRadii

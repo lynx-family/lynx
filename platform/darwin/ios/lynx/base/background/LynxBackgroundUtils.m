@@ -8,7 +8,15 @@
 #import <Lynx/LynxUI+Internal.h>
 #import <Lynx/LynxUIUnitUtils.h>
 
+#import "../../utils/LynxScreenScaleUtils.h"
+
 #include "core/renderer/ui_wrapper/painting/ios/rounded_rect_darwin.h"
+
+static inline CGSize LynxRoundViewSizeWithScale(CGSize viewSize, CGFloat scale) {
+  scale = LynxValidatedScreenScale(scale);
+  return CGSizeMake(round(viewSize.width * scale) / scale,
+                    round(viewSize.height * scale) / scale);
+}
 
 void LynxDrawBackgroundToImageContext(LynxBorderRadii cornerRadii, UIEdgeInsets borderInsets,
                                       CGColorRef backgroundColor, BOOL drawToEdge,
@@ -283,6 +291,12 @@ BOOL LynxBorderInsetsNotLargeThan(UIEdgeInsets borderInsets, float val) {
 #pragma mark update layer
 bool LynxUpdateOutlineLayer(CALayer* layer, CGSize viewSize, LynxBorderStyle style, UIColor* color,
                             float width) {
+  return LynxUpdateOutlineLayerWithScale(layer, viewSize, style, color, width,
+                                         LynxResolveScreenScale(nil));
+}
+
+bool LynxUpdateOutlineLayerWithScale(CALayer* layer, CGSize viewSize, LynxBorderStyle style,
+                                     UIColor* color, float width, CGFloat scale) {
   CGRect rect = {.size = viewSize};
   rect = LynxGetBoundsAutoAdjust(rect);
 
@@ -293,7 +307,7 @@ bool LynxUpdateOutlineLayer(CALayer* layer, CGSize viewSize, LynxBorderStyle sty
   if (oldCtx) {
     UIGraphicsPushContext(oldCtx);
   }
-  UIGraphicsBeginImageContextWithOptions(frameRect.size, NO, 0.0);
+  UIGraphicsBeginImageContextWithOptions(frameRect.size, NO, LynxValidatedScreenScale(scale));
   CGContextRef ctx = UIGraphicsGetCurrentContext();
   const LynxRenderBorderStyle renderStyle = LynxToRenderBorderStyle(style);
   const UIEdgeInsets borderInsets = {width, width, width, width};
@@ -367,12 +381,32 @@ UIImage* LynxGetBackgroundImage(CGSize viewSize, LynxBorderRadii cornerRadii,
                                         UIEdgeInsetsZero, pixelated);
 }
 
+UIImage* LynxGetBackgroundImageWithScale(CGSize viewSize, LynxBorderRadii cornerRadii,
+                                         UIEdgeInsets borderInsets, CGColorRef backgroundColor,
+                                         BOOL drawToEdge, NSArray* bgImageInfoArr, BOOL pixelated,
+                                         CGFloat scale) {
+  return LynxGetBackgroundImageWithClipAndScale(
+      viewSize, cornerRadii, borderInsets, backgroundColor, drawToEdge, bgImageInfoArr,
+      LynxBackgroundClipBorderBox, UIEdgeInsetsZero, pixelated, scale);
+}
+
 UIImage* LynxGetBackgroundImageWithClip(CGSize viewSize, LynxBorderRadii cornerRadii,
                                         UIEdgeInsets borderInsets, CGColorRef backgroundColor,
                                         BOOL drawToEdge, NSArray* bgImageInfoArr,
                                         LynxBackgroundClipType clipType, UIEdgeInsets paddingInsets,
                                         BOOL pixelated) {
-  viewSize = LynxRoundViewSize(viewSize);
+  return LynxGetBackgroundImageWithClipAndScale(viewSize, cornerRadii, borderInsets,
+                                                backgroundColor, drawToEdge, bgImageInfoArr,
+                                                clipType, paddingInsets, pixelated,
+                                                LynxResolveScreenScale(nil));
+}
+
+UIImage* LynxGetBackgroundImageWithClipAndScale(
+    CGSize viewSize, LynxBorderRadii cornerRadii, UIEdgeInsets borderInsets,
+    CGColorRef backgroundColor, BOOL drawToEdge, NSArray* bgImageInfoArr,
+    LynxBackgroundClipType clipType, UIEdgeInsets paddingInsets, BOOL pixelated, CGFloat scale) {
+  scale = LynxValidatedScreenScale(scale);
+  viewSize = LynxRoundViewSizeWithScale(viewSize, scale);
   CGRect rect = {.size = viewSize};
   rect = LynxGetBoundsAutoAdjust(rect);
 
@@ -408,7 +442,7 @@ UIImage* LynxGetBackgroundImageWithClip(CGSize viewSize, LynxBorderRadii cornerR
                                          bgImageInfoArr, rect, ctx);
       }
                     opaque:opaque
-                     scale:[LynxUIUnitUtils screenScale]
+                     scale:scale
                       size:rect.size];
   return image;
 }
@@ -416,6 +450,16 @@ UIImage* LynxGetBackgroundImageWithClip(CGSize viewSize, LynxBorderRadii cornerR
 UIImage* LynxGetBorderLayerImage(LynxBorderStyles borderStyles, CGSize viewSize,
                                  LynxBorderRadii cornerRadii, UIEdgeInsets borderInsets,
                                  LynxBorderColors borderColors, BOOL drawToEdge) {
+  return LynxGetBorderLayerImageWithScale(borderStyles, viewSize, cornerRadii, borderInsets,
+                                          borderColors, drawToEdge, LynxResolveScreenScale(nil));
+}
+
+UIImage* LynxGetBorderLayerImageWithScale(LynxBorderStyles borderStyles, CGSize viewSize,
+                                          LynxBorderRadii cornerRadii, UIEdgeInsets borderInsets,
+                                          LynxBorderColors borderColors, BOOL drawToEdge,
+                                          CGFloat scale) {
+  scale = LynxValidatedScreenScale(scale);
+  viewSize = LynxRoundViewSizeWithScale(viewSize, scale);
   CGRect rect = {.size = viewSize};
   rect = LynxGetBoundsAutoAdjust(rect);
   borderInsets = LynxGetEdgeInsets(rect, borderInsets, 1.0);
@@ -430,7 +474,7 @@ UIImage* LynxGetBorderLayerImage(LynxBorderStyles borderStyles, CGSize viewSize,
                                      context);
       }
                     opaque:NO
-                     scale:[LynxUIUnitUtils screenScale]
+                     scale:scale
                       size:rect.size];
   return image;
 }

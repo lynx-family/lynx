@@ -11,6 +11,8 @@
 #import <Lynx/LynxView+Internal.h>
 #import <libkern/OSAtomic.h>
 
+#import "../utils/LynxScreenScaleUtils.h"
+
 @implementation LynxUI (AsyncDisplay)
 
 + (void)drawRect:(CGRect)bounds withParameters:(id)drawParameters {
@@ -83,7 +85,8 @@
   [self displayAsyncWithCompletionBlock:^(UIImage *_Nonnull image) {
     CALayer *layer = weakSelf.view.layer;
     layer.contents = (id)image.CGImage;
-    layer.contentsScale = [LynxUIUnitUtils screenScale];
+    layer.contentsScale =
+        image.scale > 0 ? image.scale : LynxResolveScreenScale(weakSelf.context.screenMetrics);
   }];
 }
 
@@ -119,7 +122,10 @@
   int32_t displaySentinelValue = OSAtomicIncrement32(&_displaySentinel);
 #pragma GCC diagnostic pop
   __weak LynxUI *weakSelf = self;
-  id drawParameter = [weakSelf drawParameter];
+  id drawParameter = [self drawParameter];
+  CGSize frameSize = [self frameSize];
+  CGFloat scale = LynxResolveScreenScale(self.context.screenMetrics);
+  Class uiClass = self.class;
   lynx_iscancelled_block_t isCancelledBlock = ^BOOL {
     __strong LynxUI *strongSelf = weakSelf;
     return strongSelf == nil || (displaySentinelValue != strongSelf->_displaySentinel);
@@ -130,12 +136,12 @@
     UIImage *image = [LynxUI
         imageWithActionBlock:^(CGContextRef _Nonnull context) {
           UIGraphicsPushContext(context);
-          [weakSelf.class drawRect:bounds withParameters:drawParameter];
+          [uiClass drawRect:bounds withParameters:drawParameter];
           UIGraphicsPopContext();
         }
                       opaque:NO
-                       scale:[LynxUIUnitUtils screenScale]
-                        size:weakSelf.frameSize];
+                       scale:scale
+                        size:frameSize];
     return image;
   };
   lynx_async_operation_completion_block_t completionBlock = ^(id value, BOOL canceled) {

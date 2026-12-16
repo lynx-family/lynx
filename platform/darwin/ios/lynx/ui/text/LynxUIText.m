@@ -17,6 +17,8 @@
 #import <Lynx/LynxUnitUtils.h>
 #import <Lynx/LynxView+Internal.h>
 
+#import "../../utils/LynxScreenScaleUtils.h"
+
 @interface LynxTextRenderer (LynxInlineEventTarget)
 - (nullable NSNumber *)inlineTextEventTargetAtPoint:(CGPoint)point;
 @end
@@ -378,9 +380,7 @@ LYNX_PROPS_GROUP_DECLARE(
     [self.children
         enumerateObjectsUsingBlock:^(LynxUI *_Nonnull child, NSUInteger idx, BOOL *_Nonnull stop) {
           if (child.sign == attachment.sign) {
-            // TODO(xiamengfei.moonface): [ResizableWindowScale] Check whether this should use
-            // window or physical screen metrics.
-            CGFloat scale = [UIScreen mainScreen].scale;
+            CGFloat scale = LynxResolveScreenScale(self.context.screenMetrics);
             if (attachment.nativeAttachment) {
               if (CGRectIsEmpty(attachment.frame) && ![child.view isHidden]) {
                 [child.view setHidden:YES];
@@ -452,6 +452,8 @@ LYNX_PROPS_GROUP_DECLARE(
       layer.frame = CGRectMake(0.f, 0.f, image.size.width, image.size.height);
     }
     layer.contents = (id)image.CGImage;
+    layer.contentsScale =
+        image.scale > 0 ? image.scale : LynxResolveScreenScale(weakSelf.context.screenMetrics);
   }];
 }
 
@@ -469,7 +471,9 @@ LYNX_PROPS_GROUP_DECLARE(
 }
 
 - (void)addOverflowLayer {
-  _overflow_layer = [[LynxTextOverflowLayer alloc] initWithView:self.view];
+  _overflow_layer = [[LynxTextOverflowLayer alloc]
+      initWithView:self.view
+             scale:LynxResolveScreenScale(self.context.screenMetrics)];
   if (_delegate == nil) {
     _delegate = [[LynxCALayerDelegate alloc] init];
   }
@@ -725,10 +729,22 @@ LYNX_PROPS_GROUP_DECLARE(
     return;
   }
 
+  _overflow_layer.contentsScale = LynxResolveScreenScale(self.context.screenMetrics);
   CGSize size = [self frameSize];
   CGRect overflowLayerFrame =
       CGRectMake(-overflowOffset.x, -overflowOffset.y, size.width, size.height);
   _overflow_layer.frame = overflowLayerFrame;
+}
+
+- (void)lynx_refreshScreenScale {
+  CGFloat scale = LynxResolveScreenScale(self.context.screenMetrics);
+  if (_overflow_layer) {
+    _overflow_layer.contentsScale = scale;
+    [_overflow_layer setNeedsDisplay];
+  }
+  [self.view setNeedsDisplay];
+  _isDirty = YES;
+  [self requestDisplay];
 }
 
 #pragma mark prop setter

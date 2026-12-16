@@ -26,6 +26,8 @@
 
 - (void)detachHostDecorationLayers;
 
+- (void)lynx_refreshScreenScale;
+
 - (void)reattachHostDecorationLayers;
 
 - (void)syncHostDecorationLayers;

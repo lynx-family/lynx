@@ -17,6 +17,10 @@
 #import "LynxDisplayListApplier+Internal.h"
 #import "LynxTextraLayer.h"
 
+#import "../utils/LynxScreenScaleUtils.h"
+
+#include <math.h>
+
 #include <stack>
 #include "base/include/vector.h"
 #include "gfx/public/display_list_reader.h"
@@ -278,6 +282,7 @@ bool UpdateLegacyViewLayoutOffsetIfNeeded(UIView *view, CGPoint offset) {
         if (box_index < 0 || static_cast<size_t>(box_index) >= box_array_.size()) {
           break;
         }
+        const CGFloat scale = LynxResolveScreenScale(_renderer_context.uiContext.screenMetrics);
         CALayer *layer = nil;
         BOOL needsDisplay = YES;
         if ([self isTextServiceModeOn]) {
@@ -287,7 +292,8 @@ bool UpdateLegacyViewLayoutOffsetIfNeeded(UIView *view, CGPoint offset) {
             [_previousContent removeObjectForKey:bundleIdentity];
             if (layer == nil) {
               layer = [[LynxTextraLayer alloc] initWithTextID:text_id
-                                              rendererContext:_renderer_context];
+                                              rendererContext:_renderer_context
+                                                        scale:scale];
             } else {
               needsDisplay = layer.contents == nil;
             }
@@ -300,7 +306,7 @@ bool UpdateLegacyViewLayoutOffsetIfNeeded(UIView *view, CGPoint offset) {
             layer = [_previousContent objectForKey:textRenderer];
             [_previousContent removeObjectForKey:textRenderer];
             if (layer == nil) {
-              layer = [[LynxTextLayer alloc] initWithLynxTextRenderer:textRenderer];
+              layer = [[LynxTextLayer alloc] initWithLynxTextRenderer:textRenderer scale:scale];
             } else {
               needsDisplay = layer.contents == nil;
             }
@@ -308,6 +314,10 @@ bool UpdateLegacyViewLayoutOffsetIfNeeded(UIView *view, CGPoint offset) {
           }
         }
         if (layer != nil) {
+          if (fabs(layer.contentsScale - scale) > 1e-6) {
+            layer.contentsScale = scale;
+            needsDisplay = YES;
+          }
           CGSize oldSize = layer.bounds.size;
           [self applyRectToLayer:layer withBoxIndex:box_index];
           [self insertLayer:layer];
@@ -395,7 +405,8 @@ bool UpdateLegacyViewLayoutOffsetIfNeeded(UIView *view, CGPoint offset) {
           break;
         }
 
-        const CGFloat scale = _view.window.screen.scale ?: _view.contentScaleFactor;
+        const CGFloat scale =
+            LynxResolveScreenScale(_renderer_context.uiContext.screenMetrics);
         const bool repeatX = background.repeat_x == LynxBackgroundRepeatRepeat;
         const bool repeatY = background.repeat_y == LynxBackgroundRepeatRepeat;
         CAReplicatorLayer *horizontal = [CAReplicatorLayer layer];
@@ -606,6 +617,10 @@ bool UpdateLegacyViewLayoutOffsetIfNeeded(UIView *view, CGPoint offset) {
         if (borderImage) {
           CALayer *borderLayer = [CALayer layer];
           borderLayer.contents = (id)borderImage.CGImage;
+          borderLayer.contentsScale = borderImage.scale > 0
+                                          ? borderImage.scale
+                                          : LynxResolveScreenScale(
+                                                _renderer_context.uiContext.screenMetrics);
 
           borderLayer.frame = borderFrame;
 
@@ -1385,7 +1400,9 @@ bool UpdateLegacyViewLayoutOffsetIfNeeded(UIView *view, CGPoint offset) {
   LynxBorderRadii cornerRadii = [self borderRadiiWithRoundedRectangle:outBox];
 
   // Generate border image using existing utility
-  return LynxGetBorderLayerImage(borderStyles, size, cornerRadii, borderInsets, borderColors, NO);
+  return LynxGetBorderLayerImageWithScale(
+      borderStyles, size, cornerRadii, borderInsets, borderColors, NO,
+      LynxResolveScreenScale(_renderer_context.uiContext.screenMetrics));
 }
 
 @end

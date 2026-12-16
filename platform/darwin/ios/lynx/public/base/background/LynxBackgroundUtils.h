@@ -80,18 +80,32 @@ BOOL LynxBorderInsetsNotLargeThan(UIEdgeInsets borderInsets, float val);
 
 bool LynxUpdateOutlineLayer(CALayer* layer, CGSize viewSize, LynxBorderStyle style, UIColor* color,
                             float width);
+bool LynxUpdateOutlineLayerWithScale(CALayer* layer, CGSize viewSize, LynxBorderStyle style,
+                                     UIColor* color, float width, CGFloat scale);
 void LynxUpdateLayerWithImage(CALayer* layer, UIImage* image);
 UIImage* LynxGetBorderLayerImage(LynxBorderStyles borderStyles, CGSize viewSize,
                                  LynxBorderRadii cornerRadii, UIEdgeInsets borderInsets,
                                  LynxBorderColors borderColors, BOOL drawToEdge);
+UIImage* LynxGetBorderLayerImageWithScale(LynxBorderStyles borderStyles, CGSize viewSize,
+                                          LynxBorderRadii cornerRadii, UIEdgeInsets borderInsets,
+                                          LynxBorderColors borderColors, BOOL drawToEdge,
+                                          CGFloat scale);
 UIImage* LynxGetBackgroundImage(CGSize viewSize, LynxBorderRadii cornerRadii,
                                 UIEdgeInsets borderInsets, CGColorRef backgroundColor,
                                 BOOL drawToEdge, NSArray* bgImageInfoArr, BOOL pixelated);
+UIImage* LynxGetBackgroundImageWithScale(CGSize viewSize, LynxBorderRadii cornerRadii,
+                                         UIEdgeInsets borderInsets, CGColorRef backgroundColor,
+                                         BOOL drawToEdge, NSArray* bgImageInfoArr, BOOL pixelated,
+                                         CGFloat scale);
 UIImage* LynxGetBackgroundImageWithClip(CGSize viewSize, LynxBorderRadii cornerRadii,
                                         UIEdgeInsets borderInsets, CGColorRef backgroundColor,
                                         BOOL drawToEdge, NSArray* bgImageInfoArr,
                                         LynxBackgroundClipType clip, UIEdgeInsets paddingInsets,
                                         BOOL pixelated);
+UIImage* LynxGetBackgroundImageWithClipAndScale(
+    CGSize viewSize, LynxBorderRadii cornerRadii, UIEdgeInsets borderInsets,
+    CGColorRef backgroundColor, BOOL drawToEdge, NSArray* bgImageInfoArr,
+    LynxBackgroundClipType clip, UIEdgeInsets paddingInsets, BOOL pixelated, CGFloat scale);
 
 CGPathRef LynxCreateBorderCenterPath(CGSize viewSize, LynxBorderRadii cornerRadius,
                                      UIEdgeInsets borderWidth);

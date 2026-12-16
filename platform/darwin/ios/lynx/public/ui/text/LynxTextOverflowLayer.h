@@ -15,6 +15,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (instancetype)init;
 - (instancetype)initWithView:(nullable LynxTextView *)view;
+- (instancetype)initWithView:(nullable LynxTextView *)view scale:(CGFloat)scale;
 
 @end
 

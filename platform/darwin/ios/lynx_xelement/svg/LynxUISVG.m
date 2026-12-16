@@ -11,6 +11,8 @@
 #import <ServalSVG/SrSVG.h>
 #import <XElement/LynxUISVG.h>
 
+#import "LynxSVGScreenScaleUtils.h"
+
 static NSString *_Nullable LynxSVGColorFromCSSValue(id _Nullable value) {
   if (![value isKindOfClass:NSNumber.class]) {
     return nil;
@@ -19,6 +21,37 @@ static NSString *_Nullable LynxSVGColorFromCSSValue(id _Nullable value) {
   uint32_t argb = [value unsignedIntValue];
   return [NSString stringWithFormat:@"rgba(%u,%u,%u,%.6f)", (argb >> 16) & 0xFF, (argb >> 8) & 0xFF,
                                     argb & 0xFF, ((argb >> 24) & 0xFF) / 255.0];
+}
+
+static NSString *LynxSVGImageCacheKey(NSString *href, CGSize devSize) {
+  return [NSString stringWithFormat:@"%@|%.3fx%.3f", href, devSize.width, devSize.height];
+}
+
+static UIImage *LynxSVGLoadImage(NSString *href, CGSize devSize,
+                                 LynxThreadSafeDictionary *imageHolder,
+                                 id<LynxMediaResourceFetcher> mediaFetcher,
+                                 void (^invalidateBlock)(void)) {
+  if (href.length == 0 || imageHolder == nil || mediaFetcher == nil) {
+    return nil;
+  }
+  NSString *key = LynxSVGImageCacheKey(href, devSize);
+  UIImage *image = imageHolder[key];
+  if (image == nil) {
+    [imageHolder setObject:NSNull.null forKey:key];
+    [mediaFetcher fetchUIImage:[[LynxResourceRequest alloc] initWithUrl:href]
+                    onComplete:^(UIImage *_Nullable uiImage, NSError *_Nullable error) {
+                      if (uiImage) {
+                        [imageHolder setObject:uiImage forKey:key];
+                        if (invalidateBlock != nil) {
+                          invalidateBlock();
+                        }
+                      }
+                    }];
+  }
+  if ((NSNull *)image == NSNull.null) {
+    return nil;
+  }
+  return image;
 }
 
 @interface LynxUISVG ()
@@ -136,58 +169,78 @@ LYNX_PROP_SETTER("color", setCSSColor, id) {
     self.imageHolder = [LynxThreadSafeDictionary new];
   }
   __weak typeof(self) weakSelf = self;
-  UIImage *image = self.imageHolder[href];
-  if (!image) {
-    [self.imageHolder setObject:[NSNull null] forKey:href];
-
-    [self fetchSVGImage:href
-               withSize:devSize
-               complete:^(UIImage *_Nullable uiImage, NSError *_Nullable error) {
-                 if (uiImage) {
-                   [weakSelf.imageHolder setObject:uiImage forKey:href];
-                   if ([NSThread isMainThread]) {
-                     [weakSelf.view invalidate];
-                   } else {
-                     dispatch_async(dispatch_get_main_queue(), ^{
-                       [weakSelf.view invalidate];
-                     });
-                   }
-                 }
-               }];
-  }
-  if ((NSNull *)image != [NSNull null]) {
-    return image;
-  }
-  return nil;
+  void (^invalidateBlock)(void) = ^{
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [weakSelf.view invalidate];
+    });
+  };
+  return LynxSVGLoadImage(href, devSize, self.imageHolder, self.context.mediaResourceFetcher,
+                           invalidateBlock);
 }
 
 - (UIImage *)processSVGData:(NSData *)data withSize:(CGSize)devSize {
   if (data == nil || data.length == 0) {
     return nil;
   }
+  if (self.imageHolder == nil) {
+    self.imageHolder = [LynxThreadSafeDictionary new];
+  }
+  SrSVG *srSvg = self.srSvg;
+  NSString *color = self.color;
+  LynxThreadSafeDictionary *imageHolder = self.imageHolder;
+  id<LynxMediaResourceFetcher> mediaFetcher = self.context.mediaResourceFetcher;
   __weak typeof(self) weakSelf = self;
-
-  return [self.srSvg getSrSvgDrawImageWithData:data
-                                       andSize:devSize
-                                      andColor:self.color
-                                   andCallback:^UIImage *_Nullable(NSString *_Nullable href) {
-                                     return [weakSelf loadImageFromHref:href withSize:devSize];
-                                   }];
+  void (^invalidateBlock)(void) = ^{
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [weakSelf.view invalidate];
+    });
+  };
+  return [srSvg getSrSvgDrawImageWithData:data
+                                   andSize:devSize
+                                  andColor:color
+                               andCallback:^UIImage *_Nullable(NSString *_Nullable href) {
+                                 return LynxSVGLoadImage(href, devSize, imageHolder, mediaFetcher,
+                                                          invalidateBlock);
+                               }];
 }
 
 - (void)updateLayoutIfNeed {
   LynxSVGView *imageView = self.view;
   // Image inside could be blurry due to the screen resolution after scaling.
+  const CGFloat scale = LynxSVGResolveScreenScale(self.context.screenMetrics);
   CGSize devSize = imageView.frame.size;
-  devSize.width *= self.context.screenMetrics.scale;
-  devSize.height *= self.context.screenMetrics.scale;
-  if (devSize.width == 0 || devSize.height == 0) {
+  devSize.width *= scale;
+  devSize.height *= scale;
+  if (!(devSize.width > 0 && devSize.height > 0) || !isfinite(devSize.width) ||
+      !isfinite(devSize.height)) {
     // Clear the dirty mark before return.
     [self.view setImage:nil];
     return;
   }
 
+  if (self.imageHolder == nil) {
+    self.imageHolder = [LynxThreadSafeDictionary new];
+  }
+  SrSVG *srSvg = self.srSvg;
+  NSString *color = self.color;
+  LynxThreadSafeDictionary *imageHolder = self.imageHolder;
+  id<LynxMediaResourceFetcher> mediaFetcher = self.context.mediaResourceFetcher;
   __weak typeof(self) weakSelf = self;
+  void (^invalidateBlock)(void) = ^{
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [weakSelf.view invalidate];
+    });
+  };
+  UIImage *_Nullable (^processBlock)(NSData *) = ^UIImage *_Nullable(NSData *svgData) {
+    return [srSvg getSrSvgDrawImageWithData:svgData
+                                     andSize:devSize
+                                    andColor:color
+                                 andCallback:^UIImage *_Nullable(NSString *_Nullable href) {
+                                   return LynxSVGLoadImage(href, devSize, imageHolder,
+                                                           mediaFetcher, invalidateBlock);
+                                 }];
+  };
+
   if (_src) {
     if ([_src length] == 0) {
       [imageView setImage:nil];
@@ -218,15 +271,20 @@ LYNX_PROP_SETTER("color", setCSSColor, id) {
           if (!svgData) {
             return;
           }
-          [self
-              displayComplexBackgroundAsynchronouslyWithDisplay:^UIImage *() {
-                __strong typeof(weakSelf) strongSelf = weakSelf;
-                return [strongSelf processSVGData:svgData withSize:devSize];
-              }
-              completion:^(UIImage *_Nonnull image) {
-                __strong typeof(weakSelf) strongSelf = weakSelf;
-                [strongSelf applyImage:image];
-              }];
+          dispatch_async(dispatch_get_main_queue(), ^{
+            __strong typeof(weakSelf) strongSelf = weakSelf;
+            if (!strongSelf) {
+              return;
+            }
+            [strongSelf
+                displayComplexBackgroundAsynchronouslyWithDisplay:^UIImage *() {
+                  return processBlock(svgData);
+                }
+                completion:^(UIImage *_Nonnull image) {
+                  __strong typeof(weakSelf) innerStrongSelf = weakSelf;
+                  [innerStrongSelf applyImage:image];
+                }];
+          });
         };
 
     [self fetchSVGResource:_src complete:completionBlock];
@@ -238,18 +296,28 @@ LYNX_PROP_SETTER("color", setCSSColor, id) {
     }
     NSData *svgData = [[_content stringByReplacingOccurrencesOfString:@"&quot;" withString:@"\""]
         dataUsingEncoding:NSUTF8StringEncoding];
-    [self
-        displayComplexBackgroundAsynchronouslyWithDisplay:^UIImage *() {
-          __strong typeof(weakSelf) strongSelf = weakSelf;
-          return [strongSelf processSVGData:svgData withSize:devSize];
-        }
+    [self displayComplexBackgroundAsynchronouslyWithDisplay:^UIImage *() {
+      return processBlock(svgData);
+    }
         completion:^(UIImage *_Nonnull image) {
-          __strong typeof(weakSelf) strongSelf = weakSelf;
-          [strongSelf applyImage:image];
+          __strong typeof(weakSelf) innerStrongSelf = weakSelf;
+          [innerStrongSelf applyImage:image];
         }];
   } else {
     [self.view setImage:nil];
   }
+}
+
+- (void)lynx_refreshScreenScale {
+  if (![NSThread isMainThread]) {
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [weakSelf lynx_refreshScreenScale];
+    });
+    return;
+  }
+  self.imageHolder = [LynxThreadSafeDictionary new];
+  [self invalidateViewOnMainThread];
 }
 
 - (void)fetchSVGResource:(NSString *)src

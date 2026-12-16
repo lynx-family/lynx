@@ -5,6 +5,8 @@
 #import <Lynx/LynxBackgroundUtils.h>
 #import <Lynx/LynxUI.h>
 
+#import "../../utils/LynxScreenScaleUtils.h"
+
 @interface LynxBackgroundLazyInfo : NSObject {
  @public
   LynxPlatformLength* borderRadiusCalc[8];
@@ -78,12 +80,16 @@
 
 #pragma mark border info
 - (UIImage*)getBorderLayerImageWithSize:(CGSize)viewSize {
+  return [self getBorderLayerImageWithSize:viewSize scale:LynxResolveScreenScale(nil)];
+}
+
+- (UIImage*)getBorderLayerImageWithSize:(CGSize)viewSize scale:(CGFloat)scale {
   LynxBorderColors borderColors = {_borderTopColor.CGColor, _borderLeftColor.CGColor,
                                    _borderBottomColor.CGColor, _borderRightColor.CGColor};
   LynxBorderStyles borderStyles = {_borderStyles[LynxBorderTop], _borderStyles[LynxBorderLeft],
                                    _borderStyles[LynxBorderBottom], _borderStyles[LynxBorderRight]};
-  return LynxGetBorderLayerImage(borderStyles, viewSize, self.borderRadius, _borderWidth,
-                                 borderColors, NO);
+  return LynxGetBorderLayerImageWithScale(borderStyles, viewSize, self.borderRadius, _borderWidth,
+                                          borderColors, NO, scale);
 }
 
 - (CGPathRef)getBorderLayerPathWithSize:(CGSize)viewSize {

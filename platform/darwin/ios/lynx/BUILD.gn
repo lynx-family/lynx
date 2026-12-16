@@ -455,6 +455,7 @@ subspec_target("lynx") {
     "ui/transfer/LynxUITransfer.mm",
     "utils/LynxGradientUtils.mm",
     "utils/LynxPropertyDiffMap.m",
+    "utils/LynxScreenScaleUtils.h",
     "utils/LynxUIKitAPIAdapter.m",
     "utils/LynxUIUnitUtils.m",
   ]

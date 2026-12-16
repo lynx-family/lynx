@@ -24,6 +24,7 @@
 #import "LynxConvertUtils.h"
 #import "LynxLayerCornerRadii.h"
 #import "platform/darwin/ios/lynx/animation/LynxUIKitAnimation+Private.h"
+#import "../../utils/LynxScreenScaleUtils.h"
 
 @interface LynxBackgroundBorderInfo : NSObject
 @property(nonatomic, assign) LynxBorderRadii borderRadius;
@@ -168,6 +169,11 @@ static int64_t LynxEstimateBackgroundImageMemoryUsageBytes(UIImage* image) {
   BOOL _onlyGradient;
   LynxBackgroundBorderInfo* _borderInfo;
   LynxBackgroundTransformInfo* _transformInfo;
+  CGFloat _lastScreenScale;
+}
+
+- (CGFloat)currentScreenScale {
+  return LynxResolveScreenScale(_ui.context.screenMetrics);
 }
 
 - (instancetype)initWithUI:(LynxUI*)ui {
@@ -921,8 +927,9 @@ static int64_t LynxEstimateBackgroundImageMemoryUsageBytes(UIImage* image) {
       _outlineLayer = [[CALayer alloc] init];
       _outlineLayer.allowsEdgeAntialiasing = _allowsEdgeAntialiasing;
     }
-    if (LynxUpdateOutlineLayer(_outlineLayer, _backgroundSize, _backgroundInfo.outlineStyle,
-                               _backgroundInfo.outlineColor, _backgroundInfo.outlineWidth)) {
+    if (LynxUpdateOutlineLayerWithScale(_outlineLayer, _backgroundSize, _backgroundInfo.outlineStyle,
+                                       _backgroundInfo.outlineColor,
+                                       _backgroundInfo.outlineWidth, [self currentScreenScale])) {
       [_borderLayer addSublayer:_outlineLayer];
     } else {
       _outlineLayer = nil;
@@ -1022,6 +1029,7 @@ static int64_t LynxEstimateBackgroundImageMemoryUsageBytes(UIImage* image) {
     _backgroundLayer.imageArray =
         [self generateBackgroundImageLayerWithSize:_backgroundSize info:self.backgroundDrawable];
   }
+  _backgroundLayer.screenScale = [self currentScreenScale];
   [_backgroundLayer markDirtyWithSize:self->_backgroundSize
                                 radii:self.borderInfo.borderRadius
                          borderInsets:self.borderInfo.borderWidth
@@ -1042,6 +1050,7 @@ static int64_t LynxEstimateBackgroundImageMemoryUsageBytes(UIImage* image) {
     _maskLayer.imageArray = [self generateMaskImageLayerWithSize:_backgroundSize
                                                             info:self.maskDrawable];
   }
+  _maskLayer.screenScale = [self currentScreenScale];
   [_maskLayer markDirtyWithSize:self->_backgroundSize
                           radii:self.borderInfo.borderRadius
                    borderInsets:self.borderInfo.borderWidth
@@ -1063,15 +1072,12 @@ static int64_t LynxEstimateBackgroundImageMemoryUsageBytes(UIImage* image) {
   UIEdgeInsets borderWidthCopy = [self getAdjustedBorderWidth];
   UIColor* backgroundColorCopy = [[_backgroundInfo backgroundColor] copy];
   BOOL isPixelated = self->_isPixelated;
+  CGFloat scale = [self currentScreenScale];
 
-  __weak LynxBackgroundManager* weakSelf = self;
   lynx_async_get_background_image_block_t displayBlock = ^{
-    __strong LynxBackgroundManager* strongSelf = weakSelf;
-    if (strongSelf) {
-      return LynxGetBackgroundImage(backgroundSizeCopy, borderRadiusCopy, borderWidthCopy,
-                                    backgroundColorCopy.CGColor, NO, imageArrayInfo, isPixelated);
-    }
-    return (UIImage*)nil;
+    return LynxGetBackgroundImageWithScale(backgroundSizeCopy, borderRadiusCopy, borderWidthCopy,
+                                           backgroundColorCopy.CGColor, NO, imageArrayInfo,
+                                           isPixelated, scale);
   };
   [self.ui displayComplexBackgroundAsynchronouslyWithDisplay:displayBlock
                                                   completion:completionBlock];
@@ -1234,6 +1240,17 @@ static int64_t LynxEstimateBackgroundImageMemoryUsageBytes(UIImage* image) {
 
   UIView* view = _ui.view;
   const BOOL hasUIKitTransform = [_ui.animationManager hasAppliedUIKitTransform];
+  const CGFloat screenScale = [self currentScreenScale];
+  if (fabs(screenScale - _lastScreenScale) > 1e-6) {
+    const BOOL hasScaleSensitiveLayers =
+        _lastScreenScale > 0 &&
+        (_borderLayer != nil || _backgroundLayer != nil || _maskLayer != nil ||
+         _outlineLayer != nil || _backgroundInfo.outlineStyle != LynxBorderStyleNone);
+    if (hasScaleSensitiveLayers) {
+      forceRedraw = YES;
+    }
+    _lastScreenScale = screenScale;
+  }
   CATransform3D layerTransform = view.layer.transform;
   if (!hasUIKitTransform) {
     view.layer.transform = CATransform3DIdentity;
@@ -1315,7 +1332,8 @@ static int64_t LynxEstimateBackgroundImageMemoryUsageBytes(UIImage* image) {
         [self clearSimpleBorder];
         [_borderLayer setPath:nil];
         // TODO(fangzhou):move this function to draw module
-        UIImage* image = [_backgroundInfo getBorderLayerImageWithSize:_backgroundSize];
+        UIImage* image = [_backgroundInfo getBorderLayerImageWithSize:_backgroundSize
+                                                                scale:screenScale];
         LynxUpdateLayerWithImage(_borderLayer, image);
       }
       [self autoAddOutlineLayer];
@@ -1351,7 +1369,7 @@ static int64_t LynxEstimateBackgroundImageMemoryUsageBytes(UIImage* image) {
     }
   }
 
-  if (_isMaskChanged) {
+  if (_isMaskChanged || (forceRedraw && _maskLayer != nil)) {
     if (noMaskLayer) {
       [self removeMaskLayer];
     } else if (_backgroundSize.width > 0 || _backgroundSize.height > 0 || isSizeChanged) {
@@ -1433,14 +1451,16 @@ static int64_t LynxEstimateBackgroundImageMemoryUsageBytes(UIImage* image) {
   [self setWithAnimation];
   NSMutableArray* bgImgInfoArr =
       [self generateBackgroundImageLayerWithSize:size info:self.backgroundDrawable];
-  UIImage* image = LynxGetBackgroundImage(
+  UIImage* image = LynxGetBackgroundImageWithScale(
       size, [_backgroundInfo borderRadius], [self getAdjustedBorderWidth],
-      [_backgroundInfo backgroundColor].CGColor, NO, bgImgInfoArr, _isPixelated);
+      [_backgroundInfo backgroundColor].CGColor, NO, bgImgInfoArr, _isPixelated,
+      [self currentScreenScale]);
   return image;
 }
 
 - (UIImage*)getBorderImageForContentsAnimationWithSize:(CGSize)size {
-  UIImage* image = [_backgroundInfo getBorderLayerImageWithSize:size];
+  UIImage* image = [_backgroundInfo getBorderLayerImageWithSize:size
+                                                          scale:[self currentScreenScale]];
   return image;
 }
 

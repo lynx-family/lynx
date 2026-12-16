@@ -78,6 +78,7 @@ static inline bool isBorderUnitEqualA(LynxBorderUnitValue lhs, LynxBorderUnitVal
 - (UIEdgeInsets)getPaddingInsets;
 // TODO(fangzhou):move this function to draw module
 - (UIImage*)getBorderLayerImageWithSize:(CGSize)viewSize;
+- (UIImage*)getBorderLayerImageWithSize:(CGSize)viewSize scale:(CGFloat)scale;
 - (CGPathRef)getBorderLayerPathWithSize:(CGSize)viewSize;
 
 - (BOOL)updateOutlineWidth:(CGFloat)outlineWidth;
