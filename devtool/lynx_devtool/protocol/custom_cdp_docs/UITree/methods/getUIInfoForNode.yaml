@@ -59,7 +59,12 @@ returns:
   - name: 'view.readonlyProps'
     type: object
     optional: true
-    description: Reflection-derived platform view fields.
+    description: >-
+      Platform-specific view properties. For a native iOS view, the fixed set of
+      fields is frame, bounds, center, transform, alpha, hidden, opaque, clipsToBounds,
+      userInteractionEnabled, contentMode, and tag. Values are strings. Clients must
+      tolerate missing properties, including subclass-specific fields such as
+      UIScrollView.contentOffset.
   - name: layers
     type: object
     optional: true

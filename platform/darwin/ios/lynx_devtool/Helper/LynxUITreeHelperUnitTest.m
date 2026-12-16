@@ -11,6 +11,24 @@
 extern NSString* const ScreenshotModeLynxView;
 extern NSString* const ScreenshotModeFullScreen;
 
+@interface LynxUITreeTestTextField : UITextField
+@property(nonatomic, readonly) NSString* unexpectedProperty;
+@property(nonatomic, assign) BOOL getterCalled;
+@property(nonatomic, assign) NSUInteger valueForKeyCallCount;
+@end
+
+@implementation LynxUITreeTestTextField
+- (id)valueForKey:(NSString*)key {
+  _valueForKeyCallCount++;
+  return [super valueForKey:key];
+}
+
+- (NSString*)unexpectedProperty {
+  self.getterCalled = YES;
+  return @"unexpected";
+}
+@end
+
 @interface LynxUITreeHelperUnitTest : XCTestCase
 
 @end
@@ -35,6 +53,27 @@ extern NSString* const ScreenshotModeFullScreen;
   _uiTreeHelper = nil;
   _uiOwner = nil;
   _uiContext = nil;
+}
+
+- (void)testGetUINodeInfoAvoidsKVCAndUnknownTextFieldGetters {
+  LynxUITreeTestTextField* field = [[LynxUITreeTestTextField alloc] init];
+  field.tag = 42;
+  LynxUI* ui = [[LynxUI alloc] initWithView:field];
+  OCMStub([_uiOwner findUIBySign:1]).andReturn(ui);
+
+  field.valueForKeyCallCount = 0;
+  NSString* json = [_uiTreeHelper getUINodeInfo:1];
+  XCTAssertEqual(field.valueForKeyCallCount, 0u);
+  NSData* data = [json dataUsingEncoding:NSUTF8StringEncoding];
+  NSDictionary* info = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+  XCTAssertFalse(field.getterCalled);
+  XCTAssertEqualObjects(info[@"view"][@"name"], NSStringFromClass(field.class));
+  NSDictionary* props = info[@"view"][@"readonlyProps"];
+  XCTAssertEqualObjects(props[@"tag"], @"42");
+  XCTAssertNil(props[@"unexpectedProperty"]);
+  XCTAssertNil(props[@"text"]);
+  XCTAssertNotNil(info[@"editableProps"][@"frame"]);
+  XCTAssertNotNil(info[@"layers"][@"CALayer"]);
 }
 
 - (void)testGetRectToWindowFallbackToRootViewWhenRootUIRectIsEmpty {
