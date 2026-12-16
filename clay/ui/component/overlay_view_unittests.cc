@@ -6,10 +6,13 @@
 
 #include "base/include/fml/thread.h"
 #include "clay/ui/common/overlay_manager.h"
+#include "clay/ui/component/component_constants.h"
 #include "clay/ui/component/overlay_view.h"
 #include "clay/ui/component/page_view.h"
 #include "clay/ui/component/scroll_view.h"
 #include "clay/ui/component/view.h"
+#include "clay/ui/event/key_event.h"
+#include "clay/ui/gesture_handler/handler/gesture_handler_test_utils.h"
 #include "clay/ui/rendering/render_object.h"
 #include "clay/ui/testing/ui_test.h"
 #include "third_party/googletest/googletest/include/gtest/gtest.h"
@@ -38,6 +41,12 @@ class OffsetOverlayView : public OverlayView {
  private:
   Point touch_offset_;
   bool is_system_overlay_;
+};
+
+class OverlayEventDelegate : public testing::MockEventDelegate {
+ public:
+  MOCK_METHOD(void, OnOverlayEvent,
+              (int, const char*, int, const char**, const char*), (override));
 };
 
 void ExpectHitTestResult(const HitTestResult& result,
@@ -151,6 +160,80 @@ TEST(OverlayViewTest, Level) {
   overlay2->Show();
   overlay1->Show();
   EXPECT_EQ(page_view->overlay_manager()->overlays_.back(), overlay1.get());
+}
+
+TEST(OverlayViewTest, RequestCloseSendsBothEventNamesForInPageOverlays) {
+  auto thread = std::make_unique<fml::Thread>("ui");
+  ::testing::StrictMock<OverlayEventDelegate> delegate;
+  PageView page_view(0, nullptr, thread->GetTaskRunner());
+  OverlayView legacy_overlay(1, &page_view);
+  OverlayView page_overlay(2, &page_view);
+  OffsetOverlayView system_overlay(3, &page_view, Point(), true);
+  legacy_overlay.AddEventCallback("onRequestClose");
+  page_overlay.AddEventCallback("onRequestClose");
+  page_overlay.AddEventCallback(event_attr::kEventRequestClose);
+  system_overlay.AddEventCallback(event_attr::kEventRequestClose);
+  // Lower levels sit above higher levels in the overlay stack.
+  legacy_overlay.SetLevel(3);
+  system_overlay.SetLevel(2);
+  page_view.AddChild(&legacy_overlay);
+  page_view.AddChild(&page_overlay);
+  page_view.AddChild(&system_overlay);
+  page_view.Layout();
+  page_view.SetEventDelegate(&delegate);
+
+  using ::testing::_;
+  using ::testing::StrEq;
+  ::testing::InSequence sequence;
+  EXPECT_CALL(delegate, OnOverlayEvent(2, _, _, _, StrEq("onRequestClose")));
+  EXPECT_CALL(delegate, OnOverlayEvent(2, _, _, _, StrEq("requestclose")));
+
+  auto* manager = page_view.overlay_manager();
+  const KeyEvent down(0, KeyEventType::kDown, PhysicalKeyboardKey::kEscape,
+                      LogicalKeyboardKey::kEscape, false, "");
+  const KeyEvent up(0, KeyEventType::kUp, PhysicalKeyboardKey::kEscape,
+                    LogicalKeyboardKey::kEscape, false, "");
+  EXPECT_TRUE(manager->DispatchKeyEvent(&down));
+  EXPECT_TRUE(manager->DispatchKeyEvent(&up));
+  EXPECT_TRUE(page_overlay.Visible());
+  EXPECT_CALL(delegate, OnOverlayEvent(2, _, _, _, StrEq("onDismissOverlay")));
+  page_overlay.SetAttribute("visible", Value(false));
+  EXPECT_CALL(delegate, OnOverlayEvent(3, _, _, _, StrEq("onRequestClose")));
+  EXPECT_TRUE(manager->DispatchKeyEvent(&down));
+  EXPECT_TRUE(manager->DispatchKeyEvent(&up));
+
+  system_overlay.SetAttribute("visible", Value(false));
+  EXPECT_CALL(delegate, OnOverlayEvent(1, _, _, _, StrEq("onRequestClose")));
+  EXPECT_CALL(delegate, OnOverlayEvent(1, _, _, _, StrEq("requestclose")));
+  EXPECT_TRUE(manager->DispatchKeyEvent(&down));
+  EXPECT_TRUE(manager->DispatchKeyEvent(&up));
+  page_view.SetEventDelegate(nullptr);
+}
+
+TEST(OverlayViewTest, RequestCloseStopsWhenLegacyCallbackDestroysOverlay) {
+  auto thread = std::make_unique<fml::Thread>("ui");
+  ::testing::StrictMock<OverlayEventDelegate> delegate;
+  PageView page_view(0, nullptr, thread->GetTaskRunner());
+  auto overlay =
+      std::make_unique<OffsetOverlayView>(1, &page_view, Point(), false);
+  overlay->AddEventCallback("onRequestClose");
+  overlay->AddEventCallback(event_attr::kEventRequestClose);
+  page_view.AddChild(overlay.get());
+  page_view.Layout();
+  page_view.SetEventDelegate(&delegate);
+
+  using ::testing::_;
+  EXPECT_CALL(delegate,
+              OnOverlayEvent(1, _, _, _, ::testing::StrEq("onRequestClose")))
+      .WillOnce(::testing::InvokeWithoutArgs([&] {
+        page_view.RemoveChild(overlay.get());
+        overlay.reset();
+      }));
+  const KeyEvent down(0, KeyEventType::kDown, PhysicalKeyboardKey::kEscape,
+                      LogicalKeyboardKey::kEscape, false, "");
+  EXPECT_TRUE(page_view.overlay_manager()->DispatchKeyEvent(&down));
+  EXPECT_FALSE(overlay);
+  page_view.SetEventDelegate(nullptr);
 }
 
 class OverlayViewEventThroughTest : public UITest {};
