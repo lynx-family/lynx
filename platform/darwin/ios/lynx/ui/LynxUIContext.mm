@@ -8,6 +8,8 @@
 #import <Lynx/LynxError.h>
 #import <Lynx/LynxEventHandler.h>
 #import <Lynx/LynxGlobalObserver.h>
+#import <Lynx/LynxRenderer.h>
+#import <Lynx/LynxRendererHost.h>
 #import <Lynx/LynxResourceServiceFetcher.h>
 #import <Lynx/LynxRootUI.h>
 #import <Lynx/LynxScrollFluency.h>
@@ -21,11 +23,50 @@
 #import <Lynx/LynxUIContext.h>
 #import <Lynx/LynxUIOwner.h>
 #import <Lynx/LynxUIRendererProtocol.h>
+#import <Lynx/LynxUI.h>
 #import <Lynx/LynxUIReportInfoDelegate.h>
 #import <Lynx/LynxView+Internal.h>
 #import "LynxTouchHandler+Internal.h"
 #import "LynxUIExposure+Internal.h"
 #import "LynxUIIntersectionObserver.h"
+
+#import "../utils/LynxScreenScaleUtils.h"
+
+static void LynxInvokeVoidSelector(id target, SEL selector) {
+  if (target == nil || ![target respondsToSelector:selector]) {
+    return;
+  }
+  void (*function)(id, SEL) = (void (*)(id, SEL))[target methodForSelector:selector];
+  if (function != NULL) {
+    function(target, selector);
+  }
+}
+
+static void LynxRefreshRendererHostsInView(UIView* view) {
+  if (view == nil) {
+    return;
+  }
+  if ([view conformsToProtocol:@protocol(LynxRendererHost)]) {
+    LynxRenderer* renderer = ((UIView<LynxRendererHost>*)view).renderer;
+    LynxInvokeVoidSelector(renderer, @selector(lynx_refreshScreenScale));
+  }
+  for (UIView* subview in view.subviews) {
+    LynxRefreshRendererHostsInView(subview);
+  }
+}
+
+static void LynxRefreshUIScreenScale(LynxUI* ui) {
+  if (ui == nil) {
+    return;
+  }
+  LynxInvokeVoidSelector(ui, @selector(lynx_refreshScreenScale));
+  if (ui.backgroundManager != nil) {
+    [ui.backgroundManager applyEffect];
+  }
+  for (LynxUI* child in ui.children) {
+    LynxRefreshUIScreenScale(child);
+  }
+}
 
 @implementation LynxUIContext {
   BOOL _isDev;
@@ -55,7 +96,18 @@
 }
 
 - (void)updateScreenMetrics:(LynxScreenMetrics*)screenMetrics {
+  const CGFloat oldScale = LynxResolveScreenScale(_screenMetrics);
   _screenMetrics = screenMetrics;
+  const CGFloat newScale = LynxResolveScreenScale(_screenMetrics);
+  if (fabs(newScale - oldScale) <= 1e-6) {
+    return;
+  }
+  LynxRefreshUIScreenScale(self.rootUI);
+  UIView* rootView = self.rootView;
+  if (rootView == nil) {
+    rootView = self.rootUI.view;
+  }
+  LynxRefreshRendererHostsInView(rootView);
 }
 
 - (void)updateViewportMetrics:(nullable LynxViewportMetrics*)viewportMetrics {

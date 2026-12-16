@@ -7,6 +7,8 @@
 #import <Lynx/LynxService.h>
 #import <Lynx/LynxServiceTextProtocol.h>
 
+#import "../utils/LynxScreenScaleUtils.h"
+
 @implementation LynxTextraLayer {
   int32_t _textID;
   __weak LynxRendererContext *_rendererContext;
@@ -14,13 +16,19 @@
 
 - (instancetype)initWithTextID:(int32_t)textID
                rendererContext:(LynxRendererContext *)rendererContext {
+  return [self initWithTextID:textID
+              rendererContext:rendererContext
+                        scale:LynxResolveScreenScale(nil)];
+}
+
+- (instancetype)initWithTextID:(int32_t)textID
+               rendererContext:(LynxRendererContext *)rendererContext
+                         scale:(CGFloat)scale {
   if (self = [super init]) {
     _textID = textID;
     _rendererContext = rendererContext;
     self.delegate = self;
-    // TODO(xiamengfei.moonface): [ResizableWindowScale] Check whether this should use window or
-    // physical screen metrics.
-    self.contentsScale = [UIScreen mainScreen].scale;
+    self.contentsScale = LynxValidatedScreenScale(scale);
   }
   return self;
 }

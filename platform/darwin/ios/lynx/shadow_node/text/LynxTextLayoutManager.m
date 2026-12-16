@@ -158,6 +158,10 @@
     }
     LYNX_TRACE_SECTION(LYNX_TRACE_CATEGORY_WRAPPER, @"showCGGlyphsLegacy");
 
+    CGFloat maskScale = CGContextGetCTM(graphicsContext).a;
+    if (!(maskScale > 0) || !isfinite(maskScale)) {
+      maskScale = [LynxUIUnitUtils screenScale];
+    }
     UIImage *image = [LynxUI
         imageWithActionBlock:^(CGContextRef _Nonnull context) {
           [self drawTextClipMaskWithFont:font
@@ -171,7 +175,7 @@
                             adjustOffset:&adjustOffset];
         }
                       opaque:NO
-                       scale:[LynxUIUnitUtils screenScale]
+                       scale:maskScale
                         size:maskImageSize];
 
     // When drawing encountered an error, image will be nil. Protect here.

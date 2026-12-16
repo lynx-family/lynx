@@ -8,6 +8,8 @@
 #import <XElement/LynxSVGView.h>
 #import <XElement/LynxUISVG.h>
 
+#import "LynxSVGScreenScaleUtils.h"
+
 @interface LynxSVGView ()
 @property(nonatomic, assign) BOOL recreateLayerContents;
 @property(nonatomic, assign) BOOL invalidated;
@@ -30,17 +32,23 @@
   return self;
 }
 
+- (void)applyImage:(UIImage *)image toLayer:(CALayer *)layer {
+  layer.contents = (__bridge id)image.CGImage;
+  CGFloat fallbackScale = LynxSVGResolveScreenScale(self.ui.context.screenMetrics);
+  layer.contentsScale = image.scale > 0 ? image.scale : fallbackScale;
+}
+
 - (void)displayLayer:(CALayer *)layer {
   // Not invalidated. Apply the current Image to contents.
   if (!self.invalidated) {
-    self.layer.contents = (__bridge id)self.image.CGImage;
+    [self applyImage:self.image toLayer:layer];
     return;
   }
 
   // Invalidate during recreating new layer contents, do nothing.
   // New contents will be created after finishing current rendering task.
   if (self.recreateLayerContents && self.invalidated) {
-    self.layer.contents = (__bridge id)self.image.CGImage;
+    [self applyImage:self.image toLayer:layer];
     return;
   }
 
@@ -60,7 +68,7 @@
   }
   _image = image;
   self.recreateLayerContents = NO;
-  self.layer.contents = (__bridge id)image.CGImage;
+  [self applyImage:image toLayer:self.layer];
   if (self.invalidated) {
     [self.layer setNeedsDisplay];
   }

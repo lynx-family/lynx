@@ -142,6 +142,20 @@ void UseTopLeftAnchorAtLayoutOrigin(UIView* view, CGPoint layout_origin) {
   [_applier onRebuildSubRenderers];
 }
 
+- (void)lynx_refreshScreenScale {
+  if (![NSThread isMainThread]) {
+    __weak LynxRenderer* weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [weakSelf lynx_refreshScreenScale];
+    });
+    return;
+  }
+  if (_applier != nil && list_ != nullptr) {
+    [_applier applyDisplayList:list_];
+    [_applier syncHostDecorationLayers];
+  }
+}
+
 - (void)onSetFrame:(CGRect)frame {
 }
 

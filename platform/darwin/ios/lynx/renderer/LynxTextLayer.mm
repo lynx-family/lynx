@@ -4,18 +4,22 @@
 
 #import <Lynx/LynxTextLayer.h>
 
+#import "../utils/LynxScreenScaleUtils.h"
+
 @implementation LynxTextLayer {
   LynxTextRenderer *_textRenderer;
 }
 
 - (instancetype)initWithLynxTextRenderer:(LynxTextRenderer *)textRenderer {
+  return [self initWithLynxTextRenderer:textRenderer scale:LynxResolveScreenScale(nil)];
+}
+
+- (instancetype)initWithLynxTextRenderer:(LynxTextRenderer *)textRenderer scale:(CGFloat)scale {
   self = [super init];
   if (self) {
     _textRenderer = textRenderer;
     self.delegate = self;
-    // TODO(xiamengfei.moonface): [ResizableWindowScale] Check whether this should use window or
-    // physical screen metrics.
-    self.contentsScale = [UIScreen mainScreen].scale;
+    self.contentsScale = LynxValidatedScreenScale(scale);
   }
   return self;
 }

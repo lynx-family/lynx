@@ -8,5 +8,6 @@
 @interface LynxTextLayer : CALayer <CALayerDelegate>
 
 - (instancetype)initWithLynxTextRenderer:(LynxTextRenderer *)textRenderer;
+- (instancetype)initWithLynxTextRenderer:(LynxTextRenderer *)textRenderer scale:(CGFloat)scale;
 
 @end

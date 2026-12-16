@@ -5,17 +5,22 @@
 #import <Lynx/LynxTextOverflowLayer.h>
 #import <Lynx/LynxTextView.h>
 #import <Lynx/LynxUIText.h>
-#import <Lynx/LynxUIUnitUtils.h>
+
+#import "../../utils/LynxScreenScaleUtils.h"
 
 @implementation LynxTextOverflowLayer
 
 - (instancetype)init {
-  return [self initWithView:nil];
+  return [self initWithView:nil scale:LynxResolveScreenScale(nil)];
 }
 
 - (instancetype)initWithView:(LynxTextView*)view {
+  return [self initWithView:view scale:LynxResolveScreenScale(nil)];
+}
+
+- (instancetype)initWithView:(LynxTextView*)view scale:(CGFloat)scale {
   self = [super init];
-  self.contentsScale = [LynxUIUnitUtils screenScale];
+  self.contentsScale = LynxValidatedScreenScale(scale);
   _view = view;
   _view.clipsToBounds = NO;
   return self;
