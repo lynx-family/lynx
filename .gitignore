@@ -99,6 +99,9 @@ explorer/darwin/ios/lynx_explorer/LynxExplorer/Resource/*
 explorer/darwin/ios/lynx_explorer/iOSCoreBuild/
 explorer/darwin/ios/lynx_explorer/results_bundle
 explorer/darwin/ios/lynx_explorer/xctestrunner
+explorer/darwin/macos/lynx_explorer/Resource/showcase
+explorer/darwin/macos/lynx_explorer/Resource/homepage
+explorer/windows/lynx_explorer/resources/showcase
 ruby/
 
 # JSLibrary
