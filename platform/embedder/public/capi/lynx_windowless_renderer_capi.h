@@ -137,9 +137,14 @@ LYNX_CAPI_EXPORT void lynx_windowless_renderer_bind_on_invalidate(
 // Call on the host/UI thread with no draw in progress. Returns false when
 // unavailable or UI preparation remains incomplete. This does not replace UI
 // preparation inside a draw request.
+// frame_time_ns is a timestamp in nanoseconds in the renderer's monotonic
+// clock domain, not wall time. For export, anchor
+// timeline offsets to that clock and use the same timestamp for all preparation
+// and draw calls for a frame. Zero is passed through; negative values return
+// false. This signature changes the C ABI and requires a matching SDK binary.
 LYNX_CAPI_EXPORT bool lynx_windowless_renderer_prepare_frame(
-    lynx_windowless_renderer_t*);
-// Completion of one Linux GLDirect synchronous draw request.
+    lynx_windowless_renderer_t*, int64_t frame_time_ns);
+// Completion of one GLDirect synchronous draw request.
 typedef enum lynx_windowless_draw_result_e {
   // Raster finished issuing the draw. GPU work and host readback may still be
   // pending. The callback supplies frame information with GL current.
@@ -171,7 +176,7 @@ typedef void (*lynx_windowless_draw_callback)(
     void* user_data, lynx_windowless_draw_result_e result,
     const lynx_windowless_gl_frame_info_t* frame_info);
 
-// Request a draw in Linux GLDirect synchronous mode after loading the template
+// Request a draw in GLDirect synchronous mode after loading the template
 // or bundle. Call on the host/UI thread with a pumped event loop and a non-null
 // callback, and keep user_data alive through its invocation.
 // Each call with a non-null callback invokes it exactly once, including
@@ -191,8 +196,11 @@ typedef void (*lynx_windowless_draw_callback)(
 // view teardown. For every result other than kLynxWindowlessDrawSubmitted,
 // frame_info is NULL and no GL context is guaranteed. Hosts should post their
 // own continuation to their event loop.
+// frame_time_ns follows the prepare_frame timestamp contract; a negative value
+// rejects the request through the callback. This signature changes the C ABI
+// and requires a matching SDK binary.
 LYNX_CAPI_EXPORT void lynx_windowless_renderer_demand_draw_hw(
-    lynx_windowless_renderer_t* renderer,
+    lynx_windowless_renderer_t* renderer, int64_t frame_time_ns,
     lynx_windowless_draw_callback callback, void* user_data);
 
 /* ----- Callbacks for GL renderer type ----- */

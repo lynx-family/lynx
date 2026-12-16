@@ -1153,15 +1153,17 @@ size_t Shell::UnreportedFramesCount() const {
 }
 
 void Shell::OnDrawHardware(bool force_draw,
-                           std::function<void(bool)> completion) {
+                           std::function<void(bool)> completion,
+                           std::optional<int64_t> frame_time_ns) {
   TRACE_EVENT("clay", "Shell::OnDrawHardware");
   FML_DCHECK(task_runners_.GetPlatformTaskRunner()->RunsTasksOnCurrentThread());
   clay::Puppet<clay::Owner::kPlatform, SyncCompositorService>
       sync_compositor_service =
           GetServiceManager()->GetService<SyncCompositorService>();
   sync_compositor_service.Act(
-      [force_draw, completion = std::move(completion)](auto& impl) mutable {
-        impl.DemandDrawHw(force_draw, std::move(completion));
+      [force_draw, frame_time_ns,
+       completion = std::move(completion)](auto& impl) mutable {
+        impl.DemandDrawHw(force_draw, std::move(completion), frame_time_ns);
       });
 }
 

@@ -5,8 +5,10 @@
 #ifndef CLAY_SHELL_COMMON_SERVICES_UI_FRAME_SERVICE_H_
 #define CLAY_SHELL_COMMON_SERVICES_UI_FRAME_SERVICE_H_
 
+#include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 
 #include "base/include/closure.h"
 #include "build/build_config.h"
@@ -33,11 +35,13 @@ class UIFrameService : public clay::Service<UIFrameService, clay::Owner::kUI> {
 
   // Queue the synchronous scheduler call on Raster and invoke completion
   // when it returns. UI preparation runs first on the calling UI thread.
-  void DemandDrawHw(std::function<void(bool)> completion);
+  // A missing frame time uses the current monotonic time.
+  void DemandDrawHw(std::function<void(bool)> completion,
+                    std::optional<int64_t> frame_time_ns = std::nullopt);
 
   // Sync mode only. Process pending UI work without requesting a draw.
   // Returns whether UI is ready for synchronous composition.
-  bool PrepareFrame();
+  bool PrepareFrame(std::optional<int64_t> frame_time_ns = std::nullopt);
 
   // Build UI with the supplied vsync timings and queue any resulting LayerTree
   // on Raster. Used by vsync scheduling and synchronous UI preparation.
@@ -52,7 +56,7 @@ class UIFrameService : public clay::Service<UIFrameService, clay::Owner::kUI> {
   void CleanForRecycle();
 
  private:
-  void BeginFrame();
+  void BeginFrame(std::optional<int64_t> frame_time_ns);
   void CommitWithNoUpdates();
 
   void OnInit(clay::ServiceManager& service_manager,

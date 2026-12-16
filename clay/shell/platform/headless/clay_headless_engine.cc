@@ -244,7 +244,7 @@ bool ClayHeadlessEngine::RunEngine(
   return true;
 }
 
-bool ClayHeadlessEngine::PrepareFrame() {
+bool ClayHeadlessEngine::PrepareFrame(std::optional<int64_t> frame_time_ns) {
   if (!IsReadyForFrame()) {
     FML_LOG(ERROR) << "PrepareFrame called before headless engine "
                       "initialization completed.";
@@ -259,11 +259,14 @@ bool ClayHeadlessEngine::PrepareFrame() {
   static_assert(is_owner_same_thread<Owner::kPlatform,
                                      SyncCompositorService::kOwner>::value,
                 "PrepareFrame requires synchronous platform preparation");
-  service.Act([&prepared](auto& impl) { prepared = impl.PrepareFrame(); });
+  service.Act([&prepared, frame_time_ns](auto& impl) {
+    prepared = impl.PrepareFrame(frame_time_ns);
+  });
   return prepared;
 }
 
-void ClayHeadlessEngine::DemandDrawHw(std::function<void(bool)> completion) {
+void ClayHeadlessEngine::DemandDrawHw(std::function<void(bool)> completion,
+                                      std::optional<int64_t> frame_time_ns) {
   if (!IsReadyForFrame()) {
     FML_LOG(ERROR) << "DemandDrawHw called before headless engine "
                       "initialization completed.";
@@ -271,7 +274,8 @@ void ClayHeadlessEngine::DemandDrawHw(std::function<void(bool)> completion) {
     return;
   }
   if (enable_sync_compositor_) {
-    engine_->GetShell().OnDrawHardware(true, std::move(completion));
+    engine_->GetShell().OnDrawHardware(true, std::move(completion),
+                                       frame_time_ns);
   } else if (completion) {
     completion(false);
   }
