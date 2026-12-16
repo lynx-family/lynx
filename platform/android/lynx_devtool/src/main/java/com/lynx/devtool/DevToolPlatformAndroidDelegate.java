@@ -359,17 +359,21 @@ public class DevToolPlatformAndroidDelegate {
   }
 
   @CalledByNative
-  public void emulateTouch(final String type, final int x, final int y, final float deltaX,
+  public boolean emulateTouch(final String type, final int x, final int y, final float deltaX,
       final float deltaY, final String button) {
-    if (mTouchHelper == null) {
-      return;
+    if (mTouchHelper == null || mDevToolDelegate == null) {
+      LLog.w(TAG, "Touch emulation ignored because the helper or delegate is unavailable.");
+      return false;
     }
     LynxView lynxView = mLynxView.get();
-    if (lynxView != null) {
-      float scale = lynxView.getLynxContext().getResources().getDisplayMetrics().density;
-      mTouchHelper.emulateTouch(type, (int) (x * scale + 0.5f), (int) (y * scale + 0.5f),
-          deltaX * scale + 0.5f, deltaY * scale + 0.5f, button, mDevToolDelegate);
+    if (lynxView == null) {
+      LLog.w(TAG, "Touch emulation ignored because the LynxView is unavailable.");
+      return false;
     }
+    float scale = lynxView.getLynxContext().getResources().getDisplayMetrics().density;
+    mTouchHelper.emulateTouch(type, (int) (x * scale + 0.5f), (int) (y * scale + 0.5f),
+        deltaX * scale + 0.5f, deltaY * scale + 0.5f, button, mDevToolDelegate);
+    return true;
   }
 
   @CalledByNative

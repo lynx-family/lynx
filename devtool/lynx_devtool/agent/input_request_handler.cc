@@ -442,7 +442,11 @@ void InputRequestHandler::EmulateTouchFromMouseEvent(
   input->type_ = params["type"].asString();
   input->x_ = params["x"].asInt();
   input->y_ = params["y"].asInt();
-  devtool_platform_facade_->EmulateTouch(input);
+  if (!devtool_platform_facade_->EmulateTouch(input)) {
+    responder->SendError(CDPErrorCode::ServerError,
+                         "Touch emulation is unavailable for this target");
+    return;
+  }
   responder->SendSuccess();
 }
 

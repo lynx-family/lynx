@@ -68,10 +68,10 @@ class DevtoolPlatformImpl : public lynx::devtool::DevToolPlatformFacade {
     EnvEmbedder::SetSwitch(key, value);
   }
 
-  void EmulateTouch(std::shared_ptr<lynx::devtool::MouseEvent> input) override {
+  bool EmulateTouch(std::shared_ptr<lynx::devtool::MouseEvent> input) override {
     auto embedder = weak_embedder_.lock();
-    CHECK_NULL_AND_LOG_RETURN(embedder, "embedder is null");
-    embedder->EmulateTouch(input);
+    CHECK_NULL_AND_LOG_RETURN_VALUE(embedder, "embedder is null", false);
+    return embedder->EmulateTouch(input);
   }
 
   void EmulateMouse(std::shared_ptr<lynx::devtool::MouseEvent> input) override {
@@ -337,12 +337,13 @@ std::vector<float> DevtoolPlatformEmbedder::GetTransformValue(
   return proxy_->GetTransformValue(id, pad_border_margin_layout);
 }
 
-void DevtoolPlatformEmbedder::EmulateTouch(
+bool DevtoolPlatformEmbedder::EmulateTouch(
     std::shared_ptr<lynx::devtool::MouseEvent> input) {
-  CHECK_NULL_AND_LOG_RETURN(proxy_, "proxy_ is null");
+  CHECK_NULL_AND_LOG_RETURN_VALUE(proxy_, "proxy_ is null", false);
   proxy_->EmulateTouch(input->type_, input->x_, input->y_, input->button_,
                        input->delta_x_, input->delta_y_, input->modifiers_,
                        input->click_count_);
+  return true;
 }
 
 void DevtoolPlatformEmbedder::EmulateMouse(
