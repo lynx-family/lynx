@@ -4,6 +4,7 @@
 
 #include "core/services/recorder/testbench_base_recorder.h"
 
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
@@ -194,6 +195,14 @@ void TestBenchBaseRecorder::SetRecorderPath(const std::string& path) {
   }
 }
 
+void TestBenchBaseRecorder::EnsureRecorderPath() {
+  // A recording can start and finish without any view calling InitConfig.
+  // Keep an explicit path or a directory already captured by InitConfig.
+  if (file_path_.empty()) {
+    SetRecorderPath(base::GetApplicationDataSubDirectory("testbench"));
+  }
+}
+
 void TestBenchBaseRecorder::SetScreenSize(int64_t record_id, float screen_width,
                                           float screen_height) {
   auto set_screen_size_task = [this, record_id, screen_width, screen_height]() {
@@ -320,12 +329,45 @@ void TestBenchBaseRecorder::StartRecord(ArtifactFormat format) {
           RecordingGeneration() != recording_generation) {
         return;
       }
+      EnsureRecorderPath();
       for (const auto& config : replay_config_map_) {
         GetRecordedFile(config.first);
       }
     };
     thread_.GetTaskRunner()->PostTask(std::move(initialize_records_task));
   }
+}
+
+rapidjson::Value TestBenchBaseRecorder::BuildExportConfig(int64_t record_id,
+                                                          int64_t session_id) {
+  // Annotate the exported copy only. A later recording may have full metadata.
+  auto& allocator = GetAllocator();
+  rapidjson::Value config(rapidjson::kObjectType);
+  auto it = replay_config_map_.find(record_id);
+  if (it != replay_config_map_.end()) {
+    config.CopyFrom(it->second, allocator);
+  }
+
+  rapidjson::Value missing(rapidjson::kArrayType);
+  if (session_id < 0) {
+    missing.PushBack(rapidjson::StringRef("sessionId"), allocator);
+  }
+  for (const char* key : {"screenWidth", "screenHeight"}) {
+    auto field = config.FindMember(key);
+    if (field != config.MemberEnd()) {
+      const double size = field->value.GetDouble();
+      if (std::isfinite(size) && size > 0) {
+        continue;
+      }
+      // Replay uses the presence of both fields to enable coordinate scaling.
+      config.RemoveMember(field);
+    }
+    missing.PushBack(rapidjson::StringRef(key), allocator);
+  }
+  if (!missing.Empty()) {
+    config.AddMember("missingMetadata", missing, allocator);
+  }
+  return config;
 }
 
 void TestBenchBaseRecorder::EndRecord(
@@ -343,28 +385,22 @@ void TestBenchBaseRecorder::EndRecord(
     is_recording_.store(false, std::memory_order_release);
     std::vector<std::string> filenames;
     std::vector<int64_t> sessions;
+    // The application directory may have become available since start.
+    EnsureRecorderPath();
     for (auto& lynx_view_pair : lynx_view_table_) {
+      if (file_path_.empty()) {
+        LOGE("[TestBench] application data directory is unavailable");
+        break;
+      }
       int64_t shell_id = lynx_view_pair.first;
       const auto session_it = session_ids_.find(shell_id);
       const int64_t session =
           session_it == session_ids_.end() ? -1 : session_it->second;
-      auto config_it = replay_config_map_.find(shell_id);
-
-      if (file_path_.empty()) {
-        LOGE("[TestBench] application data directory is unavailable");
-        continue;
-      }
+      auto& doc = lynx_view_pair.second;
+      doc.AddMember(rapidjson::StringRef(kConfig),
+                    BuildExportConfig(shell_id, session), GetAllocator());
       if (IncludesJson(format)) {
         std::string filename = file_path_ + std::to_string(shell_id) + ".json";
-        rapidjson::Value& doc = lynx_view_pair.second;
-        rapidjson::Document::AllocatorType& allocator = GetAllocator();
-        rapidjson::Value config;
-        if (config_it == replay_config_map_.end()) {
-          config.SetNull();
-        } else {
-          config.CopyFrom(config_it->second, allocator);
-        }
-        doc.AddMember(rapidjson::StringRef(kConfig), config, allocator);
         // Only report the artifact when it was actually written, so the
         // filenames/sessions arrays stay index-aligned with real files.
         if (WriteRecordJson(filename, doc)) {
@@ -382,9 +418,7 @@ void TestBenchBaseRecorder::EndRecord(
           continue;
         }
         FixtureData& fixture = fixture_it->second;
-        fixture.config_json = config_it == replay_config_map_.end()
-                                  ? "{}"
-                                  : JsonToCompactString(config_it->second);
+        fixture.config_json = JsonToCompactString(doc[kConfig]);
         std::string filename = file_path_ + std::to_string(shell_id) + ".zip";
         if (WriteFixtureZip(filename, fixture)) {
           filenames.push_back(filename);
