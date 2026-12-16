@@ -4,8 +4,10 @@
 
 #ifndef CLAY_SHELL_COMMON_SERVICES_SYNC_COMPOSITOR_SERVICE_H_
 #define CLAY_SHELL_COMMON_SERVICES_SYNC_COMPOSITOR_SERVICE_H_
+#include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 
 #include "build/build_config.h"
 #include "clay/common/service/service.h"
@@ -20,9 +22,10 @@ class SyncCompositorService
 
   void OnFirstMeaningfulLayout();
   // Dispatch UI/Raster work and deliver its result at the completion site.
-  void DemandDrawHw(bool force_draw, std::function<void(bool)> completion);
+  void DemandDrawHw(bool force_draw, std::function<void(bool)> completion,
+                    std::optional<int64_t> frame_time_ns = std::nullopt);
   // Prepare UI on the shared Platform/UI thread without drawing on Raster.
-  bool PrepareFrame();
+  bool PrepareFrame(std::optional<int64_t> frame_time_ns = std::nullopt);
 
  private:
   void OnInit(clay::ServiceManager& service_manager,
