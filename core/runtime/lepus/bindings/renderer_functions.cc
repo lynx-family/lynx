@@ -835,16 +835,20 @@ RENDERER_FUNCTION_CC(WaitingForResponse) {
 RENDERER_FUNCTION_CC(AddListenerForResponse) {
   CHECK_ARGC_GE(AddListenerForResponse, 1);
   CONVERT_ARG_AND_CHECK(arg0, 0, Callable, AddListenerForResponse);
-  auto binding_proxy = LEPUS_CONTEXT()->GetCurrentThis(argv, argc - 1);
+  auto* context = LEPUS_CONTEXT();
+  auto binding_proxy = context->GetCurrentThis(argv, argc - 1);
   ResponseHandlerInLepus* response_handler =
       ResponseHandlerInLepus::GetResponseHandlerFromLepusValue(binding_proxy);
+  // Keep the JS function on MTS even if the resource thread drops the listener.
+  const auto& manager = context->GetCallbackManager();
+  auto task_id =
+      manager->CacheTask(context, std::make_unique<lepus::Value>(*arg0));
   response_handler->AddResourceListener(
-      [ctx = LEPUS_CONTEXT(),
-       arg = *arg0](tasm::BundleResourceInfo bundle_info) {
-        auto value = bundle_info.ConvertToLepusValue();
-        std::vector<lepus::Value> param;
-        param.push_back(value);
-        ctx->CallClosureArgs(arg, param);
+      [weak_manager = std::weak_ptr<LepusCallbackManager>(manager),
+       task_id](tasm::BundleResourceInfo bundle_info) {
+        if (auto manager = weak_manager.lock()) {
+          manager->InvokeTask(task_id, bundle_info.ConvertToLepusValue());
+        }
       });
   RETURN_UNDEFINED()
 }
