@@ -232,9 +232,7 @@ TEST(MTSRuntimePoolTest, LepusNGPreExecutionRespectsStrictMode) {
 
 TEST(MTSRuntimePoolTest, DiscardsRuntimeAfterFailedPreExecution) {
   auto bundle = std::make_shared<lepus::QuickContextBundle>();
-  bundle->SetSource(
-      "globalThis.runs = (globalThis.runs || 0) + 1;"
-      "if (globalThis.runs === 1) throw new Error('first');");
+  bundle->SetSource("function invalid(");
   tasm::CompileOptions options;
   tasm::PageConfig config;
   config.SetEnableMTSPreExecute(true);
