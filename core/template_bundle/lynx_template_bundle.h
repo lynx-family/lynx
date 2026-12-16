@@ -33,10 +33,6 @@
 
 namespace lynx {
 
-namespace lynxml {
-struct LynxMLSources;
-}
-
 namespace style {
 class StyleObject;
 }
@@ -80,6 +76,7 @@ class LepusChunkManager {
 
   friend class TemplateBinaryReader;
   friend class LynxBinaryReader;
+  friend class LynxTemplateBundleConverter;
 };
 // LynxTemplateBundle is used to hold the result of DecodeResult.
 // It is usually used when user needs to decode a template without loading
@@ -120,6 +117,8 @@ class LynxTemplateBundle final {
   // interleave, but each type may occur at most once. At least one non-empty
   // main script is required to build a TemplateBundle. Returns an empty string
   // on success, or an error message on failure.
+  // Call this method only once on a fresh bundle. On failure, discard the
+  // partially built bundle and use a new instance for any retry.
   std::string FromLynxML(const std::string& source,
                          const std::string& template_url);
 
@@ -294,8 +293,7 @@ class LynxTemplateBundle final {
 
   void EnsureParseTaskScheduler();
 
-  std::string BuildFromLynxMLSources(const lynxml::LynxMLSources& sources);
-  std::string DecodeLynxMLPageConfig(const std::optional<std::string>& config);
+  friend class LynxMLBundleObserver;
 
   // header info.
   uint32_t total_size_{0};

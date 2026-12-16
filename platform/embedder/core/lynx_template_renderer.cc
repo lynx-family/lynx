@@ -17,6 +17,7 @@
 #include "core/shell/event_tracker_proxy_impl.h"
 #include "core/shell/runtime/bts/bts_runtime_standalone_helper.h"
 #include "core/shell/runtime/common/module_delegate_impl.h"
+#include "platform/embedder/core/lynx_canvas_host.h"
 #include "platform/embedder/core/native_facade_impl.h"
 #include "platform/embedder/core/performance/performance_controller_impl.h"
 #include "platform/embedder/core/tasm_platform_invoker_impl.h"
@@ -326,6 +327,11 @@ void LynxTemplateRenderer::CreateShell(
       settings_.resource_loader, shell_->GetRunners()->GetUITaskRunner(),
       shell_->GetRunners()->GetLayoutTaskRunner(), shell_->GetInstanceId(),
       shell_->GetPageOptions().IsEmbeddedModeOn());
+  if (settings_.canvas_host) {
+    if (auto actor = shell_->GetRuntimeActor()) {
+      settings_.canvas_host->SetupCanvas(actor);
+    }
+  }
 }
 
 void LynxTemplateRenderer::LoadTemplate(
@@ -354,6 +360,9 @@ void LynxTemplateRenderer::LoadTemplate(
     }
   }
 
+  if (settings_.canvas_host) {
+    settings_.canvas_host->OnTemplateLoad(url);
+  }
   for (auto* client : clients_) {
     client->OnLoadTemplate(url, source, init_data);
   }
@@ -427,6 +436,9 @@ void LynxTemplateRenderer::LoadTemplateBundle(
     bool enable_dump_element_tree) {
   UpdateGenericInfoURL(url);
 
+  if (settings_.canvas_host) {
+    settings_.canvas_host->OnTemplateLoad(url);
+  }
   for (auto* client : clients_) {
     client->OnLoadTemplateBundle(url, template_bundle, init_data);
   }

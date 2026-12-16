@@ -26,6 +26,7 @@
 #include "core/renderer/css/ng/style/style_rule.h"
 #include "core/renderer/css/parser/css_parser_configs.h"
 #include "core/renderer/css/parser/css_string_parser.h"
+#include "core/renderer/css/unit_handler.h"
 
 namespace lynx {
 namespace tasm {
@@ -136,7 +137,11 @@ class StyleParserImpl {
     {
       CSSParserTokenStream::BlockGuard guard(stream);
       auto declaration_error = ConsumeDeclarations(
-          stream, attributes, important_attributes, style_variables);
+          stream, style_variables,
+          [&](CSSPropertyID property, CSSValue value, bool important) {
+            auto& target = important ? important_attributes : attributes;
+            target.insert_or_assign(property, std::move(value));
+          });
       if (declaration_error) {
         return declaration_error;
       }
@@ -163,7 +168,6 @@ class StyleParserImpl {
     }
 
     CSSKeyframesContent parsed;
-    CSSRawKeyframesContent raw;
     CSSKeyframesCustomPropertyContent custom;
     {
       CSSParserTokenStream::BlockGuard guard(stream);
@@ -174,27 +178,40 @@ class StyleParserImpl {
         if (!selectors || stream.Peek().GetType() != css::kLeftBraceToken) {
           return ErrorAt(stream.LookAheadOffset(), "invalid keyframe selector");
         }
-        RawStyleMap attributes, important;
+        StyleMap declarations;
         CSSVariableMap variables;
         {
           CSSParserTokenStream::BlockGuard declaration_guard(stream);
-          if (auto error = ConsumeDeclarations(stream, attributes, important,
-                                               variables)) {
+          auto error = ConsumeDeclarations(
+              stream, variables,
+              [&](CSSPropertyID property, CSSValue value, bool important) {
+                if (!important) {
+                  UnitHandler::ProcessCSSValue(property, value, declarations,
+                                               parser_configs_);
+                }
+              });
+          if (error) {
             return error;
           }
         }
-        auto styles = std::make_shared<StyleMap>();
-        auto raw_styles = std::make_shared<RawStyleMap>(std::move(attributes));
-        auto custom_properties = std::make_shared<CustomPropertiesMap>();
-        for (const auto& [property, value] : variables) {
-          custom_properties->insert_or_assign(
-              property, CSSValue(lepus::Value(value), CSSValuePattern::STRING));
-        }
         for (float key : *selectors) {
-          parsed.insert_or_assign(key, styles);
-          if (!raw_styles->empty()) raw.insert_or_assign(key, raw_styles);
-          if (!custom_properties->empty()) {
-            custom.insert_or_assign(key, custom_properties);
+          auto& styles = parsed[key];
+          if (!styles) {
+            styles = std::make_shared<StyleMap>();
+          }
+          for (const auto& [property, value] : declarations) {
+            styles->insert_or_assign(property, value);
+          }
+          if (!variables.empty()) {
+            auto& properties = custom[key];
+            if (!properties) {
+              properties = std::make_shared<CustomPropertiesMap>();
+            }
+            for (const auto& [property, value] : variables) {
+              properties->insert_or_assign(
+                  property,
+                  CSSValue(lepus::Value(value), CSSValuePattern::STRING));
+            }
           }
         }
         stream.ConsumeWhitespace();
@@ -205,7 +222,6 @@ class StyleParserImpl {
     }
     auto token = fml::MakeRefCounted<CSSKeyframesToken>(parser_configs_);
     token->SetKeyframesContent(std::move(parsed));
-    token->SetRawKeyframesContent(std::move(raw));
     token->SetKeyframesCustomPropertyContent(std::move(custom));
     keyframes_.insert_or_assign(name, std::move(token));
     return std::nullopt;
@@ -238,10 +254,10 @@ class StyleParserImpl {
                           : std::make_optional(std::move(result));
   }
 
+  template <typename OnDeclaration>
   ParseError ConsumeDeclarations(CSSParserTokenStream& stream,
-                                 RawStyleMap& attributes,
-                                 RawStyleMap& important_attributes,
-                                 CSSVariableMap& style_variables) {
+                                 CSSVariableMap& style_variables,
+                                 OnDeclaration on_declaration) {
     stream.ConsumeWhitespace();
     while (!stream.AtEnd()) {
       if (stream.Peek().GetType() == css::kSemicolonToken) {
@@ -296,18 +312,15 @@ class StyleParserImpl {
           return ErrorAt(declaration_offset,
                          "unknown property '" + property + "'");
         }
-        RawStyleMap& target = important ? important_attributes : attributes;
         CSSStringParser variable_parser(
             parsed_value.c_str(), static_cast<uint32_t>(parsed_value.length()),
             parser_configs_);
         CSSValue css_value = variable_parser.ParseVariable();
-        if (variable_parser.HasMetVarToken()) {
-          target.insert_or_assign(property_id, std::move(css_value));
-        } else {
-          target.insert_or_assign(
-              property_id,
-              CSSValue(lepus::Value(parsed_value), CSSValuePattern::STRING));
+        if (!variable_parser.HasMetVarToken()) {
+          css_value =
+              CSSValue(lepus::Value(parsed_value), CSSValuePattern::STRING);
         }
+        on_declaration(property_id, std::move(css_value), important);
       }
 
       if (!stream.AtEnd()) {

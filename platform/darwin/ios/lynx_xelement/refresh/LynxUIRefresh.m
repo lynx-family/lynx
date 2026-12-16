@@ -118,12 +118,14 @@ typedef NS_ENUM(NSUInteger, LynxUIRefreshState) {
     if (_displayLink == nil) {
       _displayLink = [CADisplayLink displayLinkWithTarget:[LynxWeakProxy proxyWithTarget:self]
                                                  selector:@selector(headerRebound)];
-      if (@available(iOS 10.0, *)) {
-        _displayLink.preferredFramesPerSecond = 20;
+      if (@available(iOS 15.0, *)) {
+        _displayLink.preferredFrameRateRange = CAFrameRateRangeMake(60, 120, 120);
+      } else if (@available(iOS 10.0, *)) {
+        _displayLink.preferredFramesPerSecond = 120;
       } else {
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
-        _displayLink.frameInterval = 60 / 20;
+        _displayLink.frameInterval = 1;
 #pragma clang diagnostic pop
       }
       [_displayLink addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSDefaultRunLoopMode];

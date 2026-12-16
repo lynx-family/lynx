@@ -125,7 +125,7 @@ unsigned LynxCSSSelector::CalcSpecificityForSimple() const {
     case kAttributeEnd:
       return kClassSpecificity;
     case kTag:
-      if (Value() == CSSGlobalEmptyString()) return 0;
+      if (Value().empty() || Value() == CSSGlobalStarString()) return 0;
       return kTagSpecificity;
     case kUnknown:
       return 0;

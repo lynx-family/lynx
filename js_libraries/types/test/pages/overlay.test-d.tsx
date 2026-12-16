@@ -18,6 +18,8 @@ let a;
   <overlay level={1} />;
   <overlay mode="window" />;
   <overlay mode="page" />;
+  assertType<OverlayProps>({ mode: 'page', 'harmony-level-unique-id': 42 });
+  <overlay mode="page" harmony-level-unique-id={true} />;
   <overlay android-navigation-bar-style="auto" />;
   <overlay android-navigation-bar-style="light" />;
   <overlay android-navigation-bar-style="dark" />;
@@ -29,6 +31,7 @@ let a;
   assertType<1 | 2 | 3 | 4 | undefined>(a as IntrinsicElements['overlay']['level']);
   assertType<boolean | undefined>(a as IntrinsicElements['overlay']['ios-enable-swipe-back']);
   assertType<'window' | 'top' | 'page' | string | undefined>(a as IntrinsicElements['overlay']['mode']);
+  assertType<boolean | number | undefined>(a as IntrinsicElements['overlay']['harmony-level-unique-id']);
   assertType<'auto' | 'light' | 'dark' | 'transparent' | undefined>(a as IntrinsicElements['overlay']['android-navigation-bar-style']);
 
   expectError(() => {
@@ -40,6 +43,8 @@ let a;
     <overlay level={5} />;
     // @ts-expect-error type error
     <overlay mode={true} />;
+    // @ts-expect-error The node ID must be numeric.
+    <overlay mode="page" harmony-level-unique-id="42" />;
     // @ts-expect-error type error
     <overlay android-navigation-bar-style="invalid" />;
     // @ts-expect-error type error

@@ -2,10 +2,14 @@
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
+#include <array>
+
+#include "core/renderer/css/css_keyframes_token.h"
 #include "core/renderer/css/css_parser_token.h"
 #include "core/renderer/css/ng/style/rule_set.h"
 #include "core/renderer/utils/lynx_env.h"
 #include "core/template_bundle/lynx_template_bundle.h"
+#include "core/template_bundle/lynxml/lynxml_style_parser.h"
 #include "third_party/googletest/googletest/include/gtest/gtest.h"
 
 namespace lynx {
@@ -107,6 +111,63 @@ TEST(LynxMLPageConfigTest, AppliesCSSConfigBeforeParsingStyle) {
   ASSERT_NE(styles.find(kPropertyIDGridColumnEnd), styles.end());
   EXPECT_EQ(styles.find(kPropertyIDGridColumnStart)->second.AsNumber(), 1);
   EXPECT_EQ(styles.find(kPropertyIDGridColumnEnd)->second.AsNumber(), 3);
+}
+
+TEST(LynxMLStyleTest, MergesDeclarationsAtTheSameKeyframeOffset) {
+  LynxTemplateBundle bundle;
+  auto error = bundle.FromLynxML(R"(
+    <!doctype lynx><lynx>
+      <style>@keyframes slide {
+        0%, 50% { opacity: 0; width: 10px; --keep: a; --color: red; }
+        from { opacity: 1; transform: scale(.5); --color: blue; }
+      }</style>
+      <script thread=main>void 0;</script>
+    </lynx>)",
+                                 "test.lynxml");
+  ASSERT_TRUE(error.empty()) << error;
+  auto* fragment = bundle.GetCSSStyleManager()->GetSharedCSSFragmentById(0);
+  ASSERT_NE(fragment, nullptr);
+  auto* token = fragment->GetKeyframesRule("slide");
+  ASSERT_NE(token, nullptr);
+  auto& frames = token->GetKeyframesContent();
+  auto& start = *frames.at(0);
+  auto& middle = *frames.at(0.5f);
+  EXPECT_NE(start.find(kPropertyIDWidth), start.end());
+  EXPECT_NE(start.find(kPropertyIDTransform), start.end());
+  EXPECT_EQ(start.at(kPropertyIDOpacity).AsNumber(), 1);
+  EXPECT_EQ(middle.at(kPropertyIDOpacity).AsNumber(), 0);
+  EXPECT_EQ(middle.find(kPropertyIDTransform), middle.end());
+  auto& custom = token->GetKeyframesCustomPropertyContent();
+  ASSERT_NE(custom.at(0)->find("--keep"), custom.at(0)->end());
+  EXPECT_EQ(custom.at(0)->at("--color").AsStdString(), "blue");
+  EXPECT_EQ(custom.at(0.5f)->at("--color").AsStdString(), "red");
+}
+
+TEST(LynxMLStyleTest, AppliesKeyframeShorthandsInDeclarationOrder) {
+  auto result = ParseLynxMLStyle(R"(
+    @keyframes slide {
+      0%, 50% { margin: 1px; }
+      from { margin-left: 2px; }
+      0% { margin: 3px; }
+      50% { margin-left: 4px; }
+      to { margin: 5px; margin-left: 6px; margin: 7px; }
+    }
+  )",
+                                 CompileOptions{});
+  ASSERT_TRUE(result.success) << result.error;
+  auto* token = result.fragment->GetKeyframesRule("slide");
+  ASSERT_NE(token, nullptr);
+  auto& frames = token->GetKeyframesContent();
+  for (auto [offset, left, right] :
+       {std::array<float, 3>{0, 3, 3}, {0.5f, 4, 1}, {1, 7, 7}}) {
+    SCOPED_TRACE(offset);
+    ASSERT_NE(frames.find(offset), frames.end());
+    const auto& styles = *frames.at(offset);
+    ASSERT_NE(styles.find(kPropertyIDMarginLeft), styles.end());
+    ASSERT_NE(styles.find(kPropertyIDMarginRight), styles.end());
+    EXPECT_EQ(styles.find(kPropertyIDMarginLeft)->second.AsNumber(), left);
+    EXPECT_EQ(styles.find(kPropertyIDMarginRight)->second.AsNumber(), right);
+  }
 }
 
 }  // namespace

@@ -45,6 +45,7 @@ const int32_t Fragment::kDefaultDrawNodeCapacity = 1;
 Fragment::Fragment(Element* element) : BaseElementContainer(element) {}
 
 Fragment::~Fragment() {
+  ClearNeedRestacking();
   if (!element()->will_destroy()) {
     element_manager()->RemoveDirtyContext(this);
   }
@@ -204,23 +205,78 @@ void Fragment::StyleChanged() {
 
   CaptureClipPathStyleChange();
 
-  if (placement_z_index_pending_) {
-    if (IsStackingPositionFlushed()) {
-      placement_z_index_pending_ = false;
-      ApplyPlacementZIndex();
-      if (element()->is_fixed() == was_position_fixed()) {
-        return;
-      }
-    } else {
-      return;
-    }
+  if (placement_z_index_pending_ && IsStackingPositionFlushed() &&
+      element()->is_fixed() == was_position_fixed()) {
+    ApplyPlacementZIndex();
   }
 
-  ReconcileStackingState(/*handle_fixed=*/true);
+  MarkNeedRestackingIfNeeded();
+}
+
+void Fragment::MarkNeedRestacking() {
+  if (need_restacking_) {
+    return;
+  }
+  need_restacking_ = true;
+  if (element_manager() != nullptr) {
+    element_manager()->InsertDirtyRestackingFragment(this);
+  }
+}
+
+void Fragment::ClearNeedRestacking() {
+  if (!need_restacking_) {
+    return;
+  }
+  need_restacking_ = false;
+  if (element() != nullptr && !element()->will_destroy() &&
+      element_manager() != nullptr) {
+    element_manager()->RemoveDirtyRestackingFragment(this);
+  }
+}
+
+void Fragment::MarkNeedRestackingIfNeeded() {
+  if (element() == nullptr) {
+    return;
+  }
+  if (element()->is_fixed() != was_position_fixed() ||
+      element()->ZIndex() != old_z_index() ||
+      element()->IsStackingContextNode() != was_stacking_context()) {
+    MarkNeedRestacking();
+  } else {
+    ClearNeedRestacking();
+  }
+}
+
+bool Fragment::IsAttachedToPage() const {
+  auto* node = element();
+  if (node == nullptr || !node->IsAttached() || node->will_destroy()) {
+    return false;
+  }
+
+  auto* manager = element_manager();
+  const auto* page = manager != nullptr ? manager->root() : nullptr;
+  if (page == nullptr || (node != page && node->parent() == nullptr)) {
+    return false;
+  }
+
+  for (const Fragment* current = this; current != nullptr;
+       current = current->fragment_parent()) {
+    if (current->element() == page) {
+      return true;
+    }
+  }
+  return false;
+}
+
+void Fragment::FlushPendingRestacking() {
+  need_restacking_ = false;
+  ReconcileStackingState(/*handle_fixed=*/true,
+                         /*use_committed_ancestors=*/false);
 }
 
 void Fragment::ApplyPlacementZIndex() {
-  ReconcileStackingState(/*handle_fixed=*/false);
+  ReconcileStackingState(/*handle_fixed=*/false,
+                         /*use_committed_ancestors=*/true);
 }
 
 Fragment::StackingPlacement Fragment::ComputeStackingPlacement(
@@ -248,14 +304,15 @@ Fragment::StackingState Fragment::CaptureDesiredStackingState(
           element()->IsStackingContextNode()};
 }
 
-Fragment* Fragment::ResolveTargetParent(StackingPlacement placement) const {
+Fragment* Fragment::ResolveTargetParent(StackingPlacement placement,
+                                        bool use_committed_ancestors) const {
   switch (placement) {
     case StackingPlacement::kFixedHoisted:
       return element_manager()->root()->fragment_impl();
     case StackingPlacement::kZHoisted:
       // Start from the Element parent: the current element becomes a stacking
       // context as soon as z-index changes and must never select itself.
-      return ResolveEnclosingStackingContextParent();
+      return ResolveEnclosingStackingContextParent(use_committed_ancestors);
     case StackingPlacement::kNormalFlow:
       return element()->parent() != nullptr
                  ? element()->parent()->fragment_impl()
@@ -279,10 +336,10 @@ void Fragment::SyncLogicalParentHoistSets(const StackingState& next) {
       element()->parent() != nullptr ? element()->parent()->fragment_impl()
                                      : nullptr;
   if (fragment_from_element_parent != nullptr) {
-    if (next.z_index == 0) {
-      fragment_from_element_parent->z_children_.erase(this);
-    } else {
+    if (next.placement == StackingPlacement::kZHoisted) {
       fragment_from_element_parent->z_children_.insert(this);
+    } else {
+      fragment_from_element_parent->z_children_.erase(this);
     }
     if (!next.fixed) {
       fragment_from_element_parent->fixed_children_.erase(this);
@@ -297,8 +354,10 @@ void Fragment::SyncLogicalParentHoistSets(const StackingState& next) {
 }
 
 bool Fragment::ReconcileSelfPlacement(const StackingState& prev,
-                                      const StackingState& next) {
-  Fragment* target_parent = ResolveTargetParent(next.placement);
+                                      const StackingState& next,
+                                      bool use_committed_ancestors) {
+  Fragment* target_parent =
+      ResolveTargetParent(next.placement, use_committed_ancestors);
   if (target_parent == nullptr) {
     LOGE("Fragment style change has no valid stacking parent: " << id());
     return false;
@@ -337,11 +396,13 @@ bool Fragment::ReconcileSelfPlacement(const StackingState& prev,
   return true;
 }
 
-Fragment* Fragment::ReconcileStackingDescendants(
-    bool current_stacking_context) {
+Fragment* Fragment::ReconcileStackingDescendants(bool current_stacking_context,
+                                                 bool use_committed_ancestors) {
   set_was_stacking_context(current_stacking_context);
   Fragment* descendants_target =
-      current_stacking_context ? this : ResolveEnclosingStackingContextParent();
+      current_stacking_context
+          ? this
+          : ResolveEnclosingStackingContextParent(use_committed_ancestors);
   MoveDirectStackingChildren(descendants_target, this);
   return descendants_target;
 }
@@ -364,10 +425,9 @@ void Fragment::MarkDrawingOffsetsDirtyIfNeeded(Fragment* previous_parent,
   }
 }
 
-void Fragment::ReconcileStackingState(bool handle_fixed) {
-  if (element() == nullptr ||
-      (element()->parent() == nullptr && !element()->is_page()) ||
-      (fragment_parent() == nullptr && !element()->is_page())) {
+void Fragment::ReconcileStackingState(bool handle_fixed,
+                                      bool use_committed_ancestors) {
+  if (!IsAttachedToPage()) {
     return;
   }
 
@@ -376,14 +436,17 @@ void Fragment::ReconcileStackingState(bool handle_fixed) {
   const StackingState next = CaptureDesiredStackingState(handle_fixed);
 
   if (prev.fixed != next.fixed || prev.z_index != next.z_index) {
-    if (!ReconcileSelfPlacement(prev, next)) {
+    if (!ReconcileSelfPlacement(prev, next, use_committed_ancestors)) {
       return;
     }
   }
 
+  placement_z_index_pending_ = false;
+
   Fragment* descendants_target = nullptr;
   if (prev.is_stacking_context != next.is_stacking_context) {
-    descendants_target = ReconcileStackingDescendants(next.is_stacking_context);
+    descendants_target = ReconcileStackingDescendants(next.is_stacking_context,
+                                                      use_committed_ancestors);
   }
 
   MarkDrawingOffsetsDirtyIfNeeded(previous_parent, prev, next,
@@ -1902,45 +1965,43 @@ void Fragment::InsertElementContainerAccordingToElement(Element* child,
     return;
   }
 
-  if (child->fragment_impl()->was_position_fixed()) {
+  auto* child_fragment = child->fragment_impl();
+  if (child_fragment->was_position_fixed()) {
     // If the child is fixed, insert it to the root fragment.
-    fixed_children_.insert(child->fragment_impl());
-    child->fragment_impl()->set_fragment_from_element_parent(this);
+    fixed_children_.insert(child_fragment);
+    child_fragment->set_fragment_from_element_parent(this);
 
-    element_manager()->root()->fragment_impl()->AddChildBefore(
-        child->fragment_impl(), nullptr);
-    if (!child->fragment_impl()->placement_z_index_pending_) {
-      return;
-    }
-  } else if (child->fragment_impl()->old_z_index() != 0) {
+    element_manager()->root()->fragment_impl()->AddChildBefore(child_fragment,
+                                                               nullptr);
+  } else if (child_fragment->old_z_index() != 0) {
     // If the child is not fixed, insert it to the enclosing stacking context
     // node.
-    z_children_.insert(child->fragment_impl());
-    child->fragment_impl()->set_fragment_from_element_parent(this);
+    z_children_.insert(child_fragment);
+    child_fragment->set_fragment_from_element_parent(this);
 
-    auto* parent_stacking_context =
-        EnclosingStackingContextNode()->CastToFragment();
-    parent_stacking_context->AddChildBefore(child->fragment_impl(), nullptr);
-    if (!child->fragment_impl()->placement_z_index_pending_) {
-      return;
+    auto* parent_stacking_context = ResolveEnclosingStackingContext(
+        element(), /*use_committed_state=*/true);
+    if (parent_stacking_context == nullptr) {
+      parent_stacking_context = this;
     }
+    parent_stacking_context->AddChildBefore(child_fragment, nullptr);
   } else {
     // If the child is not fixed and z-index is 0, insert it to the first
     // reliable sibling.
     while (ref != nullptr && !ref->fragment_impl()->IsReliableSibling()) {
       ref = ref->next_render_sibling();
     }
-    AddChildBefore(child->fragment_impl(),
-                   ref ? ref->fragment_impl() : nullptr);
+    AddChildBefore(child_fragment, ref ? ref->fragment_impl() : nullptr);
   }
 
-  // Reinsert the child's descendants with fixed or z-index !=0 to the correct
-  // parent.
-  child->fragment_impl()->ReinsertDescendantsToCorrectParent();
-  if (std::exchange(child->fragment_impl()->placement_z_index_pending_,
-                    false)) {
-    child->fragment_impl()->ApplyPlacementZIndex();
+  // Reinsert the child's descendants with fixed or z-index != 0 to the correct
+  // parent and restore any pending restacking cleared while detached.
+  child_fragment->ReinsertDescendantsToCorrectParent();
+  if (child_fragment->placement_z_index_pending_ &&
+      child->is_fixed() == child_fragment->was_position_fixed()) {
+    child_fragment->ApplyPlacementZIndex();
   }
+  child_fragment->MarkNeedRestackingIfNeeded();
 }
 
 void Fragment::RemoveElementContainerAccordingToElement(Element* child,
@@ -2048,7 +2109,11 @@ void Fragment::ReparentStackingNode(Fragment* target_parent,
 
 void Fragment::ReinsertDescendantsToCorrectParent() {
   base::MoveOnlyClosure<void, Fragment*, bool> f =
-      [&f, manager = element_manager()](Fragment* current, bool need_handle_z) {
+      [&f, this, manager = element_manager()](Fragment* current,
+                                              bool need_handle_z) {
+        // Reparenting detached descendants can append children to this
+        // fragment. The hoist loops visit those descendants separately.
+        const size_t child_count = current->children_.size();
         if (!current->fixed_children_.empty()) {
           for (auto* fixed_child : current->fixed_children_) {
             if (fixed_child->fragment_parent() == nullptr) {
@@ -2070,7 +2135,9 @@ void Fragment::ReinsertDescendantsToCorrectParent() {
           for (auto* z_child : current->z_children_) {
             if (z_child->fragment_parent() == nullptr) {
               z_child->ReparentStackingNode(
-                  z_child->ResolveEnclosingStackingContextParent(), nullptr);
+                  z_child->ResolveEnclosingStackingContextParent(
+                      /*use_committed_state=*/true),
+                  nullptr);
               // Recursively reinsert the z-child's descendants. but do not
               // handle z-index since z-child must be stacking context node.
               f(z_child, false);
@@ -2078,8 +2145,12 @@ void Fragment::ReinsertDescendantsToCorrectParent() {
           }
         }
 
-        for (auto* child : current->children_) {
-          f(child, need_handle_z_children);
+        for (size_t i = 0; i < child_count; ++i) {
+          f(current->children_[i], need_handle_z_children);
+        }
+
+        if (current != this) {
+          current->MarkNeedRestackingIfNeeded();
         }
       };
 
@@ -2166,16 +2237,33 @@ void Fragment::InvalidateForRedraw() {
   }
 }
 
-Fragment* Fragment::ResolveEnclosingStackingContextParent() const {
-  for (Element* ancestor = element() != nullptr ? element()->parent() : nullptr;
-       ancestor != nullptr; ancestor = ancestor->parent()) {
-    if (ancestor->IsStackingContextNode() &&
-        ancestor->fragment_impl() != nullptr) {
-      return ancestor->fragment_impl();
+Fragment* Fragment::ResolveEnclosingStackingContext(
+    Element* start, bool use_committed_state) const {
+  auto* manager = element_manager();
+  const Element* root = manager != nullptr ? manager->root() : nullptr;
+  for (Element* ancestor = start; ancestor != nullptr;
+       ancestor = ancestor->parent()) {
+    auto* ancestor_fragment = ancestor->fragment_impl();
+    if (ancestor_fragment == nullptr) {
+      continue;
+    }
+    const bool is_stacking_context =
+        use_committed_state
+            ? (ancestor == root || ancestor_fragment->was_stacking_context())
+            : ancestor->IsStackingContextNode();
+    if (is_stacking_context) {
+      return ancestor_fragment;
     }
   }
   LOGE("No stacking context ancestor found for fragment " << id());
   return nullptr;
+}
+
+Fragment* Fragment::ResolveEnclosingStackingContextParent(
+    bool use_committed_state) const {
+  return ResolveEnclosingStackingContext(
+      element() != nullptr ? element()->parent() : nullptr,
+      use_committed_state);
 }
 
 void Fragment::UpdateLayout(float left, float top, bool transition_view) {

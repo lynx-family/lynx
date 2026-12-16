@@ -374,6 +374,167 @@ id HasElapsedTime(NSTimeInterval elapsedTime) {
   XCTAssertEqualWithAccuracy(transform.m41, 75, 0.001);
 }
 
+- (void)testUIKitTranslationCommandValidatesAndRunsOnNativeView {
+  UIWindow* window = [[UIWindow alloc] initWithFrame:CGRectMake(0, 0, 100, 100)];
+  window.hidden = NO;
+  UIView* view = [[UIView alloc] initWithFrame:window.bounds];
+  [window addSubview:view];
+  view.transform = CGAffineTransformMakeTranslation(12, 4);
+  self.ui = [[LynxUI alloc] initWithView:view];
+  self.ui.updatedFrame = view.bounds;
+
+  auto start = [&](gfx::PlatformAnimationCommand command, int elapsed_seconds = 0) {
+    command.use_uikit = true;
+    auto playback = lynx::fml::MakeRefCounted<gfx::AnimationPlaybackState>(
+        lynx::fml::TimeDelta::FromSeconds(elapsed_seconds), false, EventState::kNotStarted);
+    command.playback = playback;
+    command.executor = playback->ChangeExecutor();
+    Apply(self.ui, std::move(command));
+    return playback;
+  };
+  gfx::TransformOperations tilt;
+  tilt.AppendRotate(gfx::TransformOperation::kRotateX, 45.f);
+  XCTAssertTrue(start(OpacityCommand())->event_state() == EventState::kCanceled);
+  XCTAssertTrue(start(TransformCommand({}, tilt))->event_state() == EventState::kCanceled);
+  gfx::TransformOperations scale;
+  scale.AppendScale(2.f, 1.f);
+  gfx::TransformOperations rotation;
+  rotation.AppendRotate(gfx::TransformOperation::kRotateZ, 45.f);
+  XCTAssertTrue(start(TransformCommand(scale, rotation))->event_state() == EventState::kCanceled);
+  XCTAssertFalse([self.ui.animationManager hasAnimationRunning]);
+
+  gfx::TransformOperations end;
+  end.AppendTranslate({120.f, gfx::LengthUnit::kNumber}, {50.f, gfx::LengthUnit::kNumber}, {});
+  auto rejectedPlayback = lynx::fml::MakeRefCounted<gfx::AnimationPlaybackState>(
+      lynx::fml::TimeDelta::FromSeconds(1), true, EventState::kStarted);
+  const auto executor = rejectedPlayback->ChangeExecutor();
+  OCMExpect([self.events sendAnimationEvent:self.ui
+                                  eventName:@"animationcancel"
+                                eventParams:HasElapsedTime(1)]);
+  auto overshoot = TransformCommand({}, end);
+  overshoot.use_uikit = true;
+  overshoot.playback = rejectedPlayback;
+  overshoot.executor = executor;
+  overshoot.animation_data.timing_func = {0.25f, -0.5f, 0.75f, 1,
+                                          gfx::TimingFunctionType::kCubicBezier};
+  Apply(self.ui, std::move(overshoot));
+  XCTAssertTrue(rejectedPlayback->event_state() == EventState::kCanceled);
+  auto replay = TransformCommand({}, end);
+  replay.use_uikit = true;
+  replay.playback = rejectedPlayback;
+  replay.executor = executor;
+  Apply(self.ui, std::move(replay));
+  OCMVerify(times(1), [self.events sendAnimationEvent:self.ui
+                                            eventName:@"animationcancel"
+                                          eventParams:HasElapsedTime(1)]);
+  XCTAssertFalse([self.ui.animationManager hasAnimationRunning]);
+
+  auto playback = start(TransformCommand({}, end));
+  [self drainMainQueue];
+
+  XCTAssertTrue(playback->event_state() == EventState::kStarted);
+  XCTAssertTrue([self.ui.animationManager hasAnimationRunning]);
+  XCTAssertEqualWithAccuracy(view.transform.tx, 120, 0.001);
+  XCTAssertEqualWithAccuracy(view.transform.ty, 50, 0.001);
+  XCTAssertNil([self animationForKeyPath:@"transform"]);
+
+  auto cancel = TransformCommand({}, end);
+  cancel.type = gfx::PlatformAnimationCommandType::kCancel;
+  Apply(self.ui, std::move(cancel));
+  XCTAssertTrue(playback->event_state() == EventState::kCanceled);
+  XCTAssertFalse([self.ui.animationManager hasAnimationRunning]);
+  XCTAssertEqualWithAccuracy(view.transform.tx, 12, 0.001);
+  XCTAssertEqualWithAccuracy(view.transform.ty, 4, 0.001);
+
+  auto scaled = end;
+  scaled.AppendScale(2.f, 1.f);
+  auto forwards = TransformCommand({}, scaled);
+  forwards.animation_id = 2;
+  auto filledPlayback = start(std::move(forwards), 11);
+  XCTAssertTrue(filledPlayback->event_state() == EventState::kFinished);
+  XCTAssertEqualWithAccuracy(view.transform.a, 2, 0.001);
+  XCTAssertEqualWithAccuracy(view.transform.d, 1, 0.001);
+  auto overlap = TransformCommand({}, end);
+  overlap.animation_id = 3;
+  overlap.animation_data.fill_mode = gfx::AnimationFillModeType::kNone;
+  XCTAssertTrue(start(std::move(overlap))->event_state() == EventState::kCanceled);
+  XCTAssertEqualWithAccuracy(view.transform.tx, 120, 0.001);
+
+  auto removeFill = TransformCommand({}, end);
+  removeFill.animation_id = 2;
+  removeFill.type = gfx::PlatformAnimationCommandType::kCancel;
+  Apply(self.ui, std::move(removeFill));
+  XCTAssertEqualWithAccuracy(view.transform.tx, 12, 0.001);
+  XCTAssertEqualWithAccuracy(view.transform.ty, 4, 0.001);
+
+  auto pending = TransformCommand({}, end);
+  pending.animation_id = 4;
+  auto pendingPlayback = start(std::move(pending));
+  ApplyTransformTransition(self.ui, {}, end);
+  [self drainMainQueue];
+  XCTAssertTrue(pendingPlayback->event_state() == EventState::kCanceled);
+  XCTAssertNotNil([view.layer animationForKey:[LynxConverter toLynxPropName:TRANSITION_TRANSFORM]]);
+  XCTAssertEqualWithAccuracy(view.transform.tx, 12, 0.001);
+  window.hidden = YES;
+}
+
+- (void)testUIKitScaleAndRotationResumeFromTheLogicalClock {
+  UIWindow* window = [[UIWindow alloc] initWithFrame:CGRectMake(0, 0, 100, 100)];
+  window.hidden = NO;
+  UIView* view = [[UIView alloc] initWithFrame:window.bounds];
+  [window addSubview:view];
+  view.transform = CGAffineTransformMakeScale(0.75, 0.75);
+  self.ui = [[LynxUI alloc] initWithView:view];
+  self.ui.updatedFrame = view.bounds;
+
+  gfx::TransformOperations end;
+  end.AppendTranslate({80.f, gfx::LengthUnit::kNumber}, {}, {});
+  end.AppendRotate(gfx::TransformOperation::kRotateZ, -360.f);
+  end.AppendScale(3.f, 3.f);
+  auto playback = lynx::fml::MakeRefCounted<gfx::AnimationPlaybackState>(
+      lynx::fml::TimeDelta::FromMilliseconds(2500), true, EventState::kNotStarted);
+  const auto executor = playback->ChangeExecutor();
+  auto apply = [&](uint32_t generation, bool paused) {
+    auto command = TransformCommand({}, end);
+    command.use_uikit = true;
+    command.generation = generation;
+    command.playback = playback;
+    command.executor = executor;
+    command.animation_data.play_state =
+        paused ? gfx::AnimationPlayStateType::kPaused : gfx::AnimationPlayStateType::kRunning;
+    if (generation > 1) {
+      command.type = gfx::PlatformAnimationCommandType::kUpdate;
+      command.reuse_keyframes = true;
+      command.properties.clear();
+    }
+    Apply(self.ui, std::move(command));
+  };
+  apply(1, true);
+  XCTAssertEqualWithAccuracy(view.transform.tx, 20, 0.001);
+  XCTAssertEqualWithAccuracy(view.transform.b, -1.5, 0.001);
+  XCTAssertEqualWithAccuracy(view.transform.c, 1.5, 0.001);
+
+  playback->SetPaused(false);
+  apply(2, false);
+  [self drainMainQueue];
+  XCTAssertTrue(playback->event_state() == EventState::kStarted);
+  XCTAssertLessThan(view.transform.a, 0);
+  playback->SetPaused(true);
+  playback->SetCurrentTime(lynx::fml::TimeDelta::FromSeconds(5));
+  apply(3, true);
+  XCTAssertEqualWithAccuracy(view.transform.a, -2, 0.001);
+  XCTAssertEqualWithAccuracy(view.transform.d, -2, 0.001);
+
+  auto cancel = TransformCommand({}, end);
+  cancel.type = gfx::PlatformAnimationCommandType::kCancel;
+  cancel.generation = 4;
+  Apply(self.ui, std::move(cancel));
+  XCTAssertTrue(playback->event_state() == EventState::kCanceled);
+  XCTAssertTrue(
+      CGAffineTransformEqualToTransform(view.transform, CGAffineTransformMakeScale(0.75, 0.75)));
+  window.hidden = YES;
+}
+
 - (void)testTypedTransformConstructionMatchesLegacyConversion {
   gfx::TransformOperations operations;
   operations.AppendTranslate({25.f, gfx::LengthUnit::kPercent}, {12.f, gfx::LengthUnit::kNumber},

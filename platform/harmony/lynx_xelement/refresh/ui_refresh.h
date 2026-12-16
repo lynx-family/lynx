@@ -46,6 +46,8 @@ class UIRefresh : public UIView {
   void UpdateRefreshViewHeight();
 
  protected:
+  bool publish_geometry_{false};
+  void PublishRefreshGeometry();
   UIRefresh(LynxContext* context, int sign, const std::string& tag);
   ~UIRefresh() override;
   void InsertNode(UIBase* child, int index) override;

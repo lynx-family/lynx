@@ -572,9 +572,9 @@ Value MTSRuntime::CallClosureArgs(const Value& closure,
   return mts_context_->CallClosureArgs(closure, p_args, args.size());
 }
 
-bool MTSRuntime::TryExecute() {
+bool MTSRuntime::TryExecute(const ContextBundle* bundle) {
   TRACE_EVENT(LYNX_TRACE_CATEGORY, CONTEXT_TRY_EXECUTE);
-  has_pre_execute_success_ = Execute(nullptr);
+  has_pre_execute_success_ = Execute(bundle);
   return has_pre_execute_success_;
 }
 

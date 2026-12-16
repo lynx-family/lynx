@@ -1,0 +1,31 @@
+# Copyright 2026 The Lynx Authors. All rights reserved.
+# Licensed under the Apache License Version 2.0 that can be found in the
+# LICENSE file in the root directory of this source tree.
+
+source_set("lynx_clay") {
+  public = [ "recorded_layer_bridge.h" ]
+  sources = public + [ "recorded_layer_bridge.cc" ]
+  include_dirs = [ ".." ]
+  public_deps = [ "../base/src:base_public_headers" ]
+}
+
+if (is_win || is_linux) {
+  # Keep the private entry point until it has a caller within the SDK.
+  config("desktop_bridge_link") {
+    bridge_entry = "LynxClayGetRecordedLayerBridgeApi"
+
+    if (is_win) {
+      if (current_cpu == "x86") {
+        bridge_entry = "_" + bridge_entry
+      }
+      ldflags = [ "/INCLUDE:" + bridge_entry ]
+    } else {
+      version_script = "linux_exports.lst"
+      inputs = [ version_script ]
+      ldflags = [
+        "-Wl,--version-script=" + rebase_path(version_script, root_build_dir),
+        "-Wl,--undefined=" + bridge_entry,
+      ]
+    }
+  }
+}

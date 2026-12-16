@@ -3,6 +3,7 @@
 # LICENSE file in the root directory of this source tree.
 
 import("//build/config/win/win.gni")
+import("../../clay/common/config.gni")
 import("../../core/Lynx.gni")
 import("../../oliver/oliver.gni")
 
@@ -12,6 +13,10 @@ shared_library("windows") {
   public_configs = [ ":win_v8_config" ]
 
   deps = [ ":lynx_windows_group" ]
+  if (enable_clay) {
+    deps += [ "../../lynx_clay:lynx_clay" ]
+    configs += [ "../../lynx_clay:desktop_bridge_link" ]
+  }
   libs = [ "user32.lib" ]
 
   if (use_flutter_cxx) {

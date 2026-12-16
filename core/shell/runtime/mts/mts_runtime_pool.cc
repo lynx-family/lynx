@@ -9,6 +9,7 @@
 #include "base/include/log/logging.h"
 #include "core/base/threading/task_runner_manufactor.h"
 #include "core/devtool_wrapper/devtool_pool.h"
+#include "core/runtime/lepusng/quick_context.h"
 #include "core/runtime/trace/runtime_trace_event_def.h"
 #include "core/services/performance/memory_monitor/global_memory_monitor.h"
 #include "core/services/performance/memory_monitor/memory_monitor.h"
@@ -147,9 +148,11 @@ void MTSRuntimePool::AddMTSRuntimeSafely(int32_t count) {
                                       enable_element_api_new_registration_);
       mts_runtime->RegisterLynx(enable_signal_api_);
 
-      if (devtool_pool_ != nullptr &&
+      const bool prepare_devtool =
+          devtool_pool_ != nullptr &&
           context_type_ == runtime::ContextType::LepusNGContextType &&
-          enable_mts_pre_execute_) {
+          enable_mts_pre_execute_;
+      if (prepare_devtool) {
         devtool_pool_->CreateDevTool();
         auto lepus_observer = devtool_pool_->OnMTSRuntimeCreated();
         // Currently, only support debugging the main entry.
@@ -163,9 +166,18 @@ void MTSRuntimePool::AddMTSRuntimeSafely(int32_t count) {
       if (!mts_runtime->DeSerialize(*context_bundle_, false, nullptr)) {
         return;
       }
-      // Try Execute
-      if (enable_mts_pre_execute_) {
-        mts_runtime->TryExecute();
+      if (enable_mts_pre_execute_ && context_bundle_->IsLepusNG()) {
+        // The first execution can permanently disable strict checks.
+        runtime::MTSRuntime::ToQuickContext(mts_runtime.get())
+            ->SetEnableStrictCheck(enable_lepus_strict_check_);
+      }
+      // A failed entry may have already changed globals. Never reuse that VM.
+      if (enable_mts_pre_execute_ &&
+          !mts_runtime->TryExecute(context_bundle_.get())) {
+        if (prepare_devtool) {
+          devtool_pool_->PopDevTool();
+        }
+        break;
       }
     }
     temp_mts_runtimes.emplace_back(std::move(mts_runtime));

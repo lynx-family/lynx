@@ -8,6 +8,7 @@ import type { SelectionChangeEvent } from '../../types/common/element/text';
 
 // Props Types Check
 {
+  <text style={{ whiteSpace: 'collapse' }} />;
   <text text-maxline={'1'} />;
   <text text-maxlength={'1'} />;
   <text enable-font-scaling={true} />;

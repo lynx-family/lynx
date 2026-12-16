@@ -248,7 +248,9 @@ declare global {
   function __LoadStyleSheet(sectionName: string, bundleUrl: string): StyleSheetRef | undefined;
 
   /**
-   * Attaches an initially empty stylesheet list to the host.
+   * Attaches a CSS style scope to the host's children. The host remains in its
+   * enclosing scope and inherited properties, including custom properties,
+   * still pass through the host.
    * @param host The element that hosts the new scope.
    * @returns Whether a new scope was attached.
    */

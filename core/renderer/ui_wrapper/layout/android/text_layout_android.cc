@@ -335,9 +335,12 @@ void TextLayoutAndroid::AlignChildrenRecursively(
 struct TextLayoutAndroid::TextBuffer {
   void Append(const base::String& content, TextElement* parent) {
     if (content.empty()) return;
-    auto decoded = base::UnicodeDecodeUtils::Decode(
-        std::string_view(content.c_str(), content.length()),
-        DecodePropertyForTextElement(parent));
+    std::string_view input(content.c_str(), content.length());
+    const auto property = DecodePropertyForTextElement(parent);
+    auto decoded = collapse_space
+                       ? base::UnicodeDecodeUtils::DecodeWithSpaceCollapse(
+                             input, property, previous_space)
+                       : base::UnicodeDecodeUtils::Decode(input, property);
     text += decoded;
     length += use_utf16
                   ? GetUtf16SizeFromUtf8(decoded.c_str(), decoded.length())
@@ -345,6 +348,8 @@ struct TextLayoutAndroid::TextBuffer {
   }
 
   bool use_utf16;
+  bool collapse_space;
+  bool previous_space = false;
   std::string text;
   size_t length = 0;
   bool has_inline_view = false;
@@ -365,12 +370,17 @@ void TextLayoutAndroid::DispatchLayoutBefore(Element* element) {
   JNIEnv* env = base::android::AttachCurrentThread();
   auto* text_element = static_cast<TextElement*>(element);
   TextBuffer buffer{};
+  const auto& attributes = element->computed_css_style()->GetTextAttributes();
+  buffer.collapse_space =
+      attributes &&
+      attributes->white_space == starlight::WhiteSpaceType::kCollapse;
   buffer.use_utf16 =
       text_element->is_inline_element() || text_element->has_inline_child();
   building_event_target_ranges_.clear();
   AppendTextContent(element, buffer);
   const auto body_length = buffer.length;
   if (auto* token = buffer.truncation) {
+    buffer.previous_space = false;
     AppendTextContent(token, buffer);
     if (buffer.length > body_length) {
       AppendTextProps(token, body_length, buffer.length, &buffer.props);
@@ -445,6 +455,7 @@ void TextLayoutAndroid::AppendTextContent(Element* element,
       }
     } else if (child->is_image() || child->is_view()) {
       buffer.text += kInlinePlaceHolder;
+      buffer.previous_space = false;
       ++buffer.length;
       if (child->is_image()) {
         AppendImageProps(static_cast<ImageElement*>(child), start,

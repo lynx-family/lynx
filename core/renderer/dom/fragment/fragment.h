@@ -56,6 +56,7 @@ class Fragment : public BaseElementContainer {
   void RemoveElementContainerAccordingToElement(Element* child,
                                                 bool destroy) override;
   void Destroy() override {
+    ClearNeedRestacking();
     // Unregister event targets, including flattened ones without a renderer.
     ClearEventNames();
     ClearEventProps();
@@ -80,6 +81,8 @@ class Fragment : public BaseElementContainer {
   void StyleChanged() override;
   void CaptureClipPathStyleChange();
   void UpdateZIndexList() override;
+  bool NeedRestacking() const { return need_restacking_; }
+  void FlushPendingRestacking();
 
   void CreatePaintingNode(
       bool is_flatten, const fml::RefPtr<PropBundle>& painting_data) override;
@@ -187,21 +190,28 @@ class Fragment : public BaseElementContainer {
   };
 
   void CheckRootIfNeedClipBounds(DisplayListBuilder& display_list_builder);
+  void MarkNeedRestacking();
+  void ClearNeedRestacking();
+  void MarkNeedRestackingIfNeeded();
+  bool IsAttachedToPage() const;
   static StackingPlacement ComputeStackingPlacement(bool fixed,
                                                     int32_t z_index);
   StackingState CaptureCommittedStackingState() const;
   StackingState CaptureDesiredStackingState(bool handle_fixed) const;
-  Fragment* ResolveTargetParent(StackingPlacement placement) const;
+  Fragment* ResolveTargetParent(StackingPlacement placement,
+                                bool use_committed_ancestors) const;
   Fragment* FindNormalFlowAnchor(Fragment* target_parent) const;
   void SyncLogicalParentHoistSets(const StackingState& next);
   bool ReconcileSelfPlacement(const StackingState& prev,
-                              const StackingState& next);
-  Fragment* ReconcileStackingDescendants(bool current_stacking_context);
+                              const StackingState& next,
+                              bool use_committed_ancestors);
+  Fragment* ReconcileStackingDescendants(bool current_stacking_context,
+                                         bool use_committed_ancestors);
   void MarkDrawingOffsetsDirtyIfNeeded(Fragment* previous_parent,
                                        const StackingState& prev,
                                        const StackingState& next,
                                        Fragment* descendants_target);
-  void ReconcileStackingState(bool handle_fixed);
+  void ReconcileStackingState(bool handle_fixed, bool use_committed_ancestors);
   void InvalidateLayerPropertiesIfSizeChanged(
       const LayoutResultForRendering& layout_result_for_rendering);
   void UpdateBorderRadiusAccordingToLayoutInfo();
@@ -211,7 +221,10 @@ class Fragment : public BaseElementContainer {
   void RefreshDrawingOffsetsRecursively(float left, float top);
   void UpdateDrawingOffset();
   void ReparentStackingNode(Fragment* target_parent, Fragment* sibling);
-  Fragment* ResolveEnclosingStackingContextParent() const;
+  Fragment* ResolveEnclosingStackingContext(Element* start,
+                                            bool use_committed_state) const;
+  Fragment* ResolveEnclosingStackingContextParent(
+      bool use_committed_state = false) const;
   void DrawBorder(DisplayListBuilder& display_list_builder);
   void DrawClip(DisplayListBuilder& display_list_builder);
   void DrawCSSClipPath(DisplayListBuilder& display_list_builder);
@@ -270,6 +283,7 @@ class Fragment : public BaseElementContainer {
   bool list_item_animation_opacity_changed_{false};
   bool has_platform_renderer_{false};
   bool pending_node_ready_{false};
+  bool need_restacking_{false};
   struct {
     ResolvedClipPath resolved;
     float source_to_layout_scale{1.f};

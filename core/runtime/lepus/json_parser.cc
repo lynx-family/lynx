@@ -110,7 +110,9 @@ lepus_value jsonValueTolepusValue(const rapid_value& rapValue) {
       for (rapid_value::ConstMemberIterator itr = rapValue.MemberBegin();
            itr != rapValue.MemberEnd(); ++itr) {
         Dictionary::Unsafe::SetValueUniqueKey(
-            *dict, itr->name.GetString(), jsonValueTolepusValue(itr->value));
+            *dict,
+            base::String(itr->name.GetString(), itr->name.GetStringLength()),
+            jsonValueTolepusValue(itr->value));
       }
       return lepus_value(std::move(dict));
     }

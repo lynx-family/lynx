@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "base/include/algorithm.h"
 #include "base/include/auto_reset.h"
 #include "base/include/debug/lynx_assert.h"
 #include "base/include/log/logging.h"
@@ -264,8 +265,13 @@ bool ElementManager::AttachShadowRoot(Element *host) {
       host->is_block() || host->HasShadowRoot()) {
     return false;
   }
+  if (CSSFragmentParsingOnTASMWorkerMTSRender()) {
+    GetTasmWorkerTaskRunner()->WaitForCompletion();
+  }
   host->shadow_root_ =
       std::make_unique<css::StyleSheetScope>(host->data_model());
+  host->ForEachStyleScopeDescendant(
+      [host](Element *child) { child->SetStyleScopeHost(host); });
   return true;
 }
 
@@ -273,18 +279,24 @@ void ElementManager::AdoptStyleSheet(
     fml::RefPtr<SharedCSSFragmentWrapper> sheet, Element *host) {
   auto *scope = FindStyleSheetScope(host);
   if (!scope) return;
-  auto result = scope->Adopt(std::move(sheet));
-  if (!host && result.has_touch_pseudo) {
+  if (CSSFragmentParsingOnTASMWorkerMTSRender()) {
+    GetTasmWorkerTaskRunner()->WaitForCompletion();
+  }
+  auto invalidation = scope->Adopt(std::move(sheet));
+  if (invalidation.has_touch_pseudo) {
     UpdateTouchPseudoStatus(true);
   }
+  InvalidateStyleSheetScope(host, invalidation.changed_keyframes);
 }
 
 std::shared_ptr<const css::CascadeLayerMap> ElementManager::GetCascadeLayerMap(
-    CSSFragment *intrinsic_style_sheet) {
-  return document_style_scope_.GetCascadeLayerMap(intrinsic_style_sheet);
+    CSSFragment *intrinsic_style_sheet, const Element *host) {
+  auto *scope = FindStyleSheetScope(host);
+  return scope ? scope->GetCascadeLayerMap(intrinsic_style_sheet) : nullptr;
 }
 
 void ElementManager::InvalidateCascadeLayerMapCache() {
+  // Only the document has intrinsic stylesheets.
   document_style_scope_.InvalidateCascadeLayerMapCache();
 }
 
@@ -313,7 +325,7 @@ bool ElementManager::ReplaceStyleSheets(
   }
   // Deferred ID/class invalidations must finish before their borrowed pointers
   // are discarded. Wait outside the stylesheet lock used by those readers.
-  if (!host && CSSFragmentParsingOnTASMWorkerMTSRender()) {
+  if (CSSFragmentParsingOnTASMWorkerMTSRender()) {
     GetTasmWorkerTaskRunner()->WaitForCompletion();
   }
   css::StyleSheetScope::SheetList next_sheets;
@@ -325,19 +337,28 @@ bool ElementManager::ReplaceStyleSheets(
   if (!invalidation.changed) {
     return false;
   }
-  if (host) {
-    return true;
-  }
   if (invalidation.has_touch_pseudo) {
     UpdateTouchPseudoStatus(true);
   }
-
-  // Include detached nodes: they can retain invalidation pointers and be
-  // reinserted without another selector-style mutation.
-  for (const auto &entry : node_manager_->GetNodes()) {
-    entry.second->InvalidateStyleSheet(invalidation.changed_keyframes);
-  }
+  InvalidateStyleSheetScope(host, invalidation.changed_keyframes);
   return true;
+}
+
+void ElementManager::InvalidateStyleSheetScope(
+    Element *host, const base::LinearFlatSet<base::String> &changed_keyframes) {
+  if (host) {
+    host->ForEachStyleScopeDescendant([&changed_keyframes](Element *element) {
+      element->InvalidateStyleSheet(&changed_keyframes);
+    });
+    return;
+  }
+  // Detached document trees can retain borrowed rule pointers too. A shadow
+  // tree, even one with no adopted sheets, never borrows document rules.
+  for (const auto &entry : node_manager_->GetNodes()) {
+    if (!entry.second->GetStyleScopeHost()) {
+      entry.second->InvalidateStyleSheet(&changed_keyframes);
+    }
+  }
 }
 
 void ElementManager::ReportElementStatistic() {
@@ -2054,14 +2075,45 @@ void ElementManager::Repaint() {
 }
 
 void ElementManager::UpdateDirtyStackingContexts() {
-  if (dirty_stacking_contexts_.empty()) {
+  if (dirty_restacking_fragments_.empty() && dirty_stacking_contexts_.empty()) {
     return;
   }
   TRACE_EVENT(LYNX_TRACE_CATEGORY, ELEMENT_MANAGER_UPDATE_Z_INDEX_LIST);
-  auto contexts = std::move(dirty_stacking_contexts_);
-  dirty_stacking_contexts_.clear();
-  for (const auto &context : contexts) {
-    context->UpdateZIndexList();
+  if (!dirty_restacking_fragments_.empty()) {
+    auto fragments = std::move(dirty_restacking_fragments_);
+    dirty_restacking_fragments_.clear();
+    if (fragments.size() > 1) {
+      base::InlineVector<BaseElementContainer *, 4> ordered_fragments;
+      ordered_fragments.reserve(fragments.size());
+      for (auto *container : fragments) {
+        ordered_fragments.push_back(container);
+      }
+      auto get_depth = [](const BaseElementContainer *container) {
+        size_t depth = 0;
+        for (Element *node = container->element(); node != nullptr;
+             node = node->parent()) {
+          ++depth;
+        }
+        return depth;
+      };
+      base::InsertionSort(ordered_fragments.data(), ordered_fragments.size(),
+                          [&](const BaseElementContainer *lhs,
+                              const BaseElementContainer *rhs) {
+                            return get_depth(lhs) > get_depth(rhs);
+                          });
+      for (auto *container : ordered_fragments) {
+        container->CastToFragment()->FlushPendingRestacking();
+      }
+    } else {
+      (*fragments.begin())->CastToFragment()->FlushPendingRestacking();
+    }
+  }
+  if (!dirty_stacking_contexts_.empty()) {
+    auto contexts = std::move(dirty_stacking_contexts_);
+    dirty_stacking_contexts_.clear();
+    for (const auto &context : contexts) {
+      context->UpdateZIndexList();
+    }
   }
 }
 

@@ -104,6 +104,7 @@ lynx_core_source_set("embedder") {
     "lynx_ui_renderer.h",
     "lynx_update_meta.cc",
     "lynx_update_meta_priv.h",
+    "lynx_value_helper.cc",
     "lynx_view.cc",
     "lynx_view_builder.cc",
     "lynx_view_builder_priv.h",
@@ -137,8 +138,10 @@ lynx_core_source_set("embedder") {
   deps = [
     ":lynx_runtime_lifecycle_observer",
     ":public_headers",
+    "../../base/src:base_values",
     "../../core:lynx_native",
     "../../core/renderer/data",
+    "../../third_party/rapidjson",
     "./core:renderer",
     "./resource",
     embedder_base_dep,
@@ -256,6 +259,7 @@ copy("lynx_embedder_capi") {
     "./public/capi/lynx_trail_service_capi.h",
     "./public/capi/lynx_types.h",
     "./public/capi/lynx_update_meta_capi.h",
+    "./public/capi/lynx_value_helper_capi.h",
     "./public/capi/lynx_view_builder_capi.h",
     "./public/capi/lynx_view_capi.h",
     "./public/capi/lynx_view_client_capi.h",
@@ -359,6 +363,22 @@ if (enable_unittests && !enable_embedder_lite) {
   }
 }
 
+if (enable_unittests) {
+  unittest_exec("lynx_value_helper_unittests_exec") {
+    configs = [ ":config" ]
+    sources = [
+      "lynx_value_helper.cc",
+      "lynx_value_helper_unittest.cc",
+    ]
+    deps = [
+      ":lynx_embedder_capi",
+      "../../core:lynx_native",
+      "../../core/shell",
+      "//third_party/googletest:gtest",
+    ]
+  }
+}
+
 if (enable_unittests && enable_embedder_lite && enable_lepusng_worklet) {
   unittest_exec("lynx_capi_module_unittests_exec") {
     configs = [ ":config" ]
@@ -379,6 +399,7 @@ if (enable_unittests && !enable_embedder_lite) {
     defines = embedder_defines
     include_dirs = [ "../../base/include/value" ]
     sources = [
+      "frame_timing_listener_impl_unittests.cc",
       "lynx_env_unittests.cc",
       "lynx_error_unittests.cc",
       "lynx_group_unittests.cc",

@@ -3,12 +3,16 @@
 # LICENSE file in the root directory of this source tree.
 
 import("//build/apple/templates/darwin_general_bundle.gni")
+import("../../../clay/common/config.gni")
 import("../../../core/Lynx.gni")
 
 shared_library("lynx_shared_library") {
   output_name = "Lynx"
 
   deps = [ ":lynx_common_deps" ]
+  if (enable_clay) {
+    deps += [ "../../../lynx_clay:lynx_clay" ]
+  }
   if (jsengine_type == "v8") {
     deps += [ "../../../third_party/NativeScript:NativeScript" ]
   }

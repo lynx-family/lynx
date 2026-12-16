@@ -13,6 +13,10 @@
 #include "core/renderer/css/css_fragment.h"
 
 namespace lynx {
+namespace css {
+class StyleSheetScope;
+}  // namespace css
+
 namespace tasm {
 
 class ElementManager;
@@ -24,6 +28,7 @@ class CSSFragmentDecorator : public CSSFragment {
   explicit CSSFragmentDecorator(CSSFragment* intrinsic_style_sheets);
   CSSFragmentDecorator(CSSFragment* intrinsic_style_sheets,
                        ElementManager* element_manager);
+  explicit CSSFragmentDecorator(css::StyleSheetScope& style_scope);
   ~CSSFragmentDecorator() override;
 
   const CSSParserTokenMap& css() override;
@@ -58,7 +63,6 @@ class CSSFragmentDecorator : public CSSFragment {
   bool enable_css_invalidation() override;
   bool enable_css_rule() override;
 
-  bool HasPseudoRules() override;
   bool HasAdjacentSiblingRules() override;
   uint8_t GetFeatureFlags() override;
 
@@ -106,6 +110,7 @@ class CSSFragmentDecorator : public CSSFragment {
 
   CSSFragment* intrinsic_style_sheets_ = nullptr;
   ElementManager* element_manager_ = nullptr;
+  css::StyleSheetScope* style_scope_ = nullptr;
   CSSParserTokenMap external_css_;
 };
 

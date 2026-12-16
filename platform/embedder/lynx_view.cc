@@ -205,6 +205,9 @@ LYNX_EXTERN_C lynx_view_t* lynx_view_create(lynx_view_builder_t* builder,
     settings.js_group_thread_name = builder->group->js_group_thread_name;
     settings.preload_js_paths = builder->group->preload_js_paths;
     settings.white_board = builder->group->white_board;
+    if (builder->group->enable_canvas && settings.enable_js) {
+      settings.canvas_host = view->lynx_ui_renderer->GetCanvasHost();
+    }
   }
 #if defined(OS_HARMONY) && defined(ENABLE_WINDOWLESS)
   settings.use_quickjs = true;

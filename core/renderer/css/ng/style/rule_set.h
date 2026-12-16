@@ -113,6 +113,7 @@ class RuleSet {
     kHasCascadeLayers = 1 << 0,
     kHasMediaQuery = 1 << 1,
     kHasSupports = 1 << 2,
+    kHasPseudoRules = 1 << 3,
   };
 
   void AddFeatureFlag(FeatureFlags feature_flag) {

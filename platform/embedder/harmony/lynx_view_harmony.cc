@@ -19,6 +19,8 @@
 #include "core/renderer/ui_wrapper/layout/harmony/layout_context_harmony.h"
 #include "core/renderer/ui_wrapper/painting/harmony/painting_context_harmony.h"
 #include "core/renderer/ui_wrapper/painting/harmony/ui_delegate_harmony.h"
+#include "platform/embedder/core/lynx_canvas_host.h"
+#include "platform/embedder/harmony/lynx_canvas_module.h"
 #include "platform/embedder/lynx_ui_renderer.h"
 #include "platform/embedder/lynx_view_clients.h"
 #include "platform/embedder/lynx_view_priv.h"
@@ -41,6 +43,8 @@ struct HarmonyBehaviorArgs {
 };
 
 namespace {
+
+HarmonyCanvasModuleFactory canvas_module_factory = nullptr;
 
 void InvokeSnapshotCallback(tasm::TakeSnapshotCompletedCallback callback,
                             std::string data, float width, float height) {
@@ -115,7 +119,8 @@ class EmbedderUIDelegateHarmony final
 };
 
 class HarmonyLynxUIRenderer final : public LynxUIRenderer,
-                                    public tasm::harmony::LynxContextHost {
+                                    public tasm::harmony::LynxContextHost,
+                                    public CanvasHost {
  public:
   HarmonyLynxUIRenderer(lynx_view_builder_t* builder,
                         ArkUI_ContextHandle ark_ui_context)
@@ -212,6 +217,21 @@ class HarmonyLynxUIRenderer final : public LynxUIRenderer,
   void OnEnterBackground() override { ui_owner_->OnEnterBackground(); }
   tasm::UIDelegate* GetUIDelegate() override { return ui_delegate_.get(); }
 
+  CanvasHost* GetCanvasHost() override {
+    return canvas_module_factory ? this : nullptr;
+  }
+
+  void SetupCanvas(const std::shared_ptr<shell::LynxActor<shell::BTSRuntime>>&
+                       actor) override {
+    canvas_module_ = canvas_module_factory(ui_delegate_.get(), actor);
+  }
+
+  void OnTemplateLoad(const std::string& url) override {
+    if (canvas_module_) {
+      canvas_module_->OnTemplateLoad(url);
+    }
+  }
+
   void ScreenSize(float size[2]) const override {
     size[0] = ui_delegate_->ScreenWidth();
     size[1] = ui_delegate_->ScreenHeight();
@@ -273,6 +293,10 @@ class HarmonyLynxUIRenderer final : public LynxUIRenderer,
     node_owner_ = nullptr;
     ui_owner_->Root()->DetachFromParent();
     ui_owner_->PrepareForDestroy();
+    if (canvas_module_) {
+      context_->SetExtensionDelegate(nullptr);
+      canvas_module_.reset();
+    }
     context_->ResetUIOwner();
     ui_owner_ = nullptr;
     context_.reset();
@@ -281,6 +305,7 @@ class HarmonyLynxUIRenderer final : public LynxUIRenderer,
   tasm::harmony::UIOwner* ui_owner_{nullptr};
   tasm::harmony::ShadowNodeOwner* node_owner_{nullptr};
   std::unique_ptr<EmbedderUIDelegateHarmony> ui_delegate_;
+  std::unique_ptr<HarmonyCanvasModule> canvas_module_;
   std::shared_ptr<tasm::harmony::LynxContext> context_;
   ArkUI_ContextHandle ark_ui_context_;
   const tasm::EmbeddedMode embedded_mode_;
@@ -290,6 +315,11 @@ class HarmonyLynxUIRenderer final : public LynxUIRenderer,
 };
 
 }  // namespace
+
+void RegisterHarmonyCanvasModuleFactory(HarmonyCanvasModuleFactory factory) {
+  canvas_module_factory = factory;
+}
+
 }  // namespace embedder
 }  // namespace lynx
 

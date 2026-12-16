@@ -20,6 +20,7 @@
 namespace lynx {
 namespace tasm {
 class CSSFragment;
+class CSSFragmentDecorator;
 }  // namespace tasm
 
 namespace css {
@@ -57,6 +58,9 @@ class StyleSheetScope {
 
   StyleNode* host() const { return host_; }
   bool IsShadowScope() const { return host_ != nullptr; }
+  // Shadow children share this fragment, even when the adopted list is empty.
+  // Document elements retain their existing component-specific decorators.
+  tasm::CSSFragment* Fragment() const;
 
   Invalidation Adopt(SheetHandle sheet);
   Invalidation Replace(SheetList sheets);
@@ -105,6 +109,7 @@ class StyleSheetScope {
 
  private:
   StyleNode* host_{nullptr};
+  std::unique_ptr<tasm::CSSFragmentDecorator> fragment_;
   mutable std::shared_mutex mutex_;
   SheetList sheets_;
   std::atomic<uint8_t> feature_flags_{RuleSet::kNoFeatures};

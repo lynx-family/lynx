@@ -1,5 +1,8 @@
 # CHANGELOG
 
+# 0.0.55
+* Recompiling with this version gives the CSS universal selector (`*`) zero specificity. For example, `body *` and `text` now have equal specificity: when both match in the same layer at the same importance, the later declaration wins. Previously compiled bundles are unchanged.
+
 # 0.0.54
 * Report invalid CSS selectors through encoder diagnostics without logging the same error separately.
 

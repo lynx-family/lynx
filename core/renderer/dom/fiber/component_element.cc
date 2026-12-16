@@ -102,6 +102,9 @@ ComponentElement::~ComponentElement() {
 }
 
 CSSFragment* ComponentElement::GetCSSFragment() {
+  if (GetStyleScopeHost()) {
+    return GetRelatedCSSFragment();
+  }
   if (!style_sheet_) {
     CSSFragment* intrinsic = nullptr;
     if (css_style_sheet_manager_) {

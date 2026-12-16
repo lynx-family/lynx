@@ -37,6 +37,7 @@
 #include "core/public/pipeline_option.h"
 #include "core/public/prop_bundle.h"
 #include "core/renderer/css/computed_css_style.h"
+#include "core/renderer/css/css_fragment_decorator.h"
 #include "core/renderer/css/css_variable_handler.h"
 #include "core/renderer/css/shared_css_fragment.h"
 #include "core/renderer/css/style_sheet_scope.h"
@@ -491,7 +492,7 @@ class ElementManager : public LayoutScheduler::LayoutSchedulerImpl {
   bool AttachShadowRoot(Element *host);
   void AdoptStyleSheet(fml::RefPtr<SharedCSSFragmentWrapper> wrapper,
                        Element *host = nullptr);
-  void ClearAdoptedStyleSheets() { document_style_scope_.Clear(); }
+  void ClearAdoptedStyleSheets() { ReplaceStyleSheets({}); }
 
   // Replaces the complete adopted set in the supplied cascade order. Empty
   // clears it. Returns false for invalid handles or an unchanged ordered set.
@@ -508,8 +509,11 @@ class ElementManager : public LayoutScheduler::LayoutSchedulerImpl {
   // Iterates adopted stylesheets under a shared lock without copying.
   // Visitor returns true to continue, false to stop early.
   template <typename Visitor>
-  void ForEachAdoptedStyleSheet(Visitor &&visitor, bool reverse = false) const {
-    document_style_scope_.ForEachSheet(std::forward<Visitor>(visitor), reverse);
+  void ForEachAdoptedStyleSheet(Visitor &&visitor, bool reverse = false,
+                                const Element *host = nullptr) const {
+    if (const auto *scope = FindStyleSheetScope(host)) {
+      scope->ForEachSheet(std::forward<Visitor>(visitor), reverse);
+    }
   }
 
   bool HasAdoptedStyleSheets(const Element *host = nullptr) const {
@@ -517,20 +521,18 @@ class ElementManager : public LayoutScheduler::LayoutSchedulerImpl {
     return scope && scope->HasSheets();
   }
 
-  // These flags are updated with document_style_scope_ so style resolution can
-  // avoid taking its lock and scanning the list in feature fast paths.
+  // Style resolution can read feature flags without locking the sheet list.
   bool HasAdoptedCascadeLayers() const {
     return GetAdoptedFeatureFlags() & css::RuleSet::kHasCascadeLayers;
   }
 
-  // Returns the OR-ed feature flags of adopted stylesheets without taking the
-  // scope lock.
-  uint8_t GetAdoptedFeatureFlags() const {
-    return document_style_scope_.GetFeatureFlags();
+  uint8_t GetAdoptedFeatureFlags(const Element *host = nullptr) const {
+    const auto *scope = FindStyleSheetScope(host);
+    return scope ? scope->GetFeatureFlags() : css::RuleSet::kNoFeatures;
   }
 
   std::shared_ptr<const css::CascadeLayerMap> GetCascadeLayerMap(
-      CSSFragment *intrinsic_style_sheet);
+      CSSFragment *intrinsic_style_sheet, const Element *host = nullptr);
 
   // Call when an intrinsic fragment is freed (stylesheet replace/remove) so a
   // new fragment reusing its address cannot hit a stale entry.
@@ -809,6 +811,17 @@ class ElementManager : public LayoutScheduler::LayoutSchedulerImpl {
     auto it = dirty_stacking_contexts_.find(stacking_context);
     if (it != dirty_stacking_contexts_.end())
       dirty_stacking_contexts_.erase(it);
+  }
+
+  void InsertDirtyRestackingFragment(BaseElementContainer *fragment) {
+    dirty_restacking_fragments_.insert(fragment);
+  }
+
+  void RemoveDirtyRestackingFragment(BaseElementContainer *fragment) {
+    auto it = dirty_restacking_fragments_.find(fragment);
+    if (it != dirty_restacking_fragments_.end()) {
+      dirty_restacking_fragments_.erase(it);
+    }
   }
 
   std::string GetTargetSdkVersion() {
@@ -1189,6 +1202,10 @@ class ElementManager : public LayoutScheduler::LayoutSchedulerImpl {
 
   void SetFiberPageElement(const fml::RefPtr<PageElement> &page) {
     if (fiber_page_) {
+      if (auto *container = fiber_page_->element_container()) {
+        RemoveDirtyContext(container);
+        RemoveDirtyRestackingFragment(container);
+      }
       fiber_page_->set_will_destroy(true);
       node_manager()->Erase(fiber_page_->impl_id());
     }
@@ -1586,6 +1603,8 @@ class ElementManager : public LayoutScheduler::LayoutSchedulerImpl {
   std::shared_ptr<tasm::PropBundleCreator> prop_bundle_creator_ =
       std::make_shared<lynx::tasm::PropBundleCreatorDefault>();
 
+  base::InlineLinearFlatSet<BaseElementContainer *, 4>
+      dirty_restacking_fragments_;
   base::InlineLinearFlatSet<BaseElementContainer *, 4> dirty_stacking_contexts_;
 
   // TODO(yuyang), check this
@@ -1639,6 +1658,9 @@ class ElementManager : public LayoutScheduler::LayoutSchedulerImpl {
     if (host->element_manager() != this) return nullptr;
     return host->ShadowStyleScope();
   }
+  void InvalidateStyleSheetScope(
+      Element *host,
+      const base::LinearFlatSet<base::String> &changed_keyframes);
 
   // Intrinsic CSSFragment pointers whose font-face maps have already been
   // resolved in this ElementManager. Used by CSSFragmentDecorator to avoid

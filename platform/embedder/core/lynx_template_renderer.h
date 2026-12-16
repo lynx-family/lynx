@@ -43,6 +43,8 @@ class WhiteBoard;
 }
 namespace embedder {
 
+class CanvasHost;
+
 struct LynxSize {
   float cx;
   float cy;
@@ -134,6 +136,8 @@ class LynxTemplateRenderer : public devtool::LynxDevToolProxy {
     // Creates the native module manager for each MTS shell construction,
     // including renderer resets.
     NativeModuleManagerCreator native_module_manager_creator = nullptr;
+    // Borrowed from the UI renderer, which outlives the template renderer.
+    CanvasHost* canvas_host = nullptr;
   };
 
   LynxTemplateRenderer(

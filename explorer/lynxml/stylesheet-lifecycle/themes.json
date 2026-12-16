@@ -1,4 +1,19 @@
 {
+  "shadow-base.css": {
+    ".sample-card": {
+      "display": "flex",
+      "height": "110px",
+      "align-items": "center",
+      "justify-content": "center",
+      "background-color": "#ffffff",
+      "border-radius": "16px",
+      "margin-bottom": "18px"
+    },
+    ".sample-text": {
+      "font-size": "16px",
+      "color": "#334155"
+    }
+  },
   "theme-a.css": {
     ".sample-card": {
       "background-color": "#ffe4e6",

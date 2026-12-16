@@ -10,6 +10,7 @@
 #include "base/trace/native/trace_event.h"
 #include "core/renderer/css/ng/style/cascade_layer_map.h"
 #include "core/renderer/css/shared_css_fragment.h"
+#include "core/renderer/css/style_sheet_scope.h"
 #include "core/renderer/dom/element_manager.h"
 
 namespace lynx {
@@ -21,26 +22,24 @@ CSSFragmentDecorator::CSSFragmentDecorator(CSSFragment* intrinsic_style_sheets)
 CSSFragmentDecorator::CSSFragmentDecorator(CSSFragment* intrinsic_style_sheets,
                                            ElementManager* element_manager)
     : intrinsic_style_sheets_(intrinsic_style_sheets),
-      element_manager_(element_manager) {
+      element_manager_(element_manager),
+      style_scope_(element_manager ? &element_manager->document_style_scope()
+                                   : nullptr) {
   if (intrinsic_style_sheets) {
     enable_css_lazy_import_ = intrinsic_style_sheets->GetEnableCSSLazyImport();
   }
 }
+
+CSSFragmentDecorator::CSSFragmentDecorator(css::StyleSheetScope& style_scope)
+    : style_scope_(&style_scope) {}
 
 CSSFragmentDecorator::~CSSFragmentDecorator() = default;
 
 template <typename Func>
 void CSSFragmentDecorator::ForEachAdoptedFragment(Func&& func,
                                                   bool reverse) const {
-  if (element_manager_) {
-    element_manager_->ForEachAdoptedStyleSheet(
-        [&func](const auto& wrapper) {
-          if (wrapper && wrapper->fragment_) {
-            return func(*wrapper->fragment_);
-          }
-          return true;
-        },
-        reverse);
+  if (style_scope_) {
+    style_scope_->ForEachFragment(std::forward<Func>(func), reverse);
   }
 }
 
@@ -157,10 +156,18 @@ CSSParseToken* CSSFragmentDecorator::GetCSSStyle(const std::string& key) {
 
 const std::vector<std::shared_ptr<CSSFontFaceRule>>&
 CSSFragmentDecorator::GetFontFaceRule(const std::string& key) {
-  if (!intrinsic_style_sheets_) {
-    return GetDefaultFontFaceList();
-  }
-  return intrinsic_style_sheets_->GetFontFaceRule(key);
+  const std::vector<std::shared_ptr<CSSFontFaceRule>>* result = nullptr;
+  ForEachAdoptedFragment(
+      [&](CSSFragment& fragment) {
+        const auto& faces = fragment.GetFontFaceRule(key);
+        if (faces.empty()) return true;
+        result = &faces;
+        return false;
+      },
+      true);
+  if (result) return *result;
+  return intrinsic_style_sheets_ ? intrinsic_style_sheets_->GetFontFaceRule(key)
+                                 : GetDefaultFontFaceList();
 }
 
 fml::RefPtr<CSSParseToken> CSSFragmentDecorator::GetSharedCSSStyle(
@@ -231,13 +238,18 @@ GET_PARSER_TOKEN_STYLE(Universal)
 #undef GET_PARSER_TOKEN_STYLE
 
 bool CSSFragmentDecorator::enable_css_selector() {
-  return intrinsic_style_sheets_ &&
-         intrinsic_style_sheets_->enable_css_selector();
+  // A shadow tree has no intrinsic component sheet to select the matcher.
+  if (style_scope_ && style_scope_->IsShadowScope()) return true;
+  return intrinsic_style_sheets_
+             ? intrinsic_style_sheets_->enable_css_selector()
+             : HasInAdopted([](CSSFragment&) { return true; });
 }
 
 bool CSSFragmentDecorator::enable_css_invalidation() {
-  return intrinsic_style_sheets_ &&
-         intrinsic_style_sheets_->enable_css_invalidation();
+  return intrinsic_style_sheets_
+             ? intrinsic_style_sheets_->enable_css_invalidation()
+             : HasInAdopted(
+                   [](CSSFragment& f) { return f.enable_css_invalidation(); });
 }
 
 bool CSSFragmentDecorator::enable_css_rule() {
@@ -278,22 +290,9 @@ void CSSFragmentDecorator::MarkFontFacesResolved(bool resolved) {
     element_manager_->MarkIntrinsicFontFacesResolved(intrinsic_style_sheets_,
                                                      resolved);
   }
-  if (element_manager_) {
-    element_manager_->ForEachAdoptedStyleSheet([resolved](const auto& wrapper) {
-      if (wrapper) {
-        wrapper->MarkFontFacesResolved(resolved);
-      }
-      return true;
-    });
-  }
-}
-
-bool CSSFragmentDecorator::HasPseudoRules() {
-  if (CSSFragment::HasPseudoRules()) {
+  ForEachAdoptedFragment([resolved](CSSFragment& fragment) {
+    fragment.MarkFontFacesResolved(resolved);
     return true;
-  }
-  return HasInAdopted([](CSSFragment& f) {
-    return f.rule_set() && !f.rule_set()->pseudo_rules().empty();
   });
 }
 
@@ -308,8 +307,8 @@ bool CSSFragmentDecorator::HasAdjacentSiblingRules() {
 
 uint8_t CSSFragmentDecorator::GetFeatureFlags() {
   uint8_t flags = CSSFragment::GetFeatureFlags();
-  if (element_manager_) {
-    flags |= element_manager_->GetAdoptedFeatureFlags();
+  if (style_scope_) {
+    flags |= style_scope_->GetFeatureFlags();
   }
   return flags;
 }
@@ -396,10 +395,10 @@ void CSSFragmentDecorator::ForEachRuleSet(ForEachRuleSetVisitor visitor,
 
 std::shared_ptr<const css::CascadeLayerMap>
 CSSFragmentDecorator::GetCascadeLayerMap() {
-  if (!element_manager_) {
+  if (!style_scope_) {
     return nullptr;
   }
-  return element_manager_->GetCascadeLayerMap(intrinsic_style_sheets_);
+  return style_scope_->GetCascadeLayerMap(intrinsic_style_sheets_);
 }
 
 void CSSFragmentDecorator::CollectInvalidationSetsForId(

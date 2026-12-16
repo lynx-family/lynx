@@ -55,8 +55,10 @@ void Element::RecordImperativeAnimationStart(ImperativeAnimationSource source,
                                              const base::String& js_name,
                                              const base::String& animation_name,
                                              bool owns_generated_keyframe,
-                                             const StyleMap& timing_styles) {
-  imperative_animation_metadata_->RecordStart(source, js_name, animation_name);
+                                             const StyleMap& timing_styles,
+                                             bool use_uikit) {
+  imperative_animation_metadata_->RecordStart(source, js_name, animation_name,
+                                              use_uikit);
   if (!ShouldTrackImperativeAnimationsForNewPipeline()) {
     return;
   }
@@ -149,6 +151,13 @@ bool Element::HasImperativeAnimationMetadata(
   const auto* metadata = imperative_animation_metadata_.get();
   return (metadata && metadata->HasAnimationName(animation_name)) ||
          imperative_animation_state_.HasAnimationName(animation_name);
+}
+
+bool Element::ImperativeAnimationUsesUIKit(
+    const base::String& animation_name) const {
+  const auto* metadata = imperative_animation_metadata_.get();
+  return metadata &&
+         metadata->HasAnimationName(animation_name, /*uikit_only=*/true);
 }
 
 void Element::ClearImperativeAnimationState() {

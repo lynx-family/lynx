@@ -164,7 +164,7 @@ bool SelectorMatcher::MatchPseudoClass(
     case LynxCSSSelector::kPseudoFocus:
       return element.HasPseudoState(tasm::kPseudoStateFocus);
     case LynxCSSSelector::kPseudoRoot:
-      return element.tag().str() == "page";
+      return element.tag().str() == "page" && !element.HolderParent();
     case LynxCSSSelector::kPseudoUnknown:
     default:
       break;
