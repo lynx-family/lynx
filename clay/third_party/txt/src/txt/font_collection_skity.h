@@ -21,6 +21,8 @@
 
 namespace txt {
 
+struct FontRunMetrics;
+
 // Macro Notice: enable_skity implies enable enable_tttext
 class FontCollection : public std::enable_shared_from_this<FontCollection> {
  public:
@@ -64,7 +66,8 @@ class FontCollection : public std::enable_shared_from_this<FontCollection> {
 
   std::optional<textra_font_metrics_t> GetFontInfo(
       const textra_style_t* style,
-      const std::shared_ptr<DynamicFontManager>& dynamic_font_manager);
+      const std::shared_ptr<DynamicFontManager>& dynamic_font_manager,
+      FontRunMetrics* run_metrics = nullptr);
 
   VariationFontFamilies GetVariationFontFamilies(
       const std::vector<std::string>& font_families,

@@ -12,12 +12,16 @@
 #if defined(ENABLE_SKITY)
 #include <algorithm>
 #include <cmath>
+#include <initializer_list>
 #include <limits>
+#include <map>
 #include <optional>
+#include <string_view>
 #include <utility>
 #endif
 
 #if defined(ENABLE_SKITY)
+#include <skity/text/font.hpp>
 #include "clay/fml/paths.h"
 #include "clay/testing/testing.h"
 #include "clay/third_party/txt/src/txt/asset_font_manager_skity.h"
@@ -107,7 +111,10 @@ std::optional<textra_font_metrics_t> GetFixtureFontInfo(
 std::unique_ptr<textra_style_t,
                 std::integral_constant<decltype(&textra_style_destroy),
                                        &textra_style_destroy>>
-MakeFixtureStyle(float text_size) {
+MakeFixtureStyle(
+    float text_size,
+    std::initializer_list<std::string_view> families = {kFixtureFontFamily},
+    textra_font_style_t font_style = {700, 5, TEXTRA_FONT_SLANT_UPRIGHT}) {
   std::unique_ptr<textra_style_t,
                   std::integral_constant<decltype(&textra_style_destroy),
                                          &textra_style_destroy>>
@@ -135,11 +142,11 @@ MakeFixtureStyle(float text_size) {
         return status;
       }(),
       TEXTRA_STATUS_OK);
-  EXPECT_EQ(
-      textra_font_descriptor_add_family(descriptor.get(), kFixtureFontFamily,
-                                        sizeof(kFixtureFontFamily) - 1, true),
-      TEXTRA_STATUS_OK);
-  textra_font_style_t font_style{700, 5, TEXTRA_FONT_SLANT_UPRIGHT};
+  for (auto family : families) {
+    EXPECT_EQ(textra_font_descriptor_add_family(descriptor.get(), family.data(),
+                                                family.size(), true),
+              TEXTRA_STATUS_OK);
+  }
   EXPECT_EQ(
       textra_font_descriptor_set_font_style(descriptor.get(), &font_style),
       TEXTRA_STATUS_OK);
@@ -388,6 +395,130 @@ TEST(ParagraphTTTextTest, MiddleUsesResolvedFontMetrics) {
       (rect.Top() + rect.Bottom()) / 2.f - paragraph.GetAlphabeticBaseline();
   EXPECT_NEAR(actual_center_from_baseline, expected_center_from_baseline,
               0.01f);
+}
+
+TEST(ParagraphTTTextTest, BridgeReportsRealFontMetricsAndIdentity) {
+  constexpr float kFontSize = 40.f;
+  auto font_collection = CreateFixtureFontCollection();
+  ASSERT_NE(font_collection, nullptr);
+
+  auto style = MakeFixtureStyle(kFontSize);
+  auto paragraph_style = MakeTestParagraphStyle();
+  ASSERT_NE(style, nullptr);
+  ASSERT_NE(paragraph_style, nullptr);
+  ParagraphTTText paragraph(font_collection, paragraph_style.get(), nullptr);
+  paragraph.AddTextRun(style.get(), u"x");
+  FontRunMetrics metrics;
+  EXPECT_FALSE(paragraph.GetFontRunMetrics(metrics));
+  paragraph.Layout(100.f);
+
+  ASSERT_TRUE(paragraph.GetFontRunMetrics(metrics));
+  EXPECT_TRUE(metrics.valid);
+  EXPECT_LT(metrics.ascent, 0.f);
+  EXPECT_GT(metrics.descent, 0.f);
+  EXPECT_NE(metrics.typeface_id, 0u);
+
+  auto manager = font_collection->GetInstalledDefaultFontManager();
+  ASSERT_NE(manager, nullptr);
+  auto typeface =
+      manager->MatchFamilyStyle(kFixtureFontFamily, skity::FontStyle::Bold());
+  ASSERT_NE(typeface, nullptr);
+  const auto resolved_style = typeface->GetFontStyle();
+  EXPECT_EQ(metrics.typeface_id, typeface->TypefaceId());
+  EXPECT_EQ(metrics.font_weight, static_cast<int>(resolved_style.weight()));
+  EXPECT_EQ(metrics.font_slant, static_cast<int>(resolved_style.slant()));
+  EXPECT_EQ(metrics.font_family, typeface->GetFontDescriptor().family_name);
+  EXPECT_TRUE(metrics.family_resolved);
+  EXPECT_TRUE(metrics.identity_available);
+  EXPECT_NE(metrics.font_family, kFixtureFontFamily);
+
+  skity::Font font(typeface, kFontSize);
+  font.SetHinting(skity::Font::FontHinting::kSlight);
+  skity::FontMetrics expected;
+  font.GetMetrics(&expected);
+
+  EXPECT_NEAR(metrics.ascent, expected.ascent_, 0.01f);
+  EXPECT_NEAR(metrics.descent, expected.descent_, 0.01f);
+  EXPECT_NEAR(metrics.x_height, expected.x_height_, 0.01f);
+  EXPECT_NEAR(metrics.top, expected.top_, 0.01f);
+  EXPECT_NEAR(metrics.bottom, expected.bottom_, 0.01f);
+  EXPECT_NE(metrics.x_height, 0.f);
+  EXPECT_TRUE(metrics.x_height_available);
+}
+
+TEST(ParagraphTTTextTest, BridgeDoesNotEchoRequestedFamilyOnFallback) {
+  constexpr float kFontSize = 40.f;
+  auto font_collection = CreateFixtureFontCollection();
+  ASSERT_NE(font_collection, nullptr);
+
+  // Use the fixture as the second choice so fallback is deterministic.
+  constexpr char kMissingFamily[] = "__clay_tt_no_such_family__";
+  auto style =
+      MakeFixtureStyle(kFontSize, {kMissingFamily, kFixtureFontFamily});
+  auto paragraph_style = MakeTestParagraphStyle();
+  ASSERT_NE(style, nullptr);
+  ASSERT_NE(paragraph_style, nullptr);
+  ParagraphTTText paragraph(font_collection, paragraph_style.get(), nullptr);
+  paragraph.AddTextRun(style.get(), u"x");
+  paragraph.Layout(100.f);
+
+  FontRunMetrics metrics;
+  ASSERT_TRUE(paragraph.GetFontRunMetrics(metrics));
+  EXPECT_TRUE(metrics.valid);
+  EXPECT_NE(metrics.font_family, kMissingFamily);
+  EXPECT_FALSE(metrics.font_family.empty());
+  EXPECT_TRUE(metrics.family_resolved);
+  EXPECT_TRUE(metrics.identity_available);
+}
+
+TEST(ParagraphTTTextTest,
+     BridgeResolvesVariationThroughSuppliedDynamicManager) {
+  constexpr float kFontSize = 40.f;
+  const std::string variable_path =
+      std::string(clay::testing::GetFixturesPath()) + "/Variable.ttf";
+  auto base = skity::Typeface::MakeFromFile(variable_path.c_str());
+  ASSERT_NE(base, nullptr);
+
+  auto dynamic_manager = std::make_shared<DynamicFontManager>();
+  const std::map<std::string, float> axes = {{"wght", 715.f}, {"wdth", 150.f}};
+  auto varied = dynamic_manager->GetOrCreateVariation(base, axes);
+  ASSERT_TRUE(varied.has_value());
+
+  auto font_collection = CreateFixtureFontCollection();
+  ASSERT_NE(font_collection, nullptr);
+  auto style = MakeFixtureStyle(
+      kFontSize, {varied->family_name},
+      {static_cast<int32_t>(varied->font_style.weight()),
+       static_cast<uint32_t>(varied->font_style.width()),
+       static_cast<textra_font_slant_t>(varied->font_style.slant())});
+  auto paragraph_style = MakeTestParagraphStyle();
+  ASSERT_NE(style, nullptr);
+  ASSERT_NE(paragraph_style, nullptr);
+  ParagraphTTText paragraph(font_collection, paragraph_style.get(),
+                            dynamic_manager);
+  paragraph.AddTextRun(style.get(), u"x");
+  paragraph.Layout(100.f);
+
+  FontRunMetrics metrics;
+  ASSERT_TRUE(paragraph.GetFontRunMetrics(metrics));
+  EXPECT_TRUE(metrics.valid);
+  EXPECT_TRUE(metrics.identity_available);
+  EXPECT_NE(metrics.typeface_id, 0u);
+  EXPECT_TRUE(metrics.family_resolved);
+  EXPECT_TRUE(metrics.x_height_available);
+
+  auto expected = dynamic_manager->MatchFamilyStyle(varied->family_name.c_str(),
+                                                    varied->font_style);
+  ASSERT_NE(expected, nullptr);
+  EXPECT_NE(expected->TypefaceId(), base->TypefaceId());
+  EXPECT_EQ(metrics.typeface_id, expected->TypefaceId());
+
+  const auto expected_desc = expected->GetFontDescriptor();
+  EXPECT_EQ(metrics.font_family, expected_desc.family_name);
+  EXPECT_EQ(metrics.font_weight,
+            static_cast<int>(expected->GetFontStyle().weight()));
+  EXPECT_EQ(metrics.font_slant,
+            static_cast<int>(expected->GetFontStyle().slant()));
 }
 
 TEST(ParagraphTTTextTest, MapsPlaceholderAlignmentsToExpectedMetrics) {

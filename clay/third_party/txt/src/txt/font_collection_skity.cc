@@ -21,6 +21,7 @@
 #include "base/trace/native/trace_event.h"
 #include "clay/fml/logging.h"
 #include "clay/third_party/txt/src/tttext/tttext_headers.h"
+#include "clay/third_party/txt/src/txt/font_run_metrics.h"
 #include "clay/third_party/txt/src/txt/platform.h"
 #include "clay/third_party/txt/src/txt/text_style.h"
 
@@ -100,10 +101,11 @@ FontCollection::TTFontCollection FontCollection::GetIFontCollection(
 
 std::optional<textra_font_metrics_t> FontCollection::GetFontInfo(
     const textra_style_t* style,
-    const std::shared_ptr<DynamicFontManager>& dynamic_font_manager) {
+    const std::shared_ptr<DynamicFontManager>& dynamic_font_manager,
+    FontRunMetrics* run_metrics) {
   const auto fonts = GetIFontCollection(dynamic_font_manager);
   return FindTTTextFontMetrics(
-      style,
+      style, run_metrics == nullptr,
       [&](const char* family, float size,
           const textra_font_style_t& style_descriptor)
           -> std::optional<textra_font_metrics_t> {
@@ -124,12 +126,27 @@ std::optional<textra_font_metrics_t> FontCollection::GetFontInfo(
                           : manager->MatchFamilyStyle(family, font_style);
           if (!face)
             continue;
+          if (run_metrics) {
+            const auto resolved = face->GetFontStyle();
+            run_metrics->typeface_id = face->TypefaceId();
+            run_metrics->font_weight = resolved.weight();
+            run_metrics->font_slant = static_cast<int>(resolved.slant());
+            run_metrics->identity_available = true;
+            run_metrics->font_family = face->GetFontDescriptor().family_name;
+            run_metrics->family_resolved = !run_metrics->font_family.empty();
+          }
           skity::Font font(std::move(face), size);
           font.SetHinting(skity::Font::FontHinting::kSlight);
           skity::FontMetrics metrics{};
           font.GetMetrics(&metrics);
           result.ascent = metrics.ascent_;
           result.descent = metrics.descent_;
+          result.top = metrics.top_;
+          result.bottom = metrics.bottom_;
+          if (run_metrics) {
+            run_metrics->x_height = metrics.x_height_;
+            run_metrics->x_height_available = true;
+          }
           return result;
         }
         return std::nullopt;
