@@ -80,6 +80,7 @@ enum TextPropertyKeyID {
   kPropInlineTruncation = 113,
   kPropInlineEndWithFont = 114,
   kTextPropPunctuationTrimRule = 115,
+  kTextPropSingleLineLayout = 116,
 
   kTextPropEnd = 0xFF,
 };

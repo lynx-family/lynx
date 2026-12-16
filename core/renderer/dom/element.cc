@@ -232,6 +232,7 @@ Element::Element(const Element& element, bool clone_resolved_props)
       is_inline_element_(element.is_inline_element_),
       is_list_item_(element.is_list_item_),
       has_placeholder_(element.has_placeholder_),
+      has_text_selection_(element.has_text_selection_),
       trigger_global_event_(element.trigger_global_event_),
       enable_new_animator_(element.enable_new_animator_),
       has_explicit_new_animator_attr_(element.has_explicit_new_animator_attr_),
@@ -889,6 +890,7 @@ bool Element::ResetTransitionStylesInAdvance(
 }
 
 void Element::ResetAttribute(const base::String& key) {
+  CheckHasTextSelection(key, lepus::Value(false));
   CheckGlobalBindTarget(key);
   CheckNewAnimatorAttr(key, lepus::Value());
   has_layout_only_props_ = false;
