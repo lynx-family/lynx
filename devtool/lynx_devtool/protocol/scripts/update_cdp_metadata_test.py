@@ -3,83 +3,149 @@
 # Licensed under the Apache License Version 2.0 that can be found in the
 # LICENSE file in the root directory of this source tree.
 
+import dataclasses
+import json
+import sys
 import tempfile
 import unittest
-from dataclasses import replace
 from pathlib import Path
 
-import update_cdp_metadata
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import load_cdp_contract as model  # noqa: E402
+import update_cdp_metadata as metadata  # noqa: E402
+from load_cdp_contract import Paths, load_yaml_module  # noqa: E402
 
 
-class CdpMetadataScanTest(unittest.TestCase):
+class ContractToolTest(unittest.TestCase):
     def setUp(self):
-        temp_dir = tempfile.TemporaryDirectory()
-        self.addCleanup(temp_dir.cleanup)
-        root = Path(temp_dir.name).resolve()
-        agents = root / "agents"
-        agents.mkdir()
-        primjs = root / "protocols.cc"
-        primjs.write_text(
-            'const debug_function_type& GetDebugFunctionMap() {\n'
-            '  return {{"Runtime.enable", Enable}};\n}\n',
-            encoding="utf-8",
-        )
-        self.paths = replace(
-            update_cdp_metadata.get_paths(),
-            source_root=root,
-            domain_agent_dir=agents,
-            primjs_protocols_source=primjs,
-        )
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.paths = Paths.from_protocol_dir(
+            Path(temp.name) / "devtool/lynx_devtool/protocol")
+        self.paths.upstream_schema.parent.mkdir(parents=True)
+        self.paths.upstream_schema.write_text(json.dumps({"domains": [{
+            "domain": "Runtime",
+            "types": [{"id": "Context", "type": "object", "properties": [
+                {"name": "id", "type": "integer"}]}],
+            "commands": [{"name": "enable", "parameters": [], "returns": []}],
+            "events": [{"name": "created", "parameters": [
+                {"name": "context", "$ref": "Context"}]}]
+        }]}))
+        self.write(self.paths.manifest, {"domains": [
+            {"name": "Runtime", "route": "engine", "methods": [
+                {"name": "enable", "origin": "standard"}]},
+            {"name": "Sample", "route": "native", "methods": [
+                {"name": "run", "origin": "lynx-extension"}]}]})
+        self.method = self.paths.custom_docs_dir / "Sample/methods/run.yaml"
+        self.write(self.method, {"parameters": [
+            {"name": "count", "type": "integer", "optional": True,
+             "default": 3, "minimum": 0, "maximum": 10}], "returns": []})
 
-    def test_scan_map_and_direct_dispatch_with_source_and_deduplication(self):
-        (self.paths.domain_agent_dir / "sample.cc").write_text(
-            'functions_map_["Sample.mapped"] = &SampleAgent::Mapped;\n'
-            'void SampleAgent::CallMethod(const Json::Value& message) {\n'
-            '  if (method == "Sample.direct") { Direct(); }\n'
-            '  else if (\n method == "Sample.mapped"\n) { Mapped(); }\n'
-            '  else if (method == "Runtime.forwarded") { Forward(); }\n'
-            '}\n'
-            'void SampleAgent::HandleNotification() {\n'
-            '  if (method == "Sample.notification") { Notify(); }\n'
-            '}\n',
-            encoding="utf-8",
-        )
-        (self.paths.domain_agent_dir / "sample_unittest.cc").write_text(
-            'void TestAgent::CallMethod() {\n'
-            '  if (method == "Sample.testOnly") { Test(); }\n'
-            '}\n',
-            encoding="utf-8",
-        )
+    def write(self, path, data):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(load_yaml_module().safe_dump(data))
 
-        self.assertEqual(
-            update_cdp_metadata.scan_local_methods(self.paths),
-            [
-                update_cdp_metadata.LocalMethod("Runtime", "enable", "protocols.cc"),
-                update_cdp_metadata.LocalMethod("Sample", "direct", "agents/sample.cc"),
-                update_cdp_metadata.LocalMethod("Sample", "mapped", "agents/sample.cc"),
-            ],
-        )
+    def scan_source(self, text):
+        result = metadata.ScanResult()
+        metadata._scan_registrations(metadata.tokenize(text), "sample_agent.cc", result)
+        return result
 
-    def test_reject_duplicate_map_and_direct_dispatch_in_different_files(self):
-        (self.paths.domain_agent_dir / "mapped.cc").write_text(
-            'functions_map_["Sample.method"] = &SampleAgent::Method;\n',
-            encoding="utf-8",
-        )
-        (self.paths.domain_agent_dir / "direct.cc").write_text(
-            'void SampleAgent::CallMethod() {\n'
-            '  if (method == "Sample.method") { Method(); }\n'
-            '}\n',
-            encoding="utf-8",
-        )
+    def test_scan_ignores_comments_and_strings(self):
+        result = self.scan_source(
+            '// functions_map_["Sample.ignored"] = &Agent::Ignored;\n'
+            '/* functions_map_["Sample.alsoIgnored"] = &Agent::Ignored; */\n'
+            'auto text = "functions_map_[\\"Sample.inString\\"] = x";\n'
+            'functions_map_["Sample.run"] = &Agent::Run;\n')
+        self.assertEqual(set(result.methods), {"Sample.run"})
+        self.assertEqual(result.methods["Sample.run"][0].line, 4)
 
-        with self.assertRaisesRegex(
-            update_cdp_metadata.MetadataError,
-            r"duplicate method declaration for Sample\.method",
-        ):
-            update_cdp_metadata.scan_local_methods(self.paths)
+    def test_scan_counts_method_comparison(self):
+        result = self.scan_source('if (method == "Sample.run") {}')
+        self.assertEqual(set(result.methods), {"Sample.run"})
+
+    def test_scan_skips_names_that_are_not_methods(self):
+        result = self.scan_source('functions_map_["notAMethod"] = &Agent::Run;')
+        self.assertFalse(result.methods)
+
+    def test_mixed_domain_resolves_methods_independently_of_scope(self):
+        result = metadata.ScanResult(primjs_methods=["Runtime.enable"], primjs_source="protocols.cc")
+        result.methods["Runtime.local"] = [metadata.Site("runtime_agent.cc", 3)]
+        methods = metadata.inventory(result)
+        self.assertEqual([(m.method, m.route) for m in methods],
+                         [("enable", "engine"), ("local", "native")])
+        manifest = metadata.build_manifest_text(
+            methods, {"Runtime": "global-and-instance"}, model.Upstream(self.paths.upstream_schema),
+            model.Manifest(domains=[], raw={}), "4.2")
+        self.paths.manifest.write_text(manifest)
+        domain = next(
+            d for d in model.load_manifest(self.paths.manifest).domains
+            if d.name == "Runtime")
+        self.assertEqual(domain.scope, "global-and-instance")
+        self.assertEqual([(m.name, m.route) for m in domain.methods],
+                         [("enable", "engine"), ("local", "native")])
+
+    def _patch_scan(self, manifest_text):
+        original_scan = metadata.scan
+        original_expected = metadata.expected_manifest
+        self.addCleanup(setattr, metadata, "scan", original_scan)
+        self.addCleanup(setattr, metadata, "expected_manifest", original_expected)
+        metadata.scan = lambda paths: metadata.ScanResult()
+        metadata.expected_manifest = lambda paths, result: manifest_text
+
+    def test_stale_manifest_and_missing_doc_are_errors(self):
+        manifest_text = self.paths.manifest.read_text(encoding="utf-8")
+
+        # The code implies a different manifest than the checked-in one.
+        self._patch_scan(manifest_text + "\n")
+        findings, stale = metadata.collect_findings(self.paths)
+        self.assertTrue(stale)
+        self.assertTrue(
+            any(f.severity == "error" and "stale" in f.message for f in findings))
+
+        # The code implies an extension method that has no YAML document.
+        undocumented = load_yaml_module().safe_dump({"domains": [
+            {"name": "Extra", "route": "native", "methods": [
+                {"name": "ping", "origin": "lynx-extension"}]}]})
+        self._patch_scan(undocumented)
+        findings, _ = metadata.collect_findings(self.paths)
+        self.assertTrue(any(
+            f.severity == "error" and "missing custom CDP doc" in f.message
+            for f in findings))
 
 
-class CdpMetadataSinceTest(unittest.TestCase):
+class ManifestSinceTest(unittest.TestCase):
+    """`since` cannot be derived from code, so a rewrite must preserve it."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        (root / "protocol.json").write_text(json.dumps({"domains": [
+            {"domain": "DOM", "commands": [{"name": "getDocument"}]},
+            {"domain": "Runtime", "commands": [{"name": "enable"}]},
+        ]}))
+        self.upstream = model.Upstream(root / "protocol.json")
+        self.manifest = root / "cdp_manifest.generated.yaml"
+        self.methods = [
+            metadata.InventoryMethod("Component", "uselessUpdate", "component.cc", "native"),
+            metadata.InventoryMethod("DOM", "getDocument", "dom.cc", "native"),
+            metadata.InventoryMethod("DOM", "getDocumentWithBoxModel", "dom.cc", "native"),
+            metadata.InventoryMethod("DOM", "newMethod", "dom.cc", "native"),
+            metadata.InventoryMethod("Lynx", "getData", "lynx.cc", "native"),
+            metadata.InventoryMethod("Runtime", "enable", "protocols.cc", "engine"),
+        ]
+        self.scopes = {
+            "Component": "global-and-instance",
+            "DOM": "instance",
+            "Lynx": "instance",
+            "Runtime": "instance",
+        }
+
+    def build(self, existing):
+        return metadata.build_manifest_text(
+            self.methods, self.scopes, self.upstream, existing, "4.2")
+
     def test_scan_current_lynx_version(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             config = Path(temp_dir) / "config.h"
@@ -87,156 +153,66 @@ class CdpMetadataSinceTest(unittest.TestCase):
                 "#define LYNX_VERSION tasm::V_4_2  // need updated when release lynx\n",
                 encoding="utf-8",
             )
+            paths = dataclasses.replace(
+                metadata.Paths.default(), lynx_config_source=config)
 
-            self.assertEqual(
-                update_cdp_metadata.scan_current_lynx_version(config), "4.2"
-            )
+            self.assertEqual(metadata.scan_current_lynx_version(paths), "4.2")
 
-    def test_load_existing_manifest_since(self):
-        with tempfile.TemporaryDirectory() as temp_dir:
-            manifest = Path(temp_dir) / "cdp_manifest.generated.yaml"
-            manifest.write_text(
-                "\n".join(
-                    [
-                        "domains:",
-                        "  - name: DOM",
-                        "    origin: standard",
-                        "    scope: instance",
-                        "    methods:",
-                        "      - name: getDocument",
-                        "        origin: standard",
-                        '        since: "3.2"',
-                        "        source: dom.cc",
-                        "    events:",
-                        "      - name: documentUpdated",
-                        "        origin: standard",
-                        "        since: '3.3'",
-                        "        source: dom.cc",
-                        "",
-                    ]
-                ),
-                encoding="utf-8",
-            )
-
-            existing_manifest = update_cdp_metadata.load_existing_manifest(manifest)
-
-            self.assertIn("DOM", existing_manifest.domains)
-            self.assertIn(("DOM", "getDocument"), existing_manifest.methods)
-            self.assertIn(("DOM", "documentUpdated"), existing_manifest.events)
-            self.assertEqual(
-                existing_manifest.method_since[("DOM", "getDocument")], "3.2"
-            )
-            self.assertEqual(
-                existing_manifest.event_since[("DOM", "documentUpdated")], "3.3"
-            )
-
-    def test_build_manifest_assigns_since_for_method_entries(self):
-        existing_manifest = update_cdp_metadata.ExistingManifest(
-            domains={"Component", "DOM"},
-            methods={
-                ("Component", "uselessUpdate"),
-                ("DOM", "getDocument"),
-                ("DOM", "getDocumentWithBoxModel"),
-            },
-            events=set(),
-            method_since={
-                ("Component", "uselessUpdate"): "3.8",
-                ("DOM", "getDocument"): "3.8",
-                ("DOM", "getDocumentWithBoxModel"): "3.2",
-            },
-            event_since={},
+    def test_build_manifest_text_preserves_since_and_adds_route(self):
+        self.manifest.write_text(
+            "domains:\n"
+            "  - name: DOM\n    route: native\n    methods:\n"
+            "      - name: getDocument\n        origin: standard\n        since: '3.8'\n"
+            "      - name: getDocumentWithBoxModel\n        origin: lynx-extension\n"
+            "        since: '3.2'\n"
+            "  - name: Component\n    route: native\n    methods:\n"
+            "      - name: uselessUpdate\n        origin: lynx-extension\n        since: '3.8'\n",
+            encoding="utf-8",
         )
-        text = update_cdp_metadata.build_manifest(
-            paths=None,
-            local_methods=[
-                update_cdp_metadata.LocalMethod(
-                    domain="Component", method="uselessUpdate", source="component.cc"
-                ),
-                update_cdp_metadata.LocalMethod(
-                    domain="DOM", method="getDocument", source="dom.cc"
-                ),
-                update_cdp_metadata.LocalMethod(
-                    domain="DOM", method="getDocumentWithBoxModel", source="dom.cc"
-                ),
-                update_cdp_metadata.LocalMethod(
-                    domain="DOM", method="newMethod", source="dom.cc"
-                ),
-                update_cdp_metadata.LocalMethod(
-                    domain="Lynx", method="getData", source="lynx.cc"
-                ),
-            ],
-            scopes={
-                "Component": "global-and-instance",
-                "DOM": "instance",
-                "Lynx": "instance",
-            },
-            upstream_methods={"DOM": {"getDocument"}},
-            existing_manifest=existing_manifest,
-            current_lynx_version="4.2",
-        )
+
+        text = self.build(model.load_manifest(self.manifest))
 
         self.assertIn(
-            "\n  - name: Component\n"
-            "    origin: lynx-extension\n"
-            "    scope: global-and-instance\n",
+            "\n  - name: Component\n    origin: lynx-extension\n"
+            "    scope: global-and-instance\n    route: native\n",
             text,
         )
         self.assertIn(
-            "\n  - name: DOM\n    origin: standard\n    scope: instance\n",
+            "\n  - name: DOM\n    origin: standard\n    scope: instance\n    route: native\n",
+            text,
+        )
+        self.assertIn(
+            "\n  - name: Runtime\n    origin: standard\n    scope: instance\n    route: engine\n",
             text,
         )
         self.assertIn(
             "\n      - name: getDocument\n        origin: standard\n"
-            "        since: '3.8'\n"
-            "        source: dom.cc\n",
+            "        since: '3.8'\n        source: dom.cc\n",
             text,
         )
         self.assertIn(
-            "\n      - name: getDocumentWithBoxModel\n"
-            "        origin: lynx-extension\n"
-            "        since: '3.2'\n"
-            "        source: dom.cc\n",
+            "\n      - name: getDocumentWithBoxModel\n        origin: lynx-extension\n"
+            "        since: '3.2'\n        source: dom.cc\n",
             text,
         )
         self.assertIn(
-            "\n      - name: newMethod\n"
-            "        origin: lynx-extension\n"
-            "        since: '4.2'\n"
-            "        source: dom.cc\n",
-            text,
-        )
-        self.assertIn(
-            "\n  - name: Lynx\n"
-            "    origin: lynx-extension\n"
-            "    scope: instance\n",
+            "\n      - name: newMethod\n        origin: lynx-extension\n"
+            "        since: '4.2'\n        source: dom.cc\n",
             text,
         )
 
-    def test_build_manifest_rejects_existing_entry_without_since(self):
-        existing_manifest = update_cdp_metadata.ExistingManifest(
-            domains={"DOM"},
-            methods={("DOM", "getDocument")},
-            events=set(),
-            method_since={},
-            event_since={},
+    def test_build_manifest_text_rejects_existing_entry_without_since(self):
+        self.manifest.write_text(
+            "domains:\n  - name: DOM\n    route: native\n    methods:\n"
+            "      - name: getDocument\n        origin: standard\n",
+            encoding="utf-8",
         )
 
         with self.assertRaisesRegex(
-            update_cdp_metadata.MetadataError,
+            model.ContractError,
             r"existing manifest entry DOM\.getDocument is missing mandatory `since`",
         ):
-            update_cdp_metadata.build_manifest(
-                paths=None,
-                local_methods=[
-                    update_cdp_metadata.LocalMethod(
-                        domain="DOM", method="getDocument", source="dom.cc"
-                    )
-                ],
-                scopes={"DOM": "instance"},
-                upstream_methods={"DOM": {"getDocument"}},
-                existing_manifest=existing_manifest,
-                current_lynx_version="4.2",
-            )
+            self.build(model.load_manifest(self.manifest))
 
 
 if __name__ == "__main__":
