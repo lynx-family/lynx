@@ -14,10 +14,8 @@
 #include "base/include/value/array.h"
 #include "base/include/value/byte_array.h"
 #include "base/include/value/table.h"
-#include "core/runtime/common/napi/napi_environment.h"
-#include "core/runtime/common/napi/napi_runtime_proxy.h"
-#include "core/runtime/common/napi/napi_runtime_proxy_quickjs.h"
 #include "core/shell/host_script/runtime/host_script_bridge.h"
+#include "core/shell/host_script/runtime/host_script_test_env.h"
 #include "quickjs/include/quickjs.h"
 #include "third_party/googletest/googletest/include/gtest/gtest.h"
 
@@ -26,15 +24,6 @@ namespace shell {
 namespace {
 
 using HostScriptInterceptor = HostScriptBridge;
-using runtime::js::NapiEnvironment;
-using runtime::js::NapiRuntimeProxy;
-using runtime::js::NapiRuntimeProxyQuickjs;
-
-class EnvironmentDelegate final : public NapiEnvironment::Delegate {
- public:
-  void RegisterModule(const std::string&, std::unique_ptr<Module>) override {}
-  Module* GetModule(const std::string&) override { return nullptr; }
-};
 
 class QueuedTaskRunner final : public fml::TaskRunner {
  public:
@@ -54,91 +43,19 @@ class QueuedTaskRunner final : public fml::TaskRunner {
   std::vector<base::closure> tasks_;
 };
 
-class HostScriptInterceptorEnvTest : public ::testing::Test {
- public:
-  HostScriptInterceptorEnvTest()
-      : runtime_(LEPUS_NewRuntime()),
-        fw_context_(LEPUS_NewContext(runtime_)),
-        fw_proxy_(static_cast<NapiRuntimeProxy*>(
-            NapiRuntimeProxyQuickjs::Create(
-                fw_context_,
-                std::make_shared<runtime::js::DelegateObserver>(task_runner_))
-                .release())),
-        fw_environment_(std::make_unique<EnvironmentDelegate>()),
-        fw_env_(fw_proxy_->Env()),
-        context_(LEPUS_NewContext(runtime_)),
-        runtime_proxy_(static_cast<NapiRuntimeProxy*>(
-            NapiRuntimeProxyQuickjs::Create(
-                context_,
-                std::make_shared<runtime::js::DelegateObserver>(task_runner_))
-                .release())),
-        environment_(std::make_unique<EnvironmentDelegate>()),
-        env_(runtime_proxy_->Env()) {
-    fw_environment_.SetRuntimeProxy(std::move(fw_proxy_));
-    fw_environment_.Attach();
-    environment_.SetRuntimeProxy(std::move(runtime_proxy_));
-    environment_.Attach();
-  }
-
-  ~HostScriptInterceptorEnvTest() override {
-    environment_.Detach();
-    fw_environment_.Detach();
-    LEPUS_FreeContext(context_);
-    LEPUS_FreeContext(fw_context_);
-    LEPUS_FreeRuntime(runtime_);
-  }
-
+class HostScriptInterceptorEnvTest : public ::testing::Test,
+                                     public HostScriptTestEnv {
  protected:
-  std::string EvalString(const char* script) {
-    Napi::ContextScope context(env_);
-    Napi::HandleScope scope(env_);
-    return env_.RunScript(script).ToString().Utf8Value();
-  }
+  explicit HostScriptInterceptorEnvTest(
+      fml::RefPtr<QueuedTaskRunner> runner =
+          fml::MakeRefCounted<QueuedTaskRunner>())
+      : HostScriptTestEnv(runner), task_runner_(std::move(runner)) {}
 
-  LEPUSRuntime* runtime_;
-  fml::RefPtr<QueuedTaskRunner> task_runner_ =
-      fml::MakeRefCounted<QueuedTaskRunner>();
-  LEPUSContext* fw_context_;
-  std::unique_ptr<NapiRuntimeProxy> fw_proxy_;
-  NapiEnvironment fw_environment_;
-  Napi::Env fw_env_;
-  LEPUSContext* context_;
-  std::unique_ptr<NapiRuntimeProxy> runtime_proxy_;
-  NapiEnvironment environment_;
-  Napi::Env env_;
+  fml::RefPtr<QueuedTaskRunner> task_runner_;
 };
 
 class HostScriptInterceptorTest : public HostScriptInterceptorEnvTest {
  protected:
-  ~HostScriptInterceptorTest() override {
-    if (provider_) provider_->Uninstall();
-  }
-  void Install(HostScriptBridge::Domain thread = HostScriptBridge::Domain::kUI,
-               HostScriptBridge::Guard guard = {}) {
-    HostScriptBridge::Config cfg;
-    cfg.domain = thread;
-    cfg.enable_interceptor = true;
-    cfg.alive = std::move(guard);
-    provider_ = HostScriptBridge::Create(fw_env_, std::move(cfg));
-    ASSERT_NE(provider_, nullptr);
-    ASSERT_TRUE(provider_->Activate());
-    ASSERT_TRUE(provider_->Bootstrap());
-    ASSERT_TRUE(provider_->AttachTool(1, env_));
-    provider_->CommitTool(1);
-  }
-  void Script(const char* source) {
-    Napi::ContextScope context(env_);
-    Napi::HandleScope scope(env_);
-    env_.RunScript(source);
-    ASSERT_FALSE(env_.IsExceptionPending());
-  }
-  void DrainJobs() {
-    LEPUSContext* pending_context = nullptr;
-    int status;
-    while ((status = LEPUS_ExecutePendingJob(runtime_, &pending_context)) > 0) {
-    }
-    ASSERT_EQ(status, 0);
-  }
   InterceptResult Dispatch(InterceptKind kind = InterceptKind::kLoadTemplate) {
     lepus::Value event(lepus::Dictionary::Create());
     event.SetProperty("viewId", lepus::Value("1"));
@@ -151,7 +68,6 @@ class HostScriptInterceptorTest : public HostScriptInterceptorEnvTest {
     }
     return provider_->Dispatch(kind, event);
   }
-  std::shared_ptr<HostScriptInterceptor> provider_;
 };
 
 TEST_F(HostScriptInterceptorTest, DomainsAcceptOnlyTheirEventKinds) {
@@ -780,7 +696,13 @@ TEST_F(HostScriptInterceptorTest,
   Script("mockCall = true;");
   auto call_mocked = provider_->Dispatch(InterceptKind::kCall, make_call());
   ASSERT_FALSE(call_mocked.failed);
-  EXPECT_FALSE(call_mocked.patch.IsTable());
+  ASSERT_TRUE(call_mocked.patch.IsTable());
+  EXPECT_EQ(call_mocked.patch.GetLength(), 1);
+  EXPECT_FALSE(call_mocked.patch.Contains("method"));
+  EXPECT_FALSE(call_mocked.patch.Contains("args"));
+  EXPECT_EQ(
+      call_mocked.patch.GetProperty("context").GetProperty("trace").StdString(),
+      "t1");
   EXPECT_EQ(call_mocked.mock.GetProperty("returnValue").StdString(), "mocked");
 
   Script("mockCall = false; failCall = true;");
@@ -1703,6 +1625,16 @@ TEST_F(HostScriptInterceptorTest, RenderOnlyDestroyCancelsPendingCallbackOnce) {
   EXPECT_EQ(calls, 1);
 }
 
+lepus::Value MakeJsbCall(bool with_callback = true) {
+  lepus::Value event(lepus::Dictionary::Create());
+  event.SetProperty("viewId", lepus::Value("1"));
+  auto indices = lepus::CArray::Create();
+  if (with_callback) indices->push_back(lepus::Value(0));
+  event.SetProperty("callbackIndices", lepus::Value(indices));
+  event.SetProperty("args", lepus::Value(lepus::CArray::Create()));
+  return event;
+}
+
 TEST_F(HostScriptInterceptorTest,
        UnarmedAsyncBinderDropsPendingStateOnDestroy) {
   Install(Interceptor::Domain::kBTS);
@@ -1712,37 +1644,157 @@ TEST_F(HostScriptInterceptorTest,
       callbacks: [new Promise(() => {})]
     }));
   )");
-  auto make_call = []() {
-    lepus::Value event(lepus::Dictionary::Create());
-    event.SetProperty("viewId", lepus::Value("1"));
-    auto cb = lepus::CArray::Create();
-    cb->push_back(lepus::Value(0));
-    event.SetProperty("callbackIndices", lepus::Value(cb));
-    event.SetProperty("args", lepus::Value(lepus::CArray::Create()));
-    return event;
-  };
   {
-    auto res = provider_->Dispatch(InterceptKind::kCall, make_call());
+    auto res = provider_->Dispatch(InterceptKind::kCall, MakeJsbCall());
     ASSERT_FALSE(res.failed);
     ASSERT_TRUE(res.pending);
     // Drop res.pending without invoking it to exercise UnarmedGuard cleanup.
   }
-  auto res2 = provider_->Dispatch(InterceptKind::kCall, make_call());
+  auto res2 = provider_->Dispatch(InterceptKind::kCall, MakeJsbCall());
   ASSERT_FALSE(res2.failed);
   EXPECT_EQ(res2.mock.GetProperty("returnValue").StdString(), "ok");
 }
 
-TEST_F(HostScriptInterceptorTest, AsyncMockRejectsDuplicateCallbackIndices) {
+TEST_F(HostScriptInterceptorTest, MockCallIgnoresUndefinedOptionalFields) {
   Install(Interceptor::Domain::kBTS);
-  auto make_call = []() {
+  Script("interceptor.on('jsb.call', (e, c) => c.mock(globalThis.payload));");
+  auto dispatch = [&](const std::string& expr, bool with_callback = true) {
+    Script(("globalThis.payload = " + expr + ";").c_str());
+    return provider_->Dispatch(InterceptKind::kCall,
+                               MakeJsbCall(with_callback));
+  };
+
+  auto sync = dispatch("{ returnValue: 7, callbacks: undefined }", false);
+  ASSERT_FALSE(sync.failed);
+  ASSERT_TRUE(sync.mock.IsTable());
+  EXPECT_EQ(sync.mock.GetProperty("returnValue").Number(), 7);
+  EXPECT_FALSE(sync.mock.Contains("callbacks"));
+  EXPECT_FALSE(sync.pending);
+
+  auto empty =
+      dispatch("{ returnValue: undefined, callbacks: undefined }", false);
+  ASSERT_FALSE(empty.failed);
+  ASSERT_TRUE(empty.mock.IsTable());
+  EXPECT_FALSE(empty.mock.Contains("returnValue"));
+  EXPECT_FALSE(empty.mock.Contains("callbacks"));
+  EXPECT_FALSE(empty.pending);
+
+  Script("globalThis.cb = { argumentIndex: 0, args: [42] };");
+  for (bool deferred : {false, true}) {
+    SCOPED_TRACE(deferred);
+    auto result = dispatch(
+        deferred ? "{returnValue: undefined, callbacks: [Promise.resolve(cb)]}"
+                 : "{returnValue: undefined, callbacks: [cb]}");
+    ASSERT_FALSE(result.failed);
+    ASSERT_TRUE(result.mock.IsTable());
+    EXPECT_FALSE(result.mock.Contains("returnValue"));
+    ASSERT_EQ(static_cast<bool>(result.pending), deferred);
+    if (deferred) {
+      std::vector<InterceptResult> delivered;
+      result.pending(
+          [&](InterceptResult r) { delivered.push_back(std::move(r)); });
+      DrainJobs();
+      ASSERT_EQ(delivered.size(), 1u);
+      result = std::move(delivered[0]);
+      ASSERT_FALSE(result.failed);
+    }
+    auto callbacks = result.mock.GetProperty("callbacks");
+    ASSERT_EQ(callbacks.GetLength(), 1);
+    auto args = callbacks.GetProperty(0).GetProperty("args");
+    EXPECT_EQ(args.GetProperty(0).Number(), 42);
+  }
+
+  // Inherited callbacks must not arm mock promises.
+  Script("Object.prototype.callbacks = [Promise.resolve(cb)];");
+  auto inherited = dispatch("{ returnValue: 3 }");
+  Script("delete Object.prototype.callbacks;");
+  ASSERT_FALSE(inherited.failed);
+  ASSERT_TRUE(inherited.mock.IsTable());
+  EXPECT_EQ(inherited.mock.GetProperty("returnValue").Number(), 3);
+  EXPECT_FALSE(inherited.mock.Contains("callbacks"));
+  EXPECT_FALSE(inherited.pending);
+
+  // Non-enumerable own callbacks must not bridge or leak mock promises.
+  auto non_enum = dispatch(
+      "Object.defineProperty({ returnValue: 4 }, 'callbacks', "
+      "{ value: [Promise.resolve(cb)], enumerable: false })");
+  ASSERT_FALSE(non_enum.failed);
+  ASSERT_TRUE(non_enum.mock.IsTable());
+  EXPECT_EQ(non_enum.mock.GetProperty("returnValue").Number(), 4);
+  EXPECT_FALSE(non_enum.mock.Contains("callbacks"));
+  EXPECT_FALSE(non_enum.pending);
+
+  for (const char* expr :
+       {"{ returnValue: 7, callbacks: null }",
+        "{ returnValue: 7, callbacks: [undefined] }",
+        "{ returnValue: 7, extra: undefined }", "{ unknown: undefined }"}) {
+    SCOPED_TRACE(expr);
+    const auto before = Interceptor::FailureCount();
+    auto rejected = dispatch(expr);
+    EXPECT_TRUE(rejected.failed);
+    EXPECT_FALSE(rejected.mock.IsTable());
+    EXPECT_FALSE(rejected.pending);
+    EXPECT_EQ(Interceptor::FailureCount(), before + 1);
+  }
+}
+
+TEST_F(HostScriptInterceptorTest, MockCallPreservesPriorNextContextOnly) {
+  Install(Interceptor::Domain::kBTS);
+  Script(R"(
+    globalThis.nextCtx = undefined;
+    interceptor.on('jsb.call', (e, c) => {
+      if (e.method !== 'redirected' || e.args[0] !== 'changed') {
+        throw Error('downstream handler did not see prior next patch');
+      }
+      return c.mock({ returnValue: 7 });
+    });
+    interceptor.on('jsb.call', (e, c) =>
+      c.next({ method: 'redirected', args: ['changed'], context: nextCtx }),
+      { priority: 'high' });
+  )");
+
+  auto make_event = [] {
     lepus::Value event(lepus::Dictionary::Create());
     event.SetProperty("viewId", lepus::Value("1"));
-    auto cb = lepus::CArray::Create();
-    cb->push_back(lepus::Value(0));
-    event.SetProperty("callbackIndices", lepus::Value(cb));
-    event.SetProperty("args", lepus::Value(lepus::CArray::Create()));
+    event.SetProperty("method", lepus::Value("original"));
+    auto args = lepus::CArray::Create();
+    args->push_back(lepus::Value("orig"));
+    event.SetProperty("args", lepus::Value(args));
+    event.SetProperty("callbackIndices", lepus::Value(lepus::CArray::Create()));
     return event;
   };
+
+  Script("nextCtx = { traceId: 't1' };");
+  auto with_obj = provider_->Dispatch(InterceptKind::kCall, make_event());
+  ASSERT_FALSE(with_obj.failed);
+  ASSERT_TRUE(with_obj.mock.IsTable());
+  EXPECT_EQ(with_obj.mock.GetProperty("returnValue").Number(), 7);
+  ASSERT_TRUE(with_obj.patch.IsTable());
+  EXPECT_EQ(with_obj.patch.GetLength(), 1);
+  EXPECT_FALSE(with_obj.patch.Contains("method"));
+  EXPECT_FALSE(with_obj.patch.Contains("args"));
+  EXPECT_EQ(
+      with_obj.patch.GetProperty("context").GetProperty("traceId").StdString(),
+      "t1");
+
+  Script("nextCtx = null;");
+  auto with_null = provider_->Dispatch(InterceptKind::kCall, make_event());
+  ASSERT_FALSE(with_null.failed);
+  ASSERT_TRUE(with_null.mock.IsTable());
+  ASSERT_TRUE(with_null.patch.IsTable());
+  EXPECT_EQ(with_null.patch.GetLength(), 1);
+  EXPECT_TRUE(with_null.patch.Contains("context"));
+  EXPECT_TRUE(with_null.patch.GetProperty("context").IsNil());
+
+  Script("nextCtx = undefined;");
+  auto with_undef = provider_->Dispatch(InterceptKind::kCall, make_event());
+  ASSERT_FALSE(with_undef.failed);
+  ASSERT_TRUE(with_undef.mock.IsTable());
+  EXPECT_FALSE(with_undef.patch.IsTable());
+}
+
+TEST_F(HostScriptInterceptorTest, AsyncMockRejectsDuplicateCallbackIndices) {
+  Install(Interceptor::Domain::kBTS);
 
   // Sync + async both targeting index 0: async settlement must fail.
   Script(R"(
@@ -1754,7 +1806,7 @@ TEST_F(HostScriptInterceptorTest, AsyncMockRejectsDuplicateCallbackIndices) {
     }));
   )");
   const auto before_sync_dup = Interceptor::FailureCount();
-  auto res1 = provider_->Dispatch(InterceptKind::kCall, make_call());
+  auto res1 = provider_->Dispatch(InterceptKind::kCall, MakeJsbCall());
   ASSERT_FALSE(res1.failed);
   ASSERT_TRUE(res1.pending);
   std::vector<InterceptResult> settled1;
@@ -1775,7 +1827,7 @@ TEST_F(HostScriptInterceptorTest, AsyncMockRejectsDuplicateCallbackIndices) {
     }));
   )");
   const auto before_async_dup = Interceptor::FailureCount();
-  auto res2 = provider_->Dispatch(InterceptKind::kCall, make_call());
+  auto res2 = provider_->Dispatch(InterceptKind::kCall, MakeJsbCall());
   ASSERT_FALSE(res2.failed);
   ASSERT_TRUE(res2.pending);
   std::vector<InterceptResult> settled2;

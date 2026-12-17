@@ -131,26 +131,6 @@ lynx_core_source_set("interceptor_bindings") {
 }
 
 if (enable_unittests) {
-  # The interceptor needs no platform macro, so it is also tested on hosts.
-  if (enable_napi_binding &&
-      (is_mac || is_linux || is_win || (is_android && lynx_in_debug))) {
-    unittest_exec("host_script_module_interceptor_unittests_exec") {
-      sources = [ "host_script_module_interceptor_unittest.cc" ]
-      deps = [
-        ":host_script",
-        ":jsb_interceptor",
-        "../../../inspector:inspector",
-        "../../../renderer/dom:dom",
-        "../../../runtime",
-      ]
-      if (enable_testbench_recorder) {
-        deps += [
-          "../../../../base/src:base_group",
-          "../../../services/recorder:recorder",
-        ]
-      }
-    }
-  }
   host_script_test_deps = [
     ":host_script",
     "../../../../third_party/napi:quickjs",
@@ -159,8 +139,39 @@ if (enable_unittests) {
     "//third_party/googletest:gtest",
   ]
 
+  # The interceptor needs no platform macro, so it is also tested on hosts.
+  if (enable_napi_binding &&
+      (is_mac || is_linux || is_win || (is_android && lynx_in_debug))) {
+    unittest_exec("host_script_module_interceptor_unittests_exec") {
+      sources = [
+        "host_script_module_interceptor_unittest.cc",
+        "host_script_test_env.h",
+      ]
+      deps = [
+        ":jsb_interceptor",
+        "../../../inspector:inspector",
+        "../../../renderer/dom:dom",
+        "../../../runtime",
+      ]
+      deps += host_script_test_deps
+      if (enable_testbench_recorder) {
+        deps += [
+          "../../../../base/src:base_group",
+          "../../../services/recorder:recorder",
+        ]
+      }
+      if (is_mac) {
+        deps += [ "../../../runtime/common/napi:napi_binding_jsc" ]
+      }
+    }
+  }
+
+  host_script_interceptor_test_sources = [
+    "host_script_interceptor_unittest.cc",
+    "host_script_test_env.h",
+  ]
   unittest_set("host_script_interceptor_unittests_testset") {
-    sources = [ "host_script_interceptor_unittest.cc" ]
+    sources = host_script_interceptor_test_sources
     deps = host_script_test_deps
   }
 
@@ -173,16 +184,11 @@ if (enable_unittests) {
         "process_runtime_unittest.cc",
       ]
       deps = [
-        ":host_script",
         ":interceptor_bindings",
         ":process_runtime",
-        "../../../../third_party/napi:env",
-        "../../../../third_party/napi:quickjs",
-        "../../../../third_party/quickjs",
-        "../../../runtime/common/napi:napi_binding_quickjs",
         "../../../services/performance",
-        "//third_party/googletest:gtest",
       ]
+      deps += host_script_test_deps
       if (is_mac) {
         deps += [ "../../../runtime/common/napi:napi_binding_jsc" ]
         ldflags = [ "-Wl,-dead_strip" ]
@@ -192,7 +198,7 @@ if (enable_unittests) {
     }
 
     unittest_exec("host_script_interceptor_unittests_exec") {
-      sources = [ "host_script_interceptor_unittest.cc" ]
+      sources = host_script_interceptor_test_sources
       deps = host_script_test_deps +
              [ "../../../../base/src:base_values_extended" ]
       if (is_mac) {

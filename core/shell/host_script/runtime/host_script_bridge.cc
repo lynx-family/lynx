@@ -153,10 +153,24 @@ ParsedOutcome ParseOutcome(Napi::Env env, Napi::Value val, bool allow_pending,
       out.error = "Invalid interceptor mock";
     } else {
       out.result.mock = std::move(*snap);
-      out.token_id = ReadUInt64(obj.Get("tokenId"));
-      if (allow_pending) {
-        out.async_id = ReadUInt64(obj.Get("asyncId"));
-        out.handler_id = ReadUInt64(obj.Get("handlerId"));
+      auto patch = obj.Get("patch");
+      if (!patch.IsEmpty() && !patch.IsUndefined() && !patch.IsNull()) {
+        auto patch_snap = SnapshotNapiValue(patch, intrinsics);
+        if (!patch_snap || !patch_snap->IsTable()) {
+          ClearPending(env);
+          out.result.mock = lepus::Value();
+          out.result.failed = true;
+          out.error = "Invalid interceptor patch";
+        } else {
+          out.result.patch = std::move(*patch_snap);
+        }
+      }
+      if (!out.result.failed) {
+        out.token_id = ReadUInt64(obj.Get("tokenId"));
+        if (allow_pending) {
+          out.async_id = ReadUInt64(obj.Get("asyncId"));
+          out.handler_id = ReadUInt64(obj.Get("handlerId"));
+        }
       }
     }
   } else if (allow_pending && status == kStatusPending) {
