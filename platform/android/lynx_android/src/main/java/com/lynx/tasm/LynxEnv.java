@@ -1697,10 +1697,10 @@ public class LynxEnv {
     if (contextType == MTS_CONTEXT_TYPE_RTS_NATIVE) {
       runJavaTaskOnConcurrentLoop(
           ()
-              -> nativePrepareLynxGlobalPoolByContextTypeOnJavaThread(contextType, count),
+              -> nativePrepareLynxGlobalPool(contextType, count, /* sync= */ true),
           CONCURRENT_TASK_NORMAL_PRIORITY);
     } else {
-      nativePrepareLynxGlobalPoolByContextType(contextType, count);
+      nativePrepareLynxGlobalPool(contextType, count, /* sync= */ false);
     }
   }
 
@@ -1819,10 +1819,7 @@ public class LynxEnv {
     }
   }
 
-  protected static native void nativePrepareLynxGlobalPool();
-  protected static native void nativePrepareLynxGlobalPoolByContextType(int contextType, int count);
-  protected static native void nativePrepareLynxGlobalPoolByContextTypeOnJavaThread(
-      int contextType, int count);
+  private static native void nativePrepareLynxGlobalPool(int contextType, int count, boolean sync);
   private static native void nativeClearBytecode(String bytecodeSourceUrl, boolean useV8);
   private static native void nativeSetGlobalBytecodeGenerateCallback(LynxBytecodeCallback callback);
   private static native void nativeOnMemoryPressure(int pressure);
