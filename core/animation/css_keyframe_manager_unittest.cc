@@ -619,6 +619,20 @@ TEST_F(CSSKeyframeManagerTest,
   EXPECT_NEAR(100.f, curve->GetValue(mid_time).AsNumber(), 0.001);
 }
 
+TEST_F(CSSKeyframeManagerTest, ArrayKeyframesEndAtOne) {
+  auto frames = lepus::CArray::Create();
+  for (int i = 0; i < 42; ++i) {
+    auto frame = lepus::Dictionary::Create();
+    frame->SetValue("opacity", lepus::Value(i / 41.0));
+    frames->emplace_back(std::move(frame));
+  }
+  tasm::CSSKeyframesTokenMap map;
+  const base::String name("fade");
+  starlight::CSSStyleUtils::UpdateCSSKeyframes(map, name, lepus::Value(frames),
+                                               tasm::CSSParserConfigs{});
+  EXPECT_EQ(map.at(name)->GetKeyframesContent().count(1.f), 1u);
+}
+
 TEST_F(CSSKeyframeManagerTest, BuilderRejectsNonNumericOpacityLikeLegacy) {
   auto target = InitElement();
   auto keyframe_manager = InitTestKeyframeManager(target.get());
@@ -2257,17 +2271,27 @@ class UIKitAnimationTest : public CSSAnimationRoutingTest {
     target->enable_new_animator_ = true;
   }
   void Start(const char* name, const char* to, const char* easing,
-             bool from_mts, const char* css_name = nullptr,
+             bool use_uikit, const char* css_name = nullptr,
              const char* property = "transform",
-             const char* from = "translateX(0px)") {
+             const char* from = "translateX(0px)",
+             bool begin_from_current_state = false,
+             const char* middle = nullptr) {
     auto frames = lepus::CArray::Create();
-    for (const auto* value : {from, to}) {
+    for (const auto* value : {from, middle, to}) {
+      if (!value) {
+        continue;
+      }
       auto frame = lepus::Dictionary::Create();
       frame->SetValue(property, lepus::Value(value));
       frames->emplace_back(std::move(frame));
     }
     auto options = lepus::Dictionary::Create();
-    options->SetValue("-x-ios-uikit", lepus::Value(true));
+    if (use_uikit) {
+      options->SetValue("-x-ios-uikit", lepus::Value(true));
+    }
+    if (begin_from_current_state) {
+      options->SetValue("-x-ios-begin-from-current-state", lepus::Value(true));
+    }
     options->SetValue("duration", lepus::Value(300));
     options->SetValue("delay", lepus::Value(0));
     options->SetValue("iterations", lepus::Value(1));
@@ -2283,7 +2307,7 @@ class UIKitAnimationTest : public CSSAnimationRoutingTest {
     request->emplace_back(std::move(frames));
     request->emplace_back(std::move(options));
     auto pipeline = std::make_shared<PipelineOptions>();
-    target->AnimateV2(lepus::Value(std::move(request)), pipeline, from_mts);
+    target->AnimateV2(lepus::Value(std::move(request)), pipeline, true);
   }
   void Control(Operation operation, const char* name) {
     auto request = lepus::CArray::Create();
@@ -2293,6 +2317,17 @@ class UIKitAnimationTest : public CSSAnimationRoutingTest {
     target->AnimateV2(lepus::Value(std::move(request)), pipeline, true);
   }
 };
+
+TEST_F(UIKitAnimationTest, CancelAfterFinishClearsNonUIKitFill) {
+  manager->enable_new_styling_pipeline_ = true;
+  Start("id", "0.2", "linear", false, "fade", "opacity", "1");
+  Control(Operation::FINISH, "id");
+  EXPECT_TRUE(target->HasImperativeAnimations());
+  Control(Operation::CANCEL, "id");
+  EXPECT_FALSE(target->HasImperativeAnimations());
+  EXPECT_TRUE(target->TakePendingImperativeAnimationCleanupProperties().Has(
+      kPropertyIDOpacity));
+}
 
 TEST_F(UIKitAnimationTest, CancelOnlyReplaysUncoveredProperties) {
   manager->enable_new_styling_pipeline_ = true;
@@ -2310,6 +2345,38 @@ TEST_F(UIKitAnimationTest, CancelOnlyReplaysUncoveredProperties) {
   };
   EXPECT_FALSE(cancelReplaysOpacity("B"));
   EXPECT_TRUE(cancelReplaysOpacity("A"));
+}
+
+TEST_F(UIKitAnimationTest, BeginFromCurrentStateUpdatesOnlyOnStart) {
+  auto start = [&](const char* handle, const char* target_value) {
+    Start(handle, target_value, "linear", true, "drag", "transform",
+          target_value, true, "translateY(80px)");
+    target->SetDataToNativeKeyframeAnimator();
+  };
+  start("first", "translateY(20px)");
+  ASSERT_TRUE(target->HasPendingPlatformAnimationCommands());
+  const auto& commands = *target->platform_animation_commands_;
+  EXPECT_TRUE(commands.back().begin_from_current_state);
+  const auto id = commands.back().animation_id;
+  const auto playback = commands.back().playback;
+  const auto count = commands.size();
+  start("second", "translateY(40px)");
+  ASSERT_EQ(commands.size(), count + 1);
+  EXPECT_EQ(commands.back().type, gfx::PlatformAnimationCommandType::kUpdate);
+  EXPECT_EQ(commands.back().animation_id, id);
+  EXPECT_NE(commands.back().playback, playback);
+  EXPECT_TRUE(commands.back().begin_from_current_state);
+  EXPECT_FALSE(commands.back().reuse_keyframes);
+  ASSERT_EQ(commands.back().properties.size(), 1u);
+  const auto& frames = commands.back().properties.front().keyframes;
+  ASSERT_EQ(frames.size(), 3u);
+  EXPECT_EQ(frames[1]->Offset(), 0.5);
+  for (auto op : {Operation::PAUSE, Operation::PLAY}) {
+    Control(op, "second");
+    target->SetDataToNativeKeyframeAnimator();
+    EXPECT_FALSE(commands.back().begin_from_current_state);
+    EXPECT_TRUE(commands.back().reuse_keyframes);
+  }
 }
 
 TEST_F(UIKitAnimationTest, SameNameRestartsWithNewKeyframes) {
@@ -2356,6 +2423,8 @@ TEST_F(UIKitAnimationTest, SameNameRestartsWithNewKeyframes) {
   EXPECT_EQ(resumed.animation_data.play_state,
             gfx::AnimationPlayStateType::kRunning);
   EXPECT_EQ(resumed.playback.get(), playback.get());
+  Control(Operation::CANCEL, "second");
+  EXPECT_FALSE(target->HasImperativeAnimationMetadata("drag"));
 }
 
 TEST_F(UIKitAnimationTest, RestartAfterNativeCancellationUsesFreshHandoff) {
@@ -2404,18 +2473,20 @@ TEST_F(UIKitAnimationTest, LeavesUnsupportedOptionsToUIKit) {
 }
 
 TEST_F(UIKitAnimationTest, PrivateUIKitRequestDoesNotEnableCSSRouting) {
-  Start("bts", "translateX(120px)", "linear", false);
-  EXPECT_TRUE(target->HasImperativeAnimationMetadata("bts"));
-  EXPECT_FALSE(target->ImperativeAnimationUsesUIKit("bts"));
+  Start("ordinary", "translateX(120px)", "linear", false, nullptr, "transform",
+        "translateX(0px)", true);
+  EXPECT_TRUE(target->HasImperativeAnimationMetadata("ordinary"));
+  EXPECT_FALSE(target->ImperativeAnimationUsesUIKit("ordinary"));
+  EXPECT_FALSE(target->TakeUIKitBeginFromCurrentState("ordinary"));
   const auto ordinary_animations =
       target->computed_css_style()->animation_data();
 
-  Start("mts-handle", "translateX(120px)", "cubic-bezier(.4,0,.2,1)", true,
-        "mts");
-  ASSERT_TRUE(target->ImperativeAnimationUsesUIKit("mts"));
+  Start("handle", "translateX(120px)", "cubic-bezier(.4,0,.2,1)", true,
+        "slide");
+  ASSERT_TRUE(target->ImperativeAnimationUsesUIKit("slide"));
 
   auto& opted_effect = data.emplace_back();
-  opted_effect.name = base::String("mts");
+  opted_effect.name = base::String("slide");
   opted_effect.duration = 300;
   data[0].name = base::String("ordinary-css-animation");
   UpdateOpacityKeyframes(target.get(), data[0].name, 0, 1);
@@ -2435,8 +2506,8 @@ TEST_F(UIKitAnimationTest, PrivateUIKitRequestDoesNotEnableCSSRouting) {
       command.executor, gfx::AnimationPlaybackState::EventState::kCanceled));
   EXPECT_FALSE(
       animator->PlatformKeyframeCanAffectProperty(kPropertyIDTransform));
-  Control(Operation::CANCEL, "mts-handle");
-  EXPECT_FALSE(target->HasImperativeAnimationMetadata("mts"));
+  Control(Operation::CANCEL, "handle");
+  EXPECT_FALSE(target->HasImperativeAnimationMetadata("slide"));
   EXPECT_EQ(target->computed_css_style()->animation_data(),
             ordinary_animations);
 }

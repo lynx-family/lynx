@@ -216,6 +216,8 @@ void LynxSendKeyframeCancelEvent(LynxUI* ui, NSString* name, NSTimeInterval elap
   UIViewPropertyAnimator* _uikitAnimator;
   NSTimer* _uikitAnimationTimer;
   __weak UIView* _uikitAnimationView;
+  NSValue* _uikitInitialTranslation;
+  CGAffineTransform _uikitSegmentStart;
   CGAffineTransform _uikitTransform;
   float _uikitOpacity;
   BOOL _uikitCovered;
@@ -341,6 +343,17 @@ static const CATransform3D kEmptyCATransform3D = {0};
   if (parsedKeyframes == nil) {
     return;
   }
+  NSValue* start = _platformPlayback.initialTranslation;
+  if (start) {
+    // Stop the previous segment without dispatching a cancel for the same name.
+    [self cancel];
+    _uikitCovered = NO;
+    _uikitInitialTranslation = start;
+  }
+  if (_uikitInitialTranslation && parsedKeyframes != _keyframeParsedData) {
+    parsedKeyframes.keyframeValues[kTransformStr][0] = _uikitInitialTranslation;
+    parsedKeyframes.beginStyles[kTransformStr] = _uikitInitialTranslation;
+  }
   const BOOL reuseUIKitKeyframes = _platformPlayback.useUIKit && reuseKeyframes;
   if (reuseKeyframes && _info != nil) {
     // Core reuses endpoints only when timing is unchanged. Keep the same
@@ -356,7 +369,7 @@ static const CATransform3D kEmptyCATransform3D = {0};
   _typedKeyframesProvider = [provider copy];
   _platformAnimationGeneration = generation;
   _keyframeParsedData = parsedKeyframes;
-  if (_platformPlayback.useUIKit && !_info) {
+  if (_platformPlayback.useUIKit && (!_info || start)) {
     LynxKeyframeAnimator* previous = [_ui.animationManager activeAnimationForKey:[self uikitKey]];
     _propertyOriginValue = previous.propertyOriginValue;
     [previous setUIKitCovered:YES];
@@ -487,6 +500,19 @@ static const CATransform3D kEmptyCATransform3D = {0};
   }
 }
 
++ (CATransform3D)currentUIKitTransformForUI:(LynxUI*)ui {
+  CALayer* layer = ui.view.layer;
+  CALayer* presentation = layer.presentationLayer;
+  if (presentation) {
+    return presentation.transform;
+  }
+  // Before the first commit, the model layer already holds the segment target.
+  LynxKeyframeAnimator* previous = [ui.animationManager activeAnimationForKey:kTransformStr];
+  return previous && previous->_uikitAnimator
+             ? CATransform3DMakeAffineTransform(previous->_uikitSegmentStart)
+             : layer.transform;
+}
+
 - (BOOL)ownsUIKitTransform {
   UIView* view = _uikitAnimationView;
   return view && view == _ui.view &&
@@ -565,23 +591,37 @@ static const CATransform3D kEmptyCATransform3D = {0};
     // The main thread may receive the pause after the logical clock has frozen.
     [self stopUIKitAnimation];
   }
+  const double elapsed = _platformPlayback.currentTime();
+  const double overall = MAX(0, MIN(1, elapsed / _info.duration));
+  NSArray<NSNumber*>* times =
+      frames ? _keyframeParsedData.keyframeTimes[animateTransform ? kTransformStr : kOpacityStr]
+             : nil;
+  NSUInteger index = 0;
+  NSUInteger next = times ? times.count - 1 : 1;
+  while (index + 1 < next) {
+    NSUInteger middle = (index + next) / 2;
+    if (times[middle].doubleValue <= overall) {
+      index = middle;
+    } else {
+      next = middle;
+    }
+  }
+  const double begin = times[index].doubleValue;
+  const double finish = times ? times[next].doubleValue : 1;
+  const double progress = (overall - begin) / (finish - begin);
   UIKitTransform from = {0}, to = {0};
   if (animateTransform) {
-    from = TransformComponents(values.firstObject.CATransform3DValue,
-                               _keyframeParsedData.beginStyles[kTransformRotationZStr]);
-    to = TransformComponents(values.lastObject.CATransform3DValue,
-                             _keyframeParsedData.endStyles[kTransformRotationZStr]);
+    NSArray<NSNumber*>* rotations = frames[kTransformRotationZStr];
+    from = TransformComponents(values[index].CATransform3DValue, rotations[index]);
+    to = TransformComponents(values[next].CATransform3DValue, rotations[next]);
   }
-  const double opacity = opacities.firstObject.doubleValue;
-  const double delta = opacities.lastObject.doubleValue - opacity;
+  const double opacity = opacities[index].doubleValue;
+  const double delta = opacities[next].doubleValue - opacity;
   float first[2] = {0, 0};
   float second[2] = {1, 1};
   CAMediaTimingFunction* timingFunction = _uikitCovered ? nil : _info.timingFunction;
   [timingFunction getControlPointAtIndex:1 values:first];
   [timingFunction getControlPointAtIndex:2 values:second];
-  const NSTimeInterval totalDuration = _info.duration;
-  const double elapsed = _platformPlayback.currentTime();
-  const double progress = MAX(0, MIN(1, elapsed / totalDuration));
   const double parameter =
       progress == 0 || progress == 1 ? progress : CubicParameter(first[0], second[0], progress);
   const double value = CubicValue(first[1], second[1], parameter);
@@ -606,7 +646,7 @@ static const CATransform3D kEmptyCATransform3D = {0};
     [self cancelUIKitAnimation];
     return;
   }
-  if (progress == 1) {
+  if (overall == 1) {
     [self completeAnimation:YES];
     return;
   }
@@ -618,10 +658,11 @@ static const CATransform3D kEmptyCATransform3D = {0};
   if (rotation * (CubicValue(first[1], second[1], end) - value) >= M_PI) {
     end = CubicParameter(first[1], second[1], value + M_PI_2 / rotation);
   }
-  const BOOL hasNextSegment = end < 1;
+  const BOOL hasNextSegment = end < 1 || finish < 1;
   const double endProgress = CubicValue(first[0], second[0], end);
   const double endValue = CubicValue(first[1], second[1], end);
-  const NSTimeInterval duration = MAX(0, (endProgress - progress) * totalDuration);
+  const NSTimeInterval duration =
+      MAX(0, (endProgress - progress) * (finish - begin) * _info.duration);
   __weak LynxKeyframeAnimator* weakSelf = self;
   void (^completion)(UIViewAnimatingPosition) = ^(UIViewAnimatingPosition position) {
     LynxKeyframeAnimator* strongSelf = weakSelf;
@@ -658,6 +699,7 @@ static const CATransform3D kEmptyCATransform3D = {0};
   double x1, x2, y1, y2;
   GetTimingSlice(first[0], second[0], parameter, end, endProgress - progress, &x1, &x2);
   GetTimingSlice(first[1], second[1], parameter, end, endValue - value, &y1, &y2);
+  _uikitSegmentStart = _uikitTransform;
   _uikitTransform = target;
   _uikitOpacity = targetOpacity;
   UIViewPropertyAnimator* animator =
@@ -1340,6 +1382,14 @@ static void AppendRotationKeyframe(LynxKeyframeParsedData* parsedData, NSString*
                                         (NSArray<NSArray<LynxTransformRaw*>*>*)keyframes
                                                             times:(NSArray<NSNumber*>*)times
                                                                ui:(LynxUI*)ui {
+  return [self buildParsedTransformKeyframes:keyframes times:times ui:ui useUIKit:NO];
+}
+
++ (nullable LynxKeyframeParsedData*)buildParsedTransformKeyframes:
+                                        (NSArray<NSArray<LynxTransformRaw*>*>*)keyframes
+                                                            times:(NSArray<NSNumber*>*)times
+                                                               ui:(LynxUI*)ui
+                                                         useUIKit:(BOOL)useUIKit {
   if (keyframes.count < 2 || keyframes.count != times.count || ui == nil) {
     return nil;
   }
@@ -1348,9 +1398,10 @@ static void AppendRotationKeyframe(LynxKeyframeParsedData* parsedData, NSString*
   NSMutableArray* transformValues = [[NSMutableArray alloc] init];
   NSMutableArray<NSNumber*>* transformTimes = [[NSMutableArray alloc] init];
 
-  BOOL performRotateZInMatrix = YES;
+  NSMutableArray* rotations = useUIKit ? [NSMutableArray arrayWithCapacity:keyframes.count] : nil;
+  BOOL performRotateZInMatrix = !useUIKit;
   CGFloat lastRotateZ = 0;
-  for (NSArray<LynxTransformRaw*>* transformRaw in keyframes) {
+  for (NSArray<LynxTransformRaw*>* transformRaw in (useUIKit ? nil : keyframes)) {
     CGFloat rotateZ = [LynxTransformRaw getRotateZRad:transformRaw];
     if (fabs(rotateZ - lastRotateZ) >= M_PI) {
       performRotateZInMatrix = NO;
@@ -1397,6 +1448,11 @@ static void AppendRotationKeyframe(LynxKeyframeParsedData* parsedData, NSString*
           transformRaw.count > 0 ? transformRaw : [NSValue valueWithCATransform3D:matrix];
     }
 
+    if (useUIKit) {
+      // UIKit splits long arcs at playback time. Keep one angle per declared frame.
+      [rotations addObject:@(rotationZ)];
+      continue;
+    }
     AppendRotationKeyframe(parsedData, kTransformRotationXStr, time,
                            rotationType & LynxTransformRotationX, rotationX, &previousRotationX,
                            &previousRotationXTime);
@@ -1410,6 +1466,9 @@ static void AppendRotationKeyframe(LynxKeyframeParsedData* parsedData, NSString*
     }
   }
 
+  if (useUIKit) {
+    parsedData.keyframeValues[kTransformRotationZStr] = rotations;
+  }
   parsedData.keyframeValues[kTransformStr] = transformValues;
   parsedData.keyframeTimes[kTransformStr] = transformTimes;
   for (NSArray<LynxTransformRaw*>* transformRaw in keyframes) {
@@ -1654,6 +1713,8 @@ static void AppendRotationKeyframe(LynxKeyframeParsedData* parsedData, NSString*
       [self applyUIKitAnimation];
     } else if (info.playState == LynxAnimationPlayStatePaused) {
       [self pause:info];
+    } else if (_platformPlayback.initialTranslation) {
+      [self applyUIKitAnimation];
     } else {
       [self scheduleUIKitAnimation];
     }

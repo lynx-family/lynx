@@ -4,12 +4,15 @@
 
 #include "core/renderer/dom/imperative_animation_metadata.h"
 
+#include <utility>
+
 namespace lynx {
 namespace tasm {
 
 void ImperativeAnimationMetadata::RecordStart(
     ImperativeAnimationSource source, const base::String& js_name,
-    const base::String& animation_name, bool use_uikit) {
+    const base::String& animation_name, bool use_uikit,
+    bool begin_from_current_state) {
   for (auto iter = records_.begin(); iter != records_.end();) {
     const bool same_identity =
         iter->source == source &&
@@ -25,7 +28,8 @@ void ImperativeAnimationMetadata::RecordStart(
       ++iter;
     }
   }
-  records_.emplace_back(Record{source, use_uikit, js_name, animation_name});
+  records_.emplace_back(Record{source, use_uikit, begin_from_current_state,
+                               js_name, animation_name});
 }
 
 void ImperativeAnimationMetadata::Cancel(ImperativeAnimationSource source,
@@ -53,6 +57,16 @@ bool ImperativeAnimationMetadata::HasAnimationName(
     if (record.animation_name == animation_name &&
         (!uikit_only || record.use_uikit)) {
       return true;
+    }
+  }
+  return false;
+}
+
+bool ImperativeAnimationMetadata::TakeUIKitBeginFromCurrentState(
+    const base::String& animation_name) {
+  for (auto& record : records_) {
+    if (record.animation_name == animation_name && record.use_uikit) {
+      return std::exchange(record.begin_from_current_state, false);
     }
   }
   return false;

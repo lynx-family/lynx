@@ -135,13 +135,13 @@
   if (currentGeneration != nil && generation == currentGeneration.unsignedIntValue) {
     return;
   }
-  if (animator == nil) {
+  if (animator == nil || (playback.useUIKit && ![animator hasUIKitAnimation])) {
     animator = [[LynxKeyframeAnimator alloc] initWithUI:_ui];
     animator.autoResumeAnimation = _autoResumeAnimation;
     _platformAnimators[key] = animator;
   }
   _platformGenerations[key] = @(generation);
-  if (!playback.useUIKit || !animator.platformPlayback.useUIKit) {
+  if (!playback.useUIKit || !animator.platformPlayback.useUIKit || playback.initialTranslation) {
     [_platformAnimationOrder removeObject:key];
     [_platformAnimationOrder addObject:key];
   }

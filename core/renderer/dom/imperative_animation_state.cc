@@ -219,6 +219,17 @@ CSSIDBitset ImperativeAnimationState::TakePendingCleanupProperties() {
   return cleanup_properties;
 }
 
+bool ImperativeAnimationState::HasAnimateV2Handle(
+    const base::String& js_name) const {
+  for (const auto& record : records_) {
+    if (record.source == ImperativeAnimationSource::kAnimateV2 &&
+        record.js_name == js_name) {
+      return true;
+    }
+  }
+  return false;
+}
+
 bool ImperativeAnimationState::HasAnimationName(
     const base::String& animation_name) const {
   for (const auto& record : records_) {
