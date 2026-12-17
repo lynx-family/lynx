@@ -5,10 +5,24 @@
 export class TemplateBundleOption {
   private contextPoolSize: number = 0;
   private enableContextAutoRefill: boolean = false;
+  private predecodeExternalStyleSheets: boolean = false;
 
   constructor(contextPoolSize: number, enableContextAutoRefill: boolean) {
     this.contextPoolSize = contextPoolSize;
     this.enableContextAutoRefill = enableContextAutoRefill;
+  }
+
+  /**
+   * Predecode external stylesheets when building the bundle. Defaults to false.
+   * Sheets with variable references can reuse the prepared result only when
+   * the consuming page enables inline CSS variables.
+   */
+  public setPredecodeExternalStyleSheets(enable: boolean): void {
+    this.predecodeExternalStyleSheets = enable;
+  }
+
+  public getPredecodeExternalStyleSheets(): boolean {
+    return this.predecodeExternalStyleSheets;
   }
 
   public getContextPoolSize(): number {

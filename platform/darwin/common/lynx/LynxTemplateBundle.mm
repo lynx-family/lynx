@@ -32,7 +32,8 @@
 - (void)decodeTemplate:(NSData*)tem
                    url:(NSString*)url
             debuggable:(BOOL)debuggable
-               skipCSS:(BOOL)skipCSS {
+               skipCSS:(BOOL)skipCSS
+       predecodeSheets:(BOOL)predecodeExternalStyleSheets {
   _url = url;
   if ([[LynxEnv sharedInstance] lynxDebugEnabled]) {
     _devtool_pool = [[LynxDevToolPool alloc] initWithURL:url debuggable:debuggable];
@@ -52,7 +53,8 @@
   auto source = ConvertNSBinary(tem);
   auto template_bundle = std::make_shared<lynx::tasm::LynxTemplateBundle>();
   std::string error = template_bundle->FromBinaryGreedy(
-      std::move(source), lynx::base::SafeStringConvert([url UTF8String]), skipCSS);
+      std::move(source), lynx::base::SafeStringConvert([url UTF8String]), skipCSS, std::nullopt,
+      predecodeExternalStyleSheets);
   if (error.empty()) {
     // decode success.
     template_bundle_ = std::move(template_bundle);
@@ -68,7 +70,7 @@
                                        url:(NSString*)url
                                 debuggable:(BOOL)debuggable {
   if (self = [super init]) {
-    [self decodeTemplate:tem url:url debuggable:debuggable skipCSS:NO];
+    [self decodeTemplate:tem url:url debuggable:debuggable skipCSS:NO predecodeSheets:NO];
     [self initWithOption:nil];
   }
   return self;
@@ -93,7 +95,11 @@
   BOOL debuggable = option ? [option debuggable] : NO;
   BOOL skipCSS = option ? [option skipCSS] : NO;
   if (self = [super init]) {
-    [self decodeTemplate:tem url:[option url] debuggable:debuggable skipCSS:skipCSS];
+    [self decodeTemplate:tem
+                     url:[option url]
+              debuggable:debuggable
+                 skipCSS:skipCSS
+         predecodeSheets:option.predecodeExternalStyleSheets];
     [self initWithOption:option];
   }
   return self;
@@ -111,7 +117,11 @@
   NSString* url = option ? [option url] : nil;
   BOOL debuggable = option ? [option debuggable] : NO;
   BOOL skipCSS = option ? [option skipCSS] : NO;
-  [self decodeTemplate:data url:url debuggable:debuggable skipCSS:skipCSS];
+  [self decodeTemplate:data
+                   url:url
+            debuggable:debuggable
+               skipCSS:skipCSS
+       predecodeSheets:option.predecodeExternalStyleSheets];
   [self initWithOption:option];
   return self;
 }
@@ -156,9 +166,9 @@
           _devtool_pool = [[LynxDevToolPool alloc] initWithURL:_url debuggable:option.debuggable];
         }
         auto bundle = std::make_shared<lynx::tasm::LynxTemplateBundle>();
-        auto error = bundle->FromBinaryGreedy(std::move(snapshot),
-                                              lynx::base::SafeStringConvert([_url UTF8String]),
-                                              option.skipCSS, std::nullopt, verification);
+        auto error = bundle->FromBinaryGreedy(
+            std::move(snapshot), lynx::base::SafeStringConvert([_url UTF8String]), option.skipCSS,
+            std::nullopt, verification, option.predecodeExternalStyleSheets);
         if (error.empty()) {
           template_bundle_ = std::move(bundle);
           [_devtool_pool

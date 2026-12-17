@@ -928,6 +928,15 @@ RENDERER_FUNCTION_CC(LoadStyleSheet) {
     RETURN_UNDEFINED();
   }
 
+  if (bundle->HasPreparedStyleSheets()) {
+    auto prepared = bundle->TakePreparedStyleSheet(
+        key, source_code, tasm->GetPageConfig()->GetEnableCSSInlineVariables());
+    if (prepared) {
+      RETURN(lepus::Value(
+          fml::MakeRefCounted<SharedCSSFragmentWrapper>(std::move(prepared))));
+    }
+  }
+
   // These fields are derived from page config at compile/decode time and are
   // not serialized into the template header. See
   // LynxBinaryConfigDecoder::UpdateCSSConfigs().

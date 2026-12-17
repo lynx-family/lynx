@@ -1232,6 +1232,7 @@ public class com::lynx::tasm::TemplateBundleOption::Builder :  {
   public Builder com.lynx.tasm.TemplateBundleOption.Builder.setContextPoolSize(int size);
   public Builder com.lynx.tasm.TemplateBundleOption.Builder.setEnableContextAutoRefill(boolean enable);
   public Builder com.lynx.tasm.TemplateBundleOption.Builder.setSkipCSS(boolean enable);
+  public Builder com.lynx.tasm.TemplateBundleOption.Builder.setPredecodeExternalStyleSheets(boolean enable);
   public Builder com.lynx.tasm.TemplateBundleOption.Builder.setUrl(String url);
   public Builder com.lynx.tasm.TemplateBundleOption.Builder.setDebuggable(boolean debuggable);
   public TemplateBundleOption com.lynx.tasm.TemplateBundleOption.Builder.build();
@@ -10803,6 +10804,7 @@ public class com::lynx::tasm::TemplateBundleOption :  {
   public boolean com.lynx.tasm.TemplateBundleOption.getEnableContextAutoRefill();
   public boolean com.lynx.tasm.TemplateBundleOption.getDebuggable();
   public boolean com.lynx.tasm.TemplateBundleOption.getSkipCSS();
+  public boolean com.lynx.tasm.TemplateBundleOption.getPredecodeExternalStyleSheets();
 }
 
 public class com::lynx::tasm::TemplateData :  {

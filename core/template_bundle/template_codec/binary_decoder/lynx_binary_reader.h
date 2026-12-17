@@ -41,6 +41,9 @@ class LynxBinaryReader : public LynxBinaryBaseTemplateReader {
   void SetStringList(const tasm::StringListVec& string_list) override;
 
   void SetSkipCSSDecode(bool enable) { skip_css_decode_ = enable; }
+  void SetPredecodeExternalStyleSheets(bool enable) {
+    predecode_external_style_sheets_ = enable;
+  }
 
  protected:
   LynxBinaryReader(std::unique_ptr<lepus::InputStream> stream)
@@ -97,6 +100,7 @@ class LynxBinaryReader : public LynxBinaryBaseTemplateReader {
 
   LynxTemplateBundle template_bundle_;
   bool skip_css_decode_{false};
+  bool predecode_external_style_sheets_{false};
 };
 }  // namespace tasm
 }  // namespace lynx

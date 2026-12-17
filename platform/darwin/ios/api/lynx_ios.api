@@ -3924,6 +3924,7 @@ public class LynxTemplateBundleOption : NSObject {
   public NSString* LynxTemplateBundleOption::url url;
   public BOOL LynxTemplateBundleOption::debuggable debuggable;
   public BOOL LynxTemplateBundleOption::skipCSS skipCSS;
+  public BOOL LynxTemplateBundleOption::predecodeExternalStyleSheets predecodeExternalStyleSheets;
 }
 
 public class LynxTemplateData : NSObject {

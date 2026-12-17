@@ -8,12 +8,14 @@
 
 #include "base/include/log/logging.h"
 #include "base/include/timer/time_utils.h"
+#include "base/include/value/byte_array.h"
 #include "core/renderer/simple_styling/style_object.h"
 #include "core/runtime/js/runtime_constant.h"
 #include "core/runtime/lepus/binary_input_stream.h"
 #include "core/runtime/lepusng/quick_context.h"
 #include "core/template_bundle/lynxml/lynxml_bundle_observer.h"
 #include "core/template_bundle/template_codec/binary_decoder/element_binary_reader.h"
+#include "core/template_bundle/template_codec/binary_decoder/lynx_binary_base_css_reader.h"
 #include "core/template_bundle/template_codec/binary_decoder/lynx_binary_lazy_reader_delegate.h"
 #include "core/template_bundle/template_codec/binary_decoder/lynx_binary_reader.h"
 #include "core/template_bundle/template_codec/binary_decoder/template_binary_reader.h"
@@ -52,16 +54,19 @@ std::string LynxTemplateBundle::FromBinary(
 
 std::string LynxTemplateBundle::FromBinaryGreedy(
     std::vector<uint8_t> binary, const std::string &template_url,
-    bool skip_css_decode, std::optional<bool> is_card) {
+    bool skip_css_decode, std::optional<bool> is_card,
+    bool predecode_external_style_sheets) {
   return FromBinaryGreedy(
       std::make_shared<const std::vector<uint8_t>>(std::move(binary)),
-      template_url, skip_css_decode, is_card);
+      template_url, skip_css_decode, is_card, {},
+      predecode_external_style_sheets);
 }
 
 std::string LynxTemplateBundle::FromBinaryGreedy(
     std::shared_ptr<const std::vector<uint8_t>> binary,
     const std::string &template_url, bool skip_css_decode,
-    std::optional<bool> is_card, const TemplateVerification &verification) {
+    std::optional<bool> is_card, const TemplateVerification &verification,
+    bool predecode_external_style_sheets) {
   if (binary == nullptr) {
     return "Cannot decode template from a null binary";
   }
@@ -84,12 +89,62 @@ std::string LynxTemplateBundle::FromBinaryGreedy(
     reader.SetIsCardType(*is_card);
   }
   reader.SetSkipCSSDecode(skip_css_decode);
+  reader.SetPredecodeExternalStyleSheets(predecode_external_style_sheets);
   if (!reader.Decode()) {
     return reader.error_message_;
   }
   *this = reader.GetTemplateBundle();
   url_ = template_url;
   return "";
+}
+
+void LynxTemplateBundle::PredecodeRuntimeStyleSheets(
+    const CompileOptions &options) {
+  size_t prepared = 0;
+  for (auto &entry : runtime_style_sheets_->sheets) {
+    auto &sheet = entry.second;
+    auto bytes = sheet.source.ByteArray();
+    if (!bytes.get() || !bytes->GetPtr() || !bytes->GetLength()) {
+      continue;
+    }
+    auto stream = std::make_unique<lepus::ByteArrayInputStream>(
+        bytes->GetPtr(), bytes->GetLength());
+    LynxBinaryBaseCSSReader reader(std::move(stream), options,
+                                   /*enable_inline_css_variable=*/true);
+    auto fragment = std::make_unique<SharedCSSFragment>();
+    if (reader.DecodeCSSFragment(fragment.get(), bytes->GetLength())) {
+      sheet.fragment = std::move(fragment);
+      sheet.requires_inline_variables = reader.HasInlineVariableReferences();
+      sheet.available = true;
+      ++prepared;
+    }
+  }
+  runtime_style_sheets_->remaining.store(prepared, std::memory_order_relaxed);
+}
+
+std::unique_ptr<SharedCSSFragment> LynxTemplateBundle::TakePreparedStyleSheet(
+    const std::string &key, const lepus::Value &source,
+    bool inline_variables) const {
+  if (!HasPreparedStyleSheets()) {
+    return nullptr;
+  }
+  auto &cache = *runtime_style_sheets_;
+  auto it = cache.sheets.find(key);
+  if (it == cache.sheets.end()) {
+    return nullptr;
+  }
+  auto &sheet = it->second;
+  if (sheet.requires_inline_variables && !inline_variables) {
+    return nullptr;
+  }
+  auto bytes = source.ByteArray();
+  if (!bytes.get() || bytes.get() != sheet.source.ByteArray().get() ||
+      !bytes->GetPtr() || !bytes->GetLength() ||
+      !sheet.available.exchange(false)) {
+    return nullptr;
+  }
+  cache.remaining.fetch_sub(1, std::memory_order_relaxed);
+  return std::move(sheet.fragment);
 }
 
 std::string LynxTemplateBundle::FromLynxML(const std::string &source,

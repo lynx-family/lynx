@@ -85,6 +85,11 @@ bool LynxBinaryReader::DidDecodeTemplate() {
   tb.dynamic_component_moulds_ = std::move(dynamic_component_moulds_);
   tb.dynamic_component_declarations_ =
       std::move(dynamic_component_declarations_);
+
+  // Page config has now populated the runtime CSS options.
+  if (predecode_external_style_sheets_ && tb.runtime_style_sheets_) {
+    tb.PredecodeRuntimeStyleSheets(compile_options_);
+  }
   return true;
 }
 
@@ -355,6 +360,15 @@ bool LynxBinaryReader::DecodeCustomSectionsByRoute(
       tb.context_bundle_->OnCustomSectionDecoded(key, content);
     }
     tb.AddCustomSection(key, content);
+    if (predecode_external_style_sheets_ && !skip_css_decode_ &&
+        encoding_type == CustomSectionEncodingType::CSS &&
+        content.IsByteArray()) {
+      if (!tb.runtime_style_sheets_) {
+        tb.runtime_style_sheets_ =
+            std::make_shared<LynxTemplateBundle::RuntimeStyleSheets>();
+      }
+      tb.runtime_style_sheets_->sheets[key].source = content;
+    }
   }
   return true;
 }

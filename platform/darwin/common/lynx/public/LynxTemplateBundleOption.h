@@ -45,4 +45,12 @@
  */
 @property(nonatomic, assign) BOOL skipCSS;
 
+/**
+ * Predecode external stylesheets when building the bundle. Defaults to NO.
+ * Sheets with variable references can reuse the prepared result only when
+ * the consuming page enables inline CSS variables.
+ * skipCSS takes precedence.
+ */
+@property(nonatomic, assign) BOOL predecodeExternalStyleSheets;
+
 @end

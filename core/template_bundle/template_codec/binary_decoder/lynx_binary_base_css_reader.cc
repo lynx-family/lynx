@@ -131,6 +131,7 @@ bool LynxBinaryBaseCSSReader::DecodeCSSRoute(CSSRoute& css_route) {
 bool LynxBinaryBaseCSSReader::DecodeCSSFragment(SharedCSSFragment* fragment,
                                                 size_t descriptor_end) {
   TRACE_EVENT(LYNX_TRACE_CATEGORY, BINARY_BASE_CSS_READER_DECODE_CSS_FRAGMENT);
+  has_inline_variable_references_ = false;
   // Id
   DECODE_COMPACT_U32(id);
   fragment->id_ = id;
@@ -797,13 +798,9 @@ bool LynxBinaryBaseCSSReader::DecodeCSSValue(
         result->SetDefaultValueMap(std::move(default_value_map));
       }
     }
-    if (enable_css_inline_variables_) {
-      //  Compatible to new VarReference with ex {{}}
-      //  referenced string.
-      //  When inline CSS variables are enabled, check if the value contains
-      //  {{}} format and create VarReference structures for proper variable
-      //  resolution
-      result->ToVarReference();
+    // Only a value converted to a variable reference depends on inline mode.
+    if (enable_css_inline_variables_ && result->ToVarReference()) {
+      has_inline_variable_references_ = true;
     }
   }
   return true;

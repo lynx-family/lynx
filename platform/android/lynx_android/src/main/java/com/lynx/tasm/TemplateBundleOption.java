@@ -11,14 +11,16 @@ public final class TemplateBundleOption {
   private int mContextPoolSize = 0;
   private boolean mEnableContextAutoRefill = false;
   private boolean mSkipCSS = false;
+  private boolean mPredecodeExternalStyleSheets = false;
   private final String mUrl;
   private boolean mDebuggable = false;
 
   private TemplateBundleOption(int contextPoolSize, boolean enableContextAutoRefill,
-      boolean skipCSS, String url, boolean debuggable) {
+      boolean skipCSS, boolean predecodeExternalStyleSheets, String url, boolean debuggable) {
     mContextPoolSize = contextPoolSize;
     mEnableContextAutoRefill = enableContextAutoRefill;
     mSkipCSS = skipCSS;
+    mPredecodeExternalStyleSheets = predecodeExternalStyleSheets;
     mUrl = url;
     mDebuggable = debuggable;
   }
@@ -43,12 +45,17 @@ public final class TemplateBundleOption {
     return mSkipCSS;
   }
 
+  public boolean getPredecodeExternalStyleSheets() {
+    return mPredecodeExternalStyleSheets;
+  }
+
   public static class Builder {
     private String mUrl;
     private int mContextPoolSize = 0;
     private boolean mEnableContextAutoRefill = false;
     private boolean mDebuggable = false;
     private boolean mSkipCSS = false;
+    private boolean mPredecodeExternalStyleSheets = false;
 
     /**
      * Pre-create a certain number of lepus contexts, which could speed up loadTemplateBundle.
@@ -84,6 +91,17 @@ public final class TemplateBundleOption {
     }
 
     /**
+     * Predecode external stylesheets when building the bundle. Defaults to false.
+     * Sheets with variable references can reuse the prepared result only when
+     * the consuming page enables inline CSS variables.
+     * setSkipCSS(true) takes precedence.
+     */
+    public Builder setPredecodeExternalStyleSheets(boolean enable) {
+      this.mPredecodeExternalStyleSheets = enable;
+      return this;
+    }
+
+    /**
      * Set the source-url of the loading template.
      * @param url sourceUrl;
      * @return Builder;
@@ -105,8 +123,8 @@ public final class TemplateBundleOption {
     }
 
     public TemplateBundleOption build() {
-      return new TemplateBundleOption(
-          mContextPoolSize, mEnableContextAutoRefill, mSkipCSS, mUrl, mDebuggable);
+      return new TemplateBundleOption(mContextPoolSize, mEnableContextAutoRefill, mSkipCSS,
+          mPredecodeExternalStyleSheets, mUrl, mDebuggable);
     }
   }
 }
