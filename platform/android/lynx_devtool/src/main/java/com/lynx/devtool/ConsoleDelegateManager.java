@@ -10,12 +10,16 @@ import java.util.HashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
 public class ConsoleDelegateManager {
-  private LynxInspectorConsoleDelegate mConsoleDelegate = null;
+  private volatile LynxInspectorConsoleDelegate mConsoleDelegate;
   private HashMap<Integer, Callback> mConsoleObjectCallback = null;
   private static AtomicInteger nextCallbackId = new AtomicInteger(0);
 
   public void setLynxInspectorConsoleDelegate(
       Object delegate, DevToolPlatformAndroidDelegate platform, long facadePtr) {
+    if (delegate == null) {
+      mConsoleDelegate = null;
+      return;
+    }
     if (delegate instanceof LynxInspectorConsoleDelegate) {
       mConsoleDelegate = (LynxInspectorConsoleDelegate) delegate;
       if (platform != null && facadePtr != 0) {
@@ -37,8 +41,10 @@ public class ConsoleDelegateManager {
   }
 
   public void onConsoleMessage(String msg) {
-    if (mConsoleDelegate != null) {
-      mConsoleDelegate.onConsoleMessage(msg);
+    // Keep a strong reference for this callback even if another thread clears mConsoleDelegate.
+    LynxInspectorConsoleDelegate delegate = mConsoleDelegate;
+    if (delegate != null) {
+      delegate.onConsoleMessage(msg);
     }
   }
 

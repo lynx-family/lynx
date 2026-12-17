@@ -10,6 +10,7 @@ import android.app.Application;
 import android.content.Context;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
+import com.lynx.devtoolwrapper.LynxInspectorConsoleDelegate;
 import com.lynx.react.bridge.Callback;
 import com.lynx.tasm.LynxEnv;
 import com.lynx.tasm.LynxView;
@@ -43,6 +44,28 @@ public class ConsoleDelegateManagerTest {
     mPlatformDelegate = new DevToolPlatformAndroidDelegate(mock(LynxView.class));
     mPlatformDelegate.attachLynxUIOwner(mock(LynxUIOwner.class));
     mPlatformDelegate.setLynxInspectorConsoleDelegate(delegate);
+  }
+
+  @Test
+  public void nullRemovesListenerAndAllowsRegistrationAgain() {
+    mPlatformDelegate.onConsoleMessage("before");
+    assertEquals("before", mMessage);
+
+    mPlatformDelegate.setLynxInspectorConsoleDelegate(null);
+    mPlatformDelegate.onConsoleMessage("ignored");
+    assertEquals("before", mMessage);
+
+    LynxInspectorConsoleDelegate second = msg -> mMessage = "second " + msg;
+    mPlatformDelegate.setLynxInspectorConsoleDelegate(second);
+    mPlatformDelegate.onConsoleMessage("after");
+    assertEquals("second after", mMessage);
+  }
+
+  @Test
+  public void invalidDelegateDoesNotReplaceListener() {
+    mPlatformDelegate.setLynxInspectorConsoleDelegate(new Object());
+    mPlatformDelegate.onConsoleMessage("retained");
+    assertEquals("retained", mMessage);
   }
 
   @Test

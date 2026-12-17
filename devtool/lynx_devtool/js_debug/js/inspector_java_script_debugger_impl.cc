@@ -98,6 +98,12 @@ void InspectorJavaScriptDebuggerImpl::OnInspectorInited(
     delegate_->SetStopAtEntry(DevToolConfig::ShouldStopAtEntry(false),
                               view_id_);
   }
+
+  if (console_flush_pending_) {
+    console_flush_pending_ = false;
+    lock.unlock();
+    delegate_->FlushConsoleMessages(view_id_);
+  }
 }
 
 void InspectorJavaScriptDebuggerImpl::OnRuntimeDestroyed(int64_t runtime_id) {
@@ -136,16 +142,17 @@ void InspectorJavaScriptDebuggerImpl::DispatchMessage(
 }
 
 void InspectorJavaScriptDebuggerImpl::FlushConsoleMessages() {
-  std::unique_lock<std::mutex> lock(mutex_);
-  if (delegate_ != nullptr) {
-    RunOnTargetThread([delegate = delegate_, view_id = view_id_]() {
-      delegate->FlushConsoleMessages(view_id);
-    });
-  } else {
-    auto ref = std::static_pointer_cast<InspectorJavaScriptDebuggerImpl>(
-        shared_from_this());
-    RunOnTargetThread([ref]() { ref->FlushConsoleMessages(); }, false);
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (delegate_ == nullptr) {
+      console_flush_pending_ = true;
+      return;
+    }
   }
+
+  RunOnTargetThread([delegate = delegate_, view_id = view_id_]() {
+    delegate->FlushConsoleMessages(view_id);
+  });
 }
 
 void InspectorJavaScriptDebuggerImpl::GetConsoleObject(
