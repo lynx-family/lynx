@@ -2888,57 +2888,32 @@ void CSSStringParser::ClampColorAndStopListAtBack(
   }
 }
 
-static uint8_t ClampColorValue(double x) {
-  return static_cast<uint8_t>(round(x < 0.0 ? 0.0 : (x > 255.0 ? 255.0 : x)));
+static uint8_t ClampColorValue(float x) {
+  return static_cast<uint8_t>(round(x < 0 ? 0 : (x > 255 ? 255 : x)));
 }
 
 uint32_t CSSStringParser::LerpColor(uint32_t start_color, uint32_t end_color,
                                     float start_pos, float end_pos,
                                     float current_pos) {
-  double weight = static_cast<double>(current_pos - start_pos) /
-                  static_cast<double>(end_pos - start_pos);
+  float weight = (current_pos - start_pos) / (end_pos - start_pos);
 
   int a1 = (start_color >> 24) & 0xFF;
-  int r1 = (start_color >> 16) & 0xFF;
-  int g1 = (start_color >> 8) & 0xFF;
-  int b1 = (start_color) & 0xFF;
+  int b1 = (start_color >> 16) & 0xFF;
+  int c1 = (start_color >> 8) & 0xFF;
+  int d1 = (start_color) & 0xFF;
 
   int a2 = (end_color >> 24) & 0xFF;
-  int r2 = (end_color >> 16) & 0xFF;
-  int g2 = (end_color >> 8) & 0xFF;
-  int b2 = (end_color) & 0xFF;
+  int b2 = (end_color >> 16) & 0xFF;
+  int c2 = (end_color >> 8) & 0xFF;
+  int d2 = (end_color) & 0xFF;
 
-  if (a1 == a2) {
-    if (a1 == 0) {
-      return 0;
-    }
-    uint8_t r = ClampColorValue(r1 + (r2 - r1) * weight);
-    uint8_t g = ClampColorValue(g1 + (g2 - g1) * weight);
-    uint8_t b = ClampColorValue(b1 + (b2 - b1) * weight);
-    return (static_cast<uint32_t>(a1) << 24) |
-           (static_cast<uint32_t>(r) << 16) | (static_cast<uint32_t>(g) << 8) |
-           static_cast<uint32_t>(b);
-  }
+  uint8_t a = ClampColorValue(a1 + (a2 - a1) * weight);
+  uint8_t b = ClampColorValue(b1 + (b2 - b1) * weight);
+  uint8_t c = ClampColorValue(c1 + (c2 - c1) * weight);
+  uint8_t d = ClampColorValue(d1 + (d2 - d1) * weight);
 
-  // W3C CSS Images 3 / CSS Color 4: interpolate in premultiplied sRGBA space.
-  // Use 0..255 alpha weights directly in double precision so the 1/255 factor
-  // cancels out without introducing float rounding drift.
-  double w1 = a1 * (1.0 - weight);
-  double w2 = a2 * weight;
-  double a = w1 + w2;
-
-  uint8_t out_a = ClampColorValue(a);
-  if (out_a == 0 || a <= 0.0) {
-    return 0;
-  }
-
-  uint8_t r = ClampColorValue((r1 * w1 + r2 * w2) / a);
-  uint8_t g = ClampColorValue((g1 * w1 + g2 * w2) / a);
-  uint8_t b = ClampColorValue((b1 * w1 + b2 * w2) / a);
-
-  return (static_cast<uint32_t>(out_a) << 24) |
-         (static_cast<uint32_t>(r) << 16) | (static_cast<uint32_t>(g) << 8) |
-         static_cast<uint32_t>(b);
+  return ((a << 24) & 0xffffffff) | ((b << 16) & 0xffffffff) |
+         ((c << 8) & 0xffffffff) | (d & 0xffffffff);
 }
 
 bool CSSStringParser::BasicShapeCircle() {

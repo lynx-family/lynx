@@ -9,8 +9,6 @@
 #import <Lynx/LynxGradientUtils.h>
 #import <UIKit/UIKit.h>
 
-#include "core/renderer/css/css_utils.h"
-
 #pragma mark LynxGradient
 
 @implementation LynxGradient {
@@ -20,66 +18,9 @@
   self = [super init];
   if (self) {
     NSUInteger count = [colors count];
-    BOOL hasPositions = (count > 0 && [stops count] == count);
-    BOOL hasTransparentStop = NO;
-    if (count >= 2) {
-      for (NSNumber* color in colors) {
-        if (([color unsignedIntValue] >> 24) == 0) {
-          hasTransparentStop = YES;
-          break;
-        }
-      }
-    }
-
-    if (hasTransparentStop) {
-      enum { kStackStopCapacity = 16 };
-      uint32_t stackColors[kStackStopCapacity * 3];
-      float stackPositions[kStackStopCapacity * 3];
-      void* heapBuf = count > kStackStopCapacity
-                          ? malloc(count * 3 * (sizeof(uint32_t) + sizeof(float)))
-                          : NULL;
-      uint32_t* rawColors = heapBuf ? (uint32_t*)heapBuf : stackColors;
-      uint32_t* outColors = rawColors + count;
-      float* posBuf = heapBuf ? (float*)(rawColors + count * 3) : stackPositions;
-      float* rawPositions = hasPositions ? posBuf : NULL;
-      float* outPositions = posBuf + count;
-
-      for (NSUInteger i = 0; i < count; i++) {
-        rawColors[i] = [colors[i] unsignedIntValue];
-        if (rawPositions) {
-          rawPositions[i] = [LynxConverter toCGFloat:stops[i]] / 100.0;
-        }
-      }
-
-      bool outHasPositions = false;
-      size_t outCount = LynxNormalizeGradientTransparentStops(
-          rawColors, rawPositions, count, outColors, outPositions, &outHasPositions);
-      if (outCount > 0) {
-        self.colors = [NSMutableArray arrayWithCapacity:outCount];
-        if (outHasPositions) {
-          self.positionCount = outCount;
-          self.positions = malloc(outCount * sizeof(CGFloat));
-        } else {
-          self.positionCount = 0;
-          self.positions = nil;
-        }
-        for (size_t i = 0; i < outCount; i++) {
-          [self.colors addObject:[LynxConverter toUIColor:@(outColors[i])]];
-          if (self.positions) {
-            self.positions[i] = outPositions[i];
-          }
-        }
-      }
-
-      free(heapBuf);
-      if (outCount > 0) {
-        return self;
-      }
-    }
-
     self.positionCount = [stops count];
     self.colors = [NSMutableArray array];
-    if (hasPositions) {
+    if (self.positionCount == count) {
       self.positions = malloc(count * sizeof(CGFloat));
     } else {
       self.positions = nil;

@@ -9,9 +9,7 @@
 #include <native_drawing/drawing_matrix.h>
 #include <native_drawing/drawing_point.h>
 
-#include "base/include/vector.h"
 #include "core/base/harmony/harmony_function_loader.h"
-#include "core/renderer/css/css_utils.h"
 
 namespace lynx {
 namespace tasm {
@@ -37,32 +35,10 @@ void* ShaderEffect::SweepGradientWithLocalMatrixHandle() {
   return handle;
 }
 
-namespace {
-
-void ResolveNormalizedGradientStops(const uint32_t*& colors, const float*& pos,
-                                    uint32_t& size,
-                                    base::Vector<uint32_t>& normalized_colors,
-                                    base::Vector<float>& normalized_pos) {
-  if (NormalizeGradientTransparentStops(colors, pos, size, normalized_colors,
-                                        normalized_pos)) {
-    colors = normalized_colors.data();
-    if (!normalized_pos.empty()) {
-      pos = normalized_pos.data();
-    }
-    size = static_cast<uint32_t>(normalized_colors.size());
-  }
-}
-
-}  // namespace
-
 fml::RefPtr<ShaderEffect> ShaderEffect::CreateLinearGradientEffect(
     float start_x, float start_y, float end_x, float end_y,
     const uint32_t* colors, const float* pos, uint32_t size,
     OH_Drawing_TileMode mode) {
-  base::InlineVector<uint32_t, 16> normalized_colors;
-  base::InlineVector<float, 16> normalized_pos;
-  ResolveNormalizedGradientStops(colors, pos, size, normalized_colors,
-                                 normalized_pos);
   auto effect = fml::MakeRefCounted<ShaderEffect>();
   effect->start_point_ = OH_Drawing_PointCreate(start_x, start_y);
   effect->end_point_ = OH_Drawing_PointCreate(end_x, end_y);
@@ -75,10 +51,6 @@ fml::RefPtr<ShaderEffect> ShaderEffect::CreateRadialGradientEffect(
     float center_x, float center_y, float radius, const uint32_t* colors,
     const float* pos, uint32_t size, OH_Drawing_TileMode mode,
     OH_Drawing_Matrix* gradient_transform) {
-  base::InlineVector<uint32_t, 16> normalized_colors;
-  base::InlineVector<float, 16> normalized_pos;
-  ResolveNormalizedGradientStops(colors, pos, size, normalized_colors,
-                                 normalized_pos);
   auto effect = fml::MakeRefCounted<ShaderEffect>();
   effect->gradient_transform_ = gradient_transform;
   OH_Drawing_Point2D center{center_x, center_y};
@@ -91,10 +63,6 @@ fml::RefPtr<ShaderEffect> ShaderEffect::CreateRadialGradientEffect(
 fml::RefPtr<ShaderEffect> ShaderEffect::CreateConicGradientEffect(
     float center_x, float center_y, const uint32_t* colors, const float* pos,
     uint32_t size, OH_Drawing_TileMode mode, OH_Drawing_Matrix* matrix) {
-  base::InlineVector<uint32_t, 16> normalized_colors;
-  base::InlineVector<float, 16> normalized_pos;
-  ResolveNormalizedGradientStops(colors, pos, size, normalized_colors,
-                                 normalized_pos);
   auto effect = fml::MakeRefCounted<ShaderEffect>();
   effect->start_point_ = OH_Drawing_PointCreate(center_x, center_y);
   effect->gradient_transform_ = matrix;

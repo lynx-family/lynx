@@ -5,37 +5,13 @@
 #ifndef CORE_RENDERER_CSS_CSS_UTILS_H_
 #define CORE_RENDERER_CSS_CSS_UTILS_H_
 
-#include <stdbool.h>
-#include <stddef.h>
-#include <stdint.h>
-
-#ifdef __cplusplus
 #include <string>
 #include <utility>
 
 #include "base/include/closure.h"
-#include "base/include/vector.h"
 #include "core/base/lynx_export.h"
 #include "core/renderer/starlight/style/css_type.h"
 #include "core/renderer/utils/base/base_def.h"
-
-extern "C" {
-#endif
-
-// Normalizes zero-alpha gradient stops (such as `transparent` = rgba(0,0,0,0))
-// so straight-alpha gradient renderers match W3C premultiplied sRGBA
-// interpolation. `out_colors` and `out_positions` (when non-null) must each
-// have capacity for at least `count * 2` elements. Returns the number of
-// normalized stops written (> 0) if normalization was applied, or 0 if no
-// changes are needed.
-size_t LynxNormalizeGradientTransparentStops(const uint32_t* colors,
-                                             const float* positions,
-                                             size_t count, uint32_t* out_colors,
-                                             float* out_positions,
-                                             bool* out_has_positions);
-
-#ifdef __cplusplus
-}  // extern "C"
 
 namespace lynx {
 namespace tasm {
@@ -80,16 +56,6 @@ std::pair<float, float> GetRadialGradientRadius(
     RadialGradientShapeType shape, RadialGradientSizeType shape_size, float cx,
     float cy, float sx, float sy);
 
-// Normalizes zero-alpha gradient stops (such as `transparent` = rgba(0,0,0,0))
-// so straight-alpha gradient renderers match W3C premultiplied sRGBA
-// interpolation. Returns true if `out_colors` (and optionally `out_positions`)
-// should be used instead of the original arrays; returns false if no changes
-// are needed.
-bool NormalizeGradientTransparentStops(const uint32_t* colors,
-                                       const float* positions, size_t count,
-                                       base::Vector<uint32_t>& out_colors,
-                                       base::Vector<float>& out_positions);
-
 LYNX_EXPORT_FOR_DEVTOOL bool ParseStyleDeclarationList(
     const char* content, uint32_t content_length,
     DeclarationListConsumeFunction consume_func);
@@ -98,6 +64,5 @@ ClassList SplitClasses(const char* content, size_t length);
 
 }  // namespace tasm
 }  // namespace lynx
-#endif  // __cplusplus
 
 #endif  // CORE_RENDERER_CSS_CSS_UTILS_H_
