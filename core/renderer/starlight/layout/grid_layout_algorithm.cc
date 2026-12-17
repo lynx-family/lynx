@@ -17,6 +17,27 @@ namespace lynx {
 namespace starlight {
 using namespace logic_direction_utils;  // NOLINT
 
+namespace {
+Position InlinePosition(const LayoutComputedStyle& grid,
+                        const LayoutComputedStyle& item) {
+  auto justify = item.GetJustifySelfType();
+  if (justify == JustifyType::kAuto) {
+    justify = grid.GetJustifyItemsType();
+  }
+  if (justify == JustifyType::kCenter) return Position::kCenter;
+  if (justify == JustifyType::kEnd) return Position::kEnd;
+  return Position::kStart;
+}
+
+// A missing grid line on an out-of-flow item behaves as auto. It does not
+// create an implicit track.
+float PositionedLineOffset(const std::vector<float>& offsets, int32_t line) {
+  return line < 0 || line > static_cast<int32_t>(offsets.size()) - 2
+             ? 0.f
+             : offsets[line];
+}
+}  // namespace
+
 GridLayoutAlgorithm::GridLayoutAlgorithm(LayoutObject* container)
     : LayoutAlgorithm(container) {}
 
@@ -109,32 +130,14 @@ void GridLayoutAlgorithm::AlignInFlowItems() {
 }
 
 float GridLayoutAlgorithm::InlineAxisAlignment(const GridItemInfo& item_info) {
-  const LayoutComputedStyle* item_style = item_info.Item()->GetCSSStyle();
-  JustifyType justify_type = item_style->GetJustifySelfType();
-  if (justify_type == JustifyType::kAuto) {
-    justify_type = container_style_->GetJustifyItemsType();
-  }
-
   const float available_space =
       item_info.ContainingBlock()[InlineAxis()].Size() -
       GetMarginBoundDimensionSize(item_info.Item(), InlineAxis());
-  float item_offset_inline = 0.f;
-  switch (justify_type) {
-    case JustifyType::kAuto:
-    case JustifyType::kStretch:
-    case JustifyType::kStart:
-      break;
-    case JustifyType::kCenter: {
-      item_offset_inline = available_space / 2;
-      break;
-    }
-    case JustifyType::kEnd: {
-      item_offset_inline = available_space;
-      break;
-    }
-  }
-
-  return item_offset_inline;
+  const auto position =
+      InlinePosition(*container_style_, *item_info.Item()->GetCSSStyle());
+  if (position == Position::kCenter) return available_space / 2;
+  if (position == Position::kEnd) return available_space;
+  return 0.f;
 }
 
 float GridLayoutAlgorithm::BlockAxisAlignment(const GridItemInfo& item_info) {
@@ -187,105 +190,145 @@ void GridLayoutAlgorithm::MeasureAbsoluteAndFixed() {
     containing_block[BlockAxis()] = OneSideConstraint::Definite(
         CalcContainingBlock(BlockAxis(), item_info.StartLine(BlockAxis()),
                             item_info.EndLine(BlockAxis())));
-    item->GetBoxInfo()->ResolveBoxInfoForAbsoluteAndFixed(
-        containing_block, *item, item->GetLayoutConfigs());
     item_info.SetContainingBlock(InlineAxis(), containing_block[InlineAxis()]);
     item_info.SetContainingBlock(BlockAxis(), containing_block[BlockAxis()]);
-    const Constraints& item_size_mode =
-        position_utils::GetAbsoluteOrFixedItemSizeAndMode(item, container_,
-                                                          containing_block);
-    item->UpdateMeasure(item_size_mode, true);
+    if (DeferFixedMeasurement(item)) continue;
+    const float offset = PositionedLineOffset(
+        GridLineOffsetFromContainerPaddingBound(InlineAxis()),
+        item_info.StartLine(InlineAxis()));
+    const float area_left = HorizontalFront() == kRight
+                                ? container_->GetPaddingBoundWidth() - offset -
+                                      containing_block[kHorizontal].Size()
+                                : offset;
+    MeasureAbsoluteOrFixedItem(item, containing_block, area_left);
   }
 }
 
 // Special Handling for Absolute and Fixed in Grid
-void GridLayoutAlgorithm::AlignAbsoluteAndFixedItems() {
-  for (const GridItemInfo& item_info : grid_absolutely_positioned_item_infos_) {
-    LayoutObject* const item = item_info.Item();
-    // If a grid-placement property refers to a non-existent line either by
-    // explicitly specifying such a line or by spanning outside of the existing
-    // implicit grid, it is instead treated as specifying auto (instead of
-    // creating new implicit grid lines).
-    float offset_inline =
-        (item_info.StartLine(InlineAxis()) >
-         static_cast<int32_t>(
-             GridLineOffsetFromContainerPaddingBound(InlineAxis()).size()) -
-             2)
-            ? 0.f
-            : GridLineOffsetFromContainerPaddingBound(
-                  InlineAxis())[item_info.StartLine(InlineAxis())];
-    float offset_block =
-        (item_info.StartLine(BlockAxis()) >
-         static_cast<int32_t>(
-             GridLineOffsetFromContainerPaddingBound(BlockAxis()).size()) -
-             2)
-            ? 0.f
-            : GridLineOffsetFromContainerPaddingBound(
-                  BlockAxis())[item_info.StartLine(BlockAxis())];
+void GridLayoutAlgorithm::AlignAbsoluteAndFixedItem(size_t index) {
+  const auto& item_info = grid_absolutely_positioned_item_infos_[index];
+  LayoutObject* const item = item_info.Item();
+  if (item->GetShouldDisplayNone() ||
+      (container_->GetSLAlignmentFunc() && item->IsFixed())) {
+    return;
+  }
+  // CSS Grid §9.2: only direct children use this grid's static position.
+  // An intervening layout parent or callback supplies both-auto axes.
+  const bool use_grid_static_position = !container_->GetSLAlignmentFunc() &&
+                                        !container_->IsAbsoluteDescendant(item);
+  float offset_inline = PositionedLineOffset(
+      GridLineOffsetFromContainerPaddingBound(InlineAxis()),
+      item_info.StartLine(InlineAxis()));
+  float offset_block =
+      PositionedLineOffset(GridLineOffsetFromContainerPaddingBound(BlockAxis()),
+                           item_info.StartLine(BlockAxis()));
 
-    const float inline_padding_size =
-        logic_direction_utils::GetPaddingBoundDimensionSize(container_,
-                                                            kHorizontal);
-    const float block_padding_size =
-        logic_direction_utils::GetPaddingBoundDimensionSize(container_,
-                                                            kVertical);
-    const LayoutComputedStyle* item_style = item->GetCSSStyle();
-    const auto left_offset = NLengthToLayoutUnit(
-        item_style->GetLeft(),
-        item_info.ContainingBlock()[kHorizontal].ToPercentBase());
-    const auto right_offset = NLengthToLayoutUnit(
-        item_style->GetRight(),
-        item_info.ContainingBlock()[kHorizontal].ToPercentBase());
-    const auto top_offset = NLengthToLayoutUnit(
-        item_style->GetTop(),
-        item_info.ContainingBlock()[kVertical].ToPercentBase());
-    const auto bottom_offset = NLengthToLayoutUnit(
-        item_style->GetBottom(),
-        item_info.ContainingBlock()[kVertical].ToPercentBase());
+  const float inline_padding_size =
+      logic_direction_utils::GetPaddingBoundDimensionSize(container_,
+                                                          kHorizontal);
+  const float block_padding_size =
+      logic_direction_utils::GetPaddingBoundDimensionSize(container_,
+                                                          kVertical);
+  const LayoutComputedStyle* item_style = item->GetCSSStyle();
+  const auto left_offset = NLengthToLayoutUnit(
+      item_style->GetLeft(),
+      item_info.ContainingBlock()[kHorizontal].ToPercentBase());
+  const auto right_offset = NLengthToLayoutUnit(
+      item_style->GetRight(),
+      item_info.ContainingBlock()[kHorizontal].ToPercentBase());
+  const auto top_offset = NLengthToLayoutUnit(
+      item_style->GetTop(),
+      item_info.ContainingBlock()[kVertical].ToPercentBase());
+  const auto bottom_offset = NLengthToLayoutUnit(
+      item_style->GetBottom(),
+      item_info.ContainingBlock()[kVertical].ToPercentBase());
 
-    // Handle the logic of grid absolute items concerning rtl in advance.
-    if (HorizontalFront() == kRight) {
-      offset_inline = inline_padding_size - offset_inline;
-      if (left_offset.IsIndefinite() && right_offset.IsIndefinite()) {
-        offset_inline -= item->GetMarginBoundWidth();
-      } else {
-        offset_inline -= item_info.ContainingBlock()[kHorizontal].Size();
-      }
+  if (DeferFixedMeasurement(item)) {
+    const float left = HorizontalFront() == kRight
+                           ? inline_padding_size - offset_inline -
+                                 item_info.ContainingBlock()[kHorizontal].Size()
+                           : offset_inline;
+    MeasureAbsoluteOrFixedItem(item, item_info.ContainingBlock(), left);
+  }
+
+  // Handle the logic of grid absolute items concerning rtl in advance.
+  if (HorizontalFront() == kRight) {
+    offset_inline = inline_padding_size - offset_inline;
+    if (left_offset.IsIndefinite() && right_offset.IsIndefinite()) {
+      offset_inline -= item->GetMarginBoundWidth();
+    } else {
+      offset_inline -= item_info.ContainingBlock()[kHorizontal].Size();
     }
+  }
 
-    // Handle left/right additionally.
-    if (left_offset.IsIndefinite()) {
-      if (right_offset.IsIndefinite()) {
-        // if not setting left/right, consider justify-items/self.
-        offset_inline +=
-            (HorizontalFront() == kRight ? -InlineAxisAlignment(item_info)
-                                         : InlineAxisAlignment(item_info));
-      } else {
-        offset_inline = inline_padding_size - offset_inline -
-                        item_info.ContainingBlock()[kHorizontal].Size();
-      }
+  // Handle left/right additionally.
+  if (left_offset.IsIndefinite()) {
+    if (right_offset.IsDefinite()) {
+      offset_inline = inline_padding_size - offset_inline -
+                      item_info.ContainingBlock()[kHorizontal].Size();
+    } else if (use_grid_static_position) {
+      offset_inline +=
+          (HorizontalFront() == kRight ? -InlineAxisAlignment(item_info)
+                                       : InlineAxisAlignment(item_info));
     }
+  }
 
-    // Handle top/bottom additionally.
-    if (top_offset.IsIndefinite()) {
-      if (bottom_offset.IsIndefinite()) {
-        // if not setting top/bottom, consider align-items/self.
-        offset_block += BlockAxisAlignment(item_info);
-      } else {
-        offset_block = block_padding_size - offset_block -
-                       item_info.ContainingBlock()[kVertical].Size();
-      }
+  // Handle top/bottom additionally.
+  if (top_offset.IsIndefinite()) {
+    if (bottom_offset.IsDefinite()) {
+      offset_block = block_padding_size - offset_block -
+                     item_info.ContainingBlock()[kVertical].Size();
+    } else if (use_grid_static_position) {
+      offset_block += BlockAxisAlignment(item_info);
     }
+  }
 
-    position_utils::CalcStartOffset(
-        item, BoundType::kPadding,
-        BoxPositions{Position::kStart, Position::kStart},
+  const BoxPositions position{Position::kStart, Position::kStart};
+  if (use_grid_static_position || left_offset.IsDefinite() ||
+      right_offset.IsDefinite()) {
+    position_utils::ResolveAndSetStartOffsetForAbsoluteAndFixed(
+        item, container_, BoundType::kPadding, position,
         item_info.ContainingBlock(), kHorizontal, kLeft, offset_inline);
-
-    position_utils::CalcStartOffset(
-        item, BoundType::kPadding,
-        BoxPositions{Position::kStart, Position::kStart},
+  }
+  if (use_grid_static_position || top_offset.IsDefinite() ||
+      bottom_offset.IsDefinite()) {
+    position_utils::ResolveAndSetStartOffsetForAbsoluteAndFixed(
+        item, container_, BoundType::kPadding, position,
         item_info.ContainingBlock(), kVertical, kTop, offset_block);
+  }
+}
+
+void GridLayoutAlgorithm::AlignStaticPositionItem(
+    const StaticPositionItem& entry) {
+  auto* item = entry.item;
+  MeasureAtStaticPosition(
+      entry, BoundType::kContent,
+      InlinePosition(*container_style_, *item->GetCSSStyle()));
+  // This grid container does not establish the item's containing block.
+  // CSS Grid 1, Section 9.2 describes the child's static position (excerpt):
+  // "as if it were the sole grid item in a grid area whose edges coincide
+  // with the content edges of the grid container."
+  GridItemInfo item_info(item);
+  item_info.SetContainingBlock(InlineAxis(),
+                               container_constraints_[InlineAxis()]);
+  item_info.SetContainingBlock(BlockAxis(),
+                               container_constraints_[BlockAxis()]);
+  const auto* style = item->GetCSSStyle();
+  // InlineAxisAlignment() and BlockAxisAlignment() already account for
+  // justify-self and align-self, so use kStart to avoid applying alignment
+  // twice.
+  const BoxPositions position{Position::kStart, Position::kStart};
+  if (style->GetLeft().IsAuto() && style->GetRight().IsAuto()) {
+    const float offset_inline = InlineAxisAlignment(item_info);
+    position_utils::ResolveAndSetStartOffsetForAbsoluteAndFixed(
+        item, container_, BoundType::kContent, position, container_constraints_,
+        kHorizontal, HorizontalFront(), offset_inline);
+  }
+  if (style->GetTop().IsAuto() && style->GetBottom().IsAuto()) {
+    const float offset_block = BlockAxisAlignment(item_info);
+    position_utils::ResolveAndSetStartOffsetForAbsoluteAndFixed(
+        item, container_, BoundType::kContent, position, container_constraints_,
+        kVertical, VerticalFront(), offset_block);
   }
 }
 
@@ -442,6 +485,8 @@ void GridLayoutAlgorithm::PrePlaceCssGridItems() {
   for (const auto& absolute_or_fixed_item : absolute_or_fixed_items_) {
     GridItemInfo item_info(absolute_or_fixed_item);
 
+    // CSS Grid §9.1: placement applies whenever this grid establishes the
+    // containing block, including across static ancestors.
     item_info.InitSpanInfo(kVertical, explicit_row_end, row_offset_, true);
     item_info.InitSpanInfo(kHorizontal, explicit_column_end, column_offset_,
                            true);

@@ -1552,6 +1552,22 @@ absoluteInContentBound:
     - Android
     - HarmonyOS
     - iOS
+enableWebPositioning:
+  description: Enables Web positioning and paint order in the fragment renderer. The initial position is static. Absolute and fixed boxes use their CSS containing blocks and paint in the enclosing stacking context. When disabled, the initial position is relative and fixed boxes paint at the page.
+  defaultValue: 'false'
+  valueType: bool
+  bindMemberTo: layout_configs_.enable_web_positioning_
+  codeGen:
+    - SETTER
+    - GETTER
+    - DECODE
+  readNative: true
+  author: renzhongyue
+  since: '4.5'
+  supportPlatform:
+    - Android
+    - HarmonyOS
+    - iOS
 enableFixedNew:
   description: Controls the newer fixed-position layout path. When enabled, fixed nodes participate in the new fixed layout and container insertion logic; when disabled, fixed elements keep the legacy positioning behavior unless unified fixed behavior is enabled.
   defaultValue: 'false'

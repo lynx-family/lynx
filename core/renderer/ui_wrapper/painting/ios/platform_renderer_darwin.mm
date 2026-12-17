@@ -36,6 +36,22 @@ void ApplyNativeInteractionEnabled(UIView* view, NSDictionary* props) {
   }
 }
 
+// UIKit can fade the first scroll view under a navigation bar, independently
+// of the page's own clips and stacking contexts.
+void DisableScrollEdgeEffects(UIView* view) {
+#if defined(__IPHONE_26_0) && __IPHONE_OS_VERSION_MAX_ALLOWED >= __IPHONE_26_0
+  if (@available(iOS 26.0, *)) {
+    if ([view isKindOfClass:UIScrollView.class]) {
+      UIScrollView* scroll = (UIScrollView*)view;
+      scroll.topEdgeEffect.hidden = YES;
+      scroll.bottomEdgeEffect.hidden = YES;
+      scroll.leftEdgeEffect.hidden = YES;
+      scroll.rightEdgeEffect.hidden = YES;
+    }
+  }
+#endif
+}
+
 UIEdgeInsets UIEdgeInsetsFromLayoutMetrics(const float* metrics) {
   if (metrics == nullptr) {
     return UIEdgeInsetsZero;
@@ -110,11 +126,9 @@ PlatformRendererDarwin::PlatformRendererDarwin(PlatformRendererContextDarwin* co
                                                const base::String& tag_name,
                                                const fml::RefPtr<PropBundle>& init_data,
                                                const PlatformRendererInitConfig& init_config)
-    : PlatformRendererImpl(id, type, tag_name),
+    : PlatformRendererImpl(id, type, tag_name, init_config),
       context_(context),
       ui_owner_(context != nullptr ? context->GetUIOwner() : nil) {
-  SetDirectChildOfCompatibleComponent(init_config.is_direct_child_of_compatible_component);
-  SetFragmentParentId(init_config.fragment_parent_id);
   if (ShouldCreatePlatformExtendedRenderer(init_config)) {
     is_platform_extended_renderer_ = true;
   }
@@ -122,6 +136,12 @@ PlatformRendererDarwin::PlatformRendererDarwin(PlatformRendererContextDarwin* co
 }
 
 PlatformRendererDarwin::~PlatformRendererDarwin() { CleanupUIView(); }
+
+void PlatformRendererDarwin::OnApplyScrollProjection(const ScrollProjection& projection) {
+  if constexpr (!kSupportsWebPositioning) return;
+  if (projection.rounded) FlattenScrollClip();
+  [GetUIView().renderer applyScrollProjection:projection];
+}
 
 void PlatformRendererDarwin::OnUpdateDisplayList(DisplayList display_list) {
   if (display_list.GetContentItemsSize() > 0) {
@@ -138,6 +158,15 @@ void PlatformRendererDarwin::OnUpdateDisplayList(DisplayList display_list) {
           float y = item.payload.begin.y;
           float w = item.payload.begin.w;
           float h = item.payload.begin.h;
+          if (kSupportsWebPositioning && item.payload.begin.is_scroll_container) {
+            if (!renderer.usesWebPositioning) {
+              DisableScrollEdgeEffects(view);
+              renderer.usesWebPositioning = YES;
+            }
+            renderer.splitScrollClip = item.payload.begin.split_scroll_clip != 0;
+            renderer.scrollContentSize = CGSizeMake(item.payload.begin.scroll_content_width,
+                                                    item.payload.begin.scroll_content_height);
+          }
 
           CGRect layout_frame = CGRectMake(x + display_list_.GetRenderOffset()[0],
                                            y + display_list_.GetRenderOffset()[1], w, h);
@@ -165,6 +194,9 @@ void PlatformRendererDarwin::OnUpdateDisplayList(DisplayList display_list) {
       }
 
       [renderer updateDisplayList:&display_list_];
+      if (kSupportsWebPositioning && renderer.usesWebPositioning) {
+        view.clipsToBounds = !renderer.splitScrollClip;
+      }
       [view setNeedsDisplay];
     }
   }

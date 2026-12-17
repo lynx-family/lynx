@@ -46,7 +46,12 @@ starlight_layout_sources = [
   "layout/relative_layout_algorithm.h",
   "layout/staggered_grid_layout_algorithm.cc",
   "layout/staggered_grid_layout_algorithm.h",
+  "layout/web_position_layout.h",
 ]
+
+if (enable_web_positioning) {
+  starlight_layout_sources += [ "layout/web_position_layout.cc" ]
+}
 
 starlight_style_sources = [
   "../../style/color.h",
@@ -76,6 +81,7 @@ starlight_style_sources = [
 ]
 
 starlight_types_sources = [
+  "../web_positioning.h",
   "types/layout_attribute.h",
   "types/layout_configs.h",
   "types/layout_constraints.h",
@@ -121,6 +127,7 @@ config("starlight_private_config") {
       ]
     }
   }
+  defines += web_positioning_defines
   if (enable_inspector) {
     defines += [ "EXPORT_SYMBOLS_FOR_DEVTOOL=1" ]
   }

@@ -1,0 +1,7 @@
+# Copyright 2026 The Lynx Authors. All rights reserved.
+# Licensed under the Apache License Version 2.0 that can be found in the
+# LICENSE file in the root directory of this source tree.
+
+# Android Gradle also loads these defaults as Java properties. Keep each
+# value a literal boolean and handle build overrides in the callers.
+web_positioning_default = false

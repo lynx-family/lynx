@@ -13,9 +13,11 @@
 #import <Lynx/LynxServiceTextProtocol.h>
 #import <Lynx/LynxTextLayer.h>
 #import <Lynx/LynxTextRenderManager.h>
+#import <Lynx/LynxUIScroller.h>
 #import <Lynx/UIView+Lynx.h>
 #import <OCMock/OCMock.h>
 #import <XCTest/XCTest.h>
+#import "LynxUIUnitTestUtils.h"
 #include "core/public/platform_renderer_type.h"
 #include "core/renderer/ui_wrapper/painting/public/paint_image.h"
 #include "gfx/public/display_list.h"
@@ -548,6 +550,194 @@ void AppendClipRect(DisplayList &list, float x, float y, float w, float h, bool 
   XCTAssertEqual(parent.layer.sublayers.count, 3u);
 }
 
+#if LYNX_ENABLE_WEB_POSITIONING
+- (void)testScrollProjectionMovesAndClipsDecorationWithNativeHost {
+  UIView *parent = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 200, 200)];
+  LynxMockView *view = [[LynxMockView alloc] initWithFrame:CGRectMake(20, 80, 100, 80)];
+  [parent addSubview:view];
+  LynxRenderer *renderer = [view createRendererWithSign:1 andContext:nil];
+  DisplayList list;
+  AppendBegin(list, 1, kViewType, 20, 80, 100, 80);
+  AppendRecordBox(list, 0, 0, 100, 80);
+  AppendFill(list, 0xff00ff00, 0);
+  AppendEnd(list);
+  [renderer updateDisplayList:&list];
+  CALayer *background = parent.layer.sublayers.firstObject;
+  XCTAssertNotEqual(background, view.layer);
+
+  ScrollProjection projection;
+  projection.offset = {-10, -40};
+  projection.clip = {0, -40, 100, 20};
+  [renderer applyScrollProjection:projection];
+  XCTAssertTrue(CGRectEqualToRect(view.frame, CGRectMake(10, 40, 100, 80)));
+  XCTAssertTrue(CGRectEqualToRect(background.frame, view.frame));
+  XCTAssertTrue(CGRectEqualToRect(view.layer.mask.frame, CGRectMake(0, -40, 100, 60)));
+  XCTAssertTrue(CGRectEqualToRect(background.mask.frame, view.layer.mask.frame));
+  CALayer *mask = background.mask;
+
+  [renderer updateLayoutOffsetIfNeeded:CGPointMake(24, 88)];
+  XCTAssertTrue(CGRectEqualToRect(view.frame, CGRectMake(14, 48, 100, 80)));
+  projection.offset = {-20, -60};
+  [renderer applyScrollProjection:projection];
+  XCTAssertTrue(CGRectEqualToRect(view.frame, CGRectMake(4, 28, 100, 80)));
+  XCTAssertTrue(CGRectEqualToRect(background.frame, view.frame));
+  XCTAssertEqual(background.mask, mask);
+
+  projection.clip_self_only = true;
+  [renderer applyScrollProjection:projection];
+  XCTAssertNil(view.layer.mask);
+  XCTAssertEqual(background.mask, mask);
+
+  projection = {};
+  [renderer applyScrollProjection:projection];
+  XCTAssertTrue(CGRectEqualToRect(view.frame, CGRectMake(24, 88, 100, 80)));
+  XCTAssertTrue(CGRectEqualToRect(background.frame, view.frame));
+  XCTAssertNil(view.layer.mask);
+  XCTAssertNil(background.mask);
+}
+
+- (void)testProjectedScrollerKeepsOuterClipInViewportCoordinates {
+  UIScrollView *port = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 32, 80, 80)];
+  port.contentSize = CGSizeMake(80, 160);
+  UIView<LynxRendererHost> *host = (UIView<LynxRendererHost> *)port;
+  LynxRenderer *renderer = [host createRendererWithSign:1 andContext:nil];
+  host.renderer = renderer;
+  renderer.usesWebPositioning = YES;
+  DisplayList list;
+  AppendBegin(list, 1, kViewType, 0, 32, 80, 80);
+  AppendEnd(list);
+  [renderer updateDisplayList:&list];
+  ScrollProjection projection;
+  projection.offset = {0, -16};
+  projection.clip = {0, -16, 80, 64};
+  [renderer applyScrollProjection:projection];
+  XCTAssertEqual(port.layer.mask.frame.origin.y, -16);
+  port.contentOffset = CGPointMake(0, 24);
+  [renderer publishScrollOffset:port.contentOffset];
+  XCTAssertEqual(port.layer.mask.frame.origin.y, 8);
+  port.contentOffset = CGPointMake(0, 4);
+  [renderer publishScrollOffset:port.contentOffset];
+  XCTAssertEqual(port.layer.mask.frame.origin.y, -12);
+}
+
+- (void)testScrollingPreservesRotatedOuterClipAfterNativeMaskUpdate {
+  LynxUIMockContext *context =
+      [LynxUIUnitTestUtils initUIMockContextWithUI:[[LynxUIScroller alloc] init]];
+  LynxUIScroller *scroller = (LynxUIScroller *)context.mockUI;
+  [scroller updateFrame:CGRectMake(0, 32, 80, 80)
+              withPadding:UIEdgeInsetsZero
+                   border:UIEdgeInsetsZero
+      withLayoutAnimation:NO];
+  UIScrollView *port = (UIScrollView *)scroller.view;
+  port.contentSize = CGSizeMake(80, 160);
+  UIView<LynxRendererHost> *host = (UIView<LynxRendererHost> *)port;
+  LynxRenderer *renderer = [host createRendererWithSign:1 andContext:nil];
+  host.renderer = renderer;
+  renderer.usesWebPositioning = YES;
+  DisplayList list;
+  AppendBegin(list, 1, kViewType, 0, 32, 80, 80);
+  AppendEnd(list);
+  [renderer updateDisplayList:&list];
+  port.layer.transform = CATransform3DMakeRotation(M_PI_4, 0, 0, 1);
+  ScrollProjection projection;
+  projection.offset = {0, -16};
+  projection.clip = {0, -16, 80, 64};
+  [renderer applyScrollProjection:projection];
+  CAShapeLayer *mask = (CAShapeLayer *)port.layer.mask;
+  CGRect original = mask.frame;
+  XCTAssertEqualWithAccuracy(original.size.width, 80 * sqrt(2.), 0.001);
+  CGPathRef path = mask.path;
+  XCTAssertNotEqual(path, nullptr);
+
+  // The scroll delegate publishes the offset, then refreshes the native
+  // overflow mask. The latter must keep the projected viewport intact.
+  port.contentOffset = CGPointMake(0, 24);
+  [renderer publishScrollOffset:port.contentOffset];
+  [scroller updateLayerMaskOnFrameChanged];
+  XCTAssertEqual(port.layer.mask, mask);
+  XCTAssertEqual(mask.path, path);
+  XCTAssertTrue(CGRectEqualToRect(mask.frame, CGRectOffset(original, 0, 24)));
+
+  // With a rounded CSS clip the outer mask moves with the bounds. Its
+  // nested scroll mask is already expressed in viewport coordinates.
+  CAShapeLayer *rounded = [CAShapeLayer layer];
+  rounded.frame = port.bounds;
+  rounded.path = [UIBezierPath bezierPathWithRoundedRect:rounded.bounds cornerRadius:6].CGPath;
+  port.layer.mask = rounded;
+  [renderer applyScrollProjection:projection];
+  CALayer *nested = rounded.mask;
+  XCTAssertTrue(CGRectEqualToRect(nested.frame, original));
+  port.contentOffset = CGPointMake(0, 4);
+  [renderer publishScrollOffset:port.contentOffset];
+  [scroller updateLayerMaskOnFrameChanged];
+  XCTAssertTrue(CGRectEqualToRect(rounded.frame, port.bounds));
+  XCTAssertEqual(rounded.mask, nested);
+  XCTAssertTrue(CGRectEqualToRect(nested.frame, original));
+}
+
+- (void)testProjectedOutlineFollowsItsViewportAcrossTransformAndReset {
+  LynxMockView *view = [[LynxMockView alloc] initWithFrame:CGRectMake(0, 0, 80, 80)];
+  LynxRenderer *renderer = [view createRendererWithSign:1 andContext:nil];
+  DisplayList list;
+  AppendBegin(list, 1, kViewType, 0, 0, 80, 80);
+  AppendEnd(list);
+  [renderer updateDisplayList:&list];
+  ScrollProjection projection;
+  projection.clip = {0, 16, 80, 96};
+  ScrollProjection::Outline path{{0, 36}, {20, 16}, {80, 16}, {80, 96}, {0, 96}};
+  ScrollProjection::RoundedClips rounded;
+  rounded.outline = &path;
+  projection.rounded = &rounded;
+  view.layer.transform = CATransform3DMakeTranslation(0, 16, 0);
+  [renderer applyScrollProjection:projection];
+  CAShapeLayer *mask = (CAShapeLayer *)view.layer.mask;
+  XCTAssertTrue(CGRectEqualToRect(mask.frame, view.bounds));
+  XCTAssertNotEqual(mask.path, nullptr);
+  XCTAssertFalse(CGPathContainsPoint(mask.path, nullptr, CGPointMake(2, 2), NO));
+  XCTAssertTrue(CGPathContainsPoint(mask.path, nullptr, CGPointMake(12, 12), NO));
+  projection.rounded = nullptr;
+  [renderer applyScrollProjection:projection];
+  XCTAssertEqual(mask.path, nullptr);
+  XCTAssertNotEqual(mask.backgroundColor, nullptr);
+}
+
+- (void)testScrollClipUsesTheViewportAfterLayerTransforms {
+  UIView *parent = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 200, 200)];
+  LynxMockView *view = [[LynxMockView alloc] initWithFrame:CGRectMake(0, 64, 100, 80)];
+  [parent addSubview:view];
+  LynxRenderer *renderer = [view createRendererWithSign:1 andContext:nil];
+  DisplayList list;
+  AppendBegin(list, 1, kViewType, 0, 64, 100, 80);
+  AppendEnd(list);
+  [renderer updateDisplayList:&list];
+  ScrollProjection projection;
+  projection.offset = {0, -80};
+  projection.clip = {0, 16, 100, 80};
+  view.layer.transform = CATransform3DMakeTranslation(0, 16, 0);
+  [renderer applyScrollProjection:projection];
+  XCTAssertTrue(CGRectEqualToRect(view.layer.mask.frame, CGRectMake(0, 0, 100, 64)));
+
+  // The initial display list can arrive before the parent's DrawView.
+  [view removeFromSuperview];
+  [renderer applyScrollProjection:projection];
+  XCTAssertTrue(CGRectEqualToRect(view.layer.mask.frame, CGRectMake(0, 0, 100, 64)));
+
+  view.layer.transform = CATransform3DMakeRotation(M_PI_4, 0, 0, 1);
+  [renderer applyScrollProjection:projection];
+  CAShapeLayer *mask = (CAShapeLayer *)view.layer.mask;
+  XCTAssertTrue([mask isKindOfClass:CAShapeLayer.class]);
+  XCTAssertNotEqual(mask.path, nullptr);
+  CGPoint middle = CGPointMake(CGRectGetMidX(mask.bounds), CGRectGetMidY(mask.bounds));
+  XCTAssertTrue(CGPathContainsPoint(mask.path, nullptr, middle, false));
+  XCTAssertFalse(CGPathContainsPoint(mask.path, nullptr, CGPointMake(2, 2), false));
+
+  view.layer.transform = CATransform3DIdentity;
+  [renderer applyScrollProjection:projection];
+  XCTAssertEqual(mask.path, nullptr);
+  XCTAssertTrue(CGRectEqualToRect(mask.frame, CGRectMake(0, 16, 100, 64)));
+}
+#endif  // LYNX_ENABLE_WEB_POSITIONING
+
 - (void)testBoxShadowHostDecorationKeepsViewportCoordinatesAfterScrolling {
   for (int mode = 0; mode < 3; ++mode) {
     UIView *parent = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 200, 200)];
@@ -752,6 +942,50 @@ void AppendClipRect(DisplayList &list, float x, float y, float w, float h, bool 
   XCTAssertTrue(CGSizeEqualToSize(child.layer.bounds.size, CGSizeMake(12.0f, 13.0f)));
   XCTAssertEqual(childRenderer.setFrameCount, 1);
 }
+
+#if LYNX_ENABLE_WEB_POSITIONING
+- (void)testDrawViewKeepsProjectionOnReparentedLynxUIView {
+  LynxMockView *host = [[LynxMockView alloc] initWithRendererContext:nil];
+  [host createRendererWithSign:1 andContext:nil];
+  // UIView+Lynx installs the renderer even on views which do not declare
+  // LynxRendererHost. A legacy sign and a renderer can both be present.
+  UIView<LynxRendererHost> *child =
+      (UIView<LynxRendererHost> *)[[UIView alloc] initWithFrame:CGRectMake(0, 0, 80, 160)];
+  child.lynxSign = @2;
+  LynxRenderer *renderer = [[LynxRenderer alloc] initWithRenderHost:child andSign:2 andContext:nil];
+  child.renderer = renderer;
+  UIScrollView *scroller = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 0, 80, 80)];
+  [scroller addSubview:child];
+  scroller.contentSize = child.bounds.size;
+  scroller.contentOffset = CGPointMake(0, 80);
+
+  // Restoring opacity creates a context outside the native scroller. The
+  // child receives its projection before the parent replays DrawView.
+  [host addSubview:child];
+  ScrollProjection projection;
+  projection.offset = {0, -80};
+  [renderer applyScrollProjection:projection];
+  XCTAssertEqual(child.frame.origin.y, -80);
+  LynxDisplayListApplier *applier = [[LynxDisplayListApplier alloc] initWithView:host
+                                                                      andContext:nil];
+  DisplayList list;
+  AppendBegin(list, 1, kViewType, 0, 0, 80, 80);
+  AppendDrawView(list, 2, 0, 0);
+  AppendEnd(list);
+  [applier applyDisplayList:&list];
+  XCTAssertEqual(child.frame.origin.y, -80);
+
+  DisplayList moved;
+  AppendBegin(moved, 1, kViewType, 0, 0, 80, 80);
+  AppendDrawView(moved, 2, 3, 12);
+  AppendEnd(moved);
+  [applier applyDisplayList:&moved];
+  XCTAssertTrue(CGRectEqualToRect(child.frame, CGRectMake(3, -68, 80, 160)));
+  projection.offset = {0, -24};
+  [renderer applyScrollProjection:projection];
+  XCTAssertTrue(CGRectEqualToRect(child.frame, CGRectMake(3, -12, 80, 160)));
+}
+#endif  // LYNX_ENABLE_WEB_POSITIONING
 
 - (void)testDrawViewUpdatesLegacyViewOffset {
   LynxMockView *host = [[LynxMockView alloc] initWithRendererContext:nil];

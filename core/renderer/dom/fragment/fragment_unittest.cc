@@ -26,9 +26,11 @@
 #include "core/renderer/css/parser/css_string_parser.h"
 #include "core/renderer/css/unit_handler.h"
 #include "core/renderer/dom/element_manager.h"
+#include "core/renderer/dom/element_point_converter.h"
 #include "core/renderer/dom/fiber/compose_element_handle.h"
 #include "core/renderer/dom/fiber/compose_modifier_applicator.h"
 #include "core/renderer/dom/fiber/image_element.h"
+#include "core/renderer/dom/fiber/scroll_element.h"
 #include "core/renderer/dom/fiber/testing/compose_draw_recording_contract_test_helpers.h"
 #include "core/renderer/dom/fiber/text_element.h"
 #include "core/renderer/dom/fiber/view_element.h"
@@ -198,8 +200,9 @@ class RecordingFragmentBehavior : public FragmentBehavior {
 
 class TestPlatformRenderer : public PlatformRendererImpl {
  public:
-  TestPlatformRenderer(int id, PlatformRendererType type)
-      : PlatformRendererImpl(id, type, base::String()) {}
+  TestPlatformRenderer(int id, PlatformRendererType type,
+                       const PlatformRendererInitConfig& config = {})
+      : PlatformRendererImpl(id, type, base::String(), config) {}
 
   void OnRebuildSubRenderers() override { ++rebuild_count; }
   int rebuild_count = 0;
@@ -233,15 +236,15 @@ class TestPlatformRendererFactory : public PlatformRendererFactory {
  public:
   fml::RefPtr<PlatformRenderer> CreateRenderer(
       int id, PlatformRendererType type, const fml::RefPtr<PropBundle>&,
-      const PlatformRendererInitConfig&) override {
-    return fml::MakeRefCounted<TestPlatformRenderer>(id, type);
+      const PlatformRendererInitConfig& config) override {
+    return fml::MakeRefCounted<TestPlatformRenderer>(id, type, config);
   }
 
   fml::RefPtr<PlatformRenderer> CreateExtendedRenderer(
       int id, const base::String&, const fml::RefPtr<PropBundle>&,
-      const PlatformRendererInitConfig&) override {
+      const PlatformRendererInitConfig& config) override {
     return fml::MakeRefCounted<TestPlatformRenderer>(
-        id, PlatformRendererType::kExtended);
+        id, PlatformRendererType::kExtended, config);
   }
 };
 
@@ -4234,6 +4237,2009 @@ TEST_F(FragmentDrawTest, FlattenedTouchTargetsUpdateWithoutContentRedraw) {
   EXPECT_NE(hit(55.f, 55.f), element->impl_id());
 }
 
+class FragmentPositionTest : public FragmentDrawTest {
+ protected:
+  void SetUp() override {
+    FragmentDrawTest::SetUp();
+    manager->GetConfig()->SetQuirksModeByVersion(base::Version(4, 3));
+    SetWebPositioning(true);
+    page = manager->CreateFiberPage("0", 0);
+  }
+
+  void SetWebPositioning(bool enabled) {
+    auto config = manager->GetConfig();
+    config->SetEnableWebPositioning(enabled);
+    CompileOptions options;
+    config->ApplyCSSOptions(options);
+    config->SetCSSParserConfigs(
+        CSSParserConfigs::GetCSSParserConfigsByComplierOptions(options));
+    manager->SetConfig(config);
+  }
+
+  void Flush(bool layout = true) {
+    page->FlushActionsAsRoot();
+    manager->UpdateDirtyStackingContexts();
+    if (layout) {
+      page->Layout(std::make_shared<PipelineOptions>());
+    }
+  }
+
+  fml::RefPtr<Element> Box(Element* parent, const char* position) {
+    auto box = manager->CreateFiberView();
+    box->SetStyle(kPropertyIDPosition, lepus::Value(position));
+    box->SetStyle(kPropertyIDWidth, lepus::Value("100px"));
+    box->SetStyle(kPropertyIDHeight, lepus::Value("80px"));
+    parent->InsertNode(box);
+    return box;
+  }
+
+  int32_t Hit(float x, float y) {
+    auto* painting = static_cast<NativeMockPaintingContext*>(
+        manager->painting_context()->impl());
+    auto root = painting->GetNativePlatformRef()
+                    ->ReconstructEventTargetTreeRecursively();
+    float point[2] = {x, y};
+    auto target =
+        root ? root->HitTest(
+                   point, PlatformEventTarget::HitTestMode::kRegisteredTargets)
+             : nullptr;
+    return target ? target->Sign() : -1;
+  }
+
+  fml::RefPtr<PageElement> page;
+};
+
+TEST_F(FragmentDrawTest, ImplicitRelativeKeepsParentLocalLayoutAndPaintOrder) {
+  auto page = manager->CreateFiberPage("0", 0);
+  auto parent = manager->CreateFiberView();
+  parent->SetRawInlineStyles(
+      "margin-left:17px;margin-top:23px;width:120px;"
+      "height:80px;left:3px;top:2px;");
+  auto first = manager->CreateFiberView();
+  first->SetRawInlineStyles("left:2px;top:1px;width:10px;height:10px;");
+  auto last = manager->CreateFiberView();
+  page->InsertNode(parent);
+  parent->InsertNode(first);
+  parent->InsertNode(last);
+  page->FlushActionsAsRoot();
+  auto* box = parent->fragment_impl();
+  ASSERT_NE(box, nullptr);
+  auto check_order = [&]() {
+    EXPECT_THAT(box->children_, ::testing::ElementsAre(first->fragment_impl(),
+                                                       last->fragment_impl()));
+    EXPECT_EQ(first->fragment_impl()->fragment_from_element_parent(), nullptr);
+    EXPECT_FALSE(box->NeedSortZChild());
+    EXPECT_FALSE(box->NeedRefreshDrawingOffsets());
+    EXPECT_FALSE(box->NeedRestacking());
+  };
+  check_order();
+  page->Layout(std::make_shared<PipelineOptions>());
+  EXPECT_EQ(first->computed_css_style()->GetPosition(),
+            starlight::PositionType::kRelative);
+  EXPECT_FLOAT_EQ(first->fragment_impl()->drawing_offset_[0], 2.f);
+  EXPECT_FLOAT_EQ(first->fragment_impl()->drawing_offset_[1], 1.f);
+
+  first->SetStyle(kPropertyIDBackgroundColor, lepus::Value("green"));
+  page->FlushActionsAsRoot();
+  EXPECT_FALSE(first->fragment_impl()->NeedRestacking());
+  check_order();
+}
+
+TEST_F(FragmentPositionTest, LegacyFixedPaintsAtPageAcrossStackingContexts) {
+  manager->GetConfig()->SetEnableFixedNew(true);
+  SetWebPositioning(false);
+  page = manager->CreateFiberPage("1", 1);
+  auto wrapper = Box(page.get(), "static");
+  wrapper->SetStyle(kPropertyIDOpacity, lepus::Value(0.5));
+  auto fixed = Box(wrapper.get(), "fixed");
+  auto ordinary = Box(page.get(), "relative");
+  auto positive = Box(page.get(), "absolute");
+  positive->SetStyle(kPropertyIDZIndex, lepus::Value(1));
+  Flush();
+  auto* root = page->fragment_impl();
+  auto* layer = fixed->fragment_impl();
+  // Lynx keeps zero-level fixed boxes above the other zero-level boxes.
+  EXPECT_EQ(layer->fragment_parent(), root);
+  EXPECT_THAT(root->children_,
+              ::testing::ElementsAre(wrapper->fragment_impl(),
+                                     ordinary->fragment_impl(), layer,
+                                     positive->fragment_impl()));
+
+  wrapper->SetStyle(kPropertyIDTransform, lepus::Value("translateX(8px)"));
+  fixed->SetStyle(kPropertyIDZIndex, lepus::Value(-1));
+  Flush();
+  EXPECT_EQ(layer->fragment_parent(), root);
+  EXPECT_EQ(root->children_.front(), layer);
+  wrapper->SetStyle(kPropertyIDOpacity, lepus::Value());
+  fixed->SetStyle(kPropertyIDZIndex, lepus::Value(2));
+  Flush(false);
+  EXPECT_EQ(layer->fragment_parent(), root);
+  EXPECT_EQ(root->children_.back(), layer);
+}
+
+TEST_F(FragmentPositionTest, LegacyOverflowVisibilityIsIndependentPerAxis) {
+  SetWebPositioning(false);
+  auto wrapper = Box(page.get(), "relative");
+  wrapper->SetRawInlineStyles(
+      "width:80px;height:40px;overflow-x:hidden;overflow-y:visible;");
+  Flush();
+  const auto* style = wrapper->computed_css_style();
+  EXPECT_FALSE(style->IsOverflowX());
+  EXPECT_TRUE(style->IsOverflowY());
+  EXPECT_FALSE(style->IsOverflowHidden());
+}
+
+TEST_F(FragmentPositionTest, LargeGroupsKeepTreeOrderAtEqualLevels) {
+  page->SetStyle(kPropertyIDDisplay, lepus::Value("flex"));
+  // Exercise both the small runs and the merge of two uneven halves.
+  constexpr size_t kSize = 49;
+  std::array<fml::RefPtr<Element>, kSize> items;
+  for (size_t i = 0; i < kSize; ++i) {
+    items[i] = Box(page.get(), "relative");
+    const int level = static_cast<int>(i % 3) - 1;
+    items[i]->SetStyle(
+        kSupportsWebPositioning ? kPropertyIDOrder : kPropertyIDZIndex,
+        lepus::Value(level));
+  }
+  Flush();
+  const auto& children = page->fragment_impl()->children_;
+  ASSERT_EQ(children.size(), kSize);
+  size_t index = 0;
+  for (size_t group = 0; group < 3; ++group) {
+    for (size_t i = group; i < kSize; i += 3) {
+      EXPECT_EQ(children[index++], items[i]->fragment_impl());
+    }
+  }
+}
+
+TEST_F(FragmentPositionTest, LegacyContentsRestoresInFlowPaintOrder) {
+  SetWebPositioning(false);
+  auto before = Box(page.get(), "relative");
+  auto wrapper = Box(page.get(), "relative");
+  auto child = Box(wrapper.get(), "relative");
+  auto after = Box(page.get(), "relative");
+  Flush();
+  auto* paint_parent = page->fragment_impl();
+  auto check_order = [&]() {
+    auto& list = paint_parent->children_;
+    auto index = [&](Element* node) {
+      return std::find(list.begin(), list.end(), node->fragment_impl());
+    };
+    ASSERT_EQ(child->fragment_impl()->fragment_parent(), paint_parent);
+    ASSERT_NE(index(after.get()), list.end());
+    EXPECT_LT(index(before.get()), index(child.get()));
+    EXPECT_LT(index(child.get()), index(after.get()));
+  };
+
+  wrapper->SetStyle(kPropertyIDDisplay, lepus::Value("contents"));
+  Flush();
+  check_order();
+  child->SetStyle(kPropertyIDZIndex, lepus::Value(1));
+  Flush(false);
+  EXPECT_EQ(paint_parent->children_.back(), child->fragment_impl());
+  child->SetStyle(kPropertyIDZIndex, lepus::Value(0));
+  Flush(false);
+  check_order();
+}
+
+TEST_F(FragmentPositionTest, TemplateOptInRequiresRuntimeSupport) {
+  ASSERT_TRUE(manager->GetConfig()->GetEnableWebPositioning());
+  EXPECT_EQ(manager->GetLayoutConfigs().UsesWebPositioning(),
+            kSupportsWebPositioning);
+  auto child = manager->CreateFiberView();
+  child->SetRawInlineStyles("left:7px;top:9px;width:10px;height:10px;");
+  page->InsertNode(child);
+  Flush();
+  EXPECT_EQ(child->computed_css_style()->GetPosition(),
+            kSupportsWebPositioning ? starlight::PositionType::kStatic
+                                    : starlight::PositionType::kRelative);
+  EXPECT_FLOAT_EQ(child->fragment_impl()->drawing_offset_[0],
+                  kSupportsWebPositioning ? 0.f : 7.f);
+  EXPECT_FLOAT_EQ(child->fragment_impl()->drawing_offset_[1],
+                  kSupportsWebPositioning ? 0.f : 9.f);
+}
+
+#if LYNX_ENABLE_WEB_POSITIONING
+TEST_F(FragmentPositionTest, ReparentIntoEmptyEarlierContextKeepsFixedSubtree) {
+  page->SetRawInlineStyles(
+      "width:320px;height:300px;display:flex;flex-direction:column;");
+  auto destination = Box(page.get(), "static");
+  destination->SetStyle(kPropertyIDTransform, lepus::Value("translateX(0px)"));
+  auto source = Box(page.get(), "relative");
+  auto fixed = Box(source.get(), "fixed");
+  fixed->SetRawInlineStyles(
+      "position:fixed;left:10%;top:5px;width:50%;height:20px;");
+  auto foreground = Box(fixed.get(), "absolute");
+  foreground->SetStyle(kPropertyIDZIndex, lepus::Value(1));
+  Flush();
+  auto* layer = fixed->fragment_impl();
+  ASSERT_EQ(layer->fragment_parent(), page->fragment_impl());
+  EXPECT_FLOAT_EQ(layer->drawing_offset_[0], 32);
+
+  // The destination flushes before the queued removal at the old parent.
+  // Its first insertion must remount the box even with a live render parent.
+  source->RemoveNode(fixed, false);
+  destination->InsertNode(fixed);
+  Flush();
+  EXPECT_EQ(fixed->render_parent(), destination.get());
+  EXPECT_EQ(layer->fragment_parent(), destination->fragment_impl());
+  EXPECT_EQ(fixed->slnode()->ContainingBlockEstablisher(),
+            destination->slnode());
+  EXPECT_FLOAT_EQ(layer->drawing_offset_[0], 10);
+  EXPECT_FLOAT_EQ(fixed->slnode()->GetBorderBoundWidth(), 50);
+  EXPECT_EQ(foreground->fragment_impl()->fragment_parent(), layer);
+
+  // A simultaneous position change must also rebind the containing block.
+  destination->RemoveNode(fixed, false);
+  fixed->SetStyle(kPropertyIDPosition, lepus::Value("absolute"));
+  source->InsertNode(fixed);
+  Flush();
+  EXPECT_EQ(fixed->render_parent(), source.get());
+  EXPECT_EQ(layer->fragment_parent(), page->fragment_impl());
+  EXPECT_EQ(fixed->slnode()->ContainingBlockEstablisher(), source->slnode());
+  EXPECT_FLOAT_EQ(layer->drawing_offset_[1], 85);
+  // Absolute with auto z-index releases the positive level to the page.
+  EXPECT_EQ(foreground->fragment_impl()->fragment_parent(),
+            page->fragment_impl());
+}
+
+TEST_F(FragmentPositionTest, SameSizeMoveRebuildsCrossingContainingBlocks) {
+  page->SetRawInlineStyles("width:320px;height:300px;");
+  auto destination = Box(page.get(), "relative");
+  auto moved = Box(page.get(), "absolute");
+  auto inner = Box(moved.get(), "absolute");
+  auto wrapper = Box(inner.get(), "static");
+  auto child = Box(wrapper.get(), "absolute");
+  auto pinned = Box(inner.get(), "fixed");
+  for (auto* node : {moved.get(), inner.get(), child.get(), pinned.get()}) {
+    node->SetStyle(kPropertyIDLeft, lepus::Value("2px"));
+    node->SetStyle(kPropertyIDTop, lepus::Value("1px"));
+  }
+  auto check = [&] {
+    Flush();
+    EXPECT_EQ(inner->slnode()->ContainingBlockEstablisher(), moved->slnode());
+    EXPECT_EQ(wrapper->slnode()->ContainingBlockEstablisher(), inner->slnode());
+    EXPECT_EQ(child->slnode()->ContainingBlockEstablisher(), inner->slnode());
+    EXPECT_EQ(pinned->slnode()->ContainingBlockEstablisher(), page->slnode());
+    EXPECT_FLOAT_EQ(child->fragment_impl()->drawing_offset_[0], 6);
+  };
+  check();
+  // The fixed link exits the whole subtree and the absolute link crosses
+  // the wrapper. Rebuild both even though every local frame stays the same.
+  page->RemoveNode(moved, false);
+  destination->InsertNode(moved);
+  check();
+  destination->RemoveNode(moved, false);
+  page->InsertNode(moved);
+  check();
+}
+
+TEST_F(FragmentPositionTest, ParentDisplayChangeResortsProjectedDescendants) {
+  auto parent = Box(page.get(), "static");
+  parent->SetStyle(kPropertyIDDisplay, lepus::Value("linear"));
+  auto item = Box(parent.get(), "static");
+  item->SetStyle(kPropertyIDOrder, lepus::Value(1));
+  auto projected = Box(item.get(), "absolute");
+  auto fixed = Box(parent.get(), "fixed");
+  auto* root = page->fragment_impl();
+  Flush();
+  EXPECT_EQ(root->children_.back(), fixed->fragment_impl());
+  parent->SetStyle(kPropertyIDDisplay, lepus::Value("flex"));
+  Flush();
+  EXPECT_EQ(root->children_.back(), projected->fragment_impl());
+  parent->SetStyle(kPropertyIDDisplay, lepus::Value("linear"));
+  Flush();
+  EXPECT_EQ(root->children_.back(), fixed->fragment_impl());
+}
+
+TEST_F(FragmentPositionTest, FixedSeparatesPaintContextFromContainingBlock) {
+  page->SetRawInlineStyles("width:300px;height:200px;");
+  auto outer = Box(page.get(), "static");
+  outer->SetStyle(kPropertyIDMarginLeft, lepus::Value("17px"));
+  outer->SetStyle(kPropertyIDMarginTop, lepus::Value("19px"));
+  auto middle = Box(outer.get(), "relative");
+  middle->SetStyle(kPropertyIDMarginLeft, lepus::Value("3px"));
+  auto fixed = Box(middle.get(), "fixed");
+  fixed->SetRawInlineStyles(
+      "position:fixed;left:5px;top:7px;"
+      "width:50%;height:50%;z-index:90;");
+  auto sibling = Box(page.get(), "absolute");
+  sibling->SetStyle(kPropertyIDZIndex, lepus::Value(1));
+  auto check = [&](Element* context, Element* containing_block, float x,
+                   float y, float width, float height) {
+    Flush();
+    auto* fragment = fixed->fragment_impl();
+    EXPECT_TRUE(fragment->was_position_fixed());
+    EXPECT_EQ(fragment->fragment_parent(), context->fragment_impl());
+    EXPECT_EQ(fixed->slnode()->ContainingBlockEstablisher(),
+              containing_block->slnode());
+    EXPECT_FLOAT_EQ(fragment->drawing_offset_[0], x);
+    EXPECT_FLOAT_EQ(fragment->drawing_offset_[1], y);
+    EXPECT_FLOAT_EQ(fixed->slnode()->GetLayoutResult().size_.width_, width);
+    EXPECT_FLOAT_EQ(fixed->slnode()->GetLayoutResult().size_.height_, height);
+    EXPECT_EQ(page->fragment_impl()->children_.back(),
+              context == page.get() ? fragment : sibling->fragment_impl());
+  };
+
+  check(page.get(), page.get(), 5.f, 7.f, 150.f, 100.f);
+  outer->SetStyle(kPropertyIDOpacity, lepus::Value(0.5));
+  check(outer.get(), page.get(), -12.f, -12.f, 150.f, 100.f);
+  outer->SetStyle(kPropertyIDTransform, lepus::Value("translateX(0px)"));
+  check(outer.get(), outer.get(), 5.f, 7.f, 50.f, 40.f);
+  middle->SetStyle(kPropertyIDZIndex, lepus::Value(0));
+  check(middle.get(), outer.get(), 2.f, 7.f, 50.f, 40.f);
+  outer->SetStyle(kPropertyIDTransform, lepus::Value("none"));
+  check(middle.get(), page.get(), -15.f, -12.f, 150.f, 100.f);
+  middle->SetStyle(kPropertyIDZIndex, lepus::Value());
+  outer->SetStyle(kPropertyIDOpacity, lepus::Value());
+  check(page.get(), page.get(), 5.f, 7.f, 150.f, 100.f);
+
+  outer->SetStyle(kPropertyIDPerspective, lepus::Value("100px"));
+  check(outer.get(), outer.get(), 5.f, 7.f, 50.f, 40.f);
+  outer->SetStyle(kPropertyIDPerspective, lepus::Value());
+  outer->SetStyle(kPropertyIDFilter, lepus::Value("blur(1px)"));
+  check(outer.get(), outer.get(), 5.f, 7.f, 50.f, 40.f);
+  outer->SetStyle(kPropertyIDFilter, lepus::Value());
+  outer->SetStyle(kPropertyIDMaskImage,
+                  lepus::Value("linear-gradient(red, blue)"));
+  check(outer.get(), page.get(), -12.f, -12.f, 150.f, 100.f);
+  outer->SetStyle(kPropertyIDMaskImage, lepus::Value("none"));
+  check(page.get(), page.get(), 5.f, 7.f, 150.f, 100.f);
+}
+
+TEST_F(FragmentPositionTest, AutoZIndexReleasesDescendantsButZeroIsolates) {
+  auto group = Box(page.get(), "relative");
+  auto child = Box(group.get(), "absolute");
+  child->SetStyle(kPropertyIDZIndex, lepus::Value(3));
+  auto sibling = Box(page.get(), "relative");
+  sibling->SetStyle(kPropertyIDZIndex, lepus::Value(1));
+  auto check = [&](bool isolated) {
+    Flush();
+    EXPECT_EQ(group->fragment_impl()->was_stacking_context(), isolated);
+    EXPECT_EQ(child->fragment_impl()->fragment_parent(),
+              isolated ? group->fragment_impl() : page->fragment_impl());
+    EXPECT_EQ(page->fragment_impl()->children_.back(),
+              isolated ? sibling->fragment_impl() : child->fragment_impl());
+  };
+  group->SetStyle(kPropertyIDZIndex, lepus::Value(0));
+  check(true);
+  group->SetStyle(kPropertyIDZIndex, lepus::Value("auto"));
+  check(false);
+  group->SetStyle(kPropertyIDZIndex, lepus::Value(-1));
+  check(true);
+  group->SetStyle(kPropertyIDZIndex, lepus::Value("auto"));
+  check(false);
+  group->SetRawInlineStyles("position:relative;z-index:0;z-index:auto;");
+  check(false);
+}
+
+TEST_F(FragmentPositionTest,
+       RedisplayedFixedUsesNearestVisibleContainingBlock) {
+  page->SetRawInlineStyles("width:300px;height:200px;");
+  auto outer = Box(page.get(), "static");
+  outer->SetStyle(kPropertyIDTransform, lepus::Value("translateX(0px)"));
+  auto inner = Box(outer.get(), "static");
+  inner->SetStyle(kPropertyIDWidth, lepus::Value("60px"));
+  inner->SetStyle(kPropertyIDTransform, lepus::Value("scale(1)"));
+  auto child = Box(inner.get(), "fixed");
+  child->SetRawInlineStyles("position:fixed;left:10%;width:50%;height:10px;");
+  auto check = [&](Element* owner, float left, float width) {
+    Flush();
+    EXPECT_EQ(child->slnode()->ContainingBlockEstablisher(), owner->slnode());
+    EXPECT_EQ(child->fragment_impl()->fragment_parent(),
+              owner->fragment_impl());
+    EXPECT_FLOAT_EQ(child->fragment_impl()->drawing_offset_[0], left);
+    EXPECT_FLOAT_EQ(child->slnode()->GetLayoutResult().size_.width_, width);
+  };
+  check(inner.get(), 6.f, 30.f);
+  outer->SetStyle(kPropertyIDDisplay, lepus::Value("none"));
+  Flush();
+  EXPECT_FLOAT_EQ(child->slnode()->GetLayoutResult().size_.width_, 0.f);
+  EXPECT_FLOAT_EQ(child->slnode()->GetLayoutResult().size_.height_, 0.f);
+  inner->SetStyle(kPropertyIDTransform, lepus::Value("none"));
+  outer->SetStyle(kPropertyIDDisplay, lepus::Value("flex"));
+  check(outer.get(), 10.f, 50.f);
+  inner->SetStyle(kPropertyIDTransform, lepus::Value("scale(1)"));
+  check(inner.get(), 6.f, 30.f);
+}
+
+TEST_F(FragmentPositionTest, PositionedEffectChangesFixedAutoWidthAndBottom) {
+  page->SetRawInlineStyles("width:320px;height:240px;");
+  auto owner = Box(page.get(), "relative");
+  owner->SetRawInlineStyles(
+      "position:relative;z-index:0;width:180px;height:120px;"
+      "margin-left:28px;margin-top:17px;display:flex;flex-direction:column;");
+  auto wrapper = Box(owner.get(), "static");
+  wrapper->SetRawInlineStyles(
+      "display:flex;flex-direction:column;width:100px;height:80px;"
+      "margin-left:20px;align-items:flex-start;");
+  auto fixed = manager->CreateFiberView();
+  fixed->SetRawInlineStyles(
+      "position:fixed;bottom:10px;display:flex;flex-direction:row;flex-wrap:"
+      "wrap;");
+  wrapper->InsertNode(fixed);
+  for (int i = 0; i < 2; ++i) {
+    auto child = manager->CreateFiberView();
+    child->SetRawInlineStyles("width:100px;height:20px;flex-shrink:0;");
+    fixed->InsertNode(child);
+  }
+  auto check = [&](Element* containing_block, float height, float top) {
+    Flush();
+    EXPECT_EQ(fixed->slnode()->ContainingBlockEstablisher(),
+              containing_block->slnode());
+    EXPECT_EQ(fixed->fragment_impl()->fragment_parent(),
+              owner->fragment_impl());
+    EXPECT_FLOAT_EQ(fixed->slnode()->GetLayoutResult().size_.height_, height);
+    EXPECT_FLOAT_EQ(fixed->fragment_impl()->drawing_offset_[0], 20.f);
+    EXPECT_FLOAT_EQ(fixed->fragment_impl()->drawing_offset_[1], top);
+  };
+  // The static position comes from the wrapper, the available width and
+  // bottom inset from the fixed containing block. The paint parent is stable.
+  check(page.get(), 20.f, 193.f);
+  owner->SetStyle(kPropertyIDTransform, lepus::Value("translateX(0px)"));
+  check(owner.get(), 40.f, 70.f);
+  owner->SetStyle(kPropertyIDTransform, lepus::Value("none"));
+  check(page.get(), 20.f, 193.f);
+}
+
+TEST_F(FragmentPositionTest, FixedAutoInsetsFollowStaticFlexAlignment) {
+  page->SetRawInlineStyles("width:300px;height:200px;");
+  auto outer = Box(page.get(), "static");
+  outer->SetStyle(kPropertyIDMarginLeft, lepus::Value("17px"));
+  outer->SetStyle(kPropertyIDMarginTop, lepus::Value("19px"));
+  auto flex = Box(outer.get(), "relative");
+  flex->SetRawInlineStyles(
+      "position:relative;display:flex;width:100px;"
+      "height:80px;justify-content:center;align-items:center;");
+  auto child = Box(flex.get(), "fixed");
+  child->SetStyle(kPropertyIDWidth, lepus::Value("20px"));
+  child->SetStyle(kPropertyIDHeight, lepus::Value("10px"));
+  auto check = [&](float x, float y) {
+    Flush();
+    EXPECT_FLOAT_EQ(child->fragment_impl()->drawing_offset_[0], x);
+    EXPECT_FLOAT_EQ(child->fragment_impl()->drawing_offset_[1], y);
+  };
+  check(57.f, 54.f);
+  outer->SetStyle(kPropertyIDTransform, lepus::Value("translateX(0px)"));
+  check(40.f, 35.f);
+  flex->SetStyle(kPropertyIDJustifyContent, lepus::Value("flex-end"));
+  flex->SetStyle(kPropertyIDAlignItems, lepus::Value("flex-end"));
+  check(80.f, 70.f);
+  outer->SetStyle(kPropertyIDTransform, lepus::Value("none"));
+  check(97.f, 89.f);
+}
+
+TEST_F(FragmentPositionTest,
+       ZeroLevelsInterleaveAcrossPositionedAutoAncestors) {
+  auto wrapper = Box(page.get(), "relative");
+  auto fixed = Box(wrapper.get(), "fixed");
+  auto sibling = Box(wrapper.get(), "relative");
+  auto last = Box(page.get(), "absolute");
+  auto* root = page->fragment_impl();
+  auto check = [&]() {
+    Flush();
+    EXPECT_THAT(root->children_,
+                ::testing::ElementsAre(
+                    wrapper->fragment_impl(), fixed->fragment_impl(),
+                    sibling->fragment_impl(), last->fragment_impl()));
+  };
+  check();
+  wrapper->SetStyle(kPropertyIDZIndex, lepus::Value(0));
+  Flush(false);
+  EXPECT_THAT(
+      wrapper->fragment_impl()->children_,
+      ::testing::ElementsAre(fixed->fragment_impl(), sibling->fragment_impl()));
+  EXPECT_EQ(fixed->slnode()->ContainingBlockEstablisher(), page->slnode());
+  wrapper->SetStyle(kPropertyIDZIndex, lepus::Value("auto"));
+  check();
+}
+
+TEST_F(FragmentPositionTest, DefaultAndResetUseStaticAndFixedUsesTreeOrder) {
+  auto fixed = Box(page.get(), "fixed");
+  auto ordinary = manager->CreateFiberView();
+  page->InsertNode(ordinary);
+  auto relative = Box(page.get(), "relative");
+  auto absolute = Box(ordinary.get(), "absolute");
+  Flush();
+  auto* root = page->fragment_impl();
+  auto check = [&]() {
+    EXPECT_EQ(ordinary->computed_css_style()->GetPosition(),
+              starlight::PositionType::kStatic);
+    EXPECT_EQ(absolute->slnode()->ContainingBlockEstablisher(), page->slnode());
+    EXPECT_THAT(root->children_,
+                ::testing::ElementsAre(
+                    ordinary->fragment_impl(), fixed->fragment_impl(),
+                    absolute->fragment_impl(), relative->fragment_impl()));
+  };
+  check();
+  ordinary->SetStyle(kPropertyIDPosition, lepus::Value("relative"));
+  Flush();
+  EXPECT_EQ(absolute->slnode()->ContainingBlockEstablisher(),
+            ordinary->slnode());
+  EXPECT_EQ(root->children_.front(), fixed->fragment_impl());
+  ordinary->SetStyle(kPropertyIDPosition, lepus::Value());
+  Flush();
+  check();
+}
+
+TEST_F(FragmentPositionTest, StaticTransformChangesAbsoluteContainingBlock) {
+  page->SetRawInlineStyles("width:300px;height:200px;");
+  auto outer = Box(page.get(), "static");
+  outer->SetStyle(kPropertyIDMarginLeft, lepus::Value("17px"));
+  outer->SetStyle(kPropertyIDMarginTop, lepus::Value("19px"));
+  auto inner = Box(outer.get(), "static");
+  auto child = Box(inner.get(), "absolute");
+  child->SetRawInlineStyles(
+      "position:absolute;left:5px;top:7px;"
+      "width:50%;height:50%;");
+  auto check = [&](Element* owner, float width, float height) {
+    Flush();
+    EXPECT_EQ(child->slnode()->ContainingBlockEstablisher(), owner->slnode());
+    auto* fragment = child->fragment_impl();
+    EXPECT_EQ(fragment->fragment_parent(), owner->fragment_impl());
+    EXPECT_FLOAT_EQ(fragment->drawing_offset_[0], 5.f);
+    EXPECT_FLOAT_EQ(fragment->drawing_offset_[1], 7.f);
+    EXPECT_FLOAT_EQ(child->slnode()->GetLayoutResult().size_.width_, width);
+    EXPECT_FLOAT_EQ(child->slnode()->GetLayoutResult().size_.height_, height);
+  };
+  check(page.get(), 150.f, 100.f);
+  // Even an identity transform establishes a containing block. Changing
+  // transforms is otherwise a paint-only update.
+  outer->SetStyle(kPropertyIDTransform, lepus::Value("translateX(0px)"));
+  check(outer.get(), 50.f, 40.f);
+  outer->SetStyle(kPropertyIDTransform, lepus::Value("none"));
+  check(page.get(), 150.f, 100.f);
+}
+
+TEST_F(FragmentPositionTest, AbsoluteSkipsStaticAncestorsAndKeepsLayoutOffset) {
+  auto container = Box(page.get(), "absolute");
+  container->SetStyle(kPropertyIDLeft, lepus::Value("31px"));
+  container->SetStyle(kPropertyIDTop, lepus::Value("17px"));
+  auto outer = Box(container.get(), "static");
+  outer->SetStyle(kPropertyIDMarginLeft, lepus::Value("11px"));
+  auto inner = Box(outer.get(), "static");
+  inner->SetStyle(kPropertyIDMarginTop, lepus::Value("13px"));
+  auto absolute = Box(inner.get(), "absolute");
+  absolute->SetStyle(kPropertyIDLeft, lepus::Value("7px"));
+  absolute->SetStyle(kPropertyIDTop, lepus::Value("5px"));
+  absolute->SetStyle(kPropertyIDOpacity, lepus::Value(0.7));
+  Flush();
+
+  auto* fragment = absolute->fragment_impl();
+  ASSERT_EQ(absolute->slnode()->ContainingBlockEstablisher(),
+            container->slnode());
+  ASSERT_TRUE(fragment->has_platform_renderer_);
+  auto check = [&](Fragment* parent, float x, float y) {
+    EXPECT_EQ(fragment->fragment_parent(), parent);
+    EXPECT_FLOAT_EQ(fragment->LayoutResult().layout_result.offset_.X(), 7.f);
+    EXPECT_FLOAT_EQ(fragment->LayoutResult().layout_result.offset_.Y(), 5.f);
+    EXPECT_FLOAT_EQ(fragment->drawing_offset_[0], x);
+    EXPECT_FLOAT_EQ(fragment->drawing_offset_[1], y);
+    DisplayListBuilder builder;
+    // An explicit z-index can give the containing block its own platform
+    // layer. DrawView then records an offset local to that layer.
+    ASSERT_TRUE(parent->has_platform_renderer_);
+    parent->DrawChildren(builder);
+    auto items = CollectDisplayListItems(builder.Build());
+    auto view = std::find_if(items.begin(), items.end(), [&](const auto& item) {
+      return item.type == DisplayListOpType::kDrawView &&
+             item.payload.draw_view.view_id == fragment->id();
+    });
+    ASSERT_NE(view, items.end());
+    EXPECT_FLOAT_EQ(view->payload.draw_view.offset_x, x);
+    EXPECT_FLOAT_EQ(view->payload.draw_view.offset_y, y);
+  };
+  // Auto leaves the positioned ancestor transparent to paint ordering.
+  check(page->fragment_impl(), 38.f, 22.f);
+  container->SetStyle(kPropertyIDZIndex, lepus::Value(0));
+  Flush(false);
+  check(container->fragment_impl(), 7.f, 5.f);
+
+  // Changing only the containing block's stacking level moves its descendant.
+  container->SetStyle(kPropertyIDZIndex, lepus::Value("auto"));
+  Flush(false);
+  check(page->fragment_impl(), 38.f, 22.f);
+  outer->SetStyle(kPropertyIDMarginLeft, lepus::Value("23px"));
+  Flush();
+  check(page->fragment_impl(), 38.f, 22.f);
+  container->SetStyle(kPropertyIDZIndex, lepus::Value(0));
+  Flush(false);
+  check(container->fragment_impl(), 7.f, 5.f);
+}
+
+TEST_F(FragmentPositionTest,
+       StaticStackingContextDoesNotBecomeContainingBlock) {
+  auto outer = Box(page.get(), "static");
+  outer->SetStyle(kPropertyIDMarginLeft, lepus::Value("23px"));
+  outer->SetStyle(kPropertyIDMarginTop, lepus::Value("19px"));
+  outer->SetStyle(kPropertyIDOpacity, lepus::Value(0.5));
+  auto absolute = Box(outer.get(), "absolute");
+  absolute->SetStyle(kPropertyIDLeft, lepus::Value("6px"));
+  absolute->SetStyle(kPropertyIDTop, lepus::Value("9px"));
+  absolute->SetStyle(kPropertyIDZIndex, lepus::Value(1));
+  Flush();
+  auto* fragment = absolute->fragment_impl();
+  ASSERT_EQ(absolute->slnode()->ContainingBlockEstablisher(), page->slnode());
+  ASSERT_EQ(fragment->fragment_parent(), outer->fragment_impl());
+  EXPECT_FLOAT_EQ(fragment->drawing_offset_[0], -17.f);
+  EXPECT_FLOAT_EQ(fragment->drawing_offset_[1], -10.f);
+
+  // The child's layout result stays the same as its paint parent moves.
+  outer->SetStyle(kPropertyIDMarginTop, lepus::Value("12px"));
+  Flush();
+  EXPECT_FLOAT_EQ(fragment->drawing_offset_[1], -3.f);
+  outer->SetStyle(kPropertyIDOpacity, lepus::Value());
+  Flush(false);
+  EXPECT_EQ(fragment->fragment_parent(), page->fragment_impl());
+  EXPECT_FLOAT_EQ(fragment->drawing_offset_[0], 6.f);
+  EXPECT_FLOAT_EQ(fragment->drawing_offset_[1], 9.f);
+}
+
+TEST_F(FragmentPositionTest, StaticAndPositionedPaintPhasesFollowTreeOrder) {
+  auto before = Box(page.get(), "relative");
+  auto wrapper = Box(page.get(), "static");
+  auto positioned = Box(wrapper.get(), "relative");
+  auto absolute = Box(wrapper.get(), "absolute");
+  auto after = Box(page.get(), "absolute");
+  auto flow = Box(page.get(), "static");
+  auto negative = Box(wrapper.get(), "absolute");
+  auto positive = Box(wrapper.get(), "absolute");
+  negative->SetStyle(kPropertyIDZIndex, lepus::Value(-2));
+  positive->SetStyle(kPropertyIDZIndex, lepus::Value(3));
+  Flush();
+  auto* root = page->fragment_impl();
+  auto* parent = wrapper->fragment_impl();
+  auto check = [&]() {
+    EXPECT_THAT(root->children_,
+                ::testing::ElementsAre(
+                    negative->fragment_impl(), parent, flow->fragment_impl(),
+                    before->fragment_impl(), positioned->fragment_impl(),
+                    absolute->fragment_impl(), after->fragment_impl(),
+                    positive->fragment_impl()));
+  };
+  check();
+  wrapper->SetStyle(kPropertyIDPosition, lepus::Value("relative"));
+  Flush();
+  EXPECT_TRUE(parent->children_.empty());
+  EXPECT_THAT(root->children_,
+              ::testing::ElementsAre(
+                  negative->fragment_impl(), flow->fragment_impl(),
+                  before->fragment_impl(), parent, positioned->fragment_impl(),
+                  absolute->fragment_impl(), after->fragment_impl(),
+                  positive->fragment_impl()));
+
+  wrapper->SetStyle(kPropertyIDPosition, lepus::Value("static"));
+  Flush();
+  check();
+  page->RemoveNode(wrapper);
+  Flush();
+  EXPECT_EQ(absolute->fragment_impl()->fragment_parent(), nullptr);
+  EXPECT_EQ(positive->fragment_impl()->fragment_parent(), nullptr);
+  page->InsertNodeBefore(wrapper, after);
+  Flush();
+  check();
+}
+
+TEST_F(FragmentPositionTest, StaticZIndexDependsOnBoxParentDisplay) {
+  auto parent = Box(page.get(), "relative");
+  parent->SetStyle(kPropertyIDDisplay, lepus::Value("linear"));
+  auto item = Box(parent.get(), "static");
+  item->SetStyle(kPropertyIDZIndex, lepus::Value(1));
+  auto child = Box(item.get(), "absolute");
+  child->SetStyle(kPropertyIDZIndex, lepus::Value(4));
+  Flush();
+  auto* root = page->fragment_impl();
+  auto* box = item->fragment_impl();
+  EXPECT_FALSE(box->was_stacking_context());
+  EXPECT_EQ(box->fragment_parent(), parent->fragment_impl());
+  EXPECT_EQ(child->fragment_impl()->fragment_parent(), root);
+
+  parent->SetStyle(kPropertyIDDisplay, lepus::Value("flex"));
+  Flush();
+  EXPECT_TRUE(box->was_stacking_context());
+  EXPECT_EQ(box->fragment_parent(), root);
+  EXPECT_EQ(child->fragment_impl()->fragment_parent(), box);
+  EXPECT_EQ(child->slnode()->ContainingBlockEstablisher(), parent->slnode());
+
+  item->SetStyle(kPropertyIDZIndex, lepus::Value(0));
+  Flush(false);
+  EXPECT_TRUE(box->was_stacking_context());
+  EXPECT_EQ(child->fragment_impl()->fragment_parent(), box);
+  item->SetStyle(kPropertyIDZIndex, lepus::Value());
+  Flush(false);
+  EXPECT_FALSE(box->was_stacking_context());
+  EXPECT_EQ(child->fragment_impl()->fragment_parent(), root);
+}
+
+// WPT css/css-position/position-absolute-dynamic-containing-block.html.
+// css/css-position/sticky/position-sticky-top.html
+TEST_F(FragmentPositionTest, StickyInsetUsesScrollViewportAndStopsAtBlockEnd) {
+  page->SetRawInlineStyles("width:300px;height:300px;");
+  auto scroll = manager->CreateFiberScrollView(base::String("scroll-view"));
+  scroll->SetRawInlineStyles("position:relative;width:100px;height:80px;");
+  scroll->SetAttribute("scroll-y", lepus::Value(true));
+  page->InsertNode(scroll);
+  auto content = Box(scroll.get(), "static");
+  content->SetStyle(kPropertyIDHeight, lepus::Value("200px"));
+  content->SetStyle(kPropertyIDDisplay, lepus::Value("flex"));
+  content->SetStyle(kPropertyIDFlexDirection, lepus::Value("column"));
+  content->SetStyle(kPropertyIDOverflow, lepus::Value("visible"));
+  auto spacer = Box(content.get(), "static");
+  spacer->SetStyle(kPropertyIDHeight, lepus::Value("40px"));
+  auto sticky = Box(content.get(), "sticky");
+  sticky->SetStyle(kPropertyIDHeight, lepus::Value("30px"));
+  sticky->SetStyle(kPropertyIDTop, lepus::Value("12.5%"));
+  sticky->SetAttribute("minimum-touch-target-size", lepus::Value(0.f));
+  auto tail = Box(scroll.get(), "static");
+  tail->SetStyle(kPropertyIDHeight, lepus::Value("100px"));
+  Flush();
+  auto* platform = static_cast<NativeMockPaintingContext*>(
+                       manager->painting_context()->impl())
+                       ->GetNativePlatformRef();
+  platform->scrollable_signs.insert(scroll->impl_id());
+  manager->Repaint();
+  EXPECT_FLOAT_EQ(sticky->slnode()->GetLayoutResult().offset_.Y(), 40);
+  ASSERT_EQ(sticky->fragment_impl()->fragment_parent(), page->fragment_impl());
+  auto* source = platform->renderers_.at(scroll->impl_id()).get();
+  auto layer = platform->renderers_.at(sticky->impl_id());
+  auto* state = layer->GetPlatformState();
+  ASSERT_TRUE(state->scroll_projection);
+  source->UpdateScrollOffset(0, 10);
+  EXPECT_FLOAT_EQ(state->scroll_projection->offset[1], -10);
+  source->UpdateScrollOffset(0, 62);
+  EXPECT_FLOAT_EQ(state->scroll_projection->offset[1], -30);
+  ASSERT_TRUE(state->scroll_projection->clip);
+  EXPECT_FLOAT_EQ((*state->scroll_projection->clip)[1], -10);
+  EXPECT_EQ(Hit(12, 20), sticky->impl_id());
+  EXPECT_NE(Hit(12, 4), sticky->impl_id());
+  source->UpdateScrollOffset(0, 180);
+  EXPECT_FLOAT_EQ(state->scroll_projection->offset[1], -50);
+  EXPECT_FLOAT_EQ((*state->scroll_projection->clip)[1], 10);
+
+  // The scroller itself can become the paint parent without a layout.
+  scroll->SetStyle(kPropertyIDZIndex, lepus::Value(0));
+  Flush(false);
+  manager->Repaint();
+  ASSERT_EQ(sticky->fragment_impl()->fragment_parent(),
+            scroll->fragment_impl());
+  source->UpdateScrollOffset(0, 62);
+  ASSERT_TRUE(state->scroll_projection);
+  EXPECT_FLOAT_EQ(state->scroll_projection->offset[1], 32);
+  EXPECT_FALSE(state->scroll_projection->clip);
+  sticky->SetStyle(kPropertyIDTop, lepus::Value("auto"));
+  Flush();
+  manager->Repaint();
+  EXPECT_FALSE(state->scroll_projection);
+}
+
+TEST_F(FragmentPositionTest, CoordinateConversionFollowsTheContainingBlock) {
+  page->SetRawInlineStyles("width:360px;height:400px;");
+  auto scroll = manager->CreateFiberScrollView(base::String("scroll-view"));
+  scroll->SetRawInlineStyles(
+      "width:160px;height:130px;margin:41px 0 0 23px;border:5px solid red;");
+  scroll->SetAttribute("scroll-y", lepus::Value(true));
+  page->InsertNode(scroll);
+  auto wrapper = Box(scroll.get(), "static");
+  wrapper->SetRawInlineStyles(
+      "width:100px;height:300px;margin:13px 0 0 7px;overflow:hidden;");
+  auto absolute = Box(wrapper.get(), "absolute");
+  absolute->SetStyle(kPropertyIDLeft, lepus::Value("9px"));
+  absolute->SetStyle(kPropertyIDTop, lepus::Value("19px"));
+  auto fixed = Box(wrapper.get(), "fixed");
+  fixed->SetStyle(kPropertyIDLeft, lepus::Value("11px"));
+  fixed->SetStyle(kPropertyIDTop, lepus::Value("17px"));
+  Flush();
+  auto* platform = static_cast<NativeMockPaintingContext*>(
+                       manager->painting_context()->impl())
+                       ->GetNativePlatformRef();
+  platform->scrollable_signs.insert(scroll->impl_id());
+  manager->Repaint();
+  auto* source = platform->renderers_.at(scroll->impl_id()).get();
+  auto check = [&](Element* node, float x, float y, float visible_top) {
+    SCOPED_TRACE(node->impl_id());
+    auto p = ConvertPointBetweenElements({3, 8}, node, page.get());
+    ASSERT_TRUE(p);
+    EXPECT_FLOAT_EQ(p->X(), x + 3);
+    EXPECT_FLOAT_EQ(p->Y(), y + 8);
+    auto local = ConvertPointBetweenElements({x + 3, y + 8}, page.get(), node);
+    ASSERT_TRUE(local);
+    EXPECT_FLOAT_EQ(local->X(), 3);
+    EXPECT_FLOAT_EQ(local->Y(), 8);
+    auto clip =
+        ConvertRectBetweenElements({{0, 0}, {100, 80}}, node, page.get(), true);
+    ASSERT_TRUE(clip);
+    EXPECT_FLOAT_EQ(clip->X(), x);
+    EXPECT_FLOAT_EQ(clip->Y(), visible_top);
+    EXPECT_FLOAT_EQ(clip->Height(), y + 80 - visible_top);
+  };
+  source->UpdateScrollOffset(0, 38);
+  // Both boxes bypass the static ancestors and their clips.
+  check(absolute.get(), 9, 19, 19);
+  check(fixed.get(), 11, 17, 17);
+
+  scroll->SetStyle(kPropertyIDPosition, lepus::Value("relative"));
+  Flush();
+  manager->Repaint();
+  // Absolute starts at the padding edge (23 + 5, 41 + 5).
+  check(absolute.get(), 37, 27, 46);
+  check(fixed.get(), 11, 17, 17);
+
+  scroll->SetStyle(kPropertyIDTransform, lepus::Value("translate(7px, 4px)"));
+  Flush();
+  manager->Repaint();
+  // Transform captures fixed. Both now follow scroll, bypassing the wrapper.
+  ASSERT_FALSE(fixed->slnode()->IsViewportFixed());
+  check(absolute.get(), 44, 31, 50);
+  check(fixed.get(), 46, 29, 50);
+  source->UpdateScrollOffset(0, 3);
+  check(fixed.get(), 46, 64, 64);
+
+  scroll->SetStyle(kPropertyIDTransform, lepus::Value("none"));
+  Flush();
+  manager->Repaint();
+  check(fixed.get(), 11, 17, 17);
+}
+
+TEST_F(FragmentPositionTest, ResettingMinimumRestoresContentBasedHeight) {
+  page->SetRawInlineStyles("width:320px;height:300px;");
+  auto item = manager->CreateFiberView();
+  item->SetRawInlineStyles(
+      "position:absolute;width:160px;aspect-ratio:2;overflow:visible;");
+  page->InsertNode(item);
+  auto child = Box(item.get(), "static");
+  child->SetRawInlineStyles("height:130px;flex-shrink:0;");
+  auto check = [&](float height) {
+    Flush();
+    const auto& size = item->slnode()->GetLayoutResult().size_;
+    EXPECT_FLOAT_EQ(size.width_, 160);
+    EXPECT_FLOAT_EQ(size.height_, height);
+  };
+  check(130);
+  item->SetStyle(kPropertyIDMinHeight, lepus::Value("0px"));
+  check(80);
+  item->SetStyle(kPropertyIDMinHeight, lepus::Value());
+  check(130);
+  item->SetStyle(kPropertyIDOverflow, lepus::Value("hidden"));
+  check(80);
+  item->SetStyle(kPropertyIDOverflow, lepus::Value("visible"));
+  check(130);
+}
+
+TEST_F(FragmentPositionTest,
+       MixedOverflowClipsBothAxesAndRestoresVisibleOverflow) {
+  page->SetRawInlineStyles("width:320px;height:300px;");
+  auto scroll = manager->CreateFiberScrollView(base::String("scroll-view"));
+  scroll->SetRawInlineStyles("width:120px;height:100px;position:relative;");
+  scroll->SetAttribute("scroll-y", lepus::Value(true));
+  page->InsertNode(scroll);
+  auto wrapper = Box(scroll.get(), "relative");
+  wrapper->SetRawInlineStyles(
+      "position:relative;width:80px;height:40px;overflow-x:hidden;"
+      "overflow-y:visible;");
+  auto target = Box(wrapper.get(), "absolute");
+  target->SetRawInlineStyles(
+      "position:absolute;left:40px;top:20px;width:60px;height:110px;"
+      "z-index:3;");
+  target->SetAttribute("minimum-touch-target-size", lepus::Value(0.f));
+  auto check = [&](bool clipped) {
+    Flush();
+    manager->Repaint();
+    const auto* range = scroll->fragment_impl()->scroll_info_.get();
+    ASSERT_TRUE(range);
+    EXPECT_EQ(wrapper->slnode()->IsScrollClip(), clipped);
+    EXPECT_FLOAT_EQ(range->width, clipped ? 80 : 100);
+    EXPECT_FLOAT_EQ(range->height, clipped ? 40 : 130);
+    auto rect = ConvertRectBetweenElements({{0, 0}, {60, 110}}, target.get(),
+                                           page.get(), true);
+    ASSERT_TRUE(rect);
+    EXPECT_FLOAT_EQ(rect->Width(), clipped ? 40 : 60);
+    EXPECT_FLOAT_EQ(rect->Height(), clipped ? 20 : 80);
+    EXPECT_EQ(Hit(55, 30), target->impl_id());
+    EXPECT_EQ(Hit(90, 30) == target->impl_id(), !clipped);
+    EXPECT_EQ(Hit(55, 70) == target->impl_id(), !clipped);
+  };
+  check(true);
+  wrapper->SetStyle(kPropertyIDOverflowX, lepus::Value("visible"));
+  check(false);
+  wrapper->SetStyle(kPropertyIDOverflowY, lepus::Value("hidden"));
+  check(true);
+  wrapper->SetStyle(kPropertyIDOverflowY, lepus::Value("visible"));
+  check(false);
+}
+
+TEST_F(FragmentPositionTest, StickyUsesPaddedViewportAndContentEnd) {
+  page->SetRawInlineStyles("width:300px;height:300px;");
+  auto scroll = manager->CreateFiberScrollView(base::String("scroll-view"));
+  scroll->SetRawInlineStyles(
+      "position:relative;width:120px;height:110px;box-sizing:border-box;"
+      "border-style:solid;border-width:4px 0 6px;padding:12px 0 18px;");
+  scroll->SetAttribute("scroll-y", lepus::Value(true));
+  page->InsertNode(scroll);
+  auto gap = Box(scroll.get(), "static");
+  gap->SetRawInlineStyles("height:40px;flex-shrink:0;");
+  auto sticky = Box(scroll.get(), "sticky");
+  sticky->SetRawInlineStyles(
+      "position:sticky;top:25%;width:90px;height:30px;margin:5px 0 9px;"
+      "flex-shrink:0;z-index:-1;");
+  auto tail = Box(scroll.get(), "static");
+  tail->SetRawInlineStyles(
+      "height:316px;flex-shrink:0;transform:translateY(0px);");
+  Flush();
+  auto* platform = static_cast<NativeMockPaintingContext*>(
+                       manager->painting_context()->impl())
+                       ->GetNativePlatformRef();
+  platform->scrollable_signs.insert(scroll->impl_id());
+  manager->Repaint();
+  auto* source = platform->renderers_.at(scroll->impl_id()).get();
+  ASSERT_FLOAT_EQ(sticky->slnode()->GetLayoutResult().offset_.Y(), 61);
+  auto check = [&](float y, float expected) {
+    SCOPED_TRACE(y);
+    source->UpdateScrollOffset(0, y);
+    auto point = ConvertPointBetweenElements({0, 0}, sticky.get(), page.get());
+    ASSERT_TRUE(point);
+    EXPECT_FLOAT_EQ(point->Y(), expected);
+    auto projection = platform->renderers_.at(sticky->impl_id())
+                          ->GetPlatformState()
+                          ->scroll_projection;
+    ASSERT_TRUE(projection);
+    EXPECT_FLOAT_EQ(61 + projection->offset[1], expected);
+  };
+  // The content viewport starts at 4 + 12 and is 110 - 10 - 30 high.
+  check(0, 61);
+  check(100, 16 + 70 * .25f);
+  sticky->SetStyle(kPropertyIDTop, lepus::Value("90px"));
+  Flush();
+  manager->Repaint();
+  check(100, 106);
+  // Content ends at 16 + 400. Reserve the sticky box's end margin.
+  check(280, 416 - 9 - 30 - 280);
+  check(330, 416 - 9 - 30 - 330);
+  tail->SetStyle(kPropertyIDHeight, lepus::Value("366px"));
+  Flush();
+  manager->Repaint();
+  check(330, 466 - 9 - 30 - 330);
+  // A transform can extend the scroll range without updating layout.
+  tail->SetStyle(kPropertyIDTransform, lepus::Value("translateY(100px)"));
+  Flush(false);
+  manager->Repaint();
+  check(330, 106);
+  check(462, 566 - 18 - 9 - 30 - 462);
+  tail->SetStyle(kPropertyIDTransform, lepus::Value("translateY(0px)"));
+  Flush(false);
+  manager->Repaint();
+  check(330, 466 - 9 - 30 - 330);
+  sticky->SetStyle(kPropertyIDTop, lepus::Value("auto"));
+  sticky->SetStyle(kPropertyIDBottom, lepus::Value("25%"));
+  Flush();
+  manager->Repaint();
+  check(0, 16 + 70 * .75f - 30);
+
+  // With only bottom specified, the top edge may leave the scrollport.
+  // The containing block still limits travel to the 40px gap.
+  sticky->SetStyle(kPropertyIDBottom, lepus::Value("60px"));
+  Flush();
+  manager->Repaint();
+  check(0, 21);
+  check(30, 16 + 70 - 60 - 30);
+  check(75, 61 - 75);
+}
+
+TEST_F(FragmentPositionTest, NestedStickyAccountsForInheritedMovement) {
+  page->SetRawInlineStyles("width:300px;height:300px;");
+  auto scroll = manager->CreateFiberScrollView(base::String("scroll-view"));
+  scroll->SetRawInlineStyles("position:relative;width:120px;height:100px;");
+  scroll->SetAttribute("scroll-y", lepus::Value(true));
+  page->InsertNode(scroll);
+  auto content = Box(scroll.get(), "static");
+  content->SetRawInlineStyles(
+      "height:400px;display:flex;flex-direction:column;overflow:visible;");
+  Box(content.get(), "static")
+      ->SetStyle(kPropertyIDHeight, lepus::Value("40px"));
+  auto outer = Box(content.get(), "sticky");
+  outer->SetRawInlineStyles(
+      "position:sticky;top:10px;height:80px;display:flex;flex-direction:column;"
+      "overflow:visible;");
+  Box(outer.get(), "static")->SetStyle(kPropertyIDHeight, lepus::Value("10px"));
+  auto inner = Box(outer.get(), "sticky");
+  inner->SetRawInlineStyles(
+      "position:sticky;top:25px;height:20px;overflow:visible;");
+  inner->SetAttribute("minimum-touch-target-size", lepus::Value(0.f));
+  auto fixed = Box(inner.get(), "fixed");
+  fixed->SetStyle(kPropertyIDLeft, lepus::Value("150px"));
+  fixed->SetStyle(kPropertyIDTop, lepus::Value("2px"));
+  fixed->SetAttribute("minimum-touch-target-size", lepus::Value(0.f));
+  Box(scroll.get(), "static")
+      ->SetStyle(kPropertyIDHeight, lepus::Value("200px"));
+  Flush();
+  auto* platform = static_cast<NativeMockPaintingContext*>(
+                       manager->painting_context()->impl())
+                       ->GetNativePlatformRef();
+  platform->scrollable_signs.insert(scroll->impl_id());
+  manager->Repaint();
+  auto* source = platform->renderers_.at(scroll->impl_id()).get();
+  auto projection = [&](const Element& node) {
+    return platform->renderers_.at(node.impl_id())
+        ->GetPlatformState()
+        ->scroll_projection;
+  };
+  ASSERT_FLOAT_EQ(outer->slnode()->GetLayoutResult().offset_.Y(), 40);
+  ASSERT_FLOAT_EQ(inner->slnode()->GetLayoutResult().offset_.Y(), 10);
+  ASSERT_TRUE(projection(*outer) && projection(*inner) && projection(*fixed));
+  // Outer sticks at 10 until its block ends at 400. Inner starts at 50
+  // and can move by at most 80 - 10 - 20 = 50 inside the outer box.
+  auto check = [&](float y, float outer_top, float inner_top) {
+    SCOPED_TRACE(y);
+    source->UpdateScrollOffset(0, y);
+    const float outer_y = 40 + projection(*outer)->offset[1];
+    const float inner_y = outer_y + 10 + projection(*inner)->offset[1];
+    EXPECT_FLOAT_EQ(outer_y, outer_top);
+    EXPECT_FLOAT_EQ(inner_y, inner_top);
+    auto point = ConvertPointBetweenElements({0, 0}, inner.get(), page.get());
+    ASSERT_TRUE(point);
+    EXPECT_FLOAT_EQ(point->Y(), inner_top);
+    EXPECT_FLOAT_EQ(inner_y - 50 + projection(*fixed)->offset[1], 0);
+    EXPECT_EQ(Hit(155, 5), fixed->impl_id());
+    if (inner_top >= 0) EXPECT_EQ(Hit(20, inner_top + 5), inner->impl_id());
+  };
+  check(0, 40, 50);
+  check(30, 10, 25);
+  check(130, 10, 25);
+  check(360, -40, 20);
+  check(380, -60, 0);
+  check(400, -80, -20);
+  check(20, 20, 30);
+
+  outer->SetStyle(kPropertyIDTop, lepus::Value("auto"));
+  Flush();
+  manager->Repaint();
+  check(50, -10, 25);
+}
+
+TEST_F(FragmentPositionTest, StickyRespectsStationaryClipAndViewport) {
+  page->SetRawInlineStyles("width:300px;height:300px;overflow:visible;");
+  auto content = Box(page.get(), "static");
+  content->SetRawInlineStyles("width:100px;height:120px;overflow:hidden;");
+  auto sticky = Box(content.get(), "sticky");
+  sticky->SetRawInlineStyles(
+      "position:sticky;top:25%;height:30px;width:50px;overflow:visible;");
+  auto fixed = Box(sticky.get(), "fixed");
+  fixed->SetStyle(kPropertyIDLeft, lepus::Value("150px"));
+  fixed->SetStyle(kPropertyIDTop, lepus::Value("2px"));
+  fixed->SetAttribute("minimum-touch-target-size", lepus::Value(0.f));
+  sticky->SetAttribute("minimum-touch-target-size", lepus::Value(0.f));
+  Flush();
+  manager->Repaint();
+  EXPECT_EQ(Hit(155, 5), fixed->impl_id());
+  EXPECT_EQ(Hit(15, 35), sticky->impl_id());
+  EXPECT_NE(Hit(15, 5), sticky->impl_id());
+
+  content->SetStyle(kPropertyIDOverflow, lepus::Value("visible"));
+  Flush();
+  manager->Repaint();
+  // The viewport now supplies 25% of 300. The block caps the shift at 90.
+  EXPECT_EQ(Hit(15, 80), sticky->impl_id());
+  EXPECT_EQ(Hit(155, 5), fixed->impl_id());
+  sticky->SetStyle(kPropertyIDTop, lepus::Value("50%"));
+  Flush();
+  manager->Repaint();
+  EXPECT_EQ(Hit(15, 115), sticky->impl_id());
+  EXPECT_NE(Hit(15, 85), sticky->impl_id());
+  EXPECT_EQ(Hit(155, 5), fixed->impl_id());
+}
+
+TEST_F(FragmentPositionTest, HorizontalStickyDoesNotDragViewportFixedContent) {
+  manager->GetConfig()->SetEnableCSSInheritance(true);
+  page->SetRawInlineStyles("width:300px;height:300px;");
+  auto scroll = manager->CreateFiberScrollView(base::String("scroll-view"));
+  scroll->SetRawInlineStyles("width:100px;height:80px;");
+  scroll->SetAttribute("scroll-x", lepus::Value(true));
+  page->InsertNode(scroll);
+  auto content = Box(scroll.get(), "static");
+  content->SetRawInlineStyles(
+      "width:240px;height:80px;display:flex;flex-direction:row;overflow:"
+      "visible;");
+  auto spacer = Box(content.get(), "static");
+  spacer->SetStyle(kPropertyIDWidth, lepus::Value("60px"));
+  auto sticky = Box(content.get(), "sticky");
+  sticky->SetStyle(kPropertyIDWidth, lepus::Value("40px"));
+  sticky->SetStyle(kPropertyIDLeft, lepus::Value("10px"));
+  sticky->SetStyle(kPropertyIDOverflow, lepus::Value("visible"));
+  auto fixed = Box(sticky.get(), "fixed");
+  fixed->SetStyle(kPropertyIDLeft, lepus::Value("120px"));
+  fixed->SetStyle(kPropertyIDTop, lepus::Value("10px"));
+  fixed->SetAttribute("minimum-touch-target-size", lepus::Value(0.f));
+  Flush();
+  auto* platform = static_cast<NativeMockPaintingContext*>(
+                       manager->painting_context()->impl())
+                       ->GetNativePlatformRef();
+  platform->scrollable_signs.insert(scroll->impl_id());
+  manager->Repaint();
+  ASSERT_EQ(fixed->fragment_impl()->fragment_parent(), sticky->fragment_impl());
+  ASSERT_TRUE(fixed->slnode()->IsViewportFixed());
+  auto* source = platform->renderers_.at(scroll->impl_id()).get();
+  const auto* stuck =
+      platform->renderers_.at(sticky->impl_id())->GetPlatformState();
+  const auto* pinned =
+      platform->renderers_.at(fixed->impl_id())->GetPlatformState();
+  ASSERT_TRUE(stuck->scroll_projection);
+  ASSERT_TRUE(pinned->scroll_projection);
+  for (int x : {0, 20, 90, 140, 10}) {
+    source->UpdateScrollOffset(x, 0);
+    EXPECT_FLOAT_EQ(stuck->scroll_projection->offset[0], -std::min(x, 50));
+    EXPECT_FLOAT_EQ(pinned->scroll_projection->offset[0], std::min(x, 50));
+    EXPECT_EQ(Hit(125, 15), fixed->impl_id());
+  }
+  // Keep the right inset when there is no opposing inset. The sticky
+  // box starts at 60 and its right edge must land at 100 - 80.
+  sticky->SetStyle(kPropertyIDLeft, lepus::Value("auto"));
+  sticky->SetStyle(kPropertyIDRight, lepus::Value("80px"));
+  Flush();
+  manager->Repaint();
+  source->UpdateScrollOffset(30, 0);
+  EXPECT_FLOAT_EQ(stuck->scroll_projection->offset[0], -80);
+  EXPECT_FLOAT_EQ(pinned->scroll_projection->offset[0], 80);
+  EXPECT_EQ(Hit(125, 15), fixed->impl_id());
+
+  // Reverse flex flow along with direction to keep the normal x at 60.
+  // When the insets conflict, the containing block's logical start wins.
+  auto check = [&](float left) {
+    Flush();
+    manager->Repaint();
+    source->UpdateScrollOffset(60, 0);
+    ASSERT_FLOAT_EQ(sticky->slnode()->GetLayoutResult().offset_.X(), 60);
+    EXPECT_FLOAT_EQ(60 + stuck->scroll_projection->offset[0], left);
+    EXPECT_FLOAT_EQ(pinned->scroll_projection->offset[0], 60 - left);
+    EXPECT_EQ(Hit(125, 15), fixed->impl_id());
+  };
+  sticky->SetStyle(kPropertyIDLeft, lepus::Value("80px"));
+  sticky->SetStyle(kPropertyIDRight, lepus::Value("20px"));
+  check(80);
+  content->SetStyle(kPropertyIDDirection, lepus::Value("rtl"));
+  content->SetStyle(kPropertyIDFlexDirection, lepus::Value("row-reverse"));
+  check(100 - 20 - 40);
+  sticky->SetStyle(kPropertyIDRight, lepus::Value("auto"));
+  check(80);
+}
+
+// Check the actual painted and hittable extent as the same node moves.
+TEST_F(FragmentPositionTest, ProjectedScrollClipTracksRadiusAndHitArea) {
+  page->SetRawInlineStyles("width:300px;height:300px;");
+  auto scroll = manager->CreateFiberScrollView(base::String("scroll-view"));
+  scroll->SetRawInlineStyles("position:relative;width:100px;height:80px;");
+  scroll->SetAttribute("scroll-y", lepus::Value(true));
+  page->InsertNode(scroll);
+  auto child = Box(scroll.get(), "absolute");
+  child->SetStyle(kPropertyIDHeight, lepus::Value("160px"));
+  child->SetStyle(kPropertyIDTop, lepus::Value("0px"));
+  child->SetStyle(kPropertyIDLeft, lepus::Value("0px"));
+  child->SetStyle(kPropertyIDZIndex, lepus::Value(2));
+  child->SetAttribute("minimum-touch-target-size", lepus::Value(0.f));
+  Flush();
+  auto* platform = static_cast<NativeMockPaintingContext*>(
+                       manager->painting_context()->impl())
+                       ->GetNativePlatformRef();
+  platform->scrollable_signs.insert(scroll->impl_id());
+  manager->Repaint();
+  auto layer = platform->renderers_.at(child->impl_id());
+  auto* state = layer->GetPlatformState();
+  ASSERT_TRUE(state->scroll_projection);
+  EXPECT_FALSE(state->scroll_projection->rounded);
+  EXPECT_EQ(Hit(2, 2), child->impl_id());
+
+  scroll->SetStyle(kPropertyIDBorderRadius, lepus::Value("20px"));
+  Flush(false);
+  manager->Repaint();
+  ASSERT_TRUE(state->scroll_projection);
+  ASSERT_TRUE(state->scroll_projection->rounded);
+  EXPECT_NE(Hit(2, 2), child->impl_id());
+  EXPECT_EQ(Hit(10, 10), child->impl_id());
+  platform->renderers_.at(scroll->impl_id())->UpdateScrollOffset(0, 40);
+  EXPECT_NE(Hit(98, 78), child->impl_id());
+  EXPECT_EQ(Hit(50, 78), child->impl_id());
+
+  scroll->SetStyle(kPropertyIDBorderRadius, lepus::Value("0px"));
+  Flush(false);
+  manager->Repaint();
+  ASSERT_TRUE(state->scroll_projection);
+  EXPECT_FALSE(state->scroll_projection->rounded);
+  EXPECT_EQ(Hit(2, 2), child->impl_id());
+}
+
+TEST_F(FragmentPositionTest,
+       ScrollParentFollowsContainingBlockAfterRestacking) {
+  page->SetRawInlineStyles("width:300px;height:300px;");
+  auto scroll = manager->CreateFiberScrollView(base::String("scroll-view"));
+  scroll->SetRawInlineStyles("position:relative;width:100px;height:80px;");
+  scroll->SetAttribute("scroll-y", lepus::Value(true));
+  page->InsertNode(scroll);
+  auto content = Box(scroll.get(), "static");
+  content->SetStyle(kPropertyIDHeight, lepus::Value("200px"));
+  auto overlay = Box(page.get(), "absolute");
+  overlay->SetStyle(kPropertyIDZIndex, lepus::Value(1));
+  auto target = Box(content.get(), "absolute");
+  target->SetStyle(kPropertyIDTop, lepus::Value("80px"));
+  target->SetStyle(kPropertyIDLeft, lepus::Value("0px"));
+  target->SetStyle(kPropertyIDZIndex, lepus::Value(2));
+  target->SetAttribute("minimum-touch-target-size", lepus::Value(0.f));
+  Flush();
+  auto* platform = static_cast<NativeMockPaintingContext*>(
+                       manager->painting_context()->impl())
+                       ->GetNativePlatformRef();
+  platform->scrollable_signs.insert(scroll->impl_id());
+  manager->Repaint();
+  ASSERT_EQ(target->fragment_impl()->fragment_parent(), page->fragment_impl());
+  ASSERT_EQ(target->slnode()->ScrollClipParentId(), scroll->impl_id());
+  auto* list = platform->GetDisplayListForRenderer(target->impl_id());
+  ASSERT_NE(list, nullptr);
+  size_t count = 0;
+  auto* parents = list->GetScrollParents(count);
+  ASSERT_EQ(count, 1u);
+  ASSERT_NE(parents, nullptr);
+  EXPECT_EQ(parents[0].id, scroll->impl_id());
+  EXPECT_EQ(parents[0].mode, ScrollParent::Mode::kFollow);
+  EXPECT_FLOAT_EQ(parents[0].viewport.y, -80);
+  EXPECT_FLOAT_EQ(parents[0].viewport.height, 80);
+  auto* scroller = platform->renderers_.at(scroll->impl_id()).get();
+  auto layer = platform->renderers_.at(target->impl_id());
+  const auto* state = layer->GetPlatformState();
+  ASSERT_NE(state->scroll_projection, nullptr);
+  EXPECT_NE(Hit(12, 100), target->impl_id());
+  scroller->UpdateScrollOffset(0, 40);
+  EXPECT_FLOAT_EQ(state->scroll_projection->offset[1], -40);
+  EXPECT_NE(Hit(12, 20), target->impl_id());
+  EXPECT_EQ(Hit(12, 60), target->impl_id());
+  EXPECT_NE(Hit(12, 100), target->impl_id());
+
+  // The same coordinates are now relative to a containing block outside
+  // the scroller. A live offset must be removed even if the frame is equal.
+  scroll->SetStyle(kPropertyIDPosition, lepus::Value("static"));
+  Flush();
+  manager->Repaint();
+  EXPECT_EQ(target->slnode()->ScrollClipParentId(), -1);
+  EXPECT_EQ(state->scroll_projection, nullptr);
+  scroller->UpdateScrollOffset(0, 80);
+  EXPECT_EQ(Hit(12, 100), target->impl_id());
+  EXPECT_NE(Hit(12, 20), target->impl_id());
+
+  scroll->SetStyle(kPropertyIDPosition, lepus::Value("relative"));
+  Flush();
+  manager->Repaint();
+  ASSERT_NE(state->scroll_projection, nullptr);
+  EXPECT_FLOAT_EQ(state->scroll_projection->offset[1], -80);
+  EXPECT_EQ(Hit(12, 20), target->impl_id());
+  scroll->SetStyle(kPropertyIDZIndex, lepus::Value(0));
+  Flush(false);
+  manager->Repaint();
+  EXPECT_EQ(target->fragment_impl()->fragment_parent(),
+            scroll->fragment_impl());
+  EXPECT_EQ(state->scroll_projection, nullptr);
+}
+
+TEST_F(FragmentPositionTest, ProjectedScrollClipStaysInViewportSpace) {
+  page->SetRawInlineStyles("width:300px;height:300px;");
+  auto scroll = manager->CreateFiberScrollView(base::String("scroll-view"));
+  scroll->SetRawInlineStyles("position:relative;width:100px;height:64px;");
+  scroll->SetAttribute("scroll-y", lepus::Value(true));
+  page->InsertNode(scroll);
+  auto wrapper = Box(scroll.get(), "static");
+  wrapper->SetStyle(kPropertyIDHeight, lepus::Value("160px"));
+  auto target = Box(wrapper.get(), "absolute");
+  target->SetRawInlineStyles(
+      "position:absolute;top:64px;left:0;width:100px;height:80px;"
+      "transform:translateY(16px);background-color:green;");
+  target->SetAttribute("minimum-touch-target-size", lepus::Value(0.f));
+  Flush();
+  auto* platform = static_cast<NativeMockPaintingContext*>(
+                       manager->painting_context()->impl())
+                       ->GetNativePlatformRef();
+  platform->scrollable_signs.insert(scroll->impl_id());
+  manager->Repaint();
+  auto* source = platform->renderers_.at(scroll->impl_id()).get();
+  source->UpdateScrollOffset(0, 80);
+  ASSERT_EQ(target->fragment_impl()->fragment_parent(), page->fragment_impl());
+  EXPECT_EQ(Hit(25, 8), target->impl_id());
+  EXPECT_EQ(Hit(25, 60), target->impl_id());
+  EXPECT_NE(Hit(25, 70), target->impl_id());
+
+  // A property-only change must use the existing scroll offset and viewport.
+  target->SetStyle(kPropertyIDTransform, lepus::Value("scaleY(2)"));
+  Flush(false);
+  manager->Repaint();
+  EXPECT_EQ(Hit(25, 8), target->impl_id());
+  EXPECT_EQ(Hit(25, 60), target->impl_id());
+  EXPECT_NE(Hit(25, 70), target->impl_id());
+}
+
+TEST_F(FragmentPositionTest, ProjectedClipFollowsTheContainingBlockChain) {
+  page->SetRawInlineStyles("width:300px;height:300px;");
+  auto scroll = manager->CreateFiberScrollView(base::String("scroll-view"));
+  scroll->SetRawInlineStyles("position:relative;width:100px;height:80px;");
+  scroll->SetAttribute("scroll-y", lepus::Value(true));
+  page->InsertNode(scroll);
+  auto content = Box(scroll.get(), "static");
+  content->SetStyle(kPropertyIDHeight, lepus::Value("160px"));
+  content->SetStyle(kPropertyIDOverflow, lepus::Value("visible"));
+  auto clip = Box(content.get(), "relative");
+  clip->SetRawInlineStyles(
+      "position:relative;top:80px;width:100px;height:40px;overflow:hidden;");
+  auto target = Box(clip.get(), "absolute");
+  target->SetRawInlineStyles(
+      "position:absolute;top:0;left:0;z-index:2;"
+      "width:100px;height:80px;background-color:green;");
+  target->SetAttribute("minimum-touch-target-size", lepus::Value(0.f));
+  Flush();
+  auto* platform = static_cast<NativeMockPaintingContext*>(
+                       manager->painting_context()->impl())
+                       ->GetNativePlatformRef();
+  platform->scrollable_signs.insert(scroll->impl_id());
+  manager->Repaint();
+  auto* scroller = platform->renderers_.at(scroll->impl_id()).get();
+  scroller->UpdateScrollOffset(0, 80);
+  ASSERT_EQ(target->fragment_impl()->fragment_parent(), page->fragment_impl());
+  EXPECT_EQ(Hit(10, 10), target->impl_id());
+  EXPECT_NE(Hit(10, 60), target->impl_id());
+  scroller->UpdateScrollOffset(0, 60);
+  EXPECT_EQ(Hit(10, 55), target->impl_id());
+  EXPECT_NE(Hit(10, 65), target->impl_id());
+
+  // An intervening static clip no longer contains this absolute box.
+  clip->SetStyle(kPropertyIDPosition, lepus::Value("static"));
+  target->SetStyle(kPropertyIDTop, lepus::Value("80px"));
+  Flush();
+  manager->Repaint();
+  EXPECT_EQ(Hit(10, 65), target->impl_id());
+  EXPECT_NE(Hit(10, 85), target->impl_id());
+  clip->SetStyle(kPropertyIDPosition, lepus::Value("relative"));
+  target->SetStyle(kPropertyIDTop, lepus::Value("0px"));
+  Flush();
+  manager->Repaint();
+  EXPECT_NE(Hit(10, 65), target->impl_id());
+  clip->SetStyle(kPropertyIDOverflow, lepus::Value("visible"));
+  Flush();
+  manager->Repaint();
+  EXPECT_EQ(Hit(10, 65), target->impl_id());
+}
+
+TEST_F(FragmentPositionTest, ScrollTransformTracksBorderBoxResize) {
+  page->SetRawInlineStyles("width:300px;height:300px;");
+  auto scroll = manager->CreateFiberScrollView(base::String("scroll-view"));
+  scroll->SetRawInlineStyles("position:relative;width:100px;height:80px;");
+  scroll->SetAttribute("scroll-y", lepus::Value(true));
+  page->InsertNode(scroll);
+  auto target = Box(scroll.get(), "absolute");
+  target->SetRawInlineStyles(
+      "position:absolute;left:0;top:0;"
+      "width:100px;height:80px;transform:translateY(100%);");
+  target->SetAttribute("minimum-touch-target-size", lepus::Value(0.f));
+  Flush();
+  auto* platform = static_cast<NativeMockPaintingContext*>(
+                       manager->painting_context()->impl())
+                       ->GetNativePlatformRef();
+  platform->scrollable_signs.insert(scroll->impl_id());
+  manager->Repaint();
+  auto* scroller = platform->renderers_.at(scroll->impl_id()).get();
+  scroller->UpdateScrollOffset(0, 40);
+  EXPECT_NE(Hit(20, 30), target->impl_id());
+  EXPECT_EQ(Hit(20, 65), target->impl_id());
+  EXPECT_FLOAT_EQ(scroll->fragment_impl()->scroll_info_->height, 160);
+
+  target->SetStyle(kPropertyIDHeight, lepus::Value("60px"));
+  Flush();
+  manager->Repaint();
+  EXPECT_FLOAT_EQ(scroll->fragment_impl()->scroll_info_->height, 120);
+  EXPECT_EQ(Hit(20, 30), target->impl_id());
+  EXPECT_EQ(Hit(20, 65), target->impl_id());
+}
+
+TEST_F(FragmentPositionTest, TransformedOverflowIncludesBothBounds) {
+  page->SetRawInlineStyles("width:300px;height:300px;");
+  auto scroll = manager->CreateFiberScrollView(base::String("scroll-view"));
+  scroll->SetRawInlineStyles("position:relative;width:100px;height:80px;");
+  scroll->SetAttribute("scroll-y", lepus::Value(true));
+  page->InsertNode(scroll);
+  auto wrapper = Box(scroll.get(), "static");
+  auto target = Box(wrapper.get(), "absolute");
+  target->SetRawInlineStyles(
+      "position:absolute;top:0;left:0;width:100px;height:80px;"
+      "transform:translateY(80px);background-color:green;");
+  Flush();
+  auto* range = scroll->fragment_impl()->scroll_info_.get();
+  ASSERT_NE(range, nullptr);
+  EXPECT_FLOAT_EQ(range->height, 160);
+  EXPECT_FLOAT_EQ(range->width, 100);
+
+  // No layout pass is needed to extend or contract the visual overflow.
+  target->SetStyle(kPropertyIDTransform, lepus::Value("translateY(120px)"));
+  Flush(false);
+  manager->Repaint();
+  EXPECT_FLOAT_EQ(range->height, 200);
+  target->SetStyle(kPropertyIDTransform, lepus::Value("translateY(-60px)"));
+  Flush(false);
+  manager->Repaint();
+  EXPECT_FLOAT_EQ(range->height, 80);
+
+  // Combine transforms in the scrollport's coordinates, including the origin.
+  wrapper->SetRawInlineStyles(
+      "width:100px;height:80px;overflow:visible;"
+      "transform:scale(2);transform-origin:0px 0px;");
+  target->SetStyle(kPropertyIDTop, lepus::Value("20px"));
+  target->SetStyle(kPropertyIDTransform, lepus::Value("translateY(10px)"));
+  Flush();
+  EXPECT_FLOAT_EQ(range->width, 200);
+  EXPECT_FLOAT_EQ(range->height, 220);
+  wrapper->SetStyle(kPropertyIDOverflow, lepus::Value("hidden"));
+  Flush();
+  EXPECT_FLOAT_EQ(range->height, 160);
+}
+
+TEST_F(FragmentPositionTest, CapturedFixedPaintsInNativeScrollContent) {
+  page->SetRawInlineStyles("width:300px;height:300px;");
+  auto scroll = manager->CreateFiberScrollView(base::String("scroll-view"));
+  scroll->SetRawInlineStyles(
+      "transform:translateX(0px);width:100px;height:80px;");
+  scroll->SetAttribute("scroll-y", lepus::Value(true));
+  page->InsertNode(scroll);
+  auto wrapper = Box(scroll.get(), "static");
+  auto fixed = Box(wrapper.get(), "fixed");
+  fixed->SetStyle(kPropertyIDTop, lepus::Value("80px"));
+  fixed->SetStyle(kPropertyIDLeft, lepus::Value("0px"));
+  fixed->SetStyle(kPropertyIDBackgroundColor, lepus::Value("green"));
+  fixed->SetAttribute("minimum-touch-target-size", lepus::Value(0.f));
+  Flush();
+
+  // The stacking context and containing block agree. A flattened box would
+  // paint in the scroll host's background, outside its moving content node.
+  ASSERT_EQ(fixed->fragment_impl()->fragment_parent(), scroll->fragment_impl());
+  EXPECT_EQ(fixed->slnode()->ScrollClipParentId(), scroll->impl_id());
+  EXPECT_EQ(fixed->fragment_impl()->scroll_info_, nullptr);
+  ASSERT_TRUE(fixed->fragment_impl()->has_platform_renderer_);
+  auto* platform = static_cast<NativeMockPaintingContext*>(
+                       manager->painting_context()->impl())
+                       ->GetNativePlatformRef();
+  platform->scrollable_signs.insert(scroll->impl_id());
+  manager->Repaint();
+  auto* list = platform->GetDisplayListForRenderer(fixed->impl_id());
+  ASSERT_NE(list, nullptr);
+  size_t count = 0;
+  EXPECT_EQ(list->GetScrollParents(count), nullptr);
+  EXPECT_EQ(count, 0u);
+  auto* source = platform->renderers_.at(scroll->impl_id()).get();
+  source->UpdateScrollOffset(0, 80);
+  EXPECT_EQ(Hit(20, 20), fixed->impl_id());
+}
+
+TEST_F(FragmentPositionTest, BorderedScrollKeepsProjectedSiblingOnOuterOffset) {
+  page->SetRawInlineStyles("width:300px;height:300px;");
+  auto outer = manager->CreateFiberScrollView(base::String("scroll-view"));
+  outer->SetRawInlineStyles(
+      "position:relative;width:120px;height:80px;border:4px solid blue;");
+  outer->SetAttribute("scroll-y", lepus::Value(true));
+  page->InsertNode(outer);
+  auto inner = manager->CreateFiberScrollView(base::String("scroll-view"));
+  inner->SetRawInlineStyles("width:100px;height:160px;border:2px solid red;");
+  inner->SetAttribute("scroll-y", lepus::Value(true));
+  outer->InsertNode(inner);
+  auto child = Box(inner.get(), "absolute");
+  child->SetRawInlineStyles(
+      "position:absolute;top:20px;left:20px;width:40px;height:40px;z-index:1;");
+  child->SetAttribute("minimum-touch-target-size", lepus::Value(0.f));
+  Flush();
+  auto* platform = static_cast<NativeMockPaintingContext*>(
+                       manager->painting_context()->impl())
+                       ->GetNativePlatformRef();
+  platform->scrollable_signs.insert(inner->impl_id());
+  platform->scrollable_signs.insert(outer->impl_id());
+  manager->Repaint();
+  auto* list = platform->GetDisplayListForRenderer(inner->impl_id());
+  ASSERT_NE(list, nullptr);
+  size_t count = 0;
+  list->GetScrollParents(count);
+  EXPECT_EQ(count, GetOSType() == OSType::kAndroid ? 0u : 1u);
+  list = platform->GetDisplayListForRenderer(child->impl_id());
+  ASSERT_NE(list, nullptr);
+  auto* parents = list->GetScrollParents(count);
+  ASSERT_EQ(count, 1u);
+  EXPECT_EQ(parents[0].id, outer->impl_id());
+  EXPECT_EQ(parents[0].mode, ScrollParent::Mode::kFollow);
+  platform->renderers_.at(outer->impl_id())->UpdateScrollOffset(0, 30);
+  platform->renderers_.at(inner->impl_id())->UpdateScrollOffset(0, 40);
+  EXPECT_EQ(Hit(28, 12), child->impl_id());
+  EXPECT_NE(Hit(28, 2), child->impl_id());
+}
+
+TEST_F(FragmentPositionTest, RotatedScrollViewKeepsOuterClipOnHost) {
+  page->SetRawInlineStyles("width:300px;height:300px;");
+  auto outer = manager->CreateFiberScrollView(base::String("scroll-view"));
+  outer->SetRawInlineStyles("width:80px;height:80px;");
+  outer->SetAttribute("scroll-y", lepus::Value(true));
+  page->InsertNode(outer);
+  auto inner = manager->CreateFiberScrollView(base::String("scroll-view"));
+  inner->SetRawInlineStyles(
+      "width:80px;height:80px;border-radius:20px;"
+      "transform:rotate(26deg);");
+  inner->SetAttribute("scroll-y", lepus::Value(true));
+  outer->InsertNode(inner);
+  auto child = Box(inner.get(), "fixed");
+  child->SetStyle(kPropertyIDZIndex, lepus::Value(2));
+  Flush();
+  auto* platform = static_cast<NativeMockPaintingContext*>(
+                       manager->painting_context()->impl())
+                       ->GetNativePlatformRef();
+  platform->scrollable_signs.insert(inner->impl_id());
+  platform->scrollable_signs.insert(outer->impl_id());
+  manager->Repaint();
+  // The rounded content follows the inner viewport. The outer viewport
+  // belongs in the parent's coordinate system, before the CSS rotation.
+  auto* list = platform->GetDisplayListForRenderer(inner->impl_id());
+  ASSERT_TRUE(list);
+  bool self_only = true;
+  size_t count = 0;
+  const auto* clips = list->GetScrollParents(count, &self_only);
+  ASSERT_EQ(count, 1u);
+  EXPECT_FALSE(self_only);
+  EXPECT_EQ(clips[0].id, outer->impl_id());
+  list = platform->GetDisplayListForRenderer(child->impl_id());
+  ASSERT_TRUE(list);
+  clips = list->GetScrollParents(count);
+  ASSERT_EQ(count, 3u);
+  EXPECT_EQ(clips[0].mode, ScrollParent::Mode::kClipOnly);
+  EXPECT_EQ(clips[0].id, inner->impl_id());
+  EXPECT_EQ(clips[1].mode, ScrollParent::Mode::kRadiiX);
+  EXPECT_EQ(clips[2].mode, ScrollParent::Mode::kRadiiY);
+}
+
+TEST_F(FragmentPositionTest, NestedScrollRebindsAcrossAnAutoStackingLevel) {
+  page->SetRawInlineStyles("width:300px;height:300px;");
+  auto outer = manager->CreateFiberScrollView(base::String("scroll-view"));
+  outer->SetRawInlineStyles(
+      "position:relative;width:100px;height:100px;overflow:hidden;");
+  outer->SetAttribute("scroll-x", lepus::Value(true));
+  page->InsertNode(outer);
+  auto inner = manager->CreateFiberScrollView(base::String("scroll-view"));
+  inner->SetRawInlineStyles(
+      "position:absolute;left:80px;top:10px;width:100px;height:60px;"
+      "overflow:hidden;");
+  inner->SetAttribute("scroll-y", lepus::Value(true));
+  outer->InsertNode(inner);
+  auto moving = Box(inner.get(), "absolute");
+  moving->SetStyle(kPropertyIDTop, lepus::Value("80px"));
+  moving->SetStyle(kPropertyIDLeft, lepus::Value("0px"));
+  moving->SetStyle(kPropertyIDZIndex, lepus::Value(2));
+  moving->SetAttribute("minimum-touch-target-size", lepus::Value(0.f));
+  auto fixed = Box(inner.get(), "fixed");
+  fixed->SetStyle(kPropertyIDLeft, lepus::Value("115px"));
+  fixed->SetStyle(kPropertyIDTop, lepus::Value("101px"));
+  fixed->SetAttribute("minimum-touch-target-size", lepus::Value(0.f));
+  Flush();
+
+  auto* platform = static_cast<NativeMockPaintingContext*>(
+                       manager->painting_context()->impl())
+                       ->GetNativePlatformRef();
+  platform->scrollable_signs.insert(outer->impl_id());
+  platform->scrollable_signs.insert(inner->impl_id());
+  manager->Repaint();
+  auto* x = platform->renderers_.at(outer->impl_id()).get();
+  auto* y = platform->renderers_.at(inner->impl_id()).get();
+  x->UpdateScrollOffset(40, 0);
+  y->UpdateScrollOffset(0, 50);
+  const auto check = [&] {
+    EXPECT_EQ(Hit(60, 50), moving->impl_id());
+    EXPECT_NE(Hit(110, 50), moving->impl_id());
+    EXPECT_NE(Hit(60, 75), moving->impl_id());
+    EXPECT_EQ(Hit(130, 110), fixed->impl_id());
+  };
+  auto* list = platform->GetDisplayListForRenderer(moving->impl_id());
+  ASSERT_NE(list, nullptr);
+  size_t count = 0;
+  const auto* parents = list->GetScrollParents(count);
+  ASSERT_EQ(count, 2u);
+  EXPECT_EQ(parents[0].id, inner->impl_id());
+  EXPECT_EQ(parents[1].id, outer->impl_id());
+  EXPECT_EQ(parents[0].mode, ScrollParent::Mode::kFollow);
+  EXPECT_EQ(parents[1].mode, ScrollParent::Mode::kFollow);
+  check();
+
+  // The inner scroll now paints both boxes. The fixed box cancels both
+  // offsets, while its sibling inherits them and needs just the two clips.
+  inner->SetStyle(kPropertyIDZIndex, lepus::Value(0));
+  Flush(false);
+  manager->Repaint();
+  ASSERT_EQ(fixed->fragment_impl()->fragment_parent(), inner->fragment_impl());
+  ASSERT_EQ(moving->fragment_impl()->fragment_parent(), inner->fragment_impl());
+  parents = list->GetScrollParents(count);
+  ASSERT_EQ(count, 2u);
+  EXPECT_EQ(parents[0].mode, ScrollParent::Mode::kClipOnly);
+  EXPECT_EQ(parents[1].mode, ScrollParent::Mode::kClipOnly);
+  check();
+  x->UpdateScrollOffset(70, 0);
+  y->UpdateScrollOffset(0, 70);
+  EXPECT_EQ(Hit(20, 30), moving->impl_id());
+  EXPECT_EQ(Hit(130, 110), fixed->impl_id());
+
+  inner->SetStyle(kPropertyIDZIndex, lepus::Value("auto"));
+  Flush(false);
+  manager->Repaint();
+  EXPECT_EQ(moving->fragment_impl()->fragment_parent(), page->fragment_impl());
+  EXPECT_EQ(fixed->fragment_impl()->fragment_parent(), page->fragment_impl());
+  EXPECT_EQ(Hit(20, 30), moving->impl_id());
+  EXPECT_EQ(Hit(130, 110), fixed->impl_id());
+}
+
+TEST_F(FragmentPositionTest, AbsoluteOverflowSkipsAnInterveningClip) {
+  page->SetRawInlineStyles("width:300px;height:300px;");
+  auto scroll = manager->CreateFiberScrollView(base::String("scroll-view"));
+  scroll->SetRawInlineStyles("width:100px;height:80px;");
+  scroll->SetAttribute("scroll-y", lepus::Value(true));
+  page->InsertNode(scroll);
+  auto anchor = Box(scroll.get(), "relative");
+  anchor->SetStyle(kPropertyIDOverflow, lepus::Value("visible"));
+  auto clip = Box(anchor.get(), "static");
+  clip->SetStyle(kPropertyIDOverflow, lepus::Value("hidden"));
+  auto positioned = Box(clip.get(), "absolute");
+  positioned->SetStyle(kPropertyIDTop, lepus::Value("80px"));
+  Flush();
+  auto* range = scroll->fragment_impl()->scroll_info_.get();
+  ASSERT_NE(range, nullptr);
+  ASSERT_EQ(positioned->slnode()->ScrollClipParentId(), scroll->impl_id());
+  EXPECT_FLOAT_EQ(range->height, 160);
+  clip->SetStyle(kPropertyIDPosition, lepus::Value("relative"));
+  Flush();
+  ASSERT_EQ(positioned->slnode()->ScrollClipParentId(), clip->impl_id());
+  EXPECT_FLOAT_EQ(range->height, 80);
+}
+
+TEST_F(FragmentPositionTest, ScrollRangeSeparatesFlowSpaceAndVisualOverflow) {
+  page->SetRawInlineStyles("width:420px;height:380px;");
+  auto scroll = manager->CreateFiberScrollView(base::String("scroll-view"));
+  scroll->SetRawInlineStyles(
+      "position:relative;width:270px;height:180px;border-style:solid;"
+      "border-width:3px 6px 7px 4px;padding:10px 20px 30px 40px;");
+  scroll->SetAttribute("scroll-y", lepus::Value(true));
+  page->InsertNode(scroll);
+  auto child = Box(scroll.get(), "static");
+  child->SetRawInlineStyles(
+      "width:310px;height:250px;margin:7px 5px 11px 13px;flex-shrink:0;");
+  auto check = [&](float width, float height) {
+    Flush();
+    manager->Repaint();
+    const auto* range = scroll->fragment_impl()->scroll_info_.get();
+    ASSERT_TRUE(range);
+    // Native hosts add trailing padding and subtract the full border-box
+    // size when scrolling. CSS scrollWidth/Height exclude both borders.
+    EXPECT_FLOAT_EQ(range->width + 20 - 4 - 6, width);
+    EXPECT_FLOAT_EQ(range->height + 30 - 3 - 7, height);
+  };
+  // Leading padding + start margin + size + end margin + trailing padding.
+  check(40 + 13 + 310 + 5 + 20, 10 + 7 + 250 + 11 + 30);
+  child->SetStyle(kPropertyIDPosition, lepus::Value("relative"));
+  child->SetStyle(kPropertyIDLeft, lepus::Value("-70px"));
+  child->SetStyle(kPropertyIDTop, lepus::Value("-100px"));
+  check(388, 308);
+  child->SetStyle(kPropertyIDLeft, lepus::Value("25%"));
+  child->SetStyle(kPropertyIDTop, lepus::Value("70px"));
+  // 25% of the 200px content width. Only the displaced border box overflows.
+  check(40 + 13 + 50 + 310, 10 + 7 + 70 + 250);
+  child->SetStyle(kPropertyIDPosition, lepus::Value("absolute"));
+  child->SetStyle(kPropertyIDLeft, lepus::Value("20px"));
+  child->SetStyle(kPropertyIDTop, lepus::Value("30px"));
+  check(20 + 13 + 310, 30 + 7 + 250);
+  child->SetStyle(kPropertyIDTransform, lepus::Value("translate(80px,50px)"));
+  check(343 + 80, 287 + 50);
+  child->SetStyle(kPropertyIDTransform, lepus::Value("translate(-80px,-50px)"));
+  check(343, 287);
+  child->SetStyle(kPropertyIDPosition, lepus::Value("static"));
+  child->SetStyle(kPropertyIDTransform, lepus::Value("none"));
+  child->SetStyle(kPropertyIDMarginRight, lepus::Value("-40px"));
+  child->SetStyle(kPropertyIDMarginBottom, lepus::Value("-50px"));
+  check(40 + 13 + 310, 10 + 7 + 250);
+}
+
+TEST_F(FragmentPositionTest, ScrollRangeTracksContainingBlockAndShrink) {
+  page->SetRawInlineStyles("width:300px;height:300px;");
+  auto scroll = manager->CreateFiberScrollView(base::String("scroll-view"));
+  scroll->SetRawInlineStyles(
+      "position:relative;z-index:0;width:100px;height:80px;");
+  scroll->SetAttribute("scroll-y", lepus::Value(true));
+  page->InsertNode(scroll);
+  auto wrapper = Box(scroll.get(), "static");
+  auto target = Box(wrapper.get(), "absolute");
+  target->SetStyle(kPropertyIDTop, lepus::Value("100px"));
+  target->SetStyle(kPropertyIDLeft, lepus::Value("20px"));
+  auto* platform = static_cast<NativeMockPaintingContext*>(
+                       manager->painting_context()->impl())
+                       ->GetNativePlatformRef();
+  auto check = [&](float width, float height) {
+    Flush();
+    manager->Repaint();
+    auto* list = platform->GetDisplayListForRenderer(scroll->impl_id());
+    ASSERT_NE(list, nullptr);
+    const auto items = CollectDisplayListItems(*list);
+    ASSERT_FALSE(items.empty());
+    ASSERT_EQ(items.front().type, DisplayListOpType::kBegin);
+    const auto& begin = items.front().payload.begin;
+    EXPECT_TRUE(begin.is_scroll_container);
+    EXPECT_FLOAT_EQ(begin.scroll_content_width, width);
+    EXPECT_FLOAT_EQ(begin.scroll_content_height, height);
+  };
+  check(120, 180);
+  target->SetStyle(kPropertyIDPosition, lepus::Value("fixed"));
+  check(100, 80);
+  scroll->SetStyle(kPropertyIDTransform, lepus::Value("translateX(0px)"));
+  check(120, 180);
+  target->SetStyle(kPropertyIDDisplay, lepus::Value("none"));
+  check(100, 80);
+  wrapper->SetStyle(kPropertyIDDisplay, lepus::Value("none"));
+  check(0, 0);
+}
+
+TEST_F(FragmentDrawTest,
+       ImplicitRelativeScrollViewKeepsNativeRangeAndFixedPage) {
+  auto page = manager->CreateFiberPage("0", 0);
+  page->SetRawInlineStyles("width:300px;height:300px;");
+  auto scroll = manager->CreateFiberScrollView(base::String("scroll-view"));
+  scroll->SetRawInlineStyles("width:100px;height:80px;z-index:1;");
+  scroll->SetAttribute("scroll-y", lepus::Value(true));
+  page->InsertNode(scroll);
+  auto child = manager->CreateFiberView();
+  child->SetRawInlineStyles("width:100px;height:160px;");
+  scroll->InsertNode(child);
+  auto fixed = manager->CreateFiberView();
+  fixed->SetRawInlineStyles("position:fixed;top:20px;width:50px;height:10px;");
+  child->InsertNode(fixed);
+  page->FlushActionsAsRoot();
+  manager->UpdateDirtyStackingContexts();
+  page->Layout(std::make_shared<PipelineOptions>());
+  manager->Repaint();
+  EXPECT_EQ(child->computed_css_style()->GetPosition(),
+            starlight::PositionType::kRelative);
+  EXPECT_EQ(child->fragment_impl()->fragment_parent(), scroll->fragment_impl());
+  EXPECT_EQ(fixed->fragment_impl()->fragment_parent(), page->fragment_impl());
+  EXPECT_EQ(scroll->fragment_impl()->scroll_info_, nullptr);
+  EXPECT_EQ(child->fragment_impl()->scroll_info_, nullptr);
+  EXPECT_EQ(fixed->fragment_impl()->scroll_info_, nullptr);
+  auto* platform = static_cast<NativeMockPaintingContext*>(
+                       manager->painting_context()->impl())
+                       ->GetNativePlatformRef();
+  auto* list = platform->GetDisplayListForRenderer(scroll->impl_id());
+  ASSERT_NE(list, nullptr);
+  const auto items = CollectDisplayListItems(*list);
+  ASSERT_FALSE(items.empty());
+  EXPECT_FALSE(items.front().payload.begin.is_scroll_container);
+}
+
+TEST_F(FragmentPositionTest,
+       ViewportFixedCancelsNativeScrollOnlyInsideContext) {
+  page->SetRawInlineStyles("width:300px;height:300px;");
+  auto scroll = manager->CreateFiberScrollView(base::String("scroll-view"));
+  scroll->SetRawInlineStyles(
+      "position:relative;z-index:0;width:100px;height:40px;overflow:hidden;");
+  scroll->SetAttribute("scroll-y", lepus::Value(true));
+  page->InsertNode(scroll);
+  auto content = Box(scroll.get(), "static");
+  content->SetStyle(kPropertyIDHeight, lepus::Value("200px"));
+  content->SetStyle(kPropertyIDBackgroundColor, lepus::Value("green"));
+  content->SetAttribute("minimum-touch-target-size", lepus::Value(0.f));
+  auto fixed = Box(content.get(), "fixed");
+  fixed->SetStyle(kPropertyIDWidth, lepus::Value("60px"));
+  fixed->SetStyle(kPropertyIDTop, lepus::Value("0px"));
+  fixed->SetStyle(kPropertyIDLeft, lepus::Value("0px"));
+  fixed->SetAttribute("minimum-touch-target-size", lepus::Value(0.f));
+  Flush();
+  auto* platform = static_cast<NativeMockPaintingContext*>(
+                       manager->painting_context()->impl())
+                       ->GetNativePlatformRef();
+  platform->scrollable_signs.insert(scroll->impl_id());
+  manager->Repaint();
+  ASSERT_EQ(fixed->fragment_impl()->fragment_parent(), scroll->fragment_impl());
+  auto* list = platform->GetDisplayListForRenderer(fixed->impl_id());
+  ASSERT_NE(list, nullptr);
+  size_t count = 0;
+  auto* parents = list->GetScrollParents(count);
+  ASSERT_EQ(count, 1u);
+  EXPECT_EQ(parents[0].id, scroll->impl_id());
+  EXPECT_EQ(parents[0].mode, ScrollParent::Mode::kCompensate);
+  auto* source = platform->renderers_.at(scroll->impl_id()).get();
+  auto* sibling_list = platform->GetDisplayListForRenderer(content->impl_id());
+  ASSERT_NE(sibling_list, nullptr);
+  auto* clips = sibling_list->GetScrollParents(count);
+  ASSERT_NE(clips, nullptr);
+  ASSERT_EQ(count, 1u);
+  EXPECT_EQ(clips[0].mode, ScrollParent::Mode::kClipOnly);
+  source->UpdateScrollOffset(0, 90);
+  EXPECT_EQ(Hit(20, 65), fixed->impl_id());
+  EXPECT_EQ(Hit(75, 20), content->impl_id());
+  EXPECT_NE(Hit(75, 65), content->impl_id());
+  EXPECT_EQ(Hit(20, 40), fixed->impl_id());
+
+  scroll->SetStyle(kPropertyIDTransform, lepus::Value("translateX(0px)"));
+  Flush();
+  manager->Repaint();
+  EXPECT_EQ(fixed->slnode()->ScrollClipParentId(), scroll->impl_id());
+  EXPECT_EQ(list->GetScrollParents(count), nullptr);
+  EXPECT_EQ(count, 0u);
+  EXPECT_EQ(sibling_list->GetScrollParents(count), nullptr);
+  EXPECT_NE(Hit(20, 40), fixed->impl_id());
+  source->UpdateScrollOffset(0, 0);
+  EXPECT_EQ(Hit(20, 40), fixed->impl_id());
+}
+
+TEST_F(FragmentPositionTest, DynamicContainingBlockUpdatesPaintAndHitTest) {
+  page->SetRawInlineStyles("width:300px;height:200px;");
+  auto outer = Box(page.get(), "absolute");
+  outer->SetStyle(kPropertyIDLeft, lepus::Value("15px"));
+  outer->SetStyle(kPropertyIDTop, lepus::Value("20px"));
+  auto inner = Box(outer.get(), "static");
+  inner->SetStyle(kPropertyIDMarginLeft, lepus::Value("30px"));
+  inner->SetStyle(kPropertyIDMarginTop, lepus::Value("20px"));
+  inner->SetStyle(kPropertyIDWidth, lepus::Value("50px"));
+  inner->SetStyle(kPropertyIDHeight, lepus::Value("40px"));
+  auto target = manager->CreateFiberView();
+  target->SetRawInlineStyles(
+      "position:absolute;left:0;top:0;width:100%;height:100%;"
+      "background-color:green;");
+  target->SetAttribute("minimum-touch-target-size", lepus::Value(0.f));
+  inner->InsertNode(target);
+
+  auto check = [&](Element* container, float width, bool covers_corner) {
+    Flush();
+    manager->Repaint();
+    EXPECT_EQ(target->slnode()->ContainingBlockEstablisher(),
+              container->slnode());
+    EXPECT_FLOAT_EQ(
+        target->fragment_impl()->LayoutResult().layout_result.size_.width_,
+        width);
+    EXPECT_EQ(Hit(55, 50), target->impl_id());
+    EXPECT_EQ(Hit(20, 25) == target->impl_id(), covers_corner);
+    EXPECT_NE(Hit(120, 105), target->impl_id());
+  };
+  check(outer.get(), 100, true);
+  inner->SetStyle(kPropertyIDPosition, lepus::Value("relative"));
+  check(inner.get(), 50, false);
+  inner->SetStyle(kPropertyIDPosition, lepus::Value("static"));
+  check(outer.get(), 100, true);
+}
+
+// WPT css/css-flexbox/flexbox-paint-ordering-003.html.
+TEST_F(FragmentPositionTest, FlexOrderOnlyAffectsInFlowItemsAndTheirSubtrees) {
+  auto flex = Box(page.get(), "relative");
+  flex->SetStyle(kPropertyIDDisplay, lepus::Value("flex"));
+  auto first = Box(flex.get(), "absolute");
+  auto second = Box(flex.get(), "absolute");
+  first->SetStyle(kPropertyIDOrder, lepus::Value(10));
+  second->SetStyle(kPropertyIDOrder, lepus::Value(5));
+  auto a = Box(first.get(), "absolute");
+  auto b = Box(second.get(), "absolute");
+  a->SetStyle(kPropertyIDZIndex, lepus::Value(2));
+  b->SetStyle(kPropertyIDZIndex, lepus::Value(2));
+  auto check = [&](Element* earlier, Element* later, Element* earlier_child,
+                   Element* later_child) {
+    Flush();
+    EXPECT_TRUE(flex->fragment_impl()->children_.empty());
+    EXPECT_THAT(page->fragment_impl()->children_,
+                ::testing::ElementsAre(
+                    flex->fragment_impl(), earlier->fragment_impl(),
+                    later->fragment_impl(), earlier_child->fragment_impl(),
+                    later_child->fragment_impl()));
+  };
+  check(first.get(), second.get(), a.get(), b.get());
+  first->SetStyle(kPropertyIDPosition, lepus::Value("relative"));
+  second->SetStyle(kPropertyIDPosition, lepus::Value("relative"));
+  check(second.get(), first.get(), b.get(), a.get());
+  first->SetStyle(kPropertyIDOrder, lepus::Value(-1));
+  check(first.get(), second.get(), a.get(), b.get());
+}
+
+TEST_F(FragmentPositionTest, ContentsHasNoPaintBoxOrStackingBoundary) {
+  auto container = Box(page.get(), "absolute");
+  container->SetStyle(kPropertyIDLeft, lepus::Value("15px"));
+  auto wrapper = Box(container.get(), "relative");
+  wrapper->SetStyle(kPropertyIDDisplay, lepus::Value("contents"));
+  wrapper->SetStyle(kPropertyIDZIndex, lepus::Value(5));
+  wrapper->SetStyle(kPropertyIDMarginTop, lepus::Value("12px"));
+  auto flow = Box(wrapper.get(), "static");
+  auto target = Box(wrapper.get(), "absolute");
+  target->SetStyle(kPropertyIDLeft, lepus::Value("7px"));
+  target->SetStyle(kPropertyIDZIndex, lepus::Value(1));
+
+  auto check = [&]() {
+    Flush();
+    EXPECT_EQ(flow->fragment_impl()->fragment_parent(),
+              container->fragment_impl());
+    EXPECT_EQ(target->fragment_impl()->fragment_parent(),
+              page->fragment_impl());
+    EXPECT_EQ(target->slnode()->ContainingBlockEstablisher(),
+              container->slnode());
+    EXPECT_FLOAT_EQ(target->fragment_impl()->drawing_offset_[0], 22.f);
+    EXPECT_FALSE(wrapper->fragment_impl()->was_stacking_context());
+  };
+  check();
+  wrapper->SetStyle(kPropertyIDDisplay, lepus::Value("flex"));
+  Flush();
+  EXPECT_EQ(flow->fragment_impl()->fragment_parent(), wrapper->fragment_impl());
+  EXPECT_EQ(target->fragment_impl()->fragment_parent(),
+            wrapper->fragment_impl());
+  EXPECT_EQ(target->slnode()->ContainingBlockEstablisher(), wrapper->slnode());
+  EXPECT_FLOAT_EQ(target->fragment_impl()->drawing_offset_[0], 7.f);
+  wrapper->SetStyle(kPropertyIDDisplay, lepus::Value("contents"));
+  check();
+}
+
+TEST_F(FragmentPositionTest, NegativeLevelMovesOnOpacityWithoutLayout) {
+  page->SetRawInlineStyles("width:200px;height:200px;");
+  auto wrapper = Box(page.get(), "static");
+  wrapper->SetStyle(kPropertyIDBackgroundColor, lepus::Value("green"));
+  wrapper->SetAttribute("minimum-touch-target-size", lepus::Value(0.f));
+  auto target = Box(wrapper.get(), "absolute");
+  target->SetStyle(kPropertyIDZIndex, lepus::Value(-1));
+  target->SetStyle(kPropertyIDBackgroundColor, lepus::Value("red"));
+  target->SetAttribute("minimum-touch-target-size", lepus::Value(0.f));
+  Flush();
+  manager->Repaint();
+  EXPECT_EQ(Hit(10, 10), wrapper->impl_id());
+
+  wrapper->SetStyle(kPropertyIDOpacity, lepus::Value(0.2));
+  Flush(false);
+  manager->Repaint();
+  EXPECT_EQ(Hit(10, 10), target->impl_id());
+  wrapper->SetStyle(kPropertyIDOpacity, lepus::Value(1.0));
+  Flush(false);
+  manager->Repaint();
+  EXPECT_EQ(Hit(10, 10), wrapper->impl_id());
+}
+
+TEST_F(FragmentPositionTest, PlatformChildMovesInsideCachedStaticContext) {
+  auto context = Box(page.get(), "static");
+  context->SetStyle(kPropertyIDMarginLeft, lepus::Value("30px"));
+  context->SetStyle(kPropertyIDOpacity, lepus::Value(0.8));
+  auto child = Box(context.get(), "absolute");
+  child->SetStyle(kPropertyIDOpacity, lepus::Value(0.7));
+  child->SetStyle(kPropertyIDLeft, lepus::Value("10px"));
+  child->SetStyle(kPropertyIDTop, lepus::Value("3px"));
+  auto* platform = static_cast<NativeMockPaintingContext*>(
+                       manager->painting_context()->impl())
+                       ->GetNativePlatformRef();
+  auto check = [&](float x) {
+    Flush();
+    manager->Repaint();
+    const auto* list = platform->GetDisplayListForRenderer(context->impl_id());
+    ASSERT_NE(list, nullptr);
+    const auto items = CollectDisplayListItems(*list);
+    auto view = std::find_if(items.begin(), items.end(), [&](const auto& item) {
+      return item.type == DisplayListOpType::kDrawView &&
+             item.payload.draw_view.view_id == child->impl_id();
+    });
+    ASSERT_NE(view, items.end());
+    EXPECT_FLOAT_EQ(view->payload.draw_view.offset_x, x);
+  };
+  check(-20.f);
+  child->SetStyle(kPropertyIDLeft, lepus::Value("42px"));
+  check(12.f);
+  context->SetStyle(kPropertyIDMarginLeft, lepus::Value("50px"));
+  check(-8.f);
+}
+
+TEST_F(FragmentPositionTest, FlexItemsAcrossContentsShareOrder) {
+  auto flex = Box(page.get(), "relative");
+  flex->SetStyle(kPropertyIDDisplay, lepus::Value("flex"));
+  auto contents = Box(flex.get(), "static");
+  contents->SetStyle(kPropertyIDDisplay, lepus::Value("contents"));
+  auto first = Box(contents.get(), "relative");
+  auto last = Box(contents.get(), "relative");
+  auto middle = Box(flex.get(), "relative");
+  first->SetStyle(kPropertyIDOrder, lepus::Value(-2));
+  middle->SetStyle(kPropertyIDOrder, lepus::Value(1));
+  last->SetStyle(kPropertyIDOrder, lepus::Value(3));
+  Flush();
+  const auto& children = page->fragment_impl()->children_;
+  auto index = [&](const auto& child) {
+    return std::find(children.begin(), children.end(), child->fragment_impl());
+  };
+  EXPECT_LT(index(first), index(middle));
+  EXPECT_LT(index(middle), index(last));
+}
+
+#endif  // LYNX_ENABLE_WEB_POSITIONING
+
 TEST_F(FragmentDrawTest, ZIndexChangeKeepsLayerOffsetWithoutRelayout) {
   auto page = manager->CreateFiberPage("0", 0);
   auto outer = manager->CreateFiberView();
@@ -4548,7 +6554,7 @@ TEST_F(FragmentDrawTest, ZIndexResetAndPlacementDeferredOnDetach) {
   projected_fragment->UpdatePlacementZIndex();
   page->FlushActionsAsRoot();
   EXPECT_EQ(projected_fragment->fragment_parent(), nullptr);
-  EXPECT_TRUE(owner_fragment->z_children_.empty());
+  EXPECT_EQ(projected_fragment->fragment_from_element_parent(), nullptr);
   EXPECT_EQ(projected_fragment->old_z_index(), 1);
   EXPECT_EQ(descendant_fragment->fragment_parent(), projected_fragment);
 
@@ -5203,7 +7209,7 @@ TEST_F(FragmentDrawTest,
             child->IsStackingContextNode());
   EXPECT_EQ(child_fragment->fragment_parent(), container_fragment);
   EXPECT_EQ(child_fragment->fragment_from_element_parent(), nullptr);
-  EXPECT_TRUE(container_fragment->z_children_.empty());
+  EXPECT_TRUE(child_fragment->IsReliableSibling());
   EXPECT_THAT(page_fragment->children_,
               ::testing::ElementsAre(container_fragment));
   EXPECT_THAT(container_fragment->children_,
@@ -5265,8 +7271,8 @@ TEST_F(FragmentDrawTest,
   EXPECT_FALSE(fixed_fragment->was_position_fixed());
   EXPECT_EQ(child_fragment->fragment_parent(), container_fragment);
   EXPECT_EQ(fixed_fragment->fragment_parent(), container_fragment);
-  EXPECT_TRUE(container_fragment->z_children_.empty());
-  EXPECT_TRUE(container_fragment->fixed_children_.empty());
+  EXPECT_EQ(child_fragment->fragment_from_element_parent(), nullptr);
+  EXPECT_EQ(fixed_fragment->fragment_from_element_parent(), nullptr);
   EXPECT_THAT(page_fragment->children_,
               ::testing::ElementsAre(container_fragment));
   EXPECT_THAT(container_fragment->children_,
@@ -5309,7 +7315,7 @@ TEST_F(FragmentDrawTest,
   EXPECT_TRUE(child_fragment->was_position_fixed());
   EXPECT_EQ(child_fragment->old_z_index(), 1);
   EXPECT_EQ(child_fragment->fragment_parent(), page_fragment);
-  EXPECT_TRUE(container_fragment->z_children_.empty());
+  EXPECT_EQ(child_fragment->fragment_from_element_parent(), container_fragment);
 }
 
 TEST_F(FragmentDrawTest,
@@ -5469,9 +7475,8 @@ TEST_F(FragmentDrawTest,
   EXPECT_TRUE(child_fragment->was_position_fixed());
   EXPECT_EQ(child_fragment->old_z_index(), 2);
   EXPECT_EQ(child_fragment->fragment_parent(), page_fragment);
-  EXPECT_TRUE(container_fragment->z_children_.empty());
-  EXPECT_THAT(container_fragment->fixed_children_,
-              ::testing::ElementsAre(child_fragment));
+  EXPECT_EQ(child_fragment->fragment_from_element_parent(), container_fragment);
+  EXPECT_TRUE(container_fragment->children_.empty());
 }
 
 TEST_F(FragmentTest, ReplacingFiberPageClearsOldPageFromDirtyStackingSets) {
@@ -5541,7 +7546,7 @@ TEST_F(FragmentDrawTest,
   EXPECT_EQ(child_fragment->old_z_index(), 1);
   EXPECT_EQ(child_fragment->fragment_parent(), page_fragment);
   EXPECT_TRUE(container_fragment->children_.empty());
-  EXPECT_TRUE(container_fragment->z_children_.empty());
+  EXPECT_EQ(child_fragment->fragment_from_element_parent(), container_fragment);
   EXPECT_FALSE(container_fragment->has_z_child());
 }
 
@@ -6071,7 +8076,18 @@ TEST_F(FragmentTest, ReusedEventTargetTreeRefreshesScrollOffsetForHitTest) {
   auto scroll_renderer = fml::MakeRefCounted<TestPlatformRenderer>(
       1, PlatformRendererType::kScroll);
   DisplayListBuilder scroll_builder;
-  scroll_builder.Begin(1, PlatformRendererType::kScroll, 0.f, 0.f, 100.f, 50.f)
+  scroll_builder.Begin(1, PlatformRendererType::kScroll, 0.f, 0.f, 100.f, 50.f,
+                       false, false);
+  if constexpr (kSupportsWebPositioning) {
+    scroll_builder.SetRootScrollInfo(nullptr, 0, 100, 80, true,
+                                     ScrollClipSplit::kNone);
+  }
+  RoundedRectangle viewport;
+  viewport.SetX(4);
+  viewport.SetY(4);
+  viewport.SetWidth(92);
+  viewport.SetHeight(42);
+  scroll_builder.ClipRect(viewport)
       .Begin(2, PlatformRendererType::kView, 0.f, 60.f, 20.f, 20.f)
       .End()
       .End();
@@ -6101,6 +8117,13 @@ TEST_F(FragmentTest, ReusedEventTargetTreeRefreshesScrollOffsetForHitTest) {
   hit_target = reused_root->HitTest(point);
   ASSERT_NE(hit_target, nullptr);
   EXPECT_EQ(hit_target->Sign(), 2);
+  if constexpr (kSupportsWebPositioning) {
+    // Scrolling the child under the border leaves the border on the host.
+    float left_edge[2] = {4.f, 40.f};
+    float bottom_edge[2] = {10.f, 46.f};
+    EXPECT_EQ(reused_root->HitTest(left_edge)->Sign(), 2);
+    EXPECT_EQ(reused_root->HitTest(bottom_edge)->Sign(), 1);
+  }
   // An explicitly published zero replaces the queried offset.
   scroll_renderer->UpdateScrollOffset(0, 0);
   EXPECT_EQ(reused_root->HitTest(point)->Sign(), 1);
@@ -10076,7 +12099,7 @@ TEST_F(FragmentDrawTest, ReparentToCurrentParentPreservesOrderAndCleanState) {
 
   // A same-parent request must not detach and append the first child. That
   // would reorder equal-parent siblings and unnecessarily dirty the parent.
-  first_fragment->ReparentStackingNode(page_fragment, nullptr);
+  first_fragment->ReparentStackingNode(page_fragment);
 
   EXPECT_EQ(first_fragment->fragment_parent(), page_fragment);
   EXPECT_THAT(page_fragment->children_,

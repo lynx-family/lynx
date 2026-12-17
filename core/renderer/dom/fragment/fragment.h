@@ -92,7 +92,8 @@ class Fragment : public BaseElementContainer {
 
   void OnNodeReady() override;
 
-  bool CreateLayerIfNeeded(const fml::RefPtr<PropBundle>& init_data);
+  bool CreateLayerIfNeeded(const fml::RefPtr<PropBundle>& init_data,
+                           bool needs_scroll_layer = false);
   void HandleAttributes(const fml::RefPtr<PropBundle>& painting_data) const;
 
   void UpdateLayout(LayoutResultForRendering layout_result_for_rendering);
@@ -163,6 +164,10 @@ class Fragment : public BaseElementContainer {
 
   bool ShouldSyncLayoutOnlyToEventTarget() const;
 
+  // Engine-thread geometry queries use the same sticky constraints as paint.
+  std::array<float, 2> ScrollOffset() const;
+  std::array<float, 2> StickyTranslation(std::array<float, 2> scroll) const;
+
   int32_t DefineBorderBox(DisplayListBuilder& display_list_builder);
   int32_t DefinePaddingBox(DisplayListBuilder& display_list_builder);
   int32_t DefineContentBox(DisplayListBuilder& display_list_builder);
@@ -176,55 +181,82 @@ class Fragment : public BaseElementContainer {
   void ApplyPlacementZIndex() override;
 
  private:
-  enum class StackingPlacement : uint8_t {
-    kNormalFlow,    // !fixed && z_index == 0
-    kZHoisted,      // !fixed && z_index != 0
-    kFixedHoisted,  // fixed
-  };
+  // Web positioned boxes participate in their enclosing stacking context
+  // even at auto/zero. Legacy boxes stay local unless fixed or nonzero.
+  enum class StackingPlacement : uint8_t { kInFlow, kStacked, kFixedHoisted };
 
   struct StackingState {
     StackingPlacement placement;
     int32_t z_index;
-    bool fixed;
+    float order;
     bool is_stacking_context;
+    bool contents;
+    bool flex_or_grid;
+    bool absolute;
   };
+
+  // Parent choices for a logical subtree. The layout containing block is
+  // independent of the box parent and the stacking context.
+  struct PaintParents {
+    Fragment* box = nullptr;
+    Fragment* context = nullptr;
+    Fragment* fixed = nullptr;
+
+    Fragment* For(StackingPlacement placement) const;
+    void Enter(Fragment* fragment, const StackingState& state);
+  };
+
+  enum class SubtreeUpdate { kAttach, kDetach, kRestack };
 
   void CheckRootIfNeedClipBounds(DisplayListBuilder& display_list_builder);
   void MarkNeedRestacking();
   void ClearNeedRestacking();
   void MarkNeedRestackingIfNeeded();
   bool IsAttachedToPage() const;
-  static StackingPlacement ComputeStackingPlacement(bool fixed,
-                                                    int32_t z_index);
+  bool UsesWebPositioning() const;
   StackingState CaptureCommittedStackingState() const;
+  StackingState CaptureWebStackingState(bool fixed, bool absolute) const;
   StackingState CaptureDesiredStackingState(bool handle_fixed) const;
+  void CommitStackingState(const StackingState& state);
   Fragment* ResolveTargetParent(StackingPlacement placement,
                                 bool use_committed_ancestors) const;
   Fragment* FindNormalFlowAnchor(Fragment* target_parent) const;
-  void SyncLogicalParentHoistSets(const StackingState& next);
-  bool ReconcileSelfPlacement(const StackingState& prev,
-                              const StackingState& next,
-                              bool use_committed_ancestors);
-  Fragment* ReconcileStackingDescendants(bool current_stacking_context,
-                                         bool use_committed_ancestors);
-  void MarkDrawingOffsetsDirtyIfNeeded(Fragment* previous_parent,
-                                       const StackingState& prev,
-                                       const StackingState& next,
-                                       Fragment* descendants_target);
+  void UpdateLogicalParent(Fragment* logical_parent, Fragment* target_parent);
+  using FormerParents = base::InlineVector<Fragment*, 4>;
+  void UpdateDescendantParents(PaintParents parents, SubtreeUpdate update);
+  void UpdateDescendantParentsRecursively(PaintParents parents,
+                                          SubtreeUpdate update,
+                                          FormerParents& former_parents);
+  PaintParents ResolvePaintParents(bool use_committed_ancestors);
   void ReconcileStackingState(bool handle_fixed, bool use_committed_ancestors);
+  void AssignPaintOrder(Fragment* context, uint32_t& ordinal, bool has_order);
+  void SortChildren();
   void InvalidateLayerPropertiesIfSizeChanged(
       const LayoutResultForRendering& layout_result_for_rendering);
   void UpdateBorderRadiusAccordingToLayoutInfo();
-  size_t UpdateRenderOffsetRecursively(float left, float top, Fragment* root);
+  struct ScrollInfo;
+  using UpdatedScrollRanges = base::InlineVector<ScrollInfo*, 4>;
+  size_t UpdateRenderOffsetRecursively(float left, float top, Fragment* root,
+                                       UpdatedScrollRanges* updated);
 
   void RefreshDrawingOffsetsRecursively();
   void RefreshDrawingOffsetsRecursively(float left, float top);
-  void UpdateDrawingOffset();
-  void ReparentStackingNode(Fragment* target_parent, Fragment* sibling);
-  Fragment* ResolveEnclosingStackingContext(Element* start,
-                                            bool use_committed_state) const;
-  Fragment* ResolveEnclosingStackingContextParent(
-      bool use_committed_state = false) const;
+  void UpdateDrawingOffset(UpdatedScrollRanges* updated = nullptr);
+  static gfx::Matrix44 ResolveTransform(starlight::ComputedCSSStyle* style,
+                                        float width, float height);
+  void InitializeScrollInfo();
+  void UpdateScrollClip(bool contents);
+  void UpdateScrollGeometry(Fragment* target, UpdatedScrollRanges* updated);
+  void UpdateScrollParents(int32_t logical, int32_t inherited,
+                           UpdatedScrollRanges* updated);
+  void EnsureScrollContentSize(UpdatedScrollRanges* updated);
+  void UpdateScrollContentSize();
+  bool HasEscapingScrollDescendant(int32_t viewport) const;
+  bool SplitsScrollClip() const {
+    auto* info = GetScrollInfo();
+    return info && info->split != ScrollClipSplit::kNone;
+  }
+  void ReparentStackingNode(Fragment* target_parent);
   void DrawBorder(DisplayListBuilder& display_list_builder);
   void DrawClip(DisplayListBuilder& display_list_builder);
   void DrawCSSClipPath(DisplayListBuilder& display_list_builder);
@@ -248,12 +280,6 @@ class Fragment : public BaseElementContainer {
   bool ShouldSyncNativePlatformRenderer() const;
   void MarkNodeReadyIfNeeded();
   void FlushPendingNodeReadyIfNeeded();
-
-  void ReinsertDescendantsToCorrectParent();
-
-  void RemoveDescendantsFromCurrentParent();
-
-  void MoveDirectStackingChildren(Fragment* parent, Fragment* child);
 
   void SyncEventBundlesRecursively();
 
@@ -291,26 +317,19 @@ class Fragment : public BaseElementContainer {
     bool restore_css_clip{false};
   } cached_clip_path_;
 
-  // If the fragment has positon fixed or z-index != 0, store the fragment from
-  // element parent using this pointer. Which means if the
-  // fragment_from_element_parent_ is not null, the fragment has position fixed
-  // or z-index != 0.
+  StackingPlacement placement_{StackingPlacement::kInFlow};
+  bool display_contents_{false};
+  bool flex_or_grid_{false};
+  float order_{0.f};
+
+  // Non-null for a projected child, including a fixed or nonzero z-index
+  // child whose logical parent currently happens to be its paint parent.
   Fragment* fragment_from_element_parent_{nullptr};
 
   base::MoveOnlyClosure<bool> should_create_layer_;
 
-  // TODO(zhongyr): children management methods.
+  // Paint order. Element render links retain the unsorted logical hierarchy.
   base::InlineVector<Fragment*, kChildrenInlineVectorSize> children_;
-
-  // Store the children fragment with z-index, which's parent may not equal to
-  // this but the corresponding element's parent is current fragment's element.
-  base::InlineLinearFlatSet<Fragment*, kChildrenInlineVectorSize> z_children_;
-
-  // Store the children fragment with position fixed, which's parent may not
-  // equal to this but the corresponding element's parent is current fragment's
-  // element.
-  base::InlineLinearFlatSet<Fragment*, kChildrenInlineVectorSize>
-      fixed_children_;
 
   LayoutInfoForDraw layout_info_;
   // Whether the last full content draw recorded a custom outset shadow. Like a
@@ -325,6 +344,27 @@ class Fragment : public BaseElementContainer {
   base::Vector<PlatformEventName> event_names_;
   base::Vector<BackgroundImageResource> background_image_resources_;
   bool event_bundle_dirty_{false};
+  bool is_absolute_{false};
+  bool pending_child_removal_{false};
+
+  struct ScrollInfo {
+    base::InlineVector<ScrollParent, 1> parents;
+    std::shared_ptr<ScrollOffsetSnapshot> scroll_offset;
+    ScrollClipSplit split{ScrollClipSplit::kNone};
+    bool range_dirty{false};
+    bool range_updated{false};
+    bool has_direct_sticky{false};
+    float width{0};
+    float height{0};
+  };
+#if LYNX_ENABLE_WEB_POSITIONING
+  bool has_paint_order_descendant_{false};
+  uint32_t tree_order_{0};
+  std::unique_ptr<ScrollInfo> scroll_info_;
+  const ScrollInfo* GetScrollInfo() const { return scroll_info_.get(); }
+#else
+  static constexpr const ScrollInfo* GetScrollInfo() { return nullptr; }
+#endif
 
   // Translation already present on the parent display-list canvas between
   // the nearest platform renderer and this fragment.

@@ -1382,6 +1382,8 @@ void ElementManager::SetConfig(const std::shared_ptr<PageConfig> &config) {
           config_->GetObserverFrameRate());
     }
     layout_configs_ = config_->GetLayoutConfigs();
+    platform_computed_css_->GetLayoutComputedStyle()->InitializePosition(
+        layout_configs_);
     painting_context()->SetEnableVsyncAlignedFlush(
         config_->GetEnableVsyncAlignedFlush());
     lynx_env_config_.SetFontScaleSpOnly(layout_configs_.font_scale_sp_only_);
@@ -2083,26 +2085,36 @@ void ElementManager::UpdateDirtyStackingContexts() {
     auto fragments = std::move(dirty_restacking_fragments_);
     dirty_restacking_fragments_.clear();
     if (fragments.size() > 1) {
-      base::InlineVector<BaseElementContainer *, 4> ordered_fragments;
+      // A descendant must move before an ancestor changes its boundaries.
+      // Measure each path once, outside the sort comparator.
+      struct PendingFragment {
+        BaseElementContainer *container;
+        size_t depth;
+      };
+      base::InlineVector<PendingFragment, 4> ordered_fragments;
       ordered_fragments.reserve(fragments.size());
       for (auto *container : fragments) {
-        ordered_fragments.push_back(container);
-      }
-      auto get_depth = [](const BaseElementContainer *container) {
         size_t depth = 0;
         for (Element *node = container->element(); node != nullptr;
              node = node->parent()) {
           ++depth;
         }
-        return depth;
+        ordered_fragments.push_back(PendingFragment{container, depth});
+      }
+      auto deeper_first = [](const PendingFragment &lhs,
+                             const PendingFragment &rhs) {
+        return lhs.depth > rhs.depth;
       };
-      base::InsertionSort(ordered_fragments.data(), ordered_fragments.size(),
-                          [&](const BaseElementContainer *lhs,
-                              const BaseElementContainer *rhs) {
-                            return get_depth(lhs) > get_depth(rhs);
-                          });
-      for (auto *container : ordered_fragments) {
-        container->CastToFragment()->FlushPendingRestacking();
+      if constexpr (kSupportsWebPositioning) {
+        // A single context change can restack a large subtree.
+        std::sort(ordered_fragments.begin(), ordered_fragments.end(),
+                  deeper_first);
+      } else {
+        base::InsertionSort(ordered_fragments.data(), ordered_fragments.size(),
+                            deeper_first);
+      }
+      for (const auto &fragment : ordered_fragments) {
+        fragment.container->CastToFragment()->FlushPendingRestacking();
       }
     } else {
       (*fragments.begin())->CastToFragment()->FlushPendingRestacking();

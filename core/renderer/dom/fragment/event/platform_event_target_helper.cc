@@ -703,6 +703,7 @@ PlatformEventTargetHelper::ReconstructEventTargetTreeRecursively(
   // the top of the stack is always the parent event target.
   std::stack<fml::RefPtr<PlatformEventTarget>> target_stack;
   fml::RefPtr<PlatformEventTarget> root_event_target = nullptr;
+  bool shared_scroll_clip = false;
   while (reader.HasNext()) {
     const auto& item = reader.Next();
     switch (item.type) {
@@ -730,12 +731,25 @@ PlatformEventTargetHelper::ReconstructEventTargetTreeRecursively(
         }
         if (root_event_target == nullptr) {
           root_event_target = event_target;
+          shared_scroll_clip = kSupportsWebPositioning &&
+                               begin.is_scroll_container &&
+                               !begin.split_scroll_clip && !begin.overflow_x &&
+                               !begin.overflow_y;
           if (const auto* transform = page_renderer->GetTransform();
               transform != nullptr) {
             root_event_target->SetTransform(transform->data.transform);
           }
         }
         target_stack.push(event_target);
+        break;
+      }
+      case DisplayListOpType::kClipRect: {
+        const auto& rect = item.payload.clip_rect;
+        if (kSupportsWebPositioning && shared_scroll_clip &&
+            target_stack.size() == 1 && !rect.has_radii) {
+          root_event_target->SetScrollContentClip(rect.x, rect.y, rect.w,
+                                                  rect.h);
+        }
         break;
       }
       // create the sub event target tree.

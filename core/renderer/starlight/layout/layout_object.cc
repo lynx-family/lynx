@@ -98,15 +98,119 @@ inline float GetBoundTopOffsetFromBorderBound(const LayoutObject& target,
          target.GetLayoutBorderTopWidth();
 }
 
+// Offsets use the coordinate parent's padding edge. Root-fixed boxes use
+// the root's border widths but do not inherit its position.
+struct CoordinateParent {
+  const LayoutObject* container;
+  bool use_root_origin;
+};
+
+CoordinateParent GetCoordinateParent(const LayoutObject& node) {
+  if (node.GetCSSStyle() && node.IsViewportFixed() &&
+      node.GetLayoutDisplay() != DisplayType::kContents) {
+    return {node.GetRoot(), true};
+  }
+  const auto* container = node.ContainingBlockEstablisher();
+  if (node.IsComposeLayout() || !container) {
+    container = node.ParentLayoutObject();
+  }
+  return {container, false};
+}
+
+bool GeneratesLayoutBox(const LayoutObject& node) {
+  if (node.GetShouldDisplayNone()) return false;
+
+  // MarkUpdated clears the transient hidden flag. A structural ancestor can
+  // still suppress the subtree even when the coordinate chain skips it.
+  for (auto* current = &node; current;
+       current = current->ParentLayoutObject()) {
+    if (!current->GetCSSStyle()) return false;
+    const auto display = current->GetLayoutDisplay();
+    if (display == DisplayType::kNone ||
+        (current == &node && display == DisplayType::kContents)) {
+      return false;
+    }
+    // As in RoundToPixelGrid, legacy root-fixed boxes start a visible subtree.
+    if (current->GetLayoutConfigs().IsFixedNodeWithDisplayNoneQuirksMode() &&
+        GetCoordinateParent(*current).use_root_origin) {
+      break;
+    }
+  }
+  return true;
+}
+
+const LayoutObject* BoxParent(const LayoutObject& item) {
+  auto* parent = item.ParentLayoutObject();
+  while (parent && parent->GetLayoutDisplay() == DisplayType::kContents) {
+    parent = parent->ParentLayoutObject();
+  }
+  return parent;
+}
+
+// A platform callback can address a structural contents child directly.
+// Its new fixed descendants are still measured and placed by the root.
+template <typename Visitor>
+void ForEachPlatformContentsChild(LayoutObject& wrapper, Visitor visit) {
+  for (auto* node = wrapper.FirstChild(); node; node = node->Next()) {
+    auto* child = static_cast<LayoutObject*>(node);
+    if (!child->IsNewFixed() ||
+        child->GetLayoutDisplay() == DisplayType::kContents) {
+      visit(child);
+    }
+  }
+}
 }  // namespace
 
 LayoutObject::LayoutObject(const LayoutConfigs& config,
                            const starlight::LayoutComputedStyle* init_style)
     : configs_(config),
+      needs_static_position_layout_(false),
+      uses_positioned_fit_content_width_(false),
+      has_crossing_containing_block_links_(false),
+      has_fixed_descendants_(false),
+      needs_fixed_static_position_(false),
       css_style_(const_cast<starlight::LayoutComputedStyle*>(init_style)) {}
+
+const LayoutObject* LayoutObject::LayoutOffsetParent() const {
+  return GetCoordinateParent(*this).container;
+}
 
 LayoutObject::~LayoutObject() {
   if (algorithm_) delete algorithm_;
+}
+
+void LayoutObject::SetContainingBlockEstablisher(LayoutObject* establisher) {
+  if (containing_block_establisher_ == establisher) return;
+  containing_block_establisher_ = establisher;
+  if (!establisher) return;
+
+  // Record which subtrees this link exits. Their styles can change before
+  // removal, so consulting display or position at detach time is too late.
+  for (auto* node = ParentLayoutObject(); node && node != establisher;
+       node = node->ParentLayoutObject()) {
+    node->has_crossing_containing_block_links_ = true;
+  }
+}
+
+void LayoutObject::InvalidateAncestorLinks() {
+  containing_block_establisher_ = nullptr;
+  needs_static_position_layout_ = false;
+  uses_positioned_fit_content_width_ = false;
+  ClearCache();
+
+  if (!has_crossing_containing_block_links_) return;
+  // Clearing the measure cache alone is insufficient. A move can preserve
+  // the local frame, but out-of-flow descendants are measured during
+  // alignment and must rebuild the links invalidated below.
+  is_dirty_ = true;
+  has_crossing_containing_block_links_ = false;
+  for (auto* node = FirstChild(); node; node = node->Next()) {
+    auto* child = static_cast<LayoutObject*>(node);
+    if (child->containing_block_establisher_ != this ||
+        child->has_crossing_containing_block_links_) {
+      child->InvalidateAncestorLinks();
+    }
+  }
 }
 
 void LayoutObject::SetContext(void* context) { context_ = context; }
@@ -161,6 +265,8 @@ void LayoutObject::RemoveAlgorithm() {
 }
 
 void LayoutObject::RemoveAlgorithmRecursive() {
+  has_fixed_descendants_ = false;
+  needs_fixed_static_position_ = false;
   RemoveAlgorithm();
   LayoutObject* child = static_cast<LayoutObject*>(FirstChild());
   while (child) {
@@ -177,9 +283,18 @@ void LayoutObject::RoundToPixelGrid(const float container_absolute_left,
                                     const float container_absolute_top,
                                     const float container_rounded_left,
                                     const float container_rounded_top,
-                                    bool ancestors_have_new_layout) {
-  const LayoutObject* container =
-      IsNewFixed() ? GetRoot() : ParentLayoutObject();
+                                    bool ancestors_have_new_layout,
+                                    bool ancestors_display_none) {
+  const auto [container, use_root_origin] = GetCoordinateParent(*this);
+  if (configs_.UsesWebPositioning()) {
+    const auto scroll_parent = container && !use_root_origin
+                                   ? container->ChildScrollClipParentId()
+                                   : -1;
+    // A reparent can preserve a box's pixel frame but change the entire
+    // subtree's scrolling ancestry.
+    ancestors_have_new_layout |= scroll_clip_parent_id_ != scroll_parent;
+    scroll_clip_parent_id_ = scroll_parent;
+  }
   float absolute_left =
       container_absolute_left +
       GetBoundLeftFrom(container, BoundType::kBorder, BoundType::kBorder);
@@ -187,20 +302,19 @@ void LayoutObject::RoundToPixelGrid(const float container_absolute_left,
       container_absolute_top +
       GetBoundTopFrom(container, BoundType::kBorder, BoundType::kBorder);
   bool layout_changed_since_root = ancestors_have_new_layout ||
-                                   (!is_layout_occurred) ||
+                                   (!is_layout_occurred_) ||
                                    current_node_has_new_layout_;
+  const bool had_new_layout = current_node_has_new_layout_;
   current_node_has_new_layout_ = false;
 
   // The top / left of list item is decided by platform layout, the top / left
   // here will never be used.
   // Reset top to 0 when scroll orientation is vertical and left to 0 when
   // horizontal, to achieve unified layout result.
-  if (!GetEnableFixedNew() || (GetEnableFixedNew() && !IsFixed())) {
-    if (parent() && ParentLayoutObject()->IsList()) {
+  if (!use_root_origin) {
+    if (container && container->IsList()) {
       const LinearOrientationType scroll_orientation =
-          ParentLayoutObject()
-              ->GetCSSStyle()
-              ->linear_data_->linear_orientation_;
+          container->GetCSSStyle()->linear_data_->linear_orientation_;
       if (scroll_orientation == LinearOrientationType::kVertical ||
           scroll_orientation == LinearOrientationType::kVerticalReverse) {
         absolute_top = 0.f;
@@ -228,7 +342,21 @@ void LayoutObject::RoundToPixelGrid(const float container_absolute_left,
   float rounded_absolute_left = LayoutStyleUtils::RoundValueToPixelGrid(
       absolute_left, physical_pixels_per_layout_unit);
 
-  if (layout_changed_since_root) {
+  const auto display = GetLayoutDisplay();
+  const bool display_none =
+      ancestors_display_none || display == DisplayType::kNone;
+  if (display_none || display == DisplayType::kContents) {
+    if (SetNewLayoutResult(LayoutResultForRendering()) ||
+        !is_layout_occurred_ || had_new_layout) {
+      MarkHasNewLayout();
+    }
+    // Boxless nodes pass through the container's coordinate system. Hidden
+    // descendants still need the traversal below to clear their final results.
+    absolute_left = container_absolute_left;
+    absolute_top = container_absolute_top;
+    rounded_absolute_left = container_rounded_left;
+    rounded_absolute_top = container_rounded_top;
+  } else if (layout_changed_since_root) {
     const float absolute_right = absolute_left + offset_width_;
     const float absolute_bottom = absolute_top + offset_height_;
 
@@ -315,25 +443,37 @@ void LayoutObject::RoundToPixelGrid(const float container_absolute_left,
               absolute_bottom - pos_bottom(), physical_pixels_per_layout_unit);
     }
 
-    // if is first layout or has new layout result or has MeasureFunc && dirty,
-    // mark and continue visit child
-    if (SetNewLayoutResult(new_layout_result) || (!is_layout_occurred) ||
+    if (SetNewLayoutResult(new_layout_result) || !is_layout_occurred_ ||
         (need_custom_layout() && IsDirty())) {
       MarkHasNewLayout();
     }
   }
 
+  absolute_position_.SetX(absolute_left);
+  absolute_position_.SetY(absolute_top);
+  rounded_absolute_position_.SetX(rounded_absolute_left);
+  rounded_absolute_position_.SetY(rounded_absolute_top);
+
   if (is_dirty_ || layout_changed_since_root) {
     LayoutObject* child = static_cast<LayoutObject*>(FirstChild());
     while (child) {
-      if (child->IsNewFixed()) {
-        child->RoundToPixelGrid(0.f, 0.f, 0.f, 0.f, true);
+      const auto [child_container, use_root_origin] =
+          GetCoordinateParent(*child);
+      if (use_root_origin) {
+        const bool hidden =
+            display_none &&
+            !child->GetLayoutConfigs().IsFixedNodeWithDisplayNoneQuirksMode();
+        child->RoundToPixelGrid(0.f, 0.f, 0.f, 0.f, true, hidden);
         child = static_cast<LayoutObject*>(child->Next());
         continue;
       }
-      child->RoundToPixelGrid(absolute_left, absolute_top,
-                              rounded_absolute_left, rounded_absolute_top,
-                              layout_changed_since_root);
+      // Traverse the structural tree for hidden and measured descendants, but
+      // use the actual containing block's coordinate system for their results.
+      child->RoundToPixelGrid(child_container->absolute_position_.X(),
+                              child_container->absolute_position_.Y(),
+                              child_container->rounded_absolute_position_.X(),
+                              child_container->rounded_absolute_position_.Y(),
+                              layout_changed_since_root, display_none);
       child = static_cast<LayoutObject*>(child->Next());
     }
   }
@@ -498,7 +638,7 @@ bool LayoutObject::IsDirty() { return is_dirty_; }
 void LayoutObject::MarkUpdated() {
   current_node_has_new_layout_ = false;
   is_dirty_ = false;
-  is_layout_occurred = true;
+  is_layout_occurred_ = true;
   current_node_should_display_none_ = false;
 }
 
@@ -506,7 +646,7 @@ void LayoutObject::MarkUpdated() {
 // current_node_has_new_layout_
 void LayoutObject::MarkNotDirty() {
   is_dirty_ = false;
-  is_layout_occurred = true;
+  is_layout_occurred_ = true;
 }
 
 void LayoutObject::MarkHasNewLayout() {
@@ -564,6 +704,11 @@ float LayoutObject::ClampExactWidth(float width) const {
 
 bool LayoutObject::FetchEarlyReturnResultForMeasure(
     const Constraints& constraints, bool is_trying, FloatSize& result) {
+  // Paths supplying static positions still need their local algorithms
+  // during final layout, even when their measured sizes can be reused.
+  if (!is_trying && NeedsStaticPositionLayout()) {
+    return false;
+  }
   if (!measure_func_ && !GetChildCount()) {
     // No need to early return for trivial leaf node
     return false;
@@ -619,7 +764,7 @@ bool LayoutObject::CanReuseLayoutWithSameSizeAsGivenConstraint(
                                            : css_style_->GetMinHeight();
       const auto& max_size = is_horizontal ? css_style_->GetMaxWidth()
                                            : css_style_->GetMaxHeight();
-      if (min_size != DefaultLayoutStyle::SL_DEFAULT_MIN_WIDTH()) {
+      if (min_size != css_style_->InitialMinSize()) {
         return false;
       }
       if (max_size != DefaultLayoutStyle::SL_DEFAULT_MAX_WIDTH()) {
@@ -631,7 +776,7 @@ bool LayoutObject::CanReuseLayoutWithSameSizeAsGivenConstraint(
     }
   } else {
     // TODO(wangzhixuan.0821):review the following checks.
-    const auto display = css_style_->GetDisplay(configs_, attr_map());
+    const auto display = GetLayoutDisplay();
     if (display == DisplayType::kLinear || display == DisplayType::kFlex) {
       if (is_horizontal != css_style_->IsRow(configs_, attr_map())) {
         return false;
@@ -681,6 +826,29 @@ bool LayoutObject::CanReuseLayoutWithSameSizeAsGivenConstraint(
 
 FloatSize LayoutObject::UpdateMeasureByPlatform(const Constraints& constraints,
                                                 bool final_measure) {
+  const auto display = GetLayoutDisplay();
+  if (display == DisplayType::kNone) {
+    LayoutDisplayNone();
+    return FloatSize();
+  }
+  if (display == DisplayType::kContents) {
+    HideLayoutObject();
+    // A single platform measurement has one origin. Forward the constraints
+    // unchanged and report the extent of the children's margin boxes there.
+    FloatSize bounds;
+    ForEachPlatformContentsChild(*this, [&](LayoutObject* child) {
+      const auto size =
+          child->UpdateMeasureByPlatform(constraints, final_measure);
+      bounds.width_ = std::max(bounds.width_, size.width_);
+      bounds.height_ = std::max(bounds.height_, size.height_);
+      bounds.baseline_ = std::max(bounds.baseline_, size.baseline_);
+    });
+    return bounds;
+  }
+  UpdateContainingBlockForPlatform();
+  // The measure callback owns its direct children's sizes, including children
+  // declaring position:absolute. Return their actual margin boxes, not flow
+  // placeholders, and let an ordinary child lay out its own descendants.
   Constraints item_constraints =
       property_utils::GenerateDefaultConstraints(*this, constraints);
   box_info_.InitializeBoxInfo(item_constraints, *this, GetLayoutConfigs());
@@ -894,13 +1062,60 @@ void LayoutObject::MeasureComposeBorderBox(const ComposeConstraints& border,
 }
 
 void LayoutObject::AlignmentByPlatform(float offset_top, float offset_left) {
-  const LayoutObject* container =
-      IsNewFixed() ? GetRoot() : ParentLayoutObject();
-  SetBoundLeftFrom(container, offset_left, BoundType::kMargin,
-                   BoundType::kContent);
-  SetBoundTopFrom(container, offset_top, BoundType::kMargin,
-                  BoundType::kContent);
-  UpdateAlignment();
+  const auto display = GetLayoutDisplay();
+  if (display == DisplayType::kNone) {
+    return;
+  }
+  if (display == DisplayType::kContents) {
+    ForEachPlatformContentsChild(*this, [&](LayoutObject* child) {
+      child->AlignmentByPlatform(offset_top, offset_left);
+    });
+    return;
+  }
+  auto* container = UpdateContainingBlockForPlatform();
+  const FloatPoint local_position(
+      CalcBorderBoundOffsetFrom(container, offset_left, BoundType::kMargin,
+                                BoundType::kContent, kHorizontal),
+      CalcBorderBoundOffsetFrom(container, offset_top, BoundType::kMargin,
+                                BoundType::kContent, kVertical));
+  const auto position =
+      position_utils::TranslateLayoutPositionToContainingBlock(this, container,
+                                                               local_position);
+  const bool managed_by_containing_block =
+      IsAbsoluteLayoutManagedByContainingBlock();
+  // Alignment-only callbacks may supply static positions for ordinary layout.
+  // Children of a measure callback instead use both platform-provided axes,
+  // regardless of their declared position or insets.
+  if (!managed_by_containing_block ||
+      (css_style_->GetLeft().IsAuto() && css_style_->GetRight().IsAuto())) {
+    SetBorderBoundLeftFromParentPaddingBound(position.X());
+  }
+  if (!managed_by_containing_block ||
+      (css_style_->GetTop().IsAuto() && css_style_->GetBottom().IsAuto())) {
+    SetBorderBoundTopFromParentPaddingBound(position.Y());
+  }
+  if (!managed_by_containing_block) {
+    UpdateAlignment();
+  }
+}
+
+LayoutObject* LayoutObject::UpdateContainingBlockForPlatform() {
+  auto* container =
+      IsNewFixed()
+          ? (IsViewportFixed() ? root_node_ : ContainingBlockEstablisher())
+          : ParentLayoutObject();
+  while (container && container->GetLayoutDisplay() == DisplayType::kContents) {
+    container = container->ParentLayoutObject();
+  }
+  if (container && container->GetSLMeasureFunc()) {
+    // This is the platform coordinate parent, not an absolute containing block.
+    SetContainingBlockEstablisher(container);
+  } else if (!IsAbsoluteLayoutManagedByContainingBlock()) {
+    SetContainingBlockEstablisher(
+        position_utils::GetContainingBlockEstablisherForAbsolute(this,
+                                                                 container));
+  }
+  return container;
 }
 
 FloatSize LayoutObject::UpdateMeasure(const Constraints& given_constraints,
@@ -919,6 +1134,20 @@ FloatSize LayoutObject::UpdateMeasure(const Constraints& given_constraints,
   }
 
   final_measure_ = final_measure;
+
+  // At-most width constraints on positioned boxes are fit-content. The
+  // legacy path applies that floor only to static-position descendants.
+  const bool positioned_fit_content_width =
+      containing_block_establisher_ &&
+      (configs_.UsesWebPositioning()
+           ? IsFixedOrAbsolute() && css_style_->GetWidth().IsAuto()
+           : css_style_->GetPosition() == PositionType::kAbsolute &&
+                 position_utils::NeedsStaticPositionForAutoWidth(this) &&
+                 containing_block_establisher_->IsAbsoluteDescendant(this));
+  if (positioned_fit_content_width != uses_positioned_fit_content_width_) {
+    ClearCache();
+    uses_positioned_fit_content_width_ = positioned_fit_content_width;
+  }
 
   FloatSize result;
   if (FetchEarlyReturnResultForMeasure(constraints, !final_measure, result)) {
@@ -941,8 +1170,9 @@ void LayoutObject::UpdateMeasureInternal(
     UpdateMeasureWithMeasureFunc(constraints, final_measure);
     inflow_sub_tree_in_sync_with_last_measurement_ = true;
     for (Node* node = FirstChild(); node != nullptr; node = node->Next()) {
-      if (!static_cast<LayoutObject*>(node)
-               ->IsInflowSubTreeInSyncWithLastMeasurement()) {
+      const auto* child = static_cast<LayoutObject*>(node);
+      if (!child->IsAbsoluteLayoutManagedByContainingBlock() &&
+          !child->IsInflowSubTreeInSyncWithLastMeasurement()) {
         inflow_sub_tree_in_sync_with_last_measurement_ = false;
         break;
       }
@@ -958,9 +1188,8 @@ void LayoutObject::UpdateMeasureInternal(
     return;
   }
 
-  const auto type = !algorithm_ || IsComposeLayout()
-                        ? css_style_->GetDisplay(configs_, attr_map())
-                        : DisplayType::kNone;
+  const auto type = !algorithm_ || IsComposeLayout() ? GetLayoutDisplay()
+                                                     : DisplayType::kNone;
 
   // Older Compose templates express Row and Column with CSS Flex properties.
   // Use CSS child initialization and space allocation for these containers.
@@ -971,6 +1200,11 @@ void LayoutObject::UpdateMeasureInternal(
       IsComposeLayout() && !IsList() && type != DisplayType::kFlex;
   if (!algorithm_) {
     if (type == DisplayType::kNone) return;
+    if (type == DisplayType::kContents) {
+      // Only box-generating nodes can own a layout algorithm.
+      HideLayoutObject();
+      return;
+    }
 
     if (type == DisplayType::kFlex) {
       algorithm_ = new FlexLayoutAlgorithm(this);
@@ -1122,17 +1356,85 @@ void LayoutObject::UpdateAlignment() {
   if (!measured_position_.Reset(border_box_offset_left, border_box_offset_top,
                                 border_box_offset_left + offset_width_,
                                 border_box_offset_top + offset_height_) &&
-      !IsDirty() && !IsComposeLayout()) {
+      !IsDirty() && !IsComposeLayout() && !NeedsStaticPositionLayout()) {
     return;
   }
-  if (alignment_func_) {
-    alignment_func_(context_);
-    return;
-  }
-
-  if (algorithm_) {
+  if (algorithm_ && !measure_func_ && !(IsComposeLayout() && alignment_func_)) {
     algorithm_->Alignment();
+  } else if (alignment_func_) {
+    alignment_func_(context_);
   }
+}
+
+bool LayoutObject::HasDisplayNoneAncestor() const {
+  for (auto* ancestor = ParentLayoutObject(); ancestor;
+       ancestor = ancestor->ParentLayoutObject()) {
+    if (ancestor->GetLayoutDisplay() == DisplayType::kNone) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool LayoutObject::SetHasAbsoluteContainingBlockEffect(bool value) {
+  if (has_absolute_containing_block_effect_ == value) {
+    return false;
+  }
+  const bool established = EstablishesAbsoluteContainingBlock();
+  const bool captured_fixed = EstablishesFixedContainingBlock();
+  has_absolute_containing_block_effect_ = value;
+  // A positioned box can gain or lose its fixed descendants without
+  // changing its role for absolutely positioned descendants.
+  return established != EstablishesAbsoluteContainingBlock() ||
+         captured_fixed != EstablishesFixedContainingBlock();
+}
+
+bool LayoutObject::EstablishesAbsoluteContainingBlock() const {
+  if (!EstablishesAbsoluteContainingBlockForBox()) {
+    return false;
+  }
+  const auto display = GetLayoutDisplay();
+  return display != DisplayType::kNone && display != DisplayType::kContents;
+}
+
+bool LayoutObject::ShouldCollectAbsoluteDescendants() const {
+  return !configs_.IsPositioningQuirksMode() &&
+         EstablishesAbsoluteContainingBlock();
+}
+
+bool LayoutObject::DelegatesAbsoluteLayoutToAncestor() const {
+  return !configs_.IsPositioningQuirksMode() && ParentLayoutObject() &&
+         ContainingBlockEstablisher() && !EstablishesAbsoluteContainingBlock();
+}
+
+bool LayoutObject::NeedsStaticPositionLayout() const {
+  return needs_fixed_static_position_ ||
+         (needs_static_position_layout_ && DelegatesAbsoluteLayoutToAncestor());
+}
+
+bool LayoutObject::IsAbsoluteLayoutManagedByContainingBlock() const {
+  if (configs_.IsPositioningQuirksMode() ||
+      (css_style_->GetPosition() != PositionType::kAbsolute &&
+       !(configs_.UsesWebPositioning() && IsFixed())) ||
+      !ContainingBlockEstablisher()) {
+    return false;
+  }
+  const auto* parent = BoxParent(*this);
+  return !parent || !parent->GetSLMeasureFunc();
+}
+
+LayoutAlgorithm* LayoutObject::StaticPositionProvider() const {
+  const auto* parent = BoxParent(*this);
+  return parent && !parent->GetSLAlignmentFunc() ? parent->algorithm_ : nullptr;
+}
+
+bool LayoutObject::IsAbsoluteDescendant(const LayoutObject* item) const {
+  if (!ShouldCollectAbsoluteDescendants() ||
+      (item->GetCSSStyle()->GetPosition() != PositionType::kAbsolute &&
+       !(configs_.UsesWebPositioning() && item->IsFixed()))) {
+    return false;
+  }
+  return BoxParent(*item) != this;
 }
 
 void LayoutObject::UpdateSize(float width, float height) {
@@ -1145,6 +1447,7 @@ void LayoutObject::UpdateSize(float width, float height) {
 }
 
 void LayoutObject::HideLayoutObject() {
+  SetContainingBlockEstablisher(nullptr);
   SetBorderBoundTopFromParentPaddingBound(0);
   SetBorderBoundWidth(0);
   SetBorderBoundHeight(0);
@@ -1153,10 +1456,6 @@ void LayoutObject::HideLayoutObject() {
   MarkHasNewLayout();
   current_node_should_display_none_ =
       !GetLayoutConfigs().IsFixedNodeWithDisplayNoneQuirksMode();
-  for (int i = 0; i < GetChildCount(); ++i) {
-    LayoutObject* child = static_cast<LayoutObject*>(Find(i));
-    child->HideLayoutObject();
-  }
   // When hiding layout, insert an empty cache with negative constraints
   // area, to mark the last cached measurement is not in sync with the current
   // state of the layout object.
@@ -1166,10 +1465,22 @@ void LayoutObject::HideLayoutObject() {
   cache_manager_.InsertCacheEntry(constraints, 0.f, 0.f);
 }
 
-void LayoutObject::LayoutDisplayNone() { HideLayoutObject(); }
+void LayoutObject::LayoutDisplayNone() {
+  HideLayoutObject();
+  for (int i = 0; i < GetChildCount(); ++i) {
+    LayoutObject* child = static_cast<LayoutObject*>(Find(i));
+    child->LayoutDisplayNone();
+  }
+}
 
 std::vector<double> LayoutObject::GetBoxModel() {
+  // Content size and four box quads.
+  constexpr size_t kBoxModelSize = 2 + 4 * 8;
+  if (!GeneratesLayoutBox(*this)) {
+    return std::vector<double>(kBoxModelSize, 0.0);
+  }
   std::vector<double> res;
+  res.reserve(kBoxModelSize);
   res.push_back(offset_width_ - GetLayoutPaddingLeft() -
                 GetLayoutPaddingRight() - GetLayoutBorderLeftWidth() -
                 GetLayoutBorderRightWidth());
@@ -1177,37 +1488,28 @@ std::vector<double> LayoutObject::GetBoxModel() {
                 GetLayoutPaddingBottom() - GetLayoutBorderTopWidth() -
                 GetLayoutBorderBottomWidth());
 
-  float temp_root_x = 0;
-  float temp_root_y = 0;
-  auto temp_parent = parent_;
-  while (temp_parent != nullptr) {
-    temp_root_x += static_cast<LayoutObject*>(temp_parent)
-                       ->GetBorderBoundLeftFromParentPaddingBound();
-    temp_root_y += static_cast<LayoutObject*>(temp_parent)
-                       ->GetBorderBoundTopFromParentPaddingBound();
-    temp_parent = static_cast<LayoutObject*>(temp_parent)->parent_;
+  // Preserve fractional coordinates for replay. Each offset starts at the
+  // container's padding edge, so include its border once per step.
+  float x = 0.f;
+  float y = 0.f;
+  for (const LayoutObject* node = this; node;) {
+    const auto [container, use_root_origin] = GetCoordinateParent(*node);
+    x += node->GetBoundLeftFrom(container, BoundType::kBorder,
+                                BoundType::kBorder);
+    y += node->GetBoundTopFrom(container, BoundType::kBorder,
+                               BoundType::kBorder);
+    if (use_root_origin) break;
+    node = container;
   }
+
   // content
-  res.push_back(temp_root_x + GetBorderBoundLeftFromParentPaddingBound() +
-                GetLayoutPaddingLeft() + GetLayoutBorderLeftWidth());
-  res.push_back(temp_root_y + GetBorderBoundTopFromParentPaddingBound() +
-                GetLayoutPaddingTop() + GetLayoutBorderTopWidth());
-  res.push_back(temp_root_x + GetBorderBoundLeftFromParentPaddingBound() +
-                offset_width_ - GetLayoutPaddingRight() -
-                GetLayoutBorderRightWidth());
-  res.push_back(temp_root_y + GetBorderBoundTopFromParentPaddingBound() +
-                GetLayoutPaddingTop() + GetLayoutBorderTopWidth());
-  res.push_back(temp_root_x + GetBorderBoundLeftFromParentPaddingBound() +
-                offset_width_ - GetLayoutPaddingRight() -
-                GetLayoutBorderRightWidth());
-  res.push_back(temp_root_y + GetBorderBoundTopFromParentPaddingBound() +
-                offset_height_ - GetLayoutPaddingBottom() -
-                GetLayoutBorderBottomWidth());
-  res.push_back(temp_root_x + GetBorderBoundLeftFromParentPaddingBound() +
-                GetLayoutPaddingLeft() + GetLayoutBorderLeftWidth());
-  res.push_back(temp_root_y + GetBorderBoundTopFromParentPaddingBound() +
-                offset_height_ - GetLayoutPaddingBottom() -
-                GetLayoutBorderBottomWidth());
+  const float left = x + GetLayoutPaddingLeft() + GetLayoutBorderLeftWidth();
+  const float top = y + GetLayoutPaddingTop() + GetLayoutBorderTopWidth();
+  const float right =
+      x + offset_width_ - GetLayoutPaddingRight() - GetLayoutBorderRightWidth();
+  const float bottom = y + offset_height_ - GetLayoutPaddingBottom() -
+                       GetLayoutBorderBottomWidth();
+  res.insert(res.end(), {left, top, right, top, right, bottom, left, bottom});
 
   // padding
   res.push_back(res[2] - GetLayoutPaddingLeft());
@@ -1283,6 +1585,7 @@ void LayoutObject::Reset(LayoutObject* node) {
   measured_position_.Reset(0, 0, 0, 0);
   SetSLMeasureFunc(nullptr);
   SetSLComposeMeasureFunc(nullptr);
+  InvalidateAncestorLinks();
   SetContext(nullptr);
   SetBorderBoundWidth(node->GetBorderBoundWidth());
   SetBorderBoundHeight(node->GetBorderBoundHeight());
@@ -1293,6 +1596,7 @@ void LayoutObject::Reset(LayoutObject* node) {
 
   RemoveAlgorithm();
   css_style_->Reset();
+  has_absolute_containing_block_effect_ = false;
   SetComposeLayoutModifiers(nullptr);
   is_dirty_ = false;
 }
@@ -1429,24 +1733,34 @@ float LayoutObject::GetBoundTopFrom(const LayoutObject* container,
                     : 0);
 }
 
+float LayoutObject::CalcBorderBoundOffsetFrom(const LayoutObject* container,
+                                              float value, BoundType bound_type,
+                                              BoundType container_bound_type,
+                                              Dimension dimension) const {
+  if (dimension == kHorizontal) {
+    return value - GetBoundLeftOffsetFromBorderBound(*this, bound_type) +
+           (container ? GetBoundLeftOffsetFromPaddingBound(*container,
+                                                           container_bound_type)
+                      : 0);
+  }
+  return value - GetBoundTopOffsetFromBorderBound(*this, bound_type) +
+         (container ? GetBoundTopOffsetFromPaddingBound(*container,
+                                                        container_bound_type)
+                    : 0);
+}
+
 void LayoutObject::SetBoundLeftFrom(const LayoutObject* container, float value,
                                     BoundType bound_type,
                                     BoundType container_bound_type) {
-  SetBorderBoundLeftFromParentPaddingBound(
-      value - GetBoundLeftOffsetFromBorderBound(*this, bound_type) +
-      (container ? GetBoundLeftOffsetFromPaddingBound(*container,
-                                                      container_bound_type)
-                 : 0));
+  SetBorderBoundLeftFromParentPaddingBound(CalcBorderBoundOffsetFrom(
+      container, value, bound_type, container_bound_type, kHorizontal));
 }
 
 void LayoutObject::SetBoundTopFrom(const LayoutObject* container, float value,
                                    BoundType bound_type,
                                    BoundType container_bound_type) {
-  SetBorderBoundTopFromParentPaddingBound(
-      value - GetBoundTopOffsetFromBorderBound(*this, bound_type) +
-      (container
-           ? GetBoundTopOffsetFromPaddingBound(*container, container_bound_type)
-           : 0));
+  SetBorderBoundTopFromParentPaddingBound(CalcBorderBoundOffsetFrom(
+      container, value, bound_type, container_bound_type, kVertical));
 }
 
 void LayoutObject::SetBoundRightFrom(const LayoutObject* container, float value,

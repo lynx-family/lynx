@@ -1,6 +1,9 @@
 // Copyright 2023 The Lynx Authors. All rights reserved.
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
+#import <Lynx/LynxPropsProcessor.h>
+#import <Lynx/LynxRenderer+Internal.h>
+#import <Lynx/LynxRendererHost.h>
 #import <Lynx/LynxUIMethodProcessor.h>
 #import <Lynx/LynxUIScroller.h>
 #import <XCTest/XCTest.h>
@@ -10,6 +13,27 @@
 @end
 
 @implementation LynxUIScrollerUIMethodScrollToUnitTest
+#if LYNX_ENABLE_WEB_POSITIONING
+- (void)testScrollTopPreservesRendererTransform {
+  LynxUIMockContext *mockContext =
+      [LynxUIUnitTestUtils initUIMockContextWithUI:[[LynxUIScroller alloc] init]];
+  [mockContext.mockUI updateFrame:CGRectMake(0, 0, 80, 80)
+                      withPadding:UIEdgeInsetsZero
+                           border:UIEdgeInsetsZero
+              withLayoutAnimation:NO];
+  UIView<LynxRendererHost> *host = (UIView<LynxRendererHost> *)mockContext.mockUI.view;
+  host.renderer = [host createRendererWithSign:1 andContext:nil];
+  host.renderer.usesWebPositioning = YES;
+  host.renderer.scrollContentSize = CGSizeMake(80, 160);
+  CATransform3D rotation = CATransform3DMakeRotation(M_PI_4, 0, 0, 1);
+  host.layer.transform = rotation;
+
+  [LynxPropsProcessor updateProp:@24 withKey:@"scroll-top" forUI:mockContext.mockUI];
+  [mockContext.mockUI propsDidUpdate];
+  XCTAssertTrue(CATransform3DEqualToTransform(host.layer.transform, rotation));
+}
+#endif  // LYNX_ENABLE_WEB_POSITIONING
+
 #pragma mark scrollTo - offset
 - (void)testScrollToOffset0 {
   LynxUIMockContext *mockContext =

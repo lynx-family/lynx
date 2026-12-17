@@ -22,8 +22,6 @@ This guide covers the default native Android, iOS, and Harmony `<scroll-view>` e
 
 In Lynx, `<page>` defaults to `overflow: hidden` and does not scroll by itself. Therefore, when migrating a long Web page that relies on body scroll, you usually need to wrap the content in a `<scroll-view>` to achieve equivalent page-level scrolling.
 
-Note that moving content into a `<scroll-view>` changes the scrolling context, which can affect the reference frame for `position: fixed` and the stacking behavior of `z-index`. If the original page contains fixed-position elements or complex overlay layers, reassess their behavior inside a `<scroll-view>`.
-
 ### Choosing between `<scroll-view>` and `<list>`
 
 | Scenario | Use |

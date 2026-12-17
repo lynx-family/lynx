@@ -204,17 +204,7 @@ bool LynxBinaryConfigDecoder::DecodePageConfig(
 
 void LynxBinaryConfigDecoder::UpdateCSSConfigs(
     const std::shared_ptr<PageConfig>& page_config) {
-  // Most parser configs still come from the serialized compile options in the
-  // template header. `enable_parse_int_flex_` is a transient bit derived
-  // from page config instead, so override it here before rebuilding the runtime
-  // CSS parser configs for this page.
-  compile_options_.enable_parse_int_flex_ =
-      page_config->GetEnableParseIntFlex();
-  compile_options_.enable_flex_basis_zero_percent_ =
-      page_config->GetEnableFlexBasisZeroPercent();
-  compile_options_.enable_grid_placement_shorthands_ =
-      page_config->GetEnableGridPlacementShorthands();
-  compile_options_.enable_css_rule_ = page_config->GetEnableCSSRule();
+  page_config->ApplyCSSOptions(compile_options_);
   auto configs =
       CSSParserConfigs::GetCSSParserConfigsByComplierOptions(compile_options_);
   page_config->SetCSSParserConfigs(configs);

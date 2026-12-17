@@ -93,7 +93,10 @@ void BoxInfo::ResolveBoxInfoForAbsoluteAndFixed(
     const NLength& margin = logic_direction_utils::GetMargin(&style, direction);
     const NLength& padding =
         logic_direction_utils::GetPadding(&style, direction);
-    if (margin.ContainsPercentage()) {
+    // A preceding alignment can have assigned a used value to an auto
+    // margin. Auto margins are zero while computing the available size.
+    if (margin.ContainsPercentage() ||
+        (layout_config.UsesWebPositioning() && margin.IsAuto())) {
       margin_[direction] = CalculateMarginValue(margin, available_width);
     }
     if (padding.ContainsPercentage()) {

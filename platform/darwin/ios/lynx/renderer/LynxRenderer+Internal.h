@@ -3,10 +3,20 @@
 // LICENSE file in the root directory of this source tree.
 
 #import <Lynx/LynxRenderer.h>
+#import <QuartzCore/QuartzCore.h>
 #ifdef __cplusplus
 #include "core/renderer/ui_wrapper/painting/platform_renderer.h"
 #include "gfx/public/display_list.h"
+
+namespace lynx::tasm {
+void UpdateScrollClipOrigin(CALayer *layer, CGPoint origin);
+void UpdateScrollClip(CALayer *layer, CGRect clip, const ScrollProjection::Outline *outline);
+}  // namespace lynx::tasm
 #endif
+
+// The projected viewport can extend beyond the bounds of a scroll host.
+@interface LynxScrollClipLayer : CAShapeLayer
+@end
 
 @interface LynxRenderer ()
 
@@ -14,12 +24,19 @@
 - (void)setPlatformRenderer:(const lynx::fml::WeakPtr<lynx::tasm::PlatformRenderer> &)renderer;
 
 - (void)updateDisplayList:(lynx::tasm::DisplayList *)list;
+- (void)applyScrollProjection:(const lynx::tasm::ScrollProjection &)projection;
 
 - (lynx::tasm::DisplayList *)getDisplayList;
 #endif
 
+@property(nonatomic, assign) CGSize scrollContentSize;
+@property(nonatomic, assign) BOOL usesWebPositioning;
+@property(nonatomic, assign) BOOL splitScrollClip;
+
 - (void)publishLayoutPosition:(CGPoint)position;
 - (void)publishScrollOffset:(CGPoint)offset;
+- (BOOL)hasScrollProjection;
+- (UIView *)projectedScrollView;
 - (void)publishStickyOffset:(CGPoint)offset;
 - (void)publishIsOnTree:(BOOL)isOnTree;
 - (void)publishSiblingOrder:(int32_t)order;

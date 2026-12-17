@@ -36,6 +36,8 @@ class ContainerNode : public Node {
   LYNX_EXPORT ContainerNode* parent() { return parent_; }
 
  protected:
+  virtual void InvalidateAncestorLinks() {}
+
   ContainerNode* parent_;
 
  private:

@@ -480,18 +480,21 @@ UIImage *CreateBorderImage(const RoundedRectangle &outBox, UIEdgeInsets borderIn
           refView = nil;
           _refLayer = nil;
         }
-        LynxRenderer *renderer = nil;
-        if ([refView conformsToProtocol:@protocol(LynxRendererHost)]) {
-          renderer = ((UIView<LynxRendererHost> *)refView).renderer;
-        }
-        NSNumber *refViewSign = refView.lynxSign;
-        BOOL rendererSignMatches = renderer != nil && renderer.sign == view_id;
-        BOOL legacyViewSignMatches =
-            renderer == nil && refViewSign != nil && refViewSign.intValue == view_id;
-        if (rendererSignMatches) {
-          [renderer updateLayoutOffsetIfNeeded:CGPointMake(offset_x, offset_y)];
-        } else if (legacyViewSignMatches) {
-          UpdateLegacyViewLayoutOffsetIfNeeded(refView, CGPointMake(offset_x, offset_y));
+        // UIView+Lynx can attach a renderer without declaring protocol
+        // conformance. Replaying the raw parent offset on such a view would
+        // undo the child's scroll translation after a stacking change.
+        LynxRenderer *renderer = ((UIView<LynxRendererHost> *)refView).renderer;
+        if ([renderer isKindOfClass:LynxRenderer.class] &&
+            ([refView conformsToProtocol:@protocol(LynxRendererHost)] ||
+             (kSupportsWebPositioning && renderer.hasScrollProjection))) {
+          if (renderer.sign == view_id) {
+            [renderer updateLayoutOffsetIfNeeded:CGPointMake(offset_x, offset_y)];
+          }
+        } else {
+          NSNumber *sign = refView.lynxSign;
+          if (sign && sign.intValue == view_id) {
+            UpdateLegacyViewLayoutOffsetIfNeeded(refView, CGPointMake(offset_x, offset_y));
+          }
         }
         break;
       }
@@ -1022,6 +1025,29 @@ UIImage *CreateBorderImage(const RoundedRectangle &outBox, UIEdgeInsets borderIn
       [superLayer insertSublayer:layer above:_hostDecorationRefLayer];
     }
     _hostDecorationRefLayer = layer;
+  }
+}
+
+- (void)updateScrollClipOrigin:(CGPoint)origin {
+  if constexpr (kSupportsWebPositioning) {
+    UpdateScrollClipOrigin(_view.layer, origin);
+  }
+}
+
+- (void)updateScrollClip:(const ScrollProjection &)projection {
+  if constexpr (!kSupportsWebPositioning) return;
+  CGRect clip = CGRectNull;
+  if (projection.clip) {
+    const auto &rect = *projection.clip;
+    clip = CGRectMake(rect[0], rect[1], MAX(0.f, rect[2] - rect[0]), MAX(0.f, rect[3] - rect[1]));
+  }
+  // Backgrounds, borders and shadows can be sibling layers below the host.
+  // They follow its position and viewport without replaying the display list.
+  [self syncHostDecorationLayers];
+  UpdateScrollClip(_view.layer, projection.clip_self_only ? CGRectNull : clip,
+                   projection.GetOutline());
+  for (CALayer *layer in _hostDecorationLayers) {
+    UpdateScrollClip(layer, clip, projection.GetOutline());
   }
 }
 

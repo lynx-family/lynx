@@ -23,7 +23,8 @@ class GridLayoutAlgorithm : public LayoutAlgorithm {
   void Reset() override;
   void AlignInFlowItems() override;
   void MeasureAbsoluteAndFixed() override;
-  void AlignAbsoluteAndFixedItems() override;
+  void AlignAbsoluteAndFixedItem(size_t index) override;
+  void AlignStaticPositionItem(const StaticPositionItem& entry) override;
   void SizeDeterminationByAlgorithm() override;
   void SetContainerBaseline() override{};
 

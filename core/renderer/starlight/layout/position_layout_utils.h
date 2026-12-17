@@ -11,6 +11,7 @@
 #include "core/renderer/starlight/layout/layout_global.h"
 #include "core/renderer/starlight/layout/logic_direction_utils.h"
 #include "core/renderer/starlight/types/layout_directions.h"
+#include "core/renderer/starlight/types/layout_result.h"
 #include "core/renderer/starlight/types/layout_types.h"
 
 namespace lynx {
@@ -20,8 +21,27 @@ static constexpr float kInvalidPosValue = -1e+10;
 
 namespace position_utils {
 
+float ResolveRelativeHorizontalOffset(const LayoutObject& item,
+                                      const Constraints& content_constraints);
 float ResolveRelativeVerticalOffset(const LayoutObject& item,
                                     const Constraints& content_constraints);
+
+bool NeedsStaticPosition(const LayoutObject* item);
+bool NeedsStaticPositionForAutoWidth(const LayoutObject* item);
+void ResolveAbsoluteInsetsForContainingBlock(LayoutObject* item);
+
+// Absolute offsets are relative to the containing block's padding box, which
+// may belong to an ancestor beyond the layout parent.
+LayoutObject* GetContainingBlockEstablisherForAbsolute(LayoutObject* item,
+                                                       LayoutObject* container);
+Constraints GetAbsolutePositionContainingBlockConstraints(
+    LayoutObject* containing_block);
+// Return the supplied border-box position in the actual containing block's
+// padding coordinates. Input uses the layout parent's padding origin.
+// Neither the item's offsets nor its containing-block relationship is changed.
+FloatPoint TranslateLayoutPositionToContainingBlock(
+    const LayoutObject* item, const LayoutObject* container,
+    FloatPoint position);
 
 void CalcRelativePosition(LayoutObject* item,
                           const Constraints& content_constraints);
@@ -30,17 +50,19 @@ void CalcAbsoluteOrFixedPosition(
     LayoutObject* absolute_or_fixed_item, LayoutObject* container,
     const Constraints& container_constraints,
     BoxPositions absolute_or_fixed_item_initial_position,
-    std::array<Direction, 2> directions);
+    std::array<Direction, 2> directions, bool static_position_only = false);
 
 Constraints GetAbsoluteOrFixedItemSizeAndMode(
     LayoutObject* absolute_or_fixed_item, LayoutObject* container,
     const Constraints& content_constraints);
 
-void CalcStartOffset(LayoutObject* absolute_or_fixed_item,
-                     BoundType container_bound_type,
-                     DimensionValue<Position> positions,
-                     const Constraints& containing_block, Dimension dimension,
-                     Direction direction, float offset = 0.f);
+// Resolve in the supplied container, then translate the local result before
+// writing this axis in the actual containing block's padding coordinates.
+void ResolveAndSetStartOffsetForAbsoluteAndFixed(
+    LayoutObject* absolute_or_fixed_item, LayoutObject* container,
+    BoundType container_bound_type, DimensionValue<Position> positions,
+    const Constraints& containing_block, Dimension dimension,
+    Direction direction, float offset = 0.f);
 
 void UpdateStickyItemPosition(LayoutObject* sticky_item,
                               const Constraints& content_constraints);

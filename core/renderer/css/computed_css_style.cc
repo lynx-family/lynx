@@ -984,10 +984,6 @@ void ComputedCSSStyle::RemoveResolvedValue(tasm::CSSPropertyID id) {
   V(Width, NLength, layout_computed_style_.box_data_.Access()->width_, WIDTH)  \
   V(Height, NLength, layout_computed_style_.box_data_.Access()->height_,       \
     HEIGHT)                                                                    \
-  V(MinWidth, NLength, layout_computed_style_.box_data_.Access()->min_width_,  \
-    MIN_WIDTH)                                                                 \
-  V(MinHeight, NLength,                                                        \
-    layout_computed_style_.box_data_.Access()->min_height_, MIN_HEIGHT)        \
   V(MaxWidth, NLength, layout_computed_style_.box_data_.Access()->max_width_,  \
     MAX_WIDTH)                                                                 \
   V(MaxHeight, NLength,                                                        \
@@ -1314,6 +1310,20 @@ bool ComputedCSSStyle::SetRelativeInlineEndOf(const tasm::CSSValue& value,
 SUPPORTED_LENGTH_PROPERTY(SET_LENGTH_PROPERTY)
 #undef SET_LENGTH_PROPERTY
 
+bool ComputedCSSStyle::SetMinWidth(const tasm::CSSValue& value, bool reset) {
+  return CSSStyleUtils::ComputeLengthStyle(
+      value, reset, length_context_,
+      layout_computed_style_.box_data_.Access()->min_width_,
+      layout_computed_style_.InitialMinSize(), parser_configs_);
+}
+
+bool ComputedCSSStyle::SetMinHeight(const tasm::CSSValue& value, bool reset) {
+  return CSSStyleUtils::ComputeLengthStyle(
+      value, reset, length_context_,
+      layout_computed_style_.box_data_.Access()->min_height_,
+      layout_computed_style_.InitialMinSize(), parser_configs_);
+}
+
 bool ComputedCSSStyle::SetFlexDirection(const tasm::CSSValue& value,
                                         const bool reset) {
   return CSSStyleUtils::ComputeEnumStyle<FlexDirectionType>(
@@ -1367,7 +1377,7 @@ bool ComputedCSSStyle::SetPosition(const tasm::CSSValue& value,
                                    const bool reset) {
   return CSSStyleUtils::ComputeEnumStyle<PositionType>(
       value, reset, layout_computed_style_.position_,
-      DefaultLayoutStyle::SL_DEFAULT_POSITION, "position must be a enum!",
+      layout_computed_style_.initial_position_, "position must be a enum!",
       parser_configs_);
 }
 
@@ -3245,17 +3255,13 @@ bool ComputedCSSStyle::SetZIndex(const tasm::CSSValue& value,
     return false;
   }
 
-  bool old_has_z_index = has_z_index_;
-  has_z_index_ = !reset;
-
-  // TODO(songshourui.null): A z-index can be 0, but an initial value of 0
-  // currently means no z-index is set, which conflicts with a developer
-  // explicitly setting it to 0. To optimize this, consider using an optional to
-  // store the z-index. If the optional has no value, it would mean z-index is
-  // not set. This change would also require modifications at the platform
-  // layer.
+  const bool old_has_z_index = has_z_index_;
+  const bool is_auto =
+      reset || (value.IsString() && value.AsString() == "auto");
+  has_z_index_ = !is_auto;
   bool value_changed = CSSStyleUtils::ComputeIntStyle(
-      value, reset, z_index_, 0, "z-index must be a number!", parser_configs_);
+      value, is_auto, z_index_, 0, "z-index must be a number!",
+      parser_configs_);
 
   // Return true if either the numeric value changed OR the "has z-index"
   // semantic state changed (e.g. unset → z-index:0 or z-index:0 → unset).

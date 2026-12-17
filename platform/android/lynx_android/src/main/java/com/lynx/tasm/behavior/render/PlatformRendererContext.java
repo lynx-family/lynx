@@ -14,6 +14,7 @@ import android.view.ViewGroup;
 import android.view.ViewParent;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import com.lynx.BuildConfig;
 import com.lynx.react.bridge.Callback;
 import com.lynx.react.bridge.JavaOnlyArray;
 import com.lynx.react.bridge.ReadableArray;
@@ -103,6 +104,7 @@ public class PlatformRendererContext implements TextMeasurerProvider {
   private final HashMap<Integer, Integer> mImageUIMethodSignsByKey = new HashMap<>();
 
   @Nullable private PlatformFocusTarget mFocusedTarget = null;
+  @Nullable private ScrollClip.Shapes mLastScrollShapes;
 
   private LynxContext mContext;
   private BehaviorRegistry mBehaviorRegistry;
@@ -899,6 +901,37 @@ public class PlatformRendererContext implements TextMeasurerProvider {
   }
 
   @CalledByNative
+  private boolean applyScrollProjection(int sign, int dx, int dy, boolean clip,
+      boolean clipSelfOnly, int left, int top, int right, int bottom, float[] clips, int count,
+      boolean shapesChanged) {
+    if (!BuildConfig.enable_web_positioning) {
+      return true;
+    }
+    IRendererHost host = mViewHolder.get(sign);
+    Renderer renderer = host != null ? host.getRenderer() : null;
+    if (renderer == null) {
+      return true;
+    }
+    // Bound reuse to one entry per context, with no lookup on scroll ticks.
+    if (shapesChanged) {
+      mLastScrollShapes = ScrollClip.Shapes.obtain(mLastScrollShapes, clips, count);
+    }
+    return renderer.applyScrollProjection(dx, dy, clip, clipSelfOnly, left, top, right, bottom,
+        clips, count, shapesChanged ? mLastScrollShapes : null);
+  }
+
+  @CalledByNative
+  private void updateScrollContentSize(int sign, int width, int height, boolean splitClip) {
+    if (!BuildConfig.enable_web_positioning) {
+      return;
+    }
+    IRendererHost host = mViewHolder.get(sign);
+    if (host instanceof AndroidScrollView) {
+      ((AndroidScrollView) host).setRendererContentSize(width, height, splitClip);
+    }
+  }
+
+  @CalledByNative
   public void updatePlatformRendererFrame(int sign, boolean needClip, int left, int top, int width,
       int height, int dx, int dy, int paddingLeft, int paddingTop, int paddingRight,
       int paddingBottom, int marginLeft, int marginTop, int marginRight, int marginBottom,
@@ -1412,6 +1445,9 @@ public class PlatformRendererContext implements TextMeasurerProvider {
       return;
     }
     mDestroyed = true;
+    if (BuildConfig.enable_web_positioning) {
+      mLastScrollShapes = null;
+    }
 
     if (mNativePtr != 0) {
       nativeDestroy(mNativePtr);

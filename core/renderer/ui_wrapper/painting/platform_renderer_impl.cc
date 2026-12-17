@@ -10,6 +10,10 @@
 #include "core/renderer/utils/base/tasm_constants.h"
 #include "gfx/public/display_list.h"
 
+#if LYNX_ENABLE_WEB_POSITIONING
+#include "core/renderer/ui_wrapper/painting/platform_renderer_scroll.h"
+#endif
+
 namespace lynx::tasm {
 
 namespace {
@@ -28,15 +32,26 @@ void CopyMetrics(const float* source, float target[4]) {
 
 }  // namespace
 
-PlatformRendererImpl::PlatformRendererImpl(int id, PlatformRendererType type,
-                                           const base::String& tag)
+PlatformRendererImpl::PlatformRendererImpl(
+    int id, PlatformRendererType type, const base::String& tag,
+    const PlatformRendererInitConfig& config)
     : id_(id), type_(type), tag_name_(tag), opacity_{} {
+  SetDirectChildOfCompatibleComponent(
+      config.is_direct_child_of_compatible_component);
+  SetFragmentParentId(config.fragment_parent_id);
+#if LYNX_ENABLE_WEB_POSITIONING
+  if (config.scroll_offset) {
+    scroll_bindings_ = std::make_unique<ScrollBindings>();
+    scroll_bindings_->scroll_offset = config.scroll_offset;
+  }
+#endif
   is_platform_extended_renderer_ =
       (type_ == PlatformRendererType::kUnknown && !tag_name_.empty());
   is_overlay_ = IsOverlayTag(tag_name_);
 }
 
 PlatformRendererImpl::~PlatformRendererImpl() {
+  if constexpr (kSupportsWebPositioning) ClearScrollParents();
   for (const auto& child : children_) {
     auto* child_impl = static_cast<PlatformRendererImpl*>(child.get());
     if (child_impl != nullptr && child_impl->parent_ == this) {
@@ -173,6 +188,7 @@ void PlatformRendererImpl::ReleaseSelf() const { delete this; }
 
 void PlatformRendererImpl::UpdateSubtreeProperty(
     const DisplayList& display_list) {
+  bool refresh_clip = false;
   for (size_t i = 0; i < display_list.GetSubtreePropertiesSize(); i++) {
     const SubtreeProperty* p = display_list.GetSubtreePropertiesData() + i;
     switch (p->type) {
@@ -181,6 +197,11 @@ void PlatformRendererImpl::UpdateSubtreeProperty(
         break;
       case DisplayListSubtreePropertyOpType::kTransform:
         *transform_ = *p;
+        // Full lists refresh scroll geometry after installing the frame.
+        // A transform-only update also changes the local viewport clip.
+        refresh_clip = kSupportsWebPositioning &&
+                       !display_list.GetContentItemsSize() &&
+                       HasScrollParents();
         break;
       case DisplayListSubtreePropertyOpType::kFilter:
         break;
@@ -195,6 +216,7 @@ void PlatformRendererImpl::UpdateSubtreeProperty(
     }
   }
   OnUpdateSubtreeProperties(display_list);
+  if (kSupportsWebPositioning && refresh_clip) ApplyScrollProjection();
 }
 
 }  // namespace lynx::tasm
