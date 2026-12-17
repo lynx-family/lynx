@@ -1,0 +1,65 @@
+name: Atime job filter
+description: Evaluate whether a job should run and collect accessed files using GitHub Actions OIDC.
+inputs:
+  phase:
+    description: check evaluates; snapshot records local atimes; collect uploads after successful business steps.
+    default: check
+  server:
+    description: Evaluation API base URL; HTTPS is required except for literal 127.0.0.1 in tests.
+  project:
+    description: Atime project key, required by check and inherited through context in later phases.
+  audience:
+    description: OIDC audience expected by the evaluation service.
+  job-key:
+    description: Stable job identity; include matrix dimensions.
+  config-files:
+    description: Newline separated repository paths describing the job configuration.
+  ca-file:
+    description: Optional PEM CA bundle added to the default trusted roots for API requests.
+  checkout:
+    description: sha uses GITHUB_SHA; for pull_request use head for PR head checkout or merge for merge checkout.
+  workspace:
+    description: Checkout directory; defaults to GITHUB_WORKSPACE.
+  reset-atime:
+    description: Reset tracked file atimes before business execution using the runner's standard touch utility.
+  exclude:
+    description: Newline separated extra collector path globs.
+  context-path:
+    description: check context for snapshot or snapshot context for collect, in the same job.
+  target-branch:
+    description: Comparison target; defaults to PR base branch or push branch. Set explicitly for custom comparison targets on push; PRs must use the base branch.
+  enforce:
+    description: Allow an authenticated and consistent SKIP to suppress business steps.
+    default: 'false'
+  timeout-ms:
+    description: Total HTTP request and response timeout, between 100 and 30000 milliseconds; defaults to 5000.
+outputs:
+  should-run:
+    description: 'String true unless the caller enabled enforcement and a valid enforced SKIP was received.'
+  decision:
+    description: Effective RUN or SKIP after the local enforcement guard.
+  would-be-decision:
+    description: The service's proposed RUN or SKIP.
+  enforced:
+    description: Whether this Action actually applies SKIP.
+  fail-open:
+    description: Whether an error or service fallback caused execution to continue.
+  reason-code:
+    description: A bounded diagnostic code without secrets or response text.
+  evaluation-id:
+    description: Evaluation ID when a valid response was received.
+  config-revision:
+    description: Digest of the configuration paths and contents.
+  context-path:
+    description: Private runner-local context for the next phase; empty when unavailable or skipped.
+  uploaded:
+    description: Whether collect uploaded an access record.
+  complete:
+    description: Whether the snapshot or collection is complete.
+  files-accessed:
+    description: Number of files observed by collect.
+  record-id:
+    description: Uploaded access record ID.
+runs:
+  using: node24
+  main: src/main.mjs

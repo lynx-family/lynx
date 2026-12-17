@@ -140,74 +140,240 @@ jobs:
     if: ${{ needs.darwin-impact-check.outputs.darwin == 'true' }}
     timeout-minutes: 60
     runs-on: lynx-darwin-15.6.1-medium
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - name: Download Source
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
           path: lynx
+      - name: Atime Check
+        id: atime_check
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: check
+          server: https://api.atime-filter.io
+          project: lynx-infra
+          audience: https://api.atime-filter.io
+          job-key: darwin-native-unittests-check
+          workspace: ${{ github.workspace }}/lynx
+          target-branch: ${{ github.base_ref || 'develop' }}
+          checkout: sha
+          enforce: 'false'
+          timeout-ms: '30000'
+          exclude: |
+            node_modules
+            .github/actions/atime-job-filter
+          config-files: |
+            .github/workflows/ci.yml
+            .github/actions/atime-job-filter/action.yml
+            .github/actions/common-deps/action.yml
+            dependencies/revision.py
+            tools/env.sh
+            tools/envsetup.sh
+            tools/hab
       - name: Install Common Dependencies
+        if: steps.atime_check.outputs.should-run != 'false'
         uses: ./lynx/.github/actions/common-deps
+      - name: Atime Snapshot
+        id: atime_snapshot
+        if: steps.atime_check.outputs.should-run != 'false' && steps.atime_check.outputs.context-path != ''
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: snapshot
+          context-path: ${{ steps.atime_check.outputs.context-path }}
       - name: Run Unittests
+        id: unittests
+        if: steps.atime_check.outputs.should-run != 'false'
         run: |
           set -e
           source tools/envsetup.sh
           tools/rtf/rtf native-ut run --names lynx --disable-flutter-cxx --args="enable_encode_ut=true"
 
+      - name: Atime Collect
+        if: success() && steps.unittests.outcome == 'success' && steps.atime_snapshot.outputs.context-path != ''
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: collect
+          context-path: ${{ steps.atime_snapshot.outputs.context-path }}
   linux-native-unittests-check:
     runs-on: lynx-ubuntu-22.04-large
     timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - name: Download Source
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
           path: lynx
+      - name: Atime Check
+        id: atime_check
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: check
+          server: https://api.atime-filter.io
+          project: lynx-infra
+          audience: https://api.atime-filter.io
+          job-key: linux-native-unittests-check
+          workspace: ${{ github.workspace }}/lynx
+          target-branch: ${{ github.base_ref || 'develop' }}
+          checkout: sha
+          enforce: 'false'
+          timeout-ms: '30000'
+          exclude: |
+            node_modules
+            .github/actions/atime-job-filter
+          config-files: |
+            .github/workflows/ci.yml
+            .github/actions/atime-job-filter/action.yml
+            .github/actions/common-deps/action.yml
+            dependencies/revision.py
+            tools/env.sh
+            tools/envsetup.sh
+            tools/hab
       - name: Python Setup
+        if: steps.atime_check.outputs.should-run != 'false'
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.13'
       - name: Install Common Dependencies
+        if: steps.atime_check.outputs.should-run != 'false'
         uses: ./lynx/.github/actions/common-deps
+      - name: Atime Snapshot
+        id: atime_snapshot
+        if: steps.atime_check.outputs.should-run != 'false' && steps.atime_check.outputs.context-path != ''
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: snapshot
+          context-path: ${{ steps.atime_check.outputs.context-path }}
       - name: Run Unittests
+        id: unittests
+        if: steps.atime_check.outputs.should-run != 'false'
         run: |
           set -e
           source tools/envsetup.sh
           tools/rtf/rtf native-ut run --names lynx
+      - name: Atime Collect
+        if: success() && steps.unittests.outcome == 'success' && steps.atime_snapshot.outputs.context-path != ''
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: collect
+          context-path: ${{ steps.atime_snapshot.outputs.context-path }}
 
   linux-native-devtool-unittests-check:
     runs-on: lynx-ubuntu-22.04-large
     timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - name: Download Source
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
           path: lynx
+      - name: Atime Check
+        id: atime_check
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: check
+          server: https://api.atime-filter.io
+          project: lynx-infra
+          audience: https://api.atime-filter.io
+          job-key: linux-native-devtool-unittests-check
+          workspace: ${{ github.workspace }}/lynx
+          target-branch: ${{ github.base_ref || 'develop' }}
+          checkout: sha
+          enforce: 'false'
+          timeout-ms: '30000'
+          exclude: |
+            node_modules
+            .github/actions/atime-job-filter
+          config-files: |
+            .github/workflows/ci.yml
+            .github/actions/atime-job-filter/action.yml
+            .github/actions/common-deps/action.yml
+            dependencies/revision.py
+            tools/env.sh
+            tools/envsetup.sh
+            tools/hab
       - name: Python Setup
+        if: steps.atime_check.outputs.should-run != 'false'
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.13'
       - name: Install Common Dependencies
+        if: steps.atime_check.outputs.should-run != 'false'
         uses: ./lynx/.github/actions/common-deps
+      - name: Atime Snapshot
+        id: atime_snapshot
+        if: steps.atime_check.outputs.should-run != 'false' && steps.atime_check.outputs.context-path != ''
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: snapshot
+          context-path: ${{ steps.atime_check.outputs.context-path }}
       - name: Run Unittests
+        id: unittests
+        if: steps.atime_check.outputs.should-run != 'false'
         run: |
           set -e
           source tools/envsetup.sh
           tools/rtf/rtf native-ut run --names devtool
 
+      - name: Atime Collect
+        if: success() && steps.unittests.outcome == 'success' && steps.atime_snapshot.outputs.context-path != ''
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: collect
+          context-path: ${{ steps.atime_snapshot.outputs.context-path }}
   ios-unittests-check:
     needs: [darwin-impact-check]
     if: ${{ needs.darwin-impact-check.outputs.darwin == 'true' }}
     timeout-minutes: 60
     runs-on: lynx-darwin-15.6.1-medium
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - name: Download Source
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
           path: lynx
+      - name: Atime Check
+        id: atime_check
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: check
+          server: https://api.atime-filter.io
+          project: lynx-infra
+          audience: https://api.atime-filter.io
+          job-key: ios-unittests-check
+          workspace: ${{ github.workspace }}/lynx
+          target-branch: ${{ github.base_ref || 'develop' }}
+          checkout: sha
+          enforce: 'false'
+          timeout-ms: '30000'
+          exclude: |
+            node_modules
+            .github/actions/atime-job-filter
+          config-files: |
+            .github/workflows/ci.yml
+            .github/actions/atime-job-filter/action.yml
+            .github/actions/common-deps/action.yml
+            dependencies/revision.py
+            tools/env.sh
+            tools/envsetup.sh
+            tools/hab
+            explorer/darwin/ios/lynx_explorer/Podfile
+            explorer/darwin/ios/lynx_explorer/Podfile.flatten
+            explorer/darwin/ios/lynx_explorer/bundle_install.sh
       - name: Setup CocoaPods cache
+        if: steps.atime_check.outputs.should-run != 'false'
         uses: lynx-infra/cache@d6bd70bf2182b228ff5cfa9539e5f61b0929a1ba # Node 24
         with:
           path: |
@@ -215,8 +381,10 @@ jobs:
             ~/Library/Caches/CocoaPods
           key: cocoapods-ios-explorer-${{ runner.os }}-${{ hashFiles('lynx/explorer/darwin/ios/lynx_explorer/Podfile', 'lynx/explorer/darwin/ios/lynx_explorer/Podfile.flatten') }}
       - name: Install Common Dependencies
+        if: steps.atime_check.outputs.should-run != 'false'
         uses: ./lynx/.github/actions/common-deps
       - name: Install iOS Dependencies
+        if: steps.atime_check.outputs.should-run != 'false'
         uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60 # v4
         with:
           timeout_minutes: 20
@@ -229,7 +397,16 @@ jobs:
             git config --global url."https://github.com/".insteadOf "git@github.com:"
             bash bundle_install.sh --skip-card-build
             popd
+      - name: Atime Snapshot
+        id: atime_snapshot
+        if: steps.atime_check.outputs.should-run != 'false' && steps.atime_check.outputs.context-path != ''
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: snapshot
+          context-path: ${{ steps.atime_check.outputs.context-path }}
       - name: Run Unittests
+        id: unittests
+        if: steps.atime_check.outputs.should-run != 'false'
         run: |
           set -e
           source tools/envsetup.sh
@@ -242,25 +419,72 @@ jobs:
           chmod u+x xctestrunner
           ./xctestrunner --xctestrun `pwd`/Build/Products/LynxExplorerTests_UTTest_iphonesimulator$(cat sdk.txt)-arm64.xctestrun --work_dir `pwd` --output_dir `pwd`/iOSCoreBuild/DerivedData test --id $SIMULATOR_ID --platform ios_simulator
           popd
+      - name: Atime Collect
+        if: success() && steps.unittests.outcome == 'success' && steps.atime_snapshot.outputs.context-path != ''
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: collect
+          context-path: ${{ steps.atime_snapshot.outputs.context-path }}
 
   cocoapods-lynx-library-build:
     timeout-minutes: 10
     runs-on: lynx-ubuntu-22.04-medium
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - name: Download Source
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
           path: lynx
+      - name: Atime Check
+        id: atime_check
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: check
+          server: https://api.atime-filter.io
+          project: lynx-infra
+          audience: https://api.atime-filter.io
+          job-key: cocoapods-lynx-library-build
+          workspace: ${{ github.workspace }}/lynx
+          target-branch: ${{ github.base_ref || 'develop' }}
+          checkout: sha
+          enforce: 'false'
+          timeout-ms: '30000'
+          exclude: |
+            node_modules
+            .github/actions/atime-job-filter
+          config-files: |
+            .github/workflows/ci.yml
+            .github/actions/atime-job-filter/action.yml
+            .github/actions/common-deps/action.yml
+            dependencies/revision.py
+            tools/env.sh
+            tools/envsetup.sh
+            tools/hab
+            tools/ios_tools/cocoapods-lynx-library/cocoapods-lynx-library.gemspec
       - name: Set up Ruby
+        if: steps.atime_check.outputs.should-run != 'false'
         uses: ruby/setup-ruby@95ef2b042f9d7a56d8268cba8559e2842e2ad01b # v1
         with:
           ruby-version: '3.1'
+      - name: Atime Snapshot
+        id: atime_snapshot
+        if: steps.atime_check.outputs.should-run != 'false' && steps.atime_check.outputs.context-path != ''
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: snapshot
+          context-path: ${{ steps.atime_check.outputs.context-path }}
       - name: Test
+        id: test
+        if: steps.atime_check.outputs.should-run != 'false'
         run: |-
           cd tools/ios_tools/cocoapods-lynx-library
           ruby -Itest test/autolink_test.rb
       - name: Build gem
+        id: build
+        if: steps.atime_check.outputs.should-run != 'false'
         env:
           RELEASE_VERSION: 0.0.1-alpha.1
         run: |-
@@ -279,22 +503,67 @@ jobs:
           gem_file=$(awk -F': ' '/File:/ {print $2}' gem-build.log | tail -n 1)
           ruby -rrubygems/package -e 'spec = Gem::Package.new(ARGV.fetch(0)).spec; puts "#{spec.name} #{spec.version}"; puts spec.summary' "$gem_file"
 
+      - name: Atime Collect
+        if: success() && steps.test.outcome == 'success' && steps.build.outcome == 'success' && steps.atime_snapshot.outputs.context-path != ''
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: collect
+          context-path: ${{ steps.atime_snapshot.outputs.context-path }}
   tasm-linux-build:
     runs-on: lynx-ubuntu-22.04-large
     timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - name: Download Source
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
           path: lynx
+      - name: Atime Check
+        id: atime_check
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: check
+          server: https://api.atime-filter.io
+          project: lynx-infra
+          audience: https://api.atime-filter.io
+          job-key: tasm-linux-build
+          workspace: ${{ github.workspace }}/lynx
+          target-branch: ${{ github.base_ref || 'develop' }}
+          checkout: sha
+          enforce: 'false'
+          timeout-ms: '30000'
+          exclude: |
+            node_modules
+            .github/actions/atime-job-filter
+          config-files: |
+            .github/workflows/ci.yml
+            .github/actions/atime-job-filter/action.yml
+            .github/actions/common-deps/action.yml
+            dependencies/revision.py
+            tools/env.sh
+            tools/envsetup.sh
+            tools/hab
       - name: Python Setup
+        if: steps.atime_check.outputs.should-run != 'false'
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.13'
       - name: Install Common Dependencies
+        if: steps.atime_check.outputs.should-run != 'false'
         uses: ./lynx/.github/actions/common-deps
+      - name: Atime Snapshot
+        id: atime_snapshot
+        if: steps.atime_check.outputs.should-run != 'false' && steps.atime_check.outputs.context-path != ''
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: snapshot
+          context-path: ${{ steps.atime_check.outputs.context-path }}
       - name: Build Linux Tasm
+        id: build
+        if: steps.atime_check.outputs.should-run != 'false'
         run: |
           source tools/envsetup.sh
           pushd oliver/lynx-tasm
@@ -302,20 +571,64 @@ jobs:
           npm run build:release:linux
           popd
 
+      - name: Atime Collect
+        if: success() && steps.build.outcome == 'success' && steps.atime_snapshot.outputs.context-path != ''
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: collect
+          context-path: ${{ steps.atime_snapshot.outputs.context-path }}
   tasm-darwin-build:
     needs: [darwin-impact-check]
     if: ${{ needs.darwin-impact-check.outputs.darwin == 'true' }}
     timeout-minutes: 60
     runs-on: lynx-darwin-15.6.1-medium
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - name: Download Source
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
           path: lynx
+      - name: Atime Check
+        id: atime_check
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: check
+          server: https://api.atime-filter.io
+          project: lynx-infra
+          audience: https://api.atime-filter.io
+          job-key: tasm-darwin-build
+          workspace: ${{ github.workspace }}/lynx
+          target-branch: ${{ github.base_ref || 'develop' }}
+          checkout: sha
+          enforce: 'false'
+          timeout-ms: '30000'
+          exclude: |
+            node_modules
+            .github/actions/atime-job-filter
+          config-files: |
+            .github/workflows/ci.yml
+            .github/actions/atime-job-filter/action.yml
+            .github/actions/common-deps/action.yml
+            dependencies/revision.py
+            tools/env.sh
+            tools/envsetup.sh
+            tools/hab
       - name: Install Common Dependencies
+        if: steps.atime_check.outputs.should-run != 'false'
         uses: ./lynx/.github/actions/common-deps
+      - name: Atime Snapshot
+        id: atime_snapshot
+        if: steps.atime_check.outputs.should-run != 'false' && steps.atime_check.outputs.context-path != ''
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: snapshot
+          context-path: ${{ steps.atime_check.outputs.context-path }}
       - name: Build Darwin Tasm
+        id: build
+        if: steps.atime_check.outputs.should-run != 'false'
         run: |
           source tools/envsetup.sh
           python3 tools/oliver/lynx-tasm/gn_to_cmake_oliver.py
@@ -328,58 +641,154 @@ jobs:
           npm run build:release:darwin
           popd
 
+      - name: Atime Collect
+        if: success() && steps.build.outcome == 'success' && steps.atime_snapshot.outputs.context-path != ''
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: collect
+          context-path: ${{ steps.atime_snapshot.outputs.context-path }}
   node-lynx-linux-test:
     runs-on: lynx-ubuntu-22.04-large
     timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - name: Download Source
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
           path: lynx
+      - name: Atime Check
+        id: atime_check
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: check
+          server: https://api.atime-filter.io
+          project: lynx-infra
+          audience: https://api.atime-filter.io
+          job-key: node-lynx-linux-test
+          workspace: ${{ github.workspace }}/lynx
+          target-branch: ${{ github.base_ref || 'develop' }}
+          checkout: sha
+          enforce: 'false'
+          timeout-ms: '30000'
+          exclude: |
+            node_modules
+            .github/actions/atime-job-filter
+          config-files: |
+            .github/workflows/ci.yml
+            .github/actions/atime-job-filter/action.yml
+            .github/actions/common-deps/action.yml
+            dependencies/revision.py
+            tools/env.sh
+            tools/envsetup.sh
+            tools/hab
       - name: Python Setup
+        if: steps.atime_check.outputs.should-run != 'false'
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.13'
       - name: Install Common Dependencies
+        if: steps.atime_check.outputs.should-run != 'false'
         uses: ./lynx/.github/actions/common-deps
         with:
           target: clay
+      - name: Atime Snapshot
+        id: atime_snapshot
+        if: steps.atime_check.outputs.should-run != 'false' && steps.atime_check.outputs.context-path != ''
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: snapshot
+          context-path: ${{ steps.atime_check.outputs.context-path }}
       - name: Run Linux Node Lynx Tests
+        id: node_tests
+        if: steps.atime_check.outputs.should-run != 'false'
         run: |
           tools/env.sh pnpm --filter @lynx-js/node-lynx run test
       - name: Install Grid Lanes Browser Oracles
+        id: grid_setup
+        if: steps.atime_check.outputs.should-run != 'false'
         run: |
           tools/env.sh pnpm --filter @lynx-js/grid-lanes-conformance run install:browsers
       - name: Run Grid Lanes Conformance
+        id: grid_conformance
+        if: steps.atime_check.outputs.should-run != 'false'
         run: |
           tools/env.sh pnpm --filter @lynx-js/grid-lanes-conformance run build
           tools/env.sh pnpm --filter @lynx-js/grid-lanes-conformance run test:unit
           tools/env.sh pnpm --filter @lynx-js/grid-lanes-conformance run test:calibration
           tools/env.sh pnpm --filter @lynx-js/grid-lanes-conformance run test
 
+      - name: Atime Collect
+        if: success() && steps.node_tests.outcome == 'success' && steps.grid_setup.outcome == 'success' && steps.grid_conformance.outcome == 'success' && steps.atime_snapshot.outputs.context-path != ''
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: collect
+          context-path: ${{ steps.atime_snapshot.outputs.context-path }}
   linux-sdk-amd64-build:
     runs-on: lynx-ubuntu-22.04-large
     timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - name: Download Source
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
           path: lynx
+      - name: Atime Check
+        id: atime_check
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: check
+          server: https://api.atime-filter.io
+          project: lynx-infra
+          audience: https://api.atime-filter.io
+          job-key: linux-sdk-amd64-build
+          workspace: ${{ github.workspace }}/lynx
+          target-branch: ${{ github.base_ref || 'develop' }}
+          checkout: sha
+          enforce: 'false'
+          timeout-ms: '30000'
+          exclude: |
+            node_modules
+            .github/actions/atime-job-filter
+          config-files: |
+            .github/workflows/ci.yml
+            .github/actions/atime-job-filter/action.yml
+            .github/actions/common-deps/action.yml
+            dependencies/revision.py
+            tools/env.sh
+            tools/envsetup.sh
+            tools/hab
       - name: Python Setup
+        if: steps.atime_check.outputs.should-run != 'false'
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.13'
       - name: Install Common Dependencies
+        if: steps.atime_check.outputs.should-run != 'false'
         uses: ./lynx/.github/actions/common-deps
         with:
           target: clay
+      - name: Atime Snapshot
+        id: atime_snapshot
+        if: steps.atime_check.outputs.should-run != 'false' && steps.atime_check.outputs.context-path != ''
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: snapshot
+          context-path: ${{ steps.atime_check.outputs.context-path }}
       - name: Build Linux SDK
+        id: build
+        if: steps.atime_check.outputs.should-run != 'false'
         run: |
           source tools/envsetup.sh
           python3 platform/linux/build_release.py --target-cpu x64
       - name: upload artifact
+        id: upload
+        if: steps.atime_check.outputs.should-run != 'false'
         uses: lynx-infra/upload-artifact@b32caae38013b23115647b6454b17bd25e8c7466
         with:
           name: linux-sdk-amd64-build
@@ -387,22 +796,66 @@ jobs:
             ${{ github.workspace }}/lynx/out/Default/lynx_sdk_linux_x64.zip
             ${{ github.workspace }}/lynx/out/Default/lynx_sdk_linux_x64.zip.sha256
 
+      - name: Atime Collect
+        if: success() && steps.build.outcome == 'success' && steps.upload.outcome == 'success' && steps.atime_snapshot.outputs.context-path != ''
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: collect
+          context-path: ${{ steps.atime_snapshot.outputs.context-path }}
   tasm-wasm-build:
     needs: [darwin-impact-check]
     if: ${{ needs.darwin-impact-check.outputs.darwin == 'true' }}
     timeout-minutes: 60
     runs-on: lynx-darwin-15.6.1-medium
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - name: Download Source
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
           path: lynx
+      - name: Atime Check
+        id: atime_check
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: check
+          server: https://api.atime-filter.io
+          project: lynx-infra
+          audience: https://api.atime-filter.io
+          job-key: tasm-wasm-build
+          workspace: ${{ github.workspace }}/lynx
+          target-branch: ${{ github.base_ref || 'develop' }}
+          checkout: sha
+          enforce: 'false'
+          timeout-ms: '30000'
+          exclude: |
+            node_modules
+            .github/actions/atime-job-filter
+          config-files: |
+            .github/workflows/ci.yml
+            .github/actions/atime-job-filter/action.yml
+            .github/actions/common-deps/action.yml
+            dependencies/revision.py
+            tools/env.sh
+            tools/envsetup.sh
+            tools/hab
       - name: Install Common Dependencies
+        if: steps.atime_check.outputs.should-run != 'false'
         uses: ./lynx/.github/actions/common-deps
         with:
           target: tasm
+      - name: Atime Snapshot
+        id: atime_snapshot
+        if: steps.atime_check.outputs.should-run != 'false' && steps.atime_check.outputs.context-path != ''
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: snapshot
+          context-path: ${{ steps.atime_check.outputs.context-path }}
       - name: Build Wasm Tasm
+        id: build
+        if: steps.atime_check.outputs.should-run != 'false'
         run: |
           source tools/envsetup.sh
           pushd oliver/lynx-tasm
@@ -410,22 +863,67 @@ jobs:
           npm run build:wasm
           popd
 
+      - name: Atime Collect
+        if: success() && steps.build.outcome == 'success' && steps.atime_snapshot.outputs.context-path != ''
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: collect
+          context-path: ${{ steps.atime_snapshot.outputs.context-path }}
   lynx-types-check:
     runs-on: lynx-ubuntu-22.04-medium
     timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - name: Download Source
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
           path: lynx
+      - name: Atime Check
+        id: atime_check
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: check
+          server: https://api.atime-filter.io
+          project: lynx-infra
+          audience: https://api.atime-filter.io
+          job-key: lynx-types-check
+          workspace: ${{ github.workspace }}/lynx
+          target-branch: ${{ github.base_ref || 'develop' }}
+          checkout: sha
+          enforce: 'false'
+          timeout-ms: '30000'
+          exclude: |
+            node_modules
+            .github/actions/atime-job-filter
+          config-files: |
+            .github/workflows/ci.yml
+            .github/actions/atime-job-filter/action.yml
+            .github/actions/common-deps/action.yml
+            dependencies/revision.py
+            tools/env.sh
+            tools/envsetup.sh
+            tools/hab
       - name: Python Setup
+        if: steps.atime_check.outputs.should-run != 'false'
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.13'
       - name: Install Common Dependencies
+        if: steps.atime_check.outputs.should-run != 'false'
         uses: ./lynx/.github/actions/common-deps
+      - name: Atime Snapshot
+        id: atime_snapshot
+        if: steps.atime_check.outputs.should-run != 'false' && steps.atime_check.outputs.context-path != ''
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: snapshot
+          context-path: ${{ steps.atime_check.outputs.context-path }}
       - name: Lynx Types Check
+        id: types
+        if: steps.atime_check.outputs.should-run != 'false'
         run: |
           cd $GITHUB_WORKSPACE/lynx
           source tools/envsetup.sh
@@ -433,81 +931,219 @@ jobs:
           npm run test
           popd
 
+      - name: Atime Collect
+        if: success() && steps.types.outcome == 'success' && steps.atime_snapshot.outputs.context-path != ''
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: collect
+          context-path: ${{ steps.atime_snapshot.outputs.context-path }}
   android-unittests-check:
     timeout-minutes: 60
     runs-on: lynx-ubuntu-22.04-physical-medium
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - name: Download Source
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
           path: lynx
+      - name: Atime Check
+        id: atime_check
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: check
+          server: https://api.atime-filter.io
+          project: lynx-infra
+          audience: https://api.atime-filter.io
+          job-key: android-unittests-check
+          workspace: ${{ github.workspace }}/lynx
+          target-branch: ${{ github.base_ref || 'develop' }}
+          checkout: sha
+          enforce: 'false'
+          timeout-ms: '30000'
+          exclude: |
+            node_modules
+            .github/actions/atime-job-filter
+          config-files: |
+            .github/workflows/ci.yml
+            .github/actions/atime-job-filter/action.yml
+            .github/actions/common-deps/action.yml
+            dependencies/revision.py
+            tools/env.sh
+            tools/envsetup.sh
+            tools/hab
       - name: Python Setup
+        if: steps.atime_check.outputs.should-run != 'false'
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.13'
       - name: Install Common Dependencies
+        if: steps.atime_check.outputs.should-run != 'false'
         uses: ./lynx/.github/actions/common-deps
       - name: Setup gradle cache
+        if: steps.atime_check.outputs.should-run != 'false'
         uses: lynx-infra/cache@d6bd70bf2182b228ff5cfa9539e5f61b0929a1ba # Node 24
         with:
           path: ~/.gradle/caches/modules-2
           key: gradle-android-unittests-check
+      - name: Atime Snapshot
+        id: atime_snapshot
+        if: steps.atime_check.outputs.should-run != 'false' && steps.atime_check.outputs.context-path != ''
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: snapshot
+          context-path: ${{ steps.atime_check.outputs.context-path }}
       - name: Build Example App
+        id: build
+        if: steps.atime_check.outputs.should-run != 'false'
         run: |
           source tools/envsetup.sh
           tools/rtf/rtf android-ut run --name lynx
 
+      - name: Atime Collect
+        if: success() && steps.build.outcome == 'success' && steps.atime_snapshot.outputs.context-path != ''
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: collect
+          context-path: ${{ steps.atime_snapshot.outputs.context-path }}
   android-explorer-build:
     runs-on: lynx-ubuntu-22.04-large
     timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - name: Download Source
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
           path: lynx
+      - name: Atime Check
+        id: atime_check
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: check
+          server: https://api.atime-filter.io
+          project: lynx-infra
+          audience: https://api.atime-filter.io
+          job-key: android-explorer-build
+          workspace: ${{ github.workspace }}/lynx
+          target-branch: ${{ github.base_ref || 'develop' }}
+          checkout: sha
+          enforce: 'false'
+          timeout-ms: '30000'
+          exclude: |
+            node_modules
+            .github/actions/atime-job-filter
+          config-files: |
+            .github/workflows/ci.yml
+            .github/actions/atime-job-filter/action.yml
+            .github/actions/common-deps/action.yml
+            dependencies/revision.py
+            tools/env.sh
+            tools/envsetup.sh
+            tools/hab
+            .github/actions/android-explorer-build/action.yml
       - name: Setup gradle cache
+        if: steps.atime_check.outputs.should-run != 'false'
         uses: lynx-infra/cache@d6bd70bf2182b228ff5cfa9539e5f61b0929a1ba # Node 24
         with:
           path: ~/.gradle/caches/modules-2
           key: gradle-android-explorer-build
+      - name: Atime Snapshot
+        id: atime_snapshot
+        if: steps.atime_check.outputs.should-run != 'false' && steps.atime_check.outputs.context-path != ''
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: snapshot
+          context-path: ${{ steps.atime_check.outputs.context-path }}
       - name: Build Explorer App
+        id: build
+        if: steps.atime_check.outputs.should-run != 'false'
         uses: ./lynx/.github/actions/android-explorer-build
         with:
           abi-list: x86,arm64-v8a
           build-params: -PIntegrationTest
 
+      - name: Atime Collect
+        if: success() && steps.build.outcome == 'success' && steps.atime_snapshot.outputs.context-path != ''
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: collect
+          context-path: ${{ steps.atime_snapshot.outputs.context-path }}
   android-explorer-test:
     runs-on: lynx-ubuntu-22.04-large
     timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - name: Download Source
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           path: lynx
+      - name: Atime Check
+        id: atime_check
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: check
+          server: https://api.atime-filter.io
+          project: lynx-infra
+          audience: https://api.atime-filter.io
+          job-key: android-explorer-test
+          workspace: ${{ github.workspace }}/lynx
+          target-branch: ${{ github.base_ref || 'develop' }}
+          checkout: sha
+          enforce: 'false'
+          timeout-ms: '30000'
+          exclude: |
+            node_modules
+            .github/actions/atime-job-filter
+          config-files: |
+            .github/workflows/ci.yml
+            .github/actions/atime-job-filter/action.yml
+            .github/actions/common-deps/action.yml
+            dependencies/revision.py
+            tools/env.sh
+            tools/envsetup.sh
+            tools/hab
       - name: Python Setup
+        if: steps.atime_check.outputs.should-run != 'false'
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.13'
       - name: Install Common Dependencies
+        if: steps.atime_check.outputs.should-run != 'false'
         uses: ./lynx/.github/actions/common-deps
         with:
           target: sparkling
       - name: Setup gradle cache
+        if: steps.atime_check.outputs.should-run != 'false'
         uses: lynx-infra/cache@5c6160a6a4c7fca80a2f3057bb9dfc9513fcb732
         with:
           path: ~/.gradle/caches/modules-2
           key: gradle-android-explorer-build
       - name: Setup Maven cache
+        if: steps.atime_check.outputs.should-run != 'false'
         uses: lynx-infra/cache@5c6160a6a4c7fca80a2f3057bb9dfc9513fcb732
         with:
           path: ~/.m2/repository
           key: maven-android-explorer-${{ runner.os }}-${{ hashFiles('lynx/explorer/android/lynx_explorer/build.gradle', 'lynx/explorer/android/lynx_explorer/src/test/**/*') }}
           restore-keys: |
             maven-android-explorer-${{ runner.os }}-
+      - name: Atime Snapshot
+        id: atime_snapshot
+        if: steps.atime_check.outputs.should-run != 'false' && steps.atime_check.outputs.context-path != ''
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: snapshot
+          context-path: ${{ steps.atime_check.outputs.context-path }}
       # Robolectric 4.7.3 does not retry interrupted Android SDK downloads.
       - name: Test Explorer App
+        id: test
+        if: steps.atime_check.outputs.should-run != 'false'
         uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60 # v4
         with:
           max_attempts: 3
@@ -524,6 +1160,12 @@ jobs:
               -Penable_trace=perfetto -PabiList=x86,arm64-v8a --no-daemon -PIntegrationTest
             popd
 
+      - name: Atime Collect
+        if: success() && steps.test.outcome == 'success' && steps.atime_snapshot.outputs.context-path != ''
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: collect
+          context-path: ${{ steps.atime_snapshot.outputs.context-path }}
   windows-explorer-build-x64:
     runs-on: lynx-windows-2022-large
     steps:
@@ -555,40 +1197,91 @@ jobs:
   android-sdk-release:
     timeout-minutes: 60
     runs-on: lynx-ubuntu-22.04-large
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - name: Download Source
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
           path: lynx
+      - name: Atime Check
+        id: atime_check
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: check
+          server: https://api.atime-filter.io
+          project: lynx-infra
+          audience: https://api.atime-filter.io
+          job-key: android-sdk-release
+          workspace: ${{ github.workspace }}/lynx
+          target-branch: ${{ github.base_ref || 'develop' }}
+          checkout: sha
+          enforce: 'false'
+          timeout-ms: '30000'
+          exclude: |
+            node_modules
+            .github/actions/atime-job-filter
+          config-files: |
+            .github/workflows/ci.yml
+            .github/actions/atime-job-filter/action.yml
+            .github/actions/common-deps/action.yml
+            dependencies/revision.py
+            tools/env.sh
+            tools/envsetup.sh
+            tools/hab
+            .github/actions/android-sdk-release/action.yml
       - name: Python Setup
+        if: steps.atime_check.outputs.should-run != 'false'
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.13'
       - name: Install Common Dependencies
+        if: steps.atime_check.outputs.should-run != 'false'
         uses: ./lynx/.github/actions/common-deps
         with:
           cache-backend: 'lynx-infra'
       - name: Setup gradle cache
+        if: steps.atime_check.outputs.should-run != 'false'
         uses: lynx-infra/cache@d6bd70bf2182b228ff5cfa9539e5f61b0929a1ba # Node 24
         with:
           path: ~/.gradle/caches/modules-2
           key: gradle-android-sdk-release
+      - name: Atime Snapshot
+        id: atime_snapshot
+        if: steps.atime_check.outputs.should-run != 'false' && steps.atime_check.outputs.context-path != ''
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: snapshot
+          context-path: ${{ steps.atime_check.outputs.context-path }}
       - name: Build Android SDK
+        id: build
+        if: steps.atime_check.outputs.should-run != 'false'
         uses: ./lynx/.github/actions/android-sdk-release
         with:
           version: 0.0.1-alpha.1
       - name: Collect and zip artifacts
+        id: package
+        if: steps.atime_check.outputs.should-run != 'false'
         run: |
           cd $GITHUB_WORKSPACE/lynx/platform/android
           ./gradlew zipArtifacts -Pversion=0.0.1-alpha.1
       - name: upload zip artifact
+        id: upload
+        if: steps.atime_check.outputs.should-run != 'false'
         uses: lynx-infra/upload-artifact@b32caae38013b23115647b6454b17bd25e8c7466
         continue-on-error: true
         with:
           name: android-sdk-release
           path: '${{ github.workspace }}/lynx/platform/android/build/lynx-android-sdk-0.0.1-alpha.1.zip'
 
+      - name: Atime Collect
+        if: success() && steps.build.outcome == 'success' && steps.package.outcome == 'success' && steps.upload.outcome == 'success' && steps.atime_snapshot.outputs.context-path != ''
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: collect
+          context-path: ${{ steps.atime_snapshot.outputs.context-path }}
   android-e2e-test:
     timeout-minutes: 60
     needs: [android-explorer-build]
@@ -1008,31 +1701,81 @@ jobs:
     strategy:
       matrix:
         arch: [arm64, x86_64]
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - name: Download Source
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
           path: lynx
+      - name: Atime Check
+        id: atime_check
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: check
+          server: https://api.atime-filter.io
+          project: lynx-infra
+          audience: https://api.atime-filter.io
+          job-key: ios-explorer-build-${{ matrix.arch }}
+          workspace: ${{ github.workspace }}/lynx
+          target-branch: ${{ github.base_ref || 'develop' }}
+          checkout: sha
+          enforce: 'false'
+          timeout-ms: '30000'
+          exclude: |
+            node_modules
+            .github/actions/atime-job-filter
+          config-files: |
+            .github/workflows/ci.yml
+            .github/actions/atime-job-filter/action.yml
+            .github/actions/common-deps/action.yml
+            dependencies/revision.py
+            tools/env.sh
+            tools/envsetup.sh
+            tools/hab
+            explorer/darwin/ios/lynx_explorer/Podfile
+            explorer/darwin/ios/lynx_explorer/Podfile.flatten
+            explorer/darwin/ios/lynx_explorer/bundle_install.sh
+            .github/actions/ios-explorer-build/action.yml
       - name: Setup CocoaPods cache
+        if: steps.atime_check.outputs.should-run != 'false'
         uses: lynx-infra/cache@d6bd70bf2182b228ff5cfa9539e5f61b0929a1ba # Node 24
         with:
           path: |
             ~/.cocoapods/repos/trunk
             ~/Library/Caches/CocoaPods
           key: cocoapods-ios-explorer-${{ runner.os }}-${{ hashFiles('lynx/explorer/darwin/ios/lynx_explorer/Podfile', 'lynx/explorer/darwin/ios/lynx_explorer/Podfile.flatten') }}
+      - name: Atime Snapshot
+        id: atime_snapshot
+        if: steps.atime_check.outputs.should-run != 'false' && steps.atime_check.outputs.context-path != ''
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: snapshot
+          context-path: ${{ steps.atime_check.outputs.context-path }}
       - name: Build Explorer App
+        id: build
+        if: steps.atime_check.outputs.should-run != 'false'
         uses: ./lynx/.github/actions/ios-explorer-build
         with:
           build-arch: ${{ matrix.arch }}
           build-params: '--integration-test'
       - name: upload artifact
+        id: upload
+        if: steps.atime_check.outputs.should-run != 'false'
         uses: lynx-infra/upload-artifact@b32caae38013b23115647b6454b17bd25e8c7466
         continue-on-error: true
         with:
           name: ios-explorer-build-${{ matrix.arch }}
           path: '${{ github.workspace }}/lynx/LynxExplorer-${{ matrix.arch }}.app.tar.gz'
 
+      - name: Atime Collect
+        if: success() && steps.build.outcome == 'success' && steps.upload.outcome == 'success' && steps.atime_snapshot.outputs.context-path != ''
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: collect
+          context-path: ${{ steps.atime_snapshot.outputs.context-path }}
   ios-integration-test:
     needs: [darwin-impact-check]
     if: ${{ needs.darwin-impact-check.outputs.darwin == 'true' }}
@@ -1307,20 +2050,66 @@ jobs:
     if: ${{ needs.darwin-impact-check.outputs.darwin == 'true' }}
     timeout-minutes: 60
     runs-on: lynx-darwin-15.6.1-medium
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - name: Download Source
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
           path: lynx
+      - name: Atime Check
+        id: atime_check
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: check
+          server: https://api.atime-filter.io
+          project: lynx-infra
+          audience: https://api.atime-filter.io
+          job-key: clay-macos-build
+          workspace: ${{ github.workspace }}/lynx
+          target-branch: ${{ github.base_ref || 'develop' }}
+          checkout: sha
+          enforce: 'false'
+          timeout-ms: '30000'
+          exclude: |
+            node_modules
+            .github/actions/atime-job-filter
+          config-files: |
+            .github/workflows/ci.yml
+            .github/actions/atime-job-filter/action.yml
+            .github/actions/common-deps/action.yml
+            dependencies/revision.py
+            tools/env.sh
+            tools/envsetup.sh
+            tools/hab
+            .github/actions/clay-macos-build/action.yml
+      - name: Atime Snapshot
+        id: atime_snapshot
+        if: steps.atime_check.outputs.should-run != 'false' && steps.atime_check.outputs.context-path != ''
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: snapshot
+          context-path: ${{ steps.atime_check.outputs.context-path }}
       - name: Build Clay Example
+        id: build
+        if: steps.atime_check.outputs.should-run != 'false'
         uses: ./lynx/.github/actions/clay-macos-build
       - name: upload artifact
+        id: upload
+        if: steps.atime_check.outputs.should-run != 'false'
         uses: lynx-infra/upload-artifact@b32caae38013b23115647b6454b17bd25e8c7466
         with:
           name: clay_glfw
           path: '${{ github.workspace }}/lynx/out/Default/clay_glfw'
 
+      - name: Atime Collect
+        if: success() && steps.build.outcome == 'success' && steps.upload.outcome == 'success' && steps.atime_snapshot.outputs.context-path != ''
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: collect
+          context-path: ${{ steps.atime_snapshot.outputs.context-path }}
   macos-explorer-build:
     needs: [darwin-impact-check]
     if: ${{ needs.darwin-impact-check.outputs.darwin == 'true' }}
@@ -1329,18 +2118,64 @@ jobs:
     strategy:
       matrix:
         arch: [arm64, x64]
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - name: Download Source
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
           path: lynx
+      - name: Atime Check
+        id: atime_check
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: check
+          server: https://api.atime-filter.io
+          project: lynx-infra
+          audience: https://api.atime-filter.io
+          job-key: macos-explorer-build-${{ matrix.arch }}
+          workspace: ${{ github.workspace }}/lynx
+          target-branch: ${{ github.base_ref || 'develop' }}
+          checkout: sha
+          enforce: 'false'
+          timeout-ms: '30000'
+          exclude: |
+            node_modules
+            .github/actions/atime-job-filter
+          config-files: |
+            .github/workflows/ci.yml
+            .github/actions/atime-job-filter/action.yml
+            .github/actions/common-deps/action.yml
+            dependencies/revision.py
+            tools/env.sh
+            tools/envsetup.sh
+            tools/hab
+            .github/actions/macos-explorer-build/action.yml
+      - name: Atime Snapshot
+        id: atime_snapshot
+        if: steps.atime_check.outputs.should-run != 'false' && steps.atime_check.outputs.context-path != ''
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: snapshot
+          context-path: ${{ steps.atime_check.outputs.context-path }}
       - name: Build macOS Explorer
+        id: build
+        if: steps.atime_check.outputs.should-run != 'false'
         uses: ./lynx/.github/actions/macos-explorer-build
         with:
           build-arch: ${{ matrix.arch }}
       - name: upload artifact
+        id: upload
+        if: steps.atime_check.outputs.should-run != 'false'
         uses: lynx-infra/upload-artifact@b32caae38013b23115647b6454b17bd25e8c7466
         with:
           name: macos-explorer-build-${{ matrix.arch }}
           path: '${{ github.workspace }}/lynx/LynxExplorer-macos-${{ matrix.arch }}.app.tar.gz'
+      - name: Atime Collect
+        if: success() && steps.build.outcome == 'success' && steps.upload.outcome == 'success' && steps.atime_snapshot.outputs.context-path != ''
+        uses: ./lynx/.github/actions/atime-job-filter
+        with:
+          phase: collect
+          context-path: ${{ steps.atime_snapshot.outputs.context-path }}

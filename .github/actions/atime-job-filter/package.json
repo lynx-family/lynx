@@ -1,0 +1,11 @@
+{
+  "name": "atime-job-filter-action",
+  "private": true,
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.cjs"
+  }
+}
