@@ -303,6 +303,32 @@ TEST(ParagraphTTTextTest, PoppingNestedStylesRestoresRunWidths) {
   EXPECT_FLOAT_EQ(widths[4], widths[0]);
 }
 
+TEST(ParagraphTTTextTest, LateRangeAcrossSurrogatesAndEmptyLines) {
+  auto fonts = CreateFixtureFontCollection();
+  ASSERT_NE(fonts, nullptr);
+  auto paragraph_style = MakeTestParagraphStyle();
+  ASSERT_NE(paragraph_style, nullptr);
+  ParagraphTTText paragraph(fonts, paragraph_style.get(), nullptr);
+  auto style = MakeFixtureStyle(20.f);
+  std::u16string prefix;
+  for (int i = 0; i < 12; ++i) {
+    prefix += u"a\n\n";
+  }
+  paragraph.AddTextRun(style.get(), prefix + u"\U0001F600b\nc");
+  paragraph.Layout(256.f);
+  ASSERT_GT(paragraph.GetLineMetrics().size(), 8u);
+  const auto start = prefix.size();
+  const auto boxes = paragraph.GetRectsForLayoutRange(start, start + 5);
+  ASSERT_EQ(boxes.size(), 2u);
+  const auto tail = paragraph.GetRectsForLayoutRange(start + 4, start + 5);
+  ASSERT_EQ(tail.size(), 1u);
+  EXPECT_FLOAT_EQ(tail.front().rect.Top(), boxes.back().rect.Top());
+  const auto emoji = paragraph.GetRectsForLayoutRange(start + 1, start + 2);
+  ASSERT_EQ(emoji.size(), 1u);
+  EXPECT_FLOAT_EQ(emoji.front().rect.Top(), boxes.front().rect.Top());
+  EXPECT_TRUE(paragraph.GetRectsForLayoutRange(start + 5, start + 6).empty());
+}
+
 TEST(ParagraphTTTextTest, PlaceholderIdsSurviveEmptyLinesAndRelayout) {
   auto fonts = CreateFixtureFontCollection();
   ASSERT_NE(fonts, nullptr);
