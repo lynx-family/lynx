@@ -2359,11 +2359,13 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
       if (newGlobalProps != null) {
         globalProps = newGlobalProps;
       }
-      UIThreadUtils.runOnUiThreadSync(() -> {
-        mTransferReady = false;
-        LynxView lynxView = getLynxView();
-        if (lynxView != null) {
-          lynxView.clearTransferredViews();
+      mTransferReady = false;
+      UIThreadUtils.runOnUiThreadImmediately(() -> {
+        if (!mTransferReady) {
+          LynxView lynxView = getLynxView();
+          if (lynxView != null) {
+            lynxView.clearTransferredViews();
+          }
         }
       });
       LynxViewClientV2.LynxPipelineInfo pipelineInfo = new LynxViewClientV2.LynxPipelineInfo(mUrl);
@@ -3478,6 +3480,10 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
     @Override
     public void onLoaded(int templateSize) {
       LLog.i(TAG, "TASMCallback.onLoaded");
+      LynxView lynxView = getLynxView();
+      if (lynxView != null) {
+        lynxView.clearTransferredViews();
+      }
       mTransferReady = true;
       HeroTransitionManager.inst().executeEnterAnim(mBodyView, null);
       if (mClient != null) {
