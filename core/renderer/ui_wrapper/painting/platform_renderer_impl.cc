@@ -192,6 +192,10 @@ void PlatformRendererImpl::UpdateSubtreeProperty(
         clip_path_.offset[1] = clip.y;
         break;
       }
+      case DisplayListSubtreePropertyOpType::kMask:
+        mask_display_list_ =
+            p->data.mask.has_mask ? display_list.MaskDisplayListRef() : nullptr;
+        break;
     }
   }
   OnUpdateSubtreeProperties(display_list);

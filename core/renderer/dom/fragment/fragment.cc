@@ -77,7 +77,8 @@ bool Fragment::CreateLayerIfNeeded(const fml::RefPtr<PropBundle>& init_data) {
        (element()->is_text() || element()->is_image() || element()->is_view() ||
         element()->is_component())) &&
       element()->TendToFlatten() && !custom_draw_requires_layer &&
-      !element()->computed_css_style()->GetClipPath();
+      !element()->computed_css_style()->GetClipPath() &&
+      !element()->computed_css_style()->HasMaskImage();
   if (can_flatten_without_platform_renderer &&
       !element_manager()->GetPageOptions().IsAccessibilityEnabled()) {
     // If the fragment is a view, text, image, or component, and it tends to
@@ -111,6 +112,9 @@ bool Fragment::CreateLayerIfNeeded(const fml::RefPtr<PropBundle>& init_data) {
   behavior_->CreatePlatformRenderer(init_data, init_config);
   has_platform_renderer_ = true;
   InvalidateClipPath();
+  if (element()->computed_css_style()->HasMaskImage()) {
+    InvalidateMask();
+  }
   auto* root = element_manager()->root();
   if (root != nullptr && root->fragment_impl() != nullptr) {
     root->fragment_impl()->platform_layer_count_++;
@@ -205,6 +209,7 @@ void Fragment::StyleChanged() {
   }
 
   CaptureClipPathStyleChange();
+  CaptureMaskStyleChange();
 
   if (placement_z_index_pending_ && IsStackingPositionFlushed() &&
       element()->is_fixed() == was_position_fixed()) {
@@ -586,6 +591,9 @@ void Fragment::UpdateLayout(
     cached_clip_path_.dirty = true;
   }
   InvalidateClipPathIfSourceScaleChanged();
+  if (element()->computed_css_style()->HasMaskImage() || mask_state_.has_mask) {
+    mask_state_.dirty = true;
+  }
   InvalidateLayerPropertiesIfSizeChanged(layout_result_for_rendering);
   InvalidateForRedraw();
   layout_info_.layout_result = std::move(layout_result_for_rendering);
@@ -877,6 +885,11 @@ bool ResolveConicCenter(const lepus::Value& value, const lepus::Value& unit,
   }
 }
 
+constexpr CSSPropertyID kMaskProperties[] = {
+    kPropertyIDMaskImage,    kPropertyIDMaskPosition, kPropertyIDMaskSize,
+    kPropertyIDMaskRepeat,   kPropertyIDMaskOrigin,   kPropertyIDMaskClip,
+    kPropertyIDMaskComposite};
+
 }  // namespace
 
 fml::RefPtr<PaintImage> Fragment::GetOrCreateLayerImage(
@@ -919,21 +932,42 @@ fml::RefPtr<PaintImage> Fragment::GetOrCreateLayerImage(
   return resource.image;
 }
 
+void Fragment::CaptureMaskStyleChange() {
+  auto* style = element()->computed_css_style();
+  for (const auto prop : kMaskProperties) {
+    if (style->HasChangedProperty(prop) || style->HasResetProperty(prop)) {
+      InvalidateMask();
+      return;
+    }
+  }
+}
+
+void Fragment::InvalidateMask() {
+  mask_state_.dirty = true;
+  if (has_platform_renderer_) {
+    InvalidateForSubtreeProperty();
+  }
+}
+
 int32_t Fragment::DefineImageClipBox(DisplayListBuilder& builder,
                                      const starlight::BackgroundData& data,
-                                     size_t layer_index) {
+                                     size_t layer_index,
+                                     BoxModelRecorder& box_recorder) {
+  BoxModelType box_type = BoxModelType::kBoxModelTypeBorder;
   if (data.image_data && !data.image_data->clip.empty()) {
     const auto& clip = data.image_data->clip;
     switch (clip[layer_index % clip.size()]) {
       case starlight::BackgroundClipType::kPaddingBox:
-        return DefinePaddingBox(builder);
+        box_type = BoxModelType::kBoxModelTypePadding;
+        break;
       case starlight::BackgroundClipType::kContentBox:
-        return DefineContentBox(builder);
+        box_type = BoxModelType::kBoxModelTypeContent;
+        break;
       default:
         break;
     }
   }
-  return DefineBorderBox(builder);
+  return box_recorder.GetIndexOfBoxModel(box_type, LayoutResult(), builder);
 }
 
 void Fragment::DrawBackground(DisplayListBuilder& builder) {
@@ -944,19 +978,61 @@ void Fragment::DrawBackground(DisplayListBuilder& builder) {
   }
   // The color uses the bottom layer's clip, including an implicit none.
   const size_t count = data->image_data ? data->image_data->image_count : 0;
-  builder.Fill(data->color,
-               DefineImageClipBox(builder, *data, count ? count - 1 : 0));
-  DrawImageLayers(builder, *data, background_image_resources_);
+  builder.Fill(
+      data->color,
+      DefineImageClipBox(builder, *data, count ? count - 1 : 0, box_recorder_));
+  DrawImageLayers(builder, *data, background_image_resources_, box_recorder_,
+                  ImageLayerTarget::kBackground);
+}
+
+void Fragment::DrawMaskProperty(DisplayListBuilder& builder) {
+  if (!has_platform_renderer_ || !mask_state_.dirty) {
+    return;
+  }
+  auto* style = element()->computed_css_style();
+  const bool had_mask = mask_state_.has_mask;
+  const bool has_mask = style->HasMaskImage();
+  if (has_mask) {
+    UpdateBorderRadiusAccordingToLayoutInfo();
+    DisplayListBuilder mask_builder;
+    BoxModelRecorder mask_box_recorder;
+    DrawImageLayers(mask_builder, *style->GetMaskData(), *mask_image_resources_,
+                    mask_box_recorder, ImageLayerTarget::kMask);
+    builder.MaskProperty(mask_builder.Build());
+    mask_state_.has_mask = true;
+  } else {
+    mask_image_resources_.reset();
+    if (had_mask) {
+      builder.MaskProperty(nullptr);
+    }
+    mask_state_.has_mask = false;
+  }
+  for (const auto prop : kMaskProperties) {
+    style->ClearDirtyBits(prop);
+  }
+  mask_state_.dirty = false;
 }
 
 void Fragment::DrawImageLayers(DisplayListBuilder& display_list_builder,
                                const starlight::BackgroundData& data,
-                               base::Vector<LayerImageResource>& resources) {
+                               base::Vector<LayerImageResource>& resources,
+                               BoxModelRecorder& box_recorder,
+                               ImageLayerTarget target) {
+  const bool is_mask = target == ImageLayerTarget::kMask;
   const auto& image_data = data.image_data;
   if (!image_data || !image_data->image.IsArray()) {
     resources.clear();
     return;
   }
+
+  struct MaskLayerScope {
+    DisplayListBuilder* builder;
+    ~MaskLayerScope() {
+      if (builder) {
+        builder->EndMaskLayer();
+      }
+    }
+  };
 
   auto array = image_data->image.Array();
   resources.resize(image_data->image_count);
@@ -970,6 +1046,16 @@ void Fragment::DrawImageLayers(DisplayListBuilder& display_list_builder,
     if (!array->get(cursor).IsNumber() && cursor > 0) {
       --cursor;
     }
+    const auto& composites = image_data->composite;
+    const bool is_bottom_layer = (i_image == resources.size() - 1);
+    const auto composite = (is_mask && !is_bottom_layer && !composites.empty())
+                               ? static_cast<MaskComposite>(
+                                     composites[i_image % composites.size()])
+                               : MaskComposite::kAdd;
+    if (is_mask) {
+      display_list_builder.BeginMaskLayer(composite);
+    }
+    MaskLayerScope mask_scope{is_mask ? &display_list_builder : nullptr};
     auto& resource = resources[i_image];
     if (end - cursor != 2 || !array->get(cursor).IsNumber()) {
       resource = {};
@@ -981,8 +1067,8 @@ void Fragment::DrawImageLayers(DisplayListBuilder& display_list_builder,
     if (type != starlight::BackgroundImageType::kUrl) {
       resource = {};
     }
-    starlight::BackgroundOriginType origin_type =
-        starlight::BackgroundOriginType::kPaddingBox;
+    auto origin_type = is_mask ? starlight::BackgroundOriginType::kBorderBox
+                               : starlight::BackgroundOriginType::kPaddingBox;
 
     if (!image_data->origin.empty()) {
       size_t i_origin = i_image % image_data->origin.size();
@@ -1074,7 +1160,8 @@ void Fragment::DrawImageLayers(DisplayListBuilder& display_list_builder,
         }
         display_list_builder.BackgroundImage(
             std::move(image), tiling_index,
-            DefineImageClipBox(display_list_builder, data, i_image),
+            DefineImageClipBox(display_list_builder, data, i_image,
+                               box_recorder),
             static_cast<int32_t>(repeat_x), static_cast<int32_t>(repeat_y),
             size_mode, position_x, position_y);
         break;
@@ -1115,7 +1202,8 @@ void Fragment::DrawImageLayers(DisplayListBuilder& display_list_builder,
 
         display_list_builder.LinearGradient(
             angle, colors, stops, tiling_index,
-            DefineImageClipBox(display_list_builder, data, i_image),
+            DefineImageClipBox(display_list_builder, data, i_image,
+                               box_recorder),
             static_cast<int32_t>(repeat_x), static_cast<int32_t>(repeat_y));
         break;
       }
@@ -1150,7 +1238,8 @@ void Fragment::DrawImageLayers(DisplayListBuilder& display_list_builder,
           stops.push_back(stop_array->get(j).Number() / 100.f);
         display_list_builder.ConicGradient(
             x, y, gradient->get(0).Number(), colors, stops, tiling_index,
-            DefineImageClipBox(display_list_builder, data, i_image),
+            DefineImageClipBox(display_list_builder, data, i_image,
+                               box_recorder),
             static_cast<int32_t>(repeat_x), static_cast<int32_t>(repeat_y));
         break;
       }
@@ -1214,7 +1303,8 @@ void Fragment::DrawImageLayers(DisplayListBuilder& display_list_builder,
         display_list_builder.RadialGradient(
             center_x, center_y, radius.first, radius.second, colors, stops,
             tiling_index,
-            DefineImageClipBox(display_list_builder, data, i_image),
+            DefineImageClipBox(display_list_builder, data, i_image,
+                               box_recorder),
             static_cast<int32_t>(repeat_x), static_cast<int32_t>(repeat_y));
         break;
       }
@@ -1750,6 +1840,7 @@ void Fragment::DrawLayerProperties(DisplayListBuilder& builder) {
   DrawOpacity(builder);
   DrawFilter(builder);
   DrawClipPathProperty(builder);
+  DrawMaskProperty(builder);
   InvokeCustomDraw(builder, CustomDrawHandler::Phase::kLayerProperties);
   element()->EndCustomLayerTransformUpdate();
 }
@@ -1777,7 +1868,8 @@ void Fragment::OnDraw(DisplayListBuilder& display_list_builder) {
   }
 
   if (NeedUpdateSubtreeProperty() ||
-      (has_platform_renderer_ && cached_clip_path_.dirty)) {
+      (has_platform_renderer_ &&
+       (cached_clip_path_.dirty || mask_state_.dirty))) {
     DrawLayerProperties(display_list_builder);
   }
 
@@ -2344,6 +2436,7 @@ void Fragment::CheckRootIfNeedClipBounds(
 }
 
 void Fragment::UpdateBorderRadiusAccordingToLayoutInfo() {
+  const auto previous_radii = layout_info_.border_radius_info;
   if (element()->computed_css_style()->HasBorderRadius()) {
     const auto& border = element()
                              ->computed_css_style()
@@ -2381,6 +2474,15 @@ void Fragment::UpdateBorderRadiusAccordingToLayoutInfo() {
     layout_info_.SetBorderRadiusInfo(std::move(border_radius_info));
   } else {
     layout_info_.border_radius_info = std::nullopt;
+  }
+  const bool radii_changed =
+      previous_radii.has_value() !=
+          layout_info_.border_radius_info.has_value() ||
+      (previous_radii.has_value() &&
+       *previous_radii != *layout_info_.border_radius_info);
+  if (radii_changed && (mask_state_.has_mask ||
+                        element()->computed_css_style()->HasMaskImage())) {
+    mask_state_.dirty = true;
   }
 }
 

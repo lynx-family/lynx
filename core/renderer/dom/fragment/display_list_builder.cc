@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <cstring>
+#include <memory>
 #include <utility>
 
 #include "base/include/fml/memory/ref_ptr.h"
@@ -252,6 +253,40 @@ DisplayListBuilder& DisplayListBuilder::ConicGradient(
     int32_t repeat_y) {
   display_list_.AddConicGradient(center_x, center_y, angle, colors, stops,
                                  tiling_index, clip_index, repeat_x, repeat_y);
+  return *this;
+}
+
+DisplayListBuilder& DisplayListBuilder::BeginMaskLayer(
+    MaskComposite composite) {
+  auto& item = display_list_.EmplaceItem(DisplayListOpType::kBeginMaskLayer);
+  item.payload.begin_mask_layer.composite = composite;
+  return *this;
+}
+
+DisplayListBuilder& DisplayListBuilder::EndMaskLayer() {
+  display_list_.EmplaceItem(DisplayListOpType::kEndMaskLayer);
+  return *this;
+}
+
+DisplayListBuilder& DisplayListBuilder::MaskProperty(DisplayList mask) {
+  if (mask.GetContentItemsSize() == 0) {
+    return MaskProperty(nullptr);
+  }
+  display_list_.SetMaskDisplayList(
+      std::make_shared<const DisplayList>(std::move(mask)));
+  SubtreeProperty prop{};
+  prop.type = DisplayListSubtreePropertyOpType::kMask;
+  prop.data.mask.has_mask = 1;
+  display_list_.AddSubtreeProperty(prop);
+  return *this;
+}
+
+DisplayListBuilder& DisplayListBuilder::MaskProperty(std::nullptr_t) {
+  display_list_.SetMaskDisplayList(nullptr);
+  SubtreeProperty prop{};
+  prop.type = DisplayListSubtreePropertyOpType::kMask;
+  prop.data.mask.has_mask = 0;
+  display_list_.AddSubtreeProperty(prop);
   return *this;
 }
 

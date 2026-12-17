@@ -99,6 +99,17 @@ void Image(JNIEnv* /*env*/, jclass /*jcaller*/, jlong native_ptr, jint image_id,
                           box_index);
 }
 
+void BeginMaskLayer(JNIEnv* /*env*/, jclass /*jcaller*/, jlong native_ptr,
+                    jint composite) {
+  State(native_ptr)
+      ->builder.BeginMaskLayer(
+          static_cast<lynx::tasm::MaskComposite>(composite));
+}
+
+void EndMaskLayer(JNIEnv* /*env*/, jclass /*jcaller*/, jlong native_ptr) {
+  State(native_ptr)->builder.EndMaskLayer();
+}
+
 void BackgroundImage(JNIEnv* /*env*/, jclass /*jcaller*/, jlong native_ptr,
                      jint image_id, jint tiling_index, jint clip_index,
                      jint repeat_x, jint repeat_y, jint size_mode,
