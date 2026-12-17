@@ -1131,6 +1131,7 @@ napi_value LynxTemplateRenderer::InitGlobalEnv(napi_env env,
     uv_loop_t* loop;
     napi_get_uv_event_loop(env, &loop);
     lynx::base::UIThread::Init(loop);
+    tasm::performance::GlobalMemoryMonitor::GetInstance();
 
     size_t argc = 3;
     napi_value args[3] = {nullptr, nullptr, nullptr};

@@ -49,6 +49,7 @@
 #include "core/renderer/utils/lynx_env.h"
 #include "core/runtime/js/bytecode/js_cache_manager_facade.h"
 #include "core/services/fluency/fluency_tracer.h"
+#include "core/services/performance/memory_monitor/global_memory_monitor.h"
 #include "core/services/performance/memory_monitor/memory_monitor.h"
 #include "core/services/ssr/ssr_type_info.h"
 #include "core/services/timing_handler/timing.h"
@@ -164,6 +165,7 @@ static bool IsThreadSchedulingPolicyEnabledFromEnv() {
     _recordEnable = NO;
     [LynxLazyRegister loadLynxInitTask];
     [self initLynxBase];
+    lynx::tasm::performance::GlobalMemoryMonitor::GetInstance();
     lynx::fml::PlatformThreadPriority::SetThreadSchedulingPolicyEnabledProvider(
         IsThreadSchedulingPolicyEnabledFromEnv);
     lynx::tasm::LynxEnvDarwin::initNativeUIThread();
