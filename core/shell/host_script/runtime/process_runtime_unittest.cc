@@ -1179,6 +1179,31 @@ TEST_F(ProcessRuntimeTest, ProviderGenerationAdvancesAcrossToolReplacement) {
   EXPECT_NE(gen1, gen2);
 }
 
+TEST_F(ProcessRuntimeTest, BtsJsbMockOmitsUndefinedCallbacks) {
+  InitializeWithInterceptor();
+  auto loaded = Load(R"(
+    interceptor.on('jsb.call', (e, c) =>
+      c.mock({ returnValue: 7, callbacks: undefined }));
+  )");
+  ASSERT_TRUE(loaded.success) << loaded.error;
+
+  OnRunner(runners_.bts, [] {
+    auto provider = Interceptor::Current({InterceptKind::kCall}, Domain::kBTS);
+    ASSERT_NE(provider, nullptr);
+    lepus::Value event(lepus::Dictionary::Create());
+    event.SetProperty("viewId", lepus::Value("1"));
+    event.SetProperty("module", lepus::Value("Example"));
+    event.SetProperty("method", lepus::Value("syncCall"));
+    event.SetProperty("args", lepus::Value(lepus::CArray::Create()));
+    event.SetProperty("callbackIndices", lepus::Value(lepus::CArray::Create()));
+    auto decision = provider->Dispatch(InterceptKind::kCall, event);
+    ASSERT_FALSE(decision.failed);
+    ASSERT_TRUE(decision.mock.IsTable());
+    EXPECT_EQ(decision.mock.GetProperty("returnValue").Number(), 7);
+    EXPECT_FALSE(decision.mock.Contains("callbacks"));
+  });
+}
+
 }  // namespace
 }  // namespace shell
 }  // namespace lynx

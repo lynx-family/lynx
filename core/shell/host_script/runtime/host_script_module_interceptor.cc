@@ -5,6 +5,7 @@
 #include "core/shell/host_script/runtime/host_script_module_interceptor.h"
 
 #include <atomic>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -57,6 +58,7 @@ BASE_STATIC_STRING_DECL(kArgumentIndex, "argumentIndex");
 BASE_STATIC_STRING_DECL(kReturnValue, "returnValue");
 BASE_STATIC_STRING_DECL(kCallbacks, "callbacks");
 BASE_STATIC_STRING_DECL(kMissingModule, "missingModule");
+BASE_STATIC_STRING_DECL(kMocked, "mocked");
 BASE_STATIC_STRING_DECL(kMethods, "methods");
 
 constexpr std::initializer_list<Kind> kStages = {Kind::kCall, Kind::kResult,
@@ -175,19 +177,26 @@ class HostScriptModuleInterceptor::Call final : public ModuleCallContext {
     event.SetProperty(kViewId, lepus::Value(std::to_string(view_)));
     event.SetProperty(kInvocationId, lepus::Value(std::to_string(id_)));
     if (mock_only_) event.SetProperty(kMissingModule, lepus::Value(true));
+    if (mocked_) event.SetProperty(kMocked, lepus::Value(true));
     if (!context.IsUndefined()) event.SetProperty(kContext, context);
     return event;
   }
 
-  // A mock is final for the whole invocation, including its callbacks.
+  // Marks invocations answered by a mock in jsb.call.
   bool mocked() const { return mocked_; }
   bool mock_only() const { return mock_only_; }
   void SetMock(lepus::Value mock) {
     mocked_ = mock.IsTable();
     mock_ = std::move(mock);
   }
-  // Consumed once, so callbacks sharing this state never retain the payload.
+  // Consumed once before callback delivery so callbacks never retain the mock.
   lepus::Value TakeMock() { return std::exchange(mock_, lepus::Value()); }
+  // Stashed briefly between InterceptModuleMethod and AfterInvokeMethod so
+  // mocked return values reach jsb.result without re-snapshotting page JS.
+  void SetMockResult(lepus::Value value) { mock_result_ = std::move(value); }
+  std::optional<lepus::Value> TakeMockResult() {
+    return std::exchange(mock_result_, std::nullopt);
+  }
 
   std::function<void(InterceptCompletion)> pending_callbacks;
   // Copied data owned by this invocation and its callbacks, not JS handles.
@@ -205,6 +214,7 @@ class HostScriptModuleInterceptor::Call final : public ModuleCallContext {
   bool mock_only_;
   bool mocked_ = false;
   lepus::Value mock_;
+  std::optional<lepus::Value> mock_result_;
 };
 
 #if !defined(LYNX_HOST_SCRIPT_STANDALONE)
@@ -409,20 +419,23 @@ ModuleInterceptorResult HostScriptModuleInterceptor::InterceptModuleMethod(
       if (!result.failed) delivery->Deliver(result.mock);
     });
   }
-  return {true, mock.Contains(kReturnValue)
-                    ? RestoreJSValue(*rt, mock.GetProperty(kReturnValue))
-                    : Value::undefined()};
+  auto value = mock.Table()->GetValueOrUndefined(kReturnValue);
+  call->SetMockResult(*value);
+  return {true, value.IsUndefined() ? Value::undefined()
+                                    : RestoreJSValue(*rt, *value)};
 }
 
 bool HostScriptModuleInterceptor::AfterInvokeMethod(Runtime* runtime,
                                                     ModuleCallContext* context,
                                                     Value& result) {
   auto* call = GetCall(context);
-  if (!call || call->mocked()) return false;
+  if (!call) return false;
+  auto mock_result = call->TakeMockResult();
   auto handler = call->Provider(Kind::kResult);
   if (!handler) return false;
   auto& rt = *runtime;
-  auto copy = SnapshotJSValue(rt, result);
+  auto copy =
+      mock_result ? std::move(mock_result) : SnapshotJSValue(rt, result);
   if (!copy) return false;
   auto event = call->Event();
   event.SetProperty(kValue, std::move(*copy));
@@ -443,6 +456,7 @@ void HostScriptModuleInterceptor::OnInvokeMethodEnd(
   auto* call = GetCall(context);
   if (!call || (!call->mocked() && !call->mock_only())) return;
   call->TakeMock();
+  call->TakeMockResult();
   if (args_converted) return;
   call->pending_callbacks = {};
   for (const auto& [index, callback] : callbacks) {
@@ -453,7 +467,7 @@ void HostScriptModuleInterceptor::OnInvokeMethodEnd(
 void HostScriptModuleInterceptor::WillInvokeCallback(
     ModuleCallback& callback, std::unique_ptr<pub::Value>& args) {
   auto* call = GetCall(callback.call_context().get());
-  if (!call || call->mocked()) return;
+  if (!call) return;
   auto handler = call->Provider(Kind::kCallback);
   if (!handler || !args->IsArray() || !CanSnapshot(*args)) return;
   auto event = call->Event();
