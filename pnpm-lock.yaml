@@ -277,6 +277,7 @@ importers:
 
   js_libraries/types:
     specifiers:
+      '@lynx-js/react': 0.130.0
       '@types/react': 18.3.5
       csstype: 3.1.3
       tsd: 0.30.4
@@ -285,6 +286,7 @@ importers:
     dependencies:
       csstype: 3.1.3
     devDependencies:
+      '@lynx-js/react': 0.130.0_@types+react@18.3.5
       '@types/react': 18.3.5
       tsd: 0.30.4
       typescript: 5.8.3
@@ -1822,6 +1824,20 @@ packages:
         optional: true
     dev: false
 
+  /@lynx-js/internal-preact/11.0.0-rc.1-20261204064228-0223bd3:
+    resolution: {integrity: sha512-QfinSEUWJLU4Mi4msmxRJ33rKoOeNsiLuJXxVuIuksB0dT5vw72CAi5qKx9AW96dcF6wC+QdmgFeww2J+4re3A==}
+    peerDependencies:
+      preact-render-to-string: '>=6.7.0'
+    peerDependenciesMeta:
+      preact-render-to-string:
+        optional: true
+    dev: true
+
+  /@lynx-js/lynx-runtime/0.0.3:
+    resolution: {integrity: sha512-dtEconaUs8jjUuxl6aepscsi0FSP/J1ahHZuJZ2WhqgRcnI2DgLA/Kjy+1cXRrPrZyV69Yj1jb4PYN9ANfVPXQ==}
+    engines: {node: '>=18'}
+    dev: true
+
   /@lynx-js/qrcode-rsbuild-plugin/0.3.3:
     resolution: {integrity: sha512-0Kkr2TWqIicgUrc3VJcCEzhuuaYLdFWdcIXJIZ1shChsuH9nRJCFqG29bfGlqLK5P3KV5WImXvF/+sC93KEPMw==}
     engines: {node: '>=18'}
@@ -2003,6 +2019,22 @@ packages:
     transitivePeerDependencies:
       - preact-render-to-string
     dev: false
+
+  /@lynx-js/react/0.130.0_@types+react@18.3.5:
+    resolution: {integrity: sha512-T9/xXcvSMdY7FM7ZJ0SzEjWSYcOC+sMURO6+cCSwoXjezvOQ641CdmMjqDyVVgNkCO7Kq9CYuUxMq+rog8xNQA==}
+    peerDependencies:
+      '@lynx-js/types': '*'
+      '@types/react': ^18 || ^19.0.0
+    peerDependenciesMeta:
+      '@lynx-js/types':
+        optional: true
+    dependencies:
+      '@lynx-js/lynx-runtime': 0.0.3
+      '@types/react': 18.3.5
+      preact: /@lynx-js/internal-preact/11.0.0-rc.1-20261204064228-0223bd3
+    transitivePeerDependencies:
+      - preact-render-to-string
+    dev: true
 
   /@lynx-js/rspeedy/0.9.3:
     resolution: {integrity: sha512-2wwEVRkx37ITavXC210tWA5yMuQe+jbGqfJ9U056bkgJNcjHlpsobTTooxaF+uHnhDfeqll7OeCn05lyfNoxBA==}

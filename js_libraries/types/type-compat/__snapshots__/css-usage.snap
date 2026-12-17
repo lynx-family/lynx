@@ -1,0 +1,4091 @@
+# ReactLynx CSS Consumer Usage Matrix
+# Properties: 893 (engine: 239, declared: 846), Probes: 29665
+
+[KhtmlBoxAlign] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[KhtmlBoxDirection] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[KhtmlBoxFlex] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[KhtmlBoxFlexGroup] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[KhtmlBoxLines] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[KhtmlBoxOrdinalGroup] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[KhtmlBoxOrient] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[KhtmlBoxPack] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[KhtmlLineBreak] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[KhtmlOpacity] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[KhtmlUserSelect] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[MozAnimation] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[MozAnimationDelay] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[MozAnimationDirection] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[MozAnimationDuration] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[MozAnimationFillMode] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[MozAnimationIterationCount] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[MozAnimationName] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[MozAnimationPlayState] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[MozAnimationTimingFunction] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[MozAppearance] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[MozBackfaceVisibility] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[MozBackgroundClip] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[MozBackgroundInlinePolicy] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[MozBackgroundOrigin] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[MozBackgroundSize] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[MozBinding] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[MozBorderBottomColors] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[MozBorderEndColor] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[MozBorderEndStyle] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[MozBorderEndWidth] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[MozBorderImage] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[MozBorderLeftColors] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[MozBorderRadius] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[MozBorderRadiusBottomleft] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[MozBorderRadiusBottomright] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[MozBorderRadiusTopleft] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[MozBorderRadiusTopright] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[MozBorderRightColors] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[MozBorderStartColor] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[MozBorderStartStyle] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[MozBorderTopColors] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[MozBoxAlign] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[MozBoxDirection] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[MozBoxFlex] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[MozBoxOrdinalGroup] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[MozBoxOrient] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[MozBoxPack] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[MozBoxShadow] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[MozBoxSizing] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[MozColumnCount] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[MozColumnFill] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[MozColumnRule] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[MozColumnRuleColor] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[MozColumnRuleStyle] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[MozColumnRuleWidth] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[MozColumnWidth] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[MozColumns] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[MozContextProperties] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[MozFloatEdge] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[MozFontFeatureSettings] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[MozFontLanguageOverride] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[MozForceBrokenImageIcon] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[MozHyphens] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[MozImageRegion] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[MozMarginEnd] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[MozMarginStart] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[MozOpacity] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[MozOrient] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[MozOsxFontSmoothing] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[MozOutline] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[MozOutlineColor] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[MozOutlineRadius] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[MozOutlineRadiusBottomleft] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[MozOutlineRadiusBottomright] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[MozOutlineRadiusTopleft] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[MozOutlineRadiusTopright] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[MozOutlineStyle] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[MozOutlineWidth] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[MozPaddingEnd] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[MozPaddingStart] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[MozPerspective] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[MozPerspectiveOrigin] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[MozStackSizing] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[MozTabSize] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[MozTextAlignLast] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[MozTextBlink] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[MozTextDecorationColor] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[MozTextDecorationLine] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[MozTextDecorationStyle] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[MozTextSizeAdjust] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[MozTransform] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[MozTransformOrigin] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[MozTransformStyle] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[MozTransition] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[MozTransitionDelay] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[MozTransitionDuration] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[MozTransitionProperty] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[MozTransitionTimingFunction] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[MozUserFocus] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[MozUserInput] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[MozUserModify] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[MozUserSelect] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[MozWindowDragging] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[MozWindowShadow] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[OAnimation] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[OAnimationDelay] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[OAnimationDirection] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[OAnimationDuration] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[OAnimationFillMode] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[OAnimationIterationCount] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[OAnimationName] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[OAnimationPlayState] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[OAnimationTimingFunction] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[OBackgroundSize] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[OBorderImage] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[OObjectFit] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[OObjectPosition] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[OTabSize] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[OTextOverflow] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[OTransform] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[OTransformOrigin] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[OTransition] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[OTransitionDelay] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[OTransitionDuration] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[OTransitionProperty] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[OTransitionTimingFunction] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[WebkitAlignContent] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[WebkitAlignItems] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[WebkitAlignSelf] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[WebkitAnimation] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[WebkitAnimationDelay] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[WebkitAnimationDirection] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[WebkitAnimationDuration] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[WebkitAnimationFillMode] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[WebkitAnimationIterationCount] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[WebkitAnimationName] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[WebkitAnimationPlayState] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[WebkitAnimationTimingFunction] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[WebkitAppearance] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[WebkitBackdropFilter] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[WebkitBackfaceVisibility] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[WebkitBackgroundClip] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[WebkitBackgroundOrigin] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[WebkitBackgroundSize] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[WebkitBorderBefore] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[WebkitBorderBeforeColor] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[WebkitBorderBeforeStyle] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[WebkitBorderBeforeWidth] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[WebkitBorderBottomLeftRadius] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[WebkitBorderBottomRightRadius] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[WebkitBorderImage] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[WebkitBorderImageSlice] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[WebkitBorderRadius] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[WebkitBorderTopLeftRadius] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[WebkitBorderTopRightRadius] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[WebkitBoxAlign] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[WebkitBoxDecorationBreak] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[WebkitBoxDirection] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[WebkitBoxFlex] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[WebkitBoxFlexGroup] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[WebkitBoxLines] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[WebkitBoxOrdinalGroup] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[WebkitBoxOrient] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[WebkitBoxPack] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[WebkitBoxReflect] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[WebkitBoxShadow] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[WebkitBoxSizing] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[WebkitClipPath] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[WebkitColumnCount] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[WebkitColumnFill] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[WebkitColumnRule] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[WebkitColumnRuleColor] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[WebkitColumnRuleStyle] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[WebkitColumnRuleWidth] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[WebkitColumnSpan] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[WebkitColumnWidth] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[WebkitColumns] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[WebkitFilter] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[WebkitFlex] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[WebkitFlexBasis] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[WebkitFlexDirection] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[WebkitFlexFlow] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[WebkitFlexGrow] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[WebkitFlexShrink] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[WebkitFlexWrap] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[WebkitFontFeatureSettings] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[WebkitFontKerning] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[WebkitFontSmoothing] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[WebkitFontVariantLigatures] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[WebkitHyphenateCharacter] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[WebkitHyphens] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[WebkitInitialLetter] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[WebkitJustifyContent] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[WebkitLineBreak] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[WebkitLineClamp] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[WebkitMarginEnd] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[WebkitMarginStart] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[WebkitMask] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[WebkitMaskAttachment] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[WebkitMaskBoxImage] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[WebkitMaskBoxImageOutset] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[WebkitMaskBoxImageRepeat] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[WebkitMaskBoxImageSlice] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[WebkitMaskBoxImageSource] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[WebkitMaskBoxImageWidth] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[WebkitMaskClip] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[WebkitMaskComposite] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[WebkitMaskImage] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[WebkitMaskOrigin] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[WebkitMaskPosition] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[WebkitMaskPositionX] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[WebkitMaskPositionY] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[WebkitMaskRepeat] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[WebkitMaskRepeatX] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[WebkitMaskRepeatY] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[WebkitMaskSize] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[WebkitMaxInlineSize] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[WebkitOrder] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[WebkitOverflowScrolling] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[WebkitPaddingEnd] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[WebkitPaddingStart] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[WebkitPerspective] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[WebkitPerspectiveOrigin] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[WebkitPrintColorAdjust] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[WebkitRubyPosition] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[WebkitScrollSnapType] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[WebkitShapeMargin] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[WebkitTapHighlightColor] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[WebkitTextCombine] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[WebkitTextDecorationColor] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[WebkitTextDecorationLine] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[WebkitTextDecorationSkip] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[WebkitTextDecorationStyle] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[WebkitTextEmphasis] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[WebkitTextEmphasisColor] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[WebkitTextEmphasisPosition] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[WebkitTextEmphasisStyle] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[WebkitTextFillColor] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[WebkitTextOrientation] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[WebkitTextSizeAdjust] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[WebkitTextStroke] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[WebkitTextStrokeColor] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[WebkitTextStrokeWidth] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[WebkitTextUnderlinePosition] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[WebkitTouchCallout] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[WebkitTransform] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[WebkitTransformOrigin] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[WebkitTransformStyle] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[WebkitTransition] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[WebkitTransitionDelay] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[WebkitTransitionDuration] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[WebkitTransitionProperty] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[WebkitTransitionTimingFunction] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[WebkitUserModify] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[WebkitUserSelect] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[WebkitWritingMode] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[XAnimationColorInterpolation] (engine-only)
+  [types] num:TS2322, str:TS2322, undefined:TS2322, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "sRGB", "linearRGB", "__invalid_lynx_keyword__" => ok(var,const,spread) | err(inline:TS2353, typed:TS2353)
+
+[XAppRegion] (engine-only)
+  [types] num:TS2322, str:TS2322, undefined:TS2322, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "none", "drag", "no-drag", "__invalid_lynx_keyword__" => ok(var,const,spread) | err(inline:TS2353, typed:TS2353)
+
+[XAutoFontSize] (engine-only)
+  [types] num:TS2322, str:TS2322, undefined:TS2322, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "false" => ok(var,const,spread) | err(inline:TS2353, typed:TS2353)
+
+[XAutoFontSizeLineRanges] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, 1, -1, 0.5, -8 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "0", "1", "0.5", "10ppx", "calc(100% - 8px)", `${num}px`, `${num}rpx` => ALL_OK
+
+[XAutoFontSizePresetSizes] (engine-only)
+  [types] num:TS2322, str:TS2322, undefined:TS2322, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)" => ok(var,const,spread) | err(inline:TS2353, typed:TS2353)
+
+[XBoxMatchParentSize] (engine+types)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", true, false => ALL_ERR(TS2322)
+  "true", "false" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[XBoxPropagateMinConstraints] (engine+types)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", true, false => ALL_ERR(TS2322)
+  "true", "false" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[XCaretGradient] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "linear-gradient(180deg, #fff, #000)", "none" => ALL_OK
+
+[XCaretHeight] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", -8, 0.5, "0", "10ppx", "calc(100% - 8px)", `${num}px`, `${num}rpx`, "0px" => ALL_OK
+
+[XCaretRadius] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", -8, 0.5, "0", "10ppx", "calc(100% - 8px)", `${num}px`, `${num}rpx`, "0px" => ALL_OK
+
+[XCaretWidth] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", -8, 0.5, "0", "10ppx", "calc(100% - 8px)", `${num}px`, `${num}rpx`, "0px" => ALL_OK
+
+[XHandleColor] (engine-only)
+  [types] num:TS2322, str:TS2322, undefined:TS2322, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "#ff4d4f", "rgba(0, 0, 0, 0.5)", "transparent" => ok(var,const,spread) | err(inline:TS2353, typed:TS2353)
+
+[XHandleSize] (engine-only)
+  [types] num:TS2322, str:TS2322, undefined:TS2322, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", -8, 0.5, "0", "10ppx", "calc(100% - 8px)", `${num}px`, `${num}rpx`, "0px" => ok(var,const,spread) | err(inline:TS2353, typed:TS2353)
+
+[XPlaceholderColor] (engine-only)
+  [types] num:TS2322, str:TS2322, undefined:TS2322, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "#ff4d4f", "rgba(0, 0, 0, 0.5)", "transparent", "black" => ok(var,const,spread) | err(inline:TS2353, typed:TS2353)
+
+[XPlaceholderFontFamily] (engine-only)
+  [types] num:TS2322, str:TS2322, undefined:TS2322, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)" => ok(var,const,spread) | err(inline:TS2353, typed:TS2353)
+
+[XPlaceholderFontSize] (engine-only)
+  [types] num:TS2322, str:TS2322, undefined:TS2322, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", -8, 0.5, "0", "10ppx", "calc(100% - 8px)", `${num}px`, `${num}rpx`, "medium" => ok(var,const,spread) | err(inline:TS2353, typed:TS2353)
+
+[XPlaceholderFontStyle] (engine-only)
+  [types] num:TS2322, str:TS2322, undefined:TS2322, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "normal", "italic", "oblique", "__invalid_lynx_keyword__" => ok(var,const,spread) | err(inline:TS2353, typed:TS2353)
+
+[XPlaceholderFontWeight] (engine-only)
+  [types] num:TS2322, str:TS2322, undefined:TS2322, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "normal", "bold", "100", "200", "300", "400", "500", "600", "700", "800", "900", "__invalid_lynx_keyword__" => ok(var,const,spread) | err(inline:TS2353, typed:TS2353)
+
+[XTextDecorationGap] (engine-only)
+  [types] num:TS2322, str:TS2322, undefined:TS2322, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", -8, 0.5, "0", "10ppx", "calc(100% - 8px)", `${num}px`, `${num}rpx`, "0px" => ok(var,const,spread) | err(inline:TS2353, typed:TS2353)
+
+[XTextDecorationWidth] (engine-only)
+  [types] num:TS2322, str:TS2322, undefined:TS2322, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", -8, 0.5, "0", "10ppx", "calc(100% - 8px)", `${num}px`, `${num}rpx`, "0px" => ok(var,const,spread) | err(inline:TS2353, typed:TS2353)
+
+[accentColor] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[adaptFontSize] (engine-only)
+  [types] num:TS2322, str:TS2322, undefined:TS2322, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "0" => ok(var,const,spread) | err(inline:TS2353, typed:TS2353)
+
+[alignContent] (engine+types)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "__invalid_lynx_keyword__" => ALL_ERR(TS2322)
+  "flex-start", "flex-end", "center", "stretch", "space-between", "space-around", "start", "end" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[alignItems] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "flex-start", "flex-end", "center", "stretch", "start", "end", "baseline", "flex-start, baseline" => ALL_OK
+
+[alignSelf] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "flex-start", "flex-end", "center", "stretch", "start", "end", "baseline", "flex-start, baseline" => ALL_OK
+
+[alignTracks] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[alignmentBaseline] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[all] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[animation] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)" => ALL_OK
+
+[animationComposition] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[animationDelay] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, 200 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "200ms", "0.2s", "0s" => ALL_OK
+
+[animationDirection] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "normal", "reverse", "alternate", "alternate-reverse", "normal, alternate-reverse" => ALL_OK
+
+[animationDuration] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, 200 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "200ms", "0.2s" => ALL_OK
+
+[animationFillMode] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "none", "forwards", "backwards", "both", "none, both" => ALL_OK
+
+[animationIterationCount] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "1", 1 => ALL_OK
+
+[animationName] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)" => ALL_OK
+
+[animationPlayState] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "paused", "running", "paused, running" => ALL_OK
+
+[animationRange] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[animationRangeEnd] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[animationRangeStart] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[animationTimeline] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[animationTimingFunction] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "ease", "linear", "cubic-bezier(0.4, 0, 0.2, 1)", "ease-in", "ease-out", "ease-in-ease-out", "ease-in-out", "square-bezier", "cubic-bezier" => ALL_OK
+
+[appearance] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[aspectRatio] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", 1, -1, 0.5, "0", "1", "0.5" => ALL_OK
+
+[azimuth] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[backdropFilter] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[backfaceVisibility] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[background] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "transparent, transparent" => ALL_OK
+
+[backgroundAttachment] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[backgroundBlendMode] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[backgroundClip] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "border-box", "content-box", "padding-box", "text", "border-area", "border-box, border-area" => ALL_OK
+
+[backgroundColor] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "#ff4d4f", "rgba(0, 0, 0, 0.5)", "transparent" => ALL_OK
+
+[backgroundImage] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)" => ALL_OK
+
+[backgroundOrigin] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "border-box", "content-box", "padding-box", "border-box, padding-box" => ALL_OK
+
+[backgroundPosition] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)" => ALL_OK
+
+[backgroundPositionX] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[backgroundPositionY] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[backgroundRepeat] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "no-repeat", "repeat-x", "repeat-y", "repeat", "round", "space", "no-repeat, space" => ALL_OK
+
+[backgroundSize] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)" => ALL_OK
+
+[baselineShift] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[blockOverflow] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[blockSize] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[border] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)" => ALL_OK
+
+[borderBlock] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[borderBlockColor] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[borderBlockEnd] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[borderBlockEndColor] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[borderBlockEndStyle] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[borderBlockEndWidth] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[borderBlockStart] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[borderBlockStartColor] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[borderBlockStartStyle] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[borderBlockStartWidth] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[borderBlockStyle] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[borderBlockWidth] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[borderBottom] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)" => ALL_OK
+
+[borderBottomColor] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "#ff4d4f", "rgba(0, 0, 0, 0.5)", "transparent", "black" => ALL_OK
+
+[borderBottomLeftRadius] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", -8, 0.5, "0", "10ppx", "calc(100% - 8px)", `${num}px`, `${num}rpx`, "0px" => ALL_OK
+
+[borderBottomRightRadius] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", -8, 0.5, "0", "10ppx", "calc(100% - 8px)", `${num}px`, `${num}rpx`, "0px" => ALL_OK
+
+[borderBottomStyle] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "solid", "dashed", "none", "dotted", "double", "groove", "ridge", "inset", "outset", "hidden" => ALL_OK
+
+[borderBottomWidth] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", 2, "1px", "thin", "0px" => ALL_OK
+
+[borderCollapse] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[borderColor] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "#ff4d4f", "rgba(0, 0, 0, 0.5)", "transparent", "black" => ALL_OK
+
+[borderEndEndRadius] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "0px" => ALL_OK
+
+[borderEndStartRadius] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "0px" => ALL_OK
+
+[borderImage] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[borderImageOutset] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[borderImageRepeat] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[borderImageSlice] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[borderImageSource] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[borderImageWidth] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[borderInline] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[borderInlineColor] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[borderInlineEnd] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[borderInlineEndColor] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "#ff4d4f", "rgba(0, 0, 0, 0.5)", "transparent", "black" => ALL_OK
+
+[borderInlineEndStyle] (engine+types)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "var(--lynx-token)" => ALL_ERR(TS2322)
+  "inherit", "solid", "dashed", "none" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[borderInlineEndWidth] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", 2, "1px", "thin", "0px" => ALL_OK
+
+[borderInlineStart] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[borderInlineStartColor] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "#ff4d4f", "rgba(0, 0, 0, 0.5)", "transparent", "black" => ALL_OK
+
+[borderInlineStartStyle] (engine+types)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "var(--lynx-token)" => ALL_ERR(TS2322)
+  "inherit", "solid", "dashed", "none" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[borderInlineStartWidth] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", 2, "1px", "thin", "0px" => ALL_OK
+
+[borderInlineStyle] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[borderInlineWidth] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[borderLeft] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)" => ALL_OK
+
+[borderLeftColor] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "#ff4d4f", "rgba(0, 0, 0, 0.5)", "transparent", "black" => ALL_OK
+
+[borderLeftStyle] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "solid", "dashed", "none", "dotted", "double", "groove", "ridge", "inset", "outset", "hidden" => ALL_OK
+
+[borderLeftWidth] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", 2, "1px", "thin", "0px" => ALL_OK
+
+[borderRadius] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", -8, 0.5, "0", "10ppx", "calc(100% - 8px)", `${num}px`, `${num}rpx`, "0px" => ALL_OK
+
+[borderRight] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)" => ALL_OK
+
+[borderRightColor] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "#ff4d4f", "rgba(0, 0, 0, 0.5)", "transparent", "black" => ALL_OK
+
+[borderRightStyle] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "solid", "dashed", "none", "dotted", "double", "groove", "ridge", "inset", "outset", "hidden" => ALL_OK
+
+[borderRightWidth] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", 2, "1px", "thin", "0px" => ALL_OK
+
+[borderSpacing] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[borderStartEndRadius] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "0px" => ALL_OK
+
+[borderStartStartRadius] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "0px" => ALL_OK
+
+[borderStyle] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "solid", "dashed", "dotted", "double", "groove", "ridge", "inset", "outset", "hidden", "none", "solid, none" => ALL_OK
+
+[borderTop] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)" => ALL_OK
+
+[borderTopColor] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "#ff4d4f", "rgba(0, 0, 0, 0.5)", "transparent", "black" => ALL_OK
+
+[borderTopLeftRadius] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", -8, 0.5, "0", "10ppx", "calc(100% - 8px)", `${num}px`, `${num}rpx`, "0px" => ALL_OK
+
+[borderTopRightRadius] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", -8, 0.5, "0", "10ppx", "calc(100% - 8px)", `${num}px`, `${num}rpx`, "0px" => ALL_OK
+
+[borderTopStyle] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "solid", "dashed", "none", "dotted", "double", "groove", "ridge", "inset", "outset", "hidden" => ALL_OK
+
+[borderTopWidth] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", 2, "1px", "thin", "0px" => ALL_OK
+
+[borderWidth] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", 2, "1px", "thin", "0px" => ALL_OK
+
+[bottom] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", -8, 0.5, "0", "10ppx", "calc(100% - 8px)", `${num}px`, `${num}rpx` => ALL_OK
+
+[boxAlign] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[boxDecorationBreak] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[boxDirection] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[boxFlex] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[boxFlexGroup] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[boxLines] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[boxOrdinalGroup] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[boxOrient] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[boxPack] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[boxShadow] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)" => ALL_OK
+
+[boxSizing] (engine+types)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "inherit", "var(--lynx-token)", "__invalid_lynx_keyword__" => ALL_ERR(TS2322)
+  "auto", "border-box", "content-box" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[breakAfter] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[breakBefore] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[breakInside] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[captionSide] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[caret] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[caretColor] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)" => ALL_OK
+
+[caretShape] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[clear] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[clip] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[clipPath] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)" => ALL_OK
+
+[clipRule] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[color] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "#ff4d4f", "rgba(0, 0, 0, 0.5)", "transparent", "linear-gradient(180deg, #fff, #000)", "black" => ALL_OK
+
+[colorAdjust] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[colorInterpolation] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[colorRendering] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[colorScheme] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[columnCount] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[columnFill] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[columnGap] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", -8, 0.5, "0", "10ppx", "calc(100% - 8px)", `${num}px`, `${num}rpx`, "0px" => ALL_OK
+
+[columnRule] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[columnRuleColor] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[columnRuleStyle] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[columnRuleWidth] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[columnSpan] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[columnWidth] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[columns] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[contain] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[containIntrinsicBlockSize] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[containIntrinsicHeight] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[containIntrinsicInlineSize] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[containIntrinsicSize] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[containIntrinsicWidth] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[container] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[containerName] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[containerType] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[content] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)" => ALL_OK
+
+[contentVisibility] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[counterIncrement] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[counterReset] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[counterSet] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[cursor] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "default" => ALL_OK
+
+[direction] (engine+types)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "__invalid_lynx_keyword__" => ALL_ERR(TS2322)
+  "normal", "lynx-rtl", "rtl", "ltr" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[display] (engine+types)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "inherit", "var(--lynx-token)", "__invalid_lynx_keyword__" => ALL_ERR(TS2322)
+  "auto", "none", "flex", "grid", "linear", "relative", "block", "-x-box" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[dominantBaseline] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[emptyCells] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[enterTransitionName] (engine-only)
+  [types] num:TS2322, str:TS2322, undefined:TS2322, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)" => ok(var,const,spread) | err(inline:TS2353, typed:TS2353)
+
+[exitTransitionName] (engine-only)
+  [types] num:TS2322, str:TS2322, undefined:TS2322, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)" => ok(var,const,spread) | err(inline:TS2353, typed:TS2353)
+
+[fill] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[fillOpacity] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[fillRule] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[filter] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)" => ALL_OK
+
+[flex] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", 1, -1, 0.5, "0", "1", "0.5", -8, "10ppx", "calc(100% - 8px)", `${num}px`, `${num}rpx` => ALL_OK
+
+[flexBasis] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", -8, 0.5, "0", "10ppx", "calc(100% - 8px)", `${num}px`, `${num}rpx` => ALL_OK
+
+[flexDirection] (engine+types)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "__invalid_lynx_keyword__" => ALL_ERR(TS2322)
+  "column", "row", "row-reverse", "column-reverse" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[flexFlow] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "row nowrap" => ALL_OK
+
+[flexGrow] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", 1, -1, 0.5, "0", "1", "0.5" => ALL_OK
+
+[flexShrink] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", 1, 0.5, "0", "1", "0.5", -1 => ALL_OK
+
+[flexWrap] (engine+types)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "__invalid_lynx_keyword__" => ALL_ERR(TS2322)
+  "wrap", "nowrap", "wrap-reverse" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[float] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[floodColor] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[floodOpacity] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[font] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[fontFamily] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)" => ALL_OK
+
+[fontFeatureSettings] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "normal" => ALL_OK
+
+[fontKerning] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[fontLanguageOverride] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[fontOpticalSizing] (engine+types)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "inherit", "var(--lynx-token)", "__invalid_lynx_keyword__" => ALL_ERR(TS2322)
+  "auto", "none" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[fontPalette] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[fontSize] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", -8, 0.5, "0", "10ppx", "calc(100% - 8px)", `${num}px`, `${num}rpx`, "medium" => ALL_OK
+
+[fontSizeAdjust] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[fontSmooth] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[fontStretch] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[fontStyle] (engine+types)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "__invalid_lynx_keyword__" => ALL_ERR(TS2322)
+  "normal", "italic", "oblique" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[fontSynthesis] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[fontSynthesisPosition] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[fontSynthesisSmallCaps] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[fontSynthesisStyle] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[fontSynthesisWeight] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[fontVariant] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[fontVariantAlternates] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[fontVariantCaps] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[fontVariantEastAsian] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[fontVariantEmoji] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[fontVariantLigatures] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[fontVariantNumeric] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[fontVariantPosition] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[fontVariationSettings] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "normal" => ALL_OK
+
+[fontWeight] (engine+types)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "__invalid_lynx_keyword__" => ALL_ERR(TS2322)
+  "normal", "bold", "100", "200", "300", "400", "500", "600", "700", "800", "900" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[forcedColorAdjust] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[gap] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", -8, 0.5, "0", "10ppx", "calc(100% - 8px)", `${num}px`, `${num}rpx`, "0px" => ALL_OK
+
+[glyphOrientationVertical] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[grid] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[gridArea] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[gridAutoColumns] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)" => ALL_OK
+
+[gridAutoFlow] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "row", "column", "dense", "row dense", "column dense", "row, column dense" => ALL_OK
+
+[gridAutoRows] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)" => ALL_OK
+
+[gridColumn] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)" => ALL_OK
+
+[gridColumnEnd] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", 1, -1, 0.5, "0", "1", "0.5" => ALL_OK
+
+[gridColumnGap] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", -8, 0.5, "0", "10ppx", "calc(100% - 8px)", `${num}px`, `${num}rpx` => ALL_OK
+
+[gridColumnSpan] (engine-only)
+  [types] num:TS2322, str:TS2322, undefined:TS2322, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", 1, -1, 0.5, "0", "1", "0.5" => ok(var,const,spread) | err(inline:TS2353, typed:TS2353)
+
+[gridColumnStart] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", 1, -1, 0.5, "0", "1", "0.5" => ALL_OK
+
+[gridGap] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[gridRow] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)" => ALL_OK
+
+[gridRowEnd] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", 1, -1, 0.5, "0", "1", "0.5" => ALL_OK
+
+[gridRowGap] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", -8, 0.5, "0", "10ppx", "calc(100% - 8px)", `${num}px`, `${num}rpx` => ALL_OK
+
+[gridRowSpan] (engine-only)
+  [types] num:TS2322, str:TS2322, undefined:TS2322, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", 1, -1, 0.5, "0", "1", "0.5" => ok(var,const,spread) | err(inline:TS2353, typed:TS2353)
+
+[gridRowStart] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", 1, -1, 0.5, "0", "1", "0.5" => ALL_OK
+
+[gridTemplate] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[gridTemplateAreas] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[gridTemplateColumns] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)" => ALL_OK
+
+[gridTemplateRows] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)" => ALL_OK
+
+[hangingPunctuation] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[height] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", -8, 0.5, "0", "10ppx", "calc(100% - 8px)", `${num}px`, `${num}rpx` => ALL_OK
+
+[hyphenateCharacter] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[hyphenateLimitChars] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[hyphens] (engine+types)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "var(--lynx-token)", "__invalid_lynx_keyword__" => ALL_ERR(TS2322)
+  "auto", "inherit", "none", "manual" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[imageOrientation] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[imageRendering] (engine+types)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "var(--lynx-token)", "__invalid_lynx_keyword__" => ALL_ERR(TS2322)
+  "auto", "inherit", "crisp-edges", "pixelated" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[imageResolution] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[imeMode] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[implicitAnimation] (engine-only)
+  [types] num:TS2322, str:TS2322, undefined:TS2322, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", true, false, "true", "false" => ok(var,const,spread) | err(inline:TS2353, typed:TS2353)
+
+[initialLetter] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[inlineSize] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[inputSecurity] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[inset] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[insetBlock] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[insetBlockEnd] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[insetBlockStart] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[insetInline] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[insetInlineEnd] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", -8, 0.5, "0", "10ppx", "calc(100% - 8px)", `${num}px`, `${num}rpx`, "0px" => ALL_OK
+
+[insetInlineStart] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", -8, 0.5, "0", "10ppx", "calc(100% - 8px)", `${num}px`, `${num}rpx`, "0px" => ALL_OK
+
+[isolation] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[justifyContent] (engine+types)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "__invalid_lynx_keyword__" => ALL_ERR(TS2322)
+  "flex-start", "center", "flex-end", "space-between", "space-around", "space-evenly", "stretch", "start", "end" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[justifyItems] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "start", "end", "center", "stretch", "start, auto" => ALL_OK
+
+[justifySelf] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "start", "end", "center", "stretch", "start, auto" => ALL_OK
+
+[justifyTracks] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[layoutAnimationCreateDelay] (engine-only)
+  [types] num:TS2322, str:TS2322, undefined:TS2322, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", 200, "200ms", "0.2s", "0s" => ok(var,const,spread) | err(inline:TS2353, typed:TS2353)
+
+[layoutAnimationCreateDuration] (engine-only)
+  [types] num:TS2322, str:TS2322, undefined:TS2322, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", 200, "200ms", "0.2s", "0s" => ok(var,const,spread) | err(inline:TS2353, typed:TS2353)
+
+[layoutAnimationCreateProperty] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "opacity", "transform", "scaleX", "scaleY", "scaleXY" => ALL_OK
+
+[layoutAnimationCreateTimingFunction] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "ease", "linear", "cubic-bezier(0.4, 0, 0.2, 1)", "ease-in", "ease-out", "ease-in-ease-out", "ease-in-out", "square-bezier", "cubic-bezier" => ALL_OK
+
+[layoutAnimationDeleteDelay] (engine-only)
+  [types] num:TS2322, str:TS2322, undefined:TS2322, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", 200, "200ms", "0.2s", "0s" => ok(var,const,spread) | err(inline:TS2353, typed:TS2353)
+
+[layoutAnimationDeleteDuration] (engine-only)
+  [types] num:TS2322, str:TS2322, undefined:TS2322, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", 200, "200ms", "0.2s", "0s" => ok(var,const,spread) | err(inline:TS2353, typed:TS2353)
+
+[layoutAnimationDeleteProperty] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "opacity", "transform", "scaleX", "scaleY", "scaleXY" => ALL_OK
+
+[layoutAnimationDeleteTimingFunction] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "ease", "linear", "cubic-bezier(0.4, 0, 0.2, 1)", "ease-in", "ease-out", "ease-in-ease-out", "ease-in-out", "square-bezier", "cubic-bezier" => ALL_OK
+
+[layoutAnimationUpdateDelay] (engine-only)
+  [types] num:TS2322, str:TS2322, undefined:TS2322, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", 200, "200ms", "0.2s", "0s" => ok(var,const,spread) | err(inline:TS2353, typed:TS2353)
+
+[layoutAnimationUpdateDuration] (engine-only)
+  [types] num:TS2322, str:TS2322, undefined:TS2322, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", 200, "200ms", "0.2s", "0s" => ok(var,const,spread) | err(inline:TS2353, typed:TS2353)
+
+[layoutAnimationUpdateTimingFunction] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "ease", "linear", "cubic-bezier(0.4, 0, 0.2, 1)", "ease-in", "ease-out", "ease-in-ease-out", "ease-in-out", "square-bezier", "cubic-bezier" => ALL_OK
+
+[left] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", -8, 0.5, "0", "10ppx", "calc(100% - 8px)", `${num}px`, `${num}rpx` => ALL_OK
+
+[letterSpacing] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "0px" => ALL_OK
+
+[lightingColor] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[lineBreak] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[lineClamp] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[lineHeight] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)" => ALL_OK
+
+[lineHeightStep] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[lineSpacing] (engine-only)
+  [types] num:TS2322, str:TS2322, undefined:TS2322, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "0px" => ok(var,const,spread) | err(inline:TS2353, typed:TS2353)
+
+[linearCrossGravity] (engine+types)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "__invalid_lynx_keyword__" => ALL_ERR(TS2322)
+  "none", "start", "end", "center", "stretch" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[linearDirection] (engine+types)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)" => ALL_ERR(TS2322)
+  "column" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[linearGravity] (engine+types)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "__invalid_lynx_keyword__" => ALL_ERR(TS2322)
+  "none", "top", "bottom", "left", "right", "center-vertical", "center-horizontal", "space-between", "start", "end", "center" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[linearLayoutGravity] (engine+types)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "__invalid_lynx_keyword__" => ALL_ERR(TS2322)
+  "none", "top", "bottom", "left", "right", "center-vertical", "center-horizontal", "fill-vertical", "fill-horizontal", "center", "stretch", "start", "end" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[linearOrientation] (engine+types)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "row", "column", "row-reverse", "column-reverse", "__invalid_lynx_keyword__" => ALL_ERR(TS2322)
+  "horizontal", "vertical", "horizontal-reverse", "vertical-reverse" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[linearWeight] (engine+types)
+  [types] num:ok, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, 1, -1, 0.5 => ALL_OK
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "0", "1", "0.5" => ALL_ERR(TS2322)
+
+[linearWeightSum] (engine-only)
+  [types] num:TS2322, str:TS2322, undefined:TS2322, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", 1, -1, 0.5, "0", "1", "0.5" => ok(var,const,spread) | err(inline:TS2353, typed:TS2353)
+
+[listCrossAxisGap] (engine-only)
+  [types] num:TS2322, str:TS2322, undefined:TS2322, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "0px" => ok(var,const,spread) | err(inline:TS2353, typed:TS2353)
+
+[listMainAxisGap] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "grayscale", "0px" => ALL_OK
+
+[listStyle] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[listStyleImage] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[listStylePosition] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[listStyleType] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[margin] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", -8, 0.5, "0", "10ppx", "calc(100% - 8px)", `${num}px`, `${num}rpx`, "0px" => ALL_OK
+
+[marginBlock] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[marginBlockEnd] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[marginBlockStart] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[marginBottom] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", -8, 0.5, "0", "10ppx", "calc(100% - 8px)", `${num}px`, `${num}rpx`, "0px" => ALL_OK
+
+[marginInline] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[marginInlineEnd] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", -8, 0.5, "0", "10ppx", "calc(100% - 8px)", `${num}px`, `${num}rpx`, "0px" => ALL_OK
+
+[marginInlineStart] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", -8, 0.5, "0", "10ppx", "calc(100% - 8px)", `${num}px`, `${num}rpx`, "0px" => ALL_OK
+
+[marginLeft] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", -8, 0.5, "0", "10ppx", "calc(100% - 8px)", `${num}px`, `${num}rpx`, "0px" => ALL_OK
+
+[marginRight] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", -8, 0.5, "0", "10ppx", "calc(100% - 8px)", `${num}px`, `${num}rpx`, "0px" => ALL_OK
+
+[marginTop] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", -8, 0.5, "0", "10ppx", "calc(100% - 8px)", `${num}px`, `${num}rpx`, "0px" => ALL_OK
+
+[marginTrim] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[marker] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[markerEnd] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[markerMid] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[markerStart] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[mask] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)" => ALL_OK
+
+[maskBorder] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[maskBorderMode] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[maskBorderOutset] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[maskBorderRepeat] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[maskBorderSlice] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[maskBorderSource] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[maskBorderWidth] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[maskClip] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)" => ALL_OK
+
+[maskComposite] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "add" => ALL_OK
+
+[maskImage] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)" => ALL_OK
+
+[maskMode] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[maskOrigin] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)" => ALL_OK
+
+[maskPosition] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)" => ALL_OK
+
+[maskRepeat] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)" => ALL_OK
+
+[maskSize] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)" => ALL_OK
+
+[maskType] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[masonryAutoFlow] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[mathDepth] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[mathShift] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[mathStyle] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[maxBlockSize] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[maxHeight] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", -8, 0.5, "0", "10ppx", "calc(100% - 8px)", `${num}px`, `${num}rpx` => ALL_OK
+
+[maxInlineSize] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[maxLines] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[maxWidth] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", -8, 0.5, "0", "10ppx", "calc(100% - 8px)", `${num}px`, `${num}rpx` => ALL_OK
+
+[minBlockSize] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[minHeight] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", -8, 0.5, "0", "10ppx", "calc(100% - 8px)", `${num}px`, `${num}rpx` => ALL_OK
+
+[minInlineSize] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[minWidth] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", -8, 0.5, "0", "10ppx", "calc(100% - 8px)", `${num}px`, `${num}rpx` => ALL_OK
+
+[mixBlendMode] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[motion] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[motionDistance] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[motionPath] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[motionRotation] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[msAccelerator] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[msBlockProgression] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[msContentZoomChaining] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[msContentZoomLimit] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[msContentZoomLimitMax] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[msContentZoomLimitMin] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[msContentZoomSnap] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[msContentZoomSnapPoints] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[msContentZoomSnapType] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[msContentZooming] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[msFilter] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[msFlex] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[msFlexDirection] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[msFlexPositive] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[msFlowFrom] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[msFlowInto] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[msGridColumns] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[msGridRows] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[msHighContrastAdjust] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[msHyphenateLimitChars] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[msHyphenateLimitLines] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[msHyphenateLimitZone] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[msHyphens] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[msImeAlign] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[msImeMode] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[msLineBreak] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[msOrder] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[msOverflowStyle] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[msOverflowX] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[msOverflowY] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[msScrollChaining] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[msScrollLimit] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[msScrollLimitXMax] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[msScrollLimitXMin] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[msScrollLimitYMax] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[msScrollLimitYMin] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[msScrollRails] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[msScrollSnapPointsX] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[msScrollSnapPointsY] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[msScrollSnapType] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[msScrollSnapX] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[msScrollSnapY] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[msScrollTranslation] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[msScrollbar3dlightColor] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[msScrollbarArrowColor] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[msScrollbarBaseColor] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[msScrollbarDarkshadowColor] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[msScrollbarFaceColor] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[msScrollbarHighlightColor] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[msScrollbarShadowColor] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[msScrollbarTrackColor] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[msTextAutospace] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[msTextCombineHorizontal] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[msTextOverflow] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[msTouchAction] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[msTouchSelect] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[msTransform] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[msTransformOrigin] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[msTransition] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[msTransitionDelay] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[msTransitionDuration] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[msTransitionProperty] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[msTransitionTimingFunction] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[msUserSelect] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[msWordBreak] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[msWrapFlow] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[msWrapMargin] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[msWrapThrough] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[msWritingMode] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[objectFit] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[objectPosition] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[offset] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[offsetAnchor] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[offsetBlock] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[offsetBlockEnd] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[offsetBlockStart] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[offsetDistance] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", 1, -1, 0.5, "0", "1", "0.5" => ALL_OK
+
+[offsetInline] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[offsetInlineEnd] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[offsetInlineStart] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[offsetPath] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)" => ALL_OK
+
+[offsetPosition] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[offsetRotate] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "45deg" => ALL_OK
+
+[offsetRotation] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[opacity] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", 1, -1, 0.5, "0", "1", "0.5" => ALL_OK
+
+[order] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", 1, -1, 0.5, "0", "1", "0.5" => ALL_OK
+
+[orphans] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[outline] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "medium none black" => ALL_OK
+
+[outlineColor] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "#ff4d4f", "rgba(0, 0, 0, 0.5)", "transparent", "black" => ALL_OK
+
+[outlineOffset] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[outlineStyle] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "solid", "dashed", "none", "dotted", "double", "groove", "ridge", "inset", "outset", "hidden", "black" => ALL_OK
+
+[outlineWidth] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", 2, "1px", "thin", "medium" => ALL_OK
+
+[overflow] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "hidden", "visible", "hidden, visible" => ALL_OK
+
+[overflowAnchor] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[overflowBlock] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[overflowClipBox] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[overflowClipMargin] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[overflowInline] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[overflowWrap] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[overflowX] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "hidden", "visible", "hidden, visible" => ALL_OK
+
+[overflowY] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "hidden", "visible", "hidden, visible" => ALL_OK
+
+[overlay] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[overscrollBehavior] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[overscrollBehaviorBlock] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[overscrollBehaviorInline] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[overscrollBehaviorX] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[overscrollBehaviorY] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[padding] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", -8, 0.5, "0", "10ppx", "calc(100% - 8px)", `${num}px`, `${num}rpx`, "0px" => ALL_OK
+
+[paddingBlock] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[paddingBlockEnd] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[paddingBlockStart] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[paddingBottom] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", -8, 0.5, "0", "10ppx", "calc(100% - 8px)", `${num}px`, `${num}rpx`, "0px" => ALL_OK
+
+[paddingInline] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[paddingInlineEnd] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", -8, 0.5, "0", "10ppx", "calc(100% - 8px)", `${num}px`, `${num}rpx`, "0px" => ALL_OK
+
+[paddingInlineStart] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", -8, 0.5, "0", "10ppx", "calc(100% - 8px)", `${num}px`, `${num}rpx`, "0px" => ALL_OK
+
+[paddingLeft] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", -8, 0.5, "0", "10ppx", "calc(100% - 8px)", `${num}px`, `${num}rpx`, "0px" => ALL_OK
+
+[paddingRight] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", -8, 0.5, "0", "10ppx", "calc(100% - 8px)", `${num}px`, `${num}rpx`, "0px" => ALL_OK
+
+[paddingTop] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", -8, 0.5, "0", "10ppx", "calc(100% - 8px)", `${num}px`, `${num}rpx`, "0px" => ALL_OK
+
+[page] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[pageBreakAfter] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[pageBreakBefore] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[pageBreakInside] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[paintOrder] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[pauseTransitionName] (engine-only)
+  [types] num:TS2322, str:TS2322, undefined:TS2322, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)" => ok(var,const,spread) | err(inline:TS2353, typed:TS2353)
+
+[perspective] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", -8, 0.5, "0", "10ppx", "calc(100% - 8px)", `${num}px`, `${num}rpx`, "number", "vw", "vh", "default", "px", "none" => ALL_OK
+
+[perspectiveOrigin] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[placeContent] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[placeItems] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[placeSelf] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[pointerEvents] (engine+types)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "inherit", "var(--lynx-token)", "__invalid_lynx_keyword__" => ALL_ERR(TS2322)
+  "auto", "none" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[position] (engine+types)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "__invalid_lynx_keyword__" => ALL_ERR(TS2322)
+  "absolute", "relative", "fixed", "sticky" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[printColorAdjust] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[quotes] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[relativeAlignBottom] (engine-only)
+  [types] num:TS2322, str:TS2322, undefined:TS2322, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", 1, -1, 0.5, "0", "1", "0.5", "-1" => ok(var,const,spread) | err(inline:TS2353, typed:TS2353)
+
+[relativeAlignInlineEnd] (engine-only)
+  [types] num:TS2322, str:TS2322, undefined:TS2322, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", 1, -1, 0.5, "0", "1", "0.5", "-1" => ok(var,const,spread) | err(inline:TS2353, typed:TS2353)
+
+[relativeAlignInlineStart] (engine-only)
+  [types] num:TS2322, str:TS2322, undefined:TS2322, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", 1, -1, 0.5, "0", "1", "0.5", "-1" => ok(var,const,spread) | err(inline:TS2353, typed:TS2353)
+
+[relativeAlignLeft] (engine-only)
+  [types] num:TS2322, str:TS2322, undefined:TS2322, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", 1, -1, 0.5, "0", "1", "0.5", "-1" => ok(var,const,spread) | err(inline:TS2353, typed:TS2353)
+
+[relativeAlignRight] (engine-only)
+  [types] num:TS2322, str:TS2322, undefined:TS2322, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", 1, -1, 0.5, "0", "1", "0.5", "-1" => ok(var,const,spread) | err(inline:TS2353, typed:TS2353)
+
+[relativeAlignTop] (engine-only)
+  [types] num:TS2322, str:TS2322, undefined:TS2322, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", 1, -1, 0.5, "0", "1", "0.5", "-1" => ok(var,const,spread) | err(inline:TS2353, typed:TS2353)
+
+[relativeBottomOf] (engine-only)
+  [types] num:TS2322, str:TS2322, undefined:TS2322, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", 1, -1, 0.5, "0", "1", "0.5", "-1" => ok(var,const,spread) | err(inline:TS2353, typed:TS2353)
+
+[relativeCenter] (engine+types)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "__invalid_lynx_keyword__" => ALL_ERR(TS2322)
+  "none", "vertical", "horizontal", "both" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[relativeId] (engine-only)
+  [types] num:TS2322, str:TS2322, undefined:TS2322, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", 1, -1, 0.5, "0", "1", "0.5", "-1" => ok(var,const,spread) | err(inline:TS2353, typed:TS2353)
+
+[relativeInlineEndOf] (engine-only)
+  [types] num:TS2322, str:TS2322, undefined:TS2322, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", 1, -1, 0.5, "0", "1", "0.5", "-1" => ok(var,const,spread) | err(inline:TS2353, typed:TS2353)
+
+[relativeInlineStartOf] (engine-only)
+  [types] num:TS2322, str:TS2322, undefined:TS2322, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", 1, -1, 0.5, "0", "1", "0.5", "-1" => ok(var,const,spread) | err(inline:TS2353, typed:TS2353)
+
+[relativeLayoutOnce] (engine-only)
+  [types] num:TS2322, str:TS2322, undefined:TS2322, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", true, false, "true", "false" => ok(var,const,spread) | err(inline:TS2353, typed:TS2353)
+
+[relativeLeftOf] (engine-only)
+  [types] num:TS2322, str:TS2322, undefined:TS2322, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", 1, -1, 0.5, "0", "1", "0.5", "-1" => ok(var,const,spread) | err(inline:TS2353, typed:TS2353)
+
+[relativeRightOf] (engine-only)
+  [types] num:TS2322, str:TS2322, undefined:TS2322, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", 1, -1, 0.5, "0", "1", "0.5", "-1" => ok(var,const,spread) | err(inline:TS2353, typed:TS2353)
+
+[relativeTopOf] (engine-only)
+  [types] num:TS2322, str:TS2322, undefined:TS2322, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", 1, -1, 0.5, "0", "1", "0.5", "-1" => ok(var,const,spread) | err(inline:TS2353, typed:TS2353)
+
+[resize] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[resumeTransitionName] (engine-only)
+  [types] num:TS2322, str:TS2322, undefined:TS2322, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)" => ok(var,const,spread) | err(inline:TS2353, typed:TS2353)
+
+[right] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", -8, 0.5, "0", "10ppx", "calc(100% - 8px)", `${num}px`, `${num}rpx` => ALL_OK
+
+[rotate] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[rowGap] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", -8, 0.5, "0", "10ppx", "calc(100% - 8px)", `${num}px`, `${num}rpx`, "0px" => ALL_OK
+
+[rubyAlign] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[rubyMerge] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[rubyPosition] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[scale] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[scrollBehavior] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[scrollMargin] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[scrollMarginBlock] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[scrollMarginBlockEnd] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[scrollMarginBlockStart] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[scrollMarginBottom] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[scrollMarginInline] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[scrollMarginInlineEnd] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[scrollMarginInlineStart] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[scrollMarginLeft] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[scrollMarginRight] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[scrollMarginTop] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[scrollPadding] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[scrollPaddingBlock] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[scrollPaddingBlockEnd] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[scrollPaddingBlockStart] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[scrollPaddingBottom] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[scrollPaddingInline] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[scrollPaddingInlineEnd] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[scrollPaddingInlineStart] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[scrollPaddingLeft] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[scrollPaddingRight] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[scrollPaddingTop] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[scrollSnapAlign] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[scrollSnapCoordinate] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[scrollSnapDestination] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[scrollSnapMargin] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[scrollSnapMarginBottom] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[scrollSnapMarginLeft] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[scrollSnapMarginRight] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[scrollSnapMarginTop] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[scrollSnapPointsX] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[scrollSnapPointsY] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[scrollSnapStop] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[scrollSnapType] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[scrollSnapTypeX] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[scrollSnapTypeY] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[scrollTimeline] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[scrollTimelineAxis] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[scrollTimelineName] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[scrollbarColor] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[scrollbarGutter] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[scrollbarWidth] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[shapeImageThreshold] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[shapeMargin] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[shapeOutside] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[shapeRendering] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[stopColor] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[stopOpacity] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[stroke] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[strokeDasharray] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[strokeDashoffset] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[strokeLinecap] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[strokeLinejoin] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[strokeMiterlimit] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[strokeOpacity] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[strokeWidth] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[tabSize] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[tableLayout] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[textAlign] (engine+types)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "justify", "__invalid_lynx_keyword__" => ALL_ERR(TS2322)
+  "left", "center", "right", "start", "end" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[textAlignLast] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[textAnchor] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[textCombineUpright] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[textDecoration] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "none", "underline", "line-through", "none, line-through" => ALL_OK
+
+[textDecorationColor] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "#ff4d4f", "rgba(0, 0, 0, 0.5)", "transparent", "black" => ALL_OK
+
+[textDecorationLine] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[textDecorationSkip] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[textDecorationSkipInk] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[textDecorationStyle] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[textDecorationThickness] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", -8, 0.5, "0", "10ppx", "calc(100% - 8px)", `${num}px`, `${num}rpx`, "0px" => ALL_OK
+
+[textEmphasis] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[textEmphasisColor] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[textEmphasisPosition] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[textEmphasisStyle] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[textIndent] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", -8, 0.5, "0", "10ppx", "calc(100% - 8px)", `${num}px`, `${num}rpx`, "0px" => ALL_OK
+
+[textJustify] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[textOrientation] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[textOverflow] (engine+types)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "__invalid_lynx_keyword__" => ALL_ERR(TS2322)
+  "clip", "ellipsis" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[textRendering] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[textShadow] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)" => ALL_OK
+
+[textSizeAdjust] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[textSpacingTrim] (engine+types)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "inherit", "var(--lynx-token)", "__invalid_lynx_keyword__" => ALL_ERR(TS2322)
+  "auto", "normal", "space-all", "space-first", "trim-start", "trim-both", "trim-all" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[textStroke] (engine-only)
+  [types] num:TS2322, str:TS2322, undefined:TS2322, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "0px black" => ok(var,const,spread) | err(inline:TS2353, typed:TS2353)
+
+[textStrokeColor] (engine-only)
+  [types] num:TS2322, str:TS2322, undefined:TS2322, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "#ff4d4f", "rgba(0, 0, 0, 0.5)", "transparent", "black" => ok(var,const,spread) | err(inline:TS2353, typed:TS2353)
+
+[textStrokeWidth] (engine-only)
+  [types] num:TS2322, str:TS2322, undefined:TS2322, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", 2, "1px", "thin", "0px" => ok(var,const,spread) | err(inline:TS2353, typed:TS2353)
+
+[textTransform] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[textUnderlineOffset] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[textUnderlinePosition] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[textWrap] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[timelineScope] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[top] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", -8, 0.5, "0", "10ppx", "calc(100% - 8px)", `${num}px`, `${num}rpx` => ALL_OK
+
+[touchAction] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[transform] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "translate", "translateX", "translateY", "translateZ", "translate3d", "translate3D", "rotate", "rotateX", "rotateY", "rotateZ", "scale", "scaleX", "scaleY", "translate, scaleY" => ALL_OK
+
+[transformBox] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[transformOrigin] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "left", "right", "top", "bottom", "center", "left, center" => ALL_OK
+
+[transformStyle] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[transition] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)" => ALL_OK
+
+[transitionBehavior] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[transitionDelay] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, 200 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "200ms", "0.2s" => ALL_OK
+
+[transitionDuration] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, 200 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "200ms", "0.2s" => ALL_OK
+
+[transitionProperty] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "opacity", "transform", "none", "scaleX", "scaleY", "scaleXY", "width", "height", "background-color", "visibility", "left", "top", "right", "bottom", "box-shadow", "all" => ALL_OK
+
+[transitionTimingFunction] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "ease", "linear", "cubic-bezier(0.4, 0, 0.2, 1)", "ease-in", "ease-out", "ease-in-ease-out", "ease-in-out", "square-bezier", "cubic-bezier" => ALL_OK
+
+[translate] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[unicodeBidi] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[userSelect] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[vectorEffect] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[verticalAlign] (engine+types)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16 => ALL_ERR(TS2322)
+  "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "baseline", "sub", "super", "top", "text-top", "middle", "bottom", "text-bottom", "baseline, text-bottom", "default" => ALL_OK
+
+[viewTimeline] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[viewTimelineAxis] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[viewTimelineInset] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[viewTimelineName] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[viewTransitionName] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[visibility] (engine+types)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "__invalid_lynx_keyword__" => ALL_ERR(TS2322)
+  "hidden", "visible", "none", "collapse" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[whiteSpace] (engine+types)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "__invalid_lynx_keyword__" => ALL_ERR(TS2322)
+  "normal", "nowrap", "collapse" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[whiteSpaceCollapse] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[whiteSpaceTrim] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[widows] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[width] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", -8, 0.5, "0", "10ppx", "calc(100% - 8px)", `${num}px`, `${num}rpx` => ALL_OK
+
+[willChange] (types-only)
+  [types] num:TS2322, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16 => ALL_ERR(TS2322)
+  "16px", "inherit" => ALL_OK
+
+[wordBreak] (engine+types)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", "__invalid_lynx_keyword__" => ALL_ERR(TS2322)
+  "normal", "break-all", "keep-all" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[wordSpacing] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
+
+[wordWrap] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[writingMode] (types-only)
+  [types] num:TS2322, str:TS2322, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px" => ALL_ERR(TS2322)
+  "inherit" => ok(inline,typed,const) | err(var:TS2322, spread:TS2322)
+
+[zIndex] (engine+types)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  0, 16, "16px", "12rpx", "50%", "auto", "inherit", "var(--lynx-token)", 1, -1, 0.5, "0", "1", "0.5" => ALL_OK
+
+[zoom] (types-only)
+  [types] num:ok, str:ok, undefined:ok, flag:TS2322, null:TS2322
+  16, "16px", "inherit" => ALL_OK
