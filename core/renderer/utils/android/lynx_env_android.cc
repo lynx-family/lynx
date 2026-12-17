@@ -43,33 +43,20 @@ jstring GetSSRApiVersion(JNIEnv* env, jobject jcaller) {
   return env->NewStringUTF(lynx::ssr::kSSRCurrentApiVersion);  // NOLINT
 }
 
-void PrepareLynxGlobalPool(JNIEnv* env, jclass jcaller) {
-  lynx::tasm::LynxGlobalPool::GetInstance().PreparePool();
-}
-
-void PrepareLynxGlobalPoolByContextType(JNIEnv* env, jclass jcaller,
-                                        jint context_type, jint count) {
+void PrepareLynxGlobalPool(JNIEnv* env, jclass jcaller, jint context_type,
+                           jint count, jboolean sync) {
   if (context_type < lynx::runtime::ContextType::VMContextType ||
       context_type > lynx::runtime::ContextType::RTSNativeContextType) {
-    LOGE("PrepareLynxGlobalPoolByContextType invalid context type: "
-         << context_type);
+    LOGE("PrepareLynxGlobalPool invalid context type: " << context_type);
     return;
   }
-  lynx::tasm::LynxGlobalPool::GetInstance().PreparePool(
-      static_cast<lynx::runtime::ContextType>(context_type), count);
-}
-
-void PrepareLynxGlobalPoolByContextTypeOnJavaThread(JNIEnv* env, jclass jcaller,
-                                                    jint context_type,
-                                                    jint count) {
-  if (context_type < lynx::runtime::ContextType::VMContextType ||
-      context_type > lynx::runtime::ContextType::RTSNativeContextType) {
-    LOGE("PrepareLynxGlobalPoolByContextTypeOnJavaThread invalid context type: "
-         << context_type);
-    return;
+  const auto type = static_cast<lynx::runtime::ContextType>(context_type);
+  auto& pool = lynx::tasm::LynxGlobalPool::GetInstance();
+  if (sync == JNI_TRUE) {
+    pool.PreparePoolSync(type, count);
+  } else {
+    pool.PreparePool(type, count);
   }
-  lynx::tasm::LynxGlobalPool::GetInstance().PreparePoolSync(
-      static_cast<lynx::runtime::ContextType>(context_type), count);
 }
 
 void SetLocalEnv(JNIEnv* env, jobject jcaller, jstring key, jstring value) {
