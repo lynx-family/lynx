@@ -67,13 +67,16 @@ NSArray<NSArray<NSNumber*>*>* AutoFontSizeLineRangesToNSArray(
   return result;
 }
 
-NSString* DecodeTextContentToNSString(const base::String& text, bool* previous_space) {
+NSAttributedString* MakeAttributedText(const base::String& text,
+                                       NSDictionary<NSAttributedStringKey, id>* attributes,
+                                       bool* previous_space) {
   const std::string_view input(text.c_str(), text.length());
   const auto decoded_text = previous_space
                                 ? base::UnicodeDecodeUtils::DecodeWithSpaceCollapse(
                                       input, base::UnicodeDecodeProperty::kDefault, *previous_space)
                                 : base::UnicodeDecodeUtils::Decode(input);
-  return [NSString stringWithUTF8String:decoded_text.c_str()];
+  NSString* content = [NSString stringWithUTF8String:decoded_text.c_str()];
+  return [[NSAttributedString alloc] initWithString:content attributes:attributes];
 }
 
 }  // namespace
@@ -375,10 +378,8 @@ void TextLayoutDarwin::GenerateAttributedString(
     TextElement* text_element = static_cast<TextElement*>(element);
     auto element_content = text_element->content();
     if (!element_content.empty()) {
-      NSString* content = DecodeTextContentToNSString(element_content, previous_space);
-      NSAttributedString* str = [[NSAttributedString alloc] initWithString:content
-                                                                attributes:baseAttributes];
-      [attributedString appendAttributedString:str];
+      [attributedString appendAttributedString:MakeAttributedText(element_content, baseAttributes,
+                                                                  previous_space)];
     }
   }
   for (auto* child = element->first_render_child(); child; child = child->next_render_sibling()) {
@@ -430,15 +431,11 @@ void TextLayoutDarwin::ProcessChildAttribute(
     *truncationString = [token copy];
   } else if (child->is_raw_text()) {
     RawTextElement* rawText = static_cast<RawTextElement*>(child);
-    NSString* content = DecodeTextContentToNSString(rawText->content(), previous_space);
-    NSAttributedString* str = [[NSAttributedString alloc] initWithString:content
-                                                              attributes:baseAttributes];
-    [attributedString appendAttributedString:str];
+    [attributedString appendAttributedString:MakeAttributedText(rawText->content(), baseAttributes,
+                                                                previous_space)];
   } else if (child->GetTag().IsEqual(RawTextElement::kRawTextTag)) {
-    NSString* content = DecodeTextContentToNSString(GetRawTextContent(child), previous_space);
-    NSAttributedString* str = [[NSAttributedString alloc] initWithString:content
-                                                              attributes:baseAttributes];
-    [attributedString appendAttributedString:str];
+    [attributedString appendAttributedString:MakeAttributedText(GetRawTextContent(child),
+                                                                baseAttributes, previous_space)];
   } else if (child->is_text()) {
     // inline text
     TextElement* textElement = static_cast<TextElement*>(child);
@@ -450,6 +447,19 @@ void TextLayoutDarwin::ProcessChildAttribute(
     NSDictionary<NSAttributedStringKey, id>* attributes =
         [inlineTextStyle toAttributesWithFontFaceContext:_fontFaceContext withFontFaceObserver:nil];
     [textAttributes addEntriesFromDictionary:attributes];
+
+    // TextKit stores stroke width as a percentage of the font size. Keep
+    // inherited strokes the same absolute width when the inline font changes.
+    NSNumber* inheritedWidth = baseAttributes[NSStrokeWidthAttributeName];
+    if (inheritedWidth && baseAttributes[NSStrokeColorAttributeName] &&
+        !attributes[NSStrokeWidthAttributeName]) {
+      const CGFloat parentSize = [baseAttributes[NSFontAttributeName] pointSize];
+      const CGFloat size = [textAttributes[NSFontAttributeName] pointSize];
+      if (parentSize > 0 && size > 0 && parentSize != size) {
+        textAttributes[NSStrokeWidthAttributeName] =
+            @(inheritedWidth.doubleValue * parentSize / size);
+      }
+    }
 
     GenerateAttributedString(attributedString, textElement, textAttributes, inlineElementSigns,
                              hasViewOrImage, truncationString, ranges, previous_space);
@@ -544,6 +554,24 @@ void TextLayoutDarwin::ApplyTextStyle(Element* text_element, const CSSIDBitset& 
         case kPropertyIDWordBreak:
           textStyle.wordBreak = static_cast<LynxWordBreakType>(text_attributes->word_break);
           break;
+        case kPropertyIDTextStrokeWidth:
+        case kPropertyIDTextStrokeColor:
+          if (id == kPropertyIDTextStrokeColor && property_bits.Has(kPropertyIDTextStrokeWidth)) {
+            break;
+          }
+          textStyle.textStrokeWidth = MAX(0.f, text_attributes->text_stroke_width);
+          textStyle.textStrokeColor =
+              [LynxConverter toUIColor:@(text_attributes->TextStrokeColor())];
+          break;
+        case kPropertyIDTextShadow: {
+          const auto shadow = text_attributes->FirstTextShadow();
+          NSShadow* textShadow = [[NSShadow alloc] init];
+          textShadow.shadowOffset = CGSizeMake(shadow.h_offset, shadow.v_offset);
+          textShadow.shadowBlurRadius = shadow.blur;
+          textShadow.shadowColor = [LynxConverter toUIColor:@(shadow.color)];
+          textStyle.textShadow = textShadow;
+          break;
+        }
         case kPropertyIDTextDecoration:
           if (text_attributes->underline_decoration) {
             textStyle.underLine = NSUnderlineStyleAttributeName;
