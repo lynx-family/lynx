@@ -52,6 +52,9 @@ struct BackendState {
   text::Page* last_page{nullptr};
   text::MeasureResult result{0, 0, 0};
   text::MeasureParams params{};
+  int stroke_updates = 0;
+  std::optional<text::TextStroke> stroke;
+  std::optional<text::TextShadow> shadow;
   std::optional<float> line_height;
   std::optional<std::string> font_variations;
   std::vector<FontFeatures> font_feature_updates;
@@ -65,6 +68,8 @@ class FakeParagraphBuilder : public text::ParagraphBuilder {
  public:
   explicit FakeParagraphBuilder(BackendState& state) : state_(state) {
     ++state_.live_builder_count;
+    state_.stroke.reset();
+    state_.shadow.reset();
     state_.line_height.reset();
     state_.font_variations.reset();
     state_.font_feature_updates.clear();
@@ -95,6 +100,14 @@ class FakeParagraphBuilder : public text::ParagraphBuilder {
   void PopEventTarget() override {}
   void SetTextStyle(TextPropertyKeyID key, void* value,
                     size_t length) override {
+    if (key == kTextPropTextStroke) {
+      ASSERT_EQ(length, sizeof(text::TextStroke));
+      ++state_.stroke_updates;
+      state_.stroke = *static_cast<text::TextStroke*>(value);
+    } else if (key == kTextPropTextShadow) {
+      ASSERT_EQ(length, sizeof(text::TextShadow));
+      state_.shadow = *static_cast<text::TextShadow*>(value);
+    }
     if (key == kTextPropBackGroundColor && length == sizeof(int)) {
       state_.text_backgrounds.push_back(*static_cast<int*>(value));
     }
@@ -338,6 +351,56 @@ TEST_F(TextLayoutTextraTest, OnlyInlineTextForwardsRunBackground) {
   layout_->DispatchLayoutBefore(text.get());
   ASSERT_EQ(state_.text_backgrounds.size(), 1u);
   EXPECT_EQ(state_.text_backgrounds.front(), static_cast<int>(0xff445566));
+}
+
+TEST_F(TextLayoutTextraTest, TextStrokeAndFirstShadowUpdateAndReset) {
+  layout_->DispatchLayoutBefore(&element_);
+  EXPECT_FALSE(state_.stroke);
+  EXPECT_FALSE(state_.shadow);
+
+  StyleMap styles;
+  ASSERT_TRUE(UnitHandler::Process(kPropertyIDTextStroke,
+                                   lepus::Value("2px #123456"), styles,
+                                   CSSParserConfigs()));
+  ASSERT_TRUE(UnitHandler::Process(
+      kPropertyIDTextShadow, lepus::Value("-3px 4px 0px #abcdef, 1px 2px red"),
+      styles, CSSParserConfigs()));
+  for (const auto& [id, value] : styles) {
+    ASSERT_TRUE(IsTextMeasurerWanted(id));
+    element_.computed_css_style()->SetValue(id, value);
+    element_.property_bits().Set(id);
+  }
+  layout_->DispatchLayoutBefore(&element_);
+  EXPECT_EQ(state_.stroke_updates, 1);
+  ASSERT_TRUE(state_.stroke);
+  EXPECT_FLOAT_EQ(state_.stroke->width, 2.f);
+  EXPECT_EQ(state_.stroke->color, 0xff123456u);
+  ASSERT_TRUE(state_.shadow);
+  EXPECT_FLOAT_EQ(state_.shadow->offset_x, -3.f);
+  EXPECT_FLOAT_EQ(state_.shadow->offset_y, 4.f);
+  EXPECT_FLOAT_EQ(state_.shadow->blur, 0.f);
+  EXPECT_EQ(state_.shadow->color, 0xffabcdefu);
+
+  element_.property_bits().Reset(kPropertyIDTextStrokeWidth);
+  element_.computed_css_style()->SetValue(
+      kPropertyIDTextStrokeColor,
+      CSSValue(0xff102030u, CSSValuePattern::NUMBER));
+  element_.computed_css_style()->ResetValue(kPropertyIDTextShadow);
+  layout_->DispatchLayoutBefore(&element_);
+  EXPECT_EQ(state_.stroke_updates, 2);
+  ASSERT_TRUE(state_.stroke);
+  EXPECT_EQ(state_.stroke->color, 0xff102030u);
+  EXPECT_FLOAT_EQ(state_.stroke->width, 2.f);
+  ASSERT_TRUE(state_.shadow);
+  EXPECT_EQ(state_.shadow->color, 0u);
+
+  element_.property_bits().Reset(kPropertyIDTextStrokeColor);
+  element_.property_bits().Set(kPropertyIDTextStrokeWidth);
+  element_.computed_css_style()->ResetValue(kPropertyIDTextStrokeWidth);
+  layout_->DispatchLayoutBefore(&element_);
+  EXPECT_EQ(state_.stroke_updates, 3);
+  ASSERT_TRUE(state_.stroke);
+  EXPECT_FLOAT_EQ(state_.stroke->width, 0.f);
 }
 
 TEST_F(TextLayoutTextraTest, NormalLineHeightUsesFontMetrics) {

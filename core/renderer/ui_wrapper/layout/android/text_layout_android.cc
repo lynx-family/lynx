@@ -747,6 +747,25 @@ void TextLayoutAndroid::AppendTextProps(Element* element, size_t pos_start,
           props->AddProp(text_attributes->vertical_align_length);
           break;
 
+        case kPropertyIDTextStrokeWidth:
+        case kPropertyIDTextStrokeColor:
+          if (id == kPropertyIDTextStrokeColor &&
+              property_bits.Has(kPropertyIDTextStrokeWidth)) {
+            break;
+          }
+          props->AddProp(kTextPropTextStroke);
+          props->AddProp(text_attributes->text_stroke_width);
+          props->AddProp(static_cast<int>(text_attributes->TextStrokeColor()));
+          break;
+        case kPropertyIDTextShadow: {
+          const auto shadow = text_attributes->FirstTextShadow();
+          props->AddProp(kTextPropTextShadow);
+          props->AddProp(shadow.h_offset);
+          props->AddProp(shadow.v_offset);
+          props->AddProp(shadow.blur);
+          props->AddProp(static_cast<int>(shadow.color));
+          break;
+        }
         case kPropertyIDTextDecoration: {
           props->AddProp(kTextPropTextDecoration);
           int flags = 0;
