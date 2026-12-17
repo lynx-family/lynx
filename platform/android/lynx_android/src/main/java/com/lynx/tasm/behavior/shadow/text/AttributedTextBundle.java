@@ -11,20 +11,23 @@ import java.util.Set;
 public class AttributedTextBundle {
   final private CharSequence mSpan;
   final private TextAttributes mTextAttributes;
+  final boolean mNeedDrawStroke;
   private HashMap<Integer, NativeLayoutNodeSpan> mInlineViewMap;
   private final CharSequence mSource;
   private final CharSequence mTruncationSpan;
 
   public AttributedTextBundle(CharSequence span, TextAttributes textAttributes) {
-    this(span, textAttributes, -1);
+    this(span, textAttributes, -1, false);
   }
 
-  AttributedTextBundle(CharSequence span, TextAttributes textAttributes, int bodyLength) {
+  AttributedTextBundle(
+      CharSequence span, TextAttributes textAttributes, int bodyLength, boolean needDrawStroke) {
     boolean hasToken = bodyLength >= 0 && bodyLength < span.length();
     mSpan = hasToken ? span.subSequence(0, bodyLength) : span;
     mSource = span;
     mTruncationSpan = hasToken ? span.subSequence(bodyLength, span.length()) : null;
     mTextAttributes = textAttributes;
+    mNeedDrawStroke = needDrawStroke;
   }
 
   public CharSequence getSpan() {
