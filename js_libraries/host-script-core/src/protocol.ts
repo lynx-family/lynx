@@ -130,6 +130,7 @@ export const ToolOp = {
 export interface DispatchOutcome {
   status: number;
   payload?: unknown;
+  patch?: Record<string, unknown>;
   tokenId?: number;
   asyncId?: number;
   handlerId?: number;
