@@ -206,6 +206,9 @@ class RuleSet {
   tasm::SharedCSSFragment* fragment() const { return fragment_; }
 
  private:
+  void MatchOwnStylesInShadowTree(StyleNode* node, unsigned level,
+                                  base::Vector<MatchedRule>& output,
+                                  StyleNode* shadow_host) const;
   void AddHostRuleFeatures(const LynxCSSSelector& selector,
                            const LynxCSSSelector* outer_subject = nullptr);
   struct HostDependency {
