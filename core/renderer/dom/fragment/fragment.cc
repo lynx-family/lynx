@@ -18,6 +18,7 @@
 #include "core/renderer/css/transforms/transform_operations_helper.h"
 #include "core/renderer/dom/element.h"
 #include "core/renderer/dom/element_manager.h"
+#include "core/renderer/dom/fiber/platform_types.h"
 #include "core/renderer/dom/fragment/display_list_builder.h"
 #include "core/renderer/dom/fragment/event/platform_event_bundle.h"
 #include "core/renderer/dom/fragment/fragment_behavior.h"
@@ -1585,25 +1586,31 @@ void Fragment::ClearEventProps() {
   element_manager()->SetNeedsRepaint();
 }
 
-void Fragment::AddEventName(PlatformEventName name) {
-  if (name == PlatformEventName::kUnknown) {
-    return;
-  }
-  for (const auto& item : event_names_) {
-    if (item == name) {
-      return;
+PlatformEventName Fragment::AddEventName(const base::String& name) {
+  const auto event_name = PlatformEventNameFromString(name.string_view());
+  if (event_name != PlatformEventName::kUnknown) {
+    if (builtin_event_mask_ & event_name) {
+      return event_name;
     }
+    builtin_event_mask_ |= event_name;
+  } else {
+    auto& names = *other_event_names_;
+    if (std::find(names.begin(), names.end(), name) != names.end()) {
+      return event_name;
+    }
+    names.push_back(name);
   }
-  event_names_.push_back(name);
   event_bundle_dirty_ = true;
   element_manager()->SetNeedsRepaint();
+  return event_name;
 }
 
 void Fragment::ClearEventNames() {
-  if (event_names_.empty()) {
+  if (builtin_event_mask_ == 0 && !other_event_names_) {
     return;
   }
-  event_names_.clear();
+  builtin_event_mask_ = 0;
+  other_event_names_.reset();
   event_bundle_dirty_ = true;
   element_manager()->SetNeedsRepaint();
 }
@@ -1613,14 +1620,9 @@ void Fragment::MarkHasExposureEventIfNeeded() const {
   if (manager->NeedReconstructEventTargetTreeForExposure()) {
     return;
   }
-  bool need_mark = false;
-  for (const auto& name : event_names_) {
-    if (name == PlatformEventName::kUIAppear ||
-        name == PlatformEventName::kUIDisappear) {
-      need_mark = true;
-      break;
-    }
-  }
+  constexpr auto exposure_events =
+      PlatformEventName::kUIAppear | PlatformEventName::kUIDisappear;
+  bool need_mark = (builtin_event_mask_ & exposure_events) != 0;
   if (!need_mark) {
     for (const auto& it : event_props_) {
       const auto prop_name = it.first;
@@ -1849,8 +1851,14 @@ void Fragment::SyncEventBundle() {
   if (context == nullptr) {
     return;
   }
+  PlatformOtherEventNames other_event_names;
+  if (other_event_names_) {
+    other_event_names =
+        std::make_shared<const base::Vector<base::String>>(*other_event_names_);
+  }
   context->UpdatePlatformEventBundle(
-      id(), PlatformEventBundle(event_props_, event_names_));
+      id(), PlatformEventBundle(event_props_, builtin_event_mask_,
+                                std::move(other_event_names)));
   event_bundle_dirty_ = false;
 }
 

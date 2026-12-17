@@ -74,6 +74,7 @@ class NativePaintingCtxPlatformRef
   void UpdateEventInfo(bool has_touch_pseudo) override;
   void SetTapSlop(const std::string &tap_slop) override;
   void SetRawInputEnabled(bool enabled) override;
+  void SetMultiTouchEnabled(bool enabled);
   void SetEventScreenWidth(float screen_width) override;
   void SetPositionEventConfig(int observer_frame_rate) override;
   void UpdateAttributes(int id, const fml::RefPtr<PropBundle> &attributes);
@@ -123,6 +124,7 @@ class NativePaintingCtxPlatformRef
   bool CanRespondPlatformFocus();
   // Send event to the target element.
   void SendEvent(int32_t target_id, fml::RefPtr<event::Event> event);
+  void SendTouchEventBatch(const std::string &name, lepus::Value touches);
   // Send a global event payload; the runtime wraps it as one listener argument.
   void SendGlobalEvent(const std::string &name, const lepus::Value &params);
   // Update pseudo statuses for a batch of target elements.
@@ -205,6 +207,11 @@ class NativePaintingCtxPlatformRef
   bool IsNativePaintingCtxPlatformRef() override { return true; }
 
  protected:
+  friend class PlatformEventEmitter;
+  virtual bool DispatchLynxEvent(const PlatformLynxEvent &event) {
+    return false;
+  }
+
   virtual bool RequestRootFocus(int32_t sign, bool focused) { return false; }
 
   // Query on the platform thread. Returns content, padding, border and margin

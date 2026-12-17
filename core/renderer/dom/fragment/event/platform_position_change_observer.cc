@@ -11,7 +11,6 @@
 #include "base/include/fml/time/time_delta.h"
 #include "base/include/value/base_value.h"
 #include "base/include/value/table.h"
-#include "core/event/custom_event.h"
 #include "core/renderer/dom/fragment/event/platform_event_target.h"
 #include "core/renderer/dom/fragment/event/platform_event_target_helper.h"
 #include "core/renderer/ui_wrapper/painting/native_painting_context_platform_ref.h"
@@ -177,9 +176,8 @@ void PlatformPositionChangeObserver::DispatchPositionChange() {
     detail->SetValue(kHeight, window_rect[3]);
     detail->SetValue(kWindowX, window_rect[0]);
     detail->SetValue(kWindowY, window_rect[1]);
-    platform_ref_->SendEvent(
-        sign, fml::MakeRefCounted<event::CustomEvent>(
-                  "positionchange", lepus::Value(std::move(detail)), "detail"));
+    platform_ref_->GetEventEmitter()->SendCustomEvent(
+        target, "positionchange", lepus::Value(std::move(detail)));
   }
 }
 

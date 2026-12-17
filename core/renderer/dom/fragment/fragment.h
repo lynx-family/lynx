@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <memory>
 
+#include "base/include/auto_create_optional.h"
 #include "base/include/value/base_string.h"
 #include "core/renderer/dom/base_element_container.h"
 #include "core/renderer/dom/fragment/box_model_recorder.h"
@@ -132,15 +133,13 @@ class Fragment : public BaseElementContainer {
 
   void ClearEventProps();
 
-  void AddEventName(PlatformEventName name);
+  PlatformEventName AddEventName(const base::String& name);
 
   void ClearEventNames();
 
   const PlatformEventPropMap& EventProps() const { return event_props_; }
 
-  const base::Vector<PlatformEventName>& EventNames() const {
-    return event_names_;
-  }
+  PlatformEventMask BuiltinEventMask() const { return builtin_event_mask_; }
 
   // Send pending event names and props to the platform event targets.
   void SyncEventBundle();
@@ -322,7 +321,8 @@ class Fragment : public BaseElementContainer {
   std::unique_ptr<FragmentBehavior> behavior_;
 
   PlatformEventPropMap event_props_;
-  base::Vector<PlatformEventName> event_names_;
+  PlatformEventMask builtin_event_mask_{0};
+  base::auto_create_optional<base::Vector<base::String>> other_event_names_;
   base::Vector<BackgroundImageResource> background_image_resources_;
   bool event_bundle_dirty_{false};
 

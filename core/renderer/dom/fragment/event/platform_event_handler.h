@@ -42,6 +42,7 @@ class PlatformEventHandler {
 
     void GetDownPoint(float down_point[2]);
     void GetPrePoint(float pre_point[2]);
+    void GetLastPoint(float point[2]) const;
     void SetPrePoint(float pre_point[2]);
     int32_t TargetSign() const { return target_sign_; }
 
@@ -87,6 +88,7 @@ class PlatformEventHandler {
   void SetTapSlop(const std::string& tap_slop);
   void SetHasPointerPseudo(bool has_pointer_pseudo);
   void SetRawInputEnabled(bool enabled) { raw_input_enabled_ = enabled; }
+  void SetMultiTouchEnabled(bool enabled) { enable_multi_touch_ = enabled; }
   bool IsRawInputEnabled() const { return raw_input_enabled_; }
 
  private:
@@ -111,7 +113,6 @@ class PlatformEventHandler {
   void HandlePointerUp(PlatformPointerEvent& event);
   void HandlePointerCancel(PlatformPointerEvent& event);
   void DispatchPointerEvent(const std::string& name,
-                            const lepus::Value& target_pointer_map,
                             const PlatformPointerEvent& source_event);
   fml::RefPtr<event::TouchEvent> CreateRawTouchEvent(
       const std::string& event_name, const lepus::Value& target_touches,
@@ -131,7 +132,7 @@ class PlatformEventHandler {
   void GetTargetPoint(fml::RefPtr<PlatformEventTarget> target,
                       float target_point[2], float page_point[2]);
   void AddTargetPointerMap(lepus::Value& target_pointer_map,
-                           PlatformPointerEvent& event);
+                           const PlatformPointerEvent& event);
 
   // owned by NativePaintingCtxPlatformRef
   NativePaintingCtxPlatformRef* platform_ref_{nullptr};
@@ -164,6 +165,7 @@ class PlatformEventHandler {
   float tap_slop_{50.f};
   bool has_pointer_pseudo_{false};
   bool raw_input_enabled_{false};
+  bool enable_multi_touch_{false};
 };
 
 }  // namespace tasm

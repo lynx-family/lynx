@@ -472,7 +472,7 @@ void PlatformEventTargetHelper::ApplyEventBundle(
     return;
   }
 
-  target->SetEventSet(bundle->EventNames());
+  target->SetEventNames(bundle->BuiltinEventMask(), bundle->OtherEventNames());
 
   const auto& setter_map = GetEventPropSetterMap();
   for (const auto& it : bundle->EventProps()) {
@@ -487,14 +487,9 @@ void PlatformEventTargetHelper::ApplyEventBundle(
     }
   }
 
-  bool has_custom_event = false;
-  for (const auto& name : bundle->EventNames()) {
-    if (name == PlatformEventName::kUIAppear ||
-        name == PlatformEventName::kUIDisappear) {
-      has_custom_event = true;
-      break;
-    }
-  }
+  const bool has_custom_event =
+      target->HasBuiltinEvent(PlatformEventName::kUIAppear) ||
+      target->HasBuiltinEvent(PlatformEventName::kUIDisappear);
   bool has_global_event = !target->ExposureId().empty();
   UpdateExposureTargetRegistration(target, has_custom_event, has_global_event);
 }

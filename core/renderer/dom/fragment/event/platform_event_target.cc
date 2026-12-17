@@ -16,6 +16,41 @@
 namespace lynx {
 namespace tasm {
 
+const LynxEventTargetSnapshot&
+PlatformEventTarget::GetOrCreateLynxEventTargetSnapshot(
+    const LynxEventTargetSnapshotFactory& create_snapshot) {
+  if (lynx_event_target_data_ && lynx_event_target_data_->snapshot) {
+    return *lynx_event_target_data_->snapshot;
+  }
+
+  // The target tree owns these snapshots. Rebuilding a root publishes new
+  // metadata, and a retained event can still use its old platform snapshot.
+  base::InlineVector<fml::RefPtr<PlatformEventTarget>, 8> uncached_targets;
+  const LynxEventTargetSnapshot* snapshot = nullptr;
+  auto target = fml::RefPtr<PlatformEventTarget>(this);
+  while (target && target->RootId() == RootId()) {
+    if (const auto* data = target->lynx_event_target_data_.get();
+        data && data->snapshot) {
+      snapshot = data->snapshot.get();
+      break;
+    }
+    uncached_targets.push_back(target);
+    auto parent = target->ParentTarget();
+    if (parent == target) {
+      break;
+    }
+    target = std::move(parent);
+  }
+  for (auto it = uncached_targets.rbegin(); it != uncached_targets.rend();
+       ++it) {
+    auto& node = **it;
+    auto& cached = node.lynx_event_target_data_->snapshot;
+    cached = create_snapshot(node, snapshot);
+    snapshot = cached.get();
+  }
+  return *snapshot;
+}
+
 const PlatformRendererState* PlatformEventTarget::PublishedPlatformState()
     const {
   // Independent event roots and flattened descendants keep their own geometry.

@@ -364,6 +364,20 @@ void LynxEngine::SendEvent(int32_t target_id, fml::RefPtr<event::Event> event) {
   }
 }
 
+void LynxEngine::SendTouchEventBatch(const std::string& name,
+                                     const lepus::Value& touches) {
+  event::EventDispatcher::DispatchTouchEventBatch(
+      name, touches, 0,
+      [this](int target_id) -> event::EventTarget* {
+        auto* manager = tasm_->page_proxy()->element_manager().get();
+        return manager ? manager->node_manager()->Get(target_id) : nullptr;
+      },
+      [this]() -> event::TouchEventState* {
+        auto* manager = tasm_->page_proxy()->element_manager().get();
+        return manager ? manager->GetTouchEventState() : nullptr;
+      });
+}
+
 void LynxEngine::SendGlobalEvent(const std::string& name,
                                  const lepus::Value& params) {
   tasm_->SendGlobalEvent(name, params);

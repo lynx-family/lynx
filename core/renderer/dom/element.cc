@@ -1286,15 +1286,10 @@ void Element::SetEventHandler(const base::String& name, EventHandler* handler) {
       handler->name().IsEquals("detach")) {
     has_event_listener_ = true;
   }
-  if (EnableFragmentLayerRender()) {
-    if (auto fragment = fragment_impl();
-        fragment && !handler->IsGlobalBindEvent()) {
-      auto event_name = PlatformEventNameFromString(name.str());
-      if (event_name != PlatformEventName::kUnknown) {
-        fragment->AddEventName(event_name);
-      }
-      if (event_name == PlatformEventName::kPositionChange) {
-        // The native observer owns this event; keep platform observers unbound.
+  if (EnableFragmentLayerRender() && !handler->IsGlobalBindEvent()) {
+    if (auto fragment = fragment_impl()) {
+      if (fragment->AddEventName(name) == PlatformEventName::kPositionChange) {
+        // The native observer owns this event.
         return;
       }
     }
