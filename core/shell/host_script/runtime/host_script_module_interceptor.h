@@ -22,9 +22,9 @@ namespace lynx::shell {
 /**
  * Exposes BTS native module calls to Host Script. Each stage is dispatched
  * only while a BTS provider handles it
- * for a live view. A mock decision is final: it replaces the native call and
- * skips the result and callback stages of that invocation. Native Promises are
- * not covered.
+ * for a live view. A mock decision replaces the native call while still
+ * flowing through the result and callback stages marked with `mocked: true`.
+ * Native Promises are not covered.
  */
 class HostScriptModuleInterceptor final
     : public runtime::js::ModuleInterceptor {

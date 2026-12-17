@@ -285,14 +285,25 @@ export function bootstrapTool(
   const bridgeMockPromises = (returned: unknown): unknown => {
     if (
       !intrinsics.isPlainObject(returned) ||
+      !intrinsics.HasOwn(returned, 'action') ||
       returned.action !== 'mock' ||
-      !intrinsics.isPlainObject(returned.payload)
+      !intrinsics.HasOwn(returned, 'payload')
     ) {
       return returned;
     }
     const payload = returned.payload;
-    if (!intrinsics.ArrayIsArray(payload.callbacks)) return returned;
+    if (!intrinsics.isPlainObject(payload)) return returned;
+    const keys = intrinsics.ObjectKeys(payload);
+    let hasCallbacks = false;
+    for (let i = 0; i < keys.length; i++) {
+      if (keys[i] === 'callbacks') {
+        hasCallbacks = true;
+        break;
+      }
+    }
+    if (!hasCallbacks) return returned;
     const cbs = payload.callbacks;
+    if (!intrinsics.ArrayIsArray(cbs)) return returned;
     let hasPromise = false;
     for (let i = 0; i < cbs.length; i++) {
       if (intrinsics.isPromise(cbs[i])) {
@@ -312,7 +323,6 @@ export function bootstrapTool(
       }
     }
     const nextPayload: Record<string, unknown> = {};
-    const keys = intrinsics.ObjectKeys(payload);
     for (let i = 0; i < keys.length; i++) {
       const k = keys[i];
       nextPayload[k] = k === 'callbacks' ? mapped : payload[k];

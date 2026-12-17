@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "base/include/fml/message_loop.h"
+#include "base/include/fml/task_runner.h"
 #include "base/include/value/array.h"
 #include "base/include/value/table.h"
 #include "core/inspector/observer/native_module_record_observer.h"
@@ -21,9 +22,11 @@
 #include "core/runtime/js/bindings/modules/lynx_module_manager.h"
 #include "core/runtime/js/bindings/modules/module_interceptor_registry.h"
 #include "core/runtime/js/jsi/quickjs/quickjs_runtime.h"
+#include "core/shell/host_script/runtime/host_script_test_env.h"
 #include "core/shell/host_script/runtime/host_script_value_snapshot.h"
 #include "core/shell/host_script/runtime/interceptor.h"
 #include "core/value_wrapper/value_impl_lepus.h"
+#include "quickjs/include/quickjs.h"
 #include "third_party/googletest/googletest/include/gtest/gtest.h"
 
 #if ENABLE_TESTBENCH_RECORDER
@@ -236,11 +239,14 @@ class Delegate : public ModuleDelegate {
       EXPECT_EQ(functions.erase(id_to_delete), 1u);
     }
     if (!callback) return;
-    auto entry = functions.find(callback->callback_id());
+    const int64_t callback_id = callback->callback_id();
+    auto entry = functions.find(callback_id);
     ASSERT_NE(entry, functions.end());
-    auto holder = std::move(entry->second);
-    functions.erase(entry);
-    callback->Invoke(&rt, holder.get());
+    auto* holder = entry->second.get();
+    callback->Invoke(&rt, holder);
+    if (!callback->interception_pending) {
+      functions.erase(callback_id);
+    }
   }
   void Drain() {
     auto deliveries = std::move(pending);
@@ -374,15 +380,32 @@ class HostScriptModuleInterceptorTest : public ::testing::Test {
     provider->dispatch = [callbacks, return_value](Kind kind,
                                                    const lepus::Value&) {
       InterceptResult decision;
-      if (kind == Kind::kResult) return Patch("value", lepus::Value(99));
-      if (kind == Kind::kCallback)
-        return Patch("args", Array(lepus::Value(88)));
+      if (kind != Kind::kCall) return decision;
       decision.mock = lepus::Value(lepus::Dictionary::Create());
       if (return_value) decision.mock.SetProperty("returnValue", *return_value);
       auto deliveries = lepus::CArray::Create();
       for (const auto& callback : callbacks) deliveries->push_back(callback);
       decision.mock.SetProperty("callbacks", lepus::Value(deliveries));
       return decision;
+    };
+  }
+
+  void MockWithOutputPatches(bool fail) {
+    provider->dispatch = [fail](Kind kind, const lepus::Value& event) {
+      if (kind == Kind::kCall) {
+        InterceptResult decision;
+        decision.mock = lepus::Value(lepus::Dictionary::Create());
+        decision.mock.SetProperty("returnValue", lepus::Value(7));
+        decision.mock.SetProperty(
+            "callbacks", Array(MockCallback(0, Array(lepus::Value(11)))));
+        return decision;
+      }
+      EXPECT_TRUE(event.GetProperty("mocked").Bool());
+      auto patch = kind == Kind::kResult
+                       ? Patch("value", lepus::Value(99))
+                       : Patch("args", Array(lepus::Value(88)));
+      patch.failed = fail;
+      return patch;
     };
   }
 
@@ -427,8 +450,17 @@ TEST_F(HostScriptModuleInterceptorTest, MissingModuleReplaysRecordedMethod) {
   EXPECT_EQ(detached.getNumber(), 7);
   delegate->Drain();
   EXPECT_EQ(Evaluate("values[1]").getNumber(), 21);
-  for (const auto& event : provider->Events(Kind::kCall)) {
-    EXPECT_TRUE(event.GetProperty("missingModule").Bool());
+  for (auto kind : {Kind::kCall, Kind::kResult, Kind::kCallback}) {
+    const auto records = provider->Events(kind);
+    ASSERT_EQ(records.size(), 2u);
+    for (const auto& event : records) {
+      EXPECT_TRUE(event.GetProperty("missingModule").Bool());
+      if (kind == Kind::kCall) {
+        EXPECT_FALSE(event.Contains("mocked"));
+      } else {
+        EXPECT_TRUE(event.GetProperty("mocked").Bool());
+      }
+    }
   }
   const auto lookups = provider->Events(Kind::kResolveModule);
   ASSERT_EQ(lookups.size(), 2u);
@@ -608,6 +640,8 @@ TEST_F(HostScriptModuleInterceptorTest,
                                       "legacy.call", "native", "host.result"}));
   EXPECT_EQ(provider->events[0].second.GetProperty("invocationId"),
             provider->events[1].second.GetProperty("invocationId"));
+  EXPECT_FALSE(provider->events[0].second.Contains("mocked"));
+  EXPECT_FALSE(provider->events[1].second.Contains("mocked"));
   EXPECT_EQ(provider->events[0].second.GetProperty("viewId").StdString(), "42");
   EXPECT_EQ(provider->events[0].second.GetProperty("module").StdString(),
             "Example");
@@ -759,7 +793,8 @@ TEST_F(HostScriptModuleInterceptorTest,
   EXPECT_EQ(observer->data->callbacks[1].second.GetProperty(0).Number(), 10);
 }
 
-TEST_F(HostScriptModuleInterceptorTest, MockSkipsResultAndCallbackStages) {
+TEST_F(HostScriptModuleInterceptorTest,
+       MockFlowsThroughResultAndCallbackStages) {
   MockCall({MockCallback(0, Array(lepus::Value(11)))}, lepus::Value(7));
   std::vector<double> values;
   Value args[] = {Callback(values)};
@@ -772,10 +807,43 @@ TEST_F(HostScriptModuleInterceptorTest, MockSkipsResultAndCallbackStages) {
   EXPECT_EQ(values, (std::vector<double>{11}));
   ASSERT_EQ(observer->data->callbacks.size(), 1u);
   EXPECT_EQ(observer->data->callbacks[0].second.GetProperty(0).Number(), 11);
-  ASSERT_EQ(provider->events.size(), 1u);
+  ASSERT_EQ(provider->events.size(), 3u);
   EXPECT_EQ(provider->events[0].first, Kind::kCall);
+  EXPECT_EQ(provider->events[1].first, Kind::kResult);
+  EXPECT_EQ(provider->events[2].first, Kind::kCallback);
+  const auto id = provider->events[0].second.GetProperty("invocationId");
+  EXPECT_FALSE(provider->events[0].second.Contains("mocked"));
+  EXPECT_EQ(provider->events[1].second.GetProperty("invocationId"), id);
+  EXPECT_TRUE(provider->events[1].second.GetProperty("mocked").Bool());
+  EXPECT_EQ(provider->events[1].second.GetProperty("value").Number(), 7);
+  EXPECT_EQ(provider->events[2].second.GetProperty("invocationId"), id);
+  EXPECT_TRUE(provider->events[2].second.GetProperty("mocked").Bool());
+  EXPECT_EQ(provider->events[2].second.GetProperty("argumentIndex").Number(),
+            0);
+  EXPECT_EQ(
+      provider->events[2].second.GetProperty("args").GetProperty(0).Number(),
+      11);
+  EXPECT_EQ(native->calls, 0);
   EXPECT_TRUE(delegate->functions.empty());
   EXPECT_TRUE(delegate->releases.empty());
+}
+
+TEST_F(HostScriptModuleInterceptorTest, MockOutputsCanBeRewritten) {
+  MockWithOutputPatches(/*fail=*/false);
+  std::vector<double> values;
+  Value args[] = {Callback(values)};
+  auto rewritten = Call(args, 1);
+  ASSERT_TRUE(rewritten.has_value());
+  EXPECT_EQ(rewritten->getNumber(), 99);
+  ASSERT_TRUE(observer->data->result);
+  EXPECT_EQ(observer->data->result->Number(), 99);
+  delegate->Drain();
+  EXPECT_EQ(values, (std::vector<double>{88}));
+  ASSERT_EQ(observer->data->callbacks.size(), 1u);
+  EXPECT_EQ(observer->data->callbacks[0].second.GetProperty(0).Number(), 88);
+  EXPECT_EQ(events, (std::vector<std::string>{"legacy.before"}));
+  EXPECT_EQ(native->calls, 0);
+  EXPECT_TRUE(delegate->functions.empty());
 }
 
 TEST_F(HostScriptModuleInterceptorTest, MockDeliversEachArgumentAtMostOnce) {
@@ -818,10 +886,15 @@ TEST_F(HostScriptModuleInterceptorTest, MockRecordsNullButNotMissingReturn) {
   EXPECT_TRUE(with_return->isNull());
   ASSERT_TRUE(observer->data->result);
   EXPECT_TRUE(observer->data->result->IsNil());
-  ASSERT_EQ(provider->events.size(), 2u);
-  for (const auto& event : provider->events) {
-    EXPECT_EQ(event.first, Kind::kCall);
-  }
+  ASSERT_EQ(provider->events.size(), 4u);
+  EXPECT_EQ(provider->events[0].first, Kind::kCall);
+  EXPECT_EQ(provider->events[1].first, Kind::kResult);
+  EXPECT_TRUE(provider->events[1].second.GetProperty("mocked").Bool());
+  EXPECT_TRUE(provider->events[1].second.GetProperty("value").IsUndefined());
+  EXPECT_EQ(provider->events[2].first, Kind::kCall);
+  EXPECT_EQ(provider->events[3].first, Kind::kResult);
+  EXPECT_TRUE(provider->events[3].second.GetProperty("mocked").Bool());
+  EXPECT_TRUE(provider->events[3].second.GetProperty("value").IsNil());
 }
 
 TEST_F(HostScriptModuleInterceptorTest, MockWithoutRecordingObserver) {
@@ -897,15 +970,262 @@ TEST_F(HostScriptModuleInterceptorTest, MockCallbackReentersIndependently) {
   EXPECT_FALSE(invoked);
   delegate->Drain();
   EXPECT_TRUE(invoked);
-  ASSERT_EQ(provider->events.size(), 3u);
-  EXPECT_EQ(provider->events[1].second.GetProperty("method").StdString(),
-            "nested");
-  EXPECT_EQ(provider->events[2].first, Kind::kResult);
-  EXPECT_EQ(provider->events[2].second.GetProperty("invocationId"),
-            provider->events[1].second.GetProperty("invocationId"));
-  EXPECT_NE(provider->events[1].second.GetProperty("invocationId"),
+  ASSERT_EQ(provider->events.size(), 5u);
+  EXPECT_EQ(provider->events[0].first, Kind::kCall);
+  EXPECT_EQ(provider->events[0].second.GetProperty("method").StdString(),
+            "outer");
+  EXPECT_FALSE(provider->events[0].second.Contains("mocked"));
+  EXPECT_EQ(provider->events[1].first, Kind::kResult);
+  EXPECT_TRUE(provider->events[1].second.GetProperty("mocked").Bool());
+  EXPECT_EQ(provider->events[1].second.GetProperty("invocationId"),
             provider->events[0].second.GetProperty("invocationId"));
+  EXPECT_EQ(provider->events[2].first, Kind::kCallback);
+  EXPECT_TRUE(provider->events[2].second.GetProperty("mocked").Bool());
+  EXPECT_EQ(provider->events[2].second.GetProperty("invocationId"),
+            provider->events[0].second.GetProperty("invocationId"));
+  EXPECT_EQ(provider->events[3].first, Kind::kCall);
+  EXPECT_EQ(provider->events[3].second.GetProperty("method").StdString(),
+            "nested");
+  EXPECT_FALSE(provider->events[3].second.Contains("mocked"));
+  EXPECT_NE(provider->events[3].second.GetProperty("invocationId"),
+            provider->events[0].second.GetProperty("invocationId"));
+  EXPECT_EQ(provider->events[4].first, Kind::kResult);
+  EXPECT_FALSE(provider->events[4].second.Contains("mocked"));
+  EXPECT_EQ(provider->events[4].second.GetProperty("invocationId"),
+            provider->events[3].second.GetProperty("invocationId"));
   EXPECT_TRUE(delegate->functions.empty());
+}
+
+TEST_F(HostScriptModuleInterceptorTest,
+       MockResultPreservesPlainThenDataWhileNativeThenableStaysSkipped) {
+  auto inner = lepus::Value(lepus::Dictionary::Create());
+  inner.SetProperty("then", lepus::Value("later"));
+  auto payload = lepus::Value(lepus::Dictionary::Create());
+  payload.SetProperty("data", inner);
+  MockCall({}, payload);
+
+  // Even when page JS tampers with Object.prototype.then, mocked return values
+  // flow directly from the validated mock payload to jsb.result.
+  Evaluate("Object.prototype.then = 1;");
+  auto result = Call(nullptr, 0, "mockThen");
+  Evaluate("delete Object.prototype.then;");
+  ASSERT_TRUE(result.has_value());
+  ASSERT_TRUE(result->isObject());
+  auto data = result->getObject(rt).getProperty(rt, "data");
+  ASSERT_TRUE(data && data->isObject());
+  auto then_val = data->getObject(rt).getProperty(rt, "then");
+  ASSERT_TRUE(then_val && then_val->isString());
+  EXPECT_EQ(then_val->getString(rt).utf8(rt), "later");
+
+  const auto mock_results = provider->Events(Kind::kResult);
+  ASSERT_EQ(mock_results.size(), 1u);
+  EXPECT_TRUE(mock_results[0].GetProperty("mocked").Bool());
+  EXPECT_EQ(mock_results[0]
+                .GetProperty("value")
+                .GetProperty("data")
+                .GetProperty("then")
+                .StdString(),
+            "later");
+
+  // Real native calls returning a thenable/Promise are still skipped by
+  // SnapshotJSValue in jsb.result.
+  provider->dispatch = nullptr;
+  provider->events.clear();
+  auto native_then = lepus::Value(lepus::Dictionary::Create());
+  native_then.SetProperty("then", lepus::Value("native"));
+  native->result = native_then;
+  auto real_result = Call(nullptr, 0, "nativeThen");
+  ASSERT_TRUE(real_result.has_value());
+  EXPECT_EQ(native->calls, 1);
+  EXPECT_TRUE(provider->Events(Kind::kResult).empty());
+}
+
+TEST_F(HostScriptModuleInterceptorTest,
+       MockResultAndCallbackFailuresKeepMockAndSkipNative) {
+  MockWithOutputPatches(/*fail=*/true);
+  std::vector<double> values;
+  Value args[] = {Callback(values)};
+  auto result = Call(args, 1);
+  ASSERT_TRUE(result.has_value());
+  EXPECT_EQ(result->getNumber(), 7);
+  ASSERT_TRUE(observer->data->result);
+  EXPECT_EQ(observer->data->result->Number(), 7);
+  delegate->Drain();
+  EXPECT_EQ(values, (std::vector<double>{11}));
+  ASSERT_EQ(observer->data->callbacks.size(), 1u);
+  EXPECT_EQ(observer->data->callbacks[0].second.GetProperty(0).Number(), 11);
+  EXPECT_EQ(native->calls, 0);
+  EXPECT_TRUE(delegate->functions.empty());
+}
+
+TEST_F(HostScriptModuleInterceptorTest,
+       RealBridgeMockObservationRewritingAndAsyncCallbacks) {
+  class InlineTaskRunner final : public fml::TaskRunner {
+   public:
+    InlineTaskRunner() : fml::TaskRunner(nullptr) {}
+    void PostTask(base::closure closure) override { closure(); }
+  };
+
+  // Replace the stub Provider with a real HostScriptBridge on the BTS domain.
+  Interceptor::Detach(provider.get());
+
+  auto task_runner = fml::MakeRefCounted<InlineTaskRunner>();
+  HostScriptTestEnv bridge(task_runner);
+  ASSERT_NO_FATAL_FAILURE(
+      bridge.Install(Interceptor::Domain::kBTS, {}, task_runner));
+
+  // 1. Multi-handler jsb.call (observer + mocker with callbacks: undefined and
+  // nested "then" data), plus jsb.result observer -> rewriter -> trailing
+  // observer (skipped after proceed).
+  bridge.Script(R"(
+    globalThis.log = [];
+    interceptor.on('jsb.call', (e, c) => {
+      log.push(['call.obs', e.method, 'mocked' in e]);
+      // The mocker sees the patch; the mock discards method/args changes while
+      // keeping context for jsb.result and jsb.callback.
+      if (e.method === 'syncMock') {
+        return c.next({ method: 'alias', context: { trace: 'sync' } });
+      }
+      if (e.method === 'asyncMock') {
+        return c.next({ context: { trace: 'async' } });
+      }
+      return c.next();
+    });
+    interceptor.on('jsb.call', (e, c) => {
+      if (e.method === 'alias') {
+        return c.mock({
+          returnValue: { data: { then: 'later', n: 1 } },
+          callbacks: undefined,
+        });
+      }
+      if (e.method === 'asyncMock') {
+        return c.mock({
+          returnValue: undefined,
+          callbacks: [
+            { argumentIndex: 0, args: [11] },
+            Promise.resolve({ argumentIndex: 1, args: [22] }),
+          ],
+        });
+      }
+      if (e.method === 'invalidMock') {
+        return c.mock({ returnValue: 7, callbacks: null });
+      }
+      return c.next();
+    });
+    interceptor.on('jsb.result', (e, c) => {
+      log.push([
+        'result.obs1',
+        e.method,
+        e.mocked === true,
+        'mocked' in e,
+        e.value === undefined ? '__undefined__' : e.value,
+        e.context ? e.context.trace : null,
+      ]);
+      return c.next();
+    });
+    interceptor.on('jsb.result', (e, c) => {
+      if (e.method === 'syncMock' && e.mocked === true) {
+        return c.proceed({ value: { data: { then: 'patched', n: 2 } } });
+      }
+      return c.next();
+    });
+    interceptor.on('jsb.result', (e, c) => {
+      log.push(['result.obs2', e.method]);
+      return c.next();
+    });
+    interceptor.on('jsb.callback', (e, c) => {
+      log.push([
+        'cb.obs1',
+        e.method,
+        e.argumentIndex,
+        e.args[0],
+        e.mocked === true,
+        'mocked' in e,
+        e.context ? e.context.trace : null,
+      ]);
+      if (e.mocked === true) {
+        return Promise.resolve(c.next({ args: [e.args[0] * 10] }));
+      }
+      return c.next();
+    });
+    interceptor.on('jsb.callback', (e, c) => {
+      if (e.mocked === true) {
+        return c.proceed();
+      }
+      return c.next();
+    });
+    interceptor.on('jsb.callback', (e, c) => {
+      log.push(['cb.obs2', e.method, e.argumentIndex]);
+      return c.next();
+    });
+  )");
+
+  auto sync_res = Call(nullptr, 0, "syncMock");
+  ASSERT_TRUE(sync_res.has_value());
+  ASSERT_TRUE(sync_res->isObject());
+  auto sync_data = sync_res->getObject(rt).getProperty(rt, "data");
+  ASSERT_TRUE(sync_data && sync_data->isObject());
+  EXPECT_EQ(
+      sync_data->getObject(rt).getProperty(rt, "then")->getString(rt).utf8(rt),
+      "patched");
+  EXPECT_EQ(sync_data->getObject(rt).getProperty(rt, "n")->getNumber(), 2);
+  EXPECT_EQ(native->calls, 0);
+  ASSERT_TRUE(observer->data->result);
+  EXPECT_EQ(observer->data->result->GetProperty("data")
+                .GetProperty("then")
+                .StdString(),
+            "patched");
+
+  // 2. Mock with sync + async Promise callbacks and async jsb.callback chain.
+  observer->data = std::make_shared<Recorded>();
+  std::vector<double> cb_values;
+  Value cb_args[] = {Callback(cb_values), Callback(cb_values)};
+  auto async_res = Call(cb_args, 2, "asyncMock");
+  ASSERT_TRUE(async_res.has_value());
+  EXPECT_TRUE(async_res->isUndefined());
+  EXPECT_FALSE(observer->data->result.has_value());
+  // Promise settlement can enqueue another JS callback, and vice versa.
+  for (int round = 0; round < 32; ++round) {
+    ASSERT_NO_FATAL_FAILURE(bridge.DrainJobs());
+    if (delegate->pending.empty()) break;
+    delegate->Drain();
+  }
+  EXPECT_TRUE(delegate->pending.empty());
+  EXPECT_EQ(cb_values, (std::vector<double>{110, 220}));
+  ASSERT_EQ(observer->data->callbacks.size(), 2u);
+  EXPECT_EQ(observer->data->callbacks[0].second.GetProperty(0).Number(), 110);
+  EXPECT_EQ(observer->data->callbacks[1].second.GetProperty(0).Number(), 220);
+  EXPECT_EQ(native->calls, 0);
+  EXPECT_TRUE(delegate->functions.empty());
+
+  // 3. Invalid callbacks: null falls back to real Native without mocked flag.
+  std::vector<double> real_cb_values;
+  Value real_cb = Callback(real_cb_values);
+  auto fallback_res = Call(&real_cb, 1, "invalidMock");
+  ASSERT_TRUE(fallback_res.has_value());
+  EXPECT_EQ(fallback_res->getNumber(), 42);
+  EXPECT_EQ(native->calls, 1);
+  Deliver(native->saved_callbacks.at(0), 5);
+  EXPECT_EQ(real_cb_values, (std::vector<double>{5}));
+  EXPECT_TRUE(delegate->functions.empty());
+
+  EXPECT_EQ(
+      bridge.EvalString("JSON.stringify(log)"),
+      "["
+      "[\"call.obs\",\"syncMock\",false],"
+      "[\"result.obs1\",\"syncMock\",true,true,"
+      "{\"data\":{\"then\":\"later\",\"n\":1}},\"sync\"],"
+      "[\"call.obs\",\"asyncMock\",false],"
+      "[\"result.obs1\",\"asyncMock\",true,true,\"__undefined__\",\"async\"],"
+      "[\"result.obs2\",\"asyncMock\"],"
+      "[\"cb.obs1\",\"asyncMock\",0,11,true,true,\"async\"],"
+      "[\"cb.obs1\",\"asyncMock\",1,22,true,true,\"async\"],"
+      "[\"call.obs\",\"invalidMock\",false],"
+      "[\"result.obs1\",\"invalidMock\",false,false,42,null],"
+      "[\"result.obs2\",\"invalidMock\"],"
+      "[\"cb.obs1\",\"invalidMock\",0,5,false,false,null],"
+      "[\"cb.obs2\",\"invalidMock\",0]"
+      "]");
 }
 
 // Callbacks.
@@ -923,6 +1243,8 @@ TEST_F(HostScriptModuleInterceptorTest, CallbackRewriteBeforeJSAndRecording) {
   EXPECT_EQ(values, (std::vector<double>{88}));
   ASSERT_EQ(observer->data->callbacks.size(), 1u);
   EXPECT_EQ(observer->data->callbacks[0].second.GetProperty(0).Number(), 88);
+  ASSERT_EQ(provider->Events(Kind::kCallback).size(), 1u);
+  EXPECT_FALSE(provider->Events(Kind::kCallback)[0].Contains("mocked"));
   EXPECT_EQ(events.back(), "legacy.callback");
 }
 
