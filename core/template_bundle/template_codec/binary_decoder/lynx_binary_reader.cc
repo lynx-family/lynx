@@ -339,6 +339,18 @@ bool LynxBinaryReader::DecodeCustomSectionsByRoute(
       case CustomSectionEncodingType::STRING:
       case CustomSectionEncodingType::CSS:
         ERROR_UNLESS(DecodeValue(&content, false));
+        if (encoding_type == CustomSectionEncodingType::CSS &&
+            ShouldPreDecodeCustomSectionStyleSheet() && !skip_css_decode_) {
+          auto fragment = DecodeCustomSectionStyleSheet(
+              content, compile_options_, enable_css_inline_variables_,
+              enable_pre_process_attributes_);
+          if (fragment) {
+            tb.AddCustomSectionStyleSheet(key, std::move(fragment),
+                                          enable_css_inline_variables_);
+          } else {
+            LOGW("Predecode custom section stylesheet failed, key: " << key);
+          }
+        }
         break;
       case CustomSectionEncodingType::JS_BYTECODE:
         ERROR_UNLESS(is_lepusng_binary_);

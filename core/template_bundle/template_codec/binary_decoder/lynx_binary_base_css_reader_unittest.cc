@@ -6,14 +6,18 @@
 
 #include <memory>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <utility>
 #include <vector>
 
 #include "core/base/json/json_util.h"
 #include "core/renderer/css/css_variable_handler.h"
+#include "core/renderer/dom/style_resolver.h"
 #include "core/renderer/dom/vdom/radon/radon_node.h"
+#include "core/renderer/tasm/testing/mock_attribute_holder.h"
 #include "core/runtime/lepus/binary_input_stream.h"
+#include "core/runtime/lepus/bindings/style/shared_css_fragment_wrapper.h"
 #include "core/runtime/lepus/vm_context.h"
 #include "core/template_bundle/template_codec/binary_decoder/template_binary_reader.h"
 #include "core/template_bundle/template_codec/binary_encoder/csr_element_binary_writer.h"
@@ -95,6 +99,157 @@ TEST_P(NestedTouchPseudoDecodeTest, MarksTouchPseudoFromNotSelector) {
 
 INSTANTIATE_TEST_SUITE_P(CSSSelectorAndCSSRule, NestedTouchPseudoDecodeTest,
                          ::testing::Bool());
+
+constexpr char kCustomSectionTemplate[] = R"json({
+  "compilerOptions": {
+    "enableFiberArch": true,
+    "targetSdkVersion": "4.0",
+    "bundleModuleMode": "ReturnByFunction",
+    "useLepusNG": true
+  },
+  "sourceContent": {
+    "dsl": "tt",
+    "appType": "card",
+    "config": {"enableCSSRule": true, "enableCSSInlineVariables": true}
+  },
+  "css": {"cssMap": {"0": []}, "cssSource": {"0": "index.css"}},
+  "lepusCode": {"root": ""},
+  "manifest": {},
+  "customSections": {
+    "theme": {"encoding": "CSS", "content": {"ruleList": [
+      {"type": "StyleRule",
+       "selectorText": {"value": "text", "loc": {"line": 1, "column": 1}},
+       "style": [{"name": "opacity", "value": "0.5",
+                  "keyLoc": {"line": 1, "column": 8},
+                  "valLoc": {"line": 1, "column": 17}}],
+       "variables": {}},
+      {"type": "FontFaceRule", "style": [
+        {"name": "font-family", "value": "ThemeFont",
+         "keyLoc": {"line": 2, "column": 14},
+         "valLoc": {"line": 2, "column": 27}},
+        {"name": "src", "value": "url(theme.woff2)",
+         "keyLoc": {"line": 2, "column": 38},
+         "valLoc": {"line": 2, "column": 43}}
+      ]}
+    ]}},
+    "light": {"encoding": "CSS", "content": {"ruleList": []}},
+    "dark": {"encoding": "CSS", "content": {"ruleList": []}},
+    "compact": {"encoding": "CSS", "content": {"ruleList": []}},
+    "large": {"encoding": "CSS", "content": {"ruleList": []}},
+    "label": {"content": "example"}
+  }
+})json";
+
+TEST(CustomSectionStyleSheetTest, OnlyGreedyDecodeCachesMatchingCSS) {
+  auto encoded = encode(kCustomSectionTemplate);
+  ASSERT_EQ(encoded.status, 0) << encoded.error_msg;
+  LynxTemplateBundle greedy;
+  ASSERT_EQ(greedy.FromBinaryGreedy(encoded.buffer, ""), "");
+  ASSERT_NE(greedy.GetCSSStyleManager(), nullptr);
+  auto* intrinsic = greedy.GetCSSStyleManager()->GetSharedCSSFragmentById(0);
+  ASSERT_NE(intrinsic, nullptr);
+  EXPECT_TRUE(intrinsic->enable_css_rule());
+  EXPECT_TRUE(greedy.GetCustomSection("theme").IsByteArray());
+  for (const char* key : {"theme", "light", "dark", "compact", "large"}) {
+    auto sheet = greedy.GetCustomSectionStyleSheet(key, true);
+    ASSERT_NE(sheet, nullptr) << key;
+    EXPECT_TRUE(sheet->enable_css_rule()) << key;
+  }
+  EXPECT_EQ(greedy.GetCustomSectionStyleSheet("theme", false), nullptr);
+  EXPECT_EQ(greedy.GetCustomSectionStyleSheet("label", true), nullptr);
+  EXPECT_EQ(greedy.GetCustomSectionStyleSheet("missing", true), nullptr);
+
+  LynxTemplateBundle skipped;
+  ASSERT_EQ(skipped.FromBinaryGreedy(encoded.buffer, "", true), "");
+  EXPECT_TRUE(skipped.GetCustomSection("theme").IsByteArray());
+  EXPECT_EQ(skipped.GetCustomSectionStyleSheet("theme", true), nullptr);
+
+  LynxTemplateBundle lazy;
+  ASSERT_EQ(lazy.FromBinary(std::move(encoded.buffer), true, ""), "");
+  EXPECT_TRUE(lazy.GetCustomSection("theme").IsByteArray());
+  EXPECT_EQ(lazy.GetCustomSectionStyleSheet("theme", true), nullptr);
+}
+
+TEST(CustomSectionStyleSheetTest, RejectsNonBinaryAndEmptySections) {
+  const CompileOptions options;
+  for (const auto& content :
+       {lepus::Value("text"), lepus::Value(lepus::ByteArray::Create())}) {
+    EXPECT_EQ(LynxBinaryBaseCSSReader::DecodeCustomSectionStyleSheet(
+                  content, options, /*enable_inline_variables=*/false,
+                  /*enable_pre_process_attributes=*/false),
+              nullptr);
+  }
+}
+
+TEST(CustomSectionStyleSheetTest, ReplacingSheetDoesNotChangeBundleCopy) {
+  LynxTemplateBundle bundle;
+  auto original = std::make_shared<SharedCSSFragment>();
+  bundle.AddCustomSectionStyleSheet("theme", original, true);
+  LynxTemplateBundle copy = bundle;
+
+  auto replacement = std::make_shared<SharedCSSFragment>();
+  bundle.AddCustomSectionStyleSheet("theme", replacement, false);
+  EXPECT_EQ(bundle.GetCustomSectionStyleSheet("theme", false), replacement);
+  EXPECT_EQ(bundle.GetCustomSectionStyleSheet("theme", true), nullptr);
+  EXPECT_EQ(copy.GetCustomSectionStyleSheet("theme", true), original);
+  EXPECT_EQ(copy.GetCustomSectionStyleSheet("theme", false), nullptr);
+}
+
+TEST(CustomSectionStyleSheetTest, AdoptedFontStateBelongsToTheHandle) {
+  auto encoded = encode(kCustomSectionTemplate);
+  ASSERT_EQ(encoded.status, 0) << encoded.error_msg;
+  fml::RefPtr<SharedCSSFragmentWrapper> first;
+  fml::RefPtr<SharedCSSFragmentWrapper> second;
+  {
+    LynxTemplateBundle bundle;
+    ASSERT_EQ(bundle.FromBinaryGreedy(std::move(encoded.buffer), ""), "");
+    auto options = bundle.GetCompileOptions();
+    options.enable_css_rule_ = bundle.GetPageConfig()->GetEnableCSSRule();
+    auto fallback = LynxBinaryBaseCSSReader::DecodeCustomSectionStyleSheet(
+        bundle.GetCustomSection("theme"), options,
+        /*enable_inline_variables=*/false,
+        /*enable_pre_process_attributes=*/false);
+    ASSERT_TRUE(fallback);
+    const auto& fallback_fonts = fallback->GetFontFaceRuleMap();
+    ASSERT_EQ(fallback_fonts.count("ThemeFont"), 1u);
+    ASSERT_EQ(fallback_fonts.at("ThemeFont").size(), 1u);
+
+    LynxTemplateBundle copy = bundle;
+    first = fml::MakeRefCounted<SharedCSSFragmentWrapper>(
+        bundle.GetCustomSectionStyleSheet("theme", true));
+    second = fml::MakeRefCounted<SharedCSSFragmentWrapper>(
+        copy.GetCustomSectionStyleSheet("theme", true));
+    ASSERT_TRUE(first->fragment_);
+    const auto& cached_fonts = first->fragment_->GetFontFaceRuleMap();
+    ASSERT_EQ(cached_fonts.count("ThemeFont"), 1u);
+    ASSERT_EQ(cached_fonts.at("ThemeFont").size(), 1u);
+    EXPECT_EQ(*cached_fonts.at("ThemeFont").front(),
+              *fallback_fonts.at("ThemeFont").front());
+  }
+
+  // The handles keep the rules alive after both bundles have been released.
+  ASSERT_TRUE(first->fragment_);
+  ASSERT_EQ(first->fragment_, second->fragment_);
+  MockAttributeHolder text("text");
+  auto matched = StyleResolver::GetCSSMatchedRule(&text, first->fragment_.get(),
+                                                  nullptr, nullptr);
+  ASSERT_EQ(matched.size(), 1u);
+  const auto& styles = matched[0].Data()->Rule()->Token()->GetAttributes();
+  auto opacity = styles.find(kPropertyIDOpacity);
+  ASSERT_NE(opacity, styles.end());
+  EXPECT_EQ(opacity->second.AsNumber(), 0.5);
+
+  ASSERT_EQ(first->fragment_->GetFontFaceRuleMap().count("ThemeFont"), 1u);
+  auto same_handle = first;
+  std::thread resolve([&] { first->MarkFontFacesResolved(true); });
+  EXPECT_FALSE(second->HasFontFacesResolved());
+  same_handle->MarkFontFacesResolved(true);
+  resolve.join();
+  EXPECT_TRUE(first->HasFontFacesResolved());
+  EXPECT_FALSE(second->HasFontFacesResolved());
+  first->MarkFontFacesResolved(false);
+  EXPECT_FALSE(same_handle->HasFontFacesResolved());
+}
 
 class LazyElementTemplateTestReader : public TemplateBinaryReader {
  public:
