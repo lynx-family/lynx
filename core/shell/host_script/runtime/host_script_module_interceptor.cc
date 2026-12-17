@@ -57,6 +57,7 @@ BASE_STATIC_STRING_DECL(kArgumentIndex, "argumentIndex");
 BASE_STATIC_STRING_DECL(kReturnValue, "returnValue");
 BASE_STATIC_STRING_DECL(kCallbacks, "callbacks");
 BASE_STATIC_STRING_DECL(kMissingModule, "missingModule");
+BASE_STATIC_STRING_DECL(kMocked, "mocked");
 BASE_STATIC_STRING_DECL(kMethods, "methods");
 
 constexpr std::initializer_list<Kind> kStages = {Kind::kCall, Kind::kResult,
@@ -175,11 +176,12 @@ class HostScriptModuleInterceptor::Call final : public ModuleCallContext {
     event.SetProperty(kViewId, lepus::Value(std::to_string(view_)));
     event.SetProperty(kInvocationId, lepus::Value(std::to_string(id_)));
     if (mock_only_) event.SetProperty(kMissingModule, lepus::Value(true));
+    if (mocked_) event.SetProperty(kMocked, lepus::Value(true));
     if (!context.IsUndefined()) event.SetProperty(kContext, context);
     return event;
   }
 
-  // A mock is final for the whole invocation, including its callbacks.
+  // Marks invocations answered by a mock in jsb.call.
   bool mocked() const { return mocked_; }
   bool mock_only() const { return mock_only_; }
   void SetMock(lepus::Value mock) {
@@ -418,7 +420,7 @@ bool HostScriptModuleInterceptor::AfterInvokeMethod(Runtime* runtime,
                                                     ModuleCallContext* context,
                                                     Value& result) {
   auto* call = GetCall(context);
-  if (!call || call->mocked()) return false;
+  if (!call) return false;
   auto handler = call->Provider(Kind::kResult);
   if (!handler) return false;
   auto& rt = *runtime;
@@ -453,7 +455,7 @@ void HostScriptModuleInterceptor::OnInvokeMethodEnd(
 void HostScriptModuleInterceptor::WillInvokeCallback(
     ModuleCallback& callback, std::unique_ptr<pub::Value>& args) {
   auto* call = GetCall(callback.call_context().get());
-  if (!call || call->mocked()) return;
+  if (!call) return;
   auto handler = call->Provider(Kind::kCallback);
   if (!handler || !args->IsArray() || !CanSnapshot(*args)) return;
   auto event = call->Event();

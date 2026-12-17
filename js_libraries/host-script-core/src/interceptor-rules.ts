@@ -338,12 +338,15 @@ export function createInterceptorValidator(
       if (keys[i] !== 'returnValue' && keys[i] !== 'callbacks') return null;
     }
     const cleaned: Record<string, unknown> = {};
-    if (intrinsics.HasOwn(mock, 'returnValue')) {
+    if (
+      mock.returnValue !== undefined &&
+      intrinsics.HasOwn(mock, 'returnValue')
+    ) {
       cleaned.returnValue = mock.returnValue;
     }
     const asyncItems: T[] = [];
     const seen = new intrinsics.Set<number>();
-    if (intrinsics.HasOwn(mock, 'callbacks')) {
+    if (mock.callbacks !== undefined && intrinsics.HasOwn(mock, 'callbacks')) {
       const cbs = mock.callbacks;
       if (!intrinsics.ArrayIsArray(cbs)) return null;
       const immediate: unknown[] = [];

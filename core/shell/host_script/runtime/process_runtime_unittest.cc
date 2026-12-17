@@ -1175,6 +1175,88 @@ TEST_F(ProcessRuntimeTest, ProviderGenerationAdvancesAcrossToolReplacement) {
   EXPECT_NE(gen1, gen2);
 }
 
+TEST_F(ProcessRuntimeTest,
+       OnHandlersObserveMockedSettlementsAndUndefinedCallbacksOption) {
+  InitializeWithInterceptor();
+  RegisterView(601, "https://example.com/v601");
+  Interceptor::RegisterView(601);
+  Interceptor::UpdateViewUrl(601, "https://example.com/v601");
+  ASSERT_TRUE(Load(
+                  R"(
+    globalThis.records = [];
+    interceptor.on('jsb.call', (event, chain) => {
+      records.push(['call', event.invocationId, event.method].join(':'));
+      return chain.next();
+    });
+    interceptor.on('jsb.result', (event, chain) => {
+      records.push(['result', event.invocationId, event.value.code,
+                    Boolean(event.mocked)].join(':'));
+      return chain.next();
+    });
+    interceptor.on('jsb.callback', (event, chain) => {
+      records.push(['callback', event.invocationId, event.argumentIndex,
+                    event.args[0].ok, Boolean(event.mocked)].join(':'));
+      return chain.next();
+    });
+    interceptor.on('jsb.call', (event, chain) => {
+      const callbacks = event.callbackIndices.length > 0
+        ? [{argumentIndex: event.callbackIndices[0], args: [{ok: true}]}]
+        : undefined;
+      return chain.mock({returnValue: {code: 0}, callbacks});
+    });
+  )",
+                  Domain::kBTS)
+                  .success);
+
+  OnRunner(runners_.bts, [&] {
+    auto provider =
+        Interceptor::Current({InterceptKind::kCall, InterceptKind::kResult,
+                              InterceptKind::kCallback},
+                             Domain::kBTS);
+    ASSERT_NE(provider, nullptr);
+
+    lepus::Value call_event(lepus::Dictionary::Create());
+    call_event.SetProperty("viewId", lepus::Value("601"));
+    call_event.SetProperty("invocationId", lepus::Value("9"));
+    call_event.SetProperty("module", lepus::Value("bridge"));
+    call_event.SetProperty("method", lepus::Value("syncGet"));
+    call_event.SetProperty("args", lepus::Value(lepus::CArray::Create()));
+    call_event.SetProperty("callbackIndices",
+                           lepus::Value(lepus::CArray::Create()));
+    call_event.SetProperty("opaqueIndices",
+                           lepus::Value(lepus::CArray::Create()));
+    auto decision = provider->Dispatch(InterceptKind::kCall, call_event);
+    EXPECT_FALSE(decision.failed);
+    ASSERT_TRUE(decision.mock.IsTable());
+    EXPECT_FALSE(decision.mock.Contains("callbacks"));
+
+    lepus::Value result_event(lepus::Dictionary::Create());
+    result_event.SetProperty("viewId", lepus::Value("601"));
+    result_event.SetProperty("invocationId", lepus::Value("9"));
+    result_event.SetProperty("mocked", lepus::Value(true));
+    result_event.SetProperty("value", decision.mock.GetProperty("returnValue"));
+    EXPECT_FALSE(
+        provider->Dispatch(InterceptKind::kResult, result_event).failed);
+
+    lepus::Value cb_event(lepus::Dictionary::Create());
+    cb_event.SetProperty("viewId", lepus::Value("601"));
+    cb_event.SetProperty("invocationId", lepus::Value("9"));
+    cb_event.SetProperty("mocked", lepus::Value(true));
+    cb_event.SetProperty("argumentIndex", lepus::Value(0));
+    auto cb_args = lepus::CArray::Create();
+    lepus::Value ok_obj(lepus::Dictionary::Create());
+    ok_obj.SetProperty("ok", lepus::Value(true));
+    cb_args->push_back(ok_obj);
+    cb_event.SetProperty("args", lepus::Value(cb_args));
+    EXPECT_FALSE(provider->Dispatch(InterceptKind::kCallback, cb_event).failed);
+  });
+
+  EXPECT_EQ(Value(Domain::kBTS, "records.join('|')"),
+            R"("call:9:syncGet|result:9:0:true|callback:9:0:true:true")");
+  Interceptor::ClearViewUrl(601);
+  Interceptor::DestroyView(601);
+}
+
 }  // namespace
 }  // namespace shell
 }  // namespace lynx

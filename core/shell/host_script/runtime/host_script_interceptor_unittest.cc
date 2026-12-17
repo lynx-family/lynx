@@ -1555,6 +1555,48 @@ TEST_F(HostScriptInterceptorEnvTest, PlatformChannelQueryDispatchAndEvent) {
   registry.SetUIRunner(nullptr);
 }
 
+TEST_F(HostScriptInterceptorTest, MockCallIgnoresUndefinedOptionalFields) {
+  Install(Interceptor::Domain::kBTS);
+  lepus::Value event(lepus::Dictionary::Create());
+  auto indices = lepus::CArray::Create();
+  indices->push_back(lepus::Value(0));
+  event.SetProperty("callbackIndices", lepus::Value(indices));
+
+  Script(R"(
+    globalThis.payload = {returnValue: 1, callbacks: undefined};
+    interceptor.on('jsb.call', (e, c) => c.mock(payload));
+  )");
+  auto with_return = provider_->Dispatch(InterceptKind::kCall, event);
+  ASSERT_FALSE(with_return.failed);
+  ASSERT_TRUE(with_return.mock.IsTable());
+  EXPECT_EQ(with_return.mock.GetProperty("returnValue").Number(), 1);
+  EXPECT_FALSE(with_return.mock.Contains("callbacks"));
+  EXPECT_FALSE(with_return.pending);
+
+  Script("payload = {returnValue: undefined, callbacks: undefined};");
+  auto both_undef = provider_->Dispatch(InterceptKind::kCall, event);
+  ASSERT_FALSE(both_undef.failed);
+  ASSERT_TRUE(both_undef.mock.IsTable());
+  EXPECT_EQ(both_undef.mock.GetLength(), 0);
+
+  Script(
+      "payload = {returnValue: undefined, callbacks: [{argumentIndex: 0, "
+      "args: [42]}]};");
+  auto undef_return_with_cb = provider_->Dispatch(InterceptKind::kCall, event);
+  ASSERT_FALSE(undef_return_with_cb.failed);
+  ASSERT_TRUE(undef_return_with_cb.mock.IsTable());
+  EXPECT_FALSE(undef_return_with_cb.mock.Contains("returnValue"));
+  EXPECT_EQ(undef_return_with_cb.mock.GetProperty("callbacks").GetLength(), 1);
+
+  for (const char* invalid : {"{returnValue: 1, callbacks: null}",
+                              "{returnValue: 1, unknown: undefined}"}) {
+    Script(("payload = " + std::string(invalid)).c_str());
+    auto rejected = provider_->Dispatch(InterceptKind::kCall, event);
+    EXPECT_TRUE(rejected.failed) << invalid;
+    EXPECT_FALSE(rejected.mock.IsTable()) << invalid;
+  }
+}
+
 }  // namespace
 }  // namespace shell
 }  // namespace lynx
