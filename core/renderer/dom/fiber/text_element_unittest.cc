@@ -1183,6 +1183,78 @@ TEST_P(TextElementTest, TestResolveStyleValue) {
   EXPECT_EQ(text->computed_css_style()->GetTextAttributes()->color, 4278190080);
 }
 
+TEST_P(TextElementTest, EmbeddedTextEffectsReachParagraphAndInlineStyles) {
+  auto config = std::make_shared<PageConfig>();
+  config->SetEnableFiberArch(true);
+  manager->SetConfig(config);
+  manager->page_options_.SetEmbeddedMode(static_cast<EmbeddedMode>(5));
+  auto page = manager->CreateFiberPage("page", 11);
+  auto text = manager->CreateFiberText("text");
+  auto child = manager->CreateFiberText("text");
+  auto raw = manager->CreateFiberRawText();
+  raw->SetText(lepus::Value("text"));
+  page->InsertNode(text);
+  text->InsertNode(child);
+  child->InsertNode(raw);
+
+  text->SetRawInlineStyles(base::String("text-stroke:2px red;"));
+  child->SetRawInlineStyles(base::String("text-shadow:1px 2px 3px blue;"));
+  page->FlushActionsAsRoot();
+
+  ASSERT_TRUE(text->property_bits_.Has(kPropertyIDTextStrokeWidth));
+  ASSERT_TRUE(text->property_bits_.Has(kPropertyIDTextStrokeColor));
+  ASSERT_TRUE(child->property_bits_.Has(kPropertyIDTextShadow));
+  const auto& attrs = text->computed_css_style()->GetTextAttributes();
+  ASSERT_TRUE(attrs);
+  EXPECT_GT(attrs->text_stroke_width, 0.f);
+  EXPECT_EQ(attrs->TextStrokeColor(), 0xffff0000u);
+  const auto& child_attrs = child->computed_css_style()->GetTextAttributes();
+  ASSERT_TRUE(child_attrs);
+  const auto shadow = child_attrs->FirstTextShadow();
+  EXPECT_EQ(shadow.color, 0xff0000ffu);
+  EXPECT_GT(shadow.blur, 0.f);
+}
+
+TEST_P(TextElementTest, EmbeddedTextEffectsUpdateWithNewStyling) {
+  auto config = std::make_shared<PageConfig>();
+  config->SetEnableFiberArch(true);
+  manager->SetConfig(config);
+  manager->enable_new_styling_pipeline_ = true;
+  manager->page_options_.SetEmbeddedMode(static_cast<EmbeddedMode>(29));
+  auto page = manager->CreateFiberPage("page", 11);
+  auto text = manager->CreateFiberText("text");
+  auto raw = manager->CreateFiberRawText();
+  raw->SetText(lepus::Value("text"));
+  page->InsertNode(text);
+  text->InsertNode(raw);
+
+  text->SetRawInlineStyles(base::String(
+      "text-stroke-width:2px;text-stroke-color:red;text-shadow:2px 1px blue;"));
+  page->FlushActionsAsRoot();
+  ASSERT_TRUE(text->property_bits_.Has(kPropertyIDTextStrokeWidth));
+  ASSERT_TRUE(text->property_bits_.Has(kPropertyIDTextStrokeColor));
+  ASSERT_TRUE(text->property_bits_.Has(kPropertyIDTextShadow));
+  const auto& initial = text->computed_css_style()->GetTextAttributes();
+  ASSERT_TRUE(initial);
+  EXPECT_EQ(initial->TextStrokeColor(), 0xffff0000u);
+  EXPECT_EQ(initial->FirstTextShadow().color, 0xff0000ffu);
+
+  text->RemoveAllInlineStyles();
+  text->SetRawInlineStyles(base::String("text-stroke:2px blue;"));
+  page->FlushActionsAsRoot();
+  const auto& updated = text->computed_css_style()->GetTextAttributes();
+  ASSERT_TRUE(updated);
+  EXPECT_GT(updated->text_stroke_width, 0.f);
+  EXPECT_EQ(updated->TextStrokeColor(), 0xff0000ffu);
+  EXPECT_EQ(updated->FirstTextShadow().color, 0u);
+
+  text->RemoveAllInlineStyles();
+  text->SetRawInlineStyles(base::String(""));
+  page->FlushActionsAsRoot();
+  const auto& cleared = text->computed_css_style()->GetTextAttributes();
+  EXPECT_TRUE(!cleared || cleared->text_stroke_width == 0);
+}
+
 TEST_P(TextElementTest, WordBreakReachesTextMeasurerUnderLayoutInElement) {
   auto config = std::make_shared<PageConfig>();
   config->SetEnableFiberArch(true);

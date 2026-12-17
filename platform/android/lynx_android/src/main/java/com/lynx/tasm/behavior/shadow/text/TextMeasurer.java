@@ -13,6 +13,7 @@ import static com.lynx.tasm.behavior.StyleConstants.TEXT_DECORATION_LINETHROUGH;
 import static com.lynx.tasm.behavior.StyleConstants.TEXT_DECORATION_UNDERLINE;
 import static java.util.Arrays.asList;
 
+import android.graphics.Color;
 import android.graphics.Typeface;
 import android.os.Build;
 import android.text.BoringLayout;
@@ -36,6 +37,7 @@ import com.lynx.tasm.behavior.event.EventTarget;
 import com.lynx.tasm.behavior.shadow.MeasureMode;
 import com.lynx.tasm.behavior.shadow.MeasureUtils;
 import com.lynx.tasm.behavior.shadow.ShadowStyle;
+import com.lynx.tasm.behavior.ui.ShadowData;
 import com.lynx.tasm.behavior.ui.background.BackgroundLinearGradientLayer;
 import com.lynx.tasm.behavior.ui.background.BackgroundRadialGradientLayer;
 import com.lynx.tasm.behavior.ui.image.InlineImageSpan;
@@ -70,6 +72,7 @@ public class TextMeasurer {
   private final static int kTextPropFontFamily = 9;
   private final static int kTextPropFontVariationSettings = 25;
   private final static int kTextPropFontFeatureSettings = 29;
+  private final static int kTextPropTextStroke = 30;
   private final static int kTextPropLineHeight = 10;
   private final static int kTextPropLetterSpacing = 11;
   private final static int kTextPropLineSpacing = 12;
@@ -117,6 +120,8 @@ public class TextMeasurer {
   public void dispatchLayoutBefore(int sign, ReadableCompactArrayBuffer valueArray) {
     boolean mHasImageSpan = false;
     boolean hasFontVariations = false;
+    boolean needDrawStroke = false;
+    boolean hasStrokeOverride = false;
     List<BaseTextShadowNode.SetSpanOperation> ops = new ArrayList<>();
     SpannableStringBuilder spannableString = new SpannableStringBuilder();
 
@@ -153,6 +158,7 @@ public class TextMeasurer {
           start = iterator.next().getInt();
           isParagraph = false;
           shadowStyle = null;
+          hasStrokeOverride = false;
           break;
         case kPropInlineEndWithFont:
         case kPropInlineEnd:
@@ -165,8 +171,8 @@ public class TextMeasurer {
             buildImageStyledSpan(start, end, ops, inlineImageProps, textAttributes, shadowStyle,
                 baselineShiftCalculatorSpans);
           } else {
-            buildStyledSpanIfNeeded(
-                start, end, ops, textAttributes, getTypefaceListener(sign), operation);
+            buildStyledSpanIfNeeded(start, end, ops, textAttributes, getTypefaceListener(sign),
+                operation, hasStrokeOverride);
           }
           if (inlineEventTargetSign >= 0) {
             Map<String, EventsListener> events = new HashMap<>();
@@ -193,8 +199,8 @@ public class TextMeasurer {
           String decodedText = text;
           spannableString.append(decodedText);
 
-          buildStyledSpanIfNeeded(
-              0, decodedText.length(), ops, textAttributes, getTypefaceListener(sign), operation);
+          buildStyledSpanIfNeeded(0, decodedText.length(), ops, textAttributes,
+              getTypefaceListener(sign), operation, needDrawStroke);
           break;
         case kTextPropFontSize:
           textAttributes = ensureTextAttributes(textAttributes);
@@ -571,6 +577,23 @@ public class TextMeasurer {
           inlineEventTargetSign = iterator.next().getInt();
           break;
 
+        case kTextPropTextShadow: {
+          textAttributes = ensureTextAttributes(textAttributes);
+          ShadowData shadow = textAttributes.getTextShadow();
+          shadow.offsetX = (float) iterator.next().getDouble();
+          shadow.offsetY = (float) iterator.next().getDouble();
+          shadow.blurRadius = (float) iterator.next().getDouble();
+          shadow.color = iterator.next().getInt();
+          break;
+        }
+        case kTextPropTextStroke:
+          textAttributes = ensureTextAttributes(textAttributes);
+          textAttributes.mTextStrokeWidth = (float) iterator.next().getDouble();
+          textAttributes.mTextStrokeColor = iterator.next().getInt();
+          hasStrokeOverride = true;
+          needDrawStroke |= textAttributes.mTextStrokeWidth > 0
+              && Color.alpha(textAttributes.mTextStrokeColor) != 0;
+          break;
         case kTextPropTextDecoration:
           // type, style,color
           int textDecorationLine = iterator.next().getInt();
@@ -637,7 +660,7 @@ public class TextMeasurer {
     textAttributes.setHasImageSpan(mHasImageSpan);
     textAttributes.setHasInlineViewSpan(!inlineViewMap.isEmpty());
     AttributedTextBundle attributedTextBundle =
-        new AttributedTextBundle(spannableString, textAttributes, truncationStart);
+        new AttributedTextBundle(spannableString, textAttributes, truncationStart, needDrawStroke);
     if (!inlineViewMap.isEmpty()) {
       attributedTextBundle.setInlineViewMap(inlineViewMap);
     }
@@ -762,6 +785,7 @@ public class TextMeasurer {
     TextUpdateBundle bundle =
         new TextUpdateBundle(textLayout, attributes.hasImageSpan(), null, false);
     bundle.setTextTranslateOffset(renderer.getTextTranslateOffset());
+    bundle.setNeedDrawStroke(text.mNeedDrawStroke);
     bundle.setOriginText(body);
     bundle.setLayoutEventParams(
         attributes.getTextOverflow(), lineCount, omitted, body.length(), textLayoutWidth, true);
@@ -858,7 +882,7 @@ public class TextMeasurer {
 
   private void buildStyledSpanIfNeeded(int start, int end,
       List<BaseTextShadowNode.SetSpanOperation> ops, TextAttributes attributes,
-      TextMeasurer.TypefaceListener typefaceListener, int operation) {
+      TextMeasurer.TypefaceListener typefaceListener, int operation, boolean hasStroke) {
     if (attributes == null) {
       return;
     }
@@ -900,6 +924,18 @@ public class TextMeasurer {
           start, end, new LynxTextGradientSpan(attributes.mTextGradient)));
     }
 
+    // Operations are applied in reverse order. Apply the shadow after the
+    // foreground span so it can skip the second (stroke) pass.
+    if (attributes.mTextShadow != null) {
+      ops.add(new BaseTextShadowNode.SetSpanOperation(
+          start, end, new ShadowStyleSpan(attributes.mTextShadow, true)));
+    }
+    // The stroke pass redraws the whole layout. A transparent paragraph
+    // stroke keeps siblings of a stroked inline run from being painted twice.
+    if (hasStroke || (operation != kPropTextString && attributes.mFontColor != null)) {
+      ops.add(new BaseTextShadowNode.SetSpanOperation(
+          start, end, new ForegroundColorSpan(attributes, hasStroke)));
+    }
     if (operation == kPropTextString) {
       return;
     }
@@ -908,11 +944,6 @@ public class TextMeasurer {
 
     ops.add(new BaseTextShadowNode.SetSpanOperation(
         start, end, new AbsoluteSizeSpan(Math.round(attributes.mFontSize))));
-
-    if (attributes.mFontColor != null) {
-      ops.add(new BaseTextShadowNode.SetSpanOperation(
-          start, end, new ForegroundColorSpan(attributes.mFontColor)));
-    }
 
     // Ops are installed in reverse order; apply axes after the typeface spans.
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
