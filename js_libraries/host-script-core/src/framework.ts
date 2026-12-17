@@ -540,15 +540,18 @@ export function bootstrapFramework(
             deliveredIndices: parsed.seen,
           });
         }
-        return {
-          type: 'outcome',
-          outcome: {
-            status: DispatchStatus.Mock,
-            payload: parsed.cleaned,
-            asyncId,
-            handlerId: entry.id,
-          },
+        const outcome: DispatchOutcome = {
+          status: DispatchStatus.Mock,
+          payload: parsed.cleaned,
+          asyncId,
+          handlerId: entry.id,
         };
+        // Keep invocation context from earlier chain.next({ context }) while
+        // discarding method/args request changes.
+        if (intrinsics.HasOwn(mergedPatch, 'context')) {
+          outcome.patch = { context: mergedPatch.context };
+        }
+        return { type: 'outcome', outcome };
       }
       if (kind === InterceptKind.ResourceFetch) {
         if (!validator.validResourceMock(payload)) {
