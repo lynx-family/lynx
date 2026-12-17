@@ -66,6 +66,7 @@ class InspectorJavaScriptDebuggerImpl : public JavaScriptDebuggerNG {
   int view_id_;
   std::atomic_bool runtime_enable_needed_{false};
   std::mutex mutex_;
+  bool console_flush_pending_{false};  // Guarded by mutex_.
 };
 
 }  // namespace devtool
