@@ -248,6 +248,34 @@ lepus::Value LynxTemplateBundle::GetCustomSection(const std::string &key) {
   return custom_sections_.GetProperty(key);
 }
 
+void LynxTemplateBundle::AddCustomSectionStyleSheet(
+    const std::string &key, std::shared_ptr<SharedCSSFragment> fragment,
+    bool enable_css_inline_variables) {
+  for (auto &entry : custom_section_style_sheets_) {
+    if (entry.key == key) {
+      entry.fragment = std::move(fragment);
+      entry.enable_css_inline_variables = enable_css_inline_variables;
+      return;
+    }
+  }
+  custom_section_style_sheets_.push_back(CustomSectionStyleSheetEntry{
+      key, std::move(fragment), enable_css_inline_variables});
+}
+
+std::shared_ptr<SharedCSSFragment>
+LynxTemplateBundle::GetCustomSectionStyleSheet(
+    const std::string &key, bool enable_css_inline_variables) const {
+  // Inline variables follow the consuming page. Other CSS settings come from
+  // the bundle, whether attributes are parsed eagerly or on demand.
+  for (const auto &entry : custom_section_style_sheets_) {
+    if (entry.enable_css_inline_variables == enable_css_inline_variables &&
+        entry.key == key) {
+      return entry.fragment;
+    }
+  }
+  return nullptr;
+}
+
 bool LynxTemplateBundle::ShouldReuseLepusContext() const {
   // the lepus context of dynamic component in FiberArch should reuse the
   // context in card

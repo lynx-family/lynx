@@ -87,6 +87,10 @@ class TemplateBinaryReader : public LynxBinaryReader,
   // parsed styles
   bool DecodeParsedStylesSection() override;
 
+  // Normal runtime decoding should not eagerly decode custom section
+  // stylesheets; LoadStyleSheet decodes them on demand from raw bytes.
+  bool ShouldPreDecodeCustomSectionStyleSheet() const override { return false; }
+
   // element template
   bool DecodeElementTemplateSection() override;
   bool ParallelDecodeElementTemplate();
