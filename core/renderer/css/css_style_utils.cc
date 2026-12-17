@@ -1440,13 +1440,14 @@ void CSSStyleUtils::UpdateCSSKeyframes(
     const auto& ary = keyframes.Array();
     float interval = 1.0f / (ary->size() - 1);
     for (size_t i = 0; i < ary->size(); ++i) {
-      keyframes_map[name]->GetKeyframesContent().insert(std::make_pair(
-          i * interval, ProcessCSSAttrsMap(ary->get(i), configs)));
+      const float offset = i == ary->size() - 1 ? 1.f : i * interval;
+      keyframes_map[name]->GetKeyframesContent().insert(
+          std::make_pair(offset, ProcessCSSAttrsMap(ary->get(i), configs)));
       auto custom_properties =
           ProcessCSSCustomPropertyAttrsMap(ary->get(i), configs);
       if (!custom_properties->empty()) {
         keyframes_map[name]->GetKeyframesCustomPropertyContent().insert(
-            std::make_pair(i * interval, std::move(custom_properties)));
+            std::make_pair(offset, std::move(custom_properties)));
       }
     }
     return;

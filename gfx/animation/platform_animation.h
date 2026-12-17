@@ -352,6 +352,7 @@ struct PlatformAnimationCommand {
   uint32_t generation{0};
   AnimationKind kind{AnimationKind::kKeyframe};
   bool use_uikit{false};
+  bool begin_from_current_state{false};
   base::String name;
   // An update may reuse the previous keyframes when only playback or list order
   // changed. The executor must still rebuild size-dependent platform values.

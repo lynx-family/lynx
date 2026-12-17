@@ -520,6 +520,8 @@ CSSKeyframeManager::QueuePlatformAnimationCommands(
     command.animation_data =
         ToGfxAnimationData(animation.animation->get_animation_data());
     command.animation_data.timing_func = animation.platform_timing;
+    command.begin_from_current_state =
+        std::exchange(animation.begin_from_current_state, false);
     command.reuse_keyframes = animation.properties.empty();
     command.properties = std::move(animation.properties);
     animation.handed_off = true;
@@ -768,7 +770,13 @@ void CSSKeyframeManager::SetAnimationDataAndPlayInternal(
                            : build_animation(index, previous->GetOrigin());
       if (existing_platform && rebuilt.platform_animation) {
         rebuilt.platform_animation->RetainIdentityFrom(*existing_platform);
-        if (existing_platform->restart) {
+        // Retarget before UIKit loses the previous presentation value.
+        if (existing_platform->restart &&
+            (!rebuilt.platform_animation->begin_from_current_state ||
+             previous->GetRawStyleSet().size() != 1 ||
+             !previous->GetRawStyleSet().count(tasm::kPropertyIDTransform) ||
+             previous->playback()->event_state() ==
+                 gfx::AnimationPlaybackState::EventState::kCanceled)) {
           QueuePlatformAnimationCommands(
               *existing_platform, gfx::PlatformAnimationCommandType::kCancel);
           ++rebuilt.platform_animation->generation;
@@ -1363,6 +1371,9 @@ CSSKeyframeManager::BuildPreparedAnimation(
     platform->platform_timing = prepared.backend.platform_timing;
     platform->transition_rotation = prepared.backend.transition_rotation;
     platform->use_uikit = prepared.use_uikit;
+    platform->begin_from_current_state =
+        prepared.use_uikit &&
+        element_->TakeUIKitBeginFromCurrentState(data.name);
     return {nullptr, std::move(platform)};
   }
   if (kHasPlatformAnimationBackend && prepared.use_uikit) {

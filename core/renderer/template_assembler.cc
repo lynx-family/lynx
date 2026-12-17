@@ -18,6 +18,7 @@
 #include "base/include/value/array.h"
 #include "base/include/value/base_value.h"
 #include "base/trace/native/trace_event.h"
+#include "build/build_config.h"
 #include "core/base/json/json_util.h"
 #include "core/build/gen/lynx_sub_error_code.h"
 #include "core/renderer/css/css_fragment.h"
@@ -25,6 +26,7 @@
 #include "core/renderer/data/lynx_view_data_manager.h"
 #include "core/renderer/dom/element.h"
 #include "core/renderer/dom/element_manager.h"
+#include "core/renderer/dom/fiber/platform_types.h"
 #include "core/renderer/dom/fiber/tree_resolver.h"
 #include "core/renderer/dom/lynx_get_ui_result.h"
 #include "core/renderer/dom/vdom/radon/base_component.h"
@@ -1881,7 +1883,8 @@ void TemplateAssembler::ElementAnimateV2(const std::string& component_id,
   if (elements.empty() || elements[0] == nullptr) {
     return;
   }
-  elements[0]->AnimateV2(args, pipeline_option);
+  elements[0]->AnimateV2(args, pipeline_option,
+                         /*allow_uikit=*/GetOSType() == OSType::kIOS);
 }
 
 void TemplateAssembler::GetComponentContextDataAsync(
