@@ -1548,6 +1548,12 @@ static const NSInteger kLynxFragmentLayerDefaultRootSign = 10;
                  andPoint:(CGPoint)point
                  andEvent:(UIEvent*)event
               ignoreFocus:(BOOL)ignoreFocus {
+  // VoiceOver probes the view hierarchy without a touch event. These probes
+  // must not enqueue endEditing on a text field that just became first responder.
+  if (event == nil && UIAccessibilityIsVoiceOverRunning()) {
+    return;
+  }
+
   if ([self needEndEditing:view] &&
       ![[[[view superview] superview] superview] isKindOfClass:[UITextView class]] &&
       !ignoreFocus && ![self tapOnUICalloutBarButton:container withPoint:point andEvent:event]) {
