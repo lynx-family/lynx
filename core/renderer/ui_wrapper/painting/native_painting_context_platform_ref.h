@@ -179,6 +179,8 @@ class NativePaintingCtxPlatformRef
   void RequestPositionChangeCheck();
   // Refresh positions before input callbacks consume them.
   void DispatchPositionChangeEvents();
+  // Called after the display-list batch and native ready callbacks.
+  void DispatchLayoutChangeEvents(const std::vector<int32_t> &signs);
   int GetExposureIntervalMs() const;
   // Invoke the method of the ui element.
   void InvokeUIMethod(

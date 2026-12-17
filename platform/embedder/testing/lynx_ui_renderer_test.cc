@@ -31,7 +31,9 @@ class TestPaintingContext : public tasm::PaintingContextPlatformImpl {
  public:
   explicit TestPaintingContext(std::shared_ptr<TestPaintingState> state)
       : state_(std::move(state)) {
-    platform_ref_ = std::make_shared<TestPaintingRef>(state_);
+    platform_ref_ = state_->platform_ref
+                        ? std::move(state_->platform_ref)
+                        : std::make_shared<TestPaintingRef>(state_);
   }
 
   void CreatePaintingNode(int id, const std::string& tag,

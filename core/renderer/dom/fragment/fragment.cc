@@ -590,6 +590,33 @@ void Fragment::UpdateLayout(
   layout_info_.layout_result = std::move(layout_result_for_rendering);
   UpdateBorderRadiusAccordingToLayoutInfo();
   MarkNodeReadyIfNeeded();
+  awaiting_list_position_ =
+      element()->is_list_item() && element()->parent() &&
+      element()->parent()->DisableListPlatformImplementation();
+  MarkLayoutChangeIfNeeded();
+}
+
+void Fragment::MarkLayoutChangeIfNeeded() {
+  pending_layout_change_ =
+      std::find(event_names_.begin(), event_names_.end(),
+                PlatformEventName::kLayoutChange) != event_names_.end();
+}
+
+void Fragment::CollectPendingLayoutChange(LayoutChangeScope* layout_changes) {
+  if (!pending_layout_change_ || !layout_changes || layout_changes->deferred) {
+    return;
+  }
+  while (auto* ancestor = layout_changes->unchecked_ancestor) {
+    if (ancestor->awaiting_list_position_ ||
+        ancestor->element()->display_none() ||
+        !IsVisible(ancestor->element())) {
+      layout_changes->deferred = true;
+      return;
+    }
+    layout_changes->unchecked_ancestor = ancestor->fragment_parent();
+  }
+  pending_layout_change_ = false;
+  painting_context()->OnFragmentLayoutChanged(id());
 }
 
 void Fragment::SetBehavior(std::unique_ptr<FragmentBehavior> behavior) {
@@ -1760,7 +1787,8 @@ void Fragment::DrawLayerProperties(DisplayListBuilder& builder) {
   element()->EndCustomLayerTransformUpdate();
 }
 
-void Fragment::OnDraw(DisplayListBuilder& display_list_builder) {
+void Fragment::OnDraw(DisplayListBuilder& display_list_builder,
+                      LayoutChangeScope* layout_changes) {
   SyncEventBundle();
   MarkHasExposureEventIfNeeded();
 
@@ -1777,9 +1805,9 @@ void Fragment::OnDraw(DisplayListBuilder& display_list_builder) {
   // layer's display list via DrawFull.
   InvalidateClipPathIfSourceScaleChanged();
   if (NeedRedraw() || !has_platform_renderer_) {
-    DrawFull(display_list_builder);
+    DrawFull(display_list_builder, layout_changes);
   } else {
-    DispatchUpdateDisplayList();
+    DispatchUpdateDisplayList(layout_changes);
   }
 
   if (NeedUpdateSubtreeProperty() ||
@@ -1790,7 +1818,8 @@ void Fragment::OnDraw(DisplayListBuilder& display_list_builder) {
   ClearPaintDirtyState();
 }
 
-void Fragment::DrawFull(DisplayListBuilder& display_list_builder) {
+void Fragment::DrawFull(DisplayListBuilder& display_list_builder,
+                        LayoutChangeScope* layout_changes) {
   if (element()->IsShadowNodeVirtual()) {
     // No contents to be rendered for virtual shadow nodes.
     // Their event targets are synthesized from text ranges, so make sure the
@@ -1805,11 +1834,15 @@ void Fragment::DrawFull(DisplayListBuilder& display_list_builder) {
     return;
   }
 
+  if (awaiting_list_position_) {
+    layout_changes = nullptr;
+  }
   if (element()->is_wrapper()) {
-    DrawChildren(display_list_builder);
+    DrawChildren(display_list_builder, layout_changes);
     return;
   }
 
+  CollectPendingLayoutChange(layout_changes);
   // Radius-only style changes can redraw without a layout update. Refresh the
   // shared geometry before recording backgrounds, borders, and content clips.
   UpdateBorderRadiusAccordingToLayoutInfo();
@@ -1836,7 +1869,7 @@ void Fragment::DrawFull(DisplayListBuilder& display_list_builder) {
   if (behavior_) {
     behavior_->OnDraw(display_list_builder);
   }
-  DrawChildren(display_list_builder);
+  DrawChildren(display_list_builder, layout_changes);
   DrawForeground(display_list_builder);
   display_list_builder.End();
 }
@@ -1876,9 +1909,10 @@ void Fragment::FlushPendingNodeReadyIfNeeded() {
   OnNodeReady();
 }
 
-void Fragment::DrawChildren(DisplayListBuilder& display_list_builder) {
+void Fragment::DrawChildren(DisplayListBuilder& display_list_builder,
+                            LayoutChangeScope* layout_changes) {
   for (const auto& child : children_) {
-    child->Draw(display_list_builder);
+    child->Draw(display_list_builder, layout_changes);
   }
 }
 
@@ -1899,6 +1933,11 @@ void Fragment::ReconstructEventTargetTreeForExposure() const {
 }
 
 void Fragment::Draw() {
+  LayoutChangeScope layout_changes{fragment_parent()};
+  DrawLayer(&layout_changes);
+}
+
+void Fragment::DrawLayer(LayoutChangeScope* layout_changes) {
   // XXX: Maybe this part could run parallely with parent displayList
   // generation. The shared totally different context.
 
@@ -1910,7 +1949,7 @@ void Fragment::Draw() {
   }
 
   if (!element()->display_none() && IsVisible(element())) {
-    OnDraw(builder);
+    OnDraw(builder, layout_changes);
 
     CheckRootIfNeedClipBounds(builder);
   } else {
@@ -1942,7 +1981,8 @@ void Fragment::Draw() {
   ReconstructEventTargetTreeForExposure();
 }
 
-void Fragment::Draw(DisplayListBuilder& display_list_builder) {
+void Fragment::Draw(DisplayListBuilder& display_list_builder,
+                    LayoutChangeScope* layout_changes) {
   if (has_platform_renderer_) {
     // A platform child is not drawn through the parent's nested Begin stack.
     // Pass its final local offset so DrawView can update the native child
@@ -1950,11 +1990,11 @@ void Fragment::Draw(DisplayListBuilder& display_list_builder) {
     display_list_builder.DrawView(id(), drawing_offset_[0] + render_offset_[0],
                                   drawing_offset_[1] + render_offset_[1]);
     // The view got its own display list.
-    Draw();
+    DrawLayer(layout_changes);
     return;
   }
 
-  OnDraw(display_list_builder);
+  OnDraw(display_list_builder, layout_changes);
 }
 
 bool Fragment::HasUIPrimitive() const { return has_platform_renderer_; }
@@ -2272,9 +2312,13 @@ void Fragment::UpdateLayout(float left, float top, bool transition_view) {
       layout_info_.layout_result.offset_.Y() != top;
   layout_info_.layout_result.offset_.SetX(left);
   layout_info_.layout_result.offset_.SetY(top);
+  awaiting_list_position_ = false;
   if (position_changed && behavior_ != nullptr &&
       behavior_->GetType() == PlatformRendererType::kListItem) {
     MarkNodeReadyIfNeeded();
+  }
+  if (position_changed && element()->is_list_item()) {
+    MarkLayoutChangeIfNeeded();
   }
   platform_layer_count_ = UpdateRenderOffsetRecursively(0, 0, this);
 }
@@ -2460,7 +2504,7 @@ void Fragment::ResetFlattenedDescendantRedrawState() {
   }
 }
 
-void Fragment::DispatchUpdateDisplayList() {
+void Fragment::DispatchUpdateDisplayList(LayoutChangeScope* layout_changes) {
   // Flattened descendants can change input properties without invalidating
   // retained drawing content. Publish their bundles on the cached draw path.
   SyncEventBundle();
@@ -2471,11 +2515,15 @@ void Fragment::DispatchUpdateDisplayList() {
     ResetFlattenedDescendantRedrawState();
     return;
   }
+  if (awaiting_list_position_ || element()->display_none()) {
+    layout_changes = nullptr;
+  }
+  CollectPendingLayoutChange(layout_changes);
   for (auto* child : children_) {
     if (child->has_platform_renderer_) {
-      child->Draw();
+      child->DrawLayer(layout_changes);
     } else {
-      child->DispatchUpdateDisplayList();
+      child->DispatchUpdateDisplayList(layout_changes);
     }
   }
 }

@@ -29,6 +29,8 @@
 #include "core/renderer/dom/fiber/compose_element_handle.h"
 #include "core/renderer/dom/fiber/compose_modifier_applicator.h"
 #include "core/renderer/dom/fiber/image_element.h"
+#include "core/renderer/dom/fiber/list_element.h"
+#include "core/renderer/dom/fiber/scroll_element.h"
 #include "core/renderer/dom/fiber/testing/compose_draw_recording_contract_test_helpers.h"
 #include "core/renderer/dom/fiber/text_element.h"
 #include "core/renderer/dom/fiber/view_element.h"
@@ -37,6 +39,7 @@
 #include "core/renderer/dom/fragment/event/platform_position_change_observer.h"
 #include "core/renderer/dom/fragment/fragment_behavior.h"
 #include "core/renderer/dom/fragment/image_fragment_behavior.h"
+#include "core/renderer/events/closure_event_listener.h"
 #include "core/renderer/lynx_env_config.h"
 #include "core/renderer/starlight/types/layout_result.h"
 #include "core/renderer/tasm/react/testing/mock_painting_context.h"
@@ -1624,6 +1627,374 @@ TEST_F(FragmentDrawTest, EventBindingSyncsPositionChangeTarget) {
   ASSERT_EQ(targets.count(id), 1u);
   element->DestroyPlatformNode();
   EXPECT_EQ(targets.count(id), 0u);
+}
+
+class FragmentLayoutChangeTest : public FragmentDrawTest {
+ public:
+  void SetUp() override {
+    FragmentDrawTest::SetUp();
+    element_manager = manager.get();
+    auto tasm = std::make_unique<TemplateAssembler>(
+        *tasm_mediator, std::move(manager), tasm_mediator.get(),
+        shell::kUnknownInstanceId);
+    fml::MessageLoop::EnsureInitializedForCurrentThread();
+    engine_actor = std::make_shared<shell::LynxActor<shell::LynxEngine>>(
+        std::make_unique<shell::LynxEngine>(std::move(tasm), nullptr, nullptr,
+                                            base::LogContext{},
+                                            shell::kUnknownInstanceId),
+        fml::MessageLoop::GetCurrent().GetTaskRunner());
+    platform = static_cast<NativeMockPaintingContext*>(
+                   element_manager->painting_context()->impl())
+                   ->GetNativePlatformRef();
+    platform->SetLynxEngineActorForPlatformContextRef(engine_actor);
+    page = element_manager->CreateFiberPage("0", 0);
+    element_manager->SetFiberPageElement(page);
+  }
+
+  void TearDown() override {
+    platform->SetLynxEngineActorForPlatformContextRef(nullptr);
+  }
+
+  void Listen(Element* element) {
+    element->SetJSEventHandler("layoutchange", "bindEvent", "onLayoutChange");
+    ASSERT_TRUE(element->AddEventListener(
+        "layoutchange", std::make_shared<event::ClosureEventListener>(
+                            [this](lepus::Value args) {
+                              events.push_back(args.Array()->get(1));
+                            })));
+  }
+
+  void Layout() {
+    page->FlushActionsAsRoot();
+    page->Layout(std::make_shared<PipelineOptions>());
+  }
+
+  fml::RefPtr<ListElement> CreateList() {
+    element_manager->SetEnableNativeListFromShell(true);
+    auto list = element_manager->CreateFiberList(
+        engine_actor->Impl()->GetTasm(), "list", {}, {}, {});
+    list->SetRawInlineStyles("width:200px;height:200px;");
+    page->InsertNode(list);
+    return list;
+  }
+
+  ElementManager* element_manager;
+  TestNativePaintingCtxPlatformRef* platform;
+  std::shared_ptr<shell::LynxActor<shell::LynxEngine>> engine_actor;
+  fml::RefPtr<PageElement> page;
+  std::vector<lepus::Value> events;
+};
+
+TEST_F(FragmentLayoutChangeTest, LayoutChangeUsesCommittedFragmentGeometry) {
+  platform->GetEventTargetHelper()->SetLayoutsUnitPerPx(2.f);
+  platform->GetEventTargetHelper()->SetPhysicalPixelsPerLayoutUnit(3.f);
+  platform->root_view_location = {100.f, 200.f};
+
+  auto scroll = element_manager->CreateFiberScrollView("scroll-view");
+  scroll->SetStyle(kPropertyIDWidth, lepus::Value("200px"));
+  scroll->SetStyle(kPropertyIDHeight, lepus::Value("200px"));
+  page->InsertNode(scroll);
+  platform->scrollable_signs.insert(scroll->impl_id());
+  auto content = element_manager->CreateFiberView();
+  content->SetRawInlineStyles("width:200px;height:400px;");
+  scroll->InsertNode(content);
+
+  auto element = element_manager->CreateFiberView();
+  element->SetIdSelector("target");
+  element->AddDataset("item", lepus::Value("first"));
+  element->SetStyle(kPropertyIDPosition, lepus::Value("absolute"));
+  element->SetStyle(kPropertyIDLeft, lepus::Value("16px"));
+  element->SetStyle(kPropertyIDTop, lepus::Value("24px"));
+  element->SetStyle(kPropertyIDWidth, lepus::Value("80px"));
+  element->SetStyle(kPropertyIDHeight, lepus::Value("48px"));
+  Listen(element.get());
+  content->InsertNode(element);
+
+  Layout();
+  EXPECT_TRUE(events.empty());
+  element_manager->Repaint();
+  ASSERT_FALSE(element->fragment_impl()->has_platform_renderer_);
+  ASSERT_EQ(events.size(), 1u);
+  const auto detail = events[0].GetProperty("detail");
+  ASSERT_TRUE(detail.IsTable());
+  EXPECT_EQ(detail.GetProperty("id").StdString(), "target");
+  EXPECT_EQ(detail.GetProperty("dataset").GetProperty("item").StdString(),
+            "first");
+  EXPECT_DOUBLE_EQ(detail.GetProperty("left").Number(), 8);
+  EXPECT_DOUBLE_EQ(detail.GetProperty("top").Number(), 12);
+  EXPECT_DOUBLE_EQ(detail.GetProperty("right").Number(), 48);
+  EXPECT_DOUBLE_EQ(detail.GetProperty("bottom").Number(), 36);
+  EXPECT_DOUBLE_EQ(detail.GetProperty("width").Number(), 40);
+  EXPECT_DOUBLE_EQ(detail.GetProperty("height").Number(), 24);
+  EXPECT_DOUBLE_EQ(detail.GetProperty("windowX").Number(), 58);
+  EXPECT_DOUBLE_EQ(detail.GetProperty("windowY").Number(), 112);
+  EXPECT_EQ(events[0].GetProperty("params").IsTable(),
+            GetOSType() == OSType::kAndroid);
+
+  element_manager->painting_context()->ApplyListScrollState(
+      scroll->impl_id(), 0.f, 10.f, 200.f, 400.f, true);
+  EXPECT_THAT(platform->GetRectToLynxView(element->impl_id()),
+              ::testing::ElementsAre(16.f, 14.f, 80.f, 48.f));
+  element->SetStyle(kPropertyIDBackgroundColor, lepus::Value("red"));
+  page->FlushActionsAsRoot();
+  element_manager->Repaint();
+  ASSERT_EQ(events.size(), 1u);
+
+  platform->root_view_in_window = false;
+  element->SetStyle(kPropertyIDWidth, lepus::Value("100px"));
+  Layout();
+  element->SetStyle(kPropertyIDLeft, lepus::Value("32px"));
+  Layout();
+  element_manager->Repaint();
+  ASSERT_EQ(events.size(), 2u);
+  const auto updated = events[1].GetProperty("detail");
+  EXPECT_DOUBLE_EQ(updated.GetProperty("left").Number(), 16);
+  EXPECT_DOUBLE_EQ(updated.GetProperty("width").Number(), 50);
+  EXPECT_FALSE(updated.Table()->Contains("windowX"));
+  EXPECT_FALSE(updated.Table()->Contains("windowY"));
+
+  element->SetStyle(kPropertyIDWidth, lepus::Value("120px"));
+  Layout();
+  element->RemoveEvent("layoutchange", "bindEvent");
+  page->FlushActionsAsRoot();
+  element_manager->Repaint();
+  EXPECT_EQ(events.size(), 2u);
+}
+
+TEST_F(FragmentLayoutChangeTest, LayoutChangePrecedesNativeReady) {
+  auto list = CreateList();
+  auto item = element_manager->CreateFiberElement("list-item");
+  item->SetRawInlineStyles("width:80px;height:40px;");
+  list->InsertNode(item);
+  item->SetJSEventHandler("layoutchange", "bindEvent", "onLayoutChange");
+  ASSERT_TRUE(item->AddEventListener(
+      "layoutchange",
+      std::make_shared<event::ClosureEventListener>([this](lepus::Value args) {
+        EXPECT_TRUE(platform->ready_child_counts.empty());
+        events.push_back(args.Array()->get(1));
+      })));
+  Layout();
+  ListItemMediator mediator(item.get());
+  mediator.UpdateLayoutToPlatform(0, 34);
+  element_manager->Repaint();
+  ASSERT_EQ(events.size(), 1u);
+  EXPECT_DOUBLE_EQ(
+      events.back().GetProperty("detail").GetProperty("top").Number(), 34);
+  EXPECT_THAT(platform->ready_child_counts,
+              ::testing::Contains(std::make_pair(item->impl_id(), size_t{0})));
+
+  platform->ready_child_counts.clear();
+  mediator.UpdateAnimatedLayout(0, 56, true);
+  ASSERT_EQ(events.size(), 2u);
+  EXPECT_DOUBLE_EQ(
+      events.back().GetProperty("detail").GetProperty("top").Number(), 56);
+  EXPECT_THAT(platform->ready_child_counts,
+              ::testing::Contains(std::make_pair(item->impl_id(), size_t{0})));
+}
+
+TEST_F(FragmentLayoutChangeTest, ListCommitsFinalPositionsAndAnimationFrames) {
+  auto list = CreateList();
+  auto item = element_manager->CreateFiberElement("list-item");
+  item->SetRawInlineStyles("width:80px;height:40px;");
+  Listen(item.get());
+  list->InsertNode(item);
+  auto child = element_manager->CreateFiberView();
+  child->SetRawInlineStyles("width:20px;height:10px;");
+  Listen(child.get());
+  item->InsertNode(child);
+  Layout();
+  ASSERT_NE(list->list_mediator_, nullptr);
+  element_manager->Repaint();
+  ASSERT_FALSE(item->fragment_impl()->NeedRedraw());
+  element_manager->Repaint();
+  EXPECT_TRUE(events.empty());
+
+  ListItemMediator mediator(item.get());
+  mediator.UpdateLayoutToPlatform(12, 34);
+  list->list_mediator_->FlushPatching(false);
+  ASSERT_EQ(events.size(), 2u);
+  for (const auto& event : events) {
+    EXPECT_DOUBLE_EQ(event.GetProperty("detail").GetProperty("left").Number(),
+                     12);
+    EXPECT_DOUBLE_EQ(event.GetProperty("detail").GetProperty("top").Number(),
+                     34);
+  }
+  mediator.UpdateLayoutToPlatform(12, 34);
+  list->list_mediator_->FlushPatching(false);
+  EXPECT_EQ(events.size(), 2u);
+  mediator.UpdateLayoutToPlatform(12, 56);
+  list->list_mediator_->FlushPatching(false);
+  ASSERT_EQ(events.size(), 3u);
+  EXPECT_DOUBLE_EQ(
+      events.back().GetProperty("detail").GetProperty("top").Number(), 56);
+
+  mediator.UpdateAnimatedLayout(12, 64, true);
+  ASSERT_EQ(events.size(), 4u);
+  mediator.UpdateAnimatedLayout(12, 72, false);
+  EXPECT_EQ(events.size(), 4u);
+  mediator.FlushPatching();
+  ASSERT_EQ(events.size(), 5u);
+  EXPECT_DOUBLE_EQ(
+      events.back().GetProperty("detail").GetProperty("top").Number(), 72);
+}
+
+TEST_F(FragmentLayoutChangeTest, IndependentListDrawRespectsHiddenAncestor) {
+  auto list = CreateList();
+  list->SetStyle(kPropertyIDVisibility, lepus::Value("hidden"));
+  auto item = element_manager->CreateFiberElement("list-item");
+  item->SetRawInlineStyles("width:80px;height:40px;visibility:visible;");
+  list->InsertNode(item);
+  auto child = element_manager->CreateFiberView();
+  child->SetRawInlineStyles("width:20px;height:10px;");
+  item->InsertNode(child);
+  Listen(child.get());
+  Layout();
+  element_manager->Repaint();
+
+  ListItemMediator mediator(item.get());
+  mediator.UpdateAnimatedLayout(0, 34, true);
+  mediator.UpdateAnimatedLayout(0, 56, true);
+  EXPECT_TRUE(events.empty());
+  EXPECT_TRUE(child->fragment_impl()->pending_layout_change_);
+
+  list->SetStyle(kPropertyIDVisibility, lepus::Value("visible"));
+  page->FlushActionsAsRoot();
+  element_manager->Repaint();
+  ASSERT_EQ(events.size(), 1u);
+  EXPECT_DOUBLE_EQ(events[0].GetProperty("detail").GetProperty("top").Number(),
+                   56);
+}
+
+TEST_F(FragmentLayoutChangeTest, CachedDrawChecksAncestorsOnlyOnDemand) {
+  auto list = CreateList();
+  auto item = element_manager->CreateFiberElement("list-item");
+  item->SetRawInlineStyles("width:80px;height:40px;");
+  Listen(item.get());
+  list->InsertNode(item);
+  Layout();
+  element_manager->Repaint();
+
+  auto* fragment = item->fragment_impl();
+  ASSERT_FALSE(fragment->NeedRedraw());
+  ASSERT_EQ(fragment->fragment_parent(), list->fragment_impl());
+  Fragment::LayoutChangeScope pending{fragment->fragment_parent()};
+  fragment->DrawLayer(&pending);
+  EXPECT_EQ(pending.unchecked_ancestor, list->fragment_impl());
+
+  ListItemMediator mediator(item.get());
+  mediator.UpdateLayoutToPlatform(0, 34);
+  Fragment::LayoutChangeScope positioned{fragment->fragment_parent()};
+  fragment->DrawLayer(&positioned);
+  EXPECT_EQ(positioned.unchecked_ancestor, nullptr);
+  EXPECT_FALSE(positioned.deferred);
+
+  Fragment::LayoutChangeScope unchanged{fragment->fragment_parent()};
+  fragment->DrawLayer(&unchanged);
+  EXPECT_EQ(unchanged.unchecked_ancestor, list->fragment_impl());
+}
+
+TEST_F(FragmentLayoutChangeTest, ListCommitsMeasuredItemAtOriginOnce) {
+  auto list = CreateList();
+  auto item = element_manager->CreateFiberView();
+  item->SetRawInlineStyles("width:80px;height:40px;");
+  Listen(item.get());
+  list->InsertNode(item);
+  Layout();
+  element_manager->Repaint();
+  EXPECT_TRUE(events.empty());
+  ListItemMediator mediator(item.get());
+  mediator.UpdateLayoutToPlatform(0, 0);
+  mediator.FlushPatching();
+  ASSERT_EQ(events.size(), 1u);
+  EXPECT_DOUBLE_EQ(
+      events[0].GetProperty("detail").GetProperty("height").Number(), 40);
+  element_manager->Repaint();
+  EXPECT_EQ(events.size(), 1u);
+  mediator.UpdateLayoutToPlatform(0, 30);
+  mediator.FlushPatching();
+  ASSERT_EQ(events.size(), 2u);
+  EXPECT_DOUBLE_EQ(events[1].GetProperty("detail").GetProperty("top").Number(),
+                   30);
+}
+
+TEST_F(FragmentLayoutChangeTest, HiddenSubtreeDeliversLatestLayoutWhenShown) {
+  auto parent = element_manager->CreateFiberView();
+  parent->SetStyle(kPropertyIDVisibility, lepus::Value("hidden"));
+  parent->SetStyle(kPropertyIDWidth, lepus::Value("100px"));
+  Listen(parent.get());
+  page->InsertNode(parent);
+  auto child = element_manager->CreateFiberView();
+  child->SetRawInlineStyles("width:20px;height:10px;");
+  Listen(child.get());
+  parent->InsertNode(child);
+  Layout();
+  element_manager->Repaint();
+  EXPECT_TRUE(events.empty());
+  child->SetStyle(kPropertyIDWidth, lepus::Value("60px"));
+  Layout();
+  element_manager->Repaint();
+  EXPECT_TRUE(events.empty());
+
+  parent->SetStyle(kPropertyIDVisibility, lepus::Value("visible"));
+  page->FlushActionsAsRoot();
+  element_manager->Repaint();
+  ASSERT_EQ(events.size(), 2u);
+  EXPECT_DOUBLE_EQ(
+      events[0].GetProperty("detail").GetProperty("width").Number(), 100);
+  EXPECT_DOUBLE_EQ(
+      events[1].GetProperty("detail").GetProperty("width").Number(), 60);
+  element_manager->Repaint();
+  EXPECT_EQ(events.size(), 2u);
+}
+
+TEST_F(FragmentLayoutChangeTest, ScreenMetricsRefreshEventUnits) {
+  auto& config = element_manager->GetLynxEnvConfig();
+  config = LynxEnvConfig(750.f, 1200.f, 2.f, 1.f);
+  element_manager->UpdateScreenMetrics(750.f, 1200.f);
+  auto* helper = platform->GetEventTargetHelper();
+  EXPECT_FLOAT_EQ(helper->GetLayoutsUnitPerPx(), 2.f);
+  ASSERT_TRUE(config.UpdateDevicePixelRatio(3.f));
+  element_manager->UpdateScreenMetrics(1500.f, 2400.f);
+  EXPECT_FLOAT_EQ(helper->GetLayoutsUnitPerRpx(), 2.f);
+  auto element = element_manager->CreateFiberView();
+  element->SetRawInlineStyles("width:300ppx;height:60ppx;");
+  Listen(element.get());
+  page->InsertNode(element);
+  Layout();
+  element_manager->Repaint();
+  ASSERT_EQ(events.size(), 1u);
+  const auto detail = events[0].GetProperty("detail");
+  EXPECT_DOUBLE_EQ(detail.GetProperty("width").Number(), 100);
+  EXPECT_DOUBLE_EQ(detail.GetProperty("height").Number(), 20);
+
+  config = LynxEnvConfig(750.f, 1200.f, 1.f, 2.f);
+  ASSERT_TRUE(config.UpdateDevicePixelRatio(3.f));
+  element_manager->UpdateScreenMetrics(750.f, 1200.f);
+  EXPECT_FLOAT_EQ(helper->GetLayoutsUnitPerPx(), 1.f);
+  EXPECT_FLOAT_EQ(helper->GetPhysicalPixelsPerLayoutUnit(), 3.f);
+}
+
+TEST_F(FragmentDrawTest, LayoutChangeUsesOneDispatcherPerElement) {
+  for (const auto* tag : {"view", "frame"}) {
+    for (const auto* type : {"bindEvent", "global-bindEvent"}) {
+      SCOPED_TRACE(tag);
+      SCOPED_TRACE(type);
+      auto element = manager->CreateFiberNode(tag);
+      EventHandler handler(type, "layoutchange", "onLayoutChange");
+      element->SetEventHandler("layoutchange", &handler);
+
+      auto* bundle = static_cast<PropBundleMock*>(element->prop_bundle_.get());
+      ASSERT_NE(bundle, nullptr);
+      if (element->GetTag().IsEquals("frame")) {
+        EXPECT_EQ(bundle->GetEventHandlers().count("layoutchange"), 1u);
+        EXPECT_TRUE(element->fragment_impl()->EventNames().empty());
+      } else {
+        EXPECT_EQ(bundle->GetEventHandlers().count("layoutchange"), 0u);
+        EXPECT_THAT(element->fragment_impl()->EventNames(),
+                    ::testing::ElementsAre(PlatformEventName::kLayoutChange));
+      }
+    }
+  }
 }
 
 TEST_F(FragmentDrawTest, CustomDrawHooksPreserveNestedBeforeAfterOrder) {

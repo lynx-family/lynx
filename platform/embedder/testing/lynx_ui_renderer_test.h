@@ -23,6 +23,7 @@ struct TestPaintingState {
     float height = 0;
   };
   std::unordered_map<int, Node> nodes;
+  std::shared_ptr<tasm::PaintingCtxPlatformRef> platform_ref;
 };
 
 class TestLynxUIRenderer : public LynxUIRenderer {
