@@ -17,6 +17,9 @@
 
 - (void)applyDisplayList:(lynx::tasm::DisplayList *)list;
 
+- (void)applyClipPathProperty:(const lynx::tasm::SubtreeProperty &)property
+                     fromList:(const lynx::tasm::DisplayList *)list;
+
 - (void)detachHostDecorationLayers;
 
 - (void)reattachHostDecorationLayers;

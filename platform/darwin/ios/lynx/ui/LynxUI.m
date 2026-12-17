@@ -26,6 +26,8 @@
 #import <Lynx/LynxLayoutAnimationManager.h>
 #import <Lynx/LynxMeaningfulContentSnapshot.h>
 #import <Lynx/LynxPropsProcessor.h>
+#import <Lynx/LynxRenderer+Internal.h>
+#import <Lynx/LynxRendererHost.h>
 #import <Lynx/LynxRootUI.h>
 #import <Lynx/LynxService.h>
 #import <Lynx/LynxServiceSystemInvokeProtocol.h>
@@ -871,6 +873,12 @@ static int64_t LynxSaturatedAddMemoryUsageBytes(int64_t lhs, int64_t rhs) {
 
 - (bool)updateLayerMaskOnFrameChanged {
   LYNX_ASSERT_ON_MAIN_THREAD;
+
+  LynxRenderer* renderer = ((UIView<LynxRendererHost>*)self.view).renderer;
+  if (renderer != nil) {
+    [renderer syncHostDecorationLayers];
+    return false;
+  }
 
   if (_clipPath) {
     CAShapeLayer* mask = [[CAShapeLayer alloc] init];

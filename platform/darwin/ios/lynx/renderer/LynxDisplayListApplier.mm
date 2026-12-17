@@ -14,16 +14,29 @@
 #import <Lynx/LynxTextRenderManager.h>
 #import <Lynx/LynxUIContext.h>
 #import <Lynx/UIView+Lynx.h>
+#import "LynxClipMask.h"
 #import "LynxDisplayListApplier+Internal.h"
 #import "LynxTextraLayer.h"
 
-#include <stack>
+#include <cmath>
 #include "base/include/vector.h"
+#include "core/renderer/ui_wrapper/painting/ios/path_darwin.h"
 #include "gfx/public/display_list_reader.h"
 #include "gfx/public/rounded_rectangle.h"
 
 // Drawing children retain their own bounds inside a container that follows host geometry.
 @interface LynxHostDrawingContainerLayer : CALayer
+@end
+
+// Display-list scopes share the host coordinate system and have no native hit target.
+@interface LynxDisplayListClipView : UIView
+@end
+
+@implementation LynxDisplayListClipView
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+  UIView *hit = [super hitTest:point withEvent:event];
+  return hit == self ? nil : hit;
+}
 @end
 
 @implementation LynxHostDrawingContainerLayer
@@ -38,6 +51,13 @@ using namespace lynx;
 using namespace lynx::tasm;
 
 namespace {
+
+struct DrawingScope {
+  int32_t sign;
+  float x;
+  float y;
+  NSUInteger clip_count;
+};
 
 bool BorderValuesAreApproximatelyEqual(CGFloat lhs, CGFloat rhs) {
   constexpr CGFloat kBorderThreshold = 0.001f;
@@ -188,6 +208,26 @@ CAShapeLayer *CreateEvenOddRingShapeLayer(CGRect frame, const RoundedRectangle &
   CGPathRelease(innerPath);
   CGPathRelease(outerPath);
   return layer;
+}
+
+CAShapeLayer *CreateClipShapeForPath(const gfx::Path *path, gfx::PathFillRule fillRule, CGFloat x,
+                                     CGFloat y) {
+  CAShapeLayer *shape = [CAShapeLayer layer];
+  shape.fillRule =
+      fillRule == gfx::PathFillRule::kEvenOdd ? kCAFillRuleEvenOdd : kCAFillRuleNonZero;
+  // The Darwin painting context supplies a fixed PathDarwin factory.
+  CGPathRef nativePath =
+      path ? static_cast<const PathDarwin &>(path->GetImpl()).GetCGPath() : nullptr;
+  if (nativePath && x == 0 && y == 0) {
+    shape.path = nativePath;
+    return shape;
+  }
+  CGAffineTransform translation = CGAffineTransformMakeTranslation(x, y);
+  CGPathRef placed = nativePath ? CGPathCreateCopyByTransformingPath(nativePath, &translation)
+                                : CGPathCreateMutable();
+  shape.path = placed;
+  CGPathRelease(placed);
+  return shape;
 }
 
 struct GradientArrays {
@@ -342,6 +382,7 @@ UIImage *CreateBorderImage(const RoundedRectangle &outBox, UIEdgeInsets borderIn
 
 @interface LynxDisplayListApplier ()
 
+- (void)pushClip:(CAShapeLayer *)clip;
 - (void)insertHostDecorationLayer:(CALayer *)layer;
 - (void)positionImageLayer:(CALayer *)layer reused:(BOOL)reused;
 - (void)insertLayer:(CALayer *)layer forOp:(DisplayListOpType)op;
@@ -353,14 +394,18 @@ UIImage *CreateBorderImage(const RoundedRectangle &outBox, UIEdgeInsets borderIn
   __weak UIView<LynxRendererHost> *_view;
   LynxRendererContext *_renderer_context;
   DisplayListReader reader_;
+  const DisplayList *applying_list_;
+  CAShapeLayer *_ownerClip;
+  LynxClipMaskTable *_clipMasks;
+  NSMutableArray<CAShapeLayer *> *_scopeClips;
+  UIView *_drawingScope;
+  NSUInteger _drawingDepth;
+  NSMutableArray<LynxDisplayListClipView *> *_clipViews;
+  CAShapeLayer *_rootOverflowMask;
 
-  std::stack<float> x_stack_;
+  base::Vector<DrawingScope> scopes_;
   float left_offset_;
-
-  std::stack<float> y_stack_;
   float top_offset_;
-
-  std::stack<int32_t> sign_stack_;
   CGSize host_recording_size_;
 
   base::Vector<RoundedRectangle> box_array_;
@@ -401,6 +446,72 @@ UIImage *CreateBorderImage(const RoundedRectangle &outBox, UIEdgeInsets borderIn
   return self;
 }
 
+- (void)applyClipPathProperty:(const SubtreeProperty &)property fromList:(const DisplayList *)list {
+  const auto &clip = property.data.clip_path;
+  _ownerClip = clip.path_index == UINT32_MAX
+                   ? nil
+                   : CreateClipShapeForPath(list ? list->GetPath(clip.path_index) : nullptr,
+                                            clip.fill_rule, clip.x, clip.y);
+}
+
+- (void)pushClip:(CAShapeLayer *)clip {
+  if (!_scopeClips) _scopeClips = [NSMutableArray new];
+  [_scopeClips addObject:clip];
+}
+
+- (UIView *)drawingHost {
+  // Materialize only scopes with local draws. A native renderer interrupts the
+  // run; subsequent draws reopen these clips above that renderer in paint order.
+  while (_drawingDepth < _scopeClips.count) {
+    CAShapeLayer *clip = _scopeClips[_drawingDepth++];
+    CGRect bounds = CGPathGetPathBoundingBox(clip.path);
+    if (CGRectIsNull(bounds) || CGRectIsInfinite(bounds)) bounds = CGRectZero;
+    LynxDisplayListClipView *scope = [[LynxDisplayListClipView alloc] initWithFrame:bounds];
+    scope.bounds = bounds;
+    if (CGPathIsRect(clip.path, nullptr)) {
+      scope.clipsToBounds = YES;
+    } else {
+      CAShapeLayer *mask = [CAShapeLayer layer];
+      mask.path = clip.path;
+      mask.fillRule = clip.fillRule;
+      mask.bounds = bounds;
+      mask.anchorPoint = CGPointZero;
+      mask.position = bounds.origin;
+      scope.layer.mask = mask;
+    }
+    UIView *parent = _drawingScope ?: _view;
+    [parent addSubview:scope];
+    if (_refLayer) {
+      [parent.layer insertSublayer:scope.layer above:_refLayer];
+    } else {
+      [parent.layer insertSublayer:scope.layer atIndex:0];
+    }
+    if (!_clipViews) _clipViews = [NSMutableArray new];
+    [_clipViews addObject:scope];
+    _drawingScope = scope;
+    _refLayer = nil;
+  }
+  return _drawingScope ?: _view;
+}
+
+- (void)unwrapClipViews {
+  for (UIView *scope in _clipViews.reverseObjectEnumerator) {
+    UIView *parent = scope.superview;
+    for (UIView *child in [scope.subviews copy]) {
+      [parent insertSubview:child belowSubview:scope];
+    }
+    [scope removeFromSuperview];
+  }
+  [_clipViews removeAllObjects];
+  [_scopeClips removeAllObjects];
+  _drawingScope = nil;
+  _drawingDepth = 0;
+}
+
+- (void)dealloc {
+  [self reset];
+}
+
 - (BOOL)isTextServiceModeOn {
   LynxContext *lynxContext = _renderer_context.uiContext.lynxContext;
   return lynxContext != nil && lynxContext.isTextServiceModeOn;
@@ -433,28 +544,30 @@ UIImage *CreateBorderImage(const RoundedRectangle &outBox, UIEdgeInsets borderIn
         // already represented by the host UIView. Every nested Begin is in
         // the host's local coordinate space and must be applied, including a
         // text content Begin that intentionally reuses the host text sign.
-        bool record_offset = !sign_stack_.empty();
+        bool record_offset = !scopes_.empty();
         if (!record_offset) {
           host_recording_size_ = CGSizeMake(item.payload.begin.w, item.payload.begin.h);
         }
-        sign_stack_.emplace(item.payload.begin.id);
-
-        x_stack_.emplace(record_offset ? item.payload.begin.x : 0.f);
-        left_offset_ += x_stack_.top();
-
-        y_stack_.emplace(record_offset ? item.payload.begin.y : 0.f);
-        top_offset_ += y_stack_.top();
+        DrawingScope scope{item.payload.begin.id, record_offset ? item.payload.begin.x : 0.f,
+                           record_offset ? item.payload.begin.y : 0.f, _scopeClips.count};
+        scopes_.push_back(scope);
+        left_offset_ += scope.x;
+        top_offset_ += scope.y;
         break;
       }
       case DisplayListOpType::kEnd: {
-        if (!sign_stack_.empty()) {
-          sign_stack_.pop();
+        if (scopes_.empty()) break;
+        DrawingScope scope = scopes_.back();
+        scopes_.pop_back();
+        while (_drawingDepth > scope.clip_count) {
+          _refLayer = _drawingScope.layer;
+          _drawingScope = _drawingScope.superview;
+          if (--_drawingDepth == 0) _drawingScope = nil;
         }
-        left_offset_ -= x_stack_.top();
-        x_stack_.pop();
-
-        top_offset_ -= y_stack_.top();
-        y_stack_.pop();
+        [_scopeClips removeObjectsInRange:NSMakeRange(scope.clip_count,
+                                                      _scopeClips.count - scope.clip_count)];
+        left_offset_ -= scope.x;
+        top_offset_ -= scope.y;
         break;
       }
       case DisplayListOpType::kFill: {
@@ -474,14 +587,12 @@ UIImage *CreateBorderImage(const RoundedRectangle &outBox, UIEdgeInsets borderIn
         auto offset_y = item.payload.draw_view.offset_y;
         if (static_cast<NSUInteger>(view_index) < hostSubviewsSnapshot.count) {
           refView = hostSubviewsSnapshot[view_index++];
-          _refLayer = refView.layer;
           _hasDrawnContent = YES;
         } else {
           refView = nil;
-          _refLayer = nil;
         }
         LynxRenderer *renderer = nil;
-        if ([refView conformsToProtocol:@protocol(LynxRendererHost)]) {
+        if ([refView respondsToSelector:@selector(renderer)]) {
           renderer = ((UIView<LynxRendererHost> *)refView).renderer;
         }
         NSNumber *refViewSign = refView.lynxSign;
@@ -492,6 +603,15 @@ UIImage *CreateBorderImage(const RoundedRectangle &outBox, UIEdgeInsets borderIn
           [renderer updateLayoutOffsetIfNeeded:CGPointMake(offset_x, offset_y)];
         } else if (legacyViewSignMatches) {
           UpdateLegacyViewLayoutOffsetIfNeeded(refView, CGPointMake(offset_x, offset_y));
+        }
+        if (refView) {
+          if (renderer == nil && _scopeClips.count) {
+            [[self drawingHost] addSubview:refView];
+          } else {
+            _drawingScope = nil;
+            _drawingDepth = 0;
+          }
+          _refLayer = refView.layer;
         }
         break;
       }
@@ -577,18 +697,16 @@ UIImage *CreateBorderImage(const RoundedRectangle &outBox, UIEdgeInsets borderIn
         }
         [imageManager setTarget:imageView];
 
-        BOOL needsInsertion = YES;
-        if (reused) {
-          NSArray<UIView *> *subviews = _view.subviews;
-          NSUInteger index = refView == nil ? 0 : [subviews indexOfObjectIdenticalTo:refView] + 1;
-          needsInsertion = imageView.superview != _view || index >= subviews.count ||
-                           subviews[index] != imageView;
-        }
-        if (needsInsertion) {
-          if (refView == nil) {
-            [_view insertSubview:imageView atIndex:0];
+        UIView *imageHost = [self drawingHost];
+        UIView *previousView = refView.superview == imageHost ? refView : nil;
+        NSArray<UIView *> *subviews = imageHost.subviews;
+        NSUInteger index = previousView ? [subviews indexOfObjectIdenticalTo:previousView] + 1 : 0;
+        if (imageView.superview != imageHost || index >= subviews.count ||
+            subviews[index] != imageView) {
+          if (previousView) {
+            [imageHost insertSubview:imageView aboveSubview:previousView];
           } else {
-            [_view insertSubview:imageView aboveSubview:refView];
+            [imageHost insertSubview:imageView atIndex:0];
           }
         }
 
@@ -799,21 +917,32 @@ UIImage *CreateBorderImage(const RoundedRectangle &outBox, UIEdgeInsets borderIn
         }
         break;
       }
+      case DisplayListOpType::kClipPath: {
+        _hasDrawnContent = YES;
+        const auto &clip = item.payload.clip_path;
+        [self pushClip:CreateClipShapeForPath(applying_list_->GetPath(clip.path_index),
+                                              clip.fill_rule, clip.x + left_offset_,
+                                              clip.y + top_offset_)];
+        break;
+      }
       case DisplayListOpType::kClipRect: {
         // Following decorations belong inside the clipped host, not in below-host siblings.
         // Leave decorations emitted before this clip (such as outset shadows) outside it.
         _hasDrawnContent = YES;
-        // Clear previous clip state to avoid state leakage when multiple kClipRect in same frame
-        _view.layer.mask = nil;
-        _view.layer.cornerRadius = 0;
-        _view.layer.masksToBounds = NO;
-
         RoundedRectangle roundedRect = MakeRoundedRectangle(
             item.payload.clip_rect.x + left_offset_, item.payload.clip_rect.y + top_offset_,
             item.payload.clip_rect.w, item.payload.clip_rect.h, item.payload.clip_rect.has_radii,
             item.payload.clip_rect.radii);
         CGRect rect = CGRectMake(roundedRect.GetX(), roundedRect.GetY(), roundedRect.GetWidth(),
                                  roundedRect.GetHeight());
+        if (scopes_.size() > 1) {
+          [self pushClip:CreateRoundedMaskLayer(CGRectZero, rect, roundedRect)];
+          break;
+        }
+        // Clear previous clip state to avoid state leakage when multiple kClipRect in same frame
+        _rootOverflowMask = nil;
+        _view.layer.cornerRadius = 0;
+        _view.layer.masksToBounds = NO;
         BOOL isFullView = CGRectEqualToRect(rect, _view.bounds);
 
         if (item.payload.clip_rect.has_radii) {
@@ -821,7 +950,7 @@ UIImage *CreateBorderImage(const RoundedRectangle &outBox, UIEdgeInsets borderIn
             _view.layer.cornerRadius = roundedRect.GetRadiusXTopLeft();
             _view.layer.masksToBounds = YES;
           } else {
-            _view.layer.mask = CreateRoundedMaskLayer(_view.bounds, rect, roundedRect);
+            _rootOverflowMask = CreateRoundedMaskLayer(_view.bounds, rect, roundedRect);
           }
         } else if (isFullView) {
           _view.layer.masksToBounds = YES;
@@ -829,7 +958,7 @@ UIImage *CreateBorderImage(const RoundedRectangle &outBox, UIEdgeInsets borderIn
           CAShapeLayer *maskLayer = [CAShapeLayer layer];
           maskLayer.frame = _view.bounds;
           maskLayer.path = [UIBezierPath bezierPathWithRect:rect].CGPath;
-          _view.layer.mask = maskLayer;
+          _rootOverflowMask = maskLayer;
         }
         break;
       }
@@ -946,13 +1075,16 @@ UIImage *CreateBorderImage(const RoundedRectangle &outBox, UIEdgeInsets borderIn
     previousImages = [NSMutableSet setWithArray:_contentImageViews];
     [_contentImageViews removeAllObjects];
   }
-  [self reset];
+  [self resetContent];
   _previousContent = previousContent;
   _previousImageViews = previousImages;
 
+  applying_list_ = list;
   reader_ = DisplayListReader(*list);
 
   [self processContentOperations];
+  applying_list_ = nullptr;
+  [self syncHostDecorationLayers];
   [_previousImageViews makeObjectsPerformSelector:@selector(removeFromSuperview)];
   _previousImageViews = nil;
   _previousContent = nil;
@@ -970,6 +1102,14 @@ UIImage *CreateBorderImage(const RoundedRectangle &outBox, UIEdgeInsets borderIn
 }
 
 - (void)reset {
+  [self resetContent];
+  _ownerClip = nil;
+}
+
+- (void)resetContent {
+  LynxClearClipMasks(&_clipMasks);
+  [self unwrapClipViews];
+  applying_list_ = nullptr;
   _reusableContent = nil;
   _previousContent = nil;
   _previousImageViews = nil;
@@ -981,12 +1121,10 @@ UIImage *CreateBorderImage(const RoundedRectangle &outBox, UIEdgeInsets borderIn
   _hostDecorationRefLayer = nil;
   _hostBackgroundLayer = nil;
   _hasDrawnContent = NO;
-  sign_stack_ = std::stack<int32_t>();
-  x_stack_ = std::stack<float>();
-  y_stack_ = std::stack<float>();
+  scopes_.clear();
   // Clear previous clip state
+  _rootOverflowMask = nil;
   if (_view) {
-    _view.layer.mask = nil;
     _view.layer.cornerRadius = 0;
     _view.layer.masksToBounds = NO;
   }
@@ -1026,7 +1164,7 @@ UIImage *CreateBorderImage(const RoundedRectangle &outBox, UIEdgeInsets borderIn
 }
 
 - (void)syncHostDecorationLayers {
-  if (_view == nil || _hostDecorationLayers.count == 0) {
+  if (_view == nil) {
     return;
   }
 
@@ -1036,6 +1174,10 @@ UIImage *CreateBorderImage(const RoundedRectangle &outBox, UIEdgeInsets borderIn
 
   [CATransaction begin];
   [CATransaction setDisableActions:YES];
+
+  if (_rootOverflowMask != nil && [_view isKindOfClass:[UIScrollView class]]) {
+    _rootOverflowMask.frame = hostLayer.bounds;
+  }
 
   for (CALayer *layer in _hostDecorationLayers) {
     layer.transform = CATransform3DIdentity;
@@ -1051,10 +1193,15 @@ UIImage *CreateBorderImage(const RoundedRectangle &outBox, UIEdgeInsets borderIn
     layer.hidden = hostHidden;
     layer.filters = hostLayer.filters;
   }
+
+  if (_ownerClip || _rootOverflowMask || _clipMasks) {
+    LynxSyncClipMasks(&_clipMasks, hostLayer, _hostDecorationLayers, _ownerClip, _rootOverflowMask);
+  }
   [CATransaction commit];
 }
 
 - (void)onRebuildSubRenderers {
+  [self unwrapClipViews];
   [_contentImageViews makeObjectsPerformSelector:@selector(removeFromSuperview)];
   [_contentImageViews removeAllObjects];
 }
@@ -1067,8 +1214,9 @@ UIImage *CreateBorderImage(const RoundedRectangle &outBox, UIEdgeInsets borderIn
 }
 
 - (void)positionImageLayer:(CALayer *)layer reused:(BOOL)reused {
-  if (reused && layer.superlayer == _view.layer) {
-    NSArray<CALayer *> *layers = _view.layer.sublayers;
+  CALayer *parent = layer.superlayer;
+  if (reused) {
+    NSArray<CALayer *> *layers = parent.sublayers;
     NSUInteger index = _refLayer == nil ? 0 : [layers indexOfObjectIdenticalTo:_refLayer] + 1;
     if (index < layers.count && layers[index] == layer) {
       _refLayer = layer;
@@ -1076,19 +1224,20 @@ UIImage *CreateBorderImage(const RoundedRectangle &outBox, UIEdgeInsets borderIn
     }
   }
   if (_refLayer == nil) {
-    [_view.layer insertSublayer:layer atIndex:0];
+    [parent insertSublayer:layer atIndex:0];
   } else {
-    [_view.layer insertSublayer:layer above:_refLayer];
+    [parent insertSublayer:layer above:_refLayer];
   }
   _refLayer = layer;
 }
 
 - (void)insertLayer:(CALayer *)layer {
+  UIView *host = [self drawingHost];
   _hasDrawnContent = YES;
   if (_refLayer == nil) {
-    [_view.layer insertSublayer:layer atIndex:0];
+    [host.layer insertSublayer:layer atIndex:0];
   } else {
-    [_view.layer insertSublayer:layer above:_refLayer];
+    [host.layer insertSublayer:layer above:_refLayer];
   }
   [_contentLayers addObject:layer];
   _refLayer = layer;
@@ -1146,7 +1295,7 @@ UIImage *CreateBorderImage(const RoundedRectangle &outBox, UIEdgeInsets borderIn
   // Decorations before a clip or content retain their below-host placement. Foreground
   // commands must instead follow the text/image/native child in display order.
   if (_hasDrawnContent) return NO;
-  if (sign_stack_.empty() || sign_stack_.top() != _view.renderer.sign) {
+  if (scopes_.empty() || scopes_.back().sign != _view.renderer.sign) {
     return NO;
   }
   return op == DisplayListOpType::kFill || op == DisplayListOpType::kBorder ||
