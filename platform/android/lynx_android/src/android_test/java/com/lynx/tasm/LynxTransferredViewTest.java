@@ -26,6 +26,9 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -331,6 +334,362 @@ public class LynxTransferredViewTest {
       owner.removeLynxViewClientV2(client);
       data.recycle();
       owner.destroy();
+    }
+  }
+
+  @Test
+  public void reloadFromBackgroundThreadDoesNotBlockWhileUiThreadWaits() throws Exception {
+    AtomicReference<LynxView> ownerRef = new AtomicReference<>();
+    AtomicReference<View> contentRef = new AtomicReference<>();
+    int[] releases = {0};
+    RuntimeException stopBeforeNativeReload = new RuntimeException("Stop before native reload");
+    LynxViewClientV2 client = new LynxViewClientV2() {
+      @Override
+      public void onPageStarted(LynxView owner, LynxPipelineInfo info) {
+        throw stopBeforeNativeReload;
+      }
+    };
+    assertTrue(UIThreadUtils.runOnUiThreadSync(() -> {
+      LynxView owner = new LynxView(mContext, new LynxViewBuilder()) {
+        @Override
+        public void dispatchTransferEvent(String type, JavaOnlyMap data) {
+          mTypes.add(type);
+          mData.add(data);
+        }
+      };
+      owner.addLynxViewClientV2(client);
+      owner.mLynxTemplateRender.new TASMCallback().onLoaded(0);
+      assertTrue(owner.mLynxTemplateRender.isTransferReady());
+      owner.loadTransfer("Message", new JavaOnlyMap(), new LynxTransferClient() {
+        @Override
+        public void onReleased(LynxTransferredView view, TransferReleaseReason reason) {
+          assertTrue(UIThreadUtils.isOnUiThread());
+          assertEquals(TransferReleaseReason.OWNER_DESTROY, reason);
+          releases[0]++;
+        }
+      });
+      View content = new View(mContext);
+      owner.dispatchTransferCreate(mData.get(0).getString("transferId"), mNativeOwner, content);
+      contentRef.set(content);
+      ownerRef.set(owner);
+    }));
+
+    LynxView owner = ownerRef.get();
+    LynxTemplateRender render = owner.mLynxTemplateRender;
+    TemplateData data = TemplateData.fromString("{}");
+    CountDownLatch uiBlocked = new CountDownLatch(1);
+    CountDownLatch bgReloadDone = new CountDownLatch(1);
+    CountDownLatch uiUnblocked = new CountDownLatch(1);
+    AtomicReference<Throwable> uiError = new AtomicReference<>();
+
+    try {
+      UIThreadUtils.runOnUiThread(() -> {
+        uiBlocked.countDown();
+        try {
+          if (!bgReloadDone.await(5, TimeUnit.SECONDS)) {
+            uiError.set(new AssertionError("Background reloadTemplate blocked waiting for UI"));
+          }
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+          uiError.set(e);
+        } finally {
+          uiUnblocked.countDown();
+        }
+      });
+      assertTrue("UI thread must enter blocking wait", uiBlocked.await(5, TimeUnit.SECONDS));
+
+      try {
+        render.reloadTemplate(data, null);
+        fail("The reload boundary must be reached.");
+      } catch (RuntimeException actual) {
+        assertSame(stopBeforeNativeReload, actual);
+      }
+      assertFalse(render.isTransferReady());
+      bgReloadDone.countDown();
+
+      assertTrue("UI thread must unblock", uiUnblocked.await(5, TimeUnit.SECONDS));
+      assertNull(uiError.get());
+
+      // Drain the async cleanup posted by reloadTemplate and verify state on the UI thread.
+      assertTrue(UIThreadUtils.runOnUiThreadSync(() -> {
+        assertEquals(1, releases[0]);
+        assertNull(contentRef.get().getParent());
+        assertFalse(render.isTransferReady());
+      }));
+    } finally {
+      bgReloadDone.countDown();
+      UIThreadUtils.runOnUiThreadSync(() -> {
+        owner.removeLynxViewClientV2(client);
+        data.recycle();
+        owner.destroy();
+      });
+    }
+  }
+
+  @Test
+  public void reloadFromBackgroundThreadWhenOnLoadedRunsBeforePostedCleanupPreservesNewTransfers()
+      throws Exception {
+    AtomicReference<LynxView> ownerRef = new AtomicReference<>();
+    int[] oldReleases = {0};
+    int[] newReleases = {0};
+    RuntimeException stopBeforeNativeReload = new RuntimeException("Stop before native reload");
+    LynxViewClientV2 client = new LynxViewClientV2() {
+      @Override
+      public void onPageStarted(LynxView owner, LynxPipelineInfo info) {
+        throw stopBeforeNativeReload;
+      }
+    };
+    assertTrue(UIThreadUtils.runOnUiThreadSync(() -> {
+      LynxView owner = new LynxView(mContext, new LynxViewBuilder()) {
+        @Override
+        public void dispatchTransferEvent(String type, JavaOnlyMap data) {
+          mTypes.add(type);
+          mData.add(data);
+        }
+      };
+      owner.addLynxViewClientV2(client);
+      owner.mLynxTemplateRender.new TASMCallback().onLoaded(0);
+      owner.loadTransfer("OldMessage", new JavaOnlyMap(), new LynxTransferClient() {
+        @Override
+        public void onReleased(LynxTransferredView view, TransferReleaseReason reason) {
+          assertEquals(TransferReleaseReason.OWNER_DESTROY, reason);
+          oldReleases[0]++;
+        }
+      });
+      ownerRef.set(owner);
+    }));
+
+    LynxView owner = ownerRef.get();
+    LynxTemplateRender render = owner.mLynxTemplateRender;
+    TemplateData data = TemplateData.fromString("{}");
+    CountDownLatch uiBlocked = new CountDownLatch(1);
+    CountDownLatch bgReloadDone = new CountDownLatch(1);
+    CountDownLatch onLoadedFinished = new CountDownLatch(1);
+    AtomicReference<Throwable> uiError = new AtomicReference<>();
+
+    try {
+      UIThreadUtils.runOnUiThread(() -> {
+        uiBlocked.countDown();
+        try {
+          if (!bgReloadDone.await(5, TimeUnit.SECONDS)) {
+            uiError.set(new AssertionError("Background reloadTemplate blocked waiting for UI"));
+            return;
+          }
+          // Simulate onLoaded running on the UI thread before the posted reload cleanup executes.
+          render.new TASMCallback().onLoaded(0);
+          assertEquals(1, oldReleases[0]);
+          assertTrue(render.isTransferReady());
+          owner.loadTransfer("NewMessage", new JavaOnlyMap(), new LynxTransferClient() {
+            @Override
+            public void onReleased(LynxTransferredView view, TransferReleaseReason reason) {
+              newReleases[0]++;
+            }
+          });
+        } catch (Throwable t) {
+          uiError.set(t);
+        } finally {
+          onLoadedFinished.countDown();
+        }
+      });
+      assertTrue("UI thread must enter blocking wait", uiBlocked.await(5, TimeUnit.SECONDS));
+
+      try {
+        render.reloadTemplate(data, null);
+        fail("The reload boundary must be reached.");
+      } catch (RuntimeException actual) {
+        assertSame(stopBeforeNativeReload, actual);
+      }
+      bgReloadDone.countDown();
+
+      assertTrue("onLoaded simulation must finish", onLoadedFinished.await(5, TimeUnit.SECONDS));
+      assertNull(uiError.get());
+
+      // Drain the late posted cleanup runnable and ensure it is a no-op.
+      assertTrue(UIThreadUtils.runOnUiThreadSync(() -> {
+        assertTrue(render.isTransferReady());
+        assertEquals(1, oldReleases[0]);
+        assertEquals(0, newReleases[0]);
+      }));
+    } finally {
+      bgReloadDone.countDown();
+      UIThreadUtils.runOnUiThreadSync(() -> {
+        owner.removeLynxViewClientV2(client);
+        data.recycle();
+        owner.destroy();
+      });
+    }
+  }
+
+  @Test
+  public void reloadFromBackgroundThreadFollowedByDestroySkipsLateCleanup() throws Exception {
+    AtomicReference<LynxView> ownerRef = new AtomicReference<>();
+    int[] releases = {0};
+    RuntimeException stopBeforeNativeReload = new RuntimeException("Stop before native reload");
+    LynxViewClientV2 client = new LynxViewClientV2() {
+      @Override
+      public void onPageStarted(LynxView owner, LynxPipelineInfo info) {
+        throw stopBeforeNativeReload;
+      }
+    };
+    assertTrue(UIThreadUtils.runOnUiThreadSync(() -> {
+      LynxView owner = new LynxView(mContext, new LynxViewBuilder()) {
+        @Override
+        public void dispatchTransferEvent(String type, JavaOnlyMap data) {
+          mTypes.add(type);
+          mData.add(data);
+        }
+      };
+      owner.addLynxViewClientV2(client);
+      owner.mLynxTemplateRender.new TASMCallback().onLoaded(0);
+      owner.loadTransfer("Message", new JavaOnlyMap(), new LynxTransferClient() {
+        @Override
+        public void onReleased(LynxTransferredView view, TransferReleaseReason reason) {
+          releases[0]++;
+        }
+      });
+      ownerRef.set(owner);
+    }));
+
+    LynxView owner = ownerRef.get();
+    LynxTemplateRender render = owner.mLynxTemplateRender;
+    TemplateData data = TemplateData.fromString("{}");
+    CountDownLatch uiBlocked = new CountDownLatch(1);
+    CountDownLatch bgReloadDone = new CountDownLatch(1);
+    CountDownLatch destroyDone = new CountDownLatch(1);
+    AtomicReference<Throwable> uiError = new AtomicReference<>();
+
+    try {
+      UIThreadUtils.runOnUiThread(() -> {
+        uiBlocked.countDown();
+        try {
+          if (!bgReloadDone.await(5, TimeUnit.SECONDS)) {
+            uiError.set(new AssertionError("Background reloadTemplate blocked waiting for UI"));
+            return;
+          }
+          owner.removeLynxViewClientV2(client);
+          owner.destroy();
+        } catch (Throwable t) {
+          uiError.set(t);
+        } finally {
+          destroyDone.countDown();
+        }
+      });
+      assertTrue("UI thread must enter blocking wait", uiBlocked.await(5, TimeUnit.SECONDS));
+
+      try {
+        render.reloadTemplate(data, null);
+        fail("The reload boundary must be reached.");
+      } catch (RuntimeException actual) {
+        assertSame(stopBeforeNativeReload, actual);
+      }
+      bgReloadDone.countDown();
+
+      assertTrue("destroy must finish", destroyDone.await(5, TimeUnit.SECONDS));
+      assertNull(uiError.get());
+
+      // Drain the late posted cleanup runnable after destroy.
+      assertTrue(UIThreadUtils.runOnUiThreadSync(() -> {
+        assertEquals(1, releases[0]);
+        assertFalse(render.isTransferReady());
+      }));
+    } finally {
+      bgReloadDone.countDown();
+      data.recycle();
+    }
+  }
+
+  @Test
+  public void reloadFromBackgroundThreadClearsTransfersCreatedByLatePreviousOnLoaded()
+      throws Exception {
+    AtomicReference<LynxView> ownerRef = new AtomicReference<>();
+    int[] prevOnLoadedReleases = {0};
+    int[] latestOnLoadedReleases = {0};
+    RuntimeException stopBeforeNativeReload = new RuntimeException("Stop before native reload");
+    LynxViewClientV2 client = new LynxViewClientV2() {
+      @Override
+      public void onPageStarted(LynxView owner, LynxPipelineInfo info) {
+        throw stopBeforeNativeReload;
+      }
+    };
+    assertTrue(UIThreadUtils.runOnUiThreadSync(() -> {
+      LynxView owner = new LynxView(mContext, new LynxViewBuilder()) {
+        @Override
+        public void dispatchTransferEvent(String type, JavaOnlyMap data) {
+          mTypes.add(type);
+          mData.add(data);
+        }
+      };
+      owner.addLynxViewClientV2(client);
+      ownerRef.set(owner);
+    }));
+
+    LynxView owner = ownerRef.get();
+    LynxTemplateRender render = owner.mLynxTemplateRender;
+    TemplateData data = TemplateData.fromString("{}");
+    CountDownLatch uiBlocked = new CountDownLatch(1);
+    CountDownLatch bgReloadDone = new CountDownLatch(1);
+    CountDownLatch prevOnLoadedFinished = new CountDownLatch(1);
+    AtomicReference<Throwable> uiError = new AtomicReference<>();
+
+    try {
+      UIThreadUtils.runOnUiThread(() -> {
+        uiBlocked.countDown();
+        try {
+          if (!bgReloadDone.await(5, TimeUnit.SECONDS)) {
+            uiError.set(new AssertionError("Background reloadTemplate blocked waiting for UI"));
+            return;
+          }
+          // Simulate queued onLoaded from load A running after reload B starts on a background
+          // thread, and creating a transfer during A's callback.
+          render.new TASMCallback().onLoaded(0);
+          owner.loadTransfer("FromLoadA", new JavaOnlyMap(), new LynxTransferClient() {
+            @Override
+            public void onReleased(LynxTransferredView view, TransferReleaseReason reason) {
+              assertEquals(TransferReleaseReason.OWNER_DESTROY, reason);
+              prevOnLoadedReleases[0]++;
+            }
+          });
+        } catch (Throwable t) {
+          uiError.set(t);
+        } finally {
+          prevOnLoadedFinished.countDown();
+        }
+      });
+      assertTrue("UI thread must enter blocking wait", uiBlocked.await(5, TimeUnit.SECONDS));
+
+      try {
+        render.reloadTemplate(data, null);
+        fail("The reload boundary must be reached.");
+      } catch (RuntimeException actual) {
+        assertSame(stopBeforeNativeReload, actual);
+      }
+      bgReloadDone.countDown();
+
+      assertTrue("Previous onLoaded simulation must finish",
+          prevOnLoadedFinished.await(5, TimeUnit.SECONDS));
+      assertNull(uiError.get());
+
+      // Drain B's late posted cleanup and then deliver B's onLoaded: transfers created during A's
+      // late callback must be cleared before B becomes ready, and B's new transfers must remain.
+      assertTrue(UIThreadUtils.runOnUiThreadSync(() -> {
+        render.new TASMCallback().onLoaded(0);
+        assertEquals(1, prevOnLoadedReleases[0]);
+        assertTrue(render.isTransferReady());
+        owner.loadTransfer("FromLoadB", new JavaOnlyMap(), new LynxTransferClient() {
+          @Override
+          public void onReleased(LynxTransferredView view, TransferReleaseReason reason) {
+            latestOnLoadedReleases[0]++;
+          }
+        });
+        assertEquals(0, latestOnLoadedReleases[0]);
+      }));
+    } finally {
+      bgReloadDone.countDown();
+      UIThreadUtils.runOnUiThreadSync(() -> {
+        owner.removeLynxViewClientV2(client);
+        data.recycle();
+        owner.destroy();
+      });
     }
   }
 }
