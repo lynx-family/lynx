@@ -9192,6 +9192,41 @@ TEST_F(FragmentDrawTest, BackgroundUrlPreservesFitModesAndOrigin) {
   }
 }
 
+TEST_F(FragmentDrawTest, NonePreservesBackgroundLayerIndices) {
+  auto element = manager->CreateFiberView();
+  Fragment fragment(element.get());
+  starlight::LayoutResultForRendering layout;
+  layout.size_ = FloatSize(100.f, 80.f);
+  fragment.UpdateLayout(layout);
+
+  constexpr char kImages[] =
+      "none, url(https://example.com/image.png), none, "
+      "linear-gradient(red, blue), none";
+  CSSParserConfigs configs;
+  CSSStringParser parser(kImages, sizeof(kImages) - 1, configs);
+  auto* style = element->computed_css_style();
+  ASSERT_TRUE(style->SetValue(kPropertyIDBackgroundImage,
+                              parser.ParseBackgroundImage()));
+  auto& data = *style->background_data_->image_data;
+  data.repeat = {starlight::BackgroundRepeatType::kRepeat,
+                 starlight::BackgroundRepeatType::kRepeat,
+                 starlight::BackgroundRepeatType::kNoRepeat,
+                 starlight::BackgroundRepeatType::kRepeat};
+
+  DisplayListBuilder builder;
+  fragment.DrawBackground(builder);
+  auto list = builder.Build();
+  auto items = CollectDisplayListItems(list);
+  ASSERT_EQ(items.size(), 6u);
+  EXPECT_EQ(items[3].type, DisplayListOpType::kLinearGradient);
+  ASSERT_EQ(items[5].type, DisplayListOpType::kBackgroundImage);
+  EXPECT_EQ(items[5].payload.background_image.repeat_x,
+            static_cast<int32_t>(starlight::BackgroundRepeatType::kNoRepeat));
+  ASSERT_EQ(fragment.background_image_resources_.size(), 5u);
+  EXPECT_TRUE(fragment.background_image_resources_[1].image);
+  EXPECT_EQ(list.Images().size(), 1u);
+}
+
 TEST_F(FragmentDrawTest, BackgroundLayersPaintBackToFrontWithOriginalIndices) {
   auto element = manager->CreateFiberView();
   Fragment fragment(element.get());
