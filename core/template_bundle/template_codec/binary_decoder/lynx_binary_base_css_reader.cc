@@ -98,6 +98,41 @@ bool LynxBinaryBaseCSSReader::EnableCssVariableMultiDefaultValue(
                                  LYNX_VERSION_2_14);
 }
 
+// static
+std::shared_ptr<SharedCSSFragment>
+LynxBinaryBaseCSSReader::DecodeCustomSectionStyleSheet(
+    const lepus::Value& content, const CompileOptions& options,
+    bool enable_inline_variables, bool enable_pre_process_attributes) {
+  if (!content.IsByteArray()) {
+    return nullptr;
+  }
+  auto bytes = content.ByteArray();
+  const size_t length = bytes ? bytes->GetLength() : 0;
+  if (length == 0) {
+    return nullptr;
+  }
+  LynxBinaryBaseCSSReader reader(
+      std::make_unique<lepus::ByteArrayInputStream>(bytes->GetPtr(), length));
+  reader.compile_options_ = options;
+  reader.enable_css_font_face_extension_ = Config::IsHigherOrEqual(
+      options.target_sdk_version_, FEATURE_CSS_FONT_FACE_EXTENSION);
+  reader.enable_css_variable_ = EnableCssVariable(options);
+  reader.enable_css_variable_multi_default_value_ =
+      EnableCssVariableMultiDefaultValue(options);
+  reader.enable_css_parser_ = EnableCssParser(options);
+  reader.enable_css_inline_variables_ = enable_inline_variables;
+  reader.enable_pre_process_attributes_ = enable_pre_process_attributes;
+  reader.decode_string_directly_ = true;
+
+  // Convert to shared ownership only after decoding succeeds. This reuses
+  // the same conversion as stylesheets parsed from text.
+  auto fragment = std::make_unique<SharedCSSFragment>();
+  if (!reader.DecodeCSSFragment(fragment.get(), length)) {
+    return nullptr;
+  }
+  return fragment;
+}
+
 bool LynxBinaryBaseCSSReader::DecodeCSSSelector(
     css::LynxCSSSelector* selector) {
   DECODE_VALUE(data);

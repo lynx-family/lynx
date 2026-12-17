@@ -5,6 +5,7 @@
 #ifndef CORE_RUNTIME_LEPUS_BINDINGS_STYLE_SHARED_CSS_FRAGMENT_WRAPPER_H_
 #define CORE_RUNTIME_LEPUS_BINDINGS_STYLE_SHARED_CSS_FRAGMENT_WRAPPER_H_
 
+#include <atomic>
 #include <memory>
 #include <utility>
 
@@ -16,20 +17,25 @@ namespace tasm {
 
 class SharedCSSFragmentWrapper : public lepus::RefCounted {
  public:
-  explicit SharedCSSFragmentWrapper(std::unique_ptr<SharedCSSFragment> fragment)
+  explicit SharedCSSFragmentWrapper(std::shared_ptr<SharedCSSFragment> fragment)
       : fragment_(std::move(fragment)) {}
-  std::unique_ptr<SharedCSSFragment> fragment_;
+  std::shared_ptr<SharedCSSFragment> fragment_;
 
   bool HasFontFacesResolved() const {
-    return fragment_->HasFontFacesResolved();
+    return has_font_faces_resolved_.load(std::memory_order_relaxed);
   }
   void MarkFontFacesResolved(bool resolved) {
-    fragment_->MarkFontFacesResolved(resolved);
+    has_font_faces_resolved_.store(resolved, std::memory_order_relaxed);
   }
 
   lepus::RefType GetRefType() const override {
     return lepus::RefType::kCSSFragment;
   }
+
+ private:
+  // Scopes adopting the same handle share this flag. Other loads of the same
+  // predecoded fragment must resolve their own fonts.
+  std::atomic_bool has_font_faces_resolved_{false};
 };
 
 }  // namespace tasm
