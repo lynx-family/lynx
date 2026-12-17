@@ -368,20 +368,13 @@ int UIDelegateHarmony::GetNodeForLocation(int x, int y) {
     if (!root) {
       return 0;
     }
-    float scaled_density = root->GetContext()->ScaledDensity();
-    if (scaled_density <= 0.f) {
-      scaled_density = 1.f;
+    float pos[2] = {static_cast<float>(x), static_cast<float>(y)};
+    float root_offset[2] = {0.f, 0.f};
+    if (GetActualScreenshotMode() == kScreenShotModeFullScreen &&
+        root->GetOffsetToWindow(root_offset)) {
+      pos[0] -= root_offset[0];
+      pos[1] -= root_offset[1];
     }
-    float local_x = static_cast<float>(x);
-    float local_y = static_cast<float>(y);
-    if (GetActualScreenshotMode() == kScreenShotModeFullScreen) {
-      ArkUI_IntOffset root_offset = {0, 0};
-      OH_ArkUI_NodeUtils_GetPositionWithTranslateInWindow(root->GetProxyNode(),
-                                                          &root_offset);
-      local_x -= root_offset.x;
-      local_y -= root_offset.y;
-    }
-    float pos[2] = {local_x / scaled_density, local_y / scaled_density};
     tasm::harmony::EventTarget* ui = root->HitTest(pos);
     return ui ? ui->Sign() : 0;
   }
@@ -452,6 +445,10 @@ std::vector<float> UIDelegateHarmony::GetTransformValue(
     OH_ArkUI_NodeUtils_GetPositionWithTranslateInWindow(root->GetProxyNode(),
                                                         &root_offset);
   }
+  float scaled_density = lynx_context->ScaledDensity();
+  if (scaled_density <= 0.f) {
+    scaled_density = 1.f;
+  }
   for (int i = 0; i < 4; ++i) {
     if (i == 0) {
       ui->GetTransformValue(
@@ -498,8 +495,8 @@ std::vector<float> UIDelegateHarmony::GetTransformValue(
           point);
     }
     for (int j = 0; j < 8; j += 2) {
-      point[j] += root_offset.x;
-      point[j + 1] += root_offset.y;
+      point[j] = (point[j] + root_offset.x) / scaled_density;
+      point[j + 1] = (point[j + 1] + root_offset.y) / scaled_density;
     }
     res[i * 8] = point[0];
     res[i * 8 + 1] = point[1];
