@@ -1335,6 +1335,21 @@ public class PlatformRendererContext implements TextMeasurerProvider {
     return makeReadOnlyDisplayListBuffer(nativeGetDisplayListDataBuffer(mNativePtr, id));
   }
 
+  ByteBuffer getMaskDisplayListItemsBuffer(int id) {
+    if (mDestroyed || mNativePtr == 0) {
+      return null;
+    }
+    return makeReadOnlyDisplayListBuffer(nativeGetMaskDisplayListItemsBuffer(
+        mNativePtr, id, DisplayListApplier.DISPLAY_LIST_ITEM_SIZE));
+  }
+
+  ByteBuffer getMaskDisplayListDataBuffer(int id) {
+    if (mDestroyed || mNativePtr == 0) {
+      return null;
+    }
+    return makeReadOnlyDisplayListBuffer(nativeGetMaskDisplayListDataBuffer(mNativePtr, id));
+  }
+
   static ByteBuffer makeReadOnlyDisplayListBuffer(ByteBuffer buffer) {
     return buffer == null ? null : buffer.asReadOnlyBuffer();
   }
@@ -1390,6 +1405,11 @@ public class PlatformRendererContext implements TextMeasurerProvider {
       long nativePtr, int id, int expectedItemSize);
 
   private native ByteBuffer nativeGetDisplayListDataBuffer(long nativePtr, int id);
+
+  private native ByteBuffer nativeGetMaskDisplayListItemsBuffer(
+      long nativePtr, int id, int expectedItemSize);
+
+  private native ByteBuffer nativeGetMaskDisplayListDataBuffer(long nativePtr, int id);
 
   native void nativeDestroy(long nativePtr);
 

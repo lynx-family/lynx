@@ -1096,14 +1096,8 @@ void UIBase::OnNodeReady() {
 
   if (((dirty_flags_ & (kFlagFrameChanged | kFlagMaskChanged)) != 0) &&
       mask_drawable_) {
-    if (mask_drawable_->HasImage()) {
-      // Isolate this subtree so DST_IN cannot erase the parent or its siblings.
-      NodeManager::Instance().SetAttributeWithNumberValue(
-          DrawNode(), NODE_BLEND_MODE,
-          static_cast<int32_t>(ARKUI_BLEND_MODE_SRC_OVER),
-          static_cast<int32_t>(BLEND_APPLY_TYPE_OFFSCREEN));
-    } else {
-      NodeManager::Instance().ResetAttribute(DrawNode(), NODE_BLEND_MODE);
+    if (!renderer_) {
+      UpdateMaskIsolation(mask_drawable_->HasImage());
     }
     mask_drawable_->UpdateBounds(0, 0, width_, height_, padding_left_,
                                  padding_top_, padding_right_, padding_bottom_,
@@ -1601,6 +1595,11 @@ void UIBase::DetachFragmentLayerRenderer() {
   fragment_owner_path_ = nullptr;
   ApplyFragmentLayerOwnerClip();
   renderer_.reset();
+  fragment_mask_.reset();
+  if (fragment_has_mask_) {
+    fragment_has_mask_ = false;
+    UpdateMaskIsolation(mask_drawable_ && mask_drawable_->HasImage());
+  }
   platform_renderer_.reset();
   if (!fragment_content_clip_path_.empty()) {
     NodeManager::Instance().ResetAttribute(Node(), NODE_CLIP_SHAPE);
@@ -1620,6 +1619,18 @@ void UIBase::UpdateFragmentLayerDisplayList(const DisplayList* display_list) {
   }
   UpdateFragmentLayerContentClip(*display_list);
   renderer_->UpdateDisplayList(display_list);
+  Invalidate();
+}
+
+void UIBase::UpdateFragmentLayerMask(std::shared_ptr<const DisplayList> mask) {
+  fragment_mask_ = std::move(mask);
+  const bool has_mask =
+      fragment_mask_ != nullptr && fragment_mask_->GetContentItemsSize() != 0;
+  if (has_mask != fragment_has_mask_) {
+    fragment_has_mask_ = has_mask;
+    if (has_mask) EnsureMaskOverlay();
+    UpdateMaskIsolation(has_mask);
+  }
   Invalidate();
 }
 
@@ -1775,6 +1786,9 @@ void UIBase::UpdateFragmentLayerSubtreeProperties(
         ApplyFragmentLayerOwnerClip();
         break;
       case DisplayListSubtreePropertyOpType::kMask:
+        UpdateFragmentLayerMask(property.data.mask.has_mask
+                                    ? display_list.MaskDisplayListRef()
+                                    : nullptr);
         break;
     }
   }
@@ -1845,8 +1859,12 @@ void UIBase::OnAttachedToFragmentLayerTree() {
 
 void UIBase::OnOverlayDraw(OH_Drawing_Canvas* canvas, ArkUI_NodeHandle node) {
   TRACE_EVENT(LYNX_TRACE_CATEGORY, UIBASE_ON_OVERLAY_DRAW);
-  bool need_draw = draw_node_ ? node == draw_node_ : node == Node();
-  if (need_draw && mask_drawable_) {
+  if (node != DrawNode()) return;
+  if (renderer_) {
+    if (fragment_has_mask_ && fragment_mask_) {
+      renderer_->DrawMask(*fragment_mask_, canvas);
+    }
+  } else if (mask_drawable_) {
     mask_drawable_->Render(canvas);
   }
 }
@@ -3682,11 +3700,32 @@ void UIBase::SetMaskRepeat(const lepus::Value& value) {
   mask_drawable_->SetBackgroundRepeat(value);
 }
 
+void UIBase::UpdateMaskIsolation(bool enabled) {
+  // Isolate this subtree so DST_IN cannot erase the parent or its siblings.
+  if (enabled) {
+    NodeManager::Instance().SetAttributeWithNumberValue(
+        DrawNode(), NODE_BLEND_MODE,
+        static_cast<int32_t>(ARKUI_BLEND_MODE_SRC_OVER),
+        static_cast<int32_t>(BLEND_APPLY_TYPE_OFFSCREEN));
+  } else {
+    NodeManager::Instance().ResetAttribute(DrawNode(), NODE_BLEND_MODE);
+  }
+}
+
+void UIBase::EnsureMaskOverlay() {
+  // InitDrawNode registers its own overlay. Node's callback can be shared
+  // with SVG content and remains registered until Destroy.
+  if (!draw_node_ && !mask_overlay_registered_) {
+    NodeManager::Instance().RegisterNodeCustomEvent(
+        Node(), ARKUI_NODE_CUSTOM_EVENT_ON_OVERLAY_DRAW, this);
+    mask_overlay_registered_ = true;
+  }
+}
+
 void UIBase::CreateOrUpdateMask() {
   TRACE_EVENT(LYNX_TRACE_CATEGORY, "UIBase::CreateOrUpdateMask");
   if (!mask_drawable_) {
-    NodeManager::Instance().RegisterNodeCustomEvent(
-        Node(), ARKUI_NODE_CUSTOM_EVENT_ON_OVERLAY_DRAW, this);
+    EnsureMaskOverlay();
     mask_drawable_ =
         std::make_unique<BackgroundDrawable>(weak_from_this(), true);
   }

@@ -11,6 +11,8 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.Picture;
 import android.graphics.PointF;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffXfermode;
 import android.graphics.RadialGradient;
 import android.graphics.Rect;
 import android.graphics.RectF;
@@ -174,6 +176,7 @@ public class DisplayListApplier implements Drawable.Callback {
   private RectF mRootShadowBounds;
   private Rect mTextClipBounds;
   private Picture mOverflowTextPicture;
+  private Paint mMaskPaint;
 
   private WeakReference<IRendererHost> mHostLayer;
 
@@ -181,11 +184,9 @@ public class DisplayListApplier implements Drawable.Callback {
 
   public DisplayListApplier(ByteBuffer itemsBuffer, ByteBuffer dataBuffer,
       PlatformRendererContext platformRendererContext, IRendererHost hostLayer) {
-    mItemsBuffer = itemsBuffer;
-    mDataBuffer = dataBuffer;
+    setBuffer(itemsBuffer, dataBuffer);
     mPaint = new Paint();
     mPaint.setAntiAlias(true);
-    reset();
     mTextMeasurer = platformRendererContext.getTextMeasurer();
     mContext = platformRendererContext;
     mHostLayer = new WeakReference<>(hostLayer);
@@ -732,20 +733,6 @@ public class DisplayListApplier implements Drawable.Callback {
           break;
         }
 
-        case OP_BACKGROUND_IMAGE: {
-          int imageId = getIntAt(itemByteOffset + BACKGROUND_IMAGE_ID_OFFSET);
-          int tilingIndex = getIntAt(itemByteOffset + BACKGROUND_IMAGE_TILING_INDEX_OFFSET);
-          int clipIndex = getIntAt(itemByteOffset + BACKGROUND_IMAGE_CLIP_INDEX_OFFSET);
-          int repeatX = getIntAt(itemByteOffset + BACKGROUND_IMAGE_REPEAT_X_OFFSET);
-          int repeatY = getIntAt(itemByteOffset + BACKGROUND_IMAGE_REPEAT_Y_OFFSET);
-          int sizeMode = getIntAt(itemByteOffset + BACKGROUND_IMAGE_SIZE_MODE_OFFSET);
-          float positionX = getFloatAt(itemByteOffset + BACKGROUND_IMAGE_POSITION_X_OFFSET);
-          float positionY = getFloatAt(itemByteOffset + BACKGROUND_IMAGE_POSITION_Y_OFFSET);
-          drawBackgroundImage(canvas, imageId, tilingIndex, clipIndex, repeatX, repeatY, sizeMode,
-              positionX, positionY);
-          break;
-        }
-
         case OP_BORDER: {
           mPaint.reset();
           mPaint.setAntiAlias(true);
@@ -821,104 +808,12 @@ public class DisplayListApplier implements Drawable.Callback {
           break;
         }
 
-        case OP_LINEAR_GRADIENT: {
-          int innerPlusOne = getIntAt(itemByteOffset + GRADIENT_INNER_CLIP_INDEX_PLUS_ONE_OFFSET);
-          int colorCount = getIntAt(itemByteOffset + GRADIENT_COLOR_COUNT_OFFSET);
-          int stopCount = getIntAt(itemByteOffset + GRADIENT_STOP_COUNT_OFFSET);
-          int tilingIndex = getIntAt(itemByteOffset + GRADIENT_TILING_INDEX_OFFSET);
-          int clipIndex = getIntAt(itemByteOffset + GRADIENT_CLIP_INDEX_OFFSET);
-          int repeatX = getIntAt(itemByteOffset + GRADIENT_REPEAT_X_OFFSET);
-          int repeatY = getIntAt(itemByteOffset + GRADIENT_REPEAT_Y_OFFSET);
-          float angle = getFloatAt(itemByteOffset + GRADIENT_ANGLE_OFFSET);
-
-          int[] colors = null;
-          if (colorCount > 0) {
-            int colorOffset = getIntAt(itemByteOffset + GRADIENT_COLOR_COUNT_OFFSET_OFFSET);
-            if (mReusableGradientColors == null || mReusableGradientColors.length != colorCount) {
-              mReusableGradientColors = new int[colorCount];
-            }
-            colors = mReusableGradientColors;
-            for (int i = 0; i < colorCount; i++) {
-              colors[i] = mDataBuffer == null ? 0 : mDataBuffer.getInt(colorOffset + i * 4);
-            }
-          }
-
-          float[] stops = null;
-          if (stopCount > 0) {
-            int stopOffset = getIntAt(itemByteOffset + GRADIENT_STOP_COUNT_OFFSET_OFFSET);
-            if (mReusableGradientStops == null || mReusableGradientStops.length != stopCount) {
-              mReusableGradientStops = new float[stopCount];
-            }
-            stops = mReusableGradientStops;
-            for (int i = 0; i < stopCount; i++) {
-              stops[i] = mDataBuffer == null ? 0.0f : mDataBuffer.getFloat(stopOffset + i * 4);
-            }
-          }
-
-          drawLinearGradient(canvas, angle, colors, stops, tilingIndex, clipIndex, repeatX, repeatY,
-              innerPlusOne == 0 ? null : getRoundedRectangle(innerPlusOne - 1));
-          break;
-        }
-
+        case OP_BACKGROUND_IMAGE:
+        case OP_LINEAR_GRADIENT:
         case OP_CONIC_GRADIENT:
-        case OP_RADIAL_GRADIENT: {
-          int colorCount = getIntAt(itemByteOffset + GRADIENT_COLOR_COUNT_OFFSET);
-          int stopCount = getIntAt(itemByteOffset + GRADIENT_STOP_COUNT_OFFSET);
-          int tilingIndex = getIntAt(itemByteOffset + GRADIENT_TILING_INDEX_OFFSET);
-          int clipIndex = getIntAt(itemByteOffset + GRADIENT_CLIP_INDEX_OFFSET);
-          int repeatX = getIntAt(itemByteOffset + GRADIENT_REPEAT_X_OFFSET);
-          int repeatY = getIntAt(itemByteOffset + GRADIENT_REPEAT_Y_OFFSET);
-          float centerX = getFloatAt(itemByteOffset + RADIAL_GRADIENT_CENTER_X_OFFSET);
-          float centerY = getFloatAt(itemByteOffset + RADIAL_GRADIENT_CENTER_Y_OFFSET);
-
-          int[] colors = null;
-          if (colorCount > 0) {
-            int colorOffset = getIntAt(itemByteOffset + GRADIENT_COLOR_COUNT_OFFSET_OFFSET);
-            if (mReusableGradientColors == null || mReusableGradientColors.length != colorCount) {
-              mReusableGradientColors = new int[colorCount];
-            }
-            colors = mReusableGradientColors;
-            for (int i = 0; i < colorCount; i++) {
-              colors[i] = mDataBuffer == null ? 0 : mDataBuffer.getInt(colorOffset + i * 4);
-            }
-          }
-
-          float[] stops = null;
-          if (stopCount > 0) {
-            int stopOffset = getIntAt(itemByteOffset + GRADIENT_STOP_COUNT_OFFSET_OFFSET);
-            if (mReusableGradientStops == null || mReusableGradientStops.length != stopCount) {
-              mReusableGradientStops = new float[stopCount];
-            }
-            stops = mReusableGradientStops;
-            for (int i = 0; i < stopCount; i++) {
-              stops[i] = mDataBuffer == null ? 0.0f : mDataBuffer.getFloat(stopOffset + i * 4);
-            }
-          }
-
-          if (op == OP_CONIC_GRADIENT) {
-            // Limit the visible clip to the host, but preserve the authored
-            // tile's center and repeat period when it extends past the host.
-            RoundedRectangle tile = shouldIncludeScrollOffsetForHostBounds()
-                ? getNormalizedRoundedRectangle(tilingIndex)
-                : getRoundedRectangle(tilingIndex);
-            RoundedRectangle clip = getNormalizedRoundedRectangle(clipIndex);
-            if (tile != null && clip != null && colors != null && colors.length >= 2
-                && (stops == null || stops.length == colors.length)) {
-              SweepGradient gradient = new SweepGradient(centerX, centerY, colors, stops);
-              Matrix rotation = new Matrix();
-              rotation.setRotate(getFloatAt(itemByteOffset + CONIC_GRADIENT_ANGLE_OFFSET) - 90.f,
-                  centerX, centerY);
-              gradient.setLocalMatrix(rotation);
-              drawGradient(canvas, gradient, tile, clip, repeatX, repeatY);
-            }
-          } else {
-            float radiusX = getFloatAt(itemByteOffset + RADIAL_GRADIENT_RADIUS_X_OFFSET);
-            float radiusY = getFloatAt(itemByteOffset + RADIAL_GRADIENT_RADIUS_Y_OFFSET);
-            drawRadialGradient(canvas, centerX, centerY, radiusX, radiusY, colors, stops,
-                tilingIndex, clipIndex, repeatX, repeatY);
-          }
+        case OP_RADIAL_GRADIENT:
+          drawImageLayer(canvas, op, itemByteOffset);
           break;
-        }
 
         default:
           break;
@@ -929,6 +824,142 @@ public class DisplayListApplier implements Drawable.Callback {
 
     mItemIndex = currentItemIndex;
     return viewportSaveCount;
+  }
+
+  RectF getMaskBounds(float fallbackWidth, float fallbackHeight) {
+    if (mItemsBuffer == null || mItemsBuffer.capacity() < DISPLAY_LIST_ITEM_SIZE) {
+      return null;
+    }
+    RectF bounds = getHostBoundsRectF(shouldIncludeScrollOffsetForHostBounds());
+    if (bounds.isEmpty()) {
+      bounds.set(0, 0, fallbackWidth, fallbackHeight);
+    }
+    return bounds;
+  }
+
+  void drawMask(Canvas canvas, RectF bounds) {
+    if (mItemsBuffer == null) {
+      return;
+    }
+    if (mMaskPaint == null) {
+      mMaskPaint = new Paint();
+      mMaskPaint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.DST_IN));
+    }
+    // Composite one complete alpha plane. Unpainted pixels, including gaps
+    // between tiles and pending images, must also clear the destination.
+    int count = canvas.saveLayer(bounds, mMaskPaint, Canvas.ALL_SAVE_FLAG);
+    int previousDepth = mFragmentDepth;
+    mFragmentDepth = 1;
+    mRoundedRectangleArray.clear();
+    int itemCount = mItemsBuffer.capacity() / DISPLAY_LIST_ITEM_SIZE;
+    try {
+      for (int i = 0; i < itemCount; ++i) {
+        int offset = i * DISPLAY_LIST_ITEM_SIZE;
+        int op = getIntAt(offset + TYPE_OFFSET);
+        if (op == OP_RECORD_BOX) {
+          float left = getFloatAt(offset + RECORD_BOX_X_OFFSET);
+          float top = getFloatAt(offset + RECORD_BOX_Y_OFFSET);
+          float width = getFloatAt(offset + RECORD_BOX_W_OFFSET);
+          float height = getFloatAt(offset + RECORD_BOX_H_OFFSET);
+          RectF rectF = new RectF(left, top, left + width, top + height);
+          float[] borderRadii = null;
+          if (getIntAt(offset + RECORD_BOX_HAS_RADII_OFFSET) != 0) {
+            borderRadii = new float[8];
+            int radiiOffset = offset + RECORD_BOX_RADII_OFFSET;
+            for (int j = 0; j < 8; j++) {
+              borderRadii[j] = getFloatAt(radiiOffset + j * 4);
+            }
+          }
+          recordRoundedRectangle(new RoundedRectangle(rectF, borderRadii));
+        } else if (op == OP_BACKGROUND_IMAGE || op == OP_LINEAR_GRADIENT || op == OP_RADIAL_GRADIENT
+            || op == OP_CONIC_GRADIENT) {
+          drawImageLayer(canvas, op, offset);
+        }
+      }
+    } finally {
+      mFragmentDepth = previousDepth;
+      canvas.restoreToCount(count);
+    }
+  }
+
+  private void drawImageLayer(Canvas canvas, int op, int itemByteOffset) {
+    if (op == OP_BACKGROUND_IMAGE) {
+      int imageId = getIntAt(itemByteOffset + BACKGROUND_IMAGE_ID_OFFSET);
+      int tilingIndex = getIntAt(itemByteOffset + BACKGROUND_IMAGE_TILING_INDEX_OFFSET);
+      int clipIndex = getIntAt(itemByteOffset + BACKGROUND_IMAGE_CLIP_INDEX_OFFSET);
+      int repeatX = getIntAt(itemByteOffset + BACKGROUND_IMAGE_REPEAT_X_OFFSET);
+      int repeatY = getIntAt(itemByteOffset + BACKGROUND_IMAGE_REPEAT_Y_OFFSET);
+      int sizeMode = getIntAt(itemByteOffset + BACKGROUND_IMAGE_SIZE_MODE_OFFSET);
+      float positionX = getFloatAt(itemByteOffset + BACKGROUND_IMAGE_POSITION_X_OFFSET);
+      float positionY = getFloatAt(itemByteOffset + BACKGROUND_IMAGE_POSITION_Y_OFFSET);
+      drawBackgroundImage(canvas, imageId, tilingIndex, clipIndex, repeatX, repeatY, sizeMode,
+          positionX, positionY);
+      return;
+    }
+    if (op != OP_LINEAR_GRADIENT && op != OP_RADIAL_GRADIENT && op != OP_CONIC_GRADIENT) {
+      return;
+    }
+    int colorCount = getIntAt(itemByteOffset + GRADIENT_COLOR_COUNT_OFFSET);
+    int stopCount = getIntAt(itemByteOffset + GRADIENT_STOP_COUNT_OFFSET);
+    int tilingIndex = getIntAt(itemByteOffset + GRADIENT_TILING_INDEX_OFFSET);
+    int clipIndex = getIntAt(itemByteOffset + GRADIENT_CLIP_INDEX_OFFSET);
+    int repeatX = getIntAt(itemByteOffset + GRADIENT_REPEAT_X_OFFSET);
+    int repeatY = getIntAt(itemByteOffset + GRADIENT_REPEAT_Y_OFFSET);
+    int[] colors = null;
+    if (colorCount > 0) {
+      int colorOffset = getIntAt(itemByteOffset + GRADIENT_COLOR_COUNT_OFFSET_OFFSET);
+      if (mReusableGradientColors == null || mReusableGradientColors.length != colorCount) {
+        mReusableGradientColors = new int[colorCount];
+      }
+      colors = mReusableGradientColors;
+      for (int i = 0; i < colorCount; i++) {
+        colors[i] = mDataBuffer == null ? 0 : mDataBuffer.getInt(colorOffset + i * 4);
+      }
+    }
+
+    float[] stops = null;
+    if (stopCount > 0) {
+      int stopOffset = getIntAt(itemByteOffset + GRADIENT_STOP_COUNT_OFFSET_OFFSET);
+      if (mReusableGradientStops == null || mReusableGradientStops.length != stopCount) {
+        mReusableGradientStops = new float[stopCount];
+      }
+      stops = mReusableGradientStops;
+      for (int i = 0; i < stopCount; i++) {
+        stops[i] = mDataBuffer == null ? 0.0f : mDataBuffer.getFloat(stopOffset + i * 4);
+      }
+    }
+
+    if (op == OP_LINEAR_GRADIENT) {
+      int innerPlusOne = getIntAt(itemByteOffset + GRADIENT_INNER_CLIP_INDEX_PLUS_ONE_OFFSET);
+      float angle = getFloatAt(itemByteOffset + GRADIENT_ANGLE_OFFSET);
+      drawLinearGradient(canvas, angle, colors, stops, tilingIndex, clipIndex, repeatX, repeatY,
+          innerPlusOne == 0 ? null : getRoundedRectangle(innerPlusOne - 1));
+      return;
+    }
+    float centerX = getFloatAt(itemByteOffset + RADIAL_GRADIENT_CENTER_X_OFFSET);
+    float centerY = getFloatAt(itemByteOffset + RADIAL_GRADIENT_CENTER_Y_OFFSET);
+    if (op == OP_CONIC_GRADIENT) {
+      // Limit the visible clip to the host, but preserve the authored
+      // tile's center and repeat period when it extends past the host.
+      RoundedRectangle tile = shouldIncludeScrollOffsetForHostBounds()
+          ? getNormalizedRoundedRectangle(tilingIndex)
+          : getRoundedRectangle(tilingIndex);
+      RoundedRectangle clip = getNormalizedRoundedRectangle(clipIndex);
+      if (tile != null && clip != null && colors != null && colors.length >= 2
+          && (stops == null || stops.length == colors.length)) {
+        SweepGradient gradient = new SweepGradient(centerX, centerY, colors, stops);
+        Matrix rotation = new Matrix();
+        rotation.setRotate(
+            getFloatAt(itemByteOffset + CONIC_GRADIENT_ANGLE_OFFSET) - 90.f, centerX, centerY);
+        gradient.setLocalMatrix(rotation);
+        drawGradient(canvas, gradient, tile, clip, repeatX, repeatY);
+      }
+    } else {
+      float radiusX = getFloatAt(itemByteOffset + RADIAL_GRADIENT_RADIUS_X_OFFSET);
+      float radiusY = getFloatAt(itemByteOffset + RADIAL_GRADIENT_RADIUS_Y_OFFSET);
+      drawRadialGradient(canvas, centerX, centerY, radiusX, radiusY, colors, stops, tilingIndex,
+          clipIndex, repeatX, repeatY);
+    }
   }
 
   private void drawLinearGradient(Canvas canvas, float angle, int[] colors, float[] stops,

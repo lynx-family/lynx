@@ -20,6 +20,11 @@
 - (void)applyClipPathProperty:(const lynx::tasm::SubtreeProperty &)property
                      fromList:(const lynx::tasm::DisplayList *)list;
 
+- (void)applyMaskProperty:(const lynx::tasm::SubtreeProperty &)property
+                 fromList:(const lynx::tasm::DisplayList *)list;
+
+- (UIView *)contentView;
+
 - (void)detachHostDecorationLayers;
 
 - (void)reattachHostDecorationLayers;

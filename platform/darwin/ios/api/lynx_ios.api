@@ -1375,6 +1375,8 @@ public class LynxDisplayListApplier : NSObject {
   public instancetype LynxDisplayListApplier::initWithView:andContext:(UIView< LynxRendererHost > *view,[andContext] LynxRendererContext *context);
   public void LynxDisplayListApplier::applyDisplayList:(lynx::tasm::DisplayList *list);
   public void LynxDisplayListApplier::applyClipPathProperty:fromList:(const lynx::tasm::SubtreeProperty &property,[fromList] const lynx::tasm::DisplayList *list);
+  public void LynxDisplayListApplier::applyMaskProperty:fromList:(const lynx::tasm::SubtreeProperty &property,[fromList] const lynx::tasm::DisplayList *list);
+  public UIView * LynxDisplayListApplier::contentView();
   public void LynxDisplayListApplier::detachHostDecorationLayers();
   public void LynxDisplayListApplier::reattachHostDecorationLayers();
   public void LynxDisplayListApplier::syncHostDecorationLayers();
@@ -3396,6 +3398,7 @@ public class LynxRenderer : NSObject {
   public void LynxRenderer()::publishStickyOffset:(CGPoint offset);
   public void LynxRenderer()::publishIsOnTree:(BOOL isOnTree);
   public void LynxRenderer()::publishSiblingOrder:(int32_t order);
+  public UIView * LynxRenderer()::childContainerView();
   public void LynxRenderer()::detachHostDecorationLayers();
   public void LynxRenderer()::reattachHostDecorationLayers();
   public void LynxRenderer()::syncHostDecorationLayers();

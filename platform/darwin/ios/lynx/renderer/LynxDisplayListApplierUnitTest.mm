@@ -114,7 +114,7 @@ uint8_t LayerPixelAlpha(CALayer *layer, size_t x, size_t y) {
 constexpr int32_t kViewType = static_cast<int32_t>(PlatformRendererType::kView);
 
 void AppendBegin(DisplayList &list, int32_t id, int32_t type, float x, float y, float w, float h) {
-  DisplayListItem item;
+  DisplayListItem item{};
   item.type = DisplayListOpType::kBegin;
   item.payload.begin.id = id;
   item.payload.begin.type = type;
@@ -599,6 +599,184 @@ void AppendClipRect(DisplayList &list, float x, float y, float w, float h, bool 
 }
 
 - (void)tearDown {
+}
+
+- (void)testMaskGroupsDecorationsAndNativeContentWithIndependentOverflowClip {
+  UIView *parent = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 200, 200)];
+  LynxMockView *host = [[LynxMockView alloc] initWithFrame:CGRectMake(20, 30, 100, 80)];
+  LynxRenderer *renderer = [host createRendererWithSign:1 andContext:nil];
+  [parent addSubview:host];
+  LynxMockView *child = [[LynxMockView alloc] initWithFrame:CGRectMake(0, 0, 40, 30)];
+  [child createRendererWithSign:2 andContext:nil];
+  [host addSubview:child];
+  UIView *content = nil;
+  for (CGFloat width : {100.f, 120.f}) {
+    host.frame = CGRectMake(20, 30, width, 80);
+    DisplayList list;
+    AppendBegin(list, 1, kViewType, 20, 30, width, 80);
+    AppendRecordBox(list, 0, 0, width, 80);
+    AppendFill(list, 0xffff0000, 0);
+    const float radii[] = {5, 5, 6, 6, 7, 7, 8, 8};
+    AppendClipRect(list, 5, 7, width - 10, 66, true, radii);
+    AppendDrawView(list, 2, 10, 11);
+    AppendFill(list, 0x400000ff, 0);
+    AppendEnd(list);
+    auto mask = std::make_shared<DisplayList>();
+    AppendRecordBox(*mask, 0, 0, width, 80);
+    mask->EmplaceItem(DisplayListOpType::kBeginMaskLayer).payload.begin_mask_layer.composite =
+        MaskComposite::kAdd;
+    mask->AddLinearGradient(90, {0x80000000, 0x00000000}, {0, 1}, 0, 0, 1, 1);
+    mask->EmplaceItem(DisplayListOpType::kEndMaskLayer);
+    list.SetMaskDisplayList(mask);
+    SubtreeProperty maskProp{};
+    maskProp.type = DisplayListSubtreePropertyOpType::kMask;
+    maskProp.data.mask.has_mask = 1;
+    list.AddSubtreeProperty(maskProp);
+    [renderer updateDisplayList:&list];
+    [renderer applySubtreePropertiesFromList:&list];
+    [renderer applyOpacity:0.5];
+    [renderer syncHostDecorationLayers];
+    if (content) XCTAssertEqual(content, [renderer childContainerView]);
+    content = [renderer childContainerView];
+    XCTAssertNotEqual(content, host);
+    XCTAssertEqualObjects(parent.subviews, (@[ host ]));
+    XCTAssertEqualObjects(parent.layer.sublayers, (@[ host.layer ]));
+    XCTAssertEqual(host.layer.mask.sublayers.count, 1u);
+    XCTAssertTrue(CGRectEqualToRect(host.layer.mask.frame, host.bounds));
+    XCTAssertTrue([host.layer.mask.sublayers.firstObject isKindOfClass:CAReplicatorLayer.class]);
+    XCTAssertEqual(host.layer.sublayers.count, 2u);
+    XCTAssertEqual(host.layer.sublayers.lastObject, content.layer);
+    CALayer *fill = host.layer.sublayers.firstObject;
+    XCTAssertTrue(CGColorEqualToColor(fill.backgroundColor, UIColor.redColor.CGColor));
+    XCTAssertEqualWithAccuracy(fill.opacity, 1, 0.001);
+    XCTAssertEqualWithAccuracy(host.alpha, 0.5, 0.001);
+    XCTAssertTrue([content.layer.mask isKindOfClass:CAShapeLayer.class]);
+    XCTAssertTrue(CGRectEqualToRect(content.layer.mask.frame, host.bounds));
+    XCTAssertEqual(child.superview, content);
+    XCTAssertEqual(content.layer.sublayers.firstObject, child.layer);
+    XCTAssertEqual(content.layer.sublayers.count, 2u);
+    XCTAssertTrue(CGPointEqualToPoint(child.frame.origin, CGPointMake(10, 11)));
+    XCTAssertEqual([host hitTest:CGPointMake(12, 15) withEvent:nil], child);
+    XCTAssertEqual([host hitTest:CGPointMake(80, 70) withEvent:nil], host);
+  }
+
+  DisplayList cleared;
+  AppendBegin(cleared, 1, kViewType, 0, 0, 120, 80);
+  AppendRecordBox(cleared, 0, 0, 120, 80);
+  AppendFill(cleared, 0xff00ff00, 0);
+  AppendDrawView(cleared, 2);
+  AppendEnd(cleared);
+  SubtreeProperty clearMask{};
+  clearMask.type = DisplayListSubtreePropertyOpType::kMask;
+  clearMask.data.mask.has_mask = 0;
+  cleared.AddSubtreeProperty(clearMask);
+  [renderer updateDisplayList:&cleared];
+  [renderer applySubtreePropertiesFromList:&cleared];
+  XCTAssertNil(host.layer.mask);
+  XCTAssertNil(content.superview);
+  XCTAssertNil(content.layer.mask);
+  XCTAssertEqual(child.superview, host);
+  XCTAssertEqual([renderer childContainerView], host);
+  XCTAssertEqualObjects(host.layer.sublayers, (@[ child.layer ]));
+  XCTAssertEqual(parent.layer.sublayers.count, 2u);
+  XCTAssertEqual(parent.layer.sublayers.lastObject, host.layer);
+}
+
+- (void)testChildInsertedByUIOwnerUsesExistingMaskContainer {
+  LynxMockView *host = [[LynxMockView alloc] initWithFrame:CGRectMake(0, 0, 100, 80)];
+  LynxUI *parentUI = [[LynxUI alloc] initWithView:host];
+  LynxRenderer *renderer = [host createRendererWithSign:1 andContext:nil];
+  DisplayList list;
+  AppendBegin(list, 1, kViewType, 0, 0, 100, 80);
+  AppendEnd(list);
+  auto mask = std::make_shared<DisplayList>();
+  mask->EmplaceItem(DisplayListOpType::kBeginMaskLayer).payload.begin_mask_layer.composite =
+      MaskComposite::kAdd;
+  mask->EmplaceItem(DisplayListOpType::kEndMaskLayer);
+  list.SetMaskDisplayList(mask);
+  SubtreeProperty maskProp{};
+  maskProp.type = DisplayListSubtreePropertyOpType::kMask;
+  maskProp.data.mask.has_mask = 1;
+  list.AddSubtreeProperty(maskProp);
+  [renderer updateDisplayList:&list];
+  [renderer applySubtreePropertiesFromList:&list];
+
+  LynxMockView *child = [[LynxMockView alloc] initWithFrame:host.bounds];
+  [child createRendererWithSign:2 andContext:nil];
+  LynxUI *childUI = [[LynxUI alloc] initWithView:child];
+  [parentUI insertChild:childUI atIndex:0];
+  XCTAssertNotEqual(child.superview, host);
+  XCTAssertEqual(child.superview, [renderer childContainerView]);
+  XCTAssertEqual(child.superview.superview, host);
+
+  DisplayList cleared;
+  AppendBegin(cleared, 1, kViewType, 0, 0, 100, 80);
+  AppendDrawView(cleared, 2);
+  AppendEnd(cleared);
+  SubtreeProperty clearMask{};
+  clearMask.type = DisplayListSubtreePropertyOpType::kMask;
+  clearMask.data.mask.has_mask = 0;
+  cleared.AddSubtreeProperty(clearMask);
+  [renderer updateDisplayList:&cleared];
+  [renderer applySubtreePropertiesFromList:&cleared];
+  XCTAssertEqual([parentUI childrenContainerView], host);
+  XCTAssertEqual(child.superview, host);
+}
+
+- (void)testMaskImageReusesBackgroundTargetAndTracksViewport {
+  LynxMockScrollView *view = [[LynxMockScrollView alloc] initWithFrame:CGRectMake(0, 0, 100, 80)];
+  view.contentSize = CGSizeMake(200, 400);
+  id context = OCMClassMock([LynxRendererContext class]);
+  LynxImageManager *manager = [[LynxImageManager alloc] initWithContext:nil];
+  OCMStub([context imageManagerForID:123]).andReturn(manager);
+  LynxDisplayListApplier *applier = [[LynxDisplayListApplier alloc] initWithView:view
+                                                                      andContext:context];
+  DisplayList list;
+  AppendBegin(list, 1, kViewType, 0, 0, 100, 80);
+  AppendRecordBox(list, 0, 0, 100, 80);
+  AppendFill(list, 0xffff0000, 0);
+  AppendEnd(list);
+  auto mask = std::make_shared<DisplayList>();
+  AppendRecordBox(*mask, 0, 0, 100, 80);
+  mask->EmplaceItem(DisplayListOpType::kBeginMaskLayer).payload.begin_mask_layer.composite =
+      MaskComposite::kAdd;
+  DisplayListItem item{};
+  item.type = DisplayListOpType::kBackgroundImage;
+  item.payload.background_image.image_id = 123;
+  item.payload.background_image.size_mode = BackgroundSizeMode::kAutoBoth;
+  item.payload.background_image.position_x = 0.5;
+  item.payload.background_image.position_y = 0.5;
+  item.payload.background_image.repeat_x = LynxBackgroundRepeatNoRepeat;
+  item.payload.background_image.repeat_y = LynxBackgroundRepeatNoRepeat;
+  mask->AppendItem(item);
+  mask->EmplaceItem(DisplayListOpType::kEndMaskLayer);
+  list.SetMaskDisplayList(mask);
+  SubtreeProperty maskProp{};
+  maskProp.type = DisplayListSubtreePropertyOpType::kMask;
+  maskProp.data.mask.has_mask = 1;
+  list.AddSubtreeProperty(maskProp);
+  [applier applyDisplayList:&list];
+  [applier applyMaskProperty:maskProp fromList:&list];
+  CALayer *maskLayer = view.layer.mask;
+  CALayer *tile = maskLayer.sublayers.firstObject;
+  XCTAssertTrue(tile.hidden);
+  UIGraphicsBeginImageContextWithOptions(CGSizeMake(40, 20), NO, 2);
+  UIImage *image = UIGraphicsGetImageFromCurrentImageContext();
+  UIGraphicsEndImageContext();
+  NSMutableDictionary *images = [manager valueForKey:@"images"];
+  images[@(LynxImageRequestSrc)] = image;
+  [manager applyImage:image withType:LynxImageRequestSrc];
+  XCTAssertFalse(tile.hidden);
+  CALayer *imageLayer = tile.sublayers.firstObject.sublayers.firstObject;
+  XCTAssertTrue(CGRectEqualToRect(imageLayer.frame, CGRectMake(30, 30, 40, 20)));
+  view.contentOffset = CGPointMake(12, 18);
+  [applier syncHostDecorationLayers];
+  XCTAssertTrue(CGRectEqualToRect(maskLayer.frame, view.bounds));
+  XCTAssertTrue(CGRectEqualToRect(tile.frame, CGRectMake(0, 0, 100, 80)));
+  [applier reset];
+  [manager applyImage:image withType:LynxImageRequestSrc];
+  XCTAssertNil(view.layer.mask);
+  XCTAssertEqual([applier contentView], view);
 }
 
 - (void)testBoxShadowCollapsedInsetAndReset {
