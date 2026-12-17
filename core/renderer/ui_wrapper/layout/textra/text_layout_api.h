@@ -59,6 +59,18 @@ struct VerticalAlign {
   float vertical_align_length;
 };
 
+struct TextStroke {
+  float width;
+  uint32_t color;
+};
+
+struct TextShadow {
+  float offset_x;
+  float offset_y;
+  float blur;
+  uint32_t color;
+};
+
 struct ImageProps {
   float width;
   float height;
