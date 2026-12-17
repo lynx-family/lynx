@@ -51,6 +51,12 @@ class LynxBinaryBaseCSSReader : public lepus::BaseBinaryReader,
   static bool EnableCssParser(const CompileOptions& options);
   static bool EnableCssVariableMultiDefaultValue(const CompileOptions& options);
 
+  // Standalone CSS sections carry their own strings and use the consuming
+  // page's inline variable setting.
+  static std::shared_ptr<SharedCSSFragment> DecodeCustomSectionStyleSheet(
+      const lepus::Value& content, const CompileOptions& options,
+      bool enable_inline_variables, bool enable_pre_process_attributes);
+
   bool DecodeStyleObject(StyleMap& attr, const CSSRange& range) override;
 
   bool DecodeUtf8Str(base::String& result) override;

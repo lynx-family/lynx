@@ -94,7 +94,6 @@
 #include "core/runtime/lepus/bindings/modules/lynx_lepus_module.h"
 #include "core/runtime/lepus/bindings/renderer.h"
 #include "core/runtime/lepus/bindings/resource/response_handler_in_lepus.h"
-#include "core/runtime/lepus/bindings/style/runtime_css_reader.h"
 #include "core/runtime/lepus/bindings/style/shared_css_fragment_wrapper.h"
 #include "core/runtime/lepus/builtin.h"
 #include "core/runtime/lepus/tasks/lepus_callback_manager.h"
@@ -898,7 +897,7 @@ RENDERER_FUNCTION_CC(LoadStyleSheet) {
   if (!tasm) RETURN_UNDEFINED();
 
   auto entry = tasm->FindTemplateEntry(DEFAULT_ENTRY_NAME);
-  CompileOptions options = entry->compile_options();
+  const auto& options = entry->compile_options();
 
   auto bundle = tasm->FindTemplateBundle(bundle_name);
 
@@ -906,7 +905,7 @@ RENDERER_FUNCTION_CC(LoadStyleSheet) {
     LOGI("FindTemplateBundle failed, bundle_name: " << bundle_name);
     RETURN_UNDEFINED();
   }
-  auto bundle_options = bundle->GetCompileOptions();
+  const auto& bundle_options = bundle->GetCompileOptions();
   if (lynx::base::Version(bundle_options.target_sdk_version_) > LYNX_VERSION ||
       options.enable_css_parser_ != bundle_options.enable_css_parser_ ||
       options.enable_css_selector_ != bundle_options.enable_css_selector_ ||
@@ -921,47 +920,42 @@ RENDERER_FUNCTION_CC(LoadStyleSheet) {
     RETURN_UNDEFINED();
   }
 
-  auto page_config = bundle->GetPageConfig();
+  const auto& runtime_config = tasm->GetPageConfig();
+  const bool page_inline_variables =
+      runtime_config && runtime_config->GetEnableCSSInlineVariables();
+  auto fragment =
+      bundle->GetCustomSectionStyleSheet(key, page_inline_variables);
+  if (!fragment) {
+    auto decode_options = bundle_options;
+    const auto& page_config = bundle->GetPageConfig();
+    // These fields are derived from page config at compile/decode time and are
+    // not serialized into the template header. See
+    // LynxBinaryConfigDecoder::UpdateCSSConfigs().
+    // TODO: Unify this with UpdateCSSConfigs() to avoid config drift between
+    // normal template decoding and runtime stylesheet loading.
+    if (page_config) {
+      decode_options.enable_parse_int_flex_ =
+          page_config->GetEnableParseIntFlex();
+      decode_options.enable_flex_basis_zero_percent_ =
+          page_config->GetEnableFlexBasisZeroPercent();
+      decode_options.enable_grid_placement_shorthands_ =
+          page_config->GetEnableGridPlacementShorthands();
+      decode_options.enable_css_rule_ = page_config->GetEnableCSSRule();
+    }
 
-  auto source_code = tasm->GetCustomSectionByKey(key, bundle_name);
-  if (!source_code.IsByteArray()) {
-    LOGI(
-        "LoadStyleSheet failed, the content of the specific key is not binary");
-    RETURN_UNDEFINED();
+    fragment = LynxBinaryBaseCSSReader::DecodeCustomSectionStyleSheet(
+        bundle->GetCustomSection(key), decode_options, page_inline_variables,
+        /*enable_pre_process_attributes=*/false);
+    if (!fragment) {
+      LOGI("LoadStyleSheet failed to decode custom section: " << key);
+      RETURN_UNDEFINED();
+    }
   }
 
-  // These fields are derived from page config at compile/decode time and are
-  // not serialized into the template header. See
-  // LynxBinaryConfigDecoder::UpdateCSSConfigs().
-  // TODO: Unify this with UpdateCSSConfigs() to avoid config drift between
-  // normal template decoding and runtime stylesheet loading.
-  if (page_config) {
-    bundle_options.enable_parse_int_flex_ =
-        page_config->GetEnableParseIntFlex();
-    bundle_options.enable_flex_basis_zero_percent_ =
-        page_config->GetEnableFlexBasisZeroPercent();
-    bundle_options.enable_grid_placement_shorthands_ =
-        page_config->GetEnableGridPlacementShorthands();
-    bundle_options.enable_css_rule_ = page_config->GetEnableCSSRule();
-  }
-
-  auto byte_array = source_code.ByteArray();
-
-  std::vector<uint8_t> data(byte_array->GetPtr(),
-                            byte_array->GetPtr() + byte_array->GetLength());
-  auto input_stream =
-      std::make_unique<lepus::ByteArrayInputStream>(std::move(data));
-  RuntimeCSSReader reader(std::move(input_stream), bundle_options,
-                          tasm->GetPageConfig()->GetEnableCSSInlineVariables());
-
-  auto fragment = std::make_unique<SharedCSSFragment>();
-
-  if (reader.DecodeCSSFragment(fragment.get(), byte_array->GetLength())) {
-    RETURN(lepus::Value(
-        fml::MakeRefCounted<SharedCSSFragmentWrapper>(std::move(fragment))));
-  }
-
-  RETURN_UNDEFINED();
+  // The fragment can be shared across views, but the handle caches JS objects
+  // for one runtime and identifies a single load when removing a stylesheet.
+  RETURN(lepus::Value(
+      fml::MakeRefCounted<SharedCSSFragmentWrapper>(std::move(fragment))));
 }
 
 RENDERER_FUNCTION_CC(AttachShadowRoot) {

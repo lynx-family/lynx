@@ -45,12 +45,13 @@ const std::vector<BinarySection> &
 LynxBinaryBaseTemplateReader::GetFlexibleTemplateSectionOrder() const {
   static const std::vector<BinarySection> kFiberSectionOrder{
       BinarySection::STRING,
+      // Page config selects the CSS rule format used to decode styles.
+      BinarySection::CONFIG,
       BinarySection::PARSED_STYLES,
       BinarySection::ELEMENT_TEMPLATE,
       BinarySection::CSS,
       BinarySection::JS,
       BinarySection::JS_BYTECODE,
-      BinarySection::CONFIG,
       BinarySection::ROOT_LEPUS,
       BinarySection::LEPUS_CHUNK,
       BinarySection::CUSTOM_SECTIONS,
