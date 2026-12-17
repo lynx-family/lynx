@@ -212,10 +212,14 @@ bool HarmonyEmulatedTouchDispatcher::InjectTouch(LynxContext* context,
       LOGE("InjectTouch: window info is not available");
       return false;
     }
-    window_x = x;
-    window_y = y;
-    display_x = context->WindowLeftPx() + x;
-    display_y = context->WindowTopPx() + y;
+    float scaled_density = context->ScaledDensity();
+    if (base::FloatsLargerOrEqual(0.f, scaled_density)) {
+      scaled_density = 1.f;
+    }
+    window_x = static_cast<int32_t>(std::llround(x * scaled_density));
+    window_y = static_cast<int32_t>(std::llround(y * scaled_density));
+    display_x = context->WindowLeftPx() + window_x;
+    display_y = context->WindowTopPx() + window_y;
   } else {
     if (!ToEventPoint(context, x, y, &display_x, &display_y, &window_x,
                       &window_y)) {
@@ -280,10 +284,10 @@ bool HarmonyEmulatedTouchDispatcher::ToEventPoint(LynxContext* context, int x,
   }
   float offset_screen[2] = {0.f, 0.f};
   root->GetOffsetToScreen(offset_screen);
-  *display_x =
-      static_cast<int32_t>(std::llround(offset_screen[0] * scaled_density + x));
-  *display_y =
-      static_cast<int32_t>(std::llround(offset_screen[1] * scaled_density + y));
+  *display_x = static_cast<int32_t>(
+      std::llround((offset_screen[0] + x) * scaled_density));
+  *display_y = static_cast<int32_t>(
+      std::llround((offset_screen[1] + y) * scaled_density));
   *window_x = *display_x - context->WindowLeftPx();
   *window_y = *display_y - context->WindowTopPx();
   return true;

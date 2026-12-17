@@ -262,13 +262,17 @@ class HarmonyLynxUIRenderer final : public LynxUIRenderer,
         PostSnapshotFailure(runner, std::move(callback));
         return;
       }
-      runner->PostTask([pixel_map, format, quality,
+      float scaled_density = context->ScaledDensity();
+      if (!(scaled_density > 0.f)) {
+        scaled_density = 1.f;
+      }
+      runner->PostTask([pixel_map, format, quality, scaled_density,
                         callback = std::move(callback)]() mutable {
         auto result = tasm::harmony::LynxUIScreenshotHelper::EncodeSnapshot(
             pixel_map, format, quality);
-        InvokeSnapshotCallback(std::move(callback),
-                               result.success ? std::move(result.data) : "",
-                               result.width, result.height);
+        InvokeSnapshotCallback(
+            std::move(callback), result.success ? std::move(result.data) : "",
+            result.width / scaled_density, result.height / scaled_density);
       });
     });
   }
