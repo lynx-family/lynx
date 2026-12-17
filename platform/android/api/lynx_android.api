@@ -7693,6 +7693,7 @@ public class com::lynx::tasm::behavior::LynxUIOwner :  {
   public void com.lynx.tasm.behavior.LynxUIOwner.attachUIBodyView(@Nullable UIBodyView view);
   public void com.lynx.tasm.behavior.LynxUIOwner.attachLynxContext(LynxContext context);
   public void com.lynx.tasm.behavior.LynxUIOwner.attachNativeFacade(NativeFacade nativeFacade);
+  public boolean com.lynx.tasm.behavior.LynxUIOwner.dispatchLynxEvent(LynxEvent event, EventTargetBase target, LynxBaseUI ui);
   public void com.lynx.tasm.behavior.LynxUIOwner.updateProperties(int tag, boolean tendToFlatten, StylesDiffMap props, @Nullable Map< String, EventsListener > eventsListenerMap, @Nullable Map< Integer, GestureDetector > gestureDetectors);
   public void com.lynx.tasm.behavior.LynxUIOwner.initGestureArenaManager(LynxContext context);
   public void com.lynx.tasm.behavior.LynxUIOwner.initGestureArenaManager(LynxContext context, boolean enableUnifiedGestureHandler);
@@ -8561,6 +8562,7 @@ public class com::lynx::tasm::NativeFacade : com.lynx.tasm.EventEmitter.LynxEven
   public void com.lynx.tasm.NativeFacade.setModuleFactory(LynxModuleFactory moduleFactory);
   public LynxModuleFactory com.lynx.tasm.NativeFacade.getModuleFactory();
   public boolean com.lynx.tasm.NativeFacade.onLynxEvent(LynxEvent event);
+  public boolean com.lynx.tasm.NativeFacade.dispatchLynxEvent(LynxEventDetail detail, EventTarget target);
   public void com.lynx.tasm.NativeFacade.onInternalEvent(@NonNull LynxInternalEvent event);
   public String com.lynx.tasm.NativeFacade.translateResourceForTheme(final String resId, final String themedKey);
   public void com.lynx.tasm.NativeFacade.destroyAnyThreadPart();

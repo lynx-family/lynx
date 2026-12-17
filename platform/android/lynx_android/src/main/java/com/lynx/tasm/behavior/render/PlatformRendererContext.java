@@ -21,6 +21,7 @@ import com.lynx.react.bridge.ReadableMap;
 import com.lynx.react.bridge.mapbuffer.ReadableCompactArrayBuffer;
 import com.lynx.react.bridge.mapbuffer.ReadableMapBuffer;
 import com.lynx.tasm.LynxEnv;
+import com.lynx.tasm.NativeFacade;
 import com.lynx.tasm.base.CalledByNative;
 import com.lynx.tasm.base.LLog;
 import com.lynx.tasm.behavior.Behavior;
@@ -29,6 +30,7 @@ import com.lynx.tasm.behavior.LynxContext;
 import com.lynx.tasm.behavior.LynxUIMethodConstants;
 import com.lynx.tasm.behavior.LynxUIOwner;
 import com.lynx.tasm.behavior.StylesDiffMap;
+import com.lynx.tasm.behavior.event.EventTargetBase;
 import com.lynx.tasm.behavior.shadow.ShadowNode;
 import com.lynx.tasm.behavior.shadow.ShadowNodeType;
 import com.lynx.tasm.behavior.shadow.TextLayout;
@@ -46,6 +48,10 @@ import com.lynx.tasm.behavior.ui.scroll.AndroidScrollView;
 import com.lynx.tasm.behavior.ui.view.UIComponent;
 import com.lynx.tasm.behavior.utils.LynxUIMethodsExecutor;
 import com.lynx.tasm.event.EventsListener;
+import com.lynx.tasm.event.LynxCustomEvent;
+import com.lynx.tasm.event.LynxEvent;
+import com.lynx.tasm.event.LynxEventDetail;
+import com.lynx.tasm.event.LynxTouchEvent;
 import com.lynx.tasm.gesture.detector.GestureDetector;
 import com.lynx.tasm.performance.PerformanceController;
 import com.lynx.tasm.service.ILynxTextService.Page;
@@ -89,6 +95,56 @@ public class PlatformRendererContext implements TextMeasurerProvider {
 
   HashMap<Integer, IRendererHost> mViewHolder = new HashMap<>();
 
+  // Matches PlatformLynxEvent::Type.
+  private static final int LYNX_EVENT_MULTI_TOUCH = 1;
+  private static final int LYNX_EVENT_CUSTOM = 2;
+
+  private static final class LynxEventTarget implements EventTargetBase {
+    // The indices match the bit positions in PlatformEventName.
+    private static final String[] BUILT_IN_EVENTS = {"touchstart", "touchmove", "touchend",
+        "touchcancel", "tap", "click", "longpress", "uiappear", "uidisappear", "positionchange"};
+
+    @Nullable private final EventTargetBase mParent;
+    @Nullable private final ReadableMap mDataset;
+    private final int mBuiltinEventMask;
+    @Nullable private final ReadableArray mOtherEventNames;
+
+    LynxEventTarget(@Nullable EventTargetBase parent, @Nullable ReadableMap dataset,
+        int builtinEventMask, @Nullable ReadableArray otherEventNames) {
+      mParent = parent;
+      mDataset = dataset;
+      mBuiltinEventMask = builtinEventMask;
+      mOtherEventNames = otherEventNames;
+    }
+
+    @Override
+    public EventTargetBase parentResponder() {
+      return mParent;
+    }
+
+    @Override
+    public ReadableMap getDataset() {
+      return mDataset;
+    }
+
+    @Override
+    public boolean hasEventListener(@NonNull String eventName) {
+      for (int i = 0; i < BUILT_IN_EVENTS.length; i++) {
+        if ((mBuiltinEventMask & (1 << i)) != 0 && BUILT_IN_EVENTS[i].equals(eventName)) {
+          return true;
+        }
+      }
+      if (mOtherEventNames != null) {
+        for (int i = 0; i < mOtherEventNames.size(); i++) {
+          if (eventName.equals(mOtherEventNames.getString(i))) {
+            return true;
+          }
+        }
+      }
+      return false;
+    }
+  }
+
   private static final class ImageUIMethodTarget {
     final int imageKey;
     final LynxImageManager imageManager;
@@ -100,6 +156,7 @@ public class PlatformRendererContext implements TextMeasurerProvider {
   }
 
   private final HashMap<Integer, ImageUIMethodTarget> mImageUIMethodTargets = new HashMap<>();
+  private final Map<Class<?>, Boolean> mComponentEventOverrides = new HashMap<>();
   private final HashMap<Integer, Integer> mImageUIMethodSignsByKey = new HashMap<>();
 
   @Nullable private PlatformFocusTarget mFocusedTarget = null;
@@ -109,6 +166,7 @@ public class PlatformRendererContext implements TextMeasurerProvider {
   private long mNativePtr = 0;
   private TextLayout mTextLayout;
   private volatile boolean mDestroyed = false;
+  @Nullable private Runnable mUnbindLynxEventListener;
 
   private ConcurrentHashMap<Integer, Object> mExtraDatas = new ConcurrentHashMap<>();
 
@@ -146,6 +204,32 @@ public class PlatformRendererContext implements TextMeasurerProvider {
   public long getNativePtr() {
     return mNativePtr;
   }
+
+  void attachNativeFacade(@Nullable NativeFacade nativeFacade) {
+    detachNativeFacade();
+    long nativePtr = mNativePtr;
+    if (nativeFacade != null) {
+      mUnbindLynxEventListener = nativeFacade.bindLynxEventListener(
+          hasListener -> nativeSetHasPageLynxEventListener(nativePtr, hasListener));
+    } else {
+      nativeSetHasPageLynxEventListener(nativePtr, false);
+    }
+  }
+
+  void detachNativeFacade() {
+    if (mUnbindLynxEventListener != null) {
+      mUnbindLynxEventListener.run();
+      mUnbindLynxEventListener = null;
+    }
+  }
+
+  private native void nativeSetHasPageLynxEventListener(long nativePtr, boolean hasListener);
+
+  void clearLynxEventReceivers() {
+    nativeClearLynxEventReceivers(mNativePtr);
+  }
+
+  private native void nativeClearLynxEventReceivers(long nativePtr);
 
   @CalledByNative
   public float[] getRootViewLocationOnScreen() {
@@ -278,6 +362,67 @@ public class PlatformRendererContext implements TextMeasurerProvider {
     LynxBaseUI uiHost = renderer != null ? renderer.getUIHost() : null;
     return renderer != null
         && (host.isRendererHostScrollContainer() || (uiHost != null && uiHost.isScrollable()));
+  }
+
+  @CalledByNative
+  private static EventTargetBase createLynxEventTarget(@Nullable EventTargetBase parent,
+      @Nullable ReadableMap dataset, int builtinEventMask,
+      @Nullable ReadableArray otherEventNames) {
+    return new LynxEventTarget(parent, dataset, builtinEventMask, otherEventNames);
+  }
+
+  private boolean overridesDispatchEvent(Class<?> componentClass) {
+    Boolean overrides = mComponentEventOverrides.get(componentClass);
+    if (overrides == null) {
+      try {
+        overrides =
+            componentClass.getMethod("dispatchEvent", LynxEventDetail.class).getDeclaringClass()
+            != LynxBaseUI.class;
+      } catch (NoSuchMethodException e) {
+        overrides = true;
+      }
+      mComponentEventOverrides.put(componentClass, overrides);
+    }
+    return overrides;
+  }
+
+  @CalledByNative
+  private boolean dispatchLynxEvent(@Nullable LynxBaseUI component, int targetSign, int type,
+      String name, EventTargetBase target, @Nullable Object data) {
+    if (mDestroyed || mContext == null) {
+      return false;
+    }
+
+    LynxUIOwner owner = mContext.getLynxUIOwner();
+    if (owner == null) {
+      return false;
+    }
+    LynxEvent event;
+    if (type == LYNX_EVENT_CUSTOM) {
+      ReadableMap params = (ReadableMap) data;
+      event = new LynxCustomEvent(targetSign, name, params == null ? null : params.toHashMap());
+    } else {
+      ReadableArray points = (ReadableArray) data;
+      if (type == LYNX_EVENT_MULTI_TOUCH) {
+        HashMap<Integer, LynxTouchEvent.Point> touchMap = new HashMap<>();
+        for (int i = 0; i < points.size(); i++) {
+          ReadableArray point = points.getArray(i);
+          touchMap.put(point.getInt(0), makeLynxTouchPoint(point, 5));
+        }
+        event = new LynxTouchEvent(targetSign, name, touchMap);
+      } else {
+        event = new LynxTouchEvent(targetSign, name, makeLynxTouchPoint(points, 1),
+            makeLynxTouchPoint(points, 3), makeLynxTouchPoint(points, 5));
+      }
+    }
+
+    event.setTarget(target);
+    return owner.dispatchLynxEvent(event, target, component);
+  }
+
+  private static LynxTouchEvent.Point makeLynxTouchPoint(ReadableArray points, int offset) {
+    return new LynxTouchEvent.Point(
+        (float) points.getDouble(offset), (float) points.getDouble(offset + 1));
   }
 
   @CalledByNative
@@ -558,14 +703,22 @@ public class PlatformRendererContext implements TextMeasurerProvider {
     createPlatformExtendedRenderer(sign, tagName, initData, null);
   }
 
+  @Nullable
   @CalledByNative
-  void createPlatformExtendedRendererWithPreparation(
+  LynxBaseUI createPlatformExtendedRendererWithPreparation(
       int sign, String tagName, PropBundle initData, Runnable preparation) {
     if (preparation != null) {
       preparation.run();
     } else {
       createPlatformExtendedRenderer(sign, tagName, initData);
     }
+    LynxUIOwner owner = mContext != null ? mContext.getLynxUIOwner() : null;
+    if (mDestroyed || owner == null) {
+      return null;
+    }
+    // Use the UIOwner component for overlay and shadow-proxy hosts.
+    LynxBaseUI component = owner.findLynxUIBySign(sign);
+    return component != null && overridesDispatchEvent(component.getClass()) ? component : null;
   }
 
   private void createPlatformExtendedRenderer(
@@ -1412,6 +1565,7 @@ public class PlatformRendererContext implements TextMeasurerProvider {
       return;
     }
     mDestroyed = true;
+    detachNativeFacade();
 
     if (mNativePtr != 0) {
       nativeDestroy(mNativePtr);

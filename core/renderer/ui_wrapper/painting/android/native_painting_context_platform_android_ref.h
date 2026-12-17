@@ -60,6 +60,7 @@ class NativePaintingCtxAndroidRef : public NativePaintingCtxPlatformRef {
       override;
 
  protected:
+  bool DispatchLynxEvent(const PlatformLynxEvent& event) override;
   void NotifyNodeReady(const std::vector<int32_t>& signs) override;
   void DestroyImageOnPlatformThread(int32_t image_key) override;
 

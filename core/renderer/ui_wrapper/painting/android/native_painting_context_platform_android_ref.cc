@@ -21,6 +21,11 @@ NativePaintingCtxAndroidRef::NativePaintingCtxAndroidRef(
 
 NativePaintingCtxAndroidRef::~NativePaintingCtxAndroidRef() { Destroy(); }
 
+bool NativePaintingCtxAndroidRef::DispatchLynxEvent(
+    const PlatformLynxEvent& event) {
+  return view_manager_->DispatchLynxEvent(event);
+}
+
 bool NativePaintingCtxAndroidRef::RequestRootFocus(int32_t root_id,
                                                    bool focused) {
   return !destroyed_.load(std::memory_order_acquire) &&

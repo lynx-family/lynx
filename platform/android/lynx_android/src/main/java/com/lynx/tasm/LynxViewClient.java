@@ -21,6 +21,8 @@ import javax.xml.transform.Transformer;
  */
 public abstract class LynxViewClient
     extends LynxBackgroundRuntimeClient implements ImageInterceptor {
+  private final boolean mOverridesOnLynxEvent = overridesOnLynxEvent();
+
   // issue: #1510
   /**
    * @apidoc
@@ -244,6 +246,24 @@ public abstract class LynxViewClient
    * @param detail LynxEvent that will send to frontend, including eventName, lynxview, etc.
    */
   public void onLynxEvent(LynxEventDetail detail) {}
+
+  boolean hasLynxEventListener() {
+    return mOverridesOnLynxEvent;
+  }
+
+  private boolean overridesOnLynxEvent() {
+    Class<?> clientClass = getClass();
+    if (clientClass == LynxViewClientGroup.class) {
+      return false;
+    }
+    try {
+      Class<?> declaringClass =
+          clientClass.getMethod("onLynxEvent", LynxEventDetail.class).getDeclaringClass();
+      return declaringClass != LynxViewClient.class && declaringClass != LynxViewClientGroup.class;
+    } catch (NoSuchMethodException e) {
+      return true;
+    }
+  }
 
   /**
    * Deprecated, use {@link ImageInterceptor} instead <p>

@@ -15,6 +15,7 @@
 #include "core/renderer/ui_wrapper/painting/native_painting_context_platform_ref.h"
 
 @class LynxRendererContext;
+@class LynxTemplateRender;
 @class LynxUIOwner;
 @class UIView;
 @class UIWindow;
@@ -27,6 +28,7 @@ class NativePaintingCtxPlatformDarwinRef : public NativePaintingCtxPlatformRef {
   explicit NativePaintingCtxPlatformDarwinRef(
       std::unique_ptr<PlatformRendererFactory> view_factory);
   ~NativePaintingCtxPlatformDarwinRef() override = default;
+  void SetTemplateRender(LynxTemplateRender* render) { template_render_ = render; }
 
   std::vector<float> GetTransformValue(int32_t sign, const std::vector<float>& offsets) override;
   void GetRootViewLocationOnScreen(float location[2]) override;
@@ -59,12 +61,14 @@ class NativePaintingCtxPlatformDarwinRef : public NativePaintingCtxPlatformRef {
       base::MoveOnlyClosure<void, int32_t, const pub::Value&> callback) override;
 
  protected:
+  bool DispatchLynxEvent(const PlatformLynxEvent& event) override;
   void NotifyNodeReady(const std::vector<int32_t>& signs) override;
 
  private:
   LynxUIOwner* GetUIOwner();
   UIView* GetPlatformRendererView(int32_t sign);
   __weak LynxPerformanceController* perf_controller_;
+  __weak LynxTemplateRender* template_render_;
 };
 
 }  // namespace tasm

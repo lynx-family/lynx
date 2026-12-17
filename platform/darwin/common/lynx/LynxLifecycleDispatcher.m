@@ -7,9 +7,22 @@
 #import <Lynx/LynxLifecycleDispatcher.h>
 #import <Lynx/LynxView+Internal.h>
 #import <Lynx/LynxViewClient.h>
+#import <Lynx/LynxWeakProxy.h>
+#import <objc/runtime.h>
+
+static const NSPointerFunctionsOptions kLynxEventClientOptions =
+    NSPointerFunctionsWeakMemory | NSPointerFunctionsObjectPointerPersonality;
+
+static id<LynxViewLifecycle> LynxEventReceiver(id client) {
+  if (object_getClass(client) == LynxWeakProxy.class) {
+    return ((LynxWeakProxy*)client).target;
+  }
+  return client;
+}
 
 @implementation LynxLifecycleDispatcher {
   NSHashTable<id<LynxViewBaseLifecycle>>* _innerLifecycleClients;
+  NSHashTable<id<LynxViewBaseLifecycle>>* _lynxEventClients;
 }
 
 - (instancetype)init {
@@ -29,15 +42,47 @@
   @synchronized(self) {
     if (lifecycleClient && ![_innerLifecycleClients containsObject:lifecycleClient]) {
       [_innerLifecycleClients addObject:lifecycleClient];
+      if ([LynxEventReceiver(lifecycleClient) respondsToSelector:@selector(onLynxEvent:)]) {
+        if (_lynxEventClients == nil) {
+          _lynxEventClients = [NSHashTable hashTableWithOptions:kLynxEventClientOptions];
+        }
+        [_lynxEventClients addObject:lifecycleClient];
+      }
     }
   }
 }
 
 - (void)removeLifecycleClient:(id<LynxViewBaseLifecycle>)lifecycleClient {
   @synchronized(self) {
-    if (lifecycleClient && [_innerLifecycleClients containsObject:lifecycleClient]) {
-      [_innerLifecycleClients removeObject:lifecycleClient];
+    if (lifecycleClient) {
+      id registeredClient = [_innerLifecycleClients member:lifecycleClient] ?: lifecycleClient;
+      [_innerLifecycleClients removeObject:registeredClient];
+      [_lynxEventClients removeObject:registeredClient];
     }
+  }
+}
+
+- (BOOL)hasLynxEventListener {
+  @synchronized(self) {
+    for (id client in _lynxEventClients) {
+      id receiver = LynxEventReceiver(client);
+      // The page dispatcher also forwards clients registered on LynxEnv.
+      if (receiver != nil && (object_getClass(receiver) != LynxLifecycleDispatcher.class ||
+                              [(LynxLifecycleDispatcher*)receiver hasLynxEventListener])) {
+        return YES;
+      }
+    }
+  }
+  return NO;
+}
+
+- (void)onLynxEvent:(LynxEventDetail*)event {
+  NSArray* clients;
+  @synchronized(self) {
+    clients = _lynxEventClients.allObjects;
+  }
+  for (id client in clients) {
+    [LynxEventReceiver(client) onLynxEvent:event];
   }
 }
 

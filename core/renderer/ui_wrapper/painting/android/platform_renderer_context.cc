@@ -6,11 +6,14 @@
 
 #include <cstring>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 
 #include "base/include/platform/android/jni_convert_helper.h"
 #include "core/base/android/jni_helper.h"
+#include "core/renderer/dom/fragment/event/platform_event_emitter.h"
+#include "core/renderer/dom/fragment/event/platform_event_target.h"
 #include "core/renderer/dom/lynx_get_ui_result.h"
 #include "core/renderer/tasm/react/android/mapbuffer/map_buffer_builder.h"
 #include "core/renderer/tasm/react/android/mapbuffer/readable_map_buffer.h"
@@ -18,6 +21,7 @@
 #include "core/renderer/ui_wrapper/common/native_prop_bundle.h"
 #include "core/renderer/ui_wrapper/painting/android/paint_image_android.h"
 #include "core/renderer/ui_wrapper/painting/android/platform_renderer_android.h"
+#include "core/renderer/utils/android/lynx_env_android.h"
 #include "core/renderer/utils/android/value_converter_android.h"
 #include "core/value_wrapper/value_impl_lepus.h"
 #include "platform/android/lynx_android/src/main/jni/gen/PlatformRendererContext_jni.h"
@@ -26,6 +30,17 @@
 jlong CreateEmbeddedViewContext(JNIEnv* env, jobject jcaller, jobject jThis) {
   return reinterpret_cast<jlong>(
       new lynx::tasm::PlatformRendererContext(env, jThis));
+}
+
+void SetHasPageLynxEventListener(JNIEnv*, jobject, jlong native_ptr,
+                                 jboolean has_listener) {
+  reinterpret_cast<lynx::tasm::PlatformRendererContext*>(native_ptr)
+      ->SetHasPageLynxEventListener(has_listener);
+}
+
+void ClearLynxEventReceivers(JNIEnv*, jobject, jlong native_ptr) {
+  reinterpret_cast<lynx::tasm::PlatformRendererContext*>(native_ptr)
+      ->ClearLynxEventReceivers();
 }
 
 void InvokeUIMethodCallback(JNIEnv* env, jobject /*jcaller*/, jlong nativePtr,
@@ -115,6 +130,40 @@ bool RegisterJNIForPlatformRendererContext(JNIEnv* env) {
 namespace tasm {
 namespace {
 
+class AndroidLynxEventTargetSnapshot final : public LynxEventTargetSnapshot {
+ public:
+  AndroidLynxEventTargetSnapshot(JNIEnv* env, jobject target)
+      : target(env, target) {}
+
+  base::android::ScopedGlobalJavaRef<jobject> target;
+};
+
+std::unique_ptr<LynxEventTargetSnapshot> CreateLynxEventTargetSnapshot(
+    JNIEnv* env, const PlatformEventTarget& node,
+    const LynxEventTargetSnapshot* parent) {
+  std::optional<base::android::JavaOnlyMap> dataset;
+  if (!node.Dataset().IsEmpty()) {
+    dataset.emplace(android::ValueConverterAndroid::ConvertLepusToJavaOnlyMap(
+        node.Dataset()));
+  }
+  std::optional<base::android::JavaOnlyArray> other_event_names;
+  if (const auto* names = node.OtherEventNames()) {
+    other_event_names.emplace();
+    for (const auto& name : *names) {
+      other_event_names->PushString(name.str());
+    }
+  }
+  auto target = Java_PlatformRendererContext_createLynxEventTarget(
+      env,
+      parent ? static_cast<const AndroidLynxEventTargetSnapshot*>(parent)
+                   ->target.Get()
+             : nullptr,
+      dataset ? dataset->jni_object() : nullptr,
+      static_cast<jint>(node.BuiltinEventMask()),
+      other_event_names ? other_event_names->jni_object() : nullptr);
+  return std::make_unique<AndroidLynxEventTargetSnapshot>(env, target.Get());
+}
+
 constexpr uint16_t kImagePaintInfoMode = 1;
 constexpr uint16_t kImagePaintInfoBlurRadius = 2;
 constexpr uint16_t kImagePaintInfoAutoSize = 3;
@@ -166,17 +215,18 @@ void PlatformRendererContext::CreatePlatformRenderer(
       env, local_ref.Get(), id, static_cast<int32_t>(type));
 }
 
-void PlatformRendererContext::CreatePlatformExtendedRenderer(
+base::android::ScopedLocalJavaRef<jobject>
+PlatformRendererContext::CreatePlatformExtendedRenderer(
     int32_t id, const base::String& tag_name, jobject init_data,
     jobject preparation) {
   base::android::ScopedLocalJavaRef<jobject> local_ref(java_ref_);
   if (local_ref.IsNull()) {
-    return;
+    return {};
   }
   JNIEnv* env = base::android::AttachCurrentThread();
   auto j_tag_name = base::android::JNIConvertHelper::ConvertToJNIStringUTF(
       env, tag_name.c_str());
-  Java_PlatformRendererContext_createPlatformExtendedRendererWithPreparation(
+  return Java_PlatformRendererContext_createPlatformExtendedRendererWithPreparation(
       env, local_ref.Get(), id, j_tag_name.Get(), init_data, preparation);
 }
 
@@ -761,6 +811,60 @@ PlatformRendererContext::GetTextEventTargetRegions(
   }
   env->ReleaseFloatArrayElements(result.Get(), data, JNI_ABORT);
   return regions;
+}
+
+void PlatformRendererContext::ClearLynxEventReceivers() {
+  for (const auto& entry : renderer_registry_) {
+    entry.second->ClearLynxEventReceiver();
+  }
+}
+
+bool PlatformRendererContext::DispatchLynxEvent(
+    const PlatformLynxEvent& event) {
+  if (destroyed_) {
+    return false;
+  }
+  base::android::ScopedLocalJavaRef<jobject> component;
+  if (const auto* renderer =
+          GetPlatformRenderer(event.target.RendererHostSign())) {
+    if (jobject receiver = renderer->GetLynxEventReceiver()) {
+      component.Reset(nullptr, receiver);
+    }
+  }
+  if (component.IsNull() &&
+      !has_page_lynx_event_listener_.load(std::memory_order_acquire) &&
+      !LynxEnvAndroid::HasGlobalLynxEventListener()) {
+    return false;
+  }
+  base::android::ScopedLocalJavaRef<jobject> local_ref(java_ref_);
+  if (local_ref.IsNull()) {
+    return false;
+  }
+  JNIEnv* env = base::android::AttachCurrentThread();
+  auto name =
+      base::android::JNIConvertHelper::ConvertToJNIStringUTF(env, event.name);
+  const auto& snapshot = static_cast<const AndroidLynxEventTargetSnapshot&>(
+      event.target.GetOrCreateLynxEventTargetSnapshot(
+          [env](const PlatformEventTarget& node,
+                const LynxEventTargetSnapshot* parent) {
+            return CreateLynxEventTargetSnapshot(env, node, parent);
+          }));
+  auto dispatch = [&](jobject data) {
+    return Java_PlatformRendererContext_dispatchLynxEvent(
+        env, local_ref.Get(), component.Get(), event.target.Sign(),
+        static_cast<jint>(event.type), name.Get(), snapshot.target.Get(), data);
+  };
+  if (event.type == PlatformLynxEvent::Type::kCustom) {
+    if (event.data.IsNil()) {
+      return dispatch(nullptr);
+    }
+    auto params =
+        android::ValueConverterAndroid::ConvertLepusToJavaOnlyMap(event.data);
+    return dispatch(params.jni_object());
+  }
+  auto points =
+      android::ValueConverterAndroid::ConvertLepusToJavaOnlyArray(event.data);
+  return dispatch(points.jni_object());
 }
 
 void PlatformRendererContext::InvokeUIMethod(

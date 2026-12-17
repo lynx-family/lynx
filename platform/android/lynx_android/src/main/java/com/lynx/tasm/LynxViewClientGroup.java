@@ -7,6 +7,7 @@ import android.content.Context;
 import android.view.KeyEvent;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.core.util.Consumer;
 import com.lynx.tasm.base.TraceEvent;
 import com.lynx.tasm.base.trace.TraceEventDef;
 import com.lynx.tasm.event.LynxEventDetail;
@@ -18,17 +19,56 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import javax.xml.transform.Transformer;
 
 public class LynxViewClientGroup extends LynxViewClient {
-  private CopyOnWriteArrayList<LynxViewClient> mClients = new CopyOnWriteArrayList<>();
+  private final CopyOnWriteArrayList<LynxViewClient> mClients = new CopyOnWriteArrayList<>();
+  private final CopyOnWriteArrayList<LynxViewClient> mLynxEventClients =
+      new CopyOnWriteArrayList<>();
+  @Nullable private Consumer<Boolean> mLynxEventListenerCallback;
+  @Nullable private LynxViewClientGroup mSharedLynxEventClientGroup;
+  private boolean mHasLocalLynxEventListener;
   private int mInstanceId = LynxEventReporter.INSTANCE_ID_UNKNOWN;
 
   public void addClient(LynxViewClient client) {
-    if (!mClients.contains(client)) {
-      mClients.add(client);
+    synchronized (this) {
+      // The shared LynxEnv group forwards clients added after the page is created.
+      if (client != null && mClients.addIfAbsent(client)
+          && (client instanceof LynxViewClientGroup || client.hasLynxEventListener())) {
+        mLynxEventClients.add(client);
+        updateLynxEventListener();
+      }
     }
   }
 
   public void removeClient(LynxViewClient client) {
-    mClients.remove(client);
+    synchronized (this) {
+      mClients.remove(client);
+      if (mLynxEventClients.remove(client)) {
+        updateLynxEventListener();
+      }
+    }
+  }
+
+  synchronized void setLynxEventListenerCallback(
+      @Nullable Consumer<Boolean> callback, @Nullable LynxViewClientGroup sharedGroup) {
+    if (mLynxEventListenerCallback == callback && mSharedLynxEventClientGroup == sharedGroup) {
+      return;
+    }
+    mLynxEventListenerCallback = callback;
+    mSharedLynxEventClientGroup = sharedGroup;
+    if (callback != null) {
+      mHasLocalLynxEventListener = hasLocalLynxEventListener();
+      callback.accept(mHasLocalLynxEventListener);
+    }
+  }
+
+  private void updateLynxEventListener() {
+    if (mLynxEventListenerCallback == null) {
+      return;
+    }
+    boolean hasListener = hasLocalLynxEventListener();
+    if (mHasLocalLynxEventListener != hasListener) {
+      mHasLocalLynxEventListener = hasListener;
+      mLynxEventListenerCallback.accept(hasListener);
+    }
   }
 
   public void setInstanceId(int id) {
@@ -309,9 +349,19 @@ public class LynxViewClientGroup extends LynxViewClient {
 
   @Override
   public void onLynxEvent(LynxEventDetail detail) {
-    for (LynxViewClient client : mClients) {
+    for (LynxViewClient client : mLynxEventClients) {
       client.onLynxEvent(detail);
     }
+  }
+
+  private boolean hasLocalLynxEventListener() {
+    for (LynxViewClient client : mLynxEventClients) {
+      // LynxEnv publishes its state once for all pages.
+      if (client != mSharedLynxEventClientGroup) {
+        return true;
+      }
+    }
+    return super.hasLynxEventListener();
   }
 
   @Override

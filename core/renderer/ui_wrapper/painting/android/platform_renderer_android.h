@@ -5,6 +5,9 @@
 #ifndef CORE_RENDERER_UI_WRAPPER_PAINTING_ANDROID_PLATFORM_RENDERER_ANDROID_H_
 #define CORE_RENDERER_UI_WRAPPER_PAINTING_ANDROID_PLATFORM_RENDERER_ANDROID_H_
 
+#include <memory>
+
+#include "base/include/platform/android/scoped_java_ref.h"
 #include "core/renderer/ui_wrapper/painting/android/platform_renderer_context.h"
 #include "core/renderer/ui_wrapper/painting/platform_renderer_impl.h"
 #include "gfx/public/display_list.h"
@@ -34,6 +37,10 @@ class PlatformRendererAndroid : public PlatformRendererImpl {
   // UI-thread only. Native creation and layout caching do not consume the task.
   void EnsureAndroidViewCreated();
   bool HasPendingPreparation() const { return preparation_ != nullptr; }
+  jobject GetLynxEventReceiver() const {
+    return lynx_event_receiver_ ? lynx_event_receiver_->Get() : nullptr;
+  }
+  void ClearLynxEventReceiver() { lynx_event_receiver_.reset(); }
   static base::String PreparationTag(
       PlatformRendererType type, const base::String& tag_name,
       const PlatformRendererInitConfig& init_config);
@@ -54,6 +61,8 @@ class PlatformRendererAndroid : public PlatformRendererImpl {
   // Android-specific context for managing native views via JNI
   PlatformRendererContext* context_;
   PlatformRendererContext::PreparationScheduler::TaskRef preparation_;
+  std::unique_ptr<base::android::ScopedWeakGlobalJavaRef<jobject>>
+      lynx_event_receiver_;
   bool android_view_created_{false};
 
   // Initialize the Android view

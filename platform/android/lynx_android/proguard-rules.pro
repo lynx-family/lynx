@@ -97,6 +97,11 @@
 -keep class com.lynx.tasm.LynxSettingsManager { *; }
 -keep class com.lynx.jsbridge.LynxModule { *; }
 -keep class * extends com.lynx.tasm.behavior.ui.LynxBaseUI
+# The FLR event bridge checks which classes implement these callbacks.
+-keepclassmembers class * {
+    public boolean dispatchEvent(com.lynx.tasm.event.LynxEventDetail);
+    public void onLynxEvent(com.lynx.tasm.event.LynxEventDetail);
+}
 -keep class * extends com.lynx.tasm.behavior.shadow.ShadowNode
 -keep class * extends com.lynx.jsbridge.LynxModule { *; }
 -keep class * extends com.lynx.jsbridge.LynxContextModule

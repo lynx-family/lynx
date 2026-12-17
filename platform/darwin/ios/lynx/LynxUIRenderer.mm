@@ -87,7 +87,8 @@ lynx::tasm::NativePaintingCtxPlatformDarwinRef *CastToNativePaintingCtxPlatformR
 }  // namespace
 
 @interface LynxUIRenderer (PaintingContextInternal)
-- (void)setPaintingContextPlatformImpl:(lynx::tasm::PaintingCtxPlatformImpl *)platformImpl;
+- (void)setPaintingContextPlatformImpl:(lynx::tasm::PaintingCtxPlatformImpl *)platformImpl
+                        templateRender:(LynxTemplateRender *)templateRender;
 - (void)setLynxEngineActorForPlatformContextRef:
     (const std::shared_ptr<lynx::shell::LynxActor<lynx::shell::LynxEngine>> &)engineActor;
 @end
@@ -420,7 +421,8 @@ static id<LynxServiceTextProtocol> getTextService() {
   _paintingCtxPlatformRef.reset();
 }
 
-- (void)setPaintingContextPlatformImpl:(lynx::tasm::PaintingCtxPlatformImpl *)platformImpl {
+- (void)setPaintingContextPlatformImpl:(lynx::tasm::PaintingCtxPlatformImpl *)platformImpl
+                        templateRender:(LynxTemplateRender *)templateRender {
   if (platformImpl == nullptr) {
     _paintingCtxPlatformRef.reset();
     return;
@@ -431,6 +433,7 @@ static id<LynxServiceTextProtocol> getTextService() {
     return;
   }
   _paintingCtxPlatformRef = platform_ref;
+  CastToNativePaintingCtxPlatformRef(_paintingCtxPlatformRef)->SetTemplateRender(templateRender);
 }
 
 - (void)setLynxEngineActorForPlatformContextRef:
