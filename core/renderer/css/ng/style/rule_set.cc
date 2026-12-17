@@ -32,11 +32,25 @@ void RuleSet::Merge(const RuleSet& rule_set) {
   feature_flags_ |= rule_set.GetFeatureFlags();
 }
 
-static void MatchKey(StyleNode* node, StyleNode* shadow_host,
-                     const CompactRuleDataVector& list, unsigned level,
-                     base::Vector<MatchedRule>& matched) {
-  const bool host_pseudo =
-      shadow_host && node->PseudoElementOwner() == shadow_host;
+static void MatchKey(StyleNode* node, const CompactRuleDataVector& list,
+                     unsigned level, base::Vector<MatchedRule>& matched) {
+  for (const auto& rule : list) {
+    SelectorMatcher matcher;
+    SelectorMatcher::SelectorMatchingContext context(node);
+    context.selector = &rule.Selector();
+    auto ret = matcher.Match(context);
+    if (ret) {
+      // Avoid copying the RuleData, only used in the local scope
+      matched.emplace_back(&rule, level);
+    }
+  }
+}
+
+static void MatchKeyInShadowTree(StyleNode* node, StyleNode* shadow_host,
+                                 const CompactRuleDataVector& list,
+                                 unsigned level,
+                                 base::Vector<MatchedRule>& matched) {
+  const bool host_pseudo = node->PseudoElementOwner() == shadow_host;
   for (const auto& rule : list) {
     // The synthetic node isn't itself the host. Only e.g. :host::placeholder,
     // not * or ::placeholder in its shadow sheet, may style the host's pseudo.
@@ -48,16 +62,26 @@ static void MatchKey(StyleNode* node, StyleNode* shadow_host,
     SelectorMatcher matcher;
     SelectorMatcher::SelectorMatchingContext context(node);
     context.selector = &rule.Selector();
-    context.shadow_host = shadow_host;
-    auto ret = matcher.Match(context);
+    auto ret = matcher.Match(context, shadow_host);
     if (ret) {
-      // Avoid copying the RuleData, only used in the local scope
       matched.emplace_back(&rule, level);
     }
   }
 }
 
 static void MatchKey(
+    StyleNode* node, const std::string& key,
+    const std::unordered_map<std::string, CompactRuleDataVector>& map,
+    unsigned level, base::Vector<MatchedRule>& matched) {
+  if (key.empty()) return;
+
+  auto list = map.find(key);
+  if (list != map.end()) {
+    MatchKey(node, list->second, level, matched);
+  }
+}
+
+static void MatchKeyInShadowTree(
     StyleNode* node, StyleNode* shadow_host, const std::string& key,
     const std::unordered_map<std::string, CompactRuleDataVector>& map,
     unsigned level, base::Vector<MatchedRule>& matched) {
@@ -65,7 +89,7 @@ static void MatchKey(
 
   auto list = map.find(key);
   if (list != map.end()) {
-    MatchKey(node, shadow_host, list->second, level, matched);
+    MatchKeyInShadowTree(node, shadow_host, list->second, level, matched);
   }
 }
 
@@ -110,16 +134,38 @@ void RuleSet::MatchStyles(StyleNode* node, unsigned& level,
 void RuleSet::MatchOwnStyles(StyleNode* node, unsigned level,
                              base::Vector<MatchedRule>& output,
                              StyleNode* shadow_host) const {
-  MatchKey(node, shadow_host, universal_rules_, level, output);
+  if (shadow_host) {
+    MatchOwnStylesInShadowTree(node, level, output, shadow_host);
+    return;
+  }
+  MatchKey(node, universal_rules_, level, output);
   if (node->GetPseudoState() != tasm::kPseudoStateNone) {
-    MatchKey(node, shadow_host, pseudo_rules_, level, output);
+    MatchKey(node, pseudo_rules_, level, output);
   }
-  MatchKey(node, shadow_host, node->tag().str(), tag_rules_, level, output);
+  MatchKey(node, node->tag().str(), tag_rules_, level, output);
   for (const auto& c : node->classes()) {
-    MatchKey(node, shadow_host, c.str(), class_rules_, level, output);
+    MatchKey(node, c.str(), class_rules_, level, output);
   }
-  MatchKey(node, shadow_host, node->idSelector().str(), id_rules_, level,
-           output);
+  MatchKey(node, node->idSelector().str(), id_rules_, level, output);
+}
+
+// Host-aware counterpart of MatchOwnStyles; keep the two in sync.
+void RuleSet::MatchOwnStylesInShadowTree(StyleNode* node, unsigned level,
+                                         base::Vector<MatchedRule>& output,
+                                         StyleNode* shadow_host) const {
+  DCHECK(shadow_host);
+  MatchKeyInShadowTree(node, shadow_host, universal_rules_, level, output);
+  if (node->GetPseudoState() != tasm::kPseudoStateNone) {
+    MatchKeyInShadowTree(node, shadow_host, pseudo_rules_, level, output);
+  }
+  MatchKeyInShadowTree(node, shadow_host, node->tag().str(), tag_rules_, level,
+                       output);
+  for (const auto& c : node->classes()) {
+    MatchKeyInShadowTree(node, shadow_host, c.str(), class_rules_, level,
+                         output);
+  }
+  MatchKeyInShadowTree(node, shadow_host, node->idSelector().str(), id_rules_,
+                       level, output);
 }
 
 void RuleSet::AddHostRuleFeatures(const LynxCSSSelector& selector,

@@ -25,16 +25,14 @@ class SelectorMatcher {
     explicit SelectorMatchingContext(StyleNode* holder) : holder(holder) {}
     const LynxCSSSelector* selector = nullptr;
     StyleNode* holder = nullptr;
-    // The host of the rule's shadow tree, not the target's nearest ancestor.
-    StyleNode* shadow_host = nullptr;
-    bool matching_host_argument = false;
   };
 
   bool Match(const SelectorMatchingContext& context) const;
+  // The host of the rule's shadow tree, not the target's nearest ancestor.
+  bool Match(const SelectorMatchingContext& context,
+             StyleNode* shadow_host) const;
 
  private:
-  bool MatchSimple(const SelectorMatchingContext&) const;
-
   enum MatchResult {
     kMatches,
     kFailsLocally,
@@ -42,14 +40,28 @@ class SelectorMatcher {
     kFailsCompletely
   };
 
-  MatchResult MatchSelector(const SelectorMatchingContext&) const;
-  MatchResult MatchForSubSelector(const SelectorMatchingContext&) const;
-  MatchResult MatchForRelation(const SelectorMatchingContext&) const;
-  bool MatchPseudoClass(const SelectorMatchingContext&) const;
-  bool MatchPseudoElement(const SelectorMatchingContext&) const;
-  bool MatchPseudoNot(const SelectorMatchingContext&) const;
+  static StyleNode* Parent(const SelectorMatchingContext& context,
+                           StyleNode* shadow_host);
 
-  mutable bool in_match_ = false;
+  static bool MatchSimple(const SelectorMatchingContext& context,
+                          StyleNode* shadow_host, bool matching_host_argument);
+
+  static MatchResult MatchSelector(const SelectorMatchingContext& context,
+                                   StyleNode* shadow_host,
+                                   bool matching_host_argument);
+  static MatchResult MatchForSubSelector(const SelectorMatchingContext& context,
+                                         StyleNode* shadow_host,
+                                         bool matching_host_argument);
+  static MatchResult MatchForRelation(const SelectorMatchingContext& context,
+                                      StyleNode* shadow_host,
+                                      bool matching_host_argument);
+  static bool MatchPseudoClass(const SelectorMatchingContext& context,
+                               StyleNode* shadow_host,
+                               bool matching_host_argument);
+  static bool MatchPseudoElement(const SelectorMatchingContext& context);
+  static bool MatchPseudoNot(const SelectorMatchingContext& context,
+                             StyleNode* shadow_host,
+                             bool matching_host_argument);
 };
 }  // namespace css
 }  // namespace lynx

@@ -148,6 +148,7 @@ TEST(CSSMatcherTest, HostSelectorsNeverMatchInDocumentContext) {
       SelectorMatcher::SelectorMatchingContext matching_context(node);
       matching_context.selector = list.First();
       EXPECT_FALSE(matcher.Match(matching_context));
+      EXPECT_FALSE(matcher.Match(matching_context, nullptr));
     }
   }
 }
@@ -204,9 +205,8 @@ TEST(CSSMatcherTest, OnlyHostSelectorsCanCrossToTheOwningHost) {
     auto list = CSSSelectorParser::AdoptSelectorVector(selectors);
     ASSERT_TRUE(list.IsValid());
     SelectorMatcher::SelectorMatchingContext matching_context(test.target);
-    matching_context.shadow_host = &host;
     matching_context.selector = list.First();
-    EXPECT_EQ(matcher.Match(matching_context), test.matches);
+    EXPECT_EQ(matcher.Match(matching_context, &host), test.matches);
   }
 }
 
