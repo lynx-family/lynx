@@ -36,6 +36,17 @@ void* GetSharedObjectHandler(const char* so_name) {
     return native_drawing_object_handler;
   }
 
+  if (strcmp(so_name, kDeviceInfoNdkSoName) == 0) {
+    static void* device_info_object_handler = nullptr;
+    static std::once_flag device_info_once_flag;
+    std::call_once(device_info_once_flag, []() {
+      void* device_info_handle =
+          dlopen(kDeviceInfoNdkSoName, RTLD_NOW | RTLD_LOCAL);
+      device_info_object_handler = device_info_handle;
+    });
+    return device_info_object_handler;
+  }
+
   return nullptr;
 }
 
@@ -113,6 +124,28 @@ NativeDrawingFunctionsHandler* GetNativeDrawingFunctionsHandler() {
     }
   });
   return native_drawing_handler;
+}
+
+namespace {
+using SdkApiVersionQuery = int (*)();
+
+SdkApiVersionQuery LoadDeviceInfoSymbol(const char* symbol) {
+  void* handle = GetSharedObjectHandler(kDeviceInfoNdkSoName);
+  if (handle == nullptr) {
+    return nullptr;
+  }
+  return reinterpret_cast<SdkApiVersionQuery>(dlsym(handle, symbol));
+}
+}  // namespace
+
+int GetSdkMinorApiVersion() {
+  static const auto query = LoadDeviceInfoSymbol("OH_GetSdkMinorApiVersion");
+  return query != nullptr ? query() : 0;
+}
+
+int GetSdkPatchApiVersion() {
+  static const auto query = LoadDeviceInfoSymbol("OH_GetSdkPatchApiVersion");
+  return query != nullptr ? query() : 0;
 }
 
 }  // namespace harmony
