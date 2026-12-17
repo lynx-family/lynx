@@ -379,6 +379,7 @@ void ParagraphTTText::Layout(double width) {
              flow == TEXTRA_LAYOUT_FLOW_BREAK_REGION);
   region_ = std::move(region);
   const auto count = RegionMetrics().line_count;
+  ordered_line_ends_ = true;
   line_metrics_.resize(count);
   for (uint32_t index = 0; index < count; ++index) {
     textra_text_line_metrics_t line{};
@@ -389,8 +390,10 @@ void ParagraphTTText::Layout(double width) {
         textra_text_line_get_char_range(region_.get(), index, &chars) !=
             TEXTRA_STATUS_OK ||
         !CheckTTText(textra_text_line_get_bounds(region_.get(), index, nullptr,
-                                                 false, &bounds)))
+                                                 false, &bounds))) {
+      ordered_line_ends_ = false;
       continue;
+    }
     auto& result = line_metrics_[index];
     result.baseline = line.baseline;
     result.ascent = line.baseline - line.bounds.top;
@@ -400,6 +403,9 @@ void ParagraphTTText::Layout(double width) {
     result.line_number = index;
     result.start_index = index_mapper_.ToUTF16Position(chars.start);
     result.end_index = index_mapper_.ToUTF16Position(chars.end);
+    if (index > 0 && result.end_index < line_metrics_[index - 1].end_index) {
+      ordered_line_ends_ = false;
+    }
     result.hard_break = ContentString(chars.end, 1) == "\n";
   }
 }
@@ -513,7 +519,19 @@ std::vector<Paragraph::TextBox> ParagraphTTText::GetRectsForRange(
                      rect_height_style == RectHeightStyle::kTight &&
                      rect_width_style == RectWidthStyle::kTight &&
                      GetResolvedWriteDirection() == TEXTRA_WRITE_DIRECTION_LTR;
-  for (uint32_t index = 0; index < RegionMetrics().line_count; ++index) {
+  // Use the same scalar boundary as the range query for surrogate pairs.
+  uint32_t first_line = 0;
+  if (ordered_line_ends_ && line_metrics_.size() > 8 && start > 0) {
+    const auto first =
+        std::upper_bound(line_metrics_.begin(), line_metrics_.end(),
+                         index_mapper_.ToUTF16Position(start),
+                         [](size_t offset, const LineMetrics& line) {
+                           return offset < line.end_index;
+                         });
+    first_line = static_cast<uint32_t>(first - line_metrics_.begin());
+  }
+  const auto count = RegionMetrics().line_count;
+  for (uint32_t index = first_line; index < count; ++index) {
     textra_text_range_t line{};
     if (textra_text_line_get_char_range(region_.get(), index, &line) !=
             TEXTRA_STATUS_OK ||
