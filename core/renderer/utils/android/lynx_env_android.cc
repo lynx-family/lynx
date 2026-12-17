@@ -18,6 +18,7 @@
 #include "core/renderer/utils/lynx_env.h"
 #include "core/runtime/js/bytecode/android/bytecode_callback.h"
 #include "core/runtime/js/bytecode/js_cache_manager_facade.h"
+#include "core/services/performance/memory_monitor/global_memory_monitor.h"
 #include "core/services/performance/memory_monitor/memory_monitor.h"
 #include "core/services/ssr/ssr_type_info.h"
 #include "core/services/timing_handler/timing.h"
@@ -32,6 +33,7 @@ namespace jni {
 bool RegisterJNIForLynxEnv(JNIEnv* env) {
   tasm::Config::InitializeVersion(
       std::to_string(android_get_device_api_level()));
+  tasm::performance::GlobalMemoryMonitor::GetInstance();
   return lynxenv::RegisterNativesImpl(env);
 }
 }  // namespace jni
