@@ -5,6 +5,7 @@
 package com.lynx.devtoolwrapper;
 
 import androidx.annotation.RestrictTo;
+import com.lynx.tasm.LynxEnv;
 import com.lynx.tasm.base.CalledByNative;
 import com.lynx.tasm.base.LLog;
 
@@ -133,13 +134,15 @@ public class DevToolLifecycle {
   }
 
   private synchronized void syncStateToNative() {
-    // This method should be called each time the state changes.
+    if (!LynxEnv.inst().isNativeLibraryLoaded()) {
+      LLog.i(TAG,
+          "Skipping sync of state [" + mState + "] because the native library is not loaded yet.");
+      return;
+    }
     try {
       nativeSyncStateToNative(mState.ordinal());
     } catch (UnsatisfiedLinkError e) {
-      LLog.w(TAG,
-          "UnsatisfiedLinkError! "
-              + "Trying to sync state [" + mState + "] before native library is loaded.");
+      LLog.w(TAG, "UnsatisfiedLinkError! Trying to sync state [" + mState + "]. " + e.getMessage());
     }
   }
 
