@@ -9460,6 +9460,52 @@ TEST_P(FragmentMaskTest, ChangesPromoteOwnerAndRestackDescendants) {
   EXPECT_EQ(renderer->GetMaskDisplayList(), nullptr);
 }
 
+TEST_P(FragmentMaskTest, ChangingOnlyTheCompositeRepaintsTheHost) {
+  manager->enable_new_styling_pipeline_ = GetParam();
+  auto page = manager->CreateFiberPage("0", 0);
+  auto view = manager->CreateFiberView();
+  page->InsertNode(view);
+  view->SetStyle(kPropertyIDMaskImage,
+                 lepus::Value("linear-gradient(black, transparent), "
+                              "linear-gradient(transparent, black)"));
+  page->FlushActionsAsRoot();
+  auto* owner = view->fragment_impl();
+  starlight::LayoutResultForRendering layout;
+  layout.size_ = FloatSize(100, 80);
+  owner->UpdateLayout(layout);
+  owner->Draw();
+  auto* context = static_cast<NativeMockPaintingContext*>(
+      manager->painting_context()->impl());
+  auto* renderer = static_cast<TestPlatformRenderer*>(
+      context->GetNativePlatformRef()->renderers_.at(owner->id()).get());
+  auto check = [&](MaskComposite top) {
+    const DisplayList* mask = renderer->GetMaskDisplayList();
+    ASSERT_NE(mask, nullptr);
+    const auto items = CollectDisplayListItems(*mask);
+    const DisplayListItem* last_begin = nullptr;
+    for (const auto& item : items) {
+      if (item.type == DisplayListOpType::kBeginMaskLayer) {
+        last_begin = &item;
+      }
+    }
+    ASSERT_NE(last_begin, nullptr);
+    EXPECT_EQ(last_begin->payload.begin_mask_layer.composite, top);
+  };
+  check(MaskComposite::kAdd);
+  view->SetStyle(kPropertyIDMaskComposite, lepus::Value("exclude"));
+  page->FlushActionsAsRoot();
+  EXPECT_FALSE(owner->NeedRedraw());
+  EXPECT_TRUE(owner->NeedUpdateSubtreeProperty());
+  owner->Draw();
+  check(MaskComposite::kExclude);
+  view->SetStyle(kPropertyIDMaskComposite, lepus::Value("intersect"));
+  page->FlushActionsAsRoot();
+  EXPECT_FALSE(owner->NeedRedraw());
+  EXPECT_TRUE(owner->NeedUpdateSubtreeProperty());
+  owner->Draw();
+  check(MaskComposite::kIntersect);
+}
+
 INSTANTIATE_TEST_SUITE_P(StylingPipelines, FragmentMaskTest, ::testing::Bool());
 
 TEST_F(FragmentDrawTest, MaskAndBackgroundKeepSeparateImagesAndShareBoxes) {
@@ -9478,9 +9524,12 @@ TEST_F(FragmentDrawTest, MaskAndBackgroundKeepSeparateImagesAndShareBoxes) {
   CSSStringParser mask(kMask, sizeof(kMask) - 1, configs);
   ASSERT_TRUE(
       style->SetValue(kPropertyIDMaskImage, mask.ParseBackgroundImage()));
-  auto& data = *style->GetMaskData()->image_data;
-  data.composite = {starlight::MaskCompositeType::kSubtract,
-                    starlight::MaskCompositeType::kIntersect};
+  StyleMap styles;
+  ASSERT_TRUE(UnitHandler::Process(kPropertyIDMaskComposite,
+                                   lepus::Value("subtract, intersect"), styles,
+                                   configs));
+  ASSERT_TRUE(style->SetValue(kPropertyIDMaskComposite,
+                              styles[kPropertyIDMaskComposite]));
   constexpr char kBackground[] = "url(https://example.com/background.png)";
   CSSStringParser background(kBackground, sizeof(kBackground) - 1, configs);
   ASSERT_TRUE(style->SetValue(kPropertyIDBackgroundImage,

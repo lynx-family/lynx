@@ -497,6 +497,19 @@ void DrawCenteredGradient(OH_Drawing_Canvas* canvas,
                gradient.repeat_x, gradient.repeat_y, density);
 }
 
+OH_Drawing_BlendMode MaskBlendMode(MaskComposite composite) {
+  switch (composite) {
+    case MaskComposite::kSubtract:
+      return BLEND_MODE_SRC_OUT;
+    case MaskComposite::kIntersect:
+      return BLEND_MODE_SRC_IN;
+    case MaskComposite::kExclude:
+      return BLEND_MODE_XOR;
+    default:
+      return BLEND_MODE_SRC_OVER;
+  }
+}
+
 template <typename DrawSource>
 void DrawMaskLayers(OH_Drawing_Canvas* canvas,
                     const DisplayList& mask_display_list,
@@ -509,11 +522,31 @@ void DrawMaskLayers(OH_Drawing_Canvas* canvas,
   OH_Drawing_CanvasSaveLayer(canvas, nullptr, brush);
   std::vector<RoundedRectangle> mask_boxes;
   DisplayListReader reader(mask_display_list);
+  bool layer_saved = false;
   while (reader.HasNext()) {
     const auto& item = reader.Next();
     switch (item.type) {
       case DisplayListOpType::kRecordBox:
         mask_boxes.emplace_back(RecordBox(item));
+        break;
+      case DisplayListOpType::kBeginMaskLayer: {
+        const auto mode =
+            MaskBlendMode(item.payload.begin_mask_layer.composite);
+        // Add can draw directly. For other operators, include transparent gaps
+        // and missing images in the source before combining it with lower
+        // layers.
+        if (mode != BLEND_MODE_SRC_OVER) {
+          OH_Drawing_BrushSetBlendMode(brush, mode);
+          OH_Drawing_CanvasSaveLayer(canvas, nullptr, brush);
+          layer_saved = true;
+        }
+        break;
+      }
+      case DisplayListOpType::kEndMaskLayer:
+        if (layer_saved) {
+          OH_Drawing_CanvasRestore(canvas);
+          layer_saved = false;
+        }
         break;
       case DisplayListOpType::kBackgroundImage:
       case DisplayListOpType::kLinearGradient:
@@ -524,6 +557,9 @@ void DrawMaskLayers(OH_Drawing_Canvas* canvas,
       default:
         break;
     }
+  }
+  if (layer_saved) {
+    OH_Drawing_CanvasRestore(canvas);
   }
   OH_Drawing_CanvasRestore(canvas);
   OH_Drawing_BrushDestroy(brush);

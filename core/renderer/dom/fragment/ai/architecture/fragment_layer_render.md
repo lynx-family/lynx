@@ -58,7 +58,7 @@ The operation type selects the matching payload:
 
 | Operation | Payload |
 | --- | --- |
-| `kBegin` | fragment id/type and frame |
+| `kBegin` | fragment id/type, frame, and overflow flags |
 | `kEnd` | no payload |
 | `kFill` | color and clip-box index |
 | `kDrawView` | view id and final local offset |
@@ -68,7 +68,9 @@ The operation type selects the matching payload:
 | `kBorder` | box indices, four colors, and four styles |
 | `kClipRect` | rectangle and optional eight radii |
 | `kRecordBox` | rectangle and optional eight radii |
-| `kLinearGradient` | data offsets/counts and gradient parameters |
+| `kLinearGradient`, `kRadialGradient`, `kConicGradient` | data offsets/counts and gradient parameters |
+| `kBeginMaskLayer` | `MaskComposite` operator (starts a mask layer scope inside the mask `DisplayList`) |
+| `kEndMaskLayer` | no payload (ends the current mask layer scope) |
 | `kBoxShadow` | box indices, color, blur radius, and clip mode |
 
 Unknown operation types can be skipped by advancing one fixed-size item.
@@ -127,6 +129,48 @@ is larger than the origin box. The recorded box is never mutated: image
 completion can invalidate the renderer and redraw the same display list.
 An unresolved image still binds its renderer host before drawing is deferred,
 so asynchronous load completion can schedule that redraw.
+
+#### Fragment masks
+
+A fragment with a non-empty mask image creates a platform renderer and a
+stacking context. The renderer owns the entire masked subtree, including native
+children. Removing the last mask image clears the mask on the next
+subtree-property update. A single `none` produces no mask. A `none` entry among
+other images contributes a transparent source and keeps its CSS layer index.
+
+Mask updates are decoupled from ordinary content redraws (mirroring
+`clip-path`). `Fragment::DrawLayerProperties` emits
+`DisplayListSubtreePropertyOpType::kMask` (`data.mask.has_mask` set to `1` when
+carrying a mask `DisplayList`, or `0` to clear it). `DisplayList` holds the
+immutable mask command buffer separately via `std::shared_ptr<const DisplayList>`
+so content-only updates preserve the active mask and mask-only updates do not
+rewrite content.
+
+Inside the mask `DisplayList`, `Fragment::DrawImageLayers` records layers with
+its own local `BoxModelRecorder` (separate from content box indices) and
+separate image resources, reusing the same geometry, repeat, and gradient
+code. The default mask origin and clip are both the border box. Each layer is
+strictly append-only and bracketed by `kBeginMaskLayer` (carrying a 32-bit
+`MaskComposite` at byte 4) and `kEndMaskLayer`. Between them lie optional
+`kRecordBox` items and zero or one standard image/gradient command (`none` or an
+unavailable source emits an empty scope). Gradient data and image handles stay
+inside the mask `DisplayList`.
+
+Replay proceeds from the bottom CSS layer to the top. The bottom layer uses
+`add`. Each subsequent layer is the source and the accumulated mask is the
+destination. The operator list repeats in CSS index order.
+
+| Operator | Porter-Duff operation |
+| --- | --- |
+| `add` | source over |
+| `subtract` | source out |
+| `intersect` | source in |
+| `exclude` | xor |
+
+Each operator covers the entire mask area, including the space outside a
+no-repeat tile. A pending or failed image contributes transparent pixels.
+The host receives the resulting alpha once, after its decorations, content
+and descendants have been drawn.
 
 ### 2.2 DisplayList storage
 
@@ -267,6 +311,13 @@ parallel-array reconstruction is performed.
 `PlatformRendererDarwin::OnUpdateDisplayList` reads the first `kBegin` item to
 update the host frame, stores the display list, and passes it to the renderer.
 
+A masked host uses its own layer mask. Its decorations and an inner content
+view share that mask. The inner view keeps its independent overflow clip.
+Single and additive masks use the background layer tree directly. Other
+operators combine only the mask sources in Core Graphics. Image completion
+invalidates the combined mask, and animated sources reuse the background
+image frames.
+
 ### 5.2 Android
 
 Android exposes two read-only direct byte buffers through
@@ -290,6 +341,23 @@ The JNI bridge validates the Java-provided item stride against
 The C++ Android renderer reads the first typed `kBegin` item to update the
 platform renderer frame.
 
+For masks, `PlatformRendererContext` exposes symmetric read-only direct byte
+buffers (`getMaskDisplayListItemsBuffer` and `getMaskDisplayListDataBuffer`).
+`Renderer` receives `SUBTREE_OP_MASK` in `applySubtreeProperties`, prepares a
+separate mask `DisplayListApplier` on demand, and `Renderer.onDraw` isolates
+the host with the same group used for outset opacity. `afterDispatchDraw`
+restores content clips and replays the mask `DisplayList` into a destination-in
+layer. This includes native child views and the final foreground operations.
+Root mask geometry follows the scroll viewport.
+
+### 5.3 Harmony
+
+`LynxDisplayListApplier` records boxes while splitting content lists at native
+children. `UIBase` receives `kMask` in `UpdateFragmentLayerSubtreeProperties`,
+retains the mask `DisplayList`, isolates the draw node, and reuses its overlay
+callback to compose the mask layers with destination-in after all segments and
+children. Replacing or detaching the masked layer removes the isolation.
+
 ## 6. Update and Lifetime Rules
 
 - A built `DisplayList` is move-only.
@@ -297,8 +365,8 @@ platform renderer frame.
   native readers reference their owned storage.
 - Content item and trailing-data buffers must remain stable for the duration of
   platform consumption.
-- `Clear()` removes recorded content and subtree properties while preserving
-  reusable content-buffer capacity.
+- `Clear()` releases image handles and removes recorded content and subtree
+  properties while preserving reusable content-buffer capacity.
 - `DisplayListItem` or `SubtreeProperty` layout changes must be synchronized
   with every platform reader and covered by ABI tests.
 
@@ -312,6 +380,10 @@ Relevant coverage includes:
   the production C++ `DisplayListBuilder` through a test-only JNI wrapper.
 - Android native-to-Java ABI tests that compare C++ generated items with Java
   field offsets.
+- `FragmentMaskTest` covers layer promotion, stacking and composite updates
+  through both styling pipelines.
+- Android `ContainerRendererTest` and Darwin `LynxDisplayListApplierUnitTest`
+  sample alpha in the same overlapping tiles, gaps and empty sources.
 
 When adding an operation:
 

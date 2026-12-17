@@ -13,6 +13,7 @@
 #import <Lynx/LynxTextLayer.h>
 #import <Lynx/LynxTextRenderManager.h>
 #import <Lynx/LynxUIContext.h>
+#import <Lynx/LynxWeakProxy.h>
 #import <Lynx/UIView+Lynx.h>
 #import "LynxClipMask.h"
 #import "LynxDisplayListApplier+Internal.h"
@@ -394,7 +395,140 @@ UIImage *CreateBorderImage(const RoundedRectangle &outBox, UIEdgeInsets borderIn
                                  borderColors, NO);
 }
 
+CGBlendMode MaskBlendMode(MaskComposite op) {
+  switch (op) {
+    case MaskComposite::kSubtract:
+      return kCGBlendModeSourceOut;
+    case MaskComposite::kIntersect:
+      return kCGBlendModeSourceIn;
+    case MaskComposite::kExclude:
+      return kCGBlendModeXOR;
+    default:
+      return kCGBlendModeNormal;
+  }
+}
+
 }  // namespace
+
+// Keep single masks and additive stacks as live Core Animation layers. Only
+// non-additive operators require a backing store for the combined alpha plane.
+@interface LynxFragmentMaskLayer : CALayer
+- (void)beginSource:(MaskComposite)op;
+- (void)addSourceLayer:(CALayer *)layer;
+@property(nonatomic, weak) UIView *host;
+- (void)imageDidChange:(CALayer *)layer;
+- (void)stopAnimating;
+@end
+
+@implementation LynxFragmentMaskLayer {
+  NSMutableArray<CALayer *> *_sources;
+  base::Vector<CGBlendMode> _modes;
+  NSMapTable<CALayer *, CAKeyframeAnimation *> *_animations;
+  CADisplayLink *_displayLink;
+}
+
+- (void)beginSource:(MaskComposite)op {
+  if (!_sources) {
+    if (op == MaskComposite::kAdd) return;
+    CALayer *bottom = [CALayer layer];
+    bottom.frame = self.bounds;
+    NSArray<CALayer *> *layers = self.sublayers;
+    self.sublayers = nil;
+    bottom.sublayers = layers;
+    _sources = [NSMutableArray arrayWithObject:bottom];
+    _modes.push_back(kCGBlendModeNormal);
+    self.needsDisplayOnBoundsChange = YES;
+    [self updateDisplayLink];
+  }
+  // An empty source also participates, e.g. intersect with a pending image.
+  CALayer *source = [CALayer layer];
+  source.frame = self.bounds;
+  [_sources addObject:source];
+  _modes.push_back(MaskBlendMode(op));
+  [self setNeedsDisplay];
+}
+
+- (void)addSourceLayer:(CALayer *)layer {
+  [(_sources.lastObject ?: self) addSublayer:layer];
+}
+
+- (void)imageDidChange:(CALayer *)layer {
+  if (!layer || _host.layer.mask != self) return;
+  if (_sources) [self setNeedsDisplay];
+  [_animations removeObjectForKey:layer];
+  // ImageManager installs discrete, equal-duration frames on the image tile.
+  // A detached source has no presentation layer, so sample the same frames
+  // when the mask needs Core Graphics composition.
+  for (NSString *key in layer.animationKeys) {
+    CAKeyframeAnimation *animation = (CAKeyframeAnimation *)[layer animationForKey:key];
+    if (![animation isKindOfClass:CAKeyframeAnimation.class] ||
+        ![animation.keyPath isEqualToString:@"contents"] || animation.duration <= 0 ||
+        animation.values.count < 2) {
+      continue;
+    }
+    if (!_animations) _animations = [NSMapTable strongToStrongObjectsMapTable];
+    CAKeyframeAnimation *frames = [animation copy];
+    frames.beginTime = CACurrentMediaTime();
+    [_animations setObject:frames forKey:layer];
+    break;
+  }
+  [self updateDisplayLink];
+}
+
+- (void)updateDisplayLink {
+  if (!_sources || !_animations.count) {
+    [self stopAnimating];
+  } else if (!_displayLink) {
+    _displayLink = [CADisplayLink displayLinkWithTarget:[LynxWeakProxy proxyWithTarget:self]
+                                               selector:@selector(advanceImages:)];
+    [_displayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+  }
+}
+
+- (void)advanceImages:(CADisplayLink *)link {
+  if (!_host.window || _host.hidden) return;
+  [CATransaction begin];
+  [CATransaction setDisableActions:YES];
+  for (CALayer *layer in _animations) {
+    CAKeyframeAnimation *frames = [_animations objectForKey:layer];
+    double elapsed = MAX(0.0, link.timestamp - frames.beginTime);
+    double phase = fmod(elapsed, frames.duration) / frames.duration;
+    NSUInteger index = MIN((NSUInteger)(phase * frames.values.count), frames.values.count - 1);
+    id frame = frames.values[index];
+    if (layer.contents != frame) {
+      layer.contents = frame;
+      [self setNeedsDisplay];
+    }
+  }
+  [CATransaction commit];
+}
+
+- (void)stopAnimating {
+  [_displayLink invalidate];
+  _displayLink = nil;
+}
+
+- (void)dealloc {
+  [_displayLink invalidate];
+}
+
+- (void)drawInContext:(CGContextRef)ctx {
+  for (NSUInteger i = 0; i < _sources.count; ++i) {
+    CGContextSaveGState(ctx);
+    if (_modes[i] != kCGBlendModeNormal) {
+      CGContextSetBlendMode(ctx, _modes[i]);
+      CGContextBeginTransparencyLayerWithRect(ctx, self.bounds, nullptr);
+      CGContextSetBlendMode(ctx, kCGBlendModeNormal);
+    }
+    [_sources[i] renderInContext:ctx];
+    if (_modes[i] != kCGBlendModeNormal) {
+      CGContextEndTransparencyLayer(ctx);
+    }
+    CGContextRestoreGState(ctx);
+  }
+}
+
+@end
 
 @interface LynxDisplayListApplier ()
 
@@ -427,7 +561,7 @@ UIImage *CreateBorderImage(const RoundedRectangle &outBox, UIEdgeInsets borderIn
   base::Vector<RoundedRectangle> box_array_;
 
   LynxMaskedContentView *_maskedContentView;
-  CALayer *_maskLayer;
+  LynxFragmentMaskLayer *_maskLayer;
   CALayer *_refLayer;
   CALayer *_hostDecorationRefLayer;
   CALayer *_hostBackgroundLayer;
@@ -943,6 +1077,7 @@ UIImage *CreateBorderImage(const RoundedRectangle &outBox, UIEdgeInsets borderIn
       horizontal.frame = CGRectMake(0, 0, clipRect.size.width, clipRect.size.height);
       vertical.frame = clipRect;
       CALayer *imageLayer = [CALayer layer];
+      __weak LynxFragmentMaskLayer *weakMask = isMask ? _maskLayer : nil;
       __weak CALayer *weakImageLayer = imageLayer;
       __weak CAReplicatorLayer *weakHorizontal = horizontal;
       __weak CAReplicatorLayer *weakVertical = vertical;
@@ -956,6 +1091,7 @@ UIImage *CreateBorderImage(const RoundedRectangle &outBox, UIEdgeInsets borderIn
       const CGPoint position = CGPointMake(background.position_x, background.position_y);
       void (^updateGeometry)(CGSize) = ^(CGSize imageSize) {
         CALayer *target = weakImageLayer;
+        [weakMask imageDidChange:target];
         CAReplicatorLayer *horizontalLayer = weakHorizontal;
         CAReplicatorLayer *verticalLayer = weakVertical;
         if (!target || !horizontalLayer || !verticalLayer) {
@@ -1022,10 +1158,10 @@ UIImage *CreateBorderImage(const RoundedRectangle &outBox, UIEdgeInsets borderIn
         target.frame = CGRectMake(x, y, width, height);
         verticalLayer.hidden = NO;
       };
-      if (needsIntrinsicSize) {
+      if (!needsIntrinsicSize) updateGeometry(CGSizeZero);
+      if (needsIntrinsicSize || isMask) {
         [imageManager setLayerTarget:imageLayer imageSizeDidChange:updateGeometry];
       } else {
-        updateGeometry(CGSizeZero);
         [imageManager setLayerTarget:imageLayer];
       }
       // Replicate one image target so asynchronous updates reach every tile.
@@ -1113,6 +1249,7 @@ UIImage *CreateBorderImage(const RoundedRectangle &outBox, UIEdgeInsets borderIn
 
 - (void)clearMask {
   if (_maskLayer) {
+    [_maskLayer stopAnimating];
     _view.layer.mask = nil;
     _maskLayer = nil;
   }
@@ -1135,6 +1272,9 @@ UIImage *CreateBorderImage(const RoundedRectangle &outBox, UIEdgeInsets borderIn
   while (maskReader.HasNext()) {
     const auto &item = maskReader.Next();
     switch (item.type) {
+      case DisplayListOpType::kBeginMaskLayer:
+        [_maskLayer beginSource:item.payload.begin_mask_layer.composite];
+        break;
       case DisplayListOpType::kRecordBox:
         maskBoxes.emplace_back(
             MakeRoundedRectangle(item.payload.record_box.x, item.payload.record_box.y,
@@ -1191,14 +1331,17 @@ UIImage *CreateBorderImage(const RoundedRectangle &outBox, UIEdgeInsets borderIn
   }
   _maskedContentView.frame = _view.bounds;
   _maskedContentView.bounds = _view.bounds;
-  _maskLayer = [CALayer layer];
+  [_maskLayer stopAnimating];
+  _maskLayer = [LynxFragmentMaskLayer layer];
+  _maskLayer.host = _view;
+  _maskLayer.contentsScale = _view.window.screen.scale ?: _view.contentScaleFactor;
   _maskLayer.frame = _view.bounds;
   _view.layer.mask = _maskLayer;
 }
 
 - (void)insertImageLayer:(CALayer *)layer forOp:(DisplayListOpType)op isMask:(BOOL)isMask {
   if (isMask) {
-    [_maskLayer addSublayer:layer];
+    [_maskLayer addSourceLayer:layer];
   } else {
     [self insertLayer:layer forOp:op];
   }

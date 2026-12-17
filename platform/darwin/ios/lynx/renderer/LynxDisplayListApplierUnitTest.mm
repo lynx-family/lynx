@@ -29,6 +29,10 @@
 
 using namespace lynx::tasm;
 
+@interface CALayer (LynxFragmentMaskAnimationTesting)
+- (void)advanceImages:(CADisplayLink *)link;
+@end
+
 @interface LynxImageManager (LynxDisplayListApplierUnitTest)
 - (void)updatePaintInfo:(const ImagePaintInfo &)paintInfo;
 - (void)applyImage:(UIImage *)image withType:(LynxImageRequestType)type;
@@ -721,6 +725,124 @@ void AppendClipRect(DisplayList &list, float x, float y, float w, float h, bool 
   [renderer applySubtreePropertiesFromList:&cleared];
   XCTAssertEqual([parentUI childrenContainerView], host);
   XCTAssertEqual(child.superview, host);
+}
+
+- (void)checkMask:(CALayer *)mask left:(int)left center:(int)center right:(int)right {
+  uint8_t pixels[32][64][4] = {};
+  CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+  CGContextRef ctx =
+      CGBitmapContextCreate(pixels, 64, 32, 8, 64 * 4, space, kCGImageAlphaPremultipliedLast);
+  [mask displayIfNeeded];
+  [mask renderInContext:ctx];
+  CGContextRelease(ctx);
+  CGColorSpaceRelease(space);
+  XCTAssertEqualWithAccuracy(pixels[16][8][3], left, 1);
+  XCTAssertEqualWithAccuracy(pixels[16][32][3], center, 1);
+  XCTAssertEqualWithAccuracy(pixels[16][56][3], right, 1);
+}
+
+- (void)testMaskCompositeIncludesTransparentGapsAndEmptyLayers {
+  LynxMockView *host = [[LynxMockView alloc] initWithFrame:CGRectMake(0, 0, 64, 32)];
+  LynxDisplayListApplier *applier = [[LynxDisplayListApplier alloc] initWithView:host
+                                                                      andContext:nil];
+  const MaskComposite ops[] = {MaskComposite::kAdd, MaskComposite::kSubtract,
+                               MaskComposite::kIntersect, MaskComposite::kExclude,
+                               MaskComposite::kIntersect};
+  const int expected[][3] = {{128, 192, 128}, {0, 64, 128}, {0, 64, 0}, {128, 127, 128}, {0, 0, 0}};
+  for (int i = 0; i < 5; ++i) {
+    DisplayList list;
+    auto mask = std::make_shared<DisplayList>();
+    AppendRecordBox(*mask, 0, 0, 64, 32);
+    AppendRecordBox(*mask, 0, 0, 40, 32);
+    mask->EmplaceItem(DisplayListOpType::kBeginMaskLayer).payload.begin_mask_layer.composite =
+        MaskComposite::kAdd;
+    mask->AddLinearGradient(90, {0x80000000, 0x80000000}, {0, 1}, 1, 0, 1, 1);
+    mask->EmplaceItem(DisplayListOpType::kEndMaskLayer);
+    mask->EmplaceItem(DisplayListOpType::kBeginMaskLayer).payload.begin_mask_layer.composite =
+        ops[i];
+    if (i != 4) {
+      AppendRecordBox(*mask, 24, 0, 40, 32);
+      mask->AddLinearGradient(90, {0x80000000, 0x80000000}, {0, 1}, 2, 0, 1, 1);
+    }
+    mask->EmplaceItem(DisplayListOpType::kEndMaskLayer);
+    list.SetMaskDisplayList(mask);
+    SubtreeProperty maskProp{};
+    maskProp.type = DisplayListSubtreePropertyOpType::kMask;
+    maskProp.data.mask.has_mask = 1;
+    list.AddSubtreeProperty(maskProp);
+    [applier applyMaskProperty:maskProp fromList:&list];
+    [self checkMask:host.layer.mask left:expected[i][0] center:expected[i][1] right:expected[i][2]];
+  }
+}
+
+- (void)testCompositeRefreshesWhenARepeatedMaskImageArrives {
+  LynxMockView *host = [[LynxMockView alloc] initWithFrame:CGRectMake(0, 0, 64, 32)];
+  id context = OCMClassMock([LynxRendererContext class]);
+  LynxImageManager *manager = [[LynxImageManager alloc] initWithContext:nil];
+  OCMStub([context imageManagerForID:123]).andReturn(manager);
+  LynxDisplayListApplier *applier = [[LynxDisplayListApplier alloc] initWithView:host
+                                                                      andContext:context];
+  DisplayList list;
+  auto maskList = std::make_shared<DisplayList>();
+  AppendRecordBox(*maskList, 0, 0, 64, 32);
+  AppendRecordBox(*maskList, 0, 0, 16, 8);
+  maskList->EmplaceItem(DisplayListOpType::kBeginMaskLayer).payload.begin_mask_layer.composite =
+      MaskComposite::kAdd;
+  maskList->AddLinearGradient(90, {0x80000000, 0x80000000}, {0, 1}, 0, 0, 1, 1);
+  maskList->EmplaceItem(DisplayListOpType::kEndMaskLayer);
+  maskList->EmplaceItem(DisplayListOpType::kBeginMaskLayer).payload.begin_mask_layer.composite =
+      MaskComposite::kIntersect;
+  auto &image = maskList->EmplaceItem(DisplayListOpType::kBackgroundImage).payload.background_image;
+  image.image_id = 123;
+  image.tiling_index = 1;
+  image.clip_index = 0;
+  image.size_mode = BackgroundSizeMode::kResolved;
+  image.repeat_x = image.repeat_y = LynxBackgroundRepeatRepeat;
+  maskList->EmplaceItem(DisplayListOpType::kEndMaskLayer);
+  list.SetMaskDisplayList(maskList);
+  SubtreeProperty maskProp{};
+  maskProp.type = DisplayListSubtreePropertyOpType::kMask;
+  maskProp.data.mask.has_mask = 1;
+  list.AddSubtreeProperty(maskProp);
+  [applier applyMaskProperty:maskProp fromList:&list];
+  [self checkMask:host.layer.mask left:0 center:0 right:0];
+  UIGraphicsBeginImageContextWithOptions(CGSizeMake(16, 8), NO, 1);
+  [UIColor.blackColor setFill];
+  UIRectFill(CGRectMake(4, 0, 8, 8));
+  UIImage *tile = UIGraphicsGetImageFromCurrentImageContext();
+  UIGraphicsEndImageContext();
+  [manager applyImage:tile withType:LynxImageRequestSrc];
+  [self checkMask:host.layer.mask left:128 center:0 right:128];
+  [manager applyImage:nil withType:LynxImageRequestSrc];
+  [self checkMask:host.layer.mask left:0 center:0 right:0];
+
+  UIWindow *window = [[UIWindow alloc] initWithFrame:host.bounds];
+  [window addSubview:host];
+  UIGraphicsBeginImageContextWithOptions(CGSizeMake(16, 8), NO, 1);
+  UIRectFill(CGRectMake(0, 0, 16, 8));
+  UIImage *solid = UIGraphicsGetImageFromCurrentImageContext();
+  UIGraphicsEndImageContext();
+  UIImage *animated = [UIImage animatedImageWithImages:@[ tile, solid ] duration:2.0];
+  [manager applyImage:animated withType:LynxImageRequestSrc];
+  CALayer *mask = host.layer.mask;
+  [self checkMask:mask left:128 center:0 right:128];
+  XCTAssertNotNil([mask valueForKey:@"displayLink"]);
+  NSMapTable *animations = [mask valueForKey:@"animations"];
+  CAKeyframeAnimation *frames = animations.objectEnumerator.nextObject;
+  CADisplayLink *tick = OCMClassMock(CADisplayLink.class);
+  OCMStub([tick timestamp]).andReturn(frames.beginTime + 1.5);
+  [mask advanceImages:tick];
+  [self checkMask:mask left:128 center:128 right:128];
+  [manager applyImage:tile withType:LynxImageRequestSrc];
+  XCTAssertNil([mask valueForKey:@"displayLink"]);
+  [self checkMask:mask left:128 center:0 right:128];
+  [manager applyImage:animated withType:LynxImageRequestSrc];
+  XCTAssertNotNil([mask valueForKey:@"displayLink"]);
+  [applier reset];
+  XCTAssertNil([mask valueForKey:@"displayLink"]);
+  XCTAssertNil(host.layer.mask);
+  [manager applyImage:animated withType:LynxImageRequestSrc];
+  XCTAssertNil([mask valueForKey:@"displayLink"]);
 }
 
 - (void)testMaskImageReusesBackgroundTargetAndTracksViewport {

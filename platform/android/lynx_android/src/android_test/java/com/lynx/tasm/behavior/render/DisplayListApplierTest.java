@@ -661,6 +661,41 @@ public class DisplayListApplierTest {
     }
   }
 
+  private IRendererHost[] scrolledHosts() {
+    View scrolled = new View(InstrumentationRegistry.getInstrumentation().getTargetContext());
+    scrolled.layout(0, 0, 100, 100);
+    scrolled.scrollTo(0, 40);
+    IRendererHost[] hosts = {mock(AndroidScrollView.class), mock(ListContainerView.class)};
+    for (IRendererHost host : hosts) {
+      when(host.getView()).thenReturn(scrolled);
+    }
+    return hosts;
+  }
+
+  @Test
+  public void testRootMaskFollowsScrollViewport() {
+    testDisplayList.recordBox(0, 0, 100, 100)
+        .recordBox(0, 0, 100, 40)
+        .beginMaskLayer(DisplayListApplier.MASK_COMPOSITE_ADD)
+        .linearGradient(new int[] {0x80000000, 0x80000000}, new float[] {0, 1}, 1, 0, 1, 1, 90)
+        .endMaskLayer();
+    for (IRendererHost host : scrolledHosts()) {
+      Bitmap frame = Bitmap.createBitmap(100, 100, Bitmap.Config.ARGB_8888);
+      frame.eraseColor(0xffff0000);
+      Canvas canvas = new Canvas(frame);
+      canvas.translate(0, -40);
+      DisplayListApplier applier = new DisplayListApplier(testDisplayList.toItemsBuffer(),
+          testDisplayList.toDataBuffer(), mockPlatformRendererContext, host);
+      RectF bounds = applier.getMaskBounds(100, 100);
+      assertEquals(new RectF(0, 40, 100, 140), bounds);
+      applier.drawMask(canvas, bounds);
+      assertEquals(128, frame.getPixel(50, 20) >>> 24, 1);
+      assertEquals(0, frame.getPixel(50, 60) >>> 24);
+      assertEquals(1, canvas.getSaveCount());
+      frame.recycle();
+    }
+  }
+
   @Test
   public void testRootConicGradientScrollsTileWithClip() {
     testDisplayList.begin(0, VIEW_TYPE, 0, 0, 100, 100)
@@ -676,12 +711,7 @@ public class DisplayListApplierTest {
         3 * DisplayListApplier.DISPLAY_LIST_ITEM_SIZE, DisplayListApplier.OP_CONIC_GRADIENT);
     items.rewind();
 
-    View scrolled = new View(InstrumentationRegistry.getInstrumentation().getTargetContext());
-    scrolled.layout(0, 0, 100, 100);
-    scrolled.scrollTo(0, 40);
-    for (IRendererHost host :
-        new IRendererHost[] {mock(AndroidScrollView.class), mock(ListContainerView.class)}) {
-      when(host.getView()).thenReturn(scrolled);
+    for (IRendererHost host : scrolledHosts()) {
       Canvas canvas = mock(Canvas.class);
       DisplayListApplier applier = new DisplayListApplier(
           items, testDisplayList.toDataBuffer(), mockPlatformRendererContext, host);

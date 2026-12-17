@@ -176,7 +176,6 @@ public class DisplayListApplier implements Drawable.Callback {
   private RectF mRootShadowBounds;
   private Rect mTextClipBounds;
   private Picture mOverflowTextPicture;
-  private Paint mMaskPaint;
 
   private WeakReference<IRendererHost> mHostLayer;
 
@@ -837,21 +836,45 @@ public class DisplayListApplier implements Drawable.Callback {
     return bounds;
   }
 
+  // Lazily initialized. SaveLayer copies each paint and no caller modifies it.
+  private static class MaskPaints {
+    static final Paint DST_IN = create(PorterDuff.Mode.DST_IN);
+    static final Paint SRC_OUT = create(PorterDuff.Mode.SRC_OUT);
+    static final Paint SRC_IN = create(PorterDuff.Mode.SRC_IN);
+    static final Paint XOR = create(PorterDuff.Mode.XOR);
+
+    private static Paint create(PorterDuff.Mode mode) {
+      Paint paint = new Paint();
+      paint.setXfermode(new PorterDuffXfermode(mode));
+      return paint;
+    }
+
+    static Paint forComposite(int composite) {
+      switch (composite) {
+        case MASK_COMPOSITE_SUBTRACT:
+          return SRC_OUT;
+        case MASK_COMPOSITE_INTERSECT:
+          return SRC_IN;
+        case MASK_COMPOSITE_EXCLUDE:
+          return XOR;
+        default:
+          return null;
+      }
+    }
+  }
+
   void drawMask(Canvas canvas, RectF bounds) {
     if (mItemsBuffer == null) {
       return;
     }
-    if (mMaskPaint == null) {
-      mMaskPaint = new Paint();
-      mMaskPaint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.DST_IN));
-    }
     // Composite one complete alpha plane. Unpainted pixels, including gaps
     // between tiles and pending images, must also clear the destination.
-    int count = canvas.saveLayer(bounds, mMaskPaint, Canvas.ALL_SAVE_FLAG);
+    int count = canvas.saveLayer(bounds, MaskPaints.DST_IN, Canvas.ALL_SAVE_FLAG);
     int previousDepth = mFragmentDepth;
     mFragmentDepth = 1;
     mRoundedRectangleArray.clear();
     int itemCount = mItemsBuffer.capacity() / DISPLAY_LIST_ITEM_SIZE;
+    boolean layerSaved = false;
     try {
       for (int i = 0; i < itemCount; ++i) {
         int offset = i * DISPLAY_LIST_ITEM_SIZE;
@@ -871,6 +894,20 @@ public class DisplayListApplier implements Drawable.Callback {
             }
           }
           recordRoundedRectangle(new RoundedRectangle(rectF, borderRadii));
+        } else if (op == OP_BEGIN_MASK_LAYER) {
+          // Add draws directly. Other operators need a full source, even for
+          // an empty layer or the uncovered part of a no-repeat tile.
+          Paint paint =
+              MaskPaints.forComposite(getIntAt(offset + BEGIN_MASK_LAYER_COMPOSITE_OFFSET));
+          if (paint != null) {
+            canvas.saveLayer(bounds, paint, Canvas.ALL_SAVE_FLAG);
+            layerSaved = true;
+          }
+        } else if (op == OP_END_MASK_LAYER) {
+          if (layerSaved) {
+            canvas.restore();
+            layerSaved = false;
+          }
         } else if (op == OP_BACKGROUND_IMAGE || op == OP_LINEAR_GRADIENT || op == OP_RADIAL_GRADIENT
             || op == OP_CONIC_GRADIENT) {
           drawImageLayer(canvas, op, offset);
