@@ -879,32 +879,27 @@ bool ResolveConicCenter(const lepus::Value& value, const lepus::Value& unit,
 
 }  // namespace
 
-fml::RefPtr<PaintImage> Fragment::GetOrCreateBackgroundImage(
-    size_t image_index, const base::String& url, float image_width,
+fml::RefPtr<PaintImage> Fragment::GetOrCreateLayerImage(
+    LayerImageResource& resource, const base::String& url, float image_width,
     float image_height) {
-  if (background_image_resources_.size() <= image_index) {
-    background_image_resources_.resize(image_index + 1);
-  }
-
-  auto& resource = background_image_resources_[image_index];
   if (resource.image && resource.url == url) {
     return resource.image;
   }
 
   if (image_width <= 0.f || image_height <= 0.f) {
-    resource = BackgroundImageResource{};
+    resource = LayerImageResource{};
     return nullptr;
   }
 
   auto* platform_impl = painting_context()->impl();
   if (!platform_impl) {
-    resource = BackgroundImageResource{};
+    resource = LayerImageResource{};
     return nullptr;
   }
 
   auto* native_context = platform_impl->CastToNativeCtx();
   if (!native_context) {
-    resource = BackgroundImageResource{};
+    resource = LayerImageResource{};
     return nullptr;
   }
 
@@ -913,7 +908,7 @@ fml::RefPtr<PaintImage> Fragment::GetOrCreateBackgroundImage(
   auto image = native_context->CreateImage(id(), url, paint_info, image_width,
                                            image_height, 0, true);
   if (!image) {
-    resource = BackgroundImageResource{};
+    resource = LayerImageResource{};
     return nullptr;
   }
 
@@ -922,74 +917,68 @@ fml::RefPtr<PaintImage> Fragment::GetOrCreateBackgroundImage(
   return resource.image;
 }
 
-void Fragment::ClearBackgroundImage(size_t image_index) {
-  if (image_index < background_image_resources_.size()) {
-    background_image_resources_[image_index] = BackgroundImageResource{};
+int32_t Fragment::DefineImageClipBox(DisplayListBuilder& builder,
+                                     const starlight::BackgroundData& data,
+                                     size_t layer_index) {
+  if (data.image_data && !data.image_data->clip.empty()) {
+    const auto& clip = data.image_data->clip;
+    switch (clip[layer_index % clip.size()]) {
+      case starlight::BackgroundClipType::kPaddingBox:
+        return DefinePaddingBox(builder);
+      case starlight::BackgroundClipType::kContentBox:
+        return DefineContentBox(builder);
+      default:
+        break;
+    }
   }
+  return DefineBorderBox(builder);
 }
 
-void Fragment::DrawBackground(DisplayListBuilder& display_list_builder) {
-  if (!element()->computed_css_style()->GetBackgroundData()) {
+void Fragment::DrawBackground(DisplayListBuilder& builder) {
+  const auto& data = element()->computed_css_style()->GetBackgroundData();
+  if (!data) {
     background_image_resources_.clear();
     return;
   }
-  const auto& background_data =
-      element()->computed_css_style()->GetBackgroundData();
-  auto define_clip_index = [&](starlight::BackgroundClipType clip_type) {
-    switch (clip_type) {
-      case starlight::BackgroundClipType::kPaddingBox:
-        return DefinePaddingBox(display_list_builder);
-      case starlight::BackgroundClipType::kContentBox:
-        return DefineContentBox(display_list_builder);
-      case starlight::BackgroundClipType::kBorderBox:
-      default:
-        return DefineBorderBox(display_list_builder);
-    }
-  };
+  // The color uses the bottom layer's clip, including an implicit none.
+  const size_t count = data->image_data ? data->image_data->image_count : 0;
+  builder.Fill(data->color,
+               DefineImageClipBox(builder, *data, count ? count - 1 : 0));
+  DrawImageLayers(builder, *data, background_image_resources_);
+}
 
-  starlight::BackgroundClipType clip_type =
-      starlight::BackgroundClipType::kBorderBox;
-  if (background_data->image_data &&
-      !background_data->image_data->clip.empty()) {
-    const auto& image_data = *background_data->image_data;
-    if (image_data.image_count == 0) {
-      // background-image defaults to one implicit none layer.
-      clip_type = image_data.clip.front();
-    } else {
-      size_t bottom_layer_index = image_data.image_count - 1;
-      clip_type = image_data.clip[bottom_layer_index % image_data.clip.size()];
-    }
-  }
-  display_list_builder.Fill(background_data->color,
-                            define_clip_index(clip_type));
-
-  if (!background_data->image_data) {
-    background_image_resources_.clear();
-    return;
-  }
-
-  const auto& image_data = background_data->image_data;
-  if (!image_data->image.IsArray()) {
-    background_image_resources_.clear();
+void Fragment::DrawImageLayers(DisplayListBuilder& display_list_builder,
+                               const starlight::BackgroundData& data,
+                               base::Vector<LayerImageResource>& resources) {
+  const auto& image_data = data.image_data;
+  if (!image_data || !image_data->image.IsArray()) {
+    resources.clear();
     return;
   }
 
   auto array = image_data->image.Array();
-  background_image_resources_.resize(array->size() / 2);
-  auto define_image_clip_index = [&](size_t image_index) {
-    starlight::BackgroundClipType image_clip_type =
-        starlight::BackgroundClipType::kBorderBox;
-    if (!image_data->clip.empty()) {
-      image_clip_type = image_data->clip[image_index % image_data->clip.size()];
-    }
-    return define_clip_index(image_clip_type);
-  };
-
-  // The first CSS background is the topmost layer. Paint back to front,
-  // retaining the original layer index for properties and image resources.
-  for (size_t remaining = array->size() / 2; remaining > 0; --remaining) {
+  resources.resize(image_data->image_count);
+  // Paint back to front. Each layer has a numeric type followed by its
+  // string or array payload, except none, which occupies only a type slot.
+  size_t cursor = array->size();
+  for (size_t remaining = resources.size(); remaining && cursor; --remaining) {
     const size_t i_image = remaining - 1;
-    const size_t i = i_image * 2;
+    const size_t end = cursor;
+    --cursor;
+    if (!array->get(cursor).IsNumber() && cursor > 0) {
+      --cursor;
+    }
+    auto& resource = resources[i_image];
+    if (end - cursor != 2 || !array->get(cursor).IsNumber()) {
+      resource = {};
+      continue;
+    }
+    const auto type = static_cast<starlight::BackgroundImageType>(
+        array->get(cursor).Number());
+    const auto& source = array->get(cursor + 1);
+    if (type != starlight::BackgroundImageType::kUrl) {
+      resource = {};
+    }
     starlight::BackgroundOriginType origin_type =
         starlight::BackgroundOriginType::kPaddingBox;
 
@@ -1055,17 +1044,15 @@ void Fragment::DrawBackground(DisplayListBuilder& display_list_builder) {
     int32_t tiling_index = -1;
     display_list_builder.RecordBoxModel(tiling_rect, tiling_index);
 
-    auto type =
-        static_cast<starlight::BackgroundImageType>(array->get(i).Number());
     switch (type) {
       case starlight::BackgroundImageType::kUrl: {
-        if (!array->get(i + 1).IsString()) {
-          ClearBackgroundImage(i_image);
+        if (!source.IsString()) {
+          resource = {};
           break;
         }
-        auto image = GetOrCreateBackgroundImage(
-            i_image, array->get(i + 1).String(), tiling_rect.GetWidth(),
-            tiling_rect.GetHeight());
+        auto image = GetOrCreateLayerImage(resource, source.String(),
+                                           tiling_rect.GetWidth(),
+                                           tiling_rect.GetHeight());
         if (!image) {
           break;
         }
@@ -1084,14 +1071,20 @@ void Fragment::DrawBackground(DisplayListBuilder& display_list_builder) {
           position_y = pos_y.IsPercent() ? pos_y.GetRawValue() / 100.f : 0.f;
         }
         display_list_builder.BackgroundImage(
-            std::move(image), tiling_index, define_image_clip_index(i_image),
+            std::move(image), tiling_index,
+            DefineImageClipBox(display_list_builder, data, i_image),
             static_cast<int32_t>(repeat_x), static_cast<int32_t>(repeat_y),
             size_mode, position_x, position_y);
         break;
       }
       case starlight::BackgroundImageType::kLinearGradient: {
-        ClearBackgroundImage(i_image);
-        auto gradient_arr = array->get(i + 1).Array();
+        if (!source.IsArray()) break;
+        auto gradient_arr = source.Array();
+        if (gradient_arr->size() < 3 || !gradient_arr->get(0).IsNumber() ||
+            !gradient_arr->get(1).IsArray() ||
+            !gradient_arr->get(2).IsArray()) {
+          break;
+        }
         // gradient_arr: [angle, colors, stops, side_or_corner]
         float angle = static_cast<float>(gradient_arr->get(0).Number());
         if (gradient_arr->size() > 3) {
@@ -1118,16 +1111,15 @@ void Fragment::DrawBackground(DisplayListBuilder& display_list_builder) {
                           100.0f);
         }
 
-        display_list_builder.LinearGradient(angle, colors, stops, tiling_index,
-                                            define_image_clip_index(i_image),
-                                            static_cast<int32_t>(repeat_x),
-                                            static_cast<int32_t>(repeat_y));
+        display_list_builder.LinearGradient(
+            angle, colors, stops, tiling_index,
+            DefineImageClipBox(display_list_builder, data, i_image),
+            static_cast<int32_t>(repeat_x), static_cast<int32_t>(repeat_y));
         break;
       }
       case starlight::BackgroundImageType::kConicGradient: {
-        ClearBackgroundImage(i_image);
-        if (!array->get(i + 1).IsArray()) break;
-        const auto gradient = array->get(i + 1).Array();
+        if (!source.IsArray()) break;
+        const auto gradient = source.Array();
         if (gradient->size() != 4 || !gradient->get(0).IsNumber() ||
             !gradient->get(1).IsArray() || !gradient->get(2).IsArray() ||
             !gradient->get(3).IsArray())
@@ -1156,16 +1148,15 @@ void Fragment::DrawBackground(DisplayListBuilder& display_list_builder) {
           stops.push_back(stop_array->get(j).Number() / 100.f);
         display_list_builder.ConicGradient(
             x, y, gradient->get(0).Number(), colors, stops, tiling_index,
-            define_image_clip_index(i_image), static_cast<int32_t>(repeat_x),
-            static_cast<int32_t>(repeat_y));
+            DefineImageClipBox(display_list_builder, data, i_image),
+            static_cast<int32_t>(repeat_x), static_cast<int32_t>(repeat_y));
         break;
       }
       case starlight::BackgroundImageType::kRadialGradient: {
-        ClearBackgroundImage(i_image);
-        if (!array->get(i + 1).IsArray()) {
+        if (!source.IsArray()) {
           break;
         }
-        auto gradient_arr = array->get(i + 1).Array();
+        auto gradient_arr = source.Array();
         if (gradient_arr->size() < 3 || !gradient_arr->get(0).IsArray() ||
             !gradient_arr->get(1).IsArray() ||
             !gradient_arr->get(2).IsArray()) {
@@ -1220,12 +1211,12 @@ void Fragment::DrawBackground(DisplayListBuilder& display_list_builder) {
         }
         display_list_builder.RadialGradient(
             center_x, center_y, radius.first, radius.second, colors, stops,
-            tiling_index, define_image_clip_index(i_image),
+            tiling_index,
+            DefineImageClipBox(display_list_builder, data, i_image),
             static_cast<int32_t>(repeat_x), static_cast<int32_t>(repeat_y));
         break;
       }
       default:
-        ClearBackgroundImage(i_image);
         break;
     }
   }

@@ -21,7 +21,8 @@
 namespace lynx {
 namespace starlight {
 class ComputedCSSStyle;
-}
+struct BackgroundData;
+}  // namespace starlight
 namespace tasm {
 
 using starlight::LayoutResultForRendering;
@@ -264,16 +265,21 @@ class Fragment : public BaseElementContainer {
   void ResetFlattenedDescendantRedrawState();
   void DispatchUpdateDisplayList();
 
-  struct BackgroundImageResource {
+  struct LayerImageResource {
     base::String url;
     fml::RefPtr<PaintImage> image;
   };
 
-  fml::RefPtr<PaintImage> GetOrCreateBackgroundImage(size_t image_index,
-                                                     const base::String& url,
-                                                     float image_width,
-                                                     float image_height);
-  void ClearBackgroundImage(size_t image_index);
+  int32_t DefineImageClipBox(DisplayListBuilder& builder,
+                             const starlight::BackgroundData& data,
+                             size_t layer_index);
+  void DrawImageLayers(DisplayListBuilder& builder,
+                       const starlight::BackgroundData& data,
+                       base::Vector<LayerImageResource>& resources);
+  fml::RefPtr<PaintImage> GetOrCreateLayerImage(LayerImageResource& resource,
+                                                const base::String& url,
+                                                float image_width,
+                                                float image_height);
 
   void InvokeCustomDraw(DisplayListBuilder& builder,
                         CustomDrawHandler::Phase phase);
@@ -323,7 +329,7 @@ class Fragment : public BaseElementContainer {
 
   PlatformEventPropMap event_props_;
   base::Vector<PlatformEventName> event_names_;
-  base::Vector<BackgroundImageResource> background_image_resources_;
+  base::Vector<LayerImageResource> background_image_resources_;
   bool event_bundle_dirty_{false};
 
   // Translation already present on the parent display-list canvas between
