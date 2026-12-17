@@ -290,10 +290,14 @@ void CSSFragmentDecorator::MarkFontFacesResolved(bool resolved) {
     element_manager_->MarkIntrinsicFontFacesResolved(intrinsic_style_sheets_,
                                                      resolved);
   }
-  ForEachAdoptedFragment([resolved](CSSFragment& fragment) {
-    fragment.MarkFontFacesResolved(resolved);
-    return true;
-  });
+  if (style_scope_) {
+    style_scope_->ForEachSheet([resolved](const auto& sheet) {
+      if (sheet && sheet->fragment_) {
+        sheet->MarkFontFacesResolved(resolved);
+      }
+      return true;
+    });
+  }
 }
 
 bool CSSFragmentDecorator::HasAdjacentSiblingRules() {
@@ -354,17 +358,14 @@ void CSSFragmentDecorator::ForEachKeyframesMap(
 
 void CSSFragmentDecorator::ForEachUnresolvedFontFaceMap(
     ForEachFontFaceMapVisitor visitor, void* cb_data) {
-  struct Ctx {
-    ForEachFontFaceMapVisitor visitor;
-    void* cb_data;
-  };
-  Ctx ctx{visitor, cb_data};
-  ForEachAdoptedFragment([&ctx](CSSFragment& fragment) {
-    if (!fragment.HasFontFacesResolved()) {
-      ctx.visitor(fragment.GetFontFaceRuleMap(), ctx.cb_data);
-    }
-    return true;
-  });
+  if (style_scope_) {
+    style_scope_->ForEachSheet([visitor, cb_data](const auto& sheet) {
+      if (sheet && sheet->fragment_ && !sheet->HasFontFacesResolved()) {
+        visitor(sheet->fragment_->GetFontFaceRuleMap(), cb_data);
+      }
+      return true;
+    });
+  }
   // Use the per-LynxView ElementManager tracking when available, otherwise fall
   // back to this decorator's own flag. The intrinsic fragment may be shared
   // across LynxViews, so its own flag must not be used for the skip decision.

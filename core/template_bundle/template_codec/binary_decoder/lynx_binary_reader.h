@@ -82,6 +82,12 @@ class LynxBinaryReader : public LynxBinaryBaseTemplateReader {
   // custom sections
   bool DecodeCustomSectionsSection() override;
   bool DecodeCustomSectionsByRoute(const CustomSectionRoute& route);
+  // Whether CSS custom sections should be decoded eagerly during template
+  // decoding. TemplateBinaryReader overrides this to false so normal runtime
+  // decoding only decodes stylesheets that LoadStyleSheet actually requests.
+  virtual bool ShouldPreDecodeCustomSectionStyleSheet() const { return true; }
+  void PreDecodeCustomSectionStyleSheet(const std::string& key,
+                                        const lepus::Value& content);
 
   ParsedStylesMap& GetParsedStylesMap() override {
     return template_bundle().parsed_styles_map_;
