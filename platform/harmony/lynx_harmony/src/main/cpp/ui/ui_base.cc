@@ -106,6 +106,29 @@ static constexpr float kOffsetRotateAutoWithAngleBase = -1000000.0f;
 static constexpr float kOffsetRotateAutoWithAngleRange = 360.0f;
 
 namespace {
+constexpr int kTransform3DMinApiVersion = 26;
+constexpr int kTransform3DMinPatchVersion = 1;
+
+bool SupportsTransform3D() {
+  const int api_version = OH_GetSdkApiVersion();
+  if (api_version != kTransform3DMinApiVersion) {
+    return api_version > kTransform3DMinApiVersion;
+  }
+  if (base::harmony::GetSdkMinorApiVersion() > 0) {
+    return true;
+  }
+  return base::harmony::GetSdkPatchApiVersion() >= kTransform3DMinPatchVersion;
+}
+
+ArkUI_NodeAttributeType GetTransformAttribute() {
+  static const auto attribute = [] {
+    // NODE_TRANSFORM_3D has ABI value 128 starting with API 26.0.1.
+    constexpr auto kTransform3D = static_cast<ArkUI_NodeAttributeType>(128);
+    return SupportsTransform3D() ? kTransform3D : NODE_TRANSFORM;
+  }();
+  return attribute;
+}
+
 bool IsFragmentLayerDecorationProperty(const std::string& name) {
   return name == "box-shadow" || name.rfind("background-", 0) == 0 ||
          name.rfind("border-", 0) == 0;
@@ -1267,7 +1290,7 @@ void UIBase::ApplyTransform() {
     manager.SetAttributeWithNumberValue(DrawNode(), NODE_TRANSFORM_CENTER, 0.f,
                                         0.f, 0.f, 0.f, 0.f, 0.f);
     ArkUI_AttributeItem item{.value = values, .size = 16};
-    manager.SetAttribute(DrawNode(), NODE_TRANSFORM, &item);
+    manager.SetAttribute(DrawNode(), GetTransformAttribute(), &item);
     auto* list = GetPlatformRenderer() && parent_ && parent_->IsList()
                      ? static_cast<UIList*>(parent_)
                      : nullptr;
@@ -1297,7 +1320,8 @@ void UIBase::ApplyTransform() {
 
   if (!has_transform && !has_offset && !has_perspective) {
     if (has_transform_applied_) {
-      NodeManager::Instance().ResetAttribute(DrawNode(), NODE_TRANSFORM);
+      NodeManager::Instance().ResetAttribute(DrawNode(),
+                                             GetTransformAttribute());
       NodeManager::Instance().ResetAttribute(DrawNode(), NODE_Z_INDEX);
       translation_z_ = 0.0f;
       has_transform_applied_ = false;
@@ -1334,7 +1358,8 @@ void UIBase::ApplyTransform() {
   }
   ArkUI_AttributeItem xform =
       (ArkUI_AttributeItem){.value = xform_value, .size = 16};
-  NodeManager::Instance().SetAttribute(DrawNode(), NODE_TRANSFORM, &xform);
+  NodeManager::Instance().SetAttribute(DrawNode(), GetTransformAttribute(),
+                                       &xform);
   has_transform_applied_ = true;
 
   translation_z_ = has_transform ? data[Transform::kIndexTranslationZ] : 0.0f;
@@ -2728,7 +2753,7 @@ void UIBase::InitDrawNode(DrawNodeReason reason) {
       };
       if (fragment_transform_ || (for_filter && has_transform_applied_)) {
         move_attribute(NODE_TRANSFORM_CENTER);
-        move_attribute(NODE_TRANSFORM);
+        move_attribute(GetTransformAttribute());
       }
       if (renderer_ && has_native_filter_) {
         for (auto type : kNativeFilterTypes) {

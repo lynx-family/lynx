@@ -1,6 +1,7 @@
 // Copyright 2025 The Lynx Authors. All rights reserved.
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
+// cspell:ignore libdeviceinfo
 
 #ifndef CORE_BASE_HARMONY_HARMONY_FUNCTION_LOADER_H_
 #define CORE_BASE_HARMONY_HARMONY_FUNCTION_LOADER_H_
@@ -14,6 +15,7 @@ namespace harmony {
 
 constexpr char kAceNdkSoName[] = "libace_ndk.z.so";
 constexpr char kNativeDrawingSoName[] = "libnative_drawing.so";
+constexpr char kDeviceInfoNdkSoName[] = "libdeviceinfo_ndk.z.so";
 
 void* GetSharedObjectHandler(const char* so_name);
 
@@ -62,6 +64,10 @@ struct NativeDrawingFunctionsHandler {
 };
 
 NativeDrawingFunctionsHandler* GetNativeDrawingFunctionsHandler();
+
+// deviceinfo APIs from libdeviceinfo_ndk.z.so (API 26.0.0+)
+int GetSdkMinorApiVersion();
+int GetSdkPatchApiVersion();
 
 }  // namespace harmony
 }  // namespace base
