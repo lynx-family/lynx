@@ -1388,7 +1388,11 @@ class Element : public lepus::RefCounted,
   static bool IsSubtreeProperty(CSSPropertyID css_id) {
     // Fragment visibility changes must rebuild content to hide or restore it.
     return css_id == kPropertyIDOpacity || css_id == kPropertyIDTransform ||
-           css_id == kPropertyIDFilter || css_id == kPropertyIDClipPath;
+           css_id == kPropertyIDFilter || css_id == kPropertyIDClipPath ||
+           css_id == kPropertyIDMaskImage ||
+           css_id == kPropertyIDMaskPosition || css_id == kPropertyIDMaskSize ||
+           css_id == kPropertyIDMaskRepeat || css_id == kPropertyIDMaskOrigin ||
+           css_id == kPropertyIDMaskClip || css_id == kPropertyIDMaskComposite;
   }
 
   // This method should be overridden by the subclass to establish whether the

@@ -421,6 +421,7 @@ class ComputedCSSStyle {
   base::flex_optional<FilterData>& GetFilterData() { return filter_; }
 
   base::flex_optional<BackgroundData>& GetMaskData() { return mask_data_; }
+  bool HasMaskImage() const;
 
   auto& GetTransformData() { return transform_raw_; }
 

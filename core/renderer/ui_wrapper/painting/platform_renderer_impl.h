@@ -6,6 +6,7 @@
 #define CORE_RENDERER_UI_WRAPPER_PAINTING_PLATFORM_RENDERER_IMPL_H_
 
 #include <cstddef>
+#include <memory>
 
 #include "base/include/fml/memory/ref_ptr.h"
 #include "base/include/vector.h"
@@ -44,6 +45,9 @@ class PlatformRendererImpl : public PlatformRenderer {
   const gfx::Path* GetClipPath() const { return clip_path_.path.get(); }
   gfx::PathFillRule GetClipPathFillRule() const { return clip_path_.fill_rule; }
   const float* GetClipPathOffset() const { return clip_path_.offset; }
+  const DisplayList* GetMaskDisplayList() const {
+    return mask_display_list_.get();
+  }
   void UpdateLayoutMetrics(float left, float top, float width, float height,
                            const float* paddings, const float* margins,
                            const float* borders);
@@ -128,6 +132,7 @@ class PlatformRendererImpl : public PlatformRenderer {
     gfx::PathFillRule fill_rule{gfx::PathFillRule::kNonzero};
     float offset[2]{0.f, 0.f};
   } clip_path_;
+  std::shared_ptr<const DisplayList> mask_display_list_;
 
   PlatformRendererImpl* parent_ = nullptr;
 
