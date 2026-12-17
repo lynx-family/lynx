@@ -49,6 +49,7 @@ class ImperativeAnimationState {
   }
   bool HasRecords() const { return !records_.empty(); }
   bool HasAnimationName(const base::String& animation_name) const;
+  bool HasAnimateV2Handle(const base::String& js_name) const;
 
  private:
   struct Record {

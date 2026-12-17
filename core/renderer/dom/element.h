@@ -358,6 +358,7 @@ class Element : public lepus::RefCounted,
   // |animation_name|. Used to classify a newly created Animation's origin.
   bool HasImperativeAnimationMetadata(const base::String& animation_name) const;
   bool ImperativeAnimationUsesUIKit(const base::String& animation_name) const;
+  bool TakeUIKitBeginFromCurrentState(const base::String& animation_name);
   Element* parent() const { return parent_; }
   bool HasShadowRoot() const { return shadow_root_ != nullptr; }
   css::StyleSheetScope* ShadowStyleScope() const { return shadow_root_.get(); }
@@ -2233,7 +2234,8 @@ class Element : public lepus::RefCounted,
                                       const base::String& animation_name,
                                       bool owns_generated_keyframe,
                                       const StyleMap& timing_styles,
-                                      bool use_uikit = false);
+                                      bool use_uikit = false,
+                                      bool begin_from_current_state = false);
   void UpdateImperativeAnimationPlayState(ImperativeAnimationSource source,
                                           const base::String& name,
                                           const StyleMap& timing_styles,

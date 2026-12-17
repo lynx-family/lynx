@@ -12,11 +12,19 @@ FOUNDATION_EXPORT void LynxSendKeyframeCancelEvent(LynxUI* _Nullable ui, NSStrin
 
 @interface LynxPlatformAnimationPlayback ()
 @property(nonatomic, assign, direct) BOOL useUIKit;
+@property(nonatomic, strong, nullable, direct) NSValue* initialTranslation;
 @end
 
 @interface LynxKeyframeAnimator ()
++ (nullable LynxKeyframeParsedData*)buildParsedTransformKeyframes:
+                                        (NSArray<NSArray<LynxTransformRaw*>*>*)keyframes
+                                                            times:(NSArray<NSNumber*>*)times
+                                                               ui:(LynxUI*)ui
+                                                         useUIKit:(BOOL)useUIKit
+    __attribute__((objc_direct));
 + (nullable NSString*)UIKitRejectionReasonForUI:(LynxUI*)ui
                                       transform:(BOOL)transform __attribute__((objc_direct));
++ (CATransform3D)currentUIKitTransformForUI:(LynxUI*)ui __attribute__((objc_direct));
 - (BOOL)hasKeyframesForKey:(NSString*)key __attribute__((objc_direct));
 - (BOOL)hasUIKitAnimation __attribute__((objc_direct));
 - (BOOL)hasEffectForKey:(NSString*)key __attribute__((objc_direct));
