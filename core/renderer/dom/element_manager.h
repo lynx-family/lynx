@@ -925,6 +925,8 @@ class ElementManager : public LayoutScheduler::LayoutSchedulerImpl {
   const base::LinearFlatSet<int32_t> &GetGlobalBindElementIds(
       const base::String &name) const;
 
+  void RemoveGlobalBindElementId(const base::String &name, int node_id);
+
   void EraseGlobalBindElementId(const EventMap &global_event_map,
                                 const int node_id);
 

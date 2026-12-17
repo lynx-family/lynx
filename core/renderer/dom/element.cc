@@ -1185,9 +1185,76 @@ void Element::RemoveEvent(const base::String& name, const base::String& type) {
 }
 
 void Element::RemoveAllEvents() {
+  if (element_manager_ && element_manager_->EnableEventHandleRefactor()) {
+    auto clear = [this] {
+      element_manager_->EraseGlobalBindElementId(global_bind_event_map(),
+                                                 impl_id());
+    };
+    if (ShouldProcessParallelTasks()) {
+      EnqueueReduceTask(std::move(clear));
+    } else {
+      clear();
+    }
+  }
   data_model_->RemoveAllEvents();
   OnEventHandlersChanged(base::String());
   MarkDirty(kDirtyEvent);
+}
+
+bool Element::AddEventListener(const std::string& type,
+                               std::shared_ptr<event::EventListener> listener) {
+  const bool global = listener->GetOptions().IsGlobal();
+  const bool added = EventTarget::AddEventListener(type, std::move(listener));
+  if (added && global) {
+    SyncGlobalEventListener(type);
+  }
+  return added;
+}
+
+bool Element::RemoveEventListener(
+    const std::string& type, std::shared_ptr<event::EventListener> listener) {
+  const bool global = listener->GetOptions().IsGlobal();
+  const bool removed =
+      EventTarget::RemoveEventListener(type, std::move(listener));
+  if (removed && global) {
+    SyncGlobalEventListener(type);
+  }
+  return removed;
+}
+
+bool Element::RemoveEventListeners(const std::string& type) {
+  const bool global = HasEventListenerForBinding(type, true);
+  const bool removed = EventTarget::RemoveEventListeners(type);
+  if (removed && global) {
+    SyncGlobalEventListener(type);
+  }
+  return removed;
+}
+
+bool Element::HasEventListenerForBinding(const std::string& type,
+                                         bool global) const {
+  const auto* listeners = GetEventListenerMap()->Find(type);
+  return listeners &&
+         std::any_of(listeners->begin(), listeners->end(),
+                     [global](const auto& listener) {
+                       return listener->GetOptions().IsGlobal() == global;
+                     });
+}
+
+void Element::SyncGlobalEventListener(const base::String& name) {
+  if (!element_manager_ || !element_manager_->EnableEventHandleRefactor()) {
+    return;
+  }
+  if (ShouldProcessParallelTasks()) {
+    EnqueueReduceTask([this, name] { SyncGlobalEventListener(name); });
+    return;
+  }
+  if (HasEventListenerForBinding(name.str(), true)) {
+    element_manager_->SetGlobalBindElementId(
+        name, BASE_STATIC_STRING(kGlobalBind), impl_id());
+  } else {
+    element_manager_->RemoveGlobalBindElementId(name, impl_id());
+  }
 }
 
 void Element::AddConfig(const base::String& key, const lepus::Value& value) {
@@ -3126,9 +3193,11 @@ void Element::HandleGlobalEvent(fml::RefPtr<event::Event> event) {
     LOGE("Element::HandleGlobalEvent error: the node_manager is null.");
     return;
   }
-  const auto& global_bind_ids =
+  const auto& registered_ids =
       element_manager_->GetGlobalBindElementIds(event->type());
-  if (global_bind_ids.size() > 0) {
+  if (!registered_ids.empty()) {
+    base::InlineVector<int32_t, 4> global_bind_ids(registered_ids.begin(),
+                                                   registered_ids.end());
     for (const auto& id : global_bind_ids) {
       auto current_target = node_manager->Get(id);
       if (!current_target) {

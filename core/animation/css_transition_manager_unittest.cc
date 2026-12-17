@@ -1074,6 +1074,71 @@ TEST_F(CSSTransitionManagerTest,
 }
 
 TEST_F(CSSTransitionManagerTest,
+       NewPipelineHoldsCoreTransitionStartUntilDelayEnds) {
+  auto config = std::make_shared<PageConfig>();
+  config->SetEnableFiberArch(true);
+  config->SetEnableNewAnimator(TernaryBool::TRUE_VALUE);
+  config->SetEnableNewStylingPipeline(true);
+  manager->SetConfig(config);
+  starlight::ComputedCSSStyle previous{1.f, 1.f};
+  previous.SetValue(kPropertyIDOpacity, CSSValue(0.2, CSSValuePattern::NUMBER));
+  starlight::ComputedCSSStyle target{1.f, 1.f};
+  target.SetValue(kPropertyIDOpacity, CSSValue(0.8, CSSValuePattern::NUMBER));
+  SetTransitionProperties(target, {starlight::AnimationPropertyType::kOpacity});
+  auto& data = target.transition_data();
+  data.delays.front() = 500;
+  auto& timing = data.timing_funcs.front();
+  timing.timing_func = starlight::TimingFunctionType::kSteps;
+  timing.x1 = 2;
+  timing.steps_type = starlight::StepsType::kStart;
+
+  for (bool fragment : {false, true}) {
+    SCOPED_TRACE(fragment);
+    PageOptions options;
+    if (fragment) {
+      options.SetEmbeddedMode(EmbeddedMode::FRAGMENT_LAYER_RENDER);
+    }
+    manager->SetPageOptions(options);
+    auto element = InitElement();
+    ASSERT_EQ(element->EnableFragmentLayerRender(), fragment);
+    ASSERT_TRUE(element->use_cpp_animation_builder());
+    animation::CSSTransitionManager transition(element.get());
+    UpdateTransition(transition, previous, target);
+
+    auto time = animation::Animation::GetAnimationDummyStartTime();
+    auto expect_sample = [&](double opacity) {
+      const auto sample =
+          transition.CollectTransitionUpdatesForNewPipeline(time);
+      const auto property = sample.property_overrides.find(kPropertyIDOpacity);
+      ASSERT_NE(property, sample.property_overrides.end());
+      EXPECT_NEAR(opacity, property->second.GetNumber(), 1e-6);
+    };
+    expect_sample(0.2);
+    EXPECT_TRUE(transition.TakePendingAnimationEventsForNewPipeline().empty());
+
+    time = fml::TimePoint::FromTicks(10000000000);
+    expect_sample(0.2);
+    time = time + fml::TimeDelta::FromMilliseconds(499);
+    expect_sample(0.2);
+    EXPECT_TRUE(transition.TakePendingAnimationEventsForNewPipeline().empty());
+
+    time = time + fml::TimeDelta::FromMilliseconds(1);
+    expect_sample(0.5);
+    auto events = transition.TakePendingAnimationEventsForNewPipeline();
+    ASSERT_EQ(events.size(), 1u);
+    EXPECT_TRUE(events[0].send_start_event);
+    EXPECT_FALSE(events[0].send_end_event);
+
+    time = time + fml::TimeDelta::FromMilliseconds(2000);
+    expect_sample(0.8);
+    events = transition.TakePendingAnimationEventsForNewPipeline();
+    ASSERT_EQ(events.size(), 1u);
+    EXPECT_FALSE(events[0].send_start_event);
+    EXPECT_TRUE(events[0].send_end_event);
+  }
+}
+
+TEST_F(CSSTransitionManagerTest,
        RoutedOpacityTransitionHandsOffAndRetargetsWithPlatformUpdate) {
   manager->supports_platform_animation_routing_ = true;
   manager->GetConfig()->SetEnableFiberArch(true);
