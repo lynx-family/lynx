@@ -9,4 +9,10 @@ export interface LynxImageConfig {
   enableImageLoadCallback?: boolean;
 
   enableRedirectUrl?: boolean;
+
+  /**
+   * Whether to enable image downsampling by default. Defaults to false.
+   * An explicit `downsampling` attribute on the image overrides this setting.
+   */
+  enableDownsampling?: boolean;
 }
