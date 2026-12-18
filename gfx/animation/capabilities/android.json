@@ -1,0 +1,99 @@
+{
+  "backend": "android",
+  "events": {
+    "keyframe": ["start", "end", "cancel"],
+    "transition": ["start", "end", "cancel"]
+  },
+  "capabilities": [
+    {
+      "kind": "keyframe",
+      "property": "opacity",
+      "valueType": "float",
+      "supportsPerKeyframeTiming": true,
+      "timingFunctions": [
+        "linear",
+        "ease",
+        "ease-in",
+        "ease-out",
+        "ease-in-out",
+        "ease-in-ease-out",
+        "square-bezier",
+        "cubic-bezier"
+      ]
+    },
+    {
+      "kind": "keyframe",
+      "property": "transform",
+      "valueType": "transform",
+      "supportsPerKeyframeTiming": true,
+      "timingFunctions": [
+        "linear",
+        "ease",
+        "ease-in",
+        "ease-out",
+        "ease-in-out",
+        "ease-in-ease-out",
+        "square-bezier",
+        "cubic-bezier"
+      ],
+      "valueFeatures": {
+        "operations": {
+          "translate": {
+            "x": ["number"],
+            "y": ["number"]
+          },
+          "rotate": {
+            "axes": ["z"]
+          },
+          "scale": {
+            "axes": ["x", "y"]
+          }
+        }
+      }
+    },
+    {
+      "kind": "transition",
+      "property": "opacity",
+      "valueType": "float",
+      "timingFunctions": [
+        "linear",
+        "ease",
+        "ease-in",
+        "ease-out",
+        "ease-in-out",
+        "ease-in-ease-out",
+        "square-bezier",
+        "cubic-bezier"
+      ]
+    },
+    {
+      "kind": "transition",
+      "property": "transform",
+      "valueType": "transform",
+      "timingFunctions": [
+        "linear",
+        "ease",
+        "ease-in",
+        "ease-out",
+        "ease-in-out",
+        "ease-in-ease-out",
+        "square-bezier",
+        "cubic-bezier"
+      ],
+      "valueFeatures": {
+        "operations": {
+          "translate": {
+            "x": ["number"],
+            "y": ["number"]
+          },
+          "rotate": {
+            "axes": ["z"]
+          },
+          "scale": {
+            "axes": ["x", "y"]
+          }
+        }
+      }
+    }
+  ]
+}
