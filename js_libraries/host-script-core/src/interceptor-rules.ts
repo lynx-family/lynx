@@ -106,11 +106,13 @@ export function validateOnArgs(
 }
 
 export interface InterceptorValidator {
-  validPatch(
+  applyPatch(
     kind: number,
     patch: unknown,
-    original: Record<string, unknown>
-  ): Record<string, unknown> | null;
+    target: Record<string, unknown>,
+    mergedPatch: Record<string, unknown>,
+    origSource?: unknown
+  ): boolean;
   validResourceMock(mock: unknown): boolean;
   validModuleMock(mock: unknown): boolean;
   validMockCallback(cb: unknown, indices: unknown, seen: Set<number>): boolean;
@@ -128,6 +130,19 @@ export interface InterceptorValidator {
 export function createInterceptorValidator(
   intrinsics: Intrinsics
 ): InterceptorValidator {
+  const mergeConfig = (
+    base: unknown,
+    patch: Record<string, unknown>
+  ): Record<string, unknown> => {
+    const out = intrinsics.ObjectCreate(null) as Record<string, unknown>;
+    for (const src of [base, patch]) {
+      if (intrinsics.isPlainObject(src)) {
+        for (const k of intrinsics.ObjectKeys(src)) out[k] = src[k];
+      }
+    }
+    return out;
+  };
+
   const isData = (val: unknown): boolean =>
     val === null || intrinsics.isPlainObject(val);
 
@@ -195,7 +210,8 @@ export function createInterceptorValidator(
     kind: number,
     key: string,
     val: unknown,
-    original: Record<string, unknown>
+    target: Record<string, unknown>,
+    origSource: unknown
   ): boolean => {
     switch (kind) {
       case InterceptKind.ViewLoadTemplate:
@@ -212,7 +228,8 @@ export function createInterceptorValidator(
               keys.length === 2 &&
               bytesLen !== null &&
               bytesLen > 0) ||
-            intrinsics.deepEqual(val, original.source)
+            intrinsics.deepEqual(val, target.source) ||
+            intrinsics.deepEqual(val, origSource)
           );
         }
         return false;
@@ -221,7 +238,7 @@ export function createInterceptorValidator(
       case InterceptKind.JsbCall: {
         if (key === 'context') return true;
         if (key === 'method') return typeof val === 'string' && val.length > 0;
-        const origArgs = original.args;
+        const origArgs = target.args;
         if (
           key !== 'args' ||
           !intrinsics.ArrayIsArray(val) ||
@@ -231,7 +248,7 @@ export function createInterceptorValidator(
           return false;
         }
         for (const field of ['callbackIndices', 'opaqueIndices']) {
-          const indices = original[field];
+          const indices = target[field];
           if (!intrinsics.ArrayIsArray(indices)) continue;
           for (let i = 0; i < indices.length; i++) {
             const idx = indices[i] as number;
@@ -245,7 +262,7 @@ export function createInterceptorValidator(
       case InterceptKind.JsbCallback:
         return key === 'args' && intrinsics.ArrayIsArray(val);
       case InterceptKind.ViewCreate:
-        return validCreateField(key, val, original);
+        return validCreateField(key, val, target);
       case InterceptKind.ViewUpdateViewport:
         return (key === 'width' || key === 'height') && isMeasureSpec(val);
       case InterceptKind.ResourceFetch:
@@ -255,22 +272,48 @@ export function createInterceptorValidator(
     }
   };
 
-  const validPatch = (
+  const applyPatch = (
     kind: number,
     patch: unknown,
-    original: Record<string, unknown>
-  ): Record<string, unknown> | null => {
-    if (!intrinsics.isPlainObject(patch)) return null;
-    const keys = intrinsics.ObjectKeys(patch);
-    const cleaned: Record<string, unknown> = {};
-    for (let i = 0; i < keys.length; i++) {
-      const k = keys[i];
+    target: Record<string, unknown>,
+    mergedPatch: Record<string, unknown>,
+    origSource?: unknown
+  ): boolean => {
+    if (!intrinsics.isPlainObject(patch)) return false;
+    const keys: string[] = [];
+    for (const k of intrinsics.ObjectKeys(patch)) {
       const v = patch[k];
       if (kind !== InterceptKind.JsbResult && v === undefined) continue;
-      if (!validPatchField(kind, k, v, original)) return null;
-      cleaned[k] = v;
+      if (!validPatchField(kind, k, v, target, origSource)) return false;
+      keys.push(k);
     }
-    return cleaned;
+    for (const k of keys) {
+      const v = patch[k];
+      if (kind === InterceptKind.ViewLoadTemplate && k === 'source') {
+        const size = intrinsics.getArrayBufferByteLength(
+          (v as Record<string, unknown>).bytes
+        );
+        if (size !== null) {
+          mergedPatch.source = v;
+          target.source = { kind: 'bytes', size };
+        } else if (
+          !intrinsics.deepEqual(v, target.source) ||
+          !intrinsics.HasOwn(mergedPatch, 'source')
+        ) {
+          mergedPatch.source = target.source = v;
+        }
+      } else if (kind === InterceptKind.ViewCreate && k === 'lynxViewConfig') {
+        const cfg = v as Record<string, unknown>;
+        mergedPatch.lynxViewConfig = mergeConfig(
+          mergedPatch.lynxViewConfig,
+          cfg
+        );
+        target.lynxViewConfig = mergeConfig(target.lynxViewConfig, cfg);
+      } else {
+        mergedPatch[k] = target[k] = v;
+      }
+    }
+    return true;
   };
 
   const validResourceMock = (mock: unknown): boolean => {
@@ -364,7 +407,7 @@ export function createInterceptorValidator(
   };
 
   return {
-    validPatch,
+    applyPatch,
     validResourceMock,
     validModuleMock,
     validMockCallback,

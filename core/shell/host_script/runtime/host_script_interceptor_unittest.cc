@@ -451,41 +451,380 @@ TEST_F(HostScriptInterceptorTest, ExplicitUndefinedMeansOmission) {
   EXPECT_TRUE(result.patch.GetProperty("value").IsUndefined());
 }
 
-TEST_F(HostScriptInterceptorTest, NextRejectsNonEmptyPayload) {
+TEST_F(HostScriptInterceptorTest,
+       NextForwardsIncrementalPatchesAndRetainsBinarySource) {
   Install();
   Script(R"(
     globalThis.calls = [];
     globalThis.first = interceptor.on('view.loadTemplate', (e, c) => {
-      calls.push('first');
-      return c.next({url: 'ignored'});
+      calls.push('h1:' + e.viewURL + ':' + e.request.source.kind);
+      return c.next({
+        url: 'https://example.com/v2',
+        source: { kind: 'bytes', bytes: new Uint8Array([9, 8, 7]).buffer },
+        globalProps: { ...e.request.globalProps, debugFlag: 1 },
+      });
     });
     globalThis.second = interceptor.on('view.loadTemplate', (e, c) => {
-      calls.push('second');
-      return c.proceed({url: 'from-second'});
+      if (e.viewURL !== 'https://example.com/v2' ||
+          e.request.url !== 'https://example.com/v2' ||
+          e.request.globalProps.host !== 'keep' ||
+          e.request.globalProps.debugFlag !== 1 ||
+          Object.keys(e.request.source).sort().join(',') !== 'kind,size' ||
+          e.request.source.kind !== 'bytes' ||
+          e.request.source.size !== 3 ||
+          'bytes' in e.request.source) {
+        throw Error('unexpected workingEvent in h2');
+      }
+      calls.push('h2');
+      e.request.url = 'in-place-mutation';
+      return c.next({
+        ...e.request,
+        url: undefined,
+        initialData: { seen: e.request.globalProps.debugFlag },
+      });
     });
-  )");
-  auto rejected = Dispatch();
-  EXPECT_TRUE(rejected.failed);
-  EXPECT_FALSE(rejected.patch.IsTable());
-  EXPECT_EQ(EvalString("calls.join(',')"), "first");
-
-  Script(R"(
-    first.dispose();
-    second.dispose();
-    calls = [];
-    interceptor.on('view.loadTemplate', (e, c) => {
-      calls.push('pass-undefined');
+    globalThis.third = interceptor.on('view.loadTemplate', (e, c) => {
+      if (e.request.url !== 'https://example.com/v2' ||
+          e.viewURL !== 'https://example.com/v2' ||
+          e.request.initialData.seen !== 1) {
+        throw Error('unexpected workingEvent in h3');
+      }
+      calls.push('h3');
       return c.next(undefined);
     });
-    interceptor.on('view.loadTemplate', (e, c) => {
-      calls.push('final');
-      return c.proceed({url: 'after-undefined'});
+  )");
+  lepus::Value source(lepus::Dictionary::Create());
+  source.SetProperty("kind", lepus::Value("bundle"));
+  source.SetProperty("size", lepus::Value(512));
+  lepus::Value props(lepus::Dictionary::Create());
+  props.SetProperty("host", lepus::Value("keep"));
+  lepus::Value request(lepus::Dictionary::Create());
+  request.SetProperty("url", lepus::Value("https://example.com/orig"));
+  request.SetProperty("source", source);
+  request.SetProperty("globalProps", props);
+  lepus::Value event(lepus::Dictionary::Create());
+  event.SetProperty("viewId", lepus::Value("1"));
+  event.SetProperty("request", request);
+
+  auto merged = provider_->Dispatch(InterceptKind::kLoadTemplate, event);
+  ASSERT_FALSE(merged.failed);
+  ASSERT_TRUE(merged.patch.IsTable());
+  EXPECT_EQ(EvalString("calls.join(',')"),
+            "h1:https://example.com/orig:bundle,h2,h3");
+  EXPECT_EQ(merged.patch.GetProperty("url").StdString(),
+            "https://example.com/v2");
+  EXPECT_EQ(
+      merged.patch.GetProperty("globalProps").GetProperty("host").StdString(),
+      "keep");
+  EXPECT_EQ(
+      merged.patch.GetProperty("globalProps").GetProperty("debugFlag").Number(),
+      1);
+  EXPECT_EQ(
+      merged.patch.GetProperty("initialData").GetProperty("seen").Number(), 1);
+  auto patched_source = merged.patch.GetProperty("source");
+  ASSERT_TRUE(patched_source.IsTable());
+  EXPECT_EQ(patched_source.GetProperty("kind").StdString(), "bytes");
+  auto bytes = patched_source.GetProperty("bytes").ByteArray();
+  ASSERT_NE(bytes, nullptr);
+  ASSERT_EQ(bytes->GetLength(), 3u);
+  EXPECT_EQ(bytes->GetPtr()[0], 9);
+  EXPECT_EQ(bytes->GetPtr()[1], 8);
+  EXPECT_EQ(bytes->GetPtr()[2], 7);
+
+  // Downstream slot can explicitly redirect source back to { kind: 'url' }.
+  Script(R"(
+    third.dispose();
+    interceptor.on('view.loadTemplate', (e, c) =>
+      c.proceed({ source: { kind: 'url' } }));
+  )");
+  auto redirected = provider_->Dispatch(InterceptKind::kLoadTemplate, event);
+  ASSERT_FALSE(redirected.failed);
+  EXPECT_EQ(
+      redirected.patch.GetProperty("source").GetProperty("kind").StdString(),
+      "url");
+  EXPECT_FALSE(
+      redirected.patch.GetProperty("source").Contains(base::String("bytes")));
+}
+
+TEST_F(HostScriptInterceptorTest,
+       NextDeepMergesCreateLynxViewConfigAndSealsOnProceed) {
+  Install();
+  Script(R"(
+    globalThis.calls = [];
+    interceptor.on('view.create', (e, c) => {
+      calls.push('c1');
+      return c.next({
+        fontScale: 1.25,
+        lynxViewConfig: { slot1: '1', shared: 'from1' },
+      });
+    });
+    interceptor.on('view.create', (e, c) => {
+      if (e.request.fontScale !== 1.25 ||
+          e.request.lynxViewConfig.hostKey !== 'h0' ||
+          e.request.lynxViewConfig.slot1 !== '1' ||
+          e.request.lynxViewConfig.shared !== 'from1') {
+        throw Error('unexpected view.create workingEvent in c2');
+      }
+      calls.push('c2');
+      return c.next({
+        density: 3.0,
+        lynxViewConfig: { slot2: '2', shared: 'from2' },
+      });
+    });
+    interceptor.on('view.create', (e, c) => {
+      if (e.request.density !== 3.0 ||
+          e.request.lynxViewConfig.slot2 !== '2' ||
+          e.request.lynxViewConfig.shared !== 'from2') {
+        throw Error('unexpected view.create workingEvent in c3');
+      }
+      calls.push('c3');
+      return c.proceed();
+    });
+    interceptor.on('view.create', (e, c) => {
+      calls.push('c4-skipped');
+      return c.next();
     });
   )");
-  auto accepted = Dispatch();
-  EXPECT_FALSE(accepted.failed);
-  EXPECT_EQ(accepted.patch.GetProperty("url").StdString(), "after-undefined");
-  EXPECT_EQ(EvalString("calls.join(',')"), "pass-undefined,final");
+  lepus::Value cfg(lepus::Dictionary::Create());
+  cfg.SetProperty("hostKey", lepus::Value("h0"));
+  cfg.SetProperty("shared", lepus::Value("h0"));
+  lepus::Value request(lepus::Dictionary::Create());
+  request.SetProperty("threadStrategy", lepus::Value(0));
+  request.SetProperty("fontScale", lepus::Value(1.0));
+  request.SetProperty("lynxViewConfig", cfg);
+  lepus::Value event(lepus::Dictionary::Create());
+  event.SetProperty("request", request);
+
+  auto result = provider_->Dispatch(InterceptKind::kCreate, event);
+  ASSERT_FALSE(result.failed);
+  EXPECT_EQ(EvalString("calls.join(',')"), "c1,c2,c3");
+  EXPECT_DOUBLE_EQ(result.patch.GetProperty("fontScale").Number(), 1.25);
+  EXPECT_DOUBLE_EQ(result.patch.GetProperty("density").Number(), 3.0);
+  auto merged_cfg = result.patch.GetProperty("lynxViewConfig");
+  ASSERT_TRUE(merged_cfg.IsTable());
+  EXPECT_EQ(merged_cfg.GetLength(), 3u);
+  EXPECT_EQ(merged_cfg.GetProperty("slot1").StdString(), "1");
+  EXPECT_EQ(merged_cfg.GetProperty("slot2").StdString(), "2");
+  EXPECT_EQ(merged_cfg.GetProperty("shared").StdString(), "from2");
+}
+
+TEST_F(HostScriptInterceptorTest,
+       NextForwardsPatchesAcrossAllRemainingDecisionKinds) {
+  Install(Interceptor::Domain::kUI);
+  Interceptor::RegisterView(7);
+  Interceptor::UpdateViewUrl(7, "https://page.example/card");
+  Script(R"(
+    interceptor.on('view.updateMetaData', (e, c) =>
+      c.next({ globalProps: { theme: 'dark' } }));
+    interceptor.on('view.updateMetaData', (e, c) => {
+      if (e.request.globalProps.theme !== 'dark') throw Error('meta props');
+      return c.next({ updateData: null });
+    });
+    interceptor.on('view.updateViewport', (e, c) =>
+      c.next({ width: 0x400002d0 }));
+    interceptor.on('view.updateViewport', (e, c) => {
+      if (e.request.width !== 0x400002d0) throw Error('viewport width');
+      return c.proceed({ height: 0x40000500 });
+    });
+    globalThis.mockResource = false;
+    interceptor.on('resource.fetch', (e, c) =>
+      c.next({ url: 'https://mirror.example/chunk.js' }));
+    interceptor.on('resource.fetch', (e, c) => {
+      if (e.viewURL !== 'https://page.example/card' ||
+          e.request.url !== 'https://mirror.example/chunk.js') {
+        throw Error('resource workingEvent');
+      }
+      return mockResource
+        ? c.mock({ bytes: new Uint8Array([4, 5]).buffer })
+        : c.next();
+    });
+  )");
+  auto meta = Dispatch(InterceptKind::kUpdateMetaData);
+  ASSERT_FALSE(meta.failed);
+  EXPECT_EQ(
+      meta.patch.GetProperty("globalProps").GetProperty("theme").StdString(),
+      "dark");
+  EXPECT_TRUE(meta.patch.GetProperty("updateData").IsNil());
+
+  auto vp = Dispatch(InterceptKind::kUpdateViewport);
+  ASSERT_FALSE(vp.failed);
+  EXPECT_EQ(vp.patch.GetProperty("width").Number(), 0x400002d0);
+  EXPECT_EQ(vp.patch.GetProperty("height").Number(), 0x40000500);
+
+  auto res_next = Interceptor::DispatchResourceFetch(7, "https://orig/chunk.js",
+                                                     "externalJs");
+  ASSERT_FALSE(res_next.failed);
+  EXPECT_EQ(res_next.patch.GetProperty("url").StdString(),
+            "https://mirror.example/chunk.js");
+  Script("mockResource = true;");
+  auto res_mock = Interceptor::DispatchResourceFetch(7, "https://orig/chunk.js",
+                                                     "externalJs");
+  ASSERT_FALSE(res_mock.failed);
+  EXPECT_FALSE(res_mock.patch.IsTable());
+  ASSERT_TRUE(res_mock.mock.IsTable());
+  EXPECT_EQ(res_mock.mock.GetProperty("bytes").ByteArray()->GetLength(), 2u);
+  Interceptor::DestroyView(7);
+  Interceptor::ClearViewUrl(7);
+  provider_->Uninstall();
+  provider_.reset();
+
+  Install(Interceptor::Domain::kBTS);
+  Script(R"(
+    interceptor.on('jsb.resolveModule', (e, c) => c.next({ module: 'x' }));
+    globalThis.mockCall = false;
+    globalThis.failCall = false;
+    interceptor.on('jsb.call', (e, c) =>
+      c.next({ method: 'v2', context: { trace: 't1' } }));
+    interceptor.on('jsb.call', (e, c) => {
+      if (e.method !== 'v2' || e.context.trace !== 't1') {
+        throw Error('jsb.call workingEvent');
+      }
+      if (failCall) return c.next({ unknown: 1 });
+      if (mockCall) return c.mock({ returnValue: 'mocked' });
+      return c.next({
+        args: ['rewritten', e.args[1]],
+        context: { ...e.context, step: 2 },
+      });
+    });
+    interceptor.on('jsb.result', (e, c) => c.next({ value: undefined }));
+    interceptor.on('jsb.result', (e, c) => {
+      if (!('value' in e) || e.value !== undefined) {
+        throw Error('jsb.result undefined value was not forwarded');
+      }
+      return c.next();
+    });
+  )");
+  lepus::Value resolve_ev(lepus::Dictionary::Create());
+  resolve_ev.SetProperty("module", lepus::Value("missing"));
+  EXPECT_TRUE(
+      provider_->Dispatch(InterceptKind::kResolveModule, resolve_ev).failed);
+
+  auto make_call = [] {
+    lepus::Value ev(lepus::Dictionary::Create());
+    ev.SetProperty("module", lepus::Value("bridge"));
+    ev.SetProperty("method", lepus::Value("v1"));
+    auto args = lepus::CArray::Create();
+    args->push_back(lepus::Value("orig"));
+    lepus::Value cb_slot(lepus::Dictionary::Create());
+    cb_slot.SetProperty("callback", lepus::Value(1));
+    args->push_back(cb_slot);
+    ev.SetProperty("args", lepus::Value(args));
+    auto cb_idx = lepus::CArray::Create();
+    cb_idx->push_back(lepus::Value(1));
+    ev.SetProperty("callbackIndices", lepus::Value(cb_idx));
+    return ev;
+  };
+  auto call_merged = provider_->Dispatch(InterceptKind::kCall, make_call());
+  ASSERT_FALSE(call_merged.failed);
+  EXPECT_EQ(call_merged.patch.GetProperty("method").StdString(), "v2");
+  EXPECT_EQ(call_merged.patch.GetProperty("args").GetProperty(0u).StdString(),
+            "rewritten");
+  EXPECT_EQ(
+      call_merged.patch.GetProperty("context").GetProperty("trace").StdString(),
+      "t1");
+  EXPECT_EQ(
+      call_merged.patch.GetProperty("context").GetProperty("step").Number(), 2);
+
+  Script("mockCall = true;");
+  auto call_mocked = provider_->Dispatch(InterceptKind::kCall, make_call());
+  ASSERT_FALSE(call_mocked.failed);
+  EXPECT_FALSE(call_mocked.patch.IsTable());
+  EXPECT_EQ(call_mocked.mock.GetProperty("returnValue").StdString(), "mocked");
+
+  Script("mockCall = false; failCall = true;");
+  const auto failures_before = Interceptor::FailureCount();
+  auto call_failed = provider_->Dispatch(InterceptKind::kCall, make_call());
+  EXPECT_TRUE(call_failed.failed);
+  EXPECT_FALSE(call_failed.patch.IsTable());
+  EXPECT_EQ(Interceptor::FailureCount(), failures_before + 1);
+
+  lepus::Value result_ev(lepus::Dictionary::Create());
+  result_ev.SetProperty("value", lepus::Value(42));
+  auto res_undef = provider_->Dispatch(InterceptKind::kResult, result_ev);
+  ASSERT_FALSE(res_undef.failed);
+  ASSERT_TRUE(res_undef.patch.IsTable());
+  EXPECT_TRUE(res_undef.patch.Contains(base::String("value")));
+  EXPECT_TRUE(res_undef.patch.GetProperty("value").IsUndefined());
+}
+
+TEST_F(HostScriptInterceptorTest,
+       AsyncCallbackNextForwardsAndMergesPatchesAcrossHandlers) {
+  Install(Interceptor::Domain::kBTS);
+  auto make_cb = [] {
+    lepus::Value event(lepus::Dictionary::Create());
+    event.SetProperty("viewId", lepus::Value("1"));
+    auto args = lepus::CArray::Create();
+    args->push_back(lepus::Value("orig"));
+    event.SetProperty("args", lepus::Value(args));
+    return event;
+  };
+
+  // Sync next(patch) -> async next(patch) -> async tail next().
+  Script(R"(
+    globalThis.s1 = interceptor.on('jsb.callback', (e, c) =>
+      c.next({ args: [e.args[0] + '+s1'] }));
+    globalThis.s2 = interceptor.on('jsb.callback', async (e, c) => {
+      await Promise.resolve();
+      return c.next({ args: [e.args[0] + '+a2'] });
+    });
+    globalThis.s3 = interceptor.on('jsb.callback', async (e, c) => {
+      if (e.args[0] !== 'orig+s1+a2') throw Error('unexpected callback args');
+      await Promise.resolve();
+      return c.next();
+    });
+  )");
+  auto res1 = provider_->Dispatch(InterceptKind::kCallback, make_cb());
+  ASSERT_TRUE(res1.pending);
+  InterceptResult settled1;
+  res1.pending([&](InterceptResult r) { settled1 = std::move(r); });
+  DrainJobs();
+  ASSERT_FALSE(settled1.failed);
+  EXPECT_EQ(settled1.patch.GetProperty("args").GetProperty(0u).StdString(),
+            "orig+s1+a2");
+
+  // Async next(patch) -> sync empty proceed() preserves upstream patch;
+  // disposing downstream while awaiting still commits upstream async patch.
+  Script(R"(
+    s1.dispose(); s2.dispose(); s3.dispose();
+    globalThis.a1 = interceptor.on('jsb.callback', (e, c) =>
+      new Promise(resolve => {
+        globalThis.finishA1 = (val) => resolve(val);
+      }));
+    globalThis.a2 = interceptor.on('jsb.callback', (e, c) => c.proceed());
+  )");
+  auto res2 = provider_->Dispatch(InterceptKind::kCallback, make_cb());
+  ASSERT_TRUE(res2.pending);
+  InterceptResult settled2;
+  res2.pending([&](InterceptResult r) { settled2 = std::move(r); });
+  Script(
+      "finishA1({ action: 'next', payload: { args: ['kept-on-proceed'] } });");
+  DrainJobs();
+  ASSERT_FALSE(settled2.failed);
+  EXPECT_EQ(settled2.patch.GetProperty("args").GetProperty(0u).StdString(),
+            "kept-on-proceed");
+
+  auto res3 = provider_->Dispatch(InterceptKind::kCallback, make_cb());
+  ASSERT_TRUE(res3.pending);
+  InterceptResult settled3;
+  res3.pending([&](InterceptResult r) { settled3 = std::move(r); });
+  Script(R"(
+    a2.dispose();
+    finishA1({ action: 'next', payload: { args: ['kept-after-dispose'] } });
+  )");
+  DrainJobs();
+  ASSERT_FALSE(settled3.failed);
+  EXPECT_EQ(settled3.patch.GetProperty("args").GetProperty(0u).StdString(),
+            "kept-after-dispose");
+
+  // Invalid async next(patch) fails and rolls back.
+  auto res4 = provider_->Dispatch(InterceptKind::kCallback, make_cb());
+  ASSERT_TRUE(res4.pending);
+  InterceptResult settled4;
+  res4.pending([&](InterceptResult r) { settled4 = std::move(r); });
+  Script("finishA1({ action: 'next', payload: { args: 'not-array' } });");
+  DrainJobs();
+  EXPECT_TRUE(settled4.failed);
+  EXPECT_FALSE(settled4.patch.IsTable());
 }
 
 TEST_F(HostScriptInterceptorTest, RegistrationSnapshotAndDispose) {
