@@ -74,6 +74,10 @@ class TimingInfo {
       const TimingFlag& update_flag) const;
   std::unique_ptr<lynx::pub::Value> GetUpdateTimingInfoAsMicrosecond(
       const TimingFlag& update_flag) const;
+  // Same precision and common fields as GetAllTimingInfoAsMicrosecond,
+  // with only the current flag in update_timings.
+  std::unique_ptr<lynx::pub::Value> GetTimingInfoForUpdate(
+      const TimingFlag& update_flag) const;
 
   // Methods to check if the setup or update is ready.
   bool IsSetupReady(const PipelineID& pipeline_id) const;
@@ -173,7 +177,7 @@ class TimingInfo {
 
   // Internal methods for retrieving timing information.
   std::unique_ptr<lynx::pub::Value> GetAllTimingInfoInner(
-      bool as_milliseconds) const;
+      bool as_milliseconds, const TimingFlag* update_flag = nullptr) const;
   std::unique_ptr<lynx::pub::Value> GetUpdateTimingInfoInner(
       const std::string& update_flag, bool as_milliseconds) const;
 

@@ -297,16 +297,13 @@ void TimingMediator::TriggerUpdateClientCallback(
 
 void TimingMediator::TriggerUpdateRuntimeCallback(
     const TimingInfo& timing_info, const std::string& update_flag) const {
-  auto all_timing = timing_info.GetAllTimingInfoAsMicrosecond();
-  auto update_timing =
-      timing_info.GetUpdateTimingInfoAsMicrosecond(update_flag);
+  if (!(runtime_actor_ && enable_js_runtime_) &&
+      !(engine_actor_ && timing_info.GetEnableAirStrictMode())) {
+    return;
+  }
+  auto all_timing = timing_info.GetTimingInfoForUpdate(update_flag);
   lepus::Value all_lepus_timing =
       pub::ValueUtils::ConvertValueToLepusValue(*all_timing);
-  lepus::Value update_lepus_timing =
-      pub::ValueUtils::ConvertValueToLepusValue(*update_timing);
-
-  all_lepus_timing.Table()->SetValue(BASE_STATIC_STRING(kUpdateTimings),
-                                     std::move(update_lepus_timing));
   // Runtime OnTimingUpdate Callback.
   // OnTimingUpdate callback for runtime only returns the updateFlag related
   // updateTimings.
@@ -359,13 +356,11 @@ void TimingMediator::ReportUpdateEvent(const TimingInfo& timing_info,
   tasm::report::MoveOnlyEvent event;
   event.SetInstanceId(instance_id_);
   event.SetName(kLynxSDKUpdateTiming);
-  auto timing = timing_info.GetAllTimingInfoAsMicrosecond();
+  auto timing = timing_info.GetTimingInfoForUpdate(update_flag);
   lepus::Value all_lepus_timing =
       pub::ValueUtils::ConvertValueToLepusValue(*timing);
-  auto update_timing =
-      timing_info.GetUpdateTimingInfoAsMicrosecond(update_flag);
-  lepus::Value update_lepus_timing =
-      pub::ValueUtils::ConvertValueToLepusValue(*update_timing);
+  auto update_lepus_timing =
+      all_lepus_timing.GetProperty(BASE_STATIC_STRING(kUpdateTimings));
   auto update_lepus_timing_dict = update_lepus_timing.GetProperty(update_flag);
 
   auto metrics = all_lepus_timing.GetProperty(BASE_STATIC_STRING(kMetrics));
