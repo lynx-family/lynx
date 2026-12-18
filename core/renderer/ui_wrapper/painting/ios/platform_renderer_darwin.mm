@@ -473,6 +473,10 @@ bool PlatformRendererDarwin::InitializeUIOwnerRenderer(const base::String& tag_n
     return false;
   }
 
+  SEL selector = @selector(dispatchEvent:);
+  if ([ui methodForSelector:selector] != [LynxUI instanceMethodForSelector:selector]) {
+    lynx_event_receiver_ = ui;
+  }
   _view = (UIView<LynxRendererHost>*)ui_view;
   InitializeRendererForView(GetUIView(), props);
   return true;
@@ -549,6 +553,7 @@ bool PlatformRendererDarwin::HasUIOwnerNode(int sign) const {
 }
 
 void PlatformRendererDarwin::CleanupUIView() {
+  lynx_event_receiver_ = nil;
   LynxUIOwner* owner = ui_owner_;
   bool should_remove_from_native_parent = true;
   if (HasUIOwnerNode(GetId())) {

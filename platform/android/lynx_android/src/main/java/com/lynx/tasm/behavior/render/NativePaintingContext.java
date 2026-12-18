@@ -7,6 +7,8 @@ import android.graphics.PointF;
 import android.view.MotionEvent;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.annotation.RestrictTo;
+import com.lynx.tasm.NativeFacade;
 import com.lynx.tasm.behavior.BehaviorRegistry;
 import com.lynx.tasm.behavior.IPaintingContext;
 import com.lynx.tasm.behavior.LynxContext;
@@ -46,6 +48,20 @@ public class NativePaintingContext implements IPaintingContext {
         mPlatformRendererContext.getTextLayout(), mTextra);
   }
 
+  /** @hide */
+  @RestrictTo(RestrictTo.Scope.LIBRARY)
+  public void attachNativeFacade(@Nullable NativeFacade nativeFacade) {
+    mPlatformRendererContext.attachNativeFacade(nativeFacade);
+  }
+
+  @RestrictTo(RestrictTo.Scope.LIBRARY)
+  public void clearLynxEventReceivers() {
+    if (!mDestroyed) {
+      mPlatformRendererContext.clearLynxEventReceivers();
+    }
+  }
+  /** @endhide */ // cspell:ignore endhide
+
   @Override
   public void destroy() {
     if (mDestroyed) {
@@ -55,6 +71,7 @@ public class NativePaintingContext implements IPaintingContext {
     mEventBehavior = EVENT_BEHAVIOR_NONE;
     mPlatformEventTargetInfo = null;
     mPlatformConsumeSlideEventAngles = null;
+    mPlatformRendererContext.detachNativeFacade();
 
     if (mNativePtr != 0) {
       nativeDestroy(mNativePtr);

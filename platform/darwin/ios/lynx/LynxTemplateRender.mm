@@ -13,6 +13,7 @@
 #import <Lynx/LynxFSPTracer+Native.h>
 #import <Lynx/LynxFontFaceManager.h>
 #import <Lynx/LynxFrameView.h>
+#import <Lynx/LynxLifecycleDispatcher.h>
 #import <Lynx/LynxLoadMeta.h>
 #import <Lynx/LynxLog.h>
 #import <Lynx/LynxLogicExecutor.h>
@@ -196,7 +197,10 @@ LynxVerificationResult* VerifyTemplateBytes(
 
 }  // namespace
 
-@implementation LynxTemplateRender
+@implementation LynxTemplateRender {
+  __weak id<LynxTemplateRenderDelegate> _lynxEventDelegate;
+  __weak LynxLifecycleDispatcher* _lynxEventLifecycleDispatcher;
+}
 
 #pragma mark - Initialization process
 
@@ -395,7 +399,7 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
     if ([containerView isKindOfClass:[LynxView class]]) {
       LynxView* lynxView = (LynxView*)containerView;
       // TODO(zhoupeng.z): support for UIBodyView
-      _delegate = (id<LynxTemplateRenderDelegate>)lynxView;
+      [self bindTemplateRenderDelegate:(id<LynxTemplateRenderDelegate>)lynxView];
       [lynxView setEnableTextNonContiguousLayout:[builder enableTextNonContiguousLayout]];
       [lynxView setEnableLayoutOnly:[LynxEnv.sharedInstance getEnableLayoutOnly]];
       [lynxView setEnableSyncFlush:[builder enableSyncFlush]];
@@ -1915,7 +1919,7 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
   [_delegate templateRenderOnDetach:self];
   if (_containerView) {
     _containerView = nil;
-    _delegate = nil;
+    [self bindTemplateRenderDelegate:nil];
   }
 }
 
@@ -2064,12 +2068,22 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
          pageConfig_->GetTrailNewImage() == lynx::tasm::TernaryBool::TRUE_VALUE;
 }
 
+- (void)bindTemplateRenderDelegate:(id<LynxTemplateRenderDelegate>)delegate {
+  _delegate = delegate;
+  SEL selector = @selector(templateRender:onLynxEvent:);
+  _lynxEventDelegate = [delegate respondsToSelector:selector] ? delegate : nil;
+  LynxView* lynxView = [delegate isKindOfClass:LynxView.class] ? (LynxView*)delegate : nil;
+  BOOL usesViewDispatcher = lynxView != nil && [lynxView methodForSelector:selector] ==
+                                                   [LynxView instanceMethodForSelector:selector];
+  _lynxEventLifecycleDispatcher = usesViewDispatcher ? [lynxView getLifecycleDispatcher] : nil;
+}
+
 - (void)setTemplateRenderDelegate:(LynxTemplateRenderDelegateExternal*)delegate {
   if (_containerView != nil) {
     _LogE(@"LynxTemplateRender can not setTemplateRenderDelegate, _lynxView has been attached.");
     return;
   }
-  _delegate = delegate;
+  [self bindTemplateRenderDelegate:delegate];
 }
 
 #pragma mark - Get Info
@@ -2578,7 +2592,7 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
 - (void)attachLynxView:(LynxView* _Nonnull)lynxView {
   TRACE_EVENT(LYNX_TRACE_CATEGORY, TEMPLATE_RENDER_ATTACH_LYNX_VIEW);
   _containerView = lynxView;
-  _delegate = (id<LynxTemplateRenderDelegate>)lynxView;
+  [self bindTemplateRenderDelegate:(id<LynxTemplateRenderDelegate>)lynxView];
 
   if ([_delegate respondsToSelector:@selector(templateRenderSetLayoutOption:)]) {
     [_delegate templateRenderSetLayoutOption:self];
@@ -2857,12 +2871,8 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
           [[LynxEventDetail alloc] initWithEvent:touchEvent
                                           target:(id<LynxEventTargetBase>)target
                                         lynxView:(LynxView*)[_lynxUIRenderer eventHandlerRootView]];
-      if ([target dispatchEvent:detail]) {
+      if ([self dispatchLynxEvent:detail toTarget:target]) {
         [targetKeysToRemove addObject:targetKey];
-      } else {
-        if ([_delegate respondsToSelector:@selector(templateRender:onLynxEvent:)]) {
-          [_delegate templateRender:self onLynxEvent:detail];
-        }
       }
     }];
     [uiTouchMap removeObjectsForKeys:targetKeysToRemove];
@@ -2883,12 +2893,19 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
       [[LynxEventDetail alloc] initWithEvent:event
                                       target:(id<LynxEventTargetBase>)target
                                     lynxView:(LynxView*)[_lynxUIRenderer rootUI].lynxView];
+  return [self dispatchLynxEvent:detail toTarget:target];
+}
+
+- (BOOL)hasLynxEventListener {
+  LynxLifecycleDispatcher* dispatcher = _lynxEventLifecycleDispatcher;
+  return _lynxEventDelegate != nil && (dispatcher == nil || [dispatcher hasLynxEventListener]);
+}
+
+- (BOOL)dispatchLynxEvent:(LynxEventDetail*)detail toTarget:(id<LynxEventTarget>)target {
   if ([target dispatchEvent:detail]) {
     return YES;
   }
-  if ([_delegate respondsToSelector:@selector(templateRender:onLynxEvent:)]) {
-    [_delegate templateRender:self onLynxEvent:detail];
-  }
+  [_lynxEventDelegate templateRender:self onLynxEvent:detail];
   return NO;
 }
 

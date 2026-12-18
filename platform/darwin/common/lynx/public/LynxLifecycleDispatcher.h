@@ -20,6 +20,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (void)addLifecycleClient:(id<LynxViewBaseLifecycle>)lifecycleClient;
 - (void)removeLifecycleClient:(id<LynxViewBaseLifecycle>)lifecycleClient;
+- (BOOL)hasLynxEventListener;
 
 @end
 

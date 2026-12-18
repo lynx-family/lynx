@@ -5,6 +5,7 @@
 #ifndef CORE_RENDERER_UI_WRAPPER_PAINTING_ANDROID_PLATFORM_RENDERER_CONTEXT_H_
 #define CORE_RENDERER_UI_WRAPPER_PAINTING_ANDROID_PLATFORM_RENDERER_CONTEXT_H_
 
+#include <atomic>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -28,6 +29,8 @@ namespace event {
 class Event;
 }
 namespace tasm {
+
+struct PlatformLynxEvent;
 
 class PlatformRendererAndroid;
 class PaintImage;
@@ -55,9 +58,9 @@ class PlatformRendererContext {
   }
 
   void CreatePlatformRenderer(int32_t id, PlatformRendererType type);
-  void CreatePlatformExtendedRenderer(int32_t id, const base::String& tag_name,
-                                      jobject init_data,
-                                      jobject preparation = nullptr);
+  base::android::ScopedLocalJavaRef<jobject> CreatePlatformExtendedRenderer(
+      int32_t id, const base::String& tag_name, jobject init_data,
+      jobject preparation);
   PreparationScheduler::TaskRef PreparePlatformRenderer(
       int32_t id, const base::String& tag_name,
       const fml::RefPtr<PropBundle>& init_data);
@@ -141,6 +144,12 @@ class PlatformRendererContext {
   std::vector<float> GetScreenSize();
   std::vector<float> GetRendererHostScrollOffset(int32_t sign);
   bool IsRendererHostScrollable(int32_t sign);
+  void SetHasPageLynxEventListener(bool has_listener) {
+    has_page_lynx_event_listener_.store(has_listener,
+                                        std::memory_order_release);
+  }
+  void ClearLynxEventReceivers();
+  bool DispatchLynxEvent(const PlatformLynxEvent& event);
   PlatformTextEventTargetRegions GetTextEventTargetRegions(
       int32_t text_id,
       const std::vector<PlatformTextEventTargetRange>& target_ranges);
@@ -163,6 +172,8 @@ class PlatformRendererContext {
   void EnsureAndroidViewCreated(int32_t id);
 
   std::shared_ptr<PreparationScheduler> preparation_scheduler_;
+  // Client registration can run outside the UI thread.
+  std::atomic<bool> has_page_lynx_event_listener_{false};
   bool destroyed_{false};
   // UI-thread only. Counts registered renderers that still retain a
   // preparation.

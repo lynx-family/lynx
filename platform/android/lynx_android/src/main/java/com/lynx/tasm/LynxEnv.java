@@ -18,6 +18,7 @@ import androidx.annotation.Keep;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.RestrictTo;
+import androidx.core.util.Consumer;
 import com.google.gson.Gson;
 import com.google.gson.JsonSyntaxException;
 import com.lynx.BuildConfig;
@@ -102,6 +103,8 @@ public class LynxEnv {
   private static final String AUTOLINK_GENERATED_CLASS_NAME =
       "com.lynx.tasm.library.LynxAutolinkGenerated";
   private static final String AUTOLINK_SETUP_GLOBAL_METHOD = "setupGlobal";
+  private static final Consumer<Boolean> sGlobalLynxEventListenerCallback =
+      LynxEnv::nativeSetHasGlobalLynxEventListener;
 
   protected static volatile LynxEnv sInstance;
 
@@ -1235,6 +1238,10 @@ public class LynxEnv {
     return mClient;
   }
 
+  void bindGlobalLynxEventListener() {
+    mClient.setLynxEventListenerCallback(sGlobalLynxEventListenerCallback, null);
+  }
+
   public void setCheckPropsSetter(boolean enable) {
     mIsCheckPropsSetter = enable;
   }
@@ -1822,5 +1829,6 @@ public class LynxEnv {
   private static native void nativePrepareLynxGlobalPool(int contextType, int count, boolean sync);
   private static native void nativeClearBytecode(String bytecodeSourceUrl, boolean useV8);
   private static native void nativeSetGlobalBytecodeGenerateCallback(LynxBytecodeCallback callback);
+  private static native void nativeSetHasGlobalLynxEventListener(boolean hasListener);
   private static native void nativeOnMemoryPressure(int pressure);
 }

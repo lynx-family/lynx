@@ -7,6 +7,9 @@ import android.os.Bundle;
 import android.text.TextUtils;
 import android.util.DisplayMetrics;
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import androidx.annotation.RestrictTo;
+import androidx.core.util.Consumer;
 import com.lynx.BuildConfig;
 import com.lynx.jsbridge.LynxModuleFactory;
 import com.lynx.lepus.LynxLepusModule;
@@ -103,6 +106,7 @@ public class NativeFacade implements EventEmitter.LynxEventReporter {
 
   private Callback mCallback;
   private LynxViewClient mClient;
+  @Nullable private Consumer<Boolean> mLynxEventListenerCallback;
   private String mUrl;
   private WeakReference<JSProxy> mJSProxy;
   private int mSize;
@@ -142,7 +146,15 @@ public class NativeFacade implements EventEmitter.LynxEventReporter {
   }
 
   public void setTemplateLoadClient(LynxViewClient client) {
-    mClient = client;
+    synchronized (this) {
+      if (mLynxEventListenerCallback != null) {
+        setClientEventListenerCallback(null);
+      }
+      mClient = client;
+      if (mLynxEventListenerCallback != null) {
+        setClientEventListenerCallback(mLynxEventListenerCallback);
+      }
+    }
   }
 
   public void setUrl(String url) {
@@ -220,10 +232,8 @@ public class NativeFacade implements EventEmitter.LynxEventReporter {
             new LynxEventDetail(touchEvent, (EventTargetBase) target, context.getLynxView());
         detail.setMotionEvent(((LynxTouchEvent) event).getMotionEvent());
 
-        if (target.dispatchEvent(detail)) {
+        if (dispatchLynxEvent(detail, target)) {
           it.remove();
-        } else {
-          mClient.onLynxEvent(detail);
         }
       }
       if (0 == uiTouchMap.size()) {
@@ -244,11 +254,51 @@ public class NativeFacade implements EventEmitter.LynxEventReporter {
     if (event.getType() == LynxEvent.LynxEventType.kTouch && event instanceof LynxTouchEvent) {
       detail.setMotionEvent(((LynxTouchEvent) event).getMotionEvent());
     }
-    if (target.dispatchEvent(detail)) {
+    return dispatchLynxEvent(detail, target);
+  }
+
+  public boolean dispatchLynxEvent(LynxEventDetail detail, EventTarget target) {
+    LynxViewClient client = mClient;
+    if (target != null && target.dispatchEvent(detail)) {
       return true;
     }
-    mClient.onLynxEvent(detail);
+    if (client != null) {
+      client.onLynxEvent(detail);
+    }
     return false;
+  }
+
+  /** @hide */
+  @RestrictTo(RestrictTo.Scope.LIBRARY)
+  public synchronized Runnable bindLynxEventListener(Consumer<Boolean> callback) {
+    LynxEnv.inst().bindGlobalLynxEventListener();
+    mLynxEventListenerCallback = callback;
+    setClientEventListenerCallback(callback);
+    return () -> unbindLynxEventListener(callback);
+  }
+  /** @endhide */ // cspell:ignore endhide
+
+  private synchronized void unbindLynxEventListener(Consumer<Boolean> callback) {
+    if (mLynxEventListenerCallback == callback) {
+      unbindLynxEventListener();
+    }
+  }
+
+  synchronized void unbindLynxEventListener() {
+    if (mLynxEventListenerCallback != null) {
+      setClientEventListenerCallback(null);
+      mLynxEventListenerCallback = null;
+    }
+  }
+
+  private void setClientEventListenerCallback(@Nullable Consumer<Boolean> callback) {
+    LynxViewClientGroup sharedGroup = LynxEnv.inst().getLynxViewClient();
+    if (mClient instanceof LynxViewClientGroup && mClient != sharedGroup) {
+      ((LynxViewClientGroup) mClient)
+          .setLynxEventListenerCallback(callback, callback == null ? null : sharedGroup);
+    } else if (callback != null) {
+      callback.accept(mClient != null && mClient != sharedGroup && mClient.hasLynxEventListener());
+    }
   }
 
   // TODO(songshourui.null): Remove this API later. First, remove the function implementation. If
@@ -283,6 +333,7 @@ public class NativeFacade implements EventEmitter.LynxEventReporter {
   }
 
   public void destroyAnyThreadPart() {
+    unbindLynxEventListener();
     if (mModuleFactory != null) {
       // If mEnableJSRuntime is true, mModuleFactory's destroy will be called when JSRuntime is
       // destroyed.
@@ -298,7 +349,7 @@ public class NativeFacade implements EventEmitter.LynxEventReporter {
   public void destroyUiThreadPart() {
     if (mClient != null) {
       mClient.onDestroy();
-      mClient = null;
+      setTemplateLoadClient(null);
     }
   }
 

@@ -5,6 +5,7 @@
 #include "core/renderer/ui_wrapper/painting/android/platform_renderer_android.h"
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -137,24 +138,18 @@ void PlatformRendererAndroid::InitializeAndroidView(
   if (IsPlatformExtendedRenderer()) {
     const base::String extended_renderer_tag_name =
         GetExtendedRendererTagName();
-    NativePropBundle* native_bundle =
-        static_cast<NativePropBundle*>(init_data.get());
-
-    if (preparation || !native_bundle) {
-      context_->CreatePlatformExtendedRenderer(
-          GetId(), extended_renderer_tag_name, nullptr, preparation);
-      return;
+    std::optional<PropBundleAndroid> prop_bundle;
+    if (!preparation && init_data) {
+      prop_bundle.emplace(*static_cast<NativePropBundle*>(init_data.get()));
     }
-    // Create PropBundleAndroid from NativePropBundle
-    PropBundleAndroid prop_bundle_android(*native_bundle);
-
-    // Update attributes via JNI
-    // Get the Java object from PropBundleAndroid
-    jobject j_prop_bundle = prop_bundle_android.jni_object();
-
-    context_->CreatePlatformExtendedRenderer(
-        GetId(), extended_renderer_tag_name, j_prop_bundle, preparation);
-
+    auto receiver = context_->CreatePlatformExtendedRenderer(
+        GetId(), extended_renderer_tag_name,
+        prop_bundle ? prop_bundle->jni_object() : nullptr, preparation);
+    if (!receiver.IsNull()) {
+      lynx_event_receiver_ =
+          std::make_unique<base::android::ScopedWeakGlobalJavaRef<jobject>>(
+              receiver);
+    }
   } else {
     // This is a standard platform renderer with a known type
     context_->CreatePlatformRenderer(GetId(), type_);

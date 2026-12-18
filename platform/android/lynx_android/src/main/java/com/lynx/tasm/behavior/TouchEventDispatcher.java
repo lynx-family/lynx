@@ -66,6 +66,12 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 public class TouchEventDispatcher {
+  private MotionEvent mPlatformMotionEvent;
+
+  MotionEvent getPlatformMotionEvent() {
+    return mPlatformMotionEvent;
+  }
+
   private static class EventTargetDetail {
     private final EventTarget mActiveUI;
     private final PointF mDownPoint;
@@ -735,7 +741,13 @@ public class TouchEventDispatcher {
   public void fireLongpress(MotionEvent e) {
     IPaintingContext paintingContext = getPlatformEventPaintingContext();
     if (paintingContext != null) {
-      paintingContext.dispatchPlatformLongPress();
+      MotionEvent previous = mPlatformMotionEvent;
+      mPlatformMotionEvent = e;
+      try {
+        paintingContext.dispatchPlatformLongPress();
+      } finally {
+        mPlatformMotionEvent = previous;
+      }
       return;
     }
 
@@ -1405,6 +1417,9 @@ public class TouchEventDispatcher {
       MotionEvent ev, UIGroup rootUi, IPaintingContext paintingContext) {
     int rootSign = getPlatformEventRootSign(rootUi);
     boolean consumed = paintingContext.dispatchPlatformMotionEvent(ev, rootSign);
+    if (paintingContext.getNativePaintingContextPtr() == 0) {
+      return false;
+    }
     int action = ev.getActionMasked();
     if (action == MotionEvent.ACTION_DOWN) {
       mBlockNativeEvent = consumed
@@ -1435,6 +1450,9 @@ public class TouchEventDispatcher {
       }
     } else if (action == MotionEvent.ACTION_UP && consumed) {
       paintingContext.dispatchPlatformTap();
+      if (paintingContext.getNativePaintingContextPtr() == 0) {
+        return false;
+      }
     }
     if (!consumed) {
       return false;
@@ -1451,7 +1469,13 @@ public class TouchEventDispatcher {
   public boolean onTouchEvent(MotionEvent ev, UIGroup rootUi) {
     IPaintingContext paintingContext = getPlatformEventPaintingContext();
     if (paintingContext != null) {
-      return handlePlatformMotionEvent(ev, rootUi, paintingContext);
+      MotionEvent previous = mPlatformMotionEvent;
+      mPlatformMotionEvent = ev;
+      try {
+        return handlePlatformMotionEvent(ev, rootUi, paintingContext);
+      } finally {
+        mPlatformMotionEvent = previous;
+      }
     }
 
     mTimestamp = System.currentTimeMillis();

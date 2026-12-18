@@ -102,7 +102,8 @@ NSMutableDictionary<NSString*, id>* GetSharedBuiltInModuleWrappers() {
 }  // namespace
 
 @interface LynxUIRenderer (PaintingContextInternal)
-- (void)setPaintingContextPlatformImpl:(lynx::tasm::PaintingCtxPlatformImpl*)platformImpl;
+- (void)setPaintingContextPlatformImpl:(lynx::tasm::PaintingCtxPlatformImpl*)platformImpl
+                        templateRender:(LynxTemplateRender*)templateRender;
 - (void)setLynxEngineActorForPlatformContextRef:
     (const std::shared_ptr<lynx::shell::LynxActor<lynx::shell::LynxEngine>>&)engineActor;
 @end
@@ -189,7 +190,8 @@ NSMutableDictionary<NSString*, id>* GetSharedBuiltInModuleWrappers() {
   if (should_set_platform_context) {
     // Platform event forwarding currently depends on NativePaintingCtxPlatformRef.
     // Limit injection to this path to avoid changing other painting context behavior.
-    [(LynxUIRenderer*)_lynxUIRenderer setPaintingContextPlatformImpl:painting_context.get()];
+    [(LynxUIRenderer*)_lynxUIRenderer setPaintingContextPlatformImpl:painting_context.get()
+                                                      templateRender:self];
   }
 
   shell_.reset(

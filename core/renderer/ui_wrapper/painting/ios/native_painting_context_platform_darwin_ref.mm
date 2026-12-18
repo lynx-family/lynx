@@ -6,20 +6,26 @@
 
 #include <algorithm>
 
+#include "core/renderer/dom/fragment/event/platform_event_target.h"
 #include "core/renderer/dom/ios/lepus_value_converter.h"
 #include "core/renderer/ui_wrapper/painting/ios/platform_renderer_context_darwin.h"
 #include "core/renderer/ui_wrapper/painting/ios/platform_renderer_darwin.h"
 #include "core/value_wrapper/value_impl_lepus.h"
 
 #import <Lynx/LynxContext+Internal.h>
+#import <Lynx/LynxEventDetail.h>
 #import <Lynx/LynxImageManager.h>
 #import <Lynx/LynxRendererContext.h>
 #import <Lynx/LynxRendererHost.h>
+#import <Lynx/LynxRootUI.h>
 #import <Lynx/LynxService.h>
 #import <Lynx/LynxServiceTextProtocol.h>
 #import <Lynx/LynxTemplateData+Converter.h>
+#import <Lynx/LynxTemplateRender+Internal.h>
 #import <Lynx/LynxTextRenderManager.h>
 #import <Lynx/LynxTextRenderer.h>
+#import <Lynx/LynxTouchEvent.h>
+#import <Lynx/LynxUI.h>
 #import <Lynx/LynxUIContext.h>
 #import <Lynx/LynxUIListContainer+Internal.h>
 #import <Lynx/LynxUIOwner.h>
@@ -39,8 +45,98 @@
 
 @end
 
+@interface LynxFLREventTarget : NSObject <LynxEventTargetBase>
+- (instancetype)initWithParent:(LynxFLREventTarget*)parent
+                       dataset:(NSDictionary*)dataset
+              builtinEventMask:(uint32_t)builtinEventMask
+               otherEventNames:(NSArray<NSString*>*)otherEventNames;
+@end
+
+@implementation LynxFLREventTarget {
+  LynxFLREventTarget* _parent;
+  NSDictionary* _dataset;
+  uint32_t _builtinEventMask;
+  NSArray<NSString*>* _otherEventNames;
+}
+
+- (instancetype)initWithParent:(LynxFLREventTarget*)parent
+                       dataset:(NSDictionary*)dataset
+              builtinEventMask:(uint32_t)builtinEventMask
+               otherEventNames:(NSArray<NSString*>*)otherEventNames {
+  self = [super init];
+  if (self != nil) {
+    _parent = parent;
+    _dataset = dataset;
+    _builtinEventMask = builtinEventMask;
+    _otherEventNames = otherEventNames;
+  }
+  return self;
+}
+
+- (id<LynxEventTargetBase>)parentResponder {
+  return _parent;
+}
+
+- (NSDictionary*)getDataset {
+  return _dataset;
+}
+
+- (BOOL)hasEventListener:(NSString*)eventName {
+  if (const char* name = eventName.UTF8String) {
+    auto event = lynx::tasm::PlatformEventNameFromString(
+        std::string_view(name, [eventName lengthOfBytesUsingEncoding:NSUTF8StringEncoding]));
+    if (event != lynx::tasm::PlatformEventName::kUnknown) {
+      return (_builtinEventMask & event) != 0;
+    }
+  }
+  return [_otherEventNames containsObject:eventName];
+}
+
+@end
+
+@interface LynxFLREventDetail : LynxEventDetail
+@property(nonatomic, strong) LynxFLREventTarget* targetSnapshot;
+@end
+
+@implementation LynxFLREventDetail
+@end
+
 namespace lynx {
 namespace tasm {
+namespace {
+
+class DarwinLynxEventTargetSnapshot final : public LynxEventTargetSnapshot {
+ public:
+  explicit DarwinLynxEventTargetSnapshot(LynxFLREventTarget* target) : target(target) {}
+
+  __strong LynxFLREventTarget* target;
+};
+
+std::unique_ptr<LynxEventTargetSnapshot> CreateLynxEventTargetSnapshot(
+    const PlatformEventTarget& node, const LynxEventTargetSnapshot* parent) {
+  auto* parent_target =
+      parent ? static_cast<const DarwinLynxEventTargetSnapshot*>(parent)->target : nil;
+  NSDictionary* dataset =
+      node.Dataset().IsEmpty() ? nil : convertLepusValueToNSObject(node.Dataset());
+  NSMutableArray<NSString*>* other_event_names = nil;
+  if (const auto* names = node.OtherEventNames()) {
+    other_event_names = [NSMutableArray arrayWithCapacity:names->size()];
+    for (const auto& name : *names) {
+      [other_event_names addObject:[NSString stringWithUTF8String:name.c_str()]];
+    }
+  }
+  auto* target = [[LynxFLREventTarget alloc] initWithParent:parent_target
+                                                    dataset:dataset
+                                           builtinEventMask:node.BuiltinEventMask()
+                                            otherEventNames:other_event_names];
+  return std::make_unique<DarwinLynxEventTargetSnapshot>(target);
+}
+
+CGPoint GetTouchPoint(NSArray<NSNumber*>* points, NSUInteger index) {
+  return CGPointMake(points[index].doubleValue, points[index + 1].doubleValue);
+}
+
+}  // namespace
 
 NativePaintingCtxPlatformDarwinRef::NativePaintingCtxPlatformDarwinRef(
     std::unique_ptr<PlatformRendererFactory> view_factory)
@@ -291,6 +387,65 @@ UIView* NativePaintingCtxPlatformDarwinRef::GetPlatformRendererView(int32_t sign
     return nil;
   }
   return static_cast<PlatformRendererDarwin*>(it->second.get())->GetUIView();
+}
+
+bool NativePaintingCtxPlatformDarwinRef::DispatchLynxEvent(const PlatformLynxEvent& event) {
+  LynxTemplateRender* render = template_render_;
+  if (render == nil || render.isDestroyed) {
+    return false;
+  }
+
+  LynxUI* component = nil;
+  if (auto it = renderers_.find(event.target.RendererHostSign());
+      it != renderers_.end() && it->second) {
+    component = static_cast<PlatformRendererDarwin*>(it->second.get())->GetLynxEventReceiver();
+  }
+  if (component == nil && ![render hasLynxEventListener]) {
+    return false;
+  }
+
+  NSString* name = [NSString stringWithUTF8String:event.name.c_str()];
+  id data = convertLepusValueToNSObject(event.data);
+  const int32_t target_sign = event.target.Sign();
+  LynxEvent* platform_event;
+  switch (event.type) {
+    case PlatformLynxEvent::Type::kCustom: {
+      platform_event = [[LynxCustomEvent alloc] initWithName:name
+                                                  targetSign:target_sign
+                                                      params:data];
+      break;
+    }
+    case PlatformLynxEvent::Type::kMultiTouch: {
+      NSMutableDictionary* touches = [NSMutableDictionary new];
+      for (NSArray<NSNumber*>* point in (NSArray*)data) {
+        touches[point[0]] = @[ point[5], point[6] ];
+      }
+      platform_event = [[LynxTouchEvent alloc] initWithName:name
+                                                  targetTag:target_sign
+                                                   touchMap:touches];
+      break;
+    }
+    case PlatformLynxEvent::Type::kTouch: {
+      NSArray<NSNumber*>* points = data;
+      platform_event = [[LynxTouchEvent alloc] initWithName:name
+                                                  targetTag:target_sign
+                                                clientPoint:GetTouchPoint(points, 1)
+                                                  pagePoint:GetTouchPoint(points, 3)
+                                                  viewPoint:GetTouchPoint(points, 5)];
+      break;
+    }
+  }
+
+  const auto& snapshot = static_cast<const DarwinLynxEventTargetSnapshot&>(
+      event.target.GetOrCreateLynxEventTargetSnapshot(CreateLynxEventTargetSnapshot));
+  LynxFLREventTarget* target = snapshot.target;
+  platform_event.eventTarget = target;
+  LynxFLREventDetail* detail =
+      [[LynxFLREventDetail alloc] initWithEvent:platform_event
+                                         target:target
+                                       lynxView:[GetUIOwner() rootUI].lynxView];
+  detail.targetSnapshot = target;
+  return [render dispatchLynxEvent:detail toTarget:component];
 }
 
 void NativePaintingCtxPlatformDarwinRef::SetNeedMarkPaintEndTiming(

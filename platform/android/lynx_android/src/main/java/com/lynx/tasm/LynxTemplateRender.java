@@ -3365,6 +3365,7 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
       mLynxUIRender.onCreateTemplateRenderer(mLynxContext, mPageLoadListener,
           mThreadStrategyForRendering, mHostEnvironment.getBehaviorRegistry(), layoutTick);
 
+      mNativeFacade.unbindLynxEventListener();
       nativeRebuildLynxEngine(mNativePtr, mNativeLifecycle, mLynxUIRender.getUIDelegatePtr(),
           tasmPlatformInvoker, mMainThreadModuleFactory != null ? mMainThreadModuleFactory : null);
       mLynxUIRender.attachNativeFacade(mNativeFacade);
