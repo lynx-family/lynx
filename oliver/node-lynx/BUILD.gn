@@ -87,8 +87,11 @@ oliver_node_lib("create_node_lynx") {
   cflags = []
   libs = [ "dl" ]
   if (is_mac) {
+    # Node-Lynx registers itself from a load-time constructor. Keep the bundled
+    # libc++ private so dyld cannot coalesce its symbols with other addons.
     ldflags += [
       "-Wl,-dead_strip,-undefined,dynamic_lookup",
+      "-Wl,-no_exported_symbols",
       "-framework",
       "JavaScriptCore",
       "-framework",
