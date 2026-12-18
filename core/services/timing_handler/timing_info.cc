@@ -102,8 +102,13 @@ std::unique_ptr<lynx::pub::Value> TimingInfo::GetUpdateTimingInfoAsMillisecond(
   return GetUpdateTimingInfoInner(update_flag, true);
 }
 
+std::unique_ptr<lynx::pub::Value> TimingInfo::GetTimingInfoForUpdate(
+    const TimingFlag& update_flag) const {
+  return GetAllTimingInfoInner(false, &update_flag);
+}
+
 std::unique_ptr<lynx::pub::Value> TimingInfo::GetAllTimingInfoInner(
-    bool as_milliseconds) const {
+    bool as_milliseconds, const TimingFlag* update_flag) const {
   if (!value_factory_) {
     LOGE("GetAllTimingInfoInner failed. The ValueFactory is empty");
     return nullptr;
@@ -120,13 +125,18 @@ std::unique_ptr<lynx::pub::Value> TimingInfo::GetAllTimingInfoInner(
                        metrics_.ToPubMap(as_milliseconds, value_factory_));
 
   // UpdateTimings
-  auto update_dict = value_factory_->CreateMap();
-  for (const auto& [timing_flag, update_timing_info] : update_timing_infos_) {
-    update_dict->PushValueToMap(
-        timing_flag,
-        update_timing_info.ToPubMap(as_milliseconds, value_factory_));
+  if (update_flag) {
+    dict->PushValueToMap(kUpdateTimings, GetUpdateTimingInfoInner(
+                                             *update_flag, as_milliseconds));
+  } else {
+    auto update_dict = value_factory_->CreateMap();
+    for (const auto& [timing_flag, update_timing_info] : update_timing_infos_) {
+      update_dict->PushValueToMap(
+          timing_flag,
+          update_timing_info.ToPubMap(as_milliseconds, value_factory_));
+    }
+    dict->PushValueToMap(kUpdateTimings, std::move(update_dict));
   }
-  dict->PushValueToMap(kUpdateTimings, std::move(update_dict));
 
   // SSR Info
   if (use_ssr_) {
