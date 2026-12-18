@@ -733,42 +733,25 @@ BackgroundSizeMode CalculateBackgroundSize(
                      : BackgroundSizeMode::kResolved;
 }
 
-// Calculate background position offsets
-void CalculateBackgroundPosition(
-    const starlight::BackgroundData::BackgroundImageData& image_data,
-    size_t image_index, float origin_width, float origin_height,
-    float image_width, float image_height, float& out_offset_x,
-    float& out_offset_y) {
-  // Default to top-left (0, 0)
-  out_offset_x = 0;
-  out_offset_y = 0;
+// URL layers may acquire their intrinsic size after recording. Keep the
+// percentage so the renderer can adjust the offset when the tile size changes.
+struct ImagePosition {
+  float offset;
+  float fraction;
+};
 
-  if (image_data.position.empty()) {
-    return;
+ImagePosition ResolveImagePosition(
+    const starlight::BackgroundData::BackgroundImageData& data, size_t index,
+    float remaining_space) {
+  if (data.position.empty()) {
+    return {0.f, 0.f};
   }
-
-  // Get position values for this image (cycle if needed)
-  size_t pos_index = (image_index * 2) % image_data.position.size();
-  const starlight::NLength& pos_x = image_data.position[pos_index];
-  const starlight::NLength& pos_y =
-      image_data.position[(pos_index + 1) % image_data.position.size()];
-
-  float delta_width = origin_width - image_width;
-  float delta_height = origin_height - image_height;
-
-  // Handle position keywords encoded as percentages
-  // Left/Top = 0%, Center = 50%, Right/Bottom = 100%
-  if (!pos_x.IsPercent()) {
-    out_offset_x = pos_x.GetRawValue();
-  } else {
-    out_offset_x = pos_x.GetRawValue() * delta_width / 100;
+  const auto& position = data.position[index % data.position.size()];
+  if (!position.IsPercent()) {
+    return {position.GetRawValue(), 0.f};
   }
-
-  if (!pos_y.IsPercent()) {
-    out_offset_y = pos_y.GetRawValue();
-  } else {
-    out_offset_y = pos_y.GetRawValue() * delta_height / 100;
-  }
+  const float percent = position.GetRawValue();
+  return {percent * remaining_space / 100.f, percent / 100.f};
 }
 
 float ResolveLinearGradientAngle(float angle,
@@ -1116,15 +1099,14 @@ void Fragment::DrawImageLayers(DisplayListBuilder& display_list_builder,
         CalculateBackgroundSize(*image_data, i_image, origin_width,
                                 origin_height, tiling_width, tiling_height);
 
-    float offset_x = .0f, offset_y = .0f;
-    CalculateBackgroundPosition(*image_data, i_image, origin_width,
-                                origin_height, tiling_width, tiling_height,
-                                offset_x, offset_y);
+    const auto x = ResolveImagePosition(*image_data, 2 * i_image,
+                                        origin_width - tiling_width);
+    const auto y = ResolveImagePosition(*image_data, 2 * i_image + 1,
+                                        origin_height - tiling_height);
 
-    // Create tiling box rectangle
     RoundedRectangle tiling_rect;
-    tiling_rect.SetX(origin_x + offset_x);
-    tiling_rect.SetY(origin_y + offset_y);
+    tiling_rect.SetX(origin_x + x.offset);
+    tiling_rect.SetY(origin_y + y.offset);
     tiling_rect.SetWidth(std::max(0.f, tiling_width));
     tiling_rect.SetHeight(std::max(0.f, tiling_height));
 
@@ -1144,26 +1126,12 @@ void Fragment::DrawImageLayers(DisplayListBuilder& display_list_builder,
         if (!image) {
           break;
         }
-        // URL images acquire their intrinsic size asynchronously on the
-        // platform. Keep the fallback box and defer auto axes, cover/contain,
-        // and percentage-position adjustment to the image consumer.
-        float position_x = 0.f;
-        float position_y = 0.f;
-        if (!image_data->position.empty()) {
-          const size_t pos_index = (i_image * 2) % image_data->position.size();
-          const auto& pos_x = image_data->position[pos_index];
-          const auto& pos_y =
-              image_data
-                  ->position[(pos_index + 1) % image_data->position.size()];
-          position_x = pos_x.IsPercent() ? pos_x.GetRawValue() / 100.f : 0.f;
-          position_y = pos_y.IsPercent() ? pos_y.GetRawValue() / 100.f : 0.f;
-        }
         display_list_builder.BackgroundImage(
             std::move(image), tiling_index,
             DefineImageClipBox(display_list_builder, data, i_image,
                                box_recorder),
             static_cast<int32_t>(repeat_x), static_cast<int32_t>(repeat_y),
-            size_mode, position_x, position_y);
+            size_mode, x.fraction, y.fraction);
         break;
       }
       case starlight::BackgroundImageType::kLinearGradient: {

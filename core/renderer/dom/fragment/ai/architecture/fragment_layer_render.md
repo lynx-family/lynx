@@ -149,12 +149,16 @@ rewrite content.
 Inside the mask `DisplayList`, `Fragment::DrawImageLayers` records layers with
 its own local `BoxModelRecorder` (separate from content box indices) and
 separate image resources, reusing the same geometry, repeat, and gradient
-code. The default mask origin and clip are both the border box. Each layer is
-strictly append-only and bracketed by `kBeginMaskLayer` (carrying a 32-bit
-`MaskComposite` at byte 4) and `kEndMaskLayer`. Between them lie optional
-`kRecordBox` items and zero or one standard image/gradient command (`none` or an
-unavailable source emits an empty scope). Gradient data and image handles stay
-inside the mask `DisplayList`.
+code. Without parsed origin or clip values, the renderer uses the border box for
+masks. Masks and backgrounds both default to `0% 0%` in their respective
+positioning areas. The renderer uses the recorded percentages to adjust offsets
+when the intrinsic image size arrives.
+
+Each layer is strictly append-only and bracketed by `kBeginMaskLayer`
+(carrying a 32-bit `MaskComposite` at byte 4) and `kEndMaskLayer`. Between them
+lie optional `kRecordBox` items and zero or one standard image/gradient command
+(`none` or an unavailable source emits an empty scope). Gradient data and image
+handles stay inside the mask `DisplayList`.
 
 Replay proceeds from the bottom CSS layer to the top. The bottom layer uses
 `add`. Each subsequent layer is the source and the accumulated mask is the

@@ -9508,6 +9508,77 @@ TEST_P(FragmentMaskTest, ChangingOnlyTheCompositeRepaintsTheHost) {
 
 INSTANTIATE_TEST_SUITE_P(StylingPipelines, FragmentMaskTest, ::testing::Bool());
 
+TEST_F(FragmentDrawTest, MaskShorthandDefaultsToTopLeft) {
+  CSSParserConfigs configs;
+  constexpr char kMask[] =
+      "linear-gradient(black, transparent), url(https://example.com/mask.png) "
+      "content-box";
+  StyleMap styles;
+  ASSERT_TRUE(UnitHandler::Process(kPropertyIDMask, lepus::Value(kMask), styles,
+                                   configs));
+  auto element = manager->CreateFiberView();
+  auto* style = element->computed_css_style();
+  for (const auto& entry : styles) {
+    style->SetValue(entry.first, entry.second);
+  }
+  ASSERT_TRUE(style->HasMaskImage());
+  const auto& data = *style->GetMaskData()->image_data;
+  ASSERT_EQ(data.position.size(), 4u);
+  for (const auto& position : data.position) {
+    EXPECT_TRUE(position.IsPercent());
+    EXPECT_FLOAT_EQ(position.GetRawValue(), 0.f);
+  }
+}
+
+TEST_F(FragmentDrawTest, MaskPositionDefaultsToTopLeftUntilExplicitlySet) {
+  auto element = manager->CreateFiberView();
+  Fragment fragment(element.get());
+  fragment.has_platform_renderer_ = true;
+  starlight::LayoutResultForRendering layout;
+  layout.size_ = FloatSize(100.f, 80.f);
+  fragment.UpdateLayout(layout);
+  auto* style = element->computed_css_style();
+  CSSParserConfigs configs;
+  constexpr char kImage[] = "url(https://example.com/mask.png)";
+  CSSStringParser parser(kImage, sizeof(kImage) - 1, configs);
+  ASSERT_TRUE(
+      style->SetValue(kPropertyIDMaskImage, parser.ParseBackgroundImage()));
+  auto& data = *style->GetMaskData()->image_data;
+  auto check = [&](float x, float y, float fraction) {
+    fragment.InvalidateMask();
+    DisplayListBuilder builder;
+    builder.Begin(1, PlatformRendererType::kView, 0, 0, 100, 80);
+    fragment.DrawMaskProperty(builder);
+    builder.End();
+    auto list = builder.Build();
+    const DisplayList* mask = list.GetMaskDisplayList();
+    ASSERT_NE(mask, nullptr);
+    auto items = CollectDisplayListItems(*mask);
+    ASSERT_EQ(items.size(), 5u);
+    ASSERT_EQ(items[0].type, DisplayListOpType::kBeginMaskLayer);
+    ASSERT_EQ(items[1].type, DisplayListOpType::kRecordBox);
+    EXPECT_FLOAT_EQ(items[1].payload.record_box.x, x);
+    EXPECT_FLOAT_EQ(items[1].payload.record_box.y, y);
+    ASSERT_EQ(items[3].type, DisplayListOpType::kBackgroundImage);
+    EXPECT_FLOAT_EQ(items[3].payload.background_image.position_x, fraction);
+    EXPECT_FLOAT_EQ(items[3].payload.background_image.position_y, fraction);
+    ASSERT_EQ(items[4].type, DisplayListOpType::kEndMaskLayer);
+  };
+  // Auto dimensions are resolved by the renderer after image loading.
+  check(0.f, 0.f, 0.f);
+  data.size = {starlight::NLength::MakeUnitNLength(40.f),
+               starlight::NLength::MakeUnitNLength(20.f)};
+  check(0.f, 0.f, 0.f);
+  data.position = {starlight::NLength::MakePercentageNLength(50.f),
+                   starlight::NLength::MakePercentageNLength(50.f)};
+  check(30.f, 30.f, 0.5f);
+  data.position = {starlight::NLength::MakePercentageNLength(0.f),
+                   starlight::NLength::MakeUnitNLength(8.f)};
+  check(0.f, 8.f, 0.f);
+  data.position.clear();
+  check(0.f, 0.f, 0.f);
+}
+
 TEST_F(FragmentDrawTest, MaskAndBackgroundKeepSeparateImagesAndShareBoxes) {
   auto element = manager->CreateFiberView();
   Fragment fragment(element.get());
@@ -9547,10 +9618,17 @@ TEST_F(FragmentDrawTest, MaskAndBackgroundKeepSeparateImagesAndShareBoxes) {
   };
   auto list = record();
   const auto content_items = CollectDisplayListItems(list);
+  bool found_bg_image = false;
   for (const auto& item : content_items) {
     EXPECT_NE(item.type, DisplayListOpType::kBeginMaskLayer);
     EXPECT_NE(item.type, DisplayListOpType::kEndMaskLayer);
+    if (item.type == DisplayListOpType::kBackgroundImage) {
+      EXPECT_FLOAT_EQ(item.payload.background_image.position_x, 0.f);
+      EXPECT_FLOAT_EQ(item.payload.background_image.position_y, 0.f);
+      found_bg_image = true;
+    }
   }
+  EXPECT_TRUE(found_bg_image);
   const DisplayList* mask_list = list.GetMaskDisplayList();
   ASSERT_NE(mask_list, nullptr);
   const auto mask_items = CollectDisplayListItems(*mask_list);
@@ -9562,6 +9640,8 @@ TEST_F(FragmentDrawTest, MaskAndBackgroundKeepSeparateImagesAndShareBoxes) {
   EXPECT_FLOAT_EQ(mask_items[1].payload.record_box.w, 100);
   ASSERT_EQ(mask_items[2].type, DisplayListOpType::kRecordBox);
   ASSERT_EQ(mask_items[3].type, DisplayListOpType::kBackgroundImage);
+  EXPECT_FLOAT_EQ(mask_items[3].payload.background_image.position_x, 0.f);
+  EXPECT_FLOAT_EQ(mask_items[3].payload.background_image.position_y, 0.f);
   ASSERT_EQ(mask_items[4].type, DisplayListOpType::kEndMaskLayer);
 
   ASSERT_EQ(mask_items[5].type, DisplayListOpType::kBeginMaskLayer);
