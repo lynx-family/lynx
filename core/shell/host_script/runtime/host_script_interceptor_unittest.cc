@@ -95,6 +95,9 @@ TEST_F(HostScriptInterceptorTest, DomainsAcceptOnlyTheirEventKinds) {
         let message='';
         try { interceptor.on(name,()=>{}); } catch(e) { message=e.message; }
         if(!message.includes('execution domain')) throw Error(name);
+        message = '';
+        try { interceptor.observe(name,()=>{}); } catch(e) { message=e.message; }
+        if(!message.includes('execution domain')) throw Error(name);
       }
     )";
     Script(("(()=>{" + script + "})()").c_str());
@@ -291,6 +294,9 @@ TEST_F(HostScriptInterceptorTest, SupportsMultipleHandlersAcrossAllEventKinds) {
           calls.push(v === null ? name + '#2' : 'proxy');
           return c.proceed();
         });
+        interceptor.observe(name, (e, v) => {
+          calls.push(v === null ? name + '#3' : 'unexpected');
+        });
       }
     )";
     Script(script.c_str());
@@ -301,14 +307,15 @@ TEST_F(HostScriptInterceptorTest, SupportsMultipleHandlersAcrossAllEventKinds) {
     EXPECT_EQ(
         EvalString("calls.join(',')"),
         EvalString(
-            "names.slice(1).flatMap(n => [n + '#1', n + '#2']).join(',')"));
+            "names.slice(1).flatMap(n => [n+'#1', n+'#2', n+'#3']).join(',')"));
     Script("calls = []; for (const sub of firstSubs) sub.dispose();");
     for (size_t i = 0; i < static_cast<size_t>(InterceptKind::kCount); ++i) {
       auto kind = static_cast<InterceptKind>(i);
       if (provider_->HasHandlers(kind)) EXPECT_FALSE(Dispatch(kind).failed);
     }
-    EXPECT_EQ(EvalString("calls.join(',')"),
-              EvalString("names.slice(1).map(n => n + '#2').join(',')"));
+    EXPECT_EQ(
+        EvalString("calls.join(',')"),
+        EvalString("names.slice(1).flatMap(n => [n+'#2', n+'#3']).join(',')"));
     provider_->Uninstall();
     provider_.reset();
   }
@@ -349,10 +356,70 @@ TEST_F(HostScriptInterceptorTest, PriorityOrdersHandlersAndPreservesTies) {
             "first,high,before,late,default,normal,zero,empty,after,low");
 }
 
+TEST_F(HostScriptInterceptorTest, ObserversFollowPriorityAcrossProceed) {
+  Install();
+  Script(R"(
+    globalThis.calls = [];
+    const name = 'view.loadTemplate';
+    interceptor.observe(name, e => calls.push('last:' + e.request.url), {priority: 'low'});
+    interceptor.on(name, () => calls.push('skipped'), {priority: 0.25});
+    interceptor.observe(name, e => {
+      calls.push(e.request.url);
+      e.request.url = 'ignored';
+      return {action: 'mock'};
+    });
+    interceptor.on(name, (e, c) => {
+      calls.push('decide:' + e.request.url);
+      return c.proceed({url: 'new', source: {
+        kind: 'bytes', bytes: new Uint8Array([1, 2]).buffer
+      }});
+    });
+    interceptor.observe(name, () => { throw Error('isolated'); });
+    interceptor.observe(name, e => {
+      const s = e.request.source;
+      calls.push([e.viewURL, s.kind, s.size, typeof s.bytes].join(':'));
+      e.request.url = 'ignored';
+    }, {priority: 0.5});
+    interceptor.on(name, (e, c) => { calls.push('first'); return c.next(); }, {priority: 'high'});
+  )");
+  auto result = Dispatch();
+  ASSERT_FALSE(result.failed);
+  EXPECT_EQ(result.patch.GetProperty("url").StdString(), "new");
+  EXPECT_EQ(EvalString("calls.join(',')"),
+            "first,original,decide:original,new:bytes:2:undefined,last:new");
+}
+
+TEST_F(HostScriptInterceptorTest, ObserverDoesNotDecideOrAwait) {
+  Install(Interceptor::Domain::kBTS);
+  Script(R"(
+    globalThis.calls = [];
+    globalThis.sub = interceptor.observe('jsb.call', async e => {
+      calls.push(e.viewId);
+      if (calls.length === 2) throw Error('observer rejected');
+      return {action: 'proceed'};
+    });
+  )");
+  auto only = Dispatch(InterceptKind::kCall);
+  EXPECT_FALSE(only.failed || only.pending || only.patch.IsTable());
+  Script(R"(
+    interceptor.on('jsb.call', (e,c) => c.mock({returnValue: 42}), {priority: 'high'});
+    interceptor.on('jsb.call', () => calls.push('skipped'), {priority: -0.5});
+  )");
+  const auto before = Interceptor::FailureCount();
+  auto result = Dispatch(InterceptKind::kCall);
+  EXPECT_EQ(result.mock.GetProperty("returnValue").Number(), 42);
+  EXPECT_EQ(EvalString("calls.join(',')"), "1,1");
+  DrainJobs();
+  EXPECT_EQ(Interceptor::FailureCount(), before + 1);
+  Script("sub.dispose(); sub.dispose()");
+  EXPECT_FALSE(Dispatch(InterceptKind::kCall).failed);
+  EXPECT_EQ(EvalString("calls.length"), "2");
+}
+
 TEST_F(HostScriptInterceptorTest, RejectsInvalidPriorityBeforeRegistration) {
   Install();
   Script(R"(
-    for (const method of ['on']) {
+    for (const method of ['on', 'observe']) {
       for (const options of [0, 'high', null, [], {replay: true},
           {priority: 0, replay: false}, {priority: 'urgent'}, {priority: '1'},
           {priority: NaN}, {priority: Infinity}, {priority: -Infinity},
@@ -1054,6 +1121,94 @@ TEST_F(HostScriptInterceptorTest, PromiseNextResumesCallbackHandlersInOrder) {
   Interceptor::ClearViewUrl(1);
 }
 
+TEST_F(HostScriptInterceptorTest, PromiseResumesOrderedObserverSnapshot) {
+  Install(Interceptor::Domain::kBTS);
+  Script(R"(
+    globalThis.calls = [];
+    const name = 'jsb.callback';
+    interceptor.observe(name, e => calls.push(e.args[0]), {priority: 'low'});
+    interceptor.on(name, () => calls.push('skipped'), {priority: 0.5});
+    interceptor.on(name, async (e, c) => {
+      calls.push('second');
+      return c.proceed({args: ['final']});
+    });
+    interceptor.on(name, async (e, c) => {
+      calls.push('first');
+      await new Promise(resolve => { globalThis.resume = resolve; });
+      return c.next();
+    }, {priority: 'high'});
+    globalThis.removed = interceptor.observe(name, () => calls.push('gone'));
+  )");
+  auto result = Dispatch(InterceptKind::kCallback);
+  ASSERT_TRUE(result.pending);
+  int completions = 0;
+  result.pending([&](InterceptResult settled) {
+    ++completions;
+    EXPECT_FALSE(settled.failed);
+    EXPECT_EQ(settled.patch.GetProperty("args").GetProperty(0u).StdString(),
+              "final");
+  });
+  EXPECT_EQ(EvalString("calls.join(',')"), "first");
+  Script(R"(
+    removed.dispose();
+    interceptor.observe('jsb.callback', () => calls.push('late'));
+    resume();
+  )");
+  DrainJobs();
+  EXPECT_EQ(completions, 1);
+  EXPECT_EQ(EvalString("calls.join(',')"), "first,second,final");
+}
+
+TEST_F(HostScriptInterceptorTest, ReentrantSettlementKeepsProceedDecision) {
+  Install(Interceptor::Domain::kBTS);
+  {
+    Napi::ContextScope context(env_);
+    Napi::HandleScope scope(env_);
+    auto run_job = Napi::Function::New(
+        env_,
+        [](const Napi::CallbackInfo& info) -> Napi::Value {
+          LEPUSContext* context = nullptr;
+          auto* runtime = static_cast<LEPUSRuntime*>(info.Data());
+          EXPECT_EQ(LEPUS_ExecutePendingJob(runtime, &context), 1);
+          return info.Env().Undefined();
+        },
+        "runJob", runtime_);
+    env_.Global().Set("runJob", run_job);
+  }
+  Script(R"(
+    const name = 'jsb.callback';
+    interceptor.on(name, (_, c) => new Promise(resolve => {
+      globalThis.finish = () => resolve(c.proceed({args: ['final']}));
+    }));
+    interceptor.on(name, () => { throw Error('skipped'); });
+    globalThis.removed = interceptor.observe(name, () => {});
+    interceptor.on('jsb.call', (_, c) => { finish(); runJob(); return c.next(); });
+  )");
+  const auto before = Interceptor::FailureCount();
+  for (int i = 0; i < 2; ++i) {
+    auto result = Dispatch(InterceptKind::kCallback);
+    ASSERT_TRUE(result.pending);
+    int completions = 0;
+    result.pending([&](InterceptResult settled) {
+      ++completions;
+      ASSERT_FALSE(settled.failed);
+      EXPECT_EQ(settled.patch.GetProperty("args").GetProperty(0u).StdString(),
+                "final");
+    });
+    EXPECT_EQ(completions, 0);
+    if (i == 0) {
+      Script(R"(
+        removed.dispose();
+        interceptor.observe('jsb.callback', () => {});
+      )");
+    }
+    EXPECT_FALSE(Dispatch(InterceptKind::kCall).failed);
+    EXPECT_EQ(completions, 1);
+    // The newly added observer is eligible only on the second dispatch.
+    EXPECT_EQ(Interceptor::FailureCount(), before + i);
+  }
+}
+
 TEST_F(HostScriptInterceptorTest, PromiseNextKeepsOriginalHandlerWindow) {
   Install(Interceptor::Domain::kBTS);
   Script(R"(
@@ -1244,6 +1399,65 @@ TEST_F(HostScriptInterceptorTest, MockValidatesAllCallbacksBeforeCommit) {
   EXPECT_TRUE(result.failed);
   EXPECT_FALSE(result.mock.IsTable());
   EXPECT_FALSE(result.patch.IsTable());
+}
+
+TEST_F(HostScriptInterceptorTest, ObserversReceiveDeepLoadTemplatePatches) {
+  Install();
+  Script(R"(
+    globalThis.depth = 0;
+    globalThis.seen = [];
+    interceptor.on('view.loadTemplate', (_, chain) => {
+      let data = 0;
+      for (let i = 0; i < depth; ++i) data = {x: data};
+      return chain.proceed({initialData: data});
+    });
+    interceptor.observe('view.loadTemplate', event => {
+      let data = event.request.initialData;
+      let count = 0;
+      while (data && typeof data === 'object') {
+        data = data.x;
+        ++count;
+      }
+      seen.push(count + ':' + data);
+    });
+  )");
+  const auto before = Interceptor::FailureCount();
+  for (int depth : {60, 61}) {
+    Script(("depth = " + std::to_string(depth)).c_str());
+    auto result = Dispatch();
+    ASSERT_FALSE(result.failed);
+    auto data = result.patch.GetProperty("initialData");
+    for (int i = 0; i < depth; ++i) {
+      ASSERT_TRUE(data.IsTable());
+      data = data.GetProperty("x");
+    }
+    ASSERT_TRUE(data.IsNumber());
+    EXPECT_EQ(data.Number(), 0);
+    EXPECT_EQ(Interceptor::FailureCount(), before);
+  }
+  EXPECT_EQ(EvalString("seen.join(',')"), "60:0,61:0");
+}
+
+TEST_F(HostScriptInterceptorTest, ObserverCopyFailureIsReported) {
+  Install();
+  Script(R"(
+    globalThis.calls = 0;
+    interceptor.observe('view.loadTemplate', () => ++calls);
+  )");
+  lepus::Value data(0);
+  for (int i = 0; i < 62; ++i) {
+    lepus::Value parent(lepus::Dictionary::Create());
+    parent.SetProperty("x", data);
+    data = std::move(parent);
+  }
+  lepus::Value request(lepus::Dictionary::Create());
+  request.SetProperty("initialData", data);
+  lepus::Value event(lepus::Dictionary::Create());
+  event.SetProperty("request", request);
+  const auto before = Interceptor::FailureCount();
+  EXPECT_FALSE(provider_->Dispatch(InterceptKind::kLoadTemplate, event).failed);
+  EXPECT_EQ(EvalString("String(calls)"), "0");
+  EXPECT_EQ(Interceptor::FailureCount(), before + 1);
 }
 
 TEST_F(HostScriptInterceptorTest, LoadTemplateUrlDoesNotUpdateStoredViewUrl) {
