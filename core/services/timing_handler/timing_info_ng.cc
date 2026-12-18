@@ -193,14 +193,12 @@ std::unique_ptr<lynx::pub::Value> TimingInfoNg::GetPipelineEntry(
     entry_ptr = timing_map.ToPubMap(false, value_factory_);
   }
   // 2.0 merge framework, framework-pipeline may don't have item.
-  TimingMap framework_info_map;
   auto framework_info_it = framework_timing_info_.find(pipeline_id);
-  if (framework_info_it != framework_timing_info_.end()) {
-    framework_info_map.Merge(framework_info_it->second);
-  }
+  auto framework_info_value =
+      framework_info_it == framework_timing_info_.end()
+          ? value_factory_->CreateMap()
+          : framework_info_it->second.ToPubMap(false, value_factory_);
   // 2.1 merge framework extra info, like dsl, stage, etc.
-  std::unique_ptr<lynx::pub::Value> framework_info_value =
-      framework_info_map.ToPubMap(false, value_factory_);
   auto extra_info_iter = framework_extra_info_.find(pipeline_id);
   if (extra_info_iter != framework_extra_info_.end()) {
     const auto& framework_extra_info = extra_info_iter->second;
@@ -209,14 +207,12 @@ std::unique_ptr<lynx::pub::Value> TimingInfoNg::GetPipelineEntry(
     }
   }
   // 3.0 merge host platform timing, if it exists.
-  TimingMap host_platform_info_map;
   auto host_platform_info_it = host_platform_timing_info_.find(pipeline_id);
-  if (host_platform_info_it != host_platform_timing_info_.end()) {
-    host_platform_info_map.Merge(host_platform_info_it->second);
-  }
-  // 3.1 merge framework extra info, like dsl, stage, etc.
-  std::unique_ptr<lynx::pub::Value> host_platform_info_value =
-      host_platform_info_map.ToPubMap(false, value_factory_);
+  auto host_platform_info_value =
+      host_platform_info_it == host_platform_timing_info_.end()
+          ? value_factory_->CreateMap()
+          : host_platform_info_it->second.ToPubMap(false, value_factory_);
+  // 3.1 merge host platform extra info.
   auto host_platform_info_iter = host_platform_extra_info_.find(pipeline_id);
   if (host_platform_info_iter != host_platform_extra_info_.end()) {
     for (const auto& [info_key, info_value] : host_platform_info_iter->second) {
