@@ -39,6 +39,33 @@
   // class.
 }
 
+- (void)testAccessibilityActionDispatchesSelectedNameAndClearsOnRemoval {
+  if (@available(iOS 14.0, *)) {
+    LynxUIView *ui = [[LynxUIView alloc] initWithView:[UIView new]];
+    ui.sign = 42;
+    LynxUIMockContext *context = [LynxUIUnitTestUtils initUIMockContextWithUI:ui];
+    NSArray<NSString *> *names = @[ @"Archive", @"Delete" ];
+    [LynxPropsProcessor updateProp:names withKey:@"accessibility-actions" forUI:ui];
+    [ui onNodeReadyForUIOwner];
+    NSArray<UIAccessibilityCustomAction *> *actions = ui.view.accessibilityCustomActions;
+    XCTAssertEqualObjects([actions valueForKey:@"name"], names);
+    XCTAssertEqual(context.mockEventEmitter.cachedEvents.count, 0u);
+    for (UIAccessibilityCustomAction *action in actions) {
+      XCTAssertTrue(action.actionHandler && action.actionHandler(action));
+      LynxCustomEvent *event = context.mockEventEmitter.event;
+      XCTAssertEqualObjects(event.eventName, @"accessibilityaction");
+      XCTAssertEqual(event.targetSign, 42);
+      XCTAssertEqualObjects(event.paramsName, @"detail");
+      XCTAssertEqualObjects(event.params[@"name"], action.name);
+    }
+
+    [LynxPropsProcessor updateProp:@[] withKey:@"accessibility-actions" forUI:ui];
+    [ui onNodeReadyForUIOwner];
+    XCTAssertEqual(ui.view.accessibilityCustomActions.count, 0u);
+    XCTAssertEqual(context.mockEventEmitter.cachedEvents.count, names.count);
+  }
+}
+
 - (void)testRequestAccessibilityFocus {
   LynxUIMockContext *mockContext =
       [LynxUIUnitTestUtils updateUIMockContext:nil

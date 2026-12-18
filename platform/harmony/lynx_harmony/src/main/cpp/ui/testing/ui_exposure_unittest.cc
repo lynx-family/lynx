@@ -86,5 +86,46 @@ TEST_F(HarmonyUIExposureTest, RefreshDispatchesPreviousExitBeforeCurrentEntry) {
   EXPECT_EQ(owner_.global_event_count, 0);
 }
 
+TEST_F(HarmonyUIExposureTest, ReattachDoesNotOverrideSilentStop) {
+  target_.visible = true;
+  exposure_->ExecExposureCheck();
+  auto options = lepus::Dictionary::Create();
+  options->SetValue("sendEvent", false);
+  exposure_->StopExposure(lepus::Value(std::move(options)));
+  exposure_->OnRootDetachedFromViewTree();
+  target_.visible = false;
+  target_.dataset = Dataset(2);
+  exposure_->OnRootAttachedToViewTree();
+  exposure_->ExecExposureCheck();
+  ASSERT_EQ(owner_.events.size(), 1u);
+  ExpectEvent(owner_.events[0], "uiappear", 1);
+
+  exposure_->ResumeExposure();
+  exposure_->ExecExposureCheck();
+  exposure_->ExecExposureCheck();
+  ASSERT_EQ(owner_.events.size(), 2u);
+  ExpectEvent(owner_.events[1], "uidisappear", 1);
+}
+
+TEST_F(HarmonyUIExposureTest, ResumeWaitsForDetachedRootBeforeReentry) {
+  target_.visible = true;
+  exposure_->ExecExposureCheck();
+  exposure_->StopExposure({});
+  ASSERT_EQ(owner_.events.size(), 2u);
+  ExpectEvent(owner_.events[1], "uidisappear", 1);
+
+  exposure_->OnRootDetachedFromViewTree();
+  target_.dataset = Dataset(2);
+  exposure_->ResumeExposure();
+  exposure_->ExecExposureCheck();
+  ASSERT_EQ(owner_.events.size(), 2u);
+
+  exposure_->OnRootAttachedToViewTree();
+  exposure_->ExecExposureCheck();
+  exposure_->ExecExposureCheck();
+  ASSERT_EQ(owner_.events.size(), 3u);
+  ExpectEvent(owner_.events[2], "uiappear", 2);
+}
+
 }  // namespace
 }  // namespace lynx::tasm::harmony
