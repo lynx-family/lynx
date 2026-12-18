@@ -3,6 +3,7 @@
 // LICENSE file in the root directory of this source tree.
 #import <Lynx/LynxPropsProcessor.h>
 #import <Lynx/LynxTextRenderer.h>
+#import <Lynx/LynxUI+Private.h>
 #import <Lynx/LynxUI.h>
 #import <Lynx/LynxUIImage.h>
 #import <Lynx/LynxUIMethodProcessor.h>
@@ -11,7 +12,6 @@
 #import <Lynx/LynxUIView.h>
 #import <Lynx/LynxView.h>
 #import <XCTest/XCTest.h>
-#import "LynxUI+Private.h"
 #import "LynxUIOwner+Accessibility.h"
 #import "LynxUIUnitTestUtils.h"
 
@@ -37,6 +37,33 @@
 - (void)tearDown {
   // Put teardown code here. This method is called after the invocation of each test method in the
   // class.
+}
+
+- (void)testAccessibilityActionDispatchesSelectedNameAndClearsOnRemoval {
+  if (@available(iOS 14.0, *)) {
+    LynxUIView *ui = [[LynxUIView alloc] initWithView:[UIView new]];
+    ui.sign = 42;
+    LynxUIMockContext *context = [LynxUIUnitTestUtils initUIMockContextWithUI:ui];
+    NSArray<NSString *> *names = @[ @"Archive", @"Delete" ];
+    [LynxPropsProcessor updateProp:names withKey:@"accessibility-actions" forUI:ui];
+    [ui onNodeReadyForUIOwner];
+    NSArray<UIAccessibilityCustomAction *> *actions = ui.view.accessibilityCustomActions;
+    XCTAssertEqualObjects([actions valueForKey:@"name"], names);
+    XCTAssertEqual(context.mockEventEmitter.cachedEvents.count, 0u);
+    for (UIAccessibilityCustomAction *action in actions) {
+      XCTAssertTrue(action.actionHandler && action.actionHandler(action));
+      LynxCustomEvent *event = context.mockEventEmitter.event;
+      XCTAssertEqualObjects(event.eventName, @"accessibilityaction");
+      XCTAssertEqual(event.targetSign, 42);
+      XCTAssertEqualObjects(event.paramsName, @"detail");
+      XCTAssertEqualObjects(event.params[@"name"], action.name);
+    }
+
+    [LynxPropsProcessor updateProp:@[] withKey:@"accessibility-actions" forUI:ui];
+    [ui onNodeReadyForUIOwner];
+    XCTAssertEqual(ui.view.accessibilityCustomActions.count, 0u);
+    XCTAssertEqual(context.mockEventEmitter.cachedEvents.count, names.count);
+  }
 }
 
 - (void)testRequestAccessibilityFocus {

@@ -22,6 +22,11 @@ lepus::Value Dataset(int version) {
 class HarmonyUIExposureTest : public ::testing::Test {
  protected:
   void SetUp() override {
+    // Keep pending callbacks tied to explicit exposure requests in these tests.
+    auto frame_rate_options = lepus::Dictionary::Create();
+    frame_rate_options->SetValue("forPageRect", 0);
+    exposure_->SetObserverFrameRate(
+        lepus::Value(std::move(frame_rate_options)));
     target_.dataset = Dataset(1);
     exposure_->AddUIToExposedMap(&target_, "row", {}, true);
     exposure_->OnRootAttachedToViewTree();
@@ -84,6 +89,55 @@ TEST_F(HarmonyUIExposureTest, RefreshDispatchesPreviousExitBeforeCurrentEntry) {
   ExpectEvent(owner_.events[1], "uidisappear", 2);
   ExpectEvent(owner_.events[2], "uiappear", 3);
   EXPECT_EQ(owner_.global_event_count, 0);
+}
+
+TEST_F(HarmonyUIExposureTest, ReattachDoesNotOverrideSilentStop) {
+  target_.visible = true;
+  exposure_->ExecExposureCheck();
+  auto options = lepus::Dictionary::Create();
+  options->SetValue("sendEvent", false);
+  exposure_->StopExposure(lepus::Value(std::move(options)));
+  exposure_->OnRootDetachedFromViewTree();
+  target_.visible = false;
+  target_.dataset = Dataset(2);
+  ASSERT_TRUE(owner_.VSyncMonitor()->RunScheduledCallback());
+  ASSERT_FALSE(owner_.VSyncMonitor()->HasScheduledCallback());
+
+  exposure_->OnRootAttachedToViewTree();
+  EXPECT_FALSE(owner_.VSyncMonitor()->HasScheduledCallback());
+  exposure_->ExecExposureCheck();
+  ASSERT_EQ(owner_.events.size(), 1u);
+  ExpectEvent(owner_.events[0], "uiappear", 1);
+
+  exposure_->ResumeExposure();
+  ASSERT_TRUE(owner_.VSyncMonitor()->RunScheduledCallback());
+  EXPECT_FALSE(owner_.VSyncMonitor()->HasScheduledCallback());
+  ASSERT_EQ(owner_.events.size(), 2u);
+  ExpectEvent(owner_.events[1], "uidisappear", 1);
+}
+
+TEST_F(HarmonyUIExposureTest, ResumeWaitsForDetachedRootBeforeReentry) {
+  target_.visible = true;
+  exposure_->ExecExposureCheck();
+  exposure_->StopExposure({});
+  ASSERT_EQ(owner_.events.size(), 2u);
+  ExpectEvent(owner_.events[1], "uidisappear", 1);
+
+  exposure_->OnRootDetachedFromViewTree();
+  target_.dataset = Dataset(2);
+  ASSERT_TRUE(owner_.VSyncMonitor()->RunScheduledCallback());
+  ASSERT_FALSE(owner_.VSyncMonitor()->HasScheduledCallback());
+
+  exposure_->ResumeExposure();
+  EXPECT_FALSE(owner_.VSyncMonitor()->HasScheduledCallback());
+  exposure_->ExecExposureCheck();
+  ASSERT_EQ(owner_.events.size(), 2u);
+
+  exposure_->OnRootAttachedToViewTree();
+  ASSERT_TRUE(owner_.VSyncMonitor()->RunScheduledCallback());
+  EXPECT_FALSE(owner_.VSyncMonitor()->HasScheduledCallback());
+  ASSERT_EQ(owner_.events.size(), 3u);
+  ExpectEvent(owner_.events[2], "uiappear", 2);
 }
 
 }  // namespace

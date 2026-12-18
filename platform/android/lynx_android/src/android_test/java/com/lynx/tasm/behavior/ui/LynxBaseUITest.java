@@ -12,12 +12,16 @@ import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 import android.graphics.Matrix;
 import android.graphics.Rect;
 import android.os.SystemClock;
 import android.view.MotionEvent;
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat;
+import androidx.test.filters.SdkSuppress;
+import com.lynx.react.bridge.JavaOnlyArray;
 import com.lynx.react.bridge.JavaOnlyMap;
 import com.lynx.tasm.EventEmitter;
 import com.lynx.tasm.PageConfig;
@@ -25,11 +29,15 @@ import com.lynx.tasm.behavior.LynxContext;
 import com.lynx.tasm.behavior.LynxUIOwner;
 import com.lynx.tasm.behavior.TouchEventDispatcher;
 import com.lynx.tasm.behavior.event.EventTarget;
+import com.lynx.tasm.behavior.ui.accessibility.LynxAccessibilityWrapper;
 import com.lynx.tasm.behavior.ui.utils.BackgroundDrawable;
 import com.lynx.tasm.behavior.ui.utils.LynxBackground;
 import com.lynx.tasm.behavior.ui.view.UIView;
+import com.lynx.tasm.event.LynxCustomEvent;
 import com.lynx.tasm.event.LynxTouchEvent;
 import com.lynx.testing.base.TestingUtils;
+import java.util.HashMap;
+import java.util.Map;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -157,6 +165,66 @@ public class LynxBaseUITest {
   @Test
   public void tapIsSuppressedWhenFlattenParentMoves() {
     assertTapAfterLayoutUpdate(true, true, 110, 200, false);
+  }
+
+  private static Map<String, Integer> getNamedAccessibilityActions(UIView ui) {
+    AccessibilityNodeInfoCompat node =
+        AccessibilityNodeInfoCompat.wrap(ui.getView().createAccessibilityNodeInfo());
+    try {
+      Map<String, Integer> actions = new HashMap<>();
+      for (AccessibilityNodeInfoCompat.AccessibilityActionCompat action : node.getActionList()) {
+        if (action.getLabel() != null) {
+          actions.put(action.getLabel().toString(), action.getId());
+        }
+      }
+      return actions;
+    } finally {
+      node.recycle();
+    }
+  }
+
+  @Test
+  @SdkSuppress(minSdkVersion = 21)
+  public void accessibilityActionsAreExposedAndRemovedActionsStopDispatching() {
+    mContext.setUIBody(TestingUtils.getUIBody(mContext));
+    LynxAccessibilityWrapper wrapper = mContext.getLynxAccessibilityWrapper();
+    try {
+      JavaOnlyMap config = new JavaOnlyMap();
+      config.putBoolean("enableA11y", true);
+      config.putBoolean("enableAccessibilityElement", true);
+      wrapper.onPageConfigDecoded(new PageConfig(config));
+      wrapper.onAccessibilityEnable(true);
+      wrapper.onTouchExplorationEnable(true);
+
+      EventEmitter emitter = mock(EventEmitter.class);
+      mContext.setEventEmitter(emitter);
+      UIView ui = new UIView(mContext);
+      ui.setSign(42, "view");
+      ui.setAccessibilityActions(JavaOnlyArray.of("Save", "Share"));
+      Map<String, Integer> actions = getNamedAccessibilityActions(ui);
+      assertTrue(actions.containsKey("Save"));
+      assertTrue(actions.containsKey("Share"));
+      int shareId = actions.get("Share");
+      ui.getView().performAccessibilityAction(shareId, null);
+
+      ArgumentCaptor<LynxCustomEvent> captured = ArgumentCaptor.forClass(LynxCustomEvent.class);
+      verify(emitter).sendCustomEvent(captured.capture());
+      LynxCustomEvent event = captured.getValue();
+      assertEquals("accessibilityaction", event.getName());
+      assertEquals(ui.getSign(), event.getTag());
+      assertEquals("detail", event.paramsName());
+      assertEquals("Share", event.eventParams().get("name"));
+
+      ui.setAccessibilityActions(JavaOnlyArray.of("Save"));
+      Map<String, Integer> updatedActions = getNamedAccessibilityActions(ui);
+      assertTrue(updatedActions.containsKey("Save"));
+      assertFalse(updatedActions.containsKey("Share"));
+      assertFalse(updatedActions.containsValue(shareId));
+      ui.getView().performAccessibilityAction(shareId, null);
+      verifyNoMoreInteractions(emitter);
+    } finally {
+      wrapper.onDestroy();
+    }
   }
 
   @Test
