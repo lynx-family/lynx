@@ -17,6 +17,7 @@ import com.lynx.devtool.helper.ScreenCapturer;
 import com.lynx.devtool.helper.ScreenCastHelper;
 import com.lynx.devtool.helper.UITreeHelper;
 import com.lynx.devtoolwrapper.IDevToolDelegate;
+import com.lynx.devtoolwrapper.ScreenshotMode;
 import com.lynx.react.bridge.Callback;
 import com.lynx.react.bridge.JavaOnlyMap;
 import com.lynx.recorder.LynxDebugInfoRecorder;
@@ -391,6 +392,21 @@ public class DevToolPlatformAndroidDelegate {
         deltaX * scale + 0.5f, deltaY * scale + 0.5f, button,
         mCastHelper.getCaptureMode(mDevToolDelegate));
     return true;
+  }
+
+  @CalledByNative
+  private double[] convertLegacyTouchPoint(double x, double y) {
+    PointerEventDispatcher dispatcher = mInputEventDispatcher;
+    IDevToolDelegate delegate = mDevToolDelegate;
+    LynxView lynxView = mLynxView.get();
+    if (dispatcher == null || mCastHelper == null || delegate == null || lynxView == null
+        || lynxView.getLynxContext() == null) {
+      return null;
+    }
+    float density = lynxView.getLynxContext().getResources().getDisplayMetrics().density;
+    boolean fullscreen =
+        ScreenshotMode.SCREEN_SHOT_MODE_FULL_SCREEN.equals(mCastHelper.getCaptureMode(delegate));
+    return dispatcher.convertLegacyTouchPoint(x, y, density, fullscreen);
   }
 
   @CalledByNative

@@ -153,6 +153,7 @@ class LynxTemplateRenderer : public devtool::LynxDevToolProxy {
   int GetNodeForLocation(int x, int y) override;
   bool SetScreenshotMode(const std::string& screen_shot_mode) override;
   std::string GetActualScreenshotMode() override;
+  bool ConvertLegacyTouchPoint(double& x, double& y) override;
   std::vector<float> GetRectToWindow() override;
   std::vector<int32_t> GetViewLocationOnScreen() override;
   std::vector<float> GetTransformValue(

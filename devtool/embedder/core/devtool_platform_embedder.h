@@ -71,6 +71,7 @@ class DevtoolPlatformEmbedder
   void GetLynxScreenShot();
 
   bool EmulateTouch(std::shared_ptr<lynx::devtool::MouseEvent> input);
+  bool ConvertLegacyTouchPoint(double& x, double& y);
   void EmulateMouse(std::shared_ptr<lynx::devtool::MouseEvent> input);
   void Focus(int node_id);
   void InsertText(const std::string& text);
