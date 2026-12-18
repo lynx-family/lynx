@@ -9,6 +9,7 @@ lynx_core_source_set("lynxml_parser") {
   sources = [
     "lynxml_parser.cc",
     "lynxml_parser.h",
+    "lynxml_utils.h",
   ]
 }
 

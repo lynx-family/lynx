@@ -6,11 +6,33 @@
 
 #include <string>
 
+#include "core/template_bundle/lynxml/lynxml_utils.h"
 #include "third_party/googletest/googletest/include/gtest/gtest.h"
 
 namespace lynx {
 namespace lynxml {
 namespace {
+
+TEST(LynxMLUtilsTest, RecognizesOnlyLynxMLWhitespace) {
+  EXPECT_TRUE(IsBlank(""));
+  EXPECT_TRUE(IsBlank(" \t\n\r\f"));
+  EXPECT_FALSE(IsBlank("\n x \t"));
+  EXPECT_FALSE(IsASCIIWhitespace('\v'));
+  EXPECT_FALSE(IsBlank(" \v "));
+}
+
+TEST(LynxMLUtilsTest, DistinguishesNameStartFromSubsequentCharacters) {
+  for (char c : {'A', 'Z', 'a', 'z'}) {
+    EXPECT_TRUE(IsASCIIAlpha(c));
+    EXPECT_TRUE(IsNameCharacter(c));
+  }
+  for (char c : {'0', '9', '-'}) {
+    EXPECT_FALSE(IsASCIIAlpha(c));
+    EXPECT_TRUE(IsNameCharacter(c));
+  }
+  EXPECT_FALSE(IsNameCharacter('_'));
+  EXPECT_FALSE(IsNameCharacter('\x80'));
+}
 
 struct RecordedDocument {
   std::vector<Attribute> attributes;
