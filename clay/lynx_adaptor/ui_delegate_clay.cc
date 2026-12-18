@@ -21,6 +21,7 @@
 #include "clay/ui/common/attribute_utils.h"
 #include "clay/ui/component/page_view.h"
 #include "clay/ui/component/view_context.h"
+#include "clay/ui/resource/font_collection.h"
 #include "core/services/timing_handler/timing.h"
 #include "core/template_bundle/template_codec/binary_decoder/page_config.h"
 
@@ -61,6 +62,18 @@ void UIDelegateClay::SetAudioDownstreamCallback(AudioFrameCallback callback,
 
 void* UIDelegateClay::GetCanvasNativeApp() {
   return view_context_ ? view_context_->GetCanvasNativeApp() : nullptr;
+}
+
+void UIDelegateClay::PreloadFont(const std::string& font_family,
+                                 const std::string& src, bool sync) {
+  auto* page = view_context_ ? view_context_->GetPageView() : nullptr;
+  if (!page) {
+    return;
+  }
+  clay::FontCollection::Instance()->PreLoadFontOnMem(
+      page->GetTaskRunner(), page->GetTaskRunners().GetIOTaskRunner(),
+      page->GetResourceLoaderIntercept(), page->GetServiceManager(),
+      font_family, {src}, sync);
 }
 
 std::unique_ptr<PaintingCtxPlatformImpl>
