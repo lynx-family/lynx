@@ -191,9 +191,7 @@ class UnrefQueue : public fml::RefCountedThreadSafe<UnrefQueue<T>> {
             [strong = fml::Ref(this)]() { strong->Drain(); }, drain_delay_);
       }
     } else {
-      // On Windows or Mac, the GPUUnRefQueue is not shared, the raster task
-      // runner will be terminated after the destruction of the Rasterizer
-      // object.
+      // A private raster task runner terminates after rasterizer destruction.
       fml::TaskRunner::RunNowOrPostTask(
           task_runner_, [strong = fml::Ref(this)]() { strong->Drain(); });
     }
