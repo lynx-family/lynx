@@ -26,12 +26,21 @@
 namespace lynx {
 namespace shell {
 
+namespace {
+std::atomic<bool> host_script_installed{false};
+}  // namespace
+
+void ProcessRuntime::MarkInstalled() { host_script_installed = true; }
+
+bool ProcessRuntime::IsInstalled() { return host_script_installed; }
+
 bool IsHostScriptRuntimeEnabled() {
 #if defined(OS_ANDROID)
   // The optional Android library owns the process runtime.
   return true;
 #else
-  return tasm::DevToolLifecycle::GetInstance().IsEnabled();
+  return ProcessRuntime::IsInstalled() ||
+         tasm::DevToolLifecycle::GetInstance().IsEnabled();
 #endif
 }
 

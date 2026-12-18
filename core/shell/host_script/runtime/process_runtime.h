@@ -34,6 +34,10 @@ bool IsHostScriptRuntimeEnabled();
 // These do not replace a page's JS or MTS context.
 class LYNX_EXPORT_FOR_DEVTOOL ProcessRuntime final {
  public:
+  // Optional integrations can install the runtime independently of DevTool.
+  static void MarkInstalled();
+  static bool IsInstalled();
+
   using Domain = HostScriptDomain;
   enum class InitializationMode { kEager, kLazy };
 
