@@ -1079,13 +1079,14 @@ TEST_F(ProcessRuntimeTest, ViewCreatedDoesNotReplayAndIsolatesHandlerErrors) {
       globalThis.thirdArgRejected = e instanceof TypeError;
     }
     interceptor.on('view.created', () => { throw Error('first-failed'); });
+    interceptor.on('view.created', async () => { throw Error('async-failed'); });
     interceptor.on('view.created', (v, secondArg) => {
       seen.push('h1:' + v.viewId + ':' + typeof secondArg);
     });
     interceptor.on('view.created', (v) => {
       seen.push('h2:' + v.viewId);
     });
-    interceptor.on('view.created', (v, secondArg) => {
+    interceptor.observe('view.created', (v, secondArg) => {
       seen.push('h0:' + v.viewId + ':' + typeof secondArg);
     }, {priority: 'high'});
   )")
@@ -1093,10 +1094,12 @@ TEST_F(ProcessRuntimeTest, ViewCreatedDoesNotReplayAndIsolatesHandlerErrors) {
   OnRunner(runners_.bts, [] {});
   EXPECT_EQ(Value(Domain::kBTS, "[thirdArgRejected, seen]"), "[true,[]]");
 
+  const auto before = Interceptor::FailureCount();
   RegisterView(302, "https://example.com/new");
   OnRunner(runners_.bts, [] {});
   EXPECT_EQ(Value(Domain::kBTS, "seen"),
             R"(["h0:302:undefined","h1:302:undefined","h2:302"])");
+  EXPECT_EQ(Interceptor::FailureCount(), before + 2);
 }
 
 TEST_F(ProcessRuntimeTest, ReadyCallbackRunsAfterCommitToolActivatesBootstrap) {

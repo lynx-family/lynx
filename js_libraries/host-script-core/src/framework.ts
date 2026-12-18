@@ -48,6 +48,7 @@ interface HandlerLink {
 
 interface FrameworkHandlerEntry extends HandlerLink {
   priority: number;
+  observe: boolean;
   id: number;
   toolId: number;
   kind: number;
@@ -76,6 +77,7 @@ interface PendingCallbackState {
   toolId: number;
   handlerId: number;
   cursor: FrameworkHandlerEntry;
+  original?: Record<string, unknown>;
   lastHandlerId: number;
   event: Record<string, unknown>;
   mergedPatch: Record<string, unknown>;
@@ -498,7 +500,7 @@ export function bootstrapFramework(
   ):
     | { type: 'next' }
     | { type: 'outcome'; outcome: DispatchOutcome | undefined } => {
-    if (!intrinsics.isPlainObject(returned)) {
+    if (!intrinsics.isPlainObject(returned) || returned.__hsrInvalid === true) {
       return { type: 'outcome', outcome: { status: DispatchStatus.Failed } };
     }
     const action = returned.action;
@@ -591,13 +593,22 @@ export function bootstrapFramework(
     return { type: 'outcome', outcome: { status: DispatchStatus.Failed } };
   };
 
+  const hasPendingObserver = (state: PendingCallbackState): boolean => {
+    for (let entry = state.cursor.next; entry; entry = entry.next) {
+      if (entry.active && entry.id <= state.lastHandlerId && entry.observe)
+        return true;
+    }
+    return false;
+  };
+
   const dispatchChain = (
     kind: number,
     event: Record<string, unknown>,
     mergedPatch: Record<string, unknown>,
     viewId: string,
     viewUrl: string,
-    resume?: PendingCallbackState
+    resume?: PendingCallbackState,
+    decision?: ReturnType<typeof evaluateDecision>
   ): DispatchOutcome | undefined => {
     if (!active) return undefined;
     const tool = tools.get(activeToolId);
@@ -614,40 +625,70 @@ export function bootstrapFramework(
     const origSource =
       kind === InterceptKind.ViewLoadTemplate ? target.source : undefined;
 
+    let original = resume?.original;
     for (let entry = start.next; entry; entry = entry.next) {
       if (!active || !tool.alive || tool.toolId !== activeToolId) {
         return undefined;
       }
       if (!entry.active || entry.id > windowEnd) continue;
 
+      if (decision?.type === 'outcome' && !entry.observe) continue;
+      const discarded =
+        decision?.type === 'outcome' &&
+        decision.outcome?.status !== DispatchStatus.Proceed;
       const reply = invokeTool(tool.toolId, ToolOp.InterceptorCall, {
         handlerId: entry.id,
         kind,
-        event,
+        event: discarded && original ? original : event,
         viewId,
         viewUrl:
+          !discarded &&
           kind === InterceptKind.ViewLoadTemplate &&
           typeof target.url === 'string'
             ? target.url
             : viewUrl,
+        observe: entry.observe,
       });
+      if (reply.detached) return undefined;
+      if (entry.observe) {
+        if (!reply.ok && reply.threw) {
+          bridge.dispatch(BridgeOp.InterceptorReportError, {
+            kind,
+            message: reply.message || 'Interceptor observer failed',
+          });
+        }
+        continue;
+      }
       if (!reply.ok) {
-        if (reply.detached) return undefined;
-        return {
-          status: DispatchStatus.Failed,
-          message: reply.threw
-            ? reply.message || 'Invalid synchronous interceptor decision'
-            : 'Invalid synchronous interceptor decision',
+        decision = {
+          type: 'outcome',
+          outcome: {
+            status: DispatchStatus.Failed,
+            message:
+              reply.message || 'Invalid synchronous interceptor decision',
+          },
         };
+        continue;
       }
       const returned = reply.value;
+      // applyPatch changes the working event in place. Keep the original
+      // for observers after a mock or failure, including after a Promise.
+      if (!original && entry.next) {
+        original = hasRequest(kind)
+          ? { ...event, request: { ...target } }
+          : { ...event };
+      }
       if (
         intrinsics.isPlainObject(returned) &&
         typeof returned.__hsrAsyncCallback === 'number'
       ) {
         if (kind !== InterceptKind.JsbCallback) {
           dropToolPromises(tool.toolId, [returned.__hsrAsyncCallback]);
-          return { status: DispatchStatus.Failed };
+          decision = {
+            type: 'outcome',
+            outcome: { status: DispatchStatus.Failed },
+          };
+          continue;
         }
         const asyncId = nextAsyncId++;
         unarmed.set(asyncId, {
@@ -655,6 +696,7 @@ export function bootstrapFramework(
           toolId: tool.toolId,
           handlerId: entry.id,
           cursor: entry,
+          original,
           lastHandlerId: windowEnd,
           event,
           mergedPatch,
@@ -668,13 +710,7 @@ export function bootstrapFramework(
           handlerId: entry.id,
         };
       }
-      if (
-        intrinsics.isPlainObject(returned) &&
-        returned.__hsrInvalid === true
-      ) {
-        return { status: DispatchStatus.Failed };
-      }
-      const evaluated = evaluateDecision(
+      decision = evaluateDecision(
         returned,
         kind,
         target,
@@ -683,10 +719,10 @@ export function bootstrapFramework(
         event,
         origSource
       );
-      if (evaluated.type === 'next') continue;
-      return evaluated.outcome;
     }
-    return toProceed(mergedPatch);
+    return decision?.type === 'outcome'
+      ? decision.outcome
+      : toProceed(mergedPatch);
   };
 
   const notifyToolCreated = (tool: ToolRecord, viewId: string): void => {
@@ -1170,6 +1206,7 @@ export function bootstrapFramework(
       }
       const entry: FrameworkHandlerEntry = {
         id: nextHandlerId++,
+        observe: payload.observe === true,
         priority: typeof payload.priority === 'number' ? payload.priority : 0,
         toolId,
         kind,
@@ -1194,6 +1231,10 @@ export function bootstrapFramework(
       if (link) removeHandlerEntry(tool, link);
       return undefined;
     }
+    if (method === FrameworkMethod.InterceptorReportError) {
+      bridge.dispatch(BridgeOp.InterceptorReportError, payload);
+      return undefined;
+    }
     if (method === FrameworkMethod.InterceptorSettlePromise) {
       const pendingId =
         typeof payload.pendingId === 'number' ? payload.pendingId : 0;
@@ -1204,24 +1245,23 @@ export function bootstrapFramework(
       const value = payload.value;
 
       if (state.mode === 'callback') {
-        if (!ok || invalid) {
-          armed.delete(pendingId);
-          bridge.dispatch(BridgeOp.InterceptorCompletePending, {
-            pendingId,
-            final: true,
-            outcome: { status: DispatchStatus.Failed },
-          });
-          return undefined;
-        }
         const evaluated = evaluateDecision(
-          value,
+          ok && !invalid ? value : undefined,
           InterceptKind.JsbCallback,
           state.event,
           state.mergedPatch,
           state.cursor,
           state.event
         );
-        if (evaluated.type === 'next') {
+        const notifyObservers =
+          evaluated.type === 'outcome' && hasPendingObserver(state);
+        if (notifyObservers && dispatching) {
+          bridge.dispatch(BridgeOp.InterceptorReportError, {
+            kind: InterceptKind.JsbCallback,
+            message: 'Skipped observers during reentrant callback settlement',
+          });
+        }
+        if (evaluated.type === 'next' || (notifyObservers && !dispatching)) {
           if (dispatching) {
             armed.delete(pendingId);
             bridge.dispatch(BridgeOp.InterceptorCompletePending, {
@@ -1248,7 +1288,8 @@ export function bootstrapFramework(
               state.mergedPatch,
               state.viewId,
               state.viewUrl,
-              state
+              state,
+              evaluated
             );
           } finally {
             dispatching = false;

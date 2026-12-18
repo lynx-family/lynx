@@ -214,31 +214,34 @@ export function bootstrapTool(
   const globalObj = globalThis as Record<string, unknown>;
 
   if (config.enableInterceptor) {
+    const register = (args: unknown[], observe: boolean) => {
+      if (!active) {
+        throw new intrinsics.Error('Interceptor is no longer active');
+      }
+      const { name, fn, priority } = validateOnArgs(intrinsics, args);
+      const handlerId = callFramework(FrameworkMethod.InterceptorRegister, {
+        name,
+        priority,
+        observe,
+      }) as number;
+      localHandlers.set(handlerId, fn);
+      let disposed = false;
+      return {
+        dispose(): void {
+          if (disposed || !active) return;
+          disposed = true;
+          localHandlers.delete(handlerId);
+          try {
+            callFramework(FrameworkMethod.InterceptorDispose, { handlerId });
+          } catch {
+            // Ignore when detached.
+          }
+        },
+      };
+    };
     const interceptorApi = {
-      on(...args: unknown[]): { dispose: () => void } {
-        if (!active) {
-          throw new intrinsics.Error('Interceptor is no longer active');
-        }
-        const { name, fn, priority } = validateOnArgs(intrinsics, args);
-        const handlerId = callFramework(FrameworkMethod.InterceptorRegister, {
-          name,
-          priority,
-        }) as number;
-        localHandlers.set(handlerId, fn);
-        let disposed = false;
-        return {
-          dispose(): void {
-            if (disposed || !active) return;
-            disposed = true;
-            localHandlers.delete(handlerId);
-            try {
-              callFramework(FrameworkMethod.InterceptorDispose, { handlerId });
-            } catch {
-              // Ignore when detached.
-            }
-          },
-        };
-      },
+      on: (...args: unknown[]) => register(args, false),
+      observe: (...args: unknown[]) => register(args, true),
     };
     globalObj.interceptor = interceptorApi;
     cleanupTasks.push(() => {
@@ -320,6 +323,27 @@ export function bootstrapTool(
     return { action: 'mock', payload: nextPayload };
   };
 
+  const reportNotificationRejection = (result: unknown, kind: number): void => {
+    if (!intrinsics.isPromise(result)) return;
+    intrinsics.promiseThen(result, undefined, (reason) => {
+      if (!active) return;
+      let message = 'Interceptor notification rejected';
+      try {
+        message = intrinsics.String(reason) || message;
+      } catch {
+        // Keep fallback for errors that cannot be converted to a string.
+      }
+      try {
+        callFramework(FrameworkMethod.InterceptorReportError, {
+          kind,
+          message,
+        });
+      } catch {
+        // Ignore when detached.
+      }
+    });
+  };
+
   port.setHandler((op: string, payload: Record<string, unknown>): unknown => {
     if (!active) return undefined;
 
@@ -342,6 +366,11 @@ export function bootstrapTool(
         configurable: false,
       });
       const proxy = views && viewId ? views.getProxy(viewId) : null;
+      if (payload.observe) {
+        // Never serialize an observer's return value or arm a pending decision.
+        reportNotificationRejection(fn(event, proxy), kind);
+        return undefined;
+      }
       const returned = fn(event, getChain(kind), proxy);
       if (
         kind === InterceptKind.JsbCallback &&
@@ -368,7 +397,7 @@ export function bootstrapTool(
       if (!fn || !views || !viewId) return undefined;
       const proxy = views.getProxy(viewId);
       if (!proxy) return undefined;
-      fn(proxy);
+      reportNotificationRejection(fn(proxy), InterceptKind.ViewCreated);
       return undefined;
     }
 
