@@ -239,6 +239,7 @@ if (enable_unittests) {
 
   executable("clay_unittests") {
     testonly = true
+    data_deps = [ "../third_party/txt:txt_fixtures" ]
     if (is_win || is_mac) {
       defines = [ "CLAY_TEST_HAS_DESKTOP_POINTER_LIFECYCLE=1" ]
     } else {
