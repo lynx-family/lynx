@@ -71,7 +71,9 @@ class TimingCollector {
     ~Scope() {
       if (delegate_ptr_ != nullptr) {
         auto& timing = TimingCollector::Instance()->timing_stack_.top();
-        delegate_ptr_->SetTiming(std::move(timing));
+        if (!timing.timings_.empty() || !timing.framework_timings_.empty()) {
+          delegate_ptr_->SetTiming(std::move(timing));
+        }
       }
       TimingCollector::Instance()->timing_stack_.pop();
     }
