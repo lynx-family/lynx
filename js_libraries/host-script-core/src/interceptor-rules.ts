@@ -92,17 +92,39 @@ export function createChainCache(
 export function validateOnArgs(
   intrinsics: Intrinsics,
   args: unknown[]
-): { name: string; fn: Function } {
+): { name: string; fn: Function; priority: number } {
+  const name = args[0];
+  const fn = args[1];
+  const options = args[2];
   if (
-    args.length !== 2 ||
-    typeof args[0] !== 'string' ||
-    typeof args[1] !== 'function'
+    args.length < 2 ||
+    args.length > 3 ||
+    typeof name !== 'string' ||
+    typeof fn !== 'function' ||
+    (options !== undefined && !intrinsics.isPlainObject(options))
   ) {
     throw new intrinsics.TypeError(
-      'interceptor.on expects an event name and callback'
+      'Expected an event name, callback and optional options object'
     );
   }
-  return { name: args[0], fn: args[1] as Function };
+  let priority = 0;
+  if (options !== undefined) {
+    const keys = intrinsics.ObjectKeys(options);
+    if (keys.length > 1 || (keys.length === 1 && keys[0] !== 'priority')) {
+      throw new intrinsics.TypeError('Unknown interceptor option');
+    }
+    const value = keys.length ? options.priority : undefined;
+    if (value === 'high') priority = -1;
+    else if (value === 'low') priority = 1;
+    else if (typeof value === 'number' && intrinsics.NumberIsFinite(value))
+      priority = value;
+    else if (value !== undefined && value !== 'normal') {
+      throw new intrinsics.TypeError(
+        'Expected priority to be high, normal, low or a finite number'
+      );
+    }
+  }
+  return { name, fn, priority };
 }
 
 export interface InterceptorValidator {
