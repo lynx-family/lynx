@@ -110,6 +110,7 @@ source_set("txt") {
     "src/txt/font_asset_provider.h",
     "src/txt/font_features.cc",
     "src/txt/font_features.h",
+    "src/txt/font_run_metrics.h",
     "src/txt/font_skia.cc",
     "src/txt/font_skia.h",
     "src/txt/font_style.h",
@@ -413,6 +414,10 @@ if (enable_unittests) {
         "tests/MinikinFontForTest.cpp",
         "tests/MinikinFontForTest.h",
       ]
+    }
+
+    if (clay_enable_skshaper) {
+      sources += [ "tests/paragraph_skia_metrics_unittests.cc" ]
     }
 
     configs += [

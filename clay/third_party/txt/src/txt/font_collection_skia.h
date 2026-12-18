@@ -47,6 +47,8 @@
 
 namespace txt {
 
+struct FontRunMetrics;
+
 class FontCollection : public std::enable_shared_from_this<FontCollection> {
  public:
   FontCollection();
@@ -91,7 +93,9 @@ class FontCollection : public std::enable_shared_from_this<FontCollection> {
   };
 
   std::shared_ptr<const TTFontCollection> CreateTTFontCollection();
-  std::optional<textra_font_metrics_t> GetFontInfo(const textra_style_t* style);
+  std::optional<textra_font_metrics_t> GetFontInfo(
+      const textra_style_t* style,
+      FontRunMetrics* run_metrics = nullptr);
 #endif  // CLAY_ENABLE_TTTEXT
 
 #if defined(CLAY_ENABLE_SKSHAPER)

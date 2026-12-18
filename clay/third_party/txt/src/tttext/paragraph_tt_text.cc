@@ -11,6 +11,7 @@
 #include <cmath>
 #include <limits>
 #include <optional>
+#include <utility>
 
 #include "base/include/string/string_utils.h"
 #include "clay/third_party/txt/src/txt/placeholder_run.h"
@@ -62,6 +63,13 @@ class ClaySkityCanvas final : public textra::skity_cpp::SkityCanvas {
 #endif
 
 #ifdef ENABLE_SKITY
+std::optional<textra_font_metrics_t> ParagraphTTText::ResolveFontInfo(
+    const textra_style_t* style,
+    FontRunMetrics* run_metrics) const {
+  return font_collection_->GetFontInfo(style, variation_font_manager_,
+                                       run_metrics);
+}
+
 std::shared_ptr<textra_text_layout_t> ParagraphTTText::CreateTextLayout(
     textra_text_context_t* context) {
   auto fonts = font_collection_->GetIFontCollection(variation_font_manager_);
@@ -107,6 +115,12 @@ ParagraphTTText::ParagraphTTText(
     : font_collection_(std::move(font_collection)),
       variation_font_manager_(std::move(variation_font_manager))
 #else
+std::optional<textra_font_metrics_t> ParagraphTTText::ResolveFontInfo(
+    const textra_style_t* style,
+    FontRunMetrics* run_metrics) const {
+  return font_collection_->GetFontInfo(style, run_metrics);
+}
+
 std::shared_ptr<textra_text_layout_t> ParagraphTTText::CreateTextLayout(
     textra_text_context_t*) {
   auto fonts = font_collection_->CreateTTFontCollection();
@@ -237,6 +251,34 @@ double ParagraphTTText::GetIdeographicBaseline() {
 std::vector<LineMetrics>& ParagraphTTText::GetLineMetrics() {
   return line_metrics_;
 }
+
+bool ParagraphTTText::GetFontRunMetrics(FontRunMetrics& out) {
+  if (!font_collection_ || !CharacterCount() || !RegionMetrics().line_count) {
+    return false;
+  }
+
+  textra_style_t* raw_style = nullptr;
+  if (!CheckTTText(
+          textra_paragraph_query_style(paragraph_.get(), 0, &raw_style)) ||
+      !raw_style) {
+    return false;
+  }
+  std::unique_ptr<textra_style_t, decltype(&textra_style_destroy)> style(
+      raw_style, textra_style_destroy);
+  FontRunMetrics metrics;
+  const auto info = ResolveFontInfo(style.get(), &metrics);
+  if (!info) {
+    return false;
+  }
+  metrics.ascent = info->ascent;
+  metrics.descent = info->descent;
+  metrics.top = info->top;
+  metrics.bottom = info->bottom;
+  metrics.valid = true;
+  out = std::move(metrics);
+  return true;
+}
+
 bool ParagraphTTText::DidExceedMaxLines() {
   return RegionMetrics().exceeded_max_lines;
 }
@@ -707,11 +749,7 @@ void ParagraphTTText::AddPlaceholder(const textra_style_t* style,
   if (font_collection_ && (span.alignment == PlaceholderAlignment::kTop ||
                            span.alignment == PlaceholderAlignment::kBottom ||
                            span.alignment == PlaceholderAlignment::kMiddle)) {
-#ifdef ENABLE_SKITY
-    font_info = font_collection_->GetFontInfo(style, variation_font_manager_);
-#else
-    font_info = font_collection_->GetFontInfo(style);
-#endif
+    font_info = ResolveFontInfo(style);
   }
   const float font_ascent = font_info ? font_info->ascent : -text_size * 0.75f;
   const float font_descent = font_info ? font_info->descent : text_size * 0.25f;

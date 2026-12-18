@@ -27,6 +27,7 @@ inline bool CheckTTText(textra_status_t status) {
 template <typename FindMetrics>
 std::optional<textra_font_metrics_t> FindTTTextFontMetrics(
     const textra_style_t* style,
+    bool allow_implicit_family,
     FindMetrics find_metrics) {
   float size = 0;
   if (!CheckTTText(textra_style_get_text_size(style, &size)) ||
@@ -63,6 +64,11 @@ std::optional<textra_font_metrics_t> FindTTTextFontMetrics(
           textra_font_descriptor_get_family_count(descriptor.get(), &count))) {
     return std::nullopt;
   }
+
+  // Placeholders can use a default font without an explicit family. A run
+  // needs a typeface or a family before we can report its metrics.
+  if (!count && !allow_implicit_family)
+    return std::nullopt;
 
   for (uint32_t index = 0; index < count; ++index) {
     uint32_t length = 0;

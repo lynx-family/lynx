@@ -20,6 +20,7 @@
 
 #include <vector>
 
+#include "clay/third_party/txt/src/txt/font_run_metrics.h"
 #include "clay/third_party/txt/src/txt/line_metrics.h"
 #include "clay/third_party/txt/src/txt/paragraph_style.h"
 #include "skity/geometry/rect.hpp"
@@ -181,6 +182,11 @@ class Paragraph {
   virtual Range<size_t> GetWordBoundary(size_t offset) = 0;
 
   virtual std::vector<LineMetrics>& GetLineMetrics() = 0;
+
+  // Populates backend-neutral font metrics for the first text run on the
+  // first line. Returns false when the backend cannot resolve them.
+  // Read-only: implementations must not mutate layout or styles.
+  virtual bool GetFontRunMetrics(FontRunMetrics& /*metrics*/) { return false; }
 
   // Returns range boxes for layout and inline text decorations.
   virtual std::vector<TextBox> GetRectsForLayoutRange(size_t start,

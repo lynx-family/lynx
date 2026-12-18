@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-#include "paragraph_skia.h"
+#include "clay/third_party/txt/src/skia/paragraph_skia.h"
 
 #include <algorithm>
 #include <numeric>
@@ -124,6 +124,38 @@ std::vector<LineMetrics>& ParagraphSkia::GetLineMetrics() {
   }
 
   return line_metrics_.value();
+}
+
+bool ParagraphSkia::GetFontRunMetrics(FontRunMetrics& out) {
+  const auto& lines = GetLineMetrics();
+  if (lines.empty()) {
+    return false;
+  }
+  const auto& runs = lines.front().run_metrics;
+  if (runs.empty()) {
+    return false;
+  }
+  const RunMetrics& run = runs.begin()->second;
+  // LineMetrics ascent is a positive distance above the baseline; the
+  // backend-neutral DTO carries ascent as negative (descent stays positive).
+  out.ascent = -lines.front().ascent;
+  out.descent = lines.front().descent;
+  out.x_height = run.font_metrics.fXHeight;
+  out.x_height_available = true;
+  out.top = run.font_metrics.fTop;
+  out.bottom = run.font_metrics.fBottom;
+  // This backend does not retain a resolved typeface handle, so no resolved
+  // identity is available: family/weight/slant are left at unset defaults and
+  // family is marked unresolved. The requested descriptor is never copied
+  // here, because that would report a request-side style as the resolved font.
+  out.font_family.clear();
+  out.family_resolved = false;
+  out.font_weight = 0;
+  out.font_slant = 0;
+  out.typeface_id = 0;
+  out.identity_available = false;
+  out.valid = true;
+  return true;
 }
 
 double ParagraphSkia::GetMinIntrinsicWidth() {

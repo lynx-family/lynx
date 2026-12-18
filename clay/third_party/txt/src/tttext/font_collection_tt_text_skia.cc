@@ -8,17 +8,21 @@
 
 #include "clay/third_party/txt/src/tttext/tttext_headers.h"
 #include "clay/third_party/txt/src/txt/font_collection_skia.h"
+#include "clay/third_party/txt/src/txt/font_run_metrics.h"
 #include "third_party/skia/include/core/SkFont.h"
 #include "third_party/skia/include/core/SkFontMetrics.h"
+#include "third_party/skia/include/core/SkString.h"
+#include "third_party/skia/include/core/SkTypeface.h"
 
 namespace txt {
 
 std::optional<textra_font_metrics_t> FontCollection::GetFontInfo(
-    const textra_style_t* style) {
+    const textra_style_t* style,
+    FontRunMetrics* run_metrics) {
   const auto collection = CreateTTFontCollection();
   const auto& fonts = *collection;
   return FindTTTextFontMetrics(
-      style,
+      style, run_metrics == nullptr,
       [&](const char* family, float size,
           const textra_font_style_t& style_descriptor)
           -> std::optional<textra_font_metrics_t> {
@@ -45,11 +49,28 @@ std::optional<textra_font_metrics_t> FontCollection::GetFontInfo(
           }
         }
         if (face) {
+          if (run_metrics) {
+            const auto resolved = face->fontStyle();
+            run_metrics->typeface_id = face->uniqueID();
+            run_metrics->font_weight = resolved.weight();
+            run_metrics->font_slant = static_cast<int>(resolved.slant());
+            run_metrics->identity_available = true;
+            SkString name;
+            face->getFamilyName(&name);
+            run_metrics->font_family = name.c_str();
+            run_metrics->family_resolved = !run_metrics->font_family.empty();
+          }
           SkFont font(std::move(face), size);
           SkFontMetrics metrics{};
           font.getMetrics(&metrics);
           result.ascent = metrics.fAscent;
           result.descent = metrics.fDescent;
+          result.top = metrics.fTop;
+          result.bottom = metrics.fBottom;
+          if (run_metrics) {
+            run_metrics->x_height = metrics.fXHeight;
+            run_metrics->x_height_available = true;
+          }
           return result;
         }
         return std::nullopt;
