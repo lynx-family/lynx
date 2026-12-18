@@ -100,7 +100,13 @@ if (build_lynx_lepus_node || is_encoder_ut) {
       output_name = "lepus"
 
       if (is_mac) {
-        ldflags = [ "-Wl,-dead_strip,-undefined,dynamic_lookup" ]
+        # Other Node addons can bundle their own libc++. Keep our copy private
+        # by exporting only the N-API entry points.
+        ldflags = [
+          "-Wl,-dead_strip,-undefined,dynamic_lookup",
+          "-Wl,-exported_symbol,_napi_register_module_v1",
+          "-Wl,-exported_symbol,_node_api_module_get_api_version_v1",
+        ]
       } else if (is_linux) {
         ldflags = [ "-static-libstdc++" ]
       }
