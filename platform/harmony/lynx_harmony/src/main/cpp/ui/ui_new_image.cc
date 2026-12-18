@@ -285,6 +285,15 @@ void UINewImage::OnAnimationFinish() {
   }
 }
 
+UIBase* UINewImage::Make(LynxContext* context, int sign,
+                         const std::string& tag) {
+  if (!UIOwner::image_service) {
+    LOGE("Register LynxImageService before creating an image element.");
+    return nullptr;
+  }
+  return new UINewImage(context, sign, tag);
+}
+
 UINewImage::UINewImage(LynxContext* context, int sign, const std::string& tag)
     : UIBase(context, ARKUI_NODE_UNDEFINED, sign, tag),
       mode_(image::kModeScaleToFill) {

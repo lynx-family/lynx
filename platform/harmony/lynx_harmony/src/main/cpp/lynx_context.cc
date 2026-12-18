@@ -29,7 +29,6 @@
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/scroll/lynx_ui_scroll_view.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/ui_bounce.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/ui_frame.h"
-#include "platform/harmony/lynx_harmony/src/main/cpp/ui/ui_image.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/ui_list.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/ui_new_image.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/ui_owner.h"
@@ -106,18 +105,18 @@ LynxContext::GetCAPINodeInfoMap() {
             LayoutNodeType::CUSTOM | LayoutNodeType::VIRTUAL}},
           {"view", {UIView::Make}},
           {"origin-image",
-           {UIImage::Make, ImageShadowNode::Make, LayoutNodeType::CUSTOM}},
+           {UINewImage::Make, ImageShadowNode::Make, LayoutNodeType::CUSTOM}},
           {"image",
-           {UIImage::Make, ImageShadowNode::Make, LayoutNodeType::CUSTOM}},
+           {UINewImage::Make, ImageShadowNode::Make, LayoutNodeType::CUSTOM}},
           {"filter-image",
-           {UIImage::Make, ImageShadowNode::Make, LayoutNodeType::CUSTOM}},
+           {UINewImage::Make, ImageShadowNode::Make, LayoutNodeType::CUSTOM}},
           // Node type is common because the layout logic of inline image and
           // inline view is the same.
           {"inline-image",
-           {UIImage::Make, InlinePlaceholderShadowNode::Make,
+           {UINewImage::Make, InlinePlaceholderShadowNode::Make,
             LayoutNodeType::COMMON}},
           {"x-inline-image",
-           {UIImage::Make, InlinePlaceholderShadowNode::Make,
+           {UINewImage::Make, InlinePlaceholderShadowNode::Make,
             LayoutNodeType::COMMON}},
 
           {"component", {UIComponent::Make}},
