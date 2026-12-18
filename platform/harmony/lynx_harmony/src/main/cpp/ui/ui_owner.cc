@@ -38,11 +38,8 @@
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/custom_ui_factory.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/js_ui_base.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/ui_base.h"
-#include "platform/harmony/lynx_harmony/src/main/cpp/ui/ui_flatten_image.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/ui_frame.h"
-#include "platform/harmony/lynx_harmony/src/main/cpp/ui/ui_image.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/ui_list.h"
-#include "platform/harmony/lynx_harmony/src/main/cpp/ui/ui_new_image.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/ui_root.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/ui_scroll.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/ui_text.h"
@@ -193,16 +190,8 @@ void UIOwner::CreateUI(int sign, const std::string& tag,
                        std::shared_ptr<LynxRendererContext> renderer_context) {
   TRACE_EVENT(LYNX_TRACE_CATEGORY, UI_OWNER_CREATE_UI + tag);
   UIBase* ui = nullptr;
-  static bool enable_new_image = LynxEnv::GetInstance().EnableHarmonyNewImage();
-  if ((tag == "image" || tag == "origin-image" || tag == "inline-image" ||
-       tag == "x-inline-image") &&
-      enable_new_image && image_service) {
-    ui = UINewImage::Make(context_.get(), sign, tag);
-  } else if ((tag == "image") && (painting_data->Contains("autoplay") ||
-                                  painting_data->Contains("loop-count"))) {
-    ui = UIFlattenImage::Make(context_.get(), sign, tag);
-  } else if ((tag == "x-overlay-ng" || tag == "overlay") &&
-             context_->GetEnableHarmonyNewOverlay()) {
+  if ((tag == "x-overlay-ng" || tag == "overlay") &&
+      context_->GetEnableHarmonyNewOverlay()) {
     ui = CreateJSUI(sign, tag);
   } else if (auto* node_info = context_->GetNodeInfo(tag);
              node_info && node_info->ui_creator) {
@@ -215,8 +204,8 @@ void UIOwner::CreateUI(int sign, const std::string& tag,
 
   if (ui == nullptr) {
     LYNX_ERROR(error::E_EXCEPTION_PLATFORM,
-               "Failed to create UI for unregistered tag: " + tag,
-               "Register a native behavior for this tag before using it.");
+               "Failed to create UI for tag: " + tag,
+               "Check behavior registration and UI creation for this tag.");
     ui = UIView::Make(context_.get(), sign, tag);
   }
 

@@ -53,22 +53,16 @@ inline constexpr const char* const kCurrentLoopEventName =
 inline constexpr const char* const kFinalLoopEventName = "finalloopcomplete";
 
 // error message
-inline constexpr const char* const kPathErrorMsg =
-    "The image could not be obtained because the image path is invalid.";
-inline constexpr const char* const kFormatErrorMsg =
-    "The image format is not supported.";
 inline constexpr int32_t kPathErrorCode = 401;
 
 // dirty flag
 inline constexpr uint32_t kFlagSrcChanged = 1;
 inline constexpr uint32_t kFlagPlaceholderChanged = 1 << 1;
-inline constexpr uint32_t kFlagCapInsetsChanged = 1 << 2;
 inline constexpr uint32_t kFlagImageRenderingChanged = 1 << 3;
 inline constexpr uint32_t kFlagTintColorChanged = 1 << 4;
 inline constexpr uint32_t kFlagDropShadowChanged = 1 << 5;
 inline constexpr uint32_t kFlagPaddingChanged = 1 << 6;
 inline constexpr uint32_t kFlagFrameSizeChanged = 1 << 7;
-inline constexpr uint32_t kFlagModeChanged = 1 << 8;
 inline constexpr uint32_t kFlagEffectChanged = 1 << 9;
 
 // event flag

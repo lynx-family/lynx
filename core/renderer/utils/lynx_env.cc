@@ -634,10 +634,6 @@ bool LynxEnv::EnableHarmonyDrawBehind() {
   return GetBoolEnv(Key::ENABLE_HARMONY_DRAW_BEHIND, true);
 }
 
-bool LynxEnv::EnableHarmonyNewImage() {
-  return GetBoolEnv(Key::ENABLE_HARMONY_NEW_IMAGE, true);
-}
-
 bool LynxEnv::EnableImageLoadSVG() {
   return GetBoolEnv(Key::ENABLE_IMAGE_LOAD_SVG, true);
 }
