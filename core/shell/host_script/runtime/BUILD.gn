@@ -49,6 +49,7 @@ lynx_core_source_set("host_script_platform_registry") {
 
 lynx_core_source_set("host_script") {
   sources = [
+    "$root_gen_dir/hsr_core_js_embedded.cc",
     "host_script_bridge.cc",
     "host_script_bridge.h",
     "host_script_napi_value.cc",
@@ -66,6 +67,7 @@ lynx_core_source_set("host_script") {
   ]
   deps = [
     "../../../../base/src:base_log_headers",
+    "../../../../js_libraries/host-script-core:generate_hsr_core_js",
     "../../../../third_party/binding/napi:napi_binding_base",
     "../../../build",
     "../../../runtime/common/napi:napi_binding_core",
