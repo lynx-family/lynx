@@ -10,6 +10,7 @@
 #include <functional>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "platform/harmony/lynx_harmony/src/main/cpp/event/custom_event.h"
@@ -30,7 +31,8 @@ inline void OH_ArkUI_NodeUtils_GetPositionWithTranslateInScreen(
 
 namespace lynx::tasm::harmony {
 
-// Supply visibility and record events without running ArkUI or a vsync loop.
+// Supply visibility, record events, and retain scheduled vsync work without
+// running ArkUI or a vsync loop.
 class NodeManager {
  public:
   static NodeManager& Instance() {
@@ -108,7 +110,25 @@ class UIObserver {
 class TestVSyncMonitor {
  public:
   void ScheduleVSyncSecondaryCallback(
-      uintptr_t, const std::function<void(int64_t, int64_t)>&) {}
+      uintptr_t, const std::function<void(int64_t, int64_t)>& callback) {
+    scheduled_callback_ = callback;
+  }
+
+  bool HasScheduledCallback() const {
+    return static_cast<bool>(scheduled_callback_);
+  }
+
+  bool RunScheduledCallback() {
+    if (!scheduled_callback_) {
+      return false;
+    }
+    auto callback = std::exchange(scheduled_callback_, {});
+    callback(0, 0);
+    return true;
+  }
+
+ private:
+  std::function<void(int64_t, int64_t)> scheduled_callback_;
 };
 
 class UIOwner {

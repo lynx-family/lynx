@@ -11,6 +11,7 @@ import static org.junit.Assert.fail;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 import android.graphics.Matrix;
 import android.graphics.PointF;
@@ -376,6 +377,41 @@ public class TouchEventDispatcherTest {
     // Keep the movement within tap slop so an erroneous tap on cancel would be emitted.
     assertTouchSequence(
         MotionEvent.ACTION_CANCEL, "touchcancel", 200, LynxTouchEvent.kPseudoStateActive);
+  }
+
+  @Test
+  public void testLongPressIsBlockedByTargetGestureButNotSiblingGesture() throws Exception {
+    FutureTask<Void> task = new FutureTask<>(() -> {
+      UIBody root = mOwner.getRootUI();
+      UIView target = addTouchTarget(root, 11, 20);
+      UIView sibling = addTouchTarget(root, 12, 140);
+      long downTime = SystemClock.uptimeMillis();
+      for (UIView gestureTarget : new UIView[] {target, sibling}) {
+        MotionEvent down =
+            MotionEvent.obtain(downTime, downTime, MotionEvent.ACTION_DOWN, 35, 45, 0);
+        try {
+          mDispatcher.onTouchEvent(down, null);
+          assertEquals(LynxTouchEvent.kPseudoStateActive, target.getPseudoStatus());
+          mDispatcher.onGestureRecognized(gestureTarget);
+          LynxEventReporter reporter = mock(LynxEventReporter.class);
+          mContext.getEventEmitter().registerEventReporter(reporter);
+          mDispatcher.fireLongpress(down);
+          if (gestureTarget == target) {
+            verifyNoInteractions(reporter);
+          } else {
+            ArgumentCaptor<LynxTouchEvent> captured = ArgumentCaptor.forClass(LynxTouchEvent.class);
+            verify(reporter).onLynxEvent(captured.capture());
+            assertTouchEvent(captured.getValue(), "longpress", target, 35, 45, 15, 15);
+          }
+          sendMotionEvent(downTime, 10, MotionEvent.ACTION_CANCEL, 35, 45);
+        } finally {
+          down.recycle();
+        }
+        downTime += 20;
+      }
+    }, null);
+    InstrumentationRegistry.getInstrumentation().runOnMainSync(task);
+    task.get();
   }
 
   private void assertTouchSequence(int terminalAction, String terminalEventName, int tapSlop,
