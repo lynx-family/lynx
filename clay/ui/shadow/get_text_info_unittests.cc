@@ -5,15 +5,19 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "base/include/string/string_utils.h"
+#include "clay/fml/paths.h"
 #include "clay/lynx_adaptor/clay_value.h"
 #include "clay/lynx_adaptor/native_module/lynx_text_info_module.h"
 #include "clay/lynx_adaptor/painting_context_clay.h"
 #include "clay/public/value.h"
 #include "clay/ui/component/view_context.h"
+#include "clay/ui/resource/font_collection.h"
 #include "clay/ui/shadow/shadow_node_owner.h"
 #include "clay/ui/shadow/text_render.h"
 #include "clay/ui/testing/ui_test.h"
@@ -47,6 +51,23 @@ TextInfoResult ReadTextInfoResult(std::unique_ptr<lynx::pub::Value> result) {
     text_info.content.emplace_back(line.str());
   });
   return text_info;
+}
+
+TextInfoResult InvokeGetTextInfo(lynx::LynxTextInfoModule& module,
+                                 const char* text, clay::Value params) {
+  clay::Value::Array args;
+  args.emplace_back(text);
+  args.emplace_back(std::move(params));
+  lynx::runtime::CallbackMap callbacks;
+  auto invocation = module.InvokeMethod(
+      "getTextInfo",
+      std::make_unique<lynx::ClayValue>(clay::Value(std::move(args))), 2,
+      callbacks);
+  if (!invocation.has_value()) {
+    ADD_FAILURE() << invocation.error();
+    return {};
+  }
+  return ReadTextInfoResult(std::move(invocation.value()));
 }
 
 clay::Value::Map CreateTextInfoParams(const char* font_size,
@@ -106,22 +127,11 @@ TEST_F_UI(GetTextInfoEntryPointTest, PaintingContextIgnoresParamsPixelRatio) {
 
 TEST_F_UI(GetTextInfoEntryPointTest, NativeModuleCoversPublicApi) {
   lynx::LynxTextInfoModule module(view_context_->unique_id());
-  lynx::runtime::CallbackMap callbacks;
   SetDevicePixelRatio(2.5);
   auto get_text_info = [&](double params_pixel_ratio) {
-    clay::Value::Array args;
-    args.emplace_back(kLongText);
-    args.emplace_back(
+    return InvokeGetTextInfo(
+        module, kLongText,
         clay::Value(CreateTextInfoParams(nullptr, params_pixel_ratio)));
-    auto invocation = module.InvokeMethod(
-        "getTextInfo",
-        std::make_unique<lynx::ClayValue>(clay::Value(std::move(args))), 2,
-        callbacks);
-    if (!invocation.has_value()) {
-      ADD_FAILURE() << invocation.error();
-      return TextInfoResult{};
-    }
-    return ReadTextInfoResult(std::move(invocation.value()));
   };
 
   const auto baseline = get_text_info(1.0);
@@ -131,6 +141,65 @@ TEST_F_UI(GetTextInfoEntryPointTest, NativeModuleCoversPublicApi) {
   EXPECT_GT(baseline.content.size(), 1u);
   EXPECT_DOUBLE_EQ(baseline.width, misleading_params.width);
   EXPECT_EQ(baseline.content, misleading_params.content);
+}
+
+TEST_F_UI(GetTextInfoEntryPointTest, RespectsFontFamily) {
+  // Both fixture fonts contain these glyphs with different advances.
+  constexpr char kText[] = "abc";
+  constexpr int kFontSize = 32;
+  constexpr char kRoboto[] = "GetTextInfoRoboto";
+  constexpr char kVariable[] = "GetTextInfoVariable";
+  SetDevicePixelRatio(1.0);
+
+  auto [found, directory] = fml::paths::GetExecutableDirectoryPath();
+  ASSERT_TRUE(found);
+  if (lynx::base::EndsWith(directory, "/exe.unstripped")) {
+    directory = fml::paths::GetDirectoryName(directory);
+  }
+  const auto font_dir = fml::paths::JoinPaths(
+      {directory, "gen/lynx/clay/third_party/txt/assets"});
+  auto fonts = FontCollection::Instance();
+  auto load_font = [&](const char* family, const char* file) {
+    auto path = fml::paths::JoinPaths({font_dir, file});
+    fonts->PreLoadFontOnMem(ui_task_runner(), ui_task_runner(), nullptr,
+                            nullptr, family, {path}, true);
+    return fonts->HasFontResource(family) &&
+           fonts->asset_font_manager()->font_provider().MatchFamily(family);
+  };
+  ASSERT_TRUE(load_font(kRoboto, "Roboto-Bold.ttf"));
+  ASSERT_TRUE(load_font(kVariable, "Variable.ttf"));
+
+  lynx::tasm::PaintingContextClay painting_context(view_context_.get());
+  lynx::LynxTextInfoModule module(view_context_->unique_id());
+  const auto font_size = std::to_string(kFontSize) + "px";
+  auto measure = [&](const char* family) {
+    SCOPED_TRACE(family ? family : "<omitted>");
+    auto params = CreateTextInfoParams(font_size.c_str(), 1.0);
+    if (family) {
+      params.emplace("fontFamily", clay::Value(family));
+    }
+    clay::Value info(std::move(params));
+    const auto painting = ReadTextInfoResult(
+        painting_context.GetTextInfo(kText, lynx::ClayValueWrapper(info)));
+    const auto native = InvokeGetTextInfo(module, kText, std::move(info));
+    EXPECT_DOUBLE_EQ(painting.width, native.width);
+    EXPECT_GT(painting.width, 0);
+    return painting.width;
+  };
+
+  EXPECT_DOUBLE_EQ(measure(nullptr), measure(""));
+  auto check_family = [&](const char* family) {
+    TextStyle style;
+    style.font_size = kFontSize;
+    style.font_family = family;
+    float expected = 0;
+    TextRender::MeasureText(kText, false, std::nullopt, std::nullopt, style,
+                            &expected, nullptr, nullptr);
+    const double width = measure(family);
+    EXPECT_NEAR(width, expected, 0.001) << family;
+    return width;
+  };
+  EXPECT_NE(check_family(kRoboto), check_family(kVariable));
 }
 
 TEST_F_UI(GetTextInfoEntryPointTest,
