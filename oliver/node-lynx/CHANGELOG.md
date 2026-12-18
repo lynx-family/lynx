@@ -1,5 +1,8 @@
 # CHANGELOG
 
+## 0.1.6
+1. [BugFix] Fix a crash on macOS when loading TASM in the same process.
+
 ## 0.1.5
 1. [BugFix] Restrict DebugRouter OpenCard to public `http://` and `https://` URLs by default, re-checking resolved addresses and every redirect. Pass `--allow-any-open-card-source` or `allowAnySource: true` to also load local files and loopback or private hosts.
 
