@@ -297,6 +297,8 @@ UINewImage::UINewImage(LynxContext* context, int sign, const std::string& tag)
     if (config) {
       enable_image_load_callback_ = config->GetEnableImageLoadCallback();
       enable_redirect_url_ = config->GetEnableRedirectUrl();
+      default_downsampling_ = config->GetEnableDownsampling();
+      downsampling_ = default_downsampling_;
     }
   }
 }
@@ -852,7 +854,12 @@ void UINewImage::UpdateCapInsetScale(const lepus::Value& value) {
 }
 
 void UINewImage::UpdateDownsampling(const lepus::Value& value) {
-  downsampling_ = value.Bool();
+  const bool downsampling =
+      value.IsEmpty() ? default_downsampling_ : value.Bool();
+  if (downsampling_ != downsampling) {
+    downsampling_ = downsampling;
+    dirty_flags_ |= image::kFlagSrcChanged;
+  }
 }
 
 void UINewImage::UpdateDeferSrcInvalidation(const lepus::Value& value) {

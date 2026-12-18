@@ -16,10 +16,13 @@ class LynxImageConfig {
   bool GetEnableImageLoadCallback();
   void SetEnableRedirectUrl(bool enable);
   bool GetEnableRedirectUrl();
+  void SetEnableDownsampling(bool enable);
+  bool GetEnableDownsampling() const;
 
  private:
   bool enable_image_load_callback_{false};
   bool enable_redirect_url_{false};
+  bool enable_downsampling_{false};
 };
 
 }  // namespace harmony
