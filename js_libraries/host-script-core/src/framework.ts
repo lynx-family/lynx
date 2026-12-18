@@ -42,7 +42,12 @@ import type {
 const MAX_VIEW_LIFECYCLE = 256;
 const MAX_DESTROYED_VIEWS = 1024;
 
-interface FrameworkHandlerEntry {
+interface HandlerLink {
+  next?: FrameworkHandlerEntry;
+}
+
+interface FrameworkHandlerEntry extends HandlerLink {
+  priority: number;
   id: number;
   toolId: number;
   kind: number;
@@ -59,7 +64,7 @@ interface ToolRecord {
   toolId: number;
   staged: boolean;
   alive: boolean;
-  handlersByKind: FrameworkHandlerEntry[][];
+  handlersByKind: HandlerLink[];
   stagedTasks: (() => void)[];
   timers: Map<number, ToolTimerRecord>;
   watchedViews: Set<string>;
@@ -70,6 +75,7 @@ interface PendingCallbackState {
   mode: 'callback';
   toolId: number;
   handlerId: number;
+  cursor: FrameworkHandlerEntry;
   lastHandlerId: number;
   event: Record<string, unknown>;
   mergedPatch: Record<string, unknown>;
@@ -405,7 +411,7 @@ export function bootstrapFramework(
       activeTool &&
         activeTool.alive &&
         !activeTool.staged &&
-        activeTool.handlersByKind[kind].length > 0
+        activeTool.handlersByKind[kind].next
     );
     if (activeKinds[kind] !== desired) {
       activeKinds[kind] = desired;
@@ -450,18 +456,28 @@ export function bootstrapFramework(
     return ids;
   };
 
-  const isHandlerRegistered = (toolId: number, handlerId: number): boolean => {
-    const tool = tools.get(toolId);
-    if (!tool || !tool.alive || tool.staged || toolId !== activeToolId) {
-      return false;
-    }
-    for (let k = 0; k < tool.handlersByKind.length; k++) {
-      const list = tool.handlersByKind[k];
-      for (let i = 0; i < list.length; i++) {
-        if (list[i].id === handlerId && list[i].active) return true;
+  const findHandlerLink = (
+    tool: ToolRecord,
+    id: number
+  ): HandlerLink | undefined => {
+    for (const head of tool.handlersByKind) {
+      let link = head;
+      while (link.next) {
+        if (link.next.id === id) return link;
+        link = link.next;
       }
     }
-    return false;
+    return undefined;
+  };
+
+  const isHandlerRegistered = (toolId: number, handlerId: number): boolean => {
+    const tool = tools.get(toolId);
+    return !!(
+      tool?.alive &&
+      !tool.staged &&
+      toolId === activeToolId &&
+      findHandlerLink(tool, handlerId)
+    );
   };
 
   const toProceed = (
@@ -581,19 +597,16 @@ export function bootstrapFramework(
     mergedPatch: Record<string, unknown>,
     viewId: string,
     viewUrl: string,
-    afterHandlerId: number,
-    lastHandlerId: number
+    resume?: PendingCallbackState
   ): DispatchOutcome | undefined => {
     if (!active) return undefined;
     const tool = tools.get(activeToolId);
     if (!tool || !tool.alive || tool.staged) return undefined;
-    const list = tool.handlersByKind[kind];
-    if (!list || list.length === 0) return toProceed(mergedPatch);
-    const snapshotList = intrinsics.ArraySlice(list);
-    const windowEnd =
-      lastHandlerId === 0
-        ? snapshotList[snapshotList.length - 1].id
-        : lastHandlerId;
+    const start = resume?.cursor ?? tool.handlersByKind[kind];
+    if (!start) return toProceed(mergedPatch);
+    // A higher registration ID can precede an older node. Ignore new entries
+    // without stopping the walk, including when resuming after a Promise.
+    const windowEnd = resume?.lastHandlerId ?? nextHandlerId - 1;
     const target = (hasRequest(kind) ? event.request : event) as Record<
       string,
       unknown
@@ -601,13 +614,11 @@ export function bootstrapFramework(
     const origSource =
       kind === InterceptKind.ViewLoadTemplate ? target.source : undefined;
 
-    for (let i = 0; i < snapshotList.length; i++) {
-      const entry = snapshotList[i];
+    for (let entry = start.next; entry; entry = entry.next) {
       if (!active || !tool.alive || tool.toolId !== activeToolId) {
         return undefined;
       }
-      if (entry.id > windowEnd) break;
-      if (!entry.active || entry.id <= afterHandlerId) continue;
+      if (!entry.active || entry.id > windowEnd) continue;
 
       const reply = invokeTool(tool.toolId, ToolOp.InterceptorCall, {
         handlerId: entry.id,
@@ -643,6 +654,7 @@ export function bootstrapFramework(
           mode: 'callback',
           toolId: tool.toolId,
           handlerId: entry.id,
+          cursor: entry,
           lastHandlerId: windowEnd,
           event,
           mergedPatch,
@@ -681,13 +693,11 @@ export function bootstrapFramework(
     if (!active || !tool.alive || tool.staged || tool.toolId !== activeToolId) {
       return;
     }
-    const list = tool.handlersByKind[InterceptKind.ViewCreated];
-    if (list.length === 0) return;
-    const snapshot = intrinsics.ArraySlice(list);
-    for (let i = 0; i < snapshot.length; i++) {
+    const head = tool.handlersByKind[InterceptKind.ViewCreated];
+    const windowEnd = nextHandlerId - 1;
+    for (let entry = head.next; entry; entry = entry.next) {
       if (!active || !tool.alive || tool.toolId !== activeToolId) return;
-      const entry = snapshot[i];
-      if (!entry.active) continue;
+      if (!entry.active || entry.id > windowEnd) continue;
       if (!bridge.query(BridgeQuery.ViewAvailable, { viewId })) return;
       const reply = invokeTool(tool.toolId, ToolOp.InterceptorViewCreated, {
         handlerId: entry.id,
@@ -702,19 +712,12 @@ export function bootstrapFramework(
     }
   };
 
-  const removeHandlerEntry = (
-    tool: ToolRecord,
-    entry: FrameworkHandlerEntry
-  ): void => {
-    if (!entry.active) return;
+  const removeHandlerEntry = (tool: ToolRecord, link: HandlerLink): void => {
+    const entry = link.next;
+    if (!entry) return;
+    // An in-flight dispatch can still be positioned on the removed entry.
+    link.next = entry.next;
     entry.active = false;
-    const list = tool.handlersByKind[entry.kind];
-    for (let i = 0; i < list.length; i++) {
-      if (list[i].id === entry.id) {
-        list.splice(i, 1);
-        break;
-      }
-    }
     if (entry.tokenId !== 0) {
       bridge.dispatch(BridgeOp.InterceptorRevokeToken, {
         tokenId: entry.tokenId,
@@ -748,12 +751,8 @@ export function bootstrapFramework(
     tool.timers.clear();
 
     // Remove all handlers, revoke tokens, and cancel pending interceptors.
-    for (let k = 0; k < tool.handlersByKind.length; k++) {
-      const list = intrinsics.ArraySlice(tool.handlersByKind[k]);
-      for (let i = 0; i < list.length; i++) {
-        removeHandlerEntry(tool, list[i]);
-      }
-      tool.handlersByKind[k].length = 0;
+    for (const head of tool.handlersByKind) {
+      while (head.next) removeHandlerEntry(tool, head);
     }
 
     // Drop any pending records belonging to this Tool.
@@ -781,9 +780,9 @@ export function bootstrapFramework(
   };
 
   const makeToolRecord = (toolId: number): ToolRecord => {
-    const handlersByKind: FrameworkHandlerEntry[][] = [];
+    const handlersByKind: HandlerLink[] = [];
     for (let i = 0; i < InterceptKindNames.length; i++) {
-      handlersByKind.push([]);
+      handlersByKind.push({});
     }
     return {
       toolId,
@@ -818,7 +817,7 @@ export function bootstrapFramework(
     }
     dispatching = true;
     try {
-      return dispatchChain(kind, event, {}, viewId, viewUrl, 0, 0);
+      return dispatchChain(kind, event, {}, viewId, viewUrl);
     } finally {
       dispatching = false;
     }
@@ -1171,12 +1170,18 @@ export function bootstrapFramework(
       }
       const entry: FrameworkHandlerEntry = {
         id: nextHandlerId++,
+        priority: typeof payload.priority === 'number' ? payload.priority : 0,
         toolId,
         kind,
         active: true,
         tokenId: 0,
       };
-      tool.handlersByKind[kind].push(entry);
+      // Insert after existing peers so equal priorities keep registration order.
+      let link = tool.handlersByKind[kind];
+      while (link.next && link.next.priority <= entry.priority)
+        link = link.next;
+      entry.next = link.next;
+      link.next = entry;
       if (!tool.staged && toolId === activeToolId) {
         syncKindActive(kind);
       }
@@ -1185,15 +1190,8 @@ export function bootstrapFramework(
     if (method === FrameworkMethod.InterceptorDispose) {
       const handlerId =
         typeof payload.handlerId === 'number' ? payload.handlerId : 0;
-      for (let k = 0; k < tool.handlersByKind.length; k++) {
-        const list = tool.handlersByKind[k];
-        for (let i = 0; i < list.length; i++) {
-          if (list[i].id === handlerId) {
-            removeHandlerEntry(tool, list[i]);
-            return undefined;
-          }
-        }
-      }
+      const link = findHandlerLink(tool, handlerId);
+      if (link) removeHandlerEntry(tool, link);
       return undefined;
     }
     if (method === FrameworkMethod.InterceptorSettlePromise) {
@@ -1215,19 +1213,12 @@ export function bootstrapFramework(
           });
           return undefined;
         }
-        const dummyEntry: FrameworkHandlerEntry = {
-          id: state.handlerId,
-          toolId,
-          kind: InterceptKind.JsbCallback,
-          active: true,
-          tokenId: 0,
-        };
         const evaluated = evaluateDecision(
           value,
           InterceptKind.JsbCallback,
           state.event,
           state.mergedPatch,
-          dummyEntry,
+          state.cursor,
           state.event
         );
         if (evaluated.type === 'next') {
@@ -1257,8 +1248,7 @@ export function bootstrapFramework(
               state.mergedPatch,
               state.viewId,
               state.viewUrl,
-              state.handlerId,
-              state.lastHandlerId
+              state
             );
           } finally {
             dispatching = false;

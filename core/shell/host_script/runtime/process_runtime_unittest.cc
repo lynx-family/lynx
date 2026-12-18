@@ -1085,6 +1085,9 @@ TEST_F(ProcessRuntimeTest, ViewCreatedDoesNotReplayAndIsolatesHandlerErrors) {
     interceptor.on('view.created', (v) => {
       seen.push('h2:' + v.viewId);
     });
+    interceptor.on('view.created', (v, secondArg) => {
+      seen.push('h0:' + v.viewId + ':' + typeof secondArg);
+    }, {priority: 'high'});
   )")
                   .success);
   OnRunner(runners_.bts, [] {});
@@ -1092,7 +1095,8 @@ TEST_F(ProcessRuntimeTest, ViewCreatedDoesNotReplayAndIsolatesHandlerErrors) {
 
   RegisterView(302, "https://example.com/new");
   OnRunner(runners_.bts, [] {});
-  EXPECT_EQ(Value(Domain::kBTS, "seen"), "[\"h1:302:undefined\",\"h2:302\"]");
+  EXPECT_EQ(Value(Domain::kBTS, "seen"),
+            R"(["h0:302:undefined","h1:302:undefined","h2:302"])");
 }
 
 TEST_F(ProcessRuntimeTest, ReadyCallbackRunsAfterCommitToolActivatesBootstrap) {
