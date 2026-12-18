@@ -22,7 +22,7 @@
     }                                                      \
   } while (0)
 @interface FenceTestBuffer : NSObject
-@property(nonatomic) MTLCommandBufferStatus status;
+@property(atomic) MTLCommandBufferStatus status;
 @property(nonatomic) NSUInteger waits;
 @end
 @implementation FenceTestBuffer
@@ -40,6 +40,7 @@ static unsigned handle_destructions;
 }
 @end
 @interface FenceTestEvent : NSObject
+@property(nonatomic) uint64_t signaledValue;
 @end
 @implementation FenceTestEvent
 - (MTLSharedEventHandle*)newSharedEventHandle {
@@ -49,6 +50,35 @@ static unsigned handle_destructions;
 static ClayFenceSyncRef Ref(clay::FenceSync* fence) {
   return reinterpret_cast<ClayFenceSyncRef>(fence);
 }
+static void LateSignalFailure() {
+  id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+  id<MTLSharedEvent> event = [device newSharedEvent];
+  FENCE_CHECK(event);
+  for (auto terminal : {MTLCommandBufferStatusError, MTLCommandBufferStatusCompleted}) {
+    id<MTLCommandQueue> queue = [device newCommandQueue];
+    auto* signal = [FenceTestBuffer new];
+    signal.status = MTLCommandBufferStatusCommitted;
+    void* producer = (__bridge void*)queue;
+    {
+      clay::MTLSharedEventFenceSync fence((id<MTLCommandBuffer>)signal, event, 1);
+      fence.MarkReverse();
+      FENCE_CHECK(!fence.CanDiscardAfterFailure());
+      fence.ObserveMetalSignal(producer);
+      FENCE_CHECK(!clay::FenceSync::IsMetalQueueLost(producer));
+      signal.status = terminal;
+      FENCE_CHECK(fence.CanDiscardAfterFailure());
+    }
+    for (int i = 0; i < 200 && !clay::FenceSync::IsMetalQueueLost(producer); ++i) {
+      usleep(5000);
+    }
+    FENCE_CHECK(clay::FenceSync::IsMetalQueueLost(producer));
+    id<MTLCommandQueue> replacement = [device newCommandQueue];
+    FENCE_CHECK(replacement && !clay::FenceSync::IsMetalQueueLost((__bridge void*)replacement));
+    FENCE_CHECK(!signal.waits && event.signaledValue == 0);
+  }
+  std::puts("PASS late Metal error and missing signal isolate only the affected queue");
+}
+
 static void StatusAndOwnership() {
   for (bool shared : {false, true}) {
     for (NSUInteger status = MTLCommandBufferStatusNotEnqueued;
@@ -93,6 +123,39 @@ static void StatusAndOwnership() {
   FENCE_CHECK(!weak_handle && handle_destructions == 1);
   std::puts("PASS Metal invalid/uncommitted/error status and owned-handle release");
 }
+static void ForwardCompletionAndExport() {
+  FenceTestBuffer* buffer = [FenceTestBuffer new];
+  FenceTestEvent* event = [FenceTestEvent new];
+  clay::MTLSharedEventFenceSync fence((id<MTLCommandBuffer>)buffer, (id<MTLSharedEvent>)event, 7);
+  auto ref = Ref(&fence);
+  ClayFenceSyncExportInfo packet{sizeof(packet)};
+  auto exportEvent = [&] {
+    FENCE_CHECK(ClayFenceSyncExport(ref, kClayFenceSyncExportMetalSharedEvent, &packet) ==
+                kClayFenceSyncSuccess);
+    FENCE_CHECK(packet.metal_shared_event_handle && packet.metal_event_value == 7);
+    packet.release_metal_shared_event_handle(packet.metal_shared_event_handle);
+  };
+
+  // Reaching the target early cannot complete the producer command buffer.
+  event.signaledValue = 7;
+  buffer.status = MTLCommandBufferStatusScheduled;
+  exportEvent();
+  FENCE_CHECK(testFencePoll(ref) == kClayFenceSyncPending && !buffer.waits);
+  buffer.status = MTLCommandBufferStatusError;
+  FENCE_CHECK(testFencePoll(ref) == kClayFenceSyncFailed);
+  FENCE_CHECK(ClayFenceSyncExport(ref, kClayFenceSyncExportMetalSharedEvent, &packet) ==
+              kClayFenceSyncFailed);
+  FENCE_CHECK(!packet.metal_shared_event_handle && !packet.release_metal_shared_event_handle);
+
+  // Only imported release fences require a separate event-value check.
+  buffer.status = MTLCommandBufferStatusCompleted;
+  event.signaledValue = 0;
+  FENCE_CHECK(testFencePoll(ref) == kClayFenceSyncSignaled);
+  FENCE_CHECK(ClayFenceSyncClientWait(ref) && !buffer.waits);
+  exportEvent();
+  std::puts("PASS Metal forward completion follows command buffer status across export");
+}
+
 static void CrossQueue(bool exported) {
   id<MTLDevice> device = MTLCreateSystemDefaultDevice();
   FENCE_CHECK(device);
@@ -109,7 +172,21 @@ static void CrossQueue(bool exported) {
   [fill endEncoding];
   [writes encodeSignalEvent:event value:7];
   [writes commit];
-  auto* fence = new clay::MTLSharedEventFenceSync(writes, event, 7);
+  ClayFenceSyncImportInfo input{sizeof(input), kClayFenceSyncImportMetalSharedEvent};
+  input.metal_shared_event = (__bridge void*)event;
+  input.metal_event_value = 7;
+  ClayFenceSyncRef imported_fence = nullptr;
+  FENCE_CHECK(ClayFenceSyncImport(&input, &imported_fence) == kClayFenceSyncSuccess);
+  FENCE_CHECK(testFencePoll(imported_fence) == kClayFenceSyncPending);
+  ClayDestroyFenceSync(imported_fence);
+  id<MTLCommandBuffer> uncommitted = [consumer commandBuffer];
+  input.metal_command_buffer = (__bridge void*)uncommitted;
+  FENCE_CHECK(ClayFenceSyncImport(&input, &imported_fence) == kClayFenceSyncFailed);
+  input.metal_command_buffer = exported ? (__bridge void*)writes : nullptr;
+  FENCE_CHECK(ClayFenceSyncImport(&input, &imported_fence) == kClayFenceSyncSuccess);
+  auto* fence = reinterpret_cast<clay::FenceSync*>(imported_fence);
+  FENCE_CHECK(fence->IsOrderedOnMetalQueue((__bridge void*)producer) == exported);
+  FENCE_CHECK(!fence->IsOrderedOnMetalQueue((__bridge void*)consumer));
   FENCE_CHECK(testFencePoll(Ref(fence)) == kClayFenceSyncPending);
   id<MTLCommandBuffer> reads = [consumer commandBuffer];
   FENCE_CHECK(!testFenceMetalWait(
@@ -191,11 +268,54 @@ static void ConcurrentClientWait(bool shared) {
               shared ? "shared event" : "completion buffer");
 }
 
+static void TestEnqueuedWait() {
+  id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+  id<MTLCommandQueue> queue = [device newCommandQueue];
+  id<MTLCommandBuffer> earlier = [queue commandBuffer];
+  [earlier enqueue];
+  id<MTLSharedEvent> event = [device newSharedEvent];
+  id<MTLCommandBuffer> signal = [queue commandBuffer];
+  [signal encodeSignalEvent:event value:1];
+  [signal commit];
+  clay::MTLSharedEventFenceSync forward(signal, event, 1);
+  FENCE_CHECK(!testFenceMetalWait(Ref(&forward), (__bridge void*)earlier));
+  id<MTLCommandQueue> other = [device newCommandQueue];
+  id<MTLCommandBuffer> cross_queue = [other commandBuffer];
+  [cross_queue enqueue];
+  id<MTLCommandBuffer> last = nil;
+  for (bool supply_buffer : {true, false}) {
+    ClayFenceSyncImportInfo info{sizeof(info), kClayFenceSyncImportMetalSharedEvent};
+    info.metal_shared_event = (__bridge void*)event;
+    info.metal_event_value = 1;
+    if (supply_buffer) info.metal_command_buffer = (__bridge void*)signal;
+    ClayFenceSyncRef fence = nullptr;
+    FENCE_CHECK(ClayFenceSyncImport(&info, &fence) == kClayFenceSyncSuccess);
+    FENCE_CHECK(testFencePoll(fence) == kClayFenceSyncPending);
+    FENCE_CHECK(!testFenceMetalWait(fence, (__bridge void*)earlier));
+    FENCE_CHECK(testFenceMetalWait(fence, (__bridge void*)cross_queue) == supply_buffer);
+    last = [queue commandBuffer];
+    FENCE_CHECK(testFenceMetalWait(fence, (__bridge void*)last));
+    [last commit];
+    ClayDestroyFenceSync(fence);
+  }
+  [cross_queue commit];
+  [earlier commit];
+  [last waitUntilCompleted];
+  [cross_queue waitUntilCompleted];
+  FENCE_CHECK(last.status == MTLCommandBufferStatusCompleted);
+  FENCE_CHECK(cross_queue.status == MTLCommandBufferStatusCompleted);
+  FENCE_CHECK(signal.status == MTLCommandBufferStatusCompleted && event.signaledValue >= 1);
+  std::puts("PASS Metal rejects earlier waits with and without signal buffer");
+}
+
 int main() {
   alarm(30);
   @autoreleasepool {
     FENCE_CHECK(testFencePublicContract());
+    TestEnqueuedWait();
     StatusAndOwnership();
+    ForwardCompletionAndExport();
+    LateSignalFailure();
     CrossQueue(false);
     CrossQueue(true);
     ConcurrentClientWait(false);

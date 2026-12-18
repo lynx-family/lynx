@@ -83,6 +83,15 @@ void SharedImageBacking::SetFenceSync(std::unique_ptr<FenceSync> fence_sync) {
   fence_sync_ = std::move(fence_sync);
 }
 
+bool SharedImageBacking::CanDiscardAfterFailure() const {
+  return fence_sync_ && fence_sync_->IsReverse() &&
+         fence_sync_->CanDiscardAfterFailure();
+}
+
+bool SharedImageBacking::HasReverseFence() const {
+  return fence_sync_ && fence_sync_->IsReverse();
+}
+
 std::unique_ptr<FenceSync> SharedImageBacking::GetFenceSync() {
   return std::move(fence_sync_);
 }

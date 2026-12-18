@@ -38,6 +38,8 @@ struct GLFBOInfo {
   // plane available for direct rendering.
   bool has_depth_stencil_attachment = false;
   ClayColorSpace color_space = kClayColorSpaceSRGB;
+  // A negative ID with a pending fence can be retried next frame.
+  bool pending_release_fence = false;
 };
 
 // Information passed during presentation of a frame.
