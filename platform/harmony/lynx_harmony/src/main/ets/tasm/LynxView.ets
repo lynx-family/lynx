@@ -74,6 +74,8 @@ export enum EmbeddedMode {
   LAYOUT_IN_ELEMENT = 1 << 2,
   FRAGMENT_LAYER_RENDER = 1 << 3,
   USE_TEXT_SERVICE = 1 << 4,
+  // Enable image URL redirection by default in Fragment Layer Render.
+  ENABLE_IMAGE_REDIRECTION = 1 << 5,
   EMBEDDED_MODE_ALL = EMBEDDED_MODE_BASE | ENGINE_POOL | LAYOUT_IN_ELEMENT,
 }
 

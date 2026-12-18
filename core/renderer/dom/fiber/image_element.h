@@ -44,6 +44,8 @@ class ImageElement : public Element {
   int32_t GetBuiltInNodeInfo() const override;
 
  protected:
+  // TODO: Preserve explicit skip-redirection overrides when
+  // cloning images and use the destination page's default otherwise.
   ImageElement(const ImageElement& element, bool clone_resolved_props)
       : Element(element, clone_resolved_props),
         has_auto_size_(element.has_auto_size_) {}

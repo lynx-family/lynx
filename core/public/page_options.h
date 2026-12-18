@@ -59,6 +59,9 @@ enum EmbeddedMode {
    */
   USE_TEXT_SERVICE = 1 << 4,
 
+  // Let FLR images resolve URLs by default. An explicit skip-redirection wins.
+  ENABLE_IMAGE_REDIRECTION = 1 << 5,
+
   /**
    * Combination of all optimization options
    *
@@ -119,6 +122,11 @@ struct PageOptions {
 
   bool IsFragmentLayerRender() const {
     return (embedded_mode_ & EmbeddedMode::FRAGMENT_LAYER_RENDER) > 0;
+  }
+
+  bool ShouldSkipImageRedirectionByDefault() const {
+    return IsFragmentLayerRender() &&
+           !(embedded_mode_ & EmbeddedMode::ENABLE_IMAGE_REDIRECTION);
   }
 
   void SetHasLogicExecutor(bool enable) { has_logic_executor_ = enable; }

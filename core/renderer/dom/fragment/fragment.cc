@@ -908,6 +908,8 @@ fml::RefPtr<PaintImage> Fragment::GetOrCreateBackgroundImage(
     return nullptr;
   }
 
+  // TODO: Apply the page's redirection default to background
+  // images and honor the host element's explicit skip-redirection override.
   ImagePaintInfo paint_info;
   paint_info.is_background = true;
   auto image = native_context->CreateImage(id(), url, paint_info, image_width,
