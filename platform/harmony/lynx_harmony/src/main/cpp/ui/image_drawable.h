@@ -13,7 +13,6 @@
 #include <vector>
 
 #include "base/include/thread/timed_task.h"
-#include "platform/harmony/lynx_harmony/src/main/cpp/ui/base/lynx_image_helper.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/ui_base.h"
 
 namespace lynx {
@@ -40,12 +39,10 @@ class ImageDrawable {
   void UpdateBounds(float left, float top, float width, float height,
                     float padding_left, float padding_top, float padding_right,
                     float padding_bottom, float scale_density);
-  void UpdateDrawCurrent(std::unique_ptr<LynxBaseImage> pixelmap);
   void UpdateDrawCurrent(std::shared_ptr<ImageData> image_data,
                          bool prepare_draw_resources = false);
   void UpdateDrawMatrix();
   void UpdateMode(ImageMode mode);
-  void UpdateImageRendering(starlight::ImageRenderingType);
   void UpdateTintColor(uint32_t tint_color);
   void ClearTintColor();
   void UpdateBlurRadius(float radius) { blur_radius_ = radius; }
@@ -53,11 +50,10 @@ class ImageDrawable {
   void Render(OH_Drawing_Canvas* canvas);
   void DrawPixelMap(OH_Drawing_Canvas* canvas,
                     OH_Drawing_PixelMap* draw_bitmap);
-  bool HasContent() { return pixel_maps_ != nullptr || image_data_ != nullptr; }
+  bool HasContent() { return image_data_ != nullptr; }
   uint32_t GetImageWidth() const { return image_width_; }
   uint32_t GetImageHeight() const { return image_height_; }
   bool IsAnimate();
-  bool IsAnimateRunning() { return is_running_; };
   void StartAnimation();
   void StopAnimation();
   void PauseAnimation();
@@ -73,7 +69,6 @@ class ImageDrawable {
 
  private:
   void UpdateBlurFilter();
-  std::unique_ptr<LynxBaseImage> pixel_maps_{nullptr};
   std::shared_ptr<ImageData> image_data_{nullptr};
   std::unique_ptr<base::TimedTaskManager> timer_task_manager_{nullptr};
   ImageMode mode_{ImageMode::kScaleToFill};

@@ -24,9 +24,7 @@ class UINewImage : public UIBase,
                    public ImageLoadListener,
                    public AnimationListener {
  public:
-  static UIBase* Make(LynxContext* context, int sign, const std::string& tag) {
-    return new UINewImage(context, sign, tag);
-  }
+  static UIBase* Make(LynxContext* context, int sign, const std::string& tag);
 
   void OnPropUpdate(const std::string& name,
                     const lepus::Value& value) override;

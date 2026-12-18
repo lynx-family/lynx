@@ -25,7 +25,6 @@ namespace harmony {
 
 class LynxImageHelper {
  public:
-  using PixelmapDeleter = void (*)(OH_PixelmapNative*);
   struct ImageResponse {
     std::unique_ptr<LynxBaseImage> data{nullptr};
     uint32_t frame_count{0};
@@ -34,7 +33,6 @@ class LynxImageHelper {
   };
 
   struct CallbackContext {
-    napi_env env = nullptr;
     std::string url;
     bool is_base64{false};
     ImageResponse response{};
@@ -63,9 +61,6 @@ class LynxImageHelper {
   static void DecodeImageFromImageSource(
       OH_ImageSourceNative* image_source, ImageResponse& response,
       const LynxImageEffectProcessor& params);
-  static void ReleasePixelmap(OH_PixelmapNative* pixel_map) {
-    OH_PixelmapNative_Release(pixel_map);
-  }
 };
 
 }  // namespace harmony

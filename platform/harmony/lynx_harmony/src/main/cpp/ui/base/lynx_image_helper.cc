@@ -32,7 +32,6 @@ void LynxImageHelper::DecodeImageAsync(
     LynxImageEffectProcessor params) {
   base::NapiHandleScope scope(env);
   auto context = new CallbackContext;
-  context->env = env;
   context->url = url;
   context->callback = std::move(callback);
   context->is_base64 = is_base64;

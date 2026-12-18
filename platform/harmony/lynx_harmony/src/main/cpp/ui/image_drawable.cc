@@ -80,31 +80,8 @@ void ImageDrawable::UpdateBounds(float left, float top, float width,
   UpdateDrawMatrix();
 }
 
-void ImageDrawable::UpdateDrawCurrent(std::unique_ptr<LynxBaseImage> pixelmap) {
-  image_data_.reset();
-  pixel_maps_ = std::move(pixelmap);
-  image_width_ = pixel_maps_->Width();
-  image_height_ = pixel_maps_->Height();
-  loop_duration_ = static_cast<uint64_t>(pixel_maps_->LoopDuration());
-  if (src_rect_) {
-    OH_Drawing_RectDestroy(src_rect_);
-    src_rect_ = nullptr;
-  }
-  src_rect_ = OH_Drawing_RectCreate(0, 0, image_width_, image_height_);
-  if (!sample_) {
-    sample_ = OH_Drawing_SamplingOptionsCreate(FILTER_MODE_LINEAR,
-                                               MIPMAP_MODE_LINEAR);
-  }
-  UpdateDrawMatrix();
-  auto ui_base = ui_base_.lock();
-  if (ui_base) {
-    ui_base->Invalidate();
-  }
-}
-
 void ImageDrawable::UpdateDrawCurrent(std::shared_ptr<ImageData> image_data,
                                       bool prepare_draw_resources) {
-  pixel_maps_.reset();
   loop_duration_ = 0;
   if (!image_data || !image_data->Pixelmap()) {
     image_data_.reset();
@@ -159,66 +136,16 @@ void ImageDrawable::UpdateMode(ImageDrawable::ImageMode mode) {
 }
 
 void ImageDrawable::Render(OH_Drawing_Canvas* canvas) {
-  if (image_data_) {
-    auto* pixel_map = GetCurrentPixelMap();
-    auto* draw_bitmap =
-        pixel_map ? OH_Drawing_PixelMapGetFromOhPixelMapNative(pixel_map)
-                  : nullptr;
-    DrawPixelMap(canvas, draw_bitmap);
-    if (draw_bitmap) {
-      OH_Drawing_PixelMapDissolve(draw_bitmap);
-    }
+  if (!image_data_) {
     return;
   }
-  if (!pixel_maps_) {
-    return;
-  }
-  if (!pixel_maps_->isAnimImage()) {
-    const auto draw_bitmap = pixel_maps_->FirstFrame()->DrawBitmap();
-    DrawPixelMap(canvas, draw_bitmap);
-  } else {
-    // For animation image
-    const auto actual_render_time_start_ms = base::CurrentTimeMilliseconds();
-    const auto animation_time_ms =
-        is_running_
-            ? actual_render_time_start_ms - start_time_ms_ +
-                  frame_scheduling_offset_ms_
-            : std::max(last_frame_anim_time_ms_, static_cast<uint64_t>(0));
-    auto frame_index_to_draw =
-        GetFrameIndexToRender(animation_time_ms, last_frame_anim_time_ms_);
-
-    if (frame_index_to_draw == kFrameIndexDone) {
-      frame_index_to_draw = pixel_maps_->FrameCount() - 1;
-      DispatchAnimationStop();
-      is_running_ = false;
-    } else if (frame_index_to_draw == 0) {
-      if (last_drawn_frame_index_ != kFrameIndexDone &&
-          last_drawn_frame_index_ != 0 &&
-          actual_render_time_start_ms >= expected_render_time_ms_) {
-        DispatchAnimationRepeat();
-      }
-    }
-    const auto draw_bitmap =
-        pixel_maps_->FramePixelMap(frame_index_to_draw)->DrawBitmap();
-    DrawPixelMap(canvas, draw_bitmap);
-    last_drawn_frame_index_ = frame_index_to_draw;
-
-    int64_t target_render_time_for_next_frame_ms = 0;
-    int64_t scheduled_render_time_for_next_frame_ms = 0;
-    const auto actual_render_time_end = base::CurrentTimeMilliseconds();
-    if (is_running_) {
-      target_render_time_for_next_frame_ms = GetTargetRenderTimeForNextFrameMS(
-          actual_render_time_end - start_time_ms_);
-      if (target_render_time_for_next_frame_ms != 0) {
-        scheduled_render_time_for_next_frame_ms =
-            target_render_time_for_next_frame_ms + kfFrameSchedulingDelay;
-        ScheduleNextFrame(scheduled_render_time_for_next_frame_ms);
-      } else {
-        DispatchAnimationStop();
-        is_running_ = false;
-      }
-    }
-    last_frame_anim_time_ms_ = animation_time_ms;
+  auto* pixel_map = GetCurrentPixelMap();
+  auto* draw_bitmap =
+      pixel_map ? OH_Drawing_PixelMapGetFromOhPixelMapNative(pixel_map)
+                : nullptr;
+  DrawPixelMap(canvas, draw_bitmap);
+  if (draw_bitmap) {
+    OH_Drawing_PixelMapDissolve(draw_bitmap);
   }
 }
 
@@ -298,8 +225,6 @@ void ImageDrawable::DestroyMatrix() {
   }
 }
 
-void ImageDrawable::UpdateImageRendering(starlight::ImageRenderingType) {}
-
 void ImageDrawable::ClearTintColor() {
   if (filter_) {
     OH_Drawing_FilterSetColorFilter(filter_, nullptr);
@@ -336,10 +261,7 @@ ImageDrawable::ImageDrawable(const std::weak_ptr<UIBase>& ui_base)
   timer_task_manager_ = std::make_unique<base::TimedTaskManager>();
 }
 
-void ImageDrawable::ResetContent() {
-  pixel_maps_ = nullptr;
-  image_data_.reset();
-}
+void ImageDrawable::ResetContent() { image_data_.reset(); }
 
 void ImageDrawable::UpdateLoopCount(int32_t loop_count) {
   loop_count_ = static_cast<int>(loop_count);
@@ -594,19 +516,10 @@ void ImageDrawable::DrawPixelMap(OH_Drawing_Canvas* canvas,
 bool ImageDrawable::IsAnimate() { return IsAnimImage(); }
 
 uint32_t ImageDrawable::FrameCount() const {
-  if (pixel_maps_) {
-    return pixel_maps_->FrameCount();
-  }
-  if (image_data_) {
-    return image_data_->FrameCount();
-  }
-  return 0;
+  return image_data_ ? image_data_->FrameCount() : 0;
 }
 
 int32_t ImageDrawable::FrameDuration(int32_t frame_number) const {
-  if (pixel_maps_) {
-    return pixel_maps_->FrameDuration(frame_number);
-  }
   int32_t duration = 0;
   if (!image_data_) {
     return duration;
@@ -620,10 +533,6 @@ int32_t ImageDrawable::FrameDuration(int32_t frame_number) const {
 }
 
 OH_PixelmapNative* ImageDrawable::FramePixelMap(int32_t frame_number) const {
-  if (pixel_maps_) {
-    auto* pixel_map = pixel_maps_->FramePixelMap(frame_number);
-    return pixel_map ? pixel_map->Bitmap() : nullptr;
-  }
   if (!image_data_) {
     return nullptr;
   }
