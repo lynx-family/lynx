@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "base/include/value/base_value.h"
+#include "base/include/vector.h"
 #include "core/renderer/css/css_style_sheet_manager.h"
 #include "core/renderer/dom/element_bundle.h"
 #include "core/renderer/template_themed.h"
@@ -245,6 +246,13 @@ class LynxTemplateBundle final {
 
   lepus::Value GetCustomSection(const std::string& key);
 
+  void AddCustomSectionStyleSheet(const std::string& key,
+                                  std::shared_ptr<SharedCSSFragment> fragment,
+                                  bool enable_css_inline_variables);
+
+  std::shared_ptr<SharedCSSFragment> GetCustomSectionStyleSheet(
+      const std::string& key, bool enable_css_inline_variables) const;
+
   void GreedyConstructElements();
 
   bool EnableFiberArch() const { return compile_options_.enable_fiber_arch_; }
@@ -281,6 +289,11 @@ class LynxTemplateBundle final {
   }
 
  private:
+  struct CustomSectionStyleSheetEntry {
+    std::shared_ptr<SharedCSSFragment> fragment;
+    bool enable_css_inline_variables{false};
+  };
+
   struct CopyableMutex {
     CopyableMutex() = default;
     CopyableMutex(const CopyableMutex&) {}
@@ -382,6 +395,10 @@ class LynxTemplateBundle final {
   ElementBundle element_bundle_;
 
   lepus::Value custom_sections_{};
+
+  // Bundle copies share decoded fragments. Each load creates its own handle.
+  base::InlineLinearFlatMap<std::string, CustomSectionStyleSheetEntry, 4>
+      custom_section_style_sheets_{};
 
   // timing
   uint64_t decode_start_timestamp_{0};

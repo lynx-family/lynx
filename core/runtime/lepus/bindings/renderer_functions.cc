@@ -919,15 +919,18 @@ RENDERER_FUNCTION_CC(LoadStyleSheet) {
     RETURN_UNDEFINED();
   }
 
-  auto page_config = bundle->GetPageConfig();
-
-  auto source_code = tasm->GetCustomSectionByKey(key, bundle_name);
-  if (!source_code.IsByteArray()) {
-    LOGI(
-        "LoadStyleSheet failed, the content of the specific key is not binary");
-    RETURN_UNDEFINED();
+  const auto& runtime_config = tasm->GetPageConfig();
+  const bool page_inline_variables =
+      runtime_config && runtime_config->GetEnableCSSInlineVariables();
+  // The fragment can be shared across views, but the handle caches JS objects
+  // for one runtime and identifies a single load when removing a stylesheet.
+  if (auto fragment =
+          bundle->GetCustomSectionStyleSheet(key, page_inline_variables)) {
+    RETURN(lepus::Value(
+        fml::MakeRefCounted<SharedCSSFragmentWrapper>(std::move(fragment))));
   }
 
+  auto page_config = bundle->GetPageConfig();
   // These fields are derived from page config at compile/decode time and are
   // not serialized into the template header. See
   // LynxBinaryConfigDecoder::UpdateCSSConfigs().
@@ -943,6 +946,13 @@ RENDERER_FUNCTION_CC(LoadStyleSheet) {
     bundle_options.enable_css_rule_ = page_config->GetEnableCSSRule();
   }
 
+  auto source_code = bundle->GetCustomSection(key);
+  if (!source_code.IsByteArray()) {
+    LOGI(
+        "LoadStyleSheet failed, the content of the specific key is not binary");
+    RETURN_UNDEFINED();
+  }
+
   auto byte_array = source_code.ByteArray();
 
   std::vector<uint8_t> data(byte_array->GetPtr(),
@@ -950,9 +960,9 @@ RENDERER_FUNCTION_CC(LoadStyleSheet) {
   auto input_stream =
       std::make_unique<lepus::ByteArrayInputStream>(std::move(data));
   RuntimeCSSReader reader(std::move(input_stream), bundle_options,
-                          tasm->GetPageConfig()->GetEnableCSSInlineVariables());
+                          page_inline_variables);
 
-  auto fragment = std::make_unique<SharedCSSFragment>();
+  auto fragment = std::make_shared<SharedCSSFragment>();
 
   if (reader.DecodeCSSFragment(fragment.get(), byte_array->GetLength())) {
     RETURN(lepus::Value(

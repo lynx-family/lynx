@@ -10,6 +10,7 @@
 #include "base/include/log/logging.h"
 #include "core/renderer/simple_styling/style_object.h"
 #include "core/renderer/utils/lynx_env.h"
+#include "core/runtime/lepus/bindings/style/runtime_css_reader.h"
 #include "core/shell/runtime/mts/mts_runtime.h"
 #include "core/template_bundle/template_codec/binary_decoder/binary_decoder_trace_event_def.h"
 #include "core/template_bundle/template_codec/binary_decoder/lynx_binary_base_css_reader.h"
@@ -339,6 +340,9 @@ bool LynxBinaryReader::DecodeCustomSectionsByRoute(
       case CustomSectionEncodingType::STRING:
       case CustomSectionEncodingType::CSS:
         ERROR_UNLESS(DecodeValue(&content, false));
+        if (encoding_type == CustomSectionEncodingType::CSS) {
+          PreDecodeCustomSectionStyleSheet(key, content);
+        }
         break;
       case CustomSectionEncodingType::JS_BYTECODE:
         ERROR_UNLESS(is_lepusng_binary_);
@@ -357,6 +361,37 @@ bool LynxBinaryReader::DecodeCustomSectionsByRoute(
     tb.AddCustomSection(key, content);
   }
   return true;
+}
+
+// Custom section stylesheets are encoded as standalone CSS fragments. Decode
+// them during template decoding so LoadStyleSheet can reuse the result
+// instead of decoding the bytes again at runtime.
+void LynxBinaryReader::PreDecodeCustomSectionStyleSheet(
+    const std::string& key, const lepus::Value& content) {
+  if (!ShouldPreDecodeCustomSectionStyleSheet() || skip_css_decode_ ||
+      !content.IsByteArray()) {
+    return;
+  }
+  auto byte_array = content.ByteArray();
+  if (!byte_array) {
+    return;
+  }
+  const size_t length = byte_array->GetLength();
+  if (length == 0) {
+    return;
+  }
+  auto input_stream = std::make_unique<lepus::ByteArrayInputStream>(
+      byte_array->GetPtr(), length);
+  RuntimeCSSReader reader(std::move(input_stream), compile_options_,
+                          enable_css_inline_variables_,
+                          enable_pre_process_attributes_);
+  auto fragment = std::make_shared<SharedCSSFragment>();
+  if (!reader.DecodeCSSFragment(fragment.get(), length)) {
+    LOGW("Predecode custom section stylesheet failed, key: " << key);
+    return;
+  }
+  template_bundle().AddCustomSectionStyleSheet(key, std::move(fragment),
+                                               enable_css_inline_variables_);
 }
 
 bool LynxBinaryReader::GreedyDecodeElementTemplateSection() {

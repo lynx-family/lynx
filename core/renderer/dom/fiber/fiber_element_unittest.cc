@@ -1057,12 +1057,77 @@ TEST_P(FiberElementTest, LoadStyleSheetUsesBundleCSSRuleConfig) {
   EXPECT_TRUE(wrapper->fragment_->enable_css_rule());
 }
 
+TEST_P(FiberElementTest, LoadStyleSheetSharesRulesButReturnsDistinctHandles) {
+  auto entry = std::make_shared<TemplateEntry>();
+  auto& bundle = entry->template_bundle_;
+  bundle.compile_options_.target_sdk_version_ = "3.2";
+  bundle.compile_options_.enable_css_selector_ = true;
+  bundle.page_configs_ = std::make_shared<PageConfig>();
+  bundle.page_configs_->SetEnableCSSRule(true);
+  auto cached = std::make_shared<SharedCSSFragment>(42);
+  cached->SetEnableCSSSelector();
+  cached->SetEnableCSSRule(true);
+  bundle.AddCustomSectionStyleSheet("style", cached, true);
+
+  constexpr size_t kEmptyCSSRuleFragmentSize = 3;
+  auto bytes = std::make_unique<uint8_t[]>(kEmptyCSSRuleFragmentSize);
+  bundle.AddCustomSection("style",
+                          lepus::Value(lepus::ByteArray::Create(
+                              std::move(bytes), kEmptyCSSRuleFragmentSize)));
+  tasm->InsertLynxTemplateBundle("bundle", LynxTemplateBundle(bundle));
+  tasm->template_entries_[DEFAULT_ENTRY_NAME] = std::move(entry);
+  tasm->GetPageConfig()->SetEnableCSSInlineVariables(true);
+
+  auto runtime_a = CreateRendererRuntime(tasm.get());
+  auto runtime_b = CreateRendererRuntime(tasm.get());
+  ASSERT_TRUE(runtime_a);
+  ASSERT_TRUE(runtime_b);
+  const auto load = [](runtime::MTSRuntime* runtime)
+      -> fml::RefPtr<SharedCSSFragmentWrapper> {
+    lepus::Value args[] = {lepus::Value("style"), lepus::Value("bundle")};
+    auto result =
+        RendererFunctions::LoadStyleSheet(runtime->GetMTSContext(), args, 2);
+    if (!result.IsRefCounted() ||
+        result.RefCounted()->GetRefType() != lepus::RefType::kCSSFragment) {
+      return nullptr;
+    }
+    return fml::static_ref_ptr_cast<SharedCSSFragmentWrapper>(
+               result.RefCounted())
+        .strongify();
+  };
+  auto first = load(runtime_a.get());
+  auto again = load(runtime_a.get());
+  auto other = load(runtime_b.get());
+  ASSERT_TRUE(first);
+  ASSERT_TRUE(again);
+  ASSERT_TRUE(other);
+  EXPECT_EQ(first->fragment_, cached);
+  EXPECT_EQ(again->fragment_, cached);
+  EXPECT_EQ(other->fragment_, cached);
+  EXPECT_NE(first, again);
+  EXPECT_NE(first, other);
+
+  manager->AdoptStyleSheet(first);
+  manager->AdoptStyleSheet(again);
+  ASSERT_TRUE(manager->RemoveStyleSheet(first));
+  const auto remaining = manager->GetAdoptedStyleSheets();
+  ASSERT_EQ(remaining.size(), 1u);
+  EXPECT_EQ(remaining.front(), again);
+
+  tasm->GetPageConfig()->SetEnableCSSInlineVariables(false);
+  auto fallback = load(runtime_b.get());
+  ASSERT_TRUE(fallback);
+  EXPECT_NE(fallback->fragment_, cached);
+  EXPECT_EQ(fallback->fragment_->id(), 0);
+  EXPECT_TRUE(fallback->fragment_->enable_css_rule());
+}
+
 TEST_P(FiberElementTest, ReplaceStyleSheetsRestoresExistingNodes) {
   for (bool new_styling : {false, true}) {
     SCOPED_TRACE(new_styling);
     manager->enable_new_styling_pipeline_ = new_styling;
     manager->config_->SetEnableStandardCSSSelector(true);
-    const auto make_sheet = [](const StyleMap& styles) {
+    const auto make_fragment = [](const StyleMap& styles) {
       auto fragment = std::make_unique<SharedCSSFragment>(11);
       fragment->SetEnableCSSSelector();
       auto token = fml::MakeRefCounted<CSSParseToken>(CSSParserConfigs{});
@@ -1073,10 +1138,15 @@ TEST_P(FiberElementTest, ReplaceStyleSheetsRestoresExistingNodes) {
       selector[0].SetLastInTagHistory(true);
       selector[0].SetLastInSelectorList(true);
       fragment->AddStyleRule(std::move(selector), std::move(token));
-      return fml::MakeRefCounted<SharedCSSFragmentWrapper>(std::move(fragment));
+      return fragment;
     };
-    auto base = make_sheet({{kPropertyIDFontSize,
-                             CSSValue(lepus::Value(10), CSSValuePattern::PX)}});
+    const auto make_sheet = [&make_fragment](const StyleMap& styles) {
+      return fml::MakeRefCounted<SharedCSSFragmentWrapper>(
+          make_fragment(styles));
+    };
+    auto base =
+        make_fragment({{kPropertyIDFontSize,
+                        CSSValue(lepus::Value(10), CSSValuePattern::PX)}});
     auto theme_a = make_sheet(
         {{kPropertyIDFontSize, CSSValue(lepus::Value(20), CSSValuePattern::PX)},
          {kPropertyIDOpacity,
@@ -1090,7 +1160,7 @@ TEST_P(FiberElementTest, ReplaceStyleSheetsRestoresExistingNodes) {
 
     auto page = manager->CreateFiberPage("page", 11);
     auto sheets = tasm->style_sheet_manager(DEFAULT_ENTRY_NAME);
-    sheets->AddSharedCSSFragment(std::move(base->fragment_));
+    sheets->AddSharedCSSFragment(std::move(base));
     page->set_style_sheet_manager(sheets);
     auto view = manager->CreateFiberView();
     view->parent_component_element_ = page.get();
@@ -1154,7 +1224,7 @@ TEST_P(FiberElementTest, ReplaceStyleSheetsRestoresExistingNodes) {
 }
 
 namespace {
-fml::RefPtr<SharedCSSFragmentWrapper> MakeLifecycleSheet(
+std::unique_ptr<SharedCSSFragment> MakeLifecycleFragment(
     const std::vector<std::pair<std::string, StyleMap>>& rules = {},
     const CSSVariableMap& variables = {}) {
   auto fragment = std::make_unique<SharedCSSFragment>(11);
@@ -1174,10 +1244,17 @@ fml::RefPtr<SharedCSSFragmentWrapper> MakeLifecycleSheet(
     css::CSSSelectorParser::AdoptSelectorVector(selectors, array.get(), size);
     fragment->AddStyleRule(std::move(array), std::move(token));
   }
-  return fml::MakeRefCounted<SharedCSSFragmentWrapper>(std::move(fragment));
+  return fragment;
 }
 
-void AddLifecycleKeyframes(SharedCSSFragmentWrapper& sheet, double opacity,
+fml::RefPtr<SharedCSSFragmentWrapper> MakeLifecycleSheet(
+    const std::vector<std::pair<std::string, StyleMap>>& rules = {},
+    const CSSVariableMap& variables = {}) {
+  return fml::MakeRefCounted<SharedCSSFragmentWrapper>(
+      MakeLifecycleFragment(rules, variables));
+}
+
+void AddLifecycleKeyframes(SharedCSSFragment& fragment, double opacity,
                            const base::String& name = "theme-fade") {
   auto token = fml::MakeRefCounted<CSSKeyframesToken>(CSSParserConfigs{});
   CSSKeyframesContent frames;
@@ -1187,7 +1264,7 @@ void AddLifecycleKeyframes(SharedCSSFragmentWrapper& sheet, double opacity,
     frames.emplace(offset, std::move(styles));
   }
   token->SetKeyframesContent(std::move(frames));
-  sheet.fragment_->keyframes_[name] = std::move(token);
+  fragment.keyframes_[name] = std::move(token);
 }
 }  // namespace
 
@@ -1463,7 +1540,7 @@ TEST_P(ShadowStyleScopeTest, PseudoElementsAndKeyframesUseTheOwnersScope) {
           MakeLifecycleSheet({{"::placeholder",
                                {{kPropertyIDFontSize,
                                  CSSValue(font_size, CSSValuePattern::PX)}}}});
-      AddLifecycleKeyframes(*sheet, opacity);
+      AddLifecycleKeyframes(*sheet->fragment_, opacity);
       return sheet;
     };
     auto outer = make_sheet(10, 0.2);
@@ -1697,7 +1774,7 @@ TEST_P(FiberElementTest, RemoveStyleSheetRestoresNodesAndKeepsOtherSheets) {
     SCOPED_TRACE(new_styling);
     manager->enable_new_styling_pipeline_ = new_styling;
     manager->config_->SetEnableStandardCSSSelector(true);
-    auto base = MakeLifecycleSheet(
+    auto base = MakeLifecycleFragment(
         {{".target",
           {{kPropertyIDFontSize, CSSValue(10, CSSValuePattern::PX)}}}});
     auto theme = MakeLifecycleSheet(
@@ -1708,7 +1785,7 @@ TEST_P(FiberElementTest, RemoveStyleSheetRestoresNodesAndKeepsOtherSheets) {
         {{".target",
           {{kPropertyIDOpacity, CSSValue(0.8, CSSValuePattern::NUMBER)}}}});
     auto sheets = std::make_shared<CSSStyleSheetManager>(nullptr);
-    sheets->AddSharedCSSFragment(std::move(base->fragment_));
+    sheets->AddSharedCSSFragment(std::move(base));
     auto page = manager->CreateFiberPage("page", 11);
     page->set_style_sheet_manager(sheets);
     auto view = manager->CreateFiberView();
@@ -1818,12 +1895,12 @@ TEST_P(FiberElementTest, RemoveStyleSheetClearsPendingInvalidations) {
       SCOPED_TRACE(::testing::Message() << new_styling << detached);
       manager->enable_new_styling_pipeline_ = new_styling;
       manager->config_->SetEnableStandardCSSSelector(true);
-      auto base = MakeLifecycleSheet();
+      auto base = MakeLifecycleFragment();
       auto theme = MakeLifecycleSheet(
           {{"#before .target",
             {{kPropertyIDOpacity, CSSValue(0.3, CSSValuePattern::NUMBER)}}}});
       auto sheets = std::make_shared<CSSStyleSheetManager>(nullptr);
-      sheets->AddSharedCSSFragment(std::move(base->fragment_));
+      sheets->AddSharedCSSFragment(std::move(base));
       auto page = manager->CreateFiberPage("page", 11);
       page->set_style_sheet_manager(sheets);
       auto parent = manager->CreateFiberView();
@@ -1870,14 +1947,14 @@ TEST_P(FiberElementTest, ReplaceStyleSheetsRemovesVariables) {
         CSSValue opacity("{{--accent}}", CSSValuePattern::STRING,
                          CSSValueType::VARIABLE);
         opacity.SetDefaultValue("0.1");
-        auto base =
-            MakeLifecycleSheet({{".target", {{kPropertyIDOpacity, opacity}}}},
-                               {{"--base", "0.1"}});
+        auto base = MakeLifecycleFragment(
+            {{".target", {{kPropertyIDOpacity, opacity}}}},
+            {{"--base", "0.1"}});
         auto theme =
             MakeLifecycleSheet({{".target", {}}}, {{"--accent", "0.3"}});
         auto replacement = MakeLifecycleSheet();
         auto sheets = std::make_shared<CSSStyleSheetManager>(nullptr);
-        sheets->AddSharedCSSFragment(std::move(base->fragment_));
+        sheets->AddSharedCSSFragment(std::move(base));
         auto page = manager->CreateFiberPage("page", 11);
         page->set_style_sheet_manager(sheets);
         auto view = manager->CreateFiberView();
@@ -1920,13 +1997,13 @@ TEST_P(FiberElementTest, ReplaceStyleSheetsClearsPendingInvalidations) {
                      << new_styling << replace << detached);
         manager->enable_new_styling_pipeline_ = new_styling;
         manager->config_->SetEnableStandardCSSSelector(true);
-        auto base = MakeLifecycleSheet();
+        auto base = MakeLifecycleFragment();
         auto theme = MakeLifecycleSheet(
             {{"#before .target",
               {{kPropertyIDOpacity, CSSValue(0.3, CSSValuePattern::NUMBER)}}}});
         auto replacement = MakeLifecycleSheet();
         auto sheets = std::make_shared<CSSStyleSheetManager>(nullptr);
-        sheets->AddSharedCSSFragment(std::move(base->fragment_));
+        sheets->AddSharedCSSFragment(std::move(base));
         auto page = manager->CreateFiberPage("page", 11);
         page->set_style_sheet_manager(sheets);
         auto parent = manager->CreateFiberView();
@@ -1974,7 +2051,7 @@ TEST_P(FiberElementTest, ReplaceStyleSheetsRestylesDetachedNodes) {
       SCOPED_TRACE(::testing::Message() << new_styling << replace);
       manager->enable_new_styling_pipeline_ = new_styling;
       manager->config_->SetEnableStandardCSSSelector(true);
-      auto base = MakeLifecycleSheet();
+      auto base = MakeLifecycleFragment();
       auto theme = MakeLifecycleSheet(
           {{".target",
             {{kPropertyIDOpacity, CSSValue(0.3, CSSValuePattern::NUMBER)}}}});
@@ -1982,7 +2059,7 @@ TEST_P(FiberElementTest, ReplaceStyleSheetsRestylesDetachedNodes) {
           {{".target",
             {{kPropertyIDOpacity, CSSValue(0.6, CSSValuePattern::NUMBER)}}}});
       auto sheets = std::make_shared<CSSStyleSheetManager>(nullptr);
-      sheets->AddSharedCSSFragment(std::move(base->fragment_));
+      sheets->AddSharedCSSFragment(std::move(base));
       auto page = manager->CreateFiberPage("page", 11);
       page->set_style_sheet_manager(sheets);
       auto view = manager->CreateFiberView();
@@ -2011,7 +2088,7 @@ TEST_P(FiberElementTest, ReplaceStyleSheetsResetsLastPseudoRules) {
       SCOPED_TRACE(::testing::Message() << new_styling << replace);
       manager->enable_new_styling_pipeline_ = new_styling;
       manager->config_->SetEnableStandardCSSSelector(true);
-      auto base = MakeLifecycleSheet();
+      auto base = MakeLifecycleFragment();
       auto theme = MakeLifecycleSheet(
           {{"::placeholder",
             {{kPropertyIDColor, CSSValue::MakePlainString("red")}}},
@@ -2020,7 +2097,7 @@ TEST_P(FiberElementTest, ReplaceStyleSheetsResetsLastPseudoRules) {
               CSSValue::MakePlainString("blue")}}}});
       auto replacement = MakeLifecycleSheet();
       auto sheets = std::make_shared<CSSStyleSheetManager>(nullptr);
-      sheets->AddSharedCSSFragment(std::move(base->fragment_));
+      sheets->AddSharedCSSFragment(std::move(base));
       auto page = manager->CreateFiberPage("page", 11);
       page->set_style_sheet_manager(sheets);
       auto view = manager->CreateFiberView();
@@ -2057,17 +2134,17 @@ TEST_P(FiberElementTest, ReplaceStyleSheetsRefreshesKeyframes) {
     for (bool has_fallback : {false, true}) {
       SCOPED_TRACE(::testing::Message() << new_styling << has_fallback);
       manager->enable_new_styling_pipeline_ = new_styling;
-      auto base = MakeLifecycleSheet();
+      auto base = MakeLifecycleFragment();
       auto theme = MakeLifecycleSheet();
       auto replacement = MakeLifecycleSheet();
       if (has_fallback) {
         AddLifecycleKeyframes(*base, 0.1);
       }
       AddLifecycleKeyframes(*base, 0.9, "unchanged");
-      AddLifecycleKeyframes(*theme, 0.3);
-      AddLifecycleKeyframes(*replacement, 0.6);
+      AddLifecycleKeyframes(*theme->fragment_, 0.3);
+      AddLifecycleKeyframes(*replacement->fragment_, 0.6);
       auto sheets = std::make_shared<CSSStyleSheetManager>(nullptr);
-      sheets->AddSharedCSSFragment(std::move(base->fragment_));
+      sheets->AddSharedCSSFragment(std::move(base));
       auto page = manager->CreateFiberPage("page", 11);
       page->set_style_sheet_manager(sheets);
       auto view = manager->CreateFiberView();
