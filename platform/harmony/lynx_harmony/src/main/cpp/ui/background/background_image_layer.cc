@@ -12,7 +12,6 @@
 #include <algorithm>
 #include <limits>
 
-#include "core/renderer/utils/lynx_env.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/event/custom_event.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/base/lynx_image_constants.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/ui_base.h"
@@ -111,8 +110,7 @@ void BackgroundImageLayer::LoadImage() {
   if (!ui_base_self) {
     return;
   }
-  static bool enable_new_image = LynxEnv::GetInstance().EnableHarmonyNewImage();
-  if (UIOwner::image_service && enable_new_image) {
+  if (UIOwner::image_service) {
     LoadImageFromService();
     return;
   }

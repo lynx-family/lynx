@@ -88,7 +88,6 @@ export enum LynxTrailKey {
   ANIMAX_CACHE_EXPIRATION_DAYS = 'ANIMAX_CACHE_EXPIRATION_DAYS',
   ANIMAX_ENABLE_ZIP_DIRECTORY_MIGRATION = 'ANIMAX_ENABLE_ZIP_DIRECTORY_MIGRATION',
   FIX_LIST_CALLBACK_LEAK_BUG = 'fix_list_callback_leak',
-  ENABLE_HARMONY_NEW_IMAGE = 'enable_harmony_new_image',
   ENABLE_HARMONY_TEXT_PAINT_OFFSET = 'enable_harmony_text_paint_offset',
   ENABLE_IMAGE_LOAD_SVG = 'enable_image_load_svg',
   /** @deprecated Gesture interrupters use user data whenever the platform supports it. */
