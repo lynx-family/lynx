@@ -177,14 +177,31 @@ export function bootstrapTool(
           }
           return out;
         },
-        isAvailable: (viewId) =>
-          Boolean(callFramework(FrameworkMethod.ViewsAvailable, { viewId })),
-        queryUrl: (viewId) => {
-          const url = callFramework(FrameworkMethod.ViewsUrl, { viewId });
+        getGeneration: (viewId) => {
+          const gen = callFramework(FrameworkMethod.ViewsGeneration, {
+            viewId,
+          });
+          return typeof gen === 'number' && gen > 0 ? gen : 0;
+        },
+        isAvailable: (viewId, generation) =>
+          Boolean(
+            callFramework(FrameworkMethod.ViewsAvailable, {
+              viewId,
+              generation,
+            })
+          ),
+        queryUrl: (viewId, generation) => {
+          const url = callFramework(FrameworkMethod.ViewsUrl, {
+            viewId,
+            generation,
+          });
           return typeof url === 'string' ? url : '';
         },
-        querySessionId: (viewId) => {
-          const sid = callFramework(FrameworkMethod.ViewsSessionId, { viewId });
+        querySessionId: (viewId, generation) => {
+          const sid = callFramework(FrameworkMethod.ViewsSessionId, {
+            viewId,
+            generation,
+          });
           return typeof sid === 'number' ? sid : null;
         },
         findBySessionId: (sessionId) => {
@@ -193,8 +210,13 @@ export function bootstrapTool(
           });
           return typeof id === 'string' ? id : null;
         },
-        dispatchCommand: (viewId, op, paramsJson, binary) => {
-          const payload: Record<string, unknown> = { viewId, op, paramsJson };
+        dispatchCommand: (viewId, generation, op, paramsJson, binary) => {
+          const payload: Record<string, unknown> = {
+            viewId,
+            generation,
+            op,
+            paramsJson,
+          };
           if (binary !== undefined) payload.binary = binary;
           return Boolean(callFramework(FrameworkMethod.ViewsCommand, payload));
         },
@@ -211,17 +233,18 @@ export function bootstrapTool(
             // Ignore when detached.
           }
         },
-        onProxyCreated: (viewId) => {
+        onProxyCreated: (viewId, generation) => {
           try {
-            callFramework(FrameworkMethod.ViewsWatch, { viewId });
+            callFramework(FrameworkMethod.ViewsWatch, { viewId, generation });
           } catch {
             // Ignore when detached.
           }
         },
-        onListenerChanged: (viewId, listening) => {
+        onListenerChanged: (viewId, generation, listening) => {
           try {
             callFramework(FrameworkMethod.ViewsSetListening, {
               viewId,
+              generation,
               listening,
             });
           } catch {
@@ -530,9 +553,13 @@ export function bootstrapTool(
       const handlerId =
         typeof payload.handlerId === 'number' ? payload.handlerId : 0;
       const viewId = typeof payload.viewId === 'string' ? payload.viewId : '';
+      const generation =
+        typeof payload.generation === 'number' && payload.generation > 0
+          ? payload.generation
+          : undefined;
       const fn = localHandlers.get(handlerId);
       if (!fn || !views || !viewId) return undefined;
-      const proxy = views.getProxy(viewId);
+      const proxy = views.getProxy(viewId, generation);
       if (!proxy) return undefined;
       reportNotificationRejection(fn(proxy), InterceptKind.ViewCreated);
       return undefined;

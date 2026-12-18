@@ -46,6 +46,7 @@ subspec_target("devtool") {
     "LynxDevToolErrorUtils.mm",
     "LynxDevToolNGDarwinDelegate.h",
     "LynxDevToolNGDarwinDelegate.mm",
+    "LynxHostScriptDevTool.h",
     "LynxInspectorOwner.mm",
     "LynxSettingPlatformDarwin.h",
     "LynxSettingPlatformDarwin.mm",

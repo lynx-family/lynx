@@ -36,6 +36,8 @@
 #import <Lynx/LynxView.h>
 #import <Lynx/LynxWeakProxy.h>
 #import "LynxFeatureCounter.h"
+#import "LynxHostScriptViewHooks.h"
+#import "LynxLogContext+Internal.h"
 #import "LynxTraceEventDef.h"
 #import "LynxView+Protected.h"
 #import "transfer/LynxTransferManager.h"
@@ -63,6 +65,12 @@
 @interface LynxTemplateRender (LynxElement)
 
 - (void)getLynxElementRoot:(void (^_Nonnull)(LynxElement* _Nullable element))callback;
+
+@end
+
+@interface LynxTemplateRender (HostScriptLogContext)
+
+- (LynxLogContext* _Nullable)logContext;
 
 @end
 
@@ -105,6 +113,10 @@
   }
   _templateRender = [[LynxTemplateRender alloc] initWithBuilderBlock:block lynxView:self];
   _lifecycleDispatcher.instanceId = [_templateRender instanceId];
+  LynxLogContext* logContext = _templateRender.logContext;
+  if (logContext) {
+    [LynxHostScriptViewHooks registerView:self identifier:logContext.viewId];
+  }
   return self;
 }
 
@@ -160,6 +172,10 @@
 
   if (_templateRender) {
     TRACE_EVENT(LYNX_TRACE_CATEGORY, LYNX_VIEW_LIFECYCLE_REPORT_COMPONENT_INFO);
+    LynxLogContext* logContext = _templateRender.logContext;
+    if (logContext) {
+      [LynxHostScriptViewHooks unregisterView:logContext.viewId];
+    }
   }
   // need set nil here, else call _templateRender after clearForDestroy
   // will cause crash in LynxShell
@@ -1308,6 +1324,10 @@
 }
 
 - (void)detachRender {
+  LynxLogContext* logContext = _templateRender.logContext;
+  if (logContext) {
+    [LynxHostScriptViewHooks unregisterView:logContext.viewId];
+  }
   _templateRender = nil;
 }
 
@@ -1326,12 +1346,15 @@
   [_lifecycleDispatcher lynxViewDidUpdate:self];
 }
 
-- (void)templateRender:(LynxTemplateRender*)templateRender onPageChanged:(BOOL)isFirstScreen {
-  _LogI(@"Lynxview Lifecycle onPageChanged in %p", self);
+- (void)dispatchPageChangedFromRender:(LynxTemplateRender*)templateRender
+                          firstScreen:(BOOL)isFirstScreen {
+  BOOL validateBinding = [LynxHostScriptViewHooks hasDelegate];
   __weak typeof(self) weakSelf = self;
+  __weak LynxTemplateRender* weakRender = validateBinding ? templateRender : nil;
   dispatch_async(dispatch_get_main_queue(), ^{
     __strong typeof(weakSelf) strongSelf = weakSelf;
-    if (strongSelf) {
+    LynxTemplateRender* render = weakRender;
+    if (strongSelf && (!validateBinding || (render && strongSelf->_templateRender == render))) {
       if (isFirstScreen) {
         TRACE_EVENT(LYNX_TRACE_CATEGORY, LYNX_VIEW_LIFECYCLE_FIRST_SCREEN);
         [strongSelf->_lifecycleDispatcher lynxViewDidFirstScreen:strongSelf];
@@ -1341,6 +1364,11 @@
       }
     }
   });
+}
+
+- (void)templateRender:(LynxTemplateRender*)templateRender onPageChanged:(BOOL)isFirstScreen {
+  _LogI(@"Lynxview Lifecycle onPageChanged in %p", self);
+  [self dispatchPageChangedFromRender:templateRender firstScreen:isFirstScreen];
 }
 
 - (void)templateRenderOnTasmFinishByNative:(LynxTemplateRender*)templateRender {
@@ -1446,18 +1474,13 @@
 }
 
 - (void)templateRenderOnPageUpdate:(LynxTemplateRender*)templateRender {
-  __weak typeof(self) weakSelf = self;
-  dispatch_async(dispatch_get_main_queue(), ^{
-    __strong typeof(weakSelf) strongSelf = weakSelf;
-    if (strongSelf) {
-      TRACE_EVENT(LYNX_TRACE_CATEGORY, LYNX_VIEW_LIFECYCLE_PAGE_UPDATE);
-      [strongSelf->_lifecycleDispatcher lynxViewDidPageUpdate:strongSelf];
-    }
-  });
+  [self dispatchPageChangedFromRender:templateRender firstScreen:NO];
 }
 
 - (void)templateRenderOnDetach:(LynxTemplateRender*)templateRender {
-  [self detachRender];
+  if (_templateRender == templateRender || ![LynxHostScriptViewHooks hasDelegate]) {
+    [self detachRender];
+  }
 }
 
 - (void)templateRender:(LynxTemplateRender*)templateRender onCallJSBFinished:(NSDictionary*)info {

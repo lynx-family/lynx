@@ -5,6 +5,7 @@
 #import <Lynx/LynxContext.h>
 #import <Lynx/LynxLogicExecutor.h>
 #import <Lynx/LynxShadowNodeOwner.h>
+#import <Lynx/LynxTemplateRenderDelegate.h>
 #import <Lynx/LynxThreadSafeDictionary.h>
 #import <Lynx/LynxView+Internal.h>
 #import <Lynx/LynxView.h>
@@ -20,6 +21,8 @@
 #include "core/shell/runtime/bts/bts_runtime.h"
 
 #import <Lynx/LynxTemplateRender+Internal.h>
+#import "LynxHostScriptViewHooks.h"
+#import "LynxLogContext+Internal.h"
 #import "LynxTemplateRender+Protected.h"
 
 using RuntimeTestBTSActor = std::shared_ptr<lynx::shell::LynxActor<lynx::shell::BTSRuntime>>;
@@ -87,6 +90,49 @@ using RuntimeTestBTSActor = std::shared_ptr<lynx::shell::LynxActor<lynx::shell::
   self.lastEvent = event;
 }
 - (void)destroy {
+}
+@end
+
+@interface RuntimeTestHostScriptViewHooksDelegate : NSObject <LynxHostScriptViewHooksDelegate>
+@property(nonatomic, strong) NSMutableArray<NSString *> *events;
+@end
+
+@implementation RuntimeTestHostScriptViewHooksDelegate
+
+- (instancetype)init {
+  if (self = [super init]) {
+    _events = [NSMutableArray array];
+  }
+  return self;
+}
+
+- (void)registerView:(LynxView *)view identifier:(int64_t)viewId {
+  [_events addObject:[NSString stringWithFormat:@"register:%lld:%p:%@", viewId, view,
+                                                view.templateRender ? @"bound" : @"nil"]];
+}
+
+- (void)unregisterView:(int64_t)viewId {
+  [_events addObject:[NSString stringWithFormat:@"unregister:%lld", viewId]];
+}
+
+- (void)updateURL:(nullable NSString *)url identifier:(int64_t)viewId {
+  [_events addObject:[NSString stringWithFormat:@"url:%lld:%@", viewId, url ?: @""]];
+}
+
+@end
+
+@interface RuntimeTestPageLifecycleClient : NSObject <LynxViewLifecycle>
+@property(nonatomic, assign) NSUInteger firstScreens;
+@property(nonatomic, assign) NSUInteger pageUpdates;
+@end
+
+@implementation RuntimeTestPageLifecycleClient
+- (void)lynxViewDidFirstScreen:(LynxView *)view {
+  self.firstScreens += 1;
+}
+
+- (void)lynxViewDidPageUpdate:(LynxView *)view {
+  self.pageUpdates += 1;
 }
 @end
 
@@ -488,6 +534,94 @@ using RuntimeTestBTSActor = std::shared_ptr<lynx::shell::LynxActor<lynx::shell::
       XCTAssertNil([owner nodeWithSign:sign]);
     }
     XCTAssertEqual([[owner valueForKey:@"nodeHolder"] count], 0U);
+  }
+}
+
+- (void)testRebindingDetachedRenderDoesNotDetachReplacementRender {
+  id<LynxHostScriptViewHooksDelegate> previousDelegate = [LynxHostScriptViewHooks delegate];
+  RuntimeTestHostScriptViewHooksDelegate *delegate =
+      [[RuntimeTestHostScriptViewHooksDelegate alloc] init];
+  [LynxHostScriptViewHooks setDelegate:delegate];
+  [self addTeardownBlock:^{
+    [LynxHostScriptViewHooks setDelegate:previousDelegate];
+  }];
+
+  LynxViewBuilderBlock builderBlock = ^(LynxViewBuilder *builder) {
+    builder.disableMTSPoolWarmup = YES;
+    builder.enableJSRuntime = NO;
+  };
+  LynxView *viewA = [[LynxView alloc] initWithBuilderBlock:builderBlock];
+  LynxView *viewB = [[LynxView alloc] initWithoutRender];
+  LynxTemplateRender *render1 = viewA.templateRender;
+  LynxTemplateRender *render2 = [[LynxTemplateRender alloc] initWithBuilderBlock:builderBlock
+                                                                        lynxView:nil];
+  XCTAssertNotNil(render1);
+  XCTAssertNotNil(render2);
+  int64_t id1 = render1.logContext.viewId;
+  int64_t id2 = render2.logContext.viewId;
+  XCTAssertNotEqual(id1, id2);
+
+  [viewA detachRender];
+  XCTAssertNil(viewA.templateRender);
+
+  [viewA attachTemplateRender:render2];
+  XCTAssertEqual(viewA.templateRender, render2);
+
+  [viewB attachTemplateRender:render1];
+  XCTAssertEqual(viewB.templateRender, render1);
+  XCTAssertEqual(viewA.templateRender, render2);
+
+  NSArray<NSString *> *expected = @[
+    [NSString stringWithFormat:@"register:%lld:%p:bound", id1, viewA],
+    [NSString stringWithFormat:@"unregister:%lld", id1],
+    [NSString stringWithFormat:@"register:%lld:%p:bound", id2, viewA],
+    [NSString stringWithFormat:@"unregister:%lld", id1],
+    [NSString stringWithFormat:@"register:%lld:%p:bound", id1, viewB],
+  ];
+  XCTAssertEqualObjects(delegate.events, expected);
+  [viewA clearForDestroy];
+  [viewB clearForDestroy];
+}
+
+- (void)testRebindingWithoutHostScriptPreservesViewAndQueuedCallbacks {
+  id<LynxHostScriptViewHooksDelegate> previousDelegate = [LynxHostScriptViewHooks delegate];
+  [LynxHostScriptViewHooks setDelegate:nil];
+  [self addTeardownBlock:^{
+    [LynxHostScriptViewHooks setDelegate:previousDelegate];
+  }];
+
+  for (Class creatorClass in [self rendererCreatorClasses]) {
+    LynxViewBuilderBlock builderBlock = ^(LynxViewBuilder *builder) {
+      builder.disableMTSPoolWarmup = YES;
+      builder.enableJSRuntime = NO;
+      builder.uiRendererCreator = [[creatorClass alloc] init];
+    };
+    LynxView *viewA = [[LynxView alloc] initWithBuilderBlock:builderBlock];
+    LynxView *viewB = [[LynxView alloc] initWithoutRender];
+    LynxTemplateRender *render = viewA.templateRender;
+    XCTAssertNotNil(render);
+
+    RuntimeTestPageLifecycleClient *client = [RuntimeTestPageLifecycleClient new];
+    [viewA addLifecycleClient:client];
+    id<LynxTemplateRenderDelegate> viewDelegate = (id<LynxTemplateRenderDelegate>)viewA;
+    [viewDelegate templateRender:render onPageChanged:YES];
+    [viewDelegate templateRender:render onPageChanged:NO];
+    [viewDelegate templateRenderOnPageUpdate:render];
+
+    [viewB attachTemplateRender:render];
+    XCTAssertEqual(viewA.templateRender, render);
+    XCTAssertEqual(viewB.templateRender, render);
+    [viewA detachRender];
+
+    XCTestExpectation *dispatched = [self expectationWithDescription:@"Page callbacks dispatched"];
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [dispatched fulfill];
+    });
+    [self waitForExpectations:@[ dispatched ] timeout:5];
+    XCTAssertEqual(client.firstScreens, 1U);
+    XCTAssertEqual(client.pageUpdates, 2U);
+    [viewA clearForDestroy];
+    [viewB clearForDestroy];
   }
 }
 

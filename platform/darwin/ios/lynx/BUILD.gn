@@ -169,6 +169,8 @@ subspec_target("lynx") {
     "LynxEngine.mm",
     "LynxEnginePool.h",
     "LynxEnginePool.mm",
+    "LynxHostScriptViewHooks.h",
+    "LynxHostScriptViewHooks.m",
     "LynxLogContext+Internal.h",
     "LynxLogContext+Internal.mm",
     "LynxTemplateRender+Internal.h",
@@ -491,6 +493,7 @@ subspec_target("lynx") {
     "LynxUIRendererProtocol.h",
     "LynxContext+Internal.h",
     "LynxUIRenderer.h",
+    "LynxHostScriptViewHooks.h",
   ]
 }
 

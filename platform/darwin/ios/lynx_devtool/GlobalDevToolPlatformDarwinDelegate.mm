@@ -16,6 +16,7 @@
 #include <memory>
 #include <mutex>
 #include <utility>
+#import "LynxHostScriptDevTool.h"
 #import "LynxSettingPlatformDarwin.h"
 
 #include "devtool/lynx_devtool/agent/global_devtool_platform_facade.h"
@@ -71,6 +72,30 @@ struct LynxSettingCallbackState {
 
 class GlobalDevToolPlatformDarwin : public GlobalDevToolPlatformFacade {
  public:
+  void HandleHSRScript(HSRScriptRequest request, HSRScriptCallback callback) override {
+    if (!callback) return;
+    SEL handler = @selector(lynx_handleHostScriptSource:fromURL:thread:evaluate:debug:reply:);
+    if (![LynxEnv respondsToSelector:handler]) {
+      GlobalDevToolPlatformFacade::HandleHSRScript(std::move(request), std::move(callback));
+      return;
+    }
+    LynxHostScriptDevToolReply reply = [callback = std::move(callback)](const char* json,
+                                                                        const char* error) {
+      Json::Value result;
+      if (!error && (!json || !Json::Reader().parse(json, result, false))) {
+        error = "Cannot decode Host Script result JSON";
+      }
+      std::move(callback)(std::move(result), error ? error : "");
+    };
+    // LynxHostScriptThread follows the same transport order (BTS, MTS, UI).
+    [LynxEnv lynx_handleHostScriptSource:&request.source
+                                 fromURL:request.source_type == HSRScriptRequest::SourceType::kUrl
+                                  thread:static_cast<NSInteger>(request.thread)
+                                evaluate:request.operation == HSRScriptRequest::Operation::kEvaluate
+                                   debug:request.debug
+                                   reply:&reply];
+  }
+
   void GetAllMemoryUsage(int64_t timeout_ms, MemoryUsageCallback callback) override {
     if (!callback) {
       return;

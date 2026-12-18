@@ -23,26 +23,32 @@ export interface LynxViewProxy {
 }
 
 export interface LynxViewsController {
-  getProxy: (viewId: string) => LynxViewProxy | null;
+  getProxy: (viewId: string, generation?: number) => LynxViewProxy | null;
   handleEvent: (type: string, payload: Record<string, unknown>) => void;
   teardown: () => void;
 }
 
 export interface ViewBackend {
   listViewIds(): string[];
-  isAvailable(viewId: string): boolean;
-  queryUrl(viewId: string): string;
-  querySessionId(viewId: string): number | null;
+  getGeneration(viewId: string): number;
+  isAvailable(viewId: string, generation: number): boolean;
+  queryUrl(viewId: string, generation: number): string;
+  querySessionId(viewId: string, generation: number): number | null;
   findBySessionId(sessionId: number): string | null;
   dispatchCommand(
     viewId: string,
+    generation: number,
     op: string,
     paramsJson: string,
     binary?: ArrayBuffer
   ): boolean;
   reportError(err: unknown): void;
-  onProxyCreated?(viewId: string): void;
-  onListenerChanged?(viewId: string, hasListeners: boolean): void;
+  onProxyCreated?(viewId: string, generation: number): void;
+  onListenerChanged?(
+    viewId: string,
+    generation: number,
+    hasListeners: boolean
+  ): void;
 }
 
 export function isCanonicalViewId(val: string): boolean {
@@ -95,12 +101,16 @@ export function createLynxViewsWithBackend(
   knownEvents.add('error');
   knownEvents.add('destroyed');
   interface ViewEntry {
+    viewId: string;
+    generation: number;
     proxy: LynxViewProxy;
     listeners: SafeMap<string, Function[]>;
   }
 
   let active = true;
   const views = intrinsics.createSafeMap<string, ViewEntry>();
+  const bindingKey = (viewId: string, generation: number): string =>
+    viewId + '#' + generation;
 
   function throwArg(message: string): never {
     throw intrinsics.makeError(ErrorCode.InvalidArgument, message, true);
@@ -166,6 +176,7 @@ export function createLynxViewsWithBackend(
 
   const dispatchViewCommand = (
     viewId: string,
+    generation: number,
     op: string,
     params: Record<string, unknown>,
     binary?: ArrayBuffer
@@ -173,6 +184,7 @@ export function createLynxViewsWithBackend(
     if (!active) return false;
     return backend.dispatchCommand(
       viewId,
+      generation,
       op,
       intrinsics.JSONStringify(params),
       binary
@@ -187,7 +199,8 @@ export function createLynxViewsWithBackend(
     return total;
   };
 
-  const createProxy = (viewId: string): LynxViewProxy => {
+  const createProxy = (viewId: string, generation: number): LynxViewProxy => {
+    const key = bindingKey(viewId, generation);
     const loadSsr = (args: unknown[], hydrate: boolean): boolean => {
       if (args.length !== 1 || !isRecord(args[0])) {
         throwArg(
@@ -212,6 +225,7 @@ export function createLynxViewsWithBackend(
       if (initialDataJson) params.initialData = initialDataJson;
       return dispatchViewCommand(
         viewId,
+        generation,
         hydrate ? 'hydrateSSR' : 'loadSSR',
         params,
         bytes
@@ -232,7 +246,7 @@ export function createLynxViewsWithBackend(
         const params: Record<string, unknown> = { url, hasTemplate: false };
         if (dataJson) params.initialData = dataJson;
         if (propsJson) params.globalProps = propsJson;
-        return dispatchViewCommand(viewId, 'loadTemplate', params);
+        return dispatchViewCommand(viewId, generation, 'loadTemplate', params);
       },
       loadTemplate(...args: unknown[]): boolean {
         if (args.length !== 1 || !isRecord(args[0])) {
@@ -268,7 +282,13 @@ export function createLynxViewsWithBackend(
           params.processor = processor;
         if (dataJson) params.initialData = dataJson;
         if (propsJson) params.globalProps = propsJson;
-        return dispatchViewCommand(viewId, 'loadTemplate', params, bytes);
+        return dispatchViewCommand(
+          viewId,
+          generation,
+          'loadTemplate',
+          params,
+          bytes
+        );
       },
       loadSSR(...args: unknown[]): boolean {
         return loadSsr(args, false);
@@ -292,7 +312,12 @@ export function createLynxViewsWithBackend(
         const params: Record<string, unknown> = { hasData, hasGlobalProps };
         if (hasData) params.updateData = dataJson;
         if (hasGlobalProps) params.globalProps = propsJson;
-        return dispatchViewCommand(viewId, 'updateMetaData', params);
+        return dispatchViewCommand(
+          viewId,
+          generation,
+          'updateMetaData',
+          params
+        );
       },
       reloadTemplate(...args: unknown[]): boolean {
         const options = args.length <= 1 ? readOptions(args, 0) : null;
@@ -304,7 +329,12 @@ export function createLynxViewsWithBackend(
         if (dataJson === null || propsJson === null) dataError();
         const params: Record<string, unknown> = { data: dataJson || '{}' };
         if (propsJson) params.globalProps = propsJson;
-        return dispatchViewCommand(viewId, 'reloadTemplate', params);
+        return dispatchViewCommand(
+          viewId,
+          generation,
+          'reloadTemplate',
+          params
+        );
       },
       sendGlobalEvent(...args: unknown[]): boolean {
         const name = args.length >= 1 ? readNonEmptyString(args[0]) : '';
@@ -319,7 +349,7 @@ export function createLynxViewsWithBackend(
         if (paramsJson === null) {
           throwArg('Event params must be a JSON-serializable array');
         }
-        return dispatchViewCommand(viewId, 'sendGlobalEvent', {
+        return dispatchViewCommand(viewId, generation, 'sendGlobalEvent', {
           name,
           params: paramsJson,
         });
@@ -343,7 +373,7 @@ export function createLynxViewsWithBackend(
             'updateViewport expects valid width and height MeasureSpecs and an optional boolean needLayout'
           );
         }
-        return dispatchViewCommand(viewId, 'updateViewport', {
+        return dispatchViewCommand(viewId, generation, 'updateViewport', {
           width,
           height,
           needLayout: needLayout === undefined ? true : needLayout,
@@ -361,8 +391,8 @@ export function createLynxViewsWithBackend(
         if (!knownEvents.has(eventName)) {
           throwArg('Unknown LynxView event');
         }
-        const entry = views.get(viewId);
-        if (!active || !entry || !backend.isAvailable(viewId)) {
+        const entry = views.get(key);
+        if (!active || !entry || !backend.isAvailable(viewId, generation)) {
           throwState('The LynxView is not available');
         }
         const hadListeners = countListeners(entry) > 0;
@@ -373,7 +403,7 @@ export function createLynxViewsWithBackend(
         }
         list.push(args[1] as Function);
         if (!hadListeners && backend.onListenerChanged) {
-          backend.onListenerChanged(viewId, true);
+          backend.onListenerChanged(viewId, generation, true);
         }
         return proxy;
       },
@@ -390,7 +420,7 @@ export function createLynxViewsWithBackend(
           throwArg('Unknown LynxView event');
         }
         if (!active) return proxy;
-        const entry = views.get(viewId);
+        const entry = views.get(key);
         if (!entry) return proxy;
         const list = entry.listeners.get(eventName);
         if (!list) return proxy;
@@ -401,7 +431,7 @@ export function createLynxViewsWithBackend(
           }
         }
         if (countListeners(entry) === 0 && backend.onListenerChanged) {
-          backend.onListenerChanged(viewId, false);
+          backend.onListenerChanged(viewId, generation, false);
         }
         return proxy;
       },
@@ -410,21 +440,21 @@ export function createLynxViewsWithBackend(
     intrinsics.ObjectDefineProperty(proxy, 'debugRouterSessionId', {
       enumerable: true,
       get(): number | null {
-        return active ? backend.querySessionId(viewId) : null;
+        return active ? backend.querySessionId(viewId, generation) : null;
       },
     });
 
     intrinsics.ObjectDefineProperty(proxy, 'url', {
       enumerable: true,
       get(): string {
-        return active ? backend.queryUrl(viewId) : '';
+        return active ? backend.queryUrl(viewId, generation) : '';
       },
     });
 
     intrinsics.ObjectDefineProperty(proxy, 'available', {
       enumerable: true,
       get(): boolean {
-        return active && backend.isAvailable(viewId);
+        return active && backend.isAvailable(viewId, generation);
       },
     });
 
@@ -432,27 +462,46 @@ export function createLynxViewsWithBackend(
     return (proxy as unknown) as LynxViewProxy;
   };
 
-  const getProxy = (viewId: string): LynxViewProxy | null => {
-    if (!active || !backend.isAvailable(viewId)) {
+  const getProxy = (
+    viewId: string,
+    expectedGeneration?: number
+  ): LynxViewProxy | null => {
+    if (!active) {
       return null;
     }
-    const existing = views.get(viewId);
+    const generation =
+      expectedGeneration !== undefined
+        ? expectedGeneration > 0 &&
+          backend.isAvailable(viewId, expectedGeneration)
+          ? expectedGeneration
+          : 0
+        : backend.getGeneration(viewId);
+    if (generation <= 0) {
+      return null;
+    }
+    const key = bindingKey(viewId, generation);
+    const existing = views.get(key);
     if (existing) return existing.proxy;
-    const proxy = createProxy(viewId);
-    views.set(viewId, { proxy, listeners: intrinsics.createSafeMap() });
+    const proxy = createProxy(viewId, generation);
+    views.set(key, {
+      viewId,
+      generation,
+      proxy,
+      listeners: intrinsics.createSafeMap(),
+    });
     if (backend.onProxyCreated) {
-      backend.onProxyCreated(viewId);
+      backend.onProxyCreated(viewId, generation);
     }
     return proxy;
   };
 
   const emit = (
-    viewId: string,
+    key: string,
     name: string,
     code: number,
     message: string
   ): void => {
-    const entry = views.get(viewId);
+    const entry = views.get(key);
     if (!entry) return;
     const list = entry.listeners.get(name);
     if (!list || list.length === 0) return;
@@ -517,18 +566,23 @@ export function createLynxViewsWithBackend(
     handleEvent(type: string, payload: Record<string, unknown>): void {
       if (!active) return;
       const viewId = typeof payload.viewId === 'string' ? payload.viewId : '';
-      if (!viewId) return;
+      const generation =
+        typeof payload.generation === 'number' && payload.generation > 0
+          ? payload.generation
+          : 0;
+      if (!viewId || generation <= 0) return;
+      const key = bindingKey(viewId, generation);
       if (type === ToolOp.ViewLifecycle) {
         emit(
-          viewId,
+          key,
           typeof payload.name === 'string' ? payload.name : '',
           typeof payload.code === 'number' ? payload.code : 0,
           typeof payload.message === 'string' ? payload.message : ''
         );
       } else if (type === ToolOp.ViewDestroyed) {
-        if (!views.has(viewId)) return;
-        emit(viewId, 'destroyed', 0, '');
-        if (active) views.delete(viewId);
+        if (!views.has(key)) return;
+        emit(key, 'destroyed', 0, '');
+        if (active) views.delete(key);
       }
     },
     teardown(): void {

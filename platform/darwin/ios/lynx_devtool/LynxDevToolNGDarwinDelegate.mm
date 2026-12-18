@@ -4,6 +4,7 @@
 
 #import <Lynx/LynxBackgroundRuntime+Internal.h>
 #import <LynxDevtool/LynxDevToolNGDarwinDelegate.h>
+#include <atomic>
 #include <cstddef>
 
 #include <map>
@@ -107,14 +108,14 @@ std::shared_ptr<lynx::devtool::NetworkRequestObserver> GetNetworkObserver(
 }  // namespace
 
 @implementation LynxDevToolNGDarwinDelegate {
-  int session_id_;
+  std::atomic<int> session_id_;
   std::shared_ptr<lynx::devtool::LynxDevToolNG> devtool_ng_;
 }
 
 - (instancetype)initWithDebuggable:(BOOL)debuggable {
   self = [super init];
   if (self) {
-    session_id_ = 0;
+    session_id_.store(0, std::memory_order_release);
     // Anchor the RTS inspector factory in iOS static frameworks so its pure
     // C++ registration object is not dropped by the linker.
     auto* anchor = &LynxRegisterRTSInspectorManagerFactoryImpl;
@@ -125,11 +126,11 @@ std::shared_ptr<lynx::devtool::NetworkRequestObserver> GetNetworkObserver(
 }
 
 - (int)getSessionId {
-  return session_id_;
+  return session_id_.load(std::memory_order_acquire);
 }
 
 - (bool)isAttachToDebugRouter {
-  return session_id_ != 0;
+  return session_id_.load(std::memory_order_acquire) != 0;
 }
 
 - (BOOL)isEnabled {
@@ -220,8 +221,9 @@ std::shared_ptr<lynx::devtool::NetworkRequestObserver> GetNetworkObserver(
 
 - (int)attachToDebug:(NSString*)url {
   if (devtool_ng_ != nullptr && url != nil) {
-    session_id_ = devtool_ng_->Attach([url UTF8String]);
-    return session_id_;
+    int session_id = devtool_ng_->Attach([url UTF8String]);
+    session_id_.store(session_id, std::memory_order_release);
+    return session_id;
   }
   return 0;
 }
@@ -229,7 +231,7 @@ std::shared_ptr<lynx::devtool::NetworkRequestObserver> GetNetworkObserver(
 - (void)detachToDebug {
   if (devtool_ng_ != nullptr) {
     devtool_ng_->Detach();
-    session_id_ = 0;
+    session_id_.store(0, std::memory_order_release);
   }
 }
 
