@@ -109,6 +109,7 @@ export const FrameworkMethod = {
   ViewsReportError: 'views.reportError',
   InterceptorRegister: 'interceptor.register',
   InterceptorDispose: 'interceptor.dispose',
+  InterceptorReportError: 'interceptor.reportError',
   InterceptorSettlePromise: 'interceptor.settlePromise',
   FrameworkViewsList: 'framework.views.list',
   FrameworkViewsGet: 'framework.views.get',
