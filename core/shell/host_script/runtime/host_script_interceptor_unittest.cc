@@ -433,15 +433,15 @@ TEST_F(HostScriptInterceptorTest, RejectsInvalidPriorityBeforeRegistration) {
   EXPECT_FALSE(provider_->HasHandlers(InterceptKind::kLoadTemplate));
 }
 
-TEST_F(HostScriptInterceptorTest, ProceedCommitsPatchAndStopsChain) {
+TEST_F(HostScriptInterceptorTest, FinalizeAppliesPatchAndStopsChain) {
   Install();
   Script(R"(
     globalThis.calls = [];
     interceptor.on('view.loadTemplate', (e, c) => {
-      if (Object.keys(c).sort().join() !== 'mock,next,proceed')
+      if (Object.keys(c).sort().join() !== 'finalize,mock,next,proceed')
         throw Error('unexpected chain decisions');
       calls.push('first');
-      return c.proceed({url:'patched-2'});
+      return c.finalize({url:'patched-2'});
     });
     interceptor.on('view.loadTemplate', (e, c) => {
       calls.push('second');
@@ -868,6 +868,108 @@ TEST_F(HostScriptInterceptorTest,
   EXPECT_FALSE(settled4.patch.IsTable());
 }
 
+TEST_F(HostScriptInterceptorTest, NextProjectsBytesAndFinalizeKeepsThem) {
+  Install();
+  Script(R"(
+    const name = 'view.loadTemplate';
+    globalThis.calls = [];
+    interceptor.on(name, () => calls.push('skipped'), {priority: 0.5});
+    interceptor.observe(name, e => calls.push(e.viewURL), {priority: 'low'});
+    interceptor.on(name, (e, c) => c.finalize(), {priority: 0.25});
+    interceptor.on(name, (e, c) => {
+      const { source } = e.request;
+      calls.push([e.viewURL, source.size, typeof source.bytes].join(':'));
+      return c.next({...e.request, url: 'final', initialData: { count: 7 }});
+    });
+    interceptor.observe(name, e => calls.push(e.request.url), {priority: -0.5});
+    interceptor.on(name, (e, c) => c.next({
+      url: 'hot', source: {kind: 'bytes', bytes: new Uint8Array([1, 2]).buffer}
+    }), {priority: 'high'});
+  )");
+  auto result = Dispatch();
+  ASSERT_FALSE(result.failed);
+  EXPECT_EQ(EvalString("calls.join(',')"), "hot,hot:2:undefined,final");
+  EXPECT_EQ(result.patch.GetProperty("url").StdString(), "final");
+  EXPECT_EQ(
+      result.patch.GetProperty("initialData").GetProperty("count").Number(), 7);
+  auto bytes = result.patch.GetProperty("source").GetProperty("bytes");
+  ASSERT_TRUE(bytes.IsByteArray());
+  EXPECT_EQ(bytes.ByteArray()->GetLength(), 2u);
+}
+
+TEST_F(HostScriptInterceptorTest, NextFinalizesAtEndAndMergesConfigByKey) {
+  Install();
+  Script(R"(
+    const name = 'view.create';
+    interceptor.on(name, (_, c) =>
+      c.next({fontScale: 1, lynxViewConfig: { a: 'a', b: 'b' }}));
+    interceptor.on(name, (_, c) =>
+      c.next({fontScale: 2, lynxViewConfig: { b: 'updated' }}));
+    interceptor.observe(name, e => { globalThis.scale = e.request.fontScale; });
+  )");
+  auto result = Dispatch(InterceptKind::kCreate);
+  ASSERT_FALSE(result.failed);
+  EXPECT_EQ(EvalString("scale"), "2");
+  EXPECT_EQ(result.patch.GetProperty("fontScale").Number(), 2);
+  auto config = result.patch.GetProperty("lynxViewConfig");
+  EXPECT_EQ(config.GetProperty("a").StdString(), "a");
+  EXPECT_EQ(config.GetProperty("b").StdString(), "updated");
+}
+
+TEST_F(HostScriptInterceptorTest, MockDiscardsEarlierNextPatch) {
+  Install();
+  Script(R"(
+    const name = 'resource.fetch';
+    globalThis.urls = [];
+    interceptor.on(name, (_, c) => c.next({url: 'redirect'}));
+    interceptor.observe(name, e => urls.push(e.request.url));
+    interceptor.on(name, (_, c) => c.mock({bytes: new ArrayBuffer(2)}));
+    interceptor.observe(name, e => urls.push(e.request.url));
+  )");
+  auto result = Dispatch(InterceptKind::kResourceFetch);
+  ASSERT_FALSE(result.failed);
+  EXPECT_FALSE(result.patch.IsTable());
+  EXPECT_TRUE(result.mock.IsTable());
+  EXPECT_EQ(EvalString("urls.join(',')"), "redirect,original");
+}
+
+TEST_F(HostScriptInterceptorTest, NextRejectsInvalidPatch) {
+  Install();
+  Script(R"(
+    globalThis.calls = [];
+    globalThis.first = interceptor.on('view.loadTemplate', (e, c) => {
+      calls.push('first');
+      return c.next({url: 'ignored', unknown: true});
+    });
+    globalThis.second = interceptor.on('view.loadTemplate', (e, c) => {
+      calls.push('second');
+      return c.proceed({url: 'from-second'});
+    });
+  )");
+  auto rejected = Dispatch();
+  EXPECT_TRUE(rejected.failed);
+  EXPECT_FALSE(rejected.patch.IsTable());
+  EXPECT_EQ(EvalString("calls.join(',')"), "first");
+
+  Script(R"(
+    first.dispose();
+    second.dispose();
+    calls = [];
+    interceptor.on('view.loadTemplate', (e, c) => {
+      calls.push('pass-undefined');
+      return c.next(undefined);
+    });
+    interceptor.on('view.loadTemplate', (e, c) => {
+      calls.push('final');
+      return c.proceed({url: 'after-undefined'});
+    });
+  )");
+  auto accepted = Dispatch();
+  EXPECT_FALSE(accepted.failed);
+  EXPECT_EQ(accepted.patch.GetProperty("url").StdString(), "after-undefined");
+  EXPECT_EQ(EvalString("calls.join(',')"), "pass-undefined,final");
+}
+
 TEST_F(HostScriptInterceptorTest, RegistrationSnapshotAndDispose) {
   Install();
   Script(R"(
@@ -928,7 +1030,7 @@ TEST_F(HostScriptInterceptorTest, ViewSnapshotsOnlyExposeCommittedPatches) {
       if (++calls === 1) {
         globalThis.firstEvent = e;
         e.request.url = 'mutated';
-        return c.proceed({url:'patched-2'});
+        return c.finalize({url:'patched-2'});
       }
       if (e === firstEvent || e.request === firstEvent.request ||
           e.request.url !== 'original' || firstEvent.request.url !== 'mutated')
@@ -1129,13 +1231,13 @@ TEST_F(HostScriptInterceptorTest, PromiseResumesOrderedObserverSnapshot) {
     interceptor.observe(name, e => calls.push(e.args[0]), {priority: 'low'});
     interceptor.on(name, () => calls.push('skipped'), {priority: 0.5});
     interceptor.on(name, async (e, c) => {
-      calls.push('second');
-      return c.proceed({args: ['final']});
+      calls.push('second:' + e.args[0]);
+      return c.finalize();
     });
     interceptor.on(name, async (e, c) => {
       calls.push('first');
       await new Promise(resolve => { globalThis.resume = resolve; });
-      return c.next();
+      return c.next({args: ['final']});
     }, {priority: 'high'});
     globalThis.removed = interceptor.observe(name, () => calls.push('gone'));
   )");
@@ -1156,7 +1258,7 @@ TEST_F(HostScriptInterceptorTest, PromiseResumesOrderedObserverSnapshot) {
   )");
   DrainJobs();
   EXPECT_EQ(completions, 1);
-  EXPECT_EQ(EvalString("calls.join(',')"), "first,second,final");
+  EXPECT_EQ(EvalString("calls.join(',')"), "first,second:final,final");
 }
 
 TEST_F(HostScriptInterceptorTest, ReentrantSettlementKeepsProceedDecision) {
@@ -1405,11 +1507,12 @@ TEST_F(HostScriptInterceptorTest, ObserversReceiveDeepLoadTemplatePatches) {
   Install();
   Script(R"(
     globalThis.depth = 0;
+    globalThis.action = 'proceed';
     globalThis.seen = [];
     interceptor.on('view.loadTemplate', (_, chain) => {
       let data = 0;
       for (let i = 0; i < depth; ++i) data = {x: data};
-      return chain.proceed({initialData: data});
+      return chain[action]({initialData: data});
     });
     interceptor.observe('view.loadTemplate', event => {
       let data = event.request.initialData;
@@ -1422,20 +1525,23 @@ TEST_F(HostScriptInterceptorTest, ObserversReceiveDeepLoadTemplatePatches) {
     });
   )");
   const auto before = Interceptor::FailureCount();
-  for (int depth : {60, 61}) {
-    Script(("depth = " + std::to_string(depth)).c_str());
-    auto result = Dispatch();
-    ASSERT_FALSE(result.failed);
-    auto data = result.patch.GetProperty("initialData");
-    for (int i = 0; i < depth; ++i) {
-      ASSERT_TRUE(data.IsTable());
-      data = data.GetProperty("x");
+  for (const char* action : {"proceed", "next", "finalize"}) {
+    Script((std::string("action = '") + action + "'; seen = [];").c_str());
+    for (int depth : {60, 61}) {
+      Script(("depth = " + std::to_string(depth)).c_str());
+      auto result = Dispatch();
+      ASSERT_FALSE(result.failed);
+      auto data = result.patch.GetProperty("initialData");
+      for (int i = 0; i < depth; ++i) {
+        ASSERT_TRUE(data.IsTable());
+        data = data.GetProperty("x");
+      }
+      ASSERT_TRUE(data.IsNumber());
+      EXPECT_EQ(data.Number(), 0);
+      EXPECT_EQ(Interceptor::FailureCount(), before);
     }
-    ASSERT_TRUE(data.IsNumber());
-    EXPECT_EQ(data.Number(), 0);
-    EXPECT_EQ(Interceptor::FailureCount(), before);
+    EXPECT_EQ(EvalString("seen.join(',')"), "60:0,61:0");
   }
-  EXPECT_EQ(EvalString("seen.join(',')"), "60:0,61:0");
 }
 
 TEST_F(HostScriptInterceptorTest, ObserverCopyFailureIsReported) {
