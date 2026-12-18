@@ -2284,6 +2284,36 @@ void App::OnScriptLoaded(const std::string& url, std::string script,
   }
 }
 
+void App::ExecuteInlineScripts(Runtime& rt) {
+  const auto& scripts = card_bundle_.js_bundle.GetInlineScripts();
+  if (scripts.empty() || !IsJsAppStateValid()) {
+    return;
+  }
+  auto app = js_app_.getObject(rt);
+  auto execute = app.getPropertyAsFunction(rt, "executeModule");
+  if (!execute) {
+    rt.reportJSIException(
+        BUILD_JSI_NATIVE_EXCEPTION("Missing executeModule for " + url_));
+    return;
+  }
+  for (const auto& script : scripts) {
+    // Blocks share a source URL, so a URL-keyed bytecode cache cannot
+    // distinguish their factories. Restore caching before running user code.
+    const bool use_bytecode = rt.GetEnableUserBytecode();
+    rt.SetEnableUserBytecode(false);
+    auto factory = EvaluateJsContent(rt, url_, script);
+    rt.SetEnableUserBytecode(use_bytecode);
+    if (!factory.has_value()) {
+      rt.reportJSIException(factory.error());
+      continue;
+    }
+    // require() resolves from the bundle entry name without the leading '/'.
+    execute->callWithThis(rt, app,
+                          {std::move(*factory),
+                           String::createFromAscii(rt, kAppServiceJSName + 1)});
+  }
+}
+
 void App::EvaluateScript(const std::string& url, std::string script,
                          ApiCallBack callback) {
   TRACE_EVENT(LYNX_TRACE_CATEGORY, APP_EVAL_SCRIPT, "url", url);
@@ -2796,6 +2826,8 @@ void App::SetJsAppObj(Object&& obj) {
   }
 
   js_app_ = Value(*rt, obj);
+  // Both initial load and reload register handlers before cached updates drain.
+  ExecuteInlineScripts(*rt);
   uint64_t trace_flow_id = TRACE_FLOW_ID();
   TRACE_EVENT(LYNX_TRACE_CATEGORY, APP_NOTIFY_JS_UPDATE_PAGE_DATA,
               [trace_flow_id](lynx::perfetto::EventContext ctx) {

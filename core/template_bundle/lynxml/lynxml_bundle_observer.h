@@ -5,12 +5,16 @@
 #ifndef CORE_TEMPLATE_BUNDLE_LYNXML_LYNXML_BUNDLE_OBSERVER_H_
 #define CORE_TEMPLATE_BUNDLE_LYNXML_LYNXML_BUNDLE_OBSERVER_H_
 
+#include <memory>
 #include <string>
 #include <vector>
 
 #include "core/template_bundle/lynxml/lynxml_parser.h"
 
 namespace lynx {
+namespace lepus {
+class QuickContextBundle;
+}  // namespace lepus
 namespace tasm {
 class LynxTemplateBundle;
 
@@ -28,14 +32,12 @@ class LynxMLBundleObserver final : public lynxml::LynxMLParser::Observer {
   const std::string& error() const { return error_; }
 
  private:
-  void AddMainScript(std::string source);
-  void AddBackgroundScript(std::string source);
   void AddStyle(const lynxml::SourceBlock& block);
   void AddStyleFragment(const std::string& source);
   LynxTemplateBundle& bundle_;
   std::string error_;
-  bool has_main_{false};
-  bool has_background_{false};
+  std::shared_ptr<lepus::QuickContextBundle> main_context_;
+  std::vector<std::string> background_scripts_;
   bool has_style_{false};
 };
 }  // namespace tasm

@@ -698,14 +698,26 @@ bool QuickContext::ExecuteBinaryWithBundle(const runtime::ContextBundle* bundle,
                                            Value* ret_val) {
   if (bundle) {
     const auto& quick_bundle = static_cast<const QuickContextBundle&>(*bundle);
-    const auto& source = quick_bundle.source();
-    if (!source.empty()) {
-      Value result;
-      return EvalBuf(source.data(), source.size(), ret_val ? *ret_val : result,
-                     quick_bundle.source_file_name().c_str());
+    if (!quick_bundle.sources().empty()) {
+      return EvalSources(quick_bundle.sources(), ret_val,
+                         quick_bundle.source_file_name().c_str());
     }
   }
   return ExecuteBinaryInternal(ret_val);
+}
+
+bool QuickContext::EvalSources(const std::vector<std::string>& sources,
+                               Value* ret, const char* file_name) {
+  Value result;
+  for (const auto& source : sources) {
+    if (!EvalBuf(source.data(), source.size(), result, file_name)) {
+      return false;
+    }
+  }
+  if (ret) {
+    *ret = std::move(result);
+  }
+  return true;
 }
 
 bool QuickContext::ExecuteBinaryInternal(Value* ret_val) {
@@ -1177,12 +1189,10 @@ bool QuickContext::DeSerialize(const runtime::ContextBundle& bundle,
                                bool reuse_context, Value* ret,
                                const char* file_name) {
   const auto& quick_bundle = static_cast<const QuickContextBundle&>(bundle);
-  if (!quick_bundle.source().empty()) {
+  if (!quick_bundle.sources().empty()) {
     if (reuse_context) {
-      const auto& source = quick_bundle.source();
-      Value result;
-      return EvalBuf(
-          source.data(), source.size(), ret ? *ret : result,
+      return EvalSources(
+          quick_bundle.sources(), ret,
           file_name ? file_name : quick_bundle.source_file_name().c_str());
     }
     return true;
