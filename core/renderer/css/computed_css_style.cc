@@ -332,6 +332,7 @@ bool SetBackgroundOrMaskImage(base::flex_optional<BackgroundData>& data,
   auto old_value = image_data->image;
   image_data->image_count = DefaultComputedStyle::DEFAULT_LONG;
   image_data->image = lepus::Value();
+  image_data->raw_image = lepus::Value();
   if (!reset) {
     if (!value.IsArray()) {
       return false;
@@ -344,6 +345,7 @@ bool SetBackgroundOrMaskImage(base::flex_optional<BackgroundData>& data,
       }
     }
     image_data->image = value.GetValue();
+    image_data->raw_image = image_data->image;
     image_data->clone_image = false;
   }
   return old_value != image_data->image;

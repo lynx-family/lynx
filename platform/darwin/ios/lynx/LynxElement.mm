@@ -34,10 +34,19 @@ static const int32_t kLynxElementQueryAttributes = 7;
 static const int32_t kLynxElementQueryAttribute = 8;
 static const int32_t kLynxElementQueryJSON = 9;
 static const int32_t kLynxElementQueryPosition = 10;
+static const int32_t kLynxElementQueryComputedStyles = 11;
 static const int32_t kInvalidLynxElementSign = -1;
 
 static NSDictionary<NSString *, id> *LynxElementDictionaryOrEmpty(id value) {
   return [value isKindOfClass:NSDictionary.class] ? value : @{};
+}
+
+static NSString *LynxElementStyleProperties(NSArray<NSString *> *properties) {
+  if (!properties) {
+    return nil;
+  }
+  NSData *data = [NSJSONSerialization dataWithJSONObject:properties options:0 error:nullptr];
+  return [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
 }
 
 static int32_t LynxElementSignFromValue(id value) {
@@ -55,6 +64,20 @@ static void LynxElementDispatchOnMain(dispatch_block_t block) {
   }
   dispatch_async(dispatch_get_main_queue(), block);
 }
+
+@interface LynxElementJSONOptions ()
+@property(nonatomic, copy) NSDictionary *fields;
+@end
+
+@implementation LynxElementJSONOptions
+- (void)includeComputedStyles {
+  self.fields = @{@"computedStyles" : @YES};
+}
+
+- (void)includeComputedStyles:(NSArray<NSString *> *)properties {
+  self.fields = @{@"computedStyles" : [[NSArray alloc] initWithArray:properties copyItems:YES]};
+}
+@end
 
 @interface LynxElement ()
 
@@ -326,11 +349,37 @@ static void LynxElementGetPlatformView(LynxTemplateRender *templateRender, int32
   LynxElementGetPlatformView(_templateRender, _sign, callback);
 }
 
+- (void)getComputedStyles:(void (^)(NSDictionary<NSString *, NSString *> *result))callback {
+  [self getComputedStyles:nil callback:callback];
+}
+
+- (void)getComputedStyles:(NSArray<NSString *> *)properties
+                 callback:(void (^)(NSDictionary<NSString *, NSString *> *result))callback {
+  if (callback) {
+    LynxElementQuerySign(_engineProxy, _sign, kLynxElementQueryComputedStyles,
+                         LynxElementStyleProperties(properties), ^(id result) {
+                           callback(LynxElementDictionaryOrEmpty(result));
+                         });
+  }
+}
+
 - (void)toJSONString:(void (^)(NSString *_Nullable result))callback {
+  [self toJSONStringWithOptions:nil callback:callback];
+}
+
+- (void)toJSONStringWithOptions:(LynxElementJSONOptions *)options
+                       callback:(void (^)(NSString *_Nullable result))callback {
   if (!callback) {
     return;
   }
-  LynxElementQuerySign(_engineProxy, _sign, kLynxElementQueryJSON, nil, ^(id result) {
+  NSString *argument = nil;
+  if (options) {
+    NSData *data = [NSJSONSerialization dataWithJSONObject:options.fields ?: @{}
+                                                   options:0
+                                                     error:nullptr];
+    argument = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+  }
+  LynxElementQuerySign(_engineProxy, _sign, kLynxElementQueryJSON, argument, ^(id result) {
     callback([result isKindOfClass:NSString.class] ? result : nil);
   });
 }
