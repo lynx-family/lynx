@@ -36,8 +36,15 @@ export class PerformanceController implements ITimingCollector {
     }
   }
 
+  public enableEventReporter(): boolean {
+    return !this.embeddedModeEnabled;
+  }
+
   public onPerformanceEvent(entry: Record<string, Object>): void {
     this.notifyPerformanceObservers(entry);
+    if (!this.enableEventReporter()) {
+      return;
+    }
 
     let service = this.getEventReporterService();
     if (service != undefined) {

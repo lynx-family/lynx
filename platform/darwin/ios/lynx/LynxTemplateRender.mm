@@ -1530,11 +1530,11 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
     }
   }
 
-  if (_context && _context.isEmbeddedModeOn) {
+  if (_logicExecutor && (_context.isLayoutInElementModeOn || _context.isFragmentLayerRenderOn)) {
     [self onLynxEventWithDictionary:@{
       @"method" : kSendGlobalEvent,
       @"name" : name,
-      @"params" : params
+      @"params" : params ?: @[]
     }];
   }
 }

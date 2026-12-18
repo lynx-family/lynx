@@ -68,6 +68,7 @@ export enum ThreadStrategyForRendering {
  */
 export enum EmbeddedMode {
   UNSET = 0,
+  // Use lightweight timing and disable standard event reporting.
   EMBEDDED_MODE_BASE = 1 << 0,
   ENGINE_POOL = 1 << 1,
   LAYOUT_IN_ELEMENT = 1 << 2,
@@ -486,8 +487,7 @@ export struct LynxView {
 
     let providers = [this.genericResourceFetcher, this.mediaResourceFetcher, this.templateResourceFetcher];
     this.perfController = new PerformanceController();
-    this.perfController.setEmbeddedModeEnabled(
-      (this.embeddedMode & EmbeddedMode.EMBEDDED_MODE_BASE) > 0);
+    this.perfController.setEmbeddedModeEnabled(this.isEmbeddedBaseModeOn());
     if (this.uiRendererCreator) {
       this.uiRenderer =
         this.uiRendererCreator.createUIRenderer(this.context,
@@ -934,14 +934,20 @@ export struct LynxView {
     TraceEvent.endSection(TraceCategory.Lynx, TraceEventDef.LYNX_VIEW_RELOAD);
   }
 
+  private isEmbeddedBaseModeOn(): boolean {
+    return (this.embeddedMode & EmbeddedMode.EMBEDDED_MODE_BASE) > 0;
+  }
+
   private updateUrl(url: string) {
     this.url = url;
-    LynxInfoReporterHelper.reportLynxTemplateEvent(LynxTemplateType.PAGE, url);
+    if (!this.isEmbeddedBaseModeOn()) {
+      LynxInfoReporterHelper.reportLynxTemplateEvent(LynxTemplateType.PAGE, url);
+    }
     this.updateGenericInfoURL(url);
   }
 
   private updateGenericInfoURL(url: string) {
-    if (!this.templateRenderer) {
+    if (!this.templateRenderer || this.isEmbeddedBaseModeOn()) {
       return;
     }
     LynxEventReporter.updateGenericInfo(LynxEventReporter.PROP_NAME_URL, url,
@@ -952,11 +958,13 @@ export struct LynxView {
     if (!this.templateRenderer) {
       return;
     }
-    const instanceId = this.templateRenderer.getInstanceId();
+    const instanceId = this.isEmbeddedBaseModeOn() ? undefined : this.templateRenderer.getInstanceId();
     let pipelineInfo = new LynxPipelineInfo(this.url);
     pipelineInfo.addPipelineOrigin(pipelineOrigin);
     this.clients.forEach(client => client.onPageStarted(this.context, pipelineInfo));
-    LynxEventReporter.onEvent(LynxEventReporter.LYNX_SDK_OPEN_PAGE_EVENT, instanceId);
+    if (instanceId !== undefined) {
+      LynxEventReporter.onEvent(LynxEventReporter.LYNX_SDK_OPEN_PAGE_EVENT, instanceId);
+    }
   }
 
   loadTemplate() {
@@ -966,7 +974,7 @@ export struct LynxView {
     }
     let timingOption: TimingOption = new TimingOption(TimingConstants.LOAD_BUNDLE);
     let loadBundleStartTimestamp = Date.now();
-    if ((this.embeddedMode & EmbeddedMode.EMBEDDED_MODE_BASE) > 0) {
+    if (this.isEmbeddedBaseModeOn()) {
       this.perfController?.markTiming(TimingConstants.LOAD_BUNDLE_START, '');
     }
     timingOption.setTiming(TimingConstants.PIPELINE_START, loadBundleStartTimestamp);
