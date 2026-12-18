@@ -219,9 +219,10 @@ export function bootstrapTool(
         if (!active) {
           throw new intrinsics.Error('Interceptor is no longer active');
         }
-        const { name, fn } = validateOnArgs(intrinsics, args);
+        const { name, fn, priority } = validateOnArgs(intrinsics, args);
         const handlerId = callFramework(FrameworkMethod.InterceptorRegister, {
           name,
+          priority,
         }) as number;
         localHandlers.set(handlerId, fn);
         let disposed = false;
