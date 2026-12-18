@@ -351,6 +351,19 @@ class LynxView {
 
   /**
    * @apidoc
+   * @brief Preload one font from a path or URL on the host UI thread.
+   * @param font_family The family name used by the template.
+   * @param src A path or URL. Sync fetchers must not wait on the UI thread.
+   * @param sync Set to true before LoadTemplate() for first layout.
+   *             Defaults to asynchronous loading.
+   */
+  void PreloadFont(const std::string& font_family, const std::string& src,
+                   bool sync = false) {
+    lynx_view_preload_font(lynx_view_, font_family.c_str(), src.c_str(), sync);
+  }
+
+  /**
+   * @apidoc
    * @brief Set the parent window of the `LynxView`.
    * @param parent The parent window of the `LynxView`.
    */

@@ -4,6 +4,7 @@
 #ifndef PLATFORM_EMBEDDER_PUBLIC_CAPI_LYNX_VIEW_CAPI_H_
 #define PLATFORM_EMBEDDER_PUBLIC_CAPI_LYNX_VIEW_CAPI_H_
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -61,6 +62,14 @@ LYNX_CAPI_EXPORT bool lynx_view_get_devtool_target(
 // empty string if no fixed runtime path was configured.
 LYNX_CAPI_EXPORT const char* lynx_view_get_webview2_fixed_runtime_path(
     lynx_view_t*);
+
+// Preloads a font from a path or URL. Clay caches fonts by family across views.
+// For first layout, call with sync=true before lynx_view_load_template.
+// Synchronous fetchers must complete without waiting on the UI thread.
+// Asynchronous loading does not delay template execution.
+LYNX_CAPI_EXPORT void lynx_view_preload_font(lynx_view_t* view,
+                                             const char* font_family,
+                                             const char* src, bool sync);
 
 // Using LynxLoadMeta to render LynxView, it is the main entrance for the client
 // to load Lynx templates.
