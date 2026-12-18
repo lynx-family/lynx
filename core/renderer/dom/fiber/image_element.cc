@@ -22,7 +22,7 @@ constexpr char kImagePlaceholder[] = "placeholder";
 constexpr char kImageTintColor[] = "tint-color";
 constexpr char kImageCapInsets[] = "cap-insets";
 constexpr char kImageCapInsetsScale[] = "cap-insets-scale";
-constexpr char kImageSkipRedirection[] = "skip-redirection";
+BASE_STATIC_STRING_DECL(kImageSkipRedirection, "skip-redirection");
 constexpr char kImageAutoplay[] = "autoplay";
 constexpr char kImageLoopCount[] = "loop-count";
 // Only the iOS renderer consumes these request options.
@@ -49,6 +49,22 @@ ImageFitMode ResolveImageFitMode(const base::String& mode) {
   return ImageFitMode::kScaleToFill;
 }
 
+bool ResolveSkipRedirection(const lepus::Value& value,
+                            const PageOptions& options) {
+  if (value.IsBool()) {
+    return value.Bool();
+  }
+  if (options.IsFragmentLayerRender() && value.IsString()) {
+    if (value.String().IsEqual("false")) {
+      return false;
+    }
+    if (value.String().IsEqual("true")) {
+      return true;
+    }
+  }
+  return options.ShouldSkipImageRedirectionByDefault();
+}
+
 float ResolveCapInsetsScale(const lepus::Value& value) {
   if (value.IsNumber()) {
     return static_cast<float>(value.Number());
@@ -69,6 +85,8 @@ ImageElement::ImageElement(ElementManager* manager, const base::String& tag)
 
   if (element_manager_->IsFragmentLayerRenderModeOn()) {
     SetDefaultOverflow(element_manager_->GetDefaultTextOverflow());
+    paint_info_.skip_redirection =
+        manager->GetPageOptions().ShouldSkipImageRedirectionByDefault();
   }
 
   element_manager_->IncreaseImageElementCount();
@@ -82,6 +100,13 @@ void ImageElement::AttachToElementManager(
 
   if (element_manager_->IsFragmentLayerRenderModeOn()) {
     SetDefaultOverflow(manager->GetDefaultTextOverflow());
+    // Read persisted attributes so clones keep explicit overrides on attach.
+    const auto& attrs = data_model()->attributes();
+    const auto it = attrs.find(kImageSkipRedirection);
+    const auto& options = manager->GetPageOptions();
+    paint_info_.skip_redirection =
+        it == attrs.end() ? options.ShouldSkipImageRedirectionByDefault()
+                          : ResolveSkipRedirection(it->second, options);
   }
 }
 
@@ -151,7 +176,8 @@ void ImageElement::ProcessAttributeForLayoutInElement(
   } else if (key.IsEqual(kImageCapInsetsScale)) {
     paint_info_.cap_insets_scale = ResolveCapInsetsScale(value);
   } else if (key.IsEqual(kImageSkipRedirection)) {
-    paint_info_.skip_redirection = value.IsBool() && value.Bool();
+    paint_info_.skip_redirection =
+        ResolveSkipRedirection(value, element_manager_->GetPageOptions());
   } else if (key.IsEqual(kImageAutoplay)) {
     paint_info_.autoplay = !value.IsBool() || value.Bool();
   } else if (key.IsEqual(kImageLoopCount)) {
@@ -192,7 +218,8 @@ void ImageElement::ResetAttribute(const base::String& key) {
     } else if (key.IsEqual(kImageCapInsetsScale)) {
       paint_info_.cap_insets_scale = 1.f;
     } else if (key.IsEqual(kImageSkipRedirection)) {
-      paint_info_.skip_redirection = false;
+      paint_info_.skip_redirection = element_manager_->GetPageOptions()
+                                         .ShouldSkipImageRedirectionByDefault();
     } else if (key.IsEqual(kImageAutoplay)) {
       paint_info_.autoplay = true;
     } else if (key.IsEqual(kImageLoopCount)) {

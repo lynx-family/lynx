@@ -909,6 +909,8 @@ fml::RefPtr<PaintImage> Fragment::GetOrCreateBackgroundImage(
 
   ImagePaintInfo paint_info;
   paint_info.is_background = true;
+  paint_info.skip_redirection =
+      element_manager()->GetPageOptions().ShouldSkipImageRedirectionByDefault();
   auto image = native_context->CreateImage(id(), url, paint_info, image_width,
                                            image_height, 0, true);
   if (!image) {
