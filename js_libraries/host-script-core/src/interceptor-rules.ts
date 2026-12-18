@@ -55,6 +55,13 @@ export function findKind(name: string): number {
 
 // Pure decision builders live independently of provider lifetime so saved
 // references (e.g. `const p = chain.proceed`) outlive Uninstall().
+export function makeFinalize(
+  payload?: unknown
+): { action: string; payload: unknown } {
+  return { action: 'finalize', payload: payload === undefined ? {} : payload };
+}
+
+// Keep scripts loaded by older tools working.
 export function makeProceed(
   payload?: unknown
 ): { action: string; payload: unknown } {
@@ -77,11 +84,13 @@ export function createChainCache(
   intrinsics: Intrinsics
 ): (kind: number) => Record<string, unknown> {
   const withNext = intrinsics.ObjectFreeze({
+    finalize: makeFinalize,
     proceed: makeProceed,
     mock: makeMock,
     next: makeNext,
   });
   const withoutNext = intrinsics.ObjectFreeze({
+    finalize: makeFinalize,
     proceed: makeProceed,
     mock: makeMock,
   });

@@ -514,7 +514,11 @@ export function bootstrapFramework(
       return { type: 'outcome', outcome: { status: DispatchStatus.Failed } };
     }
     const payload = returned.payload;
-    if (action === 'proceed' || (action === 'next' && supportsNext(kind))) {
+    if (
+      action === 'finalize' ||
+      action === 'proceed' ||
+      (action === 'next' && supportsNext(kind))
+    ) {
       if (!validator.applyPatch(kind, payload, target, mergedPatch, origSource))
         return { type: 'outcome', outcome: { status: DispatchStatus.Failed } };
       return action === 'next'
