@@ -48,6 +48,7 @@
 #import "LynxExposureModule.h"
 #import "LynxFetchModule.h"
 #import "LynxGroup+Internal.h"
+#import "LynxHostScriptViewHooks.h"
 #import "LynxIntersectionObserverModule.h"
 #import "LynxLogContext+Internal.h"
 #import "LynxResourceHandle+Internal.h"
@@ -556,6 +557,10 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
 
 // TODO(huangweiwu): maybe we need remove this method..
 - (void)clearForDestroy {
+  LynxLogContext* logContext = self.logContext;
+  if (logContext) {
+    [LynxHostScriptViewHooks unregisterView:logContext.viewId];
+  }
   @synchronized(self) {
     _isDestroyed = YES;
   }
@@ -570,6 +575,9 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
 }
 
 - (void)dealloc {
+  if (_logContext) {
+    [LynxHostScriptViewHooks unregisterView:_logContext.viewId];
+  }
   [self destroyStaticPageHost];
   if (_lynxEngine == nil) {
     [_lynxUIRenderer reset];
@@ -1042,6 +1050,10 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
 
 - (void)updateUrl:(NSString*)url {
   _url = url;
+  LynxLogContext* logContext = self.logContext;
+  if (logContext) {
+    [LynxHostScriptViewHooks updateURL:url identifier:logContext.viewId];
+  }
   // Refresh the process-wide tag before callbacks, even when this view's URL is unchanged.
   if (url) {
     [LynxService(LynxServiceMonitorProtocol) reportErrorGlobalContextTag:LynxContextTagLastLynxURL
@@ -1918,6 +1930,10 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
 }
 
 - (void)detachLynxView {
+  LynxLogContext* logContext = self.logContext;
+  if (logContext) {
+    [LynxHostScriptViewHooks unregisterView:logContext.viewId];
+  }
   [_delegate templateRenderOnDetach:self];
   if (_containerView) {
     _containerView = nil;
@@ -2583,6 +2599,9 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
 
 - (void)attachLynxView:(LynxView* _Nonnull)lynxView {
   TRACE_EVENT(LYNX_TRACE_CATEGORY, TEMPLATE_RENDER_ATTACH_LYNX_VIEW);
+  if (_containerView && _containerView != lynxView && [LynxHostScriptViewHooks hasDelegate]) {
+    [self detachLynxView];
+  }
   _containerView = lynxView;
   _delegate = (id<LynxTemplateRenderDelegate>)lynxView;
 
@@ -2604,6 +2623,11 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
 
   if (_devTool) {
     [_devTool attachLynxView:lynxView];
+  }
+
+  LynxLogContext* logContext = self.logContext;
+  if (logContext) {
+    [LynxHostScriptViewHooks registerView:lynxView identifier:logContext.viewId];
   }
 }
 

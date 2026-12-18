@@ -25,6 +25,7 @@ struct LynxViewEvent {
   enum class Type { kCreated, kLifecycle, kDestroyed };
   Type type;
   base::LynxEntityId view;
+  uint64_t generation = 0;
   // Lifecycle name, such as loadSuccess or error.
   std::string name;
   int32_t code = 0;
@@ -39,6 +40,7 @@ class LynxViewRegistry {
  public:
   struct Entry {
     base::LynxEntityId view;
+    uint64_t generation = 0;
   };
 
   // Receives events on the reporting thread. Implementations post them to
@@ -69,24 +71,31 @@ class LynxViewRegistry {
   void NotifyLifecycle(base::LynxEntityId view, std::string name,
                        int32_t code = 0, std::string message = {});
 
-  bool IsRegistered(base::LynxEntityId view) const;
+  bool IsRegistered(base::LynxEntityId view,
+                    uint64_t expected_generation = 0) const;
+  // Returns the monotonic binding generation for a live View, or 0 if absent.
+  uint64_t GetGeneration(base::LynxEntityId view) const;
   // Reads a JSON-encoded property value from cached properties first, then
   // falls back to LynxViewRefProxy::Query(key) outside the registry lock.
   std::optional<std::string> Query(base::LynxEntityId view,
-                                   const std::string& key) const;
+                                   const std::string& key,
+                                   uint64_t expected_generation = 0) const;
   std::vector<Entry> List() const;
 
-  // Returns whether the command was accepted. On the UI runner it is skipped
-  // when the guard fails or the View was unregistered meanwhile.
+  // Returns whether the command was accepted. When expected_generation is
+  // non-zero, both admission and UI-runner execution require the same binding
+  // generation so a stale proxy cannot mutate a rebound View.
   bool PostCommand(base::LynxEntityId view, std::string op,
                    ViewCommandPayload payload, Guard guard,
-                   LynxViewRefProxy::CommandCallback callback = {});
+                   LynxViewRefProxy::CommandCallback callback = {},
+                   uint64_t expected_generation = 0);
 
   void AddObserver(const std::shared_ptr<Observer>& observer);
   void RemoveObserver(const Observer* observer);
 
  private:
   struct Record {
+    uint64_t generation = 0;
     std::shared_ptr<LynxViewRefProxy> proxy;
     std::unordered_map<std::string, std::string> properties;
   };
@@ -95,6 +104,7 @@ class LynxViewRegistry {
 
   mutable std::mutex mutex_;
   fml::RefPtr<fml::TaskRunner> ui_runner_;
+  uint64_t next_generation_ = 0;
   std::unordered_map<base::LynxEntityId, Record> views_;
   std::vector<std::weak_ptr<Observer>> observers_;
 };

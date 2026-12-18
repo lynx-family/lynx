@@ -63,6 +63,11 @@ size_t NsSlot(const std::string& s) { return s == kNs[1] ? 1 : 0; }
 const char* NormNs(const std::string& s) { return kNs[NsSlot(s)]; }
 std::atomic<uint64_t> g_next_runtime_id{0};
 
+bool CanExecute(bool require_devtool) {
+  return require_devtool ? tasm::DevToolLifecycle::GetInstance().IsEnabled()
+                         : IsHostScriptRuntimeEnabled();
+}
+
 std::string CurrentThread() {
   std::ostringstream stream;
   stream << std::this_thread::get_id();
@@ -354,18 +359,18 @@ class DomainState final {
 
   Result Load(uint64_t id, const std::string& source, const std::string& url,
               const ProcessRuntime::LoadGuard& guard,
-              const std::string& ns = {}) {
+              const std::string& ns = {}, bool require_devtool = false) {
     AssertOwner();
     identity_.owner_thread = CurrentThread();
     if (!IsRunning())
       return WithError(Identity(), kHostScriptErrRuntimeShutdown);
-    if (!IsHostScriptRuntimeEnabled())
+    if (!CanExecute(require_devtool))
       return WithError(Identity(), kHostScriptErrHsrDebugDisabled);
     if (guard && !guard(ProcessRuntime::LoadStage::kStart))
       return WithError(Identity(), kHostScriptErrRuntimeLoadCancelled);
     if (NsSlot(ns) && !initialization_result_)
       if (auto init = Initialize(); !init.success) return init;
-    return Replace(id, source, url, guard, ns);
+    return Replace(id, source, url, guard, ns, require_devtool);
   }
 
  private:
@@ -464,7 +469,7 @@ class DomainState final {
 
   Result Replace(uint64_t id, const std::string& source, const std::string& url,
                  const ProcessRuntime::LoadGuard& guard = {},
-                 const std::string& ns = {}) {
+                 const std::string& ns = {}, bool require_devtool = false) {
     AssertOwner();
     if (!IsRunning())
       return WithError(Identity(), kHostScriptErrRuntimeShutdown);
@@ -498,6 +503,8 @@ class DomainState final {
       }
     }
     if (auto* br = framework_->Bridge(); br->HasControl()) {
+      if (require_devtool && !CanExecute(true))
+        return WithError(Identity(), kHostScriptErrHsrDebugDisabled);
       const bool first = !initialization_result_.value_or(Result{}).success;
       load_guard_ = &guard;
       if (guard) guard_ = [&] { return IsRunning() && guard(Stage::kStart); };
@@ -540,6 +547,8 @@ class DomainState final {
       }
     }
     if (result.success && !url.empty()) {
+      if (require_devtool && !CanExecute(true))
+        return WithError(result, kHostScriptErrHsrDebugDisabled);
       framework_->NotifyScriptBegin("loadScript", id, prev_tool_id, url,
                                     source);
       script_open = true;
@@ -557,7 +566,7 @@ class DomainState final {
       candidate.reset();
       return WithError(result, kHostScriptErrRuntimeShutdown);
     }
-    if (!IsHostScriptRuntimeEnabled()) {
+    if (!CanExecute(require_devtool)) {
       abort_script(kHostScriptErrHsrDebugDisabled);
       return WithError(result, kHostScriptErrHsrDebugDisabled);
     }
@@ -607,7 +616,7 @@ class DomainState final {
                 const Guard& guard,
                 CompletionValue completion_value = CompletionValue::kJSON,
                 bool from_binding = false, bool debug = false,
-                const std::string& ns = {}) {
+                const std::string& ns = {}, bool require_devtool = false) {
     AssertOwner();
     const char* cancel_error = from_binding
                                    ? kHostScriptErrSourceRuntimeDetached
@@ -615,6 +624,8 @@ class DomainState final {
     Result result;
     if (!IsRunning()) {
       result = WithError(Identity(), kHostScriptErrRuntimeShutdown);
+    } else if (require_devtool && !CanExecute(true)) {
+      result = WithError(Identity(), kHostScriptErrHsrDebugDisabled);
     } else if (guard && !guard()) {
       result = WithError(Identity(), cancel_error);
     } else if (!IsRunning()) {
@@ -626,6 +637,8 @@ class DomainState final {
       if (result.success && guard && !guard()) {
         result = WithError(Identity(), cancel_error);
       }
+      if (result.success && require_devtool && !CanExecute(true))
+        result = WithError(Identity(), kHostScriptErrHsrDebugDisabled);
       auto* br = framework_ ? framework_->Bridge() : nullptr;
       const bool ctrl = br && br->HasControl();
       const char* nns = NormNs(ns);
@@ -912,10 +925,11 @@ class ProcessRuntime::Impl {
 
   void Evaluate(Domain domain, std::string source, std::string url,
                 Completion completion, Guard guard, bool from_binding = false,
-                bool debug = false, std::string ns = {}) {
+                bool debug = false, std::string ns = {},
+                bool require_devtool = false) {
     auto generation = Current(domain);
     const char* error =
-        !IsHostScriptRuntimeEnabled() ? kHostScriptErrHsrDebugDisabled
+        !CanExecute(require_devtool) ? kHostScriptErrHsrDebugDisabled
         : IsLoading(domain, ns.c_str()) && !from_binding
             ? kHostScriptErrRuntimeLoading
         : !IsValidDomain(domain) ? kHostScriptErrInvalidDomain
@@ -940,10 +954,10 @@ class ProcessRuntime::Impl {
           return [expected_id = identity.runtime_id, source = std::move(source),
                   url = std::move(url), completion = std::move(completion),
                   guard = std::move(guard), from_binding, debug,
-                  ns = std::move(ns)](auto& owner) mutable {
+                  ns = std::move(ns), require_devtool](auto& owner) mutable {
             owner->Evaluate(expected_id, source, url, std::move(completion),
                             guard, CompletionValue::kJSON, from_binding, debug,
-                            ns);
+                            ns, require_devtool);
           };
         }) &&
         completion) {
@@ -1000,7 +1014,8 @@ class ProcessRuntime::Impl {
   }
 
   void LoadScript(Domain domain, std::string source, std::string url,
-                  Completion completion, LoadGuard guard, std::string ns = {}) {
+                  Completion completion, LoadGuard guard, std::string ns = {},
+                  bool require_devtool = false) {
     if (!IsValidDomain(domain)) {
       if (completion) completion(WithError({}, kHostScriptErrInvalidDomain));
       return;
@@ -1022,8 +1037,8 @@ class ProcessRuntime::Impl {
     {
       std::lock_guard<std::mutex> lock(lifecycle_mutex_);
       generation = Current(domain);
-      error = !IsHostScriptRuntimeEnabled() ? kHostScriptErrHsrDebugDisabled
-              : load_                       ? kHostScriptErrRuntimeLoading
+      error = !CanExecute(require_devtool) ? kHostScriptErrHsrDebugDisabled
+              : load_                      ? kHostScriptErrRuntimeLoading
               : state_ != ProcessState::kRunning || !generation
                   ? kHostScriptErrRuntimeNotRunning
                   : nullptr;
@@ -1039,10 +1054,10 @@ class ProcessRuntime::Impl {
       return;
     }
     const auto id = g_next_runtime_id.fetch_add(1) + 1;
-    if (!generation->Post([this, load, id] {
-          return [this, load, id](auto& owner) {
-            auto result =
-                owner->Load(id, load->source, load->url, load->guard, load->ns);
+    if (!generation->Post([this, load, id, require_devtool] {
+          return [this, load, id, require_devtool](auto& owner) {
+            auto result = owner->Load(id, load->source, load->url, load->guard,
+                                      load->ns, require_devtool);
             FinishLoad(load, std::move(result));
           };
         }))
@@ -1141,6 +1156,13 @@ void ProcessRuntime::Evaluate(Domain domain, std::string source,
                   std::move(ns));
 }
 
+void ProcessRuntime::EvaluateForDevTool(Domain domain, std::string source,
+                                        std::string url, Completion completion,
+                                        bool debug) {
+  impl_->Evaluate(domain, std::move(source), std::move(url),
+                  std::move(completion), {}, false, debug, {}, true);
+}
+
 void ProcessRuntime::RunOnThread(Domain domain, std::string source,
                                  std::string url, Completion completion,
                                  Guard guard, std::string ns) {
@@ -1160,6 +1182,13 @@ void ProcessRuntime::LoadScript(std::string source, std::string url,
                                 LoadGuard guard, std::string ns) {
   impl_->LoadScript(domain, std::move(source), std::move(url),
                     std::move(completion), std::move(guard), std::move(ns));
+}
+
+void ProcessRuntime::LoadScriptForDevTool(std::string source, std::string url,
+                                          Completion completion,
+                                          Domain domain) {
+  impl_->LoadScript(domain, std::move(source), std::move(url),
+                    std::move(completion), {}, {}, true);
 }
 
 void ProcessRuntime::Shutdown(Completion completion) {

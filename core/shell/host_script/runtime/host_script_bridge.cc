@@ -4,6 +4,7 @@
 
 #include "core/shell/host_script/runtime/host_script_bridge.h"
 
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <limits>
@@ -35,6 +36,22 @@ uint64_t ReadUInt64(Napi::Value v) {
   if (!v.IsNumber()) return 0;
   double n = v.As<Napi::Number>().DoubleValue();
   return n > 0 ? static_cast<uint64_t>(n) : 0;
+}
+
+bool ReadOptionalGeneration(Napi::Object o, uint64_t* out) {
+  auto v = o.Get("generation");
+  if (v.IsEmpty() || v.IsUndefined() || v.IsNull()) {
+    *out = 0;
+    return true;
+  }
+  if (!v.IsNumber()) return false;
+  double n = v.As<Napi::Number>().DoubleValue();
+  if (!std::isfinite(n) || std::floor(n) != n || n < 1.0 ||
+      n > 9007199254740991.0) {
+    return false;
+  }
+  *out = static_cast<uint64_t>(n);
+  return true;
 }
 
 int32_t ReadInt(Napi::Object o, const char* k, int32_t def = 0) {
@@ -620,6 +637,8 @@ void HostScriptBridge::OnViewDestroyed(base::LynxEntityId view) {
       }
     });
   } else if (std::this_thread::get_id() == owner_thread_id_) {
+    // A page memory slot belongs to its VM, not the Host Script VM.
+    fml::JSMemoryTrackAsCommon memory_scope;
     Napi::ContextScope context_scope(env_);
     Napi::HandleScope scope(env_);
     CancelPending(0, view_id);
@@ -850,13 +869,16 @@ void HostScriptBridge::OnViewEvent(const LynxViewEvent& event) {
     auto self = weak.lock();
     if (!self || !self->IsActive()) return;
     const auto view_id = std::to_string(event.view);
+    const double generation = static_cast<double>(event.generation);
     if (event.type == LynxViewEvent::Type::kCreated) {
       self->EmitEvent("view.created", [&](Napi::Env env, Napi::Object& p) {
         p.Set("viewId", Napi::String::New(env, view_id));
+        p.Set("generation", Napi::Number::New(env, generation));
       });
     } else if (event.type == LynxViewEvent::Type::kLifecycle) {
       self->EmitEvent("view.lifecycle", [&](Napi::Env env, Napi::Object& p) {
         p.Set("viewId", Napi::String::New(env, view_id));
+        p.Set("generation", Napi::Number::New(env, generation));
         p.Set("name", Napi::String::New(env, event.name));
         p.Set("code", Napi::Number::New(env, event.code));
         p.Set("message", Napi::String::New(env, event.message));
@@ -865,6 +887,7 @@ void HostScriptBridge::OnViewEvent(const LynxViewEvent& event) {
       self->CancelPending(0, view_id);
       self->EmitEvent("view.destroyed", [&](Napi::Env env, Napi::Object& p) {
         p.Set("viewId", Napi::String::New(env, view_id));
+        p.Set("generation", Napi::Number::New(env, generation));
       });
     }
   });
@@ -925,6 +948,7 @@ void HostScriptBridge::EmitEvent(
     const std::string& type,
     std::function<void(Napi::Env, Napi::Object&)> populate) {
   if (!IsActive() || on_event_.IsEmpty()) return;
+  // A page memory slot belongs to its VM, not the Host Script VM.
   fml::JSMemoryTrackAsCommon memory_scope;
   Napi::ContextScope context_scope(env_);
   Napi::HandleScope scope(env_);
@@ -1108,16 +1132,27 @@ Napi::Value HostScriptBridge::HandleQuery(const Napi::CallbackInfo& info) {
   if (key.compare(0, 5, "view.") == 0) {
     base::LynxEntityId view = base::kUnavailableLynxEntityId;
     if (!ParseViewId(ReadStr(params, "viewId"), &view)) {
-      return key == "view.available" ? Napi::Boolean::New(env, false)
-                                     : env.Null();
+      if (key == "view.available") return Napi::Boolean::New(env, false);
+      if (key == "view.generation") return Napi::Number::New(env, 0);
+      return env.Null();
     }
     const auto prop = key.substr(5);
+    if (prop == "generation") {
+      uint64_t generation =
+          IsActive() ? LynxViewRegistry::GetInstance().GetGeneration(view) : 0;
+      return Napi::Number::New(env, static_cast<double>(generation));
+    }
+    uint64_t expected_generation = 0;
+    if (!ReadOptionalGeneration(params, &expected_generation)) {
+      return prop == "available" ? Napi::Boolean::New(env, false) : env.Null();
+    }
     if (prop == "available") {
       return Napi::Boolean::New(
-          env,
-          IsActive() && LynxViewRegistry::GetInstance().IsRegistered(view));
+          env, IsActive() && LynxViewRegistry::GetInstance().IsRegistered(
+                                 view, expected_generation));
     }
-    auto value = LynxViewRegistry::GetInstance().Query(view, prop);
+    auto value =
+        LynxViewRegistry::GetInstance().Query(view, prop, expected_generation);
     return value ? Napi::String::New(env, *value) : env.Null();
   }
   if (key.compare(0, 9, "platform.") == 0) {
@@ -1297,8 +1332,11 @@ Napi::Value HostScriptBridge::DispatchViewCommand(const std::string& op,
                                                   Napi::Value cb_val) {
   auto env = env_;
   base::LynxEntityId view = base::kUnavailableLynxEntityId;
+  uint64_t expected_generation = 0;
   if (!IsActive() || !ParseViewId(ReadStr(payload, "viewId"), &view) ||
-      !LynxViewRegistry::GetInstance().IsRegistered(view)) {
+      !ReadOptionalGeneration(payload, &expected_generation) ||
+      !LynxViewRegistry::GetInstance().IsRegistered(view,
+                                                    expected_generation)) {
     ClearPending(env);
     return Napi::Boolean::New(env, false);
   }
@@ -1343,7 +1381,8 @@ Napi::Value HostScriptBridge::DispatchViewCommand(const std::string& op,
   }
   bool accepted = LynxViewRegistry::GetInstance().PostCommand(
       view, op, std::move(cmd),
-      MakeToolGuard(ReadUInt64(payload.Get("toolId"))), std::move(cmd_cb));
+      MakeToolGuard(ReadUInt64(payload.Get("toolId"))), std::move(cmd_cb),
+      expected_generation);
   if (!accepted && cb_id != 0) async_callbacks_.erase(cb_id);
   return Napi::Boolean::New(env, accepted);
 }

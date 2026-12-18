@@ -24,6 +24,7 @@
 #include "core/renderer/utils/devtool_lifecycle.h"
 #include "core/renderer/utils/devtool_state.h"
 #include "core/shell/host_script/lynx_view/lynx_view_registry.h"
+#include "core/shell/host_script/runtime/host_script_constants.h"
 #include "core/shell/host_script/runtime/host_script_interceptor_bindings.h"
 #include "core/shell/host_script/runtime/host_script_platform_registry.h"
 #include "core/shell/host_script/runtime/interceptor.h"
@@ -961,6 +962,143 @@ TEST_F(ProcessRuntimeTest, ShutdownCancelsReplacementWithoutRestarting) {
                 .front()
                 .value_json,
             "\"undefined\"");
+}
+
+TEST_F(ProcessRuntimeTest, QueuedDevToolRequestsCheckDebugStateOnOwner) {
+  Initialize("");
+  EXPECT_EQ(Value(Domain::kBTS, "globalThis.debugValue = 'initial'"),
+            "\"initial\"");
+  RunnerBlock bts(runners_.bts);
+  RunnerBlock mts(runners_.mts);
+  auto evaluated = std::make_shared<Results>();
+  runtime_.EvaluateForDevTool(Domain::kBTS, "debugValue = 'changed'", "eval.js",
+                              Collect(evaluated), false);
+  auto loaded = std::make_shared<Results>();
+  runtime_.LoadScriptForDevTool("globalThis.loaded = true", "entry.js",
+                                Collect(loaded), Domain::kMTS);
+
+  tasm::DevToolLifecycle::GetInstance().SyncStateFromPlatform(
+      tasm::DevToolState::ATTACHED);
+  bts.Release();
+  mts.Release();
+  ASSERT_TRUE(evaluated->WaitFor(1));
+  ASSERT_TRUE(loaded->WaitFor(1));
+  EXPECT_EQ(evaluated->Values().front().error, "HSR_DEBUG_DISABLED");
+  EXPECT_EQ(loaded->Values().front().error, "HSR_DEBUG_DISABLED");
+
+  tasm::DevToolLifecycle::GetInstance().SyncStateFromPlatform(
+      tasm::DevToolState::ENABLED);
+  EXPECT_EQ(Value(Domain::kBTS, "debugValue"), "\"initial\"");
+  EXPECT_EQ(Value(Domain::kMTS, "typeof loaded"), "\"undefined\"");
+}
+
+TEST_F(ProcessRuntimeTest, QueuedViewCommandCannotCrossARebind) {
+  constexpr base::LynxEntityId kView = 1;
+  RegisterView(kView, "");
+  auto& registry = LynxViewRegistry::GetInstance();
+  const uint64_t initial_generation = registry.GetGeneration(kView);
+  ASSERT_GT(initial_generation, 0u);
+  auto replacement_commands = std::make_shared<CommandLog>();
+  auto result = std::make_shared<std::promise<std::string>>();
+  auto completed = result->get_future();
+  auto runner = platform_->GetTaskRunner();
+  RunnerBlock blocked(runner);
+  runner->PostTask([&registry, replacement_commands] {
+    registry.Unregister(kView);
+    EXPECT_TRUE(registry.Register(
+        kView, std::make_shared<FakeLynxView>(replacement_commands)));
+  });
+  EXPECT_TRUE(registry.PostCommand(
+      kView, "sendGlobalEvent", {R"({"name":"stale","params":"[]"})", {}}, {},
+      [result](std::optional<std::string> error, std::optional<std::string>) {
+        result->set_value(error.value_or(""));
+      },
+      initial_generation));
+  blocked.Release();
+  ASSERT_EQ(completed.wait_for(kTimeout), std::future_status::ready);
+  EXPECT_EQ(completed.get(), kHostScriptErrInvalidState);
+  EXPECT_TRUE(Commands().empty());
+  EXPECT_TRUE(replacement_commands->Values().empty());
+  EXPECT_FALSE(registry.IsRegistered(kView, initial_generation));
+  EXPECT_FALSE(registry.PostCommand(
+      kView, "sendGlobalEvent", {R"({"name":"staleAfter","params":"[]"})", {}},
+      {}, {}, initial_generation));
+  const uint64_t rebound_generation = registry.GetGeneration(kView);
+  EXPECT_GT(rebound_generation, initial_generation);
+  EXPECT_TRUE(registry.PostCommand(kView, "sendGlobalEvent",
+                                   {R"({"name":"current","params":"[]"})", {}},
+                                   {}, {}, rebound_generation));
+  Flush();
+  EXPECT_EQ(replacement_commands->Values(),
+            (std::vector<std::string>{"sendGlobalEvent:current[]"}));
+}
+
+TEST_F(ProcessRuntimeTest, ReboundViewInvalidatesPreviousProxyInstance) {
+  constexpr base::LynxEntityId kView = 1;
+  RegisterView(kView, "https://example.com/old", 101);
+  InitializeWithInterceptor();
+  ASSERT_EQ(Value(Domain::kBTS, R"(
+    globalThis.oldView = lynxViews.get('1');
+    globalThis.oldEvents = [];
+    globalThis.newEvents = [];
+    globalThis.oldView.on('destroyed', () => globalThis.oldEvents.push('destroyed'));
+    globalThis.oldView.on('loadSuccess', () => globalThis.oldEvents.push('loadSuccess'));
+    [globalThis.oldView.url, globalThis.oldView.debugRouterSessionId]
+  )"),
+            R"(["https://example.com/old",101])");
+
+  auto& registry = LynxViewRegistry::GetInstance();
+  auto replacement_commands = std::make_shared<CommandLog>();
+  OnRunner(platform_->GetTaskRunner(), [&] {
+    registry.Unregister(kView);
+    EXPECT_TRUE(registry.Register(
+        kView, std::make_shared<FakeLynxView>(replacement_commands, 202),
+        {{"url", R"("https://example.com/new")"}}));
+  });
+  Flush();
+
+  EXPECT_EQ(
+      Value(Domain::kBTS, R"(
+    (() => {
+      const oldProxy = globalThis.oldView;
+      const newProxy = lynxViews.get('1');
+      let oldSubscribeError = '';
+      try {
+        oldProxy.on('loadSuccess', () => {});
+      } catch (e) {
+        oldSubscribeError = e.code || String(e);
+      }
+      newProxy.on('destroyed', () => globalThis.newEvents.push('destroyed'));
+      newProxy.on('loadSuccess', () => globalThis.newEvents.push('loadSuccess'));
+      return [
+        oldProxy !== newProxy,
+        oldProxy.available,
+        oldProxy.url,
+        oldProxy.debugRouterSessionId,
+        oldProxy.updateMetaData({ updateData: { stale: 1 } }),
+        oldProxy.sendGlobalEvent('staleEvent'),
+        oldSubscribeError,
+        newProxy.available,
+        newProxy.url,
+        newProxy.debugRouterSessionId,
+        newProxy.updateMetaData({ updateData: { fresh: 2 } }),
+        newProxy.sendGlobalEvent('freshEvent'),
+        globalThis.oldEvents,
+      ];
+    })()
+  )"),
+      R"([true,false,"",null,false,false,"INVALID_STATE",true,"https://example.com/new",202,true,true,["destroyed"]])");
+
+  OnRunner(platform_->GetTaskRunner(),
+           [&] { registry.NotifyLifecycle(kView, "loadSuccess"); });
+  Flush();
+
+  EXPECT_EQ(Value(Domain::kBTS, "[globalThis.oldEvents, globalThis.newEvents]"),
+            R"([["destroyed"],["loadSuccess"]])");
+  EXPECT_TRUE(Commands().empty());
+  EXPECT_EQ(replacement_commands->Values(),
+            (std::vector<std::string>{R"(updateMetaData:{"fresh":2})",
+                                      "sendGlobalEvent:freshEvent[]"}));
 }
 
 TEST_F(ProcessRuntimeTest, DebugDisableDuringReplacementPreventsRestart) {

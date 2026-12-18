@@ -216,8 +216,29 @@ export function bootstrapFramework(
   // Persistent process-level state living in the Framework Realm:
   // Unified View ledger (live + bounded recently-destroyed ring buffer).
   const liveViews = new intrinsics.Map<string, HsrFrameworkViewRecord>();
+  const liveViewGenerations = new intrinsics.Map<string, number>();
   const destroyedViews: HsrFrameworkViewRecord[] = [];
   const destroyedById = new intrinsics.Map<string, HsrFrameworkViewRecord>();
+
+  const readGeneration = (val: unknown): number =>
+    typeof val === 'number' &&
+    intrinsics.NumberIsFinite(val) &&
+    intrinsics.MathFloor(val) === val &&
+    val > 0
+      ? val
+      : 0;
+
+  const bindingKey = (viewId: string, generation: number): string =>
+    viewId + '#' + generation;
+
+  const queryViewGeneration = (viewId: string): number =>
+    readGeneration(bridge.query(BridgeQuery.ViewGeneration, { viewId }));
+
+  const viewQueryParams = (
+    viewId: string,
+    generation = 0
+  ): Record<string, unknown> =>
+    generation > 0 ? { viewId, generation } : { viewId };
 
   const errReply = (
     code: string,
@@ -227,12 +248,18 @@ export function bootstrapFramework(
     __hsrErr: { code, message, typeError },
   });
 
-  const queryViewUrl = (viewId: string): string =>
-    parseJsonString(bridge.query(BridgeQuery.ViewUrl, { viewId }), intrinsics);
+  const queryViewUrl = (viewId: string, generation = 0): string =>
+    parseJsonString(
+      bridge.query(BridgeQuery.ViewUrl, viewQueryParams(viewId, generation)),
+      intrinsics
+    );
 
-  const queryViewSessionId = (viewId: string): number | null =>
+  const queryViewSessionId = (viewId: string, generation = 0): number | null =>
     parseSessionId(
-      bridge.query(BridgeQuery.ViewDebugRouterSessionId, { viewId }),
+      bridge.query(
+        BridgeQuery.ViewDebugRouterSessionId,
+        viewQueryParams(viewId, generation)
+      ),
       intrinsics
     );
 
@@ -248,9 +275,12 @@ export function bootstrapFramework(
 
   const ensureLiveView = (
     viewId: string,
-    refreshSession = false
+    refreshSession = false,
+    expectedGeneration = 0
   ): HsrFrameworkViewRecord => {
     let rec = liveViews.get(viewId);
+    const generation =
+      expectedGeneration > 0 ? expectedGeneration : queryViewGeneration(viewId);
     if (!rec) {
       const sid = refreshSession ? queryViewSessionId(viewId) : null;
       const available =
@@ -270,7 +300,16 @@ export function bootstrapFramework(
         lastError: null,
       };
       liveViews.set(viewId, rec);
+      if (generation > 0) {
+        liveViewGenerations.set(viewId, generation);
+      }
       return rec;
+    }
+    if (generation > 0) {
+      const prev = liveViewGenerations.get(viewId) ?? 0;
+      if (generation > prev) {
+        liveViewGenerations.set(viewId, generation);
+      }
     }
     const url = queryViewUrl(viewId);
     if (url) rec.url = url;
@@ -498,12 +537,18 @@ export function bootstrapFramework(
     }
   };
 
-  const recordDestroyedView = (viewId: string): void => {
+  const recordDestroyedView = (viewId: string, generation = 0): void => {
     const now = intrinsics.DateNow();
-    let rec = liveViews.get(viewId);
-    if (rec) {
-      liveViews.delete(viewId);
-    } else {
+    const currentGen = liveViewGenerations.get(viewId) ?? 0;
+    let rec: HsrFrameworkViewRecord | undefined;
+    if (generation === 0 || currentGen === 0 || currentGen === generation) {
+      rec = liveViews.get(viewId);
+      if (rec) {
+        liveViews.delete(viewId);
+        liveViewGenerations.delete(viewId);
+      }
+    }
+    if (!rec) {
       rec = {
         viewId,
         available: false,
@@ -969,7 +1014,7 @@ export function bootstrapFramework(
       : toProceed(mergedPatch);
   };
 
-  const notifyViewCreated = (viewId: string): void => {
+  const notifyViewCreated = (viewId: string, generation: number): void => {
     if (!active) return;
     const head = domainHandlersByKind[InterceptKind.ViewCreated];
     const windowEnd = nextHandlerId - 1;
@@ -978,13 +1023,21 @@ export function bootstrapFramework(
       if (!entry.active || entry.id > windowEnd) continue;
       const entryTool = tools.get(entry.toolId);
       if (!isToolActive(entryTool)) continue;
-      if (!bridge.query(BridgeQuery.ViewAvailable, { viewId })) return;
+      if (
+        !bridge.query(
+          BridgeQuery.ViewAvailable,
+          viewQueryParams(viewId, generation)
+        )
+      ) {
+        return;
+      }
       const reply = invokeTool(
         entryTool.toolId,
         ToolOp.InterceptorViewCreated,
         {
           handlerId: entry.id,
           viewId,
+          generation,
         }
       );
       if (!reply.ok && reply.threw) {
@@ -1191,29 +1244,37 @@ export function bootstrapFramework(
     }
     if (type === BridgeEvent.ViewCreated) {
       const viewId = typeof payload.viewId === 'string' ? payload.viewId : '';
+      const generation = readGeneration(payload.generation);
       if (!viewId) return;
-      ensureLiveView(viewId);
-      notifyViewCreated(viewId);
+      ensureLiveView(viewId, false, generation);
+      notifyViewCreated(viewId, generation);
       return;
     }
     if (type === BridgeEvent.ViewLifecycle) {
       const viewId = typeof payload.viewId === 'string' ? payload.viewId : '';
+      const generation = readGeneration(payload.generation);
       if (!viewId) return;
       const name = typeof payload.name === 'string' ? payload.name : '';
       const code = typeof payload.code === 'number' ? payload.code : 0;
       const message =
         typeof payload.message === 'string' ? payload.message : '';
-      const rec = ensureLiveView(viewId);
-      pushLifecycle(rec, {
-        name,
-        code,
-        message,
-        timestamp: intrinsics.DateNow(),
-      });
-      forEachActiveTool((t) => {
-        if (t.listeningViews.has(viewId)) {
-          invokeTool(t.toolId, ToolOp.ViewLifecycle, {
+      const currentGen = liveViewGenerations.get(viewId) ?? 0;
+      if (generation === 0 || currentGen === 0 || currentGen <= generation) {
+        const rec = ensureLiveView(viewId, false, generation);
+        pushLifecycle(rec, {
+          name,
+          code,
+          message,
+          timestamp: intrinsics.DateNow(),
+        });
+      }
+      if (generation === 0) return;
+      const key = bindingKey(viewId, generation);
+      forEachActiveTool((tool) => {
+        if (tool.listeningViews.has(key)) {
+          invokeTool(tool.toolId, ToolOp.ViewLifecycle, {
             viewId,
+            generation,
             name,
             code,
             message,
@@ -1224,13 +1285,19 @@ export function bootstrapFramework(
     }
     if (type === BridgeEvent.ViewDestroyed) {
       const viewId = typeof payload.viewId === 'string' ? payload.viewId : '';
+      const generation = readGeneration(payload.generation);
       if (!viewId) return;
-      recordDestroyedView(viewId);
-      forEachActiveTool((t) => {
-        if (t.watchedViews.has(viewId)) {
-          t.watchedViews.delete(viewId);
-          t.listeningViews.delete(viewId);
-          invokeTool(t.toolId, ToolOp.ViewDestroyed, { viewId });
+      recordDestroyedView(viewId, generation);
+      if (generation === 0) return;
+      const key = bindingKey(viewId, generation);
+      forEachActiveTool((tool) => {
+        if (tool.watchedViews.has(key)) {
+          tool.watchedViews.delete(key);
+          tool.listeningViews.delete(key);
+          invokeTool(tool.toolId, ToolOp.ViewDestroyed, {
+            viewId,
+            generation,
+          });
         }
       });
       return;
@@ -1424,22 +1491,44 @@ export function bootstrapFramework(
     if (method === FrameworkMethod.ViewsListIds) {
       return queryLiveIds();
     }
+    if (method === FrameworkMethod.ViewsGeneration) {
+      const viewId = typeof payload.viewId === 'string' ? payload.viewId : '';
+      return queryViewGeneration(viewId);
+    }
     if (method === FrameworkMethod.ViewsAvailable) {
       const viewId = typeof payload.viewId === 'string' ? payload.viewId : '';
-      return Boolean(bridge.query(BridgeQuery.ViewAvailable, { viewId }));
+      const generation = readGeneration(payload.generation);
+      return Boolean(
+        bridge.query(
+          BridgeQuery.ViewAvailable,
+          viewQueryParams(viewId, generation)
+        )
+      );
     }
     if (method === FrameworkMethod.ViewsUrl) {
       const viewId = typeof payload.viewId === 'string' ? payload.viewId : '';
-      const url = queryViewUrl(viewId);
+      const generation = readGeneration(payload.generation);
+      const url = queryViewUrl(viewId, generation);
       const rec = liveViews.get(viewId);
-      if (rec && url) rec.url = url;
+      const currentGen = liveViewGenerations.get(viewId) ?? 0;
+      if (rec && url && (generation === 0 || currentGen === generation)) {
+        rec.url = url;
+      }
       return url;
     }
     if (method === FrameworkMethod.ViewsSessionId) {
       const viewId = typeof payload.viewId === 'string' ? payload.viewId : '';
-      const sid = queryViewSessionId(viewId);
+      const generation = readGeneration(payload.generation);
+      const sid = queryViewSessionId(viewId, generation);
       const rec = liveViews.get(viewId);
-      if (rec && sid !== null) rec.debugRouterSessionId = sid;
+      const currentGen = liveViewGenerations.get(viewId) ?? 0;
+      if (
+        rec &&
+        sid !== null &&
+        (generation === 0 || currentGen === generation)
+      ) {
+        rec.debugRouterSessionId = sid;
+      }
       return sid;
     }
     if (method === FrameworkMethod.ViewsFindBySession) {
@@ -1457,17 +1546,26 @@ export function bootstrapFramework(
     }
     if (method === FrameworkMethod.ViewsCommand) {
       const viewId = typeof payload.viewId === 'string' ? payload.viewId : '';
+      const generation = readGeneration(payload.generation);
       const op = typeof payload.op === 'string' ? payload.op : '';
       const paramsJson =
         typeof payload.paramsJson === 'string' ? payload.paramsJson : '{}';
       const binary = payload.binary;
-      if (!bridge.query(BridgeQuery.ViewAvailable, { viewId })) return false;
+      if (
+        !bridge.query(
+          BridgeQuery.ViewAvailable,
+          viewQueryParams(viewId, generation)
+        )
+      ) {
+        return false;
+      }
       const send = (): boolean => {
         const cmdPayload: Record<string, unknown> = {
           viewId,
           paramsJson,
           toolId,
         };
+        if (generation > 0) cmdPayload.generation = generation;
         if (binary !== undefined) cmdPayload.binary = binary;
         return Boolean(bridge.dispatch(BridgeOp.ViewPrefix + op, cmdPayload));
       };
@@ -1481,14 +1579,19 @@ export function bootstrapFramework(
     }
     if (method === FrameworkMethod.ViewsWatch) {
       const viewId = typeof payload.viewId === 'string' ? payload.viewId : '';
-      if (viewId) tool.watchedViews.add(viewId);
+      const generation = readGeneration(payload.generation);
+      if (viewId && generation > 0) {
+        tool.watchedViews.add(bindingKey(viewId, generation));
+      }
       return undefined;
     }
     if (method === FrameworkMethod.ViewsSetListening) {
       const viewId = typeof payload.viewId === 'string' ? payload.viewId : '';
-      if (viewId) {
-        if (payload.listening) tool.listeningViews.add(viewId);
-        else tool.listeningViews.delete(viewId);
+      const generation = readGeneration(payload.generation);
+      if (viewId && generation > 0) {
+        const key = bindingKey(viewId, generation);
+        if (payload.listening) tool.listeningViews.add(key);
+        else tool.listeningViews.delete(key);
       }
       return undefined;
     }
@@ -2233,6 +2336,7 @@ export function bootstrapFramework(
       unarmed.clear();
       armed.clear();
       liveViews.clear();
+      liveViewGenerations.clear();
       destroyedViews.length = 0;
       destroyedById.clear();
       ledger.clear();

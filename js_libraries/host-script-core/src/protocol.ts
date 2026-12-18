@@ -61,6 +61,7 @@ export const RealmEvalMode = {
 export const BridgeQuery = {
   RuntimeEnabled: 'runtime.enabled',
   RuntimeViews: 'runtime.views',
+  ViewGeneration: 'view.generation',
   ViewAvailable: 'view.available',
   ViewUrl: 'view.url',
   ViewDebugRouterSessionId: 'view.debugRouterSessionId',
@@ -118,6 +119,7 @@ export const FrameworkMethod = {
   TimerClear: 'timer.clear',
   ResourcesRead: 'resources.read',
   ViewsListIds: 'views.listIds',
+  ViewsGeneration: 'views.generation',
   ViewsAvailable: 'views.available',
   ViewsUrl: 'views.url',
   ViewsSessionId: 'views.sessionId',
