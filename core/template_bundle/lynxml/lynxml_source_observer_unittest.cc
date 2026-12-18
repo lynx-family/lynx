@@ -2,6 +2,9 @@
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
+#include <string>
+
+#include "core/runtime/js/runtime_constant.h"
 #include "core/runtime/lepusng/quick_context.h"
 #include "core/template_bundle/lynx_template_bundle.h"
 #include "third_party/googletest/googletest/include/gtest/gtest.h"
@@ -21,46 +24,55 @@ TEST(LynxMLSourceObserverTest, BuildsBundleWithReactNoDiffDSL) {
   EXPECT_EQ(config->GetDSL(), tasm::PackageInstanceDSL::REACT_NODIFF);
 }
 
-TEST(LynxMLSourceObserverTest, CollectsSupportedSourceBlocks) {
+TEST(LynxMLSourceObserverTest, AcceptsMultipleInlineScriptsPerThread) {
   tasm::LynxTemplateBundle bundle;
   auto error = bundle.FromLynxML(
-      "<!doctype lynx><lynx engine-version=5.4.2>"
-      "<style>.first { width: 1px; }</style>"
-      "<script thread=main>main-one</script>"
+      "<!doctype lynx><lynx>"
+      "<script thread=background></script>"
+      "<script thread=background> \t\r\n</script>"
       "<script thread=background>background-one</script>"
-      "</lynx>",
+      "<script thread=main></script>"
+      "<script thread=main>\n  </script>"
+      "<script thread=main>\n  main-one\n</script>"
+      "<style>.between { width: 2px; }</style>"
+      "<script thread=background>background-two</script>"
+      "<script thread=main>main-two</script></lynx>",
       "test.lynxml");
-
   ASSERT_TRUE(error.empty()) << error;
   ASSERT_NE(bundle.GetContextBundle(), nullptr);
   EXPECT_EQ(
       static_cast<const lepus::QuickContextBundle&>(*bundle.GetContextBundle())
           .source(),
-      "main-one");
+      "\n  main-one\n");
+  const auto entry =
+      bundle.GetJsBundle().GetJsContent(runtime::kAppServiceJSName);
+  ASSERT_TRUE(entry.has_value());
+  const auto& buffer = entry->get().GetBuffer();
+  const std::string wrapped(reinterpret_cast<const char*>(buffer->data()),
+                            buffer->size());
+  EXPECT_NE(wrapped.find("background-one"), std::string::npos);
+  EXPECT_EQ(wrapped.find("background-two"), std::string::npos);
+}
+
+TEST(LynxMLSourceObserverTest, RequiresNonEmptyMainScript) {
   for (const char* document :
        {"<!doctype lynx><lynx></lynx>",
-        "<!doctype lynx><lynx><script thread=main></script></lynx>"}) {
+        "<!doctype lynx><lynx><script thread=main></script></lynx>",
+        "<!doctype lynx><lynx><script thread=main> \t\r\n\f</script></lynx>"}) {
+    tasm::LynxTemplateBundle bundle;
     EXPECT_EQ(bundle.FromLynxML(document, "invalid.lynxml"),
               "mainThreadScript must not be empty");
   }
 }
 
-TEST(LynxMLSourceObserverTest, RejectsRepeatedSourceBlockTypes) {
-  const char* sources[] = {
-      ("<!doctype lynx><lynx><style>one</style><style>two</style>"
-       "<script thread=main>main</script></lynx>"),
-      ("<!doctype lynx><lynx><script thread=main>one</script>"
-       "<script thread=main>two</script></lynx>"),
-      ("<!doctype lynx><lynx><script thread=main>main</script>"
-       "<script thread=background>one</script>"
-       "<script thread=background>two</script></lynx>"),
-  };
-
-  for (const char* source : sources) {
-    tasm::LynxTemplateBundle bundle;
-    auto error = bundle.FromLynxML(source, "test.lynxml");
-    EXPECT_FALSE(error.empty()) << source;
-  }
+TEST(LynxMLSourceObserverTest, RejectsRepeatedStyles) {
+  tasm::LynxTemplateBundle bundle;
+  EXPECT_FALSE(
+      bundle
+          .FromLynxML("<!doctype lynx><lynx><style></style><style></style>"
+                      "<script thread=main>main</script></lynx>",
+                      "test.lynxml")
+          .empty());
 }
 
 TEST(LynxMLSourceObserverTest, RejectsUnsupportedSourceBlockAttributes) {
@@ -82,6 +94,8 @@ TEST(LynxMLSourceObserverTest, RejectsInvalidOrRepeatedThreadAttribute) {
   const char* sources[] = {
       "<!doctype lynx><lynx><script>main</script></lynx>",
       "<!doctype lynx><lynx><script thread=worker>main</script></lynx>",
+      "<!doctype lynx><lynx><script thread=main>main</script>"
+      "<script thread=worker> \n</script></lynx>",
       ("<!doctype lynx><lynx><script thread=main thread=background>main"
        "</script></lynx>"),
   };
@@ -91,6 +105,16 @@ TEST(LynxMLSourceObserverTest, RejectsInvalidOrRepeatedThreadAttribute) {
     auto error = bundle.FromLynxML(source, "test.lynxml");
     EXPECT_FALSE(error.empty()) << source;
   }
+}
+
+TEST(LynxMLSourceObserverTest, RejectsInvalidMarkupAfterScripts) {
+  tasm::LynxTemplateBundle bundle;
+  const auto error = bundle.FromLynxML(
+      "<!doctype lynx><lynx><script thread=main>main</script>"
+      "<script thread=background>background</script></lynx>invalid",
+      "invalid.lynxml");
+  EXPECT_NE(error.find("unexpected content after '</lynx>'"),
+            std::string::npos);
 }
 
 TEST(LynxMLSourceObserverTest, PropagatesParserErrors) {

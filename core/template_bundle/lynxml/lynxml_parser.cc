@@ -10,6 +10,8 @@
 #include <utility>
 #include <vector>
 
+#include "core/template_bundle/lynxml/lynxml_utils.h"
+
 // LynxML parsing is an experimental feature. Its syntax and behavior may change
 // without backward compatibility guarantees.
 namespace lynx {
@@ -27,32 +29,6 @@ constexpr std::string_view kRootElementName = "lynx";
 constexpr std::string_view kStyleElementName = "style";
 constexpr std::string_view kScriptElementName = "script";
 constexpr std::string_view kUTF8ByteOrderMark = "\xEF\xBB\xBF";
-
-// Returns whether value is one of the ASCII whitespace characters recognized
-// by LynxML syntax.
-constexpr bool IsASCIIWhitespace(char value) {
-  switch (value) {
-    case ' ':
-    case '\t':
-    case '\n':
-    case '\r':
-    case '\f':
-      return true;
-    default:
-      return false;
-  }
-}
-
-// Returns whether value is an uppercase or lowercase ASCII letter.
-constexpr bool IsASCIIAlpha(char value) {
-  return (value >= 'A' && value <= 'Z') || (value >= 'a' && value <= 'z');
-}
-
-// Returns whether value may occur in a LynxML element or attribute name. The
-// caller separately requires the first character to be an ASCII letter.
-constexpr bool IsNameCharacter(char value) {
-  return IsASCIIAlpha(value) || (value >= '0' && value <= '9') || value == '-';
-}
 
 struct ParsedAttribute {
   std::string name;

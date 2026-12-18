@@ -34,7 +34,6 @@ class LynxMLBundleObserver final : public lynxml::LynxMLParser::Observer {
   void AddStyleFragment(const std::string& source);
   LynxTemplateBundle& bundle_;
   std::string error_;
-  bool has_main_{false};
   bool has_background_{false};
   bool has_style_{false};
 };

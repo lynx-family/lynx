@@ -12,6 +12,7 @@
 #include "core/runtime/lepusng/quick_context.h"
 #include "core/template_bundle/lynx_template_bundle.h"
 #include "core/template_bundle/lynxml/lynxml_style_parser.h"
+#include "core/template_bundle/lynxml/lynxml_utils.h"
 #include "core/template_bundle/template_codec/binary_decoder/lynx_binary_config_decoder.h"
 
 namespace lynx {
@@ -24,9 +25,6 @@ constexpr char kThreadAttributeName[] = "thread";
 constexpr char kMainThreadValue[] = "main";
 constexpr char kBackgroundThreadValue[] = "background";
 constexpr char kStyleBlockDescription[] = "<style>";
-constexpr char kMainThreadScriptBlockDescription[] = "<script thread=\"main\">";
-constexpr char kBackgroundThreadScriptBlockDescription[] =
-    "<script thread=\"background\">";
 
 std::string RepeatedBlockError(const char* description) {
   return "unsupported LynxML feature: multiple '" + std::string(description) +
@@ -103,29 +101,27 @@ void LynxMLBundleObserver::OnSourceBlock(lynxml::SourceBlock block) {
     }
     thread = attr.value;
   }
-  if (thread == kMainThreadValue) {
-    AddMainScript(std::move(block.source));
-  } else if (thread == kBackgroundThreadValue) {
-    AddBackgroundScript(std::move(block.source));
-  } else if (thread.empty()) {
-    error_ =
-        "invalid LynxML: '<script>' requires a 'thread' attribute with value "
-        "'main' or 'background'";
-  } else {
+  if (thread != kMainThreadValue && thread != kBackgroundThreadValue) {
     error_ =
         "invalid LynxML: '<script>' attribute 'thread' must be 'main' or "
         "'background'";
+    return;
+  }
+
+  // Even blank scripts must have a valid thread attribute.
+  if (lynxml::IsBlank(block.source)) {
+    return;
+  }
+  if (thread == kMainThreadValue) {
+    AddMainScript(std::move(block.source));
+  } else {
+    AddBackgroundScript(std::move(block.source));
   }
 }
 
+// The runtime currently executes only the first non-empty script per thread.
 void LynxMLBundleObserver::AddMainScript(std::string source) {
-  if (has_main_) {
-    error_ = RepeatedBlockError(kMainThreadScriptBlockDescription);
-    return;
-  }
-  has_main_ = true;
-  if (source.empty()) {
-    bundle_.context_bundle_.reset();
+  if (bundle_.context_bundle_) {
     return;
   }
   auto context = std::make_shared<lepus::QuickContextBundle>();
@@ -135,7 +131,6 @@ void LynxMLBundleObserver::AddMainScript(std::string source) {
 
 void LynxMLBundleObserver::AddBackgroundScript(std::string source) {
   if (has_background_) {
-    error_ = RepeatedBlockError(kBackgroundThreadScriptBlockDescription);
     return;
   }
   has_background_ = true;
@@ -174,7 +169,7 @@ void LynxMLBundleObserver::OnDocumentEnd() {
   if (!error_.empty()) {
     return;
   }
-  if (!has_main_ || !bundle_.context_bundle_) {
+  if (!bundle_.context_bundle_) {
     error_ = "mainThreadScript must not be empty";
     return;
   }
