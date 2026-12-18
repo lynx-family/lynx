@@ -257,9 +257,8 @@ bool KeyframeEffect::HasFinishedAll() const {
 void KeyframeEffect::ApplyTransitionStartBeforeDelay(
     const gfx::KeyframeEffect::TickResult& tick_result,
     fml::TimePoint monotonic_time, tasm::StyleMap& styles) {
-  // Preserve a transferred transition's start value until its easing begins.
-  if (LYNX_HAS_PLATFORM_ANIMATION_BACKEND && transition_start_before_delay_ &&
-      tick_result.samples.empty() && animation_delegate_ &&
+  if (transition_start_before_delay_ && tick_result.samples.empty() &&
+      animation_delegate_ &&
       CurrentTime(monotonic_time) < fml::TimeDelta::FromMilliseconds(
                                         animation_->animation_data()->delay)) {
     animation_delegate_->NotifyClientAnimated(
