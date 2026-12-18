@@ -20,6 +20,14 @@ void LynxImageConfig::SetEnableRedirectUrl(bool enable) {
 }
 
 bool LynxImageConfig::GetEnableRedirectUrl() { return enable_redirect_url_; }
+
+void LynxImageConfig::SetEnableDownsampling(bool enable) {
+  enable_downsampling_ = enable;
+}
+
+bool LynxImageConfig::GetEnableDownsampling() const {
+  return enable_downsampling_;
+}
 }  // namespace harmony
 }  // namespace tasm
 }  // namespace lynx
