@@ -15,7 +15,7 @@ def _enum_names(names: str, prefix: str = "k") -> dict:
     }
 
 
-BACKENDS = {"ios": ("kIOS", "IOS")}
+BACKENDS = {"ios": ("kIOS", "IOS"), "android": ("kAndroid", "Android")}
 KINDS = _enum_names("keyframe transition")
 EVENTS = _enum_names("start end cancel iteration", "kAnimationEvent")
 

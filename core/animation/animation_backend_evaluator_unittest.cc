@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "gfx/animation/animation_keyframe.h"
+#include "gfx/animation/capabilities/android_animation_capabilities_generated.h"
 #include "gfx/animation/capabilities/ios_animation_capabilities_generated.h"
 #include "gfx/animation/timing_function.h"
 #include "third_party/googletest/googletest/include/gtest/gtest.h"
@@ -130,31 +131,38 @@ TEST(AnimationBackendEvaluatorTest, IOSRejectsUnadvertisedColorProperties) {
 }
 
 TEST(AnimationBackendEvaluatorTest, ChecksOnlyRequiredEventsForEachKind) {
-  auto keyframes = MakeOpacityKeyframes();
-  auto request = MakeRequest(keyframes);
-  auto capabilities = MakeIOSCapabilities();
-  request.required_events = gfx::kAnimationEventStart |
-                            gfx::kAnimationEventEnd |
-                            gfx::kAnimationEventCancel;
-  EXPECT_TRUE(EvaluateAnimationBackend(request, capabilities).CanRun());
+  const auto opacity = MakeOpacityKeyframes();
+  const auto transform = MakeTransformKeyframes();
+  const auto& android = gfx::GetAndroidAnimationBackendCapabilities();
+  EXPECT_EQ(android.backend, gfx::AnimationBackendType::kAndroid);
+  for (const auto* backend :
+       {&gfx::GetIOSAnimationBackendCapabilities(), &android}) {
+    for (auto kind :
+         {gfx::AnimationKind::kKeyframe, gfx::AnimationKind::kTransition}) {
+      for (auto request :
+           {MakeRequest(opacity),
+            MakeRequest(transform, gfx::AnimationPropertyType::kTransform)}) {
+        request.kind = kind;
+        request.required_events = gfx::kAnimationEventStart |
+                                  gfx::kAnimationEventEnd |
+                                  gfx::kAnimationEventCancel;
+        EXPECT_TRUE(EvaluateAnimationBackend(request, *backend).CanRun());
+        request.required_events |= gfx::kAnimationEventIteration;
+        EXPECT_EQ(EvaluateAnimationBackend(request, *backend).fallback_reason,
+                  AnimationFallbackReason::kUnsupportedEvent);
+      }
+    }
+  }
 
-  request.required_events |= gfx::kAnimationEventIteration;
-  EXPECT_EQ(EvaluateAnimationBackend(request, capabilities).fallback_reason,
-            AnimationFallbackReason::kUnsupportedEvent);
+  auto capabilities = MakeIOSCapabilities();
+  auto request = MakeRequest(opacity);
+  request.required_events = gfx::kAnimationEventIteration;
   capabilities.event_capabilities.front().events |=
       gfx::kAnimationEventIteration;
   EXPECT_TRUE(EvaluateAnimationBackend(request, capabilities).CanRun());
-
   request.kind = gfx::AnimationKind::kTransition;
-  request.required_events = gfx::kAnimationEventStart | gfx::kAnimationEventEnd;
-  EXPECT_TRUE(EvaluateAnimationBackend(request, capabilities).CanRun());
-  for (const auto event :
-       {gfx::kAnimationEventCancel, gfx::kAnimationEventIteration}) {
-    request.required_events = event;
-    EXPECT_EQ(EvaluateAnimationBackend(request, capabilities).fallback_reason,
-              AnimationFallbackReason::kUnsupportedEvent)
-        << "event=" << static_cast<int>(event);
-  }
+  EXPECT_EQ(EvaluateAnimationBackend(request, capabilities).fallback_reason,
+            AnimationFallbackReason::kUnsupportedEvent);
   capabilities.event_capabilities.clear();
   request.required_events = 0;
   EXPECT_TRUE(EvaluateAnimationBackend(request, capabilities).CanRun());
