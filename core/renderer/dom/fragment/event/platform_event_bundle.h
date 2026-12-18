@@ -105,6 +105,7 @@ enum class PlatformEventName : int32_t {
   kUIAppear = 7,
   kUIDisappear = 8,
   kPositionChange = 9,
+  kLayoutChange = 10,
 };
 
 inline PlatformEventName PlatformEventNameFromString(std::string_view name) {
@@ -137,6 +138,9 @@ inline PlatformEventName PlatformEventNameFromString(std::string_view name) {
   }
   if (name == "positionchange") {
     return PlatformEventName::kPositionChange;
+  }
+  if (name == "layoutchange") {
+    return PlatformEventName::kLayoutChange;
   }
   return PlatformEventName::kUnknown;
 }

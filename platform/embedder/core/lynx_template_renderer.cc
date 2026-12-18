@@ -8,6 +8,7 @@
 #include "base/include/string/string_utils.h"
 #include "core/build/gen/lynx_sub_error_code.h"
 #include "core/public/jsb/extension_module_factory.h"
+#include "core/renderer/ui_wrapper/painting/native_painting_context_platform_ref.h"
 #include "core/renderer/utils/base/event_converter.h"
 #include "core/renderer/utils/base/tasm_constants.h"
 #include "core/runtime/lepus/json_parser.h"
@@ -231,10 +232,12 @@ void LynxTemplateRenderer::CreateShell(
   auto native_module_manager = settings_.native_module_manager_creator
                                    ? settings_.native_module_manager_creator()
                                    : nullptr;
+  auto painting_context = ui_delegate_->CreatePaintingContext();
+  auto platform_ref = painting_context->GetPlatformRef();
   shell_.reset(
       builder.SetNativeFacade(std::move(native_facade))
           .SetUseInvokeUIMethodFunction(true)
-          .SetPaintingContextPlatformImpl(ui_delegate_->CreatePaintingContext())
+          .SetPaintingContextPlatformImpl(std::move(painting_context))
           .SetLynxEnvConfig(lynx_env_config)
           .SetVSyncMonitorPlatformImpl(settings_.vsync_monitor_platform_impl)
           .SetEnableElementManagerVsyncMonitor(true)
@@ -253,6 +256,10 @@ void LynxTemplateRenderer::CreateShell(
           .SetPerformanceControllerPlatform(std::move(perf_controller_ptr_))
           .SetNativeModuleManager(std::move(native_module_manager))
           .build());
+  if (platform_ref && platform_ref->IsNativePaintingCtxPlatformRef()) {
+    static_cast<tasm::NativePaintingCtxPlatformRef*>(platform_ref.get())
+        ->SetLynxEngineActorForPlatformContextRef(shell_->GetEngineActor());
+  }
 #if ENABLE_INSPECTOR
   NotifyInspectorOwnerAttached();
 #endif
