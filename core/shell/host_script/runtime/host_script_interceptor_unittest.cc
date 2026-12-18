@@ -398,6 +398,58 @@ TEST_F(HostScriptInterceptorTest, SupportsMultipleHandlersAcrossAllEventKinds) {
   }
 }
 
+TEST_F(HostScriptInterceptorTest, PriorityOrdersHandlersAndPreservesTies) {
+  Install();
+  Script(R"(
+    globalThis.calls = [];
+    function add(label, options) {
+      return interceptor.on('view.loadTemplate', (_, chain) => {
+        calls.push(label);
+        return chain.next();
+      }, options);
+    }
+    add('low', {priority: 'low'});
+    add('default');
+    add('normal', {priority: 'normal'});
+    add('zero', {priority: 0});
+    add('empty', {});
+    const middle = add('removed', {priority: -0.5});
+    add('after', {priority: 0.5});
+    interceptor.on('view.loadTemplate', (_, c) => {
+      calls.push('high');
+      middle.dispose();
+      add('late', {priority: -0.5});
+      return c.next();
+    }, {priority: 'high'});
+    add('before', {priority: -0.5});
+    add('first', {priority: -2});
+  )");
+  EXPECT_FALSE(Dispatch().failed);
+  EXPECT_EQ(EvalString("calls.join(',')"),
+            "first,high,before,default,normal,zero,empty,after,low");
+  Script("calls = []");
+  EXPECT_FALSE(Dispatch().failed);
+  EXPECT_EQ(EvalString("calls.join(',')"),
+            "first,high,before,late,default,normal,zero,empty,after,low");
+}
+
+TEST_F(HostScriptInterceptorTest, RejectsInvalidPriorityBeforeRegistration) {
+  Install();
+  Script(R"(
+    for (const method of ['on']) {
+      for (const options of [0, 'high', null, [], {replay: true},
+          {priority: 0, replay: false}, {priority: 'urgent'}, {priority: '1'},
+          {priority: NaN}, {priority: Infinity}, {priority: -Infinity},
+          {priority: null}, {priority: true}, {priority: {}}]) {
+        try { interceptor[method]('view.loadTemplate', () => {}, options); }
+        catch (e) { if (e instanceof TypeError) continue; }
+        throw Error(method + ' accepted invalid options');
+      }
+    }
+  )");
+  EXPECT_FALSE(provider_->HasHandlers(InterceptKind::kLoadTemplate));
+}
+
 TEST_F(HostScriptInterceptorTest, ProceedCommitsPatchAndStopsChain) {
   Install();
   Script(R"(
@@ -1083,10 +1135,15 @@ TEST_F(HostScriptInterceptorTest, PromiseNextResumesCallbackHandlersInOrder) {
 TEST_F(HostScriptInterceptorTest, PromiseNextKeepsOriginalHandlerWindow) {
   Install(Interceptor::Domain::kBTS);
   Script(R"(
+    globalThis.calls = [];
+    interceptor.on('jsb.callback', (_, c) => {
+      calls.push('last');
+      return c.next();
+    }, {priority: 'low'});
     interceptor.on('jsb.callback', async (_, chain) => {
       await new Promise(resolve => { globalThis.resume = resolve; });
       return chain.next();
-    });
+    }, {priority: 'high'});
     globalThis.removed = interceptor.on('jsb.callback', (_, chain) =>
       chain.proceed({args: ['removed']}));
   )");
@@ -1101,11 +1158,12 @@ TEST_F(HostScriptInterceptorTest, PromiseNextKeepsOriginalHandlerWindow) {
   Script(R"(
     removed.dispose();
     interceptor.on('jsb.callback', (_, chain) =>
-      chain.proceed({args: ['late']}));
+      chain.proceed({args: ['late']}), {priority: 0.5});
     resume();
   )");
   DrainJobs();
   EXPECT_EQ(completions, 1);
+  EXPECT_EQ(EvalString("calls.join()"), "last");
 
   result = Dispatch(InterceptKind::kCallback);
   ASSERT_TRUE(result.pending);
