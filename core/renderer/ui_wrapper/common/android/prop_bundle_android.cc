@@ -70,6 +70,10 @@ PropBundleAndroid::PropBundleAndroid(const NativePropBundle& prop_bundle) {
   }
 }
 
+PropBundleAndroid::~PropBundleAndroid() {
+  delete style_map_buffer_.load(std::memory_order_relaxed);
+}
+
 PropBundleAndroid& PropBundleAndroid::operator=(
     const NativePropBundle& prop_bundle) {
   JNIEnv* env = base::android::AttachCurrentThread();
@@ -78,8 +82,9 @@ PropBundleAndroid& PropBundleAndroid::operator=(
   jni_object_ = std::make_shared<base::android::ScopedGlobalJavaRef<jobject>>(
       env, Java_PropBundle_createPropBundle(env).Get());
   style_buffer_builder_ = base::android::MapBufferBuilder{};
-  style_map_buffer_.reset();
+  delete style_map_buffer_.exchange(nullptr, std::memory_order_relaxed);
   is_const_ = false;
+  concurrent_style_read_ = false;
 
   // Copy all props from NativePropBundle
   for (const auto& [key, value] : prop_bundle.GetProps()) {
@@ -692,19 +697,37 @@ fml::RefPtr<PropBundle> PropBundleCreatorAndroid::CreatePropBundle(
 
 base::android::ScopedLocalJavaRef<jobject>
 PropBundleAndroid::GetStyleMapBuffer() {
-  if (use_map_buffer_) {
-    if (style_map_buffer_ == nullptr) {
-      style_map_buffer_ = std::make_unique<base::android::MapBuffer>(
-          style_buffer_builder_.build());
-    }
-
-    return base::android::JReadableMapBuffer::CreateReadableMapBuffer(
-        *style_map_buffer_);
-  } else {
+  if (!use_map_buffer_) {
     // return null.
     JNIEnv* env = base::android::AttachCurrentThread();
     return base::android::ScopedLocalJavaRef<jobject>(env, nullptr);
   }
+  if (!concurrent_style_read_) {
+    const auto* cached = style_map_buffer_.load(std::memory_order_relaxed);
+    if (cached == nullptr) {
+      auto built = std::make_unique<base::android::MapBuffer>(
+          style_buffer_builder_.build());
+      cached = built.release();
+      style_map_buffer_.store(cached, std::memory_order_relaxed);
+    }
+    return base::android::JReadableMapBuffer::CreateReadableMapBuffer(*cached);
+  }
+  if (style_buffer_builder_.empty()) {
+    return {};
+  }
+  const auto* cached = style_map_buffer_.load(std::memory_order_acquire);
+  if (cached == nullptr) {
+    // Build from finalized input without mutating it. A racing reader can
+    // publish its own bytes even if another reader is suspended.
+    auto candidate = std::make_unique<base::android::MapBuffer>(
+        style_buffer_builder_.buildPreservingInput());
+    if (style_map_buffer_.compare_exchange_strong(cached, candidate.get(),
+                                                  std::memory_order_acq_rel,
+                                                  std::memory_order_acquire)) {
+      cached = candidate.release();
+    }
+  }
+  return base::android::JReadableMapBuffer::CreateReadableMapBuffer(*cached);
 }
 
 // propArray

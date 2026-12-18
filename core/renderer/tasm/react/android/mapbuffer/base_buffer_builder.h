@@ -6,6 +6,7 @@
 #define CORE_RENDERER_TASM_REACT_ANDROID_MAPBUFFER_BASE_BUFFER_BUILDER_H_
 
 #include <cstring>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -94,7 +95,37 @@ class BaseByteBufferBuilder : public BaseBufferBuilder {
     return T(std::move(buffer));
   }
 
+  // Build without mutating header_ or buckets_, so finalized input can be read
+  // concurrently across threads. Existing build() callers stay untouched.
+  T buildPreservingInput() const {
+    static_assert(std::is_trivially_copyable_v<Bucket>,
+                  "ByteBuffer buckets must be trivially copyable");
+    const size_t header_size = sizeof(Header);
+    const size_t bucket_bytes = buckets_.size() * sizeof(Bucket);
+    const size_t buffer_size = header_size + bucket_bytes + dynamicData_.size();
+
+    std::vector<uint8_t> output;
+    VectorResizeNotInitialize(output, buffer_size);
+
+    const Header serialized_header{header_.alignment, header_.count,
+                                   static_cast<uint32_t>(buffer_size)};
+    memcpy(output.data(), &serialized_header, header_size);
+    if (bucket_bytes > 0) {
+      memcpy(output.data() + header_size, buckets_.data(), bucket_bytes);
+      prepareBuckets(reinterpret_cast<Bucket*>(output.data() + header_size),
+                     buckets_.size());
+    }
+    if (!dynamicData_.empty()) {
+      memcpy(output.data() + header_size + bucket_bytes, dynamicData_.data(),
+             dynamicData_.size());
+    }
+
+    return T(std::move(output));
+  }
+
  protected:
+  virtual void prepareBuckets(Bucket*, size_t) const {}
+
   std::vector<Bucket> buckets_{};
 };
 

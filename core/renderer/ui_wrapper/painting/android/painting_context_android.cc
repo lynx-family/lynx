@@ -541,9 +541,14 @@ void PaintingContextAndroid::CreatePaintingNode(
   }
 
   // Async Create
-  auto task = create_view_scheduler_.Schedule(
-      [impl = impl_, id, tag, painting_data, flatten,
-       node_index]() -> base::android::ScopedGlobalJavaRef<jobject> {
+  if (auto* pda = static_cast<PropBundleAndroid*>(painting_data.get())) {
+    pda->EnableConcurrentStyleRead();
+  }
+  using CreateMode = NativeCreateViewScheduler<
+      base::android::ScopedGlobalJavaRef<jobject>>::CreateMode;
+  auto task = create_view_scheduler_.ScheduleWithFallback(
+      [impl = impl_, id, tag, painting_data, flatten, node_index](
+          CreateMode mode) -> base::android::ScopedGlobalJavaRef<jobject> {
         base::android::ScopedLocalJavaRef<jobject> local_ref(*impl);
         if (local_ref.IsNull()) {
           return {};
@@ -554,6 +559,16 @@ void PaintingContextAndroid::CreatePaintingNode(
         const auto tag_ref =
             base::android::JNIConvertHelper::ConvertToJNIStringUTF(env,
                                                                    tag.c_str());
+        if (mode == CreateMode::kFallback) {
+          Java_PaintingContext_createPaintingNodeSync(
+              env, local_ref.Get(), id, tag_ref.Get(), pda->jni_object(),
+              pda->GetStyleMapBuffer().Get(), flatten, node_index);
+          if (lynx::base::android::HasJNIException()) {
+            base::ErrorStorage::GetInstance().AddCustomInfoToError(
+                {{"node_index", std::to_string(node_index)}});
+          }
+          return {};
+        }
         auto runnable = base::android::ScopedGlobalJavaRef<jobject>(
             env, Java_PaintingContext_createPaintingNodeAsync(
                      env, local_ref.Get(), id, tag_ref.Get(), pda->jni_object(),

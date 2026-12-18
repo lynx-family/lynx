@@ -14,6 +14,7 @@
 
 #include <gtest/gtest.h>
 
+#include <future>
 #include <memory>
 #include <vector>
 
@@ -21,6 +22,100 @@
 
 namespace lynx {
 namespace tasm {
+
+TEST(MapBufferTest, BuildPreservingInputDoesNotMutateBuilder) {
+  struct InspectableBuilder : base::android::MapBufferBuilder {
+    using MapBufferBuilder::buckets_;
+    using MapBufferBuilder::header_;
+  };
+  auto builder = InspectableBuilder();
+  builder.putString(3, "original");
+  builder.putInt(1, 42);
+  auto first = builder.buildPreservingInput();
+  EXPECT_EQ(builder.header_.bufferSize, 0u);
+  EXPECT_EQ(builder.buckets_[0].key, 3);
+  builder.putBool(2, true);
+  auto second = builder.buildPreservingInput();
+
+  EXPECT_EQ(first.count(), 2);
+  EXPECT_EQ(first.getInt(1), 42);
+  EXPECT_EQ(first.getString(3), "original");
+  EXPECT_EQ(second.count(), 3);
+  EXPECT_TRUE(second.getBool(2));
+  EXPECT_EQ(second.getInt(1), 42);
+  EXPECT_EQ(second.getString(3), "original");
+  EXPECT_NE(first.data(), second.data());
+  EXPECT_EQ(builder.header_.bufferSize, 0u);
+  EXPECT_EQ(builder.buckets_[0].key, 3);
+  auto original_mode = builder.build();
+  EXPECT_EQ(builder.header_.bufferSize, original_mode.size());
+  EXPECT_EQ(builder.buckets_[0].key, 1);
+}
+
+TEST(MapBufferTest, ConcurrentBuildPreservingInputReadsFinalizedUnsortedInput) {
+  auto builder = base::android::MapBufferBuilder();
+  builder.putString(3, "shared input");
+  builder.putInt(1, 42);
+  const auto& input = builder;
+  std::promise<void> start;
+  auto ready = start.get_future().share();
+  auto build = [&] {
+    ready.wait();
+    for (int i = 0; i < 64; ++i) {
+      auto copy = input.buildPreservingInput();
+      EXPECT_EQ(copy.count(), 2);
+      EXPECT_EQ(copy.getInt(1), 42);
+      EXPECT_EQ(copy.getString(3), "shared input");
+    }
+    return input.buildPreservingInput();
+  };
+  auto worker = std::async(std::launch::async, build);
+  auto fallback = std::async(std::launch::async, build);
+  start.set_value();
+  auto worker_result = worker.get();
+  auto fallback_result = fallback.get();
+  EXPECT_NE(worker_result.data(), fallback_result.data());
+  EXPECT_EQ(builder.build().getString(3), "shared input");
+}
+
+TEST(MapBufferTest, BuildPreservingInputMatchesBuildBytes) {
+  std::vector<uint8_t> expected_bytes;
+  for (bool sorted : {true, false}) {
+    auto nested = base::android::MapBufferBuilder();
+    nested.putString(0, "nested styles");
+    std::vector<base::android::MapBuffer> list;
+    list.push_back(nested.build());
+    auto builder = base::android::MapBufferBuilder();
+    builder.putString(1, "style value");
+    builder.putMapBuffer(2, nested.build());
+    builder.putMapBufferList(3, list);
+    if (sorted) {
+      builder.putLong(4, 1234567890123LL);
+      builder.putDouble(5, 3.25);
+      builder.putBool(6, true);
+    } else {
+      builder.putBool(6, true);
+      builder.putDouble(5, 3.25);
+      builder.putLong(4, 1234567890123LL);
+    }
+    auto result = builder.buildPreservingInput();
+    auto original_mode = builder.build();
+    EXPECT_EQ(
+        std::vector<uint8_t>(result.data(), result.data() + result.size()),
+        std::vector<uint8_t>(original_mode.data(),
+                             original_mode.data() + original_mode.size()));
+    EXPECT_EQ(result.getString(1), "style value");
+    EXPECT_EQ(result.getMapBuffer(2).getString(0), "nested styles");
+    EXPECT_DOUBLE_EQ(result.getDouble(5), 3.25);
+    EXPECT_TRUE(result.getBool(6));
+    std::vector<uint8_t> bytes(result.data(), result.data() + result.size());
+    if (sorted) {
+      expected_bytes = std::move(bytes);
+    } else {
+      EXPECT_EQ(bytes, expected_bytes);
+    }
+  }
+}
 
 TEST(MapBufferTest, TestSimpleIntMap) {
   auto builder = base::android::MapBufferBuilder();

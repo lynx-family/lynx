@@ -694,7 +694,6 @@ public class LynxUIOwner {
       final ReadableMap initialProps, final ReadableMapBuffer initialStyles,
       final ReadableArray eventListeners, final boolean isFlatten, int nodeIndex,
       final ReadableArray gestureDetectors) {
-    reportCreateViewConfig(sign, tagName, true);
     StylesDiffMap styles = null;
     if (initialProps != null) {
       styles = new StylesDiffMap(initialProps, initialStyles);
@@ -722,6 +721,9 @@ public class LynxUIOwner {
       return new Runnable() {
         @Override
         public void run() {
+          if (mDestroyed) {
+            return;
+          }
           String traceEvent = null;
           if (TraceEvent.isTracingStarted()) {
             traceEvent = TraceEventDef.UI_OWNER_CREATE_VIEW_ASYNC_RUNNABLE_AFTER + tagName;
@@ -732,6 +734,7 @@ public class LynxUIOwner {
           reportStatistic(tagName);
           updateComponentIdToUiIdMapIfNeeded(sign, tagName, styleMap);
           mUIHolder.put(sign, ui[0]);
+          reportCreateViewConfig(sign, tagName, true);
           if (hasPositionChangeListener) {
             addPositionChangeListener(sign);
           }
@@ -757,8 +760,12 @@ public class LynxUIOwner {
       Runnable runnable = new Runnable() {
         @Override
         public void run() {
+          if (mDestroyed) {
+            return;
+          }
           createView(sign, tagName, initialProps, initialStyles, eventListeners, isFlatten,
               nodeIndex, gestureDetectors);
+          reportCreateViewConfig(sign, tagName, false);
         }
       };
       return runnable;

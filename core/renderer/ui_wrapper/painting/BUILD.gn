@@ -35,6 +35,7 @@ ui_wrapper_painting_shared_deps = [
 if (!enable_unittests) {
   if (is_android) {
     ui_wrapper_painting_shared_sources += [
+      "android/native_create_view_scheduler.h",
       "android/native_painting_context_android.cc",
       "android/native_painting_context_android.h",
       "android/native_painting_context_platform_android_ref.cc",
@@ -132,6 +133,8 @@ unittest_exec("platform_renderer_unittest_exec") {
 
 unittest_set("create_view_scheduler_testset") {
   sources = [
+    "android/native_create_view_scheduler.h",
+    "android/native_create_view_scheduler_unittest.cc",
     "create_view_scheduler.h",
     "create_view_scheduler_unittest.cc",
   ]

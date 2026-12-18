@@ -19,7 +19,7 @@
 #include "core/base/threading/task_runner_manufactor.h"
 #include "core/renderer/tasm/config.h"
 #include "core/renderer/ui_wrapper/common/android/prop_bundle_android.h"
-#include "core/renderer/ui_wrapper/painting/create_view_scheduler.h"
+#include "core/renderer/ui_wrapper/painting/android/native_create_view_scheduler.h"
 #include "core/renderer/ui_wrapper/painting/painting_context.h"
 #include "core/renderer/utils/lynx_env.h"
 #include "core/runtime/js/bindings/modules/android/callback_impl.h"
@@ -228,7 +228,7 @@ class PaintingContextAndroid : public PaintingCtxPlatformImpl {
   bool enable_vsync_aligned_flush_ = false;
   jint thread_strategy_;
   bool enable_context_free_;
-  CreateViewScheduler<base::android::ScopedGlobalJavaRef<jobject>>
+  NativeCreateViewScheduler<base::android::ScopedGlobalJavaRef<jobject>>
       create_view_scheduler_;
 
   int32_t instance_id_ = 0;
