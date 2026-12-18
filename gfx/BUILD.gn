@@ -22,26 +22,32 @@ gfx_public_deps = [
   "../base/src:base_public_headers",
 ]
 
-generate_ios_animation_capabilities = is_ios || enable_unittests
-if (generate_ios_animation_capabilities) {
+animation_capability_backends = []
+if (is_ios || enable_unittests) {
+  animation_capability_backends += [ "ios" ]
+}
+if (is_android || enable_unittests) {
+  animation_capability_backends += [ "android" ]
+}
+foreach(backend, animation_capability_backends) {
   animation_capability_generator =
       "animation/capabilities/generate_animation_capabilities.py"
-  ios_animation_capability_json = "animation/capabilities/ios.json"
-  ios_animation_capability_header =
-      "animation/capabilities/ios_animation_capabilities_generated.h"
+  animation_capability_json = "animation/capabilities/$backend.json"
+  animation_capability_header =
+      "animation/capabilities/${backend}_animation_capabilities_generated.h"
   exec_script(animation_capability_generator,
               [
                 "--input",
-                rebase_path(ios_animation_capability_json),
+                rebase_path(animation_capability_json),
                 "--output",
-                rebase_path(ios_animation_capability_header),
+                rebase_path(animation_capability_header),
               ],
               "",
               [
                 animation_capability_generator,
-                ios_animation_capability_json,
+                animation_capability_json,
               ])
-  gfx_public_headers += [ ios_animation_capability_header ]
+  gfx_public_headers += [ animation_capability_header ]
 }
 
 gfx_public_headers += gfx_path_resource_headers
@@ -86,7 +92,7 @@ unittest_exec("animation_keyframe_unittests_exec") {
     "animation/animation_keyframe_unittest.cc",
     "animation/animation_utils_unittest.cc",
   ]
-  if (generate_ios_animation_capabilities) {
+  if (is_ios || enable_unittests) {
     sources +=
         [ "animation/capabilities/ios_animation_capabilities_unittest.cc" ]
   }
