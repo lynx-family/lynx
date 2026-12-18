@@ -194,6 +194,10 @@ clay::Value TextRender::GetTextInfo(const char* text, const clay::Value& params,
                                ? page_view->ConvertFrom<kPixelTypeLogical>(num)
                                : num * fallback_pixel_ratio;
   }
+  const auto& font_family = utils::GetMapItem(info, "fontFamily");
+  if (font_family.IsString() && !font_family.GetString().empty()) {
+    text_style.font_family = font_family.GetString();
+  }
   double layout_width = std::numeric_limits<double>::max();
   auto it_max_width = info.find("maxWidth");
   if (it_max_width != info.end()) {
@@ -215,6 +219,7 @@ clay::Value TextRender::GetTextInfo(const char* text, const clay::Value& params,
     text_style.max_lines = 1;
   }
   auto builder = std::make_unique<TextParagraphBuilder>(true, text_style);
+  builder->PushStyle(text_style);
   builder->AddText(UnicodeUtil::Utf8ToUtf16(text));
   auto paragraph = Build(std::move(builder));
   paragraph->Layout(layout_width);
