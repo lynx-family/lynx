@@ -400,7 +400,6 @@ lynx::tasm::DisplayList ImageReuseDisplayList(int32_t key) {
 - (void)testExplicitRequestOptionsPreserveDefaultsAndBackgrounds {
   _context.uiContext =
       [[LynxUIContext alloc] initWithScreenMetrics:[LynxScreenMetrics getDefaultLynxScreenMetrics]];
-  _context.uiContext.fixNewImageDownSampling = NO;
   [self createImage:1 background:NO];
   XCTAssertNil(_requests[0].contextInfo[LynxImageFetcherContextKeyDownsampling]);
   XCTAssertNil(_requests[0].contextInfo[LynxImageRequestPriority]);
@@ -411,19 +410,18 @@ lynx::tasm::DisplayList ImageReuseDisplayList(int32_t key) {
   customInfo->SetValue("scene", lynx::lepus::Value("cover"));
   info.additional_custom_info = lynx::lepus::Value(customInfo);
   [self createImage:2 size:CGSizeMake(100, 80) paintInfo:info background:NO];
-  XCTAssertEqualObjects(_requests[2].contextInfo[LynxImageFetcherContextKeyDownsampling], @YES);
-  XCTAssertEqualObjects(_requests[3].contextInfo[LynxImageFetcherContextKeyDownsampling], @YES);
-  XCTAssertEqualObjects(_requests[2].contextInfo[LynxImageFixNewImageDownsampling], @NO);
+  for (LynxImageLoadOptions *request in @[ _requests[2], _requests[3] ]) {
+    XCTAssertEqualObjects(request.contextInfo[LynxImageFetcherContextKeyDownsampling], @YES);
+    XCTAssertNil(request.contextInfo[LynxImageFixNewImageDownsampling]);
+  }
   XCTAssertEqualObjects(_requests[2].contextInfo[LynxImageRequestPriority], @"high");
   XCTAssertEqualObjects(_requests[2].contextInfo[LynxImageAdditionalCustomInfo],
                         @{@"scene" : @"cover"});
   XCTAssertEqualObjects(_requests[3].contextInfo[LynxImageAdditionalCustomInfo],
                         @{@"scene" : @"cover"});
-  _context.uiContext.fixNewImageDownSampling = YES;
   info.request_priority = "low";
   info.additional_custom_info = lynx::lepus::Value();
   [self createImage:3 size:CGSizeMake(100, 80) paintInfo:info background:NO];
-  XCTAssertEqualObjects(_requests[4].contextInfo[LynxImageFixNewImageDownsampling], @YES);
   XCTAssertEqualObjects(_requests[4].contextInfo[LynxImageRequestPriority], @"low");
   XCTAssertEqualObjects(_requests[4].contextInfo[LynxImageAdditionalCustomInfo], [NSNull null]);
   info.auto_size = true;
@@ -487,12 +485,15 @@ lynx::tasm::DisplayList ImageReuseDisplayList(int32_t key) {
   uiContext.lynxContext = lynxContext;
   _context.uiContext = uiContext;
   id mediaFetcher = OCMProtocolMock(@protocol(LynxMediaResourceFetcher));
-  // legacy, media, hidden media, forced service, default service
-  const bool cases[][5] = {{true, false, false, false, false},
-                           {true, true, false, false, true},
-                           {true, true, true, false, false},
-                           {true, true, true, true, true},
-                           {false, false, false, false, true}};
+  // legacy, media, hidden media, forced service, expect service, fetchUIImage, skip redirection
+  const bool cases[][7] = {{true, false, false, false, false, true, false},
+                           {true, true, false, false, true, false, false},
+                           {true, true, false, false, true, true, false},
+                           {true, true, false, false, true, false, true},
+                           {true, true, false, false, true, true, true},
+                           {true, true, true, false, false, true, false},
+                           {true, true, true, true, true, true, false},
+                           {false, false, false, false, true, true, false}};
   int32_t key = 1;
   for (NSNumber *background in @[ @NO, @YES ]) {
     for (const auto &test : cases) {
@@ -502,14 +503,35 @@ lynx::tasm::DisplayList ImageReuseDisplayList(int32_t key) {
       uiContext.mediaResourceFetcher = test[1] ? mediaFetcher : nil;
       lynxContext.hasCustomMediaFetcher = test[2];
       [uiContext setTrailUseNewImage:test[3]];
-      [self createImage:key++ background:background.boolValue];
+      uiContext.enableFetchUIImage = test[5];
+      lynx::tasm::ImagePaintInfo info;
+      info.skip_redirection = test[6];
+      [self createImage:key++
+                   size:CGSizeMake(100, 80)
+              paintInfo:info
+             background:background.boolValue];
       XCTAssertEqual(serviceRequests.count, test[4] ? 2u : 0u);
       XCTAssertEqual(customRequests.count, test[4] ? 0u : 2u);
       NSDictionary *options = test[4] ? serviceRequests[0].contextInfo : customRequests[0];
       BOOL generic = test[1] && !test[2];
+      for (LynxImageLoadOptions *request in serviceRequests) {
+        LynxURL *url = request.imageURL;
+        if (generic) {
+          XCTAssertEqualObjects(request.contextInfo[LynxImageEnableFetchUIImage], @(test[5]));
+        }
+        if (generic && (test[5] || !test[6])) {
+          XCTAssertEqualObjects(url.request.url, url.url.absoluteString);
+          XCTAssertEqual(url.request.type, LynxResourceTypeImage);
+        } else {
+          XCTAssertNil(url.request);
+        }
+      }
+      if (!generic) {
+        XCTAssertNil(options[LynxImageEnableFetchUIImage]);
+      }
       XCTAssertEqualObjects(options[LynxEnableGenericFetcher], @(generic));
       XCTAssertEqualObjects(options[LynxShouldUseImageService], @(test[4]));
-      XCTAssertEqualObjects(options[LynxImageSkipRedirection], @(test[4] && !generic));
+      XCTAssertEqualObjects(options[LynxImageSkipRedirection], @(test[6]));
       XCTAssertEqualObjects(options[LynxImagePreloadAllFrames], background);
     }
   }

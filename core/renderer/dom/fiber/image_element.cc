@@ -155,7 +155,10 @@ void ImageElement::ProcessAttributeForLayoutInElement(
   } else if (key.IsEqual(kImageCapInsetsScale)) {
     paint_info_.cap_insets_scale = ResolveCapInsetsScale(value);
   } else if (key.IsEqual(kImageSkipRedirection)) {
-    paint_info_.skip_redirection = value.IsBool() && value.Bool();
+    paint_info_.skip_redirection =
+        value.IsBool() ? value.Bool()
+                       : element_manager_->GetPageOptions()
+                             .ShouldSkipImageRedirectionByDefault();
   } else if (key.IsEqual(kImageAutoplay)) {
     paint_info_.autoplay = !value.IsBool() || value.Bool();
   } else if (key.IsEqual(kImageLoopCount)) {
@@ -198,7 +201,8 @@ void ImageElement::ResetAttribute(const base::String& key) {
     } else if (key.IsEqual(kImageCapInsetsScale)) {
       paint_info_.cap_insets_scale = 1.f;
     } else if (key.IsEqual(kImageSkipRedirection)) {
-      paint_info_.skip_redirection = false;
+      paint_info_.skip_redirection = element_manager_->GetPageOptions()
+                                         .ShouldSkipImageRedirectionByDefault();
     } else if (key.IsEqual(kImageAutoplay)) {
       paint_info_.autoplay = true;
     } else if (key.IsEqual(kImageLoopCount)) {
@@ -213,6 +217,11 @@ int32_t ImageElement::GetBuiltInNodeInfo() const {
 }
 
 void ImageElement::SetupFragmentBehavior(Fragment* fragment) {
+  // Images may be constructed before the page options are available.
+  if (!attr_map_.count(kImageSkipRedirection)) {
+    paint_info_.skip_redirection = element_manager_->GetPageOptions()
+                                       .ShouldSkipImageRedirectionByDefault();
+  }
   fragment->SetBehavior(std::make_unique<ImageFragmentBehavior>(fragment));
 }
 

@@ -7,8 +7,8 @@
 
 - For content images, suppress requests only when both layout dimensions are zero or negative and no prefetch dimension is positive; auto-size still requires at least one layout dimension. Keep this guard out of CSS background loading.
 - Prefetch changes the request target size only. Auto-size completion must compare the image with the original layout size, including a missing layout dimension.
-- Forward explicit downsampling only for non-auto-size content images and preserve the context's downsampling scale policy. Request priority changes apply to subsequent requests without restarting the active load.
+- Forward explicit downsampling only for non-auto-size content images. Request priority changes apply to subsequent requests without restarting the active load.
 
 - Select the image service when a media resource fetcher is available, the new-image policy is enabled, or no legacy image fetcher exists. Otherwise use the configured legacy image fetcher. Read the media fetcher through the context getter, which returns nil when `hasCustomMediaFetcher` is set.
-- For image service requests without an available media fetcher, preserve direct loading by skipping redirection. Changing the generic-fetcher flag must not introduce local resource lookups. Preserve explicit redirection options for available media fetchers and legacy image fetchers.
+- Respect the image's `skip-redirection` setting. When redirection is enabled and no media resource fetcher is available, allow the image service to handle URL redirection via its default resource fetcher. Keep `fetchUIImage` independent of the redirection setting.
 - Resize reuse excludes both legacy and media fetchers, including an injected media fetcher hidden by `hasCustomMediaFetcher`. Failed or invalidated manager requests retain resize-triggered retries. Keep reuse checks out of initial loading and the existing equal-size fast path.
