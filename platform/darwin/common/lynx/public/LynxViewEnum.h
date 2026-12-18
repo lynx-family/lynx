@@ -73,6 +73,12 @@ typedef NS_OPTIONS(NSInteger, LynxEmbeddedMode) {
   LynxEmbeddedModeUseTextService = 1 << 4,
 
   /**
+   * Enable image URL redirection by default in Fragment Layer Render.
+   * An explicit skip-redirection attribute takes precedence.
+   */
+  LynxEmbeddedModeEnableImageRedirection = 1 << 5,
+
+  /**
    * Combination of all optimization options
    *
    * Note: When adding new optimization options, update this value

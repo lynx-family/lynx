@@ -50,7 +50,7 @@ struct ImagePaintInfo {
   base::String tint_color;
   base::String cap_insets;
   float cap_insets_scale{1.f};
-  bool skip_redirection{false};
+  bool skip_redirection{true};
   bool autoplay{true};
   int32_t loop_count{0};
 

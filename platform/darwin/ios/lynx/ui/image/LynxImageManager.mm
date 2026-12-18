@@ -339,14 +339,20 @@ bool ShouldUpdateAutoSizeLayout(CGSize image_size, CGSize layout_size) {
 
   NSMutableDictionary* contextInfo = [NSMutableDictionary new];
   BOOL enableGenericFetcher = _context.mediaResourceFetcher != nil;
+  if (enableGenericFetcher) {
+    // The service tries fetchUIImage before checking URL redirection.
+    BOOL fetchUIImage = _context.enableFetchUIImage;
+    if (fetchUIImage) contextInfo[LynxImageEnableFetchUIImage] = @YES;
+    if ((fetchUIImage || !_skipRedirection) && !imageURL.request) {
+      imageURL.request = [[LynxResourceRequest alloc] initWithUrl:imageURL.url.absoluteString
+                                                             type:LynxResourceTypeImage];
+    }
+  }
   BOOL shouldUseImageService =
       enableGenericFetcher || _context.trailUseNewImage || _context.imageFetcher == nil;
   contextInfo[LynxEnableGenericFetcher] = @(enableGenericFetcher);
   contextInfo[LynxShouldUseImageService] = @(shouldUseImageService);
-  // Preserve direct loading when no media fetcher is available, including when
-  // the context hides an injected fetcher. Keep legacy fetcher options unchanged.
-  contextInfo[LynxImageSkipRedirection] =
-      @(_skipRedirection || (shouldUseImageService && !enableGenericFetcher));
+  contextInfo[LynxImageSkipRedirection] = @(_skipRedirection);
   contextInfo[LynxImageCancelRequest] = @YES;
   // CALayer background animations need decoded frames; image views stream them.
   contextInfo[LynxImagePreloadAllFrames] = @(_isBackground);

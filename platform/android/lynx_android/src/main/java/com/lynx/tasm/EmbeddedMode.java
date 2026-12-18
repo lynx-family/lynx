@@ -34,7 +34,7 @@ public final class EmbeddedMode {
   @IntDef(
       flag = true, // 'flag = true' is crucial, it tells the compiler these can be combined with '|'
       value = {UNSET, EMBEDDED_MODE_BASE, ENGINE_POOL, LAYOUT_IN_ELEMENT, FRAGMENT_LAYER_RENDER,
-          USE_TEXT_SERVICE, EMBEDDED_MODE_ALL})
+          USE_TEXT_SERVICE, ENABLE_IMAGE_REDIRECTION, EMBEDDED_MODE_ALL})
   @Retention(RetentionPolicy.SOURCE)
   public @interface Mode {}
   /**
@@ -63,6 +63,12 @@ public final class EmbeddedMode {
    * Use TextService to layout and render text.
    */
   public static final int USE_TEXT_SERVICE = 1 << 4;
+
+  /**
+   * Enable image URL redirection by default in Fragment Layer Render.
+   * An explicit skip-redirection attribute takes precedence.
+   */
+  public static final int ENABLE_IMAGE_REDIRECTION = 1 << 5;
 
   /**
    * Combination of all optimization options
