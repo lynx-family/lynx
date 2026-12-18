@@ -1,5 +1,8 @@
 # CHANGELOG
 
+# 0.0.58
+* Fix a crash on macOS when loading Node-Lynx in the same process.
+
 # 0.0.57
 * Add `encodeAsync`, which encodes on the native thread pool and returns a Promise, so multiple entries can be encoded concurrently without worker threads.
 * Make template id generators thread-local so concurrent encodes in one process no longer race.
