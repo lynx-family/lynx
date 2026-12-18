@@ -40,6 +40,17 @@ namespace lynx {
 namespace animation {
 namespace {
 
+// Scale only real VSync intervals. Style-only samples reuse local time.
+fml::TimePoint PlaybackFrameTime(const Animation& animation,
+                                 fml::TimePoint time) {
+  if (!animation.playback() ||
+      time == Animation::GetAnimationDummyStartTime() ||
+      time == fml::TimePoint::Min()) {
+    return time;
+  }
+  return animation.playback()->ScaleFrameTime(time);
+}
+
 void SuppressSampleSideEffects(KeyframeEffect::KeyframeSampleResult& result) {
   result.should_send_start_event = false;
   result.should_send_end_event = false;
@@ -104,6 +115,23 @@ void Animation::SeekTo(fml::TimeDelta current_time,
     InvalidateSampleCache();
   }
 
+  current_time_at_pause_ = current_time;
+  suppress_next_sample_events_ = true;
+  if (playback_) {
+    playback_->SetPaused(keep_paused, reference_time);
+    playback_->SetCurrentTime(current_time, reference_time);
+    if (playback_->UsesFrameTime()) {
+      // Hold the seek position until a VSync can rebase the effect. A style
+      // resolve in between may sample it without consuming the pending rebase.
+      pending_run_state_ =
+          current_time < fml::TimeDelta::FromMilliseconds(animation_data_.delay)
+              ? gfx::KeyframeModel::STARTING
+              : gfx::KeyframeModel::RUNNING;
+      RequestNextFrame();
+      return;
+    }
+  }
+
   if (keep_paused) {
     // Move the hold point to this request's reference time. The start time is
     // shifted by the same amount below, so currentTime remains the requested
@@ -120,16 +148,10 @@ void Animation::SeekTo(fml::TimeDelta current_time,
 
   start_time_ = reference_time - total_paused_duration_ - current_time;
   // Keep the Inspector's independent monotonic timeline aligned with the seek.
-  current_time_at_pause_ = current_time;
   current_run_start_system_time_ = reference_time;
   keyframe_effect_->SeekTo(current_time, reference_time, keep_paused);
   // The explicit seek replaces any pending effect timing transfer.
   pending_run_state_.reset();
-  if (playback_) {
-    playback_->SetPaused(keep_paused, reference_time);
-    playback_->SetCurrentTime(current_time, reference_time);
-  }
-  suppress_next_sample_events_ = true;
   RequestNextFrame();
 }
 
@@ -139,6 +161,12 @@ void Animation::SetPaused(bool paused, fml::TimePoint reference_time) {
     return;
   }
 
+  if (playback_ && playback_->UsesFrameTime()) {
+    state_ = paused ? State::kPause : State::kPlay;
+    SeekTo(current_time_at_pause_, reference_time);
+    NotifyInspectorUpdated();
+    return;
+  }
   RebaseEffectTiming(reference_time);
   const auto current_time = GetCurrentTimeAt(reference_time);
   const bool has_real_start_time = start_time_ != fml::TimePoint::Min() &&
@@ -337,9 +365,12 @@ void Animation::SetKeyframeEffect(
 }
 
 void Animation::InitializeSampleTiming(fml::TimePoint frame_time) {
-  // Dummy time only primes styles. Replace it at the first real frame without
-  // resetting effect state, while an unset start time needs full
-  // initialization.
+  // A resumed transition is already rebased by RebaseEffectTiming. Its
+  // first frame and local time can legitimately yield a zero start time.
+  if (playback_ && playback_->UsesFrameTime()) {
+    return;
+  }
+  // Replace dummy time without resetting effect state.
   if (start_time_ == fml::TimePoint::Min() ||
       start_time_ == GetAnimationDummyStartTime()) {
     const bool reset_effect_state = start_time_ == fml::TimePoint::Min();
@@ -404,7 +435,7 @@ void Animation::RequestNextFrame() {
   }
 }
 
-void Animation::DoFrame(fml::TimePoint& frame_time) {
+void Animation::DoFrame(fml::TimePoint& time) {
   if (platform_execution_) {
     return;
   }
@@ -414,6 +445,7 @@ void Animation::DoFrame(fml::TimePoint& frame_time) {
                 curveTypeInfo->set_name("animationName");
                 curveTypeInfo->set_string_value(name_.str());
               });
+  auto frame_time = PlaybackFrameTime(*this, time);
   if (frame_time != fml::TimePoint::Min()) {
     if (Tick(frame_time)) {
       // Seeking a paused animation to its end must not resume it on the next
@@ -448,7 +480,8 @@ fml::TimePoint Animation::ResolveStyleSampleTime(
   if (frame_time != GetAnimationDummyStartTime() ||
       (state_ != State::kPlay && !pending_final_sample_) ||
       pending_run_state_ || start_time_ == fml::TimePoint::Min() ||
-      start_time_ == GetAnimationDummyStartTime()) {
+      (start_time_ == GetAnimationDummyStartTime() &&
+       !(playback_ && playback_->UsesFrameTime()))) {
     return frame_time;
   }
   // A style resolve has no new frame time. Preserve the latest timeline
@@ -460,14 +493,15 @@ fml::TimePoint Animation::ResolveStyleSampleTime(
   return start_time_ + total_paused_duration_ + current_time_at_pause_;
 }
 
-KeyframeEffect::KeyframeSampleResult Animation::SampleAt(
-    fml::TimePoint& frame_time, bool events_only) {
+KeyframeEffect::KeyframeSampleResult Animation::SampleAt(fml::TimePoint& time,
+                                                         bool events_only) {
   KeyframeEffect::KeyframeSampleResult result;
   // Invalid time and missing effect produce no sampled style changes.
-  if (frame_time == fml::TimePoint::Min() || !keyframe_effect_ ||
+  if (time == fml::TimePoint::Min() || !keyframe_effect_ ||
       platform_execution_) {
     return result;
   }
+  auto frame_time = PlaybackFrameTime(*this, time);
   auto sample_time = ResolveStyleSampleTime(frame_time);
   RebaseEffectTiming(sample_time);
   if (state_ == State::kStop && !pending_final_sample_) {
@@ -672,7 +706,9 @@ void Animation::RebaseEffectTiming(fml::TimePoint frame_time) {
   }
   // VSync timestamps and the UI clock can have different epochs. Transfer
   // elapsed time, then establish a start time in the new sampler's epoch.
-  start_time_ = frame_time - playback_->CurrentTime();
+  const auto position = playback_->UsesFrameTime() ? current_time_at_pause_
+                                                   : playback_->CurrentTime();
+  start_time_ = frame_time - position;
   pause_time_ = fml::TimePoint::Min();
   total_paused_duration_ = fml::TimeDelta::Zero();
   was_paused_ = false;
@@ -683,6 +719,11 @@ void Animation::RebaseEffectTiming(fml::TimePoint frame_time) {
       is_dummy_frame ? frame_time : start_time_ + current_time_at_pause_;
   keyframe_effect_->RestoreTiming(start_time_, iteration_sample_time,
                                   *pending_run_state_);
+  if (state_ == State::kPause && playback_->UsesFrameTime()) {
+    pause_time_ = frame_time;
+    was_paused_ = true;
+    keyframe_effect_->SetPauseTime(frame_time);
+  }
   if (!is_dummy_frame) {
     pending_run_state_.reset();
   }
@@ -694,9 +735,12 @@ void Animation::RecordSampleTime(fml::TimePoint frame_time) {
   if (state_ == State::kPause || frame_time == GetAnimationDummyStartTime()) {
     return;
   }
-  // Capture the sampled elapsed time before using the monotonic clock between
-  // frames. This also avoids assuming that VSync uses the FML clock's epoch.
   current_time_at_pause_ = keyframe_effect_->CurrentTime(frame_time);
+  if (playback_ && playback_->UsesFrameTime()) {
+    playback_->SetCurrentTime(current_time_at_pause_, frame_time);
+    return;
+  }
+  // Other animations extrapolate Inspector time between frames.
   current_run_start_system_time_ = fml::TimePoint::Now();
   if (playback_) {
     playback_->SetCurrentTime(current_time_at_pause_,

@@ -89,9 +89,13 @@ class CSSTransitionManager : public CSSKeyframeManager {
     tasm::CSSValue last_keyframe_value{};
 
     bool IsActive() const {
-      return state && (pending_snapshot ||
-                       state->animation->playback()->event_state() !=
-                           gfx::AnimationPlaybackState::EventState::kFinished);
+      if (!state) {
+        return false;
+      }
+      using EventState = gfx::AnimationPlaybackState::EventState;
+      const auto event = state->animation->playback()->event_state();
+      return pending_snapshot ||
+             (event != EventState::kFinished && event != EventState::kCanceled);
     }
     void Reset(PlatformAnimationPtr next_state, bool keep_keyframe_value);
   };
