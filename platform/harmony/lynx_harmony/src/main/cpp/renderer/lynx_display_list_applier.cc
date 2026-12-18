@@ -896,6 +896,23 @@ void LynxDisplayListApplier::DrawBackgroundImage(
       clip_box.GetWidth() <= 0.f || clip_box.GetHeight() <= 0.f) {
     return;
   }
+  // A single source pixel is constant along that axis. Stretch it once
+  // instead of sending a PixelMap handle per tile to the render service,
+  // which can exceed the transaction limit for small repeating masks.
+  constexpr auto kRepeat =
+      static_cast<int32_t>(starlight::BackgroundRepeatType::kRepeat);
+  constexpr auto kNoRepeat =
+      static_cast<int32_t>(starlight::BackgroundRepeatType::kNoRepeat);
+  if (repeat_x == kRepeat && image_manager->GetImageWidth() == 1) {
+    tiling_box.SetX(clip_box.GetX());
+    tiling_box.SetWidth(clip_box.GetWidth());
+    repeat_x = kNoRepeat;
+  }
+  if (repeat_y == kRepeat && image_manager->GetImageHeight() == 1) {
+    tiling_box.SetY(clip_box.GetY());
+    tiling_box.SetHeight(clip_box.GetHeight());
+    repeat_y = kNoRepeat;
+  }
   DrawTiled(canvas, tiling_box, clip_box, repeat_x, repeat_y, density,
             [&](float tile_width, float tile_height) {
               image_manager->UpdateBounds(tile_width / density,
