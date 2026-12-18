@@ -773,6 +773,7 @@ TEST_F(CSSTransitionManagerTest,
        LegacyStylingCommitsTargetsForRoutedTransitions) {
   manager->enable_new_styling_pipeline_ = false;
   auto element = InitRoutedElement();
+  element->SetJSEventHandler("transitioncancel", "bindEvent", "onCancel");
   element->dirty_ &= ~Element::kDirtyCreated;
   element->parsed_styles_map_ =
       UnitHandler::Process(kPropertyIDAnimationName, lepus::Value("none"), {});

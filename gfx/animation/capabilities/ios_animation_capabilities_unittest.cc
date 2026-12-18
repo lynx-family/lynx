@@ -30,8 +30,9 @@ TEST(IOSAnimationCapabilitiesTest, DeclaresKeyframeAndTransitionProperties) {
   EXPECT_EQ(capabilities.event_capabilities.size(), 2u);
   for (const auto kind :
        {AnimationKind::kKeyframe, AnimationKind::kTransition}) {
-    EXPECT_TRUE(capabilities.SupportsEvents(
-        kind, kAnimationEventStart | kAnimationEventEnd));
+    EXPECT_TRUE(capabilities.SupportsEvents(kind, kAnimationEventStart |
+                                                      kAnimationEventEnd |
+                                                      kAnimationEventCancel));
     EXPECT_FALSE(capabilities.SupportsEvents(kind, kAnimationEventIteration));
     EXPECT_NE(capabilities.FindProperty(kind, AnimationPropertyType::kOpacity,
                                         KeyframeValueType::kFloat),
@@ -40,10 +41,6 @@ TEST(IOSAnimationCapabilitiesTest, DeclaresKeyframeAndTransitionProperties) {
                                         KeyframeValueType::kTransform),
               nullptr);
   }
-  EXPECT_TRUE(capabilities.SupportsEvents(AnimationKind::kKeyframe,
-                                          kAnimationEventCancel));
-  EXPECT_FALSE(capabilities.SupportsEvents(AnimationKind::kTransition,
-                                           kAnimationEventCancel));
 }
 
 TEST(IOSAnimationCapabilitiesTest, DeclaresNormalizedTimingFunctions) {

@@ -34,6 +34,7 @@ enum class AnimationKind : uint8_t {
 enum class AnimationBackendType : uint8_t {
   kNone = 0,
   kIOS,
+  kAndroid,
 };
 
 enum class PlatformAnimationCommandType : uint8_t {
