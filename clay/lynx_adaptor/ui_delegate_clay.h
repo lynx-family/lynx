@@ -97,6 +97,8 @@ class UIDelegateClay : public UIDelegate {
   void SetAudioDownstreamCallback(AudioFrameCallback callback,
                                   bool replace_playback) override;
   void* GetCanvasNativeApp() override;
+  void PreloadFont(const std::string& font_family, const std::string& src,
+                   bool sync) override;
 
   clay::ViewContext* GetViewContext() const { return view_context_; }
 
