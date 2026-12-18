@@ -20,6 +20,7 @@
 #include "clay/fml/logging.h"
 #include "clay/gfx/geometry/float_rect.h"
 #include "clay/public/value.h"
+#include "clay/third_party/txt/src/txt/text_style.h"
 #include "clay/ui/common/attribute_utils.h"
 #include "clay/ui/common/isolate.h"
 #include "clay/ui/component/inline_image_view.h"
@@ -194,6 +195,11 @@ clay::Value TextRender::GetTextInfo(const char* text, const clay::Value& params,
                                ? page_view->ConvertFrom<kPixelTypeLogical>(num)
                                : num * fallback_pixel_ratio;
   }
+  // Match the unscaled fallback in ParagraphStyle::GetTextStyle().
+  if (*text_style.font_size < 0 || std::isnan(*text_style.font_size)) {
+    text_style.font_size = txt::TextStyle{}.font_size;
+  }
+
   double layout_width = std::numeric_limits<double>::max();
   auto it_max_width = info.find("maxWidth");
   if (it_max_width != info.end()) {
@@ -215,6 +221,11 @@ clay::Value TextRender::GetTextInfo(const char* text, const clay::Value& params,
     text_style.max_lines = 1;
   }
   auto builder = std::make_unique<TextParagraphBuilder>(true, text_style);
+  const auto& font_family = utils::GetMapItem(info, "fontFamily");
+  if (font_family.IsString() && !font_family.GetString().empty()) {
+    text_style.font_family = font_family.GetString();
+    builder->PushStyle(text_style);
+  }
   builder->AddText(UnicodeUtil::Utf8ToUtf16(text));
   auto paragraph = Build(std::move(builder));
   paragraph->Layout(layout_width);
