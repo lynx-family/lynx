@@ -1,0 +1,63 @@
+{
+  "backend": "android",
+  "events": {
+    "transition": ["start", "end", "cancel"],
+    "keyframe": ["start", "end", "cancel", "iteration"]
+  },
+  "capabilities": [
+    {
+      "kind": "transition",
+      "property": "opacity",
+      "valueType": "float",
+      "timingFunctions": ["linear", "cubic-bezier", "steps"]
+    },
+    {
+      "kind": "transition",
+      "property": "transform",
+      "valueType": "transform",
+      "timingFunctions": ["linear", "cubic-bezier", "steps"],
+      "valueFeatures": {
+        "operations": {
+          "translate": {
+            "x": ["number"],
+            "y": ["number"]
+          },
+          "scale": {
+            "axes": ["x", "y"]
+          },
+          "rotate": {
+            "axes": ["z"]
+          }
+        }
+      }
+    },
+    {
+      "kind": "keyframe",
+      "property": "opacity",
+      "valueType": "float",
+      "timingFunctions": ["linear", "cubic-bezier", "steps"],
+      "supportsPerKeyframeTiming": true
+    },
+    {
+      "kind": "keyframe",
+      "property": "transform",
+      "valueType": "transform",
+      "timingFunctions": ["linear", "cubic-bezier", "steps"],
+      "supportsPerKeyframeTiming": true,
+      "valueFeatures": {
+        "operations": {
+          "translate": {
+            "x": ["number"],
+            "y": ["number"]
+          },
+          "scale": {
+            "axes": ["x", "y"]
+          },
+          "rotate": {
+            "axes": ["z"]
+          }
+        }
+      }
+    }
+  ]
+}

@@ -40,6 +40,17 @@ namespace lynx {
 namespace animation {
 namespace {
 
+// Scale only real VSync intervals. Style-only samples reuse local time.
+fml::TimePoint PlaybackFrameTime(const Animation& animation,
+                                 fml::TimePoint time) {
+  if (!animation.playback() ||
+      time == Animation::GetAnimationDummyStartTime() ||
+      time == fml::TimePoint::Min()) {
+    return time;
+  }
+  return animation.playback()->ScaleFrameTime(time);
+}
+
 void SuppressSampleSideEffects(KeyframeEffect::KeyframeSampleResult& result) {
   result.should_send_start_event = false;
   result.should_send_end_event = false;
@@ -86,11 +97,11 @@ fml::TimeDelta Animation::GetCurrentTimeAt(
   return elapsed < fml::TimeDelta::Zero() ? fml::TimeDelta::Zero() : elapsed;
 }
 
-void Animation::SeekTo(fml::TimeDelta current_time,
-                       fml::TimePoint reference_time) {
-  if (!keyframe_effect_ || reference_time == fml::TimePoint::Min()) {
+void Animation::SeekTo(fml::TimeDelta current_time, fml::TimePoint clock_time) {
+  if (!keyframe_effect_ || clock_time == fml::TimePoint::Min()) {
     return;
   }
+  const auto reference_time = PlaybackFrameTime(*this, clock_time);
 
   const bool keep_paused = state_ == State::kPause;
   if (state_ == State::kIdle || state_ == State::kStop) {
@@ -121,26 +132,27 @@ void Animation::SeekTo(fml::TimeDelta current_time,
   start_time_ = reference_time - total_paused_duration_ - current_time;
   // Keep the Inspector's independent monotonic timeline aligned with the seek.
   current_time_at_pause_ = current_time;
-  current_run_start_system_time_ = reference_time;
+  current_run_start_system_time_ = clock_time;
   keyframe_effect_->SeekTo(current_time, reference_time, keep_paused);
   // The explicit seek replaces any pending effect timing transfer.
   pending_run_state_.reset();
   if (playback_) {
-    playback_->SetPaused(keep_paused, reference_time);
-    playback_->SetCurrentTime(current_time, reference_time);
+    playback_->SetPaused(keep_paused, clock_time);
+    playback_->SetCurrentTime(current_time, clock_time);
   }
   suppress_next_sample_events_ = true;
   RequestNextFrame();
 }
 
-void Animation::SetPaused(bool paused, fml::TimePoint reference_time) {
-  if (!keyframe_effect_ || reference_time == fml::TimePoint::Min() ||
+void Animation::SetPaused(bool paused, fml::TimePoint clock_time) {
+  if (!keyframe_effect_ || clock_time == fml::TimePoint::Min() ||
       paused == (state_ == State::kPause)) {
     return;
   }
+  const auto reference_time = PlaybackFrameTime(*this, clock_time);
 
   RebaseEffectTiming(reference_time);
-  const auto current_time = GetCurrentTimeAt(reference_time);
+  const auto current_time = GetCurrentTimeAt(clock_time);
   const bool has_real_start_time = start_time_ != fml::TimePoint::Min() &&
                                    start_time_ != GetAnimationDummyStartTime();
   InvalidateSampleCache();
@@ -156,7 +168,7 @@ void Animation::SetPaused(bool paused, fml::TimePoint reference_time) {
   } else {
     state_ = State::kPlay;
     if (has_real_start_time) {
-      current_run_start_system_time_ = reference_time;
+      current_run_start_system_time_ = clock_time;
     }
     if (was_paused_ && pause_time_ != fml::TimePoint::Min()) {
       if (reference_time > pause_time_) {
@@ -170,7 +182,7 @@ void Animation::SetPaused(bool paused, fml::TimePoint reference_time) {
   }
 
   if (playback_) {
-    playback_->SetPaused(paused, reference_time);
+    playback_->SetPaused(paused, clock_time);
   }
 
   // Inspector controls operate on the real Lynx animation rather than a
@@ -404,7 +416,7 @@ void Animation::RequestNextFrame() {
   }
 }
 
-void Animation::DoFrame(fml::TimePoint& frame_time) {
+void Animation::DoFrame(fml::TimePoint& time) {
   if (platform_execution_) {
     return;
   }
@@ -414,6 +426,7 @@ void Animation::DoFrame(fml::TimePoint& frame_time) {
                 curveTypeInfo->set_name("animationName");
                 curveTypeInfo->set_string_value(name_.str());
               });
+  auto frame_time = PlaybackFrameTime(*this, time);
   if (frame_time != fml::TimePoint::Min()) {
     if (Tick(frame_time)) {
       // Seeking a paused animation to its end must not resume it on the next
@@ -460,14 +473,15 @@ fml::TimePoint Animation::ResolveStyleSampleTime(
   return start_time_ + total_paused_duration_ + current_time_at_pause_;
 }
 
-KeyframeEffect::KeyframeSampleResult Animation::SampleAt(
-    fml::TimePoint& frame_time, bool events_only) {
+KeyframeEffect::KeyframeSampleResult Animation::SampleAt(fml::TimePoint& time,
+                                                         bool events_only) {
   KeyframeEffect::KeyframeSampleResult result;
   // Invalid time and missing effect produce no sampled style changes.
-  if (frame_time == fml::TimePoint::Min() || !keyframe_effect_ ||
+  if (time == fml::TimePoint::Min() || !keyframe_effect_ ||
       platform_execution_) {
     return result;
   }
+  auto frame_time = PlaybackFrameTime(*this, time);
   auto sample_time = ResolveStyleSampleTime(frame_time);
   RebaseEffectTiming(sample_time);
   if (state_ == State::kStop && !pending_final_sample_) {

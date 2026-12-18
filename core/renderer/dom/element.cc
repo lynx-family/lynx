@@ -1841,6 +1841,14 @@ bool Element::TendToFlatten() {
     if (!computed_css_style()->IsOverflowXY()) {
       return false;
     }
+  } else if constexpr (GetOSType() == OSType::kAndroid) {
+    // Routed effects need a View even if the model values are neutral.
+    if (HasRoutedTransition(kPropertyIDOpacity) ||
+        HasRoutedTransition(kPropertyIDTransform) ||
+        (css_keyframe_manager_ &&
+         css_keyframe_manager_->HasPlatformKeyframes())) {
+      return false;
+    }
   } else if constexpr (GetOSType() == OSType::kHarmony) {
     // Preserve the native ancestor that clips independently composited
     // children in fragment-layer rendering.
@@ -2113,6 +2121,24 @@ void Element::CheckNewAnimatorAttr(const base::String& key,
       } else if (value.IsNil()) {
         has_explicit_new_animator_attr_ = false;
         enable_new_animator_ = element_manager_->GetEnableNewAnimatorForFiber();
+      }
+      if (!enable_new_animator_ &&
+          ((css_keyframe_manager_ &&
+            css_keyframe_manager_->HasPlatformKeyframes()) ||
+           HasRoutedTransition(kPropertyIDOpacity) ||
+           HasRoutedTransition(kPropertyIDTransform)) &&
+          painting_context()->GetPlatformAnimationCapabilities().backend ==
+              gfx::AnimationBackendType::kAndroid) {
+        // Release all routed properties before the legacy animator takes over.
+        if (css_transition_manager_) {
+          css_transition_manager_->CancelPlatformTransition(kPropertyIDOpacity);
+          css_transition_manager_->CancelPlatformTransition(
+              kPropertyIDTransform);
+        }
+        if (css_keyframe_manager_) {
+          css_keyframe_manager_->CancelPlatformKeyframes();
+        }
+        CommitPlatformAnimationCommands();
       }
     } else {
       // For RadonArch.
@@ -2421,9 +2447,16 @@ void Element::SetPlaceHolderStylesInternal(
 bool Element::GetEnableZIndex() { return element_manager_->GetEnableZIndex(); }
 
 bool Element::supports_platform_animation_routing() const {
-  return IsFiberArch() && !has_explicit_new_animator_attr_ &&
-         element_manager_ != nullptr &&
-         element_manager_->SupportsPlatformAnimationRouting();
+  if (!IsFiberArch() || has_explicit_new_animator_attr_ || !element_manager_ ||
+      !element_manager_->SupportsPlatformAnimationRouting()) {
+    return false;
+  }
+  // Android only offloads work already owned by the Fiber animator. Respect
+  // the effective page configuration, including the simple styling path.
+  return (enable_new_animator_ && is_view()) ||
+         element_manager_->painting_context()
+                 ->GetPlatformAnimationCapabilities()
+                 .backend != gfx::AnimationBackendType::kAndroid;
 }
 
 bool Element::use_cpp_animation_builder() const {

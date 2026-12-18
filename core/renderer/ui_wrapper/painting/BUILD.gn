@@ -106,6 +106,9 @@ if (!enable_unittests) {
 lynx_core_source_set("painting") {
   sources = ui_wrapper_painting_shared_sources
   deps = ui_wrapper_painting_shared_deps
+  if (is_android && !enable_unittests) {
+    configs = [ "../../../animation:platform_animation_backend_config" ]
+  }
 }
 
 unittest_set("platform_renderer_testset") {

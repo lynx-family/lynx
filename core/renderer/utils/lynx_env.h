@@ -164,6 +164,7 @@ class LYNX_EXPORT_FOR_DEVTOOL LynxEnv {
     ENABLE_PAUSE_ELEMENT_VSYNC_IN_BACKGROUND,
     ENABLE_UNIFIED_GESTURE_HANDLER,
     V8_IDLE_TIMEOUT_MS,
+    ENABLE_ANDROID_ANIMATION_ROUTING,
     // Please add new enum values above
     END_MARK,  // Keep this as the last enum value, and do not use
   };
@@ -356,6 +357,9 @@ class LYNX_EXPORT_FOR_DEVTOOL LynxEnv {
              "enable_platform_thread_scheduling_policy"},
             {Key::MEMORY_MONITOR_CONFIG, "memory_monitor_config"},
             {Key::ENABLE_ANIMATION_ROUTING, "enable_animation_routing"},
+            // NOLINT(harmony-trail-key): Android-only configuration.
+            {Key::ENABLE_ANDROID_ANIMATION_ROUTING,
+             "enable_android_animation_routing"},
             {Key::ENABLE_PAUSE_ELEMENT_VSYNC_IN_BACKGROUND,
              "enable_pause_element_vsync_in_background"},
         });

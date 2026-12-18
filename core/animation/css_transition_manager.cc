@@ -969,7 +969,8 @@ void CSSTransitionManager::RequestPlatformFallback(
   if (!snapshot || (!resume_timeline && snapshot->keep_platform_effect() &&
                     !transition.hold_release_queued)) {
     transition.resume_timeline = resume_timeline;
-    snapshot = fml::MakeRefCounted<Snapshot>(capture);
+    snapshot = fml::MakeRefCounted<Snapshot>(
+        capture, transition.state->transition_transform.view_operations);
     QueuePlatformAnimationCommands(*transition.state,
                                    gfx::PlatformAnimationCommandType::kDetach)
         .transition_snapshot = snapshot;
@@ -1031,8 +1032,8 @@ void CSSTransitionManager::ApplyReadyPlatformFallback(
     if (resume_timeline) {
       logical->UpdatePlaybackState();
       const auto& timeline = snapshot->timeline();
-      const auto now = fml::TimePoint::Now();
-      logical->playback()->SetCurrentTime(now - timeline.start_time, now);
+      logical->playback()->ResumeTimeline(timeline.start_time,
+                                          timeline.playback_rate);
       if (timeline.started) {
         logical->playback()->ClaimEvent(
             logical->executor(),
@@ -1094,9 +1095,7 @@ void CSSTransitionManager::StopTransitionAnimator(
     }
     animations_map_.erase(animation);
   }
-  if (kHasPlatformAnimationBackend) {
-    CancelPlatformTransition(css_id);
-  }
+  CancelPlatformTransition(css_id);
 }
 
 CSSTransitionManager::PlatformTransition*
@@ -1113,6 +1112,9 @@ CSSTransitionManager::FindPlatformTransition(tasm::CSSPropertyID css_id) {
 
 void CSSTransitionManager::CancelPlatformTransition(
     tasm::CSSPropertyID css_id) {
+  if constexpr (!kHasPlatformAnimationBackend) {
+    return;
+  }
   if (auto* transition = FindPlatformTransition(css_id);
       transition && transition->state) {
     RemovePlatformTransition(*transition, true);
@@ -1225,7 +1227,8 @@ bool CSSTransitionManager::UpdateTransitionAnimator(
           ? AnimationBuildResult{}
           : BuildTransitionAnimation(
                 data, can_route,
-                has_platform ? &platform->state->transition_rotation : nullptr);
+                has_platform ? &platform->state->transition_transform
+                             : nullptr);
   if (!build_result.new_animator_animation &&
       !build_result.platform_animation && !has_platform) {
     return false;

@@ -22,15 +22,28 @@ enum class AnimationFallbackReason {
   kUnsupportedEvent,
 };
 
-struct TransitionRotation {
+struct TransitionTransform {
   static constexpr int kAllAxes = gfx::TransformOperation::kRotateX |
                                   gfx::TransformOperation::kRotateY |
                                   gfx::TransformOperation::kRotateZ;
   int axes{0};
   int compatible_axes{kAllAxes};
+  // View interpolates ordered components. Preserve identity operations when
+  // transferring the sampled values back to Core.
+  int view_operations{0};
 
-  TransitionRotation CombinedWith(const TransitionRotation& other) const {
-    return {axes | other.axes, compatible_axes & other.compatible_axes};
+  TransitionTransform CombinedWith(const TransitionTransform& other) const {
+    return {axes | other.axes, compatible_axes & other.compatible_axes,
+            view_operations | other.view_operations};
+  }
+
+  bool RetargetFrom(const TransitionTransform& previous) {
+    if (view_operations && previous.view_operations &&
+        view_operations != previous.view_operations) {
+      return false;
+    }
+    *this = CombinedWith(previous);
+    return CanSplit();
   }
 
   bool CanSplit() const { return (axes & compatible_axes) == axes; }
@@ -41,7 +54,7 @@ struct AnimationBackendResult {
   AnimationFallbackReason fallback_reason{AnimationFallbackReason::kNone};
   // A single interval on a single property can use effect-wide timing.
   gfx::TimingFunctionData platform_timing;
-  TransitionRotation transition_rotation;
+  TransitionTransform transition_transform;
 
   bool CanRun() const { return can_run; }
 };

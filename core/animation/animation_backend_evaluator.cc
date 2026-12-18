@@ -88,14 +88,25 @@ namespace {
 
 bool IsTimingFunctionSupported(
     const gfx::TimingFunctionData& timing,
-    gfx::TimingFunctionCapabilityMask supported_types) {
+    gfx::TimingFunctionCapabilityMask supported_types,
+    gfx::AnimationBackendType backend) {
   switch (timing.timing_func) {
     case gfx::TimingFunctionType::kLinear:
       return (supported_types & gfx::kTimingFunctionLinear) != 0;
     case gfx::TimingFunctionType::kCubicBezier:
+      // Android's PathInterpolator requires a finite path with monotonic X.
+      if (backend == gfx::AnimationBackendType::kAndroid &&
+          !(timing.x1 >= 0.f && timing.x1 <= 1.f && timing.x2 >= 0.f &&
+            timing.x2 <= 1.f && std::isfinite(timing.y1) &&
+            std::isfinite(timing.y2))) {
+        return false;
+      }
       return (supported_types & gfx::kTimingFunctionCubicBezier) != 0;
     case gfx::TimingFunctionType::kSteps:
-      return (supported_types & gfx::kTimingFunctionSteps) != 0;
+      return (supported_types & gfx::kTimingFunctionSteps) != 0 &&
+             timing.steps_type != gfx::StepsType::kInvalid &&
+             timing.x1 >=
+                 (timing.steps_type == gfx::StepsType::kJumpNone ? 2 : 1);
     default:
       return false;
   }
@@ -216,7 +227,7 @@ struct ScaledTranslation {
 struct TransformEndpoint {
   ScaledTranslation x;
   ScaledTranslation y;
-  TransitionRotation rotation;
+  TransitionTransform constraints;
   double degrees{0.0};
   const gfx::TransformOperations* operations{nullptr};
   bool has_skew{false};
@@ -230,14 +241,14 @@ struct TransformEndpoint {
     return {};
   }
 
-  bool CanInterpolateWith(const TransformEndpoint& other) const {
+  bool CanInterpolateWith(const TransformEndpoint& other, bool view) const {
     if (!x.CanInterpolateWith(other.x) || !y.CanInterpolateWith(other.y)) {
       return false;
     }
     // Core blends a mismatched suffix as a matrix. A separate rotation
     // track would preserve turns that the matrix no longer represents.
     const size_t count = std::max(operations->size(), other.operations->size());
-    if ((rotation.axes || other.rotation.axes) &&
+    if ((view || constraints.axes || other.constraints.axes) &&
         operations->MatchingPrefixLength(*other.operations) != count) {
       return false;
     }
@@ -262,7 +273,7 @@ struct TransformEndpoint {
 bool IsTransformValueSupported(
     const gfx::Keyframe* keyframe,
     const gfx::AnimationPropertyCapability& capability,
-    TransformEndpoint* endpoint) {
+    TransformEndpoint& endpoint, bool view) {
   using TransformOperation = gfx::TransformOperation;
   const auto* transform_keyframe =
       static_cast<const gfx::TransformKeyframe*>(keyframe);
@@ -270,16 +281,25 @@ bool IsTransformValueSupported(
     return false;
   }
   const auto& operations = transform_keyframe->ResolvedValue();
-  if (endpoint) {
-    endpoint->operations = &operations;
-  }
+  endpoint.operations = &operations;
+  unsigned view_order = 0;
   bool has_scale = false;
   for (const auto& operation : operations.GetOperations()) {
     if (!IsTransformOperationSupported(operation, capability)) {
       return false;
     }
-    if (!endpoint) {
-      continue;
+    if (view && operation.type != TransformOperation::kIdentity) {
+      // View setters compose T * Rz * S, once each. The capability table
+      // already rejects unsupported axes and units.
+      const unsigned order =
+          operation.type == TransformOperation::kTranslate ? 1
+          : operation.type == TransformOperation::kRotateZ ? 2
+                                                           : 3;
+      if (order <= view_order) {
+        return false;
+      }
+      view_order = order;
+      endpoint.constraints.view_operations |= operation.type;
     }
     // A matrix can hide another scale or translation from the checks below.
     if (operations.size() > 1 &&
@@ -292,27 +312,27 @@ bool IsTransformValueSupported(
         return false;
       }
       has_scale = true;
-      endpoint->x.scale = operation.scale.x;
-      endpoint->y.scale = operation.scale.y;
+      endpoint.x.scale = operation.scale.x;
+      endpoint.y.scale = operation.scale.y;
     } else if (operation.type == TransformOperation::kSkew) {
-      endpoint->has_skew = true;
+      endpoint.has_skew = true;
     }
-    auto& rotation = endpoint->rotation;
-    const auto axis = operation.type & TransitionRotation::kAllAxes;
+    auto& rotation = endpoint.constraints;
+    const auto axis = operation.type & TransitionTransform::kAllAxes;
     if (axis) {
       if (rotation.axes) {
         return false;
       }
       rotation.axes = axis;
       rotation.compatible_axes &= axis;
-      endpoint->degrees = operation.rotate.degree;
+      endpoint.degrees = operation.rotate.degree;
     } else if (operation.type == TransformOperation::kTranslate) {
       const auto& translate = operation.translate;
       if (has_scale) {
-        endpoint->x.Add(translate.x);
-        endpoint->y.Add(translate.y);
+        endpoint.x.Add(translate.x);
+        endpoint.y.Add(translate.y);
       }
-      constexpr int all_axes = TransitionRotation::kAllAxes;
+      constexpr int all_axes = TransitionTransform::kAllAxes;
       rotation.compatible_axes &=
           (translate.x.value ? TransformOperation::kRotateX : all_axes) &
           (translate.y.value ? TransformOperation::kRotateY : all_axes) &
@@ -360,6 +380,7 @@ AnimationBackendResult EvaluateAnimationBackend(
       (!single_interval || request.has_multiple_properties);
   const bool ios_transition =
       is_ios && request.kind == gfx::AnimationKind::kTransition;
+  const bool view = capabilities.backend == gfx::AnimationBackendType::kAndroid;
   TransformEndpoint previous;
   bool has_subdivided_rotation = false;
   bool has_nonlinear_timing = false;
@@ -367,23 +388,26 @@ AnimationBackendResult EvaluateAnimationBackend(
     const auto* keyframe = request.keyframes[index];
     if (value_type == gfx::KeyframeValueType::kTransform) {
       TransformEndpoint current;
-      if (!IsTransformValueSupported(keyframe, *property_capability,
-                                     is_ios ? &current : nullptr)) {
+      if (!IsTransformValueSupported(keyframe, *property_capability, current,
+                                     view) ||
+          (index > 0 && !previous.CanInterpolateWith(current, view))) {
         return Unsupported(AnimationFallbackReason::kUnsupportedValue);
       }
-      // TODO: Apply the same fallback to other native backends that cannot
-      // interpolate transforms in declaration order.
+      if (view && request.kind == gfx::AnimationKind::kTransition) {
+        result.transition_transform.view_operations |=
+            current.constraints.view_operations;
+      }
       if (is_ios) {
-        // Only adjacent keyframes share a rotation interval. Transitions also
-        // retain their constraints for retargeting.
-        const auto interval = current.rotation.CombinedWith(
-            ios_transition ? result.transition_rotation : previous.rotation);
-        if (!interval.CanSplit() ||
-            (index > 0 && !previous.CanInterpolateWith(current))) {
+        // Only Core Animation needs a separate rotation track. Android View
+        // interpolates unwrapped degrees directly, including multiple turns.
+        const auto interval = current.constraints.CombinedWith(
+            ios_transition ? result.transition_transform
+                           : previous.constraints);
+        if (!interval.CanSplit()) {
           return Unsupported(AnimationFallbackReason::kUnsupportedValue);
         }
         if (ios_transition) {
-          result.transition_rotation = interval;
+          result.transition_transform = interval;
         } else if (!single_interval && index > 0) {
           // LynxKeyframeAnimator inserts samples every three radians.
           constexpr double kMaxStepDegrees =
@@ -391,8 +415,8 @@ AnimationBackendResult EvaluateAnimationBackend(
           has_subdivided_rotation |=
               std::abs(current.degrees - previous.degrees) > kMaxStepDegrees;
         }
-        previous = current;
       }
+      previous = current;
     }
     // The builder resolves CSS timing for each outgoing interval. The last
     // frame has no outgoing interval, but its value still needs checking.
@@ -401,7 +425,8 @@ AnimationBackendResult EvaluateAnimationBackend(
     }
     const auto timing = NormalizeTimingFunction(keyframe->timing_function());
     if (!IsTimingFunctionSupported(timing,
-                                   property_capability->timing_functions)) {
+                                   property_capability->timing_functions,
+                                   capabilities.backend)) {
       return Unsupported(AnimationFallbackReason::kUnsupportedTimingFunction);
     }
     const bool nonlinear =

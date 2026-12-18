@@ -125,6 +125,8 @@ class CSSKeyframeManager : public AnimationDelegate {
   TakePendingAnimationEventsForNewPipeline();
 
   bool NeedsFutureTickForNewPipeline() const;
+  bool HasPlatformKeyframes() const { return !platform_animations_.empty(); }
+  void CancelPlatformKeyframes();
   bool PlatformKeyframeCanAffectProperty(tasm::CSSPropertyID property) const;
   void FilterCleanupProperties(tasm::CSSIDBitset& properties) const;
   bool CoreKeyframeInEffect(tasm::CSSPropertyID property) const;
@@ -225,7 +227,7 @@ class CSSKeyframeManager : public AnimationDelegate {
     gfx::AnimationId animation_id{0};
     uint32_t generation{1};
     gfx::TimingFunctionData platform_timing;
-    TransitionRotation transition_rotation;
+    TransitionTransform transition_transform;
     // Empty after submission; later commands reuse the platform keyframes.
     base::Vector<gfx::PlatformAnimationProperty> properties;
     bool handed_off{false};
@@ -253,7 +255,7 @@ class CSSKeyframeManager : public AnimationDelegate {
 
   AnimationBuildResult BuildTransitionAnimation(
       starlight::AnimationData& data, bool allow_platform,
-      const TransitionRotation* previous_rotation = nullptr);
+      const TransitionTransform* previous_transform = nullptr);
   gfx::PlatformAnimationCommand& QueuePlatformAnimationCommands(
       PlatformAnimationState& animation,
       gfx::PlatformAnimationCommandType type);
