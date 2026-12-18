@@ -2701,9 +2701,7 @@ TEST_F(CSSAnimationRoutingTest, CoreKeyframePreservesOpacityTransitionTime) {
   ASSERT_EQ(commands.back().type, Command::kDetach);
   auto snapshot = commands.back().transition_snapshot;
   ASSERT_TRUE(snapshot && snapshot->capture_timeline());
-  snapshot->PublishOpacity(
-      0.f,
-      {fml::TimePoint::Now() - fml::TimeDelta::FromMilliseconds(200), false});
+  snapshot->PublishOpacity(0.f, {fml::TimeDelta::FromMilliseconds(200), false});
   transition.CollectTransitionUpdatesForNewPipeline(frame);
   EXPECT_TRUE(transition.TakePendingAnimationEventsForNewPipeline().empty());
   ASSERT_EQ(commands.size(), 3u);

@@ -484,7 +484,6 @@ void ApplyTransitionCommand(LynxUI* ui, const gfx::PlatformAnimationCommand& com
     LynxTransitionTimingSnapshot timing{};
     timing.captureTimeline = snapshot && snapshot->capture_timeline();
     timing.keepPlatformEffect = snapshot && snapshot->keep_platform_effect();
-    const auto sampled_at = timing.captureTimeline ? fml::TimePoint::Now() : fml::TimePoint::Min();
     auto* manager = [ui transitionManagerCreatingIfNeeded:NO];
     id value = [manager stopPlatformTransition:command.animation_id
                                     generation:command.generation
@@ -492,8 +491,7 @@ void ApplyTransitionCommand(LynxUI* ui, const gfx::PlatformAnimationCommand& com
                                       snapshot:snapshot ? &timing : nullptr];
     if (snapshot) {
       const gfx::PlatformTransitionSnapshot::Timeline timeline{
-          sampled_at - fml::TimeDelta::FromSecondsF(timing.currentTime),
-          static_cast<bool>(timing.started)};
+          fml::TimeDelta::FromSecondsF(timing.currentTime), static_cast<bool>(timing.started)};
       if ([value isKindOfClass:[NSNumber class]]) {
         snapshot->PublishOpacity([value floatValue], timeline);
       } else if ([value isKindOfClass:[NSValue class]]) {
