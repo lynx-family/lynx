@@ -304,8 +304,7 @@ class UIOwner {
   void RequestLayout();
   void NotifyIntrinsicContentSizeChangedIfNeeded();
   void UpdateComponentIdMap(UIBase* ui, PropBundleHarmony* painting_data);
-  void InitLynxImageConfig(bool enable_image_load_callback,
-                           bool enable_redirect_url);
+  void InitLynxImageConfig(const lepus::Value& config);
   void SaveKeyboardAvoidingTarget(UIBase* owner, bool avoid_keyboard,
                                   float spacing);
   void UpdateKeyboardAvoidDistance();

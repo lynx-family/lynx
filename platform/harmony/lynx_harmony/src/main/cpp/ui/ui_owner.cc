@@ -1358,18 +1358,7 @@ napi_value UIOwner::SetLynxImageConfig(napi_env env, napi_callback_info info) {
   lepus_value image_config =
       base::NapiConvertHelper::JSONToLepusValue(env, argv[0]);
   if (image_config.IsObject()) {
-    bool enable_callback = false;
-    bool enable_redirect_url = false;
-    lepus_value enable_value =
-        image_config.GetProperty("enableImageLoadCallback");
-    if (enable_value.IsBool()) {
-      enable_callback = enable_value.Bool();
-    }
-    enable_value = image_config.GetProperty("enableRedirectUrl");
-    if (enable_value.IsBool()) {
-      enable_redirect_url = enable_value.Bool();
-    }
-    owner->InitLynxImageConfig(enable_callback, enable_redirect_url);
+    owner->InitLynxImageConfig(image_config);
   }
 
   return nullptr;
@@ -2240,13 +2229,18 @@ void UIOwner::ResetAccessibilityAttrs() {
   }
 }
 
-void UIOwner::InitLynxImageConfig(bool enable_image_load_callback,
-                                  bool enable_redirect_url) {
+void UIOwner::InitLynxImageConfig(const lepus::Value& config) {
   if (image_config_ == nullptr) {
     image_config_ = std::make_unique<LynxImageConfig>();
   }
-  image_config_->SetEnableImageLoadCallback(enable_image_load_callback);
-  image_config_->SetEnableRedirectUrl(enable_redirect_url);
+  auto is_enabled = [&config](const base::String& key) {
+    const auto value = config.GetProperty(key);
+    return value.IsBool() && value.Bool();
+  };
+  image_config_->SetEnableImageLoadCallback(
+      is_enabled("enableImageLoadCallback"));
+  image_config_->SetEnableRedirectUrl(is_enabled("enableRedirectUrl"));
+  image_config_->SetEnableDownsampling(is_enabled("enableDownsampling"));
 }
 
 LynxImageConfig* UIOwner::GetLynxImageConfig() const {

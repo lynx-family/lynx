@@ -1665,6 +1665,7 @@ export type LynxLibraryInitializer = () => void {
 export interface LynxImageConfig {
   enableImageLoadCallback?: boolean;
   enableRedirectUrl?: boolean;
+  enableDownsampling?: boolean;
 }
 
 export interface LynxImageLoadInfo {

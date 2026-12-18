@@ -73,6 +73,7 @@ class UINewImage : public UIBase,
   std::string placeholder_;
   std::string mode_;
   bool auto_size_{false};
+  bool default_downsampling_{false};
   bool downsampling_{false};
   float image_width_{0.f};
   float image_height_{0.f};
