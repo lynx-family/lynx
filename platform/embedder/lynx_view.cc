@@ -466,6 +466,17 @@ LYNX_EXTERN_C void lynx_view_register_runtime_lifecycle_observer(
 #endif
 }
 
+LYNX_EXTERN_C void lynx_view_preload_font(lynx_view_t* view,
+                                          const char* font_family,
+                                          const char* src, bool sync) {
+  if (!font_family || !src) {
+    return;
+  }
+  if (auto* delegate = view->lynx_ui_renderer->GetUIDelegate()) {
+    delegate->PreloadFont(font_family, src, sync);
+  }
+}
+
 LYNX_EXTERN_C void lynx_view_load_template(lynx_view_t* view,
                                            lynx_load_meta_t* load_meta) {
   if (load_meta->global_props) {

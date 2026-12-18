@@ -121,6 +121,9 @@ class UIDelegate {
     return nullptr;
   }
 
+  virtual void PreloadFont(const std::string& font_family,
+                           const std::string& src, bool sync) {}
+
   // WeakFlag is used to create a weak reference to the UIDelegate instance.
   // This allows checking if the UIDelegate is still alive before accessing it.
   struct WeakFlag : public std::enable_shared_from_this<WeakFlag> {
