@@ -498,8 +498,37 @@ lynx::tasm::DisplayList ImageReuseDisplayList(int32_t key) {
       BOOL generic = test[1] && !test[2];
       XCTAssertEqualObjects(options[LynxEnableGenericFetcher], @(generic));
       XCTAssertEqualObjects(options[LynxShouldUseImageService], @(test[4]));
-      XCTAssertEqualObjects(options[LynxImageSkipRedirection], @(test[4] && !generic));
+      XCTAssertEqualObjects(options[LynxImageSkipRedirection], @YES);
       XCTAssertEqualObjects(options[LynxImagePreloadAllFrames], background);
+    }
+  }
+}
+
+- (void)testMediaRequestsForRedirectionAndFetchUIImage {
+  LynxUIContext *uiContext =
+      [[LynxUIContext alloc] initWithScreenMetrics:[LynxScreenMetrics getDefaultLynxScreenMetrics]];
+  uiContext.mediaResourceFetcher = OCMProtocolMock(@protocol(LynxMediaResourceFetcher));
+  _context.uiContext = uiContext;
+  lynx::tasm::ImagePaintInfo info;
+  int32_t key = 1;
+  for (bool skip : {true, false}) {
+    info.skip_redirection = skip;
+    for (bool fetch : {false, true}) {
+      uiContext.enableFetchUIImage = fetch;
+      [_requests removeAllObjects];
+      [self createImage:key++ size:CGSizeMake(100, 80) paintInfo:info background:NO];
+      XCTAssertEqual(_requests.count, 2u);
+      for (LynxImageLoadOptions *options in _requests) {
+        XCTAssertEqualObjects(options.contextInfo[LynxImageSkipRedirection], @(skip));
+        XCTAssertEqual([options.contextInfo[LynxImageEnableFetchUIImage] boolValue], fetch);
+        LynxURL *url = options.imageURL;
+        if (fetch || !skip) {
+          XCTAssertEqualObjects(url.request.url, url.url.absoluteString);
+          XCTAssertEqual(url.request.type, LynxResourceTypeImage);
+        } else {
+          XCTAssertNil(url.request);
+        }
+      }
     }
   }
 }
