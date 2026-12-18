@@ -15,7 +15,6 @@
 #include "base/include/value/base_value.h"
 #include "base/include/value/table.h"
 #include "base/trace/native/trace_event.h"
-#include "core/event/custom_event.h"
 #include "core/renderer/dom/fragment/event/platform_event_target.h"
 #include "core/renderer/dom/fragment/event/platform_event_target_helper.h"
 #include "core/renderer/trace/renderer_trace_event_def.h"
@@ -137,7 +136,6 @@ void PlatformEventTargetExposure::RemoveExposureTargetsInEventRoot(
     }
   }
 
-  SendEvent(removed_visible_targets, "disexposure");
   for (const auto& detail : removed_visible_targets) {
     visible_target_before_.erase(detail);
   }
@@ -152,6 +150,7 @@ void PlatformEventTargetExposure::RemoveExposureTargetsInEventRoot(
   if (exposure_target_map_.empty()) {
     StopExposureCheck(lepus::Value());
   }
+  SendEvent(removed_visible_targets, "disexposure");
 }
 
 void PlatformEventTargetExposure::ClearExposureTargetsInEventRoot(
@@ -245,12 +244,13 @@ void PlatformEventTargetExposure::StopExposureCheck(
       send_event = send_event_value.Bool();
     }
   }
-  if (send_event) {
-    SendEvent(visible_target_before_, "disexposure");
-    visible_target_before_.clear();
-  }
   common_ancestor_rect_map_.clear();
   InvalidateWindowRect();
+  if (send_event) {
+    std::set<ExposureTargetDetail> disappeared_targets;
+    disappeared_targets.swap(visible_target_before_);
+    SendEvent(disappeared_targets, "disexposure");
+  }
 }
 
 void PlatformEventTargetExposure::AddCommonAncestorRectMap(
@@ -372,9 +372,11 @@ void PlatformEventTargetExposure::ScheduleNextExposureCheck() {
   exposure_check_task_pending_ = true;
   auto generation = exposure_check_generation_;
   task_runner_->PostDelayedTask(
-      [weak_this = weak_from_this(), generation]() {
+      [weak_this = weak_from_this(), weak_ref = platform_ref_->weak_from_this(),
+       generation]() {
+        auto ref = weak_ref.lock();
         auto self = weak_this.lock();
-        if (!self || generation != self->exposure_check_generation_) {
+        if (!ref || !self || generation != self->exposure_check_generation_) {
           return;
         }
         self->exposure_check_task_pending_ = false;
@@ -404,10 +406,9 @@ void PlatformEventTargetExposure::DoExposureCheck() {
   }
   auto root = platform_ref_->EnsureEventTargetTree(kRootId);
   if (!root) {
-    if (!visible_target_before_.empty()) {
-      SendEvent(visible_target_before_, "disexposure");
-      visible_target_before_.clear();
-    }
+    std::set<ExposureTargetDetail> disappeared_targets;
+    disappeared_targets.swap(visible_target_before_);
+    SendEvent(disappeared_targets, "disexposure");
     return;
   }
 
@@ -477,6 +478,7 @@ void PlatformEventTargetExposure::SendEvent(
     return;
   }
 
+  const auto keep_alive = platform_ref_->weak_from_this().lock();
   auto global_params = lepus::CArray::Create();
   for (const auto& detail : details) {
     const auto& target = detail.Target();
@@ -495,21 +497,9 @@ void PlatformEventTargetExposure::SendEvent(
         event_type = "uidisappear";
       }
 
-      const auto& event_set = target->EventSet();
-      auto has_event = [&event_set](PlatformEventName name) -> bool {
-        return std::find(event_set.begin(), event_set.end(), name) !=
-               event_set.end();
-      };
-
-      if (event_name == "exposure" && has_event(required_event)) {
-        auto event = fml::MakeRefCounted<event::CustomEvent>(
-            event_type, detail.ExposedParams(), "detail");
-        platform_ref_->SendEvent(target->Sign(), event);
-      }
-      if (event_name == "disexposure" && has_event(required_event)) {
-        auto event = fml::MakeRefCounted<event::CustomEvent>(
-            event_type, detail.ExposedParams(), "detail");
-        platform_ref_->SendEvent(target->Sign(), event);
+      if (target->HasBuiltinEvent(required_event)) {
+        platform_ref_->GetEventEmitter()->SendCustomEvent(
+            target, event_type, detail.ExposedParams());
       }
     }
 

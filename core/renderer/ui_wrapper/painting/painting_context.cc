@@ -176,6 +176,15 @@ void PaintingContext::SetRawInputEnabled(bool enabled) {
   });
 }
 
+void PaintingContext::SetMultiTouchEnabled(bool enabled) {
+  Enqueue([platform_ref = platform_impl_->GetPlatformRef(), enabled]() {
+    if (platform_ref->IsNativePaintingCtxPlatformRef()) {
+      static_cast<NativePaintingCtxPlatformRef*>(platform_ref.get())
+          ->SetMultiTouchEnabled(enabled);
+    }
+  });
+}
+
 void PaintingContext::SetEventScreenWidth(float screen_width) {
   Enqueue([platform_ref = platform_impl_->GetPlatformRef(), screen_width]() {
     platform_ref->SetEventScreenWidth(screen_width);
