@@ -808,7 +808,7 @@ class Element : public lepus::RefCounted,
   // Data model accessor methods
   const ClassList& classes() { return data_model_->classes(); }
 
-  ClassList ReleaseClasses() { return data_model_->ReleaseClasses(); }
+  ClassList ReleaseClasses();
 
   const base::String& GetIdSelector() { return data_model_->idSelector(); }
 
@@ -1333,6 +1333,7 @@ class Element : public lepus::RefCounted,
   CSSKeyframesToken* GetCSSKeyframesToken(const base::String& animation_name);
 
   virtual CSSFragment* GetRelatedCSSFragment();
+  CSSFragment* GetHostRuleFragment() const;
 
   virtual void FlushProps();
 
@@ -2279,6 +2280,8 @@ class Element : public lepus::RefCounted,
   void VisitStyleInvalidationChildren(
       const base::MoveOnlyClosure<void, Element*>& visitor);
   void MarkSelectorStyleDirty(bool recursive);
+  bool InvalidateHostRules(const css::RuleSet::HostMutation& changed);
+  void InvalidateMatchedStyle();
   void SetFontSizeForAllElement(double cur_node_font_size,
                                 double root_node_font_size);
   void UpdateLengthContextValueForAllElement(const LynxEnvConfig& env_config);

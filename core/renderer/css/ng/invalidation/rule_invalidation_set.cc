@@ -78,13 +78,34 @@ void RuleInvalidationSet::ExtractSimpleSelector(
 
 void RuleInvalidationSet::AddSubjectFeatures(const LynxCSSSelector& subject,
                                              InvalidationSet& targets) {
-  InvalidationSetFeature feature;
+  const std::string* selected = nullptr;
+  uint8_t priority = 0;
   for (auto* simple = &subject; simple; simple = simple->TagHistory()) {
-    ExtractSimpleSelector(*simple, feature);
+    const auto match = simple->Match();
+    uint8_t current = 0;
+    if (match == LynxCSSSelector::kId) {
+      current = 3;
+    } else if (match == LynxCSSSelector::kClass) {
+      current = 2;
+    } else if (match == LynxCSSSelector::kTag &&
+               simple->Value() != CSSGlobalStarString()) {
+      current = 1;
+    }
+    if (current > priority) {
+      priority = current;
+      selected = &simple->Value();
+    }
     if (simple->Relation() != LynxCSSSelector::kSubSelector) break;
   }
-  feature.SetFullInvalid(!feature.HasFeature());
-  AddFeatureToInvalidationSet(targets, feature);
+  if (priority == 0) {
+    targets.SetWholeSubtreeInvalid();
+  } else if (priority == 3) {
+    targets.AddId(*selected);
+  } else if (priority == 2) {
+    targets.AddClass(*selected);
+  } else {
+    targets.AddTagName(*selected);
+  }
 }
 
 InvalidationSet* RuleInvalidationSet::GetInvalidationSetForSimpleSelector(
