@@ -173,8 +173,6 @@ class BASE_EXPORT Dictionary : public RefCountedBase {
    public:
     explicit ValueWrapper(const Value* value) : value_(value) {}
 
-    BASE_DISALLOW_COPY_ASSIGN_AND_MOVE(ValueWrapper);
-
     const Value& value() const { return *value_; }
     const Value& operator*() const { return *value_; }
     const Value* operator->() const { return value_; }
@@ -263,6 +261,9 @@ class BASE_EXPORT Dictionary : public RefCountedBase {
     }
 
    private:
+    // Keep a trivial move constructor for the return ABI without exposing it.
+    ValueWrapper(ValueWrapper&&) = default;
+
     const Value* value_;
   };
 
