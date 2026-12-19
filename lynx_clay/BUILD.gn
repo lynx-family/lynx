@@ -39,7 +39,10 @@ lynx_core_source_set("native_painting") {
   sources = [
     "native_painting_context_clay.cc",
     "native_painting_context_clay.h",
+    "platform_renderer_clay.cc",
+    "platform_renderer_clay.h",
   ]
+  deps = [ "../core/renderer/dom:dom_headers" ]
   public_deps = [
     "../core/public",
     "../core/renderer/ui_wrapper/painting",
@@ -48,11 +51,15 @@ lynx_core_source_set("native_painting") {
 
 if (enable_unittests) {
   unittest_set("native_painting_clay_testset") {
-    sources = [ "native_painting_context_clay_unittest.cc" ]
+    sources = [
+      "native_painting_context_clay_unittest.cc",
+      "platform_renderer_clay_unittest.cc",
+    ]
     deps = [
       ":native_painting",
       "../core/renderer/dom",
       "../core/shell",
+      "../core/shell/testing:mock_tasm_delegate_testset",
     ]
   }
 
