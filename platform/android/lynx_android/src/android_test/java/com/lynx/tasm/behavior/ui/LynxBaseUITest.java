@@ -12,12 +12,15 @@ import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 import android.graphics.Matrix;
 import android.graphics.Rect;
 import android.os.SystemClock;
 import android.view.MotionEvent;
+import com.lynx.R;
+import com.lynx.react.bridge.JavaOnlyArray;
 import com.lynx.react.bridge.JavaOnlyMap;
 import com.lynx.tasm.EventEmitter;
 import com.lynx.tasm.PageConfig;
@@ -25,9 +28,11 @@ import com.lynx.tasm.behavior.LynxContext;
 import com.lynx.tasm.behavior.LynxUIOwner;
 import com.lynx.tasm.behavior.TouchEventDispatcher;
 import com.lynx.tasm.behavior.event.EventTarget;
+import com.lynx.tasm.behavior.ui.accessibility.CustomAccessibilityDelegateCompat;
 import com.lynx.tasm.behavior.ui.utils.BackgroundDrawable;
 import com.lynx.tasm.behavior.ui.utils.LynxBackground;
 import com.lynx.tasm.behavior.ui.view.UIView;
+import com.lynx.tasm.event.LynxCustomEvent;
 import com.lynx.tasm.event.LynxTouchEvent;
 import com.lynx.testing.base.TestingUtils;
 import org.junit.After;
@@ -157,6 +162,30 @@ public class LynxBaseUITest {
   @Test
   public void tapIsSuppressedWhenFlattenParentMoves() {
     assertTapAfterLayoutUpdate(true, true, 110, 200, false);
+  }
+
+  @Test
+  public void accessibilityActionUsesCurrentActionsAndIgnoresRemovedIndex() {
+    EventEmitter emitter = mock(EventEmitter.class);
+    mContext.setEventEmitter(emitter);
+    UIView ui = new UIView(mContext);
+    ui.setSign(42, "view");
+    ui.setAccessibilityActions(JavaOnlyArray.of("Save", "Share"));
+    CustomAccessibilityDelegateCompat delegate = new CustomAccessibilityDelegateCompat(ui);
+    int secondAction = R.id.custom_reserved_a11y_action_1_id;
+    delegate.performAccessibilityAction(ui.getView(), secondAction, null);
+
+    ArgumentCaptor<LynxCustomEvent> captured = ArgumentCaptor.forClass(LynxCustomEvent.class);
+    verify(emitter).sendCustomEvent(captured.capture());
+    LynxCustomEvent event = captured.getValue();
+    assertEquals("accessibilityaction", event.getName());
+    assertEquals(ui.getSign(), event.getTag());
+    assertEquals("detail", event.paramsName());
+    assertEquals("Share", event.eventParams().get("name"));
+
+    ui.setAccessibilityActions(JavaOnlyArray.of("Save"));
+    delegate.performAccessibilityAction(ui.getView(), secondAction, null);
+    verifyNoMoreInteractions(emitter);
   }
 
   @Test
