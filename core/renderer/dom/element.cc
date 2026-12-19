@@ -1574,6 +1574,13 @@ void Element::AnimateV2(const lepus::Value& args,
       const auto flag = allow_uikit ? table->find(kUIKitOption) : table->end();
       const bool use_uikit =
           flag != table->end() && flag->second.IsBool() && flag->second.Bool();
+      BASE_STATIC_STRING_DECL(kBeginFromCurrentState,
+                              "-x-ios-begin-from-current-state");
+      const auto begin =
+          use_uikit ? table->find(kBeginFromCurrentState) : table->end();
+      const bool begin_from_current_state = begin != table->end() &&
+                                            begin->second.IsBool() &&
+                                            begin->second.Bool();
       starlight::CSSStyleUtils::UpdateCSSKeyframes(
           *keyframes_map_, animate_name, args.GetProperty(2), parser_configs);
       lepus_name = lepus::Value(animate_name);
@@ -1605,7 +1612,7 @@ void Element::AnimateV2(const lepus::Value& args,
       }
       RecordImperativeAnimationStart(
           ImperativeAnimationSource::kAnimateV2, js_name, animate_name,
-          owns_generated_keyframe, styles, use_uikit);
+          owns_generated_keyframe, styles, use_uikit, begin_from_current_state);
       break;
     }
     case runtime::js::JavaScriptElement::AnimationOperation::PAUSE: {

@@ -483,6 +483,12 @@ id HasElapsedTime(NSTimeInterval elapsedTime) {
   gfx::TransformOperations rotation;
   rotation.AppendRotate(gfx::TransformOperation::kRotateZ, 45.f);
   XCTAssertTrue(start(TransformCommand(scale, rotation))->event_state() == EventState::kCanceled);
+  auto perFrameTiming = OpacityCommand();
+  auto easedFrame = gfx::FloatKeyframe::Create(
+      lynx::fml::TimeDelta::Zero(), gfx::CubicBezierTimingFunction::Create(0.42, 0, 1, 1));
+  easedFrame->SetValue(0.2f);
+  perFrameTiming.properties.front().keyframes.front() = std::move(easedFrame);
+  XCTAssertTrue(start(std::move(perFrameTiming))->event_state() == EventState::kCanceled);
   XCTAssertFalse([self.ui.animationManager hasAnimationRunning]);
 
   gfx::TransformOperations end;
@@ -636,6 +642,101 @@ id HasElapsedTime(NSTimeInterval elapsedTime) {
   XCTAssertTrue(pendingPlayback->event_state() == EventState::kCanceled);
   XCTAssertNotNil([view.layer animationForKey:[LynxConverter toLynxPropName:TRANSITION_TRANSFORM]]);
   XCTAssertEqualWithAccuracy(view.transform.tx, 12, 0.001);
+  window.hidden = YES;
+}
+
+- (void)testUIKitRetargetUsesPresentationOnce {
+  UIWindow* window = [[UIWindow alloc] initWithFrame:self.ui.view.bounds];
+  window.hidden = NO;
+  [window addSubview:self.ui.view];
+  auto* layer = (ManuallyDrivenAnimationLayer*)self.ui.view.layer;
+  layer.transform = CATransform3DMakeTranslation(12, 0, 0);
+  auto start = [&](uint32_t generation, float x, bool paused = true, int delay = 0) {
+    gfx::TransformOperations target;
+    target.AppendTranslate({x, gfx::LengthUnit::kNumber}, {}, {});
+    auto command = TransformCommand(target, target);
+    if (generation > 1) {
+      auto middle = gfx::TransformKeyframe::Create(lynx::fml::TimeDelta::FromMilliseconds(500));
+      middle->SetResolvedValue(gfx::TransformOperations{});
+      auto& frames = command.properties.front().keyframes;
+      frames.insert(frames.begin() + 1, std::move(middle));
+      command.type = gfx::PlatformAnimationCommandType::kUpdate;
+    }
+    command.use_uikit = true;
+    command.begin_from_current_state = true;
+    command.generation = generation;
+    command.animation_data.delay = delay;
+    command.animation_data.play_state =
+        paused ? gfx::AnimationPlayStateType::kPaused : gfx::AnimationPlayStateType::kRunning;
+    auto playback = lynx::fml::MakeRefCounted<gfx::AnimationPlaybackState>(
+        lynx::fml::TimeDelta::FromSeconds(1), true, EventState::kNotStarted);
+    command.playback = playback;
+    command.executor = playback->ChangeExecutor();
+    Apply(self.ui, std::move(command));
+    return playback;
+  };
+  XCTAssertTrue(start(1, 50, false, 50)->event_state() == EventState::kCanceled);
+  XCTAssertTrue(start(2, 100, false)->event_state() == EventState::kStarted);
+  XCTAssertEqualWithAccuracy(layer.transform.m41, 0, 0.001);
+  start(3, 150);
+  XCTAssertEqualWithAccuracy(layer.transform.m41, 12, 0.001);
+  layer.displayedLayer = [ManuallyDrivenAnimationLayer layer];
+  layer.displayedLayer.transform = CATransform3DMakeTranslation(40, 0, 0);
+  auto playback = start(4, 200);
+  XCTAssertEqualWithAccuracy(layer.transform.m41, 40, 0.001);
+  XCTAssertEqual(playback->CurrentTime().ToMilliseconds(), 0);
+  auto resume = OpacityCommand(5);
+  resume.use_uikit = true;
+  resume.properties.clear();
+  resume.reuse_keyframes = true;
+  resume.playback = playback;
+  resume.executor = playback->ChangeExecutor();
+  playback->SetPaused(false);
+  Apply(self.ui, std::move(resume));
+  [self drainMainQueue];
+  XCTAssertEqualWithAccuracy(layer.transform.m41, 0, 0.001);
+  auto cancel = TransformCommand({}, {});
+  cancel.type = gfx::PlatformAnimationCommandType::kCancel;
+  cancel.generation = 6;
+  Apply(self.ui, std::move(cancel));
+  XCTAssertEqualWithAccuracy(layer.transform.m41, 12, 0.001);
+  window.hidden = YES;
+}
+
+- (void)testUIKitSamplesMatchingKeyframeIntervals {
+  UIWindow* window = [[UIWindow alloc] initWithFrame:self.ui.view.bounds];
+  window.hidden = NO;
+  [window addSubview:self.ui.view];
+  auto apply = [&](int middleTime) {
+    auto command = TransformCommand({}, {});
+    auto& transforms = command.properties.front().keyframes;
+    auto middle = gfx::TransformKeyframe::Create(lynx::fml::TimeDelta::FromMilliseconds(250));
+    gfx::TransformOperations ops;
+    ops.AppendRotate(gfx::TransformOperation::kRotateZ, 360);
+    middle->SetResolvedValue(std::move(ops));
+    transforms.insert(transforms.begin() + 1, std::move(middle));
+    auto fade = OpacityCommand();
+    auto& opacities = fade.properties.front().keyframes;
+    auto peak = gfx::FloatKeyframe::Create(lynx::fml::TimeDelta::FromMilliseconds(middleTime));
+    peak->SetValue(0);
+    opacities.insert(opacities.begin() + 1, std::move(peak));
+    command.properties.push_back(std::move(fade.properties.front()));
+    command.use_uikit = true;
+    command.animation_data.play_state = gfx::AnimationPlayStateType::kPaused;
+    command.animation_data.timing_func = {1.f / 3, 0, 2.f / 3, 0,
+                                          gfx::TimingFunctionType::kCubicBezier};
+    auto playback = lynx::fml::MakeRefCounted<gfx::AnimationPlaybackState>(
+        lynx::fml::TimeDelta::FromMilliseconds(6250), true, EventState::kNotStarted);
+    command.playback = playback;
+    command.executor = playback->ChangeExecutor();
+    Apply(self.ui, std::move(command));
+    return playback;
+  };
+  XCTAssertTrue(apply(500)->event_state() == EventState::kCanceled);
+  apply(250);
+  // Halfway through the second interval, cubic easing has advanced by 1/8.
+  XCTAssertEqualWithAccuracy(self.ui.view.alpha, 0.1, 0.001);
+  XCTAssertEqualWithAccuracy(self.ui.view.transform.b, -sqrt(0.5), 0.001);
   window.hidden = YES;
 }
 

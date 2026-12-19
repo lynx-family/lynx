@@ -141,7 +141,7 @@
     _platformAnimators[key] = animator;
   }
   _platformGenerations[key] = @(generation);
-  if (!playback.useUIKit || !animator.platformPlayback.useUIKit) {
+  if (!playback.useUIKit || !animator.platformPlayback.useUIKit || playback.initialTranslation) {
     [_platformAnimationOrder removeObject:key];
     [_platformAnimationOrder addObject:key];
   }

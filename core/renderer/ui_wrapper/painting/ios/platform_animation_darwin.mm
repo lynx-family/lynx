@@ -218,7 +218,10 @@ LynxKeyframeParsedData* MakeTypedKeyframes(const gfx::PlatformAnimationProperty&
     [times addObject:@(reverse ? 1.0 - keyframe->Offset() : keyframe->Offset())];
   }
   if (transform) {
-    parsed = [LynxKeyframeAnimator buildParsedTransformKeyframes:values times:times ui:ui];
+    parsed = [LynxKeyframeAnimator buildParsedTransformKeyframes:values
+                                                           times:times
+                                                              ui:ui
+                                                        useUIKit:command.use_uikit];
     if (reverse) {
       // Playback values are reversed, but fill styles use the original CSS endpoints.
       NSMutableDictionary* beginStyles = parsed.beginStyles;
@@ -327,18 +330,24 @@ bool AnimatesProperty(CAAnimation* animation, NSString* property) {
   return false;
 }
 
-bool HasUIKitKeyframes(LynxUI* ui, const gfx::PlatformAnimationProperty& property) {
-  if (property.keyframes.size() != 2) {
+bool HasUIKitKeyframes(LynxUI* ui, const gfx::PlatformAnimationProperty& property,
+                       const gfx::PlatformAnimationCommand& command) {
+  const auto& frames = property.keyframes;
+  const auto& timeline = command.properties.front().keyframes;
+  if (frames.size() < 2 || frames.size() != timeline.size()) {
     return false;
   }
   const bool opacity = property.property == gfx::AnimationPropertyType::kOpacity;
   const auto type = opacity ? gfx::KeyframeValueType::kFloat : gfx::KeyframeValueType::kTransform;
   bool has_rotation = false;
   bool has_non_uniform_scale = false;
-  for (size_t index = 0; index < 2; ++index) {
-    const auto& keyframe = property.keyframes[index];
+  for (size_t index = 0; index < frames.size(); ++index) {
+    const auto& keyframe = frames[index];
     if (!keyframe || keyframe->IsEmpty() || keyframe->ValueType() != type ||
-        keyframe->Offset() != static_cast<double>(index)) {
+        keyframe->Time() != timeline[index]->Time() ||
+        (index > 0 && keyframe->Time() <= frames[index - 1]->Time()) ||
+        (keyframe->timing_function() &&
+         keyframe->timing_source() == gfx::Keyframe::TimingSource::kKeyframe)) {
       return false;
     }
     if (opacity) {
@@ -357,6 +366,10 @@ bool HasUIKitKeyframes(LynxUI* ui, const gfx::PlatformAnimationProperty& propert
     for (const auto& operation : transform.ResolvedValue().GetOperations()) {
       if (operation.type == gfx::TransformOperation::kIdentity) {
         continue;
+      }
+      if (command.begin_from_current_state &&
+          operation.type != gfx::TransformOperation::kTranslate) {
+        return false;
       }
       if (operation.type == gfx::TransformOperation::kScale) {
         const auto& scale = operation.scale;
@@ -385,6 +398,9 @@ bool HasUIKitKeyframes(LynxUI* ui, const gfx::PlatformAnimationProperty& propert
       }
     }
   }
+  if (frames.front()->Offset() != 0 || frames.back()->Offset() != 1) {
+    return false;
+  }
   // UIKit can introduce shear between non-uniformly scaled rotations.
   // A legacy off-center pivot also requires a curved translation path.
   return !has_rotation || (!has_non_uniform_scale &&
@@ -402,27 +418,29 @@ bool SupportsUIKitTiming(const gfx::TimingFunctionData& timing) {
 
 bool CanApplyUIKitAnimation(LynxUI* ui, const gfx::PlatformAnimationCommand& command) {
   const auto& timing = command.animation_data;
-  const bool update = command.type == gfx::PlatformAnimationCommandType::kUpdate;
+  const bool update_existing = command.type == gfx::PlatformAnimationCommandType::kUpdate &&
+                               !command.begin_from_current_state;
   if (!ui || !command.playback || !SupportsUIKitTiming(timing.timing_func) ||
       timing.duration <= 0 || timing.delay != 0 || timing.iteration_count != 1 ||
       timing.direction != gfx::AnimationDirectionType::kNormal ||
       (timing.fill_mode != gfx::AnimationFillModeType::kNone &&
        timing.fill_mode != gfx::AnimationFillModeType::kForwards) ||
-      (update && ![ui.animationManager canUpdateUIKitAnimation:command.animation_id])) {
+      (update_existing && ![ui.animationManager canUpdateUIKitAnimation:command.animation_id])) {
     return false;
   }
   if (command.properties.empty()) {
-    return update && command.reuse_keyframes;
+    return update_existing && command.reuse_keyframes;
   }
   bool has_transform = false;
   for (const auto& property : command.properties) {
     const bool transform = property.property == gfx::AnimationPropertyType::kTransform;
     if ((!transform && property.property != gfx::AnimationPropertyType::kOpacity) ||
-        !HasUIKitKeyframes(ui, property)) {
+        (command.begin_from_current_state && !transform) ||
+        !HasUIKitKeyframes(ui, property, command)) {
       return false;
     }
     has_transform |= transform;
-    if (update) {
+    if (update_existing) {
       continue;
     }
     NSString* key = transform ? @"transform" : @"opacity";
@@ -633,6 +651,18 @@ void ApplyPlatformAnimationCommands(
       };
     }
     [ui prepareKeyframeManager];
+    LynxPlatformAnimationPlayback* playback = MakePlatformPlayback(retained_command);
+    if (command.use_uikit && command.begin_from_current_state) {
+      CATransform3D current = [LynxKeyframeAnimator currentUIKitTransformForUI:ui];
+      if (!std::isfinite(current.m41) || !std::isfinite(current.m42) ||
+          !CATransform3DEqualToTransform(
+              current, CATransform3DMakeTranslation(current.m41, current.m42, 0))) {
+        RejectUIKitAnimation(ui, command);
+        continue;
+      }
+      playback.initialTranslation = [NSValue valueWithCATransform3D:current];
+      command.playback->SetCurrentTime(fml::TimeDelta::Zero());
+    }
     [ui.animationManager applyAnimationInfo:info
                           keyframesProvider:provider
                              reuseKeyframes:command.reuse_keyframes
@@ -640,7 +670,7 @@ void ApplyPlatformAnimationCommands(
                                  generation:command.generation
                                      cancel:NO
                                      detach:NO
-                                   playback:MakePlatformPlayback(retained_command)];
+                                   playback:playback];
   }
 }
 

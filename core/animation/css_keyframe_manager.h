@@ -231,6 +231,7 @@ class CSSKeyframeManager : public AnimationDelegate {
     bool handed_off{false};
     bool use_uikit{false};
     bool restart{false};
+    bool begin_from_current_state{false};
     // Only properties with implicit endpoints depend on these base values.
     tasm::StyleMap underlying_endpoint_values;
     std::shared_ptr<Animation> animation;
