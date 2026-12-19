@@ -80,7 +80,6 @@ static UIColor *LynxInputColorFromPropValue(id value) {
     _placeholderAttrs = [NSMutableDictionary dictionary];
 
     _inputParagraphStyle = [[NSMutableParagraphStyle alloc] init];
-    _inputParagraphStyle.lineBreakMode = NSLineBreakByCharWrapping;
     
     _inputAttrs[NSParagraphStyleAttributeName] = _inputParagraphStyle;
     _placeholderAttrs[NSParagraphStyleAttributeName] = _inputParagraphStyle;
