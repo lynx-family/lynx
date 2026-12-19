@@ -2590,6 +2590,20 @@ public interface com::lynx::tasm::IListNodeInfoFetcher {
   public void com.lynx.tasm.IListNodeInfoFetcher.scrollStopped(int containerSign);
 }
 
+public interface com::lynx::tasm::behavior::ui::accessibility::ILynxAccessibilityNodeHost {
+  public View com.lynx.tasm.behavior.ui.accessibility.ILynxAccessibilityNodeHost.getView();
+  public LynxContext com.lynx.tasm.behavior.ui.accessibility.ILynxAccessibilityNodeHost.getLynxContext();
+  public int com.lynx.tasm.behavior.ui.accessibility.ILynxAccessibilityNodeHost.getSign();
+  public CharSequence com.lynx.tasm.behavior.ui.accessibility.ILynxAccessibilityNodeHost.getAccessibilityLabel();
+  public String com.lynx.tasm.behavior.ui.accessibility.ILynxAccessibilityNodeHost.getAccessibilityStatus();
+  public ArrayList< String > com.lynx.tasm.behavior.ui.accessibility.ILynxAccessibilityNodeHost.getAccessibilityActions();
+  public LynxAccessibilityHelper.LynxAccessibilityTraits com.lynx.tasm.behavior.ui.accessibility.ILynxAccessibilityNodeHost.getAccessibilityTraits();
+  public String com.lynx.tasm.behavior.ui.accessibility.ILynxAccessibilityNodeHost.getAccessibilityRoleDescription();
+  public Map< String, EventsListener > com.lynx.tasm.behavior.ui.accessibility.ILynxAccessibilityNodeHost.getEvents();
+  public boolean com.lynx.tasm.behavior.ui.accessibility.ILynxAccessibilityNodeHost.isImportantForAccessibility();
+  public void com.lynx.tasm.behavior.ui.accessibility.ILynxAccessibilityNodeHost.onAccessibilityFocused();
+}
+
 public interface com::lynx::tasm::service::ILynxClayService {
   public default Class<? extends IServiceProvider > com.lynx.tasm.service.ILynxClayService.getServiceClass();
   public default void com.lynx.tasm.service.ILynxClayService.setPreWarmEventReporter(@Nullable PreWarmEventReporter reporter);
@@ -4127,6 +4141,7 @@ public class com::lynx::tasm::behavior::ui::accessibility::LynxAccessibilityWrap
   public void com.lynx.tasm.behavior.ui.accessibility.LynxAccessibilityWrapper.onPageConfigDecoded(final PageConfig config);
   public boolean com.lynx.tasm.behavior.ui.accessibility.LynxAccessibilityWrapper.onHoverEvent(UIBody.UIBodyView bodyView, MotionEvent event);
   public void com.lynx.tasm.behavior.ui.accessibility.LynxAccessibilityWrapper.onDestroy();
+  public void com.lynx.tasm.behavior.ui.accessibility.LynxAccessibilityWrapper.ensureAccessibilityStateListener();
   public void com.lynx.tasm.behavior.ui.accessibility.LynxAccessibilityWrapper.insertA11yMutationEvent(final int action, final LynxBaseUI ui);
   public void com.lynx.tasm.behavior.ui.accessibility.LynxAccessibilityWrapper.handleMutationStyleUpdate(final LynxBaseUI ui, final StylesDiffMap props);
   public void com.lynx.tasm.behavior.ui.accessibility.LynxAccessibilityWrapper.flushA11yMutationEvents();
@@ -4146,6 +4161,7 @@ public class com::lynx::tasm::behavior::ui::accessibility::LynxAccessibilityWrap
   public boolean com.lynx.tasm.behavior.ui.accessibility.LynxAccessibilityWrapper.enableDelegate();
   public boolean com.lynx.tasm.behavior.ui.accessibility.LynxAccessibilityWrapper.enableHelper();
   public LynxAccessibilityHelper com.lynx.tasm.behavior.ui.accessibility.LynxAccessibilityWrapper.getLynxAccessibilityHelper();
+  public static boolean com.lynx.tasm.behavior.ui.accessibility.LynxAccessibilityWrapper.isSystemAccessibilityEnabled(@Nullable Context context);
 }
 
 public interface com::lynx::tasm::animation::keyframe::LynxKeyframeAnimator::LynxAnimationListener {

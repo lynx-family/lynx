@@ -583,6 +583,10 @@ class ElementManager : public LayoutScheduler::LayoutSchedulerImpl {
 
   const PageOptions &GetPageOptions() { return page_options_; }
 
+  bool IsAccessibilityEnabled() const {
+    return page_options_.IsAccessibilityEnabled();
+  }
+
   // In Embedded mode, we disable event reporter by now.
   bool EnableEventReporter() const { return !IsEmbeddedModeOn(); }
 
