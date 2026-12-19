@@ -15,7 +15,8 @@
 #include "third_party/binding/napi/shim/shim_napi_env.h"
 #include "third_party/binding/napi/shim/shim_napi_runtime.h"
 
-#if defined(OS_IOS) || defined(OS_OSX)
+#if defined(OS_IOS) || \
+    (defined(OS_OSX) && (!defined(JS_ENGINE_TYPE) || JS_ENGINE_TYPE == 1))
 #include "core/runtime/common/napi/napi_runtime_proxy_jsc.h"
 #include "core/runtime/js/jsi/jsc/jsc_runtime.h"
 #endif
@@ -50,7 +51,8 @@ std::unique_ptr<NapiRuntimeProxy> NapiRuntimeProxy::Create(
       return nullptr;
     }
     case JSRuntimeType::jsc: {
-#if defined(OS_IOS) || defined(OS_OSX)
+#if defined(OS_IOS) || \
+    (defined(OS_OSX) && (!defined(JS_ENGINE_TYPE) || JS_ENGINE_TYPE == 1))
       LOGI("Creating napi proxy jsc");
       auto *jsc_runtime = static_cast<JSCRuntime *>(&runtime);
       auto context = jsc_runtime->getSharedContext();

@@ -57,7 +57,9 @@ js_sources = [
 
 if (!enable_unittests) {
   if (is_apple && !is_oliver_node_lynx) {
-    js_sources += jsc_sources
+    if (!is_mac || jsengine_type == "jsc" || jsengine_type == "none") {
+      js_sources += jsc_sources
+    }
     if (!is_mac || !desktop_enable_embedder_layer) {
       js_sources += [
                       "../lepus/bindings/ios/lynx_lepus_module_darwin.h",
