@@ -68,11 +68,12 @@ export interface Config {
   enableCSSInheritance?: boolean;
 
   /**
-   * Controls whether runtime treats inline style values as CSS variables and resolves them through the inline-variable path. When enabled, decoded page config turns on inline CSS variable support for runtime CSS readers and style resolution; when disabled, inline style values are handled as ordinary static styles. If the field is omitted, the setting can still be driven by native or settings fallback.
+   * Controls whether runtime treats inline style values as CSS variables and resolves them through the inline-variable path. When enabled, decoded page config turns on inline CSS variable support for runtime CSS readers and style resolution; when disabled, inline style values are handled as ordinary static styles. If the field is omitted, the setting can still be driven by native or settings fallback. On macOS, custom properties that resolve only from static styles and do not respond to inline updates can indicate that this option is disabled.
    *
    * @Android
    * @iOS
    * @Harmony
+   * @ClayMacOS
    *
    * Since: LynxSDK 3.6
    *
@@ -81,11 +82,12 @@ export interface Config {
   enableCSSInlineVariables?: boolean;
 
   /**
-   * Controls unified CSS rule support in template CSS encoding and decoding. When enabled, CSS rules such as style, media, supports, keyframes, font-face, and layer rules are parsed and decoded through the unified rule path.
+   * Controls unified CSS rule support in template CSS encoding and decoding. When enabled, CSS rules such as style, media, supports, keyframes, font-face, and layer rules are parsed and decoded through the unified rule path. On macOS, missing `@media` or `@supports` rules in decoded styles can indicate that this option is disabled.
    *
    * @Android
    * @Harmony
    * @iOS
+   * @ClayMacOS
    *
    * Since: LynxSDK 4.0
    *
