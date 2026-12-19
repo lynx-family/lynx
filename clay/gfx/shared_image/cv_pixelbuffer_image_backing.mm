@@ -15,7 +15,7 @@
 #include "clay/gfx/shared_image/eagl_image_representation.h"
 #endif
 
-#if OS_MAC
+#if OS_MAC && defined(CLAY_ENABLE_CGL)
 #include "clay/gfx/shared_image/cgl_image_representation.h"
 #endif
 
@@ -76,7 +76,7 @@ fml::RefPtr<SharedImageRepresentation> CVPixelBufferImageBacking::CreateRepresen
   FML_CHECK(config->struct_size == sizeof(ClaySharedImageRepresentationConfig));
   switch (config->type) {
     case kClaySharedImageRepresentationTypeGL:
-#if OS_MAC
+#if OS_MAC && defined(CLAY_ENABLE_CGL)
       return fml::MakeRefCounted<CGLImageRepresentation>(fml::Ref(this));
 #elif OS_IOS
       return fml::MakeRefCounted<EAGLImageRepresentation>(fml::Ref(this));
@@ -107,7 +107,7 @@ fml::RefPtr<SkiaImageRepresentation> CVPixelBufferImageBacking::CreateSkiaRepres
   switch (gr_context->backend()) {
 #if SKIA_ENABLE_GL
     case GrBackendApi::kOpenGL:
-#if OS_MAC
+#if OS_MAC && defined(CLAY_ENABLE_CGL)
       return fml::MakeRefCounted<SkiaGLImageRepresentation>(
           gr_context, fml::MakeRefCounted<CGLImageRepresentation>(fml::Ref(this)));
 #elif OS_IOS
