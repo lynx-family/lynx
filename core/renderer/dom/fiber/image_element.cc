@@ -25,6 +25,10 @@ constexpr char kImageCapInsetsScale[] = "cap-insets-scale";
 constexpr char kImageSkipRedirection[] = "skip-redirection";
 constexpr char kImageAutoplay[] = "autoplay";
 constexpr char kImageLoopCount[] = "loop-count";
+constexpr char kImageEnableReportInfo[] = "enable-report-info";
+constexpr char kImageAdditionalCustomInfo[] = "additional-custom-info";
+constexpr bool kSupportsImageMetadata =
+    GetOSType() == OSType::kAndroid || GetOSType() == OSType::kIOS;
 // Only the iOS renderer consumes these request options.
 constexpr bool kSupportsRequestOptions = GetOSType() == OSType::kIOS;
 constexpr char kImageDownsampling[] = "downsampling";
@@ -157,6 +161,20 @@ void ImageElement::ProcessAttributeForLayoutInElement(
   } else if (key.IsEqual(kImageLoopCount)) {
     paint_info_.loop_count =
         value.IsNumber() ? static_cast<int32_t>(value.Number()) : 0;
+  } else if (kSupportsImageMetadata && key.IsEqual(kImageEnableReportInfo)) {
+    paint_info_.enable_report_info = value.IsBool() && value.Bool();
+  } else if (kSupportsImageMetadata &&
+             key.IsEqual(kImageAdditionalCustomInfo)) {
+    auto& info = paint_info_.additional_custom_info;
+    if (!value.IsObject() ||
+        (GetOSType() == OSType::kAndroid && value.GetLength() == 0)) {
+      info = nullptr;
+    } else if (!info || lepus::Value(info) != value) {
+      // Reuse frozen tables. Mutable and JS-backed values need a snapshot.
+      info = value.IsTable() && value.Table()->IsConst()
+                 ? value.Table().strongify()
+                 : lepus::Value::Clone(value).Table();
+    }
   }
 }
 
@@ -197,6 +215,11 @@ void ImageElement::ResetAttribute(const base::String& key) {
       paint_info_.autoplay = true;
     } else if (key.IsEqual(kImageLoopCount)) {
       paint_info_.loop_count = 0;
+    } else if (kSupportsImageMetadata && key.IsEqual(kImageEnableReportInfo)) {
+      paint_info_.enable_report_info = false;
+    } else if (kSupportsImageMetadata &&
+               key.IsEqual(kImageAdditionalCustomInfo)) {
+      paint_info_.additional_custom_info = nullptr;
     }
   }
   Element::ResetAttribute(key);

@@ -11,6 +11,7 @@
 - Image fragment tests live in `dom_unittest_exec`, not `fragment_test_exec`.
 
 - A placeholder is a drawable image source even when `src` is empty. Its first assignment, replacement and removal must invalidate drawing; removing the last source must clear the previous image.
+- Keep image metadata typed in ImagePaintInfo. Convert values to strings only at the Android MapBuffer boundary and keep its C++ and Java keys in sync. Verify equal dictionaries and report-only changes do not restart a request, and removing the attribute clears the node override.
 - Parse prefetch, downsampling and priority request options only on iOS until other platform renderers consume them; unsupported attribute updates must not recreate images.
 - Use compile-time `GetOSType()` conditions for platform gates; new `#if OS_*` branches fail the macro checker. Include `macro` when validating platform-specific changes.
 

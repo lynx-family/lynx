@@ -7987,6 +7987,12 @@ TEST_F(FragmentTest, ImagePaintInfoDiffReportsChangedFields) {
   current.loop_count = 2;
   expected |= ImagePaintInfo::kLoopCountChanged;
   EXPECT_EQ(current.Diff(original), expected);
+  current.enable_report_info = true;
+  expected |= ImagePaintInfo::kEnableReportInfoChanged;
+  EXPECT_EQ(current.Diff(original), expected);
+  current.additional_custom_info = lepus::Dictionary::Create();
+  expected |= ImagePaintInfo::kAdditionalCustomInfoChanged;
+  EXPECT_EQ(current.Diff(original), expected);
   EXPECT_EQ(expected, ImagePaintInfo::kAllChanged);
   EXPECT_EQ(original.Diff(current), expected);
   EXPECT_EQ(current.Diff(current), 0u);
@@ -8481,6 +8487,28 @@ TEST_F(FragmentTest, ImageRequestAttributesReloadOnlyWhenChanged) {
   EXPECT_EQ(context.created_images_.size(), requests);
   EXPECT_TRUE(info.request_priority.empty());
   EXPECT_EQ(info, ImagePaintInfo());
+
+  if constexpr (GetOSType() == OSType::kIOS ||
+                GetOSType() == OSType::kAndroid) {
+    auto params = lepus::Dictionary::Create();
+    params->SetValue("index", lepus::Value(42));
+    element->SetAttributeInternal("additional-custom-info",
+                                  lepus::Value(params));
+    fragment.behavior_->OnUpdateLayout(fragment.LayoutResult());
+    EXPECT_EQ(context.created_images_.size(), requests + 1);
+    element->SetAttributeInternal("enable-report-info", lepus::Value(true));
+    element->SetAttributeInternal("additional-custom-info",
+                                  lepus::Value(params));
+    fragment.behavior_->OnUpdateLayout(fragment.LayoutResult());
+    EXPECT_EQ(context.created_images_.size(), requests + 1);
+    EXPECT_TRUE(info.enable_report_info);
+    element->ResetAttribute(base::String("additional-custom-info"));
+    element->ResetAttribute(base::String("enable-report-info"));
+    fragment.behavior_->OnUpdateLayout(fragment.LayoutResult());
+    EXPECT_EQ(context.created_images_.size(), requests + 2);
+    EXPECT_FALSE(info.enable_report_info);
+    EXPECT_FALSE(info.additional_custom_info);
+  }
 }
 
 TEST_F(FragmentTest, ImageUpdateRetriesAfterFailedCreation) {

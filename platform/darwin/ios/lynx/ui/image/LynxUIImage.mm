@@ -10,6 +10,7 @@
 #import <Lynx/LynxImageBlurUtils.h>
 #import <Lynx/LynxImageLoadInfo.h>
 #import <Lynx/LynxImageLoader.h>
+#import <Lynx/LynxImageManager.h>
 #import <Lynx/LynxImageProcessor.h>
 #import <Lynx/LynxMeasureDelegate.h>
 #import <Lynx/LynxMemoryListener.h>
@@ -107,6 +108,8 @@ typedef NS_ENUM(NSInteger, LynxImageOrigin) {
   LynxImageLocal = 6,  /// local file or base64
   LynxImageMax = 7,    /// reserved field
 };
+
+static LynxImageOrigin GetImageOrigin(LynxURL* reportUrl, BOOL newImage);
 
 #pragma mark LynxURL
 
@@ -1049,8 +1052,10 @@ UIEdgeInsets LynxRoundInsetsToPixel(UIEdgeInsets edgeInsets) {
         [[LynxImageLoader imageService] appendExtraImageLoadDetailForEvent:image
                                                             originalDetail:requestUrl.reportInfo];
         if (strongSelf.enableReportInfo) {
-          NSMutableDictionary* reportInfo =
-              [strongSelf createReportInfo:requestUrl isNewImage:[strongSelf shouldUseNewImage]];
+          NSDictionary* reportInfo = lynx::tasm::CreateImageLoadReport(
+              requestUrl, strongSelf.image, strongSelf.view.frame.size,
+              @(strongSelf.startRequestTime.timeIntervalSince1970 * 1000),
+              [strongSelf shouldUseNewImage]);
           [strongSelf sendImageResult:[[LynxDetailEvent alloc] initWithName:LynxImageEventLoad
                                                                  targetSign:strongSelf.sign
                                                                      detail:reportInfo]];
@@ -1315,7 +1320,7 @@ UIEdgeInsets LynxRoundInsetsToPixel(UIEdgeInsets edgeInsets) {
     info.viewHeight = self.view.frame.size.height;
     info.loadStart = self.startRequestTime.timeIntervalSince1970 * 1000;
     info.loadFinish = self.finishRequestTime.timeIntervalSince1970 * 1000;
-    info.origin = [self getImageOrigin:reportUrl isNewImage:[self shouldUseNewImage]];
+    info.origin = GetImageOrigin(reportUrl, [self shouldUseNewImage]);
   }
 
   __weak typeof(dispatcher) weakDispatcher = dispatcher;
@@ -1327,7 +1332,7 @@ UIEdgeInsets LynxRoundInsetsToPixel(UIEdgeInsets edgeInsets) {
                      delayMs:0];
 }
 
-- (LynxImageOrigin)getImageOrigin:(LynxURL*)reportUrl isNewImage:(BOOL)newImage {
+static LynxImageOrigin GetImageOrigin(LynxURL* reportUrl, BOOL newImage) {
   LynxImageOrigin origin = LynxImageUnknown;
   if (newImage) {
     NSNumber* fromNum = reportUrl.resourceInfo[@"from"] ?: @(-1);
@@ -1353,25 +1358,23 @@ UIEdgeInsets LynxRoundInsetsToPixel(UIEdgeInsets edgeInsets) {
   return origin;
 }
 
-- (NSMutableDictionary*)createReportInfo:(LynxURL*)reportUrl isNewImage:(BOOL)newImage {
-  LynxImageOrigin origin = [self getImageOrigin:reportUrl isNewImage:newImage];
+NSDictionary* lynx::tasm::CreateImageLoadReport(LynxURL* reportUrl, UIImage* image, CGSize viewSize,
+                                                NSNumber* startTime, BOOL newImage) {
+  LynxImageOrigin origin = GetImageOrigin(reportUrl, newImage);
+  NSMutableDictionary* reportInfo = [NSMutableDictionary dictionaryWithCapacity:12];
+  double loadFinishTime = (CFAbsoluteTimeGetCurrent() + kCFAbsoluteTimeIntervalSince1970) * 1000;
 
-  NSMutableDictionary* reportInfo = [NSMutableDictionary dictionary];
-  NSDate* completeRequestTime = [NSDate date];
-  double loadStartTime = self.startRequestTime.timeIntervalSince1970 * 1000;  // ms
-  double loadFinishTime = completeRequestTime.timeIntervalSince1970 * 1000;   // ms
-
-  reportInfo[@"load_start"] = [NSNumber numberWithDouble:loadStartTime];
+  reportInfo[@"load_start"] = startTime;
   reportInfo[@"load_finish"] = [NSNumber numberWithDouble:loadFinishTime];
-  reportInfo[@"cost"] = [NSNumber numberWithDouble:(loadFinishTime - loadStartTime)];  // ms
+  reportInfo[@"cost"] = [NSNumber numberWithDouble:(loadFinishTime - startTime.doubleValue)];  // ms
   reportInfo[@"src"] = reportUrl.url.absoluteString ?: @"";
   reportInfo[@"origin"] = [NSNumber numberWithInteger:origin];
-  reportInfo[@"width"] = @(self.image.size.width);
-  reportInfo[@"height"] = @(self.image.size.height);
-  reportInfo[@"view_width"] = @(self.view.frame.size.width);
-  reportInfo[@"view_height"] = @(self.view.frame.size.height);
+  reportInfo[@"width"] = @(image.size.width);
+  reportInfo[@"height"] = @(image.size.height);
+  reportInfo[@"view_width"] = @(viewSize.width);
+  reportInfo[@"view_height"] = @(viewSize.height);
   reportInfo[@"memory_cost"] = @(reportUrl.memoryCost) ?: @"";
-  reportInfo[@"scale"] = @(self.image.scale);
+  reportInfo[@"scale"] = @(image.scale);
   reportInfo[@"downsampled"] = reportUrl.reportInfo[@"isDownsampled"] ?: @"";
   return reportInfo;
 }
@@ -1401,7 +1404,7 @@ UIEdgeInsets LynxRoundInsetsToPixel(UIEdgeInsets edgeInsets) {
   reportData[@"metric"] = templateMetric ?: @"";
   reportData[@"image_url"] = reportUrl.url.absoluteString ?: @"";
   // Image info
-  LynxImageOrigin origin = [self getImageOrigin:reportUrl isNewImage:[self shouldUseNewImage]];
+  LynxImageOrigin origin = GetImageOrigin(reportUrl, [self shouldUseNewImage]);
   reportData[@"width"] = @(self.image.size.width);
   reportData[@"height"] = @(self.image.size.height);
   reportData[@"timeMetrics"] = timeMetrics ?: @"";

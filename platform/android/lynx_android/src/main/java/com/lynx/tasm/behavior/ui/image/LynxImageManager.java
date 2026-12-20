@@ -1912,7 +1912,17 @@ public class LynxImageManager implements Drawable.Callback {
     }
   }
 
-  private void setEnableReportInfo(boolean enable) {
+  public void setRendererImageCustomParams(@Nullable Map<String, String> params) {
+    if (params == null) {
+      LynxImageConfig config = mContext.getLynxImageConfig();
+      params = config != null && config.getImageCustomParam() != null
+          ? new HashMap<>(config.getImageCustomParam())
+          : new HashMap<>();
+    }
+    mCustomParams = params;
+  }
+
+  public void setEnableReportInfo(boolean enable) {
     mEnableReportInfo = enable;
   }
 
