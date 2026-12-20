@@ -12,7 +12,11 @@
 #if defined(__cplusplus)
 namespace lynx::tasm {
 struct ImagePaintInfo;
-}
+
+NSDictionary* _Nonnull CreateImageLoadReport(LynxURL* _Nonnull url, UIImage* _Nonnull image,
+                                             CGSize viewSize, NSNumber* _Nonnull startTime,
+                                             BOOL newImage);
+}  // namespace lynx::tasm
 #endif
 
 @interface LynxImageManager : NSObject

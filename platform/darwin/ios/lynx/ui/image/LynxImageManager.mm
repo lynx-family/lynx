@@ -17,6 +17,7 @@
 #import <Lynx/LynxUIMethodProcessor.h>
 #import <Lynx/LynxUnitUtils.h>
 #import <QuartzCore/QuartzCore.h>
+#include "core/renderer/dom/ios/lepus_value_converter.h"
 #include "core/renderer/ui_wrapper/painting/public/paint_image.h"
 
 static const NSInteger kFlagImageLoadEvent = 1 << 0;
@@ -130,9 +131,12 @@ bool ShouldUpdateAutoSizeLayout(CGSize image_size, CGSize layout_size) {
   LynxURL* _imageURLs[LynxImageRequestPlaceholder + 1];
   CGSize _prefetchSize;
   BOOL _downsampling;
+  BOOL _autoSize;
   BOOL _isBackground;
   BOOL _resizeReuseDisabled;
+  BOOL _enableReportInfo;
   NSString* _requestPriority;
+  NSDictionary* _additionalCustomInfo;
 
   __weak UIImageView* _imageView;
   BOOL _viewPropertiesNeedUpdate;
@@ -143,7 +147,6 @@ bool ShouldUpdateAutoSizeLayout(CGSize image_size, CGSize layout_size) {
   NSInteger _eventMask;
   UIViewContentMode _contentMode;
   CGFloat _blurRadius;
-  BOOL _autoSize;
   UIColor* _tintColor;
   UIEdgeInsets _capInsets;
   CGFloat _capInsetsScale;
@@ -188,24 +191,32 @@ bool ShouldUpdateAutoSizeLayout(CGSize image_size, CGSize layout_size) {
 }
 
 - (void)updatePaintInfo:(const ImagePaintInfo&)paintInfo {
+  LynxUIContext* context = _context;
   _viewPropertiesNeedUpdate = YES;
   _contentMode = LynxImageContentModeFromMode(static_cast<int32_t>(paintInfo.mode));
-  _blurRadius = LynxImageLengthFromProp(NSStringFromBaseString(paintInfo.blur_radius), _context);
+  _blurRadius = LynxImageLengthFromProp(NSStringFromBaseString(paintInfo.blur_radius), context);
   _autoSize = paintInfo.auto_size;
   _isBackground = paintInfo.is_background;
+  _enableReportInfo = !_isBackground && paintInfo.enable_report_info;
+  if (!_isBackground && paintInfo.additional_custom_info) {
+    _additionalCustomInfo = lynx::tasm::convertLepusValueToNSObject(
+        lynx::lepus::Value(paintInfo.additional_custom_info));
+  } else {
+    _additionalCustomInfo = _isBackground ? nil : context.imageConfig.additionalCustomInfo;
+  }
   _downsampling = paintInfo.downsampling;
   _requestPriority =
       paintInfo.request_priority.empty() ? nil : NSStringFromBaseString(paintInfo.request_priority);
   _prefetchSize = CGSizeMake(
       paintInfo.prefetch_width.empty()
           ? 0
-          : LynxImageLengthFromProp(NSStringFromBaseString(paintInfo.prefetch_width), _context),
+          : LynxImageLengthFromProp(NSStringFromBaseString(paintInfo.prefetch_width), context),
       paintInfo.prefetch_height.empty()
           ? 0
-          : LynxImageLengthFromProp(NSStringFromBaseString(paintInfo.prefetch_height), _context));
+          : LynxImageLengthFromProp(NSStringFromBaseString(paintInfo.prefetch_height), context));
   _tintColor =
       [LynxColorUtils convertNSStringToUIColor:NSStringFromBaseString(paintInfo.tint_color)];
-  _capInsets = LynxImageCapInsetsFromProp(NSStringFromBaseString(paintInfo.cap_insets), _context);
+  _capInsets = LynxImageCapInsetsFromProp(NSStringFromBaseString(paintInfo.cap_insets), context);
   _capInsetsScale = paintInfo.cap_insets_scale;
   _skipRedirection = paintInfo.skip_redirection;
   _autoPlay = paintInfo.autoplay;
@@ -220,7 +231,8 @@ bool ShouldUpdateAutoSizeLayout(CGSize image_size, CGSize layout_size) {
       ImagePaintInfo::kBlurRadiusChanged | ImagePaintInfo::kAutoSizeChanged |
       ImagePaintInfo::kDownsamplingChanged | ImagePaintInfo::kPrefetchWidthChanged |
       ImagePaintInfo::kPrefetchHeightChanged | ImagePaintInfo::kCapInsetsChanged |
-      ImagePaintInfo::kCapInsetsScaleChanged | ImagePaintInfo::kSkipRedirectionChanged;
+      ImagePaintInfo::kCapInsetsScaleChanged | ImagePaintInfo::kSkipRedirectionChanged |
+      ImagePaintInfo::kAdditionalCustomInfoChanged;
   [self updatePaintInfo:paintInfo];
   BOOL reloadSource = (changes & requestChanges) != 0;
   BOOL reloadPlaceholder = reloadSource || (changes & ImagePaintInfo::kPlaceholderChanged) != 0;
@@ -358,6 +370,9 @@ bool ShouldUpdateAutoSizeLayout(CGSize image_size, CGSize layout_size) {
     if (_requestPriority != nil) {
       contextInfo[LynxImageRequestPriority] = _requestPriority;
     }
+    if (_additionalCustomInfo) {
+      contextInfo[LynxImageAdditionalCustomInfo] = _additionalCustomInfo;
+    }
   }
   options.contextInfo = contextInfo;
 
@@ -396,9 +411,13 @@ bool ShouldUpdateAutoSizeLayout(CGSize image_size, CGSize layout_size) {
       }
       // Once accepted on main, this result finishes before queued target cleanup.
       // Do not hold the request lock across image service or event callbacks.
+      LynxURL* reportURL = nil;
       @synchronized(self) {
         if (self->_requestGenerations[type] != requestGeneration) {
           return;
+        }
+        if (self->_enableReportInfo && type == LynxImageRequestSrc) {
+          reportURL = self->_imageURLs[type];
         }
       }
       resultApplied = YES;
@@ -453,6 +472,20 @@ bool ShouldUpdateAutoSizeLayout(CGSize image_size, CGSize layout_size) {
 
       BOOL should_emit_load = (self->_eventMask & kFlagImageLoadEvent) != 0;
       if (image != nil && should_emit_load) {
+        NSNumber* start = reportURL ? reportURL.reportInfo[@"load_start"] : nil;
+        if (start) {
+          [[LynxImageLoader imageService] appendExtraImageLoadDetailForEvent:image
+                                                              originalDetail:reportURL.reportInfo];
+          reportURL.memoryCost =
+              (image.size.height * image.scale) * (image.size.width * image.scale) * 4;
+          UIImageView* view = self->_imageView;
+          LynxUIContext* context = self->_context;
+          NSDictionary* detail = lynx::tasm::CreateImageLoadReport(
+              reportURL, image, view ? view.frame.size : layoutSize, start,
+              context.trailUseNewImage || context.mediaResourceFetcher != nil);
+          [self sendCustomEvent:kLynxImageEventLoad withParams:detail];
+          return;
+        }
         [self sendCustomEvent:kLynxImageEventLoad
                    withParams:@{
                      @"width" : @(image.size.width),
@@ -465,6 +498,11 @@ bool ShouldUpdateAutoSizeLayout(CGSize image_size, CGSize layout_size) {
 
   if (type == LynxImageRequestSrc && (_eventMask & kFlagImageLoadStartEvent) != 0) {
     [self sendCustomEvent:@"loadstart" withParams:@{@"url" : imageURL.url.absoluteString}];
+  }
+  if (_enableReportInfo && type == LynxImageRequestSrc && (_eventMask & kFlagImageLoadEvent)) {
+    [imageURL initResourceInformation];
+    imageURL.reportInfo[@"load_start"] =
+        @((CFAbsoluteTimeGetCurrent() + kCFAbsoluteTimeIntervalSince1970) * 1000);
   }
   cancel = [[LynxImageLoader sharedInstance] loadImageWithOptions:options];
   @synchronized(self) {

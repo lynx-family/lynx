@@ -8,6 +8,7 @@
 
 #include "base/include/fml/memory/ref_counted.h"
 #include "base/include/value/base_string.h"
+#include "base/include/value/table.h"
 #include "core/base/lynx_export.h"
 
 namespace lynx::tasm {
@@ -35,10 +36,13 @@ struct ImagePaintInfo {
     kSkipRedirectionChanged = 1u << 11,
     kAutoplayChanged = 1u << 12,
     kLoopCountChanged = 1u << 13,
-    kAllChanged = ((1u << 14) - 1) & ~(1u << 4),
+    kEnableReportInfoChanged = 1u << 14,
+    kAdditionalCustomInfoChanged = 1u << 15,
+    kAllChanged = ((1u << 16) - 1) & ~(1u << 4),
   };
 
   ImageFitMode mode{ImageFitMode::kScaleToFill};
+  int32_t loop_count{0};
   base::String blur_radius;
   bool auto_size{false};
   bool is_background{false};
@@ -52,7 +56,15 @@ struct ImagePaintInfo {
   float cap_insets_scale{1.f};
   bool skip_redirection{false};
   bool autoplay{true};
-  int32_t loop_count{0};
+  bool enable_report_info{false};
+  // Share an immutable snapshot between the element and its last request.
+  lepus::DictionaryPtr additional_custom_info;
+
+  bool HasSameCustomInfo(const ImagePaintInfo& other) const {
+    return additional_custom_info == other.additional_custom_info ||
+           (additional_custom_info && other.additional_custom_info &&
+            *additional_custom_info == *other.additional_custom_info);
+  }
 
   // Compare snapshots; platforms decide which changes require a new request.
   // Priority only affects future requests and does not trigger an update.
@@ -74,11 +86,14 @@ struct ImagePaintInfo {
       changes |= kSkipRedirectionChanged;
     if (autoplay != old.autoplay) changes |= kAutoplayChanged;
     if (loop_count != old.loop_count) changes |= kLoopCountChanged;
+    if (enable_report_info != old.enable_report_info)
+      changes |= kEnableReportInfoChanged;
+    if (!HasSameCustomInfo(old)) changes |= kAdditionalCustomInfoChanged;
     return changes;
   }
 
   bool operator==(const ImagePaintInfo& other) const {
-    // Priority applies to future requests; changing it alone must not reload.
+    // Priority and reporting only affect the next request.
     return mode == other.mode && blur_radius == other.blur_radius &&
            auto_size == other.auto_size &&
            is_background == other.is_background &&
@@ -89,7 +104,8 @@ struct ImagePaintInfo {
            cap_insets == other.cap_insets &&
            cap_insets_scale == other.cap_insets_scale &&
            skip_redirection == other.skip_redirection &&
-           autoplay == other.autoplay && loop_count == other.loop_count;
+           autoplay == other.autoplay && loop_count == other.loop_count &&
+           HasSameCustomInfo(other);
   }
 
   bool operator!=(const ImagePaintInfo& other) const {

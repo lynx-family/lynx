@@ -5,12 +5,14 @@
 #include "core/renderer/ui_wrapper/painting/android/platform_renderer_context.h"
 
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <string>
 #include <utility>
 
 #include "base/include/platform/android/jni_convert_helper.h"
 #include "core/base/android/jni_helper.h"
+#include "core/renderer/dom/fiber/element_utils.h"
 #include "core/renderer/dom/lynx_get_ui_result.h"
 #include "core/renderer/tasm/react/android/mapbuffer/map_buffer_builder.h"
 #include "core/renderer/tasm/react/android/mapbuffer/readable_map_buffer.h"
@@ -125,6 +127,8 @@ constexpr uint16_t kImagePaintInfoCapInsetsScale = 7;
 constexpr uint16_t kImagePaintInfoSkipRedirection = 8;
 constexpr uint16_t kImagePaintInfoAutoplay = 9;
 constexpr uint16_t kImagePaintInfoLoopCount = 10;
+constexpr uint16_t kImagePaintInfoEnableReportInfo = 11;
+constexpr uint16_t kImagePaintInfoAdditionalCustomInfo = 12;
 
 base::android::ScopedLocalJavaRef<jobject> CreateImagePaintInfoMapBuffer(
     const ImagePaintInfo& paint_info) {
@@ -149,6 +153,23 @@ base::android::ScopedLocalJavaRef<jobject> CreateImagePaintInfoMapBuffer(
   builder.putBool(kImagePaintInfoSkipRedirection, paint_info.skip_redirection);
   builder.putBool(kImagePaintInfoAutoplay, paint_info.autoplay);
   builder.putInt(kImagePaintInfoLoopCount, paint_info.loop_count);
+  if (paint_info.enable_report_info) {
+    builder.putBool(kImagePaintInfoEnableReportInfo, true);
+  }
+  if (paint_info.additional_custom_info &&
+      paint_info.additional_custom_info->size() <=
+          std::numeric_limits<uint16_t>::max() / 2) {
+    // MapBuffer keys are numeric. Encode each string key next to its value.
+    base::android::MapBufferBuilder params;
+    uint16_t index = 0;
+    for (const auto& [key, value] : *paint_info.additional_custom_info) {
+      params.putString(index++, key.c_str());
+      params.putString(index++, value.IsNumber()
+                                    ? ConvertTextContent(value).c_str()
+                                    : value.CString());
+    }
+    builder.putMapBuffer(kImagePaintInfoAdditionalCustomInfo, params.build());
+  }
   auto buffer = builder.build();
   return base::android::JReadableMapBuffer::CreateReadableMapBuffer(buffer);
 }

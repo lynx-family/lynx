@@ -403,14 +403,22 @@ lynx::tasm::DisplayList ImageReuseDisplayList(int32_t key) {
   [self createImage:1 background:NO];
   XCTAssertNil(_requests[0].contextInfo[LynxImageFetcherContextKeyDownsampling]);
   XCTAssertNil(_requests[0].contextInfo[LynxImageRequestPriority]);
+  XCTAssertNil(_requests[0].contextInfo[LynxImageAdditionalCustomInfo]);
+  XCTAssertNil(_requestURLs[0].resourceInfo);
   lynx::tasm::ImagePaintInfo info;
   info.downsampling = true;
   info.request_priority = "high";
+  info.additional_custom_info = lynx::lepus::Dictionary::Create();
+  info.additional_custom_info->SetValue("index", lynx::lepus::Value(42));
+  info.additional_custom_info->SetValue("cache", lynx::lepus::Value(true));
   [self createImage:2 size:CGSizeMake(100, 80) paintInfo:info background:NO];
   XCTAssertEqualObjects(_requests[2].contextInfo[LynxImageFetcherContextKeyDownsampling], @YES);
   XCTAssertEqualObjects(_requests[3].contextInfo[LynxImageFetcherContextKeyDownsampling], @YES);
   XCTAssertEqualObjects(_requests[2].contextInfo[LynxImageFixNewImageDownsampling], @NO);
   XCTAssertEqualObjects(_requests[2].contextInfo[LynxImageRequestPriority], @"high");
+  NSDictionary *expected = @{@"index" : @42, @"cache" : @YES};
+  XCTAssertEqualObjects(_requests[2].contextInfo[LynxImageAdditionalCustomInfo], expected);
+  XCTAssertEqualObjects(_requests[3].contextInfo[LynxImageAdditionalCustomInfo], expected);
   _context.uiContext.fixNewImageDownSampling = YES;
   info.request_priority = "low";
   [self createImage:3 size:CGSizeMake(100, 80) paintInfo:info background:NO];
@@ -422,7 +430,33 @@ lynx::tasm::DisplayList ImageReuseDisplayList(int32_t key) {
   [self createImage:5 size:CGSizeMake(100, 80) paintInfo:info background:YES];
   XCTAssertNil(_requests[8].contextInfo[LynxImageFetcherContextKeyDownsampling]);
   XCTAssertNil(_requests[8].contextInfo[LynxImageRequestPriority]);
+  XCTAssertNil(_requests[8].contextInfo[LynxImageAdditionalCustomInfo]);
   XCTAssertEqualObjects(_requests[8].contextInfo[LynxImagePreloadAllFrames], @YES);
+}
+
+- (void)testImageReportAndCustomInfoReset {
+  lynx::tasm::ImagePaintInfo info;
+  info.enable_report_info = true;
+  info.additional_custom_info = lynx::lepus::Dictionary::Create();
+  [self createImage:1 size:CGSizeMake(100, 80) paintInfo:info background:NO];
+  XCTAssertNil(_requestURLs[1].resourceInfo);
+  LynxImageManager *manager = [_context imageManagerForID:1];
+  id spy = OCMPartialMock(manager);
+  _requests[0].completed([UIImage new], nil, _requestURLs[0].url);
+  OCMVerify([spy sendCustomEvent:@"load"
+                      withParams:[OCMArg checkWithBlock:^BOOL(NSDictionary *detail) {
+                        double start = [detail[@"load_start"] doubleValue];
+                        return detail.count == 12 && start > 1e12 &&
+                               [detail[@"cost"] doubleValue] ==
+                                   [detail[@"load_finish"] doubleValue] - start &&
+                               [detail[@"src"] isEqual:_requestURLs[0].url.absoluteString];
+                      }]]);
+  [manager updatePaintInfo:lynx::tasm::ImagePaintInfo()];
+  [manager requestImage:[self url:@"https://example.com/next" type:LynxImageRequestSrc]
+               withType:LynxImageRequestSrc];
+  XCTAssertNil(_requests.lastObject.contextInfo[LynxImageAdditionalCustomInfo]);
+  XCTAssertNil(_requestURLs.lastObject.resourceInfo);
+  [spy stopMocking];
 }
 
 - (void)testPlaceholderWithoutSourceDoesNotEmitSourceLoad {

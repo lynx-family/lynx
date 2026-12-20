@@ -39,6 +39,7 @@ import java.lang.reflect.Field;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.ReadOnlyBufferException;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.After;
 import org.junit.Before;
@@ -415,6 +416,13 @@ public class PlatformRendererContextTest {
     when(paintInfo.getBoolean(8, false)).thenReturn(true);
     when(paintInfo.getBoolean(9, true)).thenReturn(false);
     when(paintInfo.getInt(10, 0)).thenReturn(3);
+    when(paintInfo.getBoolean(11, false)).thenReturn(true);
+    ReadableMapBuffer entries = mock(ReadableMapBuffer.class);
+    when(paintInfo.contains(12)).thenReturn(true);
+    when(paintInfo.getMapBuffer(12)).thenReturn(entries);
+    when(entries.count()).thenReturn(2);
+    when(entries.getString(0)).thenReturn("role");
+    when(entries.getString(1)).thenReturn("cover");
 
     rendererContext.createImage(7, null, paintInfo, 100, 60, 0, 11, false);
 
@@ -433,6 +441,16 @@ public class PlatformRendererContextTest {
     assertEquals(true, getField(imageManager, "mSkipRedirection"));
     assertEquals(false, getField(imageManager, "mAutoPlay"));
     assertEquals(3, getField(imageManager, "mLoopCount"));
+    assertEquals(true, getField(imageManager, "mEnableReportInfo"));
+    Map<?, ?> params = (Map<?, ?>) getField(imageManager, "mCustomParams");
+    assertEquals("cover", params.get("role"));
+
+    when(mockBodyView.peekImageAccordingToNodeIndex(11)).thenReturn(imageManager);
+    assertTrue(rendererContext.updateImage(
+        11, 7, null, mock(ReadableMapBuffer.class), (1 << 14) | (1 << 15), 100, 60, 0));
+    assertEquals(false, getField(imageManager, "mEnableReportInfo"));
+    assertTrue(((Map<?, ?>) getField(imageManager, "mCustomParams")).isEmpty());
+    assertEquals("cover", params.get("role"));
   }
 
   @Test

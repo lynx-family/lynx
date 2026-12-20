@@ -84,6 +84,8 @@ public class PlatformRendererContext implements TextMeasurerProvider {
   private static final int IMAGE_PAINT_INFO_SKIP_REDIRECTION = 8;
   private static final int IMAGE_PAINT_INFO_AUTOPLAY = 9;
   private static final int IMAGE_PAINT_INFO_LOOP_COUNT = 10;
+  private static final int IMAGE_PAINT_INFO_ENABLE_REPORT_INFO = 11;
+  private static final int IMAGE_PAINT_INFO_ADDITIONAL_CUSTOM_INFO = 12;
 
   WeakReference<UIBody.UIBodyView> mRootView = null;
 
@@ -1017,6 +1019,8 @@ public class PlatformRendererContext implements TextMeasurerProvider {
   private static final int IMAGE_SKIP_REDIRECTION_CHANGED = 1 << 11;
   private static final int IMAGE_AUTOPLAY_CHANGED = 1 << 12;
   private static final int IMAGE_LOOP_COUNT_CHANGED = 1 << 13;
+  private static final int IMAGE_ENABLE_REPORT_INFO_CHANGED = 1 << 14;
+  private static final int IMAGE_ADDITIONAL_CUSTOM_INFO_CHANGED = 1 << 15;
 
   @CalledByNative
   boolean updateImage(int imageKey, int sign, String src, ReadableMapBuffer paintInfo, int changes,
@@ -1032,7 +1036,7 @@ public class PlatformRendererContext implements TextMeasurerProvider {
     // These options are consumed when building a request, not by the existing drawable.
     if ((changes
             & (IMAGE_AUTO_SIZE_CHANGED | IMAGE_SKIP_REDIRECTION_CHANGED | IMAGE_AUTOPLAY_CHANGED
-                | IMAGE_LOOP_COUNT_CHANGED))
+                | IMAGE_LOOP_COUNT_CHANGED | IMAGE_ADDITIONAL_CUSTOM_INFO_CHANGED))
         != 0) {
       imageManager.markSrcDirty();
     }
@@ -1077,6 +1081,23 @@ public class PlatformRendererContext implements TextMeasurerProvider {
     }
     if ((changes & IMAGE_LOOP_COUNT_CHANGED) != 0) {
       imageManager.setLoopCount(paintInfo.getInt(IMAGE_PAINT_INFO_LOOP_COUNT, 0));
+    }
+    if ((changes & IMAGE_ENABLE_REPORT_INFO_CHANGED) != 0) {
+      imageManager.setEnableReportInfo(
+          paintInfo.getBoolean(IMAGE_PAINT_INFO_ENABLE_REPORT_INFO, false));
+    }
+    if ((changes & IMAGE_ADDITIONAL_CUSTOM_INFO_CHANGED) != 0) {
+      if (paintInfo.contains(IMAGE_PAINT_INFO_ADDITIONAL_CUSTOM_INFO)) {
+        ReadableMapBuffer entries = paintInfo.getMapBuffer(IMAGE_PAINT_INFO_ADDITIONAL_CUSTOM_INFO);
+        Map<String, String> params = new HashMap<>();
+        for (int index = 0; index + 1 < entries.count(); index += 2) {
+          params.put(entries.getString(index), entries.getString(index + 1));
+        }
+        imageManager.setRendererImageCustomParams(params);
+      } else if (changes != -1) {
+        // A new manager already has the host defaults. Restore them on removal.
+        imageManager.setRendererImageCustomParams(null);
+      }
     }
   }
 
