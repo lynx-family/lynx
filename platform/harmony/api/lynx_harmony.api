@@ -1478,7 +1478,7 @@ export class LynxBackgroundRuntimeOptions {
 export class LynxGroup {
   public static copy(other: LynxGroup): LynxGroup | undefined;
   static createSingleLynxGroup(): LynxGroup;
-  static createSharedLynxGroup(): LynxGroup;
+  static createSharedLynxGroup(groupName: string): LynxGroup;
   public isSingleGroup(): boolean;
   public getGroupID(): string;
   public getJSGroupThreadNameOrDefault(): string;
