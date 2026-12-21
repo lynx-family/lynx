@@ -201,7 +201,7 @@ LynxShell* LynxShellBuilder::build() {
     shell->perf_mediator_ = nullptr;
     shell->perf_controller_actor_ = perf_controller_actor_;
   } else {
-    if (!shell_option_.page_options_.IsEmbeddedModeOn()) {
+    if (!shell_option_.page_options_.IsEmbeddedBaseModeOn()) {
       // create timing mediator & actor
       auto timing_mediator =
           std::make_unique<lynx::tasm::timing::TimingMediator>(
@@ -220,7 +220,8 @@ LynxShell* LynxShellBuilder::build() {
               std::move(timing_mediator), shell->instance_id_);
 
       perf_controller->GetTimingHandler().SetEnableJSRuntime(
-          this->shell_option_.enable_js_);
+          shell_option_.enable_js_ &&
+          !shell_option_.page_options_.HasLogicExecutor());
       perf_controller->GetTimingHandler().SetThreadStrategy(this->strategy_);
       shell->perf_controller_actor_ =
           std::make_shared<LynxActor<tasm::performance::PerformanceController>>(

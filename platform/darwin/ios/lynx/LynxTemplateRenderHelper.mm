@@ -275,7 +275,8 @@ NSMutableDictionary<NSString*, id>* GetSharedBuiltInModuleWrappers() {
   ui_delegate->OnLynxCreate(shell_->GetListEngineProxy(), [_lynxEngineProxy nativeProxy],
                             std::move(js_proxy), std::move(layout_proxy), std::move(perf_proxy),
                             std::move(event_tracker_proxy), nullptr, nullptr, nullptr,
-                            shell_->GetInstanceId(), _embeddedMode);
+                            shell_->GetInstanceId(),
+                            shell_->GetPageOptions().IsLayoutInElementModeOn());
 
   // reset ui flush flag
   [self setNeedPendingUIOperation:_needPendingUIOperation];

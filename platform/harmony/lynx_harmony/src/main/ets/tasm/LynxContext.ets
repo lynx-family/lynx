@@ -120,7 +120,7 @@ export class LynxContext implements IContext {
     return this.lynxView?.getCurrentWindow();
   }
 
-  private isEmbeddedModeOn(): boolean {
+  private isEmbeddedBaseModeOn(): boolean {
     return ((this.lynxView?.embeddedMode ?? EmbeddedMode.UNSET) &
       EmbeddedMode.EMBEDDED_MODE_BASE) > 0;
   }
@@ -239,7 +239,7 @@ export class LynxContext implements IContext {
         return;
       }
 
-      if (this.isEmbeddedModeOn()) {
+      if (this.isEmbeddedBaseModeOn()) {
         this.renderer?.markTiming(TimingConstants.UPDATE_DATA_START);
       }
       this.renderer?.updateMetaData(data.templateData?.processor, data.templateData?.getDataForNative(),
@@ -414,7 +414,7 @@ export class LynxContext implements IContext {
    * @param params  common parameters for report events, these values will be merged with params of LynxEventReporter.onEvent.
    */
   public putParamsForReportingEvents(params: ReadonlyMap<string, LynxReportEventPropValue>) {
-    if (this.renderer) {
+    if (this.renderer && !this.isEmbeddedBaseModeOn()) {
       LynxEventReporter.putExtraParams(params, this.renderer.getInstanceId());
     }
   }
