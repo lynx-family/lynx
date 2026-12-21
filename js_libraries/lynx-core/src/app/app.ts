@@ -182,7 +182,6 @@ export abstract class BaseApp<
       this.sharedConsole = this.pageGlobal.nativeConsole;
       this.dynamicComponentExports = {};
       this.loadedDynamicComponentsSet = new Set();
-      this._lazyCallableModules = new Map();
 
       this.Reporter = new Reporter(
         () => this,
