@@ -1519,11 +1519,11 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
     _LogE(@"TemplateRender %p sendGlobalEvent %@ error, can't get LynxContext", self, name);
   }
 
-  if (_context && _context.isEmbeddedModeOn) {
+  if (_logicExecutor && (_context.isLayoutInElementModeOn || _context.isFragmentLayerRenderOn)) {
     [self onLynxEventWithDictionary:@{
       @"method" : kSendGlobalEvent,
       @"name" : name,
-      @"params" : params
+      @"params" : params ?: @[]
     }];
   }
 }

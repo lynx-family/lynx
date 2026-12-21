@@ -1780,7 +1780,8 @@ public class LynxView extends UIBodyView implements ILynxSecurityTarget {
       return;
     }
     LynxContext context = mLynxTemplateRender.getLynxContext();
-    if (context == null || !context.isEmbeddedModeOn() || !mLynxTemplateRender.hasLogicExecutor()) {
+    if (context == null || !context.isLayoutInElementModeOn()
+        || !mLynxTemplateRender.hasLogicExecutor()) {
       return;
     }
     UIThreadUtils.runOnUiThread(new Runnable() {
@@ -2468,7 +2469,7 @@ public class LynxView extends UIBodyView implements ILynxSecurityTarget {
     if (getLynxContext() == null) {
       return null;
     }
-    if (!getLynxContext().isEmbeddedModeOn()) {
+    if (!getLynxContext().isLayoutInElementModeOn()) {
       return null;
     }
     return mLynxUIRender.getMeaningfulPaintingAreas();
@@ -2477,7 +2478,7 @@ public class LynxView extends UIBodyView implements ILynxSecurityTarget {
   public void getMeaningfulPaintingAreas(
       @NonNull LynxConsumer<List<MeaningfulPaintingArea>> callback) {
     UIThreadUtils.runOnUiThreadImmediately(() -> {
-      if (getLynxContext() == null || !getLynxContext().isEmbeddedModeOn()) {
+      if (getLynxContext() == null || !getLynxContext().isLayoutInElementModeOn()) {
         callback.accept(java.util.Collections.emptyList());
         return;
       }

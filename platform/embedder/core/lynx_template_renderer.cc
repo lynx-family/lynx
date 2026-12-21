@@ -325,7 +325,7 @@ void LynxTemplateRenderer::CreateShell(
       std::make_shared<shell::EventTrackerProxyImpl>(),
       settings_.resource_loader, shell_->GetRunners()->GetUITaskRunner(),
       shell_->GetRunners()->GetLayoutTaskRunner(), shell_->GetInstanceId(),
-      shell_->GetPageOptions().IsEmbeddedModeOn());
+      shell_->GetPageOptions().IsLayoutInElementModeOn());
 }
 
 void LynxTemplateRenderer::LoadTemplate(
@@ -711,7 +711,7 @@ void LynxTemplateRenderer::SetTiming(uint64_t us_timestamp,
 
 void LynxTemplateRenderer::SetExtraTiming(lynx_extra_timing_key_t key,
                                           int64_t timestamp_ms) const {
-  if (timestamp_ms <= 0 || shell_->GetPageOptions().IsEmbeddedModeOn()) {
+  if (timestamp_ms <= 0 || shell_->GetPageOptions().IsEmbeddedBaseModeOn()) {
     return;
   }
   const char* name;

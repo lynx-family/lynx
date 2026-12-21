@@ -845,7 +845,7 @@ void Element::AddJSEventListener(
 
   auto *manager = element_manager();
   const bool should_handle_air_fiber_event =
-      !manager->IsEmbeddedModeOn() && manager->IsAirModeFiberEnabled();
+      !manager->IsLayoutInElementModeOn() && manager->IsAirModeFiberEnabled();
   const bool support_component_js = manager->SupportComponentJS();
   auto default_entry_name = manager->GetDefaultEntryLogicalName();
   AddEventListener(
