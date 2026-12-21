@@ -27,6 +27,7 @@ constexpr char kImageAutoplay[] = "autoplay";
 constexpr char kImageLoopCount[] = "loop-count";
 // Only the iOS renderer consumes these request options.
 constexpr bool kSupportsRequestOptions = GetOSType() == OSType::kIOS;
+constexpr char kImageAdditionalCustomInfo[] = "additional-custom-info";
 constexpr char kImageDownsampling[] = "downsampling";
 constexpr char kImageRequestPriority[] = "request-priority";
 constexpr char kImagePrefetchWidth[] = "prefetch-width";
@@ -124,6 +125,9 @@ void ImageElement::ProcessAttributeForLayoutInElement(
     paint_info_.auto_size = has_auto_size;
   } else if (key.IsEqual(kSrc)) {
     url_ = value.String();
+  } else if (key.IsEqual(kImageAdditionalCustomInfo)) {
+    paint_info_.additional_custom_info =
+        value.IsObject() ? value.ToLepusValue(true) : lepus::Value();
   } else if (kSupportsRequestOptions && key.IsEqual(kImageDownsampling)) {
     paint_info_.downsampling = value.IsBool() && value.Bool();
   } else if (kSupportsRequestOptions && key.IsEqual(kImageRequestPriority)) {
@@ -171,6 +175,8 @@ void ImageElement::ResetAttribute(const base::String& key) {
         UpdateNodeInfo(GetBuiltInNodeInfo());
       }
       paint_info_.auto_size = false;
+    } else if (key.IsEqual(kImageAdditionalCustomInfo)) {
+      paint_info_.additional_custom_info = lepus::Value();
     } else if (kSupportsRequestOptions && key.IsEqual(kImageDownsampling)) {
       paint_info_.downsampling = false;
     } else if (kSupportsRequestOptions && key.IsEqual(kImageRequestPriority)) {

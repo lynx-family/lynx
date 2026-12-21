@@ -17,6 +17,7 @@
 #import <Lynx/LynxUIMethodProcessor.h>
 #import <Lynx/LynxUnitUtils.h>
 #import <QuartzCore/QuartzCore.h>
+#include "core/renderer/dom/ios/lepus_value_converter.h"
 #include "core/renderer/ui_wrapper/painting/public/paint_image.h"
 
 static const NSInteger kFlagImageLoadEvent = 1 << 0;
@@ -133,6 +134,7 @@ bool ShouldUpdateAutoSizeLayout(CGSize image_size, CGSize layout_size) {
   BOOL _isBackground;
   BOOL _resizeReuseDisabled;
   NSString* _requestPriority;
+  NSDictionary* _additionalCustomInfo;
 
   __weak UIImageView* _imageView;
   BOOL _viewPropertiesNeedUpdate;
@@ -194,6 +196,12 @@ bool ShouldUpdateAutoSizeLayout(CGSize image_size, CGSize layout_size) {
   _autoSize = paintInfo.auto_size;
   _isBackground = paintInfo.is_background;
   _downsampling = paintInfo.downsampling;
+  const auto& customInfo = paintInfo.additional_custom_info;
+  _additionalCustomInfo =
+      customInfo.IsUndefined() ? _context.imageConfig.additionalCustomInfo : nil;
+  if (customInfo.IsTable()) {
+    _additionalCustomInfo = lynx::tasm::convertLepusValueToNSObject(customInfo);
+  }
   _requestPriority =
       paintInfo.request_priority.empty() ? nil : NSStringFromBaseString(paintInfo.request_priority);
   _prefetchSize = CGSizeMake(
@@ -351,6 +359,7 @@ bool ShouldUpdateAutoSizeLayout(CGSize image_size, CGSize layout_size) {
   // CALayer background animations need decoded frames; image views stream them.
   contextInfo[LynxImagePreloadAllFrames] = @(_isBackground);
   if (!_isBackground) {
+    contextInfo[LynxImageAdditionalCustomInfo] = _additionalCustomInfo ?: [NSNull null];
     if (_downsampling && !_autoSize) {
       contextInfo[LynxImageFetcherContextKeyDownsampling] = @YES;
       contextInfo[LynxImageFixNewImageDownsampling] = @(_context.fixNewImageDownSampling);

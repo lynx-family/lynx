@@ -1899,7 +1899,7 @@ public class LynxImageManager implements Drawable.Callback {
     mEnableProgressiveRendering = enable;
   }
 
-  private void setImageCustomParams(ReadableMap map) {
+  public void setImageCustomParams(ReadableMap map) {
     if (!mCustomParams.isEmpty()) {
       mCustomParams.clear();
     }

@@ -1068,12 +1068,16 @@ public class PlatformRendererContext implements TextMeasurerProvider {
   }
 
   @CalledByNative
-  void createImage(int sign, String src, ReadableMapBuffer paintInfo, int width, int height,
-      int eventMask, int imageKey, boolean disableDefaultResize) {
+  void createImage(int sign, String src, ReadableMapBuffer paintInfo,
+      ReadableMap additionalCustomInfo, int width, int height, int eventMask, int imageKey,
+      boolean disableDefaultResize) {
     // Create Image managed by LynxImageManager and register to UIBodyView
     LynxImageManager imageManager = new LynxImageManager(mContext, /* rendererImage= */ true);
     imageManager.setFallbackSign(sign);
     imageManager.setEventMask(eventMask);
+    if (additionalCustomInfo != null) {
+      imageManager.setImageCustomParams(additionalCustomInfo);
+    }
     imageManager.setSrc(src);
     imageManager.setDisableDefaultResize(disableDefaultResize);
     applyImagePaintInfo(imageManager, paintInfo, -1);

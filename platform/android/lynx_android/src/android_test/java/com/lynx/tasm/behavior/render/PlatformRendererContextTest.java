@@ -214,7 +214,9 @@ public class PlatformRendererContextTest {
     when(paintInfo.getBoolean(9, true)).thenReturn(false);
     when(paintInfo.getInt(10, 0)).thenReturn(3);
 
-    rendererContext.createImage(7, null, paintInfo, 100, 60, 0, 11, false);
+    JavaOnlyMap customInfo = new JavaOnlyMap();
+    customInfo.putString("scene", "cover");
+    rendererContext.createImage(7, null, paintInfo, customInfo, 100, 60, 0, 11, false);
 
     ArgumentCaptor<LynxImageManager> imageManagerCaptor =
         ArgumentCaptor.forClass(LynxImageManager.class);
@@ -223,6 +225,8 @@ public class PlatformRendererContextTest {
     Field modeField = LynxImageManager.class.getDeclaredField("mMode");
     modeField.setAccessible(true);
     LynxImageManager imageManager = imageManagerCaptor.getValue();
+    assertEquals(java.util.Collections.singletonMap("scene", "cover"),
+        getField(imageManager, "mCustomParams"));
     assertSame(ScalingUtils.ScaleType.CENTER_CROP, modeField.get(imageManager));
     assertEquals(true, getField(imageManager, "mAutoSize"));
     assertEquals("#ff0000", getField(imageManager, "mTintColor"));
