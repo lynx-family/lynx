@@ -22,20 +22,15 @@ export class LynxGroup {
   private id: string;
   private whiteBoard: lynx.LynxWhiteBoard | undefined = undefined;
 
-  // id used for copy.
-  private constructor(isSingle: boolean, id?: string) {
-    if (id) {
-      this.id = id;
-    } else {
-      this.id = isSingle ? LynxGroup.SINGLE_GROUP : LynxGroup.generateID();
-    }
+  private constructor(id: string) {
+    this.id = id;
     this.whiteBoard = new lynx.LynxWhiteBoard();
   }
 
   public static copy(other?: LynxGroup): LynxGroup | undefined {
     let group: LynxGroup | undefined = undefined;
     if (other) {
-      group = new LynxGroup(false, other.id);
+      group = new LynxGroup(other.id);
       group.preloadJSPaths = other.preloadJSPaths;
       group.enableDynamicV8 = other.enableDynamicV8;
       group.enableHarmonyJSVM = other.enableHarmonyJSVM;
@@ -48,11 +43,15 @@ export class LynxGroup {
   }
 
   static createSingleLynxGroup(): LynxGroup {
-    return new LynxGroup(true);
+    return new LynxGroup(LynxGroup.SINGLE_GROUP);
   }
 
-  static createSharedLynxGroup(): LynxGroup {
-    return new LynxGroup(false);
+  /**
+   * Uses a nonempty name as the runtime group ID. Omit it or pass an empty string
+   * for an auto-incremented numeric ID. "-1" is reserved for single groups.
+   */
+  static createSharedLynxGroup(groupName?: string): LynxGroup {
+    return new LynxGroup(groupName || LynxGroup.generateID());
   }
 
   private static generateID() {
