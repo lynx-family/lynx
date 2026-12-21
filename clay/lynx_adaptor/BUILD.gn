@@ -8,6 +8,15 @@ import("./native_module/build.gni")
 
 enable_clay_ui_tree = enable_clay && enable_inspector
 
+if (enable_clay_fragment) {
+  recording_sources = [
+    "recorded_display_list_builder.cc",
+    "recorded_display_list_builder.h",
+    "recorded_page_clay.cc",
+    "recorded_page_clay.h",
+  ]
+}
+
 if (enable_unittests) {
   static_library("get_text_info_unittest_support") {
     testonly = true
@@ -97,6 +106,10 @@ source_set("lynx_adaptor") {
     "../gfx/shared_image",
     "../shell/common",
   ]
+  if (enable_clay_fragment) {
+    sources += recording_sources
+    deps += [ "../../gfx/display_list:reader_headers" ]
+  }
 
   public_configs = [
     "../../clay:config",

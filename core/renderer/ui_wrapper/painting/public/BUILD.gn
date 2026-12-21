@@ -5,7 +5,7 @@
 import("../../../../Lynx.gni")
 
 # Image declarations for consumers linking against Lynx.
-lynx_core_source_set("images") {
+lynx_core_source_set("images_public_headers") {
   sources = [ "paint_image.h" ]
   public = sources
   public_deps = [

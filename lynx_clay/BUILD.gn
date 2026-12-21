@@ -58,6 +58,7 @@ if (enable_unittests) {
     deps = [
       ":native_painting",
       "../core/renderer/dom",
+      "../core/renderer/ui_wrapper/common",
       "../core/shell",
       "../core/shell/testing:mock_tasm_delegate_testset",
     ]

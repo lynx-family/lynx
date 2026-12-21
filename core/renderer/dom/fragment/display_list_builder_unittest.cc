@@ -905,6 +905,37 @@ static std::string BuilderDrawingState(const DisplayListBuilder& builder) {
          ",\"dy\":" + std::to_string(list.GetRenderOffset()[1]) + "}";
 }
 
+#if defined(ENABLE_CLAY_FRAGMENT)
+TEST_F(DisplayListBuilderTest, RecorderReceivesRebasedCachedFills) {
+  struct Recorder final : DisplayListRecorder {
+    void Record(const DisplayListItem& item) override {
+      if (item.type == DisplayListOpType::kFill) {
+        fills.push_back(item.payload.fill.clip_index);
+      }
+    }
+    void Finish(bool clip) override { clip_bounds = clip; }
+    std::vector<int32_t> fills;
+    bool clip_bounds = false;
+  };
+
+  RoundedRectangle box;
+  int32_t index;
+  DisplayListBuilder cached;
+  cached.RecordBoxModel(box, index).Fill(0xff0000ff, index);
+
+  builder_->SetRecorder(std::make_unique<Recorder>());
+  builder_->Begin(1, PlatformRendererType::kView, 0, 0, 32, 32)
+      .RecordBoxModel(box, index)
+      .Fill(0xffff0000, index);
+  ASSERT_TRUE(builder_->AppendDrawingContent(cached.Build()));
+  auto list = builder_->End().MarkRootNeedClipBounds().Build();
+  const auto* recorder = static_cast<const Recorder*>(list.GetRecorder());
+  ASSERT_NE(recorder, nullptr);
+  EXPECT_EQ(recorder->fills, (std::vector<int32_t>{0, 1}));
+  EXPECT_TRUE(recorder->clip_bounds);
+}
+#endif
+
 TEST(DisplayListBuilderDrawingAppendTest, TwoAppendsThenNextBox) {
   RoundedRectangle box;
   box.SetX(5);

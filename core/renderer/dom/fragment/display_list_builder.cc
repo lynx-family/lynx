@@ -92,7 +92,14 @@ DisplayListBuilder& DisplayListBuilder::Transform(const gfx::Matrix44& matrix) {
   return *this;
 }
 
-DisplayList DisplayListBuilder::Build() { return std::move(display_list_); }
+DisplayList DisplayListBuilder::Build() {
+#if defined(ENABLE_CLAY_FRAGMENT)
+  if (auto* recorder = display_list_.GetRecorder()) {
+    recorder->Finish(display_list_.RootNeedClipBounds());
+  }
+#endif
+  return std::move(display_list_);
+}
 
 bool DisplayListBuilder::AppendDrawingContent(const DisplayList& source) {
   size_t appended_box_count = 0;
@@ -151,8 +158,10 @@ DisplayListBuilder& DisplayListBuilder::ClipPath(fml::RefPtr<gfx::Path> path,
                                                  float x, float y) {
   if (!path) return *this;
   const auto index = display_list_.RetainPath(std::move(path));
-  display_list_.EmplaceItem(DisplayListOpType::kClipPath).payload.clip_path = {
-      index, rule, x, y};
+  DisplayListItem item{};
+  item.type = DisplayListOpType::kClipPath;
+  item.payload.clip_path = {index, rule, x, y};
+  display_list_.AppendItem(item);
   return *this;
 }
 

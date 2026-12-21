@@ -28,6 +28,9 @@ declare_args() {
   # Whether to enable unit tests
   enable_unittests = false
 
+  # Build Fragment painting for the Skity backend.
+  enable_clay_fragment = false
+
   build_lynx_lepus_node = false
 
   enable_fuzzertests = false
