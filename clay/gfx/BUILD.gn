@@ -166,6 +166,8 @@ if (enable_unittests) {
 
     if (enable_skity) {
       sources += [ "paint_recorder_skity_unittests.cc" ]
+    } else {
+      sources += [ "image/image_producer_unittests.cc" ]
     }
 
     deps = [
