@@ -80,7 +80,7 @@ export abstract class BaseApp<
   LynxSetModule: object;
 
   _apiList: Record<string, unknown>;
-  _intersectionObserverManager: IntersectionObserverManager;
+  _intersectionObserverManager?: IntersectionObserverManager;
   _exposureManager: ExposureManager;
   _textInfoManager: TextInfoManager;
   _aopManager: AopManager;
@@ -193,10 +193,6 @@ export abstract class BaseApp<
       this.GlobalEventEmitter = new EventEmitter(
         this.__internal__callLynxSetModule.bind(this)
       );
-      this._intersectionObserverManager = new IntersectionObserverManager(
-        this.NativeModules
-      );
-
       this._exposureManager = new ExposureManager(this.NativeModules);
       this.setupExposureApi();
       this._aopManager = new AopManager();
@@ -395,7 +391,8 @@ export abstract class BaseApp<
   }
 
   setupIntersectionApi() {
-    let self = this;
+    // A standalone app can hand this API to a new app on rebind.
+    const lynx = this.lynx;
     this._apiList['createIntersectionObserver'] = function (
       component: { componentId: string } & { [key: string]: any },
       options?: {
@@ -405,10 +402,11 @@ export abstract class BaseApp<
       }
     ) {
       const { componentId = '' } = component;
-      return self._intersectionObserverManager.createIntersectionObserver(
-        componentId,
-        options
-      );
+      const app = lynx.getApp();
+      const manager = (app._intersectionObserverManager ??= new IntersectionObserverManager(
+        app.NativeModules
+      ));
+      return manager.createIntersectionObserver(componentId, options);
     };
     this.lynx['createIntersectionObserver'] = this._apiList[
       'createIntersectionObserver'
@@ -420,7 +418,7 @@ export abstract class BaseApp<
     callbackId: number,
     data: Record<any, any>
   ): void {
-    const observer = this._intersectionObserverManager.getObserver(observerId);
+    const observer = this._intersectionObserverManager?.getObserver(observerId);
     if (observer) {
       observer.invokeCallback(callbackId, data);
     }
