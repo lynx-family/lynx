@@ -179,7 +179,8 @@ class CSSKeyframeManager : public AnimationDelegate {
       bool play_handles_initial_frame, bool use_new_pipeline_cleanup,
       const tasm::StyleMap* new_base_resolved_styles = nullptr,
       const tasm::StyleMap* new_underlying_layout_only_styles = nullptr,
-      const tasm::CustomPropertiesMap* new_base_custom_properties = nullptr);
+      const tasm::CustomPropertiesMap* new_base_custom_properties = nullptr,
+      const starlight::ComputedCSSStyle* new_base_style = nullptr);
 
   void QueueCancelEvent(const std::shared_ptr<Animation>& animation);
 
@@ -327,11 +328,13 @@ class CSSKeyframeManager : public AnimationDelegate {
           gfx::AnimationPropertyType::kNone) const;
   bool HasPlatformEffect(tasm::CSSPropertyID property, bool uikit_only) const;
   AnimationBackendResult EvaluatePlatformSupport(
-      ParsedPropertyMap& properties, bool can_refresh_underlying_values);
+      const starlight::AnimationData& data, ParsedPropertyMap& properties,
+      bool can_refresh_underlying_values);
   PlatformAnimationPtr CreatePlatformAnimationState(
       ParsedPropertyMap& properties, std::shared_ptr<Animation> logical);
   std::shared_ptr<base::VSyncMonitor> vsync_monitor_{nullptr};
   PlatformAnimations platform_animations_;
+  bool transform_blocked_by_path_{false};
   gfx::AnimationId next_platform_animation_id_{1};
 };
 

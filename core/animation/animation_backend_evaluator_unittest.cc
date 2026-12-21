@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <initializer_list>
+#include <limits>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -314,7 +315,9 @@ using Ops = gfx::TransformOperations;
 
 AnimationBackendResult RouteTransform(
     std::initializer_list<Ops> values,
-    gfx::AnimationKind kind = gfx::AnimationKind::kKeyframe) {
+    gfx::AnimationKind kind = gfx::AnimationKind::kKeyframe,
+    const gfx::AnimationBackendCapabilities& capabilities =
+        gfx::GetIOSAnimationBackendCapabilities()) {
   std::vector<std::unique_ptr<gfx::Keyframe>> frames;
   for (const auto& value : values) {
     const double offset =
@@ -328,8 +331,94 @@ AnimationBackendResult RouteTransform(
   }
   auto request = MakeRequest(frames, gfx::AnimationPropertyType::kTransform);
   request.kind = kind;
-  return EvaluateAnimationBackend(request,
-                                  gfx::GetIOSAnimationBackendCapabilities());
+  return EvaluateAnimationBackend(request, capabilities);
+}
+
+TEST(AnimationBackendEvaluatorTest, RoutesRotationTracksOnBothBackends) {
+  using Op = gfx::TransformOperation;
+  Ops x, y, turns, interleaved, uniform, nonuniform;
+  Ops xy, yx;
+  xy.AppendRotate(Op::kRotateX, 45);
+  xy.AppendRotate(Op::kRotateY, 45);
+  yx.AppendRotate(Op::kRotateY, 45);
+  yx.AppendRotate(Op::kRotateX, 45);
+  interleaved.AppendRotate(Op::kRotateX, 90);
+  interleaved.AppendRotate(Op::kRotateY, 90);
+  interleaved.AppendRotate(Op::kRotateX, -90);
+  x.AppendRotate(Op::kRotateX, 360);
+  y.AppendRotate(Op::kRotateY, -720);
+  turns = x;
+  turns.AppendRotate(Op::kRotateX, 180);
+  turns.AppendRotate(Op::kRotateY, -720);
+  turns.AppendRotate(Op::kRotateZ, 450);
+  turns.AppendScale(2, 2);
+  uniform.AppendScale(2, 2);
+  nonuniform.AppendScale(2, 1);
+  for (auto* backend : {&gfx::GetIOSAnimationBackendCapabilities(),
+                        &gfx::GetAndroidAnimationBackendCapabilities()}) {
+    for (auto kind :
+         {gfx::AnimationKind::kKeyframe, gfx::AnimationKind::kTransition}) {
+      auto routes = [&](const Ops& to) {
+        return RouteTransform({{}, to}, kind, *backend).CanRun();
+      };
+      EXPECT_TRUE(RouteTransform({x, y}, kind, *backend).CanRun());
+      EXPECT_FALSE(RouteTransform({xy, yx}, kind, *backend).CanRun());
+      EXPECT_TRUE(RouteTransform({xy, turns}, kind, *backend).CanRun());
+      EXPECT_TRUE(routes(turns));
+      EXPECT_FALSE(routes(interleaved));
+      for (auto axis : {Op::kRotateX, Op::kRotateY, Op::kRotateZ}) {
+        Ops a = uniform, b = nonuniform;
+        a.AppendRotate(axis, 360);
+        b.AppendRotate(axis, 45);
+        EXPECT_EQ(routes(a), axis == Op::kRotateZ);
+        EXPECT_FALSE(routes(b));
+      }
+    }
+  }
+}
+
+TEST(AnimationBackendEvaluatorTest, AndroidChecksViewComponents) {
+  using Op = gfx::TransformOperation;
+  const auto& android = gfx::GetAndroidAnimationBackendCapabilities();
+  auto routes = [&](const Ops& to) {
+    return RouteTransform({{}, to}, gfx::AnimationKind::kKeyframe, android)
+        .CanRun();
+  };
+  Ops scaled, shifted, mirror, invalid;
+  scaled.AppendTranslate({50, gfx::LengthUnit::kPercent}, {}, {40});
+  scaled.AppendScale(2, 1);
+  scaled.AppendScale(1, 3);
+  EXPECT_TRUE(routes(scaled));
+  shifted.AppendRotate(Op::kRotateY, 90);
+  shifted.AppendTranslate({10}, {}, {});
+  mirror.AppendScale(-1, 1);
+  invalid.AppendTranslate({std::numeric_limits<float>::infinity()}, {}, {});
+  EXPECT_FALSE(routes(shifted));
+  EXPECT_FALSE(routes(mirror));
+  EXPECT_FALSE(routes(invalid));
+
+  auto matrix = [&](Op::Type type, int index, float value) {
+    auto m = Op::Matrix{}.matrix_data;
+    m[index] = value;
+    Ops ops;
+    ops.AppendMatrix(type, m);
+    return routes(ops);
+  };
+  for (auto type : {Op::kMatrix, Op::kMatrix3d}) {
+    EXPECT_TRUE(matrix(type, 0, 2));
+    EXPECT_FALSE(matrix(type, 1, 1));   // Shear
+    EXPECT_FALSE(matrix(type, 0, -1));  // Reflection
+    EXPECT_FALSE(matrix(type, 0, 1e-6f));
+  }
+  Ops rotation;
+  rotation.AppendMatrix(
+      Op::kMatrix3d,
+      std::array<float, 16>{1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 40, 1});
+  EXPECT_TRUE(RouteTransform({scaled, rotation},
+                             gfx::AnimationKind::kTransition, android)
+                  .CanRun());
+  EXPECT_FALSE(matrix(Op::kMatrix3d, 10, 2));       // Z scale
+  EXPECT_FALSE(matrix(Op::kMatrix3d, 11, -0.01f));  // Perspective
 }
 
 TEST(AnimationBackendEvaluatorTest, IOSChecksRotationPerInterval) {
@@ -338,11 +427,11 @@ TEST(AnimationBackendEvaluatorTest, IOSChecksRotationPerInterval) {
   y.AppendRotate(gfx::TransformOperation::kRotateY, 90);
   shift.AppendTranslate({}, {100.f}, {});
   EXPECT_TRUE(RouteTransform({x, {}, y}).CanRun());
-  EXPECT_FALSE(RouteTransform({x, y, {}}).CanRun());
+  EXPECT_TRUE(RouteTransform({x, y, {}}).CanRun());
   EXPECT_FALSE(RouteTransform({x, shift, {}}).CanRun());
   EXPECT_FALSE(RouteTransform({{}, shift, x}).CanRun());
   y.Append(x.GetOperations().front());
-  EXPECT_FALSE(RouteTransform({{}, y, {}}).CanRun());
+  EXPECT_TRUE(RouteTransform({{}, y, {}}).CanRun());
 }
 
 TEST(AnimationBackendEvaluatorTest, IOSRequiresMatchingRotationOrder) {
@@ -430,16 +519,30 @@ TEST(AnimationBackendEvaluatorTest, IOSMixedMatrixStaysInCore) {
   }
 }
 
-TEST(AnimationBackendEvaluatorTest, IOSChecksScaledTranslationPerInterval) {
-  auto scaled = [](float scale, float x) {
+TEST(AnimationBackendEvaluatorTest, ChecksScaledTranslationPerInterval) {
+  auto scaled = [](float scale, float x,
+                   gfx::LengthUnit unit = gfx::LengthUnit::kNumber) {
     Ops ops;
     ops.AppendScale(scale, 1);
-    ops.AppendTranslate({x}, {}, {});
+    ops.AppendTranslate({x, unit}, {}, {});
     return ops;
   };
   const auto start = scaled(2, 50), end = scaled(4, 25);
   EXPECT_FLOAT_EQ(CoreMidpoint(start, end).rc(0, 3), 112.5f);
-  EXPECT_TRUE(RouteTransform({start, scaled(2, 25), end}).CanRun());
+  for (auto* backend : {&gfx::GetIOSAnimationBackendCapabilities(),
+                        &gfx::GetAndroidAnimationBackendCapabilities()}) {
+    for (auto kind :
+         {gfx::AnimationKind::kKeyframe, gfx::AnimationKind::kTransition}) {
+      EXPECT_FALSE(RouteTransform({start, end}, kind, *backend).CanRun());
+      EXPECT_FALSE(RouteTransform({scaled(1, 0, gfx::LengthUnit::kPercent),
+                                   scaled(2, 50, gfx::LengthUnit::kPercent)},
+                                  kind, *backend)
+                       .CanRun());
+    }
+    EXPECT_TRUE(RouteTransform({start, scaled(2, 25), end},
+                               gfx::AnimationKind::kKeyframe, *backend)
+                    .CanRun());
+  }
   Ops reversed;
   reversed.AppendTranslate({50.f}, {}, {});
   reversed.AppendScale(2, 1);
@@ -576,6 +679,9 @@ TEST(AnimationBackendEvaluatorTest, IOSKeyframesPreserveRotationSegmentTiming) {
             AnimationFallbackReason::kUnsupportedTimingFunction);
   EXPECT_TRUE(RouteTransform({{}, end}).CanRun());
   EXPECT_TRUE(RouteTransform({{}, middle, middle}).CanRun());
+  middle.AppendRotate(gfx::TransformOperation::kRotateY, 360.f);
+  EXPECT_EQ(RouteTransform({{}, middle, middle}).fallback_reason,
+            AnimationFallbackReason::kUnsupportedTimingFunction);
 }
 
 TEST(AnimationBackendEvaluatorTest, IOSRejectsStepsTimingOnLaterSegment) {

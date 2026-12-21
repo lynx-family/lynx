@@ -90,6 +90,7 @@ LynxPlatformLength* ToLynxLength(const gfx::LengthValue& value) {
 NSArray<LynxTransformRaw*>* ToLynxTransformRaw(const gfx::TransformOperations& operations) {
   NSMutableArray<LynxTransformRaw*>* result =
       [[NSMutableArray alloc] initWithCapacity:operations.GetOperations().size()];
+  LynxTransformRaw* rotations[3] = {};
   for (const auto& operation : operations.GetOperations()) {
     if (operation.type == gfx::TransformOperation::kIdentity) {
       continue;
@@ -104,13 +105,24 @@ NSArray<LynxTransformRaw*>* ToLynxTransformRaw(const gfx::TransformOperations& o
       switch (operation.type) {
         case gfx::TransformOperation::kRotateX:
         case gfx::TransformOperation::kRotateY:
-        case gfx::TransformOperation::kRotateZ:
+        case gfx::TransformOperation::kRotateZ: {
+          // The layer converter reads one angle per axis. Combine repeated
+          // rotations here so legacy transform conversion stays unchanged.
+          const int axis = operation.type == gfx::TransformOperation::kRotateX   ? 0
+                           : operation.type == gfx::TransformOperation::kRotateY ? 1
+                                                                                 : 2;
+          if (rotations[axis]) {
+            rotations[axis].p0 += operation.rotate.degree;
+            continue;
+          }
+          rotations[axis] = raw;
           raw.type = operation.type == gfx::TransformOperation::kRotateX ? LynxTransformTypeRotateX
                      : operation.type == gfx::TransformOperation::kRotateY
                          ? LynxTransformTypeRotateY
                          : LynxTransformTypeRotateZ;
           raw.p0 = operation.rotate.degree;
           break;
+        }
         case gfx::TransformOperation::kScale:
           raw.type = LynxTransformTypeScale;
           raw.p0 = operation.scale.x;

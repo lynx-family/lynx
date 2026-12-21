@@ -37,6 +37,7 @@
 #include "core/shell/tasm_operation_queue.h"
 #include "core/shell/testing/mock_tasm_delegate.h"
 #include "core/style/animation_data.h"
+#include "gfx/animation/capabilities/android_animation_capabilities_generated.h"
 #include "gfx/animation/capabilities/ios_animation_capabilities_generated.h"
 #include "gfx/animation/timing_function.h"
 #include "third_party/googletest/googletest/include/gtest/gtest.h"
@@ -2261,6 +2262,74 @@ class CSSAnimationRoutingTest : public CSSAnimationPreparationTest {
   std::unique_ptr<animation::MockCSSKeyframeManager> animator;
   base::Vector<starlight::AnimationData> data;
 };
+
+TEST_F(CSSAnimationRoutingTest, KeepsUnsupportedKeyframesOnCore) {
+  UpdateOpacityKeyframes(target.get(), data[0].name, 0, 1);
+  auto routes = [&] {
+    animator->SyncAnimationDataForNewPipeline(data, true);
+    return !animator->platform_animations_.empty();
+  };
+  data[0].duration = 0;
+  EXPECT_FALSE(routes());
+  data[0].duration = 4000;
+  data[0].iteration_count = 0;
+  EXPECT_FALSE(routes());
+  data[0].iteration_count = 3;
+  manager->SetInspectorAnimationObserver(
+      std::make_shared<InspectorAnimationObserver>());
+  EXPECT_TRUE(routes());
+  manager->page_options_.SetEmbeddedMode(EmbeddedMode::FRAGMENT_LAYER_RENDER);
+  EXPECT_FALSE(routes());
+}
+
+class AndroidAnimationRoutingTest : public CSSAnimationRoutingTest {
+  std::unique_ptr<MockPaintingContext> CreatePaintingContext() override {
+    struct AndroidContext : MockPaintingContext {
+      const gfx::AnimationBackendCapabilities&
+      GetPlatformAnimationCapabilities() override {
+        return gfx::GetAndroidAnimationBackendCapabilities();
+      }
+    };
+    return std::make_unique<AndroidContext>();
+  }
+};
+
+TEST_F(AndroidAnimationRoutingTest, RechecksTransformContext) {
+  target->enable_new_animator_ = true;
+  UpdateKeyframes(data.front().name, "transform", "translateX(0px)",
+                  "translateX(10px)", true);
+  auto path = lepus::CArray::Create();
+  path->emplace_back(static_cast<int>(starlight::BasicShapeType::kPath));
+  path->emplace_back("M0 0 L20 20");
+  CSSValue value(path);
+  starlight::ComputedCSSStyle incoming{1.f, 1.f};
+  auto sync = [&] {
+    animator->SyncAnimationDataForNewPipeline(data, false,
+                                              &incoming.GetResolvedValues(),
+                                              nullptr, nullptr, &incoming);
+    return animator->PlatformKeyframeCanAffectProperty(kPropertyIDTransform);
+  };
+  ASSERT_TRUE(sync());
+  incoming.SetValue(kPropertyIDOffsetPath, value);
+  EXPECT_FALSE(sync());
+  incoming.ResetValue(kPropertyIDOffsetPath);
+  EXPECT_TRUE(sync());
+
+  manager->enable_new_styling_pipeline_ = false;
+  target->computed_css_style()->animation_data() = data;
+  target->has_keyframe_props_changed_ = true;
+  auto legacy = [&] {
+    EXPECT_TRUE(target->has_keyframe_props_changed_);
+    target->HandleKeyframePropsChange();
+    return target->css_keyframe_manager_->PlatformKeyframeCanAffectProperty(
+        kPropertyIDTransform);
+  };
+  ASSERT_TRUE(legacy());
+  target->ResolveStyleValue(kPropertyIDOffsetPath, value);
+  EXPECT_FALSE(legacy());
+  target->ResetCSSValue(kPropertyIDOffsetPath);
+  EXPECT_TRUE(legacy());
+}
 
 class UIKitAnimationTest : public CSSAnimationRoutingTest {
  public:

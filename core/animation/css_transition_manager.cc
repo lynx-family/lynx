@@ -4,6 +4,7 @@
 
 #include "core/animation/css_transition_manager.h"
 
+#include <algorithm>
 #include <array>
 #include <optional>
 #include <utility>
@@ -245,53 +246,77 @@ constexpr std::array kRotationTypes{gfx::TransformOperation::kRotateX,
                                     gfx::TransformOperation::kRotateY,
                                     gfx::TransformOperation::kRotateZ};
 
+using Rotation = gfx::PlatformTransitionSnapshot::Rotation;
+
+Rotation CollectRotation(const gfx::TransformOperations& operations) {
+  Rotation result;
+  for (const auto& op : operations.GetOperations()) {
+    for (size_t i = 0; i < kRotationTypes.size(); ++i) {
+      if (op.type == kRotationTypes[i]) {
+        result.axes |= 1u << i;
+        result.degrees[i] += op.rotate.degree;
+      }
+    }
+  }
+  return result;
+}
+
 tasm::CSSValue ConvertWithRotationPrefix(
-    const gfx::TransformOperations& operations,
-    gfx::TransformOperation::Type axis, float degrees, float scale) {
+    const gfx::TransformOperations& operations, const Rotation& rotation,
+    float scale) {
+  // Interpolate angles separately. Cancel the prefix in reverse order after
+  // the matrix boundary so both endpoints retain their original transform.
   gfx::TransformOperations result;
-  result.AppendRotate(axis, degrees);
+  for (size_t i = 0; i < kRotationTypes.size(); ++i) {
+    if (rotation.axes & (1u << i)) {
+      result.AppendRotate(kRotationTypes[i], rotation.degrees[i]);
+    }
+  }
   result.AppendMatrix(gfx::TransformOperation::kMatrix3d,
                       gfx::TransformOperation::Matrix{}.matrix_data);
-  result.AppendRotate(axis, -degrees);
+  for (size_t i = kRotationTypes.size(); i > 0; --i) {
+    if (rotation.axes & (1u << (i - 1))) {
+      result.AppendRotate(kRotationTypes[i - 1], -rotation.degrees[i - 1]);
+    }
+  }
   for (const auto& operation : operations.GetOperations()) {
     result.Append(operation);
   }
   return transforms::ConvertToCSSValue(result, scale);
 }
 
-tasm::CSSValue RestoreTransformStart(
-    const gfx::TransformOperations& operations,
-    const gfx::PlatformTransitionSnapshot::Rotation& rotation,
-    tasm::Element* element, tasm::CSSValue& end, bool resume_timeline) {
+tasm::CSSValue RestoreTransformStart(const gfx::TransformOperations& operations,
+                                     Rotation rotation, tasm::Element* element,
+                                     tasm::CSSValue& end,
+                                     bool resume_timeline) {
   const auto& context = CSSKeyframeManager::GetLengthContext(element);
   const float scale = context.layouts_unit_per_px_;
-  for (size_t axis = 0; axis < kRotationTypes.size(); ++axis) {
-    if (rotation.axes != (1u << axis)) {
-      continue;
+  // Typed snapshots already preserve matching operations. A change of axis
+  // would blend the remaining operations as a matrix and lose full turns.
+  const bool typed = !rotation.axes;
+  if (typed) {
+    rotation = CollectRotation(operations);
+    if (!rotation.axes) {
+      return transforms::ConvertToCSSValue(operations, scale);
     }
-    const auto size = element->layout_result().size_;
-    auto target = transforms::ResolveTransformOperations(
-        end, context, element->element_manager()->GetCSSParserConfigs(),
-        size.width_, size.height_);
-    if (!target) {
-      break;
-    }
-    const auto type = kRotationTypes[axis];
-    std::optional<float> degrees;
-    for (const auto& operation : target->operations.GetOperations()) {
-      if (operation.type == type) {
-        degrees = degrees.value_or(0.f) + operation.rotate.degree;
-      }
-    }
-    if (degrees || resume_timeline) {
-      end = ConvertWithRotationPrefix(target->operations, type,
-                                      degrees.value_or(0.f), scale);
-      return ConvertWithRotationPrefix(operations, type, rotation.degrees[axis],
-                                       scale);
-    }
-    break;
   }
-  return transforms::ConvertToCSSValue(operations, scale);
+  const auto size = element->layout_result().size_;
+  auto target = transforms::ResolveTransformOperations(
+      end, context, element->element_manager()->GetCSSParserConfigs(),
+      size.width_, size.height_);
+  if (!target ||
+      (typed && operations.MatchingPrefixLength(target->operations) ==
+                    std::max(operations.size(), target->operations.size()))) {
+    return transforms::ConvertToCSSValue(operations, scale);
+  }
+  auto to = CollectRotation(target->operations);
+  if (!resume_timeline && !(rotation.axes & to.axes)) {
+    return transforms::ConvertToCSSValue(operations, scale);
+  }
+  rotation.axes |= to.axes;
+  to.axes = rotation.axes;
+  end = ConvertWithRotationPrefix(target->operations, to, scale);
+  return ConvertWithRotationPrefix(operations, rotation, scale);
 }
 
 bool ShouldUseLayoutOnlyTransitionSource(tasm::Element* element,
@@ -782,8 +807,8 @@ void CSSTransitionManager::UpdateTransitionsForNewPipeline(
     const bool has_transform_context =
         platform && css_id == tasm::kPropertyIDTransform &&
         element()->supports_platform_animation_routing() &&
-        (HasPlatformTransformContext(previous_final_style) ||
-         HasPlatformTransformContext(new_base_style));
+        (HasPlatformTransformContext(previous_final_style, element()) ||
+         HasPlatformTransformContext(new_base_style, element()));
 
     const auto previous_underlying =
         previous_base_style.ExtractCanonicalComputedValue(css_id);
@@ -843,18 +868,27 @@ bool CSSTransitionManager::HasRoutedTransition(
 }
 
 bool CSSTransitionManager::HasPlatformTransformContext(
-    const starlight::ComputedCSSStyle& style) {
+    const starlight::ComputedCSSStyle& style, tasm::Element* element) {
+  if (style.HasOffsetPath()) {
+    return true;
+  }
+  // Android applies pivot and camera distance independently of transforms.
   const auto& values = style.GetResolvedValues();
-  return style.GetOffsetPath() ||
-         values.contains(tasm::kPropertyIDPerspective) ||
-         values.contains(tasm::kPropertyIDTransformOrigin);
+  if (!values.contains(tasm::kPropertyIDPerspective) &&
+      !values.contains(tasm::kPropertyIDTransformOrigin)) {
+    return false;
+  }
+  auto* context = element->painting_context();
+  return !context || context->GetPlatformAnimationCapabilities().backend !=
+                         gfx::AnimationBackendType::kAndroid;
 }
 
 void CSSTransitionManager::UpdateLegacyPlatformTransformContext() {
   auto& transform = platform_transitions_[1];
   if (kHasPlatformAnimationBackend && !transform.pending_snapshot &&
       transform.IsActive() &&
-      HasPlatformTransformContext(*element()->computed_css_style())) {
+      HasPlatformTransformContext(*element()->computed_css_style(),
+                                  element())) {
     RequestPlatformFallback(transform, Snapshot::Capture::kTimelineWithHold);
   }
 }
@@ -1189,11 +1223,9 @@ bool CSSTransitionManager::UpdateTransitionAnimator(
     return false;
   }
 
-  // The Inspector can backfill running transitions on Animation.enable.
   const bool can_route =
-      platform && !manager->inspector_animation_observer() &&
-      !manager->IsFragmentLayerRenderModeOn() && data.duration > 0 &&
-      data.delay >= 0 &&
+      platform && !manager->IsFragmentLayerRenderModeOn() &&
+      data.duration > 0 && data.delay > -data.duration &&
       (play_handles_initial_frame ? element()->CanRouteLegacyTransition(css_id)
                                   : allow_platform_in_new_styling);
 

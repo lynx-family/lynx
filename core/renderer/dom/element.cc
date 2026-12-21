@@ -2202,6 +2202,12 @@ bool Element::CheckTransitionProps(CSSPropertyID id) {
 }
 
 bool Element::CheckKeyframeProps(CSSPropertyID id) {
+  // Legacy styling only revisits keyframe routing on a property change.
+  if (id == kPropertyIDOffsetPath && css_keyframe_manager_ &&
+      supports_platform_animation_routing() &&
+      !element_manager_->EnableNewStylingPipeline()) {
+    has_keyframe_props_changed_ = true;
+  }
   if (CSSProperty::IsKeyframeProps(id)) {
     if (id != kPropertyIDAnimationPlayState) {
       needs_keyframe_effect_rebuild_ = true;
@@ -2500,14 +2506,20 @@ bool Element::CanRouteLegacyTransition(CSSPropertyID id) {
   if (id != kPropertyIDTransform) {
     return true;
   }
-  for (const auto property : {kPropertyIDOffsetPath, kPropertyIDPerspective,
-                              kPropertyIDTransformOrigin}) {
-    if (FindLegacyElementStyle(property)) {
-      return false;
-    }
+  if (const auto* path = FindLegacyElementStyle(kPropertyIDOffsetPath);
+      path && !path->IsEmpty() &&
+      (!path->IsArray() || path->GetArray()->size() != 0)) {
+    return false;
   }
-  return !animation::CSSTransitionManager::HasPlatformTransformContext(
-      *computed_css_style());
+  auto* context = painting_context();
+  if (context && context->GetPlatformAnimationCapabilities().backend ==
+                     gfx::AnimationBackendType::kAndroid) {
+    return !computed_css_style()->HasOffsetPath();
+  }
+  return !FindLegacyElementStyle(kPropertyIDPerspective) &&
+         !FindLegacyElementStyle(kPropertyIDTransformOrigin) &&
+         !animation::CSSTransitionManager::HasPlatformTransformContext(
+             *computed_css_style(), this);
 }
 
 bool Element::HasRoutedTransition(CSSPropertyID id) const {
