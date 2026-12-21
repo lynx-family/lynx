@@ -12,11 +12,17 @@ import com.lynx.react.bridge.JavaOnlyMap;
 import com.lynx.tasm.INativeLibraryLoader;
 import com.lynx.tasm.LynxEnv;
 import com.lynx.tasm.behavior.ui.LynxBaseUI;
+import com.lynx.tasm.behavior.ui.LynxFlattenUI;
+import com.lynx.tasm.behavior.ui.LynxUI;
 import com.lynx.tasm.behavior.ui.UIBody;
 import com.lynx.tasm.behavior.ui.UIParams;
 import com.lynx.tasm.behavior.ui.UIShadowProxy;
 import com.lynx.tasm.behavior.ui.accessibility.LynxAccessibilityHelper;
 import com.lynx.tasm.behavior.ui.accessibility.LynxAccessibilityWrapper;
+import com.lynx.tasm.behavior.ui.image.FlattenUIImage;
+import com.lynx.tasm.behavior.ui.image.LynxImageManager;
+import com.lynx.tasm.behavior.ui.image.UIImage;
+import com.lynx.tasm.behavior.ui.view.AndroidView;
 import com.lynx.tasm.behavior.ui.view.UIView;
 import com.lynx.tasm.utils.UIThreadUtils;
 import com.lynx.testing.base.TestingUtils;
@@ -276,7 +282,7 @@ public class PreparedRendererViewTest {
   }
 
   @Test
-  public void testAllLegacyRegistrySettersRunOnceDuringPreparation() {
+  public void testRendererSkipsSharedElementsAndPreparesOtherRegistrySettersOnce() {
     UIView ui = spy(new UIView(mContext));
     Behavior behavior = mock(Behavior.class);
     BehaviorRegistry registry = mock(BehaviorRegistry.class);
@@ -284,6 +290,11 @@ public class PreparedRendererViewTest {
     when(behavior.createUIWithParams(eq(mContext), any())).thenReturn(ui);
     LynxUIOwner owner = new LynxUIOwner(mContext, registry, mUIBody.getBodyView());
     mContext.setLynxUIOwner(owner);
+    JavaOnlyMap shared = new JavaOnlyMap();
+    shared.putString(PropsConstants.SHARED_ELEMENT, "hero");
+    assertNull(owner.prepareViewForRenderer(42, "prepared-view", shared, null, null));
+    verify(behavior, never()).createUIWithParams(any(), any());
+
     AtomicInteger calls = new AtomicInteger();
     Answer<Object> onPreparation = invocation -> {
       assertFalse(UIThreadUtils.isOnUiThread());
@@ -296,7 +307,6 @@ public class PreparedRendererViewTest {
     doAnswer(onPreparation).when(ui).setExposureID(any());
     doAnswer(onPreparation).when(ui).setExposureScene(any());
     doAnswer(onPreparation).when(ui).setIntersectionObservers(any());
-    doAnswer(onPreparation).when(ui).setShareElement(any());
     doAnswer(onPreparation).when(ui).setEnterTransitionName(any());
     doAnswer(onPreparation).when(ui).setExitTransitionName(any());
     doAnswer(onPreparation).when(ui).setPauseTransitionName(any());
@@ -306,16 +316,15 @@ public class PreparedRendererViewTest {
              PropsConstants.ACCESSIBILITY_ELEMENTS_A11Y,
              PropsConstants.ACCESSIBILITY_EXCLUSIVE_FOCUS, PropsConstants.EXPOSURE_ID,
              PropsConstants.EXPOSURE_SCENE, PropsConstants.INTERSECTION_OBSERVERS,
-             PropsConstants.SHARED_ELEMENT, PropsConstants.ENTER_TRANSITION_NAME,
-             PropsConstants.EXIT_TRANSITION_NAME, PropsConstants.PAUSE_TRANSITION_NAME,
-             PropsConstants.RESUME_TRANSITION_NAME}) {
+             PropsConstants.ENTER_TRANSITION_NAME, PropsConstants.EXIT_TRANSITION_NAME,
+             PropsConstants.PAUSE_TRANSITION_NAME, PropsConstants.RESUME_TRANSITION_NAME}) {
       props.putNull(key);
     }
     Runnable result = owner.prepareViewForRenderer(42, "prepared-view", props, null, null);
-    assertEquals(11, calls.get());
+    assertEquals(10, calls.get());
     verify(ui, times(1)).updatePropertiesInterval(any());
     InstrumentationRegistry.getInstrumentation().runOnMainSync(result);
-    assertEquals(11, calls.get());
+    assertEquals(10, calls.get());
     verify(ui, times(1)).updatePropertiesInterval(any());
     verify(ui).setAccessibilityElements(any());
     verify(ui).setAccessibilityElementsA11y(any());
@@ -323,7 +332,6 @@ public class PreparedRendererViewTest {
     verify(ui).setExposureID(any());
     verify(ui).setExposureScene(any());
     verify(ui).setIntersectionObservers(any());
-    verify(ui).setShareElement(any());
     verify(ui).setEnterTransitionName(any());
     verify(ui).setExitTransitionName(any());
     verify(ui).setPauseTransitionName(any());
@@ -358,5 +366,114 @@ public class PreparedRendererViewTest {
     assertEquals(42, ui.getSign());
     verify(ui, never()).destroy();
     verify(ui, never()).afterPropsUpdated(any());
+  }
+
+  @Test
+  public void testDiscardedAsyncPreparationLeavesReusableViewForAdoptedCreation() {
+    mContext.setUIBodyView(mUIBody.getBodyView());
+    mContext.markFallbackProcess(true);
+    AtomicInteger creations = new AtomicInteger();
+    Behavior viewBehavior = new Behavior("view", false, true) {
+      @Override
+      public LynxUI createUIWithParams(LynxContext context, Object params) {
+        assertTrue(UIThreadUtils.isOnUiThread());
+        creations.incrementAndGet();
+        return new UIView(context, params);
+      }
+    };
+    BehaviorRegistry registry = new BehaviorRegistry();
+    registry.addBehavior(viewBehavior);
+    LynxUIOwner owner = new LynxUIOwner(mContext, registry, mUIBody.getBodyView());
+    mContext.setLynxUIOwner(owner);
+
+    AndroidView savedView = new AndroidView(mContext);
+    mUIBody.getBodyView().registerViewAccordingToNodeIndex(7, savedView);
+
+    Runnable discarded =
+        owner.createViewAsyncRunnable(42, "view", null, null, null, false, 7, null);
+    assertNotNull(discarded);
+    assertEquals(0, creations.get());
+    assertTrue(mUIBody.getBodyView().containsViewForNodeIndex(7));
+
+    InstrumentationRegistry.getInstrumentation().runOnMainSync(
+        () -> owner.createView(42, "view", null, null, null, false, 7, null));
+    assertEquals(1, creations.get());
+    assertFalse(mUIBody.getBodyView().containsViewForNodeIndex(7));
+    assertSame(savedView, ((UIView) owner.getNode(42)).getView());
+  }
+
+  @Test
+  public void testAdoptedAsyncPreparationClaimsReusableImageManagerOnMain() {
+    mContext.setUIBodyView(mUIBody.getBodyView());
+    mContext.markFallbackProcess(true);
+    AtomicInteger creations = new AtomicInteger();
+    Behavior imageBehavior = new Behavior("image", true, true) {
+      @Override
+      public LynxUI createUIWithParams(LynxContext context, Object params) {
+        assertTrue(UIThreadUtils.isOnUiThread());
+        creations.incrementAndGet();
+        return new UIImage(context, params);
+      }
+
+      @Override
+      public LynxFlattenUI createFlattenUIWithParams(LynxContext context, Object params) {
+        assertTrue(UIThreadUtils.isOnUiThread());
+        creations.incrementAndGet();
+        return new FlattenUIImage(context, params);
+      }
+    };
+    BehaviorRegistry registry = new BehaviorRegistry();
+    registry.addBehavior(imageBehavior);
+    LynxUIOwner owner = new LynxUIOwner(mContext, registry, mUIBody.getBodyView());
+    mContext.setLynxUIOwner(owner);
+
+    LynxImageManager savedManager = mock(LynxImageManager.class);
+    mUIBody.getBodyView().registerImageAccordingToNodeIndex(9, savedManager);
+
+    Runnable adopted = owner.createViewAsyncRunnable(43, "image", null, null, null, true, 9, null);
+    assertNotNull(adopted);
+    assertEquals(0, creations.get());
+    assertSame(savedManager, mUIBody.getBodyView().peekImageAccordingToNodeIndex(9));
+
+    InstrumentationRegistry.getInstrumentation().runOnMainSync(adopted);
+    assertEquals(1, creations.get());
+    assertNull(mUIBody.getBodyView().peekImageAccordingToNodeIndex(9));
+    assertTrue(owner.getNode(43) instanceof FlattenUIImage);
+    verify(savedManager).setLynxBaseUI(owner.getNode(43));
+  }
+
+  @Test
+  public void testAsyncPreparationExceptionReportsOnlyWhenAdopted() {
+    AtomicInteger creations = new AtomicInteger();
+    Behavior flakyBehavior = new Behavior("flaky-view", false, true) {
+      @Override
+      public LynxUI createUIWithParams(LynxContext context, Object params) {
+        if (creations.incrementAndGet() <= 2) {
+          throw new IllegalStateException("background preparation failed");
+        }
+        return new UIView(context, params);
+      }
+    };
+    BehaviorRegistry registry = new BehaviorRegistry();
+    registry.addBehavior(flakyBehavior);
+    LynxUIOwner owner = new LynxUIOwner(mContext, registry, mUIBody.getBodyView());
+    mContext.setLynxUIOwner(owner);
+    doNothing().when(mContext).handleException(any(Exception.class));
+
+    Runnable discarded =
+        owner.createViewAsyncRunnable(50, "flaky-view", null, null, null, false, 50, null);
+    assertNotNull(discarded);
+    InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+    verify(mContext, never()).handleException(any(Exception.class));
+
+    Runnable adopted =
+        owner.createViewAsyncRunnable(51, "flaky-view", null, null, null, false, 51, null);
+    InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+      adopted.run();
+      assertNotNull(owner.getNode(51));
+      verify(mContext, never()).handleException(any(Exception.class));
+    });
+    InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+    verify(mContext, times(1)).handleException(any(Exception.class));
   }
 }

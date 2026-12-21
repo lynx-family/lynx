@@ -218,13 +218,15 @@ PlatformRendererContext::PreparePlatformRenderer(
         *static_cast<NativePropBundle*>(init_data.get()));
   }
   using Result = base::android::ScopedGlobalJavaRef<jobject>;
+  using CreateMode = PreparationScheduler::CreateMode;
   return preparation_scheduler_->Schedule(
       [context = Result(env, local_ref.Get()), tag = Result(env, j_tag.Get()),
-       data = Result(env, bundle ? bundle->jni_object() : nullptr), id]() {
+       data = Result(env, bundle ? bundle->jni_object() : nullptr),
+       id](CreateMode mode) {
         JNIEnv* env = base::android::AttachCurrentThread();
         auto runnable = Java_PlatformRendererContext_preparePlatformRenderer(
-            env, context.Get(), id, static_cast<jstring>(tag.Get()),
-            data.Get());
+            env, context.Get(), id, static_cast<jstring>(tag.Get()), data.Get(),
+            mode == CreateMode::kPrepare);
         return Result(env, runnable.Get());
       });
 }

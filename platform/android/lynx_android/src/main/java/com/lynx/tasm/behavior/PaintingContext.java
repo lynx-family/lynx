@@ -80,7 +80,7 @@ public final class PaintingContext implements IPaintingContext {
 
   private final LynxUIOwner mUIOwner;
   private TextLayout mTextLayout;
-  private boolean mDestroyed;
+  private volatile boolean mDestroyed;
   private boolean mExternalMemoryReportPending;
   private final Runnable mExternalMemoryReportTask;
   private ConcurrentHashMap<String, Boolean> mNeedCreateNodeAsyncCache;
@@ -476,6 +476,9 @@ public final class PaintingContext implements IPaintingContext {
   @CalledByNative
   public void createPaintingNodeSync(int sign, String tagName, PropBundle bundle,
       ReadableMapBuffer initialStyles, boolean isFlatten, int nodeIndex) {
+    if (mDestroyed) {
+      return;
+    }
     recordCreateNode(sign, tagName, bundle, initialStyles);
     ReadableMap initialProps = bundle != null ? bundle.getProps() : null;
     ReadableArray eventListeners = bundle != null ? bundle.getEventHandlers() : null;
@@ -505,13 +508,27 @@ public final class PaintingContext implements IPaintingContext {
   @CalledByNative
   public Object createPaintingNodeAsync(int sign, String tagName, PropBundle bundle,
       ReadableMapBuffer initialStyles, boolean isFlatten, int nodeIndex) {
-    recordCreateNode(sign, tagName, bundle, initialStyles);
+    if (mDestroyed) {
+      return null;
+    }
     ReadableMap initialProps = bundle != null ? bundle.getProps() : null;
     ReadableArray eventListeners = bundle != null ? bundle.getEventHandlers() : null;
     ReadableArray gestureDetectors = bundle != null ? bundle.getGestures() : null;
 
-    return mUIOwner.createViewAsyncRunnable(sign, tagName, initialProps, initialStyles,
+    Runnable publish = mUIOwner.createViewAsyncRunnable(sign, tagName, initialProps, initialStyles,
         eventListeners, isFlatten, nodeIndex, gestureDetectors);
+    if (!isRecordingEnabled()) {
+      return publish;
+    }
+    return (Runnable) () -> {
+      if (mDestroyed) {
+        return;
+      }
+      recordCreateNode(sign, tagName, bundle, initialStyles);
+      if (publish != null) {
+        publish.run();
+      }
+    };
   }
 
   @CalledByNative

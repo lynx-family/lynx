@@ -527,23 +527,31 @@ public class PlatformRendererContext implements TextMeasurerProvider {
     return true;
   }
 
-  // Preparation runs on the shared scheduler worker or assisting UI thread.
-  @CalledByNative
   Runnable preparePlatformRenderer(int sign, String tagName, PropBundle initData) {
+    return preparePlatformRenderer(sign, tagName, initData, true);
+  }
+
+  // Preparation runs on the shared scheduler worker or assisting UI thread.
+  // Synchronous UI fallback passes prepareAsync = false so host creation runs on main.
+  @CalledByNative
+  Runnable preparePlatformRenderer(
+      int sign, String tagName, PropBundle initData, boolean prepareAsync) {
     LynxUIOwner owner = mContext != null ? mContext.getLynxUIOwner() : null;
     if (mDestroyed || owner == null) {
       return null;
     }
     Runnable prepared = null;
-    try {
-      if (canPreparePlatformRenderer(tagName)) {
-        prepared = owner.prepareViewForRenderer(sign, tagName,
-            initData != null ? initData.getProps() : null,
-            initData != null ? initData.getEventHandlers() : null,
-            initData != null ? initData.getGestures() : null);
+    if (prepareAsync) {
+      try {
+        if (canPreparePlatformRenderer(tagName)) {
+          prepared = owner.prepareViewForRenderer(sign, tagName,
+              initData != null ? initData.getProps() : null,
+              initData != null ? initData.getEventHandlers() : null,
+              initData != null ? initData.getGestures() : null);
+        }
+      } catch (Throwable error) {
+        LLog.e(TAG, "Adapted renderer construction failed: " + error);
       }
-    } catch (Throwable error) {
-      LLog.e(TAG, "Adapted renderer construction failed: " + error);
     }
     final Runnable complete = prepared;
     return () -> {
