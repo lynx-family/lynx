@@ -1761,6 +1761,26 @@ void TemplateAssembler::SetPaused(bool paused) {
                          << paused);
     paused_ = paused;
     ForEachEntry([paused](const auto& entry) { entry->SetPaused(paused); });
+
+    auto& manager = page_proxy()->element_manager();
+    if (auto* painting = manager->painting_context()->impl()) {
+      if (paused) {
+        auto options = lepus::Dictionary::Create();
+        options->SetValue("sendEvent", lepus::Value(false));
+        painting->StopExposure(pub::ValueImplLepus(std::move(options)));
+      } else {
+        painting->ResumeExposure();
+      }
+      // FLR posts exposure control tasks directly to the UI thread.
+      // Flush queued tasks here when layout-in-element skips the engine
+      // flush or VSync alignment defers it until the next layout.
+      const auto& config = manager->GetConfig();
+      if (!manager->IsFragmentLayerRenderModeOn() &&
+          (page_options_.IsLayoutInElementModeOn() ||
+           (config && config->GetEnableVsyncAlignedFlush()))) {
+        painting->FlushImmediately();
+      }
+    }
   }
   SetElementVsyncPaused(paused);
 }
