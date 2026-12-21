@@ -81,6 +81,31 @@ constexpr size_t kInitialTreeBorderIndex = 12;
 constexpr size_t kInitialTreeBoundsIndex = 16;
 constexpr size_t kInitialTreeStickyIndex = 20;
 constexpr size_t kInitialTreeMaxHeightIndex = 24;
+
+// Invoked at the original UI operation, for both normal creation and fallback.
+// Inputs belong to the caller; no PaintingContextAndroid lifetime is required.
+void CreatePaintingNodeSync(
+    const base::android::ScopedWeakGlobalJavaRef<jobject>& impl, int id,
+    const std::string& tag, const fml::RefPtr<PropBundle>& painting_data,
+    bool flatten, uint32_t node_index,
+    PropBundleAndroid::StyleBufferMode style_buffer_mode) {
+  JNIEnv* env = base::android::AttachCurrentThread();
+  base::android::ScopedLocalJavaRef<jobject> local_ref(impl);
+  if (local_ref.IsNull()) {
+    return;
+  }
+  auto* pda = static_cast<PropBundleAndroid*>(painting_data.get());
+  const auto tag_ref =
+      base::android::JNIConvertHelper::ConvertToJNIStringUTF(env, tag.c_str());
+  auto styles = pda->GetStyleMapBuffer(style_buffer_mode);
+  Java_PaintingContext_createPaintingNodeSync(
+      env, local_ref.Get(), id, tag_ref.Get(), pda->jni_object(), styles.Get(),
+      flatten, node_index);
+  if (base::android::HasJNIException()) {
+    base::ErrorStorage::GetInstance().AddCustomInfoToError(
+        {{"node_index", std::to_string(node_index)}});
+  }
+}
 }  // namespace
 
 PaintingContextAndroidRef::PaintingContextAndroidRef(JNIEnv* env, jobject impl)
@@ -515,35 +540,27 @@ void PaintingContextAndroid::CreatePaintingNode(
     return;
   }
 
-  // Sync create
   if (!create_node_async) {
-    Enqueue(
-        [impl = impl_, id, tag, painting_data, flatten, node_index]() mutable {
-          JNIEnv* env = base::android::AttachCurrentThread();
-          base::android::ScopedLocalJavaRef<jobject> local_ref(*impl);
-          if (local_ref.IsNull()) {
-            return;
-          }
-          PropBundleAndroid* pda =
-              static_cast<PropBundleAndroid*>(painting_data.get());
-          const auto tag_ref =
-              base::android::JNIConvertHelper::ConvertToJNIStringUTF(
-                  env, tag.c_str());
-          Java_PaintingContext_createPaintingNodeSync(
-              env, local_ref.Get(), id, tag_ref.Get(), pda->jni_object(),
-              pda->GetStyleMapBuffer().Get(), flatten, node_index);
-          if (lynx::base::android::HasJNIException()) {
-            base::ErrorStorage::GetInstance().AddCustomInfoToError(
-                {{"node_index", std::to_string(node_index)}});
-          }
-        });
+    auto create_sync = [impl = impl_, id, tag, painting_data, flatten,
+                        node_index] {
+      CreatePaintingNodeSync(*impl, id, tag, painting_data, flatten, node_index,
+                             PropBundleAndroid::StyleBufferMode::kCached);
+    };
+    Enqueue(std::move(create_sync));
     return;
   }
 
-  // Async Create
+  using CreateMode = decltype(create_view_scheduler_)::CreateMode;
+  // One capture set serves both preparation and synchronous fallback.
   auto task = create_view_scheduler_.Schedule(
-      [impl = impl_, id, tag, painting_data, flatten,
-       node_index]() -> base::android::ScopedGlobalJavaRef<jobject> {
+      [impl = impl_, id, tag, painting_data, flatten, node_index](
+          CreateMode mode) -> base::android::ScopedGlobalJavaRef<jobject> {
+        if (mode == CreateMode::kFallback) {
+          CreatePaintingNodeSync(*impl, id, tag, painting_data, flatten,
+                                 node_index,
+                                 PropBundleAndroid::StyleBufferMode::kLocal);
+          return {};
+        }
         base::android::ScopedLocalJavaRef<jobject> local_ref(*impl);
         if (local_ref.IsNull()) {
           return {};

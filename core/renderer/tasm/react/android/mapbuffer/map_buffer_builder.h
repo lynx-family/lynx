@@ -51,6 +51,7 @@ class MapBufferBuilder : public BaseByteBufferBuilder<MapBuffer> {
 
  protected:
   void beforeBuild() override;
+  void prepareBuckets(Bucket* buckets, size_t count) const override;
 
  private:
   uint16_t lastKey_{0};

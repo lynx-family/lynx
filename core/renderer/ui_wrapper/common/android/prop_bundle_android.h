@@ -82,8 +82,12 @@ class PropBundleAndroid : public PropBundle {
 
   void SetGestureDetector(const GestureDetector& detector) override;
 
-  // Acquire Styled `ReadableMapBuffer` if `enable_map_buffer_` enabled.
-  base::android::ScopedLocalJavaRef<jobject> GetStyleMapBuffer();
+  enum class StyleBufferMode { kCached, kLocal };
+
+  // Acquire styles if MapBuffer is enabled. kLocal bypasses the cache and may
+  // run concurrently with a kCached request on finalized input.
+  base::android::ScopedLocalJavaRef<jobject> GetStyleMapBuffer(
+      StyleBufferMode mode = StyleBufferMode::kCached);
 
   static void AssembleArray(
       base::android::JavaOnlyArray* array, const pub::Value& value,

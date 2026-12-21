@@ -92,7 +92,7 @@ import java.util.concurrent.FutureTask;
 @UiThread
 public class LynxUIOwner {
   private int mRootSign;
-  private boolean mDestroyed;
+  private volatile boolean mDestroyed;
   private UIBody mUIBody;
   private LynxContext mContext;
   // Record used components in LynxView.
@@ -657,10 +657,10 @@ public class LynxUIOwner {
   /** Prepares an adapted view; the returned runnable publishes it on main. */
   public Runnable prepareViewForRenderer(int sign, String tagName, ReadableMap initialProps,
       ReadableArray eventListeners, ReadableArray gestureDetectors) {
-    // Match legacy async creation: gestures and the whole property pass run during
-    // preparation. Shared-registry setter side effects retain legacy responsibility;
-    // the completion guards protect UIHolder publication, not those side effects.
-    reportCreateViewConfig(sign, tagName, true);
+    // Create shared elements on main so a discarded view cannot register with Hero.
+    if (initialProps != null && initialProps.hasKey(PropsConstants.SHARED_ELEMENT)) {
+      return null;
+    }
     final StylesDiffMap styles = initialProps != null ? new StylesDiffMap(initialProps) : null;
     UIParams params = new UIParams(sign, sign, false, tagName, styles,
         EventsListener.convertEventListeners(eventListeners),
@@ -682,6 +682,7 @@ public class LynxUIOwner {
       reportStatistic(tagName);
       updateComponentIdToUiIdMapIfNeeded(sign, tagName, styles);
       mUIHolder.put(sign, result);
+      reportCreateViewConfig(sign, tagName, true);
     };
   }
 
@@ -694,7 +695,19 @@ public class LynxUIOwner {
       final ReadableMap initialProps, final ReadableMapBuffer initialStyles,
       final ReadableArray eventListeners, final boolean isFlatten, int nodeIndex,
       final ReadableArray gestureDetectors) {
-    reportCreateViewConfig(sign, tagName, true);
+    if (mContext != null && mContext.isFallbackProcess()) {
+      return new Runnable() {
+        @Override
+        public void run() {
+          if (!canPublishPreparedRenderer()) {
+            return;
+          }
+          createView(sign, tagName, initialProps, initialStyles, eventListeners, isFlatten,
+              nodeIndex, gestureDetectors);
+          reportCreateViewConfig(sign, tagName, false);
+        }
+      };
+    }
     StylesDiffMap styles = null;
     if (initialProps != null) {
       styles = new StylesDiffMap(initialProps, initialStyles);
@@ -722,16 +735,26 @@ public class LynxUIOwner {
       return new Runnable() {
         @Override
         public void run() {
+          if (!canPublishPreparedRenderer()) {
+            return;
+          }
           String traceEvent = null;
           if (TraceEvent.isTracingStarted()) {
             traceEvent = TraceEventDef.UI_OWNER_CREATE_VIEW_ASYNC_RUNNABLE_AFTER + tagName;
             TraceEvent.beginSection(traceEvent);
           }
           ui[0] = afterConsumeInitialProps(ui[0], proxy, styleMap);
+          if (!canPublishPreparedRenderer()) {
+            if (TraceEvent.isTracingStarted()) {
+              TraceEvent.endSection(traceEvent);
+            }
+            return;
+          }
           // Report the usage of the component.
           reportStatistic(tagName);
           updateComponentIdToUiIdMapIfNeeded(sign, tagName, styleMap);
           mUIHolder.put(sign, ui[0]);
+          reportCreateViewConfig(sign, tagName, true);
           if (hasPositionChangeListener) {
             addPositionChangeListener(sign);
           }
@@ -748,20 +771,22 @@ public class LynxUIOwner {
       // need replace for original stacktrace,
       // because our handleException will drop the cause...
       exception.setStackTrace(e.getStackTrace());
-      UIThreadUtils.runOnUiThread(new Runnable() {
+      return new Runnable() {
         @Override
         public void run() {
-          mContext.handleException(exception);
-        }
-      });
-      Runnable runnable = new Runnable() {
-        @Override
-        public void run() {
+          if (!canPublishPreparedRenderer()) {
+            return;
+          }
+          UIThreadUtils.runOnUiThread(() -> {
+            if (canPublishPreparedRenderer()) {
+              mContext.handleException(exception);
+            }
+          });
           createView(sign, tagName, initialProps, initialStyles, eventListeners, isFlatten,
               nodeIndex, gestureDetectors);
+          reportCreateViewConfig(sign, tagName, false);
         }
       };
-      return runnable;
     }
   }
 

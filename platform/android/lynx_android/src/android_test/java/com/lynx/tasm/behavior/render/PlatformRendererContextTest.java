@@ -619,6 +619,19 @@ public class PlatformRendererContextTest {
   }
 
   @Test
+  public void testSynchronousFallbackSkipsBackgroundPreparationAndCreatesOnMain() {
+    LynxUIOwner owner = asyncOwner("view");
+    UIView ui = new UIView(TestingUtils.getLynxContext());
+    when(owner.getNode(1)).thenReturn(ui);
+    Runnable fallback = rendererContext.preparePlatformRenderer(1, "view", null, false);
+    assertNotNull(fallback);
+    verify(owner, never()).prepareViewForRenderer(anyInt(), anyString(), any(), any(), any());
+    InstrumentationRegistry.getInstrumentation().runOnMainSync(fallback);
+    verify(owner).createView(1, "view", null, null, null, false, 1, null);
+    assertSame(ui.getView(), rendererContext.mViewHolder.get(1));
+  }
+
+  @Test
   public void testInsertPlatformRenderer_AddAtEnd() {
     ViewGroup mockParentView = mock(ViewGroup.class);
     ViewGroup mockChildView = mock(ViewGroup.class);
