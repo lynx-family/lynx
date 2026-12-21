@@ -574,14 +574,16 @@ void ImageProducer::DecodeBackendTextureFrame(
           unref_queue->GetContext().get());
       if (new_frame_info.image) {
         new_frame_info.image->flushAndSubmit(unref_queue->GetContext().get());
+        // Transfer the GPU image before posting to UI. A plain FrameInfo
+        // capture could otherwise release the last reference on the UI thread,
+        // even if the callback creates another reference in a GPUObject.
+        auto gpu_object =
+            GPUObject(std::move(new_frame_info.image), unref_queue);
         callback_runner->PostTask(
-            [weak, next_frame, unref_queue, new_frame_info] {
-              // Create GPUObject with UnrefQueue before 'if' to
-              // make sure it can be destroyed in UI thread safely
-              auto gpu_object = GPUObject(new_frame_info.image, unref_queue);
+            [weak, next_frame, duration = new_frame_info.duration,
+             gpu_object = std::move(gpu_object)]() mutable {
               if (auto self = weak.lock()) {
-                next_frame->CacheFrame(new_frame_info.duration,
-                                       std::move(gpu_object));
+                next_frame->CacheFrame(duration, std::move(gpu_object));
                 self->OnFrameDecoded(next_frame, true, true);
               }
             });
@@ -760,17 +762,17 @@ void ImageProducer::RegisterUploadTask(
         new_frame_info.image->makeTextureImage(unref_queue->GetContext().get());
     if (new_frame_info.image) {
       new_frame_info.image->flushAndSubmit(unref_queue->GetContext().get());
-      callback_runner->PostTask(
-          [weak, next_frame, unref_queue, new_frame_info] {
-            // Create GPUObject with UnrefQueue before 'if' to
-            // make sure it can be destroyed in UI thread safely
-            auto gpu_object = GPUObject(new_frame_info.image, unref_queue);
-            if (auto self = weak.lock()) {
-              next_frame->CacheFrame(new_frame_info.duration,
-                                     std::move(gpu_object));
-              self->OnFrameUploaded(next_frame, true);
-            }
-          });
+      // As in DecodeBackendTextureFrame, do not let a plain GPU image
+      // reference escape to the UI callback, including callbacks never run.
+      auto gpu_object = GPUObject(std::move(new_frame_info.image), unref_queue);
+      callback_runner->PostTask([weak, next_frame,
+                                 duration = new_frame_info.duration,
+                                 gpu_object = std::move(gpu_object)]() mutable {
+        if (auto self = weak.lock()) {
+          next_frame->CacheFrame(duration, std::move(gpu_object));
+          self->OnFrameUploaded(next_frame, true);
+        }
+      });
     } else {
       callback_runner->PostTask([weak, next_frame] {
         if (auto self = weak.lock()) {
