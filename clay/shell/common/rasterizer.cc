@@ -383,6 +383,10 @@ RasterStatus Rasterizer::DrawToSurfaceUnsafe(
     }
   }
   if (frame == nullptr) {
+    // Retry the active tree on the next frame signal, even for static content.
+    if (surface_->HasPendingReleaseFence() && raster_frame_service_) {
+      raster_frame_service_->RequestRasterFrame();
+    }
     return RasterStatus::kFailed;
   }
   auto compositor_state =

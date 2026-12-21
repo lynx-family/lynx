@@ -103,7 +103,7 @@ bool NativePlatformView::PresentSurface(
   SharedImageSink* sink = reinterpret_cast<SharedImageSink*>(sink_ref_);
   auto [backing, buffer_age, status] =
       sink->TryAcquireBack({width, height}, gfx_handle);
-  if (!backing) {
+  if (!backing || !sink->CheckBackForCpuAccess(backing.get())) {
     return false;
   }
 
@@ -115,10 +115,6 @@ bool NativePlatformView::PresentSurface(
     backing->SetTransformation(mat);
   }
 
-  auto fence_sync = backing->GetFenceSync();
-  if (fence_sync) {
-    fence_sync->ClientWait();
-  }
   if (!sink->SwapBack(nullptr)) {
     FML_LOG(ERROR) << "Failed to swap back shared image sink";
     return false;
@@ -139,7 +135,7 @@ ClaySharedImageNativeHandle NativePlatformView::AcquireSurface(
   }
 
   auto [backing, buffer_age] = sink->AcquireBack({width, height});
-  if (!backing) {
+  if (!backing || !sink->CheckBackForCpuAccess(backing.get())) {
     return nullptr;
   }
   if (transform) {
@@ -147,10 +143,6 @@ ClaySharedImageNativeHandle NativePlatformView::AcquireSurface(
         skity::Matrix(transform->scaleX, transform->skewX, transform->transX,
                       transform->skewY, transform->scaleY, transform->transY,
                       transform->pers0, transform->pers1, transform->pers2));
-  }
-  auto fence_sync = backing->GetFenceSync();
-  if (fence_sync) {
-    fence_sync->ClientWait();
   }
   return reinterpret_cast<ClaySharedImageNativeHandle>(backing->GetGFXHandle());
 }

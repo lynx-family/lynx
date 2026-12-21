@@ -164,7 +164,7 @@ bool VulkanImageHardwareBufferRepresentation::ConsumeFenceInternal(
     }
     [[maybe_unused]] const int transferred_fd = sync_fd.release();
   } else if (exported != FenceSync::NativeExportResult::kSignaled &&
-             !fence_sync->ClientWait()) {
+             !fence_sync->WaitForAccess()) {
     return false;
   }
 
