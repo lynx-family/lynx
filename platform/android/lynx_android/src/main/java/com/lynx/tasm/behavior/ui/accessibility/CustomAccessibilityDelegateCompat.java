@@ -98,16 +98,14 @@ public class CustomAccessibilityDelegateCompat extends AccessibilityDelegateComp
               : null);
       info.setText(isImportant ? label : null);
       info.setClickable(isClickable);
+      // Android initializes each new node with system actions. Append only the current custom
+      // actions so clearing the list preserves system actions such as accessibility focus.
       ArrayList<String> customActions = mNodeHost.getAccessibilityActions();
       if (customActions != null) {
-        int index = 0;
-        for (String name : customActions) {
+        List<Integer> ids = getCustomActionIds();
+        for (int i = 0; i < customActions.size() && i < ids.size(); ++i) {
           info.addAction(new AccessibilityNodeInfoCompat.AccessibilityActionCompat(
-              genA11yCustomActionID(index++), name));
-        }
-      } else {
-        for (AccessibilityNodeInfoCompat.AccessibilityActionCompat action : info.getActionList()) {
-          info.removeAction(action);
+              ids.get(i), customActions.get(i)));
         }
       }
       if (isClickable) {
@@ -147,13 +145,13 @@ public class CustomAccessibilityDelegateCompat extends AccessibilityDelegateComp
   }
 
   /**
-   * Perform the accessibility action on the view. Here we only need to handle ACTION_CLICK and send
-   * focus event to FE when handling ACTION_ACCESSIBILITY_FOCUS.
+   * Lets Android handle the action first, then dispatches a click, notifies the host of
+   * accessibility focus, or forwards a custom action.
    *
-   * @param host the View hosting the delegate.
-   * @param action the action to perform.
-   * @param args optional action arguments.
-   * @return Whether the action was performed.
+   * @param host the View that hosts this accessibility delegate
+   * @param action the accessibility action ID
+   * @param args optional arguments for the action
+   * @return whether the action was handled
    */
   @Override
   public boolean performAccessibilityAction(View host, int action, Bundle args) {
@@ -168,14 +166,13 @@ public class CustomAccessibilityDelegateCompat extends AccessibilityDelegateComp
     } else {
       ArrayList<String> actions = mNodeHost.getAccessibilityActions();
       if (actions != null) {
-        int index = 0;
-        for (String name : actions) {
-          if (action == genA11yCustomActionID(index++)) {
-            LynxDetailEvent event = new LynxDetailEvent(mNodeHost.getSign(), "accessibilityaction");
-            event.addDetail("name", name);
-            mNodeHost.getLynxContext().getEventEmitter().sendCustomEvent(event);
-            break;
-          }
+        int index = getCustomActionIds().indexOf(action);
+        if (index >= 0 && index < actions.size()) {
+          LynxDetailEvent event = new LynxDetailEvent(mNodeHost.getSign(), "accessibilityaction");
+          event.addDetail("name", actions.get(index));
+          mNodeHost.getLynxContext().getEventEmitter().sendCustomEvent(event);
+          // Renderer reports the custom action as handled. LynxUI keeps Android's result.
+          res = res || mNodeHost instanceof RendererAccessibilityNode;
         }
       }
     }
@@ -185,7 +182,9 @@ public class CustomAccessibilityDelegateCompat extends AccessibilityDelegateComp
     return res;
   }
 
-  private int genA11yCustomActionID(int index) {
+  // Registration and dispatch map action labels to reserved IDs by index.
+  // Ignore actions beyond the last reserved ID.
+  private static List<Integer> getCustomActionIds() {
     if (idList == null) {
       idList = new ArrayList<>(Arrays.asList(R.id.custom_reserved_a11y_action_0_id,
           R.id.custom_reserved_a11y_action_1_id, R.id.custom_reserved_a11y_action_2_id,
@@ -204,7 +203,7 @@ public class CustomAccessibilityDelegateCompat extends AccessibilityDelegateComp
           R.id.custom_reserved_a11y_action_27_id, R.id.custom_reserved_a11y_action_28_id,
           R.id.custom_reserved_a11y_action_29_id));
     }
-    return idList.get(index);
+    return idList;
   }
 
   /**
@@ -330,7 +329,7 @@ public class CustomAccessibilityDelegateCompat extends AccessibilityDelegateComp
     return false;
   }
 
-  private boolean isClickableHost() {
+  boolean isClickableHost() {
     Map<String, EventsListener> events = mNodeHost != null ? mNodeHost.getEvents() : null;
     return events != null && (events.containsKey(EVENT_CLICK) || events.containsKey(EVENT_TAP));
   }

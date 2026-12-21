@@ -126,8 +126,8 @@ public class LynxAccessibilityWrapper implements LynxAccessibilityStateHelper.On
           Service.ACCESSIBILITY_SERVICE);
     }
     if (mIsLazyInit) {
-      // Note: if embedded mode is on, we only construct a11y state helper to monitor system a11y
-      // state.
+      // With LayoutInElement, FLR, or global lazy initialization, start monitoring system
+      // accessibility before creating the helper or delegate.
       mStateHelper = new LynxAccessibilityStateHelper(mAccessibilityManager, this);
     } else {
       LLog.i(TAG, "Construct LynxAccessibilityNodeProvider and set default delegate.");
@@ -135,26 +135,27 @@ public class LynxAccessibilityWrapper implements LynxAccessibilityStateHelper.On
     }
   }
 
-  /** Unified page config parsing logic, and set switches to mProvider or mDelegate. */
+  /** Selects View-based or virtual node accessibility based on page settings and system state. */
   public void onPageConfigDecoded(final PageConfig config) {
     if (config == null) {
       return;
     }
-    // The cloud tag plug-in relies on new accessibility impl which has some stability problems in
-    // the lower app version. So we can provide a new switch to replace the old switch. However, the
-    // old switch cannot be directly replaced, because many scenes do not have access to this
-    // plug-in, so the old switch also needs to work.
-    mConfigEnableA11y = config.getEnableA11y();
-    // A page-level View-based accessibility configuration takes precedence over the host-level
-    // platform observability switch and the page-level delegate configuration.
+    UIBody body = getUIBody();
+    LynxContext context = body != null ? body.getLynxContext() : null;
+    // With FLR, use View-based accessibility when both system accessibility and touch exploration
+    // are enabled, even if enableA11y is off. This lets the renderer expose accessibility
+    // information through its host View.
+    mConfigEnableA11y = config.getEnableA11y()
+        || (context != null && context.isFragmentLayerRenderOn()
+            && isSystemAccessibilityEnabled(context));
+    // View-based accessibility takes precedence over the page's virtual node delegate setting
+    // and the host's platform observability flag.
     mConfigEnableNewAccessibility = !mConfigEnableA11y
         && (config.getEnableNewAccessibility() || LynxEnv.inst().isPlatformObservabilityEnabled());
     mConfigEnableAccessibilityElement = config.getEnableAccessibilityElement();
     mConfigEnableOverlap = config.getEnableOverlapForAccessibilityElement();
     mConfigEnableA11yIDMutationObserver = config.getEnableA11yIDMutationObserver();
     if (mIsLazyInit) {
-      // If embedded mode is on, we only create a11y delegate if system accessibility is enabled and
-      // touch exploration is enabled.
       createAccessibilityDelegateForLynxViewIfNeeded();
     } else {
       if (enableNodeProvider()) {
@@ -171,8 +172,8 @@ public class LynxAccessibilityWrapper implements LynxAccessibilityStateHelper.On
         if (mMutationHelper == null) {
           mMutationHelper = new LynxAccessibilityMutationHelper();
         }
-        // Note: Here not use enableDelegate() or enableHelper() because mDelegate or mHelper is not
-        // constructed and these methods always return false.
+        // Read the flags directly during initialization. Both enableHelper() and enableDelegate()
+        // require their respective instances to exist.
         if (mConfigEnableA11y) {
           initHelperIfNeeded(uiBody, uiBody.getBodyView());
         } else if (mConfigEnableNewAccessibility) {
@@ -183,11 +184,8 @@ public class LynxAccessibilityWrapper implements LynxAccessibilityStateHelper.On
   }
 
   private void createAccessibilityDelegateForLynxViewIfNeeded() {
-    // Platform observability only bypasses the system accessibility gate for the delegate-based
-    // virtual-node implementation. A page that explicitly selects the View-based implementation
-    // keeps its existing lifecycle controlled by system accessibility state. This bypass only
-    // controls delegate initialization; individual accessibility interactions may still check the
-    // system accessibility state.
+    // Platform observability bypasses the system accessibility check only when initializing
+    // the virtual node delegate. Individual interactions may still check the system state.
     if (!isSystemAccessibilityEnable()
         && !(mConfigEnableNewAccessibility && LynxEnv.inst().isPlatformObservabilityEnabled())) {
       return;
@@ -273,13 +271,18 @@ public class LynxAccessibilityWrapper implements LynxAccessibilityStateHelper.On
    */
   void onAccessibilityFocused(final int virtualID, final LynxBaseUI ui) {
     if (ui != null && ui.getLynxContext() != null) {
-      JavaOnlyMap data = new JavaOnlyMap();
-      data.put("element-id", ui.getSign());
-      data.put("a11y-id", ui.getAccessibilityId());
-      JavaOnlyArray params = new JavaOnlyArray();
-      params.pushMap(data);
-      ui.getLynxContext().sendGlobalEvent("activeElement", params);
+      sendActiveElement(ui.getLynxContext(), ui.getSign(), ui.getAccessibilityId());
     }
+  }
+
+  /** LynxUI and Renderer send the focused node's sign and a11y-id in the activeElement event. */
+  static void sendActiveElement(LynxContext context, int sign, String accessibilityId) {
+    JavaOnlyMap data = new JavaOnlyMap();
+    data.put("element-id", sign);
+    data.put("a11y-id", accessibilityId);
+    JavaOnlyArray params = new JavaOnlyArray();
+    params.pushMap(data);
+    context.sendGlobalEvent("activeElement", params);
   }
 
   /**

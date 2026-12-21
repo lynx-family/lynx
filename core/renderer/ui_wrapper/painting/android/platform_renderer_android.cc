@@ -8,6 +8,7 @@
 #include <string>
 #include <utility>
 
+#include "base/include/string/string_utils.h"
 #include "core/renderer/ui_wrapper/common/android/platform_extra_bundle_android.h"
 #include "core/renderer/ui_wrapper/common/android/prop_bundle_android.h"
 #include "core/renderer/ui_wrapper/common/native_prop_bundle.h"
@@ -44,7 +45,8 @@ PlatformRendererAndroid::PlatformRendererAndroid(
     PlatformRendererContext::PreparationScheduler::TaskRef preparation)
     : PlatformRendererImpl(id, type, tag_name),
       context_(context),
-      preparation_(std::move(preparation)) {
+      preparation_(std::move(preparation)),
+      accessibility_enabled_(init_config.accessibility_enabled) {
   SetDirectChildOfCompatibleComponent(
       init_config.is_direct_child_of_compatible_component);
   SetFragmentParentId(init_config.fragment_parent_id);
@@ -237,20 +239,52 @@ void PlatformRendererAndroid::OnUpdateAttributes(
   NativePropBundle* native_bundle =
       static_cast<NativePropBundle*>(attributes.get());
 
-  NativePropBundle native_interaction_attributes;
+  // For standard platform renderers, the accessibility delegate checks for
+  // tap or click handlers to determine whether the node is clickable.
+  const bool forward_accessibility =
+      !is_platform_extended_renderer_ && accessibility_enabled_;
+  auto platform_attributes =
+      forward_accessibility ? NativePropBundle({}, native_bundle->GetEvents())
+                            : NativePropBundle();
+
   if (!is_platform_extended_renderer_) {
     static const std::string kNativeInteractionEnabled =
         "native-interaction-enabled";
     const auto& props = native_bundle->GetProps();
     auto it = props.find(kNativeInteractionEnabled);
-    if (it == props.end()) {
+    if (it != props.end()) {
+      platform_attributes.SetProps(it->first.c_str(),
+                                   pub::ValueImplLepus(it->second));
+    }
+
+    if (forward_accessibility) {
+      static const std::string kA11yPrefix = "accessibility-";
+      static const std::string kA11yId = "a11y-id";
+      static const std::string kAndroidAccessibilityKeepFocused =
+          "android-accessibility-keep-focused";
+      static const std::string kAndroidConsumeHoverEvent =
+          "android-consume-hover-event";
+
+      // Forward node IDs, focus retention, and hover settings explicitly
+      // because their keys lack the "accessibility-" prefix.
+      const auto is_accessibility_attribute = [](const std::string& key) {
+        return base::BeginsWith(key, kA11yPrefix) || key == kA11yId ||
+               key == kElementIdSelector ||
+               key == kAndroidAccessibilityKeepFocused ||
+               key == kAndroidConsumeHoverEvent;
+      };
+      for (const auto& [key, value] : props) {
+        if (is_accessibility_attribute(key)) {
+          platform_attributes.SetProps(key.c_str(), pub::ValueImplLepus(value));
+        }
+      }
+    }
+
+    if (platform_attributes.GetProps().empty() &&
+        !platform_attributes.GetEvents().has_value()) {
       return;
     }
-    // Ordinary hosts only need this property. Keep unrelated attributes and
-    // event handlers out of the JNI bundle, including during initialization.
-    native_interaction_attributes.SetProps(it->first.c_str(),
-                                           pub::ValueImplLepus(it->second));
-    native_bundle = &native_interaction_attributes;
+    native_bundle = &platform_attributes;
   }
 
   // Create PropBundleAndroid from NativePropBundle

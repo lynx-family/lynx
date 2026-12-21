@@ -60,6 +60,13 @@ public class ContainerRenderer extends ViewGroup implements IRendererHost {
   }
 
   @Override
+  public boolean onHoverEvent(MotionEvent event) {
+    // Apply android-consume-hover-event only if Android did not handle the hover event.
+    return super.onHoverEvent(event)
+        || (mRenderer != null && mRenderer.consumesAccessibilityHoverEvent());
+  }
+
+  @Override
   public void applyRendererHostFilter(int type, float amount) {
     if (mRendererHostFilterType == FILTER_TYPE_BLUR && type != FILTER_TYPE_BLUR) {
       BlurUtils.removeEffect(this);
