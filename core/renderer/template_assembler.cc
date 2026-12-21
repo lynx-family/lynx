@@ -226,8 +226,17 @@ TemplateAssembler::TemplateAssembler(
           ? page_proxy_.element_manager().get()
           : layout_scheduler);
 
-  page_proxy_.element_manager()->SetLayoutTick(
-      [this](auto& options) { RequestLayout(options); });
+  page_proxy_.element_manager()->SetLayoutTick([this](auto& options) {
+    // A viewport can resume the initial layout after the load scope has ended.
+    if (options->need_timestamps &&
+        page_proxy_.element_manager()->IsDeferredFirstLayout(
+            options->pipeline_id)) {
+      TimingCollector::Scope<Delegate> scope(&delegate_, options);
+      RequestLayout(options);
+      return;
+    }
+    RequestLayout(options);
+  });
 
   pipeline_context_manager_->SetOnCreateHook(
       [this]() { EnsureOnLayoutReadyHooksFinish(); });
@@ -3790,7 +3799,8 @@ void TemplateAssembler::RequestLayout(
         ->MarkUIOperationQueueFlushForRecreateEngine(false);
   }
 
-  if (pipeline_options->need_timestamps && !page_options_.IsEmbeddedModeOn()) {
+  if (pipeline_options->need_timestamps &&
+      !page_options_.IsEmbeddedBaseModeOn()) {
     page_proxy()
         ->element_manager()
         ->painting_context()

@@ -260,7 +260,7 @@ void LynxTemplateRenderer::Reset(bool wait_for_runtime_detach) {
       std::make_shared<shell::EventTrackerProxyImpl>(),
       settings_.resource_loader, shell_->GetRunners()->GetUITaskRunner(),
       shell_->GetRunners()->GetLayoutTaskRunner(), shell_->GetInstanceId(),
-      shell_->GetPageOptions().IsEmbeddedModeOn());
+      shell_->GetPageOptions().IsLayoutInElementModeOn());
 }
 
 void LynxTemplateRenderer::LoadTemplate(

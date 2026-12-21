@@ -1616,7 +1616,7 @@ public abstract class LynxContext extends LynxBaseContext implements ExceptionHa
       LynxFrameRecorder.inst().clearFrameCallback(mInstanceId);
     }
     this.mInstanceId = instanceId;
-    if (!isEmbeddedModeOn()) {
+    if (!isLayoutInElementModeOn()) {
       syncFrameRecorderCallback();
     }
   }

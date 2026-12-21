@@ -698,7 +698,10 @@ void ElementManager::RequestLayout(
     const bool is_first_layout = pending_first_layout_ ||
                                  options->is_first_screen ||
                                  options->is_reuse_engine;
-    pending_first_layout_ = false;
+    if (pending_first_layout_) {
+      pending_first_layout_ = false;
+      pending_first_layout_pipeline_id_.clear();
+    }
 
     layout_data = {.layout_triggered = true,
                    .pipeline_version = options->version,
@@ -706,6 +709,10 @@ void ElementManager::RequestLayout(
   } else {
     pending_first_layout_ |=
         options->is_first_screen || options->is_reuse_engine;
+    if (options->is_first_screen && options->need_timestamps &&
+        !page_options_.IsEmbeddedBaseModeOn()) {
+      pending_first_layout_pipeline_id_ = options->pipeline_id;
+    }
 
     // When unified pipeline is disabled, force Flush as a fallback.
     // Layout will trigger flush; this only compensates when layout is not
@@ -1174,7 +1181,12 @@ void ElementManager::OnUpdateViewport(float width, int width_mode, float height,
   // viewport, and SetViewportSizeToRootNode() returns false.
   if (SetViewportSizeToRootNode()) {
     if (need_layout) {
-      TickLayout(std::make_shared<PipelineOptions>());
+      auto options = std::make_shared<PipelineOptions>();
+      if (!pending_first_layout_pipeline_id_.empty()) {
+        options->pipeline_id = pending_first_layout_pipeline_id_;
+        options->need_timestamps = true;
+      }
+      TickLayout(options);
     } else {
       need_layout_ = true;
     }
@@ -1965,7 +1977,7 @@ void ElementManager::OnPatchFinishForFiber(
     std::shared_ptr<PipelineOptions> &options,
     base::MoveOnlyClosure<void, bool> patch_finish_callback, Element *element) {
   TRACE_EVENT(LYNX_TRACE_CATEGORY, ELEMENT_MANAGER_ON_PATCH_FINISH_FOR_FIBER);
-  if (options->need_timestamps && !page_options_.IsEmbeddedModeOn()) {
+  if (options->need_timestamps && !page_options_.IsEmbeddedBaseModeOn()) {
     painting_context()->MarkUIOperationQueueFlushTiming(
         tasm::timing::kPaintingUiOperationExecuteStart, options->pipeline_id);
     // In RadonDiff-Fiber arch, we have marked resolve start at RadonPage
