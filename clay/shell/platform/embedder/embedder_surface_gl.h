@@ -45,6 +45,11 @@ class EmbedderSurfaceGL final : public EmbedderSurface,
   std::unique_ptr<GLContextResult> MakeCurrent() override;
 
 #ifdef ENABLE_SKITY
+  void ReleaseMainGrContext() override {
+    main_context_.reset();
+    GLContextClearCurrent();
+  }
+
   // |OutputSurface|
   std::optional<SkityPrecompileConfig> GetSkityPrecompileConfig()
       const override;
