@@ -4,11 +4,13 @@
 
 #ifndef CORE_RENDERER_EVENTS_EVENTS_H_
 #define CORE_RENDERER_EVENTS_EVENTS_H_
+#include <memory>
 #include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
+#include "base/include/fml/memory/weak_ptr.h"
 #include "base/include/value/base_value.h"
 #include "core/event/event_listener.h"
 #include "core/value_wrapper/value_impl_lepus.h"
@@ -114,10 +116,37 @@ class EventHandler {
                      lepus::Value(), lepus::Value(), piper_event_vec, nullptr) {
   }
 
-  EventHandler(const EventHandler& other) = default;
+  EventHandler(const EventHandler& other)
+      : EventHandler(other.is_js_event_, other.type_, other.name_,
+                     other.function_, other.lepus_script_,
+                     other.lepus_function_, other.lepus_object_,
+                     other.piper_event_vec_, other.ctx_) {}
   virtual ~EventHandler() {}
 
-  EventHandler& operator=(const EventHandler& other) = default;
+  EventHandler& operator=(const EventHandler& other) {
+    if (this == &other) {
+      return *this;
+    }
+    weak_ptr_factory_.reset();
+    is_js_event_ = other.is_js_event_;
+    type_ = other.type_;
+    name_ = other.name_;
+    function_ = other.function_;
+    lepus_script_ = other.lepus_script_;
+    lepus_function_ = other.lepus_function_;
+    lepus_object_ = other.lepus_object_;
+    piper_event_vec_ = other.piper_event_vec_;
+    ctx_ = other.ctx_;
+    return *this;
+  }
+
+  fml::WeakPtr<EventHandler> GetWeakPtr() {
+    if (!weak_ptr_factory_) {
+      weak_ptr_factory_ =
+          std::make_unique<fml::WeakPtrFactory<EventHandler>>(this);
+    }
+    return weak_ptr_factory_->GetWeakPtr();
+  }
 
   bool is_js_event() const { return is_js_event_; }
   bool is_piper_event() const { return piper_event_vec_.has_value(); }
@@ -185,6 +214,8 @@ class EventHandler {
 
   // lepus context
   runtime::MTSRuntime* ctx_;
+
+  std::unique_ptr<fml::WeakPtrFactory<EventHandler>> weak_ptr_factory_;
 };
 
 }  // namespace tasm

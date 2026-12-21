@@ -93,10 +93,31 @@ static event::TouchEventTargetPoints ParseCurrentTargetPoints(
   return points;
 }
 
-static bool AppendFiberEventListeners(
-    Element *target, Element *current_target, const std::string &event_name,
-    bool capture, EventOpsVector &event_ops,
-    std::vector<std::shared_ptr<event::EventListener>> &event_listeners) {
+static Element *GetAttachedElement(const fml::WeakPtr<Element> &element) {
+  auto *node = element.get();
+  return node && !node->IsDetached() ? node : nullptr;
+}
+
+TouchEventHandler::QueuedEventOperation::QueuedEventOperation(
+    const EventOperation &operation,
+    std::shared_ptr<event::EventListener> listener)
+    : target(operation.target_->WeakFromThis()),
+      current_target(operation.current_target_->WeakFromThis()),
+      handler(operation.handler_ ? operation.handler_->GetWeakPtr()
+                                 : fml::WeakPtr<EventHandler>()),
+      listener(std::move(listener)),
+      phase(operation.GetEventPhase()),
+      global_event(operation.global_event_) {}
+
+bool TouchEventHandler::QueuedEventOperation::HasLiveCallback() const {
+  return global_event || handler || (listener && !listener->removed());
+}
+
+bool TouchEventHandler::AppendFiberEventListeners(Element *target,
+                                                  Element *current_target,
+                                                  const std::string &event_name,
+                                                  bool capture,
+                                                  QueuedEventOps &event_ops) {
   auto *listeners = current_target->GetEventListenerMap()->Find(event_name);
   if (!listeners) {
     return false;
@@ -123,8 +144,8 @@ static bool AppendFiberEventListeners(
     if (options.IsGlobal() || options.IsCapture() != capture) {
       continue;
     }
-    event_listeners.push_back(listener);
-    event_ops.emplace_back(listener.get(), target, current_target);
+    event_ops.emplace_back(
+        EventOperation(listener.get(), target, current_target), listener);
     is_catch |= options.IsCatch();
   }
   return is_catch;
@@ -1822,21 +1843,23 @@ void TouchEventHandler::StartEventGenerate(TemplateAssembler *tasm,
         .event_timestamp = event_timestamp,
         .event_id = event_id};
 
+    auto queue_response_chain = [&](int32_t sign) {
+      const auto event_chain = GenerateResponseChain(
+          tasm ? tasm->page_proxy() : nullptr, sign, event_context.option);
+      QueuedResponseChain queued_chain;
+      queued_chain.reserve(event_chain.size());
+      for (auto *element : event_chain) {
+        queued_chain.emplace_back(element->WeakFromThis());
+      }
+      event_context.event_chain_map.insert_or_assign(sign,
+                                                     std::move(queued_chain));
+    };
     if (is_multi_finger) {
       for (auto &event : *event_info->params.Table()) {
-        int target_sign = std::stoi(event.first.str());
-        const auto &event_chain =
-            GenerateResponseChain(tasm ? tasm->page_proxy() : nullptr,
-                                  target_sign, event_context.option);
-        event_context.event_chain_map.insert_or_assign(target_sign,
-                                                       std::move(event_chain));
+        queue_response_chain(std::stoi(event.first.str()));
       }
     } else {
-      const auto &event_chain =
-          GenerateResponseChain(tasm ? tasm->page_proxy() : nullptr,
-                                target_sign, event_context.option);
-      event_context.event_chain_map.insert_or_assign(target_sign,
-                                                     std::move(event_chain));
+      queue_response_chain(target_sign);
     }
     event_queue_.insert_or_assign(event_id, std::move(event_context));
   }
@@ -1858,7 +1881,7 @@ void TouchEventHandler::HandleGlobalBindAndTriggerEvent(TemplateAssembler *tasm,
     const std::string &event_name = event_context.event_name;
     const EventOption &event_option = event_context.option;
     int64_t target_sign = pair.first;
-    const ResponseChainVector &event_chain = pair.second;
+    const auto &event_chain = pair.second;
     LOGI("TouchEventHandler::HandleGlobalBindAndTriggerEvent "
          << tasm << " " << event_id << " " << event_name << " " << target_sign
          << " " << event_chain.size())
@@ -1866,10 +1889,15 @@ void TouchEventHandler::HandleGlobalBindAndTriggerEvent(TemplateAssembler *tasm,
       continue;
     }
 
+    auto *target = GetAttachedElement(event_chain.front());
+    if (!target) {
+      continue;
+    }
+
     EventOpsVector event_ops;
-    Element *target = *event_chain.begin();
     if (!event_option.lepus_event_) {
-      for (const auto &current_target : event_chain) {
+      for (const auto &node : event_chain) {
+        auto *current_target = GetAttachedElement(node);
         if (current_target && current_target->EnableTriggerGlobalEvent()) {
           event_ops.emplace_back(nullptr, target, current_target, true);
         }
@@ -1880,6 +1908,9 @@ void TouchEventHandler::HandleGlobalBindAndTriggerEvent(TemplateAssembler *tasm,
     if (manager->GetGlobalBindElementIds(event_name).size() > 0) {
       for (const auto &id : manager->GetGlobalBindElementIds(event_name)) {
         Element *cur_target = node_manager_->Get(id);
+        if (!cur_target || cur_target->IsDetached()) {
+          continue;
+        }
         const auto &set = cur_target->GlobalBindTarget();
         if (!set.has_value() || set->empty()) {
           // if set is empty, means the target is all other elements
@@ -1888,10 +1919,12 @@ void TouchEventHandler::HandleGlobalBindAndTriggerEvent(TemplateAssembler *tasm,
                   event_name, cur_target, target)));
         } else {
           if (event_option.bubbles_) {
-            for (const auto &target : event_chain) {
-              event_ops.append(
-                  std::move(TouchEventHandler::get_global_bind_operations_f_(
-                      event_name, cur_target, target, *set)));
+            for (const auto &node : event_chain) {
+              if (auto *path_target = GetAttachedElement(node)) {
+                event_ops.append(
+                    TouchEventHandler::get_global_bind_operations_f_(
+                        event_name, cur_target, path_target, *set));
+              }
             }
           } else {
             event_ops.append(
@@ -1901,7 +1934,11 @@ void TouchEventHandler::HandleGlobalBindAndTriggerEvent(TemplateAssembler *tasm,
         }
       }
     }
-    event_context.event_ops_map.insert_or_assign(target_sign, event_ops);
+    auto &queued_ops = event_context.event_ops_map[target_sign];
+    queued_ops.reserve(event_ops.size());
+    for (const auto &operation : event_ops) {
+      queued_ops.emplace_back(operation);
+    }
   }
 
   StartEventFire(tasm, false, event_id, false);
@@ -1922,7 +1959,7 @@ void TouchEventHandler::StartEventCapture(TemplateAssembler *tasm,
   base::InlineVector<std::pair<int64_t, bool>, 2> target_catch_vec;
   for (const auto &pair : event_context.event_chain_map) {
     int64_t target_sign = pair.first;
-    const ResponseChainVector &event_chain = pair.second;
+    const auto &event_chain = pair.second;
     LOGI("TouchEventHandler::StartEventCapture "
          << tasm << " " << event_id << " " << event_name << " " << target_sign
          << " " << event_chain.size())
@@ -1930,23 +1967,26 @@ void TouchEventHandler::StartEventCapture(TemplateAssembler *tasm,
       continue;
     }
 
-    EventOpsVector event_ops;
-    Element *target = *event_chain.begin();
+    auto *target = GetAttachedElement(event_chain.front());
+    if (!target) {
+      target_catch_vec.emplace_back(target_sign, false);
+      continue;
+    }
+
+    auto &event_ops = event_context.event_ops_map[target_sign];
     bool capture = false;
     if (event_option.capture_phase_) {
-      Element *cur_target = nullptr;
       for (auto iter = event_chain.rbegin(); iter != event_chain.rend();
            ++iter) {
-        cur_target = *iter;
-        if (cur_target == nullptr) {
-          break;
+        auto *cur_target = GetAttachedElement(*iter);
+        if (!cur_target) {
+          continue;
         }
 
         auto handlers =
             TouchEventHandler::get_handlers_f_(cur_target, event_name, false);
-        bool need_break =
-            AppendFiberEventListeners(target, cur_target, event_name, true,
-                                      event_ops, event_context.event_listeners);
+        bool need_break = AppendFiberEventListeners(
+            target, cur_target, event_name, true, event_ops);
         capture |= need_break;
         for (auto handler : handlers) {
           // Need to copy rather than ref because the handler may be a null
@@ -1955,12 +1995,14 @@ void TouchEventHandler::StartEventCapture(TemplateAssembler *tasm,
             continue;
           }
           if (handler->IsCaptureCatchEvent()) {
-            event_ops.emplace_back(handler, target, cur_target, false);
+            event_ops.emplace_back(
+                EventOperation(handler, target, cur_target, false));
             capture = true;
             // Set need_break to true to exit the outer loop
             need_break = true;
           } else if (handler->IsCaptureBindEvent()) {
-            event_ops.emplace_back(handler, target, cur_target, false);
+            event_ops.emplace_back(
+                EventOperation(handler, target, cur_target, false));
           }
         }
         if (need_break) {
@@ -1968,12 +2010,6 @@ void TouchEventHandler::StartEventCapture(TemplateAssembler *tasm,
           break;
         }
       }
-    }
-    if (auto it = event_context.event_ops_map.find(target_sign);
-        it != event_context.event_ops_map.end()) {
-      (it->second).append(event_ops);
-    } else {
-      event_context.event_ops_map[target_sign] = event_ops;
     }
     target_catch_vec.push_back(std::make_pair(target_sign, capture));
   }
@@ -1998,7 +2034,7 @@ void TouchEventHandler::StartEventBubble(TemplateAssembler *tasm,
   base::InlineVector<std::pair<int64_t, bool>, 2> target_catch_vec;
   for (const auto &pair : event_context.event_chain_map) {
     int64_t target_sign = pair.first;
-    const ResponseChainVector &event_chain = pair.second;
+    const auto &event_chain = pair.second;
     LOGI("TouchEventHandler::StartEventBubble "
          << tasm << " " << event_id << " " << event_name << " " << target_sign
          << " " << event_chain.size())
@@ -2006,20 +2042,25 @@ void TouchEventHandler::StartEventBubble(TemplateAssembler *tasm,
       continue;
     }
 
-    EventOpsVector event_ops;
-    Element *target = *event_chain.begin();
+    auto *target = GetAttachedElement(event_chain.front());
+    if (!target) {
+      target_catch_vec.emplace_back(target_sign, false);
+      continue;
+    }
+
+    auto &event_ops = event_context.event_ops_map[target_sign];
     bool bubble = false;
     if (event_option.bubbles_) {
-      for (auto *cur_target : event_chain) {
-        if (cur_target == nullptr) {
-          break;
+      for (const auto &node : event_chain) {
+        auto *cur_target = GetAttachedElement(node);
+        if (!cur_target) {
+          continue;
         }
 
         auto handlers =
             TouchEventHandler::get_handlers_f_(cur_target, event_name, false);
-        bool need_break =
-            AppendFiberEventListeners(target, cur_target, event_name, false,
-                                      event_ops, event_context.event_listeners);
+        bool need_break = AppendFiberEventListeners(
+            target, cur_target, event_name, false, event_ops);
         bubble |= need_break;
         for (auto handler : handlers) {
           // Need to copy rather than ref because the handler may be a null
@@ -2028,12 +2069,14 @@ void TouchEventHandler::StartEventBubble(TemplateAssembler *tasm,
             continue;
           }
           if (handler->IsCatchEvent()) {
-            event_ops.emplace_back(handler, target, cur_target, false);
+            event_ops.emplace_back(
+                EventOperation(handler, target, cur_target, false));
             bubble = true;
             // Set need_break to true to exit the outer loop
             need_break = true;
           } else if (handler->IsBindEvent()) {
-            event_ops.emplace_back(handler, target, cur_target, false);
+            event_ops.emplace_back(
+                EventOperation(handler, target, cur_target, false));
             if (!event_option.bubbles_) {
               // Set need_break to true to exit the outer loop
               need_break = true;
@@ -2045,12 +2088,6 @@ void TouchEventHandler::StartEventBubble(TemplateAssembler *tasm,
           break;
         }
       }
-    }
-    if (auto it = event_context.event_ops_map.find(target_sign);
-        it != event_context.event_ops_map.end()) {
-      (it->second).append(event_ops);
-    } else {
-      event_context.event_ops_map[target_sign] = event_ops;
     }
     target_catch_vec.push_back(std::make_pair(target_sign, bubble));
   }
@@ -2071,14 +2108,17 @@ void TouchEventHandler::StartEventFire(TemplateAssembler *tasm, bool is_stop,
     return;
   }
 
-  EventContext &event_context = item->second;
+  auto completed_event = is_propagation ? event_queue_.extract(item)
+                                        : decltype(event_queue_)::node_type();
+  EventContext &event_context =
+      is_propagation ? completed_event.mapped() : item->second;
   const std::string &event_name = event_context.event_name;
   if (!is_stop) {
     for (const auto &pair : event_context.event_ops_map) {
       int64_t target_sign = pair.first;
-      const EventOpsVector &event_ops = pair.second;
+      const auto &event_ops = pair.second;
       bool stop_immediate_propagation = false;
-      const EventOperation *stop_propagation_op = nullptr;
+      const QueuedEventOperation *stop_propagation_op = nullptr;
       fml::RefPtr<event::TouchEvent> listener_event;
       LOGI("TouchEventHandler::StartEventFire "
            << tasm << " " << event_id << " " << event_name << " " << target_sign
@@ -2089,7 +2129,8 @@ void TouchEventHandler::StartEventFire(TemplateAssembler *tasm, bool is_stop,
       }
       if (event_name == EVENT_LONG_PRESS &&
           std::any_of(event_ops.begin(), event_ops.end(), [](const auto &op) {
-            return !op.listener_ || !op.listener_->removed();
+            return op.HasLiveCallback() && GetAttachedElement(op.target) &&
+                   GetAttachedElement(op.current_target);
           })) {
         long_press_consumed_ = true;
       }
@@ -2098,49 +2139,51 @@ void TouchEventHandler::StartEventFire(TemplateAssembler *tasm, bool is_stop,
       }
 
       for (const auto &op : event_ops) {
-        if (op.listener_ && op.listener_->removed()) {
+        auto *target = GetAttachedElement(op.target);
+        auto *current_target = GetAttachedElement(op.current_target);
+        if (!target || !current_target || !op.HasLiveCallback()) {
           continue;
         }
-        bool is_js_event = true;
-        // js global event handler is nullptr
-        if (op.handler_) {
-          is_js_event = op.handler_->is_js_event();
-        }
+        fml::RefPtr<Element> target_ref(target);
+        fml::RefPtr<Element> current_target_ref(current_target);
+        auto *handler = op.handler.get();
+        bool is_js_event = !handler || handler->is_js_event();
         const lepus_value &params = event_context.get_event_params(
-            op.target_, op.current_target_, is_js_event);
-        if (op.global_event_) {
+            target_ref.get(), current_target_ref.get(), is_js_event);
+        if (op.global_event) {
           SendGlobalEvent(tasm, event_context.event_type,
                           event_context.event_name, params);
         } else {
           // trigger jsb event
-          if (op.handler_ && op.handler_->is_piper_event()) {
+          if (handler && handler->is_piper_event()) {
+            const auto piper_events = *handler->piper_event_vec();
             TriggerLepusBridgesAsync(event_context.event_type, tasm,
-                                     event_context.event_name,
-                                     *(op.handler_->piper_event_vec()));
+                                     event_context.event_name, piper_events);
             continue;
           }
 
           if (stop_immediate_propagation ||
               (stop_propagation_op &&
-               !stop_propagation_op->IsSameTargetAndEventPhase(op))) {
+               (stop_propagation_op->current_target.get() != current_target ||
+                stop_propagation_op->phase != op.phase))) {
             is_stop = true;
             continue;
           }
 
-          if (op.listener_) {
+          if (op.listener) {
             if (!listener_event) {
               listener_event = fml::MakeRefCounted<event::TouchEvent>(
                   event_name, 0, 0, 0, 0, 0, 0, event_context.event_timestamp);
-              listener_event->set_target(op.target_->GetWeakTarget());
+              listener_event->set_target(target_ref->GetWeakTarget());
             }
             listener_event->set_current_target(
-                op.current_target_->GetWeakTarget());
+                current_target_ref->GetWeakTarget());
             listener_event->set_event_phase(
-                op.GetEventPhase() == EventPhase::kCAPTURING_PHASE
+                op.phase == EventPhase::kCAPTURING_PHASE
                     ? event::Event::PhaseType::kCapturingPhase
                     : event::Event::PhaseType::kBubblingPhase);
             listener_event->set_detail(params);
-            op.listener_->Invoke(listener_event);
+            op.listener->Invoke(listener_event);
             if (listener_event->is_stop_immediate_propagation()) {
               stop_immediate_propagation = true;
               is_stop = true;
@@ -2152,10 +2195,11 @@ void TouchEventHandler::StartEventFire(TemplateAssembler *tasm, bool is_stop,
           }
 
           if (!is_js_event && use_lepus_ng_) {
+            EventHandler dispatch_handler(*handler);
             EventResult result = FireElementWorklet(
-                event_context, op.current_target_->ParentComponentIdString(),
-                op.current_target_->ParentComponentEntryName(), tasm,
-                op.handler_, params, op.current_target_->impl_id());
+                event_context, current_target_ref->ParentComponentIdString(),
+                current_target_ref->ParentComponentEntryName(), tasm,
+                &dispatch_handler, params, current_target_ref->impl_id());
             if (static_cast<int>(result) &
                 static_cast<int>(EventResult::kStopImmediatePropagationBit)) {
               // If stopImmediatePropagation() is invoked during one such call,
@@ -2178,8 +2222,8 @@ void TouchEventHandler::StartEventFire(TemplateAssembler *tasm, bool is_stop,
           // normally. StartEventGenerate, StartEventCapture, StartEventBubble,
           // and StartEventFire will be adapted later to follow the new event
           // logic.
-          FireEvent(event_context.event_type, event_context.page_name,
-                    op.handler_, op.target_, op.current_target_, params);
+          FireEvent(event_context.event_type, event_context.page_name, handler,
+                    target_ref.get(), current_target_ref.get(), params);
         }
       }
       if (is_propagation) {
@@ -2189,10 +2233,6 @@ void TouchEventHandler::StartEventFire(TemplateAssembler *tasm, bool is_stop,
     if (event_name == EVENT_TOUCH_CANCEL) {
       current_touches_ = lepus_value(lepus::CArray::Create());
     }
-  }
-
-  if (is_propagation) {
-    event_queue_.erase(item);
   }
 }
 
