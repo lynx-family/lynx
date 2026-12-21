@@ -90,6 +90,29 @@ public class LynxImageManagerTest {
   }
 
   @Test
+  public void repeatedOriginalSrcKeepsRedirectedImage() {
+    String src = "https://example.com/animation.webp";
+    String redirected = "file:///animation.webp";
+    LynxContext context = spy(mContext);
+    LynxMediaResourceFetcher media = mock(LynxMediaResourceFetcher.class);
+    when(context.getMediaResourceFetcher()).thenReturn(media);
+    when(context.isEnableCheckLocalImage()).thenReturn(true);
+    when(media.isLocalResource(src)).thenReturn(OptionalBool.TRUE);
+    when(media.shouldRedirectUrl(any())).thenReturn(redirected);
+
+    LynxImageManager manager = new LynxImageManager(context);
+    manager.setSrc(src);
+    manager.updateRedirectCheckResult();
+    manager.updateNodeProps();
+    assertEquals(redirected, manager.getSrc());
+
+    manager.setSrc(src);
+    manager.updateRedirectCheckResult();
+    assertEquals(redirected, manager.getSrc());
+    verify(media).shouldRedirectUrl(any());
+  }
+
+  @Test
   public void onlyRendererMainImageResolvesUrlAtRequestTime() {
     String src = "https://example.com/image.png";
     String redirected = "file:///image.png";

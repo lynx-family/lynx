@@ -131,6 +131,7 @@ public class LynxImageManager implements Drawable.Callback {
 
   private final boolean mRendererImage;
   private volatile boolean mDestroyed;
+  private String mOriginalSrc;
   private String mSrc;
   private LynxDetailEvent mLastImageResult;
   private boolean mPendingReload;
@@ -598,7 +599,8 @@ public class LynxImageManager implements Drawable.Callback {
   }
 
   public void setSrc(String src) {
-    if (!TextUtils.equals(src, mSrc)) {
+    if (!TextUtils.equals(src, mOriginalSrc)) {
+      mOriginalSrc = src;
       mLastImageResult = null;
       mSrc = src;
       dirtyFlags |= SRC_CHANGED;
