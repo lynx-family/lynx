@@ -197,8 +197,13 @@ class LynxTemplateBundle final {
     string_list_ = string_list;
   }
 
-  const std::vector<uint8_t>& GetBinary() const { return binary_; }
-  void SetBinary(std::vector<uint8_t> binary) { binary_ = std::move(binary); }
+  const std::vector<uint8_t>& GetBinary() const {
+    static const std::vector<uint8_t> kEmptyBinary;
+    return binary_ ? *binary_ : kEmptyBinary;
+  }
+  void SetBinary(std::shared_ptr<const std::vector<uint8_t>> binary) {
+    binary_ = std::move(binary);
+  }
 
   uint32_t Size() const { return total_size_; }
 
@@ -376,9 +381,9 @@ class LynxTemplateBundle final {
   // air parsed styles
   AirParsedStylesMap air_parsed_styles_map_;
 
-  // This field stores the original binary, which is only recorded when devtool
-  // is enabled, and is only used by devtool
-  std::vector<uint8_t> binary_;
+  // DevTool may record a cached bundle after decoding. Keep the immutable
+  // input alive across bundle copies without duplicating its bytes.
+  std::shared_ptr<const std::vector<uint8_t>> binary_;
 
   ElementBundle element_bundle_;
 
