@@ -318,6 +318,7 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
   private Map<Double, PlatformCallBack> platformCallBackMap = new HashMap<>();
 
   private AtomicBoolean mIsDestroyed = new AtomicBoolean(true);
+  private boolean mPaused;
   @NonNull private LynxViewInsets mInsets = LynxViewInsets.empty();
   private boolean mEnableNativeLifecycleOptimization;
   private long mNativeLifecycle;
@@ -1001,12 +1002,14 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
   }
 
   public void pause() {
+    mPaused = true;
     if (mNativePtr != 0) {
       LynxJNI.nativePause(mNativePtr, mNativeLifecycle);
     }
   }
 
   public void resume() {
+    mPaused = false;
     if (mNativePtr != 0) {
       LynxJNI.nativeResume(mNativePtr, mNativeLifecycle);
     }
@@ -1103,6 +1106,10 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
     } else {
       mNativeLifecycle = nativeLifecycleCreate();
       mCleanupReference = new CleanupReference(this, new CleanupOnUiThread(mNativeLifecycle), true);
+    }
+    // A subsequent loadTemplate can replace the shell while the view is paused.
+    if (mPaused && mNativePtr != 0) {
+      LynxJNI.nativePause(mNativePtr, mNativeLifecycle);
     }
     mLynxContext.setListNodeInfoFetcher(new ListNodeInfoFetcher(this));
     mLynxContext.setEnableVSyncAligned(enableVSyncAligned);
