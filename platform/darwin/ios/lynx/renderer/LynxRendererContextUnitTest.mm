@@ -17,6 +17,7 @@
 #import <Lynx/LynxUIImage.h>
 #import <OCMock/OCMock.h>
 #import <XCTest/XCTest.h>
+#include "base/include/value/table.h"
 #include "core/renderer/ui_wrapper/painting/public/paint_image.h"
 #include "gfx/public/display_list.h"
 
@@ -406,22 +407,32 @@ lynx::tasm::DisplayList ImageReuseDisplayList(int32_t key) {
   lynx::tasm::ImagePaintInfo info;
   info.downsampling = true;
   info.request_priority = "high";
+  auto customInfo = lynx::lepus::Dictionary::Create();
+  customInfo->SetValue("scene", lynx::lepus::Value("cover"));
+  info.additional_custom_info = lynx::lepus::Value(customInfo);
   [self createImage:2 size:CGSizeMake(100, 80) paintInfo:info background:NO];
   XCTAssertEqualObjects(_requests[2].contextInfo[LynxImageFetcherContextKeyDownsampling], @YES);
   XCTAssertEqualObjects(_requests[3].contextInfo[LynxImageFetcherContextKeyDownsampling], @YES);
   XCTAssertEqualObjects(_requests[2].contextInfo[LynxImageFixNewImageDownsampling], @NO);
   XCTAssertEqualObjects(_requests[2].contextInfo[LynxImageRequestPriority], @"high");
+  XCTAssertEqualObjects(_requests[2].contextInfo[LynxImageAdditionalCustomInfo],
+                        @{@"scene" : @"cover"});
+  XCTAssertEqualObjects(_requests[3].contextInfo[LynxImageAdditionalCustomInfo],
+                        @{@"scene" : @"cover"});
   _context.uiContext.fixNewImageDownSampling = YES;
   info.request_priority = "low";
+  info.additional_custom_info = lynx::lepus::Value();
   [self createImage:3 size:CGSizeMake(100, 80) paintInfo:info background:NO];
   XCTAssertEqualObjects(_requests[4].contextInfo[LynxImageFixNewImageDownsampling], @YES);
   XCTAssertEqualObjects(_requests[4].contextInfo[LynxImageRequestPriority], @"low");
+  XCTAssertEqualObjects(_requests[4].contextInfo[LynxImageAdditionalCustomInfo], [NSNull null]);
   info.auto_size = true;
   [self createImage:4 size:CGSizeMake(100, 0) paintInfo:info background:NO];
   XCTAssertNil(_requests[6].contextInfo[LynxImageFetcherContextKeyDownsampling]);
   [self createImage:5 size:CGSizeMake(100, 80) paintInfo:info background:YES];
   XCTAssertNil(_requests[8].contextInfo[LynxImageFetcherContextKeyDownsampling]);
   XCTAssertNil(_requests[8].contextInfo[LynxImageRequestPriority]);
+  XCTAssertNil(_requests[8].contextInfo[LynxImageAdditionalCustomInfo]);
   XCTAssertEqualObjects(_requests[8].contextInfo[LynxImagePreloadAllFrames], @YES);
 }
 

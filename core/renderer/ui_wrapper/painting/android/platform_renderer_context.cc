@@ -6,6 +6,7 @@
 
 #include <cstring>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -125,6 +126,18 @@ constexpr uint16_t kImagePaintInfoCapInsetsScale = 7;
 constexpr uint16_t kImagePaintInfoSkipRedirection = 8;
 constexpr uint16_t kImagePaintInfoAutoplay = 9;
 constexpr uint16_t kImagePaintInfoLoopCount = 10;
+
+std::optional<base::android::JavaOnlyMap> CreateImageCustomInfo(
+    const lepus::Value& info) {
+  if (info.IsUndefined()) {
+    return std::nullopt;
+  }
+  if (info.IsTable()) {
+    return android::ValueConverterAndroid::ConvertLepusToJavaOnlyMap(info);
+  }
+  // An empty map clears previously supplied custom params.
+  return base::android::JavaOnlyMap();
+}
 
 base::android::ScopedLocalJavaRef<jobject> CreateImagePaintInfoMapBuffer(
     const ImagePaintInfo& paint_info) {
@@ -278,9 +291,11 @@ fml::RefPtr<PaintImage> PlatformRendererContext::CreateImage(
       base::android::JNIConvertHelper::ConvertToJNIStringUTF(env, src.c_str());
   int32_t image_key = GenerateUniqueImageKey();
   auto j_paint_info = CreateImagePaintInfoMapBuffer(paint_info);
+  auto custom_info = CreateImageCustomInfo(paint_info.additional_custom_info);
 
   Java_PlatformRendererContext_createImage(
       env, local_ref.Get(), id, j_src.Get(), j_paint_info.Get(),
+      custom_info ? custom_info->jni_object() : nullptr,
       static_cast<int>(width), static_cast<int>(height),
       static_cast<int>(event_mask), image_key, disable_default_resize);
   return fml::MakeRefCounted<PaintImageAndroid>(image_key,
