@@ -255,6 +255,19 @@ void TextLayoutDarwin::ProcessChildAttribute(
         [inlineTextStyle toAttributesWithFontFaceContext:_fontFaceContext withFontFaceObserver:nil];
     [textAttributes addEntriesFromDictionary:attributes];
 
+    // TextKit stores stroke width as a percentage of the font size. Keep
+    // inherited strokes the same absolute width when the inline font changes.
+    NSNumber* inheritedWidth = baseAttributes[NSStrokeWidthAttributeName];
+    if (inheritedWidth && baseAttributes[NSStrokeColorAttributeName] &&
+        !attributes[NSStrokeWidthAttributeName]) {
+      const CGFloat parentSize = [baseAttributes[NSFontAttributeName] pointSize];
+      const CGFloat size = [textAttributes[NSFontAttributeName] pointSize];
+      if (parentSize > 0 && size > 0 && parentSize != size) {
+        textAttributes[NSStrokeWidthAttributeName] =
+            @(inheritedWidth.doubleValue * parentSize / size);
+      }
+    }
+
     GenerateAttributedString(attributedString, textElement, textAttributes, inlineElementSigns,
                              hasViewOrImage);
   } else if (child->is_image() || child->is_view()) {
@@ -342,6 +355,24 @@ void TextLayoutDarwin::ApplyTextStyle(TextElement* text_element, LynxTextStyle* 
         case kPropertyIDLetterSpacing:
           textStyle.letterSpacing = text_attributes->letter_spacing;
           break;
+        case kPropertyIDTextStrokeWidth:
+        case kPropertyIDTextStrokeColor:
+          if (id == kPropertyIDTextStrokeColor && property_bits.Has(kPropertyIDTextStrokeWidth)) {
+            break;
+          }
+          textStyle.textStrokeWidth = MAX(0.f, text_attributes->text_stroke_width);
+          textStyle.textStrokeColor =
+              [LynxConverter toUIColor:@(text_attributes->TextStrokeColor())];
+          break;
+        case kPropertyIDTextShadow: {
+          const auto shadow = text_attributes->FirstTextShadow();
+          NSShadow* textShadow = [[NSShadow alloc] init];
+          textShadow.shadowOffset = CGSizeMake(shadow.h_offset, shadow.v_offset);
+          textShadow.shadowBlurRadius = shadow.blur;
+          textShadow.shadowColor = [LynxConverter toUIColor:@(shadow.color)];
+          textStyle.textShadow = textShadow;
+          break;
+        }
         case kPropertyIDTextDecoration:
           if (text_attributes->underline_decoration) {
             textStyle.underLine = NSUnderlineStyleAttributeName;

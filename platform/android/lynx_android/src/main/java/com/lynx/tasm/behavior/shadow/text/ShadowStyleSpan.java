@@ -7,6 +7,7 @@
 
 package com.lynx.tasm.behavior.shadow.text;
 
+import android.graphics.Paint;
 import android.os.Build;
 import android.text.TextPaint;
 import android.text.style.CharacterStyle;
@@ -14,13 +15,23 @@ import com.lynx.tasm.behavior.ui.ShadowData;
 
 public class ShadowStyleSpan extends CharacterStyle {
   private final ShadowData mTextShadow;
+  private final boolean mFillOnly;
 
   public ShadowStyleSpan(ShadowData textShadow) {
+    this(textShadow, false);
+  }
+
+  ShadowStyleSpan(ShadowData textShadow, boolean fillOnly) {
     mTextShadow = textShadow;
+    mFillOnly = fillOnly;
   }
 
   @Override
   public void updateDrawState(TextPaint textPaint) {
+    if (mFillOnly && textPaint.getStyle() == Paint.Style.STROKE) {
+      textPaint.clearShadowLayer();
+      return;
+    }
     float blurRadius = mTextShadow.blurRadius;
 
     // make sure blurRadius in range (0, 25]
