@@ -93,9 +93,6 @@ export abstract class BaseApp<
   clearInterval: (intervalId: number) => void;
   clearTimeout: (timeoutId: number) => void;
 
-  _createReadableStreamClass: (
-    provider: PromiseConstructor | { getPromise: () => PromiseConstructor }
-  ) => ReturnType<typeof createReadableStreamClass>;
   _ReadableStreamClass: ReturnType<typeof createReadableStreamClass>;
 
   dataTypeSet = new Set([
@@ -161,7 +158,6 @@ export abstract class BaseApp<
       this.clearTimeout = otherApp.clearTimeout;
       this.resolvedPromise = otherApp.resolvedPromise;
       // fetch api related
-      this._createReadableStreamClass = otherApp._createReadableStreamClass;
       this._ReadableStreamClass = otherApp._ReadableStreamClass;
     } else {
       const { lynx } = options;
@@ -309,7 +305,6 @@ export abstract class BaseApp<
   }
 
   setupFetchAPI(Promise: PromiseConstructor) {
-    this._createReadableStreamClass = createReadableStreamClass;
     this._ReadableStreamClass = createReadableStreamClass(Promise);
     const pageGlobal = this.pageGlobal;
     if (!pageGlobal.Request) {
