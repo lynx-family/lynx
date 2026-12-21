@@ -36,27 +36,15 @@ bool ByteArrayInputStream::ReadFromFile(const char* file) {
 }
 
 size_t InputStream::ReadCompactU32(uint32_t* out_value) {
-  if (!CheckSize(1)) {
-    return 0;
-  }
-  ReadUx<uint32_t>(out_value);
-  return 1;
+  return ReadUx(out_value) ? sizeof(*out_value) : 0;
 }
 
 size_t InputStream::ReadCompactS32(int32_t* out_value) {
-  if (!CheckSize(1)) {
-    return 0;
-  }
-  ReadUx<int32_t>(out_value);
-  return 1;
+  return ReadUx(out_value) ? sizeof(*out_value) : 0;
 }
 
 size_t InputStream::ReadCompactU64(uint64_t* out_value) {
-  if (!CheckSize(1)) {
-    return 0;
-  }
-  ReadUx<uint64_t>(out_value);
-  return 1;
+  return ReadUx(out_value) ? sizeof(*out_value) : 0;
 }
 
 }  // namespace lepus

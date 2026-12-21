@@ -363,11 +363,9 @@ void TestConvertSerializesChunksAndBTSBytecode() {
         "empty bytecode");
 
   auto z_chunk = std::make_shared<lynx::lepus::QuickContextBundle>();
-  z_chunk->lepus_code() = {0x09, 0x0a};
-  z_chunk->lepusng_code_len() = 2;
+  z_chunk->AddBytecode({0x09, 0x0a});
   auto a_chunk = std::make_shared<lynx::lepus::QuickContextBundle>();
-  a_chunk->lepus_code() = {0x01, 0x80, 0xff};
-  a_chunk->lepusng_code_len() = 3;
+  a_chunk->AddBytecode({0x01, 0x80, 0xff});
   bundle.GetLepusChunkManager()->AddLepusChunk("z-chunk", std::move(z_chunk));
   bundle.GetLepusChunkManager()->AddLepusChunk("a-chunk", std::move(a_chunk));
 

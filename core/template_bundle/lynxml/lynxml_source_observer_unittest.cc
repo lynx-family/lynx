@@ -40,10 +40,11 @@ TEST(LynxMLSourceObserverTest, AcceptsMultipleInlineScriptsPerThread) {
       "test.lynxml");
   ASSERT_TRUE(error.empty()) << error;
   ASSERT_NE(bundle.GetContextBundle(), nullptr);
-  EXPECT_EQ(
+  const auto& main =
       static_cast<const lepus::QuickContextBundle&>(*bundle.GetContextBundle())
-          .source(),
-      "\n  main-one\n");
+          .script();
+  ASSERT_FALSE(main.IsBytecode());
+  EXPECT_EQ(main.source, "\n  main-one\n");
   const auto entry =
       bundle.GetJsBundle().GetJsContent(runtime::kAppServiceJSName);
   ASSERT_TRUE(entry.has_value());
@@ -76,10 +77,33 @@ TEST(LynxMLSourceObserverTest, PrecompilesMainScriptAndFlattensStyles) {
   auto* context =
       static_cast<lepus::QuickContextBundle*>(bundle.GetContextBundle().get());
   ASSERT_NE(context, nullptr);
-  EXPECT_FALSE(context->lepus_code().empty());
+  ASSERT_TRUE(context->script().IsBytecode());
+  EXPECT_FALSE(context->script().bytecode.empty());
   auto* fragment = bundle.GetCSSStyleManager()->GetSharedCSSFragmentById(0);
   ASSERT_NE(fragment, nullptr);
   EXPECT_TRUE(fragment->is_baked());
+}
+
+TEST(LynxMLSourceObserverTest, ExecutesMainScriptWithAndWithoutPrecompile) {
+  const std::string source =
+      "<!doctype lynx><lynx><script thread=main>40 + 2;</script></lynx>";
+  for (bool precompile : {false, true}) {
+    tasm::LynxTemplateBundle bundle;
+    auto error = precompile
+                     ? bundle.FromLynxMLWithPrecompile(source, "test.lynxml")
+                     : bundle.FromLynxML(source, "test.lynxml");
+    ASSERT_TRUE(error.empty()) << error;
+    const auto* context = static_cast<const lepus::QuickContextBundle*>(
+        bundle.GetContextBundle().get());
+    ASSERT_NE(context, nullptr);
+    EXPECT_EQ(context->script().IsBytecode(), precompile);
+
+    lepus::QuickContext vm;
+    lepus::Value result;
+    ASSERT_TRUE(vm.DeSerialize(*context, false, nullptr));
+    ASSERT_TRUE(vm.ExecuteBinaryWithBundle(context, &result));
+    EXPECT_EQ(result.Number(), 42);
+  }
 }
 
 TEST(LynxMLSourceObserverTest, RejectsRepeatedStyles) {

@@ -86,6 +86,7 @@
 #include "core/runtime/lepus/bindings/style/shared_css_fragment_wrapper.h"
 #include "core/runtime/lepus/bytecode_generator.h"
 #include "core/runtime/lepus/js_object.h"
+#include "core/runtime/lepus/output_stream.h"
 #include "core/runtime/lepus/vm_context.h"
 #include "core/runtime/lepusng/jsvalue_helper.h"
 #include "core/runtime/lepusng/quick_context.h"
@@ -471,6 +472,18 @@ void ExpectElementAPIError() {
   const auto& stored_error = base::ErrorStorage::GetInstance().GetError();
   ASSERT_NE(stored_error, nullptr);
   EXPECT_EQ(stored_error->error_code_, error::E_ELEMENT_API_ERROR);
+}
+
+lepus::Value MakeEmptyCSSRuleFragment() {
+  lepus::ByteArrayOutputStream stream;
+  stream.WriteCompactU32(0);  // Fragment ID.
+  stream.WriteCompactU32(0);  // Dependency count.
+  stream.WriteCompactU32(0);  // Rule count.
+
+  const auto& bytes = stream.byte_array();
+  auto data = std::make_unique<uint8_t[]>(bytes.size());
+  std::copy(bytes.begin(), bytes.end(), data.get());
+  return lepus::Value(lepus::ByteArray::Create(std::move(data), bytes.size()));
 }
 
 std::shared_ptr<runtime::MTSRuntime> CreateRendererRuntime(
@@ -1028,11 +1041,7 @@ TEST_P(FiberElementTest, LoadStyleSheetUsesBundleCSSRuleConfig) {
   bundle.page_configs_ = std::make_shared<PageConfig>();
   bundle.page_configs_->SetEnableCSSRule(true);
 
-  constexpr size_t kEmptyCSSRuleFragmentSize = 3;
-  auto data = std::make_unique<uint8_t[]>(kEmptyCSSRuleFragmentSize);
-  bundle.AddCustomSection("style",
-                          lepus::Value(lepus::ByteArray::Create(
-                              std::move(data), kEmptyCSSRuleFragmentSize)));
+  bundle.AddCustomSection("style", MakeEmptyCSSRuleFragment());
   tasm->InsertLynxTemplateBundle("bundle", std::move(bundle));
 
   auto lepus_ctx = runtime::MTSRuntime::CreateContext(
@@ -1069,11 +1078,7 @@ TEST_P(FiberElementTest, LoadStyleSheetSharesRulesButReturnsDistinctHandles) {
   cached->SetEnableCSSRule(true);
   bundle.AddCustomSectionStyleSheet("style", cached, true);
 
-  constexpr size_t kEmptyCSSRuleFragmentSize = 3;
-  auto bytes = std::make_unique<uint8_t[]>(kEmptyCSSRuleFragmentSize);
-  bundle.AddCustomSection("style",
-                          lepus::Value(lepus::ByteArray::Create(
-                              std::move(bytes), kEmptyCSSRuleFragmentSize)));
+  bundle.AddCustomSection("style", MakeEmptyCSSRuleFragment());
   tasm->InsertLynxTemplateBundle("bundle", LynxTemplateBundle(bundle));
   tasm->template_entries_[DEFAULT_ENTRY_NAME] = std::move(entry);
   tasm->GetPageConfig()->SetEnableCSSInlineVariables(true);

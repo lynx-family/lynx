@@ -23,15 +23,19 @@ void SerializeMTSBundle(
   // serialize just support lepusng
   if (context_bundle && context_bundle->IsLepusNG()) {
     auto& allocator = document.GetAllocator();
-    auto* bundle =
-        static_cast<lepus::QuickContextBundle*>(context_bundle.get());
+    const auto& script =
+        static_cast<const lepus::QuickContextBundle&>(*context_bundle).script();
+    // Only binary bundles with a single MTS bytecode script are supported.
+    // TODO(nihao.royal): Support serializing MTS source and multiple scripts.
     rapidjson::Value lepus_code(rapidjson::kArrayType);
-    for (const auto& element : bundle->lepus_code()) {
-      lepus_code.PushBack(element, allocator);
+    if (script.IsBytecode()) {
+      for (auto byte : script.bytecode) {
+        lepus_code.PushBack(byte, allocator);
+      }
     }
+    const uint64_t length = lepus_code.Size();
     document.AddMember("lepus_code", lepus_code, allocator);
-    document.AddMember("lepus_code_len",
-                       rapidjson::Value(bundle->lepusng_code_len()), allocator);
+    document.AddMember("lepus_code_len", length, allocator);
   }
 }
 

@@ -171,7 +171,7 @@ TEST(MTSRuntimePoolTest, PoolCreationDoesNotEnablePool) {
 
 TEST(MTSRuntimePoolTest, PreExecutesSourceBundleOnce) {
   auto bundle = std::make_shared<lepus::QuickContextBundle>();
-  bundle->SetSource("globalThis.runs = (globalThis.runs || 0) + 1;");
+  bundle->AddSource("globalThis.runs = (globalThis.runs || 0) + 1;");
   tasm::CompileOptions compile_options;
   tasm::PageConfig page_config;
   page_config.SetEnableMTSPreExecute(true);
@@ -195,11 +195,11 @@ TEST(MTSRuntimePoolTest, LepusNGPreExecutionRespectsStrictMode) {
       "  globalThis.caughtTypeError = e instanceof TypeError;"
       "}";
   auto source_bundle = std::make_shared<lepus::QuickContextBundle>();
-  source_bundle->SetSource(kScript);
+  source_bundle->AddSource(kScript);
   auto bytecode_bundle = std::make_shared<lepus::QuickContextBundle>();
-  bytecode_bundle->lepus_code() = GenerateBytecode(kScript);
-  ASSERT_FALSE(bytecode_bundle->lepus_code().empty());
-  bytecode_bundle->lepusng_code_len() = bytecode_bundle->lepus_code().size();
+  auto code = GenerateBytecode(kScript);
+  ASSERT_FALSE(code.empty());
+  bytecode_bundle->AddBytecode(std::move(code));
 
   tasm::CompileOptions options;
   for (const auto& bundle : {source_bundle, bytecode_bundle}) {
@@ -232,7 +232,7 @@ TEST(MTSRuntimePoolTest, LepusNGPreExecutionRespectsStrictMode) {
 
 TEST(MTSRuntimePoolTest, DiscardsRuntimeAfterFailedPreExecution) {
   auto bundle = std::make_shared<lepus::QuickContextBundle>();
-  bundle->SetSource("function invalid(");
+  bundle->AddSource("function invalid(");
   tasm::CompileOptions options;
   tasm::PageConfig config;
   config.SetEnableMTSPreExecute(true);
@@ -248,7 +248,7 @@ TEST(MTSRuntimePoolTest, PreloadWaitsForFillAndLoadsCurrentRuntimes) {
   tasm::performance::MemoryMonitor::ForceEnableForTesting(
       tasm::performance::MemoryMonitor::ForceEnableMode::kCurrentProcess);
   auto quick_bundle = std::make_shared<lepus::QuickContextBundle>();
-  quick_bundle->SetSource("function main() {}");
+  quick_bundle->AddSource("function main() {}");
   std::shared_ptr<runtime::ContextBundle> context_bundle = quick_bundle;
 
   tasm::CompileOptions compile_options;
@@ -320,7 +320,7 @@ TEST(MTSRuntimePoolTest,
   });
 
   auto quick_bundle = std::make_shared<lepus::QuickContextBundle>();
-  quick_bundle->SetSource("function main() {}");
+  quick_bundle->AddSource("function main() {}");
   std::shared_ptr<runtime::ContextBundle> context_bundle = quick_bundle;
   tasm::CompileOptions compile_options;
   tasm::PageConfig page_config;
