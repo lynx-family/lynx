@@ -164,6 +164,13 @@ class QuickContext : private LEPUSRuntimeData,
 
   LEPUSValue SearchGlobalData(const std::string& name);
 
+  // Compile a global script without executing it or replacing the loaded
+  // function. Returns an empty string on success and leaves bytecode
+  // unchanged on failure.
+  std::string CompileScript(const std::string& source,
+                            const std::string& file_name,
+                            std::vector<uint8_t>& bytecode);
+
   // deserialize
   bool DeSerialize(const runtime::ContextBundle&, bool, Value* ret,
                    const char* file_name = nullptr) override;
@@ -174,7 +181,7 @@ class QuickContext : private LEPUSRuntimeData,
 
   // Execute for plain script.
   bool EvalBuf(const char* buf, uint64_t size, Value& ret,
-               const char* file_name) override;
+               const char* file_name, bool is_entry_script = false) override;
 
   LEPUSValue GetAndCall(const std::string& name, LEPUSValue*, size_t);
   LEPUSValue InternalCall(LEPUSValue func, LEPUSValue*, size_t);
@@ -265,7 +272,7 @@ class QuickContext : private LEPUSRuntimeData,
 
   bool DeSerializeSource(const std::string& source, bool reuse_context,
                          Value* ret, const char* file_name);
-  bool ExecuteBinaryInternal(Value* ret);
+  bool ExecuteBinaryInternal(Value* ret, LEPUSValue function = LEPUS_UNDEFINED);
 
   LEPUSValue GetProperty(const std::string& name, LEPUSValue this_obj);
 
@@ -309,6 +316,10 @@ class QuickContextBundle final : public runtime::ContextBundle {
   virtual bool IsLepusNG() const override;
   virtual bool IsRTS() const override;
   virtual bool IsRTSNative() const override;
+
+  // Replace the source with bytecode on success. A failed compilation leaves
+  // the bundle unchanged. Bundles without source need no preparation.
+  std::string PrecompileSource(const std::string& file_name);
 
   std::vector<uint8_t>& lepus_code() { return lepusng_code_; }
   uint64_t& lepusng_code_len() { return lepusng_code_len_; }

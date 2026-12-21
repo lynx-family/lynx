@@ -123,6 +123,11 @@ class LynxTemplateBundle final {
   std::string FromLynxML(const std::string& source,
                          const std::string& template_url);
 
+  // Like FromLynxML, but also compiles the main script to bytecode without
+  // executing it. Call on a worker thread before loading the bundle.
+  std::string FromLynxMLWithPrecompile(const std::string& source,
+                                       const std::string& template_url);
+
   LynxTemplateBundle()
       : css_style_manager_(std::make_shared<CSSStyleSheetManager>(nullptr)),
         string_list_(std::make_shared<std::vector<base::String>>()),

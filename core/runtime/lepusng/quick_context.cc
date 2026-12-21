@@ -7,6 +7,7 @@
 
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "base/include/string/string_number_convert.h"
 #include "base/include/value/array.h"
@@ -700,23 +701,21 @@ bool QuickContext::ExecuteBinaryWithBundle(const runtime::ContextBundle* bundle,
   return ExecuteBinaryInternal(ret_val);
 }
 
-bool QuickContext::ExecuteBinaryInternal(Value* ret_val) {
-  if (LEPUS_IsUndefined(top_level_function_)) {
-    LOGE("no compiled function object");
-    return false;
+bool QuickContext::ExecuteBinaryInternal(Value* ret_val, LEPUSValue function) {
+  if (LEPUS_IsUndefined(function)) {
+    if (LEPUS_IsUndefined(top_level_function_)) {
+      LOGE("no compiled function object");
+      return false;
+    }
+    if (!use_lepus_strict_mode_) {
+      LEPUS_SetNoStrictMode(context());
+    }
+    // LEPUS_EvalFunction consumes its function. Keep the loaded entry reusable.
+    function = LEPUS_DupValue(context(), top_level_function_);
   }
   TRACE_EVENT(LYNX_TRACE_CATEGORY_VITALS, QUICK_CONTEXT_EXECUTE);
-
-  if (!use_lepus_strict_mode_) {
-    LEPUS_SetNoStrictMode(context());
-  }
-  // dup function object to avoid free
-  // it will free when :
-  // 1. compile other top level function
-  // 2. QuickContext was destruct
-  LEPUS_DupValue(context(), top_level_function_);
   LEPUSValue global = LEPUS_GetGlobalObject(context());
-  LEPUSValue ret = LEPUS_EvalFunction(context(), top_level_function_, global);
+  LEPUSValue ret = LEPUS_EvalFunction(context(), function, global);
   if (LEPUS_IsException(ret)) {
     constexpr const static char* kErrorPrefix =
         "QuickContext::Execute() exception!!!\n";
@@ -1165,6 +1164,35 @@ LEPUSValue QuickContext::SearchGlobalData(const std::string& name) {
   return lepus_val;
 }
 
+std::string QuickContext::CompileScript(const std::string& source,
+                                        const std::string& file_name,
+                                        std::vector<uint8_t>& bytecode) {
+  auto* ctx = context();
+  if (!use_lepus_strict_mode_) {
+    LEPUS_SetNoStrictMode(ctx);
+  }
+  LEPUSValue function =
+      LEPUS_Eval(ctx, source.data(), source.size(), file_name.c_str(),
+                 LEPUS_EVAL_FLAG_COMPILE_ONLY | LEPUS_EVAL_TYPE_GLOBAL);
+  if (LEPUS_IsException(function)) {
+    return "MTS compilation failed: " + GetExceptionMessage();
+  }
+
+  HandleScope scope(ctx, &function, HANDLE_TYPE_LEPUS_VALUE);
+  size_t size = 0;
+  auto* bytes =
+      LEPUS_WriteObject(ctx, &size, function, LEPUS_WRITE_OBJ_BYTECODE);
+  if (!gc_flag_) LEPUS_FreeValue(ctx, function);
+  if (!bytes) {
+    return "MTS bytecode serialization failed: " + GetExceptionMessage();
+  }
+
+  if (gc_flag_) scope.PushHandle(bytes, HANDLE_TYPE_DIR_HEAP_OBJ);
+  bytecode.assign(bytes, bytes + size);
+  if (!gc_flag_) lepus_free(ctx, bytes);
+  return "";
+}
+
 bool QuickContext::DeSerializeSource(const std::string& source,
                                      bool reuse_context, Value* ret,
                                      const char* file_name) {
@@ -1175,7 +1203,7 @@ bool QuickContext::DeSerializeSource(const std::string& source,
   if (reuse_context) {
     Value eval_result;
     return EvalBuf(source.data(), source.size(), ret ? *ret : eval_result,
-                   source_file_name);
+                   source_file_name, /*is_entry_script=*/true);
   }
 
   if (!use_lepus_strict_mode_) {
@@ -1253,7 +1281,7 @@ bool QuickContext::EvalBinary(const uint8_t* buf, uint64_t size, Value& ret,
 }
 
 bool QuickContext::EvalBuf(const char* buf, uint64_t size, Value& ret,
-                           const char* file_name) {
+                           const char* file_name, bool is_entry_script) {
   TRACE_EVENT(LYNX_TRACE_CATEGORY_VITALS, QUICK_CONTEXT_EVAL_SCRIPT,
               [&](lynx::perfetto::EventContext ctx) {
                 ctx.event()->add_debug_annotations("file_name", file_name);
@@ -1264,13 +1292,19 @@ bool QuickContext::EvalBuf(const char* buf, uint64_t size, Value& ret,
     LEPUS_SetNoStrictMode(context());
   }
 
-  LEPUSValue val = LEPUS_Eval(context(), buf, static_cast<size_t>(size),
-                              file_name, LEPUS_EVAL_TYPE_GLOBAL);
+  // Compile entries separately so only compilation errors abort loading.
+  int flags = LEPUS_EVAL_TYPE_GLOBAL;
+  if (is_entry_script) flags |= LEPUS_EVAL_FLAG_COMPILE_ONLY;
+  LEPUSValue val =
+      LEPUS_Eval(context(), buf, static_cast<size_t>(size), file_name, flags);
   HandleScope func_scope(context(), &val, HANDLE_TYPE_LEPUS_VALUE);
   if (LEPUS_IsException(val)) {
     std::string msg = GetExceptionMessage();
     LOGE("QuickContext EvalBuf error: " << msg);
     return false;
+  }
+  if (is_entry_script) {
+    return ExecuteBinaryInternal(&ret, val);
   }
   EvalLepusPendingTask();
   ret = MK_JS_LEPUS_VALUE(lepus_context_, val);
@@ -1388,6 +1422,21 @@ void QuickContext::ApplyConfig(
 bool QuickContextBundle::IsLepusNG() const { return true; }
 bool QuickContextBundle::IsRTS() const { return false; }
 bool QuickContextBundle::IsRTSNative() const { return false; }
+
+std::string QuickContextBundle::PrecompileSource(const std::string& file_name) {
+  if (source_.empty()) return "";
+
+  TRACE_EVENT(LYNX_TRACE_CATEGORY, "LepusNG.PrepareSource");
+  // Only the serialized bytecode crosses into the rendering VM.
+  thread_local QuickContext compiler(nullptr, true);
+  auto error = compiler.CompileScript(source_, file_name, lepusng_code_);
+  if (!error.empty()) return error;
+
+  // A nonempty source selects source evaluation at load time.
+  SetSource({});
+  lepusng_code_len_ = lepusng_code_.size();
+  return "";
+}
 
 lepus::Value QuickContext::ReportFatalError(const std::string& error_message,
                                             bool exit, int32_t code) {

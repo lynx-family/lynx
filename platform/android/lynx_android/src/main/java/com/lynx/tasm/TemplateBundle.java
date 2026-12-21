@@ -22,6 +22,7 @@ import com.lynx.tasm.service.security.ILynxSecurityService;
 import com.lynx.tasm.service.security.ILynxSecurityTarget;
 import com.lynx.tasm.service.security.SecurityResult;
 import java.nio.ByteBuffer;
+import java.nio.charset.Charset;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -224,6 +225,63 @@ public final class TemplateBundle implements ILynxSecurityTarget {
         internalBuildTemplate(new TemplateBundle(), template, null, url, option);
     result.initWithOption(option);
     return result;
+  }
+
+  /**
+   * @apidoc
+   * @brief Parses LynxML and its CSS, then compiles the main-thread script without running it.
+   * @param source Trusted UTF-8 LynxML bytes. Keep them unchanged during preparation.
+   * @param option Requires a nonempty URL. Only {@code url} and {@code debuggable} are used.
+   * @return Null for null bytes. Check {@link #isValid()} and {@link #getErrorMessage()} otherwise.
+   * @note Initialize {@link LynxEnv} first. Call synchronously on a bounded worker pool.
+   *     Each thread retains its compiler until exit. This API skips signature verification.
+   *     The caller must verify the origin and version of the LynxML source.
+   * @note For an active view and current resource version, use
+   *     {@code view.renderTemplateBundle(bundle, data, url)} or register a frame with
+   *     {@code view.registerLazyBundle(url, bundle)} before the first request for that exact URL.
+   *     Fall back to normal loading if preparation or registration fails.
+   * @note Line numbers are relative to the script. Keep the original LynxML source for debugging.
+   */
+  @Nullable
+  public static TemplateBundle fromLynxML(
+      @Nullable byte[] source, @Nullable TemplateBundleOption option) {
+    if (source == null) {
+      return null;
+    }
+    TemplateBundle result = new TemplateBundle();
+    String url = option != null ? option.getUrl() : null;
+    if (source.length == 0 || TextUtils.isEmpty(url)) {
+      result.initialize(0, source.length, url, "LynxML source and resource URL are required", null);
+      return result;
+    }
+    if (!checkIfEnvPrepared()) {
+      result.initialize(0, source.length, url, "Lynx Env is not prepared", null);
+      return result;
+    }
+
+    TraceEvent.beginSection(TraceEventDef.TEMPLATE_BUNDLE_FROM_TEMPLATE);
+    LynxDevToolPool pool = null;
+    try {
+      if (LynxEnv.inst().isLynxDebugEnabled()) {
+        pool = new LynxDevToolPool(url, option.getDebuggable());
+      }
+      Object[] output = new Object[2];
+      long ptr = nativeFromLynxML(source, url, output, pool == null ? 0 : pool.getNativePtr());
+      byte[] error = (byte[]) output[0];
+      result.initialize(ptr, source.length, url,
+          error == null ? null : new String(error, Charset.forName("UTF-8")),
+          (ReadableMap) output[1]);
+      if (result.isValid()) {
+        result.mCleanupTask.setDevToolPool(pool);
+        pool = null;
+      }
+      return result;
+    } finally {
+      if (pool != null) {
+        pool.destroy();
+      }
+      TraceEvent.endSection(TraceEventDef.TEMPLATE_BUNDLE_FROM_TEMPLATE);
+    }
   }
 
   public boolean initWithTemplate(ByteBuffer buffer, TemplateBundleOption option) {
@@ -483,6 +541,9 @@ public final class TemplateBundle implements ILynxSecurityTarget {
       long bundle, String bytecodeSourceUrl, boolean useV8, LynxBytecodeCallback callback);
   private static native boolean nativePreload(
       long bundle, String url, byte[] bytecode, PlatformCallBack callback);
+
+  private static native long nativeFromLynxML(
+      byte[] source, String url, Object[] output, long devToolPoolPtr);
 
   private static native long nativeParseTemplateFromByteArray(
       byte[] temp, String url, Object[] options, boolean skipCSS, long devToolPoolPtr);

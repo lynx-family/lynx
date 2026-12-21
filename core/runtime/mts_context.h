@@ -174,9 +174,9 @@ class MTSContext {
     return false;
   }
 
-  // Execute for plain script.
+  // Entry scripts use bytecode execution semantics for runtime exceptions.
   virtual bool EvalBuf(const char* buf, uint64_t size, Value& ret,
-                       const char* file_name) {
+                       const char* file_name, bool is_entry_script = false) {
     return false;
   }
 

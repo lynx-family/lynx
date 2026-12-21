@@ -41,6 +41,23 @@
 
 /**
  * @apidoc
+ * @brief Parses LynxML and its CSS, then compiles the main-thread script without running it.
+ * @param source Trusted UTF-8 LynxML data. Keep it unchanged until this call returns.
+ * @param option Requires a nonempty URL. Only `url` and `debuggable` are used.
+ * @return A prepared bundle, or nil for nil data. Check `errorMsg` for invalid input or preparation
+ * failures before using the bundle.
+ * @note This method does not verify signatures. The caller must verify the origin and version
+ * of the LynxML source. Run this synchronous call on a bounded worker pool after initializing
+ * LynxEnv. Each worker retains its compiler until the thread exits.
+ * @note On the main thread, use `loadTemplateBundle:withURL:initData:` for a full page or
+ * `registerLazyBundle:bundle:` with the exact frame URL before the first frame request.
+ * Reuse the bundle only in this process and fall back to normal loading if preparation fails.
+ */
++ (nullable instancetype)fromLynxML:(nullable NSData*)source
+                             option:(nonnull LynxTemplateBundleOption*)option;
+
+/**
+ * @apidoc
  * @brief Swift-oriented two-stage initializer entry for a `TemplateBundle` instance created by
  * `init`.
  * @param data Template binary content.
