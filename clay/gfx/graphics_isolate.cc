@@ -15,14 +15,17 @@ GraphicsIsolate& GraphicsIsolate::Instance() {
 
 fml::RefPtr<GPUUnrefQueue> GraphicsIsolate::GetOrCreateUnrefQueue(
     fml::RefPtr<fml::TaskRunner> task_runner) {
+  // A spawned shell can reuse the raster runner, but its GL context and
+  // MakeCurrent callback belong to that shell alone.
+  if (CLAY_LINUX_HEADLESS_SKITY) {
+    return fml::MakeRefCounted<GPUUnrefQueue>(task_runner, /*is_shared=*/false);
+  }
   auto gpu_queue_id = task_runner->GetTaskQueueId();
   auto iter = unref_queue_map_.find(gpu_queue_id);
   if (iter != unref_queue_map_.end()) {
     return iter->second;
   }
-  // On Windows or Mac, each page is represented by a separate window, with
-  // each window running its own raster thread. Each raster thread, in turn
-  // is bound to a dedicated GPU queue, so the GPUUnRefQueue is not shared.
+  // Windows and macOS use a raster thread per window.
 #if OS_WIN || OS_MAC
   auto unref_queue = fml::MakeRefCounted<GPUUnrefQueue>(task_runner, false);
 #else
@@ -35,6 +38,9 @@ fml::RefPtr<GPUUnrefQueue> GraphicsIsolate::GetOrCreateUnrefQueue(
 
 void GraphicsIsolate::RemoveUnrefQueue(
     fml::RefPtr<fml::TaskRunner> task_runner) {
+  if (CLAY_LINUX_HEADLESS_SKITY) {
+    return;  // Per-shell queues are never registered in the map.
+  }
   auto gpu_queue_id = task_runner->GetTaskQueueId();
   auto iter = unref_queue_map_.find(gpu_queue_id);
   if (iter != unref_queue_map_.end()) {
