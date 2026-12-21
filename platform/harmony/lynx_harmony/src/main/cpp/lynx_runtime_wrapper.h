@@ -144,6 +144,7 @@ class LynxRuntimeWrapper : public devtool::LynxDevToolProxy {
 
   static napi_value Init(napi_env env, napi_value exports);
   static napi_value New(napi_env env, napi_callback_info info);
+  static napi_value NativeDestroy(napi_env env, napi_callback_info info);
   static napi_value NativeCreate(napi_env env, napi_callback_info info);
   static napi_value NativeEvaluateScript(napi_env env, napi_callback_info info);
   static napi_value NativeEvaluateTemplateBundle(napi_env env,
@@ -170,6 +171,7 @@ class LynxRuntimeWrapper : public devtool::LynxDevToolProxy {
   std::weak_ptr<runtime::js::LynxModuleManager> module_manager_;
   std::weak_ptr<LynxResourceLoaderHarmony> resource_loader_;
   bool is_attached_{false};
+  bool is_destroyed_{false};
   devtool::LynxInspectorOwner* inspector_owner_ = nullptr;
   std::unordered_map<int32_t, napi_ref> session_storage_callback_refs_;
 };
