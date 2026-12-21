@@ -84,6 +84,29 @@ jlong ParseTemplateInternal(JNIEnv* env, jclass jcaller,
   }
 }
 
+jlong FromLynxML(JNIEnv* env, jclass jcaller, jbyteArray j_source,
+                 jstring j_url, jobjectArray options, jlong dev_tool_pool_ptr) {
+  using lynx::base::android::JNIConvertHelper;
+  auto bundle = std::make_unique<lynx::tasm::LynxTemplateBundle>();
+  auto error = bundle->FromLynxMLWithPrecompile(
+      JNIConvertHelper::ConvertToString(env, j_source),
+      JNIConvertHelper::ConvertToString(env, j_url));
+  if (!error.empty()) {
+    auto message = JNIConvertHelper::ConvertToJNIByteArray(env, error);
+    env->SetObjectArrayElement(options, 0, message.Get());
+    return 0;
+  }
+  if (dev_tool_pool_ptr) {
+    bundle->SetDevToolPool(
+        *reinterpret_cast<std::shared_ptr<lynx::devtool::DevToolPool>*>(
+            dev_tool_pool_ptr));
+  }
+  auto config = GetPageConfigMap(env, bundle.get());
+  env->SetObjectArrayElement(options, 1,
+                             config ? config->jni_object() : nullptr);
+  return reinterpret_cast<jlong>(bundle.release());
+}
+
 jlong ParseTemplateFromByteArray(JNIEnv* env, jclass jcaller,
                                  jbyteArray j_binary, jstring j_url,
                                  jobjectArray options, jboolean skip_css,

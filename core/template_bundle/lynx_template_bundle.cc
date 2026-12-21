@@ -8,6 +8,7 @@
 
 #include "base/include/log/logging.h"
 #include "base/include/timer/time_utils.h"
+#include "base/trace/native/trace_event.h"
 #include "core/renderer/simple_styling/style_object.h"
 #include "core/runtime/js/runtime_constant.h"
 #include "core/runtime/lepus/binary_input_stream.h"
@@ -190,6 +191,25 @@ std::string LynxTemplateBundle::FromLynxML(const std::string &source,
   url_ = template_url;
   decode_end_timestamp_ = base::CurrentSystemTimeMicroseconds();
   return "";
+}
+
+std::string LynxTemplateBundle::FromLynxMLWithPrecompile(
+    const std::string &source, const std::string &template_url) {
+  TRACE_EVENT(LYNX_TRACE_CATEGORY,
+              "LynxTemplateBundle::FromLynxMLWithPrecompile");
+  auto error = FromLynxML(source, template_url);
+  if (!error.empty()) return error;
+
+  auto &bundle = static_cast<lepus::QuickContextBundle &>(*context_bundle_);
+  error = bundle.PrecompileSource(template_url);
+  if (error.empty()) {
+    total_size_ = static_cast<uint32_t>(source.size());
+    // Flatten shared fragments before pages can access them concurrently.
+    css_style_manager_->FlattenAllCSSFragment();
+  }
+  decode_end_timestamp_ =
+      error.empty() ? base::CurrentSystemTimeMicroseconds() : 0;
+  return error;
 }
 
 std::optional<std::shared_ptr<runtime::ContextBundle>>

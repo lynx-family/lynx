@@ -4,6 +4,7 @@
 
 #include "core/template_bundle/lynxml/lynxml_source_observer.h"
 
+#include "core/runtime/lepusng/quick_context.h"
 #include "core/template_bundle/lynx_template_bundle.h"
 #include "third_party/googletest/googletest/include/gtest/gtest.h"
 
@@ -52,6 +53,23 @@ TEST(LynxMLSourceObserverTest, RejectsRepeatedSourceBlockTypes) {
     auto result = ParseLynxMLSources(source);
     EXPECT_FALSE(result.error.empty()) << source;
   }
+}
+
+TEST(LynxMLSourceObserverTest, PrecompilesMainScriptAndFlattensStyles) {
+  tasm::LynxTemplateBundle bundle;
+  const std::string source =
+      "<!doctype lynx><lynx><style>.card { width: 2px; }</style>"
+      "<script thread=main>'\u7b7e\u5230';</script></lynx>";
+  auto error = bundle.FromLynxMLWithPrecompile(source, "test.lynxml");
+  ASSERT_TRUE(error.empty()) << error;
+  EXPECT_EQ(bundle.Size(), source.size());
+  auto* context =
+      static_cast<lepus::QuickContextBundle*>(bundle.GetContextBundle().get());
+  ASSERT_NE(context, nullptr);
+  EXPECT_FALSE(context->lepus_code().empty());
+  auto* fragment = bundle.GetCSSStyleManager()->GetSharedCSSFragmentById(0);
+  ASSERT_NE(fragment, nullptr);
+  EXPECT_TRUE(fragment->is_baked());
 }
 
 TEST(LynxMLSourceObserverTest, RejectsUnsupportedSourceBlockAttributes) {
