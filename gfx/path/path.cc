@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <utility>
 
 #include "base/include/compiler_specific.h"
@@ -97,6 +98,11 @@ void LameQuarter(PathBuilder& builder, float rx, float ry, float cx, float cy,
                    static_cast<float>(cy + sy * ry * y));
   }
   builder.LineTo(odd ? cx + sx * rx : cx, odd ? cy : cy + sy * ry);
+}
+
+bool FitsPathPoint(double x, double y) {
+  constexpr double limit = std::numeric_limits<float>::max();
+  return std::abs(x) <= limit && std::abs(y) <= limit;
 }
 }  // namespace
 
@@ -327,21 +333,46 @@ LBSPathConsumer PathBuilder::GetConsumer() {
     static_cast<PathBuilder*>(ctx)->CubicTo(a, b, c, d, x, y);
   };
   c.ClosePath = [](void* ctx) { static_cast<PathBuilder*>(ctx)->Close(); };
-  c.EllipticToPoint = [](void* ctx, float, float, float, float, float, bool,
-                         bool, float, float) {
-    static_cast<PathBuilder*>(ctx)->valid_ = false;
+  c.EllipticToPoint = [](void* ctx, float x0, float y0, float rx, float ry,
+                         float rotation, bool large, bool positive, float x1,
+                         float y1) {
+    auto* builder = static_cast<PathBuilder*>(ctx);
+    if (!builder->valid_) return;
+    const LBSSvgArcSink sink{
+        builder,
+        [](void* ctx, double x, double y) {
+          static_cast<PathBuilder*>(ctx)->LineTo(static_cast<float>(x),
+                                                 static_cast<float>(y));
+        },
+        [](void* ctx, double c1x, double c1y, double c2x, double c2y, double x,
+           double y) {
+          auto* target = static_cast<PathBuilder*>(ctx);
+          if (!FitsPathPoint(c1x, c1y) || !FitsPathPoint(c2x, c2y) ||
+              !FitsPathPoint(x, y)) {
+            target->valid_ = false;
+            return;
+          }
+          target->CubicTo(static_cast<float>(c1x), static_cast<float>(c1y),
+                          static_cast<float>(c2x), static_cast<float>(c2y),
+                          static_cast<float>(x), static_cast<float>(y));
+        }};
+    if (!builder->header_.point_count ||
+        !LBSAppendSvgArc(&sink, x0, y0, rx, ry, rotation, large, positive, x1,
+                         y1)) {
+      builder->valid_ = false;
+    }
   };
   return c;
 }
-fml::RefPtr<Path> PathBuilder::Build(const PathImplFactory& factory) {
+std::optional<PathSource> PathBuilder::BuildSource() {
   if (in_subpath_) End();
-  fml::RefPtr<Path> result;
+  std::optional<PathSource> result;
   if (valid_) {
     if (header_.point_count && command_capacity_ != header_.command_count)
       std::memmove(GeometryPoints(geometry_, header_.command_count),
                    GeometryPoints(geometry_, command_capacity_),
                    header_.point_count * sizeof(PathPoint));
-    result = Path::MakeFromSource(PathSource(header_, geometry_), factory);
+    result = PathSource(header_, geometry_);
     geometry_ = nullptr;
   }
   std::free(geometry_);
@@ -353,5 +384,9 @@ fml::RefPtr<Path> PathBuilder::Build(const PathImplFactory& factory) {
   in_subpath_ = false;
   valid_ = true;
   return result;
+}
+fml::RefPtr<Path> PathBuilder::Build(const PathImplFactory& factory) {
+  auto source = BuildSource();
+  return source ? Path::MakeFromSource(std::move(*source), factory) : nullptr;
 }
 }  // namespace lynx::gfx
