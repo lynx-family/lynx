@@ -2,17 +2,43 @@
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
+#include <memory>
+#include <utility>
 #include <vector>
 
-#include "clay/flow/testing/mock_shared_image_backing.h"
 #include "clay/gfx/shared_image/fence_sync.h"
 #include "clay/gfx/shared_image/shared_image_backing.h"
 #include "clay/gfx/shared_image/shared_image_sink.h"
 #include "third_party/googletest/googletest/include/gtest/gtest.h"
 
 namespace clay {
-namespace testing {
 namespace {
+
+class TestBacking final : public SharedImageBacking {
+ public:
+  explicit TestBacking(skity::Vec2 size, GraphicsMemoryHandle handle = nullptr)
+      : SharedImageBacking(PixelFormat::kNative8888, size), handle_(handle) {}
+  BackingType GetType() const override { return BackingType::kMocking; }
+  GraphicsMemoryHandle GetGFXHandle() const override { return handle_; }
+  fml::RefPtr<SharedImageRepresentation> CreateRepresentation(
+      const ClaySharedImageRepresentationConfig*) override {
+    return nullptr;
+  }
+#ifndef ENABLE_SKITY
+  fml::RefPtr<SkiaImageRepresentation> CreateSkiaRepresentation(
+      GrContext*) override {
+    return nullptr;
+  }
+#else
+  fml::RefPtr<SkityImageRepresentation> CreateSkityRepresentation(
+      GrContext*) override {
+    return nullptr;
+  }
+#endif
+
+ private:
+  GraphicsMemoryHandle handle_;
+};
 
 class SharedImageSinkDamageTest
     : public ::testing::TestWithParam<SharedImageSink::BufferMode> {
@@ -21,7 +47,7 @@ class SharedImageSinkDamageTest
     sink_ = fml::MakeRefCounted<SharedImageSinkManaged>(
         GetParam(), [this](skity::Vec2 size, auto) {
           ++allocation_count_;
-          return fml::MakeRefCounted<MockSharedImageBacking>(size);
+          return fml::MakeRefCounted<TestBacking>(size);
         });
     sink_->SetFrameAvailableCallback([] {});
   }
@@ -100,34 +126,6 @@ INSTANTIATE_TEST_SUITE_P(DoubleAndTripleBuffer, SharedImageSinkDamageTest,
                          ::testing::Values(SharedImageSink::kDoubleBuffer,
                                            SharedImageSink::kTripleBuffer));
 
-}  // namespace
-}  // namespace testing
-
-namespace {
-
-class TestBacking final : public SharedImageBacking {
- public:
-  explicit TestBacking(skity::Vec2 size)
-      : SharedImageBacking(PixelFormat::kNative8888, size) {}
-  BackingType GetType() const override { return BackingType::kMocking; }
-  GraphicsMemoryHandle GetGFXHandle() const override { return nullptr; }
-  fml::RefPtr<SharedImageRepresentation> CreateRepresentation(
-      const ClaySharedImageRepresentationConfig*) override {
-    return nullptr;
-  }
-#ifndef ENABLE_SKITY
-  fml::RefPtr<SkiaImageRepresentation> CreateSkiaRepresentation(
-      GrContext*) override {
-    return nullptr;
-  }
-#else
-  fml::RefPtr<SkityImageRepresentation> CreateSkityRepresentation(
-      GrContext*) override {
-    return nullptr;
-  }
-#endif
-};
-
 auto MakeBacking(skity::Vec2 size,
                  std::optional<SharedImageSink::GraphicsMemoryHandle>) {
   return fml::MakeRefCounted<TestBacking>(size);
@@ -156,12 +154,26 @@ TEST(SharedImageSinkTest, ForcedAcquireDetachedWithAvailableBack) {
 }
 
 TEST(SharedImageSinkTest, ForcedAcquireDetachedWithFullQueueAndReattach) {
-  SharedImageSinkManaged sink(SharedImageSink::kDoubleBuffer, MakeBacking);
+  int handle = 0;
+  int factory_calls = 0;
+  SharedImageSinkManaged sink(SharedImageSink::kDoubleBuffer,
+                              [&](skity::Vec2 size, auto external) {
+                                ++factory_calls;
+                                return fml::MakeRefCounted<TestBacking>(
+                                    size, external.value_or(nullptr));
+                              });
   sink.SetFrameAvailableCallback([] {});
-  auto [current, age] = sink.AcquireBackForced(kSize);
+  auto [current, age] = sink.AcquireBackForced(kSize, &handle);
   ASSERT_NE(current, nullptr);
   ASSERT_TRUE(sink.SwapBack(nullptr));
   ASSERT_EQ(sink.UpdateFront(nullptr), current);
+
+  // Reject the current front before the factory can adopt the caller's handle.
+  auto [duplicate, duplicate_age, result] = sink.TryAcquireBack(kSize, &handle);
+  EXPECT_EQ(duplicate, nullptr);
+  EXPECT_EQ(result, Status::kFenceFailed);
+  EXPECT_EQ(factory_calls, 1);
+
   auto [pending, pending_age] = sink.AcquireBackForced(kSize);
   ASSERT_NE(pending, nullptr);
   ASSERT_NE(pending, current);
@@ -193,9 +205,41 @@ TEST(SharedImageSinkTest, ForcedAcquireNeverStealsCurrentFront) {
       sink.AcquireBackForced(kSize, {}, &status);
   EXPECT_EQ(unavailable, nullptr);
   EXPECT_EQ(status, Status::kFullAttach);
-  sink.ReleaseFront(nullptr);
+
+  class ReleaseFence final : public FenceSync {
+   public:
+    explicit ReleaseFence(const bool& signaled) : signaled_(signaled) {}
+    Type GetType() const override { return Type::kClientWaitOnly; }
+    bool ClientWait() override {
+      ADD_FAILURE() << "A reverse fence must be polled";
+      return false;
+    }
+    PollResult Poll() override {
+      return signaled_ ? PollResult::kSignaled : PollResult::kPending;
+    }
+
+   private:
+    const bool& signaled_;
+  };
+  bool signaled = false;
+  auto fence = std::make_unique<ReleaseFence>(signaled);
+  fence->MarkReverse();
+  sink.ReleaseFront(std::move(fence));
+
+  auto [pending, pending_age] = sink.AcquireBackForced(kSize, {}, &status);
+  ASSERT_EQ(pending, back);
+  EXPECT_FALSE(sink.CheckBackForCpuAccess(pending.get()));
+  ASSERT_TRUE(back->HasReverseFence());
+  auto [resized, resized_age] = sink.AcquireBackForced({32, 32}, {}, &status);
+  EXPECT_EQ(resized, nullptr);
+  EXPECT_EQ(status, Status::kFencePending);
+
+  signaled = true;
   auto [released, released_age] = sink.AcquireBackForced(kSize, {}, &status);
-  EXPECT_EQ(released, back);
+  ASSERT_EQ(released, back);
+  EXPECT_TRUE(sink.CheckBackForCpuAccess(released.get()));
+  EXPECT_FALSE(released->HasReverseFence());
+  EXPECT_EQ(released_age, 1u);
   EXPECT_EQ(status, Status::kSuccess);
 }
 

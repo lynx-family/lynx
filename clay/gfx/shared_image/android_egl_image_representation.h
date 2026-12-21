@@ -43,6 +43,7 @@ class AndroidEGLFenceSync final : public FenceSync {
   static bool CheckEGLWaitSupported();
 
  private:
+  friend class AndroidNativeFenceSync;
   friend class NativeBufferEGLImageRepresentation;
   friend class VulkanFenceHelper;
   int32_t GetCurrentFD();

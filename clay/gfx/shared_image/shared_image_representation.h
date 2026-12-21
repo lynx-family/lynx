@@ -9,6 +9,7 @@
 #include <optional>
 
 #include "base/include/fml/memory/ref_counted.h"
+#include "build/build_config.h"
 #include "clay/public/clay.h"
 #include "skity/geometry/vector.hpp"
 #ifndef ENABLE_SKITY
@@ -16,6 +17,8 @@
 #endif
 
 namespace clay {
+
+void LogSharedImageError(const char* message);
 
 class SharedImageBacking;
 class FenceSync;
@@ -61,6 +64,13 @@ class SharedImageRepresentation
   virtual bool BeginWrite(ClaySharedImageWriteResult* out) = 0;
   virtual bool EndWrite() = 0;
 
+  // A failed submission context cannot be repaired by replacing a slot.
+#if OS_MACOSX || OS_IOS
+  // Metal also checks for asynchronous queue failures on every use.
+  virtual bool IsContextLost() const { return false; }
+#else
+  bool IsContextLost() const { return context_lost_; }
+#endif
   virtual void ConsumeFence(std::unique_ptr<FenceSync>) = 0;
   // Called when returning a slot, including after EndRead/EndWrite fails.
   // A failed synchronization dependency must remain in the returned fence.
@@ -78,6 +88,8 @@ class SharedImageRepresentation
   bool HasFailedFence() const { return fence_wait_failed_; }
   void MarkFenceFailed();
   std::unique_ptr<FenceSync> TakeFailedFence();
+
+  bool context_lost_ = false;
 
  private:
   bool fence_wait_failed_ = false;

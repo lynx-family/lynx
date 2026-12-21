@@ -5,7 +5,8 @@
 #ifndef CLAY_GFX_SHARED_IMAGE_SHARED_IMAGE_SINK_ACCESSOR_H_
 #define CLAY_GFX_SHARED_IMAGE_SHARED_IMAGE_SINK_ACCESSOR_H_
 
-#include <list>
+#include <forward_list>
+#include <memory>
 #include <tuple>
 
 #include "base/include/fml/memory/ref_ptr.h"
@@ -26,6 +27,9 @@ class SharedImageSinkAccessor {
   SharedImageSinkAccessor(fml::RefPtr<SharedImageSink> sink,
                           const RepresentationFactory& repr_factory);
 
+  SharedImageSinkAccessor(fml::RefPtr<SharedImageSink> sink,
+                          const ClaySharedImageRepresentationConfig& config);
+
   ~SharedImageSinkAccessor();
 
   fml::RefPtr<SharedImageRepresentation> UpdateFront();
@@ -37,7 +41,8 @@ class SharedImageSinkAccessor {
   void ReleaseFront();
 
   std::tuple<fml::RefPtr<SharedImageRepresentation>, uint32_t> AcquireBack(
-      const skity::Vec2& size);
+      const skity::Vec2& size,
+      SharedImageSink::AcquireBackStatus* status = nullptr);
 
   std::tuple<fml::RefPtr<SharedImageRepresentation>, uint32_t,
              SharedImageSink::AcquireBackStatus>
@@ -54,16 +59,23 @@ class SharedImageSinkAccessor {
   BASE_DISALLOW_COPY_AND_ASSIGN(SharedImageSinkAccessor);
 
  private:
+  std::unique_ptr<FenceSync> FinishRead();
+  fml::RefPtr<SharedImageRepresentation> BindFront(SharedImageBacking* backing);
+
+  using AcquireMode = SharedImageSink::AcquireMode;
+  std::tuple<fml::RefPtr<SharedImageRepresentation>, uint32_t,
+             SharedImageSink::AcquireBackStatus>
+  AcquireForWrite(const skity::Vec2& size, AcquireMode mode);
+
   fml::RefPtr<SharedImageRepresentation> GetRepresentation(
       SharedImageBacking* backing);
 
   fml::RefPtr<SharedImageSink> sink_;
   RepresentationFactory repr_factory_;
+  std::unique_ptr<const ClaySharedImageRepresentationConfig> config_;
   fml::RefPtr<SharedImageRepresentation> front_repr_;
   fml::RefPtr<SharedImageRepresentation> back_repr_;
-  std::list<
-      std::tuple<SharedImageBacking*, fml::RefPtr<SharedImageRepresentation>>>
-      image_repr_cache_;
+  std::forward_list<fml::RefPtr<SharedImageRepresentation>> image_repr_cache_;
   fml::RefPtr<RepresentationStorageManager> repr_texture_manager_;
 };
 

@@ -797,6 +797,8 @@ ClayCreateExternalFenceSync(ClayVoidCallback wait_callback,
                             ClayVoidCallback delete_callback, void* user_data);
 
 /// Blocking CPU wait. Android EGL fences use EGL_FOREVER_KHR (no timeout).
+/// An imported event without an error-reporting buffer can wait indefinitely
+/// if its signal is never submitted. Use Poll for a nonblocking query.
 /// Metal errors and unsubmitted command buffers fail without waiting.
 /// A null fence is already complete. False indicates a synchronization error.
 CLAY_EXPORT bool ClayFenceSyncClientWait(ClayFenceSyncRef fence_sync);
@@ -810,6 +812,50 @@ typedef enum {
   kClayFenceSyncFailed,
   kClayFenceSyncSuccess,
 } ClayFenceSyncResult;
+
+/// Return Signaled, Pending or Failed. Zero requests an immediate check.
+/// Explicit ClientWait passes UINT64_MAX. Honor the supplied budget, as Clay
+/// cannot interrupt a callback. Public Poll and ServerWait never invoke it.
+/// Failed permanently disqualifies this storage for managed producer reuse.
+/// Retain resources used by outstanding GPU reads until they are safe to free,
+/// even if the sink is destroyed. The optional finalizer runs once on destroy.
+typedef ClayFenceSyncResult (*ClayFenceWaitCallback)(void* user_data,
+                                                     uint64_t timeout_ns);
+CLAY_EXPORT ClayFenceSyncRef ClayCreateExternalFenceSyncWithStatus(
+    ClayFenceWaitCallback wait, ClayVoidCallback destroy, void* user_data);
+
+typedef enum {
+  kClayFenceSyncImportNativeFD,
+  kClayFenceSyncImportMetalSharedEvent,
+} ClayFenceSyncImportType;
+
+typedef struct {
+  size_t struct_size;
+  ClayFenceSyncImportType type;
+  /// Android sync_file FD (>= 0). Ownership transfers only on Success.
+  /// No current EGL display or context is required.
+  int native_fence_fd;
+  /// Apple: borrowed id<MTLSharedEvent> and its target value. Submit the
+  /// signal after the last read before handing off the fence. Higher values
+  /// must also cover that read. Supply a committed id<MTLCommandBuffer>
+  /// optionally for error observation. Clay retains both supplied objects.
+  void* metal_shared_event;
+  uint64_t metal_event_value;
+  void* metal_command_buffer;
+} ClayFenceSyncImportInfo;
+
+/// Import a consumer dependency without CPU waiting. Zero-initialize input,
+/// set struct_size and the selected fields. Transfer the resulting fence to
+/// ReleaseFront or UpdateFront, or destroy it. On Android do not close or
+/// reuse the transferred FD. On failure all inputs remain caller-owned.
+/// Unsupported backend/capability returns Unsupported. Invalid inputs or
+/// creation errors return Failed. Both clear *out and require another proof
+/// of completion before reuse. Never pass a failed import as a null fence.
+/// If the producer cannot enqueue a wait, Clay checks completion
+/// without blocking and retains an unresolved dependency on the backing.
+/// A queued GPU wait cannot report subsequent asynchronous device errors.
+CLAY_EXPORT ClayFenceSyncResult ClayFenceSyncImport(
+    const ClayFenceSyncImportInfo* input, ClayFenceSyncRef* out);
 
 /// Never waits for CPU completion or invokes an external CPU wait callback.
 /// A null fence is Signaled. Metal buffers not yet committed report Failed.
@@ -834,7 +880,9 @@ typedef struct {
   size_t struct_size;
   ClayFenceSyncWaitType type;
   /// Metal: borrowed MTLCommandBuffer bridged as void*, uncommitted, retaining
-  /// references, with no active encoder. GL: nullptr, using the caller's
+  /// references, with no active encoder. For pending imported events use
+  /// a buffer that has not been enqueued unless the supplied signal buffer
+  /// proves the queues differ. GL: nullptr, using the caller's
   /// current GL context. EGL requires a compatible display; Apple GL requires
   /// the producer's share group. No context is created or switched for waits.
   void* command_buffer;
@@ -940,7 +988,9 @@ CLAY_EXPORT void ClaySharedImageSinkSetFrameAvailableCallback(
     void* user_data);
 
 /// It's better to use ClaySharedImageSinkAccessor instead of the raw interfaces
-/// below
+/// below. UpdateFront and ReleaseFront consume produced_fence_sync for the
+/// previous front even when no next image is available. Null means no pending
+/// reads. A successful update does not indicate completion of the old reads.
 
 /// The out ClaySharedImageRef is owned by sink
 /// User must call `ClayRetainSharedImage` to retain it
@@ -960,7 +1010,8 @@ CLAY_EXPORT bool ClaySharedImageSinkAcquireBack(ClaySharedImageSinkRef sink_ref,
                                                 ClaySharedImageRef* out,
                                                 uint32_t* out_buffer_age);
 /// Legacy acquisition: does not wait for a free slot, but may CPU-wait for
-/// its fence. A failed wait returns false without changing outputs and keeps
+/// its fence. Imported native fences are polled once instead. A pending import
+/// or failed wait returns false without changing outputs and keeps
 /// the dependency on the back slot for retry. This is not a nonblocking fence
 /// operation; use the raw acquisition/get-fence APIs with explicit Poll or
 /// ServerWait when managing synchronization yourself.
@@ -968,6 +1019,30 @@ CLAY_EXPORT bool ClaySharedImageSinkTryAcquireBack(
     ClaySharedImageSinkRef sink_ref, const ClaySize* size,
     ClaySharedImageRef* out, uint32_t* out_buffer_age,
     ClaySharedImageNativeHandle handle = nullptr);
+
+typedef enum {
+  kClaySharedImageAcquireReady,
+  kClaySharedImageAcquireOrdered,
+  kClaySharedImageAcquireBusy,
+  kClaySharedImageAcquirePending,
+  kClaySharedImageAcquireUnsupported,
+  kClaySharedImageAcquireFailed,
+  kClaySharedImageAcquireDetached,
+} ClaySharedImageAcquireResult;
+
+/// Managed sinks, serialized producer only. Null context checks completion
+/// without GPU ordering. Only Ready or Ordered writes outputs. Ordered allows
+/// GPU access exclusively on the supplied stream. Commit that stream before
+/// SwapBack. Never abandon a queued wait or use Ordered for CPU mapping.
+/// Pending retains the dependency. Failed may retire unusable storage. Retry
+/// acquisition for a fresh buffer (age zero), or fall back to independent
+/// storage if the sink cannot replace it. Drain external GPU use before
+/// teardown.
+CLAY_EXPORT ClaySharedImageAcquireResult
+ClaySharedImageSinkTryAcquireBackWithWait(
+    ClaySharedImageSinkRef sink, const ClaySize* size,
+    const ClayFenceSyncWaitContext* context, ClaySharedImageRef* out,
+    uint32_t* out_buffer_age, ClaySharedImageNativeHandle handle = nullptr);
 
 CLAY_EXPORT bool ClaySharedImageSinkSwapBack(ClaySharedImageSinkRef sink_ref,
                                              ClayFenceSyncRef fence_sync);

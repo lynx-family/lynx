@@ -30,6 +30,11 @@
 
 namespace clay {
 namespace {
+void LogEGLFenceError(const char* operation) {
+  FML_LOG(ERROR) << "Failed to " << operation
+                 << " in EGL env, error: " << eglGetError();
+}
+
 bool HasEGLExtension(EGLDisplay display, const char* name) {
   const char* extensions = eglQueryString(display, EGL_EXTENSIONS);
   if (!extensions) return false;
@@ -98,8 +103,7 @@ AndroidEGLFenceSync::AndroidEGLFenceSync(CreationMode mode) {
     }
   }
   if (fence_ == EGL_NO_SYNC_KHR) {
-    FML_LOG(ERROR) << "Failed to create fence sync in EGL env, error: "
-                   << eglGetError();
+    LogEGLFenceError("create fence sync");
     // Publishing without a fence is safe only after the GPU has finished.
     if (mode == CreationMode::kAllowBlockingFallback) unsupported_ = false;
     if (mode == CreationMode::kAllowBlockingFallback &&
@@ -118,8 +122,7 @@ AndroidEGLFenceSync::~AndroidEGLFenceSync() {
   FML_DCHECK(eglDestroySyncKHR);
   EGLBoolean success = eglDestroySyncKHR(fence_display_, fence_);
   if (success == EGL_FALSE) {
-    FML_LOG(ERROR) << "Failed to delete fence sync in EGL env, error: "
-                   << eglGetError();
+    LogEGLFenceError("delete fence sync");
   }
 }
 
@@ -161,8 +164,7 @@ bool AndroidEGLFenceSync::ClientWait() {
   EGLint result =
       eglClientWaitSyncKHR(fence_display_, fence_, 0, EGL_FOREVER_KHR);
   if (result != EGL_CONDITION_SATISFIED_KHR) {
-    FML_LOG(ERROR) << "Failed to eglClientWaitSync in EGL env, error: "
-                   << eglGetError();
+    LogEGLFenceError("eglClientWaitSync");
   }
   return result == EGL_CONDITION_SATISFIED_KHR;
 }
@@ -196,8 +198,9 @@ FenceSync::WaitResult AndroidEGLFenceSync::EnqueueWaitResult() {
   if (!CheckEGLWaitSupported()) {
     return WaitResult::kUnsupported;
   }
-  return WaitEGLSync(fence_display_, fence_) ? WaitResult::kSuccess
-                                             : WaitResult::kFailed;
+  if (WaitEGLSync(fence_display_, fence_)) return WaitResult::kSuccess;
+  return eglGetError() == EGL_CONTEXT_LOST ? WaitResult::kContextLost
+                                           : WaitResult::kFailed;
 }
 
 void AndroidEGLFenceSync::ServerWait() {
@@ -297,7 +300,7 @@ NativeBufferEGLImageRepresentation::GetTexImage() {
             static_cast<AHardwareBufferImageBacking*>(backing)->CreateEGLImage(
                 egl_display_);
         if (egl_image_ == EGL_NO_IMAGE_KHR) {
-          FML_LOG(ERROR) << "Failed to import hardware buffer into EGL";
+          LogSharedImageError("Failed to import hardware buffer into EGL");
           glDeleteTextures(1, &texture);
           return std::nullopt;
         }
@@ -425,7 +428,14 @@ bool NativeBufferEGLImageRepresentation::EndWrite() {
 void NativeBufferEGLImageRepresentation::ConsumeFence(
     std::unique_ptr<FenceSync> fence_sync) {
   if (!fence_sync) return;
-  access_ready_ = fence_sync->EnqueueWait() || fence_sync->ClientWait();
+  using Result = FenceSync::WaitResult;
+  const auto result = fence_sync->EnqueueWaitResult();
+  context_lost_ |= result == Result::kContextLost;
+  // A missing extension can fall back to polling. A failed submission
+  // cannot invalidate the original FD, and a lost context cannot write
+  // even if that FD has since signaled.
+  access_ready_ = !context_lost_ &&
+                  (result == Result::kSuccess || fence_sync->WaitForAccess());
   if (!access_ready_) {
     GetBacking()->SetFenceSync(std::move(fence_sync));
   }

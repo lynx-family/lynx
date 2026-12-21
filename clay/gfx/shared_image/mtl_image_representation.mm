@@ -62,7 +62,7 @@ MTLImageRepresentation::MTLImageRepresentation(id<MTLDevice> device, id<MTLComma
 MTLImageRepresentation::~MTLImageRepresentation() {
   // Do not create/import a texture while destroying an unused or failed view.
   id<MTLTexture> tex = texture_.get();
-  if (tex == nil) {
+  if (tex == nil || IsContextLost()) {
     return;
   }
   auto command_buffer = fml::scoped_nsprotocol<id<MTLCommandBuffer>>([queue_ commandBuffer]);
@@ -148,7 +148,7 @@ bool MTLImageRepresentation::GetMTLTextureFromCVPixelBuffer() {
 }
 
 bool MTLImageRepresentation::BeginRead(ClaySharedImageReadResult* out) {
-  if (!access_ready_) {
+  if (!access_ready_ || IsContextLost()) {
     return false;
   }
   id<MTLTexture> texture = GetMTLTexture();
@@ -170,7 +170,7 @@ bool MTLImageRepresentation::BeginRead(ClaySharedImageReadResult* out) {
 
 bool MTLImageRepresentation::EndRead() { return access_ready_; }
 bool MTLImageRepresentation::BeginWrite(ClaySharedImageWriteResult* out) {
-  if (!access_ready_) {
+  if (!access_ready_ || IsContextLost()) {
     return false;
   }
   id<MTLTexture> texture = GetMTLTexture();
@@ -189,15 +189,27 @@ bool MTLImageRepresentation::BeginWrite(ClaySharedImageWriteResult* out) {
   };
   return true;
 }
-bool MTLImageRepresentation::EndWrite() { return access_ready_; }
+bool MTLImageRepresentation::EndWrite() { return access_ready_ && !IsContextLost(); }
+
+bool MTLImageRepresentation::IsContextLost() const {
+  return FenceSync::IsMetalQueueLost((__bridge void*)queue_.get());
+}
 
 void MTLImageRepresentation::ConsumeFence(std::unique_ptr<FenceSync> fence_sync) {
   if (!fence_sync) {
     return;
   }
   access_ready_ = false;
+  if (IsContextLost()) {
+    GetBacking()->SetFenceSync(std::move(fence_sync));
+    return;
+  }
   if (@available(macos 10.14, ios 12.0, tvos 12.0, *)) {
     if (fence_sync->GetType() == FenceSync::Type::kMetalEvent) {
+      if (fence_sync->IsOrderedOnMetalQueue((__bridge void*)queue_.get())) {
+        access_ready_ = true;
+        return;
+      }
       id<MTLCommandBuffer> buffer = [queue_ commandBuffer];
       if (fence_sync->EncodeMetalWait((__bridge void*)buffer)) {
         [buffer commit];
@@ -206,7 +218,7 @@ void MTLImageRepresentation::ConsumeFence(std::unique_ptr<FenceSync> fence_sync)
       }
     }
   }
-  access_ready_ = fence_sync->ClientWait();
+  access_ready_ = fence_sync->WaitForAccess();
   if (!access_ready_) {
     // Retain the failed proof on the backing so recreating a representation
     // cannot accidentally bypass it. BeginRead/BeginWrite fail closed.
@@ -215,7 +227,7 @@ void MTLImageRepresentation::ConsumeFence(std::unique_ptr<FenceSync> fence_sync)
 }
 
 std::unique_ptr<FenceSync> MTLImageRepresentation::ProduceFence() {
-  if (!access_ready_) {
+  if (!access_ready_ || IsContextLost()) {
     // Accessors may request a return fence after BeginRead/BeginWrite failed.
     // Preserve the original failed proof instead of replacing it with a new
     // successful marker from this queue.

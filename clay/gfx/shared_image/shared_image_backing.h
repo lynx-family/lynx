@@ -120,6 +120,8 @@ class SharedImageBacking
 
   void SetFenceSync(std::unique_ptr<FenceSync> fence_sync);
   std::unique_ptr<FenceSync> GetFenceSync();
+  bool HasReverseFence() const;
+  bool CanDiscardAfterFailure() const;
   // Public retrieval may expose a backing-owned completion snapshot. Internal
   // handoffs continue taking only the dependency installed with SetFenceSync.
   virtual std::unique_ptr<FenceSync> GetFenceSyncForClient();

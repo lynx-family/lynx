@@ -36,6 +36,8 @@ struct GLFBOInfo {
   // Whether the frame buffer has a depth/stencil attachment with a stencil
   // plane available for direct rendering.
   bool has_depth_stencil_attachment = false;
+  // A negative ID with a pending fence can be retried next frame.
+  bool pending_release_fence = false;
 };
 
 // Information passed during presentation of a frame.
