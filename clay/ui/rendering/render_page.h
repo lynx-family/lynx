@@ -18,6 +18,20 @@ namespace clay {
 // The root of the render tree.
 class RenderPage : public RenderBox {
  public:
+  class LayerProvider {
+   public:
+    virtual ~LayerProvider() = default;
+    virtual std::unique_ptr<PendingContainerLayer> BuildLayers(
+        const FloatPoint& offset) = 0;
+  };
+
+  void SetLayerProvider(const std::shared_ptr<LayerProvider>& provider) {
+    layer_provider_ = provider;
+  }
+  bool HasLayerProvider(const LayerProvider* provider) const {
+    return layer_provider_.lock().get() == provider;
+  }
+
   RenderPage();
   ~RenderPage() override;
 
@@ -31,6 +45,7 @@ class RenderPage : public RenderBox {
 #endif
 
  private:
+  std::weak_ptr<LayerProvider> layer_provider_;
   // This is the clay to physical pixel ratio. We scale the root layer by dpr if
   // logical pixels are used in clay.
   float scale_ratio_ = 1.0f;

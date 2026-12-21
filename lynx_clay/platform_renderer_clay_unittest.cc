@@ -24,6 +24,13 @@ struct Page final : PlatformRendererClayContext {
   }
   void RequestPaint() override { ++paints; }
 
+  std::shared_ptr<const RecordedContentClay> RecordContent(
+      const DisplayList&) override {
+    ++recordings;
+    return nullptr;
+  }
+
+  int recordings = 0;
   fml::WeakPtr<PlatformRendererClay> root;
   int paints = 0;
 };
@@ -84,6 +91,7 @@ TEST_F(PlatformRendererClayTest, PropertyUpdatesRetainContentAndResources) {
   native->UpdateDisplayList(kRootId, std::move(properties));
   context->Flush();
   EXPECT_EQ(page->paints, 2);
+  EXPECT_EQ(page->recordings, 1);
   EXPECT_EQ(root->GetDisplayList().GetContentItemsData(), items);
   EXPECT_FLOAT_EQ(root->GetOpacity(), 0.5f);
   ASSERT_NE(root->GetFilter(), nullptr);
@@ -92,9 +100,17 @@ TEST_F(PlatformRendererClayTest, PropertyUpdatesRetainContentAndResources) {
   native->UpdateDisplayList(kRootId, DisplayListBuilder().Fill(1).Build());
   context->Flush();
   EXPECT_TRUE(image->HasOneRef());
+  EXPECT_EQ(page->recordings, 2);
   EXPECT_FLOAT_EQ(root->GetOpacity(), 0.5f);
   ASSERT_NE(root->GetFilter(), nullptr);
   EXPECT_EQ(root->GetFilter()->data.filter.type, 1);
+
+  DisplayList cleared;
+  filter.data.filter = {0, 0.f};
+  cleared.AddSubtreeProperty(filter);
+  native->UpdateDisplayList(kRootId, std::move(cleared));
+  context->Flush();
+  EXPECT_EQ(root->GetFilter(), nullptr);
 }
 
 TEST_F(PlatformRendererClayTest, DrawViewOrderSurvivesPropertyOnlyUpdates) {

@@ -2,6 +2,7 @@
 # Licensed under the Apache License Version 2.0 that can be found in the
 # LICENSE file in the root directory of this source tree.
 
+import("../clay/common/config.gni")
 import("../core/Lynx.gni")
 import("../testing/test.gni")
 
@@ -65,5 +66,105 @@ if (enable_unittests) {
 
   unittest_exec("native_painting_clay_unittest_exec") {
     deps = [ ":native_painting_clay_testset" ]
+  }
+}
+
+# Only the integration target links both libraries. Split builds can keep
+# using native_painting without importing the Clay rendering backend.
+if (enable_clay || is_mac || is_win) {
+  lynx_core_source_set("box_recording") {
+    sources = [
+      "box_recorder_clay.cc",
+      "box_recorder_clay.h",
+    ]
+    public_configs = [ "../clay:config" ]
+    public_deps = [ "../clay/gfx" ]
+    if (enable_skity) {
+      public_deps += [ "../clay/gfx/skity" ]
+    } else {
+      public_deps += [ "//third_party/skia" ]
+    }
+    deps = [ "../gfx/display_list" ]
+  }
+
+  if (enable_unittests) {
+    unittest_set("box_recording_clay_testset") {
+      sources = [ "box_recorder_clay_unittest.cc" ]
+      deps = [
+        ":box_recording",
+        "../core/renderer/dom/fragment:display_list",
+      ]
+    }
+
+    unittest_exec("box_recording_clay_unittest_exec") {
+      deps = [ ":box_recording_clay_testset" ]
+      if (is_mac && enable_skity) {
+        # The standalone recorder does not embed Clay UI or image services.
+        ldflags = [ "-Wl,-dead_strip" ]
+        frameworks = [
+          "AppKit.framework",
+          "CoreGraphics.framework",
+          "CoreText.framework",
+          "Metal.framework",
+          "OpenGL.framework",
+        ]
+      }
+    }
+  }
+}
+
+if (is_mac || is_win) {
+  lynx_core_source_set("desktop_painting") {
+    sources = [
+      "desktop_ui_delegate.cc",
+      "desktop_ui_delegate.h",
+    ]
+    public_deps = [ "../clay/lynx_adaptor" ]
+    deps = [
+      ":box_recording",
+      ":native_painting",
+      "../clay/ui",
+    ]
+  }
+
+  if (enable_unittests) {
+    # Clay UI tests supply the fallback native view service. Pull only the
+    # required delegate objects from the desktop integration.
+    static_library("desktop_painting_test_support") {
+      testonly = true
+      complete_static_lib = true
+      public_deps = [ ":desktop_painting" ]
+    }
+
+    unittest_exec("desktop_painting_clay_unittest_exec") {
+      sources = [ "desktop_ui_delegate_unittest.cc" ]
+      deps = [
+        ":desktop_painting_test_support",
+        ":native_painting",
+        "../clay/ui",
+        "../core/renderer/dom",
+        "../core/shell",
+        "../core/shell/testing:mock_tasm_delegate_testset",
+        "//third_party/googletest:gtest",
+      ]
+      if (enable_skity) {
+        deps += [
+          "../clay/shell/platform/common/desktop/codec",
+          "../clay/shell/platform/common/desktop/svg",
+        ]
+      }
+      if (is_mac) {
+        ldflags = [ "-Wl,-dead_strip" ]
+        frameworks = [
+          "AppKit.framework",
+          "CoreGraphics.framework",
+          "CoreText.framework",
+          "CoreVideo.framework",
+          "Metal.framework",
+          "OpenGL.framework",
+          "QuartzCore.framework",
+        ]
+      }
+    }
   }
 }

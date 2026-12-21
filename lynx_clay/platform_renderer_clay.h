@@ -14,6 +14,7 @@
 namespace lynx::tasm {
 
 class PlatformRendererClay;
+struct RecordedContentClay;
 
 // UI-thread callbacks for one page binding. The native painting ref owns
 // the renderer tree. The host coalesces invalidations until its next frame.
@@ -22,6 +23,11 @@ class PlatformRendererClayContext {
   virtual ~PlatformRendererClayContext() = default;
   virtual void SetRootRenderer(fml::WeakPtr<PlatformRendererClay> root) = 0;
   virtual void RequestPaint() = 0;
+  // The host owns the graphics backend and its GPU release queue.
+  virtual std::shared_ptr<const RecordedContentClay> RecordContent(
+      const DisplayList&) {
+    return nullptr;
+  }
 };
 
 class PlatformRendererClay final : public PlatformRendererImpl {
@@ -31,6 +37,9 @@ class PlatformRendererClay final : public PlatformRendererImpl {
                        const PlatformRendererInitConfig& config,
                        std::shared_ptr<PlatformRendererClayContext> context);
 
+  const std::shared_ptr<const RecordedContentClay>& GetRecordedContent() const {
+    return recorded_content_;
+  }
   float GetOpacity() const { return opacity_.data.opacity; }
   const SubtreeProperty* GetFilter() const { return filter_.get(); }
 
@@ -45,6 +54,7 @@ class PlatformRendererClay final : public PlatformRendererImpl {
   void OnRemoveFromParent(bool) override;
 
   std::shared_ptr<PlatformRendererClayContext> context_;
+  std::shared_ptr<const RecordedContentClay> recorded_content_;
   base::auto_create_optional<SubtreeProperty> filter_;
 };
 

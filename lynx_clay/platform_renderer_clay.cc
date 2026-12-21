@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "base/include/log/logging.h"
+#include "core/renderer/starlight/style/css_type.h"
 
 namespace lynx::tasm {
 
@@ -27,7 +28,12 @@ void PlatformRendererClay::OnUpdateSubtreeProperties(const DisplayList& list) {
   for (size_t i = 0; i < list.GetSubtreePropertiesSize(); ++i) {
     const auto& property = list.GetSubtreePropertiesData()[i];
     if (property.type == DisplayListSubtreePropertyOpType::kFilter) {
-      *filter_ = property;
+      if (property.data.filter.type ==
+          static_cast<int>(starlight::FilterType::kNone)) {
+        filter_.reset();
+      } else {
+        *filter_ = property;
+      }
     }
   }
 }
@@ -36,6 +42,7 @@ void PlatformRendererClay::OnUpdateDisplayList(DisplayList list) {
   if (list.GetContentItemsSize() != 0) {
     // Begin/End clears a hidden subtree. Property updates retain the content.
     list.ClearSubtreeProperties();
+    recorded_content_ = context_->RecordContent(list);
     display_list_ = std::move(list);
   }
   context_->RequestPaint();

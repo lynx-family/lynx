@@ -20,6 +20,7 @@ lynx_core_source_set("common") {
 
   deps = [
     "../../../../clay/ui:ui",
+    "../../../../lynx_clay:desktop_painting",
     "../../../../third_party/rapidjson",
     "../../../embedder:embedder",
   ]

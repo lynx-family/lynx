@@ -16,6 +16,12 @@ const char* RenderPage::GetName() const { return "RenderPage"; }
 
 void RenderPage::Paint(PaintingContext& context, const FloatPoint& offset) {
   RenderBox::Paint(context, offset);
+  if (auto provider = layer_provider_.lock()) {
+    if (auto layers = provider->BuildLayers(offset)) {
+      context.StopRecordingIfNeeded();
+      context.AddLayer(layers.release());
+    }
+  }
   PaintChildren(context, offset);
 }
 
