@@ -69,6 +69,15 @@ class TextAttributes {
  public:
   TextAttributes(float default_font_size) : font_size{default_font_size} {}
 
+  ShadowData FirstTextShadow() const {
+    return text_shadow && !text_shadow->empty() ? text_shadow->front()
+                                                : ShadowData{};
+  }
+
+  uint32_t TextStrokeColor() const {
+    return text_stroke_color.value_or(DefaultColor::DEFAULT_TEXT_COLOR);
+  }
+
   base::flex_optional<base::InlineVector<ShadowData, 1>> text_shadow;
   base::flex_optional<base::InlineVector<float, 6>> auto_font_size_preset_sizes;
   base::flex_optional<std::vector<AutoFontSizeLineRange>>
