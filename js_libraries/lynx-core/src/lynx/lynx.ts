@@ -485,7 +485,9 @@ export class Lynx {
             return;
           }
           try {
-            const streamingBodyReceiver = new (this.getApp()._ReadableStreamClass)();
+            const streamingBodyReceiver = useStreaming
+              ? new (this.getApp()._ReadableStreamClass)()
+              : undefined;
 
             const resp = new (this.getApp().pageGlobal.Response)(
               useStreaming ? streamingBodyReceiver : response.body,
