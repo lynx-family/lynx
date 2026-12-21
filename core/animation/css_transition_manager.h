@@ -60,7 +60,7 @@ class CSSTransitionManager : public CSSKeyframeManager {
 
   bool HasRoutedTransition(tasm::CSSPropertyID css_id) const;
   static bool HasPlatformTransformContext(
-      const starlight::ComputedCSSStyle& style);
+      const starlight::ComputedCSSStyle& style, tasm::Element* element);
   void UpdatePlatformTransitionKeyframeOverrides(
       const tasm::StyleMap& keyframe_overrides);
   void UpdateLegacyPlatformTransformContext();
@@ -89,9 +89,15 @@ class CSSTransitionManager : public CSSKeyframeManager {
     tasm::CSSValue last_keyframe_value{};
 
     bool IsActive() const {
-      return state && (pending_snapshot ||
-                       state->animation->playback()->event_state() !=
-                           gfx::AnimationPlaybackState::EventState::kFinished);
+      if (!state) {
+        return false;
+      }
+      if (pending_snapshot) {
+        return true;
+      }
+      using EventState = gfx::AnimationPlaybackState::EventState;
+      const auto event = state->animation->playback()->event_state();
+      return event != EventState::kFinished && event != EventState::kCanceled;
     }
     void Reset(PlatformAnimationPtr next_state, bool keep_keyframe_value);
   };

@@ -283,7 +283,8 @@ void CSSKeyframeManager::AddParsedPropertyToNewAnimator(
 }
 
 AnimationBackendResult CSSKeyframeManager::EvaluatePlatformSupport(
-    ParsedPropertyMap& properties, bool can_refresh_underlying_values) {
+    const starlight::AnimationData& data, ParsedPropertyMap& properties,
+    bool can_refresh_underlying_values) {
   // TODO: Profile caching eligibility by kind/property, keyframes/timing,
   // dynamic inputs, events and capabilities. Hits must still resolve endpoints
   // and validate the node.
@@ -296,6 +297,11 @@ AnimationBackendResult CSSKeyframeManager::EvaluatePlatformSupport(
       painting_context->GetPlatformAnimationCapabilities();
   gfx::AnimationEventCapabilityMask required_events = 0;
   const bool keyframe = GetAnimationKind() == gfx::AnimationKind::kKeyframe;
+  if (keyframe &&
+      (data.duration <= 0 || data.iteration_count == 0 ||
+       element_->element_manager()->IsFragmentLayerRenderModeOn())) {
+    return {false, AnimationFallbackReason::kBackendUnavailable};
+  }
   for (const auto* events :
        {&element_->event_map(), &element_->lepus_event_map(),
         &element_->global_bind_event_map()}) {
@@ -575,7 +581,20 @@ void CSSKeyframeManager::SetAnimationDataAndPlayInternal(
     bool play_handles_initial_frame, bool use_new_pipeline_cleanup,
     const tasm::StyleMap* new_base_resolved_styles,
     const tasm::StyleMap* new_underlying_layout_only_styles,
-    const tasm::CustomPropertiesMap* new_base_custom_properties) {
+    const tasm::CustomPropertiesMap* new_base_custom_properties,
+    const starlight::ComputedCSSStyle* new_base_style) {
+  // The new styling pipeline hasn't committed the incoming style yet.
+  bool blocked_by_path = false;
+  if (kHasPlatformAnimationBackend && !anim_data.empty() && element_) {
+    const auto* style =
+        new_base_style ? new_base_style : element_->computed_css_style();
+    if (style && style->HasOffsetPath()) {
+      auto* context = element_->painting_context();
+      blocked_by_path =
+          context && context->GetPlatformAnimationCapabilities().backend ==
+                         gfx::AnimationBackendType::kAndroid;
+    }
+  }
   auto underlying_values_changed = [&](const PlatformAnimationState& state) {
     for (const auto& entry : state.underlying_endpoint_values) {
       if (entry.second !=
@@ -585,7 +604,10 @@ void CSSKeyframeManager::SetAnimationDataAndPlayInternal(
     }
     return false;
   };
-  if (anim_data.size() == animation_data_.size() &&
+  // Reconsider both handoff directions even when the animation declaration
+  // is unchanged and Core currently owns all transform tracks.
+  if (blocked_by_path == transform_blocked_by_path_ &&
+      anim_data.size() == animation_data_.size() &&
       std::equal(anim_data.begin(), anim_data.end(), animation_data_.begin()) &&
       !force_rebuild && invalidated_keyframes_.empty() &&
       (!kHasPlatformAnimationBackend ||
@@ -595,6 +617,7 @@ void CSSKeyframeManager::SetAnimationDataAndPlayInternal(
                     }))) {
     return;
   }
+  transform_blocked_by_path_ = blocked_by_path;
   animation_data_ = anim_data;
 
   struct PreparedSlot {
@@ -612,7 +635,8 @@ void CSSKeyframeManager::SetAnimationDataAndPlayInternal(
     // Reserve one slot per declaration before any slot owns a result.
     prepared.reserve(animation_data_.size());
     tasm::CSSIDBitset core_properties;
-    if (element_->HasRoutedTransition(tasm::kPropertyIDTransform)) {
+    if (element_->HasRoutedTransition(tasm::kPropertyIDTransform) ||
+        blocked_by_path) {
       core_properties.Set(tasm::kPropertyIDTransform);
     }
     if (!use_new_pipeline_cleanup &&
@@ -902,9 +926,10 @@ void CSSKeyframeManager::SyncAnimationDataForNewPipeline(
               KEYFRAME_MANAGER_SYNC_ANIMATION_DATA_FOR_NEW_PIPELINE);
   // New styling samples in CollectAnimationUpdatesForNewPipeline() and
   // composes the final style in the same outer style pass.
-  SetAnimationDataAndPlayInternal(
-      anim_data, force_rebuild, false, true, new_base_resolved_styles,
-      new_underlying_layout_only_styles, new_base_custom_properties);
+  SetAnimationDataAndPlayInternal(anim_data, force_rebuild, false, true,
+                                  new_base_resolved_styles,
+                                  new_underlying_layout_only_styles,
+                                  new_base_custom_properties, new_base_style);
   if (new_base_style != nullptr) {
     UpdateUnderlyingValuesFromComputedStyle(*new_base_style,
                                             new_underlying_layout_only_styles);
@@ -1322,7 +1347,7 @@ CSSKeyframeManager::PreparedAnimation::PreparedAnimation(
   if (routing_enabled && !parsed_properties.empty() &&
       !has_custom_property_keyframes) {
     backend_result = manager.EvaluatePlatformSupport(
-        parsed_properties, base_resolved_styles != nullptr);
+        data, parsed_properties, base_resolved_styles != nullptr);
     if (backend_result.CanRun() && manager.element_->IsShadowNodeVirtual()) {
       backend_result = {false, AnimationFallbackReason::kBackendUnavailable};
     }

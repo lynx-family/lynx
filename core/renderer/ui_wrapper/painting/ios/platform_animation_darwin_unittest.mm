@@ -975,7 +975,8 @@ id HasElapsedTime(NSTimeInterval elapsedTime) {
   gfx::TransformOperations from, to, next;
   from.AppendRotate(gfx::TransformOperation::kRotateX, 45);
   to.AppendTranslate({100.f, gfx::LengthUnit::kPercent}, {}, {});
-  to.AppendRotate(gfx::TransformOperation::kRotateY, 720);
+  to.AppendRotate(gfx::TransformOperation::kRotateY, 540);
+  to.AppendRotate(gfx::TransformOperation::kRotateY, 180);
   next.AppendRotate(gfx::TransformOperation::kRotateY, 900);
   ApplyTransformTransition(self.ui, {}, from);
   layer.displayedLayer = [ManuallyDrivenAnimationLayer layer];
@@ -989,6 +990,8 @@ id HasElapsedTime(NSTimeInterval elapsedTime) {
   CAAnimationGroup* resized = (CAAnimationGroup*)[layer animationForKey:key];
   NSArray* tracks = @[ @"transform", @"transform.rotation.x", @"transform.rotation.y" ];
   XCTAssertEqualObjects([resized.animations valueForKey:@"keyPath"], tracks);
+  CABasicAnimation* rotateY = (CABasicAnimation*)resized.animations.lastObject;
+  XCTAssertEqualWithAccuracy([rotateY.toValue doubleValue], 4 * M_PI, 1e-4);
   XCTAssertEqual(resized.beginTime, before.beginTime);
   CABasicAnimation* matrix = (CABasicAnimation*)resized.animations.firstObject;
   XCTAssertEqualWithAccuracy([matrix.toValue CATransform3DValue].m41, 200, 1e-5);
@@ -1220,6 +1223,32 @@ id HasElapsedTime(NSTimeInterval elapsedTime) {
   OCMVerify(times(1), [self.events sendAnimationEvent:self.ui
                                             eventName:@"transitioncancel"
                                           eventParams:[OCMArg any]]);
+}
+
+- (void)testNegativeTransitionDelayIsAppliedOnce {
+  auto transition = OpacityCommand(1, 1000);
+  transition.kind = gfx::AnimationKind::kTransition;
+  transition.animation_data.delay = -250;
+  CALayer* layer = self.ui.view.layer;
+  layer.speed = 0;
+  layer.timeOffset = 10;
+  Apply(self.ui, std::move(transition));
+  CAAnimation* animation = [layer animationForKey:@"transition-opacity"];
+  XCTAssertEqualWithAccuracy(animation.beginTime, 9.75, 1e-5);
+  [animation.delegate animationDidStart:animation];
+  OCMVerify(times(1), [self.events sendAnimationEvent:self.ui
+                                            eventName:@"transitionstart"
+                                          eventParams:HasElapsedTime(0.25)]);
+
+  // After 250 ms the effect is halfway through, but Core will apply the delay itself.
+  layer.timeOffset = 10.25;
+  const auto elapsed = lynx::fml::TimeDelta::FromMilliseconds(250);
+  const auto earliest = lynx::fml::TimePoint::Now() - elapsed;
+  auto snapshot = DetachTransition(self.ui, 1, Snapshot::Capture::kTimeline);
+  const auto latest = lynx::fml::TimePoint::Now() - elapsed;
+  XCTAssertTrue(snapshot->timeline().started);
+  XCTAssertTrue(snapshot->timeline().start_time >= earliest);
+  XCTAssertTrue(snapshot->timeline().start_time <= latest);
 }
 
 - (void)testOpacityTransitionRetargetsBeforeFirstFrameAndCancels {

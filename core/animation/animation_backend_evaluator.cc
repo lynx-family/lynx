@@ -5,9 +5,11 @@
 #include "core/animation/animation_backend_evaluator.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 #include "gfx/animation/timing_function.h"
+#include "gfx/geometry/decomposed_transform.h"
 
 namespace lynx {
 namespace animation {
@@ -93,6 +95,7 @@ bool IsTimingFunctionSupported(
     case gfx::TimingFunctionType::kLinear:
       return (supported_types & gfx::kTimingFunctionLinear) != 0;
     case gfx::TimingFunctionType::kCubicBezier:
+      // Assume valid CSS curves. Only X coordinates are bounded to [0, 1].
       return (supported_types & gfx::kTimingFunctionCubicBezier) != 0;
     case gfx::TimingFunctionType::kSteps:
       return (supported_types & gfx::kTimingFunctionSteps) != 0;
@@ -128,7 +131,7 @@ bool IsTranslateComponentSupported(
   const auto required_unit = value.unit == gfx::LengthUnit::kPercent
                                  ? gfx::kTransformUnitPercent
                                  : gfx::kTransformUnitNumber;
-  return (supported_units & required_unit) != 0;
+  return std::isfinite(value.value) && (supported_units & required_unit) != 0;
 }
 
 // Collect the axes needed by this keyframe's scale or skew operation. Neutral
@@ -217,7 +220,8 @@ struct TransformEndpoint {
   ScaledTranslation x;
   ScaledTranslation y;
   TransitionRotation rotation;
-  double degrees{0.0};
+  std::array<float, 3> degrees{};
+  std::array<int, 3> rotation_prefix{};
   const gfx::TransformOperations* operations{nullptr};
   bool has_skew{false};
 
@@ -230,16 +234,35 @@ struct TransformEndpoint {
     return {};
   }
 
-  bool CanInterpolateWith(const TransformEndpoint& other) const {
+  bool CanInterpolateWith(const TransformEndpoint& other,
+                          gfx::AnimationBackendType backend) const {
     if (!x.CanInterpolateWith(other.x) || !y.CanInterpolateWith(other.y)) {
       return false;
     }
-    // Core blends a mismatched suffix as a matrix. A separate rotation
-    // track would preserve turns that the matrix no longer represents.
+    // Independent tracks cannot reverse the order of axes shared by both ends.
+    const int common = rotation.axes & other.rotation.axes;
+    for (size_t i = 0; common && i < rotation_prefix.size(); ++i) {
+      const int a = rotation_prefix[i], b = other.rotation_prefix[i];
+      if (a && b && (a & common) != (b & common)) {
+        return false;
+      }
+    }
+    if (backend == gfx::AnimationBackendType::kAndroid) {
+      return true;
+    }
     const size_t count = std::max(operations->size(), other.operations->size());
-    if ((rotation.axes || other.rotation.axes) &&
-        operations->MatchingPrefixLength(*other.operations) != count) {
-      return false;
+    // Changing the rotation axis uses independent tracks. Keep the Core
+    // matrix fallback when a rotation changes places with another operation.
+    if (rotation.axes || other.rotation.axes) {
+      const auto& a = operations->GetOperations();
+      const auto& b = other.operations->GetOperations();
+      for (size_t i = 0; i < std::min(a.size(), b.size()); ++i) {
+        if (a[i].type != b[i].type &&
+            (!(a[i].type & TransitionRotation::kAllAxes) ||
+             !(b[i].type & TransitionRotation::kAllAxes))) {
+          return false;
+        }
+      }
     }
     if (has_skew || other.has_skew) {
       // A fixed skew can couple scale and translation across axes.
@@ -259,10 +282,35 @@ struct TransformEndpoint {
   }
 };
 
+bool CanAnimateViewMatrix(const gfx::TransformOperation& operation) {
+  // Match MatrixMathUtils.decomposeMatrix's singularity threshold. Android
+  // animates Euler angles, even when Core would take a different rotation path.
+  constexpr double kEpsilon = 1e-5;
+  const auto& data = operation.matrix.matrix_data;
+  if (!std::all_of(data.begin(), data.end(),
+                   [](float v) { return std::isfinite(v); })) {
+    return false;
+  }
+  const auto matrix = operation.GetMatrix(0, 0);
+  // A reflected matrix decomposes into a different rotation and scale on View.
+  const double determinant = matrix.determinant();
+  if (matrix.HasPerspective() || !std::isfinite(determinant) ||
+      determinant < kEpsilon) {
+    return false;
+  }
+  // View exposes XYZ translation and rotation, but only XY scale and no shear.
+  gfx::DecomposedTransform parts;
+  return gfx::DecomposeTransform(&parts, matrix) &&
+         std::abs(parts.scale[2] - 1) < kEpsilon &&
+         std::abs(parts.skew[0]) < kEpsilon &&
+         std::abs(parts.skew[1]) < kEpsilon &&
+         std::abs(parts.skew[2]) < kEpsilon;
+}
+
 bool IsTransformValueSupported(
     const gfx::Keyframe* keyframe,
     const gfx::AnimationPropertyCapability& capability,
-    TransformEndpoint* endpoint) {
+    gfx::AnimationBackendType backend, TransformEndpoint* endpoint) {
   using TransformOperation = gfx::TransformOperation;
   const auto* transform_keyframe =
       static_cast<const gfx::TransformKeyframe*>(keyframe);
@@ -270,44 +318,65 @@ bool IsTransformValueSupported(
     return false;
   }
   const auto& operations = transform_keyframe->ResolvedValue();
-  if (endpoint) {
-    endpoint->operations = &operations;
-  }
+  const bool ios = backend == gfx::AnimationBackendType::kIOS;
+  endpoint->operations = &operations;
+  auto& sx = endpoint->x.scale;
+  auto& sy = endpoint->y.scale;
   bool has_scale = false;
+  int previous_axis = 0;
   for (const auto& operation : operations.GetOperations()) {
     if (!IsTransformOperationSupported(operation, capability)) {
       return false;
     }
-    if (!endpoint) {
-      continue;
+    if (operation.type == TransformOperation::kMatrix ||
+        operation.type == TransformOperation::kMatrix3d) {
+      // A matrix can hide a scale or translation from the checks below.
+      endpoint->rotation.compatible_axes = 0;
+      return operations.size() == 1 && (ios || CanAnimateViewMatrix(operation));
     }
-    // A matrix can hide another scale or translation from the checks below.
-    if (operations.size() > 1 &&
-        (operation.type == TransformOperation::kMatrix ||
-         operation.type == TransformOperation::kMatrix3d)) {
+    // One track per axis can only combine adjacent rotations on that axis.
+    const auto axis = operation.type & TransitionRotation::kAllAxes;
+    if ((endpoint->rotation.axes & axis) && previous_axis != axis) {
       return false;
     }
+    previous_axis = axis;
     if (operation.type == TransformOperation::kScale) {
-      if (has_scale) {
+      if (ios && has_scale) {
         return false;
       }
       has_scale = true;
-      endpoint->x.scale = operation.scale.x;
-      endpoint->y.scale = operation.scale.y;
-    } else if (operation.type == TransformOperation::kSkew) {
-      endpoint->has_skew = true;
-    }
-    auto& rotation = endpoint->rotation;
-    const auto axis = operation.type & TransitionRotation::kAllAxes;
-    if (axis) {
-      if (rotation.axes) {
+      sx *= operation.scale.x;
+      sy *= operation.scale.y;
+      if (!std::isfinite(sx) || !std::isfinite(sy) ||
+          (!ios && (sx < 0) != (sy < 0))) {
         return false;
       }
-      rotation.axes = axis;
-      rotation.compatible_axes &= axis;
-      endpoint->degrees = operation.rotate.degree;
+      if (ios && (sx <= 0 || sy <= 0)) {
+        endpoint->rotation.compatible_axes = 0;
+      }
+      continue;
+    }
+    auto& rotation = endpoint->rotation;
+    if (axis) {
+      // Only a commuting scale may precede a rotation. Both executors
+      // accumulate full turns independently on each axis.
+      const size_t index = axis == TransformOperation::kRotateX   ? 0
+                           : axis == TransformOperation::kRotateY ? 1
+                                                                  : 2;
+      auto& degrees = endpoint->degrees[index];
+      degrees += operation.rotate.degree;
+      const bool compatible_scale = index == 2 ? sx == sy : sx == 1 && sy == 1;
+      if (!compatible_scale || !std::isfinite(degrees)) {
+        return false;
+      }
+      rotation.axes |= axis;
+      endpoint->rotation_prefix[index] = rotation.axes;
     } else if (operation.type == TransformOperation::kTranslate) {
       const auto& translate = operation.translate;
+      // A View translation track cannot follow a rotated arc.
+      if (!ios && rotation.axes) {
+        return false;
+      }
       if (has_scale) {
         endpoint->x.Add(translate.x);
         endpoint->y.Add(translate.y);
@@ -317,8 +386,11 @@ bool IsTransformValueSupported(
           (translate.x.value ? TransformOperation::kRotateX : all_axes) &
           (translate.y.value ? TransformOperation::kRotateY : all_axes) &
           (translate.z.value ? TransformOperation::kRotateZ : all_axes);
-    } else if (!operation.IsIdentity()) {
-      rotation.compatible_axes = 0;
+    } else if (operation.type == TransformOperation::kSkew) {
+      endpoint->has_skew = true;
+      if (!operation.IsIdentity()) {
+        rotation.compatible_axes = 0;
+      }
     }
   }
   return true;
@@ -368,18 +440,17 @@ AnimationBackendResult EvaluateAnimationBackend(
     if (value_type == gfx::KeyframeValueType::kTransform) {
       TransformEndpoint current;
       if (!IsTransformValueSupported(keyframe, *property_capability,
-                                     is_ios ? &current : nullptr)) {
+                                     capabilities.backend, &current) ||
+          (index > 0 &&
+           !previous.CanInterpolateWith(current, capabilities.backend))) {
         return Unsupported(AnimationFallbackReason::kUnsupportedValue);
       }
-      // TODO: Apply the same fallback to other native backends that cannot
-      // interpolate transforms in declaration order.
       if (is_ios) {
         // Only adjacent keyframes share a rotation interval. Transitions also
         // retain their constraints for retargeting.
         const auto interval = current.rotation.CombinedWith(
             ios_transition ? result.transition_rotation : previous.rotation);
-        if (!interval.CanSplit() ||
-            (index > 0 && !previous.CanInterpolateWith(current))) {
+        if (!interval.CanSplit()) {
           return Unsupported(AnimationFallbackReason::kUnsupportedValue);
         }
         if (ios_transition) {
@@ -388,11 +459,14 @@ AnimationBackendResult EvaluateAnimationBackend(
           // LynxKeyframeAnimator inserts samples every three radians.
           constexpr double kMaxStepDegrees =
               3.0 * 180.0 / 3.14159265358979323846;
-          has_subdivided_rotation |=
-              std::abs(current.degrees - previous.degrees) > kMaxStepDegrees;
+          for (size_t axis = 0; axis < current.degrees.size(); ++axis) {
+            has_subdivided_rotation |=
+                std::abs(current.degrees[axis] - previous.degrees[axis]) >
+                kMaxStepDegrees;
+          }
         }
-        previous = current;
       }
+      previous = current;
     }
     // The builder resolves CSS timing for each outgoing interval. The last
     // frame has no outgoing interval, but its value still needs checking.

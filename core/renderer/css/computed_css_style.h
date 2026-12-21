@@ -528,6 +528,11 @@ class ComputedCSSStyle {
     return new_animator_interpolation_;
   }
 
+  // Reset leaves an empty array for the platform style update.
+  bool HasOffsetPath() const {
+    return offset_path_ && offset_path_->size() != 0;
+  }
+
   const fml::RefPtr<lepus::CArray>& GetOffsetPath() const {
     return offset_path_;
   }

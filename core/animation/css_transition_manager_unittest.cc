@@ -854,6 +854,25 @@ TEST_F(CSSTransitionManagerTest,
   EXPECT_EQ(commands.back().type, Command::kCancel);
 }
 
+TEST_F(CSSTransitionManagerTest, RoutesTransitionWithNegativeDelay) {
+  auto element = InitRoutedElement();
+  auto from = MakeTransformTransitionStyle("translateX(0px)");
+  auto to = MakeTransformTransitionStyle("translateX(80px)");
+  for (long delay : {-2001L, -2000L, -500L}) {
+    animation::CSSTransitionManager manager(element.get());
+    to.transition_data().delays.front() = delay;
+    UpdateTransition(manager, from, to);
+    ASSERT_EQ(manager.HasRoutedTransition(kPropertyIDTransform), delay > -2000);
+    if (delay > -2000) {
+      const auto& cmd = element->platform_animation_commands_->back();
+      EXPECT_EQ(cmd.animation_data.delay, delay);
+      cmd.playback->ClaimEvent(
+          cmd.executor, gfx::AnimationPlaybackState::EventState::kCanceled);
+      EXPECT_FALSE(manager.HasRoutedTransition(kPropertyIDTransform));
+    }
+  }
+}
+
 TEST_F(CSSTransitionManagerTest,
        LegacyStylingSamplesFallbackBeforeReleasingPlatformTransition) {
   manager->enable_new_styling_pipeline_ = false;
@@ -1076,6 +1095,8 @@ TEST_F(CSSTransitionManagerTest,
 
 TEST_F(CSSTransitionManagerTest,
        RoutedOpacityTransitionHandsOffAndRetargetsWithPlatformUpdate) {
+  manager->SetInspectorAnimationObserver(
+      std::make_shared<InspectorAnimationObserver>());
   manager->supports_platform_animation_routing_ = true;
   manager->GetConfig()->SetEnableFiberArch(true);
   auto make_style = [this](float opacity, bool transition = true) {
@@ -1449,13 +1470,40 @@ TEST_F(CSSTransitionManagerTest,
   ExpectTransformRotation(transition, frame, 90);
 }
 
+TEST_F(CSSTransitionManagerTest, TypedHandoffAcrossRotationAxes) {
+  auto element = InitRoutedElement();
+  animation::CSSTransitionManager transition(element.get());
+  auto start = MakeTransformTransitionStyle("rotateX(720deg)");
+  auto end = MakeTransformTransitionStyle("rotateY(-720deg)");
+  auto context = MakeTransformTransitionStyle("rotateY(-720deg)", "500px");
+  end.transition_data().durations.front() = 200000;
+  UpdateTransition(transition, start, end);
+  ASSERT_TRUE(transition.HasRoutedTransition(kPropertyIDTransform));
+  UpdateTransition(transition, end, context);
+  auto snapshot =
+      element->platform_animation_commands_->back().transition_snapshot;
+  ASSERT_TRUE(snapshot && snapshot->capture_timeline());
+  gfx::TransformOperations from;
+  from.AppendRotate(gfx::TransformOperation::kRotateX, 720);
+  auto frame = fml::TimePoint::Now();
+  snapshot->PublishTransform(
+      from, {}, {frame - fml::TimeDelta::FromMilliseconds(100000), true});
+  auto sample = transition.CollectTransitionUpdatesForNewPipeline(frame);
+  auto ops = sample.property_overrides.at(kPropertyIDTransform).GetArray();
+  ASSERT_GE(ops->size(), 2u);
+  EXPECT_NEAR(ops->get(0).Array()->get(1).Number(), 360, 2);
+  EXPECT_NEAR(ops->get(1).Array()->get(1).Number(), -360, 2);
+}
+
 TEST_F(CSSTransitionManagerTest, TransformRetargetToRepeatedAxisKeepsTurns) {
   auto element = InitRoutedElement();
   animation::CSSTransitionManager transition(element.get());
   const auto initial = MakeTransformTransitionStyle("rotate(0deg)");
-  const auto target = MakeTransformTransitionStyle("rotate(900deg)");
-  const auto retarget =
-      MakeTransformTransitionStyle("rotate(450deg) rotateZ(270deg)");
+  const auto target = MakeTransformTransitionStyle(
+      "rotateX(720deg) rotateY(-720deg) rotate(900deg)");
+  const auto retarget = MakeTransformTransitionStyle(
+      "rotateX(1080deg) rotateY(-1080deg) rotate(450deg) rotateZ(270deg)",
+      "500px");
   UpdateTransition(transition, initial, target);
   UpdateTransition(transition, target, retarget);
   ASSERT_TRUE(element->HasPendingPlatformAnimationCommands());
@@ -1465,12 +1513,17 @@ TEST_F(CSSTransitionManagerTest, TransformRetargetToRepeatedAxisKeepsTurns) {
   ASSERT_TRUE(snapshot && !snapshot->capture_timeline());
   PublishTransitionMatrix(*snapshot,
                           gfx::TransformOperation::Matrix{}.matrix_data,
-                          {{0, 0, 360}, 4});
+                          {{360, -360, 360}, 7});
 
   auto frame = fml::TimePoint::FromTicks(1000000000);
   transition.CollectTransitionUpdatesForNewPipeline(frame);
   frame = frame + fml::TimeDelta::FromMilliseconds(500);
-  ExpectTransformRotation(transition, frame, 450);
+  auto sample = transition.CollectTransitionUpdatesForNewPipeline(frame);
+  auto ops = sample.property_overrides.at(kPropertyIDTransform).GetArray();
+  ASSERT_GE(ops->size(), 3u);
+  EXPECT_NEAR(ops->get(0).Array()->get(1).Number(), 540, 1e-3);
+  EXPECT_NEAR(ops->get(1).Array()->get(1).Number(), -540, 1e-3);
+  EXPECT_NEAR(ops->get(2).Array()->get(1).Number(), 450, 1e-3);
 }
 
 TEST_F(CSSTransitionManagerTest,
@@ -1481,7 +1534,7 @@ TEST_F(CSSTransitionManagerTest,
       MakeTransformTransitionStyle("translateX(0px) rotateX(120deg)");
   const auto target = MakeTransformTransitionStyle("translateX(0px)");
   const auto retarget =
-      MakeTransformTransitionStyle("translateX(0px) rotateY(90deg)");
+      MakeTransformTransitionStyle("translateX(0px) rotateY(90deg)", "500px");
   UpdateTransition(transition, initial, target);
   UpdateTransition(transition, target, retarget);
   ASSERT_TRUE(element->HasPendingPlatformAnimationCommands());
@@ -1523,7 +1576,7 @@ TEST_F(CSSTransitionManagerTest,
   };
   auto observer = std::make_shared<RecordingObserver>();
   manager->SetInspectorAnimationObserver(observer);
-  manager->supports_platform_animation_routing_ = true;
+  manager->supports_platform_animation_routing_ = false;
   manager->GetConfig()->SetEnableFiberArch(true);
   auto test_element = InitElement();
   test_element->has_painting_node_ = true;
