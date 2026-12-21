@@ -4,78 +4,152 @@
 
 #include "core/renderer/css/ng/matcher/selector_matcher.h"
 
-#include "base/include/auto_reset.h"
+#include <type_traits>
+
 #include "core/renderer/css/ng/css_ng_utils.h"
 #include "core/renderer/css/ng/selector/lynx_css_selector_list.h"
 
 namespace lynx {
 namespace css {
 
-static StyleNode* Parent(
-    const SelectorMatcher::SelectorMatchingContext& context) {
-  if (context.holder == context.shadow_host) return nullptr;
-  auto* parent = context.holder->SelectorMatchingParent();
-  if (!parent && context.shadow_host &&
-      context.holder->HolderParent() == context.shadow_host) {
-    return context.shadow_host;
-  }
-  return parent;
-}
+namespace {
 
-bool SelectorMatcher::Match(const SelectorMatchingContext& context) const {
-  base::AutoReset<bool> reset_in_match(&in_match_, true);
+enum MatchResult {
+  kMatches,
+  kFailsLocally,
+  kFailsAllSiblings,
+  kFailsCompletely
+};
 
-  return MatchSelector(context) == kMatches;
-}
+struct NoShadowHost {};
 
-SelectorMatcher::MatchResult SelectorMatcher::MatchSelector(
-    const SelectorMatchingContext& context) const {
-  if (context.holder == context.shadow_host &&
-      !context.matching_host_argument &&
-      !context.selector->CompoundMatchesShadowHost()) {
-    return kFailsLocally;
-  }
-  if (!MatchSimple(context)) {
-    return kFailsLocally;
-  }
-  if (context.selector->IsLastInTagHistory()) {
-    return kMatches;
-  }
+struct ShadowHostState {
+  StyleNode* shadow_host;
+  bool matching_host_argument;
+};
 
-  MatchResult match;
-  if (context.selector->Relation() != LynxCSSSelector::kSubSelector) {
-    match = MatchForRelation(context);
+template <bool kWithShadowHost>
+using HostState =
+    std::conditional_t<kWithShadowHost, ShadowHostState, NoShadowHost>;
+
+template <bool kWithShadowHost>
+inline StyleNode* Parent(StyleNode* holder, HostState<kWithShadowHost> host) {
+  if constexpr (kWithShadowHost) {
+    if (holder == host.shadow_host) return nullptr;
+    auto* parent = holder->SelectorMatchingParent();
+    if (!parent && holder->HolderParent() == host.shadow_host) {
+      return host.shadow_host;
+    }
+    return parent;
   } else {
-    match = MatchForSubSelector(context);
+    return holder->SelectorMatchingParent();
   }
-  return match;
 }
 
-static inline SelectorMatcher::SelectorMatchingContext NextContext(
-    const SelectorMatcher::SelectorMatchingContext& context) {
-  SelectorMatcher::SelectorMatchingContext next_context(context);
-  DCHECK(context.selector->TagHistory());
-  next_context.selector = context.selector->TagHistory();
-  return next_context;
+bool MatchPseudoElement(const LynxCSSSelector* selector, StyleNode* holder) {
+  switch (selector->GetPseudoType()) {
+    case LynxCSSSelector::PseudoType::kPseudoPlaceholder:
+      return holder->HasPseudoState(tasm::kPseudoStatePlaceHolder);
+    case LynxCSSSelector::PseudoType::kPseudoSelection:
+      return holder->HasPseudoState(tasm::kPseudoStateSelection);
+    default:
+      return false;
+  }
 }
 
-SelectorMatcher::MatchResult SelectorMatcher::MatchForSubSelector(
-    const SelectorMatchingContext& context) const {
-  SelectorMatchingContext next_context = NextContext(context);
-  return MatchSelector(next_context);
+template <bool kWithShadowHost>
+MatchResult MatchSelector(const LynxCSSSelector* selector, StyleNode* holder,
+                          HostState<kWithShadowHost> host);
+
+template <bool kWithShadowHost>
+bool MatchPseudoNot(const LynxCSSSelector* selector, StyleNode* holder,
+                    HostState<kWithShadowHost> host) {
+  DCHECK(selector->SelectorList());
+  for (const LynxCSSSelector* sub = selector->SelectorList()->First(); sub;
+       sub = LynxCSSSelectorList::Next(*sub)) {
+    if (MatchSelector<kWithShadowHost>(sub, holder, host) == kMatches) {
+      return false;
+    }
+  }
+  return true;
 }
 
-SelectorMatcher::MatchResult SelectorMatcher::MatchForRelation(
-    const SelectorMatchingContext& context) const {
-  if (context.matching_host_argument) return kFailsCompletely;
-  SelectorMatchingContext next_context = NextContext(context);
-  LynxCSSSelector::RelationType relation = context.selector->Relation();
+template <bool kWithShadowHost>
+bool MatchPseudoClass(const LynxCSSSelector* selector, StyleNode* holder,
+                      HostState<kWithShadowHost> host) {
+  switch (selector->GetPseudoType()) {
+    case LynxCSSSelector::kPseudoHost: {
+      if constexpr (kWithShadowHost) {
+        if (holder != host.shadow_host) return false;
+        auto* argument = selector->SelectorListSelector();
+        if (!argument) return true;
+        return MatchSelector<true>(argument, holder,
+                                   ShadowHostState{host.shadow_host, true}) ==
+               kMatches;
+      } else {
+        return false;
+      }
+    }
+    case LynxCSSSelector::kPseudoNot:
+      return MatchPseudoNot<kWithShadowHost>(selector, holder, host);
+    case LynxCSSSelector::kPseudoHover:
+      return holder->HasPseudoState(tasm::kPseudoStateHover);
+    case LynxCSSSelector::kPseudoActive:
+      return holder->HasPseudoState(tasm::kPseudoStateActive);
+    case LynxCSSSelector::kPseudoFocus:
+      return holder->HasPseudoState(tasm::kPseudoStateFocus);
+    case LynxCSSSelector::kPseudoRoot:
+      return holder->tag().str() == "page" && !holder->HolderParent();
+    case LynxCSSSelector::kPseudoUnknown:
+    default:
+      return false;
+  }
+}
 
-  switch (relation) {
+template <bool kWithShadowHost>
+bool MatchSimple(const LynxCSSSelector* selector, StyleNode* holder,
+                 HostState<kWithShadowHost> host) {
+  DCHECK(holder);
+  DCHECK(selector);
+  switch (selector->Match()) {
+    case LynxCSSSelector::kTag:
+      return selector->Value() == CSSGlobalStarString() ||
+             holder->ContainsTagSelector(selector->Value());
+    case LynxCSSSelector::kClass:
+      return holder->ContainsClassSelector(selector->Value());
+    case LynxCSSSelector::kId:
+      return holder->ContainsIdSelector(selector->Value());
+    case LynxCSSSelector::kPseudoClass:
+      return MatchPseudoClass<kWithShadowHost>(selector, holder, host);
+    case LynxCSSSelector::kPseudoElement:
+      return MatchPseudoElement(selector, holder);
+    default:
+      return false;
+  }
+}
+
+template <bool kWithShadowHost>
+MatchResult MatchForRelation(const LynxCSSSelector* selector, StyleNode* holder,
+                             HostState<kWithShadowHost> host) {
+  if constexpr (kWithShadowHost) {
+    if (host.matching_host_argument) return kFailsCompletely;
+  }
+  const LynxCSSSelector* next_selector = selector->TagHistory();
+  DCHECK(next_selector);
+  const HostState<kWithShadowHost> next_host = [&]() {
+    if constexpr (kWithShadowHost) {
+      return ShadowHostState{host.shadow_host, false};
+    } else {
+      return NoShadowHost{};
+    }
+  }();
+
+  switch (selector->Relation()) {
     case LynxCSSSelector::kDescendant: {
-      for (next_context.holder = Parent(next_context); next_context.holder;
-           next_context.holder = Parent(next_context)) {
-        MatchResult match = MatchSelector(next_context);
+      for (StyleNode* parent = Parent<kWithShadowHost>(holder, host); parent;
+           parent = Parent<kWithShadowHost>(parent, host)) {
+        MatchResult match =
+            MatchSelector<kWithShadowHost>(next_selector, parent, next_host);
         if (match == kMatches || match == kFailsCompletely) {
           return match;
         }
@@ -83,24 +157,22 @@ SelectorMatcher::MatchResult SelectorMatcher::MatchForRelation(
       return kFailsCompletely;
     }
     case LynxCSSSelector::kChild: {
-      next_context.holder = Parent(next_context);
-      if (!next_context.holder) {
-        return kFailsCompletely;
-      }
-      return MatchSelector(next_context);
+      StyleNode* parent = Parent<kWithShadowHost>(holder, host);
+      return parent ? MatchSelector<kWithShadowHost>(next_selector, parent,
+                                                     next_host)
+                    : kFailsCompletely;
     }
     case LynxCSSSelector::kDirectAdjacent: {
-      next_context.holder = context.holder->PreviousSibling();
-      if (!next_context.holder) {
-        return kFailsAllSiblings;
-      }
-      return MatchSelector(next_context);
+      StyleNode* prev = holder->PreviousSibling();
+      return prev ? MatchSelector<kWithShadowHost>(next_selector, prev,
+                                                   next_host)
+                  : kFailsAllSiblings;
     }
     case LynxCSSSelector::kIndirectAdjacent: {
-      next_context.holder = context.holder->PreviousSibling();
-      for (; next_context.holder;
-           next_context.holder = next_context.holder->PreviousSibling()) {
-        MatchResult match = MatchSelector(next_context);
+      for (StyleNode* prev = holder->PreviousSibling(); prev;
+           prev = prev->PreviousSibling()) {
+        MatchResult match =
+            MatchSelector<kWithShadowHost>(next_selector, prev, next_host);
         if (match == kMatches || match == kFailsAllSiblings ||
             match == kFailsCompletely) {
           return match;
@@ -109,102 +181,66 @@ SelectorMatcher::MatchResult SelectorMatcher::MatchForRelation(
       return kFailsAllSiblings;
     }
     case LynxCSSSelector::kUAShadow: {
-      next_context.holder = context.holder->PseudoElementOwner();
-      return next_context.holder ? MatchSelector(next_context)
-                                 : kFailsCompletely;
+      StyleNode* owner = holder->PseudoElementOwner();
+      return owner ? MatchSelector<kWithShadowHost>(next_selector, owner,
+                                                    next_host)
+                   : kFailsCompletely;
     }
     case LynxCSSSelector::kSubSelector:
     default:
-      break;
-  }
-  return kFailsCompletely;
-}
-
-bool SelectorMatcher::MatchSimple(
-    const SelectorMatchingContext& context) const {
-  DCHECK(context.holder);
-  auto& element = *context.holder;
-  DCHECK(context.selector);
-  const LynxCSSSelector& selector = *context.selector;
-
-  switch (selector.Match()) {
-    case LynxCSSSelector::kTag:
-      return selector.Value() == CSSGlobalStarString() ||
-             element.ContainsTagSelector(selector.Value());
-    case LynxCSSSelector::kClass:
-      return element.ContainsClassSelector(selector.Value());
-    case LynxCSSSelector::kId:
-      return element.ContainsIdSelector(selector.Value());
-    case LynxCSSSelector::kPseudoClass:
-      return MatchPseudoClass(context);
-    case LynxCSSSelector::kPseudoElement:
-      return MatchPseudoElement(context);
-    default:
-      return false;
+      return kFailsCompletely;
   }
 }
 
-bool SelectorMatcher::MatchPseudoNot(
-    const SelectorMatchingContext& context) const {
-  const LynxCSSSelector& selector = *context.selector;
-  DCHECK(selector.SelectorList());
-  SelectorMatchingContext sub_context(context);
-  for (sub_context.selector = selector.SelectorList()->First();
-       sub_context.selector; sub_context.selector = LynxCSSSelectorList::Next(
-                                 *sub_context.selector)) {
-    if (MatchSelector(sub_context) == kMatches) {
-      return false;
+template <bool kWithShadowHost>
+MatchResult MatchSelector(const LynxCSSSelector* selector, StyleNode* holder,
+                          HostState<kWithShadowHost> host) {
+  if constexpr (kWithShadowHost) {
+    if (holder == host.shadow_host && !host.matching_host_argument &&
+        !selector->CompoundMatchesShadowHost()) {
+      return kFailsLocally;
     }
   }
-  return true;
-}
-
-bool SelectorMatcher::MatchPseudoClass(
-    const SelectorMatchingContext& context) const {
-  auto& element = *context.holder;
-  const LynxCSSSelector& selector = *context.selector;
-
-  switch (selector.GetPseudoType()) {
-    case LynxCSSSelector::kPseudoHost: {
-      if (&element != context.shadow_host) return false;
-      auto* argument = selector.SelectorListSelector();
-      if (!argument) return true;
-      SelectorMatchingContext nested(context);
-      nested.selector = argument;
-      nested.matching_host_argument = true;
-      return MatchSelector(nested) == kMatches;
+  while (true) {
+    if (!MatchSimple<kWithShadowHost>(selector, holder, host)) {
+      return kFailsLocally;
     }
-    case LynxCSSSelector::kPseudoNot:
-      return MatchPseudoNot(context);
-    case LynxCSSSelector::kPseudoHover:
-      return element.HasPseudoState(tasm::kPseudoStateHover);
-    case LynxCSSSelector::kPseudoActive:
-      return element.HasPseudoState(tasm::kPseudoStateActive);
-    case LynxCSSSelector::kPseudoFocus:
-      return element.HasPseudoState(tasm::kPseudoStateFocus);
-    case LynxCSSSelector::kPseudoRoot:
-      return element.tag().str() == "page" && !element.HolderParent();
-    case LynxCSSSelector::kPseudoUnknown:
-    default:
-      break;
+    if (selector->IsLastInTagHistory()) {
+      return kMatches;
+    }
+    if (selector->Relation() != LynxCSSSelector::kSubSelector) {
+      return MatchForRelation<kWithShadowHost>(selector, holder, host);
+    }
+    selector = selector->TagHistory();
   }
-  return false;
 }
 
-bool SelectorMatcher::MatchPseudoElement(
-    const SelectorMatchingContext& context) const {
-  auto& holder = *context.holder;
-  const LynxCSSSelector& selector = *context.selector;
+}  // namespace
 
-  switch (selector.GetPseudoType()) {
-    case LynxCSSSelector::PseudoType::kPseudoPlaceholder:
-      return holder.HasPseudoState(tasm::kPseudoStatePlaceHolder);
-    case LynxCSSSelector::PseudoType::kPseudoSelection:
-      return holder.HasPseudoState(tasm::kPseudoStateSelection);
-    default:
-      break;
-  }
-  return false;
+bool SelectorMatcher::Match(const LynxCSSSelector* selector,
+                            StyleNode* holder) {
+  return MatchSelector<false>(selector, holder, NoShadowHost{}) == kMatches;
 }
+
+bool SelectorMatcher::MatchWithShadowHost(const LynxCSSSelector* selector,
+                                          StyleNode* holder,
+                                          StyleNode* shadow_host) {
+  return shadow_host ? MatchSelector<true>(
+                           selector, holder,
+                           ShadowHostState{shadow_host, false}) == kMatches
+                     : MatchSelector<false>(selector, holder, NoShadowHost{}) ==
+                           kMatches;
+}
+
+bool SelectorMatcher::Match(const SelectorMatchingContext& context) const {
+  return context.shadow_host
+             ? MatchSelector<true>(
+                   context.selector, context.holder,
+                   ShadowHostState{context.shadow_host,
+                                   context.matching_host_argument}) == kMatches
+             : MatchSelector<false>(context.selector, context.holder,
+                                    NoShadowHost{}) == kMatches;
+}
+
 }  // namespace css
 }  // namespace lynx

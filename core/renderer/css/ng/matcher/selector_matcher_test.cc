@@ -259,5 +259,40 @@ TEST(CSSMatcherTest, CheckPseudoElement) {
   }
 }
 
+TEST(CSSMatcherTest, StaticMatchAndHostFastPaths) {
+  tasm::MockAttributeHolder host("view"), child("view"), placeholder("view");
+  host.SetClass("active");
+  host.SetIdSelector("main");
+  child.SetParent(&host);
+  child.SetClass("child");
+  placeholder.SetPseudoElementOwner(&host);
+  placeholder.AddPseudoState(tasm::kPseudoStatePlaceHolder);
+
+  CSSParserContext context;
+  auto parse = [&](const char* text) {
+    CSSTokenizer tokenizer(text);
+    const auto tokens = tokenizer.TokenizeToEOF();
+    auto selectors = CSSSelectorParser::ParseSelector(tokens, &context);
+    return CSSSelectorParser::AdoptSelectorVector(selectors);
+  };
+
+  auto normal = parse("view .child");
+  EXPECT_TRUE(SelectorMatcher::Match(normal.First(), &child));
+  EXPECT_FALSE(
+      SelectorMatcher::MatchWithShadowHost(normal.First(), &child, &host));
+  EXPECT_FALSE(
+      SelectorMatcher::MatchWithShadowHost(normal.First(), &host, &host));
+
+  auto compound_host = parse(":host(.active):host(#main)");
+  EXPECT_FALSE(SelectorMatcher::Match(compound_host.First(), &host));
+  EXPECT_TRUE(SelectorMatcher::MatchWithShadowHost(compound_host.First(), &host,
+                                                   &host));
+
+  auto host_pseudo = parse(":host(.active)::placeholder");
+  EXPECT_FALSE(SelectorMatcher::Match(host_pseudo.First(), &placeholder));
+  EXPECT_TRUE(SelectorMatcher::MatchWithShadowHost(host_pseudo.First(),
+                                                   &placeholder, &host));
+}
+
 }  // namespace css
 }  // namespace lynx

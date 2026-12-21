@@ -144,13 +144,13 @@ void RuleInvalidationSet::UpdateInvalidationSets(
 
 void RuleInvalidationSet::ExtractSelectorList(
     const LynxCSSSelector& simple_selector, PositionType position) {
-  // The host's arguments are matched against the host, never an ordinary
-  // element of this tree. RuleSet tracks their dependencies separately.
-  if (simple_selector.GetPseudoType() == LynxCSSSelector::kPseudoHost) return;
   const LynxCSSSelector* selector_list = simple_selector.SelectorListSelector();
   if (!selector_list) {
     return;
   }
+  // The host's arguments are matched against the host, never an ordinary
+  // element of this tree. RuleSet tracks their dependencies separately.
+  if (simple_selector.GetPseudoType() == LynxCSSSelector::kPseudoHost) return;
 
   for (; selector_list;
        selector_list = LynxCSSSelectorList::Next(*selector_list)) {
@@ -208,7 +208,8 @@ void RuleInvalidationSet::AddFeatureToInvalidationSet(
 void RuleInvalidationSet::AddSimpleSelectorToInvalidationSets(
     const LynxCSSSelector& simple_selector,
     InvalidationSetFeature& descendant_feature) {
-  if (simple_selector.GetPseudoType() == LynxCSSSelector::kPseudoHost) return;
+  // GetInvalidationSetForSimpleSelector ignores :host; RuleSet tracks its
+  // dependencies separately.
   // Add invalidation-set to *_invalidation_sets_ with type kAncestor
   if (InvalidationSet* invalidation_set =
           GetInvalidationSetForSimpleSelector(simple_selector, kAncestor)) {

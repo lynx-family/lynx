@@ -333,5 +333,137 @@ TEST(RuleSetTest, ForEachConditionRuleVisitsDepsBeforeOwnRules) {
   EXPECT_EQ(visited[1], "(min-width: 200px)");
 }
 
+TEST(RuleSetTest, NonHostRuleSetSkipsHostAndMatchesDescendants) {
+  TestFragment fragment;
+  fragment.AddCSSRules(".active");
+  fragment.AddCSSRules(".parent .child");
+  fragment.AddCSSRules("::placeholder");
+  fragment.AddCSSRules("*");
+
+  const RuleSet& rule_set = fragment.GetRuleSet();
+  EXPECT_EQ(rule_set.GetFeatureFlags() &
+                (RuleSet::kHasHostRules | RuleSet::kHasHostSelectors |
+                 RuleSet::kHasHostDependentRules),
+            0U);
+
+  tasm::MockAttributeHolder host("view"), child("view"), placeholder("view");
+  host.SetClass("active");
+  child.SetParent(&host);
+  child.SetClass("child");
+  placeholder.SetPseudoElementOwner(&host);
+  placeholder.AddPseudoState(tasm::kPseudoStatePlaceHolder);
+
+  base::Vector<MatchedRule> matched;
+  unsigned level = 0;
+  rule_set.MatchStyles(&host, level, matched, nullptr, nullptr, &host);
+  EXPECT_TRUE(matched.empty());
+
+  rule_set.MatchStyles(&placeholder, level, matched, nullptr, nullptr, &host);
+  EXPECT_TRUE(matched.empty());
+
+  rule_set.MatchStyles(&child, level, matched, nullptr, nullptr, &host);
+  EXPECT_EQ(matched.size(), 1U);  // Only "*" matches; ".parent .child" misses.
+
+  matched.clear();
+  rule_set.MatchOwnStyles(&host, 0, matched, &host);
+  EXPECT_TRUE(matched.empty());
+}
+
+TEST(RuleSetTest, BareHostDescendantSetsHostSelectorsWithoutHostRules) {
+  TestFragment fragment;
+  fragment.AddCSSRules(":host .child");
+  fragment.AddCSSRules(":host > .direct");
+
+  const RuleSet& rule_set = fragment.GetRuleSet();
+  EXPECT_TRUE(rule_set.GetFeatureFlags() & RuleSet::kHasHostSelectors);
+  EXPECT_FALSE(rule_set.GetFeatureFlags() & RuleSet::kHasHostRules);
+  EXPECT_FALSE(rule_set.GetFeatureFlags() & RuleSet::kHasHostDependentRules);
+
+  tasm::MockAttributeHolder host("view"), direct("view"), leaf("view");
+  direct.SetParent(&host);
+  direct.SetClass("direct");
+  leaf.SetParent(&direct);
+  leaf.SetClass("child");
+
+  base::Vector<MatchedRule> matched;
+  unsigned level = 0;
+  rule_set.MatchStyles(&host, level, matched, nullptr, nullptr, &host);
+  EXPECT_TRUE(matched.empty());
+
+  rule_set.MatchStyles(&direct, level, matched, nullptr, nullptr, &host);
+  EXPECT_EQ(matched.size(), 1U);
+
+  matched.clear();
+  rule_set.MatchStyles(&leaf, level, matched, nullptr, nullptr, &host);
+  EXPECT_EQ(matched.size(), 1U);
+
+  matched.clear();
+  rule_set.MatchStyles(&direct, level, matched, nullptr, nullptr, nullptr);
+  EXPECT_TRUE(matched.empty());
+}
+
+TEST(RuleSetTest, HostRulesMatchAcrossDepsAndConditionRules) {
+  TestFragment root_fragment;
+  TestFragment dep_fragment;
+  dep_fragment.AddCSSRules(":host");
+  dep_fragment.AddCSSRules(":host(.active) .child");
+  root_fragment.GetRuleSet().Merge(dep_fragment.GetRuleSet());
+
+  auto media_rule = fml::MakeRefCounted<ConditionRule>(nullptr);
+  media_rule->SetMediaQueries(
+      MediaQueryParser::ParseMediaQuerySet("(min-width: 100px)"));
+  {
+    CSSParserContext context;
+    CSSTokenizer tokenizer(":host(.active)::placeholder");
+    const auto tokens = tokenizer.TokenizeToEOF();
+    CSSParserTokenRange range(tokens);
+    LynxCSSSelectorVector vector =
+        CSSSelectorParser::ParseSelector(range, &context);
+    size_t flattened_size = CSSSelectorParser::FlattenedSize(vector);
+    auto selector_array = std::make_unique<LynxCSSSelector[]>(flattened_size);
+    CSSSelectorParser::AdoptSelectorVector(vector, selector_array.get(),
+                                           flattened_size);
+    media_rule->AddStyleRule(
+        fml::MakeRefCounted<StyleRule>(std::move(selector_array), nullptr));
+  }
+  root_fragment.GetRuleSet().AddConditionRule(std::move(media_rule));
+  root_fragment.AddCSSRules(":not(:host(.other))");
+  root_fragment.AddCSSRules(".child:not(:host(.active) .child)");
+
+  const RuleSet& rule_set = root_fragment.GetRuleSet();
+  EXPECT_TRUE(rule_set.GetFeatureFlags() & RuleSet::kHasHostRules);
+  EXPECT_TRUE(rule_set.GetFeatureFlags() & RuleSet::kHasHostSelectors);
+  EXPECT_TRUE(rule_set.GetFeatureFlags() & RuleSet::kHasHostDependentRules);
+
+  tasm::MockAttributeHolder host("view"), child("view"), placeholder("view");
+  host.SetClass("active");
+  child.SetParent(&host);
+  child.SetClass("child");
+  placeholder.SetPseudoElementOwner(&host);
+  placeholder.AddPseudoState(tasm::kPseudoStatePlaceHolder);
+
+  base::Vector<MatchedRule> matched;
+  unsigned level = 0;
+  rule_set.MatchStyles(&host, level, matched, nullptr, nullptr, &host);
+  EXPECT_EQ(matched.size(), 2U);  // :host and :not(:host(.other))
+
+  matched.clear();
+  level = 0;
+  rule_set.MatchStyles(&placeholder, level, matched, nullptr, nullptr, &host);
+  EXPECT_EQ(matched.size(), 1U);  // :host(.active)::placeholder
+
+  matched.clear();
+  level = 0;
+  rule_set.MatchStyles(&child, level, matched, nullptr, nullptr, &host);
+  // :host(.active) .child and :not(:host(.other)) match; .child:not(...) does
+  // not.
+  EXPECT_EQ(matched.size(), 2U);
+
+  matched.clear();
+  level = 0;
+  rule_set.MatchStyles(&host, level, matched, nullptr, nullptr, nullptr);
+  EXPECT_EQ(matched.size(), 1U);  // Only :not(:host(.other)) matches document.
+}
+
 }  // namespace css
 }  // namespace lynx

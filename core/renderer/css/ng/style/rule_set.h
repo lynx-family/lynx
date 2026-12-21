@@ -119,6 +119,7 @@ class RuleSet {
     kHasPseudoRules = 1 << 3,
     kHasHostRules = 1 << 4,
     kHasHostDependentRules = 1 << 5,
+    kHasHostSelectors = 1 << 6,
   };
 
   void AddFeatureFlag(FeatureFlags feature_flag) {
@@ -206,13 +207,23 @@ class RuleSet {
   tasm::SharedCSSFragment* fragment() const { return fragment_; }
 
  private:
+  template <bool kWithShadowHost>
+  void MatchStylesImpl(StyleNode* node, unsigned& level,
+                       base::Vector<MatchedRule>& output,
+                       const MediaQueryEvaluator* media_query_evaluator,
+                       const SupportsEvaluator* supports_evaluator,
+                       StyleNode* shadow_host) const;
+  template <bool kWithShadowHost>
+  void MatchOwnStylesImpl(StyleNode* node, unsigned level,
+                          base::Vector<MatchedRule>& output,
+                          StyleNode* shadow_host) const;
+
   void AddHostRuleFeatures(const LynxCSSSelector& selector,
                            const LynxCSSSelector* outer_subject = nullptr);
   struct HostDependency {
     const LynxCSSSelector* compound;
     const LynxCSSSelector* subject;
   };
-  base::Vector<HostDependency> host_dependencies_;
 
   bool AddToRuleSetInternal(const LynxCSSSelector& component,
                             const RuleData& rule);
@@ -235,6 +246,7 @@ class RuleSet {
   unsigned rule_count_ = 0;
   bool has_adjacent_sibling_rules_ = false;
   uint8_t feature_flags_ = kNoFeatures;
+  std::unique_ptr<base::Vector<HostDependency>> host_dependencies_;
 };
 
 }  // namespace css

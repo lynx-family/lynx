@@ -30,26 +30,11 @@ class SelectorMatcher {
     bool matching_host_argument = false;
   };
 
+  static bool Match(const LynxCSSSelector* selector, StyleNode* holder);
+  static bool MatchWithShadowHost(const LynxCSSSelector* selector,
+                                  StyleNode* holder, StyleNode* shadow_host);
+
   bool Match(const SelectorMatchingContext& context) const;
-
- private:
-  bool MatchSimple(const SelectorMatchingContext&) const;
-
-  enum MatchResult {
-    kMatches,
-    kFailsLocally,
-    kFailsAllSiblings,
-    kFailsCompletely
-  };
-
-  MatchResult MatchSelector(const SelectorMatchingContext&) const;
-  MatchResult MatchForSubSelector(const SelectorMatchingContext&) const;
-  MatchResult MatchForRelation(const SelectorMatchingContext&) const;
-  bool MatchPseudoClass(const SelectorMatchingContext&) const;
-  bool MatchPseudoElement(const SelectorMatchingContext&) const;
-  bool MatchPseudoNot(const SelectorMatchingContext&) const;
-
-  mutable bool in_match_ = false;
 };
 }  // namespace css
 }  // namespace lynx
