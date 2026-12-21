@@ -6,6 +6,8 @@
 #define CORE_RENDERER_DOM_FRAGMENT_DISPLAY_LIST_BUILDER_H_
 
 #include <cstdint>
+#include <memory>
+#include <utility>
 
 #include "core/public/platform_renderer_type.h"
 #include "gfx/public/display_list.h"
@@ -33,6 +35,9 @@ class DisplayListBuilder {
   DisplayListBuilder(DisplayListBuilder&&) = default;
   DisplayListBuilder& operator=(DisplayListBuilder&&) = default;
 
+  void SetRecorder(std::unique_ptr<DisplayListRecorder> recorder) {
+    display_list_.SetRecorder(std::move(recorder));
+  }
   void Reserve(int32_t capacity);
 
   // Begin a new fragment

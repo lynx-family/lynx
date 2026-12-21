@@ -13,9 +13,15 @@ lynx_core_source_set("display_list") {
     "display_list.cc",
     "display_list_reader.cc",
   ]
+  public_deps = [ ":reader_headers" ]
+}
+
+# Consumers in other shared libraries only read the list.
+source_set("reader_headers") {
+  sources = [ "../public/display_list.h" ]
   public_deps = [
     "..:gfx",
-    "../../core/renderer/ui_wrapper/painting/public:images",
+    "../../core/renderer/ui_wrapper/painting/public:images_public_headers",
   ]
 }
 

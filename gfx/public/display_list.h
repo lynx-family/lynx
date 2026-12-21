@@ -7,7 +7,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <type_traits>
+#include <utility>
 
 #include "base/include/auto_create_optional.h"
 #include "base/include/fml/memory/ref_ptr.h"
@@ -372,6 +374,15 @@ static_assert(
     "DisplayListItem must be trivially copyable for DirectByteBuffer");
 }  // extern "C"
 
+// A backend may record paint as the producer emits commands. The finished
+// recording travels with the list, including through batched UI updates.
+class DisplayListRecorder {
+ public:
+  virtual ~DisplayListRecorder() = default;
+  virtual void Record(const DisplayListItem& item) = 0;
+  virtual void Finish(bool clip_bounds) = 0;
+};
+
 class DisplayList {
  public:
   DisplayList() = default;
@@ -455,6 +466,13 @@ class DisplayList {
       BackgroundSizeMode size_mode = BackgroundSizeMode::kResolved,
       float position_x = 0.f, float position_y = 0.f);
 
+  void SetRecorder(std::unique_ptr<DisplayListRecorder> recorder) {
+    content_items_->recorder = std::move(recorder);
+  }
+  DisplayListRecorder* GetRecorder() const {
+    return content_items_ ? content_items_->recorder.get() : nullptr;
+  }
+
   void AppendItem(const DisplayListItem& item);
   // Append validated decoder-owned drawing content or its immutable cached
   // copy. Source is distinct from this list and has no owner properties or
@@ -487,8 +505,10 @@ class DisplayList {
   base::auto_create_optional<base::InlineVector<fml::RefPtr<gfx::Path>, 1>>
       paths_;
   // Content operations (stable during animations) - lazy allocated
-  base::auto_create_optional<base::InlineVector<DisplayListItem, 8>>
-      content_items_;
+  struct ContentItems : base::InlineVector<DisplayListItem, 8> {
+    std::unique_ptr<DisplayListRecorder> recorder;
+  };
+  base::auto_create_optional<ContentItems> content_items_;
 
   // Trailing variable-length data region for gradient colors/stops
   base::auto_create_optional<base::Vector<uint8_t>> content_data_;
