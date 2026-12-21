@@ -40,6 +40,7 @@ enum TextPropertyKeyID {
   kTextPropTextDecorationGap = 22,
   kTextPropWordBreak = 23,
   kTextPropFontVariationSettings = 25,
+  kTextPropTextStroke = 30,
 
   // attributes
   kTextPropTextMaxLine = 99,
@@ -146,6 +147,9 @@ static const uint8_t kUtf8ToUtf16Units[256] = {
   V(WordBreak, 1)                         \
   V(TextAlign, 1)                         \
   V(VerticalAlign, 1)                     \
+  V(TextShadow, 1)                        \
+  V(TextStrokeWidth, 1)                   \
+  V(TextStrokeColor, 1)                   \
   V(TextDecoration, 1)                    \
   V(TextDecorationThickness, 1)           \
   V(XTextDecorationWidth, 1)              \

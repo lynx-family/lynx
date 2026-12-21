@@ -5,6 +5,9 @@ package com.lynx.tasm.behavior.shadow.text;
 
 import static org.junit.Assert.*;
 
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.Typeface;
 import android.text.Layout;
 import android.text.SpannableStringBuilder;
@@ -78,6 +81,92 @@ public class TextMeasurerTest {
       }
     }
     return ReadableCompactArrayBuffer.fromByteBufferWithCount(buffer.array(), values.length);
+  }
+
+  private TextUpdateBundle measureStyledText(Object... props) {
+    mMeasurer.dispatchLayoutBefore(SIGN, textProps(props));
+    mMeasurer.measureText(SIGN, 400, MeasureMode.EXACTLY.intValue(), 0,
+        MeasureMode.UNDEFINED.intValue(), new float[0]);
+    return (TextUpdateBundle) mMeasurer.takeTextLayout(SIGN);
+  }
+
+  private Bitmap render(TextUpdateBundle bundle) {
+    Layout layout = bundle.getTextLayout();
+    Bitmap bitmap = Bitmap.createBitmap(450, 160, Bitmap.Config.ARGB_8888);
+    Canvas canvas = new Canvas(bitmap);
+    canvas.translate(10, 10);
+    layout.draw(canvas);
+    if (bundle.getNeedDrawStroke()) {
+      TextHelper.drawTextStroke(layout, canvas);
+    }
+    return bitmap;
+  }
+
+  private boolean containsColor(Bitmap image, int color) {
+    for (int y = 0; y < image.getHeight(); y++) {
+      for (int x = 0; x < image.getWidth(); x++) {
+        if (image.getPixel(x, y) == color) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  @Test
+  public void paragraphStrokeAndZeroBlurShadowCanBeCleared() {
+    // font size, fill, stroke (width, color), shadow (dx, dy, blur, color)
+    TextUpdateBundle styled = measureStyledText(
+        3, 72., 4, Color.BLUE, 30, 3., Color.RED, 13, 90., 0., 0., 0x8000ff00, 2, "H");
+    assertTrue(styled.getNeedDrawStroke());
+    Bitmap image = render(styled);
+    assertTrue(containsColor(image, Color.BLUE));
+    assertTrue(containsColor(image, Color.RED));
+    assertTrue(containsColor(image, 0x8000ff00));
+    // A second shadow on the stroke pass would raise the alpha from 128 to 192.
+    assertFalse(containsColor(image, 0xc000ff00));
+    assertTrue(image.sameAs(render(styled)));
+
+    TextUpdateBundle cleared =
+        measureStyledText(3, 72., 4, Color.BLUE, 30, 0., Color.RED, 13, 0., 0., 0., 0, 2, "H");
+    assertFalse(cleared.getNeedDrawStroke());
+    Bitmap plain = render(measureStyledText(3, 72., 4, Color.BLUE, 2, "H"));
+    assertTrue(plain.sameAs(render(cleared)));
+  }
+
+  @Test
+  public void inlineStrokePreservesFillAndDoesNotRepaintSiblings() {
+    TextUpdateBundle styled = measureStyledText(0, 0, 3, 72., 30, 3., Color.RED, 13, 0., 7., 2.,
+        Color.GREEN, 1, 1, 3, 72., 4, Color.BLUE, 2, "HH");
+    assertTrue(styled.getNeedDrawStroke());
+    Layout layout = styled.getTextLayout();
+    Spanned text = (Spanned) layout.getText();
+    assertEquals(1, text.getSpans(0, 1, ShadowStyleSpan.class).length);
+    assertEquals(0, text.getSpans(1, 2, ShadowStyleSpan.class).length);
+    Bitmap image = render(styled);
+    assertTrue(containsColor(image, Color.RED));
+    int split = 10 + Math.round(layout.getPrimaryHorizontal(1));
+    assertTrue(containsColor(Bitmap.createBitmap(image, 0, 0, split, 160), Color.BLUE));
+    Bitmap plain = render(measureStyledText(3, 72., 4, Color.BLUE, 2, "HH"));
+    int width = image.getWidth() - split;
+    assertTrue(Bitmap.createBitmap(image, split, 0, width, 160)
+                   .sameAs(Bitmap.createBitmap(plain, split, 0, width, 160)));
+  }
+
+  @Test
+  public void inlineColorInheritsStrokeUnlessExplicitlyCleared() {
+    // The first run changes only its fill. The second clears its inherited stroke.
+    TextUpdateBundle styled = measureStyledText(0, 0, 3, 72., 4, Color.GREEN, 1, 1, 0, 1, 3, 72.,
+        30, 0., Color.RED, 1, 2, 3, 72., 4, Color.BLUE, 30, 3., Color.RED, 2, "HH");
+    Bitmap image = render(styled);
+    int split = 10 + Math.round(styled.getTextLayout().getPrimaryHorizontal(1));
+    Bitmap first = Bitmap.createBitmap(image, 0, 0, split, image.getHeight());
+    Bitmap second =
+        Bitmap.createBitmap(image, split, 0, image.getWidth() - split, image.getHeight());
+    assertTrue(containsColor(first, Color.GREEN));
+    assertTrue(containsColor(first, Color.RED));
+    assertTrue(containsColor(second, Color.BLUE));
+    assertFalse(containsColor(second, Color.RED));
   }
 
   private float[] measurePrepared(float width, float height, MeasureMode heightMode) {
@@ -326,7 +415,8 @@ public class TextMeasurerTest {
     attributes.setFontSize(24);
     attributes.setMaxLineCount(1);
     attributes.setHasImageSpan(true);
-    AttributedTextBundle attributed = new AttributedTextBundle(text, attributes, body.length());
+    AttributedTextBundle attributed =
+        new AttributedTextBundle(text, attributes, body.length(), false);
     mAttributedTextBundles.put(SIGN, attributed);
     for (float width : new float[] {220, 2000, 220}) {
       measurePrepared(width, 0, MeasureMode.UNDEFINED);
