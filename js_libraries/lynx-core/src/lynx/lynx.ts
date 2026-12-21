@@ -38,6 +38,28 @@ interface LynxModuleLoader {
   load(moduleName: string): any;
 }
 
+const eventSourceFetch = Symbol('eventSourceFetch');
+
+// Share the accessors, but keep the constructor and its fetch binding per page.
+const eventSourceDescriptor = {
+  configurable: true,
+  enumerable: true,
+  get(this: Lynx) {
+    const EventSource = createEventSource(this[eventSourceFetch]);
+    this.EventSource = EventSource;
+    return EventSource;
+  },
+  set(this: Lynx, value: Lynx['EventSource']) {
+    Object.defineProperty(this, 'EventSource', {
+      configurable: true,
+      enumerable: true,
+      writable: true,
+      value,
+    });
+    this[eventSourceFetch] = undefined;
+  },
+};
+
 export class Lynx {
   static __registerSharedDataCounter: number = 0;
   __globalProps: GlobalProps;
@@ -53,6 +75,13 @@ export class Lynx {
     public getNativeLynx: () => NativeLynxProxy
   ) {
     this.init(undefined);
+
+    // Preserve the original binding if a page replaces fetch before first use.
+    Object.defineProperty(this, eventSourceFetch, {
+      value: this.fetch,
+      writable: true,
+    });
+    Object.defineProperty(this, 'EventSource', eventSourceDescriptor);
   }
 
   setTimeout: LynxSetTimeout = this.getApp().wrapReport(
@@ -527,7 +556,8 @@ export class Lynx {
     });
   };
 
-  EventSource = createEventSource(this.fetch);
+  declare [eventSourceFetch]: Lynx['fetch'] | undefined;
+  declare EventSource: ReturnType<typeof createEventSource>;
 
   get ReadableStream() {
     return this.getApp()._ReadableStreamClass;
