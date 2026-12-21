@@ -111,6 +111,26 @@ class FileResourceHandle final : public LynxResourceHandle {
   const DataResult snapshot_;
 };
 
+class BytesResourceHandle final : public LynxResourceHandle {
+ public:
+  explicit BytesResourceHandle(std::vector<uint8_t> bytes)
+      : snapshot_(
+            std::make_shared<const std::vector<uint8_t>>(std::move(bytes))) {}
+
+  std::optional<std::string> FilePath() const override { return std::nullopt; }
+
+  DataResult GetData() const override { return snapshot_; }
+
+ protected:
+  base::expected<std::vector<uint8_t>, std::string> ReadAllBytes()
+      const override {
+    return *snapshot_;
+  }
+
+ private:
+  const Data snapshot_;
+};
+
 }  // namespace
 
 LynxResourceHandle::CreateResult LynxResourceHandle::CreateFile(
@@ -127,6 +147,11 @@ LynxResourceHandle::CreateResult LynxResourceHandle::CreateFile(
     return base::unexpected<std::string>("Resource file path must be absolute");
   }
   return std::make_shared<FileResourceHandle>(std::move(file_path));
+}
+
+LynxResourceHandle::CreateResult LynxResourceHandle::CreateFromBytes(
+    std::vector<uint8_t> bytes) {
+  return std::make_shared<BytesResourceHandle>(std::move(bytes));
 }
 
 LynxResourceHandle::DataResult LynxResourceHandle::GetData() const {

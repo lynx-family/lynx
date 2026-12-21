@@ -13,7 +13,9 @@ import androidx.annotation.RestrictTo;
 import com.lynx.tasm.LynxBackgroundRuntimeOptions;
 import com.lynx.tasm.LynxEnv;
 import com.lynx.tasm.LynxInfoReportHelper;
+import com.lynx.tasm.LynxResourceHandle;
 import com.lynx.tasm.LynxSubErrorCode;
+import com.lynx.tasm.TemplateBundle;
 import com.lynx.tasm.base.CalledByNative;
 import com.lynx.tasm.base.LLog;
 import com.lynx.tasm.component.DynamicComponentFetcher;
@@ -175,6 +177,14 @@ public class LynxResourceLoader {
         LynxResourceRequest request = new LynxResourceRequest(
             url, LynxResourceRequest.LynxResourceType.LynxResourceTypeExternalByteCode);
         final GenericResourceCallback callback = new GenericResourceCallback(url, responseHandler);
+        boolean accepted = mGenericResourceFetcher.fetchBytecodeHandle(request, response -> {
+          Throwable error = response.getError();
+          callback.onResourceHandleLoaded(response.getState() == SUCCESS, response.getData(),
+              error != null ? error.getMessage() : "");
+        });
+        if (accepted) {
+          return;
+        }
         mGenericResourceFetcher.fetchBytecode(request, response -> {
           Throwable error = response.getError();
           callback.onResourceLoaded(response.getState() == SUCCESS, response.getData(),
@@ -182,6 +192,8 @@ public class LynxResourceLoader {
         });
         return;
       }
+      LLog.e(TAG,
+          "[ResourceHandle] External bytecode failure_stage=fetch_dispatch, failure_reason=generic_fetcher_unavailable");
       InvokeNativeCallbackWithBytes(
           responseHandler, null, RESOURCE_LOADER_FAILED, "No available provider or fetcher.");
     }
@@ -446,11 +458,17 @@ public class LynxResourceLoader {
 
   static void InvokeNativeCallbackWithBytes(
       long responseHandler, byte[] data, int errCode, String errMsg) {
-    nativeInvokeCallback(responseHandler, data, 0L, null, errCode, errMsg);
+    nativeInvokeCallback(responseHandler, data, 0L, null, null, null, errCode, errMsg);
+  }
+
+  static void InvokeNativeCallbackWithHandle(
+      long responseHandler, LynxResourceHandle handle, int errCode, String errMsg) {
+    nativeInvokeCallback(responseHandler, null, 0L, null, null, handle, errCode, errMsg);
   }
 
   static native void nativeInvokeCallback(long responseHandler, byte[] data, long bundleNativePtr,
-      ByteBuffer buffer, int errCode, String errMsg);
+      TemplateBundle bundle, ByteBuffer buffer, LynxResourceHandle resourceHandle, int errCode,
+      String errMsg);
 
   static native boolean nativeIsValidBinary(byte[] data, ByteBuffer buffer);
 
