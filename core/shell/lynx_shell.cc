@@ -613,7 +613,7 @@ void LynxShell::InitRuntime(
                 ctx.event()->add_debug_annotations(kTaskName,
                                                    kJSTaskInitRuntime);
               });
-  if (!page_options_.IsEmbeddedModeOn()) {
+  if (!page_options_.IsEmbeddedBaseModeOn()) {
     tasm::report::EventTracker::UpdateGenericInfo(
         instance_id_, tasm::report::kPropBTSGroupId, group_id);
   }
@@ -799,9 +799,8 @@ bool LynxShell::IsDestroyed() { return is_destroyed_; }
 void LynxShell::ResetNativeUpdateDataOrderForLoad(
     const std::shared_ptr<tasm::PipelineOptions>& pipeline_options) {
   // Pre-load updates without a real pipeline can leave the native order ahead
-  // of the first load. Keep the existing embedded-mode fix enabled, and gate
-  // the same behavior in other rendering modes while it is validated.
-  if (!page_options_.IsEmbeddedModeOn() &&
+  // of the first load. Element layout always enables this fix.
+  if (!page_options_.IsLayoutInElementModeOn() &&
       !tasm::LynxEnv::GetInstance().FixResetNativeUpdateDataOrderForLoad()) {
     return;
   }

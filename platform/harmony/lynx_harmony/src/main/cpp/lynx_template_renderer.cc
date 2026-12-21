@@ -410,7 +410,7 @@ void LynxTemplateRenderer::SetUpLynxShell(
       std::make_shared<shell::EventTrackerProxyImpl>(), resource_loader,
       shell_->GetRunners()->GetUITaskRunner(),
       shell_->GetRunners()->GetLayoutTaskRunner(), shell_->GetInstanceId(),
-      shell_->GetPageOptions().IsEmbeddedModeOn());
+      shell_->GetPageOptions().IsLayoutInElementModeOn());
   tasm::report::EventTracker::UpdateGenericInfo(
       GetInstanceId(), tasm::report::harmony::kPropThreadMode,
       static_cast<int64_t>(thread_mode));

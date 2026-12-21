@@ -605,8 +605,9 @@ class ElementManager : public LayoutScheduler::LayoutSchedulerImpl {
 
   const PageOptions &GetPageOptions() { return page_options_; }
 
-  // In Embedded mode, we disable event reporter by now.
-  bool EnableEventReporter() const { return !IsEmbeddedModeOn(); }
+  bool EnableEventReporter() const {
+    return !page_options_.IsEmbeddedBaseModeOn();
+  }
 
   void SetEnableLayoutOnly(bool enable) { enable_layout_only_ = enable; }
 
@@ -1319,6 +1320,11 @@ class ElementManager : public LayoutScheduler::LayoutSchedulerImpl {
     layout_tick_ = std::move(tick);
   }
 
+  bool IsDeferredFirstLayout(const PipelineID &id) const {
+    return has_viewport_ready_ && !pending_first_layout_pipeline_id_.empty() &&
+           pending_first_layout_pipeline_id_ == id;
+  }
+
   /**
    * call this function to request layout
    * @param options the pipeline options passed to layout context
@@ -1402,8 +1408,6 @@ class ElementManager : public LayoutScheduler::LayoutSchedulerImpl {
     return (!is_memory_collecting_ &&
             tasm::performance::MemoryMonitor::Enable());
   }
-
-  bool IsEmbeddedModeOn() const { return page_options_.IsEmbeddedModeOn(); }
 
   bool IsLayoutInElementModeOn() const {
     return page_options_.IsLayoutInElementModeOn();
@@ -1541,6 +1545,7 @@ class ElementManager : public LayoutScheduler::LayoutSchedulerImpl {
   // LayoutInElement may receive a first-screen or reuse layout request before
   // the viewport is ready. Retain that callback state until a real layout.
   bool pending_first_layout_{false};
+  PipelineID pending_first_layout_pipeline_id_;
 
   bool animations_paused_{false};
 

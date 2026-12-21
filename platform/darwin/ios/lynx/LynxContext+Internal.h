@@ -8,6 +8,11 @@
 #import <Lynx/LynxProviderRegistry.h>
 #import <Lynx/LynxView.h>
 #import <Lynx/LynxViewEnum.h>
+
+@interface LynxContext ()
+@property(nonatomic, readonly) bool isLayoutInElementModeOn;
+@end
+
 #if defined(__cplusplus)
 #include "core/shell/ios/js_proxy_darwin.h"
 #include "core/shell/ios/lynx_layout_proxy_darwin.h"
@@ -27,7 +32,6 @@
 @property(nonatomic, weak) id<LUIBodyView> _Nullable containerView;
 @property(nonatomic, weak) LynxKeyboardEventDispatcher* _Nullable keyboardEventDispatcher;
 @property(nonatomic, weak) LynxPerformanceController* _Nullable perfController;
-@property(nonatomic, readonly) bool isLayoutInElementModeOn;
 @property(nonatomic, readonly) bool isTextServiceModeOn;
 @property(nonatomic, readwrite) BOOL hasLynxViewGroup;
 

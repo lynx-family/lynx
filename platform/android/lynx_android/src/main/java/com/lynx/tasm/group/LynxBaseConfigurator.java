@@ -537,10 +537,15 @@ public class LynxBaseConfigurator<T extends LynxBaseConfigurator<T>> {
   public T setEmbeddedMode(@EmbeddedMode.Mode int embeddedMode) {
     this.embeddedMode = embeddedMode;
     this.hasEmbeddedModeSet = true;
-    if ((embeddedMode & EmbeddedMode.EMBEDDED_MODE_BASE) > 0) {
-      behaviorRegistry.setBuiltInBehaviors(BuiltInUIRegistry.getInstance().getBuiltInUIBehaviors());
-    }
+    registerBuiltInBehaviors(behaviorRegistry);
     return (T) this;
+  }
+
+  void registerBuiltInBehaviors(BehaviorRegistry registry) {
+    if ((embeddedMode & (EmbeddedMode.LAYOUT_IN_ELEMENT | EmbeddedMode.FRAGMENT_LAYER_RENDER))
+        != 0) {
+      registry.setBuiltInBehaviors(BuiltInUIRegistry.getInstance().getBuiltInUIBehaviors());
+    }
   }
 
   public T setResourceProvider(String key, LynxResourceProvider provider) {

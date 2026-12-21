@@ -181,7 +181,7 @@ void TasmMediator::OnRunPipelineFinished() {
 }
 
 void TasmMediator::SetTiming(tasm::Timing timing) {
-  if (IsEmbeddedModeOn()) {
+  if (page_options_.IsEmbeddedBaseModeOn()) {
     for (const auto& timing_entry : timing.timings_) {
       if (timing_entry.first != tasm::timing::kLoadBundleEnd) {
         continue;
