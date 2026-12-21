@@ -2,7 +2,7 @@
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
-#import <Lynx/LynxRenderer.h>
+#import <Lynx/LynxRenderer+Layout.h>
 #ifdef __cplusplus
 #include "core/renderer/ui_wrapper/painting/platform_renderer.h"
 #include "gfx/public/display_list.h"
@@ -18,24 +18,14 @@
 - (lynx::tasm::DisplayList *)getDisplayList;
 #endif
 
-// Publish direct renderer children after their native container lays out or scrolls.
-- (void)publishNativeChildGeometryForPages:(BOOL)pages includeOrder:(BOOL)includeOrder;
-
-- (void)publishLayoutPosition:(CGPoint)position;
 - (void)publishScrollOffset:(CGPoint)offset;
 - (void)publishStickyOffset:(CGPoint)offset;
-- (void)publishIsOnTree:(BOOL)isOnTree;
-- (void)publishSiblingOrder:(int32_t)order;
 
 - (void)detachHostDecorationLayers;
 
 - (void)reattachHostDecorationLayers;
 
-- (void)syncHostDecorationLayers;
-
 - (CGPoint)rendererLayoutOrigin;
-
-- (void)updateRendererLayoutFrame:(CGRect)frame;
 
 - (void)updateRendererLayoutSize:(CGSize)size;
 
