@@ -189,6 +189,24 @@ class TouchEventHandler {
                       bool is_propagation = true);
 
  private:
+  struct QueuedEventOperation {
+    explicit QueuedEventOperation(
+        const EventOperation &operation,
+        std::shared_ptr<event::EventListener> listener = nullptr);
+
+    bool HasLiveCallback() const;
+
+    fml::WeakPtr<Element> target;
+    fml::WeakPtr<Element> current_target;
+    fml::WeakPtr<EventHandler> handler;
+    std::shared_ptr<event::EventListener> listener;
+    EventPhase phase;
+    bool global_event;
+  };
+
+  using QueuedResponseChain = std::vector<fml::WeakPtr<Element>>;
+  using QueuedEventOps = std::vector<QueuedEventOperation>;
+
   struct EventContext {
     EventType event_type;
     std::string event_name;
@@ -199,11 +217,14 @@ class TouchEventHandler {
     int32_t target_sign;
     int64_t event_timestamp;
     int64_t event_id;
-    std::unordered_map<int64_t, ResponseChainVector> event_chain_map;
-    std::unordered_map<int64_t, EventOpsVector> event_ops_map;
-    // EventOperation must remain trivially copyable for InlineVector::append.
-    std::vector<std::shared_ptr<event::EventListener>> event_listeners;
+    std::unordered_map<int64_t, QueuedResponseChain> event_chain_map;
+    std::unordered_map<int64_t, QueuedEventOps> event_ops_map;
   };
+
+  static bool AppendFiberEventListeners(Element *target,
+                                        Element *current_target,
+                                        const std::string &event_name,
+                                        bool capture, QueuedEventOps &ops);
 
   ResponseChainVector GenerateResponseChain(PageProxy *proxy, int tag,
                                             const EventOption &option);

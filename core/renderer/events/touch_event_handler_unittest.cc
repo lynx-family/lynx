@@ -62,6 +62,43 @@ void TouchEventHandlerTest::SetUp() {
 
 void TouchEventHandlerTest::TearDown() {}
 
+TEST_F(TouchEventHandlerTest, QueuedOperationTracksOriginalBinding) {
+  auto* manager = tasm_->page_proxy()->element_manager().get();
+  auto target = manager->CreateFiberElement(base::String("view"));
+  target->SetJSEventHandler(EVENT_TAP, kEventBindEvent, "onTap");
+
+  auto* handler =
+      TouchEventHandler::find_event_f_(target->event_map(), EVENT_TAP);
+  ASSERT_NE(handler, nullptr);
+  TouchEventHandler::QueuedEventOperation queued(
+      EventOperation(handler, target.get(), target.get(), false));
+  EventHandler snapshot(*handler);
+  EXPECT_TRUE(queued.HasLiveCallback());
+
+  target->SetJSEventHandler(EVENT_TAP, kEventBindEvent, "onNewTap");
+  EXPECT_FALSE(queued.HasLiveCallback());
+  EXPECT_EQ(snapshot.function().str(), "onTap");
+
+  auto* replacement =
+      TouchEventHandler::find_event_f_(target->event_map(), EVENT_TAP);
+  ASSERT_NE(replacement, nullptr);
+  TouchEventHandler::QueuedEventOperation new_queued(
+      EventOperation(replacement, target.get(), target.get(), false));
+  EXPECT_TRUE(new_queued.HasLiveCallback());
+}
+
+TEST_F(TouchEventHandlerTest, OnlyTerminalDispatchRemovesQueuedEvent) {
+  constexpr int64_t kEventId = 1;
+  auto& queue = touch_event_handler_->event_queue_;
+  queue.try_emplace(kEventId);
+
+  touch_event_handler_->StartEventFire(tasm_.get(), false, kEventId, false);
+  EXPECT_EQ(queue.count(kEventId), 1u);
+
+  touch_event_handler_->StartEventFire(tasm_.get(), true, kEventId);
+  EXPECT_EQ(queue.count(kEventId), 0u);
+}
+
 TEST_F(TouchEventHandlerTest, RefactoredTouchesBelongToElementManager) {
   auto* manager = tasm_->page_proxy()->element_manager().get();
   auto other_manager = std::make_unique<ElementManager>(
