@@ -2,8 +2,10 @@
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
+#include <memory>
 #include <optional>
 #include <utility>
+#include <vector>
 
 #define private public
 #define protected public
@@ -15,6 +17,7 @@
 #include "core/resource/lazy_bundle/lazy_bundle_utils.h"
 #include "core/services/event_report/event_tracker.h"
 #include "core/services/event_report/event_tracker_platform_impl.h"
+#include "core/template_bundle/template_codec/binary_decoder/lynx_binary_reader.h"
 #include "third_party/googletest/googletest/include/gtest/gtest.h"
 
 namespace lynx {
@@ -138,9 +141,40 @@ TEST(LazyBundleLoaderTest, LoadFrameBundleUsesCache) {
   EXPECT_TRUE(loader->requiring_urls_.empty());
 }
 
+TEST(LazyBundleLoaderTest, CachedBundleSharesRecordedInput) {
+  auto& env = LynxEnv::GetInstance();
+  const bool debug = env.GetBoolEnv(LynxEnv::Key::LYNX_DEBUG_ENABLED, false,
+                                    LynxEnv::EnvType::LOCAL);
+  const bool devtool = env.GetBoolEnv(LynxEnv::Key::ENABLE_DEVTOOL, false,
+                                      LynxEnv::EnvType::LOCAL);
+  env.SetBoolLocalEnv(LynxEnv::kLynxDebugEnabled, true);
+  env.SetBoolLocalEnv(LynxEnv::kLynxDevToolEnable, true);
+  auto input = std::make_shared<const std::vector<uint8_t>>(128, 42);
+  auto bundle =
+      LynxBinaryReader::CreateLynxBinaryReader(input).GetTemplateBundle();
+  env.SetBoolLocalEnv(LynxEnv::kLynxDevToolEnable, false);
+  auto unrecorded =
+      LynxBinaryReader::CreateLynxBinaryReader(input).GetTemplateBundle();
+  env.SetBoolLocalEnv(LynxEnv::kLynxDevToolEnable, devtool);
+  env.SetBoolLocalEnv(LynxEnv::kLynxDebugEnabled, debug);
+
+  EXPECT_TRUE(unrecorded.GetBinary().empty());
+  EXPECT_EQ(bundle.GetBinary().data(), input->data());
+  auto cached = bundle;
+  EXPECT_EQ(cached.GetBinary().data(), input->data());
+  std::weak_ptr<const std::vector<uint8_t>> original = input;
+  input.reset();
+  bundle.SetBinary(nullptr);
+  EXPECT_TRUE(bundle.GetBinary().empty());
+  EXPECT_FALSE(original.expired());
+  EXPECT_EQ(cached.GetBinary(), std::vector<uint8_t>(128, 42));
+  cached.SetBinary(nullptr);
+  EXPECT_TRUE(original.expired());
+}
+
 TEST(LazyBundleLoaderTest, CallBackInfoMovesOwnedBundle) {
   std::optional<LynxTemplateBundle> bundle(std::in_place);
-  bundle->SetBinary({1, 2, 3});
+  bundle->SetBinary(std::make_shared<const std::vector<uint8_t>>(3, 1));
   const auto* original_data = bundle->GetBinary().data();
 
   LazyBundleLoader::CallBackInfo callback_info("lynx", {}, std::move(bundle),
@@ -148,6 +182,7 @@ TEST(LazyBundleLoaderTest, CallBackInfoMovesOwnedBundle) {
 
   ASSERT_TRUE(callback_info.bundle.has_value());
   EXPECT_EQ(callback_info.bundle->GetBinary().data(), original_data);
+  EXPECT_TRUE(!bundle || bundle->GetBinary().empty());
 }
 
 TEST(LazyBundleLoaderTest, CallBackInfoPreservesVerifyErrorCode) {

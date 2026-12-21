@@ -380,11 +380,6 @@ bool LynxBinaryReader::GreedyConstructElements() {
   return true;
 }
 
-void LynxBinaryReader::RecordBinary() {
-  template_bundle().SetBinary(
-      std::vector<uint8_t>{stream_->begin(), stream_->end()});
-}
-
 LynxBinaryReader LynxBinaryReader::CreateLynxBinaryReader(
     std::vector<uint8_t> binary) {
   return CreateLynxBinaryReader(
@@ -393,13 +388,12 @@ LynxBinaryReader LynxBinaryReader::CreateLynxBinaryReader(
 
 LynxBinaryReader LynxBinaryReader::CreateLynxBinaryReader(
     std::shared_ptr<const std::vector<uint8_t>> binary) {
+  auto recorded_binary =
+      LynxEnv::GetInstance().IsDevToolEnabled() ? binary : nullptr;
   auto input_stream =
       std::make_unique<lynx::lepus::ByteArrayInputStream>(std::move(binary));
   auto reader = LynxBinaryReader{std::move(input_stream)};
-  if (tasm::LynxEnv::GetInstance().IsDevToolEnabled()) {
-    // record the original binary for debug if devtool is enabled
-    reader.RecordBinary();
-  }
+  reader.template_bundle().SetBinary(std::move(recorded_binary));
   return reader;
 }
 
