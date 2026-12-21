@@ -690,12 +690,17 @@ fml::RefPtr<PropBundle> PropBundleCreatorAndroid::CreatePropBundle(
   return fml::AdoptRef(new PropBundleAndroid(use_map_buffer));
 }
 
-base::android::ScopedLocalJavaRef<jobject>
-PropBundleAndroid::GetStyleMapBuffer() {
+base::android::ScopedLocalJavaRef<jobject> PropBundleAndroid::GetStyleMapBuffer(
+    StyleBufferMode mode) {
   if (use_map_buffer_) {
+    if (mode == StyleBufferMode::kLocal) {
+      auto style_buffer = style_buffer_builder_.buildPreservingInput();
+      return base::android::JReadableMapBuffer::CreateReadableMapBuffer(
+          style_buffer);
+    }
     if (style_map_buffer_ == nullptr) {
       style_map_buffer_ = std::make_unique<base::android::MapBuffer>(
-          style_buffer_builder_.build());
+          style_buffer_builder_.buildPreservingInput());
     }
 
     return base::android::JReadableMapBuffer::CreateReadableMapBuffer(

@@ -167,7 +167,7 @@ public abstract class LynxContext extends LynxBaseContext implements ExceptionHa
 
   private int embeddedMode = EmbeddedMode.UNSET;
 
-  private boolean isFallbackProcess = false;
+  private volatile boolean isFallbackProcess = false;
 
   private boolean mLayoutThreadChanged = false;
 
