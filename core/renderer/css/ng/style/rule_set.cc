@@ -143,16 +143,18 @@ void RuleSet::AddHostRuleFeatures(const LynxCSSSelector& selector,
     }
   }
   if (!compound || (outer_subject && compound == &selector) ||
+      compound->Match() != LynxCSSSelector::kPseudoClass ||
       !compound->CompoundMatchesShadowHost()) {
     return;
   }
+  feature_flags_ |= kHasHostSelectors;
   if (compound == originating_element) feature_flags_ |= kHasHostRules;
   for (auto* simple = compound; simple; simple = simple->TagHistory()) {
     if (simple->SelectorListSelector()) {
       // A bare :host is invariant under host mutations. Functional selectors
       // can depend on classes, IDs, or pseudo-states, including via :not().
       feature_flags_ |= kHasHostDependentRules;
-      host_dependencies_.push_back(
+      host_dependencies_->push_back(
           HostDependency{compound, originating_element});
       return;
     }
@@ -202,12 +204,14 @@ static bool HostCompoundAffected(const LynxCSSSelector& compound,
 void RuleSet::CollectHostInvalidation(
     const HostMutation& changed, DescendantInvalidationSet& targets) const {
   if (!(feature_flags_ & kHasHostDependentRules)) return;
-  for (const auto& dependency : host_dependencies_) {
-    if (!HostCompoundAffected(*dependency.compound, changed)) continue;
-    if (dependency.subject == dependency.compound) {
-      targets.SetInvalidatesSelf();
-    } else {
-      RuleInvalidationSet::AddSubjectFeatures(*dependency.subject, targets);
+  if (const auto* dependencies = host_dependencies_.get()) {
+    for (const auto& dependency : *dependencies) {
+      if (!HostCompoundAffected(*dependency.compound, changed)) continue;
+      if (dependency.subject == dependency.compound) {
+        targets.SetInvalidatesSelf();
+      } else {
+        RuleInvalidationSet::AddSubjectFeatures(*dependency.subject, targets);
+      }
     }
   }
   for (const auto* dep : deps_) dep->CollectHostInvalidation(changed, targets);
@@ -229,7 +233,10 @@ void RuleSet::AddStyleRule(fml::RefPtr<StyleRule> rule, CascadeLayer* layer) {
     RuleData rule_data(rule, selector_index, position, layer);
     ++rule_count_;
     const auto& selector = rule->SelectorAt(selector_index);
-    AddHostRuleFeatures(selector);
+    if (!selector.IsLastInTagHistory() ||
+        selector.Match() == LynxCSSSelector::kPseudoClass) {
+      AddHostRuleFeatures(selector);
+    }
     AddToRuleSetInternal(selector, rule_data);
     if (!fragment_) continue;
     RuleInvalidationSet* set = fragment_->GetRuleInvalidationSet();

@@ -426,6 +426,16 @@ TEST_F(RuleInvalidationSetTest, ReplaceSelfInvalidationSet) {
   EXPECT_TRUE(HasNotSelfInvalidationSet(invalidation_lists.descendants));
 }
 
+TEST_F(RuleInvalidationSetTest, HostArgumentsDoNotInvalidateOrdinaryElements) {
+  AddSelector(":host(.active)");
+  AddSelector(":host(.active) .child");
+  InvalidationLists lists;
+  CollectClass(lists, "active");
+  EXPECT_TRUE(HasNoInvalidation(lists.descendants));
+  CollectClass(lists, "child");
+  EXPECT_TRUE(HasSelfInvalidation(lists.descendants));
+}
+
 TEST_F(RuleInvalidationSetTest, Not) {
   AddSelector(".b:not(.a) .c");
   auto& s = GetRuleInvalidationSet();

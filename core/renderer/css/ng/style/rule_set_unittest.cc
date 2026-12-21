@@ -59,18 +59,38 @@ struct TestFragment {
   RuleSet rule_set_;
 };
 
+TEST(RuleSetTest, HostFeaturesDistinguishAncestorsFromSubjects) {
+  TestFragment fragment;
+  const RuleSet& rules = fragment.GetRuleSet();
+  fragment.AddCSSRules(".parent .child, :not(.disabled)");
+  EXPECT_FALSE(rules.GetFeatureFlags() & RuleSet::kHasHostSelectors);
+
+  fragment.AddCSSRules(":host > .child");
+  EXPECT_TRUE(rules.GetFeatureFlags() & RuleSet::kHasHostSelectors);
+  EXPECT_FALSE(rules.GetFeatureFlags() & RuleSet::kHasHostRules);
+  EXPECT_FALSE(rules.GetFeatureFlags() & RuleSet::kHasHostDependentRules);
+
+  fragment.AddCSSRules(":host");
+  EXPECT_TRUE(rules.GetFeatureFlags() & RuleSet::kHasHostRules);
+  EXPECT_FALSE(rules.GetFeatureFlags() & RuleSet::kHasHostDependentRules);
+}
+
 TEST(RuleSetTest, HostClassChangeSelectsOnlyDependentTargets) {
   TestFragment fragment;
   fragment.AddCSSRules(":host(.active)");
   fragment.AddCSSRules(":host(.active) .label");
   fragment.AddCSSRules(":host(.other) .icon");
+  TestFragment parent;
+  parent.GetRuleSet().Merge(fragment.GetRuleSet());
+  EXPECT_TRUE(parent.GetRuleSet().GetFeatureFlags() &
+              RuleSet::kHasHostDependentRules);
   tasm::MockAttributeHolder label("view"), icon("view");
   label.SetClass("label");
   icon.SetClass("icon");
 
   DescendantInvalidationSet targets;
   const base::String active("active");
-  fragment.GetRuleSet().CollectHostInvalidation(
+  parent.GetRuleSet().CollectHostInvalidation(
       {RuleSet::HostMutation::kClass, &active}, targets);
   EXPECT_TRUE(targets.InvalidatesSelf());
   EXPECT_TRUE(targets.InvalidatesElement(label));

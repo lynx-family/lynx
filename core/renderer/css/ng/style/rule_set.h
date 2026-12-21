@@ -11,6 +11,7 @@
 #include <unordered_set>
 #include <vector>
 
+#include "base/include/auto_create_optional.h"
 #include "base/include/fml/memory/ref_counted.h"
 #include "base/include/vector.h"
 #include "core/base/lynx_export.h"
@@ -119,6 +120,8 @@ class RuleSet {
     kHasPseudoRules = 1 << 3,
     kHasHostRules = 1 << 4,
     kHasHostDependentRules = 1 << 5,
+    // Includes selectors such as :host > .child that do not style the host.
+    kHasHostSelectors = 1 << 6,
   };
 
   void AddFeatureFlag(FeatureFlags feature_flag) {
@@ -212,7 +215,6 @@ class RuleSet {
     const LynxCSSSelector* compound;
     const LynxCSSSelector* subject;
   };
-  base::Vector<HostDependency> host_dependencies_;
 
   bool AddToRuleSetInternal(const LynxCSSSelector& component,
                             const RuleData& rule);
@@ -235,6 +237,8 @@ class RuleSet {
   unsigned rule_count_ = 0;
   bool has_adjacent_sibling_rules_ = false;
   uint8_t feature_flags_ = kNoFeatures;
+  base::auto_create_optional<base::InlineVector<HostDependency, 1>>
+      host_dependencies_;
 };
 
 }  // namespace css
