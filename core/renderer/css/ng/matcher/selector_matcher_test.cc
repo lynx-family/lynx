@@ -169,6 +169,9 @@ TEST(CSSMatcherTest, OnlyHostSelectorsCanCrossToTheOwningHost) {
   direct.SetClass("child");
   leaf.SetParent(&direct);
   leaf.SetClass("child");
+  tasm::MockAttributeHolder placeholder("view");
+  placeholder.SetPseudoElementOwner(&host);
+  placeholder.AddPseudoState(tasm::kPseudoStatePlaceHolder);
   const struct {
     const char* selector;
     StyleNode* target;
@@ -194,6 +197,8 @@ TEST(CSSMatcherTest, OnlyHostSelectorsCanCrossToTheOwningHost) {
                {":host(.active) > .child", &direct, true},
                {":host(.active) > .child", &leaf, false},
                {":host(.active) .child", &leaf, true},
+               {":host(.active)::placeholder", &placeholder, true},
+               {":host(.other)::placeholder", &placeholder, false},
                {".active > .child", &direct, false},
                {".outside :host .child", &leaf, false}};
   CSSParserContext context;

@@ -5,8 +5,6 @@
 #ifndef CORE_RENDERER_CSS_NG_MATCHER_SELECTOR_MATCHER_H_
 #define CORE_RENDERER_CSS_NG_MATCHER_SELECTOR_MATCHER_H_
 
-#include <limits>
-
 #include "core/renderer/css/ng/selector/lynx_css_selector.h"
 #include "core/renderer/css/style_node.h"
 
@@ -33,7 +31,10 @@ class SelectorMatcher {
   bool Match(const SelectorMatchingContext& context) const;
 
  private:
-  bool MatchSimple(const SelectorMatchingContext&) const;
+  struct MatchTarget {
+    const LynxCSSSelector* selector;
+    StyleNode* holder;
+  };
 
   enum MatchResult {
     kMatches,
@@ -42,11 +43,17 @@ class SelectorMatcher {
     kFailsCompletely
   };
 
-  MatchResult MatchSelector(SelectorMatchingContext) const;
-  MatchResult MatchForRelation(const SelectorMatchingContext&) const;
-  bool MatchPseudoClass(const SelectorMatchingContext&) const;
-  bool MatchPseudoElement(const SelectorMatchingContext&) const;
-  bool MatchPseudoNot(const SelectorMatchingContext&) const;
+  template <typename Scope>
+  static MatchResult MatchSelector(MatchTarget, Scope);
+  template <typename Scope>
+  static MatchResult MatchForRelation(MatchTarget, Scope);
+  template <typename Scope>
+  static bool MatchSimple(MatchTarget, Scope);
+  template <typename Scope>
+  static bool MatchPseudoClass(MatchTarget, Scope);
+  static bool MatchPseudoElement(MatchTarget);
+  template <typename Scope>
+  static bool MatchPseudoNot(MatchTarget, Scope);
 };
 }  // namespace css
 }  // namespace lynx
