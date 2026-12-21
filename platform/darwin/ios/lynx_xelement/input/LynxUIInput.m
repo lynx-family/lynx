@@ -126,21 +126,6 @@ LYNX_PROP_SETTER("show-soft-input-on-focus", setShowSoftInputOnFocus, BOOL) {
 }
 
 
-LYNX_UI_METHOD(setValue) {
-  NSString *value = params[@"value"];
-  NSInteger cursor = [(params[@"cursor"] ? : @(-1)) integerValue];
-  
-  [self setTextValue:value];
-  
-  if (cursor >= 0) {
-    UITextPosition* beginning = self.view.beginningOfDocument;
-    UITextPosition* cursorPosition = [self.view positionFromPosition:beginning offset:cursor];
-    self.view.selectedTextRange = [self.view textRangeFromPosition:cursorPosition toPosition:cursorPosition];
-  }
-
-  callback(kUIMethodSuccess, nil);
-}
-
 - (NSString *)getText {
   return self.view.attributedText.string ? : (self.view.text ? : @"");
 }

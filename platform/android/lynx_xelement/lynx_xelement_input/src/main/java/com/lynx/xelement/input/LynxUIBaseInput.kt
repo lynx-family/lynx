@@ -99,7 +99,7 @@ open class LynxUIBaseInput(context: LynxContext, params: Any?) : LynxUI<LynxEdit
         dstart: Int,
         dend: Int
       ): CharSequence? {
-        // readonly should block user edits, but not framework-originated default value updates.
+        // Readonly blocks user edits, but still allows default-value and setValue.
         if (mReadonly && !mShouldSuppressInputEvent) {
           return dest?.subSequence(dstart, dend)
         } else {
@@ -187,49 +187,22 @@ open class LynxUIBaseInput(context: LynxContext, params: Any?) : LynxUI<LynxEdit
                 override fun afterTextChanged(s: Editable?) {
                     if (mIsSettingInputType) return
                     afterTextDidChanged(s)
-                    if (mShouldSuppressInputEvent) {
-                      return
-                    }
-                    if (mView != null) {
-                      s?.let {
-                        val selectionStart = if (mView.isFocused) mView.selectionStart else -1
-                        val selectionEnd = if (mView.isFocused) mView.selectionEnd else -1
-                        recordInputValue(it.toString(), selectionStart, selectionEnd)
-                        lynxContext.eventEmitter.sendCustomEvent(LynxDetailEvent(
-                          sign,
-                          "input"
-                        ).apply {
-                          addDetail("value", it.toString())
-                          addDetail("selectionStart", selectionStart)
-                          addDetail("selectionEnd", selectionEnd)
-                          addDetail("isComposing", mView?.inputConnection()?.hasComposingText(it))
-                          addDetail("inputType", if (mView.mPasting) "paste" else "normal")
-                        })
-                        mView.mPasting = false
-                      }
+                    if (!mShouldSuppressInputEvent && mView != null && s != null) {
+                        sendInputEvent(s)
                     }
                 }
 
-                    override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                    }
-                })
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                }
+            })
 
             onSelectionChangeListener = object : LynxEditTextView.OnSelectionChangeListener {
                 override fun onSelectionChange(selStart: Int, selEnd: Int) {
-                    if (mShouldSuppressInputEvent) {
-                        return
+                    if (!mShouldSuppressInputEvent) {
+                        sendSelectionEvent(selStart, selEnd)
                     }
-                    lynxContext.eventEmitter.sendCustomEvent(
-                        LynxDetailEvent(
-                            sign,
-                            "selection"
-                        ).apply {
-                            addDetail("selectionStart", selStart)
-                            addDetail("selectionEnd", selEnd)
-                        })
                 }
             }
-
         }
         editText.hint = ""
         // If context is application, the focusableInTouchMode in default style may be false
@@ -256,6 +229,29 @@ open class LynxUIBaseInput(context: LynxContext, params: Any?) : LynxUI<LynxEdit
         parent = parent.parentBaseUI
       }
       return window
+    }
+
+    private fun sendInputEvent(text: Editable) {
+        val value = text.toString()
+        val start = if (mView.isFocused) mView.selectionStart else -1
+        val end = if (mView.isFocused) mView.selectionEnd else -1
+        recordInputValue(value, start, end)
+        val pasting = mView.mPasting
+        mView.mPasting = false
+        lynxContext.eventEmitter.sendCustomEvent(LynxDetailEvent(sign, "input").apply {
+            addDetail("value", value)
+            addDetail("selectionStart", start)
+            addDetail("selectionEnd", end)
+            addDetail("isComposing", mView.inputConnection()?.hasComposingText(text))
+            addDetail("inputType", if (pasting) "paste" else "normal")
+        })
+    }
+
+    private fun sendSelectionEvent(start: Int, end: Int) {
+        lynxContext.eventEmitter.sendCustomEvent(LynxDetailEvent(sign, "selection").apply {
+            addDetail("selectionStart", start)
+            addDetail("selectionEnd", end)
+        })
     }
 
     private fun recordInputValue(value: String, selectionStart: Int, selectionEnd: Int) {
@@ -826,11 +822,32 @@ open class LynxUIBaseInput(context: LynxContext, params: Any?) : LynxUI<LynxEdit
             return
         }
 
-        val text = if (params.hasKey("value")) params.getString("value") else ""
+        val text = if (params.hasKey("value")) params.getString("value") ?: "" else ""
         val cursor = if (params.hasKey("cursor")) params.getInt("cursor") else - 1
-        replaceText(text)
-        if (cursor != -1) {
-            mView.setSelection(cursor)
+        val oldValue = mView.text.toString()
+        val oldStart = mView.selectionStart
+        val oldEnd = mView.selectionEnd
+        // The watcher runs inside replace, before the requested caret is applied.
+        mShouldSuppressInputEvent = true
+        try {
+            // Replacing identical text can disturb the current selection.
+            if (oldValue != text) {
+                replaceText(text)
+            }
+            if (cursor >= 0) {
+                mView.setSelection(cursor.coerceAtMost(mView.length()))
+            }
+        } finally {
+            mShouldSuppressInputEvent = false
+            mView.mPasting = false
+        }
+        val start = mView.selectionStart
+        val end = mView.selectionEnd
+        mView.text?.let {
+            if (!oldValue.contentEquals(it)) sendInputEvent(it)
+        }
+        if (start != oldStart || end != oldEnd) {
+            sendSelectionEvent(start, end)
         }
         callback?.invoke(LynxUIMethodConstants.SUCCESS)
     }
