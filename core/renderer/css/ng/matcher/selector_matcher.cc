@@ -4,7 +4,6 @@
 
 #include "core/renderer/css/ng/matcher/selector_matcher.h"
 
-#include "base/include/auto_reset.h"
 #include "core/renderer/css/ng/css_ng_utils.h"
 #include "core/renderer/css/ng/selector/lynx_css_selector_list.h"
 
@@ -23,52 +22,32 @@ static StyleNode* Parent(
 }
 
 bool SelectorMatcher::Match(const SelectorMatchingContext& context) const {
-  base::AutoReset<bool> reset_in_match(&in_match_, true);
-
   return MatchSelector(context) == kMatches;
 }
 
 SelectorMatcher::MatchResult SelectorMatcher::MatchSelector(
-    const SelectorMatchingContext& context) const {
+    SelectorMatchingContext context) const {
   if (context.holder == context.shadow_host &&
       !context.matching_host_argument &&
       !context.selector->CompoundMatchesShadowHost()) {
     return kFailsLocally;
   }
-  if (!MatchSimple(context)) {
-    return kFailsLocally;
+  while (MatchSimple(context)) {
+    if (context.selector->IsLastInTagHistory()) return kMatches;
+    if (context.selector->Relation() != LynxCSSSelector::kSubSelector) {
+      return MatchForRelation(context);
+    }
+    context.selector = context.selector->TagHistory();
   }
-  if (context.selector->IsLastInTagHistory()) {
-    return kMatches;
-  }
-
-  MatchResult match;
-  if (context.selector->Relation() != LynxCSSSelector::kSubSelector) {
-    match = MatchForRelation(context);
-  } else {
-    match = MatchForSubSelector(context);
-  }
-  return match;
-}
-
-static inline SelectorMatcher::SelectorMatchingContext NextContext(
-    const SelectorMatcher::SelectorMatchingContext& context) {
-  SelectorMatcher::SelectorMatchingContext next_context(context);
-  DCHECK(context.selector->TagHistory());
-  next_context.selector = context.selector->TagHistory();
-  return next_context;
-}
-
-SelectorMatcher::MatchResult SelectorMatcher::MatchForSubSelector(
-    const SelectorMatchingContext& context) const {
-  SelectorMatchingContext next_context = NextContext(context);
-  return MatchSelector(next_context);
+  return kFailsLocally;
 }
 
 SelectorMatcher::MatchResult SelectorMatcher::MatchForRelation(
     const SelectorMatchingContext& context) const {
   if (context.matching_host_argument) return kFailsCompletely;
-  SelectorMatchingContext next_context = NextContext(context);
+  SelectorMatchingContext next_context(context);
+  next_context.selector = context.selector->TagHistory();
+  DCHECK(next_context.selector);
   LynxCSSSelector::RelationType relation = context.selector->Relation();
 
   switch (relation) {
