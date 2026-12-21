@@ -4,11 +4,14 @@
 package com.lynx.tasm.behavior.render;
 
 import android.graphics.Matrix;
+import android.graphics.Path;
 import android.graphics.PointF;
+import android.graphics.RectF;
 import android.os.Build;
 import android.text.Layout;
 import android.text.Spanned;
 import android.util.DisplayMetrics;
+import android.util.LruCache;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewParent;
@@ -53,6 +56,7 @@ import com.lynx.tasm.utils.UIThreadUtils;
 import java.lang.Runnable;
 import java.lang.ref.WeakReference;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Map;
@@ -100,6 +104,55 @@ public class PlatformRendererContext implements TextMeasurerProvider {
 
   private final HashMap<Integer, ImageUIMethodTarget> mImageUIMethodTargets = new HashMap<>();
   private final HashMap<Integer, Integer> mImageUIMethodSignsByKey = new HashMap<>();
+
+  static final int OWNER_CLIP_PATH_INDEX = -1;
+  private static final int MAX_CACHED_PATHS = 256;
+  private static final int PATH_KIND_RECT = 0;
+  private static final int PATH_KIND_ROUNDED_RECT = 1;
+  private static final int PATH_KIND_COMMANDS = 2;
+  private static final int PATH_VERB_BEGIN = 0;
+  private static final int PATH_VERB_LINE = 1;
+  private static final int PATH_VERB_QUAD = 2;
+  private static final int PATH_VERB_CUBIC = 3;
+  private static final int PATH_VERB_CLOSE = 4;
+  private static final int PATH_VERB_END = 5;
+
+  private static final class PathEntry {
+    private Path mWinding;
+    private Path mEvenOdd;
+
+    PathEntry(@Nullable Path path, int rule) {
+      if (path == null) {
+        return;
+      }
+      if (rule == 1) {
+        path.setFillType(Path.FillType.EVEN_ODD);
+        mEvenOdd = path;
+      } else {
+        path.setFillType(Path.FillType.WINDING);
+        mWinding = path;
+      }
+    }
+
+    @Nullable
+    Path get(int rule) {
+      if (rule == 1) {
+        if (mEvenOdd == null && mWinding != null) {
+          mEvenOdd = new Path(mWinding);
+          mEvenOdd.setFillType(Path.FillType.EVEN_ODD);
+        }
+        return mEvenOdd;
+      }
+      if (mWinding == null && mEvenOdd != null) {
+        mWinding = new Path(mEvenOdd);
+        mWinding.setFillType(Path.FillType.WINDING);
+      }
+      return mWinding;
+    }
+  }
+
+  private static final PathEntry FAILED_PATH = new PathEntry(null, 0);
+  @Nullable private LruCache<Long, PathEntry> mPaths;
 
   @Nullable private PlatformFocusTarget mFocusedTarget = null;
 
@@ -1335,8 +1388,202 @@ public class PlatformRendererContext implements TextMeasurerProvider {
     return makeReadOnlyDisplayListBuffer(nativeGetDisplayListDataBuffer(mNativePtr, id));
   }
 
+  private static boolean isFinite(float value) {
+    return !Float.isNaN(value) && !Float.isInfinite(value);
+  }
+
+  private static boolean isValidRect(float x, float y, float width, float height) {
+    return isFinite(x) && isFinite(y) && isFinite(width) && isFinite(height) && width >= 0f
+        && height >= 0f && isFinite(x + width) && isFinite(y + height);
+  }
+
+  @Nullable
+  static Path decodePath(@Nullable byte[] data) {
+    if (data == null || data.length < 4) {
+      return null;
+    }
+    ByteBuffer buffer = ByteBuffer.wrap(data).order(ByteOrder.nativeOrder());
+    int kind = buffer.getInt();
+    Path path = new Path();
+    if (kind == PATH_KIND_RECT) {
+      if (data.length != 20) {
+        return null;
+      }
+      float x = buffer.getFloat();
+      float y = buffer.getFloat();
+      float width = buffer.getFloat();
+      float height = buffer.getFloat();
+      if (!isValidRect(x, y, width, height)) {
+        return null;
+      }
+      path.addRect(x, y, x + width, y + height, Path.Direction.CW);
+    } else if (kind == PATH_KIND_ROUNDED_RECT) {
+      if (data.length != 52) {
+        return null;
+      }
+      float x = buffer.getFloat();
+      float y = buffer.getFloat();
+      float width = buffer.getFloat();
+      float height = buffer.getFloat();
+      if (!isValidRect(x, y, width, height)) {
+        return null;
+      }
+      float[] radii = new float[8];
+      for (int i = 0; i < 8; i++) {
+        radii[i] = buffer.getFloat();
+        if (!isFinite(radii[i]) || radii[i] < 0f) {
+          return null;
+        }
+      }
+      path.addRoundRect(new RectF(x, y, x + width, y + height), radii, Path.Direction.CW);
+    } else if (kind == PATH_KIND_COMMANDS) {
+      if (data.length < 12) {
+        return null;
+      }
+      int pointCount = buffer.getInt();
+      int commandCount = buffer.getInt();
+      if (pointCount < 0 || commandCount < 0) {
+        return null;
+      }
+      long expectedBytes = 12L + (long) pointCount * 8L + (long) commandCount * 4L;
+      if (expectedBytes != data.length) {
+        return null;
+      }
+      int pointOffset = 12;
+      int pointsEnd = pointOffset + pointCount * 8;
+      int commandOffset = pointsEnd;
+      boolean hasSubpath = false;
+      for (int i = 0; i < commandCount; i++) {
+        int verb = buffer.getInt(commandOffset + i * 4);
+        switch (verb) {
+          case PATH_VERB_BEGIN: {
+            if (pointOffset + 8 > pointsEnd) {
+              return null;
+            }
+            float x = buffer.getFloat(pointOffset);
+            float y = buffer.getFloat(pointOffset + 4);
+            if (!isFinite(x) || !isFinite(y)) {
+              return null;
+            }
+            path.moveTo(x, y);
+            pointOffset += 8;
+            hasSubpath = true;
+            break;
+          }
+          case PATH_VERB_LINE: {
+            if (!hasSubpath || pointOffset + 8 > pointsEnd) {
+              return null;
+            }
+            float x = buffer.getFloat(pointOffset);
+            float y = buffer.getFloat(pointOffset + 4);
+            if (!isFinite(x) || !isFinite(y)) {
+              return null;
+            }
+            path.lineTo(x, y);
+            pointOffset += 8;
+            break;
+          }
+          case PATH_VERB_QUAD: {
+            if (!hasSubpath || pointOffset + 16 > pointsEnd) {
+              return null;
+            }
+            float cx = buffer.getFloat(pointOffset);
+            float cy = buffer.getFloat(pointOffset + 4);
+            float x = buffer.getFloat(pointOffset + 8);
+            float y = buffer.getFloat(pointOffset + 12);
+            if (!isFinite(cx) || !isFinite(cy) || !isFinite(x) || !isFinite(y)) {
+              return null;
+            }
+            path.quadTo(cx, cy, x, y);
+            pointOffset += 16;
+            break;
+          }
+          case PATH_VERB_CUBIC: {
+            if (!hasSubpath || pointOffset + 24 > pointsEnd) {
+              return null;
+            }
+            float c1x = buffer.getFloat(pointOffset);
+            float c1y = buffer.getFloat(pointOffset + 4);
+            float c2x = buffer.getFloat(pointOffset + 8);
+            float c2y = buffer.getFloat(pointOffset + 12);
+            float x = buffer.getFloat(pointOffset + 16);
+            float y = buffer.getFloat(pointOffset + 20);
+            if (!isFinite(c1x) || !isFinite(c1y) || !isFinite(c2x) || !isFinite(c2y) || !isFinite(x)
+                || !isFinite(y)) {
+              return null;
+            }
+            path.cubicTo(c1x, c1y, c2x, c2y, x, y);
+            pointOffset += 24;
+            break;
+          }
+          case PATH_VERB_CLOSE:
+            if (!hasSubpath) {
+              return null;
+            }
+            path.close();
+            hasSubpath = false;
+            break;
+          case PATH_VERB_END:
+            if (!hasSubpath) {
+              return null;
+            }
+            hasSubpath = false;
+            break;
+          default:
+            return null;
+        }
+      }
+      if (pointOffset != pointsEnd) {
+        return null;
+      }
+    } else {
+      return null;
+    }
+    path.setFillType(Path.FillType.WINDING);
+    return path;
+  }
+
+  long getPathKey(int id, int index) {
+    return mNativePtr != 0 ? nativeGetPathKey(mNativePtr, id, index) : 0;
+  }
+
+  @Nullable
+  byte[] loadPathBytes(int id, int index) {
+    return mNativePtr != 0 ? nativeGetPath(mNativePtr, id, index) : null;
+  }
+
+  @Nullable
+  Path getPath(int id, int index, int fillRule) {
+    UIThreadUtils.assertOnUiThread();
+    if (mDestroyed || mNativePtr == 0 || fillRule < 0 || fillRule > 1) {
+      return null;
+    }
+    long key = getPathKey(id, index);
+    if (mDestroyed || key == 0) {
+      return null;
+    }
+    PathEntry entry = mPaths != null ? mPaths.get(key) : null;
+    if (entry == null) {
+      Path built = decodePath(loadPathBytes(id, index));
+      if (mDestroyed) {
+        return null;
+      }
+      if (mPaths == null) {
+        mPaths = new LruCache<>(MAX_CACHED_PATHS);
+      }
+      entry = built == null ? FAILED_PATH : new PathEntry(built, fillRule);
+      mPaths.put(key, entry);
+    }
+    return entry.get(fillRule);
+  }
+
+  @Nullable
+  Path getOwnerClipPath(int id, int fillRule) {
+    return getPath(id, OWNER_CLIP_PATH_INDEX, fillRule);
+  }
+
   static ByteBuffer makeReadOnlyDisplayListBuffer(ByteBuffer buffer) {
-    return buffer == null ? null : buffer.asReadOnlyBuffer();
+    return buffer == null ? null : buffer.asReadOnlyBuffer().order(ByteOrder.nativeOrder());
   }
 
   public TextLayout getTextLayout() {
@@ -1388,8 +1635,9 @@ public class PlatformRendererContext implements TextMeasurerProvider {
 
   private native ByteBuffer nativeGetDisplayListItemsBuffer(
       long nativePtr, int id, int expectedItemSize);
-
   private native ByteBuffer nativeGetDisplayListDataBuffer(long nativePtr, int id);
+  private native long nativeGetPathKey(long nativePtr, int id, int index);
+  private native byte[] nativeGetPath(long nativePtr, int id, int index);
 
   native void nativeDestroy(long nativePtr);
 
@@ -1410,6 +1658,9 @@ public class PlatformRendererContext implements TextMeasurerProvider {
     mViewHolder.clear();
     mImageUIMethodTargets.clear();
     mImageUIMethodSignsByKey.clear();
+    if (mPaths != null) {
+      mPaths.evictAll();
+    }
 
     for (Object value : mExtraDatas.values()) {
       if (value instanceof Page) {

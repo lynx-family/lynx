@@ -4,11 +4,15 @@
 
 #include "core/renderer/ui_wrapper/painting/android/platform_renderer_context.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "base/include/platform/android/jni_convert_helper.h"
 #include "core/base/android/jni_helper.h"
@@ -21,6 +25,8 @@
 #include "core/renderer/ui_wrapper/painting/android/platform_renderer_android.h"
 #include "core/renderer/utils/android/value_converter_android.h"
 #include "core/value_wrapper/value_impl_lepus.h"
+#include "gfx/public/path.h"
+#include "gfx/public/path_parser.h"
 #include "platform/android/lynx_android/src/main/jni/gen/PlatformRendererContext_jni.h"
 #include "platform/android/lynx_android/src/main/jni/gen/PlatformRendererContext_register_jni.h"
 
@@ -48,8 +54,8 @@ void InvokeUIMethodCallback(JNIEnv* env, jobject /*jcaller*/, jlong nativePtr,
 }
 
 namespace {
-lynx::tasm::PlatformRenderer* GetRendererForStateUpdate(jlong native_ptr,
-                                                        jint sign) {
+lynx::tasm::PlatformRendererAndroid* GetRendererFromNative(jlong native_ptr,
+                                                           jint sign) {
   auto* context =
       reinterpret_cast<lynx::tasm::PlatformRendererContext*>(native_ptr);
   return context && !context->IsDestroyed() ? context->GetPlatformRenderer(sign)
@@ -59,21 +65,21 @@ lynx::tasm::PlatformRenderer* GetRendererForStateUpdate(jlong native_ptr,
 
 void UpdateLayoutPosition(JNIEnv* env, jobject caller, jlong native_ptr,
                           jint sign, jfloat x, jfloat y) {
-  if (auto* renderer = GetRendererForStateUpdate(native_ptr, sign)) {
+  if (auto* renderer = GetRendererFromNative(native_ptr, sign)) {
     renderer->UpdateLayoutPosition(x, y);
   }
 }
 
 void UpdateScrollOffset(JNIEnv* env, jobject caller, jlong native_ptr,
                         jint sign, jfloat x, jfloat y) {
-  if (auto* renderer = GetRendererForStateUpdate(native_ptr, sign)) {
+  if (auto* renderer = GetRendererFromNative(native_ptr, sign)) {
     renderer->UpdateScrollOffset(x, y);
   }
 }
 
 void UpdateViewTransform(JNIEnv* env, jobject caller, jlong native_ptr,
                          jint sign, jfloatArray matrix) {
-  if (auto* renderer = GetRendererForStateUpdate(native_ptr, sign)) {
+  if (auto* renderer = GetRendererFromNative(native_ptr, sign)) {
     if (!matrix) {
       renderer->UpdateViewTransform(nullptr);
       renderer->ClearViewSize();
@@ -88,21 +94,21 @@ void UpdateViewTransform(JNIEnv* env, jobject caller, jlong native_ptr,
 
 void UpdateStickyOffset(JNIEnv* env, jobject caller, jlong native_ptr,
                         jint sign, jfloat x, jfloat y, jboolean sticky) {
-  if (auto* renderer = GetRendererForStateUpdate(native_ptr, sign)) {
+  if (auto* renderer = GetRendererFromNative(native_ptr, sign)) {
     renderer->UpdateStickyOffset(x, y, sticky);
   }
 }
 
 void UpdateSiblingOrder(JNIEnv* env, jobject caller, jlong native_ptr,
                         jint sign, jint order) {
-  if (auto* renderer = GetRendererForStateUpdate(native_ptr, sign)) {
+  if (auto* renderer = GetRendererFromNative(native_ptr, sign)) {
     renderer->UpdateSiblingOrder(order);
   }
 }
 
 void UpdateIsOnTree(JNIEnv* env, jobject caller, jlong native_ptr, jint sign,
                     jboolean is_on_tree) {
-  if (auto* renderer = GetRendererForStateUpdate(native_ptr, sign)) {
+  if (auto* renderer = GetRendererFromNative(native_ptr, sign)) {
     renderer->UpdateIsOnTree(is_on_tree);
   }
 }
@@ -164,6 +170,120 @@ base::android::ScopedLocalJavaRef<jobject> CreateImagePaintInfoMapBuffer(
   builder.putInt(kImagePaintInfoLoopCount, paint_info.loop_count);
   auto buffer = builder.build();
   return base::android::JReadableMapBuffer::CreateReadableMapBuffer(buffer);
+}
+
+base::android::ScopedLocalJavaRef<jbyteArray> AllocByteArray(JNIEnv* env,
+                                                             size_t byte_size) {
+  if (byte_size > static_cast<size_t>(std::numeric_limits<jsize>::max())) {
+    return {};
+  }
+  // NOLINTNEXTLINE(lynx_custom/new_java_ref)
+  jbyteArray raw = env->NewByteArray(static_cast<jsize>(byte_size));
+  base::android::ScopedLocalJavaRef<jbyteArray> out(env, raw);
+  if (out.IsNull() || env->ExceptionCheck()) {
+    return {};
+  }
+  return out;
+}
+
+bool WriteByteArrayRegion(JNIEnv* env, jbyteArray array, jsize offset,
+                          jsize length, const void* data) {
+  env->SetByteArrayRegion(array, offset, length,
+                          reinterpret_cast<const jbyte*>(data));
+  return !env->ExceptionCheck();
+}
+
+base::android::ScopedLocalJavaRef<jbyteArray> ExportPathView(
+    JNIEnv* env, const gfx::PathView& view, float scale) {
+  const auto& header = view.header;
+  if (header.kind == gfx::PathKind::kRect ||
+      header.kind == gfx::PathKind::kRoundedRect) {
+    if (!std::isfinite(header.x) || !std::isfinite(header.y) ||
+        !std::isfinite(header.width) || !std::isfinite(header.height) ||
+        header.width < 0.f || header.height < 0.f ||
+        !std::isfinite(header.x + header.width) ||
+        !std::isfinite(header.y + header.height)) {
+      return {};
+    }
+    struct {
+      int32_t kind;
+      float values[12];
+    } payload = {static_cast<int32_t>(header.kind),
+                 {header.x, header.y, header.width, header.height}};
+    static_assert(sizeof(payload) == 52);
+    jsize byte_size = 20;
+    if (header.kind == gfx::PathKind::kRoundedRect) {
+      for (float radius : header.radii) {
+        if (!std::isfinite(radius) || radius < 0.f) return {};
+      }
+      std::memcpy(payload.values + 4, header.radii, sizeof(header.radii));
+      byte_size = 52;
+    }
+    auto out = AllocByteArray(env, byte_size);
+    if (out.IsNull() ||
+        !WriteByteArrayRegion(env, out.Get(), 0, byte_size, &payload)) {
+      return {};
+    }
+    return out;
+  }
+  if (header.kind != gfx::PathKind::kCommands ||
+      header.point_count > gfx::Path::kMaxPoints ||
+      header.command_count > 2 * gfx::Path::kMaxPoints ||
+      (header.point_count > 0 && !view.points) ||
+      (header.command_count > 0 && !view.commands)) {
+    return {};
+  }
+  static_assert(sizeof(gfx::PathPoint) == 8);
+  static_assert(sizeof(gfx::PathVerb) == 4);
+  const size_t points_bytes = static_cast<size_t>(header.point_count) * 8;
+  const size_t commands_bytes = static_cast<size_t>(header.command_count) * 4;
+  auto out = AllocByteArray(env, 12 + points_bytes + commands_bytes);
+  if (out.IsNull()) return {};
+  const int32_t meta[3] = {static_cast<int32_t>(header.kind),
+                           static_cast<int32_t>(header.point_count),
+                           static_cast<int32_t>(header.command_count)};
+  if (!WriteByteArrayRegion(env, out.Get(), 0, sizeof(meta), meta)) {
+    return {};
+  }
+  jsize offset = static_cast<jsize>(sizeof(meta));
+  if (header.point_count > 0) {
+    if (scale == 1.f) {
+      if (!WriteByteArrayRegion(env, out.Get(), offset,
+                                static_cast<jsize>(points_bytes),
+                                view.points)) {
+        return {};
+      }
+    } else {
+      constexpr uint32_t kChunkPoints = 128;
+      float chunk[kChunkPoints * 2];
+      uint32_t done = 0;
+      while (done < header.point_count) {
+        const uint32_t batch =
+            std::min(kChunkPoints, header.point_count - done);
+        for (uint32_t i = 0; i < batch; ++i) {
+          const float sx = view.points[done + i].x * scale;
+          const float sy = view.points[done + i].y * scale;
+          if (!std::isfinite(sx) || !std::isfinite(sy)) return {};
+          chunk[i * 2] = sx;
+          chunk[i * 2 + 1] = sy;
+        }
+        if (!WriteByteArrayRegion(env, out.Get(),
+                                  offset + static_cast<jsize>(done * 8),
+                                  static_cast<jsize>(batch * 8), chunk)) {
+          return {};
+        }
+        done += batch;
+      }
+    }
+    offset += static_cast<jsize>(points_bytes);
+  }
+  if (header.command_count > 0 &&
+      !WriteByteArrayRegion(env, out.Get(), offset,
+                            static_cast<jsize>(commands_bytes),
+                            view.commands)) {
+    return {};
+  }
+  return out;
 }
 
 }  // namespace
@@ -278,6 +398,28 @@ void PlatformRendererContext::DestroyPlatformRenderer(int32_t target) {
   JNIEnv* env = base::android::AttachCurrentThread();
   Java_PlatformRendererContext_destroyPlatformRenderer(env, local_ref.Get(),
                                                        target);
+}
+
+base::android::ScopedLocalJavaRef<jbyteArray>
+PlatformRendererContext::ExportPath(JNIEnv* env, const gfx::Path* path) {
+  if (!path || path->GetImpl().GetBackendKind() !=
+                   gfx::PathImpl::BackendKind::kAndroid) {
+    return {};
+  }
+  const auto source = path->GetSourceView();
+  if (const auto* svg = std::get_if<gfx::SvgPathView>(&source)) {
+    const float scale = svg->source_to_layout_scale;
+    if (!std::isfinite(scale) || scale <= 0.f) return {};
+    gfx::PathBuilder builder;
+    auto consumer = builder.GetConsumer();
+    LBSParsePathWithConsumer(svg->data.c_str(), &consumer);
+    if (consumer.error) return {};
+    auto parsed = builder.BuildSource();
+    if (!parsed) return {};
+    return ExportPathView(env, std::get<gfx::PathView>(parsed->GetSourceView()),
+                          scale);
+  }
+  return ExportPathView(env, std::get<gfx::PathView>(source), 1.f);
 }
 
 fml::RefPtr<PaintImage> PlatformRendererContext::CreateImage(
@@ -849,25 +991,26 @@ void Destroy(JNIEnv* env, jobject jcaller, jlong nativePtr) {
   reinterpret_cast<lynx::tasm::PlatformRendererContext*>(nativePtr)->Destroy();
 }
 
+namespace {
+const lynx::gfx::Path* PathFromRenderer(
+    const lynx::tasm::PlatformRendererAndroid& renderer, jint index) {
+  if (index == -1) return renderer.GetClipPath();
+  const auto& list = renderer.GetDisplayList();
+  return index >= 0 && static_cast<size_t>(index) < list.GetPathCount()
+             ? list.GetPath(static_cast<size_t>(index))
+             : nullptr;
+}
+}  // namespace
+
 jobject GetDisplayListItemsBuffer(JNIEnv* env, jobject /*jcaller*/,
                                   jlong nativePtr, jint id,
                                   jint expectedItemSize) {
-  if (nativePtr == 0) {
-    return nullptr;
-  }
   if (expectedItemSize !=
       static_cast<jint>(sizeof(lynx::tasm::DisplayListItem))) {
     return nullptr;
   }
-
-  lynx::tasm::PlatformRendererContext* context =
-      reinterpret_cast<lynx::tasm::PlatformRendererContext*>(nativePtr);
-
-  lynx::tasm::PlatformRendererAndroid* renderer =
-      context->GetPlatformRenderer(id);
-  if (renderer == nullptr) {
-    return nullptr;
-  }
+  auto* renderer = GetRendererFromNative(nativePtr, id);
+  if (!renderer) return nullptr;
 
   const lynx::tasm::DisplayList& display_list = renderer->GetDisplayList();
   const uint8_t* items_data = display_list.GetContentItemsData();
@@ -875,25 +1018,14 @@ jobject GetDisplayListItemsBuffer(JNIEnv* env, jobject /*jcaller*/,
   if (items_data == nullptr || items_bytes == 0) {
     return nullptr;
   }
-
   return env->NewDirectByteBuffer(const_cast<uint8_t*>(items_data),
                                   static_cast<jlong>(items_bytes));
 }
 
 jobject GetDisplayListDataBuffer(JNIEnv* env, jobject /*jcaller*/,
                                  jlong nativePtr, jint id) {
-  if (nativePtr == 0) {
-    return nullptr;
-  }
-
-  lynx::tasm::PlatformRendererContext* context =
-      reinterpret_cast<lynx::tasm::PlatformRendererContext*>(nativePtr);
-
-  lynx::tasm::PlatformRendererAndroid* renderer =
-      context->GetPlatformRenderer(id);
-  if (renderer == nullptr) {
-    return nullptr;
-  }
+  auto* renderer = GetRendererFromNative(nativePtr, id);
+  if (!renderer) return nullptr;
 
   const lynx::tasm::DisplayList& display_list = renderer->GetDisplayList();
   const uint8_t* data = display_list.GetContentData();
@@ -901,9 +1033,26 @@ jobject GetDisplayListDataBuffer(JNIEnv* env, jobject /*jcaller*/,
   if (data == nullptr || data_bytes == 0) {
     return nullptr;
   }
-
   return env->NewDirectByteBuffer(const_cast<uint8_t*>(data),
                                   static_cast<jlong>(data_bytes));
+}
+
+jlong GetPathKey(JNIEnv*, jobject, jlong ptr, jint id, jint index) {
+  auto* renderer = GetRendererFromNative(ptr, id);
+  const auto* path = renderer ? PathFromRenderer(*renderer, index) : nullptr;
+  if (!path || path->GetImpl().GetBackendKind() !=
+                   lynx::gfx::PathImpl::BackendKind::kAndroid) {
+    return 0;
+  }
+  return static_cast<jlong>(path->GetImpl().GetKey());
+}
+
+jbyteArray GetPath(JNIEnv* env, jobject, jlong ptr, jint id, jint index) {
+  auto* renderer = GetRendererFromNative(ptr, id);
+  if (!renderer) return nullptr;
+  return lynx::tasm::PlatformRendererContext::ExportPath(
+             env, PathFromRenderer(*renderer, index))
+      .Release();
 }
 
 void Java_com_lynx_tasm_behavior_render_PlatformRendererContext_nativeDestroy(
