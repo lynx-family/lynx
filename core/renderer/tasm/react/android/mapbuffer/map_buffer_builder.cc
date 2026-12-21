@@ -132,6 +132,12 @@ void MapBufferBuilder::beforeBuild() {
   }
 }
 
+void MapBufferBuilder::prepareBuckets(Bucket* buckets, size_t count) const {
+  if (needsSort_) {
+    std::sort(buckets, buckets + count, compareBuckets);
+  }
+}
+
 }  // namespace android
 }  // namespace base
 }  // namespace lynx

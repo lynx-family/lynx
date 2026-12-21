@@ -33,9 +33,9 @@ class DeferredRendererState {
       : context(env, java_context,
                 std::make_shared<Scheduler>([](lynx::base::closure) {})) {
     auto preparation = context.GetPreparationScheduler()->Schedule(
-        [this, completion = Result(env, completion)]() mutable {
+        [this, completion = Result(env, completion)](Scheduler::CreateMode) {
           ++preparation_runs;
-          return std::move(completion);
+          return completion;
         });
     renderer = fml::MakeRefCounted<lynx::tasm::PlatformRendererAndroid>(
         &context, kRendererId, PlatformRendererType::kUnknown,
@@ -97,7 +97,7 @@ Java_com_lynx_tasm_behavior_render_DeferredRendererPreparationTest_nativeAddAbor
     JNIEnv*, jclass, jlong ptr) {
   auto* state = State(ptr);
   auto preparation = state->context.GetPreparationScheduler()->Schedule(
-      []() { return Result(); });
+      [](Scheduler::CreateMode) { return Result(); });
   state->other_renderer = fml::MakeRefCounted<tasm::PlatformRendererAndroid>(
       &state->context, kRendererId + 1, PlatformRendererType::kUnknown,
       base::String("deferred-test"), nullptr,
@@ -169,36 +169,43 @@ Java_com_lynx_tasm_behavior_render_DeferredRendererPreparationTest_nativeCheckFl
   auto gate = release.get_future();
   bool assisted = false;
   register_renderer(
-      101, scheduler->Schedule([&, result = Result(env, completion)]() mutable {
+      101, scheduler->Schedule([&, result = Result(env, completion)](
+                                   Scheduler::CreateMode mode) {
+        if (mode == Scheduler::CreateMode::kFallback) {
+          return result;
+        }
         started.set_value();
         assisted =
             gate.wait_for(std::chrono::seconds(5)) == std::future_status::ready;
-        return std::move(result);
+        return result;
       }));
   std::thread worker([task = std::move(workers[0])]() mutable { task(); });
   started.get_future().wait();
   std::vector<int> order;
   register_renderer(
-      102, scheduler->Schedule([&, result = Result(env, completion)]() mutable {
-        order.push_back(102);
-        release.set_value();
-        return std::move(result);
-      }));
+      102, scheduler->Schedule(
+               [&, result = Result(env, completion)](Scheduler::CreateMode) {
+                 order.push_back(102);
+                 release.set_value();
+                 return result;
+               }));
   register_renderer(
-      103, scheduler->Schedule([&, result = Result(env, completion)]() mutable {
-        order.push_back(103);
-        context->GetPlatformRenderer(103)->EnsureAndroidViewCreated();
-        return std::move(result);
-      }));
+      103, scheduler->Schedule(
+               [&, result = Result(env, completion)](Scheduler::CreateMode) {
+                 order.push_back(103);
+                 context->GetPlatformRenderer(103)->EnsureAndroidViewCreated();
+                 return result;
+               }));
   enqueue_host(101);
   painting.Flush();
 
   // Coalesced high-priority operations must not replace the first flush's work.
   register_renderer(
-      201, scheduler->Schedule([&, result = Result(env, completion)]() mutable {
-        order.push_back(201);
-        return std::move(result);
-      }));
+      201, scheduler->Schedule(
+               [&, result = Result(env, completion)](Scheduler::CreateMode) {
+                 order.push_back(201);
+                 return result;
+               }));
   enqueue_host(201);
   painting.Flush();
   queue->SetEnableFlush(true);
@@ -227,7 +234,7 @@ Java_com_lynx_tasm_behavior_render_DeferredRendererPreparationTest_nativeCheckFl
       base::ThreadStrategyForRendering::ALL_ON_UI, nullptr);
   painting.SetUIOperationQueue(queue);
   int preparations = 0;
-  scheduler->Schedule([&] {
+  scheduler->Schedule([&](Scheduler::CreateMode) {
     ++preparations;
     return Result();
   });
@@ -238,9 +245,14 @@ Java_com_lynx_tasm_behavior_render_DeferredRendererPreparationTest_nativeCheckFl
   painting.Flush();
   std::promise<void> started, release;
   auto gate = release.get_future();
-  auto task = scheduler->Schedule([&] {
+  int fallbacks = 0;
+  auto task = scheduler->Schedule([&](Scheduler::CreateMode mode) {
+    if (mode == Scheduler::CreateMode::kFallback) {
+      ++fallbacks;
+      return Result();
+    }
     started.set_value();
-    gate.wait_for(std::chrono::milliseconds(100));
+    gate.wait_for(std::chrono::seconds(5));
     return Result();
   });
   std::thread worker([work = std::move(workers.back())]() mutable { work(); });
@@ -250,6 +262,7 @@ Java_com_lynx_tasm_behavior_render_DeferredRendererPreparationTest_nativeCheckFl
       base::String("deferred-test"), nullptr,
       tasm::PlatformRendererInitConfig(), task);
   renderer->EnsureAndroidViewCreated();
+  release.set_value();
   worker.join();
-  return preparations == 0;
+  return preparations == 0 && fallbacks == 1;
 }

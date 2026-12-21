@@ -5,15 +5,18 @@
 #ifndef CORE_RENDERER_UI_WRAPPER_PAINTING_CREATE_VIEW_SCHEDULER_H_
 #define CORE_RENDERER_UI_WRAPPER_PAINTING_CREATE_VIEW_SCHEDULER_H_
 
-#include <chrono>
+#include <atomic>
+#include <cstdint>
 #include <functional>
-#include <future>
 #include <memory>
 #include <optional>
+#include <type_traits>
 #include <utility>
 
+#include "base/include/closure.h"
 #include "base/include/concurrent_queue.h"
-#include "core/base/thread/once_task.h"
+#include "base/include/fml/memory/ref_counted.h"
+#include "base/include/fml/memory/ref_ptr.h"
 #include "core/base/threading/task_runner_manufactor.h"
 
 namespace lynx {
@@ -23,15 +26,56 @@ namespace tasm {
 template <typename Result>
 class CreateViewScheduler {
  public:
-  class Task final : public base::OnceTask<Result> {
+  enum class CreateMode { kPrepare, kFallback };
+
+ private:
+  // kPreparing includes preparation claimed by the UI thread. kFinished
+  // publishes a result only if the UI has not already claimed fallback.
+  enum class State : uint8_t {
+    kUnclaimed,
+    kPreparing,
+    kFallbackRunning,
+    kFinished,
+  };
+
+ public:
+  class Task : public fml::RefCountedThreadSafeStorage {
    public:
-    Task(base::closure prepare, std::future<Result> future)
-        : base::OnceTask<Result>(std::move(prepare), std::move(future)) {}
+    void ReleaseSelf() const override {
+      (void)ref_count_.load(std::memory_order_acquire);
+      delete this;
+    }
+
+   protected:
+    Task() = default;
 
    private:
     friend class CreateViewScheduler;
-    using base::OnceTask<Result>::GetFuture;
-    using base::OnceTask<Result>::Run;
+    virtual Result Invoke(CreateMode mode) = 0;
+    virtual void ReleaseInputs() = 0;
+
+    bool IsFinished() const {
+      return state_.load(std::memory_order_acquire) == State::kFinished;
+    }
+
+    void Run() {
+      State expected = State::kUnclaimed;
+      if (!state_.compare_exchange_strong(expected, State::kPreparing,
+                                          std::memory_order_relaxed)) {
+        return;
+      }
+      result_.emplace(Invoke(CreateMode::kPrepare));
+      const auto previous =
+          state_.exchange(State::kFinished, std::memory_order_acq_rel);
+      if (previous == State::kFallbackRunning || previous == State::kFinished) {
+        // Only preparation writes the slot. A fallback never reads it.
+        result_.reset();
+      }
+      if (previous != State::kFallbackRunning) {
+        ReleaseInputs();
+      }
+    }
+
     void PrepareOnUI() {
       if (preparing_on_ui_) {
         return;
@@ -40,6 +84,32 @@ class CreateViewScheduler {
       this->Run();
       preparing_on_ui_ = false;
     }
+
+    Result TakeResult() {
+      Result value = std::move(*result_);
+      result_.reset();
+      return value;
+    }
+
+    Result FinishOnUI() {
+      State expected = State::kPreparing;
+      if (!state_.compare_exchange_strong(expected, State::kFallbackRunning,
+                                          std::memory_order_acq_rel)) {
+        // Preparation published before this claim. No other consumer exists.
+        return TakeResult();
+      }
+      Result fallback = Invoke(CreateMode::kFallback);
+      // Both invocations use the same captures. The second to finish
+      // observes kFinished and releases them, whichever thread it is.
+      if (state_.exchange(State::kFinished, std::memory_order_acq_rel) ==
+          State::kFinished) {
+        ReleaseInputs();
+      }
+      return fallback;
+    }
+
+    std::optional<Result> result_;
+    std::atomic<State> state_{State::kUnclaimed};
     // UI-thread only. Claim before Run: preparation may reenter Consume.
     bool consumed_ = false;
     bool preparing_on_ui_ = false;
@@ -47,6 +117,22 @@ class CreateViewScheduler {
   using TaskRef = fml::RefPtr<Task>;
 
  private:
+  // Keep the operation in the task allocation. Preparation and synchronous
+  // fallback may run concurrently through the same const callable.
+  template <typename Operation>
+  class TaskImpl final : public Task {
+   public:
+    explicit TaskImpl(Operation operation) : operation_(std::move(operation)) {}
+
+   private:
+    Result Invoke(CreateMode mode) override {
+      return (*std::as_const(operation_))(mode);
+    }
+    void ReleaseInputs() override { operation_.reset(); }
+
+    std::optional<Operation> operation_;
+  };
+
   using Queue = base::ConcurrentQueue<TaskRef>;
 
  public:
@@ -79,15 +165,12 @@ class CreateViewScheduler {
   explicit CreateViewScheduler(Dispatch dispatch)
       : dispatch_(std::move(dispatch)) {}
 
-  TaskRef Schedule(base::MoveOnlyClosure<Result> prepare, bool defer = false) {
-    std::promise<Result> promise;
-    auto future = promise.get_future();
-    auto task = fml::MakeRefCounted<Task>(
-        [prepare = std::move(prepare), promise = std::move(promise)]() mutable {
-          auto callback = std::move(prepare);
-          promise.set_value(callback());
-        },
-        std::move(future));
+  // Both modes share the same const-callable captures and may run concurrently.
+  template <typename Operation>
+  TaskRef Schedule(Operation&& operation, bool defer = false) {
+    using Impl = TaskImpl<std::decay_t<Operation>>;
+    TaskRef task =
+        fml::MakeRefCounted<Impl>(std::forward<Operation>(operation));
     if (defer) {
       deferred_.Push(task);
     } else {
@@ -118,20 +201,20 @@ class CreateViewScheduler {
       return std::nullopt;
     }
     task->consumed_ = true;
+    if (task->IsFinished()) {
+      return task->TakeResult();
+    }
     // Preparation may destroy the scheduler; retain state before invoking it.
     auto batch = active_batch_;
     task->PrepareOnUI();
-    auto& future = task->GetFuture();
-    while (future.wait_for(std::chrono::seconds(0)) !=
-               std::future_status::ready &&
-           batch) {
+    while (batch && !task->IsFinished()) {
       auto other = batch->TakeNext();
       if (!other) {
         break;
       }
-      other->PrepareOnUI();  // Never get another task's future.
+      other->PrepareOnUI();  // Never consume another task's result.
     }
-    return future.get();
+    return task->IsFinished() ? task->TakeResult() : task->FinishOnUI();
   }
 
  private:
