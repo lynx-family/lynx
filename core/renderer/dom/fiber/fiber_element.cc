@@ -2177,6 +2177,13 @@ void FiberElement::ReplayChangedStyleSideEffect(CSSPropertyID id,
                                                 const CSSValue &value) {
   CheckDynamicUnit(id, value, false);
 
+  if (is_text() && EnableLayoutInElementMode() &&
+      (id == kPropertyIDTextStrokeWidth || id == kPropertyIDTextStrokeColor ||
+       id == kPropertyIDTextShadow)) {
+    static_cast<TextElement *>(this)->property_bits().Set(id);
+    RequestLayout();
+  }
+
   const bool is_layout_only = LayoutProperty::IsLayoutOnly(id);
   const bool need_layout = is_layout_only || LayoutProperty::IsLayoutWanted(id);
   if (need_layout) {
@@ -2219,6 +2226,13 @@ void FiberElement::ReplayChangedStyleSideEffect(CSSPropertyID id,
 void FiberElement::ReplayResetStyleSideEffect(CSSPropertyID id) {
   if (id == kPropertyIDFontSize) {
     return;
+  }
+
+  if (is_text() && EnableLayoutInElementMode() &&
+      (id == kPropertyIDTextStrokeWidth || id == kPropertyIDTextStrokeColor ||
+       id == kPropertyIDTextShadow)) {
+    static_cast<TextElement *>(this)->property_bits().Set(id);
+    RequestLayout();
   }
 
   const bool is_layout_only = LayoutProperty::IsLayoutOnly(id);

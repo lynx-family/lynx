@@ -292,8 +292,24 @@ void TextLayoutTextra::ApplyTextStyle(Element* element,
           }
           break;
         }
+        case kPropertyIDTextStrokeWidth:
+        case kPropertyIDTextStrokeColor: {
+          if (id == kPropertyIDTextStrokeColor &&
+              property_bits.Has(kPropertyIDTextStrokeWidth)) {
+            break;
+          }
+          text::TextStroke stroke{text_attributes->text_stroke_width,
+                                  text_attributes->TextStrokeColor()};
+          paragraph_builder_->SetTextStyle(kTextPropTextStroke, &stroke,
+                                           sizeof(stroke));
+          break;
+        }
         case kPropertyIDTextShadow: {
-          // TODO: text shadow
+          const auto shadow = text_attributes->FirstTextShadow();
+          text::TextShadow data{shadow.h_offset, shadow.v_offset, shadow.blur,
+                                shadow.color};
+          paragraph_builder_->SetTextStyle(kTextPropTextShadow, &data,
+                                           sizeof(data));
           break;
         }
         case kPropertyIDFontStyle: {
