@@ -56,7 +56,7 @@ UIText::UIText(LynxContext* context, int sign, const std::string& tag)
 }
 
 UIText::~UIText() {
-  DetachHandlesFromContextMenu();
+  DetachHandleNodes();
   text_selection_menu_manager_.reset();
 
   // Main gestures.
@@ -86,26 +86,6 @@ UIText::~UIText() {
     end_handle_pan_gesture_ = nullptr;
   }
 
-  // Remove handle nodes from parent if needed.
-  if (handle_parent_clip_overridden_ && handle_parent_clip_node_) {
-    auto parent = NodeManager::Instance().GetParent(DrawNode());
-    if (parent && parent == handle_parent_clip_node_) {
-      NodeManager::Instance().SetAttributeWithNumberValue(
-          handle_parent_clip_node_, NODE_CLIP, handle_parent_clip_value_);
-    }
-    handle_parent_clip_overridden_ = false;
-    handle_parent_clip_node_ = nullptr;
-  }
-  if (handle_parent_) {
-    if (start_handle_dot_node_) {
-      NodeManager::Instance().RemoveNode(handle_parent_,
-                                         start_handle_dot_node_);
-    }
-    if (end_handle_dot_node_) {
-      NodeManager::Instance().RemoveNode(handle_parent_, end_handle_dot_node_);
-    }
-  }
-
   if (start_handle_dot_node_) {
     NodeManager::Instance().UnregisterNodeCustomEvent(
         start_handle_dot_node_, ARKUI_NODE_CUSTOM_EVENT_ON_DRAW);
@@ -122,9 +102,6 @@ UIText::~UIText() {
     NodeManager::Instance().DisposeNode(end_handle_dot_node_);
     end_handle_dot_node_ = nullptr;
   }
-
-  handle_nodes_attached_ = false;
-  handle_parent_ = nullptr;
 }
 
 void UIText::Update(ParagraphHarmony* paragraph) {
@@ -312,6 +289,14 @@ void UIText::OnNodeReady() {
   UIBase::OnNodeReady();
 
   UpdateSelectionGestureState();
+}
+
+void UIText::SetParent(UIBase* parent) {
+  if (!parent) {
+    DetachHandleNodes();
+    HideContextMenu();
+  }
+  UIBase::SetParent(parent);
 }
 
 void UIText::InvokeMethod(
@@ -1283,26 +1268,14 @@ void UIText::EnsureHandleNodesAttached() {
                         menu_overlay
                     ? menu_overlay
                     : NodeManager::Instance().GetParent(DrawNode());
+  if (parent == handle_parent_) {
+    return;
+  }
+  DetachHandleNodes();
   if (!parent) {
     return;
   }
-  if (handle_nodes_attached_ && handle_parent_ == parent) {
-    return;
-  }
-  if (handle_parent_) {
-    NodeManager::Instance().RemoveNode(handle_parent_, start_handle_dot_node_);
-    NodeManager::Instance().RemoveNode(handle_parent_, end_handle_dot_node_);
-  }
-  if (handle_parent_clip_overridden_ && handle_parent_clip_node_) {
-    auto current_parent = NodeManager::Instance().GetParent(DrawNode());
-    if (current_parent && current_parent == handle_parent_clip_node_) {
-      NodeManager::Instance().SetAttributeWithNumberValue(
-          handle_parent_clip_node_, NODE_CLIP, handle_parent_clip_value_);
-    }
-    handle_parent_clip_overridden_ = false;
-  }
 
-  handle_parent_clip_node_ = parent;
   handle_parent_clip_value_ =
       NodeManager::Instance().GetAttribute<int32_t>(parent, NODE_CLIP, 0);
 
@@ -1318,8 +1291,22 @@ void UIText::EnsureHandleNodesAttached() {
     NodeManager::Instance().InsertNodeAfter(parent, end_handle_dot_node_,
                                             start_handle_dot_node_);
   }
-  handle_nodes_attached_ = true;
   handle_parent_ = parent;
+}
+
+void UIText::DetachHandleNodes() {
+  if (!handle_parent_) {
+    return;
+  }
+  RestoreHandleParentClip();
+  auto& manager = NodeManager::Instance();
+  // The cached parent may have been disposed before the text node.
+  for (auto node : {start_handle_dot_node_, end_handle_dot_node_}) {
+    if (auto parent = manager.GetParent(node)) {
+      manager.RemoveNode(parent, node);
+    }
+  }
+  handle_parent_ = nullptr;
 }
 
 void UIText::GetTextOffsetInHandleParent(float* left, float* top) const {
@@ -1348,16 +1335,22 @@ void UIText::GetTextOffsetInHandleParent(float* left, float* top) const {
   *top = (text_offset.y - root_offset.y) / density;
 }
 
-void UIText::HideHandleNodes() {
-  if (handle_parent_clip_overridden_ && handle_parent_clip_node_) {
-    // Restore parent clipping after selection handles are hidden.
-    auto current_parent = NodeManager::Instance().GetParent(DrawNode());
-    if (current_parent && current_parent == handle_parent_clip_node_) {
-      NodeManager::Instance().SetAttributeWithNumberValue(
-          handle_parent_clip_node_, NODE_CLIP, handle_parent_clip_value_);
-    }
-    handle_parent_clip_overridden_ = false;
+void UIText::RestoreHandleParentClip() {
+  if (!handle_parent_clip_overridden_) {
+    return;
   }
+  auto& manager = NodeManager::Instance();
+  // WillRemoveFromUIParent may have already detached DrawNode().
+  auto parent = manager.GetParent(start_handle_dot_node_);
+  if (parent && parent == handle_parent_) {
+    manager.SetAttributeWithNumberValue(parent, NODE_CLIP,
+                                        handle_parent_clip_value_);
+  }
+  handle_parent_clip_overridden_ = false;
+}
+
+void UIText::HideHandleNodes() {
+  RestoreHandleParentClip();
   if (start_handle_dot_node_) {
     NodeManager::Instance().SetAttributeWithNumberValue(
         start_handle_dot_node_, NODE_VISIBILITY,
@@ -1381,12 +1374,7 @@ void UIText::UpdateHandleNodes() {
   }
 
   EnsureHandleNodesAttached();
-  if (!handle_nodes_attached_) {
-    return;
-  }
-  if (!start_handle_dot_node_ || !end_handle_dot_node_) {
-    handle_nodes_attached_ = false;
-    handle_parent_ = nullptr;
+  if (!handle_parent_) {
     return;
   }
 
@@ -1457,12 +1445,11 @@ void UIText::UpdateHandleNodes() {
     end_dot_top_vp_ += offset_y;
   }
 
-  if (handle_parent_clip_node_ && !handle_parent_clip_overridden_ &&
-      handle_parent_clip_value_ != 0) {
+  if (!handle_parent_clip_overridden_ && handle_parent_clip_value_ != 0) {
     // Handles may extend outside the text node bounds; disable clipping while
     // visible.
-    NodeManager::Instance().SetAttributeWithNumberValue(
-        handle_parent_clip_node_, NODE_CLIP, 0);
+    NodeManager::Instance().SetAttributeWithNumberValue(handle_parent_,
+                                                        NODE_CLIP, 0);
     handle_parent_clip_overridden_ = true;
   }
 
@@ -1683,21 +1670,6 @@ void UIText::OnContextMenuHidden() {
     EnsureHandleNodesAttached();
     UpdateHandleNodes();
   }
-}
-
-void UIText::DetachHandlesFromContextMenu() {
-  if (!text_selection_menu_manager_ ||
-      handle_parent_ != text_selection_menu_manager_->OverlayNode()) {
-    return;
-  }
-  if (start_handle_dot_node_) {
-    NodeManager::Instance().RemoveNode(handle_parent_, start_handle_dot_node_);
-  }
-  if (end_handle_dot_node_) {
-    NodeManager::Instance().RemoveNode(handle_parent_, end_handle_dot_node_);
-  }
-  handle_nodes_attached_ = false;
-  handle_parent_ = nullptr;
 }
 
 std::string UIText::GetSelectedTextValue() const {

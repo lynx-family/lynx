@@ -39,6 +39,7 @@ class UIText : public UIBase {
   void OnDrawBehind(OH_Drawing_Canvas* canvas, ArkUI_NodeHandle node) override;
   void Render(OH_Drawing_Canvas* canvas) const;
   void OnNodeReady() override;
+  void SetParent(UIBase* parent) override;
   void FrameDidChanged() override;
   EventTarget* HitTest(float point[2]) override;
   const std::string& GetAccessibilityLabel() const override;
@@ -128,6 +129,8 @@ class UIText : public UIBase {
 
   void EnsureHandleNodesCreated();
   void EnsureHandleNodesAttached();
+  void DetachHandleNodes();
+  void RestoreHandleParentClip();
   void GetTextOffsetInHandleParent(float* left, float* top) const;
   void UpdateHandleNodes();
   void HideHandleNodes();
@@ -141,7 +144,6 @@ class UIText : public UIBase {
   void HideContextMenu();
   void UpdateContextMenuNode();
   void OnContextMenuHidden();
-  void DetachHandlesFromContextMenu();
   std::string GetSelectedTextValue() const;
   void SelectAllText();
 
@@ -194,9 +196,7 @@ class UIText : public UIBase {
   HandleDrawExtra end_dot_draw_extra_{};
   HandlePanExtra start_pan_extra_{};
   HandlePanExtra end_pan_extra_{};
-  bool handle_nodes_attached_{false};
   ArkUI_NodeHandle handle_parent_{nullptr};
-  ArkUI_NodeHandle handle_parent_clip_node_{nullptr};
   int32_t handle_parent_clip_value_{0};
   bool handle_parent_clip_overridden_{false};
   float start_dot_left_vp_{0.f};
