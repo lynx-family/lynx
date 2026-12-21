@@ -349,6 +349,7 @@ class DomainState final {
         return WithError(Identity(), kHostScriptErrFrameworkInitFailed);
       }
     }
+    const uint64_t prev_tool_id = runtime_ ? runtime_->ToolId() : 0;
     auto identity = identity_;
     identity.runtime_id = id;
     auto candidate = std::make_unique<DomainRuntime>(
@@ -356,19 +357,51 @@ class DomainState final {
         binding_factory_ ? binding_factory_(domain_) : nullptr, process_state_,
         *framework_);
     auto result = candidate->Initialize();
-    if (result.success && !bootstrap_.empty())
+    bool script_open = false;
+    auto abort_script = [&](const std::string& error) {
+      candidate.reset();
+      if (script_open && IsRunning()) {
+        framework_->NotifyScriptEnd(id, false, false, error);
+      }
+    };
+    if (result.success && !bootstrap_.empty()) {
+      framework_->NotifyScriptBegin("bootstrap", id, prev_tool_id,
+                                    "host-script-bootstrap.js", bootstrap_);
+      script_open = true;
       result = candidate->Execute(bootstrap_, "host-script-bootstrap.js",
                                   CompletionValue::kSynchronous);
-    if (result.success && !url.empty())
+      if (!result.success) {
+        abort_script(result.error);
+        return result;
+      }
+      if (!url.empty()) {
+        if (IsRunning()) framework_->NotifyScriptEnd(id, false, true, "");
+        script_open = false;
+      }
+    }
+    if (result.success && !url.empty()) {
+      framework_->NotifyScriptBegin("loadScript", id, prev_tool_id, url,
+                                    source);
+      script_open = true;
       result = candidate->Execute(source, url, CompletionValue::kIgnored);
-    if (!IsRunning()) return WithError(result, kHostScriptErrRuntimeShutdown);
-    if (!IsHostScriptRuntimeEnabled())
+    }
+    if (!IsRunning()) {
+      candidate.reset();
+      return WithError(result, kHostScriptErrRuntimeShutdown);
+    }
+    if (!IsHostScriptRuntimeEnabled()) {
+      abort_script(kHostScriptErrHsrDebugDisabled);
       return WithError(result, kHostScriptErrHsrDebugDisabled);
-    if (!result.success) return result;
+    }
+    if (!result.success) {
+      abort_script(result.error);
+      return result;
+    }
 
     if (runtime_) runtime_->Deactivate();
     if (!candidate->Activate()) {
       if (runtime_) runtime_->Activate();
+      abort_script(kHostScriptErrRuntimeBindingsActivationFailed);
       return WithError(result, kHostScriptErrRuntimeBindingsActivationFailed);
     }
     auto previous = std::move(runtime_);
@@ -386,6 +419,9 @@ class DomainState final {
                         std::make_shared<const Result>(identity_));
     }
     if (IsRunning()) framework_->CommitTool(runtime_->ToolId());
+    if (IsRunning() && script_open) {
+      framework_->NotifyScriptEnd(runtime_->ToolId(), true, true, "");
+    }
     previous.reset();
     if (first_ready) NotifyReady(result);
     return result;
@@ -395,7 +431,8 @@ class DomainState final {
   void Evaluate(uint64_t expected_id, const std::string& source,
                 const std::string& url, Completion completion,
                 const Guard& guard,
-                CompletionValue completion_value = CompletionValue::kJSON) {
+                CompletionValue completion_value = CompletionValue::kJSON,
+                bool from_binding = false, bool debug = false) {
     AssertOwner();
     Result result;
     if (!IsRunning()) {
@@ -414,7 +451,17 @@ class DomainState final {
       if (result.success && identity_.runtime_id != expected_id)
         result = WithError(Identity(), kHostScriptErrTargetRuntimeDetached);
       if (result.success && IsRunning()) {
+        const uint64_t tool_id = runtime_->ToolId();
+        if (framework_ && !debug) {
+          framework_->NotifyScriptBegin(
+              from_binding ? "runOnThread" : "evaluate", tool_id, tool_id, url,
+              source);
+        }
         result = runtime_->Execute(source, url, completion_value);
+        if (framework_ && !debug && IsRunning()) {
+          framework_->NotifyScriptEnd(tool_id, true, result.success,
+                                      result.error);
+        }
       }
       if (!IsRunning())
         result = WithError(Identity(), kHostScriptErrRuntimeShutdown);
@@ -648,7 +695,8 @@ class ProcessRuntime::Impl {
   }
 
   void Evaluate(Domain domain, std::string source, std::string url,
-                Completion completion, Guard guard, bool from_binding = false) {
+                Completion completion, Guard guard, bool from_binding = false,
+                bool debug = false) {
     auto generation = Current(domain);
     const char* error =
         !IsHostScriptRuntimeEnabled()        ? kHostScriptErrHsrDebugDisabled
@@ -674,9 +722,10 @@ class ProcessRuntime::Impl {
     if (!generation->Post([&] {
           return [expected_id = identity.runtime_id, source = std::move(source),
                   url = std::move(url), completion = std::move(completion),
-                  guard = std::move(guard)](auto& owner) mutable {
+                  guard = std::move(guard), from_binding,
+                  debug](auto& owner) mutable {
             owner->Evaluate(expected_id, source, url, std::move(completion),
-                            guard);
+                            guard, CompletionValue::kJSON, from_binding, debug);
           };
         }) &&
         completion) {
@@ -862,9 +911,10 @@ bool ProcessRuntime::IsReady(Domain domain) const {
 }
 
 void ProcessRuntime::Evaluate(Domain domain, std::string source,
-                              std::string url, Completion completion) {
+                              std::string url, Completion completion,
+                              bool debug) {
   impl_->Evaluate(domain, std::move(source), std::move(url),
-                  std::move(completion), {});
+                  std::move(completion), {}, false, debug);
 }
 
 void ProcessRuntime::RunOnThread(Domain domain, std::string source,

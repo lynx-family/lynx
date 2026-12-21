@@ -31,7 +31,7 @@ LYNX_EXPORT_FOR_DEVTOOL bool InitializeHostScriptRuntime(
 // The optional library executes requests on the engine-owned runners.
 LYNX_EXPORT_FOR_DEVTOOL void EvaluateHostScriptRuntime(
     ProcessRuntime::Domain domain, std::string source, std::string url,
-    ProcessRuntime::Completion completion);
+    ProcessRuntime::Completion completion, bool debug = false);
 
 LYNX_EXPORT_FOR_DEVTOOL void LoadHostScriptRuntime(
     std::string source, std::string url, ProcessRuntime::Completion completion,

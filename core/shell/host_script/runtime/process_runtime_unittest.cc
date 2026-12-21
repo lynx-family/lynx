@@ -264,9 +264,11 @@ class ProcessRuntimeTest : public ::testing::Test {
     return ready;
   }
 
-  std::shared_ptr<Results> Evaluate(Domain domain, const std::string& source) {
+  std::shared_ptr<Results> Evaluate(Domain domain, const std::string& source,
+                                    bool debug = false) {
     auto results = std::make_shared<Results>();
-    runtime_.Evaluate(domain, source, "host-script-test.js", Collect(results));
+    runtime_.Evaluate(domain, source, "host-script-test.js", Collect(results),
+                      debug);
     EXPECT_TRUE(results->WaitFor(1));
     return results;
   }
@@ -280,8 +282,9 @@ class ProcessRuntimeTest : public ::testing::Test {
   }
 
   // The JSON value of a successful evaluation.
-  std::string Value(Domain domain, const std::string& source) {
-    auto result = Evaluate(domain, source)->Values().front();
+  std::string Value(Domain domain, const std::string& source,
+                    bool debug = false) {
+    auto result = Evaluate(domain, source, debug)->Values().front();
     EXPECT_TRUE(result.success) << result.error;
     return result.value_json;
   }
@@ -1205,6 +1208,186 @@ TEST_F(ProcessRuntimeTest, BtsJsbMockOmitsUndefinedCallbacks) {
     EXPECT_EQ(decision.mock.GetProperty("returnValue").Number(), 7);
     EXPECT_FALSE(decision.mock.Contains("callbacks"));
   });
+}
+
+TEST_F(ProcessRuntimeTest, DebugScriptsTracksLoadEvaluateRunOnThreadAndErrors) {
+  auto ready = std::make_shared<Results>();
+  ASSERT_TRUE(runtime_.Initialize(runners_, Collect(ready),
+                                  &HostScriptInterceptorBindings::Create,
+                                  "globalThis.booted = 1;"));
+  ASSERT_TRUE(ready->WaitFor(3));
+  for (const auto& r : ready->Values()) ASSERT_TRUE(r.success);
+
+  ASSERT_TRUE(Load("globalThis.v = 1;", Domain::kBTS).success);
+  auto failed_load = Load("throw Error('load-boom');", Domain::kBTS);
+  ASSERT_FALSE(failed_load.success);
+
+  ASSERT_TRUE(
+      Evaluate(Domain::kBTS, "globalThis.v = 2;")->Values().front().success);
+  auto failed_eval =
+      Evaluate(Domain::kBTS, "globalThis.v = 3; throw Error('eval-boom');")
+          ->Values()
+          .front();
+  ASSERT_FALSE(failed_eval.success);
+  EXPECT_EQ(Value(Domain::kBTS, "v"), "3");
+
+  // Trigger a cross-thread evaluation on UI domain and wait for it.
+  ASSERT_TRUE(
+      Evaluate(Domain::kBTS,
+               "__hostScriptThread.runOnUIThread('globalThis.uiFlag = 42;'); "
+               "1;")
+          ->Values()
+          .front()
+          .success);
+  EXPECT_EQ(Value(Domain::kUI, "uiFlag"), "42");
+
+  // Inspect BTS script history with debug=true so the query omits itself.
+  auto bts_json = Value(Domain::kBTS, "hsrFramework.debug.scripts()", true);
+  rapidjson::Document bts;
+  bts.Parse(bts_json.c_str());
+  ASSERT_FALSE(bts.HasParseError());
+  ASSERT_TRUE(bts.IsObject());
+  EXPECT_STREQ(bts["domain"].GetString(), "bts");
+  const int64_t active_tool_id = bts["activeToolId"].GetInt64();
+  EXPECT_GT(active_tool_id, 0);
+  EXPECT_EQ(bts["dropped"].GetInt(), 0);
+  const auto& items = bts["items"];
+  // Expected BTS entries (in order):
+  // 1: bootstrap (initial)
+  // 2: bootstrap (during successful Load), 3: loadScript (ok)
+  // 4: bootstrap (during failed Load), 5: loadScript (failed, uncommitted)
+  // 6: evaluate (v = 2, ok)
+  // 7: evaluate (v = 3 + throw, failed)
+  // 8: evaluate (v, ok)
+  // 9: evaluate (runOnUIThread, ok)
+  ASSERT_EQ(items.Size(), 9u);
+  EXPECT_STREQ(items[0]["op"].GetString(), "bootstrap");
+  EXPECT_TRUE(items[0]["committed"].GetBool());
+  EXPECT_STREQ(items[0]["status"].GetString(), "ok");
+  EXPECT_STREQ(items[0]["url"].GetString(), "host-script-bootstrap.js");
+
+  EXPECT_STREQ(items[2]["op"].GetString(), "loadScript");
+  EXPECT_TRUE(items[2]["committed"].GetBool());
+  EXPECT_STREQ(items[2]["status"].GetString(), "ok");
+  EXPECT_EQ(items[2]["toolId"].GetInt64(), active_tool_id);
+  EXPECT_NE(items[2]["toolId"].GetInt64(), items[2]["prevToolId"].GetInt64());
+
+  EXPECT_STREQ(items[4]["op"].GetString(), "loadScript");
+  EXPECT_FALSE(items[4]["committed"].GetBool());
+  EXPECT_STREQ(items[4]["status"].GetString(), "failed");
+  EXPECT_NE(std::string(items[4]["error"].GetString()).find("load-boom"),
+            std::string::npos);
+
+  EXPECT_STREQ(items[5]["op"].GetString(), "evaluate");
+  EXPECT_TRUE(items[5]["committed"].GetBool());
+  EXPECT_STREQ(items[5]["status"].GetString(), "ok");
+  EXPECT_EQ(items[5]["toolId"].GetInt64(), active_tool_id);
+
+  EXPECT_STREQ(items[6]["op"].GetString(), "evaluate");
+  EXPECT_TRUE(items[6]["committed"].GetBool());
+  EXPECT_STREQ(items[6]["status"].GetString(), "failed");
+  EXPECT_NE(std::string(items[6]["error"].GetString()).find("eval-boom"),
+            std::string::npos);
+
+  // Verify on-demand full source lookup (found and missing).
+  const int load_entry_id = items[2]["entryId"].GetInt();
+  auto src_json = Value(
+      Domain::kBTS,
+      "hsrFramework.debug.scriptSource(" + std::to_string(load_entry_id) + ")",
+      true);
+  rapidjson::Document src;
+  src.Parse(src_json.c_str());
+  ASSERT_FALSE(src.HasParseError());
+  EXPECT_TRUE(src["found"].GetBool());
+  EXPECT_STREQ(src["op"].GetString(), "loadScript");
+  EXPECT_STREQ(src["source"].GetString(), "globalThis.v = 1;");
+  EXPECT_EQ(src["sourceLength"].GetInt(), 17);
+
+  auto missing_json =
+      Value(Domain::kBTS, "hsrFramework.debug.scriptSource(99999)", true);
+  rapidjson::Document missing;
+  missing.Parse(missing_json.c_str());
+  ASSERT_FALSE(missing.HasParseError());
+  EXPECT_FALSE(missing["found"].GetBool());
+  EXPECT_EQ(missing["entryId"].GetInt(), 99999);
+
+  // Verify UI domain recorded runOnThread.
+  auto ui_json = Value(Domain::kUI,
+                       "hsrFramework.debug.scripts({op: 'runOnThread'})", true);
+  rapidjson::Document ui;
+  ui.Parse(ui_json.c_str());
+  ASSERT_FALSE(ui.HasParseError());
+  EXPECT_STREQ(ui["domain"].GetString(), "ui");
+  ASSERT_EQ(ui["items"].Size(), 1u);
+  EXPECT_STREQ(ui["items"][0]["op"].GetString(), "runOnThread");
+  EXPECT_STREQ(ui["items"][0]["status"].GetString(), "ok");
+}
+
+TEST_F(ProcessRuntimeTest,
+       DebugScriptsPersistsAcrossReloadFiltersAndHonorsDebugFlag) {
+  InitializeWithInterceptor();
+  ASSERT_TRUE(Load("globalThis.tag = 'tool-1';", Domain::kBTS).success);
+  ASSERT_TRUE(
+      Evaluate(Domain::kBTS, "globalThis.a = 1;")->Values().front().success);
+  ASSERT_TRUE(Load("globalThis.tag = 'tool-2';", Domain::kBTS).success);
+
+  // debug=true omits diagnostic evaluations from history without advancing
+  // entryId, including compound expressions, '=' / ';' literals, and views
+  // polling.
+  auto first_json = Value(Domain::kBTS, "hsrFramework.debug.scripts()", true);
+  auto second_json = Value(Domain::kBTS, "hsrFramework.debug.scripts()", true);
+  EXPECT_EQ(first_json, second_json);
+  Value(Domain::kBTS,
+        "(() => ({ views: hsrFramework.views.count(), "
+        "scripts: hsrFramework.debug.scripts({limit: 2}).items, "
+        "hint: 'a=1;b=2' }))()",
+        true);
+  Value(Domain::kBTS, "hsrFramework.views.list()", true);
+
+  rapidjson::Document before;
+  before.Parse(first_json.c_str());
+  ASSERT_FALSE(before.HasParseError());
+  const auto& before_items = before["items"];
+  ASSERT_EQ(before_items.Size(), 3u);
+  const int last_id_before = before_items[2]["entryId"].GetInt();
+  EXPECT_EQ(before_items[2]["prevToolId"].GetInt64(),
+            before_items[0]["toolId"].GetInt64());
+  EXPECT_EQ(before["activeToolId"].GetInt64(),
+            before_items[2]["toolId"].GetInt64());
+
+  // Default debug=false records the evaluation with the next consecutive
+  // entryId, even if it calls hsrFramework.debug.scripts().
+  ASSERT_TRUE(
+      Evaluate(Domain::kBTS, "globalThis.snap = hsrFramework.debug.scripts();")
+          ->Values()
+          .front()
+          .success);
+  auto after_json = Value(Domain::kBTS, "hsrFramework.debug.scripts()", true);
+  rapidjson::Document after;
+  after.Parse(after_json.c_str());
+  ASSERT_FALSE(after.HasParseError());
+  ASSERT_EQ(after["items"].Size(), 4u);
+  EXPECT_EQ(after["items"][3]["entryId"].GetInt(), last_id_before + 1);
+  EXPECT_STREQ(after["items"][3]["op"].GetString(), "evaluate");
+
+  // Verify op, status, and limit filters (including limit: 0).
+  auto loads_json =
+      Value(Domain::kBTS,
+            "hsrFramework.debug.scripts({op: 'loadScript', limit: 1})", true);
+  rapidjson::Document loads;
+  loads.Parse(loads_json.c_str());
+  ASSERT_FALSE(loads.HasParseError());
+  ASSERT_EQ(loads["items"].Size(), 1u);
+  EXPECT_STREQ(loads["items"][0]["sourcePreview"].GetString(),
+               "globalThis.tag = 'tool-2';");
+
+  auto empty_json =
+      Value(Domain::kBTS, "hsrFramework.debug.scripts({limit: 0})", true);
+  rapidjson::Document empty;
+  empty.Parse(empty_json.c_str());
+  ASSERT_FALSE(empty.HasParseError());
+  EXPECT_EQ(empty["total"].GetInt(), 4);
+  EXPECT_EQ(empty["items"].Size(), 0u);
 }
 
 }  // namespace

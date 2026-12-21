@@ -281,6 +281,18 @@ export function bootstrapTool(
         return callFramework(FrameworkMethod.FrameworkViewsCount);
       },
     }),
+    debug: intrinsics.ObjectFreeze({
+      scripts: (options?: Record<string, unknown>) =>
+        callFramework(FrameworkMethod.FrameworkDebugInspect, {
+          kind: 'scripts',
+          options,
+        }),
+      scriptSource: (entryId: number) =>
+        callFramework(FrameworkMethod.FrameworkDebugInspect, {
+          kind: 'scriptSource',
+          entryId,
+        }),
+    }),
   });
   globalObj.hsrFramework = hsrFrameworkApi;
   cleanupTasks.push(() => {

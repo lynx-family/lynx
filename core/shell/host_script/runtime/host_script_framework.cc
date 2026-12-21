@@ -126,6 +126,22 @@ void HostScriptFramework::DetachTool(uint64_t tool_id) {
   if (bridge_) bridge_->DetachTool(tool_id);
 }
 
+void HostScriptFramework::NotifyScriptBegin(const std::string& op,
+                                            uint64_t tool_id,
+                                            uint64_t prev_tool_id,
+                                            const std::string& url,
+                                            const std::string& source) {
+  if (bridge_) {
+    bridge_->NotifyScriptBegin(op, tool_id, prev_tool_id, url, source);
+  }
+}
+
+void HostScriptFramework::NotifyScriptEnd(uint64_t tool_id, bool committed,
+                                          bool success,
+                                          const std::string& error) {
+  if (bridge_) bridge_->NotifyScriptEnd(tool_id, committed, success, error);
+}
+
 uintptr_t HostScriptFramework::ContextId() const {
   return reinterpret_cast<uintptr_t>(
       executor_->GetJSRuntime().Lock()->getSharedContext().get());

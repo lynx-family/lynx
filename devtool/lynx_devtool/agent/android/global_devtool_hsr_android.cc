@@ -136,7 +136,8 @@ void Evaluate(HSRScriptRequest request, Callback callback) {
           auto callback = std::move(*completion);
           std::move(callback)(std::move(response), error);
         }
-      });
+      },
+      request.debug);
 }
 }  // namespace
 

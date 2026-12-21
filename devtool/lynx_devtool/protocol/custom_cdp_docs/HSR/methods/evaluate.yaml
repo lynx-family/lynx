@@ -7,6 +7,10 @@ parameters:
     type: string
     optional: true
     description: 'Host Script control context: bts (default), mts, or ui. These are independent process contexts, not page contexts.'
+  - name: debug
+    type: boolean
+    optional: true
+    description: When true, omits this evaluation from the domain script history ledger (defaults to false).
 returns:
   - name: valueType
     type: string

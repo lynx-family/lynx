@@ -29,7 +29,7 @@ void LoadHostScriptRuntime(std::string, std::string,
 }
 
 void EvaluateHostScriptRuntime(ProcessRuntime::Domain, std::string, std::string,
-                               ProcessRuntime::Completion completion) {
+                               ProcessRuntime::Completion completion, bool) {
   ProcessRuntime::Result result;
   result.error = "HSR_DEBUG_LIBRARY_REQUIRED";
   if (completion) completion(std::move(result));

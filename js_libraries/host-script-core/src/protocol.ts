@@ -83,6 +83,8 @@ export const BridgeEvent = {
   ToolAttach: 'tool.attach',
   ToolCommit: 'tool.commit',
   ToolDetach: 'tool.detach',
+  ScriptBegin: 'script.begin',
+  ScriptEnd: 'script.end',
   ViewCreated: 'view.created',
   ViewLifecycle: 'view.lifecycle',
   ViewDestroyed: 'view.destroyed',
@@ -115,6 +117,7 @@ export const FrameworkMethod = {
   FrameworkViewsGet: 'framework.views.get',
   FrameworkViewsGetBySession: 'framework.views.getBySession',
   FrameworkViewsCount: 'framework.views.count',
+  FrameworkDebugInspect: 'framework.debug.inspect',
 } as const;
 
 export const ToolOp = {
