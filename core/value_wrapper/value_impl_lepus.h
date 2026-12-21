@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "base/include/type_traits_addon.h"
 #include "base/include/value/array.h"
 #include "base/include/value/base_value.h"
 #include "base/include/value/byte_array.h"
@@ -42,7 +43,7 @@ class ValueImplLepus : public Value {
   template <typename T,
             typename = std::enable_if_t<
                 std::is_constructible_v<lepus::Value, T&&> &&
-                !std::is_same_v<std::remove_cvref_t<T>, ValueImplLepus>>>
+                !std::is_same_v<base::remove_cvref_t<T>, ValueImplLepus>>>
   explicit ValueImplLepus(T&& data)
       : Value(ValueBackendType::ValueBackendTypeLepus),
         backend_value_(std::forward<T>(data)) {}
