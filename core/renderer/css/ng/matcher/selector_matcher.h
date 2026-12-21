@@ -42,14 +42,11 @@ class SelectorMatcher {
     kFailsCompletely
   };
 
-  MatchResult MatchSelector(const SelectorMatchingContext&) const;
-  MatchResult MatchForSubSelector(const SelectorMatchingContext&) const;
+  MatchResult MatchSelector(SelectorMatchingContext) const;
   MatchResult MatchForRelation(const SelectorMatchingContext&) const;
   bool MatchPseudoClass(const SelectorMatchingContext&) const;
   bool MatchPseudoElement(const SelectorMatchingContext&) const;
   bool MatchPseudoNot(const SelectorMatchingContext&) const;
-
-  mutable bool in_match_ = false;
 };
 }  // namespace css
 }  // namespace lynx
