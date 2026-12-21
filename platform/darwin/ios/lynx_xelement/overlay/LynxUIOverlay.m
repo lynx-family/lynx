@@ -231,7 +231,8 @@ LYNX_LAZY_REGISTER_UI("overlay")
 - (void)onNodeReady {
   [super onNodeReady];
 
-  if (!self.context.rootUI) {
+  LynxUIContext *context = self.context;
+  if (context.lynxContext.isFragmentLayerRenderOn ? !context.rootView : !context.rootUI) {
     return;
   }
   CGRect modeRect = self.followModeEdge
