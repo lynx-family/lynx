@@ -41,7 +41,21 @@ class UIBaseInput : public UIView {
   bool keyboard_event_observer_registered_{false};
   bool default_value_consumed_{false};
   bool should_suppress_default_value_events_{false};
-  bool is_pasting_{false};
+  enum class InputSource {
+    kUser,
+    kInsert,
+    kReplace,
+    kProgrammatic,
+    kPaste,
+    kSilent,
+    kRestoreSelection
+  };
+  InputSource pending_input_source_{InputSource::kUser};
+
+  int32_t max_lines_{0};
+  void SetSelectedBreak(int32_t index);
+  int32_t selected_break_{-1};
+  int32_t textarea_max_length_{-1};
 
   float computed_height_{INPUT_UNDEFINED_FLOAT};
   float max_height_{INPUT_UNDEFINED_FLOAT};
@@ -120,6 +134,12 @@ class UIBaseInput : public UIView {
       const lepus::Value& args, base::MoveOnlyClosure<void, int32_t, const lepus::Value&> callback);
   int32_t MeasureTextHeight(float font_size, float max_width, int font_weight, int font_style,
                             int line_spacing, std::string font_family, std::string value);
+  void CaptureEdit(InputSource source);
+  bool ApplyEditLimits(std::string& text, InputSource source);
+  std::u16string text_before_edit_;
+  bool replacing_break_{false};
+  size_t edit_start_{0};
+  size_t edit_end_{0};
   void SetTextValue(const std::string& value);
   void ScheduleClearDefaultValueEventSuppression();
   static std::unordered_map<std::string, UIMethod> input_base_ui_method_map_;

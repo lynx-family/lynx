@@ -29,14 +29,6 @@ open class LynxUITextArea(context: LynxContext, params: Any?) : LynxUIBaseInput(
 
     private var maxHeightInputFilter:InputFilter? = null
 
-    private var confirmEnterFilter = InputFilter { source, start, end, dest, dstart, dend ->
-        if (isConfirmEnter() && source.toString() == "\n") {
-            "";
-        } else {
-            null;
-        }
-    }
-  
     constructor(context: LynxContext) : this(context, null)
 
     override fun createView(context: Context?): LynxEditTextView {
@@ -94,13 +86,13 @@ open class LynxUITextArea(context: LynxContext, params: Any?) : LynxUIBaseInput(
     override fun afterPropsUpdated(props: StylesDiffMap?) {
         super.afterPropsUpdated(props)
         maxHeightInputFilter?.let {
-            mView.filters = arrayOf(confirmEnterFilter, inputValueRegexFilter, maxLengthInputFilter, maxHeightInputFilter, readonlyInputFilter)
+            mView.filters = arrayOf(inputValueRegexFilter, maxLengthInputFilter, maxHeightInputFilter, readonlyInputFilter)
         } ?:run{
-            mView.filters = arrayOf(confirmEnterFilter, inputValueRegexFilter, maxLengthInputFilter, readonlyInputFilter)
+            mView.filters = arrayOf(inputValueRegexFilter, maxLengthInputFilter, readonlyInputFilter)
         }
     }
 
-    private fun isConfirmEnter(): Boolean {
+    override fun isConfirmEnter(): Boolean {
         // Send confirm while the return button is clicked
         val actionId = mView.imeOptions and EditorInfo.IME_MASK_ACTION
         if (actionId == EditorInfo.IME_ACTION_DONE || actionId == EditorInfo.IME_ACTION_GO ||
@@ -127,7 +119,11 @@ open class LynxUITextArea(context: LynxContext, params: Any?) : LynxUIBaseInput(
             val mid = (left + right + 1) / 2
             val destBuilder = SpannableStringBuilder(dest)
             destBuilder.replace(dstart, dend, replacement.subSequence(0, mid))
-            val textLayout: Layout = inputUtils.getLayoutInEditText(destBuilder,
+            // Count CRLF as one break even when the prefix ends between CR and LF.
+            val measured = if ('\r' in destBuilder) {
+                destBuilder.toString().replace("\r\n", "\n").replace('\r', '\n')
+            } else destBuilder
+            val textLayout: Layout = inputUtils.getLayoutInEditText(measured,
                 mView,
                 width,
                 Int.MAX_VALUE)

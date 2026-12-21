@@ -4,14 +4,18 @@
 
 #include "platform/harmony/lynx_xelement/input/ui_textarea.h"
 
+#include <arkui/native_key_event.h>
 #include <arkui/native_node.h>
 #include <arkui/native_node_napi.h>
+#include <deviceinfo.h>
+#include <dlfcn.h>
 
 #include <cmath>
 #include <string>
 #include <utility>
 
 #include "base/trace/native/trace_event.h"
+#include "core/base/harmony/harmony_function_loader.h"
 #include "core/base/harmony/harmony_trace_event_def.h"
 #include "core/renderer/css/parser/css_string_parser.h"
 #include "core/renderer/dom/element_manager.h"
@@ -24,6 +28,24 @@
 namespace lynx {
 namespace tasm {
 namespace harmony {
+
+// Key events were added in API 14. Keep the library loadable on older devices.
+static constexpr int kKeyEventApi = 14;
+
+static bool IsForwardDelete(const ArkUI_UIInputEvent* key) {
+  static void* handle =
+      base::harmony::GetSharedObjectHandler(base::harmony::kAceNdkSoName);
+  if (!key || !handle) {
+    return false;
+  }
+  static auto get_type = reinterpret_cast<decltype(&OH_ArkUI_KeyEvent_GetType)>(
+      dlsym(handle, "OH_ArkUI_KeyEvent_GetType"));
+  static auto get_code =
+      reinterpret_cast<decltype(&OH_ArkUI_KeyEvent_GetKeyCode)>(
+          dlsym(handle, "OH_ArkUI_KeyEvent_GetKeyCode"));
+  return get_type && get_code && get_type(key) == ARKUI_KEY_EVENT_DOWN &&
+         get_code(key) == ARKUI_KEYCODE_FORWARD_DEL;
+}
 
 UIBase* UITextArea::Make(LynxContext* context, int sign,
                          const std::string& tag) {
@@ -55,6 +77,10 @@ UITextArea::UITextArea(LynxContext* context, ArkUI_NodeType type, int sign,
                        const std::string& tag)
     : UIBaseInput(context, type, sign, tag, ARKUI_NODE_TEXT_AREA) {
   NodeManager::Instance().RegisterNodeEvent(Node(), NODE_TOUCH_EVENT, this);
+  if (OH_GetSdkApiVersion() >= kKeyEventApi) {
+    NodeManager::Instance().RegisterNodeEvent(input_node_, NODE_ON_KEY_PRE_IME,
+                                              this);
+  }
   NodeManager::Instance().RegisterNodeEvent(input_node_,
                                             NODE_TEXT_AREA_ON_CHANGE, this);
   NodeManager::Instance().RegisterNodeEvent(
@@ -76,6 +102,10 @@ UITextArea::UITextArea(LynxContext* context, ArkUI_NodeType type, int sign,
 
 UITextArea::~UITextArea() {
   NodeManager::Instance().UnregisterNodeEvent(Node(), NODE_TOUCH_EVENT);
+  if (OH_GetSdkApiVersion() >= kKeyEventApi) {
+    NodeManager::Instance().UnregisterNodeEvent(input_node_,
+                                                NODE_ON_KEY_PRE_IME);
+  }
   NodeManager::Instance().UnregisterNodeEvent(input_node_,
                                               NODE_TEXT_AREA_ON_CHANGE);
   NodeManager::Instance().UnregisterNodeEvent(
@@ -128,12 +158,14 @@ void UITextArea::OnPropUpdate(const std::string& name,
           static_cast<uint32_t>(value.Number()));
     }
   } else if (name == "maxlength") {
+    SetSelectedBreak(-1);
+    textarea_max_length_ = static_cast<int32_t>(value.Number());
     NodeManager::Instance().SetAttributeWithNumberValue(
-        input_node_, NODE_TEXT_AREA_MAX_LENGTH,
-        static_cast<int32_t>(value.Number()));
+        input_node_, NODE_TEXT_AREA_MAX_LENGTH, textarea_max_length_);
   } else if (name == "maxlines") {
+    max_lines_ = value.IsNumber() ? static_cast<int32_t>(value.Number()) : 0;
     NodeManager::Instance().SetAttributeWithNumberValue(
-        input_node_, NODE_TEXT_MAX_LINES, static_cast<int32_t>(value.Number()));
+        input_node_, NODE_TEXT_MAX_LINES, max_lines_);
   } else if (name == "confirm-type") {
     NodeManager::Instance().SetAttributeWithNumberValue(
         input_node_, NODE_TEXT_AREA_ENTER_KEY_TYPE,
@@ -190,6 +222,16 @@ void UITextArea::OnNodeEvent(ArkUI_NodeEvent* event) {
       NodeManager::Instance().SetAttributeWithNumberValue(input_node_,
                                                           NODE_FOCUS_STATUS, 1);
     }
+  } else if (type == NODE_ON_KEY_PRE_IME && selected_break_ >= 0 &&
+             !readonly_) {
+    // Backspace deletes from the right edge. Forward delete needs the left
+    // edge.
+    if (IsForwardDelete(OH_ArkUI_NodeEvent_GetInputEvent(event))) {
+      const auto start = selected_break_;
+      SetSelectedBreak(-1);
+      NodeManager::Instance().SetAttributeWithNumberValue(
+          input_node_, GetCaretAttributeType(), start);
+    }
   } else if (type == NODE_TEXT_AREA_ON_CHANGE) {
     if (!ShouldSuppressDefaultValueEvent()) {
       SendInputEvent();
@@ -209,8 +251,16 @@ void UITextArea::OnNodeEvent(ArkUI_NodeEvent* event) {
       return;
     }
     auto* component_event = OH_ArkUI_NodeEvent_GetNodeComponentEvent(event);
-    SendSelectionChangeEvent(component_event->data[0].i32,
-                             component_event->data[1].i32);
+    auto start = component_event->data[0].i32;
+    const auto end = component_event->data[1].i32;
+    if (selected_break_ >= 0) {
+      if (start == end && end == selected_break_ + 1) {
+        start = selected_break_;
+      } else {
+        SetSelectedBreak(-1);
+      }
+    }
+    SendSelectionChangeEvent(start, end);
   } else if (type == NODE_TEXT_AREA_ON_SUBMIT) {
     SendConfirmEvent();
   }
@@ -225,7 +275,7 @@ ArkUI_NodeAttributeType UITextArea::GetPlaceholderAttributeType() const {
 }
 
 ArkUI_NodeAttributeType UITextArea::GetSelectionAttributeType() const {
-  return NODE_TEXT_INPUT_TEXT_SELECTION;
+  return NODE_TEXT_AREA_TEXT_SELECTION;
 }
 
 ArkUI_NodeAttributeType UITextArea::GetCaretAttributeType() const {

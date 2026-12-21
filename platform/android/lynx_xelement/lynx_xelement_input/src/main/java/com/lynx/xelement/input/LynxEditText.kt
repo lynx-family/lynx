@@ -7,6 +7,7 @@ package com.lynx.xelement.input
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
+import android.text.SpannableStringBuilder
 import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.inputmethod.EditorInfo
@@ -120,6 +121,45 @@ open class LynxEditText: androidx.appcompat.widget.AppCompatEditText, IRendererH
         mCopyListener = null
     }
 
+    private var rejectedPaste: SpannableStringBuilder? = null
+
+    internal fun rejectPaste(dest: CharSequence, start: Int, end: Int): CharSequence {
+        rejectedPaste = SpannableStringBuilder()
+        return dest.subSequence(start, end)
+    }
+
+    // Android replaces the selection with the first clip item, then inserts a newline
+    // and each subsequent item. If the first item was rejected, the rest must still
+    // replace the original selection, with its full length budget.
+    internal fun deferPasteIfRejected(source: CharSequence, start: Int, end: Int): Boolean {
+        val pending = rejectedPaste ?: return false
+        pending.append(source, start, end)
+        return true
+    }
+
+    internal fun performPaste(paste: () -> Boolean): Boolean {
+        val start = selectionStart
+        val end = selectionEnd
+        mPasting = true
+        try {
+            val handled = paste()
+            val pending = rejectedPaste
+            if (pending != null && start in 0..length() && end in 0..length()) {
+                // Skip only Android's separator. The next item can itself be a newline.
+                val offset = if (pending.startsWith("\n")) 1 else 0
+                if (pending.length > offset) {
+                    rejectedPaste = null
+                    editableText.replace(minOf(start, end), maxOf(start, end), pending, offset, pending.length)
+                }
+                if (rejectedPaste != null) setSelection(start, end)
+            }
+            return handled
+        } finally {
+            mPasting = false
+            rejectedPaste = null
+        }
+    }
+
     override fun onTextContextMenuItem(id: Int): Boolean {
         when (id) {
             android.R.id.copy -> {
@@ -129,10 +169,9 @@ open class LynxEditText: androidx.appcompat.widget.AppCompatEditText, IRendererH
                     super.onTextContextMenuItem(id)
                 }
             }
-            android.R.id.paste -> {
-                mPasting = true;
-                return super.onTextContextMenuItem(id)
-            }       
+            android.R.id.paste, android.R.id.pasteAsPlainText -> {
+                return performPaste { super.onTextContextMenuItem(id) }
+            }
             else -> return super.onTextContextMenuItem(id)
         }
     }

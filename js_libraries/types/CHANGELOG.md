@@ -4,6 +4,10 @@
 
 - Add the `harmony-use-foreground-filter` boolean attribute for isolating CSS filters from the backdrop on HarmonyOS API 21 and later.
 
+## 4.6.7
+
+- Add optional `detail.source` to `bindinput` on `<input>` and `<textarea>` to distinguish programmatic writes, user edits and pastes.
+
 ## 4.6.6
 
 - Remove the legacy `__GlobalEvent` message type. Main-thread listeners now subscribe by the actual global event name.
