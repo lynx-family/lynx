@@ -20,6 +20,8 @@
 
 namespace clay {
 
+class SharedGLContext;
+
 // A structure to represent the frame information which is passed to the
 // embedder when requesting a frame buffer object.
 struct GLFrameInfo {
@@ -62,6 +64,7 @@ struct GLPresentInfo {
 class GPUSurfaceGLDelegate {
  public:
   ~GPUSurfaceGLDelegate();
+  virtual SharedGLContext* GetSharedGLContext() const { return nullptr; }
 
   // Called to make the main GL context current on the current thread.
   virtual std::unique_ptr<GLContextResult> GLContextMakeCurrent() = 0;

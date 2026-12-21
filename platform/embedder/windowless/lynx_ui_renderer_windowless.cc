@@ -39,6 +39,10 @@ std::unique_ptr<LynxUIRenderer> LynxUIRenderer::CreateWindowlessUIRenderer(
   return std::make_unique<LynxUIRendererWindowless>(builder);
 }
 
+bool LynxUIRenderer::SupportsSharedWindowlessGraphics() {
+  return clay::ClayHeadlessEngine::SupportsSharedAcceleratedGraphics();
+}
+
 LynxUIRendererWindowless::LynxUIRendererWindowless(lynx_view_builder_t* builder)
     : LynxUIRenderer(builder),
       frame_timing_listener_(std::make_shared<FrameTimingListenerImpl>()) {
@@ -97,7 +101,28 @@ LynxUIRendererWindowless::LynxUIRendererWindowless(lynx_view_builder_t* builder)
       icu_data_path, windowless_renderer_->GetRendererConfig(), &description_,
       windowless_renderer_.get(),
       clay::MakeVsyncRequestCallback(builder->custom_vsync_monitor),
-      windowless_renderer_->enable_sync_compositor);
+      windowless_renderer_->enable_sync_compositor,
+      builder->graphics_mode == kLynxGraphicsShared);
+  if (!headless_engine_->IsReadyForFrame()) {
+    switch (headless_engine_->GetGraphicsStatus()) {
+      case clay::HeadlessGraphicsStatus::kUnsupportedBackend:
+        builder->graphics_result = kLynxGraphicsUnsupportedBackend;
+        break;
+      case clay::HeadlessGraphicsStatus::kIncompatibleExecutionDomain:
+        builder->graphics_result = kLynxGraphicsIncompatibleExecutionDomain;
+        break;
+      case clay::HeadlessGraphicsStatus::kInitializationFailed:
+        builder->graphics_result = kLynxGraphicsInitializationFailed;
+        break;
+      case clay::HeadlessGraphicsStatus::kWaitTimedOut:
+        builder->graphics_result = kLynxGraphicsWaitTimedOut;
+        break;
+      default:
+        builder->graphics_result = kLynxGraphicsViewAttachFailed;
+        break;
+    }
+    return;
+  }
   headless_engine_->SetHeadlessDelegate(this);
   if (windowless_renderer_->enable_sync_compositor) {
     windowless_renderer_->headless_engine = headless_engine_.get();

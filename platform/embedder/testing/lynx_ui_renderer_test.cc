@@ -141,6 +141,11 @@ TestLynxUIRenderer::TestLynxUIRenderer(lynx_view_builder_t* builder)
 
 TestLynxUIRenderer::~TestLynxUIRenderer() = default;
 
+bool LynxUIRenderer::SupportsSharedWindowGraphics(
+    const lynx_view_builder_t* builder) {
+  return false;
+}
+
 std::unique_ptr<LynxUIRenderer> LynxUIRenderer::CreateWithBuilder(
     lynx_view_builder_t* builder) {
   if (!creation_enabled) {

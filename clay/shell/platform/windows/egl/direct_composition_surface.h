@@ -25,6 +25,7 @@
 #include "clay/gfx/geometry/rect.h"
 #include "clay/gfx/geometry/size.h"
 #include "clay/shell/platform/windows/egl/child_window_win.h"
+#include "clay/shell/platform/windows/egl/dcomp_first_frame.h"
 #include "clay/shell/platform/windows/egl/p3_presenter.h"
 #include "clay/shell/platform/windows/egl/window_surface.h"
 
@@ -33,15 +34,17 @@ namespace egl {
 
 class DirectCompositionSurface : public WindowSurface {
  public:
-  DirectCompositionSurface(EGLDisplay display, EGLContext context,
-                           EGLConfig config, EGLNativeWindowType window,
-                           Microsoft::WRL::ComPtr<IDCompositionDevice2> device,
-                           int width, int height,
-                           bool enable_display_p3 = false);
+  DirectCompositionSurface(
+      EGLDisplay display, EGLContext context, EGLConfig config,
+      EGLNativeWindowType window,
+      Microsoft::WRL::ComPtr<IDCompositionDevice2> device, int width,
+      int height, bool enable_display_p3 = false,
+      std::shared_ptr<ChildWindowWin> platform_child = nullptr);
 
   ~DirectCompositionSurface() override;
 
   bool Initialize() override;
+  bool UsesAsyncResizeCommit() const override { return true; }
 
   ClayColorSpace GetColorSpace() const override {
     return enable_display_p3_ ? kClayColorSpaceDisplayP3 : kClayColorSpaceSRGB;
@@ -88,7 +91,9 @@ class DirectCompositionSurface : public WindowSurface {
   P3Presenter p3_presenter_;
   Microsoft::WRL::ComPtr<ID3D11Texture2D> p3_texture_;
   bool has_alpha_ = true;
-  bool first_swap_ = true;
+  std::shared_ptr<DCompFirstFrame> first_frame_ =
+      std::make_shared<DCompFirstFrame>();
+  DCompPresentRetry retry_;
 
   std::optional<clay::Rect> pending_swap_rect_;
 
@@ -99,7 +104,8 @@ class DirectCompositionSurface : public WindowSurface {
   Microsoft::WRL::ComPtr<IDCompositionVisual2> dcomp_root_visual_;
   Microsoft::WRL::ComPtr<IDCompositionTarget> dcomp_target_;
 
-  std::unique_ptr<ChildWindowWin> child_window_;
+  const bool platform_owns_child_;
+  std::shared_ptr<ChildWindowWin> child_window_;
 };
 
 }  // namespace egl

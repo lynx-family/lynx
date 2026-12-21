@@ -21,6 +21,7 @@
 namespace clay {
 
 struct ShellArgs;
+class GraphicsEnvironmentLease;
 
 // The object that is returned to the embedder as an opaque pointer to the
 // instance of the Flutter engine.
@@ -32,7 +33,8 @@ class EmbedderEngine {
       fml::RefPtr<clay::EmbedderSurfaceMetal> embedder_surface,
       const clay::PlatformViewEmbedder::PlatformDispatchTable&
           platform_dispatch_table,
-      PlatformViewEmbedderDelegate* platform_view_delegate, void* user_data);
+      PlatformViewEmbedderDelegate* platform_view_delegate, void* user_data,
+      std::shared_ptr<const GraphicsEnvironmentLease> graphics_lease = nullptr);
 #endif
 #ifdef SHELL_ENABLE_GL
   static std::unique_ptr<EmbedderEngine> CreateEngine(
@@ -40,7 +42,8 @@ class EmbedderEngine {
       GPUSurfaceGLDelegate* gl_delegate,
       const clay::PlatformViewEmbedder::PlatformDispatchTable&
           platform_dispatch_table,
-      PlatformViewEmbedderDelegate* platform_view_delegate, void* user_data);
+      PlatformViewEmbedderDelegate* platform_view_delegate, void* user_data,
+      std::shared_ptr<const GraphicsEnvironmentLease> graphics_lease = nullptr);
 #endif
 
   static std::unique_ptr<EmbedderEngine> CreateEngine(
@@ -102,6 +105,8 @@ class EmbedderEngine {
   const std::shared_ptr<clay::ServiceManager>& GetServiceManager() const;
 
  private:
+  // Released after the shell, thread host, and service manager.
+  std::shared_ptr<const GraphicsEnvironmentLease> graphics_lease_;
   const std::shared_ptr<clay::ServiceManager> service_manager_;
   const std::unique_ptr<EmbedderThreadHost> thread_host_;
   TaskRunners task_runners_;

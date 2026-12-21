@@ -99,6 +99,21 @@ LYNX_EXTERN_C void lynx_view_builder_set_enable_software_rendering(
   }
 }
 
+LYNX_EXTERN_C bool lynx_view_builder_set_graphics_sharing_mode(
+    lynx_view_builder_t* builder, lynx_graphics_sharing_mode_e mode) {
+  if (!builder ||
+      (mode != kLynxGraphicsDedicated && mode != kLynxGraphicsShared)) {
+    return false;
+  }
+  builder->graphics_mode = mode;
+  return true;
+}
+
+LYNX_EXTERN_C lynx_graphics_result_e
+lynx_view_builder_get_graphics_result(const lynx_view_builder_t* builder) {
+  return builder ? builder->graphics_result : kLynxGraphicsViewAttachFailed;
+}
+
 LYNX_EXTERN_C void lynx_view_builder_set_default_background_color(
     lynx_view_builder_t* builder, uint32_t color) {
   builder->default_background_color = color;

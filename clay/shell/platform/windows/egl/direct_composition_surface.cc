@@ -6,6 +6,9 @@
 
 #include <dxgi1_5.h>
 
+#include <utility>
+
+#include "base/include/fml/message_loop.h"
 #include "clay/gfx/geometry/rect.h"
 #include "clay/shell/platform/windows/egl/egl.h"
 
@@ -40,10 +43,12 @@ DirectCompositionSurface::DirectCompositionSurface(
     EGLDisplay display, EGLContext context, EGLConfig config,
     EGLNativeWindowType window,
     Microsoft::WRL::ComPtr<IDCompositionDevice2> device, int width, int height,
-    bool enable_display_p3)
+    bool enable_display_p3, std::shared_ptr<ChildWindowWin> platform_child)
     : WindowSurface(display, context, config, window, width, height),
       enable_display_p3_(enable_display_p3),
-      dcomp_device_(device) {
+      dcomp_device_(device),
+      platform_owns_child_(platform_child != nullptr),
+      child_window_(std::move(platform_child)) {
   // DirectComposition renders into DXGI swap-chain backbuffers wrapped as
   // temporary EGL pbuffers. EGL_BUFFER_AGE_EXT on those pbuffers does not
   // describe the DXGI backbuffer age, so use Surface's manual buffer history.
@@ -59,7 +64,10 @@ bool DirectCompositionSurface::Initialize() {
     return false;
   }
 
-  child_window_ = std::make_unique<ChildWindowWin>(window_, enable_display_p3_);
+  if (!child_window_) {
+    child_window_ =
+        std::make_shared<ChildWindowWin>(window_, enable_display_p3_);
+  }
 
   if (!child_window_->window()) {
     FML_LOG(ERROR) << "Trying to Initial child window failed.";
@@ -143,6 +151,8 @@ bool DirectCompositionSurface::Initialize() {
 }
 
 bool DirectCompositionSurface::Destroy() {
+  retry_.Reset();
+  first_frame_->Reset();
   // Ensure the surface is not current before destroying it.
   const bool result = ::eglMakeCurrent(display_, EGL_NO_SURFACE, EGL_NO_SURFACE,
                                        EGL_NO_CONTEXT) == EGL_TRUE;
@@ -219,6 +229,8 @@ bool DirectCompositionSurface::SwapBuffers() {
 }
 
 bool DirectCompositionSurface::Resize(int width, int height) {
+  retry_.Reset();
+  first_frame_->Reset();
   pending_present_damage_region_.reset();
   pending_swap_rect_.reset();
   // This will release indirect references to swap chain (|real_surface_|) by
@@ -230,8 +242,9 @@ bool DirectCompositionSurface::Resize(int width, int height) {
   if (size_.width() != width || size_.height() != height) {
     size_ = {width, height};
   }
-  child_window_->Resize(width, height);
-  first_swap_ = true;
+  if (!platform_owns_child_) {
+    child_window_->Resize(width, height);
+  }
 
   p3_texture_.Reset();
   p3_contents_valid_ = false;
@@ -264,6 +277,9 @@ const EGLSurface& DirectCompositionSurface::GetHandle() const {
 }
 
 std::optional<clay::Rect> DirectCompositionSurface::GetDamageRegion() const {
+  if (!first_frame_->IsCommitted()) {
+    return std::nullopt;
+  }
   // P3 draws into one persistent working texture, not rotating backbuffers.
   if (enable_display_p3_) {
     return p3_contents_valid_ ? std::make_optional(clay::Rect{}) : std::nullopt;
@@ -284,10 +300,17 @@ std::optional<clay::Rect> DirectCompositionSurface::GetDamageRegion() const {
 }
 
 void DirectCompositionSurface::SetDamageRegion(const clay::Rect& region) {
+  // A second Present on a not-yet-attached flip chain can fill its buffers
+  // and stall the very thread that must commit it. Replay the latest scene
+  // once the attachment is published, even when animation has stopped.
+  if (retry_.DeferDrawIfPending() || first_frame_->DeferDrawIfPending()) {
+    InvalidateBufferAge();
+    return;
+  }
   clay::Rect full_rect(size_);
   clay::Rect logical_damage_rect =
       NormalizeDamageRect(region, full_rect,
-                          first_swap_ || !swap_chain_ ||
+                          !first_frame_->IsCommitted() || !swap_chain_ ||
                               (enable_display_p3_ && !p3_contents_valid_));
   if (!enable_display_p3_ && logical_damage_rect.IsEmpty()) {
     // Nothing will be painted. Leave the swap chain and its buffer ages alone.
@@ -308,6 +331,50 @@ void DirectCompositionSurface::SetPresentDamageRegion(
     const clay::Rect& region) {
   pending_present_damage_region_ = region;
 }
+
+namespace {
+HRESULT CommitPresentedFrame(
+    bool first, DCompFirstFrame& first_frame,
+    const fml::RefPtr<fml::TaskRunner>& runner,
+    const Microsoft::WRL::ComPtr<ID3D11Device>& device,
+    const Microsoft::WRL::ComPtr<IDCompositionVisual2>& visual,
+    const Microsoft::WRL::ComPtr<IDXGISwapChain1>& chain,
+    const Microsoft::WRL::ComPtr<IDCompositionDevice2>& compositor,
+    HWND window) {
+  if (!first) {
+    return compositor->Commit();
+  }
+  Microsoft::WRL::ComPtr<IDXGIDevice2> dxgi;
+  HRESULT hr = device.As(&dxgi);
+  if (FAILED(hr)) {
+    return hr;
+  }
+  return first_frame.Begin(
+      [&dxgi](HANDLE event) { return dxgi->EnqueueSetEvent(event); },
+      [runner](DCompFirstFrame::Task task) {
+        runner->PostTask(std::move(task));
+      },
+      [device, visual, chain, compositor]() -> HRESULT {
+        // DXGI also signals the event when the device is removed.
+        HRESULT status = device->GetDeviceRemovedReason();
+        if (SUCCEEDED(status)) {
+          status = visual->SetContent(chain.Get());
+        }
+        if (SUCCEEDED(status)) {
+          status = compositor->Commit();
+        }
+        if (FAILED(status)) {
+          FML_LOG(ERROR) << "DirectComposition first commit failed: 0x"
+                         << std::hex << status;
+        }
+        return status;
+      },
+      [window] {
+        RedrawWindow(window, nullptr, nullptr,
+                     RDW_INTERNALPAINT | RDW_NOCHILDREN);
+      });
+}
+}  // namespace
 
 bool DirectCompositionSurface::ReleaseDrawTexture(bool will_discard) {
   // Submit ANGLE's writes before the D3D pass samples the working texture.
@@ -350,67 +417,83 @@ bool DirectCompositionSurface::ReleaseDrawTexture(bool will_discard) {
           return false;
         }
       }
+      const bool first_swap = !first_frame_->IsCommitted();
       const clay::Rect full_rect(size_);
       pending_present_damage_region_ = NormalizeDamageRect(
-          pending_present_damage_region_, full_rect, first_swap_);
+          pending_present_damage_region_, full_rect, first_swap);
 
       const bool use_swap_chain_tearing = IsSwapChainTearingSupported();
       UINT interval =
-          first_swap_ || !vsync_enabled() || use_swap_chain_tearing ? 0 : 1;
-      UINT flags = use_swap_chain_tearing ? DXGI_PRESENT_ALLOW_TEARING : 0;
+          first_swap || !vsync_enabled() || use_swap_chain_tearing ? 0 : 1;
+      UINT flags = DXGI_PRESENT_DO_NOT_WAIT |
+                   (use_swap_chain_tearing ? DXGI_PRESENT_ALLOW_TEARING : 0);
 
-      DXGI_PRESENT_PARAMETERS params = {};
       // The root transform compensates for the GL render target orientation.
       // In the displayed DXGI buffer, damage is already relative to the
       // top-left of the client area.
       const clay::Rect present_rect =
           enable_display_p3_ ? full_rect
                              : pending_swap_rect_.value_or(full_rect);
-      RECT dirty_rect = ToRECT(present_rect);
-      if (!present_rect.IsEmpty()) {
-        params.DirtyRectsCount = 1;
-        params.pDirtyRects = &dirty_rect;
-      }
-
-      hr = swap_chain_->Present1(interval, flags, &params);
-      if (FAILED(hr) && hr != DXGI_STATUS_OCCLUDED) {
-        FML_LOG(ERROR) << "swap_chain_->Present failed. "
-                       << "hr=0x" << std::hex << hr << ", interval=" << interval
-                       << ", flags=0x" << std::hex << flags;
+      auto* loop = fml::MessageLoop::IsInitializedForCurrentThread();
+      if (!result || !loop) {
         return false;
       }
-      // Wait for the GPU to finish executing its commands before
-      // committing the DirectComposition tree, or else the swapchain
-      // may flicker black when it's first presented.
-      if (first_swap_) {
-        first_swap_ = false;
-        Microsoft::WRL::ComPtr<IDXGIDevice2> dxgi_device2;
-        hr = d3d11_device_.As(&dxgi_device2);
-        if (SUCCEEDED(hr) && dxgi_device2) {
-          HANDLE event_handle = CreateEvent(nullptr, FALSE, FALSE, nullptr);
-          if (event_handle) {
-            hr = dxgi_device2->EnqueueSetEvent(event_handle);
-            if (SUCCEEDED(hr)) {
-              WaitForSingleObject(event_handle, INFINITE);
-            } else {
-              HRESULT device_removed_reason =
-                  d3d11_device_->GetDeviceRemovedReason();
-              FML_LOG(ERROR) << "EnqueueSetEvent failed. hr=0x" << std::hex
-                             << hr << ", device_removed_reason=0x" << std::hex
-                             << device_removed_reason;
-            }
-            CloseHandle(event_handle);
-          }
+      auto runner = loop->GetTaskRunner();
+      auto redraw = [window = window_] {
+        RedrawWindow(window, nullptr, nullptr,
+                     RDW_INTERNALPAINT | RDW_NOCHILDREN);
+      };
+      // Only retain the frame description on a rejected submission. Keep the
+      // fast path free of heap allocations and COM captures on ordinary frames.
+      auto present = [interval, flags, present_rect](IDXGISwapChain1* chain) {
+        DXGI_PRESENT_PARAMETERS params{};
+        RECT dirty = ToRECT(present_rect);
+        if (!present_rect.IsEmpty()) {
+          params.DirtyRectsCount = 1;
+          params.pDirtyRects = &dirty;
         }
-      }
-      if (result) {
-        hr = dcomp_device_->Commit();
+        return chain->Present1(interval, flags, &params);
+      };
+      hr = present(swap_chain_.Get());
+      if (hr != DXGI_ERROR_WAS_STILL_DRAWING) {
+        if (hr == S_OK) {
+          hr = CommitPresentedFrame(first_swap, *first_frame_, runner,
+                                    d3d11_device_, dcomp_root_visual_,
+                                    swap_chain_, dcomp_device_, window_);
+        }
         if (FAILED(hr)) {
-          FML_LOG(ERROR) << "dcomp_device_->Commit() failed. hr=0x" << std::hex
-                         << hr;
-          return false;
+          FML_LOG(ERROR) << "DirectComposition presentation failed: 0x"
+                         << std::hex << hr;
         }
+        return hr == S_OK;
       }
+      retry_.Schedule(
+          [present, first_swap, first = first_frame_, device = d3d11_device_,
+           visual = dcomp_root_visual_, chain = swap_chain_,
+           compositor = dcomp_device_, runner, window = window_]() -> HRESULT {
+            HRESULT status = device->GetDeviceRemovedReason();
+            if (SUCCEEDED(status)) {
+              status = present(chain.Get());
+            }
+            if (status == S_OK) {
+              status = CommitPresentedFrame(first_swap, *first, runner, device,
+                                            visual, chain, compositor, window);
+            }
+            if (FAILED(status) && status != DXGI_ERROR_WAS_STILL_DRAWING) {
+              FML_LOG(ERROR)
+                  << "Deferred DirectComposition presentation failed: 0x"
+                  << std::hex << status;
+            }
+            return status;
+          },
+          [runner](unsigned ms, DCompFirstFrame::Task task) {
+            runner->PostDelayedTask(std::move(task),
+                                    fml::TimeDelta::FromMilliseconds(ms));
+          },
+          redraw);
+      // DXGI did not rotate buffers. Invalidate history rather than recording
+      // a rejected frame; the retained buffer is not rebound until accepted.
+      return false;
     }
   }
   return result;
@@ -481,7 +564,8 @@ bool DirectCompositionSurface::SetDrawRectangle(const clay::Rect& rectangle) {
 
     hr = dxgi_factory->CreateSwapChainForComposition(d3d11_device_.Get(), &desc,
                                                      nullptr, &swap_chain_);
-    first_swap_ = true;
+    retry_.Reset();
+    first_frame_->Reset();
     if (FAILED(hr) || !swap_chain_) {
       FML_LOG(ERROR) << "CreateSwapChainForComposition failed. "
                      << "hr=0x" << std::hex << hr
@@ -495,12 +579,8 @@ bool DirectCompositionSurface::SetDrawRectangle(const clay::Rect& rectangle) {
       swap_chain_.Reset();
       return false;
     }
-    hr = dcomp_root_visual_->SetContent(swap_chain_.Get());
-    if (FAILED(hr)) {
-      FML_LOG(ERROR) << "SetContent failed with error 0x" << std::hex << hr;
-      if (enable_display_p3_) swap_chain_.Reset();
-      return false;
-    }
+    // Attach only after this generation's first GPU event. Commit applies
+    // device-wide, so an unrelated visual's commit must not publish it early.
   }
   HRESULT hr = S_OK;
   if (enable_display_p3_) {

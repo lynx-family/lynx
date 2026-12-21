@@ -8,6 +8,8 @@
 #ifndef CLAY_SHELL_PLATFORM_WINDOWS_FLUTTER_WINDOWS_VIEW_H_
 #define CLAY_SHELL_PLATFORM_WINDOWS_FLUTTER_WINDOWS_VIEW_H_
 
+#include <atomic>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -59,7 +61,10 @@ class FlutterWindowsView : public WindowBindingHandlerDelegate,
 
   // Creates rendering surface for Flutter engine to draw into.
   // Should be called before calling FlutterEngineRun using this view.
-  void CreateRenderSurface();
+  bool CreateRenderSurface();
+  // Overlay HWND creation is requested by Raster on the platform thread.
+  // Finish GPU setup after that request has returned to Raster.
+  bool FinishSharedOverlaySurface();
 
   // Return the currently configured WindowsRenderTarget.
   WindowsRenderTarget* GetRenderTarget() const;
@@ -360,15 +365,17 @@ class FlutterWindowsView : public WindowBindingHandlerDelegate,
   // Null if using software rasterization, the surface hasn't been created
   // yet, or if surface creation failed.
   std::unique_ptr<egl::WindowSurface> surface_ = nullptr;
+  std::shared_ptr<egl::ChildWindowWin> platform_child_;
+  std::function<bool()> finish_overlay_surface_;
 
   // Resize events are synchronized using this mutex and the corresponding
   // condition variable.
   std::mutex resize_mutex_;
   std::condition_variable resize_cv_;
 
-  // Indicates the state of a window resize event. Platform thread will be
-  // blocked while this is not done. Guarded by resize_mutex_.
-  ResizeState resize_status_ = ResizeState::kDone;
+  // Transitions and target sizes are serialized by resize_mutex_. WM_PAINT
+  // can reenter on the platform thread, so ForceRedraw only reads this flag.
+  std::atomic<ResizeState> resize_status_{ResizeState::kDone};
 
   // Target for the window width. Valid when resize_pending_ is set. Guarded
   // by resize_mutex_.

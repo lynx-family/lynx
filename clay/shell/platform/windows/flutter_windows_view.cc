@@ -9,6 +9,7 @@
 
 #include <chrono>
 
+#include "clay/shell/platform/windows/egl/child_window_win.h"
 #include "clay/ui/platform/cursor_types.h"
 namespace clay {
 
@@ -68,7 +69,10 @@ void UpdateVsync(FlutterWindowsEngine* engine, egl::WindowSurface* surface,
   // the raster thread. If the engine is initializing, the raster thread doesn't
   // exist yet and the render surface can be made current on the platform
   // thread.
-  if (engine->running()) {
+  if (const auto& lease = engine->graphics_lease()) {
+    lease->environment().GetRasterTaskRunner()->PostTask(
+        std::move(update_vsync));
+  } else if (engine->running()) {
     engine->PostRasterThreadTask(update_vsync);
   } else {
     update_vsync();
@@ -81,7 +85,10 @@ void DestroyWindowSurface(const FlutterWindowsEngine& engine,
   // EGL surfaces are used on the raster thread if the engine is running.
   // There may be pending raster tasks that use this surface. Destroy the
   // surface on the raster thread to avoid concurrent uses.
-  if (engine.running()) {
+  if (const auto& lease = engine.graphics_lease()) {
+    lease->environment().GetRasterTaskRunner()->PostSyncTask(
+        [&] { surface.reset(); });
+  } else if (engine.running()) {
     engine.PostRasterThreadTask(fml::MakeCopyable(
         [surface = std::move(surface)] { surface->Destroy(); }));
   } else {
@@ -113,6 +120,10 @@ FlutterWindowsView::~FlutterWindowsView() {
     // stop draw texture in raster thread before destroy window view avoid crash
     engine_->Stop();
     engine_->SetView(nullptr);
+  }
+  if (platform_child_) {
+    if (surface_) DestroyWindowSurface(*engine_, std::move(surface_));
+    platform_child_.reset();
   }
   binding_handler_.reset();
   if (surface_) {
@@ -259,11 +270,12 @@ void FlutterWindowsView::OnWindowSizeChanged(size_t width, size_t height) {
     resize_status_ = ResizeState::kResizeStarted;
     resize_target_width_ = width;
     resize_target_height_ = height;
+    if (platform_child_) platform_child_->ResizeOnPlatformThread(width, height);
   }
 
   SendWindowMetrics(width, height, binding_handler_->GetDpiScale());
 
-  if (surface_will_update) {
+  if (surface_will_update && !platform_child_) {
     // Block the platform thread until:
     //   1. GetFrameBufferId is called with the right frame size.
     //   2. Any pending SwapBuffers calls have been invoked.
@@ -704,6 +716,7 @@ bool FlutterWindowsView::SwapBuffers() {
       return false;
     case ResizeState::kFrameGenerated: {
       bool visible = binding_handler_->IsVisible();
+      const bool needs_resize_flush = !surface_->UsesAsyncResizeCommit();
       bool swap_buffers_result;
       // For visible windows swap the buffers while resize handler is waiting.
       // For invisible windows unblock the handler first and then swap buffers.
@@ -715,7 +728,9 @@ bool FlutterWindowsView::SwapBuffers() {
       resize_status_ = ResizeState::kDone;
       lock.unlock();
       resize_cv_.notify_all();
-      binding_handler_->OnWindowResized();
+      if (needs_resize_flush) {
+        binding_handler_->OnWindowResized();
+      }
       if (!visible) {
         swap_buffers_result = surface_->SwapBuffers();
       }
@@ -738,7 +753,7 @@ ClayColorSpace FlutterWindowsView::GetColorSpace() const {
   return surface_ ? surface_->GetColorSpace() : kClayColorSpaceSRGB;
 }
 
-void FlutterWindowsView::CreateRenderSurface() {
+bool FlutterWindowsView::CreateRenderSurface() {
   FML_DCHECK(surface_ == nullptr);
 
   if (engine_ && engine_->egl_manager()) {
@@ -750,16 +765,49 @@ void FlutterWindowsView::CreateRenderSurface() {
     const HWND surface_window = is_implicit_view
                                     ? GetWindowHandle()
                                     : std::get<HWND>(*GetRenderTarget());
-    surface_ =
-        engine_->enable_display_p3()
-            ? engine_->egl_manager()->CreateP3WindowSurface(
-                  surface_window, bounds.width, bounds.height)
-            : engine_->egl_manager()->CreateWindowSurface(
-                  surface_type, surface_window, bounds.width, bounds.height);
-    UpdateVsync(engine_, surface_.get(), enable_vsync);
+    if (const auto& lease = engine_->graphics_lease()) {
+      bool p3 = engine_->enable_display_p3();
+      platform_child_ =
+          std::make_shared<egl::ChildWindowWin>(surface_window, p3);
+      if (!platform_child_->window() || lease->IsLost()) return false;
+      auto attach = [this, surface_window, bounds, p3, enable_vsync] {
+        surface_ = engine_->egl_manager()->CreateSharedWindowSurface(
+            surface_window, bounds.width, bounds.height, p3, platform_child_);
+        return surface_ && surface_->MakeCurrent() &&
+               surface_->SetVSyncEnabled(enable_vsync);
+      };
+      if (!is_implicit_view) {
+        finish_overlay_surface_ = std::move(attach);
+        resize_target_width_ = bounds.width;
+        resize_target_height_ = bounds.height;
+        return true;
+      }
+      bool ready = false;
+      lease->environment().GetRasterTaskRunner()->PostSyncTask(
+          [&] { ready = attach(); });
+      if (!ready) return false;
+    } else {
+      surface_ =
+          engine_->enable_display_p3()
+              ? engine_->egl_manager()->CreateP3WindowSurface(
+                    surface_window, bounds.width, bounds.height)
+              : engine_->egl_manager()->CreateWindowSurface(
+                    surface_type, surface_window, bounds.width, bounds.height);
+      UpdateVsync(engine_, surface_.get(), enable_vsync);
+    }
     resize_target_width_ = bounds.width;
     resize_target_height_ = bounds.height;
   }
+  return !engine_ || !engine_->graphics_lease() || surface_ != nullptr;
+}
+
+bool FlutterWindowsView::FinishSharedOverlaySurface() {
+  std::lock_guard<std::mutex> lock(resize_mutex_);
+  if (finish_overlay_surface_) {
+    auto attach = std::exchange(finish_overlay_surface_, {});
+    return attach();
+  }
+  return surface_ && surface_->IsValid();
 }
 
 bool FlutterWindowsView::ResizeRenderSurface(size_t width, size_t height) {
@@ -796,6 +844,11 @@ void FlutterWindowsView::NotifyWinEventWrapper(DWORD event, HWND hwnd,
 }
 
 void FlutterWindowsView::OnDwmCompositionChanged() {
+  if (engine_ && engine_->graphics_lease()) {
+    std::lock_guard<std::mutex> lock(resize_mutex_);
+    UpdateVsync(engine_, surface_.get(), binding_handler_->NeedsVSync());
+    return;
+  }
   if (!surface_ || !surface_->IsValid()) {
     return;
   }

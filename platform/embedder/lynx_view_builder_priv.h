@@ -79,6 +79,8 @@ struct lynx_view_builder_t {
   lynx::tasm::EmbeddedMode embedded_mode = lynx::tasm::EmbeddedMode::UNSET;
   bool use_quickjs = false;
   bool enable_software_rendering = false;
+  lynx_graphics_sharing_mode_e graphics_mode = kLynxGraphicsDedicated;
+  lynx_graphics_result_e graphics_result = kLynxGraphicsSuccess;
   lynx_color_space_e color_space = kLynxColorSpaceSRGB;
   std::string icu_data_path;
   std::string webview2_fixed_runtime_path;

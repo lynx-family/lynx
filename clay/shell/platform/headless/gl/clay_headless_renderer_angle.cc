@@ -11,8 +11,10 @@
 #include <GLES2/gl2ext.h>
 #include <Windows.h>
 #include <dxgi.h>
+#include <dxgi1_2.h>
 
 #include <array>
+#include <future>
 #include <new>
 #include <sstream>
 #include <string>
@@ -22,6 +24,12 @@
 #include "clay/fml/logging.h"
 #include "clay/gfx/shared_image/utils/d3d11_device_creator.h"
 #include "clay/shell/platform/headless/clay_headless_engine.h"
+#ifdef ENABLE_SKITY
+#include "base/include/no_destructor.h"
+#include "clay/shell/common/raster_graphics_environment.h"
+#include "clay/shell/common/shared_gl_context.h"
+#include "clay/shell/platform/windows/egl/shared_skity_queue.h"
+#endif
 
 namespace clay {
 
@@ -121,16 +129,18 @@ static bool IsRetriableD3D11CreateError(HRESULT hr) {
 }
 
 std::unique_ptr<HeadlessAngleSurfaceManager>
-HeadlessAngleSurfaceManager::Create() {
+HeadlessAngleSurfaceManager::Create(bool require_owned_hardware) {
   return std::unique_ptr<HeadlessAngleSurfaceManager>(
-      new HeadlessAngleSurfaceManager());
+      new HeadlessAngleSurfaceManager(require_owned_hardware));
 }
 
-HeadlessAngleSurfaceManager::HeadlessAngleSurfaceManager()
-    : egl_config_(nullptr),
+HeadlessAngleSurfaceManager::HeadlessAngleSurfaceManager(
+    bool require_owned_hardware)
+    : require_owned_hardware_(require_owned_hardware),
+      egl_device_(nullptr),
       egl_display_(EGL_NO_DISPLAY),
       egl_context_(EGL_NO_CONTEXT),
-      egl_device_(nullptr) {}
+      egl_config_(nullptr) {}
 
 HeadlessAngleSurfaceManager::~HeadlessAngleSurfaceManager() { CleanUp(); }
 
@@ -157,6 +167,12 @@ Microsoft::WRL::ComPtr<ID3D11Device> HeadlessAngleSurfaceManager::GetDevice() {
   if (resolved_device_) {
     return resolved_device_;
   }
+  resolved_device_ = QueryDisplayDevice();
+  return resolved_device_;
+}
+
+Microsoft::WRL::ComPtr<ID3D11Device>
+HeadlessAngleSurfaceManager::QueryDisplayDevice() const {
   Microsoft::WRL::ComPtr<ID3D11Device> result;
   PFNEGLQUERYDISPLAYATTRIBEXTPROC egl_query_display_attrib_EXT =
       reinterpret_cast<PFNEGLQUERYDISPLAYATTRIBEXTPROC>(
@@ -181,8 +197,26 @@ Microsoft::WRL::ComPtr<ID3D11Device> HeadlessAngleSurfaceManager::GetDevice() {
     }
   }
 
-  resolved_device_ = result;
   return result;
+}
+
+bool HeadlessAngleSurfaceManager::VerifyOwnedHardware() const {
+  using Microsoft::WRL::ComPtr;
+  auto actual = QueryDisplayDevice();
+  ComPtr<IUnknown> requested_id, actual_id;
+  ComPtr<IDXGIDevice> dxgi;
+  ComPtr<IDXGIAdapter> adapter;
+  ComPtr<IDXGIAdapter1> adapter1;
+  DXGI_ADAPTER_DESC1 desc{};
+  return actual && resolved_device_ &&
+         SUCCEEDED(resolved_device_.As(&requested_id)) &&
+         SUCCEEDED(actual.As(&actual_id)) &&
+         requested_id.Get() == actual_id.Get() &&
+         SUCCEEDED(actual->GetDeviceRemovedReason()) &&
+         SUCCEEDED(actual.As(&dxgi)) && SUCCEEDED(dxgi->GetAdapter(&adapter)) &&
+         SUCCEEDED(adapter.As(&adapter1)) &&
+         SUCCEEDED(adapter1->GetDesc1(&desc)) &&
+         !(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE);
 }
 
 bool HeadlessAngleSurfaceManager::TryInitializeD3D11Device() {
@@ -256,6 +290,9 @@ bool HeadlessAngleSurfaceManager::Initialize() {
       << "HeadlessAngleSurfaceManager::Initialize, TryInitializeD3D11Device.";
   TryInitializeD3D11Device();
 #endif
+  if (require_owned_hardware_ && !egl_device_) {
+    return false;
+  }
 
   // TODO(dnfield): Enable MSAA here, see similar code in android_context_gl.cc
   // Will need to plumb in argument from project bundle for sampling rate.
@@ -333,6 +370,12 @@ bool HeadlessAngleSurfaceManager::Initialize() {
 #endif
       d3d9_display_attributes,
   };
+  const EGLint owned_device_attributes[] = {EGL_NONE};
+  if (require_owned_hardware_) {
+    // The device has already been selected. Asking the display to choose a
+    // GPU again (notably EGL_POWER_PREFERENCE_ANGLE) can yield BAD_ATTRIBUTE.
+    display_attributes_configs = {owned_device_attributes};
+  }
 
   PFNEGLGETPLATFORMDISPLAYEXTPROC egl_get_platform_display_EXT =
       reinterpret_cast<PFNEGLGETPLATFORMDISPLAYEXTPROC>(
@@ -368,6 +411,11 @@ bool HeadlessAngleSurfaceManager::Initialize() {
     }
   }
 
+  if (!initialized || (require_owned_hardware_ && !VerifyOwnedHardware())) {
+    FML_LOG(ERROR) << "Headless ANGLE display initialization or device "
+                      "verification failed.";
+    return false;
+  }
   EGLint numConfigs = 0;
   if ((eglChooseConfig(egl_display_, config_attributes, &egl_config_, 1,
                        &numConfigs) == EGL_FALSE) ||
@@ -508,6 +556,138 @@ ClayHeadlessRendererAngle::ClayHeadlessRendererAngle(
 
 ClayHeadlessRendererAngle::~ClayHeadlessRendererAngle() = default;
 
+#ifdef ENABLE_SKITY
+namespace {
+thread_local bool on_headless_group_raster = false;
+// The registry entry, external GPU references and delayed drains can all
+// disappear on different threads. Neither the queue nor its native context
+// references a View. The Raster thread owner outlives the last native release.
+class HeadlessGraphicsGroup final : public SharedGraphicsEnvironment,
+                                    public SharedGLContext {
+ public:
+  explicit HeadlessGraphicsGroup(fml::RefPtr<fml::TaskRunner> control)
+      : raster_(
+            std::make_shared<RasterGraphicsEnvironment>(std::move(control))) {}
+
+  bool Initialize() {
+    auto* runner = GetRasterTaskRunner();
+    FML_DCHECK(runner->RunsTasksOnCurrentThread());
+    on_headless_group_raster = true;
+    native_ = std::shared_ptr<HeadlessAngleSurfaceManager>(
+        HeadlessAngleSurfaceManager::Create(true).release(),
+        [raster = raster_](HeadlessAngleSurfaceManager* native) {
+          fml::TaskRunner::RunNowOrPostTask(
+              fml::RefPtr<fml::TaskRunner>(raster->GetRasterTaskRunner()),
+              [raster, native] {
+                native->ClearContext();
+                delete native;
+              });
+        });
+    queue_ = egl::MakeSharedSkityQueue(
+        fml::RefPtr<fml::TaskRunner>(runner),
+        [native = native_] { return native->MakeCurrent(); });
+    return queue_ != nullptr;
+  }
+
+  fml::TaskRunner* GetRasterTaskRunner() const override {
+    return raster_->GetRasterTaskRunner();
+  }
+  SharedGLContext* GetSharedGLContext() override { return this; }
+  GPUUnrefQueue* GetQueue() const override { return queue_.get(); }
+  bool MakeCurrent() override {
+    return GetRasterTaskRunner()->RunsTasksOnCurrentThread() &&
+           native_->MakeCurrent();
+  }
+  bool ClearCurrent() override {
+    return GetRasterTaskRunner()->RunsTasksOnCurrentThread() &&
+           native_->ClearContext();
+  }
+
+ private:
+  std::shared_ptr<RasterGraphicsEnvironment> raster_;
+  std::shared_ptr<HeadlessAngleSurfaceManager> native_;
+  fml::RefPtr<GPUUnrefQueue> queue_;
+};
+void CreateEnvironmentAsync(const GraphicsKey& key,
+                            fml::RefPtr<fml::TaskRunner> control,
+                            SharedGraphicsRegistry::Initialized done) {
+  if (!control || key.backend != GraphicsKey::Backend::kD3D11Hardware ||
+      key.output != GraphicsKey::Output::kHeadless ||
+      key.renderer != GraphicsKey::Renderer::kSkity ||
+      key.adapter != GraphicsKey::Adapter::kDefault || key.adapter_id != 0 ||
+      key.context_config != 0) {
+    done(nullptr);
+    return;
+  }
+  control->PostTask([control, done = std::move(done)]() mutable {
+    auto group = std::make_unique<HeadlessGraphicsGroup>(std::move(control));
+    auto* runner = group->GetRasterTaskRunner();
+    runner->PostTask(
+        [group = std::move(group), done = std::move(done)]() mutable {
+          const bool ready = group->Initialize();
+          done(ready ? std::move(group) : nullptr);
+        });
+  });
+}
+}  // namespace
+
+std::pair<HeadlessGraphicsStatus, SharedGraphicsRegistry::Lease>
+ClayHeadlessRendererAngle::AcquireGraphicsAndWait(
+    std::chrono::milliseconds timeout) {
+  if (on_headless_group_raster) {
+    return {HeadlessGraphicsStatus::kIncompatibleExecutionDomain, nullptr};
+  }
+  // Like the desktop shared IO thread, this process service outlives Views.
+  // It never waits on the GPU driver. Each device lives on its own Raster.
+  static lynx::base::NoDestructor<fml::Thread> control("clay.graphics.control");
+  if (control->GetTaskRunner()->RunsTasksOnCurrentThread()) {
+    return {HeadlessGraphicsStatus::kIncompatibleExecutionDomain, nullptr};
+  }
+  static const auto registry = std::make_shared<SharedGraphicsRegistry>(
+      [](const GraphicsKey& key, SharedGraphicsRegistry::Initialized done) {
+        CreateEnvironmentAsync(key, control->GetTaskRunner(), std::move(done));
+      });
+  using Lease = SharedGraphicsRegistry::Lease;
+  auto result = std::make_shared<std::promise<Lease>>();
+  auto ready = result->get_future();
+  registry->AcquireAsync(
+      {GraphicsKey::Backend::kD3D11Hardware, GraphicsKey::Output::kHeadless,
+       GraphicsKey::Renderer::kSkity},
+      [result](Lease lease) { result->set_value(std::move(lease)); });
+  if (ready.wait_for(timeout) != std::future_status::ready) {
+    return {HeadlessGraphicsStatus::kWaitTimedOut, nullptr};
+  }
+  auto lease = ready.get();
+  if (!lease) {
+    return {HeadlessGraphicsStatus::kInitializationFailed, nullptr};
+  }
+  return {HeadlessGraphicsStatus::kSuccess, std::move(lease)};
+}
+
+ClayHeadlessRendererAngle::ClayHeadlessRendererAngle(
+    ClayHeadlessEngine* engine, const ClayHardwareRendererConfig& config,
+    SharedGraphicsRegistry::Lease lease)
+    : ClayHeadlessRendererSharedImageGL(engine, config),
+      lease_(std::move(lease)) {}
+
+std::unique_ptr<ClayHeadlessRendererAngle>
+ClayHeadlessRendererAngle::CreateShared(
+    ClayHeadlessEngine* engine, const ClayHardwareRendererConfig& config,
+    SharedGraphicsRegistry::Lease lease) {
+  if (!config.sink_ref || !lease || lease->IsLost() ||
+      !lease->environment().GetSharedGLContext()) {
+    return nullptr;
+  }
+  auto renderer = std::unique_ptr<ClayHeadlessRendererAngle>(
+      new ClayHeadlessRendererAngle(engine, config, std::move(lease)));
+  return renderer->surface_accessor_ ? std::move(renderer) : nullptr;
+}
+
+SharedGLContext* ClayHeadlessRendererAngle::GetSharedGLContext() const {
+  return lease_ ? lease_->environment().GetSharedGLContext() : nullptr;
+}
+#endif  // ENABLE_SKITY
+
 GPUSurfaceGLDelegate::GLProcResolver
 ClayHeadlessRendererAngle::GetGLProcResolver() const {
   return [](const char* name) -> void* {
@@ -524,14 +704,36 @@ GLFBOInfo ClayHeadlessRendererAngle::GLContextFBO(
 }
 
 bool ClayHeadlessRendererAngle::MakeCurrent() {
+#ifdef ENABLE_SKITY
+  if (auto* shared = GetSharedGLContext()) {
+    bool bound = shared->MakeCurrent();
+    if (!bound && lease_->environment()
+                      .GetRasterTaskRunner()
+                      ->RunsTasksOnCurrentThread()) {
+      lease_->MarkLost();
+      eglReleaseThread();
+    }
+    return bound;
+  }
+#endif
   return surface_manager_->MakeCurrent();
 }
 
 bool ClayHeadlessRendererAngle::ClearCurrent() {
+#ifdef ENABLE_SKITY
+  if (auto* shared = GetSharedGLContext()) {
+    return shared->ClearCurrent();
+  }
+#endif
   return surface_manager_->ClearContext();
 }
 
 int64_t ClayHeadlessRendererAngle::FBO(const ClayFrameInfo& frame_info) {
+#ifdef ENABLE_SKITY
+  if (lease_ && lease_->IsLost()) {
+    return -1;
+  }
+#endif
   has_depth_stencil_attachment_ = false;
   const int64_t fbo_id = ClayHeadlessRendererSharedImageGL::FBO(frame_info);
   if (fbo_id < 0) {
@@ -606,6 +808,11 @@ int64_t ClayHeadlessRendererAngle::FBO(const ClayFrameInfo& frame_info) {
 }
 
 void ClayHeadlessRendererAngle::CleanupGPUResources() {
+#ifdef ENABLE_SKITY
+  if (lease_) {
+    MakeCurrent();
+  }
+#endif
   ClayHeadlessRendererSharedImageGL::CleanupGPUResources();
   ClearDepthStencilAttachments();
 }

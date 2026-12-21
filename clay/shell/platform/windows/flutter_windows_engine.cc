@@ -24,6 +24,7 @@
 #include "clay/fml/paths.h"
 #include "clay/fml/platform/win/wstring_conversion.h"
 #include "clay/shell/common/services/drag_drop_service.h"
+#include "clay/shell/common/shared_gl_context.h"
 #include "clay/shell/common/switches.h"
 #include "clay/shell/platform/common/path_utils.h"
 #include "clay/shell/platform/windows/cover_view_platform_plugin_win.h"
@@ -59,9 +60,11 @@ clay::Rect RoundOutDamageRect(const skity::Rect& damage_rect) {
 
 }  // namespace
 
-FlutterWindowsEngine::FlutterWindowsEngine(const FlutterProjectBundle& project)
+FlutterWindowsEngine::FlutterWindowsEngine(const FlutterProjectBundle& project,
+                                           egl::WindowGraphics graphics)
     : PlatformViewEmbedderDelegate(),
-      project_(std::make_unique<FlutterProjectBundle>(project)) {
+      project_(std::make_unique<FlutterProjectBundle>(project)),
+      graphics_(std::move(graphics)) {
   task_runner_ =
       std::make_unique<TaskRunner>(
           []() -> uint64_t {
@@ -78,7 +81,7 @@ FlutterWindowsEngine::FlutterWindowsEngine(const FlutterProjectBundle& project)
             }
           });
 
-  if (!project_->use_software_rendering()) {
+  if (!graphics_.lease && !project_->use_software_rendering()) {
     egl_manager_ = egl::Manager::Create();
   }
   window_proc_delegate_manager_ = std::make_unique<WindowProcDelegateManager>();
@@ -254,7 +257,7 @@ bool FlutterWindowsEngine::Run(std::string_view entrypoint) {
   if (egl_manager()) {
     engine_ = clay::EmbedderEngine::CreateEngine(
         settings, &custom_task_runners, (GPUSurfaceGLDelegate*)this,
-        platform_dispatch_table, this, this);
+        platform_dispatch_table, this, this, graphics_.lease);
   } else {
     engine_ = clay::EmbedderEngine::CreateEngine(
         settings, &custom_task_runners, (EmbedderSurfaceSoftwareDelegate*)this,
@@ -696,13 +699,25 @@ void FlutterWindowsEngine::PerformDragDrop(
 }
 
 std::unique_ptr<GLContextResult> FlutterWindowsEngine::GLContextMakeCurrent() {
-  if (!view_) {
+  if (!view_ || (graphics_.lease && (graphics_.lease->IsLost() ||
+                                     !graphics_.lease->environment()
+                                          .GetRasterTaskRunner()
+                                          ->RunsTasksOnCurrentThread()))) {
     return std::make_unique<GLContextDefaultResult>(false);
   }
-  return std::make_unique<GLContextDefaultResult>(view_->MakeCurrent());
+  bool ok = view_->MakeCurrent();
+  if (!ok && graphics_.lease) {
+    Microsoft::WRL::ComPtr<ID3D11Device> device;
+    if (!egl_manager()->GetDevice(&device) ||
+        FAILED(device->GetDeviceRemovedReason())) {
+      graphics_.lease->MarkLost();
+    }
+  }
+  return std::make_unique<GLContextDefaultResult>(ok);
 }
 
 bool FlutterWindowsEngine::GLContextClearCurrent() {
+  if (graphics_.lease) return GetSharedGLContext()->ClearCurrent();
   if (!egl_manager()) {
     return false;
   }

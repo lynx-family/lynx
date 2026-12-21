@@ -108,6 +108,7 @@ class UnrefQueue : public fml::RefCountedThreadSafe<UnrefQueue<T>> {
       objects_.swap(objects);
       drain_pending_ = false;
     }
+    auto binding = objects.empty() ? nullptr : BindForDrain(maintenance_);
     DoDrain(objects, context_);
 #endif  // ENABLE_SKITY
   }
@@ -134,7 +135,9 @@ class UnrefQueue : public fml::RefCountedThreadSafe<UnrefQueue<T>> {
 
   std::unique_ptr<GLContextResult> MakeCurrent() {
     FML_DCHECK(task_runner_->RunsTasksOnCurrentThread());
-    return make_current_callback_ ? make_current_callback_() : nullptr;
+    return maintenance_
+               ? maintenance_()
+               : (make_current_callback_ ? make_current_callback_() : nullptr);
   }
 #endif
 
@@ -150,6 +153,20 @@ class UnrefQueue : public fml::RefCountedThreadSafe<UnrefQueue<T>> {
   ContextPtr context_;
 #ifdef ENABLE_SKITY
   MakeCurrentCallback make_current_callback_;
+  // Owned by the group, independent of every output. Also keeps the native
+  // context and its task runner alive after the last view has gone away.
+  MakeCurrentCallback maintenance_;
+  static std::unique_ptr<GLContextResult> BindForDrain(
+      const MakeCurrentCallback& callback) {
+    if (!callback) {
+      return nullptr;
+    }
+    auto binding = callback();
+    if (!binding || !binding->GetResult()) {
+      FML_LOG(ERROR) << "Could not bind maintenance context during GPU drain.";
+    }
+    return binding;
+  }
 #endif
 #ifndef ENABLE_SKITY
   std::deque<GrBackendTexture> textures_;
@@ -178,10 +195,25 @@ class UnrefQueue : public fml::RefCountedThreadSafe<UnrefQueue<T>> {
 #else
     fml::TaskRunner::RunNowOrPostTask(
         task_runner_,
-        [context = context_, objects = std::move(objects_),
-         task_runner = task_runner_]() { DoDrain(objects, context); });
+        [context = std::move(context_), objects = std::move(objects_),
+         maintenance = std::move(maintenance_),
+         task_runner = task_runner_]() mutable {
+          auto binding = BindForDrain(maintenance);
+          DoDrain(objects, context);
+          context.reset();
+        });
 #endif  // ENABLE_SKITY
   }
+
+#ifdef ENABLE_SKITY
+  UnrefQueue(fml::RefPtr<fml::TaskRunner> runner, ContextPtr context,
+             MakeCurrentCallback maintenance)
+      : UnrefQueue(std::move(runner)) {
+    FML_DCHECK(context && maintenance);
+    context_ = std::move(context);
+    maintenance_ = std::move(maintenance);
+  }
+#endif
 
   void TriggerPendingDrainIfNeeded() {
     if (is_shared_) {

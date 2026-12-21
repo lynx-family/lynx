@@ -31,6 +31,9 @@ class PlatformOverlayWin final : public PlatformOverlay,
   void PrepareSurface(const OverlayData& data) override;
   std::unique_ptr<GLContextResult> GLContextMakeCurrent() override;
   bool GLContextClearCurrent() override;
+  SharedGLContext* GetSharedGLContext() const override {
+    return engine_->GetSharedGLContext();
+  }
   void GLContextSetDamageRegion(
       const std::optional<skity::Rect>& region) override;
   bool GLContextPresent(const GLPresentInfo& present_info) override;

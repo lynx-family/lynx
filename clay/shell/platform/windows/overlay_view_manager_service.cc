@@ -28,8 +28,13 @@ std::shared_ptr<OverlayViewController> OverlayViewManager::CreateView(
 }
 
 void OverlayViewManager::RemoveView(int64_t overlay_id) {
-  std::unique_lock write_lock(active_views_mutex_);
-  active_views_.erase(overlay_id);
+  // Destruction may dispatch work to Raster. It must not hold the lock
+  // used by Raster to look up a different overlay.
+  decltype(active_views_)::node_type removed;
+  {
+    std::unique_lock write_lock(active_views_mutex_);
+    removed = active_views_.extract(overlay_id);
+  }
 }
 
 std::shared_ptr<OverlayViewController> OverlayViewManager::GetView(

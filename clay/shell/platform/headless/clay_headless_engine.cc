@@ -21,6 +21,10 @@
 #include "clay/shell/common/switches.h"
 #include "clay/shell/platform/embedder/embedder_engine.h"
 #include "clay/shell/platform/headless/clay_headless_renderer.h"
+#if defined(OS_WIN) && defined(ENABLE_SKITY) && defined(SHELL_ENABLE_GL) && \
+    !defined(CLAY_FORCE_D3D9)
+#include "clay/shell/platform/headless/gl/clay_headless_renderer_angle.h"
+#endif
 
 namespace clay {
 
@@ -29,18 +33,29 @@ ClayHeadlessEngine::ClayHeadlessEngine(
     const ClayHeadlessRendererConfig* renderer_config,
     const ClayTaskRunnerDescription* platform_task_runner_description,
     void* user_data, VsyncRequestCallback custom_vsync_request,
-    bool enable_sync_compositor)
+    bool enable_sync_compositor, bool share_graphics)
     : enable_sync_compositor_(enable_sync_compositor) {
   RunEngine(icu_data_path, renderer_config, platform_task_runner_description,
-            user_data, std::move(custom_vsync_request));
+            user_data, std::move(custom_vsync_request), share_graphics);
 }
 
 ClayHeadlessEngine::~ClayHeadlessEngine() {
-  // Engine will reset rasterizer synchronously during `Shutdown`,
-  // so there is no need to wait a latch here.
-  fml::TaskRunner::RunNowOrPostTask(GetTaskRunners().GetRasterTaskRunner(),
-                                    [&] { renderer_->CleanupGPUResources(); });
-
+  if (!engine_) {
+    return;
+  }
+  auto raster = GetTaskRunners().GetRasterTaskRunner();
+  auto cleanup = [renderer = renderer_.get()] {
+    renderer->CleanupGPUResources();
+  };
+  if (engine_->IsValid()) {
+    // NotifyDestroyed waits for the rasterizer, following cleanup in FIFO
+    // order.
+    fml::TaskRunner::RunNowOrPostTask(raster, std::move(cleanup));
+  } else {
+    // LaunchShell failed: there is no rasterizer teardown to wait on. A
+    // borrowed Raster can continue running after this renderer is destroyed.
+    raster->PostSyncTask(std::move(cleanup));
+  }
   StopEngine();
 }
 
@@ -52,6 +67,15 @@ bool ClayHeadlessEngine::IsReadyForFrame() const {
   return IsValid() && service_manager_ != nullptr;
 }
 
+bool ClayHeadlessEngine::SupportsSharedAcceleratedGraphics() {
+#if defined(OS_WIN) && defined(ENABLE_SKITY) && defined(SHELL_ENABLE_GL) && \
+    !defined(CLAY_FORCE_D3D9)
+  return true;
+#else
+  return false;
+#endif
+}
+
 ClayHeadlessRenderer* ClayHeadlessEngine::Renderer() const {
   return renderer_->GetEngineRenderer();
 }
@@ -60,7 +84,11 @@ bool ClayHeadlessEngine::RunEngine(
     const char* icu_data_path,
     const ClayHeadlessRendererConfig* renderer_config,
     const ClayTaskRunnerDescription* platform_task_runner_description,
-    void* user_data, VsyncRequestCallback custom_vsync_request) {
+    void* user_data, VsyncRequestCallback custom_vsync_request,
+    bool share_graphics) {
+  if (!renderer_config) {
+    return false;
+  }
   user_data_ = user_data;
   // FlutterProjectArgs is expecting a full argv, so when processing it for
   // flags the first item is treated as the executable and ignored. Add a dummy
@@ -179,16 +207,38 @@ bool ClayHeadlessEngine::RunEngine(
     };
   }
 
-  renderer_ = ClayHeadlessRenderer::Create(this, *renderer_config);
+  std::shared_ptr<const GraphicsEnvironmentLease> graphics_lease;
+  if (share_graphics) {
+    if (!SupportsSharedAcceleratedGraphics() ||
+        renderer_config->type != kClayRendererTypeOpenGL ||
+        enable_sync_compositor_) {
+      graphics_status_ = HeadlessGraphicsStatus::kUnsupportedBackend;
+      return false;
+    }
+#if defined(OS_WIN) && defined(ENABLE_SKITY) && defined(SHELL_ENABLE_GL) && \
+    !defined(CLAY_FORCE_D3D9)
+    auto acquired = ClayHeadlessRendererAngle::AcquireGraphicsAndWait(
+        std::chrono::seconds(10));
+    if (!acquired.second) {
+      graphics_status_ = acquired.first;
+      return false;
+    }
+    graphics_lease = std::move(acquired.second);
+    renderer_ = ClayHeadlessRendererAngle::CreateShared(
+        this, renderer_config->hardware, graphics_lease);
+#endif
+  } else {
+    renderer_ = ClayHeadlessRenderer::Create(this, *renderer_config);
+  }
   if (!renderer_) {
     return false;
   }
 #ifdef SHELL_ENABLE_GL
   auto* gl_renderer_delegate = renderer_->GetGLRendererDelegate();
   if (gl_renderer_delegate) {
-    engine_ = EmbedderEngine::CreateEngine(settings, &custom_task_runners,
-                                           gl_renderer_delegate,
-                                           platform_dispatch_table, this, this);
+    engine_ = EmbedderEngine::CreateEngine(
+        settings, &custom_task_runners, gl_renderer_delegate,
+        platform_dispatch_table, this, this, graphics_lease);
   }
 #endif
 #ifdef SHELL_ENABLE_METAL
@@ -213,6 +263,13 @@ bool ClayHeadlessEngine::RunEngine(
   if (engine_ != nullptr) {
     FML_LOG(INFO) << "HeadlessEngineRun Success!";
   } else {
+#if defined(OS_WIN) && defined(ENABLE_SKITY) && defined(SHELL_ENABLE_GL) && \
+    !defined(CLAY_FORCE_D3D9)
+    if (graphics_lease) {
+      graphics_lease->environment().GetRasterTaskRunner()->PostSyncTask(
+          [&] { renderer_->CleanupGPUResources(); });
+    }
+#endif
     FML_LOG(ERROR) << "HeadlessEngineRun Failure!";
     return false;
   }
@@ -241,6 +298,7 @@ bool ClayHeadlessEngine::RunEngine(
     return false;
   }
 
+  graphics_status_ = HeadlessGraphicsStatus::kSuccess;
   return true;
 }
 

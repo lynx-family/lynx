@@ -73,6 +73,7 @@ source_set("common") {
     "services/ui_frame_service.cc",
     "services/ui_frame_service.h",
     "services/vsync_waiter_service.h",
+    "shared_gl_context.h",
     "shared_image_surface.cc",
     "shared_image_surface.h",
     "shell.cc",
@@ -160,6 +161,15 @@ source_set("common") {
     "../../shell/profiling",
     "../../ui",
   ]
+
+  if (is_win || is_mac) {
+    sources += [
+      "raster_graphics_environment.cc",
+      "raster_graphics_environment.h",
+      "shared_graphics_registry.cc",
+      "shared_graphics_registry.h",
+    ]
+  }
 
   # Error reporting to the host is currently only required on Linux.
   if (is_linux) {

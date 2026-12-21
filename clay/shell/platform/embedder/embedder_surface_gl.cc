@@ -10,6 +10,7 @@
 #include <memory>
 #include <utility>
 
+#include "clay/shell/common/shared_gl_context.h"
 #include "clay/shell/platform/embedder/shell_platform_embedder_rendering_backend.h"
 
 namespace clay {
@@ -88,6 +89,9 @@ std::unique_ptr<Surface> EmbedderSurfaceGL::CreateGPUSurface(
 
 // |OutputSurface|
 clay::GrContextPtr EmbedderSurfaceGL::GetMainGrContext() {
+  if (auto* shared = GetSharedGLContext()) {
+    return shared->GetQueue()->GetContext();
+  }
   if (!main_context_) {
 #ifndef ENABLE_SKITY
     main_context_ = GPUSurfaceGLSkia::MakeGLContext(this);
@@ -96,6 +100,10 @@ clay::GrContextPtr EmbedderSurfaceGL::GetMainGrContext() {
 #endif  // ENABLE_SKITY
   }
   return main_context_;
+}
+
+SharedGLContext* EmbedderSurfaceGL::GetSharedGLContext() const {
+  return delegate_->GetSharedGLContext();
 }
 
 std::unique_ptr<GLContextResult> EmbedderSurfaceGL::MakeCurrent() {

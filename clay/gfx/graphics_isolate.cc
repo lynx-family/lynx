@@ -15,31 +15,21 @@ GraphicsIsolate& GraphicsIsolate::Instance() {
 
 fml::RefPtr<GPUUnrefQueue> GraphicsIsolate::GetOrCreateUnrefQueue(
     fml::RefPtr<fml::TaskRunner> task_runner) {
+#if OS_WIN || OS_MAC
+  // Desktop surfaces own distinct contexts unless a backend explicitly
+  // supplies a shared one. A common execution thread is not a context ID.
+  return fml::MakeRefCounted<GPUUnrefQueue>(task_runner, false);
+#else
   auto gpu_queue_id = task_runner->GetTaskQueueId();
   auto iter = unref_queue_map_.find(gpu_queue_id);
   if (iter != unref_queue_map_.end()) {
     return iter->second;
   }
-  // On Windows or Mac, each page is represented by a separate window, with
-  // each window running its own raster thread. Each raster thread, in turn
-  // is bound to a dedicated GPU queue, so the GPUUnRefQueue is not shared.
-#if OS_WIN || OS_MAC
-  auto unref_queue = fml::MakeRefCounted<GPUUnrefQueue>(task_runner, false);
-#else
   auto unref_queue = fml::MakeRefCounted<GPUUnrefQueue>(task_runner);
-#endif
 
   unref_queue_map_.emplace(gpu_queue_id, unref_queue);
   return unref_queue;
-}
-
-void GraphicsIsolate::RemoveUnrefQueue(
-    fml::RefPtr<fml::TaskRunner> task_runner) {
-  auto gpu_queue_id = task_runner->GetTaskQueueId();
-  auto iter = unref_queue_map_.find(gpu_queue_id);
-  if (iter != unref_queue_map_.end()) {
-    unref_queue_map_.erase(iter);
-  }
+#endif
 }
 
 std::shared_ptr<ImageDecoder> GraphicsIsolate::GetImageDecoder() {

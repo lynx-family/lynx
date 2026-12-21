@@ -84,32 +84,6 @@ CreateEmbedderTaskRunner(const ClayTaskRunnerDescription* description) {
                     SAFE_ACCESS(description, identifier, 0u))};
 }
 
-std::unique_ptr<EmbedderThreadHost>
-EmbedderThreadHost::CreateEmbedderOrEngineManagedThreadHost(
-    const ClayCustomTaskRunners* custom_task_runners,
-    const clay::ThreadConfigSetter& config_setter) {
-  {
-    auto host =
-        CreateEmbedderManagedThreadHost(custom_task_runners, config_setter);
-    if (host && host->IsValid()) {
-      return host;
-    }
-  }
-
-  // Only attempt to create the engine managed host if the embedder did not
-  // specify a custom configuration. Don't fallback to the engine managed
-  // configuration if the embedder attempted to specify a configuration but
-  // messed up with an incorrect configuration.
-  if (custom_task_runners == nullptr) {
-    auto host = CreateEngineManagedThreadHost(config_setter);
-    if (host && host->IsValid()) {
-      return host;
-    }
-  }
-
-  return nullptr;
-}
-
 static fml::RefPtr<fml::TaskRunner> GetCurrentThreadTaskRunner() {
   fml::MessageLoop::EnsureInitializedForCurrentThread();
   return fml::MessageLoop::GetCurrent().GetTaskRunner();
@@ -127,10 +101,21 @@ fml::Thread::ThreadConfig MakeThreadConfig(
 
 // static
 std::unique_ptr<EmbedderThreadHost>
-EmbedderThreadHost::CreateEmbedderManagedThreadHost(
+EmbedderThreadHost::CreateEmbedderOrEngineManagedThreadHost(
     const ClayCustomTaskRunners* custom_task_runners,
-    const clay::ThreadConfigSetter& config_setter) {
-  if (custom_task_runners == nullptr) {
+    const clay::ThreadConfigSetter& config_setter,
+    fml::RefPtr<fml::TaskRunner> borrowed_raster) {
+  const auto* platform =
+      custom_task_runners
+          ? SAFE_ACCESS(custom_task_runners, platform_task_runner, nullptr)
+          : nullptr;
+  const auto* render =
+      custom_task_runners
+          ? SAFE_ACCESS(custom_task_runners, render_task_runner, nullptr)
+          : nullptr;
+  if (render && borrowed_raster) {
+    FML_LOG(ERROR) << "Cannot combine a group raster runner with a custom "
+                      "render task runner.";
     return nullptr;
   }
 
@@ -139,10 +124,8 @@ EmbedderThreadHost::CreateEmbedderManagedThreadHost(
   thread_host_config.SetIOConfig(MakeThreadConfig(
       ThreadHost::Type::IO, fml::Thread::ThreadPriority::BACKGROUND));
 
-  auto platform_task_runner_pair = CreateEmbedderTaskRunner(
-      SAFE_ACCESS(custom_task_runners, platform_task_runner, nullptr));
-  auto render_task_runner_pair = CreateEmbedderTaskRunner(
-      SAFE_ACCESS(custom_task_runners, render_task_runner, nullptr));
+  auto platform_task_runner_pair = CreateEmbedderTaskRunner(platform);
+  auto render_task_runner_pair = CreateEmbedderTaskRunner(render);
 
   if (!platform_task_runner_pair.first || !render_task_runner_pair.first) {
     // User error while supplying a custom task runner. Return an invalid thread
@@ -153,7 +136,7 @@ EmbedderThreadHost::CreateEmbedderManagedThreadHost(
 
   // If the embedder has not supplied a raster task runner, one needs to be
   // created.
-  if (!render_task_runner_pair.second) {
+  if (!render_task_runner_pair.second && !borrowed_raster) {
     thread_host_config.SetRasterConfig(MakeThreadConfig(
         ThreadHost::Type::RASTER, fml::Thread::ThreadPriority::HIGH));
   }
@@ -182,10 +165,13 @@ EmbedderThreadHost::CreateEmbedderManagedThreadHost(
 
   // If the embedder has supplied a raster task runner, use that. If not, use
   // the one from our thread host.
-  auto render_task_runner = render_task_runner_pair.second
-                                ? static_cast<fml::RefPtr<fml::TaskRunner>>(
-                                      render_task_runner_pair.second)
-                                : thread_host.raster_thread->GetTaskRunner();
+  fml::RefPtr<fml::TaskRunner> render_task_runner =
+      render_task_runner_pair.second;
+  if (!render_task_runner) {
+    render_task_runner = borrowed_raster
+                             ? std::move(borrowed_raster)
+                             : thread_host.raster_thread->GetTaskRunner();
+  }
 
   clay::TaskRunners task_runners(
       kThreadNamePrefix,
@@ -201,48 +187,6 @@ EmbedderThreadHost::CreateEmbedderManagedThreadHost(
   auto embedder_host = std::make_unique<EmbedderThreadHost>(
       std::move(thread_host), std::move(task_runners),
       platform_task_runner_pair.second, render_task_runner_pair.second);
-
-  if (embedder_host->IsValid()) {
-    return embedder_host;
-  }
-
-  return nullptr;
-}
-
-// static
-std::unique_ptr<EmbedderThreadHost>
-EmbedderThreadHost::CreateEngineManagedThreadHost(
-    const clay::ThreadConfigSetter& config_setter) {
-  // Crate a thraed host config, and specified the thread name and priority.
-  auto thread_host_config = ThreadHost::ThreadHostConfig(config_setter);
-  thread_host_config.SetRasterConfig(MakeThreadConfig(
-      clay::ThreadHost::RASTER, fml::Thread::ThreadPriority::HIGH));
-  thread_host_config.SetIOConfig(MakeThreadConfig(
-      clay::ThreadHost::IO, fml::Thread::ThreadPriority::BACKGROUND));
-
-  // Create a thread host with the current thread as the platform thread and all
-  // other threads managed.
-  ThreadHost thread_host(thread_host_config);
-
-  // For embedder platforms that don't have native message loop interop, this
-  // will reference a task runner that points to a null message loop
-  // implementation.
-  auto platform_task_runner = GetCurrentThreadTaskRunner();
-  auto ui_task_runner = platform_task_runner;
-
-  clay::TaskRunners task_runners(
-      kThreadNamePrefix,
-      platform_task_runner,                        // platform
-      thread_host.raster_thread->GetTaskRunner(),  // raster
-      ui_task_runner,                              // ui
-      thread_host.io_thread->GetTaskRunner());     // io
-
-  if (!task_runners.IsValid()) {
-    return nullptr;
-  }
-
-  auto embedder_host = std::make_unique<EmbedderThreadHost>(
-      std::move(thread_host), std::move(task_runners), nullptr, nullptr);
 
   if (embedder_host->IsValid()) {
     return embedder_host;

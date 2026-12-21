@@ -13,18 +13,23 @@
 #include <d3d11.h>
 #include <wrl/client.h>
 
+#include <chrono>
 #include <cstdint>
 #include <memory>
+#include <utility>
 
 #include "base/include/fml/macros.h"
 #include "clay/fml/native_library.h"
+#include "clay/shell/common/shared_graphics_registry.h"
 #include "clay/shell/platform/headless/gl/clay_headless_renderer_gl.h"
+#include "clay/shell/platform/headless/headless_graphics_status.h"
 
 namespace clay {
 
 class HeadlessAngleSurfaceManager {
  public:
-  static std::unique_ptr<HeadlessAngleSurfaceManager> Create();
+  static std::unique_ptr<HeadlessAngleSurfaceManager> Create(
+      bool require_owned_hardware = false);
 
   ~HeadlessAngleSurfaceManager();
 
@@ -40,7 +45,10 @@ class HeadlessAngleSurfaceManager {
  private:
   // Creates a new surface manager retaining reference to the passed-in target
   // for the lifetime of the manager.
-  HeadlessAngleSurfaceManager();
+  explicit HeadlessAngleSurfaceManager(bool require_owned_hardware);
+  Microsoft::WRL::ComPtr<ID3D11Device> QueryDisplayDevice() const;
+  bool VerifyOwnedHardware() const;
+  const bool require_owned_hardware_;
 
   bool TryInitializeD3D11Device();
   bool EnsureInitialized();
@@ -78,6 +86,15 @@ class ClayHeadlessRendererAngle final
                                      const ClayHardwareRendererConfig& config);
   ~ClayHeadlessRendererAngle() override;
 
+#ifdef ENABLE_SKITY
+  static std::pair<HeadlessGraphicsStatus, SharedGraphicsRegistry::Lease>
+  AcquireGraphicsAndWait(std::chrono::milliseconds timeout);
+  static std::unique_ptr<ClayHeadlessRendererAngle> CreateShared(
+      ClayHeadlessEngine* engine, const ClayHardwareRendererConfig& config,
+      SharedGraphicsRegistry::Lease lease);
+  SharedGLContext* GetSharedGLContext() const override;
+#endif
+
   // |GPUSurfaceGLDelegate|
   GLProcResolver GetGLProcResolver() const override;
 
@@ -94,6 +111,12 @@ class ClayHeadlessRendererAngle final
  private:
   void ClearDepthStencilAttachments();
 
+#ifdef ENABLE_SKITY
+  ClayHeadlessRendererAngle(ClayHeadlessEngine* engine,
+                            const ClayHardwareRendererConfig& config,
+                            SharedGraphicsRegistry::Lease lease);
+  SharedGraphicsRegistry::Lease lease_;
+#endif
   std::unique_ptr<HeadlessAngleSurfaceManager> surface_manager_;
   // Rendering is serialized on one GL context. Reattach this scratch buffer
   // for each acquired FBO, whose name may be recycled by the shared image sink.
