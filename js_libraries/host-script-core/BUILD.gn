@@ -13,6 +13,7 @@ action("generate_hsr_core_js") {
   sources = [
     "../lynx-core/package.json",
     "scripts/build.mjs",
+    "src/debug-ledger.ts",
     "src/entry.ts",
     "src/framework.ts",
     "src/interceptor-rules.ts",

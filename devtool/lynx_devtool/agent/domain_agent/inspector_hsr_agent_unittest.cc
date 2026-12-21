@@ -312,6 +312,35 @@ TEST_F(InspectorHSRAgentTest, SelectsEvaluateThreadAndDefaultsToBTS) {
   EXPECT_EQ(facade_.calls, calls);
 }
 
+TEST_F(InspectorHSRAgentTest, ParsesEvaluateDebugFlagAndRejectsNonBoolean) {
+  facade_.handler = [](auto callback) {
+    callback(Parse(R"({"valueType":"undefined"})"), "");
+  };
+  EXPECT_TRUE(Dispatch("HSR.evaluate", Parse(R"({"expression":"1"})"))
+                  .isMember("result"));
+  EXPECT_FALSE(facade_.last_request.debug);
+
+  EXPECT_TRUE(
+      Dispatch("HSR.evaluate", Parse(R"({"expression":"1","debug":true})"))
+          .isMember("result"));
+  EXPECT_TRUE(facade_.last_request.debug);
+
+  EXPECT_TRUE(
+      Dispatch("HSR.evaluate", Parse(R"({"expression":"1","debug":false})"))
+          .isMember("result"));
+  EXPECT_FALSE(facade_.last_request.debug);
+
+  const auto calls = facade_.calls;
+  for (const auto* invalid : {R"({"expression":"1","debug":1})",
+                              R"({"expression":"1","debug":"true"})",
+                              R"({"expression":"1","debug":null})",
+                              R"({"expression":"1","debug":{}})"}) {
+    ExpectError(Dispatch("HSR.evaluate", Parse(invalid)),
+                CDPErrorCode::InvalidParams);
+  }
+  EXPECT_EQ(facade_.calls, calls);
+}
+
 TEST_F(InspectorHSRAgentTest, RejectsInvalidLoadSourcesBeforeCallingRuntime) {
   for (
       const auto* params :

@@ -91,10 +91,11 @@ void LoadHostScriptRuntime(std::string source, std::string url,
 
 void EvaluateHostScriptRuntime(ProcessRuntime::Domain domain,
                                std::string source, std::string url,
-                               ProcessRuntime::Completion completion) {
+                               ProcessRuntime::Completion completion,
+                               bool debug) {
   if (!CheckUIInitialized(completion)) return;
-  ProcessRuntime::GetInstance().Evaluate(domain, std::move(source),
-                                         std::move(url), std::move(completion));
+  ProcessRuntime::GetInstance().Evaluate(
+      domain, std::move(source), std::move(url), std::move(completion), debug);
 }
 
 void PrepareStandaloneHostScriptRuntime(bool had_view) {

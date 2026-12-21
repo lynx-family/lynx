@@ -487,6 +487,33 @@ void HostScriptBridge::DetachTool(uint64_t tool_id) {
   }
 }
 
+void HostScriptBridge::NotifyScriptBegin(const std::string& op,
+                                         uint64_t tool_id,
+                                         uint64_t prev_tool_id,
+                                         const std::string& url,
+                                         const std::string& source) {
+  if (!IsActive()) return;
+  EmitEvent("script.begin", [&](Napi::Env env, Napi::Object& p) {
+    p.Set("op", Napi::String::New(env, op));
+    p.Set("toolId", Napi::Number::New(env, static_cast<double>(tool_id)));
+    p.Set("prevToolId",
+          Napi::Number::New(env, static_cast<double>(prev_tool_id)));
+    p.Set("url", Napi::String::New(env, url));
+    p.Set("source", Napi::String::New(env, source.data(), source.size()));
+  });
+}
+
+void HostScriptBridge::NotifyScriptEnd(uint64_t tool_id, bool committed,
+                                       bool success, const std::string& error) {
+  if (!IsActive()) return;
+  EmitEvent("script.end", [&](Napi::Env env, Napi::Object& p) {
+    p.Set("toolId", Napi::Number::New(env, static_cast<double>(tool_id)));
+    p.Set("committed", Napi::Boolean::New(env, committed));
+    p.Set("status", Napi::String::New(env, success ? "ok" : "failed"));
+    if (!error.empty()) p.Set("error", Napi::String::New(env, error));
+  });
+}
+
 void HostScriptBridge::SetKindActive(Kind kind, bool active) {
   const auto index = static_cast<size_t>(kind);
   if (index >= active_kinds_.size() || active_kinds_[index] == active) return;

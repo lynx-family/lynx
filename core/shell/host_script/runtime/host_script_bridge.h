@@ -76,6 +76,13 @@ class HostScriptBridge final
   void CommitTool(uint64_t tool_id);
   void DetachTool(uint64_t tool_id);
 
+  // Thin lifecycle notifications into the Framework Realm debug ledger.
+  void NotifyScriptBegin(const std::string& op, uint64_t tool_id,
+                         uint64_t prev_tool_id, const std::string& url,
+                         const std::string& source);
+  void NotifyScriptEnd(uint64_t tool_id, bool committed, bool success,
+                       const std::string& error);
+
   // Interceptor overrides.
   void Uninstall() override { Detach(); }
   bool HasHandlers(InterceptKind kind) const override;

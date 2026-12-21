@@ -2218,6 +2218,47 @@ TEST_F(HostScriptInterceptorEnvTest, PlatformChannelQueryDispatchAndEvent) {
   registry.SetUIRunner(nullptr);
 }
 
+TEST_F(HostScriptInterceptorTest, DebugScriptsFifoEvictionAndPreviewCompact) {
+  Install(Interceptor::Domain::kBTS);
+  const std::string long_source =
+      "const  payload =\n  '" + std::string(240, 'x') + "';";
+  for (int i = 1; i <= 1005; ++i) {
+    const std::string src = (i == 1005)
+                                ? long_source
+                                : ("globalThis.n = " + std::to_string(i) + ";");
+    provider_->NotifyScriptBegin("evaluate", 1, 1, "eval.js", src);
+    provider_->NotifyScriptEnd(1, true, true, "");
+  }
+
+  const std::string expr = std::string(R"(JSON.stringify((() => {
+    const list = hsrFramework.debug.scripts({ limit: 2 });
+    const evicted = hsrFramework.debug.scriptSource(1);
+    const oldest = hsrFramework.debug.scriptSource(6);
+    const latest = hsrFramework.debug.scriptSource(1005);
+    return {
+      total: list.total,
+      dropped: list.dropped,
+      tailIds: list.items.map(x => x.entryId),
+      previewLen: list.items[1].sourcePreview.length,
+      previewEndsDots: list.items[1].sourcePreview.endsWith('...'),
+      sourceLen: list.items[1].sourceLength,
+      evictedFound: evicted.found,
+      oldestFound: oldest.found,
+      oldestSource: oldest.source,
+      latestExact: latest.source === )") +
+                           "\"const  payload =\\n  '" + std::string(240, 'x') +
+                           "';\"" + R"(
+    };
+  })()))";
+  auto summary = EvalString(expr.c_str());
+  EXPECT_EQ(summary,
+            "{\"total\":1000,\"dropped\":5,\"tailIds\":[1004,1005],"
+            "\"previewLen\":203,"
+            "\"previewEndsDots\":true,\"sourceLen\":262,\"evictedFound\":false,"
+            "\"oldestFound\":true,\"oldestSource\":\"globalThis.n = 6;\","
+            "\"latestExact\":true}");
+}
+
 }  // namespace
 }  // namespace shell
 }  // namespace lynx

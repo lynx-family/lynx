@@ -2,6 +2,7 @@
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
+import { createDebugLedger } from './debug-ledger.js';
 import {
   accepts,
   createInterceptorValidator,
@@ -226,6 +227,11 @@ export function bootstrapFramework(
   if (config.enableViews) {
     refreshLiveViewsFromRegistry(false);
   }
+
+  const ledger = createDebugLedger(
+    { domain, getActiveToolId: () => activeToolId },
+    intrinsics
+  );
 
   const projectView = (
     rec: HsrFrameworkViewRecord,
@@ -902,6 +908,14 @@ export function bootstrapFramework(
       const toolId = typeof payload.toolId === 'number' ? payload.toolId : 0;
       deactivateTool(toolId);
       tools.delete(toolId);
+      return;
+    }
+    if (type === BridgeEvent.ScriptBegin) {
+      ledger.beginScript(payload);
+      return;
+    }
+    if (type === BridgeEvent.ScriptEnd) {
+      ledger.endScript(payload);
       return;
     }
     if (type === BridgeEvent.ViewCreated) {
@@ -1590,6 +1604,13 @@ export function bootstrapFramework(
       };
       return counts;
     }
+    if (method === FrameworkMethod.FrameworkDebugInspect) {
+      return ledger.inspect(
+        typeof payload.kind === 'string' ? payload.kind : 'scripts',
+        intrinsics.isPlainObject(payload.options) ? payload.options : {},
+        payload.entryId
+      );
+    }
 
     return errReply(
       ErrorCode.InvalidArgument,
@@ -1615,6 +1636,7 @@ export function bootstrapFramework(
       liveViews.clear();
       destroyedViews.length = 0;
       destroyedById.clear();
+      ledger.clear();
     },
   };
 }

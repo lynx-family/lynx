@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <string>
 
 #include "core/runtime/js/js_executor.h"
 #include "core/shell/host_script/runtime/host_script_bridge.h"
@@ -39,6 +40,11 @@ class HostScriptFramework {
   bool AttachTool(uint64_t tool_id, Napi::Env tool_env);
   void CommitTool(uint64_t tool_id);
   void DetachTool(uint64_t tool_id);
+  void NotifyScriptBegin(const std::string& op, uint64_t tool_id,
+                         uint64_t prev_tool_id, const std::string& url,
+                         const std::string& source);
+  void NotifyScriptEnd(uint64_t tool_id, bool committed, bool success,
+                       const std::string& error);
   HostScriptBridge* Bridge() const { return bridge_.get(); }
   uintptr_t ContextId() const;
 

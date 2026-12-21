@@ -78,6 +78,13 @@ bool ParseHSREvaluate(const Json::Value& params, HSRScriptRequest& request,
                           HSRScriptRequest::SourceType::kInline,
                           params["expression"].asString()};
   if (!ParseThread(params, parsed, error)) return false;
+  if (params.isMember("debug")) {
+    if (!params["debug"].isBool()) {
+      error = "Expected boolean debug";
+      return false;
+    }
+    parsed.debug = params["debug"].asBool();
+  }
   request = std::move(parsed);
   return true;
 }

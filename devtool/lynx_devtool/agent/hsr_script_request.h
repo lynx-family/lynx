@@ -26,6 +26,8 @@ struct HSRScriptRequest {
   std::string source;
   // Loading and evaluation select a process runtime, independently of any View.
   Thread thread = Thread::kBTS;
+  // Optional HSR.evaluate flag to omit diagnostic queries from script history.
+  bool debug = false;
 };
 
 bool ParseHSRLoadScript(const Json::Value& params, HSRScriptRequest& request,
