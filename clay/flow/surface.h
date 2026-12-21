@@ -44,6 +44,12 @@ class Surface {
 
   virtual bool EnableRasterCache() const;
 
+  // Only a transient release fence requires another raster tick.
+  bool HasPendingReleaseFence() const { return pending_release_fence_; }
+
+ protected:
+  bool pending_release_fence_ = false;
+
  private:
   BASE_DISALLOW_COPY_AND_ASSIGN(Surface);
 };
