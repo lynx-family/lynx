@@ -33,6 +33,35 @@ float TryGetFloatFromMap(const std::string& key, const clay::Value::Map& map,
   }
 }
 
+float ResolveMarginValue(const clay::Value& value, const PageView* page_view) {
+  // Margins may be plain numbers or CSS length strings such as "-200px" and
+  // "-200rpx". A numeric value is still used as raw pixels to keep the
+  // previous behavior; strings carry a unit and must be resolved through the
+  // length parser, otherwise the unit suffix makes them parse as 0.
+  if (!value.IsString()) {
+    return static_cast<float>(utils::GetDouble(value));
+  }
+  utils::Length length;
+  if (!utils::TryGetLength(value, length)) {
+    FML_LOG(ERROR) << "IntersectionObserver invalid margin: "
+                   << utils::GetCString(value);
+    return 0.f;
+  }
+  if (!page_view) {
+    return 0.f;
+  }
+  return utils::ToPxWithDisplayMetrics(length, page_view);
+}
+
+float TryGetMarginFromMap(const std::string& key, const clay::Value::Map& map,
+                          const PageView* page_view) {
+  const auto& iter = map.find(key);
+  if (iter == map.end()) {
+    return 0.f;
+  }
+  return ResolveMarginValue(iter->second, page_view);
+}
+
 clay::Value::Map IntersectionRectToMap(const FloatRect& rect) {
   clay::Value::Map map;
   map.emplace("left", clay::Value(rect.x()));
@@ -238,10 +267,11 @@ IntersectionObserver::IntersectionObserver(IntersectionObserverManager* manager,
     }
   }
 
-  margin_left_ = TryGetFloatFromMap("marginLeft", map, 0.f);
-  margin_right_ = TryGetFloatFromMap("marginRight", map, 0.f);
-  margin_top_ = TryGetFloatFromMap("marginTop", map, 0.f);
-  margin_bottom_ = TryGetFloatFromMap("marginBottom", map, 0.f);
+  const PageView* page_view = manager->page_view();
+  margin_left_ = TryGetMarginFromMap("marginLeft", map, page_view);
+  margin_right_ = TryGetMarginFromMap("marginRight", map, page_view);
+  margin_top_ = TryGetMarginFromMap("marginTop", map, page_view);
+  margin_bottom_ = TryGetMarginFromMap("marginBottom", map, page_view);
   initial_ratio_ = TryGetFloatFromMap("initialRatio", map, 0.f);
 
   if (map.find("thresholds") != map.end()) {

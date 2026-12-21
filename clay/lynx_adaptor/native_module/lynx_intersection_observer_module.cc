@@ -4,6 +4,7 @@
 
 #include "clay/lynx_adaptor/native_module/lynx_intersection_observer_module.h"
 
+#include <cmath>
 #include <memory>
 #include <string>
 #include <utility>
@@ -15,6 +16,27 @@
 #include "clay/ui/component/view_context.h"
 
 namespace lynx {
+
+namespace {
+
+// JS numbers arrive as doubles, and pub::Value::Int32() only returns a value
+// when the underlying type really is int32 — for any JS number it silently
+// returns 0. Reading observer/callback ids this way collapses every observer
+// (and every observed target) onto id 0, which makes all callbacks run against
+// the first observed card. Always read the numeric value instead.
+int ToId(const std::unique_ptr<lynx::pub::Value>& value,
+         int default_value = 0) {
+  if (!value) {
+    return default_value;
+  }
+  const double number = value->Number();
+  if (!std::isfinite(number)) {
+    return default_value;
+  }
+  return static_cast<int>(std::lround(number));
+}
+
+}  // namespace
 
 LynxIntersectionObserverModule::LynxIntersectionObserverModule(
     uint32_t view_context_id, fml::RefPtr<fml::TaskRunner> task_runner)
@@ -63,7 +85,7 @@ LynxIntersectionObserverModule::CreateIntersectionObserver(
                        << (args_array->Length() - 1) << ", expected: " << 2;
         return;
       }
-      int id = args_array->GetValueAtIndex(0)->Int32();
+      int id = ToId(args_array->GetValueAtIndex(0));
       std::string component_id = args_array->GetValueAtIndex(1)->str();
       auto options = args_array->GetValueAtIndex(2);
       clay::Value clay_option_value = ValueConverter::CreateClayValue(*options);
@@ -97,7 +119,7 @@ std::unique_ptr<lynx::pub::Value> LynxIntersectionObserverModule::RelativeTo(
                        << (args_array->Length() - 1) << ", expected: " << 2;
         return;
       }
-      int id = args_array->GetValueAtIndex(0)->Int32();
+      int id = ToId(args_array->GetValueAtIndex(0));
       std::string relativeToIdSelector = args_array->GetValueAtIndex(1)->str();
       clay::Value::Map& option = strong_this->observer_configs_[id];
       option["relativeToIdSelector"] = clay::Value(relativeToIdSelector);
@@ -145,10 +167,10 @@ std::unique_ptr<lynx::pub::Value> LynxIntersectionObserverModule::Observe(
                            << ", expected: " << 2;
             return;
           }
-          int id = args_array_->GetValueAtIndex(0)->Int32();
+          int id = ToId(args_array_->GetValueAtIndex(0));
           std::string target_id_selector =
               args_array_->GetValueAtIndex(1)->str().substr(1);
-          int callback_id = args_array_->GetValueAtIndex(2)->Int32();
+          int callback_id = ToId(args_array_->GetValueAtIndex(2));
           clay::BaseView* target = view_context->FindViewByIdSelector(
               target_id_selector, view_context->GetPageView());
           if (target == nullptr) {
@@ -203,7 +225,7 @@ std::unique_ptr<lynx::pub::Value> LynxIntersectionObserverModule::Disconnect(
                        << (args_array->Length() - 1) << ", expected: " << 0;
         return;
       }
-      int id = args_array->GetValueAtIndex(0)->Int32();
+      int id = ToId(args_array->GetValueAtIndex(0));
       auto observer_manager =
           view_context->GetPageView()->intersection_observer_manager();
       for (auto observer : strong_this->observers_[id]) {
@@ -248,7 +270,7 @@ LynxIntersectionObserverModule::RelativeToViewport(
                 << (args_array->Length() - 1) << ", expected: " << 1;
             return;
           }
-          int id = args_array->GetValueAtIndex(0)->Int32();
+          int id = ToId(args_array->GetValueAtIndex(0));
           clay::Value::Map& option = strong_this->observer_configs_[id];
           std::string component_id = option["componentId"].GetString();
           clay::BaseView* component_root =
