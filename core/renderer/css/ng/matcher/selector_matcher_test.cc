@@ -179,6 +179,8 @@ TEST(CSSMatcherTest, OnlyHostSelectorsCanCrossToTheOwningHost) {
                {":not(:host(.other))", &host, true},
                {"*:not(:host(.other))", &host, false},
                {":host(view#main.active)", &host, true},
+               {":host(.active):host(#main)", &host, true},
+               {":host(.active):host(#other)", &host, false},
                {":host([id=main][class~=active])", &host, false},
                {":host(.active[mode])", &host, false},
                {":host([mode=\"\"])", &host, false},
