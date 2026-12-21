@@ -93,8 +93,6 @@ class LynxBinaryReader : public LynxBinaryBaseTemplateReader {
   Range lepus_chunk_range_;
 
  private:
-  void RecordBinary();
-
   LynxTemplateBundle template_bundle_;
   bool skip_css_decode_{false};
 };
