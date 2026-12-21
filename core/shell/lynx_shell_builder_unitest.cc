@@ -529,6 +529,7 @@ TEST_F(LynxShellBuilderTest, AttachRestoresPreviouslyCreatedMemoryBindingOnce) {
   auto& settings =
       const_cast<MemoryMonitor::Settings&>(MemoryMonitor::GetSettings());
   base::AutoReset<uint32_t> enable(&settings.global.enabled, 1u);
+  base::AutoReset<uint32_t> residency(&settings.page_residency.enabled, 1u);
   class EmptyLoader : public pub::LynxResourceLoader {
     void LoadResourceInternal(
         const pub::LynxResourceRequest&,

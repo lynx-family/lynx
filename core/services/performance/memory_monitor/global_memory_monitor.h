@@ -242,7 +242,7 @@ class GlobalMemoryMonitor {
   using GlobalMemoryUsageCallback =
       base::MoveOnlyClosure<void, GlobalMemoryUsage&&>;
 
-  // Always register for queries; enroll in residency only with monitoring.
+  // Always register for queries; enroll only in residency-selected processes.
   // Duplicate registration does not restart the observation window.
   void OnInstanceCreated(int32_t id, int64_t at_ms,
                          WithInstanceCallback&& callback);

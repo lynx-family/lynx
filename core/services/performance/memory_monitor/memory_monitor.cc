@@ -80,7 +80,8 @@ void PersistForceEnableMarker() {
 void EnableAllMemorySources(MemoryMonitor::Settings& settings) {
   for (auto* entry :
        {static_cast<MemoryMonitor::Settings::Entry*>(&settings.global),
-        &settings.lynx_ui, &settings.page_scheduled}) {
+        &settings.lynx_ui, &settings.page_scheduled,
+        &settings.page_residency}) {
     entry->enabled = 1;
     entry->sample_rate = 1.0f;
   }
@@ -121,7 +122,7 @@ struct InitOnceMemoryMonitorSettings : MemoryMonitor::Settings {
     std::mt19937 random(std::random_device{}());
     std::uniform_real_distribution<float> distribution(0, 1);
     global.enabled = distribution(random) < global.sample_rate;
-    for (auto* entry : {&lynx_ui, &page_scheduled}) {
+    for (auto* entry : {&lynx_ui, &page_scheduled, &page_residency}) {
       entry->enabled =
           global.enabled && distribution(random) < entry->sample_rate;
     }
@@ -142,14 +143,20 @@ void MemoryMonitor::Settings::ApplyConfig(std::string_view config) {
     config = value_end == std::string_view::npos ? std::string_view{}
                                                  : config.substr(value_end + 1);
 
-    if (key == "global_sample_rate" || key == "lynx_ui_sample_rate" ||
-        key == "page_scheduled_sample_rate") {
+    Entry* entry = nullptr;
+    if (key == "global_sample_rate") {
+      entry = &global;
+    } else if (key == "lynx_ui_sample_rate") {
+      entry = &lynx_ui;
+    } else if (key == "page_scheduled_sample_rate") {
+      entry = &page_scheduled;
+    } else if (key == "page_residency_sample_rate") {
+      entry = &page_residency;
+    }
+    if (entry) {
       float rate;
       if (base::StringToFloat(std::string(value), rate, true)) {
-        (key == "global_sample_rate"    ? global
-         : key == "lynx_ui_sample_rate" ? lynx_ui
-                                        : page_scheduled)
-            .sample_rate = rate;
+        entry->sample_rate = rate;
       }
       continue;
     }

@@ -65,6 +65,9 @@ use the same cached page keys, before any selected instance retries its ID.
 
 ## `lynxsdk_memory_page_residency` - up to 6 properties
 
+Counts are unweighted and cover only processes selected by both
+`global_sample_rate` and `page_residency_sample_rate` (the latter defaults to 0.1).
+
 | Property | Type | Description |
 | --- | --- | --- |
 | `page_key` | string | Page identity for this due cohort. |

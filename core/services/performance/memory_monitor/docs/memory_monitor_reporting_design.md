@@ -42,7 +42,7 @@ The monitor supports these questions:
 | --- | --- | --- |
 | `lynxsdk_memory_process` | Positive PSS and no synchronous VM query failure | Process accounting and Q8 PSS milestones |
 | `lynxsdk_memory_page` | Timer snapshot with an active-page sample | Q3.2 and Q4 |
-| `lynxsdk_memory_page_residency` | One or more due 10-minute observations | Q3.1 and Q3.3 |
+| `lynxsdk_memory_page_residency` | Residency-selected process with one or more due 10-minute observations | Q3.1 and Q3.3 |
 | `lynxsdk_memory_page_residual` | Timer snapshot with a positive residual PPS sample | Q6 |
 | `lynxsdk_memory_persistence` | Valid VM or active-slot endpoint area, or pending residual integral; residual flush on VM destruction | Q7.1 VM heap, Q7.2 global residual, Q7.3 active slot and Q7.4 residual by owning VM name |
 | `lynxsdk_memory_vm_stat` | Timer snapshot with an all-engine VM sample | Q5.1, Q5.2, Q9.1, Q9.3–Q9.5, and Q12 |
@@ -317,8 +317,8 @@ references.
 
 ### 4.2 Configuration and producer gates
 
-The global process draw enables every non-UI source. Lynx UI has one additional
-process-level draw. Events whose totals can include UI memory emit
+The global process draw enables engine and Element collection. Lynx UI has an
+additional process-level draw. Events whose totals can include UI memory emit
 `lynx_ui_memory_enabled`; keep that value fixed when comparing those totals.
 
 There is no standalone quality event and no
@@ -405,10 +405,10 @@ mode. See the
 
 ### 5.2 Residency and resident-memory contribution
 
-For survival, filter residency rows and group by `page_key`. Every instance is
-evaluated once after a complete creation-based window. An early exit waits
-until the original deadline; short processes must not contribute failures
-before comparable windows are observed.
+For survival, filter residency rows and group by `page_key`. Every instance in
+a residency-selected process is evaluated once after a complete creation-based
+window. An early exit waits until the original deadline; short processes must
+not contribute failures before comparable windows are observed.
 
 Q3.3 applies an exact `vm_name` filter to these same counts, without a new
 draw or an engine restriction. The normalized name is copied to the pending
@@ -1141,13 +1141,18 @@ bias.
 
 ## 12. Sampling and cost
 
-The global process draw enables all non-UI sources. The UI draw is conditional
-on process selection, and its result is emitted on every event.
+The UI draw is conditional on global process selection; events with totals
+that can include UI report its result.
 
 Scheduled page rows use a separate process draw, `page_scheduled_sample_rate`
 (default 0.1), conditional on global selection and independent of UI collection.
 It reduces scheduled-event volume without changing global snapshots, page
 observation offsets, or the one early summary per page.
+
+For `lynxsdk_memory_page_residency`, `page_residency_sample_rate` (default 0.1)
+selects processes independently of UI and scheduled-page delivery, conditional
+on global selection. A miss skips enrollment at creation. A hit keeps all
+creations in the process and reports unweighted alive/evaluated counts.
 
 N, N/n, V, pool count, and residual weights correct only within-process entity
 draws.

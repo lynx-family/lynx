@@ -243,13 +243,14 @@ void GlobalMemoryMonitor::OnInstanceCreated(int32_t id, int64_t at_ms,
   fml::TaskRunner::RunNowOrPostTask(
       ReportRunner(),
       [this, id, at_ms, callback = std::move(callback)]() mutable {
-        const bool enabled = MemoryMonitor::Enable();
-        if (enabled) Start();
+        const auto& settings = MemoryMonitor::GetSettings();
+        if (settings.global.enabled) Start();
         auto [it, inserted] = instance_state_.try_emplace(id);
         if (inserted) {
           it->second.created_at_ms = at_ms;
         }
-        if (inserted && enabled) {
+        if (inserted && settings.global.enabled &&
+            settings.page_residency.enabled) {
           // Begin at creation, including pages that never complete loading.
           // Only the first registration enrolls this instance; reload and
           // repeated updates cannot extend its observation window.

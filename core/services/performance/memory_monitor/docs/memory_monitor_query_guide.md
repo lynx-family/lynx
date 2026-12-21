@@ -22,9 +22,8 @@ determines process inclusion. The decision remains fixed for that process.
 The default is 0: no monitoring events are produced unless enabled.
 
 Element, MTS, BTS, bundle-local MTS pool, and QuickJS slot tracking follow the
-global process decision. Lynx UI is the only source with an additional
-process-level draw. The page
-event plus `lynxsdk_memory_process` and `lynxsdk_memory_page` emit
+global process decision. UI memory collection has its own process draw.
+The page event plus `lynxsdk_memory_process` and `lynxsdk_memory_page` emit
 `lynx_ui_memory_enabled`; keep it fixed when querying their page-memory totals.
 
 `page_scheduled_sample_rate` separately controls scheduled page-event delivery.
@@ -121,9 +120,11 @@ Trigger and collection rules:
 
 ### Residency event: `lynxsdk_memory_page_residency`
 
-Each monitored creation enrolls one 600000ms observation, including pages that
-never finish loading. The process poll checks the earliest deadline before
-scanning. Due instances are combined by `page_key` and reported `vm_name`.
+In processes selected by both `global_sample_rate` and
+`page_residency_sample_rate`, each page creation enrolls one 600000ms
+observation, including pages that never finish loading. The process poll
+checks the earliest deadline before scanning. Due instances are combined by
+`page_key` and reported `vm_name`.
 Instances without a known VM name remain in the cohort and omit `vm_name`.
 
 - Each instance is evaluated once. Duplicate registration/reload does not
@@ -228,17 +229,17 @@ Identity rules can vary by build, so fix the build or use an explicit key mappin
 example:
 
 ```text
-global_sample_rate,1,lynx_ui_sample_rate,1,page_scheduled_sample_rate,0.1,pss_threshold_mb,256
+global_sample_rate,1,lynx_ui_sample_rate,1,page_scheduled_sample_rate,0.1,page_residency_sample_rate,0.1,pss_threshold_mb,256
 ```
 
 The supported independent keys are `global_sample_rate`,
-`lynx_ui_sample_rate`, `page_scheduled_sample_rate`, `time_interval_sec`,
-`pss_threshold_mb`, `mts_threshold_mb`, and `bts_threshold_mb`. The format
+`lynx_ui_sample_rate`, `page_scheduled_sample_rate`, `page_residency_sample_rate`,
+`time_interval_sec`, `pss_threshold_mb`, `mts_threshold_mb`, and `bts_threshold_mb`. The format
 does not use sections, dots, or `=`. It does not trim whitespace. An incomplete
 final pair, unknown key, or invalid value is ignored; a later duplicate key
 replaces the earlier value.
 
-`global_sample_rate` controls process inclusion and all non-UI producers.
+`global_sample_rate` controls process inclusion.
 `lynx_ui_sample_rate` is conditional on that process decision. The resulting
 `lynx_ui_memory_enabled` value is emitted on events whose totals can include UI
 memory, so UI-inclusive and UI-excluded processes can be queried separately.
@@ -246,10 +247,17 @@ memory, so UI-inclusive and UI-excluded processes can be queried separately.
 `page_scheduled_sample_rate` defaults to 0.1: 0 suppresses scheduled rows and
 1 enables them for every globally selected process. Its decision is independent
 of `lynx_ui_sample_rate`. Effective inclusion for Q2 scheduled rows is
-`global_sample_rate * page_scheduled_sample_rate`; Q1 summaries and global
-events retain `global_sample_rate`. Forced monitoring enables all three gates.
-Do not infer summary coverage from scheduled-row counts or restrict Q1 to
-either carrier.
+`global_sample_rate * page_scheduled_sample_rate`; Q1 summaries retain
+`global_sample_rate`. Do not infer summary coverage from scheduled-row counts
+or restrict Q1 to either carrier.
+
+`page_residency_sample_rate` defaults to 0.1: about 10% of globally selected
+processes enroll all their pages. The draw occurs once per process, independently
+of UI and scheduled-page sampling. Set it to 0 to skip residency observations
+or to 1 to enroll every globally selected process. Only Q3.1 and Q3.3 use
+`global_sample_rate * page_residency_sample_rate`; Q3.2 still uses the global
+process sample. Sampling the event again after SDK delivery further
+reduces the observed counts. Forced monitoring enables all gates.
 
 Within an equal-inclusion-probability cohort, AVG/PCT does not need division by
 the process sampling rate. Mixing equally sized populations sampled at 0.01 and
@@ -538,7 +546,9 @@ Each instance is evaluated once. Reload does not add another instance. Sum all
 rows for each `page_key`, including rows without `vm_name`, to retain the
 original counts across VMs. A batch may now contain more rows for the same
 page key, but each instance is still counted once. Counts are actual counts in
-selected processes, not weighted page samples.
+residency-selected processes, not weighted page samples. Compare raw A and B
+only at the same process sampling rates. A/B needs no sampling-rate correction
+within a fixed-rate cohort.
 
 An early exit waits until its original deadline before B can increment. If the
 process completes the window, it contributes A=0/B=1; if it ends before the
@@ -607,8 +617,10 @@ C = A / B
 Sort by **C descending** to find page keys likely to remain alive. Show A, B
 and the number of independent processes; use a minimum B appropriate to the
 traffic before ranking. Sort by **A descending** to find the businesses
-contributing the most long-lived instances. A high rate on one or two
-observations is different from a frequently used page with many survivors.
+contributing the most long-lived instances in the residency-selected processes.
+Keep the global and residency sampling rates fixed when comparing those counts.
+A high rate on one or two observations is different from a frequently used
+page with many survivors.
 
 Each instance whose process completed its creation-based 10-minute window
 contributes once to B. If it exited at or before the deadline it contributes

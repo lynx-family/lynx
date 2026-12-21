@@ -190,6 +190,8 @@ class MemoryMonitor {
   // page_scheduled_sample_rate independently selects processes for scheduled
   // page-event delivery, also conditional on global selection. It does not
   // change planned observations, early summaries, or global reporting.
+  // page_residency_sample_rate independently selects globally monitored
+  // processes for Q3.1/Q3.3. By default 10% of them enroll every new instance.
   //
   // time_interval_sec and pss_threshold_mb choose global observations;
   // mts_threshold_mb/bts_threshold_mb configure engine cache-update thresholds.
@@ -216,6 +218,7 @@ class MemoryMonitor {
     GlobalEntry global{{0.0f}, 300, 256, 1, 1, 1024, 512, 64};
     Entry lynx_ui{0.1f};
     Entry page_scheduled{0.1f};
+    Entry page_residency{0.1f};
 
     void ApplyConfig(std::string_view config);
   };
