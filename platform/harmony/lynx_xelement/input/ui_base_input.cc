@@ -728,7 +728,15 @@ void UIBaseInput::SetValue(
     if (params->Contains("value")) {
       const auto& value = params->GetValue("value");
       if (value.IsString()) {
-        SetTextValue(value.StdString());
+        // ArkUI reports the final, filtered value through ON_CHANGE.
+        // A cursor-only write must not replace the native text.
+        const auto text = value.StdString();
+        if (text != NodeManager::Instance().GetAttribute<std::string>(
+                        input_node_, GetTextAttributeType())) {
+          should_suppress_default_value_events_ = false;
+          is_pasting_ = false;
+          SetTextValue(text);
+        }
         if (params->Contains("cursor")) {
           const auto& cursor = params->GetValue("cursor");
           if (!cursor.IsNumber()) {

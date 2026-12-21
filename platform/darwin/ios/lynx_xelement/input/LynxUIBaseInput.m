@@ -505,6 +505,55 @@ LYNX_UI_METHOD(blur) {
 }
 
 
+- (NSRange)currentInputSelection {
+  id<UITextInput> input = self.view;
+  UITextRange *range = input.selectedTextRange;
+  if (!range) {
+    return NSMakeRange(NSNotFound, 0);
+  }
+  return NSMakeRange([input offsetFromPosition:input.beginningOfDocument toPosition:range.start],
+                     [input offsetFromPosition:range.start toPosition:range.end]);
+}
+
+LYNX_UI_METHOD(setValue) {
+  NSString *value = params[@"value"] ?: @"";
+  NSInteger cursor = [(params[@"cursor"] ?: @(-1)) integerValue];
+  NSString *oldValue = [[self getText] copy];
+  NSRange oldSelection = [self currentInputSelection];
+
+  // Moving the caret can synchronously call the editing delegate again. Apply
+  // both changes together and report the final state after UIKit returns.
+  self.shouldSuppressInputEvent = YES;
+  if (![oldValue isEqualToString:value]) {
+    [self setTextValue:value];
+    [self didReplaceTextForSetValue];
+  }
+  [self finishSetValueWithCursor:cursor];
+  self.shouldSuppressInputEvent = NO;
+
+  NSRange selection = [self currentInputSelection];
+  ((id<LynxPasteAwareInput>)self.view).pasting = NO;
+  [self sendInputEventAfterReplacing:oldValue];
+  if (!NSEqualRanges(oldSelection, selection)) {
+    [self emitEvent:@"selection" detail:@{
+      @"selectionStart" : selection.location == NSNotFound ? @(-1) : @(selection.location),
+      @"selectionEnd" : selection.location == NSNotFound ? @(-1) : @(NSMaxRange(selection)),
+    }];
+  }
+  callback(kUIMethodSuccess, nil);
+}
+
+- (void)didReplaceTextForSetValue {
+  // Textarea resolves its layout before applying the requested caret.
+}
+
+- (void)finishSetValueWithCursor:(NSInteger)cursor {
+  if (cursor >= 0) {
+    NSInteger length = [self getText].length;
+    [self setCollapsedSelectionForInput:self.view offset:MIN(cursor, length)];
+  }
+}
+
 LYNX_UI_METHOD(setSelectionRange) {
   NSInteger selectionStart = -1;
   NSInteger selectionEnd = -1;
@@ -585,6 +634,10 @@ LYNX_UI_METHOD(setSelectionRange) {
 }
 
 - (void)sendInputEvent {
+  [self sendInputEventAfterReplacing:nil];
+}
+
+- (void)sendInputEventAfterReplacing:(NSString *)oldValue {
   if (self.shouldSuppressInputEvent) {
     return;
   }
@@ -592,15 +645,15 @@ LYNX_UI_METHOD(setSelectionRange) {
   BOOL isPasting = input.pasting;
   if (!self.sendComposingInputEvent) {
     NSString *curValue = [self getText];
-    if (![curValue isEqualToString:self.preValue]) {
+    if (![curValue isEqualToString:(oldValue ?: self.preValue)]) {
       [self emitEvent:@"input" detail:@{
         @"value" : curValue,
         @"selectionStart": @(self.view.isFirstResponder ? [self.view offsetFromPosition:self.view.beginningOfDocument toPosition:self.view.selectedTextRange.start] : -1),
         @"selectionEnd": @(self.view.isFirstResponder ? [self.view offsetFromPosition:self.view.beginningOfDocument toPosition:self.view.selectedTextRange.end] : -1),
         @"inputType": isPasting ? @"paste" : @"normal",
       }];
-      self.preValue = curValue;
     }
+    self.preValue = curValue;
   } else {
     NSDictionary *curInputData = @{
       @"value" : [self getText],
@@ -609,9 +662,12 @@ LYNX_UI_METHOD(setSelectionRange) {
       @"isComposing" : @([self.view markedTextRange] != nil),
       @"inputType": isPasting ? @"paste" : @"normal",
     };
-    if (![curInputData isEqual:self.preInputData]) {
+    // A setValue call may change the selection without changing the text.
+    BOOL changed = oldValue ? ![oldValue isEqualToString:curInputData[@"value"]]
+                            : ![curInputData isEqual:self.preInputData];
+    self.preInputData = curInputData;
+    if (changed) {
       [self emitEvent:@"input" detail:curInputData];
-      self.preInputData = curInputData;
     }
   }
   input.pasting = NO;
@@ -675,6 +731,9 @@ LYNX_UI_METHOD(setSelectionRange) {
 }
 
 - (BOOL)inputView:(id<UITextInput>)input shouldChangeCharactersInRange:(NSRange)range replacementString:(NSString *)string {
+  if (self.shouldSuppressInputEvent) {
+    return NO;
+  }
   BOOL shouldChange = !self.readonly;
   if (shouldChange) {
     [self emitEvent:@"beforeinput" detail:@{
@@ -729,7 +788,7 @@ LYNX_UI_METHOD(setSelectionRange) {
 }
 
 - (NSString *)filterStringByRegex:(NSString *)source {
-  NSString *regexString = self.isComposing ? nil : self.inputFilterRegex;
+  NSString *regexString = !self.shouldSuppressInputEvent && self.isComposing ? nil : self.inputFilterRegex;
   if (!regexString.length) {
     return source;
   }

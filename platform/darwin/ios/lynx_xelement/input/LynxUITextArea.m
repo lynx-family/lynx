@@ -26,11 +26,9 @@ static NSInteger kLynxTextAreaOutOfMaxlines = -1;
 
 @end
 
-@interface LynxUIBaseInput (LynxDefaultValueInputEventSuppression)
-// Reuse the default-value input suppression flag owned by LynxUIBaseInput.m.
-// The flag stays private; this local declaration only makes the existing
-// getter visible to the selection callback in this file.
+@interface LynxUIBaseInput (TextAreaEditing)
 - (BOOL)shouldSuppressInputEvent;
+- (void)finishSetValueWithCursor:(NSInteger)cursor;
 @end
 
 @implementation LynxUITextAreaShadowNode
@@ -148,30 +146,20 @@ LYNX_PROP_SETTER("show-soft-input-on-focus", setShowSoftInputOnFocus, BOOL) {
   });
 }
 
-LYNX_UI_METHOD(setValue) {
-  NSString *value = params[@"value"];
-  NSInteger cursor = [(params[@"cursor"] ? : @(-1)) integerValue];
-  
-  [self setTextValue:value];
-  
-  if (cursor >= 0) {
-    UITextPosition* beginning = self.view.beginningOfDocument;
-    UITextPosition* cursorPosition = [self.view positionFromPosition:beginning offset:cursor];
-    self.view.selectedTextRange = [self.view textRangeFromPosition:cursorPosition toPosition:cursorPosition];
-    [self.view scrollRangeToVisible:NSMakeRange(cursor, 0)];
-  }
-  
-  // Trigger update manually, beacuase @selector(textViewDidChange:) will not be triggered
+- (void)didReplaceTextForSetValue {
   if (CGRectGetWidth(self.view.frame) == 0 || CGRectGetHeight(self.view.frame) == 0) {
     [self updateUISize];
     [self triggerLayoutIfNeeded];
   }
-  
   [self textViewDidChange:self.view];
-
-  callback(kUIMethodSuccess, nil);
 }
 
+- (void)finishSetValueWithCursor:(NSInteger)cursor {
+  [super finishSetValueWithCursor:cursor];
+  if (cursor >= 0 && self.view.selectedRange.location != NSNotFound) {
+    [self.view scrollRangeToVisible:self.view.selectedRange];
+  }
+}
 
 - (NSString *)getText {
   return self.view.attributedText.string ? : (self.view.text ? : @"");
@@ -221,11 +209,17 @@ LYNX_UI_METHOD(setValue) {
     // at first line
     line = 1;
   } else {
+    // setValue may run before propsDidUpdate has initialized the font.
+    CGFloat lineHeight = self.inputParagraphStyle.minimumLineHeight ?:
+        self.font.lineHeight + self.inputParagraphStyle.lineSpacing;
+    if (lineHeight <= 0) {
+      lineHeight = [UIFont systemFontOfSize:UIFont.systemFontSize].lineHeight;
+    }
     CGFloat lineHeightEnumerator = firstRect.origin.y;
     // TODO(xiamengfei.moonface): [ResizableWindowScale] Check whether this should use window or physical screen metrics.
     while (lastRect.origin.y - lineHeightEnumerator > 1.0 / UIScreen.mainScreen.scale) {
       line++;
-      lineHeightEnumerator += self.inputParagraphStyle.minimumLineHeight ?: self.font.lineHeight + self.inputParagraphStyle.lineSpacing;
+      lineHeightEnumerator += lineHeight;
     }
   }
   
