@@ -217,7 +217,8 @@ bool GPUSurfaceGLSkia::CreateOrUpdateSurfaces(const skity::Vec2& size) {
 
   const GLFBOInfo fbo_info = delegate_->GLContextFBO(frame_info);
   if (fbo_info.fbo_id < 0) {
-    // If the FBO ID is invalid, we cannot proceed.
+    pending_release_fence_ = fbo_info.pending_release_fence;
+    if (pending_release_fence_) return false;
     FML_LOG(ERROR) << "Invalid FBO id: " << fbo_info.fbo_id;
     return false;
   }
@@ -252,6 +253,7 @@ skity::Matrix GPUSurfaceGLSkia::GetRootTransformation() const {
 // |Surface|
 std::unique_ptr<SurfaceFrame> GPUSurfaceGLSkia::AcquireFrame(
     const skity::Vec2& size) {
+  pending_release_fence_ = false;
   if (delegate_ == nullptr ||
       (render_to_surface_ && !delegate_->GLContextIsOnscreenSurfaceValid())) {
     return nullptr;

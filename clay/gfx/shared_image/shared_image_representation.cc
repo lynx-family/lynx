@@ -13,6 +13,8 @@
 
 namespace clay {
 
+void LogSharedImageError(const char* message) { FML_LOG(ERROR) << message; }
+
 RepresentationStorageManager::~RepresentationStorageManager() = default;
 
 SharedImageRepresentation::SharedImageRepresentation(
@@ -23,8 +25,8 @@ SharedImageRepresentation::~SharedImageRepresentation() = default;
 
 void SharedImageRepresentation::WaitForFence(std::unique_ptr<FenceSync> fence) {
   if (!fence) return;
-  if (!fence->ClientWait()) {
-    FML_LOG(ERROR) << "Shared image fence wait failed";
+  if (!fence->WaitForAccess()) {
+    LogSharedImageError("Shared image fence wait failed");
     fence_wait_failed_ = true;
     GetBacking()->SetFenceSync(std::move(fence));
   }
@@ -57,19 +59,19 @@ ImageRepresentationType SkiaImageRepresentation::GetType() const {
 }
 
 bool SkiaImageRepresentation::BeginRead(ClaySharedImageReadResult* out) {
-  FML_LOG(ERROR)
-      << "SkiaImageRepresentation doesn't support directly read/write";
+  LogSharedImageError(
+      "SkiaImageRepresentation doesn't support directly read/write");
   return false;
 }
 
 bool SkiaImageRepresentation::BeginWrite(ClaySharedImageWriteResult* out) {
-  FML_LOG(ERROR)
-      << "SkiaImageRepresentation doesn't support directly read/write";
+  LogSharedImageError(
+      "SkiaImageRepresentation doesn't support directly read/write");
   return false;
 }
 bool SkiaImageRepresentation::EndWrite() {
-  FML_LOG(ERROR)
-      << "SkiaImageRepresentation doesn't support directly read/write";
+  LogSharedImageError(
+      "SkiaImageRepresentation doesn't support directly read/write");
   return false;
 }
 #else
@@ -84,18 +86,18 @@ ImageRepresentationType SkityImageRepresentation::GetType() const {
 }
 
 bool SkityImageRepresentation::BeginRead(ClaySharedImageReadResult* out) {
-  FML_LOG(ERROR)
-      << "SkityImageRepresentation doesn't support directly read/write";
+  LogSharedImageError(
+      "SkityImageRepresentation doesn't support directly read/write");
   return false;
 }
 bool SkityImageRepresentation::BeginWrite(ClaySharedImageWriteResult* out) {
-  FML_LOG(ERROR)
-      << "SkityImageRepresentation doesn't support directly read/write";
+  LogSharedImageError(
+      "SkityImageRepresentation doesn't support directly read/write");
   return false;
 }
 bool SkityImageRepresentation::EndWrite() {
-  FML_LOG(ERROR)
-      << "SkityImageRepresentation doesn't support directly read/write";
+  LogSharedImageError(
+      "SkityImageRepresentation doesn't support directly read/write");
   return false;
 }
 #endif  // ENABLE_SKITY

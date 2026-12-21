@@ -169,6 +169,8 @@ source_set("shared_image") {
       "android_egl_image_representation.h",
       "android_hardwarebuffer_image_backing.cc",
       "android_hardwarebuffer_image_backing.h",
+      "android_native_fence_sync.cc",
+      "android_native_fence_sync.h",
       "egl_image_backing.cc",
       "egl_image_backing.h",
       "vulkan_image_hardwarebuffer_representation.cc",
