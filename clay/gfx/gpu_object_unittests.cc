@@ -8,6 +8,7 @@
 #include <future>
 #include <utility>
 
+#include "base/include/closure.h"
 #include "base/include/fml/memory/ref_ptr.h"
 #include "base/include/fml/message_loop.h"
 #include "base/include/fml/synchronization/waitable_event.h"
@@ -28,6 +29,12 @@ class TestGPUObject : public clay::GPURefObject {
                 fml::TaskQueueId* dtor_task_queue_id)
       : latch_(std::move(latch)), dtor_task_queue_id_(dtor_task_queue_id) {}
 
+  TestGPUObject(std::shared_ptr<fml::AutoResetWaitableEvent> latch,
+                std::shared_ptr<fml::TaskQueueId> dtor_task_queue_id)
+      : latch_(std::move(latch)),
+        dtor_task_queue_id_(dtor_task_queue_id.get()),
+        dtor_task_queue_id_owner_(std::move(dtor_task_queue_id)) {}
+
   virtual ~TestGPUObject() {
     if (dtor_task_queue_id_) {
       *dtor_task_queue_id_ = fml::MessageLoop::GetCurrentTaskQueueId();
@@ -38,6 +45,8 @@ class TestGPUObject : public clay::GPURefObject {
  private:
   std::shared_ptr<fml::AutoResetWaitableEvent> latch_;
   fml::TaskQueueId* dtor_task_queue_id_;
+  // Keep asynchronous observations alive even when a timed wait fails.
+  std::shared_ptr<fml::TaskQueueId> dtor_task_queue_id_owner_;
 };
 
 class TestContext : public SkRefCnt {
@@ -124,6 +133,87 @@ TEST_F(GpuObjectTest, ObjectDestructor) {
 
   latch->Wait();
   ASSERT_EQ(dtor_task_queue_id, unref_task_runner()->GetTaskQueueId());
+}
+
+// A GPUObject only protects the reference it owns, not other plain references
+// retained by a callback. Reproduce the old image-upload ownership pattern with
+// a deterministic drain between callback execution and callback destruction.
+TEST_F(GpuObjectTest, PlainCallbackReferenceOutlivesQueuedReference) {
+  auto latch = std::make_shared<fml::AutoResetWaitableEvent>();
+  fml::TaskQueueId dtor_task_queue_id(0);
+  auto object = fml::MakeRefCounted<TestGPUObject>(latch, &dtor_task_queue_id);
+  lynx::base::closure callback = [object = std::move(object),
+                                  queue = unref_queue()] {
+    GPUObject<TestGPUObject> gpu_object(object, queue);
+  };
+  callback();
+
+  std::promise<void> drained;
+  unref_task_runner()->PostTask([queue = unref_queue(), &drained] {
+    queue->Drain();
+    drained.set_value();
+  });
+  drained.get_future().wait();
+
+  callback = nullptr;
+  ASSERT_FALSE(latch->WaitWithTimeout(fml::TimeDelta::FromSeconds(2)));
+  ASSERT_EQ(dtor_task_queue_id, GetCurrentTaskRunner()->GetTaskQueueId());
+  ASSERT_NE(dtor_task_queue_id, unref_task_runner()->GetTaskQueueId());
+}
+
+TEST_F(GpuObjectTest, CallbackOwnsGPUObjectBeforeExecution) {
+  // Model both an expired producer (callback runs but does not cache the image)
+  // and a discarded task (callback is destroyed without ever running).
+  for (bool run_callback : {false, true}) {
+    SCOPED_TRACE(run_callback);
+    auto latch = std::make_shared<fml::AutoResetWaitableEvent>();
+    auto dtor_task_queue_id = std::make_shared<fml::TaskQueueId>(0);
+    std::promise<lynx::base::closure> callback_created;
+    unref_task_runner()->PostTask([&, queue = unref_queue()] {
+      auto object =
+          fml::MakeRefCounted<TestGPUObject>(latch, dtor_task_queue_id);
+      callback_created.set_value(
+          [gpu_object = GPUObject(std::move(object), queue)] {});
+    });
+    auto callback = callback_created.get_future().get();
+    if (run_callback) {
+      callback();
+    }
+
+    // Draining before the callback's destruction must not leave a plain
+    // reference whose last unref can run on this thread.
+    std::promise<void> drained;
+    unref_task_runner()->PostTask([queue = unref_queue(), &drained] {
+      queue->Drain();
+      drained.set_value();
+    });
+    drained.get_future().wait();
+    callback = nullptr;
+    unref_task_runner()->PostTask([queue = unref_queue()] { queue->Drain(); });
+    ASSERT_FALSE(latch->WaitWithTimeout(fml::TimeDelta::FromSeconds(2)));
+    ASSERT_EQ(*dtor_task_queue_id, unref_task_runner()->GetTaskQueueId());
+  }
+}
+
+TEST_F(GpuObjectTest, CallbackTransfersGPUObjectToCache) {
+  auto latch = std::make_shared<fml::AutoResetWaitableEvent>();
+  auto dtor_task_queue_id = std::make_shared<fml::TaskQueueId>(0);
+  GPUObject<TestGPUObject> cached_object;
+  std::promise<lynx::base::closure> callback_created;
+  unref_task_runner()->PostTask([&, queue = unref_queue()] {
+    auto object = fml::MakeRefCounted<TestGPUObject>(latch, dtor_task_queue_id);
+    callback_created.set_value(
+        [gpu_object = GPUObject(std::move(object), queue),
+         &cached_object]() mutable { cached_object = std::move(gpu_object); });
+  });
+  auto callback = callback_created.get_future().get();
+  callback();
+  callback = nullptr;
+  ASSERT_NE(cached_object.object(), nullptr);
+  cached_object.reset();
+  unref_task_runner()->PostTask([queue = unref_queue()] { queue->Drain(); });
+  ASSERT_FALSE(latch->WaitWithTimeout(fml::TimeDelta::FromSeconds(2)));
+  ASSERT_EQ(*dtor_task_queue_id, unref_task_runner()->GetTaskQueueId());
 }
 
 TEST_F(GpuObjectTest, ObjectReset) {
