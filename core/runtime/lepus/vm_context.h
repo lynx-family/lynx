@@ -230,7 +230,10 @@ class VMContext : public runtime::MTSContext {
   RestrictedValue CallEpilogue(RestrictedValue* function, size_t arg_count);
 
   void RunFrame();
-  bool GenerateClosure(RestrictedValue* value, long index);
+  bool GenerateClosure(RestrictedValue* value, long index,
+                       std::string& error_msg);
+  RestrictedValue* GetToplevelSlot(long reg);
+  const RestrictedValue* GetToplevelSlot(long reg) const;
   RestrictedValue PrepareClosureContext(const fml::RefPtr<lepus::Closure>& clo);
   // Returns true if the exception is caught by a `catch` label.
   bool ReportException(const std::string& exception_info, int& pc,
@@ -316,9 +319,10 @@ class VMContext : public runtime::MTSContext {
   void RunFrame_Op_GetTable_UnlikelyPath_String(RestrictedValue* a,
                                                 RestrictedValue* b,
                                                 RestrictedValue* c);
-  void RunFrame_Op_CreateBlockContext(RunFrameContext& ctx);
+  bool RunFrame_Op_CreateBlockContext(RunFrameContext& ctx,
+                                      const fml::RefPtr<Closure>& closure);
   void RunFrame_Label_EnterBlock(fml::RefPtr<Closure>& closure);
-  void RunFrame_Label_LeaveBlock();
+  bool RunFrame_Label_LeaveBlock();
 };
 
 class VMContextBundle final : public runtime::ContextBundle {

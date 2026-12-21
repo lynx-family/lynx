@@ -169,6 +169,244 @@ TEST(VMContextSafety, InvalidChildFunctionIndex_IsReportedAsException) {
             std::string::npos);
 }
 
+TEST(VMContextSafety, ThrowFormatsValueWithoutExposingRegisterAddress) {
+  lepus::VMContext vm;
+  vm.Initialize();
+
+  auto fn = lepus::Function::Create();
+  const auto msg_idx = fn->AddConstString(base::String("boom_payload"));
+  // r0 = "boom_payload"
+  fn->AddInstruction(
+      lepus::Instruction::ABxCode(lepus::TypeOp_LoadConst, 0, msg_idx));
+  // throw r0 -> caught below -> r1 = exception_info
+  fn->AddInstruction(lepus::Instruction::ACode(lepus::TypeLabel_Throw, 0));
+  fn->AddInstruction(lepus::Instruction::Code(lepus::TypeLabel_Catch));
+  fn->AddInstruction(lepus::Instruction::ACode(lepus::TypeOp_SetCatchId, 1));
+  fn->AddInstruction(lepus::Instruction::ACode(lepus::TypeOp_Ret, 1));
+
+  auto closure = lepus::Closure::Create(fn);
+  lepus::Value closure_val{fml::RefPtr<lepus::RefCounted>(closure)};
+  lepus::Value caught = vm.CallClosureArgs(closure_val, nullptr, 0);
+  ASSERT_TRUE(caught.IsString());
+  const std::string caught_str = caught.StdString();
+  EXPECT_EQ(caught_str.find("0x"), std::string::npos);
+  EXPECT_NE(caught_str.find("boom_payload"), std::string::npos);
+
+  // Also verify throwing a cyclic array does not overflow the stack or leak
+  // native addresses.
+  auto cyclic_fn = lepus::Function::Create();
+  const auto zero_idx = cyclic_fn->AddConstValue(lepus::Value(0));
+  cyclic_fn->AddInstruction(
+      lepus::Instruction::ABCode(lepus::TypeOp_NewArray, 0, 0));
+  cyclic_fn->AddInstruction(
+      lepus::Instruction::ABxCode(lepus::TypeOp_LoadConst, 1, zero_idx));
+  cyclic_fn->AddInstruction(
+      lepus::Instruction::ABCCode(lepus::TypeOp_SetTable, 0, 1, 0));
+  cyclic_fn->AddInstruction(
+      lepus::Instruction::ACode(lepus::TypeLabel_Throw, 0));
+  cyclic_fn->AddInstruction(lepus::Instruction::Code(lepus::TypeLabel_Catch));
+  cyclic_fn->AddInstruction(
+      lepus::Instruction::ACode(lepus::TypeOp_SetCatchId, 2));
+  cyclic_fn->AddInstruction(lepus::Instruction::ACode(lepus::TypeOp_Ret, 2));
+
+  auto cyclic_closure = lepus::Closure::Create(cyclic_fn);
+  lepus::Value cyclic_closure_val{
+      fml::RefPtr<lepus::RefCounted>(cyclic_closure)};
+  lepus::Value cyclic_caught =
+      vm.CallClosureArgs(cyclic_closure_val, nullptr, 0);
+  ASSERT_TRUE(cyclic_caught.IsString());
+  EXPECT_EQ(cyclic_caught.StdString().find("0x"), std::string::npos);
+  EXPECT_NE(cyclic_caught.StdString().find("[...]"), std::string::npos);
+}
+
+TEST(VMContextSafety,
+     OverwritingLiveCallerFunctionSlotDoesNotConfuseActiveFrameClosure) {
+  auto leaf = lepus::Function::Create();
+  const auto leaf_val_idx = leaf->AddConstNumber(77);
+  leaf->AddInstruction(
+      lepus::Instruction::ABxCode(lepus::TypeOp_LoadConst, 0, leaf_val_idx));
+  leaf->AddInstruction(lepus::Instruction::ACode(lepus::TypeOp_Ret, 0));
+
+  // Callee overwrites its own caller register slot (toplevel slot 0) with:
+  //   1) an arbitrary 64-bit integer, and
+  //   2) a non-Closure RefCounted object,
+  // then exercises CreateContext, CreateBlockContext, Closure, and Throw/Catch.
+  auto callee = lepus::Function::Create();
+  callee->AddChildFunction(leaf);
+  const auto forged_int_idx =
+      callee->AddConstValue(lepus::Value(static_cast<int64_t>(0x414141414141)));
+  const auto non_closure_ref_idx = callee->AddConstValue(
+      lepus::Value(LepusValueMethods::TestRefCountedClass::Create()));
+  const auto throw_str_idx = callee->AddConstString(base::String("handled"));
+
+  // Overwrite caller slot 0 with int64 and exercise Closure/Context consumers.
+  callee->AddInstruction(
+      lepus::Instruction::ABxCode(lepus::TypeOp_LoadConst, 0, forged_int_idx));
+  callee->AddInstruction(
+      lepus::Instruction::ABCode(lepus::TypeOp_SetToplevelClosureVar, 0, 0));
+  callee->AddInstruction(
+      lepus::Instruction::ABCode(lepus::TypeOp_CreateContext, 1, 1));
+  callee->AddInstruction(
+      lepus::Instruction::ABCode(lepus::TypeOp_CreateBlockContext, 2, 1));
+  callee->AddInstruction(
+      lepus::Instruction::ABxCode(lepus::TypeOp_Closure, 3, 0));
+
+  // Overwrite caller slot 0 with a non-Closure RefCounted subtype and exercise
+  // CreateContext + exception catch/recovery + calling the created child.
+  callee->AddInstruction(lepus::Instruction::ABxCode(lepus::TypeOp_LoadConst, 0,
+                                                     non_closure_ref_idx));
+  callee->AddInstruction(
+      lepus::Instruction::ABCode(lepus::TypeOp_SetToplevelClosureVar, 0, 0));
+  callee->AddInstruction(
+      lepus::Instruction::ABCode(lepus::TypeOp_CreateContext, 4, 1));
+  callee->AddInstruction(
+      lepus::Instruction::ABxCode(lepus::TypeOp_LoadConst, 5, throw_str_idx));
+  callee->AddInstruction(lepus::Instruction::ACode(lepus::TypeLabel_Throw, 5));
+  callee->AddInstruction(lepus::Instruction::Code(lepus::TypeLabel_Catch));
+  callee->AddInstruction(
+      lepus::Instruction::ABxCode(lepus::TypeOp_Closure, 6, 0));
+  callee->AddInstruction(
+      lepus::Instruction::ABCCode(lepus::TypeOp_Call, 6, 0, 7));
+  callee->AddInstruction(lepus::Instruction::ACode(lepus::TypeOp_Ret, 7));
+
+  auto root = lepus::Function::Create();
+  root->AddChildFunction(callee);
+  // Place callee closure in root register 0 (aliases toplevel slot 0) and call.
+  root->AddInstruction(
+      lepus::Instruction::ABxCode(lepus::TypeOp_Closure, 0, 0));
+  root->AddInstruction(
+      lepus::Instruction::ABCCode(lepus::TypeOp_Call, 0, 0, 1));
+  root->AddInstruction(
+      lepus::Instruction::ABCode(lepus::TypeOp_SetToplevelClosureVar, 1, 1));
+  root->AddInstruction(lepus::Instruction::ACode(lepus::TypeOp_Ret, 1));
+
+  lepus::VMContext vm;
+  vm.Initialize();
+  vm.UpdateToplevelVarReg(base::String("fn_slot"), 0);
+  vm.UpdateToplevelVarReg(base::String("result_slot"), 1);
+  vm.SetRootFunction(root);
+
+  lepus::Value ret;
+  ASSERT_TRUE(vm.ExecuteBinaryWithBundle(nullptr, &ret));
+  lepus::Value result_val;
+  ASSERT_TRUE(
+      vm.GetTopLevelVariableByName(base::String("result_slot"), &result_val));
+  ASSERT_TRUE(result_val.IsNumber());
+  EXPECT_EQ(result_val.Number(), 77);
+}
+
+TEST(VMContextSafety,
+     OverwritingLiveCallerSlotViaSetUpvaluePreservesFrameClosure) {
+  auto leaf = lepus::Function::Create();
+  const auto v99_idx = leaf->AddConstNumber(99);
+  leaf->AddInstruction(
+      lepus::Instruction::ABxCode(lepus::TypeOp_LoadConst, 0, v99_idx));
+  leaf->AddInstruction(lepus::Instruction::ACode(lepus::TypeOp_Ret, 0));
+
+  auto callee = lepus::Function::Create();
+  callee->AddChildFunction(leaf);
+  // Upvalue 0 captures parent register 0 (the register holding `callee`
+  // itself).
+  callee->AddUpvalue(base::String("self"), 0, true);
+  const auto forged_idx =
+      callee->AddConstValue(lepus::Value(static_cast<int64_t>(0x12345678)));
+  callee->AddInstruction(
+      lepus::Instruction::ABxCode(lepus::TypeOp_LoadConst, 0, forged_idx));
+  callee->AddInstruction(
+      lepus::Instruction::ABCode(lepus::TypeOp_SetUpvalue, 0, 0));
+  callee->AddInstruction(
+      lepus::Instruction::ABCode(lepus::TypeOp_CreateContext, 1, 1));
+  callee->AddInstruction(
+      lepus::Instruction::ABxCode(lepus::TypeOp_Closure, 2, 0));
+  callee->AddInstruction(
+      lepus::Instruction::ABCCode(lepus::TypeOp_Call, 2, 0, 3));
+  callee->AddInstruction(lepus::Instruction::ACode(lepus::TypeOp_Ret, 3));
+
+  auto caller = lepus::Function::Create();
+  caller->AddChildFunction(callee);
+  caller->AddInstruction(
+      lepus::Instruction::ABxCode(lepus::TypeOp_Closure, 0, 0));
+  caller->AddInstruction(
+      lepus::Instruction::ABCCode(lepus::TypeOp_Call, 0, 0, 1));
+  caller->AddInstruction(lepus::Instruction::ACode(lepus::TypeOp_Ret, 1));
+
+  lepus::VMContext vm;
+  vm.Initialize();
+  auto caller_closure = lepus::Closure::Create(caller);
+  lepus::Value caller_val{fml::RefPtr<lepus::RefCounted>(caller_closure)};
+  lepus::Value result = vm.CallClosureArgs(caller_val, nullptr, 0);
+  ASSERT_TRUE(result.IsNumber());
+  EXPECT_EQ(result.Number(), 99);
+}
+
+TEST(VMContextSafety, InvalidUpvalueSwitchAndGlobalIndices_ReportException) {
+  struct Case {
+    lepus::Instruction inst;
+    const char* expected_substr;
+  };
+  const std::vector<Case> cases = {
+      {lepus::Instruction::ABCode(lepus::TypeOp_GetUpvalue, 0, 5),
+       "Invalid Lepus bytecode upvalue index 5 (limit 0)."},
+      {lepus::Instruction::ABCode(lepus::TypeOp_SetUpvalue, 0, 5),
+       "Invalid Lepus bytecode upvalue index 5 (limit 0)."},
+      {lepus::Instruction::ABxCode(lepus::TypeOp_Switch, 0, 3),
+       "Invalid Lepus bytecode switch index 3 (limit 0)."},
+      {lepus::Instruction::ABxCode(lepus::TypeOp_GetGlobal, 0, 9999),
+       "Invalid Lepus bytecode global index 9999"},
+      {lepus::Instruction::ABxCode(lepus::TypeOp_GetBuiltin, 0, 9999),
+       "Invalid Lepus bytecode builtin index 9999"},
+  };
+
+  for (const auto& test_case : cases) {
+    lepus::VMContext vm;
+    vm.Initialize();
+    auto fn = lepus::Function::Create();
+    fn->AddInstruction(test_case.inst);
+    vm.SetRootFunction(fn);
+
+    lepus::Value ret;
+    ASSERT_TRUE(vm.ExecuteBinaryWithBundle(nullptr, &ret));
+    ASSERT_TRUE(ret.IsNil());
+    EXPECT_EQ(vm.err_code_, error::E_MTS_RUNTIME_ERROR);
+    EXPECT_NE(vm.exception_info_.find(test_case.expected_substr),
+              std::string::npos);
+  }
+}
+
+TEST(LepusBytecodeValidation, RejectsOutOfRangeUpvalueSwitchAndParentReg) {
+  lepus::BaseBinaryReader reader(nullptr);
+
+  {
+    auto fn = lepus::Function::Create();
+    fn->AddInstruction(
+        lepus::Instruction::ABCode(lepus::TypeOp_GetUpvalue, 0, 0));
+    EXPECT_FALSE(reader.ValidateFunctionBytecode(*fn, fn->OpCodeSize()));
+    EXPECT_NE(reader.error_message_.find(
+                  "Invalid Lepus bytecode upvalue index 0 (limit 0)."),
+              std::string::npos);
+  }
+
+  {
+    auto fn = lepus::Function::Create();
+    fn->AddInstruction(lepus::Instruction::ABxCode(lepus::TypeOp_Switch, 0, 0));
+    EXPECT_FALSE(reader.ValidateFunctionBytecode(*fn, fn->OpCodeSize()));
+    EXPECT_NE(reader.error_message_.find(
+                  "Invalid Lepus bytecode switch index 0 (limit 0)."),
+              std::string::npos);
+  }
+
+  {
+    auto fn = lepus::Function::Create();
+    fn->AddUpvalue(base::String("bad_reg"), 300, true);
+    fn->AddInstruction(lepus::Instruction::ACode(lepus::TypeOp_Ret, 0));
+    EXPECT_FALSE(reader.ValidateFunctionBytecode(*fn, fn->OpCodeSize()));
+    EXPECT_NE(
+        reader.error_message_.find(
+            "Invalid Lepus bytecode parent register index 300 (limit 256)."),
+        std::string::npos);
+  }
+}
+
 TEST(LepusBytecodeValidation, RejectsOutOfRangeConstantIndices) {
   lepus::BaseBinaryReader reader(nullptr);
   const std::vector<lepus::Instruction> instructions = {

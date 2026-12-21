@@ -59,6 +59,12 @@ bool BaseBinaryReader::DeserializeFunction(fml::RefPtr<Function>& parent,
     DECODE_STR(name);
     DECODE_COMPACT_U64(reg);
     DECODE_BOOL(in_parent_var);
+    if (in_parent_var) {
+      ERROR_UNLESS(reg < static_cast<uint64_t>(Heap::kMaxFrameRegisterCount));
+    } else {
+      ERROR_UNLESS(parent.get() != nullptr &&
+                   reg < static_cast<uint64_t>(parent->UpvaluesSize()));
+    }
     function->AddUpvalue(std::move(name), static_cast<long>(reg),
                          in_parent_var);
   }
@@ -118,6 +124,8 @@ bool BaseBinaryReader::ValidateFunctionBytecode(Function& function,
                                                 size_t instruction_count) {
   const size_t const_count = function.GetConstValue().size();
   const size_t child_count = function.GetChildFunction().size();
+  const size_t upvalue_count = function.UpvaluesSize();
+  const size_t switch_count = function.SwitchesSize();
 
   const auto fail = [this](const char* kind, size_t index, size_t limit) {
     error_message_ = "Invalid Lepus bytecode " + std::string(kind) + " index " +
@@ -125,6 +133,19 @@ bool BaseBinaryReader::ValidateFunctionBytecode(Function& function,
                      std::to_string(limit) + ").";
     return false;
   };
+
+  for (size_t i = 0; i < upvalue_count; ++i) {
+    const UpvalueInfo* info = function.GetUpvalue(static_cast<int>(i));
+    if (info == nullptr) {
+      return fail("upvalue", i, upvalue_count);
+    }
+    if (info->in_parent_vars_ &&
+        (info->register_ < 0 ||
+         info->register_ >= Heap::kMaxFrameRegisterCount)) {
+      return fail("parent register", static_cast<size_t>(info->register_),
+                  static_cast<size_t>(Heap::kMaxFrameRegisterCount));
+    }
+  }
 
   for (size_t pc = 0; pc < instruction_count; ++pc) {
     const Instruction instruction = function.GetOpCodes()[pc];
@@ -196,6 +217,23 @@ bool BaseBinaryReader::ValidateFunctionBytecode(Function& function,
         }
         break;
       }
+      case TypeOp_GetUpvalue:
+      case TypeOp_SetUpvalue: {
+        const size_t index =
+            static_cast<size_t>(Instruction::GetParamB(instruction));
+        if (index >= upvalue_count) {
+          return fail("upvalue", index, upvalue_count);
+        }
+        break;
+      }
+      case TypeOp_Switch: {
+        const size_t index =
+            static_cast<size_t>(Instruction::GetParamBx(instruction));
+        if (index >= switch_count) {
+          return fail("switch", index, switch_count);
+        }
+        break;
+      }
       default:
         break;
     }
@@ -218,9 +256,14 @@ bool BaseBinaryReader::DeserializeTopVariables(
     std::unordered_map<base::String, long>& top_level_variables) {
   TRACE_EVENT(LYNX_TRACE_CATEGORY, DESERIALIZE_TOP_VARIABLES);
   DECODE_COMPACT_U32(top_size);
+  ERROR_UNLESS(static_cast<size_t>(top_size) + 1 +
+                   static_cast<size_t>(Heap::kMaxFrameRegisterCount) <=
+               static_cast<size_t>(Heap::kBaseHeapSize));
   for (size_t i = 0; i < top_size; i++) {
     DECODE_STR(str);
     DECODE_COMPACT_S32(pos);
+    ERROR_UNLESS(pos >= 0 && static_cast<size_t>(pos) + 1 <
+                                 static_cast<size_t>(Heap::kBaseHeapSize));
     top_level_variables.emplace(std::move(str), pos);
   }
   return true;

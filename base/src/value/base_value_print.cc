@@ -21,21 +21,19 @@
 namespace lynx {
 namespace lepus {
 
-void Value::Print() const {
-  std::ostringstream s;
-  PrintValue(s);
-  LOGE(s.str() << std::endl);
-}
+namespace {
+constexpr size_t kMaxPrintValueDepth = 32;
 
-void Value::PrintValue(std::ostream& output, bool ignore_other, bool pretty,
-                       bool sort_map_key) const {
-  if (IsJSValue()) {
-    lynx_value_print_ext(env_, value_, &output, nullptr);
+void PrintValueWithDepth(const Value& value, std::ostream& output,
+                         bool ignore_other, bool pretty, bool sort_map_key,
+                         size_t depth) {
+  if (value.IsJSValue()) {
+    lynx_value_print_ext(value.env(), value.value(), &output, nullptr);
     return;
   }
   int64_t i64;
   uint64_t u64;
-  switch (value_.type) {
+  switch (value.value().type) {
     case lynx_value_null:
       if (!ignore_other) {
         output << "null";
@@ -47,36 +45,40 @@ void Value::PrintValue(std::ostream& output, bool ignore_other, bool pretty,
       }
       break;
     case lynx_value_double:
-      output << base::StringConvertHelper::DoubleToString(Number());
+      output << base::StringConvertHelper::DoubleToString(value.Number());
       break;
     case lynx_value_int32:
-      i64 = Int32();
+      i64 = value.Int32();
       goto write_i64;
     case lynx_value_int64:
-      i64 = Int64();
+      i64 = value.Int64();
     write_i64:
       output << i64;
       break;
     case lynx_value_uint32:
-      u64 = UInt32();
+      u64 = value.UInt32();
       goto write_u64;
     case lynx_value_uint64:
-      u64 = UInt64();
+      u64 = value.UInt64();
     write_u64:
       output << u64;
       break;
     case lynx_value_bool:
-      output << (Bool() ? "true" : "false");
+      output << (value.Bool() ? "true" : "false");
       break;
     case lynx_value_string:
       if (pretty) {
-        output << "\"" << CString() << "\"";
+        output << "\"" << value.CString() << "\"";
       } else {
-        output << CString();
+        output << value.CString();
       }
       break;
     case lynx_value_map: {
-      auto table = Table();
+      if (depth >= kMaxPrintValueDepth) {
+        output << "{...}";
+        break;
+      }
+      auto table = value.Table();
       output << "{";
 
       bool first = true;
@@ -90,7 +92,8 @@ void Value::PrintValue(std::ostream& output, bool ignore_other, bool pretty,
           output << it.first.str();
         }
         output << ":";
-        it.second.PrintValue(output, ignore_other, pretty, sort_map_key);
+        PrintValueWithDepth(it.second, output, ignore_other, pretty,
+                            sort_map_key, depth + 1);
         first = false;
       };
 
@@ -110,10 +113,15 @@ void Value::PrintValue(std::ostream& output, bool ignore_other, bool pretty,
       break;
     }
     case lynx_value_array: {
-      auto array = Array();
+      if (depth >= kMaxPrintValueDepth) {
+        output << "[...]";
+        break;
+      }
+      auto array = value.Array();
       output << "[";
       for (size_t i = 0; i < array->size(); i++) {
-        array->get(i).PrintValue(output, ignore_other, pretty, sort_map_key);
+        PrintValueWithDepth(array->get(i), output, ignore_other, pretty,
+                            sort_map_key, depth + 1);
         if (i != (array->size() - 1)) {
           output << ",";
         }
@@ -128,11 +136,11 @@ void Value::PrintValue(std::ostream& output, bool ignore_other, bool pretty,
       }
       break;
     case lynx_value_object: {
-      RefType ref_type = static_cast<RefType>(value_.tag);
+      RefType ref_type = static_cast<RefType>(value.value().tag);
       switch (ref_type) {
         case RefType::kJSIObject:
           if (!ignore_other) {
-            RefCounted()->Print(output);
+            value.RefCounted()->Print(output);
           }
           break;
 #if !ENABLE_JUST_LEPUSNG
@@ -143,11 +151,11 @@ void Value::PrintValue(std::ostream& output, bool ignore_other, bool pretty,
           break;
         case RefType::kCDate:
           if (!ignore_other) {
-            RefCounted()->Print(output);
+            value.RefCounted()->Print(output);
           }
           break;
         case RefType::kRegExp: {
-          RefCounted()->Print(output);
+          value.RefCounted()->Print(output);
         } break;
 #endif
         default:
@@ -174,6 +182,18 @@ void Value::PrintValue(std::ostream& output, bool ignore_other, bool pretty,
       }
       break;
   }
+}
+}  // namespace
+
+void Value::Print() const {
+  std::ostringstream s;
+  PrintValue(s);
+  LOGE(s.str() << std::endl);
+}
+
+void Value::PrintValue(std::ostream& output, bool ignore_other, bool pretty,
+                       bool sort_map_key) const {
+  PrintValueWithDepth(*this, output, ignore_other, pretty, sort_map_key, 0);
 }
 
 }  // namespace lepus

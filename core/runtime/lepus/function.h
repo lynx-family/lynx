@@ -179,9 +179,23 @@ class Function : public fml::RefCountedThreadSafeStorage {
     return upvalues_.size() - 1;
   }
 
-  UpvalueInfo* GetUpvalue(int index) { return &upvalues_[index]; }
+  UpvalueInfo* GetUpvalue(int index) {
+    if (unlikely(index < 0 ||
+                 static_cast<std::size_t>(index) >= upvalues_.size())) {
+      return nullptr;
+    }
+    return &upvalues_[index];
+  }
 
-  SwitchInfo* GetSwitch(long index) { return switches_[index].get(); }
+  SwitchInfo* GetSwitch(long index) {
+    if (unlikely(index < 0 ||
+                 static_cast<std::size_t>(index) >= switches_.size())) {
+      return nullptr;
+    }
+    return switches_[index].get();
+  }
+
+  std::size_t SwitchesSize() const { return switches_.size(); }
 
   std::size_t UpvaluesSize() { return upvalues_.size(); }
 
@@ -320,6 +334,16 @@ class Closure : public lepus::RefCounted {
   static fml::RefPtr<Closure> Create(fml::RefPtr<Function> function) {
     return fml::AdoptRef<Closure>(new Closure(std::move(function)));
   }
+  static fml::RefPtr<Closure> From(const RestrictedValue& value) {
+    if (unlikely(!value.IsClosure() || value.Ptr() == nullptr)) {
+      return nullptr;
+    }
+    auto* ref = reinterpret_cast<lepus::RefCounted*>(value.Ptr());
+    if (unlikely(ref->GetRefType() != RefType::kClosure)) {
+      return nullptr;
+    }
+    return fml::RefPtr<Closure>(static_cast<Closure*>(ref));
+  }
   void set_function(fml::RefPtr<Function> function) {
     function_ = std::move(function);
   }
@@ -330,7 +354,13 @@ class Closure : public lepus::RefCounted {
   }
 
   void AddUpvalue(RestrictedValue* value) { upvalues_.push_back(value); }
-  RestrictedValue* GetUpvalue(long index) { return upvalues_[index]; }
+  RestrictedValue* GetUpvalue(long index) {
+    if (unlikely(index < 0 ||
+                 static_cast<std::size_t>(index) >= upvalues_.size())) {
+      return nullptr;
+    }
+    return upvalues_[index];
+  }
   const auto& GetUpvalues() { return upvalues_; }
   void ClearUpvalues() { upvalues_.clear(); }
   void ReleaseSelf() const override { delete this; }

@@ -72,7 +72,6 @@ std::string MakeInvalidBytecodeIndexMessage(const char* kind, size_t index,
 #define GET_REGISTER_C_FROM_CTX(ctx) (ctx.regs + Instruction::GetParamC(ctx.i))
 
 #define GET_UPVALUE_B(i) (closure->GetUpvalue(Instruction::GetParamB(i)))
-#define GET_TOPLEVEL_B(i) (heap_.base() + 1 + Instruction::GetParamB(i))
 #define GET_REGISTER_ABC(i) \
   GET_REGISTER_A(i);        \
   GET_REGISTER_B(i);        \
@@ -178,9 +177,9 @@ std::string MakeInvalidBytecodeIndexMessage(const char* kind, size_t index,
 #define CALL                                                                 \
   current_frame_->current_pc_ = pc;                                          \
   if (unlikely(is_debug_enabled_)) {                                         \
-    if (a->IsClosure()) {                                                    \
-      auto lepus_function =                                                  \
-          fml::static_ref_ptr_cast<Closure>(a->RefCounted()) -> function();  \
+    if (auto closure_ref = Closure::From(*a);                                \
+        closure_ref && closure_ref->function()) {                            \
+      auto lepus_function = closure_ref->function();                         \
       int32_t params_size = lepus_function->GetParamsSize();                 \
       if (params_size > static_cast<int32_t>(argc)) {                        \
         ReportLogBox("Do not support default function params on function " + \
@@ -287,6 +286,14 @@ bool VMContext::ExecuteBinaryWithBundle(const runtime::ContextBundle* bundle,
 
   TRACE_EVENT(LYNX_TRACE_CATEGORY_VITALS, VM_CONTEXT_EXECUTE);
 
+  if (unlikely(heap().top_ >= heap().end() ||
+               top_level_variables_.size() + 1 >=
+                   static_cast<size_t>(heap().end() - heap().base()))) {
+    ReportError("RangeError: Maximum call stack size exceeded.",
+                error::E_MTS_RUNTIME_ERROR);
+    return false;
+  }
+
   auto* top = heap().top_++;
   top->SetRefCounted(
       Closure::Create(fml::RefPtr<Function>(root_function_.get())));
@@ -301,7 +308,12 @@ bool VMContext::ExecuteBinaryWithBundle(const runtime::ContextBundle* bundle,
     top_frame.register_ = heap_.base() + top_level_variables_.size() + 1;
     top_frame.prev_frame_ = &top_frame;
     current_frame_ = &top_frame;
-    CallFunction(heap().top_ - 1, 0, &ret);
+    if (CallFunction(heap().top_ - 1, 0, &ret) < 0 &&
+        current_exception_.has_value()) {
+      exception_info_ = *std::exchange(current_exception_, std::nullopt);
+      ReportError(exception_info_,
+                  std::exchange(err_code_, error::E_MTS_RUNTIME_ERROR));
+    }
     current_frame_ = nullptr;
   }
   executed_ = true;
@@ -313,6 +325,19 @@ bool VMContext::ExecuteBinaryWithBundle(const runtime::ContextBundle* bundle,
   return true;
 }
 
+RestrictedValue* VMContext::GetToplevelSlot(long reg) {
+  if (unlikely(reg < 0 ||
+               static_cast<size_t>(reg) + 1 >=
+                   static_cast<size_t>(heap_.end() - heap_.base()))) {
+    return nullptr;
+  }
+  return heap_.base() + reg + 1;
+}
+
+const RestrictedValue* VMContext::GetToplevelSlot(long reg) const {
+  return const_cast<VMContext*>(this)->GetToplevelSlot(reg);
+}
+
 RestrictedValue* VMContext::CallPrologue(const base::String& name) {
   auto reg_info = top_level_variables_.find(name);
   if (reg_info == top_level_variables_.end()) {
@@ -320,8 +345,12 @@ RestrictedValue* VMContext::CallPrologue(const base::String& name) {
     return nullptr;
   }
   long reg = reg_info->second;
+  auto* slot = GetToplevelSlot(reg);
+  if (unlikely(slot == nullptr || heap_.top_ >= heap_.end())) {
+    return nullptr;
+  }
   auto* function = heap_.top_;
-  *(heap_.top_++) = *(heap_.base() + reg + 1);
+  *(heap_.top_++) = *slot;
   return function;
 }
 
@@ -332,12 +361,24 @@ RestrictedValue VMContext::CallEpilogue(RestrictedValue* function,
     // not top frame
     CallFunction(function, arg_count, &ret);
   } else {
+    if (unlikely(top_level_variables_.size() + 1 >=
+                 static_cast<size_t>(heap_.end() - heap_.base()))) {
+      heap_.top_ = function;
+      ReportError("RangeError: Maximum call stack size exceeded.",
+                  error::E_MTS_RUNTIME_ERROR);
+      return ret;
+    }
     // create top frame
     Frame top_frame;
     top_frame.register_ = heap_.base() + top_level_variables_.size() + 1;
     top_frame.prev_frame_ = &top_frame;
     current_frame_ = &top_frame;
-    CallFunction(function, arg_count, &ret);
+    if (CallFunction(function, arg_count, &ret) < 0 &&
+        current_exception_.has_value()) {
+      exception_info_ = *std::exchange(current_exception_, std::nullopt);
+      ReportError(exception_info_,
+                  std::exchange(err_code_, error::E_MTS_RUNTIME_ERROR));
+    }
     current_frame_ = nullptr;
   }
   return ret;
@@ -352,6 +393,12 @@ Value VMContext::CallArgs(const base::String& name, const Value* args[],
               });
 
   if (auto function = CallPrologue(name); function != nullptr) {
+    if (unlikely(args_count > static_cast<size_t>(heap_.end() - heap_.top_))) {
+      heap_.top_ = function;
+      ReportError("RangeError: Maximum call stack size exceeded.",
+                  error::E_MTS_RUNTIME_ERROR);
+      return Value();
+    }
     for (size_t i = 0; i < args_count; ++i) {
       *(heap_.top_++) = *args[i];
     }
@@ -364,7 +411,13 @@ Value VMContext::CallClosureArgs(const Value& closure, const Value* args[],
                                  size_t args_count) {
   TRACE_EVENT(LYNX_TRACE_CATEGORY_VITALS, VM_CONTEXT_CALL_CLOSURE);
 
-  Value ret;
+  if (unlikely(heap_.top_ >= heap_.end() ||
+               args_count >
+                   static_cast<size_t>(heap_.end() - heap_.top_ - 1))) {
+    ReportError("RangeError: Maximum call stack size exceeded.",
+                error::E_MTS_RUNTIME_ERROR);
+    return Value();
+  }
   auto* function = heap_.top_;
   *(heap_.top_++) = closure;
   for (size_t i = 0; i < args_count; ++i) {
@@ -454,10 +507,13 @@ bool VMContext::UpdateTopLevelVariableByPath(base::Vector<std::string>& path,
     reg = reg_info->second;
   }
   path.erase(front_value_iter);
-  auto* ptr = heap_.base() + reg + 1;
+  auto* ptr = GetToplevelSlot(reg);
+  if (unlikely(ptr == nullptr)) {
+    return false;
+  }
   if (!path.empty() && ((ptr->IsTable() && ptr->Table()->IsConst()) ||
                         (ptr->IsArray() && ptr->Array()->IsConst()))) {
-    *(heap_.base() + reg + 1) = Value::Clone(Value(*ptr));
+    *ptr = Value::Clone(Value(*ptr));
   }
   Value tmp(std::move(*ptr));
   Value::UpdateValueByPath(tmp, value, path);
@@ -498,7 +554,10 @@ bool VMContext::CheckTableShadowUpdatedWithTopLevelVariable(
       reg = reg_info->second;
     }
     result.erase(front_value_iter);
-    const auto* ptr = heap_.base() + reg + 1;
+    const auto* ptr = GetToplevelSlot(reg);
+    if (unlikely(ptr == nullptr)) {
+      return true;
+    }
 
     for (auto& it : result) {
       if (ptr->IsTable()) {
@@ -548,8 +607,8 @@ void VMContext::ResetTopLevelVariable() {
     }
 
     long reg = iter.second;
-    auto* value = heap_.base() + reg + 1;
-    if (!value->IsCallable()) {
+    auto* value = GetToplevelSlot(reg);
+    if (value != nullptr && !value->IsCallable()) {
       value->SetNil();
     }
   }
@@ -569,7 +628,9 @@ void VMContext::ResetTopLevelVariableByVal(const Value& val) {
         return;
       }
       long reg = reg_info->second;
-      (*(heap_.base() + reg + 1)).SetNil();
+      if (auto* slot = GetToplevelSlot(reg); slot != nullptr) {
+        slot->SetNil();
+      }
     }
   }
 }
@@ -578,7 +639,11 @@ lepus::Value VMContext::GetTopLevelVariable(bool ignore_callable) {
   auto dictionary = lepus::Dictionary::Create();
   for (auto it : top_level_variables_) {
     if (!base::BeginsWith(it.first.str(), "$")) {
-      auto value = *(heap_.base() + it.second + 1);
+      const auto* slot = GetToplevelSlot(it.second);
+      if (unlikely(slot == nullptr)) {
+        continue;
+      }
+      auto value = *slot;
       if (ignore_callable && value.IsCallable()) {
         continue;
       }
@@ -592,7 +657,11 @@ bool VMContext::GetTopLevelVariableByName(const base::String& name,
                                           Value* ret) {
   auto variable = top_level_variables_.find(name);
   if (variable != top_level_variables_.end()) {
-    RestrictedValue::Assign(*ret, *(heap_.base() + variable->second + 1));
+    const auto* slot = GetToplevelSlot(variable->second);
+    if (unlikely(slot == nullptr)) {
+      return false;
+    }
+    RestrictedValue::Assign(*ret, *slot);
     return true;
   }
   return false;
@@ -600,13 +669,24 @@ bool VMContext::GetTopLevelVariableByName(const base::String& name,
 
 int32_t VMContext::CallFunction(RestrictedValue* function, size_t argc,
                                 RestrictedValue* ret) {
+  if (unlikely(function == nullptr)) {
+    return 0;
+  }
   if (unlikely(function->IsClosure())) {
+    fml::RefPtr<Closure> closure = Closure::From(*function);
+    if (unlikely(!closure || !closure->function())) {
+      return 0;
+    }
+    if (unlikely(function < heap_.base() ||
+                 function + 1 + Heap::kMaxFrameRegisterCount > heap_.end())) {
+      current_exception_ = "RangeError: Maximum call stack size exceeded.";
+      err_code_ = error::E_MTS_RUNTIME_ERROR;
+      return -1;
+    }
     heap_.top_ = function + 1;
-    auto lepus_function = fml::static_ref_ptr_cast<Closure>(
-                              UnsafeOp::TypeSure::GetRefCounted(*function))
-                              ->function();
+    auto lepus_function = closure->function();
     const Instruction* ins = lepus_function->GetOpCodes();
-    Frame frame(heap_.top_, function, ret, ins,
+    Frame frame(heap_.top_, std::move(closure), ret, ins,
                 ins + lepus_function->OpCodeSize(), current_frame_, 0);
     if (unlikely(is_debug_enabled_)) {
       auto debug_delegate = debug_delegate_.lock();
@@ -622,8 +702,14 @@ int32_t VMContext::CallFunction(RestrictedValue* function, size_t argc,
     return 1;
   } else if (function->IsCFunction()) {
     TRACE_EVENT(LYNX_TRACE_CATEGORY, VM_CONTEXT_CALL_C_FUNCTION);
+    if (unlikely(function < heap_.base() || function >= heap_.end() ||
+                 argc > static_cast<size_t>(heap_.end() - function - 1))) {
+      current_exception_ = "RangeError: Maximum call stack size exceeded.";
+      err_code_ = error::E_MTS_RUNTIME_ERROR;
+      return -1;
+    }
     heap_.top_ = function + argc + 1;
-    Frame frame(function + 1, function, ret, nullptr, nullptr, current_frame_,
+    Frame frame(function + 1, nullptr, ret, nullptr, nullptr, current_frame_,
                 0);
     if (unlikely(is_debug_enabled_)) {
       auto debug_delegate = debug_delegate_.lock();
@@ -717,19 +803,18 @@ bool VMContext::ReportException(const std::string& exception_info, int& pc,
       current_pc++;
       current_frame->current_pc_ = current_pc;
       if (Instruction::GetOpCode(i) == TypeLabel_Catch) {
+        if (unlikely(!current_frame_->closure_ ||
+                     !current_frame_->closure_->function())) {
+          break;
+        }
         pc = current_pc;
         find_caught_label = true;
         this->exception_info_ += (" function name backtrace:\n" +
                                   BuildBackTrace(frame_pc_, exception_frame_));
         instruction_length = static_cast<int>(current_frame_->end_ -
                                               current_frame_->instruction_);
-        if (current_frame_->function_) {
-          current_frame_closure = fml::static_ref_ptr_cast<Closure>(
-              current_frame_->function_->RefCounted());
-          if (current_frame_closure) {
-            current_frame_function = current_frame_closure->function().get();
-          }
-        }
+        current_frame_closure = current_frame_->closure_;
+        current_frame_function = current_frame_closure->function().get();
         current_frame_base = current_frame_->instruction_;
         current_frame_regs = current_frame_->register_;
         break;
@@ -750,13 +835,10 @@ bool VMContext::ReportException(const std::string& exception_info, int& pc,
         static_cast<int>(current_frame_->end_ - current_frame_->instruction_);
     current_frame_base = current_frame_->instruction_;
     current_frame_regs = current_frame_->register_;
-    if (current_frame_->function_) {
-      current_frame_closure = fml::static_ref_ptr_cast<Closure>(
-          current_frame_->function_->RefCounted());
-      if (current_frame_closure) {
-        current_frame_function = current_frame_closure->function().get();
-      }
-    }
+    current_frame_closure = current_frame_->closure_;
+    current_frame_function = current_frame_closure
+                                 ? current_frame_closure->function().get()
+                                 : nullptr;
     exception_info_.erase(exception_info_.find_last_not_of('\n') + 1,
                           exception_info_.size());
     this->exception_info_ += (" function name backtrace:\n" +
@@ -782,8 +864,7 @@ std::string VMContext::BuildBackTrace(const base::Vector<int>& pc,
   size_t index = 0;
   while (current_frame) {
     int current_pc = index >= pc.size() ? -1 : pc[index++];
-    fml::RefPtr<Closure> current_closure = fml::static_ref_ptr_cast<Closure>(
-        current_frame->function_->RefCounted());
+    fml::RefPtr<Closure> current_closure = current_frame->closure_;
     if (!current_closure.get()) break;
     fml::RefPtr<Function> current_function = current_closure->function();
     if (!current_function.get()) break;
@@ -991,15 +1072,16 @@ LEPUS_NOT_INLINE void VMContext::RunFrame_Op_GetTable_UnlikelyPath_String(
   }
 }
 
-LEPUS_NOT_INLINE void VMContext::RunFrame_Op_CreateBlockContext(
-    RunFrameContext& ctx) {
+LEPUS_NOT_INLINE bool VMContext::RunFrame_Op_CreateBlockContext(
+    RunFrameContext& ctx, const fml::RefPtr<Closure>& current_closure) {
+  if (unlikely(!current_closure)) {
+    return false;
+  }
   auto* a = GET_REGISTER_A_FROM_CTX(ctx);
   long array_size = Instruction::GetParamB(ctx.i) + 1;
 
   a->SetArray(CArray::Create());
   a->Array()->resize(array_size);
-  auto current_closure = fml::static_ref_ptr_cast<Closure>(
-      UnsafeOp::TypeSure::GetRefCounted(*current_frame_->function_));
   auto pre_context = current_closure->GetContext();
 
   a->SetProperty(0, pre_context);
@@ -1007,6 +1089,7 @@ LEPUS_NOT_INLINE void VMContext::RunFrame_Op_CreateBlockContext(
     a->SetProperty(i, pre_context.GetProperty(i));
   }
   closure_context_ = *a;
+  return true;
 }
 
 LEPUS_NOT_INLINE void VMContext::RunFrame_Label_EnterBlock(
@@ -1018,7 +1101,10 @@ LEPUS_NOT_INLINE void VMContext::RunFrame_Label_EnterBlock(
   block_context_.push(PrepareClosureContext(closure));
 }
 
-LEPUS_NOT_INLINE void VMContext::RunFrame_Label_LeaveBlock() {
+LEPUS_NOT_INLINE bool VMContext::RunFrame_Label_LeaveBlock() {
+  if (unlikely(block_context_.empty() || !closure_context_.IsArray())) {
+    return false;
+  }
   RestrictedValue current_context = std::move(closure_context_);
   long array_size = current_context.Array()->size();
   closure_context_ = std::move(block_context_.top());
@@ -1026,6 +1112,7 @@ LEPUS_NOT_INLINE void VMContext::RunFrame_Label_LeaveBlock() {
     closure_context_.SetProperty(i, current_context.GetProperty(i));
   }
   block_context_.pop();
+  return true;
 }
 
 void VMContext::RunFrame() {
@@ -1055,9 +1142,15 @@ void VMContext::RunFrame() {
   } else {
     current_dispatch_table = const_cast<const void**>(dispatch_table);
   }
-  // function is retained by closure, so we only retain the closure by RefPtr.
-  fml::RefPtr<Closure> closure = fml::static_ref_ptr_cast<Closure>(
-      UnsafeOp::TypeSure::GetRefCounted(*current_frame_->function_));
+  // Retain the frame's validated immutable closure reference; never re-read a
+  // mutable caller register slot while the frame is live.
+  fml::RefPtr<Closure> closure = current_frame_->closure_;
+  if (unlikely(!closure || !closure->function())) {
+    if (current_frame_->return_ != nullptr) {
+      current_frame_->return_->SetNil();
+    }
+    return;
+  }
   Function* function = closure->function().get();
   const Instruction* base = current_frame_->instruction_;
   if (base == nullptr) {
@@ -1173,38 +1266,70 @@ void VMContext::RunFrame() {
       BREAK;
       CASE(TypeOp_GetToplevelClosureVar) : {
         GET_REGISTER_A(i);
-        auto* b = GET_TOPLEVEL_B(i);
+        const long index = Instruction::GetParamB(i);
+        auto* b = GetToplevelSlot(index);
+        if (unlikely(b == nullptr)) {
+          TYPE_GUARD_TRAP(MakeInvalidBytecodeIndexMessage(
+              "toplevel variable", static_cast<size_t>(index),
+              static_cast<size_t>(Heap::kBaseHeapSize - 1)));
+        }
         RestrictedValue::Assign(*a, *b);
       }
       BREAK;
       CASE(TypeOp_SetToplevelClosureVar) : {
         GET_REGISTER_A(i);
-        auto* b = GET_TOPLEVEL_B(i);
+        const long index = Instruction::GetParamB(i);
+        auto* b = GetToplevelSlot(index);
+        if (unlikely(b == nullptr)) {
+          TYPE_GUARD_TRAP(MakeInvalidBytecodeIndexMessage(
+              "toplevel variable", static_cast<size_t>(index),
+              static_cast<size_t>(Heap::kBaseHeapSize - 1)));
+        }
         *b = *a;
       }
       BREAK;
       CASE(TypeOp_GetUpvalue) : {
         GET_REGISTER_A(i);
+        const size_t index = static_cast<size_t>(Instruction::GetParamB(i));
         auto* b = GET_UPVALUE_B(i);
+        if (unlikely(b == nullptr)) {
+          TYPE_GUARD_TRAP(MakeInvalidBytecodeIndexMessage(
+              "upvalue", index, closure->GetUpvalues().size()));
+        }
         RestrictedValue::Assign(*a, *b);
       }
       BREAK;
       CASE(TypeOp_SetUpvalue) : {
         GET_REGISTER_A(i);
+        const size_t index = static_cast<size_t>(Instruction::GetParamB(i));
         auto* b = GET_UPVALUE_B(i);
+        if (unlikely(b == nullptr)) {
+          TYPE_GUARD_TRAP(MakeInvalidBytecodeIndexMessage(
+              "upvalue", index, closure->GetUpvalues().size()));
+        }
         *b = *a;
       }
       BREAK;
       CASE(TypeOp_GetGlobal) : {
         GET_REGISTER_A(i);
+        const size_t index = static_cast<size_t>(Instruction::GetParamBx(i));
         auto* b = GET_GLOBAL_VALUE(i);
+        if (unlikely(b == nullptr)) {
+          TYPE_GUARD_TRAP(MakeInvalidBytecodeIndexMessage("global", index,
+                                                          global()->size()));
+        }
         RestrictedValue::Assign(*a, *b);
       }
       BREAK;
       CASE(TypeOp_SetGlobal) : BREAK;
       CASE(TypeOp_GetBuiltin) : {
         GET_REGISTER_A(i);
+        const size_t index = static_cast<size_t>(Instruction::GetParamBx(i));
         auto* b = GET_BUILTIN_VALUE(i);
+        if (unlikely(b == nullptr)) {
+          TYPE_GUARD_TRAP(MakeInvalidBytecodeIndexMessage("builtin", index,
+                                                          builtin()->size()));
+        }
         RestrictedValue::Assign(*a, *b);
       }
       BREAK;
@@ -1347,9 +1472,15 @@ void VMContext::RunFrame() {
         {
           GET_REGISTER_A(i);
           {
-            std::ostringstream msg;
-            msg << a;
-            bool caught = ReportException(msg.str(), pc, length, closure,
+            std::string thrown_msg;
+            if (a->IsString()) {
+              thrown_msg = a->StdString();
+            } else {
+              std::ostringstream msg;
+              Value(*a).PrintValue(msg);
+              thrown_msg = msg.str();
+            }
+            bool caught = ReportException(thrown_msg, pc, length, closure,
                                           function, base, regs, false);
             if (caught) {
               continue;
@@ -1362,10 +1493,9 @@ void VMContext::RunFrame() {
       CASE(TypeOp_Closure) : {
         GET_REGISTER_A(i);
         long index = Instruction::GetParamBx(i);
-        if (unlikely(!GenerateClosure(a, index))) {
-          TYPE_GUARD_TRAP(MakeInvalidBytecodeIndexMessage(
-              "child function", static_cast<size_t>(index),
-              function->GetChildFunction().size()));
+        std::string closure_error;
+        if (unlikely(!GenerateClosure(a, index, closure_error))) {
+          TYPE_GUARD_TRAP(closure_error);
         }
       }
       BREAK;
@@ -1872,10 +2002,7 @@ void VMContext::RunFrame() {
           long array_size = Instruction::GetParamB(i) + 1;
           auto arr = CArray::Create();
           arr->resize(array_size);
-          Frame* frame = current_frame_;
-          auto current_closure =
-              fml::static_ref_ptr_cast<Closure>(frame->function_->RefCounted());
-          arr->set(0, current_closure->GetContext());
+          arr->set(0, closure->GetContext());
           a->SetArray(std::move(arr));
         }
         RestrictedValue::Assign(closure_context_, *a);
@@ -1887,6 +2014,9 @@ void VMContext::RunFrame() {
       }
       BREAK;
       CASE(TypeOp_PopContext) : {
+        if (unlikely(context_.empty())) {
+          TYPE_GUARD_TRAP("Invalid Lepus context stack pop.");
+        }
         context_.pop();
         BREAK;
       }
@@ -2377,8 +2507,13 @@ void VMContext::RunFrame() {
       BREAK;
       CASE(TypeOp_Switch) : {
         GET_REGISTER_A(i);
-        long index = Instruction::GetParamBx(i);
-        long jmp = function->GetSwitch(index)->Switch(a);
+        const size_t index = static_cast<size_t>(Instruction::GetParamBx(i));
+        auto* sw = function->GetSwitch(static_cast<long>(index));
+        if (unlikely(sw == nullptr)) {
+          TYPE_GUARD_TRAP(MakeInvalidBytecodeIndexMessage(
+              "switch", index, function->SwitchesSize()));
+        }
+        long jmp = sw->Switch(a);
         pc += -1 + jmp;
       }
       BREAK;
@@ -2446,10 +2581,18 @@ void VMContext::RunFrame() {
       CASE(TypeOp_Noop) : BREAK;
       CASE(TypeLabel_EnterBlock) : RunFrame_Label_EnterBlock(closure);
       BREAK;
-      CASE(TypeLabel_LeaveBlock) : RunFrame_Label_LeaveBlock();
+      CASE(TypeLabel_LeaveBlock) : {
+        if (unlikely(!RunFrame_Label_LeaveBlock())) {
+          TYPE_GUARD_TRAP("Invalid Lepus block context leave.");
+        }
+      }
       BREAK;
-      CASE(TypeOp_CreateBlockContext) : run_frame_ctx.i = i;
-      RunFrame_Op_CreateBlockContext(run_frame_ctx);
+      CASE(TypeOp_CreateBlockContext) : {
+        run_frame_ctx.i = i;
+        if (unlikely(!RunFrame_Op_CreateBlockContext(run_frame_ctx, closure))) {
+          TYPE_GUARD_TRAP("Invalid Lepus frame closure.");
+        }
+      }
       BREAK;
     }
   }
@@ -2490,12 +2633,21 @@ void VMContext::RunFrame() {
   }
 }
 
-bool VMContext::GenerateClosure(RestrictedValue* value, long index) {
+bool VMContext::GenerateClosure(RestrictedValue* value, long index,
+                                std::string& error_msg) {
   Frame* frame = current_frame_;
-  auto current_closure = fml::static_ref_ptr_cast<Closure>(
-      UnsafeOp::TypeSure::GetRefCounted(*frame->function_));
-  auto function = current_closure->function()->GetChildFunction(index);
+  if (unlikely(frame == nullptr || !frame->closure_ ||
+               !frame->closure_->function())) {
+    error_msg = "Invalid Lepus frame closure.";
+    return false;
+  }
+  const auto& current_closure = frame->closure_;
+  auto parent_function = current_closure->function();
+  auto function = parent_function->GetChildFunction(index);
   if (unlikely(function == nullptr)) {
+    error_msg = MakeInvalidBytecodeIndexMessage(
+        "child function", static_cast<size_t>(index),
+        parent_function->GetChildFunction().size());
     return false;
   }
   auto closure = Closure::Create(function);
@@ -2505,11 +2657,32 @@ bool VMContext::GenerateClosure(RestrictedValue* value, long index) {
     closure->upvalues_.reserve(upvalues_count);
     for (int i = 0; static_cast<size_t>(i) < upvalues_count; ++i) {
       UpvalueInfo* info = function->GetUpvalue(i);
+      if (unlikely(info == nullptr)) {
+        error_msg = MakeInvalidBytecodeIndexMessage(
+            "upvalue", static_cast<size_t>(i), upvalues_count);
+        return false;
+      }
       if (info->in_parent_vars_) {
+        if (unlikely(info->register_ < 0 ||
+                     info->register_ >= Heap::kMaxFrameRegisterCount ||
+                     frame->register_ == nullptr ||
+                     frame->register_ + info->register_ >= heap_.end())) {
+          error_msg = MakeInvalidBytecodeIndexMessage(
+              "parent register", static_cast<size_t>(info->register_),
+              Heap::kMaxFrameRegisterCount);
+          return false;
+        }
         auto* v = frame->register_ + info->register_;
         closure->AddUpvalue(v);
       } else {
-        closure->AddUpvalue(current_closure->GetUpvalue(info->register_));
+        auto* v = current_closure->GetUpvalue(info->register_);
+        if (unlikely(v == nullptr)) {
+          error_msg = MakeInvalidBytecodeIndexMessage(
+              "parent upvalue", static_cast<size_t>(info->register_),
+              current_closure->GetUpvalues().size());
+          return false;
+        }
+        closure->AddUpvalue(v);
       }
     }
   }

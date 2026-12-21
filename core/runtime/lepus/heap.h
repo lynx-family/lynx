@@ -4,8 +4,10 @@
 #ifndef CORE_RUNTIME_LEPUS_HEAP_H_
 #define CORE_RUNTIME_LEPUS_HEAP_H_
 
+#include <utility>
 #include <vector>
 
+#include "core/runtime/lepus/function.h"
 #include "core/runtime/lepus/op_code.h"
 #include "core/runtime/lepus/restricted_value.h"
 
@@ -13,20 +15,23 @@ namespace lynx {
 namespace lepus {
 class Heap {
  public:
+  static constexpr int kBaseHeapSize = 10240;
+  static constexpr int kMaxFrameRegisterCount = 256;
+
   Heap() : heap_(kBaseHeapSize) { top_ = &heap_[0]; }
   RestrictedValue* top_;
   RestrictedValue* base() { return &heap_[0]; }
+  RestrictedValue* end() { return heap_.data() + heap_.size(); }
 
  private:
   friend class ContextBinaryWriter;
-  static constexpr int kBaseHeapSize = 10240;
   std::vector<RestrictedValue> heap_;
 };
 
 struct Frame {
   RestrictedValue* register_;
 
-  RestrictedValue* function_;
+  const fml::RefPtr<Closure> closure_;
 
   RestrictedValue* return_;
 
@@ -43,23 +48,25 @@ struct Frame {
 
   Frame()
       : register_(nullptr),
-        function_(nullptr),
+        closure_(nullptr),
         return_(nullptr),
         instruction_(nullptr),
         end_(nullptr),
         prev_frame_(nullptr),
-        current_pc_(0) {}
+        current_pc_(0),
+        debugger_frame_id_(0) {}
 
-  Frame(RestrictedValue* reg, RestrictedValue* function, RestrictedValue* ret,
-        const Instruction* ins, const Instruction* end, Frame* prev_frame,
-        int current_pc)
+  Frame(RestrictedValue* reg, fml::RefPtr<Closure> closure,
+        RestrictedValue* ret, const Instruction* ins, const Instruction* end,
+        Frame* prev_frame, int current_pc)
       : register_(reg),
-        function_(function),
+        closure_(std::move(closure)),
         return_(ret),
         instruction_(ins),
         end_(end),
         prev_frame_(prev_frame),
-        current_pc_(current_pc) {}
+        current_pc_(current_pc),
+        debugger_frame_id_(0) {}
   void SetDebuggerFrameId(int32_t id) { debugger_frame_id_ = id; }
 };
 }  // namespace lepus

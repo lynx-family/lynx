@@ -6,6 +6,7 @@
 
 #include <cstring>
 #include <functional>
+#include <iosfwd>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -556,6 +557,10 @@ struct RestrictedValue {
     };
   };
 };
+
+// Prevent register slot pointers (`RestrictedValue*`) from implicitly decaying
+// to `const void*` and formatting native addresses into streams.
+std::ostream& operator<<(std::ostream&, const RestrictedValue*) = delete;
 
 }  // namespace lepus
 }  // namespace lynx
