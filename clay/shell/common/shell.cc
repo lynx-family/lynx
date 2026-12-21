@@ -522,6 +522,16 @@ Shell::~Shell() {
         Rasterizer* rasterizer = raster_service->GetRasterizer();
         service_manager->Detach<clay::Owner::kRaster>();
         delete rasterizer;
+        if (CLAY_LINUX_HEADLESS_SKITY && unref_queue && output_surface) {
+          // Surface teardown may have unbound EGL. Drop both context references
+          // while deferred texture destruction can still use GL.
+          auto current = output_surface->MakeCurrent();
+          if (current && current->GetResult()) {
+            unref_queue->Drain();
+            unref_queue->SetContext(nullptr);
+            output_surface->ReleaseMainGrContext();
+          }
+        }
         if (p.has_value()) {
           p->set_value();
         }

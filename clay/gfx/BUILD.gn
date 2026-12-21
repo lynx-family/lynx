@@ -185,6 +185,11 @@ if (enable_unittests) {
         "//third_party/angle:includes",
       ]
     }
+    if (is_linux && is_headless && enable_skity && !enable_software_rendering) {
+      sources += [ "shared_image/epoxy_shm_lifecycle_unittests.cc" ]
+      deps += [ "shared_image" ]
+      libs = [ "epoxy" ]
+    }
   }
 
   if (enable_skity) {

@@ -26,6 +26,9 @@ class OutputSurface : public fml::RefCountedThreadSafe<OutputSurface> {
 
   virtual clay::GrContextPtr GetMainGrContext();
 
+  // Called on the raster thread with the context current at final shutdown.
+  virtual void ReleaseMainGrContext() {}
+
   virtual std::unique_ptr<GLContextResult> MakeCurrent();
 
 #ifdef ENABLE_SKITY

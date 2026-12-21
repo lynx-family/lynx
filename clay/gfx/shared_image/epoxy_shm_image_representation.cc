@@ -42,8 +42,13 @@ EpoxyShmImageRepresentation::EpoxyShmImageRepresentation(
     : GLImageRepresentation(std::move(backing)) {}
 
 EpoxyShmImageRepresentation::~EpoxyShmImageRepresentation() {
-  UnbindFrameBuffer();
-  ReleaseTexImage();
+  // Skity can release the borrowed texture after the producer has unbound
+  // EGL. Never dispatch GL deletes against another view's object names.
+  if (context_ != EGL_NO_CONTEXT && eglGetCurrentContext() == context_ &&
+      eglGetCurrentDisplay() == display_) {
+    UnbindFrameBuffer();
+    ReleaseTexImage();
+  }
 }
 
 ImageRepresentationType EpoxyShmImageRepresentation::GetType() const {
@@ -73,6 +78,11 @@ EpoxyShmImageRepresentation::GetTexImage() {
       return std::nullopt;
     }
 
+    display_ = eglGetCurrentDisplay();
+    context_ = eglGetCurrentContext();
+    if (display_ == EGL_NO_DISPLAY || context_ == EGL_NO_CONTEXT) {
+      return std::nullopt;
+    }
     GLuint texture;
     glGenTextures(1, &texture);
     clay::ScopedTextureBinder scoped_texture_binder(GL_TEXTURE_2D, texture);
@@ -83,8 +93,11 @@ EpoxyShmImageRepresentation::GetTexImage() {
 
     switch (backing->GetType()) {
       case SharedImageBacking::BackingType::kShmImage: {
-        static_cast<EpoxyShmImageBacking*>(backing)->BindToTexture(
-            GL_TEXTURE_2D);
+        if (!static_cast<EpoxyShmImageBacking*>(backing)->BindToTexture(
+                GL_TEXTURE_2D)) {
+          glDeleteTextures(1, &texture);
+          return std::nullopt;
+        }
         break;
       }
       default: {

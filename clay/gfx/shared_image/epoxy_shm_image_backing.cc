@@ -66,6 +66,15 @@ bool EpoxyShmImageBacking::CreateEGLImageIfNeeded() {
       return false;
     }
 
+    // Resolve through the producer's EGL implementation. The delayed release
+    // may run after the last context has been unbound, when libepoxy cannot
+    // select an extension provider from the current display.
+    destroy_image_ = reinterpret_cast<PFNEGLDESTROYIMAGEKHRPROC>(
+        eglGetProcAddress("eglDestroyImageKHR"));
+    if (!destroy_image_) {
+      return false;
+    }
+
     fml::MessageLoop::EnsureInitializedForCurrentThread();
     fml::RefPtr<fml::TaskRunner> task_runner =
         fml::MessageLoop::GetCurrent().GetTaskRunner();
@@ -134,10 +143,13 @@ SharedImageBacking::BackingType EpoxyShmImageBacking::GetType() const {
   return BackingType::kShmImage;
 }
 
-void EpoxyShmImageBacking::BindToTexture(EGLenum target) {
-  CreateEGLImageIfNeeded();
+bool EpoxyShmImageBacking::BindToTexture(EGLenum target) {
+  if (!CreateEGLImageIfNeeded()) {
+    return false;
+  }
   glEGLImageTargetTexture2DOES(target, egl_image_);
   FML_DCHECK(static_cast<EGLint>(EGL_SUCCESS) == eglGetError());
+  return true;
 }
 
 fml::RefPtr<SharedImageRepresentation>
@@ -229,11 +241,16 @@ EpoxyShmImageBacking::~EpoxyShmImageBacking() {
   }
   if (task_runner_) {
     fml::TaskRunner::RunNowOrPostTask(
-        task_runner_,
-        [task_runner = task_runner_, egl_display = egl_display_,
-         egl_image = egl_image_, texture_id = texture_id_]() mutable {
-          eglDestroyImageKHR(egl_display, egl_image);
-          glDeleteTextures(1, &texture_id);
+        task_runner_, [task_runner = task_runner_, display = egl_display_,
+                       context = egl_context_, image = egl_image_,
+                       texture = texture_id_, destroy_image = destroy_image_] {
+          // EGLImages belong to the display; GL texture names belong to the
+          // context. A lost context reclaims its names when it is destroyed.
+          destroy_image(display, image);
+          if (eglGetCurrentDisplay() == display &&
+              eglGetCurrentContext() == context) {
+            glDeleteTextures(1, &texture);
+          }
         });
   }
 }

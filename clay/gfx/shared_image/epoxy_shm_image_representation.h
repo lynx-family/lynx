@@ -5,6 +5,8 @@
 #ifndef CLAY_GFX_SHARED_IMAGE_EPOXY_SHM_IMAGE_REPRESENTATION_H_
 #define CLAY_GFX_SHARED_IMAGE_EPOXY_SHM_IMAGE_REPRESENTATION_H_
 
+#include <epoxy/egl.h>
+
 #include <memory>
 #include <optional>
 
@@ -32,6 +34,8 @@ class EpoxyShmImageRepresentation : public GLImageRepresentation {
   std::optional<FramebufferInfo> BindFrameBuffer() override;
   bool UnbindFrameBuffer() override;
 
+  EGLDisplay display_ = EGL_NO_DISPLAY;
+  EGLContext context_ = EGL_NO_CONTEXT;
   uint32_t texture_id_ = 0;
   uint32_t fbo_id_ = 0;
 };

@@ -33,7 +33,7 @@ class EpoxyShmImageBacking : public SharedImageBacking {
       skity::GPUContext* skity_context) override;
 #endif  // ENABLE_SKITY
 
-  void BindToTexture(EGLenum target);
+  bool BindToTexture(EGLenum target);
 
   void CopyPixelsToTexture();
   void CopyPixelsToShm();
@@ -44,6 +44,7 @@ class EpoxyShmImageBacking : public SharedImageBacking {
   EGLImageKHR egl_image_ = nullptr;
   EGLDisplay egl_display_ = nullptr;
   EGLContext egl_context_ = nullptr;
+  PFNEGLDESTROYIMAGEKHRPROC destroy_image_ = nullptr;
 
   GLuint texture_id_ = 0;
   GraphicsMemoryHandle shm_buffer_ = nullptr;
