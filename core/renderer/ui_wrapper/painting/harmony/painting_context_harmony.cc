@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "core/renderer/dom/element.h"
+#include "core/renderer/dom/lynx_get_ui_result.h"
 #include "core/renderer/trace/renderer_trace_event_def.h"
 #include "core/renderer/ui_wrapper/layout/harmony/text_layout_harmony.h"
 #include "core/renderer/ui_wrapper/layout/harmony/text_measurer_harmony.h"
@@ -421,36 +422,53 @@ std::vector<float> PaintingContextHarmony::ScrollBy(int64_t id, float width,
   return std::vector<float>{0, 0, width, height};
 }
 
+namespace {
+
+shell::UIOperation CreateInvokeUIMethodOperation(
+    const std::shared_ptr<PaintingContextHarmonyRef>& harmony_ref, int64_t id,
+    const std::string& method, const pub::Value& params,
+    const std::function<void(int32_t, const pub::Value&)>& callback) {
+  auto lepus_params =
+      pub::ValueUtils::ConvertValueToLepusValue(params).ToLepusValue();
+  return [harmony_ref, id, method, lepus_params = std::move(lepus_params),
+          callback]() mutable {
+    harmony_ref->InvokeUIMethod(
+        id, method, lepus_params,
+        [harmony_ref, callback](int32_t code, const lepus::Value& data) {
+          auto callback_data = data.ToLepusValue();
+          harmony_ref->GetUIOwner()->RunTaskOnTASMThread(
+              [callback, code, data = std::move(callback_data)]() {
+                callback(code, PubLepusValue(std::move(data)));
+              });
+        });
+  };
+}
+
+}  // namespace
+
 void PaintingContextHarmony::Invoke(
     int64_t id, const std::string& method, const pub::Value& params,
     const std::function<void(int32_t code, const pub::Value& data)>& callback) {
-  base::MoveOnlyClosure<void, int32_t, const lepus::Value&> cb =
-      [platform_ref = platform_ref_, callback](int32_t code,
-                                               const lepus::Value& data) {
-        auto harmony_ref =
-            std::static_pointer_cast<PaintingContextHarmonyRef>(platform_ref);
-        auto callback_data = data.ToLepusValue();
-        harmony_ref->GetUIOwner()->RunTaskOnTASMThread(
-            [callback, code, data = std::move(callback_data)]() {
-              callback(code, PubLepusValue(std::move(data)));
-            });
-      };
-  auto lepus_params =
-      pub::ValueUtils::ConvertValueToLepusValue(params).ToLepusValue();
-
-  Enqueue([platform_ref = platform_ref_, id, method,
-           lepus_params = std::move(lepus_params),
-           cb = std::move(cb)]() mutable {
-    auto harmony_ref =
-        std::static_pointer_cast<PaintingContextHarmonyRef>(platform_ref);
-    harmony_ref->InvokeUIMethod(id, method, lepus_params, std::move(cb));
-  });
+  auto harmony_ref =
+      std::static_pointer_cast<PaintingContextHarmonyRef>(platform_ref_);
+  const auto& runner = harmony_ref->GetUIOwner()->GetUITaskRunner();
+  if (!runner) {
+    callback(LynxGetUIResult::NO_UI_FOR_NODE,
+             PubLepusValue(lepus::Value("UI thread is unavailable")));
+    return;
+  }
+  // A standalone method invocation may leave the render pipeline idle.
+  runner->PostTask(
+      CreateInvokeUIMethodOperation(harmony_ref, id, method, params, callback));
 }
 
 void PaintingContextHarmony::EnqueueInvoke(
     int64_t id, const std::string& method, const pub::Value& params,
     const std::function<void(int32_t code, const pub::Value& data)>& callback) {
-  Invoke(id, method, params, callback);
+  auto harmony_ref =
+      std::static_pointer_cast<PaintingContextHarmonyRef>(platform_ref_);
+  Enqueue(
+      CreateInvokeUIMethodOperation(harmony_ref, id, method, params, callback));
 }
 
 int32_t PaintingContextHarmony::GetTagInfo(const std::string& tag_name) {
