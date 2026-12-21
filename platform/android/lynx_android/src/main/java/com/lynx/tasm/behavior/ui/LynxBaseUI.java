@@ -2287,7 +2287,8 @@ public abstract class LynxBaseUI
 
   @LynxProp(name = PropsConstants.ACCESSIBILITY_ACTIONS)
   public void setAccessibilityActions(ReadableArray array) {
-    mAccessibilityActions = array.asArrayList();
+    // Removing the prop passes null. Both null and an empty array clear the custom actions.
+    mAccessibilityActions = array == null || array.size() == 0 ? null : array.asArrayList();
   }
 
   @LynxUIMethod

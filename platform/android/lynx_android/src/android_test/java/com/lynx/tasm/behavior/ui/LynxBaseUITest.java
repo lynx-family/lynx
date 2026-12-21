@@ -4,8 +4,10 @@
 
 package com.lynx.tasm.behavior.ui;
 
+import static androidx.core.view.accessibility.AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_ACCESSIBILITY_FOCUS;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
@@ -221,6 +223,34 @@ public class LynxBaseUITest {
       assertFalse(updatedActions.containsKey("Share"));
       assertFalse(updatedActions.containsValue(shareId));
       ui.getView().performAccessibilityAction(shareId, null);
+
+      // An empty array removes the last custom action. Its old ID must no longer fire an event.
+      int saveId = updatedActions.get("Save");
+      ui.setAccessibilityActions(JavaOnlyArray.of());
+      assertFalse(getNamedAccessibilityActions(ui).containsValue(saveId));
+      ui.getView().performAccessibilityAction(saveId, null);
+
+      // Restore the action, then remove the prop. Android's accessibility focus action must remain.
+      ui.setAccessibilityActions(JavaOnlyArray.of("Save"));
+      ui.setAccessibilityActions(null);
+      // Android skips system actions for detached Views. Supply the focus action before
+      // the delegate initializes the node, as Android would for an attached View.
+      AccessibilityNodeInfoCompat node = AccessibilityNodeInfoCompat.obtain(ui.getView());
+      try {
+        node.addAction(ACTION_ACCESSIBILITY_FOCUS);
+        ui.getView().onInitializeAccessibilityNodeInfo(node.unwrap());
+        assertTrue(node.isScreenReaderFocusable());
+        // AndroidX wraps each action again, so compare IDs instead of object references.
+        boolean hasFocusAction = false;
+        for (AccessibilityNodeInfoCompat.AccessibilityActionCompat action : node.getActionList()) {
+          hasFocusAction |= action.getId() == ACTION_ACCESSIBILITY_FOCUS.getId();
+          assertNotEquals(saveId, action.getId());
+        }
+        assertTrue(hasFocusAction);
+      } finally {
+        node.recycle();
+      }
+      ui.getView().performAccessibilityAction(saveId, null);
       verifyNoMoreInteractions(emitter);
     } finally {
       wrapper.onDestroy();

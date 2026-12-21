@@ -55,6 +55,7 @@ struct PlatformRendererState {
 struct PlatformRendererInitConfig {
   int32_t fragment_parent_id = -1;
   bool is_direct_child_of_compatible_component = false;
+  bool accessibility_enabled = false;
 };
 
 // Abstract base class for platform-specific UI rendering operations.

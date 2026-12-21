@@ -107,7 +107,10 @@ bool Fragment::CreateLayerIfNeeded(const fml::RefPtr<PropBundle>& init_data) {
       element_parent != nullptr ? element_parent->impl_id() : -1;
   init_config.is_direct_child_of_compatible_component =
       element()->is_direct_child_of_compatible_component();
-
+  // Standard Android renderers use the page's accessibility state at layer
+  // creation to filter both initial attributes and subsequent updates.
+  init_config.accessibility_enabled =
+      element_manager()->GetPageOptions().IsAccessibilityEnabled();
   behavior_->CreatePlatformRenderer(init_data, init_config);
   has_platform_renderer_ = true;
   InvalidateClipPath();

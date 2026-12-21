@@ -1407,6 +1407,7 @@ public class com::lynx::tasm::behavior::render::ContainerRenderer : ViewGroup, c
   public View com.lynx.tasm.behavior.render.ContainerRenderer.getView();
   public com.lynx.tasm.behavior.render.ContainerRenderer.ContainerRenderer(LynxContext context);
   public boolean com.lynx.tasm.behavior.render.ContainerRenderer.onTouchEvent(MotionEvent event);
+  public boolean com.lynx.tasm.behavior.render.ContainerRenderer.onHoverEvent(MotionEvent event);
   public void com.lynx.tasm.behavior.render.ContainerRenderer.applyRendererHostFilter(int type, float amount);
 }
 
@@ -7606,6 +7607,7 @@ public class abstract com::lynx::tasm::behavior::ui::LynxUI : com.lynx.tasm.beha
   public boolean com.lynx.tasm.behavior.ui.LynxUI< T extends View >.getVisibility();
   public boolean com.lynx.tasm.behavior.ui.LynxUI< T extends View >.isVisible();
   public void com.lynx.tasm.behavior.ui.LynxUI< T extends View >.setAccessibilityLabel(@Nullable Dynamic value);
+  public void com.lynx.tasm.behavior.ui.LynxUI< T extends View >.setAccessibilityActions(ReadableArray array);
   public void com.lynx.tasm.behavior.ui.LynxUI< T extends View >.setAccessibilityElement(@Nullable Dynamic value);
   public HeroAnimOwner com.lynx.tasm.behavior.ui.LynxUI< T extends View >.getFakeSharedElementManager();
   public void com.lynx.tasm.behavior.ui.LynxUI< T extends View >.execEnterAnim(HeroTransitionManager.LynxViewEnterFinishListener listener);
@@ -10052,6 +10054,24 @@ public class com::lynx::tasm::behavior::render::Renderer :  {
   public void com.lynx.tasm.behavior.render.Renderer.onDestroy();
   public void com.lynx.tasm.behavior.render.Renderer.applySubtreeProperties(java.nio.ByteBuffer buffer, int count);
   public static Matrix com.lynx.tasm.behavior.render.Renderer.createTransformMatrix(float[] transform);
+}
+
+public class com::lynx::tasm::behavior::ui::accessibility::RendererAccessibilityNode : com.lynx.tasm.behavior.ui.accessibility.ILynxAccessibilityNodeHost {
+  public static RendererAccessibilityNode com.lynx.tasm.behavior.ui.accessibility.RendererAccessibilityNode.attach(LynxContext context, View view, int sign);
+  public void com.lynx.tasm.behavior.ui.accessibility.RendererAccessibilityNode.updateAttributes(PropBundle bundle);
+  public void com.lynx.tasm.behavior.ui.accessibility.RendererAccessibilityNode.detach();
+  public boolean com.lynx.tasm.behavior.ui.accessibility.RendererAccessibilityNode.consumesHoverEvent();
+  public View com.lynx.tasm.behavior.ui.accessibility.RendererAccessibilityNode.getView();
+  public LynxContext com.lynx.tasm.behavior.ui.accessibility.RendererAccessibilityNode.getLynxContext();
+  public int com.lynx.tasm.behavior.ui.accessibility.RendererAccessibilityNode.getSign();
+  public CharSequence com.lynx.tasm.behavior.ui.accessibility.RendererAccessibilityNode.getAccessibilityLabel();
+  public String com.lynx.tasm.behavior.ui.accessibility.RendererAccessibilityNode.getAccessibilityStatus();
+  public ArrayList< String > com.lynx.tasm.behavior.ui.accessibility.RendererAccessibilityNode.getAccessibilityActions();
+  public LynxAccessibilityHelper.LynxAccessibilityTraits com.lynx.tasm.behavior.ui.accessibility.RendererAccessibilityNode.getAccessibilityTraits();
+  public String com.lynx.tasm.behavior.ui.accessibility.RendererAccessibilityNode.getAccessibilityRoleDescription();
+  public Map< String, EventsListener > com.lynx.tasm.behavior.ui.accessibility.RendererAccessibilityNode.getEvents();
+  public boolean com.lynx.tasm.behavior.ui.accessibility.RendererAccessibilityNode.isImportantForAccessibility();
+  public void com.lynx.tasm.behavior.ui.accessibility.RendererAccessibilityNode.onAccessibilityFocused();
 }
 
 public class abstract com::lynx::tasm::rendernode::compat::RenderNodeCompat :  {

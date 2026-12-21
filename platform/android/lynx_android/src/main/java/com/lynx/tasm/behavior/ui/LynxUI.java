@@ -42,11 +42,13 @@ import android.text.TextUtils;
 import android.util.Base64;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.accessibility.AccessibilityEvent;
 import android.view.inputmethod.InputMethodManager;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.RestrictTo;
 import androidx.core.util.Consumer;
+import androidx.core.util.ObjectsCompat;
 import androidx.core.view.ViewCompat;
 import com.lynx.react.bridge.Callback;
 import com.lynx.react.bridge.Dynamic;
@@ -73,6 +75,7 @@ import com.lynx.tasm.behavior.PropsConstants;
 import com.lynx.tasm.behavior.StyleConstants;
 import com.lynx.tasm.behavior.herotransition.HeroAnimOwner;
 import com.lynx.tasm.behavior.herotransition.HeroTransitionManager;
+import com.lynx.tasm.behavior.ui.accessibility.CustomAccessibilityDelegateCompat;
 import com.lynx.tasm.behavior.ui.accessibility.LynxAccessibilityWrapper;
 import com.lynx.tasm.behavior.ui.list.UIList;
 import com.lynx.tasm.behavior.ui.shapes.BasicShape;
@@ -1113,6 +1116,21 @@ public abstract class LynxUI<T extends View> extends LynxBaseUI implements IProc
     if (mView != null) {
       mView.setFocusable(true);
       mView.setContentDescription(getAccessibilityLabel());
+    }
+  }
+
+  @Override
+  public void setAccessibilityActions(ReadableArray array) {
+    List<String> previousActions = getAccessibilityActions();
+    super.setAccessibilityActions(array);
+    if (mView == null || ObjectsCompat.equals(previousActions, getAccessibilityActions())
+        || !ViewCompat.isAttachedToWindow(mView)) {
+      return;
+    }
+    // The delegate adds custom actions when Android queries the node. Ask Android to refresh
+    // the cached node when the action list changes or is cleared.
+    if (ViewCompat.getAccessibilityDelegate(mView) instanceof CustomAccessibilityDelegateCompat) {
+      mView.sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED);
     }
   }
 

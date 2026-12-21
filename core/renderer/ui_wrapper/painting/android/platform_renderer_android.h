@@ -55,6 +55,7 @@ class PlatformRendererAndroid : public PlatformRendererImpl {
   PlatformRendererContext* context_;
   PlatformRendererContext::PreparationScheduler::TaskRef preparation_;
   bool android_view_created_{false};
+  bool accessibility_enabled_{false};
 
   // Initialize the Android view
   void InitializeAndroidView(const fml::RefPtr<PropBundle>& init_data,

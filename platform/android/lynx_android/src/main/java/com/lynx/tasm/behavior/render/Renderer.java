@@ -16,6 +16,7 @@ import com.lynx.tasm.behavior.LynxContext;
 import com.lynx.tasm.behavior.PropsConstants;
 import com.lynx.tasm.behavior.ui.LynxBaseUI;
 import com.lynx.tasm.behavior.ui.PropBundle;
+import com.lynx.tasm.behavior.ui.accessibility.RendererAccessibilityNode;
 import com.lynx.tasm.behavior.ui.list.container.UIListContainer;
 import com.lynx.tasm.behavior.ui.scroll.AndroidScrollView;
 import java.util.ArrayList;
@@ -44,6 +45,7 @@ public class Renderer {
   private java.nio.ByteBuffer mDisplayListDataBuffer = null;
   private IRendererHost mRenderHost;
   private LynxBaseUI mUIHost;
+  private RendererAccessibilityNode mAccessibilityNode;
   // Native wrappers and UIOwner parents can differ from the renderer tree.
   int mParentSign = -1;
   private boolean mNativeInteractionEnabled;
@@ -264,6 +266,11 @@ public class Renderer {
 
   void setRenderHost(IRendererHost renderHost) {
     mRenderHost = renderHost;
+    // A LynxUI host already manages accessibility for its View. Avoid installing a second delegate.
+    if (mUIHost == null && renderHost != null) {
+      mAccessibilityNode =
+          RendererAccessibilityNode.attach(getLynxContext(), renderHost.getView(), mSign);
+    }
   }
 
   public IRendererHost getRendererHost() {
@@ -483,7 +490,21 @@ public class Renderer {
       mNativeInteractionEnabled =
           props.getProps().getBoolean(PropsConstants.NATIVE_INTERACTION_ENABLED, false);
     }
+    if (mAccessibilityNode != null && props != null) {
+      mAccessibilityNode.updateAttributes(props);
+    }
     updateAttributes(props);
+  }
+
+  boolean consumesAccessibilityHoverEvent() {
+    return mAccessibilityNode != null && mAccessibilityNode.consumesHoverEvent();
+  }
+
+  void releaseAccessibilityNode() {
+    if (mAccessibilityNode != null) {
+      mAccessibilityNode.detach();
+      mAccessibilityNode = null;
+    }
   }
 
   /**
@@ -495,7 +516,9 @@ public class Renderer {
   }
 
   public void updateExtraData(Object extraData) {}
+
   public void onDestroy() {
+    releaseAccessibilityNode();
     mParentSign = -1;
     mDisplayListApplier = null;
     mDisplayListItemsBuffer = null;
