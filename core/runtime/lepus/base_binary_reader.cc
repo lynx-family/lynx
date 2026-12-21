@@ -500,17 +500,15 @@ bool BaseBinaryReader::DecodeRawLynxValue(lynx_value& result) {
 
 bool BaseBinaryReader::DecodeContextBundle(runtime::ContextBundle* bundle) {
   if (bundle->IsLepusNG()) {
-    auto quick_bundle = static_cast<QuickContextBundle*>(bundle);
-    do {
-      if (!ReadCompactU64(&quick_bundle->lepusng_code_len())) break;
-      quick_bundle->lepus_code().resize(quick_bundle->lepusng_code_len());
-      if (!ReadData(quick_bundle->lepus_code().data(),
-                    static_cast<int>(quick_bundle->lepusng_code_len())))
-        break;
-      return true;
-    } while (false);
-    PrintError("Function %s, %d\n", __FUNCTION__, __LINE__);
-    return false;
+    auto* quick_bundle = static_cast<QuickContextBundle*>(bundle);
+    DECODE_COMPACT_U64(length);
+    ERROR_UNLESS(length <= std::numeric_limits<int>::max());
+
+    std::vector<uint8_t> code(length);
+    ERROR_UNLESS(ReadData(code.data(), static_cast<int>(length)));
+
+    quick_bundle->AddBytecode(std::move(code));
+    return true;
   }
 #if !ENABLE_JUST_LEPUSNG
   auto vm_bundle = static_cast<VMContextBundle*>(bundle);

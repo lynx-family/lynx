@@ -139,6 +139,23 @@ TEST_F(ByteArrayInputStreamTest, TestReadString1) {
   EXPECT_EQ(target_str, "st");
 }
 
+TEST_F(ByteArrayInputStreamTest, RejectsTruncatedCompact32) {
+  const uint8_t data[sizeof(uint32_t)] = {};
+  for (size_t len = 0; len < sizeof(data); ++len) {
+    SCOPED_TRACE(len);
+    ByteArrayInputStream stream(data, len);
+    uint32_t unsigned_result = 42;
+    EXPECT_EQ(0u, stream.ReadCompactU32(&unsigned_result));
+    EXPECT_EQ(0u, stream.offset());
+    EXPECT_EQ(42u, unsigned_result);
+
+    int32_t signed_result = -42;
+    EXPECT_EQ(0u, stream.ReadCompactS32(&signed_result));
+    EXPECT_EQ(0u, stream.offset());
+    EXPECT_EQ(-42, signed_result);
+  }
+}
+
 TEST_F(ByteArrayInputStreamTest, TestReadCompactU32) {
   std::string str = "test string";
 
@@ -146,7 +163,8 @@ TEST_F(ByteArrayInputStreamTest, TestReadCompactU32) {
       reinterpret_cast<const uint8_t*>(str.data()), str.size());
 
   uint32_t result = 0;
-  stream->ReadCompactU32(&result);
+  EXPECT_EQ(sizeof(result), stream->ReadCompactU32(&result));
+  EXPECT_EQ(sizeof(result), stream->offset());
   EXPECT_EQ(result, static_cast<uint32_t>('t') +
                         static_cast<uint32_t>('e' << 8) +
                         static_cast<uint32_t>('s' << 16) +
@@ -160,10 +178,22 @@ TEST_F(ByteArrayInputStreamTest, TestReadCompactS32) {
       reinterpret_cast<const uint8_t*>(str.data()), str.size());
 
   int32_t result = 0;
-  stream->ReadCompactS32(&result);
+  EXPECT_EQ(sizeof(result), stream->ReadCompactS32(&result));
+  EXPECT_EQ(sizeof(result), stream->offset());
   EXPECT_EQ(result, static_cast<int32_t>('t') + static_cast<int32_t>('e' << 8) +
                         static_cast<int32_t>('s' << 16) +
                         static_cast<int32_t>('t' << 24));
+}
+
+TEST_F(ByteArrayInputStreamTest, RejectsTruncatedCompactU64) {
+  const uint8_t data[sizeof(uint64_t)] = {};
+  for (size_t len = 0; len < sizeof(data); ++len) {
+    ByteArrayInputStream stream(data, len);
+    uint64_t result = 42;
+    EXPECT_EQ(0u, stream.ReadCompactU64(&result)) << "length: " << len;
+    EXPECT_EQ(0u, stream.offset());
+    EXPECT_EQ(42u, result);
+  }
 }
 
 TEST_F(ByteArrayInputStreamTest, TestReadCompactU64) {
@@ -173,7 +203,7 @@ TEST_F(ByteArrayInputStreamTest, TestReadCompactU64) {
       reinterpret_cast<const uint8_t*>(str.data()), str.size());
 
   uint64_t result = 0;
-  stream->ReadCompactU64(&result);
+  EXPECT_EQ(sizeof(result), stream->ReadCompactU64(&result));
   EXPECT_EQ(result, static_cast<uint64_t>('t') +
                         static_cast<uint64_t>('e' << 8) +
                         static_cast<uint64_t>('s' << 16) +

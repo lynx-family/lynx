@@ -27,9 +27,9 @@ void ExpectIntResult(QuickContext* context, const std::string& function_name,
 
 TEST(QuickContextSourceBundleTest, DeserializesAndExecutesSource) {
   QuickContextBundle bundle;
-  bundle.SetSource("function sourceResult() { return 42; }");
+  bundle.AddSource("function sourceResult() { return 42; }");
 
-  EXPECT_EQ(bundle.source_file_name(), "file:///main-thread.js");
+  EXPECT_EQ(bundle.script().file_name, "file:///main-thread.js");
   QuickContext context;
   ASSERT_TRUE(context.DeSerialize(bundle, false, nullptr, nullptr));
   EXPECT_TRUE(LEPUS_IsUndefined(context.GetTopLevelFunction()));
@@ -45,7 +45,7 @@ TEST(QuickContextSourceBundleTest, ReleasesUnusedEntryResultInRCMode) {
   auto* header = static_cast<LEPUSRefCountHeader*>(LEPUS_VALUE_GET_PTR(global));
   const int before = header->ref_count;
   QuickContextBundle bundle;
-  bundle.SetSource("globalThis");
+  bundle.AddSource("globalThis");
   EXPECT_TRUE(context.ExecuteBinaryWithBundle(&bundle, nullptr));
   EXPECT_EQ(header->ref_count, before);
   LEPUS_FreeValue(js, global);
@@ -53,7 +53,7 @@ TEST(QuickContextSourceBundleTest, ReleasesUnusedEntryResultInRCMode) {
 
 TEST(QuickContextSourceBundleTest, DeserializesSourceIntoReusedContext) {
   QuickContextBundle initial_bundle;
-  initial_bundle.SetSource("function initialResult() { return 1; }");
+  initial_bundle.AddSource("function initialResult() { return 1; }");
 
   QuickContext context;
   ASSERT_TRUE(
@@ -61,7 +61,7 @@ TEST(QuickContextSourceBundleTest, DeserializesSourceIntoReusedContext) {
   ASSERT_TRUE(context.ExecuteBinaryWithBundle(&initial_bundle, nullptr));
 
   QuickContextBundle reused_bundle;
-  reused_bundle.SetSource("function reusedResult() { return 2; }");
+  reused_bundle.AddSource("function reusedResult() { return 2; }");
   Value eval_result;
   ASSERT_TRUE(context.DeSerialize(reused_bundle, true, &eval_result,
                                   "dynamic-component.js"));
@@ -72,9 +72,9 @@ TEST(QuickContextSourceBundleTest, DeserializesSourceIntoReusedContext) {
 
 TEST(QuickContextSourceBundleTest, RejectsInvalidSourceAtExecution) {
   QuickContextBundle bundle;
-  bundle.SetSource("\n\nfunction invalid(", "invalid.js");
+  bundle.AddSource("\n\nfunction invalid(", "invalid.js");
 
-  EXPECT_EQ(bundle.source_file_name(), "invalid.js");
+  EXPECT_EQ(bundle.script().file_name, "invalid.js");
   QuickContext context;
   ASSERT_TRUE(context.DeSerialize(bundle, false, nullptr, nullptr));
   EXPECT_FALSE(context.ExecuteBinaryWithBundle(&bundle, nullptr));
@@ -84,9 +84,10 @@ TEST(QuickContextSourceBundleTest, RejectsInvalidSourceAtExecution) {
   EXPECT_FALSE(
       context.EvalBuf(kThrow, sizeof(kThrow) - 1, result, "script.js"));
 
-  bundle.SetSource(kThrow);
-  ASSERT_TRUE(context.DeSerialize(bundle, false, nullptr, nullptr));
-  EXPECT_TRUE(context.ExecuteBinaryWithBundle(&bundle, nullptr));
+  QuickContextBundle throwing;
+  throwing.AddSource(kThrow);
+  ASSERT_TRUE(context.DeSerialize(throwing, false, nullptr, nullptr));
+  EXPECT_TRUE(context.ExecuteBinaryWithBundle(&throwing, nullptr));
 }
 
 TEST(QuickContextSourceBundleTest, CompilesWithoutExecutingOrReplacingEntry) {
@@ -94,7 +95,7 @@ TEST(QuickContextSourceBundleTest, CompilesWithoutExecutingOrReplacingEntry) {
     QuickContextBundle bundle;
     {
       QuickContext compiler(nullptr, disable_gc);
-      auto& code = bundle.lepus_code();
+      std::vector<uint8_t> code;
       auto error = compiler.CompileScript("globalThis.compiledResult = 42;",
                                           "entry.js", code);
       ASSERT_TRUE(error.empty()) << error;
@@ -107,9 +108,9 @@ TEST(QuickContextSourceBundleTest, CompilesWithoutExecutingOrReplacingEntry) {
       error = compiler.CompileScript("function (", "bad.js", code);
       EXPECT_NE(error.find("SyntaxError"), std::string::npos);
       EXPECT_EQ(saved, code);
+      bundle.AddBytecode(std::move(code));
     }
 
-    bundle.lepusng_code_len() = bundle.lepus_code().size();
     QuickContext renderer;
     ASSERT_TRUE(renderer.DeSerialize(bundle, false, nullptr, "entry.js"));
     ASSERT_TRUE(renderer.Execute());
@@ -119,23 +120,40 @@ TEST(QuickContextSourceBundleTest, CompilesWithoutExecutingOrReplacingEntry) {
   }
 }
 
-TEST(QuickContextSourceBundleTest, PrecompilesOnlyOnSuccessAndOnlyOnce) {
-  QuickContextBundle bundle;
-  bundle.SetSource("function invalid(", "entry.js");
-  EXPECT_FALSE(bundle.PrecompileSource("entry.js").empty());
-  EXPECT_EQ("function invalid(", bundle.source());
-  EXPECT_EQ("entry.js", bundle.source_file_name());
-  EXPECT_TRUE(bundle.lepus_code().empty());
-  EXPECT_EQ(0u, bundle.lepusng_code_len());
+TEST(QuickContextSourceBundleTest, PrecompiledFileNameMatchesStackTrace) {
+  for (const std::string file_name : {"", "page.lynxml"}) {
+    QuickContextBundle bundle;
+    bundle.AddSource("globalThis.stack = new Error().stack;", "custom.js");
+    ASSERT_TRUE(bundle.PrecompileSource(file_name).empty());
+    const std::string expected = file_name.empty() ? "custom.js" : file_name;
+    EXPECT_EQ(expected, bundle.script().file_name);
 
-  bundle.SetSource("42;");
+    QuickContext context;
+    ASSERT_TRUE(context.DeSerialize(bundle, false, nullptr));
+    ASSERT_TRUE(context.ExecuteBinaryWithBundle(&bundle, nullptr));
+    const auto stack = context.GetGlobalData("stack").StdString();
+    EXPECT_NE(stack.find(expected + ":"), std::string::npos) << stack;
+  }
+}
+
+TEST(QuickContextSourceBundleTest, PrecompilesOnlyOnSuccessAndOnlyOnce) {
+  QuickContextBundle invalid;
+  invalid.AddSource("function invalid(", "entry.js");
+  EXPECT_FALSE(invalid.PrecompileSource("override.js").empty());
+  ASSERT_FALSE(invalid.script().IsBytecode());
+  EXPECT_EQ("function invalid(", invalid.script().source);
+  EXPECT_EQ("entry.js", invalid.script().file_name);
+
+  QuickContextBundle bundle;
+  bundle.AddSource("42;");
   ASSERT_TRUE(bundle.PrecompileSource("entry.js").empty());
-  EXPECT_TRUE(bundle.source().empty());
-  const auto code = bundle.lepus_code();
+  ASSERT_TRUE(bundle.script().IsBytecode());
+  EXPECT_TRUE(bundle.script().source.empty());
+  const auto code = bundle.script().bytecode;
   ASSERT_FALSE(code.empty());
   ASSERT_TRUE(bundle.PrecompileSource("another.js").empty());
-  EXPECT_EQ(code, bundle.lepus_code());
-  EXPECT_EQ(code.size(), bundle.lepusng_code_len());
+  EXPECT_EQ(code, bundle.script().bytecode);
+  EXPECT_EQ("entry.js", bundle.script().file_name);
 }
 
 TEST(QuickContextSourceBundleTest, KeepsBytecodeDeserializationWorking) {
@@ -152,19 +170,25 @@ TEST(QuickContextSourceBundleTest, KeepsBytecodeDeserializationWorking) {
   ASSERT_NE(nullptr, bytecode);
 
   QuickContextBundle bundle;
-  bundle.lepus_code().assign(bytecode, bytecode + bytecode_size);
-  bundle.lepusng_code_len() = bytecode_size;
+  bundle.AddBytecode({bytecode, bytecode + bytecode_size});
+  ASSERT_TRUE(bundle.script().IsBytecode());
+  EXPECT_EQ(bundle.script().bytecode.size(), bytecode_size);
   if (!compiler_context.GetGCFlag()) {
     lepus_free(compiler_context.context(), bytecode);
   }
 
   QuickContext context;
   QuickContextBundle source_bundle;
-  source_bundle.SetSource("function sourceResult() { return 42; }");
+  source_bundle.AddSource("function sourceResult() { return 42; }");
   ASSERT_TRUE(context.DeSerialize(source_bundle, false, nullptr, "entry.js"));
   ASSERT_TRUE(context.DeSerialize(bundle, false, nullptr, "bytecode.lepus"));
   ASSERT_TRUE(context.Execute());
   ExpectIntResult(&context, "bytecodeResult", 7);
+
+  QuickContext reused;
+  Value result;
+  ASSERT_TRUE(reused.DeSerialize(bundle, true, &result, "bytecode.lepus"));
+  ExpectIntResult(&reused, "bytecodeResult", 7);
 }
 
 }  // namespace

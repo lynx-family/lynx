@@ -125,7 +125,7 @@ void LynxMLBundleObserver::AddMainScript(std::string source) {
     return;
   }
   auto context = std::make_shared<lepus::QuickContextBundle>();
-  context->SetSource(std::move(source));
+  context->AddSource(std::move(source));
   bundle_.context_bundle_ = std::move(context);
 }
 

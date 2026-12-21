@@ -699,11 +699,11 @@ bool QuickContext::ExecuteBinaryWithBundle(const runtime::ContextBundle* bundle,
                                            Value* ret_val) {
   if (bundle) {
     const auto& quick_bundle = static_cast<const QuickContextBundle&>(*bundle);
-    const auto& source = quick_bundle.source();
-    if (!source.empty()) {
+    const auto& script = quick_bundle.script();
+    if (!script.IsBytecode()) {
       Value result;
-      return EvalBuf(source.data(), source.size(), ret_val ? *ret_val : result,
-                     quick_bundle.source_file_name().c_str(),
+      return EvalBuf(script.source.data(), script.source.size(),
+                     ret_val ? *ret_val : result, script.file_name.c_str(),
                      /*is_entry_script=*/true);
     }
   }
@@ -1205,32 +1205,32 @@ std::string QuickContext::CompileScript(const std::string& source,
 bool QuickContext::DeSerialize(const runtime::ContextBundle& bundle,
                                bool reuse_context, Value* ret,
                                const char* file_name) {
-  const auto& quick_bundle = static_cast<const QuickContextBundle&>(bundle);
-  if (!quick_bundle.source().empty()) {
+  const auto& entry = static_cast<const QuickContextBundle&>(bundle).script();
+  if (!entry.IsBytecode()) {
     if (reuse_context) {
-      const auto& source = quick_bundle.source();
       Value result;
-      return EvalBuf(
-          source.data(), source.size(), ret ? *ret : result,
-          file_name ? file_name : quick_bundle.source_file_name().c_str(),
-          /*is_entry_script=*/true);
+      return EvalBuf(entry.source.data(), entry.source.size(),
+                     ret ? *ret : result,
+                     file_name ? file_name : entry.file_name.c_str(),
+                     /*is_entry_script=*/true);
     }
     return true;
   }
 
+  const auto& code = entry.bytecode;
+  if (code.empty()) {
+    return false;
+  }
   TRACE_EVENT(LYNX_TRACE_CATEGORY_VITALS, QUICK_CONTEXT_DO_SERIALIZE,
-              "bytecodeSize", quick_bundle.lepusng_code_len_);
+              "bytecodeSize", code.size());
 
   if (reuse_context) {
-    // file_name is only used for dynamic-components,
-    // file_name of page is `lepus.js` by default.
-    return EvalBinary(quick_bundle.lepusng_code_.data(),
-                      quick_bundle.lepusng_code_.size(), *ret, file_name);
+    Value result;
+    return EvalBinary(code.data(), code.size(), ret ? *ret : result, file_name);
   }
 
-  LEPUSValue val = LEPUS_EvalBinary(
-      lepus_context_, quick_bundle.lepusng_code_.data(),
-      quick_bundle.lepusng_code_.size(), LEPUS_EVAL_BINARY_LOAD_ONLY);
+  LEPUSValue val = LEPUS_EvalBinary(lepus_context_, code.data(), code.size(),
+                                    LEPUS_EVAL_BINARY_LOAD_ONLY);
 
   if (LEPUS_IsException(val)) {
     std::string msg = GetExceptionMessage();
@@ -1409,18 +1409,23 @@ bool QuickContextBundle::IsRTS() const { return false; }
 bool QuickContextBundle::IsRTSNative() const { return false; }
 
 std::string QuickContextBundle::PrecompileSource(const std::string& file_name) {
-  if (source_.empty()) return "";
+  if (script_.IsBytecode()) {
+    return "";
+  }
 
   TRACE_EVENT(LYNX_TRACE_CATEGORY, "LepusNG.PrepareSource");
-  // Only the serialized bytecode crosses into the rendering VM.
   thread_local QuickContext compiler(nullptr, true);
-  auto error = compiler.CompileScript(source_, file_name, lepusng_code_);
-  if (!error.empty()) return error;
-
-  // A nonempty source selects source evaluation at load time.
-  SetSource({});
-  lepusng_code_len_ = lepusng_code_.size();
-  return "";
+  std::vector<uint8_t> code;
+  const auto& effective_name =
+      file_name.empty() ? script_.file_name : file_name;
+  auto error = compiler.CompileScript(script_.source, effective_name, code);
+  if (error.empty()) {
+    script_.file_name = effective_name;
+    script_.bytecode = std::move(code);
+    std::string().swap(script_.source);
+    script_.type = ScriptContent::Type::kBytecode;
+  }
+  return error;
 }
 
 lepus::Value QuickContext::ReportFatalError(const std::string& error_message,

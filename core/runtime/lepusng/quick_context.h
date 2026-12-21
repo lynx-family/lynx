@@ -309,6 +309,17 @@ class QuickContext : private LEPUSRuntimeData,
 
 class QuickContextBundle final : public runtime::ContextBundle {
  public:
+  struct ScriptContent {
+    enum class Type { kSource, kBytecode };
+
+    Type type{Type::kBytecode};
+    std::string file_name;
+    std::string source;
+    std::vector<uint8_t> bytecode;
+
+    bool IsBytecode() const { return type == Type::kBytecode; }
+  };
+
   QuickContextBundle() = default;
   virtual ~QuickContextBundle() override = default;
   virtual bool IsLepusNG() const override;
@@ -319,23 +330,26 @@ class QuickContextBundle final : public runtime::ContextBundle {
   // the bundle unchanged. Bundles without source need no preparation.
   std::string PrecompileSource(const std::string& file_name);
 
-  std::vector<uint8_t>& lepus_code() { return lepusng_code_; }
-  uint64_t& lepusng_code_len() { return lepusng_code_len_; }
-  void SetSource(std::string source, std::string file_name = {}) {
-    source_ = std::move(source);
-    source_file_name_ =
-        file_name.empty() ? "file:///main-thread.js" : std::move(file_name);
+  // A bundle currently holds one script. Adding a script replaces the entry.
+  void AddBytecode(std::vector<uint8_t> bytecode) {
+    script_ = {ScriptContent::Type::kBytecode, {}, {}, std::move(bytecode)};
   }
-  const std::string& source_file_name() const { return source_file_name_; }
-  const std::string& source() const { return source_; }
+  void AddSource(std::string source, std::string file_name = {}) {
+    if (source.empty()) {
+      return;
+    }
+    if (file_name.empty()) {
+      file_name = "file:///main-thread.js";
+    }
+    script_ = {ScriptContent::Type::kSource,
+               std::move(file_name),
+               std::move(source),
+               {}};
+  }
+  const ScriptContent& script() const { return script_; }
 
  private:
-  std::string source_{};
-  std::string source_file_name_;
-  std::vector<uint8_t> lepusng_code_{};
-  uint64_t lepusng_code_len_{0};
-  friend class QuickContextDecoder;
-  friend class QuickContext;
+  ScriptContent script_;
 };
 
 }  // namespace lepus
