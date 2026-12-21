@@ -6250,6 +6250,7 @@ public class com::lynx::tasm::behavior::ui::image::LynxImageManager : Drawable.C
   public void com.lynx.tasm.behavior.ui.image.LynxImageManager.setBorderRadius(float[] borderRadius, boolean radiusSizeChanged);
   public Drawable com.lynx.tasm.behavior.ui.image.LynxImageManager.getSrcImageDrawable();
   public Boolean com.lynx.tasm.behavior.ui.image.LynxImageManager.getHasContent();
+  public void com.lynx.tasm.behavior.ui.image.LynxImageManager.setImageCustomParams(ReadableMap map);
 }
 
 public class com::lynx::tasm::image::LynxImageMediaFetcherProxy : com.lynx.tasm.resourceprovider.media.LynxMediaResourceFetcher {

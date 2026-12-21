@@ -7796,6 +7796,10 @@ TEST_F(FragmentTest, ImageRequestAttributesReloadOnlyWhenChanged) {
   fragment.UpdateLayout(layout);
   fragment.behavior_->OnUpdateLayout(fragment.LayoutResult());
   size_t requests = 1;
+  auto custom_info = lepus::Dictionary::Create();
+  custom_info->SetValue("scene", lepus::Value("cover"));
+  element->SetAttributeInternal("additional-custom-info",
+                                lepus::Value(custom_info));
   element->SetAttributeInternal("request-priority", lepus::Value("high"));
   fragment.behavior_->OnUpdateLayout(fragment.LayoutResult());
   EXPECT_EQ(context.created_images_.size(), requests);
@@ -7832,6 +7836,10 @@ TEST_F(FragmentTest, ImageRequestAttributesReloadOnlyWhenChanged) {
     }
     EXPECT_EQ(context.created_images_.size(), requests);
   }
+  ASSERT_TRUE(info.additional_custom_info.IsTable());
+  EXPECT_EQ(info.additional_custom_info.GetProperty("scene").String(), "cover");
+  element->ResetAttribute(base::String("additional-custom-info"));
+  EXPECT_TRUE(info.additional_custom_info.IsNil());
   element->ResetAttribute(base::String("request-priority"));
   fragment.behavior_->OnUpdateLayout(fragment.LayoutResult());
   EXPECT_EQ(context.created_images_.size(), requests);

@@ -8,6 +8,7 @@
 
 #include "base/include/fml/memory/ref_counted.h"
 #include "base/include/value/base_string.h"
+#include "base/include/value/base_value.h"
 #include "core/base/lynx_export.h"
 
 namespace lynx::tasm {
@@ -44,6 +45,8 @@ struct ImagePaintInfo {
   bool is_background{false};
   bool downsampling{false};
   base::String request_priority;
+  // Undefined inherits the image config, null explicitly clears the prop.
+  lepus::Value additional_custom_info{lepus::Value::kCreateAsUndefinedTag};
   base::String prefetch_width;
   base::String prefetch_height;
   base::String placeholder;
@@ -55,7 +58,7 @@ struct ImagePaintInfo {
   int32_t loop_count{0};
 
   // Compare snapshots; platforms decide which changes require a new request.
-  // Priority only affects future requests and does not trigger an update.
+  // Priority and custom info only affect future requests.
   uint32_t Diff(const ImagePaintInfo& old) const {
     uint32_t changes = 0;
     if (mode != old.mode) changes |= kModeChanged;
@@ -78,7 +81,7 @@ struct ImagePaintInfo {
   }
 
   bool operator==(const ImagePaintInfo& other) const {
-    // Priority applies to future requests; changing it alone must not reload.
+    // Changes to priority or custom info alone must not reload the image.
     return mode == other.mode && blur_radius == other.blur_radius &&
            auto_size == other.auto_size &&
            is_background == other.is_background &&
