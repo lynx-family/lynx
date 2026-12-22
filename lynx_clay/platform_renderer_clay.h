@@ -6,52 +6,71 @@
 #define LYNX_CLAY_PLATFORM_RENDERER_CLAY_H_
 
 #include <memory>
+#include <unordered_set>
+#include <vector>
 
 #include "base/include/auto_create_optional.h"
-#include "base/include/fml/memory/weak_ptr.h"
+#include "clay/lynx_adaptor/recorded_page_clay.h"
 #include "core/renderer/ui_wrapper/painting/platform_renderer_impl.h"
 
 namespace lynx::tasm {
 
+class PaintingCtxPlatformRef;
 class PlatformRendererClay;
 
-// UI-thread callbacks for one page binding. The native painting ref owns
-// the renderer tree. The host coalesces invalidations until its next frame.
-class PlatformRendererClayContext {
- public:
-  virtual ~PlatformRendererClayContext() = default;
-  virtual void SetRootRenderer(fml::WeakPtr<PlatformRendererClay> root) = 0;
-  virtual void RequestPaint() = 0;
+// UI-thread changes for one display-list submission. The renderer tree is
+// authoritative; no component hierarchy is retained between submissions.
+struct PlatformRendererClayContext {
+  explicit PlatformRendererClayContext(
+      const std::shared_ptr<RecordedPageContext>& binding)
+      : page(binding) {}
+  void Flush(PaintingCtxPlatformRef& clay);
+
+  std::shared_ptr<RecordedPageContext> page;
+  std::vector<fml::RefPtr<PlatformRendererClay>> removed;
+  std::unordered_set<PlatformRendererClay*> hosts;
 };
 
-class PlatformRendererClay final : public PlatformRendererImpl {
+class PlatformRendererClay final : public PlatformRendererImpl,
+                                   public RecordedLayerClay {
  public:
   PlatformRendererClay(int id, PlatformRendererType type,
                        const base::String& tag,
                        const PlatformRendererInitConfig& config,
-                       std::shared_ptr<PlatformRendererClayContext> context);
+                       std::weak_ptr<PlatformRendererClayContext> context);
 
-  float GetOpacity() const { return opacity_.data.opacity; }
+  static bool ShouldCreateView(PlatformRendererType type,
+                               const PlatformRendererInitConfig& config);
+  const DisplayListRecorder* GetRecording() const override {
+    return GetClipPath() || GetFilter() ? nullptr : display_list_.GetRecorder();
+  }
+  const float* GetLayerTransform() const override {
+    return GetTransform() ? GetTransform()->data.transform : nullptr;
+  }
+  const RecordedLayerClay* GetPaintChild(size_t index, int id) const override;
+  float GetOpacity() const override { return opacity_.data.opacity; }
   const SubtreeProperty* GetFilter() const { return filter_.get(); }
 
  private:
+  friend struct PlatformRendererClayContext;
+  PlatformRendererClay* ViewParent() const;
+  void DetachViews(PlatformRendererClayContext& context);
+  void MountChildren(PaintingCtxPlatformRef& clay, int host, int& index);
   void OnUpdateDisplayList(DisplayList list) override;
   void OnUpdateSubtreeProperties(const DisplayList& list) override;
 
-  // NativePaintingContextClay forwards component attributes and logical
-  // hierarchy changes to Clay. DrawView ordering only affects the paint tree.
   void OnUpdateAttributes(const fml::RefPtr<PropBundle>&) override {}
-  void OnAddChild(PlatformRenderer*, int, bool) override {}
+  void OnAddChild(PlatformRenderer*, int, bool) override;
   void OnRemoveFromParent(bool) override;
 
-  std::shared_ptr<PlatformRendererClayContext> context_;
+  std::weak_ptr<PlatformRendererClayContext> context_;
   base::auto_create_optional<SubtreeProperty> filter_;
 };
 
 class PlatformRendererClayFactory final : public PlatformRendererFactory {
  public:
   explicit PlatformRendererClayFactory(
-      std::shared_ptr<PlatformRendererClayContext> context);
+      std::weak_ptr<PlatformRendererClayContext> context);
 
   fml::RefPtr<PlatformRenderer> CreateRenderer(
       int id, PlatformRendererType type,
@@ -62,7 +81,7 @@ class PlatformRendererClayFactory final : public PlatformRendererFactory {
       const PlatformRendererInitConfig& config) override;
 
  private:
-  std::shared_ptr<PlatformRendererClayContext> context_;
+  std::weak_ptr<PlatformRendererClayContext> context_;
 };
 
 }  // namespace lynx::tasm

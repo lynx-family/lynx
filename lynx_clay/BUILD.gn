@@ -37,12 +37,12 @@ if (is_win || is_linux) {
 # objects into the Clay library. The host supplies Clay through public APIs.
 lynx_core_source_set("native_painting") {
   sources = [
+    "../clay/lynx_adaptor/recorded_page_clay.h",
     "native_painting_context_clay.cc",
     "native_painting_context_clay.h",
     "platform_renderer_clay.cc",
     "platform_renderer_clay.h",
   ]
-  deps = [ "../core/renderer/dom:dom_headers" ]
   public_deps = [
     "../core/public",
     "../core/renderer/ui_wrapper/painting",

@@ -6,7 +6,6 @@
 
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -14,11 +13,10 @@
 #include <utility>
 #include <vector>
 
-#include "base/include/log/logging.h"
-#include "core/renderer/dom/element.h"
 #include "core/renderer/ui_wrapper/painting/native_painting_context.h"
 #include "core/renderer/ui_wrapper/painting/native_painting_context_platform_ref.h"
 #include "core/renderer/ui_wrapper/painting/platform_renderer_impl.h"
+#include "lynx_clay/platform_renderer_clay.h"
 
 namespace lynx::tasm {
 namespace {
@@ -40,31 +38,28 @@ std::array<float, 4> CopyEdges(const float* values) {
                 : std::array<float, 4>{};
 }
 
-struct ScheduledView {
-  uint64_t generation;
-  // Only the producer reads the parent chain, and only for indirect hosts.
-  fml::WeakPtr<Element> layout_parent;
-  int host = -1;
-};
-
-struct MountedView {
+struct ComponentState {
   uint64_t generation;
   PlatformRendererType type;
-  int parent = -1;
-  std::vector<int> children;
 };
 
 class NativePaintingContextClayRef final : public NativePaintingCtxPlatformRef {
  public:
-  NativePaintingContextClayRef(std::unique_ptr<PlatformRendererFactory> factory,
-                               std::shared_ptr<PaintingCtxPlatformRef> clay)
+  NativePaintingContextClayRef(
+      std::unique_ptr<PlatformRendererFactory> factory,
+      std::shared_ptr<PaintingCtxPlatformRef> clay,
+      std::shared_ptr<RecordedPageContext> page_context)
       : NativePaintingCtxPlatformRef(std::move(factory)),
-        clay_(std::move(clay)) {}
+        clay_(std::move(clay)),
+        context_(std::make_shared<PlatformRendererClayContext>(page_context)) {
+    if (!view_factory_) {
+      view_factory_ = std::make_unique<PlatformRendererClayFactory>(context_);
+    }
+  }
 
-  // Core also queues calls directly on the ref. Invalidate synchronously,
-  // even when renderer teardown has to wait for the UI thread.
-  void Detach() { attached_.store(false); }
-  bool Attached() const { return attached_.load(); }
+  RecordedPageContext& page_context() const { return *context_->page; }
+  bool Attached() const { return context_ && page_context().Attached(); }
+  void FlushViews() { context_->Flush(*clay_); }
 
   // Only explicit Clay nodes participate in the component tree. Fragment
   // sublayers are attached by NativePaintingCtxPlatformRef::UpdateDisplayList.
@@ -72,7 +67,7 @@ class NativePaintingContextClayRef final : public NativePaintingCtxPlatformRef {
   // previous view with the same id. Retire only the matching generation.
   uint64_t ScheduleComponent(int id) {
     std::lock_guard<std::mutex> guard(lock_);
-    scheduled_[id] = {++generation_, {}};
+    scheduled_[id] = ++generation_;
     return generation_;
   }
   bool IsComponent(int id) {
@@ -82,79 +77,15 @@ class NativePaintingContextClayRef final : public NativePaintingCtxPlatformRef {
   void ForgetComponent(int id, uint64_t generation = 0) {
     std::lock_guard<std::mutex> guard(lock_);
     auto it = scheduled_.find(id);
-    if (it != scheduled_.end() &&
-        (!generation || it->second.generation == generation)) {
+    if (it != scheduled_.end() && (!generation || it->second == generation)) {
       scheduled_.erase(it);
     }
   }
   void RegisterComponent(
       int id, uint64_t generation,
       PlatformRendererType type = PlatformRendererType::kUnknown) {
-    components_[id] = {generation, type, -1, {}};
+    components_[id] = {generation, type};
     SetMounted(id, type == PlatformRendererType::kPage);
-  }
-
-  bool BindLayoutParent(Element& child, Element* host) {
-    std::lock_guard<std::mutex> guard(lock_);
-    auto it = scheduled_.find(child.impl_id());
-    if (it == scheduled_.end()) return false;
-    auto& view = it->second;
-    auto* parent = child.render_parent();
-    view.host = host ? host->impl_id() : -1;
-    view.layout_parent = host && parent != host ? parent->WeakFromThis()
-                                                : fml::WeakPtr<Element>();
-    return true;
-  }
-
-  bool ResolveLayout(int id, float& x, float& y) {
-    Element* parent;
-    int host;
-    {
-      std::lock_guard<std::mutex> guard(lock_);
-      auto it = scheduled_.find(id);
-      if (it == scheduled_.end()) return false;
-      parent = it->second.layout_parent.get();
-      host = it->second.host;
-    }
-    // Read current offsets even if only a flattened ancestor moved.
-    for (; parent && parent->impl_id() != host;
-         parent = parent->render_parent()) {
-      if (!parent->is_wrapper() && !parent->IsShadowNodeVirtual()) {
-        x += parent->left();
-        y += parent->top();
-      }
-    }
-    return true;
-  }
-
-  void MountComponents(int parent, const std::vector<int>& ids, int before) {
-    auto& host = components_.at(parent);
-    if (host.type == PlatformRendererType::kList) return;
-    auto& siblings = host.children;
-    auto anchor = before < 0
-                      ? siblings.end()
-                      : std::find(siblings.begin(), siblings.end(), before);
-    int index = static_cast<int>(anchor - siblings.begin());
-    siblings.insert(anchor, ids.begin(), ids.end());
-    for (int id : ids) {
-      components_.at(id).parent = parent;
-      clay_->InsertPaintingNode(parent, id, index++);
-      SetMounted(id, true);
-    }
-  }
-
-  void UnmountComponents(const std::vector<int>& ids, bool move) {
-    for (int id : ids) {
-      auto& view = components_.at(id);
-      if (view.parent < 0 ||
-          components_.at(view.parent).type == PlatformRendererType::kList) {
-        continue;
-      }
-      DetachFromParent(view.parent, id,
-                       move ? Removal::kMove : Removal::kDetach);
-      view.parent = -1;
-      SetMounted(id, false);
-    }
   }
 
   void SetMounted(int id, bool mounted) {
@@ -167,57 +98,36 @@ class NativePaintingContextClayRef final : public NativePaintingCtxPlatformRef {
     Destroy();
     view_factory_.reset();
     clay_.reset();
+    context_.reset();
     components_.clear();
     std::lock_guard<std::mutex> guard(lock_);
     scheduled_.clear();
   }
 
-  void InsertPaintingNode(int parent, int child, int index) override {
-    if (Attached() && components_.count(child)) {
-      clay_->InsertPaintingNode(parent, child, index);
-      SetMounted(child, true);
-    }
-  }
   void RemovePaintingNode(int parent, int child, int index,
                           bool move) override {
-    if (!Attached()) return;
-    if (components_.count(child)) {
-      clay_->RemovePaintingNode(parent, child, index, move);
-      SetMounted(child, false);
-    }
     NativePaintingCtxPlatformRef::RemovePaintingNode(parent, child, index,
                                                      move);
+    FlushViews();
   }
   void DestroyPaintingNode(int parent, int child, int index) override {
-    if (!Attached()) return;
     if (auto it = components_.find(child); it != components_.end()) {
-      auto& view = it->second;
+      const auto& view = it->second;
       ForgetComponent(child, view.generation);
-      // Clay destroys a view recursively, while Core retires each renderer
-      // independently. Detach surviving child hosts before deleting a parent.
-      for (int id : view.children) {
-        if (view.type == PlatformRendererType::kList) {
-          clay_->RemoveListItemPaintingNode(child, id);
-        } else {
-          clay_->RemovePaintingNode(child, id, -1, false);
-        }
-        components_.at(id).parent = -1;
-        SetMounted(id, false);
-      }
-      DetachFromParent(view.parent, child, Removal::kDestroy);
-      // The delegate owns the existing PageView. A negative parent lets
-      // Clay detach from the actual host, including anonymous scroll content.
       if (view.type != PlatformRendererType::kPage) {
+        for (int id : page_context().DetachChildren(child))
+          SetMounted(id, false);
+        SetMounted(child, false);
         clay_->DestroyPaintingNode(-1, child, index);
       }
       components_.erase(it);
     }
     NativePaintingCtxPlatformRef::DestroyPaintingNode(parent, child, index);
+    FlushViews();
   }
   void UpdateNodeReadyPatching(std::vector<int32_t> ready,
                                std::vector<int32_t> removed,
                                bool cache) override {
-    if (!Attached()) return;
     ready.erase(
         std::remove_if(ready.begin(), ready.end(),
                        [this](int id) { return !components_.count(id); }),
@@ -227,70 +137,41 @@ class NativePaintingContextClayRef final : public NativePaintingCtxPlatformRef {
     clay_->UpdateNodeReadyPatching(std::move(ready), std::move(removed), cache);
   }
   void RequestExternalMemoryReport(int64_t delay) override {
-    if (Attached()) clay_->RequestExternalMemoryReport(delay);
+    clay_->RequestExternalMemoryReport(delay);
   }
   void SetNeedMarkPaintEndTiming(const PipelineID& id) override {
     if (Attached()) clay_->SetNeedMarkPaintEndTiming(id);
   }
   void InsertListItemPaintingNode(int list, int child) override {
-    if (!Attached()) return;
-    auto host = components_.find(list);
-    auto item = components_.find(child);
-    if (host == components_.end() || item == components_.end()) return;
-    if (item->second.parent != list) {
-      DetachFromParent(item->second.parent, child, Removal::kMove);
-      host->second.children.push_back(child);
-      item->second.parent = list;
-    }
     clay_->InsertListItemPaintingNode(list, child);
     SetMounted(child, true);
   }
   void RemoveListItemPaintingNode(int list, int child) override {
-    if (!Attached()) return;
-    auto it = components_.find(child);
-    if (it == components_.end() || it->second.parent != list) return;
-    DetachFromParent(list, child, Removal::kDetach);
-    it->second.parent = -1;
+    clay_->RemoveListItemPaintingNode(list, child);
     SetMounted(child, false);
   }
   void UpdateContentOffsetForListContainer(int32_t id, float size, float dx,
                                            float dy, bool initial,
                                            bool layout) override {
-    if (Attached())
-      clay_->UpdateContentOffsetForListContainer(id, size, dx, dy, initial,
-                                                 layout);
+    clay_->UpdateContentOffsetForListContainer(id, size, dx, dy, initial,
+                                               layout);
   }
   void UpdateScrollInfo(int32_t id, bool smooth, float offset,
                         bool scrolling) override {
-    if (Attached()) clay_->UpdateScrollInfo(id, smooth, offset, scrolling);
+    clay_->UpdateScrollInfo(id, smooth, offset, scrolling);
   }
   void SetGestureDetectorState(int64_t id, int32_t gesture,
                                int32_t state) override {
-    if (Attached()) clay_->SetGestureDetectorState(id, gesture, state);
+    clay_->SetGestureDetectorState(id, gesture, state);
   }
 
  private:
-  enum class Removal { kMove, kDetach, kDestroy };
-
-  void DetachFromParent(int parent, int child, Removal action) {
-    if (parent < 0) return;
-    auto& host = components_.at(parent);
-    if (host.type == PlatformRendererType::kList) {
-      clay_->RemoveListItemPaintingNode(parent, child);
-    } else if (action != Removal::kDestroy) {
-      clay_->RemovePaintingNode(parent, child, -1, action == Removal::kMove);
-    }
-    auto& children = host.children;
-    children.erase(std::remove(children.begin(), children.end(), child),
-                   children.end());
-  }
-
-  std::atomic_bool attached_{true};
   std::shared_ptr<PaintingCtxPlatformRef> clay_;
-  std::unordered_map<int, MountedView> components_;  // UI thread only.
+  std::shared_ptr<PlatformRendererClayContext> context_;
+  std::unordered_map<int, ComponentState> components_;  // UI thread only.
   std::mutex lock_;
   uint64_t generation_ = 0;
-  std::unordered_map<int, ScheduledView> scheduled_;
+  std::unordered_map<int, uint64_t> scheduled_;
 };
 
 // Both the wrapped context and the Fragment producer submit to the same queue.
@@ -318,8 +199,8 @@ class PageQueue final : public shell::UIOperationQueueInterface {
   template <typename F>
   base::closure BindPage(F operation) const {
     return [ref = ref_, task = std::move(operation)]() mutable {
-      auto page = ref.lock();
-      if (page && page->Attached()) task(*page);
+      auto platform_ref = ref.lock();
+      if (platform_ref && platform_ref->Attached()) task(*platform_ref);
     };
   }
   std::weak_ptr<NativePaintingContextClayRef> ref_;
@@ -332,33 +213,37 @@ class NativePaintingContextClay final : public PaintingCtxPlatformImpl,
   NativePaintingContextClay(std::unique_ptr<PaintingCtxPlatformImpl> clay,
                             std::unique_ptr<PlatformRendererFactory> factory,
                             std::unique_ptr<TextLayoutImpl> text_layout,
-                            fml::RefPtr<fml::TaskRunner> ui_runner)
+                            std::shared_ptr<RecordedPageContext> page_context)
       : clay_(std::move(clay)),
         ref_(std::make_shared<NativePaintingContextClayRef>(
-            std::move(factory), clay_->GetPlatformRef())),
-        ui_runner_(std::move(ui_runner)) {
+            std::move(factory), clay_->GetPlatformRef(),
+            std::move(page_context))) {
     platform_ref_ = ref_;
     text_layout_impl_ = std::move(text_layout);
   }
 
   ~NativePaintingContextClay() override {
     // The shell may already have stopped flushing UI operations at teardown.
-    ref_->Detach();
+    ref_->page_context().Detach();
     fml::TaskRunner::RunNowOrPostTask(
-        ui_runner_, [ref = ref_, clay = std::move(clay_)]() mutable {
+        ref_->page_context().GetUIRunner(),
+        [ref = ref_, clay = std::move(clay_)]() mutable {
           ref->Shutdown();
           clay.reset();
         });
   }
 
   NativePaintingContext* CastToNativeCtx() override { return this; }
+  std::unique_ptr<DisplayListRecorder> CreateDisplayListRecorder()
+      const override {
+    return ref_->page_context().CreateRecorder();
+  }
   const gfx::PathImplFactory& GetPathImplFactory() const override {
     return paths_;
   }
   bool EnableUIOperationQueue() override { return true; }
   void SetUIOperationQueue(
       const std::shared_ptr<shell::UIOperationQueueInterface>& queue) override {
-    DCHECK(queue);
     queue_ = std::make_shared<PageQueue>(ref_, queue);
     clay_->SetUIOperationQueue(queue_);
   }
@@ -372,8 +257,7 @@ class NativePaintingContextClay final : public PaintingCtxPlatformImpl,
       const PlatformRendererInitConfig& config) override {
     uint64_t generation = 0;
     // The page tag binds the root id to the existing PageView in Clay.
-    if (type == PlatformRendererType::kPage ||
-        ShouldCreateClayView(type, config)) {
+    if (PlatformRendererClay::ShouldCreateView(type, config)) {
       generation = ScheduleClayView(
           id, PlatformRendererImpl::GetExtendedRendererTagName(type, {}), data);
     } else {
@@ -414,34 +298,6 @@ class NativePaintingContextClay final : public PaintingCtxPlatformImpl,
         [id, data](auto& ref) { ref.UpdateAttributes(id, data); });
   }
 
-  void OnFragmentInserted(Element& child) override {
-    if (!child.first_render_child() &&
-        !child.element_container()->HasUIPrimitive())
-      return;
-    auto* host = child.render_parent();
-    while (host && !HasClayView(*host)) host = host->render_parent();
-    if (!host) return;
-
-    std::vector<int> ids;
-    CollectViews(child, host, ids);
-    if (ids.empty()) return;
-    const int before = NextView(child, *host);
-    queue_->EnqueueRenderer(
-        [parent = host->impl_id(), ids = std::move(ids), before](auto& ref) {
-          ref.MountComponents(parent, ids, before);
-        });
-  }
-
-  void OnFragmentRemoved(Element& child) override {
-    std::vector<int> ids;
-    CollectViews(child, nullptr, ids);
-    if (ids.empty()) return;
-    const bool move = child.parent() && child.IsAttached();
-    queue_->EnqueueRenderer([ids = std::move(ids), move](auto& ref) {
-      ref.UnmountComponents(ids, move);
-    });
-  }
-
   void UpdateLayout(int id, float x, float y, float width, float height,
                     const float* paddings, const float* margins,
                     const float* borders, const float* bounds,
@@ -450,10 +306,8 @@ class NativePaintingContextClay final : public PaintingCtxPlatformImpl,
     auto padding = CopyEdges(paddings);
     auto margin = CopyEdges(margins);
     auto border = CopyEdges(borders);
-    float host_x = x;
-    float host_y = y;
-    if (ref_->ResolveLayout(id, host_x, host_y)) {
-      clay_->UpdateLayout(id, host_x, host_y, width, height, padding.data(),
+    if (ref_->IsComponent(id)) {
+      clay_->UpdateLayout(id, x, y, width, height, padding.data(),
                           margin.data(), border.data(), bounds, sticky,
                           max_height, index, display_none);
     }
@@ -561,64 +415,6 @@ class NativePaintingContextClay final : public PaintingCtxPlatformImpl,
   bool NeedAnimationProps() override { return clay_->NeedAnimationProps(); }
 
  private:
-  bool HasClayView(Element& node) const {
-    auto* container = node.element_container();
-    return container && container->HasUIPrimitive() &&
-           ref_->IsComponent(node.impl_id());
-  }
-
-  // A subtree moves as a unit at its first native view on each branch.
-  // Nested views stay attached to that view.
-  void CollectViews(Element& node, Element* host, std::vector<int>& ids) {
-    auto* container = node.element_container();
-    if (container && container->HasUIPrimitive() &&
-        ref_->BindLayoutParent(node, host)) {
-      ids.push_back(node.impl_id());
-      return;
-    }
-    for (auto* child = node.first_render_child(); child;
-         child = child->next_render_sibling()) {
-      CollectViews(*child, host, ids);
-    }
-  }
-
-  // Find the next native sibling in logical order, across flattened groups.
-  int NextView(Element& node, Element& host) const {
-    auto* current = &node;
-    while (current != &host) {
-      while (current != &host && !current->next_render_sibling()) {
-        current = current->render_parent();
-      }
-      if (current == &host) break;
-      current = current->next_render_sibling();
-      while (true) {
-        if (HasClayView(*current)) return current->impl_id();
-        if (!current->first_render_child()) break;
-        current = current->first_render_child();
-      }
-    }
-    return -1;
-  }
-
-  // Extended renderers already supply a tag and always create a Clay view.
-  // For built-ins, keep the existing list hosts for item recycling and sticky
-  // positioning. A compatible component also needs real views for its children.
-  static bool ShouldCreateClayView(PlatformRendererType type,
-                                   const PlatformRendererInitConfig& config) {
-    switch (type) {
-      case PlatformRendererType::kScroll:
-      case PlatformRendererType::kList:
-      case PlatformRendererType::kListItem:
-        return true;
-      case PlatformRendererType::kView:
-      case PlatformRendererType::kText:
-      case PlatformRendererType::kImage:
-        return config.is_direct_child_of_compatible_component;
-      default:
-        return false;
-    }
-  }
-
   uint64_t ScheduleClayView(int id, const base::String& tag,
                             const fml::RefPtr<PropBundle>& data) {
     // Clay consumes animation and transition properties in SetAttribute.
@@ -632,11 +428,13 @@ class NativePaintingContextClay final : public PaintingCtxPlatformImpl,
   void EnqueueDisplayList(int id, DisplayList list) override {
     queue_->EnqueueRenderer([id, list = std::move(list)](auto& ref) mutable {
       ref.UpdateDisplayList(id, std::move(list));
+      ref.FlushViews();
     });
   }
   void EnqueueDisplayLists(DisplayListUpdateBatch batch) override {
     queue_->EnqueueRenderer([batch = std::move(batch)](auto& ref) mutable {
       ref.UpdateDisplayLists(std::move(batch));
+      ref.FlushViews();
     });
   }
   void EnqueueReconstructEventTargetTreeRecursively() override {
@@ -647,7 +445,6 @@ class NativePaintingContextClay final : public PaintingCtxPlatformImpl,
   std::unique_ptr<PaintingCtxPlatformImpl> clay_;
   std::shared_ptr<NativePaintingContextClayRef> ref_;
   std::shared_ptr<PageQueue> queue_;
-  fml::RefPtr<fml::TaskRunner> ui_runner_;
   PathFactory paths_;
 };
 
@@ -657,12 +454,10 @@ std::unique_ptr<PaintingCtxPlatformImpl> CreateNativePaintingContextClay(
     std::unique_ptr<PaintingCtxPlatformImpl> clay_context,
     std::unique_ptr<PlatformRendererFactory> renderer_factory,
     std::unique_ptr<TextLayoutImpl> text_layout,
-    fml::RefPtr<fml::TaskRunner> ui_runner) {
-  DCHECK(clay_context && clay_context->GetPlatformRef());
-  DCHECK(renderer_factory && text_layout && ui_runner);
+    std::shared_ptr<RecordedPageContext> page_context) {
   return std::make_unique<NativePaintingContextClay>(
       std::move(clay_context), std::move(renderer_factory),
-      std::move(text_layout), std::move(ui_runner));
+      std::move(text_layout), std::move(page_context));
 }
 
 }  // namespace lynx::tasm

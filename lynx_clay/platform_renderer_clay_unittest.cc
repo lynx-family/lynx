@@ -6,6 +6,7 @@
 
 #include <memory>
 #include <utility>
+#include <vector>
 
 #include "base/include/fml/message_loop.h"
 #include "core/renderer/dom/fragment/display_list_builder.h"
@@ -18,9 +19,16 @@
 namespace lynx::tasm {
 namespace {
 
-struct Page final : PlatformRendererClayContext {
-  void SetRootRenderer(fml::WeakPtr<PlatformRendererClay> renderer) override {
+struct PageContext final : RecordedPageContext {
+  fml::RefPtr<fml::TaskRunner> GetUIRunner() const override {
+    return fml::MessageLoop::GetCurrent().GetTaskRunner();
+  }
+  std::vector<int> DetachChildren(int) override { return {}; }
+  void SetRootRenderer(fml::WeakPtr<RecordedLayerClay> renderer) override {
     root = std::move(renderer);
+  }
+  std::unique_ptr<DisplayListRecorder> CreateRecorder() const override {
+    return nullptr;
   }
   void RequestPaint() override { ++paints; }
 
@@ -42,22 +50,21 @@ class PlatformRendererClayTest : public ::testing::Test {
     fml::MessageLoop::EnsureInitializedForCurrentThread();
     auto runner = fml::MessageLoop::GetCurrent().GetTaskRunner();
     context = CreateNativePaintingContextClay(
-        std::make_unique<PaintingContextPlatformImpl>(),
-        std::make_unique<PlatformRendererClayFactory>(page),
-        std::make_unique<Layout>(), runner);
+        std::make_unique<PaintingContextPlatformImpl>(), nullptr,
+        std::make_unique<Layout>(), page_context);
     queue = std::make_shared<shell::DynamicUIOperationQueue>(base::ALL_ON_UI,
                                                              runner);
     context->SetUIOperationQueue(queue);
     native = context->CastToNativeCtx();
     native->CreatePlatformRenderer(kRootId, PlatformRendererType::kPage,
                                    nullptr);
-    EXPECT_FALSE(page->root);
+    EXPECT_FALSE(page_context->root);
     context->Flush();
-    ASSERT_TRUE(page->root);
-    EXPECT_EQ(page->paints, 0);
+    ASSERT_TRUE(page_context->root);
+    EXPECT_EQ(page_context->paints, 0);
   }
 
-  std::shared_ptr<Page> page = std::make_shared<Page>();
+  std::shared_ptr<PageContext> page_context = std::make_shared<PageContext>();
   std::shared_ptr<shell::DynamicUIOperationQueue> queue;
   std::unique_ptr<PaintingCtxPlatformImpl> context;
   NativePaintingContext* native = nullptr;
@@ -65,13 +72,14 @@ class PlatformRendererClayTest : public ::testing::Test {
 
 TEST_F(PlatformRendererClayTest, PropertyUpdatesRetainContentAndResources) {
   auto image = fml::MakeRefCounted<PaintImage>(7);
-  auto* root = page->root.get();
+  auto* root = page_context->root.get();
   EXPECT_FLOAT_EQ(root->GetOpacity(), 1.f);
   native->UpdateDisplayList(
       kRootId, DisplayListBuilder().DrawImage(image, 0).Opacity(0.8f).Build());
   context->Flush();
-  ASSERT_EQ(page->paints, 1);
+  ASSERT_EQ(page_context->paints, 1);
   EXPECT_FLOAT_EQ(root->GetOpacity(), 0.8f);
+  EXPECT_EQ(root->GetDisplayList().GetSubtreePropertiesSize(), 0u);
   EXPECT_FALSE(image->HasOneRef());
   const auto* items = root->GetDisplayList().GetContentItemsData();
   ASSERT_NE(items, nullptr);
@@ -83,7 +91,7 @@ TEST_F(PlatformRendererClayTest, PropertyUpdatesRetainContentAndResources) {
   properties.AddSubtreeProperty(filter);
   native->UpdateDisplayList(kRootId, std::move(properties));
   context->Flush();
-  EXPECT_EQ(page->paints, 2);
+  EXPECT_EQ(page_context->paints, 2);
   EXPECT_EQ(root->GetDisplayList().GetContentItemsData(), items);
   EXPECT_FLOAT_EQ(root->GetOpacity(), 0.5f);
   ASSERT_NE(root->GetFilter(), nullptr);
@@ -108,7 +116,7 @@ TEST_F(PlatformRendererClayTest, DrawViewOrderSurvivesPropertyOnlyUpdates) {
     native->UpdateDisplayList(1, DisplayListBuilder().Fill(1).Build());
   }
   context->Flush();
-  const auto& children = page->root->Children();
+  const auto& children = page_context->root->Children();
   ASSERT_EQ(children.size(), 2u);
   auto* overlay = static_cast<PlatformRendererClay*>(children[1].get());
   EXPECT_TRUE(overlay->IsOverlay());
@@ -123,11 +131,11 @@ TEST_F(PlatformRendererClayTest, DrawViewOrderSurvivesPropertyOnlyUpdates) {
   EXPECT_EQ(children[0].get(), overlay);
   EXPECT_EQ(children[1]->GetId(), 1);
 
-  const int paints = page->paints;
+  const int paints = page_context->paints;
   context->GetPlatformRef()->RemovePaintingNode(kRootId, 1, 1, false);
   ASSERT_EQ(children.size(), 1u);
   EXPECT_EQ(children[0].get(), overlay);
-  EXPECT_EQ(page->paints, paints + 1);
+  EXPECT_EQ(page_context->paints, paints + 1);
 
   native->UpdateDisplayList(
       kRootId, DisplayListBuilder()
@@ -136,7 +144,7 @@ TEST_F(PlatformRendererClayTest, DrawViewOrderSurvivesPropertyOnlyUpdates) {
                    .Build());
   context->Flush();
   EXPECT_TRUE(children.empty());
-  EXPECT_TRUE(page->root->GetDisplayList().SubLayers().empty());
+  EXPECT_TRUE(page_context->root->GetDisplayList().SubLayers().empty());
 }
 
 TEST_F(PlatformRendererClayTest,
@@ -147,8 +155,8 @@ TEST_F(PlatformRendererClayTest,
                             DisplayListBuilder().DrawView(1, 0, 0).Build());
   native->UpdateDisplayList(1, DisplayListBuilder().DrawView(2, 0, 0).Build());
   context->Flush();
-  ASSERT_EQ(page->root->Children().size(), 1u);
-  const auto& items = page->root->Children()[0]->Children();
+  ASSERT_EQ(page_context->root->Children().size(), 1u);
+  const auto& items = page_context->root->Children()[0]->Children();
   ASSERT_EQ(items.size(), 1u);
   const auto* state = items[0]->GetPlatformState();
   EXPECT_EQ(state->is_on_tree, false);
@@ -159,12 +167,21 @@ TEST_F(PlatformRendererClayTest,
   EXPECT_EQ(state->is_on_tree, false);
 }
 
+TEST_F(PlatformRendererClayTest, RetainedRendererDoesNotKeepPageAlive) {
+  auto renderer = fml::Ref(page_context->root.get());
+  std::weak_ptr<PageContext> binding = page_context;
+  context.reset();
+  page_context.reset();
+  EXPECT_TRUE(binding.expired());
+  renderer->UpdateDisplayList(DisplayListBuilder().Fill(1).Build());
+}
+
 TEST_F(PlatformRendererClayTest, DetachDropsPendingUpdatesAndReleasesRoot) {
   native->UpdateDisplayList(kRootId, DisplayListBuilder().Fill(1).Build());
   context.reset();
   queue->Flush();
-  EXPECT_FALSE(page->root);
-  EXPECT_EQ(page->paints, 0);
+  EXPECT_FALSE(page_context->root);
+  EXPECT_EQ(page_context->paints, 0);
 }
 
 }  // namespace

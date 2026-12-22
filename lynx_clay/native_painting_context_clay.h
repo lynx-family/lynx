@@ -7,7 +7,7 @@
 
 #include <memory>
 
-#include "base/include/fml/task_runner.h"
+#include "clay/lynx_adaptor/recorded_page_clay.h"
 #include "core/public/painting_ctx_platform_impl.h"
 #include "core/renderer/ui_wrapper/painting/platform_renderer.h"
 
@@ -15,14 +15,14 @@ namespace lynx::tasm {
 
 // Wrap the context created by the Clay delegate, keeping its component ref and
 // proxy bindings intact. The host supplies a fresh binding for each page and
-// must detach the previous binding before reusing the page. The factory creates
-// PlatformRendererImpl instances. All arguments are required. The shell binds
-// the UI operation queue before painting. Image painting is not available yet.
+// must detach the previous binding before reusing the page. A null factory
+// selects the page-bound PlatformRendererClayFactory. The shell binds the UI
+// operation queue before painting. Image painting is not available yet.
 std::unique_ptr<PaintingCtxPlatformImpl> CreateNativePaintingContextClay(
     std::unique_ptr<PaintingCtxPlatformImpl> clay_context,
     std::unique_ptr<PlatformRendererFactory> renderer_factory,
     std::unique_ptr<TextLayoutImpl> text_layout,
-    fml::RefPtr<fml::TaskRunner> ui_runner);
+    std::shared_ptr<RecordedPageContext> page_context);
 
 }  // namespace lynx::tasm
 
