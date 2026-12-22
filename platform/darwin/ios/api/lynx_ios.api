@@ -1405,7 +1405,15 @@ public class LynxElement : NSObject {
   public void LynxElement::getAttributes:(nullable void(^ callback)(NSDictionary< NSString *, id > *result));
   public void LynxElement::getPlatformView:(nullable void(^ callback)(UIView *_Nullable result));
   public void LynxElement::toJSONString:(nullable void(^ callback)(NSString *_Nullable result));
+  public void LynxElement::getComputedStyles:(nullable void(^ callback)(NSDictionary< NSString *, NSString * > *result));
+  public void LynxElement::getComputedStyles:callback:(nullable NSArray< NSString * > *properties,[callback] nullable void(^ callback)(NSDictionary< NSString *, NSString * > *result));
+  public void LynxElement::toJSONStringWithOptions:callback:(nullable LynxElementJSONOptions *options,[callback] nullable void(^ callback)(NSString *_Nullable result));
   public instancetype LynxElement::NS_UNAVAILABLE();
+}
+
+public class LynxElementJSONOptions : NSObject {
+  public void LynxElementJSONOptions::includeComputedStyles();
+  public void LynxElementJSONOptions::includeComputedStyles:(NSArray< NSString * > *properties);
 }
 
 public class LynxEmbeddedModule : NSObject, <LynxContextModule> {
