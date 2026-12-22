@@ -18,6 +18,7 @@
 #include "clay/ui/component/text/internal_text_view.h"
 #include "clay/ui/component/text/text_style.h"
 #include "clay/ui/component/view_context.h"
+#include "clay/ui/resource/font_collection.h"
 #include "clay/ui/window/pointer_data_helper.h"
 
 namespace clay {
@@ -92,6 +93,12 @@ ShellImpl::ShellImpl(const char* icu_data_path, SurfaceDelegate* delegate,
       &CreateRasterizer;
   clay::Settings settings;
   settings.icu_data_path = icu_data_path;
+  // Initialize the default font manager synchronously before DrawUI() measures
+  // text; on Windows Shell::Setup otherwise enumerates system fonts
+  // asynchronously on the IO thread.
+  clay::FontCollection::Instance()->SetupDefaultFontManager(
+      settings.font_initialization_data);
+  settings.prefetched_default_font_manager = true;
   shell_ = Shell::Create(service_manager_, task_runners_, settings,
                          on_create_platform_view, on_create_rasterizer);
   auto platform_view = shell_->GetPlatformView();

@@ -10,8 +10,7 @@
 #include "build/build_config.h"
 #include "clay/public/clay.h"
 #include "clay/shell/common/output_surface.h"
-#include "clay/shell/gpu/gpu_surface_gl_skia.h"
-#include "third_party/skia/src/gpu/gl/GrGLDefines.h"  // nogncheck
+#include "clay/shell/gpu/gpu_surface_gl_delegate.h"
 
 namespace clay {
 namespace example {
@@ -31,28 +30,18 @@ class SurfaceGLImpl : public clay::OutputSurface,
   explicit SurfaceGLImpl(SurfaceDelegate* delegate) : delegate_(delegate) {}
   ~SurfaceGLImpl() override {}
 
+  void DestroyMainGrContext();
+
  private:
   // |OutputSurface|
   bool IsValid() const override { return true; }
 
   // |OutputSurface|
   std::unique_ptr<clay::Surface> CreateGPUSurface(
-      clay::GrContextPtr context) override {
-    const bool render_to_surface = true;
-    return std::make_unique<clay::GPUSurfaceGLSkia>(
-        context ? context : GetMainGrContext(),
-        this,              // GPU surface GL delegate
-        render_to_surface  // render to surface
-    );
-  }
+      clay::GrContextPtr context) override;
 
   // |OutputSurface|
-  clay::GrContextPtr GetMainGrContext() override {
-    if (!main_context_) {
-      main_context_ = clay::GPUSurfaceGLSkia::MakeGLContext(this);
-    }
-    return main_context_;
-  }
+  clay::GrContextPtr GetMainGrContext() override;
 
   // |GPUSurfaceGLDelegate|
   std::unique_ptr<GLContextResult> GLContextMakeCurrent() override {

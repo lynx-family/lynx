@@ -21,6 +21,7 @@ executable("clay_glfw") {
     "custom_task_runner.h",
     "event_loop.cc",
     "event_loop.h",
+    "glfw_window_backend.h",
     "platform_view_impl.h",
     "shell_impl.cc",
     "shell_impl.h",
@@ -35,18 +36,36 @@ executable("clay_glfw") {
       "../../ui/platform/common/native_view_service_common.h",
     ]
   }
+  if (!enable_clay_standalone) {
+    sources += [ "../../shell/common/services/initialize_service.cc" ]
+    if (enable_skity) {
+      sources += [ "../../shell/platform/common/desktop/codec/desktop_image_codec_service.cc" ]
+    }
+  }
 
   deps = [
     "../../../base/src:base_static",
     "../../common/graphics:gl_scoped_binder",
-    "../../fml:fml",
+    "../../fml",
     "../../fml:icu_util",
     "../../shell/common",
     "../../shell/gpu:gpu_surface_gl",
     "../../ui",
     "//build/secondary/third_party/glfw",
-    "//third_party/skia",
   ]
+  if (enable_skity) {
+    sources += [ "glfw_backend_skity.cc" ]
+    deps += [ "../../shell/platform/common/desktop/codec" ]
+    if (rebase_path(".", "//") == "clay/example/glfw") {
+      deps += [ "//third_party/textlayout/src:capi" ]
+    }
+    if (enable_svg) {
+      deps += [ "../../shell/platform/common/desktop/svg" ]
+    }
+  } else {
+    sources += [ "glfw_backend_skia.cc" ]
+    deps += [ "//third_party/skia" ]
+  }
 
   if (is_win || is_mac) {
     deps += [

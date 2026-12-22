@@ -38,14 +38,57 @@ class GlApiCommon : public GlApi {
 #include "clay/common/graphics/gl/scoped_framebuffer_binder.h"
 #include "clay/common/graphics/gl/scoped_texture_binder.h"
 #include "clay/example/glfw/event_loop.h"
+#include "clay/example/glfw/glfw_window_backend.h"
 #include "clay/example/glfw/shell_impl.h"
 #include "clay/example/glfw/surface_gl_impl.h"
-#include "clay/gfx/rendering_backend.h"
+#include "clay/fml/logging.h"
 #include "clay/public/clay.h"
-#include "clay/shell/gpu/gpu_surface_gl_skia.h"
-#include "third_party/skia/include/gpu/ganesh/SkImageGanesh.h"
-#include "third_party/skia/include/gpu/gl/GrGLInterface.h"
-#include "third_party/skia/src/gpu/gl/GrGLDefines.h"  // nogncheck
+
+namespace {
+
+#if defined(_WIN32)
+#define CLAY_GLFW_GL_CALL __stdcall
+#else
+#define CLAY_GLFW_GL_CALL
+#endif
+
+constexpr int kGlTrue = 1;
+constexpr uint32_t kGlTexture2D = 0x0DE1;
+constexpr int32_t kGlLinear = 0x2601;
+constexpr int32_t kGlClampToEdge = 0x812F;
+constexpr uint32_t kGlTextureMagFilter = 0x2800;
+constexpr uint32_t kGlTextureMinFilter = 0x2801;
+constexpr uint32_t kGlTextureWrapS = 0x2802;
+constexpr uint32_t kGlTextureWrapT = 0x2803;
+constexpr uint32_t kGlRgba = 0x1908;
+constexpr uint32_t kGlRgba8 = 0x8058;
+constexpr uint32_t kGlUnsignedByte = 0x1401;
+constexpr uint32_t kGlFramebuffer = 0x8D40;
+constexpr uint32_t kGlColorAttachment0 = 0x8CE0;
+constexpr uint32_t kGlFramebufferComplete = 0x8CD5;
+
+using GlFinishFn = void(CLAY_GLFW_GL_CALL*)();
+using GlGetIntegervFn = void(CLAY_GLFW_GL_CALL*)(uint32_t, int32_t*);
+using GlBindFramebufferFn = void(CLAY_GLFW_GL_CALL*)(uint32_t, uint32_t);
+using GlBindTextureFn = void(CLAY_GLFW_GL_CALL*)(uint32_t, uint32_t);
+using GlGenFramebuffersFn = void(CLAY_GLFW_GL_CALL*)(int32_t, uint32_t*);
+using GlDeleteFramebuffersFn = void(CLAY_GLFW_GL_CALL*)(int32_t,
+                                                        const uint32_t*);
+using GlGenTexturesFn = void(CLAY_GLFW_GL_CALL*)(int32_t, uint32_t*);
+using GlDeleteTexturesFn = void(CLAY_GLFW_GL_CALL*)(int32_t, const uint32_t*);
+using GlTexParameteriFn = void(CLAY_GLFW_GL_CALL*)(uint32_t, uint32_t, int32_t);
+using GlTexImage2DFn = void(CLAY_GLFW_GL_CALL*)(uint32_t, int32_t, int32_t,
+                                                int32_t, int32_t, int32_t,
+                                                uint32_t, uint32_t,
+                                                const void*);
+using GlFramebufferTexture2DFn = void(CLAY_GLFW_GL_CALL*)(uint32_t, uint32_t,
+                                                          uint32_t, uint32_t,
+                                                          int32_t);
+using GlCheckFramebufferStatusFn = uint32_t(CLAY_GLFW_GL_CALL*)(uint32_t);
+
+#undef CLAY_GLFW_GL_CALL
+
+}  // namespace
 
 class GLDelegateGLFWWindow : public clay::GPUSurfaceGLDelegate {
  public:
@@ -142,8 +185,9 @@ void GLFWwindowSizeCallback(GLFWwindow* window, int width, int height) {
 class GLRenderer final : public clay::example::SurfaceDelegate,
                          public clay::GlApi {
  public:
-  GLRenderer(GLFWwindow* window, clay::GPUSurfaceGLSkia& window_surface)
-      : window_(window), window_surface_(window_surface) {
+  GLRenderer(GLFWwindow* window,
+             clay::example::GlfwWindowBackend& window_backend)
+      : window_(window), window_backend_(window_backend) {
     // invisible window
     glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
     offscreen_context_ = glfwCreateWindow(640, 480, "", nullptr, window);
@@ -151,10 +195,21 @@ class GLRenderer final : public clay::example::SurfaceDelegate,
   }
 
   ~GLRenderer() {
-    front_image_.reset();
-    for (auto& texture : textures_) {
-      window_surface_.GetContext()->deleteBackendTexture(texture);
+    glfwMakeContextCurrent(window_);
+    window_backend_.ResetFrontImage();
+    auto delete_gl_texture = [this](uint32_t texture_id) {
+      auto glDeleteTexturesFn =
+          GetFunction<GlDeleteTexturesFn>("glDeleteTextures");
+      if (glDeleteTexturesFn && texture_id != 0) {
+        glDeleteTexturesFn(1, &texture_id);
+      }
+    };
+    for (const auto& texture : textures_) {
+      window_backend_.DeleteOffscreenTexture(texture, delete_gl_texture);
     }
+    window_backend_.DeleteOffscreenTexture(current_write_texture_,
+                                           delete_gl_texture);
+    current_write_texture_ = {};
     glfwDestroyWindow(offscreen_context_);
   }
 
@@ -162,59 +217,60 @@ class GLRenderer final : public clay::example::SurfaceDelegate,
   void DrawToWindow() {
     int width, height;
     glfwGetFramebufferSize(window_, &width, &height);
-
-    std::unique_ptr<clay::SurfaceFrame> frame =
-        window_surface_.AcquireFrame({width, height});
-    SkCanvas* canvas = frame->GetCanvas();
-    canvas->clear(SkColor4f{.9f, .3f, .3f, 1.0f});
-
-    {
-      std::lock_guard<std::mutex> lock(mutex_);
-      if (!textures_.empty()) {
-        front_image_ = SkImages::AdoptTextureFrom(
-            window_surface_.GetContext(), textures_.front(),
-            kBottomLeft_GrSurfaceOrigin, kRGBA_8888_SkColorType);
-        textures_.pop_front();
-      }
-    }
-
-    if (!front_image_) {
-      FML_LOG(INFO) << "Clay: No front_image_!";
+    if (width <= 0 || height <= 0) {
       return;
     }
 
-    canvas->drawImageRect(front_image_, SkRect::MakeIWH(width, height),
-                          SkSamplingOptions());
+    clay::example::OffscreenTexture offscreen{};
+    bool has_new_texture = false;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (!textures_.empty()) {
+        offscreen = textures_.front();
+        textures_.pop_front();
+        has_new_texture = true;
+      }
+    }
 
-    frame->Submit();
+    auto delete_gl_texture = [this](uint32_t texture_id) {
+      auto glDeleteTexturesFn =
+          GetFunction<GlDeleteTexturesFn>("glDeleteTextures");
+      if (glDeleteTexturesFn && texture_id != 0) {
+        glDeleteTexturesFn(1, &texture_id);
+      }
+    };
+    if (!window_backend_.DrawToWindow(width, height,
+                                      has_new_texture ? &offscreen : nullptr,
+                                      delete_gl_texture)) {
+      return;
+    }
 
-    static GrGLFunction<GrGLFinishFn> glFinishFn =
-        GetFunction<GrGLFinishFn>("glFinish");
+    static GlFinishFn glFinishFn = GetFunction<GlFinishFn>("glFinish");
     glFinishFn();
   }
 
   void GlGetIntegerv(uint32_t pname, int32_t* data) override {
-    static GrGLFunction<GrGLGetIntegervFn> glGetIntegerv =
-        GetFunction<GrGLGetIntegervFn>("glGetIntegerv");
+    static GlGetIntegervFn glGetIntegerv =
+        GetFunction<GlGetIntegervFn>("glGetIntegerv");
     glGetIntegerv(pname, data);
   }
 
   void GlBindFramebuffer(uint32_t target, uint32_t framebuffer) override {
-    static GrGLFunction<GrGLBindFramebufferFn> glBindFramebuffer =
-        GetFunction<GrGLBindFramebufferFn>("glBindFramebuffer");
+    static GlBindFramebufferFn glBindFramebuffer =
+        GetFunction<GlBindFramebufferFn>("glBindFramebuffer");
     glBindFramebuffer(target, framebuffer);  // NOLINT(clay_custom/gl_bind)
   }
 
   void GlBindTexture(uint32_t target, uint32_t texture) override {
-    static GrGLFunction<GrGLBindTextureFn> glBindTexture =
-        GetFunction<GrGLBindTextureFn>("glBindTexture");
+    static GlBindTextureFn glBindTexture =
+        GetFunction<GlBindTextureFn>("glBindTexture");
     glBindTexture(target, texture);  // NOLINT(clay_custom/gl_bind)
   }
 
  private:
   template <typename Fn>
-  std::add_pointer_t<Fn> GetFunction(const char* name) {
-    return reinterpret_cast<std::add_pointer_t<Fn>>(
+  Fn GetFunction(const char* name) {
+    return reinterpret_cast<Fn>(
         reinterpret_cast<void*>(glfwGetProcAddress(name)));
   }
 
@@ -233,8 +289,7 @@ class GLRenderer final : public clay::example::SurfaceDelegate,
 
   bool Present() override {
     glfwSwapBuffers(offscreen_context_);
-    static GrGLFunction<GrGLFinishFn> glFinishFn =
-        GetFunction<GrGLFinishFn>("glFinish");
+    static GlFinishFn glFinishFn = GetFunction<GlFinishFn>("glFinish");
     glFinishFn();
     {
       std::lock_guard<std::mutex> lock(mutex_);
@@ -253,22 +308,21 @@ class GLRenderer final : public clay::example::SurfaceDelegate,
   }
 
   uint32_t FBO(const ClayFrameInfo* frame_info) override {
-    static GrGLFunction<GrGLGenFramebuffersFn> glGenFramebuffersFn =
-        GetFunction<GrGLGenFramebuffersFn>("glGenFramebuffers");
-    static GrGLFunction<GrGLGenTexturesFn> glGenTexturesFn =
-        GetFunction<GrGLGenTexturesFn>("glGenTextures");
-    static GrGLFunction<GrGLDeleteTexturesFn> glDeleteTexturesFn =
-        GetFunction<GrGLDeleteTexturesFn>("glDeleteTextures");
-    static GrGLFunction<GrGLTexParameteriFn> glTexParameteriFn =
-        GetFunction<GrGLTexParameteriFn>("glTexParameteri");
-    static GrGLFunction<GrGLTexImage2DFn> glTexImage2DFn =
-        GetFunction<GrGLTexImage2DFn>("glTexImage2D");
+    static GlGenFramebuffersFn glGenFramebuffersFn =
+        GetFunction<GlGenFramebuffersFn>("glGenFramebuffers");
+    static GlGenTexturesFn glGenTexturesFn =
+        GetFunction<GlGenTexturesFn>("glGenTextures");
+    static GlDeleteTexturesFn glDeleteTexturesFn =
+        GetFunction<GlDeleteTexturesFn>("glDeleteTextures");
+    static GlTexParameteriFn glTexParameteriFn =
+        GetFunction<GlTexParameteriFn>("glTexParameteri");
+    static GlTexImage2DFn glTexImage2DFn =
+        GetFunction<GlTexImage2DFn>("glTexImage2D");
 
-    static GrGLFunction<GrGLFramebufferTexture2DFn> glFramebufferTexture2DFn =
-        GetFunction<GrGLFramebufferTexture2DFn>("glFramebufferTexture2D");
-    static GrGLFunction<GrGLCheckFramebufferStatusFn>
-        glCheckFramebufferStatusFn = GetFunction<GrGLCheckFramebufferStatusFn>(
-            "glCheckFramebufferStatus");
+    static GlFramebufferTexture2DFn glFramebufferTexture2DFn =
+        GetFunction<GlFramebufferTexture2DFn>("glFramebufferTexture2D");
+    static GlCheckFramebufferStatusFn glCheckFramebufferStatusFn =
+        GetFunction<GlCheckFramebufferStatusFn>("glCheckFramebufferStatus");
 
     if (fbo_ == 0) {
       glGenFramebuffersFn(1, &fbo_);
@@ -276,47 +330,35 @@ class GLRenderer final : public clay::example::SurfaceDelegate,
 
     uint32_t texture;
     glGenTexturesFn(1, &texture);
-    clay::ScopedTextureBinder scoped_texture_binder(GR_GL_TEXTURE_2D, texture,
+    clay::ScopedTextureBinder scoped_texture_binder(kGlTexture2D, texture,
                                                     this);
-    glTexParameteriFn(GR_GL_TEXTURE_2D, GR_GL_TEXTURE_MIN_FILTER, GR_GL_LINEAR);
-    glTexParameteriFn(GR_GL_TEXTURE_2D, GR_GL_TEXTURE_MAG_FILTER, GR_GL_LINEAR);
-    glTexParameteriFn(GR_GL_TEXTURE_2D, GR_GL_TEXTURE_WRAP_S,
-                      GR_GL_CLAMP_TO_EDGE);
-    glTexParameteriFn(GR_GL_TEXTURE_2D, GR_GL_TEXTURE_WRAP_T,
-                      GR_GL_CLAMP_TO_EDGE);
-    glTexImage2DFn(GR_GL_TEXTURE_2D, 0, GR_GL_RGBA8, frame_info->width,
-                   frame_info->height, 0, GR_GL_RGBA, GR_GL_UNSIGNED_BYTE,
-                   nullptr);
+    glTexParameteriFn(kGlTexture2D, kGlTextureMinFilter, kGlLinear);
+    glTexParameteriFn(kGlTexture2D, kGlTextureMagFilter, kGlLinear);
+    glTexParameteriFn(kGlTexture2D, kGlTextureWrapS, kGlClampToEdge);
+    glTexParameteriFn(kGlTexture2D, kGlTextureWrapT, kGlClampToEdge);
+    glTexImage2DFn(kGlTexture2D, 0, kGlRgba8, frame_info->width,
+                   frame_info->height, 0, kGlRgba, kGlUnsignedByte, nullptr);
 
-    clay::ScopedFramebufferBinder scoped_fbo_binder(GR_GL_FRAMEBUFFER, fbo_,
-                                                    this);
-    glFramebufferTexture2DFn(GR_GL_FRAMEBUFFER, GR_GL_COLOR_ATTACHMENT0,
-                             GR_GL_TEXTURE_2D, texture, 0);
+    clay::ScopedFramebufferBinder scoped_fbo_binder(kGlFramebuffer, fbo_, this);
+    glFramebufferTexture2DFn(kGlFramebuffer, kGlColorAttachment0, kGlTexture2D,
+                             texture, 0);
 
-    if (glCheckFramebufferStatusFn(GR_GL_FRAMEBUFFER) !=
-        GR_GL_FRAMEBUFFER_COMPLETE) {
+    if (glCheckFramebufferStatusFn(kGlFramebuffer) != kGlFramebufferComplete) {
       FML_LOG(ERROR) << "Clay: GL_FRAMEBUFFER NOT COMPLETE";
       glDeleteTexturesFn(1, &texture);
       ClearFBO();
       return 0;
     }
 
-    GrGLTextureInfo gl_texture_info{
-        .fTarget = GR_GL_TEXTURE_2D,
-        .fID = texture,
-        .fFormat = GR_GL_RGBA8,
-    };
-    current_write_texture_ =
-        GrBackendTexture(frame_info->width, frame_info->height,
-                         GrMipmapped::kNo, gl_texture_info);
+    current_write_texture_ = {texture, frame_info->width, frame_info->height};
 
     return fbo_;
   }
 
   void ClearFBO() {
     if (fbo_ != 0) {
-      static GrGLFunction<GrGLDeleteFramebuffersFn> glDeleteFrameBuffersFn =
-          GetFunction<GrGLDeleteFramebuffersFn>("glDeleteFramebuffers");
+      static GlDeleteFramebuffersFn glDeleteFrameBuffersFn =
+          GetFunction<GlDeleteFramebuffersFn>("glDeleteFramebuffers");
       glDeleteFrameBuffersFn(1, &fbo_);
       fbo_ = 0;
     }
@@ -324,10 +366,9 @@ class GLRenderer final : public clay::example::SurfaceDelegate,
 
   GLFWwindow* window_;
   GLFWwindow* offscreen_context_;
-  clay::GPUSurfaceGLSkia& window_surface_;
-  sk_sp<SkImage> front_image_;
-  std::deque<GrBackendTexture> textures_;
-  GrBackendTexture current_write_texture_;
+  clay::example::GlfwWindowBackend& window_backend_;
+  std::deque<clay::example::OffscreenTexture> textures_;
+  clay::example::OffscreenTexture current_write_texture_;
   std::mutex mutex_;
   uint32_t fbo_ = 0;
 };
@@ -346,10 +387,14 @@ int main(int argc, const char* argv[]) {
     return -1;
   }
 
-  glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
-  glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
+  int gl_major = 3;
+  int gl_minor = 3;
+  clay::example::GlfwWindowBackend::GetOpenGLContextVersion(&gl_major,
+                                                            &gl_minor);
+  glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, gl_major);
+  glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, gl_minor);
   glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-  glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GR_GL_TRUE);
+  glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, kGlTrue);
 
   /* Create a windowed mode window and its OpenGL context */
   glfwWindowHint(GLFW_VISIBLE, GLFW_TRUE);
@@ -372,9 +417,10 @@ int main(int argc, const char* argv[]) {
 
   {
     GLDelegateGLFWWindow delegate(window);
-    clay::GPUSurfaceGLSkia window_surface(&delegate, true);
+    std::unique_ptr<clay::example::GlfwWindowBackend> window_backend =
+        clay::example::GlfwWindowBackend::Create(&delegate);
     std::unique_ptr<GLRenderer> renderer =
-        std::make_unique<GLRenderer>(window, window_surface);
+        std::make_unique<GLRenderer>(window, *window_backend);
     if (!renderer) {
       return -1;
     }
@@ -407,10 +453,10 @@ int main(int argc, const char* argv[]) {
     engine = new clay::example::ShellImpl(icudtl_path.c_str(),  // icu data
                                           renderer.get(),  // surface delegate
                                           &platform_task_runner_desc);
-    engine->DrawUI();
 
     glfwSetWindowUserPointer(window, engine);
     GLFWwindowSizeCallback(window, kInitialWindowWidth, kInitialWindowHeight);
+    engine->DrawUI();
 
     glfwSetKeyCallback(window, GLFWKeyCallback);
     glfwSetWindowSizeCallback(window, GLFWwindowSizeCallback);

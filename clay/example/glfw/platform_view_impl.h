@@ -10,14 +10,10 @@
 #include "build/build_config.h"
 #include "clay/common/service/service_manager.h"
 #include "clay/common/thread_host.h"
+#include "clay/example/glfw/surface_gl_impl.h"
 #include "clay/public/clay.h"
 #include "clay/shell/common/output_surface.h"
 #include "clay/shell/common/platform_view.h"
-#ifdef SHELL_ENABLE_GL
-#include "clay/shell/platform/glfw/surface_gl_impl.h"
-#include "third_party/skia/include/gpu/gl/GrGLInterface.h"
-#include "third_party/skia/src/gpu/gl/GrGLDefines.h"  // nogncheck
-#endif
 
 namespace clay {
 namespace example {
@@ -43,32 +39,11 @@ class PlatformViewImpl final : public clay::PlatformView {
   void NotifyDestroyed() override {
     clay::PlatformView::NotifyDestroyed();
     fml::AutoResetWaitableEvent latch;
-    fml::TaskRunner::RunNowOrPostTask(
-        task_runners_.GetRasterTaskRunner(),
-        [&latch, surface = surface_.get()]() {
-          auto gr_context =
-              static_cast<clay::OutputSurface*>(surface)->GetMainGrContext();
-          if (gr_context) {
-            bool has_released = false;
-#ifdef SHELL_ENABLE_GL
-            if (gr_context->backend() == GrBackendApi::kOpenGL) {
-              auto surface_gl = static_cast<SurfaceGLImpl*>(surface);
-              auto status = static_cast<clay::GPUSurfaceGLDelegate*>(surface_gl)
-                                ->GLContextMakeCurrent();
-              if (status->GetResult()) {
-                gr_context->releaseResourcesAndAbandonContext();
-                static_cast<clay::GPUSurfaceGLDelegate*>(surface_gl)
-                    ->GLContextClearCurrent();
-                has_released = true;
-              }
-            }
-#endif
-            if (!has_released) {
-              gr_context->releaseResourcesAndAbandonContext();
-            }
-          }
-          latch.Signal();
-        });
+    fml::TaskRunner::RunNowOrPostTask(task_runners_.GetRasterTaskRunner(),
+                                      [&latch, surface = surface_.get()]() {
+                                        surface->DestroyMainGrContext();
+                                        latch.Signal();
+                                      });
     latch.Wait();
   }
 
