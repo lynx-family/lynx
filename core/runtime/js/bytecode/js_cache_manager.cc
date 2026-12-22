@@ -121,7 +121,12 @@ bool JsCacheManager::WriteFile(const std::string &filename, uint8_t *out_buf,
   return true;
 }
 
-std::string JsCacheManager::MakeFilename(const std::string &file_md5) {
+std::string JsCacheManager::MakeFilename(const JsFileIdentifier &identifier,
+                                         const std::string &file_md5) {
+  // Dynamic bytecode can embed the full compilation URL, including its query.
+  if (identifier.category == MetaData::DYNAMIC) {
+    return base::md5(identifier.url + '\0' + file_md5) + ".cache";
+  }
   return file_md5 + ".cache";
 }
 
@@ -438,8 +443,8 @@ std::shared_ptr<Buffer> JsCacheManager::LoadCacheFromStorage(
     return nullptr;
   }
   auto file_info = *opt_info;
-  auto cache =
-      file_info.md5 == file_md5 ? ReadFile(MakeFilename(file_md5)) : nullptr;
+  const auto filename = MakeFilename(identifier, file_info.md5);
+  auto cache = file_info.md5 == file_md5 ? ReadFile(filename) : nullptr;
   if (!cache || cache->size() != file_info.cache_size) {
     if (file_info.md5 != file_md5) {
       LOGI("js file md5 mismatch.");
@@ -448,7 +453,7 @@ std::shared_ptr<Buffer> JsCacheManager::LoadCacheFromStorage(
            << (cache ? cache->size() : 0)
            << ", size record in metadata: " << file_info.cache_size);
     }
-    std::string path = MakePath(MakeFilename(file_info.md5));
+    std::string path = MakePath(filename);
     unlink(path.c_str());
     // there's no need to save metadata to storage here. it will be saved
     // in the progress of generating cache later.
@@ -476,8 +481,8 @@ bool JsCacheManager::SaveCacheContentToStorage(
     error_code = JsCacheErrorCode::META_FILE_WRITE_ERROR;
     return false;
   }
-  if (!WriteFile(MakeFilename(file_md5), const_cast<uint8_t *>(cache->data()),
-                 cache->size())) {
+  if (!WriteFile(MakeFilename(identifier, file_md5),
+                 const_cast<uint8_t *>(cache->data()), cache->size())) {
     LOGE("Write Cache File failed!");
     error_code = JsCacheErrorCode::CACHE_FILE_WRITE_ERROR;
     return false;
@@ -525,7 +530,7 @@ void JsCacheManager::ClearCache(const std::string &template_url_key) {
     size_t cleaned_size = 0;
     for (auto &info : removed_cfi) {
       cleaned_size += info.cache_size;
-      auto file_name = MakeFilename(info.md5);
+      auto file_name = MakeFilename(info.identifier, info.md5);
       unlink(MakePath(file_name).c_str());
       locked_meta_data->RemoveFileInfo(info.identifier);
     }
@@ -593,7 +598,7 @@ void JsCacheManager::ClearInvalidCache() {
     }
 
     for (auto &info : removed_cfi) {
-      auto file_name = MakeFilename(info.md5);
+      auto file_name = MakeFilename(info.identifier, info.md5);
       unlink(MakePath(file_name).c_str());
       locked_meta_data->RemoveFileInfo(info.identifier);
     }
