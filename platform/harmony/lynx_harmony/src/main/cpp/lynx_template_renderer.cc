@@ -1335,6 +1335,9 @@ napi_value LynxTemplateRenderer::NativeReset(napi_env env,
   // LynxRuntimeWrapper
   LynxRuntimeWrapper* runtime_wrapper = nullptr;
   napi_unwrap(env, args[17], reinterpret_cast<void**>(&runtime_wrapper));
+  if (runtime_wrapper && (!enable_js || runtime_wrapper->IsDestroyed())) {
+    runtime_wrapper = nullptr;
+  }
   std::unique_ptr<ModuleFactoryHarmony> jsbridge_module_factory;
   if (runtime_wrapper == nullptr) {
     jsbridge_module_factory = std::make_unique<ModuleFactoryHarmony>(
