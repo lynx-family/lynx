@@ -133,32 +133,30 @@
   return res;
 }
 
-/*
- * get all properties key/value from current class to given super class
- *
- * Parameters:
- * obj : the object to get all properties
- * type: "view"/"ui/layer"
- * for "view", traverse from current class to UIView class
- * for "ui" , traverse from current class to LynxComponent
- * for "layer", traverse from current class to CALayer
- *
- * return value:
- * the NSMutableDictionary* which store properties key-value
- */
-- (NSMutableDictionary*)GetAllPropertyAndValues:(NSObject*)obj withType:(NSString*)type {
-  NSMutableDictionary* dict = [[NSMutableDictionary alloc] init];
-
-  // get all properties from [currentClass, stopClass)
-  Class currentClass = [obj class];
-  Class stopClass;
-  if ([type isEqualToString:@"view"]) {
-    stopClass = [UIResponder class];
-  } else if ([type isEqualToString:@"ui"] || [type isEqualToString:@"layer"]) {
-    stopClass = [NSObject class];
+// UIKit getters can change text layout or trap inside KVC. Only read known view properties.
+- (NSDictionary*)readonlyPropertiesForView:(UIView*)view {
+  if (!view) {
+    return @{};
   }
+  return @{
+    @"frame" : [NSValue valueWithCGRect:view.frame].description,
+    @"bounds" : [NSValue valueWithCGRect:view.bounds].description,
+    @"center" : [NSValue valueWithCGPoint:view.center].description,
+    @"transform" : [NSValue valueWithCGAffineTransform:view.transform].description,
+    @"alpha" : @(view.alpha).stringValue,
+    @"hidden" : @(view.isHidden).stringValue,
+    @"opaque" : @(view.isOpaque).stringValue,
+    @"clipsToBounds" : @(view.clipsToBounds).stringValue,
+    @"userInteractionEnabled" : @(view.isUserInteractionEnabled).stringValue,
+    @"contentMode" : @(view.contentMode).stringValue,
+    @"tag" : @(view.tag).stringValue
+  };
+}
 
-  while (currentClass != stopClass) {
+- (NSMutableDictionary*)reflectedProperties:(NSObject*)obj {
+  NSMutableDictionary* dict = [[NSMutableDictionary alloc] init];
+  Class currentClass = [obj class];
+  while (currentClass && currentClass != [NSObject class]) {
     unsigned int propertyCount;
     objc_property_t* properties = class_copyPropertyList(currentClass, &propertyCount);
     for (unsigned int i = 0; i < propertyCount; i++) {
@@ -219,27 +217,23 @@
 
       NSMutableDictionary* uiDictionary = [[NSMutableDictionary alloc] init];
       [uiDictionary setValue:NSStringFromClass([ui class]) forKey:@"name"];
-      [uiDictionary setValue:[self GetAllPropertyAndValues:ui withType:@"ui"]
-                      forKey:@"readonlyProps"];
+      [uiDictionary setValue:[self reflectedProperties:ui] forKey:@"readonlyProps"];
       [dict setValue:uiDictionary forKey:@"ui"];
 
+      UIView* view = ui.view;
       NSMutableDictionary* viewDictionary = [[NSMutableDictionary alloc] init];
-      [viewDictionary setValue:NSStringFromClass(ui.view.class) forKey:@"name"];
-      [viewDictionary setValue:[self GetAllPropertyAndValues:ui.view withType:@"view"]
-                        forKey:@"readonlyProps"];
+      [viewDictionary setValue:NSStringFromClass(view.class) forKey:@"name"];
+      [viewDictionary setValue:[self readonlyPropertiesForView:view] forKey:@"readonlyProps"];
       [dict setValue:viewDictionary forKey:@"view"];
 
       NSMutableDictionary* layerDictionary = [[NSMutableDictionary alloc] init];
-      [layerDictionary setValue:[self GetAllPropertyAndValues:ui.view.layer withType:@"layer"]
-                         forKey:@"CALayer"];
+      [layerDictionary setValue:[self reflectedProperties:view.layer] forKey:@"CALayer"];
       if (ui.backgroundManager.backgroundLayer) {
-        [layerDictionary setValue:[self GetAllPropertyAndValues:ui.backgroundManager.backgroundLayer
-                                                       withType:@"layer"]
+        [layerDictionary setValue:[self reflectedProperties:ui.backgroundManager.backgroundLayer]
                            forKey:@"LynxBackgroundSubBackgroundLayer"];
       }
       if (ui.backgroundManager.borderLayer) {
-        [layerDictionary setValue:[self GetAllPropertyAndValues:ui.backgroundManager.borderLayer
-                                                       withType:@"layer"]
+        [layerDictionary setValue:[self reflectedProperties:ui.backgroundManager.borderLayer]
                            forKey:@"LynxBorderLayer"];
       }
       [dict setValue:layerDictionary forKey:@"layers"];
