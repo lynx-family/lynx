@@ -268,6 +268,24 @@ bool DevToolPlatformAndroid::EmulateTouch(
       env, ref.Get(), type.Get(), x, y, deltaX, deltaY, button.Get());
 }
 
+bool DevToolPlatformAndroid::ConvertLegacyTouchPoint(double& x, double& y) {
+  JNIEnv* env = lynx::base::android::AttachCurrentThread();
+  lynx::base::android::ScopedLocalJavaRef<jobject> ref(weak_android_delegate_);
+  if (ref.IsNull()) {
+    return false;
+  }
+  auto point = Java_DevToolPlatformAndroidDelegate_convertLegacyTouchPoint(
+      env, ref.Get(), x, y);
+  if (point.IsNull() || env->GetArrayLength(point.Get()) != 2) {
+    return false;
+  }
+  jdouble coordinates[2];
+  env->GetDoubleArrayRegion(point.Get(), 0, 2, coordinates);
+  x = coordinates[0];
+  y = coordinates[1];
+  return true;
+}
+
 void DevToolPlatformAndroid::Focus(int node_id) {
   JNIEnv* env = lynx::base::android::AttachCurrentThread();
   lynx::base::android::ScopedLocalJavaRef<jobject> ref(weak_android_delegate_);

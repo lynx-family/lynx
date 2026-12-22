@@ -9,6 +9,7 @@
 #import <Lynx/LynxPageReloadHelper+Internal.h>
 #import <Lynx/LynxTemplateData+Converter.h>
 #import <Lynx/LynxTemplateRender+Internal.h>
+#import <Lynx/LynxUIKitAPIAdapter.h>
 #import <Lynx/LynxUIRenderer.h>
 #import <Lynx/LynxUIRendererProtocol.h>
 #import <LynxDevtool/ConsoleDelegateManager.h>
@@ -29,6 +30,7 @@
 - (nullable UIView*)firstResponderInView:(nullable UIView*)view;
 - (BOOL)isPointerEventInjectionAvailable;
 - (BOOL)injectPointerEvent:(const lynx::devtool::input::PointerEvent&)event;
+- (BOOL)convertLegacyTouchPoint:(CGPoint*)point;
 @end
 
 #pragma mark - DevToolPlatformDarwin
@@ -37,6 +39,15 @@ namespace devtool {
 namespace {
 
 constexpr size_t kMaxTouchPoints = 2;
+
+NSString* GetActualScreenshotMode(LynxView* lynxView) {
+  if (![lynxView.templateRender.lynxUIRenderer isFullScreenShotSupported]) {
+    return ScreenshotModeLynxView;
+  }
+  const std::string mode = DevToolStatus::GetInstance().GetStatus(
+      DevToolStatus::kDevToolStatusKeyScreenShotMode, DevToolStatus::SCREENSHOT_MODE_FULLSCREEN);
+  return [NSString stringWithUTF8String:mode.c_str()];
+}
 
 bool ToDarwinPointerEventType(input::PointerEventType type,
                               LynxDevToolPointerEventType* darwin_type) {
@@ -193,13 +204,9 @@ class DevToolPlatformDarwin : public DevToolPlatformFacade {
   void StartScreenCast(ScreenshotRequest request) override {
     __strong typeof(_darwin) darwin = _darwin;
     if (darwin) {
-      std::string mode = lynx::devtool::DevToolStatus::GetInstance().GetStatus(
-          lynx::devtool::DevToolStatus::kDevToolStatusKeyScreenShotMode,
-          lynx::devtool::DevToolStatus::SCREENSHOT_MODE_FULLSCREEN);
       [darwin startCasting:request.quality_
                      width:(int)request.max_width_
                     height:(int)request.max_height_
-                      mode:[NSString stringWithUTF8String:mode.c_str()]
                     format:[NSString stringWithUTF8String:request.format_.c_str()]];
     }
   }
@@ -332,6 +339,17 @@ class DevToolPlatformDarwin : public DevToolPlatformFacade {
   bool EmulateTouch(std::shared_ptr<lynx::devtool::MouseEvent> input) override {
     __strong typeof(_darwin) darwin = _darwin;
     return [darwin emulateTouch:input];
+  }
+
+  bool ConvertLegacyTouchPoint(double& x, double& y) override {
+    __strong typeof(_darwin) darwin = _darwin;
+    CGPoint point = CGPointMake(x, y);
+    if (darwin == nil || ![darwin convertLegacyTouchPoint:&point]) {
+      return false;
+    }
+    x = point.x;
+    y = point.y;
+    return true;
   }
 
   void InsertText(const std::string& text) override {
@@ -534,12 +552,9 @@ class DevToolPlatformDarwin : public DevToolPlatformFacade {
 - (void)startCasting:(int)quality
                width:(int)max_width
               height:(int)max_height
-                mode:(NSString*)screenshot_mode
               format:(NSString*)format {
   __strong typeof(_lynxView) lynxView = _lynxView;
-  NSString* mode = [lynxView.templateRender.lynxUIRenderer isFullScreenShotSupported]
-                       ? screenshot_mode
-                       : @"lynxview";
+  NSString* mode = lynx::devtool::GetActualScreenshotMode(lynxView);
   [_castHelper startCasting:quality width:max_width height:max_height mode:mode format:format];
 }
 
@@ -785,6 +800,20 @@ class DevToolPlatformDarwin : public DevToolPlatformFacade {
   return nil;
 }
 
+- (BOOL)convertLegacyTouchPoint:(CGPoint*)point {
+  LynxView* lynxView = _lynxView;
+  if (lynxView.window == nil) {
+    return NO;
+  }
+  NSString* mode = lynx::devtool::GetActualScreenshotMode(lynxView);
+  if ([mode isEqualToString:ScreenshotModeLynxView]) {
+    // Match the legacy helper: it converts through the key window and uses the
+    // resulting numbers directly for hit testing in the LynxView's window.
+    *point = [lynxView convertPoint:*point toView:[LynxUIKitAPIAdapter getKeyWindow]];
+  }
+  return YES;
+}
+
 - (BOOL)emulateTouch:(nonnull NSString*)type
          coordinateX:(int)x
          coordinateY:(int)y
@@ -794,9 +823,6 @@ class DevToolPlatformDarwin : public DevToolPlatformFacade {
            modifiers:(int)modifiers
           clickCount:(int)clickCount {
   if (_touchHelper != nil) {
-    std::string mode = lynx::devtool::DevToolStatus::GetInstance().GetStatus(
-        lynx::devtool::DevToolStatus::kDevToolStatusKeyScreenShotMode,
-        lynx::devtool::DevToolStatus::SCREENSHOT_MODE_FULLSCREEN);
     return [_touchHelper emulateTouch:type
                           coordinateX:x
                           coordinateY:y
@@ -805,7 +831,7 @@ class DevToolPlatformDarwin : public DevToolPlatformFacade {
                                deltaY:dy
                             modifiers:modifiers
                            clickCount:clickCount
-                       screenshotMode:[NSString stringWithCString:mode.c_str()]];
+                       screenshotMode:lynx::devtool::GetActualScreenshotMode(_lynxView)];
   }
   return NO;
 }

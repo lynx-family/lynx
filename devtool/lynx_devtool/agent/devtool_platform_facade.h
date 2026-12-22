@@ -171,6 +171,11 @@ class DevToolPlatformFacade
   virtual std::string GetLepusDebugInfo(const std::string& url) { return ""; }
   std::string GetLepusDebugInfoUrl(const std::string& file_name);
 
+  // On the UI thread, map a CDP point from EmulateTouch's input space to the
+  // current InputEventTarget's space. The default is identity.
+  // Return false if required platform geometry is unavailable.
+  virtual bool ConvertLegacyTouchPoint(double& x, double& y) { return true; }
+
  protected:
   // Called by platforms that query FLR box models through the painting context.
   void SetNativePaintingContextRef(
