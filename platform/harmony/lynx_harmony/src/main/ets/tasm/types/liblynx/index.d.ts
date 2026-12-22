@@ -454,7 +454,7 @@ export class ExtensionModule {
 }
 
 export class LynxRuntimeWrapper {
-  protected nativeDestroy(): void;
+  protected nativeDestroy(): boolean;
   constructor();
 
   protected nativeCreate(providers: (Object | undefined)[], groupId: string,

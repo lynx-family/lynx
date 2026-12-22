@@ -249,6 +249,10 @@ void BTSRuntimeStandalone::GetSessionStorageItem(
               return facade->CreatePlatformCallBackHolder(std::move(callback));
             });
 
+        // Teardown can clear the platform facade before this read runs.
+        if (!callback_holder) {
+          return;
+        }
         auto value = delegate->GetSessionStorageItem(key);
         delegate->CallPlatformCallbackWithValue(callback_holder, value);
       });
