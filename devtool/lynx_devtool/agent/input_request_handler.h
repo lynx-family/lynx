@@ -5,11 +5,15 @@
 #ifndef DEVTOOL_LYNX_DEVTOOL_AGENT_INPUT_REQUEST_HANDLER_H_
 #define DEVTOOL_LYNX_DEVTOOL_AGENT_INPUT_REQUEST_HANDLER_H_
 
+#include <array>
+#include <cstddef>
+#include <cstdint>
 #include <memory>
 
 #include "base/include/fml/task_runner.h"
 #include "devtool/base_devtool/native/public/cdp_responder.h"
 #include "devtool/lynx_devtool/agent/agent_defines.h"
+#include "devtool/lynx_devtool/base/input_event.h"
 
 namespace lynx {
 namespace devtool {
@@ -18,6 +22,7 @@ class DevToolPlatformFacade;
 class LynxDevToolMediator;
 
 namespace input {
+class InputEventTarget;
 class SyntheticGestureController;
 }  // namespace input
 
@@ -28,16 +33,14 @@ class InputRequestHandler {
       const std::weak_ptr<LynxDevToolMediator>& devtool_mediator);
   ~InputRequestHandler();
 
-  // Updates the platform facade synchronously and returns true when it
-  // changed. The caller must run Reset() on the UI thread in that case, because
-  // the gesture controller is UI-thread-bound.
-  bool SetDevToolPlatformFacade(
+  void SetDevToolPlatformFacade(
       const std::shared_ptr<DevToolPlatformFacade>& devtool_platform_facade);
-  // Releases the gesture controller. Must run on the UI thread.
-  void Reset();
+  // Cancels active input on the outgoing facade. Must run on the UI thread.
+  void Reset(const DevToolPlatformFacade* facade);
 
   DECLARE_DEVTOOL_CDP_METHOD(EmulateTouchFromMouseEvent);
   DECLARE_DEVTOOL_CDP_METHOD(DispatchMouseEvent);
+  DECLARE_DEVTOOL_CDP_METHOD(DispatchTouchEvent);
   DECLARE_DEVTOOL_CDP_METHOD(DispatchKeyEvent);
   DECLARE_DEVTOOL_CDP_METHOD(InsertText);
   DECLARE_DEVTOOL_CDP_METHOD(SynthesizeTapGesture);
@@ -45,11 +48,36 @@ class InputRequestHandler {
   DECLARE_DEVTOOL_CDP_METHOD(SynthesizeScrollGesture);
 
  private:
-  void EnsureSyntheticGestureController(
+  // Raw CDP touch requests and active sequences hold at most two contacts.
+  struct TouchPoints {
+    std::array<input::Pointer, 2> points;
+    std::size_t count = 0;
+
+    std::size_t Find(int32_t id) const;
+    bool Inject(input::InputEventTarget& target, input::PointerEventType type,
+                int32_t action_pointer_id) const;
+  };
+
+  struct TouchDispatchResult {
+    const char* error = nullptr;
+    CDPErrorCode code = CDPErrorCode::InvalidParams;
+  };
+
+  static const char* ParseDispatchTouchEvent(const Json::Value& params,
+                                             input::PointerEventType& type,
+                                             TouchPoints& request);
+  TouchDispatchResult DispatchTouchEventImpl(const Json::Value& params);
+  bool UpdateTouchSequence(input::InputEventTarget& target,
+                           input::PointerEventType type,
+                           const TouchPoints& request);
+  bool CancelActiveTouches(input::InputEventTarget* target);
+  bool EnsureSyntheticGestureController(
+      const std::shared_ptr<CDPResponder>& responder,
       const fml::RefPtr<fml::TaskRunner>& task_runner);
 
   std::weak_ptr<LynxDevToolMediator> devtool_mediator_wp_;
   std::shared_ptr<DevToolPlatformFacade> devtool_platform_facade_;
+  TouchPoints active_touch_points_;
   std::shared_ptr<input::SyntheticGestureController>
       synthetic_gesture_controller_;
 };

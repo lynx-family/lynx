@@ -9,6 +9,7 @@
 
 #include <chrono>
 #include <condition_variable>
+#include <initializer_list>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -177,6 +178,30 @@ class InspectorInputAgentTest : public ::testing::Test {
     message["params"]["type"] = "mousePressed";
     message["params"]["x"] = 10;
     message["params"]["y"] = 20;
+    return message;
+  }
+
+  static Json::Value TouchPoint(double x, double y, int id = -1) {
+    Json::Value point(Json::objectValue);
+    point["x"] = x;
+    point["y"] = y;
+    if (id >= 0) {
+      point["id"] = id;
+    }
+    return point;
+  }
+
+  Json::Value BuildDispatchTouchMessage(
+      int64_t id, const char* type,
+      std::initializer_list<Json::Value> points = {}) {
+    Json::Value message(Json::objectValue);
+    message["id"] = id;
+    message["method"] = "Input.dispatchTouchEvent";
+    message["params"]["type"] = type;
+    message["params"]["touchPoints"] = Json::Value(Json::arrayValue);
+    for (const auto& point : points) {
+      message["params"]["touchPoints"].append(point);
+    }
     return message;
   }
 
@@ -443,6 +468,255 @@ TEST_F(InspectorInputAgentTest, DispatchMouseWheelUsesDispatchDirection) {
   EXPECT_FLOAT_EQ(events[0].delta_x_, 1.5f);
   EXPECT_FLOAT_EQ(events[0].delta_y_, -2.5f);
   EXPECT_EQ(LastResponse()["id"].asInt64(), 37);
+}
+
+TEST_F(InspectorInputAgentTest, DispatchTouchEventTracksActiveIds) {
+  using input::PointerEventType;
+  EnableTwoTouchPoints();
+  platform_facade_->point_scale_ = 2.;
+  platform_facade_->point_offset_x_ = 5.;
+
+  auto start =
+      BuildDispatchTouchMessage(1, "touchStart", {TouchPoint(10.25, 20, 6)});
+  start["params"]["touchPoints"][0]["force"] = 0.5;
+  start["params"]["modifiers"] = 8;
+  start["params"]["timestamp"] = 42;
+  const std::vector<Json::Value> messages = {
+      start,
+      BuildDispatchTouchMessage(2, "touchStart", {TouchPoint(30, 40, 31)}),
+      BuildDispatchTouchMessage(3, "touchMove", {TouchPoint(11.5, 22, 6)}),
+      BuildDispatchTouchMessage(
+          4, "touchMove", {TouchPoint(31, 40, 31), TouchPoint(12, 23, 6)}),
+      BuildDispatchTouchMessage(5, "touchEnd", {TouchPoint(32, 41, 31)}),
+      BuildDispatchTouchMessage(6, "touchEnd")};
+  for (size_t i = 0; i < messages.size(); ++i) {
+    Dispatch(messages[i]);
+    ASSERT_TRUE(message_sender_->WaitForMessageCount(i + 1));
+    EXPECT_EQ(LastResponse()["id"], messages[i]["id"]);
+    ASSERT_TRUE(LastResponse()["result"].isObject()) << LastResponse();
+  }
+
+  const auto events = platform_facade_->mock_input_event_target_->Events();
+  ASSERT_EQ(events.size(), 7u);
+  EXPECT_EQ(events[0].source_type, input::PointerSourceType::kTouch);
+  EXPECT_EQ(events[0].type, PointerEventType::kDown);
+  EXPECT_EQ(events[0].action_pointer_id, 6);
+  EXPECT_EQ(events[0].modifiers, 0);
+  EXPECT_EQ(events[0].timestamp_us, 0);
+  ASSERT_EQ(events[0].pointers.size(), 1u);
+  EXPECT_FLOAT_EQ(events[0].pointers[0].x, 25.5f);
+  EXPECT_FLOAT_EQ(events[0].pointers[0].force, 1.f);
+  EXPECT_EQ(events[1].type, PointerEventType::kDown);
+  EXPECT_EQ(events[1].action_pointer_id, 31);
+  ASSERT_EQ(events[1].pointers.size(), 2u);
+  EXPECT_EQ(events[1].pointers[0].id, 6);
+  EXPECT_EQ(events[2].type, PointerEventType::kMove);
+  EXPECT_EQ(events[2].action_pointer_id, 6);
+  ASSERT_EQ(events[2].pointers.size(), 2u);
+  EXPECT_EQ(events[2].pointers[0].id, 6);
+  EXPECT_FLOAT_EQ(events[2].pointers[0].x, 28.f);
+  EXPECT_FLOAT_EQ(events[2].pointers[0].y, 44.f);
+  EXPECT_EQ(events[2].pointers[1].id, 31);
+  EXPECT_FLOAT_EQ(events[2].pointers[1].x, 65.f);
+  EXPECT_EQ(events[3].type, PointerEventType::kMove);
+  EXPECT_EQ(events[3].action_pointer_id, 6);
+  EXPECT_EQ(events[4].type, PointerEventType::kMove);
+  EXPECT_EQ(events[4].action_pointer_id, 31);
+  ASSERT_EQ(events[4].pointers.size(), 2u);
+  EXPECT_FLOAT_EQ(events[4].pointers[1].x, 67.f);
+  EXPECT_EQ(events[5].type, PointerEventType::kUp);
+  EXPECT_EQ(events[5].action_pointer_id, 31);
+  ASSERT_EQ(events[5].pointers.size(), 2u);
+  EXPECT_FLOAT_EQ(events[5].pointers[1].x, 69.f);
+  EXPECT_EQ(events[6].type, PointerEventType::kUp);
+  EXPECT_EQ(events[6].action_pointer_id, 6);
+  ASSERT_EQ(events[6].pointers.size(), 1u);
+  EXPECT_FLOAT_EQ(events[6].pointers[0].x, 29.f);
+  EXPECT_EQ(platform_facade_->point_conversion_count_, 6);
+}
+
+TEST_F(InspectorInputAgentTest, DispatchTouchEventLimitsTotalActiveIds) {
+  using input::PointerEventType;
+  EnableTwoTouchPoints();
+  Dispatch(
+      BuildDispatchTouchMessage(1, "touchStart", {TouchPoint(30, 40, 31)}));
+  ASSERT_TRUE(message_sender_->WaitForMessageCount(1));
+  ASSERT_TRUE(LastResponse()["result"].isObject()) << LastResponse();
+
+  Dispatch(BuildDispatchTouchMessage(
+      2, "touchMove", {TouchPoint(31, 40, 31), TouchPoint(10, 20, 6)}));
+  ASSERT_TRUE(message_sender_->WaitForMessageCount(2));
+  ASSERT_TRUE(LastResponse()["result"].isObject()) << LastResponse();
+
+  Dispatch(BuildDispatchTouchMessage(3, "touchStart", {TouchPoint(50, 60, 8)}));
+  ASSERT_TRUE(message_sender_->WaitForMessageCount(3));
+  EXPECT_EQ(LastResponse()["error"]["code"].asInt(),
+            static_cast<int>(CDPErrorCode::InvalidParams));
+
+  Dispatch(BuildDispatchTouchMessage(4, "touchEnd", {TouchPoint(50, 60, 8)}));
+  ASSERT_TRUE(message_sender_->WaitForMessageCount(4));
+  EXPECT_TRUE(LastResponse()["result"].isObject());
+
+  Dispatch(BuildDispatchTouchMessage(5, "touchEnd"));
+  ASSERT_TRUE(message_sender_->WaitForMessageCount(5));
+  ASSERT_TRUE(LastResponse()["result"].isObject()) << LastResponse();
+
+  const auto events = platform_facade_->mock_input_event_target_->Events();
+  ASSERT_EQ(events.size(), 5u);
+  EXPECT_EQ(events[1].type, PointerEventType::kDown);
+  EXPECT_EQ(events[1].action_pointer_id, 6);
+  ASSERT_EQ(events[1].pointers.size(), 2u);
+  EXPECT_EQ(events[1].pointers[0].id, 31);
+  EXPECT_EQ(events[2].type, PointerEventType::kMove);
+  EXPECT_EQ(events[2].action_pointer_id, 31);
+  EXPECT_EQ(events[3].type, PointerEventType::kUp);
+  EXPECT_EQ(events[3].action_pointer_id, 6);
+  EXPECT_EQ(events[4].type, PointerEventType::kUp);
+  EXPECT_EQ(events[4].action_pointer_id, 31);
+}
+
+TEST_F(InspectorInputAgentTest, DispatchTouchEventCancelsActivePointers) {
+  using input::PointerEventType;
+  EnableTwoTouchPoints();
+  auto start = BuildDispatchTouchMessage(
+      1, "touchStart", {TouchPoint(10, 20), TouchPoint(30, 40)});
+  Dispatch(start);
+  ASSERT_TRUE(message_sender_->WaitForMessageCount(1));
+  ASSERT_TRUE(LastResponse()["result"].isObject()) << LastResponse();
+
+  Dispatch(BuildDispatchTouchMessage(2, "touchCancel"));
+  ASSERT_TRUE(message_sender_->WaitForMessageCount(2));
+  ASSERT_TRUE(LastResponse()["result"].isObject()) << LastResponse();
+  const auto events = platform_facade_->mock_input_event_target_->Events();
+  ASSERT_EQ(events.size(), 3u);
+  EXPECT_EQ(events[0].action_pointer_id, 0);
+  EXPECT_EQ(events[1].action_pointer_id, 1);
+  EXPECT_EQ(events[2].type, PointerEventType::kCancel);
+  ASSERT_EQ(events[2].pointers.size(), 2u);
+  EXPECT_EQ(events[2].pointers[0].id, 0);
+  EXPECT_EQ(events[2].pointers[1].id, 1);
+
+  start["id"] = 3;
+  Dispatch(start);
+  ASSERT_TRUE(message_sender_->WaitForMessageCount(3));
+  ASSERT_TRUE(LastResponse()["result"].isObject()) << LastResponse();
+  auto replacement = std::make_shared<InputAgentPlatformFacadeMock>();
+  devtool_mediator_->SetDevToolPlatformFacade(replacement);
+  Dispatch(BuildDispatchTouchMessage(4, "touchEnd"));
+  ASSERT_TRUE(message_sender_->WaitForMessageCount(4));
+  EXPECT_EQ(LastResponse()["error"]["code"].asInt(),
+            static_cast<int>(CDPErrorCode::InvalidParams));
+
+  const auto previous_events =
+      platform_facade_->mock_input_event_target_->Events();
+  ASSERT_EQ(previous_events.size(), 6u);
+  EXPECT_EQ(previous_events.back().type, PointerEventType::kCancel);
+  EXPECT_EQ(previous_events.back().pointers.size(), 2u);
+  EXPECT_TRUE(replacement->mock_input_event_target_->Events().empty());
+}
+
+TEST_F(InspectorInputAgentTest, DispatchTouchEventRejectsInvalidParams) {
+  EnableTwoTouchPoints();
+  auto malformed = TouchPoint(10, 20);
+  malformed["y"] = "20";
+  auto fractional_id = TouchPoint(10, 20);
+  fractional_id["id"] = 1.5;
+  auto null_id = TouchPoint(10, 20);
+  null_id["id"] = Json::Value(Json::nullValue);
+  const std::vector<Json::Value> messages = {
+      BuildDispatchTouchMessage(1, "mousePressed", {TouchPoint(10, 20)}),
+      BuildDispatchTouchMessage(2, "touchStart"),
+      BuildDispatchTouchMessage(3, "touchMove", {TouchPoint(10, 20)}),
+      BuildDispatchTouchMessage(4, "touchCancel", {TouchPoint(10, 20)}),
+      BuildDispatchTouchMessage(5, "touchStart", {malformed}),
+      BuildDispatchTouchMessage(6, "touchStart", {fractional_id}),
+      BuildDispatchTouchMessage(7, "touchStart", {TouchPoint(10, 20, 32)}),
+      BuildDispatchTouchMessage(8, "touchStart",
+                                {TouchPoint(10, 20, 5), TouchPoint(30, 40, 5)}),
+      BuildDispatchTouchMessage(9, "touchStart",
+                                {TouchPoint(10, 20, 5), TouchPoint(30, 40)}),
+      BuildDispatchTouchMessage(
+          10, "touchStart",
+          {TouchPoint(10, 20), TouchPoint(30, 40), TouchPoint(50, 60)}),
+      BuildDispatchTouchMessage(11, "touchStart", {null_id})};
+  for (size_t i = 0; i < messages.size(); ++i) {
+    Dispatch(messages[i]);
+    ASSERT_TRUE(message_sender_->WaitForMessageCount(i + 1));
+    EXPECT_EQ(LastResponse()["error"]["code"].asInt(),
+              static_cast<int>(CDPErrorCode::InvalidParams));
+  }
+  EXPECT_TRUE(platform_facade_->mock_input_event_target_->Events().empty());
+}
+
+TEST_F(InspectorInputAgentTest,
+       DispatchTouchEventRecoversFromInjectionFailure) {
+  using input::PointerEventType;
+  const auto target = platform_facade_->mock_input_event_target_;
+  Dispatch(BuildDispatchTouchMessage(
+      1, "touchStart", {TouchPoint(10, 20, 1), TouchPoint(30, 40, 2)}));
+  ASSERT_TRUE(message_sender_->WaitForMessageCount(1));
+  EXPECT_EQ(LastResponse()["error"]["code"].asInt(),
+            static_cast<int>(CDPErrorCode::ServerError));
+  EXPECT_TRUE(target->Events().empty());
+
+  auto start =
+      BuildDispatchTouchMessage(2, "touchStart", {TouchPoint(10, 20, 1)});
+  Dispatch(start);
+  ASSERT_TRUE(message_sender_->WaitForMessageCount(2));
+  ASSERT_TRUE(LastResponse()["result"].isObject()) << LastResponse();
+  Dispatch(BuildTapMessage(3));
+  ASSERT_TRUE(message_sender_->WaitForMessageCount(3));
+  EXPECT_EQ(LastResponse()["error"]["message"].asString(),
+            "A dispatched touch sequence is in progress");
+
+  target->SetInjectionResult(false);
+  Dispatch(BuildDispatchTouchMessage(4, "touchMove", {TouchPoint(15, 20, 1)}));
+  ASSERT_TRUE(message_sender_->WaitForMessageCount(4));
+  EXPECT_EQ(LastResponse()["error"]["code"].asInt(),
+            static_cast<int>(CDPErrorCode::ServerError));
+  const auto events = target->Events();
+  ASSERT_EQ(events.size(), 3u);
+  EXPECT_EQ(events[2].type, PointerEventType::kCancel);
+  ASSERT_EQ(events[2].pointers.size(), 1u);
+  EXPECT_FLOAT_EQ(events[2].pointers[0].x, 10.f);
+
+  target->SetInjectionResult(true);
+  start["id"] = 5;
+  Dispatch(start);
+  ASSERT_TRUE(message_sender_->WaitForMessageCount(5));
+  ASSERT_TRUE(LastResponse()["result"].isObject()) << LastResponse();
+  EXPECT_EQ(target->Events().back().type, PointerEventType::kDown);
+}
+
+TEST_F(InspectorInputAgentTest,
+       DispatchTouchEventCancelsAcceptedPointerAfterSecondDownFails) {
+  using input::PointerEventType;
+  struct Target : lynx::testing::InputEventTargetMock {
+    bool InjectPointerEvent(const input::PointerEvent& event) override {
+      const bool injected = InputEventTargetMock::InjectPointerEvent(event);
+      return injected && (event.type != PointerEventType::kDown ||
+                          event.pointers.size() == 1);
+    }
+  };
+  auto target = std::make_shared<Target>();
+  input::PointerCapabilities capabilities;
+  capabilities.supports_touch = true;
+  capabilities.max_touch_points = 2;
+  target->SetCapabilities(capabilities);
+  platform_facade_->SetInputEventTarget(target);
+
+  Dispatch(BuildDispatchTouchMessage(
+      1, "touchStart", {TouchPoint(30, 40, 28), TouchPoint(10, 20, 4)}));
+  ASSERT_TRUE(message_sender_->WaitForMessageCount(1));
+  EXPECT_EQ(LastResponse()["error"]["code"].asInt(),
+            static_cast<int>(CDPErrorCode::ServerError));
+  const auto events = target->Events();
+  ASSERT_EQ(events.size(), 3u);
+  EXPECT_EQ(events[0].action_pointer_id, 4);
+  EXPECT_EQ(events[1].action_pointer_id, 28);
+  EXPECT_EQ(events[2].type, PointerEventType::kCancel);
+  ASSERT_EQ(events[2].pointers.size(), 1u);
+  EXPECT_EQ(events[2].pointers[0].id, 4);
 }
 
 TEST_F(InspectorInputAgentTest, EmulateTouchFromMouseEventReturnsSuccess) {

@@ -77,6 +77,7 @@ class InspectorUIExecutor
   // Input domain
   DECLARE_DEVTOOL_CDP_METHOD(EmulateTouchFromMouseEvent);
   DECLARE_DEVTOOL_CDP_METHOD(DispatchMouseEvent);
+  DECLARE_DEVTOOL_CDP_METHOD(DispatchTouchEvent);
   DECLARE_DEVTOOL_CDP_METHOD(DispatchKeyEvent);
   DECLARE_DEVTOOL_CDP_METHOD(InsertText);
   DECLARE_DEVTOOL_CDP_METHOD(SynthesizeTapGesture);
@@ -117,6 +118,8 @@ class InspectorUIExecutor
   std::weak_ptr<LynxDevToolMediator> devtool_mediator_wp_;
 
  private:
+  void ResetInputHandlerForFacade(
+      std::shared_ptr<DevToolPlatformFacade> facade);
   // Runs `task` on the UI thread: immediately when already on the UI runner,
   // otherwise posted; falls back to running it synchronously before the UI
   // runner is ready. Used to keep the input handler's UI-thread-bound gesture

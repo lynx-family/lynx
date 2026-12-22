@@ -16,6 +16,8 @@ InspectorInputAgent::InspectorInputAgent(
       &InspectorInputAgent::EmulateTouchFromMouseEvent;
   functions_map_["Input.dispatchMouseEvent"] =
       &InspectorInputAgent::DispatchMouseEvent;
+  functions_map_["Input.dispatchTouchEvent"] =
+      &InspectorInputAgent::DispatchTouchEvent;
   functions_map_["Input.dispatchKeyEvent"] =
       &InspectorInputAgent::DispatchKeyEvent;
   functions_map_["Input.insertText"] = &InspectorInputAgent::InsertText;
@@ -35,6 +37,11 @@ void InspectorInputAgent::EmulateTouchFromMouseEvent(
 void InspectorInputAgent::DispatchMouseEvent(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
   devtool_mediator_->DispatchMouseEvent(responder, params);
+}
+
+void InspectorInputAgent::DispatchTouchEvent(
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  devtool_mediator_->DispatchTouchEvent(responder, params);
 }
 
 void InspectorInputAgent::InsertText(

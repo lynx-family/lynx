@@ -1,0 +1,17 @@
+summary: Dispatches touchscreen events to the current Lynx target.
+parameters:
+  - name: type
+    type: string
+    enum: [touchStart, touchMove, touchEnd, touchCancel]
+    description: Start or update a touch sequence, release active points, or cancel the sequence.
+  - name: touchPoints
+    type: array
+    description: The points to press or move for touchStart and touchMove, or the points to release for touchEnd. Each point supports finite numeric x and y and an optional id. An empty touchEnd releases all active points. Send an empty array for touchCancel.
+returns: []
+events: []
+notes:
+  - Supply a unique integer id from 0 to 31 for every point, or omit all ids to use their zero-based array positions. Keep ids stable across events to track the same fingers.
+  - As in Chromium's default dispatch path, touchStart and touchMove press new IDs and update existing IDs. Unlisted IDs stay active.
+  - Lynx supports at most two simultaneous touches, subject to the current platform target's capabilities.
+  - Coordinates use the same space as Lynx's synthetic touch gestures. On Android and iOS they follow Input.emulateTouchFromMouseEvent and its screenshot mode. On Clay desktop they are logical pixels relative to the LynxView. On Harmony they are logical pixels relative to the target window.
+  - Lynx ignores other touch point properties and the optional modifiers and timestamp parameters.

@@ -4,6 +4,8 @@
 #define private public
 #define protected public
 #include <memory>
+#include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -199,6 +201,19 @@ TEST_F(BaseDevToolTest, CDPResponderUsesErrorTypeForEmptyMessage) {
   ASSERT_EQ(sender->Messages().size(), 1u);
   EXPECT_EQ(sender->Messages()[0].second["error"]["message"].asString(),
             "Internal error");
+}
+
+TEST_F(BaseDevToolTest, CDPResponderCopiesOnlyTheErrorMessageView) {
+  auto sender = std::make_shared<CapturingMessageSender>();
+  devtool::CDPResponder responder(sender, 11);
+  char message[] = {'a', '\0', 'b', 'c'};
+  responder.SendError(devtool::CDPErrorCode::ServerError,
+                      std::string_view(message, 3));
+  message[0] = 'z';
+
+  ASSERT_EQ(sender->Messages().size(), 1u);
+  EXPECT_EQ(sender->Messages()[0].second["error"]["message"].asString(),
+            std::string("a\0b", 3));
 }
 
 TEST_F(BaseDevToolTest, CDPResponderSendsAtMostOnce) {

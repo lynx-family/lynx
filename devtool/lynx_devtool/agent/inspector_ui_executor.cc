@@ -62,19 +62,27 @@ void InspectorUIExecutor::RunOnUIThreadOrNow(lynx::base::closure task) {
 
 void InspectorUIExecutor::SetDevToolPlatformFacade(
     const std::shared_ptr<DevToolPlatformFacade>& devtool_platform_facade) {
-  devtool_platform_facade_ = devtool_platform_facade;
-  // The facade is stored synchronously; only the gesture controller reset that
-  // a facade change triggers needs to run on the UI thread.
-  if (input_request_handler_->SetDevToolPlatformFacade(
-          devtool_platform_facade)) {
-    auto self = shared_from_this();
-    RunOnUIThreadOrNow([self]() { self->input_request_handler_->Reset(); });
+  if (devtool_platform_facade_ == devtool_platform_facade) {
+    return;
+  }
+  auto previous_facade =
+      std::exchange(devtool_platform_facade_, devtool_platform_facade);
+  input_request_handler_->SetDevToolPlatformFacade(devtool_platform_facade);
+  if (previous_facade) {
+    ResetInputHandlerForFacade(std::move(previous_facade));
   }
 }
 
 void InspectorUIExecutor::ResetInputHandler() {
+  ResetInputHandlerForFacade(devtool_platform_facade_);
+}
+
+void InspectorUIExecutor::ResetInputHandlerForFacade(
+    std::shared_ptr<DevToolPlatformFacade> facade) {
   auto self = shared_from_this();
-  RunOnUIThreadOrNow([self]() { self->input_request_handler_->Reset(); });
+  RunOnUIThreadOrNow([self, facade = std::move(facade)]() {
+    self->input_request_handler_->Reset(facade.get());
+  });
 }
 
 void InspectorUIExecutor::SetShell(lynx::shell::LynxShell* shell) {
@@ -796,6 +804,11 @@ void InspectorUIExecutor::EmulateTouchFromMouseEvent(
 void InspectorUIExecutor::DispatchMouseEvent(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
   input_request_handler_->DispatchMouseEvent(responder, params);
+}
+
+void InspectorUIExecutor::DispatchTouchEvent(
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  input_request_handler_->DispatchTouchEvent(responder, params);
 }
 
 void InspectorUIExecutor::InsertText(

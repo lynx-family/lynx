@@ -1281,6 +1281,17 @@ void LynxDevToolMediator::DispatchMouseEvent(
   });
 }
 
+void LynxDevToolMediator::DispatchTouchEvent(
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  if (!ui_executor_ ||
+      !RunOnUIThread([responder, params, executor = ui_executor_] {
+        executor->DispatchTouchEvent(responder, params);
+      })) {
+    responder->SendError(CDPErrorCode::ServerError,
+                         "Input UI target is unavailable");
+  }
+}
+
 void LynxDevToolMediator::InsertText(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
   RunOnUIThread([responder, params, executor = ui_executor_] {
