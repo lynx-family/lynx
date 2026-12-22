@@ -27,6 +27,7 @@ gfx_image_sources = [
   "image_resource.cc",
   "image_resource.h",
   "image_resource_client.h",
+  "image_source.h",
   "image_upload_manager.cc",
   "image_upload_manager.h",
   "platform_image.h",
