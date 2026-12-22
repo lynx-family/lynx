@@ -70,6 +70,17 @@ const ImageKnifeOptionApi& GetImageKnifeOptionApi() {
 void ImageKnifeOptionCompat::Apply(
     ImageKnifePro::ImageKnifeOption* option,
     const tasm::harmony::ImageRequestInfo& info) {
+#if defined(LYNX_IMAGE_SERVICE_INTERNAL)
+  for (const auto& [key, value] : info.custom_param) {
+    if (key == "bizTag") {
+      option->tag.bizTag = value;
+    } else if (key == "sceneTag") {
+      option->tag.sceneTag = value;
+    } else if (key == "pageTag") {
+      option->tag.pageTag = value;
+    }
+  }
+#endif
   const auto& mapped_memory_key = info.mapped_memory_cache_key;
   const auto& mapped_file_key = info.mapped_file_cache_key;
   if (!info.use_highest_priority && mapped_memory_key.empty() &&

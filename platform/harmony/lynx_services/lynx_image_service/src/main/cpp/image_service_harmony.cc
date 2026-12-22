@@ -15,6 +15,7 @@
 #include "base/include/log/logging.h"
 #include "base/include/platform/harmony/napi_util.h"
 #include "platform/harmony/lynx_services/lynx_image_service/src/main/cpp/image_data.h"
+#include "platform/harmony/lynx_services/lynx_image_service/src/main/cpp/image_knife_option_compat.h"
 #include "platform/harmony/lynx_services/lynx_image_service/src/main/cpp/image_service_node.h"
 #include "platform/harmony/lynx_services/lynx_image_service/src/main/cpp/svg_image_loader.h"
 
@@ -56,6 +57,7 @@ void ImageServiceHarmony::DecodeImage(
   ImageServiceNode::UpdateImageSource(this, options, info.url,
                                       options->loadSrc);
   options->animationDecodeMode = ImageKnifePro::AnimationDecodeMode::BATCH_MODE;
+  ImageKnifeOptionCompat::Apply(options.get(), info);
   ImageKnifePro::ImageKnife::GetInstance().GetCacheImage(
       options, [callback = std::move(callback)](
                    std::shared_ptr<ImageKnifePro::ImageData> data) mutable {
