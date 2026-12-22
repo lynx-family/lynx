@@ -24,6 +24,7 @@
 #include "skity/io/data.hpp"
 #include "skity/io/pixmap.hpp"
 #else
+#include "clay/gfx/image/image_descriptor.h"
 #include "third_party/skia/include/codec/SkCodec.h"
 #include "third_party/skia/include/core/SkData.h"
 #include "third_party/skia/include/core/SkImageInfo.h"
@@ -135,6 +136,21 @@ class ClayEncodeBitmapTest : public ::testing::TestWithParam<ClayImageFormat> {
   ClayDataHolder output_{};
   int input_releases_ = 0;
 };
+
+#ifndef ENABLE_SKITY
+TEST_P(ClayEncodeBitmapTest, DownsampleToRgb565) {
+  ASSERT_TRUE(ClayEncodeBitmap(&bitmap_, GetParam(), 1.f, &output_));
+  auto source = ImageDescriptor::Create(
+      SkData::MakeWithCopy(output_.ptr, output_.size), true);
+  ReleaseOutput();
+  ASSERT_TRUE(source);
+  auto frame = source->DecodeFrame(1, 1);
+  ASSERT_TRUE(frame.image);
+  EXPECT_EQ(frame.image->width(), 1);
+  EXPECT_EQ(frame.image->height(), 1);
+  EXPECT_EQ(frame.image->imageInfo().colorType(), kRGB_565_SkColorType);
+}
+#endif
 
 TEST_P(ClayEncodeBitmapTest, AsyncDecodeReturnsOwnedPackedPixels) {
   ASSERT_TRUE(ClayEncodeBitmap(&bitmap_, GetParam(), 1.0f, &output_));

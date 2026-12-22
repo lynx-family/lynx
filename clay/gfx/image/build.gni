@@ -5,10 +5,8 @@
 import("../../common/config.gni")
 
 gfx_image_sources = [
-  "codec.h",
   "decode_priority.h",
   "decoding_image.h",
-  "frame_info.h",
   "graphics_image.cc",
   "graphics_image.h",
   "image.cc",
@@ -18,9 +16,6 @@ gfx_image_sources = [
   "image_data.h",
   "image_data_cache.cc",
   "image_data_cache.h",
-  "image_decoder.cc",
-  "image_decoder.h",
-  "image_descriptor.cc",
   "image_descriptor.h",
   "image_produce_context.h",
   "image_producer.cc",
@@ -66,23 +61,13 @@ if (enable_skity) {
     "graphics_image_skia.h",
     "graphics_image_skia_lazy.cc",
     "graphics_image_skia_lazy.h",
-    "multi_frame_codec.cc",
-    "multi_frame_codec.h",
-    "single_frame_codec.cc",
-    "single_frame_codec.h",
   ]
 }
 
 if (use_platform_decode) {
-  gfx_image_sources += [
-    "image_descriptor_platform.cc",
-    "image_descriptor_platform.h",
-  ]
+  gfx_image_sources += [ "image_descriptor_platform.cc" ]
 } else {
-  gfx_image_sources += [
-    "image_descriptor_skia.cc",
-    "image_descriptor_skia.h",
-  ]
+  gfx_image_sources += [ "image_descriptor_skia.cc" ]
 }
 
 if (enable_svg) {

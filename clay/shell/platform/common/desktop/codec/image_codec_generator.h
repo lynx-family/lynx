@@ -5,21 +5,54 @@
 #ifndef CLAY_SHELL_PLATFORM_COMMON_DESKTOP_CODEC_IMAGE_CODEC_GENERATOR_H_
 #define CLAY_SHELL_PLATFORM_COMMON_DESKTOP_CODEC_IMAGE_CODEC_GENERATOR_H_
 
-#include "base/include/fml/memory/ref_ptr.h"
-#include "clay/gfx/image/codec.h"
-#include "clay/gfx/image/image_info.h"
+#include <memory>
+#include <mutex>
+#include <utility>
+
+#include "clay/gfx/image/image_source.h"
+#include "skity/io/pixmap.hpp"
 
 namespace clay {
 
-// Owns the underlying desktop image decoder and creates per-playback codecs.
-class ImageCodecGenerator {
+// Sequential desktop decoders share seeking, frame retention and scaling.
+// Each playback owns one cursor. Only the decoder knows how to compose a frame.
+class DesktopImageAnimation : public AnimatedImageSource {
  public:
-  virtual ~ImageCodecGenerator() = default;
+  std::shared_ptr<skity::Pixmap> DecodeFrame(
+      int index, const ImageInfo& render_info) final;
 
-  virtual const ImageInfo& GetImageInfo() const = 0;
-  virtual int FrameCount() const = 0;
-  virtual fml::RefPtr<GraphicsImage> GetImage() const = 0;
-  virtual fml::RefPtr<Codec> CreateCodec() = 0;
+ private:
+  // Index zero begins a fresh sequence. Never modify a published predecessor.
+  virtual std::shared_ptr<skity::Pixmap> DecodeNext(
+      int index, const std::shared_ptr<skity::Pixmap>& previous) = 0;
+  std::mutex mutex_;
+  std::shared_ptr<skity::Pixmap> current_;
+  int index_ = -1;
+};
+
+// A static source only retains the decoded pixels. Animated codecs extend
+// this source with the state needed to create independent playback cursors.
+class ImageCodecGenerator : public ImageSource {
+ public:
+  explicit ImageCodecGenerator(std::shared_ptr<skity::Pixmap> pixels)
+      : initial_pixmap_(std::move(pixels)) {}
+
+  int GetWidth() override { return initial_pixmap_->Width(); }
+  int GetHeight() override { return initial_pixmap_->Height(); }
+  skity::ColorType GetColorType() override {
+    return initial_pixmap_->GetColorType();
+  }
+  skity::AlphaType GetAlphaType() override {
+    return initial_pixmap_->GetAlphaType();
+  }
+  std::shared_ptr<skity::Pixmap> ToBitmap(const ImageInfo& info) override;
+  bool IsAnimated() override { return false; }
+  std::unique_ptr<AnimatedImageSource> CreateAnimation() override {
+    return nullptr;
+  }
+
+ protected:
+  const std::shared_ptr<skity::Pixmap> initial_pixmap_;
 };
 
 }  // namespace clay

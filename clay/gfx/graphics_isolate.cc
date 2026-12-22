@@ -42,12 +42,4 @@ void GraphicsIsolate::RemoveUnrefQueue(
   }
 }
 
-std::shared_ptr<ImageDecoder> GraphicsIsolate::GetImageDecoder() {
-  if (!image_decoder_) {
-    image_decoder_ =
-        std::make_shared<ImageDecoder>(GetConcurrentWorkerTaskRunner());
-  }
-  return image_decoder_;
-}
-
 }  // namespace clay
