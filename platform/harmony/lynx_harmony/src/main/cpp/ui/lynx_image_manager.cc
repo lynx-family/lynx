@@ -150,7 +150,7 @@ void LynxImageManager::RequestImage(int32_t sign, std::string src, float width,
     if (dirty & kLoopCountDirty) {
       drawable_->UpdateLoopCount(std::max(paint_info_.loop_count, 0));
     }
-    if ((dirty & kAutoplayDirty) && !(dirty & kRequestDirty)) {
+    if (image_ && (dirty & kAutoplayDirty) && !(dirty & kRequestDirty)) {
       if (paint_info_.autoplay) {
         drawable_->StartAnimation();
       } else {
@@ -166,12 +166,15 @@ void LynxImageManager::RequestImage(int32_t sign, std::string src, float width,
   }
   const uint64_t generation = ++request_generation_;
   image_.reset();
+  placeholder_image_.reset();
   if (drawable_) {
     drawable_->StopAnimation();
     drawable_->ResetContent();
     drawable_->NotifyInvalidationObserver();
   }
-  if (src.empty()) {
+  const bool has_placeholder =
+      !paint_info_.is_background && !paint_info_.placeholder.empty();
+  if (src.empty() && !has_placeholder) {
     return;
   }
   auto* image_service = UIOwner::image_service;
@@ -179,6 +182,13 @@ void LynxImageManager::RequestImage(int32_t sign, std::string src, float width,
     dirty_flags_ |= kRequestDirty;
     LOGE("LynxImageManager image service is null");
     return;
+  }
+
+  if (has_placeholder) {
+    RequestPlaceholder(generation);
+    if (src.empty() || request_generation_ != generation) {
+      return;
+    }
   }
 
   if (!paint_info_.skip_redirection) {
@@ -222,7 +232,12 @@ void LynxImageManager::RequestImage(int32_t sign, std::string src, float width,
         }
         self->RunForRequest(generation, [image, cap_insets_processor](
                                             LynxImageManager& manager) {
+          if (!manager.paint_info_.placeholder.empty() &&
+              (!image || !image->Pixelmap())) {
+            return;
+          }
           manager.image_ = image;
+          manager.placeholder_image_.reset();
 
           // Cap-insets processing depends on the size of this request.
           if (image && image->FrameCount() == 1 && image->Pixelmap() &&
@@ -258,6 +273,39 @@ void LynxImageManager::RequestImage(int32_t sign, std::string src, float width,
           });
         }
       });
+}
+
+void LynxImageManager::RequestPlaceholder(uint64_t generation) {
+  ImageRequestInfo request{.url = paint_info_.placeholder.str()};
+  if (!paint_info_.skip_redirection) {
+    auto context = context_.lock();
+    if (!context) {
+      return;
+    }
+    auto loader = context->GetResourceLoader();
+    request.url = LynxImageHelper::GetRedirectUrl(request.url, loader);
+  }
+  if (request.url.empty() || request_generation_ != generation) {
+    return;
+  }
+  UIOwner::image_service->DecodeImage(
+      request,
+      [weak_self = weak_from_this(),
+       generation](const std::shared_ptr<ImageData>& image) {
+        if (auto self = weak_self.lock()) {
+          self->RunForRequest(generation, [image](LynxImageManager& manager) {
+            if (manager.image_ || !image || !image->Pixelmap()) {
+              return;
+            }
+            manager.placeholder_image_ = image;
+            manager.ApplyImage();
+            if (manager.drawable_) {
+              manager.drawable_->NotifyInvalidationObserver();
+            }
+          });
+        }
+      },
+      [](float, float) {}, [](int, const std::string&) {});
 }
 
 void LynxImageManager::RunForRequest(
@@ -324,7 +372,7 @@ bool LynxImageManager::InvokeUIMethod(
       method != "resumeAnimation" && method != "stopAnimation") {
     return false;
   }
-  if (!drawable_ || !drawable_->IsAnimate()) {
+  if (!image_ || !drawable_ || !drawable_->IsAnimate()) {
     callback(LynxGetUIResult::PARAM_INVALID,
              lepus::Value("Image is not animated or has not loaded."));
     return true;
@@ -412,11 +460,12 @@ void LynxImageManager::ApplyPaintInfo() {
 }
 
 void LynxImageManager::ApplyImage() {
-  if (drawable_ == nullptr || image_ == nullptr) {
+  const auto& current = image_ ? image_ : placeholder_image_;
+  if (!drawable_ || !current) {
     return;
   }
-  drawable_->UpdateDrawCurrent(image_, /*prepare_draw_resources=*/true);
-  if (paint_info_.autoplay) {
+  drawable_->UpdateDrawCurrent(current, /*prepare_draw_resources=*/true);
+  if (image_ && paint_info_.autoplay) {
     drawable_->StartAnimation();
   }
 }

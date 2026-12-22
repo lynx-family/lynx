@@ -55,6 +55,7 @@ class LynxImageManager final
     kAutoplayDirty = 1 << 2,
     kLoopCountDirty = 1 << 3,
   };
+  void RequestPlaceholder(uint64_t generation);
   void RunForRequest(uint64_t generation,
                      std::function<void(LynxImageManager&)> callback);
   void ApplyPaintInfo();
@@ -70,6 +71,7 @@ class LynxImageManager final
   int32_t event_mask_{0};
   ImagePaintInfo paint_info_;
   std::shared_ptr<ImageData> image_;
+  std::shared_ptr<ImageData> placeholder_image_;
   std::unique_ptr<ImageDrawable> drawable_;
   float scale_density_{1.f};
   float width_{0.f};
