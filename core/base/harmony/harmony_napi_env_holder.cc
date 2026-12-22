@@ -18,10 +18,7 @@ napi_env& Holder() {
 }
 }  // namespace
 
-napi_env GetJSThreadNapiEnv() {
-  DCHECK(Holder());
-  return Holder();
-}
+napi_env GetJSThreadNapiEnv() { return Holder(); }
 
 void InitializationNapiEnvForCurrentThread(napi_env env) {
   LOGI("InitializationNapiEnvForCurrentThread with " << env);

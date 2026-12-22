@@ -49,22 +49,39 @@ void SetCurrentThreadUserInteractiveQoS() {
 }
 
 void SetupArkTSRuntime() {
-  TRACE_EVENT_BEGIN(LYNX_TRACE_CATEGORY, SETUP_ARK_TS_RUNTIME);
-  LOGI("Start setup arkts runtime.")
+  TRACE_EVENT(LYNX_TRACE_CATEGORY, SETUP_ARK_TS_RUNTIME);
+  LOGI("Start setup arkts runtime.");
 
-  napi_env js_thread_env;
+  napi_env js_thread_env = nullptr;
   napi_status status = napi_create_ark_runtime(&js_thread_env);
-  DCHECK(status == napi_ok);
+  if (status != napi_ok || js_thread_env == nullptr) {
+    LOGE("Failed to create arkts runtime, status "
+         << status << ", env " << js_thread_env
+         << "; falling back to default message loop.");
+    return;
+  }
   LOGI("Create arkts runtime with result " << status);
 
-  uv_loop_t* loop;
-  napi_get_uv_event_loop(js_thread_env, &loop);
+  uv_loop_t* loop = nullptr;
+  napi_status loop_status = napi_get_uv_event_loop(js_thread_env, &loop);
+  if (loop_status != napi_ok || loop == nullptr) {
+    LOGE("Failed to get uv event loop for arkts runtime, status "
+         << loop_status << ", loop " << loop
+         << "; destroying arkts runtime and falling back to default message "
+            "loop.");
+    napi_status destroy_status = napi_destroy_ark_runtime(&js_thread_env);
+    if (destroy_status != napi_ok) {
+      LOGW("Failed to destroy arkts runtime after loop lookup failure, status "
+           << destroy_status);
+    }
+    return;
+  }
 
   fml::MessageLoop::EnsureInitializedForCurrentThread(loop);
 
   harmony::InitializationNapiEnvForCurrentThread(js_thread_env);
 
-  LOGI("Setup arkts runtime done.")
+  LOGI("Setup arkts runtime done.");
 }
 
 std::shared_ptr<base::closure> CreateThreadSetupClosure(
