@@ -150,6 +150,7 @@ float DecodeAutoOffsetRotateAngle(float rotate) {
 std::unordered_map<std::string, UIBase::PropSetter> UIBase::prop_setters_ = {
     {"idSelector", &UIBase::SetIdSelector},
     {"react-ref", &UIBase::SetReactRef},
+    {"lynx-test-tag", &UIBase::SetTestTag},
     {"background-color", &UIBase::SetBackgroundColor},
     {"transform", &UIBase::SetTransform},
     {"transform-origin", &UIBase::SetTransformOrigin},
@@ -1196,6 +1197,10 @@ void UIBase::SetIdSelector(const lepus::Value& value) {
 
 void UIBase::SetReactRef(const lepus::Value& value) {
   react_ref_id_ = value.StdString();
+}
+
+void UIBase::SetTestTag(const lepus::Value& value) {
+  test_tag_ = value.IsString() ? value.StdString() : "";
 }
 
 void UIBase::SetBackgroundColor(const lepus::Value& value) {

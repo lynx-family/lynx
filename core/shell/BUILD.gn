@@ -153,7 +153,7 @@ lynx_core_source_set("shell") {
   if (enable_frame_tick_fence) {
     defines = [ "ENABLE_FRAME_TICK_FENCE" ]
   }
-  if (is_android) {
+  if (is_android || is_harmony) {
     deps = [ "host_script/android:host_script_init" ]
   }
   public_deps = [

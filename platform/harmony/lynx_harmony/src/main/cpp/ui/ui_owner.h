@@ -121,6 +121,7 @@ class UIOwner {
   static constexpr const char* kDefaultComponentId = "-1";
 
   UIRoot* Root();
+  UIBase* GetRootUI() const { return root_.get(); }
   bool RequestRootFocus(int32_t sign, bool focused);
 
   void CreateNodeContent(UIBase* ui) const;

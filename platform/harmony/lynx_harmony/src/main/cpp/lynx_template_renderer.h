@@ -108,6 +108,7 @@ class LynxTemplateRenderer : public devtool::LynxDevToolProxy {
                          const std::string& pipeline_id);
   void OnRuntimeReady();
   void OnDataUpdated();
+  void OnUpdateDataWithoutChange();
   void OnPageChanged(bool is_first_screen);
   void OnFirstLoadPerfReady(
       const std::unordered_map<int32_t, double>& perf,
@@ -163,9 +164,10 @@ class LynxTemplateRenderer : public devtool::LynxDevToolProxy {
   int SetUIStyle(int id, const std::string& name,
                  const std::string& content) override;
   void SetInspectorOwner(devtool::LynxInspectorOwner* owner) override;
-  void EmulateTouch(const std::string& event_type, int x, int y,
-                    const std::string& button, float delta_x, float delta_y,
-                    int modifiers, int click_count) override;
+  LYNX_EXPORT void EmulateTouch(const std::string& event_type, int x, int y,
+                                const std::string& button, float delta_x,
+                                float delta_y, int modifiers,
+                                int click_count) override;
 
   void DispatchMessageEvent(const devtool::VMEvent& message) override;
 
