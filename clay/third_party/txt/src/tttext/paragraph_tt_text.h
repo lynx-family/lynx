@@ -154,6 +154,7 @@ class ParagraphTTText : public Paragraph {
                              &textra_layout_region_destroy>>
       region_;
   std::vector<LineMetrics> line_metrics_;
+  bool ordered_line_ends_ = true;
   std::vector<size_t> placeholder_pos_;
   TTTextIndexMapper index_mapper_;
   bool need_trim_space_ = false;
