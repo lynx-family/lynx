@@ -1286,6 +1286,9 @@ public class com::lynx::jsbridge::CallbackImpl : com.lynx.react.bridge.Callback 
 public interface com::lynx::tasm::base::CalledByNative {
 }
 
+public interface com::lynx::tasm::base::CalledByNativeUnchecked {
+}
+
 public class com::lynx::tasm::utils::CallStackUtil :  {
   public static String com.lynx.tasm.utils.CallStackUtil.getMessageOfCauseChain(Throwable t);
   public static String com.lynx.tasm.utils.CallStackUtil.getStackTraceStringTrimmed(Throwable t);
@@ -2711,6 +2714,7 @@ public interface com::lynx::tasm::service::ILynxResourceServiceResponse {
 
 public interface com::lynx::tasm::service::security::ILynxSecurityService {
   public default Class<? extends IServiceProvider > com.lynx.tasm.service.security.ILynxSecurityService.getServiceClass();
+  public default boolean com.lynx.tasm.service.security.ILynxSecurityService.initializeNativeVerification();
   public SecurityResult com.lynx.tasm.service.security.ILynxSecurityService.verifyTASM(ILynxSecurityTarget target, byte[] template, ByteBuffer buffer, String url, LynxTasmType type);
 }
 
@@ -5900,6 +5904,7 @@ public class abstract com::lynx::tasm::resourceprovider::generic::LynxGenericRes
   public abstract void com.lynx.tasm.resourceprovider.generic.LynxGenericResourceFetcher.fetchResource(LynxResourceRequest request, LynxResourceCallback< byte[]> callback);
   public abstract void com.lynx.tasm.resourceprovider.generic.LynxGenericResourceFetcher.fetchResourcePath(LynxResourceRequest request, LynxResourceCallback< String > callback);
   public void com.lynx.tasm.resourceprovider.generic.LynxGenericResourceFetcher.fetchBytecode(LynxResourceRequest request, LynxResourceCallback< byte[]> callback);
+  public boolean com.lynx.tasm.resourceprovider.generic.LynxGenericResourceFetcher.fetchBytecodeHandle(LynxResourceRequest request, LynxResourceCallback< LynxResourceHandle > callback);
   public void com.lynx.tasm.resourceprovider.generic.LynxGenericResourceFetcher.fetchStream(LynxResourceRequest request, StreamDelegate delegate);
   public void com.lynx.tasm.resourceprovider.generic.LynxGenericResourceFetcher.cancel(LynxResourceRequest request);
 }
@@ -6666,6 +6671,15 @@ public interface com::lynx::tasm::resourceprovider::LynxResourceCallback {
 public class abstract com::lynx::tasm::provider::LynxResourceFetcher :  {
   public abstract ILynxResourceRequestOperation com.lynx.tasm.provider.LynxResourceFetcher< T >.request( @NonNull final LynxResourceRequest< T > request, @NonNull final LynxResourceCallback< ILynxResourceResponseDataInfo > callback);
   public abstract LynxResourceResponse< ILynxResourceResponseDataInfo > com.lynx.tasm.provider.LynxResourceFetcher< T >.requestSync( @NonNull final LynxResourceRequest< T > request);
+}
+
+public class com::lynx::tasm::LynxResourceHandle :  {
+  public static LynxResourceHandle com.lynx.tasm.LynxResourceHandle.fromFilePath(@NonNull String filePath);
+  public static LynxResourceHandle com.lynx.tasm.LynxResourceHandle.fromAssets(@NonNull Context context, @NonNull String assetPath);
+  public String com.lynx.tasm.LynxResourceHandle.getFilePath();
+  public long com.lynx.tasm.LynxResourceHandle.getSize();
+  public boolean com.lynx.tasm.LynxResourceHandle.isValid();
+  public void com.lynx.tasm.LynxResourceHandle.invalidate();
 }
 
 public class com::lynx::tasm::core::resource::LynxResourceLoader :  {
@@ -10532,6 +10546,8 @@ public class com::lynx::tasm::TemplateBundle : com.lynx.tasm.service.security.IL
   public boolean com.lynx.tasm.TemplateBundle.constructContext(int count);
   public PageConfig com.lynx.tasm.TemplateBundle.getPageConfig();
   public boolean com.lynx.tasm.TemplateBundle.constructContext();
+  public static TemplateBundle com.lynx.tasm.TemplateBundle.fromResourceHandle(@Nullable LynxResourceHandle handle);
+  public static TemplateBundle com.lynx.tasm.TemplateBundle.fromResourceHandle( @Nullable LynxResourceHandle handle, @Nullable TemplateBundleOption option);
   public static TemplateBundle com.lynx.tasm.TemplateBundle.fromTemplate(byte[] template);
   public static TemplateBundle com.lynx.tasm.TemplateBundle.fromTemplate(ByteBuffer buffer, TemplateBundleOption option);
   public static TemplateBundle com.lynx.tasm.TemplateBundle.fromTemplate(byte[] template, TemplateBundleOption option);

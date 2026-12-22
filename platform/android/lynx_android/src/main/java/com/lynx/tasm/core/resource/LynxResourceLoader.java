@@ -12,7 +12,9 @@ import com.lynx.tasm.LynxBackgroundRuntimeOptions;
 import com.lynx.tasm.LynxEnv;
 import com.lynx.tasm.LynxError;
 import com.lynx.tasm.LynxInfoReportHelper;
+import com.lynx.tasm.LynxResourceHandle;
 import com.lynx.tasm.LynxSubErrorCode;
+import com.lynx.tasm.TemplateBundle;
 import com.lynx.tasm.base.CalledByNative;
 import com.lynx.tasm.base.LLog;
 import com.lynx.tasm.component.DynamicComponentFetcher;
@@ -156,11 +158,24 @@ public class LynxResourceLoader {
             new com.lynx.tasm.resourceprovider.LynxResourceRequest(url,
                 com.lynx.tasm.resourceprovider.LynxResourceRequest.LynxResourceType
                     .LynxResourceTypeExternalByteCode);
+        final GenericResourceCallback callback = new GenericResourceCallback(url, responseHandler);
+        boolean accepted = mGenericResourceFetcher.fetchBytecodeHandle(
+            request, new com.lynx.tasm.resourceprovider.LynxResourceCallback<LynxResourceHandle>() {
+              @Override
+              public void onResponse(com.lynx.tasm.resourceprovider
+                                         .LynxResourceResponse<LynxResourceHandle> response) {
+                boolean success = response.getState()
+                    == com.lynx.tasm.resourceprovider.LynxResourceResponse.ResponseState.SUCCESS;
+                Throwable error = response.getError();
+                callback.onResourceHandleLoaded(
+                    success, response.getData(), error != null ? error.getMessage() : "");
+              }
+            });
+        if (accepted) {
+          return;
+        }
         mGenericResourceFetcher.fetchBytecode(
             request, new com.lynx.tasm.resourceprovider.LynxResourceCallback<byte[]>() {
-              private final GenericResourceCallback callback =
-                  new GenericResourceCallback(url, responseHandler);
-
               @Override
               public void onResponse(
                   com.lynx.tasm.resourceprovider.LynxResourceResponse<byte[]> response) {
@@ -173,6 +188,8 @@ public class LynxResourceLoader {
             });
         return;
       }
+      LLog.e(TAG,
+          "[ResourceHandle] External bytecode failure_stage=fetch_dispatch, failure_reason=generic_fetcher_unavailable");
       InvokeNativeCallbackWithBytes(
           responseHandler, null, RESOURCE_LOADER_FAILED, "No available provider or fetcher.");
     }
@@ -496,11 +513,17 @@ public class LynxResourceLoader {
 
   static void InvokeNativeCallbackWithBytes(
       long responseHandler, byte[] data, int errCode, String errMsg) {
-    nativeInvokeCallback(responseHandler, data, 0L, null, errCode, errMsg);
+    nativeInvokeCallback(responseHandler, data, 0L, null, null, null, errCode, errMsg);
+  }
+
+  static void InvokeNativeCallbackWithHandle(
+      long responseHandler, LynxResourceHandle handle, int errCode, String errMsg) {
+    nativeInvokeCallback(responseHandler, null, 0L, null, null, handle, errCode, errMsg);
   }
 
   static native void nativeInvokeCallback(long responseHandler, byte[] data, long bundleNativePtr,
-      ByteBuffer buffer, int errCode, String errMsg);
+      TemplateBundle bundle, ByteBuffer buffer, LynxResourceHandle resourceHandle, int errCode,
+      String errMsg);
 
   private native void nativeConfigLynxResourceSetting();
 }
