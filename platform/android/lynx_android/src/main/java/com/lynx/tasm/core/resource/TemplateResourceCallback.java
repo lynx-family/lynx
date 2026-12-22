@@ -5,7 +5,9 @@
 package com.lynx.tasm.core.resource;
 
 import com.lynx.tasm.LynxInfoReportHelper;
+import com.lynx.tasm.LynxResourceHandle;
 import com.lynx.tasm.TemplateBundle;
+import com.lynx.tasm.TemplateBundleOption;
 import com.lynx.tasm.resourceprovider.LynxResourceRequest;
 import com.lynx.tasm.service.LynxServiceCenter;
 import com.lynx.tasm.service.security.ILynxSecurityService;
@@ -37,8 +39,33 @@ class TemplateResourceCallback extends GuardedResourceCallback {
 
   public void onTemplateLoaded(
       boolean success, byte[] data, TemplateBundle bundle, ByteBuffer buffer, String errorMsg) {
+    onTemplateLoaded(success, data, bundle, buffer, null, errorMsg);
+  }
+
+  public void onTemplateLoaded(boolean success, byte[] data, TemplateBundle bundle,
+      ByteBuffer buffer, LynxResourceHandle handle, String errorMsg) {
     if (!EnsureInvokedOnce()) {
       return;
+    }
+
+    if (success && bundle == null && handle != null) {
+      if (mResourceType != LynxResourceRequest.LynxResourceType.LynxResourceTypeTemplate) {
+        success = false;
+        errorMsg = "Resource handles are not supported for lazy bundles";
+      } else {
+        TemplateBundleOption option = new TemplateBundleOption.Builder().setUrl(mUrl).build();
+        try {
+          bundle = TemplateBundle.fromResourceHandle(handle, option);
+          if (!bundle.isValid()) {
+            success = false;
+            errorMsg = bundle.getErrorMessage();
+          }
+        } catch (RuntimeException | LinkageError error) {
+          bundle = null;
+          success = false;
+          errorMsg = error.toString();
+        }
+      }
     }
 
     // Report only when loading async component data success
@@ -67,7 +94,7 @@ class TemplateResourceCallback extends GuardedResourceCallback {
     }
 
     LynxResourceLoader.nativeInvokeCallback(mResponseHandler, data,
-        bundleValid ? bundle.getNativePtr() : 0L, buffer,
+        bundleValid ? bundle.getNativePtr() : 0L, bundle, buffer, null,
         success ? LynxResourceLoader.RESOURCE_LOADER_SUCCESS
                 : LynxResourceLoader.RESOURCE_LOADER_FAILED,
         errorMsg);

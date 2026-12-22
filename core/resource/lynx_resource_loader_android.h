@@ -5,6 +5,7 @@
 #ifndef CORE_RESOURCE_LYNX_RESOURCE_LOADER_ANDROID_H_
 #define CORE_RESOURCE_LYNX_RESOURCE_LOADER_ANDROID_H_
 
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -23,8 +24,10 @@ class LynxResourceLoaderAndroid : public pub::LynxResourceLoader {
     ResponseHandler(
         base::MoveOnlyClosure<void, pub::LynxResourceResponse&> callback)
         : callback_(std::move(callback)) {}
-    void HandleResponse(std::vector<uint8_t> data, void* bundle_ptr,
-                        int32_t err_code, std::string err_msg);
+    void HandleResponse(
+        std::vector<uint8_t> data, void* bundle_ptr,
+        std::shared_ptr<pub::LynxResourceHandle> resource_handle,
+        int32_t err_code, std::string err_msg);
 
    private:
     base::MoveOnlyClosure<void, pub::LynxResourceResponse&> callback_;

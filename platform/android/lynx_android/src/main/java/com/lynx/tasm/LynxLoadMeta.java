@@ -7,7 +7,8 @@ import java.nio.ByteBuffer;
 import java.util.EnumSet;
 import java.util.Map;
 
-// if both templateBundle and binaryData exist, use templateBundle first
+// A valid explicit bundle wins, followed by an explicit handle. Without a handle, the group
+// bundle precedes byteBuffer, binaryData, then URL.
 // LynxLoadMode represents current loadTemplate's main pipeline mode, which
 // contains different lifecycle control
 // LynxLoadOption represents switches for Lynx's specific atomic abilities
@@ -16,6 +17,7 @@ public final class LynxLoadMeta {
   byte[] binaryData;
   ByteBuffer byteBuffer;
   TemplateBundle bundle;
+  LynxResourceHandle resourceHandle;
   TemplateData initialData;
   TemplateData globalProps;
   LynxLoadMode loadMode;
@@ -23,12 +25,16 @@ public final class LynxLoadMeta {
   Map<String, String> lynxViewConfig;
 
   private LynxLoadMeta(String url, byte[] binaryData, ByteBuffer byteBuffer, TemplateBundle bundle,
-      TemplateData initialData, TemplateData globalProps, LynxLoadMode loadMode, int loadOptions,
-      Map<String, String> lynxViewConfig) {
+      LynxResourceHandle resourceHandle, TemplateData initialData, TemplateData globalProps,
+      LynxLoadMode loadMode, int loadOptions, Map<String, String> lynxViewConfig) {
     this.url = url;
+    if (url == null && resourceHandle != null && (bundle == null || !bundle.isValid())) {
+      this.url = resourceHandle.getFilePath();
+    }
     this.binaryData = binaryData;
     this.byteBuffer = byteBuffer;
     this.bundle = bundle;
+    this.resourceHandle = resourceHandle;
     this.initialData = initialData;
     this.globalProps = globalProps;
     this.loadMode = loadMode;
@@ -69,6 +75,11 @@ public final class LynxLoadMeta {
 
   public TemplateBundle getTemplateBundle() {
     return this.bundle;
+  }
+
+  /** Returns the reusable immutable source for this load, if supplied. */
+  public LynxResourceHandle getResourceHandle() {
+    return this.resourceHandle;
   }
 
   public TemplateData getInitialData() {
@@ -132,6 +143,7 @@ public final class LynxLoadMeta {
     private String url;
     private byte[] binaryData;
     private TemplateBundle bundle;
+    private LynxResourceHandle resourceHandle;
     private TemplateData initialData;
     private TemplateData globalProps;
     private LynxLoadMode loadMode;
@@ -147,6 +159,14 @@ public final class LynxLoadMeta {
     }
     public void setTemplateBundle(TemplateBundle bundle) {
       this.bundle = bundle;
+    }
+    /**
+     * Sets a reusable template source. Loading acquires the snapshot before an asynchronous
+     * thread handoff and never invalidates the handle. SSR data loads do not support handles.
+     * When no valid bundle or URL is supplied, the URL defaults to the handle's file path.
+     */
+    public void setResourceHandle(LynxResourceHandle resourceHandle) {
+      this.resourceHandle = resourceHandle;
     }
     public void setInitialData(TemplateData initialData) {
       this.initialData = initialData;
@@ -169,7 +189,8 @@ public final class LynxLoadMeta {
 
     public LynxLoadMeta build() {
       return new LynxLoadMeta(this.url, this.binaryData, this.byteBuffer, this.bundle,
-          this.initialData, this.globalProps, this.loadMode, this.loadOptions, this.lynxViewConfig);
+          this.resourceHandle, this.initialData, this.globalProps, this.loadMode, this.loadOptions,
+          this.lynxViewConfig);
     }
   }
 }
