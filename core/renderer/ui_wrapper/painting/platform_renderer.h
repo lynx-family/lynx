@@ -36,6 +36,7 @@ class PlatformExtraBundle;
 // content coordinates, excluding CSS transforms and parent scrolling.
 struct PlatformRendererState {
   std::optional<std::array<float, 2>> layout_position;
+  // Only scrolling hosts publish an offset, including when both axes are zero.
   std::optional<std::array<float, 2>> scroll_offset;
   std::array<float, 2> sticky_offset = {0.f, 0.f};
   // Unknown membership preserves behavior for hosts that do not publish state.
@@ -86,7 +87,6 @@ class PlatformRenderer : public fml::RefCountedThreadSafeStorage,
 
   virtual base::String GetExtendedRendererTagName() const = 0;
 
-  // Unpublished fields preserve the existing layout and platform queries.
   const PlatformRendererState* GetPlatformState() const {
     return &platform_state_;
   }

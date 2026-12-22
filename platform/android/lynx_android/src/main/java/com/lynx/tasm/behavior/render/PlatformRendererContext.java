@@ -42,7 +42,6 @@ import com.lynx.tasm.behavior.ui.PropBundle;
 import com.lynx.tasm.behavior.ui.UIBody;
 import com.lynx.tasm.behavior.ui.image.LynxImageManager;
 import com.lynx.tasm.behavior.ui.list.container.UIListContainer;
-import com.lynx.tasm.behavior.ui.scroll.AndroidScrollView;
 import com.lynx.tasm.behavior.ui.view.UIComponent;
 import com.lynx.tasm.behavior.utils.LynxUIMethodsExecutor;
 import com.lynx.tasm.event.EventsListener;
@@ -254,30 +253,6 @@ public class PlatformRendererContext implements TextMeasurerProvider {
       res[1] = metrics.heightPixels;
     }
     return res;
-  }
-
-  @CalledByNative
-  float[] getRendererHostScrollOffset(int sign) {
-    float[] res = new float[] {0, 0};
-    IRendererHost host = mViewHolder.get(sign);
-    if (host instanceof AndroidScrollView) {
-      AndroidScrollView scrollView = (AndroidScrollView) host;
-      res[0] = scrollView.getRealScrollX();
-      res[1] = scrollView.getRealScrollY();
-    } else if (host != null) {
-      res[0] = host.getRendererHostScrollX();
-      res[1] = host.getRendererHostScrollY();
-    }
-    return res;
-  }
-
-  @CalledByNative
-  boolean isRendererHostScrollable(int sign) {
-    IRendererHost host = mViewHolder.get(sign);
-    Renderer renderer = host != null ? host.getRenderer() : null;
-    LynxBaseUI uiHost = renderer != null ? renderer.getUIHost() : null;
-    return renderer != null
-        && (host.isRendererHostScrollContainer() || (uiHost != null && uiHost.isScrollable()));
   }
 
   @CalledByNative
@@ -786,7 +761,9 @@ public class PlatformRendererContext implements TextMeasurerProvider {
   void insertPlatformRenderer(int parent, int child, int index, boolean shouldUpdateUIOwner) {
     IRendererHost childHost = mViewHolder.get(child);
     if (childHost != null && childHost.getRenderer() != null) {
-      childHost.getRenderer().mParentSign = parent;
+      Renderer renderer = childHost.getRenderer();
+      renderer.mParentSign = parent;
+      renderer.publishHostScrollOffset();
     }
     LynxUIOwner owner = mContext.getLynxUIOwner();
     LynxBaseUI parentUI = owner != null ? owner.getNode(parent) : null;

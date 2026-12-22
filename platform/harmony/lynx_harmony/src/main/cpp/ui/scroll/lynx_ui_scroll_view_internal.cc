@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "core/renderer/dom/lynx_get_ui_result.h"
+#include "core/renderer/ui_wrapper/painting/platform_renderer.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/base/node_manager.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/ui_scroll.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/utils/lynx_ui_screenshot_helper.h"
@@ -108,6 +109,9 @@ void LynxUIScrollViewInternal::ScrollViewDidScroll() {
 void LynxUIScrollViewInternal::UpdateStickyItems() {
   float scroll_offset[2] = {0, 0};
   scroll_view_->GetScrollOffset(scroll_offset);
+  if (auto* renderer = GetPlatformRenderer()) {
+    renderer->UpdateScrollOffset(scroll_offset[0], scroll_offset[1]);
+  }
   for (const auto child : children_) {
     if (child) {
       child->CheckStickyOnParentScroll(scroll_offset[0], scroll_offset[1]);

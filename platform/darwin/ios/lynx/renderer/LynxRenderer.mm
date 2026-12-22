@@ -9,6 +9,7 @@
 #import <Lynx/LynxRendererContext.h>
 #import <Lynx/LynxRendererHost.h>
 #import <QuartzCore/QuartzCore.h>
+#import <UIKit/UIScrollView.h>
 #import <UIKit/UIView.h>
 
 #import "LynxFilterUtil.h"
@@ -173,6 +174,12 @@ NSComparisonResult CompareNativeOrder(UIView* a, UIView* b) {
 - (void)publishIsOnTree:(BOOL)isOnTree {
   if (auto* renderer = platform_renderer_.get()) {
     renderer->UpdateIsOnTree(isOnTree);
+    if (isOnTree && !renderer->GetPlatformState()->scroll_offset) {
+      UIView* host = _host;
+      if ([host isKindOfClass:UIScrollView.class]) {
+        [self publishScrollOffset:((UIScrollView*)host).contentOffset];
+      }
+    }
   }
 }
 

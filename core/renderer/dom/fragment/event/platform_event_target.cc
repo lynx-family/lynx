@@ -18,7 +18,6 @@ namespace tasm {
 
 const PlatformRendererState* PlatformEventTarget::PublishedPlatformState()
     const {
-  // Independent event roots and flattened descendants keep their own geometry.
   if (IsRoot() || Sign() != RendererHostSign()) {
     return nullptr;
   }
@@ -42,31 +41,9 @@ std::optional<int32_t> PlatformEventTarget::SiblingOrder() const {
   return state ? state->sibling_order : std::nullopt;
 }
 
-float PlatformEventTarget::ScrollOffsetX() {
-  if (const auto* state = PublishedPlatformState();
-      state && state->scroll_offset) {
-    return is_scroll_container_ ? (*state->scroll_offset)[0] : 0.f;
-  }
-  UpdateScrollOffsetIfNeeded();
-  return scroll_offset_x_;
-}
-
-float PlatformEventTarget::ScrollOffsetY() {
-  if (const auto* state = PublishedPlatformState();
-      state && state->scroll_offset) {
-    return is_scroll_container_ ? (*state->scroll_offset)[1] : 0.f;
-  }
-  UpdateScrollOffsetIfNeeded();
-  return scroll_offset_y_;
-}
-
-void PlatformEventTarget::RefreshScrollOffset() {
+float PlatformEventTarget::PlatformScrollOffset(int axis) const {
   const auto* state = PublishedPlatformState();
-  if ((state && state->scroll_offset) || !is_scroll_container_) {
-    return;
-  }
-  scroll_offset_updated_ = false;
-  UpdateScrollOffsetIfNeeded();
+  return state && state->scroll_offset ? (*state->scroll_offset)[axis] : 0.f;
 }
 
 const gfx::Matrix44* PlatformEventTarget::Transform() const {
@@ -85,20 +62,6 @@ void PlatformEventTarget::SetTransform(const float transform[16]) {
   std::array<float, 16> matrix;
   std::copy_n(transform, matrix.size(), matrix.begin());
   (*transform_).Matrix(matrix);
-}
-
-void PlatformEventTarget::UpdateScrollOffsetIfNeeded() {
-  if (scroll_offset_updated_ || !is_scroll_container_) {
-    return;
-  }
-  scroll_offset_updated_ = true;
-  if (target_helper_ == nullptr) {
-    return;
-  }
-  float offset[2] = {scroll_offset_x_, scroll_offset_y_};
-  target_helper_->GetPlatformRendererScrollOffset(sign_, offset);
-  scroll_offset_x_ = offset[0];
-  scroll_offset_y_ = offset[1];
 }
 
 float PlatformEventTarget::Width() const {
@@ -398,8 +361,7 @@ bool PlatformEventTarget::IsVisibleForExposure(
     }
     if (current->EnableExposureUIClip() == LynxEventPropStatus::kEnable ||
         (current->EnableExposureUIClip() == LynxEventPropStatus::kUndefined &&
-         (current->RendererHostSign() == current->Sign() &&
-          current->IsScrollContainer())) ||
+         current->IsScrollContainer()) ||
         current->IsRoot()) {
       parent_array.push_back(current);
       GetOrUpdateTargetScreenRect(common_ancestor_rect_map, current,

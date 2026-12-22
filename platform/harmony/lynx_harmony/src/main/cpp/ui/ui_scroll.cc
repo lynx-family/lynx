@@ -14,6 +14,7 @@
 #include "base/trace/native/trace_event.h"
 #include "core/base/harmony/harmony_trace_event_def.h"
 #include "core/renderer/dom/lynx_get_ui_result.h"
+#include "core/renderer/ui_wrapper/painting/platform_renderer.h"
 #include "core/renderer/utils/value_utils.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/lynx_context.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/base/node_manager.h"
@@ -499,6 +500,10 @@ void UIScroll::OnNodeEvent(ArkUI_NodeEvent* event) {
       component_event->data[1].f32 = 0.f;
     }
   } else if (type == NODE_SCROLL_EVENT_ON_DID_SCROLL) {
+    if (auto* renderer = GetPlatformRenderer()) {
+      const auto offset = GetScrollOffset();
+      renderer->UpdateScrollOffset(offset.first, offset.second);
+    }
     // Note: In the case of that the content size has changed which leads to the
     // scroll view set a new content offset, only
     // NODE_SCROLL_EVENT_ON_DID_SCROLL event is triggered by system, so we need

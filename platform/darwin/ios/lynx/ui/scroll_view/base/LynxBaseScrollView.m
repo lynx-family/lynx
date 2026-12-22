@@ -13,6 +13,8 @@
 #import <Lynx/LynxComponentRegistry.h>
 #import <Lynx/LynxEventHandler.h>
 #import <Lynx/LynxPropsProcessor.h>
+#import <Lynx/LynxRenderer+Internal.h>
+#import <Lynx/LynxRendererHost.h>
 #import <Lynx/LynxRootUI.h>
 #import <Lynx/LynxService.h>
 #import <Lynx/LynxUI+Internal.h>
@@ -82,6 +84,7 @@
 
 #pragma mark - UIScrollViewDelegate
 - (void)scrollViewDidScroll:(UIScrollView *)scrollView {
+  [((id<LynxRendererHost>)scrollView).renderer publishScrollOffset:scrollView.contentOffset];
   CGPoint delta = CGPointMake(scrollView.contentOffset.x - self.previousScrollOffset.x,
                               scrollView.contentOffset.y - self.previousScrollOffset.y);
   if (!CGPointEqualToPoint(delta, CGPointZero)) {

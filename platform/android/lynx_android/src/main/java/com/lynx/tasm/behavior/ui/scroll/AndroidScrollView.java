@@ -1024,12 +1024,16 @@ public class AndroidScrollView
   }
 
   public void setOrientation(int orientation) {
+    boolean wasHorizontal = isHorizontal;
     if (orientation == HORIZONTAL) {
       mLinearLayout.setOrientation(LinearLayout.HORIZONTAL);
       isHorizontal = true;
     } else if (orientation == VERTICAL) {
       mLinearLayout.setOrientation(LinearLayout.VERTICAL);
       isHorizontal = false;
+    }
+    if (wasHorizontal != isHorizontal) {
+      publishScrollOffset();
     }
   }
 
@@ -1522,7 +1526,14 @@ public class AndroidScrollView
     }
   }
 
+  private void publishScrollOffset() {
+    if (mRenderer != null) {
+      mRenderer.publishScrollOffset(getRealScrollX(), getRealScrollY());
+    }
+  }
+
   private void triggerOnScrollChanged(int l, int t, int oldl, int oldt) {
+    publishScrollOffset();
     if (mOnScrollListenerList != null) {
       for (OnScrollListener listener : mOnScrollListenerList) {
         if (listener != null) {

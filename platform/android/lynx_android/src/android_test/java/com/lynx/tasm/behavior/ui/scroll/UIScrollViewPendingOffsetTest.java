@@ -4,12 +4,16 @@
 package com.lynx.tasm.behavior.ui.scroll;
 
 import static org.junit.Assert.assertEquals;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import com.lynx.tasm.EventEmitter;
 import com.lynx.tasm.behavior.LynxContext;
 import com.lynx.tasm.behavior.LynxUIOwner;
+import com.lynx.tasm.behavior.render.Renderer;
 import com.lynx.tasm.behavior.ui.UIBody;
 import com.lynx.tasm.behavior.ui.view.UIView;
 import com.lynx.testing.base.TestingUtils;
@@ -52,6 +56,25 @@ public class UIScrollViewPendingOffsetTest {
     scroll.getView().setScrollTo(90, 0, false);
     parent.layoutChildren();
     assertEquals(90, scroll.getView().getRealScrollX());
+  }
+
+  @Test
+  public void orientationChangePublishesOffsetWithoutAnotherScroll() {
+    UIScrollView scroll = createScroller(true);
+    layoutNative(scroll, true);
+    Renderer renderer = mock(Renderer.class);
+    AndroidScrollView view = scroll.getView();
+    view.setRenderer(renderer);
+    view.setScrollTo(0, 100, false);
+    verify(renderer).publishScrollOffset(0, 100);
+    clearInvocations(renderer);
+
+    scroll.setScrollOrientation("horizontal");
+    verify(renderer).publishScrollOffset(0, 0);
+    scroll.setScrollOrientation("horizontal");
+    scroll.setScrollOrientation("vertical");
+    verify(renderer).publishScrollOffset(0, 100);
+    verifyNoMoreInteractions(renderer);
   }
 
   @Test

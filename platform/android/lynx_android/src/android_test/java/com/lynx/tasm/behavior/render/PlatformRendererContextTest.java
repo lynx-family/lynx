@@ -25,6 +25,7 @@ import com.lynx.tasm.behavior.ui.LynxBaseUI;
 import com.lynx.tasm.behavior.ui.PropBundle;
 import com.lynx.tasm.behavior.ui.UIBody;
 import com.lynx.tasm.behavior.ui.image.LynxImageManager;
+import com.lynx.tasm.behavior.ui.list.container.UIListContainer;
 import com.lynx.tasm.behavior.ui.scroll.AndroidScrollView;
 import com.lynx.tasm.behavior.ui.scroll.UIScrollView;
 import com.lynx.tasm.behavior.ui.swiper.ModeCarryTransformer;
@@ -139,6 +140,9 @@ public class PlatformRendererContextTest {
       Renderer parentRenderer = new Renderer(context, 1);
       Renderer childRenderer = new Renderer(context, 2);
       parentRenderer.setRenderHost(new TestRendererHost(root, parentRenderer, 120, 0));
+      LynxBaseUI uiHost = mock(LynxBaseUI.class);
+      when(uiHost.isScrollable()).thenReturn(true);
+      parentRenderer.setUIHost(uiHost);
       child.setRenderer(childRenderer);
       childRenderer.mParentSign = 1;
       root.addView(wrapper);
@@ -734,36 +738,49 @@ public class PlatformRendererContextTest {
   }
 
   @Test
-  public void testGetRendererHostScrollOffset() {
-    ViewGroup mockView = mock(ViewGroup.class);
-    IRendererHost host = new TestRendererHost(mockView, null, 12, 34);
-    rendererContext.mViewHolder.put(1, host);
+  public void testOnlyScrollHostsPublishOffsetsAndRestoreOnReattach() {
+    PlatformRendererContext context = mock(PlatformRendererContext.class);
+    Renderer renderer = new Renderer(context, 1);
+    IRendererHost host = mock(IRendererHost.class);
+    ViewGroup view = mock(ViewGroup.class);
+    when(host.getView()).thenReturn(view);
+    renderer.setRenderHost(host);
+    clearInvocations(context);
+    renderer.publishHostScrollOffset();
+    renderer.publishChildPositions();
+    verifyNoInteractions(context);
 
-    assertArrayEquals(new float[] {12, 34}, rendererContext.getRendererHostScrollOffset(1), 0);
-    assertArrayEquals(new float[] {0, 0}, rendererContext.getRendererHostScrollOffset(99), 0);
-  }
-
-  @Test
-  public void testIsRendererHostScrollable() {
-    ViewGroup mockView = mock(ViewGroup.class);
-    Renderer renderer = new Renderer(rendererContext, 1);
     LynxBaseUI uiHost = mock(LynxBaseUI.class);
     when(uiHost.isScrollable()).thenReturn(true);
     renderer.setUIHost(uiHost);
-    rendererContext.mViewHolder.put(1, createHost(mockView, renderer));
-
-    assertTrue(rendererContext.isRendererHostScrollable(1));
-    when(uiHost.isScrollable()).thenReturn(false);
-    assertFalse(rendererContext.isRendererHostScrollable(1));
-    IRendererHost host = mock(IRendererHost.class);
     when(host.getRenderer()).thenReturn(renderer);
-    when(host.isRendererHostScrollContainer()).thenReturn(true);
     rendererContext.mViewHolder.put(1, host);
-    assertTrue(rendererContext.isRendererHostScrollable(1));
-    assertFalse(uiHost.isScrollable());
-    when(host.getRenderer()).thenReturn(null);
-    assertFalse(rendererContext.isRendererHostScrollable(1));
-    assertFalse(rendererContext.isRendererHostScrollable(99));
+    rendererContext.mViewHolder.put(2, createHost(mock(ViewGroup.class)));
+    rendererContext.insertPlatformRenderer(2, 1, -1, false);
+    verify(context).publishScrollOffset(1, 0, 0);
+
+    renderer.publishIsOnTree(false);
+    when(host.getRendererHostScrollY()).thenReturn(70);
+    rendererContext.insertPlatformRenderer(2, 1, -1, false);
+    verify(context, never()).publishScrollOffset(1, 0, 70);
+    renderer.publishIsOnTree(true);
+    renderer.publishIsOnTree(true);
+    verify(context).publishScrollOffset(1, 0, 70);
+
+    renderer.setUIHost(mock(UIListContainer.class));
+    renderer.publishHostScrollOffset();
+    verify(context, times(2)).publishScrollOffset(1, 0, 70);
+    renderer.setUIHost(null);
+    when(host.isRendererHostScrollContainer()).thenReturn(true);
+    when(host.getRendererHostScrollX()).thenReturn(15);
+    renderer.publishHostScrollOffset();
+    verify(context).publishScrollOffset(1, 15, 70);
+
+    AndroidScrollView horizontal = mock(AndroidScrollView.class);
+    when(horizontal.getRealScrollX()).thenReturn(120);
+    renderer.setRenderHost(horizontal);
+    renderer.publishHostScrollOffset();
+    verify(context).publishScrollOffset(1, 120, 0);
   }
 
   @Test

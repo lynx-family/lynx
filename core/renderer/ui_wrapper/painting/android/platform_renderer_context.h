@@ -139,8 +139,6 @@ class PlatformRendererContext {
   // Returns false while the root view is not attached to a window.
   bool GetRootViewLocationInWindow(float location[2]);
   std::vector<float> GetScreenSize();
-  std::vector<float> GetRendererHostScrollOffset(int32_t sign);
-  bool IsRendererHostScrollable(int32_t sign);
   PlatformTextEventTargetRegions GetTextEventTargetRegions(
       int32_t text_id,
       const std::vector<PlatformTextEventTargetRange>& target_ranges);
