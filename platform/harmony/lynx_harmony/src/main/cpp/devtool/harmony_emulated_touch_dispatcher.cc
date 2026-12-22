@@ -196,6 +196,8 @@ void HarmonyEmulatedTouchDispatcher::EmulateTouchOnUIThread(
       emulated_touch_x_ = x;
       emulated_touch_y_ = y;
     }
+  } else if (event_type == "mouseCancelled") {
+    CancelActiveTouch(context, event_time_us);
   }
 }
 

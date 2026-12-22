@@ -23,6 +23,7 @@ import { LynxElement, LynxElementCallback, LynxElementOwner } from './LynxElemen
 import { LynxLogContext } from './LynxLogContext';
 import { LynxViewInsets } from './LynxViewInsets';
 import { LynxContext } from './LynxContext';
+import { LynxHostScriptViewHooks } from './LynxHostScriptViewHooks';
 
 const TAG = 'LynxTemplateRenderer';
 
@@ -142,6 +143,7 @@ export class LynxTemplateRenderer extends lynx.LynxTemplateRenderer {
   onLoaded(url: string) {
     this.url = url;
     this.clients.forEach(client => client.onLoadSuccess(url));
+    LynxHostScriptViewHooks.notifyLifecycle(this.logContext.viewId, 'loadSuccess');
     if (this.lynxView) {
       this.lynxDevTool?.onLoaded(this.lynxView);
     }
@@ -159,13 +161,21 @@ export class LynxTemplateRenderer extends lynx.LynxTemplateRenderer {
 
   onDataUpdated() {
     this.clients.forEach(client => client.onDataUpdated());
+    LynxHostScriptViewHooks.notifyLifecycle(this.logContext.viewId, 'dataUpdated');
+  }
+
+  onUpdateDataWithoutChange() {
+    this.clients.forEach(client => client.onUpdateDataWithoutChange());
+    LynxHostScriptViewHooks.notifyLifecycle(this.logContext.viewId, 'dataUpdated');
   }
 
   onPageChanged(isFirstScreen: boolean) {
     if (isFirstScreen) {
       this.clients.forEach(client => client.onFirstScreen());
+      LynxHostScriptViewHooks.notifyLifecycle(this.logContext.viewId, 'firstScreen');
     } else {
       this.clients.forEach(client => client.onPageUpdate());
+      LynxHostScriptViewHooks.notifyLifecycle(this.logContext.viewId, 'pageUpdate');
     }
   }
 
@@ -210,6 +220,8 @@ export class LynxTemplateRenderer extends lynx.LynxTemplateRenderer {
     if (logboxOnly) {
       return;
     }
+    LynxHostScriptViewHooks.notifyLifecycle(
+      this.logContext.viewId, 'error', error.getErrorCode(), error.getSummaryMessage());
     this.clients.forEach(client => {
       client.onReceivedError(error);
     });

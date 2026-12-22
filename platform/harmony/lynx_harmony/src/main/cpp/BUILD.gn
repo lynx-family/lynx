@@ -293,6 +293,7 @@ lynx_core_source_set("cpp") {
   deps = [
     ":static_task_napi_bridge",
     "../../../../../../core/gesture:gesture",
+    "../../../../../../core/shell/host_script/android:process_runtime_engine",
     "../../../../../../gfx:gfx",
   ]
 

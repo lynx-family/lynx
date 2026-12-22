@@ -600,6 +600,11 @@ export class LynxContext implements IContext {
   public setPlatformConfig(config: string): void;
   setRenderer(renderer: LynxTemplateRenderer): void;
   setLynxView(lynxView: LynxView): void;
+  setViewId(viewId: number): void;
+  public getViewId(): number;
+  public getUrl(): string;
+  public getMetaData(): MetaData | undefined;
+  public isTemplateLoaded(): boolean;
   getCurrentWindow(): Promise<window.Window> | undefined;
   sendGlobalEvent(name: string, params: Object[]): void;
   getLynxElementRoot(callback: LynxElementCallback<LynxElement | null>): void;
@@ -2007,6 +2012,21 @@ export enum LynxMemoryCollectionStatus {
 }
 
 export type LynxGlobalMemoryUsageCallback = (result: LynxGlobalMemoryUsageResult) => void {
+}
+
+export class LynxHostScriptViewHooks {
+  public static setDelegate(delegate: LynxHostScriptViewHooksDelegate): void;
+  public static registerView(context: LynxContext, viewId: number, url: string): void;
+  public static unregisterView(viewId: number): void;
+  public static updateViewUrl(viewId: number, url: string): void;
+  public static notifyLifecycle(viewId: number, name: string, code: number, message: string): void;
+}
+
+export interface LynxHostScriptViewHooksDelegate {
+  registerView(context: LynxContext, viewId: number, url: string): void;
+  unregisterView(viewId: number): void;
+  updateViewUrl(viewId: number, url: string): void;
+  notifyLifecycle(viewId: number, name: string, code: number, message: string): void;
 }
 
 export enum LynxServiceType {

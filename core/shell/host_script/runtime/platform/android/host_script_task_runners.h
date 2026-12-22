@@ -56,6 +56,8 @@ struct HostScriptEngine {
 // The same-version engine exposes one bridge to the optional runtime.
 LYNX_EXPORT const HostScriptEngine* GetHostScriptEngine();
 
+const HostScriptEngineOps* GetHostScriptEngineOps();
+
 }  // namespace shell
 }  // namespace lynx
 
