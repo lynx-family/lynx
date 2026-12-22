@@ -17,17 +17,12 @@
 #include "clay/gfx/gpu_object.h"
 #include "clay/gfx/image/base_image_instance.h"
 #include "clay/gfx/image/graphics_image.h"
+#include "clay/gfx/image/image_asset.h"
 #include "clay/gfx/image/image_info.h"
 #include "clay/gfx/image/platform_image.h"
 
 namespace clay {
 class ImageFetcher;
-
-enum class ImageType {
-  kStatic,
-  kAnimated,
-  kSVG,
-};
 
 class BaseImage : public std::enable_shared_from_this<BaseImage> {
  public:
