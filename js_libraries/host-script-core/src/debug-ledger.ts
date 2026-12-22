@@ -3,13 +3,33 @@
 // LICENSE file in the root directory of this source tree.
 
 import type { Intrinsics } from './intrinsics.js';
-import type { HostScriptDomain } from './protocol.js';
+import {
+  DispatchStatus,
+  InterceptKind,
+  InterceptKindNames,
+} from './protocol.js';
+import type { DispatchOutcome, HostScriptDomain } from './protocol.js';
 
 export type HsrDebugScriptOp =
   | 'loadScript'
   | 'evaluate'
   | 'runOnThread'
   | 'bootstrap';
+
+export type HsrDebugStepAction =
+  | 'next'
+  | 'proceed'
+  | 'mock'
+  | 'observe'
+  | 'throw'
+  | 'invalid';
+export type HsrDebugFinalOutcome =
+  | 'original'
+  | 'patched'
+  | 'proceeded'
+  | 'mocked'
+  | 'fallback_on_error'
+  | 'cancelled';
 
 export interface HsrDebugScriptEntry {
   entryId: number;
@@ -26,6 +46,53 @@ export interface HsrDebugScriptEntry {
   sourcePreview: string;
 }
 
+export interface HsrDebugTraceStep {
+  handlerId: number;
+  sourceEntryId: number | null;
+  priority: number;
+  name: string;
+  action: HsrDebugStepAction;
+  durationMs: number;
+  patchPreview?: unknown;
+  mockPreview?: unknown;
+  error?: string;
+}
+
+export interface HsrDebugTraceEntry {
+  traceId: number;
+  timestamp: number;
+  durationMs: number;
+  event: string;
+  viewId: string;
+  viewURL: string;
+  invocationId: string | null;
+  module: string | null;
+  method: string | null;
+  toolId: number;
+  inputPreview: unknown;
+  steps: HsrDebugTraceStep[];
+  finalOutcome: HsrDebugFinalOutcome;
+  finalOutputPreview?: unknown;
+  error: string | null;
+}
+
+export interface TraceHandlerRef {
+  id: number;
+  sourceEntryId: number | null;
+  priority: number;
+  name: string;
+}
+
+export type DecisionResult =
+  | { type: 'next'; patch?: unknown }
+  | { type: 'outcome'; outcome: DispatchOutcome | undefined; patch?: unknown };
+
+export interface TraceDraft {
+  trace: HsrDebugTraceEntry;
+  startTime: number;
+  finalized: boolean;
+}
+
 export interface DebugLedgerDeps {
   domain: HostScriptDomain;
   getActiveToolId: () => number;
@@ -37,20 +104,92 @@ interface StoredScript {
 }
 
 const MAX_SCRIPTS = 1000;
+const MAX_TRACES = 10000;
 const MAX_SOURCE_PREVIEW = 200;
+const DEFAULT_TRACE_LIMIT = 200;
+const MAX_PREVIEW_DEPTH = 56;
+const INVALID_DECISION_ERR = 'Invalid interceptor decision';
 
 const str = (v: unknown) => (typeof v === 'string' ? v : undefined);
 const num = (v: unknown) => (typeof v === 'number' ? v : 0);
+
+function safePreview(val: unknown, intrinsics: Intrinsics): unknown {
+  const seen = intrinsics.createSafeSet<object>();
+  const visit = (node: unknown, depth: number): unknown => {
+    const t = typeof node;
+    if (node === null || t === 'boolean' || t === 'string') return node;
+    if (t === 'number') {
+      return intrinsics.NumberIsFinite(node)
+        ? node
+        : '[' + intrinsics.String(node) + ']';
+    }
+    if (t !== 'object') return '[' + t + ']';
+    const obj = node as object;
+    if (seen.has(obj)) return '[Circular]';
+    if (depth >= MAX_PREVIEW_DEPTH) return '[MaxDepth]';
+    const abLen = intrinsics.getArrayBufferByteLength(node);
+    if (abLen !== null || intrinsics.ArrayBufferIsView(node)) {
+      return {
+        kind: 'bytes',
+        byteLength: abLen ?? (node as ArrayBufferView).byteLength,
+      };
+    }
+    seen.add(obj);
+    try {
+      if (intrinsics.ArrayIsArray(node)) {
+        const arr: unknown[] = [];
+        for (let i = 0; i < node.length; i++)
+          arr.push(visit(node[i], depth + 1));
+        return arr;
+      }
+      if (!intrinsics.isPlainObject(node)) return '[Object]';
+      const keys = intrinsics.ObjectKeys(node);
+      const out = intrinsics.ObjectCreate(null) as Record<string, unknown>;
+      for (let i = 0; i < keys.length; i++)
+        out[keys[i]] = visit(node[keys[i]], depth + 1);
+      return out;
+    } finally {
+      seen.delete(obj);
+    }
+  };
+  return visit(val, 0);
+}
+
+const passiveOutputOf = (kind: number, event: Record<string, unknown>) =>
+  kind === InterceptKind.JsbResult
+    ? { value: event.value }
+    : kind === InterceptKind.JsbCallback
+    ? { args: event.args }
+    : undefined;
+
+function inputPreviewOf(
+  kind: number,
+  event: Record<string, unknown>,
+  target: Record<string, unknown>
+): unknown {
+  const { module, method, args, value, argumentIndex, resourceType } = event;
+  if (kind === InterceptKind.JsbCall) return { module, method, args };
+  if (kind === InterceptKind.JsbResult) return { module, method, value };
+  if (kind === InterceptKind.JsbCallback)
+    return { module, method, argumentIndex, args };
+  if (kind === InterceptKind.JsbResolveModule) return { module };
+  if (kind === InterceptKind.ResourceFetch)
+    return { resourceType, request: target };
+  return target;
+}
 
 export function createDebugLedger(
   deps: DebugLedgerDeps,
   intrinsics: Intrinsics
 ) {
   let nextScriptId = 1;
+  let nextTraceId = 1;
   let scriptsDropped = 0;
+  let tracesDropped = 0;
 
   const scripts: StoredScript[] = [];
   const activeFrames: StoredScript[] = [];
+  const traces: HsrDebugTraceEntry[] = [];
   const scriptOps = new intrinsics.Set<string>([
     'loadScript',
     'evaluate',
@@ -66,7 +205,145 @@ export function createDebugLedger(
       ? v
       : undefined;
 
+  const preview = (val: unknown) => safePreview(val, intrinsics);
+
+  const recordStep = (
+    draft: TraceDraft | null,
+    entry: TraceHandlerRef,
+    action: HsrDebugStepAction,
+    durationMs: number,
+    error?: string
+  ): HsrDebugTraceStep | undefined => {
+    if (!draft) return undefined;
+    const step: HsrDebugTraceStep = {
+      handlerId: entry.id,
+      sourceEntryId: entry.sourceEntryId,
+      priority: entry.priority,
+      name: entry.name,
+      action,
+      durationMs,
+    };
+    if (error !== undefined) step.error = error;
+    draft.trace.steps.push(step);
+    return step;
+  };
+
+  const finalizeTrace = (
+    draft: TraceDraft | null,
+    outcome: HsrDebugFinalOutcome,
+    outputRaw?: unknown,
+    error?: string | null
+  ): void => {
+    if (!draft || draft.finalized) return;
+    draft.finalized = true;
+    const t = draft.trace;
+    t.durationMs = Math.max(0, intrinsics.DateNow() - draft.startTime);
+    t.finalOutcome = outcome;
+    t.error = error || null;
+    if (outputRaw !== undefined) t.finalOutputPreview = preview(outputRaw);
+    t.traceId = nextTraceId++;
+    traces.push(t);
+    if (traces.length > MAX_TRACES) {
+      traces.shift();
+      tracesDropped++;
+    }
+  };
+
   return {
+    currentEntryId(toolId: number): number | null {
+      for (let i = activeFrames.length - 1; i >= 0; i--) {
+        if (activeFrames[i].entry.toolId === toolId)
+          return activeFrames[i].entry.entryId;
+      }
+      return null;
+    },
+
+    createTraceDraft(
+      kind: number,
+      event: Record<string, unknown>,
+      target: Record<string, unknown>,
+      viewId: string,
+      viewURL: string,
+      toolId: number
+    ): TraceDraft {
+      const now = intrinsics.DateNow();
+      return {
+        trace: {
+          traceId: 0,
+          timestamp: now,
+          durationMs: 0,
+          event: InterceptKindNames[kind] || 'unknown',
+          viewId,
+          viewURL,
+          invocationId: str(event.invocationId) || null,
+          module: str(event.module) ?? null,
+          method: str(event.method) ?? null,
+          toolId,
+          inputPreview: preview(inputPreviewOf(kind, event, target)),
+          steps: [],
+          finalOutcome: 'original',
+          error: null,
+        },
+        startTime: now,
+        finalized: false,
+      };
+    },
+
+    finalizeTrace,
+    recordStep,
+
+    recordDecisionStep(
+      draft: TraceDraft | null,
+      entry: TraceHandlerRef,
+      dur: number,
+      evaluated: DecisionResult
+    ): void {
+      if (!draft) return;
+      const isOutcome = evaluated.type === 'outcome';
+      const out = isOutcome ? evaluated.outcome : undefined;
+      if (out?.status === DispatchStatus.Failed) {
+        const err = out.message || INVALID_DECISION_ERR;
+        recordStep(draft, entry, 'invalid', dur, err);
+        return;
+      }
+      const act: HsrDebugStepAction =
+        out?.status === DispatchStatus.Mock
+          ? 'mock'
+          : isOutcome
+          ? 'proceed'
+          : 'next';
+      const step = recordStep(draft, entry, act, dur)!;
+      if (act === 'mock') step.mockPreview = preview(out!.payload);
+      else if (evaluated.patch !== undefined)
+        step.patchPreview = preview(evaluated.patch);
+    },
+
+    finalizeChain(
+      draft: TraceDraft | null,
+      kind: number,
+      event: Record<string, unknown>,
+      mergedPatch: Record<string, unknown>,
+      decision?: DecisionResult
+    ): void {
+      if (!draft) return;
+      const hasPatch = intrinsics.ObjectKeys(mergedPatch).length > 0;
+      const isOutcome = decision?.type === 'outcome';
+      const out = isOutcome ? decision.outcome : undefined;
+      if (out?.status === DispatchStatus.Failed) {
+        const err = out.message || INVALID_DECISION_ERR;
+        finalizeTrace(draft, 'fallback_on_error', undefined, err);
+      } else if (out?.status === DispatchStatus.Mock) {
+        finalizeTrace(draft, 'mocked', out.payload);
+      } else {
+        const outcome = hasPatch
+          ? 'patched'
+          : isOutcome
+          ? 'proceeded'
+          : 'original';
+        const output = hasPatch ? mergedPatch : passiveOutputOf(kind, event);
+        finalizeTrace(draft, outcome, output);
+      }
+    },
     beginScript(payload: Record<string, unknown>): void {
       const rawOp = str(payload.op);
       const op: HsrDebugScriptOp =
@@ -137,6 +414,34 @@ export function createDebugLedger(
           : { found: false, entryId };
       }
 
+      if (kind === 'traces') {
+        const viewId = str(options.viewId);
+        const invocationId = str(options.invocationId);
+        const ev = str(options.event);
+        const onlyErrors = options.onlyErrors === true;
+        const limit = Math.min(
+          nonNegInt(options.limit) ?? DEFAULT_TRACE_LIMIT,
+          MAX_TRACES
+        );
+        const matched = traces.filter(
+          (t) =>
+            (viewId === undefined || t.viewId === viewId) &&
+            (invocationId === undefined || t.invocationId === invocationId) &&
+            (ev === undefined || t.event === ev) &&
+            (!onlyErrors ||
+              t.finalOutcome === 'fallback_on_error' ||
+              t.finalOutcome === 'cancelled' ||
+              t.steps.some((s) => s.error !== undefined))
+        );
+        return {
+          domain: deps.domain,
+          activeToolId: deps.getActiveToolId(),
+          total: traces.length,
+          dropped: tracesDropped,
+          items: limit === 0 ? [] : matched.slice(-limit),
+        };
+      }
+
       const op = str(options.op);
       const status = str(options.status);
       const limit = Math.min(
@@ -162,7 +467,9 @@ export function createDebugLedger(
     clear(): void {
       scripts.length = 0;
       activeFrames.length = 0;
+      traces.length = 0;
       scriptsDropped = 0;
+      tracesDropped = 0;
     },
   };
 }

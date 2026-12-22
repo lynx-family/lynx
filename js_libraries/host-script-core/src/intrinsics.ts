@@ -24,6 +24,7 @@ export interface Intrinsics {
   ObjectCreate: typeof Object.create;
   ObjectDefineProperty: typeof Object.defineProperty;
   ObjectFreeze: typeof Object.freeze;
+  ObjectGetOwnPropertyDescriptor: typeof Object.getOwnPropertyDescriptor;
   ObjectGetPrototypeOf: typeof Object.getPrototypeOf;
   ObjectIs: typeof Object.is;
   ObjectKeys: typeof Object.keys;
@@ -59,6 +60,7 @@ export interface Intrinsics {
   Map: MapConstructor;
   Set: SetConstructor;
   ArrayBuffer: ArrayBufferConstructor;
+  ArrayBufferIsView: typeof ArrayBuffer.isView;
   Uint8Array: Uint8ArrayConstructor;
   getArrayBufferByteLength: (val: unknown) => number | null;
   isPlainObject: (val: unknown) => val is Record<string, unknown>;
@@ -75,6 +77,7 @@ export function captureIntrinsics(): Intrinsics {
   const ObjectCreate = Obj.create;
   const ObjectDefineProperty = Obj.defineProperty;
   const ObjectFreeze = Obj.freeze;
+  const ObjectGetOwnPropertyDescriptor = Obj.getOwnPropertyDescriptor;
   const ObjectGetPrototypeOf = Obj.getPrototypeOf;
   const ObjectIs = Obj.is;
   const ObjectKeys = Obj.keys;
@@ -128,6 +131,7 @@ export function captureIntrinsics(): Intrinsics {
   const setClear = uncurry(SetCtor.prototype.clear);
   const setForEach = uncurry(SetCtor.prototype.forEach);
   const ArrayBufferCtor = ArrayBuffer;
+  const ArrayBufferIsView = ArrayBufferCtor.isView;
   const Uint8ArrayCtor = Uint8Array;
   const uint8Set = uncurry(Uint8ArrayCtor.prototype.set);
   const byteLengthGetter = Obj.getOwnPropertyDescriptor(
@@ -302,6 +306,7 @@ export function captureIntrinsics(): Intrinsics {
     ObjectCreate,
     ObjectDefineProperty,
     ObjectFreeze,
+    ObjectGetOwnPropertyDescriptor,
     ObjectGetPrototypeOf,
     ObjectIs,
     ObjectKeys,
@@ -329,6 +334,7 @@ export function captureIntrinsics(): Intrinsics {
     Map: MapCtor,
     Set: SetCtor,
     ArrayBuffer: ArrayBufferCtor,
+    ArrayBufferIsView,
     Uint8Array: Uint8ArrayCtor,
     getArrayBufferByteLength,
     isPlainObject,

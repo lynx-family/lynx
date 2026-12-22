@@ -223,10 +223,18 @@ export function bootstrapTool(
         throw new intrinsics.Error('Interceptor is no longer active');
       }
       const { name, fn, priority } = validateOnArgs(intrinsics, args);
+      let handlerName = '';
+      try {
+        const desc = intrinsics.ObjectGetOwnPropertyDescriptor(fn, 'name');
+        if (desc && typeof desc.value === 'string') handlerName = desc.value;
+      } catch {
+        // Ignore proxy/accessor errors when reading diagnostic handler name.
+      }
       const handlerId = callFramework(FrameworkMethod.InterceptorRegister, {
         name,
         priority,
         observe,
+        handlerName,
       }) as number;
       localHandlers.set(handlerId, fn);
       let disposed = false;
@@ -291,6 +299,11 @@ export function bootstrapTool(
         callFramework(FrameworkMethod.FrameworkDebugInspect, {
           kind: 'scriptSource',
           entryId,
+        }),
+      traces: (options?: Record<string, unknown>) =>
+        callFramework(FrameworkMethod.FrameworkDebugInspect, {
+          kind: 'traces',
+          options,
         }),
     }),
   });
