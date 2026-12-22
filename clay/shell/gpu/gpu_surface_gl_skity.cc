@@ -287,6 +287,9 @@ std::shared_ptr<skity::GPUSurface> GPUSurfaceGLSkity::AcquireRenderSurface(
   desc.sample_count = delegate_->GetSampleCount();
   desc.content_scale = 1;
   desc.render_options.color_space = ToSkityColorSpace(fbo_info.color_space);
+#if defined(OS_LINUX) && defined(ENABLE_HEADLESS)
+  desc.render_options.coverage_aa = skity::CoverageAAMode::kAnalytical;
+#endif
   desc.gl_id = fbo_info.fbo_id;
   desc.has_stencil_attachment = fbo_info.has_depth_stencil_attachment;
   desc.surface_type = skity::GLSurfaceType::kFramebuffer;
