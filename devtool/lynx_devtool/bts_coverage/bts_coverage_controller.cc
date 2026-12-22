@@ -13,6 +13,7 @@
 #include "base/include/fml/message_loop.h"
 #include "base/include/no_destructor.h"
 #include "base/include/timer/time_utils.h"
+#include "core/runtime/js/jsi/jsi.h"
 #include "core/shell/lynx_entity_id_generator.h"
 #include "third_party/rapidjson/document.h"
 #include "third_party/rapidjson/writer.h"
@@ -20,6 +21,35 @@
 #if ENABLE_INSPECTOR
 namespace lynx::devtool {
 namespace {
+
+using runtime::js::QuickjsBtsCoverageCallbacks;
+using runtime::js::QuickjsBtsCoverageScript;
+using runtime::js::Runtime;
+
+int32_t RecordScript(Runtime& runtime, const QuickjsBtsCoverageScript& script,
+                     QuickjsBtsCoverageCallbacks::Dump dump) {
+  std::weak_ptr<runtime::js::JSIContext> context = runtime.getSharedContext();
+  return BtsCoverageController::GetInstance().RecordScript(
+      reinterpret_cast<uintptr_t>(&runtime), runtime.getRuntimeId(),
+      runtime.GetPageUrl(), script,
+      [context, dump](int32_t id, size_t limit) {
+        auto owner = context.lock();
+        return owner ? dump(*owner, id, limit) : std::string();
+      },
+      // Snapshot and destruction run on the owning JS thread. Destruction
+      // removes the record before the runtime is released.
+      [&runtime] { return runtime.GetPageUrl(); });
+}
+
+void FinishRuntime(const Runtime& runtime) {
+  BtsCoverageController::GetInstance().RuntimeDestroyed(
+      reinterpret_cast<uintptr_t>(&runtime));
+}
+
+constexpr QuickjsBtsCoverageCallbacks kRecordingCallbacks{RecordScript,
+                                                          FinishRuntime};
+constexpr QuickjsBtsCoverageCallbacks kStoppingCallbacks{nullptr,
+                                                         FinishRuntime};
 
 constexpr size_t kCaptureByteLimit = 128 * 1024 * 1024;
 constexpr size_t kSourceByteLimit = 8 * 1024 * 1024;
@@ -243,6 +273,7 @@ bool BtsCoverageController::Start(std::string& recording_id,
   session_ = std::make_shared<Session>(++generation_);
   last_result_.reset();
   recording_id = session_->id;
+  runtime::js::SetQuickjsBtsCoverageCallbacks(&kRecordingCallbacks);
   return true;
 }
 
@@ -428,6 +459,8 @@ bool BtsCoverageController::End(const std::string& recording_id,
 
   session.runner = runner;
   session.reply = std::move(callback);
+  // Keep destruction snapshots enabled until the last runtime or timeout.
+  runtime::js::SetQuickjsBtsCoverageCallbacks(&kStoppingCallbacks);
   const auto generation = session.generation;
   if (session.finished_count == session.runtime_count) {
     runner->PostTask([this, generation] { Complete(generation, false); });
@@ -549,6 +582,7 @@ void BtsCoverageController::Complete(uint64_t generation, bool timeout) {
 
   auto reply = std::move(session.reply);
   auto recording_id = std::move(session.id);
+  runtime::js::SetQuickjsBtsCoverageCallbacks(nullptr);
   session_.reset();
   auto result = std::make_shared<Result>(
       Result{std::move(recording_id), std::move(output.data), data_loss});

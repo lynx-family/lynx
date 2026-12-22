@@ -12,29 +12,25 @@
 #include <mutex>
 #include <string>
 
-#include "base/include/fml/task_runner.h"
+#include "devtool/lynx_devtool/bts_coverage/bts_coverage.h"
 #if ENABLE_INSPECTOR
 #include "core/runtime/js/jsi/quickjs/quickjs_bts_coverage.h"
 #endif  // ENABLE_INSPECTOR
 
+namespace lynx::runtime::js {
+struct QuickjsBtsCoverageScript;
+}  // namespace lynx::runtime::js
+
 namespace lynx::devtool {
 
-class BtsCoverageController {
+class BtsCoverageController final : public BtsCoverage {
  public:
-  struct Status {
-    bool recording = false;
-    bool stopping = false;
-    bool ended = false;
-    std::string recording_id;
-    size_t runtime_count = 0;
-  };
-
+  static BtsCoverage* GetIfSupported() {
 #if ENABLE_INSPECTOR
-  struct Result {
-    std::string recording_id;
-    std::string json;
-    bool data_loss = false;
-  };
+    if (runtime::js::IsQuickjsBtsCoverageSupported()) return &GetInstance();
+#endif  // ENABLE_INSPECTOR
+    return nullptr;
+  }
 
   static BtsCoverageController& GetInstance();
   using Dump = std::function<std::string(int32_t, size_t)>;
@@ -45,12 +41,14 @@ class BtsCoverageController {
                        Dump dump, PageUrl read_page_url = {});
   void RuntimeDestroyed(uintptr_t runtime);
 
-  bool Start(std::string& recording_id, std::string& error);
-  Status GetStatus();
+  bool Start(std::string& recording_id, std::string& error) override;
+  Status GetStatus() override;
   bool End(const std::string& recording_id, int64_t timeout_ms,
            fml::RefPtr<fml::TaskRunner> runner,
-           std::function<void(const Result&)> callback, std::string& error);
-  std::shared_ptr<const Result> GetResult(const std::string& recording_id);
+           std::function<void(const Result&)> callback,
+           std::string& error) override;
+  std::shared_ptr<const Result> GetResult(
+      const std::string& recording_id) override;
 
  private:
   struct Session;
@@ -61,7 +59,6 @@ class BtsCoverageController {
   uint64_t generation_ = 0;
   std::shared_ptr<Session> session_;
   std::shared_ptr<const Result> last_result_;
-#endif  // ENABLE_INSPECTOR
 };
 
 }  // namespace lynx::devtool

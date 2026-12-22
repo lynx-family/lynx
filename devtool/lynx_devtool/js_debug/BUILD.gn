@@ -183,6 +183,8 @@ devtool_source_set("js_debug") {
 
 devtool_source_set("devtool_qjs_bridge") {
   sources = [
+    "../bts_coverage/bts_coverage_controller.cc",
+    "../bts_coverage/bts_coverage_controller.h",
     "js/quickjs/proxy/js_debug_proxy_quickjs.cc",
     "js/quickjs/proxy/js_debug_proxy_quickjs.h",
     "lepus/proxy/js_debug_proxy_lepus.cc",
@@ -196,6 +198,7 @@ devtool_source_set("devtool_qjs_bridge") {
   deps = [
     ":devtool_lepus_debug_manager",
     ":devtool_quickjs_debug",
+    "../../../third_party/rapidjson:rapidjson",
   ]
 }
 
