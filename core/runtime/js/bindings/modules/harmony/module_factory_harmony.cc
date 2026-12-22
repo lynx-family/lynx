@@ -6,6 +6,7 @@
 
 #include <utility>
 
+#include "core/base/harmony/harmony_napi_env_holder.h"
 #include "core/runtime/js/bindings/modules/harmony/native_module_harmony.h"
 
 namespace lynx {
@@ -24,6 +25,9 @@ std::shared_ptr<runtime::LynxNativeModule> ModuleFactoryHarmony::CreateModule(
   auto js_it = platform_module_manager_->JSModuleMap().find(name);
   if (js_it != platform_module_manager_->JSModuleMap().end()) {
     const auto& info = js_it->second;
+    if (info.sendable && !base::harmony::GetJSThreadNapiEnv()) {
+      return nullptr;
+    }
     auto local_module = std::make_shared<NativeModuleHarmony>(
         platform_module_manager_, platform_module_manager_->Env(), name,
         info.sendable, info.methods, info.sync_methods);
