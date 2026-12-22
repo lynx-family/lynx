@@ -62,6 +62,7 @@ MessageLoopHarmony::MessageLoopHarmony(void* platform_loop)
     looper_ = uv_loop_new();
     is_looper_owner_ = true;
   }
+  LYNX_BASE_CHECK(looper_ != nullptr);
   // Harmony Developer Beta1 Canary3 break
   uv_async_send(&looper_->wq_async);
   // TODO(zhengsenyao): Replace LYNX_BASE_CHECK with CHECK when CHECK available.
