@@ -22,6 +22,7 @@
 #include "core/runtime/mts_context.h"
 #include "core/services/event_report/event_tracker.h"
 #include "core/services/performance/memory_monitor/memory_monitor_data.h"
+#include "core/services/performance/memory_page_key.h"
 
 namespace lynx {
 namespace shell {
@@ -66,6 +67,8 @@ struct InstanceState {
   std::string page_key;
   // Page's business group, not necessarily the actual VM's name (V8/JSVM).
   std::string group_id;
+  // Frozen on tracked exit before the host clears its reporting metadata.
+  MemoryPageResources resources;
 
   // Layout: keep non-trivially-copyable members above this block. Add new
   // trivially-copyable members below so implicit copy/move operations can
@@ -235,7 +238,7 @@ class GlobalMemoryMonitor {
   ~GlobalMemoryMonitor() = default;
 
   // Monitoring starts on the first enabled page/VM/local-pool registration.
-  static GlobalMemoryMonitor& GetInstance();
+  LYNX_EXPORT_FOR_DEVTOOL static GlobalMemoryMonitor& GetInstance();
   static const char* RuntimeName(runtime::js::JSRuntimeType type);
 
   using WithInstanceCallback = base::MoveOnlyClosure<void, InstanceState&>;
@@ -267,10 +270,31 @@ class GlobalMemoryMonitor {
   void OnBtsVMDestroy(runtime::js::VMInstance* vm,
                       int64_t at_ms = MemoryNowMs());
   // Any-thread explicit capture. Resolve exited metadata on the reporter,
-  // then lock/release the weak VM only on its owner JS thread.
-  void TakeBtsResidualHeapSnapshot(std::string output_path,
-                                   runtime::HeapSnapshotCallback callback,
-                                   int32_t instance_id);
+  // then lock/release the weak VM only on its owner JS thread. Optional
+  // description storage must live through completion.
+  LYNX_EXPORT_FOR_DEVTOOL void TakeBtsResidualHeapSnapshot(
+      std::string output_path, runtime::HeapSnapshotCallback callback,
+      int32_t instance_id, std::string* description = nullptr);
+  // Borrowed only during the reporter-thread callback. vm is an identity,
+  // not a dereferenceable pointer. No VM or page is retained for inspection.
+  struct HeapTarget {
+    int32_t id;
+    int32_t slot;
+    int64_t exited_at_ms;
+    const void* vm;
+    const std::string& group;
+    const std::string& url;
+    const std::string& page_key;
+    const MemoryPageResources& resources;
+    const char* engine;
+    uint32_t bindings_after_exit;
+    int64_t full_gc_at_ms;
+    int64_t full_gc_bytes;
+    bool can_capture_residual;
+  };
+  // Visit each target in one reporter task, then signal completion with null.
+  LYNX_EXPORT_FOR_DEVTOOL void GetHeapSnapshotTargets(
+      base::MoveOnlyClosure<void, const HeapTarget*> visit);
 #if ENABLE_TRACE_PERFETTO
   using BtsResidualPagesCallback =
       base::MoveOnlyClosure<void, runtime::js::VMInstance&,

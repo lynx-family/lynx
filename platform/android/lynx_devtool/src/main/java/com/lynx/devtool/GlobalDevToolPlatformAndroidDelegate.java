@@ -5,7 +5,6 @@ package com.lynx.devtool;
 
 import android.util.Log;
 import androidx.annotation.Keep;
-import com.lynx.devtool.memory.MemoryController;
 import com.lynx.devtool.memory.MemoryUsageResultSerializer;
 import com.lynx.devtool.tracing.FPSTrace;
 import com.lynx.devtool.tracing.FrameViewTrace;
@@ -42,16 +41,6 @@ public class GlobalDevToolPlatformAndroidDelegate {
   /** Binds the transport supplied by the host's optional Host Script runtime. */
   public static void setHostScriptTransport(long transport) {
     sHostScriptTransport = transport;
-  }
-
-  @CalledByNative
-  public static void startMemoryTracing() {
-    MemoryController.getInstance().startMemoryTracing();
-  }
-
-  @CalledByNative
-  public static void stopMemoryTracing() {
-    MemoryController.getInstance().stopMemoryTracing();
   }
 
   @CalledByNative

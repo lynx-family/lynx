@@ -17,8 +17,6 @@ namespace lynx {
 namespace devtool {
 class GlobalDevToolPlatformAndroid : public GlobalDevToolPlatformFacade {
  public:
-  void StartMemoryTracing() override;
-  void StopMemoryTracing() override;
   void GetAllMemoryUsage(int64_t timeout_ms,
                          MemoryUsageCallback callback) override;
   void HandleLynxSetting(LynxSettingRequest request,

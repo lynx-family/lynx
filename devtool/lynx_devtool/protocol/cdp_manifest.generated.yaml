@@ -602,13 +602,9 @@ domains:
         origin: lynx-extension
         since: '4.1'
         source: devtool/lynx_devtool/agent/domain_agent/inspector_memory_agent.cc
-      - name: startTracing
+      - name: heapSnapshot
         origin: lynx-extension
-        since: '4.1'
-        source: devtool/lynx_devtool/agent/domain_agent/inspector_memory_agent.cc
-      - name: stopTracing
-        origin: lynx-extension
-        since: '4.1'
+        since: '4.6'
         source: devtool/lynx_devtool/agent/domain_agent/inspector_memory_agent.cc
   - name: Network
     origin: standard

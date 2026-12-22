@@ -10,7 +10,6 @@ import androidx.annotation.Keep;
 import com.example.lynxdevtool.BuildConfig;
 import com.lynx.config.LynxLiteConfigs;
 import com.lynx.debugrouter.DebugRouter;
-import com.lynx.devtool.memory.MemoryController;
 import com.lynx.devtoolwrapper.DevToolLifecycle;
 import com.lynx.devtoolwrapper.DevToolSettings;
 import com.lynx.tasm.INativeLibraryLoader;
@@ -24,7 +23,6 @@ import java.util.Map;
 public class LynxDevtoolEnv {
   private final String TAG = "LynxDevtoolEnv";
   private volatile static LynxDevtoolEnv sInstance;
-  private Context mContext;
   private boolean mHasInitialized = false;
   // be used to load devtool native library
   private INativeLibraryLoader mDevtoolLibraryLoader = null;
@@ -64,15 +62,9 @@ public class LynxDevtoolEnv {
         }
       }
 
-      if (mContext == null) {
-        mContext = context;
-      }
-
       if (!LynxEnv.inst().isDevLibraryLoaded()) {
         loadNativeDevtoolLibrary();
       }
-
-      MemoryController.getInstance().init(mContext);
 
       setDefaultAppInfo(context);
     } catch (Throwable t) {

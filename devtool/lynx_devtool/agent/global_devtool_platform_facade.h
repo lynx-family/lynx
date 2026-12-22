@@ -63,8 +63,6 @@ class GlobalDevToolPlatformFacade
   virtual ~GlobalDevToolPlatformFacade() = default;
 
   // The following functions are used for memory agent.
-  virtual void StartMemoryTracing() = 0;
-  virtual void StopMemoryTracing() = 0;
   virtual void GetAllMemoryUsage(int64_t timeout_ms,
                                  MemoryUsageCallback callback) {
     (void)timeout_ms;
