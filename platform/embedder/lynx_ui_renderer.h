@@ -32,6 +32,8 @@ class LynxUIRenderer {
 
   static std::unique_ptr<LynxUIRenderer> CreateWindowlessUIRenderer(
       lynx_view_builder_t* builder);
+  static bool SupportsSharedWindowlessGraphics();
+  static bool SupportsSharedWindowGraphics(const lynx_view_builder_t* builder);
 
   explicit LynxUIRenderer(lynx_view_builder_t* builder)
       : width_(builder->frame.width),

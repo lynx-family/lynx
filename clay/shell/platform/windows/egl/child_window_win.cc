@@ -201,6 +201,10 @@ void ChildWindowWin::Initialize() {
 }
 
 ChildWindowWin::~ChildWindowWin() {
+  if (owner_thread_ == GetCurrentThreadId()) {
+    if (window_state_->window) DestroyWindow(window_state_->window);
+    return;
+  }
   if (!task_runner_) {
     task_runner_ = clay::Isolate::Instance().GetPlatformTaskRunner();
   }
@@ -220,6 +224,14 @@ HWND ChildWindowWin::window() const { return window_state_->window; }
 
 float ChildWindowWin::sdr_white_scale() const {
   return window_state_->white_scale.load();
+}
+
+void ChildWindowWin::ResizeOnPlatformThread(int width, int height) {
+  if (window()) {
+    SetWindowPos(window(), nullptr, 0, 0, width, height,
+                 SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOCOPYBITS |
+                     SWP_NOOWNERZORDER | SWP_NOZORDER);
+  }
 }
 
 void ChildWindowWin::Resize(int width, int height) {

@@ -37,6 +37,7 @@ class EmbedderSurfaceGL final : public EmbedderSurface,
 
   // |OutputSurface|
   clay::GrContextPtr GetMainGrContext() override;
+  SharedGLContext* GetSharedGLContext() const override;
 
   // |GPUSurfaceGLDelegate|
   std::unique_ptr<GLContextResult> GLContextMakeCurrent() override;

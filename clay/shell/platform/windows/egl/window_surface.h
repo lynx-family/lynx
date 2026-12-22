@@ -31,6 +31,7 @@ class WindowSurface : public Surface {
 
   virtual bool Initialize();
   virtual ClayColorSpace GetColorSpace() const { return kClayColorSpaceSRGB; }
+  virtual bool UsesAsyncResizeCommit() const { return false; }
   // If enabled, makes the surface's buffer swaps block until the v-blank.
   //
   // If disabled, allows one thread to swap multiple buffers per v-blank

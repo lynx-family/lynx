@@ -32,12 +32,18 @@
 
 namespace clay {
 namespace egl {
+class ChildWindowWin;
 
 // A manager for initializing ANGLE correctly and using it to create and
 // destroy surfaces
 class Manager {
  public:
   static std::unique_ptr<Manager> Create();
+  static std::unique_ptr<Manager> CreateSharedHardware();
+  bool MakeMaintenanceCurrent() const;
+  std::unique_ptr<WindowSurface> CreateSharedWindowSurface(
+      HWND window, int width, int height, bool p3,
+      std::shared_ptr<ChildWindowWin> child);
 
   // Destroys the manager on a concurrent worker. All surfaces and engine tasks
   // using the manager must be stopped before calling this method.
@@ -85,7 +91,7 @@ class Manager {
  protected:
   // Creates a new surface manager retaining reference to the passed-in target
   // for the lifetime of the manager.
-  explicit Manager();
+  explicit Manager(bool shared_hardware = false);
 
  private:
   // Initialize the EGL display.
@@ -109,6 +115,8 @@ class Manager {
 
   // Whether the manager was initialized successfully.
   bool is_valid_ = false;
+  const bool shared_hardware_;
+  EGLSurface maintenance_ = EGL_NO_SURFACE;
 
   // EGL representation of native display.
   EGLDisplay display_ = EGL_NO_DISPLAY;

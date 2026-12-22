@@ -15,6 +15,7 @@ source_set("headless") {
     "clay_headless_engine.h",
     "clay_headless_renderer.cc",
     "clay_headless_renderer.h",
+    "headless_graphics_status.h",
   ]
 
   deps = [

@@ -51,7 +51,18 @@ void Manager::DestroyAsync(std::unique_ptr<Manager> manager) {
           [manager = std::move(manager)]() mutable { manager.reset(); }));
 }
 
-Manager::Manager() {
+std::unique_ptr<Manager> Manager::CreateSharedHardware() {
+  std::unique_ptr<Manager> manager(new Manager(true));
+  return manager->IsValid() ? std::move(manager) : nullptr;
+}
+
+bool Manager::MakeMaintenanceCurrent() const {
+  return maintenance_ != EGL_NO_SURFACE &&
+         eglMakeCurrent(display_, maintenance_, maintenance_,
+                        render_context_->GetHandle()) == EGL_TRUE;
+}
+
+Manager::Manager(bool shared_hardware) : shared_hardware_(shared_hardware) {
 #ifndef CLAY_FORCE_D3D9
   if (!TryInitializeD3D11Device()) {
     return;
@@ -70,6 +81,30 @@ Manager::Manager() {
     return;
   }
 
+  if (shared_hardware_) {
+    Microsoft::WRL::ComPtr<IUnknown> requested, actual;
+    Microsoft::WRL::ComPtr<IDXGIDevice> dxgi;
+    Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
+    Microsoft::WRL::ComPtr<IDXGIAdapter1> adapter1;
+    DXGI_ADAPTER_DESC1 desc{};
+    if (!egl_device_ || FAILED(resolved_device_.As(&requested)) ||
+        !InitializeDevice() || !resolved_device_ ||
+        FAILED(resolved_device_.As(&actual)) ||
+        requested.Get() != actual.Get() ||
+        FAILED(resolved_device_->GetDeviceRemovedReason()) ||
+        FAILED(resolved_device_.As(&dxgi)) ||
+        FAILED(dxgi->GetAdapter(&adapter)) || FAILED(adapter.As(&adapter1)) ||
+        FAILED(adapter1->GetDesc1(&desc)) ||
+        (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) ||
+        !TryInitializeDirectCompositionDevice()) {
+      return;
+    }
+    const EGLint attrs[] = {EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE};
+    maintenance_ = eglCreatePbufferSurface(display_, config_, attrs);
+    if (!MakeMaintenanceCurrent()) {
+      return;
+    }
+  }
   is_valid_ = true;
 }
 
@@ -141,6 +176,10 @@ bool Manager::InitializeDisplay() {
 #endif
       d3d9_display_attributes,
   };
+  const EGLint owned_device_attributes[] = {EGL_NONE};
+  if (shared_hardware_) {
+    display_attributes_configs = {owned_device_attributes};
+  }
 
   PFNEGLGETPLATFORMDISPLAYEXTPROC egl_get_platform_display_EXT =
       reinterpret_cast<PFNEGLGETPLATFORMDISPLAYEXTPROC>(
@@ -221,6 +260,7 @@ bool Manager::InitializeContexts() {
       ::eglCreateContext(display_, config_, render_context, context_attributes);
   if (resource_context == EGL_NO_CONTEXT) {
     LogEGLError("Failed to create EGL resource context");
+    eglDestroyContext(display_, render_context);
     return false;
   }
 
@@ -350,6 +390,11 @@ bool Manager::TryInitializeDirectCompositionDevice() {
 
 void Manager::CleanUp() {
   EGLBoolean result = EGL_FALSE;
+  if (maintenance_ != EGL_NO_SURFACE) {
+    render_context_->ClearCurrent();
+    eglDestroySurface(display_, maintenance_);
+    maintenance_ = EGL_NO_SURFACE;
+  }
 
   // Needs to be reset before destroying the contexts.
   resolved_device_.Reset();
@@ -374,6 +419,17 @@ void Manager::CleanUp() {
 }
 
 bool Manager::IsValid() const { return is_valid_; }
+
+std::unique_ptr<WindowSurface> Manager::CreateSharedWindowSurface(
+    HWND window, int width, int height, bool p3,
+    std::shared_ptr<ChildWindowWin> child) {
+  if (!shared_hardware_ || !is_valid_ || !child || !child->window()) {
+    return nullptr;
+  }
+  return InitializeSurface(std::make_unique<DirectCompositionSurface>(
+      display_, render_context_->GetHandle(), config_, window, dcomp_device_,
+      width, height, p3, std::move(child)));
+}
 
 std::unique_ptr<WindowSurface> Manager::CreateWindowSurface(
     GLImplementationType type, HWND hwnd, size_t width, size_t height) {

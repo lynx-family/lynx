@@ -44,6 +44,14 @@ std::unique_ptr<LynxUIRenderer> LynxUIRenderer::CreateWithBuilder(
   return std::make_unique<LynxUIRendererWin>(builder);
 }
 
+bool LynxUIRenderer::SupportsSharedWindowGraphics(
+    const lynx_view_builder_t* builder) {
+  return !builder->enable_software_rendering &&
+         GetWindowThreadProcessId(reinterpret_cast<HWND>(builder->parent),
+                                  nullptr) == GetCurrentThreadId() &&
+         clay::egl::SupportsSharedWindowGraphics();
+}
+
 LynxUIRendererWin::LynxUIRendererWin(lynx_view_builder_t* builder)
     : LynxUIRenderer(builder),
       frame_timing_listener_(std::make_shared<FrameTimingListenerImpl>()) {
@@ -78,13 +86,28 @@ LynxUIRendererWin::LynxUIRendererWin(lynx_view_builder_t* builder)
 
   clay::FlutterProjectBundle project_bundle(properties);
   // Take ownership of the engine, starting it if necessary.
-  engine_ = std::make_unique<clay::FlutterWindowsEngine>(project_bundle);
+  clay::egl::WindowGraphics graphics;
+  if (builder->graphics_mode == kLynxGraphicsShared) {
+    graphics =
+        clay::egl::AcquireWindowGraphicsAndWait(std::chrono::seconds(10));
+    if (!graphics.lease) {
+      using Status = clay::egl::WindowGraphics::Status;
+      builder->graphics_result = graphics.status == Status::kWrongThread
+                                     ? kLynxGraphicsIncompatibleExecutionDomain
+                                 : graphics.status == Status::kTimedOut
+                                     ? kLynxGraphicsWaitTimedOut
+                                     : kLynxGraphicsInitializationFailed;
+      return;
+    }
+  }
+  engine_ = std::make_unique<clay::FlutterWindowsEngine>(project_bundle,
+                                                         std::move(graphics));
   engine_->SetView(flutter_view_.get());
   flutter_view_->SetEngine(engine_.get());
-  flutter_view_->CreateRenderSurface();
+  if (!flutter_view_->CreateRenderSurface()) return;
   if (!flutter_view_->GetEngine()->running()) {
     if (!flutter_view_->GetEngine()->Run()) {
-      NOTREACHED();
+      return;
     }
   }
 

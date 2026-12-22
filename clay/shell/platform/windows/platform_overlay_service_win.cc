@@ -84,6 +84,13 @@ void PlatformOverlayWin::PrepareSurface(const OverlayData& data) {
     });
     latch.Wait();
   }
+  if (engine_->graphics_lease()) {
+    auto view = manager_->GetView(view_id);
+    if (!view || !view->GetView() ||
+        !view->GetView()->FinishSharedOverlaySurface()) {
+      FML_LOG(ERROR) << "Could not attach shared window overlay";
+    }
+  }
 }
 
 std::unique_ptr<GLContextResult> PlatformOverlayWin::GLContextMakeCurrent() {

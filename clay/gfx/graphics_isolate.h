@@ -52,8 +52,6 @@ class GraphicsIsolate final : public GraphicsDelegate {
   fml::RefPtr<GPUUnrefQueue> GetOrCreateUnrefQueue(
       fml::RefPtr<fml::TaskRunner> task_runner);
 
-  void RemoveUnrefQueue(fml::RefPtr<fml::TaskRunner> task_runner);
-
   std::shared_ptr<ImageDecoder> GetImageDecoder();
 
  private:

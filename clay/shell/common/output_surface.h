@@ -14,6 +14,7 @@
 namespace clay {
 class GLContextResult;
 class Surface;
+class SharedGLContext;
 
 // OutputSurface is a ref counted object which is owned by platform thread and
 // raster thread. It's used to create GPU Surface for rendering, but also
@@ -25,6 +26,7 @@ class OutputSurface : public fml::RefCountedThreadSafe<OutputSurface> {
   virtual void CreateMainGrContext();
 
   virtual clay::GrContextPtr GetMainGrContext();
+  virtual SharedGLContext* GetSharedGLContext() const { return nullptr; }
 
   virtual std::unique_ptr<GLContextResult> MakeCurrent();
 

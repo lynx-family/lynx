@@ -44,7 +44,8 @@ class EmbedderThreadHost {
   CreateEmbedderOrEngineManagedThreadHost(
       const ClayCustomTaskRunners* custom_task_runners,
       const clay::ThreadConfigSetter& config_setter =
-          fml::Thread::SetCurrentThreadName);
+          fml::Thread::SetCurrentThreadName,
+      fml::RefPtr<fml::TaskRunner> borrowed_raster = nullptr);
 
   EmbedderThreadHost(ThreadHost thread_host, const clay::TaskRunners& runners,
                      fml::RefPtr<EmbedderTaskRunner> platform_task_runner,
@@ -64,15 +65,6 @@ class EmbedderThreadHost {
   std::map<int64_t, fml::RefPtr<EmbedderTaskRunner>> runners_map_;
   fml::RefPtr<EmbedderTaskRunner> platform_task_runner_;
   fml::RefPtr<EmbedderTaskRunner> render_task_runner_;
-
-  static std::unique_ptr<EmbedderThreadHost> CreateEmbedderManagedThreadHost(
-      const ClayCustomTaskRunners* custom_task_runners,
-      const clay::ThreadConfigSetter& config_setter =
-          fml::Thread::SetCurrentThreadName);
-
-  static std::unique_ptr<EmbedderThreadHost> CreateEngineManagedThreadHost(
-      const clay::ThreadConfigSetter& config_setter =
-          fml::Thread::SetCurrentThreadName);
 
   BASE_DISALLOW_COPY_AND_ASSIGN(EmbedderThreadHost);
 };

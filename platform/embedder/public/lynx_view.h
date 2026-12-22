@@ -37,6 +37,11 @@ struct LynxDevtoolTarget {
   std::string url;
 };
 
+enum class GraphicsSharingMode {
+  kDedicated = kLynxGraphicsDedicated,
+  kShared = kLynxGraphicsShared,
+};
+
 /**
  * @apidoc
  * @brief LynxView is the main entry point for rendering and interacting with
@@ -91,6 +96,20 @@ class LynxView {
     Builder& SetEnableSoftwareRendering(bool enable) {
       lynx_view_builder_set_enable_software_rendering(builder_, enable);
       return *this;
+    }
+
+    Builder& SetGraphicsSharingMode(GraphicsSharingMode mode) {
+      lynx_view_builder_set_graphics_sharing_mode(
+          builder_, static_cast<lynx_graphics_sharing_mode_e>(mode));
+      return *this;
+    }
+
+    bool SupportsSharedGraphics() const {
+      return lynx_view_builder_supports_shared_graphics(builder_);
+    }
+
+    lynx_graphics_result_e GetGraphicsResult() const {
+      return lynx_view_builder_get_graphics_result(builder_);
     }
 
     // Sets the default page background in non-premultiplied 0xAARRGGBB format.
@@ -159,6 +178,9 @@ class LynxView {
 
     std::unique_ptr<LynxView> Build() {
       std::unique_ptr<LynxView> view = std::make_unique<LynxView>(this);
+      if (!view->Impl()) {
+        return nullptr;
+      }
       view->generic_fetcher_ = std::move(generic_fetcher_);
       view->windowless_renderer_ = std::move(windowless_renderer_);
       view->custom_vsync_monitor_ = custom_vsync_monitor_;

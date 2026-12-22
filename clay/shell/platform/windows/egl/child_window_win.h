@@ -27,6 +27,7 @@ class ChildWindowWin {
   float sdr_white_scale() const;
 
   void Resize(int width, int height);
+  void ResizeOnPlatformThread(int width, int height);
 
  private:
   struct WindowState;
@@ -34,6 +35,7 @@ class ChildWindowWin {
   fml::RefPtr<fml::TaskRunner> task_runner_;
 
   HWND parent_window_ = nullptr;
+  const DWORD owner_thread_ = GetCurrentThreadId();
   std::shared_ptr<WindowState> window_state_;
 };
 

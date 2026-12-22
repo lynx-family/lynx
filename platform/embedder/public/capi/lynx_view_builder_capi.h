@@ -23,6 +23,35 @@ typedef void* NativeWindow;
 typedef struct lynx_view_builder_t lynx_view_builder_t;
 LYNX_CAPI_EXPORT lynx_view_builder_t* lynx_view_builder_create();
 
+typedef enum {
+  kLynxGraphicsDedicated = 0,
+  kLynxGraphicsShared = 1,
+} lynx_graphics_sharing_mode_e;
+
+typedef enum {
+  kLynxGraphicsSuccess = 0,
+  kLynxGraphicsUnsupportedBackend,
+  kLynxGraphicsIncompatibleExecutionDomain,
+  kLynxGraphicsInitializationFailed,
+  kLynxGraphicsWaitTimedOut,
+  kLynxGraphicsViewAttachFailed,
+} lynx_graphics_result_e;
+
+// Dedicated is the default. Shared currently supports Windows accelerated
+// windowless output and DirectComposition windows with a parent HWND, using
+// Skity and hardware D3D11. A shared request never
+// falls back to dedicated.
+// Configure and inspect the builder on its owning thread.
+LYNX_CAPI_EXPORT bool lynx_view_builder_set_graphics_sharing_mode(
+    lynx_view_builder_t* builder, lynx_graphics_sharing_mode_e mode);
+// Checks the configured backend without starting threads or creating devices.
+// A supported backend can still fail to initialize on the actual adapter.
+LYNX_CAPI_EXPORT bool lynx_view_builder_supports_shared_graphics(
+    const lynx_view_builder_t* builder);
+// Result of the most recent synchronous view creation on this builder.
+LYNX_CAPI_EXPORT lynx_graphics_result_e
+lynx_view_builder_get_graphics_result(const lynx_view_builder_t* builder);
+
 // Requests a desktop window output space (default sRGB). Unsupported window
 // presenters fall back to sRGB. Windowless output is configured on its
 // renderer. Returns false for NULL or an invalid space. Call before creating

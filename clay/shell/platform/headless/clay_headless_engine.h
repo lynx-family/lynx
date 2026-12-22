@@ -21,6 +21,7 @@
 #include "clay/shell/platform/embedder/embedder_engine.h"
 #include "clay/shell/platform/embedder/platform_view_embedder_delegate.h"
 #include "clay/shell/platform/headless/clay_event_loop.h"
+#include "clay/shell/platform/headless/headless_graphics_status.h"
 #include "clay/shell/platform/headless/public/embdder_headless_delegate.h"
 
 namespace lynx {
@@ -38,12 +39,14 @@ class ClayHeadlessEngine : public clay::PlatformViewEmbedderDelegate {
       const ClayHeadlessRendererConfig* renderer_config,
       const ClayTaskRunnerDescription* platform_task_runner_description,
       void* user_data, VsyncRequestCallback custom_vsync_request = {},
-      bool enable_sync_compositor = false);
+      bool enable_sync_compositor = false, bool share_graphics = false);
   ~ClayHeadlessEngine() override;
 
   bool IsValid() const;
   // Frame driving also requires services initialized by RunEngine.
   bool IsReadyForFrame() const;
+  static bool SupportsSharedAcceleratedGraphics();
+  HeadlessGraphicsStatus GetGraphicsStatus() const { return graphics_status_; }
   void* UserData() const { return user_data_; }
   ClayHeadlessRenderer* Renderer() const;
 
@@ -92,7 +95,8 @@ class ClayHeadlessEngine : public clay::PlatformViewEmbedderDelegate {
       const char* icu_data_path,
       const ClayHeadlessRendererConfig* renderer_config,
       const ClayTaskRunnerDescription* platform_task_runner_description,
-      void* user_data, VsyncRequestCallback custom_vsync_request);
+      void* user_data, VsyncRequestCallback custom_vsync_request,
+      bool share_graphics);
   bool StopEngine();
 
   const char* GetClipboardData() const;
@@ -109,6 +113,8 @@ class ClayHeadlessEngine : public clay::PlatformViewEmbedderDelegate {
   void ClearTextInputClient();
 
   void* user_data_ = nullptr;
+  HeadlessGraphicsStatus graphics_status_ =
+      HeadlessGraphicsStatus::kViewAttachFailed;
   // Used by windowless synchronous composition.
   [[maybe_unused]] bool enable_sync_compositor_ = false;
   int client_id_ = -1;

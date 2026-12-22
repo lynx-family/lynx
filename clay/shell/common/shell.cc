@@ -25,6 +25,7 @@
 #include "clay/flow/frame_timings.h"
 #include "clay/flow/layers/layer_tree.h"
 #include "clay/gfx/shared_image/shared_image_sink.h"
+#include "clay/shell/common/shared_gl_context.h"
 #if defined(OS_WIN)
 #include "clay/shell/common/default_font_manager_initializer.h"
 #endif
@@ -268,8 +269,11 @@ std::unique_ptr<Shell> Shell::CreateShellOnPlatformThread(
   // platform_view set until Shell::Setup is called later.
   auto dispatcher_maker = platform_view->GetDispatcherMaker();
 
-  auto unref_queue = clay::GraphicsIsolate::Instance().GetOrCreateUnrefQueue(
-      task_runners.GetRasterTaskRunner());
+  auto output = platform_view->GetOutputSurface();
+  auto* shared = output ? output->GetSharedGLContext() : nullptr;
+  auto unref_queue = shared ? fml::RefPtr<GPUUnrefQueue>(shared->GetQueue())
+                            : GraphicsIsolate::Instance().GetOrCreateUnrefQueue(
+                                  task_runners.GetRasterTaskRunner());
   // create clay engine
   std::promise<std::unique_ptr<Engine>> engine_promise;
   auto engine_future = engine_promise.get_future();
@@ -451,13 +455,8 @@ Shell::Shell(std::shared_ptr<clay::ServiceManager> service_manager,
 
 Shell::~Shell() {
   fml::RefPtr<GPUUnrefQueue> unref_queue;
-  // If GPUUnrefQueue is not shared, we need to remove it from GraphicsIsolate.
   if (engine_ && engine_->GetPageView()) {
     unref_queue = engine_->GetPageView()->GetUnrefQueue();
-    if (unref_queue && !unref_queue->IsShared()) {
-      clay::GraphicsIsolate::Instance().RemoveUnrefQueue(
-          unref_queue->GetTaskRunner());
-    }
   }
 
   task_runners_.GetIOTaskRunner()->PostTask(
@@ -676,7 +675,7 @@ bool Shell::Setup(std::unique_ptr<PlatformView> platform_view,
               output_surface->PrecompileDefaultSkityShaders();
             }
 #endif
-            if (unref_queue) {
+            if (unref_queue && !output_surface->GetSharedGLContext()) {
               unref_queue->SetContext(main_context);
 #ifdef ENABLE_SKITY
               if (!unref_queue->IsShared()) {

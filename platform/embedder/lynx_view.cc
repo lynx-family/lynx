@@ -121,8 +121,37 @@ class LynxViewEventSimulationTargetImpl final
 
 }  // namespace
 
+LYNX_EXTERN_C bool lynx_view_builder_supports_shared_graphics(
+    const lynx_view_builder_t* builder) {
+#if defined(OS_WIN)
+  if (!builder || builder->ui_renderer_creator) return false;
+#if defined(ENABLE_WINDOWLESS)
+  if (builder->windowless_renderer) {
+    return builder->windowless_renderer->type == kRendererTypeAccelerated &&
+           !builder->windowless_renderer->enable_sync_compositor &&
+           lynx::embedder::LynxUIRenderer::SupportsSharedWindowlessGraphics();
+  }
+#endif
+#if ENABLE_EMBEDDER_BUILTIN_UI
+  return lynx::embedder::LynxUIRenderer::SupportsSharedWindowGraphics(builder);
+#else
+  return false;
+#endif
+#else
+  return false;
+#endif
+}
+
 LYNX_EXTERN_C lynx_view_t* lynx_view_create(lynx_view_builder_t* builder,
                                             void* user_data) {
+  if (builder) {
+    builder->graphics_result = kLynxGraphicsViewAttachFailed;
+    if (builder->graphics_mode == kLynxGraphicsShared &&
+        !lynx_view_builder_supports_shared_graphics(builder)) {
+      builder->graphics_result = kLynxGraphicsUnsupportedBackend;
+      return nullptr;
+    }
+  }
   if (!builder || (builder->background_runtime &&
                    (!builder->enable_js_runtime ||
                     !builder->background_runtime->modules))) {
@@ -367,6 +396,7 @@ LYNX_EXTERN_C lynx_view_t* lynx_view_create(lynx_view_builder_t* builder,
     view->lynx_template_renderer->UpdateViewport(
         builder->frame.width, 1, builder->frame.height, 1, true);
   }
+  builder->graphics_result = kLynxGraphicsSuccess;
   return view;
 }
 
@@ -729,6 +759,9 @@ LYNX_EXTERN_C void lynx_view_register_ime_handler(lynx_view_t* view,
 }
 
 LYNX_EXTERN_C void lynx_view_release(lynx_view_t* view) {
+  if (!view) {
+    return;
+  }
   view->lynx_ui_renderer->PrepareForDestroy();
   view->user_data = nullptr;
 #if ENABLE_EMBEDDER_LITE

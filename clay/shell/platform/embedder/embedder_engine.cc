@@ -12,6 +12,10 @@
 #include <vector>
 
 #include "base/include/fml/make_copyable.h"
+#include "build/build_config.h"
+#if defined(OS_WIN) || defined(OS_MAC)
+#include "clay/shell/common/shared_graphics_registry.h"
+#endif
 #include "clay/shell/platform/embedder/embedder_struct_macros.h"
 #include "clay/shell/platform/embedder/vsync_waiter_embedder.h"
 #include "clay/ui/window/key_data_helper.h"
@@ -22,11 +26,30 @@ namespace clay {
 namespace {
 
 std::unique_ptr<EmbedderThreadHost> CreateThreadHost(
-    const ClayCustomTaskRunners* custom_task_runners) {
+    const ClayCustomTaskRunners* custom_task_runners,
+    const std::shared_ptr<const GraphicsEnvironmentLease>& lease = nullptr) {
+  fml::RefPtr<fml::TaskRunner> borrowed_raster;
+  if (lease) {
+#if defined(OS_WIN) || defined(OS_MAC)
+    if (lease->IsLost()) {
+      FML_LOG(ERROR) << "Cannot attach to a lost graphics environment.";
+      return nullptr;
+    }
+    borrowed_raster = fml::RefPtr<fml::TaskRunner>(
+        lease->environment().GetRasterTaskRunner());
+    if (!borrowed_raster || borrowed_raster->RunsTasksOnCurrentThread()) {
+      FML_LOG(ERROR) << "Expected a separate group-owned raster thread.";
+      return nullptr;
+    }
+#else
+    return nullptr;
+#endif
+  }
   void (*thread_priority_setter)(fml::Thread::ThreadPriority);
-  thread_priority_setter = custom_task_runners
-                               ? custom_task_runners->thread_priority_setter
-                               : nullptr;
+  thread_priority_setter =
+      custom_task_runners
+          ? SAFE_ACCESS(custom_task_runners, thread_priority_setter, nullptr)
+          : nullptr;
   auto thread_config_callback =
       [thread_priority_setter](const fml::Thread::ThreadConfig& config) {
         fml::Thread::SetCurrentThreadName(config);
@@ -37,7 +60,8 @@ std::unique_ptr<EmbedderThreadHost> CreateThreadHost(
       };
   auto thread_host =
       clay::EmbedderThreadHost::CreateEmbedderOrEngineManagedThreadHost(
-          custom_task_runners, thread_config_callback);
+          custom_task_runners, thread_config_callback,
+          std::move(borrowed_raster));
 
   if (!thread_host || !thread_host->IsValid()) {
     FML_LOG(ERROR) << "Could not set up or infer thread configuration to run "
@@ -76,8 +100,9 @@ std::unique_ptr<EmbedderEngine> EmbedderEngine::CreateEngine(
     Settings& settings, const ClayCustomTaskRunners* custom_task_runners,
     fml::RefPtr<clay::EmbedderSurfaceMetal> embedder_surface,
     const PlatformViewEmbedder::PlatformDispatchTable& platform_dispatch_table,
-    PlatformViewEmbedderDelegate* platform_view_delegate, void* user_data) {
-  auto thread_host = CreateThreadHost(custom_task_runners);
+    PlatformViewEmbedderDelegate* platform_view_delegate, void* user_data,
+    std::shared_ptr<const GraphicsEnvironmentLease> graphics_lease) {
+  auto thread_host = CreateThreadHost(custom_task_runners, graphics_lease);
   if (!thread_host) {
     return nullptr;
   }
@@ -115,6 +140,7 @@ std::unique_ptr<EmbedderEngine> EmbedderEngine::CreateEngine(
                                              on_create_platform_view,  //
                                              on_create_rasterizer      //
       );  // NOLINT(whitespace/parens)
+  embedder_engine->graphics_lease_ = std::move(graphics_lease);
   return embedder_engine;
 }
 #endif
@@ -124,8 +150,18 @@ std::unique_ptr<EmbedderEngine> EmbedderEngine::CreateEngine(
     Settings& settings, const ClayCustomTaskRunners* custom_task_runners,
     GPUSurfaceGLDelegate* gl_delegate,
     const PlatformViewEmbedder::PlatformDispatchTable& platform_dispatch_table,
-    PlatformViewEmbedderDelegate* platform_view_delegate, void* user_data) {
-  auto thread_host = CreateThreadHost(custom_task_runners);
+    PlatformViewEmbedderDelegate* platform_view_delegate, void* user_data,
+    std::shared_ptr<const GraphicsEnvironmentLease> graphics_lease) {
+#if defined(OS_WIN) || defined(OS_MAC)
+  if (!gl_delegate ||
+      gl_delegate->GetSharedGLContext() !=
+          (graphics_lease ? graphics_lease->environment().GetSharedGLContext()
+                          : nullptr)) {
+    FML_LOG(ERROR) << "GL output and engine graphics lease do not match.";
+    return nullptr;
+  }
+#endif
+  auto thread_host = CreateThreadHost(custom_task_runners, graphics_lease);
   if (!thread_host) {
     return nullptr;
   }
@@ -163,6 +199,7 @@ std::unique_ptr<EmbedderEngine> EmbedderEngine::CreateEngine(
                                              on_create_platform_view,  //
                                              on_create_rasterizer      //
       );  // NOLINT(whitespace/parens)
+  embedder_engine->graphics_lease_ = std::move(graphics_lease);
   return embedder_engine;
 }
 #endif

@@ -27,6 +27,7 @@
 #include "clay/shell/platform/embedder/platform_view_embedder_delegate.h"
 #include "clay/shell/platform/windows/cursor_handler.h"
 #include "clay/shell/platform/windows/egl/manager.h"
+#include "clay/shell/platform/windows/egl/shared_window_graphics.h"
 #include "clay/shell/platform/windows/flutter_project_bundle.h"
 #include "clay/shell/platform/windows/keyboard_handler_base.h"
 #include "clay/shell/platform/windows/keyboard_key_embedder_handler.h"
@@ -80,7 +81,8 @@ class FlutterWindowsEngine : public PlatformViewEmbedderDelegate,
                              public EmbedderSurfaceSoftwareDelegate {
  public:
   // Creates a new Flutter engine object configured to run |project|.
-  explicit FlutterWindowsEngine(const FlutterProjectBundle& project);
+  explicit FlutterWindowsEngine(const FlutterProjectBundle& project,
+                                egl::WindowGraphics graphics = {});
 
   virtual ~FlutterWindowsEngine();
 
@@ -130,7 +132,16 @@ class FlutterWindowsEngine : public PlatformViewEmbedderDelegate,
 
   // The EGL manager object. If this is nullptr, then we are
   // rendering using software instead of OpenGL.
-  egl::Manager* egl_manager() const { return egl_manager_.get(); }
+  egl::Manager* egl_manager() const {
+    return graphics_.lease ? graphics_.manager : egl_manager_.get();
+  }
+  const SharedGraphicsRegistry::Lease& graphics_lease() const {
+    return graphics_.lease;
+  }
+  SharedGLContext* GetSharedGLContext() const override {
+    return graphics_.lease ? graphics_.lease->environment().GetSharedGLContext()
+                           : nullptr;
+  }
 
   WindowProcDelegateManager* window_proc_delegate_manager() {
     return window_proc_delegate_manager_.get();
@@ -294,6 +305,7 @@ class FlutterWindowsEngine : public PlatformViewEmbedderDelegate,
   std::unique_ptr<EmbedderEngine> engine_;
 
   std::unique_ptr<FlutterProjectBundle> project_;
+  egl::WindowGraphics graphics_;
 
   // The ID that the next view will have.
   FlutterViewId next_view_id_ = kImplicitViewId;
