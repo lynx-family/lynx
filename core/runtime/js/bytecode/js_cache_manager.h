@@ -180,10 +180,11 @@ UNITTEST_PUBLIC:
   UNITTEST_VIRTUAL std::string GetCacheDir();
 
   /**
-   * Generate file name using md5 of file.
-   * @param file_md5 Md5 of the file.
+   * Generate a cache filename from the source digest and, for dynamic
+   * scripts, the compilation URL.
    */
-  std::string MakeFilename(const std::string &file_md5);
+  std::string MakeFilename(const JsFileIdentifier &identifier,
+                           const std::string &file_md5);
 
   /**
    * Check if cache is enabled for the template.

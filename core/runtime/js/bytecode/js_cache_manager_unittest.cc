@@ -620,6 +620,8 @@ TEST_F(JsCacheManagerTest, SaveCacheContentToStorageSuccess) {
       identifier,
       std::make_shared<StringBuffer>("SaveCacheContentToStorageSuccess"),
       "md5_SaveCacheContentToStorageSuccess", error_code);
+  EXPECT_TRUE(std::filesystem::exists(
+      instance.MakePath("md5_SaveCacheContentToStorageSuccess.cache")));
 
   std::shared_ptr<Buffer> cache = instance.LoadCacheFromStorage(
       identifier, "md5_SaveCacheContentToStorageSuccess");
@@ -639,6 +641,8 @@ TEST_F(JsCacheManagerTest, SaveCacheContentToStorageSuccess2) {
       identifier,
       std::make_shared<StringBuffer>("SaveCacheContentToStorageSuccess2"),
       "md5_SaveCacheContentToStorageSuccess2", error_code);
+  EXPECT_TRUE(std::filesystem::exists(
+      instance.MakePath("md5_SaveCacheContentToStorageSuccess2.cache")));
 
   std::shared_ptr<Buffer> cache = instance.LoadCacheFromStorage(
       identifier, "md5_SaveCacheContentToStorageSuccess2");
@@ -684,6 +688,56 @@ TEST_F(JsCacheManagerTest, SaveCacheContentToStorageFailure) {
   std::shared_ptr<Buffer> cache = instance.LoadCacheFromStorage(
       identifier, "md5_SaveCacheContentToStorageFailure");
   EXPECT_EQ(cache, nullptr);
+}
+
+TEST_F(JsCacheManagerTest, DynamicCacheUsesFullSourceUrl) {
+  auto &manager = QuickjsCacheManagerForTesting::GetInstance();
+  auto first = manager.BuildIdentifier("https://example.com/lib.js?v=a", "");
+  auto second = manager.BuildIdentifier("https://example.com/lib.js?v=b", "");
+  // Simulate equal-sized bytecode embedding different compile URLs.
+  JsCacheErrorCode error{};
+  for (const auto &id : {first, second}) {
+    ASSERT_TRUE(manager.SaveCacheContentToStorage(
+        id, std::make_shared<StringBuffer>(id.url), "same_source", error));
+  }
+  QuickjsCacheManagerForTesting reopened;
+  auto info = reopened.GetLockedMetaData()->GetFileInfo(first);
+  ASSERT_TRUE(info);
+  EXPECT_EQ(info->md5, "same_source");
+  auto expect_content = [&reopened](JsFileIdentifier &id) {
+    auto cache = reopened.LoadCacheFromStorage(id, "same_source");
+    ASSERT_NE(cache, nullptr);
+    EXPECT_EQ(std::string(reinterpret_cast<const char *>(cache->data()),
+                          cache->size()),
+              id.url);
+  };
+  expect_content(first);
+  reopened.ClearCache(first.url);
+  WaitNormalTaskFinish();
+  EXPECT_FALSE(std::filesystem::exists(
+      reopened.MakePath(reopened.MakeFilename(first, info->md5))));
+  EXPECT_EQ(reopened.LoadCacheFromStorage(first, "same_source"), nullptr);
+  expect_content(second);
+
+  EXPECT_EQ(reopened.LoadCacheFromStorage(second, "changed_source"), nullptr);
+  EXPECT_FALSE(std::filesystem::exists(
+      reopened.MakePath(reopened.MakeFilename(second, "same_source"))));
+  EXPECT_FALSE(reopened.GetLockedMetaData()->GetFileInfo(second));
+}
+
+TEST_F(JsCacheManagerTest, EvictOversizedDynamicCache) {
+  auto &manager = QuickjsCacheManagerForTestingCleanCache::GetInstance();
+  auto id = manager.BuildIdentifier("https://example.com/lib.js?v=a", "");
+  auto cache = std::make_shared<StringBuffer>(
+      std::string(manager.MaxCacheSize() + 1, 'a'));
+  JsCacheErrorCode error{};
+  ASSERT_TRUE(manager.SaveCacheContentToStorage(id, cache, "source", error));
+  const auto path = manager.MakePath(manager.MakeFilename(id, "source"));
+  ASSERT_TRUE(std::filesystem::exists(path));
+  manager.ClearInvalidCache();
+  WaitNormalTaskFinish();
+  EXPECT_FALSE(std::filesystem::exists(path));
+  EXPECT_FALSE(manager.GetLockedMetaData()->GetFileInfo(id));
 }
 
 // LoadCacheFromStorage
