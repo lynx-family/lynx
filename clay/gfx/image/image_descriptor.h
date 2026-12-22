@@ -8,18 +8,32 @@
 #include <algorithm>
 #include <cstdint>
 #include <memory>
-#include <optional>
+#include <mutex>
 #include <utility>
 
 #include "base/include/fml/macros.h"
 #include "base/include/fml/memory/ref_counted.h"
-#include "base/include/fml/synchronization/shared_mutex.h"
 #include "base/include/fml/task_runner.h"
 #include "clay/gfx/gfx_rendering_backend.h"
-#include "clay/gfx/image/codec.h"
+#include "clay/gfx/image/graphics_image.h"
 #include "clay/gfx/rendering_backend.h"
 
+#ifndef ENABLE_SKITY
+#include "third_party/skia/include/core/SkBitmap.h"
+class SkCodec;
+class SkImageGenerator;
+#endif
+
 namespace clay {
+
+#ifdef ENABLE_SKITY
+class ImageSource;
+#endif
+
+struct FrameInfo {
+  fml::RefPtr<GraphicsImage> image;
+  int duration = 0;
+};
 
 // Resource geometry and scheduling shared by software and texture sources.
 // The owner thread updates the target. Tasks only see the submitted size.
@@ -62,93 +76,58 @@ struct ImageDecodeState {
   }
 };
 
-// Creates an image descriptor for encoded or decoded image data, describing
-// the width, height, and bytes per pixel for that image.
-//
-// This class will hold a reference on the underlying image data, and in the
-// case of compressed data, an SkCodec and SkImageGenerator for the data.
-// The Codec initialization actually happens in initEncoded, making
-// instantiateCodec a lightweight operation.
-class ImageDescriptor : public fml::RefCountedThreadSafe<ImageDescriptor> {
+// Only animated consumers allocate a cursor. A retained bitmap shares the
+// immutable pixels of a published frame.
+struct FrameCursor {
+#ifndef ENABLE_SKITY
+  int next = 0;
+  int prior_index = -1;
+  SkBitmap prior;
+#endif
+};
+
+// Immutable image metadata and pixel source. Only animated playback needs
+// per-consumer frame state.
+class ImageDescriptor final
+    : public fml::RefCountedThreadSafe<ImageDescriptor> {
  public:
-  explicit ImageDescriptor(GrDataPtr buffer);
-
-  ImageDescriptor(GrDataPtr buffer, std::optional<size_t> row_bytes);
-
-  virtual ~ImageDescriptor() = default;
-
-  ImageDescriptor(const ImageDescriptor&) = delete;
-  const ImageDescriptor& operator=(const ImageDescriptor&) = delete;
-
-  enum PixelFormat {
-    kRGBA8888,
-    kBGRA8888,
-    kRGB565,
-  };
-
-  // Asynchronously initializes an ImageDescriptor for an encoded image, as
-  // long as the format is supported by Skia.
-  //
-  // Calling this method will result in creating an SkCodec and
-  // SkImageGenerator to read EXIF corrected dimensions from the image data.
+  ~ImageDescriptor();
+#ifdef ENABLE_SKITY
+  explicit ImageDescriptor(std::shared_ptr<ImageSource> image);
+  static fml::RefPtr<ImageDescriptor> FromPlatform(
+      std::shared_ptr<ImageSource> image);
+#else
+  ImageDescriptor(GrDataPtr data, const SkImageInfo& info, size_t row_bytes);
+  ImageDescriptor(GrDataPtr data, std::unique_ptr<SkCodec> codec,
+                  bool low_quality);
+  ImageDescriptor(GrDataPtr data, std::unique_ptr<SkImageGenerator> generator);
+#endif
   static fml::RefPtr<ImageDescriptor> Create(
       GrDataPtr data, bool enable_low_quality_image = false);
-
-  // Associates a Clay Codec object.
-  virtual fml::RefPtr<Codec> InstantiateCodec(int target_width,
-                                              int target_height) = 0;
-
-  virtual fml::RefPtr<GraphicsImage> image() const = 0;
-
-  virtual skity::Vec2 GetScaledDimensions(float scale) = 0;
-
-#ifndef ENABLE_SKITY
-  virtual bool GetPixels(const SkPixmap& pixmap) const = 0;
-#endif  // ENABLE_SKITY
-
-  // Whether this descriptor represents compressed (encoded) data or not.
-  virtual bool IsCompressed() const = 0;
-
-  // The width of this image, EXIF oriented if applicable.
+  FrameInfo DecodeFrame(uint32_t width, uint32_t height,
+                        FrameCursor* cursor = nullptr);
+  int FrameCount() const { return frame_count_; }
+  bool IsSingleFrame() const { return frame_count_ == 1; }
   int width() const { return image_info_.width(); }
-
-  // The height of this image. EXIF oriented if applicable.
   int height() const { return image_info_.height(); }
-
-  // The bytes per pixel of the image.
-  int BytesPerPixel() const { return image_info_.bytesPerPixel(); }
-
-  // The byte length of the first row of the image.
-  //
-  // Defaults to width() * 4.
-  int RowBytes() const {
-    return row_bytes_.value_or(
-        static_cast<size_t>(image_info_.width() * image_info_.bytesPerPixel()));
-  }
-
-  // Whether the given target_width or target_height differ from width() and
-  // height() respectively.
-  bool ShouldResize(int target_width, int target_height) const {
-    return target_width != width() || target_height != height();
-  }
-
-  // The underlying buffer for this image.
-  GrDataPtr data() const { return buffer_; }
-
   const GrImageInfo& image_info() const { return image_info_; }
 
-  bool IsSingleFrame() const { return single_frame_; }
+ private:
+#ifdef ENABLE_SKITY
+  std::shared_ptr<ImageSource> image_;
+#else
+  fml::RefPtr<GraphicsImage> DecodeRaster(uint32_t width, uint32_t height);
+  fml::RefPtr<GraphicsImage> DecodeBitmap(const SkImageInfo& info);
+  fml::RefPtr<GraphicsImage> Get565Image() const;
 
-  size_t GetAllocationSize() const {
-    return sizeof(ImageDescriptor) + sizeof(ImageInfo) + DATA_GET_SIZE(buffer_);
-  }
-
- protected:
   GrDataPtr buffer_;
+  size_t row_bytes_ = 0;
+  std::unique_ptr<SkCodec> codec_;
+  std::unique_ptr<SkImageGenerator> platform_image_generator_;
+  std::mutex mutex_;
+#endif
   GrImageInfo image_info_;
-  std::optional<size_t> row_bytes_;
-  bool single_frame_ = true;
-  std::unique_ptr<fml::SharedMutex> mutex_;
+  int frame_count_ = 1;
 
   FML_FRIEND_MAKE_REF_COUNTED(ImageDescriptor);
   FML_FRIEND_REF_COUNTED_THREAD_SAFE(ImageDescriptor);

@@ -73,12 +73,12 @@ class ImageFetcher : public fml::RefCountedThreadSafe<ImageFetcher> {
   fml::WeakPtr<ImageFetcher> GetWeakPtr() const {
     return weak_factory_.GetWeakPtr();
   }
-  using PlatformImageCallback =
+  using ImageSourceCallback =
       std::function<void(std::shared_ptr<PlatformImage>, Size)>;
-  virtual void FetchImage(const std::string& trimmed_url,
-                          const std::string& request_key,
-                          const PlatformImageCallback& callback,
-                          bool need_redirect) = 0;
+  virtual void FetchSource(const std::string& trimmed_url,
+                           const std::string& request_key,
+                           const ImageSourceCallback& callback,
+                           bool need_redirect) = 0;
   void DecodeWhenReady(const std::string& request_key,
                        std::function<void(Size)> decode);
 

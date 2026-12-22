@@ -19,9 +19,9 @@ class ImageFetcherDesktop : public ImageFetcher {
                       fml::RefPtr<GPUUnrefQueue> unref_queue,
                       std::shared_ptr<ServiceManager> service_manager);
   ~ImageFetcherDesktop() override;
-  void FetchImage(const std::string& url, const std::string& request_key,
-                  const PlatformImageCallback& callback,
-                  bool need_redirect) override;
+  void FetchSource(const std::string& url, const std::string& request_key,
+                   const ImageSourceCallback& callback,
+                   bool need_redirect) override;
 
  private:
   std::shared_ptr<DesktopImageCodecService> codec_service_;

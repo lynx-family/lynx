@@ -15,6 +15,7 @@
 #include "base/include/fml/time/timer.h"
 #include "clay/gfx/gpu_object.h"
 #include "clay/gfx/image/graphics_image.h"
+#include "clay/gfx/image/image_animation_listener.h"
 #include "clay/gfx/image/image_resource.h"
 #include "clay/gfx/rendering_backend.h"
 
@@ -139,7 +140,7 @@ class Image : public std::enable_shared_from_this<Image> {
 
   size_t FrameCount() const;
   int RepetitionCount() const;
-  void StartAnimation();
+  void StartAnimation(size_t retry_after_failures = 0);
   bool IsAnimating() const;
   bool IsFirstFrame() const;
   bool HasCurrentFrameDurationPassed(const int64_t timestamp) const;
@@ -147,6 +148,7 @@ class Image : public std::enable_shared_from_this<Image> {
 
   // Animation.
   void ScheduleNewFrame();
+  void RetryFailedAnimationFrame();
   void AdvanceAnimation();
   bool ShouldPauseAnimation() const;
   void AnimationAdvanced();
@@ -161,10 +163,8 @@ class Image : public std::enable_shared_from_this<Image> {
 
   // The index of the current frame of animation.
   int current_frame_ = -1;
-  // How many total animation loops we should do.
-  int loop_count_ = 0;
-  // How many repetitions we've finished.
-  int repetitions_complete_ = 0;
+  size_t consecutive_frame_failures_ = 0;
+  ImageLoops loops_;
   // Whether or not we've completed the entire animation.
   bool animation_finished_ = false;
   // Whether or not the animation is running. It is controlled by front-end.
