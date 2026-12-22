@@ -10,9 +10,11 @@
 #include <vector>
 
 #include "base/include/string/string_utils.h"
+#include "base/include/timer/time_utils.h"
 #include "base/trace/native/trace_event.h"
 #include "core/base/android/jni_helper.h"
 #include "core/base/thread/atomic_lifecycle.h"
+#include "core/build/gen/lynx_sub_error_code.h"
 #include "core/public/lynx_extension_delegate.h"
 #include "core/public/ui_delegate.h"
 #include "core/renderer/data/android/platform_data_android.h"
@@ -21,10 +23,12 @@
 #include "core/renderer/utils/android/value_converter_android.h"
 #include "core/renderer/utils/base/base_def.h"
 #include "core/resource/lazy_bundle/lazy_bundle_loader.h"
+#include "core/resource/lynx_resource_handle_android.h"
 #include "core/resource/lynx_resource_loader_android.h"
 #include "core/runtime/js/bindings/modules/android/module_factory_android.h"
 #include "core/runtime/js/js_execution_control.h"
 #include "core/services/performance/android/performance_controller_android.h"
+#include "core/services/timing_handler/timing_constants.h"
 #include "core/shell/android/javascript_execution_callback_android.h"
 #include "core/shell/android/lynx_engine_proxy_android.h"
 #include "core/shell/android/lynx_runtime_wrapper_android.h"
@@ -209,14 +213,14 @@ std::shared_ptr<lynx::tasm::TemplateData> CreateTemplateData(
   return template_data;
 }
 
-void InternalLoadTemplate(JNIEnv* env, jlong ptr, jlong lifecycle,
-                          jstring j_url, std::vector<uint8_t> j_binary,
-                          const Value& value, const bool read_only_value,
-                          bool enable_pre_painting,
-                          const std::string& processor_name,
-                          jobject android_template_data,
-                          bool enable_recycle_template_bundle,
-                          jobject j_timing_option, jint options) {
+void InternalLoadTemplate(
+    JNIEnv* env, jlong ptr, jlong lifecycle, const std::string& url,
+    std::shared_ptr<const std::vector<uint8_t>> binary, const Value& value,
+    const bool read_only_value, bool enable_pre_painting,
+    const std::string& processor_name, jobject android_template_data,
+    bool enable_recycle_template_bundle, jobject j_timing_option, jint options,
+    uint64_t verify_start = 0, uint64_t verify_end = 0,
+    uint64_t ffi_start = 0) {
   auto template_data = CreateTemplateData(
       env, value, read_only_value, processor_name, android_template_data);
 
@@ -226,15 +230,26 @@ void InternalLoadTemplate(JNIEnv* env, jlong ptr, jlong lifecycle,
     return;
   }
 
+  auto* shell = reinterpret_cast<LynxShell*>(ptr);
   auto pipeline_options =
       ProcessLoadTemplateTimingOption(env, ptr, j_timing_option, options);
   pipeline_options->enable_pre_painting = enable_pre_painting;
   pipeline_options->enable_recycle_template_bundle =
       enable_recycle_template_bundle;
+  if (verify_start > 0) {
+    shell->SetTiming(verify_start, lynx::tasm::timing::kVerifyTasmStart,
+                     pipeline_options->pipeline_id);
+  }
+  if (verify_end > 0) {
+    shell->SetTiming(verify_end, lynx::tasm::timing::kVerifyTasmEnd,
+                     pipeline_options->pipeline_id);
+  }
+  if (ffi_start > 0) {
+    shell->SetTiming(ffi_start, lynx::tasm::timing::kFfiStart,
+                     pipeline_options->pipeline_id);
+  }
 
-  reinterpret_cast<LynxShell*>(ptr)->LoadTemplate(
-      JNIConvertHelper::ConvertToString(env, j_url), std::move(j_binary),
-      pipeline_options, template_data);
+  shell->LoadTemplate(url, std::move(binary), pipeline_options, template_data);
   TryFreeLifecycle(lifecycle_ptr);
 }
 
@@ -649,11 +664,12 @@ void LoadTemplateByPreParsedData(JNIEnv* env, jclass jcaller, jlong ptr,
                                  jobject j_timing_option) {
   std::string processor_name = JNIConvertHelper::ConvertToString(env, name);
   std::vector<uint8_t> vec = JNIConvertHelper::ConvertJavaBinary(env, j_binary);
-  InternalLoadTemplate(env, ptr, lifecycle, j_url, std::move(vec),
-                       data ? *(reinterpret_cast<Value*>(data)) : Value(),
-                       readOnly, is_pre_painting, processor_name, template_data,
-                       enable_recycle_template_bundle, j_timing_option,
-                       options);
+  InternalLoadTemplate(
+      env, ptr, lifecycle, JNIConvertHelper::ConvertToString(env, j_url),
+      std::make_shared<const std::vector<uint8_t>>(std::move(vec)),
+      data ? *(reinterpret_cast<Value*>(data)) : Value(), readOnly,
+      is_pre_painting, processor_name, template_data,
+      enable_recycle_template_bundle, j_timing_option, options);
 }
 
 void LoadLynxML(JNIEnv* env, jclass jcaller, jlong ptr, jlong lifecycle,
@@ -701,11 +717,79 @@ void LoadTemplateBufferByPreParsedData(
     return;
   }
   std::vector<uint8_t> vec(buffer_ptr, buffer_ptr + capacity);
-  InternalLoadTemplate(env, ptr, lifecycle, url, std::move(vec),
+  InternalLoadTemplate(
+      env, ptr, lifecycle, JNIConvertHelper::ConvertToString(env, url),
+      std::make_shared<const std::vector<uint8_t>>(std::move(vec)),
+      data ? *(reinterpret_cast<Value*>(data)) : Value(), read_only,
+      is_pre_painting, processor_name, template_data,
+      enable_recycle_template_bundle, timing_option, options);
+}
+
+jbyteArray LoadTemplateResourceHandleByPreParsedData(
+    JNIEnv* env, jclass jcaller, jlong ptr, jlong lifecycle, jstring j_url,
+    jobject java_handle, jboolean is_pre_painting,
+    jboolean enable_recycle_template_bundle, jlong data, jboolean read_only,
+    jstring j_processor_name, jobject template_data, jint options,
+    jobject j_timing_option, jobject target, jobject service,
+    jboolean native_verification, jbyteArray url_bytes,
+    jintArray j_result_meta) {
+  auto make_error = [&](jint error_code,
+                        const std::string& message) -> jbyteArray {
+    if (j_result_meta != nullptr) {
+      env->SetIntArrayRegion(j_result_meta, 1, 1, &error_code);
+      if (env->ExceptionCheck()) {
+        return nullptr;
+      }
+    }
+    return StringToJavaByteArray(env, message);
+  };
+
+  std::string error;
+  auto snapshot =
+      lynx::shell::ResolveResourceHandleSnapshot(env, java_handle, &error);
+  if (env->ExceptionCheck()) {
+    return nullptr;
+  }
+  if (snapshot == nullptr) {
+    return make_error(lynx::error::E_APP_BUNDLE_LOAD_BAD_RESPONSE, error);
+  }
+
+  auto utf8_url_vec = JNIConvertHelper::ConvertJavaBinary(env, url_bytes);
+  if (env->ExceptionCheck()) {
+    return nullptr;
+  }
+  std::string utf8_url(utf8_url_vec.begin(), utf8_url_vec.end());
+
+  uint64_t verify_start = 0;
+  uint64_t verify_end = 0;
+  if (!lynx::shell::VerifyResourceHandleTemplate(
+          env, snapshot, j_url, utf8_url, target, service, native_verification,
+          &verify_start, &verify_end, &error)) {
+    if (env->ExceptionCheck()) {
+      return nullptr;
+    }
+    return make_error(lynx::error::E_APP_BUNDLE_VERIFY_INVALID_SIGNATURE,
+                      error);
+  }
+
+  if (j_result_meta != nullptr) {
+    jint length = static_cast<jint>(snapshot->size());
+    env->SetIntArrayRegion(j_result_meta, 0, 1, &length);
+    if (env->ExceptionCheck()) {
+      return nullptr;
+    }
+  }
+
+  std::string processor_name =
+      JNIConvertHelper::ConvertToString(env, j_processor_name);
+  uint64_t ffi_start = lynx::base::CurrentSystemTimeMicroseconds();
+  InternalLoadTemplate(env, ptr, lifecycle, utf8_url, std::move(snapshot),
                        data ? *(reinterpret_cast<Value*>(data)) : Value(),
                        read_only, is_pre_painting, processor_name,
                        template_data, enable_recycle_template_bundle,
-                       timing_option, options);
+                       j_timing_option, options, verify_start, verify_end,
+                       ffi_start);
+  return nullptr;
 }
 
 void LoadTemplateBundleByPreParsedData(JNIEnv* env, jclass jcaller, jlong ptr,

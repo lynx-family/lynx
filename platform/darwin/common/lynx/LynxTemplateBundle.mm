@@ -134,42 +134,31 @@
   if (self = [super init]) {
     _url = option.url ?: handle.filePath;
     [LynxEnv sharedInstance];
-    auto resource = [handle rawResourceHandle];
-    if (!resource) {
-      _error = [NSString
-          stringWithFormat:@"Cannot parse template from an invalidated resource handle: %@",
-                           handle.filePath];
+    NSString* snapshotError = nil;
+    auto snapshot = [handle snapshotWithErrorMessage:&snapshotError];
+    if (!snapshot) {
+      _error = snapshotError;
     } else {
-      auto data = resource->GetData();
-      if (!data.has_value() || !data.value()) {
-        _error =
-            [NSString stringWithFormat:@"Failed to read template resource: %@", handle.filePath];
-      } else if (data.value()->empty()) {
-        _error = @"Cannot parse template from an empty resource";
+      lynx::tasm::TemplateVerification verification;
+      verification.enabled = true;
+      __attribute__((objc_precise_lifetime)) id<LynxSecurityTarget> realTarget = target ?: self;
+      verification.platform_target = (__bridge void*)realTarget;
+      if ([[LynxEnv sharedInstance] lynxDebugEnabled]) {
+        _devtool_pool = [[LynxDevToolPool alloc] initWithURL:_url debuggable:option.debuggable];
+      }
+      auto bundle = std::make_shared<lynx::tasm::LynxTemplateBundle>();
+      auto error = bundle->FromBinaryGreedy(std::move(snapshot),
+                                            lynx::base::SafeStringConvert([_url UTF8String]),
+                                            option.skipCSS, std::nullopt, verification);
+      if (error.empty()) {
+        template_bundle_ = std::move(bundle);
+        [_devtool_pool onTemplateBundleCreated:reinterpret_cast<intptr_t>(template_bundle_.get())];
+        template_bundle_->EnsureMTSRuntimePool();
       } else {
-        auto snapshot = std::move(data.value());
-        lynx::tasm::TemplateVerification verification;
-        verification.enabled = true;
-        __attribute__((objc_precise_lifetime)) id<LynxSecurityTarget> realTarget = target ?: self;
-        verification.platform_target = (__bridge void*)realTarget;
-        if ([[LynxEnv sharedInstance] lynxDebugEnabled]) {
-          _devtool_pool = [[LynxDevToolPool alloc] initWithURL:_url debuggable:option.debuggable];
-        }
-        auto bundle = std::make_shared<lynx::tasm::LynxTemplateBundle>();
-        auto error = bundle->FromBinaryGreedy(std::move(snapshot),
-                                              lynx::base::SafeStringConvert([_url UTF8String]),
-                                              option.skipCSS, std::nullopt, verification);
-        if (error.empty()) {
-          template_bundle_ = std::move(bundle);
-          [_devtool_pool
-              onTemplateBundleCreated:reinterpret_cast<intptr_t>(template_bundle_.get())];
-          template_bundle_->EnsureMTSRuntimePool();
-        } else {
-          _error = [[NSString alloc] initWithBytes:error.data()
-                                            length:error.size()
-                                          encoding:NSUTF8StringEncoding]
-                       ?: @"Template decoding failed";
-        }
+        _error = [[NSString alloc] initWithBytes:error.data()
+                                          length:error.size()
+                                        encoding:NSUTF8StringEncoding]
+                     ?: @"Template decoding failed";
       }
     }
     [self initWithOption:option];

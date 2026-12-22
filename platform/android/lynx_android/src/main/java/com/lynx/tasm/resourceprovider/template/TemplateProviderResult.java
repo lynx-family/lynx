@@ -3,6 +3,7 @@
 // LICENSE file in the root directory of this source tree.
 package com.lynx.tasm.resourceprovider.template;
 
+import com.lynx.tasm.LynxResourceHandle;
 import com.lynx.tasm.TemplateBundle;
 import java.nio.ByteBuffer;
 
@@ -10,6 +11,19 @@ public class TemplateProviderResult {
   private byte[] templateBinary = null;
   private ByteBuffer templateBuffer = null;
   private TemplateBundle templateBundle = null;
+  private LynxResourceHandle resourceHandle = null;
+
+  /** Returns the reusable template snapshot, if this result contains a handle. */
+  public LynxResourceHandle getResourceHandle() {
+    return resourceHandle;
+  }
+
+  /** Constructs a template result without consuming or invalidating the handle. */
+  public static TemplateProviderResult fromResourceHandle(LynxResourceHandle handle) {
+    TemplateProviderResult result = new TemplateProviderResult();
+    result.resourceHandle = handle;
+    return result;
+  }
 
   /**
    * @return binary content inside the TemplateProviderResult

@@ -7,11 +7,17 @@
 
 #import <Lynx/LynxResourceHandle.h>
 
+#include <memory>
+#include <vector>
+
 #include "core/resource/lynx_resource_handle.h"
 
 @interface LynxResourceHandle (Internal)
 
 - (std::shared_ptr<lynx::pub::LynxResourceHandle>)rawResourceHandle;
+- (std::shared_ptr<const std::vector<uint8_t>>)snapshotWithErrorMessage:
+    (NSString* _Nullable* _Nullable)errorMessage;
++ (nullable NSData*)dataWithSnapshot:(std::shared_ptr<const std::vector<uint8_t>>)snapshot;
 
 @end
 

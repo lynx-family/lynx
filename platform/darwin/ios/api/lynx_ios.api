@@ -3529,10 +3529,14 @@ public class LynxResourceHandle : NSObject {
   public instancetype LynxResourceHandle::NS_UNAVAILABLE();
   public void LynxResourceHandle::invalidate();
   public std::shared_ptr< lynx::pub::LynxResourceHandle > LynxResourceHandle(Internal)::rawResourceHandle();
+  public std::shared_ptr< const std::vector< uint8_t > > LynxResourceHandle(Internal)::snapshotWithErrorMessage:(NSString *_Nullable *_Nullable errorMessage);
+  public nullable NSData * LynxResourceHandle(Internal)::dataWithSnapshot:(std::shared_ptr< const std::vector< uint8_t > > snapshot);
 }
 
 public interface LynxResourceHandle(Internal) {
   public std::shared_ptr< lynx::pub::LynxResourceHandle > LynxResourceHandle(Internal)::rawResourceHandle();
+  public std::shared_ptr< const std::vector< uint8_t > > LynxResourceHandle(Internal)::snapshotWithErrorMessage:(NSString *_Nullable *_Nullable errorMessage);
+  public nullable NSData * LynxResourceHandle(Internal)::dataWithSnapshot:(std::shared_ptr< const std::vector< uint8_t > > snapshot);
 }
 
 public protocol LynxResourceLoadDelegate-p : <NSObject> {
