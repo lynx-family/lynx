@@ -5,18 +5,21 @@
 #ifndef CLAY_UI_RESOURCE_IMAGE_CACHE_H_
 #define CLAY_UI_RESOURCE_IMAGE_CACHE_H_
 
+#include <iterator>
 #include <list>
+#include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <utility>
-#include <vector>
 
 #include "base/include/fml/task_runner.h"
 #include "clay/common/sys_info.h"
 #if defined(OS_ANDROID) || defined(OS_IOS)
 #include "clay/common/trail_settings.h"
 #endif
+#include "clay/gfx/geometry/size.h"
 #include "clay/gfx/graphics_isolate.h"
 #include "clay/gfx/image/image.h"
 
@@ -57,7 +60,110 @@ class ImageCache : public std::enable_shared_from_this<ImageCache<T>> {
                                                     : kImageCacheMaxBytes) {
     desired_cache_bytes_ = max_cached_bytes_ * kDesiredOccupancyRatio;
   }
-  ~ImageCache() { ClearCache(); }
+  ~ImageCache() { ClearCacheInternal(); }
+
+  // Track the asset, never a view's playback state. Skia keeps a strong
+  // reference until the last UI instance is released on the next UI turn.
+  void Track(const std::shared_ptr<T>& image, const std::string& key) {
+    // Reuse the asset URL for normal requests. Only inline content needs
+    // a separate digest, including SVG with an empty URL.
+    if (key != image->GetUrl()) image->SetCacheIdentifier(key);
+#ifdef ENABLE_SKITY
+    if (active_.size() >= next_prune_size_) {
+      for (auto it = active_.begin(); it != active_.end();) {
+        if (it->second.expired()) {
+          it = active_.erase(it);
+        } else {
+          ++it;
+        }
+      }
+      next_prune_size_ = active_.size() * 2 + 64;
+    }
+    // SVG has no allocation to budget until the first rasterization.
+    if (!image->IsSVG()) Retain(image);
+#else
+    image->SetIsActive(true);
+#endif
+    active_.emplace(key, image);
+  }
+
+  void Retain(const std::shared_ptr<T>& image) {
+    const auto& key = image->GetCacheIdentifier();
+    StoreImage(std::hash<std::string>{}(key), key, image);
+  }
+
+  ImageHandle Acquire(const std::string& key,
+                      std::optional<Size> size = Size{}) {
+    auto image = FindAsset(key, size);
+    return image ? image->NewInstance() : nullptr;
+  }
+
+  std::shared_ptr<T> FindAsset(const std::string& key,
+                               std::optional<Size> size) {
+    FML_DCHECK(ui_task_runner_->RunsTasksOnCurrentThread());
+    if (key.empty()) return nullptr;
+#ifdef ENABLE_SKITY
+    // Concurrent host requests may complete with different decode bounds.
+    std::shared_ptr<T> best;
+    auto range = active_.equal_range(key);
+    for (auto it = range.first; it != range.second;) {
+      auto image = it->second.lock();
+      if (!image) {
+        it = active_.erase(it);
+        continue;
+      }
+      ++it;
+      if ((!size || image->MatchesDecodeSize(*size)) &&
+          (!best || image->GetGraphicsImageAllocSize() <
+                        best->GetGraphicsImageAllocSize())) {
+        best = std::move(image);
+      }
+    }
+    if (best && !cache_map_.empty())
+      Touch(std::hash<std::string>{}(key), key, best.get());
+    return best;
+#else
+    auto first = active_.lower_bound(key);
+    if (first == active_.end() || first->first != key) {
+      auto cached = TakeImage(std::hash<std::string>{}(key), key);
+      if (cached) Track(cached, key);
+      return cached;
+    }
+    if (first->second->IsSingleFrameImage()) return first->second;
+    // Reuse an idle player before allocating another cursor for this source.
+    for (auto it = first; it != active_.end() && it->first == key; ++it) {
+      if (!it->second->GetUIAccessorCount()) return it->second;
+    }
+    auto clone = T::CloneImage(first->second);
+    Track(clone, key);
+    return clone;
+#endif
+  }
+
+#ifndef ENABLE_SKITY
+  void Release(const T* image) {
+    FML_DCHECK(ui_task_runner_->RunsTasksOnCurrentThread());
+    const auto& key = image->GetCacheIdentifier();
+    auto range = active_.equal_range(key);
+    for (auto it = range.first; it != range.second; ++it) {
+      if (it->second.get() != image) continue;
+      // Duplicate release tasks must never retire a different player.
+      it->second->SetIsActive(false);
+      if (it == range.first && std::next(it) == range.second)
+        Retain(it->second);
+      active_.erase(it);
+      return;
+    }
+  }
+
+  bool UpdateCachedImageData(const std::string& key, const GrDataPtr& data) {
+    auto range = active_.equal_range(key);
+    for (auto it = range.first; it != range.second; ++it)
+      it->second->SetRawData(data);
+    return range.first != range.second;
+  }
+#endif
+
   void StoreImage(size_t cache_key_hash, const std::string& identifier,
                   std::shared_ptr<T> image, bool is_prune_old_images = true) {
 #if defined(ENABLE_PLATFORM_DECODE) || OS_WIN || OS_MAC
@@ -74,9 +180,16 @@ class ImageCache : public std::enable_shared_from_this<ImageCache<T>> {
       return;
     }
 
+    // Keep one budgeted entry per hash, including out-of-order completions.
+    auto [slot, inserted] =
+        cache_map_.try_emplace(cache_key_hash, cache_list_.end());
+    if (!inserted) {
+      current_cache_bytes_ -= slot->second->bytes_;
+      cache_list_.erase(slot->second);
+    }
     cache_list_.emplace_back(cache_key_hash, identifier, fml::TimePoint::Now(),
-                             bytes, image);
-    cache_map_[cache_key_hash] = --cache_list_.end();
+                             bytes, std::move(image));
+    slot->second = std::prev(cache_list_.end());
     current_cache_bytes_ += bytes;
 
     // Clean to max bytes if cache bytes is too large.
@@ -93,71 +206,66 @@ class ImageCache : public std::enable_shared_from_this<ImageCache<T>> {
   std::shared_ptr<T> TakeImage(size_t cache_key_hash,
                                const std::string& identifier) {
 #if defined(ENABLE_PLATFORM_DECODE) || OS_WIN || OS_MAC
-    FML_DCHECK(ui_task_runner_->RunsTasksOnCurrentThread());
-
-    if (!IsImageCacheEnabled()) {
-      ClearCacheInternal();
-      return nullptr;
-    }
-
-    auto found = cache_map_.find(cache_key_hash);
-    if (found == cache_map_.end()) {
-      return nullptr;
-    }
-
-    // Double check: if identifier is provided, verify if it matches
-    if (!identifier.empty() && found->second->identifier_ != identifier) {
-      return nullptr;
-    }
-
-    auto image = found->second->image_;
+    auto found = Lookup(cache_key_hash, identifier);
+    if (found == cache_map_.end()) return nullptr;
+    auto image = std::move(found->second->image_);
     current_cache_bytes_ -= found->second->bytes_;
-    // Delete from inactive cache.
     cache_list_.erase(found->second);
     cache_map_.erase(found);
-
     return image;
 #else
     return nullptr;
 #endif
   }
 
-  std::shared_ptr<T> FindImage(size_t cache_key_hash,
-                               const std::string& identifier) {
-#if defined(ENABLE_PLATFORM_DECODE) || OS_WIN || OS_MAC
-    FML_DCHECK(ui_task_runner_->RunsTasksOnCurrentThread());
+  std::shared_ptr<T> FindImage(size_t hash, const std::string& identifier) {
+    auto found = Lookup(hash, identifier);
+    return found == cache_map_.end() ? nullptr : found->second->image_;
+  }
 
-    if (!IsImageCacheEnabled()) {
-      ClearCacheInternal();
-      return nullptr;
+  void Touch(size_t hash, const std::string& identifier, const T* image) {
+    auto it = Lookup(hash, identifier);
+    if (it != cache_map_.end() && it->second->image_.get() == image) {
+      it->second->time_stamp_ = fml::TimePoint::Now();
+      cache_list_.splice(cache_list_.end(), cache_list_, it->second);
     }
-
-    auto found = cache_map_.find(cache_key_hash);
-    if (found == cache_map_.end()) {
-      return nullptr;
-    }
-
-    // Double check: if identifier is provided, verify if it matches
-    if (!identifier.empty() && found->second->identifier_ != identifier) {
-      return nullptr;
-    }
-
-    auto image = found->second->image_;
-    return image;
-#else
-    return nullptr;
-#endif
   }
 
   void ClearCache() {
 #if defined(ENABLE_PLATFORM_DECODE) || OS_WIN || OS_MAC
     FML_DCHECK(ui_task_runner_->RunsTasksOnCurrentThread());
-
+#ifdef ENABLE_SKITY
+    // Backgrounding drops the LRU, but visible views still share their assets.
+    // Hide idle entries before the cleanup task releases its strong references.
+    for (const auto& item : cache_list_) {
+      if (item.image_.use_count() != 1) continue;
+      auto range = active_.equal_range(item.identifier_);
+      for (auto it = range.first; it != range.second; ++it) {
+        if (it->second.lock() == item.image_) {
+          active_.erase(it);
+          break;
+        }
+      }
+    }
+#endif
     ClearCacheInternal();
 #endif
   }
 
  private:
+  auto Lookup(size_t hash, const std::string& key) {
+    FML_DCHECK(ui_task_runner_->RunsTasksOnCurrentThread());
+    if (!IsImageCacheEnabled()) {
+      ClearCacheInternal();
+      return cache_map_.end();
+    }
+    auto it = cache_map_.find(hash);
+    if (it != cache_map_.end() && !key.empty() &&
+        it->second->identifier_ != key)
+      return cache_map_.end();
+    return it;
+  }
+
   bool IsImageCacheEnabled() const {
 #if defined(OS_ANDROID) || defined(OS_IOS)
     return !setting::CLAY_DISABLE_IMAGE_MEM_CACHE.value();
@@ -166,24 +274,24 @@ class ImageCache : public std::enable_shared_from_this<ImageCache<T>> {
 #endif
   }
 
-  void CleanTo(size_t bytes) {
-    std::vector<std::shared_ptr<T>> images;
-    size_t cleaned_items = 0;
-    auto iter = cache_list_.begin();
-    while (iter != cache_list_.end() && (current_cache_bytes_ > bytes) &&
-           (cleaned_items++ < kMaxCleanItemsPerCell)) {
-      images.push_back(iter->image_);
-      current_cache_bytes_ -= iter->bytes_;
-      cache_map_.erase(iter->cache_key_hash_);
-      iter = cache_list_.erase(iter);
+  // Capacity and age share the same LRU order. Splice existing nodes so
+  // eviction needs no temporary vector or extra image references.
+  void CleanTo(size_t bytes, fml::TimePoint cutoff = fml::TimePoint::Max()) {
+    decltype(cache_list_) removed;
+    while (current_cache_bytes_ > bytes &&
+           removed.size() < kMaxCleanItemsPerCell) {
+      const auto& item = cache_list_.front();
+      if (item.time_stamp_ >= cutoff) break;
+      current_cache_bytes_ -= item.bytes_;
+      cache_map_.erase(item.cache_key_hash_);
+      removed.splice(removed.end(), cache_list_, cache_list_.begin());
     }
-
-    if (!images.empty()) {
-      PostCleanupTask([released_images = std::move(images)]() mutable {
-        released_images.clear();
-      });
+    if (!removed.empty()) {
+      PostCleanupTask(
+          [items = std::move(removed)]() mutable { items.clear(); });
     }
   }
+
   void ClearCacheInternal() {
     if (current_cache_bytes_ > 0) {
       current_cache_bytes_ = 0;
@@ -200,44 +308,22 @@ class ImageCache : public std::enable_shared_from_this<ImageCache<T>> {
       return;
     }
 
-    std::vector<std::shared_ptr<T>> images;
-    size_t cleaned_items = 0;
+    const auto now = fml::TimePoint::Now();
+    const auto ttl = fml::TimeDelta::FromSeconds(kMaxTimeToLive);
+    CleanTo(0, now - ttl);
+    if (cache_list_.empty()) return;
 
-    fml::TimePoint now = fml::TimePoint::Now();
-    auto iter = cache_list_.begin();
-    while (iter != cache_list_.end()) {
-      fml::TimePoint expiry_time =
-          iter->time_stamp_ + fml::TimeDelta::FromSeconds(kMaxTimeToLive);
-      bool expired = now > expiry_time;
-      if (!expired || cleaned_items >= kMaxCleanItemsPerCell) {
-        FML_DLOG(INFO) << "post delayed task to prune old images, expired: "
-                       << expired << ", cleaned_items: " << cleaned_items;
-        has_flying_prune_task_ = true;
-        std::weak_ptr<ImageCache<T>> weak_this = this->shared_from_this();
-        ui_task_runner_->PostDelayedTask(
-            [weak_this]() {
-              auto self = weak_this.lock();
-              if (self) {
-                self->has_flying_prune_task_ = false;
-                self->PruneOldImages();
-              }
-            },
-            !expired ? expiry_time - now
-                     : fml::TimeDelta::FromSeconds(kPruneInterval));
-        break;
-      } else {
-        images.push_back(iter->image_);
-        current_cache_bytes_ -= iter->bytes_;
-        cache_map_.erase(iter->cache_key_hash_);
-        iter = cache_list_.erase(iter);
-        cleaned_items++;
-      }
-    }
-    if (!images.empty()) {
-      PostCleanupTask([released_images = std::move(images)]() mutable {
-        released_images.clear();
-      });
-    }
+    const auto expiry = cache_list_.front().time_stamp_ + ttl;
+    has_flying_prune_task_ = true;
+    ui_task_runner_->PostDelayedTask(
+        [weak = this->weak_from_this()] {
+          if (auto self = weak.lock()) {
+            self->has_flying_prune_task_ = false;
+            self->PruneOldImages();
+          }
+        },
+        now > expiry ? fml::TimeDelta::FromSeconds(kPruneInterval)
+                     : expiry - now);
   }
 
   void PostCleanupTask(lynx::base::closure task) {
@@ -259,18 +345,21 @@ class ImageCache : public std::enable_shared_from_this<ImageCache<T>> {
           identifier_(identifier),
           time_stamp_(time_stamp),
           bytes_(bytes),
-          image_(image) {}
+          image_(std::move(image)) {}
     size_t cache_key_hash_;
-    // Identifier for the image:
-    // - For non-SVG images: Trimmed URL
-    // - For SVG images: MD5 hash of the source content
-    // (lynx::base::md5(source))
+    // Verify the full URL or inline content digest on a hash hit.
     std::string identifier_;
     fml::TimePoint time_stamp_;
     size_t bytes_;
     std::shared_ptr<T> image_;
   };
 
+#ifdef ENABLE_SKITY
+  std::unordered_multimap<std::string, std::weak_ptr<T>> active_;
+  size_t next_prune_size_ = 64;
+#else
+  std::multimap<std::string, std::shared_ptr<T>> active_;
+#endif
   std::list<ImageItem> cache_list_;
   std::unordered_map<size_t, decltype(cache_list_.begin())> cache_map_;
 
