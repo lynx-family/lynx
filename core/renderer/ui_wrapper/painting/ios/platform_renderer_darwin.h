@@ -11,6 +11,7 @@
 #import <Lynx/LynxRendererHost.h>
 #import <UIKit/UIKit.h>
 
+@class LynxUI;
 @class LynxUIOwner;
 
 namespace lynx {
@@ -62,6 +63,7 @@ class PlatformRendererDarwin : public PlatformRendererImpl {
   }
 
   virtual UIView<LynxRendererHost>* GetUIView() { return _view; }
+  LynxUI* GetLynxEventReceiver() const { return lynx_event_receiver_; }
 
  private:
   bool ShouldCreatePlatformExtendedRenderer(const PlatformRendererInitConfig& init_config) const;
@@ -72,6 +74,8 @@ class PlatformRendererDarwin : public PlatformRendererImpl {
   void UpdateUIOwnerLayout(CGRect frame);
   bool HasUIOwnerNode(int sign) const;
   void CleanupUIView();
+
+  __weak LynxUI* lynx_event_receiver_ = nil;
 
  protected:
   UIView<LynxRendererHost>* _view = nil;

@@ -24,6 +24,7 @@ class LynxEnvAndroid {
                              const std::string& url);
   static std::optional<std::string> GetStringFromExternalEnv(
       const std::string& key);
+  static bool HasGlobalLynxEventListener();
 };
 
 }  // namespace tasm

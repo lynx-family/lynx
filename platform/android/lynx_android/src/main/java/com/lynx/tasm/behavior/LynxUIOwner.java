@@ -39,7 +39,9 @@ import com.lynx.tasm.animation.transition.TransitionAnimationManager;
 import com.lynx.tasm.base.LLog;
 import com.lynx.tasm.base.TraceEvent;
 import com.lynx.tasm.base.trace.TraceEventDef;
+import com.lynx.tasm.behavior.event.EventTargetBase;
 import com.lynx.tasm.behavior.render.IRendererHost;
+import com.lynx.tasm.behavior.render.NativePaintingContext;
 import com.lynx.tasm.behavior.shadow.ShadowNode;
 import com.lynx.tasm.behavior.shadow.ShadowNodeType;
 import com.lynx.tasm.behavior.shadow.text.TextMeasurer;
@@ -62,6 +64,9 @@ import com.lynx.tasm.behavior.utils.LynxUIMethodsExecutor;
 import com.lynx.tasm.core.LynxThreadPool;
 import com.lynx.tasm.event.EventsListener;
 import com.lynx.tasm.event.LynxCustomEvent;
+import com.lynx.tasm.event.LynxEvent;
+import com.lynx.tasm.event.LynxEventDetail;
+import com.lynx.tasm.event.LynxTouchEvent;
 import com.lynx.tasm.eventreport.LynxEventReporter;
 import com.lynx.tasm.gesture.LynxNewGestureDelegate;
 import com.lynx.tasm.gesture.arena.GestureArenaManager;
@@ -261,6 +266,24 @@ public class LynxUIOwner {
 
   public void attachNativeFacade(NativeFacade nativeFacade) {
     mNativeFacade = new WeakReference<>(nativeFacade);
+    if (mPaintingContext instanceof NativePaintingContext) {
+      ((NativePaintingContext) mPaintingContext).attachNativeFacade(nativeFacade);
+    }
+  }
+
+  public boolean dispatchLynxEvent(LynxEvent event, EventTargetBase target, LynxBaseUI ui) {
+    NativeFacade facade = mNativeFacade == null ? null : mNativeFacade.get();
+    if (facade == null) {
+      return false;
+    }
+    LynxEventDetail detail = new LynxEventDetail(event, target, mContext.getLynxView());
+    if (event instanceof LynxTouchEvent) {
+      TouchEventDispatcher dispatcher = mContext.getTouchEventDispatcher();
+      if (dispatcher != null) {
+        detail.setMotionEvent(dispatcher.getPlatformMotionEvent());
+      }
+    }
+    return facade.dispatchLynxEvent(detail, ui);
   }
 
   public void updateProperties(int tag, boolean tendToFlatten, StylesDiffMap props,
@@ -1816,6 +1839,9 @@ public class LynxUIOwner {
   }
 
   public void reset() {
+    if (mPaintingContext instanceof NativePaintingContext) {
+      ((NativePaintingContext) mPaintingContext).clearLynxEventReceivers();
+    }
     mIsFirstLayout = true;
     mRootSign = -1;
     if (mUIHolder != null) {

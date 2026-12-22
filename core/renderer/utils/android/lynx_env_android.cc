@@ -4,6 +4,7 @@
 
 #include "core/renderer/utils/android/lynx_env_android.h"
 
+#include <atomic>
 #include <string>
 #include <utility>
 
@@ -28,6 +29,10 @@
 #include "platform/android/lynx_android/src/main/jni/gen/LynxEnv_jni.h"
 #include "platform/android/lynx_android/src/main/jni/gen/LynxEnv_register_jni.h"
 
+namespace {
+std::atomic<bool> g_has_global_lynx_event_listener{false};
+}  // namespace
+
 namespace lynx {
 namespace jni {
 bool RegisterJNIForLynxEnv(JNIEnv* env) {
@@ -40,6 +45,11 @@ bool RegisterJNIForLynxEnv(JNIEnv* env) {
 }  // namespace lynx
 
 namespace lynxenv {
+
+void SetHasGlobalLynxEventListener(JNIEnv*, jclass, jboolean has_listener) {
+  g_has_global_lynx_event_listener.store(has_listener,
+                                         std::memory_order_release);
+}
 
 jstring GetSSRApiVersion(JNIEnv* env, jobject jcaller) {
   return env->NewStringUTF(lynx::ssr::kSSRCurrentApiVersion);  // NOLINT
@@ -151,6 +161,10 @@ void SetGlobalBytecodeGenerateCallback(JNIEnv* env, jclass jcaller,
 
 namespace lynx {
 namespace tasm {
+
+bool LynxEnvAndroid::HasGlobalLynxEventListener() {
+  return g_has_global_lynx_event_listener.load(std::memory_order_acquire);
+}
 
 void LynxEnvAndroid::onPiperInvoked(const std::string& module_name,
                                     const std::string& method_name,

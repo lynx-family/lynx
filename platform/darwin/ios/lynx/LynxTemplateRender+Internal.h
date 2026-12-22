@@ -10,12 +10,14 @@
 NS_ASSUME_NONNULL_BEGIN
 
 @class LynxEvent;
+@class LynxEventDetail;
 @class LynxError;
 @class LynxEngineProxy;
 @class LynxGestureArenaManager;
 @class LynxPerformanceController;
 @class LynxShadowNodeOwner;
 
+@protocol LynxEventTarget;
 @protocol LynxUIRendererProtocol;
 
 @interface LynxTemplateRender ()
@@ -35,6 +37,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (void)runOnTasmThread:(dispatch_block_t)task;
 - (BOOL)onLynxEvent:(LynxEvent *)event;
+- (BOOL)hasLynxEventListener;
+- (BOOL)dispatchLynxEvent:(LynxEventDetail *)detail toTarget:(nullable id<LynxEventTarget>)target;
 /**
  * Dispatch error to LynxTemplateRender
  */

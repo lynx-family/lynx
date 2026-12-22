@@ -2735,6 +2735,7 @@ public class LynxLifecycleDispatcher : NSObject, <LynxViewLifecycle>, <LynxViewL
   public int32_t LynxLifecycleDispatcher::instanceId instanceId;
   public void LynxLifecycleDispatcher::addLifecycleClient:(id< LynxViewBaseLifecycle > lifecycleClient);
   public void LynxLifecycleDispatcher::removeLifecycleClient:(id< LynxViewBaseLifecycle > lifecycleClient);
+  public BOOL LynxLifecycleDispatcher::hasLynxEventListener();
 }
 
 public class LynxLinearGradient : LynxGradient {
@@ -4033,6 +4034,8 @@ public class LynxTemplateRender : NSObject, <LynxTemplateRenderProtocol>, <Templ
   public void LynxTemplateRender()::didMoveToWindow:(BOOL windowIsNil);
   public void LynxTemplateRender()::runOnTasmThread:(dispatch_block_t task);
   public BOOL LynxTemplateRender()::onLynxEvent:(LynxEvent *event);
+  public BOOL LynxTemplateRender()::hasLynxEventListener();
+  public BOOL LynxTemplateRender()::dispatchLynxEvent:toTarget:(LynxEventDetail *detail, [toTarget] nullable id< LynxEventTarget > target);
   public void LynxTemplateRender()::onErrorOccurred:(LynxError *error);
   public int32_t LynxTemplateRender()::instanceId();
   public LynxGestureArenaManager * LynxTemplateRender()::getGestureArenaManager();
