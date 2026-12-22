@@ -6,6 +6,8 @@
 #import <Lynx/LynxComponentRegistry.h>
 #import <Lynx/LynxLayoutStyle.h>
 #import <Lynx/LynxPropsProcessor.h>
+#import <Lynx/LynxRenderer+Internal.h>
+#import <Lynx/LynxRendererHost.h>
 #import <Lynx/LynxUI+Fluency.h>
 #import <Lynx/LynxUI+Internal.h>
 #import <Lynx/LynxUI+Private.h>
@@ -931,6 +933,7 @@ static Class<LynxScrollViewUIDelegate> kUIDelegate = nil;
 #pragma mark - UIScrollViewDelegate
 
 - (void)scrollViewDidScroll:(UIScrollView *)scrollView {
+  [((id<LynxRendererHost>)scrollView).renderer publishScrollOffset:scrollView.contentOffset];
   if (scrollView == self.view &&
       ![scrollView respondToScrollViewDidScroll:((LynxScrollView *)scrollView).gestureConsumer]) {
     return;

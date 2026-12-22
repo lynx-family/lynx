@@ -138,13 +138,15 @@ class PlatformEventTarget
     return platform_renderer_type_;
   }
   std::optional<int32_t> SiblingOrder() const;
-  bool IsScrollContainer() const { return is_scroll_container_; }
+  bool IsScrollContainer() const {
+    const auto* state = PublishedPlatformState();
+    return state && state->scroll_offset.has_value();
+  }
   void SetPlatformRenderer(fml::WeakPtr<PlatformRenderer> renderer) {
     platform_renderer_ = std::move(renderer);
   }
-  float ScrollOffsetX();
-  float ScrollOffsetY();
-  void RefreshScrollOffset();
+  float ScrollOffsetX() const { return PlatformScrollOffset(0); }
+  float ScrollOffsetY() const { return PlatformScrollOffset(1); }
   float OffsetXForCalcPosition() const { return offset_x_for_calc_position_; }
   float OffsetYForCalcPosition() const { return offset_y_for_calc_position_; }
   bool IsVisible() const {
@@ -322,9 +324,6 @@ class PlatformEventTarget
     platform_renderer_type_ = type;
   }
   void SetRendererHostSign(int32_t sign) { renderer_host_sign_ = sign; }
-  void SetScrollContainer(bool is_scroll_container) {
-    is_scroll_container_ = is_scroll_container;
-  }
   void SetOverflow(bool overflow_x, bool overflow_y) {
     overflow_x_ = overflow_x;
     overflow_y_ = overflow_y;
@@ -380,7 +379,6 @@ class PlatformEventTarget
     return *empty;
   }
 
-  void UpdateScrollOffsetIfNeeded();
   void NormalizeEventRegionUnits(EventRegion* regions, size_t region_count);
   bool EventThroughInternal(float point[2],
                             const PlatformEventThroughConfig& config) const;
@@ -396,6 +394,7 @@ class PlatformEventTarget
 
   const PlatformRendererState* PublishedPlatformState() const;
   float PlatformPosition(int axis, float layout_position) const;
+  float PlatformScrollOffset(int axis) const;
 
   fml::WeakPtr<PlatformRenderer> platform_renderer_;
 
@@ -408,14 +407,10 @@ class PlatformEventTarget
   float width_{0.f};
   float height_{0.f};
   PlatformRendererType platform_renderer_type_{PlatformRendererType::kUnknown};
-  bool is_scroll_container_{false};
   bool overflow_x_{false};
   bool overflow_y_{false};
   bool is_layout_only_{false};
   base::auto_create_optional<gfx::Matrix44> transform_;
-  bool scroll_offset_updated_{false};
-  float scroll_offset_x_{0.f};
-  float scroll_offset_y_{0.f};
   float offset_x_for_calc_position_{0.f};
   float offset_y_for_calc_position_{0.f};
   base::auto_create_optional<base::Vector<PlatformEventName>> event_set_;

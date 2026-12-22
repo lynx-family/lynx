@@ -437,12 +437,9 @@ void PlatformEventHandler::RecordScrollOffsetsForTap() {
 
   auto target = GetEventTarget(first_target_sign_);
   while (target && target->ParentTarget() != target) {
-    if (target->RendererHostSign() == target->Sign() &&
-        target->IsScrollContainer()) {
-      float offset[2] = {0.f, 0.f};
-      target_helper->GetPlatformRendererScrollOffset(target->Sign(), offset);
-      scroll_offset_for_tap_.insert_or_assign(
-          target->Sign(), std::array<float, 2>{offset[0], offset[1]});
+    if (target->IsScrollContainer()) {
+      scroll_offset_for_tap_[target->Sign()] = {target->ScrollOffsetX(),
+                                                target->ScrollOffsetY()};
     }
     target = target->ParentTarget();
   }
@@ -456,11 +453,12 @@ bool PlatformEventHandler::HasScrollContainerScrolledForTap() {
     return false;
   }
 
-  for (const auto& it : scroll_offset_for_tap_) {
-    float offset[2] = {0.f, 0.f};
-    target_helper->GetPlatformRendererScrollOffset(it.first, offset);
-    if (base::FloatsNotEqual(offset[0], it.second[0]) ||
-        base::FloatsNotEqual(offset[1], it.second[1])) {
+  for (const auto& [sign, previous_offset] : scroll_offset_for_tap_) {
+    const auto target = target_helper->GetEventTarget(sign);
+    if (base::FloatsNotEqual(target ? target->ScrollOffsetX() : 0.f,
+                             previous_offset[0]) ||
+        base::FloatsNotEqual(target ? target->ScrollOffsetY() : 0.f,
+                             previous_offset[1])) {
       return true;
     }
   }

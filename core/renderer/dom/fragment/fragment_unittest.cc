@@ -15,7 +15,6 @@
 #include <string>
 #include <tuple>
 #include <unordered_map>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -327,20 +326,10 @@ class TestNativePaintingCtxPlatformRef : public NativePaintingCtxPlatformRef {
 
   void ApplyListScrollState(int32_t sign, float scroll_x, float scroll_y, float,
                             float, bool) override {
-    scroll_offsets[sign] = {scroll_x, scroll_y};
-  }
-
-  void GetPlatformRendererScrollOffset(int32_t sign, float offset[2]) override {
-    auto it = scroll_offsets.find(sign);
-    if (it == scroll_offsets.end()) {
-      return;
+    auto it = renderers_.find(sign);
+    if (it != renderers_.end() && it->second) {
+      it->second->UpdateScrollOffset(scroll_x, scroll_y);
     }
-    offset[0] = it->second[0];
-    offset[1] = it->second[1];
-  }
-
-  bool IsPlatformRendererScrollable(int32_t sign) override {
-    return scrollable_signs.count(sign) > 0;
   }
 
   bool GetRootViewLocationInWindow(float location[2]) override {
@@ -376,8 +365,6 @@ class TestNativePaintingCtxPlatformRef : public NativePaintingCtxPlatformRef {
     event_target_task_runner_ = fml::MessageLoop::GetCurrent().GetTaskRunner();
   }
 
-  std::unordered_map<int32_t, std::array<float, 2>> scroll_offsets;
-  std::unordered_set<int32_t> scrollable_signs;
   std::array<float, 2> root_view_location{0.f, 0.f};
   bool root_view_in_window{true};
   std::unordered_map<int32_t, PlatformTextEventTargetRegions>
@@ -6007,9 +5994,10 @@ TEST_F(FragmentTest,
 
 TEST_F(FragmentTest, PublishedPlatformStateUpdatesAndTargetExclusions) {
   auto renderer = fml::MakeRefCounted<TestPlatformRenderer>(
-      1, PlatformRendererType::kListItem);
+      1, PlatformRendererType::kExtended);
   renderer->UpdateLayoutPosition(40, 60);
-  renderer->UpdateScrollOffset(0, 80);
+  renderer->UpdateScrollOffset(12, 80);
+  renderer->UpdateViewSize(30, 50);
   renderer->UpdateSiblingOrder(3);
   auto target =
       fml::MakeRefCounted<PlatformEventTarget>(nullptr, 1, 1, 5, 7, 100, 100);
@@ -6017,22 +6005,32 @@ TEST_F(FragmentTest, PublishedPlatformStateUpdatesAndTargetExclusions) {
   target->SetPlatformRenderer(renderer->WeakFromThis());
   EXPECT_FLOAT_EQ(target->Left(), 5);
   EXPECT_FLOAT_EQ(target->Top(), 7);
+  EXPECT_FLOAT_EQ(target->Width(), 100);
+  EXPECT_FLOAT_EQ(target->Height(), 100);
   EXPECT_FALSE(target->SiblingOrder().has_value());
+  EXPECT_FALSE(target->IsScrollContainer());
+  EXPECT_FLOAT_EQ(target->ScrollOffsetX(), 0);
+  EXPECT_FLOAT_EQ(target->ScrollOffsetY(), 0);
   target = fml::MakeRefCounted<PlatformEventTarget>(nullptr, kRootId, 2, 5, 7,
                                                     100, 100);
   target->SetRendererHostSign(1);
   target->SetPlatformRenderer(renderer->WeakFromThis());
+  EXPECT_FALSE(target->IsScrollContainer());
   EXPECT_FLOAT_EQ(target->Top(), 7);
   EXPECT_FALSE(target->SiblingOrder().has_value());
+  EXPECT_FLOAT_EQ(target->ScrollOffsetX(), 0);
+  EXPECT_FLOAT_EQ(target->ScrollOffsetY(), 0);
   target->SetRendererHostSign(2);
   EXPECT_EQ(target->SiblingOrder(), 3);
   EXPECT_FLOAT_EQ(target->Top(), 60);
-  target->SetScrollContainer(true);
+  EXPECT_TRUE(target->IsScrollContainer());
+  EXPECT_FLOAT_EQ(target->ScrollOffsetX(), 12);
   EXPECT_FLOAT_EQ(target->ScrollOffsetY(), 80);
   // Reuse the host target to check that each published field stays independent.
   renderer->ClearPlatformState();
   renderer->UpdateIsOnTree(true);
-  EXPECT_FALSE(renderer->GetPlatformState()->scroll_offset.has_value());
+  EXPECT_FALSE(target->IsScrollContainer());
+  EXPECT_FLOAT_EQ(target->ScrollOffsetX(), 0);
   renderer->UpdateLayoutPosition(10, 20);
   renderer->UpdateScrollOffset(0, 80);
   renderer->UpdateStickyOffset(3, 40, true);
@@ -6048,17 +6046,21 @@ TEST_F(FragmentTest, PublishedPlatformStateUpdatesAndTargetExclusions) {
   renderer->UpdateStickyOffset(0, 0, false);
   EXPECT_FLOAT_EQ(target->Top(), 25);
   renderer->UpdateIsOnTree(false);
-  EXPECT_FALSE(renderer->GetPlatformState()->scroll_offset.has_value());
+  EXPECT_FALSE(target->IsScrollContainer());
   EXPECT_FALSE(target->SiblingOrder().has_value());
   renderer->UpdateIsOnTree(true);
   EXPECT_FLOAT_EQ(target->Top(), 7);
-  target->SetScrollContainer(false);
+  renderer->UpdateScrollOffset(15, 0);
+  EXPECT_TRUE(target->IsScrollContainer());
+  EXPECT_FLOAT_EQ(target->ScrollOffsetX(), 15);
   renderer->UpdateLayoutPosition(40, 60);
   renderer = nullptr;
   EXPECT_FLOAT_EQ(target->Top(), 7);
+  EXPECT_FALSE(target->IsScrollContainer());
+  EXPECT_FLOAT_EQ(target->ScrollOffsetX(), 0);
 }
 
-TEST_F(FragmentTest, ReusedEventTargetTreeRefreshesScrollOffsetForHitTest) {
+TEST_F(FragmentTest, ReusedEventTargetTreeUsesPublishedScrollOffset) {
   auto root_renderer = fml::MakeRefCounted<TestPlatformRenderer>(
       kRootId, PlatformRendererType::kPage);
   DisplayListBuilder root_builder;
@@ -6069,41 +6071,113 @@ TEST_F(FragmentTest, ReusedEventTargetTreeRefreshesScrollOffsetForHitTest) {
   root_renderer->UpdateDisplayList(root_builder.Build());
 
   auto scroll_renderer = fml::MakeRefCounted<TestPlatformRenderer>(
-      1, PlatformRendererType::kScroll);
+      1, PlatformRendererType::kExtended);
   DisplayListBuilder scroll_builder;
-  scroll_builder.Begin(1, PlatformRendererType::kScroll, 0.f, 0.f, 100.f, 50.f)
+  scroll_builder
+      .Begin(1, PlatformRendererType::kExtended, 0.f, 0.f, 100.f, 50.f, false,
+             false)
       .Begin(2, PlatformRendererType::kView, 0.f, 60.f, 20.f, 20.f)
       .End()
       .End();
   scroll_renderer->UpdateDisplayList(scroll_builder.Build());
-  // Publishing layout must not suppress the scroll-query fallback.
-  scroll_renderer->UpdateLayoutPosition(0, 0);
   root_renderer->AddChild(scroll_renderer);
 
   TestNativePaintingCtxPlatformRef platform_ref;
   platform_ref.renderers_.insert_or_assign(kRootId, root_renderer);
   platform_ref.renderers_.insert_or_assign(1, scroll_renderer);
-  platform_ref.scrollable_signs.insert(1);
-  platform_ref.scroll_offsets[1] = {0.f, 0.f};
-
-  auto root_target = platform_ref.ReconstructEventTargetTreeRecursively();
+  auto root_target = platform_ref.EnsureEventTargetTree(kRootId);
   ASSERT_NE(root_target, nullptr);
+  auto observed_target = platform_ref.GetEventTargetHelper()->GetEventTarget(2);
+  ASSERT_NE(observed_target, nullptr);
+  auto is_exposed = [&] {
+    std::unordered_map<int32_t, CommonAncestorRect> ancestor_rects;
+    float origin[2] = {0, 0};
+    const float window[4] = {0, 0, 100, 100};
+    return observed_target->IsVisibleForExposure(ancestor_rects, origin,
+                                                 window);
+  };
+  EXPECT_TRUE(is_exposed());
+  scroll_renderer->UpdateScrollOffset(0, 0);
+  EXPECT_FALSE(is_exposed());
 
   float point[2] = {10.f, 40.f};
   auto hit_target = root_target->HitTest(point);
   ASSERT_NE(hit_target, nullptr);
   EXPECT_EQ(hit_target->Sign(), 1);
 
-  platform_ref.scroll_offsets[1] = {0.f, 30.f};
-  auto reused_root = platform_ref.ReconstructEventTargetTreeRecursively();
+  int down[] = {PlatformInputEvent::kPointerEvent, 0, 0, 1};
+  float down_point[] = {0.f, point[0], point[1]};
+  ASSERT_TRUE(
+      platform_ref.DispatchPlatformInputEvent(down, down_point, kRootId));
+  EXPECT_TRUE(platform_ref.event_handler_->CanRespondFocus());
 
-  EXPECT_EQ(root_target.get(), reused_root.get());
-  hit_target = reused_root->HitTest(point);
+  scroll_renderer->UpdateScrollOffset(0, 30);
+  EXPECT_FALSE(platform_ref.event_handler_->CanRespondFocus());
+  EXPECT_TRUE(is_exposed());
+  hit_target = root_target->HitTest(point);
   ASSERT_NE(hit_target, nullptr);
   EXPECT_EQ(hit_target->Sign(), 2);
-  // An explicitly published zero replaces the queried offset.
+  EXPECT_EQ(root_target, platform_ref.EnsureEventTargetTree(kRootId));
+
   scroll_renderer->UpdateScrollOffset(0, 0);
-  EXPECT_EQ(reused_root->HitTest(point)->Sign(), 1);
+  EXPECT_FALSE(is_exposed());
+  hit_target = root_target->HitTest(point);
+  ASSERT_NE(hit_target, nullptr);
+  EXPECT_EQ(hit_target->Sign(), 1);
+}
+
+TEST_F(FragmentTest, ProgrammaticPageChangeSuppressesTapAndRetargetsNextPress) {
+  TestNativePaintingCtxPlatformRef platform_ref;
+  auto root = fml::MakeRefCounted<TestPlatformRenderer>(
+      kRootId, PlatformRendererType::kPage);
+  auto swiper = fml::MakeRefCounted<TestPlatformRenderer>(
+      1, PlatformRendererType::kExtended);
+  DisplayListBuilder root_builder;
+  root_builder.Begin(kRootId, PlatformRendererType::kPage, 0, 0, 100, 100)
+      .DrawView(1, 0, 0)
+      .End();
+  root->UpdateDisplayList(root_builder.Build());
+  DisplayListBuilder swiper_builder;
+  swiper_builder.Begin(1, PlatformRendererType::kExtended, 0, 0, 100, 100)
+      .Begin(2, PlatformRendererType::kView, 0, 0, 100, 100)
+      .End()
+      .Begin(3, PlatformRendererType::kView, 100, 0, 100, 100)
+      .End()
+      .End();
+  swiper->UpdateDisplayList(swiper_builder.Build());
+  root->AddChild(swiper);
+  platform_ref.renderers_.insert_or_assign(kRootId, root);
+  platform_ref.renderers_.insert_or_assign(1, swiper);
+  swiper->UpdateScrollOffset(0, 0);
+  ASSERT_NE(platform_ref.EnsureEventTargetTree(kRootId), nullptr);
+  auto* helper = platform_ref.GetEventTargetHelper();
+  auto first_page = helper->GetEventTarget(2);
+  auto second_page = helper->GetEventTarget(3);
+  ASSERT_NE(first_page, nullptr);
+  ASSERT_NE(second_page, nullptr);
+  first_page->SetEventSet({PlatformEventName::kTap, PlatformEventName::kClick});
+  second_page->SetEventSet(
+      {PlatformEventName::kTap, PlatformEventName::kClick});
+  auto& handler = platform_ref.event_handler_;
+  int down[] = {PlatformInputEvent::kPointerEvent, 0, 0, 1};
+  int up[] = {PlatformInputEvent::kPointerEvent, 1, 0, 1};
+  float point[] = {0.f, 20.f, 30.f};
+  ASSERT_TRUE(platform_ref.DispatchPlatformInputEvent(down, point, kRootId));
+  ASSERT_EQ(handler->first_target_sign_, first_page->Sign());
+  ASSERT_TRUE(handler->CanDispatchRecognizedGesture());
+  ASSERT_TRUE(handler->CanRespondTap(first_page));
+
+  swiper->UpdateScrollOffset(100, 0);
+  ASSERT_TRUE(platform_ref.DispatchPlatformInputEvent(up, point, kRootId));
+  EXPECT_FALSE(handler->CanDispatchRecognizedGesture());
+  EXPECT_FALSE(handler->CanRespondTap(first_page));
+  platform_ref.DispatchPlatformTap();
+
+  ASSERT_TRUE(platform_ref.DispatchPlatformInputEvent(down, point, kRootId));
+  ASSERT_EQ(handler->first_target_sign_, second_page->Sign());
+  ASSERT_TRUE(platform_ref.DispatchPlatformInputEvent(up, point, kRootId));
+  EXPECT_TRUE(handler->CanDispatchRecognizedGesture());
+  EXPECT_TRUE(handler->CanRespondTap(second_page));
 }
 
 TEST_F(FragmentTest, PlatformEventTargetHitTestAccountsForTransform) {

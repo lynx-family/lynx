@@ -17,6 +17,7 @@ import com.lynx.tasm.behavior.PropsConstants;
 import com.lynx.tasm.behavior.ui.LynxBaseUI;
 import com.lynx.tasm.behavior.ui.PropBundle;
 import com.lynx.tasm.behavior.ui.list.container.UIListContainer;
+import com.lynx.tasm.behavior.ui.scroll.AndroidScrollView;
 import java.util.ArrayList;
 import java.util.Collections;
 
@@ -92,9 +93,13 @@ public class Renderer {
       return;
     }
     ViewGroup root = (ViewGroup) mRenderHost.getView();
-    float scrollX = mRenderHost.getRendererHostScrollX();
-    float scrollY = mRenderHost.getRendererHostScrollY();
-    publishScrollOffset(scrollX, scrollY);
+    float scrollX = 0;
+    float scrollY = 0;
+    if (isScrollContainer()) {
+      scrollX = mRenderHost.getRendererHostScrollX();
+      scrollY = mRenderHost.getRendererHostScrollY();
+      publishScrollOffset(scrollX, scrollY);
+    }
     publishChildPositions(root, scrollX - root.getScrollX(), scrollY - root.getScrollY(),
         translatedChild, translationY);
   }
@@ -145,6 +150,26 @@ public class Renderer {
       }
     }
     return order;
+  }
+
+  private boolean isScrollContainer() {
+    return mRenderHost != null
+        && (mRenderHost.isRendererHostScrollContainer() || mUIHost instanceof UIListContainer
+            || (mUIHost != null && mUIHost.isScrollable()));
+  }
+
+  void publishHostScrollOffset() {
+    // Detached children restore their offset when the native parent reattaches them.
+    if (mNeedsTreeStateRestore) {
+      return;
+    }
+    if (mRenderHost instanceof AndroidScrollView) {
+      AndroidScrollView view = (AndroidScrollView) mRenderHost;
+      publishScrollOffset(view.getRealScrollX(), view.getRealScrollY());
+    } else if (isScrollContainer()) {
+      publishScrollOffset(
+          mRenderHost.getRendererHostScrollX(), mRenderHost.getRendererHostScrollY());
+    }
   }
 
   public void publishScrollOffset(float x, float y) {
@@ -199,6 +224,7 @@ public class Renderer {
   }
 
   public void publishIsOnTree(boolean isOnTree) {
+    boolean restore = isOnTree && mNeedsTreeStateRestore;
     mNeedsTreeStateRestore = !isOnTree;
     if (!isOnTree) {
       mViewTransform = null;
@@ -207,6 +233,9 @@ public class Renderer {
       mSiblingOrder = -1;
     }
     mPlatformRendererContext.publishIsOnTree(mSign, isOnTree);
+    if (restore) {
+      publishHostScrollOffset();
+    }
   }
 
   void onRemoveFromParent() {

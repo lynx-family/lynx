@@ -1797,6 +1797,11 @@ void UIBase::UpdateFragmentLayerOffset(float left, float top) {
 }
 
 void UIBase::OnAttachedToFragmentLayerTree() {
+  auto* renderer = GetPlatformRenderer();
+  if (renderer && !renderer->GetPlatformState()->scroll_offset &&
+      IsScrollable()) {
+    renderer->UpdateScrollOffset(ScrollX(), ScrollY());
+  }
   ApplyFragmentLayerContentClip();
   if (renderer_ && !CanDrawBehind() && node_type_ != ARKUI_NODE_CUSTOM) {
     InitDrawNode();

@@ -206,13 +206,19 @@ void PlatformRendererDarwin::OnAddChild(PlatformRenderer* child, int index,
   }
 
   auto* child_renderer = static_cast<PlatformRendererDarwin*>(child);
+  UIView<LynxRendererHost>* child_view = child_renderer->GetUIView();
   if (GetPlatformRendererType() == PlatformRendererType::kList) {
     // List items are attached later by the native list, after their renderer relation is created.
     child_renderer->UpdateIsOnTree(false);
-  } else if (child_renderer->GetPlatformState()->is_on_tree.has_value()) {
-    child_renderer->UpdateIsOnTree(true);
+  } else {
+    if (child_renderer->GetPlatformState()->is_on_tree.has_value()) {
+      child_renderer->UpdateIsOnTree(true);
+    }
+    if (!child_renderer->GetPlatformState()->scroll_offset &&
+        [child_view isKindOfClass:UIScrollView.class]) {
+      [child_view.renderer publishScrollOffset:((UIScrollView*)child_view).contentOffset];
+    }
   }
-  UIView<LynxRendererHost>* child_view = child_renderer->GetUIView();
   LynxUIOwner* owner = ui_owner_;
   if (should_update_ui_owner && owner != nil && HasUIOwnerNode(GetId()) &&
       child_renderer->HasUIOwnerNode(child->GetId())) {

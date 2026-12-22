@@ -7,7 +7,6 @@
 #include <algorithm>
 #include <iterator>
 #include <unordered_map>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -260,8 +259,7 @@ void PlatformEventTargetExposure::AddCommonAncestorRectMap(
   }
   auto current = target->ParentTarget();
   while (current != nullptr && current->ParentTarget() != current) {
-    if (current->RendererHostSign() == current->Sign() &&
-        current->IsScrollContainer()) {
+    if (current->IsScrollContainer()) {
       int32_t sign = current->Sign();
       auto it = common_ancestor_rect_map_.find(sign);
       if (it != common_ancestor_rect_map_.end()) {
@@ -402,8 +400,8 @@ void PlatformEventTargetExposure::DoExposureCheck() {
   if (exposure_target_map_.empty()) {
     return;
   }
-  auto root = platform_ref_->EnsureEventTargetTree(kRootId);
-  if (!root) {
+  TRACE_EVENT(LYNX_TRACE_CATEGORY, EXPOSURE_DO_EXPOSURE_CHECK);
+  if (!platform_ref_->EnsureEventTargetTrees()) {
     if (!visible_target_before_.empty()) {
       SendEvent(visible_target_before_, "disexposure");
       visible_target_before_.clear();
@@ -411,27 +409,7 @@ void PlatformEventTargetExposure::DoExposureCheck() {
     return;
   }
 
-  TRACE_EVENT(LYNX_TRACE_CATEGORY, EXPOSURE_DO_EXPOSURE_CHECK);
   auto* helper = platform_ref_->GetEventTargetHelper();
-  std::unordered_set<int32_t> refreshed_root_ids;
-  refreshed_root_ids.insert(kRootId);
-  std::vector<int32_t> active_root_ids;
-  for (const auto root_id : helper->GetActiveEventRootIds()) {
-    active_root_ids.push_back(root_id);
-  }
-  for (const auto root_id : active_root_ids) {
-    if (helper->GetEventRootTree(root_id) == nullptr ||
-        platform_ref_->IsEventTargetRootDirty(root_id)) {
-      platform_ref_->EnsureEventTargetTree(root_id);
-      refreshed_root_ids.insert(root_id);
-    }
-  }
-  for (const auto& it : helper->GetEventRootTrees()) {
-    if (refreshed_root_ids.count(it.first) > 0) {
-      continue;
-    }
-    helper->RefreshScrollOffsets(it.second);
-  }
   float root_view_origin_on_screen[2] = {0, 0};
   helper->GetRootViewLocationOnScreen(root_view_origin_on_screen);
 
