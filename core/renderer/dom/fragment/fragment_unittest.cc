@@ -7978,7 +7978,7 @@ TEST_F(FragmentTest, ImagePaintInfoDiffReportsChangedFields) {
   current.cap_insets_scale = 2.f;
   expected |= ImagePaintInfo::kCapInsetsScaleChanged;
   EXPECT_EQ(current.Diff(original), expected);
-  current.skip_redirection = true;
+  current.skip_redirection = false;
   expected |= ImagePaintInfo::kSkipRedirectionChanged;
   EXPECT_EQ(current.Diff(original), expected);
   current.autoplay = false;
@@ -8177,6 +8177,44 @@ TEST_F(FragmentTest, ImageBlurRadiusUpdateRecreatesImage) {
   EXPECT_EQ(native_painting_context.created_images_.back().blur_radius, "5px");
 }
 
+TEST_F(FragmentTest, ImageRedirectionUsesPageDefaultUnlessOverridden) {
+  for (bool redirect : {false, true}) {
+    if (redirect) {
+      auto options = manager->GetPageOptions();
+      options.SetEmbeddedMode(static_cast<EmbeddedMode>(
+          options.GetEmbeddedMode() | EmbeddedMode::ENABLE_IMAGE_REDIRECTION));
+      manager->SetPageOptions(options);
+    }
+    auto element = manager->CreateFiberImage("image");
+    element->SetAttribute("src", lepus::Value("image-src://initial"));
+    TestNativePaintingContext context;
+    Fragment fragment(element.get());
+    element->SetupFragmentBehavior(&fragment);
+    fragment.behavior_->painting_context_ = &context;
+    starlight::LayoutResultForRendering layout;
+    layout.size_ = FloatSize(100.f, 60.f);
+    fragment.UpdateLayout(layout);
+    auto check_request = [&](size_t count, bool skip) {
+      element->ConsumeAllAttributes();
+      fragment.behavior_->OnUpdateLayout(fragment.LayoutResult());
+      ASSERT_EQ(context.created_images_.size(), count);
+      EXPECT_EQ(context.created_images_.back().skip_redirection, skip);
+
+      auto clone = element->CloneElement(true);
+      clone->AttachToElementManager(manager.get(), nullptr, false);
+      auto* image = static_cast<ImageElement*>(clone.get());
+      EXPECT_EQ(image->paint_info().skip_redirection, skip);
+    };
+    check_request(1u, !redirect);
+    element->SetAttribute("skip-redirection", lepus::Value(!redirect));
+    check_request(1u, !redirect);
+    element->SetAttribute("skip-redirection", lepus::Value(redirect));
+    check_request(2u, redirect);
+    element->SetAttribute("skip-redirection", lepus::Value());
+    check_request(3u, !redirect);
+  }
+}
+
 TEST_F(FragmentTest, ImagePaintInfoAttributesReachNativePaintingContext) {
   auto element = manager->CreateFiberImage("image");
   element->SetAttributeInternal("src", lepus::Value("image-src://initial"));
@@ -8186,7 +8224,7 @@ TEST_F(FragmentTest, ImagePaintInfoAttributesReachNativePaintingContext) {
   element->SetAttributeInternal("tint-color", lepus::Value("#ff0000"));
   element->SetAttributeInternal("cap-insets", lepus::Value("1px 2px 3px 4px"));
   element->SetAttributeInternal("cap-insets-scale", lepus::Value("2.5"));
-  element->SetAttributeInternal("skip-redirection", lepus::Value(true));
+  element->SetAttributeInternal("skip-redirection", lepus::Value(false));
   element->SetAttributeInternal("autoplay", lepus::Value(false));
   element->SetAttributeInternal("loop-count", lepus::Value(3));
 
@@ -8208,7 +8246,7 @@ TEST_F(FragmentTest, ImagePaintInfoAttributesReachNativePaintingContext) {
   EXPECT_EQ(image.tint_color, "#ff0000");
   EXPECT_EQ(image.cap_insets, "1px 2px 3px 4px");
   EXPECT_FLOAT_EQ(image.cap_insets_scale, 2.5f);
-  EXPECT_TRUE(image.skip_redirection);
+  EXPECT_FALSE(image.skip_redirection);
   EXPECT_FALSE(image.autoplay);
   EXPECT_EQ(image.loop_count, 3);
 }
@@ -8936,6 +8974,7 @@ TEST_F(FragmentDrawTest, BackgroundUrlGeneratesBackgroundImageOp) {
   EXPECT_EQ(native_context->created_images_[0].event_mask, 0);
   EXPECT_TRUE(native_context->created_images_[0].disable_default_resize);
   EXPECT_TRUE(native_context->created_images_[0].is_background);
+  EXPECT_TRUE(native_context->created_images_[0].skip_redirection);
 
   DisplayList list = builder.Build();
   auto items = CollectDisplayListItems(list);
