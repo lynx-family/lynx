@@ -7,6 +7,8 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -28,6 +30,11 @@ namespace lynx {
 namespace tasm {
 
 class PlatformEventTargetHelper;
+
+class LynxEventTargetSnapshot {
+ public:
+  virtual ~LynxEventTargetSnapshot() = default;
+};
 
 enum class LynxEventPropStatus {
   kUndefined,
@@ -77,6 +84,9 @@ class PlatformEventTarget
 
  public:
   using HitTestTargets = base::InlineVector<int32_t, 1>;
+  using LynxEventTargetSnapshotFactory =
+      std::function<std::unique_ptr<LynxEventTargetSnapshot>(
+          const PlatformEventTarget&, const LynxEventTargetSnapshot*)>;
 
   struct EventRegionSizeValue {
     // Layout coordinates match native pointer coordinates: physical pixels on
@@ -161,9 +171,17 @@ class PlatformEventTarget
   const gfx::Matrix44* Transform() const;
   bool IsRoot() const { return sign_ == root_id_; }
   bool IsPageRoot() const { return IsRoot() && root_id_ == kRootId; }
-  const base::Vector<PlatformEventName>& EventSet() const {
-    return GetOptionalValueOrDefault(event_set_);
+  bool HasBuiltinEvent(PlatformEventName name) const {
+    return (builtin_event_mask_ & name) != 0;
   }
+  PlatformEventMask BuiltinEventMask() const { return builtin_event_mask_; }
+  const base::Vector<base::String>* OtherEventNames() const {
+    return lynx_event_target_data_
+               ? lynx_event_target_data_->other_event_names.get()
+               : nullptr;
+  }
+  const LynxEventTargetSnapshot& GetOrCreateLynxEventTargetSnapshot(
+      const LynxEventTargetSnapshotFactory& create_snapshot);
   bool UserInteractionEnabled() const { return user_interaction_enabled_; }
   float ExposureScreenMarginLeft() const {
     return exposure_screen_margin_left_;
@@ -253,12 +271,12 @@ class PlatformEventTarget
   void SetHitSlop(EventRegion hit_slop);
   void ResetHitSlop() { hit_slop_.reset(); }
 
-  void SetEventSet(base::Vector<PlatformEventName> event_set) {
-    if (event_set.empty()) {
-      event_set_.reset();
-      return;
+  void SetEventNames(PlatformEventMask builtin_event_mask,
+                     PlatformOtherEventNames other_event_names = {}) {
+    builtin_event_mask_ = builtin_event_mask;
+    if (lynx_event_target_data_ || other_event_names) {
+      lynx_event_target_data_->other_event_names = std::move(other_event_names);
     }
-    *event_set_ = std::move(event_set);
   }
 
   void SetUserInteractionEnabled(bool enabled) {
@@ -418,7 +436,12 @@ class PlatformEventTarget
   float scroll_offset_y_{0.f};
   float offset_x_for_calc_position_{0.f};
   float offset_y_for_calc_position_{0.f};
-  base::auto_create_optional<base::Vector<PlatformEventName>> event_set_;
+  PlatformEventMask builtin_event_mask_{0};
+  struct LynxEventTargetData {
+    PlatformOtherEventNames other_event_names;
+    std::unique_ptr<LynxEventTargetSnapshot> snapshot;
+  };
+  base::auto_create_optional<LynxEventTargetData> lynx_event_target_data_;
   bool user_interaction_enabled_{true};
   float exposure_screen_margin_left_{0.f};
   float exposure_screen_margin_right_{0.f};

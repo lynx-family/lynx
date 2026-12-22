@@ -129,7 +129,7 @@ TEST_F(ElementTest, PositionChangeOnlyUsesFragmentObserverInFragmentLayer) {
         EXPECT_EQ(bundle->GetEventHandlers().count("positionchange"),
                   platform_event ? 1u : 0u);
         if (fragment_layer) {
-          EXPECT_EQ(element->fragment_impl()->EventNames().empty(),
+          EXPECT_EQ(element->fragment_impl()->BuiltinEventMask() == 0,
                     platform_event);
         }
         EventHandler tap_handler("bindEvent", "tap", "onTap");

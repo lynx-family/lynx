@@ -23,6 +23,7 @@
 #include "base/include/lynx_actor.h"
 #include "base/include/vector.h"
 #include "core/base/threading/task_runner_manufactor.h"
+#include "core/event/touch_event.h"
 #include "core/renderer/css/parser/css_string_parser.h"
 #include "core/renderer/css/unit_handler.h"
 #include "core/renderer/dom/element_manager.h"
@@ -6336,6 +6337,407 @@ TEST_F(FragmentTest, SplitPointerSequenceKeepsItsFirstTargetUntilTap) {
   EXPECT_TRUE(handler.CanRespondFocus());
 }
 
+class RecordingTouchListener : public event::EventListener {
+ public:
+  RecordingTouchListener() : EventListener(Type::kClosureEventListener) {}
+  void Invoke(fml::RefPtr<event::Event> event) override {
+    ++count;
+    event->HandleEventBaseDetail();
+    detail = event->detail();
+  }
+  bool Matches(EventListener* listener) override { return this == listener; }
+
+  int count = 0;
+  lepus::Value detail;
+};
+
+TEST_F(FragmentTest, LynxEventFiltersConsumedTouchTargetsBeforeEngineDispatch) {
+  struct TargetSnapshot final : LynxEventTargetSnapshot {
+    TargetSnapshot(const PlatformEventTarget& node,
+                   const LynxEventTargetSnapshot* parent)
+        : parent(parent),
+          dataset(node.Dataset()),
+          builtin_event_mask(node.BuiltinEventMask()) {
+      if (const auto* names = node.OtherEventNames()) {
+        other_event_names = *names;
+      }
+    }
+
+    const LynxEventTargetSnapshot* parent;
+    lepus::Value dataset;
+    PlatformEventMask builtin_event_mask;
+    base::Vector<base::String> other_event_names;
+  };
+
+  class ReportingContext final : public TestNativePaintingCtxPlatformRef {
+   public:
+    bool DispatchLynxEvent(const PlatformLynxEvent& event) override {
+      calls.emplace_back(event.name, event.target.Sign(),
+                         event.target.RendererHostSign());
+      snapshot = &static_cast<const TargetSnapshot&>(
+          event.target.GetOrCreateLynxEventTargetSnapshot(
+              [this](const PlatformEventTarget& node,
+                     const LynxEventTargetSnapshot* parent) {
+                ++snapshot_count;
+                return std::make_unique<TargetSnapshot>(node, parent);
+              }));
+      type = event.type;
+      data = event.data;
+      return event.target.Sign() == consumed_sign;
+    }
+
+    int32_t consumed_sign = -1;
+    std::vector<std::tuple<std::string, int32_t, int32_t>> calls;
+    int snapshot_count = 0;
+    const TargetSnapshot* snapshot = nullptr;
+    PlatformLynxEvent::Type type{};
+    lepus::Value data;
+  };
+
+  auto tasm = std::make_unique<TemplateAssembler>(
+      *tasm_mediator, std::move(manager), tasm_mediator.get(),
+      shell::kUnknownInstanceId);
+  auto* element_manager = tasm->page_proxy()->element_manager().get();
+
+  ReportingContext ref;
+  ref.UseCurrentThreadAsTaskRunnerForTest();
+  auto engine_actor = std::make_shared<shell::LynxActor<shell::LynxEngine>>(
+      std::make_unique<shell::LynxEngine>(std::move(tasm), nullptr, nullptr,
+                                          base::LogContext{},
+                                          shell::kUnknownInstanceId),
+      fml::MessageLoop::GetCurrent().GetTaskRunner());
+  ref.SetLynxEngineActorForPlatformContextRef(engine_actor);
+  auto page_element = element_manager->CreateFiberPage("0", 0);
+  auto overlay_element = element_manager->CreateFiberView();
+  auto flattened_element = element_manager->CreateFiberView();
+  auto other_element = element_manager->CreateFiberView();
+  page_element->InsertNode(overlay_element);
+  overlay_element->InsertNode(flattened_element);
+  overlay_element->InsertNode(other_element);
+  element_manager->SetRoot(page_element.get());
+  const int32_t overlay_sign = overlay_element->impl_id();
+  const int32_t flattened_sign = flattened_element->impl_id();
+  const int32_t other_sign = other_element->impl_id();
+  ref.consumed_sign = flattened_sign;
+  auto consumed_listener = std::make_shared<RecordingTouchListener>();
+  auto other_listener = std::make_shared<RecordingTouchListener>();
+  auto touch_end_listener = std::make_shared<RecordingTouchListener>();
+  auto touch_cancel_listener = std::make_shared<RecordingTouchListener>();
+  ASSERT_TRUE(
+      flattened_element->AddEventListener("touchstart", consumed_listener));
+  ASSERT_TRUE(
+      flattened_element->AddEventListener("touchend", touch_end_listener));
+  ASSERT_TRUE(flattened_element->AddEventListener("touchcancel",
+                                                  touch_cancel_listener));
+  ASSERT_TRUE(other_element->AddEventListener("touchstart", other_listener));
+  auto page = fml::MakeRefCounted<TestPlatformRenderer>(
+      kRootId, PlatformRendererType::kPage);
+  ref.renderers_.insert_or_assign(kRootId, page);
+  auto overlay = fml::MakeRefCounted<TestPlatformRenderer>(
+      overlay_sign, PlatformRendererType::kView);
+  DisplayListBuilder builder;
+  builder
+      .Begin(overlay_sign, PlatformRendererType::kView, 0.f, 0.f, 100.f, 100.f)
+      .Begin(flattened_sign, PlatformRendererType::kView, 10.f, 10.f, 20.f,
+             20.f)
+      .End()
+      .Begin(other_sign, PlatformRendererType::kView, 60.f, 60.f, 30.f, 30.f)
+      .End()
+      .End();
+  overlay->UpdateDisplayList(builder.Build());
+  ref.renderers_.insert_or_assign(overlay_sign, overlay);
+
+  auto dataset = lepus::Dictionary::Create();
+  dataset->SetValue("row", 3);
+  PlatformEventPropMap props;
+  props.insert_or_assign(PlatformEventPropName::kDataset,
+                         lepus::Value(std::move(dataset)));
+  constexpr auto touch_start = PlatformEventName::kTouchStart;
+  ref.UpdatePlatformEventBundle(
+      flattened_sign,
+      PlatformEventBundle(props, touch_start,
+                          std::make_shared<const base::Vector<base::String>>(
+                              base::Vector<base::String>{"custom"})));
+  ref.SetPlatformEventRootActive(overlay_sign, true);
+  const auto old_tree = ref.EnsureEventTargetTree(overlay_sign);
+  ASSERT_NE(old_tree, nullptr);
+
+  int down[] = {PlatformInputEvent::kPointerEvent, 0, 0, 1};
+  float point[] = {2.f, 13.f, 14.f};
+  ASSERT_TRUE(ref.DispatchPlatformInputEvent(down, point, overlay_sign));
+  ASSERT_EQ(ref.calls.size(), 1u);
+  EXPECT_EQ(ref.calls[0],
+            std::make_tuple("touchstart", flattened_sign, overlay_sign));
+  EXPECT_EQ(ref.type, PlatformLynxEvent::Type::kTouch);
+  const auto* old_snapshot = ref.snapshot;
+  ASSERT_NE(old_snapshot->parent, nullptr);
+  EXPECT_EQ(static_cast<const TargetSnapshot*>(old_snapshot->parent)->parent,
+            nullptr);
+  EXPECT_EQ(old_snapshot->dataset.GetProperty("row").Number(), 3);
+  EXPECT_EQ(old_snapshot->builtin_event_mask, touch_start);
+  EXPECT_EQ(old_snapshot->other_event_names,
+            (base::Vector<base::String>{"custom"}));
+  EXPECT_FALSE(ref.GetEventTargetHelper()
+                   ->GetEventTarget(flattened_sign)
+                   ->HasBuiltinEvent(PlatformEventName::kClick));
+  EXPECT_FLOAT_EQ(ref.data.GetProperty(5).Number(), 3.f);
+  EXPECT_FLOAT_EQ(ref.data.GetProperty(6).Number(), 4.f);
+
+  auto* touch_state = element_manager->GetTouchEventState();
+  EXPECT_EQ(touch_state->current_touches.GetLength(), 0u);
+  int up[] = {PlatformInputEvent::kPointerEvent, 1, 0, 1};
+  ASSERT_TRUE(ref.DispatchPlatformInputEvent(up, point, overlay_sign));
+  ASSERT_EQ(ref.calls.size(), 2u);
+  EXPECT_EQ(ref.calls[1],
+            std::make_tuple("touchend", flattened_sign, overlay_sign));
+  EXPECT_EQ(ref.snapshot, old_snapshot);
+  EXPECT_EQ(ref.snapshot_count, 2);
+  EXPECT_EQ(touch_state->current_touches.GetLength(), 0u);
+
+  auto new_dataset = lepus::Dictionary::Create();
+  new_dataset->SetValue("row", 4);
+  props.insert_or_assign(PlatformEventPropName::kDataset,
+                         lepus::Value(std::move(new_dataset)));
+  ref.UpdatePlatformEventBundle(
+      flattened_sign,
+      PlatformEventBundle(std::move(props), PlatformEventName::kTouchMove));
+  ref.SetMultiTouchEnabled(true);
+  ASSERT_TRUE(ref.DispatchPlatformInputEvent(down, point, overlay_sign));
+  EXPECT_EQ(ref.type, PlatformLynxEvent::Type::kMultiTouch);
+  EXPECT_EQ(ref.data.GetLength(), 1u);
+  EXPECT_NE(ref.snapshot, old_snapshot);
+  EXPECT_NE(ref.snapshot->parent, old_snapshot->parent);
+  EXPECT_EQ(ref.snapshot->dataset.GetProperty("row").Number(), 4);
+  EXPECT_EQ(ref.snapshot->builtin_event_mask, PlatformEventName::kTouchMove);
+  EXPECT_TRUE(ref.snapshot->other_event_names.empty());
+  EXPECT_EQ(old_snapshot->dataset.GetProperty("row").Number(), 3);
+  ASSERT_TRUE(ref.DispatchPlatformInputEvent(up, point, overlay_sign));
+  EXPECT_EQ(ref.snapshot_count, 4);
+
+  int multi_down[] = {PlatformInputEvent::kPointerEvent, 0, 0, 2};
+  float points[] = {2.f, 13.f, 14.f, 3.f, 70.f, 70.f};
+  const auto multi_call_count = ref.calls.size();
+  ASSERT_TRUE(ref.DispatchPlatformInputEvent(multi_down, points, overlay_sign));
+  EXPECT_EQ(ref.calls.size(), multi_call_count + 2);
+  // The second leaf reuses the overlay snapshot from the first leaf.
+  EXPECT_EQ(ref.snapshot_count, 5);
+  EXPECT_EQ(consumed_listener->count, 0);
+  EXPECT_EQ(other_listener->count, 1);
+  ASSERT_EQ(touch_state->current_touches.GetLength(), 1u);
+  EXPECT_EQ(touch_state->current_touches.GetProperty(0)
+                .GetProperty("identifier")
+                .Number(),
+            3);
+  int cancel[] = {PlatformInputEvent::kPointerEvent, 3, 0, 0};
+  ASSERT_TRUE(ref.DispatchPlatformInputEvent(cancel, nullptr, overlay_sign));
+  EXPECT_EQ(ref.calls.size(), multi_call_count + 4);
+  EXPECT_EQ(touch_cancel_listener->count, 0);
+  EXPECT_EQ(touch_state->current_touches.GetLength(), 0u);
+
+  ref.SetMultiTouchEnabled(false);
+  const auto single_call_count = ref.calls.size();
+  float same_target_points[] = {2.f, 13.f, 14.f, 3.f, 17.f, 18.f};
+  ASSERT_TRUE(ref.DispatchPlatformInputEvent(multi_down, same_target_points,
+                                             overlay_sign));
+  EXPECT_EQ(ref.calls.size(), single_call_count + 1);
+  EXPECT_EQ(ref.type, PlatformLynxEvent::Type::kTouch);
+  EXPECT_EQ(ref.data.GetProperty(0).Number(), 2);
+  EXPECT_EQ(consumed_listener->count, 0);
+  EXPECT_EQ(touch_state->current_touches.GetLength(), 0u);
+  ASSERT_TRUE(
+      ref.DispatchPlatformInputEvent(up, same_target_points + 3, overlay_sign));
+  EXPECT_EQ(ref.calls.size(), single_call_count + 1);
+  EXPECT_EQ(touch_end_listener->count, 0);
+  ASSERT_TRUE(ref.DispatchPlatformInputEvent(cancel, nullptr, overlay_sign));
+  ASSERT_EQ(ref.calls.size(), single_call_count + 2);
+  EXPECT_EQ(ref.calls.back(),
+            std::make_tuple("touchcancel", flattened_sign, overlay_sign));
+  EXPECT_EQ(ref.type, PlatformLynxEvent::Type::kTouch);
+  EXPECT_EQ(ref.data.GetProperty(0).Number(), 2);
+  EXPECT_FLOAT_EQ(ref.data.GetProperty(5).Number(), 3.f);
+  EXPECT_EQ(touch_cancel_listener->count, 0);
+
+  ref.consumed_sign = -1;
+  ASSERT_TRUE(ref.DispatchPlatformInputEvent(multi_down, same_target_points,
+                                             overlay_sign));
+  EXPECT_EQ(consumed_listener->count, 1);
+  EXPECT_EQ(consumed_listener->detail.GetProperty("touches").GetLength(), 1u);
+  EXPECT_EQ(consumed_listener->detail.GetProperty("changedTouches").GetLength(),
+            1u);
+  EXPECT_EQ(touch_state->current_touches.GetLength(), 0u);
+  const auto unconsumed_call_count = ref.calls.size();
+  ASSERT_TRUE(
+      ref.DispatchPlatformInputEvent(up, same_target_points + 3, overlay_sign));
+  EXPECT_EQ(ref.calls.size(), unconsumed_call_count);
+  EXPECT_EQ(touch_end_listener->count, 0);
+  ASSERT_TRUE(
+      ref.DispatchPlatformInputEvent(up, same_target_points, overlay_sign));
+  EXPECT_EQ(touch_end_listener->count, 1);
+  EXPECT_EQ(
+      touch_end_listener->detail.GetProperty("changedTouches").GetLength(), 1u);
+
+  ASSERT_TRUE(ref.DispatchPlatformInputEvent(multi_down, same_target_points,
+                                             overlay_sign));
+  int move[] = {PlatformInputEvent::kPointerEvent, 2, 0, 1};
+  float moved_point[] = {2.f, 15.f, 16.f};
+  ASSERT_TRUE(ref.DispatchPlatformInputEvent(move, moved_point, overlay_sign));
+  int partial_cancel[] = {PlatformInputEvent::kPointerEvent, 3, 0, 1};
+  ASSERT_TRUE(ref.DispatchPlatformInputEvent(
+      partial_cancel, same_target_points + 3, overlay_sign));
+  EXPECT_EQ(ref.calls.back(),
+            std::make_tuple("touchcancel", flattened_sign, overlay_sign));
+  EXPECT_EQ(ref.data.GetProperty(0).Number(), 2);
+  EXPECT_FLOAT_EQ(ref.data.GetProperty(5).Number(), 5.f);
+  ASSERT_EQ(touch_cancel_listener->count, 1);
+  EXPECT_FLOAT_EQ(touch_cancel_listener->detail.GetProperty("changedTouches")
+                      .GetProperty(0)
+                      .GetProperty("x")
+                      .Number(),
+                  5.f);
+
+  const auto call_count = ref.calls.size();
+  ref.SetRawInputEnabled(true);
+  EXPECT_TRUE(ref.DispatchPlatformInputEvent(down, point, overlay_sign));
+  EXPECT_EQ(ref.calls.size(), call_count);
+}
+
+TEST_F(FragmentTest, PlatformMultiTouchDispatchesEachChangedTarget) {
+  class ReportingContext final : public TestNativePaintingCtxPlatformRef {
+   public:
+    bool DispatchLynxEvent(const PlatformLynxEvent& event) override {
+      if (event.name == EVENT_TOUCH_CANCEL) {
+        cancel_points.insert_or_assign(event.target.Sign(), event.data);
+        return consume_cancel || event.target.Sign() == consumed_sign;
+      }
+      return event.target.Sign() == consumed_sign;
+    }
+
+    int32_t consumed_sign = -1;
+    bool consume_cancel = false;
+    std::unordered_map<int32_t, lepus::Value> cancel_points;
+  };
+
+  auto tasm = std::make_unique<TemplateAssembler>(
+      *tasm_mediator, std::move(manager), tasm_mediator.get(),
+      shell::kUnknownInstanceId);
+  auto* element_manager = tasm->page_proxy()->element_manager().get();
+  ReportingContext ref;
+  ref.UseCurrentThreadAsTaskRunnerForTest();
+  auto engine_actor = std::make_shared<shell::LynxActor<shell::LynxEngine>>(
+      std::make_unique<shell::LynxEngine>(std::move(tasm), nullptr, nullptr,
+                                          base::LogContext{},
+                                          shell::kUnknownInstanceId),
+      fml::MessageLoop::GetCurrent().GetTaskRunner());
+  ref.SetLynxEngineActorForPlatformContextRef(engine_actor);
+  ref.SetMultiTouchEnabled(true);
+
+  auto page = element_manager->CreateFiberPage("0", 0);
+  auto first = element_manager->CreateFiberView();
+  auto second = element_manager->CreateFiberView();
+  page->InsertNode(first);
+  page->InsertNode(second);
+  element_manager->SetRoot(page.get());
+  auto first_start = std::make_shared<RecordingTouchListener>();
+  auto first_end = std::make_shared<RecordingTouchListener>();
+  auto first_cancel = std::make_shared<RecordingTouchListener>();
+  auto second_start = std::make_shared<RecordingTouchListener>();
+  auto second_end = std::make_shared<RecordingTouchListener>();
+  auto second_cancel = std::make_shared<RecordingTouchListener>();
+  ASSERT_TRUE(first->AddEventListener(EVENT_TOUCH_START, first_start));
+  ASSERT_TRUE(first->AddEventListener(EVENT_TOUCH_END, first_end));
+  ASSERT_TRUE(first->AddEventListener(EVENT_TOUCH_CANCEL, first_cancel));
+  ASSERT_TRUE(second->AddEventListener(EVENT_TOUCH_START, second_start));
+  ASSERT_TRUE(second->AddEventListener(EVENT_TOUCH_END, second_end));
+  ASSERT_TRUE(second->AddEventListener(EVENT_TOUCH_CANCEL, second_cancel));
+
+  auto root = fml::MakeRefCounted<TestPlatformRenderer>(
+      kRootId, PlatformRendererType::kPage);
+  const int32_t first_sign = first->impl_id();
+  const int32_t second_sign = second->impl_id();
+  auto update_tree = [&](bool include_first) {
+    DisplayListBuilder builder;
+    builder.Begin(kRootId, PlatformRendererType::kPage, 0.f, 0.f, 200.f, 100.f);
+    if (include_first) {
+      builder
+          .Begin(first_sign, PlatformRendererType::kView, 0.f, 0.f, 100.f,
+                 100.f)
+          .End();
+    }
+    builder
+        .Begin(second_sign, PlatformRendererType::kView, 100.f, 0.f, 100.f,
+               100.f)
+        .End()
+        .End();
+    root->UpdateDisplayList(builder.Build());
+    ref.MarkEventTargetRootDirty(kRootId);
+  };
+  ref.renderers_.insert_or_assign(kRootId, root);
+  update_tree(true);
+
+  constexpr int kDown = 0;
+  constexpr int kUp = 1;
+  constexpr int kMove = 2;
+  constexpr int kCancel = 3;
+  auto send = [&](int action, int count, float* points) {
+    int data[] = {PlatformInputEvent::kPointerEvent, action, 0, count};
+    return ref.DispatchPlatformInputEvent(data, points, kRootId);
+  };
+  auto* touch_state = element_manager->GetTouchEventState();
+  float down_points[] = {2.f, 10.f, 10.f, 3.f, 110.f, 10.f};
+
+  ref.consumed_sign = first_sign;
+  ASSERT_TRUE(send(kDown, 1, down_points));
+  ASSERT_TRUE(send(kDown, 1, down_points + 3));
+  EXPECT_EQ(first_start->count, 0);
+  EXPECT_EQ(second_start->count, 1);
+  ASSERT_TRUE(send(kUp, 1, down_points + 3));
+  EXPECT_EQ(first_end->count, 0);
+  EXPECT_EQ(second_end->count, 1);
+  ASSERT_TRUE(send(kCancel, 0, nullptr));
+
+  ref.consumed_sign = -1;
+  ASSERT_TRUE(send(kDown, 2, down_points));
+  EXPECT_EQ(first_start->count, 1);
+  EXPECT_EQ(second_start->count, 2);
+  ASSERT_EQ(touch_state->current_touches.GetLength(), 2u);
+  float move_points[] = {2.f, 20.f, 20.f, 3.f, 120.f, 20.f};
+  ASSERT_TRUE(send(kMove, 2, move_points));
+  float cancel_point[] = {3.f, 130.f, 30.f};
+  ref.cancel_points.clear();
+  ASSERT_TRUE(send(kCancel, 1, cancel_point));
+  ASSERT_EQ(first_cancel->count, 1);
+  ASSERT_EQ(second_cancel->count, 1);
+  EXPECT_EQ(first_cancel->detail.GetProperty("changedTouches").GetLength(), 2u);
+  EXPECT_EQ(second_cancel->detail.GetProperty("changedTouches").GetLength(),
+            2u);
+  ASSERT_EQ(ref.cancel_points.count(first_sign), 1u);
+  ASSERT_EQ(ref.cancel_points.count(second_sign), 1u);
+  EXPECT_FLOAT_EQ(
+      ref.cancel_points.at(first_sign).GetProperty(0).GetProperty(5).Number(),
+      20.f);
+  EXPECT_FLOAT_EQ(
+      ref.cancel_points.at(second_sign).GetProperty(0).GetProperty(5).Number(),
+      30.f);
+  EXPECT_EQ(touch_state->current_touches.GetLength(), 0u);
+
+  ASSERT_TRUE(send(kDown, 2, down_points));
+  ref.consume_cancel = true;
+  ASSERT_TRUE(send(kCancel, 0, nullptr));
+  EXPECT_EQ(first_cancel->count, 1);
+  EXPECT_EQ(second_cancel->count, 1);
+  EXPECT_EQ(touch_state->current_touches.GetLength(), 0u);
+
+  ref.consume_cancel = false;
+  ASSERT_TRUE(send(kDown, 2, down_points));
+  update_tree(false);
+  ASSERT_TRUE(send(kUp, 1, down_points + 3));
+  EXPECT_EQ(ref.GetEventTargetHelper()->GetEventTarget(first_sign), nullptr);
+  EXPECT_EQ(first_end->count, 0);
+  EXPECT_EQ(second_end->count, 2);
+  ASSERT_TRUE(send(kCancel, 0, nullptr));
+  EXPECT_EQ(touch_state->current_touches.GetLength(), 0u);
+}
+
 TEST_F(FragmentTest, PlatformPointerSequenceUpdatesEngineActiveResponseChain) {
   auto tasm = std::make_unique<TemplateAssembler>(
       *tasm_mediator, std::move(manager), tasm_mediator.get(),
@@ -6453,7 +6855,7 @@ TEST_F(FragmentTest, PlatformEventHandlerUsesRebuiltTargetsForPointerState) {
   auto target = helper->GetEventTarget(2);
   ASSERT_NE(root, nullptr);
   ASSERT_NE(target, nullptr);
-  target->SetEventSet({PlatformEventName::kClick});
+  target->SetEventNames(PlatformEventName::kClick);
   auto old_root = root->WeakFromThis();
   auto old_target = target->WeakFromThis();
 
@@ -6512,8 +6914,8 @@ TEST_P(PositionChangePointerTest, RefreshesOnTouchEndWithoutNativeTap) {
   root->UpdateDisplayList(builder.Build());
   ref.renderers_.insert_or_assign(kRootId, root);
   ref.UpdatePlatformEventBundle(
-      1, PlatformEventBundle({}, {PlatformEventName::kPositionChange,
-                                  PlatformEventName::kTouchEnd}));
+      1, PlatformEventBundle({}, PlatformEventName::kPositionChange |
+                                     PlatformEventName::kTouchEnd));
   auto& observer = ref.position_change_observer_;
   observer.DispatchPositionChange();
   using Rect = std::array<float, 4>;
@@ -6561,7 +6963,7 @@ TEST_F(FragmentTest, AppliedListScrollStateRefreshesPositionChange) {
   ref->UpdateDisplayList(1, child.Build());
   ref->UpdateDisplayList(kRootId, page.Build());
   ref->UpdatePlatformEventBundle(
-      100, PlatformEventBundle({}, {PlatformEventName::kPositionChange}));
+      100, PlatformEventBundle({}, PlatformEventName::kPositionChange));
   loop.RunExpiredTasksNow();
   using Rect = std::array<float, 4>;
   ASSERT_EQ(observer.targets_[100], (Rect{110.f, 260.f, 20.f, 30.f}));
@@ -6602,7 +7004,7 @@ TEST_F(FragmentTest, PositionChangeTracksListenerWindowRect) {
   platform_ref.renderers_.insert_or_assign(kRootId, root_renderer);
   // The event bundle registers the listener.
   platform_ref.UpdatePlatformEventBundle(
-      1, PlatformEventBundle({}, {PlatformEventName::kPositionChange}));
+      1, PlatformEventBundle({}, PlatformEventName::kPositionChange));
   platform_ref.root_view_location = {100.f, 200.f};
   ASSERT_NE(platform_ref.EnsureEventTargetTree(kRootId), nullptr);
   auto& observer = platform_ref.position_change_observer_;
@@ -6666,7 +7068,7 @@ TEST_F(FragmentTest, PositionChangeUsesPhysicalPixelsAcrossLayoutUnits) {
         config.PhysicalPixelsPerLayoutUnit());
     platform_ref.root_view_location = {100.f * unit, 200.f * unit};
     platform_ref.UpdatePlatformEventBundle(
-        1, PlatformEventBundle({}, {PlatformEventName::kPositionChange}));
+        1, PlatformEventBundle({}, PlatformEventName::kPositionChange));
     platform_ref.position_change_observer_.DispatchPositionChange();
     using Rect = std::array<float, 4>;
     EXPECT_EQ(platform_ref.position_change_observer_.targets_[1],
@@ -6717,7 +7119,7 @@ TEST_F(FragmentTest, PositionChangeTracksIndependentRootOffset) {
   platform_ref.renderers_.insert_or_assign(kIndependentRootId,
                                            independent_renderer);
   platform_ref.UpdatePlatformEventBundle(
-      21, PlatformEventBundle({}, {PlatformEventName::kPositionChange}));
+      21, PlatformEventBundle({}, PlatformEventName::kPositionChange));
   auto& observer = platform_ref.position_change_observer_;
   observer.DispatchPositionChange();
   ASSERT_FALSE(observer.check_pending_);
@@ -6766,10 +7168,11 @@ TEST_F(FragmentTest, PlatformEventHandlerSkipsDeletedPointerTargets) {
   root_renderer->UpdateDisplayList(builder.Build());
 
   TestNativePaintingCtxPlatformRef platform_ref;
+  platform_ref.SetMultiTouchEnabled(true);
   platform_ref.renderers_.insert_or_assign(kRootId, root_renderer);
   ASSERT_NE(platform_ref.EnsureEventTargetTree(kRootId), nullptr);
-  platform_ref.GetEventTargetHelper()->GetEventTarget(1)->SetEventSet(
-      {PlatformEventName::kClick});
+  platform_ref.GetEventTargetHelper()->GetEventTarget(1)->SetEventNames(
+      PlatformEventName::kClick);
   int down_data[] = {0, 0, 0, 2};
   float points[] = {0.f, 10.f, 10.f, 1.f, 110.f, 10.f};
   ASSERT_TRUE(
@@ -6833,7 +7236,7 @@ TEST_F(FragmentTest,
   platform_ref.renderers_.insert_or_assign(kRootId, root_renderer);
   auto* helper = platform_ref.GetEventTargetHelper();
   ASSERT_NE(platform_ref.EnsureEventTargetTree(kRootId), nullptr);
-  helper->GetEventTarget(2)->SetEventSet({PlatformEventName::kClick});
+  helper->GetEventTarget(2)->SetEventNames(PlatformEventName::kClick);
   int down_data[] = {0, 0, 0, 1};
   float point[] = {0.f, 10.f, 10.f};
   ASSERT_TRUE(
@@ -7119,17 +7522,20 @@ TEST_F(FragmentTest, ValidExposureEventPropsBypassEqualCheck) {
   fragment.ClearEventProps();
   EXPECT_FALSE(fragment.event_bundle_dirty_);
 
-  fragment.AddEventName(PlatformEventName::kUnknown);
+  EXPECT_EQ(fragment.AddEventName("custom"), PlatformEventName::kUnknown);
+  EXPECT_TRUE(fragment.event_bundle_dirty_);
+  fragment.event_bundle_dirty_ = false;
+  fragment.AddEventName("custom");
   EXPECT_FALSE(fragment.event_bundle_dirty_);
 
-  fragment.AddEventName(PlatformEventName::kUIAppear);
+  fragment.AddEventName("uiappear");
   EXPECT_TRUE(fragment.event_bundle_dirty_);
 
   fragment.event_bundle_dirty_ = false;
-  fragment.AddEventName(PlatformEventName::kUIAppear);
+  fragment.AddEventName("uiappear");
   EXPECT_FALSE(fragment.event_bundle_dirty_);
 
-  fragment.AddEventName(PlatformEventName::kUIDisappear);
+  fragment.AddEventName("uidisappear");
   EXPECT_TRUE(fragment.event_bundle_dirty_);
 
   fragment.event_bundle_dirty_ = false;

@@ -235,6 +235,10 @@ void NativePaintingCtxPlatformRef::SetRawInputEnabled(bool enabled) {
   event_handler_->SetRawInputEnabled(enabled);
 }
 
+void NativePaintingCtxPlatformRef::SetMultiTouchEnabled(bool enabled) {
+  event_handler_->SetMultiTouchEnabled(enabled);
+}
+
 void NativePaintingCtxPlatformRef::SetEventScreenWidth(float screen_width) {
   event_target_helper_->SetScreenWidthForRpx(screen_width);
 }
@@ -255,6 +259,7 @@ void NativePaintingCtxPlatformRef::UpdateEventInfo(bool has_touch_pseudo) {
 bool NativePaintingCtxPlatformRef::DispatchPlatformInputEvent(
     int int_event_data[], float float_event_data[],
     int32_t event_target_root_id, int64_t time_stamp) {
+  const auto keep_alive = weak_from_this().lock();
   auto event_target_tree = EnsureEventTargetTree(event_target_root_id);
   if (event_target_tree == nullptr) {
     return false;
@@ -336,6 +341,7 @@ void NativePaintingCtxPlatformRef::RequestInputFocus(
 }
 
 void NativePaintingCtxPlatformRef::DispatchPlatformLongPress() {
+  const auto keep_alive = weak_from_this().lock();
   event_handler_->OnLongPress();
 }
 
@@ -344,6 +350,7 @@ void NativePaintingCtxPlatformRef::DispatchPlatformTap() {
 }
 
 void NativePaintingCtxPlatformRef::DispatchPlatformTap(bool allow_tap) {
+  const auto keep_alive = weak_from_this().lock();
   event_handler_->OnTap(allow_tap);
 }
 
@@ -372,6 +379,16 @@ void NativePaintingCtxPlatformRef::SendEvent(int32_t target_id,
   }
   engine_actor_->Act([target_id, event = std::move(event)](auto &engine) {
     engine->SendEvent(target_id, event);
+  });
+}
+
+void NativePaintingCtxPlatformRef::SendTouchEventBatch(const std::string &name,
+                                                       lepus::Value touches) {
+  if (engine_actor_ == nullptr) {
+    return;
+  }
+  engine_actor_->Act([name, touches = std::move(touches)](auto &engine) {
+    engine->SendTouchEventBatch(name, touches);
   });
 }
 
@@ -422,10 +439,9 @@ std::vector<float> NativePaintingCtxPlatformRef::GetRectToLynxView(int32_t id) {
 void NativePaintingCtxPlatformRef::UpdatePlatformEventBundle(
     int32_t id, PlatformEventBundle bundle) {
   MergeHitSlopEventProp(&bundle, GetPlatformEventBundle(id));
-  const auto &names = bundle.EventNames();
   position_change_observer_.UpdateTarget(
-      id, std::find(names.begin(), names.end(),
-                    PlatformEventName::kPositionChange) != names.end());
+      id,
+      (bundle.BuiltinEventMask() & PlatformEventName::kPositionChange) != 0);
   if (bundle.Empty()) {
     platform_event_bundles_.erase(id);
   } else {
@@ -761,6 +777,7 @@ void NativePaintingCtxPlatformRef::SetPlatformEventRootActive(int32_t root_id,
     return;
   }
 
+  const auto keep_alive = weak_from_this().lock();
   NotifyInputRootStateChanged(root_id, false, false);
   event_target_exposure_->RemoveExposureTargetsInEventRoot(root_id);
   if (IsRawInputEnabled() && event_handler_->EventRootSign() == root_id) {

@@ -7,11 +7,13 @@
 
 #include <cstdint>
 #include <limits>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <utility>
 
 #include "base/include/value/base_value.h"
+#include "base/include/vector.h"
 
 namespace lynx {
 namespace tasm {
@@ -93,19 +95,24 @@ inline float EventPropValueToFloat(const lepus::Value& value) {
   return 0.0f;
 }
 
-enum class PlatformEventName : int32_t {
-  kUnknown = -1,
-  kTouchStart = 0,
-  kTouchMove = 1,
-  kTouchEnd = 2,
-  kTouchCancel = 3,
-  kTap = 4,
-  kClick = 5,
-  kLongPress = 6,
-  kUIAppear = 7,
-  kUIDisappear = 8,
-  kPositionChange = 9,
+// The bit positions match LynxEventTarget.BUILT_IN_EVENTS on Android.
+enum PlatformEventName : uint32_t {
+  kUnknown = 0,
+  kTouchStart = 1u << 0,
+  kTouchMove = 1u << 1,
+  kTouchEnd = 1u << 2,
+  kTouchCancel = 1u << 3,
+  kTap = 1u << 4,
+  kClick = 1u << 5,
+  kLongPress = 1u << 6,
+  kUIAppear = 1u << 7,
+  kUIDisappear = 1u << 8,
+  kPositionChange = 1u << 9,
 };
+
+using PlatformEventMask = uint32_t;
+using PlatformOtherEventNames =
+    std::shared_ptr<const base::Vector<base::String>>;
 
 inline PlatformEventName PlatformEventNameFromString(std::string_view name) {
   if (name == "touchstart") {
@@ -270,15 +277,21 @@ class PlatformEventBundle {
  public:
   PlatformEventBundle() = default;
   PlatformEventBundle(PlatformEventPropMap event_props,
-                      base::Vector<PlatformEventName> event_names)
+                      PlatformEventMask builtin_event_mask,
+                      PlatformOtherEventNames other_event_names = {})
       : event_props_(std::move(event_props)),
-        event_names_(std::move(event_names)) {}
+        builtin_event_mask_(builtin_event_mask),
+        other_event_names_(std::move(other_event_names)) {}
 
-  bool Empty() const { return event_props_.empty() && event_names_.empty(); }
+  bool Empty() const {
+    return event_props_.empty() && builtin_event_mask_ == 0 &&
+           !other_event_names_;
+  }
 
   const PlatformEventPropMap& EventProps() const { return event_props_; }
-  const base::Vector<PlatformEventName>& EventNames() const {
-    return event_names_;
+  PlatformEventMask BuiltinEventMask() const { return builtin_event_mask_; }
+  const PlatformOtherEventNames& OtherEventNames() const {
+    return other_event_names_;
   }
 
   void SetEventProps(PlatformEventPropMap event_props) {
@@ -287,13 +300,11 @@ class PlatformEventBundle {
   void SetEventProp(PlatformEventPropName name, lepus::Value value) {
     event_props_.insert_or_assign(name, std::move(value));
   }
-  void SetEventNames(base::Vector<PlatformEventName> event_names) {
-    event_names_ = std::move(event_names);
-  }
 
  private:
   PlatformEventPropMap event_props_;
-  base::Vector<PlatformEventName> event_names_;
+  PlatformEventMask builtin_event_mask_{0};
+  PlatformOtherEventNames other_event_names_;
 };
 
 }  // namespace tasm

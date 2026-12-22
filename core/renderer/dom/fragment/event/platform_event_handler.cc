@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <utility>
 
 #include "base/include/float_comparison.h"
@@ -36,6 +37,14 @@ void PlatformEventHandler::PlatformEventTargetDetail::GetDownPoint(
 void PlatformEventHandler::PlatformEventTargetDetail::GetPrePoint(
     float pre_point[2]) {
   memcpy(pre_point, pre_point_, sizeof(float) * 2);
+}
+
+void PlatformEventHandler::PlatformEventTargetDetail::GetLastPoint(
+    float point[2]) const {
+  const float* last_point = pre_point_[0] == std::numeric_limits<float>::max()
+                                ? down_point_
+                                : pre_point_;
+  memcpy(point, last_point, sizeof(float) * 2);
 }
 
 void PlatformEventHandler::PlatformEventTargetDetail::SetPrePoint(
@@ -210,8 +219,12 @@ void PlatformEventHandler::DispatchGestureEvent(const std::string& name,
   auto gesture_event = fml::MakeRefCounted<event::TouchEvent>(
       name, target_point[0], target_point[1], page_point[0], page_point[1],
       client_point[0], client_point[1]);
-  platform_ref_->GetEventEmitter()->SendEvent(first_target->Sign(),
-                                              gesture_event);
+  auto* emitter = platform_ref_->GetEventEmitter();
+  if (raw_input_enabled_) {
+    emitter->SendEvent(first_target->Sign(), std::move(gesture_event));
+  } else {
+    emitter->SendGestureEvent(first_target, std::move(gesture_event));
+  }
 }
 
 lepus::Value PlatformEventHandler::CreatePointerHitPaths() const {
@@ -235,20 +248,28 @@ lepus::Value PlatformEventHandler::CreatePointerHitPaths() const {
 }
 
 void PlatformEventHandler::DispatchPointerEvent(
-    const std::string& name, const lepus::Value& target_pointer_map,
-    const PlatformPointerEvent& source_event) {
-  const int32_t recipient = raw_input_enabled_ ? kRootId : first_target_sign_;
-  if (!raw_input_enabled_ && !GetEventTarget(recipient)) {
+    const std::string& name, const PlatformPointerEvent& source_event) {
+  const bool raw_input = raw_input_enabled_;
+  const bool enable_multi_touch = enable_multi_touch_;
+  const int32_t recipient = raw_input ? kRootId : first_target_sign_;
+  if (!raw_input && !enable_multi_touch && !GetEventTarget(recipient)) {
     return;
   }
-  auto event =
-      raw_input_enabled_
-          ? CreateRawTouchEvent(name, target_pointer_map, source_event)
-          : fml::MakeRefCounted<event::TouchEvent>(name, target_pointer_map);
+  auto target_pointer_map = lepus::Value(lepus::Dictionary::Create());
+  AddTargetPointerMap(target_pointer_map, source_event);
+  auto raw_event =
+      raw_input ? CreateRawTouchEvent(name, target_pointer_map, source_event)
+                : nullptr;
   if (name == EVENT_TOUCH_END) {
     platform_ref_->DispatchPositionChangeEvents();
   }
-  platform_ref_->GetEventEmitter()->SendEvent(recipient, std::move(event));
+  auto* emitter = platform_ref_->GetEventEmitter();
+  if (raw_input) {
+    emitter->SendEvent(recipient, std::move(raw_event));
+  } else {
+    emitter->SendTouchEvent(recipient, name, std::move(target_pointer_map),
+                            enable_multi_touch);
+  }
 }
 
 fml::RefPtr<event::TouchEvent> PlatformEventHandler::CreateRawTouchEvent(
@@ -391,20 +412,11 @@ void PlatformEventHandler::InitClickEnv() {
       click_target_chain_.pop_front();
       continue;
     }
-    bool has_click_event = false;
-    for (const auto& event : last_target->EventSet()) {
-      if (event == PlatformEventName::kClick) {
-        // the click_target_chain is constructed using the first node in the
-        // event response chain that registers the click event.
-        has_click_event = true;
-        break;
-      }
-    }
-    if (has_click_event) {
+    // Start the chain at the first node with a click listener.
+    if (last_target->HasBuiltinEvent(PlatformEventName::kClick)) {
       break;
-    } else {
-      click_target_chain_.pop_front();
     }
+    click_target_chain_.pop_front();
   }
 
   for (auto sign : click_target_chain_) {
@@ -555,9 +567,7 @@ void PlatformEventHandler::HandlePointerDown(PlatformPointerEvent& event) {
     ResetPointerEnv(event);
     return;
   }
-  auto target_pointer_map = lepus::Value(lepus::Dictionary::Create());
-  AddTargetPointerMap(target_pointer_map, event);
-  DispatchPointerEvent("touchstart", target_pointer_map, event);
+  DispatchPointerEvent(EVENT_TOUCH_START, event);
   OnPointerDown();
 }
 
@@ -566,23 +576,17 @@ void PlatformEventHandler::HandlePointerMove(PlatformPointerEvent& event) {
   if (!has_pointer_moved_) {
     return;
   }
-  auto target_pointer_map = lepus::Value(lepus::Dictionary::Create());
-  AddTargetPointerMap(target_pointer_map, event);
-  DispatchPointerEvent("touchmove", target_pointer_map, event);
+  DispatchPointerEvent(EVENT_TOUCH_MOVE, event);
 }
 
 void PlatformEventHandler::HandlePointerUp(PlatformPointerEvent& event) {
-  auto target_pointer_map = lepus::Value(lepus::Dictionary::Create());
-  AddTargetPointerMap(target_pointer_map, event);
-  DispatchPointerEvent("touchend", target_pointer_map, event);
+  DispatchPointerEvent(EVENT_TOUCH_END, event);
   OnPointerUp(event);
   ResetPointerEnv(event);
 }
 
 void PlatformEventHandler::HandlePointerCancel(PlatformPointerEvent& event) {
-  auto target_pointer_map = lepus::Value(lepus::Dictionary::Create());
-  AddTargetPointerMap(target_pointer_map, event);
-  DispatchPointerEvent("touchcancel", target_pointer_map, event);
+  DispatchPointerEvent(EVENT_TOUCH_CANCEL, event);
   OnPointerCancel(event);
   ResetPointerEnv(event);
 }
@@ -734,55 +738,77 @@ void PlatformEventHandler::GetTargetPoint(
       target_point, root_target, target, page_point);
 }
 
-void PlatformEventHandler::AddTargetPointerMap(lepus::Value& target_pointer_map,
-                                               PlatformPointerEvent& event) {
+void PlatformEventHandler::AddTargetPointerMap(
+    lepus::Value& target_pointer_map, const PlatformPointerEvent& event) {
   auto target_tree = GetTargetTree();
   if (!target_tree) {
     return;
   }
   auto dict = target_pointer_map.Table();
-  int num = event.PointerCount();
-  for (int i = 0; i < num; ++i) {
-    int pointer_id = event.PointerID()[i];
+  auto add_pointer = [&](int pointer_id,
+                         const PlatformEventTargetDetail& pointer_target,
+                         float root_point[2]) {
+    if (!raw_input_enabled_ && !enable_multi_touch_ &&
+        pointer_id != active_first_pointer_id_) {
+      return;
+    }
+    // Raw samples belong to the Page's capture, even when a selected carrier
+    // was rebuilt or this pointer hit no registered target. Compose retains
+    // the logical paths; only ordinary events need the original leaf here.
+    auto target = raw_input_enabled_
+                      ? target_tree
+                      : GetEventTarget(pointer_target.TargetSign());
+    if (!target) {
+      return;
+    }
+
+    float target_point[2] = {root_point[0], root_point[1]};
+    GetTargetPoint(target, target_point, root_point);
+    float page_point[2] = {root_point[0], root_point[1]};
+    auto* helper = platform_ref_->GetEventTargetHelper();
+    helper->ConvertPointFromTargetToPageRootTarget(page_point, target_tree,
+                                                   page_point);
+    float client_point[2] = {root_point[0], root_point[1]};
+    helper->ConvertPointFromTargetToScreen(client_point, target_tree,
+                                           client_point);
+
+    auto pointer = lepus::CArray::Create();
+    pointer->emplace_back(pointer_id);
+    pointer->emplace_back(client_point[0]);
+    pointer->emplace_back(client_point[1]);
+    pointer->emplace_back(page_point[0]);
+    pointer->emplace_back(page_point[1]);
+    pointer->emplace_back(target_point[0]);
+    pointer->emplace_back(target_point[1]);
+
+    std::string target_sign = std::to_string(target->Sign());
+    if (auto it = dict->find(target_sign); it != dict->end()) {
+      it->second.Array()->emplace_back(std::move(pointer));
+    } else {
+      auto array = lepus::CArray::Create();
+      array->emplace_back(std::move(pointer));
+      dict->SetValue(target_sign, std::move(array));
+    }
+  };
+
+  const auto& pointer_ids = event.PointerID();
+  for (int i = 0; i < event.PointerCount(); ++i) {
+    const int pointer_id = pointer_ids[i];
     if (auto pointer_target = target_pointer_map_.find(pointer_id);
         pointer_target != target_pointer_map_.end()) {
-      // Raw samples belong to the Page's capture, even when a selected carrier
-      // was rebuilt or this pointer hit no registered target. Compose retains
-      // the logical paths; only ordinary events need the original leaf here.
-      auto target = raw_input_enabled_
-                        ? target_tree
-                        : GetEventTarget(pointer_target->second.TargetSign());
-      if (!target) {
-        continue;
-      }
-
-      std::string target_sign = std::to_string(target->Sign());
       float root_point[2] = {event.PointerX()[i], event.PointerY()[i]};
-      float target_point[2] = {root_point[0], root_point[1]};
-      GetTargetPoint(target, target_point, root_point);
-      float page_point[2] = {root_point[0], root_point[1]};
-      platform_ref_->GetEventTargetHelper()
-          ->ConvertPointFromTargetToPageRootTarget(page_point, target_tree,
-                                                   page_point);
-      float client_point[2] = {root_point[0], root_point[1]};
-      platform_ref_->GetEventTargetHelper()->ConvertPointFromTargetToScreen(
-          client_point, target_tree, client_point);
+      add_pointer(pointer_id, pointer_target->second, root_point);
+    }
+  }
 
-      auto pointer = lepus::CArray::Create();
-      pointer->emplace_back(pointer_id);
-      pointer->emplace_back(client_point[0]);
-      pointer->emplace_back(client_point[1]);
-      pointer->emplace_back(page_point[0]);
-      pointer->emplace_back(page_point[1]);
-      pointer->emplace_back(target_point[0]);
-      pointer->emplace_back(target_point[1]);
-
-      if (auto it = dict->find(target_sign); it != dict->end()) {
-        it->second.Array()->emplace_back(std::move(pointer));
-      } else {
-        auto array = lepus::CArray::Create();
-        array->emplace_back(std::move(pointer));
-        dict->SetValue(target_sign, std::move(array));
+  if (!raw_input_enabled_ && event.ActionType() == 3) {
+    // CANCEL ends every active contact, even if the platform omits its sample.
+    for (const auto& [pointer_id, pointer_target] : target_pointer_map_) {
+      if (std::find(pointer_ids.begin(), pointer_ids.end(), pointer_id) ==
+          pointer_ids.end()) {
+        float root_point[2];
+        pointer_target.GetLastPoint(root_point);
+        add_pointer(pointer_id, pointer_target, root_point);
       }
     }
   }
