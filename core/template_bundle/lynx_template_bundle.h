@@ -8,6 +8,7 @@
 #include <service_api/services/security/security_service.h>
 
 #include <algorithm>
+#include <atomic>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -98,17 +99,21 @@ class LynxTemplateBundle final {
   // If is_card is set, the decoder will verify the bundle's app type matches
   // the expectation (card vs dynamic component). Pass std::nullopt to skip
   // this check (the default behavior for most platform callers).
+  // External stylesheets are decoded on demand unless explicitly requested.
+  // skip_css_decode takes precedence over predecode_external_style_sheets.
   // Returns an empty string on success, or an error message on failure.
   std::string FromBinaryGreedy(std::vector<uint8_t> binary,
                                const std::string& template_url,
                                bool skip_css_decode = false,
-                               std::optional<bool> is_card = std::nullopt);
+                               std::optional<bool> is_card = std::nullopt,
+                               bool predecode_external_style_sheets = false);
 
   std::string FromBinaryGreedy(
       std::shared_ptr<const std::vector<uint8_t>> binary,
       const std::string& template_url, bool skip_css_decode = false,
       std::optional<bool> is_card = std::nullopt,
-      const TemplateVerification& verification = {});
+      const TemplateVerification& verification = {},
+      bool predecode_external_style_sheets = false);
 
   // Builds a bundle from a Lynx Markup Language document beginning with
   // <!doctype lynx> and containing a <lynx> root. Source blocks use <style>,
@@ -241,6 +246,10 @@ class LynxTemplateBundle final {
   void AddCustomSection(const std::string& key, const lepus::Value& value);
 
   lepus::Value GetCustomSection(const std::string& key);
+
+  std::unique_ptr<SharedCSSFragment> LoadRuntimeStyleSheet(
+      const std::string& key, const lepus::Value& source,
+      bool inline_variables) const;
 
   void GreedyConstructElements();
 
@@ -382,6 +391,18 @@ class LynxTemplateBundle final {
   ElementBundle element_bundle_;
 
   lepus::Value custom_sections_{};
+
+  struct RuntimeStyleSheet {
+    lepus::Value source;
+    std::unique_ptr<SharedCSSFragment> fragment;
+    // Bundle copies share one opportunity to consume this fragment.
+    std::atomic_bool available{false};
+  };
+  using RuntimeStyleSheets = std::unordered_map<std::string, RuntimeStyleSheet>;
+  std::shared_ptr<RuntimeStyleSheets> runtime_style_sheets_;
+  void PredecodeRuntimeStyleSheets();
+  std::unique_ptr<SharedCSSFragment> DecodeRuntimeStyleSheet(
+      const lepus::Value& source, bool inline_variables) const;
 
   // timing
   uint64_t decode_start_timestamp_{0};

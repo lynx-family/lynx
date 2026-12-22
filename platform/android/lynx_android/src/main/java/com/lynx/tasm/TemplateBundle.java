@@ -142,6 +142,8 @@ public final class TemplateBundle implements ILynxSecurityTarget {
           }
           boolean debuggable = option != null && option.getDebuggable();
           boolean skipCSS = option != null && option.getSkipCSS();
+          boolean predecodeExternalStyleSheets =
+              option != null && option.getPredecodeExternalStyleSheets();
           if (LynxEnv.inst().isLynxDebugEnabled()) {
             devToolPool = new LynxDevToolPool(url, debuggable);
           }
@@ -151,9 +153,11 @@ public final class TemplateBundle implements ILynxSecurityTarget {
           long ptr = 0;
           long devToolPoolPtr = devToolPool != null ? devToolPool.getNativePtr() : 0;
           if (buffer != null) {
-            ptr = nativeParseTemplateFromByteBuffer(buffer, url, options, skipCSS, devToolPoolPtr);
+            ptr = nativeParseTemplateFromByteBuffer(
+                buffer, url, options, skipCSS, predecodeExternalStyleSheets, devToolPoolPtr);
           } else {
-            ptr = nativeParseTemplateFromByteArray(template, url, options, skipCSS, devToolPoolPtr);
+            ptr = nativeParseTemplateFromByteArray(
+                template, url, options, skipCSS, predecodeExternalStyleSheets, devToolPoolPtr);
           }
           result.initialize(ptr, length, url, (String) options[0], (ReadableMap) options[1]);
           if (result.isValid()) {
@@ -484,10 +488,10 @@ public final class TemplateBundle implements ILynxSecurityTarget {
   private static native boolean nativePreload(
       long bundle, String url, byte[] bytecode, PlatformCallBack callback);
 
-  private static native long nativeParseTemplateFromByteArray(
-      byte[] temp, String url, Object[] options, boolean skipCSS, long devToolPoolPtr);
-  private static native long nativeParseTemplateFromByteBuffer(
-      ByteBuffer bytes, String url, Object[] options, boolean skipCSS, long devToolPoolPtr);
+  private static native long nativeParseTemplateFromByteArray(byte[] temp, String url,
+      Object[] options, boolean skipCSS, boolean predecodeExternalStyleSheets, long devToolPoolPtr);
+  private static native long nativeParseTemplateFromByteBuffer(ByteBuffer bytes, String url,
+      Object[] options, boolean skipCSS, boolean predecodeExternalStyleSheets, long devToolPoolPtr);
   private static native void nativeReleaseBundle(long ptr);
   private static native Object nativeGetExtraInfo(long ptr);
   private static native boolean nativeGetContainsElementTree(long ptr);

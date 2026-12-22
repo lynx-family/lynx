@@ -94,7 +94,6 @@
 #include "core/runtime/lepus/bindings/modules/lynx_lepus_module.h"
 #include "core/runtime/lepus/bindings/renderer.h"
 #include "core/runtime/lepus/bindings/resource/response_handler_in_lepus.h"
-#include "core/runtime/lepus/bindings/style/runtime_css_reader.h"
 #include "core/runtime/lepus/bindings/style/shared_css_fragment_wrapper.h"
 #include "core/runtime/lepus/builtin.h"
 #include "core/runtime/lepus/tasks/lepus_callback_manager.h"
@@ -892,8 +891,6 @@ RENDERER_FUNCTION_CC(LoadStyleSheet) {
     RETURN_UNDEFINED();
   }
 
-  auto page_config = bundle->GetPageConfig();
-
   auto source_code = tasm->GetCustomSectionByKey(key, bundle_name);
   if (!source_code.IsByteArray()) {
     LOGI(
@@ -901,33 +898,9 @@ RENDERER_FUNCTION_CC(LoadStyleSheet) {
     RETURN_UNDEFINED();
   }
 
-  // These fields are derived from page config at compile/decode time and are
-  // not serialized into the template header. See
-  // LynxBinaryConfigDecoder::UpdateCSSConfigs().
-  // TODO: Unify this with UpdateCSSConfigs() to avoid config drift between
-  // normal template decoding and runtime stylesheet loading.
-  if (page_config) {
-    bundle_options.enable_parse_int_flex_ =
-        page_config->GetEnableParseIntFlex();
-    bundle_options.enable_flex_basis_zero_percent_ =
-        page_config->GetEnableFlexBasisZeroPercent();
-    bundle_options.enable_grid_placement_shorthands_ =
-        page_config->GetEnableGridPlacementShorthands();
-    bundle_options.enable_css_rule_ = page_config->GetEnableCSSRule();
-  }
-
-  auto byte_array = source_code.ByteArray();
-
-  std::vector<uint8_t> data(byte_array->GetPtr(),
-                            byte_array->GetPtr() + byte_array->GetLength());
-  auto input_stream =
-      std::make_unique<lepus::ByteArrayInputStream>(std::move(data));
-  RuntimeCSSReader reader(std::move(input_stream), bundle_options,
-                          tasm->GetPageConfig()->GetEnableCSSInlineVariables());
-
-  auto fragment = std::make_unique<SharedCSSFragment>();
-
-  if (reader.DecodeCSSFragment(fragment.get(), byte_array->GetLength())) {
+  auto fragment = bundle->LoadRuntimeStyleSheet(
+      key, source_code, tasm->GetPageConfig()->GetEnableCSSInlineVariables());
+  if (fragment) {
     RETURN(lepus::Value(
         fml::MakeRefCounted<SharedCSSFragmentWrapper>(std::move(fragment))));
   }
