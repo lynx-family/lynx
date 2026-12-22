@@ -20,10 +20,9 @@ fml::RefPtr<GPUUnrefQueue> GraphicsIsolate::GetOrCreateUnrefQueue(
   if (iter != unref_queue_map_.end()) {
     return iter->second;
   }
-  // On Windows or Mac, each page is represented by a separate window, with
-  // each window running its own raster thread. Each raster thread, in turn
-  // is bound to a dedicated GPU queue, so the GPUUnRefQueue is not shared.
-#if OS_WIN || OS_MAC
+  // Windows, macOS, and headless Linux use dedicated raster threads, so each
+  // GPUUnrefQueue belongs to a single shell.
+#if OS_WIN || OS_MAC || (defined(OS_LINUX) && defined(ENABLE_HEADLESS))
   auto unref_queue = fml::MakeRefCounted<GPUUnrefQueue>(task_runner, false);
 #else
   auto unref_queue = fml::MakeRefCounted<GPUUnrefQueue>(task_runner);
