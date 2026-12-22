@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "base/include/file_utils.h"
 #include "base/include/path_utils.h"
 #include "third_party/googletest/googletest/include/gtest/gtest.h"
 
@@ -90,14 +91,18 @@ TEST_F(BufferTest, ReadWriteFile) {
 }
 
 TEST_F(BufferTest, ReadWriteBinaryFile) {
+  // Encode two CJK characters explicitly, regardless of compiler code page.
+  const auto utf8_path = file_path_ + "_\xE6\xB5\x8B\xE8\xAF\x95";
   std::vector<uint8_t> bytes;
   for (size_t i = 0; i < 256; ++i) {
     bytes.push_back(static_cast<uint8_t>(i));
   }
   ByteBuffer write_data(
       std::make_shared<const std::vector<uint8_t>>(std::move(bytes)));
-  ASSERT_TRUE(write_data.WriteToFile(file_path_));
-  auto read_data = Buffer::ReadFromFile(file_path_);
+  ASSERT_TRUE(write_data.WriteToFile(utf8_path));
+  auto read_data = Buffer::ReadFromFile(utf8_path);
+  // A round trip alone would also pass if both calls used the wrong path.
+  EXPECT_EQ(RemoveFile(utf8_path), 0);
   ASSERT_NE(read_data, nullptr);
   ASSERT_EQ(read_data->size(), write_data.size());
   ASSERT_EQ(memcmp(read_data->data(), write_data.data(), write_data.size()), 0);

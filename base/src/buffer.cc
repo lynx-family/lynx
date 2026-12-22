@@ -6,6 +6,8 @@
 
 #include <cstdio>
 
+#include "base/include/file_utils.h"
+
 namespace lynx {
 namespace base {
 
@@ -17,7 +19,7 @@ bool Buffer::WriteToFile(const std::string& path) const {
   if (bytes == nullptr && length != 0) {
     return false;
   }
-  FILE* file = fopen(path.c_str(), "wb");
+  FILE* file = OpenFile(path, "wb");
   if (file == nullptr) {
     return false;
   }
@@ -28,7 +30,7 @@ bool Buffer::WriteToFile(const std::string& path) const {
 
 std::unique_ptr<Buffer> Buffer::ReadFromFile(const std::string& path,
                                              size_t max_size) {
-  auto file = FileUniquePtr(fopen(path.c_str(), "rb"), &fclose);
+  auto file = FileUniquePtr(OpenFile(path, "rb"), &fclose);
   if (!file) {
     return nullptr;
   }

@@ -26,6 +26,7 @@
 #include "base/include/vector.h"
 #include "base/trace/native/trace_defines.h"
 #include "base/trace/native/trace_event.h"
+#include "core/renderer/utils/devtool_lifecycle.h"
 #include "core/runtime/js/js_realm_manager.h"
 #include "core/services/event_report/event_tracker_platform_impl.h"
 #include "core/services/performance/memory_monitor/memory_monitor.h"
@@ -172,6 +173,21 @@ void AddQuickJSVMProps(report::MoveOnlyEvent& event, const BtsVmState& vm,
 }
 
 }  // namespace
+
+std::string BtsVmState::vm_name() const {
+  const auto& raw = raw_vm_name();
+  std::string result;
+  size_t keep_from = 0;
+  for (size_t open = raw.find('*'); open != std::string::npos;
+       open = raw.find('*', keep_from)) {
+    const size_t close = raw.find('*', open + 1);
+    if (close == std::string::npos) break;
+    result.append(raw, keep_from, open - keep_from);
+    keep_from = close + 1;
+  }
+  result.append(raw, keep_from);
+  return result;
+}
 
 void InstanceState::SetUrl(const std::string& url) {
   if (url_ == url) return;
@@ -402,18 +418,20 @@ void GlobalMemoryMonitor::OnInstanceDestroyed(int32_t id, int64_t at_ms) {
     if (vm && !state.bts_disabled && !fml::IsValidInstanceSlot(state.slot)) {
       vm->has_untracked_exited_pages = true;
     }
-    if (vm && fml::IsValidInstanceSlot(state.slot)) {
-      if (vm->residual_slots.size() <= static_cast<size_t>(state.slot)) {
-        vm->residual_slots.resize(state.slot + 1);
-      }
-      vm->residual_slots[state.slot].exited_at_ms = at_ms;
-    }
     // A valid slot implies tracking, but standalone VMs are not in this table.
     // Residual events read shared VM slots, never the exited page's usage.
     // MemoryMonitor owns its planned-sample summary, so cleanup need not wait
     // for its destructor or for a telemetry flush.
     if (!vm || !fml::IsValidInstanceSlot(state.slot)) {
       instance_state_.erase(it);
+      return;
+    }
+    if (vm->residual_slots.size() <= static_cast<size_t>(state.slot)) {
+      vm->residual_slots.resize(state.slot + 1);
+    }
+    vm->residual_slots[state.slot].exited_at_ms = at_ms;
+    if (DevToolLifecycle::GetInstance().IsEnabled()) {
+      state.resources = GetMemoryPageResources(id);
     }
   });
 }
@@ -503,7 +521,7 @@ void GlobalMemoryMonitor::OnLargeVM(std::string vm_name, size_t heap_size) {
 
 void GlobalMemoryMonitor::ReportLargeVM(const BtsVmState& vm) {
   auto event = MemoryMonitor::MakeHighMemoryEvent(
-      "large_vm", vm.vm_name(), vm.heap_size, RuntimeName(vm.type));
+      "large_vm", vm.raw_vm_name(), vm.heap_size, RuntimeName(vm.type));
   auto dictionary = event.Table();
   dictionary->SetValue(BASE_STATIC_STRING(kTotalPageCountKey),
                        vm.total_page_count);
@@ -588,16 +606,51 @@ void GlobalMemoryMonitor::RequestBtsResidualPagesForTrace(
 }
 #endif
 
+void GlobalMemoryMonitor::GetHeapSnapshotTargets(
+    base::MoveOnlyClosure<void, const HeapTarget*> visit) {
+  ReportRunner()->PostTask([this, visit = std::move(visit)] {
+    for (auto& [id, page] : instance_state_) {
+      if (page.bts_disabled) continue;
+      if (!page.destroyed) page.resources = GetMemoryPageResources(id);
+      const auto* vm = FindVM(page.bts_vm);
+      const bool tracked = vm && !vm->vm.expired() &&
+                           vm->type == runtime::js::JSRuntimeType::quickjs &&
+                           vm->slot_tracking_enabled &&
+                           fml::IsValidInstanceSlot(page.slot);
+      const HeapTarget target{
+          id,
+          page.slot,
+          page.destroyed ? page.exited_at_ms : -1,
+          page.bts_vm,
+          page.group_id,
+          page.url(),
+          page.page_key,
+          page.resources,
+          page.bts_known ? RuntimeName(page.bts_runtime_type) : "unknown",
+          vm && page.destroyed
+              ? vm->total_page_count - page.bts_vm_page_count_at_exit
+              : 0,
+          vm ? vm->full_gc_at_ms : 0,
+          tracked && page.destroyed && vm->full_gc_at_ms > page.exited_at_ms
+              ? static_cast<int64_t>(vm->full_gc_slots[page.slot])
+              : -1,
+          tracked};
+      visit(&target);
+    }
+    visit(nullptr);
+  });
+}
+
 void GlobalMemoryMonitor::TakeBtsResidualHeapSnapshot(
     std::string output_path, runtime::HeapSnapshotCallback callback,
-    int32_t instance_id) {
+    int32_t instance_id, std::string* description) {
   auto request = std::make_unique<runtime::HeapSnapshotRequest>(
       std::move(output_path), std::move(callback));
   if (!MemoryMonitor::Enable()) {
     request->Fail("Monitor disabled");
     return;
   }
-  ReportRunner()->PostTask([this, instance_id,
+  ReportRunner()->PostTask([this, instance_id, description,
                             request = std::move(request)]() mutable {
     do {
       auto* page = GetInstanceState(instance_id);
@@ -607,6 +660,7 @@ void GlobalMemoryMonitor::TakeBtsResidualHeapSnapshot(
       auto* state = FindVM(page->bts_vm);
       if (!state || !state->js_thread_runner) break;
       state->js_thread_runner->PostTask([weak = state->vm, slot = page->slot,
+                                         description,
                                          request = std::move(request)]() {
         auto vm = weak.lock();
         if (!vm) {
@@ -615,6 +669,7 @@ void GlobalMemoryMonitor::TakeBtsResidualHeapSnapshot(
         }
         const char* error = nullptr;
         auto snapshot = vm->TakeHeapSnapshot(slot, error);
+        if (snapshot && description) *description = vm->GetDebugDescription();
         request->Finish(std::move(snapshot), error);
       });
       return;
@@ -708,7 +763,7 @@ void GlobalMemoryMonitor::EmitSlotOverflowTrigger(BtsVmState& vm) {
   // Only capture the inputs consumed by the overflow event.
   trigger.overflow_vm = std::make_unique<BtsVmState>();
   auto& captured = *trigger.overflow_vm;
-  captured.SetName(vm.vm_name());
+  captured.SetName(vm.raw_vm_name());
   captured.created_at_ms = vm.created_at_ms;
   captured.total_page_count = vm.total_page_count;
   captured.allocated_slots = vm.allocated_slots;
@@ -768,8 +823,12 @@ void GlobalMemoryMonitor::TracePageMetadata(int32_t id, InstanceState& state,
             page_id.empty() || page_id == "unknown" ? state.page_key : page_id);
         event->add_debug_annotations("url", state.url());
         event->add_debug_annotations("phase", phase);
-        state.page_metadata_trace_complete =
-            AddMemoryPageResourceTraceArgs(id, *event);
+        bool complete = true;
+        for (const auto& [key, value] : GetMemoryPageResources(id)) {
+          event->add_debug_annotations(key, value);
+          complete &= !value.empty();
+        }
+        state.page_metadata_trace_complete = complete;
       });
 }
 #endif
@@ -1514,11 +1573,11 @@ std::vector<report::MoveOnlyEvent> GlobalMemoryMonitor::BuildEvents(
     // only when this VM has usable data for the current snapshot.
     const auto& vm = *sampled_vm;
     resolve_sampled_key(vm.sampled_page_id);
-    const auto& name = vm.vm_name();
-    SetMemoryVMName(event, name);
+    SetMemoryVMName(event, vm.vm_name());
     // Keep the raw bucket: per-page MAX-MIN detects observed name diversity.
     // Weighting it would make one stable name vary with VM/binding counts.
-    if (!name.empty()) event.SetProps("vm_name_bucket", VmNameBucket(name));
+    const auto& raw = vm.raw_vm_name();
+    if (!raw.empty()) event.SetProps("vm_name_bucket", VmNameBucket(raw));
     if (!vm.sampled_page_key.empty()) {
       // With V VMs and N historical bindings, this key has marginal weight
       // V*N, already carried by vm_total_page_count_weighted below.
