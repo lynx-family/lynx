@@ -571,6 +571,15 @@ class Element : public lepus::RefCounted,
    */
   void RemoveAllEvents();
 
+  bool AddEventListener(
+      const std::string& type,
+      std::shared_ptr<event::EventListener> listener) override;
+  bool RemoveEventListener(
+      const std::string& type,
+      std::shared_ptr<event::EventListener> listener) override;
+  bool RemoveEventListeners(const std::string& type) override;
+  bool HasEventListenerForBinding(const std::string& type, bool global) const;
+
   void FiberAddEvent(const base::String& type, const base::String& name,
                      const lepus::Value& callback,
                      const std::string& context_name,
@@ -1904,6 +1913,7 @@ class Element : public lepus::RefCounted,
   virtual void OnNodeAdded(Element* child);
   virtual void OnNodeRemoved(Element* child);
   virtual void OnEventHandlersChanged(const base::String& name) {}
+  void SyncGlobalEventListener(const base::String& name);
   void AddJSEventListener(const std::string& event_name,
                           const event::EventListener::Options& event_options,
                           const std::string& handler_name);

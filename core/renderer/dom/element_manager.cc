@@ -937,6 +937,9 @@ void ElementManager::ResolveEvents(AttributeHolder *node, Element *element) {
   for (const auto &global_bind_event : node->global_bind_events()) {
     EventHandler *handler = global_bind_event.second.get();
     element->SetEventHandler(global_bind_event.first, handler);
+    if (EnableEventHandleRefactor()) {
+      continue;
+    }
     element->HandleDelayTask([this, name_ = handler->name(),
                               type_ = handler->type(),
                               id_ = element->impl_id()] {
@@ -1546,6 +1549,17 @@ void ElementManager::SetGlobalBindElementId(const base::String &name,
                                             const int node_id) {
   if (!name.empty()) {
     global_bind_name_to_ids_[name].insert(node_id);
+  }
+}
+
+void ElementManager::RemoveGlobalBindElementId(const base::String &name,
+                                               int node_id) {
+  auto iter = global_bind_name_to_ids_.find(name);
+  if (iter != global_bind_name_to_ids_.end()) {
+    iter->second.erase(node_id);
+    if (iter->second.empty()) {
+      global_bind_name_to_ids_.erase(iter);
+    }
   }
 }
 

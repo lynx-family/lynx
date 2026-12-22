@@ -1110,32 +1110,40 @@ RENDERER_FUNCTION_CC(FiberAddEventListener) {
                 options->GetProperty(kBindType).Number())
           : event::Event::BindType::kBubble;
 
-  // sync event sets to the platform
-  element->SetJSEventHandler(name->String(), base::String(), base::String());
+  const auto event_name = name->String();
+  const bool is_global_bind = bind_type == event::Event::BindType::kGlobalBind;
+  auto* manager = element->element_manager();
+  const bool refactored = manager && manager->EnableEventHandleRefactor();
+  if (is_global_bind && refactored) {
+    if (!element->global_bind_event_map().count(event_name)) {
+      element->SetJSEventHandler(event_name, BASE_STATIC_STRING(kGlobalBind),
+                                 base::String());
+    }
+  } else if (!refactored || !element->event_map().count(event_name)) {
+    element->SetJSEventHandler(event_name, base::String(), base::String());
+  }
 
   // for addEventListener
   if (callback->IsCallable() &&
       closure_type == event::ClosureEventListener::ClosureType::kNone) {
     element->AddEventListener(
-        name->StdString(),
+        event_name.str(),
         std::make_unique<LepusClosureEventListener>(
             LEPUS_CONTEXT(), *callback,
-            event::EventListener::Options(
-                capture, once, passive, signal, false,
-                bind_type == event::Event::BindType::kGlobalBind)));
+            event::EventListener::Options(capture, once, passive, signal, false,
+                                          is_global_bind)));
     RETURN_UNDEFINED();
   }
 
   bool is_capture = bind_type == event::Event::BindType::kCapture;
   bool is_capture_catch = bind_type == event::Event::BindType::kCaptureCatch;
   bool is_bubble_catch = bind_type == event::Event::BindType::kBubbleCatch;
-  bool is_global_bind = bind_type == event::Event::BindType::kGlobalBind;
 
   // for bind or main-thread:bind
   if (callback->IsCallable() &&
       closure_type == event::ClosureEventListener::ClosureType::kCore) {
     element->AddEventListener(
-        name->StdString(),
+        event_name.str(),
         std::make_unique<LepusClosureEventListener>(
             LEPUS_CONTEXT(), *callback,
             event::EventListener::Options(
@@ -1149,7 +1157,7 @@ RENDERER_FUNCTION_CC(FiberAddEventListener) {
       closure_type == event::ClosureEventListener::ClosureType::kClient) {
     auto handler_name = callback->StdString();
     element->AddEventListener(
-        name->StdString(),
+        event_name.str(),
         std::make_unique<event::ClosureEventListener>(
             [tasm, handler_name](lepus::Value args) {
               const auto& args_array = args.Array();
@@ -1204,29 +1212,33 @@ RENDERER_FUNCTION_CC(FiberRemoveEventListener) {
                 options->GetProperty(kBindType).Number())
           : event::Event::BindType::kBubble;
 
-  // sync event sets to the platform
-  element->RemoveEvent(name->String(), base::String());
+  const auto event_name = name->String();
+  const bool is_global_bind = bind_type == event::Event::BindType::kGlobalBind;
+  auto* manager = element->element_manager();
+  const bool refactored = manager && manager->EnableEventHandleRefactor();
+  if (!refactored) {
+    element->RemoveEvent(event_name, base::String());
+  }
 
+  bool removed = false;
   // for removeEventListener
   if (closure_type == event::ClosureEventListener::ClosureType::kNone) {
-    element->RemoveEventListener(
-        name->StdString(),
+    removed = element->RemoveEventListener(
+        event_name.str(),
         std::make_unique<LepusClosureEventListener>(
             LEPUS_CONTEXT(), *callback,
-            event::EventListener::Options(
-                capture, false, false, false, false,
-                bind_type == event::Event::BindType::kGlobalBind)));
+            event::EventListener::Options(capture, false, false, false, false,
+                                          is_global_bind)));
   }
 
   bool is_capture = bind_type == event::Event::BindType::kCapture;
   bool is_capture_catch = bind_type == event::Event::BindType::kCaptureCatch;
   bool is_bubble_catch = bind_type == event::Event::BindType::kBubbleCatch;
-  bool is_global_bind = bind_type == event::Event::BindType::kGlobalBind;
 
   // for bind or main-thread:bind
   if (closure_type == event::ClosureEventListener::ClosureType::kCore) {
-    element->RemoveEventListener(
-        name->StdString(),
+    removed = element->RemoveEventListener(
+        event_name.str(),
         std::make_unique<LepusClosureEventListener>(
             LEPUS_CONTEXT(), *callback,
             event::EventListener::Options(
@@ -1236,14 +1248,28 @@ RENDERER_FUNCTION_CC(FiberRemoveEventListener) {
 
   // for native:bind
   if (closure_type == event::ClosureEventListener::ClosureType::kClient) {
-    element->RemoveEventListener(
-        name->StdString(),
+    removed = element->RemoveEventListener(
+        event_name.str(),
         std::make_unique<event::ClosureEventListener>(
             [](lepus::Value args) {},
             event::EventListener::Options(
                 is_capture || is_capture_catch, false, false, false,
                 is_capture_catch || is_bubble_catch, is_global_bind),
             event::ClosureEventListener::ClosureType::kClient, *callback));
+  }
+
+  if (refactored && removed &&
+      !element->HasEventListenerForBinding(event_name.str(), is_global_bind)) {
+    const auto& handlers = is_global_bind ? element->global_bind_event_map()
+                                          : element->event_map();
+    const auto handler = handlers.find(event_name);
+    const auto type =
+        is_global_bind ? BASE_STATIC_STRING(kGlobalBind) : base::String();
+    if (handler != handlers.end() && handler->second->type() == type &&
+        handler->second->is_js_event() && !handler->second->is_piper_event() &&
+        handler->second->function().empty()) {
+      element->RemoveEvent(event_name, type);
+    }
   }
 
   RETURN_UNDEFINED();

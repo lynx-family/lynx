@@ -7,15 +7,20 @@
 
 #include "core/renderer/events/touch_event_handler.h"
 
+#include <utility>
+
 #include "base/include/log/logging.h"
 #include "base/include/value/base_value.h"
 #include "build/build_config.h"
+#include "core/animation/animation.h"
 #include "core/event/event_dispatcher.h"
 #include "core/event/pointer_event.h"
 #include "core/event/touch_event.h"
 #include "core/renderer/dom/vdom/radon/radon_dispatch_option.h"
 #include "core/renderer/events/closure_event_listener.h"
 #include "core/renderer/tasm/react/testing/mock_painting_context.h"
+#include "core/runtime/lepus/bindings/renderer_functions.h"
+#include "core/shell/runtime/mts/mts_runtime.h"
 #include "core/shell/testing/mock_tasm_delegate.h"
 #include "third_party/googletest/googletest/include/gtest/gtest.h"
 
@@ -31,6 +36,36 @@ class TouchEventHandlerTest : public ::testing::Test {
   void SetUp();
 
   void TearDown();
+
+  ElementManager* SetUpGlobalBindings() {
+    tasm_->page_config_ = std::make_shared<PageConfig>();
+    tasm_->page_config_->SetEnableFiberArch(true);
+    tasm_->page_config_->SetEnableEventHandleRefactor(true);
+    auto* manager = tasm_->page_proxy()->element_manager().get();
+    manager->SetConfig(tasm_->page_config_);
+    return manager;
+  }
+
+  std::shared_ptr<runtime::MTSRuntime> CreateListenerRuntime() {
+    auto runtime = runtime::MTSRuntime::CreateContext(
+        runtime::ContextType::LepusNGContextType);
+    runtime->Initialize();
+    runtime->SetDelegate(tasm_.get());
+    return runtime;
+  }
+
+  void CreateListenerCallbacks(runtime::MTSContext* context,
+                               lepus::Value& callback,
+                               lepus::Value& second_callback) {
+    constexpr char kScript[] =
+        "(function(event) { globalThis.calls += event.type + ','; })";
+    ASSERT_TRUE(context->EvalBuf(kScript, sizeof(kScript) - 1, callback,
+                                 "listener.js"));
+    constexpr char kSecond[] =
+        "(function() { globalThis.calls += 'second,'; })";
+    ASSERT_TRUE(context->EvalBuf(kSecond, sizeof(kSecond) - 1, second_callback,
+                                 "second.js"));
+  }
 
   std::unique_ptr<MockTasmDelegate> delegate_;
   std::unique_ptr<TouchEventHandler> touch_event_handler_;
@@ -61,6 +96,251 @@ void TouchEventHandlerTest::SetUp() {
 }
 
 void TouchEventHandlerTest::TearDown() {}
+
+TEST_F(TouchEventHandlerTest, GlobalBindingsFollowListenerRegistration) {
+  auto* manager = SetUpGlobalBindings();
+  ASSERT_FALSE(manager->IsFragmentLayerRenderModeOn());
+  auto receiver = manager->CreateFiberElement("view");
+  receiver->MarkAttached();
+  for (const char* callback : {"onStart", "onStartAgain"}) {
+    receiver->FiberAddEvent(kGlobalBind, "transitionstart",
+                            lepus::Value(callback), DEFAULT_ENTRY_NAME);
+    const auto& ids = manager->GetGlobalBindElementIds("transitionstart");
+    ASSERT_EQ(ids.size(), 1u);
+    EXPECT_TRUE(ids.contains(receiver->impl_id()));
+  }
+  receiver->FiberAddEvent(kGlobalBind, "transitionstart", lepus::Value(),
+                          DEFAULT_ENTRY_NAME);
+  manager->ResolveEvents(receiver->data_model(), receiver.get());
+  EXPECT_TRUE(manager->GetGlobalBindElementIds("transitionstart").empty());
+
+  tasm_->page_config_->SetEnableEventHandleRefactor(false);
+  receiver->FiberAddEvent(kGlobalBind, "transitionstart",
+                          lepus::Value("onStart"), DEFAULT_ENTRY_NAME);
+  EXPECT_TRUE(manager->GetGlobalBindElementIds("transitionstart").empty());
+  manager->ResolveEvents(receiver->data_model(), receiver.get());
+  EXPECT_TRUE(manager->GetGlobalBindElementIds("transitionstart")
+                  .contains(receiver->impl_id()));
+}
+
+TEST_F(TouchEventHandlerTest, GlobalListenerRemovalDuringDispatch) {
+  auto* manager = SetUpGlobalBindings();
+  auto source = manager->CreateFiberElement("view");
+  auto receiver = manager->CreateFiberElement("view");
+  auto other = manager->CreateFiberElement("view");
+  source->MarkAttached();
+  receiver->MarkAttached();
+  other->MarkAttached();
+  source->FiberAddEvent("bindEvent", "transitionend", lepus::Value("onEnd"),
+                        DEFAULT_ENTRY_NAME);
+  manager->ResolveEvents(source->data_model(), source.get());
+  auto global = GetEventListenerOptions(kGlobalBind);
+  std::vector<std::string> calls;
+  receiver->AddEventListener(
+      "transitionend", std::make_shared<event::ClosureEventListener>(
+                           [&](lepus::Value) {
+                             calls.emplace_back("first");
+                             receiver->RemoveEventListeners("transitionend");
+                           },
+                           global));
+  other->AddEventListener(
+      "transitionend",
+      std::make_shared<event::ClosureEventListener>(
+          [&](lepus::Value) { calls.emplace_back("second"); }, global));
+  for (int dispatch = 0; dispatch < 2; ++dispatch) {
+    tasm_->SendCustomEvent("transitionend", source->impl_id(), lepus::Value(),
+                           "params");
+  }
+  EXPECT_EQ(calls, (std::vector<std::string>{"first", "second", "second"}));
+  EXPECT_EQ(manager->GetGlobalBindElementIds("transitionend").size(), 1u);
+  other = nullptr;
+  EXPECT_TRUE(manager->GetGlobalBindElementIds("transitionend").empty());
+}
+
+TEST_F(TouchEventHandlerTest, GlobalListenerBindingsPreserveLocalHandlers) {
+  auto* manager = SetUpGlobalBindings();
+  auto runtime = CreateListenerRuntime();
+  auto* context = runtime->GetMTSContext();
+  lepus::Value callback;
+  lepus::Value second_callback;
+  ASSERT_NO_FATAL_FAILURE(
+      CreateListenerCallbacks(context, callback, second_callback));
+  auto global = lepus::Dictionary::Create();
+  global->SetValue("bind_type",
+                   static_cast<int>(event::Event::BindType::kGlobalBind));
+  for (const auto& [fragment, refactor] :
+       {std::pair{false, false}, std::pair{false, true},
+        std::pair{true, false}}) {
+    SCOPED_TRACE(fragment);
+    SCOPED_TRACE(refactor);
+    PageOptions options;
+    if (fragment) {
+      options.SetEmbeddedMode(EmbeddedMode::FRAGMENT_LAYER_RENDER);
+    }
+    tasm_->SetPageOptions(options);
+    tasm_->page_config_->SetEnableEventHandleRefactor(refactor);
+    runtime->SetGlobalData("calls", lepus::Value(""));
+    auto source = manager->CreateFiberElement("view");
+    auto receiver = manager->CreateFiberElement("view");
+    source->MarkAttached();
+    receiver->MarkAttached();
+    source->FiberAddEvent("bindEvent", "transitionstart",
+                          lepus::Value("onSourceStart"), DEFAULT_ENTRY_NAME);
+    manager->ResolveEvents(source->data_model(), source.get());
+    receiver->SetJSEventHandler("transitionstart", "bindEvent", "onStart");
+    lepus::Value args[] = {lepus::Value(receiver),
+                           lepus::Value("transitionstart"), callback,
+                           lepus::Value(global)};
+    RendererFunctions::FiberAddEventListener(context, args, 4);
+    if (!fragment && !refactor) {
+      EXPECT_TRUE(receiver->global_bind_event_map().empty());
+      EXPECT_TRUE(manager->GetGlobalBindElementIds("transitionstart").empty());
+      RendererFunctions::FiberRemoveEventListener(context, args, 4);
+      EXPECT_TRUE(receiver->event_map().empty());
+      continue;
+    }
+    auto dispatch = [&] {
+      tasm_->SendCustomEvent("transitionstart", source->impl_id(),
+                             lepus::Value(), "params");
+    };
+    manager->ResolveEvents(receiver->data_model(), receiver.get());
+    dispatch();
+    EXPECT_EQ(runtime->GetGlobalData("calls").StdString(), "transitionstart,");
+    args[2] = second_callback;
+    RendererFunctions::FiberAddEventListener(context, args, 4);
+    args[2] = callback;
+    RendererFunctions::FiberRemoveEventListener(context, args, 4);
+    EXPECT_EQ(receiver->global_bind_event_map().count("transitionstart"), 1u);
+    dispatch();
+    EXPECT_EQ(runtime->GetGlobalData("calls").StdString(),
+              "transitionstart,second,");
+    args[2] = second_callback;
+    RendererFunctions::FiberRemoveEventListener(context, args, 4);
+    EXPECT_TRUE(manager->GetGlobalBindElementIds("transitionstart").empty());
+    EXPECT_TRUE(receiver->global_bind_event_map().empty());
+    const auto local = receiver->event_map().find("transitionstart");
+    ASSERT_NE(local, receiver->event_map().end());
+    EXPECT_EQ(local->second->function(), "onStart");
+    RendererFunctions::FiberAddEventListener(context, args, 4);
+    RendererFunctions::FiberRemoveEventListeners(context, args, 1);
+    EXPECT_TRUE(manager->GetGlobalBindElementIds("transitionstart").empty());
+  }
+}
+
+TEST_F(TouchEventHandlerTest, AnimationEventsReachRemainingLocalListener) {
+  auto* manager = SetUpGlobalBindings();
+  auto runtime = CreateListenerRuntime();
+  auto* context = runtime->GetMTSContext();
+  lepus::Value callback;
+  lepus::Value second_callback;
+  ASSERT_NO_FATAL_FAILURE(
+      CreateListenerCallbacks(context, callback, second_callback));
+  for (bool fragment : {false, true}) {
+    SCOPED_TRACE(fragment);
+    PageOptions options;
+    if (fragment) {
+      options.SetEmbeddedMode(EmbeddedMode::FRAGMENT_LAYER_RENDER);
+    }
+    tasm_->SetPageOptions(options);
+    tasm_->page_config_->SetEnableEventHandleRefactor(!fragment);
+    ASSERT_TRUE(manager->EnableEventHandleRefactor());
+    for (bool transition : {true, false}) {
+      const char* name = transition ? "transitionstart" : "animationiteration";
+      SCOPED_TRACE(name);
+      auto source = manager->CreateFiberElement("view");
+      source->MarkAttached();
+      auto listener_options = lepus::Dictionary::Create();
+      if (transition) {
+        listener_options->SetValue(
+            "closure_type",
+            static_cast<int>(event::ClosureEventListener::ClosureType::kCore));
+      }
+      lepus::Value args[] = {lepus::Value(source), lepus::Value(name), callback,
+                             lepus::Value(listener_options)};
+      RendererFunctions::FiberAddEventListener(context, args, 4);
+      source->ResetAllDirtyBits();
+      args[2] = second_callback;
+      RendererFunctions::FiberAddEventListener(context, args, 4);
+      RendererFunctions::FiberRemoveEventListener(context, args, 4);
+      RendererFunctions::FiberRemoveEventListener(context, args, 4);
+      EXPECT_FALSE(source->dirty() & Element::kDirtyEvent);
+      EXPECT_EQ(source->event_map().count(name), 1u);
+      animation::Animation animator("opacity");
+      animator.BindElement(source.get());
+      if (transition) {
+        animator.SetTransitionFlag();
+      }
+      auto send = [&] {
+        delegate_->ClearAnimationEvent();
+        if (transition) {
+          animator.SendStartEvent(fml::TimeDelta());
+        } else {
+          animator.SendIterationEvent(fml::TimeDelta());
+        }
+      };
+      send();
+      ASSERT_STREQ(delegate_->GetAnimationEventType(), name);
+      runtime->SetGlobalData("calls", lepus::Value(""));
+      tasm_->SendCustomEvent(delegate_->GetAnimationEventType(),
+                             source->impl_id(),
+                             delegate_->GetAnimationEventParams(), "params");
+      EXPECT_EQ(runtime->GetGlobalData("calls").StdString(),
+                std::string(name) + ",");
+      args[2] = callback;
+      RendererFunctions::FiberRemoveEventListener(context, args, 4);
+      EXPECT_TRUE(source->dirty() & Element::kDirtyEvent);
+      EXPECT_TRUE(source->event_map().empty());
+      send();
+      EXPECT_EQ(delegate_->GetAnimationEventType(), nullptr);
+    }
+  }
+}
+
+TEST_F(TouchEventHandlerTest, LocalListenerRemovalPreservesOtherBindings) {
+  auto* manager = SetUpGlobalBindings();
+  auto runtime = CreateListenerRuntime();
+  auto* context = runtime->GetMTSContext();
+  auto source = manager->CreateFiberElement("view");
+  auto local = lepus::Dictionary::Create();
+  auto capture = lepus::Dictionary::Create();
+  auto global = lepus::Dictionary::Create();
+  for (const auto& options : {local, capture, global}) {
+    options->SetValue(
+        "closure_type",
+        static_cast<int>(event::ClosureEventListener::ClosureType::kClient));
+  }
+  capture->SetValue("bind_type",
+                    static_cast<int>(event::Event::BindType::kCapture));
+  global->SetValue("bind_type",
+                   static_cast<int>(event::Event::BindType::kGlobalBind));
+  lepus::Value args[] = {lepus::Value(source), lepus::Value("transitionend"),
+                         lepus::Value("onEnd"), lepus::Value(local)};
+  RendererFunctions::FiberAddEventListener(context, args, 4);
+  args[3] = lepus::Value(capture);
+  RendererFunctions::FiberAddEventListener(context, args, 4);
+  args[3] = lepus::Value(global);
+  RendererFunctions::FiberAddEventListener(context, args, 4);
+  args[3] = lepus::Value(local);
+  RendererFunctions::FiberRemoveEventListener(context, args, 4);
+  EXPECT_EQ(source->event_map().count("transitionend"), 1u);
+  args[3] = lepus::Value(capture);
+  RendererFunctions::FiberRemoveEventListener(context, args, 4);
+  EXPECT_TRUE(source->event_map().empty());
+  EXPECT_EQ(source->global_bind_event_map().count("transitionend"), 1u);
+  args[3] = lepus::Value(global);
+  RendererFunctions::FiberRemoveEventListener(context, args, 4);
+  EXPECT_TRUE(source->global_bind_event_map().empty());
+
+  source->SetJSEventHandler("transitionend", "catchEvent", "onStaticEnd");
+  args[3] = lepus::Value(local);
+  RendererFunctions::FiberRemoveEventListener(context, args, 4);
+  RendererFunctions::FiberAddEventListener(context, args, 4);
+  RendererFunctions::FiberRemoveEventListener(context, args, 4);
+  auto handler = source->event_map().find("transitionend");
+  ASSERT_NE(handler, source->event_map().end());
+  EXPECT_EQ(handler->second->type(), "catchEvent");
+  EXPECT_EQ(handler->second->function(), "onStaticEnd");
+}
 
 TEST_F(TouchEventHandlerTest, RefactoredTouchesBelongToElementManager) {
   auto* manager = tasm_->page_proxy()->element_manager().get();
