@@ -3,6 +3,7 @@
 # LICENSE file in the root directory of this source tree.
 
 import("../../common/config.gni")
+import("../../shell/config.gni")
 
 # Linux Skity supports two headless GL backends:
 #   * Epoxy with the host EGL implementation (Mesa/llvmpipe when selected by
@@ -108,12 +109,13 @@ source_set("shared_image") {
 
     cflags_objcc = [ "-fobjc-weak" ]  # tweak Skia include files
 
-    if (is_mac) {
+    if (is_mac && shell_enable_gl) {
       sources += [
         "cgl_image_representation.h",
         "cgl_image_representation.mm",
       ]
 
+      defines += [ "CLAY_ENABLE_CGL" ]
       frameworks += [ "OpenGL.framework" ]
     }
 
