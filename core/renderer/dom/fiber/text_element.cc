@@ -225,8 +225,14 @@ bool TextElement::ProcessAttributeForLayoutInElement(const base::String& key,
       }
       text_props_->text_max_line.reset();
     } else {
-      const int text_max_line =
-          value.IsNumber() ? value.Number() : std::stoi(value.StdString());
+      int text_max_line;
+      if (value.IsNumber()) {
+        text_max_line = value.Number();
+      } else {
+        const auto& str = value.StdString();
+        if (str.empty()) return false;
+        text_max_line = std::stoi(str);
+      }
       if (text_props_ && text_props_->text_max_line == text_max_line) {
         return false;
       }

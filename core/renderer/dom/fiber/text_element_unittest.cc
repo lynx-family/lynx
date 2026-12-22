@@ -1500,6 +1500,13 @@ TEST_P(TextElementTest, ResetTextMaxlineClearsLayoutInElementProp) {
   ASSERT_TRUE(text->text_props_->text_max_line.has_value());
   EXPECT_EQ(*text->text_props_->text_max_line, 1);
 
+  EXPECT_FALSE(text->SetAttributeInternal("text-maxline", lepus::Value("")));
+  EXPECT_FALSE(text->SetAttributeInternal(
+      "text-maxline", lepus::Value(lepus::CArray::Create())));
+  EXPECT_FALSE(text->SetAttributeInternal(
+      "text-maxline", lepus::Value(lepus::Dictionary::Create())));
+  EXPECT_EQ(text->text_props_->text_max_line, 1);
+
   text->ResetAttribute("text-maxline");
   text->FlushActionsAsRoot();
 
