@@ -114,6 +114,7 @@ std::unordered_map<std::string, ImagePropSetter> UINewImage::prop_setters_ = {
     {"blur-radius", &UINewImage::UpdateBlurRadius},
     {"downsampling", &UINewImage::UpdateDownsampling},
     {"defer-src-invalidation", &UINewImage::UpdateDeferSrcInvalidation},
+    {"additional-custom-info", &UINewImage::UpdateAdditionalCustomInfo},
     {"placeholder", &UINewImage::UpdatePlaceholder},
     {"tint-color", &UINewImage::UpdateTintColor},
     {"drop-shadow", &UINewImage::UpdateDropShadow},
@@ -722,6 +723,10 @@ void UINewImage::UpdateLoopCount(const lepus::Value& value) {
   image_node_->UpdateLoopCount(loop_count_);
 }
 
+void UINewImage::UpdateAdditionalCustomInfo(const lepus::Value& value) {
+  additional_custom_info_ = LynxImageHelper::ParseAdditionalCustomInfo(value);
+}
+
 void UINewImage::UpdatePlaceholder(const lepus::Value& value) {
   const auto& value_str = value.StdString();
   if (placeholder_ != value_str) {
@@ -784,6 +789,9 @@ void UINewImage::LoadImageFromService(const std::string& url,
       .mapped_memory_cache_key = std::move(options.mapped_memory_cache_key),
       .mapped_file_cache_key = std::move(options.mapped_file_cache_key),
   };
+  if (!additional_custom_info_.empty()) {
+    info.custom_param = additional_custom_info_;
+  }
   using ImageEffect = LynxImageEffectProcessor::ImageEffect;
   std::vector<std::unique_ptr<ImageProcessor>> processors;
   if ((effect_flags_ & image::kFlagEffectCapInsets) && width_ > 0 &&

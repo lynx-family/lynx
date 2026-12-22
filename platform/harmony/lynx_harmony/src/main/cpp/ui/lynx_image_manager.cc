@@ -191,6 +191,11 @@ void LynxImageManager::RequestImage(int32_t sign, std::string src, float width,
     src = LynxImageHelper::GetRedirectUrl(src, loader);
   }
   ImageRequestInfo request{.url = std::move(src)};
+  if (!paint_info_.is_background &&
+      paint_info_.additional_custom_info.IsTable()) {
+    request.custom_param = LynxImageHelper::ParseAdditionalCustomInfo(
+        paint_info_.additional_custom_info);
+  }
 
   std::shared_ptr<ImageProcessor> cap_insets_processor;
   if (!paint_info_.cap_insets.empty() && width > 0.f && height > 0.f) {

@@ -10,8 +10,10 @@
 
 #include <memory>
 #include <string>
+#include <unordered_map>
 
 #include "base/include/closure.h"
+#include "base/include/value/base_value.h"
 #include "core/base/lynx_export.h"
 #include "core/public/lynx_resource_loader.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/base/lynx_base_image.h"
@@ -49,6 +51,9 @@ class LynxImageHelper {
   LYNX_EXPORT static ImageResponse DecodeImageSync(
       const std::string& url, bool is_base64,
       const LynxImageEffectProcessor& params);
+
+  static std::unordered_map<std::string, std::string> ParseAdditionalCustomInfo(
+      const lepus::Value& value);
 
   LYNX_EXPORT static std::string GetRedirectUrl(
       const std::string& url,

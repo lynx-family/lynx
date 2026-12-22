@@ -16,6 +16,7 @@
 #include "base/include/log/logging.h"
 #include "base/include/platform/harmony/napi_util.h"
 #include "base/include/string/string_utils.h"
+#include "base/include/value/table.h"
 #include "base/trace/native/trace_event.h"
 #include "core/base/harmony/harmony_trace_event_def.h"
 #include "core/resource/lynx_resource_loader_harmony.h"
@@ -122,6 +123,19 @@ LynxImageHelper::ImageResponse LynxImageHelper::DecodeImageSync(
   DecodeImageFromImageSource(image_source_native, response, params);
   OH_ImageSourceNative_Release(image_source_native);
   return response;
+}
+
+std::unordered_map<std::string, std::string>
+LynxImageHelper::ParseAdditionalCustomInfo(const lepus::Value& value) {
+  std::unordered_map<std::string, std::string> params;
+  if (value.IsTable()) {
+    value.Table()->for_each([&params](const auto& key, const auto& val) {
+      if (val.IsString()) {
+        params.emplace(key.str(), val.StdString());
+      }
+    });
+  }
+  return params;
 }
 
 std::string LynxImageHelper::GetRedirectUrl(

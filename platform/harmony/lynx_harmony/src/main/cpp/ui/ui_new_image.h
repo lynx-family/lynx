@@ -71,6 +71,7 @@ class UINewImage : public UIBase,
   std::string src_;
   std::string redirected_src_;
   std::string placeholder_;
+  std::unordered_map<std::string, std::string> additional_custom_info_;
   std::string mode_;
   bool auto_size_{false};
   bool default_downsampling_{false};
@@ -114,6 +115,7 @@ class UINewImage : public UIBase,
   void UpdateAutoPlay(const lepus::Value& value);
   void UpdateLoopCount(const lepus::Value& value);
   void UpdateImageMode(const lepus::Value& value);
+  void UpdateAdditionalCustomInfo(const lepus::Value& value);
   void UpdatePlaceholder(const lepus::Value& value);
   void UpdateAutoSize(const lepus::Value& value);
   void UpdateBlurRadius(const lepus::Value& value);
