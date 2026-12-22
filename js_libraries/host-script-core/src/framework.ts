@@ -3,6 +3,7 @@
 // LICENSE file in the root directory of this source tree.
 
 import { createDebugLedger } from './debug-ledger.js';
+import type { DecisionResult, TraceDraft } from './debug-ledger.js';
 import {
   accepts,
   createInterceptorValidator,
@@ -55,6 +56,9 @@ interface FrameworkHandlerEntry extends HandlerLink {
   kind: number;
   active: boolean;
   tokenId: number;
+  sourceEntryId: number | null;
+  name: string;
+  registeredAt: number;
 }
 
 interface ToolTimerRecord {
@@ -503,9 +507,7 @@ export function bootstrapFramework(
     entry: FrameworkHandlerEntry,
     fullEvent: Record<string, unknown>,
     origSource?: unknown
-  ):
-    | { type: 'next' }
-    | { type: 'outcome'; outcome: DispatchOutcome | undefined } => {
+  ): DecisionResult => {
     if (!intrinsics.isPlainObject(returned) || returned.__hsrInvalid === true) {
       return { type: 'outcome', outcome: { status: DispatchStatus.Failed } };
     }
@@ -521,9 +523,14 @@ export function bootstrapFramework(
     ) {
       if (!validator.applyPatch(kind, payload, target, mergedPatch, origSource))
         return { type: 'outcome', outcome: { status: DispatchStatus.Failed } };
+      const patch =
+        intrinsics.isPlainObject(payload) &&
+        intrinsics.ObjectKeys(payload).length > 0
+          ? payload
+          : undefined;
       return action === 'next'
-        ? { type: 'next' }
-        : { type: 'outcome', outcome: toProceed(mergedPatch) };
+        ? { type: 'next', patch }
+        : { type: 'outcome', outcome: toProceed(mergedPatch), patch };
     }
     if (action === 'mock') {
       if (kind === InterceptKind.JsbCall) {
@@ -639,18 +646,31 @@ export function bootstrapFramework(
     const origSource =
       kind === InterceptKind.ViewLoadTemplate ? target.source : undefined;
 
+    let draft: TraceDraft | null = null;
     let original = resume?.original;
     for (let entry = start.next; entry; entry = entry.next) {
       if (!active || !tool.alive || tool.toolId !== activeToolId) {
+        ledger.finalizeTrace(draft, 'cancelled', undefined, 'Tool replaced');
         return undefined;
       }
       if (!entry.active || entry.id > windowEnd) continue;
 
       if (decision?.type === 'outcome' && !entry.observe) continue;
+      if (!draft && !resume) {
+        draft = ledger.createTraceDraft(
+          kind,
+          event,
+          target,
+          viewId,
+          viewUrl,
+          tool.toolId
+        );
+      }
       const discarded =
         decision?.type === 'outcome' &&
         decision.outcome?.status !== DispatchStatus.Proceed;
       const current = discarded && original ? original : event;
+      const stepStart = intrinsics.DateNow();
       // Keep request fields at the same snapshot depth as decision payload
       // fields. The tool restores event.request after crossing the bridge.
       const reply = invokeTool(tool.toolId, ToolOp.InterceptorCall, {
@@ -667,28 +687,35 @@ export function bootstrapFramework(
             : viewUrl,
         observe: entry.observe,
       });
-      if (reply.detached) return undefined;
+      const stepDur = Math.max(0, intrinsics.DateNow() - stepStart);
+      if (reply.detached) {
+        ledger.finalizeTrace(draft, 'cancelled', undefined, 'Tool detached');
+        return undefined;
+      }
       if (entry.observe) {
         if (!reply.ok) {
+          const msg =
+            reply.message ||
+            (reply.invalid
+              ? 'Failed to copy interceptor observer event'
+              : 'Interceptor observer failed');
+          ledger.recordStep(draft, entry, 'throw', stepDur, msg);
           bridge.dispatch(BridgeOp.InterceptorReportError, {
             kind,
-            message:
-              reply.message ||
-              (reply.invalid
-                ? 'Failed to copy interceptor observer event'
-                : 'Interceptor observer failed'),
+            message: msg,
           });
+        } else {
+          ledger.recordStep(draft, entry, 'observe', stepDur);
         }
         continue;
       }
       if (!reply.ok) {
+        const msg = reply.message || 'Invalid synchronous interceptor decision';
+        const act = reply.threw ? 'throw' : 'invalid';
+        ledger.recordStep(draft, entry, act, stepDur, msg);
         decision = {
           type: 'outcome',
-          outcome: {
-            status: DispatchStatus.Failed,
-            message:
-              reply.message || 'Invalid synchronous interceptor decision',
-          },
+          outcome: { status: DispatchStatus.Failed, message: msg },
         };
         continue;
       }
@@ -706,6 +733,13 @@ export function bootstrapFramework(
       ) {
         if (kind !== InterceptKind.JsbCallback) {
           dropToolPromises(tool.toolId, [returned.__hsrAsyncCallback]);
+          ledger.recordStep(
+            draft,
+            entry,
+            'invalid',
+            stepDur,
+            'Async callback unsupported'
+          );
           decision = {
             type: 'outcome',
             outcome: { status: DispatchStatus.Failed },
@@ -741,7 +775,9 @@ export function bootstrapFramework(
         event,
         origSource
       );
+      ledger.recordDecisionStep(draft, entry, stepDur, decision);
     }
+    ledger.finalizeChain(draft, kind, event, mergedPatch, decision);
     return decision?.type === 'outcome'
       ? decision.outcome
       : toProceed(mergedPatch);
@@ -1242,6 +1278,10 @@ export function bootstrapFramework(
         kind,
         active: true,
         tokenId: 0,
+        sourceEntryId: ledger.currentEntryId(toolId),
+        name:
+          typeof payload.handlerName === 'string' ? payload.handlerName : '',
+        registeredAt: intrinsics.DateNow(),
       };
       // Insert after existing peers so equal priorities keep registration order.
       let link = tool.handlersByKind[kind];

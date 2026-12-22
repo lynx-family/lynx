@@ -2365,6 +2365,361 @@ TEST_F(HostScriptInterceptorTest, DebugScriptsFifoEvictionAndPreviewCompact) {
             "\"latestExact\":true}");
 }
 
+TEST_F(HostScriptInterceptorTest,
+       DebugTracesRecordsMultiStepChainObserversAndOutcomes) {
+  Install(Interceptor::Domain::kBTS);
+  provider_->NotifyScriptBegin("loadScript", 1, 0, "base.js",
+                               "/* base handlers */");
+  Script(R"(
+    interceptor.on('jsb.call', function highPatch(e, c) {
+      return c.next({ args: ['patched', 2] });
+    }, { priority: 'high' });
+    interceptor.observe('jsb.call', function callObserver(e) {}, {
+      priority: 'low',
+    });
+    interceptor.on('jsb.call', function lowSkipped(e, c) {
+      return c.proceed();
+    }, { priority: 'low' });
+    interceptor.observe('jsb.result', function resObserver(e) {});
+  )");
+  provider_->NotifyScriptEnd(1, true, true, "");
+
+  provider_->NotifyScriptBegin("evaluate", 1, 1, "eval.js",
+                               "/* mid handler */");
+  Script(R"(
+    interceptor.on('jsb.call', function midDecide(e, c) {
+      if (e.method === 'mockMethod') return c.mock({ returnValue: 'mocked' });
+      return c.proceed();
+    });
+  )");
+  provider_->NotifyScriptEnd(1, true, true, "");
+
+  auto dispatch_call = [&](const char* view_id, const char* inv_id,
+                           const char* method) {
+    lepus::Value event(lepus::Dictionary::Create());
+    event.SetProperty("viewId", lepus::Value(view_id));
+    event.SetProperty("invocationId", lepus::Value(inv_id));
+    event.SetProperty("module", lepus::Value("Bridge"));
+    event.SetProperty("method", lepus::Value(method));
+    auto args = lepus::CArray::Create();
+    args->push_back(lepus::Value("orig"));
+    args->push_back(lepus::Value(1));
+    event.SetProperty("args", lepus::Value(args));
+    event.SetProperty("callbackIndices", lepus::Value(lepus::CArray::Create()));
+    return provider_->Dispatch(InterceptKind::kCall, event);
+  };
+
+  ASSERT_FALSE(dispatch_call("v1", "inv-1", "patchMethod").failed);
+  ASSERT_FALSE(dispatch_call("v2", "inv-2", "mockMethod").failed);
+  {
+    lepus::Value res_event(lepus::Dictionary::Create());
+    res_event.SetProperty("viewId", lepus::Value("v2"));
+    res_event.SetProperty("invocationId", lepus::Value("inv-2"));
+    res_event.SetProperty("module", lepus::Value("Bridge"));
+    res_event.SetProperty("method", lepus::Value("mockMethod"));
+    res_event.SetProperty("value", lepus::Value("raw-res"));
+    ASSERT_FALSE(provider_->Dispatch(InterceptKind::kResult, res_event).failed);
+  }
+
+  auto summary = EvalString(R"(JSON.stringify((() => {
+    const res = hsrFramework.debug.traces();
+    return {
+      domain: res.domain,
+      total: res.total,
+      dropped: res.dropped,
+      items: res.items.map(t => ({
+        traceId: t.traceId,
+        event: t.event,
+        viewId: t.viewId,
+        invocationId: t.invocationId,
+        module: t.module,
+        method: t.method,
+        input: t.inputPreview,
+        outcome: t.finalOutcome,
+        output: t.finalOutputPreview,
+        error: t.error,
+        steps: t.steps.map(s => ({
+          src: s.sourceEntryId,
+          pri: s.priority,
+          name: s.name,
+          action: s.action,
+          patch: s.patchPreview,
+          mock: s.mockPreview,
+        })),
+      })),
+    };
+  })()))");
+
+  EXPECT_EQ(
+      summary,
+      "{\"domain\":\"bts\",\"total\":3,\"dropped\":0,\"items\":["
+      "{\"traceId\":1,\"event\":\"jsb.call\",\"viewId\":\"v1\","
+      "\"invocationId\":\"inv-1\",\"module\":\"Bridge\","
+      "\"method\":\"patchMethod\","
+      "\"input\":{\"module\":\"Bridge\",\"method\":\"patchMethod\","
+      "\"args\":[\"orig\",1]},"
+      "\"outcome\":\"patched\",\"output\":{\"args\":[\"patched\",2]},"
+      "\"error\":null,\"steps\":["
+      "{\"src\":1,\"pri\":-1,\"name\":\"highPatch\",\"action\":\"next\","
+      "\"patch\":{\"args\":[\"patched\",2]}},"
+      "{\"src\":2,\"pri\":0,\"name\":\"midDecide\",\"action\":\"proceed\"},"
+      "{\"src\":1,\"pri\":1,\"name\":\"callObserver\",\"action\":\"observe\"}]}"
+      ","
+      "{\"traceId\":2,\"event\":\"jsb.call\",\"viewId\":\"v2\","
+      "\"invocationId\":\"inv-2\",\"module\":\"Bridge\","
+      "\"method\":\"mockMethod\","
+      "\"input\":{\"module\":\"Bridge\",\"method\":\"mockMethod\","
+      "\"args\":[\"orig\",1]},"
+      "\"outcome\":\"mocked\",\"output\":{\"returnValue\":\"mocked\"},"
+      "\"error\":null,\"steps\":["
+      "{\"src\":1,\"pri\":-1,\"name\":\"highPatch\",\"action\":\"next\","
+      "\"patch\":{\"args\":[\"patched\",2]}},"
+      "{\"src\":2,\"pri\":0,\"name\":\"midDecide\",\"action\":\"mock\","
+      "\"mock\":{\"returnValue\":\"mocked\"}},"
+      "{\"src\":1,\"pri\":1,\"name\":\"callObserver\",\"action\":\"observe\"}]}"
+      ","
+      "{\"traceId\":3,\"event\":\"jsb.result\",\"viewId\":\"v2\","
+      "\"invocationId\":\"inv-2\",\"module\":\"Bridge\","
+      "\"method\":\"mockMethod\","
+      "\"input\":{\"module\":\"Bridge\",\"method\":\"mockMethod\","
+      "\"value\":\"raw-res\"},"
+      "\"outcome\":\"original\",\"output\":{\"value\":\"raw-res\"},"
+      "\"error\":null,\"steps\":["
+      "{\"src\":1,\"pri\":0,\"name\":\"resObserver\",\"action\":\"observe\"}]}]"
+      "}");
+}
+
+TEST_F(HostScriptInterceptorTest,
+       DebugTracesRecordsErrorsInvalidDecisionsAndFilters) {
+  Install(Interceptor::Domain::kBTS);
+  Script(R"(
+    interceptor.on('jsb.call', function handler(e, c) {
+      if (e.method === 'throwErr') throw new Error('boom-handler');
+      if (e.method === 'badDec') return 123;
+      return c.proceed();
+    });
+    interceptor.observe('jsb.call', function obs(e) {
+      if (e.method === 'obsErr') throw new Error('boom-obs');
+    });
+    interceptor.on('jsb.result', function okRes(e, c) {
+      return c.proceed();
+    });
+  )");
+
+  auto dispatch_call = [&](const char* view_id, const char* inv_id,
+                           const char* method) {
+    lepus::Value event(lepus::Dictionary::Create());
+    event.SetProperty("viewId", lepus::Value(view_id));
+    event.SetProperty("invocationId", lepus::Value(inv_id));
+    event.SetProperty("module", lepus::Value("M"));
+    event.SetProperty("method", lepus::Value(method));
+    event.SetProperty("args", lepus::Value(lepus::CArray::Create()));
+    event.SetProperty("callbackIndices", lepus::Value(lepus::CArray::Create()));
+    return provider_->Dispatch(InterceptKind::kCall, event);
+  };
+
+  EXPECT_TRUE(dispatch_call("v1", "i1", "throwErr").failed);
+  EXPECT_TRUE(dispatch_call("v1", "i2", "badDec").failed);
+  EXPECT_FALSE(dispatch_call("v2", "i3", "obsErr").failed);
+  EXPECT_FALSE(dispatch_call("v2", "i4", "cleanOk").failed);
+  {
+    lepus::Value res_event(lepus::Dictionary::Create());
+    res_event.SetProperty("viewId", lepus::Value("v2"));
+    res_event.SetProperty("invocationId", lepus::Value("i4"));
+    res_event.SetProperty("module", lepus::Value("M"));
+    res_event.SetProperty("method", lepus::Value("cleanOk"));
+    res_event.SetProperty("value", lepus::Value(42));
+    EXPECT_FALSE(provider_->Dispatch(InterceptKind::kResult, res_event).failed);
+  }
+
+  auto summary = EvalString(R"(JSON.stringify((() => {
+    const errs = hsrFramework.debug.traces({ onlyErrors: true });
+    const byView = hsrFramework.debug.traces({ viewId: 'v1' });
+    const byInv = hsrFramework.debug.traces({ invocationId: 'i4' });
+    const byEvent = hsrFramework.debug.traces({ event: 'jsb.result' });
+    const lim1 = hsrFramework.debug.traces({ limit: 1 });
+    const lim0 = hsrFramework.debug.traces({ limit: 0 });
+    return {
+      errSummaries: errs.items.map(t => ({
+        id: t.traceId,
+        outcome: t.finalOutcome,
+        hasErr: t.error !== null,
+        actions: t.steps.map(s => s.action),
+        stepErrs: t.steps.filter(s => s.error).map(s => s.error.includes('boom') || s.error.includes('Invalid')),
+      })),
+      byViewIds: byView.items.map(t => t.traceId),
+      byInvEvents: byInv.items.map(t => t.event),
+      byEventIds: byEvent.items.map(t => t.traceId),
+      lim1Ids: lim1.items.map(t => t.traceId),
+      lim0Total: lim0.total,
+      lim0Len: lim0.items.length,
+    };
+  })()))");
+
+  EXPECT_EQ(summary,
+            "{\"errSummaries\":["
+            "{\"id\":1,\"outcome\":\"fallback_on_error\",\"hasErr\":true,"
+            "\"actions\":[\"throw\",\"observe\"],\"stepErrs\":[true]},"
+            "{\"id\":2,\"outcome\":\"fallback_on_error\",\"hasErr\":true,"
+            "\"actions\":[\"invalid\",\"observe\"],\"stepErrs\":[true]},"
+            "{\"id\":3,\"outcome\":\"proceeded\",\"hasErr\":false,"
+            "\"actions\":[\"proceed\",\"throw\"],\"stepErrs\":[true]}],"
+            "\"byViewIds\":[1,2],"
+            "\"byInvEvents\":[\"jsb.call\",\"jsb.result\"],"
+            "\"byEventIds\":[5],"
+            "\"lim1Ids\":[5],"
+            "\"lim0Total\":5,\"lim0Len\":0}");
+}
+
+TEST_F(HostScriptInterceptorTest,
+       DebugTracesSafePreviewHandlesBytesSpecialValuesAndDefaultLimit) {
+  Install(Interceptor::Domain::kUI);
+  const std::string long_url = "https://example.com/" + std::string(400, 'a');
+  Script(R"(
+    interceptor.on('resource.fetch', (e, c) =>
+      c.mock({ bytes: new Uint8Array([1, 2, 3, 4]).buffer }));
+    interceptor.on('view.loadTemplate', (e, c) => c.proceed());
+  )");
+
+  {
+    lepus::Value event(lepus::Dictionary::Create());
+    event.SetProperty("viewId", lepus::Value("v-bin"));
+    event.SetProperty("resourceType", lepus::Value("template"));
+    lepus::Value req(lepus::Dictionary::Create());
+    req.SetProperty("url", lepus::Value(long_url));
+    event.SetProperty("request", req);
+    ASSERT_FALSE(
+        provider_->Dispatch(InterceptKind::kResourceFetch, event).failed);
+  }
+  {
+    lepus::Value event(lepus::Dictionary::Create());
+    event.SetProperty("viewId", lepus::Value("v-bin"));
+    lepus::Value req(lepus::Dictionary::Create());
+    req.SetProperty("url", lepus::Value("tpl"));
+    auto bytes = std::make_unique<uint8_t[]>(6);
+    req.SetProperty(
+        "source", lepus::Value(lepus::ByteArray::Create(std::move(bytes), 6)));
+    event.SetProperty("request", req);
+    ASSERT_FALSE(
+        provider_->Dispatch(InterceptKind::kLoadTemplate, event).failed);
+  }
+  // Emit enough additional events to exceed DEFAULT_TRACE_LIMIT (200).
+  for (int i = 0; i < 203; ++i) {
+    ASSERT_FALSE(Dispatch(InterceptKind::kLoadTemplate).failed);
+  }
+
+  auto summary = EvalString(R"(JSON.stringify((() => {
+    const def = hsrFramework.debug.traces();
+    const all = hsrFramework.debug.traces({ limit: 300 });
+    return {
+      defTotal: def.total,
+      defLen: def.items.length,
+      defFirstId: def.items[0].traceId,
+      allLen: all.items.length,
+      resUrlLen: all.items[0].inputPreview.request.url.length,
+      resMockBytes: all.items[0].finalOutputPreview.bytes,
+      tplSourceBytes: all.items[1].inputPreview.source,
+    };
+  })()))");
+
+  EXPECT_EQ(summary,
+            "{\"defTotal\":205,\"defLen\":200,\"defFirstId\":6,\"allLen\":205,"
+            "\"resUrlLen\":420,"
+            "\"resMockBytes\":{\"kind\":\"bytes\",\"byteLength\":4},"
+            "\"tplSourceBytes\":{\"kind\":\"bytes\",\"byteLength\":6}}");
+}
+
+TEST_F(HostScriptInterceptorTest,
+       DebugTracesHandlesDeepPatchProtoKeysAndUnsafeHandlerName) {
+  Install(Interceptor::Domain::kBTS);
+  Script(R"(
+    interceptor.on('jsb.result', (e, c) => {
+      let deep = { leaf: 'ok' };
+      for (let i = 0; i < 59; i++) deep = { n: deep };
+      return c.proceed({ value: deep });
+    });
+    const fnGetter = (e, c) => c.next();
+    Object.defineProperty(fnGetter, 'name', {
+      get() {
+        throw new Error('name-getter-boom');
+      },
+    });
+    interceptor.on('jsb.call', fnGetter);
+    const fnProxy = new Proxy((e, c) => c.proceed(), {
+      getOwnPropertyDescriptor() {
+        throw new Error('proxy-boom');
+      },
+    });
+    interceptor.on('jsb.call', fnProxy);
+  )");
+
+  {
+    lepus::Value res_event(lepus::Dictionary::Create());
+    res_event.SetProperty("viewId", lepus::Value("v-deep"));
+    res_event.SetProperty("module", lepus::Value("M"));
+    res_event.SetProperty("method", lepus::Value("deep"));
+    res_event.SetProperty("value", lepus::Value(1));
+    auto res = provider_->Dispatch(InterceptKind::kResult, res_event);
+    ASSERT_FALSE(res.failed);
+    // Confirm the native patch retains all 60 nested levels intact.
+    lepus::Value cur = res.patch.GetProperty("value");
+    for (int i = 0; i < 59; ++i) {
+      ASSERT_TRUE(cur.IsTable()) << "depth " << i;
+      cur = cur.GetProperty("n");
+    }
+    ASSERT_TRUE(cur.IsTable());
+    EXPECT_EQ(cur.GetProperty("leaf").StdString(), "ok");
+  }
+
+  {
+    lepus::Value call_event(lepus::Dictionary::Create());
+    call_event.SetProperty("viewId", lepus::Value("v-proto"));
+    call_event.SetProperty("module", lepus::Value("M"));
+    call_event.SetProperty("method", lepus::Value("proto"));
+    auto args = lepus::CArray::Create();
+    lepus::Value arg_prim(lepus::Dictionary::Create());
+    arg_prim.SetProperty("__proto__", lepus::Value("raw-proto"));
+    lepus::Value nested(lepus::Dictionary::Create());
+    nested.SetProperty("nested", lepus::Value(42));
+    lepus::Value arg_obj(lepus::Dictionary::Create());
+    arg_obj.SetProperty("__proto__", nested);
+    args->push_back(arg_prim);
+    args->push_back(arg_obj);
+    call_event.SetProperty("args", lepus::Value(args));
+    call_event.SetProperty("callbackIndices",
+                           lepus::Value(lepus::CArray::Create()));
+    ASSERT_FALSE(provider_->Dispatch(InterceptKind::kCall, call_event).failed);
+  }
+
+  auto summary = EvalString(R"(JSON.stringify((() => {
+    const items = hsrFramework.debug.traces().items;
+    let node = items[0].steps[0].patchPreview.value;
+    let depth = 0;
+    while (node && typeof node === 'object') {
+      node = node.n;
+      depth++;
+    }
+    const a0 = items[1].inputPreview.args[0];
+    const a1 = items[1].inputPreview.args[1];
+    return {
+      count: items.length,
+      deepOutcome: items[0].finalOutcome,
+      deepMarker: node,
+      deepDepth: depth,
+      protoPrim: Object.getOwnPropertyDescriptor(a0, '__proto__')?.value,
+      protoObjNested: Object.getOwnPropertyDescriptor(a1, '__proto__')?.value?.nested,
+      protoObjIsPlain: Object.getPrototypeOf(a1) === Object.prototype,
+      callNames: items[1].steps.map(s => s.name),
+    };
+  })()))");
+
+  EXPECT_EQ(
+      summary,
+      "{\"count\":2,\"deepOutcome\":\"patched\",\"deepMarker\":\"[MaxDepth]\","
+      "\"deepDepth\":55,\"protoPrim\":\"raw-proto\",\"protoObjNested\":42,"
+      "\"protoObjIsPlain\":true,\"callNames\":[\"\",\"\"]}");
+}
+
 }  // namespace
 }  // namespace shell
 }  // namespace lynx

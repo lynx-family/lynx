@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "base/include/fml/thread.h"
+#include "base/include/value/array.h"
 #include "base/include/value/base_value.h"
 #include "base/include/value/table.h"
 #include "core/renderer/utils/devtool_lifecycle.h"
@@ -1388,6 +1389,87 @@ TEST_F(ProcessRuntimeTest,
   ASSERT_FALSE(empty.HasParseError());
   EXPECT_EQ(empty["total"].GetInt(), 4);
   EXPECT_EQ(empty["items"].Size(), 0u);
+}
+
+TEST_F(ProcessRuntimeTest, DebugTracesPersistsAcrossReloadAndLinksSourceEntry) {
+  InitializeWithInterceptor();
+  ASSERT_TRUE(Load(R"(
+    interceptor.on('jsb.call', function fromLoad(e, c) {
+      return c.next({ args: ['from-load'] });
+    }, { priority: 'high' });
+  )",
+                   Domain::kBTS)
+                  .success);
+  ASSERT_TRUE(Evaluate(Domain::kBTS, R"(
+    interceptor.on('jsb.call', function fromEval(e, c) {
+      return c.proceed();
+    });
+  )")
+                  ->Values()
+                  .front()
+                  .success);
+
+  OnRunner(runners_.bts, [] {
+    auto provider = Interceptor::Current({InterceptKind::kCall}, Domain::kBTS);
+    ASSERT_NE(provider, nullptr);
+    lepus::Value event(lepus::Dictionary::Create());
+    event.SetProperty("viewId", lepus::Value("1"));
+    event.SetProperty("invocationId", lepus::Value("inv-reload"));
+    event.SetProperty("module", lepus::Value("Example"));
+    event.SetProperty("method", lepus::Value("ping"));
+    auto args = lepus::CArray::Create();
+    args->push_back(lepus::Value("orig"));
+    event.SetProperty("args", lepus::Value(args));
+    event.SetProperty("callbackIndices", lepus::Value(lepus::CArray::Create()));
+    auto decision = provider->Dispatch(InterceptKind::kCall, event);
+    ASSERT_FALSE(decision.failed);
+  });
+
+  // Reload the Tool Realm and confirm prior traces survive with their original
+  // toolId and script entryId links intact.
+  ASSERT_TRUE(Load("globalThis.reloaded = true;", Domain::kBTS).success);
+
+  auto snap_json = Value(Domain::kBTS,
+                         "({ scripts: hsrFramework.debug.scripts(), traces: "
+                         "hsrFramework.debug.traces() })",
+                         true);
+  rapidjson::Document snap;
+  snap.Parse(snap_json.c_str());
+  ASSERT_FALSE(snap.HasParseError());
+
+  const auto& scripts = snap["scripts"]["items"];
+  ASSERT_EQ(scripts.Size(), 3u);
+  const int load1_id = scripts[0]["entryId"].GetInt();
+  const int eval1_id = scripts[1]["entryId"].GetInt();
+  const int64_t tool1_id = scripts[0]["toolId"].GetInt64();
+  const int64_t tool2_id = scripts[2]["toolId"].GetInt64();
+  EXPECT_NE(tool1_id, tool2_id);
+
+  const auto& traces_res = snap["traces"];
+  EXPECT_STREQ(traces_res["domain"].GetString(), "bts");
+  EXPECT_EQ(traces_res["activeToolId"].GetInt64(), tool2_id);
+  ASSERT_EQ(traces_res["items"].Size(), 1u);
+  const auto& t = traces_res["items"][0];
+  EXPECT_EQ(t["traceId"].GetInt(), 1);
+  EXPECT_EQ(t["toolId"].GetInt64(), tool1_id);
+  EXPECT_STREQ(t["event"].GetString(), "jsb.call");
+  EXPECT_STREQ(t["invocationId"].GetString(), "inv-reload");
+  EXPECT_STREQ(t["finalOutcome"].GetString(), "patched");
+  ASSERT_EQ(t["steps"].Size(), 2u);
+  EXPECT_EQ(t["steps"][0]["sourceEntryId"].GetInt(), load1_id);
+  EXPECT_STREQ(t["steps"][0]["name"].GetString(), "fromLoad");
+  EXPECT_STREQ(t["steps"][0]["action"].GetString(), "next");
+  EXPECT_EQ(t["steps"][1]["sourceEntryId"].GetInt(), eval1_id);
+  EXPECT_STREQ(t["steps"][1]["name"].GetString(), "fromEval");
+  EXPECT_STREQ(t["steps"][1]["action"].GetString(), "proceed");
+
+  // Confirm debug=true traces() read did not pollute scripts().
+  auto scripts_after_json =
+      Value(Domain::kBTS, "hsrFramework.debug.scripts()", true);
+  rapidjson::Document scripts_after;
+  scripts_after.Parse(scripts_after_json.c_str());
+  ASSERT_FALSE(scripts_after.HasParseError());
+  EXPECT_EQ(scripts_after["items"].Size(), 3u);
 }
 
 }  // namespace
