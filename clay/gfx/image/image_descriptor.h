@@ -5,6 +5,7 @@
 #ifndef CLAY_GFX_IMAGE_IMAGE_DESCRIPTOR_H_
 #define CLAY_GFX_IMAGE_IMAGE_DESCRIPTOR_H_
 
+#include <algorithm>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -19,6 +20,47 @@
 #include "clay/gfx/rendering_backend.h"
 
 namespace clay {
+
+// Resource geometry and scheduling shared by software and texture sources.
+// The owner thread updates the target. Tasks only see the submitted size.
+struct ImageDecodeState {
+  GrImageInfo original;
+  GrImageInfo target;
+
+  const GrImageInfo& Info() const {
+    return target.isEmpty() ? original : target;
+  }
+
+  bool Matches(const GraphicsImage& image) const {
+    const auto& info = Info();
+    const auto size = image.dimensions();
+    return size.x == info.width() && size.y == info.height();
+  }
+
+  // Reuse a fitting target. When either axis grows, use the requested pair
+  // rather than combining unrelated aspect ratios into a larger texture.
+  bool SetSize(skity::Vec2 size, bool force_original = false,
+               bool svg = false) {
+    if (!force_original &&
+        (!(size.x > 0 && size.y > 0) ||
+         (size.x <= target.width() && size.y <= target.height())))
+      return false;
+    int width = original.width();
+    int height = original.height();
+    if (!force_original && size.x <= width && size.y <= height) {
+      // Match the original pixel truncation. A subpixel dimension must not
+      // produce an empty bitmap or fall back to a full-size allocation.
+      width = std::max(1, static_cast<int>(size.x));
+      height = std::max(1, static_cast<int>(size.y));
+    } else if (svg) {
+      width = std::max(target.width(), static_cast<int>(size.x));
+      height = std::max(target.height(), static_cast<int>(size.y));
+    }
+    if (width == target.width() && height == target.height()) return false;
+    target = original.makeWH(width, height);
+    return true;
+  }
+};
 
 // Creates an image descriptor for encoded or decoded image data, describing
 // the width, height, and bytes per pixel for that image.

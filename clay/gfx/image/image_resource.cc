@@ -14,16 +14,13 @@
 namespace clay {
 
 ImageResource::ImageResource(std::shared_ptr<Image> image, bool owned_by_raster)
-    : owned_by_raster_(owned_by_raster), image_(image) {
+    : owned_by_raster_(owned_by_raster), image_(std::move(image)) {
   FML_DCHECK(image_);
   image_->AccessorCreated(this);
 }
 
 ImageResource::ImageResource(const ImageResource& other)
-    : image_(other.image_) {
-  FML_DCHECK(image_);
-  image_->AccessorCreated(this);
-}
+    : ImageResource(other.image_) {}
 
 ImageResource::~ImageResource() { ReleaseImage(); }
 
@@ -58,7 +55,7 @@ fml::RefPtr<GraphicsImage> ImageResource::GetGraphicsImage(
   }
 
   if (image_ && image_->IsDeferred() && !image_->DecodeWithPriority()) {
-    return GraphicsImage::MakeLazy(image_->shared_from_this());
+    return GraphicsImage::MakeLazy(image_);
   }
 
   if (image_) {
@@ -68,7 +65,7 @@ fml::RefPtr<GraphicsImage> ImageResource::GetGraphicsImage(
 }
 
 void ImageResource::SetTestImage(fml::RefPtr<GraphicsImage> img) {
-  image_for_test_ = img;
+  image_for_test_ = std::move(img);
 }
 
 int ImageResource::GetWidth() const {

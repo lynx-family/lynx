@@ -69,10 +69,20 @@ class ImageResource {
 
  private:
   void ReleaseImage();
-  bool owned_by_raster_;
+  bool owned_by_raster_ = false;
   fml::RefPtr<GraphicsImage> image_for_test_;
   std::shared_ptr<Image> image_ = nullptr;
   std::unordered_set<ImageResourceClient*> clients_;
 };
+
+// Ownership differs by backend, but views and painters use the same handle.
+#ifdef ENABLE_SKITY
+class ImageInstance;
+using ImageHandle = std::shared_ptr<ImageInstance>;
+using PaintImageResource = ImageInstance;
+#else
+using ImageHandle = std::unique_ptr<ImageResource>;
+using PaintImageResource = const ImageResource;
+#endif
 }  // namespace clay
 #endif  // CLAY_GFX_IMAGE_IMAGE_RESOURCE_H_
