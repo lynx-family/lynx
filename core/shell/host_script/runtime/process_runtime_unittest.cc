@@ -122,10 +122,14 @@ class FakeLynxView final : public LynxViewRefProxy {
  public:
   explicit FakeLynxView(
       std::shared_ptr<CommandLog> log, int session_id = 0,
-      std::shared_ptr<std::atomic<int>> session_queries = nullptr)
+      std::shared_ptr<std::atomic<int>> session_queries = nullptr,
+      base::LynxEntityId view_id = 0,
+      std::shared_ptr<std::atomic<int>> captures = nullptr)
       : log_(std::move(log)),
         session_id_(session_id),
-        session_queries_(std::move(session_queries)) {}
+        session_queries_(std::move(session_queries)),
+        view_id_(view_id),
+        captures_(std::move(captures)) {}
 
   bool DispatchCommand(const std::string& op, ViewCommandPayload payload,
                        CommandCallback) override {
@@ -182,6 +186,23 @@ class FakeLynxView final : public LynxViewRefProxy {
     return false;
   }
 
+  ViewObservationResult Capture(
+      const ViewObservationRequest& request) const override {
+    EXPECT_EQ(request.kind, ViewObservationRequest::Kind::kUITree);
+    using Status = ViewObservationResult::Status;
+    if (captures_) captures_->fetch_add(1);
+    if (!session_id_) return LynxViewRefProxy::Capture(request);
+    if (request.node_id == 7) return {Status::kUnavailable, {}};
+    if (request.node_id == 8)
+      return {Status::kOk, std::string(1024 * 1024 + 1, ' ')};
+    if (request.node_id == 9) return {Status::kOk, "{"};
+    const auto id = request.node_id.value_or(session_id_);
+    return {Status::kOk, "{\"kind\":\"uitree\",\"viewId\":\"" +
+                             std::to_string(view_id_) + "\",\"" +
+                             (request.node_id ? "node" : "root") +
+                             "\":{\"id\":" + std::to_string(id) + "}}"};
+  }
+
   std::optional<std::string> Query(const std::string& key) const override {
     if (key == "debugRouterSessionId") {
       if (session_queries_) session_queries_->fetch_add(1);
@@ -200,6 +221,8 @@ class FakeLynxView final : public LynxViewRefProxy {
   std::shared_ptr<CommandLog> log_;
   int session_id_ = 0;
   std::shared_ptr<std::atomic<int>> session_queries_;
+  base::LynxEntityId view_id_;
+  std::shared_ptr<std::atomic<int>> captures_;
 };
 
 lepus::Value LoadEvent(const std::string& view) {
@@ -286,6 +309,9 @@ class ProcessRuntimeTest : public ::testing::Test {
     return result.value_json;
   }
 
+  std::shared_ptr<std::atomic<int>> captures_ =
+      std::make_shared<std::atomic<int>>(0);
+
   void RegisterView(
       base::LynxEntityId view, const std::string& url, int session_id = 0,
       std::shared_ptr<std::atomic<int>> session_queries = nullptr) {
@@ -295,8 +321,8 @@ class ProcessRuntimeTest : public ::testing::Test {
               session_queries = std::move(session_queries)] {
                EXPECT_TRUE(LynxViewRegistry::GetInstance().Register(
                    view,
-                   std::make_shared<FakeLynxView>(commands_, session_id,
-                                                  session_queries),
+                   std::make_shared<FakeLynxView>(
+                       commands_, session_id, session_queries, view, captures_),
                    {{"url", EncodeJsonString(url)}}));
              });
   }
@@ -461,6 +487,175 @@ TEST_F(ProcessRuntimeTest, LynxViewProxyValidatesAndQueuesOperations) {
                             "updateViewport:1073742544,-2147482048,1",
                             "updateViewport:1073742385,0,0",
                         }));
+}
+
+TEST_F(ProcessRuntimeTest, UITreeObserversReadLiveViewsInEachDomain) {
+  RegisterView(10, "a", 100);
+  RegisterView(20, "b", 200);
+  InitializeWithInterceptor();
+  for (auto domain : {Domain::kBTS, Domain::kUI, Domain::kMTS}) {
+    ASSERT_EQ(Value(domain, R"(
+      globalThis.reads = [];
+      interceptor.observe('uitree', (event, view) => {
+        reads.push([event.kind, event.viewURL, view.viewId, event.root.id]);
+      });
+      interceptor.observe('uitree', e => reads.push(e.node.id),
+                          {viewId: '10', nodeId: 0});
+      typeof hsrFramework.observability)"),
+              "\"undefined\"");
+    Flush();
+    EXPECT_EQ(
+        Value(domain, "reads"),
+        "[[\"uitree\",\"a\",\"10\",100],[\"uitree\",\"b\",\"20\",200],0]");
+  }
+  EXPECT_TRUE(Commands().empty());
+}
+
+TEST_F(ProcessRuntimeTest, UITreeFollowsRenderNotificationsAndDisposal) {
+  InitializeWithInterceptor();
+  ASSERT_TRUE(Load(R"(
+    globalThis.events = [];
+    globalThis.trees = interceptor.observe('uitree', (e, view) => {
+      events.push([e.viewId, e.root.id, view === lynxViews.get(e.viewId)]);
+    });
+  )")
+                  .success);
+  RegisterView(10, "", 100);
+  RegisterView(20, "", 200);
+  const auto notify = [this](int id, const char* name) {
+    LynxViewRegistry::GetInstance().NotifyLifecycle(id, name);
+    // Drain the lifecycle event before waiting for its UI read.
+    EXPECT_EQ(Value(Domain::kBTS, "true"), "true");
+    Flush();
+    return Value(Domain::kBTS, "events");
+  };
+  EXPECT_EQ(notify(10, "dataUpdated"), "[]");
+  EXPECT_EQ(notify(10, "firstScreen"), "[[\"10\",100,true]]");
+  EXPECT_EQ(notify(20, "pageUpdate"), "[[\"10\",100,true],[\"20\",200,true]]");
+  EXPECT_EQ(Value(Domain::kBTS, "trees.dispose(); trees.dispose(); 1"), "1");
+  EXPECT_EQ(notify(10, "pageUpdate"), "[[\"10\",100,true],[\"20\",200,true]]");
+  EXPECT_TRUE(Commands().empty());
+}
+
+TEST_F(ProcessRuntimeTest, UITreeSharesReadsAndCoalescesUpdates) {
+  RegisterView(10, "", 100);
+  InitializeWithInterceptor();
+  auto& registry = LynxViewRegistry::GetInstance();
+  registry.NotifyLifecycle(10, "firstScreen");
+  EXPECT_EQ(Value(Domain::kBTS, "0"), "0");
+  Flush();
+  EXPECT_EQ(captures_->load(), 0);
+  {
+    RunnerBlock blocked(platform_->GetTaskRunner());
+    ASSERT_EQ(Value(Domain::kBTS, R"(
+      globalThis.samples = [];
+      interceptor.observe('uitree', e => samples.push(e.root.id));
+      interceptor.observe('uitree', e => samples.push(e.root.id + 1),
+                          {viewId:'10'});
+      0)"),
+              "0");
+    for (int i = 0; i < 5; ++i) registry.NotifyLifecycle(10, "pageUpdate");
+    EXPECT_EQ(Value(Domain::kBTS, "samples"), "[]");
+  }
+  Flush();
+  EXPECT_EQ(Value(Domain::kBTS, "0"), "0");
+  Flush();
+  EXPECT_EQ(Value(Domain::kBTS, "samples"), "[100,101,100,101]");
+  EXPECT_EQ(captures_->load(), 2);
+}
+
+TEST_F(ProcessRuntimeTest,
+       UITreeIsolatedObserversHonorPriorityAndToolLifetime) {
+  RegisterView(10, "", 100);
+  RegisterView(20, "", 200);
+  InitializeWithInterceptor();
+  {
+    RunnerBlock blocked(platform_->GetTaskRunner());
+    ASSERT_EQ(Value(Domain::kBTS, R"(
+      globalThis.events = [];
+      const viewId = '10';
+      const later = interceptor.observe('uitree', () => events.push('lost'),
+                                        {viewId, priority: 'low'});
+      interceptor.observe('uitree', e => events.push(e.root.id), {viewId});
+      interceptor.observe('uitree', e => {
+        later.dispose();
+        e.root.id = 0;
+        events.push('first');
+        return {action:'mock'};
+      }, {viewId, priority:'high'});
+      interceptor.observe('uitree', () => events.push('disposed'),
+                          {viewId}).dispose();
+      true)"),
+              "true");
+  }
+  Flush();
+  EXPECT_EQ(Value(Domain::kBTS, "events"), "[\"first\",100]");
+  {
+    RunnerBlock blocked(platform_->GetTaskRunner());
+    ASSERT_TRUE(Load(R"(
+      interceptor.observe('uitree', (e, view) => view.sendGlobalEvent('old'));
+    )")
+                    .success);
+    ASSERT_TRUE(Load("globalThis.events = [];").success);
+  }
+  Flush();
+  EXPECT_EQ(Value(Domain::kBTS, "events"), "[]");
+  EXPECT_TRUE(Commands().empty());
+}
+
+TEST_F(ProcessRuntimeTest, UITreeRejectsDecisionHooksAndReportsReadFailures) {
+  RegisterView(10, "", 100);
+  RegisterView(20, "");
+  InitializeWithInterceptor();
+  ASSERT_EQ(Value(Domain::kBTS, R"(
+    globalThis.errors = [];
+    const listen = (options) =>
+      interceptor.observe('uitree', e => errors.push(e.error), options);
+    const invalid = [
+      () => interceptor.on('uitree', () => {}),
+      () => listen({viewId:'010'}),
+      () => listen({nodeId:0}),
+      () => listen({viewId:'10',nodeId:-1}),
+      () => listen({viewId:'10',nodeId:0.5}),
+      () => listen({viewId:'10',nodeId:2147483648}),
+      () => interceptor.observe('jsb.call', () => {}, {viewId:'10'})
+    ];
+    let count = 0;
+    for (const register of invalid) {
+      try { register(); } catch (e) { if (e instanceof TypeError) count++; }
+    }
+    try { listen({viewId:'999'}); } catch (e) { errors.push(e.code); }
+    listen({viewId:'20'});
+    for (const nodeId of [7,8,9]) listen({viewId:'10',nodeId});
+    count)"),
+            "7");
+  Flush();
+  EXPECT_EQ(Value(Domain::kBTS, "errors"),
+            "[\"INVALID_STATE\",\"OBSERVATION_UNSUPPORTED\","
+            "\"OBSERVATION_UNAVAILABLE\",\"OBSERVATION_TOO_LARGE\","
+            "\"PLATFORM_ERROR\"]");
+  EXPECT_TRUE(Commands().empty());
+}
+
+TEST_F(ProcessRuntimeTest, QueuedUITreeCannotReadAReplacementView) {
+  RegisterView(10, "", 100);
+  InitializeWithInterceptor();
+  {
+    RunnerBlock blocked(platform_->GetTaskRunner());
+    ASSERT_EQ(Value(Domain::kBTS, R"(
+      globalThis.events = [];
+      interceptor.observe('uitree', e => events.push(e.viewId), {viewId:'10'});
+      true)"),
+              "true");
+    auto& registry = LynxViewRegistry::GetInstance();
+    registry.Unregister(10);
+    ASSERT_TRUE(
+        registry.Register(10, std::make_shared<FakeLynxView>(
+                                  commands_, 200, nullptr, 10, captures_)));
+  }
+  Flush();
+  EXPECT_EQ(Value(Domain::kBTS, "events"), "[]");
+  EXPECT_EQ(captures_->load(), 0);
 }
 
 TEST_F(ProcessRuntimeTest, DestroyedViewInvalidatesProxiesAndQueuedCommands) {

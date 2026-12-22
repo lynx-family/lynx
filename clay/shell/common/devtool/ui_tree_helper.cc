@@ -56,6 +56,8 @@ void WriteUITreeNode(JsonWriter& writer, clay::BaseView* view) {
   writer.Int(view->id());
   writer.Key("frame");
   WriteFrame(writer, view);
+  writer.Key("visible");
+  writer.Bool(view->Visible());
   writer.Key("children");
   writer.StartArray();
   WriteUITreeChildren(writer, view);

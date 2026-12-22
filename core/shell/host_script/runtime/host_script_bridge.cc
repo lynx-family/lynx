@@ -4,6 +4,7 @@
 
 #include "core/shell/host_script/runtime/host_script_bridge.h"
 
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <limits>
@@ -1159,6 +1160,26 @@ Napi::Value HostScriptBridge::DispatchViewCommand(const std::string& op,
     cmd.binary.assign(begin, begin + buf.ByteLength());
   }
 
+  std::optional<ViewObservationRequest> capture;
+  if (op == "capture") {
+    if (!cb_val.IsFunction() || ReadStr(payload, "kind") != "uitree" ||
+        !cmd.binary.empty()) {
+      return Napi::Boolean::New(env, false);
+    }
+    capture = ViewObservationRequest{ViewObservationRequest::Kind::kUITree,
+                                     std::nullopt};
+    auto node = payload.Get("nodeId");
+    if (!node.IsUndefined()) {
+      if (!node.IsNumber()) return Napi::Boolean::New(env, false);
+      const double id = node.As<Napi::Number>().DoubleValue();
+      if (!std::isfinite(id) || id < 0 || id != std::trunc(id) ||
+          id > std::numeric_limits<int32_t>::max()) {
+        return Napi::Boolean::New(env, false);
+      }
+      capture->node_id = static_cast<int32_t>(id);
+    }
+  }
+
   uint64_t cb_id = 0;
   LynxViewRefProxy::CommandCallback cmd_cb;
   if (cb_val.IsFunction()) {
@@ -1177,9 +1198,13 @@ Napi::Value HostScriptBridge::DispatchViewCommand(const std::string& op,
       }
     };
   }
-  bool accepted = LynxViewRegistry::GetInstance().PostCommand(
-      view, op, std::move(cmd),
-      MakeToolGuard(ReadUInt64(payload.Get("toolId"))), std::move(cmd_cb));
+  auto& registry = LynxViewRegistry::GetInstance();
+  auto guard = MakeToolGuard(ReadUInt64(payload.Get("toolId")));
+  bool accepted =
+      capture ? registry.PostCapture(view, *capture, std::move(guard),
+                                     std::move(cmd_cb))
+              : registry.PostCommand(view, op, std::move(cmd), std::move(guard),
+                                     std::move(cmd_cb));
   if (!accepted && cb_id != 0) async_callbacks_.erase(cb_id);
   return Napi::Boolean::New(env, accepted);
 }

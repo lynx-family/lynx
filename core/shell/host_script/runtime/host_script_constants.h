@@ -16,6 +16,12 @@ inline constexpr char kHostScriptKeyBytes[] = "bytes";
 // Shared error code strings reported across Host Script runtime modules.
 inline constexpr char kHostScriptErrInvalidArgument[] = "INVALID_ARGUMENT";
 inline constexpr char kHostScriptErrInvalidState[] = "INVALID_STATE";
+inline constexpr char kHostScriptErrObservationUnsupported[] =
+    "OBSERVATION_UNSUPPORTED";
+inline constexpr char kHostScriptErrObservationUnavailable[] =
+    "OBSERVATION_UNAVAILABLE";
+inline constexpr char kHostScriptErrObservationTooLarge[] =
+    "OBSERVATION_TOO_LARGE";
 inline constexpr char kHostScriptErrUnsupportedCommand[] =
     "UNSUPPORTED_COMMAND";
 inline constexpr char kHostScriptErrHsrDebugDisabled[] = "HSR_DEBUG_DISABLED";

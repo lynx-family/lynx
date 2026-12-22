@@ -54,6 +54,14 @@ interface FrameworkHandlerEntry extends HandlerLink {
   kind: number;
   active: boolean;
   tokenId: number;
+  viewId?: string;
+  nodeId?: number;
+}
+
+interface TreeRead {
+  record: HsrFrameworkViewRecord;
+  listeners: Set<FrameworkHandlerEntry>;
+  refresh: boolean;
 }
 
 interface ToolTimerRecord {
@@ -70,6 +78,7 @@ interface ToolRecord {
   timers: Map<number, ToolTimerRecord>;
   watchedViews: Set<string>;
   listeningViews: Set<string>;
+  treeReads: Map<string, TreeRead>;
 }
 
 interface PendingCallbackState {
@@ -407,7 +416,7 @@ export function bootstrapFramework(
   };
 
   const syncKindActive = (kind: number): void => {
-    if (!config.enableInterceptor) return;
+    if (!config.enableInterceptor || kind === InterceptKind.UITree) return;
     const activeTool = tools.get(activeToolId);
     const desired = Boolean(
       activeTool &&
@@ -760,12 +769,76 @@ export function bootstrapFramework(
     }
   };
 
+  // Share a UI read for the same Tool, View and node. Decode the result
+  // separately for each observer, outside the cross-Realm object copier.
+  const readTree = (
+    tool: ToolRecord,
+    viewId: string,
+    nodeId?: number,
+    initial?: FrameworkHandlerEntry
+  ): void => {
+    const head = tool.handlersByKind[InterceptKind.UITree];
+    const listeners = new intrinsics.Set<FrameworkHandlerEntry>();
+    for (let entry = head.next; entry; entry = entry.next) {
+      if (initial && entry !== initial) continue;
+      if (entry.viewId !== undefined && entry.viewId !== viewId) continue;
+      if (entry.nodeId === nodeId) listeners.add(entry);
+    }
+    if (!listeners.size) return;
+    const key = viewId + ':' + nodeId;
+    const record = liveViews.get(viewId) ?? ensureLiveView(viewId);
+    const pending = tool.treeReads.get(key);
+    if (pending && pending.record === record) {
+      if (initial) pending.listeners.add(initial);
+      else pending.refresh = true;
+      return;
+    }
+    const read = { record, listeners, refresh: false };
+    tool.treeReads.set(key, read);
+    const finish = (error: string | null, result?: unknown) => {
+      if (!active || !tool.alive || tool.treeReads.get(key) !== read) return;
+      tool.treeReads.delete(key);
+      if (liveViews.get(viewId) !== record || error === ErrorCode.InvalidState)
+        return;
+      // Honor priority, disposal and the original registration window.
+      for (let entry = head.next; entry; entry = entry.next) {
+        if (!tool.alive) return;
+        if (!entry.active || !listeners.has(entry)) continue;
+        const reply = invokeTool(tool.toolId, ToolOp.InterceptorCall, {
+          handlerId: entry.id,
+          kind: entry.kind,
+          observe: true,
+          viewId,
+          viewUrl: record.url,
+          event: result,
+          error,
+        });
+        if (!reply.ok && !reply.detached) {
+          bridge.dispatch(BridgeOp.ViewsReportError, {
+            message: reply.message || 'UI tree observer failed',
+          });
+        }
+      }
+      if (tool.alive && read.refresh) readTree(tool, viewId, nodeId);
+    };
+    if (
+      !bridge.dispatch(
+        BridgeOp.ViewPrefix + 'capture',
+        { viewId, kind: 'uitree', nodeId, toolId: tool.toolId },
+        finish
+      )
+    ) {
+      tool.treeReads.delete(key);
+    }
+  };
+
   const removeHandlerEntry = (tool: ToolRecord, link: HandlerLink): void => {
     const entry = link.next;
     if (!entry) return;
     // An in-flight dispatch can still be positioned on the removed entry.
     link.next = entry.next;
     entry.active = false;
+    if (entry.kind === InterceptKind.UITree) return;
     if (entry.tokenId !== 0) {
       bridge.dispatch(BridgeOp.InterceptorRevokeToken, {
         tokenId: entry.tokenId,
@@ -787,6 +860,7 @@ export function bootstrapFramework(
     tool.stagedTasks.length = 0;
     tool.watchedViews.clear();
     tool.listeningViews.clear();
+    tool.treeReads.clear();
 
     // Cancel all native timers owned by this Tool.
     tool.timers.forEach((t) => {
@@ -841,6 +915,7 @@ export function bootstrapFramework(
       timers: new intrinsics.Map(),
       watchedViews: new intrinsics.Set(),
       listeningViews: new intrinsics.Set(),
+      treeReads: new intrinsics.Map(),
     };
   };
 
@@ -929,12 +1004,21 @@ export function bootstrapFramework(
         timestamp: intrinsics.DateNow(),
       });
       const activeTool = tools.get(activeToolId);
-      if (
-        activeTool &&
-        activeTool.alive &&
-        !activeTool.staged &&
-        activeTool.listeningViews.has(viewId)
-      ) {
+      if (!activeTool || !activeTool.alive || activeTool.staged) return;
+      const tree = activeTool.handlersByKind[InterceptKind.UITree];
+      if ((name === 'firstScreen' || name === 'pageUpdate') && tree.next) {
+        const nodes = new intrinsics.Set<number | undefined>();
+        for (
+          let entry: FrameworkHandlerEntry | undefined = tree.next;
+          entry;
+          entry = entry.next
+        ) {
+          if (entry.viewId === undefined || entry.viewId === viewId)
+            nodes.add(entry.nodeId);
+        }
+        nodes.forEach((nodeId) => readTree(activeTool, viewId, nodeId));
+      }
+      if (activeTool.listeningViews.has(viewId)) {
         invokeTool(activeTool.toolId, ToolOp.ViewLifecycle, {
           viewId,
           name,
@@ -1208,7 +1292,15 @@ export function bootstrapFramework(
           true
         );
       }
-      if (!accepts(domain, kind)) {
+      const tree = kind === InterceptKind.UITree;
+      if (tree && payload.observe !== true) {
+        return errReply(
+          ErrorCode.InvalidArgument,
+          'uitree only supports observe()',
+          true
+        );
+      }
+      if (tree ? !config.enableViews : !accepts(domain, kind)) {
         return errReply(
           ErrorCode.InvalidArgument,
           'Interceptor event is not supported on this execution domain: ' +
@@ -1216,8 +1308,19 @@ export function bootstrapFramework(
           true
         );
       }
+      const viewId =
+        typeof payload.viewId === 'string' ? payload.viewId : undefined;
+      if (
+        tree &&
+        viewId !== undefined &&
+        !bridge.query(BridgeQuery.ViewAvailable, { viewId })
+      ) {
+        return errReply(ErrorCode.InvalidState, 'View is unavailable');
+      }
       const entry: FrameworkHandlerEntry = {
         id: nextHandlerId++,
+        viewId,
+        nodeId: typeof payload.nodeId === 'number' ? payload.nodeId : undefined,
         observe: payload.observe === true,
         priority: typeof payload.priority === 'number' ? payload.priority : 0,
         toolId,
@@ -1231,7 +1334,13 @@ export function bootstrapFramework(
         link = link.next;
       entry.next = link.next;
       link.next = entry;
-      if (!tool.staged && toolId === activeToolId) {
+      if (tree) {
+        runOrStage(tool, () => {
+          if (!entry.active) return;
+          const ids = viewId === undefined ? queryLiveIds() : [viewId];
+          for (const id of ids) readTree(tool, id, entry.nodeId, entry);
+        });
+      } else if (!tool.staged && toolId === activeToolId) {
         syncKindActive(kind);
       }
       return entry.id;
@@ -1244,7 +1353,12 @@ export function bootstrapFramework(
       return undefined;
     }
     if (method === FrameworkMethod.InterceptorReportError) {
-      bridge.dispatch(BridgeOp.InterceptorReportError, payload);
+      bridge.dispatch(
+        payload.kind === InterceptKind.UITree
+          ? BridgeOp.ViewsReportError
+          : BridgeOp.InterceptorReportError,
+        payload
+      );
       return undefined;
     }
     if (method === FrameworkMethod.InterceptorSettlePromise) {

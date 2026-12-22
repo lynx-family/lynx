@@ -3,6 +3,7 @@
 // LICENSE file in the root directory of this source tree.
 
 import type { Intrinsics } from './intrinsics.js';
+import { isCanonicalViewId } from './lynx-views.js';
 import { InterceptKind, InterceptKindNames } from './protocol.js';
 import type { HostScriptDomain } from './protocol.js';
 
@@ -92,7 +93,13 @@ export function createChainCache(
 export function validateOnArgs(
   intrinsics: Intrinsics,
   args: unknown[]
-): { name: string; fn: Function; priority: number } {
+): {
+  name: string;
+  fn: Function;
+  priority: number;
+  viewId?: string;
+  nodeId?: number;
+} {
   const name = args[0];
   const fn = args[1];
   const options = args[2];
@@ -108,12 +115,40 @@ export function validateOnArgs(
     );
   }
   let priority = 0;
+  let viewId: string | undefined;
+  let nodeId: number | undefined;
   if (options !== undefined) {
     const keys = intrinsics.ObjectKeys(options);
-    if (keys.length > 1 || (keys.length === 1 && keys[0] !== 'priority')) {
-      throw new intrinsics.TypeError('Unknown interceptor option');
+    let value: unknown;
+    for (let i = 0; i < keys.length; i++) {
+      const key = keys[i];
+      if (key === 'priority') {
+        value = options.priority;
+      } else if (name === 'uitree' && key === 'viewId') {
+        const id = options.viewId;
+        if (
+          id !== undefined &&
+          (typeof id !== 'string' || !isCanonicalViewId(id) || +id > 2147483647)
+        ) {
+          throw new intrinsics.TypeError('Expected a canonical View id');
+        }
+        viewId = id;
+      } else if (name === 'uitree' && key === 'nodeId') {
+        const id = options.nodeId;
+        if (
+          id !== undefined &&
+          (typeof id !== 'number' || id < 0 || (id | 0) !== id)
+        ) {
+          throw new intrinsics.TypeError('Expected a non-negative node id');
+        }
+        nodeId = id;
+      } else {
+        throw new intrinsics.TypeError('Unknown interceptor option');
+      }
     }
-    const value = keys.length ? options.priority : undefined;
+    if (nodeId !== undefined && viewId === undefined) {
+      throw new intrinsics.TypeError('A node id requires a View id');
+    }
     if (value === 'high') priority = -1;
     else if (value === 'low') priority = 1;
     else if (typeof value === 'number' && intrinsics.NumberIsFinite(value))
@@ -124,7 +159,7 @@ export function validateOnArgs(
       );
     }
   }
-  return { name, fn, priority };
+  return { name, fn, priority, viewId, nodeId };
 }
 
 export interface InterceptorValidator {

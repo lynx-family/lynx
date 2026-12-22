@@ -46,6 +46,7 @@ TEST_F_UI(UITreeHelperTest, SerializesUITree) {
   ASSERT_FALSE(tree.HasParseError());
   ASSERT_TRUE(tree.IsObject());
   EXPECT_STREQ(tree["name"].GetString(), "page");
+  EXPECT_EQ(tree["visible"].GetBool(), view_context_->GetPageView()->Visible());
   EXPECT_EQ(tree["id"].GetInt(), kRootId);
   ASSERT_EQ(tree["frame"].Size(), 4u);
   EXPECT_DOUBLE_EQ(tree["frame"][2].GetDouble(), 400);
@@ -53,6 +54,8 @@ TEST_F_UI(UITreeHelperTest, SerializesUITree) {
   const auto& parent = tree["children"][0];
   EXPECT_STREQ(parent["name"].GetString(), "view");
   EXPECT_EQ(parent["id"].GetInt(), kParentId);
+  EXPECT_EQ(parent["visible"].GetBool(),
+            view_context_->GetViewById(kParentId)->Visible());
   ASSERT_EQ(parent["children"].Size(), 1u);
   EXPECT_EQ(parent["children"][0]["id"].GetInt(), kChildId);
 }

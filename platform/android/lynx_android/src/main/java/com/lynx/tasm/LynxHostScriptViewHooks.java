@@ -7,6 +7,7 @@ import android.content.Context;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.RestrictTo;
+import com.lynx.tasm.behavior.ILynxUIRenderer;
 
 /** Thin engine-side bridge for the optional Host Script View hooks. */
 @RestrictTo(RestrictTo.Scope.LIBRARY)
@@ -14,6 +15,18 @@ public final class LynxHostScriptViewHooks {
   private static volatile Delegate sDelegate;
 
   private LynxHostScriptViewHooks() {}
+
+  /** Read through the engine's existing Clay delegate on the UI thread. */
+  @NonNull
+  public static String captureClayUI(@NonNull LynxView view, int nodeId) {
+    LynxTemplateRender render = view.mLynxTemplateRender;
+    ILynxUIRenderer renderer = render == null ? null : render.lynxUIRenderer();
+    if (renderer == null || renderer.getRenderType() != ILynxUIRenderer.RenderType.CLAY
+        || renderer.getUIDelegatePtr() == 0) {
+      return "";
+    }
+    return nodeId < 0 ? render.getLynxUITree() : render.getUINodeInfo(nodeId);
+  }
 
   /** Implementation supplied by the optional Host Script library on install. */
   @RestrictTo(RestrictTo.Scope.LIBRARY)

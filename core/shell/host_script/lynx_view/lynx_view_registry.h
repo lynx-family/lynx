@@ -76,6 +76,11 @@ class LynxViewRegistry {
                                    const std::string& key) const;
   std::vector<Entry> List() const;
 
+  // Posts a read against this exact registration. No command or interceptor
+  // is invoked for a capture, including when a provider is unavailable.
+  bool PostCapture(base::LynxEntityId view, ViewObservationRequest request,
+                   Guard guard, LynxViewRefProxy::CommandCallback callback);
+
   // Returns whether the command was accepted. On the UI runner it is skipped
   // when the guard fails or the View was unregistered meanwhile.
   bool PostCommand(base::LynxEntityId view, std::string op,
@@ -91,6 +96,10 @@ class LynxViewRegistry {
     std::unordered_map<std::string, std::string> properties;
   };
   LynxViewRegistry() = default;
+  using ViewTask =
+      std::function<void(LynxViewRefProxy&, LynxViewRefProxy::CommandCallback)>;
+  bool PostToView(base::LynxEntityId view, Guard guard,
+                  LynxViewRefProxy::CommandCallback callback, ViewTask task);
   void Broadcast(const LynxViewEvent& event);
 
   mutable std::mutex mutex_;

@@ -6130,6 +6130,7 @@ public class com::lynx::tasm::core::resource::LynxHostScriptResourceHooks :  {
 }
 
 public class com::lynx::tasm::LynxHostScriptViewHooks :  {
+  public static String com.lynx.tasm.LynxHostScriptViewHooks.captureClayUI(@NonNull LynxView view, int nodeId);
   public static void com.lynx.tasm.LynxHostScriptViewHooks.setDelegate(@Nullable Delegate delegate);
   public static Delegate com.lynx.tasm.LynxHostScriptViewHooks.getDelegate();
 }

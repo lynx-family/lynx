@@ -222,11 +222,16 @@ export function bootstrapTool(
       if (!active) {
         throw new intrinsics.Error('Interceptor is no longer active');
       }
-      const { name, fn, priority } = validateOnArgs(intrinsics, args);
+      const { name, fn, priority, viewId, nodeId } = validateOnArgs(
+        intrinsics,
+        args
+      );
       const handlerId = callFramework(FrameworkMethod.InterceptorRegister, {
         name,
         priority,
         observe,
+        viewId,
+        nodeId,
       }) as number;
       localHandlers.set(handlerId, fn);
       let disposed = false;
@@ -370,9 +375,30 @@ export function bootstrapTool(
       const viewId = typeof payload.viewId === 'string' ? payload.viewId : '';
       const viewUrl =
         typeof payload.viewUrl === 'string' ? payload.viewUrl : '';
-      const event = (intrinsics.isPlainObject(payload.event)
+      let event = (intrinsics.isPlainObject(payload.event)
         ? payload.event
         : {}) as Record<string, unknown>;
+      if (kind === InterceptKind.UITree) {
+        // Decode in each Tool callback. Deep trees stay out of the Realm copier.
+        let snapshot: unknown;
+        if (typeof payload.event === 'string') {
+          try {
+            snapshot = intrinsics.JSONParse(payload.event);
+          } catch {
+            // Do not expose malformed provider output.
+          }
+        }
+        event =
+          intrinsics.isPlainObject(snapshot) &&
+          snapshot.kind === 'uitree' &&
+          snapshot.viewId === viewId
+            ? snapshot
+            : {
+                kind: 'uitree',
+                viewId,
+                error: payload.error || ErrorCode.PlatformError,
+              };
+      }
       if (hasRequest(kind)) event.request = payload.request;
       intrinsics.ObjectDefineProperty(event, 'viewURL', {
         value: viewUrl,
@@ -381,6 +407,7 @@ export function bootstrapTool(
         configurable: false,
       });
       const proxy = views && viewId ? views.getProxy(viewId) : null;
+      if (kind === InterceptKind.UITree && !proxy) return undefined;
       if (payload.observe) {
         // Never serialize an observer's return value or arm a pending decision.
         reportNotificationRejection(fn(event, proxy), kind);

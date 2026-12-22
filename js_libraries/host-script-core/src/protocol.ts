@@ -16,6 +16,8 @@ export const InterceptKind = {
   ViewUpdateViewport: 7,
   ResourceFetch: 8,
   JsbResolveModule: 9,
+  // Framework-only notification. Never activate a native decision hook for it.
+  UITree: 10,
 } as const;
 
 export type InterceptKindValue = typeof InterceptKind[keyof typeof InterceptKind];
@@ -31,6 +33,7 @@ export const InterceptKindNames: readonly string[] = [
   'view.updateViewport',
   'resource.fetch',
   'jsb.resolveModule',
+  'uitree',
 ];
 
 export const DispatchStatus = {

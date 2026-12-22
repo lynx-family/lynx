@@ -72,6 +72,8 @@ using lynx::base::android::ScopedWeakGlobalJavaRef;
 using lynx::shell::InterceptKind;
 using lynx::shell::Interceptor;
 using lynx::shell::LynxViewRegistry;
+using lynx::shell::ViewObservationRequest;
+using lynx::shell::ViewObservationResult;
 
 BASE_STATIC_STRING_DECL(kUpdateData, "updateData");
 BASE_STATIC_STRING_DECL(kGlobalProps, "globalProps");
@@ -137,6 +139,28 @@ class AndroidLynxView final : public lynx::shell::LynxViewRefProxy {
     return ran && dispatched;
   }
 
+  ViewObservationResult Capture(
+      const ViewObservationRequest& request) const override {
+    using Status = ViewObservationResult::Status;
+    if (request.kind != ViewObservationRequest::Kind::kUITree) {
+      return {Status::kUnsupported, {}};
+    }
+    ViewObservationResult result{Status::kUnavailable, {}};
+    Run([&](JNIEnv* env, jobject view) {
+      auto bytes = Java_HostScriptViewHooks_captureUITree(
+          env, view, view_id_, request.node_id.value_or(-1));
+      if (bytes.IsNull()) return;
+      // Providers use an empty byte array for an exceeded traversal budget.
+      if (env->GetArrayLength(bytes.Get()) == 0) {
+        result.status = Status::kTooLarge;
+        return;
+      }
+      result = {Status::kOk,
+                JNIConvertHelper::ConvertToString(env, bytes.Get())};
+    });
+    return result;
+  }
+
   std::optional<std::string> Query(const std::string& key) const override {
     if (invalidated_.load()) return std::nullopt;
     JNIEnv* env = lynx::base::android::AttachCurrentThread();
@@ -152,7 +176,7 @@ class AndroidLynxView final : public lynx::shell::LynxViewRefProxy {
 
  private:
   template <typename Invoke>
-  bool Run(Invoke invoke) {
+  bool Run(Invoke invoke) const {
     JNIEnv* env = lynx::base::android::AttachCurrentThread();
     ScopedLocalJavaRef<jobject> view(view_);
     if (invalidated_.load() || view.IsNull()) return false;

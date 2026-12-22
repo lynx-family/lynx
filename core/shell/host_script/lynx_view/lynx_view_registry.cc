@@ -104,32 +104,66 @@ std::vector<LynxViewRegistry::Entry> LynxViewRegistry::List() const {
 bool LynxViewRegistry::PostCommand(base::LynxEntityId view, std::string op,
                                    ViewCommandPayload payload, Guard guard,
                                    LynxViewRefProxy::CommandCallback callback) {
+  return PostToView(
+      view, std::move(guard), std::move(callback),
+      [op = std::move(op), payload = std::move(payload)](
+          LynxViewRefProxy& proxy,
+          LynxViewRefProxy::CommandCallback cb) mutable {
+        if (!proxy.DispatchCommand(op, std::move(payload), cb) && cb) {
+          cb(kHostScriptErrUnsupportedCommand, std::nullopt);
+        }
+      });
+}
+
+bool LynxViewRegistry::PostCapture(base::LynxEntityId view,
+                                   ViewObservationRequest request, Guard guard,
+                                   LynxViewRefProxy::CommandCallback callback) {
+  if (!callback || (request.node_id && *request.node_id < 0)) return false;
+  return PostToView(
+      view, std::move(guard), std::move(callback),
+      [request](const LynxViewRefProxy& proxy,
+                LynxViewRefProxy::CommandCallback cb) {
+        auto result = proxy.Capture(request);
+        using Status = ViewObservationResult::Status;
+        if (result.status == Status::kUnsupported) {
+          cb(kHostScriptErrObservationUnsupported, std::nullopt);
+        } else if (result.status == Status::kTooLarge ||
+                   result.json.size() > 1024 * 1024) {
+          cb(kHostScriptErrObservationTooLarge, std::nullopt);
+        } else if (result.status != Status::kOk || result.json.empty()) {
+          cb(kHostScriptErrObservationUnavailable, std::nullopt);
+        } else {
+          cb(std::nullopt, std::move(result.json));
+        }
+      });
+}
+
+bool LynxViewRegistry::PostToView(base::LynxEntityId view, Guard guard,
+                                  LynxViewRefProxy::CommandCallback callback,
+                                  ViewTask task) {
   fml::RefPtr<fml::TaskRunner> runner;
+  std::shared_ptr<LynxViewRefProxy> proxy;
   {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (!ui_runner_ || !views_.count(view)) return false;
+    auto found = views_.find(view);
+    if (!ui_runner_ || found == views_.end()) return false;
     runner = ui_runner_;
+    proxy = found->second.proxy;
   }
-  runner->PostTask([this, view, op = std::move(op),
-                    payload = std::move(payload), guard = std::move(guard),
+  runner->PostTask([this, view, proxy = std::move(proxy),
+                    task = std::move(task), guard = std::move(guard),
                     callback = std::move(callback)]() mutable {
-    if (guard && !guard()) {
-      if (callback) callback(kHostScriptErrInvalidState, std::nullopt);
-      return;
-    }
-    std::shared_ptr<LynxViewRefProxy> proxy;
+    bool current;
     {
       std::lock_guard<std::mutex> lock(mutex_);
       auto found = views_.find(view);
-      if (found == views_.end()) {
-        if (callback) callback(kHostScriptErrInvalidState, std::nullopt);
-        return;
-      }
-      proxy = found->second.proxy;
+      current = found != views_.end() && found->second.proxy == proxy;
     }
-    if (!proxy->DispatchCommand(op, std::move(payload), callback) && callback) {
-      callback(kHostScriptErrUnsupportedCommand, std::nullopt);
+    if (!current || (guard && !guard())) {
+      if (callback) callback(kHostScriptErrInvalidState, std::nullopt);
+      return;
     }
+    task(*proxy, std::move(callback));
   });
   return true;
 }
