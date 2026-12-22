@@ -27,8 +27,10 @@ shared_library("lynx_shared_library") {
     "CoreData.framework",
     "QuartzCore.framework",
     "WebKit.framework",
-    "JavaScriptCore.framework",
   ]
+  if (jsengine_type == "jsc" || jsengine_type == "none") {
+    frameworks += [ "JavaScriptCore.framework" ]
+  }
 }
 
 group("lynx_common_deps") {
@@ -37,10 +39,12 @@ group("lynx_common_deps") {
     "../../../clay/lynx_adaptor:lynx_adaptor",
     "../../../clay/shell/platform/darwin/macos:flutter_framework_source",
     "../../../clay/shell/platform/embedder:embedder",
-    "../../../core/runtime/common/napi:napi_binding_jsc",
     "../../embedder:embedder",
     "common:common",
   ]
+  if (jsengine_type == "jsc" || jsengine_type == "none") {
+    deps += [ "../../../core/runtime/common/napi:napi_binding_jsc" ]
+  }
   if (enable_testbench_replay) {
     deps += [ "../../../core/services/replay" ]
   }
