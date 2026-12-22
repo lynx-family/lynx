@@ -9,6 +9,7 @@ import DevToolSettingsTest from './DevToolSettingsTest.test';
 import LynxResourceModuleTest from './LynxResourceModuleTest.test';
 import LynxGroupTest from './LynxGroupTest.test';
 import LynxViewGroupTest from './LynxViewGroupTest.test';
+import LynxBackgroundRuntimeTest from './LynxBackgroundRuntimeTest.test';
 
 export default function testsuite() {
   CanvasGroupTest();
@@ -18,4 +19,5 @@ export default function testsuite() {
   LynxResourceModuleTest();
   LynxGroupTest();
   LynxViewGroupTest();
+  LynxBackgroundRuntimeTest();
 }
