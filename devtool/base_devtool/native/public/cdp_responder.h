@@ -7,7 +7,7 @@
 
 #include <memory>
 #include <optional>
-#include <string>
+#include <string_view>
 #include <utility>
 
 #include "devtool/base_devtool/native/public/cdp_error_code.h"
@@ -93,7 +93,7 @@ class CDPResponder {
   // machine-readable classification and is not derived into the message). When
   // |message| is empty it falls back to the error type name for the code, e.g.
   // "Method not found" or "Internal error".
-  void SendError(CDPErrorCode code, const std::string& message = "") {
+  void SendError(CDPErrorCode code, std::string_view message = {}) {
     if (!sender_) {
       return;
     }
@@ -103,10 +103,13 @@ class CDPResponder {
     } else {
       response["id"] = Json::Value(Json::nullValue);
     }
-    Json::Value error(Json::objectValue);
+    if (message.empty()) {
+      message = ErrorTypeName(code);
+    }
+    auto& error = response["error"];
     error["code"] = static_cast<int>(code);
-    error["message"] = message.empty() ? ErrorTypeName(code) : message;
-    response["error"] = error;
+    error["message"] =
+        Json::Value(message.data(), message.data() + message.size());
     sender_->SendMessage("CDP", response);
     sender_.reset();
   }

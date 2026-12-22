@@ -37,6 +37,9 @@ class SyntheticGestureController
 
   void QueueSyntheticGesture(std::unique_ptr<SyntheticGesture> gesture,
                              CompletionCallback callback);
+  bool HasPendingGestures() const {
+    return active_gesture_ || !pending_gestures_.empty();
+  }
 
  private:
   struct PendingGesture {

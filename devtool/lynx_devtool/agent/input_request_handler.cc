@@ -7,7 +7,9 @@
 #include <cmath>
 #include <limits>
 #include <string>
+#include <string_view>
 #include <utility>
+#include <vector>
 
 #include "devtool/base_devtool/native/public/cdp_param_utils.h"
 #include "devtool/lynx_devtool/agent/devtool_platform_facade.h"
@@ -24,6 +26,10 @@ namespace devtool {
 
 namespace {
 
+// Android MotionEvent accepts pointer IDs from 0 to 31.
+constexpr int kMaxDispatchTouchPointId = 31;
+constexpr char kTouchCoordinateError[] =
+    "Could not convert legacy touch coordinates";
 constexpr int kDefaultTapDurationMs = 50;
 constexpr int kDefaultTapCount = 1;
 constexpr int kMaxSyntheticTapCount = 200;
@@ -41,8 +47,9 @@ bool ConvertGesturePoint(DevToolPlatformFacade& platform_facade,
   if (!platform_facade.ConvertLegacyTouchPoint(target_x, target_y) ||
       !std::isfinite(target_x) || std::abs(target_x) > kMaxCoordinate ||
       !std::isfinite(target_y) || std::abs(target_y) > kMaxCoordinate) {
-    responder->SendError(CDPErrorCode::ServerError,
-                         "Could not convert legacy touch coordinates");
+    if (responder) {
+      responder->SendError(CDPErrorCode::ServerError, kTouchCoordinateError);
+    }
     return false;
   }
   x = static_cast<float>(target_x);
@@ -434,18 +441,16 @@ InputRequestHandler::InputRequestHandler(
 
 InputRequestHandler::~InputRequestHandler() = default;
 
-bool InputRequestHandler::SetDevToolPlatformFacade(
+void InputRequestHandler::SetDevToolPlatformFacade(
     const std::shared_ptr<DevToolPlatformFacade>& devtool_platform_facade) {
-  const bool facade_changed =
-      devtool_platform_facade_ != devtool_platform_facade;
   devtool_platform_facade_ = devtool_platform_facade;
-  // The caller resets the gesture controller on the UI thread when the facade
-  // changed; the facade itself is updated synchronously so touch/insert
-  // requests observe it immediately.
-  return facade_changed;
 }
 
-void InputRequestHandler::Reset() { synthetic_gesture_controller_.reset(); }
+void InputRequestHandler::Reset(const DevToolPlatformFacade* facade) {
+  const auto target = facade ? facade->GetInputEventTarget() : nullptr;
+  CancelActiveTouches(target.get());
+  synthetic_gesture_controller_.reset();
+}
 
 void InputRequestHandler::EmulateTouchFromMouseEvent(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
@@ -495,6 +500,221 @@ void InputRequestHandler::DispatchMouseEvent(
   input->y_ = params["y"].asInt();
   devtool_platform_facade_->EmulateMouse(input);
   responder->SendSuccess();
+}
+
+std::size_t InputRequestHandler::TouchPoints::Find(int32_t id) const {
+  std::size_t index = 0;
+  while (index < count && points[index].id != id) {
+    ++index;
+  }
+  return index;
+}
+
+bool InputRequestHandler::TouchPoints::Inject(input::InputEventTarget& target,
+                                              input::PointerEventType type,
+                                              int32_t action_pointer_id) const {
+  // Build the platform's vector only when dispatching a native event.
+  input::PointerEvent event{
+      input::PointerSourceType::kTouch, type,
+      std::vector<input::Pointer>(points.data(), points.data() + count),
+      action_pointer_id};
+  if (type == input::PointerEventType::kDown) {
+    event.buttons = input::kPrimaryButton;
+  }
+  return target.InjectPointerEvent(event);
+}
+
+const char* InputRequestHandler::ParseDispatchTouchEvent(
+    const Json::Value& params, input::PointerEventType& type,
+    TouchPoints& request) {
+  using input::PointerEventType;
+  const char* begin;
+  const char* end;
+  if (!params.isObject() || !params["type"].getString(&begin, &end)) {
+    return "Invalid params: expected a touch event type";
+  }
+  const std::string_view name(begin, end - begin);
+  if (name == "touchStart") {
+    type = PointerEventType::kDown;
+  } else if (name == "touchMove") {
+    type = PointerEventType::kMove;
+  } else if (name == "touchEnd") {
+    type = PointerEventType::kUp;
+  } else if (name == "touchCancel") {
+    type = PointerEventType::kCancel;
+  } else {
+    return "Invalid params: expected touchStart, touchMove, touchEnd, or "
+           "touchCancel";
+  }
+
+  const auto& points = params["touchPoints"];
+  const auto count = points.size();
+  if (!points.isArray() || count > request.points.size() ||
+      (type == PointerEventType::kCancel
+           ? count != 0
+           : type != PointerEventType::kUp && count == 0)) {
+    return "Invalid params: invalid touchPoints for this event type";
+  }
+
+  bool explicit_ids = false;
+  constexpr std::string_view kId = "id";
+  for (Json::ArrayIndex i = 0; i < count; ++i) {
+    const auto& point = points[i];
+    auto& pointer = request.points[i];
+    if (!point.isObject() || !ReadFiniteFloatParam(point["x"], pointer.x) ||
+        !ReadFiniteFloatParam(point["y"], pointer.y)) {
+      return "Invalid params: touch points require finite numeric x and y";
+    }
+    const auto* id_value = point.find(kId.data(), kId.data() + kId.size());
+    const bool has_id = id_value != nullptr;
+    if (i != 0 && has_id != explicit_ids) {
+      return "Invalid params: all or none of the touch points must supply ids";
+    }
+    explicit_ids = has_id;
+    double id = i;
+    if ((has_id && !ReadFiniteNumberParam(*id_value, id)) || id < 0 ||
+        id > kMaxDispatchTouchPointId) {
+      return "Invalid params: touch point ids must be unique integers 0..31";
+    }
+    pointer.id = static_cast<int32_t>(id);
+    if (id != pointer.id || (i != 0 && request.points[0].id == pointer.id)) {
+      return "Invalid params: touch point ids must be unique integers 0..31";
+    }
+  }
+  request.count = count;
+  return nullptr;
+}
+
+void InputRequestHandler::DispatchTouchEvent(
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  const auto result = DispatchTouchEventImpl(params);
+  if (result.error) {
+    responder->SendError(result.code, result.error);
+  } else {
+    responder->SendSuccess();
+  }
+}
+
+InputRequestHandler::TouchDispatchResult
+InputRequestHandler::DispatchTouchEventImpl(const Json::Value& params) {
+  using input::PointerEventType;
+  PointerEventType type;
+  TouchPoints request;
+  if (const char* error = ParseDispatchTouchEvent(params, type, request)) {
+    return {error};
+  }
+
+  const auto target = devtool_platform_facade_
+                          ? devtool_platform_facade_->GetInputEventTarget()
+                          : nullptr;
+  const auto capabilities =
+      target ? target->GetPointerCapabilities() : input::PointerCapabilities{};
+  if (!capabilities.supports_touch || capabilities.max_touch_points <= 0) {
+    CancelActiveTouches(target.get());
+    return {"Touch input is unavailable for this target",
+            CDPErrorCode::ServerError};
+  }
+  if (synthetic_gesture_controller_ &&
+      synthetic_gesture_controller_->HasPendingGestures()) {
+    return {"A synthetic gesture is in progress", CDPErrorCode::ServerError};
+  }
+  if (type != PointerEventType::kDown && active_touch_points_.count == 0) {
+    return {"Invalid params: send touchStart first"};
+  }
+  if (type == PointerEventType::kDown || type == PointerEventType::kMove) {
+    std::size_t active_count = request.count;
+    for (std::size_t i = 0; i < active_touch_points_.count; ++i) {
+      if (request.Find(active_touch_points_.points[i].id) == request.count) {
+        ++active_count;
+      }
+    }
+    if (active_count > request.points.size()) {
+      return {"Invalid params: at most two touch points can be active"};
+    }
+    if (active_count >
+        static_cast<std::size_t>(capabilities.max_touch_points)) {
+      return {"Too many touch points for this target",
+              CDPErrorCode::ServerError};
+    }
+  }
+  for (std::size_t i = 0; i < request.count; ++i) {
+    auto& pointer = request.points[i];
+    if (!ConvertGesturePoint(*devtool_platform_facade_, nullptr, pointer.x,
+                             pointer.y)) {
+      return {kTouchCoordinateError, CDPErrorCode::ServerError};
+    }
+  }
+
+  const bool injected = type == PointerEventType::kCancel
+                            ? CancelActiveTouches(target.get())
+                            : UpdateTouchSequence(*target, type, request);
+  if (!injected) {
+    CancelActiveTouches(target.get());
+    return {"Input.dispatchTouchEvent failed", CDPErrorCode::ServerError};
+  }
+  return {};
+}
+
+bool InputRequestHandler::UpdateTouchSequence(input::InputEventTarget& target,
+                                              input::PointerEventType type,
+                                              const TouchPoints& request) {
+  using input::PointerEventType;
+  auto active = active_touch_points_;
+
+  // Chromium updates the listed IDs in ID order. An empty touchEnd releases
+  // all active points. Preserve the native pointer order within each event.
+  const bool releasing = type == PointerEventType::kUp;
+  auto updates = releasing && request.count == 0 ? active : request;
+  if (updates.count == 2 && updates.points[0].id > updates.points[1].id) {
+    std::swap(updates.points[0], updates.points[1]);
+  }
+  for (std::size_t i = 0; i < updates.count; ++i) {
+    const auto& pointer = updates.points[i];
+    const auto index = active.Find(pointer.id);
+    PointerEventType action;
+    if (releasing) {
+      if (index == active.count) {
+        continue;
+      }
+      action = PointerEventType::kUp;
+    } else if (index == active.count) {
+      if (active.count == active.points.size()) {
+        return false;
+      }
+      ++active.count;
+      action = PointerEventType::kDown;
+    } else {
+      const auto& previous = active.points[index];
+      if (previous.x == pointer.x && previous.y == pointer.y) {
+        continue;
+      }
+      action = PointerEventType::kMove;
+    }
+
+    active.points[index] = pointer;
+    if (!active.Inject(target, action, pointer.id)) {
+      return false;
+    }
+    if (releasing) {
+      --active.count;
+      if (index < active.count) {
+        // There is at most one contact left after releasing a pointer.
+        active.points[index] = active.points[active.count];
+      }
+    }
+    active_touch_points_ = active;
+  }
+  return true;
+}
+
+bool InputRequestHandler::CancelActiveTouches(input::InputEventTarget* target) {
+  if (active_touch_points_.count == 0) {
+    return true;
+  }
+  const auto active = active_touch_points_;
+  active_touch_points_.count = 0;
+  return target && active.Inject(*target, input::PointerEventType::kCancel,
+                                 active.points[0].id);
 }
 
 void InputRequestHandler::InsertText(
@@ -601,13 +821,19 @@ void InputRequestHandler::DispatchKeyEvent(
   responder->SendSuccess();
 }
 
-void InputRequestHandler::EnsureSyntheticGestureController(
+bool InputRequestHandler::EnsureSyntheticGestureController(
+    const std::shared_ptr<CDPResponder>& responder,
     const fml::RefPtr<fml::TaskRunner>& task_runner) {
-  if (synthetic_gesture_controller_) {
-    return;
+  if (active_touch_points_.count != 0) {
+    responder->SendError(CDPErrorCode::ServerError,
+                         "A dispatched touch sequence is in progress");
+    return false;
   }
-  synthetic_gesture_controller_ = input::SyntheticGestureController::Create(
-      devtool_platform_facade_->GetInputEventTarget(), task_runner);
+  if (!synthetic_gesture_controller_) {
+    synthetic_gesture_controller_ = input::SyntheticGestureController::Create(
+        devtool_platform_facade_->GetInputEventTarget(), task_runner);
+  }
+  return true;
 }
 
 void InputRequestHandler::SynthesizeTapGesture(
@@ -634,10 +860,10 @@ void InputRequestHandler::SynthesizeTapGesture(
   }
 
   if (!ConvertGesturePoint(*devtool_platform_facade_, responder, gesture.x,
-                           gesture.y)) {
+                           gesture.y) ||
+      !EnsureSyntheticGestureController(responder, task_runner)) {
     return;
   }
-  EnsureSyntheticGestureController(task_runner);
   auto response =
       std::make_shared<TapGestureResponse>(responder, gesture.tap_count);
   for (int tap_index = 0; tap_index < gesture.tap_count; ++tap_index) {
@@ -676,7 +902,9 @@ void InputRequestHandler::SynthesizePinchGesture(
                            gesture.y)) {
     return;
   }
-  EnsureSyntheticGestureController(task_runner);
+  if (!EnsureSyntheticGestureController(responder, task_runner)) {
+    return;
+  }
   // Mouse pinch support should route to a separate ctrl-modified scroll
   // gesture here once the corresponding target capability is available.
   synthetic_gesture_controller_->QueueSyntheticGesture(
@@ -723,7 +951,9 @@ void InputRequestHandler::SynthesizeScrollGesture(
       return;
     }
   }
-  EnsureSyntheticGestureController(task_runner);
+  if (!EnsureSyntheticGestureController(responder, task_runner)) {
+    return;
+  }
   synthetic_gesture_controller_->QueueSyntheticGesture(
       std::make_unique<input::SyntheticTouchScrollGesture>(gesture),
       [responder](input::SyntheticGestureResult result) {

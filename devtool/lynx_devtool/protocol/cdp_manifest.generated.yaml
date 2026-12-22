@@ -446,6 +446,10 @@ domains:
         origin: standard
         since: '4.4'
         source: devtool/lynx_devtool/agent/domain_agent/inspector_input_agent.cc
+      - name: dispatchTouchEvent
+        origin: standard
+        since: '4.7'
+        source: devtool/lynx_devtool/agent/domain_agent/inspector_input_agent.cc
       - name: emulateTouchFromMouseEvent
         origin: standard
         since: '4.1'
