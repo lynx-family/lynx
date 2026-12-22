@@ -8,6 +8,7 @@
 
 #include "base/include/lynx_actor.h"
 #include "core/public/list_engine_proxy.h"
+#include "core/shell/lynx_actor_specialization.h"
 #include "core/shell/lynx_engine.h"
 
 namespace lynx {
