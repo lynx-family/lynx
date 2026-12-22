@@ -1094,56 +1094,13 @@ TEST_F(DevToolMediatorTest, LogEntryAdded) {
           "Log.entryAdded") != std::string::npos);
 }
 
-TEST_F(DevToolMediatorTest, StartMemoryTracing) {
-  Json::Value params;
-  auto responder = std::make_shared<devtool::CDPResponder>(message_sender_, 1);
-  lynx::devtool::LynxGlobalDevToolMediator::GetInstance().MemoryStartTracing(
-      responder, params);
-  devtool_thread_->Join();
-  sleep(1);
-  EXPECT_EQ(devtool::MockReceiver::GetInstance().received_message_.second,
-            "{\n   \"id\" : 1,\n   \"result\" : {}\n}\n");
-}
-
-TEST_F(DevToolMediatorTest, StopMemoryTracing) {
-  Json::Value params;
-  auto responder = std::make_shared<devtool::CDPResponder>(message_sender_, 1);
-  lynx::devtool::LynxGlobalDevToolMediator::GetInstance().MemoryStopTracing(
-      responder, params);
-  devtool_thread_->Join();
-  sleep(1);
-  EXPECT_EQ(devtool::MockReceiver::GetInstance().received_message_.second,
-            "{\n   \"id\" : 1,\n   \"result\" : {}\n}\n");
-}
-
-TEST_F(DevToolMediatorTest,
-       StartMemoryTracingWithoutTaskRunnerReturnsServerError) {
+TEST_F(DevToolMediatorTest, MemoryUsageWithoutTaskRunnerReturnsServerError) {
   auto& mediator = devtool::LynxGlobalDevToolMediator::GetInstance();
   auto task_runner = mediator.default_task_runner_;
   mediator.default_task_runner_ = nullptr;
 
   auto responder = std::make_shared<devtool::CDPResponder>(message_sender_, 1);
-  mediator.MemoryStartTracing(responder, Json::Value());
-  mediator.default_task_runner_ = task_runner;
-
-  Json::Value response;
-  Json::Reader reader;
-  ASSERT_TRUE(reader.parse(
-      devtool::MockReceiver::GetInstance().received_message_.second, response));
-  EXPECT_EQ(response["error"]["code"].asInt(),
-            static_cast<int>(devtool::CDPErrorCode::ServerError));
-  EXPECT_EQ(response["error"]["message"].asString(),
-            "Cannot find default task runner");
-}
-
-TEST_F(DevToolMediatorTest,
-       StopMemoryTracingWithoutTaskRunnerReturnsServerError) {
-  auto& mediator = devtool::LynxGlobalDevToolMediator::GetInstance();
-  auto task_runner = mediator.default_task_runner_;
-  mediator.default_task_runner_ = nullptr;
-
-  auto responder = std::make_shared<devtool::CDPResponder>(message_sender_, 1);
-  mediator.MemoryStopTracing(responder, Json::Value());
+  mediator.MemoryGetAllMemoryUsage(responder, Json::Value());
   mediator.default_task_runner_ = task_runner;
 
   Json::Value response;

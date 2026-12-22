@@ -30,6 +30,17 @@ int FileStream::Open(const std::string& file, std::ios::openmode mode) {
 
 void FileStream::Close(int handle) { streams_.erase(handle); }
 
+int64_t FileStream::Size(int handle) {
+  auto it = streams_.find(handle);
+  if (it == streams_.end()) return -1;
+  auto* buf = it->second->rdbuf();
+  auto pos = buf->pubseekoff(0, std::ios::cur, std::ios::in);
+  if (pos < 0) return -1;
+  auto end = buf->pubseekoff(0, std::ios::end, std::ios::in);
+  return buf->pubseekpos(pos, std::ios::in) < 0 ? -1
+                                                : static_cast<int64_t>(end);
+}
+
 int FileStream::Read(int handle, char* buf, size_t size) {
   auto item = streams_.find(handle);
   if (item == streams_.end()) {

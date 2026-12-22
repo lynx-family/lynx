@@ -1,0 +1,152 @@
+summary: Lists BTS heap targets, captures an exited page's QuickJS slot, or opens the latest capture for reading.
+parameters:
+  - name: process
+    type: string
+    optional: true
+    description: Opaque process token returned by the inventory. Required to start, poll, or reopen a capture.
+  - name: captureId
+    type: string
+    optional: true
+    description: Client-generated key of 1 to 64 bytes. Use the same key to retry, poll, or reopen this capture.
+  - name: instanceId
+    type: integer
+    optional: true
+    minimum: 0
+    maximum: 2147483647
+    description: Exited page to capture. Omit when polling or reopening a capture.
+returns:
+  - name: process
+    type: string
+    optional: true
+    description: Token identifying this process lifetime. Returned only by the inventory request.
+  - name: pages
+    type: array
+    optional: true
+    description: Live and still-tracked exited pages, excluding pages with BTS disabled. Returned only by the inventory request.
+    items:
+      type: object
+      properties:
+        - name: instanceId
+          type: integer
+          description: Lynx instance ID. Pass this ID to capture an exited page.
+        - name: vm
+          type: integer
+          optional: true
+          minimum: 0
+          description: Pages with the same token in this inventory use the same VM. Absent when no VM is known. Do not compare tokens across requests.
+        - name: groupId
+          type: string
+          description: Page runtime group ID. Distinct VMs can have the same group ID.
+        - name: engine
+          type: string
+          enum: [quickjs, v8, jsvm, jsc, unknown]
+          description: BTS engine recorded for the page.
+        - name: url
+          type: string
+          description: Original page URL. Empty when unavailable.
+        - name: pageId
+          type: string
+          description: Page key resolved by the memory monitor.
+        - name: slot
+          type: integer
+          description: Recorded allocation slot. Use slotTracked to determine whether it is a tracked page slot.
+        - name: slotTracked
+          type: boolean
+          description: True when the page has a valid slot on a surviving QuickJS VM with slot tracking enabled. Only exited pages can be captured.
+        - name: exitedAtMs
+          type: integer
+          minimum: -1
+          description: Monotonic time of page exit in milliseconds, or -1 for a live page.
+        - name: postExitBindings
+          type: integer
+          minimum: 0
+          description: Number of additional page bindings to this VM since exit. Zero for live pages or when the VM is unknown.
+        - name: lastFullGcAtMs
+          type: integer
+          description: VM's last observed full GC in monotonic milliseconds. Use it as a residual measurement time only when lastFullGcBytes is nonnegative.
+        - name: lastFullGcBytes
+          type: integer
+          minimum: -1
+          description: Bytes retained in this slot at the last full GC after page exit. Zero is a measured value; -1 means no qualifying measurement.
+        - name: resources
+          type: object
+          optional: true
+          description: Map of platform-defined resource names to string values. Absent when the platform supplies no entries.
+  - name: pending
+    type: boolean
+    optional: true
+    description: Returned when polling. True while capture or writing is in progress; false when the file has been opened for reading.
+  - name: stream
+    ref: IO.StreamHandle
+    optional: true
+    description: Handle to the completed snapshot, positioned at byte zero. Returned when pending is false.
+  - name: size
+    type: integer
+    optional: true
+    minimum: 1
+    description: Length of the completed file in bytes. Returned when pending is false.
+  - name: requestedAtMs
+    type: integer
+    optional: true
+    description: Monotonic time in milliseconds when capture was requested. Returned when pending is false.
+  - name: description
+    type: string
+    optional: true
+    description: VM debug description captured with the snapshot. Returned when pending is false.
+events: []
+notes:
+  - Send requests to the global DevTool session (-1). Omit params or send an empty object to list targets without triggering GC.
+  - A new captureId with instanceId starts a capture and returns an empty acknowledgement before the file is ready. Snapshot generation can trigger GC and clear debugger console messages. Retrying the same key and instance does not trigger another capture or disturb an open reader.
+  - Omit instanceId to poll. Polling never triggers GC. Reopening a completed capture invalidates its previous handle and restarts reading at byte zero. Use IO.read with a positive size and IO.close when done. Closing the handle leaves the file in place until the next capture replaces it.
+  - Invalid tokens or parameters return InvalidParams. A different capture cannot start while one is pending. Busy, capture, or file errors return ServerError; engine-provided failure reasons are forwarded when polled.
+examples:
+  - title: List targets and identify an exited page with a tracked slot
+    request:
+      id: 1
+      method: Memory.heapSnapshot
+    response:
+      id: 1
+      result:
+        process: '928341000000'
+        pages:
+          - instanceId: 4
+            vm: 0
+            groupId: shared
+            engine: quickjs
+            url: https://example.org/page
+            pageId: demo
+            slot: 3
+            slotTracked: true
+            exitedAtMs: 950000
+            postExitBindings: 0
+            lastFullGcAtMs: 950100
+            lastFullGcBytes: 2048
+  - title: Start a capture
+    request:
+      id: 2
+      method: Memory.heapSnapshot
+      params: { process: '928341000000', captureId: 'key-1', instanceId: 4 }
+    response:
+      id: 2
+      result: {}
+  - title: Poll while the capture is pending
+    request:
+      id: 3
+      method: Memory.heapSnapshot
+      params: { process: '928341000000', captureId: 'key-1' }
+    response:
+      id: 3
+      result: { pending: true }
+  - title: Open the completed capture without triggering another GC
+    request:
+      id: 4
+      method: Memory.heapSnapshot
+      params: { process: '928341000000', captureId: 'key-1' }
+    response:
+      id: 4
+      result:
+        pending: false
+        stream: '1'
+        size: 1024
+        requestedAtMs: 950200
+        description: quickjs(gc)

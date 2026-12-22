@@ -189,16 +189,6 @@ void GlobalDevToolPlatformAndroid::FetchHSRScript(const std::string& source_url,
                                                            request_id);
 }
 
-void GlobalDevToolPlatformAndroid::StartMemoryTracing() {
-  JNIEnv* env = lynx::base::android::AttachCurrentThread();
-  Java_GlobalDevToolPlatformAndroidDelegate_startMemoryTracing(env);
-}
-
-void GlobalDevToolPlatformAndroid::StopMemoryTracing() {
-  JNIEnv* env = lynx::base::android::AttachCurrentThread();
-  Java_GlobalDevToolPlatformAndroidDelegate_stopMemoryTracing(env);
-}
-
 void GlobalDevToolPlatformAndroid::GetAllMemoryUsage(
     int64_t timeout_ms, MemoryUsageCallback callback) {
   if (!callback) {

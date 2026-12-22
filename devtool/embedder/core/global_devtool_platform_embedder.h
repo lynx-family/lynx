@@ -20,8 +20,6 @@ class GlobalDevtoolPlatformEmbedder
   GlobalDevtoolPlatformEmbedder() = default;
   ~GlobalDevtoolPlatformEmbedder() = default;
 
-  static void StartMemoryTracing();
-  static void StopMemoryTracing();
   static void GetAllMemoryUsage(
       int64_t timeout_ms,
       base::MoveOnlyClosure<void, const std::string&, const std::string&>

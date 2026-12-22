@@ -7,11 +7,10 @@
 
 #include <cstdint>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace lynx {
-namespace perfetto {
-class TrackEvent;
-}  // namespace perfetto
 namespace tasm {
 namespace report {
 struct MoveOnlyEvent;
@@ -28,10 +27,9 @@ std::string NormalizeMemoryVMName(const std::string& name);
 void SetMemoryVMName(report::MoveOnlyEvent& event, const std::string& name,
                      const char* property = "vm_name");
 
-#if ENABLE_TRACE_PERFETTO
-// Returns true when every supported resource field has a nonempty value.
-bool AddMemoryPageResourceTraceArgs(int32_t id, perfetto::TrackEvent& event);
-#endif
+// Keys have static lifetime and are defined only by the platform adapter.
+using MemoryPageResources = std::vector<std::pair<const char*, std::string>>;
+MemoryPageResources GetMemoryPageResources(int32_t id);
 
 }  // namespace performance
 }  // namespace tasm

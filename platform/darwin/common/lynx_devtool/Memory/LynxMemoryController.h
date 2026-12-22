@@ -3,19 +3,12 @@
 // LICENSE file in the root directory of this source tree.
 
 #import <Foundation/Foundation.h>
-#import <Lynx/LynxMemoryListener.h>
 
 typedef void (^LynxMemoryUsageResultCallback)(NSString* resultJson, NSString* errorMessage);
 
-@interface LynxMemoryController : NSObject <LynxMemoryReporter>
+@interface LynxMemoryController : NSObject
 
 + (instancetype)shareInstance;
-
-- (void)uploadImageInfo:(NSDictionary*)data;
-
-- (void)startMemoryTracing;
-
-- (void)stopMemoryTracing;
 
 - (void)queryAllMemoryUsageWithTimeoutMs:(int64_t)timeoutMs
                                 callback:(LynxMemoryUsageResultCallback)callback;

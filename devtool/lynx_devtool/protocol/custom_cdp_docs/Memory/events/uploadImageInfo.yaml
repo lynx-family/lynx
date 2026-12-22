@@ -1,5 +1,0 @@
-summary: Reports image memory usage collected by the platform memory monitor.
-parameters:
-  - name: data
-    type: object
-    description: Image memory report supplied by the platform.

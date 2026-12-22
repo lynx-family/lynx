@@ -51,8 +51,6 @@ class GlobalDevToolPlatformFacadeMock
     return controller;
   }
 
-  void StartMemoryTracing() override {}
-  void StopMemoryTracing() override {}
   void GetAllMemoryUsage(
       int64_t timeout_ms,
       lynx::devtool::GlobalDevToolPlatformFacade::MemoryUsageCallback callback)

@@ -71,10 +71,6 @@ struct LynxSettingCallbackState {
 
 class GlobalDevToolPlatformDarwin : public GlobalDevToolPlatformFacade {
  public:
-  void StartMemoryTracing() override { [GlobalDevToolPlatformDarwinDelegate startMemoryTracing]; }
-
-  void StopMemoryTracing() override { [GlobalDevToolPlatformDarwinDelegate stopMemoryTracing]; }
-
   void GetAllMemoryUsage(int64_t timeout_ms, MemoryUsageCallback callback) override {
     if (!callback) {
       return;
@@ -207,14 +203,6 @@ GlobalDevToolPlatformFacade& GlobalDevToolPlatformFacade::GetInstance() {
 }  // namespace lynx
 
 @implementation GlobalDevToolPlatformDarwinDelegate {
-}
-
-+ (void)startMemoryTracing {
-  [[LynxMemoryController shareInstance] startMemoryTracing];
-}
-
-+ (void)stopMemoryTracing {
-  [[LynxMemoryController shareInstance] stopMemoryTracing];
 }
 
 + (void)queryAllMemoryUsageWithTimeoutMs:(int64_t)timeoutMs
