@@ -9,7 +9,6 @@
 #include "clay/gfx/graphics_isolate.h"
 #include "clay/net/loader/resource_loader.h"
 #include "clay/net/loader/resource_loader_factory.h"
-#include "clay/shell/platform/common/desktop/codec/desktop_image.h"
 #include "clay/shell/platform/common/desktop/codec/desktop_image_codec_service.h"
 
 namespace clay {
@@ -45,10 +44,10 @@ ImageFetcherDesktop::ImageFetcherDesktop(
     std::shared_ptr<ServiceManager> service_manager)
     : ImageFetcher(intercept, task_runners, unref_queue, service_manager),
       codec_service_(GetImageCodecService(service_manager)) {}
-void ImageFetcherDesktop::FetchImage(const std::string& url,
-                                     const std::string& request_key,
-                                     const PlatformImageCallback& callback,
-                                     bool need_redirect) {
+void ImageFetcherDesktop::FetchSource(const std::string& url,
+                                      const std::string& request_key,
+                                      const ImageSourceCallback& callback,
+                                      bool need_redirect) {
   auto codec_service = codec_service_;
   std::shared_ptr<ResourceLoader> loader = GetOrCreateResourceLoader(
       resource_loader_intercept_, url, task_runners_.GetUITaskRunner(),
@@ -57,13 +56,15 @@ void ImageFetcherDesktop::FetchImage(const std::string& url,
     callback(nullptr, {});
     return;
   }
+  auto& request = image_request_map_.at(request_key);
   url_loader_map_[request_key] = loader;
+  std::weak_ptr<bool> lifetime = request.lifetime;
   loader->Load(
       url,
-      [self = GetWeakPtr(), request_key, callback, codec_service,
+      [self = GetWeakPtr(), lifetime, request_key, callback, codec_service,
        ui_task_runner = task_runners_.GetUITaskRunner()](const uint8_t* data,
                                                          size_t size) {
-        if (!self) {
+        if (!self || lifetime.expired()) {
           return;
         }
         if (!data || size == 0) {
@@ -86,15 +87,10 @@ void ImageFetcherDesktop::FetchImage(const std::string& url,
                                          ? codec_service->CreateCodecGenerator(
                                                raw_data, decode_size)
                                          : nullptr;
-                    if (!generator) {
-                      ui_task_runner->PostTask(
-                          [callback]() { callback(nullptr, {}); });
-                      return;
-                    }
-                    auto image =
-                        std::make_shared<DesktopImage>(std::move(generator));
-                    ui_task_runner->PostTask([image, callback, decode_size]() {
-                      callback(image, decode_size);
+                    ui_task_runner->PostTask([source = std::move(generator),
+                                              callback, decode_size]() mutable {
+                      const auto applied = source ? decode_size : Size{};
+                      callback(std::move(source), applied);
                     });
                   });
             });

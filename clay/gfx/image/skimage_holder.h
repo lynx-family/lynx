@@ -12,8 +12,6 @@
 
 namespace clay {
 
-class Codec;
-
 namespace testing {
 class ImagePainterTest;
 }  // namespace testing

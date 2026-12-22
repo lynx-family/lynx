@@ -2,18 +2,21 @@
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
-#include "clay/gfx/image/image_descriptor_skia.h"
+#include <algorithm>
+#include <utility>
 
-#include "base/include/fml/synchronization/shared_mutex.h"
 #include "base/trace/native/trace_event.h"
 #include "build/build_config.h"
 #include "clay/fml/logging.h"
 #include "clay/fml/mapping.h"
 #include "clay/gfx/graphics_isolate.h"
-#include "clay/gfx/image/multi_frame_codec.h"
-#include "clay/gfx/image/single_frame_codec.h"
+#include "clay/gfx/image/image_descriptor.h"
+#include "third_party/skia/include/codec/SkCodec.h"
+#include "third_party/skia/include/codec/SkCodecAnimation.h"
+#include "third_party/skia/include/codec/SkPixmapUtils.h"
 #include "third_party/skia/include/core/SkBitmap.h"
 #include "third_party/skia/include/core/SkColorPriv.h"
+#include "third_party/skia/include/core/SkImageGenerator.h"
 #include "third_party/skia/include/core/SkImageInfo.h"
 
 #ifdef ENABLE_TT_HEIF_DECODER
@@ -46,207 +49,221 @@ fml::RefPtr<ImageDescriptor> ImageDescriptor::Create(
   // This call will succeed if Skia has a built-in codec for this.
   // If it fails, we will check if the platform knows how to decode this image.
   std::unique_ptr<SkCodec> codec = SkCodec::MakeFromData(data);
-  fml::RefPtr<ImageDescriptor> descriptor;
-  if (!codec) {
-    std::unique_ptr<SkImageGenerator> generator =
-        PLATFORM_IMAGE_GENERATOR(data);
-    if (!generator) {
-      // We don't have a Skia codec for this image, and the platform doesn't
-      // know how to decode it.
+  if (codec) {
+    return fml::MakeRefCounted<ImageDescriptor>(
+        std::move(data), std::move(codec), enable_low_quality_image);
+  }
+
+  std::unique_ptr<SkImageGenerator> generator = PLATFORM_IMAGE_GENERATOR(data);
+  if (generator) {
+    return fml::MakeRefCounted<ImageDescriptor>(std::move(data),
+                                                std::move(generator));
+  }
+  // We don't have a Skia codec for this image, and the platform doesn't
+  // know how to decode it.
 #ifdef ENABLE_TT_HEIF_DECODER
-      // Try using fresco decoder
-      const uint8_t* heif_data = data->bytes();
-      uint32_t data_size = data->size();
-      if (HeifDecoder::IsHeifFile(heif_data, data_size)) {
-        uint32_t width, height, rotation = 0;
-        uint64_t duration = 0;
-        bool is_sequence = false;
-        HeifDecoder::GetHeifImageInfo(heif_data, data_size, &width, &height,
-                                      &rotation, &is_sequence, &duration);
-        if (!is_sequence) {
-          HeifOutputStream output =
-              enable_low_quality_image
-                  ? HeifDecoder::DecodeStaticHeifImgToRgb(heif_data, data_size,
-                                                          width, height)
-                  : HeifDecoder::DecodeStaticHeifImgToRgba(heif_data, data_size,
-                                                           width, height);
-          if (output.size == 0 || output.data == nullptr) {
-            FML_DLOG(ERROR) << "Fresco decode failed";
-            return nullptr;
-          }
-          sk_sp<SkData> data = SkData::MakeWithCopy(output.data, output.size);
-          return ImageDescriptorSkia::Create(
-              data, width, height, -1,
-              enable_low_quality_image
-                  ? ImageDescriptorSkia::PixelFormat::kRGB565
-                  : ImageDescriptorSkia::PixelFormat::kRGBA8888);
-        } else {
-          // TODO(fangzheyuan): support anim heic.
-          FML_DLOG(ERROR) << "UnSupport decoding anim heic format current";
-          return nullptr;
-        }
+  // Try using fresco decoder
+  const uint8_t* heif_data = data->bytes();
+  uint32_t data_size = data->size();
+  if (HeifDecoder::IsHeifFile(heif_data, data_size)) {
+    uint32_t width, height, rotation = 0;
+    uint64_t duration = 0;
+    bool is_sequence = false;
+    HeifDecoder::GetHeifImageInfo(heif_data, data_size, &width, &height,
+                                  &rotation, &is_sequence, &duration);
+    if (!is_sequence) {
+      HeifOutputStream output = enable_low_quality_image
+                                    ? HeifDecoder::DecodeStaticHeifImgToRgb(
+                                          heif_data, data_size, width, height)
+                                    : HeifDecoder::DecodeStaticHeifImgToRgba(
+                                          heif_data, data_size, width, height);
+      if (output.size == 0 || output.data == nullptr) {
+        FML_DLOG(ERROR) << "Fresco decode failed";
+        return nullptr;
       }
-#endif
-      FML_DLOG(ERROR) << "Invalid image data";
+      auto info = SkImageInfo::Make(
+          width, height,
+          enable_low_quality_image ? kRGB_565_SkColorType
+                                   : kRGBA_8888_SkColorType,
+          enable_low_quality_image ? kOpaque_SkAlphaType : kPremul_SkAlphaType);
+      return fml::MakeRefCounted<ImageDescriptor>(
+          SkData::MakeWithCopy(output.data, output.size), info,
+          info.minRowBytes());
+    } else {
+      // TODO(fangzheyuan): support anim heic.
+      FML_DLOG(ERROR) << "UnSupport decoding anim heic format current";
       return nullptr;
     }
-    descriptor =
-        fml::MakeRefCounted<ImageDescriptorSkia>(data, std::move(generator));
-  } else {
-    if (enable_low_quality_image) {
-      auto width = codec->dimensions().width();
-      auto height = codec->dimensions().height();
-      auto image_info = SkImageInfo::Make(width, height, kRGB_565_SkColorType,
-                                          kOpaque_SkAlphaType);
-      descriptor = fml::MakeRefCounted<ImageDescriptorSkia>(data, image_info,
-                                                            std::move(codec));
-    } else {
-      descriptor =
-          fml::MakeRefCounted<ImageDescriptorSkia>(data, std::move(codec));
-    }
   }
-  FML_DCHECK(descriptor);
-  return descriptor;
+#endif
+  FML_DLOG(ERROR) << "Invalid image data";
+  return nullptr;
 }
 
-fml::RefPtr<ImageDescriptorSkia> ImageDescriptorSkia::Create(
-    sk_sp<SkData> data, int width, int height, int row_bytes,
-    PixelFormat pixel_format) {
-  if (!data) {
-    FML_DLOG(ERROR) << "Buffer parameter must not be null";
-    return nullptr;
+ImageDescriptor::~ImageDescriptor() = default;
+
+ImageDescriptor::ImageDescriptor(GrDataPtr buffer, const SkImageInfo& info,
+                                 size_t row_bytes)
+    : buffer_(std::move(buffer)), row_bytes_(row_bytes), image_info_(info) {}
+
+ImageDescriptor::ImageDescriptor(GrDataPtr buffer,
+                                 std::unique_ptr<SkCodec> codec,
+                                 bool low_quality)
+    : buffer_(std::move(buffer)), codec_(std::move(codec)) {
+  if (!codec_) return;
+  image_info_ = codec_->getInfo();
+  if (SkEncodedOriginSwapsWidthHeight(codec_->getOrigin()))
+    image_info_ = SkPixmapUtils::SwapWidthHeight(image_info_);
+  if (low_quality) {
+    image_info_ = SkImageInfo::Make(width(), height(), kRGB_565_SkColorType,
+                                    kOpaque_SkAlphaType);
+  } else if (image_info_.alphaType() == kUnpremul_SkAlphaType) {
+    image_info_ = image_info_.makeAlphaType(kPremul_SkAlphaType);
   }
-
-  SkColorType color_type = kUnknown_SkColorType;
-  SkAlphaType alpha_type = kPremul_SkAlphaType;
-  switch (pixel_format) {
-    case PixelFormat::kRGBA8888:
-      color_type = kRGBA_8888_SkColorType;
-      break;
-    case PixelFormat::kBGRA8888:
-      color_type = kBGRA_8888_SkColorType;
-      break;
-    case PixelFormat::kRGB565:
-      color_type = kRGB_565_SkColorType;
-      alpha_type = kOpaque_SkAlphaType;
-      break;
-  }
-  FML_DCHECK(color_type != kUnknown_SkColorType);
-  auto image_info = SkImageInfo::Make(width, height, color_type, alpha_type);
-  return fml::MakeRefCounted<ImageDescriptorSkia>(
-      data, std::move(image_info),
-      row_bytes == -1 ? std::nullopt : std::optional<size_t>(row_bytes));
+  frame_count_ = std::max(1, codec_->getFrameCount());
 }
 
-ImageDescriptorSkia::ImageDescriptorSkia(sk_sp<SkData> buffer,
-                                         const SkImageInfo& image_info,
-                                         std::optional<size_t> row_bytes)
-    : ImageDescriptor(buffer, row_bytes) {
-  image_info_ = std::move(image_info);
-}
-
-ImageDescriptorSkia::ImageDescriptorSkia(sk_sp<SkData> buffer,
-                                         std::unique_ptr<SkCodec> codec)
-    : ImageDescriptor(buffer),
-      generator_(std::shared_ptr<SkCodecImageGenerator>(
-          static_cast<SkCodecImageGenerator*>(
-              SkCodecImageGenerator::MakeFromCodec(std::move(codec))
-                  .release()))),
-      platform_image_generator_(nullptr) {
-  image_info_ = CreateImageInfo();
-  single_frame_ = !generator_ || generator_->getFrameCount() == 1;
-}
-
-ImageDescriptorSkia::ImageDescriptorSkia(sk_sp<SkData> buffer,
-                                         const SkImageInfo& image_info,
-                                         std::unique_ptr<SkCodec> codec)
-    : ImageDescriptor(buffer),
-      generator_(std::shared_ptr<SkCodecImageGenerator>(
-          static_cast<SkCodecImageGenerator*>(
-              SkCodecImageGenerator::MakeFromCodec(std::move(codec))
-                  .release()))),
-      platform_image_generator_(nullptr) {
-  image_info_ = image_info;
-  single_frame_ = !generator_ || generator_->getFrameCount() == 1;
-}
-
-ImageDescriptorSkia::ImageDescriptorSkia(
-    sk_sp<SkData> buffer, std::unique_ptr<SkImageGenerator> generator)
-    : ImageDescriptor(buffer),
-      generator_(nullptr),
+ImageDescriptor::ImageDescriptor(sk_sp<SkData> buffer,
+                                 std::unique_ptr<SkImageGenerator> generator)
+    : buffer_(std::move(buffer)),
       platform_image_generator_(std::move(generator)) {
-  image_info_ = CreateImageInfo();
+  if (platform_image_generator_)
+    image_info_ = platform_image_generator_->getInfo();
 }
 
-const SkImageInfo ImageDescriptorSkia::CreateImageInfo() const {
-  if (generator_) {
-    return generator_->getInfo();
-  }
-  if (platform_image_generator_) {
-    return platform_image_generator_->getInfo();
-  }
-  return SkImageInfo::MakeUnknown();
+namespace {
+// Keep Skia's partial-image behavior for truncated or damaged streams.
+bool ReadPixels(SkCodec& codec, SkBitmap& bitmap,
+                const SkCodec::Options* options = nullptr) {
+  auto result = codec.getPixels(bitmap.pixmap(), options);
+  return result == SkCodec::kSuccess || result == SkCodec::kIncompleteInput ||
+         result == SkCodec::kErrorInInput;
 }
 
-fml::RefPtr<Codec> ImageDescriptorSkia::InstantiateCodec(int target_width,
-                                                         int target_height) {
-  fml::RefPtr<Codec> ui_codec;
-  if (!generator_ || generator_->getFrameCount() == 1) {
-    ui_codec = fml::MakeRefCounted<SingleFrameCodec>(
-        fml::RefPtr<ImageDescriptor>(this), target_width, target_height);
-  } else {
-    ui_codec = fml::MakeRefCounted<MultiFrameCodec>(generator_);
+// Prior frames are in encoded coordinates. Apply EXIF only to the output,
+// never to the pixels used by the codec to compose the next frame.
+bool Orient(SkBitmap& bitmap, SkEncodedOrigin origin) {
+  if (origin == kTopLeft_SkEncodedOrigin) return true;
+  SkBitmap output;
+  auto info = bitmap.info();
+  if (SkEncodedOriginSwapsWidthHeight(origin))
+    info = SkPixmapUtils::SwapWidthHeight(info);
+  if (!output.tryAllocPixels(info) ||
+      !SkPixmapUtils::Orient(output.pixmap(), bitmap.pixmap(), origin))
+    return false;
+  bitmap.swap(output);
+  return true;
+}
+}  // namespace
+
+FrameInfo ImageDescriptor::DecodeFrame(uint32_t width, uint32_t height,
+                                       FrameCursor* cursor) {
+  TRACE_EVENT("clay", "DecodeImage");
+  if (!buffer_ || !buffer_->size() || image_info_.isEmpty()) return {};
+  // The codec is shared, but the playback position belongs to its consumer.
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (!cursor || IsSingleFrame()) return {DecodeRaster(width, height), 0};
+  const int index = cursor->next;
+  cursor->next = (index + 1) % frame_count_;
+  SkCodec::FrameInfo frame{};
+  if (!codec_->getFrameInfo(index, &frame)) return {};
+  auto info = codec_->getInfo().makeColorType(kN32_SkColorType);
+  if (info.alphaType() == kUnpremul_SkAlphaType)
+    info = info.makeAlphaType(kPremul_SkAlphaType);
+  SkBitmap bitmap;
+  if (!bitmap.tryAllocPixels(info)) return {};
+  SkCodec::Options options;
+  options.fFrameIndex = index;
+  // Reuse only a legal predecessor. Otherwise SkCodec reconstructs it.
+  if (frame.fRequiredFrame != SkCodec::kNoFrame &&
+      cursor->prior_index >= frame.fRequiredFrame &&
+      cursor->prior_index < index &&
+      cursor->prior.readPixels(bitmap.pixmap())) {
+    options.fPriorFrame = cursor->prior_index;
   }
-  FML_DCHECK(ui_codec);
-  return ui_codec;
+  if (!ReadPixels(*codec_, bitmap, &options)) return {};
+  bitmap.setImmutable();
+  if (frame.fDisposalMethod !=
+      SkCodecAnimation::DisposalMethod::kRestorePrevious) {
+    cursor->prior = bitmap;
+    cursor->prior_index = index;
+  }
+  if (!Orient(bitmap, codec_->getOrigin())) return {};
+  bitmap.setImmutable();
+  return {GraphicsImage::MakeFromBitmap(bitmap), frame.fDuration};
 }
 
-fml::RefPtr<GraphicsImage> ImageDescriptorSkia::image() const {
-  SkAlphaType codec_alpha_type = GetCodecAlphaType();
-  // When using skia generator, if the origin image has alpha channel, we need
-  // to convert it to 565 manually. Otherwise decode will fail.
-  if (generator_ != nullptr &&
-      image_info_.colorType() == kRGB_565_SkColorType &&
-      codec_alpha_type != kOpaque_SkAlphaType) {
-    return Get565Image();
+fml::RefPtr<GraphicsImage> ImageDescriptor::DecodeBitmap(
+    const SkImageInfo& info) {
+  if (!codec_ && !platform_image_generator_) {
+    if (!info.validRowBytes(row_bytes_) ||
+        info.computeByteSize(row_bytes_) > buffer_->size())
+      return nullptr;
+    return GraphicsImage::MakeRasterData(info, buffer_, row_bytes_);
   }
   SkBitmap bitmap;
-  if (!bitmap.tryAllocPixels(image_info_)) {
-    FML_DLOG(ERROR) << "Failed to allocate memory for bitmap of size "
-                    << image_info_.computeMinByteSize() << "B";
-    return nullptr;
-  }
-
-  const auto& pixmap = bitmap.pixmap();
-  if (!GetPixels(pixmap)) {
-    FML_DLOG(ERROR) << "Failed to get pixels for image.";
+  auto raw = codec_ && SkEncodedOriginSwapsWidthHeight(codec_->getOrigin())
+                 ? SkPixmapUtils::SwapWidthHeight(info)
+                 : info;
+  if (!bitmap.tryAllocPixels(raw)) return nullptr;
+  if (codec_) {
+    if (!ReadPixels(*codec_, bitmap) || !Orient(bitmap, codec_->getOrigin()))
+      return nullptr;
+  } else if (!platform_image_generator_->getPixels(bitmap.pixmap())) {
     return nullptr;
   }
   bitmap.setImmutable();
   return GraphicsImage::MakeFromBitmap(bitmap);
 }
 
-bool ImageDescriptorSkia::GetPixels(const SkPixmap& pixmap) const {
-  fml::UniqueLock lock(*mutex_);
-  if (generator_) {
-    return generator_->getPixels(pixmap.info(), pixmap.writable_addr(),
-                                 pixmap.rowBytes());
+fml::RefPtr<GraphicsImage> ImageDescriptor::DecodeRaster(uint32_t width,
+                                                         uint32_t height) {
+  const auto original = image_info_.dimensions();
+  const auto target = SkISize::Make(width, height);
+  const bool resize = !target.isEmpty() && target != original;
+  fml::RefPtr<GraphicsImage> image;
+  if (codec_ && resize) {
+    // JPEG codecs round native sampling to eighths. Round up before the final
+    // scale.
+    float scale = std::max(static_cast<float>(width) / original.width(),
+                           static_cast<float>(height) / original.height());
+    auto dimensions = [&] {
+      auto size = codec_->getScaledDimensions(scale);
+      if (SkEncodedOriginSwapsWidthHeight(codec_->getOrigin()))
+        std::swap(size.fWidth, size.fHeight);
+      return size;
+    };
+    auto sampled = dimensions();
+    while (scale < 1.f && (sampled.width() < target.width() ||
+                           sampled.height() < target.height())) {
+      scale += 0.0625f;
+      sampled = dimensions();
+    }
+    if (sampled != original && !sampled.isEmpty())
+      image = DecodeBitmap(image_info_.makeDimensions(sampled));
   }
-  FML_DCHECK(platform_image_generator_);
-  return platform_image_generator_->getPixels(pixmap);
+  if (!image) {
+    const bool convert_565 =
+        codec_ && image_info_.colorType() == kRGB_565_SkColorType &&
+        codec_->getInfo().alphaType() != kOpaque_SkAlphaType;
+    image = convert_565 ? Get565Image() : DecodeBitmap(image_info_);
+  }
+  if (!image || !image->gr_image()) return nullptr;
+  if (!resize || image->imageInfo().dimensions() == target) return image;
+  SkBitmap scaled;
+  if (!scaled.tryAllocPixels(image->imageInfo().makeDimensions(target)) ||
+      !image->scalePixels(
+          scaled.pixmap(),
+          SkSamplingOptions(SkFilterMode::kLinear, SkMipmapMode::kNone),
+          SkImage::kDisallow_CachingHint))
+    return nullptr;
+  scaled.setImmutable();
+  return GraphicsImage::MakeFromBitmap(scaled);
 }
 
-SkAlphaType ImageDescriptorSkia::GetCodecAlphaType() const {
-  if (generator_) {
-    return generator_->getInfo().alphaType();
-  }
-  FML_DCHECK(platform_image_generator_);
-  return platform_image_generator_->getInfo().alphaType();
-}
-
-fml::RefPtr<GraphicsImage> ImageDescriptorSkia::Get565Image() const {
-  FML_DCHECK(generator_);
-  SkImageInfo info = generator_->getInfo();
+fml::RefPtr<GraphicsImage> ImageDescriptor::Get565Image() const {
+  FML_DCHECK(codec_);
+  SkImageInfo info = codec_->getInfo();
   int width = info.width();
   int height = info.height();
 
@@ -259,8 +276,7 @@ fml::RefPtr<GraphicsImage> ImageDescriptorSkia::Get565Image() const {
     return nullptr;
   }
 
-  if (!generator_->getPixels(temp_info, temp_bitmap.getPixels(),
-                             temp_bitmap.rowBytes())) {
+  if (!ReadPixels(*codec_, temp_bitmap)) {
     FML_DLOG(ERROR) << "Failed to get pixels for image.";
     return nullptr;
   }
@@ -287,6 +303,7 @@ fml::RefPtr<GraphicsImage> ImageDescriptorSkia::Get565Image() const {
     }
   }
 
+  if (!Orient(dst_bitmap, codec_->getOrigin())) return nullptr;
   dst_bitmap.setImmutable();
   return GraphicsImage::MakeFromBitmap(dst_bitmap);
 }

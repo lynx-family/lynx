@@ -79,6 +79,7 @@ std::shared_ptr<Image> Image::CreateImage(
     use_texture_backend = false;
   }
 
+  if (!use_texture_backend) decode_with_priority = false;
   auto image =
       new Image(url, data, weak_notifier, ui_runner, raster_runner, is_svg,
                 is_promise, enable_low_quality_image, use_texture_backend,
@@ -94,7 +95,9 @@ std::shared_ptr<Image> Image::CreateImage(
         [weak = image->weak_from_this()](bool success) {
           if (auto self = weak.lock()) {
             self->DecodeFinish(success);
-            if (!self->IsSVG() && !self->decode_with_priority_) {
+            if (!success) {
+              self->RetryFailedAnimationFrame();
+            } else if (!self->IsSVG() && !self->decode_with_priority_) {
               self->StartAnimation();
             }
           }
@@ -104,7 +107,7 @@ std::shared_ptr<Image> Image::CreateImage(
       upload_callback = [weak = image->weak_from_this()](bool success) {
         if (auto self = weak.lock()) {
           self->UploadFinish(success);
-          if (!self->IsSVG()) {
+          if (success && !self->IsSVG()) {
             self->StartAnimation();
           }
         }
@@ -137,12 +140,11 @@ std::shared_ptr<Image> Image::CloneImage(std::shared_ptr<Image> image) {
   if (!image) {
     return nullptr;
   }
+  // The descriptor serializes codec access. Each producer owns its cursor.
+  std::optional<std::lock_guard<std::recursive_mutex>> lock;
+  if (image->is_deferred_) lock.emplace(*image->mutex_);
   return Image::CreateImage(image->url_, image->image_producer_->GetData(),
-#ifndef ENABLE_SKITY
-                            nullptr,
-#else
                             image->image_producer_->GetDescriptor(),
-#endif  // ENABLE_SKITY
                             image->weak_notifier_, image->ui_runner_,
                             image->raster_runner_, image->is_svg_,
                             image->use_texture_backend_, image->is_promise_,
@@ -174,7 +176,8 @@ void Image::SetRawData(GrDataPtr data) {
   // Page).
   if (raw_data_) {
     // Equals with old data, do nothing.
-    if (memcmp(DATA_GET_DATA(raw_data_), DATA_GET_DATA(data),
+    if (data && DATA_GET_SIZE(raw_data_) == DATA_GET_SIZE(data) &&
+        memcmp(DATA_GET_DATA(raw_data_), DATA_GET_DATA(data),
                DATA_GET_SIZE(data)) == 0) {
       return;
     } else {
@@ -370,6 +373,7 @@ int Image::NextUniqueId() {
 
 void Image::CancelUpload() {
 #ifndef ENABLE_SKITY
+  image_producer_->CancelPendingUpload();
   // Cancel upload task, will affect only when ImageDecodeWithPriority is
   // enabled.
   ImageUploadManager::GetInstance().RemoveImageUploadTaskByImageId(image_id_);
@@ -473,7 +477,7 @@ void Image::SetLoopCount(int loop_count) {
     lock.emplace(*mutex_);
   }
 
-  loop_count_ = loop_count;
+  loops_.limit = loop_count;
 }
 
 void Image::SetAutoPlay(bool auto_play) {
@@ -496,7 +500,8 @@ void Image::ResetAnimation(bool reuse) {
   }
 
   current_frame_ = -1;
-  repetitions_complete_ = 0;
+  consecutive_frame_failures_ = 0;
+  loops_.completed = 0;
   animation_finished_ = false;
   running_state_ = kUndefined;
   current_frame_start_time_ = 0;
@@ -540,13 +545,37 @@ bool Image::HasCurrentFrameDurationPassed(const int64_t timestamp) const {
 // called from StartAnimation, maybe already locked mutex_;
 void Image::ScheduleNewFrame() { image_producer_->DecodeNextFrame(); }
 
-void Image::StartAnimation() {
+void Image::RetryFailedAnimationFrame() {
+  const size_t frames = FrameCount();
+  if (frames <= 1 || consecutive_frame_failures_ >= frames) return;
+  const auto failures = ++consecutive_frame_failures_;
+  if (failures == frames) return;
+
+  // The decoder has already advanced its cursor. Post even for software
+  // decoding, where scheduling the next frame inline would recurse.
+  auto runner = IsDeferred() ? raster_runner_ : ui_runner_;
+  if (!runner) return;
+  runner->PostTask([weak = weak_from_this(), failures] {
+    if (auto self = weak.lock()) self->StartAnimation(failures);
+  });
+}
+
+void Image::StartAnimation(size_t retry_after_failures) {
   std::optional<std::lock_guard<std::recursive_mutex>> lock;
   if (is_deferred_) {
     lock.emplace(*mutex_);
   }
 
+  if (retry_after_failures &&
+      retry_after_failures != consecutive_frame_failures_)
+    return;
   HandlePendingOperations();
+  // Autoplay controls playback after the first displayable frame is ready.
+  if (retry_after_failures &&
+      (IsAnimationFinished() || running_state_ == kPause ||
+       ShouldPauseAnimation())) {
+    return;
+  }
 
   // TODO(yudingqian): This is a workaround for images whose graphics resource
   // might be release by GPUResourceCache(e.g. when up to cache limit) but
@@ -635,9 +664,9 @@ void Image::AdvanceAnimation() {
 
   ++current_frame_;
   if (current_frame_ == static_cast<int>(FrameCount()) - 1) {
-    ++repetitions_complete_;
+    ++loops_.completed;
     OnCurrentLoopComplete();
-    if (loop_count_ > 0 && repetitions_complete_ >= loop_count_) {
+    if (loops_.Finished(loops_.completed)) {
       animation_finished_ = true;
       OnFinalLoopComplete();
     }
@@ -672,6 +701,7 @@ bool Image::ShouldPauseAnimation() const {
 
 // called from decode_callback, maybe already locked mutex_ by ImageProducer.;
 void Image::DecodeFinish(bool success) {
+  if (success) consecutive_frame_failures_ = 0;
   if (IsDeferred()) {
     // If the `render_info_` of `ImageProducer` has been changed, we need to
     // recreate the displaylist to make sure `drawImageRect` method has the

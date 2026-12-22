@@ -14,7 +14,6 @@
 #include "base/include/fml/task_runner.h"
 #include "clay/fml/logging.h"
 #include "clay/gfx/gpu_object.h"
-#include "clay/gfx/image/image_decoder.h"
 #include "clay/gfx/image/image_descriptor.h"
 #include "clay/gfx/image/skimage_holder.h"
 
@@ -54,11 +53,8 @@ class GraphicsIsolate final : public GraphicsDelegate {
 
   void RemoveUnrefQueue(fml::RefPtr<fml::TaskRunner> task_runner);
 
-  std::shared_ptr<ImageDecoder> GetImageDecoder();
-
  private:
   GraphicsDelegate* delegate_ = nullptr;
-  std::shared_ptr<ImageDecoder> image_decoder_;
   std::unordered_map<int, fml::RefPtr<GPUUnrefQueue>> unref_queue_map_;
 };
 
