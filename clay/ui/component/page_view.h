@@ -268,6 +268,9 @@ class PageView : public BaseView,
 #endif
 
 #ifndef ENABLE_SKITY
+  fml::RefPtr<ImageFetcher> GetImageFetcher() {
+    return GetImageResourceFetcher();
+  }
   fml::RefPtr<ImageResourceFetcher> GetImageResourceFetcher();
   void SetImageResourceFetcher(
       fml::RefPtr<ImageResourceFetcher> image_resource_fetcher);

@@ -54,7 +54,7 @@ void SkityDecodingImage::ScheduleDecodeAndUpload(
     const LazyImageDecodeCallback& callback) {
   callback_ = callback;
   if (!image_resource_) {
-    image_resource_ = raw_image_->GetAccessor(true);
+    image_resource_ = raw_image_->NewInstance(true);
     image_resource_->AddImageResourceClient(this);
   }
   if (auto g_image = image_resource_->GetImage()->GetGraphicsImage()) {

@@ -27,6 +27,11 @@ ImageDataCache::ImageDataCache()
   desired_cache_bytes_ = max_cached_bytes_ * kDesiredOccupancyRatio;
 }
 
+std::string ImageDataCache::NoRedirectKey(const std::string& url) {
+  if (url.empty() || url.compare(0, 5, "data:") == 0) return {};
+  return std::string(1, '\0') + url;
+}
+
 void ImageDataCache::SetMaxCachedBytes(size_t max_bytes) {
   std::lock_guard<std::mutex> lock(mutex_);
   max_cached_bytes_ = max_bytes;

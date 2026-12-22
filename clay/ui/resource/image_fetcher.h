@@ -199,20 +199,34 @@ class ImageFetcher : public fml::RefCountedThreadSafe<ImageFetcher> {
   std::shared_ptr<ResourceLoaderIntercept> resource_loader_intercept_;
   std::shared_ptr<ServiceManager> service_manager_;
   clay::TaskRunners task_runners_;
+  struct Subscription {
+    ImageFetchID id;
+    ImageCallback callback;
+    ImageFetchOptions options;
+    std::string cache_key;
+  };
   struct ImageRequest {
     // Stable even when the first consumer cancels and others keep loading.
     ImageFetchID generation = 0;
     std::shared_ptr<ResourceLoader> loader;
-    std::vector<std::pair<ImageFetchID, ImageCallback>> callbacks;
+    std::vector<Subscription> callbacks;
   };
   using Requests = std::unordered_map<std::string, ImageRequest>;
-  Requests image_request_map_;
+  // Redirect policy belongs to the transport, independently of decoding.
+  Requests requests_by_redirect_[2];
+  // A callback can synchronously complete another request. Keep each batch
+  // reachable for cancellation until its remaining subscribers are notified.
+  struct DispatchingRequest {
+    Requests::node_type completed;
+    DispatchingRequest* previous;
+  };
+  DispatchingRequest* dispatching_ = nullptr;
   fml::WeakPtrFactory<ImageFetcher> weak_factory_{this};
 
   ImageFetchID StartRequest(const std::string& url, const std::string& key,
                             ImageCallback&& callback,
                             const ImageFetchOptions& options);
-  void CancelRequestLoad(Requests::iterator request);
+  void CancelRequestLoad(Requests& requests, Requests::iterator request);
 #endif  // ENABLE_SKITY
 };
 

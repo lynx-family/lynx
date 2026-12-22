@@ -27,6 +27,8 @@ class ImageDataCache {
   void SetMaxCachedBytes(size_t bytes);
   void ClearCache();
 
+  // Data URLs and anonymous images are never retained as encoded data.
+  static std::string NoRedirectKey(const std::string& url);
   GrDataPtr GetImageData(const std::string& url);
   void CacheImageData(const std::string& url, GrDataPtr image_data);
   void ReleaseOrArchiveImageData(const std::string& url);

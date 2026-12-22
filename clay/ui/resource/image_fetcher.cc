@@ -1,30 +1,38 @@
 // Copyright 2021 The Lynx Authors. All rights reserved.
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
+
 #include "clay/ui/resource/image_fetcher.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <functional>
+#include <iterator>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
-#include <vector>
 
+#ifndef ENABLE_SKITY
+#include "base/include/closure.h"
+#endif
 #include "base/include/md5.h"
 #include "clay/common/service/service_manager.h"
-#include "clay/gfx/image/animated_image.h"
-#include "clay/gfx/image/base_image.h"
-#include "clay/gfx/image/static_image.h"
-#include "clay/gfx/image/svg_image.h"
 #include "clay/net/loader/resource_loader.h"
 #include "clay/net/loader/resource_loader_factory.h"
 #include "clay/net/loader/resource_loader_intercept.h"
 #include "clay/net/url/url_helper.h"
+#ifdef ENABLE_SKITY
+#include "clay/gfx/image/animated_image.h"
+#include "clay/gfx/image/base_image.h"
+#include "clay/gfx/image/static_image.h"
+#include "clay/gfx/image/svg_image.h"
 #ifdef ENABLE_SKITY_CODEC
 #include "skity/codec/codec.hpp"
 #endif
 #include "skity/graphic/image.hpp"
+#endif
 
 namespace clay {
 
@@ -34,7 +42,7 @@ uint64_t NextUniqueID() {
   static std::atomic<uint64_t> next_id(1);
   uint64_t id;
   do {
-    id = next_id.fetch_add(1);
+    id = next_id.fetch_add(1, std::memory_order_relaxed);
   } while (id == 0);  // 0 is reserved for an invalid id.
   return id;
 }
@@ -43,7 +51,7 @@ std::shared_ptr<ResourceLoader> GetOrCreateResourceLoader(
     std::shared_ptr<ResourceLoaderIntercept> intercept, const std::string& url,
     fml::RefPtr<fml::TaskRunner> task_runner,
     std::shared_ptr<ServiceManager> service_manager) {
-#if OS_ANDROID
+#if OS_ANDROID && (defined(ENABLE_SKITY) || !ENABLE_HEADLESS)
   // Assuming that the `task_runner` will never be changed.
   if (url.compare(0, 5, "data:") == 0) {
     static auto data_loader =
@@ -55,12 +63,16 @@ std::shared_ptr<ResourceLoader> GetOrCreateResourceLoader(
       ResourceLoaderFactory::Create("https://", std::move(task_runner));
   return url_loader;
 #else
-  std::shared_ptr<ResourceLoader> loader = ResourceLoaderFactory::Create(
-      url, task_runner, intercept, service_manager);
-  return loader;
+  return ResourceLoaderFactory::Create(url, task_runner, intercept,
+                                       service_manager);
 #endif
 }
 
+std::string CacheIdentifier(const std::string& url) {
+  return url.compare(0, 5, "data:") == 0 ? lynx::base::md5(url) : url;
+}
+
+#ifdef ENABLE_SKITY
 fml::RefPtr<fml::TaskRunner> GetImageCacheCleanupTaskRunner(
     const TaskRunners& task_runners) {
 #if defined(OS_IOS)
@@ -73,8 +85,232 @@ fml::RefPtr<fml::TaskRunner> GetImageCacheCleanupTaskRunner(
 #endif
   return nullptr;
 }
+#endif
 
 }  // namespace
+
+#ifndef ENABLE_SKITY
+
+namespace {
+std::string ImageCacheKey(std::string key, const ImageFetchOptions& options) {
+  // Separate image variants while keeping the URL itself for default requests.
+  const char flags = options.is_svg | (options.use_texture_backend << 1) |
+                     (options.is_deferred << 2) |
+                     (options.decode_with_priority << 3) |
+                     (options.enable_low_quality_image << 4) |
+                     (options.is_promise << 5) | (!options.need_redirect << 6);
+  if (flags || (!key.empty() && key.front() == '\0')) {
+    key.insert(key.begin(), {'\0', flags});
+  }
+  return key;
+}
+}  // namespace
+
+fml::RefPtr<ImageFetcher> ImageFetcher::Create(
+    std::shared_ptr<ResourceLoaderIntercept> intercept, TaskRunners runners,
+    fml::RefPtr<GPUUnrefQueue> queue,
+    std::shared_ptr<ServiceManager> services) {
+  return fml::MakeRefCounted<ImageFetcher>(std::move(intercept),
+                                           std::move(runners), std::move(queue),
+                                           std::move(services));
+}
+
+ImageFetcher::ImageFetcher(std::shared_ptr<ResourceLoaderIntercept> intercept,
+                           clay::TaskRunners task_runners,
+                           fml::RefPtr<GPUUnrefQueue> unref_queue,
+                           std::shared_ptr<ServiceManager> service_manager)
+    : resource_loader_intercept_(std::move(intercept)),
+      service_manager_(std::move(service_manager)),
+      task_runners_(std::move(task_runners)) {
+  image_cache_ = ImageManager::AcquireForFetcher(task_runners_, unref_queue);
+}
+
+ImageFetcher::~ImageFetcher() { image_cache_->ReleaseFetcher(); }
+
+void ImageFetcher::ClearCache() { image_cache_->ClearCache(); }
+
+void ImageFetcher::TryCancelAsyncFetch(const std::string& original_url,
+                                       ImageFetchID id) {
+  if (!id) return;
+  const auto trimmed_url = url::TrimUrl(original_url);
+  for (auto* batch = dispatching_; batch; batch = batch->previous) {
+    if (batch->completed.key() != trimmed_url) continue;
+    for (auto& entry : batch->completed.mapped().callbacks) {
+      if (entry.id == id) {
+        entry.id = kDefaultImageFetchID;
+        return;
+      }
+    }
+  }
+  for (auto& requests : requests_by_redirect_) {
+    auto request = requests.find(trimmed_url);
+    if (request == requests.end()) continue;
+    auto& callbacks = request->second.callbacks;
+    auto it = std::find_if(callbacks.begin(), callbacks.end(),
+                           [id](const auto& entry) { return entry.id == id; });
+    if (it == callbacks.end()) continue;
+    callbacks.erase(it);
+    if (callbacks.empty()) CancelRequestLoad(requests, request);
+    return;
+  }
+}
+
+void ImageFetcher::CancelRequestLoad(Requests& requests,
+                                     Requests::iterator request) {
+  auto loader = std::move(request->second.loader);
+  // A loader can complete synchronously during cancellation.
+  requests.erase(request);
+  if (loader) loader->CancelAll();
+}
+
+#ifdef ENABLE_SVG
+ImageHandle ImageFetcher::FetchSVG(const std::string& content,
+                                   ImageFetchOptions options) {
+  FML_DCHECK(task_runners_.GetUITaskRunner()->RunsTasksOnCurrentThread());
+  if (content.empty()) return nullptr;
+  options.is_svg = true;
+  const auto key = ImageCacheKey(lynx::base::md5(content), options);
+  if (auto cached = image_cache_->Acquire(key)) return cached;
+  auto image = image_cache_->CreateAndCacheImage(
+      "", key, GrData::MakeWithCopy(content.data(), content.size()), options);
+  return image->NewInstance();
+}
+#endif
+
+ImageFetchID ImageFetcher::FetchImage(const std::string& original_url,
+                                      ImageCallback callback,
+                                      const ImageFetchOptions& options) {
+  FML_DCHECK(task_runners_.GetUITaskRunner()->RunsTasksOnCurrentThread());
+  auto trimmed_url = url::TrimUrl(original_url);
+  if (trimmed_url.empty()) {
+    callback(nullptr, false);
+    return kDefaultImageFetchID;
+  }
+  const auto base_identifier =
+      ImageCacheKey(CacheIdentifier(trimmed_url), options);
+  auto cached =
+      image_cache_->FindCachedResource(trimmed_url, base_identifier, options);
+  if (cached) {
+    callback(std::move(cached), true);
+    return kDefaultImageFetchID;
+  }
+  return StartRequest(trimmed_url, base_identifier, std::move(callback),
+                      options);
+}
+
+ImageFetchID ImageFetcher::StartRequest(const std::string& trimmed_url,
+                                        const std::string& cache_identifier,
+                                        ImageCallback&& callback,
+                                        const ImageFetchOptions& options) {
+  const auto id = NextUniqueID();
+  auto& requests = requests_by_redirect_[options.need_redirect];
+  auto [it, inserted] = requests.try_emplace(trimmed_url);
+  auto& request = it->second;
+  request.callbacks.push_back(
+      {id, std::move(callback), options, cache_identifier});
+  if (!inserted) return id;
+
+  request.generation = id;
+
+  auto loader = GetOrCreateResourceLoader(
+      resource_loader_intercept_, trimmed_url, task_runners_.GetUITaskRunner(),
+      service_manager_);
+  if (!loader) {
+    auto failed = std::move(request.callbacks.front().callback);
+    requests.erase(it);
+    failed(nullptr, false);
+    return 0;
+  }
+  request.loader = loader;
+  auto self = GetWeakPtr();
+  auto loaded = [self, trimmed_url, id, redirect = options.need_redirect](
+                    const uint8_t* bytes, size_t size) {
+    if (!self) return;
+    auto& requests = self->requests_by_redirect_[redirect];
+    auto found = requests.find(trimmed_url);
+    if (found == requests.end() || found->second.generation != id) return;
+    // Detach before notifying clients. A callback may retry the same URL
+    // or release the last reference to this fetcher.
+    auto manager = self->image_cache_;
+    DispatchingRequest batch{requests.extract(found), self->dispatching_};
+    fml::ScopedCleanupClosure restore_dispatch([&] {
+      if (self) self->dispatching_ = batch.previous;
+    });
+    self->dispatching_ = &batch;
+    auto data = bytes && size ? GrData::MakeWithCopy(bytes, size) : nullptr;
+    for (auto& entry : batch.completed.mapped().callbacks) {
+      if (!entry.id) continue;
+      ImageHandle image;
+      if (data) {
+        if (!manager->UpdateCachedImageData(entry.cache_key, data)) {
+          manager->CreateAndCacheImage(trimmed_url, entry.cache_key, data,
+                                       entry.options);
+        }
+        image = manager->Acquire(entry.cache_key);
+      }
+      if (entry.id) entry.callback(std::move(image), false);
+    }
+  };
+  loader->Load(trimmed_url, std::move(loaded), ResourceType::kImage,
+               options.need_redirect);
+  // Inline completion can release this fetcher or start another load for the
+  // same URL.
+  if (!self) return 0;
+  auto pending = requests.find(trimmed_url);
+  return pending != requests.end() && pending->second.generation == id ? id : 0;
+}
+
+ImageHandle ImageFetcher::FetchPromiseImage(const std::string& original_url,
+                                            ImageCallback callback,
+                                            bool use_texture_backend,
+                                            bool need_redirect) {
+  FML_DCHECK(task_runners_.GetUITaskRunner()->RunsTasksOnCurrentThread());
+
+  std::string trimmed_url = url::TrimUrl(original_url);
+  if (trimmed_url.empty()) {
+    callback(nullptr, false);
+    return nullptr;
+  }
+
+  ImageFetchOptions options;
+  options.use_texture_backend = use_texture_backend;
+  options.is_promise = use_texture_backend;
+  options.need_redirect = need_redirect;
+  const auto cache_identifier =
+      ImageCacheKey(CacheIdentifier(trimmed_url), options);
+  if (auto cached = image_cache_->FindCachedResource(trimmed_url,
+                                                     cache_identifier, options))
+    return cached;
+
+  // Load may complete inline and release this fetcher. Reuse the completed
+  // image, and keep synchronous failures observable as a null callback result.
+  auto manager = image_cache_;
+  StartRequest(trimmed_url, cache_identifier, std::move(callback), options);
+  if (auto ready = manager->Acquire(cache_identifier)) return ready;
+  return manager
+      ->CreateAndCacheImage(trimmed_url, cache_identifier, nullptr, options)
+      ->NewInstance();
+}
+
+ImageHandle ImageFetcher::FetchBytes(const std::string& original_url,
+                                     const uint8_t* source, int len,
+                                     const ImageFetchOptions& options) {
+  FML_DCHECK(task_runners_.GetUITaskRunner()->RunsTasksOnCurrentThread());
+  auto trimmed_url = url::TrimUrl(original_url);
+  const auto key = ImageCacheKey(CacheIdentifier(trimmed_url), options);
+  if (auto cached = image_cache_->Acquire(key)) return cached;
+  if (!source || len <= 0) return nullptr;
+  return image_cache_
+      ->CreateAndCacheImage(trimmed_url, key, GrData::MakeWithCopy(source, len),
+                            options)
+      ->NewInstance();
+}
+
+bool ImageFetcher::SameImage(const std::string& lhs, const std::string& rhs) {
+  return url::TrimUrl(lhs) == url::TrimUrl(rhs);
+}
+
+#else  // ENABLE_SKITY
 
 ImageFetcher::ImageFetcher(std::shared_ptr<ResourceLoaderIntercept> intercept,
                            clay::TaskRunners task_runners,
@@ -85,7 +321,7 @@ ImageFetcher::ImageFetcher(std::shared_ptr<ResourceLoaderIntercept> intercept,
       service_manager_(std::move(service_manager)),
       task_runners_(std::move(task_runners)),
       unref_queue_(unref_queue),
-      inactive_image_cache_(std::make_shared<ImageCache<BaseImage>>(
+      inactive_image_cache_(std::make_shared<ImageCache<BaseImage> >(
           task_runners_.GetUITaskRunner(),
           GetImageCacheCleanupTaskRunner(task_runners_))) {}
 
@@ -103,9 +339,7 @@ uint64_t ImageFetcher::FetchImage(const std::string& original_url, bool is_svg,
     return 0;
   }
 
-  const std::string base_identifier = trimmed_url.compare(0, 5, "data:") == 0
-                                          ? lynx::base::md5(trimmed_url)
-                                          : trimmed_url;
+  const auto base_identifier = CacheIdentifier(trimmed_url);
   auto image = FindImageFromCache(std::hash<std::string>{}(base_identifier),
                                   base_identifier, decode_size);
   if (image) {
@@ -435,5 +669,7 @@ void ImageFetcher::MoveToInactiveCacheIfNeeded(size_t cache_key_hash,
 }
 
 void ImageFetcher::ClearCache() { inactive_image_cache_->ClearCache(); }
+
+#endif  // ENABLE_SKITY
 
 }  // namespace clay
