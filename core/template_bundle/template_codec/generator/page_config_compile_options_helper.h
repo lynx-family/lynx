@@ -31,6 +31,12 @@ inline void ApplyPageConfigDerivedCompileOptions(
         doc[config::kEnableParseIntFlex].GetBool();
   }
 
+  if (doc.HasMember(config::kEnableWebBackgroundAndMaskParsing) &&
+      doc[config::kEnableWebBackgroundAndMaskParsing].IsBool()) {
+    compile_options.enable_web_background_and_mask_parsing_ =
+        doc[config::kEnableWebBackgroundAndMaskParsing].GetBool();
+  }
+
   if (doc.HasMember(config::kEnableCSSRule) &&
       doc[config::kEnableCSSRule].IsBool()) {
     bool v = doc[config::kEnableCSSRule].GetBool();

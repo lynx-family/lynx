@@ -16,6 +16,7 @@
 #include <limits>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <utility>
 
 #include "base/include/float_comparison.h"
@@ -151,36 +152,45 @@ CSSValue CSSStringParser::ParseBackgroundOrMask(bool mask) {
   auto clip_array = lepus::CArray::Create();
   auto composite_array = lepus::CArray::Create();
 
+  const bool web = parser_configs_.enable_web_background_and_mask_parsing;
   std::optional<uint32_t> color;
   do {
     CSSBackgroundLayer layer;
+    if (web) {
+      layer.clip =
+          static_cast<uint32_t>(starlight::BackgroundClipType::kBorderBox);
+      if (mask) {
+        layer.origin =
+            static_cast<uint32_t>(starlight::BackgroundOriginType::kBorderBox);
+      }
+    }
     bool valid = BackgroundLayer(layer, mask);
     // Must be a valid layer and a color is only allowed in the final layer
     if (!valid || (layer.color.has_value() && !AtEnd())) {
       return CSSValue();
     }
     color = layer.color;
-    // FIXME: If the background layer does not have an image, we should update
-    // the current layer as well
-    // But for performance we skip the layer, which is different from the web
     if (!layer.image) {
-      continue;
+      if (!web) continue;
+      // Even a color-only layer resets the longhands and owns a clip box.
+      layer.image.emplace(TokenType::NONE);
     }
     BackgroundLayerToArray(layer, image_array.get(), position_array.get(),
                            size_array.get(), origin_array.get(),
                            repeat_array.get(), clip_array.get(),
                            mask ? composite_array.get() : nullptr);
   } while (!AtEnd() && Consume(TokenType::COMMA));
+  if (web && !Check(TokenType::TOKEN_EOF)) return CSSValue();
 
   auto bg_array = lepus::CArray::Create();
-  if (!legacy_parser_) {
+  if (web || !legacy_parser_) {
     bg_array->reserve(mask ? 8 : 7);
   }
   bg_array->emplace_back(color.has_value() ? *color : 0);
   bg_array->emplace_back(std::move(image_array));
   // Old version parser not handle <position> <size> <repeat> <origin> in
   // shorthand parser
-  if (!legacy_parser_) {
+  if (web || !legacy_parser_) {
     bg_array->emplace_back(std::move(position_array));
     bg_array->emplace_back(std::move(size_array));
     bg_array->emplace_back(std::move(repeat_array));
@@ -196,6 +206,7 @@ CSSValue CSSStringParser::ParseBackgroundOrMask(bool mask) {
 
 CSSValue CSSStringParser::ParseBackgroundImage() {
   Advance();
+  const bool web = parser_configs_.enable_web_background_and_mask_parsing;
   auto result = lepus::CArray::Create();
   while (!Check(TokenType::TOKEN_EOF) && !Check(TokenType::SEMICOLON) &&
          !Check(TokenType::ERROR)) {
@@ -210,12 +221,15 @@ CSSValue CSSStringParser::ParseBackgroundImage() {
       return CSSValue();
     }
     if (Consume(TokenType::COMMA)) {
-      // ','
-      continue;
+      if (web && (Check(TokenType::TOKEN_EOF) || Check(TokenType::SEMICOLON))) {
+        return CSSValue();
+      }
+    } else if (web) {
+      break;
     }
   }
 
-  if (!AtEnd()) {
+  if (!AtEnd() || (web && result->size() == 0)) {
     return CSSValue();
   }
 
@@ -339,9 +353,10 @@ CSSValue CSSStringParser::ParseBackgroundPosition() {
   do {
     CSSValue pos_x;
     CSSValue pos_y;
-    if (!BackgroundPosition(pos_x, pos_y)) {
-      return CSSValue();
-    }
+    const bool valid = parser_configs_.enable_web_background_and_mask_parsing
+                           ? WebBackgroundPosition(pos_x, pos_y)
+                           : BackgroundPosition(pos_x, pos_y);
+    if (!valid) return CSSValue();
 
     auto array = lepus::CArray::Create();
     PositionAddLegacyValue(array, pos_x);
@@ -365,8 +380,9 @@ CSSValue CSSStringParser::ParseBackgroundSize() {
       return CSSValue();
     }
 
-    if (legacy_parser_ && size_x.GetNumber() == SIZE_AUTO &&
-        size_y.GetNumber() == SIZE_AUTO) {
+    if (legacy_parser_ &&
+        !parser_configs_.enable_web_background_and_mask_parsing &&
+        size_x.GetNumber() == SIZE_AUTO && size_y.GetNumber() == SIZE_AUTO) {
       // For compatibility, <auto> <contain> and <cover> is all 100%
       // tailed
       size_x = CSSValue(100.0, CSSValuePattern::PERCENT);
@@ -836,11 +852,21 @@ bool CSSStringParser::BackgroundLayer(CSSBackgroundLayer &layer, bool mask) {
     full_byte |= BG_COMPOSITE;
   }
 
+  const bool web = parser_configs_.enable_web_background_and_mask_parsing;
+  bool has_scroll_attachment = false;
   uint8_t byte = full_byte;
 
   while (!Check(TokenType::TOKEN_EOF) && !Check(TokenType::SEMICOLON) &&
          !Check(TokenType::COMMA) && !Check(TokenType::ERROR)) {
     uint8_t curr_byte = byte;
+
+    if (web && !mask && Check(TokenType::IDENTIFIER) &&
+        TokenTextEquals(current_token_, "scroll")) {
+      if (has_scroll_attachment) return false;
+      has_scroll_attachment = true;
+      Advance();
+      continue;
+    }
 
     // check origin box first
     if (curr_byte & BG_ORIGIN) {
@@ -849,11 +875,21 @@ bool CSSStringParser::BackgroundLayer(CSSBackgroundLayer &layer, bool mask) {
         curr_byte &= ~BG_ORIGIN;
         byte = curr_byte;
         layer.origin = origin.UInt32();
-        layer.clip = layer.origin;
+        if (curr_byte & BG_CLIP_BOX) layer.clip = layer.origin;
+        continue;
+      }
+      if (web && !mask &&
+          (Check(TokenType::TEXT) || Check(TokenType::BORDER_AREA))) {
+        if (!(byte & BG_CLIP_BOX)) return false;
+        // A clip-only keyword does not supply a positioning box.
+        layer.clip = BackgroundClip().UInt32();
+        layer.origin =
+            static_cast<uint32_t>(starlight::BackgroundOriginType::kBorderBox);
+        byte &= ~BG_CLIP_BOX;
         continue;
       }
     } else {
-      auto clip = BackgroundClip();
+      auto clip = web && mask ? BackgroundBox() : BackgroundClip();
       if (!clip.IsEmpty()) {
         if ((curr_byte & BG_CLIP_BOX) == 0) {
           return false;
@@ -885,7 +921,8 @@ bool CSSStringParser::BackgroundLayer(CSSBackgroundLayer &layer, bool mask) {
       continue;
     }
 
-    // Add position and size to current background layer
+    // A malformed position or size must not be consumed as a partial match.
+    const auto *position_start = current_token_.start;
     if (BackgroundPositionAndSize(layer)) {
       if ((curr_byte & BG_POSITION_AND_SIZE) == 0) {
         return false;
@@ -894,6 +931,8 @@ bool CSSStringParser::BackgroundLayer(CSSBackgroundLayer &layer, bool mask) {
       byte = curr_byte;
       continue;
     }
+
+    if (web && position_start != current_token_.start) return false;
 
     if (BackgroundRepeatStyle(layer.repeat_x, layer.repeat_y)) {
       if ((curr_byte & BG_REPEAT) == 0) {
@@ -919,7 +958,7 @@ bool CSSStringParser::BackgroundLayer(CSSBackgroundLayer &layer, bool mask) {
   }
 
   // Found property will return true
-  return byte != full_byte;
+  return byte != full_byte || has_scroll_attachment;
 }
 
 bool CSSStringParser::BasicShapeInset() {
@@ -1030,6 +1069,11 @@ bool CSSStringParser::Box(Token &token) {
 }
 
 bool CSSStringParser::BackgroundPositionAndSize(CSSBackgroundLayer &layer) {
+  if (parser_configs_.enable_web_background_and_mask_parsing) {
+    return WebBackgroundPosition(layer.position_x, layer.position_y) &&
+           (!Consume(TokenType::SLASH) ||
+            BackgroundSize(layer.size_x, layer.size_y));
+  }
   if (BackgroundPosition(layer.position_x, layer.position_y) &&
       !Check(TokenType::COMMA) && !Check(TokenType::SEMICOLON)) {
     // if pass <bg-position> parse and not reach ',' or end of string, try parse
@@ -1044,8 +1088,32 @@ bool CSSStringParser::BackgroundPositionAndSize(CSSBackgroundLayer &layer) {
   return true;
 }
 
+// Unlike generic Lynx lengths, a layer length permits unitless zero only.
+// An absent optional length leaves the following component unconsumed.
+bool CSSStringParser::ConsumeWebLayerLength(CSSValue &value) {
+  SkipWhitespaceToken();
+  const Token token = current_token_;
+  if (token.type == TokenType::NUMBER) {
+    if (TokenToDouble(token) != 0) return false;
+    Advance();
+    value = CSSValue(0, CSSValuePattern::NUMBER);
+    return true;
+  }
+  if (token.type == TokenType::AUTO || token.type == TokenType::FIT_CONTENT ||
+      token.type == TokenType::MAX_CONTENT) {
+    return false;
+  }
+  if ((token.type == TokenType::CALC || token.type == TokenType::ENV) &&
+      (token.length == 0 || token.start[token.length - 1] != ')')) {
+    return false;
+  }
+  value = Length();
+  return !value.IsEmpty() || token.start == current_token_.start;
+}
+
 bool CSSStringParser::ConsumePosition(bool &horizontal_edge,
-                                      bool &vertical_edge, CSSValue &ret) {
+                                      bool &vertical_edge, CSSValue &ret,
+                                      bool web_layer) {
   Token token;
   if (ConsumeAndSave(TokenType::LEFT, token) ||
       ConsumeAndSave(TokenType::RIGHT, token)) {
@@ -1067,6 +1135,7 @@ bool CSSStringParser::ConsumePosition(bool &horizontal_edge,
     ret = CSSValue(TokenTypeToENUM(token.type), CSSValuePattern::ENUM);
     return true;
   }
+  if (web_layer) return ConsumeWebLayerLength(ret);
   // Maybe length value, should check if at the end
   ret = Length();
   return true;
@@ -1106,6 +1175,74 @@ static void PositionFromTwoValues(const CSSValue &value1,
   if (must_order_as_yx) {
     std::swap(result_x, result_y);
   }
+}
+
+// Use the layer grammar only for background and mask. Gradient centers and
+// transform origins also call BackgroundPosition with different grammars.
+bool CSSStringParser::WebBackgroundPosition(CSSValue &x, CSSValue &y) {
+  std::array<CSSValue, 4> values;
+  std::array<std::string_view, 4> tokens;
+  bool horizontal = false;
+  bool vertical = false;
+  size_t count = 0;
+  for (; count < values.size(); ++count) {
+    SkipWhitespaceToken();
+    const Token token = current_token_;
+    if (!ConsumePosition(horizontal, vertical, values[count], true)) {
+      return false;
+    }
+    if (values[count].IsEmpty()) break;
+    if (current_token_.type == TokenType::ERROR) return false;
+    tokens[count] =
+        std::string_view(token.start, current_token_.start - token.start);
+  }
+  if (count == 0) return false;
+  if (count == 1) {
+    PositionFromOneValue(values[0], x, y);
+    return true;
+  }
+  if (count == 2) {
+    if ((IsVerticalPositionKeywordOnly(values[0]) && !values[1].IsEnum()) ||
+        (!values[0].IsEnum() && IsHorizontalPositionKeywordOnly(values[1]))) {
+      return false;
+    }
+    PositionFromTwoValues(values[0], values[1], x, y);
+    return true;
+  }
+
+  // Three or four components describe two edges, each with an optional
+  // offset. Keep the percentage term for images sized after layout.
+  const size_t second = values[1].IsEnum() ? 1 : 2;
+  if (!values[0].IsEnum() || !values[second].IsEnum() || count > second + 2) {
+    return false;
+  }
+  auto axis = [&](size_t start, size_t end, CSSValue &out) {
+    const auto &edge = values[start];
+    if (end == start + 1) {
+      out = edge;
+      return true;
+    }
+    const auto &offset = values[start + 1];
+    if (offset.IsEnum() || edge.AsNumber() == POS_CENTER) return false;
+    if (offset.IsNumber()) {
+      // A zero offset is equivalent to the edge keyword.
+      out = edge;
+    } else if (edge.AsNumber() == POS_LEFT || edge.AsNumber() == POS_TOP) {
+      out = offset;
+    } else if (offset.GetPattern() == CSSValuePattern::PERCENT) {
+      out = CSSValue(100.0 - offset.AsNumber(), CSSValuePattern::PERCENT);
+    } else {
+      auto length = tokens[start + 1];
+      if (offset.IsCalc()) length.remove_prefix(4);
+      out.SetString(base::String("calc(100% - " + std::string(length) + ")"),
+                    CSSValuePattern::CALC);
+    }
+    return true;
+  };
+  const bool y_first = IsVerticalPositionKeywordOnly(values[0]) ||
+                       IsHorizontalPositionKeywordOnly(values[second]);
+  return axis(0, second, y_first ? y : x) &&
+         axis(second, count, y_first ? x : y);
 }
 
 bool CSSStringParser::BackgroundPosition(CSSValue &x, CSSValue &y) {
@@ -1152,26 +1289,26 @@ bool CSSStringParser::BackgroundSize(CSSValue &x, CSSValue &y) {
     return true;
   }
 
-  // check first value
-  if (ConsumeAndSave(TokenType::AUTO, token)) {
-    x = CSSValue(SIZE_AUTO, CSSValuePattern::NUMBER);
-  } else {
-    x = Length();
-  }
-
-  if (x.IsEmpty()) {
-    return false;
-  }
-
-  if (ConsumeAndSave(TokenType::AUTO, token)) {
-    y = CSSValue(SIZE_AUTO, CSSValuePattern::NUMBER);
-  } else {
-    y = Length();
-  }
-  if (y.IsEmpty()) {
-    y = CSSValue(SIZE_AUTO, CSSValuePattern::NUMBER);
-  }
-  return true;
+  auto size = [&](CSSValue &value, bool optional) {
+    if (Consume(TokenType::AUTO)) {
+      value = CSSValue(SIZE_AUTO, CSSValuePattern::NUMBER);
+      return true;
+    }
+    if (parser_configs_.enable_web_background_and_mask_parsing) {
+      if (!ConsumeWebLayerLength(value)) return false;
+      if (!value.IsEmpty() && !value.IsCalc() &&
+          value.GetPattern() != CSSValuePattern::ENV && value.AsNumber() < 0) {
+        return false;
+      }
+    } else {
+      value = Length();
+    }
+    if (optional && value.IsEmpty()) {
+      value = CSSValue(SIZE_AUTO, CSSValuePattern::NUMBER);
+    }
+    return !value.IsEmpty();
+  };
+  return size(x, false) && size(y, true);
 }
 
 bool CSSStringParser::BackgroundRepeatStyle(uint32_t &x, uint32_t &y) {

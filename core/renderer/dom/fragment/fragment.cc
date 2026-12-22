@@ -671,7 +671,7 @@ constexpr int BACKGROUND_SIZE_CONTAIN =
 // Calculate background size dimensions and the deferred sizing mode.
 BackgroundSizeMode CalculateBackgroundSize(
     const starlight::BackgroundData::BackgroundImageData& image_data,
-    size_t image_index, float origin_width, float origin_height,
+    size_t image_index, float origin_width, float origin_height, bool web,
     float& out_width, float& out_height) {
   // Default to auto (use origin box dimensions for gradients)
   out_width = origin_width;
@@ -690,40 +690,28 @@ BackgroundSizeMode CalculateBackgroundSize(
   // Handle keywords: cover, contain, auto
   // These are encoded as NLength with specific raw values (negated
   // BackgroundSizeType)
-  bool is_cover =
-      !size_x.IsPercent() && size_x.GetRawValue() == BACKGROUND_SIZE_COVER;
-  bool is_contain =
-      !size_x.IsPercent() && size_x.GetRawValue() == BACKGROUND_SIZE_CONTAIN;
-
-  if (is_cover || is_contain) {
-    // For gradients, cover just fills the origin box
-    out_width = origin_width;
-    out_height = origin_height;
+  auto is_keyword = [web](const starlight::NLength& size, int keyword) {
+    return !size.IsPercent() && !(web && size.IsCalc()) &&
+           size.GetRawValue() == keyword;
+  };
+  const bool is_cover = is_keyword(size_x, BACKGROUND_SIZE_COVER);
+  if (is_cover || is_keyword(size_x, BACKGROUND_SIZE_CONTAIN)) {
     return is_cover ? BackgroundSizeMode::kCover : BackgroundSizeMode::kContain;
   }
 
-  const bool auto_width =
-      !size_x.IsPercent() && size_x.GetRawValue() == BACKGROUND_SIZE_AUTO;
-  const bool auto_height =
-      !size_y.IsPercent() && size_y.GetRawValue() == BACKGROUND_SIZE_AUTO;
-
-  // Handle auto for width
-  if (auto_width) {
-    // auto - use origin width for gradients
-    out_width = origin_width;
-  } else {
-    out_width = size_x.IsPercent() ? size_x.GetRawValue() * origin_width / 100
-                                   : size_x.GetRawValue();
-  }
-
-  // Handle auto for height
-  if (auto_height) {
-    // auto - use origin height for gradients
-    out_height = origin_height;
-  } else {
-    out_height = size_y.IsPercent() ? size_y.GetRawValue() * origin_height / 100
-                                    : size_y.GetRawValue();
-  }
+  auto resolve = [web](const starlight::NLength& size, float extent) {
+    if (web && size.IsCalc()) {
+      const auto& length = size.NumericLength();
+      return std::max(0.f, length.GetFixedPart() +
+                               length.GetPercentagePart() * extent / 100.f);
+    }
+    return size.IsPercent() ? size.GetRawValue() * extent / 100
+                            : size.GetRawValue();
+  };
+  const bool auto_width = is_keyword(size_x, BACKGROUND_SIZE_AUTO);
+  const bool auto_height = is_keyword(size_y, BACKGROUND_SIZE_AUTO);
+  if (!auto_width) out_width = resolve(size_x, origin_width);
+  if (!auto_height) out_height = resolve(size_y, origin_height);
 
   if (auto_width) {
     return auto_height ? BackgroundSizeMode::kAutoBoth
@@ -742,11 +730,16 @@ struct ImagePosition {
 
 ImagePosition ResolveImagePosition(
     const starlight::BackgroundData::BackgroundImageData& data, size_t index,
-    float remaining_space) {
+    float remaining_space, bool web) {
   if (data.position.empty()) {
     return {0.f, 0.f};
   }
   const auto& position = data.position[index % data.position.size()];
+  if (web && position.IsCalc()) {
+    const auto& length = position.NumericLength();
+    const float fraction = length.GetPercentagePart() / 100.f;
+    return {length.GetFixedPart() + fraction * remaining_space, fraction};
+  }
   if (!position.IsPercent()) {
     return {position.GetRawValue(), 0.f};
   }
@@ -1017,6 +1010,10 @@ void Fragment::DrawImageLayers(DisplayListBuilder& display_list_builder,
     }
   };
 
+  const bool web = element()
+                       ->computed_css_style()
+                       ->GetCSSParserConfigs()
+                       .enable_web_background_and_mask_parsing;
   auto array = image_data->image.Array();
   resources.resize(image_data->image_count);
   // Paint back to front. Each layer has a numeric type followed by its
@@ -1095,14 +1092,14 @@ void Fragment::DrawImageLayers(DisplayListBuilder& display_list_builder,
 
     // Calculate tiling box based on size and position
     float tiling_width, tiling_height;
-    const auto size_mode =
-        CalculateBackgroundSize(*image_data, i_image, origin_width,
-                                origin_height, tiling_width, tiling_height);
+    const auto size_mode = CalculateBackgroundSize(
+        *image_data, i_image, origin_width, origin_height, web, tiling_width,
+        tiling_height);
 
     const auto x = ResolveImagePosition(*image_data, 2 * i_image,
-                                        origin_width - tiling_width);
+                                        origin_width - tiling_width, web);
     const auto y = ResolveImagePosition(*image_data, 2 * i_image + 1,
-                                        origin_height - tiling_height);
+                                        origin_height - tiling_height, web);
 
     RoundedRectangle tiling_rect;
     tiling_rect.SetX(origin_x + x.offset);

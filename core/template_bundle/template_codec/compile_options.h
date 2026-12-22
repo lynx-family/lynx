@@ -5,6 +5,7 @@
 #define CORE_TEMPLATE_BUNDLE_TEMPLATE_CODEC_COMPILE_OPTIONS_H_
 
 #include <cstdint>
+#include <optional>
 #include <string>
 
 #include "core/renderer/tasm/config.h"
@@ -111,6 +112,7 @@ struct CompileOptions {
   bool enable_parse_int_flex_{false};
   bool enable_flex_basis_zero_percent_{false};
   bool enable_grid_placement_shorthands_{false};
+  std::optional<bool> enable_web_background_and_mask_parsing_;
   bool enable_css_rule_{false};
 };
 

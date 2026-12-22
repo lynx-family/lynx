@@ -104,6 +104,7 @@
 #define LYNX_VERSION_4_4 tasm::V_4_4
 #define LYNX_VERSION_4_5 tasm::V_4_5
 #define LYNX_VERSION_4_6 tasm::V_4_6
+#define LYNX_VERSION_4_7 tasm::V_4_7
 
 #define LYNX_LEPUS_VERSION "2.3.0"
 

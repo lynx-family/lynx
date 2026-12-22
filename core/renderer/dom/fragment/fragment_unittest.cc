@@ -9508,6 +9508,58 @@ TEST_P(FragmentMaskTest, ChangingOnlyTheCompositeRepaintsTheHost) {
 
 INSTANTIATE_TEST_SUITE_P(StylingPipelines, FragmentMaskTest, ::testing::Bool());
 
+TEST_F(FragmentDrawTest, WebBackgroundUsesPositioningAreaAndFinalColorClip) {
+  auto element = manager->CreateFiberView();
+  Fragment fragment(element.get());
+  starlight::LayoutResultForRendering layout;
+  layout.size_ = FloatSize(110.f, 90.f);
+  layout.border_ = starlight::DirectionValue<float>({5.f, 5.f, 5.f, 5.f});
+  layout.padding_ = starlight::DirectionValue<float>({4.f, 4.f, 4.f, 4.f});
+  fragment.UpdateLayout(layout);
+  auto* style = element->computed_css_style();
+  CSSParserConfigs configs;
+  configs.enable_web_background_and_mask_parsing = true;
+  style->SetCSSParserConfigs(configs);
+  StyleMap styles;
+  ASSERT_TRUE(UnitHandler::Process(
+      kPropertyIDBackground,
+      lepus::Value("url(https://example.com/bg.png) right 10px bottom 25% / "
+                   "calc(50% - 10px) 20px no-repeat, red content-box"),
+      styles, configs));
+  for (const auto& entry : styles) {
+    style->SetValue(entry.first, entry.second);
+  }
+  DisplayListBuilder builder;
+  fragment.DrawBackground(builder);
+  std::vector<DisplayListItem> boxes;
+  bool filled = false;
+  bool drawn = false;
+  for (const auto& item : CollectDisplayListItems(builder.Build())) {
+    if (item.type == DisplayListOpType::kRecordBox) {
+      boxes.push_back(item);
+    } else if (item.type == DisplayListOpType::kFill) {
+      const auto& clip =
+          boxes.at(item.payload.fill.clip_index).payload.record_box;
+      EXPECT_FLOAT_EQ(clip.x, 9.f);
+      EXPECT_FLOAT_EQ(clip.w, 92.f);
+      filled = true;
+    } else if (item.type == DisplayListOpType::kBackgroundImage) {
+      const auto& image = item.payload.background_image;
+      const auto& tile = boxes.at(image.tiling_index).payload.record_box;
+      EXPECT_FLOAT_EQ(tile.w, 40.f);
+      EXPECT_FLOAT_EQ(tile.h, 20.f);
+      EXPECT_FLOAT_EQ(tile.x, 55.f);
+      EXPECT_FLOAT_EQ(tile.y, 50.f);
+      EXPECT_FLOAT_EQ(image.position_x, 1.f);
+      EXPECT_FLOAT_EQ(image.position_y, .75f);
+      EXPECT_FLOAT_EQ(boxes.at(image.clip_index).payload.record_box.w, 110.f);
+      drawn = true;
+    }
+  }
+  EXPECT_TRUE(filled);
+  EXPECT_TRUE(drawn);
+}
+
 TEST_F(FragmentDrawTest, MaskShorthandDefaultsToTopLeft) {
   CSSParserConfigs configs;
   constexpr char kMask[] =

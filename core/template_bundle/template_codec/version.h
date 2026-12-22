@@ -56,6 +56,7 @@ inline constexpr base::Version V_4_3(4, 3);
 inline constexpr base::Version V_4_4(4, 4);
 inline constexpr base::Version V_4_5(4, 5);
 inline constexpr base::Version V_4_6(4, 6);
+inline constexpr base::Version V_4_7(4, 7);
 
 }  // namespace tasm
 }  // namespace lynx

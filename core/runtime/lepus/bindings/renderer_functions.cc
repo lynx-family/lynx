@@ -942,6 +942,8 @@ RENDERER_FUNCTION_CC(LoadStyleSheet) {
           page_config->GetEnableFlexBasisZeroPercent();
       decode_options.enable_grid_placement_shorthands_ =
           page_config->GetEnableGridPlacementShorthands();
+      decode_options.enable_web_background_and_mask_parsing_ =
+          page_config->GetEnableWebBackgroundAndMaskParsing();
       decode_options.enable_css_rule_ = page_config->GetEnableCSSRule();
     }
 
