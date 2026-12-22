@@ -3,7 +3,11 @@
 // LICENSE file in the root directory of this source tree.
 
 #include <array>
+#include <chrono>
+#include <future>
 #include <limits>
+#include <memory>
+#include <utility>
 #include <vector>
 
 #include "build/build_config.h"
@@ -131,6 +135,47 @@ class ClayEncodeBitmapTest : public ::testing::TestWithParam<ClayImageFormat> {
   ClayDataHolder output_{};
   int input_releases_ = 0;
 };
+
+TEST_P(ClayEncodeBitmapTest, AsyncDecodeReturnsOwnedPackedPixels) {
+  ASSERT_TRUE(ClayEncodeBitmap(&bitmap_, GetParam(), 1.0f, &output_));
+  auto decoded = std::make_unique<std::promise<ClayBitmap>>();
+  auto future = decoded->get_future();
+  auto encoded = std::exchange(output_, {});
+  ClayDecodeImage(
+      &encoded,
+      [](const char* error, const ClayBitmap* result, void* context) {
+        EXPECT_EQ(error, nullptr);
+        std::unique_ptr<std::promise<ClayBitmap>> promise(
+            static_cast<std::promise<ClayBitmap>*>(context));
+        promise->set_value(result ? *result : ClayBitmap{});
+      },
+      decoded.release());
+  ASSERT_EQ(future.wait_for(std::chrono::seconds(5)),
+            std::future_status::ready);
+  auto result = future.get();
+  ASSERT_NE(result.pixels.ptr, nullptr);
+  EXPECT_EQ(result.width, bitmap_.width);
+  EXPECT_EQ(result.height, bitmap_.height);
+  EXPECT_EQ(result.pixels.size, pixels_.size());
+  EXPECT_EQ(static_cast<const uint8_t*>(result.pixels.ptr)[3], 255);
+  ASSERT_TRUE(result.pixels.destruction_callback);
+  result.pixels.destruction_callback(result.pixels.ptr,
+                                     result.pixels.user_data);
+}
+
+TEST(ClayImageDecodeTest, DataUrlReturnsOwnedPixels) {
+  constexpr char url[] =
+      "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAkQBADs=";
+  ClayBitmap out{};
+  ASSERT_TRUE(ClayDecodeDataUrlImage(url, sizeof(url) - 1, &out));
+  EXPECT_EQ(out.width, 1u);
+  EXPECT_EQ(out.height, 1u);
+  EXPECT_EQ(out.pixels.size, 4u);
+  ASSERT_TRUE(out.pixels.ptr);
+  EXPECT_EQ(static_cast<const uint8_t*>(out.pixels.ptr)[3], 255);
+  ASSERT_TRUE(out.pixels.destruction_callback);
+  out.pixels.destruction_callback(out.pixels.ptr, out.pixels.user_data);
+}
 
 TEST_P(ClayEncodeBitmapTest, EncodesRequestedFormatAndPreservesPixels) {
   const auto original = pixels_;

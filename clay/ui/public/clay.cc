@@ -9,16 +9,15 @@
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
-#include <future>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 
 #include "base/include/fml/macros.h"
 #include "build/build_config.h"
 #include "clay/fml/logging.h"
-#include "clay/gfx/graphics_isolate.h"
 #include "clay/gfx/image/image_descriptor.h"
 #include "clay/gfx/rendering_backend.h"
 #if OS_ANDROID
@@ -36,7 +35,7 @@
 #if defined(ENABLE_SKITY) && !defined(ENABLE_SKITY_CODEC) && \
     (OS_ANDROID || OS_IOS)
 #define CLAY_USE_PLATFORM_BITMAP_DECODER
-#include "clay/gfx/image/platform_image.h"
+#include "clay/gfx/image/image_source.h"
 #endif
 #ifdef ENABLE_SKITY
 #ifdef ENABLE_SKITY_CODEC
@@ -151,163 +150,105 @@ class ExternalFenceSync final : public FenceSync {
   ClayVoidCallback delete_callback_;
   void* user_data_;
 };
+// ClayBitmap has no stride field. Borrow packed RGBA directly and allocate
+// once for a format conversion or padded rows.
 #ifndef ENABLE_SKITY
-GrDataPtr GetImagePixels(fml::RefPtr<clay::GraphicsImage> image) {
-  SkPixmap pixmap;
-  if (!image || !image->peekPixels(&pixmap)) {
-    FML_LOG(ERROR) << "Could not peekPixels from image.";
-    return nullptr;
-  }
-
-  if (pixmap.colorType() == kRGBA_8888_SkColorType &&
-      pixmap.alphaType() == kPremul_SkAlphaType) {
-    return SkData::MakeWithCopy(pixmap.addr(), pixmap.computeByteSize());
-  }
-
-  // Perform swizzle if the type doesnt match the specification.
-  auto surface = SkSurface::MakeRaster(
-      SkImageInfo::Make(image->width(), image->height(), kRGBA_8888_SkColorType,
-                        kPremul_SkAlphaType, nullptr));
-
-  if (!surface) {
-    FML_LOG(ERROR) << "Could not set up the surface for swizzle.";
-    return nullptr;
-  }
-
-  surface->writePixels(pixmap, 0, 0);
-
-  if (!surface->peekPixels(&pixmap)) {
-    FML_LOG(ERROR) << "Pixel address is not available.";
-    return nullptr;
-  }
-
-  return SkData::MakeWithCopy(pixmap.addr(), pixmap.computeByteSize());
-}
+using DecodedPixels = fml::RefPtr<GraphicsImage>;
 #else
-[[maybe_unused]] bool MakeClayBitmap(std::shared_ptr<skity::Pixmap> pixmap,
-                                     ClayBitmap* out) {
-  if (!pixmap || !pixmap->Addr() ||
-      pixmap->GetColorType() != skity::ColorType::kRGBA || !pixmap->Width() ||
-      !pixmap->Height() || pixmap->Width() > pixmap->RowBytes() / 4) {
+using DecodedPixels = std::shared_ptr<skity::Pixmap>;
+#endif
+
+[[maybe_unused]] bool MakeClayBitmap(DecodedPixels image, ClayBitmap* out) {
+#ifndef ENABLE_SKITY
+  SkPixmap pixels;
+  if (!image || !image->peekPixels(&pixels) || !pixels.addr() ||
+      pixels.width() <= 0 || pixels.height() <= 0)
     return false;
-  }
-  const size_t row_bytes = static_cast<size_t>(pixmap->Width()) * 4;
-  if (pixmap->Height() >
-      std::numeric_limits<size_t>::max() / pixmap->RowBytes()) {
+  const uint32_t width = pixels.width(), height = pixels.height();
+  const auto info = SkImageInfo::Make(width, height, kRGBA_8888_SkColorType,
+                                      kPremul_SkAlphaType);
+  const bool packed = pixels.colorType() == info.colorType() &&
+                      pixels.alphaType() == info.alphaType() &&
+                      pixels.rowBytes() == info.minRowBytes();
+#else
+  if (!image || !image->Addr() ||
+      image->GetColorType() != skity::ColorType::kRGBA || !image->Width() ||
+      !image->Height() || image->Width() > image->RowBytes() / 4 ||
+      image->Height() > std::numeric_limits<size_t>::max() / image->RowBytes())
     return false;
-  }
-  const size_t size = row_bytes * pixmap->Height();
-  out->struct_size = sizeof(*out);
-  out->width = pixmap->Width();
-  out->height = pixmap->Height();
-  out->pixels.size = size;
-  if (row_bytes == pixmap->RowBytes()) {
-    // Keep the pixmap and its backing storage alive until canvas is done.
-    out->pixels.ptr = pixmap->Addr();
-    out->pixels.user_data =
-        new std::shared_ptr<skity::Pixmap>(std::move(pixmap));
-    out->pixels.destruction_callback = [](const void*, void* owner) {
-      delete static_cast<std::shared_ptr<skity::Pixmap>*>(owner);
-    };
+  const uint32_t width = image->Width(), height = image->Height();
+  const bool packed = image->RowBytes() == static_cast<size_t>(width) * 4;
+#endif
+  if (width > std::numeric_limits<size_t>::max() / 4 / height) return false;
+  const size_t stride = static_cast<size_t>(width) * 4;
+  const size_t size = stride * height;
+  if (packed) {
+#ifndef ENABLE_SKITY
+    ClayDataHolder holder{size, pixels.addr(), image.AbandonRef(),
+                          [](const void*, void* owner) {
+                            static_cast<GraphicsImage*>(owner)->Release();
+                          }};
+#else
+    ClayDataHolder holder{size, image->Addr(),
+                          new DecodedPixels(std::move(image)),
+                          [](const void*, void* owner) {
+                            delete static_cast<DecodedPixels*>(owner);
+                          }};
+#endif
+    *out = {sizeof(*out), width, height, holder};
     return true;
   }
-
-  // ClayBitmap has no stride field; only padded images need a packed copy.
-  auto* pixels = static_cast<uint8_t*>(std::malloc(size));
-  if (!pixels) {
+  auto* buffer = static_cast<uint8_t*>(std::malloc(size));
+  if (!buffer) return false;
+#ifndef ENABLE_SKITY
+  if (!pixels.readPixels(info, buffer, stride)) {
+    std::free(buffer);
     return false;
   }
-  for (uint32_t y = 0; y < pixmap->Height(); ++y) {
-    std::memcpy(pixels + y * row_bytes, pixmap->Addr8(0, y), row_bytes);
+#else
+  for (uint32_t y = 0; y < height; ++y) {
+    std::memcpy(buffer + y * stride, image->Addr8(0, y), stride);
   }
-  out->pixels.ptr = pixels;
-  out->pixels.user_data = pixels;
-  out->pixels.destruction_callback = [](const void*, void* buffer) {
-    std::free(buffer);
-  };
+#endif
+  *out = {sizeof(*out),
+          width,
+          height,
+          {size, buffer, buffer,
+           [](const void*, void* owner) { std::free(owner); }}};
   return true;
 }
-#endif  // ENABLE_SKITY
 
-void DecodeImage(
-    GrDataPtr data,
-    std::function<void(const char* error_message, const ClayBitmap* bitmap)>
-        callback) {
-#if defined(CLAY_USE_PLATFORM_BITMAP_DECODER) || \
-    (defined(ENABLE_SKITY) && defined(ENABLE_SKITY_CODEC))
-  GraphicsIsolate::Instance().GetConcurrentWorkerTaskRunner()->PostTask(
-      [data = std::move(data), callback = std::move(callback)]() {
-#ifdef CLAY_USE_PLATFORM_BITMAP_DECODER
-        auto pixmap = data ? PlatformImage::DecodeToPixmap(DATA_GET_DATA(data),
-                                                           DATA_GET_SIZE(data))
-                           : nullptr;
-#else
-        auto codec = skity::Codec::MakeFromData(data);
-        if (!codec) {
-          callback("Invalid image data.", nullptr);
-          return;
-        }
-        codec->SetData(data);
-        auto pixmap = codec->Decode();
-        // The codec returns unpremultiplied RGBA; canvas expects premultiplied.
-        if (!pixmap ||
-            !pixmap->SetColorInfo(skity::AlphaType::kPremul_AlphaType,
-                                  pixmap->GetColorType())) {
-          callback("Failed to decode image", nullptr);
-          return;
-        }
-#endif
-        ClayBitmap result{};
-        if (!MakeClayBitmap(std::move(pixmap), &result)) {
-          callback("Failed to decode image", nullptr);
-          return;
-        }
-        callback(nullptr, &result);
-      });
-#elif defined(ENABLE_SKITY)
-  callback("Image decoding requires Skity codec support.", nullptr);
-#else
-  fml::RefPtr<clay::ImageDescriptor> image_descriptor =
-      clay::ImageDescriptor::Create(std::move(data));
-
-  if (!image_descriptor) {
-    callback("Invalid image data.", nullptr);
-    return;
+// The synchronous API calls this directly. Only the asynchronous API posts
+// work.
+const char* DecodeBitmap(GrDataPtr data, ClayBitmap* out) {
+  if (!data) return "Invalid image data.";
+#ifndef ENABLE_SKITY
+  auto source = ImageDescriptor::Create(std::move(data));
+  if (!source) return "Invalid image data.";
+  auto pixels =
+      source->IsCompressed()
+          ? source->image()
+          : GraphicsImage::MakeRasterData(source->image_info(), source->data(),
+                                          source->RowBytes());
+#elif defined(CLAY_USE_PLATFORM_BITMAP_DECODER)
+  auto pixels =
+      ImageSource::DecodeToPixmap(DATA_GET_DATA(data), DATA_GET_SIZE(data));
+#elif defined(ENABLE_SKITY_CODEC)
+  auto codec = skity::Codec::MakeFromData(data);
+  if (!codec) return "Invalid image data.";
+  codec->SetData(data);
+  auto pixels = codec->Decode();
+  if (!pixels || !pixels->SetColorInfo(skity::AlphaType::kPremul_AlphaType,
+                                       pixels->GetColorType())) {
+    return "Failed to decode image";
   }
-
-  // It seems that the GetImageDecoder is not thread safe
-  // so we post the task to UI thread first
-  fml::TaskRunner::RunNowOrPostTask(
-      clay::Isolate::Instance().GetIOTaskRunner(),
-      [image_descriptor = std::move(image_descriptor),
-       callback = std::move(callback)] {
-        // TODO(yudingqian): Implement with PlatformCodec later.
-        clay::GraphicsIsolate::Instance().GetImageDecoder()->Decode(
-            image_descriptor, image_descriptor->width(),
-            image_descriptor->height(),
-            [callback =
-                 std::move(callback)](fml::RefPtr<clay::GraphicsImage> image) {
-              auto image_pixels = GetImagePixels(image);
-              if (!image_pixels) {
-                callback("Failed to decode image", nullptr);
-              } else {
-                auto* shared_ptr_holder =
-                    new GrDataPtr(std::move(image_pixels));
-                ClayBitmap result{};
-                result.struct_size = sizeof(result);
-                result.width = image->width();
-                result.height = image->height();
-                result.pixels.size = DATA_GET_SIZE((*shared_ptr_holder));
-                result.pixels.ptr = DATA_GET_DATA((*shared_ptr_holder));
-                result.pixels.user_data = shared_ptr_holder;
-                result.pixels.destruction_callback = [](const void*,
-                                                        void* user_data) {
-                  delete static_cast<GrDataPtr*>(user_data);
-                };
-                callback(nullptr, &result);
-              }
-            });
-      });
+#else
+  return "Image decoding requires Skity codec support.";
+#endif
+#if !defined(ENABLE_SKITY) || defined(CLAY_USE_PLATFORM_BITMAP_DECODER) || \
+    defined(ENABLE_SKITY_CODEC)
+  return MakeClayBitmap(std::move(pixels), out) ? nullptr
+                                                : "Failed to decode image";
 #endif
 }
 
@@ -316,14 +257,9 @@ class ClayBitmapCallbackWrapper {
   ClayBitmapCallbackWrapper(ClayBitmapDecodeCallback callback, void* user_data)
       : callback_(callback), user_data_(user_data) {}
 
-  void OnDecode(const ClayBitmap* result) {
-    callback_(nullptr, result, user_data_);
-    callback_ = nullptr;
-  }
-
-  void OnError(const char* error_message) {
-    callback_(error_message, nullptr, user_data_);
-    callback_ = nullptr;
+  void Complete(const char* error, const ClayBitmap* result) {
+    std::exchange(callback_, nullptr)(error, error ? nullptr : result,
+                                      user_data_);
   }
 
   ~ClayBitmapCallbackWrapper() {
@@ -1051,26 +987,31 @@ CLAY_EXTERN_C bool ClaySharedImageSinkEndWrite(
 CLAY_EXTERN_C void ClayDecodeImage(const ClayDataHolder* data_holder,
                                    ClayBitmapDecodeCallback decode_callback,
                                    void* user_data) {
+  if (!decode_callback) return;
+  if (!data_holder || !data_holder->ptr || !data_holder->size) {
+    if (data_holder && data_holder->destruction_callback)
+      data_holder->destruction_callback(data_holder->ptr,
+                                        data_holder->user_data);
+    decode_callback("Invalid image data.", nullptr, user_data);
+    return;
+  }
   GrDataPtr data = GrData::MakeWithProc(data_holder->ptr, data_holder->size,
                                         data_holder->destruction_callback,
                                         data_holder->user_data);
 
-  std::shared_ptr<ClayBitmapCallbackWrapper> callback =
+  auto callback =
       std::make_shared<ClayBitmapCallbackWrapper>(decode_callback, user_data);
-
-  DecodeImage(std::move(data),
-              [callback = std::move(callback)](const char* error_message,
-                                               const ClayBitmap* result) {
-                if (error_message) {
-                  callback->OnError(error_message);
-                } else {
-                  callback->OnDecode(result);
-                }
-              });
+  Isolate::Instance().GetConcurrentWorkerTaskRunner()->PostTask(
+      [data = std::move(data), callback = std::move(callback)] {
+        ClayBitmap result{};
+        auto error = DecodeBitmap(data, &result);
+        callback->Complete(error, &result);
+      });
 }
 
 CLAY_EXTERN_C bool ClayDecodeDataUrlImage(const char* data_url, size_t length,
                                           ClayBitmap* out) {
+  if (!out || !data_url || !length) return false;
   clay::DataImageLoader data_image_loader(nullptr);
   clay::RawResource raw_resource =
       data_image_loader.LoadSync(std::string(data_url, length));
@@ -1078,27 +1019,12 @@ CLAY_EXTERN_C bool ClayDecodeDataUrlImage(const char* data_url, size_t length,
     return false;
   }
 
-  std::promise<std::optional<ClayBitmap>> promise;
-  // It's safe to MakeWithoutCopy since the decoding will block the thread
-  GrDataPtr data = GrData::MakeWithProc(raw_resource.data.get(),
-                                        raw_resource.length, nullptr, nullptr);
-
-  DecodeImage(std::move(data),
-              [&promise](const char* error_message, const ClayBitmap* bitmap) {
-                if (error_message) {
-                  promise.set_value({});
-                } else {
-                  promise.set_value(*bitmap);
-                }
-              });
-
-  std::optional<ClayBitmap> result = promise.get_future().get();
-  if (result) {
-    *out = *result;
-    return true;
-  } else {
-    return false;
-  }
+  auto data = GrData::MakeWithProc(raw_resource.data.get(), raw_resource.length,
+                                   nullptr, nullptr);
+  ClayBitmap result{};
+  if (DecodeBitmap(std::move(data), &result)) return false;
+  *out = result;
+  return true;
 }
 
 CLAY_EXTERN_C bool ClayEncodeBitmap(const ClayBitmap* bitmap,
