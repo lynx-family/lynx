@@ -5,7 +5,23 @@
 #ifndef CLAY_GFX_IMAGE_IMAGE_ANIMATION_LISTENER_H_
 #define CLAY_GFX_IMAGE_IMAGE_ANIMATION_LISTENER_H_
 
+#include <cstdint>
+
 namespace clay {
+
+// Both clocks report completed loops. A seek must not replay prior events.
+struct ImageLoops {
+  int64_t completed = 0;
+  int limit = 0;
+
+  bool Finished(int64_t count) const { return limit > 0 && count >= limit; }
+  bool AdvanceTo(int64_t count) {
+    if (Finished(count)) count = limit;
+    if (count <= completed) return false;
+    completed = count;
+    return true;
+  }
+};
 
 class ImageAnimationListener {
  public:

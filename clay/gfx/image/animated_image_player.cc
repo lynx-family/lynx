@@ -11,7 +11,7 @@
 namespace clay {
 
 AnimatedImagePlayer::AnimatedImagePlayer(
-    std::unique_ptr<PlatformImageAnimation> animation,
+    std::unique_ptr<AnimatedImageSource> animation,
     fml::WeakPtr<AnimationHandler> animation_handler,
     std::function<void()> frame_changed_callback,
     std::function<bool()> visible_callback, ImageAnimationListener* listener)
@@ -41,6 +41,7 @@ AnimatedImagePlayer::AnimatedImagePlayer(
 AnimatedImagePlayer::~AnimatedImagePlayer() { UnregisterFrameCallback(); }
 
 void AnimatedImagePlayer::SetAutoPlay(bool auto_play) {
+  auto_play_ = auto_play;
   if (auto_play == is_playing_) {
     return;
   }
@@ -52,7 +53,7 @@ void AnimatedImagePlayer::SetAutoPlay(bool auto_play) {
 }
 
 void AnimatedImagePlayer::SetLoopCount(int loop_count) {
-  loop_count_ = std::max(0, loop_count);
+  loops_.limit = std::max(0, loop_count);
   ++playback_generation_;
 }
 
@@ -65,7 +66,7 @@ void AnimatedImagePlayer::StartAnimation() {
   anchor_frame_time_.reset();
   anchor_position_ = 0;
   position_ = 0;
-  completed_loops_ = 0;
+  loops_.completed = 0;
   current_frame_index_ = 0;
   is_playing_ = true;
   is_paused_ = false;
@@ -135,10 +136,8 @@ bool AnimatedImagePlayer::DoAnimationFrame(int64_t frame_time,
                   : std::max<int64_t>(0, anchor_position_ + delta);
   const int64_t duration = frame_end_times_.back();
   const int64_t loops = position_ / duration;
-  const bool finished = loop_count_ > 0 && loops >= loop_count_;
-  const int64_t completed = finished ? loop_count_ : loops;
-  const bool loop_complete = completed > completed_loops_;
-  completed_loops_ = std::max(completed_loops_, completed);
+  const bool finished = loops_.Finished(loops);
+  const bool loop_complete = loops_.AdvanceTo(loops);
   const int frame_index =
       finished
           ? static_cast<int>(frame_end_times_.size()) - 1

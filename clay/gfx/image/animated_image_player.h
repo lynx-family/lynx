@@ -8,33 +8,50 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include "clay/gfx/animation/animation_handler.h"
 #include "clay/gfx/image/image_animation_listener.h"
-#include "clay/gfx/image/platform_image.h"
+#include "clay/gfx/image/image_source.h"
 
 namespace clay {
 
 // Owns all playback calculations and state for one animated image instance.
-// PlatformImageAnimation only exposes frame metadata and indexed decoding.
+// AnimatedImageSource only exposes frame metadata and indexed decoding.
 class AnimatedImagePlayer : public AnimationHandler::AnimationFrameCallback {
  public:
-  AnimatedImagePlayer(std::unique_ptr<PlatformImageAnimation> animation,
+  AnimatedImagePlayer(std::unique_ptr<AnimatedImageSource> animation,
                       fml::WeakPtr<AnimationHandler> animation_handler,
                       std::function<void()> frame_changed_callback,
                       std::function<bool()> visible_callback,
                       ImageAnimationListener* listener = nullptr);
   ~AnimatedImagePlayer() override;
 
+  void SetListener(ImageAnimationListener* listener) {
+    if (listener_ == listener) {
+      return;
+    }
+    listener_ = listener;
+    // Autoplay can start before the view attaches its listener.
+    if (listener && IsPlaying()) {
+      listener->OnStartPlay();
+    }
+  }
+
   bool IsValid() const { return !frame_end_times_.empty(); }
   bool IsPlaying() const { return is_playing_; }
   int GetCurrentFrameIndex() const { return current_frame_index_; }
-  std::shared_ptr<PlatformImageAnimation> GetAnimation() const {
+  std::shared_ptr<AnimatedImageSource> GetAnimation() const {
     return animation_;
   }
 
+  void SetVisibleCallback(std::function<bool()> callback) {
+    visible_callback_ = std::move(callback);
+  }
   void SetAutoPlay(bool auto_play);
+  bool AutoPlay() const { return auto_play_; }
+  int LoopCount() const { return loops_.limit; }
   // Zero (or a negative value) means infinite playback.
   void SetLoopCount(int loop_count);
   void StartAnimation();
@@ -59,7 +76,7 @@ class AnimatedImagePlayer : public AnimationHandler::AnimationFrameCallback {
   void UnregisterFrameCallback();
   void NotifyFrameChanged();
 
-  std::shared_ptr<PlatformImageAnimation> animation_;
+  std::shared_ptr<AnimatedImageSource> animation_;
   fml::WeakPtr<AnimationHandler> animation_handler_;
   std::function<void()> frame_changed_callback_;
   std::function<bool()> visible_callback_;
@@ -68,10 +85,10 @@ class AnimatedImagePlayer : public AnimationHandler::AnimationFrameCallback {
   std::optional<int64_t> anchor_frame_time_;
   int64_t anchor_position_ = 0;
   int64_t position_ = 0;
-  int64_t completed_loops_ = 0;
+  ImageLoops loops_;
   uint64_t playback_generation_ = 0;
   int current_frame_index_ = 0;
-  int loop_count_ = 0;
+  bool auto_play_ = false;
   bool is_playing_ = false;
   bool is_paused_ = false;
   bool is_registered_ = false;

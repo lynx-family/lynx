@@ -17,9 +17,9 @@ namespace clay {
 namespace {
 
 // No playback cursor or control methods: platforms only expose frame data.
-class FakePlatformImageAnimation final : public PlatformImageAnimation {
+class FakeAnimatedImageSource final : public AnimatedImageSource {
  public:
-  explicit FakePlatformImageAnimation(std::vector<int64_t> durations)
+  explicit FakeAnimatedImageSource(std::vector<int64_t> durations)
       : durations_(std::move(durations)) {}
 
   int GetFrameCount() const override { return durations_.size(); }
@@ -70,7 +70,7 @@ class AnimatedImagePlayerTest : public ::testing::Test {
 
   void CreatePlayer(std::vector<int64_t> durations) {
     player_ = std::make_unique<AnimatedImagePlayer>(
-        std::make_unique<FakePlatformImageAnimation>(std::move(durations)),
+        std::make_unique<FakeAnimatedImageSource>(std::move(durations)),
         handler_.GetWeakPtr(),
         [this] {
           events_.push_back("frame");
@@ -108,7 +108,7 @@ TEST_F(AnimatedImagePlayerTest, UsesExternalTimeAndUnequalFrameDurations) {
   EXPECT_EQ(events_, (std::vector<std::string>{"start", "frame", "frame",
                                                "frame", "frame", "loop"}));
   // Advancing time never performs decoding on the animation thread.
-  auto animation = std::static_pointer_cast<FakePlatformImageAnimation>(
+  auto animation = std::static_pointer_cast<FakeAnimatedImageSource>(
       player_->GetAnimation());
   EXPECT_EQ(animation->decode_count, 0);
 }
@@ -265,7 +265,7 @@ TEST_F(AnimatedImagePlayerTest, StopCancelsPendingCompletion) {
 
 TEST_F(AnimatedImagePlayerTest, PlayersHaveIndependentTimelinesAndControls) {
   AnimatedImagePlayer other(
-      std::make_unique<FakePlatformImageAnimation>(
+      std::make_unique<FakeAnimatedImageSource>(
           std::vector<int64_t>{100, 200, 50}),
       handler_.GetWeakPtr(), [] {}, [] { return true; });
   other.SetLoopCount(1);
@@ -384,8 +384,7 @@ TEST_F(AnimatedImagePlayerTest, FrameCallbackCanStopBeforeCompletionEvents) {
 TEST_F(AnimatedImagePlayerTest, PlayerCanOutliveItsFrameSource) {
   auto handler = std::make_unique<AnimationHandler>();
   AnimatedImagePlayer player(
-      std::make_unique<FakePlatformImageAnimation>(
-          std::vector<int64_t>{100, 50}),
+      std::make_unique<FakeAnimatedImageSource>(std::vector<int64_t>{100, 50}),
       handler->GetWeakPtr(), [] {}, [] { return true; });
   player.StartAnimation();
   handler.reset();
