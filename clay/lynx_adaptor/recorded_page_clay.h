@@ -5,8 +5,10 @@
 #ifndef CLAY_LYNX_ADAPTOR_RECORDED_PAGE_CLAY_H_
 #define CLAY_LYNX_ADAPTOR_RECORDED_PAGE_CLAY_H_
 
+#include <atomic>
 #include <cstddef>
 #include <memory>
+#include <vector>
 
 #include "base/include/fml/memory/weak_ptr.h"
 #include "base/include/fml/task_runner.h"
@@ -34,11 +36,18 @@ class RecordedLayerClay {
 class RecordedPageContext {
  public:
   virtual ~RecordedPageContext() = default;
+  void Detach() { attached_.store(false); }
+  bool Attached() const { return attached_.load(); }
   virtual fml::RefPtr<fml::TaskRunner> GetUIRunner() const = 0;
+  // Detach surviving components before Clay recursively destroys their host.
+  virtual std::vector<int> DetachChildren(int id) = 0;
   virtual void SetRootRenderer(fml::WeakPtr<RecordedLayerClay> root) = 0;
   // Called on the producer thread. Never access PageView here.
   virtual std::unique_ptr<DisplayListRecorder> CreateRecorder() const = 0;
   virtual void RequestPaint() = 0;
+
+ private:
+  std::atomic_bool attached_{true};
 };
 
 // Only the root renderer installs the layer provider on the UI thread.

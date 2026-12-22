@@ -19,8 +19,8 @@
 #include "gfx/public/path_impl_factory.h"
 
 namespace lynx::tasm {
-class Element;
 class PlatformEventBundle;
+
 class NativePaintingContext {
  public:
   class ScopedDisplayListBatch {
@@ -72,10 +72,10 @@ class NativePaintingContext {
   void ReconstructEventTargetTreeRecursively();
   virtual void UpdatePlatformEventBundle(int id,
                                          PlatformEventBundle bundle) = 0;
-  // Logical render-tree changes exclude paint-only restacking. The render
-  // parent is already linked on insertion and cleared on removal.
-  virtual void OnFragmentInserted(Element& child) {}
-  virtual void OnFragmentRemoved(Element& child) {}
+  virtual std::unique_ptr<DisplayListRecorder> CreateDisplayListRecorder()
+      const {
+    return nullptr;
+  }
   virtual bool NeedsOverlayAttachmentUpdates() const { return false; }
   virtual void UpdateOverlayAttachment(int id, bool attached) {}
 

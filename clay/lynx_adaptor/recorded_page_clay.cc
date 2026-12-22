@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "clay/lynx_adaptor/recorded_display_list_builder.h"
+#include "clay/ui/component/list/list_container/list_container_view.h"
 #include "clay/ui/component/page_view.h"
 #include "clay/ui/compositing/pending_effect_layer.h"
 #include "clay/ui/compositing/pending_offset_layer.h"
@@ -55,6 +56,38 @@ class RecordedPage final : public RecordedPageContext,
 
   fml::RefPtr<fml::TaskRunner> GetUIRunner() const override { return runner_; }
 
+  std::vector<int> DetachChildren(int id) override {
+    auto* page = GetBoundPage();
+    auto* view = page ? page->FindViewByViewId(id) : nullptr;
+    if (!view) return {};
+
+    std::vector<int> detached;
+    auto detach = [&](auto& self, clay::BaseView* host) -> void {
+      auto& children = host->GetChildren();
+      for (size_t i = children.size(); i > 0; --i) {
+        auto* child = children[i - 1];
+        if (child->IsAnonymousView()) {
+          self(self, child);
+          continue;
+        }
+        detached.push_back(child->id());
+        if (host->Is<clay::ListContainerView>()) {
+          static_cast<clay::ListContainerView*>(host)
+              ->RemoveListItemPaintingNode(child);
+        } else {
+          host->RemoveChild(child);
+        }
+      }
+    };
+    auto* parent = view->Parent();
+    if (parent && parent->Is<clay::ListContainerView>()) {
+      static_cast<clay::ListContainerView*>(parent)->RemoveListItemPaintingNode(
+          view);
+    }
+    detach(detach, view);
+    return detached;
+  }
+
   void SetRootRenderer(fml::WeakPtr<RecordedLayerClay> root) override {
     // A delayed root from a recycled page must not replace the new binding.
     auto* page = GetBoundPage();
@@ -100,6 +133,7 @@ class RecordedPage final : public RecordedPageContext,
   }
 
   clay::PageView* GetBoundPage() const {
+    if (!Attached()) return nullptr;
     auto* page = static_cast<clay::PageView*>(page_.get());
     return page && page->GetUIComponentDelegate() == owner_ ? page : nullptr;
   }

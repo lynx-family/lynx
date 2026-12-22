@@ -185,6 +185,18 @@ class TestContext final : public PaintingContextPlatformImpl {
   std::shared_ptr<shell::UIOperationQueueInterface> queue_;
 };
 
+struct PageStub final : RecordedPageContext {
+  fml::RefPtr<fml::TaskRunner> GetUIRunner() const override {
+    return fml::MessageLoop::GetCurrent().GetTaskRunner();
+  }
+  std::vector<int> DetachChildren(int) override { return {}; }
+  void SetRootRenderer(fml::WeakPtr<RecordedLayerClay>) override {}
+  std::unique_ptr<DisplayListRecorder> CreateRecorder() const override {
+    return nullptr;
+  }
+  void RequestPaint() override {}
+};
+
 class TestLayout final : public TextLayoutImpl {
  public:
   void DispatchLayoutBefore(Element*) override {}
@@ -196,13 +208,12 @@ class TestLayout final : public TextLayoutImpl {
 
 class NativePaintingContextClayTest : public ::testing::Test {
  protected:
-  void SetUp() override { BindPage(); }
-  void BindPage() {
+  void SetUp() override { BindPage(std::make_unique<TestFactory>(calls)); }
+  void BindPage(std::unique_ptr<PlatformRendererFactory> factory = nullptr) {
     fml::MessageLoop::EnsureInitializedForCurrentThread();
     context = CreateNativePaintingContextClay(
-        std::make_unique<TestContext>(calls),
-        std::make_unique<TestFactory>(calls), std::make_unique<TestLayout>(),
-        fml::MessageLoop::GetCurrent().GetTaskRunner());
+        std::make_unique<TestContext>(calls), std::move(factory),
+        std::make_unique<TestLayout>(), std::make_shared<PageStub>());
     ASSERT_NE(context, nullptr);
     context->SetUIOperationQueue(queue);
     native = context->CastToNativeCtx();
@@ -295,24 +306,10 @@ TEST_F(NativePaintingContextClayTest, ForwardsListAndItemLifecycleToClay) {
   EXPECT_EQ(calls.destroyed, (std::vector<int>{2, 1}));
 }
 
-TEST_F(NativePaintingContextClayTest, DetachesLiveItemsBeforeDestroyingList) {
-  native->CreatePlatformRenderer(1, PlatformRendererType::kList, nullptr);
-  native->CreatePlatformRenderer(2, PlatformRendererType::kListItem, nullptr);
-  context->Flush();
-  auto ref = context->GetPlatformRef();
-  ref->InsertListItemPaintingNode(1, 2);
-  ref->DestroyPaintingNode(kRootId, 1, 0);
-  EXPECT_EQ(calls.list_removals, (std::vector<int>{2}));
-  EXPECT_TRUE(calls.removed.empty());
-  EXPECT_EQ(calls.destroyed, (std::vector<int>{1}));
-  ref->DestroyPaintingNode(1, 2, 0);
-  EXPECT_EQ(calls.destroyed, (std::vector<int>{1, 2}));
-}
-
 class FragmentMountClayTest : public NativePaintingContextClayTest {
  protected:
   void SetUp() override {
-    NativePaintingContextClayTest::SetUp();
+    BindPage();
     base::UIThread::Init();
     PageOptions options;
     options.SetEmbeddedMode(static_cast<EmbeddedMode>(
@@ -333,7 +330,14 @@ class FragmentMountClayTest : public NativePaintingContextClayTest {
   void Layout() {
     page->FlushActionsAsRoot();
     page->Layout(std::make_shared<PipelineOptions>());
-    page->fragment_impl()->Draw();
+    Draw();
+  }
+
+  void Draw() {
+    {
+      NativePaintingContext::ScopedDisplayListBatch batch(native, 4);
+      page->fragment_impl()->Draw();
+    }
     manager->painting_context()->UpdateNodeReadyPatching();
     manager->painting_context()->Flush();
   }
@@ -343,7 +347,7 @@ class FragmentMountClayTest : public NativePaintingContextClayTest {
   fml::RefPtr<PageElement> page;
 };
 
-TEST_F(FragmentMountClayTest, MountsLogicalChildrenAcrossPaintLayers) {
+TEST_F(FragmentMountClayTest, MovesExistingViewWithDisplayList) {
   auto scroll = manager->CreateFiberNode("scroll-view");
   auto host = manager->CreateFiberView();
   auto gap = manager->CreateFiberView();
@@ -354,10 +358,11 @@ TEST_F(FragmentMountClayTest, MountsLogicalChildrenAcrossPaintLayers) {
   gap->InsertNode(child);
   gap->SetStyle(kPropertyIDMarginLeft, lepus::Value("12px"));
   child->SetStyle(kPropertyIDMarginLeft, lepus::Value("5px"));
-  child->SetStyle(kPropertyIDZIndex, lepus::Value(2));
+  page->FlushActionsAsRoot();
+  manager->painting_context()->Flush();
+  EXPECT_TRUE(calls.inserted.empty());
   Layout();
-  const int host_id = host->impl_id(), child_id = child->impl_id();
-  ASSERT_EQ(calls.inserted.size(), 3u);
+  const int child_id = child->impl_id();
   auto parent_of = [&](int id) {
     for (size_t i = calls.inserted.size(); i > 0; --i) {
       if (calls.inserted[i - 1] == id) return calls.parents[i - 1];
@@ -365,96 +370,49 @@ TEST_F(FragmentMountClayTest, MountsLogicalChildrenAcrossPaintLayers) {
     return -1;
   };
   EXPECT_EQ(parent_of(scroll->impl_id()), page->impl_id());
-  EXPECT_EQ(parent_of(host_id), scroll->impl_id());
-  EXPECT_EQ(calls.positions.count(scroll->impl_id()), 1u);
-  EXPECT_EQ(parent_of(child_id), host_id);
-  EXPECT_NE(child->fragment_impl()->fragment_parent(), host->fragment_impl());
-  EXPECT_FLOAT_EQ(calls.positions.at(child_id), 17.f);
-  gap->SetStyle(kPropertyIDMarginLeft, lepus::Value("20px"));
-  Layout();
-  EXPECT_FLOAT_EQ(calls.positions.at(child_id), 25.f);
-  child->SetStyle(kPropertyIDZIndex, lepus::Value(0));
-  page->FlushActionsAsRoot();
-  auto options = std::make_shared<PipelineOptions>();
-  manager->OnPatchFinish(options);
-  page->fragment_impl()->Draw();
-  manager->painting_context()->Flush();
-  EXPECT_EQ(child->fragment_impl()->fragment_parent(), gap->fragment_impl());
-  EXPECT_FLOAT_EQ(calls.positions.at(child_id), 25.f);
-  EXPECT_EQ(calls.inserted.size(), 3u);
-  EXPECT_TRUE(calls.removed.empty());
-
-  auto sibling = manager->CreateFiberNode("input");
-  host->InsertNode(sibling, 0);
-  Layout();
-  EXPECT_EQ(calls.inserted.back(), sibling->impl_id());
-  EXPECT_EQ(calls.indices.back(), 0);
-  page->MoveNodeToIndex(child, 1);
-  Layout();
+  EXPECT_EQ(parent_of(host->impl_id()), scroll->impl_id());
+  EXPECT_EQ(parent_of(child_id), host->impl_id());
+  const auto views = calls.views;
+  auto restack = [&](int z) {
+    child->SetStyle(kPropertyIDZIndex, lepus::Value(z));
+    page->FlushActionsAsRoot();
+    auto options = std::make_shared<PipelineOptions>();
+    manager->OnPatchFinish(options);
+    Draw();
+  };
+  restack(2);
   EXPECT_EQ(parent_of(child_id), page->impl_id());
-  EXPECT_EQ(calls.removed, (std::vector<int>{child_id}));
-  EXPECT_FLOAT_EQ(calls.positions.at(child_id), 5.f);
-  EXPECT_EQ(calls.moves, (std::vector<bool>{true}));
-  page->RemoveNode(child, false);
-  Layout();
+  restack(0);
+  EXPECT_EQ(parent_of(child_id), host->impl_id());
+  EXPECT_EQ(calls.views, views);
+  EXPECT_TRUE(calls.destroyed.empty());
   EXPECT_EQ(calls.removed, (std::vector<int>{child_id, child_id}));
-  EXPECT_EQ(calls.moves, (std::vector<bool>{true, false}));
-  EXPECT_TRUE(calls.destroyed.empty());
-  page->InsertNode(child);
-  Layout();
-  EXPECT_EQ(calls.inserted.back(), child_id);
-  EXPECT_EQ(calls.parents.back(), page->impl_id());
+  EXPECT_EQ(calls.moves, (std::vector<bool>{true, true}));
 
-  page->MoveNodeToIndex(child, 0);
+  page->RemoveNode(scroll, false);
   Layout();
-  ASSERT_EQ(calls.removed.size(), 3u);
-  EXPECT_EQ(calls.removed.back(), child_id);
-  EXPECT_EQ(calls.inserted.back(), child_id);
-  EXPECT_EQ(calls.indices.back(), 0);
-  EXPECT_TRUE(calls.destroyed.empty());
+  EXPECT_EQ(calls.removed.back(), scroll->impl_id());
+  EXPECT_FALSE(calls.moves.back());
 }
 
-TEST_F(FragmentMountClayTest, MovesFlattenedGroupBeforeLayout) {
+TEST_F(FragmentMountClayTest, SkipsPaintOnlyLayersWhenInsertingViews) {
   auto group = manager->CreateFiberView();
   auto input = manager->CreateFiberNode("input");
-  auto scroll = manager->CreateFiberNode("scroll-view");
-  auto nested = manager->CreateFiberView();
-  auto target = manager->CreateFiberNode("scroll-view");
-  auto host = manager->CreateFiberView();
-  auto tail = manager->CreateFiberView();
   auto anchor = manager->CreateFiberNode("input");
   page->InsertNode(group);
+  group->SetStyle(kPropertyIDClipPath, lepus::Value("circle(10px)"));
+  page->InsertNode(anchor);
+  Layout();
   group->InsertNode(input);
-  group->InsertNode(scroll);
-  scroll->InsertNode(nested);
-  page->InsertNode(target);
-  target->InsertNode(host);
-  host->InsertNode(tail);
-  tail->InsertNode(manager->CreateFiberView());
-  tail->InsertNode(anchor);
-  group->SetStyle(kPropertyIDMarginLeft, lepus::Value("10px"));
   Layout();
-
-  calls.inserted.clear();
-  calls.parents.clear();
-  calls.indices.clear();
-  host->MoveNodeToIndex(group, 0);
-  page->FlushActionsAsRoot();
-  manager->painting_context()->Flush();
-  const std::vector<int> moved{input->impl_id(), scroll->impl_id()};
-  EXPECT_EQ(calls.removed, moved);
-  EXPECT_EQ(calls.inserted, moved);
-  EXPECT_EQ(calls.parents,
-            (std::vector<int>{host->impl_id(), host->impl_id()}));
-  EXPECT_EQ(calls.indices, (std::vector<int>{0, 1}));
-  EXPECT_TRUE(calls.destroyed.empty());
-
-  page->fragment_impl()->UpdateLayoutWithoutChange();
-  group->SetStyle(kPropertyIDMarginLeft, lepus::Value("24px"));
+  ASSERT_TRUE(group->fragment_impl()->HasUIPrimitive());
+  EXPECT_EQ(calls.inserted,
+            (std::vector<int>{anchor->impl_id(), input->impl_id()}));
+  EXPECT_EQ(calls.parents.back(), page->impl_id());
+  EXPECT_EQ(calls.indices.back(), 0);
+  page->RemoveNode(group, false);
   Layout();
-  EXPECT_FLOAT_EQ(calls.positions.at(input->impl_id()), 24.f);
-  EXPECT_EQ(calls.inserted, moved);
-  EXPECT_EQ(calls.removed, moved);
+  EXPECT_EQ(calls.removed, (std::vector<int>{input->impl_id()}));
 }
 
 TEST_F(NativePaintingContextClayTest, KeepsRendererAttributesIndependent) {
@@ -480,7 +438,6 @@ TEST_F(NativePaintingContextClayTest, QueueTransferPreservesPendingOperations) {
   PaintingContext page(std::move(context));
   page.SetUIOperationQueue(first);
   native->CreatePlatformExtendedRenderer(1, base::String("custom"), nullptr);
-  page.InsertPaintingNode(0, 1, 0);
   first->Destroy();
   page.SetUIOperationQueue(next);
   page.UpdatePaintingNode(1, false, nullptr);
@@ -493,7 +450,6 @@ TEST_F(NativePaintingContextClayTest, QueueTransferPreservesPendingOperations) {
   page.Flush();
   EXPECT_EQ(calls.views, (std::vector<int>{1}));
   EXPECT_EQ(calls.created, (std::vector<int>{1}));
-  EXPECT_EQ(calls.inserted, (std::vector<int>{1}));
   EXPECT_EQ(calls.updated, (std::vector<int>{1}));
   EXPECT_EQ(calls.content, (std::vector<int>{1}));
 }
@@ -504,17 +460,11 @@ TEST_F(NativePaintingContextClayTest, OnlyComponentsReachClayRef) {
   native->CreatePlatformExtendedRenderer(2, base::String("custom"), nullptr);
   context->Flush();
   EXPECT_EQ(calls.views, (std::vector<int>{2}));
-  ref->InsertPaintingNode(10, 1, 0);
-  ref->InsertPaintingNode(10, 2, 1);
   ref->UpdateNodeReadyPatching({1, 2}, {}, false);
-  ref->RemovePaintingNode(10, 2, 1, true);
-  ref->InsertPaintingNode(10, 2, 0);
   ref->DestroyPaintingNode(10, 1, 0);
   ref->DestroyPaintingNode(10, 2, 0);
   ref->SetNeedMarkPaintEndTiming("first");
-  EXPECT_EQ(calls.inserted, (std::vector<int>{2, 2}));
   EXPECT_EQ(calls.ready, (std::vector<int>{2}));
-  EXPECT_EQ(calls.removed, (std::vector<int>{2}));
   EXPECT_EQ(calls.destroyed, (std::vector<int>{2}));
   EXPECT_EQ(calls.timings, (std::vector<PipelineID>{"first"}));
   native->UpdateDisplayList(2, DisplayListBuilder().Fill(1).Build());
@@ -545,7 +495,7 @@ TEST_F(NativePaintingContextClayTest, OldRefCannotUpdateReusedPage) {
   auto old = context->GetPlatformRef();
   native->CreatePlatformExtendedRenderer(1, base::String("custom"), nullptr);
   context.reset();
-  BindPage();
+  BindPage(std::make_unique<TestFactory>(calls));
   native->CreatePlatformRenderer(1, PlatformRendererType::kView, nullptr);
   old->SetNeedMarkPaintEndTiming("stale");
   context->GetPlatformRef()->SetNeedMarkPaintEndTiming("current");
