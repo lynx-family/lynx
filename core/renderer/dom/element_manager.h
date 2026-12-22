@@ -825,6 +825,14 @@ class ElementManager : public LayoutScheduler::LayoutSchedulerImpl {
     }
   }
 
+  bool NeedsOverlayAttachmentUpdates() const {
+    return needs_overlay_attachment_updates_;
+  }
+
+  void QueueOverlayAttachmentUpdate(int32_t id) {
+    dirty_overlay_attachments_.push_back(id);
+  }
+
   std::string GetTargetSdkVersion() {
     return config_ ? config_->GetTargetSDKVersion() : "";
   }
@@ -1477,6 +1485,7 @@ class ElementManager : public LayoutScheduler::LayoutSchedulerImpl {
       Element *root = nullptr);
   void Repaint();
   void UpdateDirtyStackingContexts();
+  void FlushOverlayAttachments();
   void WillDestroy();
   void ReportElementStatistic();
   ElementManager(const ElementManager &) = delete;
@@ -1551,6 +1560,7 @@ class ElementManager : public LayoutScheduler::LayoutSchedulerImpl {
   bool enable_new_animator_radon_{false};
   bool enable_new_animator_fiber_{true};
   bool supports_platform_animation_routing_{false};
+  bool needs_overlay_attachment_updates_{false};
 
   bool enable_layout_only_{true};
   bool dom_tree_enabled_{true};
@@ -1611,6 +1621,7 @@ class ElementManager : public LayoutScheduler::LayoutSchedulerImpl {
   base::InlineLinearFlatSet<BaseElementContainer *, 4>
       dirty_restacking_fragments_;
   base::InlineLinearFlatSet<BaseElementContainer *, 4> dirty_stacking_contexts_;
+  base::InlineVector<int32_t, 2> dirty_overlay_attachments_;
 
   // TODO(yuyang), check this
   // This set holds the unique_id of the already flushed keyframes to ensure

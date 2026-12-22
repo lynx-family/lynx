@@ -8,6 +8,8 @@
 #import <Lynx/LynxLog.h>
 #import <Lynx/LynxNativeLayoutNode.h>
 #import <Lynx/LynxPropsProcessor.h>
+#import <Lynx/LynxRenderer+Internal.h>
+#import <Lynx/LynxRendererHost.h>
 #import <Lynx/LynxRootUI.h>
 #import <Lynx/LynxShadowNodeOwner.h>
 #import <Lynx/LynxSizeValue.h>
@@ -156,7 +158,7 @@ typedef NS_ENUM(NSInteger, LynxOverlayTouchEvent) {
   LynxOverlayTouchEventCanceled = 3,
 };
 
-@interface LynxUIOverlay () <LynxOverlayViewDelegate, LynxViewVisibleHelper>
+@interface LynxUIOverlay () <LynxOverlayViewDelegate, LynxViewVisibleHelper, LynxFragmentOverlay>
 // props
 @property(nonatomic, assign) BOOL visible;
 @property(nonatomic, assign) BOOL eventPassThrough;
@@ -181,6 +183,7 @@ typedef NS_ENUM(NSInteger, LynxOverlayTouchEvent) {
 @property(nonatomic, assign) BOOL notAdjustTopMargin;
 
 @property(nonatomic, assign) BOOL platformEventRootActive;
+@property(nonatomic, assign) BOOL detachedFromFragmentTree;
 
 @property(nonatomic, assign) BOOL hasPlatformEventRootOffset;
 @property(nonatomic, assign) CGPoint platformEventRootOffset;
@@ -230,25 +233,49 @@ LYNX_LAZY_REGISTER_UI("overlay")
  */
 - (void)onNodeReady {
   [super onNodeReady];
+  [self updateOverlay];
+}
 
-  LynxUIContext *context = self.context;
-  if (context.lynxContext.isFragmentLayerRenderOn ? !context.rootView : !context.rootUI) {
+- (void)setAttachedToFragmentTree:(BOOL)attached {
+  BOOL detached = !attached;
+  if (self.detachedFromFragmentTree == detached) {
     return;
+  }
+  self.detachedFromFragmentTree = detached;
+  if (attached) {
+    [self updateOverlay];
+  } else {
+    [self unmountOverlay];
+    self.customViewController = nil;
+  }
+}
+
+- (void)updateOverlay {
+  LynxUIContext *context = self.context;
+  BOOL isFragmentLayer = context.lynxContext.isFragmentLayerRenderOn;
+  if (self.detachedFromFragmentTree || (isFragmentLayer ? !context.rootView : !context.rootUI)) {
+    return;
+  }
+  UIViewController *customViewController = [self resolveCustomViewController];
+  LynxOverlayGlobalManager *manager = [LynxOverlayGlobalManager sharedInstance];
+  if (self.customViewController != customViewController) {
+    if (isFragmentLayer && self.view.superview) {
+      [manager destoryUnattachedOverlay:self.view];
+    }
+    self.customViewController = customViewController;
   }
   CGRect modeRect = self.followModeEdge
                         ? [LynxUIOverlayShadowNode getBoundsWithMode:self.mode
-                                                      viewController:self.customViewController]
+                                                      viewController:customViewController]
                         : [LynxUIOverlayShadowNode windowBounds];
 
-  // Overlay's frame must be equal to UIScreen
   self.view.frame = modeRect;
 
   // add Overlay's view to global container according to its level and mode
-  UIView *container =
-      [[LynxOverlayGlobalManager sharedInstance] showOverlayView:self.view
-                                                         atLevel:self.level
-                                                        withMode:self.mode
-                                            customViewController:self.customViewController];
+  UIView *container = [manager showOverlayView:self.view
+                                       atLevel:self.level
+                                      withMode:self.mode
+                          customViewController:customViewController];
 
   // reset frame if container has its own offset
   CGPoint offset = [[self windowContainer] convertPoint:CGPointZero toView:container];
@@ -256,6 +283,9 @@ LYNX_LAZY_REGISTER_UI("overlay")
   CGRect rect = {(self.notAdjustLeftMargin ? 0 : offset.x),
                  (self.notAdjustTopMargin ? 0 : offset.y), modeRect.size};
   self.view.frame = rect;
+  if (isFragmentLayer) {
+    [((id<LynxRendererHost>)self.view).renderer updateRendererLayoutFrame:rect];
+  }
 
   if (self.followModeEdge) {
     LynxUIOverlayShadowNode *node =
@@ -299,7 +329,7 @@ LYNX_LAZY_REGISTER_UI("overlay")
   }
 
   CGRect modeRect = [LynxUIOverlayShadowNode getBoundsWithMode:self.mode
-                                                viewController:self.customViewController];
+                                                viewController:[self resolveCustomViewController]];
   LynxUIOverlayShadowNode *node =
       (LynxUIOverlayShadowNode *)[self.context.nodeOwner nodeWithSign:self.sign];
   [node updateCustomRect:modeRect];
@@ -538,16 +568,30 @@ LYNX_PROP_SETTER("pointer-events", setPointerEvents, NSInteger) {
   return [LynxUIKitAPIAdapter getForegroundKeyWindow];
 }
 
-- (UIViewController *)customViewController {
-  if (![_customViewController isKindOfClass:self.customViewControllerClass]) {
-    _customViewController =
-        [LynxUIOverlayShadowNode findCustomViewControllerWith:self.customViewControllerClass
-                                                     rootView:self.parent.view];
+- (UIViewController *)resolveCustomViewController {
+  if (self.mode != LynxOverlayModeCustom) {
+    return nil;
   }
-  return _customViewController;
+  BOOL isFragmentLayer = self.context.lynxContext.isFragmentLayerRenderOn;
+  if (!isFragmentLayer &&
+      [self.customViewController isKindOfClass:self.customViewControllerClass]) {
+    return self.customViewController;
+  }
+  UIView *host = self.parent.view;
+  if (!host && isFragmentLayer) {
+    host = self.context.rootView;
+  }
+  return [LynxUIOverlayShadowNode findCustomViewControllerWith:self.customViewControllerClass
+                                                      rootView:host];
 }
 
 - (void)dealloc {
+  if (!_detachedFromFragmentTree) {
+    [self unmountOverlay];
+  }
+}
+
+- (void)unmountOverlay {
   [self updatePlatformEventRootActiveForFragmentLayer:NO];
 
   // avoid objc store weak
@@ -559,9 +603,6 @@ LYNX_PROP_SETTER("pointer-events", setPointerEvents, NSInteger) {
   } else {
     [[LynxOverlayGlobalManager sharedInstance] destoryUnattachedOverlay:self.view];
   }
-
-  // Overlay's view is attached to the global container, so, remove it manually when dealloc
-  [self.view removeFromSuperview];
 }
 
 LYNX_PROPS_GROUP_DECLARE(LYNX_PROP_DECLARE("ios-not-adjust-top-margin", setIosNotAdjustTopMargin,

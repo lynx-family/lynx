@@ -218,6 +218,11 @@ ElementManager::ElementManager(
       LynxEnv::GetInstance().EnableFiberElementMemoryReport();
   painting_context()->SetEnableExternalMemoryReport(
       enable_fiber_element_memory_reporter_);
+  if (auto *impl = painting_context()->impl()) {
+    auto *native_context = impl->CastToNativeCtx();
+    needs_overlay_attachment_updates_ =
+        native_context && native_context->NeedsOverlayAttachmentUpdates();
+  }
   fix_radon_inline_convert_bug_ =
       LynxEnv::GetInstance().FixRadonInlineConvertBug();
   fix_dynamic_update_transition_consume_bug_ =
@@ -2055,7 +2060,26 @@ bool ElementManager::ResolveSubtree(Element *root) {
   // A PageElement flushes its own subtree even when its parent is dirty.
   // Let the selected element decide whether to walk up to an ancestor.
   root->FlushActionsAsRoot();
+  if (!dirty_overlay_attachments_.empty()) {
+    FlushOverlayAttachments();
+  }
   return need_layout_;
+}
+
+void ElementManager::FlushOverlayAttachments() {
+  auto ids = std::move(dirty_overlay_attachments_);
+  dirty_overlay_attachments_.clear();
+  auto *context = painting_context()->impl()->CastToNativeCtx();
+  if (!context) {
+    return;
+  }
+  for (int32_t id : ids) {
+    auto *overlay = node_manager()->Get(id);
+    auto *fragment = overlay ? overlay->fragment_impl() : nullptr;
+    if (fragment) {
+      fragment->FlushOverlayAttachment(*context);
+    }
+  }
 }
 
 void ElementManager::ResolveSubtreeForLayout(Element *root,

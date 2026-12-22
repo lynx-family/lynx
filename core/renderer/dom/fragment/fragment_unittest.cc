@@ -569,6 +569,14 @@ class NativeMockPaintingContext : public MockPaintingContext,
 
   NativePaintingContext* CastToNativeCtx() override { return this; }
 
+  bool NeedsOverlayAttachmentUpdates() const override { return true; }
+
+  void UpdateOverlayAttachment(int id, bool attached) override {
+    overlay_attachments.emplace_back(id, attached);
+  }
+
+  std::vector<std::pair<int, bool>> overlay_attachments;
+
   void FinishTasmOperation(
       const std::shared_ptr<PipelineOptions>& options) override {
     TestNativePaintingContext::FinishTasmOperation(options);
@@ -5043,6 +5051,126 @@ TEST_F(FragmentTest, DestroyedFragmentIsRemovedFromDirtyRestackingFragments) {
             manager->dirty_restacking_fragments_.end());
   auto options = std::make_shared<PipelineOptions>();
   manager->OnPatchFinish(options);
+}
+
+TEST_F(FragmentTest, SkipsOverlayTrackingWithoutPlatformSupport) {
+  auto page = manager->CreateFiberPage("0", 0);
+  auto overlay = manager->CreateFiberElement("overlay");
+  page->InsertNode(overlay);
+  page->FlushActionsAsRoot();
+  page->RemoveNode(overlay, false);
+  page->FlushActionsAsRoot();
+  EXPECT_TRUE(manager->dirty_overlay_attachments_.empty());
+}
+
+TEST_F(FragmentDrawTest,
+       RemovingAndReinsertingParentUpdatesDescendantOverlays) {
+  manager->GetConfig()->SetEnableFixedNew(true);
+  manager->SetConfig(manager->GetConfig());
+  auto* context = static_cast<NativeMockPaintingContext*>(
+      manager->painting_context()->impl());
+  auto page = manager->CreateFiberPage("0", 0);
+  auto parent = manager->CreateFiberView();
+  auto overlay = manager->CreateFiberElement("overlay");
+  auto fixed = manager->CreateFiberElement("x-overlay-ng");
+  auto raised = manager->CreateFiberElement("overlay");
+  fixed->SetStyle(kPropertyIDPosition, lepus::Value("fixed"));
+  raised->SetStyle(kPropertyIDZIndex, lepus::Value(1));
+  page->InsertNode(parent);
+  parent->InsertNode(overlay);
+  parent->InsertNode(fixed);
+  parent->InsertNode(raised);
+  auto options = std::make_shared<PipelineOptions>();
+  manager->OnPatchFinish(options);
+  ASSERT_EQ(overlay->fragment_impl()->fragment_parent(),
+            parent->fragment_impl());
+  ASSERT_EQ(fixed->fragment_impl()->fragment_parent(), page->fragment_impl());
+  ASSERT_EQ(raised->fragment_impl()->fragment_parent(), page->fragment_impl());
+
+  EXPECT_TRUE(context->overlay_attachments.empty());
+  page->RemoveNode(parent, false);
+  manager->ResolveSubtree(page.get());
+  EXPECT_THAT(context->overlay_attachments,
+              ::testing::UnorderedElementsAre(
+                  ::testing::Pair(overlay->impl_id(), false),
+                  ::testing::Pair(fixed->impl_id(), false),
+                  ::testing::Pair(raised->impl_id(), false)));
+
+  context->overlay_attachments.clear();
+  page->InsertNode(parent);
+  manager->ResolveSubtree(page.get());
+  EXPECT_THAT(context->overlay_attachments,
+              ::testing::UnorderedElementsAre(
+                  ::testing::Pair(overlay->impl_id(), true),
+                  ::testing::Pair(fixed->impl_id(), true),
+                  ::testing::Pair(raised->impl_id(), true)));
+}
+
+TEST_F(FragmentDrawTest, MovingOverlaySkipsRedundantAttachmentUpdates) {
+  auto* context = static_cast<NativeMockPaintingContext*>(
+      manager->painting_context()->impl());
+  auto page = manager->CreateFiberPage("0", 0);
+  auto overlay = manager->CreateFiberElement("overlay");
+  auto sibling = manager->CreateFiberView();
+  page->InsertNode(overlay);
+  page->InsertNode(sibling);
+  manager->ResolveSubtree(page.get());
+  EXPECT_TRUE(context->overlay_attachments.empty());
+
+  page->MoveNodeToIndex(overlay, 1);
+  page->FlushActionsAsRoot();
+  page->MoveNodeToIndex(overlay, 0);
+  page->FlushActionsAsRoot();
+  EXPECT_EQ(manager->dirty_overlay_attachments_.size(), 1u);
+  page->MoveNodeToIndex(overlay, 1);
+  manager->ResolveSubtree(page.get());
+  EXPECT_EQ(page->last_render_child(), overlay.get());
+  EXPECT_TRUE(context->overlay_attachments.empty());
+
+  page->RemoveNode(overlay, false);
+  manager->ResolveSubtree(page.get());
+  EXPECT_THAT(
+      context->overlay_attachments,
+      ::testing::ElementsAre(::testing::Pair(overlay->impl_id(), false)));
+}
+
+TEST_F(FragmentDrawTest, OverlayAttachmentFollowsActualFragmentParent) {
+  manager->GetConfig()->SetEnableFixedNew(true);
+  manager->SetConfig(manager->GetConfig());
+  auto* context = static_cast<NativeMockPaintingContext*>(
+      manager->painting_context()->impl());
+  auto page = manager->CreateFiberPage("0", 0);
+  auto parent = manager->CreateFiberView();
+  auto overlay = manager->CreateFiberElement("overlay");
+  auto fixed = manager->CreateFiberElement("x-overlay-ng");
+  auto raised = manager->CreateFiberElement("overlay");
+  fixed->SetStyle(kPropertyIDPosition, lepus::Value("fixed"));
+  raised->SetStyle(kPropertyIDZIndex, lepus::Value(1));
+  page->InsertNode(parent);
+  manager->ResolveSubtree(page.get());
+  page->RemoveNode(parent, false);
+  manager->ResolveSubtree(page.get());
+
+  // The DOM parent has been restored, but its fragment is still detached.
+  page->InsertNode(parent);
+  parent->InsertNode(overlay);
+  parent->InsertNode(fixed);
+  parent->InsertNode(raised);
+  parent->FlushActions();
+  ASSERT_TRUE(overlay->IsAttached());
+  ASSERT_FALSE(overlay->fragment_impl()->IsAttachedToPage());
+  ASSERT_TRUE(fixed->fragment_impl()->IsAttachedToPage());
+  ASSERT_TRUE(raised->fragment_impl()->IsAttachedToPage());
+  manager->FlushOverlayAttachments();
+  EXPECT_THAT(
+      context->overlay_attachments,
+      ::testing::ElementsAre(::testing::Pair(overlay->impl_id(), false)));
+
+  context->overlay_attachments.clear();
+  manager->ResolveSubtree(page.get());
+  EXPECT_THAT(
+      context->overlay_attachments,
+      ::testing::ElementsAre(::testing::Pair(overlay->impl_id(), true)));
 }
 
 TEST_F(FragmentDrawTest,

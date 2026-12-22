@@ -29,6 +29,7 @@
 #import <Lynx/LynxImageManager.h>
 #import <Lynx/LynxRendererContext.h>
 #import <Lynx/LynxShadowNodeOwner.h>
+#import <Lynx/LynxUI+Private.h>
 #import <Lynx/LynxUIOwner+Private.h>
 #import <Lynx/LynxURL.h>
 #include <cstdint>
@@ -320,6 +321,16 @@ void NativePaintingCtxDarwin::CreatePlatformExtendedRenderer(
   Enqueue([ref = platform_ref_, id, tag_name, init_config = init_config, init_data]() {
     std::static_pointer_cast<NativePaintingCtxPlatformDarwinRef>(ref)
         ->CreatePlatformExtendedRenderer(id, tag_name, init_data, init_config);
+  });
+}
+
+void NativePaintingCtxDarwin::UpdateOverlayAttachment(int sign, bool attached) {
+  __weak LynxUIOwner *owner = context_->GetUIOwner();
+  Enqueue([owner, sign, attached]() {
+    LynxUI *ui = [owner findUIBySign:sign];
+    if ([ui conformsToProtocol:@protocol(LynxFragmentOverlay)]) {
+      [(id<LynxFragmentOverlay>)ui setAttachedToFragmentTree:attached];
+    }
   });
 }
 

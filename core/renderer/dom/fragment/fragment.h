@@ -25,6 +25,8 @@ struct BackgroundData;
 }  // namespace starlight
 namespace tasm {
 
+class NativePaintingContext;
+
 using starlight::LayoutResultForRendering;
 
 // Combines layout results and rendering styles to generate display content
@@ -92,6 +94,7 @@ class Fragment : public BaseElementContainer {
       const fml::RefPtr<PropBundle>& painting_data) override;
 
   void OnNodeReady() override;
+  void FlushOverlayAttachment(NativePaintingContext& context);
 
   bool CreateLayerIfNeeded(const fml::RefPtr<PropBundle>& init_data);
   void HandleAttributes(const fml::RefPtr<PropBundle>& painting_data) const;
@@ -250,6 +253,8 @@ class Fragment : public BaseElementContainer {
   void MarkNodeReadyIfNeeded();
   void FlushPendingNodeReadyIfNeeded();
 
+  void SetPageTreeAttachment(bool attached);
+
   void ReinsertDescendantsToCorrectParent();
 
   void RemoveDescendantsFromCurrentParent();
@@ -331,6 +336,12 @@ class Fragment : public BaseElementContainer {
   base::Vector<PlatformEventName> event_names_;
   base::Vector<LayerImageResource> background_image_resources_;
   bool event_bundle_dirty_{false};
+
+  // Only maintained for backends that mount overlays outside the page tree.
+  bool in_page_tree_{false};
+  bool overlay_attachment_pending_{false};
+  // The first mount is handled by onNodeReady. Only publish transitions.
+  bool last_overlay_attachment_{true};
 
   // Translation already present on the parent display-list canvas between
   // the nearest platform renderer and this fragment.
