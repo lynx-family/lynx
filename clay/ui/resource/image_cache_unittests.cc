@@ -86,6 +86,25 @@ TEST(ImageCacheTest, ClearUsesInjectedCleanupRunnerAndDefersDestruction) {
   EXPECT_EQ(cleanup_task_runner->GetPendingTaskCount(), 0u);
 }
 
+TEST(ImageCacheTest, ReplacingAndTouchingEntriesKeepsOneOwnerPerKey) {
+  auto ui = ManualTaskRunner::Create(true);
+  auto cleanup = ManualTaskRunner::Create(false);
+  auto destroyed = std::make_shared<size_t>(0);
+  auto cache = std::make_shared<ImageCache<TrackedImage>>(ui, cleanup);
+  cache->StoreImage(1, "image", std::make_shared<TrackedImage>(1, destroyed),
+                    false);
+  auto replacement = std::make_shared<TrackedImage>(2, destroyed);
+  cache->StoreImage(1, "image", replacement, false);
+  EXPECT_EQ(*destroyed, 1u);
+  cache->Touch(1, "image", replacement.get());
+  EXPECT_EQ(cache->FindImage(1, "image"), replacement);
+  EXPECT_EQ(cache->FindImage(1, "other"), nullptr);
+  EXPECT_EQ(cache->TakeImage(1, "image"), replacement);
+  EXPECT_EQ(cache->TakeImage(1, "image"), nullptr);
+  cache->ClearCache();
+  EXPECT_EQ(cleanup->GetPendingTaskCount(), 0u);
+}
+
 TEST(ImageCacheTest, CapacityEvictionUsesInjectedCleanupRunner) {
   auto ui_task_runner = ManualTaskRunner::Create(true);
   auto cleanup_task_runner = ManualTaskRunner::Create(false);
