@@ -2107,10 +2107,40 @@ void Fragment::ReparentStackingNode(Fragment* target_parent,
   target_parent->AddChildBefore(this, sibling);
 }
 
+void Fragment::SetPageTreeAttachment(bool attached) {
+  in_page_tree_ = attached;
+  if (last_overlay_attachment_ != attached && !overlay_attachment_pending_ &&
+      element()->IsOverlay()) {
+    overlay_attachment_pending_ = true;
+    element_manager()->QueueOverlayAttachmentUpdate(id());
+  }
+}
+
+void Fragment::FlushOverlayAttachment(NativePaintingContext& context) {
+  overlay_attachment_pending_ = false;
+  // A move can remove and reinsert the same subtree within one flush.
+  auto* node = element();
+  const bool attached = in_page_tree_ && node->IsAttached() && node->parent() &&
+                        !node->will_destroy();
+  if (last_overlay_attachment_ == attached) {
+    return;
+  }
+  last_overlay_attachment_ = attached;
+  context.UpdateOverlayAttachment(id(), attached);
+}
+
 void Fragment::ReinsertDescendantsToCorrectParent() {
   base::MoveOnlyClosure<void, Fragment*, bool> f =
       [&f, this, manager = element_manager()](Fragment* current,
                                               bool need_handle_z) {
+        if (manager->NeedsOverlayAttachmentUpdates()) {
+          // Visit parents first. Hoisted children inherit from their actual
+          // fragment parent, which can already be attached to the page.
+          auto* parent = current->fragment_parent();
+          current->SetPageTreeAttachment(
+              parent &&
+              (parent->in_page_tree_ || parent->element() == manager->root()));
+        }
         // Reparenting detached descendants can append children to this
         // fragment. The hoist loops visit those descendants separately.
         const size_t child_count = current->children_.size();
@@ -2158,8 +2188,13 @@ void Fragment::ReinsertDescendantsToCorrectParent() {
 }
 
 void Fragment::RemoveDescendantsFromCurrentParent() {
-  base::MoveOnlyClosure<void, Fragment*, bool> f = [&f](Fragment* current,
-                                                        bool handle_z_child) {
+  const bool track_overlays =
+      element_manager()->NeedsOverlayAttachmentUpdates();
+  base::MoveOnlyClosure<void, Fragment*, bool> f = [&](Fragment* current,
+                                                       bool handle_z_child) {
+    if (track_overlays) {
+      current->SetPageTreeAttachment(false);
+    }
     if (!current->fixed_children_.empty()) {
       for (auto* fixed_child : current->fixed_children_) {
         if (fixed_child->fragment_parent() != nullptr) {

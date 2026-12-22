@@ -16,6 +16,7 @@
 #import <Lynx/LynxContainerView.h>
 #import <Lynx/LynxRenderer+Internal.h>
 #import <Lynx/LynxRenderer.h>
+#import <Lynx/LynxUI+Private.h>
 #import <Lynx/LynxUI.h>
 #import <Lynx/LynxUIOwner+Private.h>
 #import <Lynx/LynxUIOwner.h>
@@ -504,7 +505,14 @@ CGRect PlatformRendererDarwin::ResolveLayoutFrame(CGRect frame) const {
     return frame;
   }
 
-  // Overlay keeps a zero-sized layout box, but its renderer host surface is full-screen.
+  if (_view.superview) {
+    LynxUI* ui = [ui_owner_ findUIBySign:GetId()];
+    if ([ui conformsToProtocol:@protocol(LynxFragmentOverlay)] &&
+        [(id<LynxFragmentOverlay>)ui followModeEdge]) {
+      return CGRect{[_view.renderer rendererLayoutOrigin], _view.bounds.size};
+    }
+  }
+
   CGSize screen_size = context_ != nullptr ? context_->GetScreenSize() : CGSizeZero;
   if (screen_size.width <= 0.f || screen_size.height <= 0.f) {
     screen_size = UIScreen.mainScreen.bounds.size;

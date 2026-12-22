@@ -76,6 +76,8 @@ class NativePaintingContext {
   // parent is already linked on insertion and cleared on removal.
   virtual void OnFragmentInserted(Element& child) {}
   virtual void OnFragmentRemoved(Element& child) {}
+  virtual bool NeedsOverlayAttachmentUpdates() const { return false; }
+  virtual void UpdateOverlayAttachment(int id, bool attached) {}
 
  protected:
   virtual void EnqueueDisplayList(int id, DisplayList list) = 0;

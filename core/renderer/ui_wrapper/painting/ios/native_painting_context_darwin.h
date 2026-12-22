@@ -112,6 +112,8 @@ class NativePaintingCtxDarwin : public PaintingCtxPlatformImpl, public NativePai
 
   void EnqueueDisplayList(int id, DisplayList display_list) override;
   void EnqueueDisplayLists(DisplayListUpdateBatch batch) override;
+  bool NeedsOverlayAttachmentUpdates() const override { return true; }
+  void UpdateOverlayAttachment(int sign, bool attached) override;
 
   void UpdateTextBundle(int id, intptr_t bundle) override;
 

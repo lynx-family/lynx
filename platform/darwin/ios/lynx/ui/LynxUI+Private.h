@@ -14,6 +14,14 @@ NS_ASSUME_NONNULL_BEGIN
 
 typedef void (^LynxPropsDidUpdateBlockReadyBlock)(LynxUI*);
 
+/** @cond */
+@protocol LynxFragmentOverlay <NSObject>
+@property(nonatomic, readonly) BOOL followModeEdge;
+- (void)setAttachedToFragmentTree:(BOOL)attached;
+@end
+// cspell:ignore endcond
+/** @endcond */
+
 @interface LynxUI ()
 
 // If you need to do something in propsDidUpdate later, add them as LynxNodeReadyBlock here.
