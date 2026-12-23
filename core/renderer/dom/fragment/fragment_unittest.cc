@@ -8061,9 +8061,131 @@ TEST_F(FragmentTest, ImagePaintInfoDiffReportsChangedFields) {
   current.loop_count = 2;
   expected |= ImagePaintInfo::kLoopCountChanged;
   EXPECT_EQ(current.Diff(original), expected);
+  current.super_resolution_scale = 2.f;
+  expected |= ImagePaintInfo::kSuperResolutionChanged;
+  EXPECT_EQ(current.Diff(original), expected);
+  current.region_to_decode = {{2, 3}, {20, 30}};
+  expected |= ImagePaintInfo::kRegionToDecodeChanged;
+  EXPECT_EQ(current.Diff(original), expected);
+  current.disable_default_resize = true;
+  expected |= ImagePaintInfo::kDisableDefaultResizeChanged;
+  EXPECT_EQ(current.Diff(original), expected);
+  current.enable_low_memory_decode = true;
+  expected |= ImagePaintInfo::kLowMemoryDecodeChanged;
+  EXPECT_EQ(current.Diff(original), expected);
+  current.enable_fade_in = true;
+  expected |= ImagePaintInfo::kFadeInChanged;
+  EXPECT_EQ(current.Diff(original), expected);
   EXPECT_EQ(expected, ImagePaintInfo::kAllChanged);
   EXPECT_EQ(original.Diff(current), expected);
   EXPECT_EQ(current.Diff(current), 0u);
+}
+
+TEST_F(FragmentTest, ImageTransitionStyle) {
+  auto element = manager->CreateFiberImage("image");
+  const auto& info = element->paint_info();
+  const auto initial = info;
+  const base::String key("image-transition-style");
+  EXPECT_FALSE(info.enable_fade_in);
+  element->SetAttributeInternal(key, lepus::Value("fadeIn"));
+  EXPECT_EQ(info.enable_fade_in,
+            GetOSType() == OSType::kAndroid || GetOSType() == OSType::kIOS);
+  EXPECT_EQ(info, initial);  // A transition alone must not reload the image.
+  element->SetAttributeInternal(key, lepus::Value("none"));
+  EXPECT_FALSE(info.enable_fade_in);
+  element->SetAttributeInternal(key, lepus::Value("fadeIn"));
+  element->ResetAttribute(key);
+  EXPECT_FALSE(info.enable_fade_in);
+}
+
+TEST_F(FragmentTest, ImageEnableLowMemoryDecode) {
+  auto element = manager->CreateFiberImage("image");
+  const auto& info = element->paint_info();
+  const auto initial = info;
+  const base::String key("android-enable-low-memory-decode");
+  EXPECT_FALSE(info.enable_low_memory_decode);
+  element->SetAttributeInternal(key, lepus::Value(true));
+  EXPECT_EQ(info.enable_low_memory_decode, GetOSType() == OSType::kAndroid);
+  EXPECT_EQ(info != initial, GetOSType() == OSType::kAndroid);
+  element->SetAttributeInternal(key, lepus::Value(false));
+  EXPECT_EQ(info, initial);
+  element->SetAttributeInternal(key, lepus::Value(true));
+  element->ResetAttribute(key);
+  EXPECT_EQ(info, initial);
+}
+
+TEST_F(FragmentTest, ImageDisableDefaultResize) {
+  auto element = manager->CreateFiberImage("image");
+  const auto& info = element->paint_info();
+  const auto initial = info;
+  const base::String key("disable-default-resize");
+  EXPECT_FALSE(info.disable_default_resize);
+  element->SetAttributeInternal(key, lepus::Value(true));
+  EXPECT_EQ(info.disable_default_resize, GetOSType() == OSType::kAndroid);
+  EXPECT_EQ(info != initial, GetOSType() == OSType::kAndroid);
+  element->SetAttributeInternal(key, lepus::Value(false));
+  EXPECT_EQ(info, initial);
+  element->SetAttributeInternal(key, lepus::Value(true));
+  element->ResetAttribute(key);
+  EXPECT_EQ(info, initial);
+}
+
+TEST_F(FragmentTest, ImageRegionToDecode) {
+  auto element = manager->CreateFiberImage("image");
+  const auto& info = element->paint_info();
+  const auto initial = info;
+  const base::String key("region-to-decode");
+  auto region = lepus::Dictionary::Create();
+  region->SetValue("x", lepus::Value(2));
+  region->SetValue("y", lepus::Value(3));
+  region->SetValue("width", lepus::Value(20));
+  element->SetAttributeInternal(key, lepus::Value(region));
+  EXPECT_EQ(info, initial);
+  region->SetValue("height", lepus::Value(30));
+  element->SetAttributeInternal(key, lepus::Value(region));
+  if constexpr (GetOSType() == OSType::kAndroid ||
+                GetOSType() == OSType::kIOS) {
+    EXPECT_EQ(info.region_to_decode,
+              base::geometry::FloatRect({2, 3}, {20, 30}));
+    EXPECT_NE(info, initial);
+  } else {
+    EXPECT_EQ(info, initial);
+  }
+  const auto previous = info;
+  element->SetAttributeInternal(key, lepus::Value(region));
+  EXPECT_EQ(info.Diff(previous), 0u);
+  element->ResetAttribute(key);
+  EXPECT_EQ(info, initial);
+  element->SetAttributeInternal(key, lepus::Value(region));
+  region->SetValue("width", lepus::Value(0));
+  element->SetAttributeInternal(key, lepus::Value(region));
+  EXPECT_EQ(info, initial);
+}
+
+TEST_F(FragmentTest, ImageSuperResolutionOptions) {
+  auto element = manager->CreateFiberImage("image");
+  const auto& info = element->paint_info();
+  const auto initial = info;
+  constexpr bool supported =
+      GetOSType() == OSType::kAndroid || GetOSType() == OSType::kIOS;
+  const base::String enable("enable-super-resolution");
+  const base::String scale("super-resolution-scale");
+  element->SetAttributeInternal(enable, lepus::Value(true));
+  EXPECT_FLOAT_EQ(info.super_resolution_scale, supported ? 1.f : 0.f);
+  element->SetAttributeInternal(scale, lepus::Value(1.5));
+  EXPECT_FLOAT_EQ(info.super_resolution_scale, supported ? 1.5f : 0.f);
+  EXPECT_EQ(info != initial, supported);
+  element->ResetAttribute(scale);
+  EXPECT_EQ(info, initial);
+  element->SetAttributeInternal(scale, lepus::Value("2"));
+  EXPECT_FLOAT_EQ(info.super_resolution_scale, supported ? 2.f : 0.f);
+  element->SetAttributeInternal(enable, lepus::Value(false));
+  EXPECT_EQ(info, initial);
+  element->SetAttributeInternal(enable, lepus::Value(true));
+  EXPECT_FLOAT_EQ(info.super_resolution_scale,
+                  GetOSType() == OSType::kIOS ? 2.f : (supported ? 1.f : 0.f));
+  element->ResetAttribute(enable);
+  EXPECT_EQ(info, initial);
 }
 
 TEST_F(FragmentTest, ImageResizeReusesOnlyCompatibleRequests) {

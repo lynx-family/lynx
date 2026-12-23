@@ -126,6 +126,15 @@ constexpr uint16_t kImagePaintInfoCapInsetsScale = 7;
 constexpr uint16_t kImagePaintInfoSkipRedirection = 8;
 constexpr uint16_t kImagePaintInfoAutoplay = 9;
 constexpr uint16_t kImagePaintInfoLoopCount = 10;
+constexpr uint16_t kImagePaintInfoSuperResolutionScale = 11;
+constexpr uint16_t kImagePaintInfoRegionX = 12;
+constexpr uint16_t kImagePaintInfoRegionY = 13;
+constexpr uint16_t kImagePaintInfoRegionWidth = 14;
+constexpr uint16_t kImagePaintInfoRegionHeight = 15;
+constexpr uint16_t kImagePaintInfoDisableDefaultResize = 16;
+constexpr uint16_t kImagePaintInfoIsBackground = 17;
+constexpr uint16_t kImagePaintInfoEnableLowMemoryDecode = 18;
+constexpr uint16_t kImagePaintInfoEnableFadeIn = 19;
 
 std::optional<base::android::JavaOnlyMap> CreateImageCustomInfo(
     const lepus::Value& info) {
@@ -162,6 +171,31 @@ base::android::ScopedLocalJavaRef<jobject> CreateImagePaintInfoMapBuffer(
   builder.putBool(kImagePaintInfoSkipRedirection, paint_info.skip_redirection);
   builder.putBool(kImagePaintInfoAutoplay, paint_info.autoplay);
   builder.putInt(kImagePaintInfoLoopCount, paint_info.loop_count);
+  if (paint_info.super_resolution_scale > 0.f) {
+    builder.putDouble(kImagePaintInfoSuperResolutionScale,
+                      paint_info.super_resolution_scale);
+  }
+  const auto& region = paint_info.region_to_decode;
+  if (!paint_info.is_background && !region.IsEmpty()) {
+    builder.putInt(kImagePaintInfoRegionX, static_cast<int32_t>(region.X()));
+    builder.putInt(kImagePaintInfoRegionY, static_cast<int32_t>(region.Y()));
+    builder.putInt(kImagePaintInfoRegionWidth,
+                   static_cast<int32_t>(region.Width()));
+    builder.putInt(kImagePaintInfoRegionHeight,
+                   static_cast<int32_t>(region.Height()));
+  }
+  if (paint_info.disable_default_resize) {
+    builder.putBool(kImagePaintInfoDisableDefaultResize, true);
+  }
+  if (paint_info.is_background) {
+    builder.putBool(kImagePaintInfoIsBackground, true);
+  }
+  if (!paint_info.is_background && paint_info.enable_fade_in) {
+    builder.putBool(kImagePaintInfoEnableFadeIn, true);
+  }
+  if (paint_info.enable_low_memory_decode) {
+    builder.putBool(kImagePaintInfoEnableLowMemoryDecode, true);
+  }
   auto buffer = builder.build();
   return base::android::JReadableMapBuffer::CreateReadableMapBuffer(buffer);
 }
