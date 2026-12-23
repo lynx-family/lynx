@@ -2288,6 +2288,7 @@ public protocol LynxHttpInterceptor-p :  {
   public LynxHttpResponse * LynxHttpInterceptor-p::interceptRequest:(LynxHttpRequest *request);
   public void LynxHttpInterceptor-p::onRequest:(LynxHttpRequest *request);
   public void LynxHttpInterceptor-p::onResponse:withRequest:(LynxHttpResponse *response,[withRequest] LynxHttpRequest *request);
+  public BOOL LynxHttpInterceptor-p::interceptRequest:completion:(LynxHttpRequest *request,[completion] LynxHttpInterceptionCompletion completion);
 }
 
 public class LynxHttpRequest : NSObject {
@@ -3674,6 +3675,7 @@ public protocol LynxServiceHttpProtocol-p : <LynxServiceProtocol> {
   public void LynxServiceHttpProtocol-p::invokeWithRequest:callback:(LynxHttpRequest *request,[callback] LynxHttpCallback callback);
   public void LynxServiceHttpProtocol-p::invokeStreamingWithRequest:callback:withDelegate:(LynxHttpRequest *request,[callback] LynxHttpCallback callback,[withDelegate] LynxHttpStreamingDelegate *delegate);
   public BOOL LynxServiceHttpProtocol-p::setHttpInterceptor:(id< LynxHttpInterceptor > interceptor);
+  public BOOL LynxServiceHttpProtocol-p::addHttpInterceptor:(id< LynxHttpInterceptor > interceptor);
 }
 
 public protocol LynxServiceI18nProtocol-p : <LynxServiceProtocol> {
@@ -6785,6 +6787,8 @@ public enum LynxEnvKey {
   public FOUNDATION_EXPORT NSInteger const LynxErrorCodeLayout LynxErrorCodeLayout;
   public FOUNDATION_EXPORT NSInteger const LynxErrorCodeUpdate LynxErrorCodeUpdate;
   public FOUNDATION_EXPORT NSInteger const LynxErrorCodeException LynxErrorCodeException;
+
+  typedef void(^ LynxHttpInterceptionCompletion) (LynxHttpResponse *_Nonnull response)
 
 public enum LynxLoadMode {
   LynxLoadModeNormal
