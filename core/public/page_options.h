@@ -5,6 +5,8 @@
 #ifndef CORE_PUBLIC_PAGE_OPTIONS_H_
 #define CORE_PUBLIC_PAGE_OPTIONS_H_
 
+#include <cstdint>
+
 namespace lynx {
 namespace tasm {
 
@@ -113,11 +115,8 @@ struct PageOptions {
                               EmbeddedMode::FRAGMENT_LAYER_RENDER)) > 0;
   }
 
-  // When USE_TEXT_SERVICE or FRAGMENT_LAYER_RENDER is on, text layout and
-  // render will be done by TextService.
   bool IsUsingTextService() const {
-    return (embedded_mode_ & (EmbeddedMode::USE_TEXT_SERVICE |
-                              EmbeddedMode::FRAGMENT_LAYER_RENDER)) > 0;
+    return (embedded_mode_ & EmbeddedMode::USE_TEXT_SERVICE) > 0;
   }
 
   bool IsFragmentLayerRender() const {
