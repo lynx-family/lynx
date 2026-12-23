@@ -726,6 +726,16 @@ static bool IsThreadSchedulingPolicyEnabledFromEnv() {
   return enableTextGradientFontFix;
 }
 
+- (BOOL)enableTextContainerResizeFix {
+  static dispatch_once_t onceToken;
+  static BOOL enableTextContainerResizeFix = YES;
+  dispatch_once(&onceToken, ^{
+    enableTextContainerResizeFix = [self boolFromExternalEnv:LynxEnvEnableTextContainerResizeFix
+                                                defaultValue:YES];
+  });
+  return enableTextContainerResizeFix;
+}
+
 #pragma mark - FSP Config
 - (BOOL)enableFSP {
   static dispatch_once_t onceToken;
@@ -878,6 +888,7 @@ static bool IsThreadSchedulingPolicyEnabledFromEnv() {
     @(LynxEnvEnableTextFontCascadeOpt) : @"lynx_text_font_cascade_opt",
     @(LynxEnvEnableTextStrokeInheritanceFix) : @"enable_text_stroke_inheritance_fix",
     @(LynxEnvEnableTextGradientFontFix) : @"enable_text_gradient_font_fix",
+    @(LynxEnvEnableTextContainerResizeFix) : @"enable_text_container_resize_fix",
     @(LynxEnvFSPEnable) : @"enable_fsp",
     @(LynxEnvFSPConfigJsonString) : @"fsp_config_json_string",
     @(LynxEnvSetupCanvasSurfaceEarlier) : @"setup_canvas_surface_earlier",
