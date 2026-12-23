@@ -27,6 +27,24 @@ const char kWhitespaceASCII[] = {0x09,  // CHARACTER TABULATION
                                  0x20,  // SPACE
                                  0};
 
+std::string EncodeURLComponent(std::string_view value) {
+  constexpr char kHex[] = "0123456789ABCDEF";
+  std::string result;
+  result.reserve(value.size());
+  for (unsigned char c : value) {
+    if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+        (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' ||
+        c == '~') {
+      result += c;
+    } else {
+      result += '%';
+      result += kHex[c >> 4];
+      result += kHex[c & 15];
+    }
+  }
+  return result;
+}
+
 const char* SplitString(
     std::string_view target, char separator, bool trim,
     const std::function<bool(const char*, size_t, int)>& callback) {

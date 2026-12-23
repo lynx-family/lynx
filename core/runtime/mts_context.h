@@ -81,6 +81,7 @@ class MTSContext {
   base::StringTable* string_table() { return &string_table_; }
   const base::StringTable* string_table() const { return &string_table_; }
 
+  bool is_debug_enabled() const { return is_debug_enabled_; }
   void set_is_debug_enabled(bool is_debug_enabled) {
     is_debug_enabled_ = is_debug_enabled;
   }
