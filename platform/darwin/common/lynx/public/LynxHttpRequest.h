@@ -38,4 +38,6 @@ NS_ASSUME_NONNULL_BEGIN
 
 @end
 
+typedef void (^LynxHttpInterceptionCompletion)(LynxHttpResponse *_Nonnull response);
+
 NS_ASSUME_NONNULL_END
