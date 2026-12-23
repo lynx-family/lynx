@@ -43,9 +43,9 @@ TEST(LynxMLSourceObserverTest, AcceptsMultipleInlineScriptsPerThread) {
   const auto& main =
       static_cast<const lepus::QuickContextBundle&>(*bundle.GetContextBundle())
           .scripts();
-  ASSERT_EQ(main.size(), 1u);
-  ASSERT_FALSE(main.front().IsBytecode());
-  EXPECT_EQ(main.front().source, "\n  main-one\n");
+  ASSERT_EQ(main.size(), 2u);
+  EXPECT_EQ(main[0].source, "\n  main-one\n");
+  EXPECT_EQ(main[1].source, "main-two");
   const auto entry =
       bundle.GetJsBundle().GetJsContent(runtime::kAppServiceJSName);
   ASSERT_TRUE(entry.has_value());
@@ -84,6 +84,36 @@ TEST(LynxMLSourceObserverTest, PrecompilesMainScriptAndFlattensStyles) {
   auto* fragment = bundle.GetCSSStyleManager()->GetSharedCSSFragmentById(0);
   ASSERT_NE(fragment, nullptr);
   EXPECT_TRUE(fragment->is_baked());
+}
+
+TEST(LynxMLSourceObserverTest, SkipsInvalidMainScriptWithAndWithoutPrecompile) {
+  const std::string source =
+      "<!doctype lynx><lynx>"
+      "<script thread=main>let count = 40;</script>"
+      "<script thread=main>function invalid(</script>"
+      "<script thread=main>count + 2;</script></lynx>";
+  for (bool precompile : {false, true}) {
+    tasm::LynxTemplateBundle bundle;
+    auto error = precompile
+                     ? bundle.FromLynxMLWithPrecompile(source, "test.lynxml")
+                     : bundle.FromLynxML(source, "test.lynxml");
+    ASSERT_TRUE(error.empty()) << error;
+    const auto* context = static_cast<const lepus::QuickContextBundle*>(
+        bundle.GetContextBundle().get());
+    ASSERT_NE(context, nullptr);
+    if (precompile) {
+      const auto& scripts = context->scripts();
+      ASSERT_EQ(scripts.size(), 2u);
+      EXPECT_TRUE(scripts.front().IsBytecode());
+      EXPECT_TRUE(scripts.back().IsBytecode());
+      EXPECT_EQ(scripts.back().file_name, "file:///main-thread-3.js");
+    }
+    lepus::QuickContext vm;
+    lepus::Value result;
+    ASSERT_TRUE(vm.DeSerialize(*context, false, nullptr));
+    ASSERT_TRUE(vm.ExecuteBinaryWithBundle(context, &result));
+    EXPECT_EQ(result.Number(), 42);
+  }
 }
 
 TEST(LynxMLSourceObserverTest, ExecutesMainScriptWithAndWithoutPrecompile) {

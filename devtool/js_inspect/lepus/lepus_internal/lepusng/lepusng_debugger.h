@@ -77,7 +77,7 @@ class LepusNGDebugger {
                     const std::string& debug_info_str, int debug_info_id,
                     const std::string& debug_info_url);
 
-  void PrepareDebugInfo();
+  void PrepareDebugInfo(const LEPUSValue& top_level_function);
 
   // send protocol notification
   void DebuggerSendNotification(const char* message);

@@ -115,7 +115,8 @@ class LynxTemplateBundle final {
   // Builds a bundle from a Lynx Markup Language document beginning with
   // <!doctype lynx> and containing a <lynx> root. Source blocks use <style>,
   // <script thread="main">, and <script thread="background">. Blocks may
-  // interleave. Only the first non-empty script per thread is executed.
+  // interleave. Main scripts run in declaration order. Only the first
+  // non-empty background script runs.
   // At most one style block is allowed. At least one non-empty main script
   // is required to build a TemplateBundle. Returns an empty string
   // on success, or an error message on failure.
@@ -124,8 +125,8 @@ class LynxTemplateBundle final {
   std::string FromLynxML(const std::string& source,
                          const std::string& template_url);
 
-  // Like FromLynxML, but also compiles the main script to bytecode without
-  // executing it. Call on a worker thread before loading the bundle.
+  // Precompile main scripts without executing them. Skip invalid scripts and
+  // fail if none compile. Call on a worker thread before loading the bundle.
   std::string FromLynxMLWithPrecompile(const std::string& source,
                                        const std::string& template_url);
 

@@ -428,9 +428,7 @@ bool LepusNGDebugger::GetDebugInfoEntry(rapidjson::Document& document,
   return true;
 }
 
-void LepusNGDebugger::PrepareDebugInfo() {
-  const auto& top_level_function =
-      context_->GetContext()->GetTopLevelFunction();
+void LepusNGDebugger::PrepareDebugInfo(const LEPUSValue& top_level_function) {
   if (LEPUS_IsUndefined(top_level_function)) {
     return;
   }

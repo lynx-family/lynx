@@ -32,7 +32,7 @@ class LepusNGInspectedContextImpl
                     const std::string& debug_info_url) override;
   void ProcessMessage(const std::string& message) override;
 
-  void OnTopLevelFunctionReady() override;
+  void OnTopLevelFunctionReady(const LEPUSValue& function) override;
   void RequestInterrupt(lynx::base::closure&& closure) override;
 
   lynx::lepus::QuickContext* GetContext() { return context_; }
