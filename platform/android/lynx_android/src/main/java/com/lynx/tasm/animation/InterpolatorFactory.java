@@ -18,6 +18,7 @@ import android.view.animation.BaseInterpolator;
 import android.view.animation.DecelerateInterpolator;
 import android.view.animation.Interpolator;
 import android.view.animation.LinearInterpolator;
+import androidx.annotation.RestrictTo;
 import androidx.core.view.animation.PathInterpolatorCompat;
 import com.lynx.tasm.base.LLog;
 
@@ -32,6 +33,31 @@ public class InterpolatorFactory {
           put(INTERCEPTOR_EASE_IN_OUT, new AccelerateDecelerateInterpolator());
         }
       };
+
+  /** @hide */
+  @RestrictTo(RestrictTo.Scope.LIBRARY) public static final int VALUE_OFFSET = 6;
+
+  @RestrictTo(RestrictTo.Scope.LIBRARY)
+  public static Interpolator forTrack(float[] frames, int p) {
+    int type = (int) frames[p];
+    if (type == INTERCEPTOR_CUBIC_BEZIER) {
+      AnimationInfo info = new AnimationInfo();
+      info.setTimingFunction(type, frames[p + 1], frames[p + 2], frames[p + 3], frames[p + 4], 0);
+      return getInterpolator(info);
+    }
+    if (type == INTERCEPTOR_STEPS) {
+      // Core orders jump-both before jump-none and samples the right limit at the end.
+      int pos = (int) frames[p + 1];
+      int jump = pos == 3 ? LynxAnimationStepsJumpBoth
+          : pos == 4      ? LynxAnimationStepsJumpNone
+                          : pos;
+      StepsInterpolation steps = new StepsInterpolation((int) frames[p + 2], jump);
+      return input -> input >= 1f ? 1f : steps.getInterpolation(input);
+    }
+    return INTERPOLATOR.get(INTERCEPTOR_LINEAR);
+  }
+  /** @endhide */ // cspell:ignore endhide
+
   public static Interpolator getInterpolator(AnimationInfo ai) {
     int timingType = ai.getTimingType();
     switch (timingType) {

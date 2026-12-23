@@ -3,12 +3,15 @@
 // LICENSE file in the root directory of this source tree.
 package com.lynx.tasm.behavior.ui;
 
+import static com.lynx.tasm.behavior.StyleConstants.TRANSFORM_ROTATE_Z;
+import static com.lynx.tasm.behavior.StyleConstants.TRANSFORM_TRANSLATE;
 import static org.junit.Assert.*;
 import static org.mockito.Mockito.*;
 
 import android.os.IBinder;
 import android.view.View;
 import com.lynx.tasm.behavior.LynxContext;
+import com.lynx.tasm.behavior.ui.utils.TransformProps;
 import com.lynx.tasm.behavior.ui.view.AndroidView;
 import com.lynx.tasm.behavior.ui.view.UIView;
 import com.lynx.testing.base.TestingUtils;
@@ -32,6 +35,20 @@ public class LynxUITest {
   public void tearDown() throws Exception {
     mContext = null;
     mUi = null;
+  }
+
+  @Test
+  public void testTransformFrameKeepsPercentAndFullTurns() {
+    float[] frames = {0, 0, 0, 0, 0, 0, 14, TRANSFORM_TRANSLATE, .5f, 1, 10, 0, 0, 0,
+        TRANSFORM_ROTATE_Z, 450, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0};
+    float[] sample = new float[TransformProps.TRANSFORM_SIZE];
+    int next = TransformProps.readAnimationFrame(frames, 0, sample);
+    assertArrayEquals(new float[] {0, 10, 0, 0, 450, 1, 1, .5f, 0, 0}, sample, 0f);
+    float[] target = {TRANSFORM_TRANSLATE, 0, 0, 0, 0, 0, 0, TRANSFORM_ROTATE_Z, 0, 0, 0, 0, 0, 0};
+    assertArrayEquals(java.util.Arrays.copyOfRange(frames, 7, next),
+        TransformProps.animationSnapshot(target, sample, 200, 100), 0f);
+    assertEquals(frames.length, TransformProps.readAnimationFrame(frames, next, sample));
+    assertArrayEquals(new float[] {0, 0, 0, 0, 0, 1, 1, 0, 0, 0}, sample, 0f);
   }
 
   @Test
