@@ -1,6 +1,8 @@
 import {
+  CaptureFrameOptions,
   HeadlessLynxView,
   HeadlessLynxViewOptions,
+  NativeFrame,
   ScreenshotOptions,
 } from './headless-lynx-view';
 import { LynxError, LynxErrorLevel, LynxErrorType } from './lynx-error';
@@ -65,6 +67,8 @@ export class LynxTemplateRenderer {
       timeoutMs: options.timeoutMs,
       renderer: options.renderer,
       resourcesPath: options.resourcesPath,
+      resourceFetcher: options.resourceFetcher,
+      nativeModules: options.nativeModules,
       onErrorOccurred: (
         errorLevel,
         errorCode,
@@ -141,6 +145,10 @@ export class LynxTemplateRenderer {
         readOnly,
       });
     }
+  }
+
+  public captureFrame(options?: CaptureFrameOptions): NativeFrame {
+    return this.view.captureFrame(options);
   }
 
   public waitForFrame(timeoutMs?: number): Promise<void> {
