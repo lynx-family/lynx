@@ -5,6 +5,7 @@
 
 #include <assert.h>
 
+#include <algorithm>
 #include <string>
 #include <utility>
 #include <vector>
@@ -542,7 +543,6 @@ QuickContext::QuickContext(runtime::MTSRuntime* runtime_private,
                            const tasm::PageOptions& page_options)
     : LEPUSRuntimeData(disable_tracing_gc, runtime_mode),
       runtime::MTSContext(runtime_private),
-      top_level_function_(LEPUS_UNDEFINED),
       use_lepus_strict_mode_(false),
       debuginfo_outside_(false),
       current_this_(LEPUS_UNDEFINED) {
@@ -608,13 +608,6 @@ QuickContext::~QuickContext() {
   if (runtime_) {
     LEPUS_SetGCObserver(runtime_, nullptr);
   }
-  if (!LEPUS_IsUndefined(top_level_function_)) {
-    if (gc_flag_) {
-      p_val_.Reset(context());
-    } else {
-      LEPUS_FreeValue(context(), top_level_function_);
-    }
-  }
 }
 
 void QuickContext::OnGC(std::string mem_info) {
@@ -661,12 +654,17 @@ void QuickContext::RegisterLepusVerion() {
 }
 
 void QuickContext::SetTopLevelFunction(LEPUSValue val) {
-  if (!gc_flag_ && !LEPUS_IsUndefined(top_level_function_)) {
-    LEPUS_FreeValue(context(), top_level_function_);
+  top_level_functions_.clear();
+  if (!LEPUS_IsUndefined(val)) {
+    top_level_functions_.push_back(
+        MK_JS_LEPUS_VALUE(context(), std::move(val)));
   }
+}
 
-  top_level_function_ = val;
-  if (gc_flag_) p_val_.Reset(context(), top_level_function_);
+LEPUSValue QuickContext::GetTopLevelFunction() const {
+  return top_level_functions_.empty()
+             ? LEPUS_UNDEFINED
+             : WRAP_AS_JS_VALUE(top_level_functions_.front().value());
 }
 
 void QuickContext::SetEnableStrictCheck(bool val) {
@@ -695,36 +693,28 @@ bool QuickContext::Execute() {
   return ExecuteBinaryWithBundle(nullptr, nullptr);
 }
 
-bool QuickContext::ExecuteBinaryWithBundle(const runtime::ContextBundle* bundle,
+bool QuickContext::ExecuteBinaryWithBundle(const runtime::ContextBundle*,
                                            Value* ret_val) {
-  if (bundle) {
-    const auto& quick_bundle = static_cast<const QuickContextBundle&>(*bundle);
-    if (quick_bundle.scripts().empty()) {
-      return false;
-    }
-    // TODO(nihao.royal): Execute all prepared scripts in declaration order.
-    const auto& script = quick_bundle.scripts().front();
-    if (!script.IsBytecode()) {
-      Value result;
-      return EvalBuf(script.source.data(), script.source.size(),
-                     ret_val ? *ret_val : result, script.file_name.c_str(),
-                     /*is_entry_script=*/true);
-    }
+  if (top_level_functions_.empty()) {
+    LOGE("no compiled function object");
+    return false;
   }
-  return ExecuteBinaryInternal(ret_val);
+  bool executed = false;
+  for (const auto& function : top_level_functions_) {
+    auto entry = WRAP_AS_JS_VALUE(function.value());
+    if (LEPUS_IsUndefined(entry)) {
+      continue;
+    }
+    // LEPUS_EvalFunction consumes its argument. Keep each entry reusable.
+    ExecuteBinaryInternal(ret_val, LEPUS_DupValue(context(), entry));
+    executed = true;
+  }
+  return executed;
 }
 
-bool QuickContext::ExecuteBinaryInternal(Value* ret_val, LEPUSValue function) {
-  if (LEPUS_IsUndefined(function)) {
-    if (LEPUS_IsUndefined(top_level_function_)) {
-      LOGE("no compiled function object");
-      return false;
-    }
-    if (!use_lepus_strict_mode_) {
-      LEPUS_SetNoStrictMode(context());
-    }
-    // LEPUS_EvalFunction consumes its function. Keep the loaded entry reusable.
-    function = LEPUS_DupValue(context(), top_level_function_);
+void QuickContext::ExecuteBinaryInternal(Value* ret_val, LEPUSValue function) {
+  if (!use_lepus_strict_mode_) {
+    LEPUS_SetNoStrictMode(context());
   }
   TRACE_EVENT(LYNX_TRACE_CATEGORY_VITALS, QUICK_CONTEXT_EXECUTE);
   LEPUSValue global = LEPUS_GetGlobalObject(context());
@@ -747,7 +737,6 @@ bool QuickContext::ExecuteBinaryInternal(Value* ret_val, LEPUSValue function) {
   if (!gc_flag_) {
     LEPUS_FreeValue(context(), ret);
   }
-  return true;
 }
 
 std::string QuickContext::GetDebugDescription() const {
@@ -1211,45 +1200,61 @@ bool QuickContext::DeSerialize(const runtime::ContextBundle& bundle,
                                const char* file_name) {
   const auto& scripts =
       static_cast<const QuickContextBundle&>(bundle).scripts();
-  if (scripts.empty()) {
-    return false;
-  }
-  // TODO(nihao.royal): Prepare all source and bytecode entries in order.
-  const auto& entry = scripts.front();
-  if (!entry.IsBytecode()) {
-    if (reuse_context) {
-      Value result;
+  if (reuse_context) {
+    // TODO(nihao.royal): Support multiple scripts when LynxML reuses a context.
+    if (scripts.empty()) {
+      return false;
+    }
+    const auto& entry = scripts.front();
+    Value result;
+    if (!entry.IsBytecode()) {
       return EvalBuf(entry.source.data(), entry.source.size(),
                      ret ? *ret : result,
                      file_name ? file_name : entry.file_name.c_str(),
                      /*is_entry_script=*/true);
     }
-    return true;
-  }
-
-  const auto& code = entry.bytecode;
-  if (code.empty()) {
-    return false;
-  }
-  TRACE_EVENT(LYNX_TRACE_CATEGORY_VITALS, QUICK_CONTEXT_DO_SERIALIZE,
-              "bytecodeSize", code.size());
-
-  if (reuse_context) {
-    Value result;
+    const auto& code = entry.bytecode;
+    if (code.empty()) {
+      return false;
+    }
+    TRACE_EVENT(LYNX_TRACE_CATEGORY_VITALS, QUICK_CONTEXT_DO_SERIALIZE,
+                "bytecodeSize", code.size());
     return EvalBinary(code.data(), code.size(), ret ? *ret : result, file_name);
   }
 
-  LEPUSValue val = LEPUS_EvalBinary(lepus_context_, code.data(), code.size(),
-                                    LEPUS_EVAL_BINARY_LOAD_ONLY);
-
-  if (LEPUS_IsException(val)) {
-    std::string msg = GetExceptionMessage();
-    LOGE("QuickContext deserialize error " << msg);
-    return false;
+  top_level_functions_.clear();
+  top_level_functions_.reserve(scripts.size());
+  for (const auto& script : scripts) {
+    TRACE_EVENT(
+        LYNX_TRACE_CATEGORY_VITALS, QUICK_CONTEXT_DO_SERIALIZE, "scriptSize",
+        script.IsBytecode() ? script.bytecode.size() : script.source.size());
+    LEPUSValue function;
+    if (script.IsBytecode()) {
+      function =
+          LEPUS_EvalBinary(context(), script.bytecode.data(),
+                           script.bytecode.size(), LEPUS_EVAL_BINARY_LOAD_ONLY);
+    } else {
+      function =
+          LEPUS_Eval(context(), script.source.data(), script.source.size(),
+                     script.file_name.c_str(),
+                     LEPUS_EVAL_FLAG_COMPILE_ONLY | LEPUS_EVAL_TYPE_GLOBAL);
+    }
+    if (LEPUS_IsException(function)) {
+      const auto message = GetExceptionMessage();
+      LOGE("QuickContext failed to prepare script " << script.file_name << ": "
+                                                    << message);
+      continue;
+    }
+    HandleScope scope(context(), &function, HANDLE_TYPE_LEPUS_VALUE);
+    // TODO(nihao.royal): Support debugging multiple LynxML scripts and
+    // sources compiled before the inspector attaches.
+    if (&script == &scripts.front() && script.IsBytecode()) {
+      PrepareInspector(function, file_name);
+    }
+    top_level_functions_.push_back(
+        MK_JS_LEPUS_VALUE(context(), std::move(function)));
   }
-  SetTopLevelFunction(val);
-  PrepareInspector(file_name);
-  return true;
+  return !top_level_functions_.empty();
 }
 
 bool QuickContext::EvalBinary(const uint8_t* buf, uint64_t size, Value& ret,
@@ -1259,19 +1264,14 @@ bool QuickContext::EvalBinary(const uint8_t* buf, uint64_t size, Value& ret,
   LEPUSValue val = LEPUS_EvalBinary(context(), buf, static_cast<size_t>(size),
                                     LEPUS_EVAL_BINARY_LOAD_ONLY);
   HandleScope func_scope(context(), &val, HANDLE_TYPE_LEPUS_VALUE);
-  SetFunctionFileName(val, file_name);
   if (LEPUS_IsException(val)) {
     std::string msg = GetExceptionMessage();
     LOGE("QuickContext EvalBinary error: " << msg);
     return false;
   }
-  LEPUSValue top_level_function =
-      LEPUS_DupValue(context(), top_level_function_);
-  func_scope.PushHandle(&top_level_function, HANDLE_TYPE_LEPUS_VALUE);
-  SetTopLevelFunction(val);
-  PrepareInspector(nullptr);
-  ExecuteBinaryInternal(&ret);
-  SetTopLevelFunction(top_level_function);
+  SetFunctionFileName(val, file_name);
+  PrepareInspector(val, nullptr);
+  ExecuteBinaryInternal(&ret, val);
   return true;
 }
 
@@ -1299,7 +1299,8 @@ bool QuickContext::EvalBuf(const char* buf, uint64_t size, Value& ret,
     return false;
   }
   if (is_entry_script) {
-    return ExecuteBinaryInternal(&ret, val);
+    ExecuteBinaryInternal(&ret, val);
+    return true;
   }
   EvalLepusPendingTask();
   ret = MK_JS_LEPUS_VALUE(lepus_context_, std::move(val));
@@ -1418,26 +1419,28 @@ bool QuickContextBundle::IsLepusNG() const { return true; }
 bool QuickContextBundle::IsRTS() const { return false; }
 bool QuickContextBundle::IsRTSNative() const { return false; }
 
-std::string QuickContextBundle::PrecompileSource(const std::string& file_name) {
+bool QuickContextBundle::PrecompileSource() {
   TRACE_EVENT(LYNX_TRACE_CATEGORY, "LepusNG.PrepareSource");
-  for (size_t i = 0; i < scripts_.size(); ++i) {
-    auto& script = scripts_[i];
+  for (auto& script : scripts_) {
     if (script.IsBytecode()) {
       continue;
     }
     thread_local QuickContext compiler(nullptr, true);
-    const auto& effective_name =
-        i == 0 && !file_name.empty() ? file_name : script.file_name;
-    auto error =
-        compiler.CompileScript(script.source, effective_name, script.bytecode);
+    auto error = compiler.CompileScript(script.source, script.file_name,
+                                        script.bytecode);
     if (!error.empty()) {
-      return error;
+      LOGE("Failed to precompile script " << script.file_name << ": " << error);
+      continue;
     }
-    script.file_name = effective_name;
     std::string().swap(script.source);
     script.type = ScriptContent::Type::kBytecode;
   }
-  return "";
+  scripts_.erase(std::remove_if(scripts_.begin(), scripts_.end(),
+                                [](const ScriptContent& script) {
+                                  return !script.IsBytecode();
+                                }),
+                 scripts_.end());
+  return !scripts_.empty();
 }
 
 lepus::Value QuickContext::ReportFatalError(const std::string& error_message,
@@ -1513,17 +1516,24 @@ void QuickContext::RemoveRuntimeProfiler() {
 #endif
 
 void QuickContext::PrepareInspector(const char* file_name) {
-  if (LEPUS_IsUndefined(top_level_function_)) {
+  if (!top_level_functions_.empty()) {
+    PrepareInspector(WRAP_AS_JS_VALUE(top_level_functions_.front().value()),
+                     file_name);
+  }
+}
+
+void QuickContext::PrepareInspector(const LEPUSValue& function,
+                                    const char* file_name) {
+  if (LEPUS_IsUndefined(function)) {
     return;
   }
-  auto debug_delegate = debug_delegate_.lock();
-  if (debug_delegate != nullptr) {
-    debug_delegate->OnTopLevelFunctionReady();
+  if (auto debug_delegate = debug_delegate_.lock()) {
+    debug_delegate->OnTopLevelFunctionReady(function);
   }
   if (is_debug_enabled_ && file_name != nullptr && *file_name != '\0' &&
       (tasm::LynxEnv::GetInstance().IsDevToolConnected() ||
        tasm::LynxEnv::GetInstance().IsLogBoxEnabled())) {
-    SetFunctionFileName(top_level_function_, file_name);
+    SetFunctionFileName(function, file_name);
   }
 }
 

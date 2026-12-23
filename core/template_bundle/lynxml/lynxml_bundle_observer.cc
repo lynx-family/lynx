@@ -119,14 +119,12 @@ void LynxMLBundleObserver::OnSourceBlock(lynxml::SourceBlock block) {
   }
 }
 
-// The runtime currently executes only the first non-empty script per thread.
 void LynxMLBundleObserver::AddMainScript(std::string source) {
-  if (bundle_.context_bundle_) {
-    return;
+  if (!bundle_.context_bundle_) {
+    bundle_.context_bundle_ = std::make_shared<lepus::QuickContextBundle>();
   }
-  auto context = std::make_shared<lepus::QuickContextBundle>();
-  context->AddSource(std::move(source));
-  bundle_.context_bundle_ = std::move(context);
+  static_cast<lepus::QuickContextBundle&>(*bundle_.context_bundle_)
+      .AddSource(std::move(source));
 }
 
 void LynxMLBundleObserver::AddBackgroundScript(std::string source) {

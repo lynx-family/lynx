@@ -46,8 +46,9 @@ void LepusNGInspectedContextImpl::ProcessMessage(const std::string& message) {
   debugger_->ProcessPausedMessages(message);
 }
 
-void LepusNGInspectedContextImpl::OnTopLevelFunctionReady() {
-  debugger_->PrepareDebugInfo();
+void LepusNGInspectedContextImpl::OnTopLevelFunctionReady(
+    const LEPUSValue& function) {
+  debugger_->PrepareDebugInfo(function);
 }
 
 void LepusNGInspectedContextImpl::RequestInterrupt(

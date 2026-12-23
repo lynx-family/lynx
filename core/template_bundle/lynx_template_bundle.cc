@@ -117,15 +117,15 @@ std::string LynxTemplateBundle::FromLynxMLWithPrecompile(
   if (!error.empty()) return error;
 
   auto &bundle = static_cast<lepus::QuickContextBundle &>(*context_bundle_);
-  error = bundle.PrecompileSource(template_url);
-  if (error.empty()) {
-    total_size_ = static_cast<uint32_t>(source.size());
-    // Flatten shared fragments before pages can access them concurrently.
-    css_style_manager_->FlattenAllCSSFragment();
+  if (!bundle.PrecompileSource()) {
+    decode_end_timestamp_ = 0;
+    return "Failed to precompile any LynxML main script";
   }
-  decode_end_timestamp_ =
-      error.empty() ? base::CurrentSystemTimeMicroseconds() : 0;
-  return error;
+  total_size_ = static_cast<uint32_t>(source.size());
+  // Flatten shared fragments before pages can access them concurrently.
+  css_style_manager_->FlattenAllCSSFragment();
+  decode_end_timestamp_ = base::CurrentSystemTimeMicroseconds();
+  return "";
 }
 
 std::optional<std::shared_ptr<runtime::ContextBundle>>

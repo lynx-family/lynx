@@ -8,6 +8,7 @@
 #include <string>
 
 #include "core/runtime/lepus/bytecode_generator.h"
+#include "core/runtime/lepusng/jsvalue_helper.h"
 #include "quickjs/include/quickjs.h"
 #include "third_party/googletest/googletest/include/gtest/gtest.h"
 
@@ -34,9 +35,43 @@ TEST(QuickContextSourceBundleTest, DeserializesAndExecutesSource) {
   EXPECT_EQ(bundle.scripts().front().file_name, "file:///main-thread.js");
   QuickContext context;
   ASSERT_TRUE(context.DeSerialize(bundle, false, nullptr, nullptr));
-  EXPECT_TRUE(LEPUS_IsUndefined(context.GetTopLevelFunction()));
+  EXPECT_FALSE(LEPUS_IsUndefined(context.GetTopLevelFunction()));
   ASSERT_TRUE(context.ExecuteBinaryWithBundle(&bundle, nullptr));
   ExpectIntResult(&context, "sourceResult", 42);
+}
+
+TEST(QuickContextSourceBundleTest, ExecutesValidBlocksInOrder) {
+  QuickContextBundle bundle;
+  bundle.AddSource("let count = 40; // trailing comment");
+  bundle.AddSource("function invalid(");
+  bundle.AddSource("count + 2;");
+
+  QuickContext context;
+  ASSERT_TRUE(context.DeSerialize(bundle, false, nullptr));
+  Value result;
+  ASSERT_TRUE(context.ExecuteBinaryWithBundle(&bundle, &result));
+  EXPECT_EQ(result.Number(), 42);
+}
+
+TEST(QuickContextSourceBundleTest, SkipsUndefinedEntry) {
+  QuickContext context(nullptr, true);
+  size_t size = 0;
+  auto* bytes = LEPUS_WriteObject(context.context(), &size, LEPUS_UNDEFINED,
+                                  LEPUS_WRITE_OBJ_BYTECODE);
+  ASSERT_NE(bytes, nullptr);
+  QuickContextBundle invalid;
+  invalid.AddBytecode({bytes, bytes + size});
+  lepus_free(context.context(), bytes);
+  ASSERT_TRUE(context.DeSerialize(invalid, false, nullptr));
+  EXPECT_FALSE(context.Execute());
+
+  QuickContextBundle mixed;
+  mixed.AddSource("42;");
+  mixed.AddBytecode(invalid.scripts().front().bytecode);
+  ASSERT_TRUE(context.DeSerialize(mixed, false, nullptr));
+  Value result;
+  ASSERT_TRUE(context.ExecuteBinaryWithBundle(&mixed, &result));
+  EXPECT_EQ(result.Number(), 42);
 }
 
 TEST(QuickContextSourceBundleTest, ReleasesUnusedEntryResultInRCMode) {
@@ -48,6 +83,7 @@ TEST(QuickContextSourceBundleTest, ReleasesUnusedEntryResultInRCMode) {
   const int before = header->ref_count;
   QuickContextBundle bundle;
   bundle.AddSource("globalThis");
+  ASSERT_TRUE(context.DeSerialize(bundle, false, nullptr));
   EXPECT_TRUE(context.ExecuteBinaryWithBundle(&bundle, nullptr));
   EXPECT_EQ(header->ref_count, before);
   LEPUS_FreeValue(js, global);
@@ -72,16 +108,24 @@ TEST(QuickContextSourceBundleTest, DeserializesSourceIntoReusedContext) {
   ExpectIntResult(&context, "reusedResult", 2);
 }
 
-TEST(QuickContextSourceBundleTest, RejectsInvalidSourceAtExecution) {
+TEST(QuickContextSourceBundleTest, DrainsMicrotasksAfterThrowingScripts) {
   QuickContextBundle bundle;
-  bundle.AddSource("\n\nfunction invalid(", "invalid.js");
+  bundle.AddSource(
+      "Promise.resolve().then(() => { globalThis.count = 42; });"
+      "throw new Error();");
+  bundle.AddSource("count;");
+  bundle.AddSource("Promise.resolve().then(() => count++); throw new Error();");
 
-  ASSERT_EQ(bundle.scripts().size(), 1u);
-  EXPECT_EQ(bundle.scripts().front().file_name, "invalid.js");
   QuickContext context;
-  ASSERT_TRUE(context.DeSerialize(bundle, false, nullptr, nullptr));
-  EXPECT_FALSE(context.ExecuteBinaryWithBundle(&bundle, nullptr));
+  ASSERT_TRUE(context.DeSerialize(bundle, false, nullptr));
+  Value result;
+  ASSERT_TRUE(context.ExecuteBinaryWithBundle(&bundle, &result));
+  EXPECT_TRUE(LEPUS_IsException(WRAP_AS_JS_VALUE(result.value())));
+  EXPECT_EQ(context.GetGlobalData("count").Number(), 43);
+}
 
+TEST(QuickContextSourceBundleTest, RejectsInvalidSourceDuringDeserialization) {
+  QuickContext context;
   constexpr char kThrow[] = "throw new SyntaxError('at runtime');";
   Value result;
   EXPECT_FALSE(
@@ -89,8 +133,13 @@ TEST(QuickContextSourceBundleTest, RejectsInvalidSourceAtExecution) {
 
   QuickContextBundle throwing;
   throwing.AddSource(kThrow);
-  ASSERT_TRUE(context.DeSerialize(throwing, false, nullptr, nullptr));
-  EXPECT_TRUE(context.ExecuteBinaryWithBundle(&throwing, nullptr));
+  ASSERT_TRUE(context.DeSerialize(throwing, false, nullptr));
+  EXPECT_TRUE(context.Execute());
+
+  QuickContextBundle invalid;
+  invalid.AddSource("function invalid(");
+  EXPECT_FALSE(context.DeSerialize(invalid, false, nullptr));
+  EXPECT_FALSE(context.Execute());  // The previous entry must be cleared.
 }
 
 TEST(QuickContextSourceBundleTest, CompilesWithoutExecutingOrReplacingEntry) {
@@ -124,33 +173,30 @@ TEST(QuickContextSourceBundleTest, CompilesWithoutExecutingOrReplacingEntry) {
 }
 
 TEST(QuickContextSourceBundleTest, PrecompiledFileNameMatchesStackTrace) {
-  for (const std::string file_name : {"", "page.lynxml"}) {
-    QuickContextBundle bundle;
-    bundle.AddSource("globalThis.stack = new Error().stack;", "custom.js");
-    ASSERT_TRUE(bundle.PrecompileSource(file_name).empty());
-    const std::string expected = file_name.empty() ? "custom.js" : file_name;
-    ASSERT_EQ(bundle.scripts().size(), 1u);
-    EXPECT_EQ(expected, bundle.scripts().front().file_name);
+  QuickContextBundle bundle;
+  bundle.AddSource("globalThis.stack = new Error().stack;", "custom.js");
+  ASSERT_TRUE(bundle.PrecompileSource());
+  ASSERT_EQ(bundle.scripts().size(), 1u);
+  EXPECT_EQ(bundle.scripts().front().file_name, "custom.js");
 
-    QuickContext context;
-    ASSERT_TRUE(context.DeSerialize(bundle, false, nullptr));
-    ASSERT_TRUE(context.ExecuteBinaryWithBundle(&bundle, nullptr));
-    const auto stack = context.GetGlobalData("stack").StdString();
-    EXPECT_NE(stack.find(expected + ":"), std::string::npos) << stack;
-  }
+  QuickContext context;
+  ASSERT_TRUE(context.DeSerialize(bundle, false, nullptr));
+  ASSERT_TRUE(context.ExecuteBinaryWithBundle(&bundle, nullptr));
+  const auto stack = context.GetGlobalData("stack").StdString();
+  EXPECT_NE(stack.find("custom.js:"), std::string::npos) << stack;
 }
 
 TEST(QuickContextSourceBundleTest, PrecompilesOnlyNewSources) {
   QuickContextBundle bundle;
-  bundle.AddSource("let count = 4;");
-  ASSERT_TRUE(bundle.PrecompileSource("entry.js").empty());
+  bundle.AddSource("let count = 4;", "entry.js");
+  ASSERT_TRUE(bundle.PrecompileSource());
   ASSERT_EQ(bundle.scripts().size(), 1u);
   const auto code = bundle.scripts().front().bytecode;
   ASSERT_FALSE(code.empty());
 
   bundle.AddSource("count *= 10; throw new Error('failed block');");
   bundle.AddSource("count + 2;");
-  ASSERT_TRUE(bundle.PrecompileSource("another.js").empty());
+  ASSERT_TRUE(bundle.PrecompileSource());
   const auto& scripts = bundle.scripts();
   ASSERT_EQ(scripts.size(), 3u);
   EXPECT_EQ(scripts[1].file_name, "file:///main-thread-2.js");
@@ -162,22 +208,33 @@ TEST(QuickContextSourceBundleTest, PrecompilesOnlyNewSources) {
   }
 }
 
-TEST(QuickContextSourceBundleTest, PrecompileStopsAtFirstError) {
-  QuickContextBundle bundle;
-  bundle.AddSource("42;");
-  bundle.AddSource("function invalid(");
-  bundle.AddSource("43;");
-  ASSERT_FALSE(bundle.PrecompileSource("entry.js").empty());
-  const auto& scripts = bundle.scripts();
-  ASSERT_EQ(scripts.size(), 3u);
-  EXPECT_TRUE(scripts[0].IsBytecode());
-  EXPECT_FALSE(scripts[0].bytecode.empty());
-  EXPECT_TRUE(scripts[0].source.empty());
-  EXPECT_EQ(scripts[1].source, "function invalid(");
-  EXPECT_EQ(scripts[2].source, "43;");
+TEST(QuickContextSourceBundleTest, PreparesMixedEntriesWithoutRunningThem) {
+  for (bool disable_gc : {false, true}) {
+    QuickContext context(nullptr, disable_gc);
+    {
+      QuickContextBundle entry;
+      entry.AddSource("globalThis.order += 'B';");
+      ASSERT_TRUE(entry.PrecompileSource());
+      entry.AddSource("order += 'C';");
+      ASSERT_TRUE(context.DeSerialize(entry, false, nullptr));
+    }
+    EXPECT_TRUE(context.GetGlobalData("order").IsUndefined());
 
-  EXPECT_FALSE(bundle.PrecompileSource("retry.js").empty());
-  EXPECT_EQ(scripts[0].file_name, "entry.js");
+    QuickContextBundle reused;
+    reused.AddSource("globalThis.order = 'A';");
+    ASSERT_TRUE(context.DeSerialize(reused, true, nullptr));
+    context.TriggerVmGC();
+    ASSERT_TRUE(context.Execute());
+    EXPECT_EQ(context.GetGlobalData("order").StdString(), "ABC");
+  }
+}
+
+TEST(QuickContextSourceBundleTest, PrecompileFailsWhenAllScriptsAreInvalid) {
+  QuickContextBundle bundle;
+  bundle.AddSource("function invalid(");
+  bundle.AddSource("let = ;");
+  EXPECT_FALSE(bundle.PrecompileSource());
+  EXPECT_TRUE(bundle.scripts().empty());
 }
 
 TEST(QuickContextSourceBundleTest, KeepsBytecodeDeserializationWorking) {

@@ -220,12 +220,16 @@ class QuickContext : private LEPUSRuntimeData,
 
   bool GetDebuginfoOutside() { return debuginfo_outside_; }
 
+  // Used only by BytecodeGenerator to store a single compiled entry.
+  // At runtime, DeSerialize() populates top_level_functions_ directly.
   void SetTopLevelFunction(LEPUSValue val);
 
   std::string GetExceptionMessage(const char* prefix = "",
                                   int32_t* err_code = nullptr);
 
-  LEPUSValue& GetTopLevelFunction() { return top_level_function_; }
+  // The compiler uses the first entry to emit bytecode and debug info.
+  // At runtime, ExecuteBinaryWithBundle() runs all entries in order.
+  LEPUSValue GetTopLevelFunction() const;
 
   // TODO(wangboyong): refact this
   bool Execute();
@@ -237,7 +241,7 @@ class QuickContext : private LEPUSRuntimeData,
   class DebugDelegate {
    public:
     virtual ~DebugDelegate() = default;
-    virtual void OnTopLevelFunctionReady() = 0;
+    virtual void OnTopLevelFunctionReady(const LEPUSValue& function) = 0;
   };
   void SetDebugDelegate(const std::shared_ptr<DebugDelegate>& debug_delegate) {
     debug_delegate_ = debug_delegate;
@@ -270,7 +274,9 @@ class QuickContext : private LEPUSRuntimeData,
  private:
   static LEPUSLepusRefCallbacks GetLepusRefCall();
 
-  bool ExecuteBinaryInternal(Value* ret, LEPUSValue function = LEPUS_UNDEFINED);
+  void PrepareInspector(const LEPUSValue& function, const char* file_name);
+
+  void ExecuteBinaryInternal(Value* ret, LEPUSValue function);
 
   LEPUSValue GetProperty(const std::string& name, LEPUSValue this_obj);
 
@@ -278,8 +284,8 @@ class QuickContext : private LEPUSRuntimeData,
   void EnableRuntimeLeakCheck(bool enable);
 
   void EvalLepusPendingTask();
-  LEPUSValue top_level_function_;
-  GCPersistent p_val_;
+  // Value keeps each prepared function alive in both RC and tracing GC modes.
+  std::vector<Value> top_level_functions_;
 
   // TODO: optimize it
   // runtime_ may can shared between context
@@ -326,9 +332,8 @@ class QuickContextBundle final : public runtime::ContextBundle {
   virtual bool IsRTS() const override;
   virtual bool IsRTSNative() const override;
 
-  // Compile sources in place, skipping existing bytecode. Stop at the first
-  // error and keep earlier results so a retry skips those scripts.
-  std::string PrecompileSource(const std::string& file_name);
+  // Keep existing bytecode and successfully compiled scripts in order.
+  bool PrecompileSource();
 
   void AddBytecode(std::vector<uint8_t> bytecode) {
     scripts_.push_back(
