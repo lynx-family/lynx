@@ -679,10 +679,11 @@ void EditableView::ApplyFilter(FilterFunc func, bool take_effect) {
   if (take_effect) {
     filter_funcs_.push_back(func);
   } else {
-    for (auto iter = filter_funcs_.begin(); iter != filter_funcs_.end();
-         iter++) {
+    for (auto iter = filter_funcs_.begin(); iter != filter_funcs_.end();) {
       if (*iter == func) {
-        filter_funcs_.erase(iter);
+        iter = filter_funcs_.erase(iter);
+      } else {
+        ++iter;
       }
     }
   }
