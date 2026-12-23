@@ -129,6 +129,37 @@ inline void TestUnmanagedAcquisition() {
 inline void TestManagedSlots() {
   using Sink = SharedImageSink;
   using Status = Sink::AcquireBackStatus;
+  {
+    int a, b;
+    int calls = 0;
+    auto sink = fml::MakeRefCounted<SharedImageSinkManaged>(
+        Sink::kTripleBuffer, [&](skity::Vec2 size, auto handle) {
+          ++calls;
+          return fml::MakeRefCounted<SlotBacking>(size, *handle);
+        });
+    sink->SetFrameAvailableCallback([] {});
+    auto acquire = [&](int* handle, Status expected) {
+      auto [image, age, status] = sink->TryAcquireBack({4, 4}, handle);
+      CHECK_SLOT(status == expected);
+      CHECK_SLOT(!!image == (expected == Status::kSuccess));
+      return image;
+    };
+    auto first = acquire(&a, Status::kSuccess);
+    CHECK_SLOT(sink->SwapBack(nullptr));
+    acquire(&a, Status::kFenceFailed);
+    CHECK_SLOT(calls == 1);
+    auto second = acquire(&b, Status::kSuccess);
+    CHECK_SLOT(sink->SwapBack(nullptr));
+    CHECK_SLOT(sink->UpdateFront(nullptr) == first);
+    CHECK_SLOT(sink->UpdateFront(nullptr) == second);
+    sink->ReleaseFront(nullptr);
+    // A is the replacement target. B belongs to another back slot.
+    acquire(&b, Status::kFenceFailed);
+    CHECK_SLOT(calls == 2);
+    acquire(&a, Status::kSuccess);
+    CHECK_SLOT(calls == 3);
+    std::puts("PASS duplicate external handles rejected before factory call");
+  }
   struct Gate {
     ClayFenceSyncResult result = kClayFenceSyncPending;
     int destroyed = 0;
@@ -314,6 +345,10 @@ inline void TestManagedSlots() {
   CHECK_SLOT(retired.Acquire() == kClaySharedImageAcquireFailed);
   CHECK_SLOT(retired.Acquire() == kClaySharedImageAcquireReady &&
              allocations == 4);
+  retired.Publish();
+  sink->ReleaseFront(nullptr);
+  auto [duplicate, age, status] = sink->TryAcquireBack({4, 4}, &handles[0]);
+  CHECK_SLOT(!duplicate && status == Status::kFenceFailed && allocations == 4);
   std::puts("PASS retired handle rejected across successive replacements");
   // A late, independent proof of termination can free a quarantine entry
   // even when the original dependency has irrevocably failed.

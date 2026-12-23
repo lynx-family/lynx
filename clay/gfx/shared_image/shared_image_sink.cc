@@ -131,26 +131,37 @@ SharedImageSink::AcquireBackStatus SharedImageSinkManaged::ReplaceBacking(
     }
     bytes = static_cast<size_t>(estimate);
   }
+  auto conflicts = [&](GraphicsMemoryHandle handle,
+                       const SharedImageBacking* candidate) {
+    auto aliases = [&](const auto& other) {
+      return other.get() == candidate ||
+             (handle && other->GetGFXHandle() == handle);
+    };
+    for (const auto& retired : retired_) {
+      if (!retired) break;
+      if (aliases(retired)) return true;
+    }
+    for (const auto& other : back_backings_) {
+      if ((&other != &slot || slot.failed) && aliases(other.shared_image)) {
+        return true;
+      }
+    }
+    for (const auto& other : front_backings_) {
+      if (aliases(other.shared_image)) return true;
+    }
+    return false;
+  };
+  // A factory may adopt the caller's reference. Reject duplicate external
+  // handles before ownership transfers so the caller can release on failure.
+  if (auto handle = gfx_handle.value_or(nullptr);
+      handle && conflicts(handle, nullptr)) {
+    return AcquireBackStatus::kFenceFailed;
+  }
   auto replacement = shared_image_factory_(size, gfx_handle);
   if (!replacement) return AcquireBackStatus::kUnkown;
-  // Factories may create a new wrapper for an existing allocation. Keep
-  // every quarantined handle and other live slots out of the write path.
-  auto aliases = [&](const auto& other) {
-    if (replacement == other) return true;
-    auto handle = other->GetGFXHandle();
-    return handle && handle == replacement->GetGFXHandle();
-  };
-  for (const auto& retired : retired_) {
-    if (!retired) break;
-    if (aliases(retired)) return AcquireBackStatus::kFenceFailed;
-  }
-  for (const auto& other : back_backings_) {
-    if ((&other != &slot || slot.failed) && aliases(other.shared_image)) {
-      return AcquireBackStatus::kFenceFailed;
-    }
-  }
-  for (const auto& other : front_backings_) {
-    if (aliases(other.shared_image)) return AcquireBackStatus::kFenceFailed;
+  // The factory may return an existing backing or wrap a different allocation.
+  if (conflicts(replacement->GetGFXHandle(), replacement.get())) {
+    return AcquireBackStatus::kFenceFailed;
   }
   if (quarantine) {
     retired_bytes_ += bytes;
