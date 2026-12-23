@@ -78,6 +78,8 @@ void TextAreaView::SetAttribute(const char* attr_c, const clay::Value& value) {
     } else {
       editable_view_->ClearFocus();
     }
+  } else if (kw == KeywordID::kLineHeight) {
+    editable_view_->SetTextAreaLineHeight(attribute_utils::GetDouble(value));
   } else if (kw == KeywordID::kSendComposingInput) {
     editable_view_->SetSendComposingInput(attribute_utils::GetBool(value));
   } else if (editable_view_->MatchAttrSettings(kw)) {
@@ -88,8 +90,8 @@ void TextAreaView::SetAttribute(const char* attr_c, const clay::Value& value) {
 }
 
 void TextAreaView::OnLayout(LayoutContext* context) {
-  editable_scroll_->SetX(PaddingLeft() + BorderLeft());
-  editable_scroll_->SetY(PaddingTop() + BorderTop());
+  editable_scroll_->SetX(ContentInsetLeft());
+  editable_scroll_->SetY(ContentInsetTop());
   editable_scroll_->SetWidth(ContentWidth());
   editable_scroll_->SetHeight(ContentHeight());
   editable_view_->SetWidth(ContentWidth());
@@ -128,10 +130,22 @@ void TextAreaView::Measure(const MeasureConstraint& constraint,
 
 void TextAreaView::SetBound(float left, float top, float width, float height) {
   BaseView::SetBound(left, top, width, height);
-  editable_scroll_->SetBound(0, 0, ContentWidth(), ContentHeight());
+  editable_scroll_->SetBound(ContentInsetLeft(), ContentInsetTop(),
+                             ContentWidth(), ContentHeight());
   editable_view_->SetHeight(
       std::max(ContentHeight(), editable_view_->EstimateHeightWithMaxLines()));
   editable_view_->SetWidth(ContentWidth());
+}
+
+void TextAreaView::SetPaddings(float left, float top, float right,
+                               float bottom) {
+  BaseView::SetPaddings(left, top, right, bottom);
+  // Padding may change after SetBound without resizing the textarea.
+  if (editable_scroll_->GetBounds() !=
+      FloatRect(ContentInsetLeft(), ContentInsetTop(), ContentWidth(),
+                ContentHeight())) {
+    MarkNeedsLayout();
+  }
 }
 
 void TextAreaView::ScheduleCaretOnScreen() {

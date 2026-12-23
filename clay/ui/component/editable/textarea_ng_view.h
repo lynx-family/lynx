@@ -23,6 +23,7 @@ class TextAreaNGView : public WithTypeInfo<TextAreaNGView, BaseView>,
   void Measure(const MeasureConstraint& constraint,
                MeasureResult& result) override;
   void SetBound(float left, float top, float width, float height) override;
+  void SetPaddings(float left, float top, float right, float bottom) override;
   void SetOverflow(int overflow) override;
 
   void ScheduleCaretOnScreen();

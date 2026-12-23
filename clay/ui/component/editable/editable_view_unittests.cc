@@ -6,6 +6,8 @@
 
 #include "base/include/fml/message_loop.h"
 #include "clay/ui/component/editable/input_view.h"
+#include "clay/ui/component/editable/textarea_ng_view.h"
+#include "clay/ui/component/editable/textarea_view.h"
 #include "clay/ui/resource/font_collection.h"
 #include "clay/ui/testing/ui_test.h"
 #include "gtest/gtest.h"
@@ -23,6 +25,102 @@ class EditableViewTest : public UITest {
                                                  {"data:font/ttf;base64,AA=="});
   }
 };
+
+TEST_F_UI(EditableViewTest, TextAreaViewportTracksContentBox) {
+  BaseView* areas[] = {new TextAreaView(1, page_.get()),
+                       new TextAreaNGView(2, page_.get())};
+  for (auto* area : areas) {
+    SCOPED_TRACE(area->GetName());
+    page_->AddChild(area);
+    area->SetBorderWidth({Side::kAll}, {1});
+    area->SetBound(0, 0, 180, 32);
+    area->SetPaddings(10, 6, 4, 2);
+    Layout();
+
+    ASSERT_EQ(area->child_count(), 1u);
+    auto* viewport = area->GetChildren().front();
+    EXPECT_EQ(viewport->GetBounds(), FloatRect(11, 7, 164, 22));
+
+    // A layout update supplies bounds before padding, even at the same size.
+    area->SetBound(0, 0, 180, 32);
+    area->SetPaddings(20, 10, 4, 2);
+    Layout();
+    EXPECT_EQ(viewport->GetBounds(), FloatRect(21, 11, 154, 18));
+    area->SetBound(0, 0, 180, 32);
+    EXPECT_EQ(viewport->GetBounds(), FloatRect(21, 11, 154, 18));
+
+    Layout();
+    area->SetPaddings(0, 0, 4, 2);
+    Layout();
+    EXPECT_EQ(viewport->GetBounds(), FloatRect(1, 1, 174, 28));
+  }
+}
+
+TEST_F_UI(EditableViewTest, TextAreaUsesLineHeightForPlaceholderAndValue) {
+  auto check = [this](auto* area) {
+    SCOPED_TRACE(area->GetName());
+    page_->AddChild(area);
+    area->SetAttribute("maxlines", clay::Value(1));
+    area->SetAttribute("line-height", clay::Value(18.0));
+    area->SetAttribute("font-size", clay::Value(12.0));
+    area->SetAttribute("placeholder-font-size", clay::Value(10.0));
+    area->SetAttribute("placeholder", clay::Value("Hxg"));
+    area->SetBound(0, 0, 180, 32);
+    Layout();
+    ASSERT_NE(area->GetParagraph(), nullptr);
+    EXPECT_NEAR(area->GetParagraph()->GetHeight(), 18, 0.01);
+    const auto placeholder_baseline =
+        area->GetParagraph()->GetAlphabeticBaseline();
+    area->SetAttribute("line-height", clay::Value(40.0));
+    Layout();
+    EXPECT_NEAR(
+        area->GetParagraph()->GetAlphabeticBaseline() - placeholder_baseline,
+        11, 0.5);
+
+    area->SetAttribute("line-height", clay::Value(18.0));
+    InvokeUIMethod(area, "setValue", {{"value", clay::Value("Hxg")}},
+                   [](LynxUIMethodResult code, const clay::Value&) {
+                     EXPECT_EQ(code, LynxUIMethodResult::kSuccess);
+                   });
+    Layout();
+    EXPECT_NEAR(area->GetParagraph()->GetHeight(), 18, 0.01);
+    const auto baseline = area->GetParagraph()->GetAlphabeticBaseline();
+    area->SetAttribute("line-height", clay::Value(40.0));
+    Layout();
+    EXPECT_NEAR(area->GetParagraph()->GetHeight(), 40, 0.01);
+    EXPECT_NEAR(area->GetParagraph()->GetAlphabeticBaseline() - baseline, 11,
+                0.5);
+    area->SetAttribute("line-height", clay::Value());
+    Layout();
+    EXPECT_NEAR(area->GetParagraph()->GetHeight(), 12 * 1.2, 0.5);
+  };
+  check(new TextAreaView(1, page_.get()));
+  check(new TextAreaNGView(2, page_.get()));
+}
+
+TEST_F_UI(EditableViewTest, TextAreaUsesLineHeightBetweenLines) {
+  auto check = [this](auto* area) {
+    SCOPED_TRACE(area->GetName());
+    page_->AddChild(area);
+    area->SetAttribute("font-size", clay::Value(12.0));
+    area->SetAttribute("line-height", clay::Value(40.0));
+    area->SetBound(0, 0, 180, 120);
+    InvokeUIMethod(area, "setValue", {{"value", clay::Value("Hxg\nHxg\nHxg")}},
+                   [](LynxUIMethodResult code, const clay::Value&) {
+                     EXPECT_EQ(code, LynxUIMethodResult::kSuccess);
+                   });
+    Layout();
+    auto* paragraph = area->GetParagraph();
+    ASSERT_NE(paragraph, nullptr);
+    EXPECT_NEAR(paragraph->GetHeight(), 120, 0.01);
+    const auto& lines = paragraph->GetLineMetrics();
+    ASSERT_EQ(lines.size(), 3u);
+    EXPECT_NEAR(lines[1].baseline - lines[0].baseline, 40, 0.01);
+    EXPECT_NEAR(lines[2].baseline - lines[1].baseline, 40, 0.01);
+  };
+  check(new TextAreaView(1, page_.get()));
+  check(new TextAreaNGView(2, page_.get()));
+}
 
 TEST_F_UI(EditableViewTest, AsyncFontLoadRequestsRelayout) {
   const std::string family_name = "editable_font_loaded_after_layout";

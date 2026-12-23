@@ -36,6 +36,12 @@ TEST_F_UI(TextAreaNGViewTest, scroll) {
   // because of the existence of touch_slop
   EXPECT_LT(text_area->editable_scroll_->TotalScrollOffset().y(), 100);
 
+  const float offset = text_area->editable_scroll_->TotalScrollOffset().y();
+  text_area->SetBound(10, 10, 30, 200);
+  text_area->SetPaddings(0, 0, 0, 0);
+  Layout();
+  EXPECT_FLOAT_EQ(text_area->editable_scroll_->TotalScrollOffset().y(), offset);
+
   EXPECT_EQ(text_area->editable_scroll_wrapper_->child_count(), 1u);
   text_area->SetAttribute("enable-scroll-bar", clay::Value(true));
   EXPECT_EQ(text_area->editable_scroll_wrapper_->child_count(), 2u);

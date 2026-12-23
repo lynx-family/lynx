@@ -107,6 +107,7 @@ class EditableView : public WithTypeInfo<EditableView, BaseView>,
   void SetContent(const std::string& content);
   void SetFontColor(const Color& color);
   void SetFontSize(float font_size);
+  void SetTextAreaLineHeight(float line_height);
   void SetFontWeight(FontWeight font_weight);
   void SetLetterSpacing(float letter_spacing);
   void SetTextAlign(TextAlignment text_alignment);
@@ -240,6 +241,9 @@ class EditableView : public WithTypeInfo<EditableView, BaseView>,
   void HandleWinCtrlAndMacCommandHotKey(LogicalKeyboardKey key_code);
   void ResetGestureRecognizers();
   bool IsMultiline();
+  enum class ParagraphKind { kText, kPlaceholder, kTemplate };
+  std::unique_ptr<txt::Paragraph> BuildEditableParagraph(TextStyle style,
+                                                         ParagraphKind kind);
 
   void PostPaint() override;
 
@@ -251,6 +255,7 @@ class EditableView : public WithTypeInfo<EditableView, BaseView>,
   // If false, soft keyboard will always be hidden.
   bool show_soft_input_on_focus_ = true;
   std::string placeholder_;
+  std::optional<float> textarea_line_height_px_;
   std::optional<float> placeholder_font_size_;
   std::optional<FontWeight> placeholder_font_weight_;
   std::optional<Color> placeholder_color_;
