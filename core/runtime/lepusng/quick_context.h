@@ -312,7 +312,7 @@ class QuickContextBundle final : public runtime::ContextBundle {
   struct ScriptContent {
     enum class Type { kSource, kBytecode };
 
-    Type type{Type::kBytecode};
+    Type type;
     std::string file_name;
     std::string source;
     std::vector<uint8_t> bytecode;
@@ -326,30 +326,34 @@ class QuickContextBundle final : public runtime::ContextBundle {
   virtual bool IsRTS() const override;
   virtual bool IsRTSNative() const override;
 
-  // Replace the source with bytecode on success. A failed compilation leaves
-  // the bundle unchanged. Bundles without source need no preparation.
+  // Compile sources in place, skipping existing bytecode. Stop at the first
+  // error and keep earlier results so a retry skips those scripts.
   std::string PrecompileSource(const std::string& file_name);
 
-  // A bundle currently holds one script. Adding a script replaces the entry.
   void AddBytecode(std::vector<uint8_t> bytecode) {
-    script_ = {ScriptContent::Type::kBytecode, {}, {}, std::move(bytecode)};
+    scripts_.push_back(
+        {ScriptContent::Type::kBytecode, {}, {}, std::move(bytecode)});
   }
   void AddSource(std::string source, std::string file_name = {}) {
     if (source.empty()) {
       return;
     }
+    // URL breakpoints need distinct names. Keep the original entry URL.
     if (file_name.empty()) {
-      file_name = "file:///main-thread.js";
+      file_name = scripts_.empty()
+                      ? "file:///main-thread.js"
+                      : "file:///main-thread-" +
+                            std::to_string(scripts_.size() + 1) + ".js";
     }
-    script_ = {ScriptContent::Type::kSource,
-               std::move(file_name),
-               std::move(source),
-               {}};
+    scripts_.push_back({ScriptContent::Type::kSource,
+                        std::move(file_name),
+                        std::move(source),
+                        {}});
   }
-  const ScriptContent& script() const { return script_; }
+  const std::vector<ScriptContent>& scripts() const { return scripts_; }
 
  private:
-  ScriptContent script_;
+  std::vector<ScriptContent> scripts_;
 };
 
 }  // namespace lepus

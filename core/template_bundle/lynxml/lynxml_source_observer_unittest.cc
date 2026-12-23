@@ -42,9 +42,10 @@ TEST(LynxMLSourceObserverTest, AcceptsMultipleInlineScriptsPerThread) {
   ASSERT_NE(bundle.GetContextBundle(), nullptr);
   const auto& main =
       static_cast<const lepus::QuickContextBundle&>(*bundle.GetContextBundle())
-          .script();
-  ASSERT_FALSE(main.IsBytecode());
-  EXPECT_EQ(main.source, "\n  main-one\n");
+          .scripts();
+  ASSERT_EQ(main.size(), 1u);
+  ASSERT_FALSE(main.front().IsBytecode());
+  EXPECT_EQ(main.front().source, "\n  main-one\n");
   const auto entry =
       bundle.GetJsBundle().GetJsContent(runtime::kAppServiceJSName);
   ASSERT_TRUE(entry.has_value());
@@ -77,8 +78,9 @@ TEST(LynxMLSourceObserverTest, PrecompilesMainScriptAndFlattensStyles) {
   auto* context =
       static_cast<lepus::QuickContextBundle*>(bundle.GetContextBundle().get());
   ASSERT_NE(context, nullptr);
-  ASSERT_TRUE(context->script().IsBytecode());
-  EXPECT_FALSE(context->script().bytecode.empty());
+  ASSERT_EQ(context->scripts().size(), 1u);
+  ASSERT_TRUE(context->scripts().front().IsBytecode());
+  EXPECT_FALSE(context->scripts().front().bytecode.empty());
   auto* fragment = bundle.GetCSSStyleManager()->GetSharedCSSFragmentById(0);
   ASSERT_NE(fragment, nullptr);
   EXPECT_TRUE(fragment->is_baked());
@@ -96,7 +98,8 @@ TEST(LynxMLSourceObserverTest, ExecutesMainScriptWithAndWithoutPrecompile) {
     const auto* context = static_cast<const lepus::QuickContextBundle*>(
         bundle.GetContextBundle().get());
     ASSERT_NE(context, nullptr);
-    EXPECT_EQ(context->script().IsBytecode(), precompile);
+    ASSERT_EQ(context->scripts().size(), 1u);
+    EXPECT_EQ(context->scripts().front().IsBytecode(), precompile);
 
     lepus::QuickContext vm;
     lepus::Value result;

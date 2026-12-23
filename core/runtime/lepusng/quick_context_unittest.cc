@@ -27,9 +27,11 @@ void ExpectIntResult(QuickContext* context, const std::string& function_name,
 
 TEST(QuickContextSourceBundleTest, DeserializesAndExecutesSource) {
   QuickContextBundle bundle;
+  bundle.AddSource("");
   bundle.AddSource("function sourceResult() { return 42; }");
 
-  EXPECT_EQ(bundle.script().file_name, "file:///main-thread.js");
+  ASSERT_EQ(bundle.scripts().size(), 1u);
+  EXPECT_EQ(bundle.scripts().front().file_name, "file:///main-thread.js");
   QuickContext context;
   ASSERT_TRUE(context.DeSerialize(bundle, false, nullptr, nullptr));
   EXPECT_TRUE(LEPUS_IsUndefined(context.GetTopLevelFunction()));
@@ -74,7 +76,8 @@ TEST(QuickContextSourceBundleTest, RejectsInvalidSourceAtExecution) {
   QuickContextBundle bundle;
   bundle.AddSource("\n\nfunction invalid(", "invalid.js");
 
-  EXPECT_EQ(bundle.script().file_name, "invalid.js");
+  ASSERT_EQ(bundle.scripts().size(), 1u);
+  EXPECT_EQ(bundle.scripts().front().file_name, "invalid.js");
   QuickContext context;
   ASSERT_TRUE(context.DeSerialize(bundle, false, nullptr, nullptr));
   EXPECT_FALSE(context.ExecuteBinaryWithBundle(&bundle, nullptr));
@@ -126,7 +129,8 @@ TEST(QuickContextSourceBundleTest, PrecompiledFileNameMatchesStackTrace) {
     bundle.AddSource("globalThis.stack = new Error().stack;", "custom.js");
     ASSERT_TRUE(bundle.PrecompileSource(file_name).empty());
     const std::string expected = file_name.empty() ? "custom.js" : file_name;
-    EXPECT_EQ(expected, bundle.script().file_name);
+    ASSERT_EQ(bundle.scripts().size(), 1u);
+    EXPECT_EQ(expected, bundle.scripts().front().file_name);
 
     QuickContext context;
     ASSERT_TRUE(context.DeSerialize(bundle, false, nullptr));
@@ -136,24 +140,44 @@ TEST(QuickContextSourceBundleTest, PrecompiledFileNameMatchesStackTrace) {
   }
 }
 
-TEST(QuickContextSourceBundleTest, PrecompilesOnlyOnSuccessAndOnlyOnce) {
-  QuickContextBundle invalid;
-  invalid.AddSource("function invalid(", "entry.js");
-  EXPECT_FALSE(invalid.PrecompileSource("override.js").empty());
-  ASSERT_FALSE(invalid.script().IsBytecode());
-  EXPECT_EQ("function invalid(", invalid.script().source);
-  EXPECT_EQ("entry.js", invalid.script().file_name);
+TEST(QuickContextSourceBundleTest, PrecompilesOnlyNewSources) {
+  QuickContextBundle bundle;
+  bundle.AddSource("let count = 4;");
+  ASSERT_TRUE(bundle.PrecompileSource("entry.js").empty());
+  ASSERT_EQ(bundle.scripts().size(), 1u);
+  const auto code = bundle.scripts().front().bytecode;
+  ASSERT_FALSE(code.empty());
 
+  bundle.AddSource("count *= 10; throw new Error('failed block');");
+  bundle.AddSource("count + 2;");
+  ASSERT_TRUE(bundle.PrecompileSource("another.js").empty());
+  const auto& scripts = bundle.scripts();
+  ASSERT_EQ(scripts.size(), 3u);
+  EXPECT_EQ(scripts[1].file_name, "file:///main-thread-2.js");
+  EXPECT_EQ(scripts.front().bytecode, code);
+  EXPECT_EQ(scripts.front().file_name, "entry.js");
+  for (const auto& script : scripts) {
+    EXPECT_TRUE(script.IsBytecode());
+    EXPECT_TRUE(script.source.empty());
+  }
+}
+
+TEST(QuickContextSourceBundleTest, PrecompileStopsAtFirstError) {
   QuickContextBundle bundle;
   bundle.AddSource("42;");
-  ASSERT_TRUE(bundle.PrecompileSource("entry.js").empty());
-  ASSERT_TRUE(bundle.script().IsBytecode());
-  EXPECT_TRUE(bundle.script().source.empty());
-  const auto code = bundle.script().bytecode;
-  ASSERT_FALSE(code.empty());
-  ASSERT_TRUE(bundle.PrecompileSource("another.js").empty());
-  EXPECT_EQ(code, bundle.script().bytecode);
-  EXPECT_EQ("entry.js", bundle.script().file_name);
+  bundle.AddSource("function invalid(");
+  bundle.AddSource("43;");
+  ASSERT_FALSE(bundle.PrecompileSource("entry.js").empty());
+  const auto& scripts = bundle.scripts();
+  ASSERT_EQ(scripts.size(), 3u);
+  EXPECT_TRUE(scripts[0].IsBytecode());
+  EXPECT_FALSE(scripts[0].bytecode.empty());
+  EXPECT_TRUE(scripts[0].source.empty());
+  EXPECT_EQ(scripts[1].source, "function invalid(");
+  EXPECT_EQ(scripts[2].source, "43;");
+
+  EXPECT_FALSE(bundle.PrecompileSource("retry.js").empty());
+  EXPECT_EQ(scripts[0].file_name, "entry.js");
 }
 
 TEST(QuickContextSourceBundleTest, KeepsBytecodeDeserializationWorking) {
@@ -171,8 +195,9 @@ TEST(QuickContextSourceBundleTest, KeepsBytecodeDeserializationWorking) {
 
   QuickContextBundle bundle;
   bundle.AddBytecode({bytecode, bytecode + bytecode_size});
-  ASSERT_TRUE(bundle.script().IsBytecode());
-  EXPECT_EQ(bundle.script().bytecode.size(), bytecode_size);
+  ASSERT_EQ(bundle.scripts().size(), 1u);
+  ASSERT_TRUE(bundle.scripts().front().IsBytecode());
+  EXPECT_EQ(bundle.scripts().front().bytecode.size(), bytecode_size);
   if (!compiler_context.GetGCFlag()) {
     lepus_free(compiler_context.context(), bytecode);
   }
