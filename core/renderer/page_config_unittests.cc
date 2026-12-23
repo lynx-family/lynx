@@ -5,6 +5,7 @@
 #define private public
 #define protected public
 
+#include "core/public/page_options.h"
 #include "core/renderer/utils/lynx_trail_hub.h"
 #include "core/template_bundle/template_codec/binary_decoder/lynx_config_decoder.h"
 #include "core/template_bundle/template_codec/binary_decoder/page_config.h"
@@ -567,6 +568,17 @@ TEST(PageConfigTest, EnableParseIntFlex) {
 }
 
 #undef CHECK_CONFIG_VALUE
+
+TEST(PageOptionsTest, FragmentLayerRenderDoesNotImplyTextService) {
+  PageOptions options;
+  options.SetEmbeddedMode(EmbeddedMode::FRAGMENT_LAYER_RENDER);
+  EXPECT_TRUE(options.IsLayoutInElementModeOn());
+  EXPECT_FALSE(options.IsUsingTextService());
+
+  options.SetEmbeddedMode(static_cast<EmbeddedMode>(
+      EmbeddedMode::FRAGMENT_LAYER_RENDER | EmbeddedMode::USE_TEXT_SERVICE));
+  EXPECT_TRUE(options.IsUsingTextService());
+}
 
 }  // namespace test
 }  // namespace tasm
