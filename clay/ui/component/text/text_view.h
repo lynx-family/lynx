@@ -39,7 +39,6 @@ class TextView : public WithTypeInfo<TextView, BaseTextView>,
   ~TextView() override;
 
   void SetAttribute(const char* attr, const clay::Value& value) override;
-  void DidUpdateAttributes() override;
   void ClearInlineIndexes();
   void PushInlineImageIndex(int id, int placeholder_id);
   void PushInlineViewIndex(int id, int placeholder_id);
@@ -148,7 +147,6 @@ class TextView : public WithTypeInfo<TextView, BaseTextView>,
   void OnViewPostionUpdate(FloatPoint scroll_offset) override;
 
  private:
-  FRIEND_TEST(TextSelectionTest, UnchangedSelectionPreservesGestureRecognizers);
   FRIEND_TEST(TextSelectionTest, SetSelectionHandleSizeRebuildsVisibleHandles);
   FRIEND_TEST(TextSelectionTest,
               SetTextSelectionKeepsHandlesAtVisualSelectionEnds);
@@ -174,8 +172,6 @@ class TextView : public WithTypeInfo<TextView, BaseTextView>,
   bool ClickOnText(size_t glyph_index, const FloatPoint& point_by_paragraph,
                    txt::Paragraph* paragraph);
   bool is_text_selection_ = false;
-  bool custom_text_selection_ = false;
-  bool builtin_selection_gestures_enabled_ = false;
 #if defined(OS_WIN) || defined(OS_OSX)
   MultiTapGestureRecognizer* multi_tap_recognizer_ = nullptr;
   DragGestureRecognizer* drag_recognizer_ = nullptr;
@@ -201,6 +197,7 @@ class TextView : public WithTypeInfo<TextView, BaseTextView>,
 #endif
 
   bool selection_direction_forward_ = true;
+  bool custom_text_selection_ = false;
   bool custom_context_menu_ = false;
   uint32_t hot_key_tag_ = 0;
 

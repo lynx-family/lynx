@@ -157,15 +157,6 @@ class TextSelectionTest : public UITest {
 
   void EnableTextSelection() {
     text_view_->SetAttribute("text-selection", clay::Value(true));
-    text_view_->DidUpdateAttributes();
-  }
-
-  void ExpectNoSelectionGestures() {
-    EXPECT_FALSE(
-        text_view_->HasDragGestureRecognizer(ScrollDirection::kHorizontal));
-    EXPECT_FALSE(
-        text_view_->HasDragGestureRecognizer(ScrollDirection::kVertical));
-    EXPECT_FALSE(text_view_->HasLongPressGestureRecognizer());
   }
 
   std::unique_ptr<TextView> text_view_;
@@ -429,20 +420,15 @@ TEST_F_UI(TextSelectionTest,
   };
 
   text_view_->SetAttribute("custom-text-selection", clay::Value(true));
-  EnableTextSelection();
+  text_view_->SetAttribute("text-selection", clay::Value(true));
 
-  ExpectNoSelectionGestures();
+  EXPECT_FALSE(
+      text_view_->HasDragGestureRecognizer(ScrollDirection::kHorizontal));
+  EXPECT_FALSE(
+      text_view_->HasDragGestureRecognizer(ScrollDirection::kVertical));
+  EXPECT_FALSE(text_view_->HasLongPressGestureRecognizer());
   text_view_->GetRenderText()->SetSelection(TextRange(0, text.length()));
   EXPECT_EQ(event_count, 0);
-}
-
-TEST_F_UI(TextSelectionTest,
-          SelectionGesturesWaitForTheCompleteAttributeBatch) {
-  text_view_->SetAttribute("text-selection", clay::Value(true));
-  ExpectNoSelectionGestures();
-  text_view_->SetAttribute("custom-text-selection", clay::Value(true));
-  text_view_->DidUpdateAttributes();
-  ExpectNoSelectionGestures();
 }
 
 TEST_F_UI(TextSelectionTest, CommandSelectAllDispatchesSelectionChange) {
@@ -497,64 +483,24 @@ TEST_F_UI(TextSelectionTest, LosingFocusDispatchesClearedSelectionChange) {
 }
 
 #if !defined(OS_ANDROID) && !defined(OS_IOS)
-TEST_F_UI(TextSelectionTest, CustomSelectionAfterEnableTogglesBuiltInGesture) {
-  EnableTextSelection();
-  ASSERT_TRUE(text_view_->HasDragGestureRecognizer(ScrollDirection::kVertical));
-
-  text_view_->SetAttribute("custom-text-selection", clay::Value(true));
-  text_view_->DidUpdateAttributes();
-  ExpectNoSelectionGestures();
-
-  text_view_->SetAttribute("custom-text-selection", clay::Value(false));
-  text_view_->DidUpdateAttributes();
-  EXPECT_TRUE(
-      text_view_->HasDragGestureRecognizer(ScrollDirection::kHorizontal));
-  EXPECT_TRUE(text_view_->HasDragGestureRecognizer(ScrollDirection::kVertical));
-
-  text_view_->SetAttribute("text-selection", clay::Value(false));
-  text_view_->DidUpdateAttributes();
-  text_view_->SetAttribute("custom-text-selection", clay::Value(true));
-  text_view_->DidUpdateAttributes();
-  ExpectNoSelectionGestures();
-  text_view_->SetAttribute("custom-text-selection", clay::Value(false));
-  text_view_->DidUpdateAttributes();
-  ExpectNoSelectionGestures();
-}
-
-TEST_F_UI(TextSelectionTest, UnchangedSelectionPreservesGestureRecognizers) {
-  EnableTextSelection();
-  ASSERT_NE(text_view_->drag_recognizer_, nullptr);
-  const auto route = text_view_->drag_recognizer_->route_id();
-  const auto expect_same_drag = [this, route]() {
-    ASSERT_NE(text_view_->drag_recognizer_, nullptr);
-    EXPECT_EQ(text_view_->drag_recognizer_->route_id(), route);
-  };
-
-  EnableTextSelection();
-  expect_same_drag();
-
-  text_view_->SetAttribute("custom-context-menu", clay::Value(true));
-  text_view_->DidUpdateAttributes();
-  expect_same_drag();
-
-  text_view_->SetAttribute("custom-text-selection", clay::Value(true));
-  text_view_->SetAttribute("custom-text-selection", clay::Value(false));
-  text_view_->DidUpdateAttributes();
-  expect_same_drag();
-}
-
 TEST_F_UI(TextSelectionTest, TextSelectionEnableDisableTogglesBuiltInGesture) {
-  ExpectNoSelectionGestures();
+  EXPECT_FALSE(
+      text_view_->HasDragGestureRecognizer(ScrollDirection::kHorizontal));
+  EXPECT_FALSE(
+      text_view_->HasDragGestureRecognizer(ScrollDirection::kVertical));
 
-  EnableTextSelection();
+  text_view_->SetAttribute("text-selection", clay::Value(true));
 
   EXPECT_TRUE(
       text_view_->HasDragGestureRecognizer(ScrollDirection::kHorizontal));
   EXPECT_TRUE(text_view_->HasDragGestureRecognizer(ScrollDirection::kVertical));
 
   text_view_->SetAttribute("text-selection", clay::Value(false));
-  text_view_->DidUpdateAttributes();
-  ExpectNoSelectionGestures();
+
+  EXPECT_FALSE(
+      text_view_->HasDragGestureRecognizer(ScrollDirection::kHorizontal));
+  EXPECT_FALSE(
+      text_view_->HasDragGestureRecognizer(ScrollDirection::kVertical));
 }
 #endif
 

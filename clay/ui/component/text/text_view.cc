@@ -150,9 +150,13 @@ TextView::~TextView() { HideSelectionPopup(); }
 void TextView::SetAttribute(const char* attr, const clay::Value& value) {
   auto kw = GetKeywordID(attr);
   if (kw == KeywordID::kTextSelection) {
-    is_text_selection_ = attribute_utils::GetBool(value);
-    if (is_text_selection_) {
+    if ((is_text_selection_ = attribute_utils::GetBool(value))) {
       SetFocusable(true);
+      if (!custom_text_selection_) {
+        ResetGestureRecognizers();
+      }
+    } else {
+      ClearGestureRecognizers();
     }
   } else if (kw == KeywordID::kCustomContextMenu) {
     custom_context_menu_ = attribute_utils::GetBool(value);
@@ -183,22 +187,6 @@ void TextView::SetAttribute(const char* attr, const clay::Value& value) {
     return;
   } else {
     BaseView::SetAttribute(attr, value);
-  }
-}
-
-void TextView::DidUpdateAttributes() {
-  BaseTextView::DidUpdateAttributes();
-
-  // Keep active drags intact when the batch leaves selection mode unchanged.
-  const bool enable = is_text_selection_ && !custom_text_selection_;
-  if (enable == builtin_selection_gestures_enabled_) {
-    return;
-  }
-  builtin_selection_gestures_enabled_ = enable;
-  if (enable) {
-    ResetGestureRecognizers();
-  } else {
-    ClearGestureRecognizers();
   }
 }
 
