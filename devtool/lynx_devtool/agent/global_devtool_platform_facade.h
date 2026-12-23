@@ -110,6 +110,7 @@ class GlobalDevToolPlatformFacade
                                HSRScriptCallback callback);
 
   // The following functions are used for tracing agent.
+  static void RegisterMemoryTracePluginProvider();
   virtual lynx::trace::TraceController* GetTraceController() = 0;
   virtual lynx::trace::TracePlugin* GetFPSTracePlugin() = 0;
   virtual lynx::trace::TracePlugin* GetFrameViewTracePlugin() = 0;

@@ -11,6 +11,7 @@
 #include "base/include/fml/message_loop.h"
 #include "base/trace/native/trace_defines.h"
 #include "core/base/android/jni_helper.h"
+#include "devtool/lynx_devtool/agent/global_devtool_platform_facade.h"
 #include "platform/android/lynx_devtool/src/main/jni/gen/MemoryTrace_jni.h"
 #include "platform/android/lynx_devtool/src/main/jni/gen/MemoryTrace_register_jni.h"
 
@@ -18,7 +19,12 @@ namespace lynx {
 namespace devtool {
 namespace jni {
 
-bool RegisterJNIForMemoryTrace(JNIEnv* env) { return RegisterNativesImpl(env); }
+bool RegisterJNIForMemoryTrace(JNIEnv* env) {
+  if (!RegisterNativesImpl(env)) return false;
+  // A broadcast can start tracing before the first CDP connection.
+  GlobalDevToolPlatformFacade::RegisterMemoryTracePluginProvider();
+  return true;
+}
 
 }  // namespace jni
 }  // namespace devtool

@@ -6,6 +6,8 @@
 
 #include <atomic>
 
+#include "base/include/no_destructor.h"
+#include "base/include/notification_center.h"
 #include "base/include/string/string_utils.h"
 #include "core/services/recorder/record_payload.h"
 #include "devtool/base_devtool/native/public/abstract_devtool.h"
@@ -14,6 +16,15 @@
 
 namespace lynx {
 namespace devtool {
+
+void GlobalDevToolPlatformFacade::RegisterMemoryTracePluginProvider() {
+  static base::NoDestructor<base::NotificationCallback> provider(
+      trace::kGetMemoryTracePlugin, [](const std::string&, intptr_t data) {
+        *reinterpret_cast<trace::MemoryTracePluginGetter*>(data) = [] {
+          return GetInstance().GetMemoryTracePlugin();
+        };
+      });
+}
 
 std::string GlobalDevToolPlatformFacade::SendRecordPayload(
     const base::LogContext& context, const char* version, std::string payload) {
