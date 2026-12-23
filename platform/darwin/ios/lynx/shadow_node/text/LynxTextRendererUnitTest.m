@@ -151,6 +151,45 @@
   XCTAssertEqual(bundles[@22], second);
 }
 
+- (void)testRelayoutWithExpandedGlyphsAndTailTruncation {
+  // Thai letters mixed with Devanagari viramas can produce extra glyphs during truncation.
+  NSString *text = @"\u0E01\u0E01\u094D\u0E01\u094D\u0E01\u094D\u0E01\u094D\u0E01";
+  NSMutableParagraphStyle *paragraph = [NSMutableParagraphStyle new];
+  paragraph.alignment = NSTextAlignmentCenter;
+  paragraph.minimumLineHeight = paragraph.maximumLineHeight = 25.666666f;
+  NSAttributedString *attributedText = [[NSAttributedString alloc]
+      initWithString:text
+          attributes:@{
+            NSFontAttributeName : [UIFont fontWithName:@"PingFangSC-Regular" size:14],
+            NSParagraphStyleAttributeName : paragraph,
+            NSKernAttributeName : @0
+          }];
+  LynxTextStyle *style = [LynxTextStyle new];
+  style.textAlignment = NSTextAlignmentCenter;
+  for (NSNumber *mode in @[ @(LynxMeasureModeDefinite), @(LynxMeasureModeAtMost) ]) {
+    LynxLayoutSpec *spec = [[LynxLayoutSpec alloc] initWithWidth:75.093330f
+                                                          height:25.813334f
+                                                       widthMode:mode.integerValue
+                                                      heightMode:LynxMeasureModeDefinite
+                                                    textOverflow:LynxTextOverflowEllipsis
+                                                        overflow:LynxNoOverflow
+                                                      whiteSpace:LynxWhiteSpaceNowrap
+                                                      maxLineNum:-1
+                                                   maxTextLength:-1
+                                                       textStyle:style
+                                          enableTailColorConvert:NO];
+    LynxTextRenderer *renderer = [[LynxTextRenderer alloc] initWithAttributedString:attributedText
+                                                                         layoutSpec:spec];
+    NSLayoutManager *manager = renderer.layoutManager;
+    XCTAssertNoThrow([renderer ensureTextRenderLayout]);
+    XCTAssertEqual(renderer.layoutManager, manager);
+    XCTAssertEqual(manager.textStorage, renderer.textStorage);
+    XCTAssertEqual(manager.textContainers.count, 1u);
+    XCTAssertGreaterThan(renderer.size.width, 0);
+    XCTAssertGreaterThan(renderer.size.height, 0);
+  }
+}
+
 - (void)testInlineEventTargetsWithoutShadowNodes {
   NSAttributedStringKey key = @"LynxInlineTextEventTargetSignKey";
   NSTextStorage *storage = textRender.textStorage;
