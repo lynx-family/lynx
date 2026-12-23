@@ -803,6 +803,7 @@ void UINewImage::LoadImageFromService(const std::string& url,
   }
   using ImageEffect = LynxImageEffectProcessor::ImageEffect;
   std::vector<std::unique_ptr<ImageProcessor>> processors;
+  const bool center = mode_ == image::kModeCenter;
   if ((effect_flags_ & image::kFlagEffectCapInsets) && width_ > 0 &&
       height_ > 0) {
     LynxImageEffectProcessor::CapInsetParams cap_insets_params{
@@ -817,14 +818,17 @@ void UINewImage::LoadImageFromService(const std::string& url,
     LynxImageEffectProcessor::DropShadowParams shadow_params{
         shadow_radius_, shadow_color_, shadow_offset_x_, shadow_offset_y_,
         GenerateCommonViewParams()};
+    shadow_params.center =
+        center && (effect_flags_ & image::kFlagEffectCapInsets) == 0;
     processors.emplace_back(std::make_unique<LynxImageEffectProcessor>(
         ImageEffect::kDropShadow, shadow_params));
   }
+  const bool processed_center = center && !processors.empty();
   info.downsampling = downsampling_ && !UsesAutoSize();
-  if (UsesImageMatrix()) {
+  if (UsesImageMatrix() || processed_center) {
     info.downsampling = false;
   }
-  info.mode = ConvertMode(mode_);
+  info.mode = processed_center ? ARKUI_OBJECT_FIT_FILL : ConvertMode(mode_);
   info.processors = std::move(processors);
   if (autoplay_) {
     image_node_->StartAnimation();
@@ -911,7 +915,8 @@ bool UINewImage::UsesImageMatrix() const {
 
 void UINewImage::UpdateImageMatrix() {
   if (!SupportsImageMatrix() || !context_ || image_width_ <= 0.f ||
-      image_height_ <= 0.f) {
+      image_height_ <= 0.f ||
+      (mode_ == image::kModeCenter && effect_flags_ != 0)) {
     return;
   }
   const auto* alignment = GetImageAlignment(mode_);
