@@ -699,7 +699,11 @@ bool QuickContext::ExecuteBinaryWithBundle(const runtime::ContextBundle* bundle,
                                            Value* ret_val) {
   if (bundle) {
     const auto& quick_bundle = static_cast<const QuickContextBundle&>(*bundle);
-    const auto& script = quick_bundle.script();
+    if (quick_bundle.scripts().empty()) {
+      return false;
+    }
+    // TODO(nihao.royal): Execute all prepared scripts in declaration order.
+    const auto& script = quick_bundle.scripts().front();
     if (!script.IsBytecode()) {
       Value result;
       return EvalBuf(script.source.data(), script.source.size(),
@@ -1205,7 +1209,13 @@ std::string QuickContext::CompileScript(const std::string& source,
 bool QuickContext::DeSerialize(const runtime::ContextBundle& bundle,
                                bool reuse_context, Value* ret,
                                const char* file_name) {
-  const auto& entry = static_cast<const QuickContextBundle&>(bundle).script();
+  const auto& scripts =
+      static_cast<const QuickContextBundle&>(bundle).scripts();
+  if (scripts.empty()) {
+    return false;
+  }
+  // TODO(nihao.royal): Prepare all source and bytecode entries in order.
+  const auto& entry = scripts.front();
   if (!entry.IsBytecode()) {
     if (reuse_context) {
       Value result;
@@ -1409,23 +1419,25 @@ bool QuickContextBundle::IsRTS() const { return false; }
 bool QuickContextBundle::IsRTSNative() const { return false; }
 
 std::string QuickContextBundle::PrecompileSource(const std::string& file_name) {
-  if (script_.IsBytecode()) {
-    return "";
-  }
-
   TRACE_EVENT(LYNX_TRACE_CATEGORY, "LepusNG.PrepareSource");
-  thread_local QuickContext compiler(nullptr, true);
-  std::vector<uint8_t> code;
-  const auto& effective_name =
-      file_name.empty() ? script_.file_name : file_name;
-  auto error = compiler.CompileScript(script_.source, effective_name, code);
-  if (error.empty()) {
-    script_.file_name = effective_name;
-    script_.bytecode = std::move(code);
-    std::string().swap(script_.source);
-    script_.type = ScriptContent::Type::kBytecode;
+  for (size_t i = 0; i < scripts_.size(); ++i) {
+    auto& script = scripts_[i];
+    if (script.IsBytecode()) {
+      continue;
+    }
+    thread_local QuickContext compiler(nullptr, true);
+    const auto& effective_name =
+        i == 0 && !file_name.empty() ? file_name : script.file_name;
+    auto error =
+        compiler.CompileScript(script.source, effective_name, script.bytecode);
+    if (!error.empty()) {
+      return error;
+    }
+    script.file_name = effective_name;
+    std::string().swap(script.source);
+    script.type = ScriptContent::Type::kBytecode;
   }
-  return error;
+  return "";
 }
 
 lepus::Value QuickContext::ReportFatalError(const std::string& error_message,
