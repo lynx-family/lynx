@@ -72,6 +72,8 @@ typedef NS_ENUM(NSUInteger, LynxFontSrcType) {
 - (void)registerFont:(UIFont *)font forName:(NSString *)name;
 - (void)registerFamilyName:(NSString *)fontFamilyName withAliasName:(NSString *)aliasName;
 - (UIFont *)getRegisteredUIFont:(NSString *)familyName fontSize:(CGFloat)fontSize;
+/// Variation settings alternate four-character printable ASCII NSString tags and finite NSNumber
+/// values. Invalid pairs are ignored; automatic optical sizing overrides an explicit optical size.
 + (UIFont *)generateFontWithBaseFont:(UIFont *)baseFont
                fontVariationSettings:(NSArray *)fontVariationSettings
                  fontFeatureSettings:(NSArray *)fontFeatureSettings

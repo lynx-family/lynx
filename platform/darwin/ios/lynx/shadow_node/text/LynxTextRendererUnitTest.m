@@ -2,7 +2,7 @@
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
-// cSpell:ignore liga
+// cSpell:ignore liga slnt
 
 #import <CoreText/CoreText.h>
 #import <Lynx/LynxBaseTextShadowNode.h>
@@ -22,6 +22,9 @@
 
 @interface LynxFontFaceManager (FontFeatureSettingsTesting)
 + (NSArray *)getFontFeatureAttribute:(NSArray *)fontFeatureSettings;
++ (NSDictionary *)getFontVariationAttribute:(NSArray *)fontVariationSettings
+                          fontOpticalSizing:(BOOL)fontOpticalSizing
+                                   fontSize:(CGFloat)fontSize;
 @end
 
 @interface LynxTextRenderer (LynxInlineEventTarget)
@@ -93,6 +96,87 @@
   XCTAssertEqual(features.count, 1u);
   XCTAssertEqualObjects(features[0][(__bridge NSString *)kCTFontOpenTypeFeatureTag], @"cv01");
   XCTAssertEqualObjects(features[0][(__bridge NSString *)kCTFontOpenTypeFeatureValue], @2);
+}
+
+- (void)testFontVariationSettingsAcceptStringAxes {
+  NSDictionary *axes =
+      [LynxFontFaceManager getFontVariationAttribute:@[ @"wght", @750, @"slnt", @(-2.5) ]
+                                   fontOpticalSizing:NO
+                                            fontSize:32];
+  XCTAssertEqualObjects(axes[@(0x77676874)], @750);     // wght
+  XCTAssertEqualObjects(axes[@(0x736c6e74)], @(-2.5));  // slnt
+}
+
+- (void)testFontVariationSettingsSkipInvalidPairsAndKeepOpticalSizing {
+  NSArray *settings = @[
+    @42, @1, @"bad", @2, @"wght", NSNull.null, @"slnt", @(NAN), @"wdth", @85, @"opsz", @11,
+    @"wgh\n", @400, @"unpaired"
+  ];
+  NSDictionary *axes = [LynxFontFaceManager getFontVariationAttribute:settings
+                                                    fontOpticalSizing:YES
+                                                             fontSize:24];
+  XCTAssertEqual(axes.count, 2u);
+  XCTAssertEqualObjects(axes[@(0x77647468)], @85);  // wdth
+  XCTAssertEqualObjects(axes[@(0x6f70737a)], @24);  // opsz
+}
+
+- (void)testFontVariationSettingsRequireStringTagsAndFiniteNumericValues {
+  NSArray *settings = @[
+    @"1234", @125, @"1234", @250, @1234, @900, @"wdth", @"85", @"wght", @(INFINITY), @"slnt",
+    @(-INFINITY), @"wgh\u00e9", @400
+  ];
+  NSDictionary *axes = [LynxFontFaceManager getFontVariationAttribute:settings
+                                                    fontOpticalSizing:NO
+                                                             fontSize:24];
+  XCTAssertEqualObjects(axes, (@{@(0x31323334) : @250}));
+}
+
+- (void)testFontVariationSettingsReachCoreText {
+  UIFont *baseFont = [UIFont systemFontOfSize:24];
+  NSNumber *weightKey = @(0x77676874);
+  NSNumber *opticalSizeKey = @(0x6f70737a);
+  NSArray *supportedAxes = CFBridgingRelease(CTFontCopyVariationAxes((__bridge CTFontRef)baseFont));
+  NSArray *axisKeys =
+      [supportedAxes valueForKey:(__bridge NSString *)kCTFontVariationAxisIdentifierKey];
+  XCTSkipUnless([axisKeys containsObject:weightKey] && [axisKeys containsObject:opticalSizeKey],
+                @"The system font must support both weight and optical size.");
+
+  NSString *weightTag = [NSString stringWithUTF8String:"wght"];
+  UIFont *light = [LynxFontFaceManager generateFontWithBaseFont:baseFont
+                                          fontVariationSettings:@[ weightTag, @300, @"opsz", @17 ]
+                                            fontFeatureSettings:nil
+                                              fontOpticalSizing:NO];
+  UIFont *heavy = [LynxFontFaceManager generateFontWithBaseFont:baseFont
+                                          fontVariationSettings:@[ weightTag, @750, @"opsz", @17 ]
+                                            fontFeatureSettings:nil
+                                              fontOpticalSizing:YES];
+  XCTAssertNotNil(light);
+  XCTAssertNotNil(heavy);
+  if (!light || !heavy) return;
+  NSDictionary *lightAxes = CFBridgingRelease(CTFontCopyVariation((__bridge CTFontRef)light));
+  NSDictionary *heavyAxes = CFBridgingRelease(CTFontCopyVariation((__bridge CTFontRef)heavy));
+  XCTAssertEqualObjects(lightAxes[weightKey], @300);
+  XCTAssertEqualObjects(heavyAxes[weightKey], @750);
+  XCTAssertEqualObjects(lightAxes[opticalSizeKey], @17);
+  XCTAssertEqualObjects(heavyAxes[opticalSizeKey], @(baseFont.pointSize));
+  XCTAssertEqual(heavy.pointSize, baseFont.pointSize);
+}
+
+- (void)testFontVariationSettingsDoNotMutateTheBaseFontOnReset {
+  UIFont *baseFont = [UIFont systemFontOfSize:24];
+  NSDictionary *originalAxes = CFBridgingRelease(CTFontCopyVariation((__bridge CTFontRef)baseFont));
+  UIFont *varied = [LynxFontFaceManager generateFontWithBaseFont:baseFont
+                                           fontVariationSettings:@[ @"wght", @750 ]
+                                             fontFeatureSettings:nil
+                                               fontOpticalSizing:NO];
+  XCTAssertNotNil(varied);
+  UIFont *reset = [LynxFontFaceManager generateFontWithBaseFont:baseFont
+                                          fontVariationSettings:nil
+                                            fontFeatureSettings:nil
+                                              fontOpticalSizing:NO];
+  XCTAssertEqual(reset, baseFont);
+  XCTAssertEqualObjects(CFBridgingRelease(CTFontCopyVariation((__bridge CTFontRef)baseFont)),
+                        originalAxes);
 }
 
 - (void)testOpenTypeFontFeaturesPreserveSystemFontAndTraits {
