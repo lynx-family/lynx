@@ -7,6 +7,7 @@
 #include <cstdint>
 
 #include "base/include/fml/memory/ref_counted.h"
+#include "base/include/geometry/rect.h"
 #include "base/include/value/base_string.h"
 #include "base/include/value/base_value.h"
 #include "core/base/lynx_export.h"
@@ -36,7 +37,12 @@ struct ImagePaintInfo {
     kSkipRedirectionChanged = 1u << 11,
     kAutoplayChanged = 1u << 12,
     kLoopCountChanged = 1u << 13,
-    kAllChanged = ((1u << 14) - 1) & ~(1u << 4),
+    kSuperResolutionChanged = 1u << 14,
+    kRegionToDecodeChanged = 1u << 15,
+    kDisableDefaultResizeChanged = 1u << 16,
+    kLowMemoryDecodeChanged = 1u << 17,
+    kFadeInChanged = 1u << 18,
+    kAllChanged = ((1u << 19) - 1) & ~(1u << 4),
   };
 
   ImageFitMode mode{ImageFitMode::kScaleToFill};
@@ -44,6 +50,9 @@ struct ImagePaintInfo {
   bool auto_size{false};
   bool is_background{false};
   bool downsampling{false};
+  bool disable_default_resize{false};
+  float super_resolution_scale{0.f};
+  base::geometry::FloatRect region_to_decode;
   base::String request_priority;
   // Undefined inherits the image config, null explicitly clears the prop.
   lepus::Value additional_custom_info{lepus::Value::kCreateAsUndefinedTag};
@@ -55,16 +64,26 @@ struct ImagePaintInfo {
   float cap_insets_scale{1.f};
   bool skip_redirection{false};
   bool autoplay{true};
+  bool enable_low_memory_decode{false};
+  bool enable_fade_in{false};
   int32_t loop_count{0};
 
-  // Compare snapshots; platforms decide which changes require a new request.
-  // Priority and custom info only affect future requests.
+  // Platforms decide which changes require a new request.
   uint32_t Diff(const ImagePaintInfo& old) const {
     uint32_t changes = 0;
     if (mode != old.mode) changes |= kModeChanged;
     if (blur_radius != old.blur_radius) changes |= kBlurRadiusChanged;
     if (auto_size != old.auto_size) changes |= kAutoSizeChanged;
     if (downsampling != old.downsampling) changes |= kDownsamplingChanged;
+    if (disable_default_resize != old.disable_default_resize)
+      changes |= kDisableDefaultResizeChanged;
+    if (enable_low_memory_decode != old.enable_low_memory_decode)
+      changes |= kLowMemoryDecodeChanged;
+    if (enable_fade_in != old.enable_fade_in) changes |= kFadeInChanged;
+    if (super_resolution_scale != old.super_resolution_scale)
+      changes |= kSuperResolutionChanged;
+    if (!(region_to_decode == old.region_to_decode))
+      changes |= kRegionToDecodeChanged;
     if (prefetch_width != old.prefetch_width) changes |= kPrefetchWidthChanged;
     if (prefetch_height != old.prefetch_height)
       changes |= kPrefetchHeightChanged;
@@ -81,11 +100,15 @@ struct ImagePaintInfo {
   }
 
   bool operator==(const ImagePaintInfo& other) const {
-    // Changes to priority or custom info alone must not reload the image.
+    // Ignore changes that only affect future requests.
     return mode == other.mode && blur_radius == other.blur_radius &&
            auto_size == other.auto_size &&
            is_background == other.is_background &&
            downsampling == other.downsampling &&
+           disable_default_resize == other.disable_default_resize &&
+           enable_low_memory_decode == other.enable_low_memory_decode &&
+           super_resolution_scale == other.super_resolution_scale &&
+           region_to_decode == other.region_to_decode &&
            prefetch_width == other.prefetch_width &&
            prefetch_height == other.prefetch_height &&
            placeholder == other.placeholder && tint_color == other.tint_color &&

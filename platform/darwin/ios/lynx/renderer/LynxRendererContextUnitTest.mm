@@ -397,15 +397,78 @@ lynx::tasm::DisplayList ImageReuseDisplayList(int32_t key) {
   [contextMock stopMocking];
 }
 
+- (void)testFadeInOnlyAppliesOnceToSource {
+  lynx::tasm::ImagePaintInfo info;
+  info.enable_fade_in = true;
+  [self createImage:1 size:CGSizeMake(100, 80) paintInfo:info background:NO];
+  LynxImageManager *manager = [_context imageManagerForID:1];
+  UIImageView *view = [UIImageView new];
+  [manager setTarget:view];
+  // Offscreen layers need not retain animations. Observe the submission instead.
+  id layer = OCMPartialMock(view.layer);
+  NSString *key = @"LynxImageFadeAnimation";
+  _requests[1].completed([UIImage new], nil, _requests[1].imageURL.url);
+  OCMVerify(never(), [layer addAnimation:[OCMArg any] forKey:key]);
+  _requests[0].completed([UIImage new], nil, _requests[0].imageURL.url);
+  [manager setTarget:nil];
+  [manager setTarget:view];
+  id fade = [OCMArg checkWithBlock:^BOOL(CATransition *animation) {
+    return [animation.type isEqualToString:kCATransitionFade] && animation.duration == 0.3;
+  }];
+  OCMVerify(times(1), [layer addAnimation:fade forKey:key]);
+  [layer stopMocking];
+}
+
+- (void)testFadeInBeforeTargetBindingHonorsCacheAndDefault {
+  for (int i = 0; i < 3; ++i) {
+    lynx::tasm::ImagePaintInfo info;
+    info.enable_fade_in = i != 0;
+    [self createImage:i + 1 size:CGSizeMake(100, 80) paintInfo:info background:NO];
+    LynxImageLoadOptions *source = _requests[2 * i];
+    source.imageURL.fromMemoryCache = i == 2;
+    source.completed([UIImage new], nil, source.imageURL.url);
+    UIImageView *view = [UIImageView new];
+    id layer = OCMPartialMock(view.layer);
+    [[_context imageManagerForID:i + 1] setTarget:view];
+    OCMVerify(times(i == 1 ? 1 : 0), [layer addAnimation:[OCMArg any]
+                                                  forKey:@"LynxImageFadeAnimation"]);
+    [layer stopMocking];
+  }
+}
+
+- (void)testDecodeRegionOnlyAppliesToSource {
+  lynx::tasm::ImagePaintInfo info;
+  info.region_to_decode = {{2, 3}, {20, 30}};
+  [self createImage:1 size:CGSizeMake(100, 80) paintInfo:info background:NO];
+  XCTAssertEqual(_requests.count, 2u);
+  XCTAssertNil(_requests[1].contextInfo[LynxImageRegionToDecode]);
+  XCTAssertEqualObjects(_requests[0].contextInfo[LynxImageRegionToDecode],
+                        [NSValue valueWithCGRect:CGRectMake(2, 3, 20, 30)]);
+
+  LynxImageManager *manager = [_context imageManagerForID:1];
+  [manager updateSourceURL:[self url:@"https://example.com/image.gif" type:LynxImageRequestSrc]
+            placeholderURL:[self url:@"https://example.com/placeholder.png"
+                                type:LynxImageRequestPlaceholder]
+                 paintInfo:lynx::tasm::ImagePaintInfo {}
+                   changes:lynx::tasm::ImagePaintInfo::kRegionToDecodeChanged];
+  XCTAssertEqual(_requests.count, 3u);
+  XCTAssertNil(_requests.lastObject.contextInfo[LynxImageRegionToDecode]);
+
+  [self createImage:2 size:CGSizeMake(100, 80) paintInfo:info background:YES];
+  XCTAssertNil(_requests[3].contextInfo[LynxImageRegionToDecode]);
+}
+
 - (void)testExplicitRequestOptionsPreserveDefaultsAndBackgrounds {
   _context.uiContext =
       [[LynxUIContext alloc] initWithScreenMetrics:[LynxScreenMetrics getDefaultLynxScreenMetrics]];
   [self createImage:1 background:NO];
   XCTAssertNil(_requests[0].contextInfo[LynxImageFetcherContextKeyDownsampling]);
   XCTAssertNil(_requests[0].contextInfo[LynxImageRequestPriority]);
+  XCTAssertNil(_requests[0].contextInfo[LynxImageEnableSR]);
   lynx::tasm::ImagePaintInfo info;
   info.downsampling = true;
   info.request_priority = "high";
+  info.super_resolution_scale = 1.5f;
   auto customInfo = lynx::lepus::Dictionary::Create();
   customInfo->SetValue("scene", lynx::lepus::Value("cover"));
   info.additional_custom_info = lynx::lepus::Value(customInfo);
@@ -413,12 +476,15 @@ lynx::tasm::DisplayList ImageReuseDisplayList(int32_t key) {
   for (LynxImageLoadOptions *request in @[ _requests[2], _requests[3] ]) {
     XCTAssertEqualObjects(request.contextInfo[LynxImageFetcherContextKeyDownsampling], @YES);
     XCTAssertNil(request.contextInfo[LynxImageFixNewImageDownsampling]);
+    XCTAssertEqualObjects(request.contextInfo[LynxImageEnableSR], @YES);
+    XCTAssertEqualObjects(request.contextInfo[LynxImageSRScale], @1.5);
   }
   XCTAssertEqualObjects(_requests[2].contextInfo[LynxImageRequestPriority], @"high");
   XCTAssertEqualObjects(_requests[2].contextInfo[LynxImageAdditionalCustomInfo],
                         @{@"scene" : @"cover"});
   XCTAssertEqualObjects(_requests[3].contextInfo[LynxImageAdditionalCustomInfo],
                         @{@"scene" : @"cover"});
+  XCTAssertFalse([[_context imageManagerForID:2] canReuseOnResize]);
   info.request_priority = "low";
   info.additional_custom_info = lynx::lepus::Value();
   [self createImage:3 size:CGSizeMake(100, 80) paintInfo:info background:NO];
@@ -430,6 +496,8 @@ lynx::tasm::DisplayList ImageReuseDisplayList(int32_t key) {
   [self createImage:5 size:CGSizeMake(100, 80) paintInfo:info background:YES];
   XCTAssertNil(_requests[8].contextInfo[LynxImageFetcherContextKeyDownsampling]);
   XCTAssertNil(_requests[8].contextInfo[LynxImageRequestPriority]);
+  XCTAssertNil(_requests[8].contextInfo[LynxImageEnableSR]);
+  XCTAssertNil(_requests[8].contextInfo[LynxImageSRScale]);
   XCTAssertNil(_requests[8].contextInfo[LynxImageAdditionalCustomInfo]);
   XCTAssertEqualObjects(_requests[8].contextInfo[LynxImagePreloadAllFrames], @YES);
 }

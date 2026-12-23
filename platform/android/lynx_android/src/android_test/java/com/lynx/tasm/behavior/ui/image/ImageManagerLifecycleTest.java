@@ -16,6 +16,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import android.graphics.Rect;
 import android.graphics.drawable.ColorDrawable;
 import androidx.test.annotation.UiThreadTest;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -36,6 +37,30 @@ import org.mockito.ArgumentCaptor;
 
 @RunWith(AndroidJUnit4.class)
 public class ImageManagerLifecycleTest {
+  @Test
+  @UiThreadTest
+  public void rendererDecodeRegionOnlyAppliesToSource() {
+    LynxContext context = TestingUtils.getLynxContext();
+    LynxImageFetcher fetcher = mock(LynxImageFetcher.class);
+    context.setImageFetcher(fetcher);
+    LynxImageManager manager = new LynxImageManager(context, true);
+    manager.setSrc("https://example.com/image.png");
+    manager.setPlaceholder("https://example.com/placeholder.png");
+    Rect region = new Rect(2, 3, 22, 33);
+    manager.setImageDecodeRegion(region);
+    manager.tryFetchPlaceholderFromService(10, 10);
+    manager.tryFetchImageFromService(10, 10);
+    manager.setImageDecodeRegion(null);
+    manager.tryFetchImageFromService(10, 10);
+
+    ArgumentCaptor<ImageRequestInfo> requests = ArgumentCaptor.forClass(ImageRequestInfo.class);
+    verify(fetcher, times(3)).loadImage(requests.capture(), any(), any(), eq(context));
+    assertNull(requests.getAllValues().get(0).getRegionToDecode());
+    assertSame(region, requests.getAllValues().get(1).getRegionToDecode());
+    assertNull(requests.getAllValues().get(2).getRegionToDecode());
+    manager.destroy();
+  }
+
   @Test
   @UiThreadTest
   public void clearImageMapReleasesLoadedSourcesAndRequests() {
