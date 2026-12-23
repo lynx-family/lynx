@@ -11,6 +11,7 @@ import { LynxResourceProvider } from '../provider/LynxResourceProvider';
 import { EmbeddedMode, LynxView, ThreadStrategyForRendering } from './LynxView';
 import { LynxBackgroundRuntimeOptions } from '../jsbridge/LynxBackgroundRuntimeOptions';
 import { LynxEnv } from './LynxEnv';
+import { resolveCanvasGroupID } from '../jsbridge/CanvasGroup';
 import { TemplateBundle } from './TemplateBundle';
 import { TemplateData } from './MetaData';
 import { SessionStorageCallback } from './SessionStorage';
@@ -38,6 +39,7 @@ export class LynxTemplateRenderer extends lynx.LynxTemplateRenderer {
   private shouldSendEventToMainThreadEnabled: boolean = true;
   private readonly threadMode: ThreadStrategyForRendering;
   private backgroundRuntimeOptions: LynxBackgroundRuntimeOptions;
+  canvasGroupID?: string;
   private lynxView?: LynxView;
   private lynxDevTool?: LynxDevTool;
   private moduleManager: LynxModuleManager;
@@ -87,11 +89,14 @@ export class LynxTemplateRenderer extends lynx.LynxTemplateRenderer {
     }
   }
 
-  reset(uiDelegate: number[], perfController: PerformanceController, lynxContext?: LynxContext) {
+  reset(uiDelegate: number[], perfController: PerformanceController, lynxContext?: LynxContext,
+    canvasGroupRequested: boolean = false) {
     this.perfController = perfController;
-    let whiteBoard: lynx.LynxWhiteBoard | undefined = undefined;
-    if (this.backgroundRuntimeOptions.lynxGroup) {
-      whiteBoard = this.backgroundRuntimeOptions.lynxGroup.getWhiteBoard();
+    const group = this.backgroundRuntimeOptions.lynxGroup;
+    const whiteBoard = group?.getWhiteBoard();
+    this.canvasGroupID = resolveCanvasGroupID(group, canvasGroupRequested, !!this.lynxView?.backgroundRuntime);
+    if (this.canvasGroupID) {
+      LLog.i(TAG, 'Using Canvas group ' + this.canvasGroupID);
     }
     const nativePerfController =
       (this.embeddedMode & EmbeddedMode.EMBEDDED_MODE_BASE) > 0
@@ -99,7 +104,7 @@ export class LynxTemplateRenderer extends lynx.LynxTemplateRenderer {
         : this.perfController.native;
     this.nativeReset(uiDelegate, this.providers, this.displayInfo.screenWidth, this.displayInfo.screenHeight,
       this.isHostRenderer, nativePerfController, this.threadMode,
-      this.backgroundRuntimeOptions.getGroupID(),
+      this.canvasGroupID ?? this.backgroundRuntimeOptions.getGroupID(),
       this.backgroundRuntimeOptions.getJSGroupThreadName(),
       this.backgroundRuntimeOptions.useQuickJSEngine(),
       this.backgroundRuntimeOptions.enableJSGroupThread(),
