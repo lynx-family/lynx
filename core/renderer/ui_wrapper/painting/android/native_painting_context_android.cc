@@ -205,6 +205,21 @@ void SetPlatformEventRootOffset(JNIEnv *env, jobject /*jcaller*/,
   }
 }
 
+void SetPlatformEventRootSize(JNIEnv *, jobject, jlong nativePtr, jint rootSign,
+                              jfloat width, jfloat height) {
+  auto *context =
+      reinterpret_cast<lynx::tasm::NativePaintingCtxAndroid *>(nativePtr);
+  if (context == nullptr) {
+    return;
+  }
+  auto platform_ref =
+      std::static_pointer_cast<lynx::tasm::NativePaintingCtxAndroidRef>(
+          context->GetPlatformRef());
+  if (platform_ref) {
+    platform_ref->SetPlatformEventRootSize(rootSign, width, height);
+  }
+}
+
 jintArray GetPlatformEventTargetInfo(JNIEnv *env, jobject /*jcaller*/,
                                      jlong nativePtr) {
   if (nativePtr == 0) {

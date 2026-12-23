@@ -151,6 +151,7 @@ class DisplayListBuilder {
                                 float blur_radius, BoxShadowClipMode clip_mode);
 
   DisplayListBuilder& MarkRootNeedClipBounds();
+  void MarkRootHidden() { display_list_.MarkRootHidden(); }
 
   // Build the final display list
   DisplayList Build();

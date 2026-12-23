@@ -9,6 +9,7 @@ import android.view.ViewParent;
 import android.view.ViewTreeObserver;
 import com.lynx.tasm.base.trace.TraceEventDef;
 import com.lynx.tasm.base.trace.TransferTrace;
+import com.lynx.tasm.behavior.LynxContext;
 import com.lynx.tasm.behavior.TouchEventDispatcher;
 import com.lynx.tasm.behavior.ui.LynxBaseUI;
 import com.lynx.tasm.behavior.ui.UIExposure;
@@ -33,15 +34,38 @@ final class TransferWrapperView extends AndroidView {
   @Override
   protected void onAttachedToWindow() {
     super.onAttachedToWindow();
-    registerExposureObservers();
-    requestExposureCheck();
+    LynxContext context = mTransferView.getLynxContext();
+    if (context.isFragmentLayerRenderOn()) {
+      int rootSign = mTransferView.getSign();
+      context.setPlatformEventRootSize(rootSign, getWidth(), getHeight());
+      context.setPlatformEventRootActive(rootSign, true);
+    } else {
+      registerExposureObservers();
+      requestExposureCheck();
+    }
+  }
+
+  @Override
+  protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
+    super.onSizeChanged(width, height, oldWidth, oldHeight);
+    LynxContext context = mTransferView.getLynxContext();
+    if (context.isFragmentLayerRenderOn() && getWindowToken() != null) {
+      context.setPlatformEventRootSize(mTransferView.getSign(), width, height);
+    }
   }
 
   @Override
   protected void onDetachedFromWindow() {
     unregisterExposureObservers();
+    LynxContext context = mTransferView.getLynxContext();
+    boolean isFragmentLayerRenderOn = context.isFragmentLayerRenderOn();
+    if (isFragmentLayerRenderOn) {
+      context.setPlatformEventRootActive(mTransferView.getSign(), false);
+    }
     super.onDetachedFromWindow();
-    requestExposureCheck();
+    if (!isFragmentLayerRenderOn) {
+      requestExposureCheck();
+    }
   }
 
   private void registerExposureObservers() {
@@ -84,13 +108,12 @@ final class TransferWrapperView extends AndroidView {
     if (!eventDispatcher.onTouchEvent(ev, mTransferView)) {
       return false;
     }
+    if (!mConsumeSlideEvent) {
+      mConsumeSlideEvent = eventDispatcher.consumeSlideEvent(ev);
+    }
     ViewParent parent = getParent();
     if (parent != null && eventDispatcher.blockNativeEvent(ev)) {
       parent.requestDisallowInterceptTouchEvent(true);
-    }
-    // TODO: Resolve conflicting interception requests when both attributes are set.
-    if (!mConsumeSlideEvent) {
-      mConsumeSlideEvent = eventDispatcher.consumeSlideEvent(ev);
     }
     if (!mConsumeSlideEvent) {
       super.dispatchTouchEvent(ev);

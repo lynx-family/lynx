@@ -1912,6 +1912,8 @@ void Fragment::Draw() {
     // Begin/End so the platform layer receives an update and clears any stale
     // content / sublayers / event-target state instead of keeping the previous
     // frame.
+    SyncEventBundle();
+    builder.MarkRootHidden();
     const auto* computed_style = element()->computed_css_style();
     builder.Begin(id(),
                   behavior_ == nullptr ? PlatformRendererType::kUnknown

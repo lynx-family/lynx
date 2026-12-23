@@ -4055,6 +4055,7 @@ public class LynxTemplateRender : NSObject, <LynxTemplateRenderProtocol>, <Templ
   public void LynxTemplateRender()::DispatchPlatformTap:(BOOL allowTap);
   public void LynxTemplateRender()::SetPlatformEventRootActive:active:(NSInteger rootSign, [active] BOOL active);
   public void LynxTemplateRender()::SetPlatformEventRootOffset:offsetX:offsetY:(NSInteger rootSign, [offsetX] CGFloat offsetX, [offsetY] CGFloat offsetY);
+  public void LynxTemplateRender()::SetPlatformEventRootSize:size:(NSInteger rootSign, [size] CGSize size);
   public LynxPlatformEventBehavior LynxTemplateRender()::HitTestAndCachePlatformEventBehavior:point:(NSInteger rootSign, [point] CGPoint point);
   public NSArray< NSNumber * > * LynxTemplateRender()::GetCachedConsumeSlideEventAngles();
   public lynx::runtime::js::ModuleFactoryDarwin * LynxTemplateRender()::getModuleFactory();
@@ -5403,6 +5404,7 @@ public class LynxUIRenderer : NSObject, <LynxUIRendererProtocol> {
   public void LynxUIRenderer::DispatchPlatformTap:(BOOL allowTap);
   public void LynxUIRenderer::SetPlatformEventRootActive:active:(NSInteger rootSign,[active] BOOL active);
   public void LynxUIRenderer::SetPlatformEventRootOffset:offsetX:offsetY:(NSInteger rootSign,[offsetX] CGFloat offsetX,[offsetY] CGFloat offsetY);
+  public void LynxUIRenderer::SetPlatformEventRootSize:size:(NSInteger rootSign,[size] CGSize size);
   public LynxPlatformEventBehavior LynxUIRenderer::HitTestAndCachePlatformEventBehavior:point:(NSInteger rootSign,[point] CGPoint point);
   public NSArray< NSNumber * > * LynxUIRenderer::GetCachedConsumeSlideEventAngles();
 }

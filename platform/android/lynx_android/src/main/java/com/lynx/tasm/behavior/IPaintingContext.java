@@ -35,6 +35,8 @@ public interface IPaintingContext {
 
   void setPlatformEventRootOffset(int rootSign, float offsetX, float offsetY);
 
+  default void setPlatformEventRootSize(int rootSign, float width, float height) {}
+
   // Returns the hit target sign cached for the current pointer sequence.
   int getPlatformTouchTargetSign();
 

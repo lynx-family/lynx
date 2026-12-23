@@ -67,36 +67,12 @@ std::vector<float> NativePaintingCtxAndroidRef::GetTransformValue(
   return GetTransformValueForEventTarget(sign, offsets);
 }
 
-void NativePaintingCtxAndroidRef::GetRootViewLocationOnScreen(
-    float location[2]) {
-  if (location == nullptr) {
-    return;
-  }
-  location[0] = 0.f;
-  location[1] = 0.f;
-
-  auto* factory =
-      static_cast<PlatformRendererAndroidFactory*>(view_factory_.get());
-  if (factory == nullptr) {
-    return;
-  }
-  auto* context = factory->GetContext();
-  if (context == nullptr) {
-    return;
-  }
-  const auto res = context->GetRootViewLocationOnScreen();
-  if (res.size() >= 2) {
-    location[0] = res[0];
-    location[1] = res[1];
-  }
-}
-
-bool NativePaintingCtxAndroidRef::GetRootViewLocationInWindow(
-    float location[2]) {
-  auto* factory =
-      static_cast<PlatformRendererAndroidFactory*>(view_factory_.get());
-  auto* context = factory != nullptr ? factory->GetContext() : nullptr;
-  return context != nullptr && context->GetRootViewLocationInWindow(location);
+bool NativePaintingCtxAndroidRef::GetRootLocation(int32_t root_id,
+                                                  CoordinateSpace space,
+                                                  float location[2]) {
+  return view_manager_ &&
+         view_manager_->GetRootLocation(
+             root_id, space == CoordinateSpace::kScreen, location);
 }
 
 void NativePaintingCtxAndroidRef::GetScreenSize(float size[2]) {

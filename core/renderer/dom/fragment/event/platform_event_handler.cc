@@ -235,15 +235,18 @@ lepus::Value PlatformEventHandler::CreatePointerHitPaths() const {
 }
 
 void PlatformEventHandler::DispatchPointerEvent(
-    const std::string& name, const lepus::Value& target_pointer_map,
-    const PlatformPointerEvent& source_event) {
+    const std::string& name, const PlatformPointerEvent& source_event) {
   const int32_t recipient = raw_input_enabled_ ? kRootId : first_target_sign_;
   if (!raw_input_enabled_ && !GetEventTarget(recipient)) {
     return;
   }
+  auto target_pointer_map = lepus::Value(lepus::Dictionary::Create());
+  const auto page_origin =
+      AddTargetPointerMap(target_pointer_map, source_event);
   auto event =
       raw_input_enabled_
-          ? CreateRawTouchEvent(name, target_pointer_map, source_event)
+          ? CreateRawTouchEvent(name, target_pointer_map, source_event,
+                                page_origin)
           : fml::MakeRefCounted<event::TouchEvent>(name, target_pointer_map);
   if (name == EVENT_TOUCH_END) {
     platform_ref_->DispatchPositionChangeEvents();
@@ -253,7 +256,8 @@ void PlatformEventHandler::DispatchPointerEvent(
 
 fml::RefPtr<event::TouchEvent> PlatformEventHandler::CreateRawTouchEvent(
     const std::string& event_name, const lepus::Value& target_touches,
-    const PlatformPointerEvent& source_event) {
+    const PlatformPointerEvent& source_event,
+    const std::array<float, 2>& page_origin) {
   BASE_STATIC_STRING_DECL(kInputEventRoot, "eventRoot");
   BASE_STATIC_STRING_DECL(kInputStartsSequence, "startsSequence");
   BASE_STATIC_STRING_DECL(kInputPaths, "paths");
@@ -264,8 +268,6 @@ fml::RefPtr<event::TouchEvent> PlatformEventHandler::CreateRawTouchEvent(
   auto touch_event = fml::MakeRefCounted<event::TouchEvent>(
       event_name, target_touches, source_event.TimeStamp());
   auto* event_target_helper = platform_ref_->GetEventTargetHelper();
-  float screen_origin[2] = {0.f, 0.f};
-  event_target_helper->GetRootViewLocationOnScreen(screen_origin);
   const float physical_pixels_per_layout_unit =
       event_target_helper->GetPhysicalPixelsPerLayoutUnit();
 
@@ -281,10 +283,10 @@ fml::RefPtr<event::TouchEvent> PlatformEventHandler::CreateRawTouchEvent(
                    event_target_helper->GetLayoutsUnitPerPx()));
   raw_input_metadata.SetProperty(
       kInputScreenOriginXPx,
-      lepus::Value(screen_origin[0] * physical_pixels_per_layout_unit));
+      lepus::Value(page_origin[0] * physical_pixels_per_layout_unit));
   raw_input_metadata.SetProperty(
       kInputScreenOriginYPx,
-      lepus::Value(screen_origin[1] * physical_pixels_per_layout_unit));
+      lepus::Value(page_origin[1] * physical_pixels_per_layout_unit));
   touch_event->detail().SetProperty(kInputRawInput,
                                     std::move(raw_input_metadata));
   return touch_event;
@@ -553,9 +555,7 @@ void PlatformEventHandler::HandlePointerDown(PlatformPointerEvent& event) {
     ResetPointerEnv(event);
     return;
   }
-  auto target_pointer_map = lepus::Value(lepus::Dictionary::Create());
-  AddTargetPointerMap(target_pointer_map, event);
-  DispatchPointerEvent("touchstart", target_pointer_map, event);
+  DispatchPointerEvent("touchstart", event);
   OnPointerDown();
 }
 
@@ -564,23 +564,17 @@ void PlatformEventHandler::HandlePointerMove(PlatformPointerEvent& event) {
   if (!has_pointer_moved_) {
     return;
   }
-  auto target_pointer_map = lepus::Value(lepus::Dictionary::Create());
-  AddTargetPointerMap(target_pointer_map, event);
-  DispatchPointerEvent("touchmove", target_pointer_map, event);
+  DispatchPointerEvent("touchmove", event);
 }
 
 void PlatformEventHandler::HandlePointerUp(PlatformPointerEvent& event) {
-  auto target_pointer_map = lepus::Value(lepus::Dictionary::Create());
-  AddTargetPointerMap(target_pointer_map, event);
-  DispatchPointerEvent("touchend", target_pointer_map, event);
+  DispatchPointerEvent("touchend", event);
   OnPointerUp(event);
   ResetPointerEnv(event);
 }
 
 void PlatformEventHandler::HandlePointerCancel(PlatformPointerEvent& event) {
-  auto target_pointer_map = lepus::Value(lepus::Dictionary::Create());
-  AddTargetPointerMap(target_pointer_map, event);
-  DispatchPointerEvent("touchcancel", target_pointer_map, event);
+  DispatchPointerEvent("touchcancel", event);
   OnPointerCancel(event);
   ResetPointerEnv(event);
 }
@@ -732,13 +726,18 @@ void PlatformEventHandler::GetTargetPoint(
       target_point, root_target, target, page_point);
 }
 
-void PlatformEventHandler::AddTargetPointerMap(lepus::Value& target_pointer_map,
-                                               PlatformPointerEvent& event) {
+std::array<float, 2> PlatformEventHandler::AddTargetPointerMap(
+    lepus::Value& target_pointer_map, const PlatformPointerEvent& event) {
   auto target_tree = GetTargetTree();
   if (!target_tree) {
-    return;
+    return {};
   }
   auto dict = target_pointer_map.Table();
+  auto* helper = platform_ref_->GetEventTargetHelper();
+  const auto page_offset =
+      helper->GetEventRootOffsetToPageRoot(target_tree_sign_);
+  const auto screen_origin = helper->GetRootOriginOnScreen(target_tree_sign_)
+                                 .value_or(std::array<float, 2>{});
   int num = event.PointerCount();
   for (int i = 0; i < num; ++i) {
     int pointer_id = event.PointerID()[i];
@@ -758,20 +757,12 @@ void PlatformEventHandler::AddTargetPointerMap(lepus::Value& target_pointer_map,
       float root_point[2] = {event.PointerX()[i], event.PointerY()[i]};
       float target_point[2] = {root_point[0], root_point[1]};
       GetTargetPoint(target, target_point, root_point);
-      float page_point[2] = {root_point[0], root_point[1]};
-      platform_ref_->GetEventTargetHelper()
-          ->ConvertPointFromTargetToPageRootTarget(page_point, target_tree,
-                                                   page_point);
-      float client_point[2] = {root_point[0], root_point[1]};
-      platform_ref_->GetEventTargetHelper()->ConvertPointFromTargetToScreen(
-          client_point, target_tree, client_point);
-
       auto pointer = lepus::CArray::Create();
       pointer->emplace_back(pointer_id);
-      pointer->emplace_back(client_point[0]);
-      pointer->emplace_back(client_point[1]);
-      pointer->emplace_back(page_point[0]);
-      pointer->emplace_back(page_point[1]);
+      pointer->emplace_back(root_point[0] + screen_origin[0]);
+      pointer->emplace_back(root_point[1] + screen_origin[1]);
+      pointer->emplace_back(root_point[0] + page_offset[0]);
+      pointer->emplace_back(root_point[1] + page_offset[1]);
       pointer->emplace_back(target_point[0]);
       pointer->emplace_back(target_point[1]);
 
@@ -784,6 +775,7 @@ void PlatformEventHandler::AddTargetPointerMap(lepus::Value& target_pointer_map,
       }
     }
   }
+  return {screen_origin[0] - page_offset[0], screen_origin[1] - page_offset[1]};
 }
 
 }  // namespace tasm

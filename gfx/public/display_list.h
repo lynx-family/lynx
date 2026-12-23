@@ -439,6 +439,9 @@ class DisplayList {
 
   bool RootNeedClipBounds() const { return root_need_clip_bounds_; }
 
+  void MarkRootHidden() { root_hidden_ = true; }
+  bool RootHidden() const { return root_hidden_; }
+
   void Clear();
 
   void ClearSubtreeProperties();
@@ -528,6 +531,7 @@ class DisplayList {
   float render_offset_[2] = {0, 0};
 
   bool root_need_clip_bounds_{false};
+  bool root_hidden_{false};
 };
 
 struct DisplayListUpdate {

@@ -3,6 +3,7 @@
 // LICENSE file in the root directory of this source tree.
 
 #import <Lynx/LynxComponentRegistry.h>
+#import <Lynx/LynxContext.h>
 #import <Lynx/LynxEventHandler+Internal.h>
 #import <Lynx/LynxEventHandler.h>
 #import <Lynx/LynxPropsProcessor.h>
@@ -188,8 +189,10 @@ LYNX_PROP_SETTER("transfer-id", setTransferId, NSString*) {
     return;
   }
   if (self.transferEventHandler == nil) {
+    BOOL fragmentLayerRender = self.context.lynxContext.isFragmentLayerRenderOn;
     self.transferEventHandler = [[LynxEventHandler alloc] initWithRootView:self.wrapperView
-                                                                withRootUI:self];
+                                                                withRootUI:self
+                                                                   andFlag:fragmentLayerRender];
   }
   [self.transferEventHandler updateUiOwner:self.context.uiOwner
                               eventEmitter:self.context.eventEmitter];
