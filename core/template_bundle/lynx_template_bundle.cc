@@ -7,6 +7,7 @@
 #include <algorithm>
 
 #include "base/include/log/logging.h"
+#include "base/include/string/string_utils.h"
 #include "base/include/timer/time_utils.h"
 #include "base/trace/native/trace_event.h"
 #include "core/renderer/simple_styling/style_object.h"
@@ -246,6 +247,27 @@ void LynxTemplateBundle::AddCustomSection(const std::string &key,
 
 lepus::Value LynxTemplateBundle::GetCustomSection(const std::string &key) {
   return custom_sections_.GetProperty(key);
+}
+
+// Multiple custom sections share a bundle's templateDebugUrl. The filename
+// query parameter selects the debug info for the current section.
+std::string LynxTemplateBundle::GetCustomSectionDebugInfoURL(
+    std::string_view section) const {
+  const auto &url = compile_options_.template_debug_url_;
+  constexpr std::string_view kFilename = "?filename=";
+  auto pos = url.find(kFilename);
+  if (pos == std::string::npos) {
+    pos = url.find("&filename=");
+  }
+  if (pos == std::string::npos) {
+    return {};
+  }
+
+  const auto start = pos + kFilename.size();
+  const auto end = url.find_first_of("&#", start);
+  auto section_url = url;
+  section_url.replace(start, end - start, base::EncodeURLComponent(section));
+  return section_url;
 }
 
 void LynxTemplateBundle::AddCustomSectionStyleSheet(

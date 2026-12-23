@@ -770,10 +770,17 @@ RENDERER_FUNCTION_CC(LoadScript) {
   auto* tasm = GET_TASM_POINTER();
   if (tasm) {
     auto url = arg0->StdString();
-    auto source_code = tasm->GetCustomSectionByKey(url, bundle_name);
+    auto bundle = tasm->FindTemplateBundle(bundle_name);
+    auto source_code = bundle ? bundle->GetCustomSection(url) : lepus::Value();
     lepus::Value res;
     if (source_code.IsByteArray()) {
       auto byte_array = source_code.ByteArray();
+      if (LEPUS_MTS_CONTEXT()->is_debug_enabled()) {
+        auto section_debug_info_url = bundle->GetCustomSectionDebugInfoURL(url);
+        if (!section_debug_info_url.empty()) {
+          LEPUS_CONTEXT()->SetDebugInfoURL(section_debug_info_url, url);
+        }
+      }
       LEPUS_CONTEXT()->EvalBinary(byte_array->GetPtr(), byte_array->GetLength(),
                                   res, url.c_str());
       return res;

@@ -4,9 +4,13 @@
 
 #include <gtest/gtest.h>
 
+#include <memory>
 #include <string>
+#include <vector>
 
+#include "core/runtime/lepusng/quick_context.h"
 #include "core/runtime/lepusng/quickjs_debug_info.h"
+#include "devtool/js_inspect/lepus/lepus_internal/lepus_inspector_ng.h"
 #include "devtool/js_inspect/lepus/lepus_internal/lepusng/lepusng_debugger.h"
 #include "devtool/js_inspect/quickjs/quickjs_internal/interface.h"
 #include "quickjs/include/quickjs.h"
@@ -15,6 +19,118 @@
 namespace lynx {
 namespace debug {
 namespace {
+
+class LepusDebugInfoTest
+    : public ::testing::Test,
+      public lepus_inspector::LepusInspectorNG::LepusChannel {
+ protected:
+  void SetUp() override {
+    constexpr char kSource[] = "var value = 1;";
+    auto* ctx = context_.context();
+    auto top =
+        LEPUS_Eval(ctx, kSource, sizeof(kSource) - 1, "test.js",
+                   LEPUS_EVAL_TYPE_GLOBAL | LEPUS_EVAL_FLAG_COMPILE_ONLY);
+    ASSERT_FALSE(LEPUS_IsException(top));
+    size_t size = 0;
+    auto* bytes = LEPUS_WriteObject(ctx, &size, top, LEPUS_WRITE_OBJ_BYTECODE);
+    ASSERT_NE(bytes, nullptr);
+    bytecode_.assign(bytes, bytes + size);
+    if (!LEPUS_IsGCMode(ctx)) {
+      lepus_free(ctx, bytes);
+      LEPUS_FreeValue(ctx, top);
+    }
+
+    inspector_ =
+        lepus_inspector::LepusInspectorNG::Create(&context_, &client_, "MTS");
+    session_ = inspector_->Connect(this);
+    session_->DispatchProtocolMessage(R"({"id":1,"method":"Debugger.enable"})");
+  }
+
+  void SendNotification(const std::string& message) override {
+    if (message.find("Debugger.scriptParsed") != std::string::npos) {
+      parsed_.Parse(message.c_str());
+    }
+  }
+
+  void SendResponse(int, const std::string& message) override {
+    response_.Parse(message.c_str());
+  }
+
+  void CheckScript(const std::string& filename, const std::string& debug_info,
+                   const std::string& expected_source) {
+    inspector_->SetDebugInfo(filename, debug_info, 1,
+                             "https://example.com/info");
+    parsed_.SetNull();
+    lepus::Value result;
+    ASSERT_TRUE(context_.EvalBinary(bytecode_.data(), bytecode_.size(), result,
+                                    filename.c_str()));
+    ASSERT_TRUE(parsed_.IsObject() && parsed_.HasMember("params"));
+    const auto& params = parsed_["params"];
+    ASSERT_TRUE(params.HasMember("url") && params.HasMember("scriptId"));
+    EXPECT_EQ(filename, params["url"].GetString());
+    std::string id = params["scriptId"].GetString();
+    response_.SetNull();
+    session_->DispatchProtocolMessage(
+        R"({"id":2,"method":"Debugger.getScriptSource","params":{"scriptId":")" +
+        id + R"("}})");
+    ASSERT_TRUE(response_.IsObject() && response_.HasMember("result"));
+    ASSERT_TRUE(response_["result"].HasMember("scriptSource"));
+    const std::string source = response_["result"]["scriptSource"].GetString();
+    EXPECT_NE(source.find(expected_source), std::string::npos) << source;
+  }
+
+  lepus::QuickContext context_;
+  std::vector<uint8_t> bytecode_;
+  lepus_inspector::LepusInspectorClientNG client_;
+  std::unique_ptr<lepus_inspector::LepusInspectorNG> inspector_;
+  std::unique_ptr<lepus_inspector::LepusInspectorSessionNG> session_;
+  rapidjson::Document parsed_;
+  rapidjson::Document response_;
+};
+
+TEST_F(LepusDebugInfoTest, RepeatedSectionKeepsDefaultEntryAlongsideChunk) {
+  // The compiler counted an earlier script in the same context.
+  constexpr char kInfo[] = R"({
+    "lepusNG_debug_info": {
+      "function_number": 2, "function_info": [{"function_id": 1}],
+      "function_source": "var section = 1;", "end_line_num": 1
+    },
+    "chunk.js": {
+      "v": 2, "fi": [{"id": 2}], "fs": "var chunk = 2;", "el": 1
+    }
+  })";
+  CheckScript("./App.js__main-thread", kInfo, "var section = 1;");
+  // The inspector manager only supplies the metadata on the first load.
+  CheckScript("path/chunk.js", "", "var chunk = 2;");
+  CheckScript("./App.js__main-thread", "", "var section = 1;");
+}
+
+TEST_F(LepusDebugInfoTest, RejectsMismatchedFunctionInfoDespiteMatchingCount) {
+  CheckScript(
+      "main.js",
+      R"({"lepusNG_debug_info":{"function_number":1,"function_info":[]}})",
+      "expected 1, but got 0");
+}
+
+TEST_F(LepusDebugInfoTest, RejectsInvalidFunctionInfo) {
+  CheckScript("main.js", R"({"lepusNG_debug_info":{"function_info":{}}})",
+              "Expected function_info to be an array");
+}
+
+TEST_F(LepusDebugInfoTest, RejectsNonObjectMetadata) {
+  CheckScript("main.js", "[]", "Expected a debug-info object");
+}
+
+TEST_F(LepusDebugInfoTest, AcceptsSourceWithoutFunctionInfo) {
+  CheckScript(
+      "main.js",
+      R"({"lepusNG_debug_info":{"function_source":"var a;","end_line_num":1}})",
+      "var a;");
+}
+
+TEST_F(LepusDebugInfoTest, PreservesSectionUrlWithoutDebugInfo) {
+  CheckScript("./App.js__main-thread", "", "Failed to download debug-info");
+}
 
 class FillFunctionDebugInfoTest : public ::testing::Test {
  protected:
@@ -68,6 +184,26 @@ class FillFunctionDebugInfoTest : public ::testing::Test {
   LEPUSRuntime* rt_ = nullptr;
   LEPUSContext* ctx_ = nullptr;
 };
+
+TEST_F(FillFunctionDebugInfoTest, RestoresLineNumberWithoutFunctionNumber) {
+  auto top = CompileSource("var value = 1;");
+  ASSERT_FALSE(LEPUS_IsException(top));
+  uint32_t count = 0;
+  auto** functions = GetDebuggerAllFunction(ctx_, top, &count);
+  ASSERT_NE(functions, nullptr);
+  ASSERT_EQ(count, 1u);
+  auto* function = functions[0];
+  ASSERT_NE(function, nullptr);
+
+  auto doc = BuildDebugInfo(GetFunctionDebugId(function));
+  doc.RemoveMember("function_number");
+  doc["function_info"][0]["line_number"].SetInt(42);
+  FillFunctionBytecodeDebugInfo(ctx_, function, doc);
+  EXPECT_EQ(GetFunctionDebugLineNum(ctx_, function), 41);
+
+  LEPUS_FreeValue(ctx_, top);
+  if (!LEPUS_IsGCMode(ctx_)) lepus_free(ctx_, functions);
+}
 
 // Covers the happy path through the vardef restoration code (lines 134-160).
 TEST_F(FillFunctionDebugInfoTest, ValidVarDefs) {
