@@ -6,6 +6,7 @@ package com.lynx.tasm.behavior;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
@@ -20,17 +21,22 @@ import android.os.Build;
 import android.util.SparseBooleanArray;
 import androidx.test.platform.app.InstrumentationRegistry;
 import com.lynx.react.bridge.JavaOnlyMap;
+import com.lynx.tasm.EmbeddedMode;
 import com.lynx.tasm.LynxEnv;
 import com.lynx.tasm.LynxView;
 import com.lynx.tasm.LynxViewBuilder;
+import com.lynx.tasm.behavior.render.NativePaintingContext;
 import com.lynx.tasm.behavior.shadow.ShadowNodeType;
+import com.lynx.tasm.behavior.ui.ILynxUIMeaningfulContent.MeaningfulContentStatus;
 import com.lynx.tasm.behavior.ui.LynxBaseUI;
 import com.lynx.tasm.behavior.ui.LynxUI;
+import com.lynx.tasm.behavior.ui.MeaningfulPaintingArea;
 import com.lynx.tasm.behavior.ui.UIBody;
 import com.lynx.tasm.behavior.ui.UIShadowProxy;
 import com.lynx.tasm.behavior.ui.view.UIView;
 import com.lynx.tasm.event.EventsListener;
 import com.lynx.tasm.gesture.detector.GestureDetector;
+import com.lynx.tasm.performance.fsp.MeaningfulContentSnapshot;
 import com.lynx.tasm.performance.memory.MemoryRecord;
 import com.lynx.tasm.utils.LynxConstants;
 import com.lynx.testing.base.TestingUtils;
@@ -155,6 +161,17 @@ public class LynxUIOwnerTest {
     }
   }
 
+  private static void setPaintingContext(
+      LynxUIRenderer renderer, IPaintingContext paintingContext) {
+    try {
+      Field field = LynxUIRenderer.class.getDeclaredField("mPaintingContext");
+      field.setAccessible(true);
+      field.set(renderer, paintingContext);
+    } catch (NoSuchFieldException | IllegalAccessException exception) {
+      throw new AssertionError(exception);
+    }
+  }
+
   private LynxUI mLynxUI = null;
   private LynxContext mContext;
   private LynxView mLynxView;
@@ -178,6 +195,86 @@ public class LynxUIOwnerTest {
   @After
   public void tearDown() throws Exception {
     mLynxUI = null;
+  }
+
+  @Test
+  public void testMeaningfulPaintingAreasWithoutNativePaintingContext() {
+    InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+      mContext.setEmbeddedMode(EmbeddedMode.FRAGMENT_LAYER_RENDER);
+      UIBody.UIBodyView bodyView = new UIBody.UIBodyView(mContext);
+      LynxUIRenderer renderer = new LynxUIRenderer();
+      bodyView.setLynxUIRendererInternal(renderer);
+      renderer.onInitLynxTemplateRender(
+          mContext, new BehaviorRegistry(new BuiltInBehavior().create()), bodyView, null);
+      LynxUIOwner owner = renderer.lynxUIOwner();
+      UIBody root = owner.getRootUI();
+      root.setWidth(100);
+      root.setHeight(100);
+      UIView child = new UIView(mContext) {
+        @Override
+        public MeaningfulContentStatus getMeaningfulContentStatus() {
+          return MeaningfulContentStatus.PRESENTED;
+        }
+      };
+      child.setWidth(40);
+      child.setHeight(30);
+      root.insertChild(child, 0);
+
+      assertNull(owner.getMeaningfulPaintingAreas());
+      assertTrue(root.getMeaningfulPaintingAreas().isEmpty());
+      assertTrue(renderer.getMeaningfulPaintingAreas().isEmpty());
+
+      setPaintingContext(renderer, mock(IPaintingContext.class));
+      assertNull(owner.getMeaningfulPaintingAreas());
+      assertTrue(renderer.getMeaningfulPaintingAreas().isEmpty());
+
+      NativePaintingContext nativePaintingContext = mock(NativePaintingContext.class);
+      List<MeaningfulPaintingArea> nativeAreas =
+          Collections.singletonList(new MeaningfulPaintingArea(1, 2, 20, 15, true));
+      when(nativePaintingContext.getMeaningfulPaintingAreas()).thenReturn(nativeAreas);
+      setPaintingContext(renderer, nativePaintingContext);
+      MeaningfulContentSnapshot nativeSnapshot = owner.getMeaningfulPaintingAreas();
+      assertNotNull(nativeSnapshot);
+      assertEquals(nativeAreas, nativeSnapshot.getMeaningfulPaintingAreas());
+      assertEquals(nativeAreas, renderer.getMeaningfulPaintingAreas());
+
+      when(nativePaintingContext.getMeaningfulPaintingAreas()).thenReturn(Collections.emptyList());
+      assertNull(owner.getMeaningfulPaintingAreas());
+      assertTrue(renderer.getMeaningfulPaintingAreas().isEmpty());
+    });
+  }
+
+  @Test
+  public void testMeaningfulPaintingAreasInLayoutInElementMode() {
+    InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+      mContext.setEmbeddedMode(EmbeddedMode.LAYOUT_IN_ELEMENT);
+      UIBody.UIBodyView bodyView = new UIBody.UIBodyView(mContext);
+      LynxUIRenderer renderer = new LynxUIRenderer();
+      bodyView.setLynxUIRendererInternal(renderer);
+      renderer.onInitLynxTemplateRender(
+          mContext, new BehaviorRegistry(new BuiltInBehavior().create()), bodyView, null);
+      LynxUIOwner owner = renderer.lynxUIOwner();
+      UIBody root = owner.getRootUI();
+      root.setWidth(100);
+      root.setHeight(100);
+      UIView child = new UIView(mContext) {
+        @Override
+        public MeaningfulContentStatus getMeaningfulContentStatus() {
+          return MeaningfulContentStatus.PRESENTED;
+        }
+      };
+      child.setWidth(40);
+      child.setHeight(30);
+      root.insertChild(child, 0);
+
+      MeaningfulContentSnapshot snapshot = owner.getMeaningfulPaintingAreas();
+      assertNotNull(snapshot);
+      List<MeaningfulPaintingArea> areas = snapshot.getMeaningfulPaintingAreas();
+      assertEquals(1, areas.size());
+      assertEquals(40, areas.get(0).getWidth());
+      assertEquals(30, areas.get(0).getHeight());
+      assertEquals(1, renderer.getMeaningfulPaintingAreas().size());
+    });
   }
 
   @Test
