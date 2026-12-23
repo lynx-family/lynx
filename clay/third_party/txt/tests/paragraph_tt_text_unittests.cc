@@ -1333,6 +1333,74 @@ TEST_F(ParagraphTTTextReuseTest, RejectsWidthDependentGeometry) {
 }
 #endif
 
+struct ParagraphTTTextTestPeer {
+  static auto ToTTStyle(ParagraphBuilderTTText& builder,
+                        const TextStyle& style) {
+    return builder.ToTTStyle(style);
+  }
+};
+
+TEST(ParagraphTTTextTest, PropagatesFontFeaturesToTTTextStyle) {
+  ParagraphStyle paragraph_style;
+  auto font_collection = std::make_shared<FontCollection>();
+  ParagraphBuilderTTText builder(paragraph_style, font_collection);
+
+  TextStyle text_style;
+  text_style.font_size = 16.0;
+  text_style.font_features.SetFeature("tnum", 1);
+  text_style.font_features.SetFeature("liga", 0);
+  auto tt_style = ParagraphTTTextTestPeer::ToTTStyle(builder, text_style);
+  ASSERT_NE(tt_style, nullptr);
+
+  textra_font_descriptor_t* raw_descriptor = nullptr;
+  ASSERT_EQ(textra_style_get_font_descriptor(tt_style.get(), &raw_descriptor),
+            TEXTRA_STATUS_OK);
+  std::unique_ptr<
+      textra_font_descriptor_t,
+      std::integral_constant<decltype(&textra_font_descriptor_destroy),
+                             &textra_font_descriptor_destroy>>
+      descriptor(raw_descriptor);
+  ASSERT_NE(descriptor, nullptr);
+
+  uint32_t count = 0;
+  ASSERT_EQ(
+      textra_font_descriptor_get_font_feature_count(descriptor.get(), &count),
+      TEXTRA_STATUS_OK);
+  ASSERT_EQ(count, 2u);
+
+  textra_font_feature_t first{};
+  textra_font_feature_t second{};
+  ASSERT_EQ(
+      textra_font_descriptor_get_font_feature(descriptor.get(), 0, &first),
+      TEXTRA_STATUS_OK);
+  ASSERT_EQ(
+      textra_font_descriptor_get_font_feature(descriptor.get(), 1, &second),
+      TEXTRA_STATUS_OK);
+  EXPECT_EQ(std::string(first.tag, 4), "liga");
+  EXPECT_EQ(first.value, 0);
+  EXPECT_EQ(std::string(second.tag, 4), "tnum");
+  EXPECT_EQ(second.value, 1);
+
+  // Resetting font_features produces a TTText descriptor with 0 features.
+  text_style.font_features = FontFeatures();
+  auto cleared_style = ParagraphTTTextTestPeer::ToTTStyle(builder, text_style);
+  ASSERT_NE(cleared_style, nullptr);
+  textra_font_descriptor_t* raw_cleared_descriptor = nullptr;
+  ASSERT_EQ(textra_style_get_font_descriptor(cleared_style.get(),
+                                             &raw_cleared_descriptor),
+            TEXTRA_STATUS_OK);
+  std::unique_ptr<
+      textra_font_descriptor_t,
+      std::integral_constant<decltype(&textra_font_descriptor_destroy),
+                             &textra_font_descriptor_destroy>>
+      cleared_descriptor(raw_cleared_descriptor);
+  ASSERT_NE(cleared_descriptor, nullptr);
+  ASSERT_EQ(textra_font_descriptor_get_font_feature_count(
+                cleared_descriptor.get(), &count),
+            TEXTRA_STATUS_OK);
+  EXPECT_EQ(count, 0u);
+}
+
 }  // namespace txt
 
 int main(int argc, char** argv) {
