@@ -273,69 +273,71 @@ void EditableView::OnLayout(LayoutContext* context) {
   if (!context) {
     context = &layout_context;
   }
-  const auto& text_editing_value = GetTextEditingValue();
-  if (text_editing_value.empty() && !GetPlaceholder().empty()) {
-    // Layout placeholder
-    TextStyle temp_style = text_style_;
-    temp_style.strut_enabled = std::nullopt;
-#if defined(CLAY_ENABLE_TTTEXT) && (defined(OS_WIN) || defined(OS_MAC))
-    temp_style.font_size =
-        placeholder_font_size_.value_or(GetDefaultFontSize());
-    temp_style.text_color =
+  const bool placeholder =
+      GetTextEditingValue().empty() && !placeholder_.empty();
+  auto style = text_style_;
+  if (placeholder) {
+    style.strut_enabled.reset();
+    style.font_size = placeholder_font_size_.value_or(GetDefaultFontSize());
+    style.text_color =
         placeholder_color_.value_or(Color(kDefaultPlaceholderColor));
-    temp_style.font_weight =
-        placeholder_font_weight_.value_or(FontWeight::kNormal);
-    if (temp_style.font_size.has_value() &&
-        temp_style.line_height.has_value()) {
-      temp_style.line_height = *temp_style.font_size * *temp_style.line_height;
-    }
-    auto builder = std::make_unique<TextParagraphBuilder>(true, temp_style);
-#else
-    auto builder = std::make_unique<TextParagraphBuilder>(true, temp_style);
-    temp_style.font_size =
-        placeholder_font_size_.value_or(GetDefaultFontSize());
-    temp_style.text_color =
-        placeholder_color_.value_or(Color(kDefaultPlaceholderColor));
-    temp_style.font_weight =
-        placeholder_font_weight_.value_or(FontWeight::kNormal);
-#endif
-    builder->PushStyle(temp_style);
-    builder->AddText(lynx::base::U8StringToU16(GetPlaceholder()));
-    builder->Pop();
-    paragraph_ = Build(std::move(builder));
-    GetRenderEditable()->SetPlaceholderLineHeight(
-        *temp_style.font_size *
-        text_style_.line_height.value_or(kDefaultLineHeight));
-    LayoutText(context);
-    SetPlaceholderHeight(paragraph_->GetHeight());
-  } else {
-    // Layout content
-    TextStyle temp_style = text_style_;
-#if defined(CLAY_ENABLE_TTTEXT) && (defined(OS_WIN) || defined(OS_MAC))
-    float line_height = *temp_style.font_size *
-                        text_style_.line_height.value_or(kDefaultLineHeight);
-    if (text_style_.strut_enabled.value_or(false) &&
-        text_style_.strut_height.has_value()) {
-      line_height =
-          text_style_.strut_font_size.value_or(*temp_style.font_size) *
-          static_cast<float>(*text_style_.strut_height);
-    }
-    temp_style.line_height = line_height;
-#endif
-    auto builder = std::make_unique<TextParagraphBuilder>(true, temp_style);
-    BuildTextSpan(temp_style)->Build(*builder);
-    paragraph_ = Build(std::move(builder));
-#if defined(CLAY_ENABLE_TTTEXT)
-    auto* impl = static_cast<txt::ParagraphTTText*>(paragraph_.get());
-    impl->SetNeedTrimSpace(true);
-#endif
-    LayoutText(context);
+    style.font_weight = placeholder_font_weight_.value_or(FontWeight::kNormal);
   }
-
+  paragraph_ = BuildEditableParagraph(
+      style, placeholder ? ParagraphKind::kPlaceholder : ParagraphKind::kText);
+  LayoutText(context);
+  const float factor = text_style_.line_height.value_or(kDefaultLineHeight);
+  if (placeholder) {
+    GetRenderEditable()->SetPlaceholderLineHeight(
+        textarea_line_height_px_.value_or(*style.font_size * factor));
+    SetPlaceholderHeight(paragraph_->GetHeight());
+  }
   GetRenderEditable()->SetParagraph(paragraph_.get());
   GetRenderEditable()->SetRoughTextLineHeight(
-      *text_style_.font_size *
-      text_style_.line_height.value_or(kDefaultLineHeight));
+      textarea_line_height_px_.value_or(*text_style_.font_size * factor));
+}
+
+std::unique_ptr<txt::Paragraph> EditableView::BuildEditableParagraph(
+    TextStyle style, ParagraphKind kind) {
+#if defined(CLAY_ENABLE_TTTEXT) && (defined(OS_WIN) || defined(OS_MAC))
+  if (style.strut_enabled.value_or(false) && style.strut_height) {
+    style.line_height =
+        style.strut_font_size.value_or(*style.font_size) * *style.strut_height;
+  } else if (style.line_height) {
+    style.line_height = *style.font_size * *style.line_height;
+  }
+#endif
+  auto build = [&]() {
+    auto builder = std::make_unique<TextParagraphBuilder>(true, style);
+    if (kind == ParagraphKind::kText) {
+      BuildTextSpan(style)->Build(*builder);
+    } else {
+      builder->PushStyle(style);
+      builder->AddText(kind == ParagraphKind::kPlaceholder
+                           ? lynx::base::U8StringToU16(placeholder_)
+                           : u" ");
+      builder->Pop();
+    }
+    return Build(std::move(builder));
+  };
+#if defined(CLAY_ENABLE_TTTEXT)
+  if (textarea_line_height_px_) {
+    style.line_height = textarea_line_height_px_;
+  }
+  auto paragraph = build();
+  if (kind != ParagraphKind::kPlaceholder) {
+    // Keep the space used to measure an empty line as well as user text.
+    static_cast<txt::ParagraphTTText*>(paragraph.get())->SetNeedTrimSpace(true);
+  }
+  return paragraph;
+#endif
+  if (textarea_line_height_px_ && *style.font_size > 0) {
+    // Placeholders can use a different font size. Resolve the multiplier
+    // with the actual font and keep the forced editable strut in sync.
+    style.line_height = *textarea_line_height_px_ / *style.font_size;
+    style.strut_height = style.line_height;
+  }
+  return build();
 }
 
 float EditableView::EstimateHeightWithMaxLines() {
@@ -346,11 +348,8 @@ float EditableView::EstimateHeightWithMaxLines() {
   float text_height;
   if (!paragraph_) {
     if (!template_paragraph_ || GetTextEditingValue().empty()) {
-      auto builder = std::make_unique<TextParagraphBuilder>(true, text_style_);
-      builder->PushStyle(text_style_);
-      builder->AddText(u" ");
-      builder->Pop();
-      template_paragraph_ = Build(std::move(builder));
+      template_paragraph_ =
+          BuildEditableParagraph(text_style_, ParagraphKind::kTemplate);
       template_paragraph_->Layout(std::numeric_limits<float>::infinity());
       GetRenderEditable()->SetDefaultLineHeight(
           template_paragraph_->GetHeight());
@@ -1246,6 +1245,16 @@ void EditableView::SetFontSize(float font_size) {
   }
 }
 
+void EditableView::SetTextAreaLineHeight(float line_height) {
+  const auto height =
+      line_height > 0 ? std::optional<float>(line_height) : std::nullopt;
+  if (textarea_line_height_px_ != height) {
+    textarea_line_height_px_ = height;
+    template_paragraph_.reset();
+    MarkNeedsLayout();
+  }
+}
+
 void EditableView::SetFontWeight(FontWeight font_weight) {
   if (text_style_.font_weight != font_weight) {
     text_style_.font_weight = font_weight;
@@ -1655,7 +1664,6 @@ bool EditableView::MatchAttrSettings(KeywordID attr) {
     case KeywordID::kConfirmType:
     case KeywordID::kColor:
     case KeywordID::kFontSize:
-    case KeywordID::kLineHeight:
     case KeywordID::kTextAlign:
     case KeywordID::kFontFamily:
     case KeywordID::kCaretColor:

@@ -74,6 +74,8 @@ void TextAreaNGView::SetAttribute(const char* attr_c,
   auto kw = GetKeywordID(attr_c);
   if (kw == KeywordID::kLineSpacing) {
     editable_view_->SetLineSpacing(attribute_utils::GetDouble(value));
+  } else if (kw == KeywordID::kLineHeight) {
+    editable_view_->SetTextAreaLineHeight(attribute_utils::GetDouble(value));
   } else if (kw == KeywordID::kEnableScrollBar) {
     editable_scroll_wrapper_->SetScrollbarEnabled(
         attribute_utils::GetBool(value));
@@ -85,6 +87,8 @@ void TextAreaNGView::SetAttribute(const char* attr_c,
 }
 
 void TextAreaNGView::OnLayout(LayoutContext* context) {
+  editable_scroll_wrapper_->SetX(ContentInsetLeft());
+  editable_scroll_wrapper_->SetY(ContentInsetTop());
   editable_scroll_wrapper_->SetWidth(ContentWidth());
   editable_scroll_wrapper_->SetHeight(ContentHeight());
   editable_view_->SetWidth(ContentWidth());
@@ -112,10 +116,22 @@ void TextAreaNGView::Measure(const MeasureConstraint& constraint,
 void TextAreaNGView::SetBound(float left, float top, float width,
                               float height) {
   BaseView::SetBound(left, top, width, height);
-  editable_scroll_wrapper_->SetBound(0, 0, ContentWidth(), ContentHeight());
+  editable_scroll_wrapper_->SetBound(ContentInsetLeft(), ContentInsetTop(),
+                                     ContentWidth(), ContentHeight());
   editable_view_->SetHeight(
       std::max(ContentHeight(), editable_view_->EstimateHeightWithMaxLines()));
   editable_view_->SetWidth(ContentWidth());
+}
+
+void TextAreaNGView::SetPaddings(float left, float top, float right,
+                                 float bottom) {
+  BaseView::SetPaddings(left, top, right, bottom);
+  // Padding may change after SetBound without resizing the textarea.
+  if (editable_scroll_wrapper_->GetBounds() !=
+      FloatRect(ContentInsetLeft(), ContentInsetTop(), ContentWidth(),
+                ContentHeight())) {
+    MarkNeedsLayout();
+  }
 }
 
 void TextAreaNGView::SetOverflow(int overflow) {
