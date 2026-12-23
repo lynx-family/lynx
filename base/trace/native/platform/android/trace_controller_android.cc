@@ -60,6 +60,9 @@ jint StartTracing(JNIEnv* env, jobject jcaller, jlong ptr, jint buffer_size,
     trace_config->enable_systrace = enableSystrace == JNI_TRUE;
     trace_config->enable_compress = enableCompress == JNI_TRUE;
     trace_config->enable_memory_trace = enableMemoryTrace == JNI_TRUE;
+    if (trace_config->enable_memory_trace) {
+      controller->ConfigureMemoryTrace(*trace_config);
+    }
     return controller->StartTracing(trace_config);
   }
   return kInvalidTraceSessionId;

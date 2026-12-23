@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "base/include/notification_center.h"
 #include "base/trace/native/trace_export.h"
 
 namespace lynx {
@@ -64,6 +65,9 @@ class TRACE_EXPORT TracePlugin
   virtual std::string Name() = 0;
 };
 
+using MemoryTracePluginGetter = TracePlugin* (*)();
+inline constexpr char kGetMemoryTracePlugin[] = "lynx_get_memory_trace_plugin";
+
 class TRACE_EXPORT TraceController {
  public:
   class Delegate {
@@ -100,6 +104,19 @@ class TRACE_EXPORT TraceController {
     return -1;
   };
   virtual bool StopTracing(int session_id) { return false; }
+
+  void ConfigureMemoryTrace(TraceConfig& config) {
+    // Write continuously to limit the memory used by the trace itself.
+    config.record_mode = TraceConfig::RECORD_CONTINUOUSLY;
+    config.file_write_period_ms = TraceConfig::kMemoryTraceFileWritePeriodMs;
+
+    // The platform getter can initialize the plugin; call it after Notify
+    // releases the notification center lock.
+    MemoryTracePluginGetter get_plugin = nullptr;
+    base::NotificationCallback::Notify(kGetMemoryTracePlugin,
+                                       reinterpret_cast<intptr_t>(&get_plugin));
+    if (get_plugin) AddTracePlugin(get_plugin());
+  }
 
   // trace plugin
   virtual void AddTracePlugin(TracePlugin* plugin) {}
