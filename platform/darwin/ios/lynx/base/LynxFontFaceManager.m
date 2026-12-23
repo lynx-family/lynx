@@ -1163,13 +1163,16 @@ static NSUInteger const kLynxCascadeFontCacheCountLimit = 128;
                           fontOpticalSizing:(BOOL)fontOpticalSizing
                                    fontSize:(CGFloat)fontSize {
   NSMutableDictionary *fontVariationDic = [NSMutableDictionary new];
-  if (fontVariationSettings) {
-    for (NSUInteger i = 0; i < fontVariationSettings.count / 2; i++) {
-      CGFloat value = [fontVariationSettings[2 * i + 1] floatValue];
-
-      NSString *tag = [fontVariationSettings[2 * i] stringValue];
-      uint32_t tagKey = [self ConvertOpenTypeTagToInt:tag];
-      fontVariationDic[@(tagKey)] = @(value);
+  for (NSUInteger i = 0; i + 1 < fontVariationSettings.count; i += 2) {
+    id tag = fontVariationSettings[i];
+    id value = fontVariationSettings[i + 1];
+    if (![tag isKindOfClass:NSString.class] || [tag length] != 4 ||
+        ![value isKindOfClass:NSNumber.class] || !isfinite([value doubleValue])) {
+      continue;
+    }
+    uint32_t tagKey = [self ConvertOpenTypeTagToInt:tag];
+    if (tagKey != 0) {
+      fontVariationDic[@(tagKey)] = value;
     }
   }
   if (fontOpticalSizing) {
@@ -1181,9 +1184,13 @@ static NSUInteger const kLynxCascadeFontCacheCountLimit = 128;
 }
 
 + (uint32_t)ConvertOpenTypeTagToInt:(NSString *)s {
-  const char *cStr = s.UTF8String;
-  return ((uint32_t)cStr[0] << 24) | ((uint32_t)cStr[1] << 16) | ((uint32_t)cStr[2] << 8) |
-         ((uint32_t)cStr[3] << 0);
+  uint32_t key = 0;
+  for (NSUInteger i = 0; i < 4; i++) {
+    unichar ch = [s characterAtIndex:i];
+    if (ch < 0x20 || ch > 0x7E) return 0;
+    key = (key << 8) | ch;
+  }
+  return key;
 }
 
 + (NSArray *)getFontFeatureAttribute:(NSArray *)fontFeatureSettings {
