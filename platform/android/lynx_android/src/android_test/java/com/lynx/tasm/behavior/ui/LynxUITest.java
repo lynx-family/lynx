@@ -4,17 +4,26 @@
 package com.lynx.tasm.behavior.ui;
 
 import static com.lynx.tasm.behavior.StyleConstants.TRANSFORM_ROTATE_Z;
+import static com.lynx.tasm.behavior.StyleConstants.TRANSFORM_SCALE;
 import static com.lynx.tasm.behavior.StyleConstants.TRANSFORM_TRANSLATE;
 import static org.junit.Assert.*;
 import static org.mockito.Mockito.*;
 
+import android.animation.ValueAnimator;
 import android.os.IBinder;
 import android.view.View;
+import androidx.test.platform.app.InstrumentationRegistry;
+import com.lynx.tasm.EventEmitter;
+import com.lynx.tasm.animation.transition.TransitionAnimationManager.Transition;
 import com.lynx.tasm.behavior.LynxContext;
 import com.lynx.tasm.behavior.ui.utils.TransformProps;
 import com.lynx.tasm.behavior.ui.view.AndroidView;
 import com.lynx.tasm.behavior.ui.view.UIView;
+import com.lynx.tasm.event.LynxCustomEvent;
 import com.lynx.testing.base.TestingUtils;
+import java.lang.reflect.Field;
+import java.util.Collections;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -79,6 +88,89 @@ public class LynxUITest {
     assertFalse(mUi.isVisible());
     when(view.getWindowToken()).thenReturn(mock(IBinder.class));
     assertTrue(mUi.isVisible());
+  }
+
+  @Test
+  public void testRoutedNegativeDelay() {
+    EventEmitter events = mock(EventEmitter.class);
+    LynxContext context = spy(mContext);
+    doReturn(events).when(context).getEventEmitter();
+    InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+      UIView ui = new UIView(context);
+      ui.setEvents(Collections.singletonMap("transitioncancel", null));
+      Transition fade = ui.prepareTransitionManager().transition(ui, false);
+      assertTrue(fade.start(1, 1, opacity(0, 1), 1000, -250, result -> true));
+      assertEquals(.25f, ui.getView().getAlpha(), .001f);
+      animator(fade).setCurrentPlayTime(500);
+      assertTrue(fade.start(1, 2, opacity(1, 0), 1000, -500, result -> true));
+      assertEquals(.25f, ui.getView().getAlpha(), .001f);
+      animator(fade).setCurrentPlayTime(750);
+      ui.getTransitionAnimator().stopTransition(
+          1, 2, false, true, false, (alpha, time, started) -> {
+            assertEquals(.5f, alpha[0], .001f);
+            assertEquals(250, time);
+            assertTrue(started);
+          });
+      assertEquals(ui.getAlpha(), ui.getView().getAlpha(), .001f);
+      verify(events).sendCustomEvent(argThat((LynxCustomEvent event)
+                                                 -> "transitioncancel".equals(event.getName())
+              && "opacity".equals(event.eventParams().get("animation_name"))
+              && Double.valueOf(.5).equals(event.eventParams().get("elapsedTime"))));
+    });
+  }
+
+  @Test
+  public void testRoutedTransitionRestartsAfterViewReplacement() {
+    InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+      UIView ui = new UIView(mContext);
+      Transition fade = ui.prepareTransitionManager().transition(ui, false);
+      AtomicReference<Integer> result = new AtomicReference<>();
+      assertTrue(fade.start(1, 1, opacity(0, 1), 1000, 0, r -> result.compareAndSet(null, r)));
+      ui.mView = new AndroidView(mContext);
+      animator(fade).setCurrentPlayTime(500);
+      assertEquals(Integer.valueOf(Transition.DISCARDED), result.get());
+      assertEquals(1f, ui.getView().getAlpha(), 0f);
+      Transition next = ui.getTransitionAnimator().transition(ui, false);
+      assertNotSame(fade, next);
+      assertTrue(next.start(2, 1, opacity(0, 1), 1000, 0, r -> true));
+      ui.getTransitionAnimator().onDestroy();
+    });
+  }
+
+  private static float[] opacity(float from, float to) {
+    return new float[] {0, 0, 0, 0, 0, 0, from, 1, 0, 0, 0, 0, 0, to};
+  }
+
+  @Test
+  public void testRoutedScaledRotationKeepsTurnsOnRetarget() {
+    InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+      UIView ui = new UIView(mContext);
+      Transition move = ui.prepareTransitionManager().transition(ui, true);
+      float[] track = {0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 14, TRANSFORM_SCALE, 2, 0, 2, 0, 0, 0,
+          TRANSFORM_ROTATE_Z, 720, 0, 0, 0, 0, 0};
+      assertTrue(move.start(1, 1, track, 1000, 0, result -> true));
+      animator(move).setCurrentPlayTime(750);
+      assertEquals(540f, ui.getView().getRotation(), .001f);
+      track[22] = -720; // Reverse the target while the first transition is running.
+      assertTrue(move.start(2, 1, track, 1000, 0, result -> true));
+      AtomicReference<float[]> start = new AtomicReference<>();
+      ui.getTransitionAnimator().stopTransition(
+          2, 1, false, true, false, (sample, time, started) -> start.set(sample));
+      float[] expected = {
+          TRANSFORM_SCALE, 1.75f, 0, 1.75f, 0, 0, 0, TRANSFORM_ROTATE_Z, 540, 0, 0, 0, 0, 0};
+      assertArrayEquals(expected, start.get(), .001f);
+      ui.getTransitionAnimator().stopTransition(2, 1, false, false, false, null);
+    });
+  }
+
+  private static ValueAnimator animator(Transition transition) {
+    try {
+      Field field = Transition.class.getDeclaredField("animator");
+      field.setAccessible(true);
+      return (ValueAnimator) field.get(transition);
+    } catch (ReflectiveOperationException e) {
+      throw new AssertionError(e);
+    }
   }
 
   private LynxUI createSpyLynxUI() {
