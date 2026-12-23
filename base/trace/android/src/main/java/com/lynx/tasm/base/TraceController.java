@@ -152,7 +152,6 @@ public class TraceController {
     if (mNativeTraceController == 0 || !mTracingStarted) {
       return;
     }
-    mTracingStarted = false;
     nativeStopTracing(mNativeTraceController, tracingSession);
     if (!traceFilePath.isEmpty()) {
       onTracingComplete(traceFilePath);
