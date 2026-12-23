@@ -65,12 +65,15 @@ runs:
         restore-keys: |
           pip${{ inputs.cache-key-prefix }}-${{ runner.os }}-
 
+    - name: Configure pnpm store for the job
+      shell: bash
+      run: echo "npm_config_store_dir=$HOME/.local/share/pnpm/store" >> "$GITHUB_ENV"
+
     - name: Cache pnpm Dependencies
       if: ${{ inputs.cache-backend == 'lynx-infra' && inputs.cache-key-prefix == '' }}
       uses: lynx-infra/cache@d6bd70bf2182b228ff5cfa9539e5f61b0929a1ba # Node 24
       with:
-        # set pnpm store path to a specific value since we can't get it via `pnpm store path` before pnpm is setup.
-        path: ~/.local/share/pnpm/store
+        path: ${{ env.npm_config_store_dir }}
         key: pnpm-${{ runner.os }}-${{ hashFiles('lynx/pnpm-lock.yaml') }}
         restore-keys: |
           pnpm-${{ runner.os }}-
@@ -104,7 +107,6 @@ runs:
       env:
         HABITAT_CONCURRENCY: ${{ inputs.concurrency }}
         HABITAT_STAT_FILE: ${{ runner.temp }}/habitat-stats/habitat_session.jsonl
-        npm_config_store_dir: ~/.local/share/pnpm/store
 
     - name: Upload Habitat statistics
       if: ${{ always() }}
