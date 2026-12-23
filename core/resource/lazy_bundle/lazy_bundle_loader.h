@@ -160,7 +160,8 @@ class LazyBundleLoader : public std::enable_shared_from_this<LazyBundleLoader> {
   /**
    * Load bundle for frame
    */
-  void LoadFrameBundle(const std::string& src);
+  void LoadFrameBundle(const std::string& src,
+                       bool request_in_current_thread = false);
 
   void DidLoadComponent(LazyBundleLoader::CallBackInfo);
 
