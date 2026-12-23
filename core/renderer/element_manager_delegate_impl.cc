@@ -25,8 +25,6 @@ namespace tasm {
 
 void ElementManagerDelegateImpl::LoadFrameBundle(const std::string &src,
                                                  FrameElement *element) {
-  // TODO(zhoupeng.z): it should be done in an asynchronous thread to prevent
-  // rendering phase timing from degrading
   auto bundle = frame_bundles_.find(src);
   if (bundle != frame_bundles_.end()) {
     element->DidBundleLoaded(bundle->second);
@@ -34,7 +32,9 @@ void ElementManagerDelegateImpl::LoadFrameBundle(const std::string &src,
   }
   if (bundle_loader_) {
     frame_element_set_.emplace(element);
-    bundle_loader_->LoadFrameBundle(src);
+    const auto config = tasm_ ? tasm_->GetPageConfig() : nullptr;
+    bundle_loader_->LoadFrameBundle(
+        src, config && config->GetFetchBundleInCurrentThread());
   }
 }
 

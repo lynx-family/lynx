@@ -110,7 +110,8 @@ bool LazyBundleLoader::RequireTemplateCollected(RadonLazyComponent* lazy_bundle,
   }
 }
 
-void LazyBundleLoader::LoadFrameBundle(const std::string& src) {
+void LazyBundleLoader::LoadFrameBundle(const std::string& src,
+                                       bool request_in_current_thread) {
   auto requiring_res = requiring_urls_.emplace(src);
   // request with the same src will only be sent once
   if (!requiring_res.second) {
@@ -136,7 +137,9 @@ void LazyBundleLoader::LoadFrameBundle(const std::string& src) {
     return;
   }
   lazy_bundle::LynxLazyBundleRequest request{
-      .url = src, .resource_type = pub::LynxResourceType::kFrame};
+      .url = src,
+      .resource_type = pub::LynxResourceType::kFrame,
+      .request_in_current_thread = request_in_current_thread};
   FetchBundle(std::move(request));
 }
 
