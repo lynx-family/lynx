@@ -109,6 +109,7 @@ bool ParseMemoryUsageTimeoutMs(const Json::Value& params, int64_t& timeout_ms,
 
 LynxGlobalDevToolMediator::LynxGlobalDevToolMediator()
     : tracing_session_id_(-1) {
+  GlobalDevToolPlatformFacade::RegisterMemoryTracePluginProvider();
   ui_task_runner_ = base::UIThread::GetRunner();
 }
 
@@ -470,13 +471,6 @@ void LynxGlobalDevToolMediator::TracingStart(
         if (trace_config.isMember("enableMemoryTrace")) {
           config->enable_memory_trace =
               trace_config["enableMemoryTrace"].asBool();
-          if (config->enable_memory_trace) {
-            // When memory data tracing is enabled, use continuous file writing
-            // mode to reduce the impact on physical memory.
-            config->record_mode = trace::TraceConfig::RECORD_CONTINUOUSLY;
-            config->file_write_period_ms =
-                trace::TraceConfig::kMemoryTraceFileWritePeriodMs;
-          }
         }
 
         config->js_profile_interval =
@@ -509,8 +503,7 @@ void LynxGlobalDevToolMediator::TracingStart(
         return;
       }
       if (config->enable_memory_trace) {
-        controller->AddTracePlugin(
-            GlobalDevToolPlatformFacade::GetInstance().GetMemoryTracePlugin());
+        controller->ConfigureMemoryTrace(*config);
       }
       controller->AddTracePlugin(
           GlobalDevToolPlatformFacade::GetInstance().GetFPSTracePlugin());
