@@ -139,6 +139,7 @@ class LynxRuntimeWrapper : public devtool::LynxDevToolProxy {
   }
 
   void SetAttached(bool is_attached);
+  bool IsDestroyed() const { return !runtime_standalone_; }
   void AddLifecycleListener(
       std::unique_ptr<runtime::RuntimeLifecycleListenerDelegate> delegate);
 
@@ -171,7 +172,6 @@ class LynxRuntimeWrapper : public devtool::LynxDevToolProxy {
   std::weak_ptr<runtime::js::LynxModuleManager> module_manager_;
   std::weak_ptr<LynxResourceLoaderHarmony> resource_loader_;
   bool is_attached_{false};
-  bool is_destroyed_{false};
   devtool::LynxInspectorOwner* inspector_owner_ = nullptr;
   std::unordered_map<int32_t, napi_ref> session_storage_callback_refs_;
 };

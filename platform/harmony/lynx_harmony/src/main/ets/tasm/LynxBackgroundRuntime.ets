@@ -73,6 +73,17 @@ export class LynxBackgroundRuntime extends lynx.LynxRuntimeWrapper {
       this.backgroundRuntimeOptions.enableNewShareGroup(), this.debuggable);
   }
 
+  /**
+   * Requests asynchronous destruction of this standalone runtime.
+   * Repeated calls and calls after a LynxView takes ownership are ignored.
+   */
+  destroy(): void {
+    if (this.nativeDestroy()) {
+      this.nativePtr = BigInt(0);
+      this.clients.clear();
+    }
+  }
+
   addLifecycleClient(client: LynxBackgroundRuntimeClient) {
     this.clients.add(client);
   }
