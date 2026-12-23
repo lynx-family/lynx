@@ -58,13 +58,15 @@ class LYNX_EXPORT LynxImageEffectProcessor : public ImageProcessor {
     float offset_x;
     float offset_y;
     CommonViewParams common_params;
+    bool center = false;
     std::string ToString() const {
       std::ostringstream oss;
       oss << std::fixed << std::setprecision(2);
       oss << "drop-shadow:{radius:" << radius << ","
           << "color:" << color << ","
           << "x:" << offset_x << ","
-          << "y:" << offset_y << ",";
+          << "y:" << offset_y << ","
+          << "center:" << center << ",";
       return oss.str() + common_params.ToString() + "}";
     }
   };

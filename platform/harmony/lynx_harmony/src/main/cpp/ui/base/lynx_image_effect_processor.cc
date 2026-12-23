@@ -16,6 +16,9 @@
 #include <native_drawing/drawing_round_rect.h>
 #include <native_drawing/drawing_sampling_options.h>
 
+#include <algorithm>
+#include <cmath>
+
 namespace lynx {
 namespace tasm {
 namespace harmony {
@@ -91,11 +94,41 @@ OH_PixelmapNative* LynxImageEffectProcessor::ApplyDropShadowToBitmap(
   OH_Drawing_CanvasClear(bitmap_canvas, 0);
   OH_Drawing_SamplingOptions* sample_options =
       OH_Drawing_SamplingOptionsCreate(FILTER_MODE_LINEAR, MIPMAP_MODE_LINEAR);
-  float available_width = view_width - padding_left - padding_right;
-  float available_height = view_height - padding_top - padding_bottom;
+  float dst_left = 0.f;
+  float dst_top = 0.f;
+  float dst_right = view_width - padding_left - padding_right;
+  float dst_bottom = view_height - padding_top - padding_bottom;
+  float src_left = 0.f;
+  float src_top = 0.f;
+  float src_right = width;
+  float src_bottom = height;
+  if (shadow_params.center) {
+    const float content_width = common_params.view_width -
+                                common_params.padding_left -
+                                common_params.padding_right;
+    const float content_height = common_params.view_height -
+                                 common_params.padding_top -
+                                 common_params.padding_bottom;
+    const float clip_width = std::max(content_width, 0.f) * scale_density;
+    const float clip_height = std::max(content_height, 0.f) * scale_density;
+    const float image_width = width * scale_density;
+    const float image_height = height * scale_density;
+    const float image_left = std::round((clip_width - image_width) * 0.5f);
+    const float image_top = std::round((clip_height - image_height) * 0.5f);
+
+    dst_left = std::max(image_left, 0.f);
+    dst_top = std::max(image_top, 0.f);
+    dst_right = std::min(image_left + image_width, clip_width);
+    dst_bottom = std::min(image_top + image_height, clip_height);
+    src_left = (dst_left - image_left) / scale_density;
+    src_top = (dst_top - image_top) / scale_density;
+    src_right = (dst_right - image_left) / scale_density;
+    src_bottom = (dst_bottom - image_top) / scale_density;
+  }
   OH_Drawing_Rect* dst_rect =
-      OH_Drawing_RectCreate(0, 0, available_width, available_height);
-  OH_Drawing_Rect* src_rect = OH_Drawing_RectCreate(0, 0, width, height);
+      OH_Drawing_RectCreate(dst_left, dst_top, dst_right, dst_bottom);
+  OH_Drawing_Rect* src_rect =
+      OH_Drawing_RectCreate(src_left, src_top, src_right, src_bottom);
 
   OH_Drawing_PixelMap* draw_pixel =
       OH_Drawing_PixelMapGetFromOhPixelMapNative(pixel_map);
