@@ -6,8 +6,11 @@ package com.lynx.tasm.behavior;
 
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import com.lynx.react.bridge.JavaOnlyMap;
+import com.lynx.react.bridge.mapbuffer.MapBuffer;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -18,6 +21,22 @@ public class StylesDiffMapTest {
 
   @After
   public void tearDown() throws Exception {}
+
+  @Test
+  public void testOnlyTransformAndOpacity() {
+    JavaOnlyMap props = new JavaOnlyMap();
+    MapBuffer styles = mock(MapBuffer.class);
+    StylesDiffMap diff = new StylesDiffMap(props, styles);
+    assertFalse(diff.hasOnlyTransformAndOpacity());
+    props.putDouble(PropsConstants.OPACITY, 0.5);
+    assertTrue(diff.hasOnlyTransformAndOpacity());
+    when(styles.count()).thenReturn(1);
+    assertFalse(diff.hasOnlyTransformAndOpacity());
+    when(styles.contains(PropertyIDConstants.Transform)).thenReturn(true);
+    assertTrue(diff.hasOnlyTransformAndOpacity());
+    props.putString(PropsConstants.SRC, "image.png");
+    assertFalse(diff.hasOnlyTransformAndOpacity());
+  }
 
   @Test
   public void testIsEmpty() {

@@ -5,6 +5,7 @@
 package com.lynx.tasm.behavior;
 
 import androidx.annotation.Nullable;
+import androidx.annotation.RestrictTo;
 import com.lynx.react.bridge.Dynamic;
 import com.lynx.react.bridge.ReadableArray;
 import com.lynx.react.bridge.ReadableMap;
@@ -40,6 +41,20 @@ public class StylesDiffMap {
   public boolean isEmpty() {
     return (mBackingMap == null || mBackingMap.size() == 0)
         && (mBackingStyles == null || mBackingStyles.count() == 0);
+  }
+
+  @RestrictTo(RestrictTo.Scope.LIBRARY)
+  public boolean hasOnlyTransformAndOpacity() {
+    int count = (mBackingMap == null ? 0 : mBackingMap.size())
+        + (mBackingStyles == null ? 0 : mBackingStyles.count());
+    if (count == 0 || count > 2) {
+      return false;
+    }
+    int matched = (mBackingMap != null && hasKey(PropsConstants.TRANSFORM) ? 1 : 0)
+        + (mBackingMap != null && hasKey(PropsConstants.OPACITY) ? 1 : 0)
+        + (hasKey(PropertyIDConstants.Transform) ? 1 : 0)
+        + (hasKey(PropertyIDConstants.Opacity) ? 1 : 0);
+    return count == matched;
   }
 
   public boolean isNull(String name) {

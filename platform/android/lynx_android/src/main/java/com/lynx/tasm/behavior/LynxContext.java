@@ -173,6 +173,14 @@ public abstract class LynxContext extends LynxBaseContext implements ExceptionHa
 
   private boolean mEnableEngineReuse = false;
 
+  private final boolean mEnableSkipAnimInvalidate =
+      LynxEnv.getBooleanFromExternalEnv(LynxEnvKey.ENABLE_SKIP_ANIM_INVALIDATE, false);
+
+  @RestrictTo(RestrictTo.Scope.LIBRARY)
+  public boolean isSkipAnimInvalidateEnabled() {
+    return mEnableSkipAnimInvalidate;
+  }
+
   private String tapSlop = TouchEventDispatcher.mTapSlopDefault;
 
   private LynxFrameViewProvider mLynxFrameViewProvider;
