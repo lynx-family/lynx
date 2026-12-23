@@ -97,8 +97,8 @@ void PublishTransitionMatrix(
     gfx::PlatformTransitionSnapshot& snapshot,
     const std::array<float, 16>& matrix,
     gfx::PlatformTransitionSnapshot::Rotation rotation,
-    gfx::PlatformTransitionSnapshot::Timeline timeline = {fml::TimePoint::Min(),
-                                                          false}) {
+    gfx::PlatformTransitionSnapshot::Timeline timeline = {
+        fml::TimeDelta::Zero(), false}) {
   gfx::TransformOperations transform;
   transform.AppendMatrix(gfx::TransformOperation::kMatrix3d, matrix);
   snapshot.PublishTransform(transform, rotation, timeline);
@@ -854,6 +854,59 @@ TEST_F(CSSTransitionManagerTest,
   EXPECT_EQ(commands.back().type, Command::kCancel);
 }
 
+TEST_F(CSSTransitionManagerTest, ResumePlatformTransitionAtPlaybackRate) {
+  for (bool new_pipeline : {false, true}) {
+    manager->enable_new_styling_pipeline_ = new_pipeline;
+    auto element = InitRoutedElement();
+    element->dirty_ &= ~Element::kDirtyCreated;
+    element->css_transition_manager_ =
+        std::make_unique<animation::CSSTransitionManager>(element.get());
+    auto& transition = *element->css_transition_manager_;
+    transition.setTransitionData(InitTransitionData(
+        starlight::AnimationPropertyType::kOpacity, 1000, 0, {}));
+    const CSSValue target(0.2f, CSSValuePattern::NUMBER);
+    transition.ConsumeCSSProperty(kPropertyIDOpacity, target);
+    ASSERT_TRUE(transition.HasRoutedTransition(kPropertyIDOpacity));
+    transition.UpdatePlatformTransitionKeyframeOverrides(
+        {{kPropertyIDOpacity, target}});
+    auto snapshot =
+        element->platform_animation_commands_->back().transition_snapshot;
+    ASSERT_TRUE(snapshot);
+    snapshot->PublishOpacity(
+        1.f, {fml::TimeDelta::FromMilliseconds(500), true, 0.5});
+    auto frame = fml::TimePoint::FromTicks(500000000);
+    // At 2x duration scale the last 500 ms takes a full second.
+    for (int elapsed : {0, 999, 1001}) {
+      auto time = frame + fml::TimeDelta::FromMilliseconds(elapsed);
+      if (!new_pipeline) {
+        transition.TickAllAnimation(time);
+      } else {
+        transition.CollectTransitionUpdatesForNewPipeline(time);
+      }
+      EXPECT_EQ(transition.HasActiveTransition(kPropertyIDOpacity),
+                elapsed < 1000);
+    }
+    EXPECT_FALSE(transition.HasRoutedTransition(kPropertyIDOpacity));
+  }
+}
+
+TEST_F(CSSTransitionManagerTest, DiscardReleasesPlayback) {
+  auto element = InitRoutedElement();
+  element->dirty_ &= ~Element::kDirtyCreated;
+  animation::CSSTransitionManager transition(element.get());
+  transition.setTransitionData(InitTransitionData(
+      starlight::AnimationPropertyType::kOpacity, 1000, 0, {}));
+  element->RecordElementPreviousStyle(kPropertyIDOpacity,
+                                      CSSValue(0.2f, CSSValuePattern::NUMBER));
+  transition.ConsumeCSSProperty(kPropertyIDOpacity,
+                                CSSValue(0.8f, CSSValuePattern::NUMBER));
+  ASSERT_TRUE(transition.HasRoutedTransition(kPropertyIDOpacity));
+  const auto& cmd = element->platform_animation_commands_->front();
+  cmd.playback->ClaimEvent(cmd.executor,
+                           gfx::AnimationPlaybackState::EventState::kCanceled);
+  EXPECT_FALSE(transition.HasRoutedTransition(kPropertyIDOpacity));
+}
+
 TEST_F(CSSTransitionManagerTest,
        LegacyStylingSamplesFallbackBeforeReleasingPlatformTransition) {
   manager->enable_new_styling_pipeline_ = false;
@@ -958,10 +1011,8 @@ TEST_F(CSSTransitionManagerTest,
       element->HandleKeyframePropsChange();
     }
     if (has_capture) {
-      const auto start_time =
-          fml::TimePoint::Now() - fml::TimeDelta::FromMilliseconds(200);
       snapshot->PublishOpacity(remove_keyframe ? 0.8f : 0.2f,
-                               {start_time, true});
+                               {fml::TimeDelta::FromMilliseconds(200), true});
     } else {
       snapshot->Publish();
     }
@@ -1402,11 +1453,10 @@ TEST_F(CSSTransitionManagerTest,
   auto snapshot = commands.back().transition_snapshot;
   ASSERT_TRUE(snapshot && snapshot->keep_platform_effect());
 
-  auto frame = fml::TimePoint::Now();
+  auto frame = fml::TimePoint::FromTicks(1000000000);
   PublishTransitionMatrix(
       *snapshot, {0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1},
-      {{0, 0, 450}, 4},
-      {frame - fml::TimeDelta::FromMilliseconds(duration / 2), true});
+      {{0, 0, 450}, 4}, {fml::TimeDelta::FromMilliseconds(duration / 2), true});
   ExpectTransformRotation(transition, frame, 225, 2);
   EXPECT_EQ(commands.back().type, Command::kDetach);
   EXPECT_FALSE(commands.back().transition_snapshot);
@@ -1445,7 +1495,7 @@ TEST_F(CSSTransitionManagerTest,
   gfx::TransformOperations original_start;
   original_start.AppendRotate(gfx::TransformOperation::kRotateZ, 0.f);
   snapshot->PublishTransform(original_start, {{0, 0, 0}, 4},
-                             {fml::TimePoint::Min(), true});
+                             {fml::TimeDelta::Zero(), true});
   ExpectTransformRotation(transition, frame, 90);
 }
 
@@ -1496,7 +1546,7 @@ TEST_F(CSSTransitionManagerTest,
       std::array<float, 16>{1, 0, 0, 0, 0, 0.5f, 0.8660254f, 0, 0, -0.8660254f,
                             0.5f, 0, 0, 0, 0, 1});
   snapshot->PublishTransform(displayed, {{60, 0, 0}, 1},
-                             {fml::TimePoint::Min(), false});
+                             {fml::TimeDelta::Zero(), false});
   auto frame = fml::TimePoint::FromTicks(1000000000);
   auto sample = transition.CollectTransitionUpdatesForNewPipeline(frame);
   ASSERT_TRUE(sample.property_overrides.contains(kPropertyIDTransform));

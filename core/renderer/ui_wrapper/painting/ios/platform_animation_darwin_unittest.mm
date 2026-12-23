@@ -1271,17 +1271,14 @@ id HasElapsedTime(NSTimeInterval elapsedTime) {
   layer.timeOffset = running.beginTime + 0.5;
   [running.delegate animationDidStart:running];
   const auto expected = lynx::fml::TimeDelta::FromMilliseconds(750);
-  const auto earliest_start = lynx::fml::TimePoint::Now() - expected;
   OCMReject([self.events sendAnimationEvent:self.ui
                                   eventName:@"transitioncancel"
                                 eventParams:[OCMArg any]]);
   auto timeline = DetachTransition(self.ui, 3, Snapshot::Capture::kTimeline);
-  const auto latest_start = lynx::fml::TimePoint::Now() - expected;
   XCTAssertTrue(timeline->Read(captured));
   XCTAssertEqualWithAccuracy(captured ? captured->opacity : -1, 0.4, 1e-5);
   XCTAssertTrue(timeline->timeline().started);
-  XCTAssertTrue(timeline->timeline().start_time >= earliest_start);
-  XCTAssertTrue(timeline->timeline().start_time <= latest_start);
+  XCTAssertTrue(timeline->timeline().current_time == expected);
   XCTAssertNil([layer animationForKey:key]);
 }
 @end

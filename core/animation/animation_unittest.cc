@@ -211,6 +211,53 @@ TEST_F(AnimationTest, UpdateAnimationData) {
   EXPECT_TRUE(test_animation->get_animation_data() == test_animation_data);
 }
 
+TEST_F(AnimationTest, ScaledPlaybackKeepsInspectorControlsInFrameTime) {
+  using fml::TimeDelta;
+  using fml::TimePoint;
+  for (bool use_sample_at : {false, true}) {
+    auto a = InitTestAnimation();
+    animation::MockCSSKeyframeManager delegate(element_.get());
+    a->BindDelegate(&delegate);
+    a->keyframe_effect()->BindAnimationDelegate(&delegate);
+    a->SetTransitionFlag();
+    starlight::AnimationData data;
+    data.duration = 2000;
+    a->UpdateAnimationData(data);
+    a->Play(false);
+    a->SetPlatformExecution(false);
+    a->playback()->ResumeTimeline(TimeDelta::Zero(), 0.5);
+    auto sample = [&](int ms) {
+      auto frame =
+          TimePoint::FromEpochDelta(TimeDelta::FromMilliseconds(10000 + ms));
+      if (use_sample_at) {
+        a->SampleAt(frame);
+      } else {
+        a->DoFrame(frame);
+      }
+    };
+    const auto clock = TimePoint::FromEpochDelta(TimeDelta::FromSeconds(3600));
+    a->SeekTo(TimeDelta::Zero(), clock);
+    sample(0);
+    sample(500);
+    a->SetPaused(true, clock);
+    sample(4000);
+    EXPECT_EQ(a->GetCurrentTime(), TimeDelta::FromMilliseconds(250));
+    a->SeekTo(TimeDelta::FromSeconds(1), clock);
+    auto dummy = animation::Animation::GetAnimationDummyStartTime();
+    auto held = a->SampleAt(dummy);
+    ASSERT_EQ(held.styles.count(kPropertyIDOpacity), 1u);
+    EXPECT_NEAR(held.styles.at(kPropertyIDOpacity).AsNumber(), 0.5, 0.001);
+    a->SetPaused(false, clock + TimeDelta::FromSeconds(60));
+    sample(5000);
+    EXPECT_EQ(a->GetCurrentTime(), TimeDelta::FromSeconds(1));
+    sample(6500);
+    EXPECT_EQ(a->GetCurrentTime(), TimeDelta::FromMilliseconds(1750));
+    EXPECT_EQ(a->GetState(), animation::Animation::State::kPlay);
+    sample(7001);
+    EXPECT_EQ(a->GetState(), animation::Animation::State::kStop);
+  }
+}
+
 TEST_F(AnimationTest, PlatformHandoffKeepsTimeFromTickAndSample) {
   for (bool use_sample_at : {false, true}) {
     auto a = InitTestAnimation();

@@ -90,6 +90,29 @@ class AnimationPlaybackState final
     reference_time_ = reference_time;
   }
 
+  // On transition handoff the platform supplies a local position. Only
+  // Core's VSync samples advance it, including at the default rate.
+  void ResumeTimeline(fml::TimeDelta current_time, double playback_rate) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    current_time_ = current_time;
+    playback_rate_ = playback_rate;
+    frame_origin_ = fml::TimePoint::Min();
+    uses_frame_time_ = true;
+  }
+
+  // Core sampler only. Inspector commands never establish the frame origin.
+  bool UsesFrameTime() const { return uses_frame_time_; }
+
+  fml::TimePoint ScaleFrameTime(fml::TimePoint frame_time) {
+    if (playback_rate_ == 1.0) {
+      return frame_time;
+    }
+    if (frame_origin_ == fml::TimePoint::Min()) {
+      frame_origin_ = frame_time;
+    }
+    return frame_origin_ + (frame_time - frame_origin_) * playback_rate_;
+  }
+
   uint64_t ChangeExecutor() {
     std::lock_guard<std::mutex> lock(mutex_);
     return ++executor_;
@@ -138,8 +161,10 @@ class AnimationPlaybackState final
 
  private:
   fml::TimeDelta CurrentTimeLocked(fml::TimePoint reference_time) const {
-    return current_time_ + (paused_ ? fml::TimeDelta::Zero()
-                                    : reference_time - reference_time_);
+    if (paused_ || uses_frame_time_) {
+      return current_time_;
+    }
+    return current_time_ + (reference_time - reference_time_);
   }
 
   mutable std::mutex mutex_;
@@ -152,6 +177,9 @@ class AnimationPlaybackState final
   // System monotonic clock point corresponding to current_time_, not the
   // animation's start time or its local playback position.
   fml::TimePoint reference_time_{fml::TimePoint::Now()};
+  double playback_rate_{1.0};
+  fml::TimePoint frame_origin_{fml::TimePoint::Min()};
+  bool uses_frame_time_{false};
   bool paused_;
   EventState event_state_;
   // Execution ownership token, incremented when switching between New Animator
@@ -283,7 +311,7 @@ struct PlatformAnimationProperty {
   using TriviallyRelocatable = bool;
 };
 
-// An iOS transition detach has one UI-thread writer and a Core reader.
+// A platform transition detach has one UI-thread writer and a Core reader.
 class PlatformTransitionSnapshot final
     : public fml::RefCountedThreadSafe<PlatformTransitionSnapshot> {
  public:
@@ -293,8 +321,10 @@ class PlatformTransitionSnapshot final
     uint8_t axes{0};
   };
   struct Timeline {
-    fml::TimePoint start_time;
+    // Local CSS time at capture, including any elapsed delay.
+    fml::TimeDelta current_time;
     bool started;
+    double playback_rate{1.0};
   };
   struct Value {
     float opacity{0};
@@ -312,8 +342,8 @@ class PlatformTransitionSnapshot final
 
   void Publish() { status_.store(State::kMissing, std::memory_order_release); }
 
-  void PublishOpacity(float value,
-                      Timeline timeline = {fml::TimePoint::Min(), false}) {
+  void PublishOpacity(float value, Timeline timeline = {fml::TimeDelta::Zero(),
+                                                        false, 1.0}) {
     value_.opacity = value;
     timeline_ = timeline;
     status_.store(State::kReady, std::memory_order_release);

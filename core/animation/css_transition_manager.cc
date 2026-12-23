@@ -1031,8 +1031,8 @@ void CSSTransitionManager::ApplyReadyPlatformFallback(
     if (resume_timeline) {
       logical->UpdatePlaybackState();
       const auto& timeline = snapshot->timeline();
-      const auto now = fml::TimePoint::Now();
-      logical->playback()->SetCurrentTime(now - timeline.start_time, now);
+      logical->playback()->ResumeTimeline(timeline.current_time,
+                                          timeline.playback_rate);
       if (timeline.started) {
         logical->playback()->ClaimEvent(
             logical->executor(),
