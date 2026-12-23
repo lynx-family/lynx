@@ -1058,13 +1058,19 @@ public abstract class LynxUI<T extends View> extends LynxBaseUI implements IProc
     return null;
   }
 
-  @Override
-  public void initTransitionAnimator(ReadableMap map) {
+  /** @hide */
+  @RestrictTo(RestrictTo.Scope.LIBRARY)
+  public TransitionAnimationManager prepareTransitionManager() {
     if (mTransitionAnimator == null) {
       mTransitionAnimator = new TransitionAnimationManager(getTransitionUI());
     }
+    return mTransitionAnimator;
+  }
+  /** @endhide */ // cspell:ignore endhide
 
-    if (!mTransitionAnimator.initializeFromConfig(map)) {
+  @Override
+  public void initTransitionAnimator(ReadableMap map) {
+    if (!prepareTransitionManager().initializeFromConfig(map)) {
       mTransitionAnimator = null;
     }
   }

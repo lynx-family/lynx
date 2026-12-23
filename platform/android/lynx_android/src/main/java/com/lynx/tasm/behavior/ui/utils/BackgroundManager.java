@@ -153,7 +153,7 @@ public class BackgroundManager extends LynxBackground {
 
   /** @hide */
   @RestrictTo(RestrictTo.Scope.LIBRARY)
-  public void setRoutedTransform(View target, @Nullable float[] value) {
+  public void setRoutedTransform(@Nullable View target, @Nullable float[] value) {
     LynxUI ui = mUI.get();
     if (value != null && (ui == null || ui.getView() != target)) {
       return;
@@ -161,6 +161,9 @@ public class BackgroundManager extends LynxBackground {
     boolean first = mRoutedTransform == null;
     mRoutedTransform = value;
     if (value == null) {
+      if (target == null || (ui != null && ui.getView() != target)) {
+        return;
+      }
       // resetTransform only restores XY. A routed matrix can also set Z.
       ViewCompat.setTranslationZ(target, 0);
       if (ui == null || ui.getView() == null) {
