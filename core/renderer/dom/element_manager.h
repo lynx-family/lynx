@@ -1656,16 +1656,16 @@ class ElementManager : public LayoutScheduler::LayoutSchedulerImpl {
   const css::StyleSheetScope *FindStyleSheetScope(const Element *host) const {
     if (!host) return &document_style_scope_;
     if (host->element_manager() != this) return nullptr;
-    return host->ShadowStyleScope();
+    return host->GetShadowRootStyleScope();
   }
   css::StyleSheetScope *FindStyleSheetScope(const Element *host) {
     if (!host) return &document_style_scope_;
     if (host->element_manager() != this) return nullptr;
-    return host->ShadowStyleScope();
+    return host->GetShadowRootStyleScope();
   }
   void InvalidateStyleSheetScope(
-      Element *host,
-      const base::LinearFlatSet<base::String> &changed_keyframes);
+      Element *host, const base::LinearFlatSet<base::String> &changed_keyframes,
+      bool host_rules_changed);
 
   // Intrinsic CSSFragment pointers whose font-face maps have already been
   // resolved in this ElementManager. Used by CSSFragmentDecorator to avoid

@@ -263,7 +263,7 @@ TEST(CustomSectionStyleSheetTest, AdoptedFontStateBelongsToTheHandle) {
   // The handles keep the rules alive after both bundles have been released.
   CSSFragmentDecorator first_view(first_scope);
   CSSFragmentDecorator second_view(second_scope);
-  auto* shadow = shadow_scope.Fragment();
+  auto* shadow = shadow_scope.GetCSSFragment();
   ASSERT_NE(shadow, nullptr);
   MockAttributeHolder text("text");
   auto matched =

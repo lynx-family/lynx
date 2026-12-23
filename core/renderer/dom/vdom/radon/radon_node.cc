@@ -668,8 +668,7 @@ void RadonNode::CollectInvalidationSetsAndInvalidate(
   }
 
   for (auto* invalidation_set : invalidation_lists.descendants) {
-    if (invalidation_set->WholeSubtreeInvalid() ||
-        !invalidation_set->IsEmpty()) {
+    if (invalidation_set->MayInvalidateDescendants()) {
       Visit(false, [invalidation_set, this](RadonBase* child) {
         if (child->IsRadonNode()) {
           auto* node = static_cast<RadonNode*>(child);
@@ -911,8 +910,7 @@ bool RadonNode::CollectInvalidationSetsForPseudoAndInvalidate(
     if (invalidation_set->InvalidatesSelf() && element()) {
       should_patch |= RefreshOrCollectStyleForPseudo(pending_nodes);
     }
-    if (invalidation_set->WholeSubtreeInvalid() ||
-        !invalidation_set->IsEmpty()) {
+    if (invalidation_set->MayInvalidateDescendants()) {
       Visit(false, [&should_patch, invalidation_set, this,
                     pending_nodes](RadonBase* child) {
         if (child->IsRadonNode() && child->element() &&

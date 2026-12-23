@@ -961,17 +961,47 @@ void Element::MarkSelectorStyleDirty(bool recursive) {
   }
 }
 
+bool Element::InvalidateStylesForHostMutation(
+    const css::RuleSet::HostMutation& changed) {
+  if (!shadow_root_) return false;
+  css::DescendantInvalidationSet targets;
+  shadow_root_->CollectHostInvalidationTargets(changed, targets);
+  bool invalidated = targets.InvalidatesSelf();
+  if (invalidated) InvalidateMatchedStyle();
+  if (targets.MayInvalidateDescendants()) {
+    ForEachStyleScopeDescendant([&](Element* child) {
+      if (child->data_model() &&
+          targets.InvalidatesElement(*child->data_model())) {
+        child->InvalidateMatchedStyle();
+        invalidated = true;
+      }
+    });
+  }
+  return invalidated;
+}
+
+ClassList Element::ReleaseClasses() {
+  const auto& current_classes = classes();
+  if (!current_classes.empty()) {
+    InvalidateStylesForHostMutation(
+        css::RuleSet::HostMutation(current_classes));
+  }
+  return data_model_->ReleaseClasses();
+}
+
 // TODO(wujintian) : Perhaps we can provide an rvalue version of the API to
 // achieve better performance. However, this would result in the need to
 // maintain two versions of the code: one for lvalues and one for rvalues.
 void Element::SetClass(const base::String& clazz) {
   TRACE_EVENT(LYNX_TRACE_CATEGORY, FIBER_ELEMENT_SET_CLASS);
   data_model_->SetClass(clazz);
+  InvalidateStylesForHostMutation({css::RuleSet::HostMutation::kClass, &clazz});
   MarkSelectorStyleDirty(NeedForceClassChangeTransmit());
 }
 
 void Element::SetClasses(ClassList&& classes) {
   TRACE_EVENT(LYNX_TRACE_CATEGORY, FIBER_ELEMENT_SET_CLASSES);
+  InvalidateStylesForHostMutation({data_model_->classes(), classes});
   data_model_->SetClasses(std::move(classes));
   MarkSelectorStyleDirty(NeedForceClassChangeTransmit());
 
@@ -983,6 +1013,11 @@ void Element::SetClasses(ClassList&& classes) {
 }
 
 void Element::RemoveAllClass() {
+  const auto& current_classes = classes();
+  if (!current_classes.empty()) {
+    InvalidateStylesForHostMutation(
+        css::RuleSet::HostMutation(current_classes));
+  }
   data_model_->RemoveAllClass();
   MarkSelectorStyleDirty(NeedForceClassChangeTransmit());
 }
@@ -1070,6 +1105,11 @@ void Element::SetBuiltinAttribute(ElementBuiltInAttributeEnum key,
 
 void Element::SetIdSelector(const base::String& idSelector) {
   TRACE_EVENT(LYNX_TRACE_CATEGORY, FIBER_ELEMENT_SET_ID_SELECTOR);
+  const auto& old_id = data_model_->idSelector();
+  if (idSelector != old_id) {
+    InvalidateStylesForHostMutation(
+        {css::RuleSet::HostMutation::kId, &idSelector, &old_id});
+  }
   if (element_manager() && element_manager()->GetEnableStandardCSSSelector()) {
     can_bind_initial_style_scope_ = false;
     if (element_manager()->CSSFragmentParsingOnTASMWorkerMTSRender()) {
@@ -1791,7 +1831,7 @@ void Element::ResolveStyle(StyleMap& new_styles,
 }
 
 void Element::HandlePseudoElement() {
-  style_resolver_.HandlePseudoElement(GetRelatedCSSFragment());
+  style_resolver_.ResolvePseudoElements(GetRelatedCSSFragment());
 }
 
 void Element::HandleCSSVariables(StyleMap& styles) {
@@ -3722,12 +3762,7 @@ void Element::SetStyleScopeHost(Element* host) {
   InvalidateStyleSheet(nullptr);
 }
 
-void Element::InvalidateStyleSheet(
-    const base::LinearFlatSet<base::String>* changed_keyframes) {
-  // Inspector-only nodes have no style data to invalidate.
-  if (!data_model()) return;
-  invalidation_lists_.descendants.clear_and_shrink();
-  ResetStyleSheet();
+void Element::InvalidateMatchedStyle() {
   ClearExtremeParsedStyles();
   // Preserve the old legacy declarations until resolve can report removals to
   // inheriting descendants, including descendants inside another shadow tree.
@@ -3739,6 +3774,15 @@ void Element::InvalidateStyleSheet(
   }
   MarkCustomPropertiesDirty();
   MarkStyleDirty(false);
+}
+
+void Element::InvalidateStyleSheet(
+    const base::LinearFlatSet<base::String>* changed_keyframes) {
+  // Inspector-only nodes have no style data to invalidate.
+  if (!data_model()) return;
+  invalidation_lists_.descendants.clear_and_shrink();
+  ResetStyleSheet();
+  InvalidateMatchedStyle();
   // C++ consumes keyframes before routing playback to a backend. Keep
   // stylesheet invalidation on this builder path as backends evolve;
   // legacy platform animators resolve and cache keyframes independently.
