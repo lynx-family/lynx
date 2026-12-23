@@ -4,6 +4,7 @@
 
 #import <Lynx/LynxBaseTextShadowNode.h>
 #import <Lynx/LynxBaselineShiftLayoutManager.h>
+#import <Lynx/LynxEnv+Internal.h>
 #import <Lynx/LynxEnv.h>
 #import <Lynx/LynxLog.h>
 #import <Lynx/LynxTextLayoutManager.h>
@@ -229,9 +230,7 @@ static BOOL layoutManagerIsTruncated(NSLayoutManager *layoutManager) {
   if (_layoutSpec.whiteSpace == LynxWhiteSpaceNowrap &&
       _layoutSpec.widthMode == LynxMeasureModeDefinite &&
       physicalAlignment != NSTextAlignmentLeft && _calculatedSize.width < _layoutSpec.width) {
-    _textContainer.size = CGSizeMake(_layoutSpec.width, _calculatedSize.height);
-    [_layoutManager ensureLayoutForTextContainer:_textContainer];
-    _calculatedSize = [_layoutManager usedRectForTextContainer:_textContainer].size;
+    [self relayoutTextWithContainerSize:CGSizeMake(_layoutSpec.width, _calculatedSize.height)];
   }
 
   // TODO(yxping): When handling non-natural text positions, the TextContainer needs to be
@@ -244,9 +243,7 @@ static BOOL layoutManagerIsTruncated(NSLayoutManager *layoutManager) {
       ((_layoutSpec.widthMode == LynxMeasureModeAtMost &&
         _calculatedSize.width < _layoutSpec.width) ||
        (_layoutSpec.widthMode == LynxMeasureModeIndefinite))) {
-    _textContainer.size = CGSizeMake(_calculatedSize.width, _calculatedSize.height);
-    [_layoutManager ensureLayoutForTextContainer:_textContainer];
-    _calculatedSize = [_layoutManager usedRectForTextContainer:_textContainer].size;
+    [self relayoutTextWithContainerSize:CGSizeMake(_calculatedSize.width, _calculatedSize.height)];
   } else if (_layoutSpec.widthMode == LynxMeasureModeAtMost ||
              _layoutSpec.widthMode == LynxMeasureModeIndefinite) {
     CGPoint p = [_layoutManager usedRectForTextContainer:_textContainer].origin;
@@ -306,6 +303,31 @@ static BOOL layoutManagerIsTruncated(NSLayoutManager *layoutManager) {
   _textBoundingRect.size.width = MAX(_maxFontSize, _calculatedSize.width);
 
   LYNX_TRACE_END_SECTION(LYNX_TRACE_CATEGORY_WRAPPER)
+}
+
+- (void)relayoutTextWithContainerSize:(CGSize)size {
+  // Work around an iOS 27.3 TextKit bug that can throw NSRangeException when resizing a
+  // tail-truncating container with expanded glyphs and combining marks. Remove this workaround
+  // once Apple fixes the bug and we no longer support affected OS versions.
+  BOOL detach = NO;
+  if (@available(iOS 27.3, *)) {
+    detach =
+        [LynxEnv.sharedInstance enableTextContainerResizeFix] &&
+        _textContainer.lineBreakMode == NSLineBreakByTruncatingTail &&
+        !CGSizeEqualToSize(_textContainer.size, size) &&
+        _layoutManager.numberOfGlyphs > _textStorage.length &&
+        [_textStorage.string rangeOfCharacterFromSet:NSCharacterSet.nonBaseCharacterSet].location !=
+            NSNotFound;
+  }
+  if (detach) {
+    [_textStorage removeLayoutManager:_layoutManager];
+  }
+  _textContainer.size = size;
+  if (detach) {
+    [_textStorage addLayoutManager:_layoutManager];
+  }
+  [_layoutManager ensureLayoutForTextContainer:_textContainer];
+  _calculatedSize = [_layoutManager usedRectForTextContainer:_textContainer].size;
 }
 
 - (void)handleAutoSize {
