@@ -51,9 +51,8 @@ class LynxGlobalDevToolMediator : public LynxDevToolMediatorBase {
   DECLARE_DEVTOOL_CDP_METHOD(IOClose);
 
   // Memory domain -> devtools executor
-  DECLARE_DEVTOOL_CDP_METHOD(MemoryStartTracing);
-  DECLARE_DEVTOOL_CDP_METHOD(MemoryStopTracing);
   DECLARE_DEVTOOL_CDP_METHOD(MemoryGetAllMemoryUsage);
+  DECLARE_DEVTOOL_CDP_METHOD(HeapSnapshot);
 
   DECLARE_DEVTOOL_CDP_METHOD(TracingStart);
   DECLARE_DEVTOOL_CDP_METHOD(TracingEnd);

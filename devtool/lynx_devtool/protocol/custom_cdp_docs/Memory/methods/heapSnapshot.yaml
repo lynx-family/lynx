@@ -1,0 +1,98 @@
+summary: Lists BTS heap targets, captures an exited page slot, or opens the latest capture for reading.
+parameters:
+  - {
+      name: process,
+      type: string,
+      optional: true,
+      description: Opaque process identity returned by the inventory. Required for capture and read.,
+    }
+  - {
+      name: captureId,
+      type: string,
+      optional: true,
+      description: Client-generated request key (1 to 64 bytes). Required for capture and read.,
+    }
+  - {
+      name: instanceId,
+      type: integer,
+      optional: true,
+      description: Exited page to capture. Omit when polling or reopening an existing capture.,
+    }
+returns:
+  - {
+      name: process,
+      type: string,
+      optional: true,
+      description: Process identity (inventory only).,
+    }
+  - name: pages
+    type: array
+    optional: true
+    description: Unfiltered inventory. Entries include instanceId, groupId, engine, url, pageId, slot, slotTracked and exitedAtMs (-1 for active). Optional vm is an inventory-local equality token.
+  - {
+      name: pending,
+      type: boolean,
+      optional: true,
+      description: True while the requested snapshot is being generated or written.,
+    }
+  - {
+      name: stream,
+      type: string,
+      optional: true,
+      description: IO.read handle for the completed file starting at byte zero.,
+    }
+  - {
+      name: size,
+      type: integer,
+      optional: true,
+      description: Expected length of the completed file in bytes.,
+    }
+  - {
+      name: requestedAtMs,
+      type: integer,
+      optional: true,
+      description: Device monotonic time at the start of capture.,
+    }
+  - {
+      name: description,
+      type: string,
+      optional: true,
+      description: VM debug description for interpreting the engine mode.,
+    }
+events: []
+notes:
+  - Use global session -1. With no parameters the inventory includes live pages and still-tracked exits. Resources are optional platform-defined fields. postExitBindings applies only to exited pages. lastFullGcBytes is -1 when there is no qualifying post-exit full GC; ignore lastFullGcAtMs in that case. A measured zero is valid.
+  - A fresh captureId with instanceId starts one GC and returns an empty acknowledgement. It may clear debugger console messages. Reusing the current key and instance leaves the capture and any open reader unchanged. A different capture is busy until writing completes.
+  - Without instanceId the request only polls or reopens its matching file; it cannot initiate a GC. Reopening invalidates the previous handle. Use IO.close to close it. The fixed file remains until the next capture replaces it.
+  - Invalid requests return InvalidParams. Capture or file failures return ServerError; when the engine provides a capture failure reason it is forwarded.
+examples:
+  - title: Discover targets
+    request: { id: 1, method: Memory.heapSnapshot }
+    response: { id: 1, result: { process: 'run-1', pages: [] } }
+  - title: Start a capture
+    request:
+      {
+        id: 2,
+        method: Memory.heapSnapshot,
+        params: { process: 'run-1', captureId: 'key-1', instanceId: 4 },
+      }
+    response: { id: 2, result: {} }
+  - title: Open the same capture without another GC
+    request:
+      {
+        id: 3,
+        method: Memory.heapSnapshot,
+        params: { process: 'run-1', captureId: 'key-1' },
+      }
+    response:
+      {
+        id: 3,
+        result:
+          {
+            pending: false,
+            stream: '1',
+            size: 1024,
+            requestedAtMs: 100,
+            description: 'quickjs(gc)',
+          },
+      }

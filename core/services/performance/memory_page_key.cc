@@ -40,11 +40,7 @@ void SetMemoryVMName(report::MoveOnlyEvent& event, const std::string& name,
   }
 }
 
-#if ENABLE_TRACE_PERFETTO
-bool AddMemoryPageResourceTraceArgs(int32_t, perfetto::TrackEvent&) {
-  return true;
-}
-#endif
+MemoryPageResources GetMemoryPageResources(int32_t) { return {}; }
 
 }  // namespace performance
 }  // namespace tasm

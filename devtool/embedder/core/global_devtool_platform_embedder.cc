@@ -24,14 +24,6 @@ namespace devtool {
 class GlobalDevtoolPlatformCommon
     : public lynx::devtool::GlobalDevToolPlatformFacade {
  public:
-  void StartMemoryTracing() override {
-    GlobalDevtoolPlatformEmbedder::StartMemoryTracing();
-  }
-
-  void StopMemoryTracing() override {
-    GlobalDevtoolPlatformEmbedder::StopMemoryTracing();
-  }
-
   void GetAllMemoryUsage(
       int64_t timeout_ms,
       GlobalDevToolPlatformFacade::MemoryUsageCallback callback) override {
@@ -69,10 +61,6 @@ class GlobalDevtoolPlatformCommon
     return lynx::tasm::Config::GetCurrentLynxVersion();
   }
 };
-
-void GlobalDevtoolPlatformEmbedder::StartMemoryTracing() {}
-
-void GlobalDevtoolPlatformEmbedder::StopMemoryTracing() {}
 
 GlobalDevToolPlatformFacade& GlobalDevToolPlatformFacade::GetInstance() {
   static GlobalDevtoolPlatformCommon instance;

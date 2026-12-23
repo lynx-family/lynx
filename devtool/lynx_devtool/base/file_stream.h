@@ -18,6 +18,7 @@ class FileStream {
   static int Open(const std::string& file,
                   std::ios::openmode mode = std::ios::in | std::ios::binary);
   static void Close(int handle);
+  static int64_t Size(int handle);
   static int Read(int handle, char* buf, size_t size);
   static int Read(int handle, std::ostream& oss, size_t size);
 

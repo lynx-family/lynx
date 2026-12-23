@@ -15,8 +15,6 @@ typedef void (^GlobalDevToolLynxSettingCallback)(NSString* resultJson,
 
 @interface GlobalDevToolPlatformDarwinDelegate : NSObject
 
-+ (void)startMemoryTracing;
-+ (void)stopMemoryTracing;
 + (void)queryAllMemoryUsageWithTimeoutMs:(int64_t)timeoutMs
                                 callback:(GlobalDevToolMemoryUsageCallback)callback;
 + (void)handleLynxSettingMethod:(NSString*)method

@@ -4,11 +4,17 @@
 
 #include "devtool/lynx_devtool/agent/lynx_global_devtool_mediator.h"
 
+#include <algorithm>
+#include <atomic>
 #include <utility>
+#include <vector>
 
+#include "base/include/application_directory.h"
+#include "base/include/file_utils.h"
 #include "base/trace/native/trace_event.h"
 #include "core/runtime/js/runtime_constant.h"
 #include "core/runtime/profile/runtime_profiler_manager.h"
+#include "core/services/performance/memory_monitor/global_memory_monitor.h"
 #include "core/services/recorder/recorder_controller.h"
 #include "core/services/recorder/recorder_types.h"
 #include "core/services/replay/replay_controller.h"
@@ -26,6 +32,29 @@ namespace {
 
 constexpr char kMemoryUsageTimeoutMs[] = "timeoutMs";
 constexpr int64_t kMaxMemoryUsageTimeoutMs = 5 * 60 * 1000;
+
+using HeapMonitor = tasm::performance::GlobalMemoryMonitor;
+
+constexpr char kHeapPending[] = "pending";
+
+// The DevTool runner owns the file and reader. Completion publishes the
+// description written on the VM thread and a static error (null on success).
+struct HeapSpool {
+  const Json::Value process =
+      std::to_string(fml::TimePoint::Now().ToEpochDelta().ToNanoseconds());
+  Json::Value key;
+  std::string path;
+  std::atomic<const char*> status{nullptr};
+  std::string description;
+  int32_t instance = -1;
+  int64_t requested_at_ms = 0;
+  int handle = -1;
+};
+
+HeapSpool& Spool() {
+  static base::NoDestructor<HeapSpool> spool;
+  return *spool;
+}
 
 bool ParseRecordingArtifactFormat(
     const Json::Value& message,
@@ -355,22 +384,6 @@ void LynxGlobalDevToolMediator::RunOnDefaultTaskRunnerOrSendError(
   RunOnTaskRunner(default_task_runner_, std::move(task));
 }
 
-void LynxGlobalDevToolMediator::MemoryStartTracing(
-    const std::shared_ptr<CDPResponder>& responder, const Json::Value&) {
-  RunOnDefaultTaskRunnerOrSendError(responder, [responder]() {
-    GlobalDevToolPlatformFacade::GetInstance().StartMemoryTracing();
-    responder->SendSuccess();
-  });
-}
-
-void LynxGlobalDevToolMediator::MemoryStopTracing(
-    const std::shared_ptr<CDPResponder>& responder, const Json::Value&) {
-  RunOnDefaultTaskRunnerOrSendError(responder, [responder]() {
-    GlobalDevToolPlatformFacade::GetInstance().StopMemoryTracing();
-    responder->SendSuccess();
-  });
-}
-
 void LynxGlobalDevToolMediator::MemoryGetAllMemoryUsage(
     const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
   RunOnDefaultTaskRunnerOrSendError(responder, [this, responder, params]() {
@@ -415,6 +428,120 @@ void LynxGlobalDevToolMediator::MemoryGetAllMemoryUsage(
             send_response();
           }
         });
+  });
+}
+
+void LynxGlobalDevToolMediator::HeapSnapshot(
+    const std::shared_ptr<CDPResponder>& responder, const Json::Value& params) {
+  RunOnDefaultTaskRunnerOrSendError(responder, [this, responder, params] {
+    if (params.isNull() || (params.isObject() && params.empty())) {
+      // The monitor visits all pages on its reporter thread in one task.
+      HeapMonitor::GetInstance().GetHeapSnapshotTargets(
+          [runner = default_task_runner_, responder,
+           pages = Json::Value(Json::arrayValue),
+           ids = std::vector<const void*>{}](
+              const HeapMonitor::HeapTarget* target) mutable {
+            // Inventory-local VM identities: never expose addresses or assume
+            // that two VMs with the same group name are the same generation.
+            if (target) {
+              const auto& t = *target;
+              auto& p = pages[pages.size()];
+              p["instanceId"] = t.id;
+              if (t.vm) {
+                auto it = std::find(ids.begin(), ids.end(), t.vm);
+                p["vm"] = static_cast<int>(it - ids.begin());
+                if (it == ids.end()) ids.push_back(t.vm);
+              }
+              p["groupId"] = t.group;
+              p["engine"] = t.engine;
+              p["url"] = t.url;
+              p["pageId"] = t.page_key;
+              p["slot"] = t.slot;
+              p["slotTracked"] = t.can_capture_residual;
+              p["exitedAtMs"] = Json::Int64(t.exited_at_ms);
+              p["postExitBindings"] = t.bindings_after_exit;
+              p["lastFullGcAtMs"] = Json::Int64(t.full_gc_at_ms);
+              p["lastFullGcBytes"] = Json::Int64(t.full_gc_bytes);
+              for (const auto& kv : t.resources)
+                p["resources"][kv.first] = kv.second;
+              return;
+            }
+            runner->PostTask([responder, pages = std::move(pages)]() mutable {
+              Json::Value result(Json::objectValue);
+              result["process"] = Spool().process;
+              result["pages"] = std::move(pages);
+              responder->SendSuccess(std::move(result));
+            });
+          });
+      return;
+    }
+    auto code = CDPErrorCode::InvalidParams;
+    const char* error = "";
+    do {
+      auto& s = Spool();
+      if (!params.isObject() || params["process"] != s.process) break;
+      const auto& key = params["captureId"];
+      const bool current = s.instance >= 0 && key == s.key;
+      if (params.isMember("instanceId")) {
+        int id;
+        if (!ReadIntParam(params["instanceId"], id) || id < 0) break;
+        if (current) {
+          if (s.instance != id) break;
+        } else {
+          // Only a new capture can install a key. Polls just match it.
+          const char *begin, *end;
+          if (!key.getString(&begin, &end) || begin == end || end - begin > 64)
+            break;
+          code = CDPErrorCode::ServerError;
+          if (s.status.load(std::memory_order_acquire) == kHeapPending) break;
+          auto dir = base::GetApplicationDataSubDirectory("devtool-heap");
+          if (dir.empty()) break;
+          FileStream::Close(s.handle);
+          s.handle = -1;
+          s.path = std::move(dir) + "/latest.heapsnapshot";
+          base::RemoveFile(s.path);
+          s.key = key;
+          s.instance = id;
+          s.requested_at_ms =
+              fml::TimePoint::Now().ToEpochDelta().ToMilliseconds();
+          s.status.store(kHeapPending, std::memory_order_relaxed);
+          HeapMonitor::GetInstance().TakeBtsResidualHeapSnapshot(
+              s.path,
+              [&s](const char* error) {
+                s.status.store(error, std::memory_order_release);
+              },
+              id, &s.description);
+        }
+        responder->SendSuccess();  // A repeated start leaves the reader alone.
+        return;
+      }
+
+      if (!current) break;  // A read cannot start another GC.
+      code = CDPErrorCode::ServerError;
+      const char* status = s.status.load(std::memory_order_acquire);
+      int64_t size = 0;
+      if (!status) {
+        FileStream::Close(s.handle);
+        s.handle = FileStream::Open(s.path);
+        size = FileStream::Size(s.handle);
+        if (size <= 0) break;
+      } else if (status != kHeapPending) {
+        // Preserve engine failures used by the CLI for whole-VM fallback.
+        error = status;
+        break;
+      }
+      Json::Value result(Json::objectValue);
+      result["pending"] = size == 0;
+      if (size > 0) {
+        result["stream"] = std::to_string(s.handle);
+        result["size"] = Json::Int64(size);
+        result["requestedAtMs"] = Json::Int64(s.requested_at_ms);
+        result["description"] = s.description;
+      }
+      responder->SendSuccess(std::move(result));
+      return;
+    } while (false);
+    responder->SendError(code, error);
   });
 }
 

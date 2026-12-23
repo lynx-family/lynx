@@ -67,6 +67,7 @@ TEST_F(FileStreamTest, ReadsUnicodeBinaryFileInChunks) {
   char buffer[4] = {};
   ASSERT_EQ(FileStream::Read(handle, buffer, sizeof(buffer)), 4);
   EXPECT_EQ(std::string(buffer, sizeof(buffer)), payload_.substr(0, 4));
+  EXPECT_EQ(FileStream::Size(handle), static_cast<int64_t>(payload_.size()));
   std::ostringstream output;
   EXPECT_EQ(FileStream::Read(handle, output, 4), 4);
   EXPECT_EQ(FileStream::Read(handle, output, 4), 2);

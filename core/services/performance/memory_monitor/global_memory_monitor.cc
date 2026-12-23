@@ -26,6 +26,7 @@
 #include "base/include/vector.h"
 #include "base/trace/native/trace_defines.h"
 #include "base/trace/native/trace_event.h"
+#include "core/renderer/utils/devtool_lifecycle.h"
 #include "core/runtime/js/js_realm_manager.h"
 #include "core/services/event_report/event_tracker_platform_impl.h"
 #include "core/services/performance/memory_monitor/memory_monitor.h"
@@ -402,18 +403,20 @@ void GlobalMemoryMonitor::OnInstanceDestroyed(int32_t id, int64_t at_ms) {
     if (vm && !state.bts_disabled && !fml::IsValidInstanceSlot(state.slot)) {
       vm->has_untracked_exited_pages = true;
     }
-    if (vm && fml::IsValidInstanceSlot(state.slot)) {
-      if (vm->residual_slots.size() <= static_cast<size_t>(state.slot)) {
-        vm->residual_slots.resize(state.slot + 1);
-      }
-      vm->residual_slots[state.slot].exited_at_ms = at_ms;
-    }
     // A valid slot implies tracking, but standalone VMs are not in this table.
     // Residual events read shared VM slots, never the exited page's usage.
     // MemoryMonitor owns its planned-sample summary, so cleanup need not wait
     // for its destructor or for a telemetry flush.
     if (!vm || !fml::IsValidInstanceSlot(state.slot)) {
       instance_state_.erase(it);
+      return;
+    }
+    if (vm->residual_slots.size() <= static_cast<size_t>(state.slot)) {
+      vm->residual_slots.resize(state.slot + 1);
+    }
+    vm->residual_slots[state.slot].exited_at_ms = at_ms;
+    if (DevToolLifecycle::GetInstance().IsEnabled()) {
+      state.resources = GetMemoryPageResources(id);
     }
   });
 }
@@ -588,16 +591,51 @@ void GlobalMemoryMonitor::RequestBtsResidualPagesForTrace(
 }
 #endif
 
+void GlobalMemoryMonitor::GetHeapSnapshotTargets(
+    base::MoveOnlyClosure<void, const HeapTarget*> visit) {
+  ReportRunner()->PostTask([this, visit = std::move(visit)] {
+    for (auto& [id, page] : instance_state_) {
+      if (page.bts_disabled) continue;
+      if (!page.destroyed) page.resources = GetMemoryPageResources(id);
+      const auto* vm = FindVM(page.bts_vm);
+      const bool tracked = vm && !vm->vm.expired() &&
+                           vm->type == runtime::js::JSRuntimeType::quickjs &&
+                           vm->slot_tracking_enabled &&
+                           fml::IsValidInstanceSlot(page.slot);
+      const HeapTarget target{
+          id,
+          page.slot,
+          page.destroyed ? page.exited_at_ms : -1,
+          page.bts_vm,
+          page.group_id,
+          page.url(),
+          page.page_key,
+          page.resources,
+          page.bts_known ? RuntimeName(page.bts_runtime_type) : "unknown",
+          vm && page.destroyed
+              ? vm->total_page_count - page.bts_vm_page_count_at_exit
+              : 0,
+          vm ? vm->full_gc_at_ms : 0,
+          tracked && page.destroyed && vm->full_gc_at_ms > page.exited_at_ms
+              ? static_cast<int64_t>(vm->full_gc_slots[page.slot])
+              : -1,
+          tracked};
+      visit(&target);
+    }
+    visit(nullptr);
+  });
+}
+
 void GlobalMemoryMonitor::TakeBtsResidualHeapSnapshot(
     std::string output_path, runtime::HeapSnapshotCallback callback,
-    int32_t instance_id) {
+    int32_t instance_id, std::string* description) {
   auto request = std::make_unique<runtime::HeapSnapshotRequest>(
       std::move(output_path), std::move(callback));
   if (!MemoryMonitor::Enable()) {
     request->Fail("Monitor disabled");
     return;
   }
-  ReportRunner()->PostTask([this, instance_id,
+  ReportRunner()->PostTask([this, instance_id, description,
                             request = std::move(request)]() mutable {
     do {
       auto* page = GetInstanceState(instance_id);
@@ -607,6 +645,7 @@ void GlobalMemoryMonitor::TakeBtsResidualHeapSnapshot(
       auto* state = FindVM(page->bts_vm);
       if (!state || !state->js_thread_runner) break;
       state->js_thread_runner->PostTask([weak = state->vm, slot = page->slot,
+                                         description,
                                          request = std::move(request)]() {
         auto vm = weak.lock();
         if (!vm) {
@@ -615,6 +654,7 @@ void GlobalMemoryMonitor::TakeBtsResidualHeapSnapshot(
         }
         const char* error = nullptr;
         auto snapshot = vm->TakeHeapSnapshot(slot, error);
+        if (snapshot && description) *description = vm->GetDebugDescription();
         request->Finish(std::move(snapshot), error);
       });
       return;
@@ -768,8 +808,12 @@ void GlobalMemoryMonitor::TracePageMetadata(int32_t id, InstanceState& state,
             page_id.empty() || page_id == "unknown" ? state.page_key : page_id);
         event->add_debug_annotations("url", state.url());
         event->add_debug_annotations("phase", phase);
-        state.page_metadata_trace_complete =
-            AddMemoryPageResourceTraceArgs(id, *event);
+        bool complete = true;
+        for (const auto& [key, value] : GetMemoryPageResources(id)) {
+          event->add_debug_annotations(key, value);
+          complete &= !value.empty();
+        }
+        state.page_metadata_trace_complete = complete;
       });
 }
 #endif
