@@ -5,7 +5,7 @@
 export { TemplateData, MetaData, LynxUpdateMeta, LynxUpdateMode } from './tasm/MetaData';
 
 export { LynxNodeController, LynxView, LynxViewBuilder, ThreadStrategyForRendering, EmbeddedMode, MeasureMode, ColorScheme } from './tasm/LynxView'
-export { LynxViewGroup } from './tasm/LynxViewGroup'
+export { LynxViewGroup, LogicExecutor, DefaultLogicExecutor } from './tasm/LynxViewGroup'
 
 export { LynxContext } from './tasm/LynxContext'
 export {
