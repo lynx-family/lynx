@@ -34,6 +34,7 @@ import { LynxFetchModule } from '../jsbridge/network/LynxFetchModule';
 import { LynxResourceModule } from '../jsbridge/LynxResourceModule';
 import { LynxAccessibilityModule } from '../jsbridge/LynxAccessibilityModule';
 import { LynxBackgroundRuntimeOptions } from '../jsbridge/LynxBackgroundRuntimeOptions';
+import { requestsCanvasGroup, resolveCanvasGroupID } from '../jsbridge/CanvasGroup';
 import { LynxInfoReporterHelper, LynxTemplateType } from './eventreport/LynxInfoReporterHelper';
 import { TemplateBundle } from './TemplateBundle';
 import { LynxLoadOption } from './LynxLoadOption';
@@ -237,6 +238,7 @@ export struct LynxView {
   private perfController?: PerformanceController;
   private uiRenderer?: LynxUIRenderer;
   private templateRenderer?: LynxTemplateRenderer;
+  private canvasGroupRequested: boolean = false;
   private context: LynxContext = new LynxContext();
   private moduleManager: LynxModuleManager = new LynxModuleManager(this.context);
   private sendableModuleManager: SendableLynxModuleManager = new SendableLynxModuleManager();
@@ -507,7 +509,7 @@ export struct LynxView {
     if (!this.templateRenderer) {
       return;
     }
-    this.templateRenderer.reset(uiDelegate, this.perfController, this.context);
+    this.templateRenderer.reset(uiDelegate, this.perfController, this.context, this.canvasGroupRequested);
     if (this.platformConfig) {
       this.templateRenderer.setPlatformConfig(this.platformConfig);
     }
@@ -552,6 +554,7 @@ export struct LynxView {
   aboutToAppear() {
     TraceEvent.beginSection(TraceCategory.Lynx, TraceEventDef.LYNX_VIEW_CREATE);
     this.hasAppeared = true;
+    this.canvasGroupRequested = requestsCanvasGroup(this.uri);
     this.currentWindow = undefined;
     LynxServiceCenter.getService<ILynxTrailService>(LynxServiceType.Trail)?.parseLynxView(this);
     this.nodeController =
@@ -818,6 +821,13 @@ export struct LynxView {
     }
     if (params.onReuse !== undefined && this.onReuse != params.onReuse) {
       this.onReuse = params.onReuse;
+    }
+    // Keep the public URI used by the trail service unchanged.
+    this.canvasGroupRequested = requestsCanvasGroup(params.uri);
+    if (couldReuse && this.templateRenderer) {
+      const nextCanvasGroupID = resolveCanvasGroupID(this.backgroundRuntimeOptions.lynxGroup,
+        this.canvasGroupRequested, !!this.backgroundRuntime);
+      couldReuse = this.templateRenderer.canvasGroupID === nextCanvasGroupID;
     }
     if (params.metaData !== undefined && this.metaData != params.metaData) {
       this.metaData = params.metaData;
