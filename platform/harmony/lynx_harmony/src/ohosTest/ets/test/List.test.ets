@@ -2,12 +2,14 @@
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
+import CanvasGroupTest from './CanvasGroupTest.test';
 import LynxLogContextTest from './LynxLogContextTest.test';
 import LynxErrorTest from './LynxErrorTest.test';
 import DevToolSettingsTest from './DevToolSettingsTest.test';
 import LynxResourceModuleTest from './LynxResourceModuleTest.test';
 
 export default function testsuite() {
+  CanvasGroupTest();
   LynxLogContextTest();
   LynxErrorTest();
   DevToolSettingsTest();
