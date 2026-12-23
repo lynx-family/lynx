@@ -27,6 +27,7 @@ import android.animation.PropertyValuesHolder;
 import android.animation.ValueAnimator;
 import android.os.Build;
 import android.view.View;
+import android.view.animation.Interpolator;
 import androidx.annotation.Nullable;
 import com.lynx.react.bridge.ReadableMap;
 import com.lynx.react.bridge.ReadableMapKeySetIterator;
@@ -109,6 +110,71 @@ public class LynxKeyframeAnimator {
 
     PropertyValuesHolder[] mViewHolders;
     PropertyValuesHolder[] mBGHolders;
+  }
+
+  private static final String[] TRANSFORM_PROPERTIES = {sTranslationXStr, sTranslationYStr,
+      sRotationXStr, sRotationYStr, sRotationZStr, sScaleXStr, sScaleYStr, "percentX", "percentY",
+      sTranslationZStr};
+
+  final class Routed {
+    private PropertyValuesHolder[] holders;
+    private float[] alphaValues, transformValues;
+    private int animatedComponents;
+
+    boolean prepare(float[] alpha, float[] transform) {
+      try {
+        ArrayList<PropertyValuesHolder> values = new ArrayList<>();
+        float[] opacity = alpha == null ? null : new float[1];
+        float[] components = transform == null ? null : new float[TransformProps.TRANSFORM_SIZE];
+        if (alpha != null) {
+          addTrack(values, alpha, opacity, false);
+        }
+        animatedComponents = transform == null ? 0 : addTrack(values, transform, components, true);
+        holders = values.isEmpty() ? null : values.toArray(new PropertyValuesHolder[values.size()]);
+        alphaValues = opacity;
+        transformValues = components;
+        return true;
+      } catch (IllegalArgumentException invalid) {
+        return false;
+      }
+    }
+
+    // Core sends sorted frames with both endpoints. Reuse calHolder directly.
+    private int addTrack(ArrayList<PropertyValuesHolder> values, float[] frames, float[] initial,
+        boolean transform) {
+      List<ArrayList<Keyframe>> tracks = new ArrayList<>(Collections.nCopies(initial.length, null));
+      float[] sample = new float[initial.length];
+      int mask = 0, previous = 0;
+      int pos = TransformProps.readAnimationFrame(frames, 0, initial);
+      do {
+        int next = TransformProps.readAnimationFrame(frames, pos, sample);
+        Interpolator easing = InterpolatorFactory.forTrack(frames, previous + 1);
+        for (int j = 0; j < sample.length; ++j) {
+          ArrayList<Keyframe> keys = tracks.get(j);
+          if (keys == null) {
+            if (transform && sample[j] == initial[j]) {
+              continue;
+            }
+            keys = new ArrayList<>();
+            tracks.set(j, keys);
+            mask |= 1 << j;
+            keys.add(Keyframe.ofFloat(0, initial[j]));
+            if (frames[previous] > 0) {
+              keys.add(Keyframe.ofFloat(frames[previous], initial[j]));
+            }
+          }
+          Keyframe key = Keyframe.ofFloat(frames[pos], sample[j]);
+          key.setInterpolator(easing);
+          keys.add(key);
+          if (next == frames.length) {
+            values.add(calHolder(keys, transform ? TRANSFORM_PROPERTIES[j] : sAlphaStr));
+          }
+        }
+        previous = pos;
+        pos = next;
+      } while (pos < frames.length);
+      return mask;
+    }
   }
 
   private static class PauseTimeHelper {
