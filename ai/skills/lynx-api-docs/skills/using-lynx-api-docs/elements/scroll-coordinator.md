@@ -94,5 +94,6 @@ Harmony supports the core props and the public child tags. Set `header-over-slot
 
 - Use `<scroll-view>` for a plain scroll area; use `<scroll-coordinator>` when the header and slot need coordinated movement.
 - Keep `scroll-coordinator-*` children in their expected roles so platform child dispatch remains predictable.
+- In Clay, when layout reduces the available fold range, the coordinator clamps an out-of-range offset without moving the slot's own scroller.
 - Treat Android tuning props as Android-only unless another platform is explicitly listed.
 - `getScrollInfo` is not a Harmony method in the current native implementation.

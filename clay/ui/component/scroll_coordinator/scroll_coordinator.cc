@@ -113,16 +113,17 @@ void ScrollCoordinator::OnLayout(LayoutContext* context) {
   FML_DCHECK(scroll_view_);
   if (scroll_view_) {
     scroll_view_->SetToolbarHeight(toolbar_ ? toolbar_->Height() : 0.f);
-  }
-  BaseView::OnLayout(context);
-  if (scroll_view_) {
     scroll_view_->SetBound(0, 0, Width(), Height());
   }
   if (toolbar_) {
     toolbar_->SetY(0);
   }
-  if (scroll_view_) {
-    scroll_view_->SetY(0);
+  BaseView::OnLayout(context);
+}
+
+void ScrollCoordinator::OnChildSizeChanged(BaseView* child) {
+  if (child == toolbar_) {
+    scroll_view_->SetToolbarHeight(toolbar_->Height());
   }
 }
 
