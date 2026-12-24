@@ -540,11 +540,33 @@ public class LynxUIRenderer implements ILynxUIRenderer {
     return false;
   }
 
+  @Override
   public List<MeaningfulPaintingArea> getMeaningfulPaintingAreas() {
-    if (!(mPaintingContext instanceof NativePaintingContext)) {
-      return ILynxUIRenderer.super.getMeaningfulPaintingAreas();
+    IPaintingContext paintingContext = mPaintingContext;
+    if (paintingContext instanceof NativePaintingContext) {
+      return ((NativePaintingContext) paintingContext).getMeaningfulPaintingAreas();
     }
-    return ((NativePaintingContext) mPaintingContext).getMeaningfulPaintingAreas();
+    if (isFragmentLayerRenderOn()) {
+      return new ArrayList<>();
+    }
+    return ILynxUIRenderer.super.getMeaningfulPaintingAreas();
+  }
+
+  private boolean isFragmentLayerRenderOn() {
+    LynxContext lynxContext = mLynxContext != null ? mLynxContext.get() : null;
+    if (lynxContext != null && lynxContext.isFragmentLayerRenderOn()) {
+      return true;
+    }
+    if (mLynxUIOwner == null) {
+      return false;
+    }
+    LynxContext ownerContext = mLynxUIOwner.getContext();
+    if (ownerContext != null && ownerContext.isFragmentLayerRenderOn()) {
+      return true;
+    }
+    UIBody body = mLynxUIOwner.getRootUI();
+    LynxContext rootContext = body != null ? body.getLynxContext() : null;
+    return rootContext != null && rootContext.isFragmentLayerRenderOn();
   }
 
   @Override
