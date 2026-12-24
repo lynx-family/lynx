@@ -313,9 +313,15 @@ static jboolean HasHandler(JNIEnv*, jclass, jint kind) {
   if (kind < 0 || kind >= static_cast<jint>(InterceptKind::kCount)) {
     return JNI_FALSE;
   }
+  const auto intercept_kind = static_cast<InterceptKind>(kind);
+  if (intercept_kind == InterceptKind::kCreate &&
+      lynx::shell::IsHostScriptDebugEnabled() &&
+      Interceptor::IsTracingEnabled()) {
+    lynx::shell::ProcessRuntime::GetInstance().InitializeBindings();
+  }
   return Interceptor::IsEnabled() &&
-         Interceptor::Current({static_cast<InterceptKind>(kind)},
-                              Interceptor::Domain::kUI) != nullptr;
+         Interceptor::Current({intercept_kind}, Interceptor::Domain::kUI) !=
+             nullptr;
 }
 
 // The request is the JSON of the effective builder configuration. A View that

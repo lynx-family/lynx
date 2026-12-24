@@ -29,6 +29,7 @@ struct State {
       handlers{};
   std::atomic<size_t> providers{0};
   std::atomic<uint64_t> failures{0};
+  std::atomic<bool> tracing_enabled{true};
   std::mutex mutex;
   std::unordered_map<base::LynxEntityId, size_t> views;
   std::unordered_map<base::LynxEntityId, std::string> view_urls;
@@ -97,7 +98,8 @@ std::shared_ptr<Interceptor> Interceptor::Current(
   if (auto provider = current[HostScriptDomainIndex(domain)].lock();
       provider && provider->IsAttached()) {
     for (auto kind : kinds)
-      if (provider->HasHandlers(kind)) return provider;
+      if (provider->HasHandlers(kind) || provider->IsTraceEnabled(kind))
+        return provider;
     return nullptr;
   }
   auto& handlers = GetState().handlers[HostScriptDomainIndex(domain)];
@@ -116,10 +118,36 @@ bool Interceptor::HasResourceFetchHandler(base::LynxEntityId view) {
          IsViewAlive(view);
 }
 
+bool Interceptor::IsTracingEnabled() {
+  return GetState().tracing_enabled.load(std::memory_order_acquire);
+}
+
+void Interceptor::SetTracingEnabled(bool enabled) {
+  GetState().tracing_enabled.store(enabled, std::memory_order_release);
+}
+
+bool Interceptor::ShouldDispatchResourceFetch(base::LynxEntityId view) {
+  if (!IsEnabled() || !IsViewAlive(view)) return false;
+  if (HandlerCount(InterceptKind::kResourceFetch, Domain::kUI).load() != 0) {
+    return true;
+  }
+  if (!IsTracingEnabled()) return false;
+  auto& state = GetState();
+  std::lock_guard<std::mutex> lock(state.mutex);
+  for (const auto& weak : state.attached_providers) {
+    if (auto provider = weak.lock();
+        provider && provider->IsAttached() &&
+        provider->IsTraceEnabled(InterceptKind::kResourceFetch)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 InterceptResult Interceptor::DispatchResourceFetch(base::LynxEntityId view,
                                                    std::string url,
                                                    std::string resource_type) {
-  if (!HasResourceFetchHandler(view)) return {};
+  if (!ShouldDispatchResourceFetch(view)) return {};
   auto provider = Current({InterceptKind::kResourceFetch}, Domain::kUI);
   if (!provider) return {};
   const auto kViewId = BASE_STATIC_STRING(kHostScriptKeyViewId);

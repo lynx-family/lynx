@@ -300,11 +300,18 @@ export function bootstrapTool(
           kind: 'scriptSource',
           entryId,
         }),
+      interceptors: (options?: Record<string, unknown>) =>
+        callFramework(FrameworkMethod.FrameworkDebugInspect, {
+          kind: 'interceptors',
+          options,
+        }),
       traces: (options?: Record<string, unknown>) =>
         callFramework(FrameworkMethod.FrameworkDebugInspect, {
           kind: 'traces',
           options,
         }),
+      setTracing: (enabled: boolean) =>
+        callFramework(FrameworkMethod.FrameworkDebugSetTracing, { enabled }),
     }),
   });
   globalObj.hsrFramework = hsrFrameworkApi;
@@ -498,13 +505,25 @@ export function bootstrapTool(
             }
           }
         };
-        const onRejected = (): void => {
+        const onRejected = (reason?: unknown): void => {
           if (!active) return;
+          let error = '';
+          try {
+            error =
+              reason instanceof intrinsics.Error && reason.message
+                ? intrinsics.String(reason.message)
+                : reason !== undefined
+                ? intrinsics.String(reason)
+                : '';
+          } catch {
+            // Keep fallback.
+          }
           try {
             callFramework(FrameworkMethod.InterceptorSettlePromise, {
               pendingId,
               promiseId,
               ok: false,
+              error,
             });
           } catch {
             // Ignore when detached.

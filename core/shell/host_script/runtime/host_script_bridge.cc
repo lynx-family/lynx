@@ -359,6 +359,7 @@ bool HostScriptBridge::Bootstrap() {
 
 void HostScriptBridge::Detach() {
   if (!alive_->exchange(false)) return;
+  trace_enabled_.store(false, std::memory_order_release);
   if (observing_views_) {
     LynxViewRegistry::GetInstance().RemoveObserver(this);
     observing_views_ = false;
@@ -532,6 +533,24 @@ bool HostScriptBridge::HasHandlers(Kind kind) const {
          active_kinds_[index];
 }
 
+bool HostScriptBridge::IsTraceEnabled(Kind kind) const {
+  if (!config_.enable_interceptor || !IsActive() || !IsRuntimeEnabled() ||
+      !Interceptor::IsTracingEnabled() ||
+      !trace_enabled_.load(std::memory_order_acquire)) {
+    return false;
+  }
+  if (config_.domain == Domain::kUI) {
+    return kind == Kind::kLoadTemplate || kind == Kind::kUpdateMetaData ||
+           kind == Kind::kCreate || kind == Kind::kUpdateViewport ||
+           kind == Kind::kResourceFetch;
+  }
+  if (config_.domain == Domain::kBTS) {
+    return kind == Kind::kCall || kind == Kind::kResult ||
+           kind == Kind::kCallback || kind == Kind::kResolveModule;
+  }
+  return false;
+}
+
 void HostScriptBridge::ReportError(const std::string& message) {
   LOGE("Host Script interceptor: " << message);
 }
@@ -677,7 +696,8 @@ InterceptResult HostScriptBridge::Dispatch(Kind kind,
                                            const lepus::Value& event) {
   InterceptResult result;
   if (!IsActive() || !IsRuntimeEnabled() || !IsAttached() ||
-      kind == Kind::kCreated || !HasHandlers(kind) || on_intercept_.IsEmpty()) {
+      kind == Kind::kCreated || (!HasHandlers(kind) && !IsTraceEnabled(kind)) ||
+      on_intercept_.IsEmpty()) {
     return result;
   }
   if (dispatching_) {
@@ -984,6 +1004,9 @@ Napi::Value HostScriptBridge::HandleQuery(const Napi::CallbackInfo& info) {
     return Napi::Boolean::New(
         env, !config_.runtime_enabled || config_.runtime_enabled());
   }
+  if (key == "debug.tracingEnabled") {
+    return Napi::Boolean::New(env, Interceptor::IsTracingEnabled());
+  }
   if (key == "runtime.views") {
     auto list = LynxViewRegistry::GetInstance().List();
     auto array = Napi::Array::New(env, list.size());
@@ -1128,6 +1151,11 @@ Napi::Value HostScriptBridge::HandleDispatch(const Napi::CallbackInfo& info) {
   if (op == "resources.read" && cb_val.IsFunction()) {
     return DispatchResourceRead(payload, cb_val.As<Napi::Function>());
   }
+  if (op == "debug.setTracing") {
+    const bool enabled = ReadBool(payload, "enabled");
+    Interceptor::SetTracingEnabled(enabled);
+    return Napi::Boolean::New(env, enabled);
+  }
   return env.Undefined();
 }
 
@@ -1150,6 +1178,7 @@ Napi::Value HostScriptBridge::HandleSetCallbacks(
       target.Reset();
   };
   assign(on_intercept_, info[0]);
+  trace_enabled_.store(!on_intercept_.IsEmpty(), std::memory_order_release);
   assign(on_event_, info[1]);
   if (info.Length() == 3) assign(on_tool_call_, info[2]);
   return info.Env().Undefined();

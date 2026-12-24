@@ -3,7 +3,11 @@
 // LICENSE file in the root directory of this source tree.
 
 import { createDebugLedger } from './debug-ledger.js';
-import type { DecisionResult, TraceDraft } from './debug-ledger.js';
+import type {
+  DecisionResult,
+  HsrDebugInterceptorEntry,
+  TraceDraft,
+} from './debug-ledger.js';
 import {
   accepts,
   createInterceptorValidator,
@@ -89,6 +93,8 @@ interface PendingCallbackState {
   viewId: string;
   viewUrl: string;
   promiseId: number;
+  traceDraft: TraceDraft | null;
+  stepStartTime: number;
 }
 
 interface PendingMockState {
@@ -232,10 +238,55 @@ export function bootstrapFramework(
     refreshLiveViewsFromRegistry(false);
   }
 
+  const getActiveInterceptors = (
+    eventFilter?: string
+  ): HsrDebugInterceptorEntry[] => {
+    const out: HsrDebugInterceptorEntry[] = [];
+    const activeTool = tools.get(activeToolId);
+    if (!activeTool || !activeTool.alive || activeTool.staged) return out;
+    for (let k = 0; k < InterceptKindNames.length; k++) {
+      const eventName = InterceptKindNames[k];
+      if (eventFilter !== undefined && eventName !== eventFilter) continue;
+      let orderIndex = 0;
+      for (let e = activeTool.handlersByKind[k].next; e; e = e.next) {
+        if (!e.active) continue;
+        out.push({
+          handlerId: e.id,
+          event: eventName,
+          priority: e.priority,
+          orderIndex: orderIndex++,
+          observe: e.observe,
+          toolId: e.toolId,
+          sourceEntryId: e.sourceEntryId,
+          name: e.name,
+          registeredAt: e.registeredAt,
+        });
+      }
+    }
+    return out;
+  };
+
+  const isTracingEnabled = (): boolean =>
+    Boolean(bridge.query(BridgeQuery.DebugTracingEnabled));
+
   const ledger = createDebugLedger(
-    { domain, getActiveToolId: () => activeToolId },
+    {
+      domain,
+      getActiveToolId: () => activeToolId,
+      getActiveInterceptors,
+      isTracingEnabled,
+    },
     intrinsics
   );
+
+  const cancelPendingTrace = (
+    state: PendingState | undefined,
+    reason: string
+  ): void => {
+    if (state && state.mode === 'callback') {
+      ledger.finalizeTrace(state.traceDraft, 'cancelled', undefined, reason);
+    }
+  };
 
   const projectView = (
     rec: HsrFrameworkViewRecord,
@@ -632,21 +683,39 @@ export function bootstrapFramework(
   ): DispatchOutcome | undefined => {
     if (!active) return undefined;
     const tool = tools.get(activeToolId);
+    const splitRequest = hasRequest(kind);
+    const target = (splitRequest ? event.request : event) as Record<
+      string,
+      unknown
+    >;
+    const tracing = !resume && isTracingEnabled();
+    if (!resume) {
+      const toolReady = Boolean(tool && tool.alive && !tool.staged);
+      const head = toolReady ? tool!.handlersByKind[kind] : undefined;
+      if (!head || !head.next) {
+        if (tracing) {
+          ledger.recordPassive(
+            kind,
+            event,
+            target,
+            viewId,
+            viewUrl,
+            toolReady ? tool!.toolId : 0
+          );
+        }
+        return undefined;
+      }
+    }
     if (!tool || !tool.alive || tool.staged) return undefined;
     const start = resume?.cursor ?? tool.handlersByKind[kind];
     if (!start) return toProceed(mergedPatch);
     // A higher registration ID can precede an older node. Ignore new entries
     // without stopping the walk, including when resuming after a Promise.
     const windowEnd = resume?.lastHandlerId ?? nextHandlerId - 1;
-    const splitRequest = hasRequest(kind);
-    const target = (splitRequest ? event.request : event) as Record<
-      string,
-      unknown
-    >;
     const origSource =
       kind === InterceptKind.ViewLoadTemplate ? target.source : undefined;
 
-    let draft: TraceDraft | null = null;
+    let draft: TraceDraft | null = resume?.traceDraft ?? null;
     let original = resume?.original;
     for (let entry = start.next; entry; entry = entry.next) {
       if (!active || !tool.alive || tool.toolId !== activeToolId) {
@@ -656,7 +725,7 @@ export function bootstrapFramework(
       if (!entry.active || entry.id > windowEnd) continue;
 
       if (decision?.type === 'outcome' && !entry.observe) continue;
-      if (!draft && !resume) {
+      if (!draft && tracing) {
         draft = ledger.createTraceDraft(
           kind,
           event,
@@ -746,6 +815,7 @@ export function bootstrapFramework(
           };
           continue;
         }
+        ledger.recordAsyncWait(draft, entry, stepDur);
         const asyncId = nextAsyncId++;
         unarmed.set(asyncId, {
           mode: 'callback',
@@ -759,6 +829,8 @@ export function bootstrapFramework(
           viewId,
           viewUrl,
           promiseId: returned.__hsrAsyncCallback,
+          traceDraft: draft,
+          stepStartTime: stepStart,
         });
         return {
           status: DispatchStatus.Pending,
@@ -777,7 +849,11 @@ export function bootstrapFramework(
       );
       ledger.recordDecisionStep(draft, entry, stepDur, decision);
     }
-    ledger.finalizeChain(draft, kind, event, mergedPatch, decision);
+    if (!draft && tracing) {
+      ledger.recordPassive(kind, event, target, viewId, viewUrl, tool.toolId);
+    } else {
+      ledger.finalizeChain(draft, kind, event, mergedPatch, decision);
+    }
     return decision?.type === 'outcome'
       ? decision.outcome
       : toProceed(mergedPatch);
@@ -855,6 +931,7 @@ export function bootstrapFramework(
       if (state.toolId === toolId) dropPendingIds.push(pid);
     });
     for (let i = 0; i < dropPendingIds.length; i++) {
+      cancelPendingTrace(armed.get(dropPendingIds[i]), 'Tool deactivated');
       armed.delete(dropPendingIds[i]);
       bridge.dispatch(BridgeOp.InterceptorCancelPending, {
         pendingId: dropPendingIds[i],
@@ -865,6 +942,7 @@ export function bootstrapFramework(
       if (state.toolId === toolId) dropUnarmedIds.push(aid);
     });
     for (let i = 0; i < dropUnarmedIds.length; i++) {
+      cancelPendingTrace(unarmed.get(dropUnarmedIds[i]), 'Tool deactivated');
       unarmed.delete(dropUnarmedIds[i]);
     }
     if (activeToolId === toolId) {
@@ -1025,6 +1103,7 @@ export function bootstrapFramework(
         return;
       }
       if (!isHandlerRegistered(state.toolId, state.handlerId)) {
+        cancelPendingTrace(state, 'Handler disposed');
         dropToolPromises(
           state.toolId,
           state.mode === 'callback' ? [state.promiseId] : state.promiseIds
@@ -1041,6 +1120,7 @@ export function bootstrapFramework(
       });
       if (!reply.ok) {
         armed.delete(pendingId);
+        cancelPendingTrace(state, 'Arm failed');
         bridge.dispatch(BridgeOp.InterceptorCancelPending, { pendingId });
       }
       return;
@@ -1051,6 +1131,7 @@ export function bootstrapFramework(
       const state = armed.get(pendingId);
       if (state) {
         armed.delete(pendingId);
+        cancelPendingTrace(state, 'Pending callback cancelled');
         dropToolPromises(
           state.toolId,
           state.mode === 'callback' ? [state.promiseId] : state.promiseIds
@@ -1063,6 +1144,7 @@ export function bootstrapFramework(
       const state = unarmed.get(asyncId);
       if (state) {
         unarmed.delete(asyncId);
+        cancelPendingTrace(state, 'Unarmed callback dropped');
         dropToolPromises(
           state.toolId,
           state.mode === 'callback' ? [state.promiseId] : state.promiseIds
@@ -1315,6 +1397,8 @@ export function bootstrapFramework(
       const value = payload.value;
 
       if (state.mode === 'callback') {
+        const draft = state.traceDraft;
+        const dur = Math.max(0, intrinsics.DateNow() - state.stepStartTime);
         const evaluated = evaluateDecision(
           ok && !invalid ? value : undefined,
           InterceptKind.JsbCallback,
@@ -1322,6 +1406,14 @@ export function bootstrapFramework(
           state.mergedPatch,
           state.cursor,
           state.event
+        );
+        ledger.settlePendingStep(
+          draft,
+          dur,
+          ok,
+          invalid,
+          payload.error,
+          evaluated
         );
         const notifyObservers =
           evaluated.type === 'outcome' && hasPendingObserver(state);
@@ -1334,6 +1426,12 @@ export function bootstrapFramework(
         if (evaluated.type === 'next' || (notifyObservers && !dispatching)) {
           if (dispatching) {
             armed.delete(pendingId);
+            ledger.finalizeTrace(
+              draft,
+              'fallback_on_error',
+              undefined,
+              'Reentrant interceptor dispatch is not supported'
+            );
             bridge.dispatch(BridgeOp.InterceptorCompletePending, {
               pendingId,
               final: true,
@@ -1375,6 +1473,7 @@ export function bootstrapFramework(
             ) {
               const dropped = unarmed.get(resumed.asyncId);
               unarmed.delete(resumed.asyncId);
+              cancelPendingTrace(dropped, 'Cancelled during resume');
               if (dropped) {
                 dropToolPromises(
                   dropped.toolId,
@@ -1395,6 +1494,7 @@ export function bootstrapFramework(
             unarmed.delete(resumed.asyncId);
             if (nextState && nextState.mode === 'callback') {
               if (!isHandlerRegistered(nextState.toolId, nextState.handlerId)) {
+                cancelPendingTrace(nextState, 'Handler disposed');
                 dropToolPromises(nextState.toolId, [nextState.promiseId]);
                 armed.delete(pendingId);
                 bridge.dispatch(BridgeOp.InterceptorCancelPending, {
@@ -1417,6 +1517,7 @@ export function bootstrapFramework(
               );
               if (!armReply.ok) {
                 armed.delete(pendingId);
+                cancelPendingTrace(nextState, 'Arm failed');
                 bridge.dispatch(BridgeOp.InterceptorCancelPending, {
                   pendingId,
                 });
@@ -1433,6 +1534,13 @@ export function bootstrapFramework(
           return undefined;
         }
         armed.delete(pendingId);
+        ledger.finalizeChain(
+          draft,
+          InterceptKind.JsbCallback,
+          state.event,
+          state.mergedPatch,
+          evaluated
+        );
         bridge.dispatch(BridgeOp.InterceptorCompletePending, {
           pendingId,
           final: true,
@@ -1653,6 +1761,18 @@ export function bootstrapFramework(
         typeof payload.kind === 'string' ? payload.kind : 'scripts',
         intrinsics.isPlainObject(payload.options) ? payload.options : {},
         payload.entryId
+      );
+    }
+    if (method === FrameworkMethod.FrameworkDebugSetTracing) {
+      if (typeof payload.enabled !== 'boolean') {
+        return errReply(
+          ErrorCode.InvalidArgument,
+          'Expected a boolean enabled flag',
+          true
+        );
+      }
+      return Boolean(
+        bridge.dispatch(BridgeOp.DebugSetTracing, { enabled: payload.enabled })
       );
     }
 

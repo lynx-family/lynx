@@ -549,13 +549,17 @@ class RuntimeGeneration final
   // Count admission until work is queued. Closing never waits: the last
   // submission wakes the lifecycle runner.
   template <typename Factory>
-  bool Post(Factory&& task) {
+  bool Post(Factory&& task, bool run_sync_if_owner = false) {
     auto postings = postings_.load(std::memory_order_acquire);
     do {
       if (postings & kClosed) return false;
     } while (!postings_.compare_exchange_weak(postings, postings + 1,
                                               std::memory_order_acq_rel));
-    actor_->ActAsync(task());
+    if (run_sync_if_owner) {
+      actor_->Act(task());
+    } else {
+      actor_->ActAsync(task());
+    }
     if (postings_.fetch_sub(1, std::memory_order_acq_rel) == kClosed + 1) {
       control_->PostTask(
           [self = shared_from_this()] { self->StopOnControl(); });
@@ -571,7 +575,7 @@ class RuntimeGeneration final
     if (State() != ProcessState::kRunning ||
         initialization_posted_.exchange(true))
       return;
-    Post([] { return [](auto& owner) { owner->Initialize(); }; });
+    Post([] { return [](auto& owner) { owner->Initialize(); }; }, true);
   }
 
   // This also invalidates guards originating in this domain before owner-local
