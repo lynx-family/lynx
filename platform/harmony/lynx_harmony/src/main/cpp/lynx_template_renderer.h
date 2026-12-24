@@ -106,6 +106,7 @@ class LynxTemplateRenderer : public devtool::LynxDevToolProxy {
   void OnLoaded(const std::string& url);
   void SetEmbeddedTiming(const std::string& timing_key, uint64_t timestamp_us,
                          const std::string& pipeline_id);
+  void OnLynxEvent(const lepus::Value& event_detail);
   void OnRuntimeReady();
   void OnDataUpdated();
   void OnPageChanged(bool is_first_screen);
@@ -185,7 +186,8 @@ class LynxTemplateRenderer : public devtool::LynxDevToolProxy {
       LynxRuntimeWrapper* runtime_wrapper, LynxWhiteBoard* white_board,
       bool enable_multi_async_thread, base::LynxEntityId view_id,
       int32_t embedded_mode, bool enable_new_share_group = false,
-      bool enable_pending_js_task = false, bool debuggable = false);
+      bool enable_pending_js_task = false, bool debuggable = false,
+      bool has_logic_executor = false);
 
   static napi_value Init(napi_env env, napi_value exports);
   static napi_value GenerateViewId(napi_env env, napi_callback_info info);

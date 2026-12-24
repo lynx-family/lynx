@@ -3,6 +3,7 @@
 // LICENSE file in the root directory of this source tree.
 
 import lynx from 'liblynx.so';
+import { EmbeddedView } from './LynxViewGroup';
 import { LynxError } from './LynxError';
 import { LynxErrorLevel, LynxSubErrorCode } from './gen/LynxSubErrorCode';
 import { LynxViewClient } from './LynxViewClient';
@@ -49,6 +50,7 @@ export class LynxTemplateRenderer extends lynx.LynxTemplateRenderer {
   private readonly debuggable: boolean;
   private enablePendingJsTask: boolean = false;
   private hasDestroyed = false;
+  embeddedView?: EmbeddedView;
   private displayInfo = LynxEnv.getDisplayInfo().clone();
   private currentInsets = new LynxViewInsets();
 
@@ -92,6 +94,9 @@ export class LynxTemplateRenderer extends lynx.LynxTemplateRenderer {
   reset(uiDelegate: number[], perfController: PerformanceController, lynxContext?: LynxContext,
     canvasGroupRequested: boolean = false) {
     this.perfController = perfController;
+    this.embeddedView?.detach();
+    this.embeddedView = this.lynxView?.lynxViewGroup && lynxContext ?
+      new EmbeddedView(this.lynxView.lynxViewGroup.executor, this.moduleManager, lynxContext) : undefined;
     const group = this.backgroundRuntimeOptions.lynxGroup;
     const whiteBoard = group?.getWhiteBoard();
     this.canvasGroupID = resolveCanvasGroupID(group, canvasGroupRequested, !!this.lynxView?.backgroundRuntime);
@@ -115,7 +120,7 @@ export class LynxTemplateRenderer extends lynx.LynxTemplateRenderer {
       convertModuleArgs(this.sendableModuleManager), this.lynxView?.backgroundRuntime, whiteBoard,
       this.enableMultiAsyncThread, this.logContext.viewId, this.embeddedMode,
       this.backgroundRuntimeOptions.enableNewShareGroup(),
-      this.enablePendingJsTask, this.debuggable, lynxContext);
+      this.enablePendingJsTask, this.debuggable, lynxContext, !!this.embeddedView);
   }
 
   override startLynxRuntime(): void {
@@ -137,6 +142,8 @@ export class LynxTemplateRenderer extends lynx.LynxTemplateRenderer {
     if (this.lynxView) {
       this.lynxDevTool?.destroy(this.lynxView);
     }
+    this.embeddedView?.detach();
+    this.embeddedView = undefined;
     this.nativeDetach();
     this.hasDestroyed = true;
     this.clients.forEach(client => client.onDestroy());
@@ -146,6 +153,7 @@ export class LynxTemplateRenderer extends lynx.LynxTemplateRenderer {
   // Called by native, EmbedderEngineClient
   onLoaded(url: string) {
     this.url = url;
+    this.embeddedView?.onTemplateLoaded(this.embeddedMode);
     this.clients.forEach(client => client.onLoadSuccess(url));
     if (this.lynxView) {
       this.lynxDevTool?.onLoaded(this.lynxView);
@@ -168,6 +176,7 @@ export class LynxTemplateRenderer extends lynx.LynxTemplateRenderer {
 
   onPageChanged(isFirstScreen: boolean) {
     if (isFirstScreen) {
+      this.embeddedView?.onFirstScreen();
       this.clients.forEach(client => client.onFirstScreen());
     } else {
       this.clients.forEach(client => client.onPageUpdate());
@@ -182,7 +191,15 @@ export class LynxTemplateRenderer extends lynx.LynxTemplateRenderer {
     return !this.hasDestroyed && this.shouldSendEventToMainThreadEnabled;
   }
 
+  onLynxEvent(event: Record<string, Object>): void {
+    const method = event['method'];
+    if (typeof method === 'string' && method.length > 0) {
+      this.embeddedView?.onEvent(method, event['args']);
+    }
+  }
+
   sendGlobalEvent(name: string, params: Object[]) {
+    this.embeddedView?.sendGlobalEvent(name, params);
     if (this.enableJSRuntime) {
       this.callJSFunction('GlobalEventEmitter', 'emit', [name, params]);
     }
@@ -245,6 +262,7 @@ export class LynxTemplateRenderer extends lynx.LynxTemplateRenderer {
 
   onTemplateBundleReady(bundle: TemplateBundle, errMsg: string) {
     bundle.setErrMsg(errMsg);
+    this.embeddedView?.onBundleReady(bundle);
 
     this.clients.forEach(client => {
       client.onTemplateBundleReady(bundle);

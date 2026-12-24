@@ -193,7 +193,24 @@ LynxRuntimeWrapper::LynxRuntimeWrapper(
 
 LynxRuntimeWrapper::~LynxRuntimeWrapper() { DestroyRuntime(); }
 
+napi_value LynxRuntimeWrapper::NativeDestroy(napi_env env,
+                                             napi_callback_info info) {
+  napi_value js_this;
+  napi_get_cb_info(env, info, nullptr, nullptr, &js_this, nullptr);
+  LynxRuntimeWrapper* wrapper = nullptr;
+  auto status = napi_unwrap(env, js_this, reinterpret_cast<void**>(&wrapper));
+  if (CheckNapiUnwrapObject(status, wrapper, "NativeDestroy failed") &&
+      !wrapper->is_attached_) {
+    wrapper->DestroyRuntime();
+  }
+  return nullptr;
+}
+
 void LynxRuntimeWrapper::DestroyRuntime() {
+  if (is_destroyed_) {
+    return;
+  }
+  is_destroyed_ = true;
   for (auto& it : session_storage_callback_refs_) {
     napi_delete_reference(env_, it.second);
   }
@@ -231,6 +248,7 @@ napi_value LynxRuntimeWrapper::Init(napi_env env, napi_value exports) {
   {(name), nullptr, (func), nullptr, nullptr, nullptr, napi_default, nullptr}
   napi_property_descriptor properties[] = {
       DECLARE_NAPI_FUNCTION("nativeCreate", NativeCreate),
+      DECLARE_NAPI_FUNCTION("nativeDestroy", NativeDestroy),
       DECLARE_NAPI_FUNCTION("nativeEvaluateScript", NativeEvaluateScript),
       DECLARE_NAPI_FUNCTION("nativeEvaluateBundleScript",
                             NativeEvaluateTemplateBundle),
