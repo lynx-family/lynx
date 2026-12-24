@@ -46,6 +46,8 @@ source_set("node_lynx_native") {
   sources = [
     "native/headless_event_simulation_proxy.cc",
     "native/headless_lynx_view_node.cc",
+    "native/headless_native_module_bridge.cc",
+    "native/napi_lepus_converter.cc",
   ]
 
   configs += [ "../../oliver:lynx_oliver_config" ]

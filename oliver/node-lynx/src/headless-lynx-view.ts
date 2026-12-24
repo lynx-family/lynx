@@ -5,6 +5,26 @@ import * as path from 'path';
 import * as zlib from 'zlib';
 
 export type HeadlessRenderer = 'software';
+export type NativeModulesMap = Record<string, object>;
+export interface CaptureFrameOptions {
+  crop?: { x: number; y: number; width: number; height: number };
+}
+export const LynxResourceType = {
+  Generic: 0,
+  Image: 1,
+  Font: 2,
+  Lottie: 3,
+  Video: 4,
+  SVG: 5,
+  Template: 6,
+  LynxCoreJS: 7,
+  LazyBundle: 8,
+  I18NText: 9,
+  Theme: 10,
+  ExternalJSSource: 11,
+  ExternalByteCode: 12,
+  Assets: 13,
+} as const;
 
 export interface HeadlessLynxViewOptions {
   /** Enable the background JavaScript runtime. Defaults to true. */
@@ -15,6 +35,7 @@ export interface HeadlessLynxViewOptions {
   timeoutMs?: number;
   renderer?: HeadlessRenderer;
   resourcesPath?: string;
+  resourceFetcher?: ResourceFetcher;
   /**
    * Local roots searched synchronously by the native resource loader before it
    * falls back to the asynchronous JavaScript fetcher. This is required by
@@ -23,6 +44,15 @@ export interface HeadlessLynxViewOptions {
   resourceRootPaths?: string[];
   /** Create the Lynx view in a shared BTS runtime group. */
   groupName?: string;
+  /**
+   * BTS-only JavaScript NativeModules (`enableJSRuntime !== false`; not
+   * available in MTS). Sync methods return values (including `Buffer`,
+   * `Uint8Array`, `ArrayBuffer`) directly; async methods invoke callbacks, and
+   * callback conversion errors or rejected returned `Promise`s report via
+   * `onErrorOccurred`. Modules are registered only for the initial runtime.
+   * Recreate the view to use them after a DevTools reload.
+   */
+  nativeModules?: NativeModulesMap;
   onErrorOccurred?: NativeErrorHandler;
 }
 
@@ -70,6 +100,7 @@ type NativeHeadlessLynxView = {
   _updateGlobalProps(globalProps: string): void;
   _invokeCDPFromSDK(cdpMsg: string): Promise<string>;
   _evaluateScript(url: string, script: string): void;
+  _sendGlobalEvent(name: string, paramsJson: string): void;
   _sendTouchEvent(eventName: string, tag: number): void;
   _setErrorHandler(handler?: NativeErrorHandler): void;
   _waitForFrame(): Promise<void>;
@@ -96,7 +127,9 @@ export type NativeBinding = {
     resourceFetcher: ResourceFetcher,
     resourceRootPaths: string[],
     groupName: string,
-    enableJSRuntime?: boolean
+    enableJSRuntime?: boolean,
+    nativeModules?: NativeModulesMap,
+    nativeModuleMethods?: string[][]
   ) => NativeHeadlessLynxView;
   initGlobalEnv(): void;
   LynxEnv: {
@@ -112,7 +145,10 @@ export type NativeBinding = {
 export type ResourceFetcher = (
   url: string,
   type: number,
-  callback: (error: Error | null, data: Buffer | null) => void
+  callback: (
+    error: Error | null,
+    data: ArrayBuffer | Uint8Array | Buffer | null
+  ) => void
 ) => void;
 
 const DEFAULT_WIDTH = 390;
@@ -450,9 +486,33 @@ export const defaultResourceFetcher: ResourceFetcher = (
     );
 };
 
+/** List callable methods, including inherited ones, as [module, ...methods]. */
+function listNativeModuleMethods(input?: NativeModulesMap): string[][] {
+  const modules = input ?? {};
+  return Object.keys(modules)
+    .map((name) => {
+      const module = modules[name] as Record<string, unknown>;
+      const methods = new Set<string>();
+      let owner = module && typeof module === 'object' ? module : null;
+      for (; owner; owner = Object.getPrototypeOf(owner)) {
+        for (const key of Object.getOwnPropertyNames(owner)) {
+          if (key in Object.prototype) continue;
+          try {
+            if (typeof module[key] === 'function') methods.add(key);
+          } catch {
+            // A throwing getter is not a callable method.
+          }
+        }
+      }
+      return [name, ...Array.from(methods)];
+    })
+    .filter((row) => row[0] && row.length > 1);
+}
+
 export class HeadlessLynxView {
   private readonly native: NativeHeadlessLynxView;
   private readonly timeoutMs: number;
+  private readonly resourceFetcher: ResourceFetcher;
   private destroyed = false;
 
   constructor(options: HeadlessLynxViewOptions = {}) {
@@ -469,15 +529,18 @@ export class HeadlessLynxView {
 
     const binding = loadNodeLynxNativeBinding();
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    this.resourceFetcher = options.resourceFetcher ?? defaultResourceFetcher;
     this.native = new binding.HeadlessLynxViewNative(
       options.resourcesPath ?? defaultResourcesPath(),
       width,
       height,
       devicePixelRatio,
-      defaultResourceFetcher,
+      this.resourceFetcher,
       options.resourceRootPaths ?? [],
       options.groupName ?? '',
-      options.enableJSRuntime ?? true
+      options.enableJSRuntime ?? true,
+      options.nativeModules,
+      listNativeModuleMethods(options.nativeModules)
     );
     if (options.onErrorOccurred) {
       this.native._setErrorHandler(options.onErrorOccurred);
@@ -508,8 +571,16 @@ export class HeadlessLynxView {
     url: string,
     options: Omit<LoadTemplateOptions, 'url'> = {}
   ): Promise<void> {
+    this.assertAlive();
     const buffer = await withTimeout(
-      fetchBuffer(url),
+      new Promise<Buffer>((resolve, reject) =>
+        this.resourceFetcher(url, LynxResourceType.Template, (err, data) => {
+          if (err) return reject(err);
+          const buf = data ? normalizeBuffer(data) : null;
+          if (!buf?.length) return reject(new Error(`empty resource: ${url}`));
+          resolve(buf);
+        })
+      ),
       this.timeoutMs,
       `download ${url}`
     );
@@ -552,9 +623,56 @@ export class HeadlessLynxView {
     this.native._evaluateScript(url, script);
   }
 
+  sendGlobalEvent(name: string, params: unknown[] = []): void {
+    this.assertAlive();
+    if (!name || typeof name !== 'string' || !Array.isArray(params)) {
+      throw new Error(
+        'sendGlobalEvent requires a non-empty name and params array'
+      );
+    }
+    this.native._sendGlobalEvent(name, JSON.stringify(params));
+  }
+
   sendTouchEvent(eventName: string, tag: number): void {
     this.assertAlive();
     this.native._sendTouchEvent(eventName, tag);
+  }
+
+  /** Capture the latest rendered RGBA8888 frame; optional `crop` uses physical pixels. */
+  captureFrame(options?: CaptureFrameOptions): NativeFrame {
+    this.assertAlive();
+    const frame = this.native._captureFrame();
+    const expectedLength = frame.width * frame.height * 4;
+    if (frame.data.length !== expectedLength) {
+      throw new Error(
+        `invalid frame size: expected ${expectedLength}, got ${frame.data.length}`
+      );
+    }
+    const crop = options?.crop;
+    if (!crop) return frame;
+    const raw = [crop.x, crop.y, crop.width, crop.height];
+    const [ix, iy, iw, ih] = raw.map(Math.trunc);
+    if (
+      !raw.every(Number.isFinite) ||
+      ix < 0 ||
+      iy < 0 ||
+      iw <= 0 ||
+      ih <= 0 ||
+      ix + iw > frame.width ||
+      iy + ih > frame.height
+    ) {
+      throw new Error(
+        `invalid crop rect for frame ${frame.width}x${frame.height}`
+      );
+    }
+    const rowBytes = iw * 4;
+    const srcStride = frame.width * 4;
+    const dst = Buffer.allocUnsafe(rowBytes * ih);
+    for (let row = 0; row < ih; row++) {
+      const src = (iy + row) * srcStride + ix * 4;
+      frame.data.copy(dst, row * rowBytes, src, src + rowBytes);
+    }
+    return { width: iw, height: ih, data: dst };
   }
 
   async waitForFrame(timeoutMs = this.timeoutMs): Promise<void> {
@@ -574,7 +692,7 @@ export class HeadlessLynxView {
     const settleMs = resolveScreenshotSettleMs(options.settleMs);
     await this.waitForFrame();
     await this.flushFrame(settleMs);
-    const frame = this.native._captureFrame();
+    const frame = this.captureFrame();
     return encodeRgbaPng(frame.width, frame.height, frame.data);
   }
 
