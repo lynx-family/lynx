@@ -18,6 +18,19 @@ JSDebugHelper* JSDebugHelper::GetInstance() {
   return &instance_;
 }
 
+std::atomic<JSDebugHelper::CoverageGetter>&
+JSDebugHelper::QuickJSCoverageGetter() {
+  static std::atomic<CoverageGetter> getter{nullptr};
+  return getter;
+}
+
+BtsCoverage* JSDebugHelper::GetBtsCoverage() const {
+  // A CDP command can race with bridge loading. Only call a process-lifetime
+  // function, never a proxy that may be in the middle of installation.
+  auto get = QuickJSCoverageGetter().load(std::memory_order_acquire);
+  return get ? get() : nullptr;
+}
+
 void JSDebugHelper::EnsureRTSInspectorManagerCreatorRegistered() {
   bool should_attempt_registration = false;
   {
