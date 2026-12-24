@@ -209,9 +209,8 @@ class LynxShellTest : public ::testing::Test {
 
   void TearDown() override {
     shell_->Destroy();
-    arwe_->Wait();
-    // check destroy life cycle
-
+    // Handoff callbacks also signal arwe_; wait for the UI teardown itself.
+    shell_->runners_.GetUITaskRunner()->PostSyncTask([] {});
     ASSERT_TRUE(shell_->facade_actor_->impl_ == nullptr);
 
     // check call after destroy, no crash is ok
