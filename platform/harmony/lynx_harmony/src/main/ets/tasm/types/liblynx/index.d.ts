@@ -149,7 +149,7 @@ export class LynxTemplateRenderer {
     sendableModuleManagerArgs: Object[], backgroundRuntime: NativeLynxBackgroundRuntime,
     whiteBoard: LynxWhiteBoard | undefined, enableMultiAsyncThread: boolean, viewId: number,
     embeddedMode?: number, enableNewShareGroup?: boolean, enablePendingJsTask?: boolean,
-    debuggable?: boolean, lynxContext?: Object): void;
+    debuggable?: boolean, lynxContext?: Object, hasLogicExecutor?: boolean): void;
 
   nativeDetach(): void;
 
@@ -454,6 +454,7 @@ export class ExtensionModule {
 }
 
 export class LynxRuntimeWrapper {
+  protected nativeDestroy(): void;
   constructor();
 
   protected nativeCreate(providers: (Object | undefined)[], groupId: string,

@@ -249,6 +249,7 @@ export abstract class LynxNodeController extends NodeController {
   templateLoaded: boolean; = false
   threadMode: ThreadStrategyForRendering; = ThreadStrategyForRendering.ALL_ON_UI
   embeddedMode: EmbeddedMode; = EmbeddedMode.UNSET
+  lynxViewGroup?: LynxViewGroup;
   debuggable: boolean; = false
   backgroundRuntimeOptions: LynxBackgroundRuntimeOptions; = new LynxBackgroundRuntimeOptions()
   enableAirStrictMode?: any; = false
@@ -283,6 +284,7 @@ export interface LynxViewBuilder {
   colorScheme?: ColorScheme;
   enableMultiAsyncThread?: boolean;
   embeddedMode?: EmbeddedMode;
+  lynxViewGroup?: LynxViewGroup;
   enablePendingJsTask?: boolean;
   debuggable?: boolean;
 }
@@ -311,6 +313,15 @@ export enum EmbeddedMode {
 export enum ColorScheme {
   LIGHT = 0
   DARK = 1
+}
+
+export class LynxViewGroup {
+  constructor(embeddedMode: EmbeddedMode);
+  registerModule(name: string, wrapper: ModuleClassWrapper): void;
+  getModule(viewId: number, name: string): LynxModule | undefined;
+  destroy(): void;
+  readonly embeddedMode: EmbeddedMode;
+  readonly executor: DefaultLogicExecutor; = new DefaultLogicExecutor()
 }
 
 export class LynxContext implements IContext {
