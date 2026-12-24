@@ -131,7 +131,11 @@ bool ShouldUpdateAutoSizeLayout(CGSize image_size, CGSize layout_size) {
   LynxURL* _imageURLs[LynxImageRequestPlaceholder + 1];
   CGSize _prefetchSize;
   BOOL _downsampling;
+  CGFloat _superResolutionScale;
+  CGRect _regionToDecode;
   BOOL _isBackground;
+  BOOL _enableFadeIn;
+  BOOL _fadeInPending;
   BOOL _resizeReuseDisabled;
   NSString* _requestPriority;
   NSDictionary* _additionalCustomInfo;
@@ -195,7 +199,11 @@ bool ShouldUpdateAutoSizeLayout(CGSize image_size, CGSize layout_size) {
   _blurRadius = LynxImageLengthFromProp(NSStringFromBaseString(paintInfo.blur_radius), _context);
   _autoSize = paintInfo.auto_size;
   _isBackground = paintInfo.is_background;
+  _enableFadeIn = !_isBackground && paintInfo.enable_fade_in;
   _downsampling = paintInfo.downsampling;
+  _superResolutionScale = paintInfo.super_resolution_scale;
+  const auto& region = paintInfo.region_to_decode;
+  _regionToDecode = CGRectMake(region.X(), region.Y(), region.Width(), region.Height());
   const auto& customInfo = paintInfo.additional_custom_info;
   _additionalCustomInfo =
       customInfo.IsUndefined() ? _context.imageConfig.additionalCustomInfo : nil;
@@ -228,10 +236,12 @@ bool ShouldUpdateAutoSizeLayout(CGSize image_size, CGSize layout_size) {
       ImagePaintInfo::kBlurRadiusChanged | ImagePaintInfo::kAutoSizeChanged |
       ImagePaintInfo::kDownsamplingChanged | ImagePaintInfo::kPrefetchWidthChanged |
       ImagePaintInfo::kPrefetchHeightChanged | ImagePaintInfo::kCapInsetsChanged |
-      ImagePaintInfo::kCapInsetsScaleChanged | ImagePaintInfo::kSkipRedirectionChanged;
+      ImagePaintInfo::kCapInsetsScaleChanged | ImagePaintInfo::kSkipRedirectionChanged |
+      ImagePaintInfo::kSuperResolutionChanged;
   [self updatePaintInfo:paintInfo];
   BOOL reloadSource = (changes & requestChanges) != 0;
   BOOL reloadPlaceholder = reloadSource || (changes & ImagePaintInfo::kPlaceholderChanged) != 0;
+  reloadSource |= (changes & ImagePaintInfo::kRegionToDecodeChanged) != 0;
   @synchronized(self) {
     LynxURL* previous = _imageURLs[LynxImageRequestSrc];
     reloadSource |= ImageURLChanged(previous, sourceURL);
@@ -285,7 +295,8 @@ bool ShouldUpdateAutoSizeLayout(CGSize image_size, CGSize layout_size) {
     return NO;
   }
   @synchronized(self) {
-    return !_resizeReuseDisabled;
+    // Super resolution uses the requested size to configure the transformer.
+    return !_resizeReuseDisabled && _superResolutionScale <= 0;
   }
 }
 
@@ -313,6 +324,9 @@ bool ShouldUpdateAutoSizeLayout(CGSize image_size, CGSize layout_size) {
     }
     if (resultApplied) {
       return;
+    }
+    if (type == LynxImageRequestSrc) {
+      self->_fadeInPending = NO;
     }
     [self->_images removeObjectForKey:@(type)];
     if (type == LynxImageRequestSrc || self->_images[@(LynxImageRequestSrc)] == nil) {
@@ -365,6 +379,13 @@ bool ShouldUpdateAutoSizeLayout(CGSize image_size, CGSize layout_size) {
   contextInfo[LynxImagePreloadAllFrames] = @(_isBackground);
   if (!_isBackground) {
     contextInfo[LynxImageAdditionalCustomInfo] = _additionalCustomInfo ?: [NSNull null];
+    if (type == LynxImageRequestSrc && !CGRectIsEmpty(_regionToDecode)) {
+      contextInfo[LynxImageRegionToDecode] = [NSValue valueWithCGRect:_regionToDecode];
+    }
+    if (_superResolutionScale > 0) {
+      contextInfo[LynxImageEnableSR] = @YES;
+      contextInfo[LynxImageSRScale] = @(_superResolutionScale);
+    }
     if (_downsampling && !_autoSize) {
       contextInfo[LynxImageFetcherContextKeyDownsampling] = @YES;
     }
@@ -412,6 +433,11 @@ bool ShouldUpdateAutoSizeLayout(CGSize image_size, CGSize layout_size) {
       @synchronized(self) {
         if (self->_requestGenerations[type] != requestGeneration) {
           return;
+        }
+        // A source can finish before the display list binds its image view.
+        if (type == LynxImageRequestSrc) {
+          self->_fadeInPending = self->_enableFadeIn && image != nil && error == nil &&
+                                 !self->_imageURLs[type].fromMemoryCache;
         }
       }
       resultApplied = YES;
@@ -561,6 +587,15 @@ bool ShouldUpdateAutoSizeLayout(CGSize image_size, CGSize layout_size) {
       [imageService requiresAnimatedImageCallbackBeforeSettingImage];
   if (registerCallbacksBeforeSettingImage) {
     [self registerAnimatedImageCallbacks:imageService];
+  }
+  if (_fadeInPending && type == LynxImageRequestSrc) {
+    _fadeInPending = NO;
+    CATransition* transition = [CATransition animation];
+    transition.duration = 0.3;
+    transition.timingFunction =
+        [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+    transition.type = kCATransitionFade;
+    [_imageView.layer addAnimation:transition forKey:@"LynxImageFadeAnimation"];
   }
   _imageView.image = image;
   if (image != nil && _tintColor != nil && _loopCount == 0) {

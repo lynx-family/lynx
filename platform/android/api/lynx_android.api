@@ -6268,6 +6268,8 @@ public class com::lynx::tasm::behavior::ui::image::LynxImageManager : Drawable.C
   public Drawable com.lynx.tasm.behavior.ui.image.LynxImageManager.getSrcImageDrawable();
   public Boolean com.lynx.tasm.behavior.ui.image.LynxImageManager.getHasContent();
   public void com.lynx.tasm.behavior.ui.image.LynxImageManager.setImageCustomParams(ReadableMap map);
+  public void com.lynx.tasm.behavior.ui.image.LynxImageManager.setImageSRScale(float scale);
+  public void com.lynx.tasm.behavior.ui.image.LynxImageManager.setImageDecodeRegion(@Nullable Rect rect);
 }
 
 public class com::lynx::tasm::image::LynxImageMediaFetcherProxy : com.lynx.tasm.resourceprovider.media.LynxMediaResourceFetcher {

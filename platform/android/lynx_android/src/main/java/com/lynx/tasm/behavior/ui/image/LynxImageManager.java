@@ -1243,7 +1243,7 @@ public class LynxImageManager implements Drawable.Callback {
         hasBlurPostProcessor = true;
       }
     }
-    if (mRegionToDecode != null) {
+    if (mRegionToDecode != null && (isSrc || !mRendererImage)) {
       builder.setRegionToDecode(mRegionToDecode);
     }
     if (isSrc) {
@@ -1918,7 +1918,7 @@ public class LynxImageManager implements Drawable.Callback {
     mEnableReportInfo = enable;
   }
 
-  private void setImageSRScale(float scale) {
+  public void setImageSRScale(float scale) {
     mImageSRScale = scale;
   }
 
@@ -1927,7 +1927,10 @@ public class LynxImageManager implements Drawable.Callback {
   }
 
   void setRegionToDecode(ReadableMap region) {
-    Rect rect = ImageUtils.parseRegionToDecode(region);
+    setImageDecodeRegion(ImageUtils.parseRegionToDecode(region));
+  }
+
+  public void setImageDecodeRegion(@Nullable Rect rect) {
     if (!Objects.equals(rect, mRegionToDecode)) {
       mRegionToDecode = rect;
       dirtyFlags |= REGION_TO_DECODE_CHANGED;

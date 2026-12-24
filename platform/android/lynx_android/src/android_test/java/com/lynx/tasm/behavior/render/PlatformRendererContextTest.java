@@ -9,6 +9,7 @@ import static org.mockito.Mockito.*;
 import android.content.Context;
 import android.content.res.Resources;
 import android.graphics.PointF;
+import android.graphics.Rect;
 import android.util.DisplayMetrics;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
@@ -403,6 +404,64 @@ public class PlatformRendererContextTest {
   }
 
   @Test
+  public void testImageFadeInDoesNotReloadSource() {
+    LynxImageManager manager = mock(LynxImageManager.class);
+    when(mockBodyView.peekImageAccordingToNodeIndex(11)).thenReturn(manager);
+    ReadableMapBuffer paintInfo = mock(ReadableMapBuffer.class);
+    when(paintInfo.getBoolean(19, false)).thenReturn(true, false);
+
+    assertTrue(rendererContext.updateImage(11, 7, "image.png", paintInfo, 1 << 18, 100, 60, 0));
+    verify(manager).setImageTransitionStyle("fadeIn");
+    assertTrue(rendererContext.updateImage(11, 7, "image.png", paintInfo, 1 << 18, 100, 60, 0));
+    verify(manager).setImageTransitionStyle("none");
+    verify(manager, never()).markSrcDirty();
+  }
+
+  @Test
+  public void testUpdateImageAppliesAndClearsLowMemoryDecode() {
+    LynxImageManager manager = mock(LynxImageManager.class);
+    when(mockBodyView.peekImageAccordingToNodeIndex(11)).thenReturn(manager);
+    ReadableMapBuffer paintInfo = mock(ReadableMapBuffer.class);
+    when(paintInfo.getBoolean(18, false)).thenReturn(true, false);
+
+    assertTrue(rendererContext.updateImage(11, 7, "image.png", paintInfo, 1 << 17, 100, 60, 0));
+    verify(manager).setEnableLowMemoryDecode(true);
+    assertTrue(rendererContext.updateImage(11, 7, "image.png", paintInfo, 1 << 17, 100, 60, 0));
+    verify(manager).setEnableLowMemoryDecode(false);
+    verify(manager, times(2)).markSrcDirty();
+  }
+
+  @Test
+  public void testDisableDefaultResizeKeepsImageTargetAndBackgroundPolicy() throws Exception {
+    ReadableMapBuffer paintInfo = mock(ReadableMapBuffer.class);
+    when(paintInfo.getBoolean(16, false)).thenReturn(true);
+    rendererContext.createImage(7, null, paintInfo, null, 100, 60, 0, 11, false);
+    LynxImageManager source = rendererContext.getImageUIMethodTarget(7);
+    assertNotNull(source);
+    assertEquals(true, getField(source, "mDisableDefaultResize"));
+
+    when(paintInfo.getBoolean(16, false)).thenReturn(false);
+    when(paintInfo.getBoolean(17, false)).thenReturn(true);
+    rendererContext.createImage(7, null, paintInfo, null, 100, 60, 0, 12, true);
+    ArgumentCaptor<LynxImageManager> background = ArgumentCaptor.forClass(LynxImageManager.class);
+    verify(mockBodyView).registerImageAccordingToNodeIndex(eq(12), background.capture());
+    assertEquals(true, getField(background.getValue(), "mDisableDefaultResize"));
+    assertSame(source, rendererContext.getImageUIMethodTarget(7));
+  }
+
+  @Test
+  public void testImageMethodRegistrationOnlyDependsOnBackgroundFlag() {
+    ReadableMapBuffer paintInfo = mock(ReadableMapBuffer.class);
+    rendererContext.createImage(7, null, paintInfo, null, 100, 60, 0, 11, true);
+    LynxImageManager source = rendererContext.getImageUIMethodTarget(7);
+    assertNotNull(source);
+
+    when(paintInfo.getBoolean(17, false)).thenReturn(true);
+    rendererContext.createImage(7, null, paintInfo, null, 100, 60, 0, 12, false);
+    assertSame(source, rendererContext.getImageUIMethodTarget(7));
+  }
+
+  @Test
   public void testUpdateMissingImageFallsBackToCreation() {
     assertFalse(rendererContext.updateImage(11, 7, "image.png", null, 0, 100, 60, 0));
   }
@@ -419,6 +478,13 @@ public class PlatformRendererContextTest {
     when(paintInfo.getBoolean(8, false)).thenReturn(true);
     when(paintInfo.getBoolean(9, true)).thenReturn(false);
     when(paintInfo.getInt(10, 0)).thenReturn(3);
+    when(paintInfo.getDouble(11, 0.0)).thenReturn(1.5);
+    when(paintInfo.contains(12)).thenReturn(true);
+    when(paintInfo.getInt(12)).thenReturn(2);
+    when(paintInfo.getInt(13)).thenReturn(3);
+    when(paintInfo.getInt(14)).thenReturn(20);
+    when(paintInfo.getInt(15)).thenReturn(30);
+    when(paintInfo.getBoolean(19, false)).thenReturn(true);
 
     JavaOnlyMap customInfo = new JavaOnlyMap();
     customInfo.putString("scene", "cover");
@@ -441,6 +507,9 @@ public class PlatformRendererContextTest {
     assertEquals(true, getField(imageManager, "mSkipRedirection"));
     assertEquals(false, getField(imageManager, "mAutoPlay"));
     assertEquals(3, getField(imageManager, "mLoopCount"));
+    assertEquals(1.5f, getField(imageManager, "mImageSRScale"));
+    assertEquals(new Rect(2, 3, 22, 33), getField(imageManager, "mRegionToDecode"));
+    assertEquals(300, getField(imageManager, "mFadeDurationMs"));
   }
 
   @Test

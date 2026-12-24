@@ -5,6 +5,7 @@ package com.lynx.tasm.behavior.render;
 
 import android.graphics.Matrix;
 import android.graphics.PointF;
+import android.graphics.Rect;
 import android.os.Build;
 import android.text.Layout;
 import android.text.Spanned;
@@ -83,6 +84,15 @@ public class PlatformRendererContext implements TextMeasurerProvider {
   private static final int IMAGE_PAINT_INFO_SKIP_REDIRECTION = 8;
   private static final int IMAGE_PAINT_INFO_AUTOPLAY = 9;
   private static final int IMAGE_PAINT_INFO_LOOP_COUNT = 10;
+  private static final int IMAGE_PAINT_INFO_SUPER_RESOLUTION_SCALE = 11;
+  private static final int IMAGE_PAINT_INFO_REGION_X = 12;
+  private static final int IMAGE_PAINT_INFO_REGION_Y = 13;
+  private static final int IMAGE_PAINT_INFO_REGION_WIDTH = 14;
+  private static final int IMAGE_PAINT_INFO_REGION_HEIGHT = 15;
+  private static final int IMAGE_PAINT_INFO_DISABLE_DEFAULT_RESIZE = 16;
+  private static final int IMAGE_PAINT_INFO_IS_BACKGROUND = 17;
+  private static final int IMAGE_PAINT_INFO_ENABLE_LOW_MEMORY_DECODE = 18;
+  private static final int IMAGE_PAINT_INFO_ENABLE_FADE_IN = 19;
 
   WeakReference<UIBody.UIBodyView> mRootView = null;
 
@@ -994,6 +1004,11 @@ public class PlatformRendererContext implements TextMeasurerProvider {
   private static final int IMAGE_SKIP_REDIRECTION_CHANGED = 1 << 11;
   private static final int IMAGE_AUTOPLAY_CHANGED = 1 << 12;
   private static final int IMAGE_LOOP_COUNT_CHANGED = 1 << 13;
+  private static final int IMAGE_SUPER_RESOLUTION_CHANGED = 1 << 14;
+  private static final int IMAGE_REGION_TO_DECODE_CHANGED = 1 << 15;
+  private static final int IMAGE_DISABLE_DEFAULT_RESIZE_CHANGED = 1 << 16;
+  private static final int IMAGE_LOW_MEMORY_DECODE_CHANGED = 1 << 17;
+  private static final int IMAGE_FADE_IN_CHANGED = 1 << 18;
 
   @CalledByNative
   boolean updateImage(int imageKey, int sign, String src, ReadableMapBuffer paintInfo, int changes,
@@ -1009,7 +1024,8 @@ public class PlatformRendererContext implements TextMeasurerProvider {
     // These options are consumed when building a request, not by the existing drawable.
     if ((changes
             & (IMAGE_AUTO_SIZE_CHANGED | IMAGE_SKIP_REDIRECTION_CHANGED | IMAGE_AUTOPLAY_CHANGED
-                | IMAGE_LOOP_COUNT_CHANGED))
+                | IMAGE_LOOP_COUNT_CHANGED | IMAGE_SUPER_RESOLUTION_CHANGED
+                | IMAGE_DISABLE_DEFAULT_RESIZE_CHANGED | IMAGE_LOW_MEMORY_DECODE_CHANGED))
         != 0) {
       imageManager.markSrcDirty();
     }
@@ -1055,6 +1071,32 @@ public class PlatformRendererContext implements TextMeasurerProvider {
     if ((changes & IMAGE_LOOP_COUNT_CHANGED) != 0) {
       imageManager.setLoopCount(paintInfo.getInt(IMAGE_PAINT_INFO_LOOP_COUNT, 0));
     }
+    if ((changes & IMAGE_SUPER_RESOLUTION_CHANGED) != 0) {
+      imageManager.setImageSRScale(
+          (float) paintInfo.getDouble(IMAGE_PAINT_INFO_SUPER_RESOLUTION_SCALE, 0.0));
+    }
+    if ((changes & IMAGE_REGION_TO_DECODE_CHANGED) != 0) {
+      Rect region = null;
+      if (paintInfo.contains(IMAGE_PAINT_INFO_REGION_X)) {
+        int x = paintInfo.getInt(IMAGE_PAINT_INFO_REGION_X);
+        int y = paintInfo.getInt(IMAGE_PAINT_INFO_REGION_Y);
+        region = new Rect(x, y, x + paintInfo.getInt(IMAGE_PAINT_INFO_REGION_WIDTH),
+            y + paintInfo.getInt(IMAGE_PAINT_INFO_REGION_HEIGHT));
+      }
+      imageManager.setImageDecodeRegion(region);
+    }
+    if ((changes & IMAGE_DISABLE_DEFAULT_RESIZE_CHANGED) != 0) {
+      imageManager.setDisableDefaultResize(
+          paintInfo.getBoolean(IMAGE_PAINT_INFO_DISABLE_DEFAULT_RESIZE, false));
+    }
+    if ((changes & IMAGE_FADE_IN_CHANGED) != 0) {
+      imageManager.setImageTransitionStyle(
+          paintInfo.getBoolean(IMAGE_PAINT_INFO_ENABLE_FADE_IN, false) ? "fadeIn" : "none");
+    }
+    if ((changes & IMAGE_LOW_MEMORY_DECODE_CHANGED) != 0) {
+      imageManager.setEnableLowMemoryDecode(
+          paintInfo.getBoolean(IMAGE_PAINT_INFO_ENABLE_LOW_MEMORY_DECODE, false));
+    }
   }
 
   @CalledByNative
@@ -1069,14 +1111,18 @@ public class PlatformRendererContext implements TextMeasurerProvider {
       imageManager.setImageCustomParams(additionalCustomInfo);
     }
     imageManager.setSrc(src);
-    imageManager.setDisableDefaultResize(disableDefaultResize);
     applyImagePaintInfo(imageManager, paintInfo, -1);
+    if (disableDefaultResize) {
+      imageManager.setDisableDefaultResize(true);
+    }
     imageManager.onLayoutUpdated(width, height, 0, 0, 0, 0);
     UIBody.UIBodyView rootView = mRootView.get();
     if (rootView != null) {
       rootView.registerImageAccordingToNodeIndex(imageKey, imageManager);
     }
-    if (!disableDefaultResize) {
+    boolean isBackground =
+        paintInfo != null && paintInfo.getBoolean(IMAGE_PAINT_INFO_IS_BACKGROUND, false);
+    if (!isBackground) {
       ImageUIMethodTarget previousTarget =
           mImageUIMethodTargets.put(sign, new ImageUIMethodTarget(imageKey, imageManager));
       if (previousTarget != null) {

@@ -4,6 +4,7 @@
 
 #include "core/renderer/dom/fiber/image_element.h"
 
+#include <cmath>
 #include <memory>
 
 #include "base/include/string/string_number_convert.h"
@@ -16,6 +17,12 @@ namespace lynx {
 namespace tasm {
 
 namespace {
+// Only track props consumed by the platform renderer to avoid unnecessary
+// reloads.
+constexpr bool kAndroidImageProps = GetOSType() == OSType::kAndroid;
+constexpr bool kIOSImageProps = GetOSType() == OSType::kIOS;
+
+constexpr char kImageTransitionStyle[] = "image-transition-style";
 constexpr char kImageMode[] = "mode";
 constexpr char kImageBlurRadius[] = "blur-radius";
 constexpr char kImagePlaceholder[] = "placeholder";
@@ -25,10 +32,14 @@ constexpr char kImageCapInsetsScale[] = "cap-insets-scale";
 constexpr char kImageSkipRedirection[] = "skip-redirection";
 constexpr char kImageAutoplay[] = "autoplay";
 constexpr char kImageLoopCount[] = "loop-count";
-// Only the iOS renderer consumes these request options.
-constexpr bool kSupportsRequestOptions = GetOSType() == OSType::kIOS;
+constexpr char kImageRegionToDecode[] = "region-to-decode";
+constexpr char kImageEnableSuperResolution[] = "enable-super-resolution";
+constexpr char kImageSuperResolutionScale[] = "super-resolution-scale";
 constexpr char kImageAdditionalCustomInfo[] = "additional-custom-info";
 constexpr char kImageDownsampling[] = "downsampling";
+constexpr char kImageDisableDefaultResize[] = "disable-default-resize";
+constexpr char kImageEnableLowMemoryDecode[] =
+    "android-enable-low-memory-decode";
 constexpr char kImageRequestPriority[] = "request-priority";
 constexpr char kImagePrefetchWidth[] = "prefetch-width";
 constexpr char kImagePrefetchHeight[] = "prefetch-height";
@@ -50,16 +61,43 @@ ImageFitMode ResolveImageFitMode(const base::String& mode) {
   return ImageFitMode::kScaleToFill;
 }
 
-float ResolveCapInsetsScale(const lepus::Value& value) {
+float ResolveImageScale(const lepus::Value& value, float fallback) {
   if (value.IsNumber()) {
     return static_cast<float>(value.Number());
   }
-  float scale = 1.f;
+  float scale = fallback;
   if (value.IsString() && base::StringToFloat(value.StdString(), scale)) {
     return scale;
   }
-  return 1.f;
+  return fallback;
 }
+
+float ResolveSuperResolutionScale(const lepus::Value& value,
+                                  float fallback = 0.f) {
+  const float scale = ResolveImageScale(value, 0.f);
+  return std::isfinite(scale) && scale > 0.f ? scale : fallback;
+}
+
+base::geometry::FloatRect ResolveDecodeRegion(const lepus::Value& value) {
+  if (!value.IsObject()) return {};
+  auto coordinate = [&value](const char* key) {
+    const auto field = value.GetProperty(key);
+    const double number = field.IsNumber() ? field.Number() : -1;
+    if (!std::isfinite(number) || number < 0 || number > INT32_MAX) return -1.f;
+    return static_cast<float>(kAndroidImageProps ? std::trunc(number) : number);
+  };
+  const float x = coordinate("x");
+  const float y = coordinate("y");
+  const float width = coordinate("width");
+  const float height = coordinate("height");
+  if (x < 0 || y < 0 || width <= 0 || height <= 0 ||
+      static_cast<double>(x) + width > INT32_MAX ||
+      static_cast<double>(y) + height > INT32_MAX) {
+    return {};
+  }
+  return {{x, y}, {width, height}};
+}
+
 }  // namespace
 
 ImageElement::ImageElement(ElementManager* manager, const base::String& tag)
@@ -128,15 +166,41 @@ void ImageElement::ProcessAttributeForLayoutInElement(
   } else if (key.IsEqual(kImageAdditionalCustomInfo)) {
     paint_info_.additional_custom_info =
         value.IsObject() ? value.ToLepusValue(true) : lepus::Value();
-  } else if (kSupportsRequestOptions && key.IsEqual(kImageDownsampling)) {
+  } else if ((kAndroidImageProps || kIOSImageProps) &&
+             key.IsEqual(kImageRegionToDecode)) {
+    paint_info_.region_to_decode = ResolveDecodeRegion(value);
+  } else if ((kAndroidImageProps || kIOSImageProps) &&
+             key.IsEqual(kImageEnableSuperResolution)) {
+    const bool enabled = value.IsBool() && value.Bool();
+    paint_info_.super_resolution_scale = enabled ? 1.f : 0.f;
+    // LynxUIImage keeps the explicit scale when toggling the switch.
+    if (kIOSImageProps && enabled) {
+      auto it = attr_map_.find(kImageSuperResolutionScale);
+      if (it != attr_map_.end()) {
+        paint_info_.super_resolution_scale =
+            ResolveSuperResolutionScale(it->second, 1.f);
+      }
+    }
+  } else if ((kAndroidImageProps || kIOSImageProps) &&
+             key.IsEqual(kImageSuperResolutionScale)) {
+    paint_info_.super_resolution_scale = ResolveSuperResolutionScale(value);
+  } else if ((kAndroidImageProps || kIOSImageProps) &&
+             key.IsEqual(kImageTransitionStyle)) {
+    paint_info_.enable_fade_in =
+        value.IsString() && value.String().IsEqual("fadeIn");
+  } else if (kIOSImageProps && key.IsEqual(kImageDownsampling)) {
     paint_info_.downsampling = value.IsBool() && value.Bool();
-  } else if (kSupportsRequestOptions && key.IsEqual(kImageRequestPriority)) {
+  } else if (kAndroidImageProps && key.IsEqual(kImageDisableDefaultResize)) {
+    paint_info_.disable_default_resize = value.IsBool() && value.Bool();
+  } else if (kAndroidImageProps && key.IsEqual(kImageEnableLowMemoryDecode)) {
+    paint_info_.enable_low_memory_decode = value.IsBool() && value.Bool();
+  } else if (kIOSImageProps && key.IsEqual(kImageRequestPriority)) {
     paint_info_.request_priority =
         value.IsString() ? value.String() : base::String();
-  } else if (kSupportsRequestOptions && key.IsEqual(kImagePrefetchWidth)) {
+  } else if (kIOSImageProps && key.IsEqual(kImagePrefetchWidth)) {
     paint_info_.prefetch_width =
         value.IsString() ? value.String() : base::String();
-  } else if (kSupportsRequestOptions && key.IsEqual(kImagePrefetchHeight)) {
+  } else if (kIOSImageProps && key.IsEqual(kImagePrefetchHeight)) {
     paint_info_.prefetch_height =
         value.IsString() ? value.String() : base::String();
   } else if (key.IsEqual(kImageMode)) {
@@ -153,7 +217,7 @@ void ImageElement::ProcessAttributeForLayoutInElement(
   } else if (key.IsEqual(kImageCapInsets)) {
     paint_info_.cap_insets = value.IsString() ? value.String() : base::String();
   } else if (key.IsEqual(kImageCapInsetsScale)) {
-    paint_info_.cap_insets_scale = ResolveCapInsetsScale(value);
+    paint_info_.cap_insets_scale = ResolveImageScale(value, 1.f);
   } else if (key.IsEqual(kImageSkipRedirection)) {
     paint_info_.skip_redirection =
         value.IsBool() ? value.Bool()
@@ -180,13 +244,27 @@ void ImageElement::ResetAttribute(const base::String& key) {
       paint_info_.auto_size = false;
     } else if (key.IsEqual(kImageAdditionalCustomInfo)) {
       paint_info_.additional_custom_info = lepus::Value();
-    } else if (kSupportsRequestOptions && key.IsEqual(kImageDownsampling)) {
+    } else if ((kAndroidImageProps || kIOSImageProps) &&
+               key.IsEqual(kImageRegionToDecode)) {
+      paint_info_.region_to_decode = {};
+    } else if ((kAndroidImageProps || kIOSImageProps) &&
+               (key.IsEqual(kImageEnableSuperResolution) ||
+                key.IsEqual(kImageSuperResolutionScale))) {
+      paint_info_.super_resolution_scale = 0.f;
+    } else if ((kAndroidImageProps || kIOSImageProps) &&
+               key.IsEqual(kImageTransitionStyle)) {
+      paint_info_.enable_fade_in = false;
+    } else if (kIOSImageProps && key.IsEqual(kImageDownsampling)) {
       paint_info_.downsampling = false;
-    } else if (kSupportsRequestOptions && key.IsEqual(kImageRequestPriority)) {
+    } else if (kAndroidImageProps && key.IsEqual(kImageDisableDefaultResize)) {
+      paint_info_.disable_default_resize = false;
+    } else if (kAndroidImageProps && key.IsEqual(kImageEnableLowMemoryDecode)) {
+      paint_info_.enable_low_memory_decode = false;
+    } else if (kIOSImageProps && key.IsEqual(kImageRequestPriority)) {
       paint_info_.request_priority = base::String();
-    } else if (kSupportsRequestOptions && key.IsEqual(kImagePrefetchWidth)) {
+    } else if (kIOSImageProps && key.IsEqual(kImagePrefetchWidth)) {
       paint_info_.prefetch_width = base::String();
-    } else if (kSupportsRequestOptions && key.IsEqual(kImagePrefetchHeight)) {
+    } else if (kIOSImageProps && key.IsEqual(kImagePrefetchHeight)) {
       paint_info_.prefetch_height = base::String();
     } else if (key.IsEqual(kImageMode)) {
       paint_info_.mode = ImageFitMode::kScaleToFill;
