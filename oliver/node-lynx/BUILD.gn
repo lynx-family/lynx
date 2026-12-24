@@ -49,6 +49,8 @@ source_set("node_lynx_native") {
     "native/headless_native_module_bridge.cc",
     "native/host_module_view.cc",
     "native/napi_lepus_converter.cc",
+    "native/node_lynx_host_script.cc",
+    "native/node_lynx_host_script.h",
     "native/node_trace.cc",
   ]
 
@@ -65,6 +67,10 @@ source_set("node_lynx_native") {
     "../../clay/fml:fml",
     "../../clay/lynx_adaptor:lynx_adaptor",
     "../../core/build:build",
+    "../../core/runtime/common/napi:napi_binding_quickjs",
+    "../../core/shell/host_script/runtime:interceptor_bindings",
+    "../../core/shell/host_script/runtime:jsb_interceptor",
+    "../../core/shell/host_script/runtime:process_runtime",
     "../../platform/embedder:embedder",
     "../../third_party/debug_router/src/debug_router/common:debug_router_source",
     "../../third_party/jsoncpp:jsoncpp",
@@ -74,6 +80,11 @@ source_set("node_lynx_native") {
     "OS_POSIX=1",
     "NAPI_VERSION=6",
   ]
+
+  if (is_linux) {
+    # Node provides the addon API, but not the embedded QuickJS environment.
+    deps += [ "../../third_party/napi:quickjs" ]
+  }
 
   if (is_mac) {
     sources += [

@@ -86,7 +86,7 @@ export type NativeFrame = {
   data: Buffer;
 };
 
-type NativeHeadlessLynxView = {
+export type NativeTemplateLoader = {
   _loadTemplate(
     url: string,
     buffer: Buffer,
@@ -94,8 +94,13 @@ type NativeHeadlessLynxView = {
     globalProps: string,
     processor: string,
     readOnly: boolean,
-    enableRecycleTemplateBundle: boolean
+    enableRecycleTemplateBundle: boolean,
+    requestId: number
   ): Promise<void>;
+  _cancelTemplateFetch?: (requestId: number, error: Error) => void;
+};
+
+type NativeHeadlessLynxView = NativeTemplateLoader & {
   _updateData(
     data: string,
     globalProps: string,
@@ -111,6 +116,7 @@ type NativeHeadlessLynxView = {
   _waitForFrame(): Promise<void>;
   _forceFrame(): void;
   _captureFrame(): NativeFrame;
+  _getViewId(): string;
   _destroy(): void;
 };
 
@@ -151,6 +157,25 @@ export type NativeBinding = {
     setDevtoolSwitch(key: string, value: boolean): void;
     setLogLevel(level: number): void;
     setOpenCardCallback(callback?: ((url: string) => void) | null): void;
+  };
+  LynxHostScript: {
+    install(resourceRoot: string): void;
+    isInstalled(): boolean;
+    loadScript(
+      source: string,
+      url: string,
+      thread: number,
+      timeoutMs: number
+    ): Promise<void> & { cancel?(error?: Error): boolean };
+    evaluate(
+      expression: string,
+      url: string,
+      thread: number,
+      debug: boolean,
+      timeoutMs?: number
+    ): Promise<{ hasValue: boolean; valueJson?: string }> & {
+      cancel?(error?: Error): boolean;
+    };
   };
 };
 
@@ -295,20 +320,62 @@ export function normalizeBuffer(
 export function withTimeout<T>(
   promise: Promise<T>,
   timeoutMs: number,
-  action: string
+  action: string,
+  shouldReject?: (error: Error) => boolean
 ): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
   const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(
-      () => reject(new Error(`${action} timed out after ${timeoutMs}ms`)),
-      timeoutMs
-    );
+    timer = setTimeout(() => {
+      const error = new Error(`${action} timed out after ${timeoutMs}ms`);
+      let rejectTimeout = true;
+      if (shouldReject) {
+        try {
+          rejectTimeout = shouldReject(error);
+        } catch {
+          rejectTimeout = true;
+        }
+      }
+      if (rejectTimeout) {
+        reject(error);
+      }
+    }, timeoutMs);
   });
   return Promise.race([promise, timeout]).finally(() => {
     if (timer) {
       clearTimeout(timer);
     }
   });
+}
+
+let nextTemplateLoadId = 0;
+
+export function loadTemplateWithTimeout(
+  native: NativeTemplateLoader,
+  input: ArrayBuffer | Uint8Array | Buffer,
+  options: LoadTemplateOptions,
+  timeoutMs: number
+): Promise<void> {
+  const requestId = ++nextTemplateLoadId;
+  return withTimeout(
+    native._loadTemplate(
+      options.url ?? '',
+      normalizeBuffer(input),
+      normalizeJson(options.initialData),
+      normalizeJson(options.globalProps),
+      options.processor ?? '',
+      options.readOnly ?? false,
+      options.enableRecycleTemplateBundle ?? false,
+      requestId
+    ),
+    timeoutMs,
+    'loadTemplate',
+    (error) => {
+      if (typeof native._cancelTemplateFetch === 'function') {
+        native._cancelTemplateFetch(requestId, error);
+      }
+      return true;
+    }
+  );
 }
 
 function delay(ms: number): Promise<void> {
@@ -418,14 +485,42 @@ export function loadNodeLynxNativeBinding(): NativeBinding {
   }
 }
 
-function readHttpUrl(url: string, redirects = 5): Promise<Buffer> {
+function createAbortError(signal?: AbortSignal): Error {
+  const reason = (signal as { reason?: unknown } | undefined)?.reason;
+  if (reason instanceof Error) {
+    return reason;
+  }
+  const error = new Error(
+    typeof reason === 'string' && reason.length > 0 ? reason : 'Request aborted'
+  );
+  error.name = 'AbortError';
+  return error;
+}
+
+function readHttpUrl(
+  url: string,
+  redirects = 5,
+  signal?: AbortSignal
+): Promise<Buffer> {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(createAbortError(signal));
+      return;
+    }
     let completed = false;
+    let activeResponse: http.IncomingMessage | undefined;
+    let request: http.ClientRequest | undefined;
+    const cleanup = (): void => {
+      if (signal) {
+        signal.removeEventListener('abort', onAbort);
+      }
+    };
     const resolveOnce = (value: Buffer): void => {
       if (completed) {
         return;
       }
       completed = true;
+      cleanup();
       resolve(value);
     };
     const rejectOnce = (error: unknown): void => {
@@ -433,18 +528,33 @@ function readHttpUrl(url: string, redirects = 5): Promise<Buffer> {
         return;
       }
       completed = true;
+      cleanup();
       reject(error instanceof Error ? error : new Error(String(error)));
     };
+    const onAbort = (): void => {
+      const error = createAbortError(signal);
+      activeResponse?.destroy(error);
+      request?.destroy(error);
+      rejectOnce(error);
+    };
+    if (signal) {
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
 
     const client = url.startsWith('https:') ? https : http;
-    const request = client.get(url, (response) => {
+    request = client.get(url, (response) => {
+      activeResponse = response;
+      if (signal?.aborted) {
+        response.destroy(createAbortError(signal));
+        return;
+      }
       response.on('error', rejectOnce);
       const statusCode = response.statusCode ?? 0;
       const location = response.headers.location;
       if (statusCode >= 300 && statusCode < 400 && location && redirects > 0) {
         response.resume();
         const next = new URL(location, url).toString();
-        readHttpUrl(next, redirects - 1).then(resolveOnce, rejectOnce);
+        readHttpUrl(next, redirects - 1, signal).then(resolveOnce, rejectOnce);
         return;
       }
       if (statusCode < 200 || statusCode >= 300) {
@@ -464,16 +574,23 @@ function readHttpUrl(url: string, redirects = 5): Promise<Buffer> {
   });
 }
 
-export async function fetchBuffer(url: string): Promise<Buffer> {
+export async function fetchBuffer(
+  url: string,
+  options?: { signal?: AbortSignal }
+): Promise<Buffer> {
+  const signal = options?.signal;
+  if (signal?.aborted) {
+    throw createAbortError(signal);
+  }
   if (url.startsWith('file://')) {
-    return fs.promises.readFile(new URL(url));
+    return fs.promises.readFile(new URL(url), signal ? { signal } : undefined);
   }
   if (path.isAbsolute(url)) {
-    return fs.promises.readFile(url);
+    return fs.promises.readFile(url, signal ? { signal } : undefined);
   }
   if (url.startsWith('http://') || url.startsWith('https://')) {
     if (typeof fetch === 'function') {
-      const response = await fetch(url);
+      const response = await fetch(url, signal ? { signal } : undefined);
       if (!response.ok) {
         throw new Error(
           `request failed with status ${response.status}: ${url}`
@@ -481,7 +598,7 @@ export async function fetchBuffer(url: string): Promise<Buffer> {
       }
       return Buffer.from(await response.arrayBuffer());
     }
-    return readHttpUrl(url);
+    return readHttpUrl(url, 5, signal);
   }
   throw new Error(`unsupported resource url: ${url}`);
 }
@@ -590,19 +707,7 @@ export class HeadlessLynxView {
     options: LoadTemplateOptions = {}
   ): Promise<void> {
     this.assertAlive();
-    await withTimeout(
-      this.native._loadTemplate(
-        options.url ?? '',
-        normalizeBuffer(input),
-        normalizeJson(options.initialData),
-        normalizeJson(options.globalProps),
-        options.processor ?? '',
-        options.readOnly ?? false,
-        options.enableRecycleTemplateBundle ?? false
-      ),
-      this.timeoutMs,
-      'loadTemplate'
-    );
+    await loadTemplateWithTimeout(this.native, input, options, this.timeoutMs);
   }
 
   async loadTemplateFromUrl(
@@ -732,6 +837,11 @@ export class HeadlessLynxView {
     await this.flushFrame(settleMs);
     const frame = this.captureFrame();
     return encodeRgbaPng(frame.width, frame.height, frame.data);
+  }
+
+  get viewId(): string {
+    this.assertAlive();
+    return this.native._getViewId();
   }
 
   destroy(): void {

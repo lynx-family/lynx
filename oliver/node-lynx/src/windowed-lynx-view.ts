@@ -3,6 +3,7 @@ import {
   LoadTemplateOptions,
   NativeBinding,
   NativeErrorHandler,
+  NativeTemplateLoader,
   ResourceFetcher,
   ScreenshotOptions,
   UpdateDataOptions,
@@ -11,7 +12,7 @@ import {
   encodeRgbaPng,
   fetchBuffer,
   loadNodeLynxNativeBinding,
-  normalizeBuffer,
+  loadTemplateWithTimeout,
   normalizeJson,
   withTimeout,
 } from './headless-lynx-view';
@@ -37,16 +38,7 @@ export type WindowedKeyboardKey =
   | 'ArrowUp'
   | 'ArrowDown';
 
-type NativeWindowedLynxView = {
-  _loadTemplate(
-    url: string,
-    buffer: Buffer,
-    initialData: string,
-    globalProps: string,
-    processor: string,
-    readOnly: boolean,
-    enableRecycleTemplateBundle: boolean
-  ): Promise<void>;
+type NativeWindowedLynxView = NativeTemplateLoader & {
   _updateData(
     data: string,
     globalProps: string,
@@ -65,6 +57,7 @@ type NativeWindowedLynxView = {
   _click(x: number, y: number): void;
   _typeText(text: string): void;
   _pressKey(key: WindowedKeyboardKey): void;
+  _getViewId(): string;
   _destroy(): void;
 };
 
@@ -202,19 +195,7 @@ export class WindowedLynxView {
     options: LoadTemplateOptions = {}
   ): Promise<void> {
     this.assertAlive();
-    await withTimeout(
-      this.native._loadTemplate(
-        options.url ?? '',
-        normalizeBuffer(input),
-        normalizeJson(options.initialData),
-        normalizeJson(options.globalProps),
-        options.processor ?? '',
-        options.readOnly ?? false,
-        options.enableRecycleTemplateBundle ?? false
-      ),
-      this.timeoutMs,
-      'loadTemplate'
-    );
+    await loadTemplateWithTimeout(this.native, input, options, this.timeoutMs);
   }
 
   async loadTemplateFromUrl(
@@ -272,6 +253,11 @@ export class WindowedLynxView {
     await this.flushFrame(settleMs);
     const frame = this.native._captureFrame();
     return encodeRgbaPng(frame.width, frame.height, frame.data);
+  }
+
+  get viewId(): string {
+    this.assertAlive();
+    return this.native._getViewId();
   }
 
   destroy(): void {
