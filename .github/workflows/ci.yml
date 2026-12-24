@@ -369,6 +369,7 @@ jobs:
             tools/env.sh
             tools/envsetup.sh
             tools/hab
+            tools/ci/run_ios_simulator_tests.py
             explorer/darwin/ios/lynx_explorer/Podfile
             explorer/darwin/ios/lynx_explorer/Podfile.flatten
             explorer/darwin/ios/lynx_explorer/bundle_install.sh
@@ -417,8 +418,19 @@ jobs:
           SIMULATOR_ID=$(xcrun simctl list devices | grep -E "iPhone" | grep -v "unavailable" | head -1 | grep -Eo "[0-9A-F-]{36}")
           xcodebuild build-for-testing ARCHS=arm64 -workspace LynxExplorer.xcworkspace -scheme LynxExplorerTests -enableCodeCoverage YES -configuration Debug -sdk iphonesimulator$(cat sdk.txt) COMPILER_INDEX_STORE_ENABLE=NO -derivedDataPath iOSCoreBuild/DerivedData -destination "platform=iOS Simulator,id=$SIMULATOR_ID" SYMROOT=`pwd`/Build/Products -testPlan UTTest
           chmod u+x xctestrunner
-          ./xctestrunner --xctestrun `pwd`/Build/Products/LynxExplorerTests_UTTest_iphonesimulator$(cat sdk.txt)-arm64.xctestrun --work_dir `pwd` --output_dir `pwd`/iOSCoreBuild/DerivedData test --id $SIMULATOR_ID --platform ios_simulator
+          python3 "$GITHUB_WORKSPACE/lynx/tools/ci/run_ios_simulator_tests.py" \
+            "$PWD/Build/Products/LynxExplorerTests_UTTest_iphonesimulator${sdkVersion}-arm64.xctestrun" \
+            "$SIMULATOR_ID" "$RUNNER_TEMP/lynx-ios-unittests"
           popd
+      - name: Upload iOS unit test results
+        if: ${{ !cancelled() && steps.unittests.outputs.save-test-results == 'true' }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: ios-unit-test-results-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/lynx-ios-unittests/*/test.log
+            ${{ runner.temp }}/lynx-ios-unittests/*/test.xcresult/
+          retention-days: 7
       - name: Atime Collect
         if: success() && steps.unittests.outcome == 'success' && steps.atime_snapshot.outputs.context-path != ''
         uses: ./lynx/.github/actions/atime-job-filter
