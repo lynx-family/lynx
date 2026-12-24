@@ -417,6 +417,9 @@ void EditableView::SetAttribute(const char* attr_c, const clay::Value& value) {
           attribute_utils::GetCString(value),
           max_lines_ == 1 ? KeyboardAction::kDone : KeyboardAction::kMultiLine);
       break;
+    case KeywordID::kConfirmEnter:
+      confirm_enter_ = attribute_utils::GetBool(value);
+      break;
     case KeywordID::kColor:
       SetFontColor(attribute_utils::GetInt(value));
       break;
@@ -722,8 +725,13 @@ void EditableView::OnPerformAction(KeyboardAction action) {
     case KeyboardAction::kDone:
       page_view()->SendEvent(callback_id_, event_attr::kEventConfirm, {"value"},
                              text_editing_str.c_str());
+      if (!confirm_enter_) {
+        ClearFocus();
+      }
+      break;
     case KeyboardAction::kPrevious:
       ClearFocus();
+      break;
   }
 }
 
@@ -1662,6 +1670,7 @@ bool EditableView::MatchAttrSettings(KeywordID attr) {
   switch (attr) {
     case KeywordID::kShowSoftInputOnfocus:
     case KeywordID::kConfirmType:
+    case KeywordID::kConfirmEnter:
     case KeywordID::kColor:
     case KeywordID::kFontSize:
     case KeywordID::kTextAlign:
@@ -1692,6 +1701,7 @@ bool EditableView::MatchNGAttrSettings(KeywordID attr) {
     case KeywordID::kShowSoftInputOnfocus:
     case KeywordID::kType:
     case KeywordID::kConfirmType:
+    case KeywordID::kConfirmEnter:
     case KeywordID::kColor:
     case KeywordID::kFontSize:
     case KeywordID::kTextAlign:

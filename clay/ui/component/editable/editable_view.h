@@ -252,6 +252,8 @@ class EditableView : public WithTypeInfo<EditableView, BaseView>,
 
   bool disabled_ = false;
   bool readonly_ = false;
+  // If true, keep focus after confirm instead of blurring.
+  bool confirm_enter_ = false;
   // If false, soft keyboard will always be hidden.
   bool show_soft_input_on_focus_ = true;
   std::string placeholder_;
