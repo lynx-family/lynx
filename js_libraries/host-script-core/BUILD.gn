@@ -1,0 +1,40 @@
+# Copyright 2026 The Lynx Authors. All rights reserved.
+# Licensed under the Apache License Version 2.0 that can be found in the
+# LICENSE file in the root directory of this source tree.
+
+action("generate_hsr_core_js") {
+  script = "//build/gn_run_binary.py"
+  node = "//buildtools/node/bin/node"
+  if (host_os == "win") {
+    node = "//buildtools/node/node.exe"
+  }
+
+  # The Android CMake exporter uses sources for custom command dependencies.
+  sources = [
+    "../lynx-core/package.json",
+    "scripts/build.mjs",
+    "src/entry.ts",
+    "src/framework.ts",
+    "src/interceptor-rules.ts",
+    "src/intrinsics.ts",
+    "src/lynx-views.ts",
+    "src/protocol.ts",
+    "src/resources.ts",
+    "src/threads.ts",
+    "src/tool-facade.ts",
+    "tsconfig.json",
+    script,
+  ]
+  outputs = [ "$root_gen_dir/hsr_core_js_embedded.cc" ]
+  args = [
+    rebase_path(node, root_build_dir),
+    rebase_path("scripts/build.mjs", root_build_dir),
+    "--output",
+    rebase_path(outputs[0], root_build_dir),
+  ]
+
+  # Local CocoaPods projects collect sources without running Ninja.
+  if (is_ios) {
+    exec_script(script, args, "", sources)
+  }
+}
