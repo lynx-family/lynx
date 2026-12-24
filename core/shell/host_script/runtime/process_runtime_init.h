@@ -2,21 +2,21 @@
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
-#ifndef CORE_SHELL_HOST_SCRIPT_ANDROID_RUNTIME_PROCESS_RUNTIME_INIT_ANDROID_H_
-#define CORE_SHELL_HOST_SCRIPT_ANDROID_RUNTIME_PROCESS_RUNTIME_INIT_ANDROID_H_
+#ifndef CORE_SHELL_HOST_SCRIPT_RUNTIME_PROCESS_RUNTIME_INIT_H_
+#define CORE_SHELL_HOST_SCRIPT_RUNTIME_PROCESS_RUNTIME_INIT_H_
 
 #include "base/include/log/log_context.h"
 
 namespace lynx {
 namespace shell {
 
-// Called by LynxEnv on Android UI. Prepares fixed process routing without
-// creating JS contexts or bindings until a View is created. Repeated calls
-// leave the generation intact.
+// Called during platform environment initialization on the UI thread. Prepares
+// fixed process routing without creating JS contexts or bindings until a View
+// is created. Repeated calls leave the generation intact.
 void PrepareHostScriptRuntime();
 
 // Reuses the native View renderer creation path. Initializes each domain's
-// bindings on its owner. DevTool toggles do not stop the Android runtime.
+// bindings on its owner. DevTool toggles do not stop the process runtime.
 void OnHostScriptViewCreated();
 
 // Track a native engine's View identity from creation to destruction, so
@@ -31,4 +31,4 @@ void UpdateHostScriptDebugState(bool enabled);
 }  // namespace shell
 }  // namespace lynx
 
-#endif  // CORE_SHELL_HOST_SCRIPT_ANDROID_RUNTIME_PROCESS_RUNTIME_INIT_ANDROID_H_
+#endif  // CORE_SHELL_HOST_SCRIPT_RUNTIME_PROCESS_RUNTIME_INIT_H_

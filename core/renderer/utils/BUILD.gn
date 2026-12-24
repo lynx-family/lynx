@@ -24,7 +24,7 @@ lynx_core_source_set("lynx_env") {
     "../../../third_party/rapidjson:rapidjson",
   ]
   if (is_android) {
-    deps += [ "../../shell/host_script/android:host_script_init" ]
+    deps += [ "../../shell/host_script/runtime:host_script_init" ]
   }
 }
 
@@ -54,7 +54,7 @@ lynx_core_source_set("renderer_utils") {
     defines = [ "ENABLE_HEADLESS" ]
   }
   if (is_android) {
-    deps += [ "../../shell/host_script/android:host_script_init" ]
+    deps += [ "../../shell/host_script/runtime:host_script_init" ]
   }
 }
 

@@ -11,7 +11,7 @@
 #include "base/include/no_destructor.h"
 #include "core/renderer/utils/devtool_lifecycle.h"
 #include "core/renderer/utils/devtool_state.h"
-#include "core/shell/host_script/android/runtime/process_runtime_init_android.h"
+#include "core/shell/host_script/runtime/process_runtime_init.h"
 #include "platform/android/lynx_android/src/main/jni/gen/DevToolLifecycle_jni.h"
 #include "platform/android/lynx_android/src/main/jni/gen/DevToolLifecycle_register_jni.h"
 

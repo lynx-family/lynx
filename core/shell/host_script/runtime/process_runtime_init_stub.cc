@@ -4,9 +4,9 @@
 
 #include <utility>
 
-#include "core/shell/host_script/android/runtime/process_runtime_init_android.h"
-#include "core/shell/host_script/runtime/platform/android/host_script_runtime_callbacks.h"
-#include "core/shell/host_script/runtime/platform/android/process_runtime_android.h"
+#include "core/shell/host_script/runtime/host_script_runtime_callbacks.h"
+#include "core/shell/host_script/runtime/process_runtime_init.h"
+#include "core/shell/host_script/runtime/process_runtime_standalone.h"
 
 namespace lynx {
 namespace shell {
@@ -28,8 +28,10 @@ void LoadHostScriptRuntime(std::string, std::string,
   if (completion) completion(std::move(result));
 }
 
-void EvaluateHostScriptRuntime(ProcessRuntime::Domain, std::string, std::string,
-                               ProcessRuntime::Completion completion, bool) {
+void EvaluateHostScriptRuntime(ProcessRuntime::Domain domain,
+                               std::string source, std::string url,
+                               ProcessRuntime::Completion completion,
+                               bool debug) {
   ProcessRuntime::Result result;
   result.error = "HSR_DEBUG_LIBRARY_REQUIRED";
   if (completion) completion(std::move(result));

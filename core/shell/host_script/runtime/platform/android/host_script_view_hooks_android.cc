@@ -2,8 +2,6 @@
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
-#include "core/shell/host_script/runtime/platform/android/host_script_view_hooks_android.h"
-
 #include <atomic>
 #include <cmath>
 #include <cstdint>

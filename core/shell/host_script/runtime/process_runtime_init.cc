@@ -2,9 +2,10 @@
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
-#include "core/shell/host_script/android/runtime/process_runtime_init_android.h"
+#include "core/shell/host_script/runtime/process_runtime_init.h"
 
 #include <atomic>
+#include <memory>
 #include <string>
 #include <utility>
 
@@ -14,8 +15,8 @@
 #include "core/runtime/js/bindings/modules/module_interceptor.h"
 #include "core/runtime/js/bindings/modules/module_interceptor_registry.h"
 #include "core/runtime/js/js_executor.h"
-#include "core/shell/host_script/runtime/platform/android/host_script_runtime_callbacks.h"
-#include "core/shell/host_script/runtime/platform/android/host_script_task_runners.h"
+#include "core/shell/host_script/runtime/host_script_runtime_callbacks.h"
+#include "core/shell/host_script/runtime/host_script_task_runners.h"
 #include "core/value_wrapper/value_impl_lepus.h"
 #include "core/value_wrapper/value_impl_piper.h"
 

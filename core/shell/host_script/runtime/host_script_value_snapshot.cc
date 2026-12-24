@@ -11,7 +11,7 @@
 #include "base/include/value/array.h"
 #include "base/include/value/table.h"
 #if defined(LYNX_HOST_SCRIPT_STANDALONE)
-#include "core/shell/host_script/runtime/platform/android/process_runtime_android.h"
+#include "core/shell/host_script/runtime/process_runtime_standalone.h"
 #else
 #include "core/value_wrapper/value_impl_lepus.h"
 #include "core/value_wrapper/value_impl_piper.h"
