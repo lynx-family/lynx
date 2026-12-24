@@ -242,9 +242,16 @@ export class LynxContext implements IContext {
       if (this.isEmbeddedBaseModeOn()) {
         this.renderer?.markTiming(TimingConstants.UPDATE_DATA_START);
       }
+      if (data.templateData) {
+        this.renderer?.embeddedView?.update(data.templateData, updateMode === LynxUpdateMode.RESET);
+      }
       this.renderer?.updateMetaData(data.templateData?.processor, data.templateData?.getDataForNative(),
         data.templateData?.readOnly, data.globalProps?.getDataForNative(), updateMode);
     } else {
+      if (this.lynxView?.lynxViewGroup && updateMode !== LynxUpdateMode.UPDATE) {
+        this.renderer?.embeddedView?.clearPendingEvents();
+        this.lynxView.metaData.templateData = undefined;
+      }
       this.lynxView?.metaData.merge(data);
     }
   }
@@ -377,6 +384,7 @@ export class LynxContext implements IContext {
     timingOption.setTiming(TimingConstants.PIPELINE_START, loadBundleStartTimestamp);
     timingOption.setTiming(TimingConstants.RELOAD_BUNDLE_START, loadBundleStartTimestamp);
     timingOption.setTiming(TimingConstants.FFI_START, Date.now());
+    this.renderer?.embeddedView?.update(data.templateData ?? new TemplateData(), true);
     this.renderer?.reloadTemplate(data.templateData?.processor,
       data.templateData?.getDataForNative(),
       data.templateData?.readOnly,

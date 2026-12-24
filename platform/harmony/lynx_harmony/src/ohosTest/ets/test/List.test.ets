@@ -7,6 +7,7 @@ import LynxLogContextTest from './LynxLogContextTest.test';
 import LynxErrorTest from './LynxErrorTest.test';
 import DevToolSettingsTest from './DevToolSettingsTest.test';
 import LynxResourceModuleTest from './LynxResourceModuleTest.test';
+import LynxViewGroupTest from './LynxViewGroupTest.test';
 
 export default function testsuite() {
   CanvasGroupTest();
@@ -14,4 +15,5 @@ export default function testsuite() {
   LynxErrorTest();
   DevToolSettingsTest();
   LynxResourceModuleTest();
+  LynxViewGroupTest();
 }

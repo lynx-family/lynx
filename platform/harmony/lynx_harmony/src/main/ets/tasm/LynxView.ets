@@ -11,7 +11,7 @@ import { HarmonyUIRenderer } from './behavior/HarmonyUIRenderer';
 import { LynxContext } from './LynxContext';
 import { LynxResourceRequest, LynxResourceType } from '../provider/LynxResourceRequest';
 import { LynxEnv } from './LynxEnv';
-import { MetaData } from './MetaData';
+import { MetaData, TemplateData } from './MetaData';
 import { BehaviorRegistryMap } from './behavior/Behavior';
 import { ModuleClassWrapper, SendableModuleClassWrapper } from '../jsbridge/LynxModule';
 import { LynxPipelineInfo, LynxPipelineOrigin, LynxViewClient } from './LynxViewClient';
@@ -33,6 +33,7 @@ import { LynxEventReporter } from './eventreport/LynxEventReporter';
 import { LynxFetchModule } from '../jsbridge/network/LynxFetchModule';
 import { LynxResourceModule } from '../jsbridge/LynxResourceModule';
 import { LynxAccessibilityModule } from '../jsbridge/LynxAccessibilityModule';
+import { LynxViewGroup } from './LynxViewGroup';
 import { LynxBackgroundRuntimeOptions } from '../jsbridge/LynxBackgroundRuntimeOptions';
 import { requestsCanvasGroup, resolveCanvasGroupID } from '../jsbridge/CanvasGroup';
 import { LynxInfoReporterHelper, LynxTemplateType } from './eventreport/LynxInfoReporterHelper';
@@ -119,6 +120,7 @@ export interface LynxViewBuilder {
   colorScheme?: ColorScheme;
   enableMultiAsyncThread?: boolean;
   embeddedMode?: EmbeddedMode;
+  lynxViewGroup?: LynxViewGroup;
   /**
    * Defers Lynx JS runtime initialization until LynxContext.startLynxRuntime() is called.
    */
@@ -269,6 +271,7 @@ export struct LynxView {
   private hasAppeared: boolean = false;
   threadMode: ThreadStrategyForRendering = ThreadStrategyForRendering.ALL_ON_UI;
   embeddedMode: EmbeddedMode = EmbeddedMode.UNSET;
+  lynxViewGroup?: LynxViewGroup;
   debuggable: boolean = false;
   backgroundRuntimeOptions: LynxBackgroundRuntimeOptions = new LynxBackgroundRuntimeOptions();
   enableAirStrictMode? = false;
@@ -302,6 +305,7 @@ export struct LynxView {
     });
     this.threadMode = builder.threadMode ?? ThreadStrategyForRendering.ALL_ON_UI;
     this.embeddedMode = builder.embeddedMode ?? EmbeddedMode.UNSET;
+    this.lynxViewGroup = builder.lynxViewGroup;
     this.debuggable = builder.debuggable ?? false;
     this.backgroundRuntimeOptions = new LynxBackgroundRuntimeOptions(builder.backgroundRuntimeOptions);
     this.enableAirStrictMode = builder.enableAirStrictMode ?? false;
@@ -342,6 +346,7 @@ export struct LynxView {
       beforeLoadTemplate: this.beforeLoadTemplate,
       threadMode: this.threadMode,
       embeddedMode: this.embeddedMode,
+      lynxViewGroup: this.lynxViewGroup,
       backgroundRuntimeOptions: this.backgroundRuntimeOptions,
       enableAirStrictMode: this.enableAirStrictMode,
       lynxImageConfig: this.lynxImageConfig,
@@ -351,6 +356,11 @@ export struct LynxView {
       enablePendingJsTask: this.enablePendingJsTask,
       debuggable: this.debuggable,
     };
+  }
+
+  // The shared runtime has no per-view actor for extension modules.
+  private usesViewRuntime(): boolean {
+    return !this.enableAirStrictMode && !this.lynxViewGroup;
   }
 
   private hasLoadSource(): boolean {
@@ -391,6 +401,10 @@ export struct LynxView {
       this.templateRenderer.aboutToDisappear();
     }
     const initStartTiming = new Date().getTime();
+    if (this.lynxViewGroup) {
+      this.embeddedMode = this.lynxViewGroup.embeddedMode;
+      this.backgroundRuntime = undefined;
+    }
     if (this.backgroundRuntime) {
       this.backgroundRuntime.moduleFactory.setContext(this.context);
       this.moduleManager = this.backgroundRuntime.moduleFactory;
@@ -423,7 +437,7 @@ export struct LynxView {
     this.templateRenderer =
       new LynxTemplateRenderer(this.viewId, this.clients, providers, !this.uiRendererCreator,
         this.uiRendererCreator ? ThreadStrategyForRendering.ALL_ON_UI : this.threadMode,
-        this.backgroundRuntimeOptions, this, !this.enableAirStrictMode,
+        this.backgroundRuntimeOptions, this, this.usesViewRuntime(),
         this.moduleManager, this.sendableModuleManager, this.enableMultiAsyncThread, this.enablePendingJsTask,
         this.screenSize, this.embeddedMode, this.debuggable);
 
@@ -499,11 +513,11 @@ export struct LynxView {
         new HarmonyUIRenderer(this.context, this.rootSize,
           this.behaviors, this.getUIContext(), this.perfController);
     }
-    let extensionService: ILynxExtensionService | undefined =
-      LynxServiceCenter.getService<ILynxExtensionService>(LynxServiceType.Extension);
     let uiDelegate = this.uiRenderer.getUIDelegate();
-    if (!this.enableAirStrictMode && extensionService != undefined) {
-      extensionService.onLynxViewSetup(this.context, uiDelegate, !this.uiRendererCreator);
+    const usesViewRuntime = this.usesViewRuntime();
+    if (usesViewRuntime) {
+      LynxServiceCenter.getService<ILynxExtensionService>(LynxServiceType.Extension)
+        ?.onLynxViewSetup(this.context, uiDelegate, !this.uiRendererCreator);
     }
     this.perfController.setPerformanceObserver(this.clients);
 
@@ -527,7 +541,7 @@ export struct LynxView {
     }
 
     this.nodeController?.updateNode(this.uiRenderer, this.fitContentHeight && !!this.experimentalFixFitContent);
-    if (!this.enableAirStrictMode) {
+    if (usesViewRuntime) {
       this.setupExtensionModules();
     }
     this.templateRenderer.initScreenMetrics();
@@ -677,12 +691,15 @@ export struct LynxView {
     this.keyboardWillHideCallback = undefined;
     this.pendingKeyboardAnimationOption = undefined;
     this.activeKeyboardAnimationOption = undefined;
-    let extensionService: ILynxExtensionService | undefined =
-      LynxServiceCenter.getService<ILynxExtensionService>(LynxServiceType.Extension);
-    if (!this.enableAirStrictMode && extensionService != undefined) {
-      extensionService.onLynxViewDestroy(this.context);
-    }
+    this.destroyExtensionModule();
     this.context.aboutToDisappear();
+  }
+
+  private destroyExtensionModule(): void {
+    if (this.usesViewRuntime()) {
+      LynxServiceCenter.getService<ILynxExtensionService>(LynxServiceType.Extension)?.onLynxViewDestroy(this.context);
+      this.context.setExtensionModule(undefined);
+    }
   }
 
   private getDefaultKeyboardAnimationOption(): AnimateParam {
@@ -751,6 +768,14 @@ export struct LynxView {
     TraceEvent.beginSection(TraceCategory.Lynx, TraceEventDef.LYNX_VIEW_REUSE);
     LLog.d(TAG, 'aboutToReuse');
     let couldReuse = true;
+    if (this.lynxViewGroup !== params.lynxViewGroup) {
+      this.destroyExtensionModule();
+      this.lynxViewGroup = params.lynxViewGroup;
+      this.embeddedMode = params.embeddedMode ?? EmbeddedMode.UNSET;
+      this.backgroundRuntime = params.backgroundRuntime;
+      this.moduleManager = new LynxModuleManager(this.context);
+      couldReuse = false;
+    }
     if (params.url !== undefined && this.url != params.url) {
       LLog.d(TAG, `can not reuse due to different url, old(${this.url}) new(${params.url})`);
       this.url = params.url;
@@ -840,6 +865,8 @@ export struct LynxView {
         if (this.onReuse(this.context)) {
           this.reload();
         }
+      } else if (couldReuse) {
+        this.templateRenderer?.embeddedView?.clearPendingEvents();
       }
     }
     if (params.fontScale !== undefined && this.fontScale != params.fontScale) {
@@ -937,6 +964,7 @@ export struct LynxView {
     timingOption.setTiming(TimingConstants.RELOAD_BUNDLE_START, nowStartTimestamp);
     this.onPageStarted(LynxPipelineOrigin.LynxReload);
     timingOption.setTiming(TimingConstants.FFI_START, Date.now());
+    this.templateRenderer.embeddedView?.update(this.metaData.templateData ?? new TemplateData(), true);
     this.templateRenderer.reloadTemplate(this.metaData.templateData?.processor,
       this.metaData.templateData?.getDataForNative(),
       this.metaData.templateData?.readOnly,
@@ -1098,6 +1126,7 @@ export struct LynxView {
     }
     TraceEvent.beginSection(TraceCategory.Lynx, TraceEventDef.LYNX_VIEW_LOAD);
     this.onPageStarted(LynxPipelineOrigin.LynxFirstScreen);
+    this.templateRenderer.embeddedView?.load(this.url, this.metaData, bundle);
     if (this.metaData.globalProps !== undefined) {
       this.templateRenderer.updateGlobalProps(this.metaData.globalProps.getDataForNative());
     }
@@ -1111,10 +1140,11 @@ export struct LynxView {
         timingOption.toRecord())
     } else if (buffer) {
       timingOption.setTiming(TimingConstants.FFI_START, Date.now())
+      const needsLogicBundle = this.lynxViewGroup !== undefined && !this.lynxViewGroup.executor.ready;
       this.templateRenderer.loadTemplate(this.url, buffer,
         this.metaData.templateData?.processor,
         this.metaData.templateData?.getDataForNative(),
-        this.metaData.templateData?.readOnly, this.loadOption?.isEnableRecycleTemplateBundle(),
+        this.metaData.templateData?.readOnly, needsLogicBundle || this.loadOption?.isEnableRecycleTemplateBundle(),
         timingOption.toRecord());
     }
     TraceEvent.endSection(TraceCategory.Lynx, TraceEventDef.LYNX_VIEW_LOAD);

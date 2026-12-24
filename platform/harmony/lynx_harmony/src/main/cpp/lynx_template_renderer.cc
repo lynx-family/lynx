@@ -234,7 +234,7 @@ void LynxTemplateRenderer::SetUpLynxShell(
     LynxRuntimeWrapper* runtime_wrapper, LynxWhiteBoard* white_board,
     bool enable_multi_async_thread, base::LynxEntityId view_id,
     int32_t embedded_mode, bool enable_new_share_group,
-    bool enable_pending_js_task, bool debuggable) {
+    bool enable_pending_js_task, bool debuggable, bool has_logic_executor) {
   ui_delegate_ = ui_delegate;
   resource_loader_ = resource_loader;
   is_host_renderer_ = is_host_renderer;
@@ -275,6 +275,7 @@ void LynxTemplateRenderer::SetUpLynxShell(
                       : -1;
   auto mode = static_cast<tasm::EmbeddedMode>(embedded_mode);
   shell_option.page_options_.SetEmbeddedMode(mode);
+  shell_option.page_options_.SetHasLogicExecutor(has_logic_executor);
   shell_option.page_options_.SetDebuggable(debuggable);
   auto lynx_context = GetHarmonyLynxContext();
   if (lynx_context != nullptr) {
@@ -702,6 +703,14 @@ void LynxTemplateRenderer::SetEmbeddedTiming(const std::string& timing_key,
                           &params[2]);
   base::NapiUtil::AsyncInvokeJsMethod(env_, template_renderer_ref_, "setTiming",
                                       3, params);
+}
+
+void LynxTemplateRenderer::OnLynxEvent(const lepus::Value& event_detail) {
+  base::NapiHandleScope scope(env_);
+  napi_value event =
+      base::NapiConvertHelper::CreateNapiValue(env_, event_detail);
+  base::NapiUtil::InvokeJsMethod(env_, template_renderer_ref_, "onLynxEvent", 1,
+                                 &event, nullptr);
 }
 
 void LynxTemplateRenderer::OnRuntimeReady() {
@@ -1256,8 +1265,8 @@ napi_value LynxTemplateRenderer::NativeAttach(napi_env env,
 napi_value LynxTemplateRenderer::NativeReset(napi_env env,
                                              napi_callback_info info) {
   napi_value js_this;
-  size_t argc = 26;
-  napi_value args[26] = {nullptr};
+  size_t argc = 27;
+  napi_value args[27] = {nullptr};
   napi_get_cb_info(env, info, &argc, args, &js_this, nullptr);
 
   // UIDelegate
@@ -1372,6 +1381,10 @@ napi_value LynxTemplateRenderer::NativeReset(napi_env env,
   if (argc > 25) {
     lynx_context = args[25];
   }
+  bool has_logic_executor = false;
+  if (argc > 26) {
+    napi_get_value_bool(env, args[26], &has_logic_executor);
+  }
 
   LynxTemplateRenderer* obj = nullptr;
   napi_status status =
@@ -1402,7 +1415,8 @@ napi_value LynxTemplateRenderer::NativeReset(napi_env env,
       std::move(jsbridge_module_factory), std::move(main_thread_module_factory),
       runtime_wrapper, white_board, enable_multi_async_thread,
       static_cast<base::LynxEntityId>(view_id), embedded_mode,
-      enable_new_share_group, enable_pending_js_task, debuggable);
+      enable_new_share_group, enable_pending_js_task, debuggable,
+      has_logic_executor);
   return nullptr;
 }
 
