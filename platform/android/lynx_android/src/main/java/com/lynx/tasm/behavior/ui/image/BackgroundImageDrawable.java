@@ -143,6 +143,8 @@ public class BackgroundImageDrawable extends BackgroundLayerDrawable {
       mHeight = height;
       mLynxImageManager.onLayoutUpdated(mWidth, mHeight, 0, 0, 0, 0);
       mLynxImageManager.updateNodeProps();
+      // Layout may reset the image bounds to the node bounds.
+      updateImageDrawableBounds(getBounds());
     }
   }
 
