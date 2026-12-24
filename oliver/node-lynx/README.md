@@ -260,6 +260,45 @@ re-checks every redirect, because any peer that can reach DebugRouter can send
 OpenCard. Pass `allowAnySource: true` to also open local files and loopback or
 private hosts. `open(url)` is not restricted.
 
+## Host Script Runtime
+
+Use `LynxHostScript` on the Node main thread when a test needs to observe
+multiple views or run a host script before a page exists. Install it before
+creating headless or windowed views. The first installation fixes the optional
+resource root for the life of the process. Installation does not start a
+debug server or register a global CDP script handler.
+
+```js
+const { HeadlessLynxView, LynxHostScript } = require('@lynx-js/node-lynx');
+
+async function inspect() {
+  LynxHostScript.install();
+  await LynxHostScript.loadScript('globalThis.created = []; interceptor.on("view.created", v => created.push(v.viewId));', { thread: 'ui' });
+  const view = new HeadlessLynxView({ width: 390, height: 844 });
+  try {
+    return await LynxHostScript.evaluate('lynxViews.list().map(v => v.viewId)', { thread: 'ui' });
+  } finally {
+    view.destroy();
+  }
+}
+```
+
+- `isInstalled()` reports whether the host has opted in. Before installation,
+  `loadScript()` and `evaluate()` reject.
+- `loadScript(source, { thread, url, timeoutMs })` replaces the tool script in
+  one domain. The other domains and the last successful script on failure are
+  preserved. Use `loadScriptFromUrl(url, options)` for a host-selected script.
+- `evaluate(expression, { thread, url, debug, timeoutMs })` returns a Promise
+  for the decoded JSON value or `undefined`. Threads are `bts` (default),
+  `mts` and `ui`. The Node event loop delivers timeouts. Synchronous UI
+  scripts block that loop and can run past `timeoutMs`.
+- With Host Script installed before creating views, views sharing a
+  `groupName` keep their shared JS context on the process BTS thread so its
+  JSB interceptors can run synchronously.
+- `view.viewId` is the live view's string key in `lynxViews`.
+  Pass `{ resourceRoot: directory }` to `install()` to enable relative fixture
+  reads with `resources.readText` and `resources.readBytes`.
+
 ## Screenshot Timing
 
 `waitForFrame()` means a frame was submitted; it does not guarantee every image

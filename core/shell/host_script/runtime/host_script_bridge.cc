@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "base/include/fml/memory/js_memory_track_scope.h"
 #include "base/include/log/logging.h"
 #include "base/include/value/base_string.h"
 #include "core/shell/host_script/runtime/host_script_constants.h"
@@ -263,11 +264,16 @@ HostScriptBridge::HostScriptBridge(Napi::Env env, Config config)
 HostScriptBridge::~HostScriptBridge() { Detach(); }
 
 void HostScriptBridge::EnableInterceptor(std::string resource_root) {
+  EnableInterceptor(std::move(resource_root), {});
+}
+
+void HostScriptBridge::EnableInterceptor(std::string resource_root,
+                                         Guard resource_access) {
   config_.enable_interceptor = true;
   config_.enable_views = true;
   config_.enable_resources = true;
-  config_.resource_reader =
-      CreateHostScriptResourceReader(std::move(resource_root));
+  config_.resource_reader = CreateHostScriptResourceReader(
+      std::move(resource_root), std::move(resource_access));
 }
 
 bool HostScriptBridge::Activate() {
@@ -691,6 +697,8 @@ InterceptResult HostScriptBridge::Dispatch(Kind kind,
     ~Reset() { flag = false; }
   } reset{dispatching_};
 
+  // A page memory slot belongs to its VM, not the Host Script VM.
+  fml::JSMemoryTrackAsCommon memory_scope;
   Napi::ContextScope context_scope(env_);
   Napi::HandleScope scope(env_);
   const auto view_id_val = event.GetProperty(kViewId);

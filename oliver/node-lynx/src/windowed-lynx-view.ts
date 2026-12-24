@@ -65,6 +65,7 @@ type NativeWindowedLynxView = {
   _click(x: number, y: number): void;
   _typeText(text: string): void;
   _pressKey(key: WindowedKeyboardKey): void;
+  _getViewId(): string;
   _destroy(): void;
 };
 
@@ -272,6 +273,11 @@ export class WindowedLynxView {
     await this.flushFrame(settleMs);
     const frame = this.native._captureFrame();
     return encodeRgbaPng(frame.width, frame.height, frame.data);
+  }
+
+  get viewId(): string {
+    this.assertAlive();
+    return this.native._getViewId();
   }
 
   destroy(): void {

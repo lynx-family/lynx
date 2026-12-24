@@ -44,6 +44,7 @@ node test/shared_runtime_smoke.js
 node test/resource_root_boundaries.js
 node test/open_card_manager.js
 node test/protocol_smoke.js
+node test/host_script_runtime.js
 
 if [[ "${PLATFORM}" == "darwin" ]]; then
   node test/windowed_lifecycle.js

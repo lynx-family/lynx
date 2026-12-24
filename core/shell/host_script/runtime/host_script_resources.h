@@ -15,6 +15,8 @@ namespace lynx::shell {
 // `root` for HostScriptBridge::EnableResources().
 HostScriptBridge::ResourceReader CreateHostScriptResourceReader(
     std::string root);
+HostScriptBridge::ResourceReader CreateHostScriptResourceReader(
+    std::string root, HostScriptBridge::Guard resource_access);
 
 }  // namespace lynx::shell
 

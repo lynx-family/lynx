@@ -65,6 +65,7 @@ class HostScriptBridge final
   ~HostScriptBridge() override;
 
   void EnableInterceptor(std::string resource_root = {});
+  void EnableInterceptor(std::string resource_root, Guard resource_access);
   bool InterceptorEnabled() const { return config_.enable_interceptor; }
   bool Activate();
   void Deactivate();
