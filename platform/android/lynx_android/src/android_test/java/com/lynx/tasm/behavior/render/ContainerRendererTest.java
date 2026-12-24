@@ -15,6 +15,7 @@ import android.graphics.Color;
 import android.graphics.HardwareRenderer;
 import android.graphics.Matrix;
 import android.graphics.Paint;
+import android.graphics.Picture;
 import android.graphics.PixelFormat;
 import android.graphics.RecordingCanvas;
 import android.graphics.Rect;
@@ -22,6 +23,9 @@ import android.graphics.RenderNode;
 import android.media.Image;
 import android.media.ImageReader;
 import android.os.Build;
+import android.text.SpannableString;
+import android.text.StaticLayout;
+import android.text.TextPaint;
 import android.view.View;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.filters.SdkSuppress;
@@ -29,7 +33,11 @@ import androidx.test.platform.app.InstrumentationRegistry;
 import com.lynx.tasm.LynxEnv;
 import com.lynx.tasm.behavior.LynxContext;
 import com.lynx.tasm.behavior.StyleConstants;
+import com.lynx.tasm.behavior.shadow.text.TextMeasurer;
+import com.lynx.tasm.behavior.shadow.text.TextUpdateBundle;
 import com.lynx.tasm.behavior.ui.PropBundle;
+import com.lynx.tasm.behavior.ui.image.InlineImageSpan;
+import com.lynx.tasm.behavior.ui.image.LynxImageManager;
 import java.lang.reflect.Field;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -323,6 +331,188 @@ public class ContainerRendererTest {
     }
   }
 
+  @Test
+  @SdkSuppress(minSdkVersion = 29)
+  public void testTranslatedTrackPreservesOverflowingTextInsideAncestorClip() {
+    verifyTranslatedTrack(false, true);
+  }
+
+  @Test
+  @SdkSuppress(minSdkVersion = 29)
+  public void testTranslatedTrackWithOnlyVerticalOverflow() {
+    verifyTranslatedTrack(false, false);
+  }
+
+  @Test
+  @SdkSuppress(minSdkVersion = 29)
+  public void testTranslatedTrackWithOnlyHorizontalOverflowAndClippedItems() {
+    verifyTranslatedTrack(true, false);
+  }
+
+  @Test
+  @SdkSuppress(minSdkVersion = 23)
+  public void testVisibleSingleLineDrawsDirectly() {
+    verifyDirectTextDraw(createTextBundle("6", false), new Rect(0, 0, 100, 20));
+  }
+
+  @Test
+  @SdkSuppress(minSdkVersion = 23)
+  public void testPartiallyVisibleMultilineDrawsDirectly() {
+    TextUpdateBundle bundle = createTextBundle("6\n8\n2", false);
+    int firstLineBottom = bundle.getTextLayout().getLineBottom(0);
+    verifyDirectTextDraw(bundle, new Rect(0, 0, 100, firstLineBottom));
+  }
+
+  @Test
+  @SdkSuppress(minSdkVersion = 23)
+  public void testMaxLineUsesUnderlyingLayoutLineCount() {
+    TextUpdateBundle bundle = createTextBundle("6\n8", false);
+    bundle.setLayoutEventParams(StyleConstants.TEXTOVERFLOW_CLIP, 1, 2, 3, 100, true);
+    verifyDirectTextDraw(bundle, new Rect());
+  }
+
+  @Test
+  @SdkSuppress(minSdkVersion = 23)
+  public void testInlineImageDrawsDirectlyAndKeepsCallback() {
+    SpannableString text = new SpannableString("\uFFFC");
+    InlineImageSpan image = new InlineImageSpan(12, 12, new int[4], mock(LynxImageManager.class));
+    text.setSpan(image, 0, 1, SpannableString.SPAN_EXCLUSIVE_EXCLUSIVE);
+    verifyDirectTextDraw(createTextBundle(text, true), new Rect());
+    assertNotNull(image.getCallback());
+  }
+
+  private TextUpdateBundle createTextBundle(CharSequence text, boolean hasImages) {
+    TextPaint paint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+    paint.setTextSize(17);
+    StaticLayout layout = StaticLayout.Builder.obtain(text, 0, text.length(), paint, 100).build();
+    return new TextUpdateBundle(layout, hasImages, null, false);
+  }
+
+  private void verifyDirectTextDraw(TextUpdateBundle bundle, Rect clip) {
+    TextMeasurer measurer = mock(TextMeasurer.class);
+    when(mockPlatformRendererContext.getTextMeasurer()).thenReturn(measurer);
+    when(measurer.takeTextLayout(TEST_SIGN)).thenReturn(bundle);
+    when(mockCanvas.isHardwareAccelerated()).thenReturn(true);
+    when(mockCanvas.getClipBounds(any(Rect.class))).thenAnswer(invocation -> {
+      Rect bounds = invocation.getArgument(0);
+      bounds.set(clip);
+      return !clip.isEmpty();
+    });
+    NativeDisplayListBuilder list =
+        createDisplayList().begin(TEST_SIGN, 0, 0, 0, 100, 20).text(TEST_SIGN, -1).end();
+    setOverflowDisplayList(list, true, true);
+    Renderer renderer = containerRenderer.getRenderer();
+    renderer.onDraw(mockCanvas);
+    renderer.afterDispatchDraw(mockCanvas);
+    verify(mockCanvas, never()).drawPicture(any(Picture.class));
+    verify(mockCanvas, atLeastOnce()).getClipBounds(any(Rect.class));
+  }
+
+  private void setOverflowDisplayList(
+      NativeDisplayListBuilder list, boolean overflowX, boolean overflowY) {
+    ByteBuffer source = list.toItemsBuffer();
+    ByteBuffer items = ByteBuffer.allocateDirect(source.remaining()).order(ByteOrder.nativeOrder());
+    items.put(source);
+    items.putInt(DisplayListApplier.BEGIN_OVERFLOW_X_OFFSET, overflowX ? 1 : 0);
+    items.putInt(DisplayListApplier.BEGIN_OVERFLOW_Y_OFFSET, overflowY ? 1 : 0);
+    items.rewind();
+    when(mockPlatformRendererContext.getDisplayListItemsBuffer(TEST_SIGN)).thenReturn(items);
+  }
+
+  private void verifyTranslatedTrack(boolean horizontal, boolean bothAxesVisible) {
+    TextMeasurer measurer = mock(TextMeasurer.class);
+    when(mockPlatformRendererContext.getTextMeasurer()).thenReturn(measurer);
+    int width = horizontal ? 21 : 20;
+    int height = horizontal ? 20 : 21;
+    NativeDisplayListBuilder list = createDisplayList().begin(TEST_SIGN, 0, 0, 0, width, height);
+    if (!bothAxesVisible) {
+      if (horizontal) {
+        list.clipRect(-200, 0, width + 400, height);
+      } else {
+        list.clipRect(0, -200, width, height + 400);
+      }
+    }
+    int[] offsets = {20, 60, 140};
+    String[] digits = {"6", "8", "2"};
+    StaticLayout[] layouts = new StaticLayout[digits.length];
+    TextPaint paint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+    paint.setTextSize(17);
+    for (int index = 0; index < offsets.length; index++) {
+      int sign = TEST_SIGN + 1 + index;
+      layouts[index] =
+          StaticLayout.Builder.obtain(digits[index], 0, 1, paint, 20).setIncludePad(false).build();
+      when(measurer.takeTextLayout(sign))
+          .thenReturn(new TextUpdateBundle(layouts[index], false, null, false));
+      list.begin(sign, PlatformRendererContext.PlatformRendererType.kText,
+          horizontal ? offsets[index] : 0, horizontal ? 0 : offsets[index], 20, 20);
+      if (horizontal) {
+        list.clipRect(0, 0, 20, 20);
+      }
+      list.text(sign, -1).end();
+    }
+    setOverflowDisplayList(
+        list.end(), horizontal || bothAxesVisible, !horizontal || bothAxesVisible);
+    containerRenderer.getRenderer().setLynxFrame(false, 0, 0, width, height, 0, 0);
+    containerRenderer.layout(0, 0, width, height);
+
+    Rect clip = new Rect(40, 30, 40 + width, 30 + height);
+    RenderNode track = new RenderNode("text-track");
+    track.setPosition(clip);
+    track.setClipToBounds(false);
+    containerRenderer.draw(track.beginRecording());
+    track.endRecording();
+    RenderNode root = new RenderNode("clip");
+    root.setPosition(0, 0, 200, 120);
+    RecordingCanvas canvas = root.beginRecording();
+    canvas.drawColor(Color.WHITE);
+    canvas.save();
+    int referenceTop = 80;
+    canvas.translate(clip.right, referenceTop);
+    for (StaticLayout layout : layouts) {
+      layout.draw(canvas);
+      canvas.translate(clip.width(), 0);
+    }
+    canvas.restore();
+    canvas.clipRect(clip);
+    canvas.drawRenderNode(track);
+    root.endRecording();
+
+    HardwareRenderer hardwareRenderer = new HardwareRenderer();
+    try (ImageReader reader = ImageReader.newInstance(200, 120, PixelFormat.RGBA_8888, 2)) {
+      hardwareRenderer.setSurface(reader.getSurface());
+      hardwareRenderer.setContentRoot(root);
+      for (int index = 0; index < offsets.length; index++) {
+        if (horizontal) {
+          track.setTranslationX(-offsets[index]);
+        } else {
+          track.setTranslationY(-offsets[index]);
+        }
+        hardwareRenderer.createRenderRequest().setWaitForPresent(true).syncAndDraw();
+        Bitmap frame = readHardwareFrame(reader);
+        boolean found = false;
+        for (int row = 0; row < (horizontal ? referenceTop : frame.getHeight()); row++) {
+          for (int column = 0; column < (horizontal ? frame.getWidth() : clip.right); column++) {
+            int pixel = frame.getPixel(column, row);
+            if (!clip.contains(column, row)) {
+              assertEquals("Text must respect the ancestor clip", Color.WHITE, pixel);
+            } else {
+              int reference = frame.getPixel(
+                  column + (index + 1) * clip.width(), referenceTop + row - clip.top);
+              assertEquals("Expected digit " + digits[index], reference, pixel);
+              found |= pixel != Color.WHITE;
+            }
+          }
+        }
+        frame.recycle();
+        assertTrue("Missing digit " + digits[index] + " at offset " + offsets[index], found);
+      }
+    } finally {
+      hardwareRenderer.destroy();
+      root.discardDisplayList();
+      track.discardDisplayList();
+    }
+  }
+
   private Bitmap drawHardwareHost(View host) {
     // Use the hardware RenderNode alpha path that clips translucent Views on
     // Android, including the transition between native and Renderer opacity.
@@ -349,24 +539,28 @@ public class ContainerRendererTest {
       hardwareRenderer.setSurface(reader.getSurface());
       hardwareRenderer.setContentRoot(root);
       hardwareRenderer.createRenderRequest().setWaitForPresent(true).syncAndDraw();
-      try (Image image = reader.acquireNextImage()) {
-        assertNotNull("Hardware frame must be available", image);
-        Image.Plane plane = image.getPlanes()[0];
-        ByteBuffer pixels = plane.getBuffer();
-        int[] colors = new int[200 * 120];
-        for (int y = 0; y < 120; y++) {
-          for (int x = 0; x < 200; x++) {
-            int offset = y * plane.getRowStride() + x * plane.getPixelStride();
-            colors[y * 200 + x] = Color.argb(pixels.get(offset + 3) & 255, pixels.get(offset) & 255,
-                pixels.get(offset + 1) & 255, pixels.get(offset + 2) & 255);
-          }
-        }
-        return Bitmap.createBitmap(colors, 200, 120, Bitmap.Config.ARGB_8888);
-      }
+      return readHardwareFrame(reader);
     } finally {
       hardwareRenderer.destroy();
       content.discardDisplayList();
       root.discardDisplayList();
+    }
+  }
+
+  private Bitmap readHardwareFrame(ImageReader reader) {
+    try (Image image = reader.acquireNextImage()) {
+      assertNotNull("Hardware frame must be available", image);
+      Image.Plane plane = image.getPlanes()[0];
+      ByteBuffer pixels = plane.getBuffer();
+      int[] colors = new int[200 * 120];
+      for (int row = 0; row < 120; row++) {
+        for (int column = 0; column < 200; column++) {
+          int offset = row * plane.getRowStride() + column * plane.getPixelStride();
+          colors[row * 200 + column] = Color.argb(pixels.get(offset + 3) & 255,
+              pixels.get(offset) & 255, pixels.get(offset + 1) & 255, pixels.get(offset + 2) & 255);
+        }
+      }
+      return Bitmap.createBitmap(colors, 200, 120, Bitmap.Config.ARGB_8888);
     }
   }
 
