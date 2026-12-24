@@ -276,6 +276,13 @@ void ApplyTextStyle(const TextStyle& clay_style, txt::TextStyle& txt_style) {
     }
   }
 
+  if (clay_style.font_features) {
+    txt_style.font_features = txt::FontFeatures();
+    for (const auto& [tag, value] : *clay_style.font_features) {
+      txt_style.font_features.SetFeature(tag, value);
+    }
+  }
+
   if (clay_style.font_optical_sizing) {
     txt_style.font_optical_sizing = *clay_style.font_optical_sizing;
   }

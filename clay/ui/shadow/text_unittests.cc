@@ -1,7 +1,7 @@
 // Copyright 2023 The Lynx Authors. All rights reserved.
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
-// cspell:words wght
+// cspell:words wght liga
 
 #include <initializer_list>
 #include <limits>
@@ -385,6 +385,52 @@ TEST_F_UI(TextTest, FontVariationAttributesPropagateToTxtStyle) {
   EXPECT_FLOAT_EQ(
       auto_optical_style.GetResolvedFontVariations().GetAxisValues().at("opsz"),
       static_cast<float>(txt_style.font_size));
+}
+
+TEST_F_UI(TextTest, FontFeatureAttributesPropagateToTxtStyle) {
+  clay::Value::Array values;
+  for (const auto& [tag, value] :
+       std::initializer_list<std::pair<const char*, int>>{
+           {"tnum", 0}, {"liga", 0}, {"tnum", 1}, {"bad", 1}, {"kern", -1}}) {
+    values.emplace_back(tag);
+    values.emplace_back(value);
+  }
+  text_shadow_node_->SetAttribute("font-feature-settings",
+                                  clay::Value(std::move(values)));
+  text_shadow_node_->SetFontSize(16.f);
+
+  ASSERT_TRUE(text_shadow_node_->text_style_->font_features);
+  const auto& clay_features = *text_shadow_node_->text_style_->font_features;
+  EXPECT_EQ(clay_features.size(), 2u);
+  EXPECT_EQ(clay_features.at("tnum"), 1);
+  EXPECT_EQ(clay_features.at("liga"), 0);
+
+  TextParagraphBuilder builder(true, text_shadow_node_->text_style_);
+  builder.PushStyle(*text_shadow_node_->text_style_);
+  const auto parent_txt_style = builder.PeekStyleForTesting();
+  const auto& parent_features =
+      parent_txt_style.font_features.GetFontFeatures();
+  EXPECT_EQ(parent_features.size(), 2u);
+  EXPECT_EQ(parent_features.at("tnum"), 1);
+  EXPECT_EQ(parent_features.at("liga"), 0);
+
+  // Nested span without font-feature-settings inherits parent features.
+  TextStyle inherited_child;
+  inherited_child.font_size = 16.f;
+  builder.PushStyle(inherited_child);
+  EXPECT_TRUE(builder.PeekStyleForTesting().equals(parent_txt_style));
+  builder.Pop();
+
+  // Explicit `normal` (empty array) clears inherited features on child span.
+  text_shadow_node_->SetAttribute("font-feature-settings",
+                                  clay::Value(clay::Value::Array{}));
+  ASSERT_TRUE(text_shadow_node_->text_style_->font_features);
+  EXPECT_TRUE(text_shadow_node_->text_style_->font_features->empty());
+  builder.PushStyle(*text_shadow_node_->text_style_);
+  const auto cleared_txt_style = builder.PeekStyleForTesting();
+  EXPECT_TRUE(cleared_txt_style.font_features.GetFontFeatures().empty());
+  EXPECT_FALSE(cleared_txt_style.equals(parent_txt_style));
+  builder.Pop();
 }
 
 TEST_F_UI(TextTest, TextGradientAndSolidColorUpdatePaintState) {

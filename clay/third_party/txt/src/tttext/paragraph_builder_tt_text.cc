@@ -2,6 +2,7 @@
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
+#include <cstring>
 #include <memory>
 #include <type_traits>
 
@@ -153,6 +154,26 @@ ParagraphBuilderTTText::ToTTStyle(const TextStyle& text_style) {
     if (!CheckTTText(textra_font_descriptor_add_family(
             descriptor.get(), family.data(), family.size(), true)))
       return nullptr;
+  }
+  const auto& font_features = text_style.font_features.GetFontFeatures();
+  if (!font_features.empty()) {
+    std::vector<textra_font_feature_t> features;
+    features.reserve(font_features.size());
+    for (const auto& [tag, value] : font_features) {
+      if (tag.size() != 4 || value < 0) {
+        continue;
+      }
+      textra_font_feature_t feature{};
+      std::memcpy(feature.tag, tag.data(), sizeof(feature.tag));
+      feature.value = static_cast<int32_t>(value);
+      features.push_back(feature);
+    }
+    if (!features.empty() &&
+        !CheckTTText(textra_font_descriptor_set_font_features(
+            descriptor.get(), features.data(),
+            static_cast<uint32_t>(features.size())))) {
+      return nullptr;
+    }
   }
   uint32_t foreground = text_style.color;
   uint32_t background = 0;

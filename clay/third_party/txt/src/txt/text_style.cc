@@ -52,6 +52,8 @@ bool TextStyle::equals(const TextStyle& other) const {
     return false;
   if (font_variations.GetAxisValues() != other.font_variations.GetAxisValues())
     return false;
+  if (font_features.GetFontFeatures() != other.font_features.GetFontFeatures())
+    return false;
   if (font_optical_sizing != other.font_optical_sizing)
     return false;
   if (letter_spacing != other.letter_spacing)
