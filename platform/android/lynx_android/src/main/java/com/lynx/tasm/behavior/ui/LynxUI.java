@@ -463,6 +463,9 @@ public abstract class LynxUI<T extends View> extends LynxBaseUI implements IProc
 
   @Override
   public void setSign(int sign, String tagName) {
+    if (getSign() != sign && mTransitionAnimator != null) {
+      mTransitionAnimator.disposeRoutedTransitions();
+    }
     super.setSign(sign, tagName);
   }
 
@@ -472,13 +475,15 @@ public abstract class LynxUI<T extends View> extends LynxBaseUI implements IProc
     if (getKeyframeManager() != null) {
       getKeyframeManager().notifyPropertyUpdated(LynxKeyframeAnimator.sAlphaStr, alpha);
     }
-    if (mTransitionAnimator != null
+    // Keep the target alpha up to date without overwriting the displayed value.
+    boolean routed = hasRoutedOpacity();
+    if (!routed && mTransitionAnimator != null
         && mTransitionAnimator.containTransition(AnimationConstant.PROP_OPACITY)) {
       mTransitionAnimator.applyPropertyTransition(this, AnimationConstant.PROP_OPACITY, alpha);
       return;
     }
 
-    if (alpha != mView.getAlpha()) {
+    if (!routed && alpha != mView.getAlpha()) {
       mView.setAlpha(alpha);
     }
     if (mLayoutAnimator != null) {
@@ -1065,6 +1070,19 @@ public abstract class LynxUI<T extends View> extends LynxBaseUI implements IProc
   }
 
   /** @hide */
+  @RestrictTo(RestrictTo.Scope.LIBRARY)
+  public boolean hasRoutedOpacity() {
+    return mTransitionAnimator != null && mTransitionAnimator.hasRoutedOpacity();
+  }
+
+  @Override
+  public void onListCellPrepareForReuse(String itemKey, LynxBaseUI list) {
+    if (mTransitionAnimator != null) {
+      mTransitionAnimator.disposeRoutedTransitions();
+    }
+    super.onListCellPrepareForReuse(itemKey, list);
+  }
+
   @RestrictTo(RestrictTo.Scope.LIBRARY)
   public TransitionAnimationManager prepareTransitionManager() {
     if (mTransitionAnimator == null) {

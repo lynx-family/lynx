@@ -1864,6 +1864,9 @@ bool Element::TendToFlatten() {
          (!has_event_listener_ || EnableFragmentLayerRender()) &&
          !has_non_flatten_attrs_ && !DisableFlattenWithOpacity() &&
          !(has_z_props() && !is_image() && !is_text()) && !is_inline_element_ &&
+         // A fade to full opacity still needs its native view until playback
+         // ends.
+         !HasRoutedTransition(kPropertyIDOpacity) &&
          !ShouldAvoidFlattenForView() &&
          // Note: sticky item should not be flatten on Android platform.
          (!element_manager_->GetEnableNewSticky() || !is_sticky_);
@@ -2124,6 +2127,12 @@ void Element::CheckNewAnimatorAttr(const base::String& key,
       } else if (value.IsNil()) {
         has_explicit_new_animator_attr_ = false;
         enable_new_animator_ = element_manager_->GetEnableNewAnimatorForFiber();
+      }
+      if (!use_cpp_animation_builder() &&
+          HasRoutedTransition(kPropertyIDOpacity)) {
+        // Release the view before the legacy animator applies its first value.
+        css_transition_manager_->CancelPlatformTransition(kPropertyIDOpacity);
+        CommitPlatformAnimationCommands();
       }
     } else {
       // For RadonArch.

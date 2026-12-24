@@ -12,6 +12,7 @@ import android.util.DisplayMetrics;
 import android.view.Display;
 import android.view.MotionEvent;
 import android.view.WindowManager;
+import androidx.annotation.Nullable;
 import com.lynx.react.bridge.JavaOnlyArray;
 import com.lynx.react.bridge.ReadableArray;
 import com.lynx.react.bridge.ReadableMap;
@@ -19,6 +20,7 @@ import com.lynx.react.bridge.WritableArray;
 import com.lynx.react.bridge.mapbuffer.ReadableMapBuffer;
 import com.lynx.tasm.LynxEnv;
 import com.lynx.tasm.TemplateBundle;
+import com.lynx.tasm.animation.transition.TransitionAnimationManager;
 import com.lynx.tasm.base.CalledByNative;
 import com.lynx.tasm.base.LLog;
 import com.lynx.tasm.base.TraceEvent;
@@ -27,6 +29,7 @@ import com.lynx.tasm.behavior.shadow.ShadowNodeType;
 import com.lynx.tasm.behavior.shadow.TextLayout;
 import com.lynx.tasm.behavior.shadow.text.TextUpdateBundle;
 import com.lynx.tasm.behavior.ui.LynxBaseUI;
+import com.lynx.tasm.behavior.ui.LynxUI;
 import com.lynx.tasm.behavior.ui.PropBundle;
 import com.lynx.tasm.behavior.ui.list.container.UIListContainer;
 import com.lynx.tasm.behavior.ui.text.FlattenUIText;
@@ -408,6 +411,41 @@ public final class PaintingContext implements IPaintingContext {
     // Update properties of the UI node through the UI owner.
     mUIOwner.updateProperties(sign, tendToFlatten,
         props != null ? new StylesDiffMap(props, styles) : null, listeners, detectors);
+  }
+
+  @CalledByNative
+  private void startPlatformTransition(int sign, long id, long generation, float[] frames,
+      long duration, long delay, long playback, long executor) {
+    LynxUI<?> ui = findAnimationUI(sign);
+    TransitionAnimationManager.Completion completion = result
+        -> nativeCompletePlatformTransition(playback, executor,
+            result == TransitionAnimationManager.Transition.FINISHED,
+            result == TransitionAnimationManager.Transition.DISCARDED);
+    if (ui == null
+        || !ui.prepareTransitionManager().transition(ui, false).start(
+            id, generation, frames, duration, delay, completion)) {
+      completion.complete(TransitionAnimationManager.Transition.DISCARDED);
+    }
+  }
+
+  @CalledByNative
+  private void stopPlatformTransition(int sign, long id, long generation, boolean cancel,
+      long snapshot, boolean captureTimeline, boolean keepEffect) {
+    LynxUI<?> ui = findAnimationUI(sign);
+    TransitionAnimationManager manager = ui == null ? null : ui.getTransitionAnimator();
+    if (manager != null) {
+      TransitionAnimationManager.Snapshot capture = snapshot == 0
+          ? null
+          : (value, localTimeMs,
+              started) -> nativePublishTransitionSnapshot(snapshot, value[0], localTimeMs, started);
+      manager.stopTransition(id, generation, cancel, captureTimeline, keepEffect, capture);
+    }
+  }
+
+  @Nullable
+  private LynxUI<?> findAnimationUI(int sign) {
+    LynxBaseUI ui = mDestroyed ? null : mUIOwner.findLynxUIBySign(sign);
+    return ui instanceof LynxUI ? (LynxUI<?>) ui : null;
   }
 
   // TODO(zhouzhitao): Control group logic, will be removed once the experiment yields results
@@ -1137,6 +1175,12 @@ public final class PaintingContext implements IPaintingContext {
   }
 
   private native void nativeInvokeCallback(long context, int callback, WritableArray array);
+
+  private native boolean nativeCompletePlatformTransition(
+      long playback, long executor, boolean finished, boolean discarded);
+
+  private native void nativePublishTransitionSnapshot(
+      long snapshot, float value, long localTimeMs, boolean started);
 
   private native long nativeCreatePaintingContext(Object paintingContext, Object textLayout,
       long textra, int threadStrategy, boolean isContextFree);

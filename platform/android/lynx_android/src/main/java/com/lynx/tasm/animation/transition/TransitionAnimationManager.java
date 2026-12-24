@@ -721,7 +721,14 @@ public class TransitionAnimationManager {
     return mRouted[index];
   }
 
-  private void disposeRoutedTransitions() {
+  @RestrictTo(RestrictTo.Scope.LIBRARY)
+  public boolean hasRoutedOpacity() {
+    Transition slot = mRouted == EMPTY ? null : mRouted[0];
+    return slot != null && slot.value != null && slot.ownsView();
+  }
+
+  @RestrictTo(RestrictTo.Scope.LIBRARY)
+  public void disposeRoutedTransitions() {
     Transition[] slots = mRouted;
     mRouted = EMPTY;
     for (Transition slot : slots) {
@@ -795,7 +802,8 @@ public class TransitionAnimationManager {
     @UiThread
     public boolean start(long nextId, long nextGeneration, float[] frames, long duration,
         long nextDelay, Completion nextCompletion) {
-      if (disposed || nextId < id || (nextId == id && nextGeneration <= generation)) {
+      if (disposed || !ownsView() || nextId < id
+          || (nextId == id && nextGeneration <= generation)) {
         return false;
       }
       int size = transform ? TransformProps.TRANSFORM_SIZE : 1;

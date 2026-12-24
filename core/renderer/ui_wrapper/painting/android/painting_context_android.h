@@ -88,6 +88,11 @@ class PaintingContextAndroid : public PaintingCtxPlatformImpl {
                           bool flatten, bool create_node_async,
                           uint32_t node_index) override;
   void SetKeyframes(fml::RefPtr<PropBundle> keyframes_data) override;
+  const gfx::AnimationBackendCapabilities& GetPlatformAnimationCapabilities()
+      override;
+  void ApplyPlatformAnimationCommands(
+      int id,
+      fml::RefPtr<gfx::PlatformAnimationCommandBatch> commands) override;
   std::unique_ptr<pub::Value> GetTextInfo(const std::string& content,
                                           const pub::Value& info) override;
   void StopExposure(const pub::Value& options) override;

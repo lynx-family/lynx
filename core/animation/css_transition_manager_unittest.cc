@@ -28,6 +28,7 @@
 #include "core/renderer/css/unit_handler.h"
 #include "core/renderer/dom/element.h"
 #include "core/renderer/dom/element_manager.h"
+#include "core/renderer/dom/fiber/platform_types.h"
 #include "core/renderer/dom/vdom/radon/radon_component.h"
 #include "core/renderer/starlight/types/nlength.h"
 #include "core/renderer/tasm/react/testing/mock_painting_context.h"
@@ -852,6 +853,29 @@ TEST_F(CSSTransitionManagerTest,
   transition.setTransitionData({});
   ASSERT_EQ(commands.size(), 6u);
   EXPECT_EQ(commands.back().type, Command::kCancel);
+}
+
+TEST_F(CSSTransitionManagerTest, OptOutCancelsRoutedOpacity) {
+  if constexpr (GetOSType() == OSType::kHarmony) {
+    GTEST_SKIP();
+  }
+  auto element = InitRoutedElement();
+  element->dirty_ &= ~Element::kDirtyCreated;
+  element->css_transition_manager_ =
+      std::make_unique<animation::CSSTransitionManager>(element.get());
+  auto& transition = *element->css_transition_manager_;
+  transition.setTransitionData(InitTransitionData(
+      starlight::AnimationPropertyType::kOpacity, 1000, 0, {}));
+  transition.ConsumeCSSProperty(kPropertyIDOpacity,
+                                CSSValue(.2f, CSSValuePattern::NUMBER));
+  ASSERT_TRUE(transition.HasRoutedTransition(kPropertyIDOpacity));
+  EXPECT_FALSE(element->TendToFlatten());
+  auto commands = element->platform_animation_commands_;
+  element->CheckNewAnimatorAttr(base::String("enable-new-animator"),
+                                lepus::Value(false));
+  EXPECT_EQ(commands->back().type, Command::kCancel);
+  EXPECT_FALSE(element->HasPendingPlatformAnimationCommands());
+  EXPECT_FALSE(transition.HasRoutedTransition(kPropertyIDOpacity));
 }
 
 TEST_F(CSSTransitionManagerTest, RoutesTransitionWithNegativeDelay) {
