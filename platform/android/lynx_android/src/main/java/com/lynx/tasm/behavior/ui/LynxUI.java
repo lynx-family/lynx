@@ -73,6 +73,7 @@ import com.lynx.tasm.behavior.PropsConstants;
 import com.lynx.tasm.behavior.StyleConstants;
 import com.lynx.tasm.behavior.herotransition.HeroAnimOwner;
 import com.lynx.tasm.behavior.herotransition.HeroTransitionManager;
+import com.lynx.tasm.behavior.render.IRendererHost;
 import com.lynx.tasm.behavior.ui.accessibility.LynxAccessibilityWrapper;
 import com.lynx.tasm.behavior.ui.list.UIList;
 import com.lynx.tasm.behavior.ui.shapes.BasicShape;
@@ -848,6 +849,19 @@ public abstract class LynxUI<T extends View> extends LynxBaseUI implements IProc
   @Nullable
   public KeyframeManager getKeyframeManager() {
     return mKeyframeManager;
+  }
+
+  final boolean canSkipViewInvalidation() {
+    return mContext.isSkipAnimInvalidateEnabled() && mView != null && mView.isHardwareAccelerated()
+        && mView.getLayerType() == View.LAYER_TYPE_NONE && !mContext.isFragmentLayerRenderOn()
+        && (!(mView instanceof IRendererHost) || ((IRendererHost) mView).getRenderer() == null)
+        && !(this instanceof UIShadowProxy) && !(mParent instanceof UIShadowProxy)
+        && getSkewX() == 0 && getSkewY() == 0;
+  }
+
+  @RestrictTo(RestrictTo.Scope.LIBRARY)
+  public final boolean shouldSkipTransformInvalidation() {
+    return hasTransformChanged && canSkipViewInvalidation();
   }
 
   @Override

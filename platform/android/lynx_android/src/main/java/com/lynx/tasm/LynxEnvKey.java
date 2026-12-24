@@ -56,7 +56,8 @@ public enum LynxEnvKey {
   ENABLE_FLATTEN_IMAGE_ATTACH_FIX("enable_flatten_image_attach_fix"),
   DISABLE_VIEW_BLUR_ON_ANDROID_10_HARMONY_OS(
       "disable_view_blur_on_android_10_harmonyos"), // cspell:words harmonyos
-  ENABLE_ASYNC_VSYNC_REFRESH_RATE("enable_async_vsync_refresh_rate");
+  ENABLE_ASYNC_VSYNC_REFRESH_RATE("enable_async_vsync_refresh_rate"),
+  ENABLE_SKIP_ANIM_INVALIDATE("enable_skip_anim_invalidate");
 
   private final String description;
 

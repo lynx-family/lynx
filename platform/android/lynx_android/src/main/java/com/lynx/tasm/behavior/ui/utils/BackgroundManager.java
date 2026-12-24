@@ -102,7 +102,9 @@ public class BackgroundManager extends LynxBackground {
         transformOrigin, ui.getLatestWidth(), ui.getLatestHeight());
     ui.getView().setPivotX(transformOriginProps.getTransformOriginX());
     ui.getView().setPivotY(transformOriginProps.getTransformOriginY());
-    ui.getView().invalidate();
+    if (!ui.shouldSkipTransformInvalidation() || transformOrigin != ui.getTransformOriginStr()) {
+      ui.getView().invalidate();
+    }
   }
 
   public void appendTransform(@Nullable List<TransformRaw> styleProperty) {
@@ -175,9 +177,13 @@ public class BackgroundManager extends LynxBackground {
     ui.getView().setRotationY(mTransformProps.getRotationY());
     ui.getView().setScaleX(mTransformProps.getScaleX());
     ui.getView().setScaleY(mTransformProps.getScaleY());
+    // Skew is drawn on the canvas. Redraw both when applying it and when clearing it.
+    boolean skip = ui.shouldSkipTransformInvalidation() && styleProperty == ui.getTransformRaws();
     ui.setSkewX(mTransformProps.getSkewX());
     ui.setSkewY(mTransformProps.getSkewY());
-    ui.getView().invalidate();
+    if (!skip || ui.getSkewX() != 0 || ui.getSkewY() != 0) {
+      ui.getView().invalidate();
+    }
   }
 
   private void updateViewTranslation() {

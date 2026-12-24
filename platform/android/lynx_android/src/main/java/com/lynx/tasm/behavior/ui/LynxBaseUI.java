@@ -922,7 +922,9 @@ public abstract class LynxBaseUI
   }
 
   public void afterPropsUpdated(StylesDiffMap props) {
-    if (props != null && !props.isEmpty()) {
+    if (props != null && !props.isEmpty()
+        && !(this instanceof LynxUI && ((LynxUI<?>) this).canSkipViewInvalidation()
+            && props.hasOnlyTransformAndOpacity())) {
       invalidate();
     }
     onPropsUpdated();
