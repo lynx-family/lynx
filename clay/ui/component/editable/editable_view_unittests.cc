@@ -2,9 +2,12 @@
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
+#include <cstring>
+#include <functional>
 #include <string>
 
 #include "base/include/fml/message_loop.h"
+#include "clay/ui/component/editable/input_ng_view.h"
 #include "clay/ui/component/editable/input_view.h"
 #include "clay/ui/component/editable/textarea_ng_view.h"
 #include "clay/ui/component/editable/textarea_view.h"
@@ -13,6 +16,19 @@
 #include "gtest/gtest.h"
 
 namespace clay {
+
+namespace {
+
+struct ScopedCallbackReset {
+  explicit ScopedCallbackReset(
+      std::function<void(int, const char*, clay::Value::Map)>* callback)
+      : callback_(callback) {}
+  ~ScopedCallbackReset() { *callback_ = nullptr; }
+
+  std::function<void(int, const char*, clay::Value::Map)>* callback_;
+};
+
+}  // namespace
 
 class EditableViewTest : public UITest {
  protected:
@@ -220,6 +236,106 @@ TEST_F_UI(EditableViewTest, InputConfirmDeliversExactValueOnce) {
   };
   input->PerformAction();
   EXPECT_EQ(events, 1);
+}
+
+TEST_F_UI(EditableViewTest, InputConfirmEnterControlsFocusOnConfirm) {
+  auto check = [this](EditableView* input, int expected_id) {
+    SCOPED_TRACE(input->GetName());
+    page_->AddChild(input);
+    input->SetContent("confirmed value");
+    input->SetAttribute("confirm-type", clay::Value("done"));
+    input->SetAttribute("confirm-enter", clay::Value(true));
+
+    int confirm_events = 0;
+    int blur_events = 0;
+    ScopedCallbackReset reset_callback(&custom_event_callback_);
+    custom_event_callback_ = [&](int view_id, const char* event_name,
+                                 clay::Value::Map params) {
+      if (view_id != expected_id) {
+        return;
+      }
+      if (std::strcmp(event_name, event_attr::kEventConfirm) == 0) {
+        ASSERT_NE(params.find("value"), params.end());
+        EXPECT_EQ(params.at("value").GetString(), "confirmed value");
+        ++confirm_events;
+      } else if (std::strcmp(event_name, event_attr::kEventBlur) == 0) {
+        ++blur_events;
+      }
+    };
+
+    InvokeUIMethod(input, "focus", {},
+                   [](LynxUIMethodResult code, const clay::Value&) {
+                     EXPECT_EQ(code, LynxUIMethodResult::kSuccess);
+                   });
+    ASSERT_TRUE(input->IsFocused());
+
+    input->PerformAction();
+    EXPECT_EQ(confirm_events, 1);
+    EXPECT_EQ(blur_events, 0);
+    EXPECT_TRUE(input->IsFocused());
+
+    input->SetAttribute("confirm-enter", clay::Value(false));
+    input->PerformAction();
+    EXPECT_EQ(confirm_events, 2);
+    EXPECT_EQ(blur_events, 1);
+    EXPECT_FALSE(input->IsFocused());
+  };
+  check(new InputView(1, page_.get()), 1);
+  check(new InputNGView(2, page_.get()), 2);
+}
+
+TEST_F_UI(EditableViewTest, TextAreaConfirmEnterControlsFocusOnConfirm) {
+  auto check = [this](BaseView* area, int expected_id) {
+    SCOPED_TRACE(area->GetName());
+    page_->AddChild(area);
+    area->SetAttribute("confirm-type", clay::Value("send"));
+    area->SetAttribute("confirm-enter", clay::Value(true));
+    InvokeUIMethod(area, "setValue", {{"value", clay::Value("area value")}},
+                   [](LynxUIMethodResult code, const clay::Value&) {
+                     EXPECT_EQ(code, LynxUIMethodResult::kSuccess);
+                   });
+
+    int confirm_events = 0;
+    int blur_events = 0;
+    ScopedCallbackReset reset_callback(&custom_event_callback_);
+    custom_event_callback_ = [&](int view_id, const char* event_name,
+                                 clay::Value::Map params) {
+      if (view_id != expected_id) {
+        return;
+      }
+      if (std::strcmp(event_name, event_attr::kEventConfirm) == 0) {
+        ASSERT_NE(params.find("value"), params.end());
+        EXPECT_EQ(params.at("value").GetString(), "area value");
+        ++confirm_events;
+      } else if (std::strcmp(event_name, event_attr::kEventBlur) == 0) {
+        ++blur_events;
+      }
+    };
+
+    InvokeUIMethod(area, "focus", {},
+                   [](LynxUIMethodResult code, const clay::Value&) {
+                     EXPECT_EQ(code, LynxUIMethodResult::kSuccess);
+                   });
+    FocusNode* focused_node = page_->GetFocusManager()->GetLeafFocusedNode();
+    ASSERT_NE(focused_node, nullptr);
+    EXPECT_FALSE(focused_node->IsFocusScope());
+    EXPECT_TRUE(focused_node->IsFocused());
+
+    page_->OnPerformAction(KeyboardAction::kSend);
+    EXPECT_EQ(confirm_events, 1);
+    EXPECT_EQ(blur_events, 0);
+    EXPECT_TRUE(focused_node->IsFocused());
+    EXPECT_EQ(page_->GetFocusManager()->GetLeafFocusedNode(), focused_node);
+
+    area->SetAttribute("confirm-enter", clay::Value(false));
+    page_->OnPerformAction(KeyboardAction::kSend);
+    EXPECT_EQ(confirm_events, 2);
+    EXPECT_EQ(blur_events, 1);
+    EXPECT_FALSE(focused_node->IsFocused());
+    EXPECT_NE(page_->GetFocusManager()->GetLeafFocusedNode(), focused_node);
+  };
+  check(new TextAreaView(1, page_.get()), 1);
+  check(new TextAreaNGView(2, page_.get()), 2);
 }
 
 }  // namespace clay
