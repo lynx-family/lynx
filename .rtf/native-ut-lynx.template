@@ -380,5 +380,23 @@ targets({
         "owners":["dangyingkai", "nihao.royal"],
         "coverage": True,
         "enable_parallel": True,
-    }
+    },
+    "host_script_interceptor_unittests_exec": {
+        "cwd": ".",
+        "owners": ["zhuchengcheng", "yangguangzhao.solace"],
+        "coverage": True,
+        "enable_parallel": True,
+    },
+    "process_runtime_unittests_exec": {
+        "cwd": ".",
+        "owners": ["zhuchengcheng", "yangguangzhao.solace"],
+        "coverage": True,
+        "enable_parallel": True,
+    },
+    "host_script_module_interceptor_unittests_exec": {
+        "cwd": ".",
+        "owners": ["zhuchengcheng", "yangguangzhao.solace"],
+        "coverage": True,
+        "enable_parallel": True,
+    },
 })

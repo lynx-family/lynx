@@ -1,0 +1,25 @@
+# Copyright 2026 The Lynx Authors. All rights reserved.
+# Licensed under the Apache License Version 2.0 that can be found in the
+# LICENSE file in the root directory of this source tree.
+
+jni_register_configs:
+  output_path: platform/android/lynx_host_script/src/main/jni/gen/hsr_so_load.cc
+  custom_headers:
+    - base/include/platform/android/jni_utils.h
+  namespaces:
+    - lynx
+
+gn_configs:
+  output_path: platform/android/lynx_host_script/src/main/jni/BUILD.gn
+  template_name: lynx_core_source_set
+  custom_headers:
+    - core/Lynx.gni
+
+jni_class_configs:
+  output_dir: platform/android/lynx_host_script/src/main/jni/gen
+  jni_classes:
+    - java: platform/android/lynx_host_script/src/main/java/com/lynx/hsr/LynxHostScriptRuntime.java
+    - java: platform/android/lynx_host_script/src/main/java/com/lynx/hsr/LynxHostScript.java
+    - java: platform/android/lynx_host_script/src/main/java/com/lynx/hsr/HostScriptResourceHooks.java
+    - java: platform/android/lynx_host_script/src/main/java/com/lynx/hsr/HostScriptViewHooks.java
+    - java: platform/android/lynx_host_script/src/main/java/com/lynx/hsr/HostScriptPlatformHooks.java

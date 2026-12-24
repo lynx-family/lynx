@@ -8,6 +8,7 @@ import("../../../../config.gni")
 import("../../../../core/Lynx.gni")
 import("../../../../tools/css_generator/css_keywords_podspec.gni")
 import("Podspecs.gni")
+import("host_script.gni")
 
 assert(is_ios)
 
@@ -86,6 +87,120 @@ podspec_target("lynx_podspec") {
     ":UnitTestResource",
     ":UnitTests",
   ]
+}
+
+if (enable_ios_host_script) {
+  # GN generates this source for the initial local Pod install. The source
+  # archive runs the same bundler again before collecting the Pod's files.
+  hsr_embedded_source =
+      rebase_path("$root_gen_dir/hsr_core_js_embedded.cc", "//")
+
+  podspec_target("lynx_host_script_podspec") {
+    global_variables = lynx_podspec_metadata.global_variables
+    output_name = "LynxHostScriptRuntime.podspec"
+    output_path = rebase_path("//")
+    root_specification = {
+      name = "LynxHostScriptRuntime"
+      version = "$lynx_version"
+      summary = "Optional Host Script Runtime (HSR) for Lynx iOS debugging and AI-facing inspection."
+      homepage = "https://github.com/lynx-family/lynx"
+      license = "Apache 2.0"
+      author = "Lynx"
+      source = {
+        git = "https://github.com/lynx-family/lynx.git"
+      }
+      requires_arc = true
+      compiler_flags = [ "-fno-rtti" ]
+      ios = {
+        deployment_target = "10.0"
+      }
+      prepare_command = [
+        "if [ -f \"./js_libraries/host-script-core/scripts/build.mjs\" ]; then",
+        "  NODE_BIN=node",
+        "  if [ -x \"./buildtools/node/bin/node\" ]; then NODE_BIN=\"./buildtools/node/bin/node\"; fi",
+        "  \"\$NODE_BIN\" js_libraries/host-script-core/scripts/build.mjs --output \"" + hsr_embedded_source + "\"",
+        "fi",
+      ]
+      pod_target_xcconfig = {
+        HEADER_SEARCH_PATHS = [
+                                "//",
+                                "//PODS_TARGET_SRCROOT",
+                                "//PODS_ROOT/Lynx",
+                                "//PODS_ROOT/Lynx/lynx",
+                                "//PODS_ROOT/LynxBase/lynx",
+                                "//PODS_ROOT/LynxBase",
+                                "//PODS_ROOT/LynxServiceAPI/lynx",
+                                "//PODS_ROOT/LynxServiceAPI",
+                              ] + PRIMJS_includes
+
+        CLANG_CXX_LANGUAGE_STANDARD = "gnu++17"
+        OTHER_CPLUSPLUSFLAGS =
+            "-fno-aligned-allocation -fno-c++-static-destructors"
+        GCC_PREPROCESSOR_DEFINITIONS = [
+          "OS_IOS=1",
+          "OS_POSIX=1",
+          "HOST_OSTYPE=HOST_IOS",
+          "LYNX_DEBUG=0",
+          "LYNX_ENABLE_E2E_TEST=#{\$enable_e2e_test}",
+          "ENABLE_TRACE_PERFETTO=#{\$enable_trace}",
+          "ENABLE_NAPI_BINDING=1",
+          "NAPI_DISABLE_CPP_EXCEPTIONS",
+          "NAPI_DISABLE_CPP_RTTI",
+          "RAPIDJSON_HAS_STDSTRING=1",
+          "RAPIDJSON_NAMESPACE=lynx::rapidjson",
+          "RAPIDJSON_NAMESPACE_BEGIN=\\\"namespace lynx{namespace rapidjson{\\\"",
+          "RAPIDJSON_NAMESPACE_END=\\\"}};namespace rapidjson=::lynx::rapidjson;\\\"",
+          "JS_ENGINE_TYPE=1",
+          "ENABLE_INSPECTOR=1",
+          "LYNX_ENABLE_FROZEN_MODE=#{\$enable_frozen_mode}",
+        ]
+
+        if (enable_inspector) {
+          GCC_PREPROCESSOR_DEFINITIONS += [ "EXPORT_SYMBOLS_FOR_DEVTOOL=1" ]
+        }
+
+        # Match Lynx/Native's conditional Recorder and Replay subspecs.
+        # HostScript allocates JSExecutor, whose layout depends on Replay.
+        if (enable_recorder) {
+          GCC_PREPROCESSOR_DEFINITIONS += [
+            "ENABLE_TESTBENCH_RECORDER=#{\$enable_recorder}",
+            "ENABLE_TESTBENCH_REPLAY=#{\$enable_recorder}",
+          ]
+        }
+        if (!is_debug) {
+          GCC_PREPROCESSOR_DEFINITIONS += [ "NDEBUG=1" ]
+        }
+      }
+    }
+    deps = [ ":HostScript" ]
+  }
+
+  subspec_target("HostScript") {
+    public_header_files = [ "host_script/LynxHostScript.h" ]
+    sources = public_header_files + [ "host_script/LynxHostScript.mm" ]
+    deps = [
+      "../../../../core/shell/host_script/runtime:host_script",
+      "../../../../core/shell/host_script/runtime:host_script_domain",
+      "../../../../core/shell/host_script/runtime:host_script_platform_registry",
+      "../../../../core/shell/host_script/runtime:host_script_value_snapshot",
+      "../../../../core/shell/host_script/runtime:interceptor_bindings",
+      "../../../../core/shell/host_script/runtime:interceptor_core",
+      "../../../../core/shell/host_script/runtime:jsb_interceptor",
+      "../../../../core/shell/host_script/runtime:lynx_view_registry",
+      "../../../../core/shell/host_script/runtime:process_runtime",
+    ]
+    if (use_flatten_deps) {
+      dependency = lynx_dependency + lynxbase_dependency + [ PrimJS_Qjs_Dep ] +
+                   NapiBinding_Common_deps + QuickJS_deps
+    } else {
+      dependency = [
+        "Lynx/Framework",
+        "Lynx/JSRuntime",
+        "Lynx/NapiBinding",
+        "Lynx/LepusNG",
+      ]
+    }
+  }
 }
 
 subspec_target("Gfx") {

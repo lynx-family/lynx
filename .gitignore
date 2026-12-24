@@ -150,6 +150,11 @@ js_libraries/lynx-core/src/common/feature.ts
 # ignore Gradle files
 **/.gradle/
 
+# Auto generated Host Script JNI and CMake files
+/platform/android/lynx_host_script/src/main/jni/gen/
+/platform/android/lynx_host_script/src/main/jni/BUILD.gn
+/platform/android/lynx_host_script/CMakeLists_impl/
+
 # api metadata
 /tools/api/android
 /tools/api/ios
