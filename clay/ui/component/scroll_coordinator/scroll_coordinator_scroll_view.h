@@ -33,7 +33,7 @@ class ScrollCoordinatorScrollView
   void RemoveChild(BaseView* child) override;
   void HandleEvent(const PointerEvent& event) override;
 
-  void SetToolbarHeight(float height) { toolbar_height_ = height; }
+  void SetToolbarHeight(float height);
 
   void AddEventCallback(const char* event) override;
   void OnLayout(LayoutContext* context) override;
@@ -55,7 +55,9 @@ class ScrollCoordinatorScrollView
 
  private:
   void SetHeadOverSlot(bool head_over_slot);
+  float MaxFoldOffset() const;
   void DidScroll() override;
+  void UpdateScrollStateAndNotify(bool force_offset_event);
 
   // header is mandatory
   ScrollCoordinatorHeader* header_ = nullptr;
