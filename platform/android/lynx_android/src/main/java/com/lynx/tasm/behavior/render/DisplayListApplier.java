@@ -9,6 +9,7 @@ import android.graphics.LinearGradient;
 import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.Picture;
 import android.graphics.PointF;
 import android.graphics.RadialGradient;
 import android.graphics.Rect;
@@ -72,6 +73,8 @@ public class DisplayListApplier implements Drawable.Callback {
   static final int BEGIN_Y_OFFSET = 16;
   static final int BEGIN_W_OFFSET = 20;
   static final int BEGIN_H_OFFSET = 24;
+  static final int BEGIN_OVERFLOW_X_OFFSET = 28;
+  static final int BEGIN_OVERFLOW_Y_OFFSET = 32;
   static final int FILL_COLOR_OFFSET = 4;
   static final int FILL_CLIP_INDEX_OFFSET = 8;
   static final int DRAW_VIEW_ID_OFFSET = 4;
@@ -156,7 +159,11 @@ public class DisplayListApplier implements Drawable.Callback {
   private PlatformRendererContext mContext;
   private int mItemIndex;
   private int mFragmentDepth;
+  private boolean mRootOverflowX;
+  private boolean mRootOverflowY;
   private RectF mRootShadowBounds;
+  private Rect mTextClipBounds;
+  private Picture mOverflowTextPicture;
 
   private WeakReference<IRendererHost> mHostLayer;
 
@@ -381,7 +388,10 @@ public class DisplayListApplier implements Drawable.Callback {
     if (!shouldNormalizeRootGeometry()) {
       return;
     }
-    if (!rect.intersect(getHostBoundsRectF(true))) {
+    RectF bounds = getHostBoundsRectF(true);
+    if (!rect.intersect(mRootOverflowX ? rect.left : bounds.left,
+            mRootOverflowY ? rect.top : bounds.top, mRootOverflowX ? rect.right : bounds.right,
+            mRootOverflowY ? rect.bottom : bounds.bottom)) {
       rect.setEmpty();
     }
   }
@@ -544,7 +554,8 @@ public class DisplayListApplier implements Drawable.Callback {
       return;
     }
 
-    if (textBundle.hasImages()) {
+    boolean hasImages = textBundle.hasImages();
+    if (hasImages) {
       updateInlineImageSpans(textBundle);
     }
 
@@ -554,8 +565,35 @@ public class DisplayListApplier implements Drawable.Callback {
       if (offset != null) {
         canvas.translate(offset.x, offset.y);
       }
-      textLayout.draw(canvas);
+      if (hasImages || !needsOverflowTextRecording(canvas, textLayout)) {
+        textLayout.draw(canvas);
+        return;
+      }
+      if (mOverflowTextPicture == null) {
+        mOverflowTextPicture = new Picture();
+      }
+      Canvas recording =
+          mOverflowTextPicture.beginRecording(textLayout.getWidth(), textLayout.getHeight());
+      try {
+        textLayout.draw(recording);
+      } finally {
+        mOverflowTextPicture.endRecording();
+      }
+      canvas.drawPicture(mOverflowTextPicture);
     }
+  }
+
+  private boolean needsOverflowTextRecording(Canvas canvas, Layout layout) {
+    if ((!mRootOverflowX && !mRootOverflowY) || Build.VERSION.SDK_INT < Build.VERSION_CODES.M
+        || layout.getLineCount() != 1 || !canvas.isHardwareAccelerated()) {
+      return false;
+    }
+    if (mTextClipBounds == null) {
+      mTextClipBounds = new Rect();
+    }
+    return !canvas.getClipBounds(mTextClipBounds)
+        || (mRootOverflowY
+            && (mTextClipBounds.bottom <= 0 || mTextClipBounds.top >= layout.getHeight()));
   }
 
   private void drawTextForTextra(Canvas canvas, int textId) {
@@ -617,6 +655,10 @@ public class DisplayListApplier implements Drawable.Callback {
       switch (op) {
         case OP_BEGIN: {
           boolean isRoot = mFragmentDepth == 0;
+          if (isRoot) {
+            mRootOverflowX = getIntAt(itemByteOffset + BEGIN_OVERFLOW_X_OFFSET) != 0;
+            mRootOverflowY = getIntAt(itemByteOffset + BEGIN_OVERFLOW_Y_OFFSET) != 0;
+          }
           float x = isRoot ? .0f : getFloatAt(itemByteOffset + BEGIN_X_OFFSET);
           float y = isRoot ? .0f : getFloatAt(itemByteOffset + BEGIN_Y_OFFSET);
           canvas.save();
@@ -1179,6 +1221,7 @@ public class DisplayListApplier implements Drawable.Callback {
     mItemsBuffer = itemsBuffer;
     mDataBuffer = dataBuffer;
     mRootShadowBounds = null;
+    mOverflowTextPicture = null;
     reset();
   }
 
