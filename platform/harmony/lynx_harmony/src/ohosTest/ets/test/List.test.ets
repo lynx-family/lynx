@@ -6,10 +6,12 @@ import CanvasGroupTest from './CanvasGroupTest.test';
 import LynxLogContextTest from './LynxLogContextTest.test';
 import LynxErrorTest from './LynxErrorTest.test';
 import DevToolSettingsTest from './DevToolSettingsTest.test';
+import LynxViewGroupTest from './LynxViewGroupTest.test';
 
 export default function testsuite() {
   CanvasGroupTest();
   LynxLogContextTest();
   LynxErrorTest();
   DevToolSettingsTest();
+  LynxViewGroupTest();
 }

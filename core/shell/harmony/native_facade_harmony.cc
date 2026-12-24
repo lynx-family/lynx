@@ -140,7 +140,9 @@ void NativeFacadeHarmony::OnEventFire(long target_id, bool is_stop,
   renderer_->OnEventFire(target_id, is_stop, event_id);
 }
 
-void NativeFacadeHarmony::OnLynxEvent(const lepus::Value& event_detail) {}
+void NativeFacadeHarmony::OnLynxEvent(const lepus::Value& event_detail) {
+  renderer_->OnLynxEvent(event_detail);
+}
 
 void NativeFacadeHarmony::StartRecording(const lepus::Value& value) {}
 
