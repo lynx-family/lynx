@@ -8,6 +8,8 @@ import org.json.simple.JSONObject
 
 ext.ABI_FILTERS = ['armeabi-v7a', 'armeabi', 'arm64-v8a', 'x86']
 def js_engine_type = "quickjs"
+def enableAndroidHostScript =
+    rootProject.findProperty('enable_android_host_script')?.toString()?.equalsIgnoreCase('true') ?: false
 android {
     publishNonDefault true
     compileSdkVersion rootProject.ext.compileSdkVersion
@@ -195,6 +197,10 @@ android {
         androidTest {
             assets.srcDirs = ['src/android_test/assets']
             java.srcDirs += ['src/android_test/java/']
+            if (enableAndroidHostScript) {
+                java.srcDirs += ['../lynx_host_script/src/android_test/lynx_android/java/']
+                resources.srcDirs += ['../lynx_host_script/src/android_test/lynx_android/resources/']
+            }
             manifest.srcFile 'src/android_test/AndroidManifest.xml'
         }
 
@@ -308,6 +314,7 @@ task configGnCompileParas {
             }
         }
     }
+    ext.gnArgs = gnBuildArgs_map
     writeGnArgs(gnBuildArgs_map.toJSONString())
 }
 
@@ -333,6 +340,9 @@ dependencies {
     annotationProcessor project(':LynxProcessor')
 
     androidTestImplementation "junit:junit:4.12"
+    if (enableAndroidHostScript) {
+        androidTestImplementation project(':LynxHostScript')
+    }
     androidTestImplementation "androidx.test:core:1.4.0"
     androidTestImplementation "androidx.recyclerview:recyclerview:1.0.0"
     androidTestCompileOnly project(':LynxProcessor')

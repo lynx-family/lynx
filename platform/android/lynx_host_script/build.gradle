@@ -1,0 +1,154 @@
+// Copyright 2026 The Lynx Authors. All rights reserved.
+// Licensed under the Apache License Version 2.0 that can be found in the
+// LICENSE file in the root directory of this source tree.
+apply plugin: 'com.android.library'
+import org.json.simple.JSONObject
+
+def enableAsan = !rootProject.ext.buildLynxDebugSo &&
+    !gradle.startParameter.taskNames.any { it.toLowerCase(Locale.ROOT).contains('publish') }
+
+android {
+    publishNonDefault true
+    compileSdkVersion rootProject.ext.compileSdkVersion
+    ndkVersion rootProject.ext.ndkVersion
+    defaultConfig {
+        minSdkVersion 16
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        consumerProguardFiles 'consumer-rules.pro'
+        externalNativeBuild {
+            cmake {
+                arguments '-DANDROID_STL=' + getCppLib(), '-DANDROID_PLATFORM=android-22'
+            }
+        }
+        ndk { abiFilters(*rootProject.ext.abiList) }
+    }
+    flavorDimensions 'lynx'
+    productFlavors {
+        noasan {
+            dimension 'lynx'
+            getIsDefault().set(true)
+            externalNativeBuild { cmake { arguments '-DFLAVOR_NAME=noasan' } }
+        }
+        if (enableAsan) {
+            asan {
+                dimension 'lynx'
+                externalNativeBuild { cmake { arguments '-DFLAVOR_NAME=asan' } }
+            }
+        }
+    }
+    buildTypes {
+        debug {
+            externalNativeBuild { cmake { arguments '-DBUILD_TYPE=debug' } }
+        }
+        release {
+            minifyEnabled false
+            externalNativeBuild { cmake { arguments '-DBUILD_TYPE=release' } }
+        }
+    }
+    externalNativeBuild {
+        cmake {
+            path 'CMakeLists.txt'
+            version CMAKE_VERSION
+        }
+    }
+    packagingOptions {
+        // The host owns the selected engine and every common native dependency.
+        exclude 'lib/*/liblynx.so'
+        exclude 'lib/*/liblynx_debug.so'
+        exclude 'lib/*/liblynxbase.so'
+        exclude 'lib/*/liblynxtrace.so'
+        exclude 'lib/*/liblynxgfx.so'
+        exclude 'lib/*/liblynx_service_api.so'
+        exclude 'lib/*/libnapi.so'
+        exclude 'lib/*/libquick.so'
+        exclude 'lib/*/libc++_shared.so'
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+}
+
+// Reuse the exact ABI configuration of the engine selected by the host.
+def engineProject = project(':LynxAndroid')
+def hsrFlavors = enableAsan ? ['noasan', 'asan'] : ['noasan']
+def engineFlavors = hsrFlavors.collectEntries { [(it): it] }
+def hsrBuildTypes = getFlavorNamesAndBuildTypes(project)[1]
+if (hsrBuildTypes.isEmpty()) hsrBuildTypes = ['debug', 'release']
+def isHostScriptNativeTask = { task ->
+    !task.name.startsWith('externalNativeBuildClean') &&
+        ['generateJsonModel', 'configureCMake', 'externalNativeBuild', 'buildCMake'].any {
+            task.name.startsWith(it)
+        }
+}
+task configHostScriptGnArgs {
+    dependsOn ':LynxAndroid:configGnCompileParas'
+    doLast {
+        JSONObject variants = new JSONObject()
+        // HostScript generates CMake separately, so pass its AGP-resolved NDK to GN.
+        def ndkDirectory = android.ndkDirectory.absolutePath.replace('\\', '/')
+        def engineArgs = engineProject.tasks.configGnCompileParas.gnArgs
+        def nativeTasks = gradle.taskGraph.allTasks.findAll {
+            it.project == project && isHostScriptNativeTask(it)
+        }
+        engineFlavors.each { flavor, selectedEngineFlavor ->
+            hsrBuildTypes.each { buildType ->
+                def suffix = flavor.capitalize() + buildType.capitalize()
+                if (nativeTasks && !nativeTasks.any { it.name.contains(suffix) }) return
+                rootProject.ext.abiList.each { abi ->
+                    def variant = selectedEngineFlavor + buildType + abi
+                    if (!engineArgs.containsKey(variant)) {
+                        throw new GradleException("Missing engine GN configuration: ${variant}")
+                    }
+                    JSONObject args = new JSONObject(engineArgs[variant])
+                    args.put('overlay_ndk_dir', ndkDirectory)
+                    args.put('host_script_engine_flavor', selectedEngineFlavor)
+                    args.put('enable_android_host_script', 'true')
+                    variants.put(flavor + buildType + abi, args)
+                }
+            }
+        }
+        exec {
+            workingDir rootProject.file('../..')
+            rootProject.ext.configurePythonExec(delegate,
+                'buildtools/tools_shared/tools_shared/android_tools/write_gn_args.py',
+                '--project-name', 'hsr', '--gn-args', variants.toJSONString().replaceAll('"', '#'))
+        }
+    }
+}
+task generateHostScriptCmake {
+    dependsOn configHostScriptGnArgs
+    dependsOn ':LynxAndroid:extractJNIFiles'
+    doLast {
+        exec {
+            workingDir rootProject.file('../..')
+            rootProject.ext.configurePythonExec(delegate,
+                'buildtools/tools_shared/tools_shared/android_tools/generate_cmake_scripts_from_gn.py',
+                '--target', '//platform/android/lynx_host_script:LynxHostScript',
+                '--project-name', 'hsr')
+        }
+    }
+}
+tasks.whenTaskAdded { task ->
+    if (isHostScriptNativeTask(task)) {
+        task.dependsOn generateHostScriptCmake
+        engineFlavors.each { flavor, selectedEngineFlavor ->
+            hsrBuildTypes.each { buildType ->
+                def suffix = flavor.capitalize() + buildType.capitalize()
+                if (task.name == "externalNativeBuild${suffix}" ||
+                    task.name.startsWith("buildCMake${suffix}")) {
+                    task.dependsOn ":LynxAndroid:externalNativeBuild${selectedEngineFlavor.capitalize()}${buildType.capitalize()}"
+                    task.dependsOn ":LynxBase:externalNativeBuild${flavor.capitalize()}${buildType.capitalize()}"
+                    task.dependsOn ":LynxTrace:externalNativeBuild${flavor.capitalize()}${buildType.capitalize()}"
+                }
+            }
+        }
+    }
+}
+
+dependencies {
+    compileOnly project(':LynxAndroid')
+    compileOnly project(':LynxBase')
+    compileOnly project(':LynxTrace')
+    compileOnly 'androidx.annotation:annotation:1.0.0'
+}

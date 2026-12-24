@@ -29,6 +29,8 @@ include ':lynx_service_devtool'
 project(":lynx_service_devtool").projectDir = new File(rootProject.projectDir, './lynx_service/lynx_service_devtool')
 include ':LynxDevtool'
 project(":LynxDevtool").projectDir = new File(rootProject.projectDir, './lynx_devtool')
+include ':LynxHostScript'
+project(":LynxHostScript").projectDir = new File(rootProject.projectDir, './lynx_host_script')
 include ":BaseDevtool"
 project(':BaseDevtool').projectDir = new File(rootProject.projectDir, '../../devtool/base_devtool/android/base_devtool')
 include ':lynx_service_http'

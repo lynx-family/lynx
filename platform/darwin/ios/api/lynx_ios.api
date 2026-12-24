@@ -2284,6 +2284,12 @@ public class LynxHostPlatformTiming : NSObject {
   public instancetype LynxHostPlatformTiming::initWithDictionary:(NSDictionary *dictionary);
 }
 
+public class LynxHostScript : NSObject {
+  public void LynxHostScript::install();
+  public void LynxHostScript::loadScript:fromURL:thread:completion:(NSString *source,[fromURL] BOOL fromURL,[thread] LynxHostScriptThread thread,[completion] LynxHostScriptCompletion completion);
+  public void LynxHostScript::evaluate:thread:completion:(NSString *expression,[thread] LynxHostScriptThread thread,[completion] LynxHostScriptCompletion completion);
+}
+
 public protocol LynxHttpInterceptor-p :  {
   public LynxHttpResponse * LynxHttpInterceptor-p::interceptRequest:(LynxHttpRequest *request);
   public void LynxHttpInterceptor-p::onRequest:(LynxHttpRequest *request);
@@ -7136,6 +7142,14 @@ public enum LynxUnifiedGestureInputType {
 }
 
   public typedef NS_OPTIONS(NSUInteger, LynxUnifiedGestureRegistration);
+
+public enum LynxHostScriptThread {
+  LynxHostScriptThreadBTS
+  LynxHostScriptThreadMTS
+  LynxHostScriptThreadUI
+}
+
+  typedef void(^ LynxHostScriptCompletion) (NSString *_Nullable valueJSON, NSString *_Nullable error)
 
 public enum LynxEngineState {
   LynxEngineStateUnloaded
