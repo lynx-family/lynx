@@ -113,7 +113,7 @@ public class LayoutAnimationManager {
     }
 
     if (animation == null) {
-      if (mOriginAlpha != -1.0f) {
+      if (mOriginAlpha != -1.0f && !ui.hasRoutedOpacity()) {
         view.setAlpha(mOriginAlpha);
       }
       if (mUI != null) {

@@ -1128,9 +1128,7 @@ void CSSTransitionManager::StopTransitionAnimator(
     }
     animations_map_.erase(animation);
   }
-  if (kHasPlatformAnimationBackend) {
-    CancelPlatformTransition(css_id);
-  }
+  CancelPlatformTransition(css_id);
 }
 
 CSSTransitionManager::PlatformTransition*
@@ -1147,6 +1145,9 @@ CSSTransitionManager::FindPlatformTransition(tasm::CSSPropertyID css_id) {
 
 void CSSTransitionManager::CancelPlatformTransition(
     tasm::CSSPropertyID css_id) {
+  if constexpr (!kHasPlatformAnimationBackend) {
+    return;
+  }
   if (auto* transition = FindPlatformTransition(css_id);
       transition && transition->state) {
     RemovePlatformTransition(*transition, true);

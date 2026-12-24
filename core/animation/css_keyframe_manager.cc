@@ -402,6 +402,27 @@ void CSSKeyframeManager::RestartUIKitAnimation(const base::String& name) {
   }
 }
 
+bool CSSKeyframeManager::HasRoutedKeyframes() const {
+  return std::any_of(
+      platform_animations_.begin(), platform_animations_.end(),
+      [](const auto& state) { return state && !state->use_uikit; });
+}
+
+void CSSKeyframeManager::CancelRoutedKeyframes() {
+  // Explicit UIKit requests are independent of CSS routing.
+  auto& states = platform_animations_;
+  auto end =
+      std::remove_if(states.begin(), states.end(), [this](const auto& state) {
+        if (!state || state->use_uikit) {
+          return false;
+        }
+        QueuePlatformAnimationCommands(
+            *state, gfx::PlatformAnimationCommandType::kCancel);
+        return true;
+      });
+  states.erase(end, states.end());
+}
+
 bool CSSKeyframeManager::PlatformKeyframeCanAffectProperty(
     tasm::CSSPropertyID property) const {
   return HasPlatformEffect(property, /*uikit_only=*/false);

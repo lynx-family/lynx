@@ -26,8 +26,10 @@ import android.graphics.Rect;
 import android.os.Build;
 import android.util.SparseArray;
 import android.view.View;
+import android.view.animation.Interpolator;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.annotation.RestrictTo;
 import com.lynx.react.bridge.ReadableArray;
 import com.lynx.react.bridge.ReadableMap;
 import com.lynx.tasm.animation.AnimationConstant;
@@ -42,6 +44,7 @@ import com.lynx.tasm.behavior.ui.UIShadowProxy;
 import com.lynx.tasm.behavior.ui.utils.TransformProps;
 import com.lynx.tasm.behavior.ui.utils.TransformRaw;
 import com.lynx.tasm.event.LynxCustomEvent;
+import com.lynx.tasm.utils.UIThreadUtils;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -88,10 +91,17 @@ public class TransitionAnimationManager {
   }
   public boolean initializeFromConfig(final @Nullable ReadableMap config) {
     if (config == null) {
+      if (hasRoutedTransitions()) {
+        mAnimationInfo.clear();
+        endAllAnimators();
+      }
       return false;
     }
     ReadableArray tranArr = config.getArray(AnimationConstant.TRANSITION);
     if (tranArr == null) {
+      if (hasRoutedTransitions()) {
+        mAnimationInfo.clear();
+      }
       endAllAnimators();
       return false;
     }
@@ -190,7 +200,9 @@ public class TransitionAnimationManager {
   }
 
   public boolean hasAnimationRunning() {
-    return !mRunningAnimators.isEmpty();
+    return !mRunningAnimators.isEmpty()
+        || (mRoutedOpacity != null && mRoutedOpacity.animator != null)
+        || (mRoutedTransform != null && mRoutedTransform.animator != null);
   }
 
   public boolean applyPropertyTransition(
@@ -340,24 +352,14 @@ public class TransitionAnimationManager {
           @Override
           public void onAnimationEnd(Animator animation) {
             super.onAnimationEnd(animation);
-            lynxUI.getView().setAlpha(newAlpha);
-            if (lynxUI.getParent() instanceof UIShadowProxy) {
-              ((UIShadowProxy) (lynxUI.getParent())).notifyAnimating();
-            }
+            applyAnimatedOpacity(lynxUI, lynxUI.getView(), newAlpha);
             mRunningAnimators.remove(AnimationConstant.PROP_OPACITY);
           }
         });
-        animator.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
-          @Override
-          public void onAnimationUpdate(ValueAnimator animation) {
-            Object value = animation.getAnimatedValue();
-            if (null != value) {
-              float newValue = (float) value;
-              lynxUI.getView().setAlpha(newValue);
-              if (lynxUI.getParent() instanceof UIShadowProxy) {
-                ((UIShadowProxy) (lynxUI.getParent())).notifyAnimating();
-              }
-            }
+        animator.addUpdateListener(animation -> {
+          Object alpha = animation.getAnimatedValue();
+          if (alpha != null) {
+            applyAnimatedOpacity(lynxUI, lynxUI.getView(), (float) alpha);
           }
         });
         mHasAlphaTransition = true;
@@ -690,9 +692,315 @@ public class TransitionAnimationManager {
     mIdleAnimators.clear();
   }
 
+  /** @hide */
+  @RestrictTo(RestrictTo.Scope.LIBRARY)
+  public static void applyAnimatedOpacity(LynxUI<?> ui, View view, float opacity) {
+    view.setAlpha(opacity);
+    if (ui.getParent() instanceof UIShadowProxy) {
+      ((UIShadowProxy) ui.getParent()).notifyAnimating();
+    }
+  }
+
+  /** @endhide */ // cspell:ignore endhide
+
   private boolean containsAnimation(int prop) {
     return mAnimationInfo.indexOfKey(prop) >= 0;
   }
+
+  private Transition mRoutedOpacity;
+  private Transition mRoutedTransform;
+
+  /** @hide */
+  @RestrictTo(RestrictTo.Scope.LIBRARY)
+  public Transition transition(LynxUI<?> ui, boolean transform) {
+    if (transform) {
+      if (mRoutedTransform == null) {
+        mRoutedTransform = new Transition(ui, true);
+      }
+      return mRoutedTransform;
+    }
+    if (mRoutedOpacity == null) {
+      mRoutedOpacity = new Transition(ui, false);
+    }
+    return mRoutedOpacity;
+  }
+
+  public boolean hasRoutedTransitions() {
+    return mRoutedOpacity != null || mRoutedTransform != null;
+  }
+
+  public float[] routedValue(boolean transform) {
+    Transition slot = transform ? mRoutedTransform : mRoutedOpacity;
+    return slot == null ? null : slot.value;
+  }
+
+  public void disposeRoutedTransitions() {
+    Transition opacity = mRoutedOpacity;
+    Transition transform = mRoutedTransform;
+    mRoutedOpacity = mRoutedTransform = null;
+    if (opacity != null) {
+      opacity.dispose();
+    }
+    if (transform != null) {
+      transform.dispose();
+    }
+  }
+
+  public interface Completion {
+    boolean complete(int result);
+  }
+
+  public interface Snapshot {
+    void publish(float[] value, long localTimeMs, boolean started);
+  }
+
+  public static final class Transition
+      extends AnimatorListenerAdapter implements ValueAnimator.AnimatorUpdateListener {
+    public static final int INTERRUPTED = 0, FINISHED = 1, DISCARDED = 2;
+    // A held effect remains visible until Core commits the replacement.
+    private static final int IDLE = 0, DELAYED = 1, RUNNING = 2, HOLDING = 3, DETACHED = 4,
+                             ENDED = 5, HOLDING_TIMELINE = 6;
+    private final String name;
+    private ValueAnimator animator;
+    private Completion completion;
+    private int state = IDLE;
+    private long id, generation, delay, localTime, startOffset;
+    private Interpolator easing;
+    private float[] startValue, endValue;
+    private float[] rawStart, rawEnd;
+    private float[] value;
+
+    private final LynxUI<?> ui;
+    private final View view;
+    private final boolean transform;
+    private volatile boolean disposed;
+
+    private Transition(LynxUI<?> ui, boolean transform) {
+      this.ui = ui;
+      view = ui.getView();
+      this.transform = transform;
+      name = transform ? "transform" : "opacity";
+    }
+
+    private boolean valid() {
+      return !disposed && ui.getView() == view && !ui.isDetachedWithView();
+    }
+
+    private void render() {
+      ui.renderRoutedProperty(view, transform);
+    }
+
+    private void dispose() {
+      disposed = true;
+      UIThreadUtils.runOnUiThreadImmediately(() -> {
+        boolean owned = value != null;
+        finish(IDLE, DISCARDED);
+        if (owned) {
+          render();
+        }
+      });
+    }
+
+    public boolean start(long nextId, long nextGeneration, float[] frames, long duration,
+        long nextDelay, Completion nextCompletion) {
+      long holdTime = Math.max(0L, nextDelay);
+      if (!UIThreadUtils.isOnUiThread() || !valid() || duration < 0
+          || duration > Long.MAX_VALUE - holdTime || nextId < id
+          || (nextId == id && nextGeneration <= generation)) {
+        return false;
+      }
+      int size = transform ? TransformProps.TRANSFORM_SIZE : 1;
+      float[] from = new float[size], to = new float[size];
+      Interpolator curve;
+      try {
+        int next = TransformProps.readAnimationFrame(frames, 0, from);
+        if (TransformProps.readAnimationFrame(frames, next, to) != frames.length) {
+          return false;
+        }
+        curve = InterpolatorFactory.forTrack(frames, 1);
+        if (transform) {
+          // Keep typed endpoints only for a transition timeline handoff.
+          int header = InterpolatorFactory.VALUE_OFFSET + 1;
+          rawStart = value == null ? java.util.Arrays.copyOfRange(frames, header, next) : null;
+          rawEnd = java.util.Arrays.copyOfRange(frames, next + header, frames.length);
+        }
+      } catch (IllegalArgumentException invalid) {
+        return false;
+      }
+      boolean replacing = animator != null || state == HOLDING_TIMELINE;
+      long elapsed = Math.max(0L, localTime - delay);
+      finish(DELAYED, INTERRUPTED);
+      easing = curve;
+      startValue = value != null ? value : from;
+      endValue = to;
+      id = nextId;
+      generation = nextGeneration;
+      delay = holdTime;
+      // Seek through the original easing curve without shortening its duration.
+      startOffset = nextDelay < 0 ? -Math.max(nextDelay, -duration) : 0;
+      localTime = startOffset;
+      completion = nextCompletion;
+      ValueAnimator current = ValueAnimator.ofFloat(0f, 1f).setDuration(delay + duration);
+      current.setInterpolator(null);
+      current.addUpdateListener(this);
+      current.addListener(this);
+      animator = current;
+      // A jump-start curve must not advance during the delay.
+      // Keep startValue intact for a timeline snapshot when Core takes over.
+      value = startValue.clone();
+      if (startOffset == 0) {
+        render();
+      }
+      if (replacing) {
+        ui.sendRoutedEvent("transitioncancel", name, true, elapsed);
+      }
+      if (isCurrent(current) && startOffset > 0) {
+        if (startOffset == duration) {
+          current.end();
+          return true;
+        }
+        current.setCurrentPlayTime(startOffset);
+      }
+      if (isCurrent(current)) {
+        current.start();
+      }
+      return true;
+    }
+
+    @Override
+    public void onAnimationUpdate(ValueAnimator current) {
+      if (!isCurrent(current)) {
+        return;
+      }
+      localTime = Math.round(current.getAnimatedFraction() * (double) current.getDuration());
+      if (localTime < delay) {
+        return;
+      }
+      if (state == DELAYED) {
+        state = RUNNING;
+        ui.sendRoutedEvent("transitionstart", name, true, startOffset);
+        if (!isCurrent(current)) {
+          return;
+        }
+      }
+      // Like the legacy transition, interpolate every component with one fraction.
+      // Keep the animator linear so snapshots and events use the original timeline.
+      long duration = current.getDuration() - delay;
+      float progress = delay == 0 || duration == 0 ? current.getAnimatedFraction()
+                                                   : (float) (localTime - delay) / duration;
+      float fraction = duration == 0 ? 1f : easing.getInterpolation(progress);
+      for (int i = 0; i < value.length; ++i) {
+        value[i] = startValue[i] + fraction * (endValue[i] - startValue[i]);
+      }
+      if (!transform) {
+        value[0] = Math.max(0f, Math.min(1f, value[0]));
+      }
+      render();
+    }
+
+    @Override
+    public void onAnimationEnd(Animator current) {
+      if (isCurrent(current) && finish(ENDED, FINISHED)) {
+        ui.sendRoutedEvent("transitionend", name, true, current.getDuration() - delay);
+      }
+    }
+
+    private boolean isCurrent(Animator current) {
+      if (animator != current) {
+        return false;
+      }
+      if (!valid()) {
+        dispose();
+        return false;
+      }
+      return true;
+    }
+
+    private boolean finish(int next, int result) {
+      ValueAnimator current = animator;
+      animator = null;
+      state = next;
+      if (current != null && result != FINISHED) {
+        current.cancel();
+      }
+      if (next != HOLDING && next != HOLDING_TIMELINE && next != DELAYED) {
+        value = null;
+        rawStart = null;
+        // A queued presentation snapshot can arrive just after completion.
+        if (next != ENDED) {
+          rawEnd = null;
+        }
+      }
+      Completion callback = completion;
+      completion = null;
+      if (next == ENDED) {
+        render();
+      }
+      return callback != null && callback.complete(result);
+    }
+
+    private float[] snapshotValue(float[] sample) {
+      if (!transform) {
+        return sample;
+      }
+      if (sample == startValue && rawStart != null) {
+        return rawStart;
+      }
+      if (sample == endValue) {
+        return rawEnd;
+      }
+      return TransformProps.animationSnapshot(
+          rawEnd, sample, ui.getLatestWidth(), ui.getLatestHeight());
+    }
+
+    public void stop(long targetId, long targetGeneration, boolean cancel, boolean timeline,
+        boolean keepEffect, @Nullable Snapshot snapshot) {
+      if (targetId != id || state == IDLE || disposed
+          || (snapshot != null ? targetGeneration != generation : targetGeneration < generation)) {
+        return;
+      }
+      generation = targetGeneration;
+      boolean playing = animator != null;
+      // Capturing the timeline defers cancellation. Capturing presentation
+      // cancels immediately, while keeping the sampled value until release.
+      boolean pending = playing || state == HOLDING_TIMELINE;
+      boolean notify = false;
+      if (snapshot == null || cancel) {
+        notify = cancel && (pending || state == DETACHED);
+        finish(!cancel && (pending || state == DETACHED) ? DETACHED : IDLE, INTERRUPTED);
+      } else if (timeline) {
+        if (!playing) {
+          return;
+        }
+        // Core applies the signed CSS delay again when sampling this timeline.
+        snapshot.publish(snapshotValue(startValue), localTime - startOffset, state == RUNNING);
+        finish(keepEffect ? HOLDING_TIMELINE : DETACHED, INTERRUPTED);
+      } else if (state != DETACHED) {
+        snapshot.publish(snapshotValue(value == null ? endValue : value), 0, false);
+        notify = pending;
+        finish(HOLDING, INTERRUPTED);
+      }
+      render();
+      if (notify) {
+        ui.sendRoutedEvent("transitioncancel", name, true, Math.max(0L, localTime - delay));
+      }
+    }
+  }
+
+  public void stopTransition(long id, long generation, boolean cancel, boolean timeline,
+      boolean keepEffect, @Nullable Snapshot snapshot) {
+    if (!UIThreadUtils.isOnUiThread()) {
+      disposeRoutedTransitions();
+      return;
+    }
+    if (mRoutedOpacity != null && mRoutedOpacity.id == id) {
+      mRoutedOpacity.stop(id, generation, cancel, timeline, keepEffect, snapshot);
+    } else if (mRoutedTransform != null) {
+      mRoutedTransform.stop(id, generation, cancel, timeline, keepEffect, snapshot);
+    }
+  }
+
+  /** @endhide */ // cspell:ignore endhide
 
   private static class TransitionListener extends AnimatorListenerAdapter {
     private static final String sEventStart = "transitionstart";
@@ -816,6 +1124,7 @@ public class TransitionAnimationManager {
   }
 
   public void onDestroy() {
+    disposeRoutedTransitions();
     endAllAnimators();
   }
 

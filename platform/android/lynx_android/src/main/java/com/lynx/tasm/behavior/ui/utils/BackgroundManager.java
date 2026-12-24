@@ -9,7 +9,9 @@ import android.graphics.drawable.Drawable;
 import android.graphics.drawable.LayerDrawable;
 import android.os.Build;
 import android.renderscript.Matrix4f;
+import android.view.View;
 import androidx.annotation.Nullable;
+import androidx.annotation.RestrictTo;
 import androidx.core.view.ViewCompat;
 import com.lynx.tasm.behavior.LynxContext;
 import com.lynx.tasm.behavior.ui.LynxUI;
@@ -20,6 +22,7 @@ import java.util.List;
 public class BackgroundManager extends LynxBackground {
   private WeakReference<LynxUI> mUI;
   private TransformProps mTransformProps;
+  @Nullable private float[] mRoutedTransform;
   private PointF mPostTranslate = null;
   private PointF mMotionPathPostTranslate = null;
   private float mTranslateZ;
@@ -64,18 +67,18 @@ public class BackgroundManager extends LynxBackground {
     return 0;
   }
 
+  private static void resetViewTransform(View view) {
+    view.setTranslationX(0);
+    view.setTranslationY(0);
+    applyRotationAndScale(view, 0, 0, 0, 1, 1);
+  }
+
   private void resetTransform() {
     LynxUI ui = mUI.get();
     if (ui == null || ui.getView() == null) {
       return;
     }
-    ui.getView().setTranslationX(0);
-    ui.getView().setTranslationY(0);
-    ui.getView().setRotation(0);
-    ui.getView().setRotationX(0);
-    ui.getView().setRotationY(0);
-    ui.getView().setScaleX(1);
-    ui.getView().setScaleY(1);
+    resetViewTransform(ui.getView());
     mTransformProps = null;
     updateViewTranslation();
   }
@@ -138,7 +141,59 @@ public class BackgroundManager extends LynxBackground {
     ui.setSkewY(mTransformProps.getSkewY());
     ui.getView().invalidate();
   }
+
+  private static void applyRotationAndScale(
+      View view, float rotation, float rotationX, float rotationY, float scaleX, float scaleY) {
+    view.setRotation(rotation);
+    view.setRotationX(rotationX);
+    view.setRotationY(rotationY);
+    view.setScaleX(scaleX);
+    view.setScaleY(scaleY);
+  }
+
+  /** @hide */
+  @RestrictTo(RestrictTo.Scope.LIBRARY)
+  public void setRoutedTransform(View target, @Nullable float[] value) {
+    LynxUI ui = mUI.get();
+    if (value != null && (ui == null || ui.getView() != target)) {
+      return;
+    }
+    boolean first = mRoutedTransform == null;
+    mRoutedTransform = value;
+    if (value == null) {
+      // resetTransform only restores XY. A routed matrix can also set Z.
+      ViewCompat.setTranslationZ(target, 0);
+      if (ui == null || ui.getView() == null) {
+        resetViewTransform(target);
+      } else {
+        setTransform(ui.getTransformRaws());
+      }
+      return;
+    }
+    if (first) {
+      ui.setSkewX(0);
+      ui.setSkewY(0);
+    }
+    updateViewTranslation();
+    ViewCompat.setTranslationZ(target, value[TransformProps.TZ]);
+    applyRotationAndScale(target, value[TransformProps.RZ], value[TransformProps.RX],
+        value[TransformProps.RY], value[TransformProps.SX], value[TransformProps.SY]);
+  }
+
+  @RestrictTo(RestrictTo.Scope.LIBRARY)
+  public void updateRoutedTranslation() {
+    if (mRoutedTransform != null
+        && (mRoutedTransform[TransformProps.PERCENT_X] != 0
+            || mRoutedTransform[TransformProps.PERCENT_Y] != 0)) {
+      updateViewTranslation();
+    }
+  }
+  /** @endhide */
+
   public void setTransform(@Nullable List<TransformRaw> styleProperty) {
+    if (mRoutedTransform != null) {
+      return;
+    }
     LynxUI ui = mUI.get();
     if (ui == null) {
       return;
@@ -170,11 +225,9 @@ public class BackgroundManager extends LynxBackground {
       // mTranslateZ = mMatrixDecompositionContext.getTranslationZ();
       // ui.setZIndex(Math.round(mTranslateZ));
     }
-    ui.getView().setRotation(mTransformProps.getRotation());
-    ui.getView().setRotationX(mTransformProps.getRotationX());
-    ui.getView().setRotationY(mTransformProps.getRotationY());
-    ui.getView().setScaleX(mTransformProps.getScaleX());
-    ui.getView().setScaleY(mTransformProps.getScaleY());
+    applyRotationAndScale(ui.getView(), mTransformProps.getRotation(),
+        mTransformProps.getRotationX(), mTransformProps.getRotationY(), mTransformProps.getScaleX(),
+        mTransformProps.getScaleY());
     ui.setSkewX(mTransformProps.getSkewX());
     ui.setSkewY(mTransformProps.getSkewY());
     ui.getView().invalidate();
@@ -194,7 +247,12 @@ public class BackgroundManager extends LynxBackground {
       x += mMotionPathPostTranslate.x;
       y += mMotionPathPostTranslate.y;
     }
-    if (mTransformProps != null) {
+    if (mRoutedTransform != null) {
+      x += mRoutedTransform[TransformProps.TX]
+          + mRoutedTransform[TransformProps.PERCENT_X] * ui.getLatestWidth();
+      y += mRoutedTransform[TransformProps.TY]
+          + mRoutedTransform[TransformProps.PERCENT_Y] * ui.getLatestHeight();
+    } else if (mTransformProps != null) {
       x += mTransformProps.getTranslationX();
       y += mTransformProps.getTranslationY();
     }

@@ -28,6 +28,7 @@
 #include "core/renderer/css/unit_handler.h"
 #include "core/renderer/dom/element.h"
 #include "core/renderer/dom/element_manager.h"
+#include "core/renderer/dom/fiber/platform_types.h"
 #include "core/renderer/dom/vdom/radon/radon_component.h"
 #include "core/renderer/starlight/types/nlength.h"
 #include "core/renderer/tasm/react/testing/mock_painting_context.h"
@@ -37,6 +38,7 @@
 #include "core/style/filter_data.h"
 #include "core/style/transform_raw_data.h"
 #include "core/style/transition_data.h"
+#include "gfx/animation/capabilities/android_animation_capabilities_generated.h"
 #include "gfx/animation/capabilities/ios_animation_capabilities_generated.h"
 #include "third_party/googletest/googletest/include/gtest/gtest.h"
 
@@ -122,8 +124,11 @@ class RoutingMockPaintingContext : public MockPaintingContext {
  public:
   const gfx::AnimationBackendCapabilities& GetPlatformAnimationCapabilities()
       override {
-    return gfx::GetIOSAnimationBackendCapabilities();
+    return use_android_backend ? gfx::GetAndroidAnimationBackendCapabilities()
+                               : gfx::GetIOSAnimationBackendCapabilities();
   }
+
+  bool use_android_backend = false;
 };
 
 }  // namespace
@@ -134,15 +139,17 @@ class CSSTransitionManagerTest : public ::testing::Test {
   ~CSSTransitionManagerTest() override {}
   std::unique_ptr<lynx::tasm::ElementManager> manager;
   std::shared_ptr<::testing::NiceMock<test::MockTasmDelegate>> tasm_mediator;
+  RoutingMockPaintingContext* painting_context = nullptr;
 
   void SetUp() override {
     LynxEnvConfig lynx_env_config(kWidth, kHeight, kDefaultLayoutsUnitPerPx,
                                   kDefaultPhysicalPixelsPerLayoutUnit);
     tasm_mediator = std::make_shared<
         ::testing::NiceMock<lynx::tasm::test::MockTasmDelegate>>();
+    auto context = std::make_unique<RoutingMockPaintingContext>();
+    painting_context = context.get();
     manager = std::make_unique<lynx::tasm::ElementManager>(
-        std::make_unique<RoutingMockPaintingContext>(), tasm_mediator.get(),
-        lynx_env_config);
+        std::move(context), tasm_mediator.get(), lynx_env_config);
     auto config = std::make_shared<PageConfig>();
     config->SetEnableZIndex(true);
     manager->SetConfig(config);
@@ -854,7 +861,152 @@ TEST_F(CSSTransitionManagerTest,
   EXPECT_EQ(commands.back().type, Command::kCancel);
 }
 
-TEST_F(CSSTransitionManagerTest, RoutesTransitionWithNegativeDelay) {
+class RoutedOpacityTest : public CSSTransitionManagerTest,
+                          public ::testing::WithParamInterface<bool> {
+  void SetUp() override {
+    CSSTransitionManagerTest::SetUp();
+    painting_context->use_android_backend = GetParam();
+  }
+};
+
+INSTANTIATE_TEST_SUITE_P(Platform, RoutedOpacityTest, ::testing::Bool());
+
+TEST_P(RoutedOpacityTest, RespectsExplicitAnimatorSelection) {
+  if constexpr (GetOSType() == OSType::kHarmony) {
+    GTEST_SKIP() << "Harmony always uses the new animator";
+  }
+  manager->GetConfig()->SetEnableNewAnimator(TernaryBool::FALSE_VALUE);
+  ASSERT_TRUE(InitRoutedElement()->use_cpp_animation_builder());
+  manager->SetEnableSimpleStyle(true);
+  for (const auto* tag : {"image", "text"}) {
+    auto target = manager->CreateFiberElement(tag);
+    EXPECT_TRUE(target->supports_platform_animation_routing());
+  }
+  manager->SetEnableSimpleStyle(false);
+  manager->GetConfig()->SetEnableNewAnimator(TernaryBool::TRUE_VALUE);
+  for (const auto& value : {lepus::Value(false), lepus::Value("false")}) {
+    auto element = InitRoutedElement();
+    ASSERT_TRUE(element->supports_platform_animation_routing());
+    element->SetAttribute(base::String("enable-new-animator"), value);
+    element->ConsumeAllAttributes();
+    EXPECT_FALSE(element->use_cpp_animation_builder());
+    auto& style = *element->computed_css_style();
+    SetTransitionProperties(style,
+                            {starlight::AnimationPropertyType::kOpacity});
+    style.animation_data().emplace_back().name = base::String("fade");
+    element->has_transition_props_changed_ = true;
+    element->has_keyframe_props_changed_ = true;
+    bool update = false;
+    element->FinalizeAnimationPropsChange(update);
+    ASSERT_TRUE(element->prop_bundle_);
+    EXPECT_TRUE(element->prop_bundle_->Contains("animation"));
+    EXPECT_TRUE(element->prop_bundle_->Contains("transition"));
+    EXPECT_FALSE(element->HasPendingPlatformAnimationCommands());
+  }
+}
+
+TEST_F(CSSTransitionManagerTest, AndroidRoutesTransformAndMultiTrackKeyframes) {
+  if constexpr (GetOSType() == OSType::kHarmony) {
+    GTEST_SKIP();
+  }
+  painting_context->use_android_backend = true;
+  manager->SetInspectorAnimationObserver(
+      std::make_shared<InspectorAnimationObserver>());
+  manager->GetConfig()->SetEnableNewAnimator(TernaryBool::TRUE_VALUE);
+  auto element = InitRoutedElement();
+  animation::CSSTransitionManager transition(element.get());
+  auto shift = MakeTransformTransitionStyle("translateX(80px)", "500px");
+  auto turn = MakeTransformTransitionStyle("rotateX(60deg)", "500px");
+  UpdateTransition(transition, shift, turn);
+  ASSERT_TRUE(transition.HasRoutedTransition(kPropertyIDTransform));
+  UpdateTransition(transition, turn,
+                   MakeTransformTransitionStyle("rotateY(90deg)", "500px"));
+  EXPECT_EQ(element->platform_animation_commands_->back().type,
+            Command::kUpdate);
+
+  auto target = InitRoutedElement();
+  target->SetJSEventHandler("animationiteration", "bindEvent", "onIteration");
+  auto& keyframe =
+      target->computed_css_style()->animation_data().emplace_back();
+  keyframe.name = base::String("both");
+  keyframe.duration = 1000;
+  keyframe.iteration_count = 3;
+  keyframe.timing_func.timing_func = starlight::TimingFunctionType::kSteps;
+  keyframe.timing_func.x1 = 4;
+  keyframe.timing_func.steps_type = starlight::StepsType::kEnd;
+  auto frames = lepus::Dictionary::Create();
+  for (const bool end : {false, true}) {
+    auto frame = lepus::Dictionary::Create();
+    frame->SetValue("opacity", lepus::Value(end ? 0.4 : 0.6));
+    frame->SetValue("transform",
+                    lepus::Value(end ? "rotateX(45deg)" : "rotateX(0deg)"));
+    frames->SetValue(end ? "100" : "0", lepus::Value(frame));
+  }
+  starlight::CSSStyleUtils::UpdateCSSKeyframes(
+      *target->keyframes_map_, keyframe.name, lepus::Value(frames),
+      manager->GetCSSParserConfigs());
+  target->has_keyframe_props_changed_ = true;
+  target->HandleKeyframePropsChange();
+  auto commands = target->platform_animation_commands_;
+  ASSERT_TRUE(commands && !commands->empty());
+  EXPECT_EQ(commands->back().kind, gfx::AnimationKind::kKeyframe);
+  EXPECT_EQ(commands->back().properties.size(), 2u);
+  target->CheckNewAnimatorAttr(base::String("enable-new-animator"),
+                               lepus::Value(false));
+  EXPECT_EQ(commands->back().type, Command::kCancel);
+  EXPECT_FALSE(target->HasRoutedAnimation());
+}
+
+TEST_P(RoutedOpacityTest, OpacitySwitchesExecutor) {
+  if constexpr (GetOSType() == OSType::kHarmony) {
+    GTEST_SKIP();
+  }
+  enum class Path { kOptOut, kLegacy, kNewPipeline };
+  for (auto path : {Path::kOptOut, Path::kLegacy, Path::kNewPipeline}) {
+    auto element = InitRoutedElement();
+    element->dirty_ &= ~Element::kDirtyCreated;
+    element->css_transition_manager_ =
+        std::make_unique<animation::CSSTransitionManager>(element.get());
+    auto& transition = *element->css_transition_manager_;
+    const long delay = path == Path::kNewPipeline ? -250 : 0;
+    transition.setTransitionData(InitTransitionData(
+        starlight::AnimationPropertyType::kOpacity, 1000, delay, {}));
+    const CSSValue target(0.2f, CSSValuePattern::NUMBER);
+    transition.ConsumeCSSProperty(kPropertyIDOpacity, target);
+    ASSERT_TRUE(transition.HasRoutedTransition(kPropertyIDOpacity));
+    if (path == Path::kOptOut) {
+      EXPECT_TRUE(element->HasRoutedAnimation());
+      EXPECT_FALSE(element->TendToFlatten());
+      auto commands = element->platform_animation_commands_;
+      element->CheckNewAnimatorAttr(base::String("enable-new-animator"),
+                                    lepus::Value(false));
+      EXPECT_EQ(commands->back().type, Command::kCancel);
+      EXPECT_FALSE(element->HasPendingPlatformAnimationCommands());
+    } else {
+      transition.UpdatePlatformTransitionKeyframeOverrides(
+          {{kPropertyIDOpacity, target}});
+      auto snapshot =
+          element->platform_animation_commands_->back().transition_snapshot;
+      ASSERT_TRUE(snapshot);
+      auto frame = fml::TimePoint::Now();
+      snapshot->PublishOpacity(
+          1.f, {frame - fml::TimeDelta::FromMilliseconds(500 + delay), true});
+      for (int elapsed : {0, 250, 750}) {
+        auto time = frame + fml::TimeDelta::FromMilliseconds(elapsed);
+        if (path == Path::kLegacy) {
+          transition.TickAllAnimation(time);
+        } else {
+          transition.CollectTransitionUpdatesForNewPipeline(time);
+        }
+        EXPECT_EQ(transition.HasActiveTransition(kPropertyIDOpacity),
+                  elapsed < 500);
+      }
+    }
+    EXPECT_FALSE(transition.HasRoutedTransition(kPropertyIDOpacity));
+  }
+}
+
+TEST_P(RoutedOpacityTest, RoutesTransitionWithNegativeDelay) {
   auto element = InitRoutedElement();
   auto from = MakeTransformTransitionStyle("translateX(0px)");
   auto to = MakeTransformTransitionStyle("translateX(80px)");
@@ -873,7 +1025,7 @@ TEST_F(CSSTransitionManagerTest, RoutesTransitionWithNegativeDelay) {
   }
 }
 
-TEST_F(CSSTransitionManagerTest,
+TEST_P(RoutedOpacityTest,
        LegacyStylingSamplesFallbackBeforeReleasingPlatformTransition) {
   manager->enable_new_styling_pipeline_ = false;
   auto element = InitRoutedElement();
@@ -1093,7 +1245,7 @@ TEST_F(CSSTransitionManagerTest,
   EXPECT_EQ(*opacity_end, tasm::CSSValue(0.8, CSSValuePattern::NUMBER));
 }
 
-TEST_F(CSSTransitionManagerTest,
+TEST_P(RoutedOpacityTest,
        RoutedOpacityTransitionHandsOffAndRetargetsWithPlatformUpdate) {
   manager->SetInspectorAnimationObserver(
       std::make_shared<InspectorAnimationObserver>());
@@ -1178,7 +1330,8 @@ TEST_F(CSSTransitionManagerTest,
       auto& timing = style.transition_data().timing_funcs.front();
       timing.timing_func = starlight::TimingFunctionType::kSteps;
       timing.x1 = 4;
-      timing.steps_type = starlight::StepsType::kStart;
+      // An unspecified step position stays on Core even on Android.
+      timing.steps_type = starlight::StepsType::kInvalid;
       style.transition_data().delays.front() = 100;
       return style;
     };
