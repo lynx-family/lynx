@@ -27,10 +27,11 @@ class HostScriptInterceptorBindings final
   }
 
   static ProcessRuntime::BindingFactory CreateFactory(
-      std::string resource_root) {
-    return [root = std::move(resource_root)](ProcessRuntime::Domain) {
+      std::string resource_root, HostScriptBridge::Guard resource_access = {}) {
+    return [root = std::move(resource_root),
+            access = std::move(resource_access)](ProcessRuntime::Domain) {
       return std::unique_ptr<ProcessRuntime::RuntimeBindings>(
-          new HostScriptInterceptorBindings(root));
+          new HostScriptInterceptorBindings(root, access));
     };
   }
 
@@ -38,16 +39,19 @@ class HostScriptInterceptorBindings final
               fml::RefPtr<fml::TaskRunner>,
               ProcessRuntime::RealmAccess access) override {
     if (access.is_framework && access.bridge) {
-      access.bridge->EnableInterceptor(resource_root_);
+      access.bridge->EnableInterceptor(resource_root_, resource_access_);
     }
     return true;
   }
 
  private:
-  explicit HostScriptInterceptorBindings(std::string resource_root)
-      : resource_root_(std::move(resource_root)) {}
+  explicit HostScriptInterceptorBindings(
+      std::string resource_root, HostScriptBridge::Guard resource_access = {})
+      : resource_root_(std::move(resource_root)),
+        resource_access_(std::move(resource_access)) {}
 
   std::string resource_root_;
+  HostScriptBridge::Guard resource_access_;
 };
 
 }  // namespace lynx::shell

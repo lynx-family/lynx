@@ -26,6 +26,8 @@ inline constexpr char kHostScriptErrRuntimeShutdown[] = "RUNTIME_SHUTDOWN";
 inline constexpr char kHostScriptErrRuntimeNotRunning[] = "RUNTIME_NOT_RUNNING";
 inline constexpr char kHostScriptErrRuntimeNotReady[] = "RUNTIME_NOT_READY";
 inline constexpr char kHostScriptErrRuntimeLoading[] = "RUNTIME_LOADING";
+inline constexpr char kHostScriptErrRuntimeLoadCancelled[] =
+    "RUNTIME_LOAD_CANCELLED";
 inline constexpr char kHostScriptErrRuntimeAllocationFailed[] =
     "RUNTIME_ALLOCATION_FAILED";
 inline constexpr char kHostScriptErrRuntimeBindingsAttachFailed[] =

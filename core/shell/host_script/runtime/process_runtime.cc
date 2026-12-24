@@ -19,6 +19,7 @@
 #include "core/renderer/utils/devtool_lifecycle.h"
 #include "core/runtime/common/napi/napi_environment.h"
 #include "core/runtime/js/js_executor.h"
+#include "core/runtime/js/jsi/quickjs/quickjs_runtime.h"
 #include "core/shell/host_script/runtime/host_script_bridge.h"
 #include "core/shell/host_script/runtime/host_script_constants.h"
 #include "core/shell/host_script/runtime/host_script_framework.h"
@@ -87,6 +88,43 @@ Result WithError(Result result, std::string error) {
   result.executing_thread = CurrentThread();
   return result;
 }
+
+class ScopedQuickJSInterrupt final {
+ public:
+  ScopedQuickJSInterrupt(runtime::js::Runtime& runtime, const Guard& guard)
+      : guard_(guard) {
+    if (!guard_ || runtime.type() != runtime::js::JSRuntimeType::quickjs) {
+      return;
+    }
+    auto* qjs_runtime = static_cast<runtime::js::QuickjsRuntime*>(&runtime);
+    rt_ = qjs_runtime->getJSRuntime();
+    if (rt_) {
+      LEPUS_SetInterruptHandler(rt_, &HandleInterrupt, this);
+    }
+  }
+
+  ~ScopedQuickJSInterrupt() {
+    if (rt_) {
+      LEPUS_SetInterruptHandler(rt_, nullptr, nullptr);
+    }
+  }
+
+  bool WasInterrupted() const { return interrupted_; }
+
+ private:
+  static int HandleInterrupt(LEPUSRuntime*, void* opaque) {
+    auto* self = static_cast<ScopedQuickJSInterrupt*>(opaque);
+    if (self->guard_ && !self->guard_()) {
+      self->interrupted_ = true;
+      return 1;
+    }
+    return 0;
+  }
+
+  const Guard& guard_;
+  LEPUSRuntime* rt_ = nullptr;
+  bool interrupted_ = false;
+};
 
 // One replaceable tool realm, owned exclusively by the domain runner.
 // All native capabilities live in the persistent HostScriptFramework bridge.
@@ -175,14 +213,19 @@ class DomainRuntime final {
     return result;
   }
 
-  Result Execute(const std::string& source, const std::string& url,
-                 CompletionValue completion_value = CompletionValue::kJSON) {
+  Result Execute(
+      const std::string& source, const std::string& url,
+      CompletionValue completion_value = CompletionValue::kJSON,
+      const Guard& continue_guard = {},
+      const char* cancel_error = kHostScriptErrRuntimeLoadCancelled) {
     DCHECK(runner_->RunsTasksOnCurrentThread());
     if (lifetime_->load() != ProcessState::kRunning)
       return WithError(Identity(), kHostScriptErrRuntimeShutdown);
     // Recheck owner admission on platforms with a revocable lifecycle.
     if (!IsHostScriptRuntimeEnabled())
       return WithError(Identity(), kHostScriptErrHsrDebugDisabled);
+    if (continue_guard && !continue_guard())
+      return WithError(Identity(), cancel_error);
     if (executing_)
       return WithError(Identity(), kHostScriptErrReentrantEvaluation);
     executing_ = true;
@@ -193,8 +236,15 @@ class DomainRuntime final {
     auto& runtime = *executor_->GetJSRuntime().Lock();
     runtime::js::Scope scope(runtime);
     runtime::js::JSINativeExceptionCollector::Scope exceptions;
-    auto value = runtime.evaluateJavaScript(
-        std::make_shared<runtime::js::StringBuffer>(source), url);
+    base::expected<runtime::js::Value, runtime::js::JSINativeException> value;
+    bool interrupted = false;
+    {
+      ScopedQuickJSInterrupt interrupt(runtime, continue_guard);
+      value = runtime.evaluateJavaScript(
+          std::make_shared<runtime::js::StringBuffer>(source), url);
+      interrupted = interrupt.WasInterrupted();
+    }
+    if (interrupted) return WithError(Identity(), cancel_error);
     if (!value.has_value())
       return WithError(Identity(), value.error().message());
     Result result = Identity();
@@ -290,14 +340,17 @@ class DomainState final {
     return result;
   }
 
-  Result Load(uint64_t id, const std::string& source, const std::string& url) {
+  Result Load(uint64_t id, const std::string& source, const std::string& url,
+              const ProcessRuntime::LoadGuard& guard) {
     AssertOwner();
     identity_.owner_thread = CurrentThread();
     if (!IsRunning())
       return WithError(Identity(), kHostScriptErrRuntimeShutdown);
     if (!IsHostScriptRuntimeEnabled())
       return WithError(Identity(), kHostScriptErrHsrDebugDisabled);
-    return Replace(id, source, url);
+    if (guard && !guard(ProcessRuntime::LoadStage::kStart))
+      return WithError(Identity(), kHostScriptErrRuntimeLoadCancelled);
+    return Replace(id, source, url, guard);
   }
 
  private:
@@ -317,8 +370,8 @@ class DomainState final {
     if (ready) ready(result);
   }
 
-  Result Replace(uint64_t id, const std::string& source,
-                 const std::string& url) {
+  Result Replace(uint64_t id, const std::string& source, const std::string& url,
+                 const ProcessRuntime::LoadGuard& guard = {}) {
     AssertOwner();
     if (!IsRunning())
       return WithError(Identity(), kHostScriptErrRuntimeShutdown);
@@ -383,7 +436,15 @@ class DomainState final {
       framework_->NotifyScriptBegin("loadScript", id, prev_tool_id, url,
                                     source);
       script_open = true;
-      result = candidate->Execute(source, url, CompletionValue::kIgnored);
+      Guard continue_guard;
+      if (guard) {
+        continue_guard = [this, &guard] {
+          return IsRunning() && guard(ProcessRuntime::LoadStage::kStart);
+        };
+      }
+      result = candidate->Execute(source, url, CompletionValue::kIgnored,
+                                  continue_guard,
+                                  kHostScriptErrRuntimeLoadCancelled);
     }
     if (!IsRunning()) {
       candidate.reset();
@@ -396,6 +457,10 @@ class DomainState final {
     if (!result.success) {
       abort_script(result.error);
       return result;
+    }
+    if (guard && !guard(ProcessRuntime::LoadStage::kCommit)) {
+      abort_script(kHostScriptErrRuntimeLoadCancelled);
+      return WithError(result, kHostScriptErrRuntimeLoadCancelled);
     }
 
     if (runtime_) runtime_->Deactivate();
@@ -434,11 +499,14 @@ class DomainState final {
                 CompletionValue completion_value = CompletionValue::kJSON,
                 bool from_binding = false, bool debug = false) {
     AssertOwner();
+    const char* cancel_error = from_binding
+                                   ? kHostScriptErrSourceRuntimeDetached
+                                   : kHostScriptErrRuntimeLoadCancelled;
     Result result;
     if (!IsRunning()) {
       result = WithError(Identity(), kHostScriptErrRuntimeShutdown);
     } else if (guard && !guard()) {
-      result = WithError(Identity(), kHostScriptErrSourceRuntimeDetached);
+      result = WithError(Identity(), cancel_error);
     } else if (!IsRunning()) {
       // A guard is allowed to request shutdown.
       result = WithError(Identity(), kHostScriptErrRuntimeShutdown);
@@ -446,7 +514,7 @@ class DomainState final {
       result = Initialize();
       // Bootstrap or the readiness callback may have detached the source.
       if (result.success && guard && !guard()) {
-        result = WithError(Identity(), kHostScriptErrSourceRuntimeDetached);
+        result = WithError(Identity(), cancel_error);
       }
       if (result.success && identity_.runtime_id != expected_id)
         result = WithError(Identity(), kHostScriptErrTargetRuntimeDetached);
@@ -457,7 +525,12 @@ class DomainState final {
               from_binding ? "runOnThread" : "evaluate", tool_id, tool_id, url,
               source);
         }
-        result = runtime_->Execute(source, url, completion_value);
+        Guard continue_guard;
+        if (guard) {
+          continue_guard = [this, &guard] { return IsRunning() && guard(); };
+        }
+        result = runtime_->Execute(source, url, completion_value,
+                                   continue_guard, cancel_error);
         if (framework_ && !debug && IsRunning()) {
           framework_->NotifyScriptEnd(tool_id, true, result.success,
                                       result.error);
@@ -786,7 +859,7 @@ class ProcessRuntime::Impl {
   }
 
   void LoadScript(Domain domain, std::string source, std::string url,
-                  Completion completion) {
+                  Completion completion, LoadGuard guard) {
     if (!IsValidDomain(domain)) {
       if (completion) completion(WithError({}, kHostScriptErrInvalidDomain));
       return;
@@ -801,6 +874,7 @@ class ProcessRuntime::Impl {
     load->source = std::move(source);
     load->url = std::move(url);
     load->completion = std::move(completion);
+    load->guard = std::move(guard);
     std::shared_ptr<RuntimeGeneration> generation;
     const char* error = nullptr;
     {
@@ -824,7 +898,7 @@ class ProcessRuntime::Impl {
     const auto id = next_runtime_id_.fetch_add(1) + 1;
     if (!generation->Post([this, load, id] {
           return [this, load, id](auto& owner) {
-            auto result = owner->Load(id, load->source, load->url);
+            auto result = owner->Load(id, load->source, load->url, load->guard);
             FinishLoad(load, std::move(result));
           };
         }))
@@ -837,6 +911,7 @@ class ProcessRuntime::Impl {
     std::string source;
     std::string url;
     Completion completion;
+    LoadGuard guard;
     bool cancelled = false;
   };
 
@@ -916,9 +991,9 @@ bool ProcessRuntime::IsReady(Domain domain) const {
 
 void ProcessRuntime::Evaluate(Domain domain, std::string source,
                               std::string url, Completion completion,
-                              bool debug) {
+                              bool debug, Guard guard) {
   impl_->Evaluate(domain, std::move(source), std::move(url),
-                  std::move(completion), {}, false, debug);
+                  std::move(completion), std::move(guard), false, debug);
 }
 
 void ProcessRuntime::RunOnThread(Domain domain, std::string source,
@@ -930,8 +1005,15 @@ void ProcessRuntime::RunOnThread(Domain domain, std::string source,
 
 void ProcessRuntime::LoadScript(std::string source, std::string url,
                                 Completion completion, Domain domain) {
+  LoadScript(std::move(source), std::move(url), std::move(completion), domain,
+             {});
+}
+
+void ProcessRuntime::LoadScript(std::string source, std::string url,
+                                Completion completion, Domain domain,
+                                LoadGuard guard) {
   impl_->LoadScript(domain, std::move(source), std::move(url),
-                    std::move(completion));
+                    std::move(completion), std::move(guard));
 }
 
 void ProcessRuntime::Shutdown(Completion completion) {

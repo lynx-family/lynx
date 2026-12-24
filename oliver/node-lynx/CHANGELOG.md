@@ -3,6 +3,9 @@
 ## 0.1.7
 1. [Feature] Opt into DevTools and Perfetto independently with `LynxEnv.init({ enableDevtool, enableTrace })`. Both default to false. Set `enableDevtool: true` for CDP and DebugRouter. Set `enableTrace: true` to use `LynxEnv.startTrace` and `LynxEnv.stopTrace`.
 2. [Feature] Record the initial render or preview with `--trace <path>`. Combine it with `--no-debug-router` to capture a trace without DevTools.
+3. [Feature] Add the process-wide `LynxHostScript` API for loading and evaluating scripts in the BTS, MTS, and UI domains without starting a debug server. Scripts can observe live views and intercept template loads and JSB calls.
+4. [BugFix] Discard timed-out template redirects and preserve the active Host Script when a replacement load times out.
+5. [BugFix] Preserve the requested physical viewport size in software screenshots at fractional device pixel ratios.
 
 ## 0.1.6
 1. [Feature] Register `nativeModules` on both MTS and BTS by default in `HeadlessLynxView` and `LynxTemplateRenderer`. Use `modules.<name>.threads` to restrict a module to `['mts']` or `['bts']`. Setting `enableJSRuntime: false` disables BTS and keeps MTS available.

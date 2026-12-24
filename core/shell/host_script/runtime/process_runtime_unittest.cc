@@ -1633,6 +1633,41 @@ TEST_F(ProcessRuntimeTest, DebugSetTracingAppliesProcessWideAcrossDomains) {
   EXPECT_FALSE(Interceptor::IsTracingEnabled());
 }
 
+TEST_F(ProcessRuntimeTest, InterruptsStuckLoadScriptAndEvaluate) {
+  Initialize("");
+  ASSERT_TRUE(Load("globalThis.preserved = 'ok';").success);
+
+  // Interrupt an infinite loop inside LoadScript and verify recovery.
+  auto allow_load = std::make_shared<std::atomic<bool>>(true);
+  auto loaded = std::make_shared<Results>();
+  runtime_.LoadScript(
+      "while (true) {}", "stuck-load.js", Collect(loaded), Domain::kBTS,
+      [allow_load](ProcessRuntime::LoadStage) { return allow_load->load(); });
+  std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  allow_load->store(false);
+  ASSERT_TRUE(loaded->WaitFor(1));
+  EXPECT_FALSE(loaded->Values().front().success);
+  EXPECT_EQ(loaded->Values().front().error, "RUNTIME_LOAD_CANCELLED");
+
+  // Previous tool survives and subsequent loads do not see RUNTIME_LOADING.
+  EXPECT_EQ(Value(Domain::kBTS, "globalThis.preserved"), "\"ok\"");
+  ASSERT_TRUE(Load("globalThis.afterRecover = 42;").success);
+  EXPECT_EQ(Value(Domain::kBTS, "globalThis.afterRecover"), "42");
+
+  // Interrupt an infinite loop inside Evaluate on MTS and verify recovery.
+  auto allow_eval = std::make_shared<std::atomic<bool>>(true);
+  auto evaluated = std::make_shared<Results>();
+  runtime_.Evaluate(Domain::kMTS, "while (true) {}", "stuck-eval.js",
+                    Collect(evaluated), false,
+                    [allow_eval]() { return allow_eval->load(); });
+  std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  allow_eval->store(false);
+  ASSERT_TRUE(evaluated->WaitFor(1));
+  EXPECT_FALSE(evaluated->Values().front().success);
+  EXPECT_EQ(evaluated->Values().front().error, "RUNTIME_LOAD_CANCELLED");
+  EXPECT_EQ(Value(Domain::kMTS, "1 + 2"), "3");
+}
+
 }  // namespace
 }  // namespace shell
 }  // namespace lynx

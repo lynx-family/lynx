@@ -116,8 +116,10 @@ class LYNX_EXPORT_FOR_DEVTOOL ProcessRuntime final {
   // caller. Results are copied as JSON; Promise/thenable results are rejected.
   // A submitted task completes on its target runner. Admission errors complete
   // on the calling thread; callers must marshal callbacks to their own owner.
+  // An optional guard is checked before and during execution; returning false
+  // interrupts synchronous execution when supported by the underlying VM.
   void Evaluate(Domain domain, std::string source, std::string url,
-                Completion completion, bool debug = false);
+                Completion completion, bool debug = false, Guard guard = {});
   // The guard runs on the target runner just before evaluation.
   void RunOnThread(Domain domain, std::string source, std::string url,
                    Completion completion, Guard guard = {});
@@ -129,6 +131,12 @@ class LYNX_EXPORT_FOR_DEVTOOL ProcessRuntime final {
   // asynchronous completion semantics. An empty entry clears the active tool.
   void LoadScript(std::string source, std::string url, Completion completion,
                   Domain domain = Domain::kBTS);
+  // The owner checks the guard before running the entry and before changing
+  // the active tool. Returning false cancels the load.
+  enum class LoadStage { kStart, kCommit };
+  using LoadGuard = std::function<bool(LoadStage)>;
+  void LoadScript(std::string source, std::string url, Completion completion,
+                  Domain domain, LoadGuard guard);
 
   // Closes admission immediately, then frees each VM on its owner. Completes
   // on the UI lifecycle runner after all three owners acknowledge cleanup.
