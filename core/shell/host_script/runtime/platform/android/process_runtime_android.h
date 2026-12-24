@@ -10,9 +10,7 @@
 #include <string>
 
 #include "base/include/closure.h"
-#include "core/shell/host_script/runtime/platform/android/host_script_runtime_callbacks.h"
-#include "core/shell/host_script/runtime/platform/android/host_script_task_runners.h"
-#include "core/shell/host_script/runtime/process_runtime.h"
+#include "core/shell/host_script/runtime/process_runtime_standalone.h"
 
 namespace Json {
 class Value;
@@ -23,20 +21,6 @@ struct HSRScriptRequest;
 }
 namespace shell {
 
-// Called on Android UI after Lynx initialization. Reuses the process runners;
-// readiness is reported on each owner after its bootstrap has been installed.
-LYNX_EXPORT_FOR_DEVTOOL bool InitializeHostScriptRuntime(
-    ProcessRuntime::Completion ready, std::string bootstrap);
-
-// The optional library executes requests on the engine-owned runners.
-LYNX_EXPORT_FOR_DEVTOOL void EvaluateHostScriptRuntime(
-    ProcessRuntime::Domain domain, std::string source, std::string url,
-    ProcessRuntime::Completion completion, bool debug = false);
-
-LYNX_EXPORT_FOR_DEVTOOL void LoadHostScriptRuntime(
-    std::string source, std::string url, ProcessRuntime::Completion completion,
-    ProcessRuntime::Domain domain = ProcessRuntime::Domain::kBTS);
-
 struct HostScriptTransport {
   using Callback = base::MoveOnlyClosure<void, Json::Value, const std::string&>;
   using Fetcher = void (*)(const std::string&, uint64_t);
@@ -46,10 +30,6 @@ struct HostScriptTransport {
                   fml::RefPtr<fml::TaskRunner>);
 };
 
-void PrepareStandaloneHostScriptRuntime(bool view_created);
-void UpdateStandaloneHostScriptDebugState(bool enabled);
-bool IsHostScriptDebugEnabled();
-const HostScriptEngineOps* GetHostScriptEngineOps();
 const HostScriptTransport* GetStandaloneHostScriptTransport();
 
 }  // namespace shell

@@ -85,7 +85,7 @@ group("lynx_android_lib") {
     "../../../core/services/timing_handler:timing_handler_delegate",
     "../../../core/services/watch_dog:watch_dog",
     "../../../core/shared_data:shared_data",
-    "../../../core/shell/host_script/android:process_runtime_android",
+    "../../../core/shell/host_script/runtime:process_runtime_android",
     "../../../core/value_wrapper:value_wrapper",
     "../../../gfx:gfx_headers",
     "../../../third_party/rapidjson:rapidjson",

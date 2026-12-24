@@ -22,7 +22,7 @@
 #include "core/services/performance/memory_monitor/memory_monitor.h"
 #include "core/services/ssr/ssr_type_info.h"
 #include "core/services/timing_handler/timing.h"
-#include "core/shell/host_script/android/runtime/process_runtime_init_android.h"
+#include "core/shell/host_script/runtime/process_runtime_init.h"
 #include "core/value_wrapper/android/value_impl_android.h"
 #include "core/value_wrapper/value_impl_lepus.h"
 #include "platform/android/lynx_android/src/main/jni/gen/LynxEnv_jni.h"

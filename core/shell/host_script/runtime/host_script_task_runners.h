@@ -2,8 +2,8 @@
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
-#ifndef CORE_SHELL_HOST_SCRIPT_RUNTIME_PLATFORM_ANDROID_HOST_SCRIPT_TASK_RUNNERS_H_
-#define CORE_SHELL_HOST_SCRIPT_RUNTIME_PLATFORM_ANDROID_HOST_SCRIPT_TASK_RUNNERS_H_
+#ifndef CORE_SHELL_HOST_SCRIPT_RUNTIME_HOST_SCRIPT_TASK_RUNNERS_H_
+#define CORE_SHELL_HOST_SCRIPT_RUNTIME_HOST_SCRIPT_TASK_RUNNERS_H_
 
 #include <memory>
 
@@ -48,7 +48,7 @@ struct HostScriptTaskRunners {
 
 struct HostScriptEngine {
   bool (*set_provider)(const HostScriptRuntimeCallbacks*, bool);
-  // Android UI only, after environment initialization.
+  // UI thread only, after environment initialization.
   // Does not initialize a script runtime or install observers.
   bool (*get_runners)(HostScriptTaskRunners*);
 };
@@ -59,4 +59,4 @@ LYNX_EXPORT const HostScriptEngine* GetHostScriptEngine();
 }  // namespace shell
 }  // namespace lynx
 
-#endif  // CORE_SHELL_HOST_SCRIPT_RUNTIME_PLATFORM_ANDROID_HOST_SCRIPT_TASK_RUNNERS_H_
+#endif  // CORE_SHELL_HOST_SCRIPT_RUNTIME_HOST_SCRIPT_TASK_RUNNERS_H_

@@ -21,7 +21,7 @@
 #include "core/shell/host_script/runtime/host_script_value_snapshot.h"
 #include "core/shell/host_script/runtime/interceptor.h"
 #if defined(LYNX_HOST_SCRIPT_STANDALONE)
-#include "core/shell/host_script/runtime/platform/android/process_runtime_android.h"
+#include "core/shell/host_script/runtime/process_runtime_standalone.h"
 #endif
 #include "core/value_wrapper/value_impl_lepus.h"
 

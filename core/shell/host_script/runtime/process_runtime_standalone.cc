@@ -2,7 +2,7 @@
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
-#include "core/shell/host_script/runtime/platform/android/process_runtime_android.h"
+#include "core/shell/host_script/runtime/process_runtime_standalone.h"
 
 #include <atomic>
 #include <string>
@@ -10,13 +10,12 @@
 
 #include "base/include/log/logging.h"
 #include "core/base/threading/task_runner_manufactor.h"
-#include "core/shell/host_script/android/runtime/process_runtime_init_android.h"
 #include "core/shell/host_script/runtime/host_script_constants.h"
 #include "core/shell/host_script/runtime/host_script_framework.h"
 #include "core/shell/host_script/runtime/host_script_interceptor_bindings.h"
+#include "core/shell/host_script/runtime/host_script_module_interceptor.h"
 #include "core/shell/host_script/runtime/host_script_platform_registry.h"
-#include "core/shell/host_script/runtime/platform/android/host_script_task_runners.h"
-#include "core/shell/host_script/runtime/platform/android/host_script_view_hooks_android.h"
+#include "core/shell/host_script/runtime/interceptor.h"
 
 namespace lynx {
 namespace shell {
@@ -28,20 +27,36 @@ std::atomic<bool (*)()> debug_enabled_reader{nullptr};
 std::atomic<const HostScriptExecutorFactory*> executor_factory{nullptr};
 std::atomic<const HostScriptEngineOps*> engine_ops{nullptr};
 
-ProcessRuntime::BindingFactory CreateAndroidProcessBindings() {
+ProcessRuntime::BindingFactory CreateProcessBindings() {
   return HostScriptInterceptorBindings::CreateFactory(
       GetHostScriptResourceRoot());
 }
+}  // namespace
 
 // UI setup is published once and stays valid for the process lifetime.
-bool CheckUIInitialized(const ProcessRuntime::Completion& completion) {
+bool CheckStandaloneHostScriptReady(
+    const ProcessRuntime::Completion& completion) {
   if (ui_initialized.load(std::memory_order_acquire)) return true;
   ProcessRuntime::Result result;
   result.error = kHostScriptErrRuntimeNotRunning;
   if (completion) completion(std::move(result));
   return false;
 }
-}  // namespace
+
+const HostScriptRuntimeCallbacks* GetStandaloneHostScriptRuntimeCallbacks() {
+  static const HostScriptRuntimeCallbacks callbacks{
+      kHostScriptRuntimeAbiVersion,
+      kHostScriptExecutorFeatures,
+      &PrepareStandaloneHostScriptRuntime,
+      &UpdateStandaloneHostScriptDebugState,
+      []() -> runtime::js::ModuleInterceptor* {
+        return new HostScriptModuleInterceptor();
+      },
+      &Interceptor::RegisterView,
+      &Interceptor::DestroyView,
+      &HostScriptModuleInterceptor::ResolveMissingModule};
+  return &callbacks;
+}
 
 bool IsHostScriptDebugEnabled() {
   auto reader = debug_enabled_reader.load(std::memory_order_acquire);
@@ -71,14 +86,14 @@ bool InitializeHostScriptRuntime(ProcessRuntime::Completion ready,
   engine_ops.store(runners.engine_ops, std::memory_order_release);
   return ProcessRuntime::GetInstance().Initialize(
       {runners.bts, runners.mts, runners.ui}, std::move(ready),
-      CreateAndroidProcessBindings(), std::move(bootstrap));
+      CreateProcessBindings(), std::move(bootstrap));
 }
 
 void LoadHostScriptRuntime(std::string source, std::string url,
                            ProcessRuntime::Completion completion,
                            ProcessRuntime::Domain domain) {
   // GetRunner waits until UI setup; reject before asking for that runner.
-  if (!CheckUIInitialized(completion)) return;
+  if (!CheckStandaloneHostScriptReady(completion)) return;
   fml::TaskRunner::RunNowOrPostTask(
       base::UIThread::GetRunner(),
       [domain, source = std::move(source), url = std::move(url),
@@ -93,7 +108,7 @@ void EvaluateHostScriptRuntime(ProcessRuntime::Domain domain,
                                std::string source, std::string url,
                                ProcessRuntime::Completion completion,
                                bool debug) {
-  if (!CheckUIInitialized(completion)) return;
+  if (!CheckStandaloneHostScriptReady(completion)) return;
   ProcessRuntime::GetInstance().Evaluate(
       domain, std::move(source), std::move(url), std::move(completion), debug);
 }
@@ -116,7 +131,7 @@ void PrepareStandaloneHostScriptRuntime(bool had_view) {
     InstallHostScriptViewHooks();
     auto& runtime = ProcessRuntime::GetInstance();
     runtime.Initialize({runners.bts, runners.mts, runners.ui}, {},
-                       CreateAndroidProcessBindings(), {},
+                       CreateProcessBindings(), {},
                        ProcessRuntime::InitializationMode::kLazy);
     if (view_created.load(std::memory_order_acquire))
       runtime.InitializeBindings();

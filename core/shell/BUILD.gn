@@ -154,7 +154,7 @@ lynx_core_source_set("shell") {
     defines = [ "ENABLE_FRAME_TICK_FENCE" ]
   }
   if (is_android) {
-    deps = [ "host_script/android:host_script_init" ]
+    deps = [ "host_script/runtime:host_script_init" ]
   }
   public_deps = [
     "../../third_party/rapidjson",
