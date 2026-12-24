@@ -29,6 +29,7 @@
 #include "core/runtime/js/bindings/modules/android/method_invoker.h"
 #include "core/shell/lynx_ui_operation_async_queue.h"
 #include "core/value_wrapper/value_impl_lepus.h"
+#include "gfx/animation/capabilities/android_animation_capabilities_generated.h"
 #include "platform/android/lynx_android/src/main/jni/gen/PaintingContext_jni.h"
 #include "platform/android/lynx_android/src/main/jni/gen/PaintingContext_register_jni.h"
 
@@ -64,6 +65,30 @@ jlong CreatePaintingContext(JNIEnv* env, jobject jcaller,
   return reinterpret_cast<jlong>(new lynx::tasm::PaintingContextAndroid(
       env, painting_context, text_layout, textra, thread_strategy,
       enable_context_free));
+}
+
+jboolean CompletePlatformTransition(JNIEnv* env, jobject jcaller,
+                                    jlong playback, jlong executor,
+                                    jboolean finished, jboolean discarded) {
+  using EventState = lynx::gfx::AnimationPlaybackState::EventState;
+  auto* state = reinterpret_cast<lynx::gfx::AnimationPlaybackState*>(playback);
+  const bool claimed =
+      finished && state->ClaimEvent(executor, EventState::kFinished);
+  if (discarded) {
+    state->ClaimEvent(executor, EventState::kCanceled);
+  }
+  state->Release();
+  return claimed;
+}
+
+void PublishTransitionSnapshot(JNIEnv* env, jobject jcaller, jlong snapshot,
+                               jfloat opacity, jlong local_time_ms,
+                               jboolean started) {
+  auto* output =
+      reinterpret_cast<lynx::gfx::PlatformTransitionSnapshot*>(snapshot);
+  const auto elapsed = lynx::fml::TimeDelta::FromMilliseconds(local_time_ms);
+  output->PublishOpacity(
+      opacity, {lynx::fml::TimePoint::Now() - elapsed, started != JNI_FALSE});
 }
 
 namespace lynx {
@@ -402,6 +427,86 @@ void PaintingContextAndroid::SetKeyframes(
 
     JNIEnv* env = base::android::AttachCurrentThread();
     Java_PaintingContext_setKeyframes(env, local_ref.Get(), pda->jni_object());
+  });
+}
+
+const gfx::AnimationBackendCapabilities&
+PaintingContextAndroid::GetPlatformAnimationCapabilities() {
+  if constexpr (LYNX_HAS_PLATFORM_ANIMATION_BACKEND) {
+    // Only advertise tracks connected to the Android executor.
+    static const auto& all = gfx::GetAndroidAnimationBackendCapabilities();
+    static const auto* opacity = all.FindProperty(
+        gfx::AnimationKind::kTransition, gfx::AnimationPropertyType::kOpacity,
+        gfx::KeyframeValueType::kFloat);
+    static const gfx::AnimationBackendCapabilities enabled{
+        all.backend, {opacity, opacity ? 1u : 0u}, all.event_capabilities};
+    return enabled;
+  }
+  return PaintingCtxPlatformImpl::GetPlatformAnimationCapabilities();
+}
+
+void PaintingContextAndroid::ApplyPlatformAnimationCommands(
+    int id, fml::RefPtr<gfx::PlatformAnimationCommandBatch> commands) {
+  Enqueue([impl = impl_, id, commands = std::move(commands)]() {
+    base::android::ScopedLocalJavaRef<jobject> ui(*impl);
+    JNIEnv* env = base::android::AttachCurrentThread();
+    for (const auto& command : *commands) {
+      const bool cancel =
+          command.type == gfx::PlatformAnimationCommandType::kCancel;
+      if (cancel ||
+          command.type == gfx::PlatformAnimationCommandType::kDetach) {
+        auto* snapshot = command.transition_snapshot.get();
+        if (!ui.IsNull()) {
+          Java_PaintingContext_stopPlatformTransition(
+              env, ui.Get(), id, command.animation_id, command.generation,
+              cancel, reinterpret_cast<jlong>(snapshot),
+              snapshot && snapshot->capture_timeline(),
+              snapshot && snapshot->keep_platform_effect());
+        }
+        const gfx::PlatformTransitionSnapshot::Value* value = nullptr;
+        if (snapshot && !snapshot->Read(value)) {
+          snapshot->Publish();
+        }
+        continue;
+      }
+      const auto& playback = command.playback;
+      if (!playback->IsCurrentExecutor(command.executor)) {
+        continue;
+      }
+      if (ui.IsNull()) {
+        playback->ClaimEvent(
+            command.executor,
+            gfx::AnimationPlaybackState::EventState::kCanceled);
+        continue;
+      }
+      const auto& frames = command.properties.front().keyframes;
+      const auto& data = command.animation_data;
+      const auto& timing = data.timing_func;
+      // Each frame holds offset, easing, four parameters and opacity.
+      // Only the first frame needs an easing function.
+      constexpr size_t kFrameSize = 7;
+      std::array<jfloat, 2 * kFrameSize> track{
+          0,
+          static_cast<jfloat>(timing.timing_func),
+          timing.x1,
+          timing.y1,
+          timing.x2,
+          timing.y2,
+          static_cast<const gfx::FloatKeyframe*>(frames.front().get())
+              ->Value()};
+      track[kFrameSize] = 1;
+      track.back() =
+          static_cast<const gfx::FloatKeyframe*>(frames.back().get())->Value();
+      base::android::ScopedLocalJavaRef<jfloatArray> values(
+          env, env->NewFloatArray(track.size()));
+      env->SetFloatArrayRegion(values.Get(), 0, track.size(), track.data());
+      // CompletePlatformTransition releases the reference even on discard.
+      playback->AddRef();
+      Java_PaintingContext_startPlatformTransition(
+          env, ui.Get(), id, command.animation_id, command.generation,
+          values.Get(), data.duration, data.delay,
+          reinterpret_cast<jlong>(playback.get()), command.executor);
+    }
   });
 }
 

@@ -137,6 +137,21 @@ public class LynxUITest {
     });
   }
 
+  @Test
+  public void testRoutedOpacityDuringDelayAndReuse() {
+    InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+      UIView ui = new UIView(mContext);
+      Transition fade = ui.prepareTransitionManager().transition(ui, false);
+      AtomicReference<Integer> result = new AtomicReference<>();
+      assertTrue(fade.start(1, 1, opacity(.2f, 1), 1000, 500, r -> result.compareAndSet(null, r)));
+      ui.setAlpha(.8f);
+      assertEquals(.2f, ui.getView().getAlpha(), .001f);
+      ui.setSign(42, "view");
+      assertEquals(Integer.valueOf(Transition.DISCARDED), result.get());
+      assertEquals(.8f, ui.getView().getAlpha(), .001f);
+    });
+  }
+
   private static float[] opacity(float from, float to) {
     return new float[] {0, 0, 0, 0, 0, 0, from, 1, 0, 0, 0, 0, 0, to};
   }
