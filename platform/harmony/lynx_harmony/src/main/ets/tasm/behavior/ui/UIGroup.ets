@@ -31,6 +31,12 @@ export class UIGroup extends UIBase {
     }
   }
 
+  insertChildUI(childUI: UIBase, index: number): void {
+  }
+
+  removeChildUI(childUI: UIBase): void {
+  }
+
   getContentSize(content: lynx.NativeContent): [number, number] {
     if (this.nativeUI) {
       return lynx.UIBase.getContentSize(content);

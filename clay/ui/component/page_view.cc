@@ -2607,10 +2607,10 @@ void PageView::MakeRasterSnapshot(
   const bool should_build_into_layer_tree =
       render_object->ShouldBuildIntoLayerTree();
   const bool is_detached_map_marker =
-      !should_build_into_layer_tree && target->Is<MapMarkerView>();
+      !should_build_into_layer_tree && target->GetName() == MapMarkerView::kTag;
   FloatSize snapshot_size(target->Width(), target->Height());
   if (is_detached_map_marker) {
-    snapshot_size = static_cast<MapMarkerView*>(target)->RasterSnapshotSize();
+    snapshot_size = MapMarkerView::RasterSnapshotSize(*target);
   }
   // Get the frame size with physical pixel.
   const float physical_width =

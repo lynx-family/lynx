@@ -8,6 +8,7 @@
 #include "clay/ui/component/native_view.h"
 #include "clay/ui/component/page_view.h"
 #include "clay/ui/component/view.h"
+#include "clay/ui/rendering/render_object.h"
 #include "clay/ui/testing/ui_test.h"
 #include "third_party/googletest/googletest/include/gtest/gtest.h"
 
@@ -70,6 +71,39 @@ TEST_F_UI(NativeViewRasterSnapshotTest, RejectsInvalidRequests) {
 class NativeViewHitTestTest : public UITest {};
 
 class MapMarkerViewTest : public UITest {};
+
+TEST_F_UI(MapMarkerViewTest, SnapshotOnlyMarkerCropsWithoutInterceptingInput) {
+  auto* map = new View(1, page_.get());
+  auto* marker = MapMarkerView::CreateSnapshotOnly(2, page_.get());
+  auto* content = new View(3, page_.get());
+  page_->AddChild(map);
+  map->AddChild(marker);
+  marker->AddChild(content);
+  map->SetWidth(200.f);
+  map->SetHeight(300.f);
+  marker->SetWidth(200.f);
+  marker->SetHeight(50.f);
+  content->SetWidth(60.f);
+  content->SetHeight(50.f);
+
+  EXPECT_TRUE(marker->Is<NativeView>());
+  EXPECT_FALSE(marker->Is<MapMarkerView>());
+  EXPECT_TRUE(marker->render_object()->IsRepaintBoundary());
+  EXPECT_FALSE(marker->render_object()->ShouldBuildIntoLayerTree());
+  auto size = MapMarkerView::RasterSnapshotSize(*marker);
+  EXPECT_FLOAT_EQ(size.width(), 60.f);
+  EXPECT_FLOAT_EQ(size.height(), 50.f);
+
+  // Even explicit interaction on the marker cannot expose its snapshot tree.
+  marker->SetInteractable(true);
+  HitTestResult hits;
+  EXPECT_FALSE(marker->HitTest(CreateTouchDownPointer(10.f, 10.f), hits));
+  EXPECT_FALSE(marker->HitTest(CreateMouseDownPointer(10.f, 10.f), hits));
+  EXPECT_TRUE(hits.empty());
+  FloatPoint relative;
+  EXPECT_EQ(map->GetTopViewToAcceptEvent({10.f, 10.f}, &relative, marker->id()),
+            map);
+}
 
 TEST_F_UI(MapMarkerViewTest, SnapshotUsesContentSizeForParentStretchedAxis) {
   auto* map = new View(1, page_.get());
