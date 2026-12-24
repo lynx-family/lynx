@@ -89,6 +89,14 @@ class Provider : public Interceptor {
                        (kind == Kind::kCallback && callback_enabled) ||
                        (kind == Kind::kResolveModule && resolve_subscription));
   }
+  bool IsTraceEnabled(Kind kind) const override {
+    return enabled && trace_enabled &&
+           (kind == Kind::kCall || kind == Kind::kResult ||
+            kind == Kind::kCallback || kind == Kind::kResolveModule);
+  }
+  void RecordPassiveTrace(Kind kind, const lepus::Value& event) override {
+    passive_events.emplace_back(kind, event);
+  }
   InterceptResult Dispatch(Kind kind, const lepus::Value& event) override {
     events.emplace_back(kind, event);
     if (kind == Kind::kResolveModule) {
@@ -113,12 +121,14 @@ class Provider : public Interceptor {
   }
   uint64_t generation = 1;
   bool enabled = true;
+  bool trace_enabled = false;
   bool call_enabled = true;
   bool result_enabled = true;
   bool callback_enabled = true;
   std::shared_ptr<int> resolve_subscription;
   std::function<InterceptResult(Kind, const lepus::Value&)> dispatch;
   std::vector<std::pair<Kind, lepus::Value>> events;
+  std::vector<std::pair<Kind, lepus::Value>> passive_events;
 };
 
 // Model platform pub::Value containers without requiring a platform runtime.
@@ -1717,6 +1727,50 @@ TEST_F(HostScriptModuleInterceptorTest, PlatformValuesAreCheckedForLoss) {
   EXPECT_FALSE(CanSnapshot(CallbackValue(Type::kArray)));
   EXPECT_TRUE(CanSnapshot(
       CallbackValue(Type::kArray, std::make_unique<pub::ValueImplLepus>(42))));
+}
+
+TEST_F(HostScriptModuleInterceptorTest,
+       PassiveCallTracingSkipsPreConversionProxyHasTrapAndUsesConvertedArgs) {
+  provider->call_enabled = false;
+  provider->result_enabled = false;
+  provider->callback_enabled = false;
+  provider->trace_enabled = true;
+
+  auto make_proxy = [&]() -> Value {
+    auto script = std::make_shared<runtime::js::StringBuffer>(
+        "(() => {"
+        "  const target = { v: 'original' };"
+        "  return new Proxy(target, {"
+        "    has(t, prop) {"
+        "      if (prop === 'then') t.v = 'mutated';"
+        "      return prop in t;"
+        "    }"
+        "  });"
+        "})()");
+    auto evaluated = rt.evaluateJavaScript(script, "proxy.js");
+    EXPECT_TRUE(evaluated.has_value());
+    return std::move(*evaluated);
+  };
+
+  std::vector<double> cb_vals;
+  Value args[] = {make_proxy(), Callback(cb_vals)};
+  ASSERT_TRUE(Call(args, 2).has_value());
+
+  // Native received the untouched original value (no pre-conversion 'then'
+  // lookup on the Proxy), and passive recording captured converted args plus
+  // callback placeholder without calling Dispatch for kCall.
+  EXPECT_TRUE(provider->Events(Kind::kCall).empty());
+  ASSERT_TRUE(native->arguments.IsArray());
+  EXPECT_EQ(native->arguments.GetProperty(0).GetProperty("v").StdString(),
+            "original");
+  ASSERT_EQ(provider->passive_events.size(), 1u);
+  EXPECT_EQ(provider->passive_events[0].first, Kind::kCall);
+  const auto& trace_args =
+      provider->passive_events[0].second.GetProperty("args");
+  ASSERT_TRUE(trace_args.IsArray());
+  ASSERT_EQ(trace_args.GetLength(), 2);
+  EXPECT_EQ(trace_args.GetProperty(0).GetProperty("v").StdString(), "original");
+  EXPECT_EQ(trace_args.GetProperty(1).GetProperty("callback").Number(), 1);
 }
 
 #if ENABLE_TESTBENCH_RECORDER

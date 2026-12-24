@@ -55,6 +55,7 @@ export const BridgeQuery = {
   ViewAvailable: 'view.available',
   ViewUrl: 'view.url',
   ViewDebugRouterSessionId: 'view.debugRouterSessionId',
+  DebugTracingEnabled: 'debug.tracingEnabled',
   PlatformPrefix: 'platform.',
 } as const;
 
@@ -77,6 +78,7 @@ export const BridgeOp = {
   TimerSet: 'timer.set',
   TimerClear: 'timer.clear',
   ResourcesRead: 'resources.read',
+  DebugSetTracing: 'debug.setTracing',
 } as const;
 
 export const BridgeEvent = {
@@ -118,6 +120,7 @@ export const FrameworkMethod = {
   FrameworkViewsGetBySession: 'framework.views.getBySession',
   FrameworkViewsCount: 'framework.views.count',
   FrameworkDebugInspect: 'framework.debug.inspect',
+  FrameworkDebugSetTracing: 'framework.debug.setTracing',
 } as const;
 
 export const ToolOp = {
@@ -155,7 +158,8 @@ export interface HsrNativeBridge {
           kind: number,
           event: Record<string, unknown>,
           viewId: string,
-          viewUrl: string
+          viewUrl: string,
+          passiveOnly?: boolean
         ) => DispatchOutcome | undefined)
       | null,
     onEvent: ((type: string, payload: Record<string, unknown>) => void) | null,

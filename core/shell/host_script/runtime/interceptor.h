@@ -56,8 +56,11 @@ class LYNX_EXPORT Interceptor {
   virtual ~Interceptor() = default;
   virtual void Uninstall() { Detach(this); }
   virtual bool HasHandlers(InterceptKind kind) const = 0;
+  virtual bool IsTraceEnabled(InterceptKind kind) const { return false; }
   virtual InterceptResult Dispatch(InterceptKind kind,
                                    const lepus::Value& event) = 0;
+  virtual void RecordPassiveTrace(InterceptKind kind,
+                                  const lepus::Value& event) {}
   virtual void ReportError(const std::string& message) = 0;
   // Monotonic script-generation identifier for providers that hot-replace
   // tools.
@@ -76,10 +79,16 @@ class LYNX_EXPORT Interceptor {
   static std::shared_ptr<Interceptor> Current(
       std::initializer_list<InterceptKind> kinds, Domain domain);
   static bool HasResourceFetchHandler(base::LynxEntityId view);
+  static bool ShouldDispatchResourceFetch(base::LynxEntityId view);
+  static bool IsTracingEnabled();
+  static void SetTracingEnabled(bool enabled);
   // Dispatch on UI, rechecking the View and handler after any thread hop.
   static InterceptResult DispatchResourceFetch(base::LynxEntityId view,
                                                std::string url,
                                                std::string resource_type);
+  // Record a passive resource.fetch trace on UI without running handlers.
+  static void ObserveResourceFetch(base::LynxEntityId view, std::string url,
+                                   std::string resource_type);
   static void HandlerAdded(InterceptKind kind, Domain domain = Domain::kUI);
   static void HandlerRemoved(InterceptKind kind, Domain domain = Domain::kUI);
   static bool IsEnabled();

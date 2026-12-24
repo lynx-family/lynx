@@ -164,7 +164,8 @@ class HostScriptModuleInterceptor::Call final : public ModuleCallContext {
     auto provider = provider_.lock();
     if (!provider || !provider->IsAttached() ||
         provider->Generation() != generation_ ||
-        !Interceptor::IsViewAlive(view_) || !provider->HasHandlers(kind)) {
+        !Interceptor::IsViewAlive(view_) ||
+        (!provider->HasHandlers(kind) && !provider->IsTraceEnabled(kind))) {
       return nullptr;
     }
     return provider;
@@ -203,6 +204,7 @@ class HostScriptModuleInterceptor::Call final : public ModuleCallContext {
   lepus::Value context{lepus::Value::kCreateAsUndefinedTag};
   std::weak_ptr<ModuleDelegate> delegate;
   std::unordered_map<int64_t, std::weak_ptr<ModuleCallback>> callbacks;
+  bool call_dispatched = false;
 
  private:
   static inline std::atomic<int64_t> next_id_{1};
@@ -303,7 +305,8 @@ HostScriptModuleInterceptor::BeforeConvertArgs(
   auto& call = *owned;
 
   auto handler = call.Provider(Kind::kCall);
-  if (!handler) return owned;
+  if (!handler || !handler->HasHandlers(Kind::kCall)) return owned;
+  call.call_dispatched = true;
   // Callbacks and values that cannot be copied are shown as placeholders and
   // always keep their original value.
   auto& rt = *runtime;
@@ -368,7 +371,36 @@ ModuleInterceptorResult HostScriptModuleInterceptor::InterceptModuleMethod(
   call->delegate = delegate;
   for (const auto& [index, callback] : callbacks)
     call->callbacks[index] = std::static_pointer_cast<ModuleCallback>(callback);
-  if (!call->mocked()) return {false, Value::null()};
+  if (!call->mocked()) {
+    if (!call->call_dispatched) {
+      if (auto provider = call->Provider(Kind::kCall);
+          provider && !provider->HasHandlers(Kind::kCall) &&
+          provider->IsTraceEnabled(Kind::kCall)) {
+        auto values = lepus::CArray::Create();
+        if (pub_args && pub_args->IsArray()) {
+          pub_args->ForeachArray([&](int64_t index, const pub::Value& child) {
+            if (callbacks.find(index) != callbacks.end()) {
+              auto placeholder = lepus::Value(lepus::Dictionary::Create());
+              placeholder.SetProperty(kCallback,
+                                      lepus::Value(static_cast<double>(index)));
+              values->push_back(std::move(placeholder));
+            } else if (CanSnapshot(child)) {
+              values->push_back(ToLepusValue(child));
+            } else {
+              auto placeholder = lepus::Value(lepus::Dictionary::Create());
+              placeholder.SetProperty(kOpaque,
+                                      lepus::Value(static_cast<double>(index)));
+              values->push_back(std::move(placeholder));
+            }
+          });
+        }
+        auto event = call->Event();
+        event.SetProperty(kArgs, lepus::Value(std::move(values)));
+        provider->RecordPassiveTrace(Kind::kCall, event);
+      }
+    }
+    return {false, Value::null()};
+  }
   auto mock = call->TakeMock();
 
   struct Delivery {
