@@ -33,6 +33,7 @@ class ScrollCoordinator : public WithTypeInfo<ScrollCoordinator, BaseView> {
   void RemoveChild(BaseView* child) override;
 
   void OnLayout(LayoutContext* context) override;
+  void OnChildSizeChanged(BaseView* child) override;
   void AddEventCallback(const char* event) override;
 
   void SetAttribute(const char* attr_c, const clay::Value& value) override;
