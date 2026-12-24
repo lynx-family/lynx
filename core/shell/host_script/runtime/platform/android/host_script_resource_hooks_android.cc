@@ -27,7 +27,19 @@ bool RegisterJNIForHostScriptResourceHooks(JNIEnv* env) {
 }  // namespace lynx::jni
 
 static jboolean HasHandler(JNIEnv*, jclass, jlong view_id) {
+  return lynx::shell::Interceptor::ShouldDispatchResourceFetch(view_id);
+}
+
+static jboolean HasActiveHandler(JNIEnv*, jclass, jlong view_id) {
   return lynx::shell::Interceptor::HasResourceFetchHandler(view_id);
+}
+
+static void Observe(JNIEnv* env, jclass, jlong view_id, jbyteArray url,
+                    jstring resource_type) {
+  using lynx::base::android::JNIConvertHelper;
+  lynx::shell::Interceptor::ObserveResourceFetch(
+      view_id, JNIConvertHelper::ConvertToString(env, url),
+      JNIConvertHelper::ConvertToString(env, resource_type));
 }
 
 static jobject Dispatch(JNIEnv* env, jclass, jlong view_id, jbyteArray url,
