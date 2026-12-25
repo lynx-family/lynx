@@ -12,6 +12,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -257,6 +258,7 @@ class LynxTemplateBundle final {
   void AddCustomSection(const std::string& key, const lepus::Value& value);
 
   lepus::Value GetCustomSection(const std::string& key);
+  std::string GetCustomSectionDebugInfoURL(std::string_view section) const;
 
   void AddCustomSectionStyleSheet(const std::string& key,
                                   std::shared_ptr<SharedCSSFragment> fragment,

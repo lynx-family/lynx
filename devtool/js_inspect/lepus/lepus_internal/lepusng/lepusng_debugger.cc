@@ -18,8 +18,6 @@ namespace {
 constexpr int kCompactDebugInfoVersion = 2;
 
 constexpr char kKeyDebugInfoVersion[] = "v";
-constexpr char kKeyFunctionNumber[] = "function_number";
-constexpr char kKeyFunctionNumberCompact[] = "fn";
 constexpr char kKeyFunctionInfo[] = "function_info";
 constexpr char kKeyFunctionInfoCompact[] = "fi";
 constexpr char kKeyFunctionId[] = "function_id";
@@ -53,11 +51,6 @@ const rapidjson::Value* FindMember(const rapidjson::Value& value,
     return &value[key];
   }
   return nullptr;
-}
-
-bool HasMember(const rapidjson::Value& value, const char* key,
-               const char* compact_key) {
-  return FindMember(value, key, compact_key) != nullptr;
 }
 
 bool IsCompactDebugInfo(const rapidjson::Value& debug_info) {
@@ -112,20 +105,29 @@ void LepusNGDebugger::SetDebugInfo(const std::string& filename,
     DebugInfoDetail item = {debug_info_id, debug_info_url, debug_info_str};
     it = debug_info_details_map_.emplace(debug_info_id, item).first;
   }
-  it->second.filename_parsed_pairs_.emplace_back(filename, false);
+  auto& entries = it->second.filename_parsed_pairs_;
+  // When loadScript evaluates the same custom section again, reuse
+  // its entry to avoid duplicates and preserve registration order.
+  // The first filename uses the default entry, while chunks sharing the URL
+  // use named entries.
+  for (auto& [name, parsed] : entries) {
+    if (name == filename) {
+      parsed = false;
+      return;
+    }
+  }
+  entries.emplace_back(filename, false);
 }
 
 void FillFunctionBytecodeDebugInfo(LEPUSContext* ctx, LEPUSFunctionBytecode* b,
                                    rapidjson::Value& debug_info,
                                    const std::string& root_source) {
-  const auto* function_number =
-      FindMember(debug_info, kKeyFunctionNumber, kKeyFunctionNumberCompact);
   const auto* function_info =
       FindMember(debug_info, kKeyFunctionInfo, kKeyFunctionInfoCompact);
-  if (!function_number || !function_info || !function_info->IsArray()) {
+  if (!function_info || !function_info->IsArray()) {
     return;
   }
-  uint32_t func_num = function_number->GetUint();
+  const auto func_num = function_info->Size();
   uint32_t function_id = GetFunctionDebugId(b);
   uint32_t func_index = 0;
   for (; func_index < func_num; func_index++) {
@@ -135,7 +137,7 @@ void FillFunctionBytecodeDebugInfo(LEPUSContext* ctx, LEPUSFunctionBytecode* b,
     }
     const auto* each_func_id_value =
         FindMember(each_func, kKeyFunctionId, kKeyFunctionIdCompact);
-    if (!each_func_id_value) {
+    if (!each_func_id_value || !each_func_id_value->IsUint()) {
       continue;
     }
     auto each_func_id = each_func_id_value->GetUint();
@@ -370,17 +372,13 @@ bool LepusNGDebugger::GetDebugInfoEntry(rapidjson::Document& document,
                                         rapidjson::Value& entry,
                                         bool& has_function_info,
                                         std::string& error_message) {
-  uint32_t function_num = 0;
+  if (!document.IsObject()) {
+    error_message = "Expected a debug-info object.";
+    return false;
+  }
   if (is_default) {
     if (document.HasMember(kKeyLepusNGDebugInfo)) {
       entry.CopyFrom(document[kKeyLepusNGDebugInfo], document.GetAllocator());
-      has_function_info =
-          HasMember(entry, kKeyFunctionNumber, kKeyFunctionNumberCompact);
-      if (has_function_info) {
-        function_num =
-            FindMember(entry, kKeyFunctionNumber, kKeyFunctionNumberCompact)
-                ->GetUint();
-      }
     }
   } else {
     for (auto it = document.MemberBegin(); it != document.MemberEnd(); it++) {
@@ -389,17 +387,8 @@ bool LepusNGDebugger::GetDebugInfoEntry(rapidjson::Document& document,
       if (!value.IsObject()) {
         continue;
       }
-      bool item_has_function_info =
-          HasMember(value, kKeyFunctionNumber, kKeyFunctionNumberCompact);
-      if (item_has_function_info) {
-        function_num =
-            FindMember(value, kKeyFunctionNumber, kKeyFunctionNumberCompact)
-                ->GetUint() -
-            function_num;
-      }
       if (url.find(name) != std::string::npos) {
         entry.CopyFrom(value, document.GetAllocator());
-        has_function_info = item_has_function_info;
         break;
       }
     }
@@ -417,11 +406,25 @@ bool LepusNGDebugger::GetDebugInfoEntry(rapidjson::Document& document,
     error_message = error_message_stream.str();
     return false;
   }
-  if (has_function_info && function_num != func_size) {
+  const auto* function_info =
+      FindMember(entry, kKeyFunctionInfo, kKeyFunctionInfoCompact);
+  has_function_info = function_info != nullptr;
+  if (!has_function_info) {
+    return true;
+  }
+  if (!function_info->IsArray()) {
+    error_message = "Expected function_info to be an array.";
+    return false;
+  }
+  // When chunks or custom sections share a compilation context,
+  // function_number can include functions from earlier scripts. Validate
+  // against function_info, which only lists functions in the current script.
+  if (function_info->Size() != func_size) {
     std::stringstream error_message_stream;
-    error_message_stream << "The `function_number` in debug-info does not "
-                            "match the actual function number: expected "
-                         << func_size << ", but got " << function_num;
+    error_message_stream
+        << "The size of `function_info` in debug-info does not "
+           "match the actual function number: expected "
+        << func_size << ", but got " << function_info->Size();
     error_message = error_message_stream.str();
     return false;
   }

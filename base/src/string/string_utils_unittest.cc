@@ -12,6 +12,13 @@
 namespace lynx {
 namespace base {
 
+TEST(StringUtils, EncodeURLComponent) {
+  EXPECT_EQ("", EncodeURLComponent(""));
+  EXPECT_EQ("aZ09-._~", EncodeURLComponent("aZ09-._~"));
+  EXPECT_EQ(".%2FApp%20%26%2B%23%3F%3D%25", EncodeURLComponent("./App &+#?=%"));
+  EXPECT_EQ("%C3%A9", EncodeURLComponent("\xC3\xA9"));
+}
+
 TEST(StringUtils, ConvertParenthesesStringToVector) {
   int idx = 1;
   std::string s1("(1,2,3,4)");

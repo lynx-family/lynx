@@ -35,6 +35,9 @@ enum TrimPositions {
   TRIM_ALL = TRIM_LEADING | TRIM_TRAILING,
 };
 
+// Percent-encode each byte except ASCII letters, digits, and -._~.
+BASE_EXPORT std::string EncodeURLComponent(std::string_view value);
+
 inline bool BeginsWith(std::string_view s, std::string_view begin) {
   if (s.length() >= begin.length()) {
     return (0 == s.compare(0, begin.length(), begin));
