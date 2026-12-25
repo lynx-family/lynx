@@ -110,7 +110,7 @@ Napi::Function MakeCb(Napi::Env env, const char* name,
                       Data* data) {
   auto fn = Napi::Function::New(env, cb, name, data);
   fn.AddFinalizer(
-      data, [](napi_env, void* ptr, void*) { delete static_cast<Data*>(ptr); });
+      data, [](auto, void* ptr, void*) { delete static_cast<Data*>(ptr); });
   return fn;
 }
 
@@ -199,13 +199,18 @@ struct CrossRealmReply {
   std::optional<lepus::Value> value;
 };
 
+template <typename Arg, typename Rest>
+Arg DeduceRawNapiValue(Napi::Value (binding::CallbackHelper::*)(Arg, Rest));
+using RawNapiValue =
+    decltype(DeduceRawNapiValue(&binding::CallbackHelper::CallWithThis));
+
 CrossRealmReply CallAcrossRealm(Napi::Env dst_env, Napi::Function fn,
                                 const std::vector<lepus::Value>& args,
                                 const NapiValueIntrinsics* dst_intrinsics) {
   CrossRealmReply out;
   Napi::ContextScope ctx(dst_env);
   Napi::HandleScope scope(dst_env);
-  std::vector<napi_value> napi_args;
+  std::vector<RawNapiValue> napi_args;
   napi_args.reserve(args.size());
   for (const auto& arg : args) {
     auto restored = RestoreNapiValue(dst_env, arg);

@@ -3,6 +3,7 @@
 // LICENSE file in the root directory of this source tree.
 
 import CanvasGroupTest from './CanvasGroupTest.test';
+import LynxHostScriptViewHooksTest from './LynxHostScriptViewHooksTest.test';
 import LynxLogContextTest from './LynxLogContextTest.test';
 import LynxErrorTest from './LynxErrorTest.test';
 import DevToolSettingsTest from './DevToolSettingsTest.test';
@@ -13,6 +14,7 @@ import LynxBackgroundRuntimeTest from './LynxBackgroundRuntimeTest.test';
 
 export default function testsuite() {
   CanvasGroupTest();
+  LynxHostScriptViewHooksTest();
   LynxLogContextTest();
   LynxErrorTest();
   DevToolSettingsTest();

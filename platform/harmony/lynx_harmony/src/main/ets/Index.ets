@@ -174,3 +174,7 @@ export {
   LynxMemoryUsageQuery, LynxMemoryCollectionStatus, LynxGlobalMemoryUsageResult,
   LynxGlobalMemoryUsageCallback, LynxInstanceMemoryUsage
 } from './tasm/performance/LynxMemoryUsageQuery'
+
+export {
+  LynxHostScriptViewHooks, LynxHostScriptViewHooksDelegate
+} from './tasm/LynxHostScriptViewHooks'
