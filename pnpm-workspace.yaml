@@ -2,6 +2,7 @@ packages:
   - '.'
   - 'ai/skills/lynx-api-docs'
   - 'js_libraries/*'
+  - 'oliver/host-script'
   - 'oliver/node-lynx'
   - 'oliver/node-lynx/platform/*'
   - 'testing/grid_lanes_conformance'

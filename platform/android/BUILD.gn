@@ -5,6 +5,8 @@
 assert(is_android)
 
 import("../../config.gni")
+import("../../core/Lynx.gni")
+import("lynx_host_script/host_script.gni")
 
 config("16kb_page") {
   ldflags = []
@@ -28,4 +30,9 @@ group("Android") {
     "lynx_android",
     "lynx_devtool:LynxDevtool",
   ]
+
+  if (enable_android_host_script && enable_napi_binding && !enable_unittests &&
+      !is_oliver_ssr) {
+    deps += [ "lynx_host_script:LynxHostScript" ]
+  }
 }

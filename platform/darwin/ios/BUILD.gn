@@ -5,10 +5,14 @@
 assert(is_ios)
 
 import("../../../core/Lynx.gni")
+import("lynx/host_script.gni")
 
 group("iOS") {
   deps = [
     "../../../base/platform/darwin:lynx_base_podspec",
     "lynx:lynx_podspec",
   ]
+  if (enable_ios_host_script) {
+    deps += [ "lynx:lynx_host_script_podspec" ]
+  }
 }

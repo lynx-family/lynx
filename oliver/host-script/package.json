@@ -1,0 +1,50 @@
+{
+  "name": "@lynx-js/host-script",
+  "version": "0.1.0",
+  "description": "JavaScript and TypeScript APIs for Lynx Host Script Runtime (HSR), Lynx's programmable AI-facing debugging and inspection interface",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./globals": {
+      "types": "./dist/globals.d.ts",
+      "import": "./dist/globals.js",
+      "default": "./dist/globals.js"
+    }
+  },
+  "typesVersions": {
+    "*": {
+      "globals": [
+        "dist/globals.d.ts"
+      ]
+    }
+  },
+  "files": [
+    "dist/",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "node -e \"require('fs').rmSync('dist', { recursive: true, force: true })\" && tsc -p tsconfig.json",
+    "test:package": "pnpm build && node test/package-smoke.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/lynx-family/lynx.git",
+    "directory": "oliver/host-script"
+  },
+  "license": "Apache-2.0",
+  "author": "Lynx Authors",
+  "devDependencies": {
+    "typescript": "5.8.3"
+  },
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org",
+    "access": "public"
+  }
+}

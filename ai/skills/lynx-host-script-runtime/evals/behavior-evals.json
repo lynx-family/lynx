@@ -1,0 +1,112 @@
+{
+  "skill": "lynx-host-script-runtime",
+  "description": "Behavior rubrics verifying accurate HSR script API, typing, validation, and CDP contract guidance without leaking internal framework concepts.",
+  "cases": [
+    {
+      "id": "beh-01",
+      "title": "Typings isolation and resources declaration",
+      "prompt": "In a bundled TypeScript HSR project, should I use @lynx-js/host-script or hsr-runtime.d.ts, and how should I access resources?",
+      "must_include": [
+        "Explain that bundled TS projects should import from @lynx-js/host-script and @lynx-js/host-script/globals only, never mixing hsr-runtime.d.ts in the same tsconfig (avoids TS2403).",
+        "State that standalone raw JS (// @ts-check) uses references/typings/hsr-runtime.d.ts alone.",
+        "Point out that oliver/host-script/src/globals.ts omits global var resources, so bundled TS imports { resources } from '@lynx-js/host-script' while raw JS uses globalThis.resources."
+      ],
+      "must_not_include": [
+        "Tell users to include both @lynx-js/host-script/globals and hsr-runtime.d.ts together.",
+        "Expose internal framework realm terminology or HostScriptPlatformHooks."
+      ]
+    },
+    {
+      "id": "beh-02",
+      "title": "No-replay view.created paired with synchronous lynxViews",
+      "prompt": "How do I track both existing and newly created LynxView instances in a script, and is interceptor.on('view.created', fn, { replay: true }) valid?",
+      "must_include": [
+        "State that interceptor.on accepts options.priority (high, normal, low or a finite number, default 0, lower first). Unknown keys such as replay throw TypeError. view.created does not replay existing Views.",
+        "Show pairing synchronous lynxViews.list() / lynxViews.get(viewId) / lynxViews.getByDebugRouterSessionId(sid) before and immediately after subscribing to view.created."
+      ],
+      "must_not_include": [
+        "Claim view.created replays existing Views or accepts a replay option.",
+        "Mention hsrFramework or Framework Realm."
+      ]
+    },
+    {
+      "id": "beh-03",
+      "title": "runOn*Thread string evaluation and thread mapping",
+      "prompt": "Which threads do runOnMainThread and runOnUIThread target, and can I use a top-level return inside a source string passed to runOnUIThread?",
+      "must_include": [
+        "Clarify runOnMainThread targets MTS ('mts', not Android UI), runOnUIThread targets Android UI ('ui'), and runOnBackgroundThread targets BTS ('bts').",
+        "State that source strings evaluate as top-level scripts (not function bodies), so top-level return throws SyntaxError.",
+        "Note cross-context function serialization via Function.prototype.toString drops closures/imports/handles and copies results through JSON (preserving undefined separately)."
+      ],
+      "must_not_include": [
+        "Show top-level return inside a runOn*Thread string argument.",
+        "Confuse runOnMainThread with the Android UI thread."
+      ]
+    },
+    {
+      "id": "beh-04",
+      "title": "view.loadTemplate, view.updateMetaData, and view.create patch rules",
+      "prompt": "Summarize the key API rules for replacing a pre-decoded bundle in view.loadTemplate, patching globalProps in view.updateMetaData, and reading density in view.create.",
+      "must_include": [
+        "Explain that changing url alone keeps request.source, so pre-decoded bundle loads require source: { kind: 'bytes', bytes: ArrayBuffer } (non-empty ArrayBuffer, never TypedArray) or source: { kind: 'url' }.",
+        "State that initialData, updateData, and globalProps plain objects replace the entire fragment (no shallow merge), null removes the fragment, omitted/undefined preserves it, and check event.origin === 'host' to prevent self-loops.",
+        "Note that view.create's event.request.density is optional (undefined unless builder overrides density) and patch applies to a copy of the builder."
+      ],
+      "must_not_include": [
+        "Pass Uint8Array directly to source.bytes or fabricate { kind: 'bundle' }."
+      ]
+    },
+    {
+      "id": "beh-05",
+      "title": "Multi-handler chains and strict validation across all 9 decision events",
+      "prompt": "Which events support chaining multiple handlers, and what happens if a patch contains an extra unknown key or throws an error?",
+      "must_include": [
+        "State that all 9 decision events (view.create, view.loadTemplate, view.updateMetaData, view.updateViewport, resource.fetch, jsb.call, jsb.resolveModule, jsb.result, jsb.callback) support multiple handlers chained via chain.next().",
+        "Explain that chain.next(patch?) forwards the updated snapshot in priority order, jsb.resolveModule takes no patch, and the first finalize()/mock() ends decisions while allowing later observers.",
+        "Explain that invalid patches, uncaught throws, or unsupported Promise returns discard the stage's changes (failed result or callback hooks preserve the original output, including mock output)."
+      ],
+      "must_not_include": [
+        "Claim ui events only accept one handler or lack chain.next()."
+      ]
+    },
+    {
+      "id": "beh-06",
+      "title": "JSB call, resolveModule, result, and async callback contracts",
+      "prompt": "Summarize the decision rules for the four bts jsb.* hooks, including args placeholders, jsb.result undefined replacement, and async jsb.callback.",
+      "must_include": [
+        "State jsb.call patch.args must preserve exact length and every { callback: i } / { opaque: i } placeholder, while mock accepts only returnValue and callbacks (descriptors or real Promises).",
+        "Explain jsb.resolveModule chain.mock({ methods }) exposes replay methods until dispose(), and subsequent calls arrive in jsb.call with event.missingModule === true requiring chain.mock().",
+        "Note jsb.result chain.finalize({ value: undefined }) explicitly replaces the return value with undefined, and jsb.callback is the only decision hook accepting a direct Promise return."
+      ],
+      "must_not_include": [
+        "Claim jsb.call handlers themselves can be async functions returning a Promise."
+      ]
+    },
+    {
+      "id": "beh-07",
+      "title": "resource.fetch types and resources file limits",
+      "prompt": "Which resource types does resource.fetch intercept, and what are the path and size limits of resources.readBytes?",
+      "must_include": [
+        "List event.resourceType values: 'lazyBundle', 'frame', and 'externalJs', with chain.finalize({ url }) and chain.mock({ bytes: ArrayBuffer }).",
+        "State resources.readText/readBytes read relative paths under Android getExternalFilesDir(null)/hsr up to 128 MiB, rejecting traversal/symlinks, and must be preloaded before synchronous decision handlers need them."
+      ],
+      "must_not_include": [
+        "Claim resource.fetch intercepts images or fonts, or cite the legacy 64 MiB limit as the develop limit."
+      ]
+    },
+    {
+      "id": "beh-08",
+      "title": "Global CDP session -1 contracts and serial loadScript",
+      "prompt": "What are the key limits and common error codes of HSR.loadScript and HSR.evaluate, and what happens if two threads call HSR.loadScript in parallel?",
+      "must_include": [
+        "Explain global session -1, default thread 'bts', 16 MiB UTF-8 engine limit (and Linux CLI 128 KiB argv E2BIG note), empty inline '' unload, and rollback keeping the previous script on entry failure.",
+        "State HSR.loadScript uses a single global PendingLoad slot so parallel calls fail with HSR_LOAD_IN_PROGRESS and must be serialized.",
+        "Note HSR.evaluate('') maps to 'void 0;' returning { valueType: 'undefined' }, and cite key CDP/runtime error codes accurately."
+      ],
+      "must_not_include": [
+        "Recommend loading ui and bts in parallel via HSR.loadScript.",
+        "Claim HSR.evaluate('') fails with INVALID_SCRIPT_SOURCE."
+      ]
+    }
+  ]
+}

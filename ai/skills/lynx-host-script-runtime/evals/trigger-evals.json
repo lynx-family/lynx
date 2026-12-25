@@ -1,0 +1,102 @@
+{
+  "skill": "lynx-host-script-runtime",
+  "description": "Trigger evaluation set for the foundational HSR script API and typings reference skill.",
+  "cases": [
+    {
+      "id": "trig-01",
+      "should_trigger": true,
+      "category": "interceptor-view-created",
+      "query": "Does interceptor.on('view.created', handler) replay existing LynxView instances, and how should I pair it with lynxViews?"
+    },
+    {
+      "id": "trig-02",
+      "should_trigger": true,
+      "category": "interceptor-load-template",
+      "query": "Which patch fields does view.loadTemplate accept, and why does changing url alone keep a pre-decoded bundle source?"
+    },
+    {
+      "id": "trig-03",
+      "should_trigger": true,
+      "category": "interceptor-create-viewport",
+      "query": "What is the event.request signature for view.create and view.updateViewport, and how are Android MeasureSpec int32 values encoded?"
+    },
+    {
+      "id": "trig-04",
+      "should_trigger": true,
+      "category": "interceptor-update-metadata",
+      "query": "How do view.updateMetaData and lynxView.updateMetaData differ, and how does event.origin prevent self-loops when patching globalProps?"
+    },
+    {
+      "id": "trig-05",
+      "should_trigger": true,
+      "category": "interceptor-resource-fetch",
+      "query": "Which resourceType values does resource.fetch intercept on Android ui, and what are the rules for chain.mock({ bytes })?"
+    },
+    {
+      "id": "trig-06",
+      "should_trigger": true,
+      "category": "interceptor-jsb",
+      "query": "In a bts script, what are the validation rules for jsb.call, jsb.resolveModule, jsb.result, and async jsb.callback?"
+    },
+    {
+      "id": "trig-07",
+      "should_trigger": true,
+      "category": "threads-and-resources",
+      "query": "Why does a top-level return throw SyntaxError in runOnUIThread(source), which thread does runOnMainThread target, and what is the resources.readBytes size limit?"
+    },
+    {
+      "id": "trig-08",
+      "should_trigger": true,
+      "category": "cdp-and-errors",
+      "query": "What are the global CDP session -1 schemas for HSR.loadScript and HSR.evaluate, why do parallel loads return HSR_LOAD_IN_PROGRESS, and what does an empty expression return?"
+    },
+    {
+      "id": "trig-09",
+      "should_trigger": true,
+      "category": "natural-no-acronym-1",
+      "query": "Show me the native process script APIs to intercept template loading before decode and look up a live LynxView proxy by DebugRouter session ID."
+    },
+    {
+      "id": "trig-10",
+      "should_trigger": true,
+      "category": "natural-no-acronym-2",
+      "query": "How does chain.next(patch) forward changes across multiple decision handlers, and why is an entire patch silently ignored when an extra key is present?"
+    },
+    {
+      "id": "trig-11",
+      "should_trigger": false,
+      "category": "neighbor-lynx-devtool-dom",
+      "query": "Use agent-lynx to capture a page DOM snapshot and console error logs to see why a button is unresponsive."
+    },
+    {
+      "id": "trig-12",
+      "should_trigger": false,
+      "category": "neighbor-lynx-devtool-jsb",
+      "query": "Run agent-lynx jsb list and jsb invoke once to inspect the registered JSB methods on the current page."
+    },
+    {
+      "id": "trig-13",
+      "should_trigger": false,
+      "category": "neighbor-global-memory",
+      "query": "Call Memory.getAllMemoryUsage on global CDP session -1 to capture a process-wide memory snapshot and investigate leaks."
+    },
+    {
+      "id": "trig-14",
+      "should_trigger": false,
+      "category": "neighbor-simulator",
+      "query": "Write a page-env.mjs file in the local Lynx Simulator to mock initialData and NativeModules."
+    },
+    {
+      "id": "trig-15",
+      "should_trigger": false,
+      "category": "neighbor-recorder-fixture",
+      "query": "Decode this TestBench recorder eJz fixture JSON, edit a mocked network response, and re-encode it."
+    },
+    {
+      "id": "trig-16",
+      "should_trigger": false,
+      "category": "neighbor-sandbox-device",
+      "query": "Lease a cloud Android device from Lynx Sandbox, install this test APK, and dismiss the first-run privacy dialog."
+    }
+  ]
+}

@@ -290,6 +290,12 @@ importers:
       typescript: 5.8.3
       vitest: 2.1.9
 
+  oliver/host-script:
+    specifiers:
+      typescript: 5.8.3
+    devDependencies:
+      typescript: 5.8.3
+
   oliver/node-lynx:
     specifiers:
       '@lynx-js/node-lynx-darwin-arm64': workspace:*

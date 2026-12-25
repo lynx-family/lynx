@@ -949,6 +949,27 @@ jobs:
         with:
           phase: collect
           context-path: ${{ steps.atime_snapshot.outputs.context-path }}
+  host-script-check:
+    runs-on: lynx-ubuntu-22.04-medium
+    timeout-minutes: 30
+    steps:
+      - name: Python Setup
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.13'
+      - name: Download Source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          path: lynx
+      - name: Install Common Dependencies
+        uses: ./lynx/.github/actions/common-deps
+      - name: Verify Host Script Core, SDK, and AI Skill
+        run: |
+          set -e
+          tools/env.sh node js_libraries/host-script-core/scripts/build.mjs --check
+          tools/env.sh pnpm --dir oliver/host-script test:package
+          tools/env.sh node ai/skills/lynx-host-script-runtime/evals/run_evals.mjs
   android-unittests-check:
     timeout-minutes: 60
     runs-on: lynx-ubuntu-22.04-physical-medium

@@ -1,0 +1,70 @@
+# Copyright 2026 The Lynx Authors. All rights reserved.
+# Licensed under the Apache License Version 2.0 that can be found in the
+# LICENSE file in the root directory of this source tree.
+
+import("../Android.gni")
+import("host_script.gni")
+
+assert(is_android)
+
+if (enable_napi_binding && !enable_unittests && !is_oliver_ssr) {
+  group("host_script_jni_files") {
+    exec_script(
+        "//buildtools/tools_shared/tools_shared/jni_generator/generate_and_register_jni_files.py",
+        [
+          "-root",
+          rebase_path("../../../"),
+          "-path",
+          rebase_path("./src/main/jni/jni_configs.yml"),
+          "--use-base-jni-header",
+        ])
+    public_deps = [ "src/main/jni:build" ]
+  }
+
+  lynx_core_source_set("host_script_control") {
+    sources = [ "src/main/jni/lynx_host_script_control.cc" ]
+    deps = [
+      ":host_script_jni_files",
+      "../../../core/shell/host_script/android:host_script_runtime_headers",
+    ]
+  }
+
+  cmake_target("LynxHostScript") {
+    cmake_version = "3.4.1"
+    target_type = "shared_library"
+    output_name = "lynx_hsr"
+    deps = [
+      ":host_script_control",
+      "../../../base/platform/android:LynxBase",
+      "../../../base/trace/android:LynxTrace",
+      "../../../core/shell/host_script/android:host_script_standalone",
+      "../lynx_android:lynx_android",
+    ]
+    configs = [
+      "../lynx_android:lynx_android_public_config",
+      "../:16kb_page",
+    ]
+
+    # The matching engine provides the internal addon bridge.
+    engine_build_type = "Release"
+    if (is_debug) {
+      engine_build_type = "Debug"
+    }
+    lib_dirs = [
+      rebase_path(
+          "../lynx_android/build/intermediates/cmake/${host_script_engine_flavor}${engine_build_type}/obj/${android_app_abi}"),
+      primjs_native_lib_dir,
+    ]
+    libs = [
+      "android",
+      "dl",
+      "log",
+      "napi",
+      "quick",
+    ]
+    ldflags = [
+      "-Wl,--exclude-libs,ALL",
+      "-Wl,--build-id=sha1",
+    ]
+  }
+}
