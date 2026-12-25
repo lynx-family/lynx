@@ -332,10 +332,13 @@ class TestNativePaintingCtxPlatformRef : public NativePaintingCtxPlatformRef {
     }
   }
 
-  bool GetRootViewLocationInWindow(float location[2]) override {
-    location[0] = root_view_location[0];
-    location[1] = root_view_location[1];
-    return root_view_in_window;
+  bool GetRootLocation(int32_t root_id, CoordinateSpace space,
+                       float location[2]) override {
+    const auto offset =
+        GetEventTargetHelper()->GetEventRootOffsetToPageRoot(root_id);
+    location[0] = root_view_location[0] + offset[0];
+    location[1] = root_view_location[1] + offset[1];
+    return space == CoordinateSpace::kScreen || root_view_in_window;
   }
 
   PlatformTextEventTargetRegions GetTextEventTargetRegions(

@@ -32,6 +32,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)SetPlatformEventRootOffset:(NSInteger)rootSign
                            offsetX:(CGFloat)offsetX
                            offsetY:(CGFloat)offsetY;
+- (void)SetPlatformEventRootSize:(NSInteger)rootSign size:(CGSize)size;
 - (LynxPlatformEventBehavior)HitTestAndCachePlatformEventBehavior:(NSInteger)rootSign
                                                             point:(CGPoint)point;
 - (NSArray<NSNumber*>*)GetCachedConsumeSlideEventAngles;

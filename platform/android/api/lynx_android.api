@@ -3335,6 +3335,7 @@ public interface com::lynx::tasm::behavior::IPaintingContext {
   public boolean com.lynx.tasm.behavior.IPaintingContext.dispatchPlatformMotionEvent(MotionEvent ev, int rootSign);
   public void com.lynx.tasm.behavior.IPaintingContext.setPlatformEventRootActive(int rootSign, boolean active);
   public void com.lynx.tasm.behavior.IPaintingContext.setPlatformEventRootOffset(int rootSign, float offsetX, float offsetY);
+  public default void com.lynx.tasm.behavior.IPaintingContext.setPlatformEventRootSize(int rootSign, float width, float height);
   public int com.lynx.tasm.behavior.IPaintingContext.getPlatformTouchTargetSign();
   public int com.lynx.tasm.behavior.IPaintingContext.getPlatformEventBehavior();
   public float[] com.lynx.tasm.behavior.IPaintingContext.getPlatformConsumeSlideEventAngles();
@@ -5119,6 +5120,7 @@ public class abstract com::lynx::tasm::behavior::LynxContext : com.lynx.tasm.beh
   public void com.lynx.tasm.behavior.LynxContext.setPlatformEventRootActive(int rootSign, boolean active);
   public void com.lynx.tasm.behavior.LynxContext.notifyInputRootStateChanged(int rootSign, boolean attached, boolean focused);
   public void com.lynx.tasm.behavior.LynxContext.setPlatformEventRootOffset(int rootSign, float offsetX, float offsetY);
+  public void com.lynx.tasm.behavior.LynxContext.setPlatformEventRootSize(int rootSign, float width, float height);
   public int com.lynx.tasm.behavior.LynxContext.hitTestAndCachePlatformEventBehavior(int rootSign, float pointX, float pointY);
   public LynxBaseUI com.lynx.tasm.behavior.LynxContext.findLynxUIByName(@NonNull String name);
   public UIBody com.lynx.tasm.behavior.LynxContext.getUIBody();
@@ -8645,6 +8647,7 @@ public class com::lynx::tasm::behavior::render::NativePaintingContext : com.lynx
   public void com.lynx.tasm.behavior.render.NativePaintingContext.dispatchPlatformFocus();
   public void com.lynx.tasm.behavior.render.NativePaintingContext.setPlatformEventRootActive(int rootSign, boolean active);
   public void com.lynx.tasm.behavior.render.NativePaintingContext.setPlatformEventRootOffset(int rootSign, float offsetX, float offsetY);
+  public void com.lynx.tasm.behavior.render.NativePaintingContext.setPlatformEventRootSize(int rootSign, float width, float height);
   public List< MeaningfulPaintingArea > com.lynx.tasm.behavior.render.NativePaintingContext.getMeaningfulPaintingAreas();
 }
 
@@ -12285,6 +12288,7 @@ public class com::lynx::tasm::behavior::ui::transfer::UITransfer : com::lynx::ta
   public void com.lynx.tasm.behavior.ui.transfer.UITransfer.setTransferId(String transferId);
   public boolean com.lynx.tasm.behavior.ui.transfer.UITransfer.canHaveFlattenChild();
   public boolean com.lynx.tasm.behavior.ui.transfer.UITransfer.isExternalExposureRoot();
+  public ViewGroup com.lynx.tasm.behavior.ui.transfer.UITransfer.getChildViewGroup();
   public void com.lynx.tasm.behavior.ui.transfer.UITransfer.onNodeReady();
   public void com.lynx.tasm.behavior.ui.transfer.UITransfer.onPropsUpdated();
   public void com.lynx.tasm.behavior.ui.transfer.UITransfer.onNodeRemoved();

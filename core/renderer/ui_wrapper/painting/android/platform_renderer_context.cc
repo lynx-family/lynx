@@ -625,41 +625,16 @@ void PlatformRendererContext::ApplyListScrollState(int32_t sign, float scroll_x,
       content_width, content_height, cmp_managed);
 }
 
-std::vector<float> PlatformRendererContext::GetRootViewLocationOnScreen() {
-  std::vector<float> res;
-  base::android::ScopedLocalJavaRef<jobject> local_ref(java_ref_);
-  if (local_ref.IsNull()) {
-    return res;
-  }
-
-  JNIEnv* env = base::android::AttachCurrentThread();
-  auto arr = Java_PlatformRendererContext_getRootViewLocationOnScreen(
-      env, local_ref.Get());
-  if (arr.IsNull()) {
-    return res;
-  }
-
-  const jsize size = env->GetArrayLength(arr.Get());
-  jfloat* data = env->GetFloatArrayElements(arr.Get(), nullptr);
-  if (data != nullptr && size > 0) {
-    res.assign(data, data + size);
-  }
-  if (data != nullptr) {
-    env->ReleaseFloatArrayElements(arr.Get(), data, 0);
-  }
-  return res;
-}
-
-bool PlatformRendererContext::GetRootViewLocationInWindow(float location[2]) {
+bool PlatformRendererContext::GetRootLocation(int32_t root_id, bool on_screen,
+                                              float location[2]) {
   base::android::ScopedLocalJavaRef<jobject> local_ref(java_ref_);
   if (local_ref.IsNull()) {
     return false;
   }
-
   JNIEnv* env = base::android::AttachCurrentThread();
-  auto arr = Java_PlatformRendererContext_getRootViewLocationInWindow(
-      env, local_ref.Get());
-  if (arr.IsNull() || env->GetArrayLength(arr.Get()) < 2) {
+  auto arr = Java_PlatformRendererContext_getRootLocation(env, local_ref.Get(),
+                                                          root_id, on_screen);
+  if (arr.IsNull()) {
     return false;
   }
   env->GetFloatArrayRegion(arr.Get(), 0, 2, location);

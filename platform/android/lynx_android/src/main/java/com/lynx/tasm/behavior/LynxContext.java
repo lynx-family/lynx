@@ -1062,6 +1062,13 @@ public abstract class LynxContext extends LynxBaseContext implements ExceptionHa
     }
   }
 
+  public void setPlatformEventRootSize(int rootSign, float width, float height) {
+    LynxUIOwner owner = mLynxUIOwner.get();
+    if (owner != null && owner.getPaintingContext() != null) {
+      owner.getPaintingContext().setPlatformEventRootSize(rootSign, width, height);
+    }
+  }
+
   public int hitTestAndCachePlatformEventBehavior(int rootSign, float pointX, float pointY) {
     LynxUIOwner owner = mLynxUIOwner.get();
     IPaintingContext paintingContext = owner != null ? owner.getPaintingContext() : null;
