@@ -39,6 +39,13 @@ class GlobalDevtoolPlatformCommon
                                                      std::move(callback));
   }
 
+  void HandleHSRScript(
+      HSRScriptRequest request,
+      GlobalDevToolPlatformFacade::HSRScriptCallback callback) override {
+    GlobalDevtoolPlatformEmbedder::HandleHSRScript(std::move(request),
+                                                   std::move(callback));
+  }
+
   lynx::trace::TraceController* GetTraceController() override {
 #if ENABLE_TRACE_PERFETTO || ENABLE_TRACE_SYSTRACE
     return lynx::trace::GetTraceControllerInstance();

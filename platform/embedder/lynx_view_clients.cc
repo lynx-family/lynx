@@ -12,6 +12,7 @@
 #include "core/build/gen/lynx_sub_error_code.h"
 #include "core/renderer/data/template_data.h"
 #include "core/runtime/lepus/json_parser.h"
+#include "platform/embedder/lynx_view_host_script.h"
 #include "platform/embedder/lynx_view_priv.h"
 
 namespace lynx {
@@ -34,10 +35,10 @@ void LynxViewClients::AddClient(lynx_view_client_t* client) {
       std::vector<base::LynxError> pending_errors;
       pending_errors.swap(pending_errors_);
       for (const auto& error : pending_errors) {
-        OnErrorOccurred(static_cast<int>(error.error_level_), error.error_code_,
-                        error.error_message_, error.fix_suggestion_,
-                        error.custom_info_, error.is_logbox_only_,
-                        error.root_cause_);
+        DispatchErrorToClients(static_cast<int>(error.error_level_),
+                               error.error_code_, error.error_message_,
+                               error.fix_suggestion_, error.custom_info_,
+                               error.is_logbox_only_, error.root_cause_);
       }
     }
   }
@@ -57,6 +58,7 @@ void LynxViewClients::OnIntrinsicContentSizeChanged(float width, float height) {
 }
 
 void LynxViewClients::OnLoaded(const std::string& url) {
+  NotifyEmbedderHostScriptViewLifecycle(lynx_view_, "loadSuccess");
   for (auto& client : clients_) {
     if (client->on_load_success) {
       client->on_load_success(client);
@@ -73,6 +75,7 @@ void LynxViewClients::OnRuntimeReady() {
 }
 
 void LynxViewClients::OnDataUpdated() {
+  NotifyEmbedderHostScriptViewLifecycle(lynx_view_, "dataUpdated");
   for (auto& client : clients_) {
     if (client->on_data_updated) {
       client->on_data_updated(client);
@@ -81,6 +84,8 @@ void LynxViewClients::OnDataUpdated() {
 }
 
 void LynxViewClients::OnPageChanged(bool is_first_screen) {
+  NotifyEmbedderHostScriptViewLifecycle(
+      lynx_view_, is_first_screen ? "firstScreen" : "pageUpdate");
   for (auto& client : clients_) {
     if (is_first_screen) {
       if (client->on_first_screen) {
@@ -107,6 +112,10 @@ void LynxViewClients::OnErrorOccurred(
     const std::string& fix_suggestion,
     const std::unordered_map<std::string, std::string>& custom_info,
     bool is_logbox_only, const std::string& root_cause) {
+  if (!is_logbox_only) {
+    NotifyEmbedderHostScriptViewLifecycle(lynx_view_, "error", error_code,
+                                          message);
+  }
   // Creation can fail before the host has a view to attach a client to.
   // Retain errors in arrival order until the first client is registered.
   if (!has_registered_client_) {
@@ -117,6 +126,15 @@ void LynxViewClients::OnErrorOccurred(
     error.root_cause_ = root_cause;
     return;
   }
+  DispatchErrorToClients(level, error_code, message, fix_suggestion,
+                         custom_info, is_logbox_only, root_cause);
+}
+
+void LynxViewClients::DispatchErrorToClients(
+    int level, int32_t error_code, const std::string& message,
+    const std::string& fix_suggestion,
+    const std::unordered_map<std::string, std::string>& custom_info,
+    bool is_logbox_only, const std::string& root_cause) {
   std::optional<lepus::Value> custom_fields;
   std::shared_ptr<error::MetaData> metadata;
   std::vector<int32_t> consumers;

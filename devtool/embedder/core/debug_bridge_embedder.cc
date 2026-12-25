@@ -7,8 +7,10 @@
 #include <utility>
 
 #include "base/include/log/logging.h"
+#include "core/renderer/utils/lynx_env.h"
 #include "debug_router/common/debug_router.h"
 #include "devtool/embedder/core/env_embedder.h"
+#include "devtool/embedder/core/global_devtool_platform_embedder.h"
 #include "devtool/lynx_devtool/config/devtool_config.h"
 #include "devtool/lynx_devtool/js_debug/inspector_const_extend.h"
 #include "third_party/jsoncpp/include/json/json.h"
@@ -34,6 +36,7 @@ void DebugBridgeEmbedder::Init() {
   agent_dispatcher_->InitDevToolNGDelegate();
   DebugRouter::GetInstance().AddGlobalHandler(this);
   DebugRouter::GetInstance().AddStateListener(debug_state_listener_);
+  GlobalDevtoolPlatformEmbedder::InitHSRRuntime();
 }
 
 bool DebugBridgeEmbedder::Enable(
@@ -112,6 +115,10 @@ void DebugBridgeEmbedder::OnMessage(const std::string& message,
     bool value = root["global_value"].asBool();
 
     EnvEmbedder::SetSwitch(key, value);
+    if (key == tasm::LynxEnv::kLynxDevToolEnable ||
+        key == tasm::LynxEnv::kLynxDebugEnabled) {
+      GlobalDevtoolPlatformEmbedder::UpdateHSRDebugState();
+    }
 
     DebugRouter::GetInstance().SendDataAsync(message, "SetGlobalSwitch", -1);
   } else if (!type.compare("GetGlobalSwitch")) {

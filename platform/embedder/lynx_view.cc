@@ -37,6 +37,7 @@
 #include "platform/embedder/module/extension_module_factory_impl.h"
 #include "platform/embedder/module/lynx_module_manager_napi.h"
 #endif
+#include "platform/embedder/lynx_view_host_script.h"
 #include "platform/embedder/module/global_module_registry.h"
 #include "platform/embedder/resource/lynx_resource_loader_embedder.h"
 
@@ -137,35 +138,44 @@ LYNX_EXTERN_C lynx_view_t* lynx_view_create(lynx_view_builder_t* builder,
   InstallPrimJSWeakNodeApiBridgeForApple();
 #endif
 #endif
+  lynx::embedder::HostScriptCreateOptions hsr_create =
+      lynx::embedder::BeforeEmbedderHostScriptViewCreate(*builder);
+  lynx_view_builder_t* effective_builder = &hsr_create.builder;
+  const int initial_thread_mode = hsr_create.thread_mode;
+  const int32_t initial_width_mode = hsr_create.initial_width_mode;
+  const int32_t initial_height_mode = hsr_create.initial_height_mode;
   lynx_view_t* view = new lynx_view_t;
   view->user_data = user_data;
   const char* webview_fixed_runtime_path =
-      builder->GetWebView2FixedRuntimePath();
+      effective_builder->GetWebView2FixedRuntimePath();
   view->webview2_fixed_runtime_path =
       webview_fixed_runtime_path ? webview_fixed_runtime_path : "";
   // Construct ui renderer with builder.
-  if (builder->ui_renderer_creator) {
-    view->lynx_ui_renderer = builder->ui_renderer_creator(builder);
+  if (effective_builder->ui_renderer_creator) {
+    view->lynx_ui_renderer =
+        effective_builder->ui_renderer_creator(effective_builder);
   } else {
 #if defined(OS_IOS)
 #if defined(ENABLE_WINDOWLESS)
     view->lynx_ui_renderer =
-        lynx::embedder::LynxUIRenderer::CreateWindowlessUIRenderer(builder);
+        lynx::embedder::LynxUIRenderer::CreateWindowlessUIRenderer(
+            effective_builder);
 #else
     delete view;
     return nullptr;
 #endif
 #elif defined(ENABLE_WINDOWLESS)
-    if (builder->windowless_renderer) {
+    if (effective_builder->windowless_renderer) {
       view->lynx_ui_renderer =
-          lynx::embedder::LynxUIRenderer::CreateWindowlessUIRenderer(builder);
+          lynx::embedder::LynxUIRenderer::CreateWindowlessUIRenderer(
+              effective_builder);
     } else {
       view->lynx_ui_renderer =
-          lynx::embedder::LynxUIRenderer::CreateWithBuilder(builder);
+          lynx::embedder::LynxUIRenderer::CreateWithBuilder(effective_builder);
     }
 #else
     view->lynx_ui_renderer =
-        lynx::embedder::LynxUIRenderer::CreateWithBuilder(builder);
+        lynx::embedder::LynxUIRenderer::CreateWithBuilder(effective_builder);
 #endif
   }
   // get UIDelegate from lynx_ui_renderer.
@@ -179,17 +189,20 @@ LYNX_EXTERN_C lynx_view_t* lynx_view_create(lynx_view_builder_t* builder,
 
   // Construct template renderer with builder.
   lynx::embedder::LynxTemplateRenderer::Settings settings;
-  settings.screen_size.cx = builder->screen_size.width;
-  settings.screen_size.cy = builder->screen_size.height;
-  settings.has_viewport = builder->has_initial_viewport;
-  settings.viewport_size.cx = builder->frame.width;
-  settings.viewport_size.cy = builder->frame.height;
-  settings.device_pixel_ratio = builder->screen_size.pixel_ratio;
-  settings.enable_js = builder->enable_js_runtime;
-  settings.enable_bytecode = builder->enable_bytecode;
-  settings.bytecode_source_url = builder->bytecode_source_url;
-  settings.embedded_mode = builder->embedded_mode;
-  settings.use_quickjs = builder->use_quickjs;
+  settings.thread_mode = initial_thread_mode;
+  settings.screen_size.cx = effective_builder->screen_size.width;
+  settings.screen_size.cy = effective_builder->screen_size.height;
+  settings.has_viewport = effective_builder->has_initial_viewport;
+  settings.viewport_size.cx = effective_builder->frame.width;
+  settings.viewport_size.cy = effective_builder->frame.height;
+  settings.viewport_width_mode = initial_width_mode;
+  settings.viewport_height_mode = initial_height_mode;
+  settings.device_pixel_ratio = effective_builder->screen_size.pixel_ratio;
+  settings.enable_js = effective_builder->enable_js_runtime;
+  settings.enable_bytecode = effective_builder->enable_bytecode;
+  settings.bytecode_source_url = effective_builder->bytecode_source_url;
+  settings.embedded_mode = effective_builder->embedded_mode;
+  settings.use_quickjs = effective_builder->use_quickjs;
   auto resource_loader =
       std::make_shared<lynx::embedder::LynxResourceLoaderEmbedder>();
   settings.resource_loader = resource_loader;
@@ -322,6 +335,7 @@ LYNX_EXTERN_C lynx_view_t* lynx_view_create(lynx_view_builder_t* builder,
           settings, ui_delegate, nullptr, nullptr,
           std::move(runtime_proxy_callback));
   view->lynx_template_renderer = std::move(lynx_template_renderer);
+  resource_loader->SetViewId(view->lynx_template_renderer->GetViewId());
 #if ENABLE_INSPECTOR && ENABLE_EMBEDDER_BUILTIN_UI
   view->lynx_template_renderer->SetInputEventTarget(
       view->lynx_ui_renderer->GetInputEventTarget());
@@ -329,7 +343,12 @@ LYNX_EXTERN_C lynx_view_t* lynx_view_create(lynx_view_builder_t* builder,
       std::make_unique<lynx::embedder::LynxViewEventSimulationProxy>(
           std::make_unique<LynxViewEventSimulationTargetImpl>(view)));
 #endif
-  if (auto runtime = std::move(builder->background_runtime)) {
+  if (effective_builder->enable_js_runtime && builder->background_runtime) {
+    auto runtime = std::move(builder->background_runtime);
+    if (runtime->resource_loader) {
+      runtime->resource_loader->SetViewId(
+          view->lynx_template_renderer->GetViewId());
+    }
     view->lynx_template_renderer->Initialize(runtime->standalone.get(),
                                              std::move(runtime->modules));
   } else {
@@ -339,6 +358,7 @@ LYNX_EXTERN_C lynx_view_t* lynx_view_create(lynx_view_builder_t* builder,
       std::make_unique<lynx::embedder::LynxViewClients>(view);
   view->lynx_ui_renderer->AddClient(view->lynx_view_clients.get());
   view->lynx_template_renderer->AddClient(view->lynx_view_clients.get());
+  lynx::embedder::RegisterEmbedderHostScriptView(view);
 #if ENABLE_INSPECTOR && LYNX_ENABLE_LOGBOX
   SetupLogBoxWrapper(view, builder->parent);
 #endif
@@ -360,12 +380,13 @@ LYNX_EXTERN_C lynx_view_t* lynx_view_create(lynx_view_builder_t* builder,
       });
 #endif
 
-  if (builder->font_scale != 1.0f) {
-    view->lynx_template_renderer->SetFontScale(builder->font_scale);
+  if (effective_builder->font_scale != 1.0f) {
+    view->lynx_template_renderer->SetFontScale(effective_builder->font_scale);
   }
-  if (builder->has_initial_viewport) {
+  if (effective_builder->has_initial_viewport) {
     view->lynx_template_renderer->UpdateViewport(
-        builder->frame.width, 1, builder->frame.height, 1, true);
+        effective_builder->frame.width, initial_width_mode,
+        effective_builder->frame.height, initial_height_mode, true);
   }
   return view;
 }
@@ -379,6 +400,7 @@ LYNX_EXTERN_C lynx_background_runtime_t* lynx_background_runtime_create(
     loader->SetResourceFetcherHolder(
         std::make_shared<lynx::embedder::LynxResourceFetcherHolder>(fetcher));
   }
+  lynx::embedder::RegisterEmbedderHostScriptModuleInterceptor();
   auto modules = std::make_shared<lynx::runtime::js::LynxModuleManager>();
   const lynx_group_t default_group{.id = LYNX_SINGLE_GROUP};
   const auto& config = group ? *group : default_group;
@@ -401,6 +423,7 @@ LYNX_EXTERN_C lynx_background_runtime_t* lynx_background_runtime_create(
   auto runtime = lynx::fml::MakeRefCounted<lynx_background_runtime_t>();
   runtime->standalone = std::move(standalone);
   runtime->modules = std::move(modules);
+  runtime->resource_loader = std::move(loader);
   return runtime.AbandonRef();
 }
 
@@ -482,23 +505,28 @@ LYNX_EXTERN_C void lynx_view_preload_font(lynx_view_t* view,
 
 LYNX_EXTERN_C void lynx_view_load_template(lynx_view_t* view,
                                            lynx_load_meta_t* load_meta) {
-  if (load_meta->global_props) {
-    view->global_props = load_meta->global_props;
+  lynx::embedder::HostScriptLoadMeta hsr_load =
+      lynx::embedder::BeforeEmbedderHostScriptLoadTemplate(view, *load_meta);
+  const lynx_load_meta_t* resolved_meta = &hsr_load.meta;
+  if (resolved_meta->global_props) {
+    view->global_props = resolved_meta->global_props;
     view->lynx_template_renderer->UpdateGlobalProps(
-        load_meta->global_props->GetValue());
+        resolved_meta->global_props->GetValue());
   }
-  if (load_meta->template_bundle) {
+  if (resolved_meta->template_bundle) {
     view->lynx_template_renderer->LoadTemplateBundle(
-        load_meta->url, *load_meta->template_bundle, nullptr,
-        load_meta->initial_data);
-  } else if (load_meta->binary_data.data && load_meta->binary_data.length > 0) {
-    auto source = lynx::base::CopyByteArray(load_meta->binary_data.data,
-                                            load_meta->binary_data.length);
-    view->lynx_template_renderer->LoadTemplate(
-        load_meta->url, std::move(source), nullptr, load_meta->initial_data);
-  } else if (!load_meta->url.empty()) {
-    view->lynx_template_renderer->LoadTemplateFromURL(load_meta->url,
-                                                      load_meta->initial_data);
+        resolved_meta->url, *resolved_meta->template_bundle, nullptr,
+        resolved_meta->initial_data);
+  } else if (resolved_meta->binary_data.data &&
+             resolved_meta->binary_data.length > 0) {
+    auto source = lynx::base::CopyByteArray(resolved_meta->binary_data.data,
+                                            resolved_meta->binary_data.length);
+    view->lynx_template_renderer->LoadTemplate(resolved_meta->url,
+                                               std::move(source), nullptr,
+                                               resolved_meta->initial_data);
+  } else if (!resolved_meta->url.empty()) {
+    view->lynx_template_renderer->LoadTemplateFromURL(
+        resolved_meta->url, resolved_meta->initial_data);
   } else {
     // UNREACHABLE.
   }
@@ -519,7 +547,11 @@ LYNX_EXTERN_C void lynx_view_load_lynx_ml(lynx_view_t* view, const char* source,
 
 LYNX_EXTERN_C void lynx_view_update_data(lynx_view_t* view,
                                          lynx_update_meta_t* update_meta) {
-  const auto& updated_props = update_meta->global_props;
+  lynx_update_meta_t hsr_update =
+      lynx::embedder::BeforeEmbedderHostScriptUpdateMetaData(view,
+                                                             *update_meta);
+  const lynx_update_meta_t* resolved_meta = &hsr_update;
+  const auto& updated_props = resolved_meta->global_props;
   lynx::lepus::Value global_props;
   if (updated_props && updated_props->GetValue().IsTable()) {
     global_props = lynx::lepus::Value(lynx::lepus::Dictionary::Create());
@@ -531,10 +563,10 @@ LYNX_EXTERN_C void lynx_view_update_data(lynx_view_t* view,
                                                updated_props->GetValue());
     view->global_props =
         std::make_shared<lynx::tasm::TemplateData>(global_props, false);
-  } else if (!update_meta->update_data) {
+  } else if (!resolved_meta->update_data) {
     return;
   }
-  view->lynx_template_renderer->UpdateMetaData(update_meta->update_data,
+  view->lynx_template_renderer->UpdateMetaData(resolved_meta->update_data,
                                                global_props);
 }
 
@@ -599,16 +631,33 @@ LYNX_EXTERN_C void lynx_view_update_screen_metrics(lynx_view_t* view,
 LYNX_EXTERN_C void lynx_view_set_frame(lynx_view_t* view, const float& x,
                                        const float& y, const float& width,
                                        const float& height) {
-  view->lynx_template_renderer->UpdateViewport(width, 1, height, 1, true);
-  view->lynx_ui_renderer->SetFrame(x, y, width, height);
+  float resolved_width = width;
+  int32_t resolved_width_mode = 1;
+  float resolved_height = height;
+  int32_t resolved_height_mode = 1;
+  lynx::embedder::BeforeEmbedderHostScriptUpdateViewport(
+      view, &resolved_width, &resolved_width_mode, &resolved_height,
+      &resolved_height_mode);
+  view->lynx_template_renderer->UpdateViewport(
+      resolved_width, resolved_width_mode, resolved_height,
+      resolved_height_mode, true);
+  view->lynx_ui_renderer->SetFrame(x, y, resolved_width, resolved_height);
 }
 
 LYNX_EXTERN_C void lynx_view_set_viewport(lynx_view_t* view, float width,
                                           int32_t width_mode, float height,
                                           int32_t height_mode) {
-  view->lynx_template_renderer->UpdateViewport(width, width_mode, height,
-                                               height_mode, true);
-  view->lynx_ui_renderer->SetFrame(0.f, 0.f, width, height);
+  float resolved_width = width;
+  int32_t resolved_width_mode = width_mode;
+  float resolved_height = height;
+  int32_t resolved_height_mode = height_mode;
+  lynx::embedder::BeforeEmbedderHostScriptUpdateViewport(
+      view, &resolved_width, &resolved_width_mode, &resolved_height,
+      &resolved_height_mode);
+  view->lynx_template_renderer->UpdateViewport(
+      resolved_width, resolved_width_mode, resolved_height,
+      resolved_height_mode, true);
+  view->lynx_ui_renderer->SetFrame(0.f, 0.f, resolved_width, resolved_height);
 }
 
 LYNX_EXTERN_C void lynx_view_update_screen_metrics_v2(lynx_view_t* view,
@@ -729,6 +778,7 @@ LYNX_EXTERN_C void lynx_view_register_ime_handler(lynx_view_t* view,
 }
 
 LYNX_EXTERN_C void lynx_view_release(lynx_view_t* view) {
+  lynx::embedder::UnregisterEmbedderHostScriptView(view);
   view->lynx_ui_renderer->PrepareForDestroy();
   view->user_data = nullptr;
 #if ENABLE_EMBEDDER_LITE

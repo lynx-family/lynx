@@ -32,6 +32,7 @@ unittest_set("devtool_agent_testset") {
     "../../lynx_devtool/agent/domain_agent/inspector_ui_tree_agent_unittest.cc",
     "../../lynx_devtool/agent/domain_agent/inspector_white_board_agent_unittest.cc",
     "../../lynx_devtool/agent/domain_agent/system_info_agent_unittest.cc",
+    "../../lynx_devtool/agent/hsr_script_controller_unittest.cc",
     "../../lynx_devtool/agent/inspector_animation_controller_unittest.cc",
     "../../lynx_devtool/agent/inspector_tasm_executor_unittest.cc",
     "../../lynx_devtool/agent/inspector_ui_executor_unittest.cc",
@@ -68,6 +69,15 @@ unittest_set("devtool_agent_testset") {
     "../../base_devtool/native:base_devtool",
     "../mock:devtool_mock",
   ]
+
+  if (is_mac || is_win || is_linux) {
+    sources += [
+      "../../embedder/core/global_devtool_platform_embedder_hsr.h",
+      "../../embedder/core/global_devtool_platform_embedder_hsr_source.cc",
+      "../../embedder/core/global_devtool_platform_embedder_hsr_unittest.cc",
+    ]
+    deps += [ "//third_party/httplib:httplib" ]
+  }
 
   include_dirs = [
     "//third_party/googletest/googletest/include",

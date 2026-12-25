@@ -4,6 +4,7 @@
 
 import("../../../core/Lynx.gni")
 import("../../../oliver/oliver.gni")
+import("../embedder_hsr.gni")
 
 lynx_core_source_set("renderer") {
   defines = [ "ENABLE_EMBEDDER_SERVICE=!${enable_embedder_lite}" ]
@@ -11,6 +12,7 @@ lynx_core_source_set("renderer") {
     "lynx_canvas_host.h",
     "lynx_template_renderer.cc",
     "lynx_template_renderer.h",
+    "lynx_template_renderer_host_script.h",
     "native_facade_impl.cc",
     "native_facade_impl.h",
     "performance/generic_info_storage.cc",
@@ -34,6 +36,13 @@ lynx_core_source_set("renderer") {
     "../../../core/renderer/utils:event_converter",
   ]
   public_deps = [ "../lynx_devtool:devtool_interface" ]
+  if (enable_embedder_hsr) {
+    sources += [ "lynx_template_renderer_host_script.cc" ]
+    deps +=
+        [ "../../../core/shell/host_script/runtime:process_runtime_embedder" ]
+  } else {
+    sources += [ "lynx_template_renderer_host_script_stub.cc" ]
+  }
   if (!enable_unittests && !enable_embedder_lite) {
     deps += [ "../lynx_service:lynx_service" ]
   }

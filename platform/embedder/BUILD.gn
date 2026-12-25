@@ -4,6 +4,7 @@
 
 import("../../core/Lynx.gni")
 import("../../testing/test.gni")
+import("embedder_hsr.gni")
 
 embedder_base_dep = "../../base/src:base_static"
 if (is_harmony) {
@@ -113,6 +114,7 @@ lynx_core_source_set("embedder") {
     "lynx_view_clients.cc",
     "lynx_view_clients.h",
     "lynx_view_event_simulation_proxy.h",
+    "lynx_view_host_script.h",
     "lynx_view_priv.h",
     "lynx_vsync_monitor.cc",
     "memory/lynx_memory.cc",
@@ -179,6 +181,12 @@ lynx_core_source_set("embedder") {
   if (enable_inspector && !enable_embedder_lite) {
     sources += [ "lynx_devtool_provider_builtin.cc" ]
     deps += [ "./lynx_devtool:lynx_devtool" ]
+  }
+  if (enable_embedder_hsr) {
+    sources += [ "lynx_view_host_script.cc" ]
+    deps += [ "../../core/shell/host_script/runtime:process_runtime_embedder" ]
+  } else {
+    sources += [ "lynx_view_host_script_stub.cc" ]
   }
 
   public_configs = [
@@ -442,6 +450,21 @@ if (enable_unittests && !enable_embedder_lite) {
       sources += [ "lynx_devtool_provider_unittest.cc" ]
       deps += [ "./lynx_devtool" ]
     }
+    if (enable_embedder_hsr) {
+      sources += [ "lynx_view_host_script_unittests.cc" ]
+      deps += [
+        "../../core/runtime/common/napi:napi_binding_quickjs",
+        "../../core/shell/host_script/runtime:process_runtime_embedder",
+        "../../third_party/napi:env",
+        "../../third_party/napi:quickjs",
+        "../../third_party/quickjs",
+      ]
+      if (is_mac) {
+        deps += [ "../../core/runtime/common/napi:napi_binding_jsc" ]
+      } else {
+        deps += [ "../../core/runtime/js/jsi/quickjs:quickjs" ]
+      }
+    }
 
     if (is_mac) {
       deps += [ "../darwin/macos/common/testing:vsync_monitor_macos_testset" ]
@@ -450,6 +473,52 @@ if (enable_unittests && !enable_embedder_lite) {
         "QuartzCore.framework",
         "AppKit.framework",
       ]
+      if (enable_embedder_hsr) {
+        frameworks += [ "JavaScriptCore.framework" ]
+      }
+    }
+  }
+}
+
+if (enable_unittests && enable_embedder_hsr) {
+  unittest_exec("lynx_view_host_script_unittests_exec") {
+    defines = embedder_defines
+    include_dirs = [ "../../base/include/value" ]
+    sources = [ "lynx_view_host_script_unittests.cc" ]
+    if (is_linux) {
+      sources += [
+        "../../clay/fml/paths.cc",
+        "../../clay/fml/platform/linux/paths_linux.cc",
+        "../../clay/fml/platform/posix/paths_posix.cc",
+      ]
+    }
+    deps = [
+      ":embedder",
+      ":lynx_embedder_cxxapi",
+      "../../base/src:base_static",
+      "../../core/runtime/common/napi:napi_binding_quickjs",
+      "../../core/shell/host_script/runtime:process_runtime_embedder",
+      "../../core/template_bundle/template_codec/binary_encoder",
+      "../../third_party/aes",
+      "../../third_party/jsoncpp:jsoncpp",
+      "../../third_party/napi:env",
+      "../../third_party/napi:quickjs",
+      "../../third_party/quickjs",
+      "./lynx_devtool",
+    ]
+    if (is_mac) {
+      deps += [
+        "../../core/runtime/common/napi:napi_binding_jsc",
+        "../darwin/macos/common/testing:vsync_monitor_macos_testset",
+      ]
+      frameworks = [
+        "IOSurface.framework",
+        "QuartzCore.framework",
+        "AppKit.framework",
+        "JavaScriptCore.framework",
+      ]
+    } else {
+      deps += [ "../../core/runtime/js/jsi/quickjs:quickjs" ]
     }
   }
 }

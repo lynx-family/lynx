@@ -3,6 +3,7 @@
 # LICENSE file in the root directory of this source tree.
 
 import("../../../core/Lynx.gni")
+import("../embedder_hsr.gni")
 
 lynx_core_source_set("resource") {
   sources = [
@@ -11,6 +12,7 @@ lynx_core_source_set("resource") {
     "js_source_loader_desktop.h",
     "lynx_resource_loader_embedder.cc",
     "lynx_resource_loader_embedder.h",
+    "lynx_resource_loader_embedder_host_script.h",
   ]
   if (is_win || is_linux) {
     sources += [ "js_source_loader_desktop.cc" ]
@@ -20,4 +22,10 @@ lynx_core_source_set("resource") {
     sources += [ "js_source_loader_fallback.cc" ]
   }
   deps = [ "../fetcher:fetcher" ]
+  if (enable_embedder_hsr) {
+    sources += [ "lynx_resource_loader_embedder_host_script.cc" ]
+    deps += [ "../../../core/shell/host_script/runtime:host_script" ]
+  } else {
+    sources += [ "lynx_resource_loader_embedder_host_script_stub.cc" ]
+  }
 }
