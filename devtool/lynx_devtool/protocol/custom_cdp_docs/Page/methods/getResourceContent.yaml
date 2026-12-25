@@ -1,0 +1,17 @@
+summary: Returns the serialized element tree of the current Lynx page.
+parameters:
+  - name: frameId
+    ref: Page.FrameId
+    optional: true
+    description: Ignored. Lynx reads the current page regardless of the frame ID.
+  - name: url
+    type: string
+    optional: true
+    description: Ignored. Providing a URL does not select or fetch that resource.
+returns:
+  - name: content
+    type: string
+    description: Markup serialized from the current element tree, or an empty string if there is no root.
+  - name: base64Encoded
+    type: boolean
+    description: Always false; content is plain text.

@@ -1,0 +1,45 @@
+summary: Reloads the LynxView, optionally from template data transferred by the client.
+parameters:
+  - name: ignoreCache
+    type: boolean
+    optional: true
+    default: false
+    description: Reload without the template cache.
+  - name: pageData
+    type: string
+    optional: true
+    default: ''
+    description: Lynx extension. Base64-encoded template binary to reload from.
+  - name: fromPageDataFragments
+    type: boolean
+    optional: true
+    default: false
+    description: Lynx extension. Reload from the template fragments previously sent with Lynx.transferData.
+  - name: pageDataLength
+    type: integer
+    optional: true
+    default: 0
+    minimum: 0
+    maximum: 2147483647
+    description: Lynx extension. Total length of the transferred template fragments.
+  - name: url
+    type: string
+    optional: true
+    default: ''
+    description: Lynx extension. URL to reload instead of the current one.
+returns: []
+events: []
+notes:
+  - Lynx replaces the standard parameters. scriptToEvaluateOnLoad and loaderId are not supported.
+  - pageData, fromPageDataFragments, pageDataLength and url let a DevTool client reload the view with a template it provides.
+  - The response is sent once the platform accepted the reload; it does not wait for the reloaded page.
+examples:
+  - title: Reload ignoring the cache
+    request:
+      id: 1
+      method: Page.reload
+      params:
+        ignoreCache: true
+    response:
+      id: 1
+      result: {}

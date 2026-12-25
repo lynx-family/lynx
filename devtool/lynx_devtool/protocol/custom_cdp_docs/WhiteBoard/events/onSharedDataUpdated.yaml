@@ -1,0 +1,8 @@
+summary: Reports that a shared data entry was updated.
+parameters:
+  - name: key
+    type: string
+    description: Key of the shared data entry.
+  - name: newValue
+    type: string
+    description: New value of the entry.

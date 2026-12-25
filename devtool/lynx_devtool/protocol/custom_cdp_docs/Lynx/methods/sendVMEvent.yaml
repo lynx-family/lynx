@@ -10,7 +10,7 @@ parameters:
     type: string
     optional: true
     default: ''
-    description: String payload passed with the event. Non-string values are treated as an empty string by the native handler.
+    description: String payload passed with the event. Omitted or null data defaults to an empty string; other non-string values are treated as an empty string by the native handler.
 returns: []
 events: []
 notes:

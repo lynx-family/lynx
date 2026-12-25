@@ -8,7 +8,7 @@ notes:
   - Sets the WhiteBoard inspector delegate enabled flag to true.
   - Returns an empty result object.
   - After enable succeeds, WhiteBoard shared-data change events can be delivered to this target.
-  - If no WhiteBoard inspector delegate is attached, the current handler does not send an explicit CDP response.
+  - If no WhiteBoard inspector delegate is attached, the handler returns ServerError.
 examples:
   - title: Enable WhiteBoard inspection
     request:

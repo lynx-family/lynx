@@ -1,0 +1,29 @@
+summary: Returns the inspector stylesheet ID for the current document and emits CSS.styleSheetAdded.
+parameters:
+  - name: frameId
+    ref: Page.FrameId
+    optional: true
+    description: Optional frame identifier for CDP compatibility. Its value does not select a document; Lynx uses the current root.
+  - name: force
+    type: boolean
+    optional: true
+    description: Ignored. Passing true does not allocate a separate stylesheet.
+returns:
+  - name: styleSheetId
+    ref: DOM.StyleSheetId
+    description: The document root's node ID as a decimal string.
+events:
+  - CSS.styleSheetAdded
+notes:
+  - Repeated calls on the same root return the same ID. Each successful call emits CSS.styleSheetAdded after its response.
+  - A non-string frameId returns InvalidParams. If the document root is unavailable, the request returns ServerError and no event is sent.
+examples:
+  - title: Create a stylesheet
+    request:
+      id: 1
+      method: CSS.createStyleSheet
+      params: {}
+    response:
+      id: 1
+      result:
+        styleSheetId: '1'

@@ -1,0 +1,6 @@
+summary: Asks the frontend to drop the scripts parsed for a Lynx view.
+parameters:
+  - name: viewId
+    type: integer
+    description: Id of the Lynx view whose scripts were removed. The event is sent to every debugger that shares the runtime group of the view.
+route: engine

@@ -1,0 +1,14 @@
+summary: Reports the about:blank navigation handled directly by the native Page agent.
+parameters:
+  - name: frame
+    type: object
+    description: Frame object.
+    properties:
+      - name: id
+        ref: Page.FrameId
+        description: Always an empty string.
+      - name: url
+        type: string
+        description: The navigation URL (about:blank).
+notes:
+  - Page.navigate sends this event after acknowledging about:blank. Other URLs are passed to the platform; the native Page agent does not emit a frameNavigated event for them.

@@ -1,0 +1,73 @@
+summary: Delivers a screencast image and its capture metadata.
+parameters:
+  - name: data
+    type: string
+    description: Base64-encoded image. For a delta frame, the image covers only the update rectangle.
+  - name: metadata
+    type: object
+    description: Screencast frame metadata.
+    properties:
+      - name: offsetTop
+        type: number
+        description: Top offset in device-independent pixels.
+      - name: pageScaleFactor
+        type: number
+        description: Page scale factor.
+      - name: deviceWidth
+        type: number
+        description: Device width in device-independent pixels.
+      - name: deviceHeight
+        type: number
+        description: Device height in device-independent pixels.
+      - name: scrollOffsetX
+        type: number
+        description: Horizontal scroll offset in CSS pixels.
+      - name: scrollOffsetY
+        type: number
+        description: Vertical scroll offset in CSS pixels.
+      - name: timestamp
+        type: number
+        description: Frame timestamp supplied by the capture path.
+      - name: screencastFrame
+        type: object
+        optional: true
+        description: Present on numbered Android JPEG frames. Sizes and rectangle coordinates are in encoded-image pixels.
+        properties:
+          - name: encoding
+            type: string
+            enum: [jpeg-delta-v1]
+            description: Encoding of numbered frames, including full frames.
+          - name: frameId
+            type: integer
+            description: Same ID as the top-level frameId in the event parameters.
+          - name: baseFrameId
+            type: integer
+            description: ID of the frame to update, or 0 for a full frame.
+          - name: isDelta
+            type: boolean
+            description: True when the image updates part of a previous frame.
+          - name: fullWidth
+            type: integer
+            description: Width of the complete image.
+          - name: fullHeight
+            type: integer
+            description: Height of the complete image.
+          - name: x
+            type: integer
+            description: Left edge of the image rectangle.
+          - name: y
+            type: integer
+            description: Top edge of the image rectangle.
+          - name: width
+            type: integer
+            description: Width of the image rectangle.
+          - name: height
+            type: integer
+            description: Height of the image rectangle.
+  - name: frameId
+    type: integer
+    optional: true
+    description: Present for numbered frames. Echo it in Page.screencastFrameAck.
+notes:
+  - Lynx frames omit the upstream sessionId. Legacy frames also omit frameId.
+  - See Page.startScreencast for how to apply a delta to its base frame and acknowledge it.

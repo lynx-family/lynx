@@ -1,0 +1,63 @@
+summary: Returns the root DOM node, optionally compressed.
+parameters:
+  - name: depth
+    type: integer
+    optional: true
+    default: -1
+    minimum: -2147483648
+    maximum: 2147483647
+    description: Maximum depth of children to retrieve; -1 or less means the entire subtree.
+  - name: pierce
+    type: boolean
+    optional: true
+    description: Accepted for compatibility; Lynx always traverses components.
+returns:
+  - name: root
+    optional: true
+    type:
+      - object
+      - string
+    description: The root node, or its compressed base64 form when compress is true.
+  - name: compress
+    type: boolean
+    optional: true
+    description: Lynx extension. Whether root holds compressed data.
+events: []
+notes:
+  - If DOM compression is enabled and the serialized root exceeds the threshold, Lynx attempts zlib compression. Only a successful compression sets compress to true and replaces root with a base64 string; otherwise root remains a node.
+  - If the element tree has no root yet, the request succeeds with an empty result. Both root and compress are absent.
+examples:
+  - title: Get the whole document
+    request:
+      id: 1
+      method: DOM.getDocument
+    response:
+      id: 1
+      result:
+        compress: false
+        root:
+          nodeId: 2
+          backendNodeId: 2
+          nodeName: '#document'
+          localName: ''
+          nodeType: 9
+          nodeValue: ''
+          attributes: []
+          childNodeCount: 1
+          children:
+            - nodeId: 1
+              backendNodeId: 1
+              nodeName: PAGE
+              localName: page
+              nodeType: 1
+              nodeValue: ''
+              attributes: []
+              childNodeCount: 0
+              children: []
+  - title: Get the document before the root is available
+    request:
+      id: 2
+      method: DOM.getDocument
+    response:
+      id: 2
+      result: {}

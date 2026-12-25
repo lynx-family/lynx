@@ -1,0 +1,35 @@
+summary: Reports repaint of the root Lynx layer.
+parameters:
+  - name: layerId
+    ref: LayerTree.LayerId
+    description: The id of the painted layer.
+  - name: clip
+    type: object
+    description: Clip rectangle.
+    properties:
+      - name: x
+        optional: true
+        description: X coordinate.
+        type:
+          - number
+          - 'null'
+      - name: y
+        optional: true
+        description: Y coordinate.
+        type:
+          - number
+          - 'null'
+      - name: width
+        optional: true
+        description: Rectangle width.
+        type:
+          - number
+          - 'null'
+      - name: height
+        optional: true
+        description: Rectangle height.
+        type:
+          - number
+          - 'null'
+notes:
+  - The clip is empty before the root exists. Coordinates can be null until a platform box model is available.

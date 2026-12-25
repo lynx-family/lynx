@@ -1,0 +1,11 @@
+summary: Forwards an event emitted by a Lynx VM to the DevTool frontend.
+parameters:
+  - name: event
+    type: string
+    description: Name of the VM event.
+  - name: vmType
+    type: string
+    description: Type of the VM that emitted the event.
+  - name: data
+    type: string
+    description: Payload of the event.

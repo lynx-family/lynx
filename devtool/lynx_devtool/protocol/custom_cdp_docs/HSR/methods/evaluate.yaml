@@ -6,6 +6,8 @@ parameters:
   - name: thread
     type: string
     optional: true
+    default: bts
+    enum: [bts, mts, ui]
     description: 'Host Script control context: bts (default), mts, or ui. These are independent process contexts, not page contexts.'
   - name: debug
     type: boolean

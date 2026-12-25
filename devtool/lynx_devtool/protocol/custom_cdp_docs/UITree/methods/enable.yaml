@@ -4,20 +4,28 @@ parameters:
     type: boolean
     optional: true
     default: false
-    description: Whether UITree.getLynxUITree should compress a large root payload before returning it.
+    description:
+      Whether UITree.getLynxUITree should compress a large root payload before
+      returning it.
   - name: compressionThreshold
     type: integer
     optional: true
     default: 10240
-    description: Root payload size in bytes above which UITree.getLynxUITree compresses the response when compression is enabled.
+    description:
+      Root payload size in bytes above which UITree.getLynxUITree compresses
+      the response when compression is enabled.
+    minimum: 0
+    maximum: 2147483647
 returns: []
 events: []
 notes:
   - Dispatches through LynxDevToolMediator to InspectorUIExecutor on the UI thread.
-  - Sets the UI tree enabled flag used by UITree.getLynxUITree, UITree.getUIInfoForNode, and UITree.setUIStyle.
+  - Sets the UI tree enabled flag used by UITree.getLynxUITree, UITree.getUIInfoForNode,
+    and UITree.setUIStyle.
   - Returns an empty result object.
   - The default compression threshold before this method changes it is 10240 bytes.
-  - Invalid useCompression or compressionThreshold values return InvalidParams without changing the current settings.
+  - Invalid useCompression or compressionThreshold values return InvalidParams without
+    changing the current settings.
   - If the mediator has no UI task runner, the handler returns ServerError.
 examples:
   - title: Enable UI tree inspection

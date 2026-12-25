@@ -6,11 +6,17 @@ returns:
     description: Whether the current template has a default data processor closure.
   - name: processMapKeys
     type: array
-    description: Names of registered data processor entries. This field is omitted when the processor map is empty.
+    description:
+      Names of registered data processor entries. This field is omitted when the processor map
+      is empty.
+    items:
+      type: string
+    optional: true
 events: []
 notes:
   - Dispatches through LynxDevToolMediator to InspectorTasmExecutor on the TASM thread.
   - When TASM is unavailable, the result reports useDefault as false.
+  - Fields may be absent before the corresponding template or runtime data is available.
 examples:
   - title: Get template processor API info
     request:

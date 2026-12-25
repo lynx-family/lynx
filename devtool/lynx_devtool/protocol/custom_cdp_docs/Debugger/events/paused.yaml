@@ -1,0 +1,52 @@
+summary: Reports that script execution paused, for example on a breakpoint.
+route: engine
+parameters:
+  - name: callFrames
+    description: Call stack the virtual machine stopped on.
+    type: array
+    items:
+      ref: Debugger.CallFrame
+      description: JavaScript call frame.
+  - name: reason
+    description: Pause reason.
+    type: string
+    enum:
+      - ambiguous
+      - assert
+      - CSPViolation
+      - debugCommand
+      - DOM
+      - EventListener
+      - exception
+      - instrumentation
+      - OOM
+      - other
+      - promiseRejection
+      - XHR
+      - step
+      - stopAtEntry
+  - name: data
+    description: Object containing break-specific auxiliary properties.
+    optional: true
+    type: object
+  - name: hitBreakpoints
+    description: Identifiers of the breakpoints hit by this pause.
+    optional: true
+    type: array
+    items:
+      type: string
+  - name: asyncStackTrace
+    description: Async stack trace, if any.
+    optional: true
+    ref: Runtime.StackTrace
+  - name: asyncStackTraceId
+    description: Identifier of the async stack trace, if any.
+    optional: true
+    ref: Runtime.StackTraceId
+  - name: asyncCallStackTraceId
+    description: Deprecated upstream field that is never sent.
+    optional: true
+    ref: Runtime.StackTraceId
+notes:
+  - PrimJS adds the stopAtEntry pause reason. Other fields follow the vendored upstream
+    event.

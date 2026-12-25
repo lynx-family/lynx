@@ -1,0 +1,32 @@
+summary: Reports the files written by a finished recording.
+parameters:
+  - name: stream
+    type: [array, 'null']
+    description: One string per file. A nonnegative handle can be read with IO.read; "-1" means the file could not be reopened.
+    items:
+      type: string
+  - name: filenames
+    type: [array, 'null']
+    description: Paths of the recording files.
+    items:
+      type: string
+  - name: sessionIDs
+    type: [array, 'null']
+    description: Ids of the recorded sessions.
+    items:
+      type: integer
+  - name: recordFormat
+    type: string
+    description: 'Artifact format of the recording files: json, both or fixture.'
+    enum:
+      - json
+      - fixture
+      - both
+notes:
+  - With no output files, stream, filenames and sessionIDs are all null, and recordFormat is json.
+examples:
+  - title: Recording ended without producing any files
+    response:
+      method: Recording.recordingComplete
+      params:
+        { stream: null, filenames: null, sessionIDs: null, recordFormat: json }

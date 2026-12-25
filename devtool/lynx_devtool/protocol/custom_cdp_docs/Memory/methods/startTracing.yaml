@@ -1,9 +1,6 @@
 summary: Starts platform memory tracing for Lynx memory diagnostics.
 parameters: []
-returns:
-  - name: result
-    type: object
-    description: Empty object on success.
+returns: []
 events: []
 notes:
   - Use the global DevTool handler with session ID -1 when controlling app-wide memory tracing.
