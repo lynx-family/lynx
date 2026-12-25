@@ -72,6 +72,7 @@
 
 #include <service_api/services/security/security_service.h>
 
+#include <atomic>
 #include <cmath>
 #include <functional>
 #include <memory>
@@ -101,6 +102,7 @@
 #include "core/shell/ios/lynx_layout_proxy_darwin.h"
 #include "core/shell/ios/native_facade_darwin.h"
 #include "core/shell/ios/tasm_platform_invoker_darwin.h"
+#include "core/shell/ios/view_lifecycle_observer_darwin.h"
 #include "core/shell/lynx_entity_id_generator.h"
 #include "core/shell/lynx_shell_builder.h"
 #include "core/shell/runtime/common/module_delegate_impl.h"
@@ -126,6 +128,11 @@
 #endif
 
 namespace {
+std::atomic<void*> gViewObserver{nullptr};
+
+Class<LynxViewLifecycleObserver> ViewObserver() {
+  return (__bridge Class<LynxViewLifecycleObserver>)gViewObserver.load();
+}
 
 lynx::runtime::HeapSnapshotCallback CreateHeapSnapshotCallback(
     void (^callback)(NSString* _Nullable)) {
@@ -195,6 +202,10 @@ LynxVerificationResult* VerifyTemplateBytes(
 }
 
 }  // namespace
+
+void lynx::shell::SetViewLifecycleObserver(Class<LynxViewLifecycleObserver> observer) {
+  gViewObserver.store((__bridge void*)observer);
+}
 
 @implementation LynxTemplateRender
 
@@ -299,6 +310,10 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
     /// Timing
     _initEndTiming = [[NSDate date] timeIntervalSince1970] * 1000 * 1000;
     [self setUpTiming];
+    auto observer = ViewObserver();
+    if (observer && [containerView isKindOfClass:LynxView.class]) {
+      [observer registerView:(LynxView*)containerView identifier:self.logContext.viewId];
+    }
   }
 
   // Destruction of Runtime inside wrapper will be handled by LynxShell. Since after
@@ -570,6 +585,8 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
 }
 
 - (void)dealloc {
+  auto observer = ViewObserver();
+  if (observer && _logContext) [observer unregisterView:_logContext.viewId];
   [self destroyStaticPageHost];
   if (_lynxEngine == nil) {
     [_lynxUIRenderer reset];
@@ -1042,6 +1059,9 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
 
 - (void)updateUrl:(NSString*)url {
   _url = url;
+  if (auto observer = ViewObserver()) {
+    [observer updateURL:url identifier:self.logContext.viewId];
+  }
   // Refresh the process-wide tag before callbacks, even when this view's URL is unchanged.
   if (url) {
     [LynxService(LynxServiceMonitorProtocol) reportErrorGlobalContextTag:LynxContextTagLastLynxURL
@@ -2506,6 +2526,9 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
   }
   [_lynxSSRHelper onErrorOccurred:error.code sourceError:error];
 
+  if (auto observer = ViewObserver()) {
+    [observer notifyView:self.logContext.viewId event:@"error" error:error];
+  }
   [error setTemplateUrl:_url];
   [error setCardVersion:[self cardVersion]];
 
@@ -2647,10 +2670,18 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
 #pragma mark - TemplateRenderCallbackProtocol
 
 - (void)onDataUpdated {
+  if (auto observer = ViewObserver()) {
+    [observer notifyView:self.logContext.viewId event:@"dataUpdated" error:nil];
+  }
   [_delegate templateRenderOnDataUpdated:self];
 }
 
 - (void)onPageChanged:(BOOL)isFirstScreen {
+  if (auto observer = ViewObserver()) {
+    [observer notifyView:self.logContext.viewId
+                   event:isFirstScreen ? @"firstScreen" : @"pageUpdate"
+                   error:nil];
+  }
   if (!isFirstScreen) {
     [_devTool onPageUpdate];
   }
@@ -2667,6 +2698,9 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
 }
 
 - (void)onTemplateLoaded:(NSString*)url {
+  if (auto observer = ViewObserver()) {
+    [observer notifyView:self.logContext.viewId event:@"loadSuccess" error:nil];
+  }
   _templateLoaded = YES;
   [_delegate templateRender:self onTemplateLoaded:url];
   [_devTool onLoadFinished];

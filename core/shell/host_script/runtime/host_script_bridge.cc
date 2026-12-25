@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "base/include/fml/memory/js_memory_track_scope.h"
 #include "base/include/log/logging.h"
 #include "base/include/value/base_string.h"
 #include "core/shell/host_script/runtime/host_script_constants.h"
@@ -691,6 +692,8 @@ InterceptResult HostScriptBridge::Dispatch(Kind kind,
     ~Reset() { flag = false; }
   } reset{dispatching_};
 
+  // A page memory slot belongs to its VM, not the Host Script VM.
+  fml::JSMemoryTrackAsCommon memory_scope;
   Napi::ContextScope context_scope(env_);
   Napi::HandleScope scope(env_);
   const auto view_id_val = event.GetProperty(kViewId);
