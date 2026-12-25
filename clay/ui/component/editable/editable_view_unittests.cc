@@ -3,8 +3,12 @@
 // LICENSE file in the root directory of this source tree.
 
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "base/include/fml/message_loop.h"
+#include "clay/ui/component/component_constants.h"
+#include "clay/ui/component/editable/input_ng_view.h"
 #include "clay/ui/component/editable/input_view.h"
 #include "clay/ui/component/editable/textarea_ng_view.h"
 #include "clay/ui/component/editable/textarea_view.h"
@@ -220,6 +224,170 @@ TEST_F_UI(EditableViewTest, InputConfirmDeliversExactValueOnce) {
   };
   input->PerformAction();
   EXPECT_EQ(events, 1);
+}
+
+TEST_F_UI(EditableViewTest,
+          DefaultValueAppliesOnceBeforeNodeReadyWithoutEvents) {
+  struct ScopedCallbackReset {
+    std::function<void(int, const char*, clay::Value::Map)>* callback;
+    ~ScopedCallbackReset() { *callback = nullptr; }
+  };
+
+  auto get_value = [this](BaseView* view) {
+    std::string result;
+    int callbacks = 0;
+    InvokeUIMethod(view, "getValue", {},
+                   [&result, &callbacks](LynxUIMethodResult code,
+                                         const clay::Value& data) {
+                     EXPECT_EQ(code, LynxUIMethodResult::kSuccess);
+                     EXPECT_TRUE(data.IsString());
+                     if (data.IsString()) {
+                       result = data.GetString();
+                     }
+                     ++callbacks;
+                   });
+    EXPECT_EQ(callbacks, 1);
+    return result;
+  };
+
+  auto set_value = [this](BaseView* view, const std::string& value) {
+    int callbacks = 0;
+    InvokeUIMethod(view, "setValue", {{"value", clay::Value(value)}},
+                   [&callbacks](LynxUIMethodResult code, const clay::Value&) {
+                     EXPECT_EQ(code, LynxUIMethodResult::kSuccess);
+                     ++callbacks;
+                   });
+    EXPECT_EQ(callbacks, 1);
+  };
+
+  auto check = [&](BaseView* view) {
+    SCOPED_TRACE(view->GetName());
+    page_->AddChild(view);
+    std::vector<std::pair<std::string, std::string>> recorded_events;
+    ScopedCallbackReset reset_guard{&custom_event_callback_};
+    const int expected_id = view->id();
+    custom_event_callback_ = [&recorded_events, expected_id](
+                                 int view_id, const char* event_name,
+                                 clay::Value::Map params) {
+      if (view_id != expected_id) {
+        return;
+      }
+      std::string value;
+      auto it = params.find("value");
+      if (it != params.end() && it->second.IsString()) {
+        value = it->second.GetString();
+      }
+      recorded_events.emplace_back(event_name, std::move(value));
+    };
+
+    view->SetAttribute("readonly", clay::Value(true));
+    view->SetAttribute("default-value", clay::Value("initial"));
+    EXPECT_EQ(get_value(view), "initial");
+    EXPECT_TRUE(recorded_events.empty());
+
+    view->SetAttribute("default-value", clay::Value("updated"));
+    EXPECT_EQ(get_value(view), "updated");
+    EXPECT_TRUE(recorded_events.empty());
+
+    // Non-string values are ignored before OnNodeReady.
+    view->SetAttribute("default-value", clay::Value(123));
+    view->SetAttribute("default-value", clay::Value(true));
+    EXPECT_EQ(get_value(view), "updated");
+    EXPECT_TRUE(recorded_events.empty());
+
+    // Null or none resets default-value before OnNodeReady.
+    view->SetAttribute("default-value", clay::Value::Null());
+    EXPECT_EQ(get_value(view), "");
+    view->SetAttribute("default-value", clay::Value("before-none"));
+    EXPECT_EQ(get_value(view), "before-none");
+    view->SetAttribute("default-value", clay::Value());
+    EXPECT_EQ(get_value(view), "");
+    view->SetAttribute("default-value", clay::Value("ready-value"));
+    EXPECT_EQ(get_value(view), "ready-value");
+    EXPECT_TRUE(recorded_events.empty());
+
+    view->OnNodeReady();
+    view->SetAttribute("default-value", clay::Value("ignored-after-ready"));
+    view->SetAttribute("default-value", clay::Value());
+    EXPECT_EQ(get_value(view), "ready-value");
+    EXPECT_TRUE(recorded_events.empty());
+
+    // Subsequent edits still trigger bindinput (including clearing to empty).
+    set_value(view, "edited");
+    EXPECT_EQ(get_value(view), "edited");
+    ASSERT_EQ(recorded_events.size(), 1u);
+    EXPECT_EQ(recorded_events[0].first, event_attr::kEventInput);
+    EXPECT_EQ(recorded_events[0].second, "edited");
+
+    recorded_events.clear();
+    set_value(view, "");
+    EXPECT_EQ(get_value(view), "");
+    ASSERT_EQ(recorded_events.size(), 1u);
+    EXPECT_EQ(recorded_events[0].first, event_attr::kEventInput);
+    EXPECT_EQ(recorded_events[0].second, "");
+
+    view->SetAttribute("default-value", clay::Value("still-ignored"));
+    EXPECT_EQ(get_value(view), "");
+  };
+
+  check(new InputView(1, page_.get()));
+  check(new InputNGView(2, page_.get()));
+  check(new TextAreaView(3, page_.get()));
+  check(new TextAreaNGView(4, page_.get()));
+}
+
+TEST_F_UI(EditableViewTest,
+          DefaultValueMaxLengthSuppressesSelectionAndInputEvents) {
+  struct ScopedCallbackReset {
+    std::function<void(int, const char*, clay::Value::Map)>* callback;
+    ~ScopedCallbackReset() { *callback = nullptr; }
+  };
+
+  auto check = [this](BaseView* view) {
+    SCOPED_TRACE(view->GetName());
+    page_->AddChild(view);
+    std::vector<std::string> events;
+    ScopedCallbackReset reset_guard{&custom_event_callback_};
+    const int expected_id = view->id();
+    custom_event_callback_ = [&events, expected_id](int view_id,
+                                                    const char* event_name,
+                                                    clay::Value::Map) {
+      if (view_id != expected_id) {
+        return;
+      }
+      events.emplace_back(event_name);
+    };
+
+    view->SetAttribute("maxlength", clay::Value(3));
+    view->SetAttribute("default-value", clay::Value("abcdef"));
+    view->OnNodeReady();
+
+    std::string value;
+    InvokeUIMethod(view, "getValue", {},
+                   [&value](LynxUIMethodResult code, const clay::Value& data) {
+                     EXPECT_EQ(code, LynxUIMethodResult::kSuccess);
+                     if (data.IsString()) {
+                       value = data.GetString();
+                     }
+                   });
+    EXPECT_EQ(value, "abc");
+    EXPECT_TRUE(events.empty());
+
+    // After default-value finishes, selection changes emit normally again.
+    InvokeUIMethod(
+        view, "setSelectionRange",
+        {{"selectionStart", clay::Value(1)}, {"selectionEnd", clay::Value(2)}},
+        [](LynxUIMethodResult code, const clay::Value&) {
+          EXPECT_EQ(code, LynxUIMethodResult::kSuccess);
+        });
+    ASSERT_EQ(events.size(), 1u);
+    EXPECT_EQ(events[0], event_attr::kEventSelectionChange);
+  };
+
+  check(new InputView(11, page_.get()));
+  check(new InputNGView(12, page_.get()));
+  check(new TextAreaView(13, page_.get()));
+  check(new TextAreaNGView(14, page_.get()));
 }
 
 }  // namespace clay

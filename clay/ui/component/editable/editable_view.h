@@ -71,6 +71,7 @@ class EditableView : public WithTypeInfo<EditableView, BaseView>,
                MeasureResult& result) override;
 
   void SetAttribute(const char* attr_c, const clay::Value& value) override;
+  void OnNodeReady() override;
 
   // TODO(yulitao): Style should be passed in or using theme manager.
   // Currently use arco design's default styles.
@@ -105,6 +106,7 @@ class EditableView : public WithTypeInfo<EditableView, BaseView>,
   void SetMaxLines(uint32_t max_lines);
   void SetShowSoftInputOnFocus(bool show_soft_input_on_focus);
   void SetContent(const std::string& content);
+  void SetDefaultValue(const std::string& content);
   void SetFontColor(const Color& color);
   void SetFontSize(float font_size);
   void SetTextAreaLineHeight(float line_height);
@@ -252,6 +254,8 @@ class EditableView : public WithTypeInfo<EditableView, BaseView>,
 
   bool disabled_ = false;
   bool readonly_ = false;
+  bool default_value_consumed_ = false;
+  bool suppress_default_value_events_ = false;
   // If false, soft keyboard will always be hidden.
   bool show_soft_input_on_focus_ = true;
   std::string placeholder_;

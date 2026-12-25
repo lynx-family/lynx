@@ -22,6 +22,7 @@ class TextAreaView : public WithTypeInfo<TextAreaView, BaseView>,
   TextAreaView(int id, PageView* page_view);
   ~TextAreaView() override;
   void SetAttribute(const char* attr_c, const clay::Value& value) override;
+  void OnNodeReady() override;
   bool IsLayoutRootCandidate() const override { return true; }
   void OnLayout(LayoutContext* context) override;
   void Measure(const MeasureConstraint& constraint,
