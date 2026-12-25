@@ -10,7 +10,7 @@ notes:
   - Returns an empty result object on success.
   - Returns a CDP error with code -32000 and message Failed to clear shared data! when the WhiteBoard instance is unavailable.
   - On success, enabled delegates receive WhiteBoard.onSharedDataCleared without params.
-  - If no WhiteBoard inspector delegate is attached, the current handler does not send an explicit CDP response.
+  - If no WhiteBoard inspector delegate is attached, the handler returns ServerError.
 examples:
   - title: Clear shared data
     request:

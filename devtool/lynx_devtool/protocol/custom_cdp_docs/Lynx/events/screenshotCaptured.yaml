@@ -1,0 +1,5 @@
+summary: Reports a screenshot captured by the platform.
+parameters:
+  - name: data
+    type: string
+    description: Screenshot data supplied by the platform.

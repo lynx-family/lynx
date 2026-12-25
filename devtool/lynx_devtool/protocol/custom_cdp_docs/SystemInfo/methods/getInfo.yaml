@@ -1,0 +1,11 @@
+summary: Returns the device model and platform exposed by Lynx.
+returns:
+  - name: modelName
+    type: string
+    description: Model name of the device reported by the platform.
+  - name: platform
+    type: string
+    enum: [Android, iOS]
+    description: Android on Android builds; iOS on all other builds, including desktop. This field does not distinguish non-Android hosts.
+notes:
+  - Lynx returns modelName and platform instead of upstream GPU and command-line information.

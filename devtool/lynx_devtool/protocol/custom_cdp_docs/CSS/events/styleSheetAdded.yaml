@@ -1,0 +1,48 @@
+summary: Reports a style sheet created by the page or inspector.
+parameters:
+  - name: header
+    type: object
+    description: Metadata of the added stylesheet.
+    properties:
+      - name: styleSheetId
+        ref: DOM.StyleSheetId
+        description: The stylesheet identifier.
+      - name: sourceURL
+        type: string
+        description: file:///Lynx.html for a regular stylesheet; empty for an inspector stylesheet.
+      - name: origin
+        ref: CSS.StyleSheetOrigin
+        description: Stylesheet origin.
+      - name: title
+        type: string
+        description: Stylesheet title.
+      - name: ownerNode
+        type: integer
+        description: The backend id for the owner node of the stylesheet.
+      - name: disabled
+        type: boolean
+        description: Denotes whether the stylesheet is disabled.
+      - name: isInline
+        type: boolean
+        description: True for a regular Lynx stylesheet and false for an inspector stylesheet.
+      - name: isMutable
+        type: boolean
+        optional: true
+        description: True for a regular Lynx stylesheet, even before any edits. Omitted for an inspector stylesheet.
+      - name: startLine
+        type: number
+        description: Line offset of the stylesheet within the resource (zero based).
+      - name: startColumn
+        type: number
+        description: Column offset of the stylesheet within the resource (zero based).
+      - name: endLine
+        type: number
+        description: Line offset of the end of the stylesheet within the resource (zero based).
+      - name: endColumn
+        type: number
+        description: Column offset of the end of the stylesheet within the resource (zero based).
+      - name: length
+        type: number
+        description: Size of the content (in characters).
+notes:
+  - The Lynx header has no frame ID.

@@ -1,0 +1,40 @@
+summary: Returns a single synthetic frame for the Lynx page and an empty resource list.
+parameters: []
+returns:
+  - name: frameTree
+    type: object
+    description: Frame resource tree.
+    properties:
+      - name: frame
+        type: object
+        description: A synthetic frame with fixed document metadata. Lynx omits id and loaderId.
+        properties:
+          - name: url
+            type: string
+            description: Always file:///Lynx.html.
+          - name: securityOrigin
+            type: string
+            description: Always file://core.
+          - name: mimeType
+            type: string
+            description: Always text/html.
+      - name: resources
+        type: array
+        items:
+          type: object
+          description: Information about the Resource on the page.
+        description: Resources of the synthetic frame. Always empty.
+examples:
+  - title: Get the resource tree
+    request:
+      id: 1
+      method: Page.getResourceTree
+    response:
+      id: 1
+      result:
+        frameTree:
+          frame:
+            url: 'file:///Lynx.html'
+            securityOrigin: 'file://core'
+            mimeType: text/html
+          resources: []

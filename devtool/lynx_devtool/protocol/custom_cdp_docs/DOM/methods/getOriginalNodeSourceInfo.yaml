@@ -21,7 +21,7 @@ returns:
     optional: true
     description: Debug metadata URL of the template bundle that owns the element node. Empty when the owning bundle does not expose debug metadata.
   - name: lazyBundleUrl
-    type: string|null
+    type: [string, 'null']
     optional: true
     description: Lazy bundle URL when the node belongs to a lazy bundle. The field is null for nodes from the main template.
 events: []

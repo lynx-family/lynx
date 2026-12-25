@@ -1,0 +1,43 @@
+summary: Returns the node at a point in the coordinate space of the active screencast mode.
+parameters:
+  - name: x
+    type: integer
+    description: Horizontal coordinate in CSS pixels.
+  - name: y
+    type: integer
+    description: Vertical coordinate in CSS pixels.
+  - name: includeUserAgentShadowDOM
+    type: boolean
+    optional: true
+    description: Accepted for compatibility; Lynx ignores this flag.
+  - name: ignorePointerEventsNone
+    type: boolean
+    optional: true
+    description: Accepted for compatibility. Lynx ignores this flag and uses the platform's normal hit test.
+returns:
+  - name: backendNodeId
+    ref: DOM.BackendNodeId
+    description: Resulting node.
+  - name: nodeId
+    ref: DOM.NodeId
+    description: Id of the node at the given coordinates.
+  - name: frameId
+    ref: Page.FrameId
+    optional: true
+    description: Frame this node belongs to. Lynx has no frames and never sends it.
+notes:
+  - Use coordinates in the same space as Page.startScreencast. In fullscreen mode use screen or window coordinates; in lynxview mode use LynxView-local coordinates. Native Android defaults to fullscreen.
+  - 'Lynx deviation from upstream: frameId is optional because Lynx has no frames, and nodeId is always sent.'
+examples:
+  - title: Look up the node at a point
+    request:
+      id: 1
+      method: DOM.getNodeForLocation
+      params:
+        x: 10
+        y: 20
+    response:
+      id: 1
+      result:
+        backendNodeId: 7
+        nodeId: 7

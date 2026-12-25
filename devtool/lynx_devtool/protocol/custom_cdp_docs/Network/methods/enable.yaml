@@ -1,0 +1,40 @@
+summary: Enables network tracking and buffers request and response bodies.
+parameters:
+  - name: maxTotalBufferSize
+    type: integer
+    optional: true
+    minimum: 0
+    description: Buffer size in bytes to use when preserving network payloads.
+  - name: maxResourceBufferSize
+    type: integer
+    optional: true
+    minimum: 0
+    description: Per-resource buffer size in bytes to use when preserving network payloads.
+  - name: maxPostDataSize
+    type: integer
+    optional: true
+    minimum: 0
+    description: Longest post body size in bytes that is included in requestWillBeSent.
+  - name: reportDirectSocketTraffic
+    type: boolean
+    optional: true
+    description: Accepted for compatibility; Lynx does not report direct socket traffic.
+  - name: enableDurableMessages
+    type: boolean
+    optional: true
+    description: Accepted for compatibility; ignored by Lynx.
+returns: []
+events: []
+notes:
+  - The buffer sizes must not be negative. Absent sizes use the Lynx defaults.
+  - A repeated enable while network tracking is enabled keeps the buffered bodies and the current limits.
+examples:
+  - title: Enable network tracking with a small post data limit
+    request:
+      id: 1
+      method: Network.enable
+      params:
+        maxPostDataSize: 65536
+    response:
+      id: 1
+      result: {}

@@ -1,0 +1,67 @@
+summary: Describes a node, optionally compressed.
+parameters:
+  - name: nodeId
+    type: integer
+    optional: true
+    description: Identifier of the node.
+  - name: backendNodeId
+    type: integer
+    optional: true
+    description: Identifier of the backend node.
+  - name: objectId
+    type: string
+    optional: true
+    description: Accepted for compatibility; Lynx resolves nodes by nodeId or backendNodeId only.
+  - name: depth
+    type: integer
+    optional: true
+    default: 1
+    minimum: -2147483648
+    maximum: 2147483647
+    description: Maximum depth of children to retrieve. Use -1 for the entire subtree; values below -1 use the default depth of 1.
+  - name: pierce
+    type: boolean
+    optional: true
+    description: Accepted for compatibility; Lynx always traverses components.
+returns:
+  - name: node
+    optional: true
+    type:
+      - object
+      - string
+    description: The node, or its compressed base64 form when compress is true.
+  - name: compress
+    type: boolean
+    description: Lynx extension. Whether node holds compressed data.
+events: []
+notes:
+  - If no node is found, the request succeeds with compress=false and no node field.
+examples:
+  - title: Describe a node
+    request:
+      id: 1
+      method: DOM.describeNode
+      params:
+        nodeId: 2
+    response:
+      id: 1
+      result:
+        compress: false
+        node:
+          nodeId: 2
+          backendNodeId: 2
+          nodeName: VIEW
+          localName: view
+          nodeType: 1
+          nodeValue: ''
+          attributes: []
+          childNodeCount: 0
+          children: []
+  - title: Describe a node that no longer exists
+    request:
+      id: 2
+      method: DOM.describeNode
+      params: { nodeId: 99999 }
+    response:
+      id: 2
+      result: { compress: false }

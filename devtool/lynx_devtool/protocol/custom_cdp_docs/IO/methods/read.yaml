@@ -1,0 +1,35 @@
+summary: Reads a chunk from a DevTool stream.
+parameters:
+  - name: handle
+    ref: IO.StreamHandle
+    description: Nonnegative stream handle encoded as a decimal string.
+  - name: offset
+    type: integer
+    optional: true
+    description: Ignored. Reads continue from the current position in the stream.
+  - name: size
+    type: integer
+    optional: true
+    default: 0
+    minimum: -2147483648
+    maximum: 2147483647
+    description: Maximum number of bytes to read. Pass a positive size to advance the stream.
+notes:
+  - If size is omitted, zero, or negative, IO.read returns empty data and eof=true without reading, even when the stream has bytes left.
+examples:
+  - title: Read up to four bytes from a stream containing three
+    request:
+      id: 1
+      method: IO.read
+      params: { handle: '1', size: 4 }
+    response:
+      id: 1
+      result: { base64Encoded: true, data: YWJj, eof: true }
+  - title: Omitting size does not read any bytes
+    request:
+      id: 2
+      method: IO.read
+      params: { handle: '1' }
+    response:
+      id: 2
+      result: { base64Encoded: true, data: '', eof: true }

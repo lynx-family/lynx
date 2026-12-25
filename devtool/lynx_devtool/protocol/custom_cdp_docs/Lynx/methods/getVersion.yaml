@@ -4,6 +4,7 @@ returns:
   - name: result
     type: string
     description: Lynx version string returned directly as the CDP result value.
+returnsRoot: true
 events: []
 notes:
   - Dispatches through LynxDevToolMediator to InspectorDefaultExecutor on the DevTool thread.
@@ -18,4 +19,4 @@ examples:
       method: Lynx.getVersion
     response:
       id: 1
-      result: '1.1.5'
+      result: 1.1.5

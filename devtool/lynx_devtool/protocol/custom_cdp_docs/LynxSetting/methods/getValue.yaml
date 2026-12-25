@@ -11,8 +11,10 @@ events: []
 notes:
   - Dispatches on the DevTool task runner and forwards the request to GlobalDevToolPlatformFacade::HandleLynxSetting.
   - The forwarded request contains method LynxSetting.getValue, params.key, and an empty value field.
-  - 'The C++ handler rejects missing, non-string, or empty params.key with message Invalid params: expected string key.'
-  - The C++ handler only requires the platform result JSON to parse as an object. It does not define additional result fields.
+  - 'The C++ handler rejects missing, non-string, or empty params.key with message Invalid params: expected
+    string key.'
+  - The C++ handler only requires the platform result JSON to parse as an object. It does not define additional
+    result fields.
   - Platform errors are returned as CDP error responses with the platform-provided message.
 examples:
   - title: Read one setting value
@@ -34,3 +36,5 @@ examples:
       id: 2
       error:
         message: 'Invalid params: expected string key'
+        code: -32602
+returnsRoot: true

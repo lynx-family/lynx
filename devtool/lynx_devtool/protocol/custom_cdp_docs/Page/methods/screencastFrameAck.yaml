@@ -1,0 +1,29 @@
+summary: Acknowledges a screencast frame.
+parameters:
+  - name: sessionId
+    type: integer
+    optional: true
+    description: Accepted for compatibility with standard CDP clients.
+  - name: frameId
+    type: integer
+    minimum: 0
+    maximum: 2147483647
+    optional: true
+    description: Echo the frameId from a numbered Lynx frame.
+  - name: frameApplied
+    type: boolean
+    optional: true
+    default: true
+    description: Set to false to request a full frame after a decoding failure.
+returns: []
+notes:
+  - Legacy frames can be acknowledged without parameters. The request's target is selected independently of these fields.
+examples:
+  - title: Acknowledge a numbered frame
+    request:
+      id: 2
+      method: Page.screencastFrameAck
+      params: { frameId: 7, frameApplied: true }
+    response:
+      id: 2
+      result: {}

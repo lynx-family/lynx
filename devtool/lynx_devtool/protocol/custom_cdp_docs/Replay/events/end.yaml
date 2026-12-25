@@ -1,0 +1,5 @@
+summary: Reports the end of a replay and provides the replay dump.
+parameters:
+  - name: stream
+    type: string
+    description: Stream handle of the replay dump file, opened for reading with IO.read.

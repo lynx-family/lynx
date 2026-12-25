@@ -2,11 +2,12 @@ summary: Enables live NativeModule record events for the current Lynx target.
 parameters: []
 returns: []
 events:
-  - name: LynxNativeModule.recordAdded
-    description: Emitted when a NativeModule invocation, callback, or global event record is captured.
+  - LynxNativeModule.recordAdded
 notes:
   - Existing records remain available through LynxNativeModule.getRecords.
   - The operation is idempotent and returns an empty result object.
+  - 'LynxNativeModule.recordAdded: Emitted when a NativeModule invocation, callback, or global event record
+    is captured.'
 examples:
   - title: Enable live NativeModule records
     request:

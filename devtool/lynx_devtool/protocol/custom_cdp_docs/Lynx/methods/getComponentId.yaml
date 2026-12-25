@@ -5,7 +5,7 @@ parameters:
     description: DevTool node id to resolve in the current Lynx element tree.
 returns:
   - name: componentId
-    type: string|integer
+    type: [string, integer]
     description: Component id string for component nodes. The value is the integer -1 when the node is missing or is not a component node.
 events: []
 notes:

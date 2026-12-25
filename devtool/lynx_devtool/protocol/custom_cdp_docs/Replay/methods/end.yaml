@@ -1,20 +1,14 @@
 summary: Exposes the latest TestBench replay dump file as a stream.
-parameters:
-  - name: params
-    type: string
-    optional: true
-    description: Ignored. Earlier versions treated this value as a file path; the dump file is now always chosen by the native replay workflow.
-returns:
-  - name: stream
-    type: string
-    description: FileStream handle returned in the Replay.end message params on success.
+parameters: []
+returns: []
 events:
   - Replay.end
 notes:
   - Replay support must be enabled in the current runtime. If ReplayController::Enable() is false, the agent returns method not implemented.
-  - The request cannot choose which file to open. Any params value is ignored, and a warning is logged when params is present.
-  - On success, LynxGlobalDevToolMediator opens the latest replay dump file with FileStream::Open() and sends a Replay.end message whose params.stream is the stream handle.
-  - Read the returned stream handle with IO.read and close it with IO.close.
+  - Omit params or set it to null. If params is an object, Replay.end ignores its contents and logs a warning. The request cannot choose which file to open.
+  - The dispatcher rejects any other params type, including a file path string or an array, with InvalidRequest before Replay.end runs.
+  - Subscribe to the Replay.end event before sending the request. Success emits the event with params.stream and no request id; there is no separate success response. Errors carry the request id.
+  - Read the stream with IO.read using a positive size, then close it with IO.close.
   - If no replay has finished yet, the method returns a CDP error with message Replay dump file is not available.
   - If the latest replay dump file cannot be opened, the method returns a CDP error with message Replay dump file doesn't exist.
   - If ReplayController::Enable() becomes false inside the mediator task, the method returns a CDP error with message Replay doesn't enable.
