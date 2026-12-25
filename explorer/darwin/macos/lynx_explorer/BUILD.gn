@@ -28,7 +28,9 @@ action("build_card_resources") {
 
   inputs = [
     rebase_path("../../../homepage/package.json"),
+    rebase_path("../../../showcase/package.json"),
     rebase_path("../../../showcase/build_and_copy.py"),
+    rebase_path("../../../showcase/menu/sub-menu/map.tsx"),
     rebase_path(
         "../../../../testing/integration_test/demo_pages/build_and_copy.py"),
   ]
@@ -88,6 +90,8 @@ mac_app_bundle("lynx_explorer") {
     "../../../cpp/LynxNodeAPI.h",
     "LynxExplorer/AppDelegate.h",
     "LynxExplorer/AppDelegate.mm",
+    "LynxExplorer/ExplorerMapView.h",
+    "LynxExplorer/ExplorerMapView.mm",
     "LynxExplorer/LynxWindow.h",
     "LynxExplorer/LynxWindow.m",
     "LynxExplorer/LynxWindowController.h",
@@ -136,6 +140,8 @@ mac_app_bundle("lynx_explorer") {
 
   frameworks = [
     "CoreData.framework",
+    "CoreLocation.framework",
+    "MapKit.framework",
     "QuartzCore.framework",
     "WebKit.framework",
     "AppKit.framework",

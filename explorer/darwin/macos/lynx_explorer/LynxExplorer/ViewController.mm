@@ -4,6 +4,7 @@
 
 #import "ViewController.h"
 #include <memory>
+#import "ExplorerMapView.h"
 #include "explorer/darwin/macos/lynx_explorer/LynxExplorer/fetcher/ExampleGenericResourceFetcher.h"
 #include "explorer/darwin/macos/lynx_explorer/LynxExplorer/module/LynxNodeAPIModule.h"
 #include "explorer/darwin/macos/lynx_explorer/LynxExplorer/runtime/ExampleLynxRuntimeLifecycleObserver.h"
@@ -307,6 +308,11 @@ std::vector<uint8_t> ConvertNSBinary(NSData *binary) {
       // .SetLynxGroup(group)
       .SetGenericResourceFetcher(std::make_shared<lynx::example::ExampleGenericResourceFetcher>())
       .RegisterNativeView<FakeView>("x-fake-view", (__bridge void *)self);
+  if ([resolvedUrl hasPrefix:@"file://lynx?local://showcase/"]) {
+    // The bundled examples use the light theme and often leave the root transparent.
+    builder.SetDefaultBackgroundColor(0xFFFFFFFF);
+    RegisterExplorerMap(builder, self.view);
+  }
   if (enableNapiAddon) {
     builder.RegisterNativeModule("LynxNodeAPI", LynxNodeAPIModuleCreator, (__bridge void *)self);
   }
