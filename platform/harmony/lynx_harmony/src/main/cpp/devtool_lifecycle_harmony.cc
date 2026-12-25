@@ -8,6 +8,7 @@
 
 #include "core/renderer/utils/devtool_lifecycle.h"
 #include "core/renderer/utils/devtool_state.h"
+#include "core/shell/host_script/runtime/process_runtime_init.h"
 
 namespace lynx {
 namespace tasm {
@@ -115,13 +116,17 @@ napi_value DevToolLifecycleHarmony::OnAttached(napi_env env,
 
 napi_value DevToolLifecycleHarmony::OnEnabled(napi_env env,
                                               napi_callback_info info) {
-  DevToolLifecycle::GetInstance().OnEnabled();
+  auto& lifecycle = DevToolLifecycle::GetInstance();
+  lifecycle.OnEnabled();
+  shell::UpdateHostScriptDebugState(lifecycle.IsEnabled());
   return CreateUndefined(env);
 }
 
 napi_value DevToolLifecycleHarmony::OnDisabled(napi_env env,
                                                napi_callback_info info) {
-  DevToolLifecycle::GetInstance().OnDisabled();
+  auto& lifecycle = DevToolLifecycle::GetInstance();
+  lifecycle.OnDisabled();
+  shell::UpdateHostScriptDebugState(lifecycle.IsEnabled());
   return CreateUndefined(env);
 }
 

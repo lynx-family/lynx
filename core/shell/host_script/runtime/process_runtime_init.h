@@ -16,7 +16,7 @@ namespace shell {
 void PrepareHostScriptRuntime();
 
 // Reuses the native View renderer creation path. Initializes each domain's
-// bindings on its owner. DevTool toggles do not stop the process runtime.
+// bindings on its owner.
 void OnHostScriptViewCreated();
 
 // Track a native engine's View identity from creation to destruction, so
@@ -24,8 +24,8 @@ void OnHostScriptViewCreated();
 void RegisterHostScriptView(base::LynxEntityId view);
 void UnregisterHostScriptView(base::LynxEntityId view);
 
-// Updates the View interception hooks on UI without stopping the process
-// runtimes.
+// The standalone provider shuts down the current script contexts on an
+// enabled-to-disabled transition. Direct use without DevTool stays available.
 void UpdateHostScriptDebugState(bool enabled);
 
 }  // namespace shell
