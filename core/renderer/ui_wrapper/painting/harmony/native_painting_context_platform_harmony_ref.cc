@@ -63,30 +63,39 @@ std::vector<float> NativePaintingCtxPlatformHarmonyRef::GetTransformValue(
   return GetTransformValueForEventTarget(sign, offsets);
 }
 
-void NativePaintingCtxPlatformHarmonyRef::GetRootViewLocationOnScreen(
-    float location[2]) {
-  location[0] = 0.f;
-  location[1] = 0.f;
-  auto renderer_context = renderer_context_.lock();
-  auto* ui_owner = renderer_context ? renderer_context->GetUIOwner() : nullptr;
-  if (ui_owner == nullptr || ui_owner->Destroyed()) {
-    return;
-  }
-  if (auto* root = ui_owner->Root()) {
-    root->GetOffsetToScreen(location);
-  }
-}
-
-bool NativePaintingCtxPlatformHarmonyRef::GetRootViewLocationInWindow(
-    float location[2]) {
-  auto renderer_context = renderer_context_.lock();
-  auto* ui_owner = renderer_context ? renderer_context->GetUIOwner() : nullptr;
-  if (ui_owner == nullptr || ui_owner->Destroyed()) {
+bool NativePaintingCtxPlatformHarmonyRef::GetRootLocation(int32_t root_id,
+                                                          CoordinateSpace space,
+                                                          float location[2]) {
+  auto context = renderer_context_.lock();
+  auto* owner = context ? context->GetUIOwner() : nullptr;
+  if (!owner || owner->Destroyed() || !owner->Context()) {
     return false;
   }
-  auto* root = ui_owner->Root();
-  return root != nullptr && root->IsAttachedToViewTree() &&
-         root->GetOffsetToWindow(location);
+  if (root_id == kRootId) {
+    auto* page = owner->Root();
+    if (space == CoordinateSpace::kScreen) {
+      return page && page->GetOffsetToScreen(location);
+    }
+    return page && page->IsAttachedToViewTree() &&
+           page->GetOffsetToWindow(location);
+  }
+  auto* root = owner->FindUIBySign(root_id);
+  auto* node = root ? root->RootNode() : nullptr;
+  const float density = owner->Context()->ScaledDensity();
+  if (!node || density <= 0.f) {
+    return false;
+  }
+  ArkUI_IntOffset offset{};
+  const auto result =
+      space == CoordinateSpace::kScreen
+          ? OH_ArkUI_NodeUtils_GetPositionWithTranslateInScreen(node, &offset)
+          : OH_ArkUI_NodeUtils_GetPositionWithTranslateInWindow(node, &offset);
+  if (result != ARKUI_ERROR_CODE_NO_ERROR) {
+    return false;
+  }
+  location[0] = offset.x / density;
+  location[1] = offset.y / density;
+  return true;
 }
 
 void NativePaintingCtxPlatformHarmonyRef::GetScreenSize(float size[2]) {

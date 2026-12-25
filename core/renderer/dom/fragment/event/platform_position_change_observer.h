@@ -12,6 +12,7 @@
 
 #include "base/include/fml/task_runner.h"
 #include "base/include/vector.h"
+#include "core/renderer/dom/fragment/event/platform_event_target_helper.h"
 
 namespace lynx::tasm {
 
@@ -36,15 +37,14 @@ class PlatformPositionChangeObserver {
  private:
   void ScheduleRootViewCheck();
   void CheckRootViewLocation();
-  // Returns false while the root view has no valid window location.
-  bool GetWindowOrigin(float origin[2]);
+  PlatformEventTargetHelper::RootOrigin GetWindowOrigin(int32_t root_id);
 
   NativePaintingCtxPlatformRef* platform_ref_{nullptr};
   fml::RefPtr<fml::TaskRunner> task_runner_;
   // Listener sign -> last physical-pixel window rect, absent until first
   // sample.
   base::OrderedFlatMap<int32_t, std::optional<std::array<float, 4>>> targets_;
-  std::array<float, 2> root_view_location_{0.f, 0.f};
+  PlatformEventTargetHelper::RootOrigins window_origins_;
   bool check_pending_{false};
   bool root_view_check_pending_{false};
   // Set while the window location is unavailable, e.g. the host is detached.

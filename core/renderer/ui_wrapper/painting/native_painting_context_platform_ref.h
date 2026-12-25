@@ -185,8 +185,13 @@ class NativePaintingCtxPlatformRef
       int32_t id, const std::string &method, const lepus::Value &params,
       base::MoveOnlyClosure<void, int32_t, const pub::Value &> callback);
 
-  // Get the location of the root view on the screen.
-  virtual void GetRootViewLocationOnScreen(float location[2]) {}
+  virtual bool GetRootLocation(int32_t root_id, CoordinateSpace space,
+                               float location[2]) {
+    return false;
+  }
+  bool GetRootViewLocationInWindow(float location[2]) override {
+    return GetRootLocation(kRootId, CoordinateSpace::kWindow, location);
+  }
 
   // Get the size of the screen.
   virtual void GetScreenSize(float size[2]) {}
