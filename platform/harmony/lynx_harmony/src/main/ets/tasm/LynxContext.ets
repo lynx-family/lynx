@@ -53,6 +53,7 @@ export class LynxContext implements IContext {
   private lynxView?: LynxView;
   private contextData?: Record<string, Object>;
   private extensionModule?: LynxExtensionModule;
+  private viewId: number = -1;
 
   constructor() {
     this._screenMetrics = new LynxScreenMetrics();
@@ -114,6 +115,22 @@ export class LynxContext implements IContext {
 
   setLynxView(lynxView?: LynxView) {
     this.lynxView = lynxView;
+  }
+
+  setViewId(viewId: number): void {
+    this.viewId = viewId;
+  }
+
+  public getViewId(): number {
+    return this.viewId;
+  }
+
+  public getMetaData(): MetaData | undefined {
+    return this.lynxView?.metaData;
+  }
+
+  public isTemplateLoaded(): boolean {
+    return this.lynxView?.templateLoaded ?? false;
   }
 
   getCurrentWindow(): Promise<window.Window> | undefined {
@@ -339,16 +356,13 @@ export class LynxContext implements IContext {
 
   public loadTemplate(url?: string, bundle?: TemplateBundle, buffer?: ArrayBuffer, metaData?: MetaData) {
     TraceEvent.beginSection(TraceCategory.Lynx, TraceEventDef.CONTEXT_RE_INIT_TEMPLATE);
-    if (!url && (bundle || buffer)) {
-      LLog.e(TAG, 'loadTemplate invalid url');
-      return;
-    }
     if (!this.lynxView) {
       LLog.e(TAG, 'loadTemplate invalid lynxView');
       return;
     }
-    if (url) {
-      this.lynxView.url = url;
+    // Metadata-only reloads reuse the current source. A binary can be loaded without a URL.
+    if (url || bundle || buffer) {
+      this.lynxView.url = url ?? '';
       this.lynxView.templateBundle = bundle;
       this.lynxView.buffer = buffer;
     }
@@ -570,6 +584,7 @@ export class LynxContext implements IContext {
 
   aboutToDisappear() {
     componentSnapshotProviders.delete(this);
+    this.viewId = -1;
     this.setLynxView(undefined);
     this.setRenderer(undefined);
     this.setUIOwner(undefined);

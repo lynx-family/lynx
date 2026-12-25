@@ -108,6 +108,10 @@ class LYNX_EXPORT UIBase : public std::enable_shared_from_this<UIBase>,
   int Sign() const override { return sign_; }
   virtual int64_t GetMemoryUsageBytes() const;
   const std::string& IdSelector() const { return id_selector_; }
+  const std::string& TestTag() const { return test_tag_; }
+  virtual const std::string& GetAccessibilityLabel() const {
+    return accessibility_label_;
+  }
   bool IsComponent() const { return is_component_; }
   virtual void UpdateLayout(float left, float top, float width, float height,
                             const float* paddings, const float* margins,
@@ -405,9 +409,6 @@ class LYNX_EXPORT UIBase : public std::enable_shared_from_this<UIBase>,
   bool NeedDrawNode();
   bool NeedDraw(ArkUI_NodeHandle node);
   void SetAccessibilityLabelDirtyFlag();
-  virtual const std::string& GetAccessibilityLabel() const {
-    return accessibility_label_;
-  }
   void Destroy();
 
   ArkUI_NodeHandle node_{nullptr};
@@ -472,6 +473,7 @@ class LYNX_EXPORT UIBase : public std::enable_shared_from_this<UIBase>,
  private:
   void SetIdSelector(const lepus::Value& value);
   void SetReactRef(const lepus::Value& value);
+  void SetTestTag(const lepus::Value& value);
   void SetBackgroundColor(const lepus::Value& value);
   void SetOpacity(const lepus::Value& value);
   void SetOverlap(const lepus::Value& value);
@@ -626,6 +628,7 @@ class LYNX_EXPORT UIBase : public std::enable_shared_from_this<UIBase>,
   };
   std::unique_ptr<PlatformAccessibilityId> platform_accessibility_id_;
   std::string react_ref_id_;
+  std::string test_tag_;
   bool is_component_{false};
   enum class FilterPresence : uint8_t { kRemoved, kNone, kValue };
   FilterPresence filter_presence_{FilterPresence::kRemoved};
