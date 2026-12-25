@@ -1,0 +1,4 @@
+summary: Emitted when Memory.uploadImageInfo occurs.
+parameters:
+  - name: data
+    type: object

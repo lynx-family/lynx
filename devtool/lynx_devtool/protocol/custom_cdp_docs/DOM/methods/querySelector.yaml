@@ -1,0 +1,26 @@
+summary: Executes querySelector on a given node, or on the root element when nodeId is omitted.
+parameters:
+  - name: nodeId
+    ref: DOM.NodeId
+    optional: true
+    description: Id of the node to query upon. Defaults to the root element.
+  - name: selector
+    type: string
+    description: Selector string.
+returns:
+  - name: nodeId
+    ref: DOM.NodeId
+    description: Query selector result.
+notes:
+  - 'Lynx deviation from upstream: nodeId is optional and defaults to the root element.'
+examples:
+  - title: Query from the root element
+    request:
+      id: 1
+      method: DOM.querySelector
+      params:
+        selector: '#title'
+    response:
+      id: 1
+      result:
+        nodeId: 7

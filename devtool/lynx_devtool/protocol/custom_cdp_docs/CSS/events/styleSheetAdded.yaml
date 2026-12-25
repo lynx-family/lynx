@@ -1,0 +1,34 @@
+summary: Reports a style sheet created by the page or inspector.
+parameters:
+  - name: header
+    type: object
+    properties:
+      - name: styleSheetId
+        ref: DOM.StyleSheetId
+      - name: sourceURL
+        type: string
+      - name: origin
+        ref: CSS.StyleSheetOrigin
+      - name: title
+        type: string
+      - name: ownerNode
+        type: integer
+      - name: disabled
+        type: boolean
+      - name: isInline
+        type: boolean
+      - name: isMutable
+        type: boolean
+        optional: true
+      - name: startLine
+        type: number
+      - name: startColumn
+        type: number
+      - name: endLine
+        type: number
+      - name: endColumn
+        type: number
+      - name: length
+        type: number
+notes:
+  - The Lynx header has no frame ID. Inspector-created sheets omit isMutable.

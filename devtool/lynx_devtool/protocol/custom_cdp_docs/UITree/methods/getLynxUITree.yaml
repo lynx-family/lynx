@@ -2,52 +2,66 @@ summary: Returns the platform Lynx UI tree for the current page.
 parameters: []
 returns:
   - name: root
-    type: object|string|null
-    description: Parsed platform UI tree root when uncompressed, a base64-encoded compressed string when result.compress is true, or null when the platform returns no tree string.
+    type:
+      - object
+      - string
+      - 'null'
+    description:
+      Parsed platform UI tree root when uncompressed, a base64-encoded compressed string when
+      result.compress is true, or null when the platform returns no tree string.
+    properties:
+      - name: name
+        type: string
+        optional: true
+        description: Platform UI class or tag name.
+      - name: id
+        type: integer
+        optional: true
+        description: Platform UI node id.
+      - name: tagName
+        type: string
+        optional: true
+        description: Lynx tag name. Present on Android and Darwin tree payloads.
+      - name: nodeIndex
+        type: integer
+        optional: true
+        description: Lynx node index. Present on Android and Darwin tree payloads.
+      - name: props
+        type: object
+        optional: true
+        description: Platform serialized Lynx props. Present on Android and Darwin tree payloads.
+      - name: label
+        type: string
+        optional: true
+        description: Accessibility label when the platform includes it.
+      - name: frame
+        type: array
+        optional: true
+        description: Four numeric values for the UI frame. The order is left, top, width, and height.
+        items:
+          type: number
+      - name: children
+        type: array
+        optional: true
+        description: Child UI nodes serialized with the same platform-owned shape.
+        items:
+          type: object
   - name: compress
     type: boolean
     description: Whether result.root was zlib-compressed and base64-encoded by the native handler.
-  - name: 'root.name'
-    type: string
-    optional: true
-    description: Platform UI class or tag name.
-  - name: 'root.id'
-    type: integer
-    optional: true
-    description: Platform UI node id.
-  - name: 'root.tagName'
-    type: string
-    optional: true
-    description: Lynx tag name. Present on Android and Darwin tree payloads.
-  - name: 'root.nodeIndex'
-    type: integer
-    optional: true
-    description: Lynx node index. Present on Android and Darwin tree payloads.
-  - name: 'root.props'
-    type: object
-    optional: true
-    description: Platform serialized Lynx props. Present on Android and Darwin tree payloads.
-  - name: 'root.label'
-    type: string
-    optional: true
-    description: Accessibility label when the platform includes it.
-  - name: 'root.frame'
-    type: array
-    optional: true
-    description: Four numeric values for the UI frame. The order is left, top, width, and height.
-  - name: 'root.children'
-    type: array
-    optional: true
-    description: Child UI nodes serialized with the same platform-owned shape.
 events: []
 notes:
   - Requires UITree.enable first. If UI tree inspection is not enabled, the handler returns ServerError.
   - Dispatches through LynxDevToolMediator to InspectorUIExecutor on the UI thread.
   - The platform facade returns a JSON string, and the executor parses that string into result.root.
-  - Native Android and Darwin include name, id, tagName, nodeIndex, props, label, frame, and children. Native Harmony and Clay renderers on Android, iOS, Harmony, macOS, and Windows include name, id, frame, and children.
-  - If compression is enabled and the serialized root exceeds the stored threshold, result.compress is true and result.root is a compressed base64 string.
+  - Native Android and Darwin include name, id, tagName, nodeIndex, props, label, frame, and children. Native
+    Harmony and Clay renderers on Android, iOS, Harmony, macOS, and Windows include name, id, frame, and
+    children.
+  - If compression is enabled and the serialized root exceeds the stored threshold, result.compress is true
+    and result.root is a compressed base64 string.
   - The native implementation does not read request params.
-  - If the UI or DevTool task runner is unavailable, or the platform facade is unavailable, the handler returns ServerError.
+  - If the UI or DevTool task runner is unavailable, or the platform facade is unavailable, the handler
+    returns ServerError.
   - Invalid non-empty JSON returned by the platform facade produces InternalError.
 examples:
   - title: Read the Lynx UI tree
@@ -65,5 +79,9 @@ examples:
           nodeIndex: 0
           props: {}
           label: ''
-          frame: [0, 0, 390, 844]
+          frame:
+            - 0
+            - 0
+            - 390
+            - 844
           children: []

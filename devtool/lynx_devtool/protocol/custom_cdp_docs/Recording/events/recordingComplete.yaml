@@ -1,0 +1,19 @@
+summary: Emitted when Recording.recordingComplete occurs.
+parameters:
+  - name: stream
+    type: array
+    items: &id001
+      type: string
+  - name: filenames
+    type: array
+    items: *id001
+  - name: sessionIDs
+    type: array
+    items:
+      type: integer
+  - name: recordFormat
+    type: string
+    enum:
+      - json
+      - fixture
+      - both

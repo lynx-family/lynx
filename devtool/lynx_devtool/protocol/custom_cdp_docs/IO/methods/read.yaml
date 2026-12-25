@@ -1,0 +1,15 @@
+summary: Reads a chunk from a DevTool stream.
+parameters:
+  - name: handle
+    ref: IO.StreamHandle
+  - name: offset
+    type: integer
+    optional: true
+  - name: size
+    type: integer
+    optional: true
+    minimum: 0
+    maximum: 2147483647
+notes:
+  - Native stream reads use a nonnegative signed 32-bit size. Offset is accepted but
+    the native stream is sequential.

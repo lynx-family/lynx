@@ -1,0 +1,10 @@
+summary: Returns the content of the current Lynx page.
+parameters:
+  - name: frameId
+    ref: Page.FrameId
+    optional: true
+  - name: url
+    type: string
+    optional: true
+notes:
+  - Lynx exposes a single page and accepts requests without a frame ID or URL.

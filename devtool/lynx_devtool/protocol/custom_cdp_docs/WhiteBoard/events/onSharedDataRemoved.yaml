@@ -1,0 +1,4 @@
+summary: Emitted when WhiteBoard.onSharedDataRemoved occurs.
+parameters:
+  - name: key
+    type: string

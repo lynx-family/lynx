@@ -1,0 +1,26 @@
+summary: Creates a new "via-inspector" stylesheet in the document.
+parameters:
+  - name: frameId
+    ref: Page.FrameId
+    optional: true
+    description: Identifier of the frame where the stylesheet should be created. Lynx has no frames and creates the stylesheet in the document.
+  - name: force
+    type: boolean
+    optional: true
+    description: "If true, creates a new stylesheet for every call. If false, returns a stylesheet previously created by a call with force=false for the frame's document if it exists or creates a new stylesheet (default: false)."
+returns:
+  - name: styleSheetId
+    ref: DOM.StyleSheetId
+    description: Identifier of the created "via-inspector" stylesheet.
+notes:
+  - 'Lynx deviation from upstream: frameId is optional because Lynx has no frames.'
+examples:
+  - title: Create a stylesheet
+    request:
+      id: 1
+      method: CSS.createStyleSheet
+      params: {}
+    response:
+      id: 1
+      result:
+        styleSheetId: '1'

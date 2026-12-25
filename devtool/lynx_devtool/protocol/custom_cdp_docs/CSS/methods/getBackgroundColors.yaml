@@ -1,0 +1,9 @@
+summary: Returns the background colors and the font metrics of a node.
+parameters:
+  - name: nodeId
+    type: integer
+    minimum: 0
+    maximum: 2147483647
+notes:
+  - Lynx deviation from upstream. A Lynx node identifier is a nonnegative 32-bit
+    integer, so any other nodeId is rejected with InvalidParams.
