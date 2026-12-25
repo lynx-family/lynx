@@ -16,6 +16,7 @@
 #include "base/include/float_comparison.h"
 #include "base/include/string/string_number_convert.h"
 #include "base/include/value/array.h"
+#include "core/renderer/dom/fiber/platform_types.h"
 #include "core/renderer/dom/lynx_get_ui_result.h"
 #include "core/renderer/ui_wrapper/painting/native_painting_context_platform_ref.h"
 #include "core/renderer/ui_wrapper/painting/platform_renderer_impl.h"
@@ -605,6 +606,35 @@ bool PlatformEventTargetHelper::SetEventRootOffsetToPageRoot(int32_t root_id,
   return true;
 }
 
+bool PlatformEventTargetHelper::EnsureEventRootOffsetToPageRoot(
+    int32_t root_id) {
+  if (GetOSType() != OSType::kHarmony || root_id == kRootId) {
+    return true;
+  }
+  if (event_root_offsets_to_page_root_.count(root_id)) {
+    return true;
+  }
+  auto origin = GetRootOriginOnScreen(root_id);
+  auto page_origin = GetRootOriginOnScreen(kRootId);
+  if (!origin || !page_origin) {
+    return false;
+  }
+  SetEventRootOffsetToPageRoot(root_id, (*origin)[0] - (*page_origin)[0],
+                               (*origin)[1] - (*page_origin)[1]);
+  return true;
+}
+
+std::array<float, 2> PlatformEventTargetHelper::GetEventRootOffsetToPageRoot(
+    int32_t root_id) const {
+  if (root_id != kRootId) {
+    auto it = event_root_offsets_to_page_root_.find(root_id);
+    if (it != event_root_offsets_to_page_root_.end()) {
+      return it->second;
+    }
+  }
+  return {};
+}
+
 void PlatformEventTargetHelper::RemoveEventRootOffsetToPageRoot(
     int32_t root_id) {
   event_root_offsets_to_page_root_.erase(root_id);
@@ -903,63 +933,20 @@ void PlatformEventTargetHelper::ConvertPointFromTargetToAnotherTarget(
   }
 }
 
-void PlatformEventTargetHelper::ConvertPointFromTargetToRootTarget(
+bool PlatformEventTargetHelper::ConvertPointFromTargetToRootTarget(
     float res[2], const fml::RefPtr<PlatformEventTarget>& target,
     float point[2]) {
-  fml::RefPtr<PlatformEventTarget> root = GetTreeRoot(target);
-  if (!root || !target || target == root) {
-    CopyPoint(res, point);
-    return;
-  }
-  ConvertPointFromDescendantToAncestor(res, target, root, point);
-}
-
-bool PlatformEventTargetHelper::GetTreeRootOffsetToPageRootTarget(
-    const fml::RefPtr<PlatformEventTarget>& target, float offset[2]) {
-  offset[0] = 0.f;
-  offset[1] = 0.f;
   auto root = GetTreeRoot(target);
-  if (!root || !target) {
-    return false;
-  }
-  if (root->RootId() == kRootId) {
-    return true;
-  }
-  if (const auto offset_it =
-          event_root_offsets_to_page_root_.find(root->RootId());
-      offset_it != event_root_offsets_to_page_root_.end()) {
-    offset[0] = offset_it->second[0];
-    offset[1] = offset_it->second[1];
-    return true;
-  }
-  offset[0] = root->Left() - root->OffsetXForCalcPosition();
-  offset[1] = root->Top() - root->OffsetYForCalcPosition();
-  return true;
+  ConvertPointFromDescendantToAncestor(res, target, root, point);
+  return root != nullptr;
 }
 
 void PlatformEventTargetHelper::ConvertPointFromTargetToPageRootTarget(
     float res[2], const fml::RefPtr<PlatformEventTarget>& target,
     float point[2]) {
-  ConvertPointFromTargetToRootTarget(res, target, point);
-  float offset[2] = {0.f, 0.f};
-  if (GetTreeRootOffsetToPageRootTarget(target, offset)) {
-    OffsetPoint(res, offset);
+  if (ConvertPointFromTargetToRootTarget(res, target, point)) {
+    OffsetPoint(res, GetEventRootOffsetToPageRoot(target->RootId()).data());
   }
-}
-
-void PlatformEventTargetHelper::ConvertPointFromTargetToScreen(
-    float res[2], const fml::RefPtr<PlatformEventTarget>& target,
-    float point[2]) {
-  fml::RefPtr<PlatformEventTarget> root = GetTreeRoot(target);
-  if (!root || !target) {
-    CopyPoint(res, point);
-    return;
-  }
-  ConvertPointFromTargetToPageRootTarget(res, target, point);
-
-  float origin[2] = {0, 0};
-  GetRootViewLocationOnScreen(origin);
-  OffsetPoint(res, origin);
 }
 
 void PlatformEventTargetHelper::ConvertRectFromAncestorToDescendant(
@@ -1065,42 +1052,34 @@ void PlatformEventTargetHelper::ConvertRectFromTargetToAnotherTarget(
   }
 }
 
-void PlatformEventTargetHelper::ConvertRectFromTargetToRootTarget(
+bool PlatformEventTargetHelper::ConvertRectFromTargetToRootTarget(
     float res[4], const fml::RefPtr<PlatformEventTarget>& target,
     float rect[4]) {
-  fml::RefPtr<PlatformEventTarget> root = GetTreeRoot(target);
-  if (!root) {
-    CopyRect(res, rect);
-    return;
-  }
+  auto root = GetTreeRoot(target);
   ConvertRectFromDescendantToAncestor(res, target, root, rect);
+  return root != nullptr;
 }
 
 bool PlatformEventTargetHelper::ConvertRectFromTargetToPageRootTarget(
     float res[4], const fml::RefPtr<PlatformEventTarget>& target,
     float rect[4]) {
-  ConvertRectFromTargetToRootTarget(res, target, rect);
-  float offset[2] = {0.f, 0.f};
-  if (!GetTreeRootOffsetToPageRootTarget(target, offset)) {
+  if (!ConvertRectFromTargetToRootTarget(res, target, rect) ||
+      !EnsureEventRootOffsetToPageRoot(target->RootId())) {
     return false;
   }
-  OffsetRect(res, offset);
+  OffsetRect(res, GetEventRootOffsetToPageRoot(target->RootId()).data());
   return true;
 }
 
 void PlatformEventTargetHelper::ConvertRectFromTargetToScreen(
     float res[4], const fml::RefPtr<PlatformEventTarget>& target,
     float rect[4]) {
-  fml::RefPtr<PlatformEventTarget> root = GetTreeRoot(target);
-  if (!root) {
-    CopyRect(res, rect);
+  if (!ConvertRectFromTargetToRootTarget(res, target, rect)) {
     return;
   }
-  ConvertRectFromTargetToPageRootTarget(res, target, rect);
-
-  float origin[2] = {0, 0};
-  GetRootViewLocationOnScreen(origin);
-  OffsetRect(res, origin);
+  if (auto origin = GetRootOriginOnScreen(target->RootId())) {
+    OffsetRect(res, origin->data());
+  }
 }
 
 bool PlatformEventTargetHelper::CheckViewportIntersectWithRatio(
@@ -1137,8 +1116,20 @@ void PlatformEventTargetHelper::GetScreenSize(float size[2]) {
   platform_ref_->GetScreenSize(size);
 }
 
-void PlatformEventTargetHelper::GetRootViewLocationOnScreen(float location[2]) {
-  platform_ref_->GetRootViewLocationOnScreen(location);
+PlatformEventTargetHelper::RootOrigin
+PlatformEventTargetHelper::GetRootOriginOnScreen(int32_t root_id) const {
+  return GetRootOrigin(root_id, CoordinateSpace::kScreen);
+}
+
+PlatformEventTargetHelper::RootOrigin PlatformEventTargetHelper::GetRootOrigin(
+    int32_t root_id, CoordinateSpace space) const {
+  std::array<float, 2> origin{};
+  if ((root_id != kRootId && !GetEventRootTree(root_id)) ||
+      !platform_ref_->GetRootLocation(root_id, space, origin.data()) ||
+      !std::isfinite(origin[0]) || !std::isfinite(origin[1])) {
+    return std::nullopt;
+  }
+  return origin;
 }
 
 void PlatformEventTargetHelper::InvokeMethod(
@@ -1148,7 +1139,12 @@ void PlatformEventTargetHelper::InvokeMethod(
     if (auto it = event_targets_.find(id); it != event_targets_.end()) {
       auto event_target = it->second;
       float result[4] = {0, 0, event_target->Width(), event_target->Height()};
-      ConvertRectFromTargetToPageRootTarget(result, event_target, result);
+      if (!ConvertRectFromTargetToPageRootTarget(result, event_target,
+                                                 result)) {
+        callback(LynxGetUIResult::INVALID_STATE_ERROR,
+                 lepus::Value("event root position unavailable"));
+        return;
+      }
 
       BASE_STATIC_STRING_DECL(kId, "id");
       BASE_STATIC_STRING_DECL(kDataset, "dataset");

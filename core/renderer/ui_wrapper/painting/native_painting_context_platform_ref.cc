@@ -136,6 +136,7 @@ void NativePaintingCtxPlatformRef::DestroyPaintingNode(int parent, int child,
     event_target_exposure_->RemoveExposureTargetsInEventRoot(child);
     event_target_helper_->RemoveActiveEventRoot(child);
     ClearEventTargetRootDirty(child);
+    RequestPositionChangeCheck();
   }
   if (auto it_child = renderers_.find(child); it_child != renderers_.end()) {
     it_child->second->RemoveFromParent();
@@ -413,8 +414,10 @@ std::vector<float> NativePaintingCtxPlatformRef::GetRectToLynxView(int32_t id) {
   }
 
   float rect[4] = {0.f, 0.f, target->Width(), target->Height()};
-  event_target_helper_->ConvertRectFromTargetToPageRootTarget(rect, target,
-                                                              rect);
+  if (!event_target_helper_->ConvertRectFromTargetToPageRootTarget(rect, target,
+                                                                   rect)) {
+    return {};
+  }
   return {rect[0], rect[1], rect[2] - rect[0], rect[3] - rect[1]};
 }
 
@@ -628,8 +631,9 @@ NativePaintingCtxPlatformRef::GetTransformValueForEventTarget(
     return {};
   }
   auto target = event_target_helper_->GetEventTarget(sign);
-  auto root = event_target_helper_->GetEventRootTree(target->RootId());
-  if (root == nullptr) {
+  const auto origin =
+      event_target_helper_->GetRootOriginOnScreen(target->RootId());
+  if (!origin) {
     return {};
   }
 
@@ -662,15 +666,11 @@ NativePaintingCtxPlatformRef::GetTransformValueForEventTarget(
     quad[7] = box[3];
   }
 
-  // Use the helper's screen-coordinate semantics, reading the page root's
-  // platform position once for all corners.
-  float origin[2] = {0.f, 0.f};
-  event_target_helper_->GetRootViewLocationOnScreen(origin);
   for (size_t i = 0; i < result.size(); i += 2) {
     float *point = result.data() + i;
-    event_target_helper_->ConvertPointFromTargetToPageRootTarget(point, target,
-                                                                 point);
-    event_target_helper_->OffsetPoint(point, origin);
+    event_target_helper_->ConvertPointFromTargetToRootTarget(point, target,
+                                                             point);
+    event_target_helper_->OffsetPoint(point, origin->data());
   }
   return result;
 }
@@ -704,11 +704,10 @@ NativePaintingCtxPlatformRef::CollectMeaningfulPaintingAreaRecords() {
     }
 
     float rect[4] = {0.f, 0.f, target->Width(), target->Height()};
-    if (event_target_helper_->GetEventRootTree(target->RootId()) == nullptr) {
+    if (!event_target_helper_->ConvertRectFromTargetToPageRootTarget(
+            rect, target, rect)) {
       continue;
     }
-    event_target_helper_->ConvertRectFromTargetToPageRootTarget(rect, target,
-                                                                rect);
     int32_t x = ToInt(rect[0]);
     int32_t y = ToInt(rect[1]);
     int32_t width = ToInt(rect[2] - rect[0]);
@@ -765,6 +764,7 @@ void NativePaintingCtxPlatformRef::SetPlatformEventRootActive(int32_t root_id,
   }
   event_target_helper_->RemoveActiveEventRoot(root_id);
   ClearEventTargetRootDirty(root_id);
+  RequestPositionChangeCheck();
 }
 
 void NativePaintingCtxPlatformRef::SetPlatformEventRootOffset(int32_t root_id,
