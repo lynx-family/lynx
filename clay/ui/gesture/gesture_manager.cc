@@ -4,6 +4,7 @@
 
 #include "clay/ui/gesture/gesture_manager.h"
 
+#include <algorithm>
 #include <cmath>
 #include <memory>
 #include <utility>
@@ -35,8 +36,9 @@ void CollectResponsiveFlags(const HitTestResult& targets, bool include_static,
     if (include_static) {
       result.tappable |=
           target->HasTapGestureRecognizer() || target->HasTapEvent();
-      result.should_block_native_event |=
-          target->ShouldBlockNativeEvent() || target->ShouldInterceptGesture();
+      result.should_block_native_event |= target->ShouldBlockNativeEvent() ||
+                                          target.BlocksNativeEventInArea() ||
+                                          target->ShouldInterceptGesture();
       result.has_consume_slide_event |= target->HasConsumeSlideEventAngles();
       // IsolatedGestureDetector registers long press as an event on the node.
       result.has_longpress_event |= target->HasLongPressEvent();
@@ -347,6 +349,16 @@ void GestureManager::UpdateHitTestTargetResponsive(int pointer_id,
   HitTestResponsiveResult old_value = hit_test_responsive_result_;
   if (is_down) {
     hit_test_responsive_result_ = HitTestResponsiveResult();
+    // Keep other fingers' area hits without inheriting their gesture flags.
+    for (const auto& [id, hits] : hit_tests_) {
+      if (id != pointer_id &&
+          std::any_of(hits.begin(), hits.end(), [](const HitTestEntry& hit) {
+            return hit && hit.BlocksNativeEventInArea();
+          })) {
+        hit_test_responsive_result_.should_block_native_event = true;
+        break;
+      }
+    }
   }
   hit_test_responsive_result_.scrollable_direction = ScrollableDirection::kNone;
   CollectResponsiveFlags(hit_tests_[pointer_id], is_down,

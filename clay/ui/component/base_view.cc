@@ -2747,9 +2747,14 @@ bool BaseView::CanAcceptEvent() const {
 }
 
 void BaseView::SetEventThroughActiveRegions(const clay::Value& value) {
-  event_through_active_regions_.clear();
+  event_through_active_regions_ = ParseEventRegions(value);
+}
+
+std::vector<BaseView::EventRegion> BaseView::ParseEventRegions(
+    const clay::Value& value) {
+  std::vector<EventRegion> regions;
   if (!value.IsArray()) {
-    return;
+    return regions;
   }
 
   for (const auto& region_value : value.GetArray()) {
@@ -2760,7 +2765,7 @@ void BaseView::SetEventThroughActiveRegions(const clay::Value& value) {
     if (region_array.size() != 4) {
       continue;
     }
-    EventThroughRegion region;
+    EventRegion region;
     bool valid = true;
     for (size_t i = 0; i < region.size(); ++i) {
       utils::Length length;
@@ -2773,25 +2778,25 @@ void BaseView::SetEventThroughActiveRegions(const clay::Value& value) {
       region[i] = {length.val, length.unit == utils::Unit::kPercent};
     }
     if (valid) {
-      event_through_active_regions_.push_back(region);
+      regions.push_back(region);
     }
   }
+  return regions;
 }
 
-bool BaseView::HitEventThroughActiveRegions(const FloatPoint& position) const {
-  for (const auto& region : event_through_active_regions_) {
-    const auto resolve = [this](const EventThroughSizeValue& value,
-                                float size) {
-      return value.is_percentage
-                 ? static_cast<float>(value.value * size / 100.0)
-                 : FromLogical(static_cast<float>(value.value));
-    };
+bool BaseView::HitEventRegions(const std::vector<EventRegion>& regions,
+                               const FloatPoint& local_position) const {
+  const auto resolve = [this](const EventRegionSizeValue& value, float size) {
+    return value.is_percentage ? static_cast<float>(value.value * size / 100.0)
+                               : FromLogical(static_cast<float>(value.value));
+  };
+  for (const auto& region : regions) {
     const float left = resolve(region[0], width_);
     const float top = resolve(region[1], height_);
     const float right = left + resolve(region[2], width_);
     const float bottom = top + resolve(region[3], height_);
-    if (position.x() >= left && position.x() < right && position.y() >= top &&
-        position.y() < bottom) {
+    if (local_position.x() >= left && local_position.x() < right &&
+        local_position.y() >= top && local_position.y() < bottom) {
       return true;
     }
   }
@@ -2807,7 +2812,8 @@ bool BaseView::ShouldPassEventToNativeAt(const FloatPoint& position) const {
   }
 
   if (!event_through_active_regions_.empty() &&
-      !HitEventThroughActiveRegions(GetPointBySelf(position))) {
+      !HitEventRegions(event_through_active_regions_,
+                       GetPointBySelf(position))) {
     should_pass = !should_pass;
   }
   return should_pass;
@@ -2875,7 +2881,12 @@ bool BaseView::HitTest(const PointerEvent& event, HitTestResult& result) {
     return false;
   }
   should_pass_event_for_hittest_ = ShouldPassEventToNativeAt(event.position);
-  result.emplace_back(GetHitTestTargetWeakPtr());
+  // Save the local hit after overlay offset conversion only on down. Wheel
+  // hits have no matching up to remove them from the hit-test cache.
+  result.emplace_back(
+      GetHitTestTargetWeakPtr(),
+      event.type == PointerEvent::EventType::kDownEvent &&
+          HitEventRegions(block_native_event_areas_, point_by_self));
   return true;
 }
 
@@ -3286,6 +3297,9 @@ bool BaseView::HandleCommonAttribute(const char* attr,
     } break;
     case KeywordID::kBlockNativeEvent:
       SetBlockNativeEvent(utils::GetBool(value));
+      break;
+    case KeywordID::kBlockNativeEventAreas:
+      block_native_event_areas_ = ParseEventRegions(value);
       break;
     case KeywordID::kConsumeSlideEvent:
       SetConsumeSlideEventDirection(utils::GetArray(value));
