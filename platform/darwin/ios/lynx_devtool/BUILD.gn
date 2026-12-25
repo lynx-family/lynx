@@ -108,6 +108,7 @@ podspec_target("devtool_podspec") {
         "OS_IOS=1",
         "HOST_OSTYPE=HOST_IOS",
         "LYNX_DEBUG=0",
+        "ENABLE_CDP_CONTRACT=0",
         "LYNX_ENABLE_E2E_TEST=#{\$enable_e2e_test}",
         "ENABLE_TRACE_PERFETTO=#{\$enable_trace}",
       ]

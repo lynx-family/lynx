@@ -6,6 +6,7 @@
 
 #include <iostream>
 
+#include "devtool/base_devtool/native/cdp_contract.h"
 #include "devtool/base_devtool/native/public/devtool_message_dispatcher.h"
 
 namespace lynx {
@@ -37,11 +38,17 @@ void ViewMessageChannel::OnMessageReceivedFromDebugRouter(
 
 void ViewMessageChannel::SendMessage(const std::string& type,
                                      const Json::Value& msg) {
+  if constexpr (ENABLE_CDP_CONTRACT) {
+    cdp_contract::ObserveEvent(type, msg);
+  }
   slot_->SendMessage(type, msg.toStyledString());
 }
 
 void ViewMessageChannel::SendMessage(const std::string& type,
                                      const std::string& msg) {
+  if constexpr (ENABLE_CDP_CONTRACT) {
+    cdp_contract::ObserveEvent(type, msg);
+  }
   slot_->SendMessage(type, msg);
 }
 

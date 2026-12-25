@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "base/include/log/logging.h"
+#include "devtool/base_devtool/native/cdp_contract.h"
 #include "devtool/base_devtool/native/public/cdp_domain_agent_base.h"
 #include "devtool/base_devtool/native/public/cdp_responder.h"
 #include "devtool/base_devtool/native/public/message_sender.h"
@@ -52,26 +53,27 @@ void DevToolMessageDispatcher::DispatchCDPMessage(
     id = msg["id"].asInt64();
   }
 
-  auto responder = std::make_shared<CDPResponder>(sender, id);
-
   if (!id.has_value()) {
-    responder->SendError(CDPErrorCode::InvalidRequest,
-                         "Message must have integer 'id' property");
+    CDPResponder(sender, id)
+        .SendError(CDPErrorCode::InvalidRequest,
+                   "Message must have integer 'id' property");
     return;
   }
 
   // "method" must be present and be a string.
   if (!msg.isMember("method") || !msg["method"].isString()) {
-    responder->SendError(CDPErrorCode::InvalidRequest,
-                         "Message must have string 'method' property");
+    CDPResponder(sender, id)
+        .SendError(CDPErrorCode::InvalidRequest,
+                   "Message must have string 'method' property");
     return;
   }
 
   // "params" is optional and may be null; otherwise it must be an object.
   if (msg.isMember("params") && !msg["params"].isNull() &&
       !msg["params"].isObject()) {
-    responder->SendError(CDPErrorCode::InvalidRequest,
-                         "Params must be an object or null");
+    CDPResponder(sender, id)
+        .SendError(CDPErrorCode::InvalidRequest,
+                   "Params must be an object or null");
     return;
   }
 
@@ -81,10 +83,19 @@ void DevToolMessageDispatcher::DispatchCDPMessage(
   std::shared_lock<std::shared_mutex> lock(agent_mutex_);
   auto iter = agent_map_.find(domain);
   if (iter == agent_map_.end()) {
-    responder->SendError(CDPErrorCode::MethodNotFound,
-                         "'" + method + "' wasn't found");
+    CDPResponder(sender, id)
+        .SendError(CDPErrorCode::MethodNotFound,
+                   "'" + method + "' wasn't found");
     return;
   }
+
+  auto responder = [&] {
+    if constexpr (ENABLE_CDP_CONTRACT) {
+      return std::make_shared<CDPResponder>(
+          cdp_contract::ObserveRequest(sender, *id, method, msg), id);
+    }
+    return std::make_shared<CDPResponder>(sender, id);
+  }();
 
   // Hand the responder down to the agent. New agents fill it directly; legacy
   // agents fall back to the sender-based CallMethod via the base class default.

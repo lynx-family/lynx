@@ -3,6 +3,7 @@
 # LICENSE file in the root directory of this source tree.
 import("../../../config.gni")
 import("../../../testing/test.gni")
+import("../../base_devtool/native/cdp_contract.gni")
 
 unittest_set("devtool_base_devtool_testset") {
   testonly = true
@@ -12,6 +13,10 @@ unittest_set("devtool_base_devtool_testset") {
     "base_devtool_unittest.cc",
     "cdp_param_utils_unittest.cc",
   ]
+
+  if (enable_cdp_contract) {
+    sources += [ "cdp_contract_unittest.cc" ]
+  }
 
   deps = [ "../../base_devtool/native:base_devtool" ]
 

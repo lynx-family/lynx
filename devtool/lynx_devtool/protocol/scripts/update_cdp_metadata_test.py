@@ -13,6 +13,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import check_cdp_contract as checks  # noqa: E402
+import generate_cdp_protocol as generator  # noqa: E402
 import load_cdp_contract as model  # noqa: E402
 import update_cdp_metadata as metadata  # noqa: E402
 from load_cdp_contract import Paths, load_yaml_module  # noqa: E402
@@ -54,6 +55,27 @@ class ContractToolTest(unittest.TestCase):
         result = metadata.ScanResult()
         metadata._scan_registrations(metadata.tokenize(text), "sample_agent.cc", result)
         return result
+
+    def test_private_table_is_sorted_and_reproducible(self):
+        output = self.paths.manifest.parent / "out"
+        self.assertEqual(0, generator.generate(output, self.paths))
+        table = output / "cdp_contract_data.inc"
+        content = table.read_text()
+        self.assertLess(content.index('"Runtime.enable"'), content.index('"Sample.run"'))
+        self.assertIn('"Runtime.created"', content)
+        self.assertIn('{"count", &kSchema', content)
+        self.assertEqual(content, generator.emit_cpp(self.contract()))
+        self.assertEqual([table], list(output.iterdir()))
+
+    def test_generation_tracks_added_and_removed_documents(self):
+        before = generator.generation_inputs(self.paths)
+        self.assertIn(self.method.parent, before)
+        self.assertIn(self.method, before)
+        new_doc = self.method.with_name("extra.yaml")
+        self.write(new_doc, {"returns": []})
+        self.assertIn(new_doc, generator.generation_inputs(self.paths))
+        new_doc.unlink()
+        self.assertEqual(before, generator.generation_inputs(self.paths))
 
     def test_merge_includes_engine_events_and_optional_view_id(self):
         event = self.contract().events["Runtime.created"]

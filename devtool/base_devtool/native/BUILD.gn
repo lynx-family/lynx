@@ -3,6 +3,7 @@
 # LICENSE file in the root directory of this source tree.
 
 import("base_devtool.gni")
+import("cdp_contract.gni")
 
 group("base_devtool_lib") {
   # core
@@ -20,6 +21,7 @@ group("base_devtool_common_lib") {
 # base_devtool_shared_sources
 base_devtool_shared_sources = [
   "abstract_devtool.cc",
+  "cdp_contract.h",
   "cdp_domain_agent_base.cc",
   "cdp_param_utils.cc",
   "debug_router_message_subscriber.h",
@@ -91,6 +93,7 @@ common_devtool_shared_sources = [
 ]
 
 base_devtool_public_headers = [
+  "cdp_contract.h",
   "js_inspect/inspector_client_delegate_base_impl.h",
   "public/abstract_devtool.h",
   "public/cdp_domain_agent_base.h",
@@ -122,6 +125,22 @@ base_devtool_source_set("base_devtool") {
 
   if (!defined(include_dirs)) {
     include_dirs = []
+  }
+
+  defines = cdp_contract_defines
+  if (enable_cdp_contract) {
+    sources += [ "cdp_contract.cc" ]
+    _generator = "../../lynx_devtool/protocol/scripts/generate_cdp_protocol.py"
+    _inputs = exec_script(_generator, [ "inputs" ], "list lines")
+    exec_script(_generator,
+                [
+                  "generate",
+                  "--out-dir",
+                  rebase_path(target_gen_dir, root_build_dir),
+                ],
+                "",
+                _inputs)
+    include_dirs += [ target_gen_dir ]
   }
 
   include_dirs += [

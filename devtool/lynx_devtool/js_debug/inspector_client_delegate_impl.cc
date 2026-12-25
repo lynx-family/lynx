@@ -4,6 +4,7 @@
 
 #include "devtool/lynx_devtool/js_debug/inspector_client_delegate_impl.h"
 
+#include "devtool/base_devtool/native/cdp_contract.h"
 #include "devtool/lynx_devtool/agent/lynx_devtool_mediator.h"
 #include "devtool/lynx_devtool/js_debug/js/inspector_java_script_debugger_impl.h"
 #include "devtool/lynx_devtool/tracing/devtool_trace_event_def.h"
@@ -87,6 +88,9 @@ void InspectorClientDelegateImpl::InsertDebugger(
 }
 
 void InspectorClientDelegateImpl::RemoveDebugger(int view_id) {
+  if constexpr (ENABLE_CDP_CONTRACT) {
+    cdp_contract::Invalidate(weak_from_this(), view_id);
+  }
   auto it = view_id_to_bundle_.find(view_id);
   if (it != view_id_to_bundle_.end()) {
     // OnRuntimeDestroyed() may cannot be triggered if debugger is destructed
@@ -114,6 +118,9 @@ void InspectorClientDelegateImpl::OnInspectorInited(
 
 void InspectorClientDelegateImpl::OnRuntimeDestroyed(int view_id,
                                                      int64_t runtime_id) {
+  if constexpr (ENABLE_CDP_CONTRACT) {
+    cdp_contract::Invalidate(weak_from_this(), view_id);
+  }
   RemoveRuntimeId(runtime_id);
   if (!IsViewInSingleGroup(view_id)) {
     // When using shared-context, we must clear the messages displayed in the
@@ -151,6 +158,9 @@ void InspectorClientDelegateImpl::OnTargetDestroyed() {
     // Send messages directly without executing PrepareResponseMessage.
     sp->SendResponse(GenMessageDetachedFromTarget(target_id_));
     sp->SendResponse(GenMessageTargetDestroyed(target_id_));
+  }
+  if constexpr (ENABLE_CDP_CONTRACT) {
+    cdp_contract::Invalidate(weak_from_this(), kDefaultViewID);
   }
   target_created_ = false;
 }
@@ -394,6 +404,13 @@ std::string InspectorClientDelegateImpl::PrepareDispatchMessage(
                                    GetScriptManagerByViewId(instance_id));
   RecordDebuggingInstanceID(message, instance_id);
 
+  if constexpr (ENABLE_CDP_CONTRACT) {
+    // Register before the asynchronous queue can dispatch a synchronous reply.
+    if (message.HasMember(kKeyId) && message[kKeyId].IsInt()) {
+      cdp_contract::Remember(weak_from_this(), instance_id,
+                             message[kKeyId].GetInt(), method);
+    }
+  }
   return base::ToJson(message);
 }
 
@@ -461,6 +478,12 @@ std::string InspectorClientDelegateImpl::PrepareResponseMessage(
   }
 
   res = base::ToJson(json_mes);
+  if constexpr (ENABLE_CDP_CONTRACT) {
+    if (json_mes.HasMember(kKeyId) && json_mes[kKeyId].IsInt()) {
+      cdp_contract::ObserveReply(weak_from_this(), instance_id,
+                                 json_mes[kKeyId].GetInt(), res);
+    }
+  }
   return res;
 }
 
