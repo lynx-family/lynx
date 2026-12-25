@@ -8,54 +8,24 @@
 #include <memory>
 #include <mutex>
 
-#include "base/include/fml/macros.h"
 #include "clay/gfx/geometry/size.h"
-#include "clay/gfx/image/codec.h"
 #include "clay/shell/platform/common/desktop/codec/image_codec_generator.h"
 #include "skity/codec/codec.hpp"
 #include "skity/io/data.hpp"
 
 namespace clay {
 
-class SkityImageCodecGenerator;
-
-class SkityImageCodec final : public Codec {
- public:
-  ~SkityImageCodec() override;
-
-  int FrameCount() const override;
-  void NextFrame(const CodecCallback& callback) override;
-  int FrameDuration(int index) const override;
-
- private:
-  class State;
-
-  explicit SkityImageCodec(std::shared_ptr<State> state);
-
-  std::shared_ptr<State> state_;
-
-  friend class SkityImageCodecGenerator;
-  FML_FRIEND_MAKE_REF_COUNTED(SkityImageCodec);
-  FML_FRIEND_REF_COUNTED_THREAD_SAFE(SkityImageCodec);
-};
-
-class SkityImageCodecGenerator final
-    : public ImageCodecGenerator,
-      public std::enable_shared_from_this<SkityImageCodecGenerator> {
+class SkityImageCodecGenerator final : public ImageCodecGenerator {
  public:
   static std::shared_ptr<ImageCodecGenerator> Create(
       std::shared_ptr<skity::Data> encoded_data, const Size& decode_size);
 
-  const ImageInfo& GetImageInfo() const override;
-  int FrameCount() const override;
-  fml::RefPtr<GraphicsImage> GetImage() const override;
-  fml::RefPtr<Codec> CreateCodec() override;
-
-  int FrameDuration(int index) const;
-  FrameInfo DecodeFrame(int frame_index,
-                        std::shared_ptr<skity::Pixmap> previous_frame);
+  bool IsAnimated() override { return true; }
+  std::shared_ptr<skity::Pixmap> ToBitmap(const ImageInfo& info) override;
+  std::unique_ptr<AnimatedImageSource> CreateAnimation() override;
 
  private:
+  class Animation;
   SkityImageCodecGenerator(
       std::shared_ptr<skity::Codec> codec,
       std::shared_ptr<skity::MultiFrameDecoder> multi_frame_decoder,
@@ -63,10 +33,8 @@ class SkityImageCodecGenerator final
 
   const std::shared_ptr<skity::Codec> codec_;
   const std::shared_ptr<skity::MultiFrameDecoder> multi_frame_decoder_;
-  const std::shared_ptr<skity::Pixmap> initial_pixmap_;
-  const ImageInfo image_info_;
   const int frame_count_;
-  mutable std::mutex mutex_;
+  std::mutex mutex_;
 };
 
 }  // namespace clay

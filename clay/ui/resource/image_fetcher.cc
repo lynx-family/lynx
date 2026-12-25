@@ -163,7 +163,7 @@ uint64_t ImageFetcher::FetchImage(const std::string& original_url, bool is_svg,
           },
           ResourceType::kImage, need_redirect);
     } else {
-      FetchImage(
+      FetchSource(
           trimmed_url, request_key,
           [self = GetWeakPtr(), trimmed_url, request_key, base_identifier,
            lifetime](std::shared_ptr<PlatformImage> platform_image,

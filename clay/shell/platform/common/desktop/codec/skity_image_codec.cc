@@ -8,10 +8,7 @@
 #include <memory>
 #include <utility>
 
-#include "clay/gfx/image/graphics_image.h"
-#include "clay/gfx/skity_to_skia_utils.h"
 #include "skity/codec/codec.hpp"
-#include "skity/graphic/image.hpp"
 
 namespace clay {
 namespace {
@@ -41,19 +38,6 @@ std::shared_ptr<skity::Pixmap> CopyPixmap(
   return copy;
 }
 
-fml::RefPtr<GraphicsImage> MakeGraphicsImage(
-    std::shared_ptr<skity::Pixmap> pixmap) {
-  if (!IsValidPixmap(pixmap)) {
-    return nullptr;
-  }
-  auto image = skity::Image::MakeImage(std::move(pixmap));
-  return image ? GraphicsImage::Make(std::move(image)) : nullptr;
-}
-
-FrameInfo MakeFrameInfo(std::shared_ptr<skity::Pixmap> pixmap, int duration) {
-  return {MakeGraphicsImage(std::move(pixmap)), duration};
-}
-
 std::shared_ptr<skity::Pixmap> DecodeInitialPixmap(
     const std::shared_ptr<skity::Codec>& codec, const Size& decode_size,
     bool is_animated) {
@@ -66,46 +50,6 @@ std::shared_ptr<skity::Pixmap> DecodeInitialPixmap(
 }
 
 }  // namespace
-
-class SkityImageCodec::State {
- public:
-  explicit State(std::shared_ptr<SkityImageCodecGenerator> generator)
-      : generator_(std::move(generator)) {
-    frame_count_ = generator_->FrameCount();
-  }
-
-  int FrameCount() const { return frame_count_; }
-
-  int FrameDuration(int index) const {
-    return generator_->FrameDuration(index);
-  }
-
-  FrameInfo GetNextFrame() {
-    if (!current_pixmap_) {
-      auto image = generator_->GetImage();
-      current_pixmap_ = image ? image->peekPixels() : nullptr;
-    }
-    if (!current_pixmap_) {
-      return {};
-    }
-    auto result = generator_->DecodeFrame(next_frame_index_, current_pixmap_);
-    if (result.image) {
-      auto next_pixmap = CopyPixmap(result.image->peekPixels());
-      if (!next_pixmap) {
-        return {};
-      }
-      current_pixmap_ = std::move(next_pixmap);
-      next_frame_index_ = (next_frame_index_ + 1) % frame_count_;
-    }
-    return result;
-  }
-
- private:
-  const std::shared_ptr<SkityImageCodecGenerator> generator_;
-  std::shared_ptr<skity::Pixmap> current_pixmap_;
-  int frame_count_ = 0;
-  int next_frame_index_ = 0;
-};
 
 std::shared_ptr<ImageCodecGenerator> SkityImageCodecGenerator::Create(
     std::shared_ptr<skity::Data> encoded_data, const Size& decode_size) {
@@ -126,104 +70,78 @@ std::shared_ptr<ImageCodecGenerator> SkityImageCodecGenerator::Create(
   if (!IsValidPixmap(current_pixmap)) {
     return nullptr;
   }
-  const int frame_count = is_animated ? decoded_frame_count : 1;
   if (!current_pixmap->SetColorInfo(skity::AlphaType::kPremul_AlphaType,
                                     current_pixmap->GetColorType(),
                                     current_pixmap->GetColorSpace())) {
     return nullptr;
   }
-  std::shared_ptr<skity::MultiFrameDecoder> animation_decoder;
-  if (is_animated) {
-    animation_decoder = std::move(multi_frame_decoder);
-  }
+  if (!is_animated)
+    return std::make_shared<ImageCodecGenerator>(std::move(current_pixmap));
   return std::shared_ptr<SkityImageCodecGenerator>(new SkityImageCodecGenerator(
-      std::move(codec), std::move(animation_decoder), std::move(current_pixmap),
-      frame_count));
+      std::move(codec), std::move(multi_frame_decoder),
+      std::move(current_pixmap), decoded_frame_count));
 }
 
 SkityImageCodecGenerator::SkityImageCodecGenerator(
     std::shared_ptr<skity::Codec> codec,
     std::shared_ptr<skity::MultiFrameDecoder> multi_frame_decoder,
     std::shared_ptr<skity::Pixmap> initial_pixmap, int frame_count)
-    : codec_(std::move(codec)),
+    : ImageCodecGenerator(std::move(initial_pixmap)),
+      codec_(std::move(codec)),
       multi_frame_decoder_(std::move(multi_frame_decoder)),
-      initial_pixmap_(std::move(initial_pixmap)),
-      image_info_(initial_pixmap_->Width(), initial_pixmap_->Height(),
-                  ConvertToClayColorType(initial_pixmap_->GetColorType()),
-                  ConvertToClayAlphaType(initial_pixmap_->GetAlphaType())),
       frame_count_(frame_count) {}
 
-const ImageInfo& SkityImageCodecGenerator::GetImageInfo() const {
-  return image_info_;
+std::shared_ptr<skity::Pixmap> SkityImageCodecGenerator::ToBitmap(
+    const ImageInfo& info) {
+  // Never expose the animation's compositing seed. Scaling already produced
+  // a private snapshot unless the original pixels were returned as fallback.
+  auto pixels = ImageCodecGenerator::ToBitmap(info);
+  return pixels == initial_pixmap_ ? CopyPixmap(pixels) : pixels;
 }
 
-int SkityImageCodecGenerator::FrameCount() const { return frame_count_; }
+class SkityImageCodecGenerator::Animation final : public DesktopImageAnimation {
+ public:
+  explicit Animation(std::shared_ptr<SkityImageCodecGenerator> source)
+      : source_(std::move(source)) {}
 
-fml::RefPtr<GraphicsImage> SkityImageCodecGenerator::GetImage() const {
-  std::lock_guard<std::mutex> lock(mutex_);
-  return MakeGraphicsImage(CopyPixmap(initial_pixmap_));
-}
+  int GetFrameCount() const override { return source_->frame_count_; }
 
-fml::RefPtr<Codec> SkityImageCodecGenerator::CreateCodec() {
-  if (frame_count_ <= 1 || !multi_frame_decoder_) {
-    return nullptr;
-  }
-  return fml::MakeRefCounted<SkityImageCodec>(
-      std::make_shared<SkityImageCodec::State>(shared_from_this()));
-}
-
-int SkityImageCodecGenerator::FrameDuration(int index) const {
-  std::lock_guard<std::mutex> lock(mutex_);
-  if (!multi_frame_decoder_ || index < 0 || index >= frame_count_) {
-    return -1;
-  }
-  auto frame_info = multi_frame_decoder_->GetFrameInfo(index);
-  return frame_info ? frame_info->GetDuration() : -1;
-}
-
-FrameInfo SkityImageCodecGenerator::DecodeFrame(
-    int frame_index, std::shared_ptr<skity::Pixmap> previous_frame) {
-  std::lock_guard<std::mutex> lock(mutex_);
-  if (!multi_frame_decoder_ || frame_index < 0 || frame_index >= frame_count_) {
-    return {};
+  int64_t GetFrameDuration(int index) const override {
+    if (index < 0 || index >= GetFrameCount()) return 0;
+    std::lock_guard<std::mutex> lock(source_->mutex_);
+    auto info = source_->multi_frame_decoder_->GetFrameInfo(index);
+    return info ? info->GetDuration() : -1;
   }
 
-  auto frame_info = multi_frame_decoder_->GetFrameInfo(frame_index);
-  if (!frame_info) {
-    return {};
+ private:
+  std::shared_ptr<skity::Pixmap> DecodeNext(
+      int index, const std::shared_ptr<skity::Pixmap>& previous) override {
+    // Skity may composite into its input. Keep the source and published
+    // snapshots immutable and copy only when another frame is requested.
+    auto pixels = CopyPixmap(previous ? previous : source_->initial_pixmap_);
+    if (!pixels ||
+        !pixels->SetColorInfo(skity::AlphaType::kUnpremul_AlphaType,
+                              pixels->GetColorType(), pixels->GetColorSpace()))
+      return nullptr;
+    std::lock_guard<std::mutex> lock(source_->mutex_);
+    auto& decoder = source_->multi_frame_decoder_;
+    auto info = decoder->GetFrameInfo(index);
+    if (!info) return nullptr;
+    auto frame = decoder->DecodeFrame(info, std::move(pixels));
+    if (!IsValidPixmap(frame) ||
+        !frame->SetColorInfo(skity::AlphaType::kPremul_AlphaType,
+                             frame->GetColorType(), frame->GetColorSpace()))
+      return nullptr;
+    return frame;
   }
-  // Multi-frame decoders composite in unpremultiplied RGBA.
-  if (previous_frame &&
-      !previous_frame->SetColorInfo(skity::AlphaType::kUnpremul_AlphaType,
-                                    previous_frame->GetColorType(),
-                                    previous_frame->GetColorSpace())) {
-    return {};
-  }
-  auto frame =
-      multi_frame_decoder_->DecodeFrame(frame_info, std::move(previous_frame));
-  // Match the premultiplied alpha type advertised by image_info_ before
-  // scaling or uploading the frame to a deferred texture image.
-  if (!IsValidPixmap(frame) ||
-      !frame->SetColorInfo(skity::AlphaType::kPremul_AlphaType,
-                           frame->GetColorType(), frame->GetColorSpace())) {
-    return {};
-  }
-  return MakeFrameInfo(std::move(frame), frame_info->GetDuration());
-}
 
-SkityImageCodec::SkityImageCodec(std::shared_ptr<State> state)
-    : state_(std::move(state)) {}
+  const std::shared_ptr<SkityImageCodecGenerator> source_;
+};
 
-SkityImageCodec::~SkityImageCodec() = default;
-
-int SkityImageCodec::FrameCount() const { return state_->FrameCount(); }
-
-void SkityImageCodec::NextFrame(const CodecCallback& callback) {
-  callback(state_->GetNextFrame());
-}
-
-int SkityImageCodec::FrameDuration(int index) const {
-  return state_->FrameDuration(index);
+std::unique_ptr<AnimatedImageSource>
+SkityImageCodecGenerator::CreateAnimation() {
+  return std::make_unique<Animation>(
+      std::static_pointer_cast<SkityImageCodecGenerator>(shared_from_this()));
 }
 
 }  // namespace clay

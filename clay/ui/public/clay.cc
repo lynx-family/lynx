@@ -225,11 +225,7 @@ const char* DecodeBitmap(GrDataPtr data, ClayBitmap* out) {
 #ifndef ENABLE_SKITY
   auto source = ImageDescriptor::Create(std::move(data));
   if (!source) return "Invalid image data.";
-  auto pixels =
-      source->IsCompressed()
-          ? source->image()
-          : GraphicsImage::MakeRasterData(source->image_info(), source->data(),
-                                          source->RowBytes());
+  auto pixels = source->DecodeFrame(source->width(), source->height()).image;
 #elif defined(CLAY_USE_PLATFORM_BITMAP_DECODER)
   auto pixels =
       ImageSource::DecodeToPixmap(DATA_GET_DATA(data), DATA_GET_SIZE(data));
