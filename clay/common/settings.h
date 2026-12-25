@@ -130,6 +130,11 @@ struct Settings {
   // draws. Other synchronous compositors retain their notification behavior.
   bool enable_host_driven_windowless_draw = false;
 
+  // In host-driven windowless sync mode, DemandDrawHw asynchronously
+  // defers BeginFrame until tracked resource loads finish or the one-second
+  // timeout expires. PrepareFrame is unaffected.
+  bool wait_for_resources_before_draw = false;
+
   // Configure before creating the shell. Used by the asynchronous compositor
   // instead of platform VSync, without a system-clock fallback. The callback
   // retains its source until the current page is cleaned for recycling.

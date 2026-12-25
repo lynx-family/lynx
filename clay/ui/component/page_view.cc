@@ -457,6 +457,7 @@ PageView::~PageView() {
 
 void PageView::OnDestroy() {
   FML_DLOG(INFO) << "Page OnDestroy; id = " << id_;
+  resource_load_tracker_.reset();
   animation_handler_->ClearCallbacks();
   DestroyAllChildren();
   touch_view_map_.clear();
@@ -2367,6 +2368,18 @@ const KeyframesMap* PageView::GetKeyframesMap(
   return &(iter->second);
 }
 
+void PageView::EnableResourceLoadTracking() {
+  if (resource_load_tracker_) {
+    return;
+  }
+  ResetResourceLoadTracker();
+}
+
+void PageView::ResetResourceLoadTracker() {
+  resource_load_tracker_ =
+      std::make_unique<ResourceLoadTracker>(GetTaskRunner());
+}
+
 #ifndef ENABLE_SKITY
 fml::RefPtr<ImageResourceFetcher> PageView::GetImageResourceFetcher() {
   if (!image_resource_fetcher_) {
@@ -2386,19 +2399,18 @@ void PageView::SetImageResourceFetcher(
 fml::RefPtr<ImageFetcher> PageView::GetImageResourceFetcher() {
   if (!image_resource_fetcher_) {
     FML_DCHECK(GetTaskRunner()->RunsTasksOnCurrentThread());
-    image_resource_fetcher_ =
+    auto fetcher =
         ImageFetcher::Create(GetResourceLoaderIntercept(), GetTaskRunners(),
                              unref_queue_, GetServiceManager());
-    image_resource_fetcher_->SetUseSoftwareRendering(!UseTextureBackend());
-    image_resource_fetcher_->SetAnimationHandler(
-        animation_handler_->GetWeakPtr());
+    fetcher->SetUseSoftwareRendering(!UseTextureBackend());
+    SetImageResourceFetcher(std::move(fetcher));
   }
   return image_resource_fetcher_;
 }
 
 void PageView::SetImageResourceFetcher(
     fml::RefPtr<ImageFetcher> image_resource_fetcher) {
-  image_resource_fetcher_ = image_resource_fetcher;
+  image_resource_fetcher_ = std::move(image_resource_fetcher);
   if (image_resource_fetcher_) {
     image_resource_fetcher_->SetAnimationHandler(
         animation_handler_->GetWeakPtr());
@@ -2444,6 +2456,10 @@ void PageView::SetDefaultBackgroundColor(const Color& color) {
 }
 
 void PageView::ResetPageView(bool recycle) {
+  if (resource_load_tracker_) {
+    // Invalidate old loads and any posted draw before reusing this page.
+    ResetResourceLoadTracker();
+  }
   if (tap_return_) {
     ++tap_return_reset_generation_;
     if (!dispatching_isolated_pointer_events_) {

@@ -56,6 +56,7 @@
 #include "clay/ui/render_delegate.h"
 #include "clay/ui/rendering/renderer.h"
 #include "clay/ui/resource/image_resource_fetcher.h"
+#include "clay/ui/resource/resource_load_tracker.h"
 #include "clay/ui/window/viewport_metrics.h"
 #ifdef ENABLE_ACCESSIBILITY
 #include "clay/ui/semantics/semantics_owner.h"
@@ -267,6 +268,11 @@ class PageView : public BaseView,
   void SetImageResourceFetcher(
       fml::RefPtr<ImageFetcher> image_resource_fetcher);
 #endif
+
+  void EnableResourceLoadTracking();
+  ResourceLoadTracker* GetResourceLoadTracker() const {
+    return resource_load_tracker_.get();
+  }
 
   virtual void OnPlatformViewCreated();
 
@@ -746,6 +752,11 @@ class PageView : public BaseView,
   uint64_t last_mouse_click_timestamp_ = 0;
   FloatPoint last_mouse_click_position_;
   LongPressGestureRecognizer* long_press_gesture_recognizer_ = nullptr;
+
+ private:
+  void ResetResourceLoadTracker();
+
+  std::unique_ptr<ResourceLoadTracker> resource_load_tracker_;
 };
 
 }  // namespace clay

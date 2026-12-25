@@ -15,6 +15,12 @@
 
 namespace clay {
 
+namespace {
+// One draw shares this deadline across all pending loads. On timeout, draw
+// with the available resources and let unfinished loads continue.
+constexpr auto kMaxResourceWaitPerDraw = fml::TimeDelta::FromSeconds(1);
+}  // namespace
+
 struct RasterFrameServicePuppet {
   explicit RasterFrameServicePuppet(
       clay::Puppet<clay::Owner::kUI, RasterFrameService> puppet)
@@ -89,6 +95,34 @@ bool UIFrameService::PrepareFrame(std::optional<int64_t> frame_time_ns) {
 
 void UIFrameService::DemandDrawHw(std::function<void(bool)> completion,
                                   std::optional<int64_t> frame_time_ns) {
+  if (wait_for_resources_before_draw_) {
+    TryDrawFrame(std::move(completion), frame_time_ns);
+    return;
+  }
+  DrawFrame(std::move(completion), frame_time_ns);
+}
+
+void UIFrameService::TryDrawFrame(std::function<void(bool)> completion,
+                                  std::optional<int64_t> frame_time_ns) {
+  auto* tracker = engine_->GetPageView()->GetResourceLoadTracker();
+  if (tracker && tracker->HasPendingLoads()) {
+    tracker->WaitForIdle(
+        kMaxResourceWaitPerDraw,
+        [weak = GetWeakPtr(), completion = std::move(completion),
+         frame_time_ns](bool can_draw) mutable {
+          if (!weak || !can_draw) {
+            completion(false);
+            return;
+          }
+          weak->DrawFrame(std::move(completion), frame_time_ns);
+        });
+    return;
+  }
+  DrawFrame(std::move(completion), frame_time_ns);
+}
+
+void UIFrameService::DrawFrame(std::function<void(bool)> completion,
+                               std::optional<int64_t> frame_time_ns) {
   // Build and push the layer tree synchronously on UI before queuing the
   // scheduler draw on Raster.
   BeginFrame(frame_time_ns);
@@ -164,8 +198,14 @@ void UIFrameService::OnInit(clay::ServiceManager& service_manager,
   raster_frame_service_ = std::make_unique<RasterFrameServicePuppet>(puppet);
   clay::Puppet<clay::Owner::kUI, PlatformConstService> platform_const_service =
       service_manager.GetService<PlatformConstService>();
-  using_sync_compositor_ =
-      platform_const_service->GetSettings().enable_sync_compositor;
+  const auto& settings = platform_const_service->GetSettings();
+  using_sync_compositor_ = settings.enable_sync_compositor;
+  wait_for_resources_before_draw_ =
+      using_sync_compositor_ && settings.enable_host_driven_windowless_draw &&
+      settings.wait_for_resources_before_draw;
+  if (wait_for_resources_before_draw_) {
+    engine_->GetPageView()->EnableResourceLoadTracking();
+  }
   if (using_sync_compositor_) {
     sync_compositor_service_ =
         service_manager.GetService<SyncCompositorService>();
