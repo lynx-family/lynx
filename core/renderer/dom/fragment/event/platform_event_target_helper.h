@@ -48,7 +48,7 @@ class PlatformEventTargetHelper {
                                     float offset_y);
   bool EnsureEventRootOffsetToPageRoot(int32_t root_id);
   std::array<float, 2> GetEventRootOffsetToPageRoot(int32_t root_id) const;
-  void RemoveEventRootOffsetToPageRoot(int32_t root_id);
+  bool SetEventRootSize(int32_t root_id, float width, float height);
   fml::RefPtr<PlatformEventTarget> GetEventRootTree(int32_t root_id) const;
   void SetEventRootTree(int32_t root_id,
                         const fml::RefPtr<PlatformEventTarget>& root);
@@ -168,10 +168,11 @@ class PlatformEventTargetHelper {
   // map from tree root id to the root EventTarget of each event target tree.
   std::unordered_map<int32_t, fml::RefPtr<PlatformEventTarget>>
       event_target_trees_;
-  // map from independent tree root id to its platform offset in page-root
-  // coordinates.
-  std::unordered_map<int32_t, std::array<float, 2>>
-      event_root_offsets_to_page_root_;
+  struct EventRootGeometry {
+    std::optional<std::array<float, 2>> offset_to_page_root;
+    std::optional<std::array<float, 2>> size;
+  };
+  std::unordered_map<int32_t, EventRootGeometry> event_root_geometry_;
   // Layout units per CSS px, not the device pixel ratio. Native UI rendering
   // uses density on Android and 1 on iOS/Harmony.
   float layouts_unit_per_px_{1.0f};

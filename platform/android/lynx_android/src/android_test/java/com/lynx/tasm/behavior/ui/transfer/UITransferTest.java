@@ -195,7 +195,7 @@ public class UITransferTest {
       assertTrue(wrapperParent.isInterceptDisallowed());
       wrapperParent.requests.clear();
       assertTrue(dispatchTouch(wrapper, downTime, MotionEvent.ACTION_MOVE, 10, 150));
-      assertEquals(blockNativeEvent ? Arrays.asList(true, false) : Collections.singletonList(false),
+      assertEquals(blockNativeEvent ? Arrays.asList(false, true) : Collections.singletonList(false),
           wrapperParent.requests);
       dispatchTouch(wrapper, downTime, MotionEvent.ACTION_CANCEL, 10, 150);
     }

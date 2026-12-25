@@ -1653,6 +1653,12 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
   }
 }
 
+- (void)SetPlatformEventRootSize:(NSInteger)rootSign size:(CGSize)size {
+  if ([_lynxUIRenderer isKindOfClass:[LynxUIRenderer class]]) {
+    [(LynxUIRenderer*)_lynxUIRenderer SetPlatformEventRootSize:rootSign size:size];
+  }
+}
+
 - (LynxPlatformEventBehavior)HitTestAndCachePlatformEventBehavior:(NSInteger)rootSign
                                                             point:(CGPoint)point {
   if ([_lynxUIRenderer isKindOfClass:[LynxUIRenderer class]]) {

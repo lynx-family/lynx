@@ -173,6 +173,7 @@ class NativePaintingCtxPlatformRef
   void SetPlatformEventRootActive(int32_t root_id, bool active);
   void SetPlatformEventRootOffset(int32_t root_id, float offset_x,
                                   float offset_y);
+  void SetPlatformEventRootSize(int32_t root_id, float width, float height);
   void StopExposure(const lepus::Value &options);
   void ResumeExposure();
   // Recheck positionchange targets after layout or scroll offsets change.
