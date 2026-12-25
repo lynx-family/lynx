@@ -509,6 +509,11 @@ void EditableView::SetAttribute(const char* attr_c, const clay::Value& value) {
     case KeywordID::kReadonly:
       SetReadOnly(attribute_utils::GetBool(value));
       break;
+    case KeywordID::kDefaultValue:
+      if (attribute_utils::IsNullOrInvalid(value) || value.IsString()) {
+        SetDefaultValue(value.IsString() ? value.GetString() : std::string());
+      }
+      break;
     case KeywordID::kMaxlines: {
       double max_lines;
       if (attribute_utils::TryGetNum(value, max_lines) && max_lines > 0) {
@@ -631,6 +636,9 @@ void EditableView::OnSelectionChanged(const TextEditingValue& value,
                                       const TextEditingController*) {
   TwinkleCaretPeriodically();
   UpdateCaretPosition();
+  if (suppress_default_value_events_) {
+    return;
+  }
   page_view()->SendEvent(callback_id_, event_attr::kEventSelectionChange,
                          {"start", "end"},
                          static_cast<int>(value.selection().start()),
@@ -1226,6 +1234,31 @@ void EditableView::SetContent(const std::string& content) {
   MarkNeedsLayout();
 }
 
+void EditableView::OnNodeReady() {
+  BaseView::OnNodeReady();
+  default_value_consumed_ = true;
+}
+
+void EditableView::SetDefaultValue(const std::string& content) {
+  if (default_value_consumed_) {
+    return;
+  }
+  if (GetTextEditingValue().GetText() == content) {
+    return;
+  }
+  auto text_editing_value = GetTextEditingValue();
+  text_editing_value.SetTextAndReserveSelectionState(content);
+  FilterInputIfNeeded(&text_editing_value);
+  pre_text_value_ = text_editing_value.GetU16Text();
+  suppress_default_value_events_ = true;
+  text_editing_controller_->SetValue(text_editing_value,
+                                     /*trigger_input_event=*/false,
+                                     /*need_update_remote=*/false);
+  suppress_default_value_events_ = false;
+  UpdateCursorPositionIfNeeded(text_editing_value.selection());
+  MarkNeedsLayout();
+}
+
 void EditableView::SetFontColor(const Color& color) {
   GetRenderEditable()->SetCaretFallbackColor(color);
   if (text_style_.text_color != color) {
@@ -1675,6 +1708,7 @@ bool EditableView::MatchAttrSettings(KeywordID attr) {
     case KeywordID::kReadonly:
     case KeywordID::kMaxlines:
     case KeywordID::kValue:
+    case KeywordID::kDefaultValue:
     case KeywordID::kDisabled:
     case KeywordID::kPlaceholder:
     case KeywordID::kPlaceholderColor:
@@ -1704,6 +1738,7 @@ bool EditableView::MatchNGAttrSettings(KeywordID attr) {
     case KeywordID::kMaxlength:
     case KeywordID::kReadonly:
     case KeywordID::kMaxlines:
+    case KeywordID::kDefaultValue:
     case KeywordID::kDisabled:
     case KeywordID::kPlaceholder:
     case KeywordID::kPlaceholderColor:
