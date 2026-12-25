@@ -58,6 +58,10 @@ BASE_EXPORT bool SplitString(std::string_view target, char separator,
 BASE_EXPORT bool SplitStringBySpaceOutOfBrackets(
     std::string_view target, std::vector<std::string>& result);
 
+// The returned views refer to target.
+BASE_EXPORT bool SplitStringBySpaceOutOfBrackets(
+    std::string_view target, std::vector<std::string_view>& result);
+
 // For CSS style handlers with maximum 4 components.
 BASE_EXPORT bool SplitStringBySpaceOutOfBrackets(
     std::string_view target, base::InlineVector<std::string, 4>& result);

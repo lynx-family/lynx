@@ -118,13 +118,13 @@ bool SplitStringBySpaceOutOfBrackets(std::string_view target,
     }
     if (bracket > 0 || !isspace(current_char)) {
       if (is_last) {
-        result.push_back(std::string(target.substr(start)));
+        result.emplace_back(target.substr(start));
       }
     } else {
       if (i == start) {
         start++;
       } else {
-        result.push_back(std::string(target.substr(start, i - start)));
+        result.emplace_back(target.substr(start, i - start));
         start = i + 1;
       }
     }
@@ -136,6 +136,11 @@ bool SplitStringBySpaceOutOfBrackets(std::string_view target,
 
 bool SplitStringBySpaceOutOfBrackets(std::string_view target,
                                      std::vector<std::string>& result) {
+  return SplitStringBySpaceOutOfBrackets<decltype(result)>(target, result);
+}
+
+bool SplitStringBySpaceOutOfBrackets(std::string_view target,
+                                     std::vector<std::string_view>& result) {
   return SplitStringBySpaceOutOfBrackets<decltype(result)>(target, result);
 }
 
