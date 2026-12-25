@@ -264,6 +264,9 @@ class LYNX_EXPORT Runtime {
   }
   const tasm::PageOptions& GetPageOptions() const { return page_options_; }
   const std::string& getGroupId() { return external_params_.group_id; }
+  const std::string& getMonitoringGroupLabel() const {
+    return external_params_.monitoring_group_label;
+  }
   LYNX_EXPORT_FOR_DEVTOOL void setGroupId(const std::string& group_id) {
     external_params_.group_id = group_id;
   }
