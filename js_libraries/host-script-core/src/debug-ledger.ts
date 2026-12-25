@@ -21,6 +21,7 @@ export type HsrDebugStepAction =
   | 'proceed'
   | 'mock'
   | 'observe'
+  | 'async_wait'
   | 'throw'
   | 'invalid';
 export type HsrDebugFinalOutcome =
@@ -44,6 +45,18 @@ export interface HsrDebugScriptEntry {
   url: string;
   sourceLength: number;
   sourcePreview: string;
+}
+
+export interface HsrDebugInterceptorEntry {
+  handlerId: number;
+  event: string;
+  priority: number;
+  orderIndex: number;
+  observe: boolean;
+  toolId: number;
+  sourceEntryId: number | null;
+  name: string;
+  registeredAt: number;
 }
 
 export interface HsrDebugTraceStep {
@@ -90,12 +103,15 @@ export type DecisionResult =
 export interface TraceDraft {
   trace: HsrDebugTraceEntry;
   startTime: number;
+  pendingStepIndex: number;
   finalized: boolean;
 }
 
 export interface DebugLedgerDeps {
   domain: HostScriptDomain;
   getActiveToolId: () => number;
+  getActiveInterceptors: (event?: string) => HsrDebugInterceptorEntry[];
+  isTracingEnabled: () => boolean;
 }
 
 interface StoredScript {
@@ -285,12 +301,78 @@ export function createDebugLedger(
           error: null,
         },
         startTime: now,
+        pendingStepIndex: -1,
         finalized: false,
       };
     },
 
+    recordPassive(
+      kind: number,
+      event: Record<string, unknown>,
+      target: Record<string, unknown>,
+      viewId: string,
+      viewURL: string,
+      toolId: number
+    ): void {
+      const draft = this.createTraceDraft(
+        kind,
+        event,
+        target,
+        viewId,
+        viewURL,
+        toolId
+      );
+      finalizeTrace(draft, 'original', passiveOutputOf(kind, event));
+    },
+
     finalizeTrace,
     recordStep,
+
+    recordAsyncWait(
+      draft: TraceDraft | null,
+      entry: TraceHandlerRef,
+      dur: number
+    ): void {
+      if (!draft) return;
+      draft.pendingStepIndex = draft.trace.steps.length;
+      recordStep(draft, entry, 'async_wait', dur);
+    },
+
+    settlePendingStep(
+      draft: TraceDraft | null,
+      dur: number,
+      ok: boolean,
+      invalid: boolean,
+      errRaw: unknown,
+      evaluated: DecisionResult
+    ): void {
+      if (!draft) return;
+      const step = draft.trace.steps[draft.pendingStepIndex];
+      if (!step) return;
+      step.durationMs = dur;
+      if (!ok || invalid) {
+        step.action = !ok ? 'throw' : 'invalid';
+        step.error =
+          (!ok && str(errRaw)) ||
+          (!ok
+            ? 'Async interceptor promise rejected'
+            : 'Invalid async interceptor decision');
+        return;
+      }
+      const isOutcome = evaluated.type === 'outcome';
+      const out = isOutcome ? evaluated.outcome : undefined;
+      if (out?.status === DispatchStatus.Failed) {
+        step.action = 'invalid';
+        step.error = out.message || INVALID_DECISION_ERR;
+      } else if (out?.status === DispatchStatus.Mock) {
+        step.action = 'mock';
+        step.mockPreview = preview(out.payload);
+      } else {
+        step.action = isOutcome ? 'proceed' : 'next';
+        if (evaluated.patch !== undefined)
+          step.patchPreview = preview(evaluated.patch);
+      }
+    },
 
     recordDecisionStep(
       draft: TraceDraft | null,
@@ -330,7 +412,11 @@ export function createDebugLedger(
       const isOutcome = decision?.type === 'outcome';
       const out = isOutcome ? decision.outcome : undefined;
       if (out?.status === DispatchStatus.Failed) {
-        const err = out.message || INVALID_DECISION_ERR;
+        const pendingErr =
+          draft.pendingStepIndex >= 0
+            ? draft.trace.steps[draft.pendingStepIndex]?.error
+            : undefined;
+        const err = out.message || pendingErr || INVALID_DECISION_ERR;
         finalizeTrace(draft, 'fallback_on_error', undefined, err);
       } else if (out?.status === DispatchStatus.Mock) {
         finalizeTrace(draft, 'mocked', out.payload);
@@ -414,17 +500,29 @@ export function createDebugLedger(
           : { found: false, entryId };
       }
 
+      if (kind === 'interceptors') {
+        const items = deps.getActiveInterceptors(str(options.event));
+        return {
+          domain: deps.domain,
+          activeToolId: deps.getActiveToolId(),
+          total: items.length,
+          items,
+        };
+      }
+
       if (kind === 'traces') {
         const viewId = str(options.viewId);
         const invocationId = str(options.invocationId);
         const ev = str(options.event);
         const onlyErrors = options.onlyErrors === true;
+        const afterTraceId = nonNegInt(options.afterTraceId);
         const limit = Math.min(
           nonNegInt(options.limit) ?? DEFAULT_TRACE_LIMIT,
           MAX_TRACES
         );
         const matched = traces.filter(
           (t) =>
+            (afterTraceId === undefined || t.traceId > afterTraceId) &&
             (viewId === undefined || t.viewId === viewId) &&
             (invocationId === undefined || t.invocationId === invocationId) &&
             (ev === undefined || t.event === ev) &&
@@ -433,12 +531,32 @@ export function createDebugLedger(
               t.finalOutcome === 'cancelled' ||
               t.steps.some((s) => s.error !== undefined))
         );
+        const items =
+          limit === 0
+            ? []
+            : afterTraceId !== undefined
+            ? matched.slice(0, limit)
+            : matched.slice(-limit);
+        const hasMore =
+          afterTraceId !== undefined && matched.length > items.length;
+        const latestId = traces.length
+          ? traces[traces.length - 1].traceId
+          : nextTraceId - 1;
+        const oldestId = traces.length ? traces[0].traceId : nextTraceId;
         return {
           domain: deps.domain,
           activeToolId: deps.getActiveToolId(),
+          tracing: deps.isTracingEnabled(),
           total: traces.length,
           dropped: tracesDropped,
-          items: limit === 0 ? [] : matched.slice(-limit),
+          cursor: hasMore
+            ? items.length
+              ? items[items.length - 1].traceId
+              : afterTraceId!
+            : latestId,
+          hasMore,
+          missed: afterTraceId !== undefined && oldestId > afterTraceId + 1,
+          items,
         };
       }
 

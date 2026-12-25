@@ -86,6 +86,7 @@ class HostScriptBridge final
   // Interceptor overrides.
   void Uninstall() override { Detach(); }
   bool HasHandlers(InterceptKind kind) const override;
+  bool IsTraceEnabled(InterceptKind kind) const override;
   InterceptResult Dispatch(InterceptKind kind,
                            const lepus::Value& event) override;
   void ReportError(const std::string& message) override;
@@ -175,6 +176,7 @@ class HostScriptBridge final
   Config config_;
   std::thread::id owner_thread_id_;
   std::shared_ptr<std::atomic<bool>> alive_;
+  std::atomic<bool> trace_enabled_{false};
   bool bootstrapped_ = false;
   bool observing_views_ = false;
   bool observing_platform_ = false;

@@ -2720,6 +2720,307 @@ TEST_F(HostScriptInterceptorTest,
       "\"protoObjIsPlain\":true,\"callNames\":[\"\",\"\"]}");
 }
 
+TEST_F(HostScriptInterceptorTest,
+       DebugInterceptorsListsActiveHandlersWithPriorityObserveAndDisposal) {
+  Install(Interceptor::Domain::kBTS);
+  provider_->NotifyScriptBegin("loadScript", 1, 0, "base.js", "/* base */");
+  Script(R"(
+    globalThis.hLow = interceptor.on('jsb.call', function lowCall(e, c) {
+      return c.next();
+    }, { priority: 'low' });
+    interceptor.observe('jsb.call', function callObs(e) {});
+    interceptor.on('jsb.result', function resFn(e, c) { return c.proceed(); });
+  )");
+  provider_->NotifyScriptEnd(1, true, true, "");
+
+  provider_->NotifyScriptBegin("evaluate", 1, 1, "eval.js", "/* eval */");
+  Script(R"(
+    globalThis.hHigh = interceptor.on('jsb.call', function highCall(e, c) {
+      return c.next();
+    }, { priority: 'high' });
+    globalThis.hMid = interceptor.on('jsb.call', function midCall(e, c) {
+      return c.proceed();
+    });
+  )");
+  provider_->NotifyScriptEnd(1, true, true, "");
+
+  auto before = EvalString(R"(JSON.stringify((() => {
+    const all = hsrFramework.debug.interceptors();
+    const calls = hsrFramework.debug.interceptors({ event: 'jsb.call' });
+    return {
+      domain: all.domain,
+      total: all.total,
+      callItems: calls.items.map(x => ({
+        event: x.event,
+        pri: x.priority,
+        ord: x.orderIndex,
+        obs: x.observe,
+        src: x.sourceEntryId,
+        name: x.name,
+        hasTs: x.registeredAt > 0,
+      })),
+    };
+  })()))");
+
+  EXPECT_EQ(before,
+            "{\"domain\":\"bts\",\"total\":5,\"callItems\":["
+            "{\"event\":\"jsb.call\",\"pri\":-1,\"ord\":0,\"obs\":false,"
+            "\"src\":2,\"name\":\"highCall\",\"hasTs\":true},"
+            "{\"event\":\"jsb.call\",\"pri\":0,\"ord\":1,\"obs\":true,"
+            "\"src\":1,\"name\":\"callObs\",\"hasTs\":true},"
+            "{\"event\":\"jsb.call\",\"pri\":0,\"ord\":2,\"obs\":false,"
+            "\"src\":2,\"name\":\"midCall\",\"hasTs\":true},"
+            "{\"event\":\"jsb.call\",\"pri\":1,\"ord\":3,\"obs\":false,"
+            "\"src\":1,\"name\":\"lowCall\",\"hasTs\":true}]}");
+
+  Script("hMid.dispose();");
+  auto after = EvalString(R"(JSON.stringify(
+    hsrFramework.debug.interceptors({ event: 'jsb.call' }).items.map(x => [
+      x.name, x.orderIndex, x.observe
+    ])))");
+  EXPECT_EQ(after,
+            "[[\"highCall\",0,false],[\"callObs\",1,true],[\"lowCall\",2,"
+            "false]]");
+}
+
+TEST_F(HostScriptInterceptorTest,
+       DebugTracesAsyncCallbackSettlementObserverRejectionAndCancellation) {
+  Install(Interceptor::Domain::kBTS);
+  Script(R"(
+    globalThis.resolvers = [];
+    globalThis.rejectors = [];
+    interceptor.on('jsb.call', function syncCall(e, c) {
+      return c.proceed();
+    });
+    interceptor.on('jsb.callback', function asyncCb(e, c) {
+      if (e.method === 'rejectCase') {
+        return new Promise((_, reject) => rejectors.push(reject));
+      }
+      return new Promise((resolve) => resolvers.push({ resolve, c }));
+    });
+    interceptor.on('jsb.callback', function tailCb(e, c) {
+      return c.proceed();
+    });
+    interceptor.observe('jsb.callback', function cbObs(e) {});
+  )");
+
+  auto make_cb = [](const char* view_id, const char* method) {
+    lepus::Value event(lepus::Dictionary::Create());
+    event.SetProperty("viewId", lepus::Value(view_id));
+    event.SetProperty("module", lepus::Value("M"));
+    event.SetProperty("method", lepus::Value(method));
+    auto args = lepus::CArray::Create();
+    args->push_back(lepus::Value("orig"));
+    event.SetProperty("args", lepus::Value(args));
+    return event;
+  };
+
+  // 1. Start async callback, then run a sync jsb.call while pending so sync
+  // finishes first (traceId=1) and late async callback gets traceId=2.
+  auto res1 =
+      provider_->Dispatch(InterceptKind::kCallback, make_cb("1", "lateCase"));
+  ASSERT_TRUE(res1.pending);
+  InterceptResult settled1;
+  res1.pending([&](InterceptResult r) { settled1 = std::move(r); });
+
+  {
+    lepus::Value call_ev(lepus::Dictionary::Create());
+    call_ev.SetProperty("viewId", lepus::Value("1"));
+    call_ev.SetProperty("module", lepus::Value("M"));
+    call_ev.SetProperty("method", lepus::Value("syncFirst"));
+    call_ev.SetProperty("args", lepus::Value(lepus::CArray::Create()));
+    call_ev.SetProperty("callbackIndices",
+                        lepus::Value(lepus::CArray::Create()));
+    ASSERT_FALSE(provider_->Dispatch(InterceptKind::kCall, call_ev).failed);
+  }
+  EXPECT_EQ(EvalString("JSON.stringify((() => { const r = "
+                       "hsrFramework.debug.traces({ afterTraceId: 1 }); "
+                       "return [r.cursor, r.hasMore, r.items.length]; })())"),
+            "[1,false,0]");
+
+  Script("resolvers[0].resolve(resolvers[0].c.next({ args: ['patched'] }));");
+  DrainJobs();
+  ASSERT_FALSE(settled1.failed);
+  EXPECT_EQ(settled1.patch.GetProperty("args").GetProperty(0u).StdString(),
+            "patched");
+
+  // 2. Async rejection still runs downstream observer and preserves message.
+  auto res2 =
+      provider_->Dispatch(InterceptKind::kCallback, make_cb("1", "rejectCase"));
+  ASSERT_TRUE(res2.pending);
+  InterceptResult settled2;
+  res2.pending([&](InterceptResult r) { settled2 = std::move(r); });
+  Script("rejectors[0](new Error('async-boom'));");
+  DrainJobs();
+  EXPECT_TRUE(settled2.failed);
+
+  // 3. Armed callback cancelled by view destruction.
+  auto res3 = provider_->Dispatch(InterceptKind::kCallback,
+                                  make_cb("99", "destroyCase"));
+  ASSERT_TRUE(res3.pending);
+  InterceptResult settled3;
+  res3.pending([&](InterceptResult r) { settled3 = std::move(r); });
+  provider_->OnViewDestroyed(99);
+  task_runner_->Flush();
+  EXPECT_TRUE(settled3.cancelled);
+
+  // 4. Unarmed callback dropped without binding completion.
+  {
+    auto res4 = provider_->Dispatch(InterceptKind::kCallback,
+                                    make_cb("1", "unarmedCase"));
+    ASSERT_TRUE(res4.pending);
+  }
+  task_runner_->Flush();
+
+  auto summary = EvalString(R"(JSON.stringify((() => {
+    const after1 = hsrFramework.debug.traces({ afterTraceId: 1 });
+    return {
+      cursor: after1.cursor,
+      hasMore: after1.hasMore,
+      items: after1.items.map(t => ({
+        id: t.traceId,
+        method: t.method,
+        outcome: t.finalOutcome,
+        err: t.error,
+        out: t.finalOutputPreview,
+        steps: t.steps.map(s => [s.name, s.action, s.error || null]),
+      })),
+    };
+  })()))");
+
+  EXPECT_EQ(
+      summary,
+      "{\"cursor\":5,\"hasMore\":false,\"items\":["
+      "{\"id\":2,\"method\":\"lateCase\",\"outcome\":\"patched\",\"err\":null,"
+      "\"out\":{\"args\":[\"patched\"]},"
+      "\"steps\":[[\"asyncCb\",\"next\",null],[\"tailCb\",\"proceed\",null],"
+      "[\"cbObs\",\"observe\",null]]},"
+      "{\"id\":3,\"method\":\"rejectCase\",\"outcome\":\"fallback_on_error\","
+      "\"err\":\"async-boom\","
+      "\"steps\":[[\"asyncCb\",\"throw\",\"async-boom\"],"
+      "[\"cbObs\",\"observe\",null]]},"
+      "{\"id\":4,\"method\":\"destroyCase\",\"outcome\":\"cancelled\","
+      "\"err\":\"Pending callback cancelled\","
+      "\"steps\":[[\"asyncCb\",\"async_wait\",null]]},"
+      "{\"id\":5,\"method\":\"unarmedCase\",\"outcome\":\"cancelled\","
+      "\"err\":\"Unarmed callback dropped\","
+      "\"steps\":[[\"asyncCb\",\"async_wait\",null]]}]}");
+}
+
+TEST_F(HostScriptInterceptorTest,
+       DebugTracesCursorPaginationAndPassiveRecording) {
+  Install(Interceptor::Domain::kUI);
+  Interceptor::RegisterView(77);
+
+  EXPECT_FALSE(provider_->HasHandlers(InterceptKind::kLoadTemplate));
+  EXPECT_TRUE(provider_->IsTraceEnabled(InterceptKind::kLoadTemplate));
+  EXPECT_EQ(Interceptor::Current({InterceptKind::kLoadTemplate},
+                                 Interceptor::Domain::kUI),
+            provider_);
+  EXPECT_FALSE(Interceptor::HasResourceFetchHandler(77));
+  EXPECT_TRUE(Interceptor::ShouldDispatchResourceFetch(77));
+
+  for (int i = 0; i < 4; ++i) {
+    auto res = Dispatch(InterceptKind::kLoadTemplate);
+    EXPECT_FALSE(res.failed);
+    EXPECT_FALSE(res.patch.IsTable());
+  }
+  {
+    auto res = Interceptor::DispatchResourceFetch(77, "https://example.com/a",
+                                                  "template");
+    EXPECT_FALSE(res.failed);
+    EXPECT_FALSE(res.patch.IsTable());
+    EXPECT_FALSE(res.mock.IsTable());
+  }
+
+  auto summary = EvalString(R"(JSON.stringify((() => {
+    const p1 = hsrFramework.debug.traces({ afterTraceId: 0, limit: 2 });
+    const p2 = hsrFramework.debug.traces({ afterTraceId: p1.cursor, limit: 2 });
+    const p3 = hsrFramework.debug.traces({ afterTraceId: p2.cursor, limit: 2 });
+    const p4 = hsrFramework.debug.traces({ afterTraceId: p3.cursor, limit: 2 });
+    const p0 = hsrFramework.debug.traces({ afterTraceId: 0, limit: 0 });
+    return {
+      p1: [p1.items.map(t => t.traceId), p1.cursor, p1.hasMore, p1.missed],
+      p2: [p2.items.map(t => t.traceId), p2.cursor, p2.hasMore, p2.missed],
+      p3: [p3.items.map(t => [t.traceId, t.event, t.finalOutcome, t.steps.length]), p3.cursor, p3.hasMore, p3.missed],
+      p4: [p4.items.length, p4.cursor, p4.hasMore, p4.missed],
+      p0: [p0.items.length, p0.cursor, p0.hasMore, p0.missed],
+    };
+  })()))");
+
+  EXPECT_EQ(summary,
+            "{\"p1\":[[1,2],2,true,false],"
+            "\"p2\":[[3,4],4,true,false],"
+            "\"p3\":[[[5,\"resource.fetch\",\"original\",0]],5,false,false],"
+            "\"p4\":[0,5,false,false],"
+            "\"p0\":[0,0,true,false]}");
+
+  Interceptor::DestroyView(77);
+}
+
+TEST_F(HostScriptInterceptorTest,
+       DebugTracesSetTracingTogglesPassiveAndActiveRecording) {
+  struct ResetTracing {
+    ~ResetTracing() {
+      Interceptor::SetTracingEnabled(true);
+      Interceptor::DestroyView(88);
+    }
+  } reset;
+
+  Install(Interceptor::Domain::kUI);
+  Interceptor::RegisterView(88);
+
+  ASSERT_TRUE(Interceptor::IsTracingEnabled());
+  ASSERT_FALSE(Dispatch(InterceptKind::kLoadTemplate).failed);
+
+  // Disabling tracing stops both passive hooks and active-handler trace
+  // recording while keeping existing traces and active interception intact.
+  EXPECT_EQ(EvalString("String(hsrFramework.debug.setTracing(false))"),
+            "false");
+  EXPECT_FALSE(Interceptor::IsTracingEnabled());
+  EXPECT_FALSE(provider_->IsTraceEnabled(InterceptKind::kLoadTemplate));
+  EXPECT_EQ(Interceptor::Current({InterceptKind::kLoadTemplate},
+                                 Interceptor::Domain::kUI),
+            nullptr);
+  EXPECT_FALSE(Interceptor::ShouldDispatchResourceFetch(88));
+  ASSERT_FALSE(Dispatch(InterceptKind::kLoadTemplate).failed);
+
+  Script(R"(
+    interceptor.on('view.loadTemplate', (e, c) =>
+      c.proceed({ url: 'patched-while-off' }));
+  )");
+  auto while_off = Dispatch(InterceptKind::kLoadTemplate);
+  ASSERT_FALSE(while_off.failed);
+  EXPECT_EQ(while_off.patch.GetProperty("url").StdString(),
+            "patched-while-off");
+
+  EXPECT_EQ(EvalString(R"(JSON.stringify((() => {
+    const off = hsrFramework.debug.traces();
+    let badType = '';
+    try { hsrFramework.debug.setTracing('no'); } catch (e) { badType = e.name; }
+    return { tracing: off.tracing, total: off.total, badType };
+  })()))"),
+            "{\"tracing\":false,\"total\":1,\"badType\":\"TypeError\"}");
+
+  EXPECT_EQ(EvalString("String(hsrFramework.debug.setTracing(true))"), "true");
+  EXPECT_TRUE(Interceptor::IsTracingEnabled());
+  EXPECT_TRUE(Interceptor::ShouldDispatchResourceFetch(88));
+  auto while_on = Dispatch(InterceptKind::kLoadTemplate);
+  ASSERT_FALSE(while_on.failed);
+  EXPECT_EQ(while_on.patch.GetProperty("url").StdString(), "patched-while-off");
+
+  EXPECT_EQ(EvalString(R"(JSON.stringify((() => {
+    const on = hsrFramework.debug.traces();
+    return {
+      tracing: on.tracing,
+      total: on.total,
+      outcomes: on.items.map(t => t.finalOutcome),
+    };
+  })()))"),
+            "{\"tracing\":true,\"total\":2,\"outcomes\":[\"original\","
+            "\"patched\"]}");
+}
+
 }  // namespace
 }  // namespace shell
 }  // namespace lynx

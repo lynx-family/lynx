@@ -27,7 +27,7 @@ bool RegisterJNIForHostScriptResourceHooks(JNIEnv* env) {
 }  // namespace lynx::jni
 
 static jboolean HasHandler(JNIEnv*, jclass, jlong view_id) {
-  return lynx::shell::Interceptor::HasResourceFetchHandler(view_id);
+  return lynx::shell::Interceptor::ShouldDispatchResourceFetch(view_id);
 }
 
 static jobject Dispatch(JNIEnv* env, jclass, jlong view_id, jbyteArray url,

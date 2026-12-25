@@ -1472,6 +1472,148 @@ TEST_F(ProcessRuntimeTest, DebugTracesPersistsAcrossReloadAndLinksSourceEntry) {
   EXPECT_EQ(scripts_after["items"].Size(), 3u);
 }
 
+TEST_F(ProcessRuntimeTest,
+       DebugPassiveTracingColdStartCreateAndInterceptorsLifecycle) {
+  auto ready = std::make_shared<Results>();
+  ASSERT_TRUE(runtime_.Initialize(runners_, Collect(ready),
+                                  &HostScriptInterceptorBindings::Create, "",
+                                  ProcessRuntime::InitializationMode::kLazy));
+
+  // On UI owner thread, InitializeBindings() initializes synchronously so
+  // cold-start view.create is captured passively before any script loads.
+  OnRunner(runners_.ui, [this] {
+    EXPECT_EQ(Interceptor::Current({InterceptKind::kCreate}, Domain::kUI),
+              nullptr);
+    runtime_.InitializeBindings();
+    auto provider = Interceptor::Current({InterceptKind::kCreate}, Domain::kUI);
+    ASSERT_NE(provider, nullptr);
+    EXPECT_FALSE(provider->HasHandlers(InterceptKind::kCreate));
+    EXPECT_TRUE(provider->IsTraceEnabled(InterceptKind::kCreate));
+
+    lepus::Value event(lepus::Dictionary::Create());
+    event.SetProperty("viewId", lepus::Value(""));
+    lepus::Value req(lepus::Dictionary::Create());
+    req.SetProperty("url", lepus::Value("https://cold-start.example"));
+    event.SetProperty("request", req);
+    auto decision = provider->Dispatch(InterceptKind::kCreate, event);
+    EXPECT_FALSE(decision.failed);
+    EXPECT_FALSE(decision.patch.IsTable());
+  });
+  ASSERT_TRUE(ready->WaitFor(3));
+
+  auto cold_json =
+      Value(Domain::kUI,
+            "({ traces: hsrFramework.debug.traces(), interceptors: "
+            "hsrFramework.debug.interceptors() })",
+            true);
+  rapidjson::Document cold;
+  cold.Parse(cold_json.c_str());
+  ASSERT_FALSE(cold.HasParseError());
+  EXPECT_EQ(cold["interceptors"]["total"].GetInt(), 0);
+  ASSERT_EQ(cold["traces"]["items"].Size(), 1u);
+  const auto& t = cold["traces"]["items"][0];
+  EXPECT_STREQ(t["event"].GetString(), "view.create");
+  EXPECT_GT(t["toolId"].GetInt64(), 0);
+  EXPECT_EQ(t["toolId"].GetInt64(), cold["traces"]["activeToolId"].GetInt64());
+  EXPECT_STREQ(t["finalOutcome"].GetString(), "original");
+  EXPECT_EQ(t["steps"].Size(), 0u);
+  EXPECT_STREQ(t["inputPreview"]["url"].GetString(),
+               "https://cold-start.example");
+
+  // Load a script with handlers and confirm interceptors() reflects them, then
+  // reload to an empty script and confirm active interceptors clear.
+  ASSERT_TRUE(Load(R"(
+    interceptor.on('view.create', function onCreate(e, c) {
+      return c.proceed();
+    });
+    interceptor.observe('view.create', function obsCreate(e) {});
+  )",
+                   Domain::kUI)
+                  .success);
+  auto active_json =
+      Value(Domain::kUI, "hsrFramework.debug.interceptors()", true);
+  rapidjson::Document active_doc;
+  active_doc.Parse(active_json.c_str());
+  ASSERT_FALSE(active_doc.HasParseError());
+  ASSERT_EQ(active_doc["items"].Size(), 2u);
+  EXPECT_STREQ(active_doc["items"][0]["name"].GetString(), "onCreate");
+  EXPECT_FALSE(active_doc["items"][0]["observe"].GetBool());
+  EXPECT_STREQ(active_doc["items"][1]["name"].GetString(), "obsCreate");
+  EXPECT_TRUE(active_doc["items"][1]["observe"].GetBool());
+
+  ASSERT_TRUE(Load("globalThis.clean = 1;", Domain::kUI).success);
+  auto cleared_json =
+      Value(Domain::kUI, "hsrFramework.debug.interceptors()", true);
+  rapidjson::Document cleared_doc;
+  cleared_doc.Parse(cleared_json.c_str());
+  ASSERT_FALSE(cleared_doc.HasParseError());
+  EXPECT_EQ(cleared_doc["total"].GetInt(), 0);
+}
+
+TEST_F(ProcessRuntimeTest, DebugSetTracingAppliesProcessWideAcrossDomains) {
+  struct ResetTracing {
+    ~ResetTracing() { Interceptor::SetTracingEnabled(true); }
+  } reset;
+
+  InitializeWithInterceptor();
+  ASSERT_TRUE(Load(R"(
+    interceptor.on('jsb.call', (e, c) => c.proceed({ args: ['patched'] }));
+  )",
+                   Domain::kBTS)
+                  .success);
+
+  // Turning off tracing from UI immediately disables active tracing on BTS.
+  EXPECT_EQ(Value(Domain::kUI, "hsrFramework.debug.setTracing(false)", true),
+            "false");
+  OnRunner(runners_.bts, [] {
+    auto provider = Interceptor::Current({InterceptKind::kCall}, Domain::kBTS);
+    ASSERT_NE(provider, nullptr);
+    lepus::Value event(lepus::Dictionary::Create());
+    event.SetProperty("viewId", lepus::Value("1"));
+    event.SetProperty("module", lepus::Value("Example"));
+    event.SetProperty("method", lepus::Value("ping"));
+    auto args = lepus::CArray::Create();
+    args->push_back(lepus::Value("orig"));
+    event.SetProperty("args", lepus::Value(args));
+    event.SetProperty("callbackIndices", lepus::Value(lepus::CArray::Create()));
+    auto decision = provider->Dispatch(InterceptKind::kCall, event);
+    ASSERT_FALSE(decision.failed);
+    EXPECT_EQ(decision.patch.GetProperty("args").GetProperty(0u).StdString(),
+              "patched");
+  });
+
+  auto off_json = Value(Domain::kBTS, "hsrFramework.debug.traces()", true);
+  rapidjson::Document off_doc;
+  off_doc.Parse(off_json.c_str());
+  ASSERT_FALSE(off_doc.HasParseError());
+  EXPECT_FALSE(off_doc["tracing"].GetBool());
+  EXPECT_EQ(off_doc["total"].GetInt(), 0);
+
+  // Turning tracing back on from UI resumes recording on BTS.
+  EXPECT_EQ(Value(Domain::kUI, "hsrFramework.debug.setTracing(true)", true),
+            "true");
+  OnRunner(runners_.bts, [] {
+    auto provider = Interceptor::Current({InterceptKind::kCall}, Domain::kBTS);
+    ASSERT_NE(provider, nullptr);
+    lepus::Value event(lepus::Dictionary::Create());
+    event.SetProperty("viewId", lepus::Value("1"));
+    event.SetProperty("module", lepus::Value("Example"));
+    event.SetProperty("method", lepus::Value("ping"));
+    auto args = lepus::CArray::Create();
+    args->push_back(lepus::Value("orig"));
+    event.SetProperty("args", lepus::Value(args));
+    event.SetProperty("callbackIndices", lepus::Value(lepus::CArray::Create()));
+    ASSERT_FALSE(provider->Dispatch(InterceptKind::kCall, event).failed);
+  });
+
+  auto on_json = Value(Domain::kBTS, "hsrFramework.debug.traces()", true);
+  rapidjson::Document on_doc;
+  on_doc.Parse(on_json.c_str());
+  ASSERT_FALSE(on_doc.HasParseError());
+  EXPECT_TRUE(on_doc["tracing"].GetBool());
+  EXPECT_EQ(on_doc["total"].GetInt(), 1);
+}
+
 }  // namespace
 }  // namespace shell
 }  // namespace lynx

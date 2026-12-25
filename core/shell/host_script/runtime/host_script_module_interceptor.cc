@@ -164,7 +164,8 @@ class HostScriptModuleInterceptor::Call final : public ModuleCallContext {
     auto provider = provider_.lock();
     if (!provider || !provider->IsAttached() ||
         provider->Generation() != generation_ ||
-        !Interceptor::IsViewAlive(view_) || !provider->HasHandlers(kind)) {
+        !Interceptor::IsViewAlive(view_) ||
+        (!provider->HasHandlers(kind) && !provider->IsTraceEnabled(kind))) {
       return nullptr;
     }
     return provider;
