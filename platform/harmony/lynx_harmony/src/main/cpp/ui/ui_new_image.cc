@@ -113,6 +113,7 @@ std::unordered_map<std::string, ImagePropSetter> UINewImage::prop_setters_ = {
     {"auto-size", &UINewImage::UpdateAutoSize},
     {"blur-radius", &UINewImage::UpdateBlurRadius},
     {"downsampling", &UINewImage::UpdateDownsampling},
+    {"not-cache-to-memory", &UINewImage::UpdateNotCacheToMemory},
     {"defer-src-invalidation", &UINewImage::UpdateDeferSrcInvalidation},
     {"additional-custom-info", &UINewImage::UpdateAdditionalCustomInfo},
     {"placeholder", &UINewImage::UpdatePlaceholder},
@@ -795,6 +796,7 @@ void UINewImage::LoadImageFromService(const std::string& url,
       .fallback_urls = std::move(options.fallback_paths),
       .file_cache_name = std::move(options.file_cache_name),
       .use_highest_priority = options.use_highest_priority,
+      .not_cache_to_memory = not_cache_to_memory_,
       .mapped_memory_cache_key = std::move(options.mapped_memory_cache_key),
       .mapped_file_cache_key = std::move(options.mapped_file_cache_key),
   };
@@ -881,6 +883,10 @@ void UINewImage::UpdateDownsampling(const lepus::Value& value) {
     downsampling_ = downsampling;
     dirty_flags_ |= image::kFlagSrcChanged;
   }
+}
+
+void UINewImage::UpdateNotCacheToMemory(const lepus::Value& value) {
+  not_cache_to_memory_ = value.Bool();
 }
 
 void UINewImage::UpdateDeferSrcInvalidation(const lepus::Value& value) {

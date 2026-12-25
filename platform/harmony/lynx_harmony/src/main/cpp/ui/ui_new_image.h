@@ -74,6 +74,7 @@ class UINewImage : public UIBase,
   bool auto_size_{false};
   bool default_downsampling_{false};
   bool downsampling_{false};
+  bool not_cache_to_memory_{false};
   float image_width_{0.f};
   float image_height_{0.f};
   float cap_inset_scale_{1.f};
@@ -123,6 +124,7 @@ class UINewImage : public UIBase,
   void UpdateTintColor(const lepus::Value& value);
   void UpdateDropShadow(const lepus::Value& value);
   void UpdateDownsampling(const lepus::Value& value);
+  void UpdateNotCacheToMemory(const lepus::Value& value);
   void UpdateEnableReportInfo(const lepus::Value& value);
   bool UsesImageMatrix() const;
   void UpdateImageMatrix();

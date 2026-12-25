@@ -45,6 +45,7 @@ struct ImageRequestInfo {
   std::vector<std::string> fallback_urls;
   std::string file_cache_name;
   bool use_highest_priority = false;
+  bool not_cache_to_memory = false;
   std::string mapped_memory_cache_key;
   std::string mapped_file_cache_key;
 };
