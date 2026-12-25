@@ -32,9 +32,16 @@ class LineMetricsHarmony {
 
 class LineMetricsList {
  public:
-  LineMetricsList(OH_Drawing_LineMetrics* list)
-      : line_metrics_list_(list), count_(OH_Drawing_LineMetricsGetSize(list)) {}
-  ~LineMetricsList() { OH_Drawing_DestroyLineMetrics(line_metrics_list_); }
+  explicit LineMetricsList(OH_Drawing_LineMetrics* list = nullptr)
+      : line_metrics_list_(list),
+        count_(list ? OH_Drawing_LineMetricsGetSize(list) : 0) {}
+  LineMetricsList(const LineMetricsList&) = delete;
+  LineMetricsList& operator=(const LineMetricsList&) = delete;
+  ~LineMetricsList() {
+    if (line_metrics_list_) {
+      OH_Drawing_DestroyLineMetrics(line_metrics_list_);
+    }
+  }
 
   const LineMetricsHarmony GetLineMetrics(size_t idx) const {
     return LineMetricsHarmony{line_metrics_list_ + idx};
