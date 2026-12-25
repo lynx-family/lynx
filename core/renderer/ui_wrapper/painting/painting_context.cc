@@ -8,6 +8,7 @@
 
 #include "base/include/fml/synchronization/waitable_event.h"
 #include "core/base/threading/task_runner_manufactor.h"
+#include "core/renderer/lynx_env_config.h"
 #include "core/renderer/ui_wrapper/painting/native_painting_context_platform_ref.h"
 #include "core/services/trace/service_trace_event_def.h"
 
@@ -111,6 +112,14 @@ void PaintingContext::DestroyPaintingNode(int parent, int child, int index) {
 }
 
 void PaintingContext::UpdateNodeReadyPatching() {
+  if (!pending_fragment_layout_changes_.empty()) {
+    Enqueue([ref = platform_impl_->GetPlatformRef(),
+             signs = std::exchange(pending_fragment_layout_changes_, {})]() {
+      static_cast<NativePaintingCtxPlatformRef*>(ref.get())
+          ->DispatchLayoutChangeEvents(signs);
+    });
+  }
+
   const bool should_request_external_memory_report =
       enable_external_memory_report_ && !patching_node_remove_ids_.empty();
   Enqueue([platform_ref = platform_impl_->GetPlatformRef(),
@@ -138,6 +147,10 @@ void PaintingContext::UpdateNodeReloadPatching() {
       });
 
   patching_node_reload_ids_.clear();
+}
+
+void PaintingContext::OnFragmentLayoutChanged(int32_t sign) {
+  pending_fragment_layout_changes_.push_back(sign);
 }
 
 void PaintingContext::UpdateScrollInfo(int32_t container_id, bool smooth,
@@ -176,9 +189,19 @@ void PaintingContext::SetRawInputEnabled(bool enabled) {
   });
 }
 
-void PaintingContext::SetEventScreenWidth(float screen_width) {
-  Enqueue([platform_ref = platform_impl_->GetPlatformRef(), screen_width]() {
+void PaintingContext::SetEventScreenMetrics(const LynxEnvConfig& config) {
+  Enqueue([platform_ref = platform_impl_->GetPlatformRef(),
+           screen_width = config.ScreenWidth(),
+           units_per_px = config.LayoutsUnitPerPx(),
+           pixels_per_unit = config.PhysicalPixelsPerLayoutUnit()]() {
     platform_ref->SetEventScreenWidth(screen_width);
+    if (platform_ref->IsNativePaintingCtxPlatformRef()) {
+      auto* helper =
+          static_cast<NativePaintingCtxPlatformRef*>(platform_ref.get())
+              ->GetEventTargetHelper();
+      helper->SetLayoutsUnitPerPx(units_per_px);
+      helper->SetPhysicalPixelsPerLayoutUnit(pixels_per_unit);
+    }
   });
 }
 

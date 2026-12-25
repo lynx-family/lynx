@@ -965,7 +965,7 @@ void ElementManager::UpdateScreenMetrics(float width, float height) {
   if (IsFragmentLayerRenderModeOn()) {
     // Use the final page metrics, including any screen-metrics override, rather
     // than querying the physical display from the UI thread.
-    painting_context()->SetEventScreenWidth(GetLynxEnvConfig().ScreenWidth());
+    painting_context()->SetEventScreenMetrics(GetLynxEnvConfig());
   }
   // 0.update layout unit for computed_css_style template
   platform_computed_css_->SetLayoutUnit(
@@ -1383,7 +1383,7 @@ void ElementManager::SetConfig(const std::shared_ptr<PageConfig> &config) {
   config_ = config;
 
   if (IsFragmentLayerRenderModeOn()) {
-    painting_context()->SetEventScreenWidth(GetLynxEnvConfig().ScreenWidth());
+    painting_context()->SetEventScreenMetrics(GetLynxEnvConfig());
     painting_context()->SetRawInputEnabled(config_ &&
                                            config_->GetEnableRawInput());
     painting_context()->SetEventThroughConfig(

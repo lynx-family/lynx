@@ -32,6 +32,12 @@ using starlight::LayoutResultForRendering;
 // Combines layout results and rendering styles to generate display content
 // via DisplayList. Owned by an element; lifetime must not exceed that element.
 class Fragment : public BaseElementContainer {
+ private:
+  struct LayoutChangeScope {
+    Fragment* unchecked_ancestor;
+    bool deferred{false};
+  };
+
  public:
   explicit Fragment(Element* element);
 
@@ -109,9 +115,11 @@ class Fragment : public BaseElementContainer {
 
   void Draw();
 
-  void Draw(DisplayListBuilder& display_list_builder);
+  void Draw(DisplayListBuilder& display_list_builder,
+            LayoutChangeScope* layout_changes = nullptr);
 
-  void OnDraw(DisplayListBuilder& display_list_builder);
+  void OnDraw(DisplayListBuilder& display_list_builder,
+              LayoutChangeScope* layout_changes = nullptr);
 
   // List update animations modulate CSS opacity. A factor of 1 clears the
   // animation's contribution.
@@ -149,7 +157,8 @@ class Fragment : public BaseElementContainer {
   // Send pending event names and props to the platform event targets.
   void SyncEventBundle();
 
-  void DrawChildren(DisplayListBuilder& display_list_builder);
+  void DrawChildren(DisplayListBuilder& display_list_builder,
+                    LayoutChangeScope* layout_changes = nullptr);
 
   size_t PlatformLayerCount() const { return platform_layer_count_; }
 
@@ -244,14 +253,18 @@ class Fragment : public BaseElementContainer {
   void DrawFilter(DisplayListBuilder& display_list_builder);
   void DrawLayerProperties(DisplayListBuilder& display_list_builder);
   void ResetLayerProperties();
+  void DrawLayer(LayoutChangeScope* layout_changes);
 
   // Performs a full redraw of this fragment including background, border,
   // children, etc. Called by OnDraw when NeedRedraw() is true.
-  void DrawFull(DisplayListBuilder& display_list_builder);
+  void DrawFull(DisplayListBuilder& display_list_builder,
+                LayoutChangeScope* layout_changes = nullptr);
 
   bool ShouldSyncNativePlatformRenderer() const;
   void MarkNodeReadyIfNeeded();
   void FlushPendingNodeReadyIfNeeded();
+  void MarkLayoutChangeIfNeeded();
+  void CollectPendingLayoutChange(LayoutChangeScope* layout_changes);
 
   void SetPageTreeAttachment(bool attached);
 
@@ -268,7 +281,7 @@ class Fragment : public BaseElementContainer {
   void ReconstructEventTargetTreeForExposure() const;
 
   void ResetFlattenedDescendantRedrawState();
-  void DispatchUpdateDisplayList();
+  void DispatchUpdateDisplayList(LayoutChangeScope* layout_changes = nullptr);
 
   struct LayerImageResource {
     base::String url;
@@ -336,6 +349,8 @@ class Fragment : public BaseElementContainer {
   base::Vector<PlatformEventName> event_names_;
   base::Vector<LayerImageResource> background_image_resources_;
   bool event_bundle_dirty_{false};
+  bool pending_layout_change_{false};
+  bool awaiting_list_position_{false};
 
   // Only maintained for backends that mount overlays outside the page tree.
   bool in_page_tree_{false};

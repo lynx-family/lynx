@@ -5,7 +5,9 @@
 #include "core/renderer/ui_wrapper/painting/native_painting_context_platform_ref.h"
 
 #include <algorithm>
+#include <cmath>
 #include <functional>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -14,6 +16,7 @@
 #include "core/base/threading/task_runner_manufactor.h"
 #include "core/event/custom_event.h"
 #include "core/event/event.h"
+#include "core/renderer/dom/fiber/platform_types.h"
 #include "core/renderer/dom/fragment/event/platform_event_target_exposure.h"
 #include "core/renderer/dom/fragment/event/platform_position_change_observer.h"
 #include "core/renderer/trace/renderer_trace_event_def.h"
@@ -793,6 +796,71 @@ void NativePaintingCtxPlatformRef::RequestPositionChangeCheck() {
 
 void NativePaintingCtxPlatformRef::DispatchPositionChangeEvents() {
   position_change_observer_.DispatchPositionChange();
+}
+
+void NativePaintingCtxPlatformRef::DispatchLayoutChangeEvents(
+    const std::vector<int32_t> &signs) {
+  if (destroyed_.load(std::memory_order_acquire) || engine_actor_ == nullptr ||
+      EnsureEventTargetTree(kRootId) == nullptr) {
+    return;
+  }
+
+  auto *helper = GetEventTargetHelper();
+  for (int32_t root_id : helper->GetActiveEventRootIds()) {
+    EnsureEventTargetTree(root_id);
+  }
+
+  float window_origin[2] = {0.f, 0.f};
+  const bool has_window_origin = GetRootViewLocationInWindow(window_origin) &&
+                                 std::isfinite(window_origin[0]) &&
+                                 std::isfinite(window_origin[1]);
+  const float units_per_px = helper->GetLayoutsUnitPerPx();
+  // Android's native event exposes the same payload through params and detail.
+  constexpr auto kParamName =
+      GetOSType() == OSType::kAndroid ? "params" : "detail";
+  std::unordered_set<int32_t> processed;
+  for (int32_t sign : signs) {
+    auto target = helper->GetEventTarget(sign);
+    const auto *bundle = GetPlatformEventBundle(sign);
+    if (target == nullptr || bundle == nullptr ||
+        !processed.insert(sign).second) {
+      continue;
+    }
+    const auto &names = bundle->EventNames();
+    if (std::find(names.begin(), names.end(),
+                  PlatformEventName::kLayoutChange) == names.end()) {
+      continue;
+    }
+
+    std::array<float, 4> rect{0.f, 0.f, target->Width(), target->Height()};
+    if (!helper->ConvertRectFromTargetToPageRootTarget(rect.data(), target,
+                                                       rect.data()) ||
+        !std::all_of(rect.begin(), rect.end(),
+                     [](float value) { return std::isfinite(value); })) {
+      continue;
+    }
+
+    auto detail = lepus::Dictionary::Create();
+    detail->SetValue("id", target->IDSelector());
+    const auto &dataset = target->Dataset();
+    detail->SetValue("dataset", dataset.IsEmpty()
+                                    ? lepus::Value(lepus::Dictionary::Create())
+                                    : dataset);
+    detail->SetValue("left", rect[0] / units_per_px);
+    detail->SetValue("top", rect[1] / units_per_px);
+    detail->SetValue("right", rect[2] / units_per_px);
+    detail->SetValue("bottom", rect[3] / units_per_px);
+    detail->SetValue("width", (rect[2] - rect[0]) / units_per_px);
+    detail->SetValue("height", (rect[3] - rect[1]) / units_per_px);
+    if (has_window_origin) {
+      detail->SetValue("windowX", (rect[0] + window_origin[0]) / units_per_px);
+      detail->SetValue("windowY", (rect[1] + window_origin[1]) / units_per_px);
+    }
+
+    SendEvent(sign,
+              fml::MakeRefCounted<event::CustomEvent>(
+                  "layoutchange", lepus::Value(std::move(detail)), kParamName));
+  }
 }
 
 int NativePaintingCtxPlatformRef::GetExposureIntervalMs() const {
