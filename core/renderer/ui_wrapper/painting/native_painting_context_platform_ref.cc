@@ -517,21 +517,27 @@ void NativePaintingCtxPlatformRef::ScheduleEnsureEventTargetTree(
     return;
   }
 
+  auto update = [root_id](NativePaintingCtxPlatformRef &context) {
+    context.scheduled_event_target_tree_update_.store(false);
+    if (root_id == kRootId) {
+      context.EnsureEventTargetTrees();
+    } else {
+      context.EnsureEventTargetTree(root_id);
+    }
+  };
   auto weak_this = weak_from_this();
   if (weak_this.expired() || !event_target_task_runner_) {
-    scheduled_event_target_tree_update_.store(false);
-    EnsureEventTargetTree(root_id);
+    update(*this);
     return;
   }
 
   event_target_task_runner_->PostDelayedTask(
-      [weak_this, root_id]() {
+      [weak_this, update]() {
         auto self = weak_this.lock();
         if (!self || self->destroyed_.load(std::memory_order_acquire)) {
           return;
         }
-        self->scheduled_event_target_tree_update_.store(false);
-        self->EnsureEventTargetTree(root_id);
+        update(*self);
       },
       fml::TimeDelta::FromMilliseconds(kEventTargetTreeUpdateIntervalMs));
 }
@@ -775,6 +781,14 @@ void NativePaintingCtxPlatformRef::SetPlatformEventRootOffset(int32_t root_id,
   }
   if (event_target_helper_->SetEventRootOffsetToPageRoot(root_id, offset_x,
                                                          offset_y)) {
+    RequestPositionChangeCheck();
+  }
+}
+
+void NativePaintingCtxPlatformRef::SetPlatformEventRootSize(int32_t root_id,
+                                                            float width,
+                                                            float height) {
+  if (event_target_helper_->SetEventRootSize(root_id, width, height)) {
     RequestPositionChangeCheck();
   }
 }

@@ -98,7 +98,7 @@ public class UITransfer extends UIGroup<TransferHostView> {
   }
 
   @Override
-  protected ViewGroup getChildViewGroup() {
+  public ViewGroup getChildViewGroup() {
     return mWrapperView;
   }
 

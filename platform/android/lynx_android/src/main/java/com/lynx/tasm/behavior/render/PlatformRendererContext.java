@@ -42,6 +42,7 @@ import com.lynx.tasm.behavior.ui.PropBundle;
 import com.lynx.tasm.behavior.ui.UIBody;
 import com.lynx.tasm.behavior.ui.image.LynxImageManager;
 import com.lynx.tasm.behavior.ui.list.container.UIListContainer;
+import com.lynx.tasm.behavior.ui.transfer.UITransfer;
 import com.lynx.tasm.behavior.ui.view.UIComponent;
 import com.lynx.tasm.behavior.utils.LynxUIMethodsExecutor;
 import com.lynx.tasm.event.EventsListener;
@@ -202,15 +203,23 @@ public class PlatformRendererContext implements TextMeasurerProvider {
 
   @CalledByNative
   float[] getRootLocation(int rootSign, boolean onScreen) {
+    return getViewLocation(getEventRootHostView(rootSign), onScreen);
+  }
+
+  @Nullable
+  private View getEventRootHostView(int rootSign) {
     LynxUIOwner owner = mContext != null ? mContext.getLynxUIOwner() : null;
     if (owner != null && rootSign == owner.getRootSign()) {
-      return getViewLocation(mRootView != null ? mRootView.get() : null, onScreen);
+      return mRootView != null ? mRootView.get() : null;
     }
     IRendererHost rendererHost = mViewHolder.get(rootSign);
     if (rendererHost == null) {
       return null;
     }
-    return getViewLocation(rendererHost.getView(), onScreen);
+    Renderer renderer = rendererHost.getRenderer();
+    LynxBaseUI root = renderer != null ? renderer.getUIHost() : null;
+    return root instanceof UITransfer ? ((UITransfer) root).getChildViewGroup()
+                                      : rendererHost.getView();
   }
 
   private static float[] getViewLocation(@Nullable View host, boolean onScreen) {
@@ -228,8 +237,7 @@ public class PlatformRendererContext implements TextMeasurerProvider {
 
   @CalledByNative
   public boolean requestRootFocus(int rootSign, boolean focused) {
-    IRendererHost host = mViewHolder.get(rootSign);
-    View view = host != null ? host.getView() : mRootView != null ? mRootView.get() : null;
+    View view = getEventRootHostView(rootSign);
     if (view == null || view.getWindowToken() == null || (focused && !view.hasWindowFocus())) {
       return false;
     }
