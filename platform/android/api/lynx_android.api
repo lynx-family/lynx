@@ -5133,6 +5133,7 @@ public class abstract com::lynx::tasm::behavior::LynxContext : com.lynx.tasm.beh
   public void com.lynx.tasm.behavior.LynxContext.invokeUIMethod(String sign, ReadableArray nodes, String method, ReadableMap params, Callback callback);
   public void com.lynx.tasm.behavior.LynxContext.reportModuleCustomError(String message);
   public void com.lynx.tasm.behavior.LynxContext.setShadowNodeOwner(ShadowNodeOwner shadowNodeOwner);
+  public void com.lynx.tasm.behavior.LynxContext.markTextLayoutDirty(int sign);
   public ShadowNode com.lynx.tasm.behavior.LynxContext.findShadowNodeBySign(int sign);
   public void com.lynx.tasm.behavior.LynxContext.findShadowNodeAndRunTask(int sign, LynxConsumer< ShadowNode > task);
   public LynxBaseInspectorOwner com.lynx.tasm.behavior.LynxContext.getBaseInspectorOwner();
