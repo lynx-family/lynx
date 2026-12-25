@@ -13,6 +13,7 @@
 #include "core/renderer/utils/lynx_env.h"
 #include "core/value_wrapper/value_impl_lepus.h"
 #include "devtool/embedder/core/env_embedder.h"
+#include "devtool/embedder/core/global_devtool_platform_embedder.h"
 
 namespace lynx {
 namespace devtool {
@@ -124,6 +125,7 @@ std::unique_ptr<pub::Value> LynxDevToolSetModule::SwitchLynxDebug(
   } else {
     lynx::tasm::DevToolLifecycle::GetInstance().OnDisabled();
   }
+  GlobalDevtoolPlatformEmbedder::UpdateHSRDebugState();
   return nullptr;
 }
 
@@ -212,6 +214,9 @@ std::unique_ptr<pub::Value> LynxDevToolSetModule::SetSwitch(
 
   bool switch_value = lepus_args.Array()->get(0).Bool();
   EnvEmbedder::SetSwitch(key, switch_value);
+  if (key == tasm::LynxEnv::kLynxDevToolEnable) {
+    GlobalDevtoolPlatformEmbedder::UpdateHSRDebugState();
+  }
   return std::unique_ptr<pub::Value>(nullptr);
 }
 

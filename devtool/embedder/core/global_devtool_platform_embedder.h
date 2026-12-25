@@ -10,6 +10,7 @@
 #include <string>
 
 #include "base/include/closure.h"
+#include "devtool/lynx_devtool/agent/global_devtool_platform_facade.h"
 
 namespace lynx {
 namespace devtool {
@@ -26,6 +27,11 @@ class GlobalDevtoolPlatformEmbedder
       int64_t timeout_ms,
       base::MoveOnlyClosure<void, const std::string&, const std::string&>
           callback);
+  static void HandleHSRScript(
+      HSRScriptRequest request,
+      GlobalDevToolPlatformFacade::HSRScriptCallback callback);
+  static void InitHSRRuntime();
+  static void UpdateHSRDebugState();
 };
 
 }  // namespace devtool

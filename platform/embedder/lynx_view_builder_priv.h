@@ -33,6 +33,7 @@ class NativeModuleFactory;
 }  // namespace runtime
 namespace embedder {
 struct HarmonyBehaviorArgs;
+class LynxResourceLoaderEmbedder;
 class LynxUIRenderer;
 class LynxVSyncMonitor;
 }  // namespace embedder
@@ -50,6 +51,7 @@ struct lynx_background_runtime_t
   virtual ~lynx_background_runtime_t();
   std::unique_ptr<lynx::shell::BTSRuntimeStandalone> standalone;
   std::shared_ptr<lynx::runtime::js::LynxModuleManager> modules;
+  std::shared_ptr<lynx::embedder::LynxResourceLoaderEmbedder> resource_loader;
 };
 
 struct lynx_view_builder_t {

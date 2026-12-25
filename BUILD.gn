@@ -4,6 +4,7 @@
 
 import("clay/common/config.gni")
 import("config.gni")
+import("platform/embedder/embedder_hsr.gni")
 
 group("root") {
   testonly = true
@@ -50,6 +51,12 @@ group("default") {
       deps += [
         "core/shell/host_script/runtime:host_script_interceptor_unittests_exec",
       ]
+      if (enable_embedder_hsr) {
+        deps += [
+          "core/shell/host_script/runtime:process_runtime_embedder_unittests_exec",
+          "platform/embedder:lynx_view_host_script_unittests_exec",
+        ]
+      }
     }
   }
 

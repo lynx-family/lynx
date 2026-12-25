@@ -74,6 +74,11 @@ class LynxViewClients : public TemplateRendererClient {
   void OnTemplateReloadStart();
 
  private:
+  void DispatchErrorToClients(
+      int level, int32_t error_code, const std::string& message,
+      const std::string& fix_suggestion,
+      const std::unordered_map<std::string, std::string>& custom_info,
+      bool is_logbox_only, const std::string& root_cause);
   void OnTemplateLoadStart(const std::string& url);
   void DispatchPageStart(const std::string& url, int origin);
 

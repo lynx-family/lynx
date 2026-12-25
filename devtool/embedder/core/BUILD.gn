@@ -3,6 +3,7 @@
 # LICENSE file in the root directory of this source tree.
 
 import("../../../core/Lynx.gni")
+import("../../../platform/embedder/embedder_hsr.gni")
 import("../../lynx_devtool/devtool.gni")
 
 devtool_source_set("lynx_devtool_embedder_core") {
@@ -66,5 +67,17 @@ devtool_source_set("lynx_devtool_embedder_core") {
     ]
   } else {
     sources += [ "global_devtool_platform_embedder_memory_stub.cc" ]
+  }
+
+  if (enable_embedder_hsr) {
+    sources += [
+      "global_devtool_platform_embedder_hsr.cc",
+      "global_devtool_platform_embedder_hsr.h",
+      "global_devtool_platform_embedder_hsr_source.cc",
+    ]
+    deps +=
+        [ "../../../core/shell/host_script/runtime:process_runtime_embedder" ]
+  } else {
+    sources += [ "global_devtool_platform_embedder_hsr_stub.cc" ]
   }
 }

@@ -132,6 +132,23 @@ lynx_core_source_set("interceptor_bindings") {
   ]
 }
 
+if (!is_android && enable_napi_binding) {
+  lynx_core_source_set("process_runtime_embedder") {
+    sources = [
+      "platform/embedder/process_runtime_embedder.cc",
+      "platform/embedder/process_runtime_embedder.h",
+    ]
+    public_deps = [ ":process_runtime" ]
+    deps = [
+      ":host_script",
+      ":interceptor_bindings",
+      ":jsb_interceptor",
+      "../../../base:base",
+      "../../../renderer/utils:renderer_utils",
+    ]
+  }
+}
+
 if (enable_unittests) {
   host_script_test_deps = [
     ":host_script",
@@ -207,6 +224,41 @@ if (enable_unittests) {
         ldflags = [ "-Wl,-undefined,dynamic_lookup" ]
       } else {
         deps += [ "../../../runtime/js/jsi/quickjs:quickjs" ]
+      }
+    }
+
+    if (enable_napi_binding) {
+      unittest_exec("process_runtime_embedder_unittests_exec") {
+        sources = [ "platform/embedder/process_runtime_embedder_unittest.cc" ]
+        deps = [
+          ":host_script",
+          ":jsb_interceptor",
+          ":process_runtime_embedder",
+          "../../../../third_party/napi:env",
+          "../../../../third_party/napi:quickjs",
+          "../../../../third_party/quickjs",
+          "../../../inspector:inspector",
+          "../../../renderer/dom:dom",
+          "../../../runtime",
+          "../../../runtime/common/napi:napi_binding_quickjs",
+          "../../../services/performance",
+          "//third_party/googletest:gtest",
+        ]
+        if (enable_testbench_recorder) {
+          deps += [
+            "../../../../base/src:base_group",
+            "../../../services/recorder:recorder",
+          ]
+        }
+        if (enable_testbench_replay) {
+          deps += [ "../../../services/replay:replay" ]
+        }
+        if (is_mac) {
+          deps += [ "../../../runtime/common/napi:napi_binding_jsc" ]
+          ldflags = [ "-Wl,-dead_strip" ]
+        } else {
+          deps += [ "../../../runtime/js/jsi/quickjs:quickjs" ]
+        }
       }
     }
   }

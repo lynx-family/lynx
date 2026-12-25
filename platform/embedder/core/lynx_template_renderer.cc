@@ -18,6 +18,7 @@
 #include "core/shell/runtime/bts/bts_runtime_standalone_helper.h"
 #include "core/shell/runtime/common/module_delegate_impl.h"
 #include "platform/embedder/core/lynx_canvas_host.h"
+#include "platform/embedder/core/lynx_template_renderer_host_script.h"
 #include "platform/embedder/core/native_facade_impl.h"
 #include "platform/embedder/core/performance/performance_controller_impl.h"
 #include "platform/embedder/core/tasm_platform_invoker_impl.h"
@@ -141,6 +142,9 @@ void LynxTemplateRenderer::Initialize(
 LynxTemplateRenderer::~LynxTemplateRenderer() {
   auto instance_id = GetInstanceId();
   devtools_.reset();
+  if (shell_) {
+    OnEmbedderTemplateRendererShellDestroyed(GetViewId());
+  }
   shell_.reset();
   runtime_proxy_.reset();
   engine_proxy_.reset();
@@ -165,6 +169,7 @@ void LynxTemplateRenderer::Reset(bool wait_for_runtime_detach) {
     // For some scenarios, we need to wait for runtime detach to complete before
     // resetting the shell. Post an empty sync task to ensure that.
     auto task_runner = shell_->GetRunners()->GetJSTaskRunner();
+    OnEmbedderTemplateRendererShellDestroyed(GetViewId());
     shell_.reset();
     task_runner->PostSyncTask([]() {});
   }
@@ -188,6 +193,9 @@ void LynxTemplateRenderer::CreateShell(
   auto lynx_env_config =
       tasm::LynxEnvConfig(view_size.cx, view_size.cy, density, ratio);
   auto instance_id = GetInstanceId();
+  if (shell_) {
+    OnEmbedderTemplateRendererShellDestroyed(GetViewId());
+  }
   shell_.reset();
   ClearGenericInfo(instance_id);
   if (!perf_controller_ptr_) {
@@ -231,6 +239,7 @@ void LynxTemplateRenderer::CreateShell(
   auto native_module_manager = settings_.native_module_manager_creator
                                    ? settings_.native_module_manager_creator()
                                    : nullptr;
+  OnEmbedderTemplateRendererShellCreating(GetViewId());
   shell_.reset(
       builder.SetNativeFacade(std::move(native_facade))
           .SetUseInvokeUIMethodFunction(true)
@@ -332,6 +341,8 @@ void LynxTemplateRenderer::CreateShell(
       settings_.canvas_host->SetupCanvas(actor);
     }
   }
+  OnEmbedderTemplateRendererShellCreated(
+      shell_->GetRunners()->GetUITaskRunner());
 }
 
 void LynxTemplateRenderer::LoadTemplate(

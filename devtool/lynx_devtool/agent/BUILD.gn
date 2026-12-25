@@ -76,6 +76,8 @@ devtool_agent_shared_sources = [
   "global_devtool_platform_facade.h",
   "hierarchy_observer_impl.cc",
   "hierarchy_observer_impl.h",
+  "hsr_script_controller.cc",
+  "hsr_script_controller.h",
   "hsr_script_request.cc",
   "hsr_script_request.h",
   "inspector_common_observer_impl.cc",

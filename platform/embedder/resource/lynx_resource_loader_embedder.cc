@@ -4,11 +4,10 @@
 
 #include "platform/embedder/resource/lynx_resource_loader_embedder.h"
 
-#include <vector>
-
 #include "base/include/byte_utils.h"
 #include "core/base/threading/task_runner_manufactor.h"
 #include "platform/embedder/public/capi/lynx_memory_capi.h"
+#include "platform/embedder/resource/lynx_resource_loader_embedder_host_script.h"
 
 namespace {
 static lynx_resource_type_e ConvertResourceType(
@@ -87,6 +86,32 @@ void LynxResourceLoaderEmbedder::ShouldRedirectUrlAsync(
 void LynxResourceLoaderEmbedder::LoadResourceInternal(
     const pub::LynxResourceRequest& request,
     base::MoveOnlyClosure<void, pub::LynxResourceResponse&> callback) {
+  auto weak_self = weak_from_this();
+  if (TryInterceptEmbedderHostScriptResource(
+          weak_self, GetViewId(), request,
+          [weak_self](
+              const pub::LynxResourceRequest& next_request,
+              base::MoveOnlyClosure<void, pub::LynxResourceResponse&> next_cb) {
+            auto self = std::static_pointer_cast<LynxResourceLoaderEmbedder>(
+                weak_self.lock());
+            if (!self) {
+              pub::LynxResourceResponse response{
+                  .err_code = -1, .err_msg = "Resource loader destroyed"};
+              next_cb(response);
+              return;
+            }
+            self->LoadResourceWithoutInterception(next_request,
+                                                  std::move(next_cb));
+          },
+          callback)) {
+    return;
+  }
+  LoadResourceWithoutInterception(request, std::move(callback));
+}
+
+void LynxResourceLoaderEmbedder::LoadResourceWithoutInterception(
+    const pub::LynxResourceRequest& request,
+    base::MoveOnlyClosure<void, pub::LynxResourceResponse&> callback) {
   if (request.type == pub::LynxResourceType::kAssets) {
     // For lynx_core.js
     auto assets = js_source_loader_.LoadJSSource(request.url);
@@ -97,7 +122,7 @@ void LynxResourceLoaderEmbedder::LoadResourceInternal(
       return;
     }
   }
-  // adapt to `lynx_generic_resource_fetcher`, see
+  // adapt to lynx_generic_resource_fetcher, see
   // platform/embedder/public/capi/lynx_generic_resource_fetcher_capi.h
   if (!resource_fetcher_holder_ ||
       !resource_fetcher_holder_->GenericFetcher()) {

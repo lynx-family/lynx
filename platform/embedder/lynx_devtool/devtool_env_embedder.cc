@@ -9,6 +9,7 @@
 #include "core/renderer/utils/devtool_lifecycle.h"
 #include "core/renderer/utils/lynx_env.h"
 #include "devtool/embedder/core/debug_bridge_embedder.h"
+#include "devtool/embedder/core/global_devtool_platform_embedder.h"
 #include "platform/embedder/devtool_settings_embedder.h"
 #include "third_party/debug_router/src/debug_router/common/debug_router.h"
 
@@ -30,6 +31,7 @@ DevToolEnvEmbedder::DevToolEnvEmbedder() {
   lifecycle.OnAttached();
   lifecycle.OnEnabled();
   lifecycle.OnInitialized();
+  devtool::GlobalDevtoolPlatformEmbedder::InitHSRRuntime();
 }
 
 void DevToolEnvEmbedder::EnableLynxDebug(bool enable) {
@@ -42,6 +44,7 @@ void DevToolEnvEmbedder::EnableLynxDebug(bool enable) {
   } else {
     lynx::tasm::DevToolLifecycle::GetInstance().OnDisabled();
   }
+  devtool::GlobalDevtoolPlatformEmbedder::UpdateHSRDebugState();
 }
 
 bool DevToolEnvEmbedder::IsLynxDebugEnabled() const {
@@ -63,6 +66,7 @@ void DevToolEnvEmbedder::SetDevToolSwitch(std::string key, bool value) {
   auto& settings = DevToolSettingsEmbedder::GetInstance();
   if (key == tasm::LynxEnv::kLynxDevToolEnable) {
     settings.SetDevToolEnabled(value);
+    devtool::GlobalDevtoolPlatformEmbedder::UpdateHSRDebugState();
   } else if (key == tasm::LynxEnv::kLynxEnableLogBox) {
     settings.SetLogBoxEnabled(value);
   } else if (key == tasm::LynxEnv::kLynxEnableQuickJS) {
