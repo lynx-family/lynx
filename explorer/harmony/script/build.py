@@ -108,6 +108,8 @@ def run_gn(args, gn_out_dir, abi):
     gn_args = f'target_os="harmony" jsengine_type="quickjs" is_debug={str(args.debug).lower()} target_cpu="{get_cpu_type(abi)}" harmony_sdk_version="default" use_primjs_napi=true build_lepus_compile=false enable_primjs_prebuilt_lib=true enable_inspector=true enable_harmony_shared=true enable_lepusng_worklet=true enable_napi_binding=true'
     if args.dev:
         gn_args += ' enable_testbench_replay=true enable_testbench_recorder=true enable_trace="perfetto"'
+    if args.enable_web_positioning:
+        gn_args += ' enable_web_positioning=true'
     cmd = f'gn gen {gn_out_dir} --args=\'{gn_args}\' --export-compile-commands'
     check_call(cmd, shell=True, cwd=HARMONY_DIR)
 
@@ -209,6 +211,7 @@ def main(argv):
     parser = argparse.ArgumentParser()
 
     parser.add_argument("--debug", action="store_true", default=False, help="debug")
+    parser.add_argument("--enable_web_positioning", action="store_true", help="include CSS positioning support")
     parser.add_argument("--dev", action="store_true", default=False, help="dev mode")
     parser.add_argument("--modules", nargs="*", help="list of modules name")
     parser.add_argument("--override_version", type=str, required=False, help="override version")

@@ -22,7 +22,7 @@ box-sizing: auto;
 > }
 > ```
 
-Explicitly setting `box-sizing: border-box` or `box-sizing: content-box` controls box-model calculations, but does not eliminate differences caused by other Web layout dependencies. When migrating a page that relies on `float`, the browser's default `<body>` margin or line height, the containing block for absolute positioning, or min/max-size clamping, you must also rewrite those layout conditions. Otherwise, pixel-level differences may remain even when the box model is correct.
+Explicitly setting `box-sizing: border-box` or `box-sizing: content-box` controls box-model calculations, but does not eliminate differences caused by other Web layout dependencies. When migrating a page that relies on `float`, the browser's default `<body>` margin or line height, or min/max-size clamping, you must also rewrite those layout conditions. Otherwise, pixel-level differences may remain even when the box model is correct.
 
 **Margin collapsing is not supported**:
 

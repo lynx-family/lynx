@@ -41,6 +41,24 @@ TEST(NumberHandler, Handler) {
   EXPECT_EQ(output[id].GetNumber(), 0.99);
 }
 
+TEST(NumberHandler, WebZIndexAcceptsAutoWithoutChangingOtherNumbers) {
+  CSSParserConfigs configs;
+  StyleMap output;
+  auto automatic = lepus::Value("auto");
+  EXPECT_FALSE(
+      UnitHandler::Process(kPropertyIDZIndex, automatic, output, configs));
+  EXPECT_TRUE(output.empty());
+  configs.enable_web_positioning = true;
+  EXPECT_TRUE(UnitHandler::Process(kPropertyIDZIndex, lepus::Value(0), output,
+                                   configs));
+  EXPECT_TRUE(
+      UnitHandler::Process(kPropertyIDZIndex, automatic, output, configs));
+  ASSERT_TRUE(output[kPropertyIDZIndex].IsString());
+  EXPECT_EQ(output[kPropertyIDZIndex].AsString(), "auto");
+  EXPECT_FALSE(
+      UnitHandler::Process(kPropertyIDOpacity, automatic, output, configs));
+}
+
 TEST(NumberHandler, NonNegative) {
   auto id = CSSPropertyID::kPropertyIDFlexShrink;
   StyleMap output;

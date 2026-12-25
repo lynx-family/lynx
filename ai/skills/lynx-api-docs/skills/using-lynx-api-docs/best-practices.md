@@ -622,72 +622,7 @@ image {
 }
 ```
 
-### Pitfall 4: Sticky Positioning Does Not Work
-
-```css
-/* Problem: sticky positioning requires an appropriate containing parent */
-.container {
-  /* No height is set */
-}
-
-.sticky-element {
-  position: sticky;
-  top: 0;
-}
-
-/* Solution */
-.container {
-  height: 100vh; /* Or use a fixed height */
-  overflow: scroll; /* The container must scroll */
-}
-
-.sticky-element {
-  position: sticky;
-  top: 0;
-  z-index: 10; /* Keep it above the scrolling content */
-}
-```
-
-### Pitfall 5: A z-indexed Child Does Not Scroll with Its Container
-
-```css
-/* Problem: a z-indexed child of the coordinator header may not follow scrolling */
-scroll-coordinator-header .overlay {
-  position: absolute;
-  z-index: 100; /* A separate compositing layer may remain fixed in the viewport */
-}
-
-/* Solution: establish a stacking context on the parent container */
-scroll-coordinator-header {
-  position: relative;
-  z-index: 0;
-}
-
-scroll-coordinator-header .overlay {
-  position: absolute;
-  z-index: 100; /* Now follows the coordinator header while it scrolls */
-}
-```
-
-**Other Solutions**:
-
-```css
-/* Option 1: Remove unnecessary z-index */
-.header-item {
-  /* Omit z-index and control stacking order through document order */
-}
-
-/* Option 2: Move z-index up to the container */
-scroll-coordinator-header {
-  position: relative;
-  z-index: 10; /* Control stacking order at the container level */
-}
-
-/* Option 3: On Android, place the header over the slot */
-/* <scroll-coordinator android-header-over-slot={true}> */
-```
-
-### Pitfall 6: A Percentage Height Does Not Resolve
+### Pitfall 4: A Percentage Height Does Not Resolve
 
 ```css
 /* Problem: a percentage height requires a definite parent height */

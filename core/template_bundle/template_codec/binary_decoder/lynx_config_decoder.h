@@ -724,6 +724,12 @@ class LynxConfigDecoder final {
           doc[config::kAbsoluteInContentBound].GetBool());
     }
 
+    if (doc.HasMember(config::kEnableWebPositioning) &&
+        doc[config::kEnableWebPositioning].IsBool()) {
+      page_config->SetEnableWebPositioning(
+          doc[config::kEnableWebPositioning].GetBool());
+    }
+
     if (doc.HasMember(config::kEnableFixedNew) &&
         doc[config::kEnableFixedNew].IsBool()) {
       page_config->SetEnableFixedNew(doc[config::kEnableFixedNew].GetBool());

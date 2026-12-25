@@ -35,6 +35,8 @@
 
 #include <algorithm>
 
+#include "gfx/geometry/rounded_clip.h"
+
 namespace clay {
 
 FloatRoundedRect::FloatRoundedRect(float x, float y, float width, float height)
@@ -140,19 +142,14 @@ void FloatRoundedRect::Radii::Scale(float factor) {
 void FloatRoundedRect::ConstraintRadii() {
   // Consider precision problem here. When factor is float,
   // IsRenderable() may return false.
-  float factor = 1;
-  float horizontal_sum =
-      std::max(radii().TopLeft().width() + radii().TopRight().width(),
-               radii().BottomLeft().width() + radii().BottomRight().width());
-  if (horizontal_sum > rect().width()) {
-    factor = std::min(rect().width() / horizontal_sum, factor);
-  }
-  float vertical_sum =
-      std::max(radii().TopLeft().height() + radii().BottomLeft().height(),
-               radii().TopRight().height() + radii().BottomRight().height());
-  if (vertical_sum > rect().height()) {
-    factor = std::min(rect().height() / vertical_sum, factor);
-  }
+  const lynx::gfx::RoundedClip clip{
+      rect().width(),
+      rect().height(),
+      {radii().TopLeft().width(), radii().TopLeft().height(),
+       radii().TopRight().width(), radii().TopRight().height(),
+       radii().BottomRight().width(), radii().BottomRight().height(),
+       radii().BottomLeft().width(), radii().BottomLeft().height()}};
+  float factor = clip.RadiusScale();
   int precision = 1e6 * factor;
   factor = precision / 1e6;
   radii_.Scale(factor);

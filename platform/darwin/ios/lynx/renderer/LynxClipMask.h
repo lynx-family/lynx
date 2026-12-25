@@ -10,6 +10,18 @@
 /// @cond INTERNAL
 typedef NSMapTable<CALayer *, id> LynxClipMaskTable;
 
+// The renderer wraps an existing mask when composing overflow and clip-path.
+// A native replacement takes precedence over a previously installed wrapper.
+static inline CALayer *LynxBaseClipMask(LynxClipMaskTable *table, CALayer *layer) {
+  CALayer *mask = layer.mask;
+  if (!table) return mask;
+  id entry = [table objectForKey:layer];
+  BOOL hasBase = [entry isKindOfClass:[NSArray class]];
+  CALayer *installed = hasBase ? entry[0] : entry;
+  if (mask != installed) return mask;
+  return hasBase ? entry[1] : nil;
+}
+
 CF_EXTERN_C_BEGIN
 
 __attribute__((visibility("hidden"))) void LynxSyncClipMasks(LynxClipMaskTable *__strong *table,

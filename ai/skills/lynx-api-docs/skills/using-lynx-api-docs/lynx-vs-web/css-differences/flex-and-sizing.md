@@ -108,27 +108,7 @@ Migration guidance:
 **Intrinsic sizing keywords**:
 
 - ✅ `max-content` - Fully supported
-- ⚠️ `fit-content` - Works in normal flow. For an element with `position: absolute` and `top: 0; bottom: 0`, or `left: 0; right: 0`, `max-height` or `max-width` does not constrain the size. Use an explicit `height` or `width`.
-
-  ```css
-  /* ❌ Lynx: max-height: fit-content has no effect;
-   * the element stretches to the containing block's height. */
-  .abs-box {
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    max-height: fit-content;
-  }
-
-  /* ✅ Use an explicit height. */
-  .abs-box {
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    height: 100px;
-  }
-  ```
-
+- ✅ `fit-content` - Supported for `width` and `height`. Use a definite length to cap the size with `max-width` or `max-height`.
 - ❌ `min-content` - Not supported
 
 **Unsupported units**:

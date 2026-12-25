@@ -38,6 +38,7 @@ This guide covers the current native Android, iOS, and Harmony `<blur-view>` ele
   id="blur"
   blur-radius="16px"
   style={{
+    position: 'relative',
     width: '100%',
     height: '180px',
     borderRadius: '24px',

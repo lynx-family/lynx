@@ -16,6 +16,7 @@
 
 namespace lynx {
 namespace tasm {
+struct ScrollProjection;
 namespace harmony {
 class LynxRendererContext;
 class LynxRenderNode;
@@ -32,6 +33,13 @@ class LynxRenderer {
   void DrawSegment(size_t index, OH_Drawing_Canvas* canvas);
   void UpdateRenderNodeOrder();
   void InvalidateRenderNodes();
+  const DisplayListItem* ScrollContainer() const;
+  void SetScrollProjection(const ScrollProjection* projection) {
+    scroll_projection_ = projection;
+  }
+  const ScrollProjection* GetScrollProjection() const {
+    return scroll_projection_;
+  }
 
  private:
   void UpdateDrawingBounds();
@@ -42,6 +50,7 @@ class LynxRenderer {
   // Owned by PlatformRendererHarmony, which detaches this renderer before
   // destroying the display list.
   const DisplayList* display_list_ = nullptr;
+  const ScrollProjection* scroll_projection_ = nullptr;
   base::Vector<DisplayListSegment> segments_;
   base::Vector<std::unique_ptr<LynxRenderNode>> render_nodes_;
   bool draw_first_segment_in_node_{false};

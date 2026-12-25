@@ -46,6 +46,7 @@ namespace lynx {
 namespace tasm {
 class DisplayList;
 class PlatformRenderer;
+struct ScrollProjection;
 class PropBundleHarmony;
 
 namespace harmony {
@@ -142,6 +143,7 @@ class LYNX_EXPORT UIBase : public std::enable_shared_from_this<UIBase>,
   void OnAttachedToFragmentLayerTree();
   void UpdateFragmentLayerOffset(float left, float top);
   void ApplyFragmentLayerOwnerClip();
+  void ApplyFragmentLayerScrollProjection(const ScrollProjection* projection);
   virtual void UpdateProps(PropBundleHarmony* props);
   virtual void OnNodeEvent(ArkUI_NodeEvent* event);
   virtual void OnNodeReady();
@@ -440,6 +442,7 @@ class LYNX_EXPORT UIBase : public std::enable_shared_from_this<UIBase>,
                 std::array<float, 4>>;
   std::optional<FragmentOwnerClipRequest> fragment_owner_request_;
   std::optional<bool> fragment_clip_bounds_;
+  bool fragment_scroll_clip_{false};
   // Clip native descendants separately from the host background and border.
   std::string fragment_content_clip_path_;
   // Applied directional clip in physical pixels.
@@ -527,6 +530,7 @@ class LYNX_EXPORT UIBase : public std::enable_shared_from_this<UIBase>,
   void ApplyNativeFilter(ArkUI_NodeHandle target);
   void UpdateFragmentLayerContentClip(const DisplayList& display_list);
   void ApplyFragmentLayerContentClip();
+  void ApplyFragmentLayerScrollClip(const ScrollProjection& projection);
   void ApplyOverflowClip();
   enum class DrawNodeReason { kDefault, kForegroundFilter };
   void InitDrawNode(DrawNodeReason reason = DrawNodeReason::kDefault);

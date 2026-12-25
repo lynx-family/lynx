@@ -12,6 +12,7 @@ if (target_cpu == "arm" || target_cpu == "arm64") {
 }
 
 import("//build_overrides/oliver.gni")
+import("renderer_defaults.gni")
 
 # global configs
 declare_args() {
@@ -127,12 +128,21 @@ declare_args() {
 }
 
 declare_args() {
+  # Include the CSS positioning implementation in the renderer. Templates
+  # still opt in with enableWebPositioning. Keep the codec independent.
+  enable_web_positioning = web_positioning_default || enable_unittests
+
   v8_deps = [ "//third_party/NativeScript:NativeScript" ]
   if (is_ios || is_mac) {
     v8_headers_search_path = "//$lynx_dir/third_party/NativeScript/include"
   } else {
     v8_headers_search_path = rebase_path("third_party/v8/11.1.277/include")
   }
+}
+
+web_positioning_defines = []
+if (enable_web_positioning) {
+  web_positioning_defines = [ "LYNX_ENABLE_WEB_POSITIONING=1" ]
 }
 
 embedder_defines = [

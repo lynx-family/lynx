@@ -49,6 +49,7 @@ class PlatformRendererAndroid : public PlatformRendererImpl {
   void OnUpdateSubtreeProperties(
       const DisplayList& subtree_properties) override;
   void OnUpdateLayoutMetrics() override;
+  void OnApplyScrollProjection(const ScrollProjection& projection) override;
 
  private:
   // Android-specific context for managing native views via JNI

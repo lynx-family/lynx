@@ -7,6 +7,10 @@
 
 #include "gfx/public/display_list.h"
 
+namespace lynx::tasm {
+struct ScrollProjection;
+}
+
 @protocol LynxRendererHost;
 @class LynxRendererContext;
 
@@ -16,6 +20,7 @@
                   andContext:(LynxRendererContext *)context;
 
 - (void)applyDisplayList:(lynx::tasm::DisplayList *)list;
+- (void)updateScrollClip:(const lynx::tasm::ScrollProjection &)projection;
 
 - (void)applyClipPathProperty:(const lynx::tasm::SubtreeProperty &)property
                      fromList:(const lynx::tasm::DisplayList *)list;
@@ -25,6 +30,8 @@
 - (void)reattachHostDecorationLayers;
 
 - (void)syncHostDecorationLayers;
+
+- (void)updateScrollClipOrigin:(CGPoint)origin;
 
 - (void)onRebuildSubRenderers;
 

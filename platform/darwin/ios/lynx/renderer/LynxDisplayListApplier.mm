@@ -1163,7 +1163,21 @@ UIImage *CreateBorderImage(const RoundedRectangle &outBox, UIEdgeInsets borderIn
   }
 }
 
+- (void)updateScrollClipOrigin:(CGPoint)origin {
+  if constexpr (kSupportsWebPositioning) {
+    UpdateScrollClipOrigin(LynxBaseClipMask(_clipMasks, _view.layer), origin);
+  }
+}
+
+- (void)updateScrollClip:(const ScrollProjection &)projection {
+  [self syncHostDecorationLayersWithProjection:&projection];
+}
+
 - (void)syncHostDecorationLayers {
+  [self syncHostDecorationLayersWithProjection:nullptr];
+}
+
+- (void)syncHostDecorationLayersWithProjection:(const ScrollProjection *)projection {
   if (_view == nil) {
     return;
   }
@@ -1192,6 +1206,25 @@ UIImage *CreateBorderImage(const RoundedRectangle &outBox, UIEdgeInsets borderIn
     layer.opacity = hostOpacity;
     layer.hidden = hostHidden;
     layer.filters = hostLayer.filters;
+  }
+
+  if constexpr (kSupportsWebPositioning) {
+    if (projection) {
+      // Keep the projected viewport below the renderer-owned masks. Their
+      // wrappers are replaced whenever overflow or clip-path is refreshed.
+      if (_clipMasks) LynxClearClipMasks(&_clipMasks);
+      CGRect clip = CGRectNull;
+      if (projection->clip) {
+        const auto &rect = *projection->clip;
+        clip =
+            CGRectMake(rect[0], rect[1], MAX(0.f, rect[2] - rect[0]), MAX(0.f, rect[3] - rect[1]));
+      }
+      const auto *outline = projection->GetOutline();
+      UpdateScrollClip(hostLayer, projection->clip_self_only ? CGRectNull : clip, outline);
+      for (CALayer *layer in _hostDecorationLayers) {
+        UpdateScrollClip(layer, clip, outline);
+      }
+    }
   }
 
   if (_ownerClip || _rootOverflowMask || _clipMasks) {

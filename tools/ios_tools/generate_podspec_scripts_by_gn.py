@@ -46,11 +46,15 @@ def main():
   parser.add_argument('--is-debug', default=False, action='store_true', help='Whether to set the is_debug flag to true, which will be used by the gn script.')
   parser.add_argument('--enable-trace', default=False, action='store_true', help='Whether to set the enable_trace flag to true, which will be used by the gn script.')
   parser.add_argument('--enable-autosync-version', default=False, action='store_true', help='Enable automatic sync of lynx_version from config.h to darwin.gni.')
+  parser.add_argument('--enable-web-positioning', choices=('true', 'false'), help='Include CSS positioning support')
   args = parser.parse_args()
 
   args.gn_args = f'use_xcode=true enable_testbench_replay=true enable_inspector=true \
               enable_napi_binding=true enable_lepusng_worklet=true \
               enable_recorder=true arm_use_neon=false build_lepus_compile=false'
+
+  if args.enable_web_positioning is not None:
+    args.gn_args += f' enable_web_positioning={args.enable_web_positioning}'
 
   root_path = args.root
   args.target_exclude_patterns = []

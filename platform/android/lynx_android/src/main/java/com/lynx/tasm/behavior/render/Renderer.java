@@ -12,6 +12,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import androidx.annotation.NonNull;
 import androidx.core.view.ViewCompat;
+import com.lynx.BuildConfig;
 import com.lynx.tasm.behavior.LynxContext;
 import com.lynx.tasm.behavior.PropsConstants;
 import com.lynx.tasm.behavior.ui.LynxBaseUI;
@@ -53,6 +54,10 @@ public class Renderer {
   private Matrix mViewTransform;
   private float[] mViewTransformValues;
   private int mSiblingOrder = -1;
+  private int mScrollDx;
+  private int mScrollDy;
+  private boolean mClipToFrame;
+  private ScrollClip mScrollClip;
 
   private int mRepaintType = REPAINT_TYPE_GET_DISPLAY_LIST_AND_DRAW;
   private float mOpacity = 1f;
@@ -63,6 +68,9 @@ public class Renderer {
 
   public void setLynxFrame(boolean needClip, int l, int t, int r, int b, int dx, int dy) {
     mLynxFrame.set(l + dx, t + dy, r + dx, b + dy);
+    if (BuildConfig.enable_web_positioning) {
+      mClipToFrame = needClip;
+    }
     mRenderOffset.set(dx, dy);
     if (mRenderHost == null) {
       return;
@@ -79,6 +87,57 @@ public class Renderer {
       }
       mRenderHost.applyRendererClipBounds(false, null);
     }
+  }
+
+  // A positioned child can be painted outside its native scroll view. Keep
+  // its unscrolled frame intact for the next layout and for hit testing.
+  // Return false to request the shapes when this host has just been recreated.
+  boolean applyScrollProjection(int dx, int dy, boolean clip, boolean clipSelfOnly, int left,
+      int top, int right, int bottom, float[] clips, int count, ScrollClip.Shapes shapes) {
+    if (!BuildConfig.enable_web_positioning) {
+      return true;
+    }
+    View view = mRenderHost != null ? mRenderHost.getView() : null;
+    if (view == null) {
+      return true;
+    }
+    if (count > 0 && shapes == null && (mScrollClip == null || !mScrollClip.hasShapes(count))) {
+      return false;
+    }
+    if (dx != mScrollDx) {
+      view.offsetLeftAndRight(dx - mScrollDx);
+      mScrollDx = dx;
+    }
+    if (dy != mScrollDy) {
+      view.offsetTopAndBottom(dy - mScrollDy);
+      mScrollDy = dy;
+    }
+    if (!clip && mScrollClip == null) {
+      return true;
+    }
+    if (mScrollClip == null) {
+      mScrollClip = new ScrollClip();
+    }
+    boolean hadCanvasClip = mScrollClip.needsCanvas(view);
+    Rect bounds = mScrollClip.bounds;
+    if (clip) {
+      mScrollClip.decorationsOnly = clipSelfOnly;
+      mScrollClip.update(view, left, top, right, bottom, clips, count, shapes);
+      if (mClipToFrame && !bounds.intersect(0, 0, mLynxFrame.width(), mLynxFrame.height())) {
+        bounds.setEmpty();
+      }
+      mScrollClip.resolveCorners();
+    } else {
+      mScrollClip = null;
+      bounds.set(0, 0, mLynxFrame.width(), mLynxFrame.height());
+    }
+    if (hadCanvasClip || (clip && mScrollClip.needsCanvas(view))) {
+      view.invalidate();
+    }
+    if (!(view instanceof AndroidScrollView)) {
+      mRenderHost.applyRendererClipBounds((clip && !clipSelfOnly) || mClipToFrame, bounds);
+    }
+    return true;
   }
 
   // Native wrappers do not appear in the event tree. Fold their layout and
@@ -114,6 +173,10 @@ public class Renderer {
           child instanceof IRendererHost ? ((IRendererHost) child).getRenderer() : null;
       if (renderer != null && renderer.mParentSign == mSign) {
         renderer.publishIsOnTree(true);
+        if (BuildConfig.enable_web_positioning) {
+          left -= renderer.mScrollDx;
+          top -= renderer.mScrollDy;
+        }
         renderer.mPlatformRendererContext.publishLayoutPosition(
             renderer.mSign, left, top + (child == translatedChild ? translationY : 0));
       } else if (renderer == null && child instanceof ViewGroup) {
@@ -329,7 +392,10 @@ public class Renderer {
           continue;
         }
         Rect childFrame = childRenderer.getLynxFrame();
-        child.layout(childFrame.left, childFrame.top, childFrame.right, childFrame.bottom);
+        int dx = BuildConfig.enable_web_positioning ? childRenderer.mScrollDx : 0;
+        int dy = BuildConfig.enable_web_positioning ? childRenderer.mScrollDy : 0;
+        child.layout(childFrame.left + dx, childFrame.top + dy, childFrame.right + dx,
+            childFrame.bottom + dy);
         if (childRenderer.mNeedsTreeStateRestore && childRenderer.mParentSign == mSign
             && child.getParent() == viewGroup) {
           childRenderer.publishIsOnTree(true);
@@ -337,7 +403,7 @@ public class Renderer {
         if (mUIHost instanceof UIListContainer) {
           // Sticky translation and CSS transforms are published/applied separately.
           childRenderer.mPlatformRendererContext.publishLayoutPosition(
-              childRenderer.mSign, child.getLeft(), child.getTop());
+              childRenderer.mSign, child.getLeft() - dx, child.getTop() - dy);
         }
       }
     }
@@ -347,6 +413,15 @@ public class Renderer {
     mOpacityLayerSaveCount = 0;
     mHasDrawCallbacks = true;
     prepareDisplayList();
+    if (BuildConfig.enable_web_positioning) {
+      mDisplayListApplier.setDecorationScrollClip(
+          mScrollClip != null && mScrollClip.decorationsOnly ? mScrollClip : null);
+      if (mScrollClip != null && !mScrollClip.decorationsOnly
+          && mScrollClip.needsCanvas(mRenderHost.getView())) {
+        mScrollClip.saveCount = canvas.save();
+        mScrollClip.clipCanvas(canvas, mRenderHost.getView());
+      }
+    }
     mDisplayListApplier.reset();
     updateOpacityLayer();
     if (mNeedsOutsetOpacityLayer) {
@@ -382,14 +457,19 @@ public class Renderer {
       }
       mOpacityLayerBounds.set(0, 0, mLynxFrame.width(), mLynxFrame.height());
       mDisplayListApplier.includeRootShadowBounds(mOpacityLayerBounds);
+      if (BuildConfig.enable_web_positioning && mDisplayListApplier.rootSplitsScrollClip()) {
+        // Fixed children can paint on either side of the scrolled group.
+        // A null layer bound on a recording canvas still clips to the host.
+        View root = view.getRootView();
+        mOpacityLayerBounds.inset(-root.getWidth(), -root.getHeight());
+      }
       mNeedsOutsetOpacityLayer = mOpacityLayerBounds.left < 0 || mOpacityLayerBounds.top < 0
           || mOpacityLayerBounds.right > mLynxFrame.width()
           || mOpacityLayerBounds.bottom > mLynxFrame.height();
     }
-    // Android's automatic alpha layer clips to the View bounds. Draw overflowing
-    // shadows and native host contents together in the shared Renderer callbacks.
-    // Content without outset shadows keeps the RenderNode property update path.
-    // Native-only hosts that do not invoke these callbacks also keep View alpha.
+    // Android's automatic alpha layer clips to the View bounds. Composite
+    // overflowing shadows and split scroll groups in the draw callbacks.
+    // Other hosts keep the RenderNode alpha fast path.
     float viewAlpha = mNeedsOutsetOpacityLayer && mOpacity > 0f ? 1f : mOpacity;
     if (view.getAlpha() != viewAlpha) {
       view.setAlpha(viewAlpha);
@@ -457,6 +537,10 @@ public class Renderer {
     if (mOpacityLayerSaveCount != 0) {
       canvas.restoreToCount(mOpacityLayerSaveCount);
       mOpacityLayerSaveCount = 0;
+    }
+    if (BuildConfig.enable_web_positioning && mScrollClip != null && mScrollClip.saveCount != 0) {
+      canvas.restoreToCount(mScrollClip.saveCount);
+      mScrollClip.saveCount = 0;
     }
   }
 

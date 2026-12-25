@@ -85,8 +85,6 @@ A typical migration of a Web page that uses ordinary body scrolling looks like t
 </page>
 ```
 
-**Key difference**: After introducing `<scroll-view>`, the containing block for `position: fixed` may change from the viewport to the `<scroll-view>` scroll context. Stacking order may also be affected by the stacking context inside `<scroll-view>`. Pay particular attention to fixed-positioned elements and overlays during migration.
-
 ## Step 1: Convert HTML Tags
 
 ### Basic Tag Mapping
@@ -374,28 +372,7 @@ page {
 width: 23.4rem;
 ```
 
-### 4. Adjust Positioning
-
-**Web**: `z-index` applies to positioned elements and to Flexbox or Grid items. An ordinary `position: static` box does not gain a stacking level from `z-index` alone.
-
-```css
-.element {
-  position: relative;
-  z-index: 10;
-}
-```
-
-**Lynx**: An explicit integer `z-index`, including `0`, creates a stacking context without requiring an explicit `position`. Do not add `position` solely to make `z-index` work; the default is `relative`.
-
-```css
-.element {
-  z-index: 10;
-}
-```
-
-An ancestor's explicit `z-index`, including `0`, can constrain its descendants' stacking order. Check ancestor stacking contexts when migrating layered content. See [the z-index differences](css-differences/positioning-and-stacking.md#z-index) for stacking and scroll-container behavior.
-
-### 5. Enable Text Wrapping
+### 4. Enable Text Wrapping
 
 **Web**: Text wraps by default.
 
@@ -413,7 +390,7 @@ text {
 }
 ```
 
-### 6. Account for Margin Collapsing
+### 5. Account for Margin Collapsing
 
 **Web**: Margins collapse automatically.
 
@@ -683,10 +660,7 @@ $spacing-unit: 8px;
 - [ ] Verify visible spaces, emphasis, and wrapping when migrating inline rich text; do not assume sibling text boxes reproduce a paragraph.
 - [ ] Remove `float` and `clear`.
 - [ ] Remove `display: inline` and `display: inline-block`; Lynx 2.0+ retains `display: block` and falls back to Flex or Linear layout.
-- [ ] Replace `position: static` with `relative`.
 - [ ] Keep `max-content` and `fit-content`; replace `min-content` for width or height, and note that `flex-basis: min-content` degrades to `0px`.
-- [ ] Treat every explicit `z-index`, including `0`, as creating a stacking context even without `position`; check ancestor contexts instead of automatically adding `position`.
-- [ ] Check whether `z-index` in a scroll container prevents elements from moving with scrolling.
 - [ ] Verify compatibility of CSS custom properties through `var()`; Lynx fully supports them.
 - [ ] Remove every use of `::before` and `::after`; they are not supported.
 - [ ] Check for margin-collapsing dependencies.

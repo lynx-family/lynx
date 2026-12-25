@@ -41,6 +41,71 @@ class DisplayListBuilderTest : public ::testing::Test {
   std::unique_ptr<DisplayListBuilder> builder_;
 };
 
+#if LYNX_ENABLE_WEB_POSITIONING
+TEST_F(DisplayListBuilderTest, ScrollMetadataSharesContentDataWithGradients) {
+  using Mode = ScrollParent::Mode;
+  const ScrollParent parents[] = {{4, Mode::kFollow, -6, -12, 80, 40},
+                                  {2, Mode::kClipOnly, 0, 0, 90, 120}};
+  builder_->Begin(5, PlatformRendererType::kView, 0, 0, 80, 40);
+  builder_->SetRootScrollInfo(parents, 2, 120, 160, true,
+                              ScrollClipSplit::kAll);
+  builder_->LinearGradient(90, {0xffff0000, 0xff0000ff}, {0, 1}, 0, 0, 1, 1);
+  builder_->End();
+  auto list = builder_->Build();
+  builder_->Clear();
+  DisplayListReader reader(list);
+  const auto& root = reader.Next();
+  EXPECT_EQ(sizeof(root), 56u);
+  EXPECT_TRUE(root.payload.begin.is_scroll_container);
+  EXPECT_EQ(root.payload.begin.scroll_content_width, 120);
+  EXPECT_EQ(root.payload.begin.scroll_content_height, 160);
+  size_t count = 0;
+  bool split = false;
+  auto* stored = list.GetScrollParents(count, &split);
+  ASSERT_NE(stored, nullptr);
+  ASSERT_EQ(count, 2u);
+  EXPECT_TRUE(split);
+  EXPECT_EQ(stored[0], parents[0]);
+  EXPECT_EQ(stored[1], parents[1]);
+  const auto& gradient = reader.Next();
+  ASSERT_NE(reader.Colors(gradient), nullptr);
+  ASSERT_NE(reader.Stops(gradient), nullptr);
+  EXPECT_EQ(reader.Colors(gradient)[1], 0xff0000ffu);
+  EXPECT_FLOAT_EQ(reader.Stops(gradient)[1], 1.f);
+}
+
+TEST_F(DisplayListBuilderTest, EmptyOrInvalidScrollMetadataIsIgnored) {
+  DisplayList list;
+  size_t count = 1;
+  bool split = true;
+  EXPECT_EQ(list.GetScrollParents(count, &split), nullptr);
+  EXPECT_EQ(count, 0u);
+  EXPECT_FALSE(split);
+  DisplayListItem item{};
+  item.type = DisplayListOpType::kBegin;
+  item.payload.begin.scroll_parent_count = 1;
+  item.payload.begin.scroll_parent_offset = 4;
+  list.AppendItem(item);
+  EXPECT_EQ(list.GetScrollParents(count), nullptr);
+  EXPECT_EQ(count, 0u);
+
+  builder_->Begin(1, PlatformRendererType::kView, 0, 0, 80, 40).End();
+  auto ordinary = builder_->Build();
+  EXPECT_EQ(ordinary.GetScrollParents(count), nullptr);
+  EXPECT_EQ(ordinary.GetContentDataSize(), 0u);
+  const ScrollParent parent{10, ScrollParent::Mode::kFollow, 0, 0, 80, 40};
+  ordinary.SetRootScrollInfo(&parent, 1, 0, 0, false, ScrollClipSplit::kLocal);
+  split = true;
+  ASSERT_NE(ordinary.GetScrollParents(count, &split), nullptr);
+  EXPECT_FALSE(split);
+  ASSERT_EQ(count, 1u);
+  ordinary.SetRootScrollInfo(nullptr, 0, 0, 0, false, ScrollClipSplit::kNone);
+  EXPECT_EQ(ordinary.GetScrollParents(count), nullptr);
+  EXPECT_EQ(count, 0u);
+}
+
+#endif  // LYNX_ENABLE_WEB_POSITIONING
+
 TEST(DisplayListPathTest, ClipPathAbiAndSourceSurviveBuildMoveAndClear) {
   auto path = gfx::Path::MakeSvgPathData("M0 0A1 2 30 01 4 5z", 2,
                                          gfx::GetTestPathImplFactory());

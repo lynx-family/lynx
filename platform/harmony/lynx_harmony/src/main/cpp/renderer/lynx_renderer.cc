@@ -4,10 +4,14 @@
 
 #include "platform/harmony/lynx_harmony/src/main/cpp/renderer/lynx_renderer.h"
 
+#include <native_drawing/drawing_path.h>
+#include <native_drawing/drawing_rect.h>
+
 #include <algorithm>
 #include <utility>
 #include <vector>
 
+#include "core/renderer/ui_wrapper/painting/platform_renderer.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/lynx_context.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/renderer/lynx_display_list_applier.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/renderer/lynx_render_node.h"
@@ -36,6 +40,16 @@ void LynxRenderer::UpdateDisplayList(const DisplayList* display_list) {
   UpdateRenderNodeOrder();
 }
 
+const DisplayListItem* LynxRenderer::ScrollContainer() const {
+  if (!display_list_ || !display_list_->GetContentItemsSize()) return nullptr;
+  const auto* root = reinterpret_cast<const DisplayListItem*>(
+      display_list_->GetContentItemsData());
+  return root->type == DisplayListOpType::kBegin &&
+                 root->payload.begin.is_scroll_container
+             ? root
+             : nullptr;
+}
+
 void LynxRenderer::Draw(OH_Drawing_Canvas* canvas) {
   if (!draw_first_segment_in_node_) {
     DrawSegment(0, canvas);
@@ -48,15 +62,45 @@ void LynxRenderer::DrawSegment(size_t index, OH_Drawing_Canvas* canvas) {
     return;
   }
   const auto& segment = segments_[index];
-  if (draw_first_segment_in_node_) {
+  const bool clip_self = kSupportsWebPositioning && scroll_projection_ &&
+                         scroll_projection_->clip_self_only &&
+                         scroll_projection_->clip;
+  if (draw_first_segment_in_node_ || clip_self) {
     auto lynx_context = context_->GetLynxContext();
     if (!lynx_context) {
       return;
     }
     const float density = lynx_context->ScaledDensity();
     OH_Drawing_CanvasSave(canvas);
-    OH_Drawing_CanvasTranslate(canvas, -overflow_left_ * density,
-                               -overflow_top_ * density);
+    if (draw_first_segment_in_node_) {
+      OH_Drawing_CanvasTranslate(canvas, -overflow_left_ * density,
+                                 -overflow_top_ * density);
+    }
+    // Keep escaping native descendants outside the host's content clip.
+    const auto* outline =
+        clip_self ? scroll_projection_->GetOutline() : nullptr;
+    if (outline) {
+      auto* path = OH_Drawing_PathCreate();
+      const auto& points = *outline;
+      OH_Drawing_PathMoveTo(path, points.front()[0] * density,
+                            points.front()[1] * density);
+      for (size_t i = 1; i < points.size(); ++i) {
+        OH_Drawing_PathLineTo(path, points[i][0] * density,
+                              points[i][1] * density);
+      }
+      OH_Drawing_PathClose(path);
+      OH_Drawing_CanvasClipPath(canvas, path,
+                                OH_Drawing_CanvasClipOp::INTERSECT, true);
+      OH_Drawing_PathDestroy(path);
+    } else if (clip_self) {
+      const auto& clip = *scroll_projection_->clip;
+      auto* rect = OH_Drawing_RectCreate(clip[0] * density, clip[1] * density,
+                                         std::max(clip[0], clip[2]) * density,
+                                         std::max(clip[1], clip[3]) * density);
+      OH_Drawing_CanvasClipRect(canvas, rect,
+                                OH_Drawing_CanvasClipOp::INTERSECT, false);
+      OH_Drawing_RectDestroy(rect);
+    }
     display_list_applier_->ApplyDisplayList(*display_list_, canvas, segment);
     OH_Drawing_CanvasRestore(canvas);
   } else {

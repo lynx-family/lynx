@@ -44,8 +44,33 @@ class LayoutComputedStyle {
 
   DirectionType GetDirection() const { return direction_; }
   PositionType GetPosition() const { return position_; }
+  // Applied to a fresh style shell, before any declarations are resolved.
+  void InitializePosition(const LayoutConfigs& configs) {
+    if (configs.UsesWebPositioning() != UsesWebPositioning()) {
+      initial_position_ = configs.UsesWebPositioning()
+                              ? PositionType::kStatic
+                              : DefaultLayoutStyle::SL_DEFAULT_POSITION;
+      // Keep an automatic minimum distinct from an authored zero. The
+      // distinction matters when a positioned box has a preferred ratio.
+      auto* box = box_data_.Access();
+      box->min_width_ = box->min_height_ = InitialMinSize();
+    }
+    position_ = initial_position_;
+  }
+  bool UsesWebPositioning() const {
+    return kSupportsWebPositioning &&
+           initial_position_ == PositionType::kStatic;
+  }
+  NLength InitialMinSize() const {
+    return UsesWebPositioning() ? NLength::MakeAutoNLength()
+                                : DefaultLayoutStyle::SL_DEFAULT_MIN_WIDTH();
+  }
   DisplayType GetDisplay(const LayoutConfigs& configs,
                          const AttributesMap& attributes) const;
+  // Use for a box that must establish a formatting context, including
+  // the principal box of a display:contents root.
+  DisplayType GetContainerDisplay(const LayoutConfigs& configs,
+                                  const AttributesMap& attributes) const;
 
   DataRef<BoxData> box_data_;
   DataRef<FlexData> flex_data_;
@@ -57,6 +82,7 @@ class LayoutComputedStyle {
   BoxSizingType box_sizing_{DefaultLayoutStyle::SL_DEFAULT_BOX_SIZING};
   DisplayType display_{DefaultLayoutStyle::SL_DEFAULT_DISPLAY};
   PositionType position_{DefaultLayoutStyle::SL_DEFAULT_POSITION};
+  PositionType initial_position_{DefaultLayoutStyle::SL_DEFAULT_POSITION};
   DirectionType direction_{DefaultLayoutStyle::SL_DEFAULT_DIRECTION};
   bool x_box_propagate_min_constraints_{
       DefaultLayoutStyle::SL_DEFAULT_X_BOX_PROPAGATE_MIN_CONSTRAINTS};
@@ -305,8 +331,6 @@ class LayoutComputedStyle {
 #define SUPPORTED_LAYOUT_PROPERTY(V)                                     \
   V(Width, NLength, box_data_.Access()->width_, WIDTH)                   \
   V(Height, NLength, box_data_.Access()->height_, HEIGHT)                \
-  V(MinWidth, NLength, box_data_.Access()->min_width_, MIN_WIDTH)        \
-  V(MinHeight, NLength, box_data_.Access()->min_height_, MIN_HEIGHT)     \
   V(MaxWidth, NLength, box_data_.Access()->max_width_, MAX_WIDTH)        \
   V(MaxHeight, NLength, box_data_.Access()->max_height_, MAX_HEIGHT)     \
   V(FlexBasis, NLength, flex_data_.Access()->flex_basis_, FLEX_BASIS)    \
@@ -377,6 +401,19 @@ class LayoutComputedStyle {
     x_box_match_parent_size_ =
         reset ? DefaultLayoutStyle::SL_DEFAULT_X_BOX_MATCH_PARENT_SIZE : value;
     return old_value != x_box_match_parent_size_;
+  }
+
+  LYNX_EXPORT bool SetMinWidth(const NLength& value, bool reset = false) {
+    const auto next = reset ? InitialMinSize() : value;
+    if (GetMinWidth() == next) return false;
+    box_data_.Access()->min_width_ = next;
+    return true;
+  }
+  LYNX_EXPORT bool SetMinHeight(const NLength& value, bool reset = false) {
+    const auto next = reset ? InitialMinSize() : value;
+    if (GetMinHeight() == next) return false;
+    box_data_.Access()->min_height_ = next;
+    return true;
   }
 
 #define SET_LAYOUT_PROPERTY(type_name, enum_type, css_type, default_type) \

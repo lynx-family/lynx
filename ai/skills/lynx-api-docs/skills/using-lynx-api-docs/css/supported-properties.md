@@ -9,6 +9,7 @@ Lynx supports most commonly used CSS properties, along with several Lynx-specifi
 | Value               | Description                              | Version |
 | ------------------- | ---------------------------------------- | ------- |
 | `display: none`     | Hides the element                        | 1.0     |
+| `display: contents` | Lays out children without a wrapper box  | —       |
 | `display: flex`     | Flexbox layout                           | 1.0     |
 | `display: grid`     | Grid layout                              | 1.0     |
 | `display: linear`   | Linear layout (Lynx-specific and default) | 1.0     |
@@ -71,7 +72,7 @@ Lynx supports most commonly used CSS properties, along with several Lynx-specifi
 
 ### Positioning properties
 
-- `position: relative | absolute | fixed | sticky`
+- `position: static | relative | absolute | fixed | sticky`
 - `top`, `right`, `bottom`, `left`
 - `z-index`
 - `inset-inline-start`, `inset-inline-end` - RTL support
@@ -113,7 +114,7 @@ Lynx supports most commonly used CSS properties, along with several Lynx-specifi
 
 - `box-sizing: border-box | content-box | auto` (initial value: `auto`; normally uses `border-box` sizing)
   - `auto` follows the layout compatibility configuration: it normally includes padding and borders in the specified size, but legacy Web-aligned configuration can resolve it as `content-box`. Set `border-box` or `content-box` explicitly when sizing must not depend on configuration.
-  - Both explicit `border-box` and `content-box` values are supported. When migrating a Web layout, do not evaluate compatibility based on `box-sizing` alone. Pixel-level differences between Lynx and the Web may remain if the original page also relies on floats, the browser's default `body` margin or line height, the containing block for absolutely positioned elements, or min/max size clamping.
+  - Both explicit `border-box` and `content-box` values are supported. When migrating a Web layout, do not evaluate compatibility based on `box-sizing` alone. Pixel-level differences between Lynx and the Web may remain if the original page also relies on floats, the browser's default `body` margin or line height, or min/max size clamping.
 - `overflow: visible | hidden | scroll` (partial support)
 - `clip-path`
 
@@ -254,7 +255,6 @@ The following Web CSS properties are **not supported** in Lynx:
 - ❌ `display: inline-block`
 - ❌ `float`
 - ❌ `clear`
-- ❌ `position: static`
 - ❌ `table-*` properties
 - ❌ `list-style-*` properties
 - ❌ `writing-mode`

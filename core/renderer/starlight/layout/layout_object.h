@@ -78,17 +78,58 @@ class LayoutObject : public ContainerNode {
   inline bool IsFixed() const {
     return css_style_->GetPosition() == PositionType::kFixed;
   }
+  bool IsStatic() const {
+    return css_style_->GetPosition() == PositionType::kStatic;
+  }
+  // Layout-in-Element supplies the effect of non-layout styles on absolute
+  // descendants. Returns whether the node's containing block role changed.
+  bool SetHasAbsoluteContainingBlockEffect(bool value);
+  // Callers which already skipped none and contents can avoid resolving
+  // display a second time for every child.
+  bool EstablishesAbsoluteContainingBlockForBox() const {
+    return !measure_func_ && (!ParentLayoutObject() || !IsStatic() ||
+                              has_absolute_containing_block_effect_);
+  }
+  bool EstablishesAbsoluteContainingBlock() const;
+  // Check structural ancestors' display values, not containing blocks or
+  // transient layout flags. A contents wrapper does not stop the search.
+  bool HasDisplayNoneAncestor() const;
+  // Measure callbacks do not establish absolute containing blocks. Their
+  // direct children are platform-positioned but may establish their own CBs.
+  bool ShouldCollectAbsoluteDescendants() const;
+  // Boxes that do not establish a containing block leave the queue with an
+  // ancestor.
+  bool DelegatesAbsoluteLayoutToAncestor() const;
+  bool IsAbsoluteDescendant(const LayoutObject* item) const;
+  // The layout parent provides the static position unless a callback does.
+  LayoutAlgorithm* StaticPositionProvider() const;
+  bool NeedsStaticPositionLayout() const;
+  bool UsesPositionedFitContentWidth() const {
+    return uses_positioned_fit_content_width_;
+  }
+  void SetNeedsStaticPositionLayout(bool value) {
+    needs_static_position_layout_ = value;
+  }
   inline bool IsFixedOrAbsolute() const {
     return css_style_->GetPosition() == PositionType::kFixed ||
            css_style_->GetPosition() == PositionType::kAbsolute;
   }
-  inline bool IsNewFixed() const {
-    return (css_style_->GetPosition() == PositionType::kFixed) &&
-           (configs_.enable_fixed_new_ ||
-            configs_.enable_unify_fixed_behavior_);
-  }
+  inline bool IsNewFixed() const { return IsFixed() && GetEnableFixedNew(); }
   inline bool GetEnableFixedNew() const {
-    return configs_.enable_fixed_new_ || configs_.enable_unify_fixed_behavior_;
+    return configs_.UsesWebPositioning() || configs_.enable_fixed_new_ ||
+           configs_.enable_unify_fixed_behavior_;
+  }
+  bool IsViewportFixed() const {
+    return IsNewFixed() &&
+           (!configs_.UsesWebPositioning() || !ContainingBlockEstablisher() ||
+            ContainingBlockEstablisher() == GetRoot());
+  }
+  LayoutObject* ResolveFixedContainingBlock(LayoutObject* viewport);
+  bool HasFixedDescendants() const { return has_fixed_descendants_; }
+  bool EstablishesFixedContainingBlock() const {
+    return configs_.UsesWebPositioning() &&
+           has_absolute_containing_block_effect_ &&
+           EstablishesAbsoluteContainingBlock();
   }
 
   bool HasExplicitDirectionStyle() const {
@@ -148,6 +189,10 @@ class LayoutObject : public ContainerNode {
     css_style_ = layout_style;
   }
   const LayoutComputedStyle* GetCSSStyle() const { return css_style_; }
+  DisplayType GetLayoutDisplay() const {
+    return parent_ ? css_style_->GetDisplay(configs_, attr_map_)
+                   : css_style_->GetContainerDisplay(configs_, attr_map_);
+  }
   LayoutComputedStyle* GetCSSMutableStyle() { return css_style_; }
 
   inline AttributesMap& attr_map() { return attr_map_; }
@@ -161,15 +206,32 @@ class LayoutObject : public ContainerNode {
   // current constraint.
   bool CanReuseLayoutWithSameSizeAsGivenConstraint(bool is_horizontal) const;
 
+  // Pixel-aligned border-box offset in the containing block's border
+  // coordinates.
   const LayoutResultForRendering& GetLayoutResult() const {
     return layout_result_;
   }
   bool IsList() const { return is_list_; }
 
-  // Position is with respect to top-left of parent's padding bound by default
+  // The nearest scroll or overflow clip on the containing-block chain.
+  // Viewport-fixed boxes start a new chain. Hidden overflow contributes
+  // geometry but never contributes a scroll offset.
+  int32_t ScrollClipParentId() const { return scroll_clip_parent_id_; }
+  int32_t ChildScrollClipParentId() const {
+    return scroll_clip_id_ >= 0 ? scroll_clip_id_ : scroll_clip_parent_id_;
+  }
+  bool IsScrollClip() const { return scroll_clip_id_ >= 0; }
+  void SetScrollClipId(int32_t id) {
+    if (scroll_clip_id_ != id) {
+      scroll_clip_id_ = id;
+      MarkDirtyAndRequestLayout();
+    }
+  }
+
+  // Position is relative to the containing block's padding origin. The legacy
+  // "ParentPaddingBound" names do not imply the structural parent.
   void SetBorderBoundTopFromParentPaddingBound(float top);
   void SetBorderBoundLeftFromParentPaddingBound(float left);
-  // Position is with respect to top-left of parent's padding bound by default
   void SetBorderBoundWidth(float width);
   void SetBorderBoundHeight(float height);
   void SetBaseline(float baseline);
@@ -186,6 +248,29 @@ class LayoutObject : public ContainerNode {
   const LayoutObject* ParentLayoutObject() const {
     return static_cast<const LayoutObject*>(parent_);
   }
+  LayoutObject* ContainingBlockEstablisher() {
+    return containing_block_establisher_;
+  }
+  const LayoutObject* ContainingBlockEstablisher() const {
+    return containing_block_establisher_;
+  }
+  void SetContainingBlockEstablisher(LayoutObject* establisher);
+
+  // Compose and platform-managed children can have no explicit containing
+  // block. Use the same reference frame for placement and pixel rounding.
+  const LayoutObject* LayoutOffsetParent() const;
+
+  // Use the same rounded border origins as RoundToPixelGrid. The paint
+  // parent can be inside or outside the layout containing block.
+  FloatPoint RoundedOffsetFrom(const LayoutObject& parent) const {
+    if (&parent == LayoutOffsetParent() || GetShouldDisplayNone()) {
+      return layout_result_.offset_;
+    }
+    return FloatPoint(
+        rounded_absolute_position_.X() - parent.rounded_absolute_position_.X(),
+        rounded_absolute_position_.Y() - parent.rounded_absolute_position_.Y());
+  }
+
   inline float GetBorderBoundWidth() const { return offset_width_; }
   inline float GetBorderBoundHeight() const { return offset_height_; }
   // If not have/calculate baseline, return border bound height
@@ -221,6 +306,14 @@ class LayoutObject : public ContainerNode {
                         BoundType container_bound_type) const;
   float GetBoundLeftFrom(const LayoutObject* container, BoundType bound_type,
                          BoundType container_bound_type) const;
+
+  // Convert a local bound offset to a border-box offset from the supplied
+  // container's padding origin, without changing this node or its reference
+  // frame. Callers must translate between containers separately.
+  float CalcBorderBoundOffsetFrom(const LayoutObject* container, float value,
+                                  BoundType bound_type,
+                                  BoundType container_bound_type,
+                                  Dimension dimension) const;
 
   // Set the top/left offset of requested bound from specified container bound.
   // param container: the specified container.
@@ -293,6 +386,10 @@ class LayoutObject : public ContainerNode {
       const ComposeConstraints& constraints, bool final_measure);
   virtual void UpdateAlignment();
   void LayoutDisplayNone();
+
+  // Resets this node's layout size and position to zero and marks it as hidden
+  // for rendering.
+  void HideLayoutObject();
   std::vector<double> GetBoxModel();
 
   inline float pos_left() const { return pos_left_; }
@@ -311,7 +408,8 @@ class LayoutObject : public ContainerNode {
 
   void MarkList() { is_list_ = true; }
   bool IsAbsoluteInContentBound() const {
-    return configs_.is_absolute_in_content_bound_;
+    return !configs_.UsesWebPositioning() &&
+           configs_.is_absolute_in_content_bound_;
   }
 
   bool IsInflowSubTreeInSyncWithLastMeasurement() const {
@@ -331,17 +429,20 @@ class LayoutObject : public ContainerNode {
   }
 
  protected:
+  void InvalidateAncestorLinks() override;
   void MarkDirtyWithoutResetCache();
   void MarkHasNewLayout();
   void MarkDirtyInternal(bool request_layout, bool force = false);
   bool SetNewLayoutResult(LayoutResultForRendering new_result);
-  void HideLayoutObject();
   void UpdateSize(float width, float height);
   void RoundToPixelGrid(const float container_absolute_left,
                         const float container_absolute_top,
                         const float container_rounded_left,
                         const float container_rounded_top,
-                        bool ancestors_have_new_layout);
+                        bool ancestors_have_new_layout,
+                        bool ancestors_display_none = false);
+  LayoutObject* UpdateContainingBlockForPlatform();
+  bool IsAbsoluteLayoutManagedByContainingBlock() const;
 
   void UpdateMeasureWithMeasureFunc(const Constraints& constraints,
                                     bool final_measure);
@@ -368,6 +469,18 @@ class LayoutObject : public ContainerNode {
   SLComposeMeasureFunc compose_measure_func_ = nullptr;
   std::shared_ptr<const ComposeLayoutModifiers> layout_modifiers_;
   bool compose_layout_ = false;
+  bool has_absolute_containing_block_effect_ = false;
+  bool is_fixed_before_ = false;
+  // Keep positioning state in the existing padding on 64-bit targets.
+  // The ownership pass recomputes the static-position paths and marks
+  // fixed descendants until the layout algorithms are removed.
+  bool needs_static_position_layout_ : 1;
+  bool uses_positioned_fit_content_width_ : 1;
+  bool has_crossing_containing_block_links_ : 1;
+  bool has_fixed_descendants_ : 1;
+  bool needs_fixed_static_position_ : 1;
+  int32_t scroll_clip_id_ = -1;
+
   SLRequestLayoutFunc request_layout_func_ = nullptr;
   SLAlignmentFunc alignment_func_ = nullptr;
   SLCanReuseLayoutWithSameSizeAsGivenConstraintFunc can_reuse_layout_func_ =
@@ -376,6 +489,7 @@ class LayoutObject : public ContainerNode {
   void* context_ = nullptr;
   LayoutAlgorithm* algorithm_ = nullptr;
   LayoutObject* root_node_ = nullptr;
+  LayoutObject* containing_block_establisher_ = nullptr;
   LayoutEventHandler* event_handler_ = nullptr;
   LayoutComputedStyle* css_style_;
 
@@ -383,22 +497,27 @@ class LayoutObject : public ContainerNode {
   base::Position measured_position_;
   mutable DimensionValue<std::optional<bool>> cached_can_reuse_layout_result_;
   LayoutResultForRendering layout_result_;
+  // Border origins refreshed top-down during rounding. An absolute descendant
+  // can reference these across intervening static or boxless nodes.
+  FloatPoint absolute_position_;
+  FloatPoint rounded_absolute_position_;
 
   AttributesMap attr_map_;
   CacheManager cache_manager_;
 
+  int32_t scroll_clip_parent_id_ = -1;
   bool is_dirty_ = false;
   bool current_node_has_new_layout_ = false;
-  bool is_layout_occurred = false;
+  bool is_layout_occurred_ = false;
   bool current_node_should_display_none_ = false;
 
   bool final_measure_ = false;
   bool is_list_ = false;
-  bool is_fixed_before_ = false;
   bool has_explicit_direction_style_ = false;
 
   bool inflow_sub_tree_in_sync_with_last_measurement_ = false;
 
+  // Unrounded border-box origin relative to the containing block's padding box.
   float offset_top_ = 0;
   float offset_left_ = 0;
   float offset_width_ = 0;

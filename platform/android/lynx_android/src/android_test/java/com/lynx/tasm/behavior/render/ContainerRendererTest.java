@@ -30,6 +30,7 @@ import android.view.View;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.filters.SdkSuppress;
 import androidx.test.platform.app.InstrumentationRegistry;
+import com.lynx.BuildConfig;
 import com.lynx.tasm.LynxEnv;
 import com.lynx.tasm.behavior.LynxContext;
 import com.lynx.tasm.behavior.StyleConstants;
@@ -43,6 +44,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
 import org.junit.After;
+import org.junit.Assume;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -141,6 +143,241 @@ public class ContainerRendererTest {
     public View getView() {
       return this;
     }
+  }
+
+  @Test
+  public void testScrollProjectionKeepsLayoutFrameAndClearsClip() {
+    Renderer parent = parentContainer.createRenderer(mockPlatformRendererContext, TEST_SIGN + 1);
+    parent.setRenderHost(parentContainer);
+    parentContainer.setRenderer(parent);
+    Renderer child = containerRenderer.getRenderer();
+    child.setLynxFrame(false, 20, 80, 120, 160, 0, 0);
+    parent.onLayout(true, 0, 0, 200, 200);
+    child.applyScrollProjection(-10, -40, true, false, 0, -40, 100, 20, null, 0, null);
+    if (!BuildConfig.enable_web_positioning) {
+      assertEquals(20, containerRenderer.getLeft());
+      assertEquals(80, containerRenderer.getTop());
+      assertNull(containerRenderer.getClipBounds());
+      return;
+    }
+    assertEquals(10, containerRenderer.getLeft());
+    assertEquals(40, containerRenderer.getTop());
+    assertEquals(new Rect(0, -40, 100, 20), containerRenderer.getClipBounds());
+    assertEquals(new Rect(20, 80, 120, 160), child.getLynxFrame());
+
+    child.applyScrollProjection(-20, -60, true, false, 0, -20, 100, 40, null, 0, null);
+    parent.onLayout(false, 0, 0, 200, 200);
+    assertEquals(0, containerRenderer.getLeft());
+    assertEquals(20, containerRenderer.getTop());
+    assertEquals(new Rect(0, -20, 100, 40), containerRenderer.getClipBounds());
+    child.applyScrollProjection(-20, -60, true, true, 0, -20, 100, 40, null, 0, null);
+    assertNull(containerRenderer.getClipBounds());
+    child.applyScrollProjection(0, 0, false, false, 0, 0, 0, 0, null, 0, null);
+    assertEquals(20, containerRenderer.getLeft());
+    assertEquals(80, containerRenderer.getTop());
+    assertNull(containerRenderer.getClipBounds());
+  }
+
+  @Test
+  @SdkSuppress(minSdkVersion = Build.VERSION_CODES.Q)
+  public void testTransformedLayerKeepsViewportClip() {
+    Assume.assumeTrue(BuildConfig.enable_web_positioning);
+    Renderer child = containerRenderer.getRenderer();
+    child.setLynxFrame(false, 0, 64, 100, 144, 0, 0);
+    Matrix transform = new Matrix();
+    transform.setTranslate(0, 16);
+    containerRenderer.setAnimationMatrix(transform);
+    child.applyScrollProjection(0, -80, true, false, 0, 16, 100, 80, null, 0, null);
+    assertEquals(new Rect(0, 0, 100, 64), containerRenderer.getClipBounds());
+
+    transform.setScale(2, 2);
+    containerRenderer.setAnimationMatrix(transform);
+    child.applyScrollProjection(0, -80, true, false, 0, 16, 100, 80, null, 0, null);
+    assertEquals(new Rect(0, 8, 50, 40), containerRenderer.getClipBounds());
+    containerRenderer.setAnimationMatrix(null);
+    child.applyScrollProjection(0, -80, true, false, 0, 16, 100, 80, null, 0, null);
+    assertEquals(new Rect(0, 16, 100, 80), containerRenderer.getClipBounds());
+  }
+
+  @Test
+  public void testProjectedCornersClipContentAndClearForSquareCorners() {
+    Assume.assumeTrue(BuildConfig.enable_web_positioning);
+    NativeDisplayListBuilder displayList = createDisplayList();
+    displayList.begin(TEST_SIGN, 0, 0f, 0f, 80f, 80f)
+        .recordBox(0f, 0f, 80f, 80f)
+        .fill(Color.RED, 0)
+        .end();
+    when(mockPlatformRendererContext.getDisplayListItemsBuffer(TEST_SIGN))
+        .thenReturn(displayList.toItemsBuffer());
+    when(mockPlatformRendererContext.getDisplayListDataBuffer(TEST_SIGN))
+        .thenReturn(displayList.toDataBuffer());
+    Renderer child = containerRenderer.getRenderer();
+    child.setLynxFrame(false, 0, 0, 80, 80, 0, 0);
+    containerRenderer.layout(0, 0, 80, 80);
+    Bitmap bitmap = Bitmap.createBitmap(80, 80, Bitmap.Config.ARGB_8888);
+    Canvas canvas = new Canvas(bitmap);
+    float[] clips = {0, 0, 80, 80, 20, 20, 0, 0, 0, 0, 0, 0};
+    for (boolean decorationsOnly : new boolean[] {false, true}) {
+      child.applyScrollProjection(0, 0, true, decorationsOnly, 0, 0, 80, 80, clips, 1,
+          ScrollClip.Shapes.obtain(null, clips, 1));
+      bitmap.eraseColor(Color.WHITE);
+      containerRenderer.draw(canvas);
+      assertEquals(Color.WHITE, bitmap.getPixel(2, 2));
+      assertEquals(Color.RED, bitmap.getPixel(12, 12));
+      assertEquals(1, canvas.getSaveCount());
+    }
+    child.applyScrollProjection(0, 0, true, false, 0, 0, 80, 80, null, 0, null);
+    containerRenderer.draw(canvas);
+    assertEquals(Color.RED, bitmap.getPixel(2, 2));
+    bitmap.recycle();
+  }
+
+  @Test
+  public void testNestedScrollClipReusesPathsAndMovesOriginsIndependently() {
+    Assume.assumeTrue(BuildConfig.enable_web_positioning);
+    ScrollClip clip = new ScrollClip();
+    float[] data = {
+        0, 0, 0, 0, 100, 100, 75, 32, 0, 0, 0, 0, 0, 0, 100, 100, 0, 0, 0, 0, 20, 40, 0, 0};
+    clip.update(
+        containerRenderer, 0, 0, 100, 100, data, 2, ScrollClip.Shapes.obtain(null, data, 2));
+    clip.resolveCorners();
+    assertTrue(clip.needsCanvas(containerRenderer));
+    Bitmap bitmap = Bitmap.createBitmap(100, 100, Bitmap.Config.ARGB_8888);
+    Canvas canvas = new Canvas(bitmap);
+    canvas.save();
+    clip.clipCanvas(canvas, containerRenderer);
+    canvas.drawColor(Color.RED);
+    canvas.restore();
+    assertEquals(Color.TRANSPARENT, bitmap.getPixel(2, 2));
+    assertEquals(Color.TRANSPARENT, bitmap.getPixel(98, 98));
+    assertEquals(Color.RED, bitmap.getPixel(35, 35));
+
+    // The shared JNI buffer has already been overwritten by another layer.
+    java.util.Arrays.fill(data, 0);
+    clip.update(containerRenderer, 0, 10, 100, 100, new float[] {0, 0, 0, 30}, 2, null);
+    clip.resolveCorners();
+    bitmap.eraseColor(Color.WHITE);
+    canvas.save();
+    clip.clipCanvas(canvas, containerRenderer);
+    canvas.drawColor(Color.BLUE);
+    canvas.restore();
+    assertEquals(Color.WHITE, bitmap.getPixel(50, 5));
+    assertEquals(Color.WHITE, bitmap.getPixel(1, 12));
+    assertEquals(Color.BLUE, bitmap.getPixel(98, 98));
+    assertEquals(1, canvas.getSaveCount());
+    bitmap.recycle();
+  }
+
+  @Test
+  public void testScrollClipSharesOnlyTheLocalGeometry() {
+    Assume.assumeTrue(BuildConfig.enable_web_positioning);
+    float[] data = {0, 0, 100, 100, 26, 26, 0, 0, 0, 0, 0, 0};
+    ScrollClip.Shapes shared = ScrollClip.Shapes.obtain(null, data, 1);
+    ScrollClip first = new ScrollClip();
+    first.update(containerRenderer, 0, 0, 100, 100, data, 1, shared);
+    first.resolveCorners();
+    data[1] = -30;
+    ScrollClip second = new ScrollClip();
+    ScrollClip.Shapes reused = ScrollClip.Shapes.obtain(shared, data, 1);
+    assertSame(shared, reused);
+    assertSame(shared.path(0), reused.path(0));
+    second.update(containerRenderer, 0, 0, 100, 70, data, 1, shared);
+    second.resolveCorners();
+    assertTrue(first.needsCanvas(containerRenderer));
+    assertFalse(second.needsCanvas(containerRenderer));
+
+    // Reusing the JNI buffer or replacing the cache cannot mutate a live clip.
+    data[4] = 0;
+    assertNotSame(shared, ScrollClip.Shapes.obtain(shared, data, 1));
+    Bitmap bitmap = Bitmap.createBitmap(100, 100, Bitmap.Config.ARGB_8888);
+    Canvas canvas = new Canvas(bitmap);
+    first.clipCanvas(canvas, containerRenderer);
+    canvas.drawColor(Color.BLUE);
+    assertEquals(Color.TRANSPARENT, bitmap.getPixel(1, 1));
+    assertEquals(Color.BLUE, bitmap.getPixel(40, 40));
+    bitmap.recycle();
+  }
+
+  @Test
+  public void testClipOnlyUsesCanvasNearRoundedCorners() {
+    Assume.assumeTrue(BuildConfig.enable_web_positioning);
+    ScrollClip clip = new ScrollClip();
+    float[] data = {0, 0, 100, 100, 20, 20, 20, 20, 20, 20, 20, 20};
+    clip.update(
+        containerRenderer, 0, 0, 100, 100, data, 1, ScrollClip.Shapes.obtain(null, data, 1));
+    clip.bounds.intersect(25, 0, 75, 100);
+    clip.resolveCorners();
+    assertFalse(clip.needsCanvas(containerRenderer));
+    clip.update(containerRenderer, 0, 0, 100, 100, data, 1, null);
+    clip.resolveCorners();
+    assertTrue(clip.needsCanvas(containerRenderer));
+    clip.update(containerRenderer, 0, 100, 100, 0, data, 1, null);
+    clip.resolveCorners();
+    assertTrue(clip.bounds.isEmpty());
+    assertFalse(clip.needsCanvas(containerRenderer));
+    clip.update(containerRenderer, 0, 0, 100, 100, null, 0, null);
+    clip.resolveCorners();
+    assertFalse(clip.needsCanvas(containerRenderer));
+    clip.decorationsOnly = true;
+    assertTrue(clip.needsCanvas(containerRenderer));
+  }
+
+  @Test
+  @SdkSuppress(minSdkVersion = Build.VERSION_CODES.Q)
+  public void testRoundedClipTracksTransformAndScrollOrigin() {
+    Assume.assumeTrue(BuildConfig.enable_web_positioning);
+    ScrollClip clip = new ScrollClip();
+    float[] data = {0, 0, 100, 100, 30, 30, 0, 0, 0, 0, 0, 0};
+    Matrix rotate = new Matrix();
+    rotate.setRotate(90, 50, 50);
+    containerRenderer.setAnimationMatrix(rotate);
+    clip.update(
+        containerRenderer, 0, 0, 100, 100, data, 1, ScrollClip.Shapes.obtain(null, data, 1));
+    clip.resolveCorners();
+    Bitmap bitmap = Bitmap.createBitmap(100, 120, Bitmap.Config.ARGB_8888);
+    Canvas canvas = new Canvas(bitmap);
+    canvas.save();
+    clip.clipCanvas(canvas, containerRenderer);
+    canvas.drawRect(0, 0, 50, 100, new Paint());
+    canvas.restore();
+    assertEquals(Color.TRANSPARENT, bitmap.getPixel(2, 98));
+    assertEquals(Color.BLACK, bitmap.getPixel(2, 2));
+    assertEquals(Color.BLACK, bitmap.getPixel(40, 95));
+    assertEquals(Color.TRANSPARENT, bitmap.getPixel(85, 10));
+
+    containerRenderer.setAnimationMatrix(null);
+    containerRenderer.scrollTo(0, 20);
+    clip.update(containerRenderer, 0, 0, 100, 100, data, 1, null);
+    clip.resolveCorners();
+    bitmap.eraseColor(Color.WHITE);
+    clip.clipCanvas(canvas, containerRenderer);
+    canvas.drawColor(Color.BLUE);
+    assertEquals(Color.WHITE, bitmap.getPixel(5, 22));
+    assertEquals(Color.WHITE, bitmap.getPixel(55, 5));
+    assertEquals(Color.BLUE, bitmap.getPixel(45, 24));
+    assertEquals(Color.BLUE, bitmap.getPixel(55, 116));
+    bitmap.recycle();
+  }
+
+  @Test
+  public void testScrollClipRequestsShapesOnNewHostBeforeApplyingOffset() {
+    Assume.assumeTrue(BuildConfig.enable_web_positioning);
+    Renderer child = containerRenderer.getRenderer();
+    child.setLynxFrame(false, 0, 0, 80, 80, 0, 0);
+    containerRenderer.layout(0, 0, 80, 80);
+    assertFalse(child.applyScrollProjection(
+        0, -15, true, false, 0, 15, 80, 95, new float[] {0, 15}, 1, null));
+    assertEquals(0, containerRenderer.getTop());
+    float[] data = {0, 15, 80, 80, 20, 20, 0, 0, 0, 0, 0, 0};
+    assertTrue(child.applyScrollProjection(
+        0, -15, true, false, 0, 15, 80, 95, data, 1, ScrollClip.Shapes.obtain(null, data, 1)));
+    assertEquals(-15, containerRenderer.getTop());
+    assertTrue(child.applyScrollProjection(
+        0, -18, true, false, 0, 18, 80, 98, new float[] {0, 18}, 1, null));
+    assertEquals(-18, containerRenderer.getTop());
+    assertTrue(child.applyScrollProjection(0, 0, false, false, 0, 0, 0, 0, null, 0, null));
+    assertEquals(0, containerRenderer.getTop());
+    assertNull(containerRenderer.getClipBounds());
   }
 
   @Test
@@ -269,6 +506,42 @@ public class ContainerRendererTest {
     host.applyRendererOpacity(0.5f);
     renderer.invalidate(Renderer.INVALIDATE_DISPLAY_LIST);
     assertEquals("A native-only host must retain its alpha", 0.5f, host.getAlpha(), 0f);
+  }
+
+  @Test
+  @SdkSuppress(minSdkVersion = 29)
+  public void testOpacityDoesNotCropEscapingScrollContent() {
+    NativeContentRendererHost host = new NativeContentRendererHost(realLynxContext);
+    Renderer renderer = host.createRenderer(mockPlatformRendererContext, TEST_SIGN);
+    renderer.setRenderHost(host);
+    host.setRenderer(renderer);
+    renderer.setLynxFrame(false, 0, 0, 100, 50, 0, 0);
+    host.layout(0, 0, 100, 50);
+    host.applyRendererOpacity(0.5f);
+    NativeDisplayListBuilder list = createDisplayList();
+    list.begin(TEST_SIGN, 0, 0f, 0f, 100f, 50f).drawView(TEST_SIGN, 0f, 0f).end();
+    ByteBuffer raw = list.toItemsBuffer();
+    when(mockPlatformRendererContext.getDisplayListDataBuffer(TEST_SIGN))
+        .thenReturn(list.toDataBuffer());
+
+    for (boolean split : new boolean[] {false, true, false}) {
+      ByteBuffer items = ByteBuffer.allocateDirect(raw.capacity());
+      items.put(raw.duplicate());
+      items.put(DisplayListApplier.BEGIN_SPLIT_SCROLL_CLIP_OFFSET, (byte) (split ? 1 : 0));
+      items.rewind();
+      when(mockPlatformRendererContext.getDisplayListItemsBuffer(TEST_SIGN))
+          .thenReturn(items.asReadOnlyBuffer());
+      renderer.invalidate(Renderer.INVALIDATE_DISPLAY_LIST);
+      Bitmap bitmap = drawHardwareHost(host);
+      boolean shouldSplit = BuildConfig.enable_web_positioning && split;
+      assertEquals(shouldSplit ? 1f : 0.5f, host.getAlpha(), 0f);
+      assertColorNear("Opacity is applied exactly once", 0xFF80FF80, bitmap.getPixel(100, 50));
+      if (shouldSplit) {
+        assertColorNear(
+            "Content can escape the native scroll host", 0xFF80FF80, bitmap.getPixel(160, 50));
+      }
+      bitmap.recycle();
+    }
   }
 
   @Test

@@ -37,6 +37,7 @@ class PlatformRendererHarmony : public PlatformRendererImpl {
 
   void OnUpdateLayoutMetrics() override;
   void OnUpdateDisplayList(DisplayList display_list) override;
+  void OnApplyScrollProjection(const ScrollProjection& projection) override;
   void OnUpdateAttributes(const fml::RefPtr<PropBundle>& attributes) override;
   void OnAddChild(PlatformRenderer* child, int index,
                   bool should_update_ui_owner) override;

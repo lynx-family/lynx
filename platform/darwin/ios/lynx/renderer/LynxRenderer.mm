@@ -56,7 +56,11 @@ void PublishChildTransform(lynx::tasm::PlatformRenderer* child, UIView* view, UI
   CGPoint position = CGPointZero;
   bool transformedWrapper = false;
   CATransform3D matrix = ChildTransform(view, root, &position, &transformedWrapper);
-  child->UpdateLayoutPosition(position.x, position.y);
+  // Native geometry includes the applied projection. Publish the unscrolled
+  // origin so that later scrolls can reuse it without accumulating a delta.
+  const auto* projection = lynx::kSupportsWebPositioning ? child->GetScrollProjection() : nullptr;
+  child->UpdateLayoutPosition(position.x - (projection ? projection->offset[0] : 0),
+                              position.y - (projection ? projection->offset[1] : 0));
   if (transformedWrapper) {
     matrix = CATransform3DConcat(matrix, CATransform3DMakeTranslation(-position.x, -position.y, 0));
     const float projected[] = {static_cast<float>(matrix.m11), static_cast<float>(matrix.m21),
@@ -103,6 +107,7 @@ NSComparisonResult CompareNativeOrder(UIView* a, UIView* b) {
   lynx::tasm::DisplayList* list_;
 
   CGRect layout_frame_;
+  CGPoint projection_offset_;
   int32_t sign_;
   lynx::fml::WeakPtr<lynx::tasm::PlatformRenderer> platform_renderer_;
 }
@@ -159,10 +164,36 @@ NSComparisonResult CompareNativeOrder(UIView* a, UIView* b) {
   }
 }
 
+- (UIView*)projectedScrollView {
+  if constexpr (!lynx::kSupportsWebPositioning) return nil;
+  using lynx::tasm::PlatformRendererDarwin;
+  auto* renderer = static_cast<PlatformRendererDarwin*>(platform_renderer_.get());
+  if (!renderer) return nil;
+  auto* source = static_cast<PlatformRendererDarwin*>(renderer->GetProjectedScrollParent());
+  return source ? source->GetUIView() : nil;
+}
+
 - (void)publishScrollOffset:(CGPoint)offset {
+  if (lynx::kSupportsWebPositioning && _usesWebPositioning && _host.layer.mask) {
+    [_applier updateScrollClipOrigin:offset];
+  }
   if (auto* renderer = platform_renderer_.get()) {
     renderer->UpdateScrollOffset(offset.x, offset.y);
   }
+}
+
+- (void)applyScrollProjection:(const lynx::tasm::ScrollProjection&)projection {
+  if constexpr (!lynx::kSupportsWebPositioning) return;
+  CALayer* layer = _host.layer;
+  if (layer == nil) return;
+  projection_offset_ = CGPointMake(projection.offset[0], projection.offset[1]);
+  // Keep the layout frame and CSS transform independent of scrolling. A
+  // parent DrawView can republish the unscrolled origin at any time.
+  CGPoint origin = layout_frame_.origin;
+  layer.position =
+      CGPointMake(origin.x + projection_offset_.x + layer.anchorPoint.x * layer.bounds.size.width,
+                  origin.y + projection_offset_.y + layer.anchorPoint.y * layer.bounds.size.height);
+  [_applier updateScrollClip:projection];
 }
 
 - (void)publishStickyOffset:(CGPoint)offset {
@@ -277,6 +308,10 @@ NSComparisonResult CompareNativeOrder(UIView* a, UIView* b) {
 
   CALayer* layer = _host.layer;
   layout_frame_.origin = offset;
+  if constexpr (lynx::kSupportsWebPositioning) {
+    offset.x += projection_offset_.x;
+    offset.y += projection_offset_.y;
+  }
   CGRect layoutFrame;
   if (CATransform3DIsIdentity(layer.transform)) {
     layoutFrame = _host.frame;
@@ -299,6 +334,7 @@ NSComparisonResult CompareNativeOrder(UIView* a, UIView* b) {
     layer.position = offset;
   }
 
+  layoutFrame.origin = layout_frame_.origin;
   [self updateRendererLayoutFrame:layoutFrame];
   [self syncHostDecorationLayers];
 }
@@ -403,6 +439,10 @@ static void ApplySubtreeProperties(LynxRenderer* renderer,
   transform.m43 = m[14];  // m23 (translate Z)
   transform.m44 = m[15];  // m33
 
+  CGRect frame = layout_frame_;
+  if constexpr (lynx::kSupportsWebPositioning) {
+    frame = CGRectOffset(frame, projection_offset_.x, projection_offset_.y);
+  }
   CALayer* layer = _host.layer;
   if (CATransform3DIsIdentity(transform)) {
     // Restore ordinary UIKit geometry when a transform is removed. Keeping
@@ -410,10 +450,10 @@ static void ApplySubtreeProperties(LynxRenderer* renderer,
     // page by half of its size.
     layer.transform = transform;
     layer.anchorPoint = CGPointMake(0.5f, 0.5f);
-    [_host setFrame:layout_frame_];
+    [_host setFrame:frame];
   } else {
     // FLR matrices already contain transform-origin.
-    UseTopLeftAnchorAtLayoutOrigin(_host, layout_frame_.origin);
+    UseTopLeftAnchorAtLayoutOrigin(_host, frame.origin);
     layer.transform = transform;
   }
 

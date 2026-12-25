@@ -283,8 +283,10 @@ class EventDispatcher {
   void DispatchTouchEventToGestureArena(const std::string& event_name,
                                         const ArkUI_UIInputEvent* event);
 
-  void TraverseAndUpdateHitTestBehavior(UIBase* node,
-                                        bool has_disabled_ancestor);
+  UIBase* ProjectedScrollTarget(UIBase* root) const;
+  bool TraverseAndUpdateHitTestBehavior(UIBase* node,
+                                        bool has_disabled_ancestor,
+                                        UIBase* scroll_target);
 
   void InspectHitTarget(EventTarget* active_target);
 

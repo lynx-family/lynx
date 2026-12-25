@@ -23,6 +23,7 @@ class FlexLayoutAlgorithm : public LayoutAlgorithm {
   // TODO(zzz):unified handle process
   void SizeDeterminationByAlgorithm() override;
   void AlignInFlowItems() override;
+  void AlignStaticPositionItem(const StaticPositionItem& entry) override;
 
   BoxPositions GetAbsoluteOrFixedItemInitialPosition(
       LayoutObject* absolute_or_fixed_item) override;

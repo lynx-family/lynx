@@ -215,7 +215,6 @@ run('keeps CSS differences routing complete and consistent', () => {
       'Length Values',
     ],
     'box-model.md': ['Box Model'],
-    'positioning-and-stacking.md': ['Positioning', 'Floats Are Not Supported', '`z-index`'],
     'text-selectors-and-fonts.md': [
       'Text Handling',
       'Pseudo-elements',
@@ -286,16 +285,19 @@ run('keeps CSS differences routing complete and consistent', () => {
   assert.match(supportedProperties, /`transform: matrix, matrix3d`/);
   assert.doesNotMatch(supportedProperties, /scale3d|rotate3d/);
   assert.match(indexContent, /Flex text, numbers, or children shrink, wrap/);
-  assert.match(indexContent, /including `0`, creates a stacking context without requiring `position`/);
-  assert.match(indexContent, /`left` or `right`, and `top` or `bottom`/);
+  assert.match(indexContent, /Use `float` or `clear`/);
+  assert.doesNotMatch(indexContent, /Use `position: static`|Set `z-index` or debug stacking/);
 
-  const positioningContent = fs.readFileSync(
-    path.join(skillRoot, 'lynx-vs-web', 'css-differences', 'positioning-and-stacking.md'),
+  const unsupported = fs.readFileSync(
+    path.join(skillRoot, 'lynx-vs-web', 'unsupported-features.md'),
     'utf8'
   );
-  assert.doesNotMatch(positioningContent, /Requires `position`/);
-  assert.match(positioningContent, /when the start inset is `auto` and the end inset is definite/);
-
+  assert.doesNotMatch(unsupported, /position: static|display: contents/);
+  const quickReference = fs.readFileSync(path.join(skillRoot, 'quick-reference.md'), 'utf8');
+  for (const reference of [supportedProperties, quickReference]) {
+    assert.match(reference, /position: static \| relative \| absolute \| fixed \| sticky/);
+    assert.doesNotMatch(reference, /❌ `position: static`|Add `z-index: 0` to the parent/);
+  }
   const skillContent = fs.readFileSync(path.join(skillRoot, 'SKILL.md'), 'utf8');
   assert.match(skillContent, /## Repair Scope and Output/);
   assert.match(skillContent, /Diagnose before expanding retrieval/);

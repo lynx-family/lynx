@@ -40,8 +40,8 @@ class BaseElementContainer {
   void set_parent(BaseElementContainer* parent) { parent_ = parent; }
   BaseElementContainer* parent() const { return parent_; }
 
-  Element* element() const;
-  ElementManager* element_manager() const;
+  Element* element() const { return element_; }
+  ElementManager* element_manager() const { return manager_; }
   PaintingContext* painting_context() const;
   int id() const;
 

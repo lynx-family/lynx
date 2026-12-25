@@ -8,6 +8,7 @@
 | `display: inline`       | ❌ Not supported  | Use the `<text>` element instead                          |
 | `display: inline-block` | ❌ Not supported  | Use Flex or Linear layout                                 |
 | `display: table*`       | ❌ Not supported  | Use Grid or Flex instead; see the migration example below |
+| `display: contents`     | ✅ Supported      | Children participate directly in the parent layout       |
 | `display: flex`         | ✅ Supported      | Standard Flexbox                                          |
 | `display: grid`         | ✅ Supported      | A subset of CSS Grid                                      |
 | `display: linear`       | ✅ Lynx-specific  | Similar to a Flex column, with better performance         |

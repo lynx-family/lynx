@@ -86,6 +86,7 @@ class BASE_EXPORT NodeManager {
                                    ArkUI_NodeHandle after);
   LYNX_EXPORT bool RemoveNode(ArkUI_NodeHandle parent, ArkUI_NodeHandle child);
   LYNX_EXPORT void RequestLayout(ArkUI_NodeHandle node);
+  void RequestMeasure(ArkUI_NodeHandle node);
   LYNX_EXPORT void Invalidate(ArkUI_NodeHandle node);
   LYNX_EXPORT ArkUI_NodeHandle GetParent(ArkUI_NodeHandle node);
   ArkUI_NodeHandle GetFirstChild(ArkUI_NodeHandle node);
