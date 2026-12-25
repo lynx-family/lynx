@@ -4,6 +4,7 @@
 #include "core/renderer/css/css_style_utils.h"
 
 #include "core/renderer/css/computed_css_style.h"
+#include "core/renderer/css/css_decoder.h"
 #include "core/renderer/css/unit_handler.h"
 #include "core/renderer/lynx_env_config.h"
 #include "core/renderer/starlight/style/css_type.h"
@@ -48,6 +49,28 @@ TEST(CssStyleUtils, SetZIndex) {
 
   EXPECT_TRUE(computed_css_style.ResetValue(tasm::kPropertyIDZIndex));
   EXPECT_FALSE(computed_css_style.HasZIndex());
+}
+
+TEST(CssStyleUtils, ComputeGridTrackSizingRepeat) {
+  for (auto id : {tasm::kPropertyIDGridTemplateColumns,
+                  tasm::kPropertyIDGridTemplateRows}) {
+    SCOPED_TRACE(id);
+    ComputedCSSStyle style(1.f, 1.f);
+    const char* repeat = "100px repeat(2,101px minmax(max-content,1fr)) 102px";
+    const char* expanded =
+        "100px 101px minmax(max-content,1fr) 101px minmax(max-content,1fr) "
+        "102px";
+    tasm::StyleMap values;
+    ASSERT_TRUE(
+        tasm::UnitHandler::Process(id, lepus::Value(repeat), values, {}));
+    EXPECT_EQ(tasm::CSSDecoder::CSSValueToString(id, values.at(id)), expanded);
+    EXPECT_TRUE(style.SetValue(id, values.at(id)));
+
+    ASSERT_TRUE(
+        tasm::UnitHandler::Process(id, lepus::Value(expanded), values, {}));
+    // The expanded form gives the same tracks, so SetValue reports no change.
+    EXPECT_FALSE(style.SetValue(id, values.at(id)));
+  }
 }
 
 TEST(CssStyleUtils, ComputeFilter) {

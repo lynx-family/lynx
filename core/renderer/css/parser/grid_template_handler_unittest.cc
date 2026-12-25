@@ -426,6 +426,59 @@ TEST(CSSProperty, GridTemplateHandler_MinMax) {
   EXPECT_EQ(length_array->get(26).Number(), 2);
   EXPECT_EQ(length_array->get(27).Number(), (int)tasm::CSSValuePattern::FR);
 }
+
+TEST(CSSProperty, GridTemplateHandler_RepeatWithLengthAndMinMax) {
+  const auto id = kPropertyIDGridTemplateColumns;
+  StyleMap output;
+  auto input = lepus::Value("100px repeat(2, 101px minmax( 104px, 1fr)) 102px");
+  ASSERT_TRUE(UnitHandler::Process(id, input, output, {}));
+  StyleMap expected;
+  auto expanded = lepus::Value(
+      "100px 101px minmax(104px, 1fr) 101px minmax(104px, 1fr) 102px");
+  ASSERT_TRUE(UnitHandler::Process(id, expanded, expected, {}));
+  EXPECT_EQ(*output.at(id).GetArray(), *expected.at(id).GetArray());
+}
+
+TEST(CSSProperty, GridTemplateHandler_SkipAutoRepeat) {
+  const auto id = kPropertyIDGridTemplateColumns;
+  StyleMap expected;
+  ASSERT_TRUE(
+      UnitHandler::Process(id, lepus::Value("80px 40px"), expected, {}));
+  for (const char* input : {"80px repeat(auto-fill, 100px) 40px",
+                            "80px repeat(auto-fit, 100px) 40px",
+                            "80px repeat( AUTO-FILL , 100px) 40px"}) {
+    SCOPED_TRACE(input);
+    StyleMap output;
+    ASSERT_TRUE(UnitHandler::Process(id, lepus::Value(input), output, {}));
+    EXPECT_EQ(*output.at(id).GetArray(), *expected.at(id).GetArray());
+  }
+  StyleMap output;
+  EXPECT_FALSE(UnitHandler::Process(
+      id, lepus::Value("80px repeat(foo, 100px) 40px"), output, {}));
+  EXPECT_FALSE(output.contains(id));
+}
+
+TEST(CSSProperty, GridTemplateHandler_RepeatCountPrefix) {
+  const auto id = kPropertyIDGridTemplateColumns;
+  StyleMap expected;
+  ASSERT_TRUE(
+      UnitHandler::Process(id, lepus::Value("100px 100px"), expected, {}));
+  for (const char* count :
+       {"2 /* columns */", " +2 /* n */ ", "2abc", "2/**/3"}) {
+    SCOPED_TRACE(count);
+    StyleMap output;
+    auto input = lepus::Value(std::string("repeat(") + count + ", 100px)");
+    ASSERT_TRUE(UnitHandler::Process(id, input, output, {}));
+    EXPECT_EQ(*output.at(id).GetArray(), *expected.at(id).GetArray());
+  }
+  for (const char* count : {"2 /* cols, rows */", "0", "-2", "2147483648",
+                            "999999999999999999999999"}) {
+    SCOPED_TRACE(count);
+    StyleMap output;
+    auto input = lepus::Value(std::string("repeat(") + count + ", 100px)");
+    EXPECT_FALSE(UnitHandler::Process(id, input, output, {}));
+  }
+}
 }  // namespace test
 }  // namespace tasm
 }  // namespace lynx
