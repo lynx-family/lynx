@@ -72,6 +72,7 @@
 
 #include <service_api/services/security/security_service.h>
 
+#include <atomic>
 #include <cmath>
 #include <functional>
 #include <memory>
@@ -101,6 +102,7 @@
 #include "core/shell/ios/lynx_layout_proxy_darwin.h"
 #include "core/shell/ios/native_facade_darwin.h"
 #include "core/shell/ios/tasm_platform_invoker_darwin.h"
+#include "core/shell/ios/view_lifecycle_observer_darwin.h"
 #include "core/shell/lynx_entity_id_generator.h"
 #include "core/shell/lynx_shell_builder.h"
 #include "core/shell/runtime/common/module_delegate_impl.h"
@@ -125,7 +127,16 @@
 #undef LYNX_RESTORE_LYNX_ELEMENT_TEMPLATE_RENDER
 #endif
 
+@protocol LynxViewDebugRouterSessionProvider <NSObject>
+- (NSInteger)getSessionId;
+@end
+
 namespace {
+std::atomic<void*> gViewObserver{nullptr};
+
+Class<LynxViewLifecycleObserver> ViewObserver() {
+  return (__bridge Class<LynxViewLifecycleObserver>)gViewObserver.load();
+}
 
 lynx::runtime::HeapSnapshotCallback CreateHeapSnapshotCallback(
     void (^callback)(NSString* _Nullable)) {
@@ -195,6 +206,10 @@ LynxVerificationResult* VerifyTemplateBytes(
 }
 
 }  // namespace
+
+void lynx::shell::SetViewLifecycleObserver(Class<LynxViewLifecycleObserver> _Nullable observer) {
+  gViewObserver.store((__bridge void*)observer);
+}
 
 @implementation LynxTemplateRender
 
@@ -299,6 +314,11 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
     /// Timing
     _initEndTiming = [[NSDate date] timeIntervalSince1970] * 1000 * 1000;
     [self setUpTiming];
+    auto observer = ViewObserver();
+    if (observer && [containerView isKindOfClass:LynxView.class]) {
+      [observer registerView:(LynxView*)containerView identifier:self.logContext.viewId];
+      [self syncViewDebugRouterSessionId];
+    }
   }
 
   // Destruction of Runtime inside wrapper will be handled by LynxShell. Since after
@@ -554,8 +574,36 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
   }
 }
 
+- (void)syncViewDebugRouterSessionId {
+  auto observer = ViewObserver();
+  if (!observer || !_devTool || !_logContext) {
+    return;
+  }
+  id owner = _devTool.baseInspectorOwner;
+  if ([owner respondsToSelector:@selector(getSessionId)]) {
+    NSInteger sessionId = [(id<LynxViewDebugRouterSessionProvider>)owner getSessionId];
+    if (sessionId > 0 && sessionId <= INT32_MAX) {
+      [observer updateDebugRouterSessionId:static_cast<int32_t>(sessionId)
+                                identifier:_logContext.viewId];
+    }
+  }
+}
+
+- (void)attachDebugBridgeAndSyncObserver:(NSString*)url {
+  [_devTool attachDebugBridge:url];
+  [self syncViewDebugRouterSessionId];
+}
+
+- (void)unregisterViewLifecycleObserver {
+  auto observer = ViewObserver();
+  if (observer && _logContext) {
+    [observer unregisterView:_logContext.viewId];
+  }
+}
+
 // TODO(huangweiwu): maybe we need remove this method..
 - (void)clearForDestroy {
+  [self unregisterViewLifecycleObserver];
   @synchronized(self) {
     _isDestroyed = YES;
   }
@@ -570,6 +618,7 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
 }
 
 - (void)dealloc {
+  [self unregisterViewLifecycleObserver];
   [self destroyStaticPageHost];
   if (_lynxEngine == nil) {
     [_lynxUIRenderer reset];
@@ -694,7 +743,7 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
   [self dispatchViewDidStartLoading];
   // TODO(zhoumingsong.smile) move attachToDebugBridge to dispatchViewDidStartLoading
   // Due to lynxDevTool UI session limitations, we cannot do this yet
-  [self->_devTool attachDebugBridge:url];
+  [self attachDebugBridgeAndSyncObserver:url];
   [self internalLoadTemplate:tem withUrl:url initData:data];
 }
 
@@ -706,7 +755,7 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
 
   [self updateUrl:url];
   [self dispatchViewDidStartLoading];
-  [self->_devTool attachDebugBridge:url];
+  [self attachDebugBridgeAndSyncObserver:url];
   [self internalLoadLynxML:source withURL:url initData:data];
 }
 
@@ -735,7 +784,7 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
         [strongSelf.devTool onLoadFromBundle:bundle withURL:url initData:data];
         // TODO(zhoumingsong.smile) move attachToDebugBridge to dispatchViewDidStartLoading
         // Due to lynxDevTool UI session limitations, we cannot do this yet
-        [strongSelf->_devTool attachDebugBridge:url];
+        [strongSelf attachDebugBridgeAndSyncObserver:url];
         [strongSelf internalLoadTemplateBundle:bundle withURL:url initData:data];
       } else {
         [strongSelf onFetchTemplateError:error];
@@ -758,7 +807,7 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
                  [strongSelf.devTool onLoadFromBundle:bundle withURL:url initData:data];
                  // TODO(zhoumingsong.smile) move attachToDebugBridge to dispatchViewDidStartLoading
                  // Due to lynxDevTool UI session limitations, we cannot do this yet
-                 [strongSelf->_devTool attachDebugBridge:url];
+                 [strongSelf attachDebugBridgeAndSyncObserver:url];
                  [strongSelf internalLoadTemplateBundle:bundle withURL:url initData:data];
                } else if (templateRes.resourceHandle) {
                  [strongSelf internalLoadTemplateWithUrl:url
@@ -769,7 +818,7 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
                  [strongSelf.devTool onTemplateLoadSuccess:templateRes.data];
                  // TODO(zhoumingsong.smile) move attachToDebugBridge to dispatchViewDidStartLoading
                  // Due to lynxDevTool UI session limitations, we cannot do this yet
-                 [strongSelf->_devTool attachDebugBridge:url];
+                 [strongSelf attachDebugBridgeAndSyncObserver:url];
                  [strongSelf internalLoadTemplate:templateRes.data withUrl:url initData:data];
                }
              } else {
@@ -826,7 +875,7 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
 
   // TODO(zhoumingsong.smile) move attachToDebugBridge to dispatchViewDidStartLoading
   // Due to lynxDevTool UI session limitations, we cannot do this yet
-  [self->_devTool attachDebugBridge:url];
+  [self attachDebugBridgeAndSyncObserver:url];
   if ([bundle errorMsg]) {
     NSString* errorMsg =
         [NSString stringWithFormat:@"LynxTemplateRender loadTemplateBundle with an invalid "
@@ -893,7 +942,7 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
   TRACE_EVENT(LYNX_TRACE_CATEGORY, TEMPLATE_RENDER_INTERNAL_LOAD_TEMPLATE, "url", [url UTF8String]);
   // TODO(zhoumingsong.smile) move attachToDebugBridge to dispatchViewDidStartLoading
   // Due to lynxDevTool UI session limitations, we cannot do this yet
-  [self->_devTool attachDebugBridge:url];
+  [self attachDebugBridgeAndSyncObserver:url];
   auto pipeline_options = std::make_shared<lynx::tasm::PipelineOptions>();
   pipeline_options->pipeline_origin = lynx::tasm::timing::kLoadBundle;
   pipeline_options->need_timestamps = YES;
@@ -1042,6 +1091,9 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
 
 - (void)updateUrl:(NSString*)url {
   _url = url;
+  if (auto observer = ViewObserver()) {
+    [observer updateURL:url identifier:self.logContext.viewId];
+  }
   // Refresh the process-wide tag before callbacks, even when this view's URL is unchanged.
   if (url) {
     [LynxService(LynxServiceMonitorProtocol) reportErrorGlobalContextTag:LynxContextTagLastLynxURL
@@ -1292,7 +1344,7 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
 
         std::string urlStr = lynx::base::SafeStringConvert([url UTF8String]);
         strongSelf->shell_->SetSSRTimingData(urlStr, tem.length);
-        [strongSelf->_devTool attachDebugBridge:url];
+        [strongSelf attachDebugBridgeAndSyncObserver:url];
         strongSelf->shell_->LoadSSRData(urlStr, std::move(data), ptr);
       }
       withErrorCallback:^(NSString* msg, NSString* stack) {
@@ -2527,6 +2579,9 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
                       @"summary_message" : error.summaryMessage ?: @"",
                     };
                   }];
+    if (auto observer = ViewObserver()) {
+      [observer notifyView:self.logContext.viewId event:@"error" error:error];
+    }
     [self dispatchError:error];
   }
 }
@@ -2599,6 +2654,15 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
   if (_devTool) {
     [_devTool attachLynxView:lynxView];
   }
+
+  auto observer = ViewObserver();
+  if (observer && [lynxView isKindOfClass:LynxView.class]) {
+    [observer registerView:lynxView identifier:self.logContext.viewId];
+    if (_url) {
+      [observer updateURL:_url identifier:self.logContext.viewId];
+    }
+    [self syncViewDebugRouterSessionId];
+  }
 }
 
 - (BOOL)processRender:(LynxView* _Nonnull)lynxView {
@@ -2647,10 +2711,18 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
 #pragma mark - TemplateRenderCallbackProtocol
 
 - (void)onDataUpdated {
+  if (auto observer = ViewObserver()) {
+    [observer notifyView:self.logContext.viewId event:@"dataUpdated" error:nil];
+  }
   [_delegate templateRenderOnDataUpdated:self];
 }
 
 - (void)onPageChanged:(BOOL)isFirstScreen {
+  if (auto observer = ViewObserver()) {
+    [observer notifyView:self.logContext.viewId
+                   event:isFirstScreen ? @"firstScreen" : @"pageUpdate"
+                   error:nil];
+  }
   if (!isFirstScreen) {
     [_devTool onPageUpdate];
   }
@@ -2667,6 +2739,9 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
 }
 
 - (void)onTemplateLoaded:(NSString*)url {
+  if (auto observer = ViewObserver()) {
+    [observer notifyView:self.logContext.viewId event:@"loadSuccess" error:nil];
+  }
   _templateLoaded = YES;
   [_delegate templateRender:self onTemplateLoaded:url];
   [_devTool onLoadFinished];

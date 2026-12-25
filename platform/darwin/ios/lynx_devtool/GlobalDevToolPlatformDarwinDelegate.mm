@@ -3,6 +3,7 @@
 // LICENSE file in the root directory of this source tree.
 #import <LynxDevtool/GlobalDevToolPlatformDarwinDelegate.h>
 
+#import <Lynx/LynxEnv.h>
 #import <Lynx/LynxPageReloadHelper+Internal.h>
 #import <mach/mach.h>
 #import <sys/utsname.h>
@@ -21,6 +22,23 @@
 #include "devtool/lynx_devtool/agent/global_devtool_platform_facade.h"
 
 #pragma mark - GlobalDevToolPlatformDarwin
+typedef void (^HSRCompletion)(NSString* _Nullable json, NSString* _Nullable error);
+
+@protocol LynxDevToolHostScript <NSObject>
++ (void)loadScript:(NSString*)source
+           fromURL:(BOOL)fromURL
+            thread:(NSInteger)thread
+        completion:(HSRCompletion)completion;
++ (void)evaluate:(NSString*)expression
+          thread:(NSInteger)thread
+           debug:(BOOL)debug
+      completion:(HSRCompletion)completion;
+@end
+
+@interface LynxEnv (HostScriptRuntime)
++ (Class<LynxDevToolHostScript>)lynx_hostScriptRuntime;
+@end
+
 namespace lynx {
 namespace devtool {
 namespace {
@@ -67,10 +85,75 @@ struct LynxSettingCallbackState {
   GlobalDevToolPlatformFacade::LynxSettingCallback callback;
 };
 
+struct HSRCallbackState {
+  explicit HSRCallbackState(GlobalDevToolPlatformFacade::HSRScriptCallback&& callback)
+      : callback(std::move(callback)) {}
+
+  std::mutex mutex;
+  GlobalDevToolPlatformFacade::HSRScriptCallback callback;
+};
+
 }  // namespace
 
 class GlobalDevToolPlatformDarwin : public GlobalDevToolPlatformFacade {
  public:
+  void HandleHSRScript(HSRScriptRequest request, HSRScriptCallback callback) override {
+    if (!callback) return;
+    Class<LynxDevToolHostScript> runtime =
+        [LynxEnv respondsToSelector:@selector(lynx_hostScriptRuntime)]
+            ? [LynxEnv lynx_hostScriptRuntime]
+            : Nil;
+    if (!runtime) {
+      GlobalDevToolPlatformFacade::HandleHSRScript(std::move(request), std::move(callback));
+      return;
+    }
+    NSString* source = [[NSString alloc] initWithBytes:request.source.data()
+                                                length:request.source.size()
+                                              encoding:NSUTF8StringEncoding];
+    if (!source) {
+      std::move(callback)(Json::Value(), "HSR_INVALID_SOURCE");
+      return;
+    }
+    // LynxHostScriptThread follows the transport order (BTS, MTS, UI).
+    NSInteger thread = static_cast<NSInteger>(request.thread);
+    const bool evaluate = request.operation == HSRScriptRequest::Operation::kEvaluate;
+    auto callbackState = std::make_shared<HSRCallbackState>(std::move(callback));
+    HSRCompletion finish = ^(NSString* _Nullable json, NSString* _Nullable error) {
+      HSRScriptCallback callbackToRun;
+      {
+        std::lock_guard<std::mutex> lock(callbackState->mutex);
+        if (!callbackState->callback) {
+          return;
+        }
+        callbackToRun = std::move(callbackState->callback);
+      }
+      NSString* resolvedError = error;
+      if (resolvedError && resolvedError.length == 0) {
+        resolvedError = @"HSR_EXECUTION_FAILED";
+      }
+      Json::Value result(Json::objectValue);
+      if (!resolvedError && evaluate) {
+        result["valueType"] = json ? "json" : "undefined";
+        if (json) {
+          const char* jsonCStr = json.UTF8String;
+          if (!jsonCStr || !Json::Reader().parse(jsonCStr, result["value"], false)) {
+            resolvedError = @"Cannot decode Host Script result JSON";
+          }
+        }
+      }
+      const char* errorCStr = resolvedError ? resolvedError.UTF8String : nullptr;
+      std::move(callbackToRun)(std::move(result), errorCStr ? errorCStr : "");
+    };
+    if (evaluate) {
+      [runtime evaluate:source thread:thread debug:request.debug completion:finish];
+    } else {
+      [runtime loadScript:source
+                  fromURL:request.source_type == HSRScriptRequest::SourceType::kUrl
+                   thread:thread
+               completion:finish];
+    }
+  }
+
   void StartMemoryTracing() override { [GlobalDevToolPlatformDarwinDelegate startMemoryTracing]; }
 
   void StopMemoryTracing() override { [GlobalDevToolPlatformDarwinDelegate stopMemoryTracing]; }

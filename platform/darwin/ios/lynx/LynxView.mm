@@ -66,6 +66,12 @@
 
 @end
 
+@interface LynxTemplateRender (ViewLifecycle)
+
+- (void)unregisterViewLifecycleObserver;
+
+@end
+
 @implementation LynxView
 
 @synthesize rendererContext = _rendererContext;
@@ -161,6 +167,7 @@
   if (_templateRender) {
     TRACE_EVENT(LYNX_TRACE_CATEGORY, LYNX_VIEW_LIFECYCLE_REPORT_COMPONENT_INFO);
   }
+  [_templateRender unregisterViewLifecycleObserver];
   // need set nil here, else call _templateRender after clearForDestroy
   // will cause crash in LynxShell
   _templateRender = nil;

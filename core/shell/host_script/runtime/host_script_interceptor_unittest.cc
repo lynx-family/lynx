@@ -10,6 +10,8 @@
 #include <utility>
 #include <vector>
 
+#include "base/include/fml/memory/js_memory_track_scope.h"
+#include "base/include/fml/message_loop.h"
 #include "base/include/fml/task_runner.h"
 #include "base/include/value/array.h"
 #include "base/include/value/byte_array.h"
@@ -2718,6 +2720,97 @@ TEST_F(HostScriptInterceptorTest,
       "{\"count\":2,\"deepOutcome\":\"patched\",\"deepMarker\":\"[MaxDepth]\","
       "\"deepDepth\":55,\"protoPrim\":\"raw-proto\",\"protoObjNested\":42,"
       "\"protoObjIsPlain\":true,\"callNames\":[\"\",\"\"]}");
+}
+
+TEST_F(HostScriptInterceptorEnvTest,
+       DispatchAndSynchronousEventsUseCommonMemorySlot) {
+  fml::MessageLoop::EnsureInitializedForCurrentThread();
+  auto loop_runner = fml::MessageLoop::GetCurrent().GetTaskRunner();
+  ASSERT_NE(loop_runner, nullptr);
+
+  HostScriptBridge::Config cfg;
+  cfg.domain = HostScriptBridge::Domain::kBTS;
+  cfg.enable_interceptor = true;
+  cfg.runner = loop_runner;
+  auto bridge = HostScriptBridge::Create(fw_env_, std::move(cfg));
+  ASSERT_NE(bridge, nullptr);
+  ASSERT_TRUE(bridge->Activate());
+
+  std::vector<std::pair<std::string, int32_t>> observed;
+  {
+    Napi::ContextScope ctx(fw_env_);
+    Napi::HandleScope scope(fw_env_);
+    struct RecordData {
+      fml::RefPtr<fml::TaskRunner> runner;
+      std::vector<std::pair<std::string, int32_t>>* observed;
+    };
+    auto* data = new RecordData{loop_runner, &observed};
+    auto record = Napi::Function::New(
+        fw_env_,
+        [](const Napi::CallbackInfo& info) -> Napi::Value {
+          auto* d = static_cast<RecordData*>(info.Data());
+          d->observed->emplace_back(info[0].ToString().Utf8Value(),
+                                    d->runner->GetCurrentAllocSlot());
+          return info.Env().Undefined();
+        },
+        "recordSlot", data);
+    record.AddFinalizer(data, [](napi_env, void* ptr, void*) {
+      delete static_cast<RecordData*>(ptr);
+    });
+    fw_env_.Global().Set("__bridge", bridge->CreateObject());
+    fw_env_.Global().Set("__recordSlot", record);
+    fw_env_.RunScript(R"(
+      let nextAsyncId = 1;
+      __bridge.setCallbacks(
+        (kind) => {
+          __recordSlot('dispatch:' + kind);
+          return { status: 2, asyncId: nextAsyncId++, handlerId: 1 };
+        },
+        (type) => {
+          __recordSlot('event:' + type);
+        },
+        null
+      );
+      __bridge.dispatch('interceptor.setActive', { kind: 5, active: true });
+    )");
+    ASSERT_FALSE(fw_env_.IsExceptionPending());
+  }
+
+  constexpr int32_t kPageSlot = 7;
+  ASSERT_TRUE(fml::IsValidInstanceSlot(kPageSlot));
+  {
+    fml::JSMemoryTrackSlot page_slot(loop_runner.get(), kPageSlot);
+    lepus::Value event(lepus::Dictionary::Create());
+    event.SetProperty("viewId", lepus::Value("1"));
+
+    auto armed = bridge->Dispatch(InterceptKind::kCallback, event);
+    EXPECT_EQ(loop_runner->GetCurrentAllocSlot(), kPageSlot);
+    ASSERT_TRUE(armed.pending);
+    armed.pending([](InterceptResult) {});
+    EXPECT_EQ(loop_runner->GetCurrentAllocSlot(), kPageSlot);
+
+    {
+      auto unarmed = bridge->Dispatch(InterceptKind::kCallback, event);
+      EXPECT_EQ(loop_runner->GetCurrentAllocSlot(), kPageSlot);
+      ASSERT_TRUE(unarmed.pending);
+    }
+    EXPECT_EQ(loop_runner->GetCurrentAllocSlot(), kPageSlot);
+  }
+
+  ASSERT_EQ(observed.size(), 4u);
+  EXPECT_EQ(observed[0],
+            (std::pair<std::string, int32_t>{
+                "dispatch:5", fml::JSMemoryTrackSlotType::Common}));
+  EXPECT_EQ(observed[1], (std::pair<std::string, int32_t>{
+                             "event:interceptor.armPending",
+                             fml::JSMemoryTrackSlotType::Common}));
+  EXPECT_EQ(observed[2],
+            (std::pair<std::string, int32_t>{
+                "dispatch:5", fml::JSMemoryTrackSlotType::Common}));
+  EXPECT_EQ(observed[3], (std::pair<std::string, int32_t>{
+                             "event:interceptor.dropUnarmed",
+                             fml::JSMemoryTrackSlotType::Common}));
+  bridge->Uninstall();
 }
 
 }  // namespace
