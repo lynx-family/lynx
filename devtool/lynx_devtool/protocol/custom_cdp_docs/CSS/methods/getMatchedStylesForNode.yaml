@@ -1,0 +1,10 @@
+summary: Returns the styles and the matched CSS rules of a node.
+parameters:
+  - name: nodeId
+    type: integer
+    minimum: 0
+    maximum: 2147483647
+    description: Id of the node to get matched styles for.
+notes:
+  - Lynx deviation from upstream. A Lynx node identifier is a nonnegative 32-bit
+    integer, so any other nodeId is rejected with InvalidParams.

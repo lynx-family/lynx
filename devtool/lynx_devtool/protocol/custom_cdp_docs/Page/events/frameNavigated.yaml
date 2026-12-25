@@ -1,0 +1,14 @@
+summary: Reports a navigation in the single Lynx frame.
+parameters:
+  - name: frame
+    type: object
+    description: Frame object.
+    properties:
+      - name: id
+        ref: Page.FrameId
+        description: Frame unique identifier.
+      - name: url
+        type: string
+        description: Frame document's URL without fragment.
+notes:
+  - Lynx sends only the frame ID and URL and has no separate frame loader.

@@ -3,9 +3,24 @@ parameters:
   - name: source
     type: object
     description: 'Exactly one source: {type: inline, script: string} or {type: url, url: string}. Empty inline scripts are allowed; resource URLs must be non-empty. File URLs also use type: url.'
+    properties:
+      - name: type
+        type: string
+        enum: [inline, url]
+        description: inline runs script; url loads the script from url.
+      - name: script
+        type: string
+        optional: true
+        description: Script text. Required for type inline; may be empty.
+      - name: url
+        type: string
+        optional: true
+        description: Resource URL passed to the platform resource fetcher. Required and non-empty for type url.
   - name: thread
     type: string
     optional: true
+    default: bts
+    enum: [bts, mts, ui]
     description: 'Host Script control context to replace: bts (default), mts, or ui. The other two control contexts are preserved.'
 returns: []
 notes:

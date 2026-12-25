@@ -1,0 +1,48 @@
+summary: Reports a style sheet created by the page or inspector.
+parameters:
+  - name: header
+    type: object
+    description: Metadata of the added stylesheet.
+    properties:
+      - name: styleSheetId
+        ref: DOM.StyleSheetId
+        description: The stylesheet identifier.
+      - name: sourceURL
+        type: string
+        description: Stylesheet resource URL. Empty if this is a constructed stylesheet created using new CSSStyleSheet() (but non-empty if this is a constructed stylesheet imported as a CSS module script).
+      - name: origin
+        ref: CSS.StyleSheetOrigin
+        description: Stylesheet origin.
+      - name: title
+        type: string
+        description: Stylesheet title.
+      - name: ownerNode
+        type: integer
+        description: The backend id for the owner node of the stylesheet.
+      - name: disabled
+        type: boolean
+        description: Denotes whether the stylesheet is disabled.
+      - name: isInline
+        type: boolean
+        description: Whether this stylesheet is created for STYLE tag by parser. This flag is not set for document.written STYLE tags.
+      - name: isMutable
+        type: boolean
+        optional: true
+        description: Whether this stylesheet is mutable. Inline stylesheets become mutable after they have been modified via CSSOM API. `<link>` element's stylesheets become mutable only if DevTools modifies them. Constructed stylesheets (new CSSStyleSheet()) are mutable immediately after creation.
+      - name: startLine
+        type: number
+        description: Line offset of the stylesheet within the resource (zero based).
+      - name: startColumn
+        type: number
+        description: Column offset of the stylesheet within the resource (zero based).
+      - name: endLine
+        type: number
+        description: Line offset of the end of the stylesheet within the resource (zero based).
+      - name: endColumn
+        type: number
+        description: Column offset of the end of the stylesheet within the resource (zero based).
+      - name: length
+        type: number
+        description: Size of the content (in characters).
+notes:
+  - The Lynx header has no frame ID. Inspector-created sheets omit isMutable.

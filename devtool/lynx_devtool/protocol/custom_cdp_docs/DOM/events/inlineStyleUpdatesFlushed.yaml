@@ -1,0 +1,31 @@
+summary: Reports inline style updates applied to elements when the element tree is flushed.
+parameters:
+  - name: timestamp
+    type: number
+    description: Time of the flush, in seconds since the epoch.
+  - name: nodeUpdates
+    type: array
+    description: Inline style updates grouped by node.
+    items:
+      type: object
+      properties:
+        - name: backendNodeId
+          type: integer
+          description: Backend node id of the element whose inline style changed.
+        - name: properties
+          type: array
+          description: Inline style properties changed on the node.
+          items:
+            type: object
+            properties:
+              - name: name
+                type: string
+                description: Name of the CSS property.
+              - name: value
+                type: string
+                optional: true
+                description: New value of the property. Absent when the inline value was removed.
+              - name: removed
+                type: boolean
+                optional: true
+                description: True when the inline value of the property was removed. Absent otherwise.

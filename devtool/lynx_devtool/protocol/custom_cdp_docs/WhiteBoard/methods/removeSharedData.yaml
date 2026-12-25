@@ -14,7 +14,7 @@ notes:
   - Returns a CDP error with code -32602 and message The key does not exist! when the key is not present.
   - Returns a CDP error with code -32000 and message Failed to remove shared data! when the WhiteBoard instance is unavailable.
   - On success, enabled delegates receive WhiteBoard.onSharedDataRemoved with params.key.
-  - If no WhiteBoard inspector delegate is attached, the current handler does not send an explicit CDP response.
+  - If no WhiteBoard inspector delegate is attached, the handler returns ServerError.
 examples:
   - title: Remove one shared-data entry
     request:

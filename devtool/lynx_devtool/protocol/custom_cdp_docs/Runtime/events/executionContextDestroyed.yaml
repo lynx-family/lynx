@@ -1,0 +1,12 @@
+summary: Reports that an execution context was destroyed.
+route: engine
+parameters:
+  - name: executionContextId
+    type: integer
+    description: Id of the destroyed context.
+  - name: executionContextUniqueId
+    type: string
+    optional: true
+    description: Unique Id of the destroyed context.
+notes:
+  - Lynx forwards the unique ID from executionContextCreated when supplied by the engine. Older engines only expose the numeric context ID.

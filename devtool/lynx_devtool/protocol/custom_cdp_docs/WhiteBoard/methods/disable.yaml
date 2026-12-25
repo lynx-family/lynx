@@ -8,7 +8,7 @@ notes:
   - Sets the WhiteBoard inspector delegate enabled flag to false.
   - Returns an empty result object.
   - After disable succeeds, WhiteBoard data methods that require an enabled delegate return no explicit CDP response.
-  - If no WhiteBoard inspector delegate is attached, the current handler does not send an explicit CDP response.
+  - If no WhiteBoard inspector delegate is attached, the handler returns ServerError.
 examples:
   - title: Disable WhiteBoard inspection
     request:

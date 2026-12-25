@@ -1,0 +1,23 @@
+summary: Reports the files written by a finished recording.
+parameters:
+  - name: stream
+    type: array
+    description: Stream handles of the recording files, each opened for reading with IO.read.
+    items: &id001
+      type: string
+  - name: filenames
+    type: array
+    description: Paths of the recording files.
+    items: *id001
+  - name: sessionIDs
+    type: array
+    description: Ids of the recorded sessions.
+    items:
+      type: integer
+  - name: recordFormat
+    type: string
+    description: 'Artifact format of the recording files: json, both or fixture.'
+    enum:
+      - json
+      - fixture
+      - both

@@ -25,6 +25,11 @@ examples:
       id: 2
       method: Replay.end
     response:
+      id: 2
+      result:
+        stream: '1'
+  - title: Replay completion event
+    response:
       method: Replay.end
       params:
         stream: '1'

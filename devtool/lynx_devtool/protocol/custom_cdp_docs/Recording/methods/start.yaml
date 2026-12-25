@@ -2,8 +2,9 @@ summary: Starts TestBench recording for Lynx page interactions.
 parameters:
   - name: format
     type: string
-    enum: [json, both, fixture]
     optional: true
+    default: json
+    enum: [json, both, fixture]
     description: Output artifact format. json writes the V1 recording, both writes V1 JSON and fixture ZIP, and fixture writes only fixture ZIP. Defaults to json.
 returns: []
 events: []
