@@ -96,6 +96,7 @@ export const BridgeEvent = {
 
 export const FrameworkMethod = {
   RuntimeEnabled: 'runtime.enabled',
+  NativeModuleCall: 'nativeModule.call',
   ThreadEval: 'thread.eval',
   TimerSet: 'timer.set',
   TimerClear: 'timer.clear',

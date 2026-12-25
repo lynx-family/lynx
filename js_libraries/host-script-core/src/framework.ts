@@ -1152,6 +1152,29 @@ export function bootstrapFramework(
       return undefined;
     }
 
+    if (method === FrameworkMethod.NativeModuleCall) {
+      const { name, paramsJson, cbId } = payload;
+      if (
+        typeof name !== 'string' ||
+        !name ||
+        typeof paramsJson !== 'string' ||
+        typeof cbId !== 'number'
+      ) {
+        return errReply(ErrorCode.InvalidArgument, 'Invalid host method call');
+      }
+      runOrStage(tool, () => {
+        bridge.dispatch(
+          BridgeOp.PlatformPrefix + 'nativeModule.' + name,
+          { paramsJson, toolId },
+          (error, result) => {
+            if (!active || !tool.alive) return;
+            invokeTool(toolId, ToolOp.AsyncResolve, { cbId, error, result });
+          }
+        );
+      });
+      return undefined;
+    }
+
     // --- Resources ---
     if (method === FrameworkMethod.ResourcesRead) {
       const path = typeof payload.path === 'string' ? payload.path : '';
