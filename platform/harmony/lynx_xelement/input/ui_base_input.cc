@@ -6,12 +6,14 @@
 
 #include <harmony/lynx_harmony/src/main/cpp/ui/ui_owner.h>
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <memory>
 #include <utility>
 
 #include "base/include/platform/harmony/harmony_vsync_manager.h"
+#include "base/include/string/string_utils.h"
 #include "base/trace/native/trace_event.h"
 #include "core/base/harmony/harmony_trace_event_def.h"
 #include "core/renderer/dom/element_manager.h"
@@ -138,6 +140,14 @@ void UIBaseInput::UpdateLayout(float left, float top, float width, float height,
 void UIBaseInput::OnPropUpdate(const std::string& name,
                                const lepus::Value& value) {
   UIView::OnPropUpdate(name, value);
+  // A rejected edit can leave its source pending without an ON_CHANGE.
+  if (name == "input-filter" || name == "maxlength") {
+    if (pending_input_source_ != InputSource::kSilent) {
+      pending_input_source_ = InputSource::kUser;
+      text_before_edit_.clear();
+      replacing_break_ = false;
+    }
+  }
   if (!keyboard_event_observer_registered_) {
     keyboard_event_observer_registered_ = true;
     context_->GetUIOwner()->AddKeyboardEventObserver(Sign());
@@ -174,6 +184,8 @@ void UIBaseInput::OnPropUpdate(const std::string& name,
       if (current_text == text) {
         return;
       }
+      // ON_CHANGE can arrive after the UI task that restores selection events.
+      pending_input_source_ = InputSource::kSilent;
       should_suppress_default_value_events_ = true;
       SetTextValue(text);
       ScheduleClearDefaultValueEventSuppression();
@@ -441,6 +453,9 @@ void UIBaseInput::OnMeasure(ArkUI_LayoutConstraint* layout_constraint) {
 void UIBaseInput::OnNodeEvent(ArkUI_NodeEvent* event) {
   UIView::OnNodeEvent(event);
   auto type = OH_ArkUI_NodeEvent_GetEventType(event);
+  if (type == NODE_TOUCH_EVENT || type == NODE_ON_BLUR) {
+    SetSelectedBreak(-1);
+  }
   if (type == NODE_EVENT_ON_APPEAR) {
   } else if (type == NODE_EVENT_ON_AREA_CHANGE) {
   } else if (type == NODE_ON_FOCUS) {
@@ -455,12 +470,29 @@ void UIBaseInput::OnNodeEvent(ArkUI_NodeEvent* event) {
     context_->UnsetFocusedTarget(weak_from_this());
   } else if (type == GetOnWillInsertEventType() ||
              type == GetOnWillDeleteEventType()) {
+    // A rejected paste or filtered setValue may never send ON_CHANGE.
+    // ArkUI reports a paste separately from keyboard insertions/deletions.
+    if (type == GetOnWillInsertEventType()) {
+      CaptureEdit(InputSource::kInsert);
+    } else {
+      SetSelectedBreak(-1);
+      // Replacing a selection sends WILL_INSERT followed by WILL_DELETE.
+      // Keep the original range if ArkUI filters out the entire insertion.
+      if (pending_input_source_ == InputSource::kInsert &&
+          !text_before_edit_.empty() && edit_start_ != edit_end_) {
+        pending_input_source_ = InputSource::kReplace;
+      } else {
+        CaptureEdit(InputSource::kUser);
+      }
+    }
+    should_suppress_default_value_events_ = false;
     ArkUI_NumberValue value[] = {
         {.i32 = readonly_ ? 0 : 1},
     };
     OH_ArkUI_NodeEvent_SetReturnNumberValue(event, value, 1);
   } else if (type == GetOnPasteEventType()) {
-    is_pasting_ = true;
+    CaptureEdit(InputSource::kPaste);
+    should_suppress_default_value_events_ = false;
   }
 }
 
@@ -610,10 +642,149 @@ int32_t UIBaseInput::MeasureTextHeight(float font_size, float max_width,
   return height;
 }
 
+void UIBaseInput::SetSelectedBreak(int32_t index) {
+  if (selected_break_ == index) {
+    return;
+  }
+  selected_break_ = index;
+  // The native buffer still contains the selected break. Reserve its slot
+  // until the replacement is applied, including at the length limit.
+  if (textarea_max_length_ > 0 &&
+      textarea_max_length_ < std::numeric_limits<int32_t>::max()) {
+    NodeManager::Instance().SetAttributeWithNumberValue(
+        input_node_, NODE_TEXT_AREA_MAX_LENGTH,
+        textarea_max_length_ + (index >= 0 ? 1 : 0));
+  }
+}
+
+// ArkUI handles paste separately from WILL_INSERT, and applies its regex
+// and length filters before ON_CHANGE. Save the replaced range so we can
+// distinguish a rejected paste from a deletion and keep the original suffix.
+void UIBaseInput::CaptureEdit(InputSource source) {
+  pending_input_source_ = source;
+  text_before_edit_.clear();
+  replacing_break_ = false;
+  if (source == InputSource::kUser && max_lines_ <= 0) {
+    return;
+  }
+  const auto* selection = NodeManager::Instance().GetAttribute(
+      input_node_, GetSelectionAttributeType());
+  if (!selection || selection->size < 2) {
+    return;
+  }
+  edit_start_ = std::max(0, selection->value[0].i32);
+  edit_end_ = std::max(0, selection->value[1].i32);
+  if (edit_start_ > edit_end_) {
+    std::swap(edit_start_, edit_end_);
+  }
+  replacing_break_ = selected_break_ >= 0 && edit_start_ == edit_end_ &&
+                     edit_start_ == static_cast<size_t>(selected_break_) + 1;
+  if (max_lines_ > 0 || edit_start_ != edit_end_ || replacing_break_) {
+    text_before_edit_ =
+        base::U8StringToU16(NodeManager::Instance().GetAttribute<std::string>(
+            input_node_, GetTextAttributeType()));
+  }
+}
+
+// CRLF uses one line, and a truncated prefix must not retain half the pair.
+// The same scan works for UTF-8 setValue and UTF-16 selection offsets.
+template <typename String>
+static size_t LineLimit(const String& text, size_t start, size_t end,
+                        int32_t& lines) {
+  for (size_t i = start; i < end; ++i) {
+    if (text[i] == '\r' || text[i] == '\n') {
+      if (--lines <= 0) {
+        return i;
+      }
+      if (text[i] == '\r' && i + 1 < end && text[i + 1] == '\n') {
+        ++i;
+      }
+    }
+  }
+  return end;
+}
+
+bool UIBaseInput::ApplyEditLimits(std::string& text, InputSource source) {
+  const bool replace_break = std::exchange(replacing_break_, false);
+  if (max_lines_ <= 0 && text_before_edit_.empty()) {
+    return true;
+  }
+  auto before = std::move(text_before_edit_);
+  auto after = base::U8StringToU16(text);
+  if (edit_end_ > before.size()) {
+    return true;
+  }
+  const size_t suffix = before.size() - edit_end_;
+  if (after.size() < edit_start_ + suffix ||
+      after.compare(0, edit_start_, before, 0, edit_start_) ||
+      after.compare(after.size() - suffix, suffix, before, edit_end_, suffix)) {
+    return true;
+  }
+  // A collapsed native selection inserts after the break. Only remove
+  // that break once ArkUI has accepted the new text at the expected caret.
+  const bool remove_break = replace_break && edit_start_ > 0 &&
+                            before[edit_start_ - 1] == u'\n' &&
+                            after.size() > before.size();
+  if (remove_break) {
+    after.erase(--edit_start_, 1);
+  }
+  size_t end = after.size() - suffix;
+  if (max_lines_ > 0) {
+    // Only the inserted part may be truncated. Reserve the prefix and suffix.
+    int32_t lines = max_lines_;
+    LineLimit(before, 0, edit_start_, lines);
+    LineLimit(before, edit_end_, before.size(), lines);
+    end = LineLimit(after, edit_start_, end, lines);
+  }
+  const bool rejected =
+      end == edit_start_ &&
+      (source == InputSource::kPaste || source == InputSource::kReplace ||
+       end < after.size() - suffix);
+  if (!rejected && !remove_break && end == after.size() - suffix) {
+    return true;
+  }
+  after.erase(end, after.size() - suffix - end);
+  const bool changed = !rejected && after != before;
+  text = base::U16StringToU8(changed ? after : before);
+  // The corrective write can itself deliver a deferred ON_CHANGE.
+  pending_input_source_ = rejected && edit_start_ != edit_end_
+                              ? InputSource::kRestoreSelection
+                              : InputSource::kSilent;
+  SetTextValue(text);
+  NodeManager::Instance().SetAttributeWithNumberValue(
+      input_node_, GetSelectionAttributeType(),
+      static_cast<int32_t>(rejected ? edit_start_ : end),
+      static_cast<int32_t>(rejected ? edit_end_ : end));
+  return changed;
+}
+
 void UIBaseInput::SendInputEvent() {
-  const auto value = NodeManager::Instance().GetAttribute<std::string>(
+  const auto source = std::exchange(pending_input_source_, InputSource::kUser);
+  if (source == InputSource::kRestoreSelection) {
+    // A fully rejected paste can leave the native buffer empty until the
+    // corrective ON_CHANGE. Only then can ArkUI select the old range again.
+    NodeManager::Instance().SetAttributeWithNumberValue(
+        input_node_, GetSelectionAttributeType(),
+        static_cast<int32_t>(edit_start_), static_cast<int32_t>(edit_end_));
+    return;
+  }
+  if (source == InputSource::kSilent) {
+    return;
+  }
+  auto value = NodeManager::Instance().GetAttribute<std::string>(
       input_node_, GetTextAttributeType());
 
+  const bool changed =
+      source == InputSource::kProgrammatic || ApplyEditLimits(value, source);
+  const int32_t selected_break = selected_break_;
+  SetSelectedBreak(-1);
+  if (!changed) {
+    if (selected_break >= 0 &&
+        pending_input_source_ != InputSource::kRestoreSelection) {
+      SendSelectionChangeEvent(selected_break + 1, selected_break + 1);
+    }
+    return;
+  }
   bool focused = NodeManager::Instance().GetAttribute<int>(
                      input_node_, NODE_FOCUS_STATUS) == 1;
 
@@ -628,10 +799,19 @@ void UIBaseInput::SendInputEvent() {
   param->SetValue("selectionStart", selectionStart);
   param->SetValue("selectionEnd", selectionEnd);
   param->SetValue("isComposing", false);
-  param->SetValue("inputType", std::string(is_pasting_ ? "paste" : "normal"));
+  const bool pasting = source == InputSource::kPaste;
+  param->SetValue("inputType", std::string(pasting ? "paste" : "normal"));
+  param->SetValue("source", std::string(source == InputSource::kProgrammatic
+                                            ? "programmatic"
+                                            : (pasting ? "paste" : "user")));
   CustomEvent event{Sign(), "input", "detail", lepus_value(param)};
   context_->SendEvent(event);
-  is_pasting_ = false;
+  // Replacing a selected newline with one character leaves the native
+  // caret in place, so ArkUI does not report the collapsed selection.
+  if (selected_break >= 0 && selectionStart == selectionEnd &&
+      selectionEnd == selected_break + 1) {
+    SendSelectionChangeEvent(selectionStart, selectionEnd);
+  }
 }
 
 void UIBaseInput::SendSelectionChangeEvent(const int32_t start,
@@ -728,14 +908,29 @@ void UIBaseInput::SetValue(
     if (params->Contains("value")) {
       const auto& value = params->GetValue("value");
       if (value.IsString()) {
-        // ArkUI reports the final, filtered value through ON_CHANGE.
-        // A cursor-only write must not replace the native text.
+        // ArkUI delivers ON_CHANGE after layout for the final, filtered value.
+        // A cursor-only update must not mark the next keystroke as setValue.
+        const auto current = NodeManager::Instance().GetAttribute<std::string>(
+            input_node_, GetTextAttributeType());
         const auto text = value.StdString();
-        if (text != NodeManager::Instance().GetAttribute<std::string>(
-                        input_node_, GetTextAttributeType())) {
+        if (current != text) {
+          SetSelectedBreak(-1);
           should_suppress_default_value_events_ = false;
-          is_pasting_ = false;
+          pending_input_source_ = InputSource::kProgrammatic;
           SetTextValue(text);
+          // Apply the line limit after native filtering but before getValue
+          // or another setValue can observe an intermediate value.
+          if (max_lines_ > 0 &&
+              text.find_first_of("\r\n") != std::string::npos) {
+            auto filtered = NodeManager::Instance().GetAttribute<std::string>(
+                input_node_, GetTextAttributeType());
+            int32_t lines = max_lines_;
+            const auto end = LineLimit(filtered, 0, filtered.size(), lines);
+            if (end < filtered.size()) {
+              filtered.resize(end);
+              SetTextValue(filtered);
+            }
+          }
         }
         if (params->Contains("cursor")) {
           const auto& cursor = params->GetValue("cursor");
@@ -757,6 +952,11 @@ void UIBaseInput::SetValue(
             return;
           }
           if (cursor_value >= 0) {
+            const int32_t selected_break = selected_break_;
+            SetSelectedBreak(-1);
+            if (pending_input_source_ == InputSource::kRestoreSelection) {
+              pending_input_source_ = InputSource::kSilent;
+            }
             const auto cursor_index = static_cast<int32_t>(cursor_value);
             ArkUI_NumberValue caret[] = {{.i32 = cursor_index}};
             ArkUI_AttributeItem item = {.value = caret, .size = 1};
@@ -767,6 +967,15 @@ void UIBaseInput::SetValue(
               ret->SetValue("err", "failed to set caret position");
               callback(LynxGetUIResult::OPERATION_ERROR, lepus::Value(ret));
               return;
+            }
+            if (selected_break >= 0) {
+              const auto* selection = NodeManager::Instance().GetAttribute(
+                  input_node_, GetSelectionAttributeType());
+              if (selection && selection->size >= 2 &&
+                  selection->value[0].i32 == selected_break + 1) {
+                SendSelectionChangeEvent(selected_break + 1,
+                                         selected_break + 1);
+              }
             }
           }
         }
@@ -821,6 +1030,10 @@ void UIBaseInput::GetValue(
   auto selectionStart = focused ? cursor->value[0].i32 : -1;
   auto selectionEnd = focused ? cursor->value[1].i32 : -1;
 
+  if (selected_break_ >= 0 && selectionStart == selectionEnd &&
+      selectionEnd == selected_break_ + 1) {
+    selectionStart = selected_break_;
+  }
   ret->SetValue("selectionStart", selectionStart);
   ret->SetValue("selectionEnd", selectionEnd);
   ret->SetValue("isComposing", false);
@@ -836,11 +1049,49 @@ void UIBaseInput::SetSelectionRange(
     const auto& start = params->GetValue("selectionStart");
     const auto& end = params->GetValue("selectionEnd");
     if (start.IsNumber() && end.IsNumber()) {
+      const int32_t old_break = selected_break_;
+      SetSelectedBreak(-1);
+      if (pending_input_source_ == InputSource::kRestoreSelection) {
+        pending_input_source_ = InputSource::kSilent;
+      }
+      const auto first = static_cast<int32_t>(start.Number());
+      const auto last = static_cast<int32_t>(end.Number());
+      const auto* previous = NodeManager::Instance().GetAttribute(
+          input_node_, GetSelectionAttributeType());
+      const bool same_caret = previous && previous->size >= 2 &&
+                              previous->value[0].i32 == last &&
+                              previous->value[1].i32 == last;
       NodeManager::Instance().SetAttributeWithNumberValue(
-          input_node_, GetSelectionAttributeType(),
-          static_cast<int32_t>(start.Number()),
-          static_cast<int32_t>(end.Number()));
+          input_node_, GetSelectionAttributeType(), first, last);
 
+      // ArkUI collapses a newline-only selection when its two handles
+      // coincide. Anchor the native caret after the break for backspace,
+      // and keep the requested range until the next edit or caret move.
+      if (GetSelectionAttributeType() == NODE_TEXT_AREA_TEXT_SELECTION &&
+          first >= 0 && last > first && last - first == 1) {
+        const auto* selection = NodeManager::Instance().GetAttribute(
+            input_node_, GetSelectionAttributeType());
+        if (selection && selection->size >= 2 &&
+            selection->value[0].i32 == first &&
+            selection->value[1].i32 == first) {
+          const auto text = base::U8StringToU16(
+              NodeManager::Instance().GetAttribute<std::string>(
+                  input_node_, GetTextAttributeType()));
+          if (static_cast<size_t>(first) < text.size() &&
+              text[first] == u'\n') {
+            SetSelectedBreak(first);
+            NodeManager::Instance().SetAttributeWithNumberValue(
+                input_node_, GetCaretAttributeType(), last);
+          }
+        }
+      }
+
+      // ArkUI cannot report a change when both logical selections share a
+      // caret.
+      if (same_caret && old_break != selected_break_ &&
+          (first == last || selected_break_ >= 0)) {
+        SendSelectionChangeEvent(first, last);
+      }
       callback(LynxGetUIResult::SUCCESS, lepus::Value());
       return;
     }

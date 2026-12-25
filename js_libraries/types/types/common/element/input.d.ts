@@ -74,6 +74,15 @@ export interface InputInputEvent {
    * @Harmony 4.3
    */
   inputType?: 'paste' | 'normal';
+  /**
+   * A setValue call reports "programmatic" only when the final text changes.
+   * A native paste command reports "paste". Other native edits report
+   * "user", including input methods that insert clipboard text directly.
+   * @Android 4.6
+   * @iOS 4.6
+   * @Harmony 4.6
+   */
+  source?: 'programmatic' | 'user' | 'paste';
 }
 
 export interface InputSelectionEvent {

@@ -31,7 +31,7 @@
 @interface LynxUIBaseInput () <LynxFontFaceObserver, LynxKeyboardEventObserver>
 
 @property (nonatomic, strong) NSString *preValue;
-@property (nonatomic, strong) NSDictionary *preInputData;
+@property (nonatomic, assign) BOOL wasComposing;
 @property (nonatomic, strong) NSString *inputFilterRegex;
 @property (nonatomic, strong) id<LynxKeyListener> keyListener;
 @property (nonatomic, assign) BOOL avoidKeyboardInLynxView;
@@ -39,6 +39,7 @@
 @property (nonatomic, assign) BOOL enableHoldKeyboard;
 @property (nonatomic, assign) BOOL shouldSuppressInputEvent;
 @property (nonatomic, assign) BOOL defaultValueConsumed;
+@property (nonatomic, assign) NSUInteger editRevision;
 
 @end
 
@@ -388,6 +389,7 @@ LYNX_PROP_SETTER("default-value", setDefaultValue, NSString *) {
   if ([self setTextValue:text]) {
     [self didApplyDefaultValueFromProp];
   }
+  self.preValue = [self getText];
   self.shouldSuppressInputEvent = NO;
 }
 
@@ -523,8 +525,12 @@ LYNX_UI_METHOD(setValue) {
 
   // Moving the caret can synchronously call the editing delegate again. Apply
   // both changes together and report the final state after UIKit returns.
+  BOOL replaceText = ![oldValue isEqualToString:value];
+  if (replaceText || cursor >= 0) {
+    self.editRevision++;
+  }
   self.shouldSuppressInputEvent = YES;
-  if (![oldValue isEqualToString:value]) {
+  if (replaceText) {
     [self setTextValue:value];
     [self didReplaceTextForSetValue];
   }
@@ -569,6 +575,7 @@ LYNX_UI_METHOD(setSelectionRange) {
     callback(kUIMethodParamInvalid, @"Range does not meet expectations.");
     return;
   }
+  self.editRevision++;
   UITextPosition* beginning = self.view.beginningOfDocument;
   UITextPosition* start = [self.view positionFromPosition:beginning offset:selectionStart];
   UITextPosition* end = [self.view positionFromPosition:beginning offset:selectionEnd];
@@ -621,56 +628,47 @@ LYNX_UI_METHOD(setSelectionRange) {
 
 
 - (BOOL)inputViewDidChange:(id<UITextInput>)input {
-  if (![self inputView:input checkInputValidity:[self getText]]) {
-    return NO;
-  }
-  if (self.shouldSuppressInputEvent) {
-    return YES;
-  }
-
+  BOOL valid = [self inputView:input checkInputValidity:[self getText]];
   [self sendInputEvent];
-
-  return YES;
+  return valid;
 }
 
 - (void)sendInputEvent {
   [self sendInputEventAfterReplacing:nil];
 }
 
+// A programmatic write compares the final text with the actual pre-edit text.
+// Keep the native event baseline current even for a cursor-only write.
 - (void)sendInputEventAfterReplacing:(NSString *)oldValue {
   if (self.shouldSuppressInputEvent) {
     return;
   }
   id<LynxPasteAwareInput> input = (id<LynxPasteAwareInput>)self.view;
-  BOOL isPasting = input.pasting;
-  if (!self.sendComposingInputEvent) {
-    NSString *curValue = [self getText];
-    if (![curValue isEqualToString:(oldValue ?: self.preValue)]) {
-      [self emitEvent:@"input" detail:@{
-        @"value" : curValue,
-        @"selectionStart": @(self.view.isFirstResponder ? [self.view offsetFromPosition:self.view.beginningOfDocument toPosition:self.view.selectedTextRange.start] : -1),
-        @"selectionEnd": @(self.view.isFirstResponder ? [self.view offsetFromPosition:self.view.beginningOfDocument toPosition:self.view.selectedTextRange.end] : -1),
-        @"inputType": isPasting ? @"paste" : @"normal",
-      }];
-    }
-    self.preValue = curValue;
-  } else {
-    NSDictionary *curInputData = @{
-      @"value" : [self getText],
-      @"selectionStart": @(self.view.isFirstResponder ? [self.view offsetFromPosition:self.view.beginningOfDocument toPosition:self.view.selectedTextRange.start] : -1),
-      @"selectionEnd": @(self.view.isFirstResponder ? [self.view offsetFromPosition:self.view.beginningOfDocument toPosition:self.view.selectedTextRange.end] : -1),
-      @"isComposing" : @([self.view markedTextRange] != nil),
-      @"inputType": isPasting ? @"paste" : @"normal",
-    };
-    // A setValue call may change the selection without changing the text.
-    BOOL changed = oldValue ? ![oldValue isEqualToString:curInputData[@"value"]]
-                            : ![curInputData isEqual:self.preInputData];
-    self.preInputData = curInputData;
-    if (changed) {
-      [self emitEvent:@"input" detail:curInputData];
-    }
-  }
+  NSString *value = [self getText];
+  BOOL composing = self.sendComposingInputEvent && self.view.markedTextRange != nil;
+  BOOL changed = ![value isEqualToString:(oldValue ?: self.preValue)];
+  BOOL compositionChanged = !oldValue && self.sendComposingInputEvent && composing != self.wasComposing;
+  self.preValue = value;
+  self.wasComposing = composing;
+  BOOL pasting = input.pasting;
   input.pasting = NO;
+  if (!changed && !compositionChanged) {
+    return;
+  }
+
+  NSRange selection = self.view.isFirstResponder ? [self currentInputSelection]
+                                                 : NSMakeRange(NSNotFound, 0);
+  NSMutableDictionary *detail = [@{
+    @"value" : value,
+    @"selectionStart" : selection.location == NSNotFound ? @(-1) : @(selection.location),
+    @"selectionEnd" : selection.location == NSNotFound ? @(-1) : @(NSMaxRange(selection)),
+    @"inputType" : pasting ? @"paste" : @"normal",
+    @"source" : oldValue ? @"programmatic" : (pasting ? @"paste" : @"user"),
+  } mutableCopy];
+  if (self.sendComposingInputEvent) {
+    detail[@"isComposing"] = @(composing);
+  }
+  [self emitEvent:@"input" detail:detail];
 }
 
 - (void)setCollapsedSelectionForInput:(id<UITextInput>)input offset:(NSInteger)offset {
@@ -683,11 +681,21 @@ LYNX_UI_METHOD(setSelectionRange) {
   input.selectedTextRange = [input textRangeFromPosition:cursorPosition toPosition:cursorPosition];
 }
 
-- (void)reapplyCollapsedSelectionForInput:(id<UITextInput>)input offset:(NSInteger)offset {
+- (void)reapplySelectionForInput:(id<UITextInput>)input range:(NSRange)range {
+  // UIKit can undo a delegate's caret change. A later edit, even a same-value
+  // write with a new selection, takes precedence over this deferred correction.
+  NSUInteger revision = self.editRevision;
   dispatch_async(dispatch_get_main_queue(), ^{
-    [self setCollapsedSelectionForInput:input offset:offset];
+    if (revision != self.editRevision || NSMaxRange(range) > [self getText].length) {
+      return;
+    }
+    UITextPosition *start = [input positionFromPosition:input.beginningOfDocument offset:range.location];
+    UITextPosition *end = [input positionFromPosition:input.beginningOfDocument offset:NSMaxRange(range)];
+    if (start && end) {
+      input.selectedTextRange = [input textRangeFromPosition:start toPosition:end];
+    }
     if ([input isKindOfClass:UITextView.class]) {
-      [(UITextView *)input scrollRangeToVisible:NSMakeRange(offset, 0)];
+      [(UITextView *)input scrollRangeToVisible:range];
     }
   });
 }
@@ -704,7 +712,9 @@ LYNX_UI_METHOD(setSelectionRange) {
   NSString *acceptedReplacement = availableLength > 0
                                       ? [self filterString:replacementString withMaxLength:availableLength]
                                       : @"";
-  if (acceptedReplacement.length == 0 && range.length == 0) {
+  // UIKit can move even a collapsed caret after a rejected paste.
+  if (!acceptedReplacement.length) {
+    [self reapplySelectionForInput:input range:range];
     return NO;
   }
 
@@ -713,7 +723,11 @@ LYNX_UI_METHOD(setSelectionRange) {
 
   NSInteger cursorOffset = range.location + acceptedReplacement.length;
   [self setCollapsedSelectionForInput:input offset:cursorOffset];
+  NSUInteger revision = self.editRevision;
   [self didApplyOverflowReplacementForInput:input];
+  if (revision != self.editRevision) {
+    return YES;
+  }
 
   NSInteger boundedCursorOffset = MIN(cursorOffset, (NSInteger)[self getText].length);
   [self setCollapsedSelectionForInput:input offset:boundedCursorOffset];
@@ -721,7 +735,7 @@ LYNX_UI_METHOD(setSelectionRange) {
     [(UITextView *)input scrollRangeToVisible:NSMakeRange(boundedCursorOffset, 0)];
   }
   // UIKit may overwrite the selection when we mutate text inside the delegate and return NO.
-  [self reapplyCollapsedSelectionForInput:input offset:boundedCursorOffset];
+  [self reapplySelectionForInput:input range:NSMakeRange(boundedCursorOffset, 0)];
 
   return YES;
 }
@@ -730,10 +744,15 @@ LYNX_UI_METHOD(setSelectionRange) {
   [self inputViewDidChange:input];
 }
 
+- (NSString *)limitReplacement:(NSString *)replacement inRange:(NSRange)range {
+  return replacement;
+}
+
 - (BOOL)inputView:(id<UITextInput>)input shouldChangeCharactersInRange:(NSRange)range replacementString:(NSString *)string {
   if (self.shouldSuppressInputEvent) {
     return NO;
   }
+  NSUInteger revision = ++self.editRevision;
   BOOL shouldChange = !self.readonly;
   if (shouldChange) {
     [self emitEvent:@"beforeinput" detail:@{
@@ -744,14 +763,33 @@ LYNX_UI_METHOD(setSelectionRange) {
       @"isComposing" : @([self isComposing])
     }];
     NSString *currentText = self.getText;
-    NSUInteger newLength = [currentText length] + [string length] - range.length;
-    if (newLength > self.maxLength) {
+    // A synchronous beforeinput handler may have replaced the text or selection.
+    if (revision != self.editRevision || range.location > currentText.length ||
+        range.length > currentText.length - range.location) {
+      ((id<LynxPasteAwareInput>)input).pasting = NO;
+      return NO;
+    }
+    // Rewriting the entire field after a paste can restore UIKit's old caret.
+    // Apply the accepted characters and their caret together, as for maxlength.
+    NSString *replacement = string ?: @"";
+    if (string.length && (((id<LynxPasteAwareInput>)input).pasting || (range.length && !self.isComposing))) {
+      replacement = [self filterStringByRegex:replacement];
+      NSString *remaining = [currentText stringByReplacingCharactersInRange:range withString:@""];
+      replacement = [self.keyListener filter:replacement start:0 end:replacement.length
+                                       dest:remaining dstart:range.location dend:range.location];
+    }
+    replacement = [self limitReplacement:replacement inRange:range];
+    NSUInteger newLength = currentText.length + replacement.length - range.length;
+    if (string.length && (newLength > self.maxLength || replacement.length != string.length)) {
       [self handleOverflowReplacementForInput:input
                                   currentText:currentText
                                         range:range
-                            replacementString:string ? : @""];
+                            replacementString:replacement];
       shouldChange = NO;
     }
+  }
+  if (!shouldChange) {
+    ((id<LynxPasteAwareInput>)input).pasting = NO;
   }
   return shouldChange;
 }
@@ -788,6 +826,7 @@ LYNX_UI_METHOD(setSelectionRange) {
 }
 
 - (NSString *)filterStringByRegex:(NSString *)source {
+  // A replacement is independent of any marked text it replaces.
   NSString *regexString = !self.shouldSuppressInputEvent && self.isComposing ? nil : self.inputFilterRegex;
   if (!regexString.length) {
     return source;

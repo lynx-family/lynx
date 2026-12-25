@@ -29,6 +29,7 @@ static NSInteger kLynxTextAreaOutOfMaxlines = -1;
 @interface LynxUIBaseInput (TextAreaEditing)
 - (BOOL)shouldSuppressInputEvent;
 - (void)finishSetValueWithCursor:(NSInteger)cursor;
+- (void)reapplySelectionForInput:(id<UITextInput>)input range:(NSRange)range;
 @end
 
 @implementation LynxUITextAreaShadowNode
@@ -59,6 +60,10 @@ static NSInteger kLynxTextAreaOutOfMaxlines = -1;
   textView.clipsToBounds = YES;
   textView.delegate = self;
   textView.secureTextEntry = NO;
+  // UIKit can prepend a space to a paste and consume the last maxlength slot.
+  if (@available(iOS 11.0, *)) {
+    textView.smartInsertDeleteType = UITextSmartInsertDeleteTypeNo;
+  }
   textView.backgroundColor = [UIColor clearColor];
   // Default value is 5.0. UITextView(UIScrollView) did not set it to 0.
   textView.textContainer.lineFragmentPadding = 0;
@@ -76,8 +81,8 @@ static NSInteger kLynxTextAreaOutOfMaxlines = -1;
 }
 
 LYNX_PROP_SETTER("maxlines", setMaxLines, NSInteger) {
-  [[self.view textContainer] setMaximumNumberOfLines:value];
-  self.maxlines = value;
+  self.view.textContainer.maximumNumberOfLines = MAX(value, 0);
+  self.maxlines = value > 0 ? value : NSIntegerMax;
 }
 
 LYNX_PROP_SETTER("enable-scroll-bar", setEnableScrollBar, BOOL) {
@@ -190,8 +195,12 @@ LYNX_PROP_SETTER("show-soft-input-on-focus", setShowSoftInputOnFocus, BOOL) {
     }
   }
   
-  if ([textView comparePosition:pos toPosition:textView.beginningOfDocument] != NSOrderedSame) {
-    // There is a bug from UIKit here: the position must be incremented by 1 to be correct.
+  // UIKit can report the last visible position one character early at a soft wrap.
+  // Advancing over a line break would reintroduce the first disallowed line.
+  NSInteger offset = [textView offsetFromPosition:textView.beginningOfDocument toPosition:pos];
+  NSString *text = textView.textStorage.string;
+  if (offset > 0 && offset < text.length &&
+      ![NSCharacterSet.newlineCharacterSet characterIsMember:[text characterAtIndex:offset]]) {
     pos = [textView positionFromPosition:pos offset:1];
   }
   
@@ -232,10 +241,51 @@ LYNX_PROP_SETTER("show-soft-input-on-focus", setShowSoftInputOnFocus, BOOL) {
   
 }
 
+// An empty line after a trailing newline can have the same caret rect as the
+// preceding line. Enforce explicit breaks independently of UIKit's soft wraps.
+static NSString *TextWithinLineLimit(NSString *text, NSInteger maxLines) {
+  NSUInteger start = 0;
+  for (NSInteger line = 1; line <= maxLines && start < text.length; line++) {
+    NSUInteger end, contentsEnd;
+    [text getLineStart:NULL end:&end contentsEnd:&contentsEnd forRange:NSMakeRange(start, 0)];
+    if (line == maxLines && contentsEnd < end) {
+      return [text substringToIndex:contentsEnd];
+    }
+    start = end;
+  }
+  return text;
+}
+
+- (NSString *)limitReplacement:(NSString *)replacement inRange:(NSRange)range {
+  if (self.maxlines == NSIntegerMax ||
+      [replacement rangeOfCharacterFromSet:NSCharacterSet.newlineCharacterSet].location == NSNotFound) {
+    return replacement;
+  }
+  // Replaced line breaks no longer consume the line budget. Keep the suffix
+  // outside the selection intact when only a prefix of the paste fits.
+  NSString *remaining = [[self getText] stringByReplacingCharactersInRange:range withString:@""];
+  NSInteger used = 1;
+  for (NSUInteger i = 0; i < remaining.length;) {
+    NSUInteger end, contentsEnd;
+    [remaining getLineStart:NULL end:&end contentsEnd:&contentsEnd forRange:NSMakeRange(i, 0)];
+    used += contentsEnd < end;
+    i = end;
+  }
+  return TextWithinLineLimit(replacement, MAX(1, self.maxlines - used + 1));
+}
+
 - (void)textViewDidChange:(UITextView*)textView {
-  if (![self inputViewDidChange:textView]) {
-    self.lastValue = [self getText];
-    return;
+  // Filtering may replace the text. Measure and report the resulting value.
+  [self inputViewDidChange:textView];
+  NSInteger systemVersion = [[UIDevice currentDevice] systemVersion].integerValue;
+  BOOL trimmed = NO;
+  if (systemVersion >= 16 && [self shouldSuppressInputEvent] && self.maxlines != NSIntegerMax) {
+    NSString *text = textView.textStorage.string;
+    NSString *limited = TextWithinLineLimit(text, self.maxlines);
+    if (limited.length < text.length) {
+      textView.text = limited;
+      trimmed = YES;
+    }
   }
   self.placeholderView.hidden = textView.text.length != 0;
   self.placeholderView.frame = CGRectMake(0, 0, self.view.frame.size.width, self.view.frame.size.height);
@@ -248,8 +298,6 @@ LYNX_PROP_SETTER("show-soft-input-on-focus", setShowSoftInputOnFocus, BOOL) {
   CGRect firstRect = [textView firstRectForRange:[textView textRangeFromPosition:textView.beginningOfDocument toPosition:textView.beginningOfDocument]];
   CGRect lastRect = [textView firstRectForRange:[textView textRangeFromPosition:textView.endOfDocument toPosition:textView.endOfDocument]];
 
-  NSInteger systemVersion = [[UIDevice currentDevice] systemVersion].integerValue;
-  
   if (systemVersion < 16) {
     // For iOS 15, the the calculation of endOfDocument is not correct, use contentSize instead
     UITextPosition *lastPosition = [textView positionFromPosition:textView.endOfDocument offset:-1];
@@ -260,13 +308,13 @@ LYNX_PROP_SETTER("show-soft-input-on-focus", setShowSoftInputOnFocus, BOOL) {
     }
   }
   
-  if (lastRect.origin.y != _preHeight) {
+  if (trimmed || lastRect.origin.y != _preHeight) {
     
     NSInteger line = [self calcLines:textView firstRect:firstRect lastRect:lastRect];
     
     
     [self emitEvent:@"line" detail:@{
-      @"line" : @(line) // include kLynxTextAreaOutOfMaxlines
+      @"line" : @(trimmed ? kLynxTextAreaOutOfMaxlines : line)
     }];
         
     if (line == kLynxTextAreaOutOfMaxlines) {
@@ -284,10 +332,10 @@ LYNX_PROP_SETTER("show-soft-input-on-focus", setShowSoftInputOnFocus, BOOL) {
           textView.text = filteredText;
           // Adjust UI
           [textView scrollRangeToVisible:NSMakeRange(filteredText.length, 0)];
-          dispatch_async(dispatch_get_main_queue(), ^{
-            // Have to update the cursor at next loop (can't be applied on current loop, being restricted by UIKit)
-            textView.selectedTextRange = [textView textRangeFromPosition:textView.endOfDocument toPosition:textView.endOfDocument];
-          });
+          // An explicit setValue applies its own caret after trimming.
+          if (![self shouldSuppressInputEvent]) {
+            [self reapplySelectionForInput:textView range:NSMakeRange(filteredText.length, 0)];
+          }
           lastRect = [textView firstRectForRange:[textView textRangeFromPosition:textView.endOfDocument toPosition:textView.endOfDocument]];
         }
       }
@@ -296,9 +344,7 @@ LYNX_PROP_SETTER("show-soft-input-on-focus", setShowSoftInputOnFocus, BOOL) {
     [self triggerLayoutIfNeeded];
     _preHeight = lastRect.origin.y;
   }
-  if (![[self getText] isEqualToString:(self.lastValue ? : @"")]) {
-    [self sendInputEvent];
-  }
+  [self sendInputEvent];
 
   self.lastValue = [self getText];
 
@@ -339,15 +385,9 @@ LYNX_PROP_SETTER("show-soft-input-on-focus", setShowSoftInputOnFocus, BOOL) {
 }
 
 - (BOOL)textView:(UITextView *)textView shouldChangeTextInRange:(NSRange)range replacementText:(NSString *)text {
-  if ([text isEqualToString:@"\n"] && textView.returnKeyType != UIReturnKeyDefault) {
+  if ([text isEqualToString:@"\n"] && textView.returnKeyType != UIReturnKeyDefault &&
+      !((LynxTextViewLite *)textView).pasting) {
     return [self inputViewShouldReturn:textView];
-  }
-
-  // The last line needs to be filtered when it is '\n'. This is essentially to be compatible with a bug from UIKit.
-  NSArray<NSString *> *currentLines = [textView.text componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet];
-  NSArray<NSString *> *comingLines = [text componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet];
-  if ( currentLines.count + comingLines.count - 1 > self.maxlines) {
-    return NO;
   }
 
   return [self inputView:textView shouldChangeCharactersInRange:range replacementString:text];

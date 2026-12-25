@@ -16,6 +16,7 @@ import android.text.InputType
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.TextWatcher
+import android.text.method.NumberKeyListener
 import android.text.method.PasswordTransformationMethod
 import android.text.method.SingleLineTransformationMethod
 import android.text.style.AbsoluteSizeSpan
@@ -87,6 +88,9 @@ open class LynxUIBaseInput(context: LynxContext, params: Any?) : LynxUI<LynxEdit
     private var mKeyboardEventObserverAdded = false
     private var mPendingFocus: FocusRequest? = null
     private var mShouldSuppressInputEvent = false
+    private var mLastComposing = false
+    private var mReplacingSelection = false
+    private var mRejectedSelection: IntRange? = null
     private var mDefaultValueConsumed = false
     protected var mConfirmEnter: Boolean = false
     protected var mHoldKeyboard: Boolean = false
@@ -99,6 +103,14 @@ open class LynxUIBaseInput(context: LynxContext, params: Any?) : LynxUI<LynxEdit
         dstart: Int,
         dend: Int
       ): CharSequence? {
+        // This filter runs last, after regex, maxlength and maxlines.
+        if (!mShouldSuppressInputEvent && start == end && dstart < dend && dest != null) {
+          if (mView.mPasting) return mView.rejectPaste(dest, dstart, dend)
+          if (mReplacingSelection) {
+            if (dest === mView.text) mRejectedSelection = dstart..dend
+            return dest.subSequence(dstart, dend)
+          }
+        }
         // Readonly blocks user edits, but still allows default-value and setValue.
         if (mReadonly && !mShouldSuppressInputEvent) {
           return dest?.subSequence(dstart, dend)
@@ -108,6 +120,8 @@ open class LynxUIBaseInput(context: LynxContext, params: Any?) : LynxUI<LynxEdit
       }
     }
     var maxLengthInputFilter = InputFilter.LengthFilter(Int.MAX_VALUE)
+    protected open fun isConfirmEnter(): Boolean = false
+
     var inputValueRegexFilter = object: InputFilter {
         override fun filter(
             source: CharSequence,
@@ -116,20 +130,31 @@ open class LynxUIBaseInput(context: LynxContext, params: Any?) : LynxUI<LynxEdit
             dest: Spanned,
             dstart: Int,
             dend: Int
-        ): CharSequence {
-            mInputFilterRegex?.let {
-                val builder = StringBuilder("")
-                for (c: Char in source) {
-                    if (c.toString().matches(it.toRegex())) {
-                        builder.append(c)
-                    }
-                }
-                return builder.toString();
-            } ?: run {
-                return source
+        ): CharSequence? {
+            // Remember the original range before any filter can turn a replacement into a deletion.
+            mReplacingSelection = start < end && dstart < dend
+            if (mView.mPasting && !mShouldSuppressInputEvent && dstart == dend &&
+                mView.deferPasteIfRejected(source, start, end)) return ""
+            // Only a standalone Return can be a confirmation, before regex filtering.
+            if (!mView.mPasting && source.length == 1 && source[0] == '\n' && isConfirmEnter()) return ""
+            val regex = mInputFilterRegex?.toRegex()
+            var accepted: CharSequence? = null
+            if (regex != null) {
+                val filtered = source.subSequence(start, end).filter { it.toString().matches(regex) }
+                if (filtered.length != end - start) accepted = filtered
             }
+            // Android normally runs the number/dialer listener after maxlength.
+            // Discard invalid characters before they can use up the paste budget.
+            if (mView.mPasting && !mShouldSuppressInputEvent) {
+                val listener = mView.keyListener as? NumberKeyListener
+                if (listener != null) {
+                    val text = accepted ?: source.subSequence(start, end)
+                    return listener.filter(text, 0, text.length, dest, dstart, dend) ?: accepted
+                }
+            }
+            return accepted
         }
-    };
+    }
 
     private var mSoftInputModeStateStash =  WindowManager.LayoutParams.SOFT_INPUT_STATE_UNSPECIFIED
     private var mUseCustomKeyboard: Boolean = false
@@ -181,14 +206,29 @@ open class LynxUIBaseInput(context: LynxContext, params: Any?) : LynxUI<LynxEdit
             imeOptions = EditorInfo.IME_ACTION_NONE
 
             addTextChangedListener(object : TextWatcher {
+                private var previousText: String? = null
+
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {
+                    // Replacing a selection with identical text still calls the watcher.
+                    // commitText may have removed the composing span before this callback.
+                    previousText = if (count == after && !mShouldSuppressInputEvent && !mLastComposing) {
+                        s?.toString()
+                    } else null
                 }
 
                 override fun afterTextChanged(s: Editable?) {
+                    val before = previousText
+                    previousText = null
+                    mRejectedSelection?.let {
+                        mRejectedSelection = null
+                        if (s != null && it.last <= s.length) mView.setSelection(it.first, it.last)
+                    }
                     if (mIsSettingInputType) return
                     afterTextDidChanged(s)
                     if (!mShouldSuppressInputEvent && mView != null && s != null) {
-                        sendInputEvent(s)
+                        if (before?.contentEquals(s) != true || mView.inputConnection()?.hasComposingText(s) == true) {
+                            sendInputEvent(s)
+                        }
                     }
                 }
 
@@ -203,6 +243,7 @@ open class LynxUIBaseInput(context: LynxContext, params: Any?) : LynxUI<LynxEdit
                     }
                 }
             }
+
         }
         editText.hint = ""
         // If context is application, the focusableInTouchMode in default style may be false
@@ -231,19 +272,25 @@ open class LynxUIBaseInput(context: LynxContext, params: Any?) : LynxUI<LynxEdit
       return window
     }
 
-    private fun sendInputEvent(text: Editable) {
+    private fun sendInputEvent(text: Editable, programmatic: Boolean = false) {
         val value = text.toString()
         val start = if (mView.isFocused) mView.selectionStart else -1
         val end = if (mView.isFocused) mView.selectionEnd else -1
         recordInputValue(value, start, end)
-        val pasting = mView.mPasting
-        mView.mPasting = false
+        val pasting = !programmatic && mView.mPasting
+        val composing = mView.inputConnection()?.hasComposingText(text)
+        mLastComposing = composing == true
         lynxContext.eventEmitter.sendCustomEvent(LynxDetailEvent(sign, "input").apply {
             addDetail("value", value)
             addDetail("selectionStart", start)
             addDetail("selectionEnd", end)
-            addDetail("isComposing", mView.inputConnection()?.hasComposingText(text))
+            addDetail("isComposing", composing)
             addDetail("inputType", if (pasting) "paste" else "normal")
+            addDetail("source", when {
+                programmatic -> "programmatic"
+                pasting -> "paste"
+                else -> "user"
+            })
         })
     }
 
@@ -839,12 +886,11 @@ open class LynxUIBaseInput(context: LynxContext, params: Any?) : LynxUI<LynxEdit
             }
         } finally {
             mShouldSuppressInputEvent = false
-            mView.mPasting = false
         }
         val start = mView.selectionStart
         val end = mView.selectionEnd
         mView.text?.let {
-            if (!oldValue.contentEquals(it)) sendInputEvent(it)
+            if (!oldValue.contentEquals(it)) sendInputEvent(it, programmatic = true)
         }
         if (start != oldStart || end != oldEnd) {
             sendSelectionEvent(start, end)

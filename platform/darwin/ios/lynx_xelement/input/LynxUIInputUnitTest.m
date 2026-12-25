@@ -40,12 +40,15 @@
 @interface LynxUITextAreaEventRecorder : LynxUITextArea
 @property(nonatomic, strong) NSMutableArray<NSDictionary *> *inputs;
 @property(nonatomic, assign) NSUInteger lineEvents;
+@property(nonatomic, copy) void (^beforeInput)(void);
 @end
 
 @implementation LynxUITextAreaEventRecorder
 
 - (void)emitEvent:(NSString *)name detail:(NSDictionary *)detail {
-  if ([name isEqualToString:@"input"]) {
+  if ([name isEqualToString:@"beforeinput"] && self.beforeInput) {
+    self.beforeInput();
+  } else if ([name isEqualToString:@"input"]) {
     [self.inputs addObject:detail];
   } else if ([name isEqualToString:@"line"]) {
     self.lineEvents++;
@@ -232,6 +235,7 @@
       XCTAssertEqual(events.count, changed ? 1u : 0u);
       if (changed) {
         XCTAssertEqualObjects(events.firstObject[@"value"], value);
+        XCTAssertEqualObjects(events.firstObject[@"source"], @"programmatic");
       }
     }
   }
@@ -249,6 +253,14 @@
   XCTAssertEqualObjects([input.events valueForKey:@"name"], (@[ @"selection" ]));
 }
 
+- (void)testSetValueClearsPendingPaste {
+  LynxUIInputEventRecorder *input = [LynxUIInputEventRecorder new];
+  [input.view setValue:@YES forKey:@"pasting"];
+  [self setValue:@{@"value" : @"x"} onInput:input];
+  XCTAssertEqualObjects(input.events.firstObject[@"inputType"], @"normal");
+  XCTAssertEqualObjects(input.events.firstObject[@"source"], @"programmatic");
+}
+
 - (void)testTextAreaPreservesLineEventsAndFiltersBeforeComparingValues {
   LynxUITextAreaEventRecorder *area = [LynxUITextAreaEventRecorder new];
   area.inputs = [NSMutableArray array];
@@ -257,12 +269,214 @@
   [self setValue:@{@"value" : @"a\nb"} onInput:area];
   [self setValue:@{@"value" : @"a\nbc", @"cursor" : @1} onInput:area];
   XCTAssertEqual(area.inputs.count, 1u);
+  XCTAssertEqualObjects(area.inputs.firstObject[@"source"], @"programmatic");
   XCTAssertEqualObjects(area.inputs.firstObject[@"value"], @"a\nb");
   XCTAssertGreaterThan(area.lineEvents, 0u);
   [self setValue:@{@"value" : @""} onInput:area];
   [self setValue:@{@"value" : @""} onInput:area];
   XCTAssertEqual(area.inputs.count, 2u);
   XCTAssertEqualObjects(area.inputs.lastObject[@"value"], @"");
+}
+
+- (LynxUITextAreaEventRecorder *)twoLineTextArea {
+  LynxUITextAreaEventRecorder *area = [LynxUITextAreaEventRecorder new];
+  area.inputs = [NSMutableArray array];
+  [LynxPropsProcessor updateProp:@2 withKey:@"maxlines" forUI:area];
+  [area propsDidUpdate];
+  area.view.frame = CGRectMake(0, 0, 200, 100);
+  return area;
+}
+
+- (void)testTextAreaSetValueTrimsOverflowBeforeTheLineBreak {
+  XCTSkipIf(NSProcessInfo.processInfo.operatingSystemVersion.majorVersion < 16,
+            @"Earlier versions reject the whole edit instead of trimming.");
+  LynxUITextAreaEventRecorder *area = [self twoLineTextArea];
+
+  [self setValue:@{@"value" : @"a\nb"} onInput:area];
+  for (NSString *value in @[ @"a\nb\nc", @"a\nb\n" ]) {
+    [self setValue:@{@"value" : value, @"cursor" : @(value.length)} onInput:area];
+    XCTAssertEqualObjects([area getText], @"a\nb");
+    XCTAssertEqual(area.inputs.count, 1u);
+    XCTAssertEqual(area.view.selectedRange.location, 3u);
+    XCTAssertTrue([area.view.delegate textView:area.view
+                      shouldChangeTextInRange:NSMakeRange(3, 0)
+                              replacementText:@"d"]);
+  }
+}
+
+- (void)testTextAreaSetValueKeepsAllowedEmptyLine {
+  XCTSkipIf(NSProcessInfo.processInfo.operatingSystemVersion.majorVersion < 16,
+            @"Earlier versions reject the whole edit instead of trimming.");
+  LynxUITextAreaEventRecorder *area = [self twoLineTextArea];
+
+  [self setValue:@{@"value" : @"a\n\nc", @"cursor" : @1} onInput:area];
+  XCTAssertEqualObjects([area getText], @"a\n");
+  XCTAssertEqual(area.view.selectedRange.location, 1u);
+  XCTAssertEqual(area.inputs.count, 1u);
+  XCTAssertEqualObjects(area.inputs.firstObject[@"value"], @"a\n");
+  XCTAssertEqualObjects(area.inputs.firstObject[@"source"], @"programmatic");
+}
+
+- (void)testBeforeInputCanReplaceTextBeforeLineCheck {
+  LynxUITextAreaEventRecorder *area = [self twoLineTextArea];
+  [self setValue:@{@"value" : @"abc", @"cursor" : @3} onInput:area];
+  __weak LynxUITextAreaEventRecorder *weakArea = area;
+  area.beforeInput = ^{
+    [self setValue:@{@"value" : @""} onInput:weakArea];
+  };
+  XCTAssertFalse([area.view.delegate textView:area.view
+                     shouldChangeTextInRange:NSMakeRange(3, 0)
+                             replacementText:@"\n"]);
+  XCTAssertEqualObjects(area.getText, @"");
+}
+
+- (void)testPastedNewlineDoesNotConfirm {
+  LynxUITextAreaEventRecorder *area = [self twoLineTextArea];
+  [LynxPropsProcessor updateProp:@"done" withKey:@"confirm-type" forUI:area];
+  [LynxPropsProcessor updateProp:@YES withKey:@"confirm-enter" forUI:area];
+  [area.view setValue:@YES forKey:@"pasting"];
+  XCTAssertTrue([area.view.delegate textView:area.view
+                    shouldChangeTextInRange:NSMakeRange(0, 0)
+                            replacementText:@"\n"]);
+}
+
+- (void)testNumericPasteFiltersBeforeLengthLimit {
+  LynxUITextAreaEventRecorder *area = [self twoLineTextArea];
+  [LynxPropsProcessor updateProp:@"number" withKey:@"type" forUI:area];
+  area.maxLength = 3;
+  [self setValue:@{@"value" : @"123"} onInput:area];
+  for (NSString *paste in @[ @"xyz", @"x4" ]) {
+    [area.view setValue:@YES forKey:@"pasting"];
+    XCTAssertFalse([area.view.delegate textView:area.view
+                       shouldChangeTextInRange:NSMakeRange(1, 1)
+                               replacementText:paste]);
+    XCTAssertEqualObjects(area.getText, [paste isEqualToString:@"xyz"] ? @"123" : @"143");
+  }
+}
+
+- (void)testFilteredPasteKeepsCaretAfterAcceptedCharacters {
+  LynxUIInputEventRecorder *field = [LynxUIInputEventRecorder new];
+  LynxUITextAreaEventRecorder *area = [LynxUITextAreaEventRecorder new];
+  area.inputs = [NSMutableArray array];
+  area.view.frame = CGRectMake(0, 0, 200, 100);
+  for (LynxUIBaseInput *control in @[ field, area ]) {
+    [LynxPropsProcessor updateProp:@"[0-9]" withKey:@"input-filter" forUI:control];
+    [self setValue:@{@"value" : @"14", @"cursor" : @1} onInput:control];
+    [control.view setValue:@YES forKey:@"pasting"];
+    XCTAssertFalse([control inputView:control.view
+        shouldChangeCharactersInRange:NSMakeRange(1, 0)
+                    replacementString:@"a23"]);
+    XCTAssertEqualObjects([control getText], @"1234");
+
+    [self setValue:@{@"value" : @"1234"} onInput:control];
+    // UIKit may restore the pre-paste caret after the delegate returns.
+    [control setCollapsedSelectionForInput:control.view offset:1];
+    XCTestExpectation *done = [self expectationWithDescription:@"paste caret"];
+    dispatch_async(dispatch_get_main_queue(), ^{
+      id<UITextInput> view = control.view;
+      XCTAssertEqual([view offsetFromPosition:view.beginningOfDocument
+                                  toPosition:view.selectedTextRange.start], 3);
+      [done fulfill];
+    });
+  }
+  [self waitForExpectationsWithTimeout:1 handler:nil];
+  NSPredicate *paste = [NSPredicate predicateWithFormat:@"source == 'paste'"];
+  for (NSArray *events in @[ field.events, area.inputs ]) {
+    NSArray *pastes = [events filteredArrayUsingPredicate:paste];
+    XCTAssertEqual(pastes.count, 1u);
+    XCTAssertEqualObjects(pastes.firstObject[@"value"], @"1234");
+  }
+}
+
+- (void)testNewSelectionTakesPrecedenceOverPendingPasteCaret {
+  for (NSString *value in @[ @"1234", @"56789", @"" ]) {
+    for (LynxUIBaseInput *control in @[ [LynxUIInputEventRecorder new], [self twoLineTextArea] ]) {
+      [LynxPropsProcessor updateProp:@"[0-9]" withKey:@"input-filter" forUI:control];
+      [self setValue:@{@"value" : @"14", @"cursor" : @1} onInput:control];
+      [control.view setValue:@YES forKey:@"pasting"];
+      XCTAssertFalse([control inputView:control.view
+          shouldChangeCharactersInRange:NSMakeRange(1, 0)
+                      replacementString:@"a23"]);
+      if (value.length) {
+        [self setValue:@{@"value" : value, @"cursor" : @1} onInput:control];
+      } else {
+        [LynxUIMethodProcessor invokeMethod:@"setSelectionRange"
+                                 withParams:@{@"selectionStart" : @1, @"selectionEnd" : @2}
+                                 withResult:^(int code, id data) { XCTAssertEqual(code, kUIMethodSuccess); }
+                                      forUI:control];
+      }
+      XCTestExpectation *done = [self expectationWithDescription:@"new selection"];
+      dispatch_async(dispatch_get_main_queue(), ^{
+        id<UITextInput> view = control.view;
+        XCTAssertEqual([view offsetFromPosition:view.beginningOfDocument
+                                    toPosition:view.selectedTextRange.start], 1);
+        XCTAssertEqual([view offsetFromPosition:view.beginningOfDocument
+                                    toPosition:view.selectedTextRange.end], value.length ? 1 : 2);
+        [done fulfill];
+      });
+    }
+  }
+  [self waitForExpectationsWithTimeout:1 handler:nil];
+}
+
+- (void)testRejectedPasteDoesNotDeleteSelection {
+  for (NSString *paste in @[ @"xyz", @"\U0001F600" ]) {
+    for (LynxUIBaseInput *control in @[ [LynxUIInputEventRecorder new], [self twoLineTextArea] ]) {
+      control.maxLength = 3;
+      if ([paste isEqualToString:@"xyz"]) {
+        [LynxPropsProcessor updateProp:@"[0-9]" withKey:@"input-filter" forUI:control];
+      }
+      [self setValue:@{@"value" : @"123"} onInput:control];
+      [control.view setValue:@YES forKey:@"pasting"];
+      XCTAssertFalse([control inputView:control.view
+          shouldChangeCharactersInRange:NSMakeRange(1, 1)
+                      replacementString:paste]);
+      XCTAssertEqualObjects([control getText], @"123");
+      XCTAssertEqualObjects([control.view valueForKey:@"pasting"], @NO);
+      XCTestExpectation *done = [self expectationWithDescription:@"preserved selection"];
+      dispatch_async(dispatch_get_main_queue(), ^{
+        id<UITextInput> view = control.view;
+        XCTAssertEqual([view offsetFromPosition:view.beginningOfDocument
+                                    toPosition:view.selectedTextRange.start], 1);
+        XCTAssertEqual([view offsetFromPosition:view.beginningOfDocument
+                                    toPosition:view.selectedTextRange.end], 2);
+        XCTAssertTrue([control inputView:view shouldChangeCharactersInRange:NSMakeRange(1, 1)
+                       replacementString:@""]);
+        [done fulfill];
+      });
+    }
+  }
+  [self waitForExpectationsWithTimeout:1 handler:nil];
+}
+
+- (void)testTextAreaPasteDoesNotInsertExtraSpaces {
+  if (@available(iOS 11.0, *)) {
+    XCTAssertEqual([self twoLineTextArea].view.smartInsertDeleteType, UITextSmartInsertDeleteTypeNo);
+  }
+}
+
+- (void)testTextAreaPasteCountsOnlyUnreplacedLines {
+  LynxUITextAreaEventRecorder *area = [self twoLineTextArea];
+  [self setValue:@{@"value" : @"a\nbc"} onInput:area];
+  [area.view setValue:@YES forKey:@"pasting"];
+  XCTAssertFalse([area.view.delegate textView:area.view
+                      shouldChangeTextInRange:NSMakeRange(1, 2)
+                              replacementText:@"x\ny\nz"]);
+  XCTAssertEqualObjects([area getText], @"ax\nyc");
+  XCTAssertEqualObjects(area.inputs.lastObject[@"source"], @"paste");
+  XCTAssertEqual(area.view.selectedRange.location, 4u);
+}
+
+- (void)testPasteDoesNotChangeSourceOfNextEdit {
+  LynxUIInputEventRecorder *input = [LynxUIInputEventRecorder new];
+  [input.view setValue:@YES forKey:@"pasting"];
+  input.view.text = @"a";
+  [input inputViewDidChange:input.view];
+  input.view.text = @"ab";
+  [input inputViewDidChange:input.view];
+  NSArray *inputs = [input.events filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"name == 'input'"]];
+  XCTAssertEqualObjects([inputs valueForKey:@"source"], (@[ @"paste", @"user" ]));
+  XCTAssertEqualObjects([inputs valueForKey:@"inputType"], (@[ @"paste", @"normal" ]));
 }
 
 @end

@@ -201,6 +201,7 @@ function noop() {}
       assertType<number>(e.detail.selectionEnd);
       assertType<boolean | undefined>(e.detail.isComposing);
       assertType<'paste' | 'normal' | undefined>(e.detail.inputType);
+      assertType<'programmatic' | 'user' | 'paste' | undefined>(e.detail.source);
       expectError(() => {
         // @ts-expect-error type error
         assertType<number>(e.detail.value);
@@ -222,6 +223,7 @@ function noop() {}
       assertType<number>(e.detail.selectionEnd);
       assertType<boolean | undefined>(e.detail.isComposing);
       assertType<'paste' | 'normal' | undefined>(e.detail.inputType);
+      assertType<'programmatic' | 'user' | 'paste' | undefined>(e.detail.source);
       expectError(() => {
         // @ts-expect-error type error
         assertType<number>(e.detail.value);
