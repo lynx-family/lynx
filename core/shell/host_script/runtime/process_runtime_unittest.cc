@@ -24,6 +24,7 @@
 #include "core/renderer/utils/devtool_state.h"
 #include "core/shell/host_script/lynx_view/lynx_view_registry.h"
 #include "core/shell/host_script/runtime/host_script_interceptor_bindings.h"
+#include "core/shell/host_script/runtime/host_script_platform_registry.h"
 #include "core/shell/host_script/runtime/interceptor.h"
 #include "third_party/googletest/googletest/include/gtest/gtest.h"
 #include "third_party/rapidjson/document.h"
@@ -791,6 +792,57 @@ TEST_F(ProcessRuntimeTest, FailedEntryPreservesSelectedToolAndAllowsRetry) {
     EXPECT_EQ(Value(selected, "[typeof partial, recovered]"),
               "[\"undefined\",true]");
   }
+}
+
+TEST_F(ProcessRuntimeTest, StagedToolCannotInvokeSynchronousHostModules) {
+  class CountingPlatformProxy final : public HostScriptPlatformProxy {
+   public:
+    std::optional<std::string> Query(const std::string& key,
+                                     const std::string&) override {
+      if (key != "hostScriptNativeModules.callSync") return std::nullopt;
+      ++calls;
+      return R"({"ok":true,"result":"called"})";
+    }
+
+    bool Dispatch(const std::string&, PlatformCommandPayload,
+                  CommandCallback) override {
+      return false;
+    }
+
+    std::atomic<int> calls{0};
+  };
+  struct ScopedPlatformProxy {
+    ~ScopedPlatformProxy() {
+      HostScriptPlatformRegistry::GetInstance().SetProxy(nullptr);
+    }
+  } reset_proxy;
+
+  Initialize("");
+  auto proxy = std::make_shared<CountingPlatformProxy>();
+  HostScriptPlatformRegistry::GetInstance().SetProxy(proxy);
+  EXPECT_EQ(Value(Domain::kBTS, "globalThis.previousTool = 42"), "42");
+
+  auto failed = Load(R"(
+    let code;
+    try {
+      hostScriptNativeModules.callSync('HostActions', 'changeState');
+    } catch (error) {
+      code = error.code;
+    }
+    throw new Error('failed candidate: ' + code);
+  )");
+  EXPECT_FALSE(failed.success);
+  EXPECT_NE(failed.error.find("failed candidate: INVALID_STATE"),
+            std::string::npos);
+  EXPECT_EQ(proxy->calls.load(), 0);
+  EXPECT_EQ(Value(Domain::kBTS, "previousTool"), "42");
+
+  ASSERT_TRUE(Load("").success);
+  EXPECT_EQ(
+      Value(Domain::kBTS,
+            "hostScriptNativeModules.callSync('HostActions', 'changeState')"),
+      R"("called")");
+  EXPECT_EQ(proxy->calls.load(), 1);
 }
 
 TEST_F(ProcessRuntimeTest, FailedBindingsPreserveSelectedToolAndAllowRetry) {

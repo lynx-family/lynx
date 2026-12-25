@@ -43,7 +43,9 @@ export const DispatchStatus = {
 export const ErrorCode = {
   InvalidArgument: 'INVALID_ARGUMENT',
   InvalidState: 'INVALID_STATE',
+  UnsupportedCommand: 'UNSUPPORTED_COMMAND',
   PlatformError: 'PLATFORM_ERROR',
+  Timeout: 'TIMEOUT',
   HsrDebugDisabled: 'HSR_DEBUG_DISABLED',
   AsyncResultUnsupported: 'ASYNC_RESULT_UNSUPPORTED',
   JavaScriptCallFailed: 'JAVASCRIPT_CALL_FAILED',
@@ -92,6 +94,8 @@ export const BridgeEvent = {
   InterceptorDropUnarmed: 'interceptor.dropUnarmed',
 } as const;
 
+export const MAX_TIMER_DELAY_MS = 2147483647;
+
 export const FrameworkMethod = {
   RuntimeEnabled: 'runtime.enabled',
   ThreadEval: 'thread.eval',
@@ -115,6 +119,12 @@ export const FrameworkMethod = {
   FrameworkViewsGet: 'framework.views.get',
   FrameworkViewsGetBySession: 'framework.views.getBySession',
   FrameworkViewsCount: 'framework.views.count',
+  HostScriptNativeModulesList: 'hostScriptNativeModules.list',
+  HostScriptNativeModulesHas: 'hostScriptNativeModules.has',
+  HostScriptNativeModulesCallSync: 'hostScriptNativeModules.callSync',
+  HostScriptNativeModulesCall: 'hostScriptNativeModules.call',
+  HostScriptNativeModulesSetListening: 'hostScriptNativeModules.setListening',
+  HostScriptNativeModulesReportError: 'hostScriptNativeModules.reportError',
 } as const;
 
 export const ToolOp = {
@@ -124,6 +134,7 @@ export const ToolOp = {
   InterceptorDropPromises: 'interceptor.dropPromises',
   ViewLifecycle: 'view.lifecycle',
   ViewDestroyed: 'view.destroyed',
+  HostScriptNativeModulesEvent: 'hostScriptNativeModules.event',
   TimerFire: 'timer.fire',
   AsyncResolve: 'async.resolve',
 } as const;
