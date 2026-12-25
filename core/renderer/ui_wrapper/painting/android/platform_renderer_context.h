@@ -131,13 +131,11 @@ class PlatformRendererContext {
 
   int32_t GetTagInfo(const std::string& tag_name);
 
-  std::vector<float> GetRootViewLocationOnScreen();
+  bool GetRootLocation(int32_t root_id, bool on_screen, float location[2]);
   bool RequestRootFocus(int32_t root_sign, bool focused);
   void ApplyListScrollState(int32_t sign, float scroll_x, float scroll_y,
                             float content_width, float content_height,
                             bool cmp_managed);
-  // Returns false while the root view is not attached to a window.
-  bool GetRootViewLocationInWindow(float location[2]);
   std::vector<float> GetScreenSize();
   PlatformTextEventTargetRegions GetTextEventTargetRegions(
       int32_t text_id,

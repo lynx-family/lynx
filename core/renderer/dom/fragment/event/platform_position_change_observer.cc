@@ -20,7 +20,13 @@ namespace lynx::tasm {
 
 void PlatformPositionChangeObserver::UpdateTarget(int32_t sign, bool listens) {
   if (!listens) {
-    targets_.erase(sign);
+    if (targets_.erase(sign)) {
+      if (targets_.empty()) {
+        window_origins_.clear();
+      } else {
+        RequestCheck();
+      }
+    }
     return;
   }
   if (targets_.try_emplace(sign).second) {
@@ -29,7 +35,11 @@ void PlatformPositionChangeObserver::UpdateTarget(int32_t sign, bool listens) {
   }
 }
 
-void PlatformPositionChangeObserver::Clear() { targets_.clear(); }
+void PlatformPositionChangeObserver::Clear() {
+  targets_.clear();
+  window_origins_.clear();
+  window_origin_lost_ = false;
+}
 
 void PlatformPositionChangeObserver::RequestCheck() {
   if (targets_.empty() || check_pending_ || !task_runner_) {
@@ -62,59 +72,39 @@ void PlatformPositionChangeObserver::ScheduleRootViewCheck() {
 }
 
 void PlatformPositionChangeObserver::CheckRootViewLocation() {
-  if (targets_.empty()) {
-    return;
-  }
-  float location[2] = {0.f, 0.f};
-  if (!GetWindowOrigin(location)) {
-    window_origin_lost_ = true;
-    return;
-  }
-  if (window_origin_lost_ || location[0] != root_view_location_[0] ||
-      location[1] != root_view_location_[1]) {
-    RequestCheck();
+  for (const auto& [root_id, previous] : window_origins_) {
+    auto origin = GetWindowOrigin(root_id);
+    if (root_id == kRootId && !origin) {
+      window_origin_lost_ = true;
+      continue;
+    }
+    if (origin != previous || (root_id == kRootId && window_origin_lost_)) {
+      RequestCheck();
+      return;
+    }
   }
 }
 
-bool PlatformPositionChangeObserver::GetWindowOrigin(float origin[2]) {
-  return platform_ref_->GetRootViewLocationInWindow(origin) &&
-         std::isfinite(origin[0]) && std::isfinite(origin[1]);
+PlatformEventTargetHelper::RootOrigin
+PlatformPositionChangeObserver::GetWindowOrigin(int32_t root_id) {
+  std::array<float, 2> origin{};
+  if (!platform_ref_->GetRootLocation(root_id, CoordinateSpace::kWindow,
+                                      origin.data()) ||
+      !std::isfinite(origin[0]) || !std::isfinite(origin[1])) {
+    return std::nullopt;
+  }
+  return origin;
 }
 
 void PlatformPositionChangeObserver::DispatchPositionChange() {
   check_pending_ = false;
-  if (targets_.empty()) {
+  if (targets_.empty() || !platform_ref_->EnsureEventTargetTrees()) {
     return;
   }
-  // Without a window, keep the last rects and wait for the host to attach.
-  float origin[2] = {0.f, 0.f};
-  if (!GetWindowOrigin(origin)) {
-    window_origin_lost_ = true;
-    return;
-  }
-  if (platform_ref_->EnsureEventTargetTree(kRootId) == nullptr) {
-    return;
-  }
-  if (window_origin_lost_) {
-    // Positions may have changed while detached; report them all again.
-    window_origin_lost_ = false;
-    for (auto& [sign, last] : targets_) {
-      last.reset();
-    }
-  }
-  root_view_location_ = {origin[0], origin[1]};
-
+  const bool page_was_detached = window_origin_lost_;
+  window_origin_lost_ = false;
+  window_origins_.clear();
   auto* helper = platform_ref_->GetEventTargetHelper();
-  // Independent roots (e.g. overlays) keep their own trees; refresh them too.
-  const auto& active_root_ids = helper->GetActiveEventRootIds();
-  base::Vector<int32_t> signs;
-  signs.reserve(active_root_ids.size());
-  for (const int32_t root_id : active_root_ids) {
-    signs.push_back(root_id);
-  }
-  for (const int32_t root_id : signs) {
-    platform_ref_->EnsureEventTargetTree(root_id);
-  }
 
   BASE_STATIC_STRING_DECL(kId, "id");
   BASE_STATIC_STRING_DECL(kDataset, "dataset");
@@ -130,7 +120,7 @@ void PlatformPositionChangeObserver::DispatchPositionChange() {
   const float pixels_per_unit = helper->GetPhysicalPixelsPerLayoutUnit();
 
   // Event callbacks can synchronously change listener registrations.
-  signs.clear();
+  base::Vector<int32_t> signs;
   signs.reserve(targets_.size());
   for (const auto& [sign, last] : targets_) {
     signs.push_back(sign);
@@ -144,25 +134,46 @@ void PlatformPositionChangeObserver::DispatchPositionChange() {
     // Event bundles own registration; a target outside the tree is skipped.
     auto target = helper->GetEventTarget(sign);
     if (target == nullptr) {
+      last.reset();
       continue;
     }
 
+    const int32_t root_id = target->RootId();
+    auto [entry, inserted] = window_origins_.try_emplace(root_id);
+    if (inserted) {
+      entry->second = GetWindowOrigin(root_id);
+      if (entry->second && !helper->EnsureEventRootOffsetToPageRoot(root_id)) {
+        entry->second.reset();
+      }
+    }
+    const auto& origin = entry->second;
+    if (!origin) {
+      if (root_id == kRootId) {
+        window_origin_lost_ = true;
+      } else {
+        last.reset();
+      }
+      continue;
+    }
     float rect[4] = {0.f, 0.f, target->Width(), target->Height()};
-    if (!helper->ConvertRectFromTargetToPageRootTarget(rect, target, rect) ||
+    if (!helper->ConvertRectFromTargetToRootTarget(rect, target, rect) ||
         !std::all_of(std::begin(rect), std::end(rect),
                      [](float value) { return std::isfinite(value); })) {
       continue;
     }
     const std::array<float, 4> window_rect = {
-        (rect[0] + origin[0]) * pixels_per_unit,
-        (rect[1] + origin[1]) * pixels_per_unit,
+        (rect[0] + (*origin)[0]) * pixels_per_unit,
+        (rect[1] + (*origin)[1]) * pixels_per_unit,
         (rect[2] - rect[0]) * pixels_per_unit,
         (rect[3] - rect[1]) * pixels_per_unit};
-    if (last && *last == window_rect) {
+    if (last && *last == window_rect &&
+        !(root_id == kRootId && page_was_detached)) {
       continue;
     }
     last = window_rect;
 
+    helper->OffsetRect(rect,
+                       helper->GetEventRootOffsetToPageRoot(root_id).data());
     auto detail = lepus::Dictionary::Create();
     detail->SetValue(kId, target->IDSelector());
     const auto& dataset = target->Dataset();

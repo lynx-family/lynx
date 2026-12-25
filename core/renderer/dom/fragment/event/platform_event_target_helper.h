@@ -6,10 +6,12 @@
 #define CORE_RENDERER_DOM_FRAGMENT_EVENT_PLATFORM_EVENT_TARGET_HELPER_H_
 
 #include <array>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
 
+#include "base/include/vector.h"
 #include "core/renderer/dom/fragment/event/platform_event_target.h"
 #include "core/value_wrapper/value_impl_lepus.h"
 
@@ -17,6 +19,8 @@ namespace lynx {
 namespace tasm {
 class PlatformRendererImpl;
 class NativePaintingCtxPlatformRef;
+
+enum class CoordinateSpace { kScreen, kWindow };
 
 // Shared conversion for event-target state and native host synchronization.
 LynxEventPropStatus EventPropValueToStatus(const lepus::Value& value);
@@ -42,6 +46,8 @@ class PlatformEventTargetHelper {
   void ClearActiveEventRoots();
   bool SetEventRootOffsetToPageRoot(int32_t root_id, float offset_x,
                                     float offset_y);
+  bool EnsureEventRootOffsetToPageRoot(int32_t root_id);
+  std::array<float, 2> GetEventRootOffsetToPageRoot(int32_t root_id) const;
   void RemoveEventRootOffsetToPageRoot(int32_t root_id);
   fml::RefPtr<PlatformEventTarget> GetEventRootTree(int32_t root_id) const;
   void SetEventRootTree(int32_t root_id,
@@ -71,15 +77,11 @@ class PlatformEventTargetHelper {
       float res[2], const fml::RefPtr<PlatformEventTarget>& target,
       const fml::RefPtr<PlatformEventTarget>& another, float point[2]);
 
-  void ConvertPointFromTargetToRootTarget(
+  bool ConvertPointFromTargetToRootTarget(
       float res[2], const fml::RefPtr<PlatformEventTarget>& target,
       float point[2]);
 
   void ConvertPointFromTargetToPageRootTarget(
-      float res[2], const fml::RefPtr<PlatformEventTarget>& target,
-      float point[2]);
-
-  void ConvertPointFromTargetToScreen(
       float res[2], const fml::RefPtr<PlatformEventTarget>& target,
       float point[2]);
 
@@ -96,7 +98,7 @@ class PlatformEventTargetHelper {
       float res[4], const fml::RefPtr<PlatformEventTarget>& target,
       const fml::RefPtr<PlatformEventTarget>& another, float rect[4]);
 
-  void ConvertRectFromTargetToRootTarget(
+  bool ConvertRectFromTargetToRootTarget(
       float res[4], const fml::RefPtr<PlatformEventTarget>& target,
       float rect[4]);
 
@@ -112,10 +114,7 @@ class PlatformEventTargetHelper {
   bool CheckViewportIntersectWithRatio(float rect[4], float another[4],
                                        float ratio);
 
-  bool GetTreeRootOffsetToPageRootTarget(
-      const fml::RefPtr<PlatformEventTarget>& target, float offset[2]);
-
-  void OffsetPoint(float point[2], const float offset[2]);
+  static void OffsetPoint(float point[2], const float offset[2]);
   void OffsetRect(float rect[4], const float offset[2]);
 
   void SetLayoutsUnitPerPx(float layouts_unit_per_px) {
@@ -136,7 +135,10 @@ class PlatformEventTargetHelper {
   }
   float GetLayoutsUnitPerRpx() const { return layouts_unit_per_rpx_; }
 
-  void GetRootViewLocationOnScreen(float location[2]);
+  using RootOrigin = std::optional<std::array<float, 2>>;
+  using RootOrigins = base::InlineOrderedFlatMap<int32_t, RootOrigin, 2>;
+  RootOrigin GetRootOrigin(int32_t root_id, CoordinateSpace space) const;
+  RootOrigin GetRootOriginOnScreen(int32_t root_id) const;
   // Uses the same coordinate units as the display list and pointer events:
   // physical pixels on Android, points on iOS, and vp on Harmony.
   void GetScreenSize(float size[2]);

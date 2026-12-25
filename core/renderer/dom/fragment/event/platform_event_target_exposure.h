@@ -97,9 +97,6 @@ class PlatformEventTargetExposure
   void ResetCommonAncestorRectMap();
   void UpdateWindowRectIfNeeded(PlatformEventTargetHelper* helper);
   void RefreshVisibleTargetRefs();
-  bool GetTreeRootOriginOnScreen(const fml::RefPtr<PlatformEventTarget>& target,
-                                 const float root_view_origin_on_screen[2],
-                                 float tree_root_origin_on_screen[2]) const;
   void ScheduleNextExposureCheck();
   void DoExposureCheck();
   void SendEvent(const std::set<ExposureTargetDetail>& targets,
