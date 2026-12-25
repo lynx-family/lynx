@@ -75,6 +75,7 @@ import com.lynx.tasm.behavior.PropsConstants;
 import com.lynx.tasm.behavior.StyleConstants;
 import com.lynx.tasm.behavior.herotransition.HeroAnimOwner;
 import com.lynx.tasm.behavior.herotransition.HeroTransitionManager;
+import com.lynx.tasm.behavior.render.IRendererHost;
 import com.lynx.tasm.behavior.ui.accessibility.CustomAccessibilityDelegateCompat;
 import com.lynx.tasm.behavior.ui.accessibility.LynxAccessibilityWrapper;
 import com.lynx.tasm.behavior.ui.list.UIList;
@@ -980,6 +981,14 @@ public abstract class LynxUI<T extends View> extends LynxBaseUI implements IProc
     handleLayout();
   }
 
+  final boolean canApplyViewProperties() {
+    return mView != null && mView.isHardwareAccelerated()
+        && mView.getLayerType() == View.LAYER_TYPE_NONE
+        && (!(mView instanceof IRendererHost) || ((IRendererHost) mView).getRenderer() == null)
+        && !(this instanceof UIShadowProxy) && !(mParent instanceof UIShadowProxy)
+        && getSkewX() == 0 && getSkewY() == 0;
+  }
+
   @Override
   public void onAnimationNodeReady() {
     super.onAnimationNodeReady();
@@ -989,7 +998,7 @@ public abstract class LynxUI<T extends View> extends LynxBaseUI implements IProc
     // 2. Apply transform
     if (shouldDoTransform()) {
       // 2.1 apply transform-origin
-      mBackgroundManager.setTransformOrigin(mTransformOrigin);
+      mBackgroundManager.setTransformOrigin(mTransformOrigin, mViewOnlyTransform);
 
       // 2.2 apply transform
       if (shouldDoTransformTransition()) {
@@ -998,7 +1007,7 @@ public abstract class LynxUI<T extends View> extends LynxBaseUI implements IProc
         if (mTransitionAnimator != null) {
           mTransitionAnimator.endTransitionAnimator(AnimationConstant.PROP_TRANSFORM);
         }
-        mBackgroundManager.setTransform(mTransformRaw);
+        mBackgroundManager.setTransform(mTransformRaw, mViewOnlyTransform);
         if (mOffsetPath != null) {
           mOffsetHasChanged = true;
         }
