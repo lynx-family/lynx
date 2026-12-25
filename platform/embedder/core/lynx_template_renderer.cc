@@ -776,14 +776,14 @@ void LynxTemplateRenderer::LoadTemplateFromURL(
     const std::shared_ptr<tasm::TemplateData> init_data) {
   UpdateGenericInfoURL(url);
 
-  static constexpr const char* kFileScheme = "file://";
-  static constexpr const char* kAssetsScheme = "assets://";
-  const bool is_local_scheme = base::BeginsWith(url, kFileScheme) ||
-                               base::BeginsWith(url, kAssetsScheme);
+  // Embedder Lite leaves template URL loading to the host fetcher.
+  bool allow_local_fallback =
+      !ENABLE_EMBEDDER_LITE &&
+      (base::BeginsWith(url, "file://") || base::BeginsWith(url, "assets://"));
 
   auto resource_loader = settings_.resource_loader;
   if (!resource_loader) {
-    if (is_local_scheme) {
+    if (allow_local_fallback) {
       LoadTemplate(url, LoadJSSource(url), nullptr, init_data);
     } else {
       OnErrorOccurred(
@@ -796,16 +796,17 @@ void LynxTemplateRenderer::LoadTemplateFromURL(
   pub::LynxResourceRequest req{.url = url,
                                .type = pub::LynxResourceType::kTemplate};
   resource_loader->LoadResource(
-      req, [weak_flag = weak_flag_->weak_from_this(),
-            task_runner = shell_->GetRunners()->GetUITaskRunner(), url,
-            init_data, is_local_scheme](pub::LynxResourceResponse& response) {
+      req,
+      [weak_flag = weak_flag_->weak_from_this(),
+       task_runner = shell_->GetRunners()->GetUITaskRunner(), url, init_data,
+       allow_local_fallback](pub::LynxResourceResponse& response) {
         std::shared_ptr<tasm::LynxTemplateBundle> bundle;
         if (response.Success() && response.bundle) {
           // The provider's bundle is borrowed until this callback returns.
           bundle = std::make_shared<tasm::LynxTemplateBundle>(
               *static_cast<tasm::LynxTemplateBundle*>(response.bundle));
         }
-        const bool fallback = is_local_scheme && !bundle &&
+        const bool fallback = allow_local_fallback && !bundle &&
                               (!response.Success() || response.data.empty());
         fml::TaskRunner::RunNowOrPostTask(
             task_runner,
