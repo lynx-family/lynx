@@ -72,6 +72,17 @@ void ScrollCoordinatorScrollView::SetFoldExpanded(float header_offset_px,
   }
 }
 
+void ScrollCoordinatorScrollView::SetToolbarHeight(float height) {
+  if (toolbar_height_ != height) {
+    toolbar_height_ = height;
+    MarkNeedsLayout();
+  }
+}
+
+float ScrollCoordinatorScrollView::MaxFoldOffset() const {
+  return std::min(max_scroll_offset_, GetRenderScroll()->MaxScrollHeight());
+}
+
 void ScrollCoordinatorScrollView::SetHeadOverSlot(bool head_over_slot) {
   if (head_over_slot != head_over_slot_) {
     head_over_slot_ = head_over_slot;
@@ -119,7 +130,17 @@ void ScrollCoordinatorScrollView::OnLayout(LayoutContext* context) {
   // toolbar. If not, we need to ensure compatibility for this situation.
   slot_->SetY(std::max(header_->Height() + header_->Top(), toolbar_height_));
   max_scroll_offset_ = std::max(0.f, header_->Height() - toolbar_height_);
-  GetRenderScroll()->AddOverflowFromChildren();
+  auto* render_scroll = GetRenderScroll();
+  render_scroll->AddOverflowFromChildren();
+  const float max_offset = MaxFoldOffset();
+  if (scroll_offset_.y() > max_offset) {
+    render_scroll->SetScrollTop(max_offset);
+    scroll_offset_.SetY(max_offset);
+    UpdateScrollStateAndNotify(/*force_offset_event=*/true);
+    Invalidate();
+  } else {
+    SyncState();
+  }
 }
 
 void ScrollCoordinatorScrollView::RemoveChild(BaseView* child) {
@@ -147,8 +168,7 @@ void ScrollCoordinatorScrollView::AddEventCallback(const char* event) {
 }
 
 void ScrollCoordinatorScrollView::OnScrollUpdate(float offset) {
-  float delta = offset - scroll_offset_.y();
-  DoScroll({0.f, delta});
+  DoScroll({0.f, offset - scroll_offset_.y()});
 }
 
 ScrollCoordinatorScrollView::State ScrollCoordinatorScrollView::GetState()
@@ -157,7 +177,7 @@ ScrollCoordinatorScrollView::State ScrollCoordinatorScrollView::GetState()
 }
 
 void ScrollCoordinatorScrollView::SyncState() {
-  if (scroll_offset_.y() >= max_scroll_offset_) {
+  if (scroll_offset_.y() >= MaxFoldOffset()) {
     state_ = State::FULLY_FOLD;
   } else if (scroll_offset_.y() == 0.f) {
     state_ = State::FULLY_OPEN;
@@ -173,6 +193,11 @@ bool ScrollCoordinatorScrollView::CaptureScroll(FloatPoint delta) {
 
 void ScrollCoordinatorScrollView::OnChildSizeChanged(BaseView* child) {
   GetRenderScroll()->AddOverflowFromChildren();
+  if (child == header_ &&
+      max_scroll_offset_ !=
+          std::max(0.f, header_->Height() - toolbar_height_)) {
+    MarkNeedsLayout();
+  }
 }
 
 FloatPoint ScrollCoordinatorScrollView::DoScroll(FloatPoint delta,
@@ -186,15 +211,28 @@ FloatPoint ScrollCoordinatorScrollView::DoScroll(FloatPoint delta,
   if (delta.y() < 0 && res) {
     return {0, 0};
   }
-  return NestedScrollable::DoScroll(delta, by_user_input, ignore_repaint);
+  // The slot can overflow beyond the fold limit. Leave that part of the
+  // gesture for the next scroller in the nested chain.
+  const float remaining = std::max(0.f, MaxFoldOffset() - scroll_offset_.y());
+  const float dy = std::min(delta.y(), remaining);
+  auto unconsumed = NestedScrollable::DoScroll({delta.x(), dy}, by_user_input,
+                                               ignore_repaint);
+  unconsumed.SetY(unconsumed.y() + (delta.y() - dy));
+  return unconsumed;
 }
 
 void ScrollCoordinatorScrollView::DidScroll() {
+  UpdateScrollStateAndNotify(/*force_offset_event=*/false);
+}
+
+void ScrollCoordinatorScrollView::UpdateScrollStateAndNotify(
+    bool force_offset_event) {
   SyncState();
   float offset_y = GetScrollOffset().y();
   bool exceeds_threshold = std::abs(offset_y - last_sent_offset_y_) >
                            granularity_ * max_scroll_offset_;
-  if (exceeds_threshold && HasEvent(event_attr::kEventOffset)) {
+  if ((force_offset_event || exceeds_threshold) &&
+      HasEvent(event_attr::kEventOffset)) {
     // The scroll coordinator uses its wrapper parent's id.
     page_view()->SendEvent(callback_id_, event_attr::kEventOffset,
                            {"offset", "height"}, offset_y, max_scroll_offset_);

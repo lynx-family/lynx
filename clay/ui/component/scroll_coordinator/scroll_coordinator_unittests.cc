@@ -2,15 +2,21 @@
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
+#include <algorithm>
 #include <memory>
 #include <utility>
+#include <vector>
 
+#include "clay/ui/component/component_constants.h"
+#include "clay/ui/component/css_property.h"
 #include "clay/ui/component/image_view.h"
+#include "clay/ui/component/nested_scroll/nested_scroll_manager.h"
 #include "clay/ui/component/scroll_coordinator/scroll_coordinator.h"
 #include "clay/ui/component/scroll_coordinator/scroll_coordinator_slot_drag.h"
 #include "clay/ui/component/scroll_view.h"
 #include "clay/ui/component/view_registry.h"
 #include "clay/ui/component/xelement_tag_mapping.h"
+#include "clay/ui/gesture/gesture_manager.h"
 #include "clay/ui/testing/ui_test.h"
 
 namespace clay {
@@ -127,6 +133,176 @@ TEST_F_UI(ScrollCoordinatorTest, Layout) {
   EXPECT_EQ(header_->Top(), 0);
   EXPECT_EQ(tool_bar_->Top(), 0);
   EXPECT_EQ(scroll_view_->AbsoluteLocationWithScroll().y(), 200);
+}
+
+TEST_F_UI(ScrollCoordinatorTest, HeaderShrinkRestoresSlotBottom) {
+  auto* coordinator_scroll = scroll_coordinator_->GetScrollView();
+  scroll_view_->SetOverflow(CSSProperty::OVERFLOW_HIDDEN);
+  coordinator_scroll->SetFoldExpanded(150.f, false);
+  ASSERT_FLOAT_EQ(scroll_coordinator_->ScrollY(), 150.f);
+  scroll_view_->OnScrollUpdate(60.f);
+  ASSERT_FLOAT_EQ(scroll_view_->GetScrollOffset().y(), 60.f);
+
+  scroll_coordinator_->AddEventCallback(event_attr::kEventOffset);
+  EXPECT_CALL(*this, OnCustomEvent(event_attr::kEventOffset, ::testing::_))
+      .WillOnce([](const std::string&, const Value::Map& params) {
+        const auto offset = params.find("offset");
+        const auto height = params.find("height");
+        ASSERT_NE(offset, params.end());
+        ASSERT_NE(height, params.end());
+        ASSERT_TRUE(offset->second.IsNumber());
+        ASSERT_TRUE(height->second.IsNumber());
+        EXPECT_FLOAT_EQ(offset->second.GetFloat(), 50.f);
+        EXPECT_FLOAT_EQ(height->second.GetFloat(), 50.f);
+      });
+  header_->SetHeight(100.f);
+  scroll_view_->Parent()->SetBound(0, 0, 300, 450);
+  Layout();
+
+  EXPECT_FLOAT_EQ(scroll_coordinator_->ScrollY(), 50.f);
+  EXPECT_FLOAT_EQ(coordinator_scroll->GetRenderScroll()->ScrollTop(), 50.f);
+  EXPECT_TRUE(scroll_coordinator_->IsAtBorder(false));
+  EXPECT_FLOAT_EQ(scroll_view_->GetScrollOffset().y(), 60.f);
+  EXPECT_FLOAT_EQ(
+      scroll_view_->AbsoluteLocationWithScroll().y() + scroll_view_->Height(),
+      500.f);
+  HitTestResult result;
+  page_->HitTest(
+      CreatePointer(0, PointerEvent::EventType::kDownEvent, {150, 475}),
+      result);
+  EXPECT_TRUE(std::any_of(
+      result.begin(), result.end(),
+      [this](const auto& hit) { return hit.get() == content_view_.get(); }));
+}
+
+TEST_F_UI(ScrollCoordinatorTest, HeaderOnlyResizePreservesInRangeOffset) {
+  scroll_coordinator_->GetScrollView()->SetFoldExpanded(50.f, false);
+  ASSERT_FALSE(scroll_coordinator_->IsAtBorder(false));
+
+  header_->SetHeight(100.f);
+  Layout();
+  EXPECT_FLOAT_EQ(scroll_coordinator_->ScrollY(), 50.f);
+  EXPECT_TRUE(scroll_coordinator_->IsAtBorder(false));
+
+  header_->SetHeight(200.f);
+  Layout();
+  EXPECT_FLOAT_EQ(scroll_coordinator_->ScrollY(), 50.f);
+  EXPECT_FALSE(scroll_coordinator_->IsAtBorder(false));
+}
+
+TEST_F_UI(ScrollCoordinatorTest, ToolbarGrowthUpdatesFoldRange) {
+  scroll_coordinator_->GetScrollView()->SetFoldExpanded(150.f, false);
+  ASSERT_FLOAT_EQ(scroll_coordinator_->ScrollY(), 150.f);
+
+  tool_bar_->SetHeight(200.f);
+  Layout();
+  EXPECT_FLOAT_EQ(scroll_coordinator_->ScrollY(), 0.f);
+  EXPECT_TRUE(scroll_coordinator_->IsAtBorder(true));
+  EXPECT_TRUE(scroll_coordinator_->IsAtBorder(false));
+}
+
+TEST_F_UI(ScrollCoordinatorTest, NestedDragHandsOffAtReducedFoldLimit) {
+  auto* outer = scroll_coordinator_->GetScrollView();
+  outer->SetFoldExpanded(150.f, false);
+  tool_bar_->SetHeight(100.f);
+  Layout();
+  ASSERT_FLOAT_EQ(outer->GetScrollOffset().y(), 100.f);
+  ASSERT_FLOAT_EQ(outer->GetRenderScroll()->MaxScrollHeight(), 150.f);
+
+  auto* manager = page_->nested_scroll_manager();
+  manager->DragStart(scroll_view_.get());
+  manager->DragUpdate(scroll_view_.get(), {0.f, 20.f});
+  EXPECT_FLOAT_EQ(outer->GetScrollOffset().y(), 100.f);
+  EXPECT_FLOAT_EQ(scroll_view_->GetScrollOffset().y(), 20.f);
+
+  manager->DragUpdate(scroll_view_.get(), {0.f, -40.f});
+  EXPECT_FLOAT_EQ(outer->GetScrollOffset().y(), 80.f);
+  EXPECT_FLOAT_EQ(scroll_view_->GetScrollOffset().y(), 0.f);
+  manager->DragUpdate(scroll_view_.get(), {0.f, 50.f});
+  EXPECT_FLOAT_EQ(outer->GetScrollOffset().y(), 100.f);
+  EXPECT_FLOAT_EQ(scroll_view_->GetScrollOffset().y(), 30.f);
+  auto* slot = scroll_view_->Parent();
+  slot->SetBound(0, slot->Top(), 280, slot->Height());
+  Layout();
+  EXPECT_FLOAT_EQ(outer->GetScrollOffset().y(), 100.f);
+  EXPECT_FLOAT_EQ(scroll_view_->GetScrollOffset().y(), 30.f);
+  manager->DragEnd(scroll_view_.get(), {0.f, 0.f});
+}
+
+TEST_F_UI(ScrollCoordinatorTest, PhysicalEndReportsFoldedToNativeGestures) {
+  auto* outer = scroll_coordinator_->GetScrollView();
+  auto* slot = scroll_view_->Parent();
+  slot->SetBound(0, slot->Top(), 300, 400);
+  scroll_view_->SetHeight(400.f);
+  tool_bar_->SetHeight(100.f);
+  Layout();
+  outer->SetFoldExpanded(100.f, false);
+  ASSERT_TRUE(scroll_coordinator_->IsAtBorder(false));
+  tool_bar_->SetHeight(50.f);
+  Layout();
+  ASSERT_FLOAT_EQ(outer->GetRenderScroll()->MaxScrollHeight(), 100.f);
+  ASSERT_FLOAT_EQ(outer->GetScrollOffset().y(), 100.f);
+  EXPECT_TRUE(scroll_coordinator_->IsAtBorder(false));
+  page_->DispatchPointerEvent(
+      {CreatePointer(0, PointerEvent::EventType::kDownEvent, {150, 300})});
+  const auto& result = page_->gesture_manager()->GetHitTestResponsiveResult();
+  EXPECT_TRUE(result.has_cxx_fold_view);
+  EXPECT_TRUE(result.cxx_foldview_is_fold);
+  page_->DispatchPointerEvent(
+      {CreatePointer(0, PointerEvent::EventType::kUpEvent, {150, 300})});
+}
+
+TEST_F_UI(ScrollCoordinatorTest, RemovingToolbarExtendsSmoothFoldRange) {
+  auto* outer = scroll_coordinator_->GetScrollView();
+  auto* slot = scroll_view_->Parent();
+  slot->SetBound(0, slot->Top(), 300, 500);
+  Layout();
+  outer->SetFoldExpanded(150.f, false);
+  ASSERT_TRUE(scroll_coordinator_->IsAtBorder(false));
+  scroll_coordinator_->RemoveChild(tool_bar_.get());
+  Layout();
+  EXPECT_FALSE(scroll_coordinator_->IsAtBorder(false));
+  scroll_coordinator_->setFoldExpanded(
+      CreateLynxModuleValues({"offset", "smooth"}, {Value(200), Value(true)}),
+      [](auto, auto) {});
+  DoAnimation(1000);
+  EXPECT_FLOAT_EQ(outer->GetScrollOffset().y(), 200.f);
+  EXPECT_TRUE(scroll_coordinator_->IsAtBorder(false));
+}
+
+TEST_F_UI(ScrollCoordinatorTest, SmallLayoutClampNotifiesOffsetOnce) {
+  std::vector<std::pair<float, float>> events;
+  scroll_coordinator_->AddEventCallback(event_attr::kEventOffset);
+  EXPECT_CALL(*this, OnCustomEvent(event_attr::kEventOffset, ::testing::_))
+      .WillRepeatedly([&events](const std::string&, const Value::Map& params) {
+        events.emplace_back(params.at("offset").GetFloat(),
+                            params.at("height").GetFloat());
+      });
+  auto* outer = scroll_coordinator_->GetScrollView();
+  outer->SetFoldExpanded(150.f, false);
+  ASSERT_THAT(events, ::testing::ElementsAre(std::make_pair(150.f, 150.f)));
+  header_->SetHeight(199.f);
+  Layout();
+  ASSERT_FLOAT_EQ(outer->GetScrollOffset().y(), 149.f);
+  ASSERT_THAT(events, ::testing::ElementsAre(std::make_pair(150.f, 150.f),
+                                             std::make_pair(149.f, 149.f)));
+  Layout();
+  outer->OnScrollUpdate(148.f);
+  EXPECT_FLOAT_EQ(outer->GetScrollOffset().y(), 148.f);
+  EXPECT_EQ(events.size(), 2u);
+}
+
+TEST_F_UI(ScrollCoordinatorTest, SmoothFoldRespectsRangeAfterHeaderShrink) {
+  auto* coordinator_scroll = scroll_coordinator_->GetScrollView();
+  coordinator_scroll->SetFoldExpanded(150.f, true);
+  header_->SetHeight(100.f);
+  scroll_view_->Parent()->SetBound(0, 0, 300, 550);
+  Layout();
+
+  ASSERT_GT(coordinator_scroll->GetRenderScroll()->MaxScrollHeight(), 50.f);
+  DoAnimation();
+  EXPECT_FLOAT_EQ(scroll_coordinator_->ScrollY(), 50.f);
+  EXPECT_TRUE(scroll_coordinator_->IsAtBorder(false));
 }
 
 TEST_F_UI(ScrollCoordinatorTest,
