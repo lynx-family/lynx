@@ -1,0 +1,42 @@
+summary: Returns node information for a location in the page, in CSS pixels relative to the Lynx page.
+parameters:
+  - name: x
+    type: integer
+    description: X coordinate.
+  - name: y
+    type: integer
+    description: Y coordinate.
+  - name: includeUserAgentShadowDOM
+    type: boolean
+    optional: true
+    description: Accepted for compatibility; Lynx ignores this flag.
+  - name: ignorePointerEventsNone
+    type: boolean
+    optional: true
+    description: 'Whether to ignore pointer-events: none on elements and hit test them.'
+returns:
+  - name: backendNodeId
+    ref: DOM.BackendNodeId
+    description: Resulting node.
+  - name: nodeId
+    ref: DOM.NodeId
+    description: Id of the node at the given coordinates.
+  - name: frameId
+    ref: Page.FrameId
+    optional: true
+    description: Frame this node belongs to. Lynx has no frames and never sends it.
+notes:
+  - 'Lynx deviation from upstream: frameId is optional because Lynx has no frames, and nodeId is always sent.'
+examples:
+  - title: Look up the node at a point
+    request:
+      id: 1
+      method: DOM.getNodeForLocation
+      params:
+        x: 10
+        y: 20
+    response:
+      id: 1
+      result:
+        backendNodeId: 7
+        nodeId: 7

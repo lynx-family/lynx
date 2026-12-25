@@ -10,12 +10,15 @@ returns:
   - name: rawTextValues
     type: array
     description: Raw text child entries collected from the requested text node. Empty when the node is missing, detached, not a text element, or has no raw-text children with text attributes.
-  - name: 'rawTextValues[].nodeId'
-    type: integer
-    description: DevTool node id of the raw-text child.
-  - name: 'rawTextValues[].text'
-    type: string
-    description: Text attribute value from the raw-text child.
+    items:
+      type: object
+      properties:
+        - name: nodeId
+          type: integer
+          description: DevTool node id of the raw-text child.
+        - name: text
+          type: string
+          description: Text attribute value from the raw-text child.
 events: []
 notes:
   - Dispatches through LynxDevToolMediator to InspectorTasmExecutor on the TASM thread.

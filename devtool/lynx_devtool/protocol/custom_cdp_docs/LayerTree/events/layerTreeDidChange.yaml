@@ -1,0 +1,87 @@
+summary: Reports Lynx layers and available platform geometry.
+parameters:
+  - name: layers
+    type: array
+    optional: true
+    description: Layer tree, absent if not in the compositing mode.
+    items:
+      type: object
+      description: Information about a compositing layer.
+      properties:
+        - name: layerId
+          description: The unique id for this layer.
+          ref: LayerTree.LayerId
+        - name: parentLayerId
+          description: The id of parent (not present for root).
+          optional: true
+          ref: LayerTree.LayerId
+        - name: backendNodeId
+          description: The backend id for the node associated with this layer.
+          optional: true
+          ref: DOM.BackendNodeId
+        - name: offsetX
+          description: Offset from parent layer, X coordinate.
+          type:
+            - number
+            - 'null'
+        - name: offsetY
+          description: Offset from parent layer, Y coordinate.
+          type:
+            - number
+            - 'null'
+        - name: width
+          description: Layer width.
+          type:
+            - number
+            - 'null'
+        - name: height
+          description: Layer height.
+          type:
+            - number
+            - 'null'
+        - name: transform
+          description: Transformation matrix for layer, default is identity matrix.
+          optional: true
+          type: array
+          items:
+            type: number
+        - name: anchorX
+          description: Transform anchor point X, absent if no transform specified.
+          optional: true
+          type: number
+        - name: anchorY
+          description: Transform anchor point Y, absent if no transform specified.
+          optional: true
+          type: number
+        - name: anchorZ
+          description: Transform anchor point Z, absent if no transform specified.
+          optional: true
+          type: number
+        - name: paintCount
+          description: Indicates how many time this layer has painted.
+          type: integer
+        - name: drawsContent
+          description:
+            'Indicates whether this layer hosts any content, rather than being
+            used for
+
+            transform/scrolling purposes only.'
+          type: boolean
+        - name: invisible
+          description: Set if layer is not visible.
+          optional: true
+          type: boolean
+        - name: scrollRects
+          description: Rectangles scrolling on main thread only.
+          optional: true
+          type: array
+          items:
+            ref: LayerTree.ScrollRect
+            description: Rectangle where scrolling happens on the main thread.
+        - name: stickyPositionConstraint
+          description: Sticky position constraint information.
+          optional: true
+          ref: LayerTree.StickyPositionConstraint
+notes:
+  - Lynx uses null geometry until the platform supplies a box model, preserving the
+    existing client representation.

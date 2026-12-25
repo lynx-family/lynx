@@ -1,0 +1,50 @@
+summary: Returns present frame resource tree. Lynx reports a single frame and an empty resource list.
+parameters: []
+returns:
+  - name: frameTree
+    type: object
+    description: Frame resource tree.
+    properties:
+      - name: frame
+        type: object
+        description: The frame that holds the Lynx page. Lynx has no frames or loader, so id and loaderId are always empty strings.
+        properties:
+          - name: id
+            ref: Page.FrameId
+            description: Frame id. Always an empty string.
+          - name: loaderId
+            ref: Network.LoaderId
+            description: Loader identifier. Always an empty string.
+          - name: url
+            type: string
+            description: Frame document URL.
+          - name: securityOrigin
+            type: string
+            description: Frame document's security origin.
+          - name: mimeType
+            type: string
+            description: Frame document's mimeType as determined by the browser.
+      - name: resources
+        type: array
+        items:
+          type: object
+          description: Information about the Resource on the page.
+        description: Child frames and resources. Always empty.
+notes:
+  - 'Lynx deviation from upstream: frame carries only id, loaderId, url, securityOrigin and mimeType, and resources is always empty.'
+examples:
+  - title: Get the resource tree
+    request:
+      id: 1
+      method: Page.getResourceTree
+    response:
+      id: 1
+      result:
+        frameTree:
+          frame:
+            id: ''
+            loaderId: ''
+            url: 'http://lynx.local/'
+            securityOrigin: '://'
+            mimeType: text/html
+          resources: []

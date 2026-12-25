@@ -1,0 +1,8 @@
+summary: Reports that a shared data entry was added.
+parameters:
+  - name: key
+    type: string
+    description: Key of the shared data entry.
+  - name: value
+    type: string
+    description: Value of the added entry.

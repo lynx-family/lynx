@@ -1,0 +1,65 @@
+summary: Highlights a node by temporarily overriding its background color.
+parameters:
+  - name: highlightConfig
+    type: object
+    description:
+      Standard highlight configuration. Lynx only applies contentColor; other
+      members are accepted and ignored.
+    properties:
+      - name: contentColor
+        type: object
+        optional: true
+        description: Background color applied to the node while it is highlighted.
+        properties:
+          - name: r
+            type: integer
+            minimum: 0
+            maximum: 255
+            description: The red component, in the [0-255] range.
+          - name: g
+            type: integer
+            minimum: 0
+            maximum: 255
+            description: The green component, in the [0-255] range.
+          - name: b
+            type: integer
+            minimum: 0
+            maximum: 255
+            description: The blue component, in the [0-255] range.
+          - name: a
+            type: number
+            optional: true
+            default: 1
+            minimum: 0
+            maximum: 1
+            description: 'The alpha component, in the [0-1] range (default: 1).'
+  - name: nodeId
+    type: integer
+    description:
+      Node to highlight. Lynx requires nodeId; backendNodeId, objectId and
+      selector are not supported.
+    minimum: 0
+    maximum: 2147483647
+returns: []
+events: []
+notes:
+  - Lynx requires nodeId, unlike the standard method where it is optional.
+  - Highlighting a node restores the inline style of the previously highlighted node
+    first.
+  - Without contentColor the previous highlight is cleared and no new style is applied.
+examples:
+  - title: Highlight a node in translucent blue
+    request:
+      id: 1
+      method: Overlay.highlightNode
+      params:
+        nodeId: 12
+        highlightConfig:
+          contentColor:
+            r: 111
+            g: 168
+            b: 220
+            a: 0.66
+    response:
+      id: 1
+      result: {}

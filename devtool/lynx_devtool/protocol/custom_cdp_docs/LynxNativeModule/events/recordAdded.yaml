@@ -1,0 +1,5 @@
+summary: Reports that a NativeModule invocation, callback or global event was recorded.
+parameters:
+  - name: record
+    type: object
+    description: The added record, in the same form as the items returned by LynxNativeModule.getRecords.

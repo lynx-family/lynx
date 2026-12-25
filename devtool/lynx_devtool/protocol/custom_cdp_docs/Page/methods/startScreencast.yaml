@@ -3,19 +3,51 @@ parameters:
   - name: enableBetterScreencast
     type: boolean
     optional: true
+    default: false
     description: Opt in to numbered Android JPEG frames at up to 8 fps. Defaults to false. PNG and Clay keep their existing capture paths.
   - name: screencastEncoding
     type: string
     optional: true
     enum: [jpeg-delta-v1]
     description: With enableBetterScreencast, explicitly accept cropped JPEG updates. Omit to receive complete JPEG images only. Other platforms ignore this option.
+  - name: format
+    type: string
+    optional: true
+    enum: [jpeg, png]
+    description: Image compression format. Lynx encodes png when requested and jpeg otherwise.
+  - name: quality
+    type: integer
+    optional: true
+    minimum: 0
+    maximum: 100
+    description: Compression quality from range [0..100].
+  - name: maxWidth
+    type: integer
+    optional: true
+    minimum: 0
+    maximum: 2147483647
+    description: Maximum screenshot width.
+  - name: maxHeight
+    type: integer
+    optional: true
+    minimum: 0
+    maximum: 2147483647
+    description: Maximum screenshot height.
+  - name: everyNthFrame
+    type: integer
+    optional: true
+    minimum: 0
+    maximum: 2147483647
+    description: Send every n-th frame.
   - name: mode
     type: string
     optional: true
     enum: [fullscreen, lynxview]
     description: Lynx-specific capture mode. Use fullscreen to capture the host screen or lynxview to capture the LynxView bounds.
 returns: []
-events: []
+events:
+  - Page.screencastFrame
+  - Page.screencastVisibilityChanged
 notes:
   - By default, Android view JPEG requests with both size limits use shared capture and skip unchanged pixels before encoding. They send complete images at up to one frame per second and accept the existing frame acknowledgement without a frame ID.
   - The optimized Android pipeline defaults to a 720 by 1280 bounding box and caps each requested dimension at 1920 pixels. It preserves aspect ratio and does not upscale.
@@ -24,6 +56,7 @@ notes:
   - For a full frame, replace the canvas and reference ID. For a delta, require baseFrameId to match the last applied frameId and decode the JPEG into the indicated rectangle. Apply frames serially and only then ACK. The data field is always a base64 JPEG, without an additional compression layer.
   - Send frameApplied false in Page.screencastFrameAck if decoding fails or the reference is missing. This requests a full frame. A missing ACK triggers a full-frame retry after two seconds. Reject deltas until the replacement full frame is applied.
   - A changed area at or above 35 percent of the full image is sent as a full frame. A full frame is also forced after 60 delta frames, a size change, pause/resume, or a rejected frame. Identical images are skipped before JPEG encoding.
+  - format, quality, maxWidth, maxHeight and everyNthFrame are the standard parameters; Lynx bounds the integers to the 32-bit range it stores.
   - mode is a Lynx extension to the standard Page.startScreencast parameters.
   - The selected mode is stored in process-wide DevTool screenshot status, not in ScreenshotRequest. Screenshot capture, hit testing, box-model calculation, and touch emulation read that status.
   - When no mode has been stored, Android, iOS, and Harmony native implementations default to fullscreen.

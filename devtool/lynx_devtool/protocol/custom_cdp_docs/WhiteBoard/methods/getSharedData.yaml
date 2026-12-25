@@ -4,12 +4,15 @@ returns:
   - name: entries
     type: array
     description: Shared-data entries currently stored in the WhiteBoard.
-  - name: 'entries[].key'
-    type: string
-    description: Shared-data key.
-  - name: 'entries[].value'
-    type: string
-    description: JSON text for the shared-data value.
+    items:
+      type: object
+      properties:
+        - name: key
+          type: string
+          description: Shared-data key.
+        - name: value
+          type: string
+          description: JSON text for the shared-data value.
 events: []
 notes:
   - Requires WhiteBoard.enable first. If the delegate is disabled, the current handler returns without sending a CDP response.
@@ -18,7 +21,7 @@ notes:
   - The native implementation does not read request params.
   - Values are returned as serialized JSON text strings.
   - Returns a CDP error with code -32000 and message Failed to get shared data! when the WhiteBoard instance is unavailable.
-  - If no WhiteBoard inspector delegate is attached, the current handler does not send an explicit CDP response.
+  - If no WhiteBoard inspector delegate is attached, the handler returns ServerError.
 examples:
   - title: Get all shared data
     request:

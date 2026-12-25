@@ -36,6 +36,7 @@ parameters:
     optional: true
     default: 800
     minimum: 1
+    maximum: 2147483647
     description: Finger speed along each straight segment in logical pixels per second.
   - name: gestureSourceType
     type: string
@@ -48,12 +49,14 @@ parameters:
     optional: true
     default: 0
     minimum: 0
+    maximum: 2147483647
     description: Number of additional swipes, each starting from x and y with a new pointer sequence.
   - name: repeatDelayMs
     type: integer
     optional: true
     default: 250
     minimum: 0
+    maximum: 2147483647
     description: Minimum delay in milliseconds from the previous release to the next press.
   - name: interactionMarkerName
     type: string

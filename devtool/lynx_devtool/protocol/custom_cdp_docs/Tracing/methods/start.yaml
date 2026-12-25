@@ -1,0 +1,73 @@
+summary: Starts a Lynx trace session.
+parameters:
+  - name: traceConfig
+    type: object
+    optional: true
+    description: Trace configuration. Without it every category is excluded.
+    properties:
+      - name: includedCategories
+        type: array
+        optional: true
+        description: Included category filters.
+        items:
+          type: string
+      - name: excludedCategories
+        type: array
+        optional: true
+        description: Excluded category filters.
+        items:
+          type: string
+      - name: enableSystrace
+        type: boolean
+        optional: true
+        default: false
+        description: Turns on system tracing.
+      - name: bufferSize
+        type: integer
+        optional: true
+        minimum: 0
+        maximum: 2147483647
+        description: Lynx extension. Trace buffer size.
+      - name: recordMod
+        type: string
+        optional: true
+        description: Lynx extension. recordContinuously selects continuous recording.
+      - name: enableCompress
+        type: boolean
+        optional: true
+        description: Lynx extension. Compresses the trace output.
+      - name: enableMemoryTrace
+        type: boolean
+        optional: true
+        description: Lynx extension. Enables memory data tracing with continuous file writing.
+      - name: JSProfileInterval
+        type: integer
+        optional: true
+        minimum: -2147483648
+        maximum: 2147483647
+        description: Lynx extension. JavaScript profile sampling interval; a positive value enables JS profiling.
+      - name: JSProfileType
+        type: string
+        optional: true
+        default: quickjs
+        enum: [disable, quickjs, v8]
+        description: Lynx extension. The JavaScript profiler to use when JSProfileInterval is positive. Defaults to quickjs.
+returns: []
+events:
+  - Tracing.tracingComplete
+  - VM.snapshotCaptured
+notes:
+  - Lynx replaces the standard parameters with a traceConfig that carries Lynx extensions.
+  - Tracing requires debug mode. Only one trace session runs at a time.
+  - Tracing.tracingComplete and VM.snapshotCaptured are sent to the session that started tracing.
+examples:
+  - title: Start tracing the default categories
+    request:
+      id: 1
+      method: Tracing.start
+      params:
+        traceConfig:
+          includedCategories: ['*']
+    response:
+      id: 1
+      result: {}

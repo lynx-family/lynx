@@ -1,0 +1,5 @@
+summary: Reports a component update that the renderer marked as useless, with the component name and its properties.
+parameters: []
+notes:
+  - 'The payload is an open object: native layout updates include componentName and
+    properties; request echoes preserve their supplied fields.'
