@@ -1,0 +1,36 @@
+-keep-property-name
+  nativeInstall
+  nativeIsInstalled
+  nativeRegisterView
+  nativeUnregisterView
+  nativeUpdateViewUrl
+  nativeNotifyView
+  nativeLoadScript
+  nativeEvaluate
+  nativeGetViewGeometry
+  nativeGetElementByTestTag
+  nativeGetElementTree
+  nativeScrollIntoView
+  nativeEmulateTouch
+  renderer
+  widthVp
+  heightVp
+  screenXVp
+  screenYVp
+  leftVp
+  topVp
+  rightVp
+  bottomVp
+  borderLeftVp
+  borderTopVp
+  borderRightVp
+  borderBottomVp
+  testTag
+  id
+  text
+  children
+
+-enable-property-obfuscation
+-enable-toplevel-obfuscation
+-enable-filename-obfuscation
+-enable-export-obfuscation

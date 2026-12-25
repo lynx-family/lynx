@@ -1,0 +1,64 @@
+# Copyright 2026 The Lynx Authors. All rights reserved.
+# Licensed under the Apache License Version 2.0 that can be found in the
+# LICENSE file in the root directory of this source tree.
+
+import("../../../config.gni")
+import("../../../core/Lynx.gni")
+import("../../../core/base_targets.gni")
+import("../harmony.gni")
+
+assert(is_harmony)
+
+if (enable_napi_binding && !enable_unittests && !is_oliver_ssr) {
+  lynx_core_source_set("host_script_harmony_native") {
+    sources = [
+      "src/main/cpp/lynx_host_script_harmony.cc",
+      "src/main/cpp/lynx_host_script_harmony.h",
+      "src/main/cpp/process_runtime_harmony.cc",
+      "src/main/cpp/process_runtime_harmony.h",
+    ]
+
+    check_includes = false
+    defines = [ "LYNX_HOST_SCRIPT_STANDALONE=1" ]
+
+    public_deps = [
+      "../../../core/shell/host_script/runtime:host_script_standalone_core",
+    ]
+
+    deps = [ "../../../base/platform/harmony:lynx_base" ]
+  }
+
+  if (enable_harmony_shared) {
+    lynx_hsr_type = "shared_library"
+  } else {
+    lynx_hsr_type = "source_set"
+  }
+
+  target(lynx_hsr_type, "lynx_hsr") {
+    output_name = "lynx_hsr"
+
+    sources = [ "src/main/cpp/entry.cc" ]
+
+    deps = [
+      ":host_script_harmony_native",
+      "../../../base/platform/harmony:lynx_base",
+      "../lynx_harmony",
+    ]
+
+    lib_dirs = [ primjs_native_lib_dir ]
+
+    libs = [
+      "ace_napi.z",
+      "napi",
+      "napi_adapter",
+      "quick",
+      "uv",
+    ]
+  }
+}
+
+group("lynx_host_script") {
+  if (enable_napi_binding && !enable_unittests && !is_oliver_ssr) {
+    deps = [ ":lynx_hsr" ]
+  }
+}

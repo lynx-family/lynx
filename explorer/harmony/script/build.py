@@ -128,6 +128,7 @@ def run_cp_so(output_path, args, abi):
         'liblynxgfx.so': os.path.join(LYNX_DIR, 'gfx', 'platform', 'harmony', 'libs', abi),
         'liblynxdevtool.so': os.path.join(LYNX_DIR, 'platform', 'harmony', 'lynx_devtool', 'libs', abi),
         'liblynxdevtool_qjs_bridge.so': os.path.join(LYNX_DIR, 'platform', 'harmony', 'lynx_devtool', 'libs', abi),
+        'liblynx_hsr.so': os.path.join(LYNX_DIR, 'platform', 'harmony', 'lynx_host_script', 'libs', abi),
         'liblynx_image_service.so': os.path.join(LYNX_DIR, 'platform', 'harmony', 'lynx_services', 'lynx_image_service', 'libs', abi),
         'liblynx_xelement_markdown.so': os.path.join(LYNX_DIR, 'platform', 'harmony', 'lynx_xelement', 'markdown', 'libs', abi),
     }
