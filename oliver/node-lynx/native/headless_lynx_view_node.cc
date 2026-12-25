@@ -51,8 +51,10 @@
 #include "core/base/threading/task_runner_manufactor.h"
 #include "core/build/gen/lynx_sub_error_code.h"
 #include "core/public/lynx_runtime_proxy.h"
+#include "core/runtime/lepus/json_parser.h"
 #include "oliver/node-lynx/native/headless_event_simulation_proxy.h"
 #include "oliver/node-lynx/native/headless_native_module_bridge.h"
+#include "oliver/node-lynx/native/node_lynx_host_script.h"
 #include "oliver/node-lynx/native/windowed_lynx_view_mac.h"
 #include "third_party/debug_router/src/debug_router/native/core/debug_router_core.h"
 #include "third_party/debug_router/src/debug_router/native/core/debug_router_message_handler.h"
@@ -121,7 +123,9 @@ std::shared_ptr<pub::LynxGroup> GetOrCreateSharedGroup(
     }
   }
   auto group = std::make_shared<pub::LynxGroup>(name);
-  group->SetEnableJSGroupThread(true);
+  // Keep the group's shared JS context on the process BTS runner when HSR is
+  // installed, so its synchronous JSB hooks run on their owning thread.
+  group->SetEnableJSGroupThread(!NodeHostScript::IsInstalled());
   groups[name] = group;
   return group;
 }
@@ -130,14 +134,6 @@ enum class DestroyReason {
   kExplicit,
   kFinalizer,
 };
-
-int ToPixelSize(double logical_size, double device_pixel_ratio) {
-  double physical_size = logical_size * device_pixel_ratio;
-  if (physical_size <= 0) {
-    return 0;
-  }
-  return static_cast<int>(physical_size + 0.5);
-}
 
 std::vector<uint8_t> CopyNativeN32PixelsToRgba(const uint8_t* src,
                                                size_t row_bytes, int width,
@@ -593,6 +589,26 @@ class JsDispatcher {
     uv_async_send(async_);
   }
 
+  void Ref() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (closed_ || !async_) {
+      return;
+    }
+    if (++ref_count_ == 1) {
+      uv_ref(reinterpret_cast<uv_handle_t*>(async_));
+    }
+  }
+
+  void Unref() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (closed_ || !async_ || ref_count_ == 0) {
+      return;
+    }
+    if (--ref_count_ == 0) {
+      uv_unref(reinterpret_cast<uv_handle_t*>(async_));
+    }
+  }
+
   void Dispose() {
     uv_async_t* async = nullptr;
     {
@@ -655,6 +671,7 @@ class JsDispatcher {
   uv_async_t* async_ = nullptr;
   std::mutex mutex_;
   std::queue<std::function<void()>> tasks_;
+  size_t ref_count_ = 0;
   bool closed_ = false;
 };
 
@@ -982,11 +999,13 @@ struct ViewState {
   bool window_closed = false;
   bool has_frame = false;
   int expected_frame_width = 0;
+  int expected_frame_height = 0;
   int frame_width = 0;
   int frame_height = 0;
   std::vector<uint8_t> rgba_frame;
   std::vector<napi_deferred> frame_waiters;
   std::vector<napi_deferred> load_waiters;
+  std::vector<napi_deferred> template_fetch_waiters;
   std::vector<napi_deferred> cdp_waiters;
   std::vector<napi_deferred> close_waiters;
   std::weak_ptr<NodeLynxRenderer> renderer;
@@ -1056,26 +1075,15 @@ class NodeLynxRenderer final : public pub::LynxWindowlessRenderer {
     if (!state) {
       return false;
     }
-    int width = 0;
-    {
-      std::lock_guard<std::mutex> lock(state->mutex);
-      width = state->expected_frame_width;
-    }
-    size_t packed_row_bytes = static_cast<size_t>(width) * 4;
-    if (width <= 0 || packed_row_bytes > row_bytes) {
-      width = static_cast<int>(row_bytes / 4);
-      packed_row_bytes = static_cast<size_t>(width) * 4;
-    }
-    if (width <= 0 || packed_row_bytes == 0) {
+    // The software backing store uses tightly packed N32 pixels.
+    const int width = static_cast<int>(row_bytes / 4);
+    const int frame_height = static_cast<int>(height);
+    if (width <= 0) {
       return false;
     }
-    int frame_height = static_cast<int>(height);
     const auto* src = reinterpret_cast<const uint8_t*>(allocation);
     std::vector<uint8_t> rgba =
         CopyNativeN32PixelsToRgba(src, row_bytes, width, frame_height);
-    if (software_presenter_) {
-      software_presenter_(rgba.data(), width, frame_height);
-    }
 
     std::vector<napi_deferred> frame_waiters;
     std::vector<napi_deferred> load_waiters;
@@ -1084,6 +1092,17 @@ class NodeLynxRenderer final : public pub::LynxWindowlessRenderer {
       std::lock_guard<std::mutex> lock(state->mutex);
       if (state->destroyed) {
         return false;
+      }
+      if (state->expected_frame_width > 0 && state->expected_frame_height > 0 &&
+          (width != state->expected_frame_width ||
+           frame_height != state->expected_frame_height)) {
+        // A frame from the old surface may arrive while resize is in flight.
+        return true;
+      }
+      state->expected_frame_width = 0;
+      state->expected_frame_height = 0;
+      if (software_presenter_) {
+        software_presenter_(rgba.data(), width, frame_height);
       }
       state->frame_width = width;
       state->frame_height = frame_height;
@@ -1261,14 +1280,50 @@ class HeadlessClient final : public pub::LynxViewClient {
 
 class HeadlessTemplateClient final : public embedder::TemplateRendererClient {
  public:
-  explicit HeadlessTemplateClient(std::weak_ptr<ViewState> state,
-                                  std::function<void()> on_reload = {})
-      : state_(std::move(state)), on_reload_(std::move(on_reload)) {}
+  HeadlessTemplateClient(std::weak_ptr<ViewState> state,
+                         base::LynxEntityId view_id,
+                         std::function<void()> on_reload,
+                         std::function<void()> on_session_refresh)
+      : state_(std::move(state)),
+        view_id_(view_id),
+        on_reload_(std::move(on_reload)),
+        on_session_refresh_(std::move(on_session_refresh)) {}
 
   void OnReloadTemplate(const std::string&, const std::vector<uint8_t>&,
                         const std::shared_ptr<tasm::TemplateData>&) override {
-    if (on_reload_) {
-      on_reload_();
+    on_reload_();
+  }
+
+  void OnLoadTemplate(const std::string& url, const std::vector<uint8_t>&,
+                      const std::shared_ptr<tasm::TemplateData>&) override {
+    if (on_session_refresh_) {
+      on_session_refresh_();
+    }
+    if (NodeHostScript::IsInstalled()) {
+      NodeHostScript::UpdateViewUrl(view_id_, url);
+    }
+  }
+
+  void OnLoaded(const std::string& url) override {
+    if (on_session_refresh_) {
+      on_session_refresh_();
+    }
+    if (NodeHostScript::IsInstalled()) {
+      NodeHostScript::UpdateViewUrl(view_id_, url);
+      NodeHostScript::NotifyViewLifecycle(view_id_, "loadSuccess");
+    }
+  }
+
+  void OnPageChanged(bool is_first_screen) override {
+    if (NodeHostScript::IsInstalled()) {
+      NodeHostScript::NotifyViewLifecycle(
+          view_id_, is_first_screen ? "firstScreen" : "pageUpdate");
+    }
+  }
+
+  void OnDataUpdated() override {
+    if (NodeHostScript::IsInstalled()) {
+      NodeHostScript::NotifyViewLifecycle(view_id_, "dataUpdated");
     }
   }
 
@@ -1277,6 +1332,10 @@ class HeadlessTemplateClient final : public embedder::TemplateRendererClient {
       const std::string& fix_suggestion,
       const std::unordered_map<std::string, std::string>& custom_info,
       bool is_logbox_only, const std::string&) override {
+    if (NodeHostScript::IsInstalled()) {
+      NodeHostScript::NotifyViewLifecycle(view_id_, "error", error_code,
+                                          message);
+    }
     auto state = state_.lock();
     JsDispatcher* dispatcher = nullptr;
     std::vector<napi_deferred> load_waiters;
@@ -1353,7 +1412,9 @@ class HeadlessTemplateClient final : public embedder::TemplateRendererClient {
   }
 
   std::weak_ptr<ViewState> state_;
+  base::LynxEntityId view_id_ = base::kUnavailableLynxEntityId;
   std::function<void()> on_reload_;
+  std::function<void()> on_session_refresh_;
 };
 
 struct ResourceCallbackData {
@@ -1601,7 +1662,6 @@ class HeadlessLynxViewNode {
     state_ = std::make_shared<ViewState>();
     state_->env = env;
     state_->dispatcher = dispatcher_;
-    state_->expected_frame_width = ToPixelSize(width_, device_pixel_ratio_);
     if (IsFunction(env, resource_fetcher)) {
       napi_create_reference(env, resource_fetcher, 1,
                             &state_->resource_fetcher_ref);
@@ -1648,6 +1708,8 @@ class HeadlessLynxViewNode {
          napi_default, nullptr},
         {"_captureFrame", nullptr, CaptureFrame, nullptr, nullptr, nullptr,
          napi_default, nullptr},
+        {"_getViewId", nullptr, GetViewId, nullptr, nullptr, nullptr,
+         napi_default, nullptr},
         {"_destroy", nullptr, DestroyMethod, nullptr, nullptr, nullptr,
          napi_default, nullptr},
     };
@@ -1686,6 +1748,8 @@ class HeadlessLynxViewNode {
         {"_typeText", nullptr, TypeTextWindow, nullptr, nullptr, nullptr,
          napi_default, nullptr},
         {"_pressKey", nullptr, PressKeyWindow, nullptr, nullptr, nullptr,
+         napi_default, nullptr},
+        {"_getViewId", nullptr, GetViewId, nullptr, nullptr, nullptr,
          napi_default, nullptr},
         {"_destroy", nullptr, DestroyMethod, nullptr, nullptr, nullptr,
          napi_default, nullptr},
@@ -1817,37 +1881,15 @@ class HeadlessLynxViewNode {
     napi_value promise = nullptr;
     napi_deferred deferred = nullptr;
     napi_create_promise(env, &deferred, &promise);
-    {
-      std::lock_guard<std::mutex> lock(obj->state_->mutex);
-      obj->state_->load_waiters.push_back(deferred);
-      obj->state_->has_frame = false;
-      obj->state_->rgba_frame.clear();
-    }
-
-    std::string url = argc > 0 ? GetString(env, args[0]) : "";
-    if (obj->fetcher_) {
-      obj->fetcher_->SetBaseUrl(url);
-    }
-    std::string initial_data = argc > 2 ? GetString(env, args[2]) : "";
-    std::string global_props = argc > 3 ? GetString(env, args[3]) : "";
-    std::string processor = argc > 4 ? GetString(env, args[4]) : "";
-    bool read_only = argc > 5 ? GetBool(env, args[5]) : false;
-    bool enable_recycle_template_bundle =
-        argc > 6 ? GetBool(env, args[6]) : false;
-
-    auto initial_template_data =
-        MakeTemplateData(initial_data, processor, read_only);
-    if (!global_props.empty()) {
-      obj->global_props_ = MakeTemplateData(global_props);
-      obj->TemplateRenderer()->UpdateGlobalProps(
-          obj->global_props_->Impl()->template_data->GetValue());
-    }
-
-    obj->TemplateRenderer()->LoadTemplate(
-        url, std::move(bytes), nullptr,
-        initial_template_data ? initial_template_data->Impl()->template_data
-                              : nullptr,
-        enable_recycle_template_bundle);
+    TemplateLoadRequest request;
+    request.url = GetString(env, args[0]);
+    request.initial_data = GetString(env, args[2]);
+    request.global_props = GetString(env, args[3]);
+    request.processor = GetString(env, args[4]);
+    request.read_only = GetBool(env, args[5]);
+    request.enable_recycle_template_bundle = GetBool(env, args[6]);
+    request.deferred = deferred;
+    obj->PerformLoadTemplate(std::move(request), std::move(bytes), false);
     return promise;
   }
 
@@ -1869,16 +1911,23 @@ class HeadlessLynxViewNode {
     std::string global_props = argc > 1 ? GetString(env, args[1]) : "";
     std::string processor = argc > 2 ? GetString(env, args[2]) : "";
     bool read_only = argc > 3 ? GetBool(env, args[3]) : false;
-    auto update_data = MakeTemplateData(data, processor, read_only);
-    if (!global_props.empty()) {
-      obj->global_props_ = MakeTemplateData(global_props);
-    }
-    obj->TemplateRenderer()->UpdateMetaData(
-        update_data->Impl()->template_data,
-        obj->global_props_
-            ? obj->global_props_->Impl()->template_data->GetValue()
-            : lepus::Value());
+    obj->PerformUpdateData(std::move(data), std::move(global_props),
+                           std::move(processor), read_only, false);
     return GetUndefined(env);
+  }
+
+  static napi_value GetViewId(napi_env env, napi_callback_info info) {
+    napi_value js_this = nullptr;
+    napi_get_cb_info(env, info, nullptr, nullptr, &js_this, nullptr);
+    auto* obj = Unwrap(env, js_this);
+    if (!obj || obj->destroyed_ || !obj->view_) {
+      ThrowError(env, "view is destroyed");
+      return nullptr;
+    }
+    std::string id = std::to_string(obj->TemplateRenderer()->GetViewId());
+    napi_value result = nullptr;
+    napi_create_string_utf8(env, id.c_str(), id.size(), &result);
+    return result;
   }
 
   static napi_value UpdateGlobalProps(napi_env env, napi_callback_info info) {
@@ -1896,9 +1945,7 @@ class HeadlessLynxViewNode {
       ThrowError(env, "global props must not be empty");
       return nullptr;
     }
-    obj->global_props_ = MakeTemplateData(global_props);
-    obj->TemplateRenderer()->UpdateGlobalProps(
-        obj->global_props_->Impl()->template_data->GetValue());
+    obj->PerformUpdateData("", std::move(global_props), "", false, false);
     return GetUndefined(env);
   }
 
@@ -2320,10 +2367,7 @@ class HeadlessLynxViewNode {
       width_ = width;
       height_ = height;
       device_pixel_ratio_ = device_pixel_ratio;
-      {
-        std::lock_guard<std::mutex> lock(state_->mutex);
-        state_->expected_frame_width = ToPixelSize(width_, device_pixel_ratio_);
-      }
+      InvalidateFrame();
       view_->UpdateScreenMetrics(static_cast<float>(width_),
                                  static_cast<float>(height_),
                                  static_cast<float>(device_pixel_ratio_));
@@ -2434,10 +2478,23 @@ class HeadlessLynxViewNode {
             }));
     ConfigureTextureBackendForRenderer(renderer_type);
     view_->AddClient(client_);
-    template_client_ =
-        std::make_unique<HeadlessTemplateClient>(state_, [this]() {
+    const base::LynxEntityId view_id = TemplateRenderer()->GetViewId();
+    if (NodeHostScript::IsInstalled()) {
+      host_script_target_ =
+          std::make_shared<ViewHostScriptTarget>(this, view_id);
+      RefreshHostScriptSessionId();
+    }
+    std::weak_ptr<ViewHostScriptTarget> weak_target = host_script_target_;
+    template_client_ = std::make_unique<HeadlessTemplateClient>(
+        state_, view_id,
+        [this]() {
           DestroyNativeModuleBridge(native_module_bridge_);
           native_module_bridge_.reset();
+        },
+        [weak_target]() {
+          if (auto target = weak_target.lock()) {
+            target->RefreshSessionId();
+          }
         });
     // Register before LynxViewClients so reload cancels in-flight bridge waits
     // before LynxViewClients::OnReloadTemplate calls Reset(true).
@@ -2450,6 +2507,378 @@ class HeadlessLynxViewNode {
       TemplateRenderer()->AddClient(view_clients);
     }
     view_->OnEnterForeground();
+    if (NodeHostScript::IsInstalled()) {
+      NodeHostScript::RegisterView(host_script_target_);
+    }
+  }
+
+  struct TemplateLoadRequest {
+    std::string url;
+    std::string initial_data;
+    std::string global_props;
+    std::string processor;
+    bool read_only = false;
+    bool enable_recycle_template_bundle = false;
+    napi_deferred deferred = nullptr;
+  };
+
+  class ViewHostScriptTarget final : public NodeHostScriptViewTarget {
+   public:
+    ViewHostScriptTarget(HeadlessLynxViewNode* node, base::LynxEntityId view_id)
+        : node_(node), view_id_(view_id) {}
+
+    void Invalidate() { node_ = nullptr; }
+
+    void RefreshSessionId() {
+      if (!node_ || node_->destroyed_ || !node_->view_) {
+        return;
+      }
+      debug_router_session_id_.store(
+          node_->TemplateRenderer()->GetDevtoolSessionId(),
+          std::memory_order_release);
+    }
+
+    base::LynxEntityId GetViewId() const override { return view_id_; }
+
+    int32_t GetDebugRouterSessionId() const override {
+      return debug_router_session_id_.load(std::memory_order_acquire);
+    }
+
+    void LoadTemplateFromHostScript(std::string url, std::vector<uint8_t> bytes,
+                                    std::string initial_data,
+                                    std::string global_props,
+                                    std::string processor,
+                                    bool read_only) override {
+      if (!node_ || node_->destroyed_ || !node_->view_) {
+        return;
+      }
+      node_->PerformLoadTemplate(
+          {std::move(url), std::move(initial_data), std::move(global_props),
+           std::move(processor), read_only},
+          std::move(bytes), true);
+    }
+
+    void LoadUrlFromHostScript(std::string url, std::string initial_data,
+                               std::string global_props) override {
+      if (!node_ || node_->destroyed_ || !node_->view_) {
+        return;
+      }
+      node_->PerformLoadTemplate({std::move(url), std::move(initial_data),
+                                  std::move(global_props), ""},
+                                 {}, true, true);
+    }
+
+    HeadlessLynxViewNode* GetLiveView() const {
+      return node_ && !node_->destroyed_ && node_->view_ ? node_ : nullptr;
+    }
+
+    void UpdateMetaDataFromHostScript(std::string update_data,
+                                      std::string global_props) override {
+      if (!node_ || node_->destroyed_ || !node_->view_) {
+        return;
+      }
+      node_->PerformUpdateData(std::move(update_data), std::move(global_props),
+                               "", false, true);
+    }
+
+    void ReloadTemplateFromHostScript(std::string data,
+                                      std::string global_props) override {
+      if (!node_ || node_->destroyed_ || !node_->view_) {
+        return;
+      }
+      auto template_data = MakeTemplateData(data);
+      if (!global_props.empty()) {
+        node_->global_props_ = MakeTemplateData(global_props);
+      }
+      node_->TemplateRenderer()->ReloadTemplate(
+          template_data ? template_data->Impl()->template_data : nullptr,
+          nullptr,
+          node_->global_props_
+              ? node_->global_props_->Impl()->template_data->GetValue()
+              : lepus::Value());
+    }
+
+    void SendGlobalEventFromHostScript(std::string name,
+                                       std::string params_json) override {
+      if (!node_ || node_->destroyed_ || !node_->view_) {
+        return;
+      }
+      auto params = lepus::jsonValueTolepusValue(params_json.c_str());
+      node_->TemplateRenderer()->SendGlobalEvent(name, params);
+    }
+
+    void UpdateViewportFromHostScript(int32_t width_spec, int32_t height_spec,
+                                      bool need_layout) override {
+      if (!node_ || node_->destroyed_ || !node_->view_) {
+        return;
+      }
+      NodeHostScript::BeforeUpdateViewport(view_id_, width_spec, height_spec);
+      const int width_mode = (static_cast<uint32_t>(width_spec) >> 30) & 0x3;
+      const int height_mode = (static_cast<uint32_t>(height_spec) >> 30) & 0x3;
+      const float dpr = node_->device_pixel_ratio_ > 0
+                            ? static_cast<float>(node_->device_pixel_ratio_)
+                            : 1.0f;
+      const float width =
+          static_cast<float>(static_cast<uint32_t>(width_spec) & 0x3fffffff) /
+          dpr;
+      const float height =
+          static_cast<float>(static_cast<uint32_t>(height_spec) & 0x3fffffff) /
+          dpr;
+      const float surface_width =
+          width_mode == 1 && width > 0.f ? width : node_->width_;
+      const float surface_height =
+          height_mode == 1 && height > 0.f ? height : node_->height_;
+      if (static_cast<float>(node_->width_) != surface_width ||
+          static_cast<float>(node_->height_) != surface_height) {
+        node_->width_ = surface_width;
+        node_->height_ = surface_height;
+        node_->InvalidateFrame(static_cast<int>(surface_width * dpr),
+                               static_cast<int>(surface_height * dpr));
+        node_->view_->Impl()->lynx_ui_renderer->SetFrame(
+            0.f, 0.f, surface_width, surface_height);
+      }
+      node_->TemplateRenderer()->UpdateViewport(width, width_mode, height,
+                                                height_mode, need_layout);
+    }
+
+   private:
+    HeadlessLynxViewNode* node_ = nullptr;
+    base::LynxEntityId view_id_ = base::kUnavailableLynxEntityId;
+    std::atomic<int32_t> debug_router_session_id_{0};
+  };
+
+  void RefreshHostScriptSessionId() {
+    if (host_script_target_) {
+      host_script_target_->RefreshSessionId();
+    }
+  }
+
+  void InvalidateFrame(int expected_width = 0, int expected_height = 0) {
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    state_->expected_frame_width = expected_width;
+    state_->expected_frame_height = expected_height;
+    state_->has_frame = false;
+    state_->rgba_frame.clear();
+  }
+
+  void PerformLoadTemplate(TemplateLoadRequest request,
+                           std::vector<uint8_t> bytes, bool from_script,
+                           bool from_url = false) {
+    if (host_script_target_) {
+      const auto outcome = NodeHostScript::BeforeLoadTemplate(
+          TemplateRenderer()->GetViewId(), request.url, bytes,
+          request.initial_data, request.global_props, from_script);
+      if (outcome.fetch_url || (from_url && bytes.empty())) {
+        FetchTemplate(std::move(request));
+        return;
+      }
+    }
+    SubmitTemplate(std::move(request), std::move(bytes));
+  }
+
+  void SubmitTemplate(TemplateLoadRequest request, std::vector<uint8_t> bytes) {
+    {
+      std::lock_guard<std::mutex> lock(state_->mutex);
+      if (request.deferred) {
+        state_->load_waiters.push_back(request.deferred);
+      }
+      state_->has_frame = false;
+      state_->rgba_frame.clear();
+    }
+    if (NodeHostScript::IsInstalled()) {
+      NodeHostScript::UpdateViewUrl(TemplateRenderer()->GetViewId(),
+                                    request.url);
+    }
+    if (fetcher_) {
+      fetcher_->SetBaseUrl(request.url);
+    }
+    auto initial_template_data = MakeTemplateData(
+        request.initial_data, request.processor, request.read_only);
+    if (!request.global_props.empty()) {
+      global_props_ = MakeTemplateData(request.global_props);
+      TemplateRenderer()->UpdateGlobalProps(
+          global_props_->Impl()->template_data->GetValue());
+    }
+    TemplateRenderer()->LoadTemplate(
+        request.url, std::move(bytes), nullptr,
+        initial_template_data ? initial_template_data->Impl()->template_data
+                              : nullptr,
+        request.enable_recycle_template_bundle);
+    RefreshHostScriptSessionId();
+  }
+
+  void PerformUpdateData(std::string data, std::string global_props,
+                         std::string processor, bool read_only,
+                         bool from_script) {
+    if (NodeHostScript::IsInstalled()) {
+      NodeHostScript::BeforeUpdateMetaData(TemplateRenderer()->GetViewId(),
+                                           data, global_props, from_script);
+    }
+    if (!global_props.empty()) {
+      global_props_ = MakeTemplateData(global_props);
+    }
+    if (!data.empty()) {
+      auto update_data = MakeTemplateData(data, processor, read_only);
+      TemplateRenderer()->UpdateMetaData(
+          update_data->Impl()->template_data,
+          global_props_ ? global_props_->Impl()->template_data->GetValue()
+                        : lepus::Value());
+    } else if (!global_props.empty() && global_props_) {
+      TemplateRenderer()->UpdateGlobalProps(
+          global_props_->Impl()->template_data->GetValue());
+    }
+  }
+
+  struct LoadUrlFetchData {
+    std::weak_ptr<ViewHostScriptTarget> target;
+    TemplateLoadRequest request;
+    bool completed = false;
+  };
+
+  void FailTemplateFetch(const TemplateLoadRequest& request,
+                         const std::string& reason) {
+    std::string message =
+        "Failed to fetch template " + request.url + ": " + reason;
+    if (request.deferred) {
+      napi_reject_deferred(env_, request.deferred, CreateError(env_, message));
+    }
+    template_client_->OnErrorOccurred(
+        static_cast<int>(base::LynxErrorLevel::Error),
+        error::E_APP_BUNDLE_LOAD_BAD_RESPONSE, message, "", {}, false, "");
+  }
+
+  static void CompleteTemplateFetch(LoadUrlFetchData& fetch,
+                                    std::vector<uint8_t> bytes,
+                                    const std::string& error_message) {
+    if (std::exchange(fetch.completed, true)) {
+      return;
+    }
+    auto target = fetch.target.lock();
+    auto* view = target ? target->GetLiveView() : nullptr;
+    if (!view) {
+      return;
+    }
+    if (fetch.request.deferred) {
+      std::lock_guard<std::mutex> lock(view->state_->mutex);
+      auto& waiters = view->state_->template_fetch_waiters;
+      const auto pending =
+          std::find(waiters.begin(), waiters.end(), fetch.request.deferred);
+      if (pending == waiters.end()) {
+        return;
+      }
+      waiters.erase(pending);
+    }
+    if (!error_message.empty()) {
+      view->FailTemplateFetch(fetch.request, error_message);
+      return;
+    }
+    view->SubmitTemplate(std::move(fetch.request), std::move(bytes));
+  }
+
+  static napi_value HostScriptLoadUrlCallback(napi_env env,
+                                              napi_callback_info info) {
+    size_t argc = 2;
+    napi_value args[2] = {nullptr, nullptr};
+    void* data = nullptr;
+    napi_get_cb_info(env, info, &argc, args, nullptr, &data);
+    auto* fetch = static_cast<LoadUrlFetchData*>(data);
+    if (!fetch || fetch->completed) {
+      return GetUndefined(env);
+    }
+    if (argc > 0 && !IsNullOrUndefined(env, args[0])) {
+      napi_value message = nullptr;
+      std::string reason = GetString(env, args[0]);
+      const auto status =
+          napi_get_named_property(env, args[0], "message", &message);
+      if (status == napi_ok && message) {
+        reason = GetString(env, message);
+      } else if (status == napi_pending_exception) {
+        napi_value ignored = nullptr;
+        napi_get_and_clear_last_exception(env, &ignored);
+      }
+      CompleteTemplateFetch(*fetch, {},
+                            reason.empty() ? "download failed" : reason);
+      return GetUndefined(env);
+    }
+    std::vector<uint8_t> bytes;
+    if (argc < 2 || !args[1] || !CopyBytesFromValue(env, args[1], &bytes) ||
+        bytes.empty()) {
+      CompleteTemplateFetch(*fetch, {}, "empty or invalid template response");
+      return GetUndefined(env);
+    }
+    CompleteTemplateFetch(*fetch, std::move(bytes), "");
+    return GetUndefined(env);
+  }
+
+  void FetchTemplate(TemplateLoadRequest request) {
+    if (request.deferred) {
+      std::lock_guard<std::mutex> lock(state_->mutex);
+      state_->template_fetch_waiters.push_back(request.deferred);
+    }
+
+    // Host Script UI commands can run from the libuv timer without a Node-API
+    // handle scope. The dispatcher opens one before invoking the fetcher.
+    std::weak_ptr<ViewHostScriptTarget> target = host_script_target_;
+    dispatcher_->Post(
+        [target = std::move(target), request = std::move(request)]() mutable {
+          auto live_target = target.lock();
+          if (auto* view = live_target ? live_target->GetLiveView() : nullptr) {
+            view->StartTemplateFetch(std::move(target), std::move(request));
+          }
+        });
+  }
+
+  void StartTemplateFetch(std::weak_ptr<ViewHostScriptTarget> target,
+                          TemplateLoadRequest request) {
+    auto fetch = std::make_unique<LoadUrlFetchData>(
+        LoadUrlFetchData{std::move(target), std::move(request)});
+    if (fetch->request.url.empty()) {
+      CompleteTemplateFetch(*fetch, {}, "template URL is empty");
+      return;
+    }
+    napi_env env = env_;
+    napi_value fetcher = nullptr;
+    if (!state_->resource_fetcher_ref ||
+        napi_get_reference_value(env, state_->resource_fetcher_ref, &fetcher) !=
+            napi_ok ||
+        !fetcher) {
+      CompleteTemplateFetch(*fetch, {}, "template fetcher is unavailable");
+      return;
+    }
+    napi_value cb = nullptr;
+    if (napi_create_function(env, "hsrLoadUrlCallback", NAPI_AUTO_LENGTH,
+                             HostScriptLoadUrlCallback, fetch.get(),
+                             &cb) != napi_ok ||
+        napi_add_finalizer(
+            env, cb, fetch.get(),
+            [](napi_env, void* ptr, void*) {
+              delete static_cast<LoadUrlFetchData*>(ptr);
+            },
+            nullptr, nullptr) != napi_ok) {
+      CompleteTemplateFetch(*fetch, {},
+                            "failed to create template fetch callback");
+      return;
+    }
+    auto* fetch_data = fetch.release();
+    napi_value global = nullptr;
+    napi_get_global(env, &global);
+    napi_value args[3] = {nullptr, nullptr, cb};
+    const auto& url = fetch_data->request.url;
+    napi_create_string_utf8(env, url.c_str(), url.size(), &args[0]);
+    napi_create_int32(env, static_cast<int32_t>(kLynxResourceTypeTemplate),
+                      &args[1]);
+    napi_value ignored = nullptr;
+    if (napi_call_function(env, global, fetcher, 3, args, &ignored) !=
+        napi_ok) {
+      bool pending = false;
+      napi_is_exception_pending(env, &pending);
+      if (pending) {
+        napi_value err = nullptr;
+        napi_get_and_clear_last_exception(env, &err);
+      }
+      CompleteTemplateFetch(*fetch_data, {},
+                            "template fetcher threw an exception");
+    }
   }
 
   void ConfigureTextureBackendForRenderer(
@@ -2493,6 +2922,7 @@ class HeadlessLynxViewNode {
     }
     if (state_) {
       std::vector<napi_deferred> load_waiters;
+      std::vector<napi_deferred> template_fetch_waiters;
       std::vector<napi_deferred> frame_waiters;
       std::vector<napi_deferred> cdp_waiters;
       std::vector<napi_deferred> close_waiters;
@@ -2501,11 +2931,14 @@ class HeadlessLynxViewNode {
         state_->destroyed = true;
         state_->dispatcher = nullptr;
         load_waiters.swap(state_->load_waiters);
+        template_fetch_waiters.swap(state_->template_fetch_waiters);
         frame_waiters.swap(state_->frame_waiters);
         cdp_waiters.swap(state_->cdp_waiters);
         close_waiters.swap(state_->close_waiters);
       }
       RejectWaiters(env_, std::move(load_waiters), "view is destroyed");
+      RejectWaiters(env_, std::move(template_fetch_waiters),
+                    "view is destroyed");
       RejectWaiters(env_, std::move(frame_waiters), "view is destroyed");
       RejectWaiters(env_, std::move(cdp_waiters), "view is destroyed");
       RejectWaiters(env_, std::move(close_waiters), "view is destroyed");
@@ -2513,6 +2946,14 @@ class HeadlessLynxViewNode {
 
     DestroyNativeModuleBridge(native_module_bridge_);
     native_module_bridge_.reset();
+    if (host_script_target_) {
+      const base::LynxEntityId view_id = host_script_target_->GetViewId();
+      host_script_target_->Invalidate();
+      host_script_target_.reset();
+      if (NodeHostScript::IsInstalled()) {
+        NodeHostScript::UnregisterView(view_id);
+      }
+    }
     if (window_host_) {
       window_host_->Close();
     }
@@ -2568,6 +3009,7 @@ class HeadlessLynxViewNode {
   std::unique_ptr<pub::LynxView> view_;
   std::shared_ptr<pub::LynxGroup> group_;
   std::shared_ptr<pub::LynxTemplateData> global_props_;
+  std::shared_ptr<ViewHostScriptTarget> host_script_target_;
 };
 
 class LynxEnvNode {
@@ -2767,9 +3209,249 @@ class LynxEnvNode {
   }
 };
 
+struct HostScriptNodeState {
+  napi_env env = nullptr;
+  JsDispatcher* dispatcher = nullptr;
+  bool cleanup_registered = false;
+  std::mutex mutex;
+};
+
+HostScriptNodeState& GetHostScriptNodeState() {
+  static HostScriptNodeState state;
+  return state;
+}
+
+void CleanupHostScriptNode(void*) {
+  auto& state = GetHostScriptNodeState();
+  JsDispatcher* dispatcher = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(state.mutex);
+    dispatcher = state.dispatcher;
+    state.env = nullptr;
+    state.dispatcher = nullptr;
+    state.cleanup_registered = false;
+  }
+  if (dispatcher) {
+    dispatcher->Dispose();
+  }
+}
+
+bool EnsureHostScriptNodeRuntime(napi_env env) {
+  uv_loop_t* loop = nullptr;
+  if (napi_get_uv_event_loop(env, &loop) != napi_ok ||
+      loop != uv_default_loop())
+    return false;
+  FmlMessageLoopPump::Init(env);
+  auto& state = GetHostScriptNodeState();
+  std::lock_guard<std::mutex> lock(state.mutex);
+  if (state.env && state.env != env) return false;
+  state.env = env;
+  if (!state.dispatcher) {
+    state.dispatcher = JsDispatcher::Create(env);
+  }
+  if (!state.dispatcher) {
+    return false;
+  }
+  if (!state.cleanup_registered) {
+    napi_add_env_cleanup_hook(env, CleanupHostScriptNode, nullptr);
+    state.cleanup_registered = true;
+  }
+  return true;
+}
+
+class LynxHostScriptNode {
+ public:
+  static napi_value Init(napi_env env, napi_value exports) {
+    napi_property_descriptor properties[] = {
+        {"install", nullptr, Install, nullptr, nullptr, nullptr, napi_static,
+         nullptr},
+        {"isInstalled", nullptr, IsInstalled, nullptr, nullptr, nullptr,
+         napi_static, nullptr},
+        {"loadScript", nullptr, LoadScript, nullptr, nullptr, nullptr,
+         napi_static, nullptr},
+        {"evaluate", nullptr, Evaluate, nullptr, nullptr, nullptr, napi_static,
+         nullptr},
+    };
+    napi_value cons = nullptr;
+    napi_define_class(env, "LynxHostScript", NAPI_AUTO_LENGTH, Constructor,
+                      nullptr, sizeof(properties) / sizeof(properties[0]),
+                      properties, &cons);
+    napi_set_named_property(env, exports, "LynxHostScript", cons);
+    return exports;
+  }
+
+ private:
+  static napi_value Constructor(napi_env env, napi_callback_info info) {
+    napi_value js_this = nullptr;
+    napi_get_cb_info(env, info, nullptr, nullptr, &js_this, nullptr);
+    return js_this;
+  }
+
+  static napi_value Install(napi_env env, napi_callback_info info) {
+    size_t argc = 2;
+    napi_value args[2] = {nullptr, nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    if (!EnsureHostScriptNodeRuntime(env)) {
+      ThrowError(env, "failed to initialize Host Script runtime dispatcher");
+      return GetUndefined(env);
+    }
+    std::string resource_root = argc > 0 ? GetString(env, args[0]) : "";
+    NodeHostScript::Install(std::move(resource_root));
+    return GetUndefined(env);
+  }
+
+  static napi_value IsInstalled(napi_env env, napi_callback_info) {
+    napi_value result = nullptr;
+    napi_get_boolean(env, NodeHostScript::IsInstalled(), &result);
+    return result;
+  }
+
+  static napi_value LoadScript(napi_env env, napi_callback_info info) {
+    size_t argc = 3;
+    napi_value args[3] = {nullptr, nullptr, nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+
+    napi_value promise = nullptr;
+    napi_deferred deferred = nullptr;
+    napi_create_promise(env, &deferred, &promise);
+
+    if (!EnsureHostScriptNodeRuntime(env)) {
+      napi_reject_deferred(
+          env, deferred,
+          CreateError(env, "failed to initialize Host Script dispatcher"));
+      return promise;
+    }
+    std::string source = argc > 0 ? GetString(env, args[0]) : "";
+    std::string url = argc > 1 ? GetString(env, args[1]) : "";
+    double thread_num = 0;
+    if (argc > 2 && !IsNullOrUndefined(env, args[2]) &&
+        !GetDouble(env, args[2], &thread_num)) {
+      napi_reject_deferred(env, deferred, CreateError(env, "INVALID_DOMAIN"));
+      return promise;
+    }
+    const auto thread =
+        static_cast<HostScriptThread>(static_cast<int32_t>(thread_num));
+
+    JsDispatcher* dispatcher = nullptr;
+    {
+      auto& state = GetHostScriptNodeState();
+      std::lock_guard<std::mutex> lock(state.mutex);
+      dispatcher = state.dispatcher;
+    }
+    if (!dispatcher) {
+      napi_reject_deferred(env, deferred,
+                           CreateError(env, "HSR runtime is not connected"));
+      return promise;
+    }
+    dispatcher->Ref();
+    NodeHostScript::LoadScript(
+        std::move(source), std::move(url), thread,
+        [deferred](std::string error) mutable {
+          auto& state = GetHostScriptNodeState();
+          std::lock_guard<std::mutex> lock(state.mutex);
+          auto* target_dispatcher = state.dispatcher;
+          auto target_env = state.env;
+          if (!target_dispatcher || !target_env) {
+            return;
+          }
+          target_dispatcher->Post([target_dispatcher, target_env, deferred,
+                                   error = std::move(error)]() {
+            target_dispatcher->Unref();
+            if (!error.empty()) {
+              napi_reject_deferred(target_env, deferred,
+                                   CreateError(target_env, error));
+            } else {
+              napi_resolve_deferred(target_env, deferred,
+                                    GetUndefined(target_env));
+            }
+          });
+        });
+    return promise;
+  }
+
+  static napi_value Evaluate(napi_env env, napi_callback_info info) {
+    size_t argc = 4;
+    napi_value args[4] = {nullptr, nullptr, nullptr, nullptr};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+
+    napi_value promise = nullptr;
+    napi_deferred deferred = nullptr;
+    napi_create_promise(env, &deferred, &promise);
+
+    if (!EnsureHostScriptNodeRuntime(env)) {
+      napi_reject_deferred(
+          env, deferred,
+          CreateError(env, "failed to initialize Host Script dispatcher"));
+      return promise;
+    }
+    std::string expression = argc > 0 ? GetString(env, args[0]) : "";
+    std::string url = argc > 1 ? GetString(env, args[1]) : "";
+    double thread_num = 0;
+    if (argc > 2 && !IsNullOrUndefined(env, args[2]) &&
+        !GetDouble(env, args[2], &thread_num)) {
+      napi_reject_deferred(env, deferred, CreateError(env, "INVALID_DOMAIN"));
+      return promise;
+    }
+    const auto thread =
+        static_cast<HostScriptThread>(static_cast<int32_t>(thread_num));
+    const bool debug = argc > 3 ? GetBool(env, args[3], false) : false;
+
+    JsDispatcher* dispatcher = nullptr;
+    {
+      auto& state = GetHostScriptNodeState();
+      std::lock_guard<std::mutex> lock(state.mutex);
+      dispatcher = state.dispatcher;
+    }
+    if (!dispatcher) {
+      napi_reject_deferred(env, deferred,
+                           CreateError(env, "HSR runtime is not connected"));
+      return promise;
+    }
+    dispatcher->Ref();
+    NodeHostScript::Evaluate(
+        std::move(expression), std::move(url), thread, debug,
+        [deferred](HostScriptEvalResult eval_result) mutable {
+          auto& state = GetHostScriptNodeState();
+          std::lock_guard<std::mutex> lock(state.mutex);
+          auto* target_dispatcher = state.dispatcher;
+          auto target_env = state.env;
+          if (!target_dispatcher || !target_env) {
+            return;
+          }
+          target_dispatcher->Post([target_dispatcher, target_env, deferred,
+                                   eval_result = std::move(eval_result)]() {
+            target_dispatcher->Unref();
+            if (!eval_result.success) {
+              std::string msg = eval_result.error.empty()
+                                    ? "Host Script evaluation failed"
+                                    : eval_result.error;
+              napi_reject_deferred(target_env, deferred,
+                                   CreateError(target_env, msg));
+              return;
+            }
+            napi_value obj = nullptr;
+            napi_create_object(target_env, &obj);
+            napi_value has_value = nullptr;
+            napi_get_boolean(target_env, eval_result.has_value, &has_value);
+            napi_set_named_property(target_env, obj, "hasValue", has_value);
+            if (eval_result.has_value) {
+              napi_value json_val = nullptr;
+              napi_create_string_utf8(target_env,
+                                      eval_result.value_json.c_str(),
+                                      eval_result.value_json.size(), &json_val);
+              napi_set_named_property(target_env, obj, "valueJson", json_val);
+            }
+            napi_resolve_deferred(target_env, deferred, obj);
+          });
+        });
+    return promise;
+  }
+};
+
 EXTERN_C_START static napi_value Init(napi_env env, napi_value exports) {
   HeadlessLynxViewNode::Init(env, exports);
   LynxEnvNode::Init(env, exports);
+  LynxHostScriptNode::Init(env, exports);
   return exports;
 }
 EXTERN_C_END

@@ -102,14 +102,22 @@ std::string ReadFile(const std::string& root, const std::string& path,
 
 HostScriptBridge::ResourceReader CreateHostScriptResourceReader(
     std::string root) {
-  return [root = std::move(root)](
+  return CreateHostScriptResourceReader(std::move(root), {});
+}
+
+HostScriptBridge::ResourceReader CreateHostScriptResourceReader(
+    std::string root, HostScriptBridge::Guard resource_access) {
+  return [root = std::move(root), resource_access = std::move(resource_access)](
              std::string path, bool as_text,
              HostScriptBridge::ResourceReadCompletion completion) {
     if (!ValidPath(path)) {
       completion(kHostScriptErrInvalidArgument, {});
       return;
     }
-    if (!tasm::DevToolLifecycle::GetInstance().IsEnabled()) {
+    const bool enabled =
+        resource_access ? resource_access()
+                        : tasm::DevToolLifecycle::GetInstance().IsEnabled();
+    if (!enabled) {
       completion(kHostScriptErrInvalidState, {});
       return;
     }

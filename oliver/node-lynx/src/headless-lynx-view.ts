@@ -106,6 +106,7 @@ type NativeHeadlessLynxView = {
   _waitForFrame(): Promise<void>;
   _forceFrame(): void;
   _captureFrame(): NativeFrame;
+  _getViewId(): string;
   _destroy(): void;
 };
 
@@ -139,6 +140,17 @@ export type NativeBinding = {
     setDevtoolSwitch(key: string, value: boolean): void;
     setLogLevel(level: number): void;
     setOpenCardCallback(callback?: ((url: string) => void) | null): void;
+  };
+  LynxHostScript: {
+    install(resourceRoot: string): void;
+    isInstalled(): boolean;
+    loadScript(source: string, url: string, thread: number): Promise<void>;
+    evaluate(
+      expression: string,
+      url: string,
+      thread: number,
+      debug: boolean
+    ): Promise<{ hasValue: boolean; valueJson?: string }>;
   };
 };
 
@@ -694,6 +706,11 @@ export class HeadlessLynxView {
     await this.flushFrame(settleMs);
     const frame = this.captureFrame();
     return encodeRgbaPng(frame.width, frame.height, frame.data);
+  }
+
+  get viewId(): string {
+    this.assertAlive();
+    return this.native._getViewId();
   }
 
   destroy(): void {

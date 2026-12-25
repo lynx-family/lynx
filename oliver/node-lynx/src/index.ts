@@ -2,6 +2,8 @@ export * from './lynx-template-renderer';
 
 export * from './lynx-env';
 
+export * from './lynx-host-script';
+
 export * from './lynx-error';
 
 export * from './lynx-view-client';
