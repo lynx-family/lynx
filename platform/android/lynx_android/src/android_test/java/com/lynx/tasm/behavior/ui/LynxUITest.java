@@ -12,10 +12,17 @@ import static org.mockito.Mockito.*;
 import android.animation.ValueAnimator;
 import android.os.IBinder;
 import android.view.View;
+import androidx.test.annotation.UiThreadTest;
 import androidx.test.platform.app.InstrumentationRegistry;
+import com.lynx.react.bridge.JavaOnlyArray;
+import com.lynx.react.bridge.JavaOnlyMap;
 import com.lynx.tasm.EventEmitter;
 import com.lynx.tasm.animation.transition.TransitionAnimationManager.Transition;
 import com.lynx.tasm.behavior.LynxContext;
+import com.lynx.tasm.behavior.PropsConstants;
+import com.lynx.tasm.behavior.StyleConstants;
+import com.lynx.tasm.behavior.StylesDiffMap;
+import com.lynx.tasm.behavior.render.Renderer;
 import com.lynx.tasm.behavior.ui.utils.TransformProps;
 import com.lynx.tasm.behavior.ui.view.AndroidView;
 import com.lynx.tasm.behavior.ui.view.UIView;
@@ -257,5 +264,95 @@ public class LynxUITest {
     mContext.getUIBodyView().registerViewAccordingToNodeIndex(1, view);
     UIView fallbackUI = new UIView(mContext, new UIParams(1, 1, false, "", null, null, null));
     assertEquals(fallbackUI.getView(), view);
+  }
+
+  private UIView propertyView() {
+    mContext = spy(mContext);
+    when(mContext.canSkipViewInvalidate()).thenReturn(true);
+    mContext.setUIBody(TestingUtils.getUIBody(mContext));
+    UIView ui = new UIView(mContext) {};
+    ui.mView = mock(AndroidView.class);
+    when(ui.mView.isHardwareAccelerated()).thenReturn(true);
+    return ui;
+  }
+
+  private JavaOnlyMap transformProps(int type) {
+    JavaOnlyMap props = new JavaOnlyMap();
+    props.putArray(PropsConstants.TRANSFORM,
+        JavaOnlyArray.of(JavaOnlyArray.of(type, 12.0, 0, 0.0, 0, 0.0, 0)));
+    return props;
+  }
+
+  @Test
+  @UiThreadTest
+  public void viewPropertiesSkipOnlyTheBatchRedraw() {
+    UIView ui = propertyView();
+    JavaOnlyMap props = transformProps(StyleConstants.TRANSFORM_TRANSLATE_X);
+    props.putArray(PropsConstants.TRANSFORM_ORIGIN, JavaOnlyArray.of(8.0, 0, 9.0, 0));
+    props.putDouble(PropsConstants.OPACITY, 0.5);
+    ui.updateProperties(new StylesDiffMap(props));
+    ui.onNodeReady();
+    verify(ui.mView).setAlpha(0.5f);
+    verify(ui.mView).setPivotX(8f);
+    verify(ui.mView).setTranslationX(12f);
+    verify(ui.mView, never()).invalidate();
+
+    ui.getBackgroundManager().setTransform(ui.getTransformRaws());
+    verify(ui.mView).invalidate();
+    clearInvocations(ui.mView);
+    props.putString(PropsConstants.TEST_TAG, "mixed");
+    ui.updateProperties(new StylesDiffMap(props));
+    verify(ui.mView).invalidate();
+  }
+
+  @Test
+  @UiThreadTest
+  public void opacityDoesNotReplacePendingTransformDecision() {
+    UIView ui = propertyView();
+    JavaOnlyMap transform = transformProps(TRANSFORM_ROTATE_Z);
+    JavaOnlyMap opacity = new JavaOnlyMap();
+    opacity.putDouble(PropsConstants.OPACITY, 0.5);
+    ui.updateProperties(new StylesDiffMap(transform));
+    ui.updateProperties(new StylesDiffMap(opacity));
+    ui.onNodeReady();
+    verify(ui.mView, never()).invalidate();
+
+    ui.setTransform(transform.getArray(PropsConstants.TRANSFORM));
+    ui.updateProperties(new StylesDiffMap(opacity));
+    ui.onNodeReady();
+    verify(ui.mView).invalidate();
+  }
+
+  @Test
+  @UiThreadTest
+  public void redrawsCanvasWhenSkewIsAppliedOrRemoved() {
+    UIView ui = propertyView();
+    for (int type : new int[] {StyleConstants.TRANSFORM_SKEW_X, TRANSFORM_ROTATE_Z}) {
+      clearInvocations(ui.mView);
+      ui.updateProperties(new StylesDiffMap(transformProps(type)));
+      ui.onNodeReady();
+      verify(ui.mView, atLeastOnce()).invalidate();
+    }
+    assertEquals(0f, ui.getSkewX(), 0f);
+  }
+
+  @Test
+  @UiThreadTest
+  public void opacityRespectsRenderingModeAndSwitch() {
+    UIView ui = propertyView();
+    JavaOnlyMap map = new JavaOnlyMap();
+    map.putDouble(PropsConstants.OPACITY, 0.5);
+    StylesDiffMap opacity = new StylesDiffMap(map);
+    ui.updateProperties(opacity);
+    verify(ui.mView, never()).invalidate();
+    when(ui.mView.getLayerType()).thenReturn(View.LAYER_TYPE_SOFTWARE);
+    ui.updateProperties(opacity);
+    when(ui.mView.getLayerType()).thenReturn(View.LAYER_TYPE_NONE);
+    when(ui.mView.getRenderer()).thenReturn(mock(Renderer.class));
+    ui.updateProperties(opacity);
+    when(ui.mView.getRenderer()).thenReturn(null);
+    when(mContext.canSkipViewInvalidate()).thenReturn(false);
+    ui.updateProperties(opacity);
+    verify(ui.mView, times(3)).invalidate();
   }
 }

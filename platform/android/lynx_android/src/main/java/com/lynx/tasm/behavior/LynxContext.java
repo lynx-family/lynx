@@ -167,6 +167,14 @@ public abstract class LynxContext extends LynxBaseContext implements ExceptionHa
 
   private int embeddedMode = EmbeddedMode.UNSET;
 
+  private final boolean mSkipViewInvalidate =
+      LynxEnv.getBooleanFromExternalEnv(LynxEnvKey.ENABLE_SKIP_VIEW_INVALIDATE, false);
+
+  @RestrictTo(RestrictTo.Scope.LIBRARY)
+  public boolean canSkipViewInvalidate() {
+    return mSkipViewInvalidate && !isFragmentLayerRenderOn();
+  }
+
   private volatile boolean isFallbackProcess = false;
 
   private boolean mLayoutThreadChanged = false;

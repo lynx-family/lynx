@@ -247,6 +247,8 @@ public abstract class LynxBaseUI
   @Nullable protected ReadableArray mPerspective = null;
   protected float mPrePerspectiveValue = 0;
   protected boolean hasTransformChanged = false;
+  // A transform is applied later, at node ready. Only its originating batch can opt out of redraw.
+  boolean mViewOnlyTransform;
   protected boolean userInteractionEnabled = true;
   protected boolean nativeInteractionEnabled = false;
   protected Sticky mSticky = null;
@@ -927,7 +929,16 @@ public abstract class LynxBaseUI
 
   public void afterPropsUpdated(StylesDiffMap props) {
     if (props != null && !props.isEmpty()) {
-      invalidate();
+      StylesDiffMap.ViewUpdate update = mContext.canSkipViewInvalidate() && this instanceof LynxUI
+              && ((LynxUI<?>) this).canApplyViewProperties()
+          ? props.getViewUpdate()
+          : StylesDiffMap.ViewUpdate.REDRAW;
+      if (update == StylesDiffMap.ViewUpdate.REDRAW) {
+        mViewOnlyTransform = false;
+        invalidate();
+      } else if (update == StylesDiffMap.ViewUpdate.TRANSFORM) {
+        mViewOnlyTransform = hasTransformChanged;
+      }
     }
     onPropsUpdated();
     onAnimationUpdated();
@@ -2570,6 +2581,7 @@ public abstract class LynxBaseUI
 
   public void setTransform(@Nullable ReadableArray transform) {
     hasTransformChanged = true;
+    mViewOnlyTransform = false;
     mTransformRaw = TransformRaw.toTransformRaw(transform);
     setTranslationZ(TransformRaw.hasZValue(mTransformRaw));
     if (getParent() instanceof UIShadowProxy) {
@@ -2590,6 +2602,7 @@ public abstract class LynxBaseUI
   @LynxProp(name = PropsConstants.TRANSFORM_ORIGIN)
   public void setTransformOrigin(@Nullable ReadableArray params) {
     hasTransformChanged = true;
+    mViewOnlyTransform = false;
     mTransformOrigin = TransformOrigin.TRANSFORM_ORIGIN_DEFAULT;
     if (null == params) {
       return;
@@ -2937,6 +2950,7 @@ public abstract class LynxBaseUI
     mLastSize.x = mLatestSize.x;
     mLastSize.y = mLatestSize.y;
     hasTransformChanged = false;
+    mViewOnlyTransform = false;
   }
 
   // Override this interface if need to monitor node ready
