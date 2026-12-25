@@ -1,0 +1,30 @@
+summary: Replays one PictureLayer's DisplayList into a transparent PNG.
+parameters:
+  - name: layerId
+    type: string
+    description: Positive decimal uint64 Flow instance id from getFrame. Do not use originalId or a UI node id.
+returns:
+  - name: pending
+    type: boolean
+    optional: true
+    description: Poll again with the same layerId.
+  - name: layerId
+    type: string
+    optional: true
+    description: Exact Flow instance that was replayed.
+  - name: width
+    type: integer
+    optional: true
+    description: PNG width in pixels.
+  - name: height
+    type: integer
+    optional: true
+    description: PNG height in pixels.
+  - name: png
+    type: string
+    optional: true
+    description: Base64-encoded PNG.
+events: []
+notes:
+  - Polling different layers preserves each result until it is collected or the page is reset. Each page allows four outstanding layer replays, including completed results. When full, a new layer returns ServerError; collect an existing replay and retry. Whole-scene capture has a separate slot.
+  - Use a node with canReplay. A replaced layer or an unavailable GPU replay returns ServerError. Invalid layerId returns InvalidParams.

@@ -23,9 +23,17 @@
 #include "clay/common/service/service_manager.h"
 #include "clay/common/trail_settings.h"
 #include "clay/flow/compositor/compositor_state.h"
+#if ENABLE_CLAY_INSPECTOR
+#include "clay/flow/compositor/display_scene.h"
+#endif
 #include "clay/flow/compositor_context.h"
 #include "clay/flow/frame_timings.h"
 #include "clay/fml/base64.h"
+#if ENABLE_CLAY_INSPECTOR && defined(ENABLE_SKITY) && \
+    defined(ENABLE_SKITY_CODEC)
+#include "clay/flow/layers/picture_layer.h"
+#include "skity/codec/codec.hpp"
+#endif
 #include "clay/gfx/rendering_backend.h"
 #include "clay/shell/common/serialization_callbacks.h"
 #include "clay/ui/common/frame_timing_collector.h"
@@ -139,12 +147,30 @@ void Rasterizer::Teardown() {
     surface_.reset();
   }
   display_compositor_.reset();
+#if ENABLE_CLAY_INSPECTOR
+  pending_display_image_.reset();
+  compositing_frame_ = {};
+  submitted_tree_ = nullptr;
+  inspector_submission_failed_ = false;
+#if defined(ENABLE_SKITY) && defined(ENABLE_SKITY_CODEC)
+  StopInspectorImageRecording();
+#endif
+#endif
 
   last_layer_tree_.reset();
   last_ignore_raster_cache_.store(false, std::memory_order_relaxed);
 }
 
 void Rasterizer::CleanForRecycle() {
+#if ENABLE_CLAY_INSPECTOR
+  pending_display_image_.reset();
+  compositing_frame_ = {};
+  submitted_tree_ = nullptr;
+  inspector_submission_failed_ = false;
+#if defined(ENABLE_SKITY) && defined(ENABLE_SKITY_CODEC)
+  StopInspectorImageRecording();
+#endif
+#endif
   user_override_resource_cache_bytes_ = false;
   last_layer_tree_.reset();
   last_ignore_raster_cache_.store(false, std::memory_order_relaxed);
@@ -185,11 +211,113 @@ clay::LayerTree* Rasterizer::GetLastLayerTree() {
   return last_layer_tree_.get();
 }
 
+#if ENABLE_CLAY_INSPECTOR && defined(ENABLE_SKITY) && \
+    defined(ENABLE_SKITY_CODEC)
+namespace {
+const PictureLayer* FindPicture(const Layer* layer, uint64_t id) {
+  if (!layer) return nullptr;
+  if (layer->unique_id() == id) return layer->as_picture_layer();
+  if (const auto* group = layer->as_container_layer()) {
+    for (const auto& child : group->layers()) {
+      if (auto* match = FindPicture(child.get(), id)) return match;
+    }
+  }
+  return nullptr;
+}
+}  // namespace
+
+std::string Rasterizer::ReplayPictureLayer(uint64_t layer_id) {
+  if (InspectorSubmissionFailed())
+    return R"({"error":"No successfully submitted tree available."})";
+  const auto* layer = FindPicture(
+      last_layer_tree_ ? last_layer_tree_->root_layer() : nullptr, layer_id);
+  if (!layer) return R"({"error":"Layer replaced. Refresh the layer tree."})";
+  const auto picture = layer->picture();
+  if (!picture || picture->Empty()) return R"({"error":"Empty DisplayList."})";
+  const auto bounds = picture->GetBounds();
+  const double left = std::floor(bounds.Left()), top = std::floor(bounds.Top());
+  const double w = std::ceil(bounds.Right()) - left;
+  const double h = std::ceil(bounds.Bottom()) - top;
+  if (!std::isfinite(w) || !std::isfinite(h) || w <= 0 || h <= 0) {
+    return R"({"error":"No finite pixel bounds."})";
+  }
+  if (!surface_) return R"({"error":"Raster surface unavailable."})";
+  std::string response = R"({"error":"GPU replay unavailable."})";
+  RunWithGpuAccess(*surface_, *platform_const_service_, [&] {
+    auto current = surface_->MakeRenderContextCurrent();
+    auto* gpu = surface_->GetContext();
+    if (!current || !current->GetResult() || !gpu) return;
+    // Preserve individual recording pixels unless the readback itself is too
+    // large. A long, narrow text layer need not lose detail like a square one.
+    const double scale = std::min(
+        {1.0, 4096.0 / std::max(w, h), std::sqrt((4.0 * 1024 * 1024) / w / h)});
+    skity::GPURenderTargetDescriptor desc;
+    desc.width = std::max(1.0, std::ceil(w * scale));
+    desc.height = std::max(1.0, std::ceil(h * scale));
+    desc.sample_count = 1;
+    auto target = gpu->CreateRenderTarget(desc);
+    if (!target) return;
+    auto* canvas = target->GetCanvas();
+    canvas->Clear(Color::kTransparent());
+    canvas->Scale(scale, scale);
+    canvas->Translate(-left, -top);
+    picture->Draw(canvas);
+    const auto image = gpu->MakeSnapshot(std::move(target));
+    const auto pixels = image ? image->ReadPixels(gpu) : nullptr;
+    const auto codec = skity::Codec::MakePngCodec();
+    const auto png = pixels && codec ? codec->Encode(pixels.get()) : nullptr;
+    if (!png || !png->Size()) return;
+    std::string base64(
+        fml::Base64::Encode(png->RawData(), png->Size(), nullptr), '\0');
+    fml::Base64::Encode(png->RawData(), png->Size(), base64.data());
+    response = "{\"layerId\":\"" + std::to_string(layer_id) +
+               "\",\"width\":" + std::to_string(desc.width) +
+               ",\"height\":" + std::to_string(desc.height) + ",\"png\":\"" +
+               base64 + "\"}";
+  });
+  return response;
+}
+#endif
+
 bool Rasterizer::CanPresentImage(int64_t image_id) const {
   return display_compositor_ && display_compositor_->CanPresentImage(image_id);
 }
 
+#if ENABLE_CLAY_INSPECTOR
+bool Rasterizer::NotifyImageFrameAvailable(int64_t id, bool raster_pending) {
+  if (!display_compositor_) return false;
+  const bool matched = CanPresentImage(id);
+  pending_display_image_ = id;
+  auto& frame = compositing_frame_;
+  ++frame.image_updates;
+  frame.image_id = id;
+  frame.had_scene = display_compositor_->retained_scene() != nullptr;
+  frame.matched_image = matched;
+  frame.raster_pending = raster_pending;
+  frame.image_outcome = "Pending";
+  frame.image_outcome_pending = true;
+  return matched;
+}
+
+void Rasterizer::TraceImageDraw(const char* outcome) {
+  if (compositing_frame_.image_outcome_pending) {
+    compositing_frame_.image_outcome = outcome;
+    compositing_frame_.image_outcome_pending = false;
+  }
+}
+#endif
+
 void Rasterizer::ClearDisplay() {
+#if ENABLE_CLAY_INSPECTOR
+  inspector_submission_failed_ = true;
+#if defined(ENABLE_SKITY) && defined(ENABLE_SKITY_CODEC)
+  StopInspectorImageRecording();
+#endif
+  pending_display_image_.reset();
+  // Do not attribute a recycled page's texture notification to the new page.
+  compositing_frame_.image_updates = 0;
+  compositing_frame_.image_outcome_pending = false;
+#endif
   if (display_compositor_) {
     auto current = display_compositor_->surface()->MakeRenderContextCurrent();
     display_compositor_->Clear();
@@ -203,12 +331,31 @@ bool Rasterizer::DrawDisplay(fml::TimePoint presentation_time) {
   TRACE_EVENT("clay", "Rasterizer::DrawDisplay");
   bool presented = false;
   RunWithGpuAccess(*surface_, *platform_const_service_, [&] {
+#if ENABLE_CLAY_INSPECTOR && defined(ENABLE_SKITY) && \
+    defined(ENABLE_SKITY_CODEC)
+    DrawableImageRegistry::InspectorFrame images;
+    auto record = GetDrawableImageRegistry()->Inspect(
+        inspector_image_timeout_ ? &images : nullptr);
+#endif
     SurfaceFrame::SubmitInfo info;
     if (presentation_time > fml::TimePoint::Now()) {
       info.presentation_time = presentation_time;
     }
     presented = display_compositor_->Present(info);
+#if ENABLE_CLAY_INSPECTOR && defined(ENABLE_SKITY) && \
+    defined(ENABLE_SKITY_CODEC)
+    if (inspector_image_timeout_ && presented && !inspector_submission_failed_)
+      submitted_images_ = std::move(images);
+#endif
   });
+#if ENABLE_CLAY_INSPECTOR
+  if (presented) {
+    pending_display_image_.reset();
+    ++compositing_frame_.display_sequence;
+    ++compositing_frame_.display_only_count;
+    compositing_frame_.display_only = true;
+  }
+#endif
   if (presented) FireNextFrameCallbackIfPresent();
   return presented;
 }
@@ -384,6 +531,11 @@ RasterStatus Rasterizer::DrawToSurface(
     FrameTimingsRecorder* frame_timings_recorder, clay::LayerTree& layer_tree) {
   TRACE_EVENT("clay", "Rasterizer::DrawToSurface");
   FML_DCHECK(surface_);
+#if ENABLE_CLAY_INSPECTOR
+  // Preroll and animation can mutate even a reused tree. If submission
+  // fails we cannot safely label it with the previous submission number.
+  inspector_submission_failed_ = true;
+#endif
 
   if (frame_timings_recorder) {
     instrumentation_service_.Act(
@@ -416,8 +568,21 @@ RasterStatus Rasterizer::DrawToSurfaceUnsafe(
     FrameTimingsRecorder* frame_timings_recorder, clay::LayerTree& layer_tree) {
   FML_DCHECK(surface_);
 
+#if ENABLE_CLAY_INSPECTOR
+  // A new tree normally goes straight to the output. If an image update was
+  // coalesced with this commit, record the new geometry on this raster so the
+  // next image frame can present it. Never reuse the previous tree's scene.
+  const bool new_tree =
+      last_layer_tree_ && last_layer_tree_.get() != &layer_tree;
+  const bool draw_directly =
+      display_compositor_ && new_tree &&
+      !(pending_display_image_ && layer_tree.root_layer() &&
+        DisplayScene::CanRecord(*layer_tree.root_layer(),
+                                *pending_display_image_));
+#else
   const bool draw_directly = display_compositor_ && last_layer_tree_ &&
                              last_layer_tree_.get() != &layer_tree;
+#endif
   auto* draw_surface =
       draw_directly ? display_compositor_->surface() : surface_.get();
   const bool use_display_compositor = display_compositor_ && !draw_directly;
@@ -478,6 +643,14 @@ RasterStatus Rasterizer::DrawToSurfaceUnsafe(
     compositor_frame->set_output_color_space(
         frame->framebuffer_info().color_space);
     compositor_context_->raster_cache().BeginFrame();
+#if ENABLE_CLAY_INSPECTOR
+    const auto inspector_raster_start = fml::TimePoint::Now();
+#if defined(ENABLE_SKITY) && defined(ENABLE_SKITY_CODEC)
+    DrawableImageRegistry::InspectorFrame images;
+    auto record_images = GetDrawableImageRegistry()->Inspect(
+        inspector_image_timeout_ ? &images : nullptr);
+#endif
+#endif
     if (frame_timings_recorder) {
       frame_timings_recorder->RecordRasterStart(fml::TimePoint::Now());
     }
@@ -568,6 +741,10 @@ RasterStatus Rasterizer::DrawToSurfaceUnsafe(
     }
 
     frame->set_submit_info(submit_info);
+#if ENABLE_CLAY_INSPECTOR
+    const auto submitted_color_space = frame->framebuffer_info().color_space;
+    bool inspector_submitted = true;
+#endif
     {
       TRACE_EVENT("clay", "GPURasterizer::SubmitFrame");
       if (frame_timings_recorder) {
@@ -575,6 +752,9 @@ RasterStatus Rasterizer::DrawToSurfaceUnsafe(
             FrameTimingKey::kSubmitFrameStart);
       }
       if (use_display_compositor) {
+#if ENABLE_CLAY_INSPECTOR
+        const bool scene = !!compositor_state->GetDisplayScene();
+#endif
         const bool rasterized =
             compositor_state->GetDisplayScene() || frame->Submit();
         auto* raster_surface = static_cast<SharedImageSurface*>(surface_.get());
@@ -594,6 +774,12 @@ RasterStatus Rasterizer::DrawToSurfaceUnsafe(
         }
         // A shared-image raster does not update the direct surface's damage.
         layer_tree.paint_region_map().clear();
+#if ENABLE_CLAY_INSPECTOR
+        compositing_frame_.path = scene                       ? "Display scene"
+                                  : raster_surface->backing() ? "Shared image"
+                                                              : "Snapshot";
+        ++compositing_frame_.display_sequence;
+#endif
       } else {
         if (draw_directly) display_compositor_->Clear();
         const bool submitted = compositor_service_->SubmitFrame(
@@ -603,7 +789,36 @@ RasterStatus Rasterizer::DrawToSurfaceUnsafe(
           compositor_context_->raster_cache().EndFrame();
           return RasterStatus::kFailed;
         }
+#if ENABLE_CLAY_INSPECTOR
+        inspector_submitted = submitted;
+        if (submitted) compositing_frame_.path = "Surface";
+        if (draw_directly && submitted) ++compositing_frame_.display_sequence;
+#endif
       }
+#if ENABLE_CLAY_INSPECTOR
+      if (inspector_submitted && raster_status == RasterStatus::kSuccess) {
+        submitted_tree_ = &layer_tree;
+        inspector_submission_failed_ = false;
+#if defined(ENABLE_SKITY) && defined(ENABLE_SKITY_CODEC)
+        if (inspector_image_timeout_) submitted_images_ = std::move(images);
+#endif
+        ++compositing_frame_.sequence;
+        compositing_frame_.display_requested =
+            platform_const_service_->IsDisplayCompositorEnabled();
+        compositing_frame_.display_only = false;
+        compositing_frame_.raster_submit_us =
+            (fml::TimePoint::Now() - inspector_raster_start).ToMicroseconds();
+        compositing_frame_.reused = last_layer_tree_.get() == &layer_tree;
+#ifdef OS_ANDROID
+        compositing_frame_.functor =
+            platform_const_service_->GetSettings().enable_sync_compositor;
+#endif
+        compositing_frame_.frame_damage = submit_info.frame_damage;
+        compositing_frame_.output_color_space = submitted_color_space;
+        compositing_frame_.buffer_damage = submit_info.buffer_damage;
+        pending_display_image_.reset();
+      }
+#endif
       if (frame_timings_recorder) {
         frame_timings_recorder->RecordFrameTime(
             FrameTimingKey::kSubmitFrameEnd);

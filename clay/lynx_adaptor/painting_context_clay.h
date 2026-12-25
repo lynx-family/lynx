@@ -6,12 +6,19 @@
 #define CLAY_LYNX_ADAPTOR_PAINTING_CONTEXT_CLAY_H_
 
 #include <cstdint>
+#if ENABLE_CLAY_INSPECTOR
+#include <functional>
+#include <utility>
+#endif
 #include <list>
 #include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
+#if ENABLE_CLAY_INSPECTOR
+#include "clay/lynx_adaptor/compositing_frame_request.h"
+#endif
 #include "clay/lynx_adaptor/perf_controller_clay.h"
 #include "clay/ui/component/view_context.h"
 #include "core/public/lynx_engine_proxy.h"
@@ -50,7 +57,24 @@ class PaintingContextClayRef : public PaintingCtxPlatformRef {
                                int32_t state) override;
   void SetPerfController(const std::shared_ptr<PerfControllerClay>& collector);
 
+#if ENABLE_CLAY_INSPECTOR
+  void BindCompositingSource(std::weak_ptr<clay::ViewContext> context,
+                             std::function<std::string()> host_query) {
+    frame_request_ = {};
+    inspector_context_ = std::move(context);
+    host_query_ = std::move(host_query);
+  }
+  bool SetPaintOverlay(PaintOverlay overlay, bool enabled) override;
+  std::string QueryCompositing(CompositingQuery query,
+                               uint64_t layer_id) override;
+#endif
+
  private:
+#if ENABLE_CLAY_INSPECTOR
+  CompositingFrameRequest frame_request_;
+  std::weak_ptr<clay::ViewContext> inspector_context_;
+  std::function<std::string()> host_query_;
+#endif
   clay::ViewContext* view_context_ = nullptr;
   std::shared_ptr<PerfControllerClay> perf_controller_;
 };

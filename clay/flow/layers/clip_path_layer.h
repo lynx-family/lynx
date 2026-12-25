@@ -24,7 +24,7 @@ class ClipPathLayer : public ClipShapeLayer<clay::GrPath> {
 
   void ApplyClip(LayerStateStack::MutatorContext& mutator) const override;
 
-#ifndef NDEBUG
+#if !defined(NDEBUG) || ENABLE_CLAY_INSPECTOR
   std::string DebugName() const override { return "ClipPathLayer"; }
 #endif
 

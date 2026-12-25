@@ -6,12 +6,90 @@
 
 #include <algorithm>
 #include <iterator>
+#if ENABLE_CLAY_INSPECTOR
+#include <utility>
+#endif
 
 #include "clay/fml/logging.h"
 #include "clay/ui/painter/painting_context.h"
 #include "clay/ui/rendering/render_object.h"
 
 namespace clay {
+
+#if ENABLE_CLAY_INSPECTOR
+// These pictures belong to the pending tree, not to the inspector. A repaint
+// or detach may destroy them before the next tick; never retain their parent.
+struct Renderer::PaintFlashes {
+  struct Flash : PendingPictureLayer {
+    explicit Flash(const skity::Rect& rect) : bounds(rect) {}
+    bool Draw(fml::RefPtr<GPUUnrefQueue> queue) {
+      GraphicsContext context(std::move(queue));
+      if (!context.BeginRecording(bounds)) return false;
+      clay::Paint paint;
+      paint.setColor(Color::ARGBColor(60 * step / kSteps, 0, 195, 0));
+      context.DrawRect(paint, bounds);
+      const auto inset =
+          skity::Rect::MakeLTRB(bounds.Left() + 1, bounds.Top() + 1,
+                                bounds.Right() - 1, bounds.Bottom() - 1);
+      paint.setColor(Color::ARGBColor(255 * step / kSteps, 0, 195, 0));
+      if (inset.IsEmpty()) {
+        context.DrawRect(paint, bounds);
+      } else {
+        paint.setDrawStyle(DrawStyle::kStroke).setStrokeWidth(2);
+        context.DrawRect(paint, inset);
+      }
+      set_picture(context.FinishRecording());
+      return true;
+    }
+    static constexpr int kSteps = 50;
+    const skity::Rect bounds;
+    int step = kSteps;
+    fml::WeakPtrFactory<Flash> weak{this};
+  };
+  std::list<fml::WeakPtr<Flash>> layers;
+};
+
+void Renderer::SetShowPaintRects(bool enabled) {
+  if (enabled == ShowPaintRects()) return;
+  if (enabled) {
+    paint_flashes_ = std::make_unique<PaintFlashes>();
+    return;
+  }
+  for (auto& layer : paint_flashes_->layers) {
+    if (layer) layer->Remove();
+  }
+  paint_flashes_.reset();
+  if (paint_flash_frame_pending_) client_->RequestNewFrame();
+}
+
+void Renderer::FlashRecordedPicture(PendingContainerLayer* parent,
+                                    const skity::Rect& bounds) {
+  if (bounds.IsEmpty() || !bounds.IsFinite()) return;
+  auto flash = std::make_unique<PaintFlashes::Flash>(bounds);
+  if (!flash->Draw(unref_queue_)) return;
+  paint_flashes_->layers.push_back(flash->weak.GetWeakPtr());
+  parent->AppendChild(flash.release());
+  if (!paint_flash_frame_pending_) {
+    paint_flash_frame_pending_ = true;
+    client_->RequestNewFrame();
+  }
+}
+
+void Renderer::AdvancePaintFlashes() {
+  paint_flash_frame_pending_ = false;
+  if (!paint_flashes_) return;
+  paint_flashes_->layers.remove_if([this](auto& layer) {
+    if (!layer) return true;
+    if (--layer->step > 0 && layer->Draw(unref_queue_)) return false;
+    layer->Remove();
+    return true;
+  });
+  if (!paint_flashes_->layers.empty()) {
+    paint_flash_frame_pending_ = true;
+    client_->RequestNewFrame();
+  }
+}
+#endif
 
 Renderer::Renderer(RendererClient* client,
                    fml::RefPtr<GPUUnrefQueue> unref_queue)
@@ -69,6 +147,9 @@ bool Renderer::Contains(RenderObject* node) const {
 }
 
 void Renderer::Paint() {
+#if ENABLE_CLAY_INSPECTOR
+  if (paint_flash_frame_pending_) AdvancePaintFlashes();
+#endif
   if (nodes_needing_paint_.empty()) {
     return;
   }

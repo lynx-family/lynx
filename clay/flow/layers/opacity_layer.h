@@ -54,7 +54,7 @@ class OpacityLayer : public CacheableContainerLayer {
 
   float opacity() const { return alpha() * 1.0 / 0xFF; }
   bool SupportsDisplayScene() const override { return !HasAnimation(); }
-#ifndef NDEBUG
+#if !defined(NDEBUG) || ENABLE_CLAY_INSPECTOR
   std::string DebugName() const override { return "OpacityLayer"; }
 #endif
 

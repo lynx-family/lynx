@@ -1,0 +1,33 @@
+summary: Samples the last submitted Clay Flow layer tree without reading pixels.
+parameters: []
+returns:
+  - name: pending
+    type: boolean
+    optional: true
+    description: No frame is ready; retry this request.
+  - name: pageNodeId
+    type: integer
+    optional: true
+    description: Page identity for invalidating the previous capture.
+  - name: frame
+    type: integer
+    optional: true
+    description: Raster submission sequence.
+  - name: root
+    type: object
+    optional: true
+    description: Flow tree with string id and originalId, type, bounds and children. A replayable picture node sets canReplay.
+  - name: canCaptureScene
+    type: boolean
+    optional: true
+    description: The renderer exposes the pixel atlas method for this build.
+  - name: displayPresent
+    type: integer
+    optional: true
+    description: Successful display submission number when DisplayCompositor is active.
+events: []
+notes:
+  - Build the SDK and DevTools together with enable_clay and enable_inspector. Layer inspection defaults to is_debug; set enable_clay_inspector explicitly to override that default.
+  - In an inspection build, no runtime enable request or UITree session is required.
+  - A ready frame also identifies the rendering backend, output size and submission path, raster damage and tree reuse.
+  - A non-Clay renderer in an inspection build returns ServerError. SDKs built without Clay inspection do not register this domain.

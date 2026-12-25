@@ -14,6 +14,9 @@
 #include "devtool/base_devtool/native/public/cdp_responder.h"
 #include "devtool/base_devtool/native/test/message_sender_mock.h"
 #include "devtool/base_devtool/native/test/mock_receiver.h"
+#if ENABLE_CLAY_INSPECTOR
+#include "devtool/lynx_devtool/agent/domain_agent/inspector_compositing_agent.h"
+#endif
 #include "devtool/lynx_devtool/agent/inspector_ui_executor.h"
 #include "devtool/lynx_devtool/agent/lynx_devtool_mediator.h"
 #include "devtool/testing/mock/devtool_platform_facade_mock.h"
@@ -71,7 +74,8 @@ class InspectorUITreeAgentTest : public ::testing::Test {
   }
 
   Json::Value Dispatch(const std::string& method, int64_t id,
-                       Json::Value params = Json::Value()) {
+                       Json::Value params = Json::Value(),
+                       CDPDomainAgentBase* agent = nullptr) {
     MockReceiver::GetInstance().ResetAll();
     Json::Value message(Json::objectValue);
     message["id"] = static_cast<Json::Int64>(id);
@@ -79,7 +83,8 @@ class InspectorUITreeAgentTest : public ::testing::Test {
     if (!params.isNull()) {
       message["params"] = std::move(params);
     }
-    agent_->CallMethod(std::make_shared<CDPResponder>(sender_, id), message);
+    (agent ? agent : agent_.get())
+        ->CallMethod(std::make_shared<CDPResponder>(sender_, id), message);
     if (mediator_->ui_task_runner_ != nullptr) {
       ui_thread_->GetTaskRunner()->PostSyncTask([] {});
     }
@@ -128,6 +133,44 @@ TEST_F(InspectorUITreeAgentTest, DispatchesAllMethods) {
             Json::Value(Json::objectValue));
   EXPECT_FALSE(ui_executor_->uitree_enabled_);
 }
+
+#if ENABLE_CLAY_INSPECTOR
+TEST_F(InspectorUITreeAgentTest, CompositingDoesNotEnableOrReconfigureUITree) {
+  class Renderer : public tasm::PaintingCtxPlatformRef {
+   public:
+    std::string QueryCompositing(tasm::CompositingQuery, uint64_t id) override {
+      return "{\"layerId\":\"" + std::to_string(id) + "\"}";
+    }
+  };
+  auto ref = std::make_shared<Renderer>();
+  mediator_->painting_context_ref_ = ref;
+  InspectorCompositingAgent compositing(mediator_);
+  Json::Value config;
+  config["useCompression"] = true;
+  config["compressionThreshold"] = 17;
+  Dispatch("UITree.enable", 1, config);
+  Dispatch("UITree.disable", 2);
+
+  EXPECT_TRUE(
+      Dispatch("Compositing.getFrame", 3, {}, &compositing).isMember("result"));
+  EXPECT_TRUE(Dispatch("Compositing.captureScene", 4, {}, &compositing)
+                  .isMember("result"));
+  Json::Value picture;
+  picture["layerId"] = "18446744073709551615";
+  EXPECT_EQ(Dispatch("Compositing.replayLayer", 5, picture,
+                     &compositing)["result"]["layerId"],
+            picture["layerId"]);
+  picture["layerId"] = "18446744073709551616";
+  EXPECT_EQ(Dispatch("Compositing.replayLayer", 6, picture,
+                     &compositing)["error"]["code"]
+                .asInt(),
+            static_cast<int>(CDPErrorCode::InvalidParams));
+  EXPECT_EQ(Dispatch("UITree.getLynxUITree", 7)["error"]["message"],
+            "UITree is not enabled");
+  EXPECT_TRUE(ui_executor_->uitree_use_compression_);
+  EXPECT_EQ(ui_executor_->uitree_compression_threshold_, 17);
+}
+#endif
 
 TEST_F(InspectorUITreeAgentTest, RejectsInvalidParams) {
   Json::Value enable_params(Json::objectValue);

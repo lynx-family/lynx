@@ -173,6 +173,7 @@ subspec_target("Framework") {
       "INSPECTOR_TEST=1",
       "OS_POSIX=1",
     ]
+    GCC_PREPROCESSOR_DEFINITIONS += ios_framework_extra_defines
     if (!is_debug) {
       GCC_PREPROCESSOR_DEFINITIONS += [ "NDEBUG=1" ]
     }

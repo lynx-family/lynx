@@ -28,6 +28,12 @@ declare_args() {
   # Whether to enable unit tests
   enable_unittests = false
 
+  # Whether to build with Clay rendering enabled
+  enable_clay = false
+
+  # Include layer diagnostics by default in inspector-enabled Clay debug builds.
+  enable_clay_inspector = is_debug
+
   # Build Fragment painting for the Skity backend.
   enable_clay_fragment = false
 
@@ -154,6 +160,11 @@ if (is_android) {
   enable_inspector_test = !enable_lite_production
 } else if (is_ios || is_mac) {
   enable_inspector_test = true
+}
+
+if (!enable_inspector || !enable_clay ||
+    !(is_android || is_ios || is_mac || is_win)) {
+  enable_clay_inspector = false
 }
 
 if (enable_lite) {

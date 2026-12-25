@@ -5,6 +5,9 @@
 #ifndef CLAY_LYNX_ADAPTOR_UI_DELEGATE_CLAY_H_
 #define CLAY_LYNX_ADAPTOR_UI_DELEGATE_CLAY_H_
 
+#if ENABLE_CLAY_INSPECTOR
+#include <functional>
+#endif
 #include <memory>
 #include <optional>
 #include <string>
@@ -83,6 +86,12 @@ class UIDelegateClay : public UIDelegate {
   int SetUIStyle(int id, const std::string& name,
                  const std::string& content) override;
 
+#if ENABLE_CLAY_INSPECTOR
+  void SetCompositingHostQuery(std::function<std::string()> query) {
+    compositing_host_query_ = std::move(query);
+  }
+#endif
+
   void SetEnableFluencyMonitor(bool enable);
 
   void OnPageConfigDecoded(const std::shared_ptr<PageConfig>& config) override;
@@ -103,6 +112,9 @@ class UIDelegateClay : public UIDelegate {
   clay::ViewContext* GetViewContext() const { return view_context_; }
 
  private:
+#if ENABLE_CLAY_INSPECTOR
+  std::function<std::string()> compositing_host_query_;
+#endif
   clay::ViewContext* view_context_;
   fml::WeakPtr<clay::PlatformView> platform_view_;
   std::unique_ptr<runtime::NativeModuleFactory> module_factory_;
