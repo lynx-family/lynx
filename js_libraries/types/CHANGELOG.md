@@ -1,44 +1,20 @@
 # CHANGELOG
 
-## Unreleased
-
-- Add the `harmony-use-foreground-filter` boolean attribute for isolating CSS filters from the backdrop on HarmonyOS API 21 and later.
-
 ## 4.7.0
 
 - Add the optional `enable-circular-layout` boolean to `<list>`. It defaults to `false` and lets single-column C++ lists wrap item indices in both directions when sticky positioning is disabled and all items are recyclable.
-
-## 4.6.7
-
-- Add `accessibility-id` to locate elements by a stable identifier in Android, iOS, and Harmony UI tests. The existing `ios-platform-accessibility-id` remains supported on iOS.
-
-## 4.6.6
-
-- Remove the legacy `__GlobalEvent` message type. Main-thread listeners now subscribe by the actual global event name.
-
-## 4.6.5
-
-- Add `harmony-level-unique-id` to `OverlayProps` so `<overlay mode="page">` can target a page by ArkUI node ID or use the existing boolean option.
-
-## 4.6.4
-
 - Allow `whiteSpace: 'collapse'` on `<text>` to collapse consecutive ASCII whitespace on Android and iOS.
-
-## 4.6.3
-
-- Add independent `enable-horizontal-scroll-bar` and `enable-vertical-scroll-bar` props to `<webview>` for Android, iOS, and Harmony. Both default to `false`.
-
-## 4.6.2
-
-- Add map camera and custom map marker props and UI methods on iOS, Android, and Harmony.
-
-## 4.6.1
-
-- Add the `punctuation-trim-rule` attribute to `<text>` for configuring compression ratios per punctuation character.
+- Add `harmony-level-unique-id` to `OverlayProps` so `<overlay mode="page">` can target a page by ArkUI node ID or use the existing boolean option.
+- Remove the legacy `__GlobalEvent` message type. Main-thread listeners now subscribe by the actual global event name.
+- Add `accessibility-id` to locate elements by a stable identifier in Android, iOS, and Harmony UI tests. The existing `ios-platform-accessibility-id` remains supported on iOS.
 
 ## 4.6.0
 
 - Add the `experimental-optimize-waterfall-scroll-fill` boolean prop to `<list>`. When enabled, a scrolling C++ waterfall list uses the target viewport to select items to bind. It defaults to `false`.
+- Add the `punctuation-trim-rule` attribute to `<text>` for configuring compression ratios per punctuation character.
+- Add map camera and custom map marker props and UI methods on iOS, Android, and Harmony.
+- Add independent `enable-horizontal-scroll-bar` and `enable-vertical-scroll-bar` props to `<webview>` for Android, iOS, and Harmony. Both default to `false`.
+- Add the `harmony-use-foreground-filter` boolean attribute for isolating CSS filters from the backdrop on HarmonyOS API 21 and later.
 
 ## 4.5.0
 
