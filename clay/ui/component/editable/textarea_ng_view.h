@@ -18,6 +18,7 @@ class TextAreaNGView : public WithTypeInfo<TextAreaNGView, BaseView>,
   TextAreaNGView(int id, PageView* page_view);
   ~TextAreaNGView() override;
   void SetAttribute(const char* attr_c, const clay::Value& value) override;
+  void OnNodeReady() override;
   bool IsLayoutRootCandidate() const override { return true; }
   void OnLayout(LayoutContext* context) override;
   void Measure(const MeasureConstraint& constraint,

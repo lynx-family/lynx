@@ -11,9 +11,11 @@
 #include <optional>
 #include <regex>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
+#include "base/include/auto_reset.h"
 #include "base/include/string/string_utils.h"
 #include "clay/fml/logging.h"
 #include "clay/gfx/geometry/float_point.h"
@@ -107,6 +109,18 @@ FontWeight ToFontWeight(int font_weight_val) {
   return static_cast<FontWeight>(font_weight_val);
 }
 
+std::u16string TruncateUtf16ToMaxUnits(std::u16string_view text,
+                                       size_t max_units) {
+  if (text.length() <= max_units) {
+    return std::u16string(text);
+  }
+  size_t keep = max_units;
+  if (keep > 0 && IsLeadingSurrogate(text[keep - 1])) {
+    --keep;
+  }
+  return std::u16string(text.substr(0, keep));
+}
+
 }  // namespace
 
 // Returns units filtered. If nothing changed, returns 0.
@@ -138,29 +152,71 @@ size_t EditableView::FilterNewLine(TextEditingValue* value) {
 }
 
 size_t EditableView::FilterMaxLength(TextEditingValue* value) {
-  size_t new_value_length = value->GetU16Length();
-  const auto& text_editing_value = GetTextEditingValue();
-  size_t old_value_length = text_editing_value.GetU16Length();
-  bool is_composing = value->composing();
-
-  if (!is_composing && new_value_length > max_length_) {
-    text_editing_controller_->SetNeedUpdateRemote(true);
-    if (old_value_length == max_length_) {
-      *value = GetTextEditingValue();
-      UpdateRemoteStateIfNeeded(*value);
-      return 0;
-    } else {
-      // We need to consider truncating the surrogate(such as emoji) in the
-      // middle.
-      auto u16_str = value->GetU16Text().substr(0, max_length_);
-      auto u32_str = lynx::base::U16StringToU32(u16_str);
-      u16_str = lynx::base::U32StringToU16(u32_str);
-      value->SetText(u16_str, TextRange(u16_str.length()));
-      UpdateRemoteStateIfNeeded(*value);
-      return new_value_length - max_length_;
-    }
+  const size_t new_value_length = value->GetU16Length();
+  if (value->composing() || new_value_length <= max_length_) {
+    return 0;
   }
-  return 0;
+
+  text_editing_controller_->SetNeedUpdateRemote(true);
+  const auto& new_u16 = value->GetU16Text();
+
+  if (is_replacing_full_text_ ||
+      default_value_state_ == DefaultValueState::kApplying) {
+    auto truncated = TruncateUtf16ToMaxUnits(new_u16, max_length_);
+    value->SetText(truncated, TextRange(truncated.length()));
+    UpdateRemoteStateIfNeeded(*value);
+    return new_value_length - truncated.length();
+  }
+
+  const auto& old_value = GetTextEditingValue();
+  const auto& old_u16 = old_value.GetU16Text();
+  const TextRange replaced_range = old_value.composing()
+                                       ? old_value.composing_range()
+                                       : old_value.selection();
+  const size_t replace_start =
+      std::min(replaced_range.start(), old_u16.length());
+  const size_t replace_end = std::min(replaced_range.end(), old_u16.length());
+  const size_t unreplaced_length =
+      old_u16.length() - (replace_end - replace_start);
+
+  if (unreplaced_length >= max_length_) {
+    if (!old_value.composing()) {
+      *value = old_value;
+    } else {
+      auto restored =
+          old_u16.substr(0, replace_start) + old_u16.substr(replace_end);
+      value->SetText(restored,
+                     TextRange(std::min(replace_start, restored.length())));
+    }
+    UpdateRemoteStateIfNeeded(*value);
+    return new_value_length - value->GetU16Length();
+  }
+
+  const std::u16string_view old_view(old_u16);
+  const std::u16string_view new_view(new_u16);
+  const auto prefix = old_view.substr(0, replace_start);
+  const auto suffix = old_view.substr(replace_end);
+  if (new_view.length() >= prefix.length() + suffix.length() &&
+      new_view.substr(0, prefix.length()) == prefix &&
+      new_view.substr(new_view.length() - suffix.length()) == suffix) {
+    const size_t available = max_length_ - unreplaced_length;
+    const auto inserted = new_view.substr(
+        prefix.length(), new_view.length() - prefix.length() - suffix.length());
+    const auto accepted = TruncateUtf16ToMaxUnits(inserted, available);
+    std::u16string result;
+    result.reserve(prefix.length() + accepted.length() + suffix.length());
+    result.append(prefix);
+    result.append(accepted);
+    result.append(suffix);
+    value->SetText(result, TextRange(prefix.length() + accepted.length()));
+    UpdateRemoteStateIfNeeded(*value);
+    return new_value_length - result.length();
+  }
+
+  auto truncated = TruncateUtf16ToMaxUnits(new_u16, max_length_);
+  value->SetText(truncated, TextRange(truncated.length()));
+  UpdateRemoteStateIfNeeded(*value);
+  return new_value_length - truncated.length();
 }
 
 size_t EditableView::FilterInputTextByType(TextEditingValue* value) {
@@ -507,10 +563,19 @@ void EditableView::SetAttribute(const char* attr_c, const clay::Value& value) {
       if (attribute_utils::TryGetNum(value, max_length) && max_length > 0) {
         max_length_ = max_length;
         ApplyFilter(&EditableView::FilterMaxLength, max_length_ > 0);
+        if (default_value_state_ == DefaultValueState::kApplied &&
+            GetTextEditingValue().GetU16Length() > max_length_) {
+          SetDefaultValue(GetTextEditingValue().GetText());
+        }
       }
     } break;
     case KeywordID::kReadonly:
       SetReadOnly(attribute_utils::GetBool(value));
+      break;
+    case KeywordID::kDefaultValue:
+      if (attribute_utils::IsNullOrInvalid(value) || value.IsString()) {
+        SetDefaultValue(value.IsString() ? value.GetString() : std::string());
+      }
       break;
     case KeywordID::kMaxlines: {
       double max_lines;
@@ -613,6 +678,9 @@ void EditableView::RelayoutWhenSetFontFamily(const std::string& font_family) {
 }
 
 void EditableView::UpdateCaretPosition() {
+  if (!text_input_controller_ || !text_input_controller_->ConnectKeyboard()) {
+    return;
+  }
   auto point = AbsoluteLocationWithScroll();
   auto caret_rect = GetRenderEditable()->ComputeCaretRect();
   text_input_controller_->UpdateCaretPosition(
@@ -634,6 +702,9 @@ void EditableView::OnSelectionChanged(const TextEditingValue& value,
                                       const TextEditingController*) {
   TwinkleCaretPeriodically();
   UpdateCaretPosition();
+  if (default_value_state_ == DefaultValueState::kApplying) {
+    return;
+  }
   page_view()->SendEvent(callback_id_, event_attr::kEventSelectionChange,
                          {"start", "end"},
                          static_cast<int>(value.selection().start()),
@@ -1173,6 +1244,7 @@ void EditableView::FocusHasChanged(bool focused, bool is_leaf) {
   auto str = text_editing_value.GetText();
   if (focused) {
     UpdateCaretPosition();
+    UpdateCursorPositionIfNeeded(text_editing_value.selection());
   }
   page_view()->SendEvent(
       callback_id_, focused ? event_attr::kEventFocus : event_attr::kEventBlur,
@@ -1227,11 +1299,36 @@ void EditableView::SetShowSoftInputOnFocus(bool show_soft_input_on_focus) {
 }
 
 void EditableView::SetContent(const std::string& content) {
+  lynx::base::AutoReset<bool> replacing_full_text(&is_replacing_full_text_,
+                                                  true);
   auto text_editing_value = GetTextEditingValue();
   text_editing_value.SetTextAndReserveSelectionState(content);
   FilterInputIfNeeded(&text_editing_value);
   SetTextEditingValue(text_editing_value);
   MarkNeedsLayout();
+}
+
+void EditableView::ConsumeDefaultValue() {
+  default_value_state_ = DefaultValueState::kConsumed;
+}
+
+void EditableView::OnNodeReady() {
+  BaseView::OnNodeReady();
+  ConsumeDefaultValue();
+}
+
+void EditableView::SetDefaultValue(const std::string& content) {
+  if (default_value_state_ == DefaultValueState::kConsumed) {
+    return;
+  }
+  const auto& current = GetTextEditingValue();
+  if (current.GetU16Length() <= max_length_ && current.GetText() == content) {
+    return;
+  }
+  default_value_state_ = DefaultValueState::kApplied;
+  lynx::base::AutoReset<DefaultValueState> applying(
+      &default_value_state_, DefaultValueState::kApplying);
+  SetContent(content);
 }
 
 void EditableView::SetFontColor(const Color& color) {
@@ -1325,6 +1422,9 @@ float EditableView::LayoutWidth() {
 
 void EditableView::setValue(const LynxModuleValues& args,
                             const LynxUIMethodCallback& callback) {
+  ConsumeDefaultValue();
+  lynx::base::AutoReset<bool> replacing_full_text(&is_replacing_full_text_,
+                                                  true);
   std::string content;
   int index = -1;
   CastNamedLynxModuleArgs({"value", "index"}, args, content, index);
@@ -1629,10 +1729,14 @@ void EditableView::SetTextEditingValue(const TextEditingValue& value,
                                        bool is_composing,
                                        bool need_update_remote) {
   bool text_changed = value.GetU16Text() != GetTextEditingValue().GetU16Text();
+  if (text_changed && default_value_state_ == DefaultValueState::kApplied) {
+    default_value_state_ = DefaultValueState::kConsumed;
+  }
   bool trigger_input_event =
       !is_composing && pre_text_value_ != value.GetU16Text();
   if (trigger_input_event) {
     pre_text_value_ = value.GetU16Text();
+    trigger_input_event = default_value_state_ != DefaultValueState::kApplying;
   }
   text_editing_controller_->SetValue(value, trigger_input_event,
                                      need_update_remote);
@@ -1694,6 +1798,7 @@ bool EditableView::MatchAttrSettings(KeywordID attr) {
     case KeywordID::kReadonly:
     case KeywordID::kMaxlines:
     case KeywordID::kValue:
+    case KeywordID::kDefaultValue:
     case KeywordID::kDisabled:
     case KeywordID::kPlaceholder:
     case KeywordID::kPlaceholderColor:
@@ -1724,6 +1829,7 @@ bool EditableView::MatchNGAttrSettings(KeywordID attr) {
     case KeywordID::kMaxlength:
     case KeywordID::kReadonly:
     case KeywordID::kMaxlines:
+    case KeywordID::kDefaultValue:
     case KeywordID::kDisabled:
     case KeywordID::kPlaceholder:
     case KeywordID::kPlaceholderColor:
@@ -1762,6 +1868,9 @@ bool EditableView::IsPointerAllowed(const GestureRecognizer& gesture_recognizer,
 
 void EditableView::UpdateCursorPositionIfNeeded(const TextRange& range) {
 #if defined(OS_WIN) || defined(OS_MAC) || defined(ENABLE_HEADLESS)
+  if (!text_input_controller_ || !text_input_controller_->ConnectKeyboard()) {
+    return;
+  }
   if (range.collapsed()) {
     page_view_->SetCursorPosition(range.base());
   }

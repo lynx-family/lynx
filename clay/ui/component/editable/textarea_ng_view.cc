@@ -86,6 +86,13 @@ void TextAreaNGView::SetAttribute(const char* attr_c,
   }
 }
 
+void TextAreaNGView::OnNodeReady() {
+  BaseView::OnNodeReady();
+  if (editable_view_) {
+    editable_view_->OnNodeReady();
+  }
+}
+
 void TextAreaNGView::OnLayout(LayoutContext* context) {
   editable_scroll_wrapper_->SetX(ContentInsetLeft());
   editable_scroll_wrapper_->SetY(ContentInsetTop());
