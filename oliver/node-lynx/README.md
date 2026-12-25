@@ -178,6 +178,52 @@ const { LynxEnv } = require('@lynx-js/node-lynx');
 LynxEnv.setLogLevel('error');
 ```
 
+### Host native modules
+
+Pass objects in `nativeModules` to expose their methods to both enabled
+runtimes. Use `modules` to restrict individual objects. Setting
+`enableJSRuntime: false` disables BTS and leaves MTS available.
+
+```js
+const view = new HeadlessLynxView({
+  nativeModules: {
+    DeviceInfo: { getModel() { return 'Test device'; } },
+    RenderInfo: {
+      read(done) {
+        setTimeout(() => done('finished'), 10);
+        return 'scheduled';
+      },
+    },
+    Storage: { get(key) { return cache.get(key); } },
+  },
+  modules: {
+    RenderInfo: { threads: ['mts'] },
+    Storage: { threads: ['bts'] },
+  },
+});
+```
+
+On MTS, call the same host objects with `lynx.module(name).invoke(method, ...args)`.
+
+```js
+const model = lynx.module('DeviceInfo').invoke('getModel'); // 'Test device'
+```
+
+Plain return values are available immediately, including `false`, `0`,
+an empty string, and `null`. A method with no return value produces
+`undefined`. A method can also accept callbacks.
+
+For example, `lynx.module('RenderInfo').invoke('read', done)` returns
+`'scheduled'` synchronously. The host explicitly calls `done('finished')`
+later. Calling a callback inline runs it before the method returns.
+Callbacks are one-shot and independent of the return value. A returned
+Promise yields `undefined` synchronously and does not trigger callbacks.
+
+On BTS, use `NativeModules.DeviceInfo.getModel()` as before. DevTools
+reload reuses the host objects and discards callbacks from the old page.
+Set `TASM_MODULE` to the absolute path of a compatible template encoder
+when running the test script to include the dual-runtime integration test.
+
 ## Windowed Preview
 
 `WindowedLynxView` is macOS-only and creates a visible AppKit window.

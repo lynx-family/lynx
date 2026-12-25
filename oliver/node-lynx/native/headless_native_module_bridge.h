@@ -10,6 +10,10 @@
 #include <functional>
 #include <memory>
 
+namespace lynx::runtime {
+class NativeModuleFactory;
+}
+
 namespace lynx::runtime::js {
 class LynxModuleManager;
 }  // namespace lynx::runtime::js
@@ -21,9 +25,18 @@ struct NativeModuleBridgeState;
 // `module_methods` lists the callable methods as [[module, ...methods], ...].
 std::shared_ptr<NativeModuleBridgeState> CreateNativeModuleBridge(
     napi_env env, napi_value native_modules, napi_value module_methods,
-    const std::shared_ptr<runtime::js::LynxModuleManager>& module_manager,
-    std::function<bool()> runs_on_node_thread,
+    napi_value mts_methods, std::function<bool()> runs_on_node_thread,
     std::function<void(std::function<void()>)> post_to_node_thread);
+
+void InstallMtsModules(const std::shared_ptr<NativeModuleBridgeState>& bridge,
+                       runtime::NativeModuleFactory& factory);
+void InstallBtsModules(
+    const std::shared_ptr<NativeModuleBridgeState>& bridge,
+    const std::shared_ptr<runtime::js::LynxModuleManager>& manager);
+void ResetNativeModuleBridge(
+    const std::shared_ptr<NativeModuleBridgeState>& bridge);
+bool IsInvokingMtsModule(
+    const std::shared_ptr<NativeModuleBridgeState>& bridge);
 
 void DestroyNativeModuleBridge(
     const std::shared_ptr<NativeModuleBridgeState>& bridge);
