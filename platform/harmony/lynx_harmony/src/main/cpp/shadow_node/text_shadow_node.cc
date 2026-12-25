@@ -116,6 +116,10 @@ fml::RefPtr<ParagraphHarmony> TextShadowNode::HandleTextOverflowAndTruncation(
     fml::RefPtr<ParagraphHarmony> paragraph, float width,
     MeasureMode width_mode, float height, MeasureMode height_mode,
     bool final_measure) {
+  if (inline_truncation_shadow_node_ == nullptr &&
+      text_props_->text_overflow != starlight::TextOverflowType::kEllipsis) {
+    return paragraph;
+  }
   float layout_max_height = ConstructTextHeightConstraint(height_mode, height);
   if (height_mode != MeasureMode::Indefinite && text_props_.has_value() &&
       static_cast<int64_t>(text_props_->line_height) != kLineHeightNormal) {
@@ -211,8 +215,12 @@ int32_t TextShadowNode::FindTruncationLineIndex(ParagraphHarmony* paragraph,
                                                 float layout_max_height) {
   int32_t max_lines = paragraph->GetLineCount();
   int32_t truncation_line_index = max_lines - 1;
+  if (truncation_line_index <= 0) {
+    return truncation_line_index;
+  }
+  const auto lines = paragraph->GetLineMetricsList();
   for (; truncation_line_index > 0; truncation_line_index--) {
-    auto line_metrics = paragraph->GetLineMetrics(truncation_line_index);
+    auto line_metrics = paragraph->GetLineMetrics(truncation_line_index, lines);
     if (base::FloatsLargerOrEqual(layout_max_height,
                                   line_metrics.Top() + line_metrics.Height())) {
       break;
@@ -295,6 +303,12 @@ float TextShadowNode::CalcTextTranslateOffset(float layout_max_width,
 void TextShadowNode::Align() {
   auto rects = paragraph_->GetRectsForPlaceholders();
   size_t count = rects.GetCount();
+  if (count == 0) {
+    return;
+  }
+  const auto line_count = paragraph_->GetLineCount();
+  const auto lines =
+      line_count > 1 ? paragraph_->GetLineMetricsList() : LineMetricsList{};
   std::stack<const ShadowNode*> to_align;
   to_align.push(this);
   float dx = 0, dy = 0;
@@ -313,8 +327,8 @@ void TextShadowNode::Align() {
           dx = rects.GetLeft(index) + paragraph_->GetTranslateLeftOffset();
           dy = rects.GetTop(index);
           int32_t placeholder_index = placeholder_node->Index();
-          for (int i = 0; i < paragraph_->GetLineCount(); ++i) {
-            LineMetricsHarmony line_metric = paragraph_->GetLineMetrics(i);
+          for (uint32_t i = 0; i < line_count; ++i) {
+            auto line_metric = paragraph_->GetLineMetrics(i, lines);
             if (placeholder_index < line_metric.EndIndex() &&
                 placeholder_index >= line_metric.StartIndex()) {
               // The placeholder rect obtained after the second layout of the
