@@ -429,6 +429,9 @@ class LYNX_EXPORT UIBase : public std::enable_shared_from_this<UIBase>,
 
   std::unique_ptr<BackgroundDrawable> background_drawable_{nullptr};
   std::unique_ptr<BackgroundDrawable> mask_drawable_{nullptr};
+  std::shared_ptr<const DisplayList> fragment_mask_;
+  bool fragment_has_mask_{false};
+  bool mask_overlay_registered_{false};
   std::unique_ptr<LynxRenderer> renderer_;
   fml::WeakPtr<PlatformRenderer> platform_renderer_;
   fml::RefPtr<const gfx::Path> fragment_owner_path_;
@@ -478,6 +481,9 @@ class LYNX_EXPORT UIBase : public std::enable_shared_from_this<UIBase>,
   void SetVisibility(const lepus::Value& value);
   void CreateOrUpdateBackground();
   void CreateOrUpdateMask();
+  void UpdateMaskIsolation(bool enabled);
+  void EnsureMaskOverlay();
+  void UpdateFragmentLayerMask(std::shared_ptr<const DisplayList> mask);
   void SetTransform(const lepus::Value& value);
   void SetTransformOrigin(const lepus::Value& value);
   void ApplyTransform();

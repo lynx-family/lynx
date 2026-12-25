@@ -514,9 +514,6 @@ bool ShouldUpdateAutoSizeLayout(CGSize image_size, CGSize layout_size) {
   BOOL animated = contents.count > 1 && image.duration > 0;
   [CATransaction begin];
   [CATransaction setDisableActions:YES];
-  if (_imageSizeDidChange) {
-    _imageSizeDidChange(image != nil ? image.size : CGSizeZero);
-  }
   [layer removeAnimationForKey:kBackgroundImageAnimationKey];
   layer.contents = contents.firstObject;
   layer.contentsScale = image != nil ? image.scale : 1;
@@ -534,6 +531,11 @@ bool ShouldUpdateAutoSizeLayout(CGSize image_size, CGSize layout_size) {
     animation.duration = image.duration;
     animation.repeatCount = HUGE_VALF;
     [layer addAnimation:animation forKey:kBackgroundImageAnimationKey];
+  }
+  // Recompute geometry and invalidate composited masks with the new frames
+  // already installed, within the same transaction.
+  if (_imageSizeDidChange) {
+    _imageSizeDidChange(image != nil ? image.size : CGSizeZero);
   }
   [CATransaction commit];
 }

@@ -236,6 +236,186 @@ static void check_bg_array(const lepus::Value& value, uint32_t color,
   LepusCheckEach(value, color, image, position, size, repeat, origin, clip);
 }
 
+TEST(BackgroundHandler, WebLayerDefaultsAndExplicitBoxes) {
+  using Origin = starlight::BackgroundOriginType;
+  using Clip = starlight::BackgroundClipType;
+  using Repeat = starlight::BackgroundRepeatType;
+  for (bool web : {false, true}) {
+    CSSParserConfigs configs;
+    configs.enable_web_background_and_mask_parsing = web;
+    for (bool mask : {false, true}) {
+      SCOPED_TRACE(web);
+      SCOPED_TRACE(mask);
+      StyleMap output;
+      ASSERT_TRUE(UnitHandler::Process(
+          mask ? kPropertyIDMask : kPropertyIDBackground,
+          lepus::Value("linear-gradient(black, transparent), "
+                       "url(https://example.com/image.png) content-box, "
+                       "none border-box padding-box"),
+          output, configs));
+      LepusCheckEach(
+          output[mask ? kPropertyIDMaskOrigin : kPropertyIDBackgroundOrigin]
+              .GetValue(),
+          web && mask ? Origin::kBorderBox : Origin::kPaddingBox,
+          Origin::kContentBox, Origin::kBorderBox);
+      LepusCheckEach(
+          output[mask ? kPropertyIDMaskClip : kPropertyIDBackgroundClip]
+              .GetValue(),
+          web ? Clip::kBorderBox : Clip::kPaddingBox, Clip::kContentBox,
+          Clip::kPaddingBox);
+      const auto position =
+          output[mask ? kPropertyIDMaskPosition : kPropertyIDBackgroundPosition]
+              .GetArray();
+      const auto size =
+          output[mask ? kPropertyIDMaskSize : kPropertyIDBackgroundSize]
+              .GetArray();
+      const auto repeat =
+          output[mask ? kPropertyIDMaskRepeat : kPropertyIDBackgroundRepeat]
+              .GetArray();
+      ASSERT_EQ(position->size(), 3u);
+      ASSERT_EQ(size->size(), 3u);
+      ASSERT_EQ(repeat->size(), 3u);
+      for (size_t i = 0; i < 3; ++i) {
+        LepusCheckEach(position->get(i), CSSValuePattern::PERCENT, 0.f,
+                       CSSValuePattern::PERCENT, 0.f);
+        LepusCheckEach(size->get(i), CSSValuePattern::NUMBER, SIZE_AUTO,
+                       CSSValuePattern::NUMBER, SIZE_AUTO);
+        LepusCheckEach(repeat->get(i), Repeat::kRepeat, Repeat::kRepeat);
+      }
+      if (!mask) EXPECT_EQ(output[kPropertyIDBackgroundColor].AsNumber(), 0);
+    }
+  }
+}
+
+TEST(BackgroundHandler, WebExplicitOptInOverridesLegacyParser) {
+  CSSParserConfigs configs;
+  configs.enable_legacy_parser = true;
+  configs.enable_web_background_and_mask_parsing = true;
+  configs.enable_length_unit_check = true;
+  StyleMap styles;
+  ASSERT_TRUE(UnitHandler::Process(
+      kPropertyIDBackground,
+      lepus::Value("none text, right 0 bottom 0.0 / auto border-area"), styles,
+      configs));
+  using Origin = starlight::BackgroundOriginType;
+  using Clip = starlight::BackgroundClipType;
+  LepusCheckEach(styles[kPropertyIDBackgroundOrigin].GetValue(),
+                 Origin::kBorderBox, Origin::kBorderBox);
+  LepusCheckEach(styles[kPropertyIDBackgroundClip].GetValue(), Clip::kText,
+                 Clip::kBorderArea);
+  StyleMap longhands;
+  ASSERT_TRUE(UnitHandler::Process(kPropertyIDBackgroundSize,
+                                   lepus::Value("auto, auto"), longhands,
+                                   configs));
+  ASSERT_TRUE(UnitHandler::Process(kPropertyIDBackgroundPosition,
+                                   lepus::Value("0% 0%, right bottom"),
+                                   longhands, configs));
+  ASSERT_TRUE(UnitHandler::Process(kPropertyIDBackgroundImage,
+                                   lepus::Value("none, none"), longhands,
+                                   configs));
+  for (const auto& entry : longhands) {
+    EXPECT_EQ(styles[entry.first].GetValue(), entry.second.GetValue());
+  }
+}
+
+TEST(BackgroundHandler, WebShorthandPreservesLayersWithoutImages) {
+  CSSParserConfigs configs;
+  StyleMap output;
+  const lepus::Value input("left top, none no-repeat, red content-box");
+  configs.enable_web_background_and_mask_parsing = true;
+  ASSERT_TRUE(
+      UnitHandler::Process(kPropertyIDBackground, input, output, configs));
+  const auto none = starlight::BackgroundImageType::kNone;
+  LepusCheckEach(output[kPropertyIDBackgroundImage].GetValue(), none, none,
+                 none);
+  EXPECT_EQ(output[kPropertyIDBackgroundColor].AsNumber(), 0xffff0000);
+  using Clip = starlight::BackgroundClipType;
+  LepusCheckEach(output[kPropertyIDBackgroundClip].GetValue(), Clip::kBorderBox,
+                 Clip::kBorderBox, Clip::kContentBox);
+  using Repeat = starlight::BackgroundRepeatType;
+  const auto repeat = output[kPropertyIDBackgroundRepeat].GetArray();
+  ASSERT_EQ(repeat->size(), 3u);
+  LepusCheckEach(repeat->get(1), Repeat::kNoRepeat, Repeat::kNoRepeat);
+  LepusCheckEach(repeat->get(2), Repeat::kRepeat, Repeat::kRepeat);
+
+  output.clear();
+  ASSERT_TRUE(UnitHandler::Process(
+      kPropertyIDMask, lepus::Value("intersect, none"), output, configs));
+  LepusCheckEach(output[kPropertyIDMaskImage].GetValue(), none, none);
+  LepusCheckEach(output[kPropertyIDMaskComposite].GetValue(),
+                 starlight::MaskCompositeType::kIntersect,
+                 starlight::MaskCompositeType::kAdd);
+
+  configs.enable_web_background_and_mask_parsing = false;
+  output.clear();
+  ASSERT_TRUE(UnitHandler::Process(
+      kPropertyIDBackground, lepus::Value("red content-box"), output, configs));
+  EXPECT_EQ(output[kPropertyIDBackgroundImage].GetArray()->size(), 0u);
+  EXPECT_EQ(output[kPropertyIDBackgroundClip].GetArray()->size(), 0u);
+}
+
+TEST(BackgroundHandler, WebPositionSizeAndRepeatMatchLonghands) {
+  CSSParserConfigs configs;
+  configs.enable_web_background_and_mask_parsing = true;
+  StyleMap shorthand;
+  ASSERT_TRUE(UnitHandler::Process(
+      kPropertyIDBackground,
+      lepus::Value("none scroll bottom 20% right 10% / 25% repeat-x, "
+                   "none center / contain space round, none top;"),
+      shorthand, configs));
+  StyleMap longhands;
+  ASSERT_TRUE(UnitHandler::Process(
+      kPropertyIDBackgroundPosition,
+      lepus::Value("90% 80%, center center, center top"), longhands, configs));
+  ASSERT_TRUE(UnitHandler::Process(kPropertyIDBackgroundSize,
+                                   lepus::Value("25% auto, contain, auto auto"),
+                                   longhands, configs));
+  ASSERT_TRUE(UnitHandler::Process(
+      kPropertyIDBackgroundRepeat,
+      lepus::Value("repeat no-repeat, space round, repeat repeat"), longhands,
+      configs));
+  for (const auto& entry : longhands) {
+    EXPECT_EQ(shorthand[entry.first].GetValue(), entry.second.GetValue());
+  }
+  StyleMap position;
+  ASSERT_TRUE(UnitHandler::Process(kPropertyIDBackgroundPosition,
+                                   lepus::Value("left 10px top"), position,
+                                   configs));
+  LepusCheckEach(position[kPropertyIDBackgroundPosition].GetArray()->get(0),
+                 CSSValuePattern::PX, 10.f,
+                 starlight::BackgroundPositionType::kTop, -32.f);
+}
+
+TEST(BackgroundHandler, WebInvalidDeclarations) {
+  CSSParserConfigs configs;
+  configs.enable_web_background_and_mask_parsing = true;
+  for (const auto& entry : std::vector<std::pair<CSSPropertyID, const char*>>{
+           {kPropertyIDBackground, "red, none"},
+           {kPropertyIDBackground, "none center / -1px no-repeat"},
+           {kPropertyIDBackground, "none left right repeat"},
+           {kPropertyIDBackground, "scroll scroll"},
+           {kPropertyIDMask, "none scroll"},
+           {kPropertyIDBackground, "none bottom /"},
+           {kPropertyIDBackgroundImage, "none,"},
+           {kPropertyIDBackgroundImage, "none none"},
+           {kPropertyIDBackgroundPosition, "right left"},
+           {kPropertyIDBackgroundPosition, "top 20px"},
+           {kPropertyIDBackgroundPosition, "center 5px right"},
+           {kPropertyIDBackgroundPosition, "auto"},
+           {kPropertyIDBackgroundPosition, "bottom calc right"},
+           {kPropertyIDBackgroundSize, "10px -20%"},
+           {kPropertyIDBackgroundSize, "10px 5"},
+           {kPropertyIDBackgroundRepeat, "repeat-x round"},
+           {kPropertyIDBackgroundOrigin, "text"},
+           {kPropertyIDMask, "none content-box text"}}) {
+    SCOPED_TRACE(entry.second);
+    StyleMap output;
+    EXPECT_FALSE(UnitHandler::Process(entry.first, lepus::Value(entry.second),
+                                      output, configs));
+    EXPECT_TRUE(output.empty());
+  }
+}
+
 TEST(BackgroundHandler, Normal) {
   std::string bg_str = "url('https://yyy/i/bg_flower.gif')";
   CSSParserConfigs configs;

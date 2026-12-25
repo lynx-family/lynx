@@ -24,6 +24,20 @@ struct BorderRadiusInfo {
   float y_bottom_right = 0.f;
   float x_bottom_left = 0.f;
   float y_bottom_left = 0.f;
+
+  bool operator==(const BorderRadiusInfo& other) const {
+    return x_top_left == other.x_top_left && y_top_left == other.y_top_left &&
+           x_top_right == other.x_top_right &&
+           y_top_right == other.y_top_right &&
+           x_bottom_right == other.x_bottom_right &&
+           y_bottom_right == other.y_bottom_right &&
+           x_bottom_left == other.x_bottom_left &&
+           y_bottom_left == other.y_bottom_left;
+  }
+
+  bool operator!=(const BorderRadiusInfo& other) const {
+    return !(*this == other);
+  }
 };
 
 struct LayoutInfoForDraw {

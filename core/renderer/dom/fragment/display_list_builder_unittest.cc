@@ -597,6 +597,141 @@ TEST_F(DisplayListBuilderTest, BackgroundImagePreservesSizeModeAndPosition) {
   }
 }
 
+TEST_F(DisplayListBuilderTest, MaskPropertyUsesAppendOnlyScopesAndImages) {
+  base::Vector<uint32_t> colors{0x00000000, 0xFF101010};
+  base::Vector<float> stops{0.f, 1.f};
+  RoundedRectangle rect;
+  rect.SetWidth(100);
+  rect.SetHeight(80);
+
+  DisplayListBuilder mask_builder;
+  int32_t index = -1;
+  mask_builder.RecordBoxModel(rect, index)
+      .BeginMaskLayer(MaskComposite::kAdd)
+      .BackgroundImage(fml::MakeRefCounted<PaintImage>(42), 0, 0, 1, 0,
+                       BackgroundSizeMode::kCover, .25f, .75f)
+      .EndMaskLayer()
+      .BeginMaskLayer(MaskComposite::kExclude)
+      .LinearGradient(45, colors, stops, 0, 0, 1, 1)
+      .EndMaskLayer()
+      .BeginMaskLayer(MaskComposite::kSubtract)
+      .RadialGradient(10, 20, 30, 40, colors, stops, 0, 0, 0, 0)
+      .EndMaskLayer()
+      .BeginMaskLayer(MaskComposite::kIntersect)
+      .ConicGradient(25, 30, 90, colors, stops, 0, 0, 1, 1)
+      .EndMaskLayer()
+      .BeginMaskLayer(MaskComposite::kIntersect)
+      .EndMaskLayer();
+
+  builder_->MaskProperty(mask_builder.Build())
+      .Begin(1, PlatformRendererType::kView, 0, 0, 100, 80)
+      .Fill(0xFF00FF00, -1)
+      .DrawView(2, 0, 0)
+      .End();
+
+  auto list = builder_->Build();
+  ASSERT_EQ(list.GetSubtreePropertiesSize(), 1u);
+  const auto& prop = list.GetSubtreePropertiesData()[0];
+  EXPECT_EQ(prop.type, DisplayListSubtreePropertyOpType::kMask);
+  EXPECT_EQ(prop.data.mask.has_mask, 1u);
+  EXPECT_TRUE(list.Images().empty());
+
+  const DisplayList* mask = list.GetMaskDisplayList();
+  ASSERT_NE(mask, nullptr);
+  EXPECT_EQ(mask->Images().size(), 1u);
+
+  DisplayListReader reader(*mask);
+  EXPECT_EQ(reader.Next().type, DisplayListOpType::kRecordBox);
+
+  const auto& begin_image = reader.Next();
+  ASSERT_EQ(begin_image.type, DisplayListOpType::kBeginMaskLayer);
+  EXPECT_EQ(begin_image.payload.begin_mask_layer.composite,
+            MaskComposite::kAdd);
+  const auto& image = reader.Next();
+  ASSERT_EQ(image.type, DisplayListOpType::kBackgroundImage);
+  EXPECT_EQ(image.payload.background_image.image_id, 42);
+  EXPECT_EQ(image.payload.background_image.size_mode,
+            BackgroundSizeMode::kCover);
+  EXPECT_FLOAT_EQ(image.payload.background_image.position_y, .75f);
+  EXPECT_EQ(reader.Next().type, DisplayListOpType::kEndMaskLayer);
+
+  const auto& begin_linear = reader.Next();
+  ASSERT_EQ(begin_linear.type, DisplayListOpType::kBeginMaskLayer);
+  EXPECT_EQ(begin_linear.payload.begin_mask_layer.composite,
+            MaskComposite::kExclude);
+  const auto& linear = reader.Next();
+  ASSERT_EQ(linear.type, DisplayListOpType::kLinearGradient);
+  EXPECT_FLOAT_EQ(linear.payload.linear_gradient.angle, 45);
+  ASSERT_NE(reader.Colors(linear), nullptr);
+  EXPECT_EQ(reader.Colors(linear)[1], colors[1]);
+  EXPECT_EQ(reader.Next().type, DisplayListOpType::kEndMaskLayer);
+
+  const auto& begin_radial = reader.Next();
+  ASSERT_EQ(begin_radial.type, DisplayListOpType::kBeginMaskLayer);
+  EXPECT_EQ(begin_radial.payload.begin_mask_layer.composite,
+            MaskComposite::kSubtract);
+  const auto& radial = reader.Next();
+  ASSERT_EQ(radial.type, DisplayListOpType::kRadialGradient);
+  EXPECT_FLOAT_EQ(radial.payload.radial_gradient.radius_y, 40);
+  EXPECT_EQ(reader.Next().type, DisplayListOpType::kEndMaskLayer);
+
+  const auto& begin_conic = reader.Next();
+  ASSERT_EQ(begin_conic.type, DisplayListOpType::kBeginMaskLayer);
+  EXPECT_EQ(begin_conic.payload.begin_mask_layer.composite,
+            MaskComposite::kIntersect);
+  const auto& conic = reader.Next();
+  ASSERT_EQ(conic.type, DisplayListOpType::kConicGradient);
+  EXPECT_FLOAT_EQ(conic.payload.conic_gradient.angle, 90);
+  ASSERT_NE(reader.Stops(conic), nullptr);
+  EXPECT_FLOAT_EQ(reader.Stops(conic)[1], 1);
+  EXPECT_EQ(reader.Next().type, DisplayListOpType::kEndMaskLayer);
+
+  const auto& begin_transparent = reader.Next();
+  ASSERT_EQ(begin_transparent.type, DisplayListOpType::kBeginMaskLayer);
+  EXPECT_EQ(begin_transparent.payload.begin_mask_layer.composite,
+            MaskComposite::kIntersect);
+  EXPECT_EQ(reader.Next().type, DisplayListOpType::kEndMaskLayer);
+  EXPECT_FALSE(reader.HasNext());
+
+  // Content list stays free of mask ops.
+  DisplayListReader content_reader(list);
+  EXPECT_EQ(content_reader.Next().type, DisplayListOpType::kBegin);
+  EXPECT_EQ(content_reader.Next().type, DisplayListOpType::kFill);
+  EXPECT_EQ(content_reader.Next().type, DisplayListOpType::kDrawView);
+  EXPECT_EQ(content_reader.Next().type, DisplayListOpType::kEnd);
+  EXPECT_FALSE(content_reader.HasNext());
+
+  list.ClearSubtreeProperties();
+  EXPECT_EQ(list.GetMaskDisplayList(), nullptr);
+
+  DisplayListBuilder reset_builder;
+  reset_builder.MaskProperty(nullptr);
+  auto reset_list = reset_builder.Build();
+  ASSERT_EQ(reset_list.GetSubtreePropertiesSize(), 1u);
+  EXPECT_EQ(reset_list.GetSubtreePropertiesData()[0].type,
+            DisplayListSubtreePropertyOpType::kMask);
+  EXPECT_EQ(reset_list.GetSubtreePropertiesData()[0].data.mask.has_mask, 0u);
+  EXPECT_EQ(reset_list.GetMaskDisplayList(), nullptr);
+
+  DisplayListBuilder empty_builder;
+  empty_builder.MaskProperty(DisplayList());
+  auto empty_list = empty_builder.Build();
+  ASSERT_EQ(empty_list.GetSubtreePropertiesSize(), 1u);
+  EXPECT_EQ(empty_list.GetSubtreePropertiesData()[0].type,
+            DisplayListSubtreePropertyOpType::kMask);
+  EXPECT_EQ(empty_list.GetSubtreePropertiesData()[0].data.mask.has_mask, 0u);
+  EXPECT_EQ(empty_list.GetMaskDisplayList(), nullptr);
+
+  DisplayListBuilder clear_builder;
+  DisplayListBuilder mask_for_clear;
+  mask_for_clear.BeginMaskLayer(MaskComposite::kAdd).EndMaskLayer();
+  clear_builder.MaskProperty(mask_for_clear.Build());
+  auto clear_list = clear_builder.Build();
+  EXPECT_NE(clear_list.GetMaskDisplayList(), nullptr);
+  clear_list.Clear();
+  EXPECT_EQ(clear_list.GetMaskDisplayList(), nullptr);
+}
+
 TEST_F(DisplayListBuilderTest, LinearGradientOperation) {
   base::Vector<uint32_t> colors;
   colors.push_back(0xFFFF0000);

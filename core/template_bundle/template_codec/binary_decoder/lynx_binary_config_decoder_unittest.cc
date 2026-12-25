@@ -13,6 +13,7 @@
 #include "core/services/event_report/event_tracker.h"
 #include "core/template_bundle/template_codec/binary_decoder/lynx_binary_config_decoder_unittest.h"
 #include "core/template_bundle/template_codec/binary_decoder/lynx_binary_reader.h"
+#include "core/template_bundle/template_codec/generator/page_config_compile_options_helper.h"
 #include "template_bundle/template_codec/binary_decoder/lynx_config_auto_gen.h"
 
 namespace lynx {
@@ -212,6 +213,42 @@ TEST_F(LynxBinaryConfigDecoderTest,
   EXPECT_EQ(output[kPropertyIDFlexBasis].GetPattern(),
             CSSValuePattern::PERCENT);
   EXPECT_EQ(output[kPropertyIDFlexBasis].AsNumber(), 0);
+}
+
+TEST_F(LynxBinaryConfigDecoderTest, WebBackgroundAndMaskParsing) {
+  struct Case {
+    const char* version;
+    const char* json;
+    bool enabled;
+  };
+  const Case cases[] = {
+      {"4.6.9", "{}", false},
+      {"4.7", "{}", true},
+      {"4.10", "{}", true},
+      {"4.6", R"({"enableWebBackgroundAndMaskParsing":true})", true},
+      {"4.7", R"({"enableWebBackgroundAndMaskParsing":false})", false},
+      {"4.7", R"({"enableWebBackgroundAndMaskParsing":"false"})", true},
+  };
+  for (const auto& test : cases) {
+    SCOPED_TRACE(test.version);
+    SCOPED_TRACE(test.json);
+    CompileOptions options;
+    options.target_sdk_version_ = test.version;
+    ApplyPageConfigDerivedCompileOptions(options, test.json);
+    const auto encoded =
+        CSSParserConfigs::GetCSSParserConfigsByComplierOptions(options);
+    EXPECT_EQ(encoded.enable_web_background_and_mask_parsing, test.enabled);
+
+    CompileOptions decoded;
+    LynxBinaryConfigDecoder decoder(decoded, test.version, true, true);
+    auto page = std::make_shared<PageConfig>();
+    ASSERT_TRUE(decoder.DecodePageConfig(test.json, page));
+    EXPECT_EQ(page->GetEnableWebBackgroundAndMaskParsing(), test.enabled);
+    EXPECT_EQ(
+        page->GetCSSParserConfigs().enable_web_background_and_mask_parsing,
+        test.enabled);
+    EXPECT_EQ(decoded.enable_web_background_and_mask_parsing_, test.enabled);
+  }
 }
 
 TEST_F(LynxBinaryConfigDecoderTest, ReadEnableGridPlacementShorthands) {

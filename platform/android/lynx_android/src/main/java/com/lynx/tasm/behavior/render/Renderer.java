@@ -34,6 +34,7 @@ public class Renderer {
   private static final int SUBTREE_OP_TRANSFORM = 0;
   private static final int SUBTREE_OP_OPACITY = 1;
   private static final int SUBTREE_OP_FILTER = 2;
+  private static final int SUBTREE_OP_MASK = DisplayListApplier.SUBTREE_OP_MASK;
 
   private final Rect mLynxFrame = new Rect();
   private final Point mRenderOffset = new Point();
@@ -59,7 +60,13 @@ public class Renderer {
   private boolean mHasDrawCallbacks;
   private boolean mNeedsOutsetOpacityLayer;
   private RectF mOpacityLayerBounds;
-  private int mOpacityLayerSaveCount;
+  private int mGroupSaveCount;
+  private boolean mHasMask;
+  private int mMaskRepaintType = REPAINT_TYPE_DRAW_ONLY;
+  private java.nio.ByteBuffer mMaskItemsBuffer = null;
+  private java.nio.ByteBuffer mMaskDataBuffer = null;
+  private DisplayListApplier mMaskDisplayListApplier = null;
+  private RectF mMaskBounds;
 
   public void setLynxFrame(boolean needClip, int l, int t, int r, int b, int dx, int dy) {
     mLynxFrame.set(l + dx, t + dy, r + dx, b + dy);
@@ -344,14 +351,21 @@ public class Renderer {
   }
 
   public void onDraw(Canvas canvas) {
-    mOpacityLayerSaveCount = 0;
+    mGroupSaveCount = 0;
     mHasDrawCallbacks = true;
     prepareDisplayList();
     mDisplayListApplier.reset();
     updateOpacityLayer();
-    if (mNeedsOutsetOpacityLayer) {
-      mOpacityLayerSaveCount =
-          canvas.saveLayerAlpha(mOpacityLayerBounds, (int) (mOpacity * 255), Canvas.ALL_SAVE_FLAG);
+    mMaskBounds = mHasMask && mMaskDisplayListApplier != null
+        ? mMaskDisplayListApplier.getMaskBounds(mLynxFrame.width(), mLynxFrame.height())
+        : null;
+    if (mMaskBounds != null || mNeedsOutsetOpacityLayer) {
+      RectF bounds = mMaskBounds != null ? mMaskBounds : mOpacityLayerBounds;
+      int alpha = mNeedsOutsetOpacityLayer ? (int) (mOpacity * 255) : 255;
+      mGroupSaveCount = canvas.saveLayerAlpha(bounds, alpha, Canvas.ALL_SAVE_FLAG);
+      if (mMaskBounds != null) {
+        canvas.clipRect(mMaskBounds);
+      }
     }
   }
 
@@ -408,6 +422,19 @@ public class Renderer {
       mDisplayListApplier.setBuffer(mDisplayListItemsBuffer, mDisplayListDataBuffer);
     }
     mRepaintType = REPAINT_TYPE_DRAW_ONLY;
+    if (mHasMask && mMaskRepaintType == REPAINT_TYPE_GET_DISPLAY_LIST_AND_DRAW) {
+      mMaskItemsBuffer = mPlatformRendererContext.getMaskDisplayListItemsBuffer(mSign);
+      mMaskDataBuffer = mPlatformRendererContext.getMaskDisplayListDataBuffer(mSign);
+      if (mMaskItemsBuffer == null) {
+        mMaskDisplayListApplier = null;
+      } else if (mMaskDisplayListApplier == null) {
+        mMaskDisplayListApplier = new DisplayListApplier(
+            mMaskItemsBuffer, mMaskDataBuffer, mPlatformRendererContext, mRenderHost);
+      } else {
+        mMaskDisplayListApplier.setBuffer(mMaskItemsBuffer, mMaskDataBuffer);
+      }
+      mMaskRepaintType = REPAINT_TYPE_DRAW_ONLY;
+    }
   }
 
   public void beforeDrawHost(Canvas canvas) {
@@ -452,11 +479,20 @@ public class Renderer {
       }
       return;
     }
-    mDisplayListApplier.drawTillNextView(canvas, viewportSaveCount, stopInDrawView);
-    mDisplayListApplier.reset();
-    if (mOpacityLayerSaveCount != 0) {
-      canvas.restoreToCount(mOpacityLayerSaveCount);
-      mOpacityLayerSaveCount = 0;
+    try {
+      mDisplayListApplier.drawTillNextView(canvas, viewportSaveCount, stopInDrawView);
+      if (mMaskBounds != null && mMaskDisplayListApplier != null) {
+        // A missing native child can leave a fragment's save and clip open.
+        canvas.restoreToCount(mGroupSaveCount + 1);
+        mMaskDisplayListApplier.drawMask(canvas, mMaskBounds);
+      }
+    } finally {
+      mDisplayListApplier.reset();
+      if (mGroupSaveCount != 0) {
+        canvas.restoreToCount(mGroupSaveCount);
+        mGroupSaveCount = 0;
+      }
+      mMaskBounds = null;
     }
   }
 
@@ -500,6 +536,11 @@ public class Renderer {
     mDisplayListApplier = null;
     mDisplayListItemsBuffer = null;
     mDisplayListDataBuffer = null;
+    mHasMask = false;
+    mMaskRepaintType = REPAINT_TYPE_DRAW_ONLY;
+    mMaskDisplayListApplier = null;
+    mMaskItemsBuffer = null;
+    mMaskDataBuffer = null;
   }
 
   public void applySubtreeProperties(java.nio.ByteBuffer buffer, int count) {
@@ -544,7 +585,25 @@ public class Renderer {
         int filterType = buffer.getInt();
         float amount = buffer.getFloat();
         rendererHost.applyRendererHostFilter(filterType, amount);
+      } else if (type == SUBTREE_OP_MASK) {
+        int hasMask = buffer.getInt();
+        applyMask(hasMask != 0);
       }
+    }
+  }
+
+  private void applyMask(boolean hasMask) {
+    mHasMask = hasMask;
+    if (!hasMask) {
+      mMaskDisplayListApplier = null;
+      mMaskItemsBuffer = null;
+      mMaskDataBuffer = null;
+      mMaskRepaintType = REPAINT_TYPE_DRAW_ONLY;
+    } else {
+      mMaskRepaintType = REPAINT_TYPE_GET_DISPLAY_LIST_AND_DRAW;
+    }
+    if (mRenderHost != null) {
+      mRenderHost.invalidateForRenderer();
     }
   }
 

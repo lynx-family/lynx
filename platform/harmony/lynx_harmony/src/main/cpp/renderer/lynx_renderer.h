@@ -29,6 +29,8 @@ class LynxRenderer {
   int32_t Sign() const { return sign_; }
   void UpdateDisplayList(const DisplayList* display_list);
   void Draw(OH_Drawing_Canvas* canvas);
+  void DrawMask(const DisplayList& mask_display_list,
+                OH_Drawing_Canvas* canvas);
   void DrawSegment(size_t index, OH_Drawing_Canvas* canvas);
   void UpdateRenderNodeOrder();
   void InvalidateRenderNodes();

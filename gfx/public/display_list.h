@@ -41,6 +41,16 @@ enum class DisplayListOpType : int32_t {
   kRadialGradient = 15,
   kClipPath = 17,
   kConicGradient = 18,
+  kBeginMaskLayer = 19,
+  kEndMaskLayer = 20,
+};
+
+// A mask source is composited over the accumulated lower mask layers.
+enum class MaskComposite : uint32_t {
+  kAdd = 0,
+  kSubtract = 1,
+  kIntersect = 2,
+  kExclude = 3,
 };
 
 enum class DisplayListSubtreePropertyOpType : int32_t {
@@ -48,6 +58,7 @@ enum class DisplayListSubtreePropertyOpType : int32_t {
   kOpacity = 1,
   kFilter = 2,
   kClipPath = 3,
+  kMask = 4,
 };
 
 // Serialized background sizing modes. Keep these values in sync with platform
@@ -110,6 +121,11 @@ typedef struct SubtreeProperty {
       float x;
       float y;
     } clip_path;
+    struct {
+      // 1 if DisplayList carries a mask DisplayList; 0 clears the owner layer's
+      // mask.
+      uint32_t has_mask;
+    } mask;
   } data;
 } SubtreeProperty;
 
@@ -133,6 +149,7 @@ static_assert(offsetof(SubtreeProperty, data.clip_path.path_index) == 4);
 static_assert(offsetof(SubtreeProperty, data.clip_path.fill_rule) == 8);
 static_assert(offsetof(SubtreeProperty, data.clip_path.x) == 12);
 static_assert(offsetof(SubtreeProperty, data.clip_path.y) == 16);
+static_assert(offsetof(SubtreeProperty, data.mask.has_mask) == 4);
 static_assert(std::is_standard_layout<SubtreeProperty>::value,
               "SubtreeProperty must be standard layout for JNI");
 static_assert(
@@ -242,6 +259,9 @@ typedef struct DisplayListItem {
       float radius_y;
     } radial_gradient, conic_gradient;
     struct {
+      MaskComposite composite;
+    } begin_mask_layer;
+    struct {
       int32_t shadow_box_index;
       int32_t clip_box_index;
       uint32_t color;
@@ -271,6 +291,8 @@ static_assert(offsetof(DisplayListItem, payload.begin.h) == 24);
 static_assert(offsetof(DisplayListItem, payload.begin.overflow_x) == 28);
 static_assert(offsetof(DisplayListItem, payload.begin.overflow_y) == 32);
 static_assert(offsetof(DisplayListItem, payload.begin.is_layout_only) == 36);
+static_assert(offsetof(DisplayListItem, payload.begin_mask_layer.composite) ==
+              4);
 static_assert(offsetof(DisplayListItem, payload.fill.color) == 4);
 static_assert(offsetof(DisplayListItem, payload.fill.clip_index) == 8);
 static_assert(offsetof(DisplayListItem, payload.draw_view.view_id) == 4);
@@ -473,6 +495,16 @@ class DisplayList {
     return content_items_ ? content_items_->recorder.get() : nullptr;
   }
 
+  void SetMaskDisplayList(std::shared_ptr<const DisplayList> mask) {
+    mask_display_list_ = std::move(mask);
+  }
+  const DisplayList* GetMaskDisplayList() const {
+    return mask_display_list_.get();
+  }
+  const std::shared_ptr<const DisplayList>& MaskDisplayListRef() const {
+    return mask_display_list_;
+  }
+
   void AppendItem(const DisplayListItem& item);
   // Append validated decoder-owned drawing content or its immutable cached
   // copy. Source is distinct from this list and has no owner properties or
@@ -495,6 +527,9 @@ class DisplayList {
   }
 
   base::InlineVector<fml::RefPtr<PaintImage>, 16>& Images() { return images_; }
+  const base::InlineVector<fml::RefPtr<PaintImage>, 16>& Images() const {
+    return images_;
+  }
 
  private:
   void AppendCenteredGradient(DisplayListItem& item,
@@ -524,6 +559,8 @@ class DisplayList {
   base::InlineVector<int, 16> sub_layers_;
 
   base::InlineVector<fml::RefPtr<PaintImage>, 16> images_;
+
+  std::shared_ptr<const DisplayList> mask_display_list_;
 
   float render_offset_[2] = {0, 0};
 

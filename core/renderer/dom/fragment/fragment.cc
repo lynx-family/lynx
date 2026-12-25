@@ -77,7 +77,8 @@ bool Fragment::CreateLayerIfNeeded(const fml::RefPtr<PropBundle>& init_data) {
        (element()->is_text() || element()->is_image() || element()->is_view() ||
         element()->is_component())) &&
       element()->TendToFlatten() && !custom_draw_requires_layer &&
-      !element()->computed_css_style()->GetClipPath();
+      !element()->computed_css_style()->GetClipPath() &&
+      !element()->computed_css_style()->HasMaskImage();
   if (can_flatten_without_platform_renderer &&
       !element_manager()->GetPageOptions().IsAccessibilityEnabled()) {
     // If the fragment is a view, text, image, or component, and it tends to
@@ -111,6 +112,9 @@ bool Fragment::CreateLayerIfNeeded(const fml::RefPtr<PropBundle>& init_data) {
   behavior_->CreatePlatformRenderer(init_data, init_config);
   has_platform_renderer_ = true;
   InvalidateClipPath();
+  if (element()->computed_css_style()->HasMaskImage()) {
+    InvalidateMask();
+  }
   auto* root = element_manager()->root();
   if (root != nullptr && root->fragment_impl() != nullptr) {
     root->fragment_impl()->platform_layer_count_++;
@@ -205,6 +209,7 @@ void Fragment::StyleChanged() {
   }
 
   CaptureClipPathStyleChange();
+  CaptureMaskStyleChange();
 
   if (placement_z_index_pending_ && IsStackingPositionFlushed() &&
       element()->is_fixed() == was_position_fixed()) {
@@ -586,6 +591,9 @@ void Fragment::UpdateLayout(
     cached_clip_path_.dirty = true;
   }
   InvalidateClipPathIfSourceScaleChanged();
+  if (element()->computed_css_style()->HasMaskImage() || mask_state_.has_mask) {
+    mask_state_.dirty = true;
+  }
   InvalidateLayerPropertiesIfSizeChanged(layout_result_for_rendering);
   InvalidateForRedraw();
   layout_info_.layout_result = std::move(layout_result_for_rendering);
@@ -663,7 +671,7 @@ constexpr int BACKGROUND_SIZE_CONTAIN =
 // Calculate background size dimensions and the deferred sizing mode.
 BackgroundSizeMode CalculateBackgroundSize(
     const starlight::BackgroundData::BackgroundImageData& image_data,
-    size_t image_index, float origin_width, float origin_height,
+    size_t image_index, float origin_width, float origin_height, bool web,
     float& out_width, float& out_height) {
   // Default to auto (use origin box dimensions for gradients)
   out_width = origin_width;
@@ -682,40 +690,28 @@ BackgroundSizeMode CalculateBackgroundSize(
   // Handle keywords: cover, contain, auto
   // These are encoded as NLength with specific raw values (negated
   // BackgroundSizeType)
-  bool is_cover =
-      !size_x.IsPercent() && size_x.GetRawValue() == BACKGROUND_SIZE_COVER;
-  bool is_contain =
-      !size_x.IsPercent() && size_x.GetRawValue() == BACKGROUND_SIZE_CONTAIN;
-
-  if (is_cover || is_contain) {
-    // For gradients, cover just fills the origin box
-    out_width = origin_width;
-    out_height = origin_height;
+  auto is_keyword = [web](const starlight::NLength& size, int keyword) {
+    return !size.IsPercent() && !(web && size.IsCalc()) &&
+           size.GetRawValue() == keyword;
+  };
+  const bool is_cover = is_keyword(size_x, BACKGROUND_SIZE_COVER);
+  if (is_cover || is_keyword(size_x, BACKGROUND_SIZE_CONTAIN)) {
     return is_cover ? BackgroundSizeMode::kCover : BackgroundSizeMode::kContain;
   }
 
-  const bool auto_width =
-      !size_x.IsPercent() && size_x.GetRawValue() == BACKGROUND_SIZE_AUTO;
-  const bool auto_height =
-      !size_y.IsPercent() && size_y.GetRawValue() == BACKGROUND_SIZE_AUTO;
-
-  // Handle auto for width
-  if (auto_width) {
-    // auto - use origin width for gradients
-    out_width = origin_width;
-  } else {
-    out_width = size_x.IsPercent() ? size_x.GetRawValue() * origin_width / 100
-                                   : size_x.GetRawValue();
-  }
-
-  // Handle auto for height
-  if (auto_height) {
-    // auto - use origin height for gradients
-    out_height = origin_height;
-  } else {
-    out_height = size_y.IsPercent() ? size_y.GetRawValue() * origin_height / 100
-                                    : size_y.GetRawValue();
-  }
+  auto resolve = [web](const starlight::NLength& size, float extent) {
+    if (web && size.IsCalc()) {
+      const auto& length = size.NumericLength();
+      return std::max(0.f, length.GetFixedPart() +
+                               length.GetPercentagePart() * extent / 100.f);
+    }
+    return size.IsPercent() ? size.GetRawValue() * extent / 100
+                            : size.GetRawValue();
+  };
+  const bool auto_width = is_keyword(size_x, BACKGROUND_SIZE_AUTO);
+  const bool auto_height = is_keyword(size_y, BACKGROUND_SIZE_AUTO);
+  if (!auto_width) out_width = resolve(size_x, origin_width);
+  if (!auto_height) out_height = resolve(size_y, origin_height);
 
   if (auto_width) {
     return auto_height ? BackgroundSizeMode::kAutoBoth
@@ -725,42 +721,30 @@ BackgroundSizeMode CalculateBackgroundSize(
                      : BackgroundSizeMode::kResolved;
 }
 
-// Calculate background position offsets
-void CalculateBackgroundPosition(
-    const starlight::BackgroundData::BackgroundImageData& image_data,
-    size_t image_index, float origin_width, float origin_height,
-    float image_width, float image_height, float& out_offset_x,
-    float& out_offset_y) {
-  // Default to top-left (0, 0)
-  out_offset_x = 0;
-  out_offset_y = 0;
+// URL layers may acquire their intrinsic size after recording. Keep the
+// percentage so the renderer can adjust the offset when the tile size changes.
+struct ImagePosition {
+  float offset;
+  float fraction;
+};
 
-  if (image_data.position.empty()) {
-    return;
+ImagePosition ResolveImagePosition(
+    const starlight::BackgroundData::BackgroundImageData& data, size_t index,
+    float remaining_space, bool web) {
+  if (data.position.empty()) {
+    return {0.f, 0.f};
   }
-
-  // Get position values for this image (cycle if needed)
-  size_t pos_index = (image_index * 2) % image_data.position.size();
-  const starlight::NLength& pos_x = image_data.position[pos_index];
-  const starlight::NLength& pos_y =
-      image_data.position[(pos_index + 1) % image_data.position.size()];
-
-  float delta_width = origin_width - image_width;
-  float delta_height = origin_height - image_height;
-
-  // Handle position keywords encoded as percentages
-  // Left/Top = 0%, Center = 50%, Right/Bottom = 100%
-  if (!pos_x.IsPercent()) {
-    out_offset_x = pos_x.GetRawValue();
-  } else {
-    out_offset_x = pos_x.GetRawValue() * delta_width / 100;
+  const auto& position = data.position[index % data.position.size()];
+  if (web && position.IsCalc()) {
+    const auto& length = position.NumericLength();
+    const float fraction = length.GetPercentagePart() / 100.f;
+    return {length.GetFixedPart() + fraction * remaining_space, fraction};
   }
-
-  if (!pos_y.IsPercent()) {
-    out_offset_y = pos_y.GetRawValue();
-  } else {
-    out_offset_y = pos_y.GetRawValue() * delta_height / 100;
+  if (!position.IsPercent()) {
+    return {position.GetRawValue(), 0.f};
   }
+  const float percent = position.GetRawValue();
+  return {percent * remaining_space / 100.f, percent / 100.f};
 }
 
 float ResolveLinearGradientAngle(float angle,
@@ -877,6 +861,11 @@ bool ResolveConicCenter(const lepus::Value& value, const lepus::Value& unit,
   }
 }
 
+constexpr CSSPropertyID kMaskProperties[] = {
+    kPropertyIDMaskImage,    kPropertyIDMaskPosition, kPropertyIDMaskSize,
+    kPropertyIDMaskRepeat,   kPropertyIDMaskOrigin,   kPropertyIDMaskClip,
+    kPropertyIDMaskComposite};
+
 }  // namespace
 
 fml::RefPtr<PaintImage> Fragment::GetOrCreateLayerImage(
@@ -919,21 +908,42 @@ fml::RefPtr<PaintImage> Fragment::GetOrCreateLayerImage(
   return resource.image;
 }
 
+void Fragment::CaptureMaskStyleChange() {
+  auto* style = element()->computed_css_style();
+  for (const auto prop : kMaskProperties) {
+    if (style->HasChangedProperty(prop) || style->HasResetProperty(prop)) {
+      InvalidateMask();
+      return;
+    }
+  }
+}
+
+void Fragment::InvalidateMask() {
+  mask_state_.dirty = true;
+  if (has_platform_renderer_) {
+    InvalidateForSubtreeProperty();
+  }
+}
+
 int32_t Fragment::DefineImageClipBox(DisplayListBuilder& builder,
                                      const starlight::BackgroundData& data,
-                                     size_t layer_index) {
+                                     size_t layer_index,
+                                     BoxModelRecorder& box_recorder) {
+  BoxModelType box_type = BoxModelType::kBoxModelTypeBorder;
   if (data.image_data && !data.image_data->clip.empty()) {
     const auto& clip = data.image_data->clip;
     switch (clip[layer_index % clip.size()]) {
       case starlight::BackgroundClipType::kPaddingBox:
-        return DefinePaddingBox(builder);
+        box_type = BoxModelType::kBoxModelTypePadding;
+        break;
       case starlight::BackgroundClipType::kContentBox:
-        return DefineContentBox(builder);
+        box_type = BoxModelType::kBoxModelTypeContent;
+        break;
       default:
         break;
     }
   }
-  return DefineBorderBox(builder);
+  return box_recorder.GetIndexOfBoxModel(box_type, LayoutResult(), builder);
 }
 
 void Fragment::DrawBackground(DisplayListBuilder& builder) {
@@ -944,20 +954,66 @@ void Fragment::DrawBackground(DisplayListBuilder& builder) {
   }
   // The color uses the bottom layer's clip, including an implicit none.
   const size_t count = data->image_data ? data->image_data->image_count : 0;
-  builder.Fill(data->color,
-               DefineImageClipBox(builder, *data, count ? count - 1 : 0));
-  DrawImageLayers(builder, *data, background_image_resources_);
+  builder.Fill(
+      data->color,
+      DefineImageClipBox(builder, *data, count ? count - 1 : 0, box_recorder_));
+  DrawImageLayers(builder, *data, background_image_resources_, box_recorder_,
+                  ImageLayerTarget::kBackground);
+}
+
+void Fragment::DrawMaskProperty(DisplayListBuilder& builder) {
+  if (!has_platform_renderer_ || !mask_state_.dirty) {
+    return;
+  }
+  auto* style = element()->computed_css_style();
+  const bool had_mask = mask_state_.has_mask;
+  const bool has_mask = style->HasMaskImage();
+  if (has_mask) {
+    UpdateBorderRadiusAccordingToLayoutInfo();
+    DisplayListBuilder mask_builder;
+    BoxModelRecorder mask_box_recorder;
+    DrawImageLayers(mask_builder, *style->GetMaskData(), *mask_image_resources_,
+                    mask_box_recorder, ImageLayerTarget::kMask);
+    builder.MaskProperty(mask_builder.Build());
+    mask_state_.has_mask = true;
+  } else {
+    mask_image_resources_.reset();
+    if (had_mask) {
+      builder.MaskProperty(nullptr);
+    }
+    mask_state_.has_mask = false;
+  }
+  for (const auto prop : kMaskProperties) {
+    style->ClearDirtyBits(prop);
+  }
+  mask_state_.dirty = false;
 }
 
 void Fragment::DrawImageLayers(DisplayListBuilder& display_list_builder,
                                const starlight::BackgroundData& data,
-                               base::Vector<LayerImageResource>& resources) {
+                               base::Vector<LayerImageResource>& resources,
+                               BoxModelRecorder& box_recorder,
+                               ImageLayerTarget target) {
+  const bool is_mask = target == ImageLayerTarget::kMask;
   const auto& image_data = data.image_data;
   if (!image_data || !image_data->image.IsArray()) {
     resources.clear();
     return;
   }
 
+  struct MaskLayerScope {
+    DisplayListBuilder* builder;
+    ~MaskLayerScope() {
+      if (builder) {
+        builder->EndMaskLayer();
+      }
+    }
+  };
+
+  const bool web = element()
+                       ->computed_css_style()
+                       ->GetCSSParserConfigs()
+                       .enable_web_background_and_mask_parsing;
   auto array = image_data->image.Array();
   resources.resize(image_data->image_count);
   // Paint back to front. Each layer has a numeric type followed by its
@@ -970,6 +1026,16 @@ void Fragment::DrawImageLayers(DisplayListBuilder& display_list_builder,
     if (!array->get(cursor).IsNumber() && cursor > 0) {
       --cursor;
     }
+    const auto& composites = image_data->composite;
+    const bool is_bottom_layer = (i_image == resources.size() - 1);
+    const auto composite = (is_mask && !is_bottom_layer && !composites.empty())
+                               ? static_cast<MaskComposite>(
+                                     composites[i_image % composites.size()])
+                               : MaskComposite::kAdd;
+    if (is_mask) {
+      display_list_builder.BeginMaskLayer(composite);
+    }
+    MaskLayerScope mask_scope{is_mask ? &display_list_builder : nullptr};
     auto& resource = resources[i_image];
     if (end - cursor != 2 || !array->get(cursor).IsNumber()) {
       resource = {};
@@ -981,8 +1047,8 @@ void Fragment::DrawImageLayers(DisplayListBuilder& display_list_builder,
     if (type != starlight::BackgroundImageType::kUrl) {
       resource = {};
     }
-    starlight::BackgroundOriginType origin_type =
-        starlight::BackgroundOriginType::kPaddingBox;
+    auto origin_type = is_mask ? starlight::BackgroundOriginType::kBorderBox
+                               : starlight::BackgroundOriginType::kPaddingBox;
 
     if (!image_data->origin.empty()) {
       size_t i_origin = i_image % image_data->origin.size();
@@ -1026,19 +1092,18 @@ void Fragment::DrawImageLayers(DisplayListBuilder& display_list_builder,
 
     // Calculate tiling box based on size and position
     float tiling_width, tiling_height;
-    const auto size_mode =
-        CalculateBackgroundSize(*image_data, i_image, origin_width,
-                                origin_height, tiling_width, tiling_height);
+    const auto size_mode = CalculateBackgroundSize(
+        *image_data, i_image, origin_width, origin_height, web, tiling_width,
+        tiling_height);
 
-    float offset_x = .0f, offset_y = .0f;
-    CalculateBackgroundPosition(*image_data, i_image, origin_width,
-                                origin_height, tiling_width, tiling_height,
-                                offset_x, offset_y);
+    const auto x = ResolveImagePosition(*image_data, 2 * i_image,
+                                        origin_width - tiling_width, web);
+    const auto y = ResolveImagePosition(*image_data, 2 * i_image + 1,
+                                        origin_height - tiling_height, web);
 
-    // Create tiling box rectangle
     RoundedRectangle tiling_rect;
-    tiling_rect.SetX(origin_x + offset_x);
-    tiling_rect.SetY(origin_y + offset_y);
+    tiling_rect.SetX(origin_x + x.offset);
+    tiling_rect.SetY(origin_y + y.offset);
     tiling_rect.SetWidth(std::max(0.f, tiling_width));
     tiling_rect.SetHeight(std::max(0.f, tiling_height));
 
@@ -1058,25 +1123,12 @@ void Fragment::DrawImageLayers(DisplayListBuilder& display_list_builder,
         if (!image) {
           break;
         }
-        // URL images acquire their intrinsic size asynchronously on the
-        // platform. Keep the fallback box and defer auto axes, cover/contain,
-        // and percentage-position adjustment to the image consumer.
-        float position_x = 0.f;
-        float position_y = 0.f;
-        if (!image_data->position.empty()) {
-          const size_t pos_index = (i_image * 2) % image_data->position.size();
-          const auto& pos_x = image_data->position[pos_index];
-          const auto& pos_y =
-              image_data
-                  ->position[(pos_index + 1) % image_data->position.size()];
-          position_x = pos_x.IsPercent() ? pos_x.GetRawValue() / 100.f : 0.f;
-          position_y = pos_y.IsPercent() ? pos_y.GetRawValue() / 100.f : 0.f;
-        }
         display_list_builder.BackgroundImage(
             std::move(image), tiling_index,
-            DefineImageClipBox(display_list_builder, data, i_image),
+            DefineImageClipBox(display_list_builder, data, i_image,
+                               box_recorder),
             static_cast<int32_t>(repeat_x), static_cast<int32_t>(repeat_y),
-            size_mode, position_x, position_y);
+            size_mode, x.fraction, y.fraction);
         break;
       }
       case starlight::BackgroundImageType::kLinearGradient: {
@@ -1115,7 +1167,8 @@ void Fragment::DrawImageLayers(DisplayListBuilder& display_list_builder,
 
         display_list_builder.LinearGradient(
             angle, colors, stops, tiling_index,
-            DefineImageClipBox(display_list_builder, data, i_image),
+            DefineImageClipBox(display_list_builder, data, i_image,
+                               box_recorder),
             static_cast<int32_t>(repeat_x), static_cast<int32_t>(repeat_y));
         break;
       }
@@ -1150,7 +1203,8 @@ void Fragment::DrawImageLayers(DisplayListBuilder& display_list_builder,
           stops.push_back(stop_array->get(j).Number() / 100.f);
         display_list_builder.ConicGradient(
             x, y, gradient->get(0).Number(), colors, stops, tiling_index,
-            DefineImageClipBox(display_list_builder, data, i_image),
+            DefineImageClipBox(display_list_builder, data, i_image,
+                               box_recorder),
             static_cast<int32_t>(repeat_x), static_cast<int32_t>(repeat_y));
         break;
       }
@@ -1214,7 +1268,8 @@ void Fragment::DrawImageLayers(DisplayListBuilder& display_list_builder,
         display_list_builder.RadialGradient(
             center_x, center_y, radius.first, radius.second, colors, stops,
             tiling_index,
-            DefineImageClipBox(display_list_builder, data, i_image),
+            DefineImageClipBox(display_list_builder, data, i_image,
+                               box_recorder),
             static_cast<int32_t>(repeat_x), static_cast<int32_t>(repeat_y));
         break;
       }
@@ -1750,6 +1805,7 @@ void Fragment::DrawLayerProperties(DisplayListBuilder& builder) {
   DrawOpacity(builder);
   DrawFilter(builder);
   DrawClipPathProperty(builder);
+  DrawMaskProperty(builder);
   InvokeCustomDraw(builder, CustomDrawHandler::Phase::kLayerProperties);
   element()->EndCustomLayerTransformUpdate();
 }
@@ -1777,7 +1833,8 @@ void Fragment::OnDraw(DisplayListBuilder& display_list_builder) {
   }
 
   if (NeedUpdateSubtreeProperty() ||
-      (has_platform_renderer_ && cached_clip_path_.dirty)) {
+      (has_platform_renderer_ &&
+       (cached_clip_path_.dirty || mask_state_.dirty))) {
     DrawLayerProperties(display_list_builder);
   }
 
@@ -2344,6 +2401,7 @@ void Fragment::CheckRootIfNeedClipBounds(
 }
 
 void Fragment::UpdateBorderRadiusAccordingToLayoutInfo() {
+  const auto previous_radii = layout_info_.border_radius_info;
   if (element()->computed_css_style()->HasBorderRadius()) {
     const auto& border = element()
                              ->computed_css_style()
@@ -2381,6 +2439,15 @@ void Fragment::UpdateBorderRadiusAccordingToLayoutInfo() {
     layout_info_.SetBorderRadiusInfo(std::move(border_radius_info));
   } else {
     layout_info_.border_radius_info = std::nullopt;
+  }
+  const bool radii_changed =
+      previous_radii.has_value() !=
+          layout_info_.border_radius_info.has_value() ||
+      (previous_radii.has_value() &&
+       *previous_radii != *layout_info_.border_radius_info);
+  if (radii_changed && (mask_state_.has_mask ||
+                        element()->computed_css_style()->HasMaskImage())) {
+    mask_state_.dirty = true;
   }
 }
 

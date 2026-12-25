@@ -906,6 +906,69 @@ jobject GetDisplayListDataBuffer(JNIEnv* env, jobject /*jcaller*/,
                                   static_cast<jlong>(data_bytes));
 }
 
+jobject GetMaskDisplayListItemsBuffer(JNIEnv* env, jobject /*jcaller*/,
+                                      jlong nativePtr, jint id,
+                                      jint expectedItemSize) {
+  if (nativePtr == 0) {
+    return nullptr;
+  }
+  if (expectedItemSize !=
+      static_cast<jint>(sizeof(lynx::tasm::DisplayListItem))) {
+    return nullptr;
+  }
+
+  lynx::tasm::PlatformRendererContext* context =
+      reinterpret_cast<lynx::tasm::PlatformRendererContext*>(nativePtr);
+
+  lynx::tasm::PlatformRendererAndroid* renderer =
+      context->GetPlatformRenderer(id);
+  if (renderer == nullptr) {
+    return nullptr;
+  }
+
+  const lynx::tasm::DisplayList* mask = renderer->GetMaskDisplayList();
+  if (mask == nullptr) {
+    return nullptr;
+  }
+  const uint8_t* items_data = mask->GetContentItemsData();
+  const size_t items_bytes = mask->GetContentItemsByteSize();
+  if (items_data == nullptr || items_bytes == 0) {
+    return nullptr;
+  }
+
+  return env->NewDirectByteBuffer(const_cast<uint8_t*>(items_data),
+                                  static_cast<jlong>(items_bytes));
+}
+
+jobject GetMaskDisplayListDataBuffer(JNIEnv* env, jobject /*jcaller*/,
+                                     jlong nativePtr, jint id) {
+  if (nativePtr == 0) {
+    return nullptr;
+  }
+
+  lynx::tasm::PlatformRendererContext* context =
+      reinterpret_cast<lynx::tasm::PlatformRendererContext*>(nativePtr);
+
+  lynx::tasm::PlatformRendererAndroid* renderer =
+      context->GetPlatformRenderer(id);
+  if (renderer == nullptr) {
+    return nullptr;
+  }
+
+  const lynx::tasm::DisplayList* mask = renderer->GetMaskDisplayList();
+  if (mask == nullptr) {
+    return nullptr;
+  }
+  const uint8_t* data = mask->GetContentData();
+  const size_t data_bytes = mask->GetContentDataSize();
+  if (data == nullptr || data_bytes == 0) {
+    return nullptr;
+  }
+
+  return env->NewDirectByteBuffer(const_cast<uint8_t*>(data),
+                                  static_cast<jlong>(data_bytes));
+}
+
 void Java_com_lynx_tasm_behavior_render_PlatformRendererContext_nativeDestroy(
     JNIEnv* env, jobject jcaller, jlong nativePtr) {
   Destroy(env, jcaller, nativePtr);

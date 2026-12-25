@@ -251,6 +251,184 @@ public class ContainerRendererTest {
     }
   }
 
+  private void installDisplayList(Renderer renderer, NativeDisplayListBuilder list) {
+    when(mockPlatformRendererContext.getDisplayListItemsBuffer(renderer.getSign()))
+        .thenReturn(list.toItemsBuffer());
+    when(mockPlatformRendererContext.getDisplayListDataBuffer(renderer.getSign()))
+        .thenReturn(list.toDataBuffer());
+    renderer.invalidate(Renderer.INVALIDATE_DISPLAY_LIST);
+  }
+
+  private void installMaskDisplayList(Renderer renderer, NativeDisplayListBuilder maskList) {
+    when(mockPlatformRendererContext.getMaskDisplayListItemsBuffer(renderer.getSign()))
+        .thenReturn(maskList == null ? null : maskList.toItemsBuffer());
+    when(mockPlatformRendererContext.getMaskDisplayListDataBuffer(renderer.getSign()))
+        .thenReturn(maskList == null ? null : maskList.toDataBuffer());
+    java.nio.ByteBuffer prop =
+        java.nio.ByteBuffer.allocateDirect(68).order(java.nio.ByteOrder.nativeOrder());
+    prop.putInt(0, DisplayListApplier.SUBTREE_OP_MASK);
+    prop.putInt(DisplayListApplier.SUBTREE_MASK_HAS_MASK_OFFSET, maskList == null ? 0 : 1);
+    renderer.applySubtreeProperties(prop, 1);
+  }
+
+  @Test
+  @SdkSuppress(minSdkVersion = 29)
+  public void testMaskCompositesNativeContentAndDecorationsOnce() {
+    NativeContentRendererHost host = new NativeContentRendererHost(realLynxContext);
+    Renderer renderer = host.createRenderer(mockPlatformRendererContext, TEST_SIGN);
+    renderer.setRenderHost(host);
+    host.setRenderer(renderer);
+    host.clipViewport = true;
+    renderer.setLynxFrame(false, 0, 0, 100, 50, 0, 0);
+    host.layout(0, 0, 100, 50);
+    NativeDisplayListBuilder list = createDisplayList();
+    list.begin(TEST_SIGN, 0, 0, 0, 100, 50)
+        .recordBox(0, 0, 100, 50)
+        .fill(Color.RED, 0)
+        .recordBox(-20, -10, 100, 50)
+        .boxShadow(1, 0, Color.BLUE, 0, 0)
+        .clipRect(0, 0, 100, 50)
+        .drawView(TEST_SIGN, 0, 0)
+        .recordBox(0, 0, 10, 50)
+        .fill(Color.BLUE, 2)
+        .end();
+    NativeDisplayListBuilder mask = createDisplayList();
+    mask.recordBox(0, 0, 100, 50)
+        .recordBox(0, 0, 80, 50)
+        .beginMaskLayer(DisplayListApplier.MASK_COMPOSITE_ADD)
+        .linearGradient(new int[] {0x80000000, 0x80000000}, new float[] {0, 1}, 1, 0, 1, 1, 90)
+        .endMaskLayer();
+    installDisplayList(renderer, list);
+    installMaskDisplayList(renderer, mask);
+    host.applyRendererOpacity(0.5f);
+    Bitmap frame = drawHardwareHost(host);
+    assertColorNear("Background receives mask and opacity", 0xFFFFBFBF, frame.getPixel(60, 50));
+    assertColorNear(
+        "Native content receives each effect once", 0xFFBFFFBF, frame.getPixel(100, 50));
+    assertColorNear("Foreground follows native content", 0xFFBFBFFF, frame.getPixel(45, 50));
+    assertEquals("No-repeat gap", Color.WHITE, frame.getPixel(130, 50));
+    assertEquals("Outset shadow is masked", Color.WHITE, frame.getPixel(25, 25));
+    frame.recycle();
+  }
+
+  @Test
+  public void testNestedMasksApplyOncePerHost() {
+    Renderer parent = parentContainer.createRenderer(mockPlatformRendererContext, TEST_SIGN + 1);
+    parent.setRenderHost(parentContainer);
+    parentContainer.setRenderer(parent);
+    Renderer child = containerRenderer.getRenderer();
+    parent.setLynxFrame(false, 0, 0, 64, 32, 0, 0);
+    child.setLynxFrame(false, 0, 0, 64, 32, 0, 0);
+    parentContainer.layout(0, 0, 64, 32);
+    int[] colors = {0x80000000, 0x80000000};
+    float[] stops = {0, 1};
+    installDisplayList(parent,
+        createDisplayList().begin(TEST_SIGN + 1, 0, 0, 0, 64, 32).drawView(TEST_SIGN, 0, 0).end());
+    installMaskDisplayList(parent,
+        createDisplayList()
+            .recordBox(0, 0, 64, 32)
+            .recordBox(0, 0, 40, 32)
+            .beginMaskLayer(DisplayListApplier.MASK_COMPOSITE_ADD)
+            .linearGradient(colors, stops, 1, 0, 1, 1, 90)
+            .endMaskLayer());
+    installDisplayList(child,
+        createDisplayList()
+            .begin(TEST_SIGN, 0, 0, 0, 64, 32)
+            .recordBox(0, 0, 64, 32)
+            .fill(Color.RED, 0)
+            .end());
+    installMaskDisplayList(child,
+        createDisplayList()
+            .recordBox(0, 0, 64, 32)
+            .recordBox(24, 0, 40, 32)
+            .beginMaskLayer(DisplayListApplier.MASK_COMPOSITE_ADD)
+            .linearGradient(colors, stops, 1, 0, 1, 1, 90)
+            .endMaskLayer());
+    Bitmap frame = Bitmap.createBitmap(64, 32, Bitmap.Config.ARGB_8888);
+    Canvas canvas = new Canvas(frame);
+    parentContainer.draw(canvas);
+    assertEquals(0, Color.alpha(frame.getPixel(8, 16)));
+    assertEquals(64, Color.alpha(frame.getPixel(32, 16)), 1);
+    assertEquals(0, Color.alpha(frame.getPixel(56, 16)));
+    assertEquals(1, canvas.getSaveCount());
+    frame.recycle();
+  }
+
+  @Test
+  public void testMaskCompositeIncludesTransparentGapsAndEmptyLayers() {
+    Renderer renderer = containerRenderer.getRenderer();
+    renderer.setLynxFrame(false, 0, 0, 64, 32, 0, 0);
+    containerRenderer.layout(0, 0, 64, 32);
+    Bitmap frame = Bitmap.createBitmap(64, 32, Bitmap.Config.ARGB_8888);
+    Canvas canvas = new Canvas(frame);
+    int[] operators = {DisplayListApplier.MASK_COMPOSITE_ADD,
+        DisplayListApplier.MASK_COMPOSITE_SUBTRACT, DisplayListApplier.MASK_COMPOSITE_INTERSECT,
+        DisplayListApplier.MASK_COMPOSITE_EXCLUDE, DisplayListApplier.MASK_COMPOSITE_INTERSECT};
+    // Sample the lower layer alone, the overlap, and the upper layer alone.
+    int[][] expected = {{128, 192, 128}, {0, 64, 128}, {0, 64, 0}, {128, 127, 128}, {0, 0, 0}};
+    int[] colors = {0x80000000, 0x80000000};
+    float[] stops = {0, 1};
+    installDisplayList(renderer,
+        createDisplayList()
+            .begin(TEST_SIGN, 0, 0, 0, 64, 32)
+            .recordBox(0, 0, 64, 32)
+            .fill(Color.RED, 0)
+            .end());
+    for (int i = 0; i < operators.length; i++) {
+      NativeDisplayListBuilder mask = createDisplayList()
+                                          .recordBox(0, 0, 64, 32)
+                                          .recordBox(0, 0, 40, 32)
+                                          .beginMaskLayer(DisplayListApplier.MASK_COMPOSITE_ADD)
+                                          .linearGradient(colors, stops, 1, 0, 1, 1, 90)
+                                          .endMaskLayer()
+                                          .beginMaskLayer(operators[i]);
+      if (i != operators.length - 1) {
+        mask.recordBox(24, 0, 40, 32).linearGradient(colors, stops, 2, 0, 1, 1, 90);
+      }
+      installMaskDisplayList(renderer, mask.endMaskLayer());
+      frame.eraseColor(Color.TRANSPARENT);
+      containerRenderer.draw(canvas);
+      for (int j = 0; j < 3; j++) {
+        int alpha = Color.alpha(frame.getPixel(8 + j * 24, 16));
+        assertEquals("operator " + i + " sample " + j, expected[i][j], alpha, 1);
+      }
+      assertEquals(1, canvas.getSaveCount());
+    }
+    frame.recycle();
+  }
+
+  @Test
+  public void testMissingMaskImageIsTransparentUntilReplacedOrCleared() {
+    Renderer renderer = containerRenderer.getRenderer();
+    renderer.setLynxFrame(false, 0, 0, 100, 50, 0, 0);
+    containerRenderer.layout(0, 0, 100, 50);
+    Bitmap frame = Bitmap.createBitmap(100, 50, Bitmap.Config.ARGB_8888);
+    Canvas canvas = new Canvas(frame);
+    int saves = canvas.getSaveCount();
+    NativeDisplayListBuilder list = createDisplayList()
+                                        .begin(TEST_SIGN, 0, 0, 0, 100, 50)
+                                        .recordBox(0, 0, 100, 50)
+                                        .fill(Color.RED, 0)
+                                        .end();
+    installDisplayList(renderer, list);
+    for (boolean masked : new boolean[] {true, false, true}) {
+      NativeDisplayListBuilder mask = null;
+      if (masked) {
+        mask = createDisplayList()
+                   .recordBox(0, 0, 100, 50)
+                   .beginMaskLayer(DisplayListApplier.MASK_COMPOSITE_ADD)
+                   .backgroundImage(777, 0, 0, 1, 1)
+                   .endMaskLayer();
+      }
+      installMaskDisplayList(renderer, mask);
+      frame.eraseColor(Color.BLUE);
+      containerRenderer.draw(canvas);
+      assertEquals(masked ? Color.BLUE : Color.RED, frame.getPixel(20, 20));
+      assertEquals(saves, canvas.getSaveCount());
+    }
+    frame.recycle();
+  }
+
   @Test
   public void testNativeOnlyHostKeepsViewOpacity() {
     TestRendererHostView host = new TestRendererHostView(realLynxContext);

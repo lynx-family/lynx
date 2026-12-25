@@ -27,6 +27,8 @@
 - (void)publishIsOnTree:(BOOL)isOnTree;
 - (void)publishSiblingOrder:(int32_t)order;
 
+- (UIView *)childContainerView;
+
 - (void)detachHostDecorationLayers;
 
 - (void)reattachHostDecorationLayers;

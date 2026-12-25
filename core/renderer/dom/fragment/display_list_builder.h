@@ -5,6 +5,7 @@
 #ifndef CORE_RENDERER_DOM_FRAGMENT_DISPLAY_LIST_BUILDER_H_
 #define CORE_RENDERER_DOM_FRAGMENT_DISPLAY_LIST_BUILDER_H_
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <utility>
@@ -127,7 +128,15 @@ class DisplayListBuilder {
                                     int32_t tiling_index, int32_t clip_index,
                                     int32_t repeat_x, int32_t repeat_y);
 
-  // Image references follow DrawImage's ownership semantics.
+  // Replace the owner layer's mask. An empty DisplayList or nullptr clears it.
+  DisplayListBuilder& MaskProperty(DisplayList mask);
+  DisplayListBuilder& MaskProperty(std::nullptr_t);
+
+  // Explicit append-only scope for a single mask layer inside a mask
+  // DisplayList.
+  DisplayListBuilder& BeginMaskLayer(MaskComposite composite);
+  DisplayListBuilder& EndMaskLayer();
+
   DisplayListBuilder& BackgroundImage(
       fml::RefPtr<PaintImage> image, int32_t tiling_index, int32_t clip_index,
       int32_t repeat_x, int32_t repeat_y,

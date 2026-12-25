@@ -42,6 +42,7 @@ void DisplayList::Reserve(int32_t capacity) {
 
 void DisplayList::Clear() {
   paths_.reset();
+  images_.clear();
   if (content_items_.has_value()) {
     content_items_->clear();
     content_items_->recorder.reset();
@@ -53,6 +54,7 @@ void DisplayList::Clear() {
 }
 
 void DisplayList::ClearSubtreeProperties() {
+  mask_display_list_.reset();
   if (subtree_properties_.has_value()) {
     subtree_properties_->clear();
     subtree_properties_.reset();

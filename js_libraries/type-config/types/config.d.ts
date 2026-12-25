@@ -385,6 +385,19 @@ export interface Config {
   enableTransformedTouchPosition?: boolean;
 
   /**
+   * Uses web defaults for background and mask layers, including layers without an image. Backgrounds use padding-box for positioning and border-box for clipping. Masks use border-box for both. Explicit box values take precedence. Supports edge offsets and validates image lists, positions and sizes. Enabled by default for targetSdkVersion 4.7 and later.
+   *
+   * @Android
+   * @iOS
+   * @Harmony
+   *
+   * Since: LynxSDK 4.7
+   *
+   * @defaultValue false
+   */
+  enableWebBackgroundAndMaskParsing?: boolean;
+
+  /**
    * Allows page fetchBundle calls to invoke the resource fetcher without an extra I/O thread dispatch. A cached bundle may complete inline. Cache misses can still complete asynchronously.
    *
    * @Android

@@ -224,6 +224,10 @@ NSComparisonResult CompareNativeOrder(UIView* a, UIView* b) {
   return list_;
 }
 
+- (UIView*)childContainerView {
+  return [_applier contentView] ?: _host;
+}
+
 - (void)detachHostDecorationLayers {
   if (_applier == nil) {
     return;
@@ -335,6 +339,10 @@ static void ApplySubtreeProperties(LynxRenderer* renderer,
     } else if (prop.type == lynx::tasm::DisplayListSubtreePropertyOpType::kClipPath && list) {
       [renderer ensureLynxDisplayListApplier];
       [renderer->_applier applyClipPathProperty:prop fromList:list];
+      needs_sync = true;
+    } else if (prop.type == lynx::tasm::DisplayListSubtreePropertyOpType::kMask && list) {
+      [renderer ensureLynxDisplayListApplier];
+      [renderer->_applier applyMaskProperty:prop fromList:list];
       needs_sync = true;
     }
   }
