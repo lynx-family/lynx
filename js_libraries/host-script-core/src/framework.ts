@@ -79,6 +79,7 @@ interface ToolRecord {
   timers: Map<number, ToolTimerRecord>;
   watchedViews: Set<string>;
   listeningViews: Set<string>;
+  listeningHostScriptNativeModules: boolean;
 }
 
 interface PendingCallbackState {
@@ -918,6 +919,7 @@ export function bootstrapFramework(
     tool.stagedTasks.length = 0;
     tool.watchedViews.clear();
     tool.listeningViews.clear();
+    tool.listeningHostScriptNativeModules = false;
 
     // Cancel all native timers owned by this Tool.
     tool.timers.forEach((t) => {
@@ -974,6 +976,7 @@ export function bootstrapFramework(
       timers: new intrinsics.Map(),
       watchedViews: new intrinsics.Set(),
       listeningViews: new intrinsics.Set(),
+      listeningHostScriptNativeModules: false,
     };
   };
 
@@ -1105,6 +1108,28 @@ export function bootstrapFramework(
           activeTool.listeningViews.delete(viewId);
           invokeTool(activeTool.toolId, ToolOp.ViewDestroyed, { viewId });
         }
+      }
+      return;
+    }
+    if (
+      type ===
+      BridgeEvent.PlatformPrefix + ToolOp.HostScriptNativeModulesEvent
+    ) {
+      const activeTool = tools.get(activeToolId);
+      if (
+        !activeTool ||
+        !activeTool.alive ||
+        activeTool.staged ||
+        !activeTool.listeningHostScriptNativeModules
+      ) {
+        return;
+      }
+      const rawJson =
+        typeof payload.payloadJson === 'string' ? payload.payloadJson : '';
+      if (rawJson) {
+        invokeTool(activeTool.toolId, ToolOp.HostScriptNativeModulesEvent, {
+          payloadJson: rawJson,
+        });
       }
       return;
     }
@@ -1797,6 +1822,90 @@ export function bootstrapFramework(
         bridge.dispatch(BridgeOp.DebugSetTracing, { enabled });
       });
       return enabled;
+    }
+
+    // --- Host Script native modules (over generic platform.* channel) ---
+    if (method === FrameworkMethod.HostScriptNativeModulesList) {
+      const raw = bridge.query(BridgeQuery.PlatformPrefix + method);
+      if (typeof raw !== 'string' || !raw) return [];
+      try {
+        const parsed = intrinsics.JSONParse(raw);
+        if (!intrinsics.ArrayIsArray(parsed)) return [];
+        const out: string[] = [];
+        for (let i = 0; i < parsed.length; i++) {
+          if (typeof parsed[i] === 'string') out.push(parsed[i]);
+        }
+        return out;
+      } catch {
+        return [];
+      }
+    }
+    if (method === FrameworkMethod.HostScriptNativeModulesHas) {
+      const mod = typeof payload.module === 'string' ? payload.module : '';
+      if (!mod) return false;
+      const raw = bridge.query(BridgeQuery.PlatformPrefix + method, {
+        paramsJson: intrinsics.JSONStringify({ module: mod }),
+      });
+      if (typeof raw !== 'string' || !raw) return false;
+      try {
+        return intrinsics.JSONParse(raw) === true;
+      } catch {
+        return false;
+      }
+    }
+    if (method === FrameworkMethod.HostScriptNativeModulesCallSync) {
+      if (tool.staged) {
+        return errReply(
+          ErrorCode.InvalidState,
+          'Synchronous host module calls require an active tool'
+        );
+      }
+      const paramsJson =
+        typeof payload.paramsJson === 'string' ? payload.paramsJson : '{}';
+      const raw = bridge.query(BridgeQuery.PlatformPrefix + method, {
+        paramsJson,
+      });
+      if (typeof raw !== 'string' || !raw) {
+        return errReply(
+          ErrorCode.UnsupportedCommand,
+          'Native module synchronous call is unavailable'
+        );
+      }
+      return raw;
+    }
+    if (method === FrameworkMethod.HostScriptNativeModulesCall) {
+      const paramsJson =
+        typeof payload.paramsJson === 'string' ? payload.paramsJson : '{}';
+      const binary = payload.binary;
+      const cbId = typeof payload.cbId === 'number' ? payload.cbId : 0;
+      runOrStage(tool, () => {
+        const cmdPayload: Record<string, unknown> = {
+          paramsJson,
+          toolId,
+        };
+        if (binary !== undefined) cmdPayload.binary = binary;
+        bridge.dispatch(
+          BridgeOp.PlatformPrefix + method,
+          cmdPayload,
+          (error, result) => {
+            if (!active || !tool.alive) return;
+            invokeTool(toolId, ToolOp.AsyncResolve, { cbId, error, result });
+          }
+        );
+      });
+      return undefined;
+    }
+    if (method === FrameworkMethod.HostScriptNativeModulesSetListening) {
+      tool.listeningHostScriptNativeModules = Boolean(payload.listening);
+      return undefined;
+    }
+    if (method === FrameworkMethod.HostScriptNativeModulesReportError) {
+      const message =
+        typeof payload.message === 'string'
+          ? payload.message
+          : 'Native module event listener error';
+      bridge.dispatch(BridgeOp.ViewsReportError, { message });
+      return undefined;
     }
 
     return errReply(

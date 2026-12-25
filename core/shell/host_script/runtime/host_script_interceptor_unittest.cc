@@ -31,6 +31,12 @@ class QueuedTaskRunner final : public fml::TaskRunner {
   void PostTask(base::closure closure) override {
     tasks_.push_back(std::move(closure));
   }
+  void PostDelayedTask(base::closure closure, fml::TimeDelta) override {
+    delayed_tasks_.push_back(std::move(closure));
+  }
+  void PostTaskForTime(base::closure closure, fml::TimePoint) override {
+    delayed_tasks_.push_back(std::move(closure));
+  }
   void Flush() {
     while (!tasks_.empty()) {
       auto batch = std::move(tasks_);
@@ -38,9 +44,15 @@ class QueuedTaskRunner final : public fml::TaskRunner {
       for (auto& task : batch) task();
     }
   }
+  void FlushDelayed() {
+    auto batch = std::move(delayed_tasks_);
+    delayed_tasks_.clear();
+    for (auto& task : batch) task();
+  }
 
  private:
   std::vector<base::closure> tasks_;
+  std::vector<base::closure> delayed_tasks_;
 };
 
 class HostScriptInterceptorEnvTest : public ::testing::Test,
@@ -3113,6 +3125,276 @@ TEST_F(HostScriptInterceptorTest,
                        "hsrFramework.debug.traces(); return { tracing: "
                        "r.tracing, total: r.total }; })())"),
             "{\"tracing\":false,\"total\":0}");
+}
+
+std::string DeepModuleJson() {
+  std::string json;
+  for (int depth = 0; depth < 40; ++depth) json += R"({"children":[)";
+  json += R"({"__hsrErr":{"code":"BUSINESS","message":"leaf"}})";
+  for (int depth = 0; depth < 40; ++depth) json += "]}";
+  return json;
+}
+
+TEST_F(HostScriptInterceptorTest, NativeModulesListHasCallSyncAndAsync) {
+  class FakeNativeModuleProxy final : public HostScriptPlatformProxy {
+   public:
+    std::optional<std::string> Query(const std::string& key,
+                                     const std::string& params_json) override {
+      if (key == "hostScriptNativeModules.list")
+        return "[\"Echo\",\"HostActions\"]";
+      if (key == "hostScriptNativeModules.has") {
+        return params_json.find("\"HostActions\"") != std::string::npos
+                   ? "true"
+                   : "false";
+      }
+      if (key == "hostScriptNativeModules.callSync") {
+        if (params_json.find("\"ping\"") != std::string::npos) {
+          return "{\"ok\":true,\"result\":{\"pong\":true}}";
+        }
+        if (params_json.find("\"nested\"") != std::string::npos) {
+          return "{\"ok\":true,\"result\":" + DeepModuleJson() + "}";
+        }
+        if (params_json.find("\"business\"") != std::string::npos) {
+          return R"({"ok":true,"result":{"__hsrErr":{"code":"BUSINESS","message":"ok"}}})";
+        }
+        if (params_json.find("\"boom\"") != std::string::npos) {
+          return "{\"ok\":false,\"code\":\"PLATFORM_ERROR\",\"message\":\"sync "
+                 "failed\"}";
+        }
+        return "{\"ok\":false,\"code\":\"UNSUPPORTED_COMMAND\","
+               "\"message\":\"unknown sync method\"}";
+      }
+      return std::nullopt;
+    }
+
+    bool Dispatch(const std::string& op, PlatformCommandPayload payload,
+                  CommandCallback callback) override {
+      if (op != "hostScriptNativeModules.call") return false;
+      if (payload.params_json.find("\"fail\"") != std::string::npos) {
+        if (callback) {
+          callback("UNSUPPORTED_COMMAND:Unknown handler", std::nullopt);
+        }
+        return true;
+      }
+      PlatformCommandResult result;
+      result.result_json = "{\"code\":0,\"echo\":" + payload.params_json + "}";
+      result.has_binary = payload.has_binary;
+      result.binary = std::move(payload.binary);
+      if (callback) callback(std::nullopt, std::move(result));
+      return true;
+    }
+  };
+
+  auto ui_runner = fml::MakeRefCounted<QueuedTaskRunner>();
+  auto& registry = HostScriptPlatformRegistry::GetInstance();
+  registry.SetUIRunner(ui_runner);
+  registry.SetProxy(std::make_shared<FakeNativeModuleProxy>());
+
+  Install(Interceptor::Domain::kBTS, {}, task_runner_);
+  Script(R"(
+    globalThis.__nm = {
+      list: hostScriptNativeModules.list(),
+      hasHit: hostScriptNativeModules.has('HostActions'),
+      hasMiss: hostScriptNativeModules.has('Missing'),
+      syncOk: hostScriptNativeModules.callSync('HostActions', 'ping'),
+      syncErr: null,
+      asyncOk: null,
+      asyncBin: null,
+      asyncErr: null,
+    };
+    try {
+      hostScriptNativeModules.callSync('HostActions', 'boom');
+    } catch (e) {
+      __nm.syncErr = { code: e.code, message: e.message };
+    }
+    const mod = hostScriptNativeModules.get('HostActions');
+    mod.call('open', { url: 'lynx://demo' }).then((res) => {
+      __nm.asyncOk = res;
+    });
+    let binaryReads = 0;
+    hostScriptNativeModules.call(
+      'Echo',
+      'bytes',
+      { tag: 'bin' },
+      {
+        get binary() {
+          return ++binaryReads === 1 ? new Uint8Array([9, 8]).buffer : undefined;
+        },
+      }
+    ).then((res) => {
+      __nm.asyncBin = {
+        code: res.data.code,
+        bytes: Array.from(new Uint8Array(res.binary)),
+      };
+    });
+    mod.call('fail').catch((e) => {
+      __nm.asyncErr = { code: e.code, message: e.message };
+    });
+  )");
+
+  ui_runner->Flush();
+  task_runner_->Flush();
+  DrainJobs();
+
+  EXPECT_EQ(EvalString(R"(
+    hostScriptNativeModules.callSync('HostActions', 'business').__hsrErr.message
+  )"),
+            "ok");
+  EXPECT_EQ(EvalString(R"(
+    (() => {
+      let node = hostScriptNativeModules.callSync('HostActions', 'nested');
+      for (let i = 0; i < 40; ++i) node = node.children[0];
+      return node.__hsrErr.message;
+    })()
+  )"),
+            "leaf");
+
+  auto summary = EvalString("JSON.stringify(__nm)");
+  EXPECT_EQ(
+      summary,
+      "{\"list\":[\"Echo\",\"HostActions\"],\"hasHit\":true,\"hasMiss\":false,"
+      "\"syncOk\":{\"pong\":true},"
+      "\"syncErr\":{\"code\":\"PLATFORM_ERROR\",\"message\":\"sync failed\"},"
+      "\"asyncOk\":{\"code\":0,\"echo\":{\"module\":\"HostActions\","
+      "\"method\":\"open\",\"params\":{\"url\":\"lynx://demo\"}}},"
+      "\"asyncBin\":{\"code\":0,\"bytes\":[9,8]},"
+      "\"asyncErr\":{\"code\":\"UNSUPPORTED_COMMAND\","
+      "\"message\":\"Unknown handler\"}}");
+
+  provider_->Uninstall();
+  provider_.reset();
+  registry.SetProxy(nullptr);
+  registry.SetUIRunner(nullptr);
+}
+
+TEST_F(HostScriptInterceptorTest, NativeModulesEventsWaitForEventAndTimeout) {
+  auto ui_runner = fml::MakeRefCounted<QueuedTaskRunner>();
+  auto& registry = HostScriptPlatformRegistry::GetInstance();
+  registry.SetUIRunner(ui_runner);
+
+  Install(Interceptor::Domain::kBTS, {}, task_runner_);
+  Script(R"(
+    globalThis.__evt = {
+      exact: [],
+      wildcard: [],
+      waited: null,
+      timedOut: null,
+      invalidDelay: null,
+      invalidDelayFromGetter: null,
+      nextWildcard: null,
+      deep: null,
+    };
+    const mod = hostScriptNativeModules.get('HostActions');
+    const sub = mod.on('auth.done', (payload, name, moduleName) => {
+      __evt.exact.push([moduleName, name, payload.code]);
+      mod.waitForEvent('*', { timeoutMs: 1000 }).then((next) => {
+        __evt.nextWildcard = next.seq;
+      });
+    });
+    globalThis.__disposeExact = () => sub.dispose();
+    mod.on('*', (payload, name) => {
+      __evt.wildcard.push([name, payload.seq]);
+    });
+    let filterReads = 0;
+    mod.waitForEvent('auth.done', {
+      timeoutMs: 1000,
+      get filter() {
+        return ++filterReads === 1 ? (p) => p && p.seq === 2 : undefined;
+      },
+    }).then((payload) => {
+      __evt.waited = payload;
+    });
+    mod.waitForEvent('deep').then((node) => {
+      for (let i = 0; i < 40; ++i) node = node.children[0];
+      __evt.deep = node.__hsrErr.message;
+    });
+    mod.waitForEvent('never.fires', { timeoutMs: Number.MAX_VALUE }).catch((e) => {
+      __evt.invalidDelay = e.code;
+    });
+    let timeoutReads = 0;
+    mod.waitForEvent('never.fires', {
+      get timeoutMs() {
+        return ++timeoutReads === 1 ? Number.MAX_VALUE : 25;
+      },
+    }).catch((e) => {
+      __evt.invalidDelayFromGetter = e.code;
+    });
+    mod.waitForEvent('never.fires', { timeoutMs: 25 }).catch((e) => {
+      __evt.timedOut = e.code;
+    });
+  )");
+
+  registry.EmitEvent("hostScriptNativeModules.event",
+                     "{\"module\":\"HostActions\",\"event\":\"auth.done\","
+                     "\"payload\":{\"code\":0,\"seq\":1}}");
+  task_runner_->Flush();
+  DrainJobs();
+
+  Script("__disposeExact();");
+  registry.EmitEvent("hostScriptNativeModules.event",
+                     "{\"module\":\"HostActions\",\"event\":\"auth.done\","
+                     "\"payload\":{\"code\":0,\"seq\":2}}");
+  task_runner_->Flush();
+  DrainJobs();
+
+  registry.EmitEvent("hostScriptNativeModules.event",
+                     R"({"module":"HostActions","event":"deep","payload":)" +
+                         DeepModuleJson() + "}");
+  task_runner_->Flush();
+  DrainJobs();
+
+  task_runner_->FlushDelayed();
+  task_runner_->Flush();
+  DrainJobs();
+
+  auto summary = EvalString("JSON.stringify(__evt)");
+  EXPECT_EQ(
+      summary,
+      "{\"exact\":[[\"HostActions\",\"auth.done\",0]],"
+      "\"wildcard\":[[\"auth.done\",1],[\"auth.done\",2],[\"deep\",null]],"
+      "\"waited\":{\"code\":0,\"seq\":2},"
+      "\"timedOut\":\"TIMEOUT\",\"invalidDelay\":\"INVALID_ARGUMENT\","
+      "\"invalidDelayFromGetter\":\"INVALID_ARGUMENT\","
+      "\"nextWildcard\":2,\"deep\":\"leaf\"}");
+
+  provider_->Uninstall();
+  provider_.reset();
+  registry.SetUIRunner(nullptr);
+}
+
+TEST_F(HostScriptInterceptorTest,
+       NativeModuleSubscriptionsDisposeIndividually) {
+  auto& registry = HostScriptPlatformRegistry::GetInstance();
+  Install(Interceptor::Domain::kBTS, {}, task_runner_);
+  Script(R"(
+    globalThis.__subscriptionOrder = [];
+    const mod = hostScriptNativeModules.get('HostActions');
+    const shared = () => __subscriptionOrder.push('shared');
+    const first = mod.on('done', shared);
+    const middle = mod.on('done', () => __subscriptionOrder.push('middle'));
+    const last = mod.on('done', shared);
+    first.dispose();
+    first.dispose();
+    globalThis.__disposeRemaining = () => {
+      middle.dispose();
+      last.dispose();
+      mod.on('done', () => __subscriptionOrder.push('new'));
+    };
+  )");
+
+  const auto emit = [&] {
+    registry.EmitEvent("hostScriptNativeModules.event",
+                       R"({"module":"HostActions","event":"done"})");
+    task_runner_->Flush();
+    DrainJobs();
+  };
+  emit();
+  EXPECT_EQ(EvalString("JSON.stringify(__subscriptionOrder)"),
+            R"(["middle","shared"])");
+  Script("__disposeRemaining();");
+  emit();
+  EXPECT_EQ(EvalString("JSON.stringify(__subscriptionOrder)"),
+            R"(["middle","shared","new"])");
 }
 
 }  // namespace
