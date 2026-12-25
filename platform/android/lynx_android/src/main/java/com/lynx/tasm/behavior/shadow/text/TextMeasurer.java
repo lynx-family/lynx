@@ -47,6 +47,7 @@ import com.lynx.tasm.behavior.ui.utils.LynxBackground;
 import com.lynx.tasm.event.EventsListener;
 import com.lynx.tasm.fontface.FontFaceManager;
 import com.lynx.tasm.utils.DeviceUtils;
+import com.lynx.tasm.utils.FontFaceParser;
 import com.lynx.tasm.utils.PixelUtils;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
@@ -721,6 +722,15 @@ public class TextMeasurer {
     }
     TextRenderer renderer =
         buildRenderer(body, layoutAttributes, width, widthMode, height, heightMode);
+    // Paragraph fonts are resolved separately from inline spans.
+    if (!renderer.hasTypeface() && !TextUtils.isEmpty(layoutAttributes.mFontFamily)
+        && FontFaceManager.getInstance().getTypeface(mContext,
+               FontFaceParser.trim(layoutAttributes.mFontFamily),
+               layoutAttributes.getTypefaceStyle(), typefaceListener)
+            != null) {
+      // The font entered the cache during measurement, so no callback will follow.
+      renderer = buildRenderer(body, layoutAttributes, width, widthMode, height, heightMode);
+    }
     int truncationStart = -1;
     if (token != null && widthMode != MeasureMode.UNDEFINED && renderer.isTextContentOverflow()) {
       Layout layout = renderer.getTextLayout();
@@ -957,8 +967,10 @@ public class TextMeasurer {
       int style = 0;
       Typeface typeface = TypefaceCache.getTypeface(mContext, attributes.mFontFamily, style);
       if (typeface == null) {
-        FontFaceManager.getInstance().getTypeface(
-            mContext, attributes.mFontFamily, style, typefaceListener);
+        typeface = FontFaceManager.getInstance().getTypeface(
+            mContext, FontFaceParser.trim(attributes.mFontFamily), style, typefaceListener);
+      }
+      if (typeface == null) {
         // If typeface is null, avoid setting typeface, see TextHelper.newTextPaint
         typeface = DeviceUtils.getDefaultTypeface();
       }
@@ -1178,9 +1190,8 @@ public class TextMeasurer {
         return;
       }
       TextMeasurer textMeasurer = mReference.get();
-      if (textMeasurer != null) {
-        // TODO: we need a new api from LynxEngine to mark Element do requestLayout!
-        //        uiowner.markLayoutNodeDirty(mSign);
+      if (textMeasurer != null && typeface != null) {
+        textMeasurer.mContext.markTextLayoutDirty(mSign);
       }
     }
   }

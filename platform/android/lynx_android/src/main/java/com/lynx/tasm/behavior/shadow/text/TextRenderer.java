@@ -83,6 +83,10 @@ public class TextRenderer {
     updateSpanRectIfNeed();
   }
 
+  boolean hasTypeface() {
+    return mTypeface != null;
+  }
+
   public Layout getTextLayout() {
     return mTextLayout;
   }

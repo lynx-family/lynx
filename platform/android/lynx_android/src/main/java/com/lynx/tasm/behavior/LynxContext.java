@@ -1153,6 +1153,17 @@ public abstract class LynxContext extends LynxBaseContext implements ExceptionHa
     mShadowNodeOwnerRef = new WeakReference<>(shadowNodeOwner);
   }
 
+  @RestrictTo(RestrictTo.Scope.LIBRARY)
+  public void markTextLayoutDirty(int sign) {
+    // In LayoutInElement the paragraph has no ShadowNode and lives on TASM.
+    runOnTasmThread(() -> {
+      ShadowNodeOwner owner = mShadowNodeOwnerRef != null ? mShadowNodeOwnerRef.get() : null;
+      if (owner != null && !owner.isDestroyed() && owner.mLayoutNodeManager.mNativePtr != 0) {
+        owner.mLayoutNodeManager.markDirty(sign);
+      }
+    });
+  }
+
   public ShadowNode findShadowNodeBySign(int sign) {
     ShadowNodeOwner owner = mShadowNodeOwnerRef.get();
     if (owner != null) {

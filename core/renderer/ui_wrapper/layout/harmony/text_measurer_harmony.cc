@@ -41,6 +41,7 @@ constexpr float kTextMaxLayoutWidth = std::numeric_limits<int16_t>::max();
 using InlineElementSizeList = std::vector<std::pair<int32_t, LayoutResult>>;
 
 void LoadCustomFontsIfNeeded(
+    TextElement* element, harmony::LynxContext* context,
     const std::vector<std::string>& raw_font_families,
     const std::shared_ptr<harmony::FontFaceManager>& font_manager,
     const std::shared_ptr<harmony::FontCollectionHarmony>& font_collection) {
@@ -55,9 +56,17 @@ void LoadCustomFontsIfNeeded(
     }
     for (const auto& font_src : font_src_data) {
       const auto& custom_font_family = font_src.unique_custom_font_family;
-      if (custom_font_family.empty() ||
-          font_collection->GetFontLoadingState(custom_font_family) !=
-              harmony::FontCollectionHarmony::FontLoadingState::kUndefined) {
+      using State = harmony::FontCollectionHarmony::FontLoadingState;
+      const auto state =
+          font_collection->GetFontLoadingState(custom_font_family);
+      if (custom_font_family.empty() || state == State::kLoaded ||
+          state == State::kLoadError) {
+        continue;
+      }
+      auto* paragraph = element->FindFirstNonVirtualRenderAncestor();
+      if (!font_collection->ObservePendingFont(
+              custom_font_family, context->GetEngineProxy(),
+              paragraph ? paragraph->impl_id() : element->impl_id())) {
         continue;
       }
       font_manager->LoadFontWithUrl(
@@ -66,6 +75,8 @@ void LoadCustomFontsIfNeeded(
                             int32_t ret_code, std::vector<uint8_t>& data,
                             size_t length) {
             if (ret_code != 0 || length == 0) {
+              font_collection->SetLoadingFontState(loaded_font_family,
+                                                   State::kLoadError);
               return;
             }
             font_collection->SetLoadingFontState(
@@ -77,8 +88,6 @@ void LoadCustomFontsIfNeeded(
                   font_collection->SetLoadingFontState(
                       loaded_font_family, harmony::FontCollectionHarmony::
                                               FontLoadingState::kLoaded);
-                  // TODO: Request a new layout after asynchronous font loading
-                  // completes.
                 });
           });
     }
@@ -181,7 +190,7 @@ void ApplyTextStyle(TextElement* element, float density,
             raw_font_families.begin(), raw_font_families.end(),
             [](const std::string& family) { return family.empty(); }),
         raw_font_families.end());
-    LoadCustomFontsIfNeeded(raw_font_families, font_manager,
+    LoadCustomFontsIfNeeded(element, context, raw_font_families, font_manager,
                             font_manager->GetFontCollection());
     text_style.SetCustomFontFamilyVector(
         font_manager->GetCustomFamiliesFromRawVector(raw_font_families));

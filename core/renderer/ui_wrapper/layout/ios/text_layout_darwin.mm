@@ -24,6 +24,26 @@
 #import <Lynx/LynxTextRenderer.h>
 #import <Lynx/LynxTextUtils.h>
 
+// FontFaceManager holds weak observers. Keep the observer alive exactly as long
+// as the paragraph that used the fallback font, including its inline runs.
+@interface LynxFontObservingTextBundle : LynxAttributedTextBundle <LynxFontFaceObserver> {
+ @public
+  __weak UIView<LUIBodyView>* rootView;
+  fml::WeakPtr<lynx::tasm::Element> paragraph;
+}
+@end
+
+@implementation LynxFontObservingTextBundle
+- (void)onFontFaceLoad {
+  auto target = paragraph;
+  [rootView runOnTasmThread:^{
+    if (target && !target->IsDetached()) {
+      target->MarkLayoutDirty();
+    }
+  }];
+}
+@end
+
 namespace lynx {
 namespace tasm {
 namespace {
@@ -240,14 +260,21 @@ void TextLayoutDarwin::DispatchLayoutBefore(Element* element) {
   }
   ApplyTextStyle(text_element, textStyle);
 
-  LynxAttributedTextBundle* textBundle = [[LynxAttributedTextBundle alloc] init];
+  LynxFontObservingTextBundle* observer = nil;
+  if (textStyle.fontFamilyName || text_element->has_inline_child()) {
+    observer = [LynxFontObservingTextBundle new];
+    if (!observer) return;
+    observer->rootView = _fontFaceContext.rootView;
+    observer->paragraph = element->WeakFromThis();
+  }
+  LynxAttributedTextBundle* textBundle = observer ?: [LynxAttributedTextBundle new];
   if (textBundle == nil) {
     return;
   }
   HandleParagraphStyle(text_element, textStyle, textBundle);
 
   NSDictionary<NSAttributedStringKey, id>* baseAttributes =
-      [textStyle toAttributesWithFontFaceContext:_fontFaceContext withFontFaceObserver:nil];
+      [textStyle toAttributesWithFontFaceContext:_fontFaceContext withFontFaceObserver:observer];
 
   NSMutableAttributedString* attributedString = [[NSMutableAttributedString alloc] init];
   NSAttributedString* truncationString = nil;
@@ -262,7 +289,7 @@ void TextLayoutDarwin::DispatchLayoutBefore(Element* element) {
   GenerateAttributedString(
       attributedString, element, baseAttributes, inlineElementSigns, &hasViewOrImage,
       &truncationString, ranges,
-      textBundle.whiteSpace == LynxWhiteSpaceCollapse ? &previous_space : nullptr);
+      textBundle.whiteSpace == LynxWhiteSpaceCollapse ? &previous_space : nullptr, observer);
   // Apply NSParagraphStyle to entire attributed string to prevent line-height from not working.
   NSParagraphStyle* paragraphStyle = [textStyle genParagraphStyle];
   if (paragraphStyle != nil && attributedString.length > 0) {
@@ -362,7 +389,7 @@ void TextLayoutDarwin::GenerateAttributedString(
     NSMutableAttributedString* attributedString, Element* element,
     NSDictionary<NSAttributedStringKey, id>* baseAttributes, NSMutableSet* inlineElementSigns,
     Boolean* hasViewOrImage, NSAttributedString* __strong* truncationString, EventRanges& ranges,
-    bool* previous_space) {
+    bool* previous_space, id<LynxFontFaceObserver> observer) {
   const NSUInteger start = attributedString.length;
   const bool clickable = element->is_inline_element() && element->HasEventListener("tap");
   const bool collect_range = clickable && element->EnableFragmentLayerRender();
@@ -384,7 +411,7 @@ void TextLayoutDarwin::GenerateAttributedString(
   }
   for (auto* child = element->first_render_child(); child; child = child->next_render_sibling()) {
     ProcessChildAttribute(attributedString, child, baseAttributes, inlineElementSigns,
-                          hasViewOrImage, truncationString, ranges, previous_space);
+                          hasViewOrImage, truncationString, ranges, previous_space, observer);
   }
   if (collect_range) {
     // Post-order gives nested targets priority at the same glyph.
@@ -405,7 +432,7 @@ void TextLayoutDarwin::ProcessChildAttribute(
     NSMutableAttributedString* attributedString, Element* child,
     NSDictionary<NSAttributedStringKey, id>* baseAttributes, NSMutableSet* inlineElementSigns,
     Boolean* hasViewOrImage, NSAttributedString* __strong* truncationString, EventRanges& ranges,
-    bool* previous_space) {
+    bool* previous_space, id<LynxFontFaceObserver> observer) {
   if (IsInlineTruncation(child)) {
     if (truncationString == nullptr) return;
     NSMutableAttributedString* token = [[NSMutableAttributedString alloc] init];
@@ -423,11 +450,11 @@ void TextLayoutDarwin::ProcessChildAttribute(
     NSMutableDictionary* attributes = [baseAttributes mutableCopy];
     [attributes
         addEntriesFromDictionary:[tokenStyle toAttributesWithFontFaceContext:_fontFaceContext
-                                                        withFontFaceObserver:nil]];
+                                                        withFontFaceObserver:observer]];
     ranges.token.clear();
     bool token_previous_space = false;
     GenerateAttributedString(token, child, attributes, inlineElementSigns, hasViewOrImage, nullptr,
-                             ranges, previous_space ? &token_previous_space : nullptr);
+                             ranges, previous_space ? &token_previous_space : nullptr, observer);
     *truncationString = [token copy];
   } else if (child->is_raw_text()) {
     RawTextElement* rawText = static_cast<RawTextElement*>(child);
@@ -445,7 +472,8 @@ void TextLayoutDarwin::ProcessChildAttribute(
     NSMutableDictionary<NSAttributedStringKey, id>* textAttributes =
         [NSMutableDictionary dictionaryWithDictionary:baseAttributes];
     NSDictionary<NSAttributedStringKey, id>* attributes =
-        [inlineTextStyle toAttributesWithFontFaceContext:_fontFaceContext withFontFaceObserver:nil];
+        [inlineTextStyle toAttributesWithFontFaceContext:_fontFaceContext
+                                    withFontFaceObserver:observer];
     [textAttributes addEntriesFromDictionary:attributes];
 
     // TextKit stores stroke width as a percentage of the font size. Keep
@@ -462,7 +490,7 @@ void TextLayoutDarwin::ProcessChildAttribute(
     }
 
     GenerateAttributedString(attributedString, textElement, textAttributes, inlineElementSigns,
-                             hasViewOrImage, truncationString, ranges, previous_space);
+                             hasViewOrImage, truncationString, ranges, previous_space, observer);
   } else if (child->is_image() || child->is_view()) {
     *hasViewOrImage = YES;
     LynxTextAttachment* textAttachment = [[LynxTextAttachment alloc] init];
@@ -490,7 +518,7 @@ void TextLayoutDarwin::ProcessChildAttribute(
     for (auto* wrap_child = child->first_render_child(); wrap_child;
          wrap_child = wrap_child->next_render_sibling()) {
       ProcessChildAttribute(attributedString, wrap_child, baseAttributes, inlineElementSigns,
-                            hasViewOrImage, truncationString, ranges, previous_space);
+                            hasViewOrImage, truncationString, ranges, previous_space, observer);
     }
   }
 }
