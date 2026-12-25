@@ -233,11 +233,12 @@ void AllocateSlotForTrackableVM(
 
 void RegisterVMForTraceAndMonitor(
     const std::shared_ptr<runtime::js::VMInstance>& vm,
-    const std::string& group_id, int32_t instance_id) {
+    const runtime::js::JSRuntimeExternalParams& params, int32_t instance_id) {
+  const auto& group_id = params.group_id;
   TRACE_EVENT_INSTANT(
       LYNX_TRACE_CATEGORY, LYNX_PAGE_USES_BTS_VM, "group_id", group_id,
-      "instance_id", instance_id, "desc", vm->GetDebugDescription(), "ptr",
-      vm.get(), "slot",
+      "monitoring_group_label", params.monitoring_group_label, "instance_id",
+      instance_id, "desc", vm->GetDebugDescription(), "ptr", vm.get(), "slot",
       fml::MessageLoop::GetCurrent().GetTaskRunner()->GetCurrentAllocSlot());
 
   tasm::performance::GlobalMemoryMonitor::GetInstance().WithInstance(
@@ -370,7 +371,7 @@ JSRealmState JSRealmManager::CreateSharedVMRealm(
   page_runtime->setCreatedType(runtime::js::JSRuntimeCreatedType::context);
   auto page_context = CreateContextOnSharedVM(*page_runtime, vm);
 
-  RegisterVMForTraceAndMonitor(page_context->getVM(), group_id,
+  RegisterVMForTraceAndMonitor(page_context->getVM(), create_params,
                                page_options.GetInstanceID());
 
   EnsureConsolePostMan(page_context, executor, force_use_lightweight_js_engine,
@@ -467,7 +468,7 @@ JSRealmState JSRealmManager::CreateRealm(
     }
   }
 
-  RegisterVMForTraceAndMonitor(js_context->getVM(), group_id,
+  RegisterVMForTraceAndMonitor(js_context->getVM(), create_params,
                                page_options.GetInstanceID());
 
   EnsureConsolePostMan(js_context, executor, force_use_lightweight_js_engine,

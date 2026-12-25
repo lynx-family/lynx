@@ -1141,7 +1141,8 @@ void LynxShell::RegisterNotificationCallbacks() {
                      if (bts_rt) {
                        TRACE_EVENT_INSTANT(
                            LYNX_TRACE_CATEGORY, LYNX_PAGE_USES_BTS_VM,
-                           "group_id", group_id, "instance_id",
+                           "group_id", group_id, "monitoring_group_label",
+                           bts_rt->getMonitoringGroupLabel(), "instance_id",
                            this->instance_id_, "url", this->url_, "desc",
                            bts_rt->getSharedVM()->GetDebugDescription(), "ptr",
                            bts_rt->getSharedVM().get(), "slot",
