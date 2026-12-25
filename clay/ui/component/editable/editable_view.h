@@ -71,6 +71,7 @@ class EditableView : public WithTypeInfo<EditableView, BaseView>,
                MeasureResult& result) override;
 
   void SetAttribute(const char* attr_c, const clay::Value& value) override;
+  void OnNodeReady() override;
 
   // TODO(yulitao): Style should be passed in or using theme manager.
   // Currently use arco design's default styles.
@@ -192,6 +193,7 @@ class EditableView : public WithTypeInfo<EditableView, BaseView>,
 
   void SetTextEditingValue(const TextEditingValue&, bool is_composing = false,
                            bool need_update_remote = true);
+  void ConsumeDefaultValue();
   void OnCommitText(std::string text) override;
 
   void UpdateCaretPosition();
@@ -211,6 +213,14 @@ class EditableView : public WithTypeInfo<EditableView, BaseView>,
   std::u16string pre_text_value_;
 
  private:
+  enum class DefaultValueState : uint8_t {
+    kUnset,
+    kApplying,  // Suppress events only during the synchronous write.
+    kApplied,   // A later maxlength can still trim this default.
+    kConsumed,  // The first OnNodeReady ends initialization.
+  };
+  void SetDefaultValue(const std::string& content);
+
   void OnComposingText(std::string text) override;
   void OnDeleteSurroundingText(int before_length, int after_length) override;
   void OnKeyboardEvent(std::unique_ptr<KeyEvent> key_event) override;
@@ -250,6 +260,8 @@ class EditableView : public WithTypeInfo<EditableView, BaseView>,
   // Used to filter redundant handling for tap/double-tap.
   int last_tap_pointer_ = 0;
 
+  DefaultValueState default_value_state_ = DefaultValueState::kUnset;
+  bool is_replacing_full_text_ = false;
   bool disabled_ = false;
   bool readonly_ = false;
   // If true, keep focus after confirm instead of blurring.

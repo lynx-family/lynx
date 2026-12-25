@@ -57,6 +57,7 @@ void InputView::SetAttribute(const char* attr_c, const clay::Value& value) {
       }
     } break;
     case KeywordID::kValue:
+      ConsumeDefaultValue();
       SetContent(attribute_utils::GetCString(value));
       break;
     case KeywordID::kFontSize: {
@@ -78,11 +79,7 @@ void InputView::SetAttribute(const char* attr_c, const clay::Value& value) {
 }
 
 void InputView::SetContent(const std::string& content) {
-  auto text_editing_value = GetTextEditingValue();
-  text_editing_value.SetTextAndReserveSelectionState(content);
-  FilterInputIfNeeded(&text_editing_value);
-  SetTextEditingValue(text_editing_value);
-  MarkNeedsLayout();
+  EditableView::SetContent(content);
 }
 
 void InputView::SetFontSize(float font_size) {
@@ -108,6 +105,7 @@ void InputView::addText(const LynxModuleValues& args,
 
   std::string content;
   CastNamedLynxModuleArgs({"text"}, args, content);
+  ConsumeDefaultValue();
   OnCommitText(content);
   callback(LynxUIMethodResult::kSuccess, clay::Value());
 }
@@ -124,6 +122,7 @@ void InputView::sendDelEvent(const LynxModuleValues& args,
     // text with length 1.
     length = 1;
   }
+  ConsumeDefaultValue();
   DeleteSurroundingText(length, 0);
   callback(LynxUIMethodResult::kSuccess, clay::Value());
 }

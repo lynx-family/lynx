@@ -89,6 +89,13 @@ void TextAreaView::SetAttribute(const char* attr_c, const clay::Value& value) {
   }
 }
 
+void TextAreaView::OnNodeReady() {
+  BaseView::OnNodeReady();
+  if (editable_view_) {
+    editable_view_->OnNodeReady();
+  }
+}
+
 void TextAreaView::OnLayout(LayoutContext* context) {
   editable_scroll_->SetX(ContentInsetLeft());
   editable_scroll_->SetY(ContentInsetTop());
