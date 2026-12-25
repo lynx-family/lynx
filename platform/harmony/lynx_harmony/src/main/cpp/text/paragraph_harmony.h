@@ -193,6 +193,16 @@ class ParagraphHarmony : public fml::RefCountedThreadSafeStorage {
     return LineMetricsHarmony{&line_metrics_};
   }
 
+  // A single GetLineMetricsAt call can copy the entire paragraph's metrics.
+  // Fetch them once when scanning lines within the same layout.
+  LineMetricsList GetLineMetricsList() const {
+    return LineMetricsList{OH_Drawing_TypographyGetLineMetrics(paragraph_)};
+  }
+
+  LineMetricsHarmony GetLineMetrics(size_t idx, const LineMetricsList& lines) {
+    return idx < lines.Size() ? lines.GetLineMetrics(idx) : GetLineMetrics(idx);
+  }
+
   TextBoxHarmony GetRectsForRange(size_t start, size_t end) const {
     return TextBoxHarmony{OH_Drawing_TypographyGetRectsForRange(
         paragraph_, start, end, RECT_HEIGHT_STYLE_TIGHT,
