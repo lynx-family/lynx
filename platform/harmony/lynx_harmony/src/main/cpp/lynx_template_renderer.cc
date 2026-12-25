@@ -43,6 +43,7 @@
 #include "core/shell/harmony/native_facade_harmony.h"
 #include "core/shell/harmony/platform_call_back_harmony.h"
 #include "core/shell/harmony/tasm_platform_invoker_harmony.h"
+#include "core/shell/host_script/runtime/process_runtime_init.h"
 #include "core/shell/lynx_engine_proxy_impl.h"
 #include "core/shell/lynx_entity_id_generator.h"
 #include "core/shell/lynx_layout_proxy_impl.h"
@@ -215,6 +216,9 @@ LynxTemplateRenderer::~LynxTemplateRenderer() {
     napi_delete_reference(env_, it.second);
   }
   session_storage_callback_refs_.clear();
+  if (shell_) {
+    shell::UnregisterHostScriptView(shell_->GetLogContextSnapshot().view_id);
+  }
   napi_delete_reference(env_, template_renderer_ref_);
   tasm::report::EventTracker::ClearCache(instance_id);
 }
@@ -301,6 +305,10 @@ void LynxTemplateRenderer::SetUpLynxShell(
   native_module_manager->SetPlatformModuleFactory(
       std::shared_ptr<runtime::NativeModuleFactory>(
           std::move(main_thread_module_factory)));
+  if (shell_) {
+    shell::UnregisterHostScriptView(shell_->GetLogContextSnapshot().view_id);
+  }
+  shell::RegisterHostScriptView(view_id);
   shell_.reset(
       shell::LynxShellBuilder()
           .SetNativeFacade(std::make_unique<NativeFacadeHarmony>(this))
@@ -414,6 +422,7 @@ void LynxTemplateRenderer::SetUpLynxShell(
       shell_->GetRunners()->GetLayoutTaskRunner(), shell_->GetInstanceId(),
       shell_->GetPageOptions().IsLayoutInElementModeOn());
   ui_delegate_->SetInstanceId(GetInstanceId());
+  shell::OnHostScriptViewCreated();
 }
 
 void LynxTemplateRenderer::UpdateViewport(float width, int width_mode,
@@ -1119,6 +1128,7 @@ napi_value LynxTemplateRenderer::InitGlobalEnv(napi_env env,
     uv_loop_t* loop;
     napi_get_uv_event_loop(env, &loop);
     lynx::base::UIThread::Init(loop);
+    lynx::shell::PrepareHostScriptRuntime();
     tasm::performance::GlobalMemoryMonitor::GetInstance();
 
     size_t argc = 3;

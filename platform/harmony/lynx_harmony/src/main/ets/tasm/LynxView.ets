@@ -52,6 +52,7 @@ import { ILynxDevToolService } from './service/ILynxDevToolService';
 import { LynxImageConfig } from './image/LynxImageConfig';
 import { registerGlobalLynxModules } from '../library/LynxLibraryRegistry';
 import { LynxViewInsets } from './LynxViewInsets';
+import { LynxHostScriptViewHooks } from './LynxHostScriptViewHooks';
 
 export enum MeasureMode {
   INDEFINITE = 0,
@@ -580,6 +581,8 @@ export struct LynxView {
       this.uiRendererCreator ? this.uiRendererCreator.createNodeController() : new CAPINodeController()
     this.setupLogBox();
     this.context.setLynxView(this);
+    this.context.setViewId(this.viewId);
+    LynxHostScriptViewHooks.registerView(this.context, this.viewId, this.url);
     if (this.hasLoadSource()) {
       this.reInitTemplateRenderer(true);
     }
@@ -694,6 +697,7 @@ export struct LynxView {
     this.pendingKeyboardAnimationOption = undefined;
     this.activeKeyboardAnimationOption = undefined;
     this.destroyExtensionModule();
+    LynxHostScriptViewHooks.unregisterView(this.viewId);
     this.context.aboutToDisappear();
   }
 
@@ -901,6 +905,8 @@ export struct LynxView {
   }
 
   private reportLynxError(error: LynxError) {
+    LynxHostScriptViewHooks.notifyLifecycle(
+      this.viewId, 'error', error.getErrorCode(), error.getSummaryMessage());
     this.clients.forEach(client => client.onReceivedError(error));
     this.logBox?.reportError(error);
   }
@@ -980,6 +986,7 @@ export struct LynxView {
 
   private updateUrl(url: string) {
     this.url = url;
+    LynxHostScriptViewHooks.updateViewUrl(this.viewId, url);
     if (!this.isEmbeddedBaseModeOn()) {
       LynxInfoReporterHelper.reportLynxTemplateEvent(LynxTemplateType.PAGE, url);
     }
