@@ -20,6 +20,7 @@
 #import <Lynx/LynxTemplateData+Converter.h>
 #import <Lynx/LynxTextRenderManager.h>
 #import <Lynx/LynxTextRenderer.h>
+#import <Lynx/LynxUI+Internal.h>
 #import <Lynx/LynxUIContext.h>
 #import <Lynx/LynxUIListContainer+Internal.h>
 #import <Lynx/LynxUIOwner.h>
@@ -123,35 +124,29 @@ std::vector<float> NativePaintingCtxPlatformDarwinRef::GetTransformValue(
   return GetTransformValueForEventTarget(sign, offsets);
 }
 
-void NativePaintingCtxPlatformDarwinRef::GetRootViewLocationOnScreen(float location[2]) {
-  if (location == nullptr) {
-    return;
-  }
-  location[0] = 0.f;
-  location[1] = 0.f;
-
-  auto* factory = static_cast<PlatformRendererDarwinFactory*>(view_factory_.get());
-  if (factory == nullptr) {
-    return;
-  }
-  auto* context = factory->GetContext();
-  if (context == nullptr) {
-    return;
-  }
-  const auto res = context->GetRootViewLocationOnScreen();
-  location[0] = res.x;
-  location[1] = res.y;
-}
-
-bool NativePaintingCtxPlatformDarwinRef::GetRootViewLocationInWindow(float location[2]) {
+bool NativePaintingCtxPlatformDarwinRef::GetRootLocation(int32_t root_id, CoordinateSpace space,
+                                                         float location[2]) {
   auto* factory = static_cast<PlatformRendererDarwinFactory*>(view_factory_.get());
   auto* context = factory != nullptr ? factory->GetContext() : nullptr;
-  CGPoint point = CGPointZero;
-  if (context == nullptr || !context->GetRootViewLocationInWindow(&point)) {
+  if (!context) {
     return false;
   }
-  location[0] = point.x;
-  location[1] = point.y;
+  UIView* host;
+  if (root_id == kRootId) {
+    host = context->GetContainerView();
+  } else {
+    LynxUI* root = [context->GetUIOwner() findUIBySign:root_id];
+    host = root.touchEventSourceView ?: root.view;
+  }
+  UIWindow* window = host.window;
+  if (window == nil) {
+    return false;
+  }
+  id<UICoordinateSpace> target =
+      space == CoordinateSpace::kScreen ? window.screen.coordinateSpace : window;
+  CGPoint origin = [host convertPoint:CGPointZero toCoordinateSpace:target];
+  location[0] = origin.x;
+  location[1] = origin.y;
   return true;
 }
 

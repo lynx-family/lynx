@@ -1738,15 +1738,16 @@ void EventDispatcher::InitPlatformTouchEnv(
     GetEventPagePoint(first_finger_down_point_, event, 0);
   }
   if (root != ui_owner_->Root()) {
-    ArkUI_IntOffset root_offset = {0, 0};
-    OH_ArkUI_NodeUtils_GetPositionWithTranslateInScreen(root->RootNode(),
-                                                        &root_offset);
-    float page_origin[2] = {0.f, 0.f};
-    context.GetRootViewLocationOnScreen(page_origin);
-    const float density = ui_owner_->Context()->ScaledDensity();
-    context.SetPlatformEventRootOffset(
-        root->Sign(), root_offset.x / density - page_origin[0],
-        root_offset.y / density - page_origin[1]);
+    float root_origin[2];
+    float page_origin[2];
+    if (context.GetRootLocation(root->Sign(), CoordinateSpace::kScreen,
+                                root_origin) &&
+        context.GetRootLocation(kRootId, CoordinateSpace::kScreen,
+                                page_origin)) {
+      context.SetPlatformEventRootOffset(root->Sign(),
+                                         root_origin[0] - page_origin[0],
+                                         root_origin[1] - page_origin[1]);
+    }
   }
 }
 
@@ -2137,11 +2138,12 @@ bool EventDispatcher::CanConsumeTouchEventAtRoot(float point[2], UIBase* root) {
       UpdateOverlayPassThroughState(root, false);
       return false;
     }
-    float root_screen_offset[2] = {0.f, 0.f};
-    context->GetRootViewLocationOnScreen(root_screen_offset);
-    context->SetPlatformEventRootOffset(root->Sign(),
-                                        page_x - root_screen_offset[0],
-                                        page_y - root_screen_offset[1]);
+    float page_origin[2];
+    if (context->GetRootLocation(kRootId, CoordinateSpace::kScreen,
+                                 page_origin)) {
+      context->SetPlatformEventRootOffset(root->Sign(), page_x - page_origin[0],
+                                          page_y - page_origin[1]);
+    }
     const uint32_t behavior = context->HitTestAndCachePlatformEventBehavior(
         root->Sign(), point[0], point[1]);
     const bool can_consume = !(behavior & kEventBehaviorEventThrough);

@@ -90,6 +90,7 @@ class PlatformEventHandler {
   bool IsRawInputEnabled() const { return raw_input_enabled_; }
 
  private:
+  std::array<float, 2> GetClientOrigin() const;
   uint32_t ResolveEventBehavior(
       const fml::RefPtr<PlatformEventTarget>& target_tree,
       const fml::RefPtr<PlatformEventTarget>& hit_target, float root_point[2],
@@ -111,11 +112,11 @@ class PlatformEventHandler {
   void HandlePointerUp(PlatformPointerEvent& event);
   void HandlePointerCancel(PlatformPointerEvent& event);
   void DispatchPointerEvent(const std::string& name,
-                            const lepus::Value& target_pointer_map,
                             const PlatformPointerEvent& source_event);
   fml::RefPtr<event::TouchEvent> CreateRawTouchEvent(
       const std::string& event_name, const lepus::Value& target_touches,
-      const PlatformPointerEvent& source_event);
+      const PlatformPointerEvent& source_event,
+      const std::array<float, 2>& page_origin);
   lepus::Value CreatePointerHitPaths() const;
   void DispatchGestureEvent(const std::string& name, float root_point[2]);
   fml::RefPtr<PlatformEventTarget> GetTargetTree() const;
@@ -130,8 +131,8 @@ class PlatformEventHandler {
   bool IsPointerMoveOutside(fml::RefPtr<PlatformEventTarget> target);
   void GetTargetPoint(fml::RefPtr<PlatformEventTarget> target,
                       float target_point[2], float page_point[2]);
-  void AddTargetPointerMap(lepus::Value& target_pointer_map,
-                           PlatformPointerEvent& event);
+  std::array<float, 2> AddTargetPointerMap(lepus::Value& target_pointer_map,
+                                           const PlatformPointerEvent& event);
 
   // owned by NativePaintingCtxPlatformRef
   NativePaintingCtxPlatformRef* platform_ref_{nullptr};

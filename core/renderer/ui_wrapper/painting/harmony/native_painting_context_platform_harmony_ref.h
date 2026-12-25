@@ -28,8 +28,8 @@ class NativePaintingCtxPlatformHarmonyRef
   void SetNeedMarkPaintEndTiming(const tasm::PipelineID& pipeline_id) override;
   std::vector<float> GetTransformValue(
       int32_t sign, const std::vector<float>& offsets) override;
-  void GetRootViewLocationOnScreen(float location[2]) override;
-  bool GetRootViewLocationInWindow(float location[2]) override;
+  bool GetRootLocation(int32_t root_id, CoordinateSpace space,
+                       float location[2]) override;
   void GetScreenSize(float size[2]) override;
   void InsertListItemPaintingNode(int32_t list_id, int32_t child_id) override;
   void RemoveListItemPaintingNode(int32_t list_id, int32_t child_id) override;
