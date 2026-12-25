@@ -6,6 +6,11 @@ import * as zlib from 'zlib';
 
 export type HeadlessRenderer = 'software';
 export type NativeModulesMap = Record<string, object>;
+export type NativeModuleThread = 'bts' | 'mts';
+export interface NativeModuleOptions {
+  /** Defaults to both enabled runtimes. */
+  threads?: readonly NativeModuleThread[];
+}
 export interface CaptureFrameOptions {
   crop?: { x: number; y: number; width: number; height: number };
 }
@@ -45,14 +50,14 @@ export interface HeadlessLynxViewOptions {
   /** Create the Lynx view in a shared BTS runtime group. */
   groupName?: string;
   /**
-   * BTS-only JavaScript NativeModules (`enableJSRuntime !== false`; not
-   * available in MTS). Sync methods return values (including `Buffer`,
-   * `Uint8Array`, `ArrayBuffer`) directly; async methods invoke callbacks, and
-   * callback conversion errors or rejected returned `Promise`s report via
-   * `onErrorOccurred`. Modules are registered only for the initial runtime.
-   * Recreate the view to use them after a DevTools reload.
+   * Host objects available to MTS and, when enabled, BTS. Methods can return
+   * a value synchronously and invoke one-shot callbacks inline or later.
+   * Rejected promises and conversion errors are reported via onErrorOccurred.
+   * Each reload installs fresh modules and invalidates outstanding callbacks.
    */
   nativeModules?: NativeModulesMap;
+  /** Optional per-module runtime selection for nativeModules. */
+  modules?: Record<string, NativeModuleOptions>;
   onErrorOccurred?: NativeErrorHandler;
 }
 
@@ -129,7 +134,8 @@ export type NativeBinding = {
     groupName: string,
     enableJSRuntime?: boolean,
     nativeModules?: NativeModulesMap,
-    nativeModuleMethods?: string[][]
+    nativeModuleMethods?: string[][],
+    mtsModuleMethods?: string[][]
   ) => NativeHeadlessLynxView;
   initGlobalEnv(): void;
   LynxEnv: {
@@ -509,6 +515,30 @@ function listNativeModuleMethods(input?: NativeModulesMap): string[][] {
     .filter((row) => row[0] && row.length > 1);
 }
 
+function selectModuleMethods(options: HeadlessLynxViewOptions) {
+  const bts: string[][] = [];
+  const mts: string[][] = [];
+  for (const row of listNativeModuleMethods(options.nativeModules)) {
+    const threads = options.modules?.[row[0]]?.threads;
+    if (
+      threads !== undefined &&
+      (!Array.isArray(threads) ||
+        !threads.length ||
+        threads.some((thread) => thread !== 'mts' && thread !== 'bts'))
+    ) {
+      throw new TypeError('Module threads must contain mts, bts, or both');
+    }
+    if (
+      options.enableJSRuntime !== false &&
+      (!threads || threads.includes('bts'))
+    ) {
+      bts.push(row);
+    }
+    if (!threads || threads.includes('mts')) mts.push(row);
+  }
+  return { bts, mts };
+}
+
 export class HeadlessLynxView {
   private readonly native: NativeHeadlessLynxView;
   private readonly timeoutMs: number;
@@ -527,6 +557,7 @@ export class HeadlessLynxView {
       throw new Error('width, height, and devicePixelRatio must be positive');
     }
 
+    const { bts, mts } = selectModuleMethods(options);
     const binding = loadNodeLynxNativeBinding();
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.resourceFetcher = options.resourceFetcher ?? defaultResourceFetcher;
@@ -540,7 +571,8 @@ export class HeadlessLynxView {
       options.groupName ?? '',
       options.enableJSRuntime ?? true,
       options.nativeModules,
-      listNativeModuleMethods(options.nativeModules)
+      bts,
+      mts
     );
     if (options.onErrorOccurred) {
       this.native._setErrorHandler(options.onErrorOccurred);

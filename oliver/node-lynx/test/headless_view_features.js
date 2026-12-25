@@ -78,9 +78,29 @@ async function main() {
     for (const args of mock.__state.ctorArgs) {
       assert.strictEqual(args[4], resourceFetcher);
       assert.strictEqual(args[8], nativeModules);
+      assert.deepStrictEqual(args[10], args[9]);
       assert.deepStrictEqual(args[9], [
         ['Bridge', 'own', 'method', 'inherited'],
       ]);
+    }
+
+    const scoped = new LynxTemplateRenderer({
+      nativeModules: { M: { read() {} }, B: { read() {} }, Both: { read() {} } },
+      modules: { M: { threads: ['mts'] }, B: { threads: ['bts'] } },
+    });
+    const args = mock.__state.ctorArgs[2];
+    assert.deepStrictEqual(args[9], [['B', 'read'], ['Both', 'read']]);
+    assert.deepStrictEqual(args[10], [['M', 'read'], ['Both', 'read']]);
+    scoped.destroy();
+    const noBts = new LynxTemplateRenderer({ nativeModules, enableJSRuntime: false });
+    assert.strictEqual(mock.__state.ctorArgs[3][7], false);
+    assert.deepStrictEqual(mock.__state.ctorArgs[3][9], []);
+    assert.deepStrictEqual(mock.__state.ctorArgs[3][10], mock.__state.ctorArgs[0][9]);
+    noBts.destroy();
+    for (const threads of [[], ['other'], 'mts', null]) {
+      assert.throws(() => new HeadlessLynxView({
+        nativeModules, modules: { Bridge: { threads } },
+      }), /Module threads/);
     }
 
     // 2. Invalid input is rejected before reaching native code.

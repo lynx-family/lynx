@@ -68,7 +68,9 @@ export class LynxTemplateRenderer {
       renderer: options.renderer,
       resourcesPath: options.resourcesPath,
       resourceFetcher: options.resourceFetcher,
+      enableJSRuntime: options.enableJSRuntime,
       nativeModules: options.nativeModules,
+      modules: options.modules,
       onErrorOccurred: (
         errorLevel,
         errorCode,

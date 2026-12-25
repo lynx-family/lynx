@@ -33,7 +33,11 @@ struct NativeModuleBridgeState {
   std::condition_variable cv;
   napi_env env = nullptr;
   napi_ref modules_ref = nullptr;
-  std::weak_ptr<runtime::js::ModuleDelegate> module_delegate;
+  lepus::Value bts_methods;
+  lepus::Value mts_methods;
+  // Written on the Node thread under mutex. BTS waits only for its own shell.
+  uint64_t generation = 0;
+  unsigned mts_depth = 0;
   std::function<bool()> runs_on_node_thread;
   std::function<void(std::function<void()>)> post_to_node_thread;
 };
@@ -47,8 +51,19 @@ using PubValuePtr = std::unique_ptr<pub::Value>;
 using InvokeResult = base::expected<PubValuePtr, std::string>;
 using WeakNativeDelegate = std::weak_ptr<runtime::LynxNativeModule::Delegate>;
 
-struct CallContext {
+struct ModuleRuntime {
   BridgePtr bridge;
+  uint64_t generation;
+  bool is_mts;
+  std::weak_ptr<runtime::js::ModuleDelegate> module_delegate;
+
+  // Only on Node or with bridge->mutex held.
+  bool Active() const {
+    return bridge->modules_ref && bridge->generation == generation;
+  }
+};
+
+struct CallContext : ModuleRuntime {
   std::string module_name;
   std::string method_name;
   WeakNativeDelegate delegate;
@@ -57,19 +72,20 @@ struct CallContext {
   }
 };
 
-// Owns a BTS callback and releases its registered JS function if never invoked.
+// Only BTS registers a JS function with ModuleDelegate. MTS callback IDs
+// belong to the originating Lepus context.
 // The destructor may run on any thread, so it must not take bridge->mutex.
 struct JsCallback : CallContext {
-  std::shared_ptr<runtime::js::ModuleCallback> callback;
-  JsCallback(CallContext ctx, std::shared_ptr<runtime::js::ModuleCallback> cb)
+  std::shared_ptr<runtime::LynxModuleCallback> callback;
+  JsCallback(CallContext ctx, std::shared_ptr<runtime::LynxModuleCallback> cb)
       : CallContext(std::move(ctx)), callback(std::move(cb)) {}
   JsCallback(const JsCallback&) = delete;
   JsCallback& operator=(const JsCallback&) = delete;
   ~JsCallback() {
-    auto module_delegate = callback ? bridge->module_delegate.lock() : nullptr;
-    if (module_delegate) {
-      module_delegate->CallJSCallback(
-          nullptr, nullptr, static_cast<int64_t>(callback->CallbackId()));
+    if (!callback || is_mts) return;
+    if (auto owner = module_delegate.lock()) {
+      owner->CallJSCallback(nullptr, nullptr,
+                            static_cast<int64_t>(callback->CallbackId()));
     }
   }
 };
@@ -114,11 +130,10 @@ napi_value JsCallbackTrampoline(napi_env env, napi_callback_info info) {
     TakePendingException(env);
     return nullptr;
   }
-  // Unless the callback is consumed below, ~JsCallback releases it.
+  // Consume each callback at most once, including on reentrant calls.
   auto& data = **static_cast<std::shared_ptr<JsCallback>*>(raw);
-  auto delegate = data.callback && data.bridge->modules_ref
-                      ? data.delegate.lock()
-                      : nullptr;
+  auto delegate =
+      data.callback && data.Active() ? data.delegate.lock() : nullptr;
   if (!delegate) return nullptr;
   std::vector<napi_value> args(argc, nullptr);
   if (napi_get_cb_info(env, info, &argc, args.data(), nullptr, nullptr) !=
@@ -142,10 +157,18 @@ napi_value JsCallbackTrampoline(napi_env env, napi_callback_info info) {
   callback->SetArgs(
       std::make_unique<pub::ValueImplLepus>(lepus::Value(lepus_args)));
   if (!error_message.empty()) {
-    callback->GetErrorsRef().push_back(base::LynxError{
-        error::E_NATIVE_MODULES_COMMON_RETURN_ERROR,
-        data.Label() + ": " + error_message,
-        "Remove cycles or reduce data nesting.", base::LynxErrorLevel::Error});
+    base::LynxError error{error::E_NATIVE_MODULES_COMMON_RETURN_ERROR,
+                          data.Label() + ": " + error_message,
+                          "Remove cycles or reduce data nesting.",
+                          base::LynxErrorLevel::Error};
+    if (callback->GetType() != runtime::LynxModuleCallback::Type::JSI) {
+      delegate->OnErrorOccurred(data.module_name, data.method_name,
+                                std::move(error));
+    } else {
+      std::static_pointer_cast<runtime::js::ModuleCallback>(callback)
+          ->GetErrorsRef()
+          .push_back(std::move(error));
+    }
   }
   delegate->InvokeCallback(callback);
   return nullptr;
@@ -162,15 +185,22 @@ napi_value PromiseRejectTrampoline(napi_env env, napi_callback_info info) {
     return nullptr;
   }
   const auto& ctx = *static_cast<CallContext*>(raw);
-  auto module_delegate = ctx.bridge->module_delegate.lock();
-  if (ctx.bridge->modules_ref && module_delegate) {
-    module_delegate->OnErrorOccurred(base::LynxError{
+  if (ctx.Active()) {
+    base::LynxError error{
         error::E_NATIVE_MODULES_EXCEPTION,
         ctx.Label() + " rejected: " +
             ExtractErrorMessage(env, reason_val,
                                 "native module promise rejected"),
         "Handle rejections inside the async NativeModule method.",
-        base::LynxErrorLevel::Error});
+        base::LynxErrorLevel::Error};
+    if (ctx.is_mts) {
+      if (auto delegate = ctx.delegate.lock()) {
+        delegate->OnErrorOccurred(ctx.module_name, ctx.method_name,
+                                  std::move(error));
+      }
+    } else if (auto delegate = ctx.module_delegate.lock()) {
+      delegate->OnErrorOccurred(std::move(error));
+    }
   }
   return nullptr;
 }
@@ -237,9 +267,13 @@ InvokeResult CallModuleMethod(const CallContext& ctx,
   napi_is_promise(env, result, &is_promise);
   if (is_promise) {
     ReportPromiseRejection(env, result, ctx);
+    result = undefined;
+  }
+  // Lepus maps a null result pointer to JS null. Keep JS undefined distinct
+  // on MTS, including when a Promise has no synchronous value.
+  if (!ctx.is_mts && NapiIsType(env, result, napi_undefined)) {
     return PubValuePtr(nullptr);
   }
-  if (NapiIsType(env, result, napi_undefined)) return PubValuePtr(nullptr);
   lepus::Value lepus_result;
   std::string error;
   if (!ConvertNapiToLepus(env, result, &lepus_result, &error)) {
@@ -251,9 +285,9 @@ InvokeResult CallModuleMethod(const CallContext& ctx,
 
 class NodeLynxNativeModule final : public runtime::LynxNativeModule {
  public:
-  NodeLynxNativeModule(std::string name, BridgePtr bridge,
+  NodeLynxNativeModule(std::string name, ModuleRuntime state,
                        const std::vector<std::string>& methods)
-      : module_name_(std::move(name)), bridge_(std::move(bridge)) {
+      : module_name_(std::move(name)), state_(std::move(state)) {
     for (const auto& method : methods) {
       methods_.emplace(method, runtime::NativeModuleMethod(method, 0));
     }
@@ -263,31 +297,63 @@ class NodeLynxNativeModule final : public runtime::LynxNativeModule {
                             size_t count,
                             const runtime::CallbackMap& callbacks) override {
     if (delegate_.expired()) return PubValuePtr(nullptr);
-    CallContext ctx{bridge_, module_name_, method_name, delegate_};
+    // MTS invoke() accepts an arbitrary method name, unlike a BTS property.
+    if (methods_.find(method_name) == methods_.end()) {
+      return base::unexpected("Undeclared NativeModule method: " + method_name);
+    }
+    CallContext ctx{state_, module_name_, method_name, delegate_};
     lepus::Value lepus_args =
         args ? pub::ValueUtils::ConvertValueToLepusValue(*args)
              : lepus::Value();
     JsCallbackMap js_callbacks;
     for (const auto& [index, callback] : callbacks) {
-      js_callbacks.emplace(
-          index, std::make_shared<JsCallback>(
-                     ctx, std::static_pointer_cast<runtime::js::ModuleCallback>(
-                              callback)));
+      js_callbacks.emplace(index, std::make_shared<JsCallback>(ctx, callback));
+    }
+    const auto& bridge = ctx.bridge;
+    if (ctx.is_mts) {
+      // Windowless MTS runs on Node. Posting and waiting here would deadlock.
+      {
+        std::lock_guard<std::mutex> lock(bridge->mutex);
+        if (!ctx.Active()) return PubValuePtr(nullptr);
+        if (!bridge->runs_on_node_thread()) {
+          return base::unexpected("MTS module requires the Node thread");
+        }
+      }
+      napi_handle_scope scope = nullptr;
+      napi_env env = bridge->env;
+      if (napi_open_handle_scope(env, &scope) != napi_ok) {
+        return base::unexpected("Cannot open MTS module handle scope");
+      }
+      ++bridge->mts_depth;
+      lepus_args.ToLepusValue(/*deep_convert=*/true);
+      auto value = CallModuleMethod(ctx, lepus_args, count, js_callbacks);
+      if (!value.has_value()) {
+        if (auto delegate = ctx.delegate.lock()) {
+          delegate->OnErrorOccurred(
+              module_name_, method_name,
+              base::LynxError{error::E_NATIVE_MODULES_EXCEPTION,
+                              ctx.Label() + ": " + value.error(), "",
+                              base::LynxErrorLevel::Error});
+        }
+      }
+      --bridge->mts_depth;
+      napi_close_handle_scope(env, scope);
+      return value;
     }
     // Guarded by bridge->mutex. Set once the call completes or is abandoned.
     auto result = std::make_shared<std::optional<InvokeResult>>();
 
-    std::unique_lock<std::mutex> lock(bridge_->mutex);
-    if (!bridge_->modules_ref) return PubValuePtr(nullptr);
-    if (bridge_->runs_on_node_thread()) {
+    std::unique_lock<std::mutex> lock(bridge->mutex);
+    if (!ctx.Active()) return PubValuePtr(nullptr);
+    if (bridge->runs_on_node_thread()) {
       return base::unexpected(
           "NativeModule cannot block Node event loop thread");
     }
-    bridge_->post_to_node_thread(
+    bridge->post_to_node_thread(
         [ctx, result, count, js_callbacks, lepus_args = std::move(lepus_args)] {
           {
             std::lock_guard<std::mutex> lock(ctx.bridge->mutex);
-            if (result->has_value() || !ctx.bridge->modules_ref) return;
+            if (result->has_value() || !ctx.Active()) return;
           }
           auto value = CallModuleMethod(ctx, lepus_args, count, js_callbacks);
           {
@@ -296,68 +362,93 @@ class NodeLynxNativeModule final : public runtime::LynxNativeModule {
           }
           ctx.bridge->cv.notify_all();
         });
-    bridge_->cv.wait_for(lock, kCallTimeout, [&] {
-      return result->has_value() || !bridge_->modules_ref;
-    });
+    bridge->cv.wait_for(lock, kCallTimeout,
+                        [&] { return result->has_value() || !ctx.Active(); });
     if (!result->has_value()) {
-      result->emplace(
-          bridge_->modules_ref
-              ? InvokeResult(base::unexpected("NativeModule call timed out: " +
-                                              module_name_ + "." + method_name))
-              : InvokeResult(PubValuePtr(nullptr)));
+      result->emplace(ctx.Active() ? InvokeResult(base::unexpected(
+                                         "NativeModule call timed out: " +
+                                         module_name_ + "." + method_name))
+                                   : InvokeResult(PubValuePtr(nullptr)));
     }
     return std::move(**result);
   }
 
  private:
   std::string module_name_;
-  BridgePtr bridge_;
+  ModuleRuntime state_;
 };
 
-}  // namespace
-
-BridgePtr CreateNativeModuleBridge(
-    napi_env env, napi_value native_modules, napi_value module_methods,
-    const std::shared_ptr<runtime::js::LynxModuleManager>& module_manager,
-    std::function<bool()> runs_on_node_thread,
-    std::function<void(std::function<void()>)> post_to_node_thread) {
-  lepus::Value rows;
-  auto delegate =
-      module_manager ? module_manager->GetModuleDelegate() : nullptr;
-  if (!delegate || !NapiIsType(env, native_modules, napi_object) ||
-      !ConvertNapiToLepus(env, module_methods, &rows, nullptr) ||
-      !rows.IsArray() || rows.Array()->size() == 0) {
-    return nullptr;
-  }
-  auto bridge = std::make_shared<NativeModuleBridgeState>();
-  if (napi_create_reference(env, native_modules, 1, &bridge->modules_ref) !=
-      napi_ok) {
-    return nullptr;
-  }
-  bridge->env = env;
-  bridge->module_delegate = delegate;
-  bridge->runs_on_node_thread = std::move(runs_on_node_thread);
-  bridge->post_to_node_thread = std::move(post_to_node_thread);
-
-  auto factory = std::make_unique<runtime::NativeModuleFactory>();
+void RegisterModules(runtime::NativeModuleFactory& factory,
+                     const ModuleRuntime& state, const lepus::Value& rows) {
+  if (!rows.IsArray()) return;
   for (size_t i = 0; i < rows.Array()->size(); ++i) {
     const auto& row = rows.Array()->get(i);
-    if (!row.IsArray() || row.Array()->size() == 0) continue;
+    if (!row.IsArray() || row.Array()->size() < 2) continue;
     std::vector<std::string> methods;
     for (size_t j = 1; j < row.Array()->size(); ++j) {
       methods.push_back(row.Array()->get(j).StdString());
     }
     const std::string name = row.Array()->get(0).StdString();
-    factory->Register(name, [bridge, name, methods = std::move(methods)] {
-      return std::make_shared<NodeLynxNativeModule>(name, bridge, methods);
+    factory.Register(name, [state, name, methods = std::move(methods)] {
+      return std::make_shared<NodeLynxNativeModule>(name, state, methods);
     });
   }
-  // Install once on BTS, before the view can enqueue its first template.
-  delegate->RunOnJSThread(
-      [module_manager, factory = std::move(factory)]() mutable {
-        module_manager->SetModuleFactory(std::move(factory));
-      });
+}
+
+}  // namespace
+
+BridgePtr CreateNativeModuleBridge(
+    napi_env env, napi_value native_modules, napi_value module_methods,
+    napi_value mts_methods, std::function<bool()> runs_on_node_thread,
+    std::function<void(std::function<void()>)> post_to_node_thread) {
+  if (!native_modules || !NapiIsType(env, native_modules, napi_object))
+    return nullptr;
+  auto bridge = std::make_shared<NativeModuleBridgeState>();
+  auto read_methods = [env](napi_value methods, lepus::Value& rows) {
+    return methods && ConvertNapiToLepus(env, methods, &rows, nullptr) &&
+           rows.IsArray() && rows.Array()->size() != 0;
+  };
+  const bool has_bts = read_methods(module_methods, bridge->bts_methods);
+  const bool has_mts = read_methods(mts_methods, bridge->mts_methods);
+  if ((!has_bts && !has_mts) ||
+      napi_create_reference(env, native_modules, 1, &bridge->modules_ref) !=
+          napi_ok) {
+    return nullptr;
+  }
+  bridge->env = env;
+  bridge->runs_on_node_thread = std::move(runs_on_node_thread);
+  bridge->post_to_node_thread = std::move(post_to_node_thread);
   return bridge;
+}
+
+void InstallMtsModules(const BridgePtr& bridge,
+                       runtime::NativeModuleFactory& factory) {
+  RegisterModules(factory, {bridge, bridge->generation, true, {}},
+                  bridge->mts_methods);
+}
+
+void InstallBtsModules(
+    const BridgePtr& bridge,
+    const std::shared_ptr<runtime::js::LynxModuleManager>& manager) {
+  auto factory = std::make_unique<runtime::NativeModuleFactory>();
+  RegisterModules(
+      *factory,
+      {bridge, bridge->generation, false, manager->GetModuleDelegate()},
+      bridge->bts_methods);
+  manager->SetModuleFactory(std::move(factory));
+}
+
+bool IsInvokingMtsModule(const BridgePtr& bridge) {
+  return bridge && bridge->mts_depth != 0;
+}
+
+void ResetNativeModuleBridge(const BridgePtr& bridge) {
+  if (!bridge) return;
+  {
+    std::lock_guard<std::mutex> lock(bridge->mutex);
+    ++bridge->generation;
+  }
+  bridge->cv.notify_all();
 }
 
 void DestroyNativeModuleBridge(const BridgePtr& bridge) {

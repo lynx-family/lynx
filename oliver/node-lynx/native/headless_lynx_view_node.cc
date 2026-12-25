@@ -53,6 +53,7 @@
 #include "core/public/lynx_runtime_proxy.h"
 #include "oliver/node-lynx/native/headless_event_simulation_proxy.h"
 #include "oliver/node-lynx/native/headless_native_module_bridge.h"
+#include "oliver/node-lynx/native/host_module_view.h"
 #include "oliver/node-lynx/native/windowed_lynx_view_mac.h"
 #include "third_party/debug_router/src/debug_router/native/core/debug_router_core.h"
 #include "third_party/debug_router/src/debug_router/native/core/debug_router_message_handler.h"
@@ -1575,9 +1576,7 @@ class HeadlessLynxViewNode {
                        std::vector<std::string> resource_root_paths,
                        std::string group_name = "", bool windowed = false,
                        WindowedLynxViewOptions window_options = {},
-                       bool enable_js_runtime = true,
-                       napi_value native_modules = nullptr,
-                       napi_value native_module_methods = nullptr)
+                       bool enable_js_runtime = true)
       : env_(env),
         resources_path_(std::move(resources_path)),
         resource_root_paths_(std::move(resource_root_paths)),
@@ -1605,18 +1604,6 @@ class HeadlessLynxViewNode {
     if (IsFunction(env, resource_fetcher)) {
       napi_create_reference(env, resource_fetcher, 1,
                             &state_->resource_fetcher_ref);
-    }
-    BuildView();
-    if (view_ && dispatcher_ && enable_js_runtime_) {
-      native_module_bridge_ = CreateNativeModuleBridge(
-          env, native_modules, native_module_methods,
-          TemplateRenderer()->GetModuleManager(),
-          [dispatcher = dispatcher_]() {
-            return dispatcher->RunsOnCurrentThread();
-          },
-          [dispatcher = dispatcher_](std::function<void()> task) {
-            dispatcher->Post(std::move(task));
-          });
     }
   }
 
@@ -1710,8 +1697,8 @@ class HeadlessLynxViewNode {
 
   static napi_value New(napi_env env, napi_callback_info info) {
     napi_value js_this = nullptr;
-    size_t argc = 10;
-    napi_value args[10] = {};
+    size_t argc = 11;
+    napi_value args[11] = {};
     napi_get_cb_info(env, info, &argc, args, &js_this, nullptr);
 
     if (argc < 5) {
@@ -1732,8 +1719,10 @@ class HeadlessLynxViewNode {
         env, GetString(env, args[0]), width, height, dpr, args[4],
         argc > 5 ? GetStringArray(env, args[5]) : std::vector<std::string>{},
         argc > 6 ? GetString(env, args[6]) : "", false, {},
-        argc > 7 ? GetBool(env, args[7], true) : true,
-        argc > 8 ? args[8] : nullptr, argc > 9 ? args[9] : nullptr);
+        argc > 7 ? GetBool(env, args[7], true) : true);
+    obj->RegisterNativeModules(args[8], args[9],
+                               argc > 10 ? args[10] : args[9]);
+    obj->BuildView();
     napi_wrap(
         env, js_this, obj,
         [](napi_env, void* data, void*) {
@@ -1775,6 +1764,7 @@ class HeadlessLynxViewNode {
     auto* obj = new HeadlessLynxViewNode(env, GetString(env, args[0]), width,
                                          height, dpr, args[4], {}, "", true,
                                          std::move(window_options));
+    obj->BuildView();
     if (!obj->window_host_) {
       delete obj;
       ThrowError(env, "WindowedLynxView is only supported on macOS");
@@ -2010,7 +2000,8 @@ class HeadlessLynxViewNode {
       return nullptr;
     }
     std::string params = argc > 1 ? GetString(env, args[1]) : "";
-    obj->view_->SendGlobalEvent(name, params.empty() ? "[]" : params);
+    lynx_view_send_global_event(obj->NativeView(), name.c_str(),
+                                params.empty() ? "[]" : params.c_str());
     return GetUndefined(env);
   }
 
@@ -2029,8 +2020,8 @@ class HeadlessLynxViewNode {
     if (argc > 1) {
       GetDouble(env, args[1], &tag);
     }
-    obj->view_->SendTouchEvent(name, static_cast<int32_t>(tag), 0, 0, 0, 0, 0,
-                               0);
+    lynx_view_send_touch_event(obj->NativeView(), name.c_str(),
+                               static_cast<int32_t>(tag), 0, 0, 0, 0, 0, 0);
     return GetUndefined(env);
   }
 
@@ -2274,7 +2265,20 @@ class HeadlessLynxViewNode {
     napi_value js_this = nullptr;
     napi_get_cb_info(env, info, nullptr, nullptr, &js_this, nullptr);
     auto* obj = Unwrap(env, js_this);
-    if (obj) {
+    if (obj && IsInvokingMtsModule(obj->native_module_bridge_)) {
+      // A host method may destroy its own view. Keep the wrapper alive until
+      // the current render stack has unwound, and discard any further calls.
+      napi_ref keep_alive = nullptr;
+      if (napi_create_reference(env, js_this, 1, &keep_alive) != napi_ok) {
+        ThrowError(env, "Cannot defer view destruction");
+        return nullptr;
+      }
+      ResetNativeModuleBridge(obj->native_module_bridge_);
+      obj->dispatcher_->Post([obj, env, keep_alive] {
+        obj->Destroy(DestroyReason::kExplicit);
+        napi_delete_reference(env, keep_alive);
+      });
+    } else if (obj) {
       obj->Destroy(DestroyReason::kExplicit);
     }
     return GetUndefined(env);
@@ -2356,6 +2360,19 @@ class HeadlessLynxViewNode {
         });
   }
 
+  void RegisterNativeModules(napi_value modules, napi_value bts_methods,
+                             napi_value mts_methods) {
+    if (!dispatcher_) return;
+    native_module_bridge_ = CreateNativeModuleBridge(
+        env_, modules, bts_methods, mts_methods,
+        [dispatcher = dispatcher_]() {
+          return dispatcher->RunsOnCurrentThread();
+        },
+        [dispatcher = dispatcher_](std::function<void()> task) {
+          dispatcher->Post(std::move(task));
+        });
+  }
+
   void BuildView() {
     lynx_windowless_renderer_type_e renderer_type = kRendererTypeSoftware;
     if (windowed_) {
@@ -2420,28 +2437,36 @@ class HeadlessLynxViewNode {
       group_ = GetOrCreateSharedGroup(group_name_);
       builder.SetLynxGroup(group_);
     }
-    view_ = builder.Build();
-    if (!view_ || !view_->Impl() || !view_->Impl()->lynx_template_renderer) {
+    if (native_module_bridge_) {
+      module_view_ = std::make_unique<HostModuleView>(builder.Impl(),
+                                                      native_module_bridge_);
+    } else {
+      view_ = builder.Build();
+    }
+    auto* view = NativeView();
+    if (!view || !view->lynx_template_renderer) {
       Destroy(DestroyReason::kFinalizer);
       ThrowError(env_, "failed to create LynxView");
       return;
     }
-    view_->SetEventSimulationProxy(
-        std::make_shared<HeadlessEventSimulationProxy>(
-            [this]() { return device_pixel_ratio_; },
-            [this](const lynx_pointer_event_t& event) {
-              SendPointerEventFromHost(event);
-            }));
-    ConfigureTextureBackendForRenderer(renderer_type);
-    view_->AddClient(client_);
-    template_client_ =
-        std::make_unique<HeadlessTemplateClient>(state_, [this]() {
-          DestroyNativeModuleBridge(native_module_bridge_);
-          native_module_bridge_.reset();
+    auto proxy = std::make_unique<HeadlessEventSimulationProxy>(
+        [this]() { return device_pixel_ratio_; },
+        [this](const lynx_pointer_event_t& event) {
+          SendPointerEventFromHost(event);
         });
+    if (view_) {
+      view_->SetEventSimulationProxy(std::move(proxy));
+    } else {
+      TemplateRenderer()->SetTemplateRendererEventSimulationProxy(
+          std::move(proxy));
+    }
+    ConfigureTextureBackendForRenderer(renderer_type);
+    lynx_view_add_client(view, client_->Impl());
+    template_client_ = std::make_unique<HeadlessTemplateClient>(
+        state_, [this]() { ResetNativeModuleBridge(native_module_bridge_); });
     // Register before LynxViewClients so reload cancels in-flight bridge waits
     // before LynxViewClients::OnReloadTemplate calls Reset(true).
-    auto* view_clients = view_->Impl()->lynx_view_clients.get();
+    auto* view_clients = view->lynx_view_clients.get();
     if (view_clients) {
       TemplateRenderer()->RemoveClient(view_clients);
     }
@@ -2449,7 +2474,7 @@ class HeadlessLynxViewNode {
     if (view_clients) {
       TemplateRenderer()->AddClient(view_clients);
     }
-    view_->OnEnterForeground();
+    lynx_view_enter_foreground(view);
   }
 
   void ConfigureTextureBackendForRenderer(
@@ -2464,10 +2489,11 @@ class HeadlessLynxViewNode {
   }
 
   clay::PageView* GetPageView() {
-    if (!view_ || !view_->Impl() || !view_->Impl()->lynx_ui_renderer) {
+    auto* view = NativeView();
+    if (!view || !view->lynx_ui_renderer) {
       return nullptr;
     }
-    auto* ui_delegate = view_->Impl()->lynx_ui_renderer->GetUIDelegate();
+    auto* ui_delegate = view->lynx_ui_renderer->GetUIDelegate();
     auto* clay_delegate = static_cast<tasm::UIDelegateClay*>(ui_delegate);
     if (!clay_delegate || !clay_delegate->GetViewContext() ||
         !clay_delegate->GetViewContext()->GetPageView()) {
@@ -2516,9 +2542,10 @@ class HeadlessLynxViewNode {
     if (window_host_) {
       window_host_->Close();
     }
-    if (view_ && template_client_) {
+    if (NativeView() && template_client_) {
       TemplateRenderer()->RemoveClient(template_client_.get());
     }
+    module_view_.reset();
     view_.reset();
     client_.reset();
     template_client_.reset();
@@ -2542,8 +2569,13 @@ class HeadlessLynxViewNode {
     }
   }
 
+  lynx_view_t* NativeView() {
+    if (module_view_) return &module_view_->view;
+    return view_ ? view_->Impl() : nullptr;
+  }
+
   embedder::LynxTemplateRenderer* TemplateRenderer() {
-    return view_->Impl()->lynx_template_renderer.get();
+    return NativeView()->lynx_template_renderer.get();
   }
 
   napi_env env_ = nullptr;
@@ -2566,6 +2598,7 @@ class HeadlessLynxViewNode {
   std::shared_ptr<HeadlessResourceFetcher> fetcher_;
   std::unique_ptr<NodeLynxWindowHost> window_host_;
   std::unique_ptr<pub::LynxView> view_;
+  std::unique_ptr<HostModuleView> module_view_;
   std::shared_ptr<pub::LynxGroup> group_;
   std::shared_ptr<pub::LynxTemplateData> global_props_;
 };
