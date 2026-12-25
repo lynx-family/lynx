@@ -1,22 +1,14 @@
 # CHANGELOG
 
-## Unreleased
+## 4.6.0
 
 - Add the `harmony-use-foreground-filter` boolean attribute for isolating CSS filters from the backdrop on HarmonyOS API 21 and later.
 
-## 4.6.3
-
 - Add independent `enable-horizontal-scroll-bar` and `enable-vertical-scroll-bar` props to `<webview>` for Android, iOS, and Harmony. Both default to `false`.
-
-## 4.6.2
 
 - Add map camera and custom map marker props and UI methods on iOS, Android, and Harmony.
 
-## 4.6.1
-
 - Add the `punctuation-trim-rule` attribute to `<text>` for configuring compression ratios per punctuation character.
-
-## 4.6.0
 
 - Add the `experimental-optimize-waterfall-scroll-fill` boolean prop to `<list>`. When enabled, a scrolling C++ waterfall list uses the target viewport to select items to bind. It defaults to `false`.
 
