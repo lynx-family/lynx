@@ -4,10 +4,15 @@
 
 package com.lynx.tasm.behavior;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import com.lynx.react.bridge.JavaOnlyMap;
+import com.lynx.react.bridge.mapbuffer.MapBuffer;
+import com.lynx.tasm.behavior.StylesDiffMap.ViewUpdate;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -18,6 +23,25 @@ public class StylesDiffMapTest {
 
   @After
   public void tearDown() throws Exception {}
+
+  @Test
+  public void viewPropertiesMustAccountForBothMaps() {
+    JavaOnlyMap props = new JavaOnlyMap();
+    MapBuffer styles = mock(MapBuffer.class);
+    StylesDiffMap diff = new StylesDiffMap(props, styles);
+    assertEquals(ViewUpdate.REDRAW, diff.getViewUpdate());
+    when(styles.count()).thenReturn(1);
+    when(styles.contains(PropertyIDConstants.Opacity)).thenReturn(true);
+    assertEquals(ViewUpdate.OPACITY_ONLY, diff.getViewUpdate());
+    props.putNull(PropsConstants.TRANSFORM);
+    assertEquals(ViewUpdate.TRANSFORM, diff.getViewUpdate());
+    when(styles.count()).thenReturn(2);
+    assertEquals(ViewUpdate.REDRAW, diff.getViewUpdate());
+    when(styles.contains(PropertyIDConstants.TransformOrigin)).thenReturn(true);
+    assertEquals(ViewUpdate.TRANSFORM, diff.getViewUpdate());
+    props.putString(PropsConstants.SRC, "a.png");
+    assertEquals(ViewUpdate.REDRAW, diff.getViewUpdate());
+  }
 
   @Test
   public void testIsEmpty() {

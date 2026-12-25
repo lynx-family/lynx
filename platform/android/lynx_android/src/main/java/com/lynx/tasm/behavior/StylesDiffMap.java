@@ -5,6 +5,7 @@
 package com.lynx.tasm.behavior;
 
 import androidx.annotation.Nullable;
+import androidx.annotation.RestrictTo;
 import com.lynx.react.bridge.Dynamic;
 import com.lynx.react.bridge.ReadableArray;
 import com.lynx.react.bridge.ReadableMap;
@@ -40,6 +41,30 @@ public class StylesDiffMap {
   public boolean isEmpty() {
     return (mBackingMap == null || mBackingMap.size() == 0)
         && (mBackingStyles == null || mBackingStyles.count() == 0);
+  }
+
+  @RestrictTo(RestrictTo.Scope.LIBRARY) public enum ViewUpdate { REDRAW, OPACITY_ONLY, TRANSFORM }
+
+  // Check both representations without allocating an iterator for each frame.
+  @RestrictTo(RestrictTo.Scope.LIBRARY)
+  public ViewUpdate getViewUpdate() {
+    int count = (mBackingMap == null ? 0 : mBackingMap.size())
+        + (mBackingStyles == null ? 0 : mBackingStyles.count());
+    if (count == 0 || count > 3) {
+      return ViewUpdate.REDRAW;
+    }
+    boolean opacity = hasProperty(PropsConstants.OPACITY, PropertyIDConstants.Opacity);
+    boolean transform = hasProperty(PropsConstants.TRANSFORM, PropertyIDConstants.Transform);
+    boolean origin =
+        hasProperty(PropsConstants.TRANSFORM_ORIGIN, PropertyIDConstants.TransformOrigin);
+    if (count != (opacity ? 1 : 0) + (transform ? 1 : 0) + (origin ? 1 : 0)) {
+      return ViewUpdate.REDRAW;
+    }
+    return transform || origin ? ViewUpdate.TRANSFORM : ViewUpdate.OPACITY_ONLY;
+  }
+
+  private boolean hasProperty(String name, int id) {
+    return (mBackingMap != null && hasKey(name)) || hasKey(id);
   }
 
   public boolean isNull(String name) {
