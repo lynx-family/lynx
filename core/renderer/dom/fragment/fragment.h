@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <memory>
 
+#include "base/include/auto_create_optional.h"
 #include "base/include/value/base_string.h"
 #include "core/renderer/dom/base_element_container.h"
 #include "core/renderer/dom/fragment/box_model_recorder.h"
@@ -83,6 +84,7 @@ class Fragment : public BaseElementContainer {
   void TransitionToNativeView(fml::RefPtr<PropBundle> prop_bundle) override {}
   void StyleChanged() override;
   void CaptureClipPathStyleChange();
+  void CaptureMaskStyleChange();
   void UpdateZIndexList() override;
   bool NeedRestacking() const { return need_restacking_; }
   void FlushPendingRestacking();
@@ -236,6 +238,8 @@ class Fragment : public BaseElementContainer {
   void UpdateCachedClipPath();
   void InvalidateClipPath();
   void InvalidateClipPathIfSourceScaleChanged();
+  void InvalidateMask();
+  void DrawMaskProperty(DisplayListBuilder& display_list_builder);
 
   void DrawBackground(DisplayListBuilder& display_list_builder);
   void DrawBoxShadow(DisplayListBuilder& display_list_builder);
@@ -277,10 +281,13 @@ class Fragment : public BaseElementContainer {
 
   int32_t DefineImageClipBox(DisplayListBuilder& builder,
                              const starlight::BackgroundData& data,
-                             size_t layer_index);
+                             size_t layer_index,
+                             BoxModelRecorder& box_recorder);
+  enum class ImageLayerTarget { kBackground, kMask };
   void DrawImageLayers(DisplayListBuilder& builder,
                        const starlight::BackgroundData& data,
-                       base::Vector<LayerImageResource>& resources);
+                       base::Vector<LayerImageResource>& resources,
+                       BoxModelRecorder& box_recorder, ImageLayerTarget target);
   fml::RefPtr<PaintImage> GetOrCreateLayerImage(LayerImageResource& resource,
                                                 const base::String& url,
                                                 float image_width,
@@ -301,6 +308,10 @@ class Fragment : public BaseElementContainer {
     bool dirty{true};
     bool restore_css_clip{false};
   } cached_clip_path_;
+  struct {
+    bool dirty{false};
+    bool has_mask{false};
+  } mask_state_;
 
   // If the fragment has positon fixed or z-index != 0, store the fragment from
   // element parent using this pointer. Which means if the
@@ -335,6 +346,8 @@ class Fragment : public BaseElementContainer {
   PlatformEventPropMap event_props_;
   base::Vector<PlatformEventName> event_names_;
   base::Vector<LayerImageResource> background_image_resources_;
+  base::auto_create_optional<base::Vector<LayerImageResource>>
+      mask_image_resources_;
   bool event_bundle_dirty_{false};
 
   // Only maintained for backends that mount overlays outside the page tree.

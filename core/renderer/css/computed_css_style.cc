@@ -4708,6 +4708,13 @@ lepus::Value ComputedCSSStyle::OffsetRotateToLepus() {
   return lepus::Value(offset_rotate_);
 }
 
+bool ComputedCSSStyle::HasMaskImage() const {
+  if (!mask_data_ || !mask_data_->image_data) return false;
+  const auto& data = *mask_data_->image_data;
+  // Every layer has one type token. Only non-none layers have a payload.
+  return data.image.IsArray() && data.image.Array()->size() > data.image_count;
+}
+
 bool ComputedCSSStyle::SetMaskImage(const tasm::CSSValue& value,
                                     const bool reset) {
   return SetBackgroundOrMaskImage(mask_data_, value, reset);

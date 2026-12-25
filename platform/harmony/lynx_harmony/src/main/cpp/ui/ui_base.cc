@@ -1774,6 +1774,8 @@ void UIBase::UpdateFragmentLayerSubtreeProperties(
         fragment_owner_y_ = property.data.clip_path.y;
         ApplyFragmentLayerOwnerClip();
         break;
+      case DisplayListSubtreePropertyOpType::kMask:
+        break;
     }
   }
 }

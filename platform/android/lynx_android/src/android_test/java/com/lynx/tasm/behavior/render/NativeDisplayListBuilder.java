@@ -86,6 +86,18 @@ final class NativeDisplayListBuilder implements AutoCloseable {
     return this;
   }
 
+  NativeDisplayListBuilder beginMaskLayer(int composite) {
+    ensureMutable();
+    nativeBeginMaskLayer(mNativePtr, composite);
+    return this;
+  }
+
+  NativeDisplayListBuilder endMaskLayer() {
+    ensureMutable();
+    nativeEndMaskLayer(mNativePtr);
+    return this;
+  }
+
   NativeDisplayListBuilder border(int outIndex, int innerIndex, int[] colors, int[] styles) {
     ensureMutable();
     if (colors.length != 4 || styles.length != 4) {
@@ -194,6 +206,8 @@ final class NativeDisplayListBuilder implements AutoCloseable {
       long nativePtr, int viewId, float offsetX, float offsetY);
   private static native void nativeText(long nativePtr, int textId, int boxIndex);
   private static native void nativeImage(long nativePtr, int imageId, int boxIndex);
+  private static native void nativeBeginMaskLayer(long nativePtr, int composite);
+  private static native void nativeEndMaskLayer(long nativePtr);
   private static native void nativeBackgroundImage(long nativePtr, int imageId, int tilingIndex,
       int clipIndex, int repeatX, int repeatY, int sizeMode, float positionX, float positionY);
   private static native void nativeBorder(

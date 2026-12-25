@@ -59,9 +59,18 @@ public class DisplayListApplier implements Drawable.Callback {
   static final int OP_BACKGROUND_IMAGE = 14;
   static final int OP_RADIAL_GRADIENT = 15;
   static final int OP_CONIC_GRADIENT = 18;
+  static final int OP_BEGIN_MASK_LAYER = 19;
+  static final int OP_END_MASK_LAYER = 20;
+  static final int MASK_COMPOSITE_ADD = 0;
+  static final int MASK_COMPOSITE_SUBTRACT = 1;
+  static final int MASK_COMPOSITE_INTERSECT = 2;
+  static final int MASK_COMPOSITE_EXCLUDE = 3;
   static final int SUBTREE_OP_TRANSFORM = 0;
   static final int SUBTREE_OP_OPACITY = 1;
   static final int SUBTREE_OP_FILTER = 2;
+  static final int SUBTREE_OP_CLIP_PATH = 3;
+  static final int SUBTREE_OP_MASK = 4;
+  static final int SUBTREE_MASK_HAS_MASK_OFFSET = 4;
 
   // Native ABI shared with C++ DisplayListItem. PlatformRendererContext passes
   // this stride back to C++ before exposing the direct buffer.
@@ -75,6 +84,7 @@ public class DisplayListApplier implements Drawable.Callback {
   static final int BEGIN_H_OFFSET = 24;
   static final int BEGIN_OVERFLOW_X_OFFSET = 28;
   static final int BEGIN_OVERFLOW_Y_OFFSET = 32;
+  static final int BEGIN_MASK_LAYER_COMPOSITE_OFFSET = 4;
   static final int FILL_COLOR_OFFSET = 4;
   static final int FILL_CLIP_INDEX_OFFSET = 8;
   static final int DRAW_VIEW_ID_OFFSET = 4;
