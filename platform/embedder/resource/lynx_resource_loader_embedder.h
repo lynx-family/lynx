@@ -35,6 +35,9 @@ class LynxResourceLoaderEmbedder : public pub::LynxResourceLoader {
       const pub::LynxResourceRequest& request,
       base::MoveOnlyClosure<void, pub::LynxResourceResponse&> callback)
       override;
+  void LoadResourcePathInternal(
+      const pub::LynxResourceRequest& request,
+      base::MoveOnlyClosure<void, pub::LynxPathResponse&> callback) override;
 
  private:
   runtime::js::JSSourceLoaderDesktop js_source_loader_;

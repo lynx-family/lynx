@@ -129,5 +129,45 @@ void LynxResourceLoaderEmbedder::LoadResourceInternal(
       fetcher_response);
 }
 
+void LynxResourceLoaderEmbedder::LoadResourcePathInternal(
+    const pub::LynxResourceRequest& request,
+    base::MoveOnlyClosure<void, pub::LynxPathResponse&> callback) {
+  auto complete =
+      [runner = base::UIThread::GetRunner(),
+       callback = std::move(callback)](pub::LynxPathResponse response) mutable {
+        fml::TaskRunner::RunNowOrPostTask(
+            runner,
+            [callback = std::move(callback),
+             response = std::move(response)]() mutable { callback(response); });
+      };
+  if (!resource_fetcher_holder_ ||
+      !resource_fetcher_holder_->GenericFetcher()) {
+    complete(
+        {.err_code = -1, .err_msg = "Resource path fetcher is unavailable"});
+    return;
+  }
+
+  auto* fetcher_request = lynx_resource_request_create_internal(
+      request.url, ConvertResourceType(request.type));
+  auto* fetcher_response = lynx_resource_response_create_internal(
+      [complete =
+           std::move(complete)](lynx_resource_response_t* result) mutable {
+        pub::LynxPathResponse response{.err_code = result->code,
+                                       .err_msg = result->error_message};
+        if (response.Success() && result->data.length > 0) {
+          response.path.assign(
+              reinterpret_cast<const char*>(result->data.content),
+              result->data.length);
+        } else if (response.Success()) {
+          response.err_code = -1;
+          response.err_msg = "Resource path is empty";
+        }
+        complete(std::move(response));
+      });
+  lynx_generic_resource_fetcher_fetch_resource_path(
+      resource_fetcher_holder_->GenericFetcher(), fetcher_request,
+      fetcher_response);
+}
+
 }  // namespace embedder
 }  // namespace lynx
