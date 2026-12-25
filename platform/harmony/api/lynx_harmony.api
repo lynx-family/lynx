@@ -2038,6 +2038,31 @@ export interface LynxHostScriptViewHooksDelegate {
   notifyLifecycle(viewId: number, name: string, code: number, message: string): void;
 }
 
+export class LynxHostScript {
+  public static isAvailable(): boolean;
+  public static getViewId(context: LynxContext): number;
+  public static loadScript(source: string, url: string, thread: number, callback: HostScriptLoadCallback): void;
+  public static evaluate(source: string, url: string, thread: number, callback: HostScriptEvaluateCallback): void;
+  public static getViewGeometry(context: LynxContext): NativeViewGeometry | null;
+  public static getElementByTestTag(context: LynxContext, testTag: string): NativeElementInfo | null;
+  public static getElementTree(context: LynxContext): NativeElementTreeNode | null;
+  public static scrollIntoView(context: LynxContext, testTag: string): boolean;
+  public static emulateTouch(context: LynxContext, eventType: string, xPx: number, yPx: number): boolean;
+  public static readonly THREAD_BACKGROUND: number; = 0
+  public static readonly THREAD_MAIN: number; = 1
+  public static readonly THREAD_UI: number; = 2
+}
+
+export type HostScriptLoadCallback = (error: string | null) => void {
+}
+
+export type HostScriptEvaluateCallback = (valueJson: string | null, error: string | null) => void {
+}
+
+export class LynxHostScriptRuntime {
+  public static install(): boolean;
+}
+
 export enum LynxServiceType {
   Trail
   EventReporter

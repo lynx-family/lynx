@@ -25,6 +25,7 @@
     "@lynx/lynx_base": "file:../../base/platform/harmony",
     "@lynx/gfx": "file:../../gfx/platform/harmony",
     "@lynx/lynx_devtool": "file:../../platform/harmony/lynx_devtool",
+    "@lynx/lynx_host_script": "file:../../platform/harmony/lynx_host_script",
     "@lynx/lynx_devtool_service": "file:../../platform/harmony/lynx_services/lynx_devtool_service",
     "@lynx/lynx_log_service": "file:../../platform/harmony/lynx_services/lynx_log_service",
     "@lynx/lynx_http_service": "file:../../platform/harmony/lynx_services/lynx_http_service",

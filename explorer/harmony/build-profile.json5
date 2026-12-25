@@ -100,6 +100,18 @@
       ]
     },
     {
+      "name": "lynx_host_script",
+      "srcPath": "../../platform/harmony/lynx_host_script",
+      "targets": [
+        {
+          "name": "default",
+          "applyToProducts": [
+            "default"
+          ]
+        }
+      ]
+    },
+    {
       "name": "lynx_devtool_service",
       "srcPath": "../../platform/harmony/lynx_services/lynx_devtool_service",
       "targets": [
