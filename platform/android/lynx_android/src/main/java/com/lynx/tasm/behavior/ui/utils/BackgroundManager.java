@@ -94,6 +94,11 @@ public class BackgroundManager extends LynxBackground {
   }
 
   public void setTransformOrigin(TransformOrigin transformOrigin) {
+    setTransformOrigin(transformOrigin, false);
+  }
+
+  @RestrictTo(RestrictTo.Scope.LIBRARY)
+  public void setTransformOrigin(TransformOrigin transformOrigin, boolean viewOnly) {
     LynxUI ui = mUI.get();
     if (ui == null || ui.getView() == null) {
       return;
@@ -105,7 +110,9 @@ public class BackgroundManager extends LynxBackground {
         transformOrigin, ui.getLatestWidth(), ui.getLatestHeight());
     ui.getView().setPivotX(transformOriginProps.getTransformOriginX());
     ui.getView().setPivotY(transformOriginProps.getTransformOriginY());
-    ui.getView().invalidate();
+    if (!viewOnly) {
+      ui.getView().invalidate();
+    }
   }
 
   public void appendTransform(@Nullable List<TransformRaw> styleProperty) {
@@ -194,6 +201,11 @@ public class BackgroundManager extends LynxBackground {
   /** @endhide */
 
   public void setTransform(@Nullable List<TransformRaw> styleProperty) {
+    setTransform(styleProperty, false);
+  }
+
+  @RestrictTo(RestrictTo.Scope.LIBRARY)
+  public void setTransform(@Nullable List<TransformRaw> styleProperty, boolean viewOnly) {
     if (mRoutedTransform != null) {
       return;
     }
@@ -233,7 +245,10 @@ public class BackgroundManager extends LynxBackground {
         mTransformProps.getScaleY());
     ui.setSkewX(mTransformProps.getSkewX());
     ui.setSkewY(mTransformProps.getSkewY());
-    ui.getView().invalidate();
+    // A matrix can resolve to canvas skew even for a transform-only batch.
+    if (!viewOnly || ui.getSkewX() != 0 || ui.getSkewY() != 0) {
+      ui.getView().invalidate();
+    }
   }
 
   private void updateViewTranslation() {
