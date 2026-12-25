@@ -38,7 +38,8 @@ class ClayHeadlessEngine : public clay::PlatformViewEmbedderDelegate {
       const ClayHeadlessRendererConfig* renderer_config,
       const ClayTaskRunnerDescription* platform_task_runner_description,
       void* user_data, VsyncRequestCallback custom_vsync_request = {},
-      bool enable_sync_compositor = false);
+      bool enable_sync_compositor = false,
+      bool wait_for_resources_before_draw = false);
   ~ClayHeadlessEngine() override;
 
   bool IsValid() const;
@@ -92,7 +93,8 @@ class ClayHeadlessEngine : public clay::PlatformViewEmbedderDelegate {
       const char* icu_data_path,
       const ClayHeadlessRendererConfig* renderer_config,
       const ClayTaskRunnerDescription* platform_task_runner_description,
-      void* user_data, VsyncRequestCallback custom_vsync_request);
+      void* user_data, VsyncRequestCallback custom_vsync_request,
+      bool wait_for_resources_before_draw);
   bool StopEngine();
 
   const char* GetClipboardData() const;
