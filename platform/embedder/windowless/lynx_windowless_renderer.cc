@@ -65,6 +65,23 @@ LYNX_EXTERN_C bool lynx_windowless_renderer_set_sync_compositor(
   return true;
 }
 
+LYNX_EXTERN_C bool lynx_windowless_renderer_set_wait_for_resources_before_draw(
+    lynx_windowless_renderer_t* renderer, bool enabled) {
+  auto* impl =
+      reinterpret_cast<lynx::embedder::LynxWindowlessRenderer*>(renderer);
+  if (!impl || impl->config_locked || impl->type != kRendererTypeGLDirect) {
+    return false;
+  }
+#ifndef ENABLE_SKITY
+  if (enabled) {
+    LOGW("Waiting for resources before drawing requires a Skity build.");
+    return false;
+  }
+#endif
+  impl->wait_for_resources_before_draw = enabled;
+  return true;
+}
+
 LYNX_EXTERN_C void lynx_windowless_renderer_bind_on_invalidate(
     lynx_windowless_renderer_t* renderer, on_invalidate callback) {
   reinterpret_cast<lynx::embedder::LynxWindowlessRenderer*>(renderer)

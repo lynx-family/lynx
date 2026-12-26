@@ -252,6 +252,15 @@ class LynxWindowlessRenderer
     return true;
   }
 
+  // Let DemandDrawHw wait asynchronously for tracked resources in GLDirect
+  // synchronous mode. Disabled by default. Set before view creation.
+  // See lynx_windowless_renderer_set_wait_for_resources_before_draw.
+  bool SetWaitForResourcesBeforeDraw(bool enabled) {
+    InitIfNeeded();
+    return lynx_windowless_renderer_set_wait_for_resources_before_draw(
+        windowless_renderer_, enabled);
+  }
+
   // Prepare UI without drawing to complete layout-dependent methods.
   // Call on the host/UI thread. Returns false if synchronous composition is
   // disabled, the renderer is not ready, or UI preparation remains incomplete.

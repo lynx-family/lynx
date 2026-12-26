@@ -17,6 +17,8 @@ ui_resource_sources = [
   "image_manager.h",
   "image_resource_fetcher.cc",
   "image_resource_fetcher.h",
+  "resource_load_tracker.cc",
+  "resource_load_tracker.h",
 ]
 
 if (is_win || is_mac) {

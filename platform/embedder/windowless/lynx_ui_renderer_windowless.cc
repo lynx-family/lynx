@@ -97,7 +97,8 @@ LynxUIRendererWindowless::LynxUIRendererWindowless(lynx_view_builder_t* builder)
       icu_data_path, windowless_renderer_->GetRendererConfig(), &description_,
       windowless_renderer_.get(),
       clay::MakeVsyncRequestCallback(builder->custom_vsync_monitor),
-      windowless_renderer_->enable_sync_compositor);
+      windowless_renderer_->enable_sync_compositor,
+      windowless_renderer_->wait_for_resources_before_draw);
   headless_engine_->SetHeadlessDelegate(this);
   if (windowless_renderer_->enable_sync_compositor) {
     windowless_renderer_->headless_engine = headless_engine_.get();

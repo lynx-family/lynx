@@ -34,6 +34,7 @@
 #ifdef ENABLE_SKITY
 #include "clay/gfx/image/base_image.h"
 #include "clay/ui/resource/image_fetcher.h"
+#include "clay/ui/resource/resource_load_tracker.h"
 #endif
 
 #ifdef ENABLE_NET_LOADER
@@ -634,9 +635,19 @@ void BaseImageView::FetchSource(bool reload) {
       GetRenderImage() && GetRenderImage()->EnableLowQuality(), false, IsSVG());
 #else
   last_checked_decode_size_.reset();
+  const bool is_svg = IsSVG();
+  std::shared_ptr<ResourceLoadTracker::PendingLoad> pending;
+  // SVG sources load normally but are not yet tracked for drawing.
+  if (auto* tracker = page_view_->GetResourceLoadTracker();
+      tracker && !is_svg) {
+    pending = tracker->Track();
+  }
+  // Capture pending for its lifetime: the load stays registered through
+  // SetImage(). On completion or cancellation, destroying the last callback
+  // copy releases the handle and ends this request's wait.
   source_fetch_id_ = page_view_->GetImageResourceFetcher()->FetchImage(
-      source_, IsSVG(),
-      [self = weak_factory_.GetWeakPtr(), reload](
+      source_, is_svg,
+      [self = weak_factory_.GetWeakPtr(), pending = std::move(pending), reload](
           std::unique_ptr<BaseImageInstance> image_instance, bool hit_cache) {
         if (!self) {
           return;
@@ -819,6 +830,11 @@ std::optional<Size> BaseImageView::GetContentSize() const {
   Size size(ContentDimension(render_image->ContentWidth(), pixel_ratio),
             ContentDimension(render_image->ContentHeight(), pixel_ratio));
   if (size.IsEmpty()) {
+    if (page_view()->GetResourceLoadTracker()) {
+      // Use intrinsic size for src and placeholder: a draw waiting for the
+      // source must not be needed to supply its decode bounds.
+      return Size{};
+    }
     return std::nullopt;
   }
   return size;

@@ -128,7 +128,7 @@ class BaseImageView : public WithTypeInfo<BaseImageView, BaseView>,
   void TryEndTransition();
 
   void ReportImageLoadInfo();
-  // Returns nullopt while downsampling awaits bounds; zero means original size.
+  // Zero selects original size; nullopt defers decoding until layout.
   std::optional<Size> GetContentSize() const;
 
   bool should_redirect_url_ = true;

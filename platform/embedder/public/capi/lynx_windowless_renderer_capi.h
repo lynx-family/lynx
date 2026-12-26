@@ -129,6 +129,24 @@ typedef void (*on_invalidate)(lynx_windowless_renderer_t*);
 // and the result supplied to each draw callback.
 LYNX_CAPI_EXPORT bool lynx_windowless_renderer_set_sync_compositor(
     lynx_windowless_renderer_t*, bool enabled);
+// Disabled by default. In synchronous composition, demand_draw_hw waits
+// asynchronously for tracked image src loads before building the frame.
+// When enabled, src and placeholder use the target decode size when known
+// and the original image size otherwise. Placeholder loads do not delay a draw.
+// CSS background images load normally and do not delay a draw, so the frame
+// may be delivered before its background image is ready. Animated images wait
+// only for their initial decode. Failed and cancelled loads stop delaying
+// the draw. After one second, drawing proceeds with the available resources.
+// Timed-out loads continue without delaying subsequent draws.
+// prepare_frame is unchanged.
+// Configure before creating the LynxView, in either order with
+// set_sync_compositor. Returns false for a null or locked renderer or a
+// renderer type other than GLDirect. Only Skity builds support enabling
+// this option; on other builds, enabled=true returns false.
+// TODO: Include SVG image sources in the wait.
+LYNX_CAPI_EXPORT bool
+lynx_windowless_renderer_set_wait_for_resources_before_draw(
+    lynx_windowless_renderer_t* renderer, bool enabled);
 // Registers the notification for new frame work in synchronous composition.
 LYNX_CAPI_EXPORT void lynx_windowless_renderer_bind_on_invalidate(
     lynx_windowless_renderer_t*, on_invalidate);

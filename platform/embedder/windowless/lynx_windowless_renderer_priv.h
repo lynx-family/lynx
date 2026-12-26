@@ -41,6 +41,7 @@ class LynxWindowlessRenderer
 
   // State used by windowless synchronous composition.
   bool enable_sync_compositor = false;
+  bool wait_for_resources_before_draw = false;
   // Configuration is frozen once a LynxView starts creating its engine.
   bool config_locked = false;
   on_invalidate on_invalidate_callback = nullptr;

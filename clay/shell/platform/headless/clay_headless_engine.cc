@@ -29,10 +29,11 @@ ClayHeadlessEngine::ClayHeadlessEngine(
     const ClayHeadlessRendererConfig* renderer_config,
     const ClayTaskRunnerDescription* platform_task_runner_description,
     void* user_data, VsyncRequestCallback custom_vsync_request,
-    bool enable_sync_compositor)
+    bool enable_sync_compositor, bool wait_for_resources_before_draw)
     : enable_sync_compositor_(enable_sync_compositor) {
   RunEngine(icu_data_path, renderer_config, platform_task_runner_description,
-            user_data, std::move(custom_vsync_request));
+            user_data, std::move(custom_vsync_request),
+            wait_for_resources_before_draw);
 }
 
 ClayHeadlessEngine::~ClayHeadlessEngine() {
@@ -60,7 +61,8 @@ bool ClayHeadlessEngine::RunEngine(
     const char* icu_data_path,
     const ClayHeadlessRendererConfig* renderer_config,
     const ClayTaskRunnerDescription* platform_task_runner_description,
-    void* user_data, VsyncRequestCallback custom_vsync_request) {
+    void* user_data, VsyncRequestCallback custom_vsync_request,
+    bool wait_for_resources_before_draw) {
   user_data_ = user_data;
   // FlutterProjectArgs is expecting a full argv, so when processing it for
   // flags the first item is treated as the executable and ignored. Add a dummy
@@ -76,6 +78,7 @@ bool ClayHeadlessEngine::RunEngine(
   if (enable_sync_compositor_) {
     settings.enable_sync_compositor = true;
     settings.enable_host_driven_windowless_draw = true;
+    settings.wait_for_resources_before_draw = wait_for_resources_before_draw;
   }
   if (icu_data_path) {
     settings.icu_data_path = icu_data_path;

@@ -56,6 +56,10 @@ class UIFrameService : public clay::Service<UIFrameService, clay::Owner::kUI> {
   void CleanForRecycle();
 
  private:
+  void TryDrawFrame(std::function<void(bool)> completion,
+                    std::optional<int64_t> frame_time_ns);
+  void DrawFrame(std::function<void(bool)> completion,
+                 std::optional<int64_t> frame_time_ns);
   void BeginFrame(std::optional<int64_t> frame_time_ns);
   void CommitWithNoUpdates();
 
@@ -68,6 +72,7 @@ class UIFrameService : public clay::Service<UIFrameService, clay::Owner::kUI> {
   clay::Puppet<clay::Owner::kUI, SyncCompositorService>
       sync_compositor_service_;
   bool using_sync_compositor_ = false;
+  bool wait_for_resources_before_draw_ = false;
   bool vsync_source_active_ = true;
   bool frame_requested_ = false;
   bool inside_ui_frame_ = false;
