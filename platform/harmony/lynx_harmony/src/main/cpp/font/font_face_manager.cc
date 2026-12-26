@@ -112,37 +112,46 @@ void FontFaceManager::LoadFontWithUrl(int sign, const std::string& font_family,
     }
 
     // http url
-    if (GetFontCollection()->GetFontLoadingState(font_family) !=
-        FontCollectionHarmony::FontLoadingState::kUndefined) {
+    if (!font_collection_->TryStartFontLoad(font_family)) {
       if (sign != kNoShadowNodeSign) {
         font_family_pending_shadow_node_[font_family].emplace_back(sign);
       }
       return;
     }
 
-    GetFontCollection()->SetLoadingFontState(
-        font_family, FontCollectionHarmony::FontLoadingState::kLoading);
     auto& resource_loader = node_owner_->Context()->GetResourceLoader();
     auto request = pub::LynxResourceRequest{src, pub::LynxResourceType::kFont};
     resource_loader->LoadResource(
         request,
         [sign, font_family, src, font_callback = std::move(font_callback),
-         weak_self = std::weak_ptr<FontFaceManager>(shared_from_this())](
+         font_collection = font_collection_,
+         weak_owner = node_owner_->weak_from_this()](
             pub::LynxResourceResponse& response) mutable {
-          auto shared_self = weak_self.lock();
-
-          if (!shared_self) {
-            return;
-          }
-
-          auto task = [shared_self, sign, font_family, src,
+          auto task = [weak_owner, font_collection, sign, font_family, src,
                        font_callback = std::move(font_callback),
                        response]() mutable {
-            if (response.Success() && !response.data.empty()) {
+            const bool has_font_data =
+                response.Success() && !response.data.empty();
+            auto owner = weak_owner.lock();
+            if (!owner) {
+              if (has_font_data) {
+                font_collection->RegisterFontBuffer(font_family.c_str(),
+                                                    response.data,
+                                                    response.data.size(), {});
+              } else {
+                font_collection->CancelPendingFontLoad(font_family);
+              }
+              return;
+            }
+
+            auto shared_self = owner->GetFontFaceManager();
+            if (has_font_data) {
               if (sign == kNoShadowNodeSign ||
                   shared_self->CheckNodeValid(sign)) {
                 font_callback(font_family, response.err_code, response.data,
                               response.data.size());
+              } else {
+                font_collection->CancelPendingFontLoad(font_family);
               }
               auto& font_face_cache = shared_self->GetFontFaceCache();
               font_face_cache.CacheFont(src, std::move(response.data));
@@ -153,8 +162,7 @@ void FontFaceManager::LoadFontWithUrl(int sign, const std::string& font_family,
               if (it != shared_self->font_family_pending_shadow_node_.end()) {
                 for (const auto& pending_node_sign : it->second) {
                   const auto* node =
-                      shared_self->node_owner_->Context()->FindShadowNodeBySign(
-                          pending_node_sign);
+                      owner->Context()->FindShadowNodeBySign(pending_node_sign);
                   if (node) {
                     node->MarkDirty();
                   }
@@ -162,17 +170,22 @@ void FontFaceManager::LoadFontWithUrl(int sign, const std::string& font_family,
               }
               shared_self->font_family_pending_shadow_node_.erase(font_family);
             } else {
-              shared_self->GetFontCollection()->SetLoadingFontState(
+              font_collection->SetLoadingFontState(
                   font_family,
                   FontCollectionHarmony::FontLoadingState::kLoadError);
             }
           };
 
-          if (shared_self->node_owner_->Context()->GetLayoutTaskRunner()) {
-            shared_self->node_owner_->Context()->RunOnLayoutThread(
-                std::move(task));
+          if (auto owner = weak_owner.lock()) {
+            const auto& context = owner->Context();
+            if (context->GetLayoutTaskRunner()) {
+              context->RunOnLayoutThread(std::move(task));
+            } else {
+              context->RunOnUIThread(std::move(task));
+            }
           } else {
-            shared_self->node_owner_->Context()->RunOnUIThread(std::move(task));
+            fml::TaskRunner::RunNowOrPostTask(base::UIThread::GetRunner(),
+                                              std::move(task));
           }
         });
   }
