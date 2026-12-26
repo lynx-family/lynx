@@ -43,6 +43,14 @@ void CollectLayerTreesFromRuleSet(const RuleSet* rule_set,
   }
 }
 
+bool AffectsHost(const StyleSheetScope::SheetHandle& sheet,
+                 bool host_uses_layers) {
+  if (!sheet || !sheet->fragment_) return false;
+  const uint8_t flags = sheet->fragment_->GetFeatureFlags();
+  return (flags & (RuleSet::kHasHostRules |
+                   (host_uses_layers ? RuleSet::kHasCascadeLayers : 0))) != 0;
+}
+
 const fml::RefPtr<tasm::CSSKeyframesToken>* FindKeyframes(
     const StyleSheetScope::SheetList& sheets, const base::String& name) {
   for (auto sheet = sheets.rbegin(); sheet != sheets.rend(); ++sheet) {
@@ -71,6 +79,8 @@ tasm::CSSFragment* StyleSheetScope::Fragment() const { return fragment_.get(); }
 StyleSheetScope::Invalidation StyleSheetScope::Adopt(SheetHandle sheet) {
   Invalidation invalidation;
   invalidation.changed = true;
+  invalidation.host_rules_changed =
+      IsShadowScope() && AffectsHost(sheet, false);
   std::unique_lock<std::shared_mutex> lock(mutex_);
   if (sheet && sheet->fragment_) {
     feature_flags_.fetch_or(sheet->fragment_->GetFeatureFlags(),
@@ -105,6 +115,38 @@ StyleSheetScope::Invalidation StyleSheetScope::Replace(SheetList sheets) {
   // discarded. Later sheets win for each keyframe name.
   invalidation.retained_previous_sheets = std::move(sheets_);
   sheets_ = std::move(sheets);
+
+  if (IsShadowScope()) {
+    // Ordinary child rules cannot change the host's style. A separate
+    // @layer statement can, however, reorder layered host declarations.
+    const auto& old_sheets = invalidation.retained_previous_sheets;
+    bool host_uses_layers = false;
+    for (const auto& sheet : old_sheets) {
+      if (AffectsHost(sheet, false) && sheet->fragment_->HasCascadeLayers()) {
+        host_uses_layers = true;
+        break;
+      }
+    }
+    auto old = old_sheets.begin();
+    auto next = sheets_.begin();
+    for (;;) {
+      while (old != old_sheets.end() && !AffectsHost(*old, host_uses_layers)) {
+        ++old;
+      }
+      while (next != sheets_.end() && !AffectsHost(*next, host_uses_layers)) {
+        ++next;
+      }
+      if (old == old_sheets.end() || next == sheets_.end()) {
+        invalidation.host_rules_changed =
+            old != old_sheets.end() || next != sheets_.end();
+        break;
+      }
+      if (*old++ != *next++) {
+        invalidation.host_rules_changed = true;
+        break;
+      }
+    }
+  }
 
   for (const auto& sheet : invalidation.retained_previous_sheets) {
     if (sheet && sheet->fragment_) {
