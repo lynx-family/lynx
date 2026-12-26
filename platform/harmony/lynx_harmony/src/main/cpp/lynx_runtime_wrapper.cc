@@ -20,6 +20,7 @@
 #include "core/resource/lynx_resource_loader_harmony.h"
 #include "core/runtime/js/bindings/modules/lynx_module_manager.h"
 #include "core/shell/common/platform_call_back.h"
+#include "core/shell/harmony/platform_call_back_harmony.h"
 #include "core/shell/runtime/common/module_delegate_impl.h"
 
 namespace lynx {
@@ -29,7 +30,8 @@ namespace {
 
 // Check napi_unwrap object, print error message if failed.
 // Do not throw if failed because we have not defined the exceptions for js api.
-bool CheckNapiUnwrapObject(napi_status status, void* obj, const char* message) {
+bool CheckNapiUnwrapObject(napi_status status, LynxRuntimeWrapper* obj,
+                           const char* message) {
   if (status != napi_ok) {
     LOGE("napi unwrap status error: " << base::NapiUtil::StatusToString(status)
                                       << ", " << message);
@@ -39,7 +41,7 @@ bool CheckNapiUnwrapObject(napi_status status, void* obj, const char* message) {
     LOGE("napi unwrap object is null: " << message);
     return false;
   }
-  return true;
+  return !obj->IsDestroyed();
 }
 
 }  // namespace
@@ -191,7 +193,10 @@ LynxRuntimeWrapper::LynxRuntimeWrapper(
           &global_props, debuggable);
 }
 
-LynxRuntimeWrapper::~LynxRuntimeWrapper() { DestroyRuntime(); }
+LynxRuntimeWrapper::~LynxRuntimeWrapper() {
+  DestroyRuntime();
+  napi_delete_reference(env_, runtime_wrapper_ref_);
+}
 
 napi_value LynxRuntimeWrapper::NativeDestroy(napi_env env,
                                              napi_callback_info info) {
@@ -199,26 +204,29 @@ napi_value LynxRuntimeWrapper::NativeDestroy(napi_env env,
   napi_get_cb_info(env, info, nullptr, nullptr, &js_this, nullptr);
   LynxRuntimeWrapper* wrapper = nullptr;
   auto status = napi_unwrap(env, js_this, reinterpret_cast<void**>(&wrapper));
-  if (CheckNapiUnwrapObject(status, wrapper, "NativeDestroy failed") &&
-      !wrapper->is_attached_) {
+  const bool can_destroy =
+      CheckNapiUnwrapObject(status, wrapper, "NativeDestroy failed") &&
+      !wrapper->is_attached_;
+  if (can_destroy) {
     wrapper->DestroyRuntime();
   }
-  return nullptr;
+  napi_value result;
+  napi_get_boolean(env, can_destroy, &result);
+  return result;
 }
 
 void LynxRuntimeWrapper::DestroyRuntime() {
-  if (is_destroyed_) {
-    return;
-  }
-  is_destroyed_ = true;
   for (auto& it : session_storage_callback_refs_) {
     napi_delete_reference(env_, it.second);
   }
-  if (is_attached_) {
+  session_storage_callback_refs_.clear();
+  if (is_attached_ || IsDestroyed()) {
     return;
   }
-  session_storage_callback_refs_.clear();
-  runtime_standalone_->DestroyRuntime();
+  // Invalidate the wrapper before dispatching asynchronous runtime teardown.
+  auto runtime = std::move(runtime_standalone_);
+  runtime_proxy_.reset();
+  runtime->DestroyRuntime();
 }
 
 void LynxRuntimeWrapper::SetAttached(bool is_attached) {
@@ -527,25 +535,9 @@ napi_value LynxRuntimeWrapper::NativeGetSessionStorageItem(
     return nullptr;
   }
 
-  napi_ref callback_ref = nullptr;
-  napi_create_reference(env, args[1], 1, &callback_ref);
-  auto callback = std::make_unique<shell::PlatformCallBack>(
-      [env, callback_ref](const lepus::Value& value) {
-        base::NapiHandleScope scope(env);
-        napi_value callback_fn = nullptr;
-        napi_get_reference_value(env, callback_ref, &callback_fn);
-        if (callback_fn == nullptr) {
-          napi_delete_reference(env, callback_ref);
-          return;
-        }
-        napi_value js_this = nullptr;
-        napi_get_undefined(env, &js_this);
-        napi_value arg = base::NapiConvertHelper::CreateNapiValue(env, value);
-        napi_call_function(env, js_this, callback_fn, 1, &arg, nullptr);
-        napi_delete_reference(env, callback_ref);
-      });
-  obj->RuntimeStandalone().GetSessionStorageItem(std::move(key),
-                                                 std::move(callback));
+  obj->RuntimeStandalone().GetSessionStorageItem(
+      std::move(key),
+      std::make_unique<shell::PlatformCallBackHarmony>(env, args[1]));
   return nullptr;
 }
 
