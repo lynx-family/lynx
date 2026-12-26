@@ -5,7 +5,7 @@
 #import "LynxMarkdownInlineViewHandle.h"
 
 #import <Lynx/LynxNativeLayoutNode.h>
-#import <Lynx/LynxRenderer+Internal.h>
+#import <Lynx/LynxRenderer+Layout.h>
 #import <Lynx/LynxRendererHost.h>
 #import <Lynx/LynxUI.h>
 #import <Lynx/LynxUIOwner.h>
