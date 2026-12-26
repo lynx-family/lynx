@@ -198,6 +198,11 @@ public class TypefaceCache {
    */
   public synchronized static Typeface getTypeface(
       LynxContext context, final String fontFamily, final int style) {
+    return getTypeface(context, fontFamily, style, null);
+  }
+
+  static synchronized Typeface getTypeface(
+      LynxContext context, final String fontFamily, final int style, TypefaceListener listener) {
     String[] family_array = fontFamily.split(",");
     for (String family : family_array) {
       family = FontFaceParser.trim(family);
@@ -206,7 +211,7 @@ public class TypefaceCache {
         if (typeface != null) {
           return typeface;
         }
-        typeface = FontFaceManager.getInstance().getTypeface(context, family, style, null);
+        typeface = FontFaceManager.getInstance().getTypeface(context, family, style, listener);
         if (typeface != null) {
           return typeface;
         }

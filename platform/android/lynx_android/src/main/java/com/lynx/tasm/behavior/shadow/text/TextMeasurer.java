@@ -719,8 +719,8 @@ public class TextMeasurer {
       layoutAttributes = attributes.copy();
       layoutAttributes.setTextOverflow(StyleConstants.TEXTOVERFLOW_CLIP);
     }
-    TextRenderer renderer =
-        buildRenderer(body, layoutAttributes, width, widthMode, height, heightMode);
+    TextRenderer renderer = buildRenderer(
+        body, layoutAttributes, width, widthMode, height, heightMode, typefaceListener);
     int truncationStart = -1;
     if (token != null && widthMode != MeasureMode.UNDEFINED && renderer.isTextContentOverflow()) {
       Layout layout = renderer.getTextLayout();
@@ -735,7 +735,7 @@ public class TextMeasurer {
           // The fitted source consists of the retained body prefix followed by the whole token.
           truncationStart = truncated.mKey.getSpan().length() - token.length();
         } else {
-          renderer = buildRenderer(body, attributes, width, widthMode, height, heightMode);
+          renderer = buildRenderer(body, attributes, width, widthMode, height, heightMode, null);
         }
       }
     }
@@ -799,7 +799,7 @@ public class TextMeasurer {
     TextRendererKey key = bodyRenderer.mKey;
     CharSequence token = text.getTruncationSpan();
     TextRenderer tokenRenderer = buildRenderer(token, key.getAttributes(), key.width,
-        MeasureMode.AT_MOST, key.height, MeasureMode.UNDEFINED);
+        MeasureMode.AT_MOST, key.height, MeasureMode.UNDEFINED, null);
     Layout tokenLayout = tokenRenderer.getTextLayout();
     float tokenWidth = tokenRenderer.calculateMaxWidth();
     if (tokenLayout.getLineCount() != 1 || tokenLayout.getLineEnd(0) != token.length()
@@ -819,8 +819,8 @@ public class TextMeasurer {
         --cut;
       }
       CharSequence displayed = text.buildTruncatedSpan(cut);
-      TextRenderer candidate = buildRenderer(
-          displayed, key.getAttributes(), key.width, key.widthMode, key.height, key.heightMode);
+      TextRenderer candidate = buildRenderer(displayed, key.getAttributes(), key.width,
+          key.widthMode, key.height, key.heightMode, null);
       Layout layout = candidate.getTextLayout();
       if (lastLine < candidate.getLineCount() && layout.getLineEnd(lastLine) == displayed.length()
           && layout.getLineMax(lastLine) <= key.width) {
@@ -868,10 +868,12 @@ public class TextMeasurer {
   }
 
   private TextRenderer buildRenderer(CharSequence text, TextAttributes attributes, float width,
-      MeasureMode widthMode, float height, MeasureMode heightMode) {
+      MeasureMode widthMode, float height, MeasureMode heightMode,
+      TypefaceListener typefaceListener) {
     return new TextRenderer(mContext,
         new TextRendererKey(
-            text, attributes, widthMode, heightMode, width, height, 0, false, true, true));
+            text, attributes, widthMode, heightMode, width, height, 0, false, true, true),
+        typefaceListener);
   }
 
   private boolean needSetLineHeightSpan(TextAttributes attributes) {
@@ -955,10 +957,9 @@ public class TextMeasurer {
     // Set font family
     if (!TextUtils.isEmpty(attributes.mFontFamily)) {
       int style = 0;
-      Typeface typeface = TypefaceCache.getTypeface(mContext, attributes.mFontFamily, style);
+      Typeface typeface =
+          TypefaceCache.getTypeface(mContext, attributes.mFontFamily, style, typefaceListener);
       if (typeface == null) {
-        FontFaceManager.getInstance().getTypeface(
-            mContext, attributes.mFontFamily, style, typefaceListener);
         // If typeface is null, avoid setting typeface, see TextHelper.newTextPaint
         typeface = DeviceUtils.getDefaultTypeface();
       }
@@ -1174,13 +1175,17 @@ public class TextMeasurer {
 
     @Override
     public void onTypefaceUpdate(Typeface typeface, int style) {
-      if (mCancelled) {
+      if (mCancelled || typeface == null) {
         return;
       }
       TextMeasurer textMeasurer = mReference.get();
       if (textMeasurer != null) {
-        // TODO: we need a new api from LynxEngine to mark Element do requestLayout!
-        //        uiowner.markLayoutNodeDirty(mSign);
+        LynxContext context = textMeasurer.mContext;
+        context.runOnTasmThread(() -> {
+          if (!mCancelled) {
+            context.markTextLayoutDirty(mSign);
+          }
+        });
       }
     }
   }
