@@ -57,7 +57,7 @@ public class TextRenderer {
   boolean mHasEllipsis;
   // for bindlayout
   private int mEllipsisCount = 0;
-  private Typeface mTypeface;
+  private final TypefaceCache.TypefaceListener mTypefaceListener;
 
   /**
    *  canvas translate offset for text layout.
@@ -75,7 +75,13 @@ public class TextRenderer {
   private float mCacheMaxWidth = -1.f;
 
   public TextRenderer(LynxContext context, TextRendererKey key) {
+    this(context, key, null);
+  }
+
+  TextRenderer(
+      LynxContext context, TextRendererKey key, TypefaceCache.TypefaceListener typefaceListener) {
     this.mKey = key;
+    this.mTypefaceListener = typefaceListener;
     measure(context);
     if (key.enableTailColorConvert && !key.mEnabledTextRefactor) {
       overrideTruncatedSpan(context);
@@ -733,8 +739,9 @@ public class TextRenderer {
   // Prepare styled text paint
   private TextPaint newTextPaint(LynxContext context) {
     // textPaint.setFlags may lose some properties,  maybe cause emoji overlap!
-    mTypeface = TextHelper.getTypeFaceFromCache(context, mKey.getAttributes(), null);
-    return TextHelper.newTextPaint(mKey.getAttributes(), mTypeface);
+    Typeface typeface =
+        TextHelper.getTypeFaceFromCache(context, mKey.getAttributes(), mTypefaceListener);
+    return TextHelper.newTextPaint(mKey.getAttributes(), typeface);
   }
 
   private void overrideTruncatedSpan(LynxContext context) {

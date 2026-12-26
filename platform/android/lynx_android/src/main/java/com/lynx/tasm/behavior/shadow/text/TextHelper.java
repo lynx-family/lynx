@@ -93,7 +93,8 @@ public class TextHelper {
       LynxContext context, TextAttributes attributes, TypefaceCache.TypefaceListener listener) {
     String fontFamily = attributes.mFontFamily;
     if (!TextUtils.isEmpty(fontFamily)) {
-      return TypefaceCache.getTypeface(context, fontFamily, attributes.getTypefaceStyle());
+      return TypefaceCache.getTypeface(
+          context, fontFamily, attributes.getTypefaceStyle(), listener);
     } else {
       return null;
     }
