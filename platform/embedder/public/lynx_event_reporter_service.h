@@ -10,9 +10,9 @@
 #include <unordered_map>
 #include <vector>
 
+#include "base/include/value/lynx_api_types.h"
 #include "capi/lynx_event_reporter_service_capi.h"
 #include "capi/lynx_service_center_capi.h"
-#include "lynx/base/include/value/lynx_api_types.h"
 #include "lynx_service_center.h"
 
 namespace lynx {
