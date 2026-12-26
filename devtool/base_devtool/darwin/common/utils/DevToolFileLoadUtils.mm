@@ -4,7 +4,31 @@
 #import "DevToolFileLoadUtils.h"
 #import "DevToolDownloader.h"
 
+static NSString *const kSwiftPackageResourceBundle = @"Lynx_LynxPackageSupport";
+
 @implementation DevToolFileLoadUtils
+
++ (nullable NSURL *)URLForResourceBundle:(NSString *)name
+                         containerBundle:(NSBundle *)containerBundle {
+  NSArray<NSBundle *> *bundles = @[ containerBundle, [NSBundle mainBundle] ];
+  for (NSBundle *bundle in bundles) {
+    NSURL *url = [bundle URLForResource:name withExtension:@"bundle"];
+    if (url) {
+      return url;
+    }
+  }
+  for (NSBundle *bundle in bundles) {
+    NSURL *packageUrl = [bundle URLForResource:kSwiftPackageResourceBundle withExtension:@"bundle"];
+    if (!packageUrl) {
+      continue;
+    }
+    NSURL *url = [[NSBundle bundleWithURL:packageUrl] URLForResource:name withExtension:@"bundle"];
+    if (url) {
+      return url;
+    }
+  }
+  return nil;
+}
 
 + (void)loadFileFromBundle:(NSString *)bundleUrl
                   filePath:(NSString *)path
@@ -24,8 +48,8 @@
 #if OS_OSX
   NSURL *debugBundleUrl = [[NSBundle mainBundle] URLForResource:bundleUrl withExtension:@"bundle"];
 #else
-  NSURL *debugBundleUrl = [[NSBundle bundleForClass:[self class]] URLForResource:bundleUrl
-                                                                   withExtension:@"bundle"];
+  NSURL *debugBundleUrl = [self URLForResourceBundle:bundleUrl
+                                     containerBundle:[NSBundle bundleForClass:[self class]]];
 #endif
   if (!debugBundleUrl) {
     completion(nil, [NSError errorWithDomain:@"com.basedevtool.utils"

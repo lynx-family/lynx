@@ -2,6 +2,7 @@
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
+#import <BaseDevtool/DevToolFileLoadUtils.h>
 #import <Lynx/JSModule.h>
 #import <Lynx/LynxComponentRegistry.h>
 #import <Lynx/LynxLog.h>
@@ -683,9 +684,10 @@ static void ConfigureRuntimeOptions(LynxViewBuilder* builder, LynxRecorderReplay
 }
 
 - (NSString*)replayTimeEnvJScript {
-  NSString* bundlePath = [[NSBundle mainBundle] pathForResource:@"LynxDebugResources"
-                                                         ofType:@"bundle"];
-  NSBundle* resourceBundle = [NSBundle bundleWithPath:bundlePath];
+  NSURL* bundleURL =
+      [DevToolFileLoadUtils URLForResourceBundle:@"LynxDebugResources"
+                                 containerBundle:[NSBundle bundleForClass:[self class]]];
+  NSBundle* resourceBundle = bundleURL ? [NSBundle bundleWithURL:bundleURL] : nil;
   NSString* jsonPath = [resourceBundle pathForResource:@"lynx_recorder" ofType:@"js"];
   NSData* data = [NSData dataWithContentsOfFile:jsonPath];
   NSString* script = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];

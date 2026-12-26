@@ -9,6 +9,7 @@
 #import "devtool/base_devtool/darwin/common/utils/DevToolToast.h"
 #else
 #import <BaseDevtool/DevToolDownloader.h>
+#import <BaseDevtool/DevToolFileLoadUtils.h>
 #import <BaseDevtool/DevToolToast.h>
 #endif
 #import <TargetConditionals.h>
@@ -281,8 +282,8 @@ NSString *const BRIDGE_JS =
                                                   withExtension:@"bundle"];
 #else
   NSURL *debugBundleUrl =
-      [[NSBundle bundleForClass:[self class]] URLForResource:@"LynxBaseDevToolResources"
-                                               withExtension:@"bundle"];
+      [DevToolFileLoadUtils URLForResourceBundle:@"LynxBaseDevToolResources"
+                                 containerBundle:[NSBundle bundleForClass:[self class]]];
 #endif
   if (debugBundleUrl) {
     NSBundle *bundle = [NSBundle bundleWithURL:debugBundleUrl];
@@ -627,8 +628,8 @@ NSString *const BRIDGE_JS =
                                                   withExtension:@"bundle"];
 #else
   NSURL *debugBundleUrl =
-      [[NSBundle bundleForClass:[self class]] URLForResource:@"LynxBaseDevToolResources"
-                                               withExtension:@"bundle"];
+      [DevToolFileLoadUtils URLForResourceBundle:@"LynxBaseDevToolResources"
+                                 containerBundle:[NSBundle bundleForClass:[self class]]];
 #endif
   if (!debugBundleUrl) {
     NSLog(@"Failed to load mappings.wasm: resource bundle not exists");

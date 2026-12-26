@@ -3,6 +3,10 @@
 // LICENSE file in the root directory of this source tree.
 
 #import "DevToolLogBoxNotification.h"
+
+#if !OS_OSX
+#import <BaseDevtool/DevToolFileLoadUtils.h>
+#endif
 #import "DevToolLogBoxHelper.h"
 #import "DevToolLogBoxManager.h"
 
@@ -211,8 +215,8 @@ static CGFloat imageMargin = 3.0;
                                                     withExtension:@"bundle"];
 #else
     NSURL *debugBundleUrl =
-        [[NSBundle bundleForClass:[self class]] URLForResource:@"LynxBaseDevToolResources"
-                                                 withExtension:@"bundle"];
+        [DevToolFileLoadUtils URLForResourceBundle:@"LynxBaseDevToolResources"
+                                   containerBundle:[NSBundle bundleForClass:[self class]]];
 #endif
     if (debugBundleUrl) {
       NSBundle *bundle = [NSBundle bundleWithURL:debugBundleUrl];
