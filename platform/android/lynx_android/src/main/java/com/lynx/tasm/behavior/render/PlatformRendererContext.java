@@ -42,6 +42,7 @@ import com.lynx.tasm.behavior.ui.PropBundle;
 import com.lynx.tasm.behavior.ui.UIBody;
 import com.lynx.tasm.behavior.ui.image.LynxImageManager;
 import com.lynx.tasm.behavior.ui.list.container.UIListContainer;
+import com.lynx.tasm.behavior.ui.transfer.UITransfer;
 import com.lynx.tasm.behavior.ui.view.UIComponent;
 import com.lynx.tasm.behavior.utils.LynxUIMethodsExecutor;
 import com.lynx.tasm.event.EventsListener;
@@ -146,17 +147,9 @@ public class PlatformRendererContext implements TextMeasurerProvider {
     return mNativePtr;
   }
 
-  @CalledByNative
   public float[] getRootViewLocationOnScreen() {
-    float[] res = new float[] {0, 0};
-    UIBody.UIBodyView view = mRootView != null ? mRootView.get() : null;
-    if (view != null) {
-      int[] location = new int[2];
-      view.getLocationOnScreen(location);
-      res[0] = location[0];
-      res[1] = location[1];
-    }
-    return res;
+    float[] location = getViewLocation(mRootView != null ? mRootView.get() : null, true);
+    return location != null ? location : new float[2];
   }
 
   void publishLayoutPosition(int sign, float x, float y) {
@@ -208,15 +201,33 @@ public class PlatformRendererContext implements TextMeasurerProvider {
 
   private native void nativeUpdateIsOnTree(long nativePtr, int sign, boolean isOnTree);
 
-  // Returns null while the root view is not attached to a window.
   @CalledByNative
-  float[] getRootViewLocationInWindow() {
-    UIBody.UIBodyView view = mRootView != null ? mRootView.get() : null;
-    if (view == null || view.getWindowToken() == null) {
+  float[] getRootLocation(int rootSign, boolean onScreen) {
+    LynxUIOwner owner = mContext != null ? mContext.getLynxUIOwner() : null;
+    if (owner != null && rootSign == owner.getRootSign()) {
+      return getViewLocation(mRootView != null ? mRootView.get() : null, onScreen);
+    }
+    IRendererHost rendererHost = mViewHolder.get(rootSign);
+    if (rendererHost == null) {
+      return null;
+    }
+    Renderer renderer = rendererHost.getRenderer();
+    LynxBaseUI root = renderer != null ? renderer.getUIHost() : null;
+    View host = root instanceof UITransfer ? ((UITransfer) root).getChildViewGroup()
+                                           : rendererHost.getView();
+    return getViewLocation(host, onScreen);
+  }
+
+  private static float[] getViewLocation(@Nullable View host, boolean onScreen) {
+    if (host == null || host.getWindowToken() == null) {
       return null;
     }
     int[] location = new int[2];
-    view.getLocationInWindow(location);
+    if (onScreen) {
+      host.getLocationOnScreen(location);
+    } else {
+      host.getLocationInWindow(location);
+    }
     return new float[] {location[0], location[1]};
   }
 

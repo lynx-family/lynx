@@ -136,6 +136,7 @@ void NativePaintingCtxPlatformRef::DestroyPaintingNode(int parent, int child,
     event_target_exposure_->RemoveExposureTargetsInEventRoot(child);
     event_target_helper_->RemoveActiveEventRoot(child);
     ClearEventTargetRootDirty(child);
+    RequestPositionChangeCheck();
   }
   if (auto it_child = renderers_.find(child); it_child != renderers_.end()) {
     it_child->second->RemoveFromParent();
@@ -514,21 +515,27 @@ void NativePaintingCtxPlatformRef::ScheduleEnsureEventTargetTree(
     return;
   }
 
+  auto update = [root_id](NativePaintingCtxPlatformRef &context) {
+    context.scheduled_event_target_tree_update_.store(false);
+    if (root_id == kRootId) {
+      context.EnsureEventTargetTrees();
+    } else {
+      context.EnsureEventTargetTree(root_id);
+    }
+  };
   auto weak_this = weak_from_this();
   if (weak_this.expired() || !event_target_task_runner_) {
-    scheduled_event_target_tree_update_.store(false);
-    EnsureEventTargetTree(root_id);
+    update(*this);
     return;
   }
 
   event_target_task_runner_->PostDelayedTask(
-      [weak_this, root_id]() {
+      [weak_this, update]() {
         auto self = weak_this.lock();
         if (!self || self->destroyed_.load(std::memory_order_acquire)) {
           return;
         }
-        self->scheduled_event_target_tree_update_.store(false);
-        self->EnsureEventTargetTree(root_id);
+        update(*self);
       },
       fml::TimeDelta::FromMilliseconds(kEventTargetTreeUpdateIntervalMs));
 }
@@ -628,8 +635,9 @@ NativePaintingCtxPlatformRef::GetTransformValueForEventTarget(
     return {};
   }
   auto target = event_target_helper_->GetEventTarget(sign);
-  auto root = event_target_helper_->GetEventRootTree(target->RootId());
-  if (root == nullptr) {
+  const auto origin =
+      event_target_helper_->GetRootOriginOnScreen(target->RootId());
+  if (!origin) {
     return {};
   }
 
@@ -662,15 +670,11 @@ NativePaintingCtxPlatformRef::GetTransformValueForEventTarget(
     quad[7] = box[3];
   }
 
-  // Use the helper's screen-coordinate semantics, reading the page root's
-  // platform position once for all corners.
-  float origin[2] = {0.f, 0.f};
-  event_target_helper_->GetRootViewLocationOnScreen(origin);
   for (size_t i = 0; i < result.size(); i += 2) {
     float *point = result.data() + i;
-    event_target_helper_->ConvertPointFromTargetToPageRootTarget(point, target,
-                                                                 point);
-    event_target_helper_->OffsetPoint(point, origin);
+    event_target_helper_->ConvertPointFromTargetToRootTarget(point, target,
+                                                             point);
+    event_target_helper_->OffsetPoint(point, origin->data());
   }
   return result;
 }
@@ -765,6 +769,7 @@ void NativePaintingCtxPlatformRef::SetPlatformEventRootActive(int32_t root_id,
   }
   event_target_helper_->RemoveActiveEventRoot(root_id);
   ClearEventTargetRootDirty(root_id);
+  RequestPositionChangeCheck();
 }
 
 void NativePaintingCtxPlatformRef::SetPlatformEventRootOffset(int32_t root_id,
@@ -775,6 +780,14 @@ void NativePaintingCtxPlatformRef::SetPlatformEventRootOffset(int32_t root_id,
   }
   if (event_target_helper_->SetEventRootOffsetToPageRoot(root_id, offset_x,
                                                          offset_y)) {
+    RequestPositionChangeCheck();
+  }
+}
+
+void NativePaintingCtxPlatformRef::SetPlatformEventRootSize(int32_t root_id,
+                                                            float width,
+                                                            float height) {
+  if (event_target_helper_->SetEventRootSize(root_id, width, height)) {
     RequestPositionChangeCheck();
   }
 }

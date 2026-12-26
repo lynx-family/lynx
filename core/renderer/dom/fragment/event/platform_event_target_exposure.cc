@@ -331,29 +331,6 @@ void PlatformEventTargetExposure::RefreshVisibleTargetRefs() {
   visible_target_before_ = std::move(refreshed_visible_targets);
 }
 
-bool PlatformEventTargetExposure::GetTreeRootOriginOnScreen(
-    const fml::RefPtr<PlatformEventTarget>& target,
-    const float root_view_origin_on_screen[2],
-    float tree_root_origin_on_screen[2]) const {
-  tree_root_origin_on_screen[0] = root_view_origin_on_screen[0];
-  tree_root_origin_on_screen[1] = root_view_origin_on_screen[1];
-  if (target == nullptr || platform_ref_ == nullptr) {
-    return false;
-  }
-
-  auto* helper = platform_ref_->GetEventTargetHelper();
-  if (helper == nullptr) {
-    return false;
-  }
-  float tree_root_offset[2] = {0.f, 0.f};
-  if (!helper->GetTreeRootOffsetToPageRootTarget(target, tree_root_offset)) {
-    return false;
-  }
-  tree_root_origin_on_screen[0] += tree_root_offset[0];
-  tree_root_origin_on_screen[1] += tree_root_offset[1];
-  return true;
-}
-
 void PlatformEventTargetExposure::ScheduleNextExposureCheck() {
   if (!exposure_check_enabled_ || exposure_check_task_pending_) {
     return;
@@ -410,8 +387,7 @@ void PlatformEventTargetExposure::DoExposureCheck() {
   }
 
   auto* helper = platform_ref_->GetEventTargetHelper();
-  float root_view_origin_on_screen[2] = {0, 0};
-  helper->GetRootViewLocationOnScreen(root_view_origin_on_screen);
+  PlatformEventTargetHelper::RootOrigins root_origins;
 
   std::set<ExposureTargetDetail> visible_target_now;
   std::set<ExposureTargetDetail> appear_target_set;
@@ -423,12 +399,13 @@ void PlatformEventTargetExposure::DoExposureCheck() {
   for (const auto& it : exposure_target_map_) {
     const auto& detail = it.second;
     const auto& target = detail.Target();
-    float tree_root_origin_on_screen[2] = {0, 0};
-    if (GetTreeRootOriginOnScreen(target, root_view_origin_on_screen,
-                                  tree_root_origin_on_screen) &&
-        target->IsVisibleForExposure(common_ancestor_rect_map_,
-                                     tree_root_origin_on_screen,
-                                     window_rect_)) {
+    auto [entry, inserted] = root_origins.try_emplace(target->RootId());
+    if (inserted) {
+      entry->second = helper->GetRootOriginOnScreen(target->RootId());
+    }
+    auto& origin = entry->second;
+    if (origin && target->IsVisibleForExposure(common_ancestor_rect_map_,
+                                               origin->data(), window_rect_)) {
       visible_target_now.insert(detail);
     }
   }
