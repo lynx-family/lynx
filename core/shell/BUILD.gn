@@ -145,6 +145,7 @@ if (is_android) {
     "ios/runtime_lifecycle_listener_delegate_darwin.mm",
     "ios/tasm_platform_invoker_darwin.h",
     "ios/tasm_platform_invoker_darwin.mm",
+    "ios/view_lifecycle_observer_darwin.h",
   ]
 }
 

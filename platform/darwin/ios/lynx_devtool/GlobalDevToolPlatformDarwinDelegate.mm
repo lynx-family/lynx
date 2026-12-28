@@ -3,6 +3,7 @@
 // LICENSE file in the root directory of this source tree.
 #import <LynxDevtool/GlobalDevToolPlatformDarwinDelegate.h>
 
+#import <Lynx/LynxEnv.h>
 #import <Lynx/LynxPageReloadHelper+Internal.h>
 #import <mach/mach.h>
 #import <sys/utsname.h>
@@ -21,6 +22,22 @@
 #include "devtool/lynx_devtool/agent/global_devtool_platform_facade.h"
 
 #pragma mark - GlobalDevToolPlatformDarwin
+typedef void (^HSRCompletion)(NSString* json, NSString* error);
+
+@protocol LynxDevToolHostScript <NSObject>
++ (void)loadScript:(NSString*)source
+           fromURL:(BOOL)fromURL
+            thread:(NSInteger)thread
+        completion:(HSRCompletion)completion;
++ (void)evaluate:(NSString*)expression
+          thread:(NSInteger)thread
+      completion:(HSRCompletion)completion;
+@end
+
+@interface LynxEnv (HostScriptRuntime)
++ (Class<LynxDevToolHostScript>)lynx_hostScriptRuntime;
+@end
+
 namespace lynx {
 namespace devtool {
 namespace {
@@ -71,6 +88,47 @@ struct LynxSettingCallbackState {
 
 class GlobalDevToolPlatformDarwin : public GlobalDevToolPlatformFacade {
  public:
+  void HandleHSRScript(HSRScriptRequest request, HSRScriptCallback callback) override {
+    if (!callback) return;
+    Class<LynxDevToolHostScript> runtime =
+        [LynxEnv respondsToSelector:@selector(lynx_hostScriptRuntime)]
+            ? [LynxEnv lynx_hostScriptRuntime]
+            : Nil;
+    if (!runtime) {
+      GlobalDevToolPlatformFacade::HandleHSRScript(std::move(request), std::move(callback));
+      return;
+    }
+    NSString* source = [[NSString alloc] initWithBytes:request.source.data()
+                                                length:request.source.size()
+                                              encoding:NSUTF8StringEncoding];
+    if (!source) {
+      std::move(callback)(Json::Value(), "HSR_INVALID_SOURCE");
+      return;
+    }
+    // LynxHostScriptThread follows the transport order (BTS, MTS, UI).
+    NSInteger thread = static_cast<NSInteger>(request.thread);
+    const bool evaluate = request.operation == HSRScriptRequest::Operation::kEvaluate;
+    auto reply = std::make_shared<HSRScriptCallback>(std::move(callback));
+    HSRCompletion finish = ^(NSString* json, NSString* error) {
+      Json::Value result(Json::objectValue);
+      if (!error && evaluate) {
+        result["valueType"] = json ? "json" : "undefined";
+        if (json && !Json::Reader().parse(json.UTF8String, result["value"], false)) {
+          error = @"Cannot decode Host Script result JSON";
+        }
+      }
+      std::move (*reply)(std::move(result), error ? error.UTF8String : "");
+    };
+    if (evaluate) {
+      [runtime evaluate:source thread:thread completion:finish];
+    } else {
+      [runtime loadScript:source
+                  fromURL:request.source_type == HSRScriptRequest::SourceType::kUrl
+                   thread:thread
+               completion:finish];
+    }
+  }
+
   void StartMemoryTracing() override { [GlobalDevToolPlatformDarwinDelegate startMemoryTracing]; }
 
   void StopMemoryTracing() override { [GlobalDevToolPlatformDarwinDelegate stopMemoryTracing]; }
