@@ -14,6 +14,7 @@ async function main() {
     mockPath,
     `const state = {
       ctorArgs: [],
+      forcedFrames: 0,
       frame: { width: 4, height: 4, data: Buffer.from(Array.from({ length: 64 }, (_, i) => i + 1)) },
     };
     class HeadlessLynxViewNative {
@@ -27,7 +28,7 @@ async function main() {
       _sendTouchEvent() {}
       _setErrorHandler() {}
       async _waitForFrame() {}
-      _forceFrame() {}
+      _forceFrame() { state.forcedFrames++; }
       _captureFrame() { return state.frame; }
       _destroy() {}
     }
@@ -73,8 +74,19 @@ async function main() {
     const renderer = new LynxTemplateRenderer({
       resourceFetcher,
       nativeModules,
+      width: 'auto',
+      height: 'auto',
+      maxWidth: 500,
+      maxHeight: 300,
     });
     assert.strictEqual(mock.__state.ctorArgs.length, 2);
+    assert.deepStrictEqual(mock.__state.ctorArgs[0].slice(1, 3), [390, 844]);
+    assert.deepStrictEqual(mock.__state.ctorArgs[1].slice(1, 3), ['auto', 'auto']);
+    assert.deepStrictEqual(mock.__state.ctorArgs[1].slice(11), [500, 300]);
+    await renderer.screenshot({ settleMs: 0 });
+    assert.strictEqual(mock.__state.forcedFrames, 0);
+    await view.screenshot({ settleMs: 0 });
+    assert.strictEqual(mock.__state.forcedFrames, 1);
     for (const args of mock.__state.ctorArgs) {
       assert.strictEqual(args[4], resourceFetcher);
       assert.strictEqual(args[8], nativeModules);
@@ -103,7 +115,24 @@ async function main() {
       }), /Module threads/);
     }
 
+    // A bounded initial surface can fit even when the reference screen cannot.
+    const tall = { width: 'auto', height: 6000, devicePixelRatio: 4 };
+    new HeadlessLynxView({ ...tall, maxWidth: 200 }).destroy();
+    assert.throws(() => new HeadlessLynxView({ ...tall, maxWidth: 380 }), /initial screen/);
+
     // 2. Invalid input is rejected before reaching native code.
+    const constructorCalls = mock.__state.ctorArgs.length;
+    assert.throws(() => new HeadlessLynxView({ width: '100%' }), /width/);
+    assert.throws(() => new HeadlessLynxView({ height: Infinity }), /height/);
+    assert.throws(() => new HeadlessLynxView({ devicePixelRatio: 'auto' }), /devicePixelRatio/);
+    assert.throws(() => new HeadlessLynxView({ width: 320, maxWidth: 200 }), /maxWidth/);
+    assert.throws(() => new LynxTemplateRenderer({ maxHeight: 480 }), /maxHeight/);
+    assert.throws(() => new HeadlessLynxView({ width: 'auto', height: 1e10 }), /initial screen/);
+    for (const limit of [0, -1, NaN, Infinity, '100%']) {
+      assert.throws(() => new HeadlessLynxView({ width: 'auto', maxWidth: limit }), /maxWidth/);
+      assert.throws(() => new HeadlessLynxView({ height: 'auto', maxHeight: limit }), /maxHeight/);
+    }
+    assert.strictEqual(mock.__state.ctorArgs.length, constructorCalls);
     await assert.rejects(
       () => view.loadTemplateFromUrl('https://example.com/empty'),
       /empty resource/
@@ -117,6 +146,15 @@ async function main() {
       Array.from(renderer.captureFrame({ crop }).data),
       [21, 22, 23, 24, 25, 26, 27, 28]
     );
+    // Plain screenshots must honor captureFrame overrides.
+    class CroppedView extends HeadlessLynxView {
+      captureFrame() { return super.captureFrame({ crop }); }
+    }
+    const cropped = new CroppedView({ width: 4, height: 4, devicePixelRatio: 1 });
+    const png = await cropped.screenshot({ settleMs: 0 });
+    assert.deepStrictEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [2, 1]);
+    cropped.destroy();
+
     mock.__state.frame = { width: 4, height: 4, data: Buffer.alloc(16) };
     assert.throws(() => view.captureFrame(), /invalid frame size/);
     assert.throws(() => view.captureFrame({ crop }), /invalid frame size/);

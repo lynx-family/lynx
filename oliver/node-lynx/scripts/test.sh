@@ -32,6 +32,7 @@ cd "${PACKAGE_ROOT}"
 pnpm run build
 cp "${NATIVE_ADDON}" "${PLATFORM_DIR}/"
 pnpm exec tsc --noEmit
+pnpm exec tsc --noEmit --strict --skipLibCheck --target es2020 --module commonjs test/screenshot_types.ts
 
 node test/publish_manifest_versions.js
 node test/headless_view_features.js
@@ -39,6 +40,7 @@ node test/headless_view_integration.js
 node test/standalone_trace.js
 if [[ -n "${TASM_MODULE:-}" ]]; then
   node test/headless_mts_modules.js
+  node test/headless_auto_size.js
 fi
 node test/cli_debug_router_no_initial_template.js
 node test/open_card_source_policy.js

@@ -1,5 +1,8 @@
 # CHANGELOG
 
+## 0.1.8
+1. [Feature] Support `'auto'` on either headless view dimension with optional `maxWidth` and `maxHeight` layout constraints. Use `screenshot({ withMetadata: true })` to get the PNG, pixel dimensions, logical layout size and pixel ratio together.
+
 ## 0.1.7
 1. [Feature] Opt into DevTools and Perfetto independently with `LynxEnv.init({ enableDevtool, enableTrace })`. Both default to false. Set `enableDevtool: true` for CDP and DebugRouter. Set `enableTrace: true` to use `LynxEnv.startTrace` and `LynxEnv.stopTrace`.
 2. [Feature] Record the initial render or preview with `--trace <path>`. Combine it with `--no-debug-router` to capture a trace without DevTools.

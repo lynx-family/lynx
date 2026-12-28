@@ -15,6 +15,7 @@
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <queue>
 #include <string>
 #include <thread>
@@ -55,6 +56,8 @@
 #include "core/base/threading/task_runner_manufactor.h"
 #include "core/build/gen/lynx_sub_error_code.h"
 #include "core/public/lynx_runtime_proxy.h"
+#include "core/renderer/starlight/style/default_layout_style.h"
+#include "core/renderer/ui_wrapper/layout/layout_context_data.h"
 #include "core/runtime/lepus/json_parser.h"
 #include "oliver/node-lynx/native/headless_event_simulation_proxy.h"
 #include "oliver/node-lynx/native/headless_native_module_bridge.h"
@@ -74,6 +77,9 @@ namespace {
 constexpr int kLocalErrorCode = -1;
 constexpr int kSilentLogLevel = LYNX_LOG_FATAL + 1;
 constexpr uint64_t kExplicitDestroyGracePeriodMs = 1000;
+constexpr double kDefaultScreenWidth = 390;
+constexpr double kDefaultScreenHeight = 844;
+constexpr int kMaxAutoSizePixels = 32 * 1024 * 1024;
 
 const char* LogLevelName(lynx_log_level_e level) {
   switch (level) {
@@ -204,6 +210,16 @@ std::string GetString(napi_env env, napi_value value) {
 
 bool GetDouble(napi_env env, napi_value value, double* out) {
   return napi_get_value_double(env, value, out) == napi_ok;
+}
+
+bool GetDimension(napi_env env, napi_value value, std::optional<double>* out) {
+  double number = 0;
+  if (GetDouble(env, value, &number)) {
+    *out = number;
+    return std::isfinite(number) && number > 0;
+  }
+  *out = std::nullopt;
+  return GetString(env, value) == "auto";
 }
 
 bool GetBool(napi_env env, napi_value value, bool default_value = false) {
@@ -1084,6 +1100,11 @@ struct PendingLoadWaiter {
   napi_deferred deferred = nullptr;
 };
 
+struct LayoutSize {
+  double width = 0;
+  double height = 0;
+};
+
 struct ViewState {
   napi_env env = nullptr;
   JsDispatcher* dispatcher = nullptr;
@@ -1093,6 +1114,10 @@ struct ViewState {
   bool has_frame = false;
   int expected_frame_width = 0;
   int expected_frame_height = 0;
+  LayoutSize target_layout;
+  LayoutSize frame_layout;
+  uint64_t requested_paint = 0;
+  uint64_t raster_paint = 0;
   int frame_width = 0;
   int frame_height = 0;
   std::vector<uint8_t> rgba_frame;
@@ -1190,6 +1215,7 @@ class NodeLynxRenderer final : public pub::LynxWindowlessRenderer {
         // load is still pending in the renderer queue.
         return true;
       }
+      if (state->raster_paint != state->requested_paint) return true;
       if (state->expected_frame_width > 0 && state->expected_frame_height > 0 &&
           (width != state->expected_frame_width ||
            frame_height != state->expected_frame_height)) {
@@ -1201,6 +1227,7 @@ class NodeLynxRenderer final : public pub::LynxWindowlessRenderer {
       if (software_presenter_) {
         software_presenter_(rgba.data(), width, frame_height);
       }
+      state->frame_layout = state->target_layout;
       state->frame_width = width;
       state->frame_height = frame_height;
       state->rgba_frame = std::move(rgba);
@@ -1724,10 +1751,11 @@ class HeadlessResourceFetcher final : public pub::LynxGenericResourceFetcher {
   std::string base_url_;
 };
 
-class HeadlessLynxViewNode {
+class HeadlessLynxViewNode final : public clay::FrameObserver {
  public:
-  HeadlessLynxViewNode(napi_env env, std::string resources_path, double width,
-                       double height, double device_pixel_ratio,
+  HeadlessLynxViewNode(napi_env env, std::string resources_path,
+                       std::optional<double> width,
+                       std::optional<double> height, double device_pixel_ratio,
                        napi_value resource_fetcher,
                        std::vector<std::string> resource_root_paths,
                        std::string group_name = "", bool windowed = false,
@@ -1738,9 +1766,11 @@ class HeadlessLynxViewNode {
         resource_root_paths_(std::move(resource_root_paths)),
         group_name_(std::move(group_name)),
         enable_js_runtime_(enable_js_runtime),
-        width_(width),
-        height_(height),
+        width_(width.value_or(kDefaultScreenWidth)),
+        height_(height.value_or(kDefaultScreenHeight)),
         device_pixel_ratio_(device_pixel_ratio),
+        auto_width_(!width),
+        auto_height_(!height),
         windowed_(windowed),
         window_options_(std::move(window_options)) {
     GetNodeDevToolState().Initialize(false);
@@ -1861,8 +1891,8 @@ class HeadlessLynxViewNode {
 
   static napi_value New(napi_env env, napi_callback_info info) {
     napi_value js_this = nullptr;
-    size_t argc = 11;
-    napi_value args[11] = {};
+    size_t argc = 13;
+    napi_value args[13] = {};
     napi_get_cb_info(env, info, &argc, args, &js_this, nullptr);
 
     if (argc < 5) {
@@ -1870,11 +1900,12 @@ class HeadlessLynxViewNode {
       return nullptr;
     }
 
-    double width = 0;
-    double height = 0;
+    std::optional<double> width;
+    std::optional<double> height;
     double dpr = 0;
-    if (!GetDouble(env, args[1], &width) || !GetDouble(env, args[2], &height) ||
-        !GetDouble(env, args[3], &dpr)) {
+    if (!GetDimension(env, args[1], &width) ||
+        !GetDimension(env, args[2], &height) ||
+        !GetDouble(env, args[3], &dpr) || !std::isfinite(dpr) || dpr <= 0) {
       ThrowError(env, "invalid viewport options");
       return nullptr;
     }
@@ -1884,6 +1915,8 @@ class HeadlessLynxViewNode {
         argc > 5 ? GetStringArray(env, args[5]) : std::vector<std::string>{},
         argc > 6 ? GetString(env, args[6]) : "", false, {},
         argc > 7 ? GetBool(env, args[7], true) : true);
+    if (argc > 11) GetDouble(env, args[11], &obj->max_width_);
+    if (argc > 12) GetDouble(env, args[12], &obj->max_height_);
     obj->RegisterNativeModules(args[8], args[9],
                                argc > 10 ? args[10] : args[9]);
     obj->BuildView();
@@ -2232,6 +2265,10 @@ class HeadlessLynxViewNode {
       return promise;
     }
 
+    if (const char* error = obj->SyncFrameSize(/*wait_for_paint=*/true)) {
+      napi_reject_deferred(env, deferred, CreateError(env, error));
+      return promise;
+    }
     bool has_frame = false;
     {
       std::lock_guard<std::mutex> lock(obj->state_->mutex);
@@ -2260,15 +2297,22 @@ class HeadlessLynxViewNode {
 
   static napi_value CaptureFrame(napi_env env, napi_callback_info info) {
     napi_value js_this = nullptr;
-    napi_get_cb_info(env, info, nullptr, nullptr, &js_this, nullptr);
+    size_t argc = 1;
+    napi_value metadata = nullptr;
+    napi_get_cb_info(env, info, &argc, &metadata, &js_this, nullptr);
     auto* obj = Unwrap(env, js_this);
     if (!obj || obj->destroyed_) {
       ThrowError(env, "view is destroyed");
       return nullptr;
     }
 
+    if (const char* error = obj->SyncFrameSize()) {
+      ThrowError(env, error);
+      return nullptr;
+    }
     int width = 0;
     int height = 0;
+    LayoutSize layout;
     std::vector<uint8_t> frame;
     {
       std::lock_guard<std::mutex> lock(obj->state_->mutex);
@@ -2278,6 +2322,7 @@ class HeadlessLynxViewNode {
       }
       width = obj->state_->frame_width;
       height = obj->state_->frame_height;
+      layout = obj->state_->frame_layout;
       frame = obj->state_->rgba_frame;
     }
 
@@ -2293,6 +2338,15 @@ class HeadlessLynxViewNode {
     napi_set_named_property(env, result, "width", width_value);
     napi_set_named_property(env, result, "height", height_value);
     napi_set_named_property(env, result, "data", data_value);
+    if (argc && GetBool(env, metadata)) {
+      napi_value size = nullptr;
+      napi_create_object(env, &size);
+      napi_create_double(env, layout.width, &width_value);
+      napi_create_double(env, layout.height, &height_value);
+      napi_set_named_property(env, size, "width", width_value);
+      napi_set_named_property(env, size, "height", height_value);
+      napi_set_named_property(env, result, "layoutSize", size);
+    }
     return result;
   }
 
@@ -2600,8 +2654,17 @@ class HeadlessLynxViewNode {
     builder.SetScreenSize(static_cast<float>(width_),
                           static_cast<float>(height_),
                           static_cast<float>(device_pixel_ratio_));
-    builder.SetFrame(0, 0, static_cast<float>(width_),
-                     static_cast<float>(height_));
+    // Cap the initial surface without changing the reference screen used
+    // for layout. Even a subpixel limit needs one physical pixel.
+    const auto initial_size = [this](double size, double limit) {
+      if (limit <= 0) return size;
+      return std::min(size, std::max(limit, 1.0 / device_pixel_ratio_));
+    };
+    const LayoutSize frame{initial_size(width_, max_width_),
+                           initial_size(height_, max_height_)};
+    state_->target_layout = frame;
+    builder.SetFrame(0, 0, static_cast<float>(frame.width),
+                     static_cast<float>(frame.height));
     builder.SetWindowlessRenderer(renderer_);
     builder.SetGenericResourceFetcher(fetcher_);
     if (!group_name_.empty()) {
@@ -2631,7 +2694,29 @@ class HeadlessLynxViewNode {
       TemplateRenderer()->SetTemplateRendererEventSimulationProxy(
           std::move(proxy));
     }
-    ConfigureTextureBackendForRenderer(renderer_type);
+    auto* page = GetPageView();
+    if (page) {
+      // The Skia headless path does not resolve lazy texture-backed images, so
+      // software windowless rendering must use raster image resources.
+      page->SetUseTextureBackend(renderer_type != kRendererTypeSoftware);
+    }
+    if (AutoSizeEnabled()) {
+      if (!page || !page->GetViewContext()) {
+        Destroy(DestroyReason::kFinalizer);
+        ThrowError(env_, "automatic sizing requires a page view");
+        return;
+      }
+      // Keep the reference screen independent of the layout constraints.
+      const auto mode = [](bool fit, double limit) {
+        if (!fit) return tasm::layout::Definite;
+        return limit > 0 ? tasm::layout::AtMost : tasm::layout::Indefinite;
+      };
+      TemplateRenderer()->UpdateViewport(
+          max_width_ > 0 ? max_width_ : width_, mode(auto_width_, max_width_),
+          max_height_ > 0 ? max_height_ : height_,
+          mode(auto_height_, max_height_), false);
+      page->GetViewContext()->SetFrameObserver(this);
+    }
     lynx_view_add_client(view, client_->Impl());
     const base::LynxEntityId view_id = TemplateRenderer()->GetViewId();
     if (NodeHostScript::IsInstalled()) {
@@ -2746,6 +2831,7 @@ class HeadlessLynxViewNode {
         node_->global_props_ = MakeTemplateData(global_props);
       }
       node_->InvalidateFrame();
+      node_->RequestAdaptivePaint();
       node_->TemplateRenderer()->ReloadTemplate(
           template_data ? template_data->Impl()->template_data : nullptr,
           nullptr,
@@ -2820,6 +2906,7 @@ class HeadlessLynxViewNode {
 
   void InvalidateFrame(int expected_width = 0, int expected_height = 0) {
     std::lock_guard<std::mutex> lock(state_->mutex);
+    state_->target_layout = {width_, height_};
     state_->expected_frame_width = expected_width;
     state_->expected_frame_height = expected_height;
     state_->has_frame = false;
@@ -2873,6 +2960,7 @@ class HeadlessLynxViewNode {
       TemplateRenderer()->UpdateGlobalProps(
           global_props_->Impl()->template_data->GetValue());
     }
+    RequestAdaptivePaint();
     TemplateRenderer()->LoadTemplate(
         request.url, std::move(bytes), nullptr,
         initial_template_data ? initial_template_data->Impl()->template_data
@@ -2901,6 +2989,7 @@ class HeadlessLynxViewNode {
       TemplateRenderer()->UpdateGlobalProps(
           global_props_->Impl()->template_data->GetValue());
     }
+    RequestAdaptivePaint();
   }
 
   struct LoadUrlFetchData {
@@ -3089,17 +3178,6 @@ class HeadlessLynxViewNode {
     }
   }
 
-  void ConfigureTextureBackendForRenderer(
-      lynx_windowless_renderer_type_e renderer_type) {
-    auto* page_view = GetPageView();
-    if (!page_view) {
-      return;
-    }
-    // The Skia headless path does not resolve lazy texture-backed images, so
-    // software windowless rendering must use raster image resources.
-    page_view->SetUseTextureBackend(renderer_type != kRendererTypeSoftware);
-  }
-
   clay::PageView* GetPageView() {
     auto* view = NativeView();
     if (!view || !view->lynx_ui_renderer) {
@@ -3107,11 +3185,113 @@ class HeadlessLynxViewNode {
     }
     auto* ui_delegate = view->lynx_ui_renderer->GetUIDelegate();
     auto* clay_delegate = static_cast<tasm::UIDelegateClay*>(ui_delegate);
-    if (!clay_delegate || !clay_delegate->GetViewContext() ||
-        !clay_delegate->GetViewContext()->GetPageView()) {
+    auto* context = clay_delegate ? clay_delegate->GetViewContext() : nullptr;
+    return context ? context->GetPageView() : nullptr;
+  }
+
+  bool AutoSizeEnabled() const { return auto_width_ || auto_height_; }
+
+  void RequestAdaptivePaint() {
+    if (!AutoSizeEnabled()) return;
+    if (auto* page = GetPageView()) {
+      {
+        std::lock_guard<std::mutex> lock(state_->mutex);
+        ++state_->requested_paint;
+        state_->has_frame = false;
+      }
+      // Changes can affect the pixels without changing the layout.
+      page->RequestPaintBase();
+      page->RequestPaint();
+    }
+  }
+
+  void OnBeginFrame() override {
+    if (const char* error = SyncFrameSize(/*wait_for_paint=*/true)) {
+      client_->OnReceivedError(kLocalErrorCode, error);
+      return;
+    }
+    auto* page = GetPageView();
+    if (!page || !page->HasMeaningfulLayout()) return;
+    uint64_t paint;
+    {
+      std::lock_guard<std::mutex> lock(state_->mutex);
+      paint = state_->requested_paint;
+    }
+    // Place a marker ahead of this frame on the raster queue so an older
+    // present cannot satisfy an update with the same dimensions.
+    if (paint != queued_paint_) {
+      queued_paint_ = paint;
+      page->GetTaskRunners().GetRasterTaskRunner()->PostTask(
+          [state = state_, paint]() {
+            std::lock_guard<std::mutex> lock(state->mutex);
+            state->raster_paint = paint;
+          });
+    }
+  }
+
+  const char* SyncFrameSize(bool wait_for_paint = false) {
+    auto* page = AutoSizeEnabled() ? GetPageView() : nullptr;
+    if (!page || !page->HasMeaningfulLayout()) {
       return nullptr;
     }
-    return clay_delegate->GetViewContext()->GetPageView();
+    constexpr auto kUnboundedSize =
+        starlight::DefaultLayoutStyle::kDefaultMaxSize;
+    if (auto_width_ && page->Width() >= kUnboundedSize) {
+      return "layout has no intrinsic width; set a numeric width";
+    }
+    if (auto_height_ && page->Height() >= kUnboundedSize) {
+      return "layout has no intrinsic height; set a numeric height";
+    }
+    const auto& metrics = page->GetViewportMetrics();
+    const auto pixels = [&metrics](double logical) {
+      const double value = std::round(logical * metrics.device_pixel_ratio);
+      return std::isfinite(value) ? std::max(1.0, value) : 0.0;
+    };
+    const auto bounded = [](double measured, double limit) {
+      return limit > 0 ? std::min(measured, limit) : measured;
+    };
+    const LayoutSize layout{
+        auto_width_ ? bounded(page->Width(), max_width_) : width_,
+        auto_height_ ? bounded(page->Height(), max_height_) : height_};
+    const double width =
+        auto_width_ ? pixels(layout.width) : metrics.physical_width;
+    const double height =
+        auto_height_ ? pixels(layout.height) : metrics.physical_height;
+    if (width <= 0 || height <= 0 || width * height > kMaxAutoSizePixels) {
+      return "auto-sized frames must fit within 33,554,432 physical pixels";
+    }
+    const bool resize =
+        metrics.physical_width != width || metrics.physical_height != height;
+    // A style change can leave both axes pinned at their limits. Wait for
+    // its paint even when the previous frame already has the target size.
+    const bool pending = wait_for_paint && page->HasPendingFrameChanges();
+    {
+      std::lock_guard<std::mutex> lock(state_->mutex);
+      state_->target_layout = layout;
+      state_->expected_frame_width = static_cast<int>(width);
+      state_->expected_frame_height = static_cast<int>(height);
+      if (resize || (pending && state_->has_frame)) {
+        ++state_->requested_paint;
+        state_->has_frame = false;
+      }
+      if (resize) {
+        std::vector<uint8_t>().swap(state_->rgba_frame);
+      }
+    }
+    if (!resize) {
+      if (auto_width_ && page->Width() <= 0) {
+        page->SetWidth(1 / metrics.device_pixel_ratio);
+      }
+      if (auto_height_ && page->Height() <= 0) {
+        page->SetHeight(1 / metrics.device_pixel_ratio);
+      }
+      return nullptr;
+    }
+    auto resized = metrics;
+    resized.physical_width = width;
+    resized.physical_height = height;
+    page->SetViewportMetrics(resized);
+    return nullptr;
   }
 
   void ForceRenderFrame() {
@@ -3177,6 +3357,12 @@ class HeadlessLynxViewNode {
     if (NativeView() && template_client_) {
       TemplateRenderer()->RemoveClient(template_client_.get());
     }
+    if (AutoSizeEnabled()) {
+      auto* page = GetPageView();
+      if (page && page->GetViewContext()) {
+        page->GetViewContext()->SetFrameObserver(nullptr);
+      }
+    }
     module_view_.reset();
     view_.reset();
     client_.reset();
@@ -3218,6 +3404,11 @@ class HeadlessLynxViewNode {
   double width_ = 0;
   double height_ = 0;
   double device_pixel_ratio_ = 1;
+  bool auto_width_ = false;
+  bool auto_height_ = false;
+  double max_width_ = 0;
+  double max_height_ = 0;
+  uint64_t queued_paint_ = 0;
   bool windowed_ = false;
   WindowedLynxViewOptions window_options_;
   bool destroyed_ = false;

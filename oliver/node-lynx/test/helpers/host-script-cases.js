@@ -1099,6 +1099,12 @@ async function testProgrammaticRuntime({
       const fractionalDprScreenshot = await view2.screenshot({ settleMs: 0 });
       assert.strictEqual(fractionalDprScreenshot.readUInt32BE(16), 120);
       assert.strictEqual(fractionalDprScreenshot.readUInt32BE(20), 640);
+      const frame = await view2.screenshot({ settleMs: 0, withMetadata: true });
+      assert.strictEqual(frame.width, 120);
+      assert.strictEqual(frame.height, 640);
+      assert.strictEqual(frame.devicePixelRatio, 1.2);
+      assert.ok(Math.abs(frame.layoutSize.width * 1.2 - 120) < 0.001);
+      assert.ok(Math.abs(frame.layoutSize.height * 1.2 - 640) < 0.001);
 
       // A non-EXACTLY width must leave the software surface width intact.
       assert.strictEqual(

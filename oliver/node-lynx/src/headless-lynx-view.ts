@@ -34,8 +34,14 @@ export const LynxResourceType = {
 export interface HeadlessLynxViewOptions {
   /** Enable the background JavaScript runtime. Defaults to true. */
   enableJSRuntime?: boolean;
-  width?: number;
-  height?: number;
+  /** A fixed logical width, or 'auto' to measure the page. */
+  width?: number | 'auto';
+  /** A fixed logical height, or 'auto' to measure the page. */
+  height?: number | 'auto';
+  /** Logical width constraint. Requires width: 'auto'. */
+  maxWidth?: number;
+  /** Logical height constraint. Requires height: 'auto'. */
+  maxHeight?: number;
   devicePixelRatio?: number;
   timeoutMs?: number;
   renderer?: HeadlessRenderer;
@@ -76,8 +82,22 @@ export interface UpdateDataOptions {
   readOnly?: boolean;
 }
 
-export interface ScreenshotOptions {
+export interface ScreenshotOptions<Metadata extends boolean = false> {
   settleMs?: number;
+  withMetadata?: Metadata;
+}
+
+export interface ScreenshotWithMetadataOptions extends ScreenshotOptions<true> {
+  withMetadata: true;
+}
+
+export interface ScreenshotResult {
+  /** PNG bytes and physical pixel dimensions from the same frame. */
+  data: Buffer;
+  width: number;
+  height: number;
+  layoutSize: { width: number; height: number };
+  devicePixelRatio: number;
 }
 
 export type NativeFrame = {
@@ -115,7 +135,9 @@ type NativeHeadlessLynxView = NativeTemplateLoader & {
   _setErrorHandler(handler?: NativeErrorHandler): void;
   _waitForFrame(): Promise<void>;
   _forceFrame(): void;
-  _captureFrame(): NativeFrame;
+  _captureFrame(
+    metadata?: boolean
+  ): NativeFrame & { layoutSize?: ScreenshotResult['layoutSize'] };
   _getViewId(): string;
   _destroy(): void;
 };
@@ -132,8 +154,8 @@ export type NativeErrorHandler = (
 export type NativeBinding = {
   HeadlessLynxViewNative: new (
     resourcesPath: string,
-    width: number,
-    height: number,
+    width: number | 'auto',
+    height: number | 'auto',
     devicePixelRatio: number,
     resourceFetcher: ResourceFetcher,
     resourceRootPaths: string[],
@@ -141,7 +163,9 @@ export type NativeBinding = {
     enableJSRuntime?: boolean,
     nativeModules?: NativeModulesMap,
     nativeModuleMethods?: string[][],
-    mtsModuleMethods?: string[][]
+    mtsModuleMethods?: string[][],
+    maxWidth?: number,
+    maxHeight?: number
   ) => NativeHeadlessLynxView;
   initGlobalEnv(
     enableDevtool: boolean,
@@ -665,6 +689,8 @@ function selectModuleMethods(options: HeadlessLynxViewOptions) {
 export class HeadlessLynxView {
   private readonly native: NativeHeadlessLynxView;
   private readonly timeoutMs: number;
+  private readonly adaptive: boolean;
+  private readonly devicePixelRatio: number;
   private readonly resourceFetcher: ResourceFetcher;
   private destroyed = false;
 
@@ -676,8 +702,45 @@ export class HeadlessLynxView {
     const width = options.width ?? DEFAULT_WIDTH;
     const height = options.height ?? DEFAULT_HEIGHT;
     const devicePixelRatio = options.devicePixelRatio ?? DEFAULT_DPR;
-    if (width <= 0 || height <= 0 || devicePixelRatio <= 0) {
-      throw new Error('width, height, and devicePixelRatio must be positive');
+    for (const [name, value, limitName, limit] of [
+      ['width', width, 'maxWidth', options.maxWidth],
+      ['height', height, 'maxHeight', options.maxHeight],
+    ] as const) {
+      if (value !== 'auto' && (!Number.isFinite(value) || value <= 0)) {
+        throw new TypeError(`${name} must be a positive number or 'auto'`);
+      }
+      if (limit !== undefined) {
+        if (value !== 'auto') {
+          throw new TypeError(`${limitName} requires ${name}: 'auto'`);
+        }
+        if (!Number.isFinite(limit) || limit <= 0) {
+          throw new TypeError(`${limitName} must be a positive number`);
+        }
+      }
+    }
+    if (!Number.isFinite(devicePixelRatio) || devicePixelRatio <= 0) {
+      throw new TypeError('devicePixelRatio must be a positive number');
+    }
+    this.adaptive = width === 'auto' || height === 'auto';
+    this.devicePixelRatio = devicePixelRatio;
+    if (this.adaptive) {
+      // Budget the initial drawing surface, keeping the reference screen intact.
+      const initialPixels = (size: number, limit?: number) => {
+        const pixels = size * devicePixelRatio;
+        if (limit === undefined) return pixels;
+        return Math.min(pixels, Math.max(1, limit * devicePixelRatio));
+      };
+      const w = initialPixels(
+        width === 'auto' ? DEFAULT_WIDTH : width,
+        options.maxWidth
+      );
+      const h = initialPixels(
+        height === 'auto' ? DEFAULT_HEIGHT : height,
+        options.maxHeight
+      );
+      if (w < 1 || h < 1 || w * h > 32 * 1024 * 1024) {
+        throw new RangeError('invalid or oversized initial screen');
+      }
     }
 
     const { bts, mts } = selectModuleMethods(options);
@@ -695,7 +758,9 @@ export class HeadlessLynxView {
       options.enableJSRuntime ?? true,
       options.nativeModules,
       bts,
-      mts
+      mts,
+      options.maxWidth ?? 0,
+      options.maxHeight ?? 0
     );
     if (options.onErrorOccurred) {
       this.native._setErrorHandler(options.onErrorOccurred);
@@ -781,16 +846,21 @@ export class HeadlessLynxView {
     this.native._sendTouchEvent(eventName, tag);
   }
 
-  /** Capture the latest rendered RGBA8888 frame; optional `crop` uses physical pixels. */
-  captureFrame(options?: CaptureFrameOptions): NativeFrame {
+  private readFrame(metadata: boolean) {
     this.assertAlive();
-    const frame = this.native._captureFrame();
+    const frame = this.native._captureFrame(metadata);
     const expectedLength = frame.width * frame.height * 4;
     if (frame.data.length !== expectedLength) {
       throw new Error(
         `invalid frame size: expected ${expectedLength}, got ${frame.data.length}`
       );
     }
+    return frame;
+  }
+
+  /** Capture the latest rendered RGBA8888 frame; optional `crop` uses physical pixels. */
+  captureFrame(options?: CaptureFrameOptions): NativeFrame {
+    const frame = this.readFrame(false);
     const crop = options?.crop;
     if (!crop) return frame;
     const raw = [crop.x, crop.y, crop.width, crop.height];
@@ -830,13 +900,36 @@ export class HeadlessLynxView {
     await delay(settleMs);
   }
 
-  async screenshot(options: ScreenshotOptions = {}): Promise<Buffer> {
+  screenshot(options: ScreenshotWithMetadataOptions): Promise<ScreenshotResult>;
+  screenshot(options?: ScreenshotOptions): Promise<Buffer>;
+  screenshot(
+    options: ScreenshotOptions<boolean>
+  ): Promise<Buffer | ScreenshotResult>;
+  async screenshot(
+    options: ScreenshotOptions<boolean> = {}
+  ): Promise<Buffer | ScreenshotResult> {
     this.assertAlive();
     const settleMs = resolveScreenshotSettleMs(options.settleMs);
     await this.waitForFrame();
-    await this.flushFrame(settleMs);
-    const frame = this.captureFrame();
-    return encodeRgbaPng(frame.width, frame.height, frame.data);
+    if (this.adaptive) {
+      await delay(settleMs);
+      await this.waitForFrame();
+    } else {
+      await this.flushFrame(settleMs);
+    }
+    if (options.withMetadata !== true) {
+      const { width, height, data } = this.captureFrame();
+      return encodeRgbaPng(width, height, data);
+    }
+    const { width, height, data, layoutSize } = this.readFrame(true);
+    if (!layoutSize) throw new Error('missing frame layout size');
+    return {
+      data: encodeRgbaPng(width, height, data),
+      width,
+      height,
+      layoutSize,
+      devicePixelRatio: this.devicePixelRatio,
+    };
   }
 
   get viewId(): string {
