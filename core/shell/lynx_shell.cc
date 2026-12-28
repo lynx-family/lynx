@@ -43,6 +43,7 @@
 #include "core/shell/runtime/bts/bts_runtime_standalone_helper.h"
 #include "core/shell/tasm_operation_queue_async.h"
 #include "core/value_wrapper/value_impl_lepus.h"
+#include "lynx_clay/native_painting_context_clay.h"
 
 namespace lynx {
 namespace shell {
@@ -292,6 +293,13 @@ void LynxShell::BuildLynxEngine(
     std::unique_ptr<TasmPlatformInvoker> tasm_platform_invoker,
     std::unique_ptr<lynx::tasm::LayoutCtxPlatformImpl> platform_layout_context,
     std::unique_ptr<lynx::tasm::PaintingCtxPlatformImpl> painting_context) {
+  // Clay provides the page binding; Lynx owns the FLR adapter.
+  if (painting_context) {
+    if (auto page = painting_context->CreateRecordedPageContext()) {
+      painting_context = tasm::CreateNativePaintingContextClay(
+          std::move(painting_context), nullptr, nullptr, std::move(page));
+    }
+  }
   if (platform_layout_context) {
     platform_layout_context->SetLynxShell(this);
   }

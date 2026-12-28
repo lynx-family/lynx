@@ -35,6 +35,7 @@ namespace tasm {
 
 class LynxTemplateBundle;
 class NativePaintingContext;
+class RecordedPageContext;
 
 #if ENABLE_CLAY_INSPECTOR
 enum class CompositingQuery { kFrame, kScene, kPicture, kEndInspection };
@@ -325,6 +326,11 @@ class PaintingCtxPlatformImpl {
   virtual void DestroyTextBundle(int id) {}
 
   virtual NativePaintingContext* CastToNativeCtx() { return nullptr; }
+
+  // Renderers that need a recording adapter provide a binding for this page.
+  virtual std::shared_ptr<RecordedPageContext> CreateRecordedPageContext() {
+    return nullptr;
+  }
 
   std::optional<LayoutResult> MeasureDetached(Element* element, float width,
                                               int width_mode, float height,

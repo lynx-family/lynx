@@ -13,10 +13,6 @@
 #include "base/include/fml/memory/weak_ptr.h"
 #include "base/include/fml/task_runner.h"
 
-namespace clay {
-class PageView;
-}
-
 namespace lynx::tasm {
 
 class DisplayListRecorder;
@@ -49,10 +45,6 @@ class RecordedPageContext {
  private:
   std::atomic_bool attached_{true};
 };
-
-// Only the root renderer installs the layer provider on the UI thread.
-std::shared_ptr<RecordedPageContext> CreateRecordedPageClay(
-    clay::PageView& page);
 
 }  // namespace lynx::tasm
 

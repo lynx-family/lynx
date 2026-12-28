@@ -78,7 +78,8 @@ void UIDelegateClay::PreloadFont(const std::string& font_family,
 
 std::unique_ptr<PaintingCtxPlatformImpl>
 UIDelegateClay::CreatePaintingContext() {
-  auto painting_context = std::make_unique<PaintingContextClay>(view_context_);
+  auto painting_context = std::make_unique<PaintingContextClay>(
+      view_context_, fragment_layer_render_enabled_);
 #if ENABLE_CLAY_INSPECTOR
   auto ref = std::static_pointer_cast<PaintingContextClayRef>(
       painting_context->GetPlatformRef());

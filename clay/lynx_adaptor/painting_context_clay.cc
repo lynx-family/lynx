@@ -137,8 +137,10 @@ void PaintingContextClayRef::SetGestureDetectorState(int64_t id,
   view_context_->SetGestureDetectorState(id, gesture_id, state);
 }
 
-PaintingContextClay::PaintingContextClay(clay::ViewContext* view_context)
-    : view_context_(view_context) {
+PaintingContextClay::PaintingContextClay(clay::ViewContext* view_context,
+                                         bool fragment_layer_render_enabled)
+    : view_context_(view_context),
+      fragment_layer_render_enabled_(fragment_layer_render_enabled) {
   FML_DCHECK(view_context);
   platform_ref_ = std::make_shared<PaintingContextClayRef>(view_context);
   view_context_->SetUIComponentDelegate(this);

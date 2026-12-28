@@ -192,7 +192,11 @@ struct PageStub final : RecordedPageContext {
   std::vector<int> DetachChildren(int) override { return {}; }
   void SetRootRenderer(fml::WeakPtr<RecordedLayerClay>) override {}
   std::unique_ptr<DisplayListRecorder> CreateRecorder() const override {
-    return nullptr;
+    struct Recorder final : DisplayListRecorder {
+      void Record(const DisplayListItem&) override {}
+      void Finish(bool) override {}
+    };
+    return std::make_unique<Recorder>();
   }
   void RequestPaint() override {}
 };
@@ -225,6 +229,12 @@ class NativePaintingContextClayTest : public ::testing::Test {
   std::unique_ptr<PaintingCtxPlatformImpl> context;
   NativePaintingContext* native = nullptr;
 };
+
+TEST_F(NativePaintingContextClayTest, UsesInjectedTextLayout) {
+  const auto size = context->MeasureText(nullptr, 50, 0, 50, 0);
+  EXPECT_FLOAT_EQ(size.width_, 12);
+  EXPECT_FLOAT_EQ(size.height_, 34);
+}
 
 TEST_F(NativePaintingContextClayTest,
        PreservesIncrementalUpdatesAndBatchOrder) {

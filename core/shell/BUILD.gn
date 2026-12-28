@@ -153,8 +153,9 @@ lynx_core_source_set("shell") {
   if (enable_frame_tick_fence) {
     defines = [ "ENABLE_FRAME_TICK_FENCE" ]
   }
+  deps = [ "../../lynx_clay:native_painting" ]
   if (is_android) {
-    deps = [ "host_script/runtime:host_script_init" ]
+    deps += [ "host_script/runtime:host_script_init" ]
   }
   public_deps = [
     "../../third_party/rapidjson",

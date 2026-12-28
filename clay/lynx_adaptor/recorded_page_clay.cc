@@ -8,6 +8,7 @@
 #include <cmath>
 #include <utility>
 
+#include "clay/lynx_adaptor/painting_context_clay.h"
 #include "clay/lynx_adaptor/recorded_display_list_builder.h"
 #include "clay/ui/component/list/list_container/list_container_view.h"
 #include "clay/ui/component/page_view.h"
@@ -195,9 +196,12 @@ class RecordedPage final : public RecordedPageContext,
 
 }  // namespace
 
-std::shared_ptr<RecordedPageContext> CreateRecordedPageClay(
-    clay::PageView& page) {
-  return std::make_shared<RecordedPage>(page);
+std::shared_ptr<RecordedPageContext>
+PaintingContextClay::CreateRecordedPageContext() {
+  if (!fragment_layer_render_enabled_) {
+    return nullptr;
+  }
+  return std::make_shared<RecordedPage>(*view_context_->GetPageView());
 }
 
 }  // namespace lynx::tasm
