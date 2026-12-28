@@ -109,6 +109,7 @@ class LynxTemplateRenderer : public devtool::LynxDevToolProxy {
   void OnLynxEvent(const lepus::Value& event_detail);
   void OnRuntimeReady();
   void OnDataUpdated();
+  void OnUpdateDataWithoutChange();
   void OnPageChanged(bool is_first_screen);
   void OnFirstLoadPerfReady(
       const std::unordered_map<int32_t, double>& perf,

@@ -110,7 +110,9 @@ void NativeFacadeHarmony::TriggerLepusMethodAsync(
   renderer_->TriggerLepusMethodAsync(js_method_name, args);
 }
 
-void NativeFacadeHarmony::OnUpdateDataWithoutChange() {}
+void NativeFacadeHarmony::OnUpdateDataWithoutChange() {
+  renderer_->OnUpdateDataWithoutChange();
+}
 
 void NativeFacadeHarmony::InvokeUIMethod(const tasm::LynxGetUIResult& ui_result,
                                          const std::string& method,

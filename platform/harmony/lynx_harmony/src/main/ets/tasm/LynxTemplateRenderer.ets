@@ -177,6 +177,11 @@ export class LynxTemplateRenderer extends lynx.LynxTemplateRenderer {
     LynxHostScriptViewHooks.notifyLifecycle(this.logContext.viewId, 'dataUpdated');
   }
 
+  onUpdateDataWithoutChange() {
+    this.clients.forEach(client => client.onUpdateDataWithoutChange());
+    LynxHostScriptViewHooks.notifyLifecycle(this.logContext.viewId, 'dataUpdated');
+  }
+
   onPageChanged(isFirstScreen: boolean) {
     if (isFirstScreen) {
       this.embeddedView?.onFirstScreen();

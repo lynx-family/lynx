@@ -174,6 +174,7 @@ export default struct LynxRecorderView {
   // Host modules supplement replay data without changing the recorded template.
   public modules?: Map<string, ModuleClassWrapper>;
   public onCreate?: (context: LynxContext) => void;
+  public onReplayComplete?: () => void;
   private data: string = '';
   private pageUrl: string = LynxRecorderEnv.RECORDER_URL_PREFIX;
   private buffer: ArrayBuffer | undefined;
@@ -201,6 +202,12 @@ export default struct LynxRecorderView {
   @State private replayGeneration: number = 0;
   private fixture?: LynxRecorderFixture;
   private replayTimers: number[] = [];
+  private replayActionsFinished: boolean = false;
+  private replayCompleteNotified: boolean = false;
+  // Whether the latest replay load action has reached context.loadTemplate().
+  private replayLoadIssued: boolean = false;
+  // Whether a recorded global event was sent before the replay template was loaded and therefore lost.
+  private replayEventDropped: boolean = false;
 
   private isReplaySharedData(value: Object | string | number | boolean | null | undefined): boolean {
     return value !== null && value !== undefined && typeof value === 'object' && !Array.isArray(value);
@@ -351,6 +358,16 @@ export default struct LynxRecorderView {
       context.loadTemplate(this.pageUrl, undefined, this.buffer, metaData);
     }
     context.setExtraTiming(this.extraTiming);
+    this.replayLoadIssued = true;
+    this.notifyReplayCompleteIfReady();
+  }
+
+  private notifyReplayCompleteIfReady(): void {
+    if (this.replayActionsFinished && this.replayLoadIssued && this.localLynxContext &&
+      !this.replayEventDropped && !this.replayCompleteNotified) {
+      this.replayCompleteNotified = true;
+      this.onReplayComplete?.();
+    }
   }
 
   private onLynxViewAreaChange(newValue: Area): void {
@@ -489,6 +506,11 @@ export default struct LynxRecorderView {
     }
     // Fixture delays are relative already; only JSON uses absolute timestamps.
     let startTime: number | undefined = this.fixture ? 0 : undefined;
+    let maxDelayTime = 0;
+    this.replayActionsFinished = false;
+    this.replayCompleteNotified = false;
+    this.replayLoadIssued = false;
+    this.replayEventDropped = false;
     for (const action of actions) {
       if (startTime == undefined) {
         startTime = action['RecordMillisecond'] as number;
@@ -498,9 +520,19 @@ export default struct LynxRecorderView {
       if (function_name === 'LoadComponentWithCallback') {
         continue;
       }
+      if (delayTime > maxDelayTime) {
+        maxDelayTime = delayTime;
+      }
       this.replayTimers.push(setTimeout(this.dispatchMessage, delayTime, this,
         replayGeneration, function_name, action['Params']));
     }
+    this.replayTimers.push(setTimeout(() => {
+      if (replayGeneration !== this.replayGeneration) {
+        return;
+      }
+      this.replayActionsFinished = true;
+      this.notifyReplayCompleteIfReady();
+    }, maxDelayTime + 20));
   }
 
   private setGlobalProps(params: SetGlobalPropsParams) {
@@ -567,6 +599,9 @@ export default struct LynxRecorderView {
       return;
     }
     let args: Object[] = params.arguments[1] as object[];
+    if (!this.replayLoadIssued) {
+      this.replayEventDropped = true;
+    }
     this.localLynxContext?.sendGlobalEvent(name, args);
   }
 
@@ -713,6 +748,8 @@ export default struct LynxRecorderView {
     this.viewportWidth = 0;
     this.viewportHeight = 0;
     this.loadPending = false;
+    this.replayLoadIssued = false;
+    this.replayEventDropped = false;
     this.statusText = 'Loading...';
   }
 
@@ -723,6 +760,7 @@ export default struct LynxRecorderView {
 
   private loadTemplate(params: LoadTemplateParams) {
     this.loadPending = false;
+    this.replayLoadIssued = false;
     this.loadFromUrl = false;
     this.templateBundle = undefined;
     let sanitizedUrl = this.sanitizeRecordedUrl(params.url);
@@ -765,6 +803,7 @@ export default struct LynxRecorderView {
 
   private loadTemplateBundle(params: LoadTemplateParams) {
     this.loadPending = false;
+    this.replayLoadIssued = false;
     if (!this.replayOptions.enablePreDecode) {
       this.templateBundle = undefined;
     }
