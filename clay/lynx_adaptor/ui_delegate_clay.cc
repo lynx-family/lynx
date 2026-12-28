@@ -19,6 +19,7 @@
 #include "clay/lynx_adaptor/prop_bundle_impl.h"
 #include "clay/shell/common/platform_view.h"
 #include "clay/ui/common/attribute_utils.h"
+#include "clay/ui/component/page_state.h"
 #include "clay/ui/component/page_view.h"
 #include "clay/ui/component/view_context.h"
 #include "clay/ui/resource/font_collection.h"
@@ -321,14 +322,15 @@ void UIDelegateClay::OnPageChanged(bool) {
 
 void UIDelegateClay::OnPageConfigDecoded(
     const std::shared_ptr<PageConfig>& config) {
-  if (auto* page_view = view_context_->GetPageView()) {
-    page_view->SetEnableMultiTouch(config->GetEnableMultiTouch());
+  auto* page_view = view_context_->GetPageView();
+  if (auto* state = view_context_->GetPageState(); page_view && state) {
+    state->SetEnableMultiTouch(config->GetEnableMultiTouch());
     event_dispatcher_->SetEnableMultiTouch(config->GetEnableMultiTouch());
     view_context_->SetEnableSyncXElementRegistry(
         config->GetSyncXElementRegistry());
-    page_view->SetAlignMouseEventWithW3C(config->GetAlignMouseEventWithW3C());
-    page_view->SetEnablePointerEvents(config->GetEnableEventHandleRefactor());
-    page_view->SetEnableMouseDragScroll(config->GetEnableMouseDragScroll());
+    state->SetAlignMouseEventWithW3C(config->GetAlignMouseEventWithW3C());
+    state->SetEnablePointerEvents(config->GetEnableEventHandleRefactor());
+    state->SetEnableMouseDragScroll(config->GetEnableMouseDragScroll());
     // Set exposure props.
     int observer_frame_rate = config->GetObserverFrameRate();
     bool enable_exposure_ui_margin = config->GetEnableExposureUIMargin();
@@ -338,7 +340,7 @@ void UIDelegateClay::OnPageConfigDecoded(
     FML_DLOG(INFO)
         << "UIDelegateClay::OnPageConfigDecoded enable_exposure_ui_margin: "
         << enable_exposure_ui_margin;
-    page_view->SetExposureProps(observer_frame_rate, enable_exposure_ui_margin);
+    state->SetExposureProps(observer_frame_rate, enable_exposure_ui_margin);
 
     // Set tap slop.
     float tap_slop = clay::attribute_utils::ToPxWithDisplayMetrics(
@@ -346,7 +348,7 @@ void UIDelegateClay::OnPageConfigDecoded(
     if (tap_slop > 0) {
       FML_DLOG(INFO) << "UIDelegateClay::OnPageConfigDecoded tap_slop: "
                      << tap_slop;
-      page_view->SetTapSlop(tap_slop);
+      state->SetTapSlop(tap_slop);
     }
     // Set long press duration.
     int32_t long_press_duration = config->GetLongPressDuration();
@@ -354,7 +356,7 @@ void UIDelegateClay::OnPageConfigDecoded(
       FML_DLOG(INFO)
           << "UIDelegateClay::OnPageConfigDecoded long_press_duration: "
           << long_press_duration;
-      page_view->SetLongPressDuration(long_press_duration);
+      state->SetLongPressDuration(long_press_duration);
     }
 
     // Set event through.
@@ -362,7 +364,7 @@ void UIDelegateClay::OnPageConfigDecoded(
       FML_DLOG(INFO)
           << "UIDelegateClay::OnPageConfigDecoded enable_event_through: "
           << config->GetEnableEventThrough();
-      page_view->SetEventThrough(config->GetEnableEventThrough());
+      state->SetEnableEventThrough(config->GetEnableEventThrough());
     }
 
     // Set scroll fluency monitor.
@@ -376,7 +378,7 @@ void UIDelegateClay::OnPageConfigDecoded(
     FML_DLOG(INFO)
         << "UIDelegateClay::OnPageConfigDecoded enable_accessibility_element: "
         << config->GetEnableAccessibilityElement();
-    page_view->SetPageEnableAccessibilityElement(
+    state->SetPageEnableAccessibilityElement(
         config->GetEnableAccessibilityElement());
 #endif
 

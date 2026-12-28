@@ -28,6 +28,7 @@
 #include "clay/public/event_delegate.h"
 #include "clay/public/ui_component_delegate.h"
 #include "clay/public/value.h"
+#include "clay/ui/component/page_state.h"
 #include "clay/ui/component/text/text_style.h"
 #include "clay/ui/gesture_handler/gesture_detector.h"
 #include "clay/ui/lynx_module/lynx_ui_method_registrar.h"
@@ -276,6 +277,7 @@ class ViewContext : public std::enable_shared_from_this<ViewContext> {
   const std::shared_ptr<ServiceManager>& GetServiceManager() const;
 
   PageView* GetPageView() const { return page_view_; }
+  virtual PageState* GetPageState() const;
   BaseView* FindViewByViewId(int view_id);
   ShadowNode* FindShadowNodeByNodeId(int node_id);
   BaseView* FindViewByComponentId(const std::string& component_id);

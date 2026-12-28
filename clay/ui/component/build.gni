@@ -71,6 +71,8 @@ ui_component_sources = [
   "nested_scroll/raster_fling_manager.h",
   "overlay_view.cc",
   "overlay_view.h",
+  "page_state.cc",
+  "page_state.h",
   "page_view.cc",
   "page_view.h",
   "rubberband_distance.cc",

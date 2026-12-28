@@ -29,10 +29,6 @@
 #include "clay/flow/layers/layer_tree.h"
 #include "clay/fml/logging.h"
 #include "clay/gfx/animation/animation_handler.h"
-#include "clay/gfx/animation/keyframe.h"
-#include "clay/gfx/animation/keyframe_set.h"
-#include "clay/gfx/geometry/box_shadow_operations.h"
-#include "clay/gfx/geometry/filter_operations.h"
 #include "clay/gfx/geometry/float_point.h"
 #include "clay/gfx/graphics_context.h"
 #include "clay/gfx/image/image_data_cache.h"
@@ -385,8 +381,6 @@ bool DispatchA11yScrollAction(BaseView* view,
 #endif
 }  // namespace
 
-#define DEBUG_KEYFRAMES 0
-
 PageView::PageView(uint32_t id, fml::RefPtr<GPUUnrefQueue> unref_queue,
                    fml::RefPtr<fml::TaskRunner> ui_task_runner)
     : PageView(
@@ -475,8 +469,7 @@ void PageView::OnDestroy() {
   mouse_region_manager_->Reset();
 #endif
   image_resource_fetcher_ = nullptr;
-  exposure_batch_.Clear();
-  disexposure_batch_.Clear();
+  ClearExposureEvents();
   overlay_manager_ = nullptr;
 }
 
@@ -530,13 +523,6 @@ void PageView::InitManagers() {
   mouse_region_manager_->InitSubManager(cursor_callback);
   SetCursor({"default"});
 #endif
-}
-
-void PageView::TriggerFirstPaintCallback() {
-  if (!first_paint_ && event_delegate_) {
-    first_paint_ = true;
-    event_delegate_->OnFirstMeaningfulPaint();
-  }
 }
 
 void PageView::OnPlatformViewCreated() {}
@@ -596,7 +582,7 @@ void PageView::SetShowLayerBorders(bool enabled) {
 
 bool PageView::HasPendingFrameChanges() const {
   return force_raster_ || layout_controller_->HasDirtyNodes() ||
-         renderer_->HasDirtyNodes() || !ui_method_tasks_.empty();
+         renderer_->HasDirtyNodes() || HasUIMethodTasks();
 }
 
 bool PageView::BeginFrame(
@@ -764,30 +750,17 @@ void PageView::SetRenderDelegate(RenderDelegate* delegate) {
   render_delegate_ = delegate;
 }
 
-void PageView::SendGlobalExposureEvent() {
-  if (event_delegate_) {
-    if (!exposure_batch_.events.empty()) {
-      event_delegate_->OnSendGlobalEvent("exposure",
-                                         exposure_batch_.TakeEvents());
-    }
-    if (!disexposure_batch_.events.empty()) {
-      event_delegate_->OnSendGlobalEvent("disexposure",
-                                         disexposure_batch_.TakeEvents());
-    }
-  }
-}
-
 void PageView::CallJSIntersectionObserver(int observer_id, int callback_id,
                                           clay::Value params) {
-  if (event_delegate_) {
-    event_delegate_->CallJSIntersectionObserver(observer_id, callback_id,
-                                                std::move(params));
+  if (GetEventDelegate()) {
+    GetEventDelegate()->CallJSIntersectionObserver(observer_id, callback_id,
+                                                   std::move(params));
   }
 }
 
 void PageView::SendDrawEndEvent() {
-  if (event_delegate_) {
-    event_delegate_->OnDrawEndEvent();
+  if (GetEventDelegate()) {
+    GetEventDelegate()->OnDrawEndEvent();
   }
 }
 
@@ -913,12 +886,12 @@ void PageView::CompositeFrame(
   if (layer_tree) {
     layer_tree->SetVsyncTimeOnGeneration(recorder->GetVsyncStartTime());
     layer_tree->AppendFrameTimings(recorder->TakeFrameTimings());
-    if (pipeline_timing_delegate_ &&
-        pipeline_timing_delegate_->HasPipelineIds()) {
+    if (GetPipelineTimingDelegate() &&
+        GetPipelineTimingDelegate()->HasPipelineIds()) {
       layer_tree->SetPipelineIdList(
-          pipeline_timing_delegate_->GetPipelineIds());
+          GetPipelineTimingDelegate()->GetPipelineIds());
       std::weak_ptr<PipelineTimingDelegate> weak_delegate =
-          pipeline_timing_delegate_;
+          GetPipelineTimingDelegate();
       layer_tree->SetPipelineEndCallback(
           [weak_delegate](const std::vector<FrameTimingItem>& timings,
                           const std::vector<std::string>& pipeline_ids) {
@@ -1050,6 +1023,7 @@ void PageView::RequestNewFrameForSemantics() {
 }
 
 void PageView::SetPageEnableAccessibilityElement(bool enabled) {
+  PageState::SetPageEnableAccessibilityElement(enabled);
   FML_DCHECK(semantics_owner_);
   if (semantics_owner_->SetPageEnableAccessibilityElement(enabled)) {
     RequestNewFrameForSemantics();
@@ -1064,8 +1038,8 @@ bool PageView::IsPageEnableAccessibilityElement() const {
 void PageView::HandleA11yTapEvent(BaseView* view) {
   FloatRect local_bounds = GetBounds();
   FloatRect global_bounds = BoundsRelativeTo(nullptr);
-  if (event_delegate_) {
-    event_delegate_->OnTouchEvent(
+  if (GetEventDelegate()) {
+    GetEventDelegate()->OnTouchEvent(
         "tap", view->id(), local_bounds.Center().x(), local_bounds.Center().y(),
         global_bounds.Center().x(), global_bounds.Center().y(), 0);
   }
@@ -1077,8 +1051,8 @@ void PageView::HandleA11yLongPressEvent(BaseView* view) {
   FloatRect local_bounds = GetBounds();
   FloatRect global_bounds = BoundsRelativeTo(nullptr);
 
-  if (event_delegate_) {
-    event_delegate_->OnTouchEvent(
+  if (GetEventDelegate()) {
+    GetEventDelegate()->OnTouchEvent(
         "longpress", view->id(), local_bounds.Center().x(),
         local_bounds.Center().y(), global_bounds.Center().x(),
         global_bounds.Center().y(), 0);
@@ -1143,10 +1117,10 @@ void PageView::EnsureSemanticsOwner() {
 #endif
 
 void PageView::SetEnablePointerEvents(bool enabled) {
-  if (enable_pointer_events_ == enabled) {
+  if (GetPageConfig().enable_pointer_events == enabled) {
     return;
   }
-  enable_pointer_events_ = enabled;
+  PageState::SetEnablePointerEvents(enabled);
 #if defined(OS_WIN) || defined(OS_MAC) || defined(OS_LINUX)
   pointer_view_map_.clear();
   primary_pointer_ids_.clear();
@@ -1213,7 +1187,7 @@ bool PageView::DispatchPointerEvent(std::vector<PointerEvent> events) {
     return consumed;
   }
 #if defined(OS_WIN) || defined(OS_MAC) || defined(OS_LINUX)
-  if (enable_pointer_events_) {
+  if (GetPageConfig().enable_pointer_events) {
     for (const auto& event : events) {
       if (event.dispatch_mode == PointerEvent::DispatchMode::kLegacyOnly) {
         continue;
@@ -1351,14 +1325,14 @@ void PageView::ClearTapSuppressedPointersForEndedEvents(
 }
 
 void PageView::ActivateTouchPseudoStatus(int pointer_id, BaseView* target) {
-  if (!event_delegate_ || !target || active_touch_pointer_id_) {
+  if (!GetEventDelegate() || !target || active_touch_pointer_id_) {
     return;
   }
 
   active_touch_pointer_id_ = pointer_id;
   for (BaseView* view = target; view; view = view->Parent()) {
     active_touch_views_.emplace_back(view->GetWeakPtr());
-    event_delegate_->OnActiveChanged(view->id(), true);
+    GetEventDelegate()->OnActiveChanged(view->id(), true);
     if (!view->EnableTouchPseudoPropagation()) {
       break;
     }
@@ -1370,10 +1344,10 @@ void PageView::DeactivateTouchPseudoStatus(int pointer_id) {
     return;
   }
 
-  if (event_delegate_) {
+  if (GetEventDelegate()) {
     for (const auto& weak_view : active_touch_views_) {
       if (auto* view = weak_view.get()) {
-        event_delegate_->OnActiveChanged(view->id(), false);
+        GetEventDelegate()->OnActiveChanged(view->id(), false);
       }
     }
   }
@@ -1483,7 +1457,7 @@ void PageView::FinishPointerEvent(const PointerEvent& event) {
 
 void PageView::ReportPointerEvent(const PointerEvent& event) {
   const char* event_name = PointerEventTypeToString(event.type);
-  if (!event_name || !event_delegate_) {
+  if (!event_name || !GetEventDelegate()) {
     return;
   }
 
@@ -1519,7 +1493,7 @@ void PageView::ReportPointerEvent(const PointerEvent& event) {
     pointer_view_map_.insert_or_assign(key, top_view->GetWeakPtr());
   }
 
-  event_delegate_->OnPointerEvent(
+  GetEventDelegate()->OnPointerEvent(
       event_name, top_view->GetCallbackId(), event.pointer_id,
       ToClayPointerDeviceKind(event.device), event.is_primary, event.button,
       event.buttons, event.ContactWidth(), event.ContactHeight(),
@@ -1800,7 +1774,7 @@ void PageView::ReportTopViewEvent(const PointerEvent& event,
             event, transformed_position);
       }
       // Embedded native views still receive every physical pointer.
-      if (is_raw_events && !enable_multi_touch_) {
+      if (is_raw_events && !GetPageConfig().enable_multi_touch) {
         if (type == kClayEventTypeTouchStart) {
           if (touch_view_map_.size() != 1) {
             return;
@@ -1844,21 +1818,22 @@ void PageView::ReportTopViewEvent(const PointerEvent& event,
         }
         top_view = single_touch_target;
       }
-      if (event_delegate_) {
-        if (enable_multi_touch_ && type == kClayEventTypeTouchCancel) {
+      if (GetEventDelegate()) {
+        if (GetPageConfig().enable_multi_touch &&
+            type == kClayEventTypeTouchCancel) {
           // The current contact has already been removed from touch_view_map_.
           // Refresh every other recipient before the delegate cancels the
           // entire stream; they may have detached without a preceding move.
           for (const auto& [pointer_id, path] : touch_view_map_) {
             if (auto* target = ResolveTouchTarget(path)) {
-              event_delegate_->UpdateTouchTarget(pointer_id, target->id());
+              GetEventDelegate()->UpdateTouchTarget(pointer_id, target->id());
             }
           }
         }
-        event_delegate_->OnTouchEvent(EventTypeToString(type), top_view->id(),
-                                      transformed_position.x(),
-                                      transformed_position.y(), position.x(),
-                                      position.y(), event.pointer_id);
+        GetEventDelegate()->OnTouchEvent(
+            EventTypeToString(type), top_view->id(), transformed_position.x(),
+            transformed_position.y(), position.x(), position.y(),
+            event.pointer_id);
       }
     } break;
     case PointerEvent::DeviceType::kMouse: {
@@ -1879,7 +1854,7 @@ void PageView::ReportTopViewEvent(const PointerEvent& event,
         buttons_state_ = event.buttons;
       }
       // wheel event
-      if (event_delegate_) {
+      if (GetEventDelegate()) {
         if (is_signal_event) {
           if (event.signal_kind == PointerEvent::SignalKind::kStartScroll) {
             wheel_target_ = top_view;
@@ -1888,7 +1863,7 @@ void PageView::ReportTopViewEvent(const PointerEvent& event,
           if (!wheel_target_) {
             break;
           }
-          event_delegate_->OnWheelEvent(
+          GetEventDelegate()->OnWheelEvent(
               EventTypeToString(type), wheel_target_->id(),
               transformed_position.x(), transformed_position.y(), position.x(),
               position.y(), event.scroll_delta_x, event.scroll_delta_y);
@@ -1897,7 +1872,7 @@ void PageView::ReportTopViewEvent(const PointerEvent& event,
           }
         } else {
           int mouse_button = button_state_;
-          if (align_mouse_event_with_w3c_) {
+          if (AlignMouseEventWithW3C()) {
             switch (button_state_) {
               case PointerEvent::kPrimary:
                 mouse_button = 0;
@@ -1918,7 +1893,7 @@ void PageView::ReportTopViewEvent(const PointerEvent& event,
                 break;
             }
           }
-          event_delegate_->OnMouseEvent(
+          GetEventDelegate()->OnMouseEvent(
               EventTypeToString(type), top_view->id(), mouse_button,
               buttons_state_, 1, transformed_position.x(),
               transformed_position.y(), position.x(), position.y());
@@ -1948,14 +1923,14 @@ void PageView::ReportTopViewEvent(const PointerEvent& event,
         }
       }
       bool is_scale = event.scale != 1;
-      if (event_delegate_ && pan_zoom_target_) {
+      if (GetEventDelegate() && pan_zoom_target_) {
         if (is_scale) {
-          event_delegate_->OnMouseEvent(
+          GetEventDelegate()->OnMouseEvent(
               "zoom", pan_zoom_target_->id(), button_state_, buttons_state_,
               event.scale, transformed_position.x(), transformed_position.y(),
               position.x(), position.y());
         } else {
-          event_delegate_->OnWheelEvent(
+          GetEventDelegate()->OnWheelEvent(
               "wheel", pan_zoom_target_->id(), transformed_position.x(),
               transformed_position.y(), position.x(), position.y(),
               event.pan_delta.width(), event.pan_delta.height());
@@ -1966,14 +1941,13 @@ void PageView::ReportTopViewEvent(const PointerEvent& event,
 }
 
 void PageView::ReportTopViewEvent(const PointerEvent& event) {
-  ReportTopViewEvent(event,
-                     ToClayEventType(event, align_mouse_event_with_w3c_));
+  ReportTopViewEvent(event, ToClayEventType(event, AlignMouseEventWithW3C()));
 }
 
 void PageView::ReportKeyEvent(const KeyEvent& event) {
-  if (event_delegate_ && (event.GetType() == KeyEventType::kUp ||
-                          event.GetType() == KeyEventType::kDown ||
-                          event.GetType() == KeyEventType::kRepeat)) {
+  if (GetEventDelegate() && (event.GetType() == KeyEventType::kUp ||
+                             event.GetType() == KeyEventType::kDown ||
+                             event.GetType() == KeyEventType::kRepeat)) {
     int view_id;
     if (auto* node = focus_manager_.GetLeafFocusedNode()) {
       view_id = static_cast<BaseView*>(node)->id();
@@ -1987,9 +1961,9 @@ void PageView::ReportKeyEvent(const KeyEvent& event) {
       return;
     }
     auto temp_type = ToClayEventType(event.GetType());
-    event_delegate_->OnKeyEvent(EventTypeToString(temp_type), view_id,
-                                web_key.c_str(),
-                                event.GetType() == KeyEventType::kRepeat);
+    GetEventDelegate()->OnKeyEvent(EventTypeToString(temp_type), view_id,
+                                   web_key.c_str(),
+                                   event.GetType() == KeyEventType::kRepeat);
   }
 }
 
@@ -1999,8 +1973,8 @@ void PageView::SetRefreshRate(uint32_t refresh_rate) {
 
 void PageView::ReportAnimationEvent(const AnimationParams& animation_params,
                                     int view_id) {
-  if (event_delegate_) {
-    event_delegate_->OnAnimationEvent(
+  if (GetEventDelegate()) {
+    GetEventDelegate()->OnAnimationEvent(
         EventTypeToString(animation_params.event_type),
         animation_params.animation_name, view_id,
         animation_params.elapsed_time);
@@ -2009,8 +1983,8 @@ void PageView::ReportAnimationEvent(const AnimationParams& animation_params,
 void PageView::ReportTransitionEvent(const AnimationParams& animation_params,
                                      int view_id,
                                      ClayAnimationPropertyType property_type) {
-  if (event_delegate_) {
-    event_delegate_->OnTransitionEvent(
+  if (GetEventDelegate()) {
+    GetEventDelegate()->OnTransitionEvent(
         EventTypeToString(animation_params.event_type),
         animation_params.animation_name, view_id, property_type,
         animation_params.elapsed_time);
@@ -2061,10 +2035,10 @@ void PageView::DispatchKeyEvent(
   }
 #endif
 
-  if (intercept_back_key_once_ && IsBackOrEscapeKey(event->GetLogical())) {
+  if (ShouldInterceptBackKeyOnce() && IsBackOrEscapeKey(event->GetLogical())) {
     keyevent_handled = true;
     if (event->GetType() != KeyEventType::kDown) {
-      intercept_back_key_once_ = false;
+      SetInterceptBackKeyOnce(false);
     }
   }
   callback(keyevent_handled);
@@ -2247,154 +2221,13 @@ void PageView::DispatchViewportMetricsUpdate() {
                                   page.physical_size_.height(),
                                   page.metrics_.device_pixel_ratio);
   });
-  if (event_delegate_) {
-    event_delegate_->OnViewportMetricsChanged(
+  if (GetEventDelegate()) {
+    GetEventDelegate()->OnViewportMetricsChanged(
         metrics_.device_pixel_ratio, metrics_.device_density_dpi, size_.width(),
         size_.height(), metrics_.physical_screen_width,
         metrics_.physical_screen_height, metrics_.font_scale,
         metrics_.night_mode);
   }
-}
-
-void PageView::SetKeyframesData(const Value& keyframes_value) {
-  if (!keyframes_value.IsMap()) {
-    return;
-  }
-
-  const auto& rules_map = keyframes_value.GetMap();
-  for (const auto& rule : rules_map) {
-    const std::string& anim_name = rule.first;
-    const auto& keyframes_val = rule.second;
-    if (!keyframes_val.IsMap()) {
-      continue;
-    }
-
-    KeyframesMap keyframes_map;
-    FloatKeyframeSet* opacity = nullptr;
-    ColorKeyframeSet* foreground = nullptr;
-    ColorKeyframeSet* background = nullptr;
-    RawTransformKeyframeSet* transform = nullptr;
-    FilterKeyframeSet* filter = nullptr;
-    BoxShadowKeyframeSet* shadow = nullptr;
-    // Keep the first-seen insertion order. Later offsets can append to the
-    // map-owned set without looking up the same property again.
-    auto retain = [&keyframes_map](auto owned) {
-      auto* set = owned.get();
-      keyframes_map[set->Type()] = std::move(owned);
-      return set;
-    };
-    const auto& keyframes_map_val = keyframes_val.GetMap();
-    for (const auto& kf : keyframes_map_val) {
-      const std::string& fraction_str = kf.first;
-      const auto& properties_val = kf.second;
-      if (!properties_val.IsMap()) {
-        continue;
-      }
-      const auto keyframe_time =
-          fml::TimeDelta::FromSecondsF(std::stof(fraction_str));
-
-      const auto& properties_map = properties_val.GetMap();
-      for (const auto& prop : properties_map) {
-        const std::string& prop_name = prop.first;
-        const auto& prop_value = prop.second;
-        auto kw = GetKeywordID(prop_name);
-        switch (kw) {
-          case KeywordID::kOpacity: {
-            if (!opacity) {
-              opacity = retain(FloatKeyframeSet::Create(
-                  ClayAnimationPropertyType::kOpacity));
-            }
-            auto keyframe = FloatKeyframe::Create(keyframe_time);
-            keyframe->SetValue(static_cast<float>(prop_value.GetDouble()));
-            opacity->AddKeyframe(std::move(keyframe));
-            break;
-          }
-          case KeywordID::kBackgroundColor:
-          case KeywordID::kColor: {
-            auto type = kw == KeywordID::kColor
-                            ? ClayAnimationPropertyType::kColor
-                            : ClayAnimationPropertyType::kBackgroundColor;
-            auto& color_set = kw == KeywordID::kColor ? foreground : background;
-            if (!color_set) {
-              color_set = retain(ColorKeyframeSet::Create(type));
-            }
-            auto keyframe = ColorKeyframe::Create(keyframe_time);
-            keyframe->SetValue(prop_value.GetUint());
-            color_set->AddKeyframe(std::move(keyframe));
-            break;
-          }
-          case KeywordID::kTransform: {
-            if (!transform) {
-              transform = retain(RawTransformKeyframeSet::Create());
-            }
-            auto ops = ParseTransformRawValues(prop_value);
-            transform->AddKeyframe(
-                RawTransformKeyframe::Create(keyframe_time, ops));
-            break;
-          }
-          case KeywordID::kFilter: {
-            if (!filter) {
-              filter = retain(FilterKeyframeSet::Create());
-            }
-            auto values = ParseFilterValues(prop_value);
-            filter->AddKeyframe(FilterKeyframe::Create(
-                keyframe_time, FilterOperations(values)));
-            break;
-          }
-          case KeywordID::kBoxShadow: {
-            if (!shadow) {
-              shadow = retain(BoxShadowKeyframeSet::Create());
-            }
-            auto values = ParseBoxShadowValues(prop_value);
-            shadow->AddKeyframe(BoxShadowKeyframe::Create(
-                keyframe_time, BoxShadowOperations(values)));
-            break;
-          }
-          default: {
-            FML_DLOG(ERROR)
-                << "SetKeyframes doesn't support property: " << prop_name;
-            break;
-          }
-        }
-      }
-    }
-
-    if (!keyframes_map.empty()) {
-      auto ret =
-          keyframes_data_.insert_or_assign(anim_name, std::move(keyframes_map));
-      if (!ret.second) {
-        FML_DLOG(WARNING) << "SetKeyframesData duplicated name:" << anim_name;
-      }
-    }
-  }
-
-#if (DEBUG_KEYFRAMES)
-  FML_LOG(INFO) << "PageView::SetKeyframesData size=" << keyframes_data_.size();
-  for (const auto& node : keyframes_data_) {
-    FML_LOG(INFO) << "PageView::SetKeyframesData \t name=" << node.first
-                  << " property size=" << node.second.size();
-    for (const auto& keyframe_set : node.second) {
-      FML_LOG(INFO) << "PageView::SetKeyframesData \t\t keyframe_set="
-                    << keyframe_set.second->ToString();
-    }
-  }
-#endif
-}
-
-void PageView::RemoveKeyframe(const std::string& animation_name) {
-  if (animation_name.empty()) {
-    return;
-  }
-  keyframes_data_.erase(animation_name);
-}
-
-const KeyframesMap* PageView::GetKeyframesMap(
-    const std::string& animation_name) {
-  auto iter = keyframes_data_.find(animation_name);
-  if (iter == keyframes_data_.end()) {
-    return nullptr;
-  }
-  return &(iter->second);
 }
 
 #ifndef ENABLE_SKITY
@@ -2457,19 +2290,19 @@ void PageView::NotifyLowMemory() {
 }
 
 void PageView::PostUIMethodTask(std::function<void()> task) {
-  ui_method_tasks_.emplace_back(std::move(task));
+  EnqueueUIMethodTask(std::move(task));
   RequestPaint();
 }
 
 void PageView::FlushUIMethodTasks() {
-  auto tasks = std::move(ui_method_tasks_);
+  auto tasks = TakeUIMethodTasks();
   for (const auto& task : tasks) {
     task();
   }
 }
 
 void PageView::SetDefaultBackgroundColor(const Color& color) {
-  default_background_color_ = color;
+  PageState::SetDefaultBackgroundColor(color);
   SetBackgroundColor(color);
 }
 
@@ -2561,44 +2394,17 @@ void PageView::ResetPageView(bool recycle) {
   UnRegisterUploadTask();
 
   if (recycle) {
-    first_paint_ = false;
+    ResetFirstPaint();
     first_meaningful_layout_ = false;
     frame_timing_collector_.reset();
     image_resource_fetcher_ = nullptr;
   }
 
-  exposure_batch_.Clear();
-  disexposure_batch_.Clear();
-  if (default_background_color_) {
-    SetBackgroundColor(*default_background_color_);
+  ClearExposureEvents();
+  if (const auto& default_background_color = GetDefaultBackgroundColor()) {
+    SetBackgroundColor(*default_background_color);
   }
   RequestPaintBase();
-}
-
-void PageView::ExposureBatch::Clear() {
-  events.clear();
-  owners.clear();
-}
-
-clay::Value PageView::ExposureBatch::TakeEvents() {
-  FML_DCHECK(events.size() == owners.size());
-  for (size_t i = 0; i < events.size(); ++i) {
-    if (auto* view = owners[i].get()) {
-      auto& params = events[i].GetMap();
-      params["dataset"] = CloneClayValue(view->GetDataSet());
-      params["dataSet"] = CloneClayValue(view->GetDataSet());
-    }
-  }
-  clay::Value result(std::move(events));
-  Clear();
-  return result;
-}
-
-void PageView::AddGlobalExposureEvent(bool exposure, clay::Value::Map params,
-                                      BaseView* view) {
-  auto& batch = exposure ? exposure_batch_ : disexposure_batch_;
-  batch.events.emplace_back(std::move(params));
-  batch.owners.push_back(view->GetWeakPtr());
 }
 
 void PageView::MoveWindow() {
@@ -3055,12 +2861,14 @@ ClayEventType ToClayEventType(KeyEventType type) {
 }
 
 void PageView::SetTapSlop(float slop) {
+  PageState::SetTapSlop(slop);
   if (tap_gesture_recognizer_) {
     tap_gesture_recognizer_->SetDriftTolerance(slop);
   }
 }
 
 void PageView::SetLongPressDuration(uint64_t duration) {
+  PageState::SetLongPressDuration(duration);
   if (long_press_gesture_recognizer_) {
     long_press_gesture_recognizer_->SetTimeout(duration);
   }
