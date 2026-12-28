@@ -324,7 +324,7 @@ class BaseView : public TypeIdentifiable<BaseView>,
   virtual void NotifyLowMemory() {}
 
   virtual void SetAttribute(const char* attr, const clay::Value& value);
-  void BeforeSetAttribute(const clay::Value::Map& attributes);
+  virtual void BeforeSetAttribute(const clay::Value::Map& attributes);
   virtual void AddEventCallback(const char* event);
 
   // Gesture handler methods

@@ -286,6 +286,12 @@ Current wrapper contract:
 
 ## 7. Props / Events Contract
 
+The component-side batch begins with `ViewContext::BeforeSetAttribute(...)`,
+before individual property setters run. Components can override
+`BaseView::BeforeSetAttribute(...)` to inspect the complete batch and prepare
+order-independent updates. Overrides must call the base implementation to
+preserve attribute invalidation classification.
+
 Props and events are batched from C++ staged attributes:
 
 1. `NativeView::DidUpdateAttributes()`
