@@ -5,6 +5,8 @@
 #ifndef CLAY_THIRD_PARTY_TXT_SRC_TXT_FONT_COLLECTION_SKITY_H_
 #define CLAY_THIRD_PARTY_TXT_SRC_TXT_FONT_COLLECTION_SKITY_H_
 
+#include <atomic>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <set>
@@ -54,6 +56,9 @@ class FontCollection : public std::enable_shared_from_this<FontCollection> {
 
   // Remove all entries in the font family cache.
   void ClearFontFamilyCache();
+  uint64_t GetFontCacheGeneration() const {
+    return font_cache_generation_.load(std::memory_order_acquire);
+  }
 
   struct TTFontCollection {
     std::shared_ptr<skity::FontManager> default_manager;
@@ -92,6 +97,7 @@ class FontCollection : public std::enable_shared_from_this<FontCollection> {
 
   std::shared_ptr<skity::FontManager> default_font_manager_;
   std::shared_ptr<skity::FontManager> asset_font_manager_;
+  std::atomic<uint64_t> font_cache_generation_{0};
   // sk_sp<SkFontMgr> test_font_manager_;
 
   std::unordered_map<std::string, std::vector<std::string>>

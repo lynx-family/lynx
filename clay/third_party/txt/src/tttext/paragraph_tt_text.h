@@ -128,6 +128,8 @@ class ParagraphTTText : public Paragraph {
       ParagraphTTTextTest_DefaultPlaceholderUsesAlphabeticBaseline_Test;
   friend class
       ParagraphTTTextTest_NormalAndTightRectsShareParagraphCoordinates_Test;
+  friend class
+      ParagraphTTTextTest_ReusesSkityLayoutUntilFontCacheIsInvalidated_Test;
 
   bool AppendUtf8Run(const textra_style_t* style, std::string_view text);
   std::optional<textra_font_metrics_t> ResolveFontInfo(

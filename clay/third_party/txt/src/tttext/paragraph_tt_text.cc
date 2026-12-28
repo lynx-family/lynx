@@ -72,13 +72,32 @@ std::optional<textra_font_metrics_t> ParagraphTTText::ResolveFontInfo(
 
 std::shared_ptr<textra_text_layout_t> ParagraphTTText::CreateTextLayout(
     textra_text_context_t* context) {
+  const auto generation = font_collection_->GetFontCacheGeneration();
   auto fonts = font_collection_->GetIFontCollection(variation_font_manager_);
+  const bool has_local_variations =
+      fonts.dynamic_manager && fonts.dynamic_manager->HasVariations();
   // Do not cache shapes before system fonts arrive or across local aliases.
-  if (!fonts.default_manager ||
-      (variation_font_manager_ && variation_font_manager_->HasVariations())) {
+  if (!fonts.default_manager || has_local_variations) {
     if (!CheckTTText(textra_text_context_set_feature(
             context, TEXTRA_FEATURE_DISABLE_SHAPE_CACHE, true)))
       return {};
+  }
+  // A Textra font manager must be used serially. Keep one reusable layout
+  // per thread and leave paragraph-local variation aliases on private layouts.
+  struct LayoutCache {
+    std::weak_ptr<FontCollection> collection;
+    uint64_t generation = 0;
+    std::shared_ptr<textra_text_layout_t> layout;
+  };
+  thread_local LayoutCache cache;
+  const bool can_reuse = fonts.default_manager && !has_local_variations;
+  if (can_reuse) {
+    if (cache.generation == generation &&
+        cache.collection.lock() == font_collection_) {
+      return cache.layout;
+    }
+    // An empty variation manager has no aliases to contribute.
+    fonts.dynamic_manager.reset();
   }
   // A null default slot asks Textra to initialize platform fonts synchronously.
   if (!fonts.default_manager)
@@ -105,7 +124,11 @@ std::shared_ptr<textra_text_layout_t> ParagraphTTText::CreateTextLayout(
   system.Adopt();
   asset.Adopt();
   dynamic.Adopt();
-  return {layout, textra_text_layout_destroy};
+  std::shared_ptr<textra_text_layout_t> engine(layout, textra_text_layout_destroy);
+  if (can_reuse && generation == font_collection_->GetFontCacheGeneration()) {
+    cache = {font_collection_, generation, engine};
+  }
+  return engine;
 }
 
 ParagraphTTText::ParagraphTTText(
