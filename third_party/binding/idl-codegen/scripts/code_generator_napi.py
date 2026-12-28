@@ -415,6 +415,7 @@ class CodeGeneratorNapi(CodeGeneratorNapiBase):
         # Capability-dependent methods may belong on individual instances,
         # rather than a prototype shared with unsupported implementations.
         metadata = self.hardcoded_includes.get(component, {})
+        template_context['constructor_prelude'] = metadata.get('constructor_preludes', {}).get(interface_name, '')
         instance_conditions = metadata.get('instance_method_conditions', {}).get(interface_name, {})
         method_conditions = metadata.get('method_conditions', {}).get(interface_name, {})
         for method in template_context['methods']:

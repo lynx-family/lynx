@@ -156,6 +156,9 @@ void AddInstanceMethod(base::Vector<Wrapped::PropertyDescriptor>& props,
   if (skip_init_as_base || (info.Length() == 1 && info[0].IsExternal())) {
     return;
   }
+  {% if constructor_prelude %}
+  {{ constructor_prelude | indent(2) }}
+  {% endif %}
   {% if is_namespace %}
   Init({{interface_name}}::Create());
   {% elif constructor_overloads %}
