@@ -104,6 +104,8 @@ gfx::TransformOperation::Type ConvertRotationType(
   return gfx::TransformOperation::kRotateZ;
 }
 
+}  // namespace
+
 void AppendTransformOperation(gfx::TransformOperations& operations,
                               const starlight::TransformRawData& item,
                               float reference_width, float reference_height) {
@@ -210,6 +212,8 @@ std::optional<starlight::TransformType> ConvertToRawTransformType(
       return std::nullopt;
   }
 }
+
+namespace {
 
 void AppendCSSLength(lepus::CArray& item, const gfx::LengthValue& length) {
   item.emplace_back(length.value);

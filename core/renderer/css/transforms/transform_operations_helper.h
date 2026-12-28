@@ -29,6 +29,13 @@ struct ResolvedTransformOperations {
 };
 
 // CSS-facing conversions only. Transform storage and math live in gfx/geometry.
+void AppendTransformOperation(gfx::TransformOperations& operations,
+                              const starlight::TransformRawData& item,
+                              float reference_width, float reference_height);
+
+std::optional<starlight::TransformType> ConvertToRawTransformType(
+    gfx::TransformOperation::Type type);
+
 gfx::TransformOperations ConvertToGfxTransformOperations(
     const base::Vector<starlight::TransformRawData>& transform_raw_data,
     float reference_width, float reference_height);

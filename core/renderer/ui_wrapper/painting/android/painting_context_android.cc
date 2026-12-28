@@ -4,6 +4,7 @@
 
 #include "core/renderer/ui_wrapper/painting/android/painting_context_android.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <limits>
@@ -12,11 +13,13 @@
 
 #include "base/include/value/array.h"
 #include "base/include/value/table.h"
+#include "base/include/vector.h"
 #include "base/trace/native/trace_event.h"
 #include "core/base/android/android_jni.h"
 #include "core/base/android/jni_helper.h"
 #include "core/renderer/css/css_property.h"
 #include "core/renderer/css/css_style_utils.h"
+#include "core/renderer/css/transforms/transform_operations_helper.h"
 #include "core/renderer/dom/android/lepus_message_consumer.h"
 #include "core/renderer/dom/android/lynx_template_bundle_android.h"
 #include "core/renderer/ui_wrapper/common/android/platform_extra_bundle_android.h"
@@ -81,14 +84,106 @@ jboolean CompletePlatformTransition(JNIEnv* env, jobject jcaller,
   return claimed;
 }
 
+namespace {
+using Type = lynx::starlight::TransformType;
+using Unit = lynx::starlight::PlatformLengthUnit;
+constexpr size_t kTransformRecord = 7;
+constexpr size_t kMatrixRecord = 17;
+
+// TransformProps reads a length followed by ordered TransformRaw records.
+void AppendTransform(lynx::base::Vector<jfloat>& track,
+                     const lynx::gfx::TransformOperations& operations) {
+  const auto start = track.size();
+  track.push_back(0);
+  for (const auto& op : operations.GetOperations()) {
+    const auto type = lynx::transforms::ConvertToRawTransformType(op.type);
+    if (!type) {
+      continue;  // Identity has no record.
+    }
+    // Android uses one translate tag for all three components.
+    const auto tag = *type == Type::kTranslate3d ? Type::kTranslate : *type;
+    track.push_back(static_cast<float>(tag));
+    if (tag == Type::kMatrix || tag == Type::kMatrix3d) {
+      const auto& matrix = op.matrix.matrix_data;
+      track.append(matrix.data(), matrix.size() * sizeof(float));
+      continue;
+    }
+    const auto offset = track.size();
+    track.resize<true>(offset + kTransformRecord - 1);
+    auto* args = track.data() + offset;
+    if (tag == Type::kTranslate) {
+      auto length = [](float* out, lynx::gfx::LengthValue v) {
+        out[0] = v.Resolve(1.f);
+        out[1] = static_cast<float>(v.unit == lynx::gfx::LengthUnit::kPercent
+                                        ? Unit::PERCENTAGE
+                                        : Unit::NUMBER);
+      };
+      length(args, op.translate.x);
+      length(args + 2, op.translate.y);
+      length(args + 4, op.translate.z);
+    } else if (tag == Type::kScale) {
+      args[0] = op.scale.x;
+      args[2] = op.scale.y;
+    } else {
+      args[0] = op.rotate.degree;
+    }
+  }
+  track[start] = static_cast<float>(track.size() - start - 1);
+}
+}  // namespace
+
 void PublishTransitionSnapshot(JNIEnv* env, jobject jcaller, jlong snapshot,
-                               jfloat opacity, jlong local_time_ms,
+                               jfloatArray values, jlong local_time_ms,
                                jboolean started) {
-  auto* output =
-      reinterpret_cast<lynx::gfx::PlatformTransitionSnapshot*>(snapshot);
+  using Snapshot = lynx::gfx::PlatformTransitionSnapshot;
+  using Length = lynx::starlight::NLength;
+  auto* output = reinterpret_cast<Snapshot*>(snapshot);
   const auto elapsed = lynx::fml::TimeDelta::FromMilliseconds(local_time_ms);
-  output->PublishOpacity(
-      opacity, {lynx::fml::TimePoint::Now() - elapsed, started != JNI_FALSE});
+  const Snapshot::Timeline timeline{lynx::fml::TimePoint::Now() - elapsed,
+                                    started != JNI_FALSE};
+  lynx::base::InlineVector<jfloat, 3 * kTransformRecord> data(
+      env->GetArrayLength(values));
+  env->GetFloatArrayRegion(values, 0, data.size(), data.data());
+  if (data.size() == 1) {
+    output->PublishOpacity(data[0], timeline);
+    return;
+  }
+
+  auto length = [](const float* v) {
+    return v[1] == static_cast<float>(Unit::PERCENTAGE)
+               ? Length::MakePercentageNLength(v[0] * 100.f)
+               : Length::MakeUnitNLength(v[0]);
+  };
+  lynx::gfx::TransformOperations operations;
+  Snapshot::Rotation rotation;
+  // A matrix is always standalone. Only sampled matrices carry View angles.
+  lynx::starlight::TransformRawData raw;
+  for (size_t i = 0; i < data.size();) {
+    const auto* item = data.data() + i;
+    raw.type = static_cast<Type>(item[0]);
+    if (raw.type == Type::kMatrix || raw.type == Type::kMatrix3d) {
+      std::copy_n(item + 1, raw.matrix.size(), raw.matrix.begin());
+      if (data.size() == kMatrixRecord + rotation.degrees.size()) {
+        for (size_t axis = 0; axis < rotation.degrees.size(); ++axis) {
+          rotation.degrees[axis] = data[kMatrixRecord + axis];
+          if (rotation.degrees[axis] != 0) {
+            rotation.axes |= 1u << axis;
+          }
+        }
+      }
+      i = data.size();
+    } else {
+      if (raw.type == Type::kTranslate) {
+        raw.type = Type::kTranslate3d;
+      }
+      raw.p0 = length(item + 1);
+      raw.p1 = length(item + 3);
+      raw.p2 = length(item + 5);
+      i += kTransformRecord;
+    }
+    lynx::transforms::AppendTransformOperation(operations, raw, 0, 0);
+  }
+  output->PublishTransform(operations, rotation, timeline);
 }
 
 namespace lynx {
@@ -435,11 +530,15 @@ PaintingContextAndroid::GetPlatformAnimationCapabilities() {
   if constexpr (LYNX_HAS_PLATFORM_ANIMATION_BACKEND) {
     // Only advertise tracks connected to the Android executor.
     static const auto& all = gfx::GetAndroidAnimationBackendCapabilities();
-    static const auto* opacity = all.FindProperty(
-        gfx::AnimationKind::kTransition, gfx::AnimationPropertyType::kOpacity,
-        gfx::KeyframeValueType::kFloat);
+    static const gfx::AnimationPropertyCapability transitions[] = {
+        *all.FindProperty(gfx::AnimationKind::kTransition,
+                          gfx::AnimationPropertyType::kOpacity,
+                          gfx::KeyframeValueType::kFloat),
+        *all.FindProperty(gfx::AnimationKind::kTransition,
+                          gfx::AnimationPropertyType::kTransform,
+                          gfx::KeyframeValueType::kTransform)};
     static const gfx::AnimationBackendCapabilities enabled{
-        all.backend, {opacity, opacity ? 1u : 0u}, all.event_capabilities};
+        all.backend, transitions, all.event_capabilities};
     return enabled;
   }
   return PaintingCtxPlatformImpl::GetPlatformAnimationCapabilities();
@@ -479,24 +578,33 @@ void PaintingContextAndroid::ApplyPlatformAnimationCommands(
             gfx::AnimationPlaybackState::EventState::kCanceled);
         continue;
       }
-      const auto& frames = command.properties.front().keyframes;
+      const auto& property = command.properties.front();
+      const bool transform =
+          property.property == gfx::AnimationPropertyType::kTransform;
       const auto& data = command.animation_data;
       const auto& timing = data.timing_func;
-      // Each frame holds offset, easing, four parameters and opacity.
-      // Only the first frame needs an easing function.
-      constexpr size_t kFrameSize = 7;
-      std::array<jfloat, 2 * kFrameSize> track{
-          0,
-          static_cast<jfloat>(timing.timing_func),
-          timing.x1,
-          timing.y1,
-          timing.x2,
-          timing.y2,
-          static_cast<const gfx::FloatKeyframe*>(frames.front().get())
-              ->Value()};
-      track[kFrameSize] = 1;
-      track.back() =
-          static_cast<const gfx::FloatKeyframe*>(frames.back().get())->Value();
+      // InterpolatorFactory reads offset, easing and four parameters before
+      // each value. Only the first endpoint has an easing function.
+      constexpr size_t kHeader = 6;
+      base::InlineVector<jfloat, 2 * (kHeader + 1 + kTransformRecord)> track{
+          0,         static_cast<jfloat>(timing.timing_func),
+          timing.x1, timing.y1,
+          timing.x2, timing.y2};
+      auto append = [&](const gfx::Keyframe* frame) {
+        if (transform) {
+          AppendTransform(track,
+                          static_cast<const gfx::TransformKeyframe*>(frame)
+                              ->ResolvedValue());
+        } else {
+          track.push_back(
+              static_cast<const gfx::FloatKeyframe*>(frame)->Value());
+        }
+      };
+      append(property.keyframes.front().get());
+      const auto next = track.size();
+      track.resize<true>(next + kHeader);
+      track[next] = 1;
+      append(property.keyframes.back().get());
       base::android::ScopedLocalJavaRef<jfloatArray> values(
           env, env->NewFloatArray(track.size()));
       env->SetFloatArrayRegion(values.Get(), 0, track.size(), track.data());
@@ -504,7 +612,7 @@ void PaintingContextAndroid::ApplyPlatformAnimationCommands(
       playback->AddRef();
       Java_PaintingContext_startPlatformTransition(
           env, ui.Get(), id, command.animation_id, command.generation,
-          values.Get(), data.duration, data.delay,
+          transform, values.Get(), data.duration, data.delay,
           reinterpret_cast<jlong>(playback.get()), command.executor);
     }
   });

@@ -1023,6 +1023,9 @@ public abstract class LynxUI<T extends View> extends LynxBaseUI implements IProc
     }
     // 3. Apply transition
     if (null != mTransitionAnimator) {
+      if (hasSizeChanged()) {
+        mBackgroundManager.updateRoutedTranslation();
+      }
       mTransitionAnimator.startTransitions();
     }
 
