@@ -20,6 +20,7 @@ type CliOptions = {
   mode: 'render' | 'preview';
   initialTemplate?: TemplateInput;
   outputPath: string;
+  tracePath?: string;
   width: number;
   height: number;
   devicePixelRatio: number;
@@ -51,6 +52,8 @@ Options:
   -t, --template <path>            Local Lynx bundle path.
   -u, --url <url>                  Remote http(s) Lynx bundle URL.
   -o, --output <path>              PNG output path. Defaults to screenshot.png.
+  --trace <path>                   Write a Perfetto trace through the screenshot or preview first frame.
+                                   Requires a template input. Works with --no-debug-router.
   -w, --width <number>             View width in CSS px. Defaults to ${DEFAULT_WIDTH}.
   --height <number>                View height in CSS px. Defaults to ${DEFAULT_HEIGHT}.
   --dpr, --device-pixel-ratio <n>  Device pixel ratio. Defaults to ${DEFAULT_DPR}.
@@ -146,6 +149,7 @@ function parseArgs(argv: string[]): CliOptions | undefined {
 
   let initialTemplate: TemplateInput | undefined;
   let outputPath = 'screenshot.png';
+  let tracePath: string | undefined;
   let width = DEFAULT_WIDTH;
   let height = DEFAULT_HEIGHT;
   let devicePixelRatio = DEFAULT_DPR;
@@ -198,6 +202,12 @@ function parseArgs(argv: string[]): CliOptions | undefined {
     ) {
       const result = readOptionValue(args, index, arg);
       width = parsePositiveNumber(result.value, 'width');
+      if (result.consumed) {
+        index++;
+      }
+    } else if (arg === '--trace' || arg.startsWith('--trace=')) {
+      const result = readOptionValue(args, index, arg);
+      tracePath = path.resolve(result.value);
       if (result.consumed) {
         index++;
       }
@@ -270,6 +280,20 @@ function parseArgs(argv: string[]): CliOptions | undefined {
     }
   }
 
+  if (tracePath) {
+    if (!initialTemplate) {
+      throw new Error('--trace requires a Lynx bundle path or URL');
+    }
+    if (
+      (mode === 'render' && tracePath === path.resolve(outputPath)) ||
+      (initialTemplate.templateKind === 'path' &&
+        tracePath === path.resolve(initialTemplate.templateSource))
+    ) {
+      throw new Error(
+        '--trace must use a different path from the bundle and PNG'
+      );
+    }
+  }
   if (!initialTemplate && !debugRouter) {
     throw new Error('missing Lynx bundle path or URL');
   }
@@ -278,6 +302,7 @@ function parseArgs(argv: string[]): CliOptions | undefined {
     mode,
     initialTemplate,
     outputPath,
+    tracePath,
     width,
     height,
     devicePixelRatio,
@@ -293,7 +318,6 @@ function parseArgs(argv: string[]): CliOptions | undefined {
 
 function initDebugRouter(options: CliOptions): void {
   const schema = options.debugRouterSchema;
-  LynxEnv.init();
   if (schema) {
     const connected = LynxEnv.connectDevtools(schema);
     if (!connected) {
@@ -542,10 +566,42 @@ export async function runNodeLynxCli(): Promise<void> {
     LynxEnv.setLogLevel(options.logLevel);
   }
 
-  if (options.mode === 'preview') {
-    if (options.debugRouter) {
-      initDebugRouter(options);
+  const filePath = options.tracePath;
+  if (options.debugRouter || filePath) {
+    LynxEnv.init({
+      enableDevtool: options.debugRouter,
+      enableTrace: !!filePath,
+    });
+  }
+  if (options.debugRouter) {
+    initDebugRouter(options);
+  }
+  if (!filePath) {
+    return runCommand(options);
+  }
+
+  await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
+  await LynxEnv.startTrace({ filePath });
+  let recording = true;
+  const stopTrace = async () => {
+    if (recording) {
+      recording = false;
+      await LynxEnv.stopTrace();
     }
+  };
+  try {
+    await runCommand(options, stopTrace);
+  } finally {
+    // Flush even if view creation, template loading or capture fails.
+    await stopTrace();
+  }
+}
+
+async function runCommand(
+  options: CliOptions,
+  stopTrace?: () => Promise<void>
+): Promise<void> {
+  if (options.mode === 'preview') {
     let cleanupDebugRouter = (): void => undefined;
     if (!options.initialTemplate) {
       const debugRouterClose = createDebugRouterCloseHandle();
@@ -580,6 +636,7 @@ export async function runNodeLynxCli(): Promise<void> {
       }
       await loadTemplateIntoView(view, options);
       await view.waitForFrame();
+      await stopTrace?.();
       console.log('Node Lynx preview window opened. Close the window to exit.');
       await view.waitUntilClosed();
     } finally {
@@ -587,10 +644,6 @@ export async function runNodeLynxCli(): Promise<void> {
       view.destroy();
     }
     return;
-  }
-
-  if (options.debugRouter) {
-    initDebugRouter(options);
   }
 
   let cleanupDebugRouter = (): void => undefined;
@@ -627,6 +680,7 @@ export async function runNodeLynxCli(): Promise<void> {
   try {
     await loadTemplateIntoView(view, options);
     const png = await view.screenshot({ settleMs: options.screenshotDelayMs });
+    await stopTrace?.();
     await fs.promises.mkdir(path.dirname(outputPath), { recursive: true });
     await fs.promises.writeFile(outputPath, png);
     console.log(`Headless Lynx screenshot written to: ${outputPath}`);

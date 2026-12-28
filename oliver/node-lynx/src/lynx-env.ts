@@ -1,4 +1,5 @@
 import { release } from 'os';
+import { resolve } from 'path';
 import { loadNodeLynxNativeBinding } from './headless-lynx-view';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -25,13 +26,37 @@ const LOG_LEVEL_VALUES: Record<LynxLogLevel, number> = {
   silent: 6,
 };
 
-export class LynxEnv {
-  static init(): void {
-    const lynx = loadNodeLynxNativeBinding();
-    lynx.initGlobalEnv();
-    lynx.LynxEnv.setDevtoolSwitch('enable_devtool', true);
-    lynx.LynxEnv.setDevtoolSwitch('enable_quickjs_debug', true);
+export interface LynxEnvOptions {
+  /** Opt into DevTools before creating the first view. Defaults to false. */
+  enableDevtool?: boolean;
+  /** Allow startTrace to record a process-wide trace. Defaults to false. */
+  enableTrace?: boolean;
+}
 
+export interface LynxTraceOptions {
+  /** Output file in an existing directory. Existing contents are replaced. */
+  filePath: string;
+}
+
+export class LynxEnv {
+  private static traceEnabled = false;
+
+  static init({
+    enableDevtool = false,
+    enableTrace = false,
+  }: LynxEnvOptions = {}): void {
+    if (
+      typeof enableDevtool !== 'boolean' ||
+      typeof enableTrace !== 'boolean'
+    ) {
+      throw new TypeError('enableDevtool and enableTrace must be booleans');
+    }
+    const lynx = loadNodeLynxNativeBinding();
+    if (!enableDevtool) {
+      lynx.initGlobalEnv(false);
+      LynxEnv.traceEnabled = enableTrace;
+      return;
+    }
     // Set default clientInfo for debug router
     const defaultKeys = [
       'App',
@@ -47,7 +72,34 @@ export class LynxEnv {
       release(),
       packageJson.version ?? '0.0.0',
     ];
-    lynx.LynxEnv.setAppInfo(defaultKeys, defaultValues);
+    lynx.initGlobalEnv(true, defaultKeys, defaultValues);
+    LynxEnv.traceEnabled = enableTrace;
+    lynx.LynxEnv.setDevtoolSwitch('enable_devtool', true);
+    lynx.LynxEnv.setDevtoolSwitch('enable_quickjs_debug', true);
+  }
+
+  /** Start a process-wide Perfetto recording without connecting DevTools. */
+  static async startTrace({ filePath }: LynxTraceOptions): Promise<void> {
+    if (!LynxEnv.traceEnabled) {
+      throw new Error(
+        'Call LynxEnv.init({ enableTrace: true }) before recording'
+      );
+    }
+    if (
+      typeof filePath !== 'string' ||
+      !filePath.trim() ||
+      filePath.includes('\0')
+    ) {
+      throw new TypeError(
+        'filePath must be a non-empty path without null bytes'
+      );
+    }
+    await loadNodeLynxNativeBinding().LynxEnv.startTrace(resolve(filePath));
+  }
+
+  /** Resolve once the recording is stopped and the file is closed. */
+  static async stopTrace(): Promise<void> {
+    await loadNodeLynxNativeBinding().LynxEnv.stopTrace();
   }
 
   static setAppInfo(

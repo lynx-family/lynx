@@ -137,8 +137,14 @@ export type NativeBinding = {
     nativeModuleMethods?: string[][],
     mtsModuleMethods?: string[][]
   ) => NativeHeadlessLynxView;
-  initGlobalEnv(): void;
+  initGlobalEnv(
+    enableDevtool: boolean,
+    defaultKeys?: string[],
+    defaultValues?: string[]
+  ): void;
   LynxEnv: {
+    startTrace(filePath: string): Promise<void>;
+    stopTrace(): Promise<void>;
     connectDevtools(schema: string): boolean;
     setAppInfo(optionKeys: string[], optionValues: string[]): void;
     setClosePageCallback(callback?: (() => void) | null): void;

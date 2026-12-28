@@ -31,6 +31,7 @@ node-lynx render \
   --output ./gallery.png \
   --timeout 30000 \
   --screenshot-delay 500 \
+  --trace ./render.pftrace \
   --no-debug-router
 ```
 
@@ -65,6 +66,10 @@ Rules:
   `width * dpr` by `height * dpr`.
 - `--output` defaults to `screenshot.png` and parent directories are created
   recursively.
+- `--trace <path>` records a Perfetto trace from view creation through the
+  screenshot (`render`) or first frame (`preview`). It requires an initial
+  template. The CLI creates parent directories and replaces an existing trace.
+  Recording stops before waiting for DebugRouter or window closure.
 - `--timeout <ms>` is the maximum wait for bundle download, template load, CDP
   calls, and first-frame submission. It defaults to `10000`.
 - `--screenshot-delay <ms>` waits after first-frame submission and before
@@ -170,6 +175,43 @@ Useful APIs:
 - `screenshot({ settleMs })` returns a PNG buffer.
 - `destroy()` releases the native view. Always call it in a `finally` block.
 
+### DevTools and Perfetto tracing
+
+Both options default to `false`, including when you omit `LynxEnv.init()`.
+Before creating a view, call `LynxEnv.init({ enableDevtool: true })` for
+CDP, DebugRouter or OpenCard. The preview CLI opts in unless passed `--no-debug-router`.
+The first initialization or view fixes the DevTools policy for the process.
+Calling `setAppInfo()` before initialization leaves the policy unset. If you
+enable DevTools, those values take precedence over the default app info.
+
+To record without DevTools, enable tracing and select the recording interval:
+
+```js
+const { LynxEnv, HeadlessLynxView } = require('@lynx-js/node-lynx');
+
+LynxEnv.init({ enableTrace: true });
+
+async function recordRender(template, filePath) {
+  await LynxEnv.startTrace({ filePath });
+  try {
+    const view = new HeadlessLynxView({});
+    try {
+      await view.loadTemplate(template, { url: 'example' });
+    } finally {
+      view.destroy();
+    }
+  } finally {
+    await LynxEnv.stopTrace();
+  }
+}
+```
+
+The output directory must exist. Starting a recording replaces the file.
+Await each call. Only one recording can run per process and it includes all
+views. Stop it from the same Node.js environment before starting another.
+After `stopTrace()` resolves, open the file in Perfetto. To record while
+debugging, set both options to `true` and avoid concurrent CDP tracing.
+
 Lynx logging is process-wide. Set the minimum level before creating a view:
 
 ```js
@@ -274,7 +316,7 @@ const {
   LynxEnv,
 } = require('@lynx-js/node-lynx');
 
-LynxEnv.init();
+LynxEnv.init({ enableDevtool: true });
 LynxEnv.setAppInfo(['App', 'AppVersion'], ['LynxPlayground', '0.0.2']);
 
 const OpenCardManager =
