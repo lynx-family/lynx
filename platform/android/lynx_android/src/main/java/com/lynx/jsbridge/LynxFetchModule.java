@@ -15,11 +15,13 @@ import com.lynx.react.bridge.JavaOnlyMap;
 import com.lynx.react.bridge.ReadableMap;
 import com.lynx.tasm.base.TraceEvent;
 import com.lynx.tasm.base.trace.TraceEventDef;
+import com.lynx.tasm.service.ILynxHttpRequestOperation;
 import com.lynx.tasm.service.ILynxHttpService;
 import com.lynx.tasm.service.LynxHttpRequestCallback;
 import com.lynx.tasm.service.LynxServiceCenter;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
 public class LynxFetchModule extends LynxModule {
@@ -29,17 +31,50 @@ public class LynxFetchModule extends LynxModule {
   private static final String streamingEventNamePrefix = "LynxFetchModuleStreamingEvent";
   private static final String deprecatedStreamingFlag = "useStreaming";
   private static final String standardStreamingFlag = "enableFetchAPIStandardStreaming";
+  private static final ILynxHttpRequestOperation NO_OPERATION = new ILynxHttpRequestOperation() {
+    @Override
+    public void cancel() {}
+  };
+  private final Map<String, ILynxHttpRequestOperation> mPendingRequests = new ConcurrentHashMap<>();
 
   public LynxFetchModule(Context context, Object sender) {
     super(context);
     mSender = (LynxFetchModuleEventSender) sender;
   }
 
+  private void addPendingRequest(String requestId) {
+    if (!requestId.isEmpty()) {
+      mPendingRequests.put(requestId, NO_OPERATION);
+    }
+  }
+
+  private void setPendingRequestOperation(String requestId, ILynxHttpRequestOperation operation) {
+    if (requestId.isEmpty()) {
+      return;
+    }
+    // The request might have been finished synchronously.
+    if (operation != null) {
+      mPendingRequests.replace(requestId, NO_OPERATION, operation);
+    } else {
+      // A request which can not be canceled does not need to be tracked.
+      mPendingRequests.remove(requestId, NO_OPERATION);
+    }
+  }
+
+  private void removePendingRequest(String requestId) {
+    if (!requestId.isEmpty()) {
+      mPendingRequests.remove(requestId);
+    }
+  }
+
   private void request(ILynxHttpService httpService, HttpRequest httpRequest, String url,
-      Callback resolve, LynxNetworkRequestObserver networkObserver, String networkRequestId) {
-    httpService.request(httpRequest, new LynxHttpRequestCallback() {
+      String requestId, Callback resolve, LynxNetworkRequestObserver networkObserver,
+      String networkRequestId) {
+    addPendingRequest(requestId);
+    LynxHttpRequestCallback callback = new LynxHttpRequestCallback() {
       @Override
       public void invoke(@NonNull HttpResponse response) {
+        removePendingRequest(requestId);
         byte[] responseBody = response.getHttpBody() != null ? response.getHttpBody() : new byte[0];
         JavaOnlyMap responseHeaders = response.getHttpHeaders();
         String statusText = response.getStatusText() != null ? response.getStatusText() : "";
@@ -65,16 +100,25 @@ public class LynxFetchModule extends LynxModule {
         resp.put("lynxExtension", customInfo);
         resolve.invoke(resp);
       }
-    });
+    };
+    setPendingRequestOperation(requestId, httpService.requestCancelable(httpRequest, callback));
   }
 
   private void requestStreaming(ILynxHttpService httpService, HttpRequest httpRequest, String url,
-      Callback resolve, LynxNetworkRequestObserver networkObserver, String networkRequestId) {
+      String requestId, Callback resolve, LynxNetworkRequestObserver networkObserver,
+      String networkRequestId) {
     String streamingId = streamingEventNamePrefix + streamingCounter.getAndIncrement();
     HttpStreamingDelegate delegate =
-        new HttpStreamingDelegate(streamingId, mSender, networkObserver, networkRequestId);
+        new HttpStreamingDelegate(streamingId, mSender, networkObserver, networkRequestId) {
+          @Override
+          public void onEnd() {
+            super.onEnd();
+            removePendingRequest(requestId);
+          }
+        };
 
-    httpService.requestStreaming(httpRequest, new LynxHttpRequestCallback() {
+    addPendingRequest(requestId);
+    LynxHttpRequestCallback callback = new LynxHttpRequestCallback() {
       @Override
       public void invoke(@NonNull HttpResponse response) {
         JavaOnlyMap responseHeaders = response.getHttpHeaders();
@@ -96,7 +140,9 @@ public class LynxFetchModule extends LynxModule {
         resp.put("lynxExtension", customInfo);
         resolve.invoke(resp);
       }
-    }, delegate);
+    };
+    setPendingRequestOperation(
+        requestId, httpService.requestStreamingCancelable(httpRequest, callback, delegate));
   }
 
   private void traceFetchRequest(String url) {
@@ -114,6 +160,7 @@ public class LynxFetchModule extends LynxModule {
   @LynxMethod
   public void fetch(final ReadableMap request, final Callback resolve, final Callback reject) {
     String url = request.getString("url", "");
+    String requestId = request.getString("requestId", "");
     traceFetchRequest(url);
 
     HttpRequest httpRequest = new HttpRequest();
@@ -147,9 +194,21 @@ public class LynxFetchModule extends LynxModule {
     }
 
     if (!useStreaming) {
-      request(httpService, httpRequest, url, resolve, networkObserver, networkRequestId);
+      request(httpService, httpRequest, url, requestId, resolve, networkObserver, networkRequestId);
     } else {
-      requestStreaming(httpService, httpRequest, url, resolve, networkObserver, networkRequestId);
+      requestStreaming(
+          httpService, httpRequest, url, requestId, resolve, networkObserver, networkRequestId);
+    }
+  }
+
+  @LynxMethod
+  public void cancel(final String requestId) {
+    if (requestId == null) {
+      return;
+    }
+    ILynxHttpRequestOperation operation = mPendingRequests.remove(requestId);
+    if (operation != null) {
+      operation.cancel();
     }
   }
 }
