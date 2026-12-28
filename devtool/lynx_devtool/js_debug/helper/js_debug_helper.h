@@ -5,6 +5,7 @@
 #ifndef DEVTOOL_LYNX_DEVTOOL_JS_DEBUG_HELPER_JS_DEBUG_HELPER_H_
 #define DEVTOOL_LYNX_DEVTOOL_JS_DEBUG_HELPER_JS_DEBUG_HELPER_H_
 
+#include <atomic>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -20,6 +21,8 @@
 namespace lynx {
 namespace devtool {
 
+class BtsCoverage;
+
 class JSDebugHelper {
  public:
   BASE_EXPORT static JSDebugHelper* GetInstance();
@@ -28,9 +31,7 @@ class JSDebugHelper {
     v8_proxy_ = std::move(proxy);
   }
 
-  BASE_EXPORT void SetQuickJSProxy(std::unique_ptr<JSDebugProxy> proxy) {
-    quickjs_proxy_ = std::move(proxy);
-  }
+  BASE_EXPORT void SetQuickJSProxy(std::unique_ptr<JSDebugProxy> proxy);
 
   BASE_EXPORT void SetLepusProxy(std::unique_ptr<JSDebugProxy> proxy) {
     lepus_proxy_ = std::move(proxy);
@@ -48,6 +49,7 @@ class JSDebugHelper {
   BASE_EXPORT void SetRTSInspectorManagerCreator(
       std::function<std::unique_ptr<lepus::LepusInspectorManager>()> creator);
 
+  BtsCoverage* GetBtsCoverage() const;
   void RegisterNapiRuntimeProxy();
   std::unique_ptr<runtime::js::Runtime> MakeRuntime(const std::string& vm_type);
 #if ENABLE_TRACE_PERFETTO
@@ -62,6 +64,11 @@ class JSDebugHelper {
   JSDebugHelper& operator=(JSDebugHelper&&) = delete;
 
  private:
+  // A static slot keeps the layout of the helper and all proxy vtables stable.
+  using CoverageGetter = BtsCoverage* (*)();
+  [[gnu::weak]] BASE_EXPORT static std::atomic<CoverageGetter>&
+  QuickJSCoverageGetter();
+
   JSDebugHelper() = default;
   void EnsureRTSInspectorManagerCreatorRegistered();
   void RegisterRTSInspectorManagerCreatorByPlatform();

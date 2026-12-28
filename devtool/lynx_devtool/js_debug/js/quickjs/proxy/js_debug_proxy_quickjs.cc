@@ -5,10 +5,21 @@
 #include "devtool/lynx_devtool/js_debug/js/quickjs/proxy/js_debug_proxy_quickjs.h"
 
 #include "core/runtime/js/jsi/quickjs/quickjs_api.h"
+#include "devtool/lynx_devtool/bts_coverage/bts_coverage_controller.h"
+#include "devtool/lynx_devtool/js_debug/helper/js_debug_helper.h"
 #include "devtool/lynx_devtool/js_debug/js/quickjs/manager/quickjs_inspector_manager_impl.h"
 
 namespace lynx {
 namespace devtool {
+
+void JSDebugHelper::SetQuickJSProxy(std::unique_ptr<JSDebugProxy> proxy) {
+  auto get = proxy ? &BtsCoverageController::GetIfSupported : nullptr;
+  quickjs_proxy_ = std::move(proxy);
+  // Older DevTool libraries only know the original proxy fields.
+  if (QuickJSCoverageGetter) {
+    QuickJSCoverageGetter().store(get, std::memory_order_release);
+  }
+}
 
 std::unique_ptr<runtime::js::RuntimeInspectorManager>
 JSDebugProxyQuickJS::CreateRuntimeInspectorManager() {

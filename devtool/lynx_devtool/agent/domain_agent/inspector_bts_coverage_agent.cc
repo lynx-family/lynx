@@ -11,17 +11,17 @@
 
 #include "base/include/fml/task_runner.h"
 #include "core/renderer/utils/lynx_env.h"
-#include "core/runtime/js/jsi/jsi.h"
-#include "core/runtime/js/jsi/quickjs/quickjs_bts_coverage.h"
 #include "devtool/base_devtool/native/public/cdp_param_utils.h"
 #include "devtool/base_devtool/native/public/cdp_responder.h"
 #include "devtool/lynx_devtool/agent/lynx_devtool_mediator_base.h"
-#include "devtool/lynx_devtool/bts_coverage/bts_coverage_controller.h"
+#include "devtool/lynx_devtool/bts_coverage/bts_coverage.h"
+#include "devtool/lynx_devtool/js_debug/helper/js_debug_helper.h"
 #include "third_party/modp_b64/modp_b64.h"
 
 namespace lynx::devtool {
 namespace {
-using CoverageHandler = void (*)(const std::shared_ptr<CDPResponder>&,
+using CoverageHandler = void (*)(BtsCoverage*,
+                                 const std::shared_ptr<CDPResponder>&,
                                  const Json::Value&,
                                  const fml::RefPtr<fml::TaskRunner>&);
 
@@ -33,12 +33,13 @@ Json::Value CoverageResultInfo(const std::string& recording_id) {
   return result;
 }
 
-void GetCoverageStatus(const std::shared_ptr<CDPResponder>& responder,
+void GetCoverageStatus(BtsCoverage* coverage,
+                       const std::shared_ptr<CDPResponder>& responder,
                        const Json::Value&,
                        const fml::RefPtr<fml::TaskRunner>&) {
-  const auto status = BtsCoverageController::GetInstance().GetStatus();
+  const auto status = coverage ? coverage->GetStatus() : BtsCoverage::Status{};
   auto result = CoverageResultInfo(status.recording_id);
-  result["supported"] = runtime::js::IsQuickjsBtsCoverageSupported();
+  result["supported"] = coverage != nullptr;
   result["recording"] = status.recording;
   result["stopping"] = status.stopping;
   result["ended"] = status.ended;
@@ -46,42 +47,9 @@ void GetCoverageStatus(const std::shared_ptr<CDPResponder>& responder,
   responder->SendSuccess(std::move(result));
 }
 
-using runtime::js::QuickjsBtsCoverageCallbacks;
-using runtime::js::QuickjsBtsCoverageScript;
-using runtime::js::Runtime;
-
-int32_t RecordScript(Runtime& runtime, const QuickjsBtsCoverageScript& script,
-                     QuickjsBtsCoverageCallbacks::Dump dump) {
-  std::weak_ptr<runtime::js::JSIContext> context = runtime.getSharedContext();
-  return BtsCoverageController::GetInstance().RecordScript(
-      reinterpret_cast<uintptr_t>(&runtime), runtime.getRuntimeId(),
-      runtime.GetPageUrl(), script,
-      [context, dump](int32_t id, size_t limit) {
-        auto owner = context.lock();
-        return owner ? dump(*owner, id, limit) : std::string();
-      },
-      // Snapshot and destruction run on the owning JS thread. Destruction
-      // removes the record before the runtime is released.
-      [&runtime] { return runtime.GetPageUrl(); });
-}
-
-void FinishRuntime(const Runtime& runtime) {
-  BtsCoverageController::GetInstance().RuntimeDestroyed(
-      reinterpret_cast<uintptr_t>(&runtime));
-}
-
-constexpr QuickjsBtsCoverageCallbacks kRecordingCallbacks{RecordScript,
-                                                          FinishRuntime};
-constexpr QuickjsBtsCoverageCallbacks kStoppingCallbacks{nullptr,
-                                                         FinishRuntime};
-
-void StartCoverage(const std::shared_ptr<CDPResponder>& responder,
+void StartCoverage(BtsCoverage* coverage,
+                   const std::shared_ptr<CDPResponder>& responder,
                    const Json::Value&, const fml::RefPtr<fml::TaskRunner>&) {
-  if (!runtime::js::IsQuickjsBtsCoverageSupported()) {
-    responder->SendError(CDPErrorCode::ServerError,
-                         "Local BTS coverage requires the QuickJS runtime");
-    return;
-  }
   auto& env = tasm::LynxEnv::GetInstance();
   if (!env.IsDevToolEnabled() && !env.IsDebugModeEnabled()) {
     responder->SendError(CDPErrorCode::ServerError,
@@ -89,17 +57,17 @@ void StartCoverage(const std::shared_ptr<CDPResponder>& responder,
     return;
   }
   std::string recording_id, error;
-  if (!BtsCoverageController::GetInstance().Start(recording_id, error)) {
+  if (!coverage->Start(recording_id, error)) {
     responder->SendError(CDPErrorCode::ServerError, error);
     return;
   }
-  runtime::js::SetQuickjsBtsCoverageCallbacks(&kRecordingCallbacks);
   auto result = CoverageResultInfo(recording_id);
   result["started"] = true;
   responder->SendSuccess(std::move(result));
 }
 
-void EndCoverage(const std::shared_ptr<CDPResponder>& responder,
+void EndCoverage(BtsCoverage* coverage,
+                 const std::shared_ptr<CDPResponder>& responder,
                  const Json::Value& params,
                  const fml::RefPtr<fml::TaskRunner>& runner) {
   if (params.isMember("recordingId") &&
@@ -117,12 +85,10 @@ void EndCoverage(const std::shared_ptr<CDPResponder>& responder,
                          "timeoutMs must be an integer between 1 and 60000");
     return;
   }
-  auto& controller = BtsCoverageController::GetInstance();
   std::string error;
-  if (!controller.End(
+  if (!coverage->End(
           params.get("recordingId", "").asString(), timeout_ms, runner,
-          [responder](const BtsCoverageController::Result& result) {
-            runtime::js::SetQuickjsBtsCoverageCallbacks(nullptr);
+          [responder](const BtsCoverage::Result& result) {
             Json::Value response(Json::objectValue);
             response["recordingId"] = result.recording_id;
             response["dataLossOccurred"] = result.data_loss;
@@ -132,11 +98,10 @@ void EndCoverage(const std::shared_ptr<CDPResponder>& responder,
     responder->SendError(CDPErrorCode::ServerError, error);
     return;
   }
-  if (controller.GetStatus().stopping)
-    runtime::js::SetQuickjsBtsCoverageCallbacks(&kStoppingCallbacks);
 }
 
-void ReadCoverage(const std::shared_ptr<CDPResponder>& responder,
+void ReadCoverage(BtsCoverage* coverage,
+                  const std::shared_ptr<CDPResponder>& responder,
                   const Json::Value& params,
                   const fml::RefPtr<fml::TaskRunner>&) {
   int requested_offset = 0;
@@ -149,8 +114,7 @@ void ReadCoverage(const std::shared_ptr<CDPResponder>& responder,
         "Expected a recordingId and a nonnegative byte offset");
     return;
   }
-  const auto capture = BtsCoverageController::GetInstance().GetResult(
-      params["recordingId"].asString());
+  const auto capture = coverage->GetResult(params["recordingId"].asString());
   if (!capture) {
     responder->SendError(CDPErrorCode::ServerError,
                          "Coverage capture is unavailable");
@@ -204,10 +168,16 @@ void InspectorBtsCoverageAgent::CallMethod(
                          "Cannot find default task runner");
     return;
   }
-  fml::TaskRunner::RunNowOrPostTask(runner,
-                                    [handler, responder, params, runner] {
-                                      handler(responder, params, runner);
-                                    });
+  fml::TaskRunner::RunNowOrPostTask(runner, [handler, responder, params,
+                                             runner] {
+    auto* coverage = JSDebugHelper::GetInstance()->GetBtsCoverage();
+    if (!coverage && handler != GetCoverageStatus) {
+      responder->SendError(CDPErrorCode::ServerError,
+                           "BTS coverage requires a compatible QuickJS bridge");
+      return;
+    }
+    handler(coverage, responder, params, runner);
+  });
 }
 
 }  // namespace lynx::devtool

@@ -10,14 +10,19 @@
 #define private public
 #define protected public
 
+#include "base/include/fml/message_loop.h"
 #include "core/renderer/utils/lynx_env.h"
+#include "core/runtime/js/jsi/quickjs/quickjs_bts_coverage.h"
 #include "devtool/base_devtool/native/public/abstract_devtool.h"
 #include "devtool/base_devtool/native/public/cdp_responder.h"
 #include "devtool/lynx_devtool/agent/domain_agent/inspector_bts_coverage_agent.h"
+#include "devtool/lynx_devtool/js_debug/helper/js_debug_helper.h"
+#include "devtool/lynx_devtool/js_debug/js/quickjs/proxy/js_debug_proxy_quickjs.h"
 #include "devtool/lynx_devtool/lynx_devtool_ng.h"
 #include "devtool/testing/mock/element_observer_mock.h"
 #include "devtool/testing/utils/devtool_env_testing.h"
 #include "third_party/googletest/googletest/include/gtest/gtest.h"
+#include "third_party/modp_b64/modp_b64.h"
 
 namespace lynx {
 namespace testing {
@@ -95,10 +100,31 @@ TEST_F(DevToolTransitionTest, RegistersBtsCoverageWithDevToolDisabled) {
   EXPECT_NE(dispatcher.GetAgent("BtsCoverage"), nullptr);
 }
 
+TEST_F(DevToolTransitionTest, BtsCoverageDetectsLateBridge) {
+  auto* helper = devtool::JSDebugHelper::GetInstance();
+  auto previous = std::move(helper->quickjs_proxy_);
+  helper->SetQuickJSProxy(nullptr);
+  devtool::InspectorBtsCoverageAgent agent;
+  auto before = CallBtsCoverage(agent, "BtsCoverage.getStatus")["result"];
+  EXPECT_FALSE(before["supported"].asBool());
+  EXPECT_TRUE(CallBtsCoverage(agent, "BtsCoverage.start").isMember("error"));
+
+  helper->SetQuickJSProxy(std::make_unique<devtool::JSDebugProxyQuickJS>());
+  auto after = CallBtsCoverage(agent, "BtsCoverage.getStatus")["result"];
+  EXPECT_EQ(after["supported"].asBool(),
+            runtime::js::IsQuickjsBtsCoverageSupported());
+  EXPECT_EQ(runtime::js::GetQuickjsBtsCoverageCallbacks(), nullptr);
+  helper->SetQuickJSProxy(std::move(previous));
+}
+
 TEST_F(DevToolTransitionTest, BtsCoverageProtocolRoundTrip) {
+  auto view_devtool = std::make_shared<devtool::LynxDevToolNG>(false);
   devtool::InspectorBtsCoverageAgent agent;
   const auto status = CallBtsCoverage(agent, "BtsCoverage.getStatus")["result"];
   ASSERT_TRUE(status["supported"].isBool());
+  ASSERT_EQ(status["supported"].asBool(),
+            runtime::js::IsQuickjsBtsCoverageSupported());
+  EXPECT_EQ(runtime::js::GetQuickjsBtsCoverageCallbacks(), nullptr);
   if (!status["supported"].asBool()) {
     GTEST_SKIP() << "BTS coverage requires the QuickJS runtime";
   }
@@ -126,9 +152,19 @@ TEST_F(DevToolTransitionTest, BtsCoverageProtocolRoundTrip) {
   const auto recording_id = started["recordingId"].asString();
   EXPECT_TRUE(started["started"].asBool());
   EXPECT_FALSE(recording_id.empty());
+
+  // Close the page before end to exercise the bridge's destruction snapshot.
+  {
+    fml::MessageLoop::EnsureInitializedForCurrentThread();
+    auto runtime = devtool::JSDebugProxyQuickJS().MakeRuntime();
+    runtime->InitRuntime(runtime->createContext(runtime->createVM(nullptr)));
+    auto source = std::make_shared<runtime::js::StringBuffer>("let value = 1;");
+    EXPECT_TRUE(runtime->evaluateJavaScript(source, "page.js").has_value());
+  }
   const auto recording =
       CallBtsCoverage(agent, "BtsCoverage.getStatus")["result"];
   EXPECT_TRUE(recording["recording"].asBool());
+  EXPECT_EQ(recording["runtimeCount"].asUInt64(), 1u);
   EXPECT_EQ(recording["recordingId"].asString(), recording_id);
 
   Json::Value params(Json::objectValue);
@@ -140,6 +176,7 @@ TEST_F(DevToolTransitionTest, BtsCoverageProtocolRoundTrip) {
   params.removeMember("timeoutMs");
   const auto ended =
       CallBtsCoverage(agent, "BtsCoverage.end", params)["result"];
+  EXPECT_EQ(runtime::js::GetQuickjsBtsCoverageCallbacks(), nullptr);
   ASSERT_EQ(ended["recordingId"].asString(), recording_id);
   ASSERT_TRUE(ended["dataLossOccurred"].isBool());
   EXPECT_FALSE(ended["dataLossOccurred"].asBool());
@@ -147,8 +184,13 @@ TEST_F(DevToolTransitionTest, BtsCoverageProtocolRoundTrip) {
   params["offset"] = 0;
   const auto read =
       CallBtsCoverage(agent, "BtsCoverage.read", params)["result"];
-  EXPECT_FALSE(read["data"].asString().empty());
   EXPECT_TRUE(read["eof"].asBool());
+  auto data = read["data"].asString();
+  Json::Value capture;
+  ASSERT_TRUE(Json::Reader().parse(lynx_modp_b64_decode(data), capture));
+  const auto& script = capture["records"][0]["coverage"]["result"][0];
+  EXPECT_EQ(script["url"].asString(), "page.js");
+  EXPECT_FALSE(script["functions"].empty());
   params["offset"] = -1;
   const auto invalid_read = CallBtsCoverage(agent, "BtsCoverage.read", params);
   EXPECT_EQ(invalid_read["error"]["code"].asInt(),
