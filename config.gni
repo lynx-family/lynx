@@ -34,9 +34,6 @@ declare_args() {
   # Include layer diagnostics by default in inspector-enabled Clay debug builds.
   enable_clay_inspector = is_debug
 
-  # Build Fragment painting for the Skity backend.
-  enable_clay_fragment = false
-
   build_lynx_lepus_node = false
 
   enable_fuzzertests = false

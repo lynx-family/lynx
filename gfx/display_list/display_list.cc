@@ -60,13 +60,11 @@ void DisplayList::ClearSubtreeProperties() {
 }
 
 void DisplayList::AppendItem(const DisplayListItem& item) {
-#if defined(ENABLE_CLAY_FRAGMENT)
   if (auto* recorder = GetRecorder()) {
     recorder->Record(item);
     // Hit testing and the layer tree still consume the structural commands.
     if (item.type == DisplayListOpType::kFill) return;
   }
-#endif
   content_items_->push_back(item);
 }
 
@@ -130,9 +128,7 @@ bool DisplayList::AppendDrawingContent(const DisplayList& source,
         default:
           break;
       }
-#if defined(ENABLE_CLAY_FRAGMENT)
       if (auto* recorder = GetRecorder()) recorder->Record(item);
-#endif
     }
   }
   appended_box_count = box_count;
