@@ -106,6 +106,8 @@ class EventDispatcher {
 
   void OnTapEvent(const ArkUI_UIInputEvent* event);
 
+  void DispatchAccessibilityTap(UIBase* target, const std::string& event_name);
+
   void OnClickEvent(const ArkUI_UIInputEvent* event);
 
   void OnGetVelocity(const ArkUI_GestureEvent* event);
