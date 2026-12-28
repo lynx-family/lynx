@@ -93,11 +93,9 @@ DisplayListBuilder& DisplayListBuilder::Transform(const gfx::Matrix44& matrix) {
 }
 
 DisplayList DisplayListBuilder::Build() {
-#if defined(ENABLE_CLAY_FRAGMENT)
   if (auto* recorder = display_list_.GetRecorder()) {
     recorder->Finish(display_list_.RootNeedClipBounds());
   }
-#endif
   return std::move(display_list_);
 }
 

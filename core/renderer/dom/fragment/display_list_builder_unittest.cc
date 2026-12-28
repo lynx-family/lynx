@@ -905,7 +905,6 @@ static std::string BuilderDrawingState(const DisplayListBuilder& builder) {
          ",\"dy\":" + std::to_string(list.GetRenderOffset()[1]) + "}";
 }
 
-#if defined(ENABLE_CLAY_FRAGMENT)
 TEST_F(DisplayListBuilderTest, RecorderReceivesRebasedCachedFills) {
   struct Recorder final : DisplayListRecorder {
     void Record(const DisplayListItem& item) override {
@@ -934,7 +933,6 @@ TEST_F(DisplayListBuilderTest, RecorderReceivesRebasedCachedFills) {
   EXPECT_EQ(recorder->fills, (std::vector<int32_t>{0, 1}));
   EXPECT_TRUE(recorder->clip_bounds);
 }
-#endif
 
 TEST(DisplayListBuilderDrawingAppendTest, TwoAppendsThenNextBox) {
   RoundedRectangle box;
