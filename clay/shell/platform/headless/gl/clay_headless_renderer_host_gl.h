@@ -6,10 +6,16 @@
 #define CLAY_SHELL_PLATFORM_HEADLESS_GL_CLAY_HEADLESS_RENDERER_HOST_GL_H_
 
 #include <atomic>
+#include <cstdint>
 #include <memory>
+#include <vector>
 
 #include "base/include/fml/thread.h"
 #include "clay/shell/platform/headless/gl/clay_headless_renderer_gl.h"
+
+namespace skity {
+class Pixmap;
+}  // namespace skity
 
 namespace clay {
 class SharedImageSink;
@@ -105,6 +111,12 @@ class ClayHeadlessRendererSharedImageHostGL final
   fml::Thread host_gl_thread_;
   std::shared_ptr<std::atomic_bool> draw_tasks_enabled_;
   std::unique_ptr<HostGLRenderer> host_gl_renderer_;
+  // Reused across frames on the host GL thread.
+#ifndef ENABLE_SKITY
+  std::vector<uint8_t> readback_pixels_;
+#else
+  std::unique_ptr<skity::Pixmap> readback_pixmap_;
+#endif
   fml::RefPtr<clay::SharedImageSink> shared_image_sink_;
   std::mutex shared_image_sink_mutex_;
   std::unique_ptr<ClayHeadlessRenderer> renderer_;
