@@ -18,6 +18,7 @@
 
 #include "base/include/float_comparison.h"
 #include "base/include/fml/task_runner.h"
+#include "base/include/timer/time_utils.h"
 #include "core/base/harmony/harmony_function_loader.h"
 #include "core/renderer/dom/fragment/event/platform_event_target_helper.h"
 #include "core/renderer/ui_wrapper/painting/native_painting_context_platform_ref.h"
@@ -1969,6 +1970,44 @@ void EventDispatcher::OnTapEvent(const ArkUI_UIInputEvent* event) {
                        runtime::CONSOLE_LOG_INFO);
   DispatchSingleTouchEvent(TouchEvent::TAP, event);
   DispatchTapEventToChildLynxPage(event);
+}
+
+void EventDispatcher::DispatchAccessibilityTap(UIBase* target,
+                                               const std::string& event_name) {
+  if (ui_owner_->Destroyed()) {
+    return;
+  }
+  auto* root = ui_owner_->Root();
+  if (target != root && !LynxUIHelper::UIIsParentOfAnotherUI(root, target)) {
+    return;
+  }
+
+  // Accessibility activation has no pointer sequence. Use the activated UI
+  // directly and report its center without changing the active touch target.
+  float local[2] = {target->width_ * 0.5f, target->height_ * 0.5f};
+  float page[2]{};
+  LynxUIHelper::ConvertPointFromUIToRootUI(page, target, local);
+  float client[2]{};
+  root->GetOffsetToWindow(client);
+  client[0] += page[0];
+  client[1] += page[1];
+
+  TouchEvent event(target->Sign(), event_name);
+  event.SetTimeStamp(base::CurrentSystemTimeMilliseconds());
+  event.SetTargetPoint(local);
+  event.SetPagePoint(page);
+  event.SetClientPoint(client);
+  event.SetCurrentTargetPoints(
+      GetCurrentTargetPoints(target, page, event_name));
+  event.SetTarget(target->WeakTarget());
+
+  // Accessibility clicks start at the focused node in the child page.
+  // Dispatch locally because the parent page has no event context for capture.
+  if (!target->ParentLynxPageUI().expired()) {
+    ui_owner_->HandleTouchEvent(event);
+    return;
+  }
+  ui_owner_->SendEvent(event);
 }
 
 void EventDispatcher::OnClickEvent(const ArkUI_UIInputEvent* event) {

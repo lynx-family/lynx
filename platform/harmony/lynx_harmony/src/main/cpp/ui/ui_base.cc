@@ -39,6 +39,7 @@
 #include "platform/harmony/lynx_harmony/src/main/cpp/animation/keyframe_manager.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/event/custom_event.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/event/event_dispatcher.h"
+#include "platform/harmony/lynx_harmony/src/main/cpp/event/touch_event.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/gesture/arena/gesture_arena_manager.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/gesture/handler/base_gesture_handler.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/lynx_context.h"
@@ -97,6 +98,8 @@ constexpr uint32_t kFlagRenderGroup = 1 << 15;
 constexpr uint32_t kFlagOffsetChanged = 1 << 16;
 constexpr uint32_t kFlagAccessibilityDescription = 1 << 17;
 
+constexpr uint32_t kFlagAccessibilityClick = 1 << 19;
+
 // std::sqrt(5.0) is not constexpr in C++17, so we use an approximation
 // to allow this value to be used in compile-time constants.
 // This value (~2.236068) is accurate enough for current use cases.
@@ -121,6 +124,22 @@ float DecodeAutoOffsetRotateAngle(float rotate) {
   return IsEncodedAutoOffsetRotate(rotate)
              ? kOffsetRotateAutoWithAngleBase - rotate
              : 0.f;
+}
+
+bool NeedsAccessibilityClickWorkaround(ArkUI_NodeType node_type) {
+  // Starting with HarmonyOS 7, a screen reader double-tap can generate touch
+  // events that follow the normal Lynx hit testing and tap dispatch path.
+  constexpr int kHarmonyOS7ApiVersion = 26;
+  static const bool kNeeded = OH_GetSdkApiVersion() < kHarmonyOS7ApiVersion;
+  // Moving accessibility focus to a draw node would hide the native scroll
+  // node's forward and backward scroll actions from screen readers.
+  // TODO: Set the scroll container's accessibility mode, label, description,
+  // and role on Node(). Register the CLICK action there when the container
+  // has its own tap or click handler. Keep these attributes and actions on
+  // Node() even when styles such as box-shadow create a draw node, so screen
+  // reader users can double-tap to activate the container and scroll forward
+  // or backward without moving focus.
+  return kNeeded && node_type != ARKUI_NODE_SCROLL;
 }
 }  // namespace
 
@@ -353,6 +372,9 @@ void UIBase::EventReceiver(ArkUI_NodeEvent* event) {
   }
   auto* ui = reinterpret_cast<UIBase*>(OH_ArkUI_NodeEvent_GetUserData(event));
   if (!ui) {
+    return;
+  }
+  if (ui->HandleAccessibilityAction(event)) {
     return;
   }
   ui->OnNodeEvent(event);
@@ -2407,6 +2429,9 @@ void UIBase::SetEvents(const std::vector<lepus::Value>& events) {
     }
     has_position_change_event |= !is_global_bind && name == "positionchange";
   }
+  if (NeedsAccessibilityClickWorkaround(node_type_)) {
+    dirty_flags_ |= kFlagAccessibilityClick;
+  }
   last_position_change_rect_.reset();
   if (context_ != nullptr && context_->GetUIOwner() != nullptr) {
     context_->GetUIOwner()->UpdatePositionChangeListener(
@@ -2711,6 +2736,18 @@ void UIBase::InitDrawNode(DrawNodeReason reason) {
                                    draw_node_);
     }
     manager.InsertNode(draw_node_, Node(), 0);
+    if (accessibility_status_ == LynxAccessibilityStatus::kFocus &&
+        NeedsAccessibilityClickWorkaround(node_type_)) {
+      // The content node was already exposed to accessibility. Hide it before
+      // applying the accessibility attributes to the new draw node.
+      manager.SetAttributeWithNumberValue(
+          Node(), NODE_ACCESSIBILITY_MODE,
+          static_cast<int32_t>(ARKUI_ACCESSIBILITY_MODE_DISABLED));
+      if (accessibility_mode_ == LynxAccessibilityMode::kEnable) {
+        dirty_flags_ |= kFlagAccessibilityMode;
+        ResetAccessibilityAttrs();
+      }
+    }
     if (renderer_ || for_filter) {
       auto& manager = NodeManager::Instance();
       auto move_attribute = [&](ArkUI_NodeAttributeType type) {
@@ -2773,6 +2810,8 @@ void UIBase::InitDrawNode(DrawNodeReason reason) {
 }
 
 void UIBase::DestroyDrawNode() {
+  // CLICK may be registered on the content node even without a draw node.
+  UpdateAccessibilityClick(false);
   if (draw_node_) {
     fragment_owner_clip_node_ = nullptr;
     fragment_owner_request_.reset();
@@ -3890,8 +3929,102 @@ bool UIBase::IsImportantForAccessibility() {
   return true;
 }
 
+bool UIBase::IsUserInteractionEnabledInHierarchy() const {
+  // Accessibility clicks bypass HitTest. Check the current interaction state
+  // of the target and its ancestors at dispatch time.
+  for (const auto* ui = this; ui; ui = ui->Parent()) {
+    if (!ui->user_interaction_enabled_) {
+      return false;
+    }
+  }
+  return true;
+}
+
+const char* UIBase::GetAccessibilityClickEventName() const {
+  // Prefer tap when both handlers are bound so each activation fires once.
+  if (HasResponseChainEvent(TouchEvent::TAP)) {
+    return TouchEvent::TAP;
+  }
+  if (HasResponseChainEvent(TouchEvent::CLICK)) {
+    return TouchEvent::CLICK;
+  }
+  return nullptr;
+}
+
+void UIBase::UpdateAccessibilityClick(bool accessible) {
+  if (!NeedsAccessibilityClickWorkaround(node_type_)) {
+    return;
+  }
+
+  // Expose CLICK on the draw node only when this UI is accessible and has
+  // its own tap or click handler.
+  auto* node =
+      accessible && GetAccessibilityClickEventName() ? DrawNode() : nullptr;
+  // No update is needed if the node is unchanged or both handles are null.
+  if (node == accessibility_click_node_) {
+    return;
+  }
+
+  auto& manager = NodeManager::Instance();
+  // Remove the callback and action from the old node before moving CLICK
+  // to a new draw node or disabling it altogether.
+  if (auto* old = accessibility_click_node_) {
+    accessibility_click_node_ = nullptr;
+    manager.UnregisterNodeEvent(old, NODE_ON_ACCESSIBILITY_ACTIONS);
+    manager.ResetAttribute(old, NODE_ACCESSIBILITY_ACTIONS);
+    if (old != Node()) {
+      manager.RemoveNodeEventReceiver(old, UIBase::EventReceiver);
+    }
+  }
+
+  // Listen only for accessibility actions so ordinary touches stay on their
+  // existing path. EventReceiver uses userData to identify the activated UI
+  // without hit testing.
+  if (!node ||
+      !manager.RegisterNodeEvent(node, NODE_ON_ACCESSIBILITY_ACTIONS, this)) {
+    return;
+  }
+
+  // Roll back the callback if ArkUI fails to expose the CLICK action.
+  ArkUI_NumberValue action{.u32 = ARKUI_ACCESSIBILITY_ACTION_CLICK};
+  ArkUI_AttributeItem item{.value = &action, .size = 1};
+  if (!manager.SetAttribute(node, NODE_ACCESSIBILITY_ACTIONS, &item)) {
+    manager.UnregisterNodeEvent(node, NODE_ON_ACCESSIBILITY_ACTIONS);
+    return;
+  }
+  if (node != Node()) {
+    // InitNode already added the receiver to the content node.
+    manager.AddNodeEventReceiver(node, UIBase::EventReceiver);
+  }
+  accessibility_click_node_ = node;
+}
+
+bool UIBase::HandleAccessibilityAction(ArkUI_NodeEvent* event) {
+  // A null handle leaves all events to OnNodeEvent. When CLICK moves to the
+  // outer draw node, both nodes share the same UIBase as userData. Check the
+  // source handle to ignore stale actions from the old node.
+  if (!accessibility_click_node_ ||
+      OH_ArkUI_NodeEvent_GetEventType(event) != NODE_ON_ACCESSIBILITY_ACTIONS ||
+      accessibility_click_node_ != OH_ArkUI_NodeEvent_GetNodeHandle(event)) {
+    return false;
+  }
+
+  auto* data = OH_ArkUI_NodeEvent_GetNodeComponentEvent(event);
+  auto* owner = context_->GetUIOwner();
+  if (owner && data && data->data[0].u32 == ARKUI_ACCESSIBILITY_ACTION_CLICK &&
+      IsImportantForAccessibility() && IsUserInteractionEnabledInHierarchy()) {
+    if (const auto* event_name = GetAccessibilityClickEventName()) {
+      owner->GetEventDispatcher()->DispatchAccessibilityTap(this, event_name);
+    }
+  }
+  // Consume actions from the registered node even when dispatch is blocked.
+  return true;
+}
+
 void UIBase::ResetAccessibilityAttrs() {
-  if (IsImportantForAccessibility()) {
+  const bool important = IsImportantForAccessibility();
+  UpdateAccessibilityClick(important);
+  if (important) {
     if (accessibility_status_ == LynxAccessibilityStatus::kFocus &&
         (dirty_flags_ &
          (kFlagAccessibilityMode | kFlagAccessibilityLabel |
@@ -3948,6 +4081,7 @@ void UIBase::OnNodeReadyForAccessibility() {
 
   if ((dirty_flags_ & kFlagAccessibilityMode) != 0) {
     if (accessibility_mode_ != LynxAccessibilityMode::kEnable) {
+      UpdateAccessibilityClick(false);
       accessibility_status_ = LynxAccessibilityStatus::kDisable;
       NodeManager::Instance().SetAttributeWithNumberValue(
           DrawNode(), NODE_ACCESSIBILITY_MODE,
@@ -3955,6 +4089,7 @@ void UIBase::OnNodeReadyForAccessibility() {
       return;
     }
     if (!IsImportantForAccessibility()) {
+      UpdateAccessibilityClick(false);
       return;
     }
     accessibility_status_ = LynxAccessibilityStatus::kFocus;
@@ -3965,6 +4100,9 @@ void UIBase::OnNodeReadyForAccessibility() {
   // For exclusive UI, do nothing
   if (accessibility_status_ != LynxAccessibilityStatus::kFocus) {
     return;
+  }
+  if (dirty_flags_ & (kFlagAccessibilityMode | kFlagAccessibilityClick)) {
+    UpdateAccessibilityClick(true);
   }
   if ((accessibility_mode_ == LynxAccessibilityMode::kEnable) &&
       (dirty_flags_ & kFlagAccessibilityLabel) != 0) {

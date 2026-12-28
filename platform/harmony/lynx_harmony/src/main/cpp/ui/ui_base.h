@@ -594,7 +594,11 @@ class LYNX_EXPORT UIBase : public std::enable_shared_from_this<UIBase>,
   static bool SetCrossLanguageAttributeAccess(ArkUI_NodeHandle node,
                                               bool enabled);
   void OnNodeReadyForAccessibility();
+  const char* GetAccessibilityClickEventName() const;
+  void UpdateAccessibilityClick(bool accessible);
+  bool HandleAccessibilityAction(ArkUI_NodeEvent* event);
   bool IsImportantForAccessibility();
+  bool IsUserInteractionEnabledInHierarchy() const;
   ArkUI_NodeType GetAccessibilityType(const std::string& traits);
   void ApplyOverflowClipPath(float width, float height,
                              const std::string& path);
@@ -691,6 +695,7 @@ class LYNX_EXPORT UIBase : public std::enable_shared_from_this<UIBase>,
   std::string accessibility_id_;
   std::string accessibility_label_;
   std::string accessibility_description_;
+  ArkUI_NodeHandle accessibility_click_node_{nullptr};
   LynxAccessibilityMode accessibility_mode_{LynxAccessibilityMode::kDisable};
   std::string accessibility_traits_{"none"};
   enum class LynxAccessibilityStatus {
