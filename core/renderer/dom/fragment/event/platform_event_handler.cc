@@ -113,6 +113,10 @@ uint32_t PlatformEventHandler::ResolveEventBehavior(
     const fml::RefPtr<PlatformEventTarget>& hit_target, float root_point[2],
     const PlatformEventThroughConfig& config) {
   consume_slide_event_angles_.clear();
+  if (target_tree && target_tree->IsTransferRoot() &&
+      !target_tree->IsVisible()) {
+    return kEventBehaviorEventThrough;
+  }
   if (!target_tree || !hit_target ||
       hit_target->RootId() != target_tree->Sign()) {
     return kEventBehaviorNone;
@@ -265,7 +269,8 @@ fml::RefPtr<event::TouchEvent> PlatformEventHandler::CreateRawTouchEvent(
       event_name, target_touches, source_event.TimeStamp());
   auto* event_target_helper = platform_ref_->GetEventTargetHelper();
   float screen_origin[2] = {0.f, 0.f};
-  event_target_helper->GetRootViewLocationOnScreen(screen_origin);
+  event_target_helper->GetRootViewLocationOnScreen(screen_origin,
+                                                   target_tree_sign_);
   const float physical_pixels_per_layout_unit =
       event_target_helper->GetPhysicalPixelsPerLayoutUnit();
 

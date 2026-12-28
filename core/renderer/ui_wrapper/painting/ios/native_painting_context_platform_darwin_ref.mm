@@ -20,6 +20,7 @@
 #import <Lynx/LynxTemplateData+Converter.h>
 #import <Lynx/LynxTextRenderManager.h>
 #import <Lynx/LynxTextRenderer.h>
+#import <Lynx/LynxUI+Internal.h>
 #import <Lynx/LynxUIContext.h>
 #import <Lynx/LynxUIListContainer+Internal.h>
 #import <Lynx/LynxUIOwner.h>
@@ -155,6 +156,34 @@ bool NativePaintingCtxPlatformDarwinRef::GetRootViewLocationInWindow(float locat
   return true;
 }
 
+UIView* NativePaintingCtxPlatformDarwinRef::GetEventRootHostView(int32_t root_id) {
+  auto* factory = static_cast<PlatformRendererDarwinFactory*>(view_factory_.get());
+  auto* context = factory != nullptr ? factory->GetContext() : nullptr;
+  if (!context) {
+    return nil;
+  }
+  if (root_id == kRootId) {
+    return context->GetContainerView();
+  }
+  LynxUI* root = [context->GetUIOwner() findUIBySign:root_id];
+  return root.touchEventSourceView ?: root.view;
+}
+
+bool NativePaintingCtxPlatformDarwinRef::GetRootLocation(int32_t root_id, CoordinateSpace space,
+                                                         float location[2]) {
+  UIView* host = GetEventRootHostView(root_id);
+  UIWindow* window = host.window;
+  if (window == nil) {
+    return false;
+  }
+  id<UICoordinateSpace> target =
+      space == CoordinateSpace::kScreen ? window.screen.coordinateSpace : window;
+  CGPoint origin = [host convertPoint:CGPointZero toCoordinateSpace:target];
+  location[0] = origin.x;
+  location[1] = origin.y;
+  return true;
+}
+
 void NativePaintingCtxPlatformDarwinRef::GetScreenSize(float size[2]) {
   if (size == nullptr) {
     return;
@@ -245,7 +274,7 @@ bool NativePaintingCtxPlatformDarwinRef::RequestRootFocus(int32_t root_id, bool 
   if (root_id != kRootId && !GetEventTargetHelper()->IsActiveEventRoot(root_id)) {
     return false;
   }
-  UIView* view = GetPlatformRendererView(root_id);
+  UIView* view = GetEventRootHostView(root_id);
   if (view.window == nil || (focused && !view.window.isKeyWindow)) {
     return false;
   }
@@ -263,7 +292,7 @@ void NativePaintingCtxPlatformDarwinRef::NotifyInputRootsStateChanged(UIWindow* 
   const auto& active_roots = GetEventTargetHelper()->GetActiveEventRootIds();
   roots.insert(roots.end(), active_roots.begin(), active_roots.end());
   for (int32_t root_id : roots) {
-    UIView* view = GetPlatformRendererView(root_id);
+    UIView* view = GetEventRootHostView(root_id);
     if (window != nil && view.window != window) {
       continue;
     }

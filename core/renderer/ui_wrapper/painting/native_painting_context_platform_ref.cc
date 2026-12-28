@@ -515,21 +515,27 @@ void NativePaintingCtxPlatformRef::ScheduleEnsureEventTargetTree(
     return;
   }
 
+  auto update = [root_id](NativePaintingCtxPlatformRef &context) {
+    context.scheduled_event_target_tree_update_.store(false);
+    if (root_id == kRootId) {
+      context.EnsureEventTargetTrees();
+    } else {
+      context.EnsureEventTargetTree(root_id);
+    }
+  };
   auto weak_this = weak_from_this();
   if (weak_this.expired() || !event_target_task_runner_) {
-    scheduled_event_target_tree_update_.store(false);
-    EnsureEventTargetTree(root_id);
+    update(*this);
     return;
   }
 
   event_target_task_runner_->PostDelayedTask(
-      [weak_this, root_id]() {
+      [weak_this, update]() {
         auto self = weak_this.lock();
         if (!self || self->destroyed_.load(std::memory_order_acquire)) {
           return;
         }
-        self->scheduled_event_target_tree_update_.store(false);
-        self->EnsureEventTargetTree(root_id);
+        update(*self);
       },
       fml::TimeDelta::FromMilliseconds(kEventTargetTreeUpdateIntervalMs));
 }
@@ -554,6 +560,19 @@ NativePaintingCtxPlatformRef::EnsureEventTargetTree(
     event_target_helper_->RefreshScrollOffsets(requested_tree);
   }
   return requested_tree;
+}
+
+bool NativePaintingCtxPlatformRef::EnsureEventTargetTrees() {
+  if (!EnsureEventTargetTree(kRootId)) {
+    return false;
+  }
+  const auto &active_roots = event_target_helper_->GetActiveEventRootIds();
+  const std::vector<int32_t> active_root_ids(active_roots.begin(),
+                                             active_roots.end());
+  for (int32_t root_id : active_root_ids) {
+    EnsureEventTargetTree(root_id);
+  }
+  return true;
 }
 
 fml::RefPtr<PlatformEventTarget>
@@ -655,10 +674,11 @@ NativePaintingCtxPlatformRef::GetTransformValueForEventTarget(
     quad[7] = box[3];
   }
 
-  // Use the helper's screen-coordinate semantics, reading the page root's
-  // platform position once for all corners.
   float origin[2] = {0.f, 0.f};
-  event_target_helper_->GetRootViewLocationOnScreen(origin);
+  if (!event_target_helper_->GetRootViewLocationOnScreen(origin,
+                                                         target->RootId())) {
+    return {};
+  }
   for (size_t i = 0; i < result.size(); i += 2) {
     float *point = result.data() + i;
     event_target_helper_->ConvertPointFromTargetToPageRootTarget(point, target,
@@ -670,15 +690,8 @@ NativePaintingCtxPlatformRef::GetTransformValueForEventTarget(
 
 std::vector<int32_t>
 NativePaintingCtxPlatformRef::CollectMeaningfulPaintingAreaRecords() {
-  if (EnsureEventTargetTree(kRootId) == nullptr) {
+  if (!EnsureEventTargetTrees()) {
     return {};
-  }
-  std::vector<int32_t> active_root_ids;
-  for (const auto root_id : event_target_helper_->GetActiveEventRootIds()) {
-    active_root_ids.push_back(root_id);
-  }
-  for (const auto root_id : active_root_ids) {
-    EnsureEventTargetTree(root_id);
   }
   for (const auto &it : event_target_helper_->GetEventRootTrees()) {
     event_target_helper_->RefreshScrollOffsets(it.second);
@@ -778,6 +791,14 @@ void NativePaintingCtxPlatformRef::SetPlatformEventRootOffset(int32_t root_id,
   }
   if (event_target_helper_->SetEventRootOffsetToPageRoot(root_id, offset_x,
                                                          offset_y)) {
+    RequestPositionChangeCheck();
+  }
+}
+
+void NativePaintingCtxPlatformRef::SetPlatformEventRootSize(int32_t root_id,
+                                                            float width,
+                                                            float height) {
+  if (event_target_helper_->SetEventRootSize(root_id, width, height)) {
     RequestPositionChangeCheck();
   }
 }

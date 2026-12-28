@@ -128,6 +128,7 @@ void PlatformPositionChangeObserver::DispatchPositionChange() {
   BASE_STATIC_STRING_DECL(kWindowY, "windowY");
 
   const float pixels_per_unit = helper->GetPhysicalPixelsPerLayoutUnit();
+  PlatformEventTargetHelper::RootOrigins root_origins;
 
   // Event callbacks can synchronously change listener registrations.
   signs.clear();
@@ -153,9 +154,14 @@ void PlatformPositionChangeObserver::DispatchPositionChange() {
                      [](float value) { return std::isfinite(value); })) {
       continue;
     }
+    const auto* window_origin = helper->GetCachedRootOrigin(
+        target->RootId(), CoordinateSpace::kWindow, origin, root_origins);
+    if (!window_origin) {
+      continue;
+    }
     const std::array<float, 4> window_rect = {
-        (rect[0] + origin[0]) * pixels_per_unit,
-        (rect[1] + origin[1]) * pixels_per_unit,
+        (rect[0] + window_origin[0]) * pixels_per_unit,
+        (rect[1] + window_origin[1]) * pixels_per_unit,
         (rect[2] - rect[0]) * pixels_per_unit,
         (rect[3] - rect[1]) * pixels_per_unit};
     if (last && *last == window_rect) {

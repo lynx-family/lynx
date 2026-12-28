@@ -233,6 +233,14 @@ public class NativePaintingContext implements IPaintingContext {
     nativeSetPlatformEventRootOffset(mNativePtr, rootSign, offsetX, offsetY);
   }
 
+  @Override
+  public void setPlatformEventRootSize(int rootSign, float width, float height) {
+    if (mNativePtr == 0 || mDestroyed) {
+      return;
+    }
+    nativeSetPlatformEventRootSize(mNativePtr, rootSign, width, height);
+  }
+
   public List<MeaningfulPaintingArea> getMeaningfulPaintingAreas() {
     if (mDestroyed || mNativePtr == 0) {
       return new ArrayList<>();
@@ -267,6 +275,9 @@ public class NativePaintingContext implements IPaintingContext {
 
   native void nativeSetPlatformEventRootOffset(
       long nativePtr, int rootSign, float offsetX, float offsetY);
+
+  native void nativeSetPlatformEventRootSize(
+      long nativePtr, int rootSign, float width, float height);
 
   native void nativeDestroy(long nativePtr);
 

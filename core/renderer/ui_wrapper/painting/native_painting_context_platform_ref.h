@@ -155,6 +155,7 @@ class NativePaintingCtxPlatformRef
   // offsets.
   fml::RefPtr<PlatformEventTarget> EnsureEventTargetTree(
       int32_t root_id, bool refresh_scroll_offsets = true);
+  bool EnsureEventTargetTrees();
   void ScheduleEnsureEventTargetTree(int32_t root_id);
   bool HasScheduledEventTargetTreeUpdate() const {
     return scheduled_event_target_tree_update_.load();
@@ -173,6 +174,7 @@ class NativePaintingCtxPlatformRef
   void SetPlatformEventRootActive(int32_t root_id, bool active);
   void SetPlatformEventRootOffset(int32_t root_id, float offset_x,
                                   float offset_y);
+  void SetPlatformEventRootSize(int32_t root_id, float width, float height);
   void StopExposure(const lepus::Value &options);
   void ResumeExposure();
   // Recheck positionchange targets after layout or scroll offsets change.
@@ -185,8 +187,16 @@ class NativePaintingCtxPlatformRef
       int32_t id, const std::string &method, const lepus::Value &params,
       base::MoveOnlyClosure<void, int32_t, const pub::Value &> callback);
 
-  // Get the location of the root view on the screen.
-  virtual void GetRootViewLocationOnScreen(float location[2]) {}
+  virtual bool GetRootLocation(int32_t root_id, CoordinateSpace space,
+                               float location[2]) {
+    return false;
+  }
+  virtual void GetRootViewLocationOnScreen(float location[2]) {
+    GetRootLocation(kRootId, CoordinateSpace::kScreen, location);
+  }
+  bool GetRootViewLocationInWindow(float location[2]) override {
+    return GetRootLocation(kRootId, CoordinateSpace::kWindow, location);
+  }
 
   // Get the size of the screen.
   virtual void GetScreenSize(float size[2]) {}
