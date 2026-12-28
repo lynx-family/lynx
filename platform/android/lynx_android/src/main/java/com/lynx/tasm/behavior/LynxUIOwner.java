@@ -1354,6 +1354,7 @@ public class LynxUIOwner {
           || rootHeight != rootView.getIntrinsicHeight()) {
         // Notify rootView the size of LynxUI tree has changed
         rootView.setIntrinsicContentSize(rootWidth, rootHeight);
+        mContext.notifyIntrinsicContentSizeChanged(rootWidth, rootHeight);
       }
     }
     requestPositionChangeEvents();

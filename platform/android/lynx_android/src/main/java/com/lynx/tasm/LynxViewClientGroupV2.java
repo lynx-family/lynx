@@ -42,6 +42,13 @@ public class LynxViewClientGroupV2 extends LynxViewClientV2 {
   }
 
   @Override
+  public void onIntrinsicContentSizeChanged(int width, int height) {
+    for (LynxViewClientV2 client : mClients) {
+      client.onIntrinsicContentSizeChanged(width, height);
+    }
+  }
+
+  @Override
   public void onPerformanceEvent(@NonNull PerformanceEntry entry) {
     for (LynxViewClientV2 client : mClients) {
       client.onPerformanceEvent(entry);
