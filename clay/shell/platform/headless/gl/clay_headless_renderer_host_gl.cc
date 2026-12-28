@@ -1061,6 +1061,11 @@ void ClayHeadlessRendererSharedImageHostGL::DestroyHostGLRendererSync() {
 
 void ClayHeadlessRendererSharedImageHostGL::
     DestroyHostGLRendererOnHostThread() {
+#ifndef ENABLE_SKITY
+  std::vector<uint8_t>().swap(readback_pixels_);
+#else
+  readback_pixmap_.reset();
+#endif
   if (!host_gl_renderer_) {
     return;
   }
@@ -1127,10 +1132,6 @@ void ClayHeadlessRendererSharedImageHostGL::Draw() {
   }
 
   skity::Matrix transformation;
-  std::unique_ptr<clay::SharedImageReadbackPixmap> readback_pixmap;
-#ifndef ENABLE_SKITY
-  std::vector<uint8_t> readback_pixels;
-#endif
   HostGLReadbackPixmap host_pixmap;
   {
     fml::RefPtr<clay::SharedImageBacking> backing =
@@ -1169,6 +1170,11 @@ void ClayHeadlessRendererSharedImageHostGL::Draw() {
       TRACE_EVENT("clay", "SharedImageBacking::ReadbackToMemory");
       const uint32_t width = static_cast<uint32_t>(backing->GetSize().x);
       const uint32_t height = static_cast<uint32_t>(backing->GetSize().y);
+      if (width == 0 || height == 0) {
+        FML_LOG(ERROR) << "Invalid readback pixmap size: " << width << "x"
+                       << height;
+        return;
+      }
 #ifndef ENABLE_SKITY
       size_t row_bytes = 0;
       size_t readback_pixels_size = 0;
@@ -1179,24 +1185,31 @@ void ClayHeadlessRendererSharedImageHostGL::Draw() {
         FML_LOG(ERROR) << "SharedImage readback pixmap size overflow";
         return;
       }
-      readback_pixels.resize(readback_pixels_size);
+      // A successful readback overwrites the current frame.
+      if (readback_pixels_.size() < readback_pixels_size) {
+        readback_pixels_.resize(readback_pixels_size);
+      }
       auto image_info =
           SkImageInfo::Make(SkISize::Make(static_cast<int32_t>(width),
                                           static_cast<int32_t>(height)),
                             kBGRA_8888_SkColorType, kPremul_SkAlphaType);
-      readback_pixmap = std::make_unique<clay::SharedImageReadbackPixmap>(
-          image_info, readback_pixels.data(), row_bytes);
+      SkPixmap readback_pixmap(image_info, readback_pixels_.data(), row_bytes);
 #else
-      readback_pixmap = std::make_unique<clay::SharedImageReadbackPixmap>(
-          width, height, skity::AlphaType::kUnpremul_AlphaType,
-          skity::ColorType::kBGRA);
+      if (!readback_pixmap_ || readback_pixmap_->Width() != width ||
+          readback_pixmap_->Height() != height ||
+          !readback_pixmap_->WritableAddr()) {
+        readback_pixmap_ = std::make_unique<skity::Pixmap>(
+            width, height, skity::AlphaType::kUnpremul_AlphaType,
+            skity::ColorType::kBGRA);
+      }
+      auto& readback_pixmap = *readback_pixmap_;
 #endif
-      if (!SharedImagePixmapWritableAddr(*readback_pixmap)) {
+      if (!SharedImagePixmapWritableAddr(readback_pixmap)) {
         FML_LOG(ERROR) << "Failed to allocate readback pixmap: " << width << "x"
                        << height;
         return;
       }
-      if (!backing->ReadbackToMemory(readback_pixmap.get(), 1)) {
+      if (!backing->ReadbackToMemory(&readback_pixmap, 1)) {
         FML_LOG(ERROR) << "Failed to ReadbackToMemory";
         return;
       }
@@ -1204,8 +1217,8 @@ void ClayHeadlessRendererSharedImageHostGL::Draw() {
       host_pixmap = {
           .width = width,
           .height = height,
-          .row_bytes = SharedImagePixmapRowBytes(*readback_pixmap),
-          .pixels = SharedImagePixmapWritableAddr(*readback_pixmap),
+          .row_bytes = SharedImagePixmapRowBytes(readback_pixmap),
+          .pixels = SharedImagePixmapWritableAddr(readback_pixmap),
       };
     }
   }
