@@ -46,6 +46,27 @@ TEST_F(LynxUIOperationAsyncQueueTest, FlushOnTasmThread) {
   ASSERT_EQ(result_, expect_);
 }
 
+TEST_F(LynxUIOperationAsyncQueueTest, PauseAfterPostingFlush) {
+  // Keep the UI runner occupied until the worker has posted the first flush.
+  fml::AutoResetWaitableEvent posted;
+  ui_runner_->PostTask([this, &posted]() {
+    tasm_runner_->PostTask([this, &posted]() {
+      queue_->Flush();
+      posted.Signal();
+    });
+    posted.Wait();
+    queue_->SetEnableFlush(false);
+    ui_runner_->PostTask([this]() {
+      EXPECT_EQ(result_, 0);
+      queue_->SetEnableFlush(true);
+      queue_->ForceFlush();
+      EXPECT_EQ(result_, expect_);
+      arwe_.Signal();
+    });
+  });
+  arwe_.Wait();
+}
+
 TEST_F(LynxUIOperationAsyncQueueTest, FlushOnTasmThreadForInsertUIOp) {
   std::shared_ptr<fml::AutoResetWaitableEvent> arwe_on_ui =
       std::make_shared<fml::AutoResetWaitableEvent>();

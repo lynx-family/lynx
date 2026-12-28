@@ -2203,6 +2203,8 @@ public interface com::lynx::tasm::behavior::ui::frame::LynxFrameView::FrameEvent
 }
 
 public class com::lynx::tasm::behavior::ui::frame::FrameShadowNode : com.lynx.tasm.behavior.shadow.CustomLayoutShadowNode, com.lynx.tasm.behavior.shadow.CustomMeasureFunc {
+  public void com.lynx.tasm.behavior.ui.frame.FrameShadowNode.setEnableParallelRender(boolean enable);
+  public void com.lynx.tasm.behavior.ui.frame.FrameShadowNode.setPresetHeight(@Nullable String height);
   public void com.lynx.tasm.behavior.ui.frame.FrameShadowNode.attachNativePtr(long ptr);
   public void com.lynx.tasm.behavior.ui.frame.FrameShadowNode.updateIntrinsicContentSize(int width, int height);
   public MeasureResult com.lynx.tasm.behavior.ui.frame.FrameShadowNode.measure(MeasureParam param, MeasureContext context);
@@ -11761,6 +11763,7 @@ public class com::lynx::tasm::behavior::ui::frame::UIFrame : com::lynx::tasm::be
   public void com.lynx.tasm.behavior.ui.frame.UIFrame.setAutoHeight(boolean value);
   public void com.lynx.tasm.behavior.ui.frame.UIFrame.setPresetWidth(String width);
   public void com.lynx.tasm.behavior.ui.frame.UIFrame.setPresetHeight(String height);
+  public void com.lynx.tasm.behavior.ui.frame.UIFrame.setEnableParallelRender(boolean enable);
   public void com.lynx.tasm.behavior.ui.frame.UIFrame.setEnableMultiAsyncThread(Boolean value);
   public void com.lynx.tasm.behavior.ui.frame.UIFrame.setThreadStrategy(double value);
   public void com.lynx.tasm.behavior.ui.frame.UIFrame.onPropsUpdated();

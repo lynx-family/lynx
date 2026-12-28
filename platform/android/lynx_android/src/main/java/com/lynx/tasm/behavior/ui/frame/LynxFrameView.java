@@ -8,6 +8,7 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.util.AttributeSet;
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.annotation.RestrictTo;
 import com.lynx.react.bridge.JavaOnlyArray;
 import com.lynx.tasm.EmbeddedMode;
@@ -24,6 +25,8 @@ import com.lynx.tasm.base.LLog;
 import com.lynx.tasm.base.TraceEvent;
 import com.lynx.tasm.base.trace.TraceEventDef;
 import com.lynx.tasm.behavior.LynxContext;
+import com.lynx.tasm.behavior.shadow.MeasureResult;
+import com.lynx.tasm.behavior.shadow.ShadowNode;
 import com.lynx.tasm.behavior.ui.LynxBaseUI;
 import com.lynx.tasm.behavior.ui.UIBody.UIBodyView;
 import com.lynx.tasm.event.LynxDetailEvent;
@@ -48,6 +51,8 @@ public final class LynxFrameView extends UIBodyView {
   private int mSign;
   private LynxContext mContext;
   private boolean mIsBundleLoaded = false;
+  @Nullable private FrameManager.Batch mFrameBatch;
+  @Nullable private TemplateBundle mPendingFirstBundle;
   private boolean mIsIntrinsicSizeConsumed = true;
   private int mContentWidth = -1;
   private int mContentHeight = -1;
@@ -90,7 +95,7 @@ public final class LynxFrameView extends UIBodyView {
     }
   }
 
-  private boolean ensureRenderCreated() {
+  private boolean ensureRenderCreated(boolean enableParallelRender) {
     if (mRender != null && mLynxUIRender != null) {
       return true;
     }
@@ -99,6 +104,21 @@ public final class LynxFrameView extends UIBodyView {
     if (bodyView == null) {
       LLog.e(TAG, "ensureRenderCreated failed, bodyView is null");
       return false;
+    }
+
+    // Only read the host's shadow tree when layout runs on this same UI thread.
+    if (enableParallelRender && !mAutoWidth && !mAutoHeight
+        && !hasInitializedSize(mContentWidth, mContentHeight)
+        && bodyView.getThreadStrategyForRendering() == ThreadStrategyForRendering.ALL_ON_UI
+        && !mContext.hasLayoutThreadChanged()) {
+      ShadowNode node = mContext.findShadowNodeBySign(mSign);
+      if (node instanceof FrameShadowNode) {
+        MeasureResult size = ((FrameShadowNode) node).getInitialSize();
+        if (size != null) {
+          mContentWidth = Math.round(size.getWidthResult());
+          mContentHeight = Math.round(size.getHeightResult());
+        }
+      }
     }
 
     LynxViewBuilder builder = bodyView.getLynxViewBuilder();
@@ -110,17 +130,27 @@ public final class LynxFrameView extends UIBodyView {
     if (mThreadStrategy != null) {
       builder.setThreadStrategyForRendering(mThreadStrategy);
     }
-    if (mPresetWidth != -1 || mPresetHeight != -1) {
+    if (enableParallelRender && hasInitializedSize(mContentWidth, mContentHeight)) {
+      builder.setPresetMeasuredSpec(MeasureSpec.makeMeasureSpec(mContentWidth, mWidthMode),
+          MeasureSpec.makeMeasureSpec(mContentHeight, mHeightMode));
+    } else if (mPresetWidth != -1 || mPresetHeight != -1) {
       builder.setPresetMeasuredSpec(
           MeasureSpec.makeMeasureSpec(mPresetWidth == -1 ? 0 : mPresetWidth, mWidthMode),
           MeasureSpec.makeMeasureSpec(mPresetHeight == -1 ? 0 : mPresetHeight, mHeightMode));
     }
+    FrameManager.Batch batch = enableParallelRender
+        ? FrameManager.getOrCreateFrameManager(mContext).configure(builder)
+        : null;
     mLynxUIRender = builder.createLynxUIRenderer();
     mRender = new LynxTemplateRender(mContext, this, builder);
 
     if (mRender == null || mLynxUIRender == null) {
       LLog.e(TAG, "ensureRenderCreated failed, render or ui renderer creation returned null");
       return false;
+    }
+
+    if (batch != null && batch.add(this, mRender)) {
+      mFrameBatch = batch;
     }
 
     // These image hooks are installed on the context after the host view is built.
@@ -154,12 +184,31 @@ public final class LynxFrameView extends UIBodyView {
     return mRootView == null ? null : mRootView.get();
   }
 
-  boolean loadBundle(TemplateBundle bundle) {
-    if (!ensureRenderCreated()) {
+  boolean loadBundle(TemplateBundle bundle, boolean enableParallelRender) {
+    if (!ensureRenderCreated(enableParallelRender)) {
       LLog.e(TAG, "create render failed");
       return false;
     }
 
+    // The host may deliver the bundle just before the first layout in the same UI turn.
+    if (mFrameBatch != null && !mIsBundleLoaded
+        && !hasInitializedSize(mContentWidth, mContentHeight)) {
+      mPendingFirstBundle = bundle;
+    } else {
+      renderBundle(bundle);
+    }
+    return true;
+  }
+
+  void loadPendingBundle() {
+    if (mPendingFirstBundle != null) {
+      TemplateBundle bundle = mPendingFirstBundle;
+      mPendingFirstBundle = null;
+      renderBundle(bundle);
+    }
+  }
+
+  private void renderBundle(TemplateBundle bundle) {
     if (hasInitializedSize(mContentWidth, mContentHeight)) {
       mRender.updateViewport(MeasureSpec.makeMeasureSpec(mContentWidth, mWidthMode),
           MeasureSpec.makeMeasureSpec(mContentHeight, mHeightMode));
@@ -182,7 +231,6 @@ public final class LynxFrameView extends UIBodyView {
 
     mRender.loadTemplate(builder.build());
     mIsBundleLoaded = true;
-    return true;
   }
 
   public void updateLayout(int width, int height) {
@@ -195,8 +243,15 @@ public final class LynxFrameView extends UIBodyView {
       TraceEvent.instant(
           TraceEvent.CATEGORY_DEFAULT, TraceEventDef.LYNX_FRAME_VIEW_UPDATE_LAYOUT, traceProps);
     }
+    // Reconcile rounding and insets before the batch posts its completion markers.
+    if (mFrameBatch != null && mIsBundleLoaded
+        && (width != mContentWidth || height != mContentHeight)) {
+      mRender.updateViewport(MeasureSpec.makeMeasureSpec(width, mWidthMode),
+          MeasureSpec.makeMeasureSpec(height, mHeightMode));
+    }
     mContentWidth = width;
     mContentHeight = height;
+    loadPendingBundle();
   }
 
   void setAutoWidth(boolean value) {
@@ -282,7 +337,6 @@ public final class LynxFrameView extends UIBodyView {
 
   void onPropsUpdated() {
     if (!mIsBundleLoaded || mRender == null) {
-      LLog.e(TAG, "onPropsUpdated failed, bundle not loaded or render is null");
       return;
     }
 
@@ -437,11 +491,23 @@ public final class LynxFrameView extends UIBodyView {
     return null != mRender ? mRender.getLynxViewBuilder() : null;
   }
 
+  void processRender() {
+    mFrameBatch = null;
+    if (!mDestroyed && mRender != null) {
+      mRender.processRender();
+    }
+  }
+
   void destroy() {
     if (mDestroyed) {
       return;
     }
     mDestroyed = true;
+    mPendingFirstBundle = null;
+    if (mFrameBatch != null) {
+      mFrameBatch.cancel(this);
+      mFrameBatch = null;
+    }
 
     LLog.i(TAG, "lynxframeview destroy " + this.toString());
     TraceEvent.beginSection(TraceEventDef.DESTORY_LYNXFRAMEVIEW);
