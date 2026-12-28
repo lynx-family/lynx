@@ -33,10 +33,6 @@ struct PlatformEventPropNameHash {
 using EventPropValueSetter = void (*)(PlatformEventTarget*,
                                       const lepus::Value&);
 
-bool IsOverlayRenderer(const fml::RefPtr<PlatformRendererImpl>& renderer) {
-  return renderer != nullptr && renderer->IsOverlay();
-}
-
 void CopyPoint(float res[2], const float point[2]) {
   std::memmove(res, point, sizeof(float) * 2);
 }
@@ -67,8 +63,8 @@ bool MapPointWithInverseTransform(
 
 void SetUserInteractionEnabled(PlatformEventTarget* target,
                                const lepus::Value& value) {
-  target->SetUserInteractionEnabled(
-      !base::IsZero(EventPropValueToFloat(value)));
+  target->SetUserInteractionEnabled(EventPropValueToStatus(value) !=
+                                    LynxEventPropStatus::kDisable);
 }
 
 void SetExposureScreenMarginLeft(PlatformEventTarget* target,
@@ -587,7 +583,7 @@ PlatformEventTargetHelper::RemoveActiveEventRoot(int32_t root_id) {
     return nullptr;
   }
   active_event_root_ids_.erase(root_id);
-  RemoveEventRootOffsetToPageRoot(root_id);
+  event_root_geometry_.erase(root_id);
   auto tree = GetEventRootTree(root_id);
   RemoveEventTargetsInEventRoot(root_id);
   event_target_trees_.erase(root_id);
@@ -600,7 +596,7 @@ void PlatformEventTargetHelper::ClearActiveEventRoots() {
     event_target_trees_.erase(root_id);
   }
   active_event_root_ids_.clear();
-  event_root_offsets_to_page_root_.clear();
+  event_root_geometry_.clear();
 }
 
 bool PlatformEventTargetHelper::SetEventRootOffsetToPageRoot(int32_t root_id,
@@ -609,19 +605,30 @@ bool PlatformEventTargetHelper::SetEventRootOffsetToPageRoot(int32_t root_id,
   if (root_id == kRootId) {
     return false;
   }
-  if (auto it = event_root_offsets_to_page_root_.find(root_id);
-      it != event_root_offsets_to_page_root_.end() &&
-      it->second[0] == offset_x && it->second[1] == offset_y) {
+  auto& offset = event_root_geometry_[root_id].offset_to_page_root;
+  const std::array<float, 2> value{offset_x, offset_y};
+  if (offset == value) {
     return false;
   }
-  event_root_offsets_to_page_root_.insert_or_assign(
-      root_id, std::array<float, 2>{offset_x, offset_y});
+  offset = value;
   return true;
 }
 
-void PlatformEventTargetHelper::RemoveEventRootOffsetToPageRoot(
-    int32_t root_id) {
-  event_root_offsets_to_page_root_.erase(root_id);
+bool PlatformEventTargetHelper::SetEventRootSize(int32_t root_id, float width,
+                                                 float height) {
+  if (root_id == kRootId) {
+    return false;
+  }
+  auto& size = event_root_geometry_[root_id].size;
+  const std::array<float, 2> value{width, height};
+  if (size == value) {
+    return false;
+  }
+  size = value;
+  if (auto root = GetEventRootTree(root_id)) {
+    root->SetRootSize(width, height);
+  }
+  return true;
 }
 
 fml::RefPtr<PlatformEventTarget> PlatformEventTargetHelper::GetEventRootTree(
@@ -632,6 +639,11 @@ fml::RefPtr<PlatformEventTarget> PlatformEventTargetHelper::GetEventRootTree(
 
 void PlatformEventTargetHelper::SetEventRootTree(
     int32_t root_id, const fml::RefPtr<PlatformEventTarget>& root) {
+  if (auto it = event_root_geometry_.find(root_id);
+      root && it != event_root_geometry_.end() && it->second.size) {
+    const auto& size = *it->second.size;
+    root->SetRootSize(size[0], size[1]);
+  }
   event_target_trees_.insert_or_assign(root_id, root);
 }
 
@@ -714,8 +726,11 @@ PlatformEventTargetHelper::ReconstructEventTargetTreeRecursively(
         const auto event_target = fml::MakeRefCounted<PlatformEventTarget>(
             this, tree_root_id, sign, begin.x, begin.y, begin.w, begin.h);
         event_target->SetRendererHostSign(page_renderer->GetId());
-        if (sign == page_renderer->GetId() && sign != tree_root_id) {
+        if (sign == page_renderer->GetId()) {
           event_target->SetPlatformRenderer(page_renderer->WeakFromThis());
+          event_target->SetHidden(display_list.RootHidden());
+          event_target->SetTransferRoot(event_target->IsRoot() &&
+                                        page_renderer->IsTransfer());
         }
         event_target->SetPlatformRendererType(type);
         event_target->SetScrollContainer(IsScrollContainer(type, sign));
@@ -747,8 +762,7 @@ PlatformEventTargetHelper::ReconstructEventTargetTreeRecursively(
                 item.payload.draw_view.view_id) {
           auto child_renderer = fml::static_ref_ptr_cast<PlatformRendererImpl>(
               children_renderer[child_renderer_idx++]);
-          if (child_renderer->GetId() != tree_root_id &&
-              IsOverlayRenderer(child_renderer)) {
+          if (child_renderer->IsOverlay() || child_renderer->IsTransfer()) {
             break;
           }
           auto child_target = ReconstructEventTargetTreeRecursively(
@@ -970,14 +984,14 @@ bool PlatformEventTargetHelper::GetTreeRootOffsetToPageRootTarget(
   if (!root || !target) {
     return false;
   }
-  if (root->RootId() == kRootId) {
+  if (root->RootId() == kRootId || root->IsTransferRoot()) {
     return true;
   }
-  if (const auto offset_it =
-          event_root_offsets_to_page_root_.find(root->RootId());
-      offset_it != event_root_offsets_to_page_root_.end()) {
-    offset[0] = offset_it->second[0];
-    offset[1] = offset_it->second[1];
+  if (auto it = event_root_geometry_.find(root->RootId());
+      it != event_root_geometry_.end() && it->second.offset_to_page_root) {
+    const auto& value = *it->second.offset_to_page_root;
+    offset[0] = value[0];
+    offset[1] = value[1];
     return true;
   }
   offset[0] = root->Left() - root->OffsetXForCalcPosition();
@@ -1006,7 +1020,7 @@ void PlatformEventTargetHelper::ConvertPointFromTargetToScreen(
   ConvertPointFromTargetToPageRootTarget(res, target, point);
 
   float origin[2] = {0, 0};
-  GetRootViewLocationOnScreen(origin);
+  GetRootViewLocationOnScreen(origin, root->RootId());
   OffsetPoint(res, origin);
 }
 
@@ -1147,7 +1161,7 @@ void PlatformEventTargetHelper::ConvertRectFromTargetToScreen(
   ConvertRectFromTargetToPageRootTarget(res, target, rect);
 
   float origin[2] = {0, 0};
-  GetRootViewLocationOnScreen(origin);
+  GetRootViewLocationOnScreen(origin, root->RootId());
   OffsetRect(res, origin);
 }
 
@@ -1185,8 +1199,38 @@ void PlatformEventTargetHelper::GetScreenSize(float size[2]) {
   platform_ref_->GetScreenSize(size);
 }
 
-void PlatformEventTargetHelper::GetRootViewLocationOnScreen(float location[2]) {
+bool PlatformEventTargetHelper::GetRootViewLocationOnScreen(float location[2],
+                                                            int32_t root_id) {
+  if (root_id != kRootId) {
+    auto root = GetEventRootTree(root_id);
+    if (root && root->IsTransferRoot()) {
+      return platform_ref_->GetRootLocation(root_id, CoordinateSpace::kScreen,
+                                            location);
+    }
+  }
   platform_ref_->GetRootViewLocationOnScreen(location);
+  return true;
+}
+
+const float* PlatformEventTargetHelper::GetCachedRootOrigin(
+    int32_t root_id, CoordinateSpace space, const float page_origin[2],
+    RootOrigins& origins) const {
+  if (root_id == kRootId) {
+    return page_origin;
+  }
+  auto [entry, inserted] = origins.try_emplace(root_id);
+  if (inserted) {
+    auto root = GetEventRootTree(root_id);
+    if (root && root->IsTransferRoot()) {
+      std::array<float, 2> origin{};
+      if (platform_ref_->GetRootLocation(root_id, space, origin.data())) {
+        entry->second = origin;
+      }
+    } else if (root) {
+      entry->second = std::array<float, 2>{page_origin[0], page_origin[1]};
+    }
+  }
+  return entry->second ? entry->second->data() : nullptr;
 }
 
 void PlatformEventTargetHelper::GetPlatformRendererScrollOffset(

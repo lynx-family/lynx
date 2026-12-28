@@ -434,6 +434,7 @@ void PlatformEventTargetExposure::DoExposureCheck() {
   }
   float root_view_origin_on_screen[2] = {0, 0};
   helper->GetRootViewLocationOnScreen(root_view_origin_on_screen);
+  PlatformEventTargetHelper::RootOrigins root_origins;
 
   std::set<ExposureTargetDetail> visible_target_now;
   std::set<ExposureTargetDetail> appear_target_set;
@@ -445,9 +446,15 @@ void PlatformEventTargetExposure::DoExposureCheck() {
   for (const auto& it : exposure_target_map_) {
     const auto& detail = it.second;
     const auto& target = detail.Target();
+    if (!target) {
+      continue;
+    }
+    const auto* origin =
+        helper->GetCachedRootOrigin(target->RootId(), CoordinateSpace::kScreen,
+                                    root_view_origin_on_screen, root_origins);
     float tree_root_origin_on_screen[2] = {0, 0};
-    if (GetTreeRootOriginOnScreen(target, root_view_origin_on_screen,
-                                  tree_root_origin_on_screen) &&
+    if (origin &&
+        GetTreeRootOriginOnScreen(target, origin, tree_root_origin_on_screen) &&
         target->IsVisibleForExposure(common_ancestor_rect_map_,
                                      tree_root_origin_on_screen,
                                      window_rect_)) {

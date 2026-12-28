@@ -4,9 +4,14 @@
 
 #import <Lynx/LynxTransferWrapperView.h>
 
+#import <Lynx/LynxContext.h>
 #import <Lynx/LynxEvent.h>
 #import <Lynx/LynxEventHandler+Internal.h>
 #import <Lynx/LynxEventHandler.h>
+#import <Lynx/LynxTemplateRender+Internal.h>
+#import <Lynx/LynxTouchHandler+Internal.h>
+#import <Lynx/LynxUIContext.h>
+#import <Lynx/LynxView+Internal.h>
 
 #import "LynxUITransfer.h"
 
@@ -15,12 +20,16 @@
 - (void)syncHostConstraintsFromWrapper:(LynxTransferWrapperView*)wrapperView;
 - (CGSize)transferContentSize;
 - (void)dispatchIntrinsicContentSizeChange;
+- (nullable LynxView*)lynxView;
 
 @property(nonatomic, strong, readonly, nullable) LynxEventHandler* transferEventHandler;
 
 @end
 
-@interface LynxTransferWrapperView ()
+@interface LynxTransferWrapperView () {
+  BOOL _platformEventRootActive;
+  CGSize _platformEventRootSize;
+}
 
 @property(nonatomic, weak, readonly) LynxUITransfer* transfer;
 @property(nonatomic, assign) CGSize measuredContentSize;
@@ -49,6 +58,7 @@
     self.preferredLayoutHeight = self.bounds.size.height;
     [self triggerLayout];
   }
+  [self updatePlatformEventRoot];
 }
 
 - (void)setLayoutWidthMode:(LynxViewSizeMode)mode {
@@ -72,6 +82,75 @@
     self.preferredLayoutWidth = self.bounds.size.width;
     self.preferredLayoutHeight = self.bounds.size.height;
     [self triggerLayout];
+  }
+  [self updatePlatformEventRoot];
+}
+
+- (void)didMoveToWindow {
+  [super didMoveToWindow];
+  [self updatePlatformEventRoot];
+}
+
+- (LynxUIRenderer*)inputRenderer {
+  if (!_platformEventRootActive) {
+    return nil;
+  }
+  id renderer = [self.transfer lynxView].templateRender.lynxUIRenderer;
+  return [renderer isKindOfClass:LynxUIRenderer.class] ? renderer : nil;
+}
+
+- (BOOL)canBecomeFirstResponder {
+  return [[self inputRenderer] isRawInputEnabled] || [super canBecomeFirstResponder];
+}
+
+- (void)notifyInputFocusChanged {
+  if (self.window != nil) {
+    BOOL focused = self.window.isKeyWindow && self.isFirstResponder;
+    [[self inputRenderer] notifyInputRootStateChanged:self.transfer.sign
+                                             attached:YES
+                                              focused:focused];
+  }
+}
+
+- (BOOL)becomeFirstResponder {
+  BOOL wasFirstResponder = self.isFirstResponder;
+  BOOL success = [super becomeFirstResponder];
+  if (success && !wasFirstResponder && self.isFirstResponder) {
+    [self notifyInputFocusChanged];
+  }
+  return success;
+}
+
+- (BOOL)resignFirstResponder {
+  BOOL wasFirstResponder = self.isFirstResponder;
+  BOOL success = [super resignFirstResponder];
+  if (success && wasFirstResponder && !self.isFirstResponder) {
+    [self notifyInputFocusChanged];
+  }
+  return success;
+}
+
+- (void)updatePlatformEventRoot {
+  LynxUITransfer* transfer = self.transfer;
+  if (!transfer.context.lynxContext.isFragmentLayerRenderOn) {
+    return;
+  }
+  LynxTemplateRender* render = [transfer lynxView].templateRender;
+  BOOL active = render != nil && self.window != nil && self.superview != transfer.view;
+  if (active && !_platformEventRootActive) {
+    self.clipsToBounds = YES;
+  }
+  CGSize size = self.bounds.size;
+  if (active && (!_platformEventRootActive || !CGSizeEqualToSize(size, _platformEventRootSize))) {
+    _platformEventRootSize = size;
+    [render SetPlatformEventRootSize:transfer.sign size:size];
+  }
+  if (_platformEventRootActive != active) {
+    _platformEventRootActive = active;
+    [render SetPlatformEventRootActive:transfer.sign active:active];
+    if (active) {
+      [self notifyInputFocusChanged];
+    }
   }
 }
 
@@ -108,12 +187,41 @@
     return nil;
   }
 
-  LynxEventHandler* eventHandler = self.transfer.transferEventHandler;
+  LynxUITransfer* transfer = self.transfer;
+  LynxEventHandler* eventHandler = transfer.transferEventHandler;
+  if (transfer.context.lynxContext.isFragmentLayerRenderOn) {
+    UIView* view = [super hitTest:point withEvent:event];
+    if (view == nil || !_platformEventRootActive) {
+      return view;
+    }
+    LynxTouchHandler* touchHandler = eventHandler.touchRecognizer;
+    LynxPlatformEventBehavior behavior = touchHandler.platformEventBehavior;
+    if (!touchHandler.hasActivePlatformTouches) {
+      LynxTemplateRender* render = [transfer lynxView].templateRender;
+      behavior = [render HitTestAndCachePlatformEventBehavior:transfer.sign point:point];
+      touchHandler.platformEventBehavior = behavior;
+      [eventHandler
+          updatePlatformConsumeSlideEventAngles:(behavior &
+                                                 LynxPlatformEventBehaviorHasConsumeSlideEvent)
+                                                    ? [render GetCachedConsumeSlideEventAngles]
+                                                    : nil];
+    }
+    if ((behavior & LynxPlatformEventBehaviorRawInputExclusive) != 0) {
+      return self;
+    }
+    [eventHandler handleFocusOnView:view
+                      withContainer:self
+                           andPoint:point
+                           andEvent:event
+                        ignoreFocus:(behavior & LynxPlatformEventBehaviorIgnoreFocus) != 0];
+    return (behavior & LynxPlatformEventBehaviorEventThrough) != 0 ? nil : view;
+  }
+
   // use the EventHandler of UITransfer to find the LynxUI which response to this event
   id<LynxEventTarget> touchTarget = [eventHandler hitTest:point withEvent:event];
   CGPoint targetPoint = point;
   UIView* view = nil;
-  if (touchTarget == self.transfer) {
+  if (touchTarget == transfer) {
     view = [super hitTest:point withEvent:event];
   } else if (touchTarget.view) {
     targetPoint = [self convertPoint:point toView:touchTarget.view];

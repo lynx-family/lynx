@@ -6,10 +6,12 @@
 #define CORE_RENDERER_DOM_FRAGMENT_EVENT_PLATFORM_EVENT_TARGET_HELPER_H_
 
 #include <array>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
 
+#include "base/include/vector.h"
 #include "core/renderer/dom/fragment/event/platform_event_target.h"
 #include "core/value_wrapper/value_impl_lepus.h"
 
@@ -17,6 +19,8 @@ namespace lynx {
 namespace tasm {
 class PlatformRendererImpl;
 class NativePaintingCtxPlatformRef;
+
+enum class CoordinateSpace { kScreen, kWindow };
 
 // Shared conversion for event-target state and native host synchronization.
 LynxEventPropStatus EventPropValueToStatus(const lepus::Value& value);
@@ -45,7 +49,7 @@ class PlatformEventTargetHelper {
   void ClearActiveEventRoots();
   bool SetEventRootOffsetToPageRoot(int32_t root_id, float offset_x,
                                     float offset_y);
-  void RemoveEventRootOffsetToPageRoot(int32_t root_id);
+  bool SetEventRootSize(int32_t root_id, float width, float height);
   fml::RefPtr<PlatformEventTarget> GetEventRootTree(int32_t root_id) const;
   void SetEventRootTree(int32_t root_id,
                         const fml::RefPtr<PlatformEventTarget>& root);
@@ -140,7 +144,13 @@ class PlatformEventTargetHelper {
   }
   float GetLayoutsUnitPerRpx() const { return layouts_unit_per_rpx_; }
 
-  void GetRootViewLocationOnScreen(float location[2]);
+  using RootOrigin = std::optional<std::array<float, 2>>;
+  using RootOrigins = base::InlineOrderedFlatMap<int32_t, RootOrigin, 2>;
+  bool GetRootViewLocationOnScreen(float location[2],
+                                   int32_t root_id = kRootId);
+  const float* GetCachedRootOrigin(int32_t root_id, CoordinateSpace space,
+                                   const float page_origin[2],
+                                   RootOrigins& origins) const;
   // Uses the same coordinate units as the display list and pointer events:
   // physical pixels on Android, points on iOS, and vp on Harmony.
   void GetScreenSize(float size[2]);
@@ -175,10 +185,11 @@ class PlatformEventTargetHelper {
   // map from tree root id to the root EventTarget of each event target tree.
   std::unordered_map<int32_t, fml::RefPtr<PlatformEventTarget>>
       event_target_trees_;
-  // map from independent tree root id to its platform offset in page-root
-  // coordinates.
-  std::unordered_map<int32_t, std::array<float, 2>>
-      event_root_offsets_to_page_root_;
+  struct EventRootGeometry {
+    std::optional<std::array<float, 2>> offset_to_page_root;
+    std::optional<std::array<float, 2>> size;
+  };
+  std::unordered_map<int32_t, EventRootGeometry> event_root_geometry_;
   // Layout units per CSS px, not the device pixel ratio. Native UI rendering
   // uses density on Android and 1 on iOS/Harmony.
   float layouts_unit_per_px_{1.0f};
