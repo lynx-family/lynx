@@ -389,6 +389,52 @@ async function inspect() {
   Pass `{ resourceRoot: directory }` to `install()` to enable relative fixture
   reads with `resources.readText` and `resources.readBytes`.
 
+## Fit a screenshot to the page
+
+Both `HeadlessLynxView` and `LynxTemplateRenderer` measure each axis independently.
+Omitting a dimension keeps its existing fixed default.
+
+| Width option | Layout constraint | Equivalent height option |
+| --- | --- | --- |
+| `width: 320` | Fixed at 320 logical pixels | `height: 320` |
+| `width: 'auto'` | Use the intrinsic page size | `height: 'auto'` |
+| `width: 'auto', maxWidth: 320` | Measure with an upper bound of 320 logical pixels | `height: 'auto', maxHeight: 320` |
+
+A limit requires `'auto'` on the same axis. Limits apply during layout, so a
+width limit can cause text to wrap and change the measured height. For a long
+page, keep the width fixed and let the height follow the content.
+
+```js
+const { HeadlessLynxView } = require('@lynx-js/node-lynx');
+const view = new HeadlessLynxView({
+  width: 320,
+  height: 'auto',
+  maxHeight: 1200,
+  devicePixelRatio: 2,
+});
+try {
+  await view.loadTemplate(template);
+  const { data, width, height, layoutSize } =
+    await view.screenshot({ withMetadata: true });
+  // A 320 x 700 logical page produces a 640 x 1400 PNG in data.
+} finally {
+  view.destroy();
+}
+```
+
+`screenshot()` returns a PNG Buffer. With metadata, `width` and `height` are
+the PNG dimensions in physical pixels, `layoutSize` is the logical size from
+the same frame and `devicePixelRatio` is the configured scale. Use
+`await view.waitForFrame()` before `view.captureFrame()` for raw RGBA pixels.
+The view resizes its drawing surface without reloading the template.
+
+An automatic axis uses a reference screen dimension of 390 for width or 844
+for height. If the page has no intrinsic size on that axis, specify a numeric
+dimension. Empty axes use one physical pixel. Auto-sized frames are limited
+to 33,554,432 physical pixels (128 MiB of RGBA data). Fixed-size scrolling
+containers can still clip content, and virtualized items outside the layout
+are excluded.
+
 ## Screenshot Timing
 
 `waitForFrame()` means a frame was submitted; it does not guarantee every image

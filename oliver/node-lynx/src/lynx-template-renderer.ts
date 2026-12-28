@@ -4,6 +4,8 @@ import {
   HeadlessLynxViewOptions,
   NativeFrame,
   ScreenshotOptions,
+  ScreenshotResult,
+  ScreenshotWithMetadataOptions,
 } from './headless-lynx-view';
 import { LynxError, LynxErrorLevel, LynxErrorType } from './lynx-error';
 import { LynxViewClient } from './lynx-view-client';
@@ -63,6 +65,8 @@ export class LynxTemplateRenderer {
     this.view = new HeadlessLynxView({
       width: options.width ?? 720,
       height: options.height ?? 1280,
+      maxWidth: options.maxWidth,
+      maxHeight: options.maxHeight,
       devicePixelRatio: options.devicePixelRatio ?? 1,
       timeoutMs: options.timeoutMs,
       renderer: options.renderer,
@@ -157,7 +161,16 @@ export class LynxTemplateRenderer {
     return this.view.waitForFrame(timeoutMs);
   }
 
-  public screenshot(options: ScreenshotOptions = {}): Promise<Buffer> {
+  public screenshot(
+    options: ScreenshotWithMetadataOptions
+  ): Promise<ScreenshotResult>;
+  public screenshot(options?: ScreenshotOptions): Promise<Buffer>;
+  public screenshot(
+    options: ScreenshotOptions<boolean>
+  ): Promise<Buffer | ScreenshotResult>;
+  public screenshot(
+    options: ScreenshotOptions<boolean> = {}
+  ): Promise<Buffer | ScreenshotResult> {
     return this.view.screenshot(options);
   }
 

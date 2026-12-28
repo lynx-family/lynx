@@ -3,6 +3,7 @@
 // LICENSE file in the root directory of this source tree.
 
 const assert = require('assert');
+const { findNode, invokeCDPFromSDK, nodeLocalName } = require('./helpers/dom');
 
 const BASE_URL = 'https://node-lynx.test';
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -31,6 +32,65 @@ async function waitUntil(predicate, label, timeoutMs = 10000) {
   throw new Error(`timed out waiting for ${label}`);
 }
 
+async function testAutoSize(HeadlessLynxView, template, url, options) {
+  const { width, height, maxWidth, maxHeight, devicePixelRatio } = options;
+  const view = new HeadlessLynxView(options);
+  const pixels = (dimension, content) =>
+    Math.max(1, (dimension === 'auto' ? content : dimension) * devicePixelRatio);
+  async function checkSize(contentWidth, contentHeight) {
+    const expected = [
+      pixels(width, Math.min(contentWidth, maxWidth ?? Infinity)),
+      pixels(height, Math.min(contentHeight, maxHeight ?? Infinity)),
+    ];
+    const png = await view.screenshot({ settleMs: 0 });
+    assert.deepStrictEqual([png.readUInt32BE(16), png.readUInt32BE(20)], expected);
+    const frame = view.captureFrame();
+    assert.deepStrictEqual([frame.width, frame.height], expected);
+    assert.strictEqual(frame.data.length, frame.width * frame.height * 4);
+    return frame;
+  }
+  try {
+    try {
+      await view.loadTemplate(template, { url });
+      await view.waitForFrame();
+    } catch (error) {
+      if (width !== 'auto' || !/no intrinsic width/.test(error.message)) throw error;
+      await assert.rejects(() => view.screenshot(), /set a numeric width/);
+    }
+    await invokeCDPFromSDK(view, 'DOM.enable', { useCompression: false });
+    const { root } = await invokeCDPFromSDK(view, 'DOM.getDocument', { depth: -1 });
+    const page = findNode(root, (node) => nodeLocalName(node) === 'page', 'missing page');
+    const setStyle = (node, style) => invokeCDPFromSDK(view, 'DOM.setAttributesAsText', {
+      nodeId: node.nodeId, name: 'style', text: `style="${style}"`,
+    });
+    const [content, ...siblings] = page.children;
+    for (const sibling of siblings) await setStyle(sibling, 'display: none;');
+    for (const child of content.children || []) await setStyle(child, 'display: none;');
+    // The Hello World background is a rotated, rounded view with an inset
+    // shadow. Make the test rectangle fill its corners on both templates.
+    const rectangle = 'position: relative; top: 0; left: 0; margin: 0; padding: 0; ' +
+      'flex-shrink: 0; transform: none; border-radius: 0; box-shadow: none; ' +
+      'background-image: none; background-color: #19ab23;';
+    for (const [contentWidth, contentHeight] of [[502, 510], [122, 128]]) {
+      const cssWidth = width === 'auto' ? `${contentWidth}px` : '100%';
+      const cssHeight = height === 'auto' ? `${contentHeight}px` : '100%';
+      await setStyle(content, `${rectangle} width: ${cssWidth}; height: ${cssHeight};`);
+      const frame = await checkSize(contentWidth, contentHeight);
+      assert.deepStrictEqual([...frame.data.subarray(-4)], [25, 171, 35, 255]);
+    }
+    await setStyle(content, `${rectangle} width: 200000px; height: 50000px;`);
+    if (maxWidth && maxHeight) {
+      await checkSize(200000, 50000);
+    } else {
+      await assert.rejects(() => view.screenshot({ settleMs: 0 }), /33,554,432/);
+    }
+    await setStyle(content, 'display: none;');
+    await checkSize(0, 0);
+  } finally {
+    view.destroy();
+  }
+}
+
 async function runHeadlessViewIntegrationTests(pkg, templateUrl) {
   const { HeadlessLynxView, LynxEnv, LynxResourceType, fetchBuffer } = pkg;
   const unhandled = [];
@@ -39,10 +99,18 @@ async function runHeadlessViewIntegrationTests(pkg, templateUrl) {
 
   let view;
   try {
-    LynxEnv.init();
+    LynxEnv.init({ enableDevtool: true });
     LynxEnv.setAppInfo(['App', 'AppVersion'], ['LynxPlayground', '0.0.2']);
     const templateBuf = await fetchBuffer(templateUrl);
     assert(Buffer.isBuffer(templateBuf) && templateBuf.length > 0);
+    for (const options of [
+      { width: 390, height: 'auto', devicePixelRatio: 2 },
+      { width: 'auto', height: 240, devicePixelRatio: 1 },
+      { width: 'auto', height: 'auto', devicePixelRatio: 1.5 },
+      { width: 'auto', height: 'auto', maxWidth: 300, maxHeight: 200, devicePixelRatio: 2 },
+    ]) {
+      await testAutoSize(HeadlessLynxView, templateBuf, templateUrl, options);
+    }
 
     const errors = [];
     const events = [];
