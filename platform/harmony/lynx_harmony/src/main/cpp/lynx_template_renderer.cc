@@ -734,6 +734,12 @@ void LynxTemplateRenderer::OnDataUpdated() {
                                       "onDataUpdated", 0, nullptr);
 }
 
+void LynxTemplateRenderer::OnUpdateDataWithoutChange() {
+  base::NapiHandleScope scope(env_);
+  base::NapiUtil::AsyncInvokeJsMethod(env_, template_renderer_ref_,
+                                      "onUpdateDataWithoutChange", 0, nullptr);
+}
+
 void LynxTemplateRenderer::OnPageChanged(bool is_first_screen) {
   base::NapiHandleScope scope(env_);
   napi_value param[1];
