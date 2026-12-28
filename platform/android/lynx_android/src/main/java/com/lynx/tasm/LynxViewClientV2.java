@@ -86,6 +86,14 @@ public class LynxViewClientV2 implements IPerformanceObserver {
   public void onPageStarted(@Nullable LynxView lynxView, @NonNull LynxPipelineInfo info) {}
 
   /**
+   * Called on the UI thread when the intrinsic size of the root content changes during layout
+   * completion.
+   * @param width the intrinsic content width in pixels
+   * @param height the intrinsic content height in pixels
+   */
+  public void onIntrinsicContentSizeChanged(int width, int height) {}
+
+  /**
    * Notify the client that a performance event has been sent. It will be called every time a
    * performance event is generated, including but not limited to container initialization, engine
    * rendering, rendering metrics update, etc.

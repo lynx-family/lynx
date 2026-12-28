@@ -641,6 +641,13 @@ public abstract class LynxContext extends LynxBaseContext implements ExceptionHa
     this.mLynxViewClientV2 = new WeakReference<>(lynxViewClientV2);
   }
 
+  void notifyIntrinsicContentSizeChanged(int width, int height) {
+    LynxViewClientV2 client = mLynxViewClientV2 == null ? null : mLynxViewClientV2.get();
+    if (client != null) {
+      client.onIntrinsicContentSizeChanged(width, height);
+    }
+  }
+
   public void notifyResourceLoaded(@NonNull LynxViewClientV2.LynxResourceLoadInfo info) {
     final WeakReference<LynxViewClientV2> weakLynxViewClientV2 = mLynxViewClientV2;
     if (weakLynxViewClientV2 == null) {

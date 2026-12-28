@@ -25,6 +25,8 @@ import com.lynx.tasm.EmbeddedMode;
 import com.lynx.tasm.LynxEnv;
 import com.lynx.tasm.LynxView;
 import com.lynx.tasm.LynxViewBuilder;
+import com.lynx.tasm.LynxViewClientGroupV2;
+import com.lynx.tasm.LynxViewClientV2;
 import com.lynx.tasm.behavior.render.NativePaintingContext;
 import com.lynx.tasm.behavior.shadow.ShadowNodeType;
 import com.lynx.tasm.behavior.ui.ILynxUIMeaningfulContent.MeaningfulContentStatus;
@@ -195,6 +197,30 @@ public class LynxUIOwnerTest {
   @After
   public void tearDown() throws Exception {
     mLynxUI = null;
+  }
+
+  @Test
+  public void testIntrinsicContentSizeChanged() {
+    InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+      mContext.getScreenMetrics().density = 2.0f;
+      LynxViewClientV2 client = mock(LynxViewClientV2.class);
+      LynxViewClientGroupV2 clients = new LynxViewClientGroupV2();
+      clients.addClient(client);
+      mContext.setLynxViewClientV2(clients);
+
+      LynxUIOwner owner = new LynxUIOwner(mContext, new BehaviorRegistry(), mUIBody.getBodyView());
+      UIBody root = owner.getRootUI();
+      root.setWidth(120);
+      root.setHeight(81);
+      owner.onLayoutFinish(0, 0);
+      owner.onLayoutFinish(0, 0);
+      verify(client).onIntrinsicContentSizeChanged(120, 81);
+
+      root.setHeight(0);
+      owner.onLayoutFinish(0, 0);
+      verify(client).onIntrinsicContentSizeChanged(120, 0);
+      clients.removeClient(client);
+    });
   }
 
   @Test
