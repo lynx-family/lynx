@@ -61,6 +61,7 @@ source_set("lynx_adaptor") {
     "base_def.h",
     "clay_value.cc",
     "clay_value.h",
+    "fragment_view_host.h",
     "layout_context_clay.cc",
     "layout_context_clay.h",
     "lynx_event_dispatcher.cc",
@@ -73,6 +74,7 @@ source_set("lynx_adaptor") {
     "platform_node_tag_resolver.h",
     "prop_bundle_impl.cc",
     "prop_bundle_impl.h",
+    "recorded_page_clay.h",
     "ui_delegate_clay.cc",
     "ui_delegate_clay.h",
     "value_converter.cc",
@@ -105,10 +107,10 @@ source_set("lynx_adaptor") {
   ]
   if (enable_skity) {
     sources += [
+      "fragment_view_host.cc",
       "recorded_display_list_builder.cc",
       "recorded_display_list_builder.h",
       "recorded_page_clay.cc",
-      "recorded_page_clay.h",
     ]
     deps += [ "../../gfx/display_list:reader_headers" ]
   }
@@ -152,7 +154,7 @@ source_set("lynx_adaptor") {
     ]
   }
 
-  defines = []
+  defines = [ "CLAY_LIBRARY_IMPLEMENTATION" ]
   if (is_mac || is_android || is_ios) {
     defines += [ "TRACE_EVENT_HIDE_MACROS" ]
   }

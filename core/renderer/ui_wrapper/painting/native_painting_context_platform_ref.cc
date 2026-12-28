@@ -35,6 +35,19 @@ constexpr int32_t kUnknownEventTargetRootId = -1;
 
 }  // namespace
 
+std::shared_ptr<NativePaintingCtxPlatformRef>
+NativePaintingCtxPlatformRef::Create(
+    std::unique_ptr<PlatformRendererFactory> factory) {
+  return std::make_shared<NativePaintingCtxPlatformRef>(std::move(factory));
+}
+
+void NativePaintingCtxPlatformRef::SetMounted(int id, bool mounted) {
+  if (auto it = renderers_.find(id); it != renderers_.end()) {
+    it->second->UpdateIsOnTree(mounted);
+    MarkEventTargetTreeDirty(id);
+  }
+}
+
 NativePaintingCtxPlatformRef::NativePaintingCtxPlatformRef(
     std::unique_ptr<PlatformRendererFactory> view_factory)
     : view_factory_(std::move(view_factory)),

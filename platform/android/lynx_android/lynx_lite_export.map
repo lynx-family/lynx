@@ -3,6 +3,25 @@
         JNI_OnLoad;
         _ZN4lynx4base7logging*;
         _ZN4lynx4base7android*;
+
+        # Native painting operations used by the separately linked integration.
+        extern "C++" {
+            "lynx::tasm::NativePaintingCtxPlatformRef::Create(std::__ndk1::unique_ptr<lynx::tasm::PlatformRendererFactory, std::__ndk1::default_delete<lynx::tasm::PlatformRendererFactory> >)";
+            "lynx::tasm::NativePaintingCtxPlatformRef::Destroy()";
+            "lynx::tasm::NativePaintingCtxPlatformRef::SetMounted(int, bool)";
+            "lynx::tasm::NativePaintingCtxPlatformRef::CreatePlatformRenderer(int, PlatformRendererType, lynx::fml::RefPtr<lynx::tasm::PropBundle> const&, lynx::tasm::PlatformRendererInitConfig const&)";
+            "lynx::tasm::NativePaintingCtxPlatformRef::CreatePlatformExtendedRenderer(int, lynx::base::String const&, lynx::fml::RefPtr<lynx::tasm::PropBundle> const&, lynx::tasm::PlatformRendererInitConfig const&)";
+            "lynx::tasm::NativePaintingCtxPlatformRef::UpdateAttributes(int, lynx::fml::RefPtr<lynx::tasm::PropBundle> const&)";
+            "lynx::tasm::NativePaintingCtxPlatformRef::UpdateLayoutMetrics(int, float, float, float, float, float const*, float const*, float const*)";
+            "lynx::tasm::NativePaintingCtxPlatformRef::UpdateDisplayList(int, lynx::tasm::DisplayList&&)";
+            "lynx::tasm::NativePaintingCtxPlatformRef::UpdatePlatformEventBundle(int, lynx::tasm::PlatformEventBundle)";
+            "lynx::lepus::Value::FreeValue()";
+            "lynx::tasm::NativePaintingCtxPlatformRef::UpdateTextEventTargetRanges(int, std::__ndk1::vector<lynx::tasm::PlatformTextEventTargetRange, std::__ndk1::allocator<lynx::tasm::PlatformTextEventTargetRange> >)";
+            "lynx::tasm::NativePaintingCtxPlatformRef::ReconstructEventTargetTreeRecursively()";
+        };
+        _ZN4lynx5lepus5ValueC1EOS1_;
+        # The batch vector encodes size_t as unsigned int or unsigned long.
+        _ZN4lynx4tasm28NativePaintingCtxPlatformRef18UpdateDisplayListsEONS_4base6VectorINS0_17DisplayListUpdateEL[jm]0ELb0EEE;
     local:
         *;
 };
