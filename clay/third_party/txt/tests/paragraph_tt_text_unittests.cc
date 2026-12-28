@@ -397,6 +397,35 @@ TEST(ParagraphTTTextTest, MiddleUsesResolvedFontMetrics) {
               0.01f);
 }
 
+TEST(ParagraphTTTextTest, ReusesSkityLayoutUntilFontCacheIsInvalidated) {
+  auto font_collection = CreateFixtureFontCollection();
+  auto paragraph_style = MakeTestParagraphStyle();
+  auto style = MakeFixtureStyle(20.f);
+  ASSERT_NE(font_collection, nullptr);
+  ASSERT_NE(paragraph_style, nullptr);
+  ASSERT_NE(style, nullptr);
+
+  ParagraphTTText first(font_collection, paragraph_style.get(),
+                        std::make_shared<DynamicFontManager>());
+  ParagraphTTText second(font_collection, paragraph_style.get(),
+                         std::make_shared<DynamicFontManager>());
+  first.AddTextRun(style.get(), u"first");
+  second.AddTextRun(style.get(), u"second");
+  first.Layout(100.f);
+  second.Layout(50.f);
+
+  ASSERT_NE(first.region_, nullptr);
+  ASSERT_NE(second.region_, nullptr);
+  EXPECT_NE(first.region_.get(), second.region_.get());
+  EXPECT_EQ(first.text_layout_, second.text_layout_);
+
+  font_collection->ClearFontFamilyCache();
+  second.Layout(100.f);
+  ASSERT_NE(second.region_, nullptr);
+  EXPECT_NE(first.text_layout_, second.text_layout_);
+  EXPECT_NE(first.RegionMetrics().line_count, 0u);
+}
+
 TEST(ParagraphTTTextTest, BridgeReportsRealFontMetricsAndIdentity) {
   constexpr float kFontSize = 40.f;
   auto font_collection = CreateFixtureFontCollection();

@@ -61,6 +61,7 @@ void FontCollection::RegisterAssetFont(const std::string& family_name,
       asset_font_manager_->font_provider();
 
   font_provider.RegisterAsset(family_name, asset_path);
+  collection_->ClearFontFamilyCache();
 }
 
 void FontCollection::PreLoadFontOnMem(
@@ -158,8 +159,6 @@ void FontCollection::OnLoadFontEnd(const std::string& font_family) {
     callbacks.emplace_back(std::move(it->second.callback));
   }
   font_download_callback_.erase(range.first, range.second);
-  collection_->ClearFontFamilyCache();
-
   for (const auto& callback : callbacks) {
     callback();
   }
