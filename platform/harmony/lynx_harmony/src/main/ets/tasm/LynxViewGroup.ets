@@ -20,7 +20,7 @@ class EmbeddedRuntime extends LynxBackgroundRuntime {
 
 class LynxEmbeddedModule extends LynxModule {
   getData(id: number, resolve: (data: Object) => void, reject: (error: Object) => void): void {
-    const view = (this.param as WeakRef<DefaultLogicExecutor>).deref()?.lookup(id);
+    const view = (this.param as WeakRef<LogicExecutor>).deref()?.lookup(id);
     if (!view) {
       reject({ 'message': 'Unknown embedded view' } as Record<string, string>);
       return;
@@ -29,7 +29,7 @@ class LynxEmbeddedModule extends LynxModule {
   }
 
   updateData(id: number, patch: Record<string, Object>, resolve: () => void, reject: (error: Object) => void): void {
-    const view = (this.param as WeakRef<DefaultLogicExecutor>).deref()?.lookup(id);
+    const view = (this.param as WeakRef<LogicExecutor>).deref()?.lookup(id);
     if (!view || !patch || typeof patch !== 'object' || Array.isArray(patch)) {
       reject({ 'message': 'Invalid embedded update' } as Record<string, string>);
       return;
@@ -42,10 +42,12 @@ class LynxEmbeddedModule extends LynxModule {
 /** One group per template and page. Destroy the group when its owner goes away. */
 export class LynxViewGroup {
   readonly embeddedMode: EmbeddedMode;
-  readonly executor: DefaultLogicExecutor = new DefaultLogicExecutor();
+  readonly executor: LogicExecutor;
 
-  constructor(embeddedMode: EmbeddedMode = EmbeddedMode.EMBEDDED_MODE_BASE) {
+  /** The group owns the supplied executor. Use a separate instance for each group. */
+  constructor(embeddedMode: EmbeddedMode = EmbeddedMode.EMBEDDED_MODE_BASE, executor?: LogicExecutor) {
     this.embeddedMode = embeddedMode | EmbeddedMode.EMBEDDED_MODE_BASE;
+    this.executor = executor ?? new DefaultLogicExecutor();
   }
 
   /** Register shared runtime modules before loading the first view. */
@@ -63,20 +65,25 @@ export class LynxViewGroup {
   }
 }
 
-export class DefaultLogicExecutor {
+/**
+ * Extend this class to handle one group's logic without starting the default JS runtime.
+ * Override the protected hooks. The SDK manages binding IDs, module lookup and teardown.
+ */
+export abstract class LogicExecutor {
   private modules: Map<string, ModuleClassWrapper> = new Map();
   private views: Map<number, WeakRef<EmbeddedView>> = new Map();
   private nextId: number = 1;
-  private runtime?: EmbeddedRuntime;
+  private started: boolean = false;
   private url?: string;
   private destroyed: boolean = false;
 
   registerModule(name: string, wrapper: ModuleClassWrapper): void {
-    if (!this.destroyed && !this.runtime) {
+    if (!this.destroyed && !this.started) {
       this.modules.set(name, wrapper);
     }
   }
 
+  /** @internal Bind a renderer to its current data. */
   bind(view: EmbeddedView, url: string): number {
     if (this.destroyed || (this.url !== undefined && this.url !== url)) {
       LLog.e('LynxViewGroup', 'Cannot bind to a destroyed group or a different template');
@@ -88,39 +95,46 @@ export class DefaultLogicExecutor {
     return id;
   }
 
+  /** @internal Resolve the current binding for module dispatch. */
   lookup(id: number): EmbeddedView | undefined {
     return this.views.get(id)?.deref();
   }
 
+  /** @internal Invalidate the binding before reporting its destruction. */
   unbind(id: number, loaded: boolean): void {
     if (this.views.delete(id) && loaded) {
-      this.runtime?.callJSFunction('embeddedModule', 'onDestroy', [id]);
+      this.onLynxEvent(id, 'onDestroy');
     }
   }
 
   get ready(): boolean {
-    return this.runtime !== undefined;
+    return this.started;
   }
 
   start(bundle: TemplateBundle, globalProps?: TemplateData): void {
-    if (this.runtime || this.destroyed || !bundle.isValid()) {
+    if (this.started || this.destroyed || this.url === undefined || !bundle.isValid()) {
       return;
     }
     this.modules.set('LynxEmbeddedModule', { moduleClass: LynxEmbeddedModule, param: new WeakRef(this) });
-    this.runtime = new EmbeddedRuntime(new LynxBackgroundRuntimeOptions(), undefined, undefined, undefined,
-      this.modules, undefined, new MetaData(undefined, globalProps));
-    this.runtime.evaluateBundleScript(this.url + '/logic.js', bundle, '/app-service.js');
+    // A host hook may synchronously re-enter the group or destroy it.
+    this.started = true;
+    try {
+      this.onStart(this.url, bundle, this.modules, globalProps);
+    } catch (error) {
+      this.started = false;
+      throw error as Error;
+    }
   }
 
   call(id: number, method: string, args?: Object): void {
     if (this.views.has(id)) {
-      this.runtime?.callJSFunction('embeddedModule', method, args === undefined ? [id] : [args, id]);
+      this.onLynxEvent(id, method, args);
     }
   }
 
   sendGlobalEvent(id: number, name: string, params: Object[]): void {
     if (this.views.has(id)) {
-      this.runtime?.callJSFunction('GlobalEventEmitter', 'emit', [name, params.concat([id])]);
+      this.onGlobalEvent(id, name, params);
     }
   }
 
@@ -132,6 +146,41 @@ export class DefaultLogicExecutor {
     this.views.forEach(view => view.deref()?.detach());
     this.views.clear();
     this.modules.clear();
+    this.started = false;
+    this.onDestroy();
+  }
+
+  /** Initialize once with the template and registered modules. Calls can arrive as soon as this returns. */
+  protected abstract onStart(url: string, bundle: TemplateBundle, modules: Map<string, ModuleClassWrapper>,
+    globalProps?: TemplateData): void;
+  /** Includes onLoad, onDataChanged and onDestroy for the individual binding. */
+  protected abstract onLynxEvent(id: number, method: string, args?: Object): void;
+  /** Receive a global event with the active binding ID separate from the original parameters. */
+  protected abstract onGlobalEvent(id: number, name: string, params: Object[]): void;
+  /** Release group resources once, even if no view loaded. */
+  protected abstract onDestroy(): void;
+}
+
+/** Runs the template's embedded module in one background runtime per group. */
+export class DefaultLogicExecutor extends LogicExecutor {
+  private runtime?: EmbeddedRuntime;
+
+  protected onStart(url: string, bundle: TemplateBundle, modules: Map<string, ModuleClassWrapper>,
+    globalProps?: TemplateData): void {
+    this.runtime = new EmbeddedRuntime(new LynxBackgroundRuntimeOptions(), undefined, undefined, undefined,
+      modules, undefined, new MetaData(undefined, globalProps));
+    this.runtime.evaluateBundleScript(url + '/logic.js', bundle, '/app-service.js');
+  }
+
+  protected onLynxEvent(id: number, method: string, args?: Object): void {
+    this.runtime?.callJSFunction('embeddedModule', method, args === undefined ? [id] : [args, id]);
+  }
+
+  protected onGlobalEvent(id: number, name: string, params: Object[]): void {
+    this.runtime?.callJSFunction('GlobalEventEmitter', 'emit', [name, params.concat([id])]);
+  }
+
+  protected onDestroy(): void {
     this.runtime?.destroy();
     this.runtime = undefined;
   }
@@ -143,7 +192,7 @@ export class EmbeddedView {
   readonly context: LynxContext;
   readonly modules: LynxModuleManager;
   data: TemplateData = new TemplateData({});
-  private executor: DefaultLogicExecutor;
+  private executor: LogicExecutor;
   private id: number = 0;
   private url?: string;
   private loaded: boolean = false;
@@ -152,7 +201,7 @@ export class EmbeddedView {
   private globalProps?: TemplateData;
   private pending: Array<() => void> = [];
 
-  constructor(executor: DefaultLogicExecutor, modules: LynxModuleManager, context: LynxContext) {
+  constructor(executor: LogicExecutor, modules: LynxModuleManager, context: LynxContext) {
     this.executor = executor;
     this.modules = modules;
     this.context = context;

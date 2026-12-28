@@ -3,10 +3,11 @@
 // LICENSE file in the root directory of this source tree.
 
 import { describe, expect, it } from '@ohos/hypium';
+import { DefaultLogicExecutor, LogicExecutor, LynxModule, LynxViewGroup, ModuleClassWrapper } from '../../../main/ets/Index';
 import { LynxModuleManager } from '../../../main/ets/jsbridge/LynxModuleManager';
 import { LynxContext } from '../../../main/ets/tasm/LynxContext';
 import { EmbeddedMode } from '../../../main/ets/tasm/LynxView';
-import { DefaultLogicExecutor, EmbeddedView, LynxViewGroup } from '../../../main/ets/tasm/LynxViewGroup';
+import { EmbeddedView } from '../../../main/ets/tasm/LynxViewGroup';
 import { MetaData, TemplateData } from '../../../main/ets/tasm/MetaData';
 import { TemplateBundle } from '../../../main/ets/tasm/TemplateBundle';
 
@@ -16,34 +17,50 @@ class TestBundle extends TemplateBundle {
   }
 }
 
-class RecordingExecutor extends DefaultLogicExecutor {
+class RecordingExecutor extends LogicExecutor {
   starts: number = 0;
+  destroys: number = 0;
+  bridge?: ModuleClassWrapper;
   events: string[] = [];
 
-  override get ready(): boolean {
-    return this.starts > 0;
-  }
-
-  override start(bundle: TemplateBundle, globalProps?: TemplateData): void {
+  protected onStart(url: string, bundle: TemplateBundle, modules: Map<string, ModuleClassWrapper>,
+    globalProps?: TemplateData): void {
     this.starts++;
+    this.bridge = modules.get('bridge');
+    expect(url).assertEqual('template');
+    expect(modules.has('LynxEmbeddedModule')).assertTrue();
   }
 
-  override call(id: number, method: string, args?: Object): void {
+  protected onLynxEvent(id: number, method: string, args?: Object): void {
     this.events.push(method + id);
   }
 
-  override sendGlobalEvent(id: number, name: string, params: Object[]): void {
+  protected onGlobalEvent(id: number, name: string, params: Object[]): void {
     this.events.push(name + id);
+  }
+
+  protected onDestroy(): void {
+    this.destroys++;
   }
 }
 
-function makeView(executor: RecordingExecutor): EmbeddedView {
+function makeView(executor: LogicExecutor): EmbeddedView {
   const context = new LynxContext();
   return new EmbeddedView(executor, new LynxModuleManager(context), context);
 }
 
 export default function LynxViewGroupTest() {
   describe('LynxViewGroupTest', () => {
+    it('creates an independent default executor only when omitted', 0, () => {
+      const first = new LynxViewGroup();
+      const second = new LynxViewGroup(EmbeddedMode.LAYOUT_IN_ELEMENT);
+      expect(first.executor instanceof DefaultLogicExecutor).assertTrue();
+      expect(second.executor instanceof DefaultLogicExecutor).assertTrue();
+      expect(first.executor !== second.executor).assertTrue();
+      first.destroy();
+      second.destroy();
+    });
+
     it('loads the default group without a first screen callback', 0, () => {
       const group = new LynxViewGroup();
       const executor = new RecordingExecutor();
@@ -72,10 +89,14 @@ export default function LynxViewGroupTest() {
       }
     });
 
-    it('starts once and orders early events after load', 0, () => {
+    it('shares the injected executor and its registered modules across views', 0, () => {
       const executor = new RecordingExecutor();
-      const a = makeView(executor);
-      const b = makeView(executor);
+      const group = new LynxViewGroup(EmbeddedMode.LAYOUT_IN_ELEMENT, executor);
+      expect(group.executor === executor).assertTrue();
+      const bridge: ModuleClassWrapper = { moduleClass: LynxModule };
+      group.registerModule('bridge', bridge);
+      const a = makeView(group.executor);
+      const b = makeView(group.executor);
       a.load('template', new MetaData());
       a.onFirstScreen();
       a.onEvent('tap');
@@ -86,11 +107,15 @@ export default function LynxViewGroupTest() {
       b.onFirstScreen();
       b.onFirstScreen();
       expect(executor.starts).assertEqual(1);
+      expect(executor.bridge === bridge).assertTrue();
       expect(executor.events.join(',')).assertEqual('onLoad1,tap1,show1,onLoad2');
       a.detach();
       expect(executor.lookup(1)).assertUndefined();
       expect(executor.lookup(2) === b).assertTrue();
-      executor.destroy();
+      group.destroy();
+      group.destroy();
+      expect(executor.events.join(',')).assertEqual('onLoad1,tap1,show1,onLoad2,onDestroy1,onDestroy2');
+      expect(executor.destroys).assertEqual(1);
       expect(executor.lookup(2)).assertUndefined();
     });
 
@@ -109,7 +134,7 @@ export default function LynxViewGroupTest() {
       view.sendGlobalEvent('stale', []);
       view.load('template', new MetaData());
       view.onFirstScreen();
-      expect(executor.events.join(',')).assertEqual('onLoad1,show1,tap1,onLoad3');
+      expect(executor.events.join(',')).assertEqual('onLoad1,show1,tap1,onDestroy1,onLoad3');
       executor.destroy();
     });
 
@@ -137,7 +162,7 @@ export default function LynxViewGroupTest() {
       expect((view.data.data as Record<string, number>)['old']).assertUndefined();
       expect(executor.lookup(1)).assertUndefined();
       expect(executor.lookup(2) === view).assertTrue();
-      expect(executor.events.join(',')).assertEqual('onLoad1,onDataChanged1,onLoad2');
+      expect(executor.events.join(',')).assertEqual('onLoad1,onDataChanged1,onDestroy1,onLoad2');
       executor.destroy();
     });
 
@@ -155,6 +180,7 @@ export default function LynxViewGroupTest() {
       expect(executor.events.length).assertEqual(0);
       executor.destroy();
       executor.destroy();
+      expect(executor.destroys).assertEqual(1);
     });
   });
 }

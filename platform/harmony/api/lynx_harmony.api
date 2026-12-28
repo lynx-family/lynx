@@ -590,12 +590,27 @@ export enum ColorScheme {
 }
 
 export class LynxViewGroup {
-  constructor(embeddedMode: EmbeddedMode);
+  constructor(embeddedMode: EmbeddedMode, executor: LogicExecutor);
   registerModule(name: string, wrapper: ModuleClassWrapper): void;
   getModule(viewId: number, name: string): LynxModule | undefined;
   destroy(): void;
   readonly embeddedMode: EmbeddedMode;
-  readonly executor: DefaultLogicExecutor; = new DefaultLogicExecutor()
+  readonly executor: LogicExecutor;
+}
+
+export abstract class LogicExecutor {
+  registerModule(name: string, wrapper: ModuleClassWrapper): void;
+  bind(view: EmbeddedView, url: string): number;
+  lookup(id: number): EmbeddedView | undefined;
+  unbind(id: number, loaded: boolean): void;
+  start(bundle: TemplateBundle, globalProps: TemplateData): void;
+  call(id: number, method: string, args: Object): void;
+  sendGlobalEvent(id: number, name: string, params: Object[]): void;
+  destroy(): void;
+  ready(): boolean;
+}
+
+export class DefaultLogicExecutor extends LogicExecutor {
 }
 
 export class LynxContext implements IContext {
