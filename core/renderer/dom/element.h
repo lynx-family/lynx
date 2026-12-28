@@ -1099,6 +1099,10 @@ class Element : public lepus::RefCounted,
   bool use_cpp_animation_builder() const;
   bool CanRouteLegacyTransition(CSSPropertyID id);
   bool HasRoutedTransition(CSSPropertyID id) const;
+  bool HasRoutedTransition() const {
+    return HasRoutedTransition(kPropertyIDOpacity) ||
+           HasRoutedTransition(kPropertyIDTransform);
+  }
   bool HasLegacyKeyframeEffect(CSSPropertyID id) const;
   void UpdateLegacyPlatformTransitionKeyframeOverrides(const StyleMap& styles);
 

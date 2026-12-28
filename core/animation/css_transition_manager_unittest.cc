@@ -831,6 +831,7 @@ TEST_F(CSSTransitionManagerTest,
   commands.back().playback->ClaimEvent(commands.back().executor,
                                        Event::kFinished);
   EXPECT_FALSE(transition.HasRoutedTransition(kPropertyIDOpacity));
+  EXPECT_TRUE(element->HasRoutedTransition());
 
   EXPECT_TRUE(element->CanRouteLegacyTransition(kPropertyIDOpacity));
   computed.animation_data().emplace_back().name = base::String("imperative");
@@ -855,7 +856,7 @@ TEST_F(CSSTransitionManagerTest,
   EXPECT_EQ(commands.back().type, Command::kCancel);
 }
 
-TEST_F(CSSTransitionManagerTest, OptOutCancelsRoutedOpacity) {
+TEST_F(CSSTransitionManagerTest, OptOutCancelsRoutedTransitions) {
   if constexpr (GetOSType() == OSType::kHarmony) {
     GTEST_SKIP();
   }
@@ -864,18 +865,29 @@ TEST_F(CSSTransitionManagerTest, OptOutCancelsRoutedOpacity) {
   element->css_transition_manager_ =
       std::make_unique<animation::CSSTransitionManager>(element.get());
   auto& transition = *element->css_transition_manager_;
-  transition.setTransitionData(InitTransitionData(
-      starlight::AnimationPropertyType::kOpacity, 1000, 0, {}));
+  transition.setTransitionData(
+      InitTransitionData(starlight::AnimationPropertyType::kAll, 1000, 0, {}));
   transition.ConsumeCSSProperty(kPropertyIDOpacity,
                                 CSSValue(.2f, CSSValuePattern::NUMBER));
   ASSERT_TRUE(transition.HasRoutedTransition(kPropertyIDOpacity));
+  EXPECT_TRUE(element->HasRoutedTransition());
+  auto translate = [](const char* transform) {
+    return UnitHandler::Process(kPropertyIDTransform, lepus::Value(transform),
+                                {})
+        .at(kPropertyIDTransform);
+  };
+  element->RecordElementPreviousStyle(kPropertyIDTransform,
+                                      translate("translateX(0px)"));
+  transition.ConsumeCSSProperty(kPropertyIDTransform,
+                                translate("translateX(50px)"));
+  ASSERT_TRUE(transition.HasRoutedTransition(kPropertyIDTransform));
   EXPECT_FALSE(element->TendToFlatten());
   auto commands = element->platform_animation_commands_;
   element->CheckNewAnimatorAttr(base::String("enable-new-animator"),
                                 lepus::Value(false));
   EXPECT_EQ(commands->back().type, Command::kCancel);
   EXPECT_FALSE(element->HasPendingPlatformAnimationCommands());
-  EXPECT_FALSE(transition.HasRoutedTransition(kPropertyIDOpacity));
+  EXPECT_FALSE(element->HasRoutedTransition());
 }
 
 TEST_F(CSSTransitionManagerTest, RoutesTransitionWithNegativeDelay) {
@@ -929,8 +941,14 @@ TEST_F(CSSTransitionManagerTest,
   transition.TickAllAnimation(frame);
   EXPECT_EQ(commands.size(), 2u);
 
+  // Multiple fallbacks in one frame are flushed from the root.
+  auto parent = InitElement();
+  element->set_parent(parent.get());
+  parent->flush_required_ = element->flush_required_ = false;
   snapshot->PublishOpacity(0.3f);
   transition.TickAllAnimation(frame);
+  EXPECT_TRUE(parent->flush_required());
+  element->set_parent(nullptr);
   ASSERT_EQ(commands.size(), 3u);
   EXPECT_EQ(commands.back().type, Command::kDetach);
   EXPECT_FALSE(commands.back().transition_snapshot);

@@ -1864,10 +1864,8 @@ bool Element::TendToFlatten() {
          (!has_event_listener_ || EnableFragmentLayerRender()) &&
          !has_non_flatten_attrs_ && !DisableFlattenWithOpacity() &&
          !(has_z_props() && !is_image() && !is_text()) && !is_inline_element_ &&
-         // A fade to full opacity still needs its native view until playback
-         // ends.
-         !HasRoutedTransition(kPropertyIDOpacity) &&
-         !ShouldAvoidFlattenForView() &&
+         // Keep the native view until the transition to the default value ends.
+         !HasRoutedTransition() && !ShouldAvoidFlattenForView() &&
          // Note: sticky item should not be flatten on Android platform.
          (!element_manager_->GetEnableNewSticky() || !is_sticky_);
 }
@@ -2128,10 +2126,10 @@ void Element::CheckNewAnimatorAttr(const base::String& key,
         has_explicit_new_animator_attr_ = false;
         enable_new_animator_ = element_manager_->GetEnableNewAnimatorForFiber();
       }
-      if (!use_cpp_animation_builder() &&
-          HasRoutedTransition(kPropertyIDOpacity)) {
+      if (!use_cpp_animation_builder() && HasRoutedTransition()) {
         // Release the view before the legacy animator applies its first value.
         css_transition_manager_->CancelPlatformTransition(kPropertyIDOpacity);
+        css_transition_manager_->CancelPlatformTransition(kPropertyIDTransform);
         CommitPlatformAnimationCommands();
       }
     } else {
@@ -2649,8 +2647,8 @@ gfx::PlatformAnimationCommand& Element::AppendPlatformAnimationCommand() {
         fml::MakeRefCounted<gfx::PlatformAnimationCommandBatch>();
   }
   auto& command = platform_animation_commands_->emplace_back();
-  // Commands must schedule painting even when no CSS value changes.
-  MarkDirtyLite(kDirtyForceUpdate);
+  // A multi-element tick flushes from the root, even for command-only updates.
+  MarkPropsDirty();
   return command;
 }
 

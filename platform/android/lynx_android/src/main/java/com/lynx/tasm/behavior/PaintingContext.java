@@ -414,16 +414,17 @@ public final class PaintingContext implements IPaintingContext {
   }
 
   @CalledByNative
-  private void startPlatformTransition(int sign, long id, long generation, float[] frames,
-      long duration, long delay, long playback, long executor) {
+  private void startPlatformTransition(int sign, long id, long generation, boolean transform,
+      float[] frames, long duration, long delay, long playback, long executor) {
     LynxUI<?> ui = findAnimationUI(sign);
     TransitionAnimationManager.Completion completion = result
         -> nativeCompletePlatformTransition(playback, executor,
             result == TransitionAnimationManager.Transition.FINISHED,
             result == TransitionAnimationManager.Transition.DISCARDED);
     if (ui == null
-        || !ui.prepareTransitionManager().transition(ui, false).start(
-            id, generation, frames, duration, delay, completion)) {
+        || !ui.prepareTransitionManager()
+                .transition(ui, transform)
+                .start(id, generation, frames, duration, delay, completion)) {
       completion.complete(TransitionAnimationManager.Transition.DISCARDED);
     }
   }
@@ -437,7 +438,7 @@ public final class PaintingContext implements IPaintingContext {
       TransitionAnimationManager.Snapshot capture = snapshot == 0
           ? null
           : (value, localTimeMs,
-              started) -> nativePublishTransitionSnapshot(snapshot, value[0], localTimeMs, started);
+              started) -> nativePublishTransitionSnapshot(snapshot, value, localTimeMs, started);
       manager.stopTransition(id, generation, cancel, captureTimeline, keepEffect, capture);
     }
   }
@@ -1180,7 +1181,7 @@ public final class PaintingContext implements IPaintingContext {
       long playback, long executor, boolean finished, boolean discarded);
 
   private native void nativePublishTransitionSnapshot(
-      long snapshot, float value, long localTimeMs, boolean started);
+      long snapshot, float[] value, long localTimeMs, boolean started);
 
   private native long nativeCreatePaintingContext(Object paintingContext, Object textLayout,
       long textra, int threadStrategy, boolean isContextFree);
