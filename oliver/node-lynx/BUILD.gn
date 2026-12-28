@@ -49,6 +49,7 @@ source_set("node_lynx_native") {
     "native/headless_native_module_bridge.cc",
     "native/host_module_view.cc",
     "native/napi_lepus_converter.cc",
+    "native/node_trace.cc",
   ]
 
   configs += [ "../../oliver:lynx_oliver_config" ]
@@ -60,6 +61,7 @@ source_set("node_lynx_native") {
 
   deps = [
     "../../base/src:base_group",
+    "../../base/trace/native:trace",
     "../../clay/fml:fml",
     "../../clay/lynx_adaptor:lynx_adaptor",
     "../../core/build:build",

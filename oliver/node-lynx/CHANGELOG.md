@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## 0.1.7
+1. [Feature] Opt into DevTools and Perfetto independently with `LynxEnv.init({ enableDevtool, enableTrace })`. Both default to false. Set `enableDevtool: true` for CDP and DebugRouter. Set `enableTrace: true` to use `LynxEnv.startTrace` and `LynxEnv.stopTrace`.
+2. [Feature] Record the initial render or preview with `--trace <path>`. Combine it with `--no-debug-router` to capture a trace without DevTools.
+
 ## 0.1.6
 1. [Feature] Register `nativeModules` on both MTS and BTS by default in `HeadlessLynxView` and `LynxTemplateRenderer`. Use `modules.<name>.threads` to restrict a module to `['mts']` or `['bts']`. Setting `enableJSRuntime: false` disables BTS and keeps MTS available.
    - MTS calls via `lynx.module(name).invoke(method, ...args)` return plain values synchronously. Host methods can invoke callbacks inline or later, independently of the return value. A returned Promise yields `undefined` synchronously and does not invoke callbacks.

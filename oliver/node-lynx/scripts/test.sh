@@ -36,6 +36,7 @@ pnpm exec tsc --noEmit
 node test/publish_manifest_versions.js
 node test/headless_view_features.js
 node test/headless_view_integration.js
+node test/standalone_trace.js
 if [[ -n "${TASM_MODULE:-}" ]]; then
   node test/headless_mts_modules.js
 fi

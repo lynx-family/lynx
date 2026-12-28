@@ -14,6 +14,7 @@ const Module = require('module');
 
 const state = {
   initCalls: 0,
+  traceEvents: [],
   setAppInfoCalls: 0,
   connectDevtoolsCalls: 0,
   setOpenCardCallbackCalls: 0,
@@ -63,15 +64,17 @@ class MockHeadlessLynxView {
 class MockWindowedLynxView {
   constructor() {
     state.windowedViewConstructed += 1;
+    state.traceEvents.push('view');
   }
 
   async loadTemplate() {}
 
   async loadTemplateFromUrl() {}
 
-  async waitForFrame() {}
+  async waitForFrame() { state.traceEvents.push('frame'); }
 
   async waitUntilClosed() {
+    state.traceEvents.push('wait');
     state.windowedWaitUntilClosedCalls += 1;
   }
 
@@ -81,8 +84,15 @@ class MockWindowedLynxView {
 }
 
 const mockLynxEnv = {
-  init() {
+  init(options) {
+    state.initOptions = options;
     state.initCalls += 1;
+  },
+  async startTrace({ filePath }) {
+    state.traceEvents.push(filePath);
+  },
+  async stopTrace() {
+    state.traceEvents.push('stop');
   },
   setAppInfo() {
     state.setAppInfoCalls += 1;
@@ -277,6 +287,25 @@ async function testNoTemplateStillRequiresDebugRouter() {
   assertNoInitialView(previewWithoutDebugRouter);
 }
 
+async function testTraceOptions() {
+  const bundle = path.join(PACKAGE_ROOT, 'package.json');
+  const file = path.join(os.tmpdir(), 'preview.pftrace');
+  const result = await runCli(['preview', bundle, '--trace=' + file]);
+  assert.strictEqual(result.code, 0, result.stderr);
+  assert.deepStrictEqual(result.state.initOptions, {
+    enableDevtool: true, enableTrace: true,
+  });
+  assert.deepStrictEqual(result.state.traceEvents, [file, 'view', 'frame', 'stop', 'wait']);
+
+  const missing = await runCli(['render', '--trace', file]);
+  assert.match(missing.stderr, /--trace requires/);
+  const collision = await runCli(['render', bundle, '--trace', file, '-o', file]);
+  assert.match(collision.stderr, /different path/);
+  const failed = await runCli(['render', bundle + '.missing', '--no-debug-router', '--trace', file]);
+  assert.notStrictEqual(failed.code, 0);
+  assert.deepStrictEqual(failed.state.traceEvents, [file, 'stop']);
+}
+
 async function testRenderPassesScreenshotDelay() {
   const outputPath = path.join(
     os.tmpdir(),
@@ -376,6 +405,7 @@ async function main() {
   await testImplicitRenderWaitsForOpenCardWithoutInitialView();
   await testPreviewWaitsForOpenCardWithoutInitialWindow();
   await testNoTemplateStillRequiresDebugRouter();
+  await testTraceOptions();
   await testRenderPassesScreenshotDelay();
   await testSetsNativeLogLevel();
   await testOpenCardRejectsNonPublicSourcesByDefault();

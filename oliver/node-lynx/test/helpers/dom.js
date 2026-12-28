@@ -5,7 +5,7 @@ const { pathToFileURL } = require('url');
 let cdpId = 0;
 
 function initTestLynxEnv(LynxEnv) {
-  LynxEnv.init();
+  LynxEnv.init({ enableDevtool: true });
   LynxEnv.setAppInfo(['App', 'AppVersion'], ['LynxPlayground', '0.0.2']);
 }
 

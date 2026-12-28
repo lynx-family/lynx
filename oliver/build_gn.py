@@ -59,6 +59,8 @@ def gen_build_file(platform, arch, debug, root_path, type, sysroot, is_static=Fa
   elif type == 'node-lynx':
     args += ' build_lepus_compile=false \
       enable_napi_binding=true \
+      enable_trace="perfetto" \
+      enable_logbox=false \
       enable_inspector=true \
       jsengine_type="quickjs" \
       use_custom_message_loop=false \

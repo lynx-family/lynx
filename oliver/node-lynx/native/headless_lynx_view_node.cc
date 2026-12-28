@@ -23,6 +23,7 @@
 #include "clay/ui/component/page_view.h"
 #include "clay/ui/component/view_context.h"
 #include "platform/embedder/lynx_devtool/devtool_env_embedder.h"
+#include "platform/embedder/lynx_devtool/lynx_devtool_provider.h"
 #include "platform/embedder/lynx_template_data_priv.h"
 #include "platform/embedder/lynx_view_builder_priv.h"
 #include "platform/embedder/lynx_view_priv.h"
@@ -54,6 +55,7 @@
 #include "oliver/node-lynx/native/headless_event_simulation_proxy.h"
 #include "oliver/node-lynx/native/headless_native_module_bridge.h"
 #include "oliver/node-lynx/native/host_module_view.h"
+#include "oliver/node-lynx/native/node_trace.h"
 #include "oliver/node-lynx/native/windowed_lynx_view_mac.h"
 #include "third_party/debug_router/src/debug_router/native/core/debug_router_core.h"
 #include "third_party/debug_router/src/debug_router/native/core/debug_router_message_handler.h"
@@ -778,6 +780,72 @@ class FmlMessageLoopPump {
     });
   }
 };
+
+using AppInfo = std::unordered_map<std::string, std::string>;
+
+AppInfo ReadAppInfo(napi_env env, napi_value keys_arg, napi_value values_arg) {
+  const auto keys = GetStringArray(env, keys_arg);
+  const auto values = GetStringArray(env, values_arg);
+  AppInfo info;
+  for (size_t i = 0; i < keys.size() && i < values.size(); ++i) {
+    info[keys[i]] = values[i];
+  }
+  return info;
+}
+
+// Node workers share a provider. Only explicit initialization or the first
+// view may select the policy. Metadata alone must never start DebugRouter.
+class NodeDevToolState {
+ public:
+  bool Initialize(bool enabled, const AppInfo& defaults = {}) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!initialized_) {
+      initialized_ = true;
+      enabled_ = enabled && ENABLE_INSPECTOR;
+      if (!enabled_) {
+        embedder::RegisterBuiltinEmbedderDevToolProvider(nullptr);
+      } else {
+        pending_.insert(defaults.begin(), defaults.end());
+        ApplyAppInfo(pending_);
+      }
+      pending_.clear();
+    }
+    return enabled_;
+  }
+
+  bool IsEnabled() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return enabled_;
+  }
+
+  void SetAppInfo(const AppInfo& info) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!initialized_) {
+      for (const auto& entry : info) {
+        pending_[entry.first] = entry.second;
+      }
+    } else if (enabled_) {
+      ApplyAppInfo(info);
+    }
+  }
+
+ private:
+  static void ApplyAppInfo(const AppInfo& info) {
+    if constexpr (ENABLE_INSPECTOR) {
+      embedder::DevToolEnvEmbedder::GetInstance().SetAppInfo(info);
+    }
+  }
+
+  std::mutex mutex_;
+  bool initialized_ = false;
+  bool enabled_ = false;
+  AppInfo pending_;
+};
+
+NodeDevToolState& GetNodeDevToolState() {
+  static NodeDevToolState state;
+  return state;
+}
 
 struct DebugRouterCallbackState {
   napi_env env = nullptr;
@@ -1587,6 +1655,7 @@ class HeadlessLynxViewNode {
         device_pixel_ratio_(device_pixel_ratio),
         windowed_(windowed),
         window_options_(std::move(window_options)) {
+    GetNodeDevToolState().Initialize(false);
     if (window_options_.width <= 0) {
       window_options_.width = width_;
     }
@@ -1907,6 +1976,11 @@ class HeadlessLynxViewNode {
       return promise;
     }
 #if ENABLE_INSPECTOR
+    if (!GetNodeDevToolState().IsEnabled()) {
+      napi_reject_deferred(env, deferred,
+                           CreateError(env, "DevTools are disabled"));
+      return promise;
+    }
     std::string cdp_msg = argc > 0 ? GetString(env, args[0]) : "";
     if (!GetDispatcher(obj->state_)) {
       napi_reject_deferred(env, deferred,
@@ -2607,6 +2681,10 @@ class LynxEnvNode {
  public:
   static napi_value Init(napi_env env, napi_value exports) {
     napi_property_descriptor properties[] = {
+        {"startTrace", nullptr, StartTrace, nullptr, nullptr, nullptr,
+         napi_static, nullptr},
+        {"stopTrace", nullptr, StopTrace, nullptr, nullptr, nullptr,
+         napi_static, nullptr},
         {"setDevtoolSwitch", nullptr, SetDevtoolSwitch, nullptr, nullptr,
          nullptr, napi_static, nullptr},
         {"setLogLevel", nullptr, SetLogLevel, nullptr, nullptr, nullptr,
@@ -2626,6 +2704,7 @@ class LynxEnvNode {
                       &cons);
     napi_set_named_property(env, exports, "LynxEnv", cons);
     napi_value init_global_env = nullptr;
+    napi_add_env_cleanup_hook(env, CleanupNodeTrace, env);
     napi_create_function(env, "initGlobalEnv", NAPI_AUTO_LENGTH, InitGlobalEnv,
                          nullptr, &init_global_env);
     napi_set_named_property(env, exports, "initGlobalEnv", init_global_env);
@@ -2639,9 +2718,29 @@ class LynxEnvNode {
     return js_this;
   }
 
-  static napi_value InitGlobalEnv(napi_env env, napi_callback_info) {
+  static napi_value InitGlobalEnv(napi_env env, napi_callback_info info) {
+    size_t argc = 3;
+    napi_value args[3] = {};
+    napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
+    const bool enabled = GetBool(env, args[0]);
+    if (GetNodeDevToolState().Initialize(
+            enabled, ReadAppInfo(env, args[1], args[2])) != enabled) {
+      ThrowError(env, "Set enableDevtool before the first Lynx initialization");
+      return nullptr;
+    }
     FmlMessageLoopPump::Init(env);
     return GetUndefined(env);
+  }
+
+  static napi_value StartTrace(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value arg = nullptr;
+    napi_get_cb_info(env, info, &argc, &arg, nullptr, nullptr);
+    return StartNodeTrace(env, GetString(env, arg));
+  }
+
+  static napi_value StopTrace(napi_env env, napi_callback_info) {
+    return StopNodeTrace(env);
   }
 
   static napi_value SetDevtoolSwitch(napi_env env, napi_callback_info info) {
@@ -2678,25 +2777,19 @@ class LynxEnvNode {
   }
 
   static napi_value SetAppInfo(napi_env env, napi_callback_info info) {
-#if ENABLE_INSPECTOR
     size_t argc = 2;
-    napi_value args[2] = {nullptr, nullptr};
+    napi_value args[2] = {};
     napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
-    auto keys =
-        argc > 0 ? GetStringArray(env, args[0]) : std::vector<std::string>();
-    auto values =
-        argc > 1 ? GetStringArray(env, args[1]) : std::vector<std::string>();
-    std::unordered_map<std::string, std::string> options;
-    for (size_t i = 0; i < keys.size() && i < values.size(); ++i) {
-      options[keys[i]] = values[i];
-    }
-    embedder::DevToolEnvEmbedder::GetInstance().SetAppInfo(options);
-    embedder::DevToolEnvEmbedder::GetInstance().EnableDevTool(true);
-#endif
+    GetNodeDevToolState().SetAppInfo(ReadAppInfo(env, args[0], args[1]));
     return GetUndefined(env);
   }
 
   static napi_value ConnectDevtools(napi_env env, napi_callback_info info) {
+    if (!GetNodeDevToolState().IsEnabled()) {
+      napi_value disabled = nullptr;
+      napi_get_boolean(env, false, &disabled);
+      return disabled;
+    }
     size_t argc = 1;
     napi_value args[1] = {nullptr};
     napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
@@ -2709,6 +2802,9 @@ class LynxEnvNode {
   }
 
   static napi_value SetOpenCardCallback(napi_env env, napi_callback_info info) {
+    if (!GetNodeDevToolState().IsEnabled()) {
+      return GetUndefined(env);
+    }
     size_t argc = 1;
     napi_value args[1] = {nullptr};
     napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);
@@ -2756,6 +2852,9 @@ class LynxEnvNode {
 
   static napi_value SetClosePageCallback(napi_env env,
                                          napi_callback_info info) {
+    if (!GetNodeDevToolState().IsEnabled()) {
+      return GetUndefined(env);
+    }
     size_t argc = 1;
     napi_value args[1] = {nullptr};
     napi_get_cb_info(env, info, &argc, args, nullptr, nullptr);

@@ -156,7 +156,7 @@ async function testDestroyDuringInvoke(buffer) {
 }
 
 async function main() {
-  LynxEnv.init();
+  LynxEnv.init({ enableDevtool: true });
   const buffer = await encode(require(process.env.TASM_MODULE || '@lynx-js/tasm'));
   await testView(buffer, true);
   await testView(buffer, false);
