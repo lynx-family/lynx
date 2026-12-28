@@ -53,10 +53,12 @@ enum {
 // transfers one reference to Lynx, including when the invocation returns error.
 // Calls run on the calling runtime's thread. A module shared by MTS and BTS
 // must synchronize access to its user data. C callbacks must not throw.
+// is_mts is true for MTS calls.
 typedef int32_t (*lynx_capi_module_invoke)(
-    void* opaque, const char* method_name, const lynx_value* arguments,
-    size_t argument_count, const lynx_capi_module_callback_t* callbacks,
-    size_t callback_count, lynx_value* result);
+    void* opaque, bool is_mts, const char* method_name,
+    const lynx_value* arguments, size_t argument_count,
+    const lynx_capi_module_callback_t* callbacks, size_t callback_count,
+    lynx_value* result);
 
 typedef void (*lynx_capi_module_finalizer)(void* opaque);
 

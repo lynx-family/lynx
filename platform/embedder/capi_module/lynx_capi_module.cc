@@ -51,10 +51,12 @@ class LynxCapiModule final
  public:
   LynxCapiModule(std::string name,
                  std::shared_ptr<LynxCapiModuleRegistry> registry,
-                 std::shared_ptr<const runtime::NativeModuleMethods> methods)
+                 std::shared_ptr<const runtime::NativeModuleMethods> methods,
+                 bool is_mts)
       : name_(std::move(name)),
         registry_(std::move(registry)),
-        method_list_(std::move(methods)) {}
+        method_list_(std::move(methods)),
+        is_mts_(is_mts) {}
 
   const runtime::NativeModuleMethods& GetMethodList() const override {
     return *method_list_;
@@ -130,8 +132,8 @@ class LynxCapiModule final
     raw_result.type = lynx_value_undefined;
     // Holding registration keeps opaque alive through concurrent Detach().
     const int32_t status = registration->invoke(
-        registration->opaque, method_name.c_str(), arguments.get(), count,
-        descriptors.entries.get(), descriptors.size, &raw_result);
+        registration->opaque, is_mts_, method_name.c_str(), arguments.get(),
+        count, descriptors.entries.get(), descriptors.size, &raw_result);
     // Adopt the returned reference on both success and failure.
     lepus::Value result(nullptr, std::move(raw_result));
     if (status != LYNX_CAPI_MODULE_SUCCESS) {
@@ -146,6 +148,7 @@ class LynxCapiModule final
   const std::string name_;
   const std::shared_ptr<LynxCapiModuleRegistry> registry_;
   const std::shared_ptr<const runtime::NativeModuleMethods> method_list_;
+  const bool is_mts_;
   std::atomic<bool> active_{true};
 };
 
@@ -188,7 +191,7 @@ std::shared_ptr<runtime::LynxNativeModule> LynxCapiModuleFactory::CreateModule(
     return nullptr;
   }
   return std::make_shared<LynxCapiModule>(name, registry_,
-                                          registration->methods);
+                                          registration->methods, is_mts_);
 }
 
 }  // namespace embedder

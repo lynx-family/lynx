@@ -52,15 +52,16 @@ class LynxCapiModuleRegistry {
 
 class LynxCapiModuleFactory final : public runtime::NativeModuleFactory {
  public:
-  explicit LynxCapiModuleFactory(
-      std::shared_ptr<LynxCapiModuleRegistry> registry)
-      : registry_(std::move(registry)) {}
+  LynxCapiModuleFactory(std::shared_ptr<LynxCapiModuleRegistry> registry,
+                        bool is_mts)
+      : registry_(std::move(registry)), is_mts_(is_mts) {}
 
   std::shared_ptr<runtime::LynxNativeModule> CreateModule(
       const std::string& name) override;
 
  private:
   std::shared_ptr<LynxCapiModuleRegistry> registry_;
+  const bool is_mts_;
 };
 
 }  // namespace embedder
