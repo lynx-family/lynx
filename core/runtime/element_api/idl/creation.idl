@@ -1,0 +1,53 @@
+// Copyright 2026 The Lynx Authors. All rights reserved.
+// Licensed under the Apache License Version 2.0 that can be found in the
+// LICENSE file in the root directory of this source tree.
+
+interface ElementCreation {
+  [Slot="4", JsName="__CreateElement", Runtime="lepus,lepusng", Exposure=TypeScript]
+  ElementRef FiberCreateElement(DOMString tag, long long comParentUniID, optional ElementInfo info);
+
+  [Slot="5", JsName="__CreatePage", Runtime="lepus,lepusng", Exposure=TypeScript]
+  PageElementRef FiberCreatePage(DOMString componentId, long long cssId, optional ElementInfo info);
+
+  [Slot="6", JsName="__CreateComponent", Runtime="lepus,lepusng", Exposure=TypeScript]
+  ComponentElementRef FiberCreateComponent(long long parentComponentUniId, DOMString componentId, long long cssId, DOMString entryName, DOMString name, DOMString path, optional Options config, optional ElementInfo info);
+
+  [Slot="7", JsName="__CreateView", Runtime="lepus,lepusng", Exposure=TypeScript]
+  ViewElementRef FiberCreateView(long long parentComponentUniId, optional ElementInfo info);
+
+  [Slot="9", JsName="__CreateScrollView", Runtime="lepus,lepusng", Exposure=TypeScript]
+  ScrollElementRef FiberCreateScrollView(long long parentComponentUniId, optional ElementInfo info);
+
+  [Slot="10", JsName="__CreateText", Runtime="lepus,lepusng", Exposure=TypeScript]
+  TextElementRef FiberCreateText(long long parentComponentUniId, optional ElementInfo info);
+
+  [Slot="11", JsName="__CreateImage", Runtime="lepus,lepusng", Exposure=TypeScript]
+  ImageElementRef FiberCreateImage(long long parentComponentUniId, optional ElementInfo info);
+
+  [Slot="12", JsName="__CreateRawText", Runtime="lepus,lepusng", Exposure=TypeScript]
+  RawTextElementRef FiberCreateRawText(DOMString text, optional ElementInfo info);
+
+  [Slot="13", JsName="__CreateNonElement", Runtime="lepus,lepusng", Exposure=TypeScript]
+  ElementRef FiberCreateNonElement(long long parentComponentUniId);
+
+  [Slot="14", JsName="__CreateWrapperElement", Runtime="lepus,lepusng", Exposure=TypeScript]
+  WrapperElementRef FiberCreateWrapperElement(long long parentComponentUniId);
+
+  [Slot="77", JsName="__GetPageElement", Runtime="lepus,lepusng", Exposure=TypeScript]
+  ElementRef FiberGetPageElement();
+
+  [Slot="78", JsName="__CreateIf", Runtime="lepus,lepusng", Exposure=TypeScript]
+  IfElementRef FiberCreateIf(long long parentComponentUniId, optional ElementInfo info);
+
+  [Slot="79", JsName="__CreateFor", Runtime="lepus,lepusng", Exposure=TypeScript]
+  ForElementRef FiberCreateFor(long long parentComponentUniId, optional ElementInfo info);
+
+  [Slot="80", JsName="__CreateBlock", Runtime="lepus,lepusng", Exposure=TypeScript]
+  BlockElementRef FiberCreateBlock(long long parentComponentUniId, optional ElementInfo info);
+
+  [Slot="94", JsName="__CreateElementWithProperties", Runtime="lepus,lepusng", Exposure=Runtime]
+  ElementRef? FiberCreateElementWithProperties(ElementTag tag, PropertyList params, Options options);
+
+  [Slot="105", JsName="__CreateFrame", Runtime="lepus,lepusng", Exposure=TypeScript]
+  ElementRef FiberCreateFrame(long long comParentUniID, optional Options options);
+};

@@ -1,0 +1,41 @@
+// Copyright 2026 The Lynx Authors. All rights reserved.
+// Licensed under the Apache License Version 2.0 that can be found in the
+// LICENSE file in the root directory of this source tree.
+
+interface ElementLayout {
+  /// Synchronously measures a detached Compose Text handle in layout-in-element mode.
+  /// Width, height, and returned metrics are in logical CSS pixels, not platform layout units.
+  /// Modes follow Starlight: 0 = indefinite, 1 = definite, 2 = at most.
+  /// Unsupported nodes, modes, or execution contexts return undefined.
+  [Slot="145", JsName="__MeasureTextElement", Runtime="lepus,lepusng", Exposure=TypeScript]
+  TextMeasurementResult FiberMeasureTextElement(ComposeElementRef current, double width, MeasureMode widthMode, double height, MeasureMode heightMode);
+
+  /// Installs synchronous measure and placement callbacks on a Compose view.
+  /// Requires LepusNG, layout-in-element and enableZIndex. Callback dimensions
+  /// and child positions use physical pixels. Clear both callbacks with null.
+  [Slot="148", JsName="__SetCustomLayout", Runtime="lepusng", Exposure=TypeScript, Constant=Literal]
+  void FiberSetCustomLayout(ComposeElementRef owner, CustomLayoutMeasureCallback measure, CustomLayoutPlaceCallback place);
+
+  [Slot="148", JsName="__SetCustomLayout", Runtime="lepusng", Exposure=TypeScript, Constant=Literal]
+  void FiberSetCustomLayout(ComposeElementRef owner, NullValue measure, NullValue place);
+
+  /// Measures a direct physical layout child during its owner's measure callback.
+  /// A Compose child resolves to its current mount root. Bounds use physical
+  /// pixels; minima must be nonnegative, and -1 means an unbounded maximum.
+  [Slot="149", JsName="__MeasureElement", Runtime="lepusng", Exposure=TypeScript, Constant=Literal]
+  CustomLayoutSize FiberMeasureElement(ComposeElementRef owner, NodeRef child, double minWidth, double maxWidth, double minHeight, double maxHeight);
+
+  /// Records a measured child's position during its owner's placement callback.
+  /// Coordinates use physical pixels; zIndex must be finite. Equal zIndex values
+  /// follow placement call order. Geometry is applied after the callback returns.
+  [Slot="150", JsName="__PlaceElement", Runtime="lepusng", Exposure=TypeScript, Constant=Literal]
+  void FiberPlaceElement(ComposeElementRef owner, NodeRef child, double x, double y, double zIndex);
+
+  /// Invalidates an installed policy outside its measure and placement callbacks.
+  /// Flush the owning tree to schedule the next layout pass.
+  [Slot="151", JsName="__InvalidateLayout", Runtime="lepusng", Exposure=TypeScript, Constant=Literal]
+  void FiberInvalidateLayout(ComposeElementRef owner);
+
+  [Slot="155", JsName="__QueryLayoutCoordinates", Runtime="lepusng", Exposure=Runtime]
+  LayoutCoordinates FiberQueryLayoutCoordinates(long long uid, long query, double x, double y);
+};

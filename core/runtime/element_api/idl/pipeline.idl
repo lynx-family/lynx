@@ -1,0 +1,27 @@
+// Copyright 2026 The Lynx Authors. All rights reserved.
+// Licensed under the Apache License Version 2.0 that can be found in the
+// LICENSE file in the root directory of this source tree.
+
+interface ElementPipeline {
+  [Slot="53", JsName="__FlushElementTree", Runtime="lepus,lepusng", Exposure=TypeScript]
+  void FiberFlushElementTree(optional ElementRef element, optional FlushOptions options);
+
+  [Slot="92", JsName="__AsyncResolveElement", Runtime="lepus,lepusng", Exposure=TypeScript]
+  void FiberAsyncResolveElement(ElementRef element);
+
+  [Slot="110", JsName="__AsyncResolveSubtree", Runtime="lepus,lepusng", Exposure=TypeScript, Constant=kCFunctionAsyncResolveSubtreeProperty]
+  void FiberAsyncResolveSubtreeProperty(ElementRef node);
+
+  [Slot="111", JsName="__MarkAsyncFlushRoot", Runtime="lepus,lepusng", Exposure=Runtime]
+  void FiberMarkAsyncResolveRoot(ElementRef node);
+
+  [Slot="143", JsName="__InvalidateElement", Runtime="lepus,lepusng", Exposure=Runtime]
+  void InvalidateElement(NodeRef node);
+
+  /// Synchronously resolves mutations in an attached layout-in-element subtree.
+  /// Does not trigger layout, completion callbacks, or UI submission. The caller
+  /// must complete the enclosing pipeline. Pass prepareForLayout for content
+  /// changed during layout that needs native measurement preparation.
+  [Slot="146", JsName="__ResolveElementSubtree", Runtime="lepusng", Exposure=TypeScript, Constant=Literal]
+  void FiberResolveElementSubtree(NodeRef element, optional boolean prepareForLayout);
+};

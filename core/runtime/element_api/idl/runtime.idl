@@ -1,0 +1,50 @@
+// Copyright 2026 The Lynx Authors. All rights reserved.
+// Licensed under the Apache License Version 2.0 that can be found in the
+// LICENSE file in the root directory of this source tree.
+
+interface ElementRuntime {
+  [Slot="1", JsName="_IndexOf", Runtime="lepus,lepusng", Exposure=Runtime, Constant=kCFuncIndexOf]
+  Value IndexOf(Value collection, long index);
+
+  [Slot="2", JsName="_GetLength", Runtime="lepus,lepusng", Exposure=Runtime, Constant=kCFuncGetLength]
+  long GetLength(Value collection);
+
+  [Slot="3", JsName="_SetValueToMap", Runtime="lepus,lepusng", Exposure=Runtime, Constant=kCFuncSetValueToMap]
+  void SetValueToMap(object target, DOMString key, Value value);
+
+  [Slot="57", JsName="_SetSourceMapRelease", Runtime="lepus,lepusng", Exposure=Runtime]
+  void SetSourceMapRelease(Error error);
+
+  [Slot="58", JsName="_AddEventListener", Runtime="lepus,lepusng", Exposure=Runtime, Constant=kCFuncAddEventListener]
+  void AddEventListener(DOMString name, Callback handler);
+
+  [Slot="59", JsName="_I18nResourceTranslation", Runtime="lepus,lepusng", Exposure=Runtime, Constant=kCFuncI18nResourceTranslation]
+  Value I18nResourceTranslation(Options params);
+
+  [Slot="60", JsName="_FilterI18nResource", Runtime="lepus,lepusng", Exposure=Runtime, Constant=kCFuncFilterI18nResource]
+  void FilterI18nResource(Options params);
+
+  [Slot="61", JsName="_SendGlobalEvent", Runtime="lepus,lepusng", Exposure=Runtime, Constant=kCFuncSendGlobalEvent]
+  void SendGlobalEvent(DOMString name, Value data);
+
+  [Slot="62", JsName="_ReportError", Runtime="lepus,lepusng", Exposure=TypeScript]
+  void ReportError(Error err, ErrorInfo info);
+
+  [Slot="120", JsName="setTimeout", Runtime="lepus,lepusng", Exposure=Runtime, Constant=kSetTimeout]
+  long long SetTimeout(Callback callback, optional long long delay);
+
+  [Slot="121", JsName="clearTimeout", Runtime="lepus,lepusng", Exposure=Runtime, Constant=kClearTimeout]
+  void ClearTimeout(long long id);
+
+  [Slot="122", JsName="setInterval", Runtime="lepus,lepusng", Exposure=Runtime, Constant=kSetInterval]
+  long long SetInterval(Callback callback, optional long long interval);
+
+  [Slot="123", JsName="clearInterval", Runtime="lepus,lepusng", Exposure=Runtime, Constant=kClearTimeInterval]
+  void ClearTimeInterval(long long id);
+
+  [Slot="124", JsName="requestAnimationFrame", Runtime="lepus,lepusng", Exposure=Runtime, Constant=kRequestAnimationFrame]
+  long long RequestAnimationFrame(Callback callback);
+
+  [Slot="125", JsName="cancelAnimationFrame", Runtime="lepus,lepusng", Exposure=Runtime, Constant=kCancelAnimationFrame]
+  void CancelAnimationFrame(long long taskId);
+};

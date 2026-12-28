@@ -1,0 +1,45 @@
+// Copyright 2026 The Lynx Authors. All rights reserved.
+// Licensed under the Apache License Version 2.0 that can be found in the
+// LICENSE file in the root directory of this source tree.
+
+interface ElementComponent {
+  [Slot="48", JsName="__GetComponentID", Runtime="lepus,lepusng", Exposure=TypeScript]
+  DOMString FiberGetComponentID(ElementRef node);
+
+  [Slot="49", JsName="__UpdateComponentID", Runtime="lepus,lepusng", Exposure=TypeScript]
+  void FiberUpdateComponentID(ElementRef node, DOMString id);
+
+  [Slot="54", JsName="__OnLifecycleEvent", Runtime="lepus,lepusng", Exposure=TypeScript]
+  void FiberOnLifecycleEvent(ValueList args);
+
+  [Slot="55", JsName="__QueryComponent", Runtime="lepus,lepusng", Exposure=TypeScript]
+  QueryResult FiberQueryComponent(DOMString source, optional QueryCallback callback);
+
+  [Slot="67", JsName="__SetLepusInitData", Runtime="lepus,lepusng", Exposure=TypeScript]
+  void FiberSetLepusInitData(ScriptObject initData);
+
+  [Slot="68", JsName="__AddConfig", Runtime="lepus,lepusng", Exposure=TypeScript]
+  void FiberAddConfig(ElementRef ele, DOMString key, Value value);
+
+  [Slot="69", JsName="__SetConfig", Runtime="lepus,lepusng", Exposure=TypeScript]
+  void FiberSetConfig(ElementRef ele, PropertyMap config);
+
+  [Slot="70", JsName="__UpdateComponentInfo", Runtime="lepus,lepusng", Exposure=TypeScript]
+  void FiberUpdateComponentInfo(ElementRef node, ComponentInfo params);
+
+  [Slot="71", JsName="__GetConfig", Runtime="lepus,lepusng", Exposure=TypeScript]
+  Options FiberGetElementConfig(ElementRef ele);
+
+  [Slot="81", JsName="__UpdateIfNodeIndex", Runtime="lepus,lepusng", Exposure=TypeScript]
+  void FiberUpdateIfNodeIndex(IfElementRef node, long ifIndex);
+
+  [Slot="82", JsName="__UpdateForChildCount", Runtime="lepus,lepusng", Exposure=TypeScript]
+  void FiberUpdateForChildCount(ForElementRef node, long childCount);
+
+  // The native guard checks two arguments but reads a third options object.
+  [Slot="84", JsName="__GetDiffData", Runtime="lepus,lepusng", Exposure=Runtime]
+  DiffResult FiberGetDiffData(Options data, Options newData, Options options);
+
+  [Slot="85", JsName="__LoadLepusChunk", Runtime="lepus,lepusng", Exposure=TypeScript]
+  void LoadLepusChunk(DOMString name, ChunkOptions cfg);
+};

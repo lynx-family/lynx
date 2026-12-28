@@ -1,0 +1,108 @@
+// Copyright 2026 The Lynx Authors. All rights reserved.
+// Licensed under the Apache License Version 2.0 that can be found in the
+// LICENSE file in the root directory of this source tree.
+
+interface ElementStyle {
+  [Slot="31", JsName="__AddClass", Runtime="lepus,lepusng", Exposure=TypeScript]
+  void FiberAddClass(ElementRef current, DOMString className);
+
+  [Slot="32", JsName="__SetClasses", Runtime="lepus,lepusng", Exposure=TypeScript]
+  void FiberSetClasses(ElementRef current, MaybeString className);
+
+  [Slot="33", JsName="__GetClasses", Runtime="lepus,lepusng", Exposure=TypeScript]
+  StringList FiberGetClasses(ElementRef current);
+
+  [Slot="34", JsName="__AddInlineStyle", Runtime="lepus,lepusng", Exposure=TypeScript]
+  void FiberAddInlineStyle(ElementRef e, StyleKey key, UnknownValue value);
+
+  [Slot="35", JsName="__SetInlineStyles", Runtime="lepus,lepusng", Exposure=TypeScript]
+  void FiberSetInlineStyles(ElementRef node, UnknownValue value);
+
+  [Slot="36", JsName="__GetInlineStyles", Runtime="lepus,lepusng", Exposure=TypeScript]
+  DOMString FiberGetInlineStyles(ElementRef node);
+
+  [Slot="37", JsName="__SetParsedStyles", Runtime="lepus,lepusng", Exposure=Runtime]
+  void FiberSetParsedStyles(ElementRef node, DOMString key, optional Options options);
+
+  // Reserved entry. The existing handler returns without computing styles.
+  [Slot="38", JsName="__GetComputedStyles", Runtime="lepus,lepusng", Exposure=Runtime]
+  void FiberGetComputedStyles();
+
+  [Slot="56", JsName="__SetCSSId", Runtime="lepus,lepusng", Exposure=TypeScript]
+  void FiberSetCSSId(ElementOrList node, long long cssId, optional DOMString entryName);
+
+  [Slot="65", JsName="__QuerySelector", Runtime="lepus,lepusng", Exposure=TypeScript]
+  ElementRef FiberQuerySelector(ElementRef root, DOMString cssSelector, SelectorParams params);
+
+  [Slot="66", JsName="__QuerySelectorAll", Runtime="lepus,lepusng", Exposure=TypeScript]
+  ElementList FiberQuerySelectorAll(ElementRef root, DOMString cssSelector, SelectorParams params);
+
+  [Slot="72", JsName="__GetInlineStyle", Runtime="lepus,lepusng", Exposure=TypeScript]
+  DOMString FiberGetInlineStyle(ElementRef node, long long propertyId);
+
+  [Slot="107", JsName="__CreateStyleObject", Runtime="lepus,lepusng", Exposure=TypeScript]
+  StyleObjectRef CreateStyleObject(ScriptObject styleObject);
+
+  [Slot="108", JsName="__SetStyleObject", Runtime="lepus,lepusng", Exposure=TypeScript]
+  void SetStyleObject(ElementRef elementRef, StyleList styleObjects);
+
+  [Slot="109", JsName="__UpdateStyleObject", Runtime="lepus,lepusng", Exposure=TypeScript]
+  void UpdateStyleObject(StyleObjectRef styleObjectRef, ScriptObject styleObject);
+
+  [Slot="119", JsName="__GetComputedStyleByKey", Runtime="lepus,lepusng", Exposure=Runtime]
+  Value FiberGetComputedStyleByKey(ElementRef node, DOMString key);
+
+  /// Loads a compiled CSS section from an already loaded bundle.
+  [Slot="127", JsName="__LoadStyleSheet", Runtime="lepus,lepusng", Exposure=TypeScript, Constant=kCFuncLoadStyleSheet]
+  StyleSheetResult LoadStyleSheet(DOMString sectionName, DOMString bundleUrl);
+
+  /// Appends the stylesheet to the page's adopted stylesheets.
+  [Slot="128", JsName="__AdoptStyleSheet", Runtime="lepus,lepusng", Exposure=TypeScript, Constant=kCFuncAdoptStyleSheet]
+  void AdoptStyleSheet(StyleSheetRef styleSheet);
+
+  /// Appends a loaded stylesheet to the host's attached scope.
+  /// @param host An element with a scope attached by `__AttachShadowRoot`.
+  /// @param styleSheet The loaded stylesheet handle.
+  [Slot="128", JsName="__AdoptStyleSheet", Runtime="lepus,lepusng", Exposure=TypeScript, Constant=kCFuncAdoptStyleSheet]
+  void AdoptStyleSheet(ElementRef host, StyleSheetRef styleSheet);
+
+  /// Replaces the page's complete adopted stylesheet set in array order.
+  /// Entries are loaded stylesheet handles or raw CSS text. All entries are
+  /// validated and CSS text is parsed before the current set is changed.
+  /// CSS text requires a base stylesheet with standard CSS selectors enabled;
+  /// otherwise the update returns false and preserves the current set.
+  /// An empty array clears adopted stylesheets; the bundle's base styles remain.
+  /// Returns false for invalid input or the same ordered handle set.
+  /// Existing elements are restyled on the next element-tree flush.
+  /// Handles remain reusable. Changed keyframe effects require the C++ animation
+  /// builder and retain playback time; unrelated effects remain unchanged.
+  /// Legacy platform animators may retain cached keyframes. Loaded platform fonts
+  /// are not unregistered or refreshed by stylesheet replacement.
+  [Slot="129", JsName="__ReplaceStyleSheets", Runtime="lepus,lepusng", Exposure=TypeScript, Constant=kCFuncReplaceStyleSheets]
+  boolean ReplaceStyleSheets(StyleSheetList styleSheets);
+
+  /// Replaces the complete adopted stylesheet set in the host's attached scope.
+  /// Entries are validated and parsed together before the scope is updated.
+  /// CSS text requires standard selectors to be enabled for the page.
+  /// @param host An element with a scope attached by `__AttachShadowRoot`.
+  /// @param styleSheets Loaded handles or CSS text in cascade order.
+  /// @returns Whether the ordered adopted set changed.
+  [Slot="129", JsName="__ReplaceStyleSheets", Runtime="lepus,lepusng", Exposure=TypeScript, Constant=kCFuncReplaceStyleSheets]
+  boolean ReplaceStyleSheets(ElementRef host, StyleSheetList styleSheets);
+
+  /// Removes every adoption of this handle from the current page, preserving
+  /// the order of other adopted stylesheets and the bundle's base styles.
+  /// Returns false for an invalid or unadopted handle. Handles remain reusable.
+  /// Existing elements are restyled on the next element-tree flush.
+  /// Loaded platform fonts retain their registration/cache lifecycle.
+  [Slot="152", JsName="__RemoveStyleSheet", Runtime="lepus,lepusng", Exposure=TypeScript, Constant=kCFuncRemoveStyleSheet]
+  boolean RemoveStyleSheet(StyleSheetRef styleSheet);
+
+  /// Removes every adoption of a loaded stylesheet from the host's attached
+  /// scope, preserving the order of other sheets.
+  /// @param host An element with a scope attached by `__AttachShadowRoot`.
+  /// @param styleSheet The loaded stylesheet handle.
+  /// @returns Whether any adoption was removed.
+  [Slot="152", JsName="__RemoveStyleSheet", Runtime="lepus,lepusng", Exposure=TypeScript, Constant=kCFuncRemoveStyleSheet]
+  boolean RemoveStyleSheet(ElementRef host, StyleSheetRef styleSheet);
+};

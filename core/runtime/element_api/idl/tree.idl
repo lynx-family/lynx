@@ -1,0 +1,72 @@
+// Copyright 2026 The Lynx Authors. All rights reserved.
+// Licensed under the Apache License Version 2.0 that can be found in the
+// LICENSE file in the root directory of this source tree.
+
+interface ElementTree {
+  [Slot="15", JsName="__AppendElement", Runtime="lepus,lepusng", Exposure=TypeScript]
+  ElementRef FiberAppendElement(ElementRef parent, ElementRef current);
+
+  [Slot="16", JsName="__RemoveElement", Runtime="lepus,lepusng", Exposure=TypeScript]
+  ElementRef FiberRemoveElement(ElementRef parent, ElementRef current);
+
+  // The script declaration allows omission. The native entry currently checks argc >= 3.
+  [Slot="17", JsName="__InsertElementBefore", Runtime="lepus,lepusng", Exposure=TypeScript]
+  ElementRef FiberInsertElementBefore(ElementRef parent, ElementRef current, optional ElementRef marker);
+
+  [Slot="18", JsName="__FirstElement", Runtime="lepus,lepusng", Exposure=TypeScript]
+  ElementRef? FiberFirstElement(ElementRef current);
+
+  [Slot="19", JsName="__LastElement", Runtime="lepus,lepusng", Exposure=TypeScript]
+  ElementRef? FiberLastElement(ElementRef current);
+
+  [Slot="20", JsName="__NextElement", Runtime="lepus,lepusng", Exposure=TypeScript]
+  ElementRef? FiberNextElement(ElementRef node);
+
+  [Slot="21", JsName="__ReplaceElement", Runtime="lepus,lepusng", Exposure=TypeScript]
+  void FiberReplaceElement(ElementRef newElement, ElementRef oldElement);
+
+  [Slot="22", JsName="__SwapElement", Runtime="lepus,lepusng", Exposure=TypeScript]
+  void FiberSwapElement(ElementRef left, ElementRef right);
+
+  [Slot="23", JsName="__GetParent", Runtime="lepus,lepusng", Exposure=TypeScript]
+  ElementRef? FiberGetParent(ElementRef current);
+
+  [Slot="24", JsName="__GetChildren", Runtime="lepus,lepusng", Exposure=TypeScript]
+  ElementList FiberGetChildren(NodeRef current);
+
+  [Slot="25", JsName="__CloneElement", Runtime="lepus,lepusng", Exposure=TypeScript]
+  ElementRef FiberCloneElement(ElementRef ele, PropertyMap options);
+
+  [Slot="26", JsName="__ElementIsEqual", Runtime="lepus,lepusng", Exposure=TypeScript]
+  boolean FiberElementIsEqual(ElementRef left, ElementRef right);
+
+  [Slot="27", JsName="__GetElementUniqueID", Runtime="lepus,lepusng", Exposure=TypeScript]
+  long long FiberGetElementUniqueID(ElementRef node);
+
+  [Slot="28", JsName="__GetTag", Runtime="lepus,lepusng", Exposure=TypeScript]
+  DOMString FiberGetTag(ElementRef node);
+
+  [Slot="64", JsName="__ReplaceElements", Runtime="lepus,lepusng", Exposure=TypeScript]
+  void FiberReplaceElements(ElementRef parent, Replacement insertedChildren, Replacement removedChildren);
+
+  [Slot="83", JsName="__GetElementByUniqueID", Runtime="lepus,lepusng", Exposure=TypeScript, TsCompat=Undefined]
+  ElementRef? FiberGetElementByUniqueID(long elementId);
+
+  [Slot="137", JsName="__InsertElementAt", Runtime="lepus,lepusng", Exposure=TypeScript]
+  void FiberInsertElementAt(TreeParent parent, TreeChild current, long index);
+
+  [Slot="138", JsName="__RemoveElementsAt", Runtime="lepus,lepusng", Exposure=TypeScript]
+  void FiberRemoveElementsAt(TreeParent parent, long index, long count);
+
+  // Both indices address the sequence before removal.
+  [Slot="139", JsName="__MoveElements", Runtime="lepus,lepusng", Exposure=TypeScript, IndexSpace=Before]
+  void FiberMoveElements(TreeParent parent, long from, long to, long count);
+
+  /// Attaches a CSS style scope to the host's children. The host remains in its
+  /// enclosing scope and inherited properties, including custom properties,
+  /// still pass through the host.
+  /// @param host The element that hosts the new scope.
+  /// @returns Whether a new scope was attached.
+  [Slot="156", JsName="__AttachShadowRoot", Runtime="lepus,lepusng", Exposure=TypeScript, Constant=kCFuncAttachShadowRoot]
+  boolean AttachShadowRoot(ElementRef host);
+};

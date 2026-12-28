@@ -1,0 +1,35 @@
+// Copyright 2026 The Lynx Authors. All rights reserved.
+// Licensed under the Apache License Version 2.0 that can be found in the
+// LICENSE file in the root directory of this source tree.
+
+interface ElementAttributes {
+  [Slot="29", JsName="__SetAttribute", Runtime="lepus,lepusng", Exposure=TypeScript]
+  void FiberSetAttribute(NodeRef current, DOMString attrName, Value value);
+
+  [Slot="30", JsName="__GetAttributes", Runtime="lepus,lepusng", Exposure=TypeScript]
+  PropertyMap FiberGetAttributes(ElementRef e);
+
+  [Slot="43", JsName="__SetID", Runtime="lepus,lepusng", Exposure=TypeScript]
+  void FiberSetID(ElementRef node, DOMString? id);
+
+  [Slot="44", JsName="__GetID", Runtime="lepus,lepusng", Exposure=TypeScript]
+  DOMString FiberGetID(ElementRef node);
+
+  [Slot="45", JsName="__AddDataset", Runtime="lepus,lepusng", Exposure=TypeScript]
+  void FiberAddDataset(ElementRef node, DOMString key, UnknownValue value);
+
+  [Slot="46", JsName="__SetDataset", Runtime="lepus,lepusng", Exposure=TypeScript]
+  void FiberSetDataset(ElementRef node, MaybeOptions value);
+
+  [Slot="47", JsName="__GetDataset", Runtime="lepus,lepusng", Exposure=TypeScript]
+  Options FiberGetDataset(ElementRef node);
+
+  [Slot="63", JsName="__GetDataByKey", Runtime="lepus,lepusng", Exposure=TypeScript]
+  Value FiberGetDataByKey(ElementRef node, DOMString key);
+
+  [Slot="75", JsName="__GetAttributeByName", Runtime="lepus,lepusng", Exposure=TypeScript]
+  Value FiberGetAttributeByName(ElementRef e, DOMString name);
+
+  [Slot="76", JsName="__GetAttributeNames", Runtime="lepus,lepusng", Exposure=TypeScript]
+  StringList FiberGetAttributeNames(ElementRef e);
+};

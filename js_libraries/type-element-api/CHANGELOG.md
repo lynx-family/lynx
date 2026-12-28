@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## Unreleased
+
+- Tree queries `__GetParent`, `__FirstElement`, `__LastElement` and `__NextElement` can return `null`.
+  `__GetElementByUniqueID` also admits `null` while retaining `undefined` for compatibility.
+  Check `node != null` before accessing a missing result in strict TypeScript.
+
 ## 0.0.13
 
 ### Patch Changes

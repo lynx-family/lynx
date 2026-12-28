@@ -1,0 +1,69 @@
+// Copyright 2026 The Lynx Authors. All rights reserved.
+// Licensed under the Apache License Version 2.0 that can be found in the
+// LICENSE file in the root directory of this source tree.
+
+interface ElementTemplate {
+  [Slot="50", JsName="__ElementFromBinary", Runtime="lepus,lepusng", Exposure=TypeScript]
+  ElementList FiberElementFromBinary(DOMString elementTemplateKey, long long parentComponentUniId);
+
+  // Reserved entry. The existing handler returns without loading a template.
+  [Slot="51", JsName="__ElementFromBinaryAsync", Runtime="lepus,lepusng", Exposure=Runtime]
+  void FiberElementFromBinaryAsync();
+
+  [Slot="87", JsName="__MarkTemplateElement", Runtime="lepus,lepusng", Exposure=TypeScript]
+  void FiberMarkTemplateElement(ElementRef ele);
+
+  [Slot="88", JsName="__IsTemplateElement", Runtime="lepus,lepusng", Exposure=TypeScript]
+  boolean FiberIsTemplateElement(ElementRef ele);
+
+  [Slot="89", JsName="__MarkPartElement", Runtime="lepus,lepusng", Exposure=TypeScript]
+  void FiberMarkPartElement(ElementRef ele, DOMString key);
+
+  [Slot="90", JsName="__IsPartElement", Runtime="lepus,lepusng", Exposure=Runtime]
+  boolean FiberIsPartElement(ElementRef node);
+
+  [Slot="91", JsName="__GetTemplateParts", Runtime="lepus,lepusng", Exposure=TypeScript]
+  TemplateParts FiberGetTemplateParts(ElementRef ele);
+
+  // The first five arguments are positional. A missing argument is distinct from a null slot.
+  /// Create a template instance from the complete initial slot state.
+  /// `attributeSlots[i]` maps to `attrSlotIndex = i`.
+  /// `childSlots[i]` maps to `childSlotIndex = i`.
+  [Slot="130", JsName="__CreateElementTemplate", Runtime="lepus,lepusng", Exposure=TypeScript]
+  ElementTemplateHandle FiberCreateElementTemplate(DOMString templateKey, OptionalString bundleUrl, AttributeSlots attributeSlots, ChildSlots childSlots, long long uid, optional OptionalMap options);
+
+  /// Update one dynamic attribute slot on an existing compiled template instance.
+  ///
+  /// For typed template instances, `attributeSlotIndex === 0` applies `value` as
+  /// the root spread attributes. Passing `null` or `undefined` clears the
+  /// previously applied root spread attributes.
+  [Slot="131", JsName="__SetAttributeOfElementTemplate", Runtime="lepus,lepusng", Exposure=TypeScript]
+  void FiberSetAttributeOfElementTemplate(ElementTemplateHandle templateInstance, long attributeSlotIndex, Value value);
+
+  /// Insert or move a child into one child slot.
+  /// If `referenceChild` is omitted or `null`, append to the slot tail.
+  [Slot="132", JsName="__InsertNodeToElementTemplate", Runtime="lepus,lepusng", Exposure=TypeScript]
+  void FiberInsertNodeToElementTemplate(ElementTemplateHandle templateInstance, long childSlotIndex, ElementTemplateHandle child, optional ElementTemplateHandle? referenceChild);
+
+  /// Remove a child from one child slot.
+  [Slot="133", JsName="__RemoveNodeFromElementTemplate", Runtime="lepus,lepusng", Exposure=TypeScript]
+  void FiberRemoveNodeFromElementTemplate(ElementTemplateHandle templateInstance, long childSlotIndex, ElementTemplateHandle child);
+
+  /// Serialize a template instance into a machine-consumable structure used by
+  /// hydration and cross-thread transfer.
+  [Slot="134", JsName="__SerializeElementTemplate", Runtime="lepus,lepusng", Exposure=TypeScript]
+  SerializedTemplateInstance FiberSerializeElementTemplate(ElementTemplateHandle templateInstance);
+
+  /// Create a typed template instance. `childSlots[0]` is mounted as the root element's children.
+  [Slot="135", JsName="__CreateTypedElementTemplate", Runtime="lepus,lepusng", Exposure=TypeScript]
+  ElementTemplateHandle FiberCreateTypedElementTemplate(DOMString tag, OptionalMap attributes, ChildSlots childSlots, long long uid, optional OptionalMap options);
+
+  /// Synchronously materialize the template instance on demand and return the element targeted by an attribute slot.
+  /// Returns null if the slot is absent. Typed instances use slot 0 for their root.
+  /// This does not complete pending parent mounts or layout.
+  [Slot="144", JsName="__GetElementByAttrSlot", Runtime="lepus,lepusng", Exposure=TypeScript]
+  ElementRef? FiberGetElementByAttrSlot(ElementTemplateHandle templateInstance, long attributeSlotIndex);
+
+  [Slot="147", JsName="__SetListItemInfoOfTemplate", Runtime="lepus,lepusng", Exposure=Runtime]
+  void FiberSetListItemInfoOfTemplate(ElementTemplateHandle instance, OptionalMap info);
+};
