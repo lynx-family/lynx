@@ -6,11 +6,11 @@
 
 #include <memory>
 #include <string>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
 #include "base/include/fml/message_loop.h"
+#include "clay/lynx_adaptor/painting_context_clay.h"
 #include "core/base/threading/task_runner_manufactor.h"
 #include "core/renderer/dom/element_manager.h"
 #include "core/renderer/dom/fiber/page_element.h"
@@ -24,6 +24,7 @@
 #include "core/renderer/ui_wrapper/painting/platform_renderer_impl.h"
 #include "core/shell/dynamic_ui_operation_queue.h"
 #include "core/shell/testing/mock_tasm_delegate.h"
+#include "lynx_clay/testing_clay_component_operations.h"
 #include "third_party/googletest/googletest/include/gtest/gtest.h"
 
 namespace lynx::tasm {
@@ -50,6 +51,7 @@ class TestProps final : public PropBundleMock {
 };
 
 struct Calls {
+  int unbinds = 0;
   std::vector<int> created;
   std::vector<int> content;
   std::vector<int> properties;
@@ -58,7 +60,6 @@ struct Calls {
   std::vector<int> indices;
   std::vector<int> list_insertions;
   std::vector<int> list_removals;
-  std::unordered_map<int, float> positions;
   std::vector<int> removed;
   std::vector<bool> moves;
   std::vector<int> destroyed;
@@ -145,44 +146,36 @@ class TestRef final : public PaintingCtxPlatformRef {
   Calls& calls_;
 };
 
-class TestContext final : public PaintingContextPlatformImpl {
+class TestComponents final : public StubClayComponentOperations {
  public:
-  explicit TestContext(Calls& calls) : calls_(calls) {
-    platform_ref_ = std::make_shared<TestRef>(calls);
+  void UnbindViews() override { ++calls_.unbinds; }
+  explicit TestComponents(Calls& calls) : calls_(calls) {
+    ref_ = std::make_shared<TestRef>(calls);
   }
-  void SetUIOperationQueue(
-      const std::shared_ptr<shell::UIOperationQueueInterface>& queue) override {
-    queue_ = queue;
-  }
-  bool DefaultOverflowAlwaysVisible() override { return true; }
-  void CreatePaintingNode(int id, const std::string& tag,
-                          const fml::RefPtr<PropBundle>& data, bool, bool,
-                          uint32_t) override {
-    queue_->Enqueue([calls = &calls_, id, tag, data] {
+  base::closure CreateView(int id, const std::string& tag,
+                           const fml::RefPtr<PropBundle>& data, bool, bool,
+                           uint32_t) override {
+    return [calls = &calls_, id, tag, data] {
       if (data) data->SetProps("consumed", true);
       calls->views.push_back(id);
       calls->view_tags.push_back(tag);
-    });
+    };
   }
-  void UpdateLayout(int id, float x, float, float, float, const float*,
-                    const float*, const float*, const float*, const float*,
-                    float, uint32_t, bool) override {
-    queue_->Enqueue([calls = &calls_, id, x] {
-      calls->laid_out.push_back(id);
-      calls->positions[id] = x;
-    });
+  base::closure LayoutView(int id, float, float, float, float, const float*,
+                           const float*, const float*, const float*,
+                           const float*, float, uint32_t, bool) override {
+    return [calls = &calls_, id] { calls->laid_out.push_back(id); };
   }
-  void UpdatePaintingNode(int id, bool,
-                          const fml::RefPtr<PropBundle>& data) override {
-    queue_->Enqueue([calls = &calls_, id, data] {
+  base::closure UpdateView(int id, bool,
+                           const fml::RefPtr<PropBundle>& data) override {
+    return [calls = &calls_, id, data] {
       if (data) data->SetProps("consumed", true);
       calls->updated.push_back(id);
-    });
+    };
   }
 
  private:
   Calls& calls_;
-  std::shared_ptr<shell::UIOperationQueueInterface> queue_;
 };
 
 struct PageStub final : RecordedPageContext {
@@ -192,7 +185,11 @@ struct PageStub final : RecordedPageContext {
   std::vector<int> DetachChildren(int) override { return {}; }
   void SetRootRenderer(fml::WeakPtr<RecordedLayerClay>) override {}
   std::unique_ptr<DisplayListRecorder> CreateRecorder() const override {
-    return nullptr;
+    struct Recorder final : DisplayListRecorder {
+      void Record(const DisplayListItem&) override {}
+      void Finish(bool) override {}
+    };
+    return std::make_unique<Recorder>();
   }
   void RequestPaint() override {}
 };
@@ -206,25 +203,47 @@ class TestLayout final : public TextLayoutImpl {
   void Align(Element*) override {}
 };
 
+TEST(ClayComponentPaintingTest, OrdinaryPageUsesTheComponentRefAndPageQueue) {
+  Calls calls;
+  auto components = std::make_shared<TestComponents>(calls);
+  PaintingContextClay<TestComponents> context(components);
+  EXPECT_EQ(context.CastToNativeCtx(), nullptr);
+  EXPECT_EQ(context.GetPlatformRef(), components->ViewRef());
+  auto queue = std::make_shared<TestQueue>();
+  context.SetUIOperationQueue(queue);
+  context.CreatePaintingNode(1, "input", nullptr, false, false, 0);
+  EXPECT_TRUE(calls.views.empty());
+  context.Flush();
+  EXPECT_EQ(calls.views, (std::vector<int>{1}));
+}
+
 class NativePaintingContextClayTest : public ::testing::Test {
  protected:
   void SetUp() override { BindPage(std::make_unique<TestFactory>(calls)); }
   void BindPage(std::unique_ptr<PlatformRendererFactory> factory = nullptr) {
     fml::MessageLoop::EnsureInitializedForCurrentThread();
+    binding = std::make_shared<PageStub>();
     context = CreateNativePaintingContextClay(
-        std::make_unique<TestContext>(calls), std::move(factory),
-        std::make_unique<TestLayout>(), std::make_shared<PageStub>());
+        std::make_shared<TestComponents>(calls), std::move(factory),
+        std::make_unique<TestLayout>(), binding);
     ASSERT_NE(context, nullptr);
     context->SetUIOperationQueue(queue);
     native = context->CastToNativeCtx();
     ASSERT_NE(native, nullptr);
     ASSERT_TRUE(context->GetPlatformRef()->IsNativePaintingCtxPlatformRef());
   }
+  std::shared_ptr<PageStub> binding;
   Calls calls;
   std::shared_ptr<TestQueue> queue = std::make_shared<TestQueue>();
   std::unique_ptr<PaintingCtxPlatformImpl> context;
   NativePaintingContext* native = nullptr;
 };
+
+TEST_F(NativePaintingContextClayTest, UsesInjectedTextLayout) {
+  const auto size = context->MeasureText(nullptr, 50, 0, 50, 0);
+  EXPECT_FLOAT_EQ(size.width_, 12);
+  EXPECT_FLOAT_EQ(size.height_, 34);
+}
 
 TEST_F(NativePaintingContextClayTest,
        PreservesIncrementalUpdatesAndBatchOrder) {
@@ -415,20 +434,6 @@ TEST_F(FragmentMountClayTest, SkipsPaintOnlyLayersWhenInsertingViews) {
   EXPECT_EQ(calls.removed, (std::vector<int>{input->impl_id()}));
 }
 
-TEST_F(NativePaintingContextClayTest, KeepsRendererAttributesIndependent) {
-  EXPECT_TRUE(context->DefaultOverflowAlwaysVisible());
-  auto initial = fml::MakeRefCounted<TestProps>();
-  auto update = fml::MakeRefCounted<TestProps>();
-  native->CreatePlatformExtendedRenderer(1, base::String("custom"), initial);
-  EXPECT_EQ(queue->tasks.size(), 2u);
-  context->UpdatePaintingNode(1, false, update);
-  context->Flush();
-  EXPECT_EQ(calls.views, (std::vector<int>{1}));
-  EXPECT_EQ(calls.updated, (std::vector<int>{1}));
-  EXPECT_FALSE(initial->Contains("consumed"));
-  EXPECT_FALSE(update->Contains("consumed"));
-}
-
 TEST_F(NativePaintingContextClayTest, QueueTransferPreservesPendingOperations) {
   auto runner = fml::MessageLoop::GetCurrent().GetTaskRunner();
   auto first =
@@ -455,10 +460,15 @@ TEST_F(NativePaintingContextClayTest, QueueTransferPreservesPendingOperations) {
 }
 
 TEST_F(NativePaintingContextClayTest, OnlyComponentsReachClayRef) {
+  EXPECT_TRUE(context->DefaultOverflowAlwaysVisible());
   auto ref = context->GetPlatformRef();
+  auto props = fml::MakeRefCounted<TestProps>();
   native->CreatePlatformRenderer(1, PlatformRendererType::kView, nullptr);
-  native->CreatePlatformExtendedRenderer(2, base::String("custom"), nullptr);
+  native->CreatePlatformExtendedRenderer(2, base::String("custom"), props);
+  context->UpdatePaintingNode(2, false, props);
   context->Flush();
+  EXPECT_FALSE(props->Contains("consumed"));
+  EXPECT_EQ(calls.updated, (std::vector<int>{2}));
   EXPECT_EQ(calls.views, (std::vector<int>{2}));
   ref->UpdateNodeReadyPatching({1, 2}, {}, false);
   ref->DestroyPaintingNode(10, 1, 0);
@@ -490,18 +500,27 @@ TEST_F(NativePaintingContextClayTest, DestroyRetiresOnlyTheOldComponent) {
 }
 
 TEST_F(NativePaintingContextClayTest, OldRefCannotUpdateReusedPage) {
+  auto old = context->GetPlatformRef();
+  native->CreatePlatformExtendedRenderer(2, base::String("input"), nullptr);
+  context->Flush();
   bool ran = false;
   queue->Enqueue(context->ExecuteOperationSafely([&ran] { ran = true; }));
-  auto old = context->GetPlatformRef();
   native->CreatePlatformExtendedRenderer(1, base::String("custom"), nullptr);
+  binding->Detach();
+  old->InsertListItemPaintingNode(10, 2);
+  old->DestroyPaintingNode(10, 2, 0);
+  old->SetNeedMarkPaintEndTiming("detached");
   context.reset();
+  EXPECT_EQ(calls.unbinds, 1);
   BindPage(std::make_unique<TestFactory>(calls));
   native->CreatePlatformRenderer(1, PlatformRendererType::kView, nullptr);
   old->SetNeedMarkPaintEndTiming("stale");
   context->GetPlatformRef()->SetNeedMarkPaintEndTiming("current");
   context->Flush();
-  EXPECT_EQ(calls.created, (std::vector<int>{1}));
-  EXPECT_TRUE(calls.views.empty());
+  EXPECT_EQ(calls.created, (std::vector<int>{2, 1}));
+  EXPECT_EQ(calls.views, (std::vector<int>{2}));
+  EXPECT_TRUE(calls.list_insertions.empty());
+  EXPECT_TRUE(calls.destroyed.empty());
   EXPECT_FALSE(ran);
   EXPECT_EQ(calls.timings, (std::vector<PipelineID>{"current"}));
 }

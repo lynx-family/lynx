@@ -7,6 +7,14 @@ import("../common/config.gni")
 import("./native_module/build.gni")
 
 enable_clay_ui_tree = enable_clay && enable_inspector
+recorded_page_sources = [ "recorded_page_clay.h" ]
+if (enable_skity) {
+  recorded_page_sources += [
+    "recorded_display_list_builder.cc",
+    "recorded_display_list_builder.h",
+    "recorded_page_clay.cc",
+  ]
+}
 
 if (enable_unittests) {
   static_library("get_text_info_unittest_support") {
@@ -20,6 +28,10 @@ if (enable_unittests) {
       "prop_bundle_impl.cc",
       "value_converter.cc",
     ]
+    sources += recorded_page_sources
+    if (enable_skity) {
+      deps = [ "../../gfx/display_list:reader_headers" ]
+    }
 
     public_configs = [
       "../../clay:config",
@@ -33,7 +45,7 @@ if (enable_unittests) {
       "../ui:ui",
     ]
 
-    defines = []
+    defines = [ "CLAY_LIBRARY_IMPLEMENTATION" ]
     if (is_mac || is_android || is_ios) {
       defines += [ "TRACE_EVENT_HIDE_MACROS" ]
     }
@@ -79,6 +91,7 @@ source_set("lynx_adaptor") {
     "value_converter.h",
     "video_engine_tag_priority.h",
   ]
+  sources += recorded_page_sources
   if (enable_clay_inspector) {
     sources += [
       "compositing_frame_request.h",
@@ -104,12 +117,6 @@ source_set("lynx_adaptor") {
     "../shell/common",
   ]
   if (enable_skity) {
-    sources += [
-      "recorded_display_list_builder.cc",
-      "recorded_display_list_builder.h",
-      "recorded_page_clay.cc",
-      "recorded_page_clay.h",
-    ]
     deps += [ "../../gfx/display_list:reader_headers" ]
   }
 
@@ -152,7 +159,7 @@ source_set("lynx_adaptor") {
     ]
   }
 
-  defines = []
+  defines = [ "CLAY_LIBRARY_IMPLEMENTATION" ]
   if (is_mac || is_android || is_ios) {
     defines += [ "TRACE_EVENT_HIDE_MACROS" ]
   }
