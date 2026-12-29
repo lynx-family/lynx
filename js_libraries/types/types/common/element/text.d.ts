@@ -48,6 +48,17 @@ export interface TextProps extends StandardProps, TextBaselineProps {
    */
   'selection-handle-size'?: number;
   /**
+   * Maximum fraction of a line's width that TextService may fill with extra
+   * spacing when text-align is justify. Lines with more space left use start
+   * alignment and natural spacing. Accepts values from 0 to 1 inclusive.
+   * Requires TextService to be enabled on Android or iOS.
+   * @Android 4.7
+   * @iOS 4.7
+   * @defaultValue 1
+   */
+  'justify-threshold'?: number | `${number}`;
+
+  /**
    * Experimental punctuation compression rules for TextService.
    * Each key must be one Unicode codepoint. Ratios range from 0 to 1 and
    * default to 0. Zero edge and adjacent ratios fall back to default.

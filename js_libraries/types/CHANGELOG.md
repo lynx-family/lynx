@@ -8,6 +8,7 @@
 - Add `harmony-level-unique-id` to `OverlayProps` so `<overlay mode="page">` can target a page by ArkUI node ID or use the existing boolean option.
 - Remove the legacy `__GlobalEvent` message type. Main-thread listeners now subscribe by the actual global event name.
 - Add `accessibility-id` to locate elements by a stable identifier in Android, iOS, and Harmony UI tests. The existing `ios-platform-accessibility-id` remains supported on iOS.
+- Add `justify-threshold` to `<text>` to limit extra spacing on justified lines when TextService is enabled on Android or iOS.
 
 ## 4.6.0
 

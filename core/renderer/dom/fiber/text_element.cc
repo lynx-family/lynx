@@ -8,12 +8,14 @@
 #include <cmath>
 #include <cstdlib>
 #include <memory>
+#include <optional>
 #include <string>
 #include <type_traits>
 #include <utility>
 #include <vector>
 
 #include "base/include/auto_reset.h"
+#include "base/include/string/string_number_convert.h"
 #include "base/include/string/string_utils.h"
 #include "base/include/value/base_string.h"
 #include "base/include/vector.h"
@@ -32,6 +34,7 @@ namespace lynx {
 namespace tasm {
 
 namespace {
+constexpr char kJustifyThresholdAttr[] = "justify-threshold";
 constexpr char kPunctuationTrimRuleAttr[] = "punctuation-trim-rule";
 
 bool ParsePunctuationTrimRatio(const lepus::Value& rule,
@@ -239,6 +242,27 @@ bool TextElement::ProcessAttributeForLayoutInElement(const base::String& key,
       EnsureTextProps();
       text_props_->text_max_line = text_max_line;
     }
+  } else if (key.IsEqual(kJustifyThresholdAttr)) {
+    std::optional<float> threshold;
+    if (!is_reset) {
+      double ratio;
+      if (value.IsNumber()) {
+        ratio = value.Number();
+      } else if (!value.IsString() ||
+                 !base::StringToDouble(value.StdString(), ratio)) {
+        return false;
+      }
+      if (!(ratio >= 0.0 && ratio <= 1.0)) {
+        return false;
+      }
+      threshold = static_cast<float>(ratio);
+    }
+    if (text_props_ ? text_props_->justify_threshold == threshold
+                    : !threshold.has_value()) {
+      return false;
+    }
+    EnsureTextProps();
+    text_props_->justify_threshold = threshold;
   } else if (key.IsEqual(kPunctuationTrimRuleAttr)) {
     auto rules = ParsePunctuationTrimRules(value);
     if (text_props_ ? text_props_->punctuation_trim_rules == rules
