@@ -34,6 +34,7 @@ PlatformRendererImpl::PlatformRendererImpl(int id, PlatformRendererType type,
   is_platform_extended_renderer_ =
       (type_ == PlatformRendererType::kUnknown && !tag_name_.empty());
   is_overlay_ = IsOverlayTag(tag_name_);
+  is_transfer_ = tag_name_.IsEquals("transfer-view");
 }
 
 PlatformRendererImpl::~PlatformRendererImpl() {

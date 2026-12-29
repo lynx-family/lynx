@@ -19,6 +19,7 @@ void DisplayList::Reserve(int32_t capacity) {
 }
 
 void DisplayList::Clear() {
+  root_hidden_ = false;
   if (content_items_.has_value()) {
     content_items_->clear();
   }

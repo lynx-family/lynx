@@ -204,7 +204,8 @@ PlatformEventTarget::HitTestResult PlatformEventTarget::HitTestInternal(
 
 fml::RefPtr<PlatformEventTarget> PlatformEventTarget::HitTest(
     float point[2], HitTestMode mode, HitTestTargets* targets) {
-  auto result = HitTestInternal(point, mode, true);
+  auto result =
+      ShouldHitTest() ? HitTestInternal(point, mode, true) : HitTestResult{};
   if (targets) {
     targets->clear();
     for (const auto& target : result.targets) {
@@ -367,9 +368,6 @@ bool PlatformEventTarget::IsVisibleForExposure(
     if (!current->IsVisible()) {
       return false;
     }
-    if (current->IsOverlayContent()) {
-      break;
-    }
     if (current->EnableExposureUIClip() == LynxEventPropStatus::kEnable ||
         (current->EnableExposureUIClip() == LynxEventPropStatus::kUndefined &&
          (current->RendererHostSign() == current->Sign() &&
@@ -378,6 +376,9 @@ bool PlatformEventTarget::IsVisibleForExposure(
       parent_array.push_back(current);
       GetOrUpdateTargetScreenRect(common_ancestor_rect_map, current,
                                   parent_rect, root_view_origin_on_screen);
+    }
+    if (current->IsRoot()) {
+      break;
     }
     current = current->ParentTarget();
   }
