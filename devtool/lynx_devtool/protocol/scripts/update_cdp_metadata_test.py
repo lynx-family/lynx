@@ -46,10 +46,66 @@ class ContractToolTest(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(load_yaml_module().safe_dump(data))
 
+    def contract(self):
+        return model.build_contract(self.paths)
+
     def scan_source(self, text):
         result = metadata.ScanResult()
         metadata._scan_registrations(metadata.tokenize(text), "sample_agent.cc", result)
         return result
+
+    def test_merge_includes_engine_events_and_optional_view_id(self):
+        event = self.contract().events["Runtime.created"]
+        self.assertEqual(event.route, "engine")
+        fields = {field.name: field for field in event.params.properties}
+        self.assertEqual(fields["context"].schema.ref, "Runtime.Context")
+        self.assertTrue(fields["viewId"].optional)
+
+    def test_event_yaml_imports_domain_without_methods(self):
+        self.write(self.paths.manifest, {"domains": []})
+        self.write(self.paths.custom_docs_dir / "Runtime/events/created.yaml",
+                   {"route": "engine"})
+        contract = self.contract()
+        self.assertIn("Runtime.created", contract.events)
+        for event in contract.events.values():
+            self.assertIn(event.domain, contract.domains)
+        self.assertEqual(contract.domains["Runtime"].methods, [])
+
+    def test_native_defaults_and_bounds(self):
+        params = self.contract().methods["Sample.run"].params
+        self.assertIsNone(model.validate(params, {}))
+        self.assertIsNone(model.validate(params, {"count": 3}))
+        self.assertIn("maximum", model.validate(params, {"count": 11}))
+        self.assertIn("integer", model.validate(params, {"count": True}))
+
+    def test_numbers_reject_non_finite_values(self):
+        schema = model.Schema(("number",))
+        for value in (float("inf"), float("-inf"), float("nan")):
+            with self.subTest(value=value):
+                self.assertIn("finite", model.validate(schema, value))
+        self.assertIsNone(model.validate(schema, 1.5))
+        self.assertIsNone(model.validate(model.Schema(("integer",)), 1.0))
+
+    def test_number_schema_accepts_integers_not_booleans(self):
+        schema = model.Schema(("number",))
+        self.assertTrue(schema.accepts("integer"))
+        self.assertFalse(schema.accepts("boolean"))
+        self.assertIsNone(model.validate(schema, 2))
+        self.assertIn("expected number", model.validate(schema, True))
+
+    def test_required_any_accepts_null_but_not_missing(self):
+        schema = model.object_schema([model.Field("value", model.Schema(("any",)))])
+        self.assertIsNone(model.validate(schema, {"value": None}))
+        self.assertIn("missing", model.validate(schema, {}))
+
+    def test_optional_null_is_absent(self):
+        schema = model.object_schema([model.Field("value", model.Schema(("string",)), optional=True)])
+        self.assertIsNone(model.validate(schema, {"value": None}))
+
+    def test_duplicate_yaml_key_is_rejected(self):
+        self.method.write_text("parameters: []\nexamples: []\nexamples: []\n")
+        with self.assertRaisesRegex(Exception, "duplicate key 'examples'"):
+            self.contract()
 
     def test_scan_ignores_comments_and_strings(self):
         result = self.scan_source(
@@ -68,7 +124,7 @@ class ContractToolTest(unittest.TestCase):
         result = self.scan_source('functions_map_["notAMethod"] = &Agent::Run;')
         self.assertFalse(result.methods)
 
-    def test_mixed_domain_resolves_methods_independently_of_scope(self):
+    def test_mixed_domain_resolves_methods_independently_of_scope_and_events(self):
         result = metadata.ScanResult(primjs_methods=["Runtime.enable"], primjs_source="protocols.cc")
         result.methods["Runtime.local"] = [metadata.Site("runtime_agent.cc", 3)]
         methods = metadata.inventory(result)
@@ -78,12 +134,12 @@ class ContractToolTest(unittest.TestCase):
             methods, {"Runtime": "global-and-instance"}, model.Upstream(self.paths.upstream_schema),
             model.Manifest(domains=[], raw={}), "4.2")
         self.paths.manifest.write_text(manifest)
-        domain = next(
-            d for d in model.load_manifest(self.paths.manifest).domains
-            if d.name == "Runtime")
-        self.assertEqual(domain.scope, "global-and-instance")
-        self.assertEqual([(m.name, m.route) for m in domain.methods],
-                         [("enable", "engine"), ("local", "native")])
+        self.write(self.paths.custom_docs_dir / "Runtime/methods/local.yaml", {"parameters": []})
+        contract = self.contract()
+        self.assertEqual(contract.methods["Runtime.local"].route, "native")
+        self.assertEqual(contract.methods["Runtime.enable"].route, "engine")
+        self.assertEqual(contract.events["Runtime.created"].route, "engine")
+        self.assertEqual(contract.domains["Runtime"].scope, "global-and-instance")
 
     def _patch_scan(self, manifest_text):
         original_scan = metadata.scan
