@@ -16,6 +16,23 @@
 namespace lynx {
 namespace starlight {
 
+struct GridTrackLength {
+  NLength min_size_;
+  NLength max_size_;
+
+  bool operator==(const GridTrackLength& other) const {
+    return min_size_ == other.min_size_ && max_size_ == other.max_size_;
+  }
+};
+
+struct GridTrackList {
+  std::vector<GridTrackLength> track_lengths_;
+
+  bool operator!=(const GridTrackList& other) const {
+    return track_lengths_ != other.track_lengths_;
+  }
+};
+
 class GridData : public fml::RefCountedThreadSafeStorage {
  public:
   void ReleaseSelf() const override { delete this; }
@@ -30,15 +47,12 @@ class GridData : public fml::RefCountedThreadSafeStorage {
   ~GridData() = default;
   void Reset();
 
-  // grid container
-  std::vector<NLength> grid_template_columns_min_track_sizing_function_;
-  std::vector<NLength> grid_template_columns_max_track_sizing_function_;
-  std::vector<NLength> grid_template_rows_min_track_sizing_function_;
-  std::vector<NLength> grid_template_rows_max_track_sizing_function_;
-  std::vector<NLength> grid_auto_columns_min_track_sizing_function_;
-  std::vector<NLength> grid_auto_columns_max_track_sizing_function_;
-  std::vector<NLength> grid_auto_rows_min_track_sizing_function_;
-  std::vector<NLength> grid_auto_rows_max_track_sizing_function_;
+  static const GridTrackList& SL_DEFAULT_GRID_TRACK_LIST();
+
+  GridTrackList grid_template_columns_;
+  GridTrackList grid_template_rows_;
+  GridTrackList grid_auto_columns_;
+  GridTrackList grid_auto_rows_;
 
   NLength grid_column_gap_;
   NLength grid_row_gap_;

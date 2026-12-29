@@ -67,20 +67,14 @@ class GridGeometryTest : public ::testing::Test {
     layout_style->SetColumnGap(NLength::MakeUnitNLength(column_gap));
     layout_style->SetRowGap(NLength::MakeUnitNLength(row_gap));
     for (float column : columns) {
+      const auto track = NLength::MakeUnitNLength(column);
       layout_style->grid_data_.Access()
-          ->grid_template_columns_min_track_sizing_function_.push_back(
-              NLength::MakeUnitNLength(column));
-      layout_style->grid_data_.Access()
-          ->grid_template_columns_max_track_sizing_function_.push_back(
-              NLength::MakeUnitNLength(column));
+          ->grid_template_columns_.track_lengths_.push_back({track, track});
     }
     for (float row : rows) {
+      const auto track = NLength::MakeUnitNLength(row);
       layout_style->grid_data_.Access()
-          ->grid_template_rows_min_track_sizing_function_.push_back(
-              NLength::MakeUnitNLength(row));
-      layout_style->grid_data_.Access()
-          ->grid_template_rows_max_track_sizing_function_.push_back(
-              NLength::MakeUnitNLength(row));
+          ->grid_template_rows_.track_lengths_.push_back({track, track});
     }
     return CreateNode(style);
   }
@@ -199,8 +193,7 @@ TEST_F(GridGeometryTest, ComposeGridPassesTrackBoundsToChildOnRemeasure) {
   style->SetPaddingTop(NLength::MakeUnitNLength(6));
   auto* tracks = style->grid_data_.Access();
   const auto half = NLength::MakePercentageNLength(50);
-  tracks->grid_template_columns_min_track_sizing_function_ = {half, half};
-  tracks->grid_template_columns_max_track_sizing_function_ = {half, half};
+  tracks->grid_template_columns_.track_lengths_ = {{half, half}, {half, half}};
 
   ComposeConstraints final_child_bounds;
   auto* child = CreateNode(CreateStyle());
@@ -415,10 +408,8 @@ TEST_F(GridGeometryTest, ComposePercentagesSubtractGapsButCssIsUnchanged) {
     style->SetBorderBottomWidth(8);
     auto* data = style->grid_data_.Access();
     for (int i = 0; i < 2; ++i) {
-      data->grid_template_columns_min_track_sizing_function_.push_back(
-          NLength::MakePercentageNLength(50));
-      data->grid_template_columns_max_track_sizing_function_.push_back(
-          NLength::MakePercentageNLength(50));
+      const auto track = NLength::MakePercentageNLength(50);
+      data->grid_template_columns_.track_lengths_.push_back({track, track});
     }
     auto* first = CreateMeasuredItem(10, 10, &a);
     auto* second = CreateMeasuredItem(10, 10, &b);
@@ -534,8 +525,7 @@ TEST_F(GridGeometryTest, ComposePercentageAndFlexTracksUseBoundedMaxSize) {
     for (int i = 1; i <= 2; ++i) {
       const auto track = percentage ? NLength::MakePercentageNLength(50)
                                     : NLength::MakeFrNLength(i);
-      data->grid_template_columns_min_track_sizing_function_.push_back(track);
-      data->grid_template_columns_max_track_sizing_function_.push_back(track);
+      data->grid_template_columns_.track_lengths_.push_back({track, track});
     }
     grid->AppendChild(CreateMeasuredItem(10, 10, &a));
     auto* second = CreateMeasuredItem(10, 10, &b);
@@ -557,10 +547,9 @@ TEST_F(GridGeometryTest, BoundedFlexTracksUseComposeOrCssDistribution) {
       auto* grid = CreateGrid(131, 20, {}, {20}, 10);
       grid->SetComposeLayout(compose);
       auto* data = grid->GetCSSMutableStyle()->grid_data_.Access();
-      data->grid_template_columns_min_track_sizing_function_ = {
-          NLength::MakeUnitNLength(30), NLength::MakeUnitNLength(50)};
-      data->grid_template_columns_max_track_sizing_function_ = {
-          NLength::MakeFrNLength(weight), NLength::MakeFrNLength(weight)};
+      data->grid_template_columns_.track_lengths_ = {
+          {NLength::MakeUnitNLength(30), NLength::MakeFrNLength(weight)},
+          {NLength::MakeUnitNLength(50), NLength::MakeFrNLength(weight)}};
 
       MeasureContext a, b;
       grid->AppendChild(CreateMeasuredItem(10, 10, &a));
@@ -589,10 +578,9 @@ TEST_F(GridGeometryTest, UnboundedComposeFlexTracksKeepTheirBaseSizes) {
     auto* style = grid->GetCSSMutableStyle();
     style->SetWidth(NLength::MakeAutoNLength());
     auto* data = style->grid_data_.Access();
-    data->grid_template_columns_min_track_sizing_function_ = {
-        NLength::MakeUnitNLength(30), NLength::MakeUnitNLength(50)};
-    data->grid_template_columns_max_track_sizing_function_ = {
-        NLength::MakeFrNLength(1), NLength::MakeFrNLength(2)};
+    data->grid_template_columns_.track_lengths_ = {
+        {NLength::MakeUnitNLength(30), NLength::MakeFrNLength(1)},
+        {NLength::MakeUnitNLength(50), NLength::MakeFrNLength(2)}};
 
     MeasureContext a, b;
     grid->AppendChild(CreateMeasuredItem(10, 10, &a));
@@ -639,8 +627,8 @@ TEST_F(GridGeometryTest, ComposeAutoColumnAndCssLeadingImplicitColumn) {
     grid->SetComposeLayout(compose);
     auto* tracks = grid->GetCSSMutableStyle()->grid_data_.Access();
     const auto implicit_width = NLength::MakeUnitNLength(25);
-    tracks->grid_auto_columns_min_track_sizing_function_ = {implicit_width};
-    tracks->grid_auto_columns_max_track_sizing_function_ = {implicit_width};
+    tracks->grid_auto_columns_.track_lengths_ = {
+        {implicit_width, implicit_width}};
     auto* backward = CreateMeasuredItem(20, 10, &a);
     auto* first_track = CreateMeasuredItem(10, 10, &b);
     backward->SetComposeLayout(compose);
@@ -688,10 +676,8 @@ TEST_F(GridGeometryTest, ComposeGridResolvesNegativeColumnAfterResize) {
   auto* narrow = CreateStyle()->GetLayoutComputedStyle();
   narrow->CopyFrom(*wide);
   auto* tracks = narrow->grid_data_.Access();
-  tracks->grid_template_columns_min_track_sizing_function_ = {
-      NLength::MakeUnitNLength(40)};
-  tracks->grid_template_columns_max_track_sizing_function_ = {
-      NLength::MakeUnitNLength(40)};
+  tracks->grid_template_columns_.track_lengths_ = {
+      {NLength::MakeUnitNLength(40), NLength::MakeUnitNLength(40)}};
 
   const auto check_position = [grid, child](float left, float top) {
     grid->UpdateMeasureWithComposeConstraints({200, 200, 80, 80}, true);
@@ -718,10 +704,8 @@ TEST_F(GridGeometryTest, ComposeGridClampsOnlyAuthoredAutoSpansOnFlowAxis) {
       tracks->grid_auto_flow_ =
           row_flow ? GridAutoFlowType::kRow : GridAutoFlowType::kColumn;
       const auto implicit = NLength::MakeUnitNLength(20);
-      tracks->grid_auto_columns_min_track_sizing_function_ = {implicit};
-      tracks->grid_auto_columns_max_track_sizing_function_ = {implicit};
-      tracks->grid_auto_rows_min_track_sizing_function_ = {implicit};
-      tracks->grid_auto_rows_max_track_sizing_function_ = {implicit};
+      tracks->grid_auto_columns_.track_lengths_ = {{implicit, implicit}};
+      tracks->grid_auto_rows_.track_lengths_ = {{implicit, implicit}};
       auto* child = CreateNode(CreateStyle());
       child->SetComposeLayout(true);
       auto* placement = child->GetCSSMutableStyle()->grid_data_.Access();

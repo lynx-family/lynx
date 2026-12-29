@@ -337,10 +337,9 @@ void GridLayoutAlgorithm::PrePlaceGridItems(PlaceItemCache& place_item) {
     PrePlaceCssGridItems();
   }
 
-  inline_track_count_ = static_cast<int32_t>(
-      ExplicitTrackMinTrackSizingFunction(InlineAxis()).size());
-  block_track_count_ = static_cast<int32_t>(
-      ExplicitTrackMinTrackSizingFunction(BlockAxis()).size());
+  inline_track_count_ =
+      static_cast<int32_t>(ExplicitTracks(InlineAxis()).size());
+  block_track_count_ = static_cast<int32_t>(ExplicitTracks(BlockAxis()).size());
   for (auto& item_info : grid_item_infos_) {
     UpdateGridTrackCountIfNeeded(InlineAxis(),
                                  item_info.EndLine(InlineAxis()) - 1);
@@ -357,10 +356,9 @@ void GridLayoutAlgorithm::PrePlaceGridItems(PlaceItemCache& place_item) {
 }
 
 void GridLayoutAlgorithm::PrePlaceComposeGridItems() {
-  const auto row_count = static_cast<int32_t>(
-      ExplicitTrackMinTrackSizingFunction(kVertical).size());
-  const auto column_count = static_cast<int32_t>(
-      ExplicitTrackMinTrackSizingFunction(kHorizontal).size());
+  const auto row_count = static_cast<int32_t>(ExplicitTracks(kVertical).size());
+  const auto column_count =
+      static_cast<int32_t>(ExplicitTracks(kHorizontal).size());
   for (auto* item : inflow_items_) {
     GridItemInfo info(item);
     info.InitComposeSpanInfo(kVertical, row_count,
@@ -377,14 +375,9 @@ void GridLayoutAlgorithm::PrePlaceCssGridItems() {
 
   // track end line = track_size + 1.
   const int32_t explicit_column_end =
-      static_cast<int32_t>(
-          container_style_->GetGridTemplateColumnsMinTrackingFunction()
-              .size()) +
-      1;
+      static_cast<int32_t>(ExplicitTracks(kHorizontal).size()) + 1;
   const int32_t explicit_row_end =
-      static_cast<int32_t>(
-          container_style_->GetGridTemplateRowsMinTrackingFunction().size()) +
-      1;
+      static_cast<int32_t>(ExplicitTracks(kVertical).size()) + 1;
 
   int32_t min_row_axis = kGridLineStart;
   int32_t min_column_axis = kGridLineStart;
@@ -610,8 +603,7 @@ void GridLayoutAlgorithm::PlaceGridItemsWithBothAxesAuto(
   const int32_t main_axis_span = item_info.SpanSize(auto_placement_main_axis_);
   int32_t main_axis_track_count = GridTrackCount(auto_placement_main_axis_);
   if (container_->IsComposeLayout()) {
-    const auto count =
-        ExplicitTrackMinTrackSizingFunction(auto_placement_main_axis_).size();
+    const auto count = ExplicitTracks(auto_placement_main_axis_).size();
     // Compose wraps against explicit tracks. Without explicit tracks, flow
     // continues in its primary direction and grows only the tracks it uses.
     main_axis_track_count =
@@ -696,38 +688,30 @@ void GridLayoutAlgorithm::GridItemSizing() {
 void GridLayoutAlgorithm::InitTrackSize(Dimension dimension,
                                         std::vector<float>& base_size,
                                         std::vector<LayoutUnit>& grow_limit) {
-  const auto& explicit_track_min_track_sizing_function =
-      ExplicitTrackMinTrackSizingFunction(dimension);
-  const auto& explicit_track_max_track_sizing_function =
-      ExplicitTrackMaxTrackSizingFunction(dimension);
-  const auto& implicit_track_min_track_sizing_function =
-      ImplicitTrackMinTrackSizingFunction(dimension);
-  const auto& implicit_track_max_track_sizing_function =
-      ImplicitTrackMaxTrackSizingFunction(dimension);
+  const auto& explicit_tracks = ExplicitTracks(dimension);
+  const auto& implicit_tracks = ImplicitTracks(dimension);
+
   auto& min_track_sizing_function = MinTrackSizingFunction(dimension);
   auto& max_track_sizing_function = MaxTrackSizingFunction(dimension);
 
-  const size_t implicit_track_sizing_properties_size =
-      implicit_track_min_track_sizing_function.size();
+  const size_t implicit_track_size = implicit_tracks.size();
   const int32_t axis_offset =
       (dimension == kHorizontal) ? column_offset_ : row_offset_;
-  // make sure (axis_offset % implicit_track_sizing_properties_size ==
-  // implicit_track_sizing_properties_size - 1)
-  const int32_t fill_size =
-      implicit_track_sizing_properties_size != 0
-          ? static_cast<int32_t>(implicit_track_sizing_properties_size) - 1 -
-                (axis_offset % implicit_track_sizing_properties_size)
-          : 0;
+  // make sure (axis_offset % implicit_track_size ==
+  // implicit_track_size - 1)
+  const int32_t fill_size = implicit_track_size != 0
+                                ? static_cast<int32_t>(implicit_track_size) -
+                                      1 - (axis_offset % implicit_track_size)
+                                : 0;
   // apply implicit track sizing properties to grid tracks crossing
   // negative axis.
   for (int32_t idx = kGridLineStart; idx <= axis_offset; ++idx) {
-    if (implicit_track_sizing_properties_size != 0) {
-      const size_t implicit_track_idx =
-          (idx + fill_size) % implicit_track_sizing_properties_size;
+    if (implicit_track_size != 0) {
+      const size_t implicit_track_idx = (idx + fill_size) % implicit_track_size;
       min_track_sizing_function.emplace_back(
-          implicit_track_min_track_sizing_function[implicit_track_idx]);
+          implicit_tracks[implicit_track_idx].min_size_);
       max_track_sizing_function.emplace_back(
-          implicit_track_max_track_sizing_function[implicit_track_idx]);
+          implicit_tracks[implicit_track_idx].max_size_);
     } else {
       min_track_sizing_function.emplace_back(NLength::MakeAutoNLength());
       max_track_sizing_function.emplace_back(NLength::MakeAutoNLength());
@@ -735,30 +719,24 @@ void GridLayoutAlgorithm::InitTrackSize(Dimension dimension,
   }
 
   // apply explicit track sizing properties to grid tracks.
-  for (const auto& track_sizing_function :
-       explicit_track_min_track_sizing_function) {
-    min_track_sizing_function.emplace_back(track_sizing_function);
-  }
-  for (const auto& track_sizing_function :
-       explicit_track_max_track_sizing_function) {
-    max_track_sizing_function.emplace_back(track_sizing_function);
+  for (const auto& item : explicit_tracks) {
+    min_track_sizing_function.emplace_back(item.min_size_);
+    max_track_sizing_function.emplace_back(item.max_size_);
   }
 
   // apply implicit track sizing properties to grid tracks crossing
   // positive axis.
-  const size_t explicit_track_sizing_properties_size =
-      explicit_track_min_track_sizing_function.size();
-  const size_t last_track_count =
-      explicit_track_sizing_properties_size + axis_offset;
+  const size_t explicit_track_size = explicit_tracks.size();
+  const size_t last_track_count = explicit_track_size + axis_offset;
   const size_t axis_count = GridTrackCount(dimension);
   for (size_t idx = last_track_count; idx < axis_count; ++idx) {
-    if (implicit_track_sizing_properties_size != 0) {
+    if (implicit_track_size != 0) {
       const size_t implicit_track_idx =
-          (idx - last_track_count) % implicit_track_sizing_properties_size;
+          (idx - last_track_count) % implicit_track_size;
       min_track_sizing_function.emplace_back(
-          implicit_track_min_track_sizing_function[implicit_track_idx]);
+          implicit_tracks[implicit_track_idx].min_size_);
       max_track_sizing_function.emplace_back(
-          implicit_track_max_track_sizing_function[implicit_track_idx]);
+          implicit_tracks[implicit_track_idx].max_size_);
     } else {
       min_track_sizing_function.emplace_back(NLength::MakeAutoNLength());
       max_track_sizing_function.emplace_back(NLength::MakeAutoNLength());
@@ -2155,36 +2133,16 @@ std::vector<NLength>& GridLayoutAlgorithm::MaxTrackSizingFunction(
                                   : grid_row_max_track_sizing_function_;
 }
 
-const std::vector<NLength>&
-GridLayoutAlgorithm::ExplicitTrackMinTrackSizingFunction(
+const std::vector<GridTrackLength>& GridLayoutAlgorithm::ExplicitTracks(
     Dimension dimension) const {
-  return dimension == kHorizontal
-             ? container_style_->GetGridTemplateColumnsMinTrackingFunction()
-             : container_style_->GetGridTemplateRowsMinTrackingFunction();
+  return dimension == kHorizontal ? container_style_->GetGridTemplateColumns()
+                                  : container_style_->GetGridTemplateRows();
 }
 
-const std::vector<NLength>&
-GridLayoutAlgorithm::ExplicitTrackMaxTrackSizingFunction(
+const std::vector<GridTrackLength>& GridLayoutAlgorithm::ImplicitTracks(
     Dimension dimension) const {
-  return dimension == kHorizontal
-             ? container_style_->GetGridTemplateColumnsMaxTrackingFunction()
-             : container_style_->GetGridTemplateRowsMaxTrackingFunction();
-}
-
-const std::vector<NLength>&
-GridLayoutAlgorithm::ImplicitTrackMinTrackSizingFunction(
-    Dimension dimension) const {
-  return dimension == kHorizontal
-             ? container_style_->GetGridAutoColumnsMinTrackingFunction()
-             : container_style_->GetGridAutoRowsMinTrackingFunction();
-}
-
-const std::vector<NLength>&
-GridLayoutAlgorithm::ImplicitTrackMaxTrackSizingFunction(
-    Dimension dimension) const {
-  return dimension == kHorizontal
-             ? container_style_->GetGridAutoColumnsMaxTrackingFunction()
-             : container_style_->GetGridAutoRowsMaxTrackingFunction();
+  return dimension == kHorizontal ? container_style_->GetGridAutoColumns()
+                                  : container_style_->GetGridAutoRows();
 }
 
 std::vector<float>&

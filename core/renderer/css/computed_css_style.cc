@@ -1601,11 +1601,7 @@ bool ComputedCSSStyle::SetGridTemplateColumns(const tasm::CSSValue& value,
                                               const bool reset) {
   return CSSStyleUtils::ComputeGridTrackSizing(
       value, reset, length_context_,
-      layout_computed_style_.grid_data_.Access()
-          ->grid_template_columns_min_track_sizing_function_,
-      layout_computed_style_.grid_data_.Access()
-          ->grid_template_columns_max_track_sizing_function_,
-      DefaultLayoutStyle::SL_DEFAULT_GRID_TRACK(),
+      layout_computed_style_.grid_data_.Access()->grid_template_columns_,
       "grid-template-columns must be an array!", parser_configs_);
 }
 
@@ -1613,11 +1609,7 @@ bool ComputedCSSStyle::SetGridTemplateRows(const tasm::CSSValue& value,
                                            const bool reset) {
   return CSSStyleUtils::ComputeGridTrackSizing(
       value, reset, length_context_,
-      layout_computed_style_.grid_data_.Access()
-          ->grid_template_rows_min_track_sizing_function_,
-      layout_computed_style_.grid_data_.Access()
-          ->grid_template_rows_max_track_sizing_function_,
-      DefaultLayoutStyle::SL_DEFAULT_GRID_TRACK(),
+      layout_computed_style_.grid_data_.Access()->grid_template_rows_,
       "grid-template-rows must be an array!", parser_configs_);
 }
 
@@ -1625,11 +1617,7 @@ bool ComputedCSSStyle::SetGridAutoColumns(const tasm::CSSValue& value,
                                           const bool reset) {
   return CSSStyleUtils::ComputeGridTrackSizing(
       value, reset, length_context_,
-      layout_computed_style_.grid_data_.Access()
-          ->grid_auto_columns_min_track_sizing_function_,
-      layout_computed_style_.grid_data_.Access()
-          ->grid_auto_columns_max_track_sizing_function_,
-      DefaultLayoutStyle::SL_DEFAULT_GRID_TRACK(),
+      layout_computed_style_.grid_data_.Access()->grid_auto_columns_,
       "grid-auto-columns must be an array!", parser_configs_);
 }
 
@@ -1637,11 +1625,7 @@ bool ComputedCSSStyle::SetGridAutoRows(const tasm::CSSValue& value,
                                        const bool reset) {
   return CSSStyleUtils::ComputeGridTrackSizing(
       value, reset, length_context_,
-      layout_computed_style_.grid_data_.Access()
-          ->grid_auto_rows_min_track_sizing_function_,
-      layout_computed_style_.grid_data_.Access()
-          ->grid_auto_rows_max_track_sizing_function_,
-      DefaultLayoutStyle::SL_DEFAULT_GRID_TRACK(),
+      layout_computed_style_.grid_data_.Access()->grid_auto_rows_,
       "grid-auto-rows must be an array!", parser_configs_);
 }
 
