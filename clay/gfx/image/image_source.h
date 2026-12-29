@@ -5,22 +5,20 @@
 #ifndef CLAY_GFX_IMAGE_IMAGE_SOURCE_H_
 #define CLAY_GFX_IMAGE_IMAGE_SOURCE_H_
 
-#ifndef ENABLE_SKITY
-#include "clay/gfx/image/image_descriptor.h"
-
-namespace clay {
-// Skia's descriptor already owns the generator and serializes frame decoding.
-// Keep its intrusive reference counting and native frame format.
-using ImageSource = ImageDescriptor;
-}  // namespace clay
-#else
+#ifdef ENABLE_SKITY
 #include <memory>
 #include <tuple>
 
 #include "base/include/compiler_specific.h"
+#include "build/build_config.h"
 #include "clay/gfx/image/image_info.h"
 #include "clay/gfx/rendering_backend.h"
 #include "clay/gfx/shared_image/shared_image_sink.h"
+
+#if !defined(ENABLE_SKITY_CODEC) && (OS_ANDROID || OS_IOS)
+#define CLAY_USE_PLATFORM_BITMAP_CODEC
+#include "clay/public/clay.h"
+#endif
 
 namespace clay {
 
@@ -42,10 +40,15 @@ class AnimatedImageSource {
 
 class ImageSource : public std::enable_shared_from_this<ImageSource> {
  public:
-  // Decode encoded bytes at their intrinsic size for CPU pixel consumers.
-  // Implemented by the Android and iOS platform image backends.
+#ifdef CLAY_USE_PLATFORM_BITMAP_CODEC
+  // Platform codecs for synchronous CPU pixel consumers.
   static std::shared_ptr<skity::Pixmap> DecodeToPixmap(const void* bytes,
                                                        size_t size);
+  // Borrows validated, packed premultiplied RGBA pixels for this call only.
+  static std::shared_ptr<skity::Data> EncodeBitmap(const ClayBitmap& bitmap,
+                                                   ClayImageFormat format,
+                                                   float quality);
+#endif
 
   virtual ~ImageSource() = default;
 
@@ -72,5 +75,13 @@ class ImageSource : public std::enable_shared_from_this<ImageSource> {
 };
 }  // namespace clay
 
+#else
+#include "clay/gfx/image/image_descriptor.h"
+
+namespace clay {
+// Skia's descriptor already owns the generator and serializes frame decoding.
+// Keep its intrusive reference counting and native frame format.
+using ImageSource = ImageDescriptor;
+}  // namespace clay
 #endif  // ENABLE_SKITY
 #endif  // CLAY_GFX_IMAGE_IMAGE_SOURCE_H_
