@@ -2633,7 +2633,10 @@ TEST_F(CSSAnimationRoutingTest, LateIterationListenerReturnsPlaybackToCore) {
     auto playback = logical->playback();
     const auto delay_offset = native_started ? fml::TimeDelta::Zero()
                                              : fml::TimeDelta::FromSeconds(6);
-    playback->SetCurrentTime(fml::TimeDelta::FromSeconds(6) - delay_offset);
+    // Hold the shared clock at the handoff without pausing the CSS animation.
+    const auto handoff_time = fml::TimeDelta::FromSeconds(6) - delay_offset;
+    playback->SetPaused(true);
+    playback->SetCurrentTime(handoff_time);
     if (native_started) {
       ASSERT_TRUE(playback->ClaimEvent(executor, EventState::kStarted));
     }
@@ -2649,10 +2652,17 @@ TEST_F(CSSAnimationRoutingTest, LateIterationListenerReturnsPlaybackToCore) {
     EXPECT_TRUE(keyframes.platform_animations_.empty());
     ASSERT_EQ(keyframes.animations_map_.at(name), logical);
     EXPECT_FALSE(playback->IsCurrentExecutor(executor));
+
+    // Effect replacement resumes the clock and may cache a dummy sample.
+    // Resample at the position Core captured, independent of scheduling.
+    ASSERT_EQ(logical->current_time_at_pause_, handoff_time);
+    playback->SetPaused(true);
+    playback->SetCurrentTime(handoff_time);
+    logical->InvalidateSampleCache();
     auto dummy_time = animation::Animation::GetAnimationDummyStartTime();
     auto sample = logical->SampleAt(dummy_time);
     ASSERT_FALSE(sample.styles.empty());
-    EXPECT_NEAR(sample.styles.at(kPropertyIDOpacity).AsNumber(), 0.5, 0.01);
+    EXPECT_FLOAT_EQ(sample.styles.at(kPropertyIDOpacity).AsNumber(), 0.5f);
     EXPECT_EQ(sample.iteration_events_due, 0);
 
     tasm_mediator->ClearAnimationEvent();
