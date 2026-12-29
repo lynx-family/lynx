@@ -61,6 +61,7 @@ import com.lynx.tasm.core.LynxEngineProxy;
 import com.lynx.tasm.core.LynxLayoutProxy;
 import com.lynx.tasm.event.LynxCustomEvent;
 import com.lynx.tasm.eventreport.LynxEventReporter;
+import com.lynx.tasm.fluency.FluencySample;
 import com.lynx.tasm.group.ILynxViewGroup;
 import com.lynx.tasm.group.ILynxViewRuntimeCacheManager;
 import com.lynx.tasm.image.LynxImageConfig;
@@ -1864,6 +1865,7 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
       return;
     }
 
+    mLynxContext.beginFluencySamplingLoad(null);
     if (mLynxContext.isLayoutInElementModeOn() && getLynxView() != null
         && (mBodyView instanceof LynxView) && getLynxView().getCurrentWidthMeasureSpec() >= 0
         && getLynxView().getCurrentHeightMeasureSpec() >= 0) {
@@ -1891,6 +1893,7 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
     }
 
     if (mEnableReuseEngine || mEnableCacheEngine) {
+      mLynxContext.beginFluencySamplingLoad(null);
       if (tryRenderByReuseLynxRender(metaData.initialData)) {
         return;
       }
@@ -1903,7 +1906,17 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
           getLynxView().getCurrentHeightMeasureSpec(), false);
     }
 
-    if (metaData.isBundleValid() || (mTemplateBundle != null && mTemplateBundle.isValid())) {
+    boolean hasBundle =
+        metaData.isBundleValid() || (mTemplateBundle != null && mTemplateBundle.isValid());
+    if (hasBundle || metaData.isByteBufferValid() || metaData.isBinaryValid()) {
+      // A downloaded template reaches this point only once the data is available. Prepaint
+      // followed by updateData keeps the same load; reuse and SSR are not opted in.
+      mLynxContext.beginFluencySamplingLoad(
+          mEnableReuseEngine || mEnableCacheEngine || loadMode == LynxLoadMode.HYDRATE_SSR
+              ? null
+              : metaData.samplingPageId);
+    }
+    if (hasBundle) {
       if (mEnableReuseEngine) {
         mEmbeddedPipelineCounter.incrementAndGet();
       }
@@ -1920,7 +1933,7 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
               + " ,pre-painting with draw:" + (LynxLoadMode.PRE_PAINTING_DRAW == loadMode)
               + " enableDumpElementTree: " + enableDumpElementTree);
       loadTemplateBundle(bundle, metaData.url, metaData.initialData, isPrePainting,
-          metaData.loadOptions, new TASMCallback(), timingOption);
+          metaData.loadOptions, new TASMCallback(mLynxContext), timingOption);
     } else if (metaData.isByteBufferValid()) {
       if (mEnableReuseEngine) {
         mEmbeddedPipelineCounter.incrementAndGet();
@@ -1933,7 +1946,8 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
               + " ,pre-painting with draw:" + (LynxLoadMode.PRE_PAINTING_DRAW == loadMode)
               + " enableRecycleTemplateBundle: " + enableRecycleTemplateBundle);
       loadTemplateByteBuffer(metaData.byteBuffer, metaData.initialData, metaData.url, isPrePainting,
-          metaData.loadOptions, enableRecycleTemplateBundle, new TASMCallback(), timingOption);
+          metaData.loadOptions, enableRecycleTemplateBundle, new TASMCallback(mLynxContext),
+          timingOption);
     } else if (metaData.isBinaryValid()) {
       if (mEnableReuseEngine) {
         mEmbeddedPipelineCounter.incrementAndGet();
@@ -1949,7 +1963,7 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
               + " ,pre-painting with draw:" + (LynxLoadMode.PRE_PAINTING_DRAW == loadMode)
               + " enableRecycleTemplateBundle: " + enableRecycleTemplateBundle);
       loadTemplate(metaData.binaryData, metaData.initialData, metaData.url, isPrePainting,
-          enableRecycleTemplateBundle, new TASMCallback(), timingOption);
+          enableRecycleTemplateBundle, new TASMCallback(mLynxContext), timingOption);
     } else {
       LLog.i(TAG,
           "LoadMeta with url, pre-painting: " + isPrePainting + " ,pre-painting with draw:"
@@ -2000,6 +2014,9 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
 
   public void prepareForRenderSSR(final byte[] ssr, final String url) {
     setUrl(url);
+    if (mLynxContext != null) {
+      mLynxContext.beginFluencySamplingLoad(null);
+    }
     LLog.i(TAG, formatLynxMessage("renderTemplate"));
     if (!checkIfEnvPrepared()) {
       onErrorOccurred(
@@ -2379,6 +2396,9 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
             TimingConstants.RELOAD_BUNDLE_START, mPerformanceController.isEmbeddedMode());
 
     if (prepareUpdateData(data)) {
+      if (mLynxContext != null) {
+        mLynxContext.beginFluencySamplingLoad(null);
+      }
       if (newGlobalProps != null) {
         globalProps = newGlobalProps;
       }
@@ -2698,6 +2718,7 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
     // destroyed to ensure
     // the front end can receive events.
     if (mLynxContext != null) {
+      mLynxContext.beginFluencySamplingLoad(null);
       mLynxContext.clearExposure();
       int instanceId = mLynxContext.getInstanceId();
       LynxFrameRecorder.inst().stopRecording(instanceId);
@@ -3488,8 +3509,21 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
 
   public class TASMCallback implements NativeFacade.Callback {
     private static final String DEFAULT_ENTRY = "__Card__";
+    private final FluencySample.PageSampling mFluencyPageSampling;
 
-    public TASMCallback() {}
+    public TASMCallback() {
+      this(null);
+    }
+
+    TASMCallback(LynxContext context) {
+      mFluencyPageSampling = context == null ? null : context.getFluencyPageSampling();
+    }
+
+    void onFluencyPageConfigDecoded(PageConfig config) {
+      if (mFluencyPageSampling != null && config != null) {
+        mFluencyPageSampling.onPageConfigDecoded(config.getEnableLynxScrollFluency());
+      }
+    }
 
     @Override
     public void onLogContextUpdated(long viewId, long engineId, long runtimeId) {
@@ -3632,6 +3666,7 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
 
     @Override
     public void onPageConfigDecoded(PageConfig config) {
+      onFluencyPageConfigDecoded(config);
       if (isEnableReuseEngine() && mLynxEngineRef != null) {
         mLynxEngineRef.setPageConfig(config);
       }
@@ -4083,8 +4118,7 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
   }
 
   private void loadTemplateBundle(TemplateBundle bundle, String url, TemplateData initData,
-      boolean isPrePainting, int options, NativeFacade.Callback callback,
-      TimingOption timingOption) {
+      boolean isPrePainting, int options, TASMCallback callback, TimingOption timingOption) {
     NativeFacade facade = mNativeFacade;
     long nativePtr = mNativePtr;
     long nativeLifecycle = mNativeLifecycle;
@@ -4126,7 +4160,9 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
       mDevTool.attachToDebugBridge(url);
     }
     TraceEvent.beginSection(TraceEventDef.TEMPLATE_RENDER_ATTACH_PAGE_CONFIG);
-    PageConfig.attachPageConfig(bundle.getPageConfig(), mLynxContext, mLynxUIRender);
+    PageConfig config = bundle.getPageConfig();
+    callback.onFluencyPageConfigDecoded(config);
+    PageConfig.attachPageConfig(config, mLynxContext, mLynxUIRender);
     TraceEvent.endSection(TraceEventDef.TEMPLATE_RENDER_ATTACH_PAGE_CONFIG);
     TraceEvent.endSection(TraceEventDef.TEMPLATE_RENDER_PREPARE_TEMPLATE_BUNDLE);
     timingOption.markTiming(TimingConstants.FFI_START);

@@ -20,6 +20,7 @@ public class LynxFpsTracer {
   private volatile boolean mFPSState = false;
 
   private IFluencyCallback mIFluencyCallback;
+  private FluencySample.PageSampling mPageSampling;
   private Choreographer.FrameCallback mFrameCallback;
 
   private LinkedList<Long> mFrameCostList;
@@ -44,6 +45,14 @@ public class LynxFpsTracer {
 
   public void setFluencyCallback(IFluencyCallback fluencyCallback) {
     this.mIFluencyCallback = fluencyCallback;
+  }
+
+  void setPageSampling(FluencySample.PageSampling sampling) {
+    mPageSampling = sampling;
+  }
+
+  FluencySample.PageSampling getPageSampling() {
+    return mPageSampling;
   }
 
   public interface IFluencyCallback {
@@ -95,6 +104,14 @@ public class LynxFpsTracer {
     mFrameCallback = new Choreographer.FrameCallback() {
       @Override
       public void doFrame(long frameTimeNanos) {
+        if (mPageSampling != null) {
+          LynxContext context = mContext.get();
+          if (context == null || context.getFluencyPageSampling() != mPageSampling) {
+            mFPSState = false;
+            mFrameCostList.clear();
+            return;
+          }
+        }
         if (mStartTimeNanos == -1) {
           mStartTimeNanos = frameTimeNanos;
         }

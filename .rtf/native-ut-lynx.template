@@ -201,6 +201,11 @@ targets({
        "coverage": True,
        "enable_parallel":True
     },
+    "fluency_sampling_unittest_exec":{
+        "cwd": ".",
+        "owners":["limeng.amer", "kechenglong"],
+        "enable_parallel": True
+    },
     "renderer_utils_unittests_exec": {
         "cwd": ".",
         "owners":["ZhaoSongGOO"],

@@ -28,6 +28,13 @@ class FluencyTracerImpl {
     private double pageConfigProbability =
         FluencyTraceHelper.UNKNOWN_FLUENCY_PAGECONFIG_PROBABILITY;
     private LynxBooleanOption enabledBySampling = LynxBooleanOption.UNSET;
+    private FluencySample.PageSampling pageSampling;
+    private FluencySample.Decision samplingDecision;
+
+    void setPageSampling(FluencySample.PageSampling sampling, FluencySample.Decision decision) {
+      pageSampling = sampling;
+      samplingDecision = decision;
+    }
 
     public String getScene() {
       return scene;
@@ -64,6 +71,13 @@ class FluencyTracerImpl {
 
   public void start(int sign, FluencyTracerConfig config) {
     LynxFpsTracer tracer = mKeyedTracer.get(sign);
+    if (tracer != null && (config.pageSampling != null || tracer.getPageSampling() != null)
+        && tracer.getPageSampling() != config.pageSampling) {
+      // A renderer can keep its context while replacing the template. An old
+      // monitor must not handle the first scroll for a new page with the same sign.
+      stop(sign);
+      tracer = null;
+    }
     if (tracer == null) {
       LynxContext lynxContext = mContext.get();
       if (lynxContext == null) {
@@ -92,21 +106,31 @@ class FluencyTracerImpl {
 
   private LynxFpsTracer initLynxTracer(LynxContext context, FluencyTracerConfig config) {
     LynxFpsTracer fpsTracer = new LynxFpsTracer(context);
-    fpsTracer.setFluencyCallback(new LynxFluencyCallback(config, context.getInstanceId()));
+    fpsTracer.setPageSampling(config.pageSampling);
+    fpsTracer.setFluencyCallback(new LynxFluencyCallback(config, context));
     return fpsTracer;
   }
 
   private static class LynxFluencyCallback implements LynxFpsTracer.IFluencyCallback {
     private final FluencyTracerConfig mConfig;
+    private final WeakReference<LynxContext> mContext;
     private final int mInstanceId;
 
-    public LynxFluencyCallback(FluencyTracerConfig config, int instanceId) {
+    LynxFluencyCallback(FluencyTracerConfig config, LynxContext context) {
       mConfig = config;
-      mInstanceId = instanceId;
+      mContext = new WeakReference<>(context);
+      mInstanceId = context.getInstanceId();
     }
 
     @Override
     public void report(LynxFpsTracer.LynxFpsRawMetrics rawMetrics) {
+      FluencySample.Decision sampling = mConfig.samplingDecision;
+      if (sampling != null) {
+        LynxContext context = mContext.get();
+        if (context == null || context.getFluencyPageSampling() != mConfig.pageSampling) {
+          return;
+        }
+      }
       LynxEventReporter.PropsBuilder builder = () -> {
         Map<String, Object> props = new HashMap<>();
         props.put("lynxsdk_fluency_scene", mConfig.getScene());
@@ -149,6 +173,10 @@ class FluencyTracerImpl {
         // front throttle: enableLynxScrollFluency
         props.put("lynxsdk_fluency_pageconfig_probability", mConfig.getPageConfigProbability());
         props.put("lynxsdk_fluency_enabled_by_sampling", mConfig.getEnabledBySampling().ordinal());
+        if (sampling != null) {
+          props.put("sample_rate", sampling.sampleRate);
+          props.put("sampling_config_version", sampling.configVersion);
+        }
         return props;
       };
 

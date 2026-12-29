@@ -2,6 +2,7 @@
 # Licensed under the Apache License Version 2.0 that can be found in the
 # LICENSE file in the root directory of this source tree.
 
+import("../../../testing/test.gni")
 import("../../Lynx.gni")
 
 fluency_shared_sources = [
@@ -18,4 +19,26 @@ if (is_android) {
 lynx_core_source_set("fluency") {
   sources = fluency_shared_sources
   deps = [ "../../../base/src:base_log_headers" ]
+  if (is_android) {
+    deps += [ ":fluency_sampling" ]
+  }
+}
+
+lynx_core_source_set("fluency_sampling") {
+  sources = [
+    "fluency_sampling_service.cc",
+    "fluency_sampling_service.h",
+  ]
+  deps = [ "../../../third_party/rapidjson" ]
+}
+
+unittest_set("fluency_sampling_testset") {
+  configs = [ "../../:lynx_public_config" ]
+  sources = [ "fluency_sampling_service_unittest.cc" ]
+  deps = [ ":fluency_sampling" ]
+}
+
+unittest_exec("fluency_sampling_unittest_exec") {
+  sources = []
+  deps = [ ":fluency_sampling_testset" ]
 }

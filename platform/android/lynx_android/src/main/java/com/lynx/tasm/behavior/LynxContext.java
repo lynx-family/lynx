@@ -44,6 +44,7 @@ import com.lynx.tasm.core.LynxEngineProxy;
 import com.lynx.tasm.core.LynxLayoutProxy;
 import com.lynx.tasm.event.LynxCustomEvent;
 import com.lynx.tasm.eventreport.LynxEventReporter;
+import com.lynx.tasm.fluency.FluencySample;
 import com.lynx.tasm.fluency.FluencyTraceHelper;
 import com.lynx.tasm.fontface.FontFace;
 import com.lynx.tasm.group.ILynxViewRuntimeCacheManager;
@@ -144,6 +145,7 @@ public abstract class LynxContext extends LynxBaseContext implements ExceptionHa
   private boolean mForceImageAsyncRequest = false;
 
   private FluencyTraceHelper mFluencyTraceHelper;
+  private volatile FluencySample.PageSampling mFluencyPageSampling;
 
   // generic resource fetcher api
   private LynxGenericResourceFetcher genericResourceFetcher;
@@ -587,6 +589,18 @@ public abstract class LynxContext extends LynxBaseContext implements ExceptionHa
       mFluencyTraceHelper = new FluencyTraceHelper(this);
     }
     return mFluencyTraceHelper;
+  }
+
+  @RestrictTo(RestrictTo.Scope.LIBRARY)
+  public void beginFluencySamplingLoad(@Nullable String pageId) {
+    mFluencyPageSampling =
+        pageId != null && enableEventReporter() ? FluencySample.beginPageSampling(pageId) : null;
+  }
+
+  @RestrictTo(RestrictTo.Scope.LIBRARY)
+  @Nullable
+  public FluencySample.PageSampling getFluencyPageSampling() {
+    return mFluencyPageSampling;
   }
 
   public DisplayMetrics getScreenMetrics() {
@@ -1415,6 +1429,7 @@ public abstract class LynxContext extends LynxBaseContext implements ExceptionHa
   }
 
   public void destory() {
+    mFluencyPageSampling = null;
     if (mExposure != null) {
       mExposure.clear();
     }
