@@ -67,7 +67,7 @@ class TemplateResourceCallback extends GuardedResourceCallback {
     }
 
     LynxResourceLoader.nativeInvokeCallback(mResponseHandler, data,
-        bundleValid ? bundle.getNativePtr() : 0L, buffer,
+        bundleValid ? bundle.getNativePtr() : 0L, bundle, buffer, null,
         success ? LynxResourceLoader.RESOURCE_LOADER_SUCCESS
                 : LynxResourceLoader.RESOURCE_LOADER_FAILED,
         errorMsg);
