@@ -2294,6 +2294,43 @@ class AndroidAnimationRoutingTest : public CSSAnimationRoutingTest {
   }
 };
 
+TEST_F(AndroidAnimationRoutingTest, PromotesFlattenedViewBeforeHandoff) {
+  manager->GetConfig()->SetAutoNonFlattenPlatformSupported(true);
+  auto page = manager->CreateFiberPage("page", 11);
+  manager->SetFiberPageElement(page);
+  target->enable_new_animator_ = true;
+  target->set_config_flatten(true);
+  target->SetRawInlineStyles("background-color: red; width: 100px;");
+  page->InsertNode(target);
+  page->FlushActionsAsRoot();
+  ASSERT_TRUE(target->TendToFlatten());
+
+  auto start = [&](const char* args) {
+    auto pipeline = std::make_shared<PipelineOptions>();
+    target->AnimateV2(lepus::jsonValueTolepusValue(args), pipeline);
+    page->FlushActionsAsRoot();
+  };
+  start(R"([0,"grow",[{"width":"100px"},{"width":"150px"}],
+            {"duration":1000,"play-state":"paused"}])");
+  EXPECT_TRUE(target->TendToFlatten());
+
+  target->pre_prop_bundle_ = nullptr;
+  start(R"([0,"fade",[{"opacity":0},{"opacity":1}],
+            {"duration":1000,"play-state":"paused"}])");
+  ASSERT_NE(target->css_keyframe_manager_, nullptr);
+  const auto& routed = target->css_keyframe_manager_->platform_animations_;
+  ASSERT_EQ(routed.size(), 1u);
+  const auto& playback = routed.front()->animation->playback();
+  const auto reference_time = fml::TimePoint::FromTicks(0);
+  playback->SetCurrentTime(fml::TimeDelta::FromMilliseconds(500),
+                           reference_time);
+  EXPECT_FALSE(target->TendToFlatten());
+  EXPECT_NE(target->pre_prop_bundle_, nullptr);
+  playback->SetCurrentTime(fml::TimeDelta::FromMilliseconds(1000),
+                           reference_time);
+  EXPECT_TRUE(target->TendToFlatten());
+}
+
 TEST_F(AndroidAnimationRoutingTest, RechecksTransformContext) {
   target->enable_new_animator_ = true;
   UpdateKeyframes(data.front().name, "transform", "translateX(0px)",

@@ -1,8 +1,10 @@
 // Copyright 2019 The Lynx Authors. All rights reserved.
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
+// cspell:ignore ANIMATIONITERATIONCOUNT
 package com.lynx.tasm.behavior;
 
+import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.PointF;
 import android.graphics.Rect;
@@ -20,6 +22,8 @@ import com.lynx.react.bridge.WritableArray;
 import com.lynx.react.bridge.mapbuffer.ReadableMapBuffer;
 import com.lynx.tasm.LynxEnv;
 import com.lynx.tasm.TemplateBundle;
+import com.lynx.tasm.animation.AnimationInfo;
+import com.lynx.tasm.animation.keyframe.KeyframeManager;
 import com.lynx.tasm.animation.transition.TransitionAnimationManager;
 import com.lynx.tasm.base.CalledByNative;
 import com.lynx.tasm.base.LLog;
@@ -411,6 +415,54 @@ public final class PaintingContext implements IPaintingContext {
     // Update properties of the UI node through the UI owner.
     mUIOwner.updateProperties(sign, tendToFlatten,
         props != null ? new StylesDiffMap(props, styles) : null, listeners, detectors);
+  }
+
+  @CalledByNative
+  private void applyPlatformKeyframe(int sign, long id, long generation, String name, float[] alpha,
+      float[] transform, boolean reuse, long duration, long delay, int iterations, int fill,
+      int direction, int playState, long playback, long executor) {
+    LynxUI<?> ui = findAnimationUI(sign);
+    if (ui == null) {
+      nativeReleaseKeyframePlayback(playback);
+      return;
+    }
+    AnimationInfo info = new AnimationInfo();
+    info.setName(name);
+    info.setDuration(duration);
+    info.setDelay(delay);
+    boolean infinite =
+        iterations < 0 || iterations == StyleConstants.ANIMATIONITERATIONCOUNT_INFINITE;
+    info.setIterationCount(infinite ? ValueAnimator.INFINITE : iterations - 1);
+    info.setDirection(direction);
+    info.setFillMode(fill);
+    info.setPlayState(playState);
+    ui.prepareRoutedKeyframeManager().applyRouted(
+        id, generation, info, alpha, transform, reuse, new KeyframeManager.Playback() {
+          @Override
+          public long currentTime() {
+            return nativeKeyframeCurrentTime(playback);
+          }
+
+          @Override
+          public boolean claim(String event) {
+            return nativeClaimKeyframeEvent(playback, executor, "animationstart".equals(event),
+                "animationcancel".equals(event), duration, delay, infinite ? -1 : iterations);
+          }
+
+          @Override
+          public void release() {
+            nativeReleaseKeyframePlayback(playback);
+          }
+        });
+  }
+
+  @CalledByNative
+  private void stopPlatformKeyframe(int sign, long id, long generation, boolean cancel) {
+    LynxUI<?> ui = findAnimationUI(sign);
+    KeyframeManager manager = ui == null ? null : ui.getRoutedKeyframeManager();
+    if (manager != null) {
+      manager.stopRouted(id, generation, cancel);
+    }
   }
 
   @CalledByNative
@@ -1176,6 +1228,13 @@ public final class PaintingContext implements IPaintingContext {
   }
 
   private native void nativeInvokeCallback(long context, int callback, WritableArray array);
+
+  private native long nativeKeyframeCurrentTime(long playback);
+
+  private native boolean nativeClaimKeyframeEvent(long playback, long executor, boolean start,
+      boolean cancel, long duration, long delay, int iterations);
+
+  private native void nativeReleaseKeyframePlayback(long playback);
 
   private native boolean nativeCompletePlatformTransition(
       long playback, long executor, boolean finished, boolean discarded);

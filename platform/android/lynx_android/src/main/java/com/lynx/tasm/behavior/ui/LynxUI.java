@@ -122,6 +122,8 @@ public abstract class LynxUI<T extends View> extends LynxBaseUI implements IProc
   private boolean mSetVisibleByCSS = true;
   private HeroAnimOwner mHeroAnimOwner;
   @Nullable private KeyframeManager mKeyframeManager;
+  // Routed tracks belong to the Core node, not to its current View or the legacy list cache.
+  @Nullable private KeyframeManager mRoutedKeyframeManager;
   @Nullable private LayoutAnimationManager mLayoutAnimator = null;
   @Nullable private TransitionAnimationManager mTransitionAnimator;
   private boolean mOverlappingRendering = true;
@@ -283,6 +285,9 @@ public abstract class LynxUI<T extends View> extends LynxBaseUI implements IProc
 
   @Override
   protected void detachWithViewInfo(ViewInfo parentViewInfo) {
+    if (mRoutedKeyframeManager != null) {
+      mRoutedKeyframeManager.suspendRouted();
+    }
     clearPlatformAccessibilityIdHost();
     registerViewAccordingToNodeIndex();
 
@@ -404,6 +409,9 @@ public abstract class LynxUI<T extends View> extends LynxBaseUI implements IProc
       mKeyframeManager.setAnimations(mAnimationInfos);
       mKeyframeManager.notifyAnimationUpdated();
     }
+    if (mRoutedKeyframeManager != null) {
+      mRoutedKeyframeManager.resumeRouted();
+    }
   }
 
   @Override
@@ -464,8 +472,8 @@ public abstract class LynxUI<T extends View> extends LynxBaseUI implements IProc
 
   @Override
   public void setSign(int sign, String tagName) {
-    if (getSign() != sign && mTransitionAnimator != null) {
-      mTransitionAnimator.disposeRoutedTransitions();
+    if (getSign() != sign) {
+      disposeRoutedAnimations();
     }
     super.setSign(sign, tagName);
   }
@@ -580,12 +588,6 @@ public abstract class LynxUI<T extends View> extends LynxBaseUI implements IProc
     } else if (visibility == View.INVISIBLE) {
       mSetVisibleByCSS = false;
       mView.setVisibility(View.INVISIBLE);
-    }
-  }
-
-  private void prepareKeyframeManager() {
-    if (null == mKeyframeManager) {
-      mKeyframeManager = new KeyframeManager(this);
     }
   }
 
@@ -1031,10 +1033,10 @@ public abstract class LynxUI<T extends View> extends LynxBaseUI implements IProc
       mOffsetHasChanged = false;
     }
     // 3. Apply transition
+    if ((mTransitionAnimator != null || mRoutedKeyframeManager != null) && hasSizeChanged()) {
+      mBackgroundManager.updateRoutedTranslation();
+    }
     if (null != mTransitionAnimator) {
-      if (hasSizeChanged()) {
-        mBackgroundManager.updateRoutedTranslation();
-      }
       mTransitionAnimator.startTransitions();
     }
 
@@ -1084,15 +1086,51 @@ public abstract class LynxUI<T extends View> extends LynxBaseUI implements IProc
   /** @hide */
   @RestrictTo(RestrictTo.Scope.LIBRARY)
   public boolean hasRoutedOpacity() {
-    return mTransitionAnimator != null && mTransitionAnimator.hasRoutedOpacity();
+    return (mTransitionAnimator != null && mTransitionAnimator.hasRoutedOpacity())
+        || hasRoutedKeyframeOpacity();
+  }
+
+  @RestrictTo(RestrictTo.Scope.LIBRARY)
+  public boolean hasRoutedKeyframeOpacity() {
+    return mRoutedKeyframeManager != null && mRoutedKeyframeManager.hasRoutedOpacity();
   }
 
   @Override
   public void onListCellPrepareForReuse(String itemKey, LynxBaseUI list) {
+    disposeRoutedAnimations();
+    super.onListCellPrepareForReuse(itemKey, list);
+  }
+
+  private void disposeRoutedAnimations() {
     if (mTransitionAnimator != null) {
       mTransitionAnimator.disposeRoutedTransitions();
     }
-    super.onListCellPrepareForReuse(itemKey, list);
+    if (mRoutedKeyframeManager != null) {
+      mRoutedKeyframeManager.disposeRouted();
+    }
+  }
+
+  private void prepareKeyframeManager() {
+    if (null == mKeyframeManager) {
+      mKeyframeManager = new KeyframeManager(this);
+    }
+  }
+
+  @RestrictTo(RestrictTo.Scope.LIBRARY)
+  public KeyframeManager prepareRoutedKeyframeManager() {
+    if (mRoutedKeyframeManager == null) {
+      mRoutedKeyframeManager = new KeyframeManager(this);
+      if (mView == null || isDetachedWithView()) {
+        mRoutedKeyframeManager.suspendRouted();
+      }
+    }
+    return mRoutedKeyframeManager;
+  }
+
+  @Nullable
+  @RestrictTo(RestrictTo.Scope.LIBRARY)
+  public KeyframeManager getRoutedKeyframeManager() {
+    return mRoutedKeyframeManager;
   }
 
   @RestrictTo(RestrictTo.Scope.LIBRARY)
@@ -1494,6 +1532,7 @@ public abstract class LynxUI<T extends View> extends LynxBaseUI implements IProc
 
   public boolean hasAnimationRunning() {
     return (mKeyframeManager != null && mKeyframeManager.hasAnimationRunning())
+        || (mRoutedKeyframeManager != null && mRoutedKeyframeManager.hasAnimationRunning())
         || (mTransitionAnimator != null && mTransitionAnimator.hasAnimationRunning())
         || (mView != null && mView.getAnimation() != null);
   }
@@ -1647,6 +1686,9 @@ public abstract class LynxUI<T extends View> extends LynxBaseUI implements IProc
     }
     if (mKeyframeManager != null) {
       mKeyframeManager.onDestroy();
+    }
+    if (mRoutedKeyframeManager != null) {
+      mRoutedKeyframeManager.disposeRouted();
     }
   }
 

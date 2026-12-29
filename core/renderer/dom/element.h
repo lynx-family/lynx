@@ -1103,6 +1103,7 @@ class Element : public lepus::RefCounted,
     return HasRoutedTransition(kPropertyIDOpacity) ||
            HasRoutedTransition(kPropertyIDTransform);
   }
+  bool HasRoutedKeyframe() const;
   bool HasLegacyKeyframeEffect(CSSPropertyID id) const;
   void UpdateLegacyPlatformTransitionKeyframeOverrides(const StyleMap& styles);
 

@@ -1,22 +1,11 @@
 // Copyright 2021 The Lynx Authors. All rights reserved.
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
+// cspell:ignore ANIMATIONITERATIONCOUNT
 package com.lynx.tasm.animation.keyframe;
 
 import static com.lynx.tasm.behavior.StyleConstants.ANIMATIONPLAYSTATE_PAUSED;
 import static com.lynx.tasm.behavior.StyleConstants.ANIMATIONPLAYSTATE_RUNNING;
-import static com.lynx.tasm.behavior.StyleConstants.TRANSFORM_ROTATE;
-import static com.lynx.tasm.behavior.StyleConstants.TRANSFORM_ROTATE_X;
-import static com.lynx.tasm.behavior.StyleConstants.TRANSFORM_ROTATE_Y;
-import static com.lynx.tasm.behavior.StyleConstants.TRANSFORM_ROTATE_Z;
-import static com.lynx.tasm.behavior.StyleConstants.TRANSFORM_SCALE;
-import static com.lynx.tasm.behavior.StyleConstants.TRANSFORM_SCALE_X;
-import static com.lynx.tasm.behavior.StyleConstants.TRANSFORM_SCALE_Y;
-import static com.lynx.tasm.behavior.StyleConstants.TRANSFORM_TRANSLATE;
-import static com.lynx.tasm.behavior.StyleConstants.TRANSFORM_TRANSLATE_3d;
-import static com.lynx.tasm.behavior.StyleConstants.TRANSFORM_TRANSLATE_X;
-import static com.lynx.tasm.behavior.StyleConstants.TRANSFORM_TRANSLATE_Y;
-import static com.lynx.tasm.behavior.StyleConstants.TRANSFORM_TRANSLATE_Z;
 
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
@@ -45,7 +34,6 @@ import com.lynx.tasm.behavior.ui.utils.TransformRaw;
 import com.lynx.tasm.event.LynxCustomEvent;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -116,10 +104,179 @@ public class LynxKeyframeAnimator {
       sRotationXStr, sRotationYStr, sRotationZStr, sScaleXStr, sScaleYStr, "percentX", "percentY",
       sTranslationZStr};
 
-  final class Routed {
+  private Routed mRouted;
+
+  static Routed createRouted(KeyframeManager manager, long id) {
+    LynxKeyframeAnimator player = new LynxKeyframeAnimator(manager.getView(), manager.getUI());
+    player.mRouted = player.new Routed(manager, id);
+    return player.mRouted;
+  }
+
+  // Core owns the clock and event claims. The enclosing player owns the
+  // animator, play state and lifecycle, just as it does for ObjectAnimator.
+  final class Routed implements ValueAnimator.AnimatorUpdateListener {
+    final long id;
+    long generation;
+    private final KeyframeManager manager;
+    private KeyframeManager.Playback playback;
+    private boolean inEffect, started;
     private PropertyValuesHolder[] holders;
     private float[] alphaValues, transformValues;
     private int animatedComponents;
+
+    Routed(KeyframeManager manager, long id) {
+      this.manager = manager;
+      this.id = id;
+    }
+
+    boolean ownsView() {
+      LynxUI ui = getUI();
+      View view = getView();
+      return view != null && ui != null && ui.getView() == view && !ui.isDetachedWithView();
+    }
+
+    float[] opacity() {
+      return inEffect ? alphaValues : null;
+    }
+
+    float[] transform() {
+      return inEffect ? transformValues : null;
+    }
+
+    boolean running() {
+      return isRunning();
+    }
+
+    void apply(
+        AnimationInfo info, KeyframeManager.Playback clock, boolean reuse, boolean suspended) {
+      if (suspended) {
+        if (playback != null) {
+          playback.release();
+        }
+        playback = clock;
+        mInfo = info;
+        inEffect = false;
+        return;
+      }
+      boolean paused = info.getPlayState() == ANIMATIONPLAYSTATE_PAUSED;
+      boolean changed = paused != (mState == LynxKFAnimatorState.PAUSED);
+      // Before the first sample, a play-state change must reschedule the
+      // remaining delay. Android cannot seek within a start delay.
+      ValueAnimator current = getLastAnimator();
+      if (reuse && current != null && Build.VERSION.SDK_INT >= 19 && (started || !changed)) {
+        playback.release();
+        playback = clock;
+        if (changed) {
+          updatePlayState(info);
+          current.setCurrentPlayTime(Math.max(0L, clock.currentTime() - info.getDelay()));
+        } else {
+          mInfo = info;
+          manager.render();
+        }
+        return;
+      }
+      stop(false);
+      playback = clock;
+      applyAnimationInfo(info);
+    }
+
+    void suspend() {
+      cancel();
+      mView.clear();
+      // A finished forwards fill has no clock; keep its last sample for the new View.
+      if (playback != null) {
+        inEffect = false;
+      }
+    }
+
+    void resume(View view) {
+      mView = new WeakReference<>(view);
+      if (playback != null) {
+        applyAnimationInfo(mInfo);
+      }
+    }
+
+    private ValueAnimator prepareAnimator(AnimationInfo info, long elapsed) {
+      // Even a constant transform needs an animator for its timing and events.
+      ValueAnimator current =
+          holders == null ? ValueAnimator.ofInt(0) : ValueAnimator.ofPropertyValuesHolder(holders);
+      configureIterations(current, info);
+      current.setInterpolator(AnimationInfo.isDirectionReverse(info) ? input -> 1f - input : null);
+      started = false;
+      if (elapsed < 0) {
+        current.setStartDelay(-elapsed);
+        inEffect = AnimationInfo.isFillModeBackwards(info);
+        if (inEffect) {
+          // Seeking the live animator would bypass its start delay.
+          ValueAnimator sample = current.clone();
+          sample.setCurrentPlayTime(0);
+          readValues(sample);
+        }
+      }
+      current.addUpdateListener(this);
+      return current;
+    }
+
+    @Override
+    public void onAnimationUpdate(ValueAnimator current) {
+      if (current != getLastAnimator()) {
+        return;
+      }
+      if (!ownsView()) {
+        manager.stopRouted(id, generation, false);
+        return;
+      }
+      inEffect = true;
+      if (!started) {
+        started = true;
+        send(playback, KeyframeAnimationListener.EVENT_START, getElapsedTime(mInfo, 0));
+        if (current != getLastAnimator()) {
+          return;
+        }
+      }
+      readValues(current);
+      manager.render();
+    }
+
+    private void readValues(ValueAnimator current) {
+      if (alphaValues != null) {
+        alphaValues[0] = Math.max(0f, Math.min(1f, (float) current.getAnimatedValue(sAlphaStr)));
+      }
+      for (int mask = animatedComponents; mask != 0; mask &= mask - 1) {
+        int i = Integer.numberOfTrailingZeros(mask);
+        transformValues[i] = (float) current.getAnimatedValue(TRANSFORM_PROPERTIES[i]);
+      }
+    }
+
+    private void send(KeyframeManager.Playback clock, String event, double elapsed) {
+      if (clock.claim(event)) {
+        KeyframeAnimationListener.sendAnimationEvent(
+            getUI(), event, mInfo.getName(), elapsed / 1000., true);
+      }
+    }
+
+    void stop(boolean notifyCancel) {
+      inEffect = false;
+      cancel();
+      release(notifyCancel ? KeyframeAnimationListener.EVENT_CANCEL : null);
+    }
+
+    private void release(String event) {
+      KeyframeManager.Playback clock = playback;
+      playback = null;
+      if (clock == null) {
+        return;
+      }
+      if (KeyframeAnimationListener.EVENT_END.equals(event)) {
+        inEffect = AnimationInfo.isFillModeForwards(mInfo);
+        double duration = getActiveDuration(mInfo);
+        manager.render();
+        send(clock, event, duration);
+      } else if (event != null) {
+        send(clock, event, getElapsedTime(mInfo, clock.currentTime()));
+      }
+      clock.release();
+    }
 
     boolean prepare(float[] alpha, float[] transform) {
       try {
@@ -213,7 +370,7 @@ public class LynxKeyframeAnimator {
 
   private KeyframeParsedData mKeyframeParsedData = null;
 
-  private ObjectAnimator[] mInternalAnimators = null;
+  private ValueAnimator[] mInternalAnimators = null;
   private LynxKFAnimatorState mState = LynxKFAnimatorState.IDLE;
   private AnimationInfo mInfo = null;
 
@@ -251,11 +408,7 @@ public class LynxKeyframeAnimator {
           return;
         }
         if (info.isOnlyPlayStateChanged(mInfo)) {
-          if (mState == LynxKFAnimatorState.PAUSED) {
-            resume(info);
-          } else {
-            pause(info);
-          }
+          updatePlayState(info);
         } else {
           cancel();
           apply(info);
@@ -307,7 +460,7 @@ public class LynxKeyframeAnimator {
 
   public void onDetach() {
     if (mInternalAnimators != null) {
-      for (ObjectAnimator animator : mInternalAnimators) {
+      for (ValueAnimator animator : mInternalAnimators) {
         animator.removeAllListeners();
       }
     }
@@ -334,8 +487,13 @@ public class LynxKeyframeAnimator {
     return mInfo;
   }
 
+  private static double getElapsedTime(AnimationInfo info, long localTime) {
+    return Math.min(Math.max(0., localTime - (double) info.getDelay()), getActiveDuration(info));
+  }
+
   private static double getActiveDuration(AnimationInfo info) {
-    if (info.getIterationCount() >= StyleConstants.ANIMATIONITERATIONCOUNT_INFINITE - 1) {
+    if (info.getIterationCount() == ValueAnimator.INFINITE
+        || info.getIterationCount() >= StyleConstants.ANIMATIONITERATIONCOUNT_INFINITE - 1) {
       return Double.POSITIVE_INFINITY;
     }
     return info.getDuration() * (info.getIterationCount() + 1.0);
@@ -348,7 +506,7 @@ public class LynxKeyframeAnimator {
     if (mHeldElapsedTime != sTimeNotInit) {
       return mHeldElapsedTime;
     }
-    ObjectAnimator animator = getLastAnimator();
+    ValueAnimator animator = getLastAnimator();
     double activeTime;
     if (animator != null && animator.isStarted()) {
       // During start delay the animator is started but not running.
@@ -385,6 +543,14 @@ public class LynxKeyframeAnimator {
     return false;
   }
 
+  private void updatePlayState(AnimationInfo info) {
+    if (mState == LynxKFAnimatorState.PAUSED) {
+      resume(info);
+    } else {
+      pause(info);
+    }
+  }
+
   // state can only be changed by these five functions(pause, resume, cancel, run, finish).
   private void pause(AnimationInfo info) {
     LLog.DCHECK(info.getPlayState() == ANIMATIONPLAYSTATE_PAUSED);
@@ -395,12 +561,12 @@ public class LynxKeyframeAnimator {
     if (mInternalAnimators != null) {
       // only work when android version >= 19
       if (Build.VERSION.SDK_INT >= 19) {
-        for (ObjectAnimator animator : mInternalAnimators) {
+        for (ValueAnimator animator : mInternalAnimators) {
           animator.pause();
         }
       }
     }
-    if (!isAnimationExpired(info)) {
+    if (mRouted == null && !isAnimationExpired(info)) {
       mPauseTimeHelper.recordPauseTime();
     }
     mInfo = info;
@@ -414,7 +580,7 @@ public class LynxKeyframeAnimator {
     if (mInternalAnimators != null) {
       // only work when android version >= 19
       if (Build.VERSION.SDK_INT >= 19) {
-        for (ObjectAnimator animator : mInternalAnimators) {
+        for (ValueAnimator animator : mInternalAnimators) {
           animator.resume();
         }
       }
@@ -432,9 +598,8 @@ public class LynxKeyframeAnimator {
     }
     mHeldElapsedTime = getActiveElapsedTime(mInfo);
     if (mInternalAnimators != null && mInternalAnimators.length > 0) {
-      // only work when android version >= 19
-      if (Build.VERSION.SDK_INT >= 19) {
-        for (ObjectAnimator animator : mInternalAnimators) {
+      if (mRouted != null || Build.VERSION.SDK_INT >= 19) {
+        for (ValueAnimator animator : mInternalAnimators) {
           animator.cancel();
         }
       }
@@ -449,8 +614,19 @@ public class LynxKeyframeAnimator {
   }
 
   private void finish() {
-    LLog.DCHECK(mState == LynxKFAnimatorState.RUNNING);
+    LLog.DCHECK(isRunning() || (mRouted != null && mState == LynxKFAnimatorState.PAUSED));
     mState = LynxKFAnimatorState.IDLE;
+    if (mRouted != null) {
+      mInternalAnimators = null;
+      mRouted.release(KeyframeAnimationListener.EVENT_END);
+    }
+  }
+
+  private static void configureIterations(ValueAnimator animator, AnimationInfo info) {
+    animator.setDuration(info.getDuration());
+    animator.setRepeatCount(info.getIterationCount());
+    animator.setRepeatMode(
+        AnimationInfo.isDirectionAlternate(info) ? ValueAnimator.REVERSE : ValueAnimator.RESTART);
   }
 
   private void applyAnimationInfo(AnimationInfo info) {
@@ -459,6 +635,35 @@ public class LynxKeyframeAnimator {
     View view = getView();
     LynxUI ui = getUI();
     if (view == null || ui == null || null == info) {
+      return;
+    }
+
+    if (mRouted != null) {
+      mInfo = info;
+      long elapsed = mRouted.playback.currentTime() - info.getDelay();
+      ValueAnimator current = mRouted.prepareAnimator(info, elapsed);
+      mInternalAnimators = new ValueAnimator[] {current};
+      addListenerToLastAnimator();
+      run();
+      if (elapsed < 0) {
+        mRouted.manager.render();
+      } else {
+        current.setCurrentPlayTime(elapsed);
+      }
+      if (current != getLastAnimator()) {
+        return;
+      }
+      if (elapsed >= getActiveDuration(info)) {
+        finish();
+        return;
+      }
+      boolean paused = info.getPlayState() == ANIMATIONPLAYSTATE_PAUSED;
+      if (!paused || Build.VERSION.SDK_INT >= 19) {
+        current.start();
+      }
+      if (paused && current == getLastAnimator()) {
+        pause(info);
+      }
       return;
     }
 
@@ -504,13 +709,7 @@ public class LynxKeyframeAnimator {
         }
       });
       animatorArray[i] = animator;
-      animator.setDuration(info.getDuration());
-      animator.setRepeatCount(info.getIterationCount());
-      if (AnimationInfo.isDirectionAlternate(info)) {
-        animator.setRepeatMode(ValueAnimator.REVERSE);
-      } else {
-        animator.setRepeatMode(ValueAnimator.RESTART);
-      }
+      configureIterations(animator, info);
       animator.setInterpolator(InterpolatorFactory.getInterpolator(info));
       if (info.getDelay() != 0 && AnimationInfo.isFillModeBackwards(info)) {
         // Use another animation's very first period to do this trick.
@@ -563,10 +762,8 @@ public class LynxKeyframeAnimator {
       // Send animation start event
       // only send start event when state is IDLE.
       if (mState == LynxKFAnimatorState.IDLE) {
-        double elapsedTime =
-            Math.min(Math.max(0, -(double) info.getDelay()), getActiveDuration(info)) / 1000.0;
-        KeyframeAnimationListener.sendAnimationEvent(
-            ui, KeyframeAnimationListener.EVENT_START, info.getName(), elapsedTime);
+        KeyframeAnimationListener.sendAnimationEvent(ui, KeyframeAnimationListener.EVENT_START,
+            info.getName(), getElapsedTime(info, 0) / 1000.);
       }
 
       // Change animator state
@@ -589,7 +786,7 @@ public class LynxKeyframeAnimator {
     return mView.get();
   }
 
-  private PropertyValuesHolder calHolder(ArrayList<Keyframe> list, String string) {
+  private static PropertyValuesHolder calHolder(ArrayList<Keyframe> list, String string) {
     Keyframe[] array = new Keyframe[list.size()];
     array = list.toArray(array);
     return PropertyValuesHolder.ofKeyframe(string, array);
@@ -917,14 +1114,14 @@ public class LynxKeyframeAnimator {
   }
 
   @Nullable
-  private ObjectAnimator getLastAnimator() {
+  private ValueAnimator getLastAnimator() {
     return mInternalAnimators == null || mInternalAnimators.length == 0
         ? null
         : mInternalAnimators[mInternalAnimators.length - 1];
   }
 
   private void addListenerToLastAnimator() {
-    ObjectAnimator animator = getLastAnimator();
+    ValueAnimator animator = getLastAnimator();
     if (animator != null) {
       // as all animator's time info is the same, we need only one end listener
       // We should add listener to last animator to ensure all animators completed when
@@ -948,11 +1145,19 @@ public class LynxKeyframeAnimator {
     private static final String EVENT_CANCEL = "animationcancel";
     private static void sendAnimationEvent(
         @Nullable LynxUI ui, String eventName, String animationName, double elapsedTime) {
+      sendAnimationEvent(ui, eventName, animationName, elapsedTime, false);
+    }
+
+    private static void sendAnimationEvent(@Nullable LynxUI ui, String eventName,
+        String animationName, double elapsedTime, boolean routed) {
       if (ui == null) {
         return;
       }
       if (ui.getEvents() != null && ui.getEvents().containsKey(eventName)) {
         Map<String, Object> eventParams = new HashMap<>();
+        if (routed) {
+          eventParams.put("new_animator", true);
+        }
         eventParams.put("animation_type", "keyframe-animation");
         eventParams.put("animation_name", animationName);
         eventParams.put("elapsedTime", elapsedTime);
@@ -986,7 +1191,7 @@ public class LynxKeyframeAnimator {
     public void onAnimationRepeat(Animator animator) {
       super.onAnimationRepeat(animator);
       LynxKeyframeAnimator lynxAnimator = mLynxAnimatorRef.get();
-      if (lynxAnimator == null) {
+      if (lynxAnimator == null || lynxAnimator.mRouted != null) {
         return;
       }
       AnimationInfo info = lynxAnimator.getAnimationInfo();
@@ -1011,6 +1216,12 @@ public class LynxKeyframeAnimator {
 
       LynxKeyframeAnimator lynxAnimator = mLynxAnimatorRef.get();
       if (lynxAnimator == null) {
+        return;
+      }
+      if (lynxAnimator.mRouted != null) {
+        if (animator == lynxAnimator.getLastAnimator()) {
+          lynxAnimator.finish();
+        }
         return;
       }
       String animationName = "";
