@@ -119,10 +119,11 @@ class LYNX_EXPORT_FOR_DEVTOOL ProcessRuntime final {
   // An optional guard is checked before and during execution; returning false
   // interrupts synchronous execution when supported by the underlying VM.
   void Evaluate(Domain domain, std::string source, std::string url,
-                Completion completion, bool debug = false, Guard guard = {});
+                Completion completion, bool debug = false, Guard guard = {},
+                std::string ns = {});
   // The guard runs on the target runner just before evaluation.
   void RunOnThread(Domain domain, std::string source, std::string url,
-                   Completion completion, Guard guard = {});
+                   Completion cb, Guard guard = {}, std::string ns = {});
 
   // Evaluates an entry in a fresh realm on this domain's VM. On success it
   // replaces the active tool and publishes its registrations. On failure the
@@ -136,7 +137,7 @@ class LYNX_EXPORT_FOR_DEVTOOL ProcessRuntime final {
   enum class LoadStage { kStart, kCommit };
   using LoadGuard = std::function<bool(LoadStage)>;
   void LoadScript(std::string source, std::string url, Completion completion,
-                  Domain domain, LoadGuard guard);
+                  Domain domain, LoadGuard guard, std::string ns = {});
 
   // Closes admission immediately, then frees each VM on its owner. Completes
   // on the UI lifecycle runner after all three owners acknowledge cleanup.

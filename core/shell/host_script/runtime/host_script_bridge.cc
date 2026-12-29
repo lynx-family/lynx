@@ -119,6 +119,7 @@ struct ParsedOutcome {
   InterceptResult result;
   uint64_t async_id = 0;
   uint64_t handler_id = 0;
+  uint64_t tool_id = 0;
   uint64_t token_id = 0;
   std::string error;
 };
@@ -186,6 +187,7 @@ ParsedOutcome ParseOutcome(Napi::Env env, Napi::Value val, bool allow_pending,
     out.error =
         ReadStr(obj, "message", "Invalid synchronous interceptor decision");
   }
+  if (out.async_id != 0) out.tool_id = ReadUInt64(obj.Get("toolId"));
   if (env.IsExceptionPending()) {
     env.GetAndClearPendingException();
     out.result.failed = true;
@@ -386,10 +388,13 @@ void HostScriptBridge::Detach() {
   if (timers_) timers_->StopAllTasks();
   config_.thread_eval = {};
   config_.resource_reader = {};
+  realm_handler_ = {};
 
   auto tools = std::move(tools_);
   tools_.clear();
+  tool_gens_.clear();
   active_tool_id_ = 0;
+  generation_ = 0;
   for (auto& [id, slot] : tools) {
     slot.alive->store(false);
     Napi::ContextScope tool_scope(slot.env);
@@ -423,10 +428,12 @@ void HostScriptBridge::Detach() {
   on_intercept_.Reset();
   on_event_.Reset();
   on_tool_call_.Reset();
+  on_control_.Reset();
   framework_intrinsics_.Reset();
 }
 
-bool HostScriptBridge::AttachTool(uint64_t tool_id, Napi::Env tool_env) {
+bool HostScriptBridge::AttachTool(uint64_t tool_id, Napi::Env tool_env,
+                                  Str ns) {
   if (!IsActive() || !bootstrapped_ || tool_id == 0) return false;
   ToolSlot slot;
   slot.env = tool_env;
@@ -451,24 +458,31 @@ bool HostScriptBridge::AttachTool(uint64_t tool_id, Napi::Env tool_env) {
     }
   }
 
-  EmitEvent("tool.attach", [tool_id](Napi::Env env, Napi::Object& p) {
+  EmitEvent("tool.attach", [tool_id, &ns](Napi::Env env, Napi::Object& p) {
     p.Set("toolId", Napi::Number::New(env, static_cast<double>(tool_id)));
+    if (!ns.empty()) p.Set("namespace", Napi::String::New(env, ns));
   });
   return true;
 }
 
-void HostScriptBridge::CommitTool(uint64_t tool_id) {
+void HostScriptBridge::CommitTool(uint64_t id, std::optional<uint64_t> prev) {
   if (!IsActive()) return;
-  const uint64_t prev_tool_id = active_tool_id_;
-  if (prev_tool_id != 0 && prev_tool_id != tool_id) {
+  const uint64_t prev_tool_id = prev.value_or(active_tool_id_);
+  if (prev_tool_id != 0 && prev_tool_id != id) {
     if (auto it = tools_.find(prev_tool_id); it != tools_.end()) {
       it->second.alive->store(false);
     }
+    tool_gens_.erase(prev_tool_id);
     CancelPending(0, {}, prev_tool_id);
   }
-  active_tool_id_ = tool_id;
-  EmitEvent("tool.commit", [tool_id](Napi::Env env, Napi::Object& p) {
-    p.Set("toolId", Napi::Number::New(env, static_cast<double>(tool_id)));
+  const uint64_t gen = ++generation_;
+  active_tool_id_ = id;
+  tool_gens_[id] = gen;
+  EmitEvent("tool.commit", [=](Napi::Env env, Napi::Object& p) {
+    auto n = [&](double v) { return Napi::Number::New(env, v); };
+    p.Set("toolId", n(id));
+    p.Set("prevToolId", n(prev_tool_id));
+    p.Set("generation", n(gen));
   });
 }
 
@@ -478,7 +492,9 @@ void HostScriptBridge::DetachTool(uint64_t tool_id) {
   auto slot = std::move(it->second);
   tools_.erase(it);
   slot.alive->store(false);
-  if (active_tool_id_ == tool_id) active_tool_id_ = 0;
+  if (tool_gens_.erase(tool_id)) ++generation_;
+  if (active_tool_id_ == tool_id)
+    active_tool_id_ = tool_gens_.empty() ? 0 : tool_gens_.begin()->first;
   CancelPending(0, {}, tool_id);
 
   {
@@ -524,6 +540,34 @@ void HostScriptBridge::NotifyScriptEnd(uint64_t tool_id, bool committed,
     p.Set("status", Napi::String::New(env, success ? "ok" : "failed"));
     if (!error.empty()) p.Set("error", Napi::String::New(env, error));
   });
+}
+
+auto HostScriptBridge::RunControl(Str op, uint64_t id, Str src, Str url,
+                                  Str boot, Str ns) -> RealmResult {
+  if (!IsActive() || on_control_.IsEmpty())
+    return {false, kHostScriptErrFrameworkInitFailed};
+  Napi::ContextScope context_scope(env_);
+  Napi::HandleScope scope(env_);
+  RealmResult cap, *prev = std::exchange(active_control_eval_, &cap);
+  auto req = Napi::Object::New(env_);
+  req.Set("op", Napi::String::New(env_, op));
+  req.Set("id", Napi::Number::New(env_, static_cast<double>(id)));
+  req.Set("source", Napi::String::New(env_, src.data(), src.size()));
+  req.Set("url", Napi::String::New(env_, url));
+  if (!ns.empty()) req.Set("namespace", Napi::String::New(env_, ns));
+  if (!boot.empty()) req.Set("bootstrap", Napi::String::New(env_, boot));
+  auto val = on_control_.Value().Call({req});
+  active_control_eval_ = prev;
+  if (env_.IsExceptionPending())
+    return {false,
+            ReadExceptionMessage(env_, env_.GetAndClearPendingException())};
+  if (!val.IsObject()) return {false, kHostScriptErrJavaScriptCallFailed};
+  auto obj = val.As<Napi::Object>();
+  cap.ok = ReadBool(obj, "ok");
+  cap.error = ReadStr(obj, "error");
+  cap.tool_id = ReadUInt64(obj.Get("toolId"));
+  cap.shutdown = ReadBool(obj, "shutdown");
+  return cap;
 }
 
 void HostScriptBridge::SetKindActive(Kind kind, bool active) {
@@ -725,8 +769,15 @@ void HostScriptBridge::RecordPassiveTrace(Kind kind,
   ClearPending(env_);
 }
 
-InterceptResult HostScriptBridge::Dispatch(Kind kind,
-                                           const lepus::Value& event) {
+bool HostScriptBridge::MatchesGeneration(uint64_t generation) const {
+  for (const auto& [tid, gen] : tool_gens_)
+    if (gen <= generation) return true;
+  return generation == 0 && tool_gens_.empty();
+}
+
+InterceptResult HostScriptBridge::DispatchForGeneration(
+    Kind kind, const lepus::Value& event, uint64_t generation) {
+  if (generation != 0 && !MatchesGeneration(generation)) return {};
   InterceptResult result;
   if (!IsActive() || !IsRuntimeEnabled() || !IsAttached() ||
       kind == Kind::kCreated || (!HasHandlers(kind) && !IsTraceEnabled(kind)) ||
@@ -766,7 +817,8 @@ InterceptResult HostScriptBridge::Dispatch(Kind kind,
   auto outcome = on_intercept_.Value().Call(
       {Napi::Number::New(env_, static_cast<int>(kind)),
        RestoreNapiValue(env_, event), Napi::String::New(env_, view_id),
-       Napi::String::New(env_, view_url)});
+       Napi::String::New(env_, view_url), Napi::Boolean::New(env_, false),
+       Napi::Number::New(env_, static_cast<double>(generation))});
   if (env_.IsExceptionPending()) {
     auto msg = ReadExceptionMessage(env_, env_.GetAndClearPendingException());
     ReportCoverageGap(kind, msg.c_str());
@@ -786,8 +838,9 @@ InterceptResult HostScriptBridge::Dispatch(Kind kind,
     }
   }
   if (parsed.async_id != 0) {
-    parsed.result.pending = MakePendingBinder(
-        kind, parsed.async_id, parsed.handler_id, view_id, active_tool_id_);
+    parsed.result.pending =
+        MakePendingBinder(kind, parsed.async_id, parsed.handler_id, view_id,
+                          parsed.tool_id ? parsed.tool_id : active_tool_id_);
   }
   return std::move(parsed.result);
 }
@@ -1087,6 +1140,21 @@ Napi::Value HostScriptBridge::HandleDispatch(const Napi::CallbackInfo& info) {
   Napi::Value cb_val = info.Length() >= 3 ? info[2] : Napi::Value(env, nullptr);
 
   if (op == "tool.invoke") return InvokeTool(payload);
+  if (op.compare(0, 6, "realm.") == 0 && realm_handler_) {
+    auto r = realm_handler_(op.substr(6), ReadUInt64(payload.Get("toolId")),
+                            ReadUInt64(payload.Get("prevToolId")),
+                            ReadStr(payload, "namespace"),
+                            ReadStr(payload, "source"), ReadStr(payload, "url"),
+                            ReadInt(payload, "mode"));
+    if (r.has_value && active_control_eval_ && op == "realm.eval")
+      *active_control_eval_ = {true, {}, std::move(r.value_json), 0, true};
+    auto out = Napi::Object::New(env);
+    out.Set("ok", Napi::Boolean::New(env, r.ok));
+    if (r.shutdown) out.Set("shutdown", Napi::Boolean::New(env, true));
+    out.Set("toolId", Napi::Number::New(env, static_cast<double>(r.tool_id)));
+    if (!r.error.empty()) out.Set("error", Napi::String::New(env, r.error));
+    return out;
+  }
   if (op.compare(0, 5, "view.") == 0) {
     return DispatchViewCommand(op.substr(5), payload, cb_val);
   }
@@ -1158,6 +1226,7 @@ Napi::Value HostScriptBridge::HandleDispatch(const Napi::CallbackInfo& info) {
     if (auto it = pending_.find(ReadUInt64(payload.Get("pendingId")));
         it != pending_.end()) {
       it->second.handler_id = ReadUInt64(payload.Get("handlerId"));
+      if (auto t = ReadUInt64(payload.Get("toolId"))) it->second.tool_id = t;
     }
     return env.Undefined();
   }
@@ -1198,11 +1267,13 @@ Napi::Value HostScriptBridge::HandleDispatch(const Napi::CallbackInfo& info) {
 Napi::Value HostScriptBridge::HandleSetCallbacks(
     const Napi::CallbackInfo& info) {
   if (!IsActive()) return info.Env().Undefined();
-  if (info.Length() < 2 || info.Length() > 3 ||
+  if (info.Length() < 2 || info.Length() > 4 ||
       !(info[0].IsNull() || info[0].IsFunction()) ||
       !(info[1].IsNull() || info[1].IsFunction()) ||
-      (info.Length() == 3 &&
-       !(info[2].IsNull() || info[2].IsUndefined() || info[2].IsFunction()))) {
+      (info.Length() >= 3 &&
+       !(info[2].IsNull() || info[2].IsUndefined() || info[2].IsFunction())) ||
+      (info.Length() == 4 &&
+       !(info[3].IsNull() || info[3].IsUndefined() || info[3].IsFunction()))) {
     Napi::TypeError::New(info.Env(), "Expected callback functions or null")
         .ThrowAsJavaScriptException();
     return info.Env().Undefined();
@@ -1216,7 +1287,8 @@ Napi::Value HostScriptBridge::HandleSetCallbacks(
   assign(on_intercept_, info[0]);
   trace_enabled_.store(!on_intercept_.IsEmpty(), std::memory_order_release);
   assign(on_event_, info[1]);
-  if (info.Length() == 3) assign(on_tool_call_, info[2]);
+  if (info.Length() >= 3) assign(on_tool_call_, info[2]);
+  if (info.Length() == 4) assign(on_control_, info[3]);
   return info.Env().Undefined();
 }
 
@@ -1394,7 +1466,8 @@ Napi::Value HostScriptBridge::DispatchThreadEval(Napi::Object payload,
               });
         }
       },
-      MakeToolGuard(ReadUInt64(payload.Get("toolId"))));
+      MakeToolGuard(ReadUInt64(payload.Get("toolId"))),
+      ReadStr(payload, "namespace"));
   return env_.Undefined();
 }
 

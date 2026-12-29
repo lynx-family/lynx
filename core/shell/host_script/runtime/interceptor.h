@@ -65,6 +65,12 @@ class LYNX_EXPORT Interceptor {
   // Monotonic script-generation identifier for providers that hot-replace
   // tools.
   virtual uint64_t Generation() const { return 0; }
+  virtual bool MatchesGeneration(uint64_t g) const { return Generation() == g; }
+  virtual InterceptResult DispatchForGeneration(InterceptKind k,
+                                                const lepus::Value& e,
+                                                uint64_t g) {
+    return MatchesGeneration(g) ? Dispatch(k, e) : InterceptResult{};
+  }
   // Invoked when the last native render registration for `view` disappears.
   virtual void OnViewDestroyed(base::LynxEntityId view) {}
 

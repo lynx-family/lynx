@@ -3397,6 +3397,218 @@ TEST_F(HostScriptInterceptorTest,
             R"(["middle","shared","new"])");
 }
 
+TEST_F(HostScriptInterceptorTest,
+       ControlCallbackRealmOpsAndMultiToolGenerations) {
+  Install(Interceptor::Domain::kBTS, {}, task_runner_);
+  EXPECT_FALSE(provider_->HasControl());
+  EXPECT_FALSE(provider_->RunControl("replace", 1, "", "").ok);
+  EXPECT_EQ(provider_->Generation(), 1u);
+  EXPECT_TRUE(provider_->MatchesGeneration(1));
+  EXPECT_FALSE(provider_->MatchesGeneration(0));
+
+  struct ExtraTool {
+    LEPUSContext* ctx = nullptr;
+    runtime::js::NapiEnvironment owner{
+        std::make_unique<runtime::js::NapiEnvironment::Delegate>()};
+    Napi::Env env{nullptr};
+    ExtraTool(LEPUSRuntime* rt, const fml::RefPtr<fml::TaskRunner>& runner)
+        : ctx(LEPUS_NewContext(rt)) {
+      auto proxy = runtime::js::NapiRuntimeProxyQuickjs::Create(
+          ctx, std::make_shared<runtime::js::DelegateObserver>(runner));
+      env = proxy->Env();
+      owner.SetRuntimeProxy(std::move(proxy));
+      owner.Attach();
+    }
+    ~ExtraTool() {
+      owner.Detach();
+      LEPUS_FreeContext(ctx);
+    }
+  };
+
+  ExtraTool tool2(runtime_, task_runner_);
+  ExtraTool tool3(runtime_, task_runner_);
+  struct UninstallBeforeFreeingExtraTools {
+    std::shared_ptr<HostScriptBridge>& provider;
+    ~UninstallBeforeFreeingExtraTools() {
+      if (provider) {
+        provider->Uninstall();
+        provider.reset();
+      }
+    }
+  } uninstall_guard{provider_};
+
+  std::vector<std::string> realm_ops;
+  provider_->SetRealmHandler([&](const std::string& op, uint64_t id,
+                                 uint64_t prev_id, const std::string& ns,
+                                 const std::string& src, const std::string&,
+                                 int mode) -> HostScriptBridge::RealmResult {
+    realm_ops.push_back(op + ":" + std::to_string(id) + ":" +
+                        std::to_string(prev_id) + ":" + ns + ":" +
+                        std::to_string(mode));
+    if (op == "eval" && src == "shut") {
+      return {false, "RUNTIME_SHUTDOWN", {}, id, false, true};
+    }
+    if (op == "eval") {
+      return {true, {}, "{\"captured\":42}", id, true, false};
+    }
+    return {true, {}, {}, id ? id : 99, false, false};
+  });
+
+  {
+    Napi::ContextScope ctx(fw_env_);
+    Napi::HandleScope scope(fw_env_);
+    fw_env_.Global().Set("__port", provider_->CreateObject());
+    auto res = fw_env_.RunScript(R"((() => {
+      globalThis.__events = [];
+      globalThis.__interceptGens = [];
+      globalThis.__nextPending = null;
+      let badFourth = '';
+      try {
+        __port.setCallbacks(null, null, null, 123);
+      } catch (e) {
+        badFourth = e.name;
+      }
+      __port.setCallbacks(
+        (kind, event, viewId, viewUrl, passive, gen) => {
+          __interceptGens.push([kind, passive, gen]);
+          if (__nextPending) {
+            const out = __nextPending;
+            __nextPending = null;
+            return out;
+          }
+          return { status: 0 };
+        },
+        (name, payload) => {
+          __events.push({ name, payload });
+        },
+        null,
+        (req) => {
+          if (req.op === 'throw') throw new Error('ctrl-boom');
+          if (req.op === 'nonObj') return 7;
+          if (req.op === 'shut') {
+            return __port.dispatch('realm.eval', {
+              toolId: req.id, source: 'shut', url: req.url, mode: 2
+            });
+          }
+          const c = __port.dispatch('realm.create', {
+            toolId: req.id, namespace: req.namespace
+          });
+          const e = __port.dispatch('realm.eval', {
+            toolId: c.toolId, source: req.source, url: req.url, mode: 0
+          });
+          if (!e.ok) return e;
+          return __port.dispatch('realm.commit', {
+            toolId: c.toolId, prevToolId: 1, namespace: req.namespace
+          });
+        }
+      );
+      __port.dispatch('interceptor.setActive', { kind: 5, active: true });
+      return badFourth;
+    })())");
+    ASSERT_FALSE(fw_env_.IsExceptionPending());
+    EXPECT_EQ(res.ToString().Utf8Value(), "TypeError");
+  }
+
+  EXPECT_TRUE(provider_->HasControl());
+  auto ok =
+      provider_->RunControl("replace", 7, "1+1", "u.js", "b()", "agent-lynx");
+  EXPECT_TRUE(ok.ok);
+  EXPECT_TRUE(ok.has_value);
+  EXPECT_EQ(ok.value_json, "{\"captured\":42}");
+  EXPECT_EQ(ok.tool_id, 7u);
+  EXPECT_FALSE(ok.shutdown);
+
+  auto shut = provider_->RunControl("shut", 7, "", "u.js");
+  EXPECT_FALSE(shut.ok);
+  EXPECT_TRUE(shut.shutdown);
+  EXPECT_EQ(shut.error, "RUNTIME_SHUTDOWN");
+
+  auto thrown = provider_->RunControl("throw", 1, "", "");
+  EXPECT_FALSE(thrown.ok);
+  EXPECT_NE(thrown.error.find("ctrl-boom"), std::string::npos);
+
+  auto non_obj = provider_->RunControl("nonObj", 1, "", "");
+  EXPECT_FALSE(non_obj.ok);
+  EXPECT_EQ(non_obj.error, "JAVASCRIPT_CALL_FAILED");
+
+  ASSERT_EQ(realm_ops.size(), 4u);
+  EXPECT_EQ(realm_ops[0], "create:7:0:agent-lynx:0");
+  EXPECT_EQ(realm_ops[1], "eval:7:0::0");
+  EXPECT_EQ(realm_ops[2], "commit:7:1:agent-lynx:0");
+  EXPECT_EQ(realm_ops[3], "eval:7:0::2");
+
+  // Attach and commit tool 2 alongside tool 1 (prev_id = 0 keeps tool 1 alive).
+  ASSERT_TRUE(provider_->AttachTool(2, tool2.env, "agent-lynx"));
+  provider_->CommitTool(2, 0);
+  EXPECT_EQ(provider_->Generation(), 2u);
+  EXPECT_TRUE(provider_->MatchesGeneration(1));
+  EXPECT_TRUE(provider_->MatchesGeneration(2));
+
+  lepus::Value cb_ev(lepus::Dictionary::Create());
+  cb_ev.SetProperty("viewId", lepus::Value("1"));
+  auto set_next_pending = [&](const char* expr) {
+    Napi::ContextScope ctx(fw_env_);
+    Napi::HandleScope scope(fw_env_);
+    fw_env_.RunScript(expr);
+    ASSERT_FALSE(fw_env_.IsExceptionPending());
+  };
+
+  set_next_pending(
+      "__nextPending = { status: 2, asyncId: 101, handlerId: 11, toolId: 1 };");
+  auto p1 =
+      provider_->DispatchForGeneration(InterceptKind::kCallback, cb_ev, 1);
+  ASSERT_TRUE(p1.pending);
+  bool p1_cancelled = false;
+  p1.pending([&](InterceptResult r) { p1_cancelled = r.cancelled; });
+
+  set_next_pending(
+      "__nextPending = { status: 2, asyncId: 102, handlerId: 12, toolId: 1 };");
+  auto p2 =
+      provider_->DispatchForGeneration(InterceptKind::kCallback, cb_ev, 2);
+  ASSERT_TRUE(p2.pending);
+  bool p2_cancelled = false;
+  p2.pending([&](InterceptResult r) { p2_cancelled = r.cancelled; });
+
+  // Rebind pending #2 from tool 1 to tool 2, then replace ONLY tool 1 with
+  // tool 3: pending #1 cancels while pending #2 survives.
+  set_next_pending(
+      "__port.dispatch('interceptor.rebindPending', "
+      "{ pendingId: 2, handlerId: 22, toolId: 2 });");
+  ASSERT_TRUE(provider_->AttachTool(3, tool3.env, "default"));
+  provider_->CommitTool(3, 1);
+  EXPECT_TRUE(p1_cancelled);
+  EXPECT_FALSE(p2_cancelled);
+  EXPECT_FALSE(provider_->MatchesGeneration(1));
+  EXPECT_TRUE(provider_->MatchesGeneration(2));
+  EXPECT_TRUE(provider_->MatchesGeneration(3));
+
+  // Detaching tool 2 cancels pending #2 and retires generation 2 while keeping
+  // tool 3 active.
+  provider_->DetachTool(2);
+  EXPECT_TRUE(p2_cancelled);
+  EXPECT_FALSE(provider_->MatchesGeneration(2));
+  EXPECT_TRUE(provider_->MatchesGeneration(3));
+
+  {
+    Napi::ContextScope ctx(fw_env_);
+    Napi::HandleScope scope(fw_env_);
+    auto summary = fw_env_
+                       .RunScript(R"(JSON.stringify({
+      gens: __interceptGens,
+      attachNs: __events.filter(e => e.name === 'tool.attach')
+                        .map(e => [e.payload.toolId, e.payload.namespace || '']),
+      commits: __events.filter(e => e.name === 'tool.commit')
+                       .map(e => [e.payload.toolId, e.payload.prevToolId, e.payload.generation]),
+    }))")
+                       .ToString()
+                       .Utf8Value();
+    EXPECT_EQ(summary,
+              "{\"gens\":[[5,false,1],[5,false,2]],"
+              "\"attachNs\":[[2,\"agent-lynx\"],[3,\"default\"]],"
+              "\"commits\":[[2,0,2],[3,1,3]]}");
+  }
+}
+
 }  // namespace
 }  // namespace shell
 }  // namespace lynx
