@@ -113,6 +113,10 @@ uint32_t PlatformEventHandler::ResolveEventBehavior(
     const fml::RefPtr<PlatformEventTarget>& hit_target, float root_point[2],
     const PlatformEventThroughConfig& config) {
   consume_slide_event_angles_.clear();
+  if (target_tree && target_tree->IsTransferRoot() &&
+      !target_tree->IsVisible()) {
+    return kEventBehaviorEventThrough;
+  }
   if (!target_tree || !hit_target ||
       hit_target->RootId() != target_tree->Sign()) {
     return kEventBehaviorNone;
