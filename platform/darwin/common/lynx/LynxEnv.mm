@@ -57,8 +57,10 @@
 #include <atomic>
 
 #if OS_IOS
+#import <Lynx/LynxDisplayListApplier+Internal.h>
 #import <Lynx/LynxFontFaceManager.h>
 #import <Lynx/LynxServiceTextProtocol.h>
+#import <Lynx/LynxTextLayer.h>
 #import <Lynx/LynxTextRendererCache.h>
 #import <Lynx/LynxUICollection.h>
 #import <Lynx/LynxUIKitAPIAdapter.h>
@@ -183,6 +185,19 @@ static bool IsThreadSchedulingPolicyEnabledFromEnv() {
       // Delay text prewarm until LynxEnv setup is fully finished to avoid pulling
       // trail/settings initialization into LynxEnv init.
       [self prewarmTextIfNeeded];
+
+      static dispatch_once_t rendererWarmupToken;
+      dispatch_once(&rendererWarmupToken, ^{
+        @autoreleasepool {
+          // Initialize the Core Animation class used for fragment text drawing.
+          (void)[[LynxTextLayer alloc] init];
+          // Warm the display-list cleanup on an empty applier.
+          LynxDisplayListApplier *applier = [[LynxDisplayListApplier alloc] initWithView:nil
+                                                                              andContext:nil];
+          [applier reset];
+        }
+      });
+
       id<LynxServiceTextProtocol> textService = LynxService(LynxServiceTextProtocol);
       if ([textService respondsToSelector:@selector(warm)]) {
         [textService warm];
