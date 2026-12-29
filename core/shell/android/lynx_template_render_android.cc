@@ -438,10 +438,21 @@ void RebuildLynxEngine(JNIEnv* env, jclass jcaller, jlong ptr, jlong lifecycle,
   TryFreeLifecycle(lifecycle_ptr);
 }
 
-void Destroy(JNIEnv* env, jclass jcaller, jlong ptr) {
+void Destroy(JNIEnv* env, jclass jcaller, jlong ptr,
+             jobject main_thread_module_factory) {
   auto* shell = reinterpret_cast<LynxShell*>(ptr);
+  auto task_runner = main_thread_module_factory
+                         ? shell->GetEngineActor()->GetRunner()
+                         : nullptr;
+  ScopedGlobalJavaRef<jobject> factory(env, main_thread_module_factory);
   lynx::shell::UnregisterHostScriptView(shell->GetLogContextSnapshot().view_id);
   delete shell;
+  if (task_runner) {
+    // Keep the runner alive until teardown and any in-flight MTS call finish.
+    task_runner->PostTask([task_runner, factory = std::move(factory)] {
+      Java_LynxJNI_destroyMTSModules(AttachCurrentThread(), factory.Get());
+    });
+  }
 }
 
 jlong LifecycleCreate(JNIEnv* env, jclass jclass) {

@@ -4505,6 +4505,7 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
     private long mNativeLifecycle;
     private volatile NativeFacade mNativeFacade;
     private LynxTemplateRender mRenderer;
+    private final LynxModuleFactory mMainThreadModuleFactory;
 
     public DestroyTask(long nativePtr, long nativeLifecycle, LynxTemplateRender renderer,
         NativeFacade nativeFacade) {
@@ -4512,6 +4513,8 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
       mNativeLifecycle = nativeLifecycle;
       mRenderer = nativePtr != 0 ? renderer : null;
       mNativeFacade = nativeFacade;
+      mMainThreadModuleFactory = renderer.mMainThreadModuleFactory;
+      renderer.mMainThreadModuleFactory = null;
     }
 
     @Override
@@ -4521,7 +4524,7 @@ public class LynxTemplateRender implements ILynxEngine, EventEmitter.LynxEventFa
         synchronized (renderer.mNativeShellLifecycleLock) {
           if (mNativeLifecycle == NATIVE_LIFECYCLE_LOCK_FREE
               || nativeLifecycleTryTerminate(mNativeLifecycle)) {
-            nativeDestroy(mNativePtr);
+            nativeDestroy(mNativePtr, mMainThreadModuleFactory);
             mNativePtr = 0;
             mNativeLifecycle = 0;
             mRenderer = null;
