@@ -42,6 +42,7 @@ from load_cdp_contract import (
     Manifest,
     Paths,
     Upstream,
+    build_contract,
     load_manifest,
     load_yaml_module,
 )
@@ -453,9 +454,21 @@ def collect_findings(paths: Paths) -> Tuple[List[checks.Finding], bool]:
     # manifest is reported once instead of again as missing docs.
     manifest = _manifest_from_text(expected)
 
+    # Report the manifest, the doc coverage, and the raw YAML first, so that a
+    # malformed document cannot hide them.
     stale = checks.check_manifest(paths, expected)
     findings: List[checks.Finding] = list(stale)
     findings += checks.check_docs(paths, manifest)
+    findings += checks.check_yaml_format(paths)
+    try:
+        contract = build_contract(paths, manifest)
+    except ContractError as exc:
+        findings.append(
+            checks.Finding("error", f"cannot build the CDP contract: {exc}"))
+        return findings, bool(stale)
+    findings += checks.check_contract(contract)
+    findings += checks.check_examples(contract, paths)
+    findings += checks.check_non_object_results(contract)
     return findings, bool(stale)
 
 
