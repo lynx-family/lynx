@@ -128,8 +128,16 @@ bool HarmonyInputEventTarget::InjectPointerEvent(
   }
 
   if (action == HarmonyTouchEventAction::kMove) {
-    for (const auto& pointer : pointers) {
-      if (pointer.active && !inject_pointer(pointer)) {
+    for (std::size_t index = 0; index < pointers.size(); ++index) {
+      const auto& pointer = pointers[index];
+      const auto& previous = active_pointers_[index];
+      // Keep stationary moves for the action pointer (e.g. to suppress fling).
+      if (!pointer.active || (pointer.pointer_id != event.action_pointer_id &&
+                              pointer.window_x == previous.window_x &&
+                              pointer.window_y == previous.window_y)) {
+        continue;
+      }
+      if (!inject_pointer(pointer)) {
         CancelActivePointersLocked(event.timestamp_us);
         return false;
       }
