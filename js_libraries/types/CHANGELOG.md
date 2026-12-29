@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## 4.5.1
+
+- Document that `lynx.fetchBundle(url).then(callback)` can invoke the callback synchronously when the result is already available.
+
 ## 4.5.0
 
 - Add the `harmony-use-foreground-filter` boolean attribute for isolating CSS filters from the backdrop on HarmonyOS API 21 and later.

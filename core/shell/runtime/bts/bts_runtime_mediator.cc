@@ -5,9 +5,11 @@
 #include "core/shell/runtime/bts/bts_runtime_mediator.h"
 
 #include "base/include/debug/lynx_assert.h"
+#include "base/include/fml/task_runner.h"
 #include "core/base/threading/vsync_monitor.h"
 #include "core/renderer/dom/vdom/radon/node_select_options.h"
 #include "core/renderer/template_assembler.h"
+#include "core/renderer/utils/lynx_env.h"
 #include "core/resource/lazy_bundle/lazy_bundle_loader.h"
 #include "core/resource/lazy_bundle/lazy_bundle_request.h"
 #include "core/runtime/js/js_bundle_holder.h"
@@ -464,7 +466,13 @@ void BTSRuntimeMediator::RunOnJSThread(base::closure closure) {
 }
 
 void BTSRuntimeMediator::InvokeResponsePromiseCallback(base::closure closure) {
-  RunOnJSThread(std::move(closure));
+  // A cached bundle can resolve before JS registers its listener.
+  if (tasm::LynxEnv::GetInstance().GetBoolEnv(
+          tasm::LynxEnv::Key::ENABLE_SYNC_FETCH_BUNDLE_CALLBACK, true)) {
+    fml::TaskRunner::RunNowOrPostTask(js_runner_, std::move(closure));
+  } else {
+    RunOnJSThread(std::move(closure));
+  }
 }
 
 void BTSRuntimeMediator::RunOnJSThreadWhenIdle(base::closure closure) {

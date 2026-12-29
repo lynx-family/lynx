@@ -68,12 +68,12 @@ export interface ResponseHandler {
    */
   wait: (timeout: number) => BundleInfo;
   /**
-   * Register a callback to receive the resolved {@link BundleInfo} when
-   * the fetch completes (asynchronously).
-   *
-   * Note: this is NOT a standard Promise `then` — it accepts a single
-   * callback and does not return a chainable thenable. Use the platform
-   * adapter to wrap it in a real Promise if needed.
+   * @description Register a callback for the bundle fetch result. If the
+   * result is already available, the callback can run synchronously before
+   * `then` returns. Otherwise it runs on the script thread when ready.
+   * @since 3.4
+   * @param callback Receives the {@link BundleInfo} on success or failure.
+   * @returns `void`. Use the platform adapter for Promise chaining.
    */
   then: (callback: (info: BundleInfo) => void) => void;
 }
