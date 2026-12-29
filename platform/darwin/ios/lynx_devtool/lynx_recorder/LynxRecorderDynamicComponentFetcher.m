@@ -2,6 +2,7 @@
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
+#import <BaseDevtool/DevToolFileLoadUtils.h>
 #import <Foundation/Foundation.h>
 #import <LynxDevtool/LynxRecorderDynamicComponentFetcher.h>
 #import <third_party/zlib/zlib.h>
@@ -246,9 +247,9 @@ static NSData* inflateData(NSData* compressedData) {
 
 - (nullable NSString*)bootstrapTemplateNamed:(NSString*)name {
   NSBundle* containerBundle = [NSBundle bundleForClass:[LynxRecorderDynamicComponentFetcher class]];
-  NSString* resourceBundlePath = [containerBundle pathForResource:@"LynxDebugResources"
-                                                           ofType:@"bundle"];
-  NSBundle* resourceBundle = [NSBundle bundleWithPath:resourceBundlePath];
+  NSURL* resourceBundleURL = [DevToolFileLoadUtils URLForResourceBundle:@"LynxDebugResources"
+                                                        containerBundle:containerBundle];
+  NSBundle* resourceBundle = resourceBundleURL ? [NSBundle bundleWithURL:resourceBundleURL] : nil;
   NSString* path = [resourceBundle pathForResource:name ofType:@"js"];
   if (path.length == 0) {
     NSLog(@"[TestBench] Missing replay bootstrap resource: %@.js", name);
