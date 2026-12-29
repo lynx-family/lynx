@@ -10,6 +10,7 @@ import com.lynx.tasm.base.CalledByNative;
 import com.lynx.tasm.base.LynxConsumer;
 import com.lynx.tasm.common.LepusBuffer;
 import com.lynx.tasm.core.resource.LynxResourceLoader;
+import com.lynx.tasm.utils.UIThreadUtils;
 import java.nio.ByteBuffer;
 import java.util.Map;
 
@@ -33,7 +34,16 @@ final class LynxJNI {
   static native void nativeRebuildLynxEngine(
       long ptr, long lifecycle, long uiDelegate, Object tasmPlatformInvoker, Object moduleFactory);
 
-  static native void nativeDestroy(long ptr);
+  static native void nativeDestroy(long ptr, LynxModuleFactory mainThreadModuleFactory);
+
+  @CalledByNative
+  private static void destroyMTSModules(LynxModuleFactory factory) {
+    // An attaching view can synchronously wait for the engine runner.
+    UIThreadUtils.runOnUiThreadImmediately(() -> {
+      factory.destroy();
+      factory.bind(null);
+    });
+  }
 
   static native long nativeLifecycleCreate();
 
