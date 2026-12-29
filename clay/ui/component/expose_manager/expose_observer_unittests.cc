@@ -126,7 +126,6 @@ class RecordingEventDelegate final : public EventDelegate {
   void OnViewportMetricsChanged(double, double, double, double, double, double,
                                 double, bool) override {}
   void OnDrawEndEvent() override {}
-  void OnFirstMeaningfulPaint() override {}
   void OnOverlayEvent(int, const char*, int, const char**,
                       const char*) override {}
   void OnLayoutChanged(int, Value::Map) override {}

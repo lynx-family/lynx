@@ -125,7 +125,6 @@ class MockEventDelegate : public EventDelegate {
   void OnDrawEndEvent() override {}
   void OnSendCustomEvent(int, const std::string&, clay::Value::Map) override {}
   void OnSendGlobalEvent(const std::string&, clay::Value) override {}
-  void OnFirstMeaningfulPaint() override {}
   void OnOverlayEvent(int, const char*, int, const char**,
                       const char*) override {}
   void OnLayoutChanged(int, clay::Value::Map) override {}
