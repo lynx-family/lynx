@@ -122,6 +122,23 @@ TEST(HarmonyInputEventTargetTest, InjectsMultiPointerSequence) {
   EXPECT_EQ(injector->events[5].pointer_id, 0);
 }
 
+TEST(HarmonyInputEventTargetTest, MovesOnlyTheChangedPointer) {
+  auto injector = std::make_shared<RecordingHarmonyTouchEventInjector>();
+  HarmonyInputEventTarget target(injector);
+  target.UpdateWindowInfo(MakeWindowInfo());
+
+  ASSERT_TRUE(target.InjectPointerEvent(
+      MakePointerEvent(input::PointerEventType::kDown)));
+  ASSERT_TRUE(target.InjectPointerEvent(
+      MakeTwoPointerEvent(input::PointerEventType::kDown, 6, 10.f, 30.f)));
+  ASSERT_TRUE(target.InjectPointerEvent(
+      MakeTwoPointerEvent(input::PointerEventType::kMove, 6, 10.f, 31.f)));
+
+  ASSERT_EQ(injector->events.size(), 3u);
+  EXPECT_EQ(injector->events.back().action, HarmonyTouchEventAction::kMove);
+  EXPECT_EQ(injector->events.back().pointer_id, 1);
+}
+
 TEST(HarmonyInputEventTargetTest, CancelsAllActivePointers) {
   auto injector = std::make_shared<RecordingHarmonyTouchEventInjector>();
   HarmonyInputEventTarget target(injector);
