@@ -237,8 +237,6 @@ class PageView : public BaseView,
                     KeyboardAction action);
   void StopInput(IMEListener* ime_listener);
 
-  void TriggerFirstPaintCallback();
-
   BaseView* GetTouchableViewOnTop(const FloatPoint& point);
   void SetDefaultFocusRingEnabled(bool enable) {
     default_focus_ring_enable_ = enable;
@@ -627,7 +625,6 @@ class PageView : public BaseView,
   Size physical_size_;
   Size size_;
   clay::ViewportMetrics metrics_;
-  bool first_paint_ = false;
   bool first_meaningful_layout_ = false;
   bool default_focus_ring_enable_ = false;
   bool performance_overlay_enabled_ = false;

@@ -97,7 +97,6 @@ class LynxEventDispatcher : public EventDelegate {
                          clay::Value args) override;
 
   void OnDrawEndEvent() override;
-  void OnFirstMeaningfulPaint() override;
   void OnOverlayEvent(int view_id, const char* overlay_id, int overlay_count,
                       const char** overlay_ids,
                       const char* event_name) override;

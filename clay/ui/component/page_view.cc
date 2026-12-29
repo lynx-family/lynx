@@ -532,13 +532,6 @@ void PageView::InitManagers() {
 #endif
 }
 
-void PageView::TriggerFirstPaintCallback() {
-  if (!first_paint_ && event_delegate_) {
-    first_paint_ = true;
-    event_delegate_->OnFirstMeaningfulPaint();
-  }
-}
-
 void PageView::OnPlatformViewCreated() {}
 
 void PageView::OnOutputSurfaceCreated() {
@@ -639,7 +632,6 @@ bool PageView::BeginFrame(
   }
 #endif
 
-  TriggerFirstPaintCallback();
   render_phase_ = RenderPhase::kLayout;
   if (frame_timing_collector_ &&
       !frame_timing_collector_->IsRecordingFirstFramePerf()) {
@@ -2561,7 +2553,6 @@ void PageView::ResetPageView(bool recycle) {
   UnRegisterUploadTask();
 
   if (recycle) {
-    first_paint_ = false;
     first_meaningful_layout_ = false;
     frame_timing_collector_.reset();
     image_resource_fetcher_ = nullptr;

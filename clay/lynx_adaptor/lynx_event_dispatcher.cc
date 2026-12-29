@@ -560,13 +560,6 @@ void LynxEventDispatcher::OnDrawEndEvent() {
   perf_controller_->OnPaintEnd();
 }
 
-void LynxEventDispatcher::OnFirstMeaningfulPaint() {
-  if (!engine_proxy_) {
-    return;
-  }
-  engine_proxy_->OnFirstMeaningfulPaint();
-}
-
 void LynxEventDispatcher::OnExternalMemoryReport(int64_t total_size,
                                                  int64_t garbage_size) {
   if (engine_proxy_) {

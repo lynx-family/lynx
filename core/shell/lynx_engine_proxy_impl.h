@@ -93,8 +93,6 @@ class LynxEngineProxyImpl : public LynxEngineProxy {
 
   float GetDensity() const override;
 
-  void OnFirstMeaningfulPaint() override;
-
   void TriggerLayout() override;
 
   void QueryLynxElement(int32_t sign, int32_t query_type, std::string argument,

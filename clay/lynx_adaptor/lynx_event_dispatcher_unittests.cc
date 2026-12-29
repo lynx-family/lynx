@@ -79,7 +79,6 @@ class RecordingEngineProxy : public lynx::shell::LynxEngineProxy {
   void MarkLayoutDirty(int) override {}
   bool EnableRasterAnimation() override { return false; }
   float GetDensity() const override { return density; }
-  void OnFirstMeaningfulPaint() override {}
   void TriggerLayout() override {}
 
   std::vector<TouchRecord> touches;
