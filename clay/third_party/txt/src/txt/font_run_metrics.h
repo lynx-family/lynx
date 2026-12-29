@@ -35,8 +35,9 @@ struct FontRunMetrics {
   // bit below is false; the 0 must not be read as a real x-height.
   float x_height = 0.f;
   // True when `x_height` was reported by the backend. False means the backend
-  // does not expose this metric; callers must fall back to their own heuristic
-  // instead of treating the 0 default as a resolved value.
+  // does not expose this metric; the 0 default is unresolved and must not be
+  // treated as a resolved value. No line-box or half-font-size heuristic may
+  // substitute for it; the alignment keeps its native handling.
   bool x_height_available = false;
   // Greatest extent above the baseline, from font metrics.
   float top = 0.f;

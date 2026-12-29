@@ -637,7 +637,20 @@ void BaseTextShadowNode::TextLayout(LayoutContext* context) {
       static_cast<LayoutContextText*>(context)->builder();
 
   EnsureDefaultStyle();
-  builder->PushStyle(text_style_.value());
+  // The TTText seam may supply a render-only resolved shift. Only then is the
+  // style copied into a baseline-only effective style: align to the baseline
+  // and hand the resolved shift to the backend exactly once. Otherwise the
+  // source style is pushed directly. The source align_type / baseline_shift are
+  // not rewritten, and the seam clears this override on an unresolved pass so
+  // no stale shift leaks into native handling.
+  if (resolved_baseline_shift_) {
+    TextStyle paint_style = text_style_.value();
+    paint_style.align_type = VerticalAlignType::kVerticalAlignBaseline;
+    paint_style.baseline_shift = resolved_baseline_shift_;
+    builder->PushStyle(paint_style);
+  } else {
+    builder->PushStyle(text_style_.value());
+  }
   ProcessChildLayout(context);
   if (text_style_) {
     builder->Pop();

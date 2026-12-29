@@ -60,6 +60,11 @@ class TextRender {
 #ifndef CLAY_ENABLE_TTTEXT
   // support vertical-align attribute (only in skia)
   void ReprocessAttributeIfNeeded(double layout_width);
+#else
+  // TTText vertical-align consumer seam. The parent reference is the laid-out
+  // paragraph line box; run metrics come from the neutral bridge. Native
+  // handling is kept when tight ink bounds or x-height are unavailable.
+  void ReprocessAttributeIfNeededTTText(double layout_width);
 #endif
   std::shared_ptr<txt::Paragraph> LayoutXCharacter(double layout_width,
                                                    const TextStyle& style);

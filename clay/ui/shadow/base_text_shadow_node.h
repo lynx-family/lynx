@@ -97,6 +97,21 @@ class BaseTextShadowNode : public ShadowNode {
     text_style_->baseline_shift = -baseline_offset;
   }
 
+  // Render-only resolved baseline shift written by the TTText vertical-align
+  // seam. It is kept separate from the source `baseline_shift` attribute: at
+  // PushStyle it is consumed once as a baseline-only effective style, and it
+  // is cleared on an unresolved pass so a previous shift can never leak into a
+  // native fallback. Source `align_type` / `line_height` / `baseline_shift` are
+  // never rewritten by this path.
+  void SetResolvedBaselineShift(double baseline_offset) {
+    EnsureDefaultStyle();
+    resolved_baseline_shift_ = static_cast<float>(-baseline_offset);
+  }
+  void ClearResolvedBaselineShift() { resolved_baseline_shift_.reset(); }
+  const std::optional<float>& resolved_baseline_shift() const {
+    return resolved_baseline_shift_;
+  }
+
   void SetWhiteSpaceType(WhiteSpace white_space);
   void SetTextIndent(double indent);
 
@@ -127,6 +142,8 @@ class BaseTextShadowNode : public ShadowNode {
 #if defined(OS_WIN) && defined(ENABLE_SKITY)
   std::optional<std::string> pending_font_family_;
 #endif
+
+  std::optional<float> resolved_baseline_shift_;
 
   fml::WeakPtrFactory<BaseTextShadowNode> weak_factory_;
   std::string requested_font_family_;

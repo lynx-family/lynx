@@ -31,6 +31,16 @@ struct FontMetrics {
   float bottom = 0.f;
   float glyph_top = 0.f;
   float glyph_bottom = 0.f;
+  // True when `x_height` was reported by the backend. When false the stored 0
+  // is an unset default and must not be read as a real x-height. The value is
+  // unresolved: no line-box heuristic, no 0, and no half-font-size substitute
+  // may be used; an alignment that needs it keeps its native handling.
+  bool x_height_available = false;
+  // True when `glyph_top`/`glyph_bottom` describe real tight ink bounds. When
+  // false the glyph slot is unresolved: neither the line-box extents nor a
+  // default half-height box may be treated as ink, and a glyph-dependent
+  // alignment keeps its native handling.
+  bool glyph_bounds_available = false;
 };
 
 struct VerticalAlign {

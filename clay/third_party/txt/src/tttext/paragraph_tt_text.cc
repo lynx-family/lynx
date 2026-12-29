@@ -14,6 +14,7 @@
 #include <utility>
 
 #include "base/include/string/string_utils.h"
+#include "build/build_config.h"
 #include "clay/third_party/txt/src/txt/placeholder_run.h"
 #ifdef ENABLE_SKITY
 #include "clay/third_party/txt/src/txt/font_collection_skity.h"
@@ -25,6 +26,16 @@
 #endif
 
 namespace txt {
+
+// The public CLAY_TTTEXT_HAS_TIGHT_RANGE_BOUNDS opt-in keeps its original
+// capable-platform path unchanged. In addition, the confirmed Mac+Skity
+// backend resolves real glyph ink through the tight bounds callback. Other
+// Apple/Android/Harmony configurations keep the logical fallback and return
+// nullopt.
+#if defined(CLAY_TTTEXT_HAS_TIGHT_RANGE_BOUNDS) || \
+    ((defined(OS_MAC) || defined(OS_OSX)) && defined(ENABLE_SKITY))
+#define CLAY_TTTEXT_TIGHT_GLYPH_PROBE 1
+#endif
 
 #ifdef ENABLE_SKITY
 namespace {
@@ -277,6 +288,47 @@ bool ParagraphTTText::GetFontRunMetrics(FontRunMetrics& out) {
   metrics.valid = true;
   out = std::move(metrics);
   return true;
+}
+
+bool ParagraphTTText::SupportsTightRangeBounds() const {
+#ifdef CLAY_TTTEXT_HAS_TIGHT_RANGE_BOUNDS
+  return GetResolvedWriteDirection() == TEXTRA_WRITE_DIRECTION_LTR;
+#else
+  return false;
+#endif
+}
+
+std::optional<Paragraph::TextBox> ParagraphTTText::TryGetTightGlyphBounds(
+    size_t index) const {
+#if defined(CLAY_TTTEXT_TIGHT_GLYPH_PROBE)
+  if (!region_ || GetResolvedWriteDirection() != TEXTRA_WRITE_DIRECTION_LTR)
+    return std::nullopt;
+  const auto count = CharacterCount();
+  if (index >= count)
+    return std::nullopt;
+  for (uint32_t line = 0; line < RegionMetrics().line_count; ++line) {
+    textra_text_range_t line_range{};
+    if (textra_text_line_get_char_range(region_.get(), line, &line_range) !=
+        TEXTRA_STATUS_OK)
+      continue;
+    if (index < line_range.start || index >= line_range.end)
+      continue;
+    textra_text_range_t range{static_cast<uint32_t>(index),
+                              static_cast<uint32_t>(index + 1)};
+    textra_rect_t rect{};
+    if (!CheckTTText(textra_text_line_get_bounds(region_.get(), line, &range,
+                                                 true, &rect)))
+      return std::nullopt;
+    if (!std::isfinite(rect.left) || !std::isfinite(rect.top) ||
+        !std::isfinite(rect.right) || !std::isfinite(rect.bottom) ||
+        rect.right <= rect.left || rect.bottom <= rect.top)
+      return std::nullopt;
+    return TextBox(
+        skity::Rect::MakeLTRB(rect.left, rect.top, rect.right, rect.bottom),
+        TextDirection::ltr);
+  }
+#endif
+  return std::nullopt;
 }
 
 bool ParagraphTTText::DidExceedMaxLines() {

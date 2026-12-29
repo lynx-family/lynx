@@ -20,6 +20,11 @@
 
 namespace clay {
 class TextParagraphBuilderTTTextTest_BaselineShiftPropagatesToTTTextStyle_Test;
+class ReprocessIdempotencyTest_RealLayoutParagraphResolvesMiddleChildOracle_Test;
+class ReprocessIdempotencyTest_RealLayoutParagraphResolvesSubSuperChildOracle_Test;
+class ReprocessIdempotencyTest_RepeatedAndResizedLayoutKeepsResolvedShift_Test;
+class ReprocessIdempotencyTest_FallbackClearsStaleResolvedShift_Test;
+class ReprocessIdempotencyTest_RtlGlyphAlignmentKeepsNative_Test;
 }  // namespace clay
 
 namespace txt {
@@ -60,6 +65,10 @@ class ParagraphTTText : public Paragraph {
   std::vector<LineMetrics>& GetLineMetrics() override;
 
   bool GetFontRunMetrics(FontRunMetrics& metrics) override;
+
+  bool SupportsTightRangeBounds() const override;
+
+  std::optional<TextBox> TryGetTightGlyphBounds(size_t index) const override;
 
   bool DidExceedMaxLines() override;
 
@@ -128,6 +137,16 @@ class ParagraphTTText : public Paragraph {
       ParagraphTTTextTest_DefaultPlaceholderUsesAlphabeticBaseline_Test;
   friend class
       ParagraphTTTextTest_NormalAndTightRectsShareParagraphCoordinates_Test;
+  friend class clay::
+      ReprocessIdempotencyTest_RealLayoutParagraphResolvesMiddleChildOracle_Test;
+  friend class clay::
+      ReprocessIdempotencyTest_RealLayoutParagraphResolvesSubSuperChildOracle_Test;
+  friend class clay::
+      ReprocessIdempotencyTest_RepeatedAndResizedLayoutKeepsResolvedShift_Test;
+  friend class clay::
+      ReprocessIdempotencyTest_FallbackClearsStaleResolvedShift_Test;
+  friend class clay::
+      ReprocessIdempotencyTest_RtlGlyphAlignmentKeepsNative_Test;
 
   bool AppendUtf8Run(const textra_style_t* style, std::string_view text);
   std::optional<textra_font_metrics_t> ResolveFontInfo(
