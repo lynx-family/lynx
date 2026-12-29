@@ -436,10 +436,12 @@ class DocReader:
             schema.items = self.schema(node["items"], where + ".items")
         if "enum" in node:
             schema.enum = [str(value) for value in node["enum"]]
-        if "minimum" in node:
-            schema.minimum = float(node["minimum"])
-        if "maximum" in node:
-            schema.maximum = float(node["maximum"])
+        for key in ("minimum", "maximum"):
+            if key in node:
+                try:
+                    setattr(schema, key, float(node[key]))
+                except (TypeError, ValueError) as exc:
+                    raise ContractError(f"{where}: {key} must be a number") from exc
         return schema
 
     def field(self, node: dict, where: str) -> Field:
@@ -558,7 +560,6 @@ def build_contract(paths: Paths, manifest: Optional[Manifest] = None) -> Contrac
         for item in entry.methods:
             full_name = f"{entry.name}.{item.name}"
             doc = method_docs.get(full_name)
-            data = load_doc(doc) if doc else {}
             rel = paths.relative(doc) if doc else ""
             command = upstream.commands.get(full_name)
             if command is None and doc is None:
@@ -569,6 +570,9 @@ def build_contract(paths: Paths, manifest: Optional[Manifest] = None) -> Contrac
                     )
                 continue
             try:
+                # A document that cannot be read is reported with its path, and
+                # only this entry is skipped.
+                data = load_doc(doc) if doc else {}
                 if doc is not None and "parameters" in data:
                     params = object_schema(reader.fields(data["parameters"], f"{rel}:parameters"))
                 elif command is not None:
@@ -616,14 +620,14 @@ def build_contract(paths: Paths, manifest: Optional[Manifest] = None) -> Contrac
 
     def add_event(full_name: str, route: str) -> None:
         doc = event_docs.get(full_name)
-        data = load_doc(doc) if doc else {}
         rel = paths.relative(doc) if doc else ""
         upstream_event = upstream.events.get(full_name)
         origin = "standard" if upstream_event is not None else "lynx-extension"
         if upstream_event is None and doc is None:
             return
-        route = str(data.get("route", route))
         try:
+            data = load_doc(doc) if doc else {}
+            route = str(data.get("route", route))
             if doc is not None and "parameters" in data:
                 params = object_schema(reader.fields(data["parameters"], f"{rel}:parameters"))
             elif upstream_event is not None:

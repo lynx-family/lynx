@@ -15,10 +15,14 @@ returns:
     description: Base64-encoded PNG atlas.
   - name: page
     type: array
+    items:
+      type: integer
     optional: true
     description: The page rectangle within the atlas, as x, y, width and height.
   - name: planes
     type: array
+    items:
+      type: object
     optional: true
     description: Back-to-front paint planes, their Flow identities, atlas tiles and geometry.
 events: []

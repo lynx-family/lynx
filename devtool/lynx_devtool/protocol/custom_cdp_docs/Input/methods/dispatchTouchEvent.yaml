@@ -6,6 +6,8 @@ parameters:
     description: Start or update a touch sequence, release active points, or cancel the sequence.
   - name: touchPoints
     type: array
+    items:
+      type: object
     description: The points to press or move for touchStart and touchMove, or the points to release for touchEnd. Each point supports finite numeric x and y and an optional id. An empty touchEnd releases all active points. Send an empty array for touchCancel.
 returns: []
 events: []

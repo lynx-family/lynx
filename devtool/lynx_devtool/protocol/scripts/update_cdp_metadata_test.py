@@ -12,6 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import check_cdp_contract as checks  # noqa: E402
 import load_cdp_contract as model  # noqa: E402
 import update_cdp_metadata as metadata  # noqa: E402
 from load_cdp_contract import Paths, load_yaml_module  # noqa: E402
@@ -102,10 +103,77 @@ class ContractToolTest(unittest.TestCase):
         schema = model.object_schema([model.Field("value", model.Schema(("string",)), optional=True)])
         self.assertIsNone(model.validate(schema, {"value": None}))
 
+    def test_explicit_root_result_does_not_wrap_platform_object(self):
+        self.write(self.method, {"returnsRoot": True, "returns": [
+            {"name": "result", "type": "object", "properties": []}]})
+        contract = self.contract()
+        method = contract.methods["Sample.run"]
+        self.assertIsNone(model.validate(method.returns, {"value": "enabled"}))
+        self.assertFalse(checks.check_non_object_results(contract))
+
+    def test_unknown_ref_is_reported(self):
+        self.write(self.method, {"parameters": [{"name": "value", "ref": "Runtime.Missing"}]})
+        self.assertIn("unknown upstream type", checks.check_contract(self.contract())[0].message)
+
+    def test_duplicate_fields_are_rejected(self):
+        self.write(self.method, {"parameters": [{"name": "value", "type": "string"}] * 2})
+        self.assertTrue(any("duplicate field" in f.message for f in checks.check_contract(self.contract())))
+
+    def test_invalid_default_is_rejected(self):
+        self.write(self.method, {"parameters": [{"name": "value", "type": "integer", "optional": True, "default": "bad"}]})
+        self.assertTrue(checks.check_contract(self.contract()))
+
+    def test_error_example_can_demonstrate_invalid_params(self):
+        self.write(self.method, {"parameters": [{"name": "value", "type": "string"}],
+            "examples": [{"request": {"method": "Sample.run", "params": {}},
+                          "response": {"error": {"code": -32602, "message": "missing value"}}}]})
+        self.assertFalse(checks.check_examples(self.contract(), self.paths))
+
+    def test_success_example_with_invalid_params_fails(self):
+        self.write(self.method, {"parameters": [{"name": "value", "type": "string"}],
+            "examples": [{"request": {"method": "Sample.run", "params": {}},
+                          "response": {"result": {}}}]})
+        self.assertTrue(checks.check_examples(self.contract(), self.paths))
+
+    def test_incomplete_container_is_rejected(self):
+        self.write(self.method, {"parameters": [{"name": "value", "type": "array"}]})
+        self.assertTrue(checks.check_yaml_format(self.paths))
+
+    def test_free_form_object_accepts_any_object_and_empty_properties_rejected(self):
+        self.write(self.method, {"parameters": [{"name": "data", "type": "object"}]})
+        self.assertFalse(checks.check_yaml_format(self.paths))
+        params = self.contract().methods["Sample.run"].params
+        self.assertIsNone(model.validate(params, {"data": {"any": 1}}))
+        self.assertIn("object", model.validate(params, {"data": [1]}))
+
+        self.write(self.method, {"parameters": [
+            {"name": "data", "type": "object", "properties": []}]})
+        problems = checks.check_yaml_format(self.paths)
+        self.assertTrue(any("omit properties" in f.message for f in problems))
+
     def test_duplicate_yaml_key_is_rejected(self):
         self.method.write_text("parameters: []\nexamples: []\nexamples: []\n")
-        with self.assertRaisesRegex(Exception, "duplicate key 'examples'"):
-            self.contract()
+        self.assertTrue(any(
+            "duplicate key 'examples'" in f.message
+            for f in checks.check_yaml_format(self.paths)))
+        contract = self.contract()
+        self.assertTrue(any(
+            "duplicate key 'examples'" in message for _, message in contract.problems))
+        self.assertNotIn("Sample.run", contract.methods)
+
+    def test_missing_doc_is_reported_by_m2_only(self):
+        self.method.unlink()
+        manifest = model.load_manifest(self.paths.manifest)
+        findings = checks.check_docs(self.paths, manifest)
+        self.assertEqual(len(findings), 1)
+        self.assertIn("missing custom CDP doc", findings[0].message)
+        self.assertFalse(checks.check_contract(self.contract()))
+
+    def test_broken_doc_is_not_reported_as_orphan(self):
+        self.write(self.method, {"parameters": [{"name": "value", "type": "unknown"}]})
+        manifest = model.load_manifest(self.paths.manifest)
+        self.assertFalse(checks.check_docs(self.paths, manifest))
+        self.assertTrue(checks.check_contract(self.contract()))
 
     def test_scan_ignores_comments_and_strings(self):
         result = self.scan_source(
@@ -149,6 +217,15 @@ class ContractToolTest(unittest.TestCase):
         metadata.scan = lambda paths: metadata.ScanResult()
         metadata.expected_manifest = lambda paths, result: manifest_text
 
+    def test_invalid_doc_format_is_an_error(self):
+        self.write(self.method, {"parameters": [{"name": "ids", "type": "array"}], "returns": []})
+        self._patch_scan(self.paths.manifest.read_text(encoding="utf-8"))
+
+        findings, stale = metadata.collect_findings(self.paths)
+        self.assertFalse(stale)
+        self.assertTrue(
+            any(f.severity == "error" and "items" in f.message for f in findings))
+
     def test_stale_manifest_and_missing_doc_are_errors(self):
         manifest_text = self.paths.manifest.read_text(encoding="utf-8")
 
@@ -168,6 +245,33 @@ class ContractToolTest(unittest.TestCase):
         self.assertTrue(any(
             f.severity == "error" and "missing custom CDP doc" in f.message
             for f in findings))
+
+    def test_stale_manifest_and_malformed_field_are_both_reported(self):
+        manifest_text = self.paths.manifest.read_text(encoding="utf-8")
+        self._patch_scan(manifest_text + "\n")
+        self.write(self.method, {"parameters": [
+            {"name": "count", "type": "integer", "maximum": "ten"}], "returns": []})
+
+        findings, stale = metadata.collect_findings(self.paths)
+        self.assertTrue(stale)
+        self.assertTrue(any(
+            f.severity == "error" and "stale" in f.message for f in findings))
+        self.assertTrue(any(
+            f.severity == "error" and "Sample/methods/run.yaml" in f.message
+            and "maximum must be a number" in f.message for f in findings))
+
+    def test_unreadable_doc_does_not_abort_the_check(self):
+        manifest_text = self.paths.manifest.read_text(encoding="utf-8")
+        self._patch_scan(manifest_text + "\n")
+        self.method.write_text("parameters: [\n  name: count\n", encoding="utf-8")
+
+        findings, stale = metadata.collect_findings(self.paths)
+        self.assertTrue(stale)
+        self.assertTrue(any(
+            f.severity == "error" and "stale" in f.message for f in findings))
+        self.assertTrue(any(
+            f.severity == "error" and "Sample/methods/run.yaml" in f.message
+            and "invalid YAML" in f.message for f in findings))
 
 
 class ManifestSinceTest(unittest.TestCase):

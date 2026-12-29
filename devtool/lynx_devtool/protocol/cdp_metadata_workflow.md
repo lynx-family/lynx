@@ -267,11 +267,26 @@ Rules:
 
 ## Manual Docs Shape
 
-Each Lynx-extension method has one docs file:
+### File locations
 
-```text
-devtool/lynx_devtool/protocol/custom_cdp_docs/Memory/methods/getAllMemoryUsage.yaml
-```
+- A method doc is `custom_cdp_docs/<Domain>/methods/<Method>.yaml`. An event doc is
+  `custom_cdp_docs/<Domain>/events/<Event>.yaml`. The file name is the method or event name, and no
+  other subdirectory is supported under a domain.
+- Every `lynx-extension` method is defined only by its doc and must have one. A Lynx-extension
+  event exists in the contract only through its doc.
+- A `standard` method or event has a doc only when Lynx differs from upstream. See
+  [Standard methods and events](#standard-methods-and-events).
+- The metadata check fails when a method doc has no matching metadata method, or when a required
+  method doc is missing.
+
+### Top-level keys
+
+A method doc supports `summary`, `description`, `parameters`, `returns`, `returnsRoot`, `events`,
+`notes` and `examples`. An event doc supports `summary`, `description`, `parameters`, `notes`,
+`examples` and `route`. Any other key is an error.
+
+`events` lists the notifications a client can receive for the method, by full name such as
+`GlobalProps.changed`. Every listed name must have an event doc or an upstream definition.
 
 ```yaml
 summary: Gets global Lynx memory usage across live registered Lynx instances.
@@ -293,6 +308,8 @@ returns:
     description: Current app memory footprint sampled by the platform.
   - name: instances
     type: array
+    items:
+      type: object
     description: Completed instance list, sorted by `totalBytes` descending.
 events: []
 notes:
@@ -311,15 +328,82 @@ examples:
         timeoutMs: 50000
 ```
 
-Rules:
+### Field declarations
 
-- Every `lynx-extension` method must have a matching entry.
-- `standard` methods do not need manual docs unless Lynx behavior differs from upstream.
-- Manual docs are keyed by path: `custom_cdp_docs/<Domain>/methods/<method>.yaml`.
-- Future Lynx-extension events should use `custom_cdp_docs/<Domain>/events/<event>.yaml`.
-- A standard method may have a docs file only for Lynx-specific notes or behavior differences.
-- The metadata check or website generator should fail if a docs file has no matching metadata method.
-- The metadata check or website generator should fail if a required manual docs entry is missing.
+`parameters`, `returns`, `items` and `properties` hold fields:
+
+```yaml
+- name: tapCount
+  type: integer # a union is a list: [array, 'null']
+  optional: true
+  default: 1
+  minimum: 0
+  maximum: 200
+  description: Number of taps.
+- name: frame
+  ref: Page.Frame # an upstream type
+- name: entries
+  type: array
+  items:
+    type: object
+    properties:
+      - name: key
+        type: string
+```
+
+| Item                 | Rule                                                                                                                                                                                                                                                   |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`               | Required. Names are unique within one list.                                                                                                                                                                                                            |
+| `type`, `ref`        | Exactly one of them. `type` is a type name or a list of type names. `ref` is `Domain.Type` and cannot be combined with `items`, `properties`, `enum`, `minimum` or `maximum`.                                                                          |
+| Type names           | `null`, `boolean`, `integer`, `number`, `string`, `object`, `array` and `any`. A union has no duplicate members and does not contain `any`. An integer value also satisfies `number`.                                                                  |
+| `array`              | Must declare `items`. `items` is valid only for `array`.                                                                                                                                                                                               |
+| `object`             | Either lists its members in `properties`, or omits `properties` to accept any object. `properties` is valid only for `object`.                                                                                                                         |
+| `enum`               | Valid only for `string`: a non-empty list without duplicate values.                                                                                                                                                                                   |
+| `minimum`, `maximum` | Valid only for `integer` and `number`.                                                                                                                                                                                                                 |
+| `optional`           | `true` or `false`.                                                                                                                                                                                                                                     |
+| `default`            | Requires `optional: true`, and must satisfy the field's type, `enum` and range.                                                                                                                                                                        |
+
+A field that may be absent sets `optional: true`. An absent optional field and an optional field
+whose value is `null` are both accepted. A field that is present but may hold `null` declares a
+union with `'null'`, for example `type: [array, 'null']`. Quote `'null'`, because an unquoted `null`
+is the YAML null value rather than a type name.
+
+A historical method whose result is not an object sets `returnsRoot: true` and declares the result
+as the single field `name: result` under `returns`. Use this form only for an existing method. The
+check reports it as a warning.
+
+### Standard methods and events
+
+A `standard` method or event starts from its upstream definition in `cdp_upstream/protocol.json`.
+Its doc always supplies `summary`, `description`, `notes` and `examples`. It changes the upstream
+fields only through two keys. Each of them replaces the matching upstream list as a whole:
+
+- `parameters` replaces the upstream parameter list.
+- `returns` replaces the upstream return list.
+
+The two lists are replaced independently. To change one field, declare every field of that list.
+Omit both keys to keep the upstream fields. `parameters: []` declares that the method takes no
+parameters.
+
+### Examples
+
+An entry in `examples` has a `title`, an optional `description` and up to two messages:
+
+- `request` is the message that a client sends. Its `method` must be the documented method, and its
+  `params` must satisfy `parameters`.
+- `response` is what the client receives next. A reply has `result`, which must satisfy `returns`.
+  A notification has `method` and `params`, which must satisfy the parameters of that event.
+
+An event doc uses `response` for the notification.
+
+The `params` of a `request` are not validated in two cases: the method is routed to the engine, or
+the `response` is the error `-32602` (`InvalidParams`) and the example documents a rejected call.
+
+### What the check does not cover
+
+`summary`, `description` and `notes` are prose. The check does not compare them with the
+implementation, and it does not derive field types from code. Review the declarations and the prose
+against the C++ handler.
 
 ## CI Check
 
@@ -328,6 +412,7 @@ Pre-submit should run:
 ```bash
 tools/env.sh python3 devtool/lynx_devtool/protocol/scripts/update_cdp_upstream.py --check
 tools/env.sh python3 devtool/lynx_devtool/protocol/scripts/update_cdp_metadata.py --check
+tools/env.sh python3 devtool/lynx_devtool/protocol/scripts/cdp_contract.py check
 ```
 
 Expected CI behavior:
@@ -335,6 +420,11 @@ Expected CI behavior:
 - Fail if `cdp_upstream/protocol.json` is not in generated canonical JSON format.
 - Fail if code scan output differs from `cdp_manifest.generated.yaml`.
 - Fail if generated metadata contains Lynx-extension methods missing from `custom_cdp_docs/`.
+- Fail if a doc uses an unsupported key or an invalid field declaration.
+- Fail if the contract does not merge: an unresolved `ref`, duplicate fields, a default that
+  violates its field, or a method that lists an unknown event.
+- Fail if an example does not match the contract.
+- Warn for a historical method whose result is not an object.
 - Do not fetch network resources.
 - Do not modify files.
 - Print the local update command.
