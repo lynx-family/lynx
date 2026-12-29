@@ -303,8 +303,6 @@ bool operator!=(std::nullptr_t null, const RefPtr<T>& rhs) {
 template <typename T>
 struct WeakRefPtr {
  public:
-  BASE_DISALLOW_COPY_ASSIGN_AND_MOVE(WeakRefPtr);
-
   WeakRefPtr(std::nullptr_t) : value_(nullptr) {}
   explicit WeakRefPtr(T* value) : value_(value) {}
 
@@ -354,6 +352,9 @@ struct WeakRefPtr {
   bool operator!=(std::nullptr_t) const { return value_ != nullptr; }
 
  private:
+  // Keep a trivial move constructor for the return ABI without exposing it.
+  WeakRefPtr(WeakRefPtr&&) = default;
+
   T* value_;
 };
 
