@@ -67,6 +67,12 @@ LYNX_VALUE_EXPORT lynx_api_status lynx_value_create_uint64(lynx_api_env env,
 // Release the result with lynx_value_remove_reference.
 LYNX_VALUE_EXPORT lynx_api_status lynx_value_create_string_utf8(
     lynx_api_env env, const char* str, size_t length, lynx_value* result);
+// Creates a native ArrayBuffer by copying length bytes from data.
+// Data may be null when length is zero. Release the result with
+// lynx_value_remove_reference.
+LYNX_VALUE_EXPORT lynx_api_status lynx_value_create_arraybuffer(
+    lynx_api_env env, const uint8_t* data, size_t length, lynx_value* result);
+
 // This API creates a map container.
 // This API allocates memory on the heap to store the container. After use,
 // lynx_value_remove_reference must be called to free this portion of
@@ -133,6 +139,12 @@ LYNX_VALUE_EXPORT lynx_api_status lynx_value_get_string_utf8(lynx_api_env env,
                                                              char* buf,
                                                              size_t bufsize,
                                                              size_t* result);
+// Gets the byte pointer and length of a native ArrayBuffer.
+// Both outputs are required. The borrowed pointer is valid while the buffer
+// owns its storage and may be null when the length is zero.
+LYNX_VALUE_EXPORT lynx_api_status lynx_value_get_arraybuffer_info(
+    lynx_api_env env, lynx_value value, const uint8_t** data, size_t* length);
+
 // Read the length of array from lynx_value. lynx_api_array_expected is returned
 // if the types do not match.
 // Returns lynx_api_ok if the API succeeded.

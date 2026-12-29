@@ -5,7 +5,9 @@
 #include "base/include/value/base_value.h"
 
 #include <functional>
+#include <memory>
 #include <unordered_set>
+#include <utility>
 
 #include "base/include/value/array.h"
 #include "base/include/value/byte_array.h"
@@ -572,6 +574,82 @@ TEST_F(BaseValueTest, LynxValueStringRejectsNullInputWithNonzeroLength) {
   EXPECT_EQ(lynx_api_invalid_arg,
             lynx_value_create_string_utf8(nullptr, nullptr, 1, &value));
   EXPECT_EQ(lynx_value_undefined, value.type);
+}
+
+TEST_F(BaseValueTest, LynxValueCreateArrayBufferCopiesBytes) {
+  uint8_t bytes[] = {0, 0xff};
+  lynx_value result{};
+  ASSERT_EQ(lynx_api_ok, lynx_value_create_arraybuffer(nullptr, bytes,
+                                                       sizeof(bytes), &result));
+  const lepus::Value buffer(nullptr, std::move(result));
+  bytes[1] = 0;
+
+  const uint8_t* data = nullptr;
+  size_t length = 0;
+  ASSERT_EQ(lynx_api_ok, lynx_value_get_arraybuffer_info(
+                             nullptr, buffer.value(), &data, &length));
+  ASSERT_NE(nullptr, data);
+  ASSERT_EQ(sizeof(bytes), length);
+  EXPECT_EQ(0, data[0]);
+  EXPECT_EQ(0xff, data[1]);
+}
+
+TEST_F(BaseValueTest, LynxValueCreateArrayBufferHandlesEmptyAndInvalidInput) {
+  lynx_value result{};
+  EXPECT_EQ(lynx_api_invalid_arg,
+            lynx_value_create_arraybuffer(nullptr, nullptr, 1, &result));
+  EXPECT_EQ(lynx_api_invalid_arg,
+            lynx_value_create_arraybuffer(nullptr, nullptr, 0, nullptr));
+  ASSERT_EQ(lynx_api_ok,
+            lynx_value_create_arraybuffer(nullptr, nullptr, 0, &result));
+  const lepus::Value empty(nullptr, std::move(result));
+
+  const uint8_t* data = nullptr;
+  size_t length = 1;
+  EXPECT_EQ(lynx_api_ok, lynx_value_get_arraybuffer_info(nullptr, empty.value(),
+                                                         &data, &length));
+  EXPECT_EQ(nullptr, data);
+  EXPECT_EQ(0u, length);
+}
+
+TEST_F(BaseValueTest, LynxValueArrayBufferInfo) {
+  constexpr size_t kLength = 2;
+  auto bytes = std::make_unique<uint8_t[]>(kLength);
+  bytes[0] = 0;
+  bytes[1] = 0xff;
+  const uint8_t* expected_data = bytes.get();
+  const lepus::Value buffer(
+      lepus::ByteArray::Create(std::move(bytes), kLength));
+
+  const uint8_t* data = nullptr;
+  size_t length = 0;
+  ASSERT_EQ(lynx_api_ok, lynx_value_get_arraybuffer_info(
+                             nullptr, buffer.value(), &data, &length));
+  ASSERT_EQ(expected_data, data);
+  ASSERT_EQ(kLength, length);
+  EXPECT_EQ(0, data[0]);
+  EXPECT_EQ(0xff, data[1]);
+
+  const lepus::Value empty(lepus::ByteArray::Create());
+  EXPECT_EQ(lynx_api_ok, lynx_value_get_arraybuffer_info(nullptr, empty.value(),
+                                                         &data, &length));
+  EXPECT_EQ(nullptr, data);
+  EXPECT_EQ(0u, length);
+}
+
+TEST_F(BaseValueTest, LynxValueArrayBufferInfoRejectsInvalidArguments) {
+  const lepus::Value number(42);
+  const lepus::Value buffer(lepus::ByteArray::Create());
+  const uint8_t* data = nullptr;
+  size_t length = 0;
+  EXPECT_EQ(
+      lynx_api_arraybuffer_expected,
+      lynx_value_get_arraybuffer_info(nullptr, number.value(), &data, &length));
+  EXPECT_EQ(lynx_api_invalid_arg,
+            lynx_value_get_arraybuffer_info(nullptr, buffer.value(), nullptr,
+                                            &length));
+  EXPECT_EQ(lynx_api_invalid_arg, lynx_value_get_arraybuffer_info(
+                                      nullptr, buffer.value(), &data, nullptr));
 }
 
 TEST_F(BaseValueTest, LynxValueAPI) {

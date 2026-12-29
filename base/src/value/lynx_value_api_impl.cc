@@ -4,11 +4,14 @@
 
 #include <algorithm>
 #include <limits>
+#include <memory>
 #include <string>
+#include <utility>
 
 #include "base/include/value/array.h"
 #include "base/include/value/base_string.h"
 #include "base/include/value/base_value.h"
+#include "base/include/value/byte_array.h"
 #include "base/include/value/lynx_value_api.h"
 #include "base/include/value/table.h"
 
@@ -71,6 +74,24 @@ lynx_api_status lynx_value_create_string_utf8(lynx_api_env env, const char* str,
                           : Factory::RawCreate(std::string(str, length));
   *result = {.val_ptr = reinterpret_cast<lynx_value_ptr>(string_impl),
              .type = lynx_value_string};
+  return lynx_api_ok;
+}
+
+lynx_api_status lynx_value_create_arraybuffer(lynx_api_env env,
+                                              const uint8_t* data,
+                                              size_t length,
+                                              lynx_value* result) {
+  if (result == nullptr || (data == nullptr && length != 0)) {
+    return lynx_api_invalid_arg;
+  }
+  std::unique_ptr<uint8_t[]> bytes;
+  if (length != 0) {
+    bytes = std::make_unique<uint8_t[]>(length);
+    std::copy_n(data, length, bytes.get());
+  }
+  auto buffer = lynx::lepus::ByteArray::Create(std::move(bytes), length);
+  *result = {.val_ptr = reinterpret_cast<lynx_value_ptr>(buffer.AbandonRef()),
+             .type = lynx_value_arraybuffer};
   return lynx_api_ok;
 }
 
@@ -199,6 +220,22 @@ lynx_api_status lynx_value_get_string_utf8(lynx_api_env env, lynx_value value,
       *result = size;
     }
   }
+  return lynx_api_ok;
+}
+
+lynx_api_status lynx_value_get_arraybuffer_info(lynx_api_env env,
+                                                lynx_value value,
+                                                const uint8_t** data,
+                                                size_t* length) {
+  if (data == nullptr || length == nullptr) {
+    return lynx_api_invalid_arg;
+  }
+  if (value.type != lynx_value_arraybuffer || value.val_ptr == nullptr) {
+    return lynx_api_arraybuffer_expected;
+  }
+  auto* buffer = reinterpret_cast<lynx::lepus::ByteArray*>(value.val_ptr);
+  *data = buffer->GetPtr();
+  *length = buffer->GetLength();
   return lynx_api_ok;
 }
 
