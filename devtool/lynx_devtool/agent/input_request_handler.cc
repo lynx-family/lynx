@@ -614,6 +614,7 @@ InputRequestHandler::DispatchTouchEventImpl(const Json::Value& params) {
     return {"Touch input is unavailable for this target",
             CDPErrorCode::ServerError};
   }
+  DiscardCanceledTouches(target.get());
   if (synthetic_gesture_controller_ &&
       synthetic_gesture_controller_->HasPendingGestures()) {
     return {"A synthetic gesture is in progress", CDPErrorCode::ServerError};
@@ -705,6 +706,14 @@ bool InputRequestHandler::UpdateTouchSequence(input::InputEventTarget& target,
     active_touch_points_ = active;
   }
   return true;
+}
+
+void InputRequestHandler::DiscardCanceledTouches(
+    const input::InputEventTarget* target) {
+  if (active_touch_points_.count != 0 && target &&
+      !target->HasActiveTouchSequence()) {
+    active_touch_points_.count = 0;
+  }
 }
 
 bool InputRequestHandler::CancelActiveTouches(input::InputEventTarget* target) {
@@ -824,6 +833,8 @@ void InputRequestHandler::DispatchKeyEvent(
 bool InputRequestHandler::EnsureSyntheticGestureController(
     const std::shared_ptr<CDPResponder>& responder,
     const fml::RefPtr<fml::TaskRunner>& task_runner) {
+  auto target = devtool_platform_facade_->GetInputEventTarget();
+  DiscardCanceledTouches(target.get());
   if (active_touch_points_.count != 0) {
     responder->SendError(CDPErrorCode::ServerError,
                          "A dispatched touch sequence is in progress");
@@ -831,7 +842,7 @@ bool InputRequestHandler::EnsureSyntheticGestureController(
   }
   if (!synthetic_gesture_controller_) {
     synthetic_gesture_controller_ = input::SyntheticGestureController::Create(
-        devtool_platform_facade_->GetInputEventTarget(), task_runner);
+        std::move(target), task_runner);
   }
   return true;
 }

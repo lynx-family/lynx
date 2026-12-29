@@ -20,6 +20,10 @@ class InputEventTarget {
   virtual PointerCapabilities GetPointerCapabilities() const = 0;
   virtual bool InjectPointerEvent(const PointerEvent& event) = 0;
 
+  // Called while the caller is tracking a touch sequence. Targets that can
+  // cancel touches independently should report whether they are still active.
+  virtual bool HasActiveTouchSequence() const { return true; }
+
   // The callback must run on the same sequence that called this method.
   virtual void WaitForInputProcessed(std::function<void(bool)> callback) {
     callback(true);

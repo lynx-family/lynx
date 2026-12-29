@@ -65,6 +65,7 @@ class HarmonyInputEventTarget final : public input::InputEventTarget {
 
   input::PointerCapabilities GetPointerCapabilities() const override;
   bool InjectPointerEvent(const input::PointerEvent& event) override;
+  bool HasActiveTouchSequence() const override;
 
   void UpdateWindowInfo(const HarmonyInputWindowInfo& window_info);
   void InvalidateWindow();
