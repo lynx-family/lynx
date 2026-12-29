@@ -15,6 +15,7 @@
 #include "base/include/value/table.h"
 #include "base/include/vector.h"
 #include "base/trace/native/trace_event.h"
+#include "core/animation/animation_backend_evaluator.h"
 #include "core/base/android/android_jni.h"
 #include "core/base/android/jni_helper.h"
 #include "core/renderer/css/css_property.h"
@@ -32,6 +33,7 @@
 #include "core/runtime/js/bindings/modules/android/method_invoker.h"
 #include "core/shell/lynx_ui_operation_async_queue.h"
 #include "core/value_wrapper/value_impl_lepus.h"
+#include "gfx/animation/animation_timing.h"
 #include "gfx/animation/capabilities/android_animation_capabilities_generated.h"
 #include "platform/android/lynx_android/src/main/jni/gen/PaintingContext_jni.h"
 #include "platform/android/lynx_android/src/main/jni/gen/PaintingContext_register_jni.h"
@@ -68,6 +70,38 @@ jlong CreatePaintingContext(JNIEnv* env, jobject jcaller,
   return reinterpret_cast<jlong>(new lynx::tasm::PaintingContextAndroid(
       env, painting_context, text_layout, textra, thread_strategy,
       enable_context_free));
+}
+
+jlong KeyframeCurrentTime(JNIEnv*, jobject, jlong playback) {
+  return reinterpret_cast<lynx::gfx::AnimationPlaybackState*>(playback)
+      ->CurrentTime()
+      .ToMilliseconds();
+}
+
+jboolean ClaimKeyframeEvent(JNIEnv*, jobject, jlong playback, jlong executor,
+                            jboolean start, jboolean cancel, jlong duration,
+                            jlong delay, jint iterations) {
+  using State = lynx::gfx::AnimationPlaybackState;
+  using Event = State::EventState;
+  auto* state = reinterpret_cast<State*>(playback);
+  if (start) {
+    lynx::gfx::AnimationData data;
+    data.delay = delay;
+    data.iteration_count = iterations;
+    lynx::gfx::AnimationTimingInput timing;
+    timing.animation_data = &data;
+    timing.duration = lynx::fml::TimeDelta::FromMilliseconds(duration);
+    const bool active =
+        lynx::gfx::CalculatePhase(timing, state->CurrentTime()) ==
+        lynx::gfx::TimingPhase::ACTIVE;
+    return state->ClaimEvent(executor, Event::kStarted, active);
+  }
+  return state->ClaimEvent(executor,
+                           cancel ? Event::kCanceled : Event::kFinished);
+}
+
+void ReleaseKeyframePlayback(JNIEnv*, jobject, jlong playback) {
+  reinterpret_cast<lynx::gfx::AnimationPlaybackState*>(playback)->Release();
 }
 
 jboolean CompletePlatformTransition(JNIEnv* env, jobject jcaller,
@@ -528,21 +562,69 @@ void PaintingContextAndroid::SetKeyframes(
 const gfx::AnimationBackendCapabilities&
 PaintingContextAndroid::GetPlatformAnimationCapabilities() {
   if constexpr (LYNX_HAS_PLATFORM_ANIMATION_BACKEND) {
-    // Only advertise tracks connected to the Android executor.
-    static const auto& all = gfx::GetAndroidAnimationBackendCapabilities();
-    static const gfx::AnimationPropertyCapability transitions[] = {
-        *all.FindProperty(gfx::AnimationKind::kTransition,
-                          gfx::AnimationPropertyType::kOpacity,
-                          gfx::KeyframeValueType::kFloat),
-        *all.FindProperty(gfx::AnimationKind::kTransition,
-                          gfx::AnimationPropertyType::kTransform,
-                          gfx::KeyframeValueType::kTransform)};
-    static const gfx::AnimationBackendCapabilities enabled{
-        all.backend, transitions, all.event_capabilities};
-    return enabled;
+    return gfx::GetAndroidAnimationBackendCapabilities();
   }
   return PaintingCtxPlatformImpl::GetPlatformAnimationCapabilities();
 }
+
+namespace {
+base::android::ScopedLocalJavaRef<jfloatArray> MakeKeyframeTrack(
+    JNIEnv* env, const gfx::PlatformAnimationProperty* property) {
+  if (!property) {
+    return {};
+  }
+  base::InlineVector<jfloat, 32> track;
+  for (const auto& key : property->keyframes) {
+    // Each holder consumes the outgoing interval's easing. The animator's
+    // overall progress is linear, including for a single interval.
+    const auto timing =
+        animation::NormalizeTimingFunction(key->timing_function());
+    track.push_back(static_cast<float>(key->Offset()));
+    track.push_back(static_cast<float>(timing.timing_func));
+    track.push_back(timing.x1);
+    track.push_back(timing.y1);
+    track.push_back(timing.x2);
+    track.push_back(timing.y2);
+    if (property->property == gfx::AnimationPropertyType::kTransform) {
+      AppendTransform(
+          track,
+          static_cast<const gfx::TransformKeyframe&>(*key).ResolvedValue());
+    } else {
+      track.push_back(static_cast<const gfx::FloatKeyframe&>(*key).Value());
+    }
+  }
+  base::android::ScopedLocalJavaRef<jfloatArray> values(
+      env, env->NewFloatArray(track.size()));
+  env->SetFloatArrayRegion(values.Get(), 0, track.size(), track.data());
+  return values;
+}
+
+void ApplyKeyframeCommand(JNIEnv* env, jobject ui, int id,
+                          const gfx::PlatformAnimationCommand& command) {
+  const gfx::PlatformAnimationProperty* opacity = nullptr;
+  const gfx::PlatformAnimationProperty* transform = nullptr;
+  for (const auto& property : command.properties) {
+    if (property.property == gfx::AnimationPropertyType::kOpacity) {
+      opacity = &property;
+    } else if (property.property == gfx::AnimationPropertyType::kTransform) {
+      transform = &property;
+    }
+  }
+  auto alpha = MakeKeyframeTrack(env, opacity);
+  auto transforms = MakeKeyframeTrack(env, transform);
+  auto name = base::android::JNIConvertHelper::ConvertToJNIStringUTF(
+      env, command.name.c_str());
+  const auto& data = command.animation_data;
+  // One reference per submission, including updates that reuse the holders.
+  command.playback->AddRef();
+  Java_PaintingContext_applyPlatformKeyframe(
+      env, ui, id, command.animation_id, command.generation, name.Get(),
+      alpha.Get(), transforms.Get(), command.reuse_keyframes, data.duration,
+      data.delay, data.iteration_count, static_cast<jint>(data.fill_mode),
+      static_cast<jint>(data.direction), static_cast<jint>(data.play_state),
+      reinterpret_cast<jlong>(command.playback.get()), command.executor);
+}
+}  // namespace
 
 void PaintingContextAndroid::ApplyPlatformAnimationCommands(
     int id, fml::RefPtr<gfx::PlatformAnimationCommandBatch> commands) {
@@ -550,17 +632,24 @@ void PaintingContextAndroid::ApplyPlatformAnimationCommands(
     base::android::ScopedLocalJavaRef<jobject> ui(*impl);
     JNIEnv* env = base::android::AttachCurrentThread();
     for (const auto& command : *commands) {
+      const bool keyframe = command.kind == gfx::AnimationKind::kKeyframe;
       const bool cancel =
           command.type == gfx::PlatformAnimationCommandType::kCancel;
       if (cancel ||
           command.type == gfx::PlatformAnimationCommandType::kDetach) {
         auto* snapshot = command.transition_snapshot.get();
         if (!ui.IsNull()) {
-          Java_PaintingContext_stopPlatformTransition(
-              env, ui.Get(), id, command.animation_id, command.generation,
-              cancel, reinterpret_cast<jlong>(snapshot),
-              snapshot && snapshot->capture_timeline(),
-              snapshot && snapshot->keep_platform_effect());
+          if (keyframe) {
+            Java_PaintingContext_stopPlatformKeyframe(
+                env, ui.Get(), id, command.animation_id, command.generation,
+                cancel);
+          } else {
+            Java_PaintingContext_stopPlatformTransition(
+                env, ui.Get(), id, command.animation_id, command.generation,
+                cancel, reinterpret_cast<jlong>(snapshot),
+                snapshot && snapshot->capture_timeline(),
+                snapshot && snapshot->keep_platform_effect());
+          }
         }
         const gfx::PlatformTransitionSnapshot::Value* value = nullptr;
         if (snapshot && !snapshot->Read(value)) {
@@ -576,6 +665,10 @@ void PaintingContextAndroid::ApplyPlatformAnimationCommands(
         playback->ClaimEvent(
             command.executor,
             gfx::AnimationPlaybackState::EventState::kCanceled);
+        continue;
+      }
+      if (keyframe) {
+        ApplyKeyframeCommand(env, ui.Get(), id, command);
         continue;
       }
       const auto& property = command.properties.front();

@@ -1864,8 +1864,9 @@ bool Element::TendToFlatten() {
          (!has_event_listener_ || EnableFragmentLayerRender()) &&
          !has_non_flatten_attrs_ && !DisableFlattenWithOpacity() &&
          !(has_z_props() && !is_image() && !is_text()) && !is_inline_element_ &&
-         // Keep the native view until the transition to the default value ends.
-         !HasRoutedTransition() && !ShouldAvoidFlattenForView() &&
+         // Keep the native view while a routed effect can still use it.
+         !HasRoutedTransition() && !HasRoutedKeyframe() &&
+         !ShouldAvoidFlattenForView() &&
          // Note: sticky item should not be flatten on Android platform.
          (!element_manager_->GetEnableNewSticky() || !is_sticky_);
 }
@@ -2534,6 +2535,14 @@ bool Element::HasRoutedTransition(CSSPropertyID id) const {
          css_transition_manager_->HasRoutedTransition(id);
 }
 
+bool Element::HasRoutedKeyframe() const {
+  return css_keyframe_manager_ &&
+         (css_keyframe_manager_->PlatformKeyframeCanAffectProperty(
+              kPropertyIDOpacity) ||
+          css_keyframe_manager_->PlatformKeyframeCanAffectProperty(
+              kPropertyIDTransform));
+}
+
 bool Element::HasLegacyKeyframeEffect(CSSPropertyID id) const {
   return (animation_override_styles_map_.has_value() &&
           animation_override_styles_map_->contains(id)) ||
@@ -2672,6 +2681,13 @@ bool Element::PrepareForPlatformAnimation() {
   // Core does not sample platform effects through FlushAnimatedStyle(), so
   // promote layout-only nodes before committing their animation commands.
   MarkCanBeLayoutOnly(false);
+  // A command-only handoff needs a node update to deliver the new flatten
+  // decision before playback starts.
+  const auto& config = element_manager_->GetConfig();
+  if (config && config->IsAutoNonFlattenPlatformSupported() &&
+      HasPaintingNode() && !IsLayoutOnly() && TendToFlatten()) {
+    PreparePropBundleIfNeed();
+  }
   return true;
 }
 

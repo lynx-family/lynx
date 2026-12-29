@@ -728,6 +728,11 @@ public class TransitionAnimationManager {
   }
 
   @RestrictTo(RestrictTo.Scope.LIBRARY)
+  public float routedOpacity(float base) {
+    return hasRoutedOpacity() ? mRouted[0].value[0] : base;
+  }
+
+  @RestrictTo(RestrictTo.Scope.LIBRARY)
   public void disposeRoutedTransitions() {
     Transition[] slots = mRouted;
     mRouted = EMPTY;
@@ -780,7 +785,7 @@ public class TransitionAnimationManager {
       boolean attached = view != null && ui.getView() == view;
       if (transform) {
         ui.getBackgroundManager().setRoutedTransform(view, value);
-      } else if (attached) {
+      } else if (attached && !ui.hasRoutedKeyframeOpacity()) {
         view.setAlpha(value == null ? ui.getAlpha() : value[0]);
       }
       if (attached && ui.getParent() instanceof UIShadowProxy) {
