@@ -1,0 +1,15 @@
+# Copyright 2026 The Lynx Authors. All rights reserved.
+# Licensed under the Apache License Version 2.0 that can be found in the
+# LICENSE file in the root directory of this source tree.
+
+import("../../../../../testing/test.gni")
+
+unittest_exec("harmony_keyboard_spacing_unittests_exec") {
+  sources = [
+    "../../../lynx_harmony/src/main/cpp/ui/utils/lynx_unit_utils.cc",
+    "../keyboard_spacing.h",
+    "keyboard_spacing_unittest.cc",
+  ]
+  configs = [ "../../../../../core:lynx_public_config" ]
+  deps = [ "../../../../../base/src:base_group" ]
+}

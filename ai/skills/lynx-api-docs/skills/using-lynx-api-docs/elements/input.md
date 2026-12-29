@@ -27,7 +27,7 @@ This guide covers the current native Android, iOS, and Harmony `<input>` element
 >
 > **iOS `maxlength` guardrail:** When pasted text is longer than the remaining capacity, current native iOS `<input>` clips the pasted segment instead of accepting the full clipboard string.
 >
-> **Keyboard-avoidance guardrail:** Use a string unit value such as `"12px"` for `avoid-keyboard-spacing` when Android is in scope. Android only parses string units there.
+> **Keyboard spacing:** With `avoid-keyboard` enabled, `avoid-keyboard-spacing={12}` and `avoid-keyboard-spacing="12px"` add the same gap. Removing the prop resets the gap to zero. Use `"12px"` for compatibility with older Android runtimes.
 
 ## Quick Start
 
@@ -70,7 +70,7 @@ This guide covers the current native Android, iOS, and Harmony `<input>` element
 | `set-soft-input-mode` | `"unspecified" \| "nothing" \| "pan" \| "resize"` | Sets the host keyboard avoidance mode on Android and Harmony |
 | `confirm-enter` | `boolean` | Keeps the field focused after confirm instead of auto-blurring |
 | `avoid-keyboard` | `boolean` | Moves the Lynx root or view when keyboard overlap would occur |
-| `avoid-keyboard-spacing` | `string \| number` | Adds extra keyboard-avoidance spacing; prefer string units for Android-safe behavior |
+| `avoid-keyboard-spacing` | `string \| number` | Adds extra keyboard-avoidance spacing; numbers use Lynx px |
 | `hold-keyboard` | `boolean` | Prevents automatic keyboard dismissal in some focus transitions |
 
 ### Text and placeholder styling

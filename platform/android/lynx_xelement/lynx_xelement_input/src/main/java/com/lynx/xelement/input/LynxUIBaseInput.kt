@@ -319,12 +319,14 @@ open class LynxUIBaseInput(context: LynxContext, params: Any?) : LynxUI<LynxEdit
 
   @LynxProp(name = "avoid-keyboard-spacing")
   fun setAvoidKeyboardSpacing(value: Dynamic) {
-    if (value.type == ReadableType.String) {
-      mAvoidKeyboardSpacingInLynxView = UnitUtils.toPxWithDisplayMetrics(
+    mAvoidKeyboardSpacingInLynxView = when (value.type) {
+      ReadableType.String -> UnitUtils.toPxWithDisplayMetrics(
         value.asString(), 0F, 0F, 0F, 0F, -1.0f, lynxContext.screenMetrics
       )
-    } else {
-      mAvoidKeyboardSpacingInLynxView = 0F
+      ReadableType.Int -> PixelUtils.dipToPx(value.asInt().toFloat())
+      ReadableType.Long -> PixelUtils.dipToPx(value.asLong().toFloat())
+      ReadableType.Number -> PixelUtils.dipToPx(value.asDouble())
+      else -> 0F
     }
   }
 

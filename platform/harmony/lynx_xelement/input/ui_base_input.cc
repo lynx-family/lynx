@@ -17,8 +17,9 @@
 #include "core/renderer/dom/element_manager.h"
 #include "core/renderer/dom/lynx_get_ui_result.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/base/node_manager.h"
-#include "platform/harmony/lynx_harmony/src/main/cpp/ui/utils/lynx_unit_utils.h"
 #include "platform/harmony/lynx_xelement/input/input_shadow_node.h"
+#include "platform/harmony/lynx_xelement/input/keyboard_spacing.h"
+
 namespace lynx {
 namespace tasm {
 namespace harmony {
@@ -286,16 +287,15 @@ void UIBaseInput::OnPropUpdate(const std::string& name,
         this, avoid_keyboard_in_lynx_view_,
         avoid_keyboard_spacing_in_lynx_view_);
   } else if (name == "avoid-keyboard-spacing") {
+    float screen_size[2] = {};
+    float pixel_ratio = 1.f;
     if (value.IsString()) {
-      float screen_size[2] = {0};
-      const int32_t width_index = 0;
       context_->ScreenSize(screen_size);
-      avoid_keyboard_spacing_in_lynx_view_ = LynxUnitUtils::ToVPFromUnitValue(
-          value.StdString(), screen_size[width_index],
-          context_->DevicePixelRatio());
-    } else if (value.IsNumber()) {
-      avoid_keyboard_spacing_in_lynx_view_ = static_cast<float>(value.Number());
+      pixel_ratio = context_->DevicePixelRatio();
     }
+    avoid_keyboard_spacing_in_lynx_view_ =
+        ResolveKeyboardSpacing(value, avoid_keyboard_spacing_in_lynx_view_,
+                               screen_size[0], pixel_ratio);
     context_->GetUIOwner()->AvoidKeyboardPropsDidChangeForOwner(
         this, avoid_keyboard_in_lynx_view_,
         avoid_keyboard_spacing_in_lynx_view_);

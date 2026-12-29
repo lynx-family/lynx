@@ -44,6 +44,7 @@ group("default") {
       deps += [
         "platform/harmony/lynx_harmony/src/main/cpp/gesture/testing:harmony_gesture_baseline_unittests_exec",
         "platform/harmony/lynx_harmony/src/main/cpp/ui/testing:harmony_ui_exposure_unittests_exec",
+        "platform/harmony/lynx_xelement/input/testing:harmony_keyboard_spacing_unittests_exec",
       ]
     }
     if (is_mac || is_linux || is_win) {
