@@ -9,6 +9,8 @@ import type { SelectionChangeEvent } from '../../types/common/element/text';
 // Props Types Check
 {
   <text text-maxline={'1'} />;
+  <text justify-threshold={0.25} />;
+  <text justify-threshold="0.25" />;
   <text text-maxlength={'1'} />;
   <text enable-font-scaling={true} />;
   <text text-vertical-align={'top'} />;
