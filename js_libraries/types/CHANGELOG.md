@@ -2,6 +2,7 @@
 
 ## 4.6.1
 
+- Document that `lynx.fetchBundle(url).then(callback)` can invoke the callback synchronously when the result is already available.
 - Add `experimental-enable-parallel-render` to `<frame>` on Android to run child engines in parallel and group their first UI flush. It defaults to `false`.
 
 ## 4.6.0
