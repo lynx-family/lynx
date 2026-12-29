@@ -9,9 +9,11 @@ import hashlib
 import json
 import os
 import re
+import stat
 import string
 import subprocess
 import sys
+import tempfile
 from importlib import reload
 
 import css_parser_gn_generator
@@ -101,9 +103,27 @@ def check_and_get_defines():
             raise ValueError(f"Check failed: Duplicate name value '{name}'. ")
         name_set.add(name)
 
-    # Overwrite property_index.json when all check passed
-    with open(os.path.join("./", "property_index.json"), "w", encoding="utf-8") as f:
-        json.dump(mid_json, f, ensure_ascii=False, indent=4)
+    # Publish a complete index so concurrent keyword generators never read a
+    # truncated file. Avoid replacing the index when its contents are unchanged.
+    if mid_json != property_index:
+        index_path = os.path.join("./", "property_index.json")
+        temporary_path = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                dir=".",
+                prefix="property_index.",
+                suffix=".tmp",
+                delete=False,
+            ) as f:
+                temporary_path = f.name
+                json.dump(mid_json, f, ensure_ascii=False, indent=4)
+            os.chmod(temporary_path, stat.S_IMODE(os.stat(index_path).st_mode))
+            os.replace(temporary_path, index_path)
+        finally:
+            if temporary_path is not None and os.path.exists(temporary_path):
+                os.unlink(temporary_path)
 
     # Return combined_data
     combined_data = []
