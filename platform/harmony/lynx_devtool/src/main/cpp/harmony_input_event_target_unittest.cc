@@ -236,8 +236,11 @@ TEST(HarmonyInputEventTargetTest, CancelsActivePointerWhenWindowChanges) {
   target.UpdateWindowInfo(MakeWindowInfo());
   ASSERT_TRUE(target.InjectPointerEvent(
       MakePointerEvent(input::PointerEventType::kDown)));
+  EXPECT_TRUE(target.HasActiveTouchSequence());
 
-  target.UpdateWindowInfo(MakeWindowInfo(8));
+  auto resized_window = MakeWindowInfo();
+  resized_window.width_px += 100;
+  target.UpdateWindowInfo(resized_window);
 
   ASSERT_EQ(injector->events.size(), 2u);
   EXPECT_EQ(injector->events[1].action, HarmonyTouchEventAction::kCancel);
@@ -245,6 +248,7 @@ TEST(HarmonyInputEventTargetTest, CancelsActivePointerWhenWindowChanges) {
   EXPECT_EQ(injector->events[1].window_x, 20);
   EXPECT_EQ(injector->events[1].window_y, 40);
   EXPECT_TRUE(target.GetPointerCapabilities().supports_touch);
+  EXPECT_FALSE(target.HasActiveTouchSequence());
 }
 
 TEST(HarmonyInputEventTargetTest, CancelsMismatchedPointerSequence) {

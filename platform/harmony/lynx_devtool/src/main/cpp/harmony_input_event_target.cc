@@ -88,6 +88,11 @@ input::PointerCapabilities HarmonyInputEventTarget::GetPointerCapabilities()
   return capabilities;
 }
 
+bool HarmonyInputEventTarget::HasActiveTouchSequence() const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return ActivePointerCountLocked() != 0;
+}
+
 bool HarmonyInputEventTarget::InjectPointerEvent(
     const input::PointerEvent& event) {
   std::lock_guard<std::mutex> lock(mutex_);

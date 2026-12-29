@@ -719,6 +719,30 @@ TEST_F(InspectorInputAgentTest,
   EXPECT_EQ(events[2].pointers[0].id, 4);
 }
 
+TEST_F(InspectorInputAgentTest, TapResumesAfterPlatformCancelsTouches) {
+  using input::PointerEventType;
+  struct WindowInputTarget : lynx::testing::InputEventTargetMock {
+    bool HasActiveTouchSequence() const override { return active; }
+    bool active = true;
+  };
+  auto target = std::make_shared<WindowInputTarget>();
+  platform_facade_->SetInputEventTarget(target);
+  Dispatch(BuildDispatchTouchMessage(1, "touchStart", {TouchPoint(10, 20, 6)}));
+  ASSERT_TRUE(message_sender_->WaitForMessageCount(1));
+  ASSERT_TRUE(LastResponse()["result"].isObject()) << LastResponse();
+
+  GetUIThread().GetTaskRunner()->PostSyncTask(
+      [&]() { target->active = false; });
+  Dispatch(BuildTapMessage(2));
+  ASSERT_TRUE(message_sender_->WaitForMessageCount(2));
+  EXPECT_TRUE(LastResponse()["result"].isObject()) << LastResponse();
+  const auto events = target->Events();
+  ASSERT_EQ(events.size(), 3u);
+  EXPECT_EQ(events[0].type, PointerEventType::kDown);
+  EXPECT_EQ(events[1].type, PointerEventType::kDown);
+  EXPECT_EQ(events[2].type, PointerEventType::kUp);
+}
+
 TEST_F(InspectorInputAgentTest, EmulateTouchFromMouseEventReturnsSuccess) {
   Dispatch(BuildTouchMessage(36));
 

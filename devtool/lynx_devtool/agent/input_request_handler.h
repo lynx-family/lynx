@@ -70,6 +70,7 @@ class InputRequestHandler {
   bool UpdateTouchSequence(input::InputEventTarget& target,
                            input::PointerEventType type,
                            const TouchPoints& request);
+  void DiscardCanceledTouches(const input::InputEventTarget* target);
   bool CancelActiveTouches(input::InputEventTarget* target);
   bool EnsureSyntheticGestureController(
       const std::shared_ptr<CDPResponder>& responder,
