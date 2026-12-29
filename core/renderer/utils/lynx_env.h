@@ -164,6 +164,7 @@ class LYNX_EXPORT_FOR_DEVTOOL LynxEnv {
     ENABLE_PAUSE_ELEMENT_VSYNC_IN_BACKGROUND,
     ENABLE_UNIFIED_GESTURE_HANDLER,
     V8_IDLE_TIMEOUT_MS,
+    ENABLE_SYNC_FETCH_BUNDLE_CALLBACK,
     // Please add new enum values above
     END_MARK,  // Keep this as the last enum value, and do not use
   };
@@ -358,6 +359,9 @@ class LYNX_EXPORT_FOR_DEVTOOL LynxEnv {
             {Key::ENABLE_ANIMATION_ROUTING, "enable_animation_routing"},
             {Key::ENABLE_PAUSE_ELEMENT_VSYNC_IN_BACKGROUND,
              "enable_pause_element_vsync_in_background"},
+            // NOLINT(harmony-trail-key): Settings-only on Harmony.
+            {Key::ENABLE_SYNC_FETCH_BUNDLE_CALLBACK,
+             "enable_sync_fetch_bundle_callback"},
         });
     auto it = (*env_key_to_string_map).find(key);
     DCHECK(it != (*env_key_to_string_map).end());
