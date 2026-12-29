@@ -17,6 +17,7 @@
 #include "base/include/string/string_number_convert.h"
 #include "base/include/value/array.h"
 #include "core/renderer/dom/fiber/platform_types.h"
+#include "core/renderer/dom/fragment/event/platform_observer_scheduler.h"
 #include "core/renderer/dom/lynx_get_ui_result.h"
 #include "core/renderer/ui_wrapper/painting/native_painting_context_platform_ref.h"
 #include "core/renderer/ui_wrapper/painting/platform_renderer_impl.h"
@@ -602,7 +603,7 @@ bool PlatformEventTargetHelper::SetEventRootOffsetToPageRoot(int32_t root_id,
 }
 
 bool PlatformEventTargetHelper::EnsureEventRootOffsetToPageRoot(
-    int32_t root_id) {
+    int32_t root_id, ObserverSampleContext* context) {
   if (GetOSType() != OSType::kHarmony || root_id == kRootId) {
     return true;
   }
@@ -614,8 +615,12 @@ bool PlatformEventTargetHelper::EnsureEventRootOffsetToPageRoot(
   if (root && root->IsTransferRoot()) {
     return true;
   }
-  auto origin = GetRootOriginOnScreen(root_id);
-  auto page_origin = GetRootOriginOnScreen(kRootId);
+  const auto screen_origin = [&](int32_t sign) {
+    return context ? context->RootOrigin(sign, CoordinateSpace::kScreen)
+                   : GetRootOriginOnScreen(sign);
+  };
+  auto origin = screen_origin(root_id);
+  auto page_origin = screen_origin(kRootId);
   if (!origin || !page_origin) {
     return false;
   }

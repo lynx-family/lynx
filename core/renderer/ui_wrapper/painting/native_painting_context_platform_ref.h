@@ -22,7 +22,10 @@
 #include "core/renderer/dom/fragment/event/platform_event_bundle.h"
 #include "core/renderer/dom/fragment/event/platform_event_emitter.h"
 #include "core/renderer/dom/fragment/event/platform_event_handler.h"
+#include "core/renderer/dom/fragment/event/platform_event_target_exposure.h"
 #include "core/renderer/dom/fragment/event/platform_event_target_helper.h"
+#include "core/renderer/dom/fragment/event/platform_intersection_observer.h"
+#include "core/renderer/dom/fragment/event/platform_observer_scheduler.h"
 #include "core/renderer/dom/fragment/event/platform_position_change_observer.h"
 #include "core/renderer/dom/fragment/event/platform_text_event_target.h"
 #include "core/renderer/ui_wrapper/painting/platform_renderer.h"
@@ -40,17 +43,21 @@ class Event;
 
 namespace tasm {
 
-class PlatformEventTargetExposure;
-
 class NativePaintingCtxPlatformRef
     : public PaintingCtxPlatformRef,
       public std::enable_shared_from_this<NativePaintingCtxPlatformRef> {
+  friend class PlatformObserverScheduler;
+
  public:
   explicit NativePaintingCtxPlatformRef(
       std::unique_ptr<PlatformRendererFactory> view_factory);
   ~NativePaintingCtxPlatformRef() override = default;
 
   void Destroy();
+  void UpdateIntersectionObserver(IntersectionObserverCommand command);
+  void DeliverIntersectionObservers(
+      IntersectionObserverNotifications notifications);
+  void SetIntersectionObserverHostAttached(bool attached);
   void ScheduleDestroyImage(int32_t image_key);
 
   void CreatePlatformRenderer(int id, PlatformRendererType type,
@@ -180,12 +187,14 @@ class NativePaintingCtxPlatformRef
   void RequestPositionChangeCheck();
   // Refresh positions before input callbacks consume them.
   void DispatchPositionChangeEvents();
-  int GetExposureIntervalMs() const;
   // Invoke the method of the ui element.
   void InvokeUIMethod(
       int32_t id, const std::string &method, const lepus::Value &params,
       base::MoveOnlyClosure<void, int32_t, const pub::Value &> callback);
 
+  virtual bool GetEventRootHostSize(int32_t root_id, float size[2]) {
+    return false;
+  }
   virtual bool GetRootLocation(int32_t root_id, CoordinateSpace space,
                                float location[2]) {
     return false;
@@ -247,8 +256,10 @@ class NativePaintingCtxPlatformRef
   std::unique_ptr<PlatformEventTargetHelper> event_target_helper_ =
       std::make_unique<PlatformEventTargetHelper>(this);
   fml::RefPtr<fml::TaskRunner> event_target_task_runner_;
-  std::shared_ptr<PlatformEventTargetExposure> event_target_exposure_;
-  PlatformPositionChangeObserver position_change_observer_;
+  PlatformObserverScheduler observer_scheduler_{*this};
+  PlatformEventTargetExposure event_target_exposure_{this};
+  PlatformPositionChangeObserver position_change_observer_{this};
+  PlatformIntersectionObserverManager intersection_observer_;
   base::InlineOrderedFlatMap<int32_t, PlatformEventBundle, 64>
       platform_event_bundles_;
   base::InlineOrderedFlatMap<int32_t, std::vector<PlatformTextEventTargetRange>,

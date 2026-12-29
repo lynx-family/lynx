@@ -30,7 +30,7 @@ void CopyMetrics(const float* source, float target[4]) {
 
 PlatformRendererImpl::PlatformRendererImpl(int id, PlatformRendererType type,
                                            const base::String& tag)
-    : id_(id), type_(type), tag_name_(tag), opacity_{} {
+    : id_(id), type_(type), tag_name_(tag) {
   is_platform_extended_renderer_ =
       (type_ == PlatformRendererType::kUnknown && !tag_name_.empty());
   is_overlay_ = IsOverlayTag(tag_name_);
@@ -178,7 +178,7 @@ void PlatformRendererImpl::UpdateSubtreeProperty(
     const SubtreeProperty* p = display_list.GetSubtreePropertiesData() + i;
     switch (p->type) {
       case DisplayListSubtreePropertyOpType::kOpacity:
-        opacity_ = *p;
+        opacity_ = p->data.opacity;
         break;
       case DisplayListSubtreePropertyOpType::kTransform:
         *transform_ = *p;

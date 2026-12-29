@@ -198,6 +198,18 @@ Value AppProxy::get(Runtime* rt, const PropNameID& name) {
       return Value::undefined();
     }
     return Value(native_app->GetPageOptions().IsFragmentLayerRender());
+  } else if (methodName == "intersectionObserverCommand") {
+    return Function::createFromHostFunction(
+        *rt, PropNameID::forAscii(*rt, "intersectionObserverCommand"), 6,
+        [this](Runtime& rt, const Value&, const Value* args,
+               size_t count) -> base::expected<Value, JSINativeException> {
+          if (auto* app = native_app_.Lock();
+              app && !app->IsDestroying() &&
+              app->GetPageOptions().IsFragmentLayerRender()) {
+            app->UpdateIntersectionObserver(rt, args, count);
+          }
+          return Value::undefined();
+        });
   } else if (methodName == "loadScript") {
     return Function::createFromHostFunction(
         *rt, PropNameID::forAscii(*rt, "loadScript"), 1,
@@ -1865,6 +1877,7 @@ std::vector<PropNameID> AppProxy::getPropertyNames(Runtime& rt) {
       "id",
       "__pageUrl",
       "isFragmentLayerRender",
+      "intersectionObserverCommand",
       "loadScript",
       "readScript",
       "readDynamicComponentScripts",
@@ -2313,6 +2326,7 @@ void App::EvaluateScript(const std::string& url, std::string script,
 }
 
 void App::OnAppReload(tasm::TemplateData init_data) {
+  ResetPlatformIntersectionObservers();
   auto rt = rt_.Lock();
   if (rt && js_app_.isObject()) {
     Scope scope(*rt);
@@ -3270,6 +3284,56 @@ void App::AddFont(const lepus::Value& font, ApiCallBack callback) {
     return;
   }
   delegate_->AddFont(font, std::move(callback));
+}
+
+void App::ResetPlatformIntersectionObservers() {
+  if (!intersection_observer_manager_.Reset()) {
+    return;
+  }
+  if (auto rt = rt_.Lock(); rt && js_app_.isObject()) {
+    Scope scope(*rt);
+    auto app = js_app_.getObject(*rt);
+    auto reset =
+        app.getPropertyAsFunction(*rt, "resetPlatformIntersectionObservers");
+    if (reset) {
+      reset->callWithThis(*rt, app, {});
+    }
+  }
+}
+
+void App::UpdateIntersectionObserver(Runtime& rt, const Value* args,
+                                     size_t count) {
+  if (auto command =
+          intersection_observer_manager_.PrepareCommand(rt, args, count)) {
+    delegate_->UpdateIntersectionObserver(std::move(*command));
+  }
+}
+
+void App::DeliverIntersectionObserver(
+    tasm::IntersectionObserverNotification notification) {
+  BASE_STATIC_STRING_DECL(kObserverId, "observerId");
+  BASE_STATIC_STRING_DECL(kCallbackId, "callbackId");
+  BASE_STATIC_STRING_DECL(kPayload, "payload");
+  if (!intersection_observer_manager_.CanDeliver(notification) ||
+      !IsJsAppStateValid()) {
+    return;
+  }
+  if (notification.global_event) {
+    auto event = lepus::Value(lepus::Dictionary::Create());
+    event.SetProperty(kObserverId, lepus::Value(notification.observer_id));
+    event.SetProperty(kCallbackId, lepus::Value(notification.callback_id));
+    event.SetProperty(kPayload, std::move(notification.payload));
+    SendGlobalEvent("onIntersectionObserver", event);
+    return;
+  }
+  if (auto rt = rt_.Lock()) {
+    Scope scope(*rt);
+    auto data = valueFromLepus(*rt, notification.payload);
+    if (data) {
+      OnIntersectionObserverEvent(notification.observer_id,
+                                  notification.callback_id, std::move(*data));
+    }
+  }
 }
 
 void App::OnIntersectionObserverEvent(int32_t observer_id, int32_t callback_id,

@@ -26,6 +26,7 @@
 #include "core/runtime/common/js_error_reporter.h"
 #include "core/runtime/js/bindings/api_call_back.h"
 #include "core/runtime/js/bindings/event/context_proxy_in_js.h"
+#include "core/runtime/js/bindings/js_intersection_observer_manager.h"
 #include "core/runtime/js/bindings/js_task_adapter.h"
 #include "core/runtime/js/js_bundle_holder.h"
 #include "core/runtime/js/jsi/jsi.h"
@@ -122,6 +123,10 @@ class App {
 
   // native call to js
   void OnAppReload(tasm::TemplateData init_data);
+  void ResetPlatformIntersectionObservers();
+  void UpdateIntersectionObserver(Runtime& rt, const Value* args, size_t count);
+  void DeliverIntersectionObserver(
+      tasm::IntersectionObserverNotification notification);
   void NotifyUpdatePageData(uint64_t trace_flow_id);
   void NotifyUpdateCardConfigData();
   void CallFunction(const std::string& module_id, const std::string& method_id,
@@ -379,6 +384,7 @@ class App {
   std::unique_ptr<JsTaskAdapter> js_task_adapter_;
   Object nativeModuleProxy_;
   ApiCallBackManager api_callback_manager_;
+  JSIntersectionObserverManager intersection_observer_manager_;
   std::unique_ptr<lynx::runtime::LynxApiHandler> api_handler_;
   std::shared_ptr<JSIObjectWrapperManager> jsi_object_wrapper_manager_;
   tasm::PackageInstanceDSL app_dsl_;

@@ -304,6 +304,15 @@ void BTSRuntimeMediator::SelectComponent(const std::string& component_id,
       });
 }
 
+void BTSRuntimeMediator::UpdateIntersectionObserver(
+    tasm::IntersectionObserverCommand command) {
+  if (engine_actor_) {
+    engine_actor_->Act([command = std::move(command)](auto& engine) mutable {
+      engine->UpdateIntersectionObserver(std::move(command));
+    });
+  }
+}
+
 void BTSRuntimeMediator::InvokeUIMethod(tasm::NodeSelectRoot root,
                                         tasm::NodeSelectOptions options,
                                         std::string method,

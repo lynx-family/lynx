@@ -20,6 +20,13 @@ void ElementSelector::Distribute(SelectorItem* root,
     case NodeSelectOptions::IdentifierType::REF_ID:
       SelectByRefId(root, options);
       break;
+    case NodeSelectOptions::IdentifierType::ID_SELECTOR:
+      SelectImpl(root,
+                 {SelectElementToken(options.identifier,
+                                     SelectElementToken::Type::ID_SELECTOR,
+                                     SelectElementToken::Combinator::LAST)},
+                 0, SelectImplOptions(options));
+      break;
     case NodeSelectOptions::IdentifierType::ELEMENT_ID: {
       SelectByElementId(root, options);
       break;

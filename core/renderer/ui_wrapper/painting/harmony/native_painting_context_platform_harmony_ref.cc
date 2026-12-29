@@ -4,6 +4,8 @@
 
 #include "core/renderer/ui_wrapper/painting/harmony/native_painting_context_platform_harmony_ref.h"
 
+#include <arkui/native_node.h>
+
 #include <utility>
 
 #include "core/value_wrapper/value_impl_lepus.h"
@@ -61,6 +63,31 @@ void NativePaintingCtxPlatformHarmonyRef::SetNeedMarkPaintEndTiming(
 std::vector<float> NativePaintingCtxPlatformHarmonyRef::GetTransformValue(
     int32_t sign, const std::vector<float>& offsets) {
   return GetTransformValueForEventTarget(sign, offsets);
+}
+
+bool NativePaintingCtxPlatformHarmonyRef::GetEventRootHostSize(int32_t root_id,
+                                                               float size[2]) {
+  const auto renderer = renderer_context_.lock();
+  auto* owner = renderer ? renderer->GetUIOwner() : nullptr;
+  auto* page = owner && !owner->Destroyed() ? owner->Root() : nullptr;
+  if (!page || !page->IsAttachedToViewTree() || !owner->Context()) {
+    return false;
+  }
+  auto* node = page->GetProxyNode();
+  if (root_id != kRootId) {
+    auto* root = owner->FindUIBySign(root_id);
+    node = root ? root->RootNode() : nullptr;
+  }
+  const float density = owner->Context()->ScaledDensity();
+  ArkUI_IntSize layout{};
+  if (!node || density <= 0.f ||
+      OH_ArkUI_NodeUtils_GetLayoutSize(node, &layout) !=
+          ARKUI_ERROR_CODE_NO_ERROR) {
+    return false;
+  }
+  size[0] = layout.width / density;
+  size[1] = layout.height / density;
+  return true;
 }
 
 bool NativePaintingCtxPlatformHarmonyRef::GetRootLocation(int32_t root_id,

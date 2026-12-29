@@ -189,7 +189,8 @@ export abstract class BaseApp<
         this.__internal__callLynxSetModule.bind(this)
       );
       this._intersectionObserverManager = new IntersectionObserverManager(
-        this.NativeModules
+        this.NativeModules,
+        this._nativeApp
       );
 
       this._exposureManager = new ExposureManager(this.NativeModules);
@@ -407,6 +408,10 @@ export abstract class BaseApp<
     this.lynx['createIntersectionObserver'] = this._apiList[
       'createIntersectionObserver'
     ] as CreateIntersectionObserverFunc;
+  }
+
+  resetPlatformIntersectionObservers(): void {
+    this._intersectionObserverManager.resetPlatformObservers();
   }
 
   onIntersectionObserverEvent(

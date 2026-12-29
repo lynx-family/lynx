@@ -15,6 +15,7 @@ struct NodeSelectOptions {
     CSS_SELECTOR = 0,
     REF_ID = 1,
     ELEMENT_ID = 2,
+    ID_SELECTOR = 3,
   };
 
   NodeSelectOptions(const IdentifierType identifier_type,
@@ -40,6 +41,9 @@ struct NodeSelectOptions {
         break;
       case IdentifierType::ELEMENT_ID:
         str += "ELEMENT_ID";
+        break;
+      case IdentifierType::ID_SELECTOR:
+        str += "ID_SELECTOR";
         break;
     }
     str.append(", identifier: ")

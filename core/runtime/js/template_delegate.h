@@ -15,6 +15,7 @@
 #include "core/public/pipeline_option.h"
 #include "core/public/prop_bundle.h"
 #include "core/public/vsync_observer_interface.h"
+#include "core/renderer/dom/fragment/event/platform_intersection_observer.h"
 #include "core/renderer/dom/vdom/radon/node_select_options.h"
 #include "core/resource/lazy_bundle/bundle_resource_info.h"
 #include "core/runtime/common/bindings/event/context_proxy.h"
@@ -118,6 +119,8 @@ class TemplateDelegate : public ContextProxy::Delegate,
           response_promise) = 0;
 
   virtual void OnRuntimeReady() = 0;
+  virtual void UpdateIntersectionObserver(
+      tasm::IntersectionObserverCommand command) {}
 
   virtual void OnErrorOccurred(base::LynxError error) = 0;
 

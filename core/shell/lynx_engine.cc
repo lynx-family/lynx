@@ -15,7 +15,9 @@
 #include "core/renderer/dom/element.h"
 #include "core/renderer/dom/element_manager.h"
 #include "core/renderer/dom/element_tree_serializer.h"
+#include "core/renderer/dom/fragment/event/platform_event_bundle.h"
 #include "core/renderer/dom/lynx_get_ui_result.h"
+#include "core/renderer/dom/vdom/radon/node_select_options.h"
 #include "core/renderer/dom/vdom/radon/radon_node.h"
 #include "core/renderer/ui_wrapper/layout/list_node.h"
 #include "core/renderer/utils/base/base_def.h"
@@ -774,6 +776,69 @@ void LynxEngine::FetchBundle(
     const std::shared_ptr<runtime::ResponsePromise<tasm::BundleResourceInfo>>&
         response_promise) {
   tasm_->FetchBundle(bundle_url, response_promise);
+}
+
+void LynxEngine::UpdateIntersectionObserver(
+    tasm::IntersectionObserverCommand command) {
+  using Operation = tasm::IntersectionObserverCommand::Operation;
+  if (!tasm_ || !tasm_->GetPageOptions().IsFragmentLayerRender()) {
+    return;
+  }
+  auto* page = tasm_->page_proxy();
+  const auto& manager = page->element_manager();
+  if (command.operation == Operation::kElement ||
+      command.operation == Operation::kObserve) {
+    const auto& selector = command.selector;
+    tasm::Element* element = nullptr;
+    if (selector.size() > 1 && selector.front() == '#') {
+      const std::string component_id =
+          command.component_id == "-1" ? "" : command.component_id;
+      tasm::NodeSelectOptions options(
+          tasm::NodeSelectOptions::IdentifierType::ID_SELECTOR,
+          selector.substr(1));
+      auto nodes = page->SelectElements(
+          tasm::NodeSelectRoot::ByComponentId(component_id), options);
+      if (nodes.empty()) {
+        options.only_current_component = false;
+        nodes = page->SelectElements(tasm::NodeSelectRoot::ByComponentId(""),
+                                     options);
+      }
+      if (!nodes.empty()) {
+        element = nodes.front();
+      }
+    } else if (command.operation == Operation::kObserve) {
+      int32_t unique_id;
+      if (tasm::ParseIntStrict(selector, &unique_id)) {
+        element = manager->node_manager()->Get(unique_id);
+      }
+    } else {
+      return;
+    }
+    if (element) {
+      command.sign = element->impl_id();
+    } else if (command.operation == Operation::kObserve) {
+      return;
+    }
+  }
+  if (command.operation == Operation::kCreate) {
+    const auto config = tasm_->GetPageConfig();
+    command.options.initial_ratio_compatibility =
+        config &&
+        config->GetEnableIntersectionObserverInitialRatioCompatibility();
+  }
+  manager->painting_context()->UpdateIntersectionObserver(std::move(command));
+  manager->ScheduleUIOperationFlush();
+}
+
+void LynxEngine::ResetIntersectionObservers() {
+  tasm::IntersectionObserverCommand command;
+  command.operation = tasm::IntersectionObserverCommand::Operation::kReset;
+  UpdateIntersectionObserver(std::move(command));
+}
+
+void LynxEngine::DeliverIntersectionObservers(
+    tasm::IntersectionObserverNotifications notifications) {
+  delegate_->DeliverIntersectionObservers(std::move(notifications));
 }
 
 void LynxEngine::InvokeUIMethod(const tasm::NodeSelectRoot& root,

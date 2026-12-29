@@ -137,6 +137,17 @@ UIView* NativePaintingCtxPlatformDarwinRef::GetEventRootHostView(int32_t root_id
   return root.touchEventSourceView ?: root.view;
 }
 
+bool NativePaintingCtxPlatformDarwinRef::GetEventRootHostSize(int32_t root_id, float size[2]) {
+  UIView* host = GetEventRootHostView(root_id);
+  if (host.window == nil) {
+    return false;
+  }
+  const CGSize bounds = host.bounds.size;
+  size[0] = bounds.width;
+  size[1] = bounds.height;
+  return true;
+}
+
 bool NativePaintingCtxPlatformDarwinRef::GetRootLocation(int32_t root_id, CoordinateSpace space,
                                                          float location[2]) {
   UIView* host = GetEventRootHostView(root_id);

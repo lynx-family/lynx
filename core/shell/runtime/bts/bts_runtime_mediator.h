@@ -107,6 +107,8 @@ class BTSRuntimeMediator : public runtime::TemplateDelegate {
           response_promise) override;
 
   void OnRuntimeReady() override;
+  void UpdateIntersectionObserver(
+      tasm::IntersectionObserverCommand command) override;
   void OnErrorOccurred(base::LynxError error) override;
 
   void OnModuleMethodInvoked(const std::string& module,

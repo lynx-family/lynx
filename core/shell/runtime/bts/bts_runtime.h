@@ -102,6 +102,9 @@ class BTSRuntime final {
                       const std::string& method_id,
                       const lepus::Value& arguments);
 
+  void DeliverIntersectionObservers(
+      tasm::IntersectionObserverNotifications notifications);
+  void ResetPlatformIntersectionObservers();
   void CallIntersectionObserver(int32_t observer_id, int32_t callback_id,
                                 runtime::js::Value data);
 

@@ -19,6 +19,7 @@
 #import <Lynx/LynxService.h>
 #import <Lynx/LynxServiceTextProtocol.h>
 #import <Lynx/LynxTemplateRender+Internal.h>
+#import <Lynx/LynxThreadManager.h>
 #import <Lynx/LynxTouchHandler+Internal.h>
 #import <Lynx/LynxUIContext+Internal.h>
 #import <Lynx/LynxUIKitAPIAdapter.h>
@@ -431,6 +432,11 @@ static id<LynxServiceTextProtocol> getTextService() {
     return;
   }
   _paintingCtxPlatformRef = platform_ref;
+  [LynxThreadManager runBlockInMainQueueImmediately:^{
+    if (auto *ref = CastToNativePaintingCtxPlatformRef(self->_paintingCtxPlatformRef)) {
+      ref->SetIntersectionObserverHostAttached(self->_containerView.window != nil);
+    }
+  }];
 }
 
 - (void)setLynxEngineActorForPlatformContextRef:
@@ -581,6 +587,9 @@ static id<LynxServiceTextProtocol> getTextService() {
 
 - (void)didMoveToWindow:(BOOL)windowIsNil {
   [_uiOwner didMoveToWindow:windowIsNil];
+  if (auto *ref = CastToNativePaintingCtxPlatformRef(_paintingCtxPlatformRef)) {
+    ref->SetIntersectionObserverHostAttached(!windowIsNil);
+  }
 }
 
 #pragma mark - View

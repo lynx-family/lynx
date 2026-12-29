@@ -130,6 +130,8 @@ bool RadonNodeSelector::IsTokenSatisfied(RadonBase* base,
   switch (token.type) {
     case SelectElementToken::Type::CSS_SELECTOR:
       return node->ContainsSelector(token.selector_string);
+    case SelectElementToken::Type::ID_SELECTOR:
+      return node->id_selector().str() == token.selector_string;
     case SelectElementToken::Type::REF_ID: {
       BASE_STATIC_STRING_DECL(kReactRef, "react-ref");
       auto iter = node->attributes().find(kReactRef);

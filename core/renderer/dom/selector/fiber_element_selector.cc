@@ -142,6 +142,9 @@ bool FiberElementSelector::IsTokenSatisfied(Element* node,
         return node->data_model()->ContainsSelector(token.selector_string);
       }
       return false;
+    case SelectElementToken::Type::ID_SELECTOR:
+      return node->data_model() &&
+             node->GetIdSelector().str() == token.selector_string;
     case SelectElementToken::Type::REF_ID: {
       if (!node->data_model()) {
         return false;

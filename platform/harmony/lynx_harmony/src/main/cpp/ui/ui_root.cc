@@ -141,16 +141,18 @@ void UIRoot::OnNodeEvent(ArkUI_NodeEvent* event) {
   } else if (event_type == NODE_EVENT_ON_ATTACH) {
     is_root_attached_ = true;
     context_->OnRootAttachedToViewTree();
-    if (dispatcher) {
-      if (auto input_context = context_->GetNativePaintingContext()) {
-        input_context->NotifyInputRootStateChanged(Sign(), true, false);
+    if (auto ref = context_->GetNativePaintingContext()) {
+      ref->SetIntersectionObserverHostAttached(true);
+      if (dispatcher) {
+        ref->NotifyInputRootStateChanged(Sign(), true, false);
       }
     }
   } else if (event_type == NODE_EVENT_ON_DETACH) {
     is_root_attached_ = false;
-    if (dispatcher) {
-      if (auto input_context = context_->GetNativePaintingContext()) {
-        input_context->NotifyInputRootStateChanged(Sign(), false, false);
+    if (auto ref = context_->GetNativePaintingContext()) {
+      ref->SetIntersectionObserverHostAttached(false);
+      if (dispatcher) {
+        ref->NotifyInputRootStateChanged(Sign(), false, false);
       }
     }
     context_->OnRootDetachedFromViewTree();

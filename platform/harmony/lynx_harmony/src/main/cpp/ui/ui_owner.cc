@@ -252,6 +252,9 @@ UIBase* UIOwner::CreateFragmentLayerRootHost(int sign) {
   }
   auto* root = Root();
   ui_holder_[sign] = root_;
+  if (auto ref = context_->GetNativePaintingContext()) {
+    ref->SetIntersectionObserverHostAttached(root->IsAttachedToViewTree());
+  }
   if (!root_ui_created_) {
     root_ui_created_ = true;
     if (attach_lynx_page_ui_callback_) {

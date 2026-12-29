@@ -136,6 +136,7 @@ class PlatformRendererContext {
   void ApplyListScrollState(int32_t sign, float scroll_x, float scroll_y,
                             float content_width, float content_height,
                             bool cmp_managed);
+  bool GetEventRootHostSize(int32_t root_id, float size[2]);
   std::vector<float> GetScreenSize();
   PlatformTextEventTargetRegions GetTextEventTargetRegions(
       int32_t text_id,

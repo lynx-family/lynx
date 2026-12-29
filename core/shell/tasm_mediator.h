@@ -160,6 +160,9 @@ class TasmMediator : public LynxEngine::Delegate {
   void OnDataUpdatedByNative(tasm::TemplateData data,
                              const bool reset) override;
 
+  void DeliverIntersectionObservers(
+      tasm::IntersectionObserverNotifications notifications) override;
+
   void OnJSAppReload(
       tasm::TemplateData data,
       const std::shared_ptr<tasm::PipelineOptions>& pipeline_options) override;

@@ -6,15 +6,11 @@
 #define CORE_RENDERER_DOM_FRAGMENT_EVENT_PLATFORM_EVENT_TARGET_EXPOSURE_H_
 
 #include <cstdint>
-#include <memory>
 #include <set>
 #include <string>
 #include <unordered_map>
-#include <utility>
 
 #include "base/include/fml/memory/ref_ptr.h"
-#include "base/include/fml/task_runner.h"
-#include "base/include/fml/time/time_delta.h"
 #include "core/value_wrapper/value_impl_lepus.h"
 
 struct CommonAncestorRect {
@@ -33,11 +29,10 @@ struct ExposureTargetMeta {
 namespace lynx::tasm {
 
 class NativePaintingCtxPlatformRef;
+class ObserverSampleContext;
 class PlatformEventTarget;
-class PlatformEventTargetHelper;
 
-class PlatformEventTargetExposure
-    : public std::enable_shared_from_this<PlatformEventTargetExposure> {
+class PlatformEventTargetExposure {
  public:
   class ExposureTargetDetail {
    public:
@@ -71,12 +66,9 @@ class PlatformEventTargetExposure
   };
 
   explicit PlatformEventTargetExposure(
-      NativePaintingCtxPlatformRef* platform_ref,
-      fml::RefPtr<fml::TaskRunner> task_runner)
-      : platform_ref_(platform_ref), task_runner_(std::move(task_runner)) {}
+      NativePaintingCtxPlatformRef* platform_ref)
+      : platform_ref_(platform_ref) {}
 
-  void SetIntervalMs(int interval_ms);
-  int IntervalMs() const { return interval_ms_; }
   void AddExposureTarget(const fml::RefPtr<PlatformEventTarget>& target,
                          const lepus::Value& option);
   void RemoveExposureTarget(const fml::RefPtr<PlatformEventTarget>& target,
@@ -86,38 +78,29 @@ class PlatformEventTargetExposure
   // Clear cached targets in an event root before rebuilding it.
   void ClearExposureTargetsInEventRoot(int32_t root_id);
   void ClearExposureTargetMap();
-  void DidRebuildExposureTargetMap();
-  void InvalidateWindowRect();
-  void StartExposureCheck();
+  void RefreshVisibleTargetRefs();
+  bool NeedsCheck() const {
+    return enabled_ &&
+           (!exposure_target_map_.empty() || !visible_target_before_.empty());
+  }
+  void DoExposureCheck(ObserverSampleContext& context);
+  void StartExposureCheck() { enabled_ = true; }
   void StopExposureCheck(const lepus::Value& options = lepus::Value());
 
  private:
   void AddCommonAncestorRectMap(PlatformEventTarget* target);
   void RemoveCommonAncestorRectMap(PlatformEventTarget* target);
   void ResetCommonAncestorRectMap();
-  void UpdateWindowRectIfNeeded(PlatformEventTargetHelper* helper);
-  void RefreshVisibleTargetRefs();
-  void ScheduleNextExposureCheck();
-  void DoExposureCheck();
+  void DisappearAll();
   void SendEvent(const std::set<ExposureTargetDetail>& targets,
                  const std::string& event_name) const;
   ExposureTargetMeta ParseExposureTargetMeta(const lepus::Value& detail);
 
   NativePaintingCtxPlatformRef* platform_ref_{nullptr};
-  fml::RefPtr<fml::TaskRunner> task_runner_;
   std::unordered_map<std::string, ExposureTargetDetail> exposure_target_map_;
   std::unordered_map<int32_t, CommonAncestorRect> common_ancestor_rect_map_;
   std::set<ExposureTargetDetail> visible_target_before_;
-  float window_rect_[4] = {0, 0, 0, 0};
-  bool window_rect_valid_{false};
-  int interval_ms_{50};
-  // A posted delayed task cannot be cancelled, so keep scheduling intent,
-  // pending task state, and stop generation separate.
-  bool exposure_check_enabled_{false};
-  bool exposure_check_task_pending_{false};
-  bool rebuilding_exposure_target_map_{false};
-  bool resume_exposure_check_after_rebuild_{false};
-  uint32_t exposure_check_generation_{0};
+  bool enabled_{true};
 };
 
 }  // namespace lynx::tasm

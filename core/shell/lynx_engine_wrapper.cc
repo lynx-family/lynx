@@ -4,6 +4,7 @@
 
 #include "core/shell/lynx_engine_wrapper.h"
 
+#include "core/renderer/ui_wrapper/painting/native_painting_context_platform_ref.h"
 #include "core/shell/lynx_shell.h"
 namespace lynx {
 namespace shell {
@@ -57,10 +58,13 @@ void LynxEngineWrapper::BindShell(lynx::shell::LynxShell *shell) {
       tasm_mediator->OnShouldSendEventToMainThreadChanged(
           tasm->ShouldSendEventToMainThread());
     });
-    tasm->page_proxy()
-        ->element_manager()
-        ->painting_context()
-        ->SetUIOperationQueue(shell->ui_operation_queue_);
+    auto *painting = tasm->page_proxy()->element_manager()->painting_context();
+    painting->SetUIOperationQueue(shell->ui_operation_queue_);
+    if (shell->page_options_.IsFragmentLayerRender()) {
+      if (auto ref = painting->GetNativePlatformRef()) {
+        ref->SetLynxEngineActorForPlatformContextRef(shell->engine_actor_);
+      }
+    }
   }
   shell->BindWhiteBoardEngineActor();
   this->engine_actor_ = shell->engine_actor_;

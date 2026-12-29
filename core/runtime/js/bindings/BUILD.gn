@@ -21,6 +21,8 @@ bindings_sources = [
   "java_script_element.h",
   "js_app.cc",
   "js_app.h",
+  "js_intersection_observer_manager.cc",
+  "js_intersection_observer_manager.h",
   "js_object_destruction_observer.h",
   "js_task_adapter.cc",
   "js_task_adapter.h",

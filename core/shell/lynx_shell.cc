@@ -486,9 +486,14 @@ void LynxShell::OnLynxEngineBuilt(
         };
     tasm_mediator_->SetInvokeUIMethodFunction(std::move(invoke_ui_method_func));
   }
+  BindRuntimeToEngine();
+  PublishLogContextIfReady();
+}
+
+void LynxShell::BindRuntimeToEngine() {
+  tasm_mediator_->SetRuntimeActor(runtime_actor_);
+  layout_mediator_->SetRuntimeActor(runtime_actor_);
   if (runtime_actor_) {
-    tasm_mediator_->SetRuntimeActor(runtime_actor_);
-    layout_mediator_->SetRuntimeActor(runtime_actor_);
     runtime_actor_->ActAsync(
         [facade_actor = facade_actor_, engine_actor = engine_actor_,
          card_cached_data_mgr = card_cached_data_mgr_,
@@ -498,6 +503,7 @@ void LynxShell::OnLynxEngineBuilt(
             return;
           }
           runtime->SetPageOptions(page_options);
+          runtime->ResetPlatformIntersectionObservers();
           auto* delegate = runtime->GetDelegate();
           if (!delegate) {
             return;
@@ -507,7 +513,6 @@ void LynxShell::OnLynxEngineBuilt(
               facade_actor, engine_actor, card_cached_data_mgr);
         });
   }
-  PublishLogContextIfReady();
 }
 
 void LynxShell::RebuildLynxEngine(
@@ -522,6 +527,12 @@ void LynxShell::RebuildLynxEngine(
 
 void LynxShell::ReattachLynxEngineWrapper(LynxEngineWrapper* engine_wrapper) {
   engine_wrapper->BindShell(this);
+  if (page_options_.IsFragmentLayerRender()) {
+    tasm_mediator_->SetEngineActor(engine_actor_);
+    engine_actor_->Act(
+        [](auto& engine) { engine->ResetIntersectionObservers(); });
+    BindRuntimeToEngine();
+  }
   UpdateMemoryQueryActors(instance_id_, engine_actor_, runtime_actor_);
   PublishLogContextIfReady();
 }
@@ -810,6 +821,7 @@ void LynxShell::AttachRuntime() {
                 });
           }
           runtime->TransitionToFullRuntime();
+          runtime->ResetPlatformIntersectionObservers();
           runtime->SetJsBundleHolder(weak_js_bundle_holder);
           static_cast<BTSRuntimeMediator*>(runtime->GetDelegate())
               ->SetLazyBundleLoader(lazy_bundle_loader);

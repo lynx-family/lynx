@@ -14,8 +14,6 @@
 #include "core/base/threading/task_runner_manufactor.h"
 #include "core/event/custom_event.h"
 #include "core/event/event.h"
-#include "core/renderer/dom/fragment/event/platform_event_target_exposure.h"
-#include "core/renderer/dom/fragment/event/platform_position_change_observer.h"
 #include "core/renderer/trace/renderer_trace_event_def.h"
 #include "core/renderer/ui_wrapper/painting/platform_renderer_impl.h"
 #include "core/renderer/utils/diff_algorithm.h"
@@ -38,12 +36,7 @@ constexpr int32_t kUnknownEventTargetRootId = -1;
 NativePaintingCtxPlatformRef::NativePaintingCtxPlatformRef(
     std::unique_ptr<PlatformRendererFactory> view_factory)
     : view_factory_(std::move(view_factory)),
-      event_target_task_runner_(base::UIThread::GetRunner()),
-      position_change_observer_(this, event_target_task_runner_) {
-  // TODO(hexionghui): The task runner should be obtained from the shell.
-  event_target_exposure_ = std::make_shared<PlatformEventTargetExposure>(
-      this, event_target_task_runner_);
-}
+      event_target_task_runner_(base::UIThread::GetRunner()) {}
 
 void NativePaintingCtxPlatformRef::CreatePlatformRenderer(
     int id, PlatformRendererType type, const fml::RefPtr<PropBundle> &init_data,
@@ -133,7 +126,8 @@ void NativePaintingCtxPlatformRef::DestroyPaintingNode(int parent, int child,
     if (IsRawInputEnabled() && event_handler_->EventRootSign() == child) {
       event_handler_->ClearActivePointers();
     }
-    event_target_exposure_->RemoveExposureTargetsInEventRoot(child);
+    event_target_exposure_.RemoveExposureTargetsInEventRoot(child);
+    observer_scheduler_.UpdateExposure();
     event_target_helper_->RemoveActiveEventRoot(child);
     ClearEventTargetRootDirty(child);
     RequestPositionChangeCheck();
@@ -143,6 +137,9 @@ void NativePaintingCtxPlatformRef::DestroyPaintingNode(int parent, int child,
     renderers_.erase(child);
   }
   platform_event_bundles_.erase(child);
+  if (position_change_observer_.UpdateTarget(child, false)) {
+    observer_scheduler_.UpdatePositionChange();
+  }
   text_event_target_ranges_.erase(child);
 }
 
@@ -241,11 +238,7 @@ void NativePaintingCtxPlatformRef::SetEventScreenWidth(float screen_width) {
 
 void NativePaintingCtxPlatformRef::SetPositionEventConfig(
     int observer_frame_rate) {
-  if (observer_frame_rate > 0) {
-    // Same cap as the platform observers: no faster than 60 checks a second.
-    event_target_exposure_->SetIntervalMs(
-        std::max(16, 1000 / observer_frame_rate));
-  }
+  observer_scheduler_.SetFrameRate(observer_frame_rate);
 }
 
 void NativePaintingCtxPlatformRef::UpdateEventInfo(bool has_touch_pseudo) {
@@ -425,9 +418,12 @@ void NativePaintingCtxPlatformRef::UpdatePlatformEventBundle(
     int32_t id, PlatformEventBundle bundle) {
   MergeHitSlopEventProp(&bundle, GetPlatformEventBundle(id));
   const auto &names = bundle.EventNames();
-  position_change_observer_.UpdateTarget(
-      id, std::find(names.begin(), names.end(),
-                    PlatformEventName::kPositionChange) != names.end());
+  const bool listens =
+      std::find(names.begin(), names.end(),
+                PlatformEventName::kPositionChange) != names.end();
+  if (position_change_observer_.UpdateTarget(id, listens)) {
+    observer_scheduler_.UpdatePositionChange();
+  }
   if (bundle.Empty()) {
     platform_event_bundles_.erase(id);
   } else {
@@ -589,12 +585,12 @@ NativePaintingCtxPlatformRef::ReconstructEventTargetTreeForRoot(
 
   TRACE_EVENT(LYNX_TRACE_CATEGORY,
               NATIVE_PAINTING_CONTEXT_RECONSTRUCT_EVENT_TARGET_TREE);
-  event_target_exposure_->ClearExposureTargetsInEventRoot(root_id);
+  event_target_exposure_.ClearExposureTargetsInEventRoot(root_id);
   auto tree = event_target_helper_->ReconstructEventTargetTreeRecursively(
       fml::static_ref_ptr_cast<PlatformRendererImpl>(renderer_it->second));
   ClearEventTargetRootDirty(root_id);
-  event_target_exposure_->InvalidateWindowRect();
-  event_target_exposure_->DidRebuildExposureTargetMap();
+  event_target_exposure_.RefreshVisibleTargetRefs();
+  observer_scheduler_.UpdateExposure();
   return tree;
 }
 
@@ -738,7 +734,8 @@ void NativePaintingCtxPlatformRef::AddPlatformEventTargetToExposure(
   if (target == nullptr) {
     return;
   }
-  event_target_exposure_->AddExposureTarget(target, detail);
+  event_target_exposure_.AddExposureTarget(target, detail);
+  observer_scheduler_.UpdateExposure();
 }
 
 void NativePaintingCtxPlatformRef::RemovePlatformEventTargetFromExposure(
@@ -747,7 +744,8 @@ void NativePaintingCtxPlatformRef::RemovePlatformEventTargetFromExposure(
   if (target == nullptr) {
     return;
   }
-  event_target_exposure_->RemoveExposureTarget(target, detail);
+  event_target_exposure_.RemoveExposureTarget(target, detail);
+  observer_scheduler_.UpdateExposure();
 }
 
 void NativePaintingCtxPlatformRef::SetPlatformEventRootActive(int32_t root_id,
@@ -764,7 +762,8 @@ void NativePaintingCtxPlatformRef::SetPlatformEventRootActive(int32_t root_id,
   }
 
   NotifyInputRootStateChanged(root_id, false, false);
-  event_target_exposure_->RemoveExposureTargetsInEventRoot(root_id);
+  event_target_exposure_.RemoveExposureTargetsInEventRoot(root_id);
+  observer_scheduler_.UpdateExposure();
   if (IsRawInputEnabled() && event_handler_->EventRootSign() == root_id) {
     event_handler_->ClearActivePointers();
   }
@@ -793,24 +792,60 @@ void NativePaintingCtxPlatformRef::SetPlatformEventRootSize(int32_t root_id,
   }
 }
 
+void NativePaintingCtxPlatformRef::UpdateIntersectionObserver(
+    IntersectionObserverCommand command) {
+  if (destroyed_.load(std::memory_order_acquire)) {
+    return;
+  }
+  const auto operation = command.operation;
+  const bool target_added = intersection_observer_.Apply(std::move(command));
+  if (target_added ||
+      operation == IntersectionObserverCommand::Operation::kDisconnect ||
+      operation == IntersectionObserverCommand::Operation::kReset) {
+    observer_scheduler_.UpdateIntersectionObserver(target_added);
+  }
+}
+
+void NativePaintingCtxPlatformRef::SetIntersectionObserverHostAttached(
+    bool attached) {
+  if (event_target_helper_->IsHostAttached() == attached) {
+    return;
+  }
+  event_target_helper_->SetHostAttached(attached);
+  if (attached) {
+    RequestPositionChangeCheck();
+  } else {
+    position_change_observer_.OnHostDetached();
+  }
+}
+
+void NativePaintingCtxPlatformRef::DeliverIntersectionObservers(
+    IntersectionObserverNotifications notifications) {
+  if (notifications.empty() || !engine_actor_ || destroyed_) {
+    return;
+  }
+  engine_actor_->Act(
+      [notifications = std::move(notifications)](auto &engine) mutable {
+        engine->DeliverIntersectionObservers(std::move(notifications));
+      });
+}
+
 void NativePaintingCtxPlatformRef::StopExposure(const lepus::Value &options) {
-  event_target_exposure_->StopExposureCheck(options);
+  event_target_exposure_.StopExposureCheck(options);
+  observer_scheduler_.UpdateExposure();
 }
 
 void NativePaintingCtxPlatformRef::ResumeExposure() {
-  event_target_exposure_->StartExposureCheck();
+  event_target_exposure_.StartExposureCheck();
+  observer_scheduler_.UpdateExposure();
 }
 
 void NativePaintingCtxPlatformRef::RequestPositionChangeCheck() {
-  position_change_observer_.RequestCheck();
+  observer_scheduler_.RequestPositionChange();
 }
 
 void NativePaintingCtxPlatformRef::DispatchPositionChangeEvents() {
-  position_change_observer_.DispatchPositionChange();
-}
-
-int NativePaintingCtxPlatformRef::GetExposureIntervalMs() const {
-  return event_target_exposure_->IntervalMs();
+  observer_scheduler_.FlushPositionChange();
 }
 
 void NativePaintingCtxPlatformRef::UpdateAttributes(
@@ -941,13 +976,13 @@ void NativePaintingCtxPlatformRef::Destroy() {
   input_focused_event_root_ = 0;
   text_event_target_ranges_.clear();
   scheduled_event_target_tree_update_.store(false);
+  observer_scheduler_.Destroy();
   dirty_event_root_ids_.clear();
   event_target_helper_->ClearActiveEventRoots();
   event_target_helper_->ClearEventTargets();
-  if (event_target_exposure_) {
-    event_target_exposure_->ClearExposureTargetMap();
-  }
+  event_target_exposure_.ClearExposureTargetMap();
   position_change_observer_.Clear();
+  intersection_observer_.Clear();
   engine_actor_.reset();
 }
 
