@@ -1,0 +1,53 @@
+# Copyright 2026 The Lynx Authors. All rights reserved.
+# Licensed under the Apache License Version 2.0 that can be found in the
+# LICENSE file in the root directory of this source tree.
+
+import("//build/config/sysroot.gni")
+
+# Skia and txt both depend on //third_party/fontconfig. Let Skity build it.
+skity_build = "$root_out_dir/skity_build"
+fontconfig_out = "$skity_build/third_party/fontconfig"
+
+exec_script("//clay/tools/skity_build_gni.py",
+            [
+              "--build-dir",
+              rebase_path(skity_build, root_build_dir),
+              "--skity-root",
+              rebase_path("//third_party/skity", root_build_dir),
+              "--cmake_args=-DCMAKE_SYSROOT=$sysroot",
+            ],
+            "string")
+
+config("fontconfig_config") {
+  include_dirs = [
+    fontconfig_out,
+    "//third_party/skity/third_party/fontconfig",
+  ]
+  libs = [ "$fontconfig_out/libfontconfig.a" ]
+}
+
+action("fontconfig") {
+  script = "//build/gn_run_binary.py"
+  inputs = [
+    "//third_party/skity/cmake/font_deps/Fontconfig.cmake",
+    "//third_party/skity/cmake/font_deps/FontconfigCommon.cmake",
+    "//third_party/skity/hab/DEPS",
+    "//third_party/skity/third_party/fontconfig/meson.build",
+  ]
+  outputs = [
+    "$fontconfig_out/libfontconfig.a",
+    "$fontconfig_out/fontconfig/fontconfig.h",
+  ]
+  args = [
+    rebase_path("//buildtools/cmake/bin/cmake", root_build_dir),
+    "--build",
+    rebase_path(skity_build, root_build_dir),
+    "--target",
+    "skity_fontconfig_build",
+  ]
+  deps = [
+    "//third_party/expat",
+    "//third_party/freetype2",
+  ]
+  public_configs = [ ":fontconfig_config" ]
+}

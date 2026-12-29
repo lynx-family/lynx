@@ -1,0 +1,24 @@
+# Copyright 2026 The Lynx Authors. All rights reserved.
+# Licensed under the Apache License Version 2.0 that can be found in the
+# LICENSE file in the root directory of this source tree.
+
+oliver_type = "node-lynx"
+disallow_undefined_symbol = false
+enable_security_protection = false
+build_lepus_compile = false
+enable_napi_binding = true
+enable_trace = "perfetto"
+enable_logbox = false
+enable_inspector = true
+jsengine_type = "quickjs"
+use_custom_message_loop = false
+disable_visibility_hidden = true
+is_headless = true
+enable_clay = true
+enable_clay_standalone = true
+enable_software_rendering = true
+allow_deprecated_api_calls = true
+use_flutter_cxx = true
+skia_use_dng_sdk = false
+skia_use_fontconfig = true
+flutter_use_fontconfig = true

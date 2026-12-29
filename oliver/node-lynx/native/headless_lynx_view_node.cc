@@ -2,6 +2,8 @@
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
+#include <dlfcn.h>
+
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -4002,7 +4004,26 @@ class LynxHostScriptNode {
   }
 };
 
+std::string ResolveAddonICUDataPath() {
+  Dl_info info{};
+  if (dladdr(reinterpret_cast<const void*>(&ResolveAddonICUDataPath), &info) !=
+          0 &&
+      info.dli_fname && info.dli_fname[0] != '\0') {
+    std::error_code error;
+    auto addon_path = std::filesystem::canonical(info.dli_fname, error);
+    if (error || addon_path.empty()) {
+      addon_path = std::filesystem::path(info.dli_fname);
+    }
+    return (addon_path.parent_path() / "icudtl.dat").string();
+  }
+  return "";
+}
+
 EXTERN_C_START static napi_value Init(napi_env env, napi_value exports) {
+  const std::string icu_data_path = ResolveAddonICUDataPath();
+  if (!icu_data_path.empty()) {
+    lynx_env_set_icu_data_path(icu_data_path.c_str());
+  }
   HeadlessLynxViewNode::Init(env, exports);
   LynxEnvNode::Init(env, exports);
   LynxHostScriptNode::Init(env, exports);

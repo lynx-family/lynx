@@ -15,11 +15,13 @@ const platformPackages = [
     id: 'darwin-arm64',
     dir: path.join(packageRoot, 'platform', 'darwin-arm64'),
     addon: path.join(packageRoot, 'platform', 'darwin-arm64', 'node_lynx.node'),
+    icuData: path.join(packageRoot, 'platform', 'darwin-arm64', 'icudtl.dat'),
   },
   {
     id: 'linux-x64',
     dir: path.join(packageRoot, 'platform', 'linux-x64'),
     addon: path.join(packageRoot, 'platform', 'linux-x64', 'node_lynx.node'),
+    icuData: path.join(packageRoot, 'platform', 'linux-x64', 'icudtl.dat'),
   },
 ];
 
@@ -181,6 +183,9 @@ function main() {
     if (!fs.existsSync(platformPackage.addon)) {
       throw new Error(`missing native addon: ${platformPackage.addon}`);
     }
+    if (!fs.existsSync(platformPackage.icuData)) {
+      throw new Error(`missing ICU data file: ${platformPackage.icuData}`);
+    }
   }
 
   if (!options.skipBuild) {
@@ -221,6 +226,10 @@ function main() {
       const tarball = packPackage(platformPackage.dir, packDir);
       const entries = listTarball(tarball);
       requireTarballEntry(tarball, entries, 'node_lynx.node');
+      requireTarballEntry(tarball, entries, 'icudtl.dat');
+      if (platformPackage.id === 'linux-x64') {
+        requireTarballEntry(tarball, entries, 'LICENSE.fontconfig');
+      }
       return tarball;
     });
 
