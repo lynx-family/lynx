@@ -13,12 +13,19 @@ if (enable_unittests) {
     testonly = true
     sources = [
       "clay_value.cc",
+      "clay_value.h",
       "layout_context_clay.cc",
+      "layout_context_clay.h",
       "native_module/lynx_text_info_module.cc",
       "painting_context_clay.cc",
+      "painting_context_clay.h",
+      "painting_context_layout_utils.h",
       "perf_controller_clay.cc",
+      "perf_controller_clay.h",
       "prop_bundle_impl.cc",
+      "prop_bundle_impl.h",
       "value_converter.cc",
+      "value_converter.h",
     ]
 
     public_configs = [
@@ -67,6 +74,7 @@ source_set("lynx_adaptor") {
     "lynx_event_dispatcher.h",
     "painting_context_clay.cc",
     "painting_context_clay.h",
+    "painting_context_layout_utils.h",
     "perf_controller_clay.cc",
     "perf_controller_clay.h",
     "platform_extra_bundle_clay.h",

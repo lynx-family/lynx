@@ -106,9 +106,11 @@ class PaintingContext {
                              const PaintingContextCallback& painter,
                              const skity::Vec2& size);
 
-  void AddDrawableImage(int dx, int dy, int width, int height, int64_t image_id,
+  void AddDrawableImage(float dx, float dy, float width, float height,
+                        int64_t image_id,
                         clay::DrawableImage::FitMode fit_mode);
-  void AddPlatformView(int dx, int dy, int width, int height, int64_t view_id);
+  void AddPlatformView(float dx, float dy, float width, float height,
+                       int64_t view_id);
   void AddPunchHole(const Rect& punch_hole_rect);
   void SetCacheStrategy(CacheStrategy strategy) { strategy_ = strategy; }
   CacheStrategy GetCacheStrategy() const { return strategy_; }

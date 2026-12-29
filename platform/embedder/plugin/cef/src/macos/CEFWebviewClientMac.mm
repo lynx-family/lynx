@@ -45,10 +45,14 @@ bool CEFWebviewClientMac::GetScreenPoint(CefRefPtr<CefBrowser> browser, int view
 void CEFWebviewClientMac::OnAcceleratedPaint(CefRefPtr<CefBrowser> browser, PaintElementType type,
                                              const RectList& dirtyRects,
                                              const CefAcceleratedPaintInfo& info) {
+  if (!webview_) {
+    return;
+  }
+  CefRect view_rect;
+  GetViewRect(browser, view_rect);
   float ratio = webview_->GetPixelRatio();
-  auto& bounds = static_cast<CEFWebviewMac*>(webview_)->bounds_;
-  if (info.extra.source_size.width != int(bounds.size.width * ratio) ||
-      info.extra.source_size.height != int(bounds.size.height * ratio)) {
+  if (info.extra.source_size.width != int(view_rect.width * ratio) ||
+      info.extra.source_size.height != int(view_rect.height * ratio)) {
     return;
   }
   // TODO(chenyouhui): check image sink

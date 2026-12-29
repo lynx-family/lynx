@@ -276,5 +276,49 @@ TEST_F(TextureViewColorSpaceTest, FailedWindowsP3AllocationCanRetryAndSwitch) {
 }
 #endif
 
+TEST_F(TextureViewColorSpaceTest,
+       AcquiresOnePhysicalPixelWideSurfaceAt200PercentScale) {
+  auto acquire_and_check = [&](float logical_w, float logical_h,
+                               float pixel_ratio, int expected_px_w,
+                               int expected_px_h) {
+    view_->OnLayoutChanged(0.0f, 0.0f, logical_w, logical_h, pixel_ratio);
+    int result_code = LynxTextureView::kUnknown;
+    int acquired_w = -1;
+    int acquired_h = -1;
+    view_->OnMethodInvoked("acquiresurface",
+                           LynxValue(LynxValue::kCreateAsMapTag),
+                           [&](int code, LynxValue&& data) {
+                             result_code = code;
+                             if (code == LynxTextureView::kSuccess) {
+                               acquired_w = data.GetProperty("width").Int32();
+                               acquired_h = data.GetProperty("height").Int32();
+                             }
+                           });
+    EXPECT_EQ(result_code, LynxTextureView::kSuccess);
+    EXPECT_EQ(acquired_w, expected_px_w);
+    EXPECT_EQ(acquired_h, expected_px_h);
+    ASSERT_TRUE(view_->SwapBack());
+    auto frame = sink_->UpdateFront(nullptr);
+    ASSERT_TRUE(frame);
+    EXPECT_EQ(frame->GetSize(), skity::Vec2(expected_px_w, expected_px_h));
+    sink_->ReleaseFront(nullptr);
+  };
+
+  // 0.5 DIP at 200% DPI -> 1 physical pixel wide; must not truncate to 0.
+  acquire_and_check(0.5f, 16.0f, 2.0f, 1, 32);
+  // 2/3 DIP at 150% DPI -> 1 physical pixel wide.
+  acquire_and_check(2.0f / 3.0f, 16.0f, 1.5f, 1, 24);
+  // 100.5 DIP at 200% DPI -> 201 physical pixels wide.
+  acquire_and_check(100.5f, 80.0f, 2.0f, 201, 160);
+
+  // Zero logical width remains invalid and fails cleanly.
+  view_->OnLayoutChanged(0.0f, 0.0f, 0.0f, 16.0f, 2.0f);
+  int zero_result = LynxTextureView::kUnknown;
+  view_->OnMethodInvoked("acquiresurface",
+                         LynxValue(LynxValue::kCreateAsMapTag),
+                         [&](int code, LynxValue&&) { zero_result = code; });
+  EXPECT_EQ(zero_result, LynxTextureView::kInvalidStateError);
+}
+
 }  // namespace
 }  // namespace clay
