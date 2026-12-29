@@ -3,28 +3,17 @@
 // LICENSE file in the root directory of this source tree.
 #include "core/renderer/starlight/style/grid_data.h"
 
+#include "base/include/no_destructor.h"
 #include "core/renderer/starlight/style/default_layout_style.h"
 
 namespace lynx {
 namespace starlight {
 
 GridData::GridData()
-    : grid_template_columns_min_track_sizing_function_(
-          DefaultLayoutStyle::SL_DEFAULT_GRID_TRACK()),
-      grid_template_columns_max_track_sizing_function_(
-          DefaultLayoutStyle::SL_DEFAULT_GRID_TRACK()),
-      grid_template_rows_min_track_sizing_function_(
-          DefaultLayoutStyle::SL_DEFAULT_GRID_TRACK()),
-      grid_template_rows_max_track_sizing_function_(
-          DefaultLayoutStyle::SL_DEFAULT_GRID_TRACK()),
-      grid_auto_columns_min_track_sizing_function_(
-          DefaultLayoutStyle::SL_DEFAULT_GRID_TRACK()),
-      grid_auto_columns_max_track_sizing_function_(
-          DefaultLayoutStyle::SL_DEFAULT_GRID_TRACK()),
-      grid_auto_rows_min_track_sizing_function_(
-          DefaultLayoutStyle::SL_DEFAULT_GRID_TRACK()),
-      grid_auto_rows_max_track_sizing_function_(
-          DefaultLayoutStyle::SL_DEFAULT_GRID_TRACK()),
+    : grid_template_columns_(SL_DEFAULT_GRID_TRACK_LIST()),
+      grid_template_rows_(SL_DEFAULT_GRID_TRACK_LIST()),
+      grid_auto_columns_(SL_DEFAULT_GRID_TRACK_LIST()),
+      grid_auto_rows_(SL_DEFAULT_GRID_TRACK_LIST()),
       grid_column_gap_(DefaultLayoutStyle::SL_DEFAULT_GRID_GAP()),
       grid_row_gap_(DefaultLayoutStyle::SL_DEFAULT_GRID_GAP()),
       justify_self_(DefaultLayoutStyle::SL_DEFAULT_JUSTIFY_SELF),
@@ -38,22 +27,10 @@ GridData::GridData()
       grid_row_start_(DefaultLayoutStyle::SL_DEFAULT_GRID_ITEM_POSITION) {}
 
 GridData::GridData(const GridData& data)
-    : grid_template_columns_min_track_sizing_function_(
-          data.grid_template_columns_min_track_sizing_function_),
-      grid_template_columns_max_track_sizing_function_(
-          data.grid_template_columns_max_track_sizing_function_),
-      grid_template_rows_min_track_sizing_function_(
-          data.grid_template_rows_min_track_sizing_function_),
-      grid_template_rows_max_track_sizing_function_(
-          data.grid_template_rows_max_track_sizing_function_),
-      grid_auto_columns_min_track_sizing_function_(
-          data.grid_auto_columns_min_track_sizing_function_),
-      grid_auto_columns_max_track_sizing_function_(
-          data.grid_auto_columns_max_track_sizing_function_),
-      grid_auto_rows_min_track_sizing_function_(
-          data.grid_auto_rows_min_track_sizing_function_),
-      grid_auto_rows_max_track_sizing_function_(
-          data.grid_auto_rows_max_track_sizing_function_),
+    : grid_template_columns_(data.grid_template_columns_),
+      grid_template_rows_(data.grid_template_rows_),
+      grid_auto_columns_(data.grid_auto_columns_),
+      grid_auto_rows_(data.grid_auto_rows_),
       grid_column_gap_(data.grid_column_gap_),
       grid_row_gap_(data.grid_row_gap_),
       justify_self_(data.justify_self_),
@@ -67,22 +44,10 @@ GridData::GridData(const GridData& data)
       grid_row_start_(data.grid_row_start_) {}
 
 void GridData::Reset() {
-  grid_template_columns_min_track_sizing_function_ =
-      DefaultLayoutStyle::SL_DEFAULT_GRID_TRACK();
-  grid_template_columns_max_track_sizing_function_ =
-      DefaultLayoutStyle::SL_DEFAULT_GRID_TRACK();
-  grid_template_rows_min_track_sizing_function_ =
-      DefaultLayoutStyle::SL_DEFAULT_GRID_TRACK();
-  grid_template_rows_max_track_sizing_function_ =
-      DefaultLayoutStyle::SL_DEFAULT_GRID_TRACK();
-  grid_auto_columns_min_track_sizing_function_ =
-      DefaultLayoutStyle::SL_DEFAULT_GRID_TRACK();
-  grid_auto_columns_max_track_sizing_function_ =
-      DefaultLayoutStyle::SL_DEFAULT_GRID_TRACK();
-  grid_auto_rows_min_track_sizing_function_ =
-      DefaultLayoutStyle::SL_DEFAULT_GRID_TRACK();
-  grid_auto_rows_max_track_sizing_function_ =
-      DefaultLayoutStyle::SL_DEFAULT_GRID_TRACK();
+  grid_template_columns_ = SL_DEFAULT_GRID_TRACK_LIST();
+  grid_template_rows_ = SL_DEFAULT_GRID_TRACK_LIST();
+  grid_auto_columns_ = SL_DEFAULT_GRID_TRACK_LIST();
+  grid_auto_rows_ = SL_DEFAULT_GRID_TRACK_LIST();
   grid_column_gap_ = DefaultLayoutStyle::SL_DEFAULT_GRID_GAP();
   grid_row_gap_ = DefaultLayoutStyle::SL_DEFAULT_GRID_GAP();
   justify_items_ = DefaultLayoutStyle::SL_DEFAULT_JUSTIFY_ITEMS;
@@ -94,6 +59,11 @@ void GridData::Reset() {
   grid_row_end_ = DefaultLayoutStyle::SL_DEFAULT_GRID_ITEM_POSITION;
   grid_row_start_ = DefaultLayoutStyle::SL_DEFAULT_GRID_ITEM_POSITION;
   justify_self_ = DefaultLayoutStyle::SL_DEFAULT_JUSTIFY_SELF;
+}
+
+const GridTrackList& GridData::SL_DEFAULT_GRID_TRACK_LIST() {
+  static base::NoDestructor<GridTrackList> default_grid_track_list;
+  return *default_grid_track_list;
 }
 
 }  // namespace starlight

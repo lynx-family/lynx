@@ -117,14 +117,8 @@ class GridLayoutAlgorithm : public LayoutAlgorithm {
   std::vector<NLength>& MaxTrackSizingFunction(Dimension dimension);
   float GridTrackCount(Dimension dimension) const;
   float GridGapSize(Dimension dimension) const;
-  const std::vector<NLength>& ExplicitTrackMinTrackSizingFunction(
-      Dimension dimension) const;
-  const std::vector<NLength>& ExplicitTrackMaxTrackSizingFunction(
-      Dimension dimension) const;
-  const std::vector<NLength>& ImplicitTrackMinTrackSizingFunction(
-      Dimension dimension) const;
-  const std::vector<NLength>& ImplicitTrackMaxTrackSizingFunction(
-      Dimension dimension) const;
+  const std::vector<GridTrackLength>& ExplicitTracks(Dimension dimension) const;
+  const std::vector<GridTrackLength>& ImplicitTracks(Dimension dimension) const;
 
   // Valid after 'ExpandFlexibleTracksAndStretchAutoTracks' has finished, taking
   // into consideration 'align-content', 'justify-content', and 'gutters'.

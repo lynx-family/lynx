@@ -138,44 +138,20 @@ class LayoutComputedStyle {
   int32_t GetGridColumnSpan() const { return grid_data_->grid_column_span_; }
   int32_t GetGridRowSpan() const { return grid_data_->grid_row_span_; }
 
-  const std::vector<NLength>& GetGridTemplateColumns() const {
-    return grid_data_->grid_template_columns_min_track_sizing_function_;
-  }
-  const std::vector<NLength>& GetGridTemplateRows() const {
-    return grid_data_->grid_template_rows_min_track_sizing_function_;
-  }
-  const std::vector<NLength>& GetGridAutoColumns() const {
-    return grid_data_->grid_auto_columns_min_track_sizing_function_;
-  }
-  const std::vector<NLength>& GetGridAutoRows() const {
-    return grid_data_->grid_auto_rows_min_track_sizing_function_;
+  const std::vector<GridTrackLength>& GetGridTemplateColumns() const {
+    return grid_data_->grid_template_columns_.track_lengths_;
   }
 
-  const std::vector<NLength>& GetGridTemplateColumnsMinTrackingFunction()
-      const {
-    return grid_data_->grid_template_columns_min_track_sizing_function_;
+  const std::vector<GridTrackLength>& GetGridTemplateRows() const {
+    return grid_data_->grid_template_rows_.track_lengths_;
   }
-  const std::vector<NLength>& GetGridTemplateColumnsMaxTrackingFunction()
-      const {
-    return grid_data_->grid_template_columns_max_track_sizing_function_;
+
+  const std::vector<GridTrackLength>& GetGridAutoColumns() const {
+    return grid_data_->grid_auto_columns_.track_lengths_;
   }
-  const std::vector<NLength>& GetGridTemplateRowsMinTrackingFunction() const {
-    return grid_data_->grid_template_rows_min_track_sizing_function_;
-  }
-  const std::vector<NLength>& GetGridTemplateRowsMaxTrackingFunction() const {
-    return grid_data_->grid_template_rows_max_track_sizing_function_;
-  }
-  const std::vector<NLength>& GetGridAutoColumnsMinTrackingFunction() const {
-    return grid_data_->grid_auto_columns_min_track_sizing_function_;
-  }
-  const std::vector<NLength>& GetGridAutoColumnsMaxTrackingFunction() const {
-    return grid_data_->grid_auto_columns_max_track_sizing_function_;
-  }
-  const std::vector<NLength>& GetGridAutoRowsMinTrackingFunction() const {
-    return grid_data_->grid_auto_rows_min_track_sizing_function_;
-  }
-  const std::vector<NLength>& GetGridAutoRowsMaxTrackingFunction() const {
-    return grid_data_->grid_auto_rows_max_track_sizing_function_;
+
+  const std::vector<GridTrackLength>& GetGridAutoRows() const {
+    return grid_data_->grid_auto_rows_.track_lengths_;
   }
   const NLength& GetGridColumnGap() const {
     return grid_data_->grid_column_gap_;

@@ -139,11 +139,6 @@ struct DefaultLayoutStyle {
 
   static const NLength SL_DEFAULT_GRID_GAP() { return SL_DEFAULT_ZEROLENGTH(); }
 
-  static std::vector<NLength> SL_DEFAULT_GRID_TRACK() {
-    static base::NoDestructor<std::vector<NLength>> l{std::vector<NLength>()};
-    return *l;
-  }
-
   static constexpr BorderStyleType W3C_DEFAULT_BORDER_STYLE =
       BorderStyleType::kNone;
   static constexpr float W3C_DEFAULT_BORDER =

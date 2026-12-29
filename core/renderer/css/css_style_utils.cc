@@ -24,6 +24,7 @@
 #include "core/renderer/css/parser/length_handler.h"
 #include "core/renderer/css/unit_handler.h"
 #include "core/renderer/starlight/style/default_layout_style.h"
+#include "core/renderer/starlight/style/grid_data.h"
 #include "core/renderer/starlight/types/nlength.h"
 #include "core/renderer/ui_wrapper/layout/layout_context.h"
 #include "core/renderer/utils/value_utils.h"
@@ -671,20 +672,16 @@ bool CSSStyleUtils::ComputeUIntStyle(const tasm::CSSValue& value,
 
 bool CSSStyleUtils::ComputeGridTrackSizing(
     const tasm::CSSValue& value, const bool reset,
-    const tasm::CssMeasureContext& context, std::vector<NLength>& min_dest,
-    std::vector<NLength>& max_dest, const std::vector<NLength>& default_value,
+    const tasm::CssMeasureContext& context, GridTrackList& dest,
     const char* msg, const tasm::CSSParserConfigs& configs) {
-  auto old_min_value = min_dest;
-  auto old_max_value = max_dest;
+  auto old_value = dest;
   if (reset) {
-    min_dest = default_value;
-    max_dest = default_value;
+    dest = GridData::SL_DEFAULT_GRID_TRACK_LIST();
   } else {
     CSS_HANDLER_FAIL_IF_NOT(value.IsArray(), configs.enable_css_strict_mode,
                             msg)
     auto length_array = value.GetArray();
-    std::vector<NLength> length_arr_min_result;
-    std::vector<NLength> length_arr_max_result;
+    GridTrackList tracks;
 
     for (size_t idx = 0; idx < length_array->size(); idx += 2) {
       tasm::CSSValue css_value(length_array->get(idx),
@@ -704,27 +701,23 @@ bool CSSStyleUtils::ComputeGridTrackSizing(
         tasm::CSSValue css_value(length_array->get(idx),
                                  static_cast<tasm::CSSValuePattern>(
                                      length_array->get(idx + 1).Number()));
-        std::pair<NLength, bool> result =
-            CSSStyleUtils::ToLength(css_value, context, configs);
-        length_arr_min_result.emplace_back(result.first);
+        auto min = CSSStyleUtils::ToLength(css_value, context, configs);
         idx += 2;
         css_value = tasm::CSSValue(length_array->get(idx),
                                    static_cast<tasm::CSSValuePattern>(
                                        length_array->get(idx + 1).Number()));
-        result = CSSStyleUtils::ToLength(css_value, context, configs);
-        length_arr_max_result.emplace_back(result.first);
+        auto max = CSSStyleUtils::ToLength(css_value, context, configs);
+        tracks.track_lengths_.push_back({min.first, max.first});
       } else {
         std::pair<NLength, bool> result =
             CSSStyleUtils::ToLength(css_value, context, configs);
-        length_arr_min_result.emplace_back(result.first);
-        length_arr_max_result.emplace_back(result.first);
+        tracks.track_lengths_.push_back({result.first, result.first});
       }
     }
-    min_dest = std::move(length_arr_min_result);
-    max_dest = std::move(length_arr_max_result);
+    dest = std::move(tracks);
   }
 
-  return old_min_value != min_dest || old_max_value != max_dest;
+  return old_value != dest;
 }
 
 bool CSSStyleUtils::ComputeLengthStyle(const tasm::CSSValue& value,

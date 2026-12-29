@@ -38,6 +38,7 @@ namespace starlight {
 struct AnimationData;
 struct TimingFunctionData;
 struct FilterData;
+struct GridTrackList;
 
 class NLength;
 struct BasicShapeData;
@@ -113,11 +114,11 @@ class CSSStyleUtils {
                                  const tasm::CssMeasureContext& context,
                                  NLength& dest, const NLength& default_value,
                                  const tasm::CSSParserConfigs& configs);
-  static bool ComputeGridTrackSizing(
-      const tasm::CSSValue& value, const bool reset,
-      const tasm::CssMeasureContext& context, std::vector<NLength>& min_dest,
-      std::vector<NLength>& max_dest, const std::vector<NLength>& default_value,
-      const char* msg, const tasm::CSSParserConfigs& configs);
+  static bool ComputeGridTrackSizing(const tasm::CSSValue& value,
+                                     const bool reset,
+                                     const tasm::CssMeasureContext& context,
+                                     GridTrackList& dest, const char* msg,
+                                     const tasm::CSSParserConfigs& configs);
 
   template <typename T>
   static bool ComputeEnumStyle(const tasm::CSSValue& value, bool reset, T& dest,
