@@ -1178,9 +1178,11 @@ float ViewContext::GetBaseline(int id) const {
   return 0.f;
 }
 
+PageState* ViewContext::GetPageState() const { return page_view_; }
+
 void ViewContext::SetDefaultOverflowVisible(bool value) {
-  page_view_->SetDefaultOverflow(value ? CSSProperty::OVERFLOW_XY
-                                       : CSSProperty::OVERFLOW_HIDDEN);
+  GetPageState()->SetDefaultOverflow(value ? CSSProperty::OVERFLOW_XY
+                                           : CSSProperty::OVERFLOW_HIDDEN);
 }
 
 void ViewContext::SetExternalScreenshotCallback(
@@ -1201,14 +1203,14 @@ const std::shared_ptr<ServiceManager>& ViewContext::GetServiceManager() const {
 }
 
 void ViewContext::SetEventDelegate(EventDelegate* delegate) {
-  if (page_view_) {
-    page_view_->SetEventDelegate(delegate);
+  if (auto* state = GetPageState()) {
+    state->SetEventDelegate(delegate);
   }
 }
 
 void ViewContext::SetUIComponentDelegate(UIComponentDelegate* delegate) {
-  if (page_view_) {
-    page_view_->ui_component_delegate_ = delegate;
+  if (auto* state = GetPageState()) {
+    state->SetUIComponentDelegate(delegate);
   }
 }
 
@@ -1222,8 +1224,8 @@ LayoutDelegate* ViewContext::GetLayoutDelegate() const {
 
 void ViewContext::SetPipelineTimingDelegate(
     std::shared_ptr<PipelineTimingDelegate> delegate) {
-  if (page_view_) {
-    page_view_->SetPipelineTimingDelegate(delegate);
+  if (auto* state = GetPageState()) {
+    state->SetPipelineTimingDelegate(std::move(delegate));
   }
 }
 

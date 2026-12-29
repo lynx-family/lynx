@@ -2194,7 +2194,7 @@ AnimationHandler* BaseView::GetAnimationHandler() {
 
 const KeyframesMap* BaseView::GetKeyframesMap(
     const std::string& animation_name) {
-  return page_view_->GetKeyframesMap(animation_name);
+  return GetPageState()->GetKeyframesMap(animation_name);
 }
 
 KeyframesManager* BaseView::KeyframesMgr() {
@@ -2579,19 +2579,20 @@ FocusManager* BaseView::GetParentFocusManager() {
   return nullptr;
 }
 
+PageState* BaseView::GetPageState() const { return page_view_; }
+
 void BaseView::FocusHasChanged(bool focused, bool is_leaf) {
   if (is_leaf) {
     OnFocusChanged(focused);
-    page_view()->SendEvent(
+    GetPageState()->SendEvent(
         GetCallbackId(),
         focused ? event_attr::kEventFocus : event_attr::kEventBlur,
         std::vector<std::string>{});
     if (!IsFocusFence()) {
       // This is only used to update pseudo styles. Skip `focus-isolate` nodes
       // for performance
-      if (page_view()->GetEventDelegate()) {
-        page_view()->GetEventDelegate()->OnFocusChanged(GetCallbackId(),
-                                                        focused);
+      if (auto* event_delegate = GetPageState()->GetEventDelegate()) {
+        event_delegate->OnFocusChanged(GetCallbackId(), focused);
       }
     }
 
@@ -2602,7 +2603,7 @@ void BaseView::FocusHasChanged(bool focused, bool is_leaf) {
 }
 
 void BaseView::SetHasDefaultFocusRing(bool has_focus_ring) {
-  if (page_view()->DefaultFocusRingEnabled()) {
+  if (GetPageState()->DefaultFocusRingEnabled()) {
     render_object()->SetHasDefaultFocusRing(has_focus_ring);
   }
 }
@@ -3388,11 +3389,11 @@ void BaseView::NotifyBgImageLoadStatus(bool success,
 
 void BaseView::NotifyBgImageLoadStatus(bool success, clay::Value::Map params) {
   if (success && HasEvent(event_attr::kEventBgLoad)) {
-    page_view()->SendCustomEvent(GetCallbackId(), event_attr::kEventBgLoad,
-                                 std::move(params));
+    GetPageState()->SendCustomEvent(GetCallbackId(), event_attr::kEventBgLoad,
+                                    std::move(params));
   } else if (!success && HasEvent(event_attr::kEventBgError)) {
-    page_view()->SendCustomEvent(GetCallbackId(), event_attr::kEventBgError,
-                                 std::move(params));
+    GetPageState()->SendCustomEvent(GetCallbackId(), event_attr::kEventBgError,
+                                    std::move(params));
   }
 }
 
@@ -3599,13 +3600,13 @@ void BaseView::setFocus(const LynxModuleValues& args,
 
 void BaseView::interceptBackKeyOnce(const LynxModuleValues& args,
                                     const LynxUIMethodCallback& callback) {
-  page_view()->SetInterceptBackKeyOnce(true);
+  GetPageState()->SetInterceptBackKeyOnce(true);
   callback(LynxUIMethodResult::kSuccess, clay::Value());
 }
 
 void BaseView::cancelInterceptBackKey(const LynxModuleValues& args,
                                       const LynxUIMethodCallback& callback) {
-  page_view()->SetInterceptBackKeyOnce(false);
+  GetPageState()->SetInterceptBackKeyOnce(false);
   callback(LynxUIMethodResult::kSuccess, clay::Value());
 }
 
@@ -4009,7 +4010,7 @@ void BaseView::UpdateRenderObjectTransformOrigin() {
 }
 
 bool BaseView::IsRasterAnimationEnabled() const {
-  return page_view_->IsRasterAnimationEnabled();
+  return GetPageState()->IsRasterAnimationEnabled();
 }
 
 void BaseView::UpdateSticky(std::optional<StickyInfo> sticky) {

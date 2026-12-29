@@ -43,6 +43,7 @@
 #include "clay/ui/component/isolated_gesture_detector.h"
 #include "clay/ui/component/layout_controller.h"
 #include "clay/ui/component/nested_scroll/nested_scroll_manager.h"
+#include "clay/ui/component/page_state.h"
 #include "clay/ui/component/view_context.h"
 #include "clay/ui/component/view_tree_observer.h"
 #include "clay/ui/compositing/frame_builder.h"
@@ -93,7 +94,8 @@ ClayPointerDeviceKind ToClayPointerDeviceKind(
 
 ClayEventType ToClayEventType(KeyEventType type);
 
-class PageView : public BaseView,
+class PageView : public PageState,
+                 public BaseView,
                  public RendererClient,
                  public KeyboardClient,
                  public Recyclable,
@@ -108,23 +110,15 @@ class PageView : public BaseView,
            clay::TaskRunners task_runners);
   ~PageView() override;
 
+  using PageState::GetKeyframesMap;
+  using PageState::IsRasterAnimationEnabled;
+
   bool IsLayoutRootCandidate() const override { return true; }
   // Keep records flat to avoid instantiating a nested
   // vector<pair<FloatRect, array<float, 6>>> and flattening it again in each
   // platform bridge. Every 10 floats form one record:
   // [x, y, width, height, valid, status, visibility, alpha, scale_x, scale_y].
   std::vector<float> CollectMeaningfulPaintingAreas();
-
-  void SetEventDelegate(EventDelegate* delegate) { event_delegate_ = delegate; }
-  EventDelegate* GetEventDelegate() { return event_delegate_; }
-  UIComponentDelegate* GetUIComponentDelegate() {
-    return ui_component_delegate_;
-  }
-
-  void SetPipelineTimingDelegate(
-      std::shared_ptr<PipelineTimingDelegate> delegate) {
-    pipeline_timing_delegate_ = delegate;
-  }
 
   void SetScrollFluencyMonitorDelegate(
       std::shared_ptr<ScrollFluencyMonitorDelegate> delegate);
@@ -237,20 +231,10 @@ class PageView : public BaseView,
                     KeyboardAction action);
   void StopInput(IMEListener* ime_listener);
 
-  void TriggerFirstPaintCallback();
-
   BaseView* GetTouchableViewOnTop(const FloatPoint& point);
-  void SetDefaultFocusRingEnabled(bool enable) {
-    default_focus_ring_enable_ = enable;
-  }
-  bool DefaultFocusRingEnabled() const { return default_focus_ring_enable_; }
   void SetPerformanceOverlayEnabled(bool enable) {
     performance_overlay_enabled_ = enable;
   }
-
-  void SetKeyframesData(const Value& keyframes_value);
-  void RemoveKeyframe(const std::string& animation_name);
-  const KeyframesMap* GetKeyframesMap(const std::string& animation_name);
 
   LayoutController* GetLayoutController() const {
     return layout_controller_.get();
@@ -299,29 +283,6 @@ class PageView : public BaseView,
   std::shared_ptr<ResourceLoaderIntercept> GetResourceLoaderIntercept();
 
   InputClientManager* GetInputClientManager();
-
-  template <typename Keys = std::initializer_list<std::string_view>,
-            typename... Args>
-  void SendEvent(int id, const char* event_name, const Keys& keys,
-                 Args&&... args) {
-    SendCustomEvent(id, event_name, CreateClayMap(keys, args...));
-  }
-
-  void SendCustomEvent(int id, const char* event_name, clay::Value::Map params,
-                       const EventDispatchOptions& options = {}) {
-    if (event_delegate_) {
-      event_delegate_->OnSendCustomEventWithOptions(id, event_name,
-                                                    std::move(params), options);
-    }
-  }
-
-  void AddGlobalExposureEvent(bool exposure, clay::Value::Map params,
-                              BaseView* view);
-  void SendGlobalExposureEvent();
-
-  void SetInterceptBackKeyOnce(bool intercept) {
-    intercept_back_key_once_ = intercept;
-  }
 
   void MoveWindow();
 
@@ -401,24 +362,8 @@ class PageView : public BaseView,
   }
 
   void DispatchLynxLayout();
-  // Applies the initial background and restores it when the page is reset.
-  // Subsequent page style updates can override this color.
   void SetDefaultBackgroundColor(const Color& color);
   virtual void ResetPageView(bool recycle = false);
-
-  bool IsRasterAnimationEnabled() const {
-    if (ui_component_delegate_) {
-      return ui_component_delegate_->OnEnableRasterAnimation();
-    }
-    return raster_animation_enabled_;
-  }
-
-  // The current switch of ui and raster animation is normally set by Lynx.
-  // For the purpose of local test, add a interface to enable raster
-  // animation.
-  void SetRasterAnimationEnabled(bool value) {
-    raster_animation_enabled_ = value;
-  }
 
   bool HitTest(const PointerEvent& event, HitTestResult& result) override;
   BaseView* GetTopViewToAcceptEvent(const FloatPoint& position,
@@ -445,10 +390,15 @@ class PageView : public BaseView,
     use_texture_backend_ = use_texture_backend;
   }
 
-  void SetExposureProps(int freq, bool exposure_ui_margin_enabled) {
+  void SetExposureProps(int freq, bool exposure_ui_margin_enabled) override {
+    PageState::SetExposureProps(freq, exposure_ui_margin_enabled);
     intersection_observer_manager()->SetExposureFrequency(freq);
     intersection_observer_manager()->SetExposureUIMarginEnabled(
         exposure_ui_margin_enabled);
+  }
+  void SetEnableEventThrough(bool enabled) override {
+    PageState::SetEnableEventThrough(enabled);
+    SetEventThrough(enabled);
   }
 
   // Enable deferred image decode for Skity.
@@ -471,7 +421,7 @@ class PageView : public BaseView,
   SemanticsOwner* GetSemanticsOwner() const { return semantics_owner_.get(); }
   void SetSemanticsEnabled(bool enabled);
   bool IsSemanticsEnabled() const;
-  void SetPageEnableAccessibilityElement(bool enabled);
+  void SetPageEnableAccessibilityElement(bool enabled) override;
   bool IsPageEnableAccessibilityElement() const;
 
   void RequestNewFrameForSemantics();
@@ -516,25 +466,13 @@ class PageView : public BaseView,
     return gesture_handler_dispatcher_.get();
   }
 
-  bool AlignMouseEventWithW3C() const { return align_mouse_event_with_w3c_; }
-  void SetEnablePointerEvents(bool enabled);
-  void SetEnableMultiTouch(bool enabled) { enable_multi_touch_ = enabled; }
-  void SetAlignMouseEventWithW3C(bool is_aligned) {
-    align_mouse_event_with_w3c_ = is_aligned;
-  }
-  bool EnableMouseDragScroll() const { return enable_mouse_drag_scroll_; }
-  void SetEnableMouseDragScroll(bool enabled) {
-    enable_mouse_drag_scroll_ = enabled;
-  }
+  void SetEnablePointerEvents(bool enabled) override;
   bool IsPointerAllowedForDragScroll(const PointerEvent& event) const {
     return IsTouchLikePointerDevice(event.device) ||
            event.device == PointerEvent::DeviceType::kTrackpad ||
            (event.device == PointerEvent::DeviceType::kMouse &&
-            enable_mouse_drag_scroll_);
+            EnableMouseDragScroll());
   }
-
-  uint8_t DefaultOverflow() const { return default_overflow_; }
-  void SetDefaultOverflow(uint8_t overflow) { default_overflow_ = overflow; }
 
   void MarkPointerEventsUsed() {
     pointer_events_used_.store(true, std::memory_order_release);
@@ -543,13 +481,11 @@ class PageView : public BaseView,
     return pointer_events_used_.load(std::memory_order_acquire);
   }
 
-  void SetTapSlop(float slop);
-  void SetLongPressDuration(uint64_t duration);
+  void SetTapSlop(float slop) override;
+  void SetLongPressDuration(uint64_t duration) override;
   bool ShouldPreserveFocusForTouchTarget(BaseView* target);
 
  protected:
-  std::optional<Color> default_background_color_;
-
   void OnDestroy() override;
 
   void InitManagers();
@@ -627,13 +563,8 @@ class PageView : public BaseView,
   Size physical_size_;
   Size size_;
   clay::ViewportMetrics metrics_;
-  bool first_paint_ = false;
   bool first_meaningful_layout_ = false;
-  bool default_focus_ring_enable_ = false;
   bool performance_overlay_enabled_ = false;
-  // Frontend may want to intercept kGoBack key from the default behavior.
-  // As kGoBack is a sensitive key, just intercept once for each calling.
-  bool intercept_back_key_once_ = false;
   // If set to true, we will do raster in this frame even if there are no
   // nodes need to paint.
   bool force_raster_ = false;
@@ -669,7 +600,6 @@ class PageView : public BaseView,
   FocusManager focus_manager_;
   KeyboardBridge keyboard_bridge_;
   IMEListener* ime_listener_ = nullptr;
-  KeyframesMapData keyframes_data_;
   fml::RefPtr<GPUUnrefQueue> unref_queue_;
   std::unique_ptr<WatchDog> event_watch_dog_;
   fml::RefPtr<RenderSettings> render_settings_;
@@ -680,8 +610,6 @@ class PageView : public BaseView,
 #if OS_IOS
   std::vector<fml::closure> next_begin_frame_tasks_;
 #endif
-  std::vector<std::function<void()>> ui_method_tasks_;
-  bool raster_animation_enabled_ = true;
   std::string base_uri_;
   clay::FixedRefreshRateStopwatch layout_and_animation_time_;
   std::unordered_map<int64_t, fml::closure> first_frame_callbacks_;
@@ -690,8 +618,6 @@ class PageView : public BaseView,
   // ancestor so the delegate can finish the contact. Never hit test a new
   // target or resolve a recycled view id for an existing contact.
   std::unordered_map<int, TouchTargetPath> touch_view_map_;
-  // Standalone delegates retain raw pointer delivery until page config is set.
-  bool enable_multi_touch_ = true;
   std::optional<int> single_touch_pointer_id_;
   TouchTargetPath single_touch_target_path_;
   // Only the initial touch drives :active. Its pointer ID prevents unrelated
@@ -716,21 +642,9 @@ class PageView : public BaseView,
 
   std::unique_ptr<GapWorker> gap_worker_;
 
-  struct ExposureBatch {
-    clay::Value::Array events;
-    std::vector<fml::WeakPtr<BaseView>> owners;
-    void Clear();
-    clay::Value TakeEvents();
-  };
-  ExposureBatch exposure_batch_;
-  ExposureBatch disexposure_batch_;
-
   bool use_texture_backend_ = true;
-  EventDelegate* event_delegate_ = nullptr;
-  UIComponentDelegate* ui_component_delegate_ = nullptr;
   RenderDelegate* render_delegate_ = nullptr;
 
-  std::shared_ptr<PipelineTimingDelegate> pipeline_timing_delegate_;
   std::shared_ptr<ScrollFluencyMonitorDelegate>
       scroll_fluency_monitor_delegate_;
 
@@ -749,10 +663,6 @@ class PageView : public BaseView,
   std::unique_ptr<OverlayManager> overlay_manager_;
 
   std::unique_ptr<GestureHandlerDispatcher> gesture_handler_dispatcher_;
-  bool align_mouse_event_with_w3c_ = false;
-  bool enable_pointer_events_ = false;
-  bool enable_mouse_drag_scroll_ = true;
-  uint8_t default_overflow_ = CSSProperty::OVERFLOW_XY;
   // Never clear this latch: a false negative would bypass hit testing.
   std::atomic<bool> pointer_events_used_{false};
 

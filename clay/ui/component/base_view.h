@@ -42,6 +42,7 @@
 #include "clay/ui/component/key_event_handler.h"
 #include "clay/ui/component/layout_controller.h"
 #include "clay/ui/component/mouse_cursor.h"
+#include "clay/ui/component/page_state.h"
 #include "clay/ui/gesture/gesture_manager.h"
 #include "clay/ui/gesture/gesture_recognizer.h"
 #include "clay/ui/gesture/hit_test.h"
@@ -54,7 +55,7 @@
 #include "clay/ui/semantics/semantics_node.h"
 #endif
 
-#define SEND_EVENT(...) page_view()->SendEvent(id(), __VA_ARGS__);
+#define SEND_EVENT(...) GetPageState()->SendEvent(id(), __VA_ARGS__);
 
 #define UI_METHOD_DEF(name)                     \
   void name(const clay::LynxModuleValues& args, \
@@ -542,6 +543,7 @@ class BaseView : public TypeIdentifiable<BaseView>,
     return weak_factory_.GetWeakPtr();
   }
   PageView* page_view() const { return page_view_; }
+  virtual PageState* GetPageState() const;
   bool attach_to_tree() const { return attach_to_tree_; }
   virtual int64_t GetMemoryUsageBytes() { return sizeof(BaseView); }
 
