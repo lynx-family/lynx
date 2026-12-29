@@ -130,6 +130,10 @@ class PlatformEventTarget
   float Top() const { return PlatformPosition(1, top_); }
   float Width() const { return width_; }
   float Height() const { return height_; }
+  void SetRootSize(float width, float height) {
+    width_ = width;
+    height_ = height;
+  }
   PlatformRendererType GetPlatformRendererType() const {
     return platform_renderer_type_;
   }
@@ -144,10 +148,12 @@ class PlatformEventTarget
   float OffsetXForCalcPosition() const { return offset_x_for_calc_position_; }
   float OffsetYForCalcPosition() const { return offset_y_for_calc_position_; }
   bool IsVisible() const {
+    if (is_hidden_) {
+      return false;
+    }
     const auto* state = PublishedPlatformState();
     return !state || state->is_on_tree.value_or(true);
   }
-  bool IsOverlayContent() const { return false; }
   LynxEventPropStatus EnableExposureUIClip() const {
     return enable_exposure_ui_clip_;
   }
@@ -157,6 +163,7 @@ class PlatformEventTarget
   const gfx::Matrix44* Transform() const { return transform_.get(); }
   bool IsRoot() const { return sign_ == root_id_; }
   bool IsPageRoot() const { return IsRoot() && root_id_ == kRootId; }
+  bool IsTransferRoot() const { return is_transfer_root_; }
   const base::Vector<PlatformEventName>& EventSet() const {
     return GetOptionalValueOrDefault(event_set_);
   }
@@ -203,7 +210,7 @@ class PlatformEventTarget
     return GetOptionalValueOrDefault(children_);
   }
   void AddChildTarget(fml::RefPtr<PlatformEventTarget> child) {
-    if (child == nullptr) {
+    if (!child || child->IsRoot() || child->RootId() != RootId()) {
       return;
     }
     children_->push_back(child);
@@ -326,6 +333,10 @@ class PlatformEventTarget
     overflow_y_ = overflow_y;
   }
   void SetLayoutOnly(bool is_layout_only) { is_layout_only_ = is_layout_only; }
+  void SetHidden(bool hidden) { is_hidden_ = hidden; }
+  void SetTransferRoot(bool is_transfer_root) {
+    is_transfer_root_ = is_transfer_root;
+  }
   void SetTransform(const float transform[16]);
   void SetEventThrough(LynxEventPropStatus value) { event_through_ = value; }
   void SetEventThroughActiveRegions(std::vector<EventRegion> regions);
@@ -408,6 +419,8 @@ class PlatformEventTarget
   bool overflow_x_{false};
   bool overflow_y_{false};
   bool is_layout_only_{false};
+  bool is_hidden_{false};
+  bool is_transfer_root_{false};
   base::auto_create_optional<gfx::Matrix44> transform_;
   bool scroll_offset_updated_{false};
   float scroll_offset_x_{0.f};

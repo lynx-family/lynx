@@ -63,6 +63,7 @@ class NativePaintingCtxPlatformDarwinRef : public NativePaintingCtxPlatformRef {
  private:
   LynxUIOwner* GetUIOwner();
   UIView* GetPlatformRendererView(int32_t sign);
+  UIView* GetEventRootHostView(int32_t root_id);
   __weak LynxPerformanceController* perf_controller_;
 };
 
