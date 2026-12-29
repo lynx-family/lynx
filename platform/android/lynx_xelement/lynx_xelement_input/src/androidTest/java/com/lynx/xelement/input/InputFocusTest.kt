@@ -14,6 +14,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import com.lynx.react.bridge.Callback
+import com.lynx.react.bridge.JavaOnlyMap
 import com.lynx.tasm.EventEmitter
 import com.lynx.tasm.LynxEnv
 import com.lynx.tasm.behavior.LynxContext
@@ -58,6 +59,34 @@ class InputFocusTest {
             // Exercise focus scheduling independently of installed keyboard availability.
             if (!showSystemKeyboard) {
                 setShowSoftInputOnFocus(false)
+            }
+        }
+    }
+
+    @Test
+    fun numericKeyboardSpacingMatchesPx() {
+        ActivityScenario.launch(InputFocusTestActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val input = input(activity)
+                val spacing = LynxUIBaseInput::class.java
+                    .getDeclaredField("mAvoidKeyboardSpacingInLynxView").apply { isAccessible = true }
+                val props = JavaOnlyMap()
+                fun applySpacing(): Float {
+                    input.setAvoidKeyboardSpacing(props.getDynamic("avoid-keyboard-spacing"))
+                    return spacing.getFloat(input)
+                }
+
+                props.putString("avoid-keyboard-spacing", "14px")
+                val expected = applySpacing()
+                assertTrue(expected > 0f)
+                props.putInt("avoid-keyboard-spacing", 14)
+                assertEquals(expected, applySpacing(), 0f)
+                props.putLong("avoid-keyboard-spacing", 28L)
+                assertEquals(expected * 2, applySpacing(), 0f)
+                props.putDouble("avoid-keyboard-spacing", 3.5)
+                assertEquals(expected / 4, applySpacing(), 0f)
+                props.putNull("avoid-keyboard-spacing")
+                assertEquals(0f, applySpacing(), 0f)
             }
         }
     }

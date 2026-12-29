@@ -24,7 +24,7 @@ The header and slot are the structural children. Keep normal page content inside
 | Prop | Platforms | Description |
 | --- | --- | --- |
 | `enable-scroll` | Android, iOS, Harmony | Enables or disables coordinator scrolling |
-| `scroll-enable` | Android, iOS, Harmony | Alias for the scroll gate |
+| `scroll-enable` | iOS, Harmony | Alias for `enable-scroll`. Use `enable-scroll` across all three platforms. |
 | `granularity` | Android, iOS, Harmony | Controls how often offset changes are emitted |
 | `header-over-slot` | Android, iOS, Harmony | Places the header over the slot area |
 

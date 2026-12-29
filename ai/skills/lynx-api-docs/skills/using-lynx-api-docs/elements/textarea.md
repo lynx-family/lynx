@@ -31,7 +31,7 @@ This guide covers the current native Android, iOS, and Harmony `<textarea>` elem
 >
 > **Line-count guardrail:** Treat `line: -1` as an iOS or Android overflow signal only. Harmony `line` reports the current line count instead.
 >
-> **Keyboard-avoidance guardrail:** Use a string unit such as `"12px"` for `avoid-keyboard-spacing` when Android is in scope.
+> **Keyboard spacing:** With `avoid-keyboard` enabled, `avoid-keyboard-spacing={12}` and `avoid-keyboard-spacing="12px"` add the same gap. Removing the prop resets the gap to zero. Use `"12px"` for compatibility with older Android runtimes.
 
 ## Quick Start
 
@@ -77,7 +77,7 @@ This guide covers the current native Android, iOS, and Harmony `<textarea>` elem
 | `set-soft-input-mode` | `"unspecified" \| "nothing" \| "pan" \| "resize"` | Sets the host keyboard avoidance mode on Android and Harmony |
 | `confirm-enter` | `boolean` | Keeps the textarea focused after confirm instead of auto-blurring |
 | `avoid-keyboard` | `boolean` | Moves the Lynx root or view when keyboard overlap would occur |
-| `avoid-keyboard-spacing` | `string \| number` | Adds extra keyboard-avoidance spacing; prefer string units for Android-safe behavior |
+| `avoid-keyboard-spacing` | `string \| number` | Adds extra keyboard-avoidance spacing; numbers use Lynx px |
 | `hold-keyboard` | `boolean` | Prevents automatic keyboard dismissal in some focus transitions |
 
 ### Text and placeholder styling

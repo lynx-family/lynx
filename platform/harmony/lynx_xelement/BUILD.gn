@@ -12,6 +12,7 @@ lynx_core_source_set("lynx_xelement") {
     "blur_view/ui_blur_view.h",
     "input/input_shadow_node.cc",
     "input/input_shadow_node.h",
+    "input/keyboard_spacing.h",
     "input/ui_base_input.cc",
     "input/ui_base_input.h",
     "input/ui_input.cc",
