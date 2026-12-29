@@ -105,9 +105,11 @@ bool GestureManager::HandlePointerEvent(HitTestable* root,
       });
       arena_manager_->SetHasOuterGestures(has_outer_gestures);
       down_event_point_ = event.position;
-      down_event_pointer_id_ = event.pointer_id;
       consume_slide_event_status_ = ConsumeSlideEventStatus::kUndefined;
       ResetHitTestTargetResponsive();
+    }
+    if (event.type == PointerEvent::EventType::kDownEvent) {
+      last_down_pointer_id_ = event.pointer_id;
     }
     // First pointer, do hittest
     // Override old value.
@@ -222,12 +224,21 @@ bool GestureManager::HandlePointerEvent(HitTestable* root,
   return consumed;
 }
 
+bool GestureManager::ShouldConsumeSlideEvent(int pointer_id,
+                                             float angle) const {
+  const auto it = hit_tests_.find(pointer_id);
+  return it != hit_tests_.end() &&
+         std::any_of(it->second.begin(), it->second.end(),
+                     [angle](const HitTestEntry& hit) {
+                       return hit && hit->ConsumeSlideEvent(angle);
+                     });
+}
+
 // This logic should keep consistent with Lynx. See:
 // TouchEventDispatcher.java#consumeSlideEvent
 bool GestureManager::ConsumeSlideEvent(const PointerEvent& event) {
-  const auto& hit_test_result = hit_tests_[event.pointer_id];
-
   if (event.type == PointerEvent::EventType::kDownEvent) {
+    const auto& hit_test_result = hit_tests_[event.pointer_id];
     consume_slide_event_status_ = ConsumeSlideEventStatus::kUndefined;
     can_consume_slide_event_ = false;
     if (!hit_test_result.empty()) {
@@ -253,14 +264,11 @@ bool GestureManager::ConsumeSlideEvent(const PointerEvent& event) {
     }
 
     if (consume_slide_event_status_ == ConsumeSlideEventStatus::kUndefined) {
-      consume_slide_event_status_ = ConsumeSlideEventStatus::kUnconsumed;
       float angle = atan2(distance_y, distance_x) * 180 / M_PI;
-      for (const auto& target : hit_test_result) {
-        if (target && target->ConsumeSlideEvent(angle)) {
-          consume_slide_event_status_ = ConsumeSlideEventStatus::kConsumed;
-          break;
-        }
-      }
+      consume_slide_event_status_ =
+          ShouldConsumeSlideEvent(event.pointer_id, angle)
+              ? ConsumeSlideEventStatus::kConsumed
+              : ConsumeSlideEventStatus::kUnconsumed;
     }
   }
   return consume_slide_event_status_ == ConsumeSlideEventStatus::kConsumed;
