@@ -525,6 +525,11 @@ void TextLayoutTextra::ApplyParagraphStyle(TextElement* text_element) {
       paragraph_builder_->SetParagraphStyle(kTextPropTextMaxLine,
                                             &(text_max_line), sizeof(int));
     }
+    if (text_props->justify_threshold) {
+      float threshold = *text_props->justify_threshold;
+      paragraph_builder_->SetParagraphStyle(kTextPropJustifyThreshold,
+                                            &threshold, sizeof(threshold));
+    }
     auto& rules = text_props->punctuation_trim_rules;
     if (!rules.empty()) {
       paragraph_builder_->SetParagraphStyle(
