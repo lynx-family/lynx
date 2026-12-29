@@ -241,15 +241,15 @@ TEST_F_UI(BaseViewTest, InsetPercentagesFollowEachAxisAndResize) {
 
   auto& clip = view.render_object()->ClipPath();
   ASSERT_TRUE(std::holds_alternative<GrPath>(clip));
-  GrPath expected;
+  GrPathBuilder expected;
   PATH_ADD_RECT(expected, skity::Rect::MakeLTRB(40, 10, 160, 90));
-  EXPECT_EQ(std::get<GrPath>(clip), expected);
+  EXPECT_EQ(std::get<GrPath>(clip), DetachPath(expected));
 
   view.SetBound(0, 0, 200, 150);
   ASSERT_TRUE(std::holds_alternative<GrPath>(clip));
-  GrPath resized;
+  GrPathBuilder resized;
   PATH_ADD_RECT(resized, skity::Rect::MakeLTRB(40, 15, 160, 135));
-  EXPECT_EQ(std::get<GrPath>(clip), resized);
+  EXPECT_EQ(std::get<GrPath>(clip), DetachPath(resized));
 }
 
 TEST_F_UI(BaseViewTest, InsetShapeChangesWithoutResizing) {
@@ -282,9 +282,9 @@ TEST_F_UI(BaseViewTest, InsetShapeChangesWithoutResizing) {
 
   view.SetAttribute("clip-path", inset);
   ASSERT_TRUE(std::holds_alternative<GrPath>(clip));
-  GrPath expected;
+  GrPathBuilder expected;
   PATH_ADD_RECT(expected, skity::Rect::MakeLTRB(20, 10, 180, 90));
-  EXPECT_EQ(std::get<GrPath>(clip), expected);
+  EXPECT_EQ(std::get<GrPath>(clip), DetachPath(expected));
 }
 
 TEST_F_UI(BaseViewTest, RoundedInsetPreservesCornerRadii) {
@@ -310,9 +310,9 @@ TEST_F_UI(BaseViewTest, RoundedInsetPreservesCornerRadii) {
   skity::Vec2 radii[4] = {{24, 8}, {6, 16}, {12, 4}, {16, 24}};
   skity::RRect rrect;
   rrect.SetRectRadii(skity::Rect::MakeLTRB(10, 10, 200, 100), radii);
-  GrPath expected;
+  GrPathBuilder expected;
   PATH_ADD_RRECT(expected, rrect);
-  EXPECT_EQ(std::get<GrPath>(clip), expected);
+  EXPECT_EQ(std::get<GrPath>(clip), DetachPath(expected));
 }
 
 TEST_F_UI(BaseViewTest, LayoutChangeReportsLogicalBoundsOnlyWithListener) {
