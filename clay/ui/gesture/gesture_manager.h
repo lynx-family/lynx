@@ -80,6 +80,8 @@ class GestureManager final : public PixelHelper<kPixelTypeClay>,
   const HitTestResponsiveResult& GetHitTestResponsiveResult() const {
     return hit_test_responsive_result_;
   }
+  int LastDownPointerId() const { return last_down_pointer_id_; }
+  bool ShouldConsumeSlideEvent(int pointer_id, float angle) const;
   bool ShouldInterceptGesture() const;
   void RefreshHitTestTargetResponsive();
 
@@ -122,7 +124,7 @@ class GestureManager final : public PixelHelper<kPixelTypeClay>,
   const fml::RefPtr<fml::TaskRunner> task_runner_;
 
   FloatPoint down_event_point_;
-  int down_event_pointer_id_ = 0;
+  int last_down_pointer_id_ = 0;
   bool can_consume_slide_event_ = false;
   ConsumeSlideEventStatus consume_slide_event_status_ =
       ConsumeSlideEventStatus::kUndefined;

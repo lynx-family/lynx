@@ -143,6 +143,47 @@ class BackgroundEventView final : public BaseView {
   int32_t callback_id_;
 };
 
+TEST_F_UI(BaseViewTest, ConsumeSlideMatchesTheOriginalPointersHitPath) {
+  auto parent = std::make_unique<View>(1, page_.get());
+  auto child = std::make_unique<View>(2, page_.get());
+  page_->AddChild(parent.get());
+  parent->AddChild(child.get());
+  parent->SetBound(0, 0, 100, 100);
+  child->SetBound(0, 0, 50, 50);
+  Value::Array parent_ranges;
+  parent_ranges.emplace_back(Value{Value(20), Value(40)});
+  parent->SetAttribute("consume-slide-event", Value(std::move(parent_ranges)));
+  Value::Array child_ranges;
+  child_ranges.emplace_back(Value{Value(-10), Value(10)});
+  child->SetAttribute("consume-slide-event", Value(std::move(child_ranges)));
+  Layout();
+
+  using EventType = PointerEvent::EventType;
+  auto* manager = page_->gesture_manager();
+  auto dispatch = [&](int id, EventType type, FloatPoint point) {
+    std::vector<PointerEvent> events{CreatePointer(id, type, point)};
+    manager->HandlePointerEvents(page_.get(), events);
+  };
+  dispatch(7, EventType::kDownEvent, {10, 10});
+  ASSERT_TRUE(manager->GetHitTestResponsiveResult().has_consume_slide_event);
+  const int first = manager->LastDownPointerId();
+  EXPECT_TRUE(manager->ShouldConsumeSlideEvent(first, -10));
+  EXPECT_TRUE(manager->ShouldConsumeSlideEvent(first, 40));
+  EXPECT_FALSE(manager->ShouldConsumeSlideEvent(first, 15));
+  EXPECT_FALSE(manager->ShouldConsumeSlideEvent(first, 180));
+
+  dispatch(8, EventType::kDownEvent, {75, 75});
+  const int second = manager->LastDownPointerId();
+  ASSERT_NE(first, second);
+  EXPECT_FALSE(manager->ShouldConsumeSlideEvent(second, 0));
+  EXPECT_TRUE(manager->ShouldConsumeSlideEvent(first, 0));
+  dispatch(7, EventType::kUpEvent, {10, 10});
+  EXPECT_FALSE(manager->ShouldConsumeSlideEvent(first, 0));
+  EXPECT_TRUE(manager->ShouldConsumeSlideEvent(second, 30));
+  dispatch(8, EventType::kCancel, {75, 75});
+  EXPECT_FALSE(manager->ShouldConsumeSlideEvent(second, 30));
+}
+
 TEST_F_UI(BaseViewTest, ImageLoaderTokensInvalidateOnlyTheirResourceType) {
   ImageLoaderTokenView view(page_.get());
 
