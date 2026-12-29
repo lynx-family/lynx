@@ -217,6 +217,80 @@ export function bootstrapTool(
 
   const globalObj = globalThis as Record<string, unknown>;
 
+  const callHostMethod = (
+    name: string,
+    params: Record<string, unknown> = {}
+  ): Promise<unknown> =>
+    new intrinsics.Promise((resolve, reject) => {
+      if (
+        typeof name !== 'string' ||
+        !name ||
+        !intrinsics.isPlainObject(params)
+      ) {
+        reject(
+          intrinsics.makeError(
+            ErrorCode.InvalidArgument,
+            'Expected a host method name and a JSON object',
+            true
+          )
+        );
+        return;
+      }
+      let paramsJson: string | undefined;
+      try {
+        paramsJson = intrinsics.JSONStringify(params);
+      } catch {
+        // Cyclic objects and BigInts cannot be sent to the platform.
+      }
+      if (typeof paramsJson !== 'string') {
+        reject(
+          intrinsics.makeError(
+            ErrorCode.InvalidArgument,
+            'Invalid JSON parameters',
+            true
+          )
+        );
+        return;
+      }
+      const cbId = nextAsyncId++;
+      localAsyncCallbacks.set(cbId, (error, result) => {
+        if (error !== null) {
+          reject(intrinsics.makeError(error, 'Host method call failed'));
+          return;
+        }
+        try {
+          const json = intrinsics.isPlainObject(result)
+            ? result.resultJson
+            : undefined;
+          resolve(
+            typeof json === 'string' && json
+              ? intrinsics.JSONParse(json)
+              : undefined
+          );
+        } catch {
+          reject(
+            intrinsics.makeError(
+              ErrorCode.PlatformError,
+              'Invalid host method result'
+            )
+          );
+        }
+      });
+      try {
+        callFramework(FrameworkMethod.NativeModuleCall, {
+          name,
+          paramsJson,
+          cbId,
+        });
+      } catch (error) {
+        localAsyncCallbacks.delete(cbId);
+        reject(error);
+      }
+    });
+  globalObj.NativeModules = intrinsics.ObjectFreeze({
+    Host: intrinsics.ObjectFreeze({ call: callHostMethod }),
+  });
+
   if (config.enableInterceptor) {
     const register = (args: unknown[], observe: boolean) => {
       if (!active) {
