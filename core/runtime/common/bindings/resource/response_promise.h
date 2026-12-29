@@ -6,6 +6,7 @@
 #define CORE_RUNTIME_COMMON_BINDINGS_RESOURCE_RESPONSE_PROMISE_H_
 
 #include <future>
+#include <mutex>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -19,34 +20,10 @@ namespace runtime {
 /**
  * @brief A Promise wrapper with callback support
  *
- * This template class wraps std::promise and std::future, allowing you to
- * register a callback function that will be invoked immediately when the result
- * is set. It is useful for scenarios where you want to be notified
- * asynchronously when an operation completes.
- *
- * T The type of the result value
- *
- * Usage example:
- *   ResponsePromise<int> promiseWithCallback;
- *
- *   // Register a callback to be called when the value is set
- *   ResponsePromise.setCallback([](const int& value) {
- *       std::cout << "Received result: " << value << std::endl;
- *   });
- *
- *   // Set the value (e.g., from an async task)
- *   promiseWithCallback.setValue(42);
- *
- *   // Alternatively, get the future and wait for the result
- *   int result = promiseWithCallback.getFuture().get();
- *
- * Thread safety:
- * - setValue and setCallback are protected by a mutex to ensure thread safety.
- * - Make sure setValue is called only once to avoid undefined behavior.
- *
- * Attention:
- *  - if `then` & `wait` are called in sequence, `wait` will get result first
- * and then callback registered by `then` are triggered.
+ * SetValue publishes the first result and invokes pending callbacks inline.
+ * Callbacks added after resolution run immediately on the registering thread.
+ * Both paths release the mutex before invoking callbacks so they can safely
+ * call Wait or AddCallback on the same promise.
  */
 template <typename T>
 class ResponsePromise {
@@ -57,10 +34,11 @@ class ResponsePromise {
 
   void AddCallback(ResponsePromiseCallback callback) {
     LOGI("ResponsePromise: AddCallback. " << this);
-    std::lock_guard<std::mutex> locker(mutex_);
+    std::unique_lock<std::mutex> locker(mutex_);
     if (result_.has_value()) {
-      // if value already set, invoke callback immediately.
-      callback(*result_);
+      auto result = *result_;
+      locker.unlock();
+      callback(std::move(result));
       return;
     }
     callbacks_.emplace_back(std::move(callback));
@@ -89,17 +67,17 @@ class ResponsePromise {
 
   void SetValue(const T& value) {
     LOGI("ResponsePromise: SetValue " << this);
-    std::lock_guard<std::mutex> locker(mutex_);
+    std::unique_lock<std::mutex> locker(mutex_);
     if (result_.has_value()) {
-      // SetValue Should Be Invoke Just Once!
       return;
     }
     promise_.set_value(value);
     result_ = value;
-    for (auto& cb : callbacks_) {
+    auto callbacks = std::move(callbacks_);
+    locker.unlock();
+    for (auto& cb : callbacks) {
       cb(value);
     }
-    callbacks_.clear();
   }
 
  private:
