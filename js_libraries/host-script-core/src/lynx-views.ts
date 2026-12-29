@@ -511,6 +511,7 @@ export function createLynxViewsWithBackend(
 
   const globalObj = globalThis as Record<string, unknown>;
   globalObj.lynxViews = viewsApi;
+  globalObj.getLynxView = viewsApi.get;
 
   return {
     getProxy,
@@ -534,6 +535,9 @@ export function createLynxViewsWithBackend(
     teardown(): void {
       active = false;
       views.clear();
+      if (globalObj.getLynxView === viewsApi.get) {
+        delete globalObj.getLynxView;
+      }
       if (globalObj.lynxViews === viewsApi) {
         delete globalObj.lynxViews;
       }
