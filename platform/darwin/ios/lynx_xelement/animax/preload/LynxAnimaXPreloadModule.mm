@@ -3,6 +3,7 @@
 // LICENSE file in the root directory of this source tree.
 
 #import "LynxAnimaXPreloadModule.h"
+#import "LynxAnimaXAbility+Internal.h"
 
 #import <AnimaX/AnimaXContext.h>
 #import <AnimaX/AnimaXPlayer.h>
@@ -12,10 +13,7 @@
 #import <Lynx/LynxEnv+Internal.h>
 #import <Lynx/LynxEnv.h>
 #import <Lynx/LynxUIOwner.h>
-#import <XElement/LynxAnimaXAbility.h>
-#import <XElement/LynxAnimaXImageDecoderServiceImpl.h>
 #import <XElement/LynxAnimaXMonitorServiceImpl.h>
-#import <XElement/LynxAnimaXResourceFactoryServiceImpl.h>
 
 #include <cmath>
 #include <memory>
@@ -307,17 +305,7 @@ class PreloadRuntimeListener : public lynx::runtime::RuntimeLifecycleListenerDel
   // Build the services for each request from the page's current UI context, so
   // a resource fetcher replaced after an earlier request takes effect.
   LynxAnimaXAbility *ability = [[LynxAnimaXAbility alloc] init];
-  [ability registerService:@protocol(AnimaXResourceFactoryService)
-                  withImpl:[[LynxAnimaXResourceFactoryServiceImpl alloc]
-                               initWithLynxUIContext:uiContext]];
-  BOOL enableImageDecoderService =
-      [LynxEnv stringValueToBool:[[LynxEnv sharedInstance]
-                                     _stringFromExternalEnv:@"enable_image_decoder_service"]
-                    defaultValue:YES];
-  if (enableImageDecoderService) {
-    [ability registerService:@protocol(AnimaXImageDecoderService)
-                    withImpl:[LynxAnimaXImageDecoderServiceImpl new]];
-  }
+  [ability registerResourceServicesWithContext:uiContext];
   AnimaXContext *animaxContext = [[AnimaXContext alloc] initWithAbility:ability];
   // The switch that controls a player's reporting also controls preload's.
   LynxAnimaXPreloadMonitorService *monitor = nil;

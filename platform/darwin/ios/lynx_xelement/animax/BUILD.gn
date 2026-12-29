@@ -15,6 +15,7 @@ animax_lynx_public_headers = [
 animax_lynx_sources = [
   "LynxAnimaXContainerView.mm",
   "LynxUIAnimaX.mm",
+  "ability/LynxAnimaXAbility+Internal.h",
   "ability/LynxAnimaXAbility.mm",
   "loader/LynxAnimaXImageDecoderServiceImpl.mm",
   "loader/LynxAnimaXResourceFactoryServiceImpl.mm",

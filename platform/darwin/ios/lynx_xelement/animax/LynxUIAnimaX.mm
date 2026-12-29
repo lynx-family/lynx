@@ -23,13 +23,11 @@
 #import <Lynx/LynxUIContext+Internal.h>
 #import <Lynx/LynxUIMethodProcessor.h>
 #import <Lynx/LynxView+Internal.h>
-#import <XElement/LynxAnimaXAbility.h>
-#import <XElement/LynxAnimaXImageDecoderServiceImpl.h>
 #import <XElement/LynxAnimaXMonitorServiceImpl.h>
 #import <XElement/LynxAnimaXPropsPrioritySetter.h>
-#import <XElement/LynxAnimaXResourceFactoryServiceImpl.h>
 #import <XElement/LynxAnimaXResourceFetcherLoader.h>
 #include <cmath>
+#import "ability/LynxAnimaXAbility+Internal.h"
 #include "include/base/visibility_state.h"
 #include "src/base/log/log.h"
 #include "src/player/animax_event.h"
@@ -864,21 +862,7 @@ LYNX_UI_METHOD(cancelLayerPropertyAnimation) {
       [[LynxAnimaXMonitorServiceImpl alloc] initWithLynxUIContext:context];
   [ability registerService:@protocol(AnimaXMonitorService) withImpl:monitorServiceImpl];
 
-  // Register Resource Factory Service
-  LynxAnimaXResourceFactoryServiceImpl *resourceFactoryServiceImpl =
-      [[LynxAnimaXResourceFactoryServiceImpl alloc] initWithLynxUIContext:context];
-  [ability registerService:@protocol(AnimaXResourceFactoryService)
-                  withImpl:resourceFactoryServiceImpl];
-
-  // Register Image Decoder Service
-  BOOL enableImageDecoderService =
-      [LynxEnv stringValueToBool:[[LynxEnv sharedInstance]
-                                     _stringFromExternalEnv:@"enable_image_decoder_service"]
-                    defaultValue:YES];
-  if (enableImageDecoderService) {
-    [ability registerService:@protocol(AnimaXImageDecoderService)
-                    withImpl:[LynxAnimaXImageDecoderServiceImpl new]];
-  }
+  [ability registerResourceServicesWithContext:context];
 }
 
 - (instancetype)init {
