@@ -31,9 +31,11 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 
 #include "base/include/fml/memory/weak_ptr.h"
+#include "base/include/vector.h"
 #include "core/event/event_dispatch_result.h"
 
 #ifndef CORE_EVENT_EVENT_DISPATCHER_H_
@@ -55,7 +57,9 @@ class EventDispatcher {
   static void DispatchTouchEventBatch(
       const std::string& name, const lepus::Value& params, int64_t timestamp,
       const std::function<EventTarget*(int)>& get_target,
-      const std::function<TouchEventState*()>& get_page_state);
+      const std::function<TouchEventState*()>& get_page_state,
+      const std::shared_ptr<TouchEventState>& root_state = nullptr,
+      const base::Vector<int>& ended_ids = {});
 
   DispatchEventResult Dispatch();
   EventTarget& GetTarget() const { return *target_; }
@@ -66,7 +70,8 @@ class EventDispatcher {
 
   fml::WeakPtr<EventTarget> target_;
   fml::RefPtr<Event> event_;
-  bool defer_touch_cancel_cleanup_{false};
+  struct TouchBatch;
+  TouchBatch* touch_batch_{nullptr};
 };
 
 }  // namespace event

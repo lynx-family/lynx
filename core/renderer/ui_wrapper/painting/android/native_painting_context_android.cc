@@ -109,11 +109,10 @@ jint DispatchPlatformInputEvent(JNIEnv *env, jobject /*jcaller*/,
   platform_ref->DispatchPlatformInputEvent(i_event_data, f_event_data,
                                            event_target_root_id, eventTime);
   jint result = lynx::tasm::kEventBehaviorEventThrough;
-  if ((platform_ref->GetCachedPlatformEventBehavior() &
-       lynx::tasm::kEventBehaviorRawInputExclusive) ||
+  if (platform_ref->IsRawInputEnabled() ||
       platform_ref->GetEventTargetHelper()->GetEventRootTree(
           event_target_root_id)) {
-    result = platform_ref->GetCachedPlatformEventBehavior();
+    result = platform_ref->GetCachedPlatformEventBehavior(event_target_root_id);
   }
   env->ReleaseIntArrayElements(iEventData, i_event_data, 0);
   env->ReleaseFloatArrayElements(fEventData, f_event_data, 0);
@@ -139,7 +138,7 @@ jint HitTestAndCachePlatformEventBehavior(JNIEnv *env, jobject /*jcaller*/,
 }
 
 void DispatchPlatformLongPress(JNIEnv *env, jobject /*jcaller*/,
-                               jlong nativePtr) {
+                               jlong nativePtr, jint rootSign) {
   if (nativePtr == 0) {
     return;
   }
@@ -153,10 +152,11 @@ void DispatchPlatformLongPress(JNIEnv *env, jobject /*jcaller*/,
   if (platform_ref == nullptr) {
     return;
   }
-  platform_ref->DispatchPlatformLongPress();
+  platform_ref->DispatchPlatformLongPress(rootSign);
 }
 
-void DispatchPlatformTap(JNIEnv *env, jobject /*jcaller*/, jlong nativePtr) {
+void DispatchPlatformTap(JNIEnv *env, jobject /*jcaller*/, jlong nativePtr,
+                         jint rootSign) {
   if (nativePtr == 0) {
     return;
   }
@@ -170,7 +170,7 @@ void DispatchPlatformTap(JNIEnv *env, jobject /*jcaller*/, jlong nativePtr) {
   if (platform_ref == nullptr) {
     return;
   }
-  platform_ref->DispatchPlatformTap();
+  platform_ref->DispatchPlatformTap(rootSign, true);
 }
 
 void SetPlatformEventRootActive(JNIEnv *env, jobject /*jcaller*/,
@@ -221,7 +221,7 @@ void SetPlatformEventRootSize(JNIEnv *, jobject, jlong nativePtr, jint rootSign,
 }
 
 jintArray GetPlatformEventTargetInfo(JNIEnv *env, jobject /*jcaller*/,
-                                     jlong nativePtr) {
+                                     jlong nativePtr, jint rootSign) {
   if (nativePtr == 0) {
     return nullptr;
   }
@@ -234,7 +234,7 @@ jintArray GetPlatformEventTargetInfo(JNIEnv *env, jobject /*jcaller*/,
     return nullptr;
   }
 
-  auto event_target_info = platform_ref->GetPlatformEventTargetInfo();
+  auto event_target_info = platform_ref->GetPlatformEventTargetInfo(rootSign);
   auto result = env->NewIntArray(static_cast<jsize>(event_target_info.size()));
   if (result == nullptr) {
     return nullptr;
@@ -246,7 +246,7 @@ jintArray GetPlatformEventTargetInfo(JNIEnv *env, jobject /*jcaller*/,
 }
 
 jfloatArray GetPlatformConsumeSlideEventAngles(JNIEnv *env, jobject /*jcaller*/,
-                                               jlong nativePtr) {
+                                               jlong nativePtr, jint rootSign) {
   if (nativePtr == 0) {
     return nullptr;
   }
@@ -259,7 +259,7 @@ jfloatArray GetPlatformConsumeSlideEventAngles(JNIEnv *env, jobject /*jcaller*/,
     return nullptr;
   }
 
-  const auto &angles = platform_ref->GetCachedConsumeSlideEventAngles();
+  const auto &angles = platform_ref->GetCachedConsumeSlideEventAngles(rootSign);
   auto result = env->NewFloatArray(static_cast<jsize>(angles.size()));
   if (result == nullptr || angles.empty()) {
     return result;
@@ -270,7 +270,7 @@ jfloatArray GetPlatformConsumeSlideEventAngles(JNIEnv *env, jobject /*jcaller*/,
 }
 
 jboolean CanRespondPlatformFocus(JNIEnv *env, jobject /*jcaller*/,
-                                 jlong nativePtr) {
+                                 jlong nativePtr, jint rootSign) {
   if (nativePtr == 0) {
     return JNI_FALSE;
   }
@@ -282,7 +282,7 @@ jboolean CanRespondPlatformFocus(JNIEnv *env, jobject /*jcaller*/,
   if (platform_ref == nullptr) {
     return JNI_FALSE;
   }
-  return platform_ref->CanRespondPlatformFocus() ? JNI_TRUE : JNI_FALSE;
+  return platform_ref->CanRespondPlatformFocus(rootSign) ? JNI_TRUE : JNI_FALSE;
 }
 
 jintArray GetMeaningfulPaintingAreaRecords(JNIEnv *env, jobject /*jcaller*/,

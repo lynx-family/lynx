@@ -22,14 +22,13 @@
 #include "base/include/vector.h"
 #include "core/base/lynx_export.h"
 #include "core/public/event/touch_event_data.h"
+#include "core/renderer/ui_wrapper/painting/platform_renderer_impl.h"
 #include "core/value_wrapper/value_impl_lepus.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/event/event_target.h"
 #include "platform/harmony/lynx_harmony/src/main/cpp/ui/base/node_manager.h"
 
 namespace lynx {
 namespace tasm {
-class NativePaintingCtxPlatformRef;
-
 namespace harmony {
 static constexpr int kGestureInterrupterUserDataSupportVersion = 18;
 
@@ -102,9 +101,10 @@ class EventDispatcher {
 
   LYNX_EXPORT void GetEventPointOffset(float point_offset[2]) const;
 
-  void OnLongPressEvent(const ArkUI_UIInputEvent* event);
+  void OnLongPressEvent(const ArkUI_UIInputEvent* event,
+                        int32_t root_id = kRootId);
 
-  void OnTapEvent(const ArkUI_UIInputEvent* event);
+  void OnTapEvent(const ArkUI_UIInputEvent* event, int32_t root_id = kRootId);
 
   void OnClickEvent(const ArkUI_UIInputEvent* event);
 
@@ -117,15 +117,15 @@ class EventDispatcher {
                                const lepus::Value& target_touch_map,
                                const ArkUI_UIInputEvent* event);
 
-  bool EventThrough();
+  bool EventThrough(int32_t root_id = kRootId);
 
   static EventDispatcher* ResolveDispatcherFromGestureUserData(void* user_data);
 
-  bool ShouldBlockNativeEvent();
+  bool ShouldBlockNativeEvent(int32_t root_id = kRootId);
 
   bool ContainGestureNode();
 
-  ConsumeSlideDirection ShouldConsumeSlideEvent();
+  ConsumeSlideDirection ShouldConsumeSlideEvent(int32_t root_id = kRootId);
 
   static ConsumeSlideDirection ConsumeSlideDirectionFromAngleRanges(
       const std::vector<float>& ranges);
@@ -148,7 +148,7 @@ class EventDispatcher {
 
   enum class ChildLynxPageEventType { kTouch, kClick, kTap, kLongPress };
 
-  void CacheConsumeSlideDirection(const NativePaintingCtxPlatformRef& context);
+  int32_t GetGestureRootId(const ArkUI_GestureEvent* event) const;
 
   struct EmulatedTouchPoint {
     float page_point[2] = {0.f, 0.f};
@@ -234,10 +234,6 @@ class EventDispatcher {
 
   void DispatchPlatformTouchEvent(const ArkUI_UIInputEvent* event, UIBase* root,
                                   bool from_overlay);
-
-  void InitPlatformTouchEnv(const ArkUI_UIInputEvent* event, UIBase* root,
-                            bool from_overlay,
-                            NativePaintingCtxPlatformRef& context);
 
   base::InlineVector<float, 6> CollectPlatformTouchPoints(
       const ArkUI_UIInputEvent* event);
@@ -350,14 +346,15 @@ class EventDispatcher {
   bool has_event_point_offset_{false};
   float event_point_offset_[2]{0.f, 0.f};
   int32_t long_press_duration_{500};
-  // Root coordinates for Fragment Layer rendering; target coordinates
-  // otherwise.
   float first_finger_down_point_[2]{0.f};
-  ConsumeSlideDirection cached_consume_slide_direction_{
-      ConsumeSlideDirection::kNone};
-  bool platform_touch_active_{false};
   bool input_window_focused_{true};
-  std::unordered_map<int32_t, std::weak_ptr<UIBase>> input_event_roots_;
+  struct InputEventRoot {
+    std::weak_ptr<UIBase> root;
+    bool forwards_to_page{false};
+    std::optional<ConsumeSlideDirection> slide_direction{};
+  };
+  InputEventRoot* FindInputEventRoot(UIBase* root);
+  std::unordered_map<ArkUI_NodeHandle, InputEventRoot> input_event_roots_;
   ArkUI_GestureRecognizer* long_press_gesture_{nullptr};
   ArkUI_GestureRecognizer* tap_gesture_{nullptr};
   ArkUI_GestureRecognizer* block_outer_pan_gesture_{nullptr};

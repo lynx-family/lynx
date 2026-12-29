@@ -4,12 +4,14 @@
 package com.lynx.tasm.behavior.render;
 
 import android.graphics.PointF;
+import android.util.SparseArray;
 import android.view.MotionEvent;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import com.lynx.tasm.behavior.BehaviorRegistry;
 import com.lynx.tasm.behavior.IPaintingContext;
 import com.lynx.tasm.behavior.LynxContext;
+import com.lynx.tasm.behavior.LynxUIOwner;
 import com.lynx.tasm.behavior.ui.MeaningfulPaintingArea;
 import com.lynx.tasm.behavior.ui.UIBody;
 import java.util.ArrayList;
@@ -25,10 +27,16 @@ public class NativePaintingContext implements IPaintingContext {
   private static final int PLATFORM_EVENT_TARGET_SIGN_INDEX = 0;
   private static final int PLATFORM_EVENT_RENDERER_HOST_SIGN_INDEX = 1;
 
+  private static final class PlatformEventState {
+    int behavior;
+    int singleTouchId = -1;
+    boolean active;
+    @Nullable int[] targetInfo;
+    @Nullable float[] angles;
+  }
+
   private long mNativePtr = 0;
-  private int mEventBehavior = EVENT_BEHAVIOR_NONE;
-  @Nullable private int[] mPlatformEventTargetInfo;
-  @Nullable private float[] mPlatformConsumeSlideEventAngles;
+  private final SparseArray<PlatformEventState> mEventStates = new SparseArray<>();
 
   @NonNull private final PlatformRendererContext mPlatformRendererContext;
   private boolean mDestroyed = false;
@@ -52,9 +60,7 @@ public class NativePaintingContext implements IPaintingContext {
       return;
     }
     mDestroyed = true;
-    mEventBehavior = EVENT_BEHAVIOR_NONE;
-    mPlatformEventTargetInfo = null;
-    mPlatformConsumeSlideEventAngles = null;
+    mEventStates.clear();
 
     if (mNativePtr != 0) {
       nativeDestroy(mNativePtr);
@@ -96,23 +102,44 @@ public class NativePaintingContext implements IPaintingContext {
     nativeSetLynxEngineActorForPlatformContextRef(mNativePtr, ptr);
   }
 
+  private int getPageRootSign() {
+    LynxUIOwner owner = mContext != null ? mContext.getLynxUIOwner() : null;
+    return owner != null ? owner.getRootSign() : -1;
+  }
+
+  private PlatformEventState getOrCreateEventState(int rootSign) {
+    PlatformEventState state = mEventStates.get(rootSign);
+    if (state == null) {
+      state = new PlatformEventState();
+      mEventStates.put(rootSign, state);
+    }
+    return state;
+  }
+
   @Override
   public boolean dispatchPlatformMotionEvent(MotionEvent ev, int rootSign) {
-    if (ev.getActionMasked() == MotionEvent.ACTION_DOWN) {
-      mEventBehavior = EVENT_BEHAVIOR_NONE;
-      mPlatformEventTargetInfo = null;
-      mPlatformConsumeSlideEventAngles = null;
-    }
     if (mNativePtr == 0 || mDestroyed) {
       return false;
     }
 
     int actionMasked = ev.getActionMasked();
+    PlatformEventState state = actionMasked == MotionEvent.ACTION_DOWN
+        ? getOrCreateEventState(rootSign)
+        : mEventStates.get(rootSign);
+    if (state == null) {
+      return false;
+    }
+    if (actionMasked == MotionEvent.ACTION_DOWN) {
+      state.singleTouchId =
+          mContext.getEnableRawInput() || mContext.getEnableMultiTouch() ? -1 : ev.getPointerId(0);
+    }
     int actionType = getPlatformActionType(actionMasked);
-    // Pointer down/up MotionEvents contain all active pointers, while native down/up
-    // handlers mutate state for every pointer in the payload.
-    boolean dispatchActionPointerOnly = isActionPointerEvent(actionMasked);
-    int pointerCount = dispatchActionPointerOnly ? 1 : ev.getPointerCount();
+    boolean singleTouch = state.singleTouchId >= 0;
+    boolean dispatchActionPointerOnly = actionType != actionMasked;
+    if (singleTouch && dispatchActionPointerOnly) {
+      return state.active;
+    }
+    int pointerCount = singleTouch || dispatchActionPointerOnly ? 1 : ev.getPointerCount();
     // iEventData: [event_type, action_type, event_source, pointer_count, root_sign, ...]
     int[] iEventData = {0, actionType, ev.getSource(), pointerCount, rootSign};
     // fEventData: [pointer_id, pointer_x, pointer_y, ...]
@@ -120,22 +147,25 @@ public class NativePaintingContext implements IPaintingContext {
     for (int i = 0; i < pointerCount; i++) {
       int pointerIndex = dispatchActionPointerOnly ? ev.getActionIndex() : i;
       int base = i * 3;
-      fEventData[base] = ev.getPointerId(pointerIndex);
+      fEventData[base] = singleTouch ? state.singleTouchId : ev.getPointerId(pointerIndex);
       fEventData[base + 1] = ev.getX(pointerIndex);
       fEventData[base + 2] = ev.getY(pointerIndex);
     }
     int eventBehavior =
         nativeDispatchPlatformInputEvent(mNativePtr, iEventData, fEventData, ev.getEventTime());
+    boolean consumed = (eventBehavior & EVENT_BEHAVIOR_EVENT_THROUGH) == 0;
     if (actionMasked == MotionEvent.ACTION_DOWN) {
-      mEventBehavior = eventBehavior;
-    }
-    boolean consumed = (mEventBehavior & EVENT_BEHAVIOR_EVENT_THROUGH) == 0;
-    if (actionMasked == MotionEvent.ACTION_DOWN) {
-      if (consumed) {
-        mPlatformEventTargetInfo = nativeGetPlatformEventTargetInfo(mNativePtr);
-        if ((eventBehavior & EVENT_BEHAVIOR_HAS_CONSUME_SLIDE_EVENT) != 0) {
-          mPlatformConsumeSlideEventAngles = nativeGetPlatformConsumeSlideEventAngles(mNativePtr);
-        }
+      state.behavior = eventBehavior;
+      state.active = consumed;
+      state.targetInfo = consumed ? nativeGetPlatformEventTargetInfo(mNativePtr, rootSign) : null;
+      state.angles = consumed && (eventBehavior & EVENT_BEHAVIOR_HAS_CONSUME_SLIDE_EVENT) != 0
+          ? nativeGetPlatformConsumeSlideEventAngles(mNativePtr, rootSign)
+          : null;
+    } else if (actionMasked == MotionEvent.ACTION_UP || actionMasked == MotionEvent.ACTION_CANCEL) {
+      state.active = false;
+      if (actionMasked == MotionEvent.ACTION_CANCEL) {
+        state.targetInfo = null;
+        state.angles = null;
       }
     }
     return consumed;
@@ -143,65 +173,95 @@ public class NativePaintingContext implements IPaintingContext {
 
   @Override
   public int getPlatformEventBehavior() {
-    return mEventBehavior;
+    return getPlatformEventBehavior(getPageRootSign());
+  }
+
+  @Override
+  public int getPlatformEventBehavior(int rootSign) {
+    PlatformEventState state = mEventStates.get(rootSign);
+    return state != null ? state.behavior : EVENT_BEHAVIOR_NONE;
   }
 
   @Override
   public float[] getPlatformConsumeSlideEventAngles() {
-    return mPlatformConsumeSlideEventAngles;
+    return getPlatformConsumeSlideEventAngles(getPageRootSign());
+  }
+
+  @Override
+  public float[] getPlatformConsumeSlideEventAngles(int rootSign) {
+    PlatformEventState state = mEventStates.get(rootSign);
+    return state != null ? state.angles : null;
   }
 
   @Override
   public int hitTestAndCachePlatformEventBehavior(int rootSign, float pointX, float pointY) {
-    mEventBehavior = EVENT_BEHAVIOR_NONE;
-    mPlatformEventTargetInfo = null;
-    mPlatformConsumeSlideEventAngles = null;
     if (mNativePtr == 0 || mDestroyed) {
-      return mEventBehavior;
+      return EVENT_BEHAVIOR_NONE;
     }
-    mEventBehavior =
+    PlatformEventState state = getOrCreateEventState(rootSign);
+    if (!state.active) {
+      state.targetInfo = null;
+      state.angles = null;
+    }
+    state.behavior =
         nativeHitTestAndCachePlatformEventBehavior(mNativePtr, rootSign, pointX, pointY);
-    return mEventBehavior;
+    return state.behavior;
   }
 
   @Override
   public int getPlatformTouchTargetSign() {
-    if (mNativePtr == 0 || mDestroyed) {
-      return -1;
-    }
-    return mPlatformEventTargetInfo != null
-            && mPlatformEventTargetInfo.length >= PLATFORM_EVENT_TARGET_INFO_SIZE
-        ? mPlatformEventTargetInfo[PLATFORM_EVENT_TARGET_SIGN_INDEX]
+    return getPlatformTouchTargetSign(getPageRootSign());
+  }
+
+  @Override
+  public int getPlatformTouchTargetSign(int rootSign) {
+    PlatformEventState state = mEventStates.get(rootSign);
+    return state != null && state.targetInfo != null
+            && state.targetInfo.length >= PLATFORM_EVENT_TARGET_INFO_SIZE
+        ? state.targetInfo[PLATFORM_EVENT_TARGET_SIGN_INDEX]
         : -1;
   }
 
   @Override
   public void dispatchPlatformLongPress() {
-    if (mNativePtr == 0 || mDestroyed) {
-      return;
+    dispatchPlatformLongPress(getPageRootSign());
+  }
+
+  @Override
+  public void dispatchPlatformLongPress(int rootSign) {
+    if (mNativePtr != 0 && !mDestroyed) {
+      nativeDispatchPlatformLongPress(mNativePtr, rootSign);
     }
-    nativeDispatchPlatformLongPress(mNativePtr);
   }
 
   @Override
   public void dispatchPlatformTap() {
-    if (mNativePtr == 0 || mDestroyed) {
-      return;
+    dispatchPlatformTap(getPageRootSign());
+  }
+
+  @Override
+  public void dispatchPlatformTap(int rootSign) {
+    if (mNativePtr != 0 && !mDestroyed) {
+      nativeDispatchPlatformTap(mNativePtr, rootSign);
     }
-    nativeDispatchPlatformTap(mNativePtr);
   }
 
   @Override
   public void dispatchPlatformFocus() {
-    if (mNativePtr == 0 || mDestroyed || mPlatformEventTargetInfo == null
-        || mPlatformEventTargetInfo.length < PLATFORM_EVENT_TARGET_INFO_SIZE
-        || (mEventBehavior & EVENT_BEHAVIOR_IGNORE_FOCUS) != 0
-        || !nativeCanRespondPlatformFocus(mNativePtr)) {
+    dispatchPlatformFocus(getPageRootSign());
+  }
+
+  @Override
+  public void dispatchPlatformFocus(int rootSign) {
+    PlatformEventState state = mEventStates.get(rootSign);
+    if (mNativePtr == 0 || mDestroyed || state == null || state.targetInfo == null
+        || state.targetInfo.length < PLATFORM_EVENT_TARGET_INFO_SIZE
+        || (state.behavior & EVENT_BEHAVIOR_IGNORE_FOCUS) != 0
+        || !nativeCanRespondPlatformFocus(mNativePtr, rootSign)) {
       return;
     }
-    mPlatformRendererContext.updatePlatformFocus(
-        mPlatformEventTargetInfo[PLATFORM_EVENT_TARGET_SIGN_INDEX],
-        mPlatformEventTargetInfo[PLATFORM_EVENT_RENDERER_HOST_SIGN_INDEX]);
+    mPlatformRendererContext.updatePlatformFocus(state.targetInfo[PLATFORM_EVENT_TARGET_SIGN_INDEX],
+        state.targetInfo[PLATFORM_EVENT_RENDERER_HOST_SIGN_INDEX]);
   }
 
   private static int getPlatformActionType(int actionMasked) {
@@ -214,12 +274,10 @@ public class NativePaintingContext implements IPaintingContext {
     return actionMasked;
   }
 
-  private static boolean isActionPointerEvent(int actionMasked) {
-    return actionMasked == MotionEvent.ACTION_POINTER_DOWN
-        || actionMasked == MotionEvent.ACTION_POINTER_UP;
-  }
-
   public void setPlatformEventRootActive(int rootSign, boolean active) {
+    if (!active) {
+      mEventStates.remove(rootSign);
+    }
     if (mNativePtr == 0 || mDestroyed) {
       return;
     }
@@ -258,18 +316,18 @@ public class NativePaintingContext implements IPaintingContext {
   native int nativeDispatchPlatformInputEvent(
       long nativePtr, int[] iEventData, float[] fEventData, long eventTime);
 
-  native void nativeDispatchPlatformLongPress(long nativePtr);
+  native void nativeDispatchPlatformLongPress(long nativePtr, int rootSign);
 
-  native void nativeDispatchPlatformTap(long nativePtr);
+  native void nativeDispatchPlatformTap(long nativePtr, int rootSign);
 
-  native int[] nativeGetPlatformEventTargetInfo(long nativePtr);
+  native int[] nativeGetPlatformEventTargetInfo(long nativePtr, int rootSign);
 
-  native float[] nativeGetPlatformConsumeSlideEventAngles(long nativePtr);
+  native float[] nativeGetPlatformConsumeSlideEventAngles(long nativePtr, int rootSign);
 
   native int nativeHitTestAndCachePlatformEventBehavior(
       long nativePtr, int rootSign, float pointX, float pointY);
 
-  native boolean nativeCanRespondPlatformFocus(long nativePtr);
+  native boolean nativeCanRespondPlatformFocus(long nativePtr, int rootSign);
 
   native void nativeSetPlatformEventRootActive(long nativePtr, int rootSign, boolean active);
 

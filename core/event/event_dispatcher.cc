@@ -77,26 +77,58 @@ DispatchEventResult EventDispatcher::DispatchEvent(EventTarget& target,
   return event->DispatchEvent(dispatcher);
 }
 
+struct EventDispatcher::TouchBatch {
+  size_t remaining;
+  lepus::Value detail;
+
+  void Prepare(Event& event) {
+    if (!detail.IsTable()) {
+      event.PrepareForDispatch();
+      if (!remaining) {
+        return;
+      }
+      detail = std::move(event.detail());
+    }
+    event.detail() =
+        remaining ? lepus::Value::Clone(detail) : std::move(detail);
+  }
+};
+
 void EventDispatcher::DispatchTouchEventBatch(
     const std::string& name, const lepus::Value& params, int64_t timestamp,
     const std::function<EventTarget*(int)>& get_target,
-    const std::function<TouchEventState*()>& get_page_state) {
+    const std::function<TouchEventState*()>& get_page_state,
+    const std::shared_ptr<TouchEventState>& root_state,
+    const base::Vector<int>& ended_ids) {
+  auto get_state = [&]() {
+    return root_state ? root_state.get() : get_page_state();
+  };
+  fml::RefPtr<lepus::CArray> touches_before_end;
+  if (name == EVENT_TOUCH_END && !ended_ids.empty()) {
+    if (auto* state = get_state()) {
+      touches_before_end = state->EndTouches(ended_ids);
+    }
+  }
+  TouchBatch batch{params.Table()->size(), {}};
   for (const auto& entry : *params.Table()) {
+    --batch.remaining;
     auto* target = get_target(std::stoi(entry.first.str()));
     if (!target) {
       LOGE("DispatchTouchEventBatch error: the target is null.");
       continue;
     }
     auto event = fml::MakeRefCounted<TouchEvent>(name, params, timestamp);
+    event->SetEventRootState(root_state);
+    event->touches_before_end_ = touches_before_end;
     EventDispatcher dispatcher(*target, event);
-    dispatcher.defer_touch_cancel_cleanup_ = true;
+    dispatcher.touch_batch_ = &batch;
     event->DispatchEvent(dispatcher);
   }
   if (name == EVENT_TOUCH_CANCEL) {
     // Every target must clone its cancel parameters before contacts are
     // cleared. Reacquire page state because a listener may have destroyed the
     // page.
-    if (auto* state = get_page_state()) {
+    if (auto* state = get_state()) {
       state->current_touches = lepus::Value(lepus::CArray::Create());
     }
   }
@@ -125,12 +157,15 @@ DispatchEventResult EventDispatcher::Dispatch() {
   if (event_->HandleEventConflictAndParam()) {
     return {EventCancelType::kCanceledByEventHandler, false};
   }
-  event_->PrepareForDispatch();
-  if (!defer_touch_cancel_cleanup_ &&
-      event_->event_type() == Event::EventType::kTouchEvent &&
+  if (touch_batch_) {
+    touch_batch_->Prepare(*event_);
+  } else {
+    event_->PrepareForDispatch();
+  }
+  if (!touch_batch_ && event_->event_type() == Event::EventType::kTouchEvent &&
       event_->type() == EVENT_TOUCH_CANCEL) {
     // Standalone events have no remaining target that needs these contacts.
-    if (auto* state = target_->GetTouchEventState()) {
+    if (auto* state = static_cast<TouchEvent&>(*event_).GetTouchEventState()) {
       state->current_touches = lepus::Value(lepus::CArray::Create());
     }
   }

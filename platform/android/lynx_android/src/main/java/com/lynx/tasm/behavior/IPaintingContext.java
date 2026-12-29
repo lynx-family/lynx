@@ -40,18 +40,42 @@ public interface IPaintingContext {
   // Returns the hit target sign cached for the current pointer sequence.
   int getPlatformTouchTargetSign();
 
+  default int getPlatformTouchTargetSign(int rootSign) {
+    return getPlatformTouchTargetSign();
+  }
+
   // Returns event behavior cached for the current or next pointer sequence.
   int getPlatformEventBehavior();
 
+  default int getPlatformEventBehavior(int rootSign) {
+    return getPlatformEventBehavior();
+  }
+
   // Returns the angle intervals cached on the first pointer DOWN, as [min, max, ...].
   float[] getPlatformConsumeSlideEventAngles();
+
+  default float[] getPlatformConsumeSlideEventAngles(int rootSign) {
+    return getPlatformConsumeSlideEventAngles();
+  }
 
   // Hit-tests and caches event behavior for the next pointer sequence.
   int hitTestAndCachePlatformEventBehavior(int rootSign, float pointX, float pointY);
 
   void dispatchPlatformLongPress();
 
+  default void dispatchPlatformLongPress(int rootSign) {
+    dispatchPlatformLongPress();
+  }
+
   void dispatchPlatformTap();
 
+  default void dispatchPlatformTap(int rootSign) {
+    dispatchPlatformTap();
+  }
+
   void dispatchPlatformFocus();
+
+  default void dispatchPlatformFocus(int rootSign) {
+    dispatchPlatformFocus();
+  }
 }

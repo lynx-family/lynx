@@ -314,10 +314,13 @@ void UIOverlay::OnNodeEvent(ArkUI_NodeEvent* event) {
     }
     if (child_event_through_ ||
         (is_event_pass_through_ && consume_event_self_)) {
-      context_->OnTouchEvent(OH_ArkUI_NodeEvent_GetInputEvent(event),
-                             context_->Root(), true);
+      UIBase* source = this;
+      if (!context_->IsFragmentLayerRenderOn()) {
+        source = context_->Root();
+      }
+      context_->OnTouchEvent(touch_event, source, true);
     } else {
-      context_->OnTouchEvent(OH_ArkUI_NodeEvent_GetInputEvent(event), this);
+      context_->OnTouchEvent(touch_event, this);
     }
   } else if (OH_ArkUI_NodeEvent_GetEventType(event) == NODE_EVENT_ON_ATTACH) {
     is_root_attached_ = true;

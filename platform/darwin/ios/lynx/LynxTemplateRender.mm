@@ -88,6 +88,7 @@
 #include "core/renderer/ui_wrapper/common/ios/prop_bundle_darwin.h"
 #include "core/renderer/ui_wrapper/layout/ios/layout_context_darwin.h"
 #include "core/renderer/ui_wrapper/painting/ios/painting_context_darwin.h"
+#include "core/renderer/ui_wrapper/painting/platform_renderer_impl.h"
 #include "core/renderer/utils/base/base_def.h"
 #include "core/renderer/utils/darwin/event_converter_darwin.h"
 #include "core/resource/lazy_bundle/lazy_bundle_loader.h"
@@ -1616,11 +1617,15 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
 }
 
 - (void)DispatchPlatformLongPress {
+  [self DispatchPlatformLongPressForRoot:kRootId];
+}
+
+- (void)DispatchPlatformLongPressForRoot:(NSInteger)rootSign {
   if (shell_->IsDestroyed()) {
     return;
   }
   if ([_lynxUIRenderer isKindOfClass:[LynxUIRenderer class]]) {
-    [(LynxUIRenderer*)_lynxUIRenderer DispatchPlatformLongPress];
+    [(LynxUIRenderer*)_lynxUIRenderer DispatchPlatformLongPressForRoot:rootSign];
   }
 }
 
@@ -1629,11 +1634,15 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
 }
 
 - (void)DispatchPlatformTap:(BOOL)allowTap {
+  [self DispatchPlatformTap:allowTap forRoot:kRootId];
+}
+
+- (void)DispatchPlatformTap:(BOOL)allowTap forRoot:(NSInteger)rootSign {
   if (shell_->IsDestroyed()) {
     return;
   }
   if ([_lynxUIRenderer isKindOfClass:[LynxUIRenderer class]]) {
-    [(LynxUIRenderer*)_lynxUIRenderer DispatchPlatformTap:allowTap];
+    [(LynxUIRenderer*)_lynxUIRenderer DispatchPlatformTap:allowTap forRoot:rootSign];
   }
 }
 
@@ -1669,8 +1678,12 @@ LYNX_NOT_IMPLEMENTED(-(instancetype)initWithCoder : (NSCoder*)aDecoder)
 }
 
 - (NSArray<NSNumber*>*)GetCachedConsumeSlideEventAngles {
+  return [self GetCachedConsumeSlideEventAnglesForRoot:kRootId];
+}
+
+- (NSArray<NSNumber*>*)GetCachedConsumeSlideEventAnglesForRoot:(NSInteger)rootSign {
   if ([_lynxUIRenderer isKindOfClass:[LynxUIRenderer class]]) {
-    return [(LynxUIRenderer*)_lynxUIRenderer GetCachedConsumeSlideEventAngles];
+    return [(LynxUIRenderer*)_lynxUIRenderer GetCachedConsumeSlideEventAnglesForRoot:rootSign];
   }
   return @[];
 }

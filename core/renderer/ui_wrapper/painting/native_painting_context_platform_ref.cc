@@ -129,14 +129,8 @@ void NativePaintingCtxPlatformRef::DestroyPaintingNode(int parent, int child,
     return;
   }
   MarkEventTargetTreeDirty(parent);
-  if (event_target_helper_->IsActiveEventRoot(child)) {
-    if (IsRawInputEnabled() && event_handler_->EventRootSign() == child) {
-      event_handler_->ClearActivePointers();
-    }
-    event_target_exposure_->RemoveExposureTargetsInEventRoot(child);
-    event_target_helper_->RemoveActiveEventRoot(child);
-    ClearEventTargetRootDirty(child);
-    RequestPositionChangeCheck();
+  if (event_target_helper_->FindEventRoot(child)) {
+    SetPlatformEventRootActive(child, false);
   }
   if (auto it_child = renderers_.find(child); it_child != renderers_.end()) {
     it_child->second->RemoveFromParent();
@@ -228,11 +222,12 @@ void NativePaintingCtxPlatformRef::SetLynxEngineActorForPlatformContextRef(
 }
 
 void NativePaintingCtxPlatformRef::SetTapSlop(const std::string &tap_slop) {
-  event_handler_->SetTapSlop(tap_slop);
+  event_config_.SetTapSlop(tap_slop,
+                           event_target_helper_->GetLayoutsUnitPerPx());
 }
 
 void NativePaintingCtxPlatformRef::SetRawInputEnabled(bool enabled) {
-  event_handler_->SetRawInputEnabled(enabled);
+  event_config_.raw_input_enabled = enabled;
 }
 
 void NativePaintingCtxPlatformRef::SetEventScreenWidth(float screen_width) {
@@ -249,18 +244,37 @@ void NativePaintingCtxPlatformRef::SetPositionEventConfig(
 }
 
 void NativePaintingCtxPlatformRef::UpdateEventInfo(bool has_touch_pseudo) {
-  event_handler_->SetHasPointerPseudo(has_touch_pseudo);
+  event_config_.has_pointer_pseudo |= has_touch_pseudo;
+}
+
+std::shared_ptr<PlatformEventHandler>
+NativePaintingCtxPlatformRef::FindEventHandler(int32_t root_id) const {
+  auto *root = event_target_helper_->FindEventRoot(root_id);
+  return root ? root->handler : nullptr;
+}
+
+std::shared_ptr<PlatformEventHandler>
+NativePaintingCtxPlatformRef::EnsureEventHandler(int32_t root_id) {
+  if (!EnsureEventTargetTree(root_id)) {
+    return nullptr;
+  }
+  auto *root = event_target_helper_->FindEventRoot(root_id);
+  if (!root || !root->active) {
+    return nullptr;
+  }
+  if (!root->handler) {
+    root->handler =
+        std::make_shared<PlatformEventHandler>(this, root_id, event_config_);
+  }
+  return root->handler;
 }
 
 bool NativePaintingCtxPlatformRef::DispatchPlatformInputEvent(
     int int_event_data[], float float_event_data[],
     int32_t event_target_root_id, int64_t time_stamp) {
-  auto event_target_tree = EnsureEventTargetTree(event_target_root_id);
-  if (event_target_tree == nullptr) {
-    return false;
-  }
-  return event_handler_->OnInputEvent(event_target_tree, int_event_data,
-                                      float_event_data, time_stamp);
+  auto handler = EnsureEventHandler(event_target_root_id);
+  return handler &&
+         handler->OnInputEvent(int_event_data, float_event_data, time_stamp);
 }
 
 void NativePaintingCtxPlatformRef::NotifyInputRootStateChanged(int32_t root_id,
@@ -335,34 +349,60 @@ void NativePaintingCtxPlatformRef::RequestInputFocus(
   complete(success, event_root, cancelled);
 }
 
-void NativePaintingCtxPlatformRef::DispatchPlatformLongPress() {
-  event_handler_->OnLongPress();
+uint32_t NativePaintingCtxPlatformRef::GetCachedPlatformEventBehavior(
+    int32_t root_id) const {
+  if (IsRawInputEnabled()) {
+    return kEventBehaviorRawInputExclusive;
+  }
+  auto handler = FindEventHandler(root_id);
+  return handler ? handler->EventBehavior() : kEventBehaviorNone;
 }
 
-void NativePaintingCtxPlatformRef::DispatchPlatformTap() {
-  DispatchPlatformTap(true);
+const std::vector<float> &
+NativePaintingCtxPlatformRef::GetCachedConsumeSlideEventAngles(
+    int32_t root_id) const {
+  static const std::vector<float> kNoAngles;
+  auto handler = FindEventHandler(root_id);
+  return handler ? handler->ConsumeSlideEventAngles() : kNoAngles;
 }
 
-void NativePaintingCtxPlatformRef::DispatchPlatformTap(bool allow_tap) {
-  event_handler_->OnTap(allow_tap);
+void NativePaintingCtxPlatformRef::DispatchPlatformLongPress(int32_t root_id) {
+  if (auto handler = FindEventHandler(root_id)) {
+    handler->OnLongPress();
+  }
+}
+
+void NativePaintingCtxPlatformRef::DispatchPlatformTap(int32_t root_id,
+                                                       bool allow_tap) {
+  if (auto handler = FindEventHandler(root_id)) {
+    handler->OnTap(allow_tap);
+  }
 }
 
 uint32_t NativePaintingCtxPlatformRef::HitTestAndCachePlatformEventBehavior(
     int32_t event_target_root_id, float point_x, float point_y) {
-  auto event_target_tree = EnsureEventTargetTree(event_target_root_id);
+  auto handler = EnsureEventHandler(event_target_root_id);
+  if (!handler) {
+    return IsRawInputEnabled() ? kEventBehaviorRawInputExclusive
+                               : kEventBehaviorNone;
+  }
   float root_point[2] = {point_x, point_y};
-  return event_handler_->HitTestAndCacheEventBehavior(
-      event_target_tree, root_point, event_through_config_);
+  return handler->HitTestAndCacheEventBehavior(root_point,
+                                               event_through_config_);
 }
 
-std::array<int32_t, 2>
-NativePaintingCtxPlatformRef::GetPlatformEventTargetInfo() const {
-  return {event_handler_->FirstTargetSign(),
-          event_handler_->FirstRendererHostSign()};
+std::array<int32_t, 2> NativePaintingCtxPlatformRef::GetPlatformEventTargetInfo(
+    int32_t root_id) const {
+  auto handler = FindEventHandler(root_id);
+  if (!handler) {
+    return {-1, -1};
+  }
+  return {handler->FirstTargetSign(), handler->FirstRendererHostSign()};
 }
 
-bool NativePaintingCtxPlatformRef::CanRespondPlatformFocus() {
-  return event_handler_->CanRespondFocus();
+bool NativePaintingCtxPlatformRef::CanRespondPlatformFocus(int32_t root_id) {
+  auto handler = FindEventHandler(root_id);
+  return handler && handler->CanRespondFocus();
 }
 
 void NativePaintingCtxPlatformRef::SendEvent(int32_t target_id,
@@ -372,6 +412,19 @@ void NativePaintingCtxPlatformRef::SendEvent(int32_t target_id,
   }
   engine_actor_->Act([target_id, event = std::move(event)](auto &engine) {
     engine->SendEvent(target_id, event);
+  });
+}
+
+void NativePaintingCtxPlatformRef::SendTouchEventBatch(
+    const std::string &name, lepus::Value touches,
+    const std::shared_ptr<event::TouchEventState> &root_state,
+    const base::InlineVector<int, 4> &ended_ids) {
+  if (!engine_actor_) {
+    return;
+  }
+  engine_actor_->Act([name, touches = std::move(touches), root_state,
+                      ended_ids](auto &engine) {
+    engine->SendTouchEventBatch(name, touches, root_state, ended_ids);
   });
 }
 
@@ -466,8 +519,7 @@ void NativePaintingCtxPlatformRef::UpdateTextEventTargetRanges(
 
 int32_t NativePaintingCtxPlatformRef::GetEventTargetRootIdForRenderer(
     int32_t renderer_id) {
-  if (renderer_id == kRootId ||
-      event_target_helper_->IsActiveEventRoot(renderer_id)) {
+  if (event_target_helper_->IsActiveEventRoot(renderer_id)) {
     return renderer_id;
   }
   auto target = event_target_helper_->GetEventTarget(renderer_id);
@@ -479,7 +531,8 @@ int32_t NativePaintingCtxPlatformRef::GetEventTargetRootIdForRenderer(
 
 bool NativePaintingCtxPlatformRef::IsEventTargetRootDirty(
     int32_t root_id) const {
-  return dirty_event_root_ids_.count(root_id) > 0;
+  auto *root = event_target_helper_->FindEventRoot(root_id);
+  return root && root->dirty;
 }
 
 void NativePaintingCtxPlatformRef::MarkEventTargetTreeDirty(
@@ -498,14 +551,10 @@ void NativePaintingCtxPlatformRef::MarkEventTargetTreeDirty(
 }
 
 void NativePaintingCtxPlatformRef::MarkEventTargetRootDirty(int32_t root_id) {
-  if (root_id != kRootId && !event_target_helper_->IsActiveEventRoot(root_id)) {
-    root_id = kRootId;
+  auto *root = event_target_helper_->FindEventRoot(root_id);
+  if (root && root->active) {
+    root->dirty = true;
   }
-  dirty_event_root_ids_.insert(root_id);
-}
-
-void NativePaintingCtxPlatformRef::ClearEventTargetRootDirty(int32_t root_id) {
-  dirty_event_root_ids_.erase(root_id);
 }
 
 void NativePaintingCtxPlatformRef::ScheduleEnsureEventTargetTree(
@@ -544,7 +593,8 @@ void NativePaintingCtxPlatformRef::ScheduleEnsureEventTargetTree(
 
 fml::RefPtr<PlatformEventTarget>
 NativePaintingCtxPlatformRef::EnsureEventTargetTree(int32_t root_id) {
-  if (root_id != kRootId && !event_target_helper_->IsActiveEventRoot(root_id)) {
+  auto *root = event_target_helper_->FindEventRoot(root_id);
+  if (!root || !root->active) {
     return nullptr;
   }
 
@@ -553,21 +603,18 @@ NativePaintingCtxPlatformRef::EnsureEventTargetTree(int32_t root_id) {
     return nullptr;
   }
 
-  auto requested_tree = event_target_helper_->GetEventRootTree(root_id);
-  if (requested_tree == nullptr || IsEventTargetRootDirty(root_id)) {
+  if (!root->tree || root->dirty) {
+    root->dirty = false;
     return ReconstructEventTargetTreeForRoot(root_id);
   }
-  return requested_tree;
+  return root->tree;
 }
 
 bool NativePaintingCtxPlatformRef::EnsureEventTargetTrees() {
   if (!EnsureEventTargetTree(kRootId)) {
     return false;
   }
-  const auto &active_roots = event_target_helper_->GetActiveEventRootIds();
-  const std::vector<int32_t> active_root_ids(active_roots.begin(),
-                                             active_roots.end());
-  for (int32_t root_id : active_root_ids) {
+  for (int32_t root_id : event_target_helper_->GetActiveEventRootIds()) {
     EnsureEventTargetTree(root_id);
   }
   return true;
@@ -583,7 +630,6 @@ NativePaintingCtxPlatformRef::ReconstructEventTargetTreeForRoot(
     int32_t root_id) {
   auto renderer_it = renderers_.find(root_id);
   if (renderer_it == renderers_.end() || renderer_it->second == nullptr) {
-    ClearEventTargetRootDirty(root_id);
     return nullptr;
   }
 
@@ -592,7 +638,6 @@ NativePaintingCtxPlatformRef::ReconstructEventTargetTreeForRoot(
   event_target_exposure_->ClearExposureTargetsInEventRoot(root_id);
   auto tree = event_target_helper_->ReconstructEventTargetTreeRecursively(
       fml::static_ref_ptr_cast<PlatformRendererImpl>(renderer_it->second));
-  ClearEventTargetRootDirty(root_id);
   event_target_exposure_->InvalidateWindowRect();
   event_target_exposure_->DidRebuildExposureTargetMap();
   return tree;
@@ -688,14 +733,13 @@ NativePaintingCtxPlatformRef::CollectMeaningfulPaintingAreaRecords() {
   }
 
   std::vector<int32_t> flattened;
-  const auto &event_targets = event_target_helper_->GetEventTargets();
-  flattened.reserve(event_targets.size() * 6);
-  for (const auto &it : event_targets) {
-    const auto &target = it.second;
-    if (target == nullptr) {
-      continue;
-    }
-
+  const auto &roots = event_target_helper_->GetEventRoots();
+  size_t target_count = 0;
+  for (const auto &entry : roots) {
+    target_count += entry.second.targets.size();
+  }
+  flattened.reserve(target_count * 6);
+  auto append_record = [&](const fml::RefPtr<PlatformEventTarget> &target) {
     auto type = target->GetPlatformRendererType();
     if (type == PlatformRendererType::kUnknown) {
       auto renderer_it = renderers_.find(target->Sign());
@@ -706,20 +750,20 @@ NativePaintingCtxPlatformRef::CollectMeaningfulPaintingAreaRecords() {
       }
     }
     if (type == PlatformRendererType::kUnknown) {
-      continue;
+      return;
     }
 
     float rect[4] = {0.f, 0.f, target->Width(), target->Height()};
     if (!event_target_helper_->ConvertRectFromTargetToPageRootTarget(
             rect, target, rect)) {
-      continue;
+      return;
     }
     int32_t x = ToInt(rect[0]);
     int32_t y = ToInt(rect[1]);
     int32_t width = ToInt(rect[2] - rect[0]);
     int32_t height = ToInt(rect[3] - rect[1]);
     if (width <= 0 || height <= 0) {
-      continue;
+      return;
     }
 
     flattened.push_back(target->Sign());
@@ -728,6 +772,11 @@ NativePaintingCtxPlatformRef::CollectMeaningfulPaintingAreaRecords() {
     flattened.push_back(y);
     flattened.push_back(width);
     flattened.push_back(height);
+  };
+  for (const auto &entry : roots) {
+    for (const auto &target : entry.second.targets) {
+      append_record(target.second);
+    }
   }
   return flattened;
 }
@@ -752,24 +801,35 @@ void NativePaintingCtxPlatformRef::RemovePlatformEventTargetFromExposure(
 
 void NativePaintingCtxPlatformRef::SetPlatformEventRootActive(int32_t root_id,
                                                               bool active) {
-  if (root_id == kRootId) {
+  if (root_id == kRootId || destroyed_.load(std::memory_order_acquire)) {
     return;
   }
   if (active) {
-    event_target_helper_->AddActiveEventRoot(root_id);
-    MarkEventTargetRootDirty(root_id);
+    auto &root = event_target_helper_->EnsureEventRoot(root_id);
+    root.active = true;
+    root.dirty = true;
     EnsureEventTargetTree(root_id);
     RequestPositionChangeCheck();
     return;
   }
 
-  NotifyInputRootStateChanged(root_id, false, false);
-  event_target_exposure_->RemoveExposureTargetsInEventRoot(root_id);
-  if (IsRawInputEnabled() && event_handler_->EventRootSign() == root_id) {
-    event_handler_->ClearActivePointers();
+  auto *root = event_target_helper_->FindEventRoot(root_id);
+  if (!root) {
+    return;
   }
-  event_target_helper_->RemoveActiveEventRoot(root_id);
-  ClearEventTargetRootDirty(root_id);
+  const bool was_active = root->active;
+  root->active = false;
+  if (auto handler = std::move(root->handler)) {
+    handler->CancelPointerSequence();
+  }
+  if (input_focused_event_root_ == root_id) {
+    input_focused_event_root_ = 0;
+  }
+  event_target_exposure_->RemoveExposureTargetsInEventRoot(root_id);
+  event_target_helper_->RemoveEventRoot(root_id);
+  if (was_active) {
+    NotifyInputRootStateChanged(root_id, false, false);
+  }
   RequestPositionChangeCheck();
 }
 
@@ -941,9 +1001,7 @@ void NativePaintingCtxPlatformRef::Destroy() {
   input_focused_event_root_ = 0;
   text_event_target_ranges_.clear();
   scheduled_event_target_tree_update_.store(false);
-  dirty_event_root_ids_.clear();
-  event_target_helper_->ClearActiveEventRoots();
-  event_target_helper_->ClearEventTargets();
+  event_target_helper_->ClearEventRoots();
   if (event_target_exposure_) {
     event_target_exposure_->ClearExposureTargetMap();
   }

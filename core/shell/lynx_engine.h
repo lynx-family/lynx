@@ -14,6 +14,7 @@
 
 #include "base/include/log/log_context.h"
 #include "base/include/no_destructor.h"
+#include "base/include/vector.h"
 #include "core/event/event_dispatch_result.h"
 #include "core/public/prop_bundle.h"
 #include "core/public/pub_value.h"
@@ -148,6 +149,11 @@ class LynxEngine {
   void SyncFetchLayoutResult();
 
   void SendEvent(int32_t target_id, fml::RefPtr<event::Event> event);
+
+  void SendTouchEventBatch(
+      const std::string& name, const lepus::Value& touches,
+      const std::shared_ptr<event::TouchEventState>& root_state,
+      const base::Vector<int>& ended_ids = {});
 
   void SendGlobalEvent(const std::string& name, const lepus::Value& params);
 

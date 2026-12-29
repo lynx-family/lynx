@@ -200,11 +200,11 @@
       LynxTemplateRender* render = [transfer lynxView].templateRender;
       behavior = [render HitTestAndCachePlatformEventBehavior:transfer.sign point:point];
       touchHandler.platformEventBehavior = behavior;
-      [eventHandler
-          updatePlatformConsumeSlideEventAngles:(behavior &
-                                                 LynxPlatformEventBehaviorHasConsumeSlideEvent)
-                                                    ? [render GetCachedConsumeSlideEventAngles]
-                                                    : nil];
+      NSArray<NSNumber*>* angles =
+          (behavior & LynxPlatformEventBehaviorHasConsumeSlideEvent)
+              ? [render GetCachedConsumeSlideEventAnglesForRoot:transfer.sign]
+              : nil;
+      [eventHandler updatePlatformConsumeSlideEventAngles:angles];
     }
     if ((behavior & LynxPlatformEventBehaviorRawInputExclusive) != 0) {
       return self;

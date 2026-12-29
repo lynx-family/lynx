@@ -498,16 +498,25 @@ static id<LynxServiceTextProtocol> getTextService() {
 }
 
 - (LynxUI *)platformTouchTarget {
+  return [self platformTouchTargetForRoot:kRootId];
+}
+
+- (LynxUI *)platformTouchTargetForRoot:(NSInteger)rootSign {
   if (auto *platform_ref = CastToNativePaintingCtxPlatformRef(_paintingCtxPlatformRef)) {
-    auto event_target_info = platform_ref->GetPlatformEventTargetInfo();
+    auto event_target_info =
+        platform_ref->GetPlatformEventTargetInfo(static_cast<int32_t>(rootSign));
     return [_uiOwner findUIBySign:event_target_info[0]];
   }
   return nil;
 }
 
 - (void)DispatchPlatformLongPress {
+  [self DispatchPlatformLongPressForRoot:kRootId];
+}
+
+- (void)DispatchPlatformLongPressForRoot:(NSInteger)rootSign {
   if (auto *platform_ref = CastToNativePaintingCtxPlatformRef(_paintingCtxPlatformRef)) {
-    platform_ref->DispatchPlatformLongPress();
+    platform_ref->DispatchPlatformLongPress(static_cast<int32_t>(rootSign));
   }
 }
 
@@ -516,8 +525,12 @@ static id<LynxServiceTextProtocol> getTextService() {
 }
 
 - (void)DispatchPlatformTap:(BOOL)allowTap {
+  [self DispatchPlatformTap:allowTap forRoot:kRootId];
+}
+
+- (void)DispatchPlatformTap:(BOOL)allowTap forRoot:(NSInteger)rootSign {
   if (auto *platform_ref = CastToNativePaintingCtxPlatformRef(_paintingCtxPlatformRef)) {
-    platform_ref->DispatchPlatformTap(allowTap);
+    platform_ref->DispatchPlatformTap(static_cast<int32_t>(rootSign), allowTap);
   }
 }
 
@@ -552,8 +565,13 @@ static id<LynxServiceTextProtocol> getTextService() {
 }
 
 - (NSArray<NSNumber *> *)GetCachedConsumeSlideEventAngles {
+  return [self GetCachedConsumeSlideEventAnglesForRoot:kRootId];
+}
+
+- (NSArray<NSNumber *> *)GetCachedConsumeSlideEventAnglesForRoot:(NSInteger)rootSign {
   if (auto *platform_ref = CastToNativePaintingCtxPlatformRef(_paintingCtxPlatformRef)) {
-    const auto &angles = platform_ref->GetCachedConsumeSlideEventAngles();
+    const auto &angles =
+        platform_ref->GetCachedConsumeSlideEventAngles(static_cast<int32_t>(rootSign));
     NSMutableArray<NSNumber *> *result = [NSMutableArray arrayWithCapacity:angles.size()];
     for (float angle : angles) {
       [result addObject:@(angle)];

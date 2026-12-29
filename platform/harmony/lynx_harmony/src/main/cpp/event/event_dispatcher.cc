@@ -268,7 +268,8 @@ GestureReceiver EventDispatcher::long_press_receiver_callback_ =
         return;
       }
       event_dispatcher->OnLongPressEvent(
-          OH_ArkUI_GestureEvent_GetRawInputEvent(event));
+          OH_ArkUI_GestureEvent_GetRawInputEvent(event),
+          event_dispatcher->GetGestureRootId(event));
     };
 
 GestureReceiver EventDispatcher::tap_receiver_callback_ =
@@ -279,7 +280,8 @@ GestureReceiver EventDispatcher::tap_receiver_callback_ =
         return;
       }
       event_dispatcher->OnTapEvent(
-          OH_ArkUI_GestureEvent_GetRawInputEvent(event));
+          OH_ArkUI_GestureEvent_GetRawInputEvent(event),
+          event_dispatcher->GetGestureRootId(event));
     };
 // for gesture handler, record the current touch speed.
 GestureReceiver EventDispatcher::velocity_tracker_pan_receiver_callback_ =
@@ -311,7 +313,9 @@ GestureInterrupter EventDispatcher::event_gesture_interrupter_callback_ =
   if (event_dispatcher->RawInputExclusive()) {
     return GESTURE_INTERRUPT_RESULT_REJECT;
   }
-  if (event_dispatcher->EventThrough()) {
+  const auto root_id = event_dispatcher->GetGestureRootId(
+      OH_ArkUI_GestureInterruptInfo_GetGestureEvent(info));
+  if (root_id < 0 || event_dispatcher->EventThrough(root_id)) {
     return GESTURE_INTERRUPT_RESULT_REJECT;
   }
   if (gesture == event_dispatcher->long_press_gesture_ ||
@@ -320,7 +324,7 @@ GestureInterrupter EventDispatcher::event_gesture_interrupter_callback_ =
   }
 
   if (gesture == event_dispatcher->block_outer_pan_gesture_ &&
-      event_dispatcher->ShouldBlockNativeEvent()) {
+      event_dispatcher->ShouldBlockNativeEvent(root_id)) {
     return GESTURE_INTERRUPT_RESULT_CONTINUE;
   }
 
@@ -338,7 +342,7 @@ GestureInterrupter EventDispatcher::event_gesture_interrupter_callback_ =
     }
   }
 
-  switch (event_dispatcher->ShouldConsumeSlideEvent()) {
+  switch (event_dispatcher->ShouldConsumeSlideEvent(root_id)) {
     case ConsumeSlideDirection::kHorizontal:
       return gesture == event_dispatcher->consume_horizontal_pan_gesture_
                  ? GESTURE_INTERRUPT_RESULT_CONTINUE
@@ -463,7 +467,7 @@ void EventDispatcher::AttachGesturesToRoot(UIBase* root) {
     return;
   }
   root_target_ = root->weak_from_this();
-  input_event_roots_[root->Sign()] = root->weak_from_this();
+  input_event_roots_[root->RootNode()] = {root->weak_from_this()};
   if (root->IsRoot()) {
     fallback_hit_test_root_ = root->weak_from_this();
     if (active_overlay_hit_test_roots_.empty()) {
@@ -525,11 +529,11 @@ void EventDispatcher::DetachGesturesFromRoot(UIBase* root) {
   if (!root) {
     return;
   }
-  input_event_roots_.erase(root->Sign());
   if (!root->RootNode()) {
     return;
   }
   auto* root_node = root->RootNode();
+  input_event_roots_.erase(root_node);
   NodeManager::Instance().SetGestureInterrupterToNode(
       root_node, RejectGestureOnDetachedRoot);
   if (long_press_gesture_) {
@@ -1673,12 +1677,9 @@ void EventDispatcher::DispatchPlatformTouchEvent(
   const auto action = OH_ArkUI_UIInputEvent_GetAction(event);
   auto context = ui_owner_->Context()->GetNativePaintingContext();
   if (!context || !root) {
-    cached_consume_slide_direction_ = ConsumeSlideDirection::kNone;
-    platform_touch_active_ = false;
     return;
   }
 
-  const auto pointer_count = OH_ArkUI_PointerEvent_GetPointerCount(event);
   int action_type;
   switch (action) {
     case UI_TOUCH_EVENT_ACTION_DOWN:
@@ -1696,17 +1697,38 @@ void EventDispatcher::DispatchPlatformTouchEvent(
     default:
       return;
   }
+  if (from_overlay) {
+    if (action == UI_TOUCH_EVENT_ACTION_DOWN) {
+      if (auto* entry = FindInputEventRoot(root)) {
+        entry->forwards_to_page = true;
+      }
+    }
+    root = ui_owner_->Root();
+    if (!root) {
+      return;
+    }
+  }
   if (action == UI_TOUCH_EVENT_ACTION_DOWN) {
-    InitPlatformTouchEnv(event, root, from_overlay, *context);
+    if (auto* entry = FindInputEventRoot(root)) {
+      entry->forwards_to_page = false;
+      entry->slide_direction.reset();
+    }
+    float root_origin[2];
+    float page_origin[2];
+    if (!root->IsRoot() &&
+        context->GetRootLocation(root->Sign(), CoordinateSpace::kScreen,
+                                 root_origin) &&
+        context->GetRootLocation(kRootId, CoordinateSpace::kScreen,
+                                 page_origin)) {
+      context->SetPlatformEventRootOffset(root->Sign(),
+                                          root_origin[0] - page_origin[0],
+                                          root_origin[1] - page_origin[1]);
+    }
   }
 
-  const bool terminal =
-      action == UI_TOUCH_EVENT_ACTION_CANCEL ||
-      (action == UI_TOUCH_EVENT_ACTION_UP && pointer_count <= 1);
+  from_overlay_ = from_overlay;
   auto pointer_data = CollectPlatformTouchPoints(event);
   if (pointer_data.empty() && action != UI_TOUCH_EVENT_ACTION_CANCEL) {
-    cached_consume_slide_direction_ = ConsumeSlideDirection::kNone;
-    platform_touch_active_ = false;
     return;
   }
   int event_data[] = {0, action_type,
@@ -1715,40 +1737,6 @@ void EventDispatcher::DispatchPlatformTouchEvent(
   context->DispatchPlatformInputEvent(
       event_data, pointer_data.data(), root->Sign(),
       OH_ArkUI_UIInputEvent_GetEventTime(event) / 1000000);
-  if (action == UI_TOUCH_EVENT_ACTION_DOWN) {
-    if (!platform_touch_active_) {
-      CacheConsumeSlideDirection(*context);
-    }
-    platform_touch_active_ = true;
-  } else if (action == UI_TOUCH_EVENT_ACTION_UP ||
-             action == UI_TOUCH_EVENT_ACTION_CANCEL) {
-    if (terminal) {
-      cached_consume_slide_direction_ = ConsumeSlideDirection::kNone;
-      platform_touch_active_ = false;
-    }
-  }
-}
-
-void EventDispatcher::InitPlatformTouchEnv(
-    const ArkUI_UIInputEvent* event, UIBase* root, bool from_overlay,
-    NativePaintingCtxPlatformRef& context) {
-  from_overlay_ = from_overlay;
-  root_target_ = root->weak_from_this();
-  if (OH_ArkUI_PointerEvent_GetPointerCount(event) == 1) {
-    GetEventPagePoint(first_finger_down_point_, event, 0);
-  }
-  if (root != ui_owner_->Root()) {
-    float root_origin[2];
-    float page_origin[2];
-    if (context.GetRootLocation(root->Sign(), CoordinateSpace::kScreen,
-                                root_origin) &&
-        context.GetRootLocation(kRootId, CoordinateSpace::kScreen,
-                                page_origin)) {
-      context.SetPlatformEventRootOffset(root->Sign(),
-                                         root_origin[0] - page_origin[0],
-                                         root_origin[1] - page_origin[1]);
-    }
-  }
 }
 
 base::InlineVector<float, 6> EventDispatcher::CollectPlatformTouchPoints(
@@ -1922,13 +1910,14 @@ void EventDispatcher::DispatchMultiTouchEvent(
   last_touch_event_ = std::make_shared<TouchEvent>(touch_event);
 }
 
-void EventDispatcher::OnLongPressEvent(const ArkUI_UIInputEvent* event) {
+void EventDispatcher::OnLongPressEvent(const ArkUI_UIInputEvent* event,
+                                       int32_t root_id) {
   if (ui_owner_->Destroyed()) {
     return;
   }
   if (ui_owner_->Context()->IsFragmentLayerRenderOn()) {
     if (auto context = ui_owner_->Context()->GetNativePaintingContext()) {
-      context->DispatchPlatformLongPress();
+      context->DispatchPlatformLongPress(root_id);
     }
     return;
   }
@@ -1939,13 +1928,14 @@ void EventDispatcher::OnLongPressEvent(const ArkUI_UIInputEvent* event) {
   DispatchLongPressEventToChildLynxPage(event);
 }
 
-void EventDispatcher::OnTapEvent(const ArkUI_UIInputEvent* event) {
+void EventDispatcher::OnTapEvent(const ArkUI_UIInputEvent* event,
+                                 int32_t root_id) {
   if (ui_owner_->Destroyed()) {
     return;
   }
   if (ui_owner_->Context()->IsFragmentLayerRenderOn()) {
     if (auto context = ui_owner_->Context()->GetNativePaintingContext()) {
-      context->DispatchPlatformTap();
+      context->DispatchPlatformTap(root_id, true);
     }
     return;
   }
@@ -1990,13 +1980,11 @@ void EventDispatcher::OnClickEvent(const ArkUI_UIInputEvent* event) {
   DispatchClickEventToChildLynxPage(event);
 }
 
-bool EventDispatcher::EventThrough() {
+bool EventDispatcher::EventThrough(int32_t root_id) {
   if (ui_owner_->Context()->IsFragmentLayerRenderOn()) {
     auto context = ui_owner_->Context()->GetNativePaintingContext();
-    auto root = root_target_.lock();
-    return context && root &&
-           (context->GetCachedPlatformEventBehavior() &
-            kEventBehaviorEventThrough);
+    return context && (context->GetCachedPlatformEventBehavior(root_id) &
+                       kEventBehaviorEventThrough);
   }
   auto target = first_active_target_.lock();
   if (!target) {
@@ -2034,13 +2022,11 @@ bool EventDispatcher::ContainGestureNode() {
   return false;
 }
 
-bool EventDispatcher::ShouldBlockNativeEvent() {
+bool EventDispatcher::ShouldBlockNativeEvent(int32_t root_id) {
   if (ui_owner_->Context()->IsFragmentLayerRenderOn()) {
     auto context = ui_owner_->Context()->GetNativePaintingContext();
-    auto root = root_target_.lock();
-    return context && root &&
-           (context->GetCachedPlatformEventBehavior() &
-            kEventBehaviorBlockNativeEvent);
+    return context && (context->GetCachedPlatformEventBehavior(root_id) &
+                       kEventBehaviorBlockNativeEvent);
   }
   if (first_active_target_.expired()) {
     return false;
@@ -2056,9 +2042,22 @@ bool EventDispatcher::ShouldBlockNativeEvent() {
   return false;
 }
 
-ConsumeSlideDirection EventDispatcher::ShouldConsumeSlideEvent() {
+ConsumeSlideDirection EventDispatcher::ShouldConsumeSlideEvent(
+    int32_t root_id) {
   if (ui_owner_->Context()->IsFragmentLayerRenderOn()) {
-    return cached_consume_slide_direction_;
+    auto* entry = FindInputEventRoot(ui_owner_->FindUIBySign(root_id));
+    if (!entry) {
+      return ConsumeSlideDirection::kNone;
+    }
+    if (!entry->slide_direction) {
+      auto context = ui_owner_->Context()->GetNativePaintingContext();
+      if (!context) {
+        return ConsumeSlideDirection::kNone;
+      }
+      entry->slide_direction = ConsumeSlideDirectionFromAngleRanges(
+          context->GetCachedConsumeSlideEventAngles(root_id));
+    }
+    return *entry->slide_direction;
   }
   if (first_active_target_.expired()) {
     return ConsumeSlideDirection::kNone;
@@ -2075,10 +2074,30 @@ ConsumeSlideDirection EventDispatcher::ShouldConsumeSlideEvent() {
   return ConsumeSlideDirection::kNone;
 }
 
-void EventDispatcher::CacheConsumeSlideDirection(
-    const NativePaintingCtxPlatformRef& context) {
-  cached_consume_slide_direction_ = ConsumeSlideDirectionFromAngleRanges(
-      context.GetCachedConsumeSlideEventAngles());
+EventDispatcher::InputEventRoot* EventDispatcher::FindInputEventRoot(
+    UIBase* root) {
+  auto it = input_event_roots_.find(root ? root->RootNode() : nullptr);
+  return it == input_event_roots_.end() ? nullptr : &it->second;
+}
+
+int32_t EventDispatcher::GetGestureRootId(
+    const ArkUI_GestureEvent* event) const {
+  if (ui_owner_->Destroyed()) {
+    return -1;
+  }
+  if (!ui_owner_->Context()->IsFragmentLayerRenderOn()) {
+    return kRootId;
+  }
+  auto node = event ? OH_ArkUI_GestureEvent_GetNode(event) : nullptr;
+  auto it = input_event_roots_.find(node);
+  if (it == input_event_roots_.end()) {
+    return -1;
+  }
+  auto root = it->second.root.lock();
+  if (!root || root->RootNode() != node) {
+    return -1;
+  }
+  return it->second.forwards_to_page ? kRootId : root->Sign();
 }
 
 void EventDispatcher::UpdateRootTarget(UIBase* root) {
@@ -2146,10 +2165,10 @@ bool EventDispatcher::CanConsumeTouchEventAtRoot(float point[2], UIBase* root) {
     }
     const uint32_t behavior = context->HitTestAndCachePlatformEventBehavior(
         root->Sign(), point[0], point[1]);
-    const bool can_consume = !(behavior & kEventBehaviorEventThrough);
-    if (can_consume && !platform_touch_active_) {
-      CacheConsumeSlideDirection(*context);
+    if (auto* entry = FindInputEventRoot(root)) {
+      entry->slide_direction.reset();
     }
+    const bool can_consume = !(behavior & kEventBehaviorEventThrough);
     UpdateOverlayPassThroughState(root, can_consume);
     return can_consume;
   }
@@ -2172,12 +2191,10 @@ bool EventDispatcher::CanConsumeTouchEventAtRoot(float point[2], UIBase* root) {
 }
 
 bool EventDispatcher::IsRawInputEventRootActive(int32_t sign) const {
-  const auto root = input_event_roots_.find(sign);
-  if (root == input_event_roots_.end()) return false;
-  auto ui = root->second.lock();
-  if (!ui) return false;
+  auto* ui = ui_owner_->FindUIBySign(sign);
+  if (!ui || !input_event_roots_.count(ui->RootNode())) return false;
   if (ui->IsRoot()) {
-    return static_cast<UIRoot*>(ui.get())->IsAttachedToViewTree();
+    return static_cast<UIRoot*>(ui)->IsAttachedToViewTree();
   }
   auto context = ui_owner_->Context()->GetNativePaintingContext();
   return context && context->GetEventTargetHelper()->IsActiveEventRoot(sign);

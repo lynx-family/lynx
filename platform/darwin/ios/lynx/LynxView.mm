@@ -555,15 +555,13 @@
       if (touchHandler.hasActivePlatformTouches) {
         eventBehavior = touchHandler.platformEventBehavior;
       } else if (eventHandler != nil) {
-        eventBehavior =
-            [_templateRender HitTestAndCachePlatformEventBehavior:eventHandler.eventRootSign
-                                                            point:point];
-        [eventHandler
-            updatePlatformConsumeSlideEventAngles:(eventBehavior &
-                                                   LynxPlatformEventBehaviorHasConsumeSlideEvent)
-                                                      ? [_templateRender
-                                                            GetCachedConsumeSlideEventAngles]
-                                                      : nil];
+        NSInteger rootSign = eventHandler.eventRootSign;
+        eventBehavior = [_templateRender HitTestAndCachePlatformEventBehavior:rootSign point:point];
+        NSArray<NSNumber*>* angles =
+            (eventBehavior & LynxPlatformEventBehaviorHasConsumeSlideEvent)
+                ? [_templateRender GetCachedConsumeSlideEventAnglesForRoot:rootSign]
+                : nil;
+        [eventHandler updatePlatformConsumeSlideEventAngles:angles];
       }
     }
     UIView* view = [super hitTest:point withEvent:event];

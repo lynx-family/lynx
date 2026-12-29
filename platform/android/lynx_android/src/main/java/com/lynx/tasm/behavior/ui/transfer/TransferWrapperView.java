@@ -81,6 +81,7 @@ final class TransferWrapperView extends AndroidView {
     LynxContext context = mTransferView.getLynxContext();
     boolean isFragmentLayerRenderOn = context.isFragmentLayerRenderOn();
     if (isFragmentLayerRenderOn) {
+      mTransferView.getTouchEventDispatcher().reset();
       context.setPlatformEventRootActive(mTransferView.getSign(), false);
     }
     super.onDetachedFromWindow();

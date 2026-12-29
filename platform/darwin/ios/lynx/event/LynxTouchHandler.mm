@@ -608,7 +608,7 @@
       id<LynxUIRendererProtocol> renderer = templateRender.lynxUIRenderer;
       if ([renderer isKindOfClass:[LynxUIRenderer class]]) {
         // Keep the fallback UI hit by the first touch for the whole sequence.
-        _target = [(LynxUIRenderer*)renderer platformTouchTarget];
+        _target = [(LynxUIRenderer*)renderer platformTouchTargetForRoot:eventRootSign];
       }
     }
   }

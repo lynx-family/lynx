@@ -7,8 +7,7 @@
 
 #include <array>
 #include <cstdint>
-#include <deque>
-#include <limits>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -20,6 +19,7 @@ namespace lynx {
 
 namespace event {
 class TouchEvent;
+struct TouchEventState;
 }  // namespace event
 
 namespace tasm {
@@ -40,35 +40,39 @@ class PlatformEventHandler {
    public:
     PlatformEventTargetDetail(int32_t target_sign, float down_point[2]);
 
-    void GetDownPoint(float down_point[2]);
-    void GetPrePoint(float pre_point[2]);
-    void SetPrePoint(float pre_point[2]);
+    void GetPrePoint(float pre_point[2]) const;
+    bool UpdatePoint(const float point[2]);
+    bool IsStationary() const { return stationary_; }
     int32_t TargetSign() const { return target_sign_; }
 
    private:
     int32_t target_sign_;
-    float down_point_[2]{std::numeric_limits<float>::max(),
-                         std::numeric_limits<float>::max()};
-    float pre_point_[2]{std::numeric_limits<float>::max(),
-                        std::numeric_limits<float>::max()};
+    float pre_point_[2];
+    bool stationary_{false};
   };
 
-  explicit PlatformEventHandler(NativePaintingCtxPlatformRef* platform_ref)
-      : platform_ref_(platform_ref) {}
+  struct Config {
+    void SetTapSlop(const std::string& tap_slop, float layouts_unit_per_px);
 
-  bool OnInputEvent(fml::RefPtr<PlatformEventTarget> target_tree,
-                    int int_event_data[], float float_event_data[],
+    float tap_slop{50.f};
+    bool has_pointer_pseudo{false};
+    bool raw_input_enabled{false};
+    bool multi_touch_enabled{false};
+  };
+
+  PlatformEventHandler(NativePaintingCtxPlatformRef* platform_ref,
+                       int32_t root_id, const Config& config)
+      : platform_ref_(platform_ref),
+        target_tree_sign_(root_id),
+        config_(config) {}
+
+  bool OnInputEvent(int int_event_data[], float float_event_data[],
                     int64_t time_stamp);
 
-  void ClearActivePointers() {
-    target_pointer_map_.clear();
-    active_first_pointer_id_ = -1;
-  }
-  int32_t EventRootSign() const { return target_tree_sign_; }
+  void CancelPointerSequence();
   // Hit-tests and caches behavior for the next pointer-down sequence.
   uint32_t HitTestAndCacheEventBehavior(
-      fml::RefPtr<PlatformEventTarget> target_tree, float root_point[2],
-      const PlatformEventThroughConfig& config);
+      float root_point[2], const PlatformEventThroughConfig& config);
   void OnTap(bool allow_tap = true);
   void OnLongPress();
 
@@ -76,18 +80,13 @@ class PlatformEventHandler {
   int32_t FirstTargetSign() const { return first_target_sign_; }
   int32_t FirstRendererHostSign() const { return first_renderer_host_sign_; }
   uint32_t EventBehavior() const {
-    return raw_input_enabled_ ? kEventBehaviorRawInputExclusive
-                              : event_behavior_;
+    return config_.raw_input_enabled ? kEventBehaviorRawInputExclusive
+                                     : event_behavior_;
   }
   const std::vector<float>& ConsumeSlideEventAngles() const {
     return consume_slide_event_angles_;
   }
   bool CanRespondFocus();
-
-  void SetTapSlop(const std::string& tap_slop);
-  void SetHasPointerPseudo(bool has_pointer_pseudo);
-  void SetRawInputEnabled(bool enabled) { raw_input_enabled_ = enabled; }
-  bool IsRawInputEnabled() const { return raw_input_enabled_; }
 
  private:
   std::array<float, 2> GetClientOrigin() const;
@@ -97,15 +96,10 @@ class PlatformEventHandler {
       const PlatformEventThroughConfig& config);
   void InitPointerEnv(PlatformPointerEvent& event);
   void ResetPointerEnv(PlatformPointerEvent& event);
-  void InitClickEnv();
-  void ResetClickEnv();
-  void RecordScrollOffsetsForTap();
   bool HasScrollContainerScrolledForTap();
 
   void OnPointerDown();
-  void OnPointerMove(PlatformPointerEvent& event);
-  void OnPointerUp(PlatformPointerEvent& event);
-  void OnPointerCancel(PlatformPointerEvent& event);
+  bool OnPointerMove(PlatformPointerEvent& event);
 
   void HandlePointerDown(PlatformPointerEvent& event);
   void HandlePointerMove(PlatformPointerEvent& event);
@@ -113,12 +107,14 @@ class PlatformEventHandler {
   void HandlePointerCancel(PlatformPointerEvent& event);
   void DispatchPointerEvent(const std::string& name,
                             const PlatformPointerEvent& source_event);
+  const std::shared_ptr<event::TouchEventState>& GetEventRootState();
+  void SendTouchEvent(int32_t recipient, fml::RefPtr<event::TouchEvent> event);
   fml::RefPtr<event::TouchEvent> CreateRawTouchEvent(
       const std::string& event_name, const lepus::Value& target_touches,
       const PlatformPointerEvent& source_event,
       const std::array<float, 2>& page_origin);
   lepus::Value CreatePointerHitPaths() const;
-  void DispatchGestureEvent(const std::string& name, float root_point[2]);
+  void DispatchSingleTouchEvent(const std::string& name, float root_point[2]);
   fml::RefPtr<PlatformEventTarget> GetTargetTree() const;
   fml::RefPtr<PlatformEventTarget> GetEventTarget(int32_t sign) const;
   fml::RefPtr<PlatformEventTarget> FindTarget(
@@ -126,8 +122,7 @@ class PlatformEventHandler {
       PlatformEventTarget::HitTestTargets* hit_targets = nullptr);
   bool CanRespondTap(fml::RefPtr<PlatformEventTarget> target);
   bool CanDispatchRecognizedGesture();
-  void ActivePseudoStatus();
-  void DeactivatePseudoStatus(LynxPseudoStatus status);
+  void DeactivatePseudoStatus();
   bool IsPointerMoveOutside(fml::RefPtr<PlatformEventTarget> target);
   void GetTargetPoint(fml::RefPtr<PlatformEventTarget> target,
                       float target_point[2], float page_point[2]);
@@ -138,33 +133,29 @@ class PlatformEventHandler {
   NativePaintingCtxPlatformRef* platform_ref_{nullptr};
 
   // Keep signs across events because rebuilding replaces the target objects.
-  int32_t target_tree_sign_{-1};
+  const int32_t target_tree_sign_;
+  const Config& config_;
+  std::shared_ptr<event::TouchEventState> event_root_state_;
   int32_t first_target_sign_{-1};
   // Preserve the response chains established on pointer down.
-  std::vector<int32_t> event_target_chain_;
-  std::unordered_map<int32_t, LynxPseudoStatus> pseudo_statuses_;
-  std::deque<int32_t> click_target_chain_;
+  std::vector<int32_t> active_target_chain_;
+  std::vector<int32_t> click_target_chain_;
   std::unordered_map<int, PlatformEventTargetDetail> target_pointer_map_;
   // Metadata belongs to the current event, not the retained pointer sequence.
   PointerHitTargets pointer_hit_targets_;
   bool starts_pointer_sequence_{false};
   // Reusing a lifted contact's ID must not revive its gesture state.
   int32_t active_first_pointer_id_{-1};
+  int32_t gesture_pointer_id_{-1};
   std::unordered_map<int32_t, std::array<float, 2>> scroll_offset_for_tap_;
   int32_t first_renderer_host_sign_{-1};
   uint32_t event_behavior_{kEventBehaviorNone};
   // The hit target's consume-slide-event angles, captured at hit test/DOWN.
   std::vector<float> consume_slide_event_angles_;
-  int32_t pending_event_behavior_root_sign_{-1};
-  bool has_pointer_moved_{false};
+  bool has_pending_behavior_{false};
   bool first_pointer_moved_{false};
   bool first_pointer_outside_{false};
   float first_pointer_down_point_[2]{0.f};
-
-  // config
-  float tap_slop_{50.f};
-  bool has_pointer_pseudo_{false};
-  bool raw_input_enabled_{false};
 };
 
 }  // namespace tasm

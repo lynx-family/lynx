@@ -769,6 +769,10 @@ class LynxOverlayView(context: LynxContext, val proxy: LynxUIOverlay) : UIGroup<
         if (active) {
             syncPlatformEventRootOffset()
         } else {
+            if (lynxContext.isFragmentLayerRenderOn) {
+                mEventDispatcher?.reset()
+                mPlatformEventBehavior = IPaintingContext.EVENT_BEHAVIOR_NONE
+            }
             mSyncedPlatformEventRootOffset[0] = Int.MIN_VALUE
             mSyncedPlatformEventRootOffset[1] = Int.MIN_VALUE
         }

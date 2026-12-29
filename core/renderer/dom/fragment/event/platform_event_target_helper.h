@@ -6,10 +6,10 @@
 #define CORE_RENDERER_DOM_FRAGMENT_EVENT_PLATFORM_EVENT_TARGET_HELPER_H_
 
 #include <array>
+#include <memory>
 #include <optional>
 #include <string>
 #include <unordered_map>
-#include <unordered_set>
 
 #include "base/include/vector.h"
 #include "core/renderer/dom/fragment/event/platform_event_target.h"
@@ -17,6 +17,7 @@
 
 namespace lynx {
 namespace tasm {
+class PlatformEventHandler;
 class PlatformRendererImpl;
 class NativePaintingCtxPlatformRef;
 
@@ -29,32 +30,47 @@ LynxEventPropStatus EventPropValueToStatus(const lepus::Value& value);
 void MergeHitSlopEventProp(PlatformEventBundle* bundle,
                            const PlatformEventBundle* previous);
 
+struct PlatformEventRoot {
+  explicit PlatformEventRoot(int32_t root_id)
+      : id(root_id), active(root_id == kRootId) {}
+
+  fml::RefPtr<PlatformEventTarget> GetTarget(int32_t sign) const {
+    auto it = targets.find(sign);
+    return it == targets.end() ? nullptr : it->second;
+  }
+
+  const int32_t id;
+  bool active;
+  bool dirty{false};
+  std::shared_ptr<PlatformEventHandler> handler;
+  std::optional<std::array<float, 2>> offset_to_page_root;
+  std::optional<std::array<float, 2>> size;
+  fml::RefPtr<PlatformEventTarget> tree;
+  std::unordered_map<int32_t, fml::RefPtr<PlatformEventTarget>> targets;
+};
+
 class PlatformEventTargetHelper {
  public:
   explicit PlatformEventTargetHelper(NativePaintingCtxPlatformRef* platform_ref)
-      : platform_ref_(platform_ref) {}
+      : platform_ref_(platform_ref) {
+    EnsureEventRoot(kRootId);
+  }
 
   fml::RefPtr<PlatformEventTarget> GetRootEventTarget();
   fml::RefPtr<PlatformEventTarget> GetEventTarget(int32_t id);
-  const auto& GetEventTargets() const { return event_targets_; }
-  void ClearEventTargets();
-  // Remove cached targets belonging to an event root.
-  void RemoveEventTargetsInEventRoot(int32_t root_id);
+  const auto& GetEventRoots() const { return event_roots_; }
+  PlatformEventRoot* FindEventRoot(int32_t root_id);
+  PlatformEventRoot& EnsureEventRoot(int32_t root_id);
   bool IsActiveEventRoot(int32_t root_id) const;
-  void AddActiveEventRoot(int32_t root_id);
-  fml::RefPtr<PlatformEventTarget> RemoveActiveEventRoot(int32_t root_id);
-  void ClearActiveEventRoots();
+  base::InlineVector<int32_t, 2> GetActiveEventRootIds() const;
+  void RemoveEventRoot(int32_t root_id);
+  void ClearEventRoots();
   bool SetEventRootOffsetToPageRoot(int32_t root_id, float offset_x,
                                     float offset_y);
   bool EnsureEventRootOffsetToPageRoot(int32_t root_id);
   std::array<float, 2> GetEventRootOffsetToPageRoot(int32_t root_id) const;
   bool SetEventRootSize(int32_t root_id, float width, float height);
   fml::RefPtr<PlatformEventTarget> GetEventRootTree(int32_t root_id) const;
-  void SetEventRootTree(int32_t root_id,
-                        const fml::RefPtr<PlatformEventTarget>& root);
-  const std::unordered_set<int32_t>& GetActiveEventRootIds() const {
-    return active_event_root_ids_;
-  }
 
   fml::RefPtr<PlatformEventTarget> ReconstructEventTargetTreeRecursively(
       fml::RefPtr<PlatformRendererImpl> page_renderer);
@@ -148,31 +164,26 @@ class PlatformEventTargetHelper {
       base::MoveOnlyClosure<void, int32_t, const lepus::Value&> callback);
 
  private:
+  int32_t GetTargetRootId(int32_t sign) const;
+  void RegisterEventTarget(PlatformEventRoot& root,
+                           const fml::RefPtr<PlatformEventTarget>& target);
   void ApplyEventBundle(const fml::RefPtr<PlatformEventTarget>& target,
                         const PlatformEventBundle* bundle);
   void AppendInlineTextEventTargets(
+      PlatformEventRoot& root,
       const fml::RefPtr<PlatformEventTarget>& text_target);
   fml::RefPtr<PlatformEventTarget> GetTreeRoot(
       const fml::RefPtr<PlatformEventTarget>& target);
   fml::RefPtr<PlatformEventTarget> ReconstructEventTargetTreeRecursively(
-      fml::RefPtr<PlatformRendererImpl> page_renderer, int32_t tree_root_id);
+      fml::RefPtr<PlatformRendererImpl> page_renderer, PlatformEventRoot& root);
   void UpdateExposureTargetRegistration(
       const fml::RefPtr<PlatformEventTarget>& target, bool has_custom_event,
       bool has_global_event);
 
   // owned by NativePaintingCtxPlatformRef
   NativePaintingCtxPlatformRef* platform_ref_{nullptr};
-  // map from id to the EventTarget.
-  std::unordered_map<int32_t, fml::RefPtr<PlatformEventTarget>> event_targets_;
-  std::unordered_set<int32_t> active_event_root_ids_;
-  // map from tree root id to the root EventTarget of each event target tree.
-  std::unordered_map<int32_t, fml::RefPtr<PlatformEventTarget>>
-      event_target_trees_;
-  struct EventRootGeometry {
-    std::optional<std::array<float, 2>> offset_to_page_root;
-    std::optional<std::array<float, 2>> size;
-  };
-  std::unordered_map<int32_t, EventRootGeometry> event_root_geometry_;
+  std::unordered_map<int32_t, PlatformEventRoot> event_roots_;
+  std::unordered_map<int32_t, int32_t> non_page_target_roots_;
   // Layout units per CSS px, not the device pixel ratio. Native UI rendering
   // uses density on Android and 1 on iOS/Harmony.
   float layouts_unit_per_px_{1.0f};
