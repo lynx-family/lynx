@@ -105,6 +105,19 @@ export interface FrameProps extends StandardProps {
   'enable-multi-async-thread'?: boolean;
 
   /**
+   * Runs the child engine on MOST_ON_TASM with multiple async threads.
+   * When enabled at creation, this takes precedence over thread-strategy
+   * and enable-multi-async-thread. The host keeps its own thread strategy.
+   * Frames whose bundles are ready in the same host UI turn share their
+   * first UI flush. The host and earlier batches can draw independently
+   * of frames still fetching their resources.
+   * @Android 4.6
+   * @experimental
+   * @defaultValue false
+   */
+  'experimental-enable-parallel-render'?: boolean;
+
+  /**
    * Overrides the rendering thread strategy of the nested Lynx page.
    * 0: ALL_ON_UI; 1: MOST_ON_TASM; 2: PART_ON_LAYOUT; 3: MULTI_THREADS.
    * Harmony supports only 0 and 1. An omitted, reset, or unsupported value

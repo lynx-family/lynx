@@ -4,9 +4,12 @@
 
 package com.lynx.tasm.behavior.ui.frame;
 
+import androidx.annotation.Nullable;
+import androidx.annotation.RestrictTo;
 import com.lynx.tasm.base.TraceEvent;
 import com.lynx.tasm.base.trace.TraceEventDef;
 import com.lynx.tasm.behavior.LynxGeneratorName;
+import com.lynx.tasm.behavior.LynxProp;
 import com.lynx.tasm.behavior.LynxShadowNode;
 import com.lynx.tasm.behavior.shadow.AlignContext;
 import com.lynx.tasm.behavior.shadow.AlignParam;
@@ -16,6 +19,7 @@ import com.lynx.tasm.behavior.shadow.MeasureContext;
 import com.lynx.tasm.behavior.shadow.MeasureMode;
 import com.lynx.tasm.behavior.shadow.MeasureParam;
 import com.lynx.tasm.behavior.shadow.MeasureResult;
+import com.lynx.tasm.utils.UnitUtils;
 import java.util.HashMap;
 
 @LynxGeneratorName(packageName = "com.lynx.tasm.behavior.ui.frame")
@@ -24,6 +28,28 @@ public class FrameShadowNode extends CustomLayoutShadowNode implements CustomMea
   private static final String TAG = "FrameShadowNode";
   private int mIntrinsicWidth;
   private int mIntrinsicHeight;
+  private boolean mEnableParallelRender;
+  @Nullable private String mPresetHeight;
+  @Nullable private MeasureResult mInitialSize;
+
+  @Nullable
+  MeasureResult getInitialSize() {
+    return mInitialSize;
+  }
+
+  @RestrictTo(RestrictTo.Scope.LIBRARY)
+  @LynxProp(name = "experimental-enable-parallel-render")
+  public void setEnableParallelRender(boolean enable) {
+    mEnableParallelRender = enable;
+    mInitialSize = null;
+  }
+
+  @RestrictTo(RestrictTo.Scope.LIBRARY)
+  @LynxProp(name = "preset-height")
+  public void setPresetHeight(@Nullable String height) {
+    mPresetHeight = height;
+    mInitialSize = null;
+  }
 
   @Override
   public void attachNativePtr(long ptr) {
@@ -48,6 +74,7 @@ public class FrameShadowNode extends CustomLayoutShadowNode implements CustomMea
           "FrameIntrinsicTrace.FrameShadowNode.updateIntrinsicContentSize", traceProps);
     }
     if (width != mIntrinsicWidth || height != mIntrinsicHeight) {
+      mInitialSize = null;
       mIntrinsicWidth = width;
       mIntrinsicHeight = height;
       markDirty();
@@ -66,7 +93,24 @@ public class FrameShadowNode extends CustomLayoutShadowNode implements CustomMea
     }
     MeasureResult result;
     if (mIntrinsicWidth == 0 && mIntrinsicHeight == 0) {
-      result = new MeasureResult(param.mWidth, param.mHeight);
+      float height = param.mHeight;
+      boolean knownHeight = param.mHeightMode == MeasureMode.EXACTLY;
+      if (mEnableParallelRender && mPresetHeight != null && !knownHeight) {
+        int preset = (int) UnitUtils.toPxWithDisplayMetrics(
+            mPresetHeight, 0, -1, getContext().getScreenMetrics());
+        if (preset > 0 && (param.mHeightMode == MeasureMode.UNDEFINED || preset <= height)) {
+          height = preset;
+          knownHeight = true;
+        }
+      }
+      result = new MeasureResult(param.mWidth, height);
+      // An available-space constraint alone is not a viewport.
+      if (mEnableParallelRender) {
+        mInitialSize = param.mWidthMode == MeasureMode.EXACTLY && knownHeight
+                && Math.round(param.mWidth) > 0 && Math.round(height) > 0
+            ? result
+            : null;
+      }
     } else {
       float width = param.mWidthMode == MeasureMode.EXACTLY ? param.mWidth : mIntrinsicWidth;
       float height = param.mHeightMode == MeasureMode.EXACTLY ? param.mHeight : mIntrinsicHeight;

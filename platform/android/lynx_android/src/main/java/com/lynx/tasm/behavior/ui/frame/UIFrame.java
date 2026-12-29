@@ -41,6 +41,7 @@ public final class UIFrame extends LynxUI<LynxFrameView> {
   private static final String DETAIL_KEY_INTRINSIC_WIDTH = "intrinsicWidth";
   private static final String DETAIL_KEY_INTRINSIC_HEIGHT = "intrinsicHeight";
   private TemplateBundle mPendingBundle;
+  private boolean mEnableParallelRender;
   private boolean mIsPropsUpdated = false;
   private boolean mIsUrlChanged = false;
   private boolean mHasIntrinsicContentSize = false;
@@ -136,7 +137,7 @@ public final class UIFrame extends LynxUI<LynxFrameView> {
     // need to establish the parent-child UI relationship before loadBundle currently
     // TODO(hexionghui): fix it later
     attachPageUICallback();
-    return view.loadBundle(bundle);
+    return view.loadBundle(bundle, mEnableParallelRender);
   }
 
   private void attachPageUICallback() {
@@ -321,6 +322,11 @@ public final class UIFrame extends LynxUI<LynxFrameView> {
     if (view != null) {
       view.setPresetHeight(convertPresetLengthToPx(height));
     }
+  }
+
+  @LynxProp(name = "experimental-enable-parallel-render", defaultBoolean = false)
+  public void setEnableParallelRender(boolean enable) {
+    mEnableParallelRender = enable;
   }
 
   @LynxProp(name = "enable-multi-async-thread")

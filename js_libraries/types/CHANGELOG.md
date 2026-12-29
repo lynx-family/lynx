@@ -1,5 +1,9 @@
 # CHANGELOG
 
+## 4.6.1
+
+- Add `experimental-enable-parallel-render` to `<frame>` on Android to run child engines in parallel and group their first UI flush. It defaults to `false`.
+
 ## 4.6.0
 
 - Add the `harmony-use-foreground-filter` boolean attribute for isolating CSS filters from the backdrop on HarmonyOS API 21 and later.

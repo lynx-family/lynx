@@ -83,6 +83,12 @@ let a;
   // @ts-expect-error: preset-height shoudl use px or rpx unit
   <frame src={'1'} preset-height={'100ppx'} />;
 
+  <frame src={'1'} preset-height={'184px'} experimental-enable-parallel-render={true} />;
+  <frame src={'1'} experimental-enable-parallel-render={false} />;
+  assertType<boolean | undefined>((a as unknown) as IntrinsicElements['frame']['experimental-enable-parallel-render']);
+  // @ts-expect-error The parallel rendering flag requires a boolean.
+  <frame src={'1'} experimental-enable-parallel-render={'true'} />;
+
   <frame src={'1'} enable-multi-async-thread={true} />;
   <frame src={'1'} enable-multi-async-thread={false} />;
   assertType<boolean | undefined>((a as unknown) as IntrinsicElements['frame']['enable-multi-async-thread']);

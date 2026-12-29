@@ -26,10 +26,16 @@ import com.lynx.tasm.LynxEnv;
 import com.lynx.tasm.LynxView;
 import com.lynx.tasm.LynxViewBuilder;
 import com.lynx.tasm.LynxViewClientV2.LynxResourceLoadInfo;
+import com.lynx.tasm.TemplateBundle;
+import com.lynx.tasm.TemplateBundleOption;
 import com.lynx.tasm.TemplateData;
+import com.lynx.tasm.ThreadStrategyForRendering;
 import com.lynx.tasm.base.LynxConsumer;
 import com.lynx.tasm.behavior.LynxContext;
 import com.lynx.tasm.behavior.LynxUIOwner;
+import com.lynx.tasm.behavior.StylesDiffMap;
+import com.lynx.tasm.behavior.shadow.MeasureMode;
+import com.lynx.tasm.behavior.shadow.MeasureParam;
 import com.lynx.tasm.behavior.shadow.ShadowNode;
 import com.lynx.tasm.behavior.ui.UIBody;
 import com.lynx.tasm.event.EventsListener;
@@ -39,6 +45,7 @@ import com.lynx.tasm.image.LynxImageRequestDelegate;
 import com.lynx.tasm.performance.performanceobserver.PerformanceEntry;
 import com.lynx.tasm.resourceprovider.LynxResourceRequest.LynxResourceType;
 import java.lang.reflect.Field;
+import java.nio.charset.Charset;
 import java.util.HashMap;
 import java.util.Map;
 import junit.framework.TestCase;
@@ -173,6 +180,101 @@ public class LynxFrameViewTest extends TestCase {
     Field field = LynxFrameView.class.getDeclaredField("mInitData");
     field.setAccessible(true);
     return (TemplateData) field.get(frameView);
+  }
+
+  @Test
+  public void parallelFramesShareOnlyTheirHostsCurrentBatch() {
+    InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+      LynxContext host = createLynxContext(new DisplayMetrics(), null, null);
+      LynxContext other = createLynxContext(new DisplayMetrics(), null, null);
+      FrameManager manager = FrameManager.getOrCreateFrameManager(host);
+      assertSame(manager, FrameManager.getOrCreateFrameManager(host));
+      assertNotSame(manager, FrameManager.getOrCreateFrameManager(other));
+      FrameManager.Batch batch = manager.configure(new LynxViewBuilder());
+      assertNotNull(batch);
+      assertSame(batch, manager.configure(new LynxViewBuilder()));
+    });
+  }
+
+  @Test
+  public void onlyParallelFramesCreateManagerAndOverrideChildStrategy() {
+    InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+      String url = "lynx://frame.lynxml";
+      String source = "<!doctype lynx><lynx engine-version='4.0'>"
+          + "<script thread='main'>__CreatePage('0', 0);</script></lynx>";
+      for (ThreadStrategyForRendering strategy : new ThreadStrategyForRendering[] {
+               ThreadStrategyForRendering.ALL_ON_UI, ThreadStrategyForRendering.MOST_ON_TASM}) {
+        TemplateBundle bundle = TemplateBundle.fromLynxML(source.getBytes(Charset.forName("UTF-8")),
+            new TemplateBundleOption.Builder().setUrl(url).build());
+        assertNotNull(bundle);
+        LynxView host = new LynxView(ApplicationProvider.getApplicationContext(),
+            new LynxViewBuilder().setThreadStrategyForRendering(strategy).setEnableMultiAsyncThread(
+                false));
+        LynxFrameView ordinary = new LynxFrameView(host.getContext());
+        LynxFrameView parallel = new LynxFrameView(host.getContext());
+        try {
+          assertTrue(bundle.getErrorMessage(), bundle.isValid());
+          LynxContext context = host.getLynxContext();
+          ordinary.init(context);
+          ordinary.setUrl(url);
+          assertTrue(ordinary.loadBundle(bundle, false));
+          assertNull(context.getSharedData(FrameManager.class.getName()));
+          assertEquals(strategy, ordinary.getThreadStrategyForRendering());
+          assertFalse(ordinary.getLynxViewBuilder().isEnableMultiAsyncThread());
+
+          parallel.init(context);
+          parallel.setUrl(url);
+          assertTrue(parallel.loadBundle(bundle, true));
+          assertNotNull(context.getSharedData(FrameManager.class.getName()));
+          assertEquals(
+              ThreadStrategyForRendering.MOST_ON_TASM, parallel.getThreadStrategyForRendering());
+          assertTrue(parallel.getLynxViewBuilder().isEnableMultiAsyncThread());
+          assertEquals(strategy, host.getThreadStrategyForRendering());
+          assertFalse(host.getLynxViewBuilder().isEnableMultiAsyncThread());
+        } finally {
+          parallel.destroy();
+          ordinary.destroy();
+          host.destroy();
+          bundle.release();
+        }
+      }
+    });
+  }
+
+  @Test
+  public void onlyParallelFramesMeasureWithPresetHeightWithinConstraints() {
+    FrameShadowNode node = new FrameShadowNode();
+    node.setContext(createLynxContext(new DisplayMetrics(), null, null));
+    MeasureParam param = new MeasureParam();
+    param.updateConstraints(360, MeasureMode.EXACTLY, 220, MeasureMode.AT_MOST);
+    JavaOnlyMap props = new JavaOnlyMap();
+    props.putString("preset-height", "184ppx");
+    node.updateProperties(new StylesDiffMap(props));
+    assertEquals(220f, node.measure(param, null).getHeightResult(), 0f);
+    assertNull(node.getInitialSize());
+    props.putBoolean("experimental-enable-parallel-render", true);
+    node.updateProperties(new StylesDiffMap(props));
+    assertEquals(184f, node.measure(param, null).getHeightResult(), 0f);
+    assertEquals(184f, node.getInitialSize().getHeightResult(), 0f);
+    param.updateConstraints(360, MeasureMode.EXACTLY, 140, MeasureMode.AT_MOST);
+    assertEquals(140f, node.measure(param, null).getHeightResult(), 0f);
+    assertNull(node.getInitialSize());
+    param.updateConstraints(360, MeasureMode.EXACTLY, 220, MeasureMode.EXACTLY);
+    assertEquals(220f, node.measure(param, null).getHeightResult(), 0f);
+    assertEquals(220f, node.getInitialSize().getHeightResult(), 0f);
+    param.updateConstraints(360, MeasureMode.AT_MOST, 220, MeasureMode.EXACTLY);
+    node.measure(param, null);
+    assertNull(node.getInitialSize());
+    param.updateConstraints(360, MeasureMode.EXACTLY, 0, MeasureMode.UNDEFINED);
+    node.measure(param, null);
+    assertEquals(184f, node.getInitialSize().getHeightResult(), 0f);
+    node.setPresetHeight("200ppx");
+    assertNull(node.getInitialSize());
+    param.updateConstraints(360, MeasureMode.EXACTLY, 200, MeasureMode.AT_MOST);
+    node.measure(param, null);
+    assertEquals(200f, node.getInitialSize().getHeightResult(), 0f);
+    node.setEnableParallelRender(false);
+    assertNull(node.getInitialSize());
   }
 
   @Test
