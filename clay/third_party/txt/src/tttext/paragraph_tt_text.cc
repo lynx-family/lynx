@@ -26,6 +26,18 @@
 
 namespace txt {
 
+namespace {
+// A line with no drawable run (for example a standalone line break) has an
+// empty drawer list on the Textra side. Its whole-line bounds query reaches
+// the debug-only empty-drawer assertion. The tolerant line-metrics query
+// reports a zero horizontal extent for such lines; use that extent to skip
+// the whole-line bounds query. The metrics box is never substituted for the
+// line's content advance width.
+bool LineHasDrawableExtent(const textra_text_line_metrics_t& line) {
+  return line.bounds.right > line.bounds.left;
+}
+}  // namespace
+
 #ifdef ENABLE_SKITY
 namespace {
 
@@ -429,15 +441,22 @@ void ParagraphTTText::Layout(double width) {
     if (textra_text_line_get_metrics(region_.get(), index, &line) !=
             TEXTRA_STATUS_OK ||
         textra_text_line_get_char_range(region_.get(), index, &chars) !=
-            TEXTRA_STATUS_OK ||
-        !CheckTTText(textra_text_line_get_bounds(region_.get(), index, nullptr,
-                                                 false, &bounds)))
+            TEXTRA_STATUS_OK)
+      continue;
+    // Skip the whole-line bounds query on lines without a drawable run;
+    // their empty drawer list would otherwise trip the Textra debug
+    // assertion. The metrics box feeds only ascent/descent/height, never the
+    // content advance width.
+    const bool has_extent = LineHasDrawableExtent(line);
+    if (has_extent &&
+        !CheckTTText(textra_text_line_get_bounds(region_.get(), index,
+                                                 nullptr, false, &bounds)))
       continue;
     auto& result = line_metrics_[index];
     result.baseline = line.baseline;
     result.ascent = line.baseline - line.bounds.top;
     result.descent = line.bounds.bottom - line.baseline;
-    result.width = bounds.right - bounds.left;
+    result.width = has_extent ? bounds.right - bounds.left : 0.0;
     result.height = line.bounds.bottom;
     result.line_number = index;
     result.start_index = index_mapper_.ToUTF16Position(chars.start);
@@ -613,9 +632,13 @@ Paragraph::PositionWithAffinity ParagraphTTText::GetGlyphPositionAtCoordinate(
   const auto count = RegionMetrics().line_count;
   for (uint32_t index = 0; index < count; ++index) {
     textra_text_range_t line{};
+    textra_text_line_metrics_t line_metrics{};
     textra_rect_t rect{};
     if (textra_text_line_get_char_range(region_.get(), index, &line) !=
             TEXTRA_STATUS_OK ||
+        textra_text_line_get_metrics(region_.get(), index, &line_metrics) !=
+            TEXTRA_STATUS_OK ||
+        !LineHasDrawableExtent(line_metrics) ||
         !CheckTTText(textra_text_line_get_bounds(region_.get(), index, nullptr,
                                                  false, &rect)))
       continue;
