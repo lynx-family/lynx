@@ -53,10 +53,9 @@ config("define_minikin") {
 
 config("tttext_tight_range_bounds") {
   # Use tight bounds only with the source build that handles runs without
-  # glyphs. Android Skity and iOS use a packaged library, and Harmony may link
-  # that library when Skity is disabled.
-  if (clay_tttext_enable_tight_range_bounds && !is_ios &&
-      !(is_android && enable_skity) && !(is_harmony && !enable_skity)) {
+  # glyphs. Packaged libraries may not support this behavior.
+  if (clay_tttext_enable_tight_range_bounds && !is_ios && !is_harmony &&
+      !(is_android && enable_skity)) {
     defines = [ "CLAY_TTTEXT_HAS_TIGHT_RANGE_BOUNDS" ]
   }
 }
@@ -295,7 +294,8 @@ source_set("txt") {
 
     include_dirs += [ "src/tttext/" ]
 
-    if (!(is_android && enable_skity)) {
+    # Harmony and Android Skity link the packaged library in the host build.
+    if (!is_harmony && !(is_android && enable_skity)) {
       public_deps += [ "//third_party/textlayout/src:textlayout" ]
       public_configs += [ "//third_party/textlayout/src:textlayout_public" ]
     }
