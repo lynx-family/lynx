@@ -110,7 +110,8 @@ void LynxUIOperationAsyncQueue::FlushOnTASMThread() {
 
   auto task = [weak_self = weak_from_this()]() {
     auto self = weak_self.lock();
-    if (self && !self->destroyed_) {
+    // A flush posted before a pause may still be waiting on the UI thread.
+    if (self && !self->destroyed_ && self->enable_flush_) {
       self->FlushInterval();
     }
   };

@@ -77,7 +77,7 @@ class LynxUIOperationQueue {
   base::ConcurrentQueue<UIOperation> operations_;
   base::ConcurrentQueue<UIOperation> high_priority_operations_;
   std::atomic_bool destroyed_{false};
-  bool enable_flush_{true};
+  std::atomic_bool enable_flush_{true};
   ErrorCallback error_callback_;
   const int32_t instance_id_;
   tasm::PageOptions page_options_;
