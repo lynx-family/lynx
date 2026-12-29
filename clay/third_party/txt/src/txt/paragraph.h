@@ -18,6 +18,7 @@
 #ifndef CLAY_THIRD_PARTY_TXT_SRC_TXT_PARAGRAPH_H_
 #define CLAY_THIRD_PARTY_TXT_SRC_TXT_PARAGRAPH_H_
 
+#include <optional>
 #include <vector>
 
 #include "clay/third_party/txt/src/txt/font_run_metrics.h"
@@ -187,6 +188,21 @@ class Paragraph {
   // first line. Returns false when the backend cannot resolve them.
   // Read-only: implementations must not mutate layout or styles.
   virtual bool GetFontRunMetrics(FontRunMetrics& /*metrics*/) { return false; }
+
+  // Reports whether this backend can resolve real tight ink bounds for the
+  // laid-out paragraph on its primary direction. This is a measurement-only
+  // capability query; it does not change the public GetRectsForRange contract.
+  // Backends that cannot expose real ink bounds, or a non-LTR paragraph,
+  // return false; callers must keep native handling and must not read a
+  // logical fallback box as ink.
+  virtual bool SupportsTightRangeBounds() const { return false; }
+
+  // Real tight ink box for the single laid-out character at `index`. Nullopt
+  // means the backend cannot expose ink bounds; the capability predicate
+  // alone must not be treated as a measurement.
+  virtual std::optional<TextBox> TryGetTightGlyphBounds(size_t index) const {
+    return std::nullopt;
+  }
 
   // Returns range boxes for layout and inline text decorations.
   virtual std::vector<TextBox> GetRectsForLayoutRange(size_t start,

@@ -828,6 +828,129 @@ TEST(ParagraphTTTextTest, RtlTightStylesUseLogicalBounds) {
   EXPECT_EQ(tight[0].rect, normal[0].rect);
 }
 
+TEST(ParagraphTTTextTest, TightBoundsCapabilityReflectsDefineAndDirection) {
+  auto font_collection = CreateFixtureFontCollection();
+  ASSERT_NE(font_collection, nullptr);
+
+  auto ltr_style = MakeFixtureStyle(40.f);
+  auto ltr_paragraph_style = MakeTestParagraphStyle();
+  ASSERT_NE(ltr_paragraph_style, nullptr);
+  ParagraphTTText ltr(font_collection, ltr_paragraph_style.get(), nullptr);
+  ltr.AddTextRun(ltr_style.get(), std::u16string(u"Hello"));
+  ltr.Layout(1024);
+  ASSERT_EQ(ltr.GetResolvedWriteDirection(), TEXTRA_WRITE_DIRECTION_LTR);
+#ifdef CLAY_TTTEXT_HAS_TIGHT_RANGE_BOUNDS
+  EXPECT_TRUE(ltr.SupportsTightRangeBounds());
+#else
+  EXPECT_FALSE(ltr.SupportsTightRangeBounds());
+#endif
+
+  auto rtl_paragraph_style = MakeTestParagraphStyle();
+  ASSERT_NE(rtl_paragraph_style, nullptr);
+  ASSERT_EQ(textra_paragraph_style_set_write_direction(
+                rtl_paragraph_style.get(), TEXTRA_WRITE_DIRECTION_RTL),
+            TEXTRA_STATUS_OK);
+  ParagraphTTText rtl(font_collection, rtl_paragraph_style.get(), nullptr);
+  auto rtl_style = MakeFixtureStyle(40.f);
+  rtl.AddTextRun(rtl_style.get(),
+                 std::u16string(u"Hello \u0633\u0644\u0627\u0645"));
+  rtl.Layout(1024);
+  ASSERT_EQ(rtl.GetResolvedWriteDirection(), TEXTRA_WRITE_DIRECTION_RTL);
+  EXPECT_FALSE(rtl.SupportsTightRangeBounds());
+}
+
+// Production real-paragraph signed oracle. Two laid-out paragraphs use the
+// checked-in Roboto-Bold.ttf (sha256 prefix 7d0b991e) at 40px (parent) and
+// 20px (child). The reference metrics were measured independently against the
+// font itself (CoreText), not through a system fallback:
+//   40px: ascent 37.109375, descent 9.765625, x-height 21.1328125,
+//         ink y-down baseline-relative [-21.1328125, 0]
+//   20px: ascent 18.5546875, descent 4.8828125, x-height 10.56640625,
+//         ink [-10.56640625, 0]
+// From those live measurements the single-line offsets are derived here
+// directly; the seam's node-level helper is not copied into this test.
+//   middle stored shift = -(x_height_parent + descent_child + ascent_child)/2
+//                       = -3.73046875
+//   sub offset   = -(ink_height) * 0.1 = -2.11328125
+//   super offset =  (ink_height) * 0.1 = +2.11328125
+// A stored seam shift is the negated offset. When the backend cannot resolve
+// real tight ink bounds the glyph-dependent cases keep native handling and
+// their ink-derived expectations are not applied.
+TEST(ParagraphTTTextTest, RealParagraphSignedBaselineOracle) {
+  auto font_collection = CreateFixtureFontCollection();
+  ASSERT_NE(font_collection, nullptr);
+
+  auto make_paragraph = [&](float size) {
+    auto paragraph_style = MakeTestParagraphStyle();
+    EXPECT_NE(paragraph_style, nullptr);
+    auto paragraph = std::make_unique<ParagraphTTText>(
+        font_collection, paragraph_style.get(), nullptr);
+    auto style = MakeFixtureStyle(size);
+    paragraph->AddTextRun(style.get(), std::u16string(u"x"));
+    paragraph->Layout(100.f);
+    return paragraph;
+  };
+
+  auto parent = make_paragraph(40.f);
+  auto child = make_paragraph(20.f);
+
+  FontRunMetrics parent_metrics;
+  FontRunMetrics child_metrics;
+  ASSERT_TRUE(parent->GetFontRunMetrics(parent_metrics));
+  ASSERT_TRUE(child->GetFontRunMetrics(child_metrics));
+  ASSERT_TRUE(parent_metrics.valid);
+  ASSERT_TRUE(child_metrics.valid);
+  EXPECT_LT(parent_metrics.ascent, 0.f);
+  EXPECT_GT(parent_metrics.descent, 0.f);
+  EXPECT_LT(child_metrics.ascent, 0.f);
+  EXPECT_GT(child_metrics.descent, 0.f);
+  EXPECT_TRUE(parent_metrics.x_height_available);
+  EXPECT_GT(parent_metrics.x_height, 0.f);
+
+  // Independent reference values measured from the fixture font.
+  constexpr double kRefParentXHeight = 21.1328125;
+  constexpr double kRefParentDescent = 9.765625;
+  constexpr double kRefChildDescent = 4.8828125;
+  constexpr double kRefChildAscentMagnitude = 18.5546875;
+  constexpr double kRefMiddleStoredShift = -3.73046875;
+  constexpr double kRefInkHeight = 21.1328125;
+  constexpr double kRefSubOffset = -2.11328125;
+  constexpr double kRefSuperOffset = 2.11328125;
+  constexpr double kMetricEpsilon = 0.25;
+  constexpr double kShiftEpsilon = 0.1;
+
+  EXPECT_NEAR(parent_metrics.x_height, kRefParentXHeight, kMetricEpsilon);
+  EXPECT_NEAR(parent_metrics.descent, kRefParentDescent, kMetricEpsilon);
+  EXPECT_NEAR(child_metrics.descent, kRefChildDescent, kMetricEpsilon);
+  EXPECT_NEAR(-child_metrics.ascent, kRefChildAscentMagnitude, kMetricEpsilon);
+
+  // Middle: offset = (x_height + child_descent + child_ascent)/2; stored =
+  // -offset. child_ascent is the signed (negative) bridge value.
+  const double middle_offset =
+      (parent_metrics.x_height + child_metrics.descent +
+       child_metrics.ascent) /
+      2.0;
+  const double middle_stored = -middle_offset;
+  EXPECT_NEAR(middle_stored, kRefMiddleStoredShift, kShiftEpsilon);
+
+  if (parent->SupportsTightRangeBounds()) {
+    const auto box = parent->GetRectsForRange(
+        0, 1, Paragraph::RectHeightStyle::kTight,
+        Paragraph::RectWidthStyle::kTight);
+    ASSERT_FALSE(box.empty());
+    const double ink_height = box[0].rect.Bottom() - box[0].rect.Top();
+    EXPECT_NEAR(ink_height, kRefInkHeight, kMetricEpsilon);
+    const double sub_offset = -ink_height * 0.1;
+    const double super_offset = ink_height * 0.1;
+    EXPECT_NEAR(sub_offset, kRefSubOffset, kShiftEpsilon);
+    EXPECT_NEAR(super_offset, kRefSuperOffset, kShiftEpsilon);
+  } else {
+    // Tight ink unavailable on this backend/direction: glyph-dependent
+    // alignment keeps native handling; no ink box is substituted here.
+    EXPECT_FALSE(parent->SupportsTightRangeBounds());
+  }
+}
+
 // Multi-line range: one box per overlapping line, all Y coordinates are
 // paragraph-absolute (line baseline based), and the second line sits below
 // the first.

@@ -502,7 +502,9 @@ std::vector<LineInfo> TextRender::GetLineInfo() {
 std::unique_ptr<txt::Paragraph> TextRender::LayoutParagraph(
     double layout_width) {
   TRACE_EVENT("clay", "TextRender::LayoutParagraph");
-#ifndef CLAY_ENABLE_TTTEXT
+#if defined(CLAY_ENABLE_TTTEXT)
+  ReprocessAttributeIfNeededTTText(layout_width);
+#else
   ReprocessAttributeIfNeeded(layout_width);
 #endif
   auto text_style = measure_node_->text_style_.value();
@@ -688,6 +690,130 @@ void TextRender::ReprocessAttributeIfNeeded(double layout_width) {
             parent_metrics, 0,
             0 - (child->Height() + child->MarginTop() + child->MarginBottom()));
       }
+    }
+  }
+}
+#endif
+
+#if defined(CLAY_ENABLE_TTTEXT)
+namespace {
+
+// Build the parent reference box from a laid-out paragraph line box: top = 0,
+// bottom = paragraph height, ascent/descent from the first line. Font-run
+// top/bottom extents are never substituted for this line box.
+bool BuildParentLineBoxMetrics(txt::Paragraph& paragraph, float line_height,
+                               FontMetrics& out) {
+  const auto& lines = paragraph.GetLineMetrics();
+  if (lines.empty()) {
+    return false;
+  }
+  const auto& first = lines.front();
+  out = FontMetrics{};
+  out.ascent = -static_cast<double>(first.ascent);
+  out.descent = static_cast<double>(first.descent);
+  out.line_height = line_height;
+  out.top = 0.f;
+  out.bottom = static_cast<float>(paragraph.GetHeight());
+  return true;
+}
+
+// Alignment types that require real tight ink bounds for their glyph slot.
+bool NeedsGlyphBounds(VerticalAlignType type) {
+  return type == kVerticalAlignSub || type == kVerticalAlignSuper ||
+         type == kVerticalAlignTextTop || type == kVerticalAlignTextBottom;
+}
+
+}  // namespace
+
+void TextRender::ReprocessAttributeIfNeededTTText(double layout_width) {
+  for (auto* child : measure_node_->GetChildren()) {
+    // Clear any shift written by a previous resolved pass before this pass
+    // decides. This also covers children whose vertical-align was removed or
+    // is unsupported: a fallback to native must not retain the old offset.
+    if (child->IsInlineTextShadowNode()) {
+      static_cast<InlineTextShadowNode*>(child)->ClearResolvedBaselineShift();
+    } else if (!child->IsRawTextShadowNode()) {
+      child->SetBaselineOffset(0);
+    }
+
+    if (child->IsRawTextShadowNode() ||
+        !child->GetVerticalAlign().has_value()) {
+      continue;
+    }
+    const auto align = child->GetVerticalAlign().value();
+
+    // A CSS length offset is resolved directly; no paragraph metrics needed.
+    if (align.type == kVerticalAlignLength) {
+      if (child->IsInlineTextShadowNode()) {
+        static_cast<InlineTextShadowNode*>(child)->SetResolvedBaselineShift(
+            align.length);
+      } else {
+        child->SetBaselineOffset(align.length);
+      }
+      continue;
+    }
+
+    TextStyle parent_style = measure_node_->text_style_.value();
+    parent_style.font_size = GetMaxFontSize();
+    auto parent_paragraph = LayoutXCharacter(layout_width, parent_style);
+
+    FontMetrics parent_metrics;
+    if (!BuildParentLineBoxMetrics(
+            *parent_paragraph,
+            measure_node_->text_style_->line_height.value_or(0.f),
+            parent_metrics)) {
+      // Parent line box unresolved: keep native handling.
+      continue;
+    }
+
+    // Real x-height only when the backend reports it. The 0 default must not
+    // be read as a real x-height, nor replaced by half a font size.
+    txt::FontRunMetrics parent_bridge;
+    if (parent_paragraph->GetFontRunMetrics(parent_bridge) &&
+        parent_bridge.valid && parent_bridge.x_height_available) {
+      parent_metrics.x_height = parent_bridge.x_height;
+      parent_metrics.x_height_available = true;
+    }
+
+    if (auto tight = parent_paragraph->TryGetTightGlyphBounds(0)) {
+      parent_metrics.glyph_top = tight->rect.Top();
+      parent_metrics.glyph_bottom = tight->rect.Bottom();
+      parent_metrics.glyph_bounds_available = true;
+    }
+
+    if (NeedsGlyphBounds(align.type) &&
+        !parent_metrics.glyph_bounds_available) {
+      continue;  // unresolved glyph slot: keep native handling.
+    }
+    if (align.type == kVerticalAlignMiddle &&
+        !parent_metrics.x_height_available) {
+      continue;  // unresolved x-height: keep native handling.
+    }
+
+    if (child->IsInlineTextShadowNode()) {
+      auto* inline_child = static_cast<InlineTextShadowNode*>(child);
+      inline_child->EnsureDefaultStyle();
+      TextStyle child_style = inline_child->text_style_.value();
+      auto child_paragraph = LayoutXCharacter(layout_width, child_style);
+      txt::FontRunMetrics child_bridge;
+      if (!child_paragraph->GetFontRunMetrics(child_bridge) ||
+          !child_bridge.valid) {
+        // Child run metrics unresolved: leave native handling.
+        continue;
+      }
+      const double offset = child->CalculateBaselineOffset(
+          parent_metrics, child_bridge.descent, child_bridge.ascent);
+      // Render-only effective baseline style; the source style is untouched.
+      inline_child->SetResolvedBaselineShift(offset);
+    } else {
+      // Inline image/view: resolve against its laid-out box, mirroring the
+      // legacy consumer. Only the image refreshes its size from Lynx.
+      if (child->IsInlineImageShadowNode()) {
+        child->UpdateLayoutStylesFromLynx();
+      }
+      child->SetBaselineOffset(
+          parent_metrics, 0,
+          0 - (child->Height() + child->MarginTop() + child->MarginBottom()));
     }
   }
 }
