@@ -464,7 +464,9 @@ void BTSRuntimeMediator::RunOnJSThread(base::closure closure) {
 }
 
 void BTSRuntimeMediator::InvokeResponsePromiseCallback(base::closure closure) {
-  RunOnJSThread(std::move(closure));
+  // A cached bundle can resolve before JS attaches its listener. Deliver it
+  // in the current render, but still marshal resource-thread completions to JS.
+  fml::TaskRunner::RunNowOrPostTask(js_runner_, std::move(closure));
 }
 
 void BTSRuntimeMediator::RunOnJSThreadWhenIdle(base::closure closure) {

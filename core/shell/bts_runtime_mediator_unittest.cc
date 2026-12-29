@@ -42,6 +42,34 @@ class CountingEngineTaskRunner : public fml::TaskRunner {
   int post_task_count_{0};
 };
 
+class ResponseTaskRunner : public fml::TaskRunner {
+ public:
+  ResponseTaskRunner() : fml::TaskRunner(nullptr) {}
+  bool RunsTasksOnCurrentThread() override { return on_js_thread; }
+  void PostTask(base::closure task) override { pending = std::move(task); }
+
+  bool on_js_thread{true};
+  base::closure pending;
+};
+
+TEST(BTSRuntimeMediatorTest, ResponseRunsInlineOnlyOnJSThread) {
+  auto runner = fml::MakeRefCounted<ResponseTaskRunner>();
+  BTSRuntimeMediator mediator(nullptr, nullptr, nullptr, nullptr, runner,
+                              std::make_unique<ExternalResourceLoader>());
+  int callbacks = 0;
+  mediator.InvokeResponsePromiseCallback([&] { ++callbacks; });
+  EXPECT_EQ(callbacks, 1);
+  EXPECT_FALSE(runner->pending);
+
+  runner->on_js_thread = false;
+  mediator.InvokeResponsePromiseCallback([&] { ++callbacks; });
+  EXPECT_EQ(callbacks, 1);
+  ASSERT_TRUE(runner->pending);
+  runner->on_js_thread = true;
+  runner->pending();
+  EXPECT_EQ(callbacks, 2);
+}
+
 class EmptyBundleProxy : public tasm::JsBundleHolderImpl::BundleProxy {
  public:
   std::optional<tasm::LynxTemplateBundle> FindTemplateBundle(

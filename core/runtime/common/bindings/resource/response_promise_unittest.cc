@@ -79,6 +79,21 @@ TEST_F(ResponsePromiseTest, TestResponsePromiseAddCallbackAfterSetValue) {
   response_promise.AddCallback([](int32_t value) { EXPECT_EQ(value, 42); });
 }
 
+TEST_F(ResponsePromiseTest, CallbacksCanReadAndSubscribeToTheSameResponse) {
+  ResponsePromise<int32_t> response;
+  int callbacks = 0;
+  response.AddCallback([&](int32_t value) {
+    EXPECT_EQ(response.Wait(0), value);
+    ++callbacks;
+    response.AddCallback([&](int32_t nested) {
+      EXPECT_EQ(response.Wait(0), nested);
+      ++callbacks;
+    });
+  });
+  response.SetValue(42);
+  EXPECT_EQ(callbacks, 2);
+}
+
 TEST_F(ResponsePromiseTest, TestResponsePromiseWaitReadyTwice) {
   ResponsePromise<int32_t> response_promise;
   response_promise.SetValue(42);
